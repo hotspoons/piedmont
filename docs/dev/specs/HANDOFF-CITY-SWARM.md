@@ -7,6 +7,21 @@ this, then the plan, then [AGENTS.md](../../../AGENTS.md). The older project-wid
 
 ## Log (newest first)
 
+- **2026-12-07, W12 slice 1: the shunt** (Fable). Why car-on-car felt like 1994, from the code:
+  a traffic car was a kinematic box (infinite mass) until a hit over `TRAFFIC_WAKE_NS` 8 000 N·s
+  (~12 mph into 1.5 t), then a wreck for good with a 0.55 lift. No middle. Now
+  `game/traffic/contact.ts` grades a physics contact by the Δv it gives THIS car (impulse /
+  mass): under `TRAFFIC_SHUNT_MS` (1 m/s) a nudge (dent, on rails); from there a **shunt** — the
+  car wakes as a body with its own mass **and its lane velocity** (`TrafficBody.setVelocity`,
+  a `gentle` wake: restitution 0.15, braking drag, no tumble), the solver shoves it by the mass
+  ratio, it stops with `hazards` on for `TRAFFIC_SHUNT_HOLD_S` ± a third (seeded), then goes
+  back on rails at the nearest station of its road within 1.5 lanes and drives off (or is
+  recycled out of sight if it is off the road / stuck); from `TRAFFIC_WRECK_MS` (9 m/s) a wreck
+  as before. `stats.shunts` / `stats.recovered` on the layer. 8 tests on the pure part; the
+  Rapier half is verified by boot only — **Rich: drive into traffic at ~15 mph on a GPU and
+  watch the car get shoved, stop, blink, drive off.** Not done: hazard lamps on the mesh (W7's
+  light set), both-cars dent is already there, the player's swept contact at speed.
+
 - **2026-12-07, W3b slice 1: leaf translucency** (Fable). `visuals/leaves.ts` adds the
   Barré-Brisebois & Bouchard term to every near-leaf material (ez-tree's Lambert cards: near,
   sparse and far canopies share it) inside three's directional-light loop, after the shadow
@@ -99,7 +114,7 @@ in progress (branch) · landed (commit, knob) · measured (numbers).
 | W9 | Pedestrians | — | planned | wave 3 |
 | W10 | Far city + precompile | — | planned | wave 2 |
 | W11 | Streaming lidar for laptop bakes | — | planned | wave 1 |
-| W12 | Crashes with mass | — | planned | serial step 4; `TRAFFIC_KNOCK_MS` 24 m/s is the 1994 |
+| W12 | Crashes with mass | Fable | slice 1 landed, `TRAFFIC_SHUNT_MS` / `TRAFFIC_WRECK_MS` / `TRAFFIC_SHUNT_HOLD_S` | the shunt: mass + lane velocity, hold, re-rail. Needs a GPU drive to judge; hazard lamps wait on W7 |
 | W13 | Render loop after slop's | — | planned | serial step 5, with W5 cascades |
 
 ## How to work here (the short version)

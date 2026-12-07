@@ -27,6 +27,7 @@ import { addComponent } from 'bitecs'
 import { ActorWorld, setPhysical, spawnVehicle } from '../actors/actorworld'
 import { hasComponent, removeComponent } from 'bitecs'
 import { Driver } from './traffic'
+import { classifyImpact, laneVelocity, shuntHoldS, shuntPhase } from './contact'
 import { setDetail } from '../../lod/simplify'
 import { dentObject, releaseObject, repairObject } from '../vehicle/dents'
 import type { Impact } from '@apex/engine/physics/world'
@@ -96,6 +97,12 @@ interface Shown {
   lodWant?: number
   /** the build's own sounds, for the crash it is about to have */
   sounds?: SoundOverrides
+  /** W12 (contact.ts): seconds since this car was SHUNTED — a body with mass, stopping, hazards on — or undefined/-1 on rails */
+  shuntT?: number
+  /** how long this shunt holds before the driver tries to drive off */
+  shuntHold?: number
+  /** hazard lamps on (a shunted car); the lamp set reads it */
+  hazards?: boolean
 }
 
 /** A traffic car hit something — the other car, the ground, a prop, the player. For the sound. */
@@ -559,7 +566,11 @@ export class TrafficLayer {
     }
     for (const [s, other] of [[a, true], [b, false]] as const) {
       if (!s) continue
-      if (im.impulse >= T.TRAFFIC_WAKE_NS) this.wake(s, 'impact', im.impulse)
+      // W12: graded by the Δv it gives THIS car, not by a fixed impulse — a nudge dents and drives
+      // on, a shunt becomes a body with mass that is shoved and stops, a wreck is knocked loose
+      const { cls } = classifyImpact(im.impulse, s.massKg, this.contactKnobs())
+      if (cls === 'wreck') this.wake(s, 'impact', im.impulse)
+      else if (cls === 'shunt') this.shunt(s)
       const n = dentObject(s.mesh, im, !other)
       if (n) this.dentedCars.add(s)
       this.stats.dents += n
@@ -585,6 +596,95 @@ export class TrafficLayer {
     setPhysical(this.actors, s.e, 'dynamic', { mass: s.massKg })
     this.wrecks.push(s)
     while (this.wrecks.length > Math.max(1, T.TRAFFIC_WRECKS_MAX)) this.recycle(this.wrecks.shift()!)
+  }
+
+  private contactKnobs() {
+    return { shuntMs: T.TRAFFIC_SHUNT_MS, wreckMs: T.TRAFFIC_WRECK_MS, holdS: T.TRAFFIC_SHUNT_HOLD_S }
+  }
+
+  /**
+   * A SHUNT (contact.ts, W12): a driven car that has been hit hard enough to feel it, but not
+   * hard enough to wreck. It becomes a body with its own mass AND its own lane velocity — so the
+   * solver shoves it by the mass ratio instead of bouncing the player off a wall — braking (the
+   * gentle wake's drag), hazards on, no driver for a few seconds; then `rerail`.
+   */
+  private shunt(s: Shown): void {
+    if (s.wrecked || (s.shuntT ?? -1) >= 0 || !s.body) return
+    // no ground under it means no physics tile there yet: a loose body would fall through
+    if (this.physics && this.physics.groundUnder(s.mesh.position.x, s.mesh.position.z) === null) return
+    const e = s.e
+    const v = laneVelocity(Transform.yaw[e], Vehicle.speed[e])
+    s.body.enable(true)
+    s.body.wake(s.massKg, true)
+    s.body.setVelocity(v.vx, v.vy, v.vz)
+    removeComponent(this.actors.world, e, Driver)
+    Vehicle.speed[e] = 0
+    setPhysical(this.actors, e, 'dynamic', { mass: s.massKg })
+    s.shuntT = 0
+    s.shuntHold = shuntHoldS(e, this.contactKnobs())
+    s.hazards = true
+    s.swerve = s.swerveV = 0
+    this.stats.shunts++
+  }
+
+  /** every shunted car: wait out the hold, then back on rails once it has stopped — or recycled if it is stuck */
+  private stepShunts(dt: number): void {
+    for (const s of this.shown) {
+      if ((s.shuntT ?? -1) < 0 || !s.body) continue
+      s.shuntT = (s.shuntT ?? 0) + dt
+      const st = s.body.state()
+      const phase = shuntPhase(s.shuntT, s.shuntHold ?? T.TRAFFIC_SHUNT_HOLD_S, Math.hypot(st.vx, st.vy, st.vz))
+      if (phase === 'hold') continue
+      this.rerail(s, phase === 'recover')
+    }
+  }
+
+  /**
+   * A shunted car goes back on rails WHERE IT STOPPED — the nearest station of its own road,
+   * within a lane and a half — keeps its dents, and drives off. Off the road, or stuck, it is
+   * hidden and the road respawns it out of sight, as a recycled wreck is.
+   */
+  private rerail(s: Shown, inPlace: boolean): void {
+    if (!s.body) return
+    const e = s.e
+    const road = this.roads[OnRoad.chain[e]]
+    const q = s.body.pose()
+    s.body.rest()
+    s.shuntT = -1
+    s.hazards = false
+    makeDriver(this.actors.world, e, this.rand, { obeyRate: s.obey })
+    SpeedLimit.v[e] = s.limit
+    setPhysical(this.actors, e, 'kinematic')
+    Vehicle.speed[e] = 0
+    s.mesh.rotation.set(0, 0, 0)
+    let placed = false
+    if (inPlace && road) {
+      // the pose is three's frame (x east, z south); the road's is the site's (y north)
+      const along0 = OnRoad.dir[e] ? road.length_m - OnRoad.s[e] : OnRoad.s[e]
+      const best = this.nearestAlong(road, q.x, -q.z, along0)
+      if (best.d2 <= (T.LANE_WIDTH * 1.5) ** 2) {
+        OnRoad.s[e] = OnRoad.dir[e] ? road.length_m - best.along : best.along
+        placed = true
+        this.stats.recovered++
+      }
+    }
+    if (!placed) {
+      OnRoad.s[e] = 0
+      s.hidden = true
+      s.mesh.visible = false
+    }
+  }
+
+  /** the nearest station of a road to a site point, searched ±60 m around `s0` in 2 m steps */
+  private nearestAlong(road: Road, x: number, y: number, s0: number): { along: number; d2: number } {
+    let best = { along: Math.max(0, Math.min(road.length_m, s0)), d2: Infinity }
+    const a0 = Math.max(0, s0 - 60), a1 = Math.min(road.length_m, s0 + 60)
+    for (let a = a0; a <= a1; a += 2) {
+      const p = road.at(a)
+      const d2 = (p.x - x) ** 2 + (p.y - y) ** 2
+      if (d2 < best.d2) best = { along: a, d2 }
+    }
+    return best
   }
 
   /**
@@ -837,7 +937,7 @@ export class TrafficLayer {
     void world
     this.parked = 0
     for (const s of this.shown) {
-      if (s.wrecked) continue
+      if (s.wrecked || (s.shuntT ?? -1) >= 0) continue
       const e = s.e
       // outside the sim cone: hold the place on the road, step nothing. It is beyond the draw
       // distance, so the freeze is invisible, and the step comes back when the eye does.
@@ -944,7 +1044,7 @@ export class TrafficLayer {
   private sinceReproject = 0
 
   /** what the last frame cost, ms, by part — for the perf panel and the bridge */
-  readonly stats = { actorsMs: 0, placeMs: 0, steps: 0, systems: {} as Record<string, number>, dents: 0, dentsReleased: 0, impacts: 0 }
+  readonly stats = { actorsMs: 0, placeMs: 0, steps: 0, systems: {} as Record<string, number>, dents: 0, dentsReleased: 0, impacts: 0, shunts: 0, recovered: 0 }
   /** 0 day, 1 full night. Beams are only drawn on the nearest handful of cars. */
   night = 0
   setNight(n: number): void {
@@ -1060,6 +1160,7 @@ export class TrafficLayer {
       this.reseed()
     }
     const t0 = performance.now()
+    this.stepShunts(dt)
     this.eyeSite.x = eye.x
     this.eyeSite.y = -eye.z
     // the footprint first: the steps below cull against it, so a catch-up burst all uses one shape
@@ -1131,8 +1232,9 @@ export class TrafficLayer {
     if (ranking) this.inView.length = 0
     for (const s of this.shown) {
       const e = s.e
-      if (s.wrecked && s.body) {
-        // a loose body: the mesh follows the solver, and the entity follows the mesh
+      if ((s.wrecked || (s.shuntT ?? -1) >= 0) && s.body) {
+        // a loose body (a wreck, or a shunted car until it is back on rails): the mesh follows
+        // the solver, and the entity follows the mesh
         const q = s.body.pose()
         this.attach(s, true)
         if (ranking && eye) this.inView.push({ s, d2: (eye.x - q.x) ** 2 + (eye.z - q.z) ** 2 })

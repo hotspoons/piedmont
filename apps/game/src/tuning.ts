@@ -535,6 +535,17 @@ export let TRAFFIC_SWERVE_DAMP = 0.55
 export let TRAFFIC_DENTS_MAX = 60
 /** a traffic car hit harder than this (N·s) stops being driven and becomes a loose body */
 export let TRAFFIC_WAKE_NS = 8000
+/**
+ * W12 — CONTACT WITH MASS (game/traffic/contact.ts). A physics hit is graded by the Δv it gives
+ * the car (the pair's impulse over the car's mass): under SHUNT_MS a nudge (a dent, on rails);
+ * from SHUNT_MS a SHUNT — the car becomes a body with its own mass and lane speed, is shoved by
+ * the solver, brakes to a stop with its hazards on for ~SHUNT_HOLD_S, then drives off from where
+ * it stopped; from WRECK_MS a wreck as before (knocked loose for good). Rich, 2026-12-07:
+ * "smashing cars feels very 1994" — the 1994 was the wall under the old threshold.
+ */
+export let TRAFFIC_SHUNT_MS = 1
+export let TRAFFIC_WRECK_MS = 9
+export let TRAFFIC_SHUNT_HOLD_S = 5
 /** the missile: how fast it leaves, how far its blast reaches, and how hard (m/s given to a car at the centre) */
 export let MISSILE_SPEED = 120
 export let MISSILE_RADIUS = 11
@@ -2828,7 +2839,10 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('TRAFFIC_DENSITY', () => TRAFFIC_DENSITY, (v) => (TRAFFIC_DENSITY = v), [0, 1], 0.05, 'traffic on all roads: a world-wide density under the painted zones. 0 lets the level decide; >0 overrides it and puts cars everywhere, live'),
           tune('TRAFFIC_MAX', () => TRAFFIC_MAX, (v) => (TRAFFIC_MAX = v), [0, 2000], 10, 'cap on traffic cars (reload the level)'),
-          tune('TRAFFIC_WAKE_NS', () => TRAFFIC_WAKE_NS, (v) => (TRAFFIC_WAKE_NS = v), [200, 20000], 100, 'a hit harder than this (N·s) knocks a traffic car loose'),
+          tune('TRAFFIC_WAKE_NS', () => TRAFFIC_WAKE_NS, (v) => (TRAFFIC_WAKE_NS = v), [200, 20000], 100, 'a hit harder than this (N·s) knocks a traffic car loose (weapons and blasts; a physics contact is graded by Δv, below)'),
+          tune('TRAFFIC_SHUNT_MS', () => TRAFFIC_SHUNT_MS, (v) => (TRAFFIC_SHUNT_MS = v), [0.2, 8], 0.1, 'a contact that changes a traffic car’s speed by more than this (m/s) is a shunt: it becomes a body with mass, is shoved, brakes, hazards on, then drives off'),
+          tune('TRAFFIC_WRECK_MS', () => TRAFFIC_WRECK_MS, (v) => (TRAFFIC_WRECK_MS = v), [2, 40], 0.5, 'a contact over this Δv (m/s) is a wreck: knocked loose for good'),
+          tune('TRAFFIC_SHUNT_HOLD_S', () => TRAFFIC_SHUNT_HOLD_S, (v) => (TRAFFIC_SHUNT_HOLD_S = v), [1, 20], 0.5, 'how long a shunted driver sits with the hazards on before driving off (± a third)'),
           tune('TRAFFIC_DRAW_M', () => TRAFFIC_DRAW_M, (v) => (TRAFFIC_DRAW_M = v), [100, 3000], 50, 'traffic further than this is simulated, not drawn'),
           tune('TRAFFIC_PHYS_M', () => TRAFFIC_PHYS_M, (v) => (TRAFFIC_PHYS_M = v), [50, 1000], 10, 'traffic further than this has no body in the solver'),
           tune('TRAFFIC_SIM_NEAR', () => TRAFFIC_SIM_NEAR, (v) => (TRAFFIC_SIM_NEAR = v), [100, 2000], 50, 'the always-simulated circle around the eye (keep >= TRAFFIC_DRAW_M)'),

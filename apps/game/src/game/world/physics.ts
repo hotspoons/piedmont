@@ -161,7 +161,13 @@ export interface TrafficBody {
   /** true once `wake` has made it dynamic */
   readonly loose: boolean
   move: (x: number, y: number, z: number, yaw: number) => void
-  wake: (massKg: number) => void
+  /**
+   * From rails to a body. `gentle` is a SHUNT (contact.ts, W12): a car that was driving and has
+   * been hit — low restitution, braking drag, kept flat — rather than a wreck thrown by a blast.
+   */
+  wake: (massKg: number, gentle?: boolean) => void
+  /** set its velocity outright, m/s (a woken car keeps the lane speed it had, not zero) */
+  setVelocity: (vx: number, vy: number, vz: number) => void
   /** back on rails: kinematic again, still, undamaged as far as the solver knows */
   rest: () => void
   /** in or out of the solver. A car 600 m away costs a broad-phase update a step for nothing */
@@ -640,7 +646,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
          * everything else out of its way — and dynamic once something hits it hard: it now has a
          * mass, it bounces (Rich: "elastic collisions"), and it goes where the impulse sends it.
          */
-        wake(massKg) {
+        wake(massKg, gentle = false) {
           if (!alive || loose) return
           loose = true
           body.setBodyType(R.RigidBodyType.Dynamic, true)
@@ -648,10 +654,23 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
           // and a blast in this step would find a body that weighs nothing and give it nothing
           body.setAdditionalMass(massKg, true)
           collider.setMass(0)
-          collider.setRestitution(0.45)
-          collider.setFriction(0.9)
-          body.setAngularDamping(0.6)
-          body.setLinearDamping(0.05)
+          if (gentle) {
+            // a SHUNT: steel on steel barely bounces, the driver is on the brakes, and a car stays a
+            // car (no tumble) — the solver's own mass ratio does the shoving
+            collider.setRestitution(0.15)
+            collider.setFriction(0.9)
+            body.setAngularDamping(3)
+            body.setLinearDamping(0.8)
+          } else {
+            collider.setRestitution(0.45)
+            collider.setFriction(0.9)
+            body.setAngularDamping(0.6)
+            body.setLinearDamping(0.05)
+          }
+        },
+        setVelocity(vx, vy, vz) {
+          if (!alive || !loose) return
+          body.setLinvel({ x: vx, y: vy, z: vz }, true)
         },
         rest() {
           if (!alive || !loose) return
