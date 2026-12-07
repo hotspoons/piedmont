@@ -40,6 +40,68 @@ const ROOFS: [number, number, number][] = [
   [0.38, 0.28, 0.24],
 ]
 
+/**
+ * W4a (PLAN-CITY-SWARM): a wall colour per building WITHIN ITS KIND, when no texture library is
+ * reachable (the DC shots: every block the same pale cream — "every building is the same pale
+ * box"). The kind is read from the massing itself, which any bake has: a tower is curtain wall
+ * or precast, a block is limestone, brick, brownstone or concrete, a low-rise is brick or
+ * painted brick, a house keeps the siding palette above. Not a city's palette — a size's; the
+ * style classifier that reads OSM tags (W4a proper) chooses the family and leaves the pick.
+ */
+const FAMILY_TOWER: [number, number, number][] = [
+  [0.52, 0.60, 0.66], // blue-grey glass
+  [0.64, 0.63, 0.60], // concrete
+  [0.36, 0.34, 0.31], // bronze glass
+  [0.74, 0.74, 0.72], // white precast
+  [0.58, 0.56, 0.52], // granite
+]
+const FAMILY_BLOCK: [number, number, number][] = [
+  [0.76, 0.72, 0.62], // limestone
+  [0.70, 0.60, 0.46], // buff brick
+  [0.56, 0.35, 0.29], // red brick
+  [0.60, 0.60, 0.58], // concrete grey
+  [0.68, 0.60, 0.56], // pink granite
+  [0.50, 0.38, 0.32], // brownstone
+  [0.72, 0.68, 0.60], // sandstone
+]
+const FAMILY_LOWRISE: [number, number, number][] = [
+  [0.56, 0.35, 0.29], // red brick
+  [0.74, 0.72, 0.68], // painted brick, white
+  [0.50, 0.38, 0.32], // brownstone
+  [0.70, 0.60, 0.46], // buff brick
+  [0.76, 0.70, 0.58], // cream stucco
+  [0.42, 0.44, 0.46], // painted brick, slate
+]
+const ROOFS_FLAT: [number, number, number][] = [
+  [0.30, 0.30, 0.30], // tar
+  [0.48, 0.46, 0.42], // gravel
+  [0.56, 0.56, 0.54], // pale membrane
+  [0.36, 0.34, 0.32],
+]
+
+/** which family a massing belongs to, from what every bake has: its height and footprint */
+export function wallFamily(h: number, areaM2: number): 'tower' | 'block' | 'lowrise' | 'house' {
+  if (h >= 40) return 'tower'
+  if (h >= 18 || areaM2 >= 1500) return 'block'
+  if (h >= 9 || areaM2 >= 400) return 'lowrise'
+  return 'house'
+}
+
+/** the wall colour: the family's pick by the seed, with a ±6 % lightness jitter so neighbours differ */
+export function wallFor(h: number, areaM2: number, seed: number): [number, number, number] {
+  const fam = wallFamily(h, areaM2)
+  const list = fam === 'tower' ? FAMILY_TOWER : fam === 'block' ? FAMILY_BLOCK : fam === 'lowrise' ? FAMILY_LOWRISE : WALLS
+  const c = list[Math.floor(seed * list.length) % list.length]
+  const jitter = 1 + ((seed * 7919) % 1 - 0.5) * 0.12
+  return [Math.min(1, c[0] * jitter), Math.min(1, c[1] * jitter), Math.min(1, c[2] * jitter)]
+}
+
+/** the roof colour: flat roofs on anything but a house */
+export function roofFor(h: number, areaM2: number, seed: number): [number, number, number] {
+  const list = wallFamily(h, areaM2) === 'house' ? ROOFS : ROOFS_FLAT
+  return list[Math.floor(seed * list.length) % list.length]
+}
+
 /** A footprint's minimum rotated rectangle, as the bake emits it. */
 export interface MassRect {
   yaw_deg: number
@@ -209,10 +271,12 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
     const cw = signedArea(ring) < 0
     const r = cw ? [...ring].reverse() : ring
     const seed = hash2(r[0][0], r[0][1])
+    // the ENTRY every vertex remembers (0..6 a wall, 100 + 0..3 a roof) is what a style swap
+    // recolours by (buildings.ts); the colour drawn by default is the building's kind's (W4a)
     const wi = Math.floor(seed * WALLS.length) % WALLS.length
     const ri = Math.floor(hash2(r[0][1], r[0][0]) * ROOFS.length) % ROOFS.length
-    const wall = WALLS[wi]
-    const roof = ROOFS[ri]
+    const wall = wallFor(h, bd.area ?? 0, seed)
+    const roof = roofFor(h, bd.area ?? 0, hash2(r[0][1], r[0][0]))
     let wallLayer = -1
     let roofLayer = -1
     const fc = pool?.facades && bd.fslot !== undefined && bd.fslot >= 0 ? pool.facades.classes[bd.fslot] : null

@@ -24,6 +24,9 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
 const errors = []
 page.on('pageerror', (e) => errors.push(`page: ${e.message}`))
 page.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 400)) })
+// the world's own boot and street lines, so a shot comes with what the loader said it built
+const notes = []
+page.on('console', (m) => { if (/^\[(boot|street|pump|grade)\]/.test(m.text())) notes.push(m.text().slice(0, 300)) })
 mkdirSync('shots', { recursive: true })
 
 let slug = null
@@ -45,11 +48,36 @@ try {
   }, { tune, at })
   const shoot = async (name, time) => {
     await page.evaluate((t) => globalThis.piedmont.time.setLocal(undefined, t, 'America/New_York'), time)
+    // LOOK_HIDE='strip,buildings': hide every object whose name matches, to see what a frame is made of
+    if (process.env.LOOK_HIDE) {
+      await page.evaluate((pats) => {
+        const res = pats.split(',').map((s) => new RegExp(s.trim(), 'i'))
+        let n = 0
+        globalThis.piedmont.scene.traverse((o) => { if (res.some((r) => r.test(o.name || ''))) { o.visible = false; n++ } })
+        console.log(`[boot] look-check hid ${n} objects matching ${pats}`)
+      }, process.env.LOOK_HIDE)
+    }
     await page.waitForTimeout(settle)
     const info = await page.evaluate(() => {
       const p = globalThis.piedmont
       const g = p.site.graded?.()
-      return { sun: p.time.sun?.(), cone: g?.cone, composer: !!p.composer, passes: p.composer?.passes?.map((x) => x.constructor.name) }
+      // the biggest meshes drawn in this frame, so a shot says what it is a picture OF
+      const meshes = []
+      p.scene?.traverse?.((o) => { if (o.visible && o.geometry?.attributes?.position) meshes.push([o.name || '(unnamed)', o.geometry.attributes.position.count]) })
+      meshes.sort((a, b) => b[1] - a[1])
+      // what is under a few fixed pixels of the frame, so a shot says what it is a picture OF
+      const hits = {}
+      const T3 = p.THREE
+      if (T3 && p.camera) {
+        const rc = new T3.Raycaster()
+        rc.layers.enableAll()
+        for (const [nm, px, py] of [['topRight', 1000, 160], ['midRight', 900, 300], ['midLeft', 300, 300], ['centre', 640, 360]]) {
+          rc.setFromCamera(new T3.Vector2((px / 1280) * 2 - 1, -(py / 720) * 2 + 1), p.camera)
+          const h = rc.intersectObjects(p.scene.children, true)[0]
+          hits[nm] = h ? `${h.object.name || h.object.type}@${h.distance.toFixed(0)}m` : null
+        }
+      }
+      return { sun: p.time.sun?.(), cone: g?.cone, composer: !!p.composer, passes: p.composer?.passes?.map((x) => x.constructor.name), meshes: meshes.length, biggest: meshes.slice(0, 8).map((m) => `${m[0]}:${m[1]}`), buildings: p.site.buildingStats, hits }
     })
     console.log(`${name}: ${JSON.stringify(info)}`)
     await page.screenshot({ path: `shots/${slug}-${name}.png` })
@@ -61,6 +89,7 @@ try {
   errors.push(`look-check: ${e.message.split('\n')[0]}`)
 }
 await browser.close()
+for (const n of notes) console.log(`NOTE   ${n}`)
 for (const e of errors) console.log(`ERROR  ${e}`)
 if (slug && errors.length === 0) {
   console.log(`look-check: OK — shots/${slug}-day.png and shots/${slug}-night.png`)

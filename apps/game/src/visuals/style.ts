@@ -36,8 +36,9 @@ export interface StyleDef {
   /** 0 = the photo as shot, 1 = greyscale under the ground tint */
   desaturate: number
   water: { stream: THREE.Color; still: THREE.Color; sea: THREE.Color; opacityBias: number; look?: string }
-  walls: [number, number, number][]
-  roofs: [number, number, number][]
+  /** the building palettes a style paints by entry — or null to leave each building the colour its massing chose (W4a) */
+  walls: [number, number, number][] | null
+  roofs: [number, number, number][] | null
   /** road paint: the centre line and the edge line */
   paint: { centre: THREE.Color; edge: THREE.Color }
 }
@@ -55,8 +56,11 @@ export const STYLE: Record<Style, StyleDef> = {
     name: 'realistic',
     desaturate: 0,
     water: { stream: c(0x3d6b73), still: c(0x46707a), sea: c(0x2f5d6b), opacityBias: 0 },
-    walls: REAL_WALLS,
-    roofs: REAL_ROOFS,
+    // null: each building keeps the colour its massing chose for its kind (massing.ts wallFor).
+    // REAL_WALLS used to be painted over everything here, which is why every DC block was the
+    // same pale cream whatever the massing picked (2026-12-07).
+    walls: null,
+    roofs: null,
     paint: { centre: c(0xf2c400), edge: c(0xf2f2ee) },
   },
   // Not Crofton. Violet and teal canopies over lilac turf, whitewash and pale stone under slate

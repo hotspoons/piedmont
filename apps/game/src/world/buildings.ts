@@ -294,7 +294,7 @@ async function dressArrays(list: { bd: Footprint; base: number; street: [number,
   return { pos: Float32Array.from(dg.pos), col: Float32Array.from(dg.col), idx: Uint32Array.from(dg.idx), pane: Float32Array.from(dg.pane), paneSize: Float32Array.from(dg.paneSize), dressed }
 }
 
-export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; recolour: (walls: [number, number, number][], roofs: [number, number, number][]) => void }> {
+export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }> {
   const group = new THREE.Group()
   group.name = 'buildings'
   const list = manifest.buildings ?? []
@@ -375,7 +375,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   }
   buildTiming.dressMs += performance.now() - tDress0
 
-  let recolour = (_w: [number, number, number][], _r: [number, number, number][]) => {}
+  let recolour = (_w: [number, number, number][] | null, _r: [number, number, number][] | null) => {}
   const tn = performance.now()
   if (mass.idx.length) {
     const geo = new THREE.BufferGeometry()
@@ -398,15 +398,26 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     mesh.name = 'buildings:massing'
     group.add(mesh)
     // a style swaps the palettes: every vertex remembers which entry it drew, so this is one
-    // pass over the colour attribute and no geometry — and a textured vertex is left alone
+    // pass over the colour attribute and no geometry — and a textured vertex is left alone.
+    // NULL palettes RESTORE the colours the massing built with (W4a: a colour per building within
+    // its kind, massing.ts `wallFor`); the realistic style passes null, so it no longer paints
+    // every block the same seven sidings on load.
     const pal = mass.pal
     const lay = mass.lay
+    const asBuilt = (colAttr.array as Float32Array).slice()
     recolour = (walls, roofs) => {
       const arr = colAttr.array as Float32Array
       for (let i = 0; i < pal.length; i++) {
         if (lay[i] >= 0) continue
         const k = pal[i]
-        const e = k >= 100 ? roofs[(k - 100) % roofs.length] : walls[k % walls.length]
+        const list = k >= 100 ? roofs : walls
+        if (!list) {
+          arr[i * 3] = asBuilt[i * 3]
+          arr[i * 3 + 1] = asBuilt[i * 3 + 1]
+          arr[i * 3 + 2] = asBuilt[i * 3 + 2]
+          continue
+        }
+        const e = k >= 100 ? list[(k - 100) % list.length] : list[k % list.length]
         arr[i * 3] = e[0]
         arr[i * 3 + 1] = e[1]
         arr[i * 3 + 2] = e[2]

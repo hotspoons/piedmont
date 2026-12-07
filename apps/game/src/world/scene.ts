@@ -3928,13 +3928,13 @@ if (uLodOn > 0.5) {
   // of the file and the probes expect; its stats accumulate as cells arrive.
   const buildingsGroup = new THREE.Group()
   buildingsGroup.name = 'buildings'
-  const builtParts: { recolour: (walls: [number, number, number][], roofs: [number, number, number][]) => void }[] = []
-  let palette: { walls: [number, number, number][]; roofs: [number, number, number][] } | null = null
+  const builtParts: { recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }[] = []
+  let palette: { walls: [number, number, number][] | null; roofs: [number, number, number][] | null } | null = null
   const built = {
     group: buildingsGroup,
     stats: { count: 0, gabled: 0, fromLidar: 0, dressed: 0 },
-    recolour: (walls: [number, number, number][], roofs: [number, number, number][]) => {
-      palette = { walls, roofs }
+    recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => {
+      palette = walls || roofs ? { walls, roofs } : null // null palettes: as built, nothing to re-apply to a new cell
       for (const p of builtParts) p.recolour(walls, roofs)
     },
   }
