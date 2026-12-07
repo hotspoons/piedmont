@@ -48,6 +48,8 @@ try {
   }, { tune, at })
   const shoot = async (name, time) => {
     await page.evaluate((t) => globalThis.piedmont.time.setLocal(undefined, t, 'America/New_York'), time)
+    // LOOK_EVAL='piedmont.scene.environmentIntensity = 0': run this in the page before the frame
+    if (process.env.LOOK_EVAL) await page.evaluate((src) => new Function('piedmont', src)(globalThis.piedmont), process.env.LOOK_EVAL)
     // LOOK_HIDE='strip,buildings': hide every object whose name matches, to see what a frame is made of
     if (process.env.LOOK_HIDE) {
       await page.evaluate((pats) => {
@@ -77,7 +79,17 @@ try {
           hits[nm] = h ? `${h.object.name || h.object.type}@${h.distance.toFixed(0)}m` : null
         }
       }
-      return { sun: p.time.sun?.(), cone: g?.cone, composer: !!p.composer, passes: p.composer?.passes?.map((x) => x.constructor.name), meshes: meshes.length, biggest: meshes.slice(0, 8).map((m) => `${m[0]}:${m[1]}`), buildings: p.site.buildingStats, hits }
+      // the first massing mesh's vertex colours and material, so a white block can be blamed on the right thing
+      let massing = null
+      p.scene?.traverse?.((o) => {
+        if (massing || o.name !== 'buildings:massing') return
+        const c = o.geometry.attributes.color?.array
+        const step = c ? Math.max(3, Math.floor(c.length / 8 / 3) * 3) : 3
+        const samples = []
+        if (c) for (let i = 0; i < c.length && samples.length < 8; i += step) samples.push([c[i], c[i + 1], c[i + 2]].map((v) => +v.toFixed(2)).join(','))
+        massing = { n: o.geometry.attributes.position.count, samples, vertexColors: o.material.vertexColors, key: o.material.customProgramCacheKey?.(), color: o.material.color?.getHexString?.() }
+      })
+      return { sun: p.time.sun?.(), cone: g?.cone, composer: !!p.composer, passes: p.composer?.passes?.map((x) => x.constructor.name), meshes: meshes.length, biggest: meshes.slice(0, 8).map((m) => `${m[0]}:${m[1]}`), buildings: p.site.buildingStats, hits, massing }
     })
     console.log(`${name}: ${JSON.stringify(info)}`)
     await page.screenshot({ path: `shots/${slug}-${name}.png` })

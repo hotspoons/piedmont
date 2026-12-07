@@ -118,7 +118,8 @@ async function texturePoolMaterial(mat: THREE.MeshStandardMaterial, pool: Textur
           vec3 n = abs(normalize(vPoolNrm));
           vec2 puv = n.y > 0.5 ? vPoolPos.xz : (n.x > n.z ? vec2(vPoolPos.z, vPoolPos.y) : vec2(vPoolPos.x, vPoolPos.y));
           vec4 pc = texture(poolMap, vec3(puv / m, vLayer));
-          diffuseColor *= vec4(pc.rgb, 1.0);
+          // the map REPLACES the palette colour (the vertex colour is the fallback for a map that never loaded)
+          diffuseColor.rgb = pc.rgb;
         }`,
       )
   }

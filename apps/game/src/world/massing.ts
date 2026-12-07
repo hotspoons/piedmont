@@ -236,13 +236,14 @@ function carveRects(ring: [number, number][], cx: number, cy: number, ux: number
 /** A fresh-vertex triangle in SITE coords, projected to world. Every massing vertex is unique. */
 function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, colour: [number, number, number], pal: number, layer: number, wall?: { s: [number, number, number]; w: number; h: number; base: number }) {
   const k = b.pos.length / 3
-  const textured = layer >= 0
   const v = [[ax, ay, az], [cx, cy, cz], [dx, dy, dz]]
   v.forEach(([x, y, z], i) => {
     b.pos.push(WX(x, y, z), WY(x, y, z), WZ(x, y, z))
-    // a textured face is drawn white under its map; the palette colour would tint the bricks
-    if (textured) b.col.push(1, 1, 1)
-    else b.col.push(colour[0], colour[1], colour[2])
+    // the palette colour on EVERY face. A textured face's shader REPLACES it with the map
+    // (buildings.ts texturePoolMaterial, facadesrt.ts), so the bricks are not tinted — and when
+    // the map cannot load (no asset library in `just dev`: every DC block drew white for weeks,
+    // 2026-12-07) the colour the massing chose is what stands, not white.
+    b.col.push(colour[0], colour[1], colour[2])
     b.pal.push(pal)
     b.lay.push(layer)
     if (wall) b.fw.push(wall.s[i], wall.w, wall.h, wall.base)
