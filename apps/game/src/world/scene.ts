@@ -39,6 +39,7 @@ import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets
 import { buildPower } from './power'
 import { buildBarriers, buildFurniture, buildSidewalks, sidewalkCover } from './furniture'
 import { urbanIndex } from './streetsection'
+import { buildStreetKit } from './streetkit'
 import { buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBars, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { buildParking, parkingCover } from './parking'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
@@ -4175,6 +4176,8 @@ if (uLodOn > 0.5) {
     blades: Awaited<ReturnType<typeof buildBlades>>
     crosswalks: Awaited<ReturnType<typeof buildCrosswalks>>
     arrows: Awaited<ReturnType<typeof buildLaneArrows>>
+    /** the street's objects from OSM nodes (streetkit.ts, W2) */
+    kit: ReturnType<typeof buildStreetKit>
   } | null = null
   /**
    * One cell's street furniture, on the pump's budget.
@@ -4208,14 +4211,18 @@ if (uLodOn > 0.5) {
     stopbarsG.group.add(crosswalksG.group)
     stopbarsG.group.add(arrowsG.group)
     const bladesG = await wrap('street: blades', () => buildBlades(m, groundAtWorld, edgeDistanceWorld))
+    // W2: lamps, benches, bins, hydrants, bollards, bus stops, Metro entrances… at their OSM positions
+    const kitG = await wrap('street: kit', () => buildStreetKit(m, groundAtWorld))
+    if (first && Object.keys(kitG.counts).length) console.info(`[street] kit: ${Object.entries(kitG.counts).map(([k, n]) => `${n} ${k}`).join(', ')}; no shape yet for ${Object.entries(kitG.skipped).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing'}`)
     signalTicks.push(signalsG.tick)
     if (!streetRoot) {
       streetRoot = {
         power: powerG, furniture: furnitureG, parking: parkingG, barriers: barriersG, sidewalks: sidewalksG,
-        signals: signalsG, stopbars: stopbarsG, blades: bladesG, crosswalks: crosswalksG, arrows: arrowsG,
+        signals: signalsG, stopbars: stopbarsG, blades: bladesG, crosswalks: crosswalksG, arrows: arrowsG, kit: kitG,
       }
-      group.add(powerG.group, furnitureG.group, parkingG.group, barriersG.group, sidewalksG.group, signalsG.group, stopbarsG.group, bladesG.group)
+      group.add(powerG.group, furnitureG.group, parkingG.group, barriersG.group, sidewalksG.group, signalsG.group, stopbarsG.group, bladesG.group, kitG.group)
     } else {
+      streetRoot.kit.group.add(kitG.group)
       streetRoot.power.group.add(powerG.group)
       streetRoot.furniture.group.add(furnitureG.group)
       streetRoot.parking.group.add(parkingG.group)

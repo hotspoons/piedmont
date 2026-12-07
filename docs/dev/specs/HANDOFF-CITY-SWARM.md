@@ -7,6 +7,18 @@ this, then the plan, then [AGENTS.md](../../../AGENTS.md). The older project-wid
 
 ## Log (newest first)
 
+- **2026-12-07, W2 slice 1: the street kit** (Fable). `world/streetkit.ts` stands the
+  `street` array up: one merged vertex-coloured geometry per kind (a Washington-style post
+  lamp with a glowing globe, a park bench, a bin, a hydrant, a bollard, an inverted-U bike
+  rack, a USPS box, a bus-stop pole and sign, a **Metro entrance** — stairwell walls and the
+  brown pylon with a glowing cap — a flagpole with its flag, a statue on a plinth, a fountain,
+  a cabinet, a meter), instanced per cell at the OSM position on the ground, yaw from the
+  `direction` tag else hashed from the id, pole heights from `h_m`. The globes and pylon caps
+  glow with the windows' `uWindowNight`. Hooked into `addStreet` beside the furniture;
+  `[street] kit:` logs the counts once; trees/shrubs (W3a) and kerbs (W1) are skipped by
+  design. 4 tests. The kinds are plain primitives on purpose: a proper model replaces a kind's
+  geometry in `shapes()` without touching the placing.
+
 - **2026-12-07, W12 slice 1: the shunt** (Fable). Why car-on-car felt like 1994, from the code:
   a traffic car was a kinematic box (infinite mass) until a hit over `TRAFFIC_WAKE_NS` 8 000 N·s
   (~12 mph into 1.5 t), then a wreck for good with a 0.55 lift. No middle. Now
@@ -101,7 +113,7 @@ in progress (branch) · landed (commit, knob) · measured (numbers).
 |---|---|---|---|---|
 | W0 | Measure on a GPU | Rich | planned | rig at 134 m/s on dc-core, each October knob toggled, p50/p99 |
 | W1 | City street: kerb, sidewalk, verge | Fable | landed (`148aadf` + W1b), `URBAN_STREETS` | urban = block frontage; kerbed; paved past the kerb unless GREEN landuse. Suburban regression shot still owed; the kerb-line API (`kerbAt`) for W2/W3 not yet written |
-| W2 | Street furniture from OSM | Fable | data landed | the `street` array reaches every cell manifest (2026-12-07); the meshes are next, after W1's kerb line |
+| W2 | Street furniture from OSM | Fable | slice 1 landed | `streetkit.ts` stands 15 kinds as plain instanced primitives at their OSM positions; glow at night. Next: real models per kind, fill rules where OSM is silent, light pools on the pavement, pixel-size culling |
 | W3a | Street trees from the data | Fable | data landed | 1 963 `kind: tree` points in dc-core's `street`; planting is next; then why the global canopy did not fill DC |
 | W3b | The trees' look | Fable | slice 1 landed, `LEAF_TRANS` | translucency on the near canopies; impostor cards, leaf atlas, crown geometry, understory still to do |
 | W4a | Building style classifier + palettes | — | planned | wave 1; pure TS with tests |
