@@ -451,11 +451,20 @@ FEATURE_FILTERS = [
     "way[tourism]",
     "way[office]",
     "way[leisure]",
-    "node[natural=tree]",
+    # the street's objects (export.py `_street`, docs/dev/specs/PLAN-CITY-SWARM.md): downtown DC
+    # maps 1 963 street trees, 191 lamps, 272 benches, 82 bins, 128 bollards, 36 flagpoles and
+    # ~90 statues in 1.2 km — and until 2026-12-07 no subway entrance at all, because only
+    # `way[railway]` was asked for
+    'node[natural~"^(tree|shrub)$"]',
     "node[power]",
-    'node[highway~"^(street_lamp|traffic_signals|motorway_junction|crossing|stop|give_way)$"]',
+    'node[highway~"^(street_lamp|traffic_signals|motorway_junction|crossing|stop|give_way|bus_stop)$"]',
     "node[barrier]",
-    'node[man_made~"^(tower|mast|flagpole|water_tower|utility_pole|street_cabinet)$"]',
+    'node[man_made~"^(tower|mast|flagpole|water_tower|utility_pole|street_cabinet|manhole|monument|obelisk)$"]',
+    'node[railway~"^(subway_entrance|station|halt|tram_stop)$"]',
+    "node[emergency=fire_hydrant]",
+    "node[historic]",
+    "node[leisure=picnic_table]",
+    "node[advertising]",
 ]
 
 

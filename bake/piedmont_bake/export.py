@@ -948,6 +948,135 @@ def _barriers(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
     return out
 
 
+#: OSM point tags -> the kind of street object the viewer draws (PLAN-CITY-SWARM W2/W3). First match
+#: wins, so `tourism=artwork` + `historic=memorial` is an artwork. A closed vocabulary: a kind the
+#: viewer has no mesh for yet is a count in the manifest, never a crash.
+STREET_KINDS: list[tuple[str, str, str]] = [
+    ("natural", "tree", "tree"),
+    ("natural", "shrub", "shrub"),
+    ("highway", "street_lamp", "lamp"),
+    ("highway", "bus_stop", "bus_stop"),
+    ("railway", "subway_entrance", "subway_entrance"),
+    ("railway", "station", "station"),
+    ("railway", "halt", "station"),
+    ("railway", "tram_stop", "tram_stop"),
+    ("amenity", "bench", "bench"),
+    ("amenity", "waste_basket", "bin"),
+    ("amenity", "recycling", "bin"),
+    ("amenity", "bicycle_parking", "bike_rack"),
+    ("amenity", "post_box", "post_box"),
+    ("amenity", "vending_machine", "vending"),
+    ("amenity", "parking_meter", "meter"),
+    ("amenity", "telephone", "phone"),
+    ("amenity", "drinking_water", "fountain"),
+    ("amenity", "fountain", "fountain"),
+    ("amenity", "clock", "clock"),
+    ("emergency", "fire_hydrant", "hydrant"),
+    ("barrier", "bollard", "bollard"),
+    ("barrier", "cycle_barrier", "bollard"),
+    ("barrier", "kerb", "kerb"),
+    ("man_made", "flagpole", "flagpole"),
+    ("man_made", "manhole", "manhole"),
+    ("man_made", "street_cabinet", "cabinet"),
+    ("man_made", "monument", "monument"),
+    ("man_made", "obelisk", "monument"),
+    ("tourism", "artwork", "artwork"),
+    ("historic", "memorial", "memorial"),
+    ("historic", "monument", "monument"),
+    ("leisure", "picnic_table", "picnic_table"),
+    ("advertising", "billboard", "billboard"),
+    ("advertising", "column", "billboard"),
+]
+#: the tags carried per object; everything else is dropped, a manifest is not an OSM mirror
+STREET_TAGS = (
+    "name", "ref", "genus", "species", "leaf_type", "leaf_cycle", "diameter_crown", "circumference",
+    "denotation", "lamp_type", "lamp_mount", "support", "direction", "backrest", "material", "colour",
+    "capacity", "shelter", "bench", "artwork_type", "memorial", "kerb", "tactile_paving", "wheelchair",
+    "subject", "inscription", "operator", "bollard", "covered", "fire_hydrant:type", "station",
+    "subway", "light_rail", "entrance", "network",
+)
+
+
+def street_kind(tags: dict) -> str | None:
+    """The `STREET_KINDS` kind of an OSM node's tags, or None when it is not a street object."""
+    for key, val, kind in STREET_KINDS:
+        if tags.get(key) == val:
+            return kind
+    return None
+
+
+def _tag_m(v) -> float | None:
+    """An OSM length tag (`height=12`, `est_height=10 m`, `diameter_crown=8.5`) in metres, or None."""
+    if v is None:
+        return None
+    try:
+        return float(str(v).rstrip("m ").strip())
+    except ValueError:
+        return None
+
+
+def _street(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
+    """The street's objects: every OSM node `street_kind` names, in site metres on the DEM.
+
+    Rich, 2026-12-07: "is there data we aren't using, like subway and plant markers on OSM? If so
+    we need to prioritise getting this in." Downtown DC maps its street trees (1 963 in dc-core),
+    lamps, benches, bins, hydrants, bollards, flagpoles, statues and subway entrances; slop-newyork
+    had to take the same things from NYC's own datasets. One tiled array (`street`), one closed
+    vocabulary of kinds, a few tags each; the viewer decides what to stand there (W2 furniture,
+    W3 trees of docs/dev/specs/PLAN-CITY-SWARM.md). `h_m` is `height` then `est_height`;
+    `crown_m` is `diameter_crown`.
+    """
+    gj_p = site_dir / "osm.geojson"
+    if not gj_p.exists():
+        return []
+    import rasterio
+
+    dem_p = site_dir / "dem_1m.tif"
+    src = rasterio.open(dem_p) if dem_p.exists() else None
+    x0, y0, x1, y1 = bbox
+    found: list[tuple[str, str | None, float, float, dict]] = []
+    for f in json.loads(gj_p.read_text())["features"]:
+        if f["geometry"]["type"] != "Point":
+            continue
+        p = f["properties"]
+        kind = street_kind(p)
+        if kind is None:
+            continue
+        try:
+            x, y = frame.from_wgs(*f["geometry"]["coordinates"][:2])
+        except Exception:
+            continue
+        if not (x0 <= x <= x1 and y0 <= y <= y1):
+            continue
+        found.append((kind, f.get("id"), float(x), float(y), p))
+    if not found:
+        if src is not None:
+            src.close()
+        return []
+    pts = np.array([[x, y] for _, _, x, y, _ in found])
+    if src is not None:
+        zs = np.array([v[0] for v in src.sample([(float(x), float(y)) for x, y in pts])], dtype=float)
+        zs[(zs < -9000) | ~np.isfinite(zs)] = 0.0
+        src.close()
+    else:
+        zs = np.zeros(len(pts))
+    cols = _enu_cols(frame, pts, zs)
+    out: list[dict] = []
+    for (kind, fid, _, _, p), (ex, ny, z) in zip(found, cols):
+        tags = {k: str(p[k]) for k in STREET_TAGS if p.get(k) not in (None, "")}
+        entry: dict = {"kind": kind, "id": fid, "x": ex, "y": ny, "z": z}
+        h = _tag_m(p.get("height")) or _tag_m(p.get("est_height"))
+        if h is not None:
+            entry["h_m"] = round(h, 2)
+        crown = _tag_m(p.get("diameter_crown"))
+        if crown is not None:
+            entry["crown_m"] = round(crown, 2)
+        if tags:
+            entry["tags"] = tags
+        out.append(entry)
+    return out
+
+
 def _paths(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict[str, list[dict]]:
     """The three non-carriageway ways on the ground: sidewalks, trails, and railways.
 
@@ -1384,6 +1513,7 @@ _TILE_KEY = {
     "signs": lambda f: (f.get("x"), f.get("y")),
     "bars": lambda f: (f.get("x"), f.get("y")),
     "pois": lambda f: (f.get("x"), f.get("y")),
+    "street": lambda f: (f.get("x"), f.get("y")),
     "list": lambda f: (f.get("x"), f.get("y")),       # intersections
     "faces": _cut_xy,                                   # cuts: the first station's toe
     # bare polylines / rings, no wrapper object
@@ -1395,7 +1525,7 @@ _TILE_KEY = {
 #: only their listed sub-arrays are tiled (a top-level `summary`/`counts` stays in the manifest).
 #: This is the ONE list a new streamed array is added to, on the bake side and in the backfill.
 TILED_FLAT = ("buildings", "sidewalks", "trails", "rail", "driveways", "barriers", "parking",
-              "landuse", "pois",
+              "landuse", "pois", "street",
               "branches", "stubs", "siblings", "sidewalk_zones")
 TILED_NESTED = {"power": ("lines", "supports"), "signals": ("masts", "signs", "bars"),
                 "water": ("lines", "areas"), "cuts": ("faces",), "rock": ("polygons",),
@@ -1404,7 +1534,7 @@ TILED_NESTED = {"power": ("lines", "supports"), "signals": ("masts", "signs", "b
 #: that group per cell; `_load_tiled` reads whatever a tree already has, so old and new trees mix.
 TILED_ACTIVE = ("buildings", "sidewalks", "trails", "rail", "parking", "barriers", "power", "signals",
                 "driveways", "siblings", "stubs", "intersections", "branches",
-                "cuts", "rock", "sidewalk_zones", "water", "landuse", "pois")
+                "cuts", "rock", "sidewalk_zones", "water", "landuse", "pois", "street")
 
 
 def _tile_arrays(out: dict) -> dict:
@@ -1958,6 +2088,8 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         parking = _parking(site_dir, frame, ox, oy, bbox)
     with progress.heartbeat("ways", "barriers"):
         barriers = _barriers(site_dir, frame, ox, oy, bbox)
+    with progress.heartbeat("ways", "street"):
+        street = _street(site_dir, frame, ox, oy, bbox)
     out = {
         "slug": site["slug"],
         "ident": site.get("ident"),
@@ -2000,6 +2132,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         "signals": signals,
         "parking": parking,
         "barriers": barriers,
+        "street": street,
         "sidewalks": paths["sidewalks"],
         "trails": paths["trails"],
         "rail": paths["rail"],

@@ -4086,6 +4086,7 @@ if (uLodOn > 0.5) {
         supports: manifest.power.supports.filter((s) => keep(s.x, s.y)),
       } : null,
       intersections: ix ? { ...ix, list: ix.list.filter((n) => keep(n.x, n.y) || n.corners.some((c) => keep(c.x, c.y))) } : ix,
+      street: (manifest.street ?? []).filter((p) => keep(p.x, p.y)),
     }
   }
   // A branch-segment grid, built ONCE, so an OSM crossing node only tests the few segments near it
@@ -4210,13 +4211,13 @@ if (uLodOn > 0.5) {
   // (`xByNode`) need the whole intersection list. They are bucketed here — once — and merged with
   // the tile, so a far cell still gets the driveways and junctions that fall in it.
   const CELL = 1000
-  type Bucket = { masts: NonNullable<Manifest['signals']>['masts']; signs: NonNullable<Manifest['signals']>['signs']; bars: NonNullable<NonNullable<Manifest['signals']>['bars']>; parking: NonNullable<Manifest['parking']>; barriers: NonNullable<Manifest['barriers']>; sidewalks: NonNullable<Manifest['sidewalks']>; trails: NonNullable<Manifest['trails']>; rail: NonNullable<Manifest['rail']>; driveways: NonNullable<Manifest['driveways']>; lines: NonNullable<Manifest['power']>['lines']; supports: NonNullable<Manifest['power']>['supports']; intersections: NonNullable<Manifest['intersections']>['list'] }
+  type Bucket = { masts: NonNullable<Manifest['signals']>['masts']; signs: NonNullable<Manifest['signals']>['signs']; bars: NonNullable<NonNullable<Manifest['signals']>['bars']>; parking: NonNullable<Manifest['parking']>; barriers: NonNullable<Manifest['barriers']>; sidewalks: NonNullable<Manifest['sidewalks']>; trails: NonNullable<Manifest['trails']>; rail: NonNullable<Manifest['rail']>; driveways: NonNullable<Manifest['driveways']>; lines: NonNullable<Manifest['power']>['lines']; supports: NonNullable<Manifest['power']>['supports']; intersections: NonNullable<Manifest['intersections']>['list']; street: NonNullable<Manifest['street']> }
   const buckets = new Map<string, Bucket>()
   const bucket = (x: number, y: number): Bucket => {
     const k = `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`
     let b = buckets.get(k)
     if (!b) {
-      b = { masts: [], signs: [], bars: [], parking: [], barriers: [], sidewalks: [], trails: [], rail: [], driveways: [], lines: [], supports: [], intersections: [] }
+      b = { masts: [], signs: [], bars: [], parking: [], barriers: [], sidewalks: [], trails: [], rail: [], driveways: [], lines: [], supports: [], intersections: [], street: [] }
       buckets.set(k, b)
     }
     return b
@@ -4239,6 +4240,7 @@ if (uLodOn > 0.5) {
     for (const p of spread.power?.lines ?? []) { const q = p.coords[0]; if (q) bucket(q[0], q[1]).lines.push(p) }
     for (const p of spread.power?.supports ?? []) bucket(p.x, p.y).supports.push(p)
     for (const p of spread.intersections?.list ?? []) bucket(p.x, p.y).intersections.push(p)
+    for (const p of spread.street ?? []) bucket(p.x, p.y).street.push(p)
   }
   // Crossing nodes are bucketed on the same 1 km grid, so a cell only tests the crossings in its own
   // cell rather than all 20k — half of the "street: crosswalks" freeze before the nearestDir fix.
@@ -4264,6 +4266,7 @@ if (uLodOn > 0.5) {
       power: (tiled?.power as Manifest['power']) ?? (manifest.power ? { lines: b?.lines ?? [], supports: b?.supports ?? [] } : null),
       driveways: (tiled?.driveways as Manifest['driveways']) ?? b?.driveways ?? [],
       intersections: (tiled?.intersections as Manifest['intersections']) ?? (manifest.intersections ? { ...manifest.intersections, list: b?.intersections ?? [] } : null),
+      street: (tiled?.street as Manifest['street']) ?? b?.street ?? [],
     }
   }
   const builtStreet = new Set<string>()
@@ -4277,7 +4280,7 @@ if (uLodOn > 0.5) {
     const size = tiledFurniture.size_m || CELL
     const dir = tiledFurniture.dir
     const fc = tiledFurniture.counts
-    console.info(`[boot] ${manifest.slug}: ${tiledCells.length} furniture tiles${fc ? ` (${fc.sidewalks ?? 0} walks, ${fc.masts ?? 0} masts, ${fc.parking ?? 0} lots)` : ''} — streamed, not resident`)
+    console.info(`[boot] ${manifest.slug}: ${tiledCells.length} furniture tiles${fc ? ` (${fc.sidewalks ?? 0} walks, ${fc.masts ?? 0} masts, ${fc.parking ?? 0} lots, ${fc.street ?? 0} street objects)` : ''} — streamed, not resident`)
     // The home tiles NOW, so `streetRoot` exists for everything below; the rest through the pump,
     // nearest first, exactly as the building tiles are. The home disc spans at most a 2x2 of tiles.
     const home = local && focus

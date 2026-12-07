@@ -7,6 +7,23 @@ this, then the plan, then [AGENTS.md](../../../AGENTS.md). The older project-wid
 
 ## Log (newest first)
 
+- **2026-12-07, later** (Fable). Rich's answers: dc-core + dc-downtown are the acceptance
+  worlds with one suburban shot held as a regression; **serial for now**, fork when the credits
+  reset. Four more considerations folded into the plan: unused OSM data (subway entrances were
+  never queried), the trees' look (W3b), crashes with mass (W12), the render loop after slop's
+  (W13). **Step 1 of the serial order landed — "data in":** `osm.py` asks for the street's
+  nodes (shrubs, bus stops, subway entrances/stations, hydrants, historic, manholes…);
+  `export.py` `_street` turns every node `street_kind` names into one tiled `street` array
+  (`{kind, id, x, y, z, h_m?, crown_m?, tags}`; 10 tests in `tests/test_street.py`); the viewer
+  types it (`site.ts`), buckets it per 1 km cell and slices it into the home disc (`scene.ts`).
+  dc-core re-baked (`--skip lidar`, 60 s): **4 256 street objects** — 1 963 trees (27 with a
+  genus, none with a height), 1 129 kerb nodes, 272 benches, 190 lamps, 155 bus stops, 89 bike
+  racks, 87 bins, 85 bollards, 59 shrubs, 57 artworks, 36 flagpoles, 34 hydrants, **25 subway
+  entrances** (Washington Metro, lettered), 23 fountains, 17 memorials, 10 stations. The same
+  bake reports 70 signalised junctions / 261 masts, so "no signals in DC" was a stale manifest.
+  **Nothing draws them yet** — that is W2 (furniture) and W3a (trees); the data is in the cell
+  manifests the builders already receive. Gate: tsc clean, bake 394, vitest 1 045.
+
 - **2026-12-07** (Fable, with Rich). Picked the repo up after five weeks idle. Committed and
   pushed the whole October city-look round that had been sitting uncommitted (`901f8f0`: travel
   cone, puddles + SSR, window rooms, ACES/bloom, aerial fog, procedural facades, two bake fixes,
@@ -38,8 +55,9 @@ in progress (branch) · landed (commit, knob) · measured (numbers).
 |---|---|---|---|---|
 | W0 | Measure on a GPU | Rich | planned | rig at 134 m/s on dc-core, each October knob toggled, p50/p99 |
 | W1 | City street: kerb, sidewalk, verge | — | planned | wave 1; the kerb-line API others depend on |
-| W2 | Street furniture from OSM | — | planned | wave 2; stub the kerb line until W1 lands |
-| W3 | Street trees + canopy fallback | — | planned | wave 2; first find why the global canopy did not fill DC |
+| W2 | Street furniture from OSM | Fable | data landed | the `street` array reaches every cell manifest (2026-12-07); the meshes are next, after W1's kerb line |
+| W3a | Street trees from the data | Fable | data landed | 1 963 `kind: tree` points in dc-core's `street`; planting is next; then why the global canopy did not fill DC |
+| W3b | The trees' look | — | planned | translucency, leaf atlas, crown geometry, LOD; fork ez-tree in-repo if needed |
 | W4a | Building style classifier + palettes | — | planned | wave 1; pure TS with tests |
 | W4b | Storefronts | — | planned | wave 2 |
 | W4c | Rooftop and wall kit | — | planned | wave 3 |
@@ -50,6 +68,8 @@ in progress (branch) · landed (commit, knob) · measured (numbers).
 | W9 | Pedestrians | — | planned | wave 3 |
 | W10 | Far city + precompile | — | planned | wave 2 |
 | W11 | Streaming lidar for laptop bakes | — | planned | wave 1 |
+| W12 | Crashes with mass | — | planned | serial step 4; `TRAFFIC_KNOCK_MS` 24 m/s is the 1994 |
+| W13 | Render loop after slop's | — | planned | serial step 5, with W5 cascades |
 
 ## How to work here (the short version)
 

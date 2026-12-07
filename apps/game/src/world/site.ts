@@ -285,6 +285,11 @@ export interface Manifest {
   parking?: { kind: string; surface?: string | null; access?: string | null; name?: string | null; area_m2: number; z: number; ring: [number, number][]; holes: [number, number][][] }[] | null
   /** `barrier=guard_rail|fence|wall|hedge` ways, with a vertex every 2 m and a grade (furniture.ts) */
   barriers?: { kind: string; height_m: number; material?: string | null; coords: [number, number, number][] }[] | null
+  /** the street's objects from OSM nodes — trees, lamps, benches, bins, hydrants, bollards, subway
+   *  entrances, statues… (bake/export.py `_street`, a closed `kind` vocabulary; PLAN-CITY-SWARM
+   *  W2/W3). Site metres, z from the DEM; `h_m` from `height`/`est_height`, `crown_m` from
+   *  `diameter_crown`; `tags` the few OSM tags worth carrying */
+  street?: { kind: string; id?: string | null; x: number; y: number; z: number; h_m?: number; crown_m?: number; tags?: Record<string, string> }[] | null
   /** sidewalks and crossings: explicit `highway=footway` ways plus offsets from `sidewalk=*` roads */
   sidewalks?: { kind: string; width_m: number; marked: boolean; source: string; coords: [number, number, number][]; surface?: string | null; trailblazed?: string | null; id?: string }[] | null
   /** trails (`highway=path|footway|cycleway|bridleway|steps|pedestrian`), their OWN layer rather than a
