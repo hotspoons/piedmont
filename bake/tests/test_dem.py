@@ -153,6 +153,35 @@ class DedupeTest(unittest.TestCase):
         items = [self.item("2020-01-01", "weird product with no tile")]
         self.assertEqual(dem._newest_per_tile(items), items)
 
+    def test_the_dropped_vintages_come_back_oldest_first_for_the_coverage_fallback(self):
+        # downtown Washington, 2026-10-29: every product of x32y431 is a different project, and
+        # the newest (MD Central) stops at the Maryland line, so the warp of it alone is nodata
+        # over the District. The fallback paints the older vintages UNDER it, oldest first.
+        titles = [
+            ("2020-02-20", "USGS one meter x32y431 VA Fairfax County 2018"),
+            ("2020-03-30", "USGS one meter x32y431 MD VA Sandy NCR 2014"),
+            ("2024-11-16", "USGS 1 Meter 18 x32y431 VA_NorthernVA_B22"),
+            ("2026-04-04", "USGS 1 Meter 18 x32y431 MD_Central_Processing_D24"),
+        ]
+        items = sorted((self.item(d, t) for d, t in titles), key=lambda it: it["publicationDate"])
+        kept = dem._newest_per_tile(items)
+        self.assertEqual(len(kept), 1)
+        older = dem._older_vintages(items, kept)
+        self.assertEqual([o["publicationDate"] for o in older], ["2020-02-20", "2020-03-30", "2024-11-16"])
+        self.assertNotIn(kept[0], older)
+
+    def test_valid_fraction_counts_the_cells_with_data(self):
+        import numpy as np
+        import rasterio
+        from rasterio.transform import from_origin
+
+        path = Path(tempfile.mkdtemp()) / "dem.tif"
+        a = np.full((10, 10), -9999.0, dtype="float32")
+        a[:5, :] = 40.0  # the half of the tile the project covers
+        with rasterio.open(path, "w", driver="GTiff", width=10, height=10, count=1, dtype="float32", nodata=-9999.0, transform=from_origin(0, 10, 1, 1)) as d:
+            d.write(a, 1)
+        self.assertAlmostEqual(dem.valid_fraction(path), 0.5)
+
 
 class SweepTest(unittest.TestCase):
     def setUp(self):

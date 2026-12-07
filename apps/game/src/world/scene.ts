@@ -15,6 +15,7 @@ import { makeSplatFading, type SplatMaskUniforms } from '../visuals/splatmask'
 import { installRoadClip, RoadCover } from '../visuals/roadcover'
 import { ImageryStream, PyramidSet, TileSet, loadTiles } from '../lod/tiles'
 import { PyramidStream } from '../lod/pyramidstream'
+import { OPEN_CONE, coneDistance, type TravelCone } from '../lod/travelcone'
 import type { GridArrays } from '../lod/gridarrays'
 import { loadBakedTexture } from '../assets/textures'
 import { DATA_BASE, decodeHeights, decodeScalar, loadImage, loadVectorTile, vectorTileCacheSize, type Layer, type Manifest, type Structure, bilinear } from './site'
@@ -165,7 +166,8 @@ export interface Site {
   weatherBlending: () => boolean
   weather: { current: Weather; settled: number; particles: number; wetness: number }
   /** per-frame: move the near-field tree models and the grass ring to follow the eye; fwd/pitch shape the LOD footprint */
-  updateNear: (eye: THREE.Vector3, time: number, fwd?: THREE.Vector3, pitch?: number) => void
+  /** `velocity` is the eye's ground velocity (m/s) when the caller knows it (the car's); else it is read off the eye's motion */
+  updateNear: (eye: THREE.Vector3, time: number, fwd?: THREE.Vector3, pitch?: number, velocity?: THREE.Vector3) => void
   /** what the last `updateNear` cost, by layer, ms — the perf panel and the bridge read it */
   nearPerf: NearPerf
   /** a knob changed: re-pick trees and re-seed grass on the next frame */
@@ -263,7 +265,7 @@ export interface Site {
   /** the lowest elevation (m) among the terrain tiles now held; the sea plane's visibility gate */
   lowestGround: () => number
   /** the lazy grading: how much of the site's strips and buildings exist yet, and what they cost */
-  graded: () => { built: number; total: number; pendingNear: number; strips: number; buildings: number; ms: number; worstMs: number; worst: string; long: { key: string; ms: number }[]; unfinishedHere: number; focus: { x: number; z: number }; recent: { key: string; ms: number; wall: number; at: number }[] }
+  graded: () => { built: number; total: number; pendingNear: number; strips: number; buildings: number; ms: number; worstMs: number; worst: string; long: { key: string; ms: number }[]; unfinishedHere: number; focus: { x: number; z: number }; cone: { speed: number; halfDeg: number; reach: number }; recent: { key: string; ms: number; wall: number; at: number }[] }
   /**
    * The road/branch streaming queue as the pump sees it: what it is building now, what is queued
    * within `STREAM_BUILD_M` of the eye (broken down by kind), and how much wall time the junction
@@ -1761,7 +1763,7 @@ if (uLodOn > 0.5) {
   // --- trees, one per canopy cell, as tall as the lidar says ---------------------------------
   let trees: THREE.Group | undefined
   let treeCount = 0
-  let updateNear: (eye: THREE.Vector3, time: number, fwd?: THREE.Vector3, pitch?: number) => void = () => {}
+  let updateNear: (eye: THREE.Vector3, time: number, fwd?: THREE.Vector3, pitch?: number, velocity?: THREE.Vector3) => void = () => {}
   const nearPerf: NearPerf = { roadCover: 0, trees: 0, treesPlant: 0, treesPump: 0, treesPatch: 0, treesNear: 0, treesFar: 0, treesShadow: 0, grass: 0, other: 0, water: 0, stream: 0, pyr: 0, lod: 0, grade: 0, veg: 0, total: 0 }
   let retune: () => void = () => {}
   let applySurfaces: (doc: SurfacesDoc) => void = () => {}
@@ -1808,29 +1810,25 @@ if (uLodOn > 0.5) {
    * the pump idle and nothing pending. Rich, 2026-10-07: the outer carriageway of the Capital
    * Beltway was grass where the car stood. One cheap unit, always in range once queued.
    */
-  /** the eye's direction of travel (unit, world x/z) and how far ahead the builders are given credit, m */
-  const gradeDir = { x: 0, z: 0, reach: 0 }
+  /** the travel cone the pump ranks by this frame (lod/travelcone.ts): open until the eye has moved */
+  let gradeCone: TravelCone = OPEN_CONE
   /**
-   * How far a unit is from the eye for scheduling, in the direction of travel.
+   * How far a unit is from the eye for scheduling, in the direction of travel: the travel cone's
+   * distance (lod/travelcone.ts).
    *
    * A unit whose circle covers the eye is at zero or below and always first: the ground the car
    * is standing on. Past that, a unit AHEAD is credited with how far ahead it is, up to the reach
    * (STREAM_LEAD_S of travel), so at speed the cell about to be entered ranks as if it were here;
-   * a unit BEHIND counts three times as far, so it waits. The first version ranked everything by
-   * distance to a point 230 m ahead, which put the cell under the wheels outside the build window:
-   * the pump built the road ahead and the car drove on unfinished ground on 20% of frames
-   * (measured under the rig, 2026-10-09). Rich: "render budgets need to be focused in the
-   * direction of travel" — focused, not moved.
+   * a unit outside the cone — beside the car at speed, or behind it — counts several times as
+   * far, so it waits, and at the STREAM_BUILD_M gate a kilometre to the side never qualifies
+   * while the car is at speed. The first version ranked everything by distance to a point 230 m
+   * ahead, which put the cell under the wheels outside the build window: the pump built the road
+   * ahead and the car drove on unfinished ground on 20% of frames (measured under the rig,
+   * 2026-10-09). Rich: "render budgets need to be focused in the direction of travel" — focused,
+   * not moved. The cone's shape with speed is Rich's 2026-10-29 ask: at 300 mph the budget beside
+   * the car is wasted.
    */
-  const unitDist = (u: GradeUnit) => {
-    if (u.key === 'spine-window') return -Infinity
-    const dx = u.x - gradeEye.x, dz = u.z - gradeEye.z
-    const d = Math.hypot(dx, dz) - u.r
-    if (d <= 0 || gradeDir.reach <= 0) return d
-    const along = dx * gradeDir.x + dz * gradeDir.z
-    if (along < 0) return d * 3
-    return Math.max(0.01, d - Math.min(along, gradeDir.reach))
-  }
+  const unitDist = (u: GradeUnit) => (u.key === 'spine-window' ? -Infinity : coneDistance(u.x - gradeEye.x, u.z - gradeEye.z, u.r, gradeCone))
   /** the nearest unfinished unit inside STREAM_BUILD_M of the eye, or null */
   const nextUnit = (): GradeUnit | null => {
     let best: GradeUnit | null = null, bd = Infinity
@@ -1882,15 +1880,10 @@ if (uLodOn > 0.5) {
       gradePumping = false
     }
   }
-  const gradeNear = (eye: THREE.Vector3, velocity?: THREE.Vector3) => {
+  const gradeNear = (eye: THREE.Vector3, cone: TravelCone = OPEN_CONE) => {
     gradeEye.copy(eye)
-    // the direction of travel and the reach the pump gives credit for (see unitDist)
-    const speed = velocity ? Math.hypot(velocity.x, velocity.z) : 0
-    if (speed > 1) {
-      gradeDir.x = velocity!.x / speed
-      gradeDir.z = velocity!.z / speed
-      gradeDir.reach = speed * Math.max(0, T.STREAM_LEAD_S)
-    } else gradeDir.reach = 0
+    // the direction of travel, the reach the pump gives credit for and the wedge it keeps to (see unitDist)
+    gradeCone = cone
     if (windowedSpine) {
       const n = nearestSpine(eye.x, eye.z)
       const slide = gradeUnits.find((u) => u.key === 'spine-window')
@@ -4384,15 +4377,21 @@ if (uLodOn > 0.5) {
     let prevTime = NaN
     const focus = new THREE.Vector3()
     const velocity = new THREE.Vector3()
-    updateNear = (eye, time, fwd, pitch) => {
+    updateNear = (eye, time, fwd, pitch, vel) => {
       const m0 = performance.now()
       {
         const dt = time - prevTime
-        if (Number.isFinite(prevEye.x) && dt > 1e-3 && dt < 1) {
+        if (vel) {
+          // the car's own velocity, when the caller has it: the camera's motion includes its
+          // own swing round the car, and a free camera has no car
+          velocity.set(vel.x, 0, vel.z)
+        } else if (Number.isFinite(prevEye.x) && dt > 1e-3 && dt < 1) {
           velocity.subVectors(eye, prevEye).divideScalar(dt)
           velocity.y = 0
-          // a teleport is not a speed
-          if (velocity.length() > 150) velocity.set(0, 0, 0)
+          // a teleport is not a speed: a jump of hundreds of metres in one frame. (This used to be
+          // a speed limit of 150 m/s, which zeroed the lead for any car past 335 mph — exactly the
+          // drive Rich tests at.)
+          if (velocity.length() * dt > 300) velocity.set(0, 0, 0)
         } else velocity.set(0, 0, 0)
         prevEye.copy(eye)
         prevTime = time
@@ -4400,6 +4399,11 @@ if (uLodOn > 0.5) {
         // load after the ones ahead of it. The pump takes the whole lead (gradeNear).
         focus.copy(eye).addScaledVector(velocity, Math.max(0, Math.min(2, T.STREAM_LEAD_S)))
       }
+      // THE TRAVEL CONE for this frame (lod/travelcone.ts): the pump, the tiles and (through
+      // T.lodDistance) the near trees all rank by it from here on
+      const cone = T.setTravelCone(velocity.x, velocity.z, fwd?.x ?? 1, fwd?.z ?? 0)
+      // the pyramid walks in the site frame (x east, z north): the cone's axis flips with it
+      const pyrCone: TravelCone = { ...cone, dirZ: -cone.dirZ }
       lastEyeSeen.copy(eye)
       roadCover?.refresh(road, eye)
       const m1 = performance.now()
@@ -4411,7 +4415,7 @@ if (uLodOn > 0.5) {
       const m4 = performance.now()
       const ground = heightAt(eye.x, -eye.z)
       const agl = Number.isFinite(ground) ? Math.max(0, eye.y - ground) : 0
-      pyr?.update(eye.x, -eye.z, false, fwd ? { agl, fx: fwd.x, fy: fwd.y, fz: fwd.z, focusX: focus.x, focusNorth: -focus.z } : { agl, fx: 0, fy: -1, fz: 0, focusX: focus.x, focusNorth: -focus.z })
+      pyr?.update(eye.x, -eye.z, false, fwd ? { agl, fx: fwd.x, fy: fwd.y, fz: fwd.z, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone } : { agl, fx: 0, fy: -1, fz: 0, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone })
       const m5 = performance.now()
       // Roads, houses, trees and grass leave with the coarse tiles. Houses are one group per
       // block, so a z10 patch drops its own. A long road follows the tile under the camera.
@@ -4512,7 +4516,7 @@ if (uLodOn > 0.5) {
       }
       const m6 = performance.now()
       for (const tick of signalTicks) tick(time)
-      gradeNear(eye, velocity)
+      gradeNear(eye, cone)
       const m7 = performance.now()
       veg?.update(eye.x, -eye.z)
       const m8 = performance.now()
@@ -4678,7 +4682,9 @@ if (uLodOn > 0.5) {
       // READINESS: units whose circle covers the eye and are not built yet — the ground the car
       // is standing on is still being made. A run at speed wants this at zero every frame.
       unfinishedHere: (() => { let n = 0; for (const u of gradeUnits) if (!u.done && Math.hypot(u.x - lastEyeSeen.x, u.z - lastEyeSeen.z) <= u.r) n++; return n })(),
-      focus: { x: Math.round(gradeEye.x + gradeDir.x * gradeDir.reach), z: Math.round(gradeEye.z + gradeDir.z * gradeDir.reach) },
+      focus: { x: Math.round(gradeEye.x + gradeCone.dirX * gradeCone.reach), z: Math.round(gradeEye.z + gradeCone.dirZ * gradeCone.reach) },
+      // the travel cone the pump ranks by: speed (m/s), half-angle (deg) and the ahead credit (m)
+      cone: { speed: Math.round(gradeCone.speed), halfDeg: Math.round(gradeCone.halfDeg), reach: Math.round(gradeCone.reach) },
       recent: [...gradeStats.recent],
     }),
     roadStream: () => {

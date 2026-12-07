@@ -14,6 +14,22 @@ found, and check it off (or delete it) when it is fixed, with the commit or link
 
 ## Recently fixed
 
+- **`--skip lidar` on a first bake put every branch at sea level** — the skipped-lidar block of
+  `network.fetch_site` only kept profiles from a previous run; with none, 10th Street NW sat at
+  z = 0 under a 10–27 m DEM, the verges graded down to it as walls ("cross streets that appear
+  as tunnels") and a car on it was "sunk below the street line" (Rich, 2026-10-29). Branches with
+  no previous profile now take theirs from the DEM, and so does the primary when no profile.json
+  exists. dc-core: "kept 0 of 50 … 50 from the elevation model".
+- **A stance's car sat on raw ground for a minute** — the start-up build centred on the world's
+  home, not the stance; main.ts now builds around the stance's car first.
+- **A DEM product is bounded by its project, not its tile** — the bake kept only the newest
+  vintage of each 10 km 1 m tile (`dem._newest_per_tile`, a download saving). Over downtown
+  Washington the newest vintage of x32y431 is `MD_Central_Processing_D24`, which stops at the
+  Maryland line: the tile covers the District, its cells there are nodata, and the bake wrote a DEM
+  of nothing (spine z = −0.1, the sea over it). `fetch_dem` now measures the warp's coverage
+  (`valid_fraction`) and, under 99.9 %, fetches the dropped vintages and paints them underneath,
+  oldest first (2026-10-29; `tests/test_dem.py`). dc-core: "0.0 % of the lattice has data from the
+  newest vintage(s); adding 3 older product(s) underneath".
 - **An overpass on i70 is a deck, not a ditch** — Rich saw the eastbound lane dive into a ditch at
   every overpass and the crossing roads stubbed into it. Two bake defects, one root. `lidar.profile`
   sampled a shard's rasters with a clamp, so a station OUTSIDE the raster came back as the nearest
@@ -165,6 +181,21 @@ found, and check it off (or delete it) when it is fixed, with the commit or link
 
 ## Also open
 
+- **Two-cascade sun shadows** — audited, not started; the route and its traps are in
+  [specs/PLAN-CITY-LOOK.md](../specs/PLAN-CITY-LOOK.md) item 5. The one slop-newyork item from
+  Rich's list (#3, lighting) still open.
+- **Downtown streets wear a grass verge** — `BRANCH_VERGE` (14 m) is a subdivision's; a city
+  branch wants a kerb and a sidewalk where the bake has none.
+- **The city look is unmeasured** (2026-10-29, [specs/PLAN-CITY-LOOK.md](../specs/PLAN-CITY-LOOK.md)):
+  the travel cone, the puddles with screen-space reflections and the rooms behind the windows all
+  landed on a box with no GPU. First on a real card: the rig at 134 m/s on a DC world
+  (`graded().cone`, `unfinishedHere` at zero, p50/p99 before and after), the SSR pass under the
+  profiler, the dressing material's cost with the room shader. Then the plan's next items.
+- **The lidar stage is killed for memory on a 7 GB box** — `dc-downtown` (2 × 2 km, 48 M NOAA
+  points) and `dc-core` (1.2 × 1.2 km) both died at exit 137 in `lidar` on the agent container
+  (35 GB total, ~7 GB free, no swap); `--skip lidar` bakes in a minute. The EPT read holds every
+  point of the bbox at once (`lidar.py`); a per-node streaming reduction would let a laptop bake a
+  city block with heights. Until then the DC worlds have OSM heights only (780 of 5 028 tagged).
 - **Cloudflare deploy from a piedmont install is unproven** — the client is tested against a stand-in.
 - **dc-metro-take-2's last bake** had 12 coarse pyramid tiles with no NAIP. **Assessment (2026-10-13):
   handled, and a genuine service gap, not a bake bug.** The bake already asks Planetary Computer and

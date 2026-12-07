@@ -38,7 +38,7 @@ junctions) baked into a pyramid.
 |---|---|---|
 | frame | `geo.py` | the site's UTM projection for fetching, its geodetic anchor, and `Frame.to_enu3`, which every coordinate the bake writes goes through ([frames.md](frames.md)) |
 | roads | `osm.py`, `network.py` | the spine and branches as chains with tags by along-track metre, crossings, junctions, dead ends, driveways and stubs; every tagged feature in the area as `osm.geojson` |
-| elevation | `dem.py`, `horizon.py` | USGS 3DEP bare earth (1 m, else 1/9 or 1/3 arc-second), Copernicus GLO-30 outside the US; a 30 m horizon out to 30 km |
+| elevation | `dem.py`, `horizon.py` | USGS 3DEP bare earth (1 m, else 1/9 or 1/3 arc-second), Copernicus GLO-30 outside the US; a 30 m horizon out to 30 km. One product per 10 km tile is fetched (the newest vintage); a product is bounded by its project, not its tile, so if the warp leaves holes the older vintages are fetched and painted underneath |
 | imagery | `naip.py`, `naip_pc.py` | NAIP from the Planetary Computer (one year chosen for the whole world, older flights fill holes), USGS ImageServer as a fallback, Sentinel-2 outside the US |
 | point cloud | `lidar.py`, `lidar_sources.py` | USGS and NOAA Entwine (EPT) octrees walked directly (no PDAL), TNM delivery tiles as the last resort; ground, surface, canopy, bridge-deck and building rasters at 1 m, the along-track profile, detected structures |
 | canopy fallback | `canopy.py` | the Meta/WRI global canopy model wherever lidar did not cover |

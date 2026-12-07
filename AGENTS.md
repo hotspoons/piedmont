@@ -60,4 +60,7 @@ change against the same rig run before and after, and report the percentiles, no
 
 **Before a change to the start-up path reaches a live tab**, boot the page headlessly (playwright,
 `--use-gl=swiftshader`) and make sure it reaches `window.piedmont.site` with no page errors
-(`node scripts/live.mjs` does this). Vite reloads every attached tab the moment the file is saved.
+(`node scripts/boot-check.mjs <url>` does this). **A shader change gets `node scripts/look-check.mjs
+<url>` as well:** it lets the world draw by day and by night, saves the two frames under `shots/`
+and prints the shader errors, which only appear on the first frame that draws the material. Vite
+reloads every attached tab the moment the file is saved.

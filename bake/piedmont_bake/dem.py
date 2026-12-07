@@ -123,6 +123,24 @@ def _tile_of(it: dict) -> tuple[int, int] | None:
     return None
 
 
+def _older_vintages(items: list[dict], kept: list[dict]) -> list[dict]:
+    """The products `_newest_per_tile` dropped, oldest first: the other vintages of the kept tiles."""
+    chosen = {id(it) for it in kept}
+    rest = [it for it in items if id(it) not in chosen]
+    rest.sort(key=lambda it: it.get("publicationDate", ""))
+    return rest
+
+
+def valid_fraction(path: Path, nodata: float = -9999.0) -> float:
+    """The share of a raster's cells that hold data (not `nodata`, not NaN)."""
+    import numpy as np
+    import rasterio
+
+    with rasterio.open(path) as d:
+        a = d.read(1)
+    return float(np.mean((a != nodata) & ~np.isnan(a)))
+
+
 def _newest_per_tile(items: list[dict]) -> list[dict]:
     """One product per tile — the newest — instead of every vintage overlapping the bbox.
 
@@ -156,9 +174,13 @@ def discover_1m(w: float, s: float, e: float, n: float, dataset: str = ONE_METRE
     items = r.json().get("items", [])
     items.sort(key=lambda it: it.get("publicationDate", ""))  # newest LAST: gdalwarp paints later inputs on top
     kept = _newest_per_tile(items)
+    discover_1m.last_items = items  # every vintage, for fetch_dem's coverage fallback
     if len(kept) < len(items):
         print(f"  dem     {len(items)} TNM products -> {len(kept)} tiles (newest vintage per tile)", flush=True)
     return kept
+
+
+discover_1m.last_items = []  # type: ignore[attr-defined]
 
 
 # 3DEP's 1 m layer is the best bare earth there is and it does not cover everything: the Oregon
@@ -280,15 +302,37 @@ def fetch_dem(frame: Frame, bbox: tuple[float, float, float, float], out: Path, 
             "sources": [{"title": c.rsplit("/", 1)[-1]} for c in cogs],
         }
 
-    tiles = []
-    for it in items:
-        name = it["downloadURL"].rsplit("/", 1)[1]
-        print(f"  dem     {name} ({it.get('sizeInBytes', 0) / 2**20:.0f} MiB, {it.get('publicationDate')})", flush=True)
-        tiles.append(download(it["downloadURL"], cache / "usgs1m" / name, it.get("sizeInBytes")))
+    def fetch(its: list[dict]) -> list[Path]:
+        got = []
+        for it in its:
+            name = it["downloadURL"].rsplit("/", 1)[1]
+            print(f"  dem     {name} ({it.get('sizeInBytes', 0) / 2**20:.0f} MiB, {it.get('publicationDate')})", flush=True)
+            got.append(download(it["downloadURL"], cache / "usgs1m" / name, it.get("sizeInBytes")))
+        return got
+
+    tiles = fetch(items)
     subprocess.run([*warp, *[str(t) for t in tiles], str(out)], check=True)
+    # A PRODUCT IS BOUNDED BY ITS PROJECT, NOT ITS TILE. The newest vintage of x32y431 over downtown
+    # Washington is MD_Central_Processing_D24, which stops at the Maryland line: the tile covers the
+    # District, the product's cells there are nodata, and the bake wrote a DEM of nothing (the
+    # spine at z = -0.1, the sea over it; dc-downtown, 2026-10-29). The older vintages of the same
+    # tile (Sandy NCR 2014) do cover it. So after the warp, if the lattice has holes, the dropped
+    # vintages are fetched too and painted UNDER the newest (oldest first, gdalwarp paints later
+    # inputs on top where they have data) — the download saving stays for the ordinary tile.
+    covered = valid_fraction(out)
+    older = _older_vintages(discover_1m.last_items, items) if covered < 0.999 else []
+    if older:
+        print(f"  dem     {covered * 100:.1f} % of the lattice has data from the newest vintage(s); adding {len(older)} older product(s) underneath", flush=True)
+        tiles = [*fetch(older), *tiles]
+        subprocess.run([*warp, *[str(t) for t in tiles], str(out)], check=True)
+        covered = valid_fraction(out)
+        items = [*older, *items]
+    if covered < 0.5:
+        print(f"  dem     WARNING: only {covered * 100:.1f} % of the lattice has data after every vintage", flush=True)
     return {
         "file": out.name,
         "native_res_m": native,
         "surface_model": False,
+        "coverage": round(covered, 4),
         "sources": [{"title": it["title"], "date": it.get("publicationDate")} for it in items],
     }

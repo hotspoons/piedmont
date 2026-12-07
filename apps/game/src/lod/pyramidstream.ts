@@ -28,6 +28,7 @@ import { childrenOf, diff, holdWhileRefining, tileBoundsOf, tileKey, tileMetres,
 import { PyramidSet, loadPyrTile, type PyrEntry, type PyrIndex, type PyrTile } from './tiles'
 import { loadBakedTexture, type TexChoice } from '../assets/textures'
 import { bilinear } from '../world/site'
+import { coneAngleDeg, coneDistance, type TravelCone } from './travelcone'
 import * as T from '../tuning'
 
 export interface PyramidStreamOpts {
@@ -74,6 +75,14 @@ export interface PyramidStreamOpts {
 }
 
 /** A tile that has left the wanted set stays this many metres of travel, so the boundary does not flap. */
+/**
+ * What the walk is told about the eye each frame. `agl` is metres above the ground; `fx, fy, fz`
+ * the look direction in world space (x east, y up, z south); `focusX, focusNorth` a point ahead
+ * of the car the loads used to rank by; `cone` the travel cone (lod/travelcone.ts) in THIS frame
+ * (x east, z north), which now shapes both the wants and the loads while the car is moving.
+ */
+export interface PyrView { agl: number; fx: number; fy: number; fz: number; focusX?: number; focusNorth?: number; cone?: TravelCone }
+
 const HYSTERESIS_M = 220
 
 /** The cross the drop stays off, at u = 0.5 / v = 0.5, so a shared edge vertex never opens a ditch. */
@@ -196,7 +205,9 @@ export class PyramidStream {
   /** the performance panel's tile tint: each level wears one colour so a seam is readable */
   private tintOn = false
   /** camera height and look, so a view from altitude does not refine every tile under the nadir */
-  private view: { agl: number; fx: number; fy: number; fz: number; focusX?: number; focusNorth?: number } | null = null
+  private view: PyrView | null = null
+  /** the travel cone's half-angle the last walk used, degrees, so a change of speed re-walks */
+  private tunedTravelDeg = 180
   /** the height and look the last walk used. A newer look is stored every frame and does not, by itself, walk again */
   private aimed: { agl: number; fx: number; fy: number; fz: number } | null = null
   private tunedDrop = Number.NaN
@@ -318,10 +329,21 @@ export class PyramidStream {
    * larger than a tight cone, so the tile you are on would never refine.
    */
   private outsideCone(p: { x: number; z: number; radius: number }, eyeX: number, eyeZ: number): boolean {
-    const cone = T.PYR_CONE_DEG
     const v = this.view
-    if (cone >= 179 || !v) return false
+    if (!v) return false
     if (Math.hypot(p.x - eyeX, p.z - eyeZ) <= p.radius) return false
+    // THE TRAVEL CONE, while the car is moving: a flat wedge either side of the direction of
+    // travel, narrower than PYR_CONE_DEG at speed (35° at 300 mph by default). A tile beside the
+    // car then stays at the level the walk already reached and the few fetch slots go to the
+    // tiles the car is about to drive onto. The tile's own angular radius counts, so a wide tile
+    // with a corner ahead is never "beside".
+    const travel = v.cone
+    if (travel?.moving && travel.halfDeg < 179.5) {
+      const half = Math.min(T.PYR_CONE_DEG, travel.halfDeg)
+      if (coneAngleDeg(p.x - eyeX, p.z - eyeZ, p.radius, travel) > half) return true
+    }
+    const cone = T.PYR_CONE_DEG
+    if (cone >= 179) return false
     const dx = p.x - eyeX
     const dy = -v.agl
     const dz = -(p.z - eyeZ)
@@ -344,7 +366,7 @@ export class PyramidStream {
    * `view.agl` is metres above the ground; `fx, fy, fz` is the look direction in world space
    * (x east, y up, z south). Both are what the cone and the slant range read.
    */
-  update(eyeX: number, eyeZ: number, force = false, view?: { agl: number; fx: number; fy: number; fz: number; focusX?: number; focusNorth?: number }) {
+  update(eyeX: number, eyeZ: number, force = false, view?: PyrView) {
     if (this.disposed) return
     // The top-down camera (and a climb straight up) keeps the same east/north. The walk used to
     // wait for an 8 m move on the ground, so the cone stayed aimed down the road you had been
@@ -360,7 +382,9 @@ export class PyramidStream {
       this.view = view
     }
     const dropM = T.PYR_DROP_M
-    const retune = T.PYR_ERROR_PX !== this.tunedError || T.PYR_CONE_DEG !== this.tunedCone
+    const travelDeg = view?.cone?.moving ? view.cone.halfDeg : 180
+    const retune = T.PYR_ERROR_PX !== this.tunedError || T.PYR_CONE_DEG !== this.tunedCone || Math.abs(travelDeg - this.tunedTravelDeg) > 2
+    this.tunedTravelDeg = travelDeg
     const redrop = dropM !== this.tunedDrop
     this.tunedError = T.PYR_ERROR_PX
     this.tunedCone = T.PYR_CONE_DEG
@@ -417,11 +441,15 @@ export class PyramidStream {
     // distance so the ground under the eye is fetched first and the far coarse ring waits.
     // nearest to the FOCUS first — ahead of the car by a few seconds of travel when it is moving
     // (scene.ts updateNear) — so the tiles the car is about to reach land before the ones beside it
+    // — and with the travel cone (lod/travelcone.ts): the tile under the eye first (it covers the
+    // eye, so its cone distance is zero or less), then the tiles ahead by how soon they are reached,
+    // the tiles beside and behind last, however near they are.
     const fx = this.view?.focusX ?? eyeX, fz = this.view?.focusNorth ?? eyeZ
+    const travel = this.view?.cone
     const order = load
       .map((t) => {
         const p = this.place(t)
-        return { t, d: Math.hypot(p.x - fx, p.z - fz) }
+        return { t, d: travel ? coneDistance(p.x - eyeX, p.z - eyeZ, p.radius, travel) : Math.hypot(p.x - fx, p.z - fz) }
       })
       .sort((a, b) => a.d - b.d)
     for (const { t } of order) {

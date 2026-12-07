@@ -20,13 +20,13 @@ await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120_000 })
 
 // Wait for the site to exist and the build profile to have a full set of phases.
 await page.waitForFunction(
-  () => globalThis.apex?.site?.buildProfile?.length >= 8,
+  () => globalThis.piedmont?.site?.buildProfile?.length >= 8,
   null,
   { timeout: 240_000 },
 )
 
 const summary = await page.evaluate(() => {
-  const a = globalThis.apex
+  const a = globalThis.piedmont
   const s = a.site
   const safe = (fn, d) => { try { return fn() } catch (e) { return 'ERR ' + e.message } }
   const bbox = (pts) => {

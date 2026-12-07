@@ -83,6 +83,8 @@ export interface MassArrays {
   lay: Float32Array
   idx: Uint32Array
   norm: Float32Array
+  /** per vertex (along, width, height, base) of the wall, zeros on a roof (facadeproc.ts) */
+  fw: Float32Array
   gabled: number
   fromLidar: number
 }
@@ -94,6 +96,8 @@ interface Build {
   /** which layer of the world's texture pool draws each vertex; -1 is the flat palette colour */
   lay: number[]
   idx: number[]
+  /** per vertex (metres along the wall, wall width, building height, base height); zeros on a roof — the procedural facade's frame (visuals/facadeproc.ts) */
+  fw: number[]
 }
 
 function hash2(x: number, y: number): number {
@@ -168,18 +172,20 @@ function carveRects(ring: [number, number][], cx: number, cy: number, ux: number
 }
 
 /** A fresh-vertex triangle in SITE coords, projected to world. Every massing vertex is unique. */
-function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, colour: [number, number, number], pal: number, layer: number) {
+function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, colour: [number, number, number], pal: number, layer: number, wall?: { s: [number, number, number]; w: number; h: number; base: number }) {
   const k = b.pos.length / 3
   const textured = layer >= 0
   const v = [[ax, ay, az], [cx, cy, cz], [dx, dy, dz]]
-  for (const [x, y, z] of v) {
+  v.forEach(([x, y, z], i) => {
     b.pos.push(WX(x, y, z), WY(x, y, z), WZ(x, y, z))
     // a textured face is drawn white under its map; the palette colour would tint the bricks
     if (textured) b.col.push(1, 1, 1)
     else b.col.push(colour[0], colour[1], colour[2])
     b.pal.push(pal)
     b.lay.push(layer)
-  }
+    if (wall) b.fw.push(wall.s[i], wall.w, wall.h, wall.base)
+    else b.fw.push(0, 0, 0, 0)
+  })
   b.idx.push(k, k + 1, k + 2)
 }
 
@@ -188,7 +194,7 @@ function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: n
  * main-thread fallback can hand the frame back; the worker passes nothing.
  */
 export async function buildMassing(list: MassInput[], pool: MassPool | null, yieldFn?: () => Promise<void>): Promise<MassArrays> {
-  const b: Build = { pos: [], col: [], pal: [], lay: [], idx: [] }
+  const b: Build = { pos: [], col: [], pal: [], lay: [], idx: [], fw: [] }
   let gabled = 0
   let fromLidar = 0
   for (const bd of list) {
@@ -234,8 +240,11 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
     for (let i = 0; i < r.length; i++) {
       const [x0, y0] = r[i]
       const [x1, y1] = r[(i + 1) % r.length]
-      pushTri(b, x0, y0, base, x1, y1, base, x1, y1, eaves, wall, wi, wallLayer)
-      pushTri(b, x0, y0, base, x1, y1, eaves, x0, y0, eaves, wall, wi, wallLayer)
+      // the wall's frame for the procedural facade: metres along it from this corner, its width
+      const wlen = Math.hypot(x1 - x0, y1 - y0)
+      const wf = { w: wlen, h: eaves - base, base }
+      pushTri(b, x0, y0, base, x1, y1, base, x1, y1, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, wlen] })
+      pushTri(b, x0, y0, base, x1, y1, eaves, x0, y0, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, 0] })
     }
 
     if (gable && rect) {
@@ -300,9 +309,10 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
   const pal = Int16Array.from(b.pal)
   const lay = Float32Array.from(b.lay)
   const idx = Uint32Array.from(b.idx)
+  const fw = Float32Array.from(b.fw)
   const norm = new Float32Array(pos.length)
   flatNormals(pos, idx, norm)
-  return { pos, col, pal, lay, idx, norm, gabled, fromLidar }
+  return { pos, col, pal, lay, idx, norm, fw, gabled, fromLidar }
 }
 
 /**

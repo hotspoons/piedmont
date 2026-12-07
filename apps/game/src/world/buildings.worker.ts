@@ -39,15 +39,15 @@ type Job = MassJob | DressJob | GroundJob
 /** A dressing job parked between its plan and its ground values. */
 const plannedDress = new Map<number, { build: DressBuild; sites: DressingSite[] }>()
 
-const emptyBuild = (): DressBuild => ({ pos: [], col: [], pal: [], lay: [], idx: [] })
+const emptyBuild = (): DressBuild => ({ pos: [], col: [], pal: [], lay: [], idx: [], pane: [], paneSize: [] })
 
 self.onmessage = async (ev: MessageEvent<Job>) => {
   const job = ev.data
   try {
     if (job.kind === 'mass') {
       const r = await buildMassing(job.list, job.pool)
-      const transfer: Transferable[] = [r.pos.buffer, r.col.buffer, r.pal.buffer, r.lay.buffer, r.idx.buffer, r.norm.buffer]
-      self.postMessage({ kind: 'mass', id: job.id, pos: r.pos, col: r.col, pal: r.pal, lay: r.lay, idx: r.idx, norm: r.norm, gabled: r.gabled, fromLidar: r.fromLidar }, { transfer })
+      const transfer: Transferable[] = [r.pos.buffer, r.col.buffer, r.pal.buffer, r.lay.buffer, r.idx.buffer, r.norm.buffer, r.fw.buffer]
+      self.postMessage({ kind: 'mass', id: job.id, pos: r.pos, col: r.col, pal: r.pal, lay: r.lay, idx: r.idx, norm: r.norm, fw: r.fw, gabled: r.gabled, fromLidar: r.fromLidar }, { transfer })
       return
     }
     if (job.kind === 'dress') {
@@ -94,6 +94,8 @@ function finishDress(id: number, build: DressBuild, sites: DressingSite[], groun
   const pos = Float32Array.from(build.pos)
   const col = Float32Array.from(build.col)
   const idx = Uint32Array.from(build.idx)
-  const transfer: Transferable[] = [pos.buffer, col.buffer, idx.buffer]
-  self.postMessage({ kind: 'dress', id, pos, col, idx, dressed }, { transfer })
+  const pane = Float32Array.from(build.pane)
+  const paneSize = Float32Array.from(build.paneSize)
+  const transfer: Transferable[] = [pos.buffer, col.buffer, idx.buffer, pane.buffer, paneSize.buffer]
+  self.postMessage({ kind: 'dress', id, pos, col, idx, pane, paneSize, dressed }, { transfer })
 }

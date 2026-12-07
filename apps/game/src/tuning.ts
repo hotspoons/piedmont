@@ -8,6 +8,7 @@
 // Tabs are the top-level groups below; each tab's sections are the panel's sub-groups.
 import { tune, type TuneKey, type TuneSection } from '@apex/engine/app/TunePanel'
 import { PROFILES, type DriveProfile } from '@apex/engine/physics/profiles'
+import { OPEN_CONE, coneOutside, travelCone, type ConeKnobs, type TravelCone } from './lod/travelcone'
 
 // --- grass ------------------------------------------------------------------------------------
 /** blades per square metre in the mown strip beside the shoulder, and in the rough beyond */
@@ -207,6 +208,32 @@ export let WET_ROUGHNESS = 0.18
 export let WET_DARKEN = 0.45
 /** how hard a wet surface reflects the sky */
 export let WET_REFLECT = 1.8
+/**
+ * STANDING WATER (visuals/puddles.ts, after slop-newyork): pools in the pavement on a dry day,
+ * 0 … 1. The weather's wetness raises it while it rains and for a while after. Rich, 2026-10-29:
+ * the streets should have reflective puddles always, not just when it rains.
+ */
+export let PUDDLES = 0
+/** how fast the pools drain once the rain stops, per second (the wet film dries at WEATHER_DRY_RATE; pools last longer) */
+export let PUDDLE_DRY_RATE = 0.0015
+/** metres: scales the puddle field — larger pools above 1, more and smaller below */
+export let PUDDLE_SCALE = 1
+/**
+ * SCREEN-SPACE REFLECTIONS in the pools (visuals/ssr.ts): the cars, lamps and buildings standing
+ * in them, marched through the frame's depth. 1 on, 0 off. Needs the reversed float depth buffer
+ * (the default); under the logarithmic fallback the pass stands down.
+ */
+export let SSR = 1
+/** the fraction of the frame's resolution the reflection passes run at (0.5 = half, a quarter of the pixels) */
+export let SSR_SCALE = 0.5
+/** coarse march steps a reflected ray takes before it gives up; each hit is then bisected */
+export let SSR_STEPS = 24
+/** metres a reflected ray may travel */
+export let SSR_DIST = 40
+/** metres a hit may lie behind what the frame shows and still count: thinner is crisper, thicker misses less */
+export let SSR_THICK = 0.6
+/** multiplier on the reflection's brightness */
+export let SSR_GAIN = 1
 export let WEATHER_SETTLE_RATE = 0.012
 export let WEATHER_MELT_RATE = 0.06
 /**
@@ -385,6 +412,25 @@ export let LOD_HERO_RATIO = 1
 export let LOD_PROP_RATIO = 1
 /** the render resolution as a fraction of the screen's; the GPU here is pixel-bound (2560×1323), so this is the broadest lever */
 export let RENDER_SCALE = 1
+/**
+ * TONE MAPPING, the camera's response: 0 none (what every palette was tuned under until
+ * 2026-10-29: highlights clip and the colours sit flat), 1 ACES filmic (slop-newyork's, with a
+ * highlight shoulder), 2 AgX, 3 Neutral. EXPOSURE scales the scene before the curve.
+ */
+export let TONEMAP = 1
+/**
+ * AERIAL PERSPECTIVE (visuals/aerialfog.ts): the far field fades into the sky in that direction
+ * (the dome's own gradient and sun halo) through a haze layer FOG_HEIGHT_M tall, instead of into
+ * one fog colour. 0 is three's fog.
+ */
+export let AERIAL_FOG = 1
+export let FOG_HEIGHT_M = 900
+export let AERIAL_SUN_GLOW = 0.25
+export let EXPOSURE = 1
+/** lens bloom in the post chain: strength (0 = no pass), its radius, and the luminance that starts to glow */
+export let BLOOM = 0.12
+export let BLOOM_RADIUS = 0.4
+export let BLOOM_THRESHOLD = 1.2
 // --- traffic ------------------------------------------------------------------------------------
 /** never more traffic cars than this, whatever the zones and the level ask for */
 export let TRAFFIC_MAX = 600
@@ -682,6 +728,22 @@ export let SHADOW_CANOPY_SCALE = 0.75
 export let LOD_BEHIND_PENALTY = 0.9
 /** above this camera pitch (rad, 0 = level, 1.57 = straight down) the LOD footprint becomes a circle */
 export let LOD_TOPDOWN_PITCH = 0.9
+/**
+ * THE TRAVEL CONE (lod/travelcone.ts). One footprint, shaped by SPEED, that the grading pump, the
+ * terrain pyramid's wants and loads, and the near trees all rank by. At rest it is the all-round
+ * circle (CONE_STILL_DEG); from CONE_SPEED it is a cone of CONE_DEG either side of the direction
+ * of travel; by CONE_TIGHTEN_SPEED it has closed to CONE_DEG_VMAX. A thing outside the cone counts
+ * (1 + CONE_PENALTY) times as far, so at 300 mph a kilometre to the side never gets the fetch the
+ * road ahead needs (Rich, 2026-10-29, after watching only the base geometry keep up at that speed).
+ * The grass has its own copy of this shape (GRASS_CONE_*), tuned earlier; these are the rest.
+ */
+export let CONE_STILL_DEG = 180
+export let CONE_DEG = 70
+export let CONE_DEG_VMAX = 35
+export let CONE_SPEED = 12
+export let CONE_TIGHTEN_SPEED = 130
+export let CONE_FADE = 4
+export let CONE_PENALTY = 3
 
 // --- pyramid tiles ------------------------------------------------------------------------------
 /** minimum metres a coarse tile sinks while a finer tile is drawn on top of it. With PYR_DROP_AUTO
@@ -1104,7 +1166,7 @@ export let WATER_PROBE_WEIGHT = 0.85
  */
 // --- lazy grading (scene.ts gradeNear): how far around the eye the strips and buildings are built,
 // how long a slice of the vertex fill may run before it yields, and how long a chunk of the primary strip is
-export let STREAM_BUILD_M = 100
+export let STREAM_BUILD_M = 350
 export let STREAM_BUDGET_MS = 6
 export let STREAM_CHUNK_M = 250
 /**
@@ -1869,6 +1931,24 @@ export let BRANCH_VERGE = 14
 export let BUILDING_DRESSING = 1
 export let DRESS_WINDOW_WALLS = 3
 /**
+ * ROOMS BEHIND THE WINDOWS (visuals/windows.ts, after slop-newyork): each dressing pane is the
+ * mouth of a parallax room, and a share of the rooms are lit at night. 1 draws the rooms; 0 keeps
+ * the panes flat (the night lights stay).
+ */
+export let WINDOW_ROOMS = 1
+/**
+ * PROCEDURAL FACADES on the tall buildings (visuals/facadeproc.ts, after slop-newyork): window
+ * bays fitted to each wall, storeys, a storefront ground floor, cornice bands, rooms behind the
+ * glass — drawn by the massing shader over the wall's own colour or brick. Buildings at least
+ * FACADE_PROC_MIN_H tall; houses keep the dressing kit.
+ */
+export let FACADE_PROC = 1
+export let FACADE_PROC_MIN_H = 11
+/** the share of rooms with a light on at night, 0 … 1 */
+export let WINDOW_LIT_SHARE = 0.35
+/** how bright the lit windows are at night (the glazed towers' cells and the rooms alike) */
+export let WINDOW_LIGHTS = 1
+/**
  * The building classes' facades (src/world/facades.ts): every footprint is classed — house, tower,
  * warehouse — and draws one wall and one roof from its class's pool of library materials, with the
  * class's reflectiveness (Assets → Buildings). 0 is the flat palette, as before 2026-10-10.
@@ -2259,6 +2339,15 @@ export const TUNE_TABS: TuneTab[] = [
           tune('WEATHER_WET_RATE', () => WEATHER_WET_RATE, (v) => (WEATHER_WET_RATE = v), [0.05, 2], 0.05, 'how fast a surface soaks, per second'),
           tune('WEATHER_DRY_RATE', () => WEATHER_DRY_RATE, (v) => (WEATHER_DRY_RATE = v), [0.001, 0.2], 0.001, 'how slowly it dries after the rain stops — 0.006 is about three minutes'),
           tune('WET_ROUGHNESS', () => WET_ROUGHNESS, (v) => (WET_ROUGHNESS = v), [0.02, 1], 0.02, 'a soaked road\'s roughness: low is a mirror for the sky and the headlights'),
+          tune('PUDDLES', () => PUDDLES, (v) => (PUDDLES = v), [0, 1], 0.02, 'standing water in the pavement on a dry day: pools that mirror the sky and, with SSR, the street. Rain raises it'),
+          tune('PUDDLE_DRY_RATE', () => PUDDLE_DRY_RATE, (v) => (PUDDLE_DRY_RATE = v), [0.0002, 0.02], 0.0002, 'how fast the pools drain after the rain stops (per second); the wet film dries at WEATHER_DRY_RATE'),
+          tune('PUDDLE_SCALE', () => PUDDLE_SCALE, (v) => (PUDDLE_SCALE = v), [0.25, 4], 0.05, 'the size of the pools (m): larger above 1, more and smaller below'),
+          tune('SSR', () => SSR, (v) => (SSR = Math.round(v)), [0, 1], 1, 'screen-space reflections in the pools: cars, lamps and buildings. Rebuilds the post chain when toggled'),
+          tune('SSR_SCALE', () => SSR_SCALE, (v) => (SSR_SCALE = v), [0.25, 1], 0.05, 'resolution of the reflection passes as a fraction of the frame; 0.5 is a quarter of the pixels'),
+          tune('SSR_STEPS', () => SSR_STEPS, (v) => (SSR_STEPS = Math.round(v)), [8, 64], 1, 'march steps per ray; more finds thin things further away, and costs'),
+          tune('SSR_DIST', () => SSR_DIST, (v) => (SSR_DIST = v), [5, 150], 1, 'how far a reflected ray travels (m)'),
+          tune('SSR_THICK', () => SSR_THICK, (v) => (SSR_THICK = v), [0.1, 3], 0.05, 'how far behind a surface a ray may land and still hit (m)'),
+          tune('SSR_GAIN', () => SSR_GAIN, (v) => (SSR_GAIN = v), [0, 3], 0.05, 'brightness of the reflection'),
           tune('WET_DARKEN', () => WET_DARKEN, (v) => (WET_DARKEN = v), [0, 0.9], 0.05, 'how much water darkens what it soaks'),
           tune('WET_REFLECT', () => WET_REFLECT, (v) => (WET_REFLECT = v), [0, 4], 0.1, 'how hard a wet surface reflects the sky'),
           tune('WEATHER_MELT_RATE', () => WEATHER_MELT_RATE, (v) => (WEATHER_MELT_RATE = v), [0.01, 2], 0.01, 'melted per second'),
@@ -2428,7 +2517,7 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('STREAM_BUDGET_MS', () => STREAM_BUDGET_MS, (v) => (STREAM_BUDGET_MS = v), [1, 32], 0.5, 'ms a slice of the strip fill, the terrain sink, a branch road or a house cell may run before it yields. The next chunk picks this up'),
           tune('STREAM_CHUNK_M', () => STREAM_CHUNK_M, (v) => (STREAM_CHUNK_M = v), [50, 2000], 25, 'metres of road in one unit. Reload to apply — the chunks are listed once, when the site opens'),
-          tune('STREAM_BUILD_M', () => STREAM_BUILD_M, (v) => (STREAM_BUILD_M = v), [100, 6000], 50, 'how far ahead of the car unfinished chunks are built (m). 100 is the chunk you are on; wider keeps the pump working the whole drive'),
+          tune('STREAM_BUILD_M', () => STREAM_BUILD_M, (v) => (STREAM_BUILD_M = v), [100, 6000], 50, 'how far around the car unfinished chunks are built (m) once the travel cone has credited the ones ahead. 100 was the chunk you are on and left cross streets unbuilt at rest; 350 builds the neighbourhood'),
           tune('STREAM_LOCAL', () => STREAM_LOCAL, (v) => (STREAM_LOCAL = v), [0, 1], 1, '1 = build a kilometre around the level start, then the rest as you drive, tiles decoded in a worker. 0 = the old path, everything up front on the main thread. Reload to apply'),
         ],
       },
@@ -2655,6 +2744,14 @@ export const TUNE_TABS: TuneTab[] = [
           tune('LOD_HERO_RATIO', () => LOD_HERO_RATIO, (v) => (LOD_HERO_RATIO = v), [0.01, 1], 0.01, 'fraction of its triangles the player’s car draws with (1 = original)'),
           tune('LOD_PROP_RATIO', () => LOD_PROP_RATIO, (v) => (LOD_PROP_RATIO = v), [0.01, 1], 0.01, 'fraction of its triangles a placed prop or a flying reward draws with (1 = original). New ones pick it up'),
           tune('RENDER_SCALE', () => RENDER_SCALE, (v) => (RENDER_SCALE = v), [0.4, 1], 0.05, 'render resolution × the screen’s. Lower is softer and much cheaper on the GPU'),
+          tune('TONEMAP', () => TONEMAP, (v) => (TONEMAP = Math.round(v)), [0, 3], 1, 'the camera response: 0 none · 1 ACES filmic · 2 AgX · 3 Neutral'),
+          tune('AERIAL_FOG', () => AERIAL_FOG, (v) => (AERIAL_FOG = Math.round(v)), [0, 1], 1, 'the far field fades into the sky in that direction, through a haze layer; 0 = one fog colour'),
+          tune('FOG_HEIGHT_M', () => FOG_HEIGHT_M, (v) => (FOG_HEIGHT_M = v), [50, 5000], 50, 'scale height of the haze (m): climbing above it clears the view'),
+          tune('AERIAL_SUN_GLOW', () => AERIAL_SUN_GLOW, (v) => (AERIAL_SUN_GLOW = v), [0, 1], 0.05, 'how much the haze brightens toward the sun'),
+          tune('EXPOSURE', () => EXPOSURE, (v) => (EXPOSURE = v), [0.2, 4], 0.05, 'exposure before the tone curve'),
+          tune('BLOOM', () => BLOOM, (v) => (BLOOM = v), [0, 2], 0.02, 'lens bloom strength; 0 removes the pass'),
+          tune('BLOOM_RADIUS', () => BLOOM_RADIUS, (v) => (BLOOM_RADIUS = v), [0, 1], 0.05, 'how far the glow spreads'),
+          tune('BLOOM_THRESHOLD', () => BLOOM_THRESHOLD, (v) => (BLOOM_THRESHOLD = v), [0, 3], 0.05, 'the brightness that starts to glow; lower blooms the whole frame'),
         ],
       },
       {
@@ -2768,6 +2865,11 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('BUILDING_DRESSING', () => BUILDING_DRESSING, (v) => (BUILDING_DRESSING = v), [0, 1], 1, 'windows, doors, gutters and trim on the generated massing'),
           tune('DRESS_WINDOW_WALLS', () => DRESS_WINDOW_WALLS, (v) => (DRESS_WINDOW_WALLS = v), [1, 4], 1, 'how many elevations get glass: the street\u2019s first, then the longest'),
+          tune('WINDOW_ROOMS', () => WINDOW_ROOMS, (v) => (WINDOW_ROOMS = Math.round(v)), [0, 1], 1, 'a parallax room behind every dressing window (floor, ceiling, back wall, curtains). 0 = flat panes'),
+          tune('FACADE_PROC', () => FACADE_PROC, (v) => (FACADE_PROC = Math.round(v)), [0, 1], 1, 'procedural facades on the tall buildings: bays, storeys, storefronts, cornices and rooms, over the wall’s own colour or brick'),
+          tune('FACADE_PROC_MIN_H', () => FACADE_PROC_MIN_H, (v) => (FACADE_PROC_MIN_H = v), [4, 40], 1, 'buildings at least this tall (m) get the procedural facade; shorter ones keep the dressing kit. Reload to re-dress'),
+          tune('WINDOW_LIT_SHARE', () => WINDOW_LIT_SHARE, (v) => (WINDOW_LIT_SHARE = v), [0, 1], 0.05, 'the share of windows lit at night'),
+          tune('WINDOW_LIGHTS', () => WINDOW_LIGHTS, (v) => (WINDOW_LIGHTS = v), [0, 4], 0.1, 'how bright the lit windows are at night; 0 turns them off'),
           tune('BUILDING_FACADES', () => BUILDING_FACADES, (v) => (BUILDING_FACADES = v), [0, 1], 1, 'walls and roofs from each building class\u2019s texture pool (Assets \u2192 Buildings); 0 is the flat palette'),
           tune('FACADE_TEXTURE_PX', () => FACADE_TEXTURE_PX, (v) => (FACADE_TEXTURE_PX = v), [128, 1024], 128, 'the size every facade texture is drawn at in their one shared array'),
         ],
@@ -3158,6 +3260,13 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('LOD_BEHIND_PENALTY', () => LOD_BEHIND_PENALTY, (v) => (LOD_BEHIND_PENALTY = v), [0, 2], 0.05, '0 = circle; 1 = a thing behind you counts twice as far'),
           tune('LOD_TOPDOWN_PITCH', () => LOD_TOPDOWN_PITCH, (v) => (LOD_TOPDOWN_PITCH = v), [0.2, 1.5], 0.02, 'steeper than this and the footprint is a circle again'),
+          tune('CONE_STILL_DEG', () => CONE_STILL_DEG, (v) => (CONE_STILL_DEG = v), [20, 180], 5, 'travel cone half-angle at rest: 180 is the all-round circle. The pump, the tiles and the near trees all rank by this cone'),
+          tune('CONE_DEG', () => CONE_DEG, (v) => (CONE_DEG = v), [20, 180], 5, 'travel cone half-angle once moving (CONE_SPEED): degrees either side of the direction of travel that get the budget'),
+          tune('CONE_DEG_VMAX', () => CONE_DEG_VMAX, (v) => (CONE_DEG_VMAX = v), [10, 180], 5, 'travel cone half-angle at CONE_TIGHTEN_SPEED: the high-speed wedge. Narrower reaches further ahead'),
+          tune('CONE_SPEED', () => CONE_SPEED, (v) => (CONE_SPEED = v), [1, 60], 0.5, 'speed (m/s) at which the travel cone has closed to CONE_DEG (~12 m/s = 27 mph)'),
+          tune('CONE_TIGHTEN_SPEED', () => CONE_TIGHTEN_SPEED, (v) => (CONE_TIGHTEN_SPEED = v), [20, 250], 5, 'speed (m/s) at which the travel cone has closed to CONE_DEG_VMAX (130 m/s = 290 mph)'),
+          tune('CONE_FADE', () => CONE_FADE, (v) => (CONE_FADE = v), [0, 30], 0.5, 'speed band (m/s) below CONE_SPEED over which the circle morphs into the cone'),
+          tune('CONE_PENALTY', () => CONE_PENALTY, (v) => (CONE_PENALTY = v), [0, 8], 0.25, 'a thing outside the travel cone counts this many times further than it is (0 = no cone, only the ahead credit)'),
         ],
       },
     ],
@@ -3210,25 +3319,50 @@ export const TUNE_TABS: TuneTab[] = [
   },
 ]
 
+/** the travel cone for this frame, set by the world's `updateNear` (scene.ts); open until then */
+let travel: TravelCone = OPEN_CONE
+/** the knobs the travel cone is built from, as `lod/travelcone.ts` wants them */
+export function coneKnobs(): ConeKnobs {
+  return { stillDeg: CONE_STILL_DEG, deg: CONE_DEG, degVmax: CONE_DEG_VMAX, speed: CONE_SPEED, tightenSpeed: CONE_TIGHTEN_SPEED, fade: CONE_FADE, penalty: CONE_PENALTY, leadS: STREAM_LEAD_S }
+}
+/** Build this frame's travel cone from the eye's ground velocity (m/s) and look direction, and make it the one `lodDistance` reads. */
+export function setTravelCone(vx: number, vz: number, fwdX: number, fwdZ: number): TravelCone {
+  travel = travelCone(vx, vz, coneKnobs(), fwdX, fwdZ)
+  return travel
+}
+/** the travel cone `lodDistance` is reading right now */
+export function currentTravelCone(): TravelCone {
+  return travel
+}
+
 /**
  * The LOD footprint. Distance from the eye, stretched behind the view: a thing directly behind
  * counts (1 + LOD_BEHIND_PENALTY) times as far, ahead counts as is, so the budget goes where the
  * driver and the flyer look. When the camera pitches down past LOD_TOPDOWN_PITCH the stretch
  * fades out and the footprint is a circle, which is what a map view wants.
+ *
+ * While the car is MOVING the travel cone (setTravelCone) narrows the view cone to its own
+ * half-angle and raises the penalty to its own, around the direction of travel rather than the
+ * look: at 300 mph the trees that matter are the ones about to be passed, whichever way the
+ * camera is twisted for the moment.
  */
 export function lodDistance(dx: number, dz: number, fwdX: number, fwdZ: number, pitch: number): number {
   const d = Math.hypot(dx, dz)
-  if (d < 1e-6 || (LOD_BEHIND_PENALTY <= 0 && TREE_CONE_PENALTY <= 0)) return d
+  if (d < 1e-6 || (LOD_BEHIND_PENALTY <= 0 && TREE_CONE_PENALTY <= 0 && !travel.moving)) return d
   const cos = (dx * fwdX + dz * fwdZ) / d // 1 ahead, -1 behind
   const behind = (1 - cos) * 0.5 // 0 ahead … 1 behind
   const topdown = Math.min(1, Math.max(0, (pitch - LOD_TOPDOWN_PITCH * 0.7) / (LOD_TOPDOWN_PITCH * 0.3)))
   // the view cone: nothing inside it, a ramp over 12° at its edge, the full penalty beyond
   let outside = 0
-  if (TREE_CONE_PENALTY > 0 && TREE_CONE_DEG < 180) {
+  let penalty = TREE_CONE_PENALTY
+  if (travel.moving && travel.halfDeg < TREE_CONE_DEG) {
+    outside = coneOutside(dx, dz, 0, travel)
+    penalty = Math.max(TREE_CONE_PENALTY, travel.penalty)
+  } else if (TREE_CONE_PENALTY > 0 && TREE_CONE_DEG < 180) {
     const angle = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI
     outside = Math.min(1, Math.max(0, (angle - TREE_CONE_DEG) / 12))
   }
-  return d * (1 + (LOD_BEHIND_PENALTY * behind + TREE_CONE_PENALTY * outside) * (1 - topdown))
+  return d * (1 + (LOD_BEHIND_PENALTY * behind + penalty * outside) * (1 - topdown))
 }
 
 /** The drive profile `PHYS_PROFILE` names. The order is the engine's own `PROFILES` order. */

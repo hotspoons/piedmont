@@ -46,7 +46,8 @@ it was made of.
 **Rules:**
 
 - Report **percentiles** (p50, p95, p99, frames over budget), never the average.
-- Measure at **rally speed** (70 m/s or more). Streaming problems do not show at a cruise.
+- Measure at **rally speed** (70 m/s or more). Streaming problems do not show at a cruise. Rich's
+  own test is 300 mph and up (134 m/s+): the travel cone is tuned for that and should be held there.
 - Hold a change against **the same rig run** before and after.
 - A/B while driving drifts with the scenery: alternate frames (odd with, even without) or stop the
   car. To hide a layer for a measurement, flip `userData.layerOn`, not `visible`, which
@@ -65,7 +66,14 @@ frame CPU went from p50 16.6 / p99 43 ms to p50 8.6 / p99 13 ms at 65 to 75 m/s.
 2. **Work sliced, never whole:** physics heightfield tiles ahead of the car, grass tiles a cell at a
    time, tree index updates incrementally, the tree cache trim bounded per pump.
 3. **Direction of travel:** builders rank by a focus `STREAM_LEAD_S` seconds ahead; a unit covering
-   the eye always first, one behind counted triple.
+   the eye always first, one behind counted triple. Since 2026-10-29 that is **the travel cone**
+   (`lod/travelcone.ts`, `CONE_*`): one footprint shaped by speed — the circle at rest, a 70° cone
+   from 12 m/s, a 35° wedge by 130 m/s — that the grading pump, the terrain pyramid's wants and
+   loads, and the near trees all rank by. At 300 mph a cell a kilometre to the side never
+   qualifies for the build gate; the fetch slots go to the tiles about to be driven onto. The
+   car's own velocity feeds it while driving (the derived one used to zero itself above 150 m/s
+   as "a teleport", which is 335 mph). Readout: `piedmont.site.graded().cone`. **Not yet
+   measured on a GPU** — see [specs/PLAN-CITY-LOOK.md](specs/PLAN-CITY-LOOK.md).
 4. **Meshes and dents:** simplified meshes compacted (they kept every vertex); a blast dents the
    nearest four cars, not every car in range; dents recompute only the moved vertices' normals.
 5. **No mid-run shader compiles:** effect materials pooled, traffic models compiled in the

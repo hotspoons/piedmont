@@ -1,0 +1,228 @@
+// Windows with rooms behind them, and lights in them at night.
+//
+// From mrdoob's slop-newyork (js/tsl-materials.js, `evaluateApartmentInterior`, itself after
+// three's SkyscraperGenerator): a window pane is not a dark rectangle but the mouth of a box. The
+// fragment shader shoots the view ray through the pane into a room — floor, ceiling, side walls,
+// a back wall with a door and a picture — and shades whichever face it lands on, with a corner
+// darkening and a fall-off into the depth. Looking past a window from the street the room's
+// perspective moves with you, which is what sells a building as having an inside. A hash of the
+// window decides whether the room is lit and how warm its bulb is; at night (`uWindowNight`,
+// from the sun) the lit rooms glow and the dark ones go to glass.
+//
+// TWO PLACES IT RUNS:
+//   - the dressing's window panes (world/dressingdraw.ts tags each pane's vertices with its
+//     corner uv, an id and its metres): the full room, through `injectWindowRooms`
+//   - the glazed facade classes (world/facadesrt.ts), where the panes are in the atlas's glass
+//     mask rather than geometry: a grid of lit cells over the glass at night, no parallax
+// Nothing here is WebGPU: GLSL hooked into MeshStandardMaterial through the chunk includes.
+
+/** shared: 0 by day, 1 at night (main.ts applySky), the lit share and the gain the knobs set */
+export const windowUniforms = {
+  uWindowNight: { value: 0 },
+  uWindowLitShare: { value: 0.35 },
+  uWindowGain: { value: 1 },
+  uWindowRooms: { value: 1 },
+}
+
+export function setWindowNight(night: number) {
+  windowUniforms.uWindowNight.value = Math.min(1, Math.max(0, night))
+}
+export function setWindowKnobs(litShare: number, gain: number, rooms: number) {
+  windowUniforms.uWindowLitShare.value = Math.min(1, Math.max(0, litShare))
+  windowUniforms.uWindowGain.value = Math.max(0, gain)
+  windowUniforms.uWindowRooms.value = rooms > 0.5 ? 1 : 0
+}
+
+const DECL = /* glsl */ `
+uniform float uWindowNight;
+uniform float uWindowLitShare;
+uniform float uWindowGain;
+uniform float uWindowRooms;
+float winHash(float n) { return fract(sin(n * 12.9898 + 78.233) * 43758.5453); }
+float winHash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+`
+
+/** The vertex side: the pane's corner uv, id and size, and the frame the room is built in. */
+const VERT_DECL = /* glsl */ `
+attribute vec4 pane;
+attribute vec2 paneSize;
+varying vec4 vPane;
+varying vec2 vPaneSize;
+varying vec3 vPaneN;
+varying vec3 vPaneT;
+varying vec3 vPaneB;
+`
+const VERT_BODY = /* glsl */ `
+vPane = pane;
+vPaneSize = paneSize;
+// the pane's frame in VIEW space: out of the wall, along it, and up
+vPaneN = normalize(normalMatrix * normal);
+vec3 paneUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+vPaneT = normalize(cross(paneUp, vPaneN));
+vPaneB = normalize(cross(vPaneN, vPaneT));
+`
+/**
+ * The room, for any shader that declares the pane frame varyings (vPaneN, vPaneT, vPaneB — see
+ * VERT_BODY) and the window uniforms: the dressing panes here, the procedural tower facades
+ * (visuals/facadeproc.ts).
+ */
+export const ROOM_GLSL = /* glsl */ `
+${DECL}
+/**
+ * The room behind the pane. uv is the point on the pane (0..1 across and up), ray the view ray in
+ * view space. Answers vec4(room colour, lit), where lit is 0 or 1 for this room.
+ */
+vec4 windowRoom(vec2 uv, float id, vec2 size, vec3 ray) {
+  // the ray in the pane's frame: x along the wall, y up, z INTO the room
+  vec3 d = vec3(dot(ray, vPaneT), dot(ray, vPaneB), -dot(ray, vPaneN));
+  d.z = max(d.z, 0.05);
+  // the room: a box behind the pane, the pane centred on its front wall; a sill 0.8 m up
+  float W = max(size.x * 1.8, 3.2);
+  float D = 3.6;
+  float floorY = -(size.y * 0.5 + 0.8);
+  float ceilY = size.y * 0.5 + 0.7;
+  vec3 o = vec3((uv.x - 0.5) * size.x, (uv.y - 0.5) * size.y, 0.0);
+  float tx = (sign(d.x) * W * 0.5 - o.x) / (abs(d.x) > 1e-4 ? d.x : 1e-4);
+  float ty = ((d.y > 0.0 ? ceilY : floorY) - o.y) / (abs(d.y) > 1e-4 ? d.y : 1e-4);
+  float tz = D / d.z;
+  float t = min(min(tx, ty), tz);
+  vec3 hit = o + d * t;
+  // 0..1 inside the box
+  vec3 q = clamp(vec3(hit.x / W + 0.5, (hit.y - floorY) / (ceilY - floorY), hit.z / D), 0.0, 1.0);
+  float onBack = step(tz, tx) * step(tz, ty);
+  float onY = step(ty, tx) * step(ty, tz) * (1.0 - onBack);
+  float onCeil = onY * step(0.0, d.y);
+  float onFloor = onY * (1.0 - step(0.0, d.y));
+  float onSide = 1.0 - onBack - onY;
+  // the room's own numbers
+  float s1 = winHash(id + 1.3);
+  float s2 = winHash(id * 1.7 + 19.4);
+  float s3 = winHash(id * 0.7 + 63.2);
+  float lit = step(1.0 - uWindowLitShare, s3);
+  vec3 warm = mix(vec3(1.0, 0.72, 0.27), vec3(1.0, 0.89, 0.61), s1);
+  vec3 cool = mix(vec3(0.87, 0.91, 1.0), vec3(0.62, 0.71, 1.0), s2);
+  vec3 bulb = mix(cool, warm, step(0.18, s2));
+  // walls, floorboards with a rug, a ceiling with a lamp, a back wall with a door and a picture
+  vec3 wallBase = mix(mix(vec3(0.60, 0.55, 0.45), vec3(0.43, 0.48, 0.51), s1), vec3(0.73, 0.68, 0.59), s2 * 0.6);
+  vec3 wallCol = mix(wallBase, wallBase * 0.5, smoothstep(0.06, 0.04, q.y));
+  float seam = step(0.92, fract(q.x * 7.0));
+  vec3 boards = mix(vec3(0.29, 0.20, 0.13), vec3(0.42, 0.30, 0.19), s1) * (1.0 - seam * 0.3);
+  vec3 rug = mix(vec3(0.48, 0.23, 0.20), vec3(0.23, 0.34, 0.38), s2);
+  float inRug = step(abs(q.x - 0.5), 0.28) * step(abs(q.z - 0.58), 0.25);
+  vec3 floorCol = mix(boards, rug, inRug * 0.88);
+  float lamp = smoothstep(0.18, 0.11, length(vec2(q.x - 0.5, q.z - 0.5)));
+  vec3 ceilCol = mix(mix(wallBase, vec3(0.91, 0.89, 0.84), 0.28), bulb * mix(0.85, 3.8, lit), lamp);
+  float doorX = mix(0.24, 0.76, s1);
+  vec3 doorCol = mix(vec3(0.35, 0.27, 0.19), vec3(0.22, 0.22, 0.24), step(0.5, s2));
+  float inDoor = step(abs(q.x - doorX), 0.09) * step(abs(q.y - 0.34), 0.34);
+  float picX = mix(0.72, 0.28, step(0.5, s1));
+  float inFrame = step(abs(q.x - picX), 0.085) * step(abs(q.y - 0.56), 0.095);
+  float inCanvas = step(abs(q.x - picX), 0.065) * step(abs(q.y - 0.56), 0.075);
+  vec3 picCol = mix(vec3(0.17, 0.23, 0.29), vec3(0.48, 0.35, 0.23), fract(s1 + s2));
+  vec3 backCol = mix(mix(mix(wallCol, doorCol, inDoor), vec3(0.08, 0.07, 0.06), inFrame), picCol, inCanvas);
+  vec3 shell = wallCol * onSide + floorCol * onFloor + ceilCol * onCeil + backCol * onBack;
+  // corners darken, and the room falls off into its depth
+  float aoX = smoothstep(0.0, 0.16, q.x) * smoothstep(0.0, 0.16, 1.0 - q.x);
+  float aoY = smoothstep(0.0, 0.16, q.y) * smoothstep(0.0, 0.16, 1.0 - q.y);
+  float aoZ = smoothstep(0.0, 0.16, q.z) * smoothstep(0.0, 0.16, 1.0 - q.z);
+  float edgeAO = mix(mix(aoY * aoZ, aoX * aoZ, onY), aoX * aoY, onBack);
+  float falloff = mix(1.0, 0.42, q.z);
+  vec3 room = shell * mix(0.66, 1.0, edgeAO) * falloff;
+  // curtains hung just inside the glass, in a few domestic fabrics, drawn part way on some windows
+  float c1 = winHash(id * 2.3 + 41.2);
+  float c2 = winHash(id * 3.1 + 17.9);
+  float lw = smoothstep(0.18, 1.0, c1); lw = lw * lw * 0.48;
+  float rw = smoothstep(0.18, 1.0, c2); rw = rw * rw * 0.48;
+  float cu = clamp(uv.x + d.x / d.z * 0.06, 0.0, 1.0);
+  float aa = fwidth(cu) + 0.015;
+  float inDrape = max(smoothstep(lw + aa, lw - aa, cu) * step(0.03, lw), smoothstep(1.0 - rw - aa, 1.0 - rw + aa, cu) * step(0.03, rw));
+  float pick = fract(s1 * 5.7) * 5.0;
+  vec3 fabric = mix(mix(mix(mix(vec3(0.79, 0.75, 0.65), vec3(0.54, 0.48, 0.39), step(1.0, pick)), vec3(0.37, 0.44, 0.47), step(2.0, pick)), vec3(0.42, 0.46, 0.35), step(3.0, pick)), vec3(0.55, 0.35, 0.27), step(4.0, pick));
+  float pleat = sin(cu * 48.0 + c1 * 6.28) * 0.2 + 0.945;
+  vec3 drape = fabric * pleat * 0.92;
+  vec3 col = mix(room, drape, inDrape);
+  float emit = mix(1.0, 0.2, inDrape);
+  vec3 warmth = mix(vec3(1.0), bulb, lit * 0.85);
+  return vec4(col * warmth * mix(0.85, 1.35, lit), lit * emit);
+}
+`
+/** the pane frame in view space, from the vertex normal: what ROOM_GLSL's varyings are */
+export const PANE_FRAME_VERT = /* glsl */ `
+vPaneN = normalize(normalMatrix * normal);
+vec3 paneUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+vPaneT = normalize(cross(paneUp, vPaneN));
+vPaneB = normalize(cross(vPaneN, vPaneT));
+`
+const FRAG_DECL = /* glsl */ `
+varying vec4 vPane;
+varying vec2 vPaneSize;
+varying vec3 vPaneN;
+varying vec3 vPaneT;
+varying vec3 vPaneB;
+${ROOM_GLSL}
+`
+// after <color_fragment>: the pane becomes the room, and the glass over it
+const FRAG_COLOUR = /* glsl */ `
+vec4 winRoom = vec4(0.0);
+float winIsPane = step(0.5, vPane.w);
+if (winIsPane > 0.5) {
+  vec3 ray = normalize(-vViewPosition);
+  float dist = length(vViewPosition);
+  // past ~150 m a room is a pixel: the pane goes flat, lit as a whole when its room is lit
+  float far = smoothstep(90.0, 170.0, dist);
+  winRoom = windowRoom(vPane.xy, vPane.z, vPaneSize, ray);
+  float lit = step(1.0 - uWindowLitShare, winHash(vPane.z * 0.7 + 63.2));
+  vec3 flatPane = mix(diffuseColor.rgb, vec3(0.62, 0.55, 0.40) * 0.6, lit * uWindowNight);
+  vec3 room = mix(winRoom.rgb, flatPane, max(far, 1.0 - uWindowRooms));
+  // the room is seen through the glass: dim by day (the outside is brighter), the glass keeps a sheen
+  diffuseColor.rgb = mix(room * 0.55, room * 0.18, uWindowNight * (1.0 - winRoom.a));
+}
+`
+const FRAG_ROUGH = /* glsl */ `
+if (winIsPane > 0.5) roughnessFactor = 0.12;
+`
+// after <emissivemap_fragment>: the lit rooms glow at night
+const FRAG_EMIT = /* glsl */ `
+if (winIsPane > 0.5) {
+  float litEmit = mix(winRoom.a, step(1.0 - uWindowLitShare, winHash(vPane.z * 0.7 + 63.2)), 1.0 - uWindowRooms);
+  totalEmissiveRadiance += winRoom.rgb * litEmit * uWindowNight * uWindowGain * 2.2;
+}
+`
+
+/** The dressing material: every tagged pane becomes a room; the rest of the kit is untouched. */
+export function injectWindowRooms(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }) {
+  if (shader.fragmentShader.includes('uniform float uWindowNight;')) return
+  shader.uniforms.uWindowNight = windowUniforms.uWindowNight
+  shader.uniforms.uWindowLitShare = windowUniforms.uWindowLitShare
+  shader.uniforms.uWindowGain = windowUniforms.uWindowGain
+  shader.uniforms.uWindowRooms = windowUniforms.uWindowRooms
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`)
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\n${FRAG_DECL}`)
+    .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_COLOUR}`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${FRAG_ROUGH}`)
+    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${FRAG_EMIT}`)
+}
+
+/**
+ * GLSL for the glazed facade classes (facadesrt.ts): the lit share of a grid of cells over the
+ * glass. Needs the uniforms above, a glass mask (1 = glass) and the facade uv in metres.
+ */
+export const FACADE_LIT_GLSL = /* glsl */ `
+${DECL}
+// cells 2.8 m by 3.4 m over the glass, each its own room; a few of them lit at night, more
+// toward the street level, the lit ones warm or cool like the rooms
+vec3 facadeWindowLight(vec2 uvMetres, float glass, float seed) {
+  vec2 cell = floor(uvMetres / vec2(2.8, 3.4));
+  float h = winHash2(cell + seed);
+  float lit = step(1.0 - uWindowLitShare, h);
+  float warm = step(0.2, winHash2(cell * 1.7 + 3.1));
+  vec3 bulb = mix(vec3(0.7, 0.78, 1.0), mix(vec3(1.0, 0.72, 0.3), vec3(1.0, 0.9, 0.62), winHash2(cell + 9.2)), warm);
+  return bulb * lit * glass * uWindowNight * uWindowGain * 1.4;
+}
+`
+export function facadeLitUniforms(): Record<string, { value: unknown }> {
+  return { uWindowNight: windowUniforms.uWindowNight, uWindowLitShare: windowUniforms.uWindowLitShare, uWindowGain: windowUniforms.uWindowGain, uWindowRooms: windowUniforms.uWindowRooms }
+}

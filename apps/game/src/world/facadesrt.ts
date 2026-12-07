@@ -20,6 +20,7 @@
 // placed models (src/glazing.ts), which have something behind the glass.
 
 import * as THREE from 'three'
+import { FACADE_LIT_GLSL, facadeLitUniforms } from '../visuals/windows'
 import { BUILTIN_FACADES, LAYER_STRIDE, MAX_CLASSES, MAX_LAYERS, classifyFootprint, facadePlan, resolveFacades, type FacadeClass, type FacadePatch, type FootprintFacts, type PlanClass, type WorldBuildings } from './facades'
 
 /** what a library material record says that matters here */
@@ -172,6 +173,7 @@ export async function loadFacades(world: WorldBuildings | null | undefined, opts
       shader.uniforms.facadeRough = { value: rough }
       shader.uniforms.facadeMetal = { value: metal }
       shader.uniforms.facadeGlass = { value: glass }
+      Object.assign(shader.uniforms, facadeLitUniforms())
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float layer;\nvarying float vFLayer;\nvarying vec3 vFPos;\nvarying vec3 vFNrm;')
         // LOCAL position, not world: the massing is built in site metres and the floating origin
@@ -187,7 +189,10 @@ uniform float facadeMetal[${MAX_CLASSES}];
 uniform float facadeGlass[${MAX_CLASSES}];
 varying float vFLayer;
 varying vec3 vFPos;
-varying vec3 vFNrm;`)
+varying vec3 vFNrm;
+${FACADE_LIT_GLSL}
+// the lit cells over this fragment's glass, added to the emissive below
+vec3 fLit = vec3(0.0);`)
         .replace('#include <map_fragment>', `#include <map_fragment>
   float fRough = -1.0;
   float fMetal = 0.0;
@@ -202,6 +207,8 @@ varying vec3 vFNrm;`)
     fMetal = facadeMetal[fS];
     float gr = facadeGlassRough[fL];
     if (facadeGlass[fS] > 0.5 && gr >= 0.0) fRough = mix(gr, fRough, fc.a);
+    // a glazed class at night: a share of its window cells lit (visuals/windows.ts)
+    if (facadeGlass[fS] > 0.5 && uWindowNight > 0.001) fLit = facadeWindowLight(fuv, 1.0 - fc.a, float(fS) * 7.0);
     #ifndef USE_ENVMAP
     // nothing to reflect (the editor's scene has no sky map): a mirror with no sky in it is a
     // black wall, so a reflective class keeps a quarter of it and reads as dark glass instead
@@ -210,6 +217,8 @@ varying vec3 vFNrm;`)
   }`)
         .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
   if (fRough >= 0.0) { roughnessFactor = fRough; metalnessFactor = fMetal; }`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  totalEmissiveRadiance += fLit;`)
     }
     mat.needsUpdate = true
   }

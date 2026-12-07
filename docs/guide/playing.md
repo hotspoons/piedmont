@@ -39,6 +39,12 @@ the menu:
   interface volume) and Controls (below).
 - **Tuning panel** (F6): every live setting of the renderer and the simulation, for when you want
   to tinker.
+  The *display* section has the camera's tone curve and bloom (`TONEMAP`, `EXPOSURE`, `BLOOM`)
+  and the haze (`AERIAL_FOG`); the *weather* section the standing water after rain (`PUDDLES`,
+  `PUDDLE_DRY_RATE`) and its reflections (`SSR`); the
+  *buildings* section the rooms and night lights behind the windows (`WINDOW_ROOMS`,
+  `WINDOW_LIT_SHARE`, `WINDOW_LIGHTS`); the *footprint* section the travel cone that decides what
+  streams first at speed (`CONE_*`).
 
 Arrows or WASD move through the menu, Enter, Space or the A button select, Backspace or B go back,
 and Start pauses.

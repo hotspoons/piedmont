@@ -23,6 +23,14 @@ export interface DressBuild {
   pal: number[]
   lay: number[]
   idx: number[]
+  /**
+   * per vertex (u, v, id, kind): a window pane's corner in its own 0..1 frame, a hash of where it
+   * is, and 1 for a pane (0 for every other part) — what the room shader (visuals/windows.ts)
+   * builds the parallax interior from
+   */
+  pane: number[]
+  /** per vertex (width, height) of the pane, metres; 0 for the rest */
+  paneSize: number[]
 }
 
 export type Anchor = 'bottom' | 'below' | 'centre'
@@ -86,14 +94,22 @@ export function axes(yaw: number): { ax: number; ay: number; nx: number; ny: num
  * sharing is a third of the dressing's vertex count, and it is what makes the normals worth
  * smoothing — a box's corner vertex is in two faces and takes the average.
  */
-function pushQuad(b: DressBuild, p: [number, number, number][], colour: [number, number, number]) {
+function pushQuad(b: DressBuild, p: [number, number, number][], colour: [number, number, number], pane?: { id: number; w: number; h: number }) {
   const k = b.pos.length / 3
-  for (const [x, y, z] of p) {
+  const uv = [[0, 0], [1, 0], [1, 1], [0, 1]]
+  p.forEach(([x, y, z], i) => {
     b.pos.push(x, z, -y)
     b.col.push(colour[0], colour[1], colour[2])
     b.pal.push(-1)
     b.lay.push(-1)
-  }
+    if (pane) {
+      b.pane.push(uv[i][0], uv[i][1], pane.id, 1)
+      b.paneSize.push(pane.w, pane.h)
+    } else {
+      b.pane.push(0, 0, 0, 0)
+      b.paneSize.push(0, 0)
+    }
+  })
   b.idx.push(k, k + 1, k + 2, k, k + 2, k + 3)
 }
 
@@ -144,6 +160,12 @@ export function slabCorners(s: DressingSite): [number, number][] {
   return [at(-hw, -hl), at(hw, -hl), at(hw, hl), at(-hw, hl)]
 }
 
+/** A pane's room id from where it stands (site metres): 0 … 4096, stable across rebuilds. */
+export function paneId(x: number, y: number, z: number): number {
+  const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453
+  return Math.floor((h - Math.floor(h)) * 4096)
+}
+
 /** Draw one planned site into the merged arrays. Copied verbatim from buildings.ts. */
 export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
   const d = DRESS[s.part]
@@ -167,10 +189,11 @@ export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
   }
   if (d.kind === 'panel' || d.kind === 'strip') {
     const { ax, ay, nx, ny } = axes(s.yaw)
-    const face = (w: number, h: number, z0: number, out: number, colour: [number, number, number]) => {
+    const face = (w: number, h: number, z0: number, out: number, colour: [number, number, number], pane?: { id: number; w: number; h: number }) => {
       const hw = w / 2
       const at = (u: number, z: number): [number, number, number] => [s.at[0] + ax * u + nx * out, s.at[1] + ay * u + ny * out, z]
-      pushQuad(b, [at(-hw, z0), at(hw, z0), at(hw, z0 + h), at(-hw, z0 + h)], colour)
+      // corners wound from the wall's left at the sill, so the pane's u runs along the wall and v up
+      pushQuad(b, [at(-hw, z0), at(hw, z0), at(hw, z0 + h), at(-hw, z0 + h)], colour, pane)
     }
     if (d.kind === 'strip') {
       // a line under the eaves or along the ridge: one quad, standing 8 cm off so it catches a
@@ -183,7 +206,10 @@ export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
     // On the street side: frame 2 cm proud, pane 3 cm further out, and the reveal between the
     // two is what makes it read as a hole rather than a sticker. Everywhere else: just the pane.
     if (d.trim && s.front) face(s.width + 0.14, s.height + 0.14, s.at[2] - 0.07, 0.02, d.trim)
-    face(s.width, s.height, s.at[2], 0.05, d.colour)
+    // a window's pane is tagged for the room shader: its id is a hash of where it stands, so two
+    // panes never share a room and a rebuild gets the same rooms back
+    const pane = s.part.startsWith('window-') ? { id: paneId(s.at[0], s.at[1], s.at[2]), w: s.width, h: s.height } : undefined
+    face(s.width, s.height, s.at[2], 0.05, d.colour, pane)
     return
   }
   // a box: depth from the spec where it has one, `anchor` says what at[2] measures

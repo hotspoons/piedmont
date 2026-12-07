@@ -47,6 +47,7 @@ For how things work now, read the pages in [docs/dev](../README.md) and the code
 | [PLAN-RIGGING.md](PLAN-RIGGING.md) | rigging vehicles and characters with Blender |
 | [PLAN-MCP-PORT.md](PLAN-MCP-PORT.md) | porting the arcade's `agent/mcp-fixes` into piedmont: which of its ten findings still reproduce, and how to port the survivors |
 | [PLAN-AUTH.md](PLAN-AUTH.md) | accounts, roles and per-user worlds in the world editor (not started) |
+| [PLAN-CITY-LOOK.md](PLAN-CITY-LOOK.md) | what piedmont takes from mrdoob's slop-newyork: the travel cone, puddles with screen-space reflections, rooms behind the windows (landed 2026-10-29, unmeasured), and the order for cascades, far buildings, aerial fog, tone mapping |
 
 ## Handoffs
 

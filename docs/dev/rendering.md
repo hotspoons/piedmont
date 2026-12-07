@@ -65,9 +65,42 @@ sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real 
   pool (house, apartments, commercial, tower...) by a hash of the building, so it is stable across
   loads and tiles. A class also says how its walls take the light (metalness, roughness) and
   whether a material's glass mask makes panes.
+- **Rooms behind the windows** (`visuals/windows.ts`): every dressing window pane is tagged with
+  its corner uv, a stable id and its metres (`world/dressingdraw.ts`), and the fragment shader
+  shoots the view ray through it into a parallax room — floor, ceiling, back wall, curtains — with
+  a per-room light that comes on at night (`WINDOW_LIT_SHARE`, `WINDOW_LIGHTS`; `WINDOW_ROOMS 0`
+  keeps the panes flat). Glazed classes get a grid of lit cells over their glass mask instead.
+  Taken from mrdoob's slop-newyork; see [specs/PLAN-CITY-LOOK.md](specs/PLAN-CITY-LOOK.md).
+- **Procedural facades on the tall buildings** (`visuals/facadeproc.ts`): every massing wall
+  carries its metres (`fwall`, `world/massing.ts`) and the shader fits window bays between corner
+  piers, storeys on a taller ground floor, cornice bands, sills, mullions and the shared room
+  behind each opening, over the wall's own colour or brick. `FACADE_PROC_MIN_H` (11 m) is where
+  the dressing kit hands over to it.
+- **Puddles and their reflections** (`visuals/puddles.ts`, `visuals/ssr.ts`): a procedural
+  field of standing water in every pavement material — `PUDDLES` is the dry-day amount, the
+  weather raises it — mirror-smooth inside a pool with the water's Fresnel on metalness, so the
+  sky dome reflects at a grazing angle. The screen-space pass then marches the frame's depth from
+  every reflective pavement pixel (a half-res mask of the pavement alone, layer 5) and adds what
+  it hits: the cars, lamps and buildings standing in the pools. It lives in the composer after
+  the `RenderPass`, so the composer is built whenever `SSR` is on, multisampled under MSAA; under
+  the log-depth fallback it stands down (it reads depth through `perspectiveDepthToViewZ`).
 - **Trees and grass:** see [flora.md](flora.md).
 - **Splats** (`visuals/splats.ts`): a gaussworks capture placed where it was shot and streamed by
   locality, with a seam that hands over between splat and bake.
+
+## The camera and the air
+
+- **Tone mapping** (`TONEMAP`, `EXPOSURE`): ACES filmic by default since 2026-10-29 — before
+  that the renderer had none, so highlights clipped. The composer's `OutputPass` applies the
+  renderer's curve when the chain is on. **Bloom** (`BLOOM`, `BLOOM_RADIUS`, `BLOOM_THRESHOLD`) is
+  an `UnrealBloomPass` in the chain, its threshold kept above the retro paint.
+- **Aerial perspective** (`visuals/aerialfog.ts`, `AERIAL_FOG`, `FOG_HEIGHT_M`): three's fog
+  chunks are replaced globally at start-up, with their uniforms added to every `ShaderLib` entry
+  as typed arrays (cloned by reference). The far field fades into the sky dome's gradient in the
+  view direction through a haze layer measured from the ground under the eye. A
+  `ShaderMaterial` that includes the fog chunks keeps three's fog (its uniforms read as zero).
+- **The post chain** (`buildPostAA` in main.ts): RenderPass → SSR → bloom → post AA → OutputPass,
+  built whenever any of them is on; multisampled when the context has MSAA.
 
 ## Detail and the tuning panel
 
@@ -88,6 +121,9 @@ differences from the code defaults are stored); a level can apply a named preset
   material is built.
 - **A backtick inside a GLSL template literal's comment closes the template** and the dev server
   answers 500.
+- **`flat`, `smooth`, `centroid`, `sample` are reserved in GLSL ES 3.0**: a `vec3 flat = …` in an
+  injected chunk fails to compile, and only on the first frame that draws it — `boot-check` passes.
+  `node scripts/look-check.mjs` draws the world by day and by night and prints the shader errors.
 - **`onBeforeCompile` on an `InstancedMesh` must use `instanceMatrix`**, and a material's first use
   compiles a program; warm materials with `renderer.compileAsync` before they are needed, or pool
   them, or a burst of effects costs ~30 ms per new program mid-run.

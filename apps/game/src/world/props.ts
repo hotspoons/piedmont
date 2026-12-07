@@ -16,6 +16,7 @@ import type { TreeRecord } from './trees'
 import * as T from '../tuning'
 import { installRoadClip } from '../visuals/roadcover'
 import { chainCompile, injectRelief, injectShade, injectWetStreak } from '../visuals/shading'
+import { injectPuddles } from '../visuals/puddles'
 
 // road cross-section: knobs in tuning.ts (F6 → road); a change needs a site reload to rebuild
 /** @deprecated read T.LANE_WIDTH live — a knob changes it */
@@ -1646,7 +1647,8 @@ export async function loadSurfaceSets(base = '/surfaces/'): Promise<Record<strin
       injectShade(shader)
       injectWetStreak(shader)
       injectFloodLamp(shader)
-    }, 'relief-shade-wet-vert')
+      injectPuddles(shader)
+    }, 'relief-shade-wet-vert-puddles')
     out[s.name] = { name: s.name, metresPerTile: s.metres_per_tile, material: mat, hex: hex ?? undefined }
   }
   return out

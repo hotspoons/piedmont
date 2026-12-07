@@ -86,6 +86,12 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { SSRPass, reflectsInPuddles } from './visuals/ssr'
+import { setPuddles } from './visuals/puddles'
+import { setWindowKnobs, setWindowNight } from './visuals/windows'
+import { installAerialFog, setAerialFog, setAerialSky } from './visuals/aerialfog'
+import { setFacadeProc } from './visuals/facadeproc'
 import { rasteriseEnvelope, splatMaskUniforms } from './visuals/splatmask'
 import { Attribution } from './world/attribution'
 import { loadSiteTuning } from './world/sitetuning'
@@ -146,6 +152,8 @@ const antialias = antialiasFor(bootSlug())
  * All of that now lives in the engine (@apex/engine/render/depth, 2026-10-10: Rich, "make sure these
  * make it into the main game engine used by the other games"): the probe, the choice, the sorts.
  */
+// the fog chunks are replaced before the first program is built (visuals/aerialfog.ts)
+installAerialFog()
 const { renderer } = createRenderer({
   canvas,
   antialias,
@@ -992,15 +1000,51 @@ if (perfWanted()) perfHud.show(true)
  * +8 on every channel.
  */
 let composer: EffectComposer | null = null
+/** the puddle reflections (visuals/ssr.ts), when the chain has them; the frame loop feeds it the knobs */
+let ssrPass: SSRPass | null = null
+/** the bloom (UnrealBloomPass), when BLOOM is on; the frame loop feeds it the knobs */
+let bloomPass: UnrealBloomPass | null = null
+/** the tone mapping the renderer was last set to, so a knob change is applied once */
+let toneMappingApplied = -1
+/**
+ * The post chain: RenderPass -> the puddle reflections (SSR, when on) -> the AA pass (when post
+ * AA is the mode) -> OutputPass. The reflections need the composer even under MSAA, where there
+ * was none before: the target is then multisampled (`samples`) and three resolves its colour and
+ * its float depth, which is what the pass marches through. Under the logarithmic depth fallback
+ * `composerTarget` has no float depth to give and the reflections stand down.
+ */
 function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   composer?.dispose()
   composer = null
-  if (!mode) return
-  // with the reversed depth buffer the scene target needs float depth (see the renderer's note)
-  const target = composerTarget(renderer, innerWidth, innerHeight)
+  ssrPass?.dispose()
+  ssrPass = null
+  bloomPass?.dispose()
+  bloomPass = null
+  const wantSSR = T.SSR > 0
+  const wantBloom = T.BLOOM > 0
+  if (!mode && !wantSSR && !wantBloom) return
+  // with the reversed depth buffer the scene target needs float depth (see the renderer's note);
+  // a forward buffer (`?depth=standard`, or a GPU without EXT_clip_control that was not sent to
+  // the log fallback) gets an ordinary depth texture, which the reflections can read as well
+  let target = composerTarget(renderer, innerWidth, innerHeight)
+  if (!target && wantSSR && !renderer.capabilities.logarithmicDepthBuffer) {
+    target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(innerWidth, innerHeight, THREE.UnsignedIntType) })
+  }
+  // bloom wants the linear half-float frame; with no float depth to hand (log depth) it still works
+  if (!target && wantBloom) target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType })
+  if (!target && !mode) return // log depth and no post AA: nothing the chain can do
+  if (target && antialias) target.samples = 4
   const c = new EffectComposer(renderer, target)
   c.addPass(new RenderPass(scene, camera))
-  c.addPass(mode === 'smaa' ? new SMAAPass() : new FXAAPass())
+  if (wantSSR && target) {
+    ssrPass = new SSRPass(scene, () => camera)
+    c.addPass(ssrPass)
+  }
+  if (wantBloom) {
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), T.BLOOM, T.BLOOM_RADIUS, T.BLOOM_THRESHOLD)
+    c.addPass(bloomPass)
+  }
+  if (mode) c.addPass(mode === 'smaa' ? new SMAAPass() : new FXAAPass())
   c.addPass(new OutputPass())
   c.setSize(innerWidth, innerHeight)
   c.setPixelRatio(renderer.getPixelRatio())
@@ -1165,7 +1209,14 @@ async function loadSite(slug: string) {
   ])
   worldPoints = pointsDoc
   const startPt = startOf(worldPoints, earlyLevel?.start)
-  site = await buildSite(manifest, status, LITE, renderer, scene.fog as THREE.FogExp2, season, style, startPt ? { focus: { x: startPt.at[0], z: -startPt.at[1] } } : {})
+  // A STANCE IN THE URL IS WHERE THE CAR WILL BE PUT, so the first kilometre is built around it,
+  // not around the level's point a town away: Rich (2026-10-29) opened a stance on 10th Street and
+  // sat a full minute on raw ground, sunk below the kerb, while the pump built the home area first.
+  const stanceCar = url.decodeStance<Stance>(url.param('stance'))?.car?.p
+  const focus = stanceCar && Number.isFinite(stanceCar[0]) && Number.isFinite(stanceCar[2])
+    ? { x: stanceCar[0], z: stanceCar[2] }
+    : startPt ? { x: startPt.at[0], z: -startPt.at[1] } : null
+  site = await buildSite(manifest, status, LITE, renderer, scene.fog as THREE.FogExp2, season, style, focus ? { focus } : {})
   // Built AFTER the site and awaited, because it is bound to `site.groundAt` and because the first
   // thing it does is a 4.3 MB dynamic import. A failure here must not take the world with it: a
   // viewer with no physics is the viewer as it has always been, and a viewer that failed to load
@@ -1481,6 +1532,10 @@ async function loadSite(slug: string) {
 
     /** the test rig, from the console as well as the bridge: `piedmont.rig.start()` */
     rig,
+    /** the post chain, or null when neither post AA nor the puddle reflections are on */
+    get composer() { return composer },
+    /** the puddle reflections pass (visuals/ssr.ts), or null while SSR is off or the depth is logarithmic */
+    get ssr() { return ssrPass },
     tune: {
       tabs: TUNE_TABS,
       names: () => TUNE_TABS.flatMap((t) => t.sections.flatMap((sec) => sec.keys.map((k) => k.name))),
@@ -3605,6 +3660,8 @@ function applySky(s: Season, env = true) {
     ).multiplyScalar(5000)
   }
   skyNight = night
+  // the windows light up with the night (visuals/windows.ts)
+  setWindowNight(night)
   skyCover = Math.min(1, 0.3 + (def.sky?.cloudBias ?? 0) + 0.7 * w.skyMix)
   const zenith = shiftHsv(def.sky ? def.sky.zenith.clone() : look.sky.clone().lerp(new THREE.Color(0x4f86d2), 0.55), T.SKY_DAY_HUE, T.SKY_DAY_SAT, T.SKY_DAY_VAL).lerp(w.skyTint, w.skyMix).lerp(NIGHT_SKY, night * 0.99)
   // The wash is the air at the horizon. By day it is its own colour. At night it is too, except
@@ -3619,13 +3676,17 @@ function applySky(s: Season, env = true) {
   const horizonFog = sky.clone().lerp(atten, attenAmt)
   ;(scene.background as THREE.Color).copy(horizonFog)
   ;(scene.fog as THREE.FogExp2).color.copy(horizonFog)
+  const skySunColour = look.sun.colour.clone().lerp(SUNSET, Math.min(0.95, golden * 0.8 * T.SUNSET_BOLD))
+  const skyHaze = Math.min(1, 0.35 + w.skyMix * 0.6)
+  // the far field fades into this same sky (visuals/aerialfog.ts)
+  setAerialSky({ zenith, horizon: sky, haze: skyHaze, atten, attenSlope, attenAmt, sunDir: sunAt.dir, sunColour: skySunColour }, T.AERIAL_SUN_GLOW)
   skyDome.set({
     zenith,
     horizon: sky,
     cover: skyCover,
-    haze: Math.min(1, 0.35 + w.skyMix * 0.6),
+    haze: skyHaze,
     sunDir: sunAt.dir,
-    sunColour: look.sun.colour.clone().lerp(SUNSET, Math.min(0.95, golden * 0.8 * T.SUNSET_BOLD)),
+    sunColour: skySunColour,
     night,
     // the dome's procedural stars are the FALLBACK: a hash has no Orion in it, so once the real
     // catalogue is loaded the dome draws none and `stars.ts` owns them
@@ -4343,6 +4404,17 @@ const up = new THREE.Vector3(0, 1, 0)
 /** the chase camera's own up: the horizon on a road, the car's roof through a loop (CHASE_ROLL) */
 const chaseUp = new THREE.Vector3(0, 1, 0)
 const viewDir = new THREE.Vector3()
+/** the car's ground velocity this frame, for the world's travel cone (scene.updateNear) */
+const carVel = new THREE.Vector3()
+/**
+ * STANDING WATER, 0 … 1: rises with the rain as fast as the wet film does and drains much more
+ * slowly, so the pools are what is left on the street after the rain (Rich, 2026-10-29: "don't need
+ * puddles on a sunny day, but could definitely use the effect during drying after a storm").
+ */
+let puddleLevel = 0
+let puddleAt = NaN
+/** frames since boot, for the odd job that runs every so many (the puddle mask layer sweep) */
+let puddleMaskTick = 0
 // The camera's ears. Reused rather than allocated, because this is every frame.
 const earDir = new THREE.Vector3()
 const earUp = new THREE.Vector3()
@@ -4753,7 +4825,10 @@ function frame() {
   if (site) {
     const fwd = camera.getWorldDirection(viewDir)
     const pitch = Math.max(0, -Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1))) // 0 level, +down
-    site.updateNear(camera.position, clock.elapsedTime, fwd, pitch)
+    // the car's own velocity when driving: the streamers' travel cone (lod/travelcone.ts) is
+    // aimed down the road at the car's speed, not at the camera swinging round it
+    const vel = drive.on && drive.car ? carVel.copy(drive.car.forward).multiplyScalar(drive.car.speed) : undefined
+    site.updateNear(camera.position, clock.elapsedTime, fwd, pitch, vel)
     // splat tiles stream by locality like the imagery; site frame is x east, y north = -z
     for (const f of splats) {
       f.update(camera.position.x, -camera.position.z)
@@ -4762,6 +4837,23 @@ function frame() {
     }
     // the world looks wet while it is wet: the weather ramps it, the surfaces follow
     site.setWet(site.weather.wetness)
+    // and the standing water in the pavement (puddles.ts): PUDDLES is the dry-day floor, the rain
+    // fills the pools at the film's rate and they drain at PUDDLE_DRY_RATE, long after the film
+    {
+      const now = clock.elapsedTime
+      const dtp = Number.isFinite(puddleAt) ? Math.max(0, Math.min(1, now - puddleAt)) : 0
+      puddleAt = now
+      const wet = site.weather.wetness
+      const rate = wet > puddleLevel ? T.WEATHER_WET_RATE : T.PUDDLE_DRY_RATE
+      puddleLevel += Math.max(-rate * dtp, Math.min(rate * dtp, wet - puddleLevel))
+      setPuddles(T.PUDDLES, T.PUDDLE_SCALE, puddleLevel)
+    }
+    setWindowKnobs(T.WINDOW_LIT_SHARE, T.WINDOW_LIGHTS, T.WINDOW_ROOMS)
+    setFacadeProc(T.FACADE_PROC, T.FACADE_PROC_MIN_H)
+    // the haze layer is measured from the ground under the eye
+    setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, -camera.position.z) ?? camera.position.y)
+    // pavement streamed in since last time joins the reflection mask (a layer bit per mesh)
+    if ((++puddleMaskTick & 31) === 0) reflectsInPuddles(site.layers.road)
     // THE SKY TURNS. One matrix for nine thousand stars, rebuilt each frame from the clock — so
     // time acceleration moves the stars exactly as it moves the sun, because it is the same
     // rotation of the same Earth (celestial.ts).
@@ -4862,6 +4954,30 @@ function frame() {
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
   beacon.update(camera, !drive.on && drive.car ? drive.car.pos : null, dt)
   if (T.RENDER_SCALE !== renderScaleApplied) resize()
+  // THE LOOK: tone mapping and exposure are the renderer's (the composer's OutputPass applies the
+  // same ones), read every frame so the F6 knobs are live; bloom and the puddle reflections are
+  // passes, so a toggle rebuilds the chain and their knobs are read every frame
+  {
+    const tm = T.TONEMAP >= 3 ? THREE.NeutralToneMapping : T.TONEMAP >= 2 ? THREE.AgXToneMapping : T.TONEMAP >= 1 ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping
+    if (tm !== toneMappingApplied) {
+      renderer.toneMapping = tm
+      toneMappingApplied = tm
+    }
+    renderer.toneMappingExposure = T.EXPOSURE
+  }
+  if (site && ((T.SSR > 0) !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
+  if (bloomPass) {
+    bloomPass.strength = T.BLOOM
+    bloomPass.radius = T.BLOOM_RADIUS
+    bloomPass.threshold = T.BLOOM_THRESHOLD
+  }
+  if (ssrPass) {
+    ssrPass.settings.scale = T.SSR_SCALE
+    ssrPass.settings.steps = T.SSR_STEPS
+    ssrPass.settings.maxDistance = T.SSR_DIST
+    ssrPass.settings.thickness = T.SSR_THICK
+    ssrPass.settings.intensity = T.SSR_GAIN
+  }
   // program models that asked to fade near the camera (the money flying at the car)
   fadeProgramModels()
   // the player's car at its detail (LOD_HERO_RATIO): applied when the knob or the car changes

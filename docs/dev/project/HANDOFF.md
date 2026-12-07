@@ -4,7 +4,39 @@ For an agent picking up piedmont after the split from siomporas-arcade. Read thi
 [AGENTS.md](../../../AGENTS.md), [DEVELOPING.md](../../../DEVELOPING.md) and
 [ACCEPTANCE.md](ACCEPTANCE.md). State as of 2026-10-12.
 
-## Where things stand
+## 2026-10-29: the cluster is gone, the work is local, and the city look landed
+
+Rich, 2026-10-29: nothing is installed in the cluster any more. Work locally in containers on the
+MacBook; the cluster and `harbor.tools.basedweights.com` are there to expand into when a job
+outgrows the laptop, and a new Overpass should be Maryland-scale, not North America. Everything
+below under "Cluster deployment" and "Deployed worlds" is history. The state as of 2026-10-29:
+
+- **Local worlds.** `sites.local.json` at the repo root holds `dc-downtown` (2 × 2 km, baked
+  with `--skip lidar` because the 48 M-point lidar fetch is killed at 7 GB of RAM on the agent
+  box) and `dc-core` (1.2 × 1.2 km with lidar). Bake with
+  `cd bake && PIEDMONT_SITES=../sites.local.json PIEDMONT_DATA=../data .venv/bin/python -u -m piedmont_bake fetch <slug>`;
+  `just dev` serves `data/sites` on :5185. Both have real terrain: the first DC bakes came out
+  with an all-nodata DEM, because the newest vintage of the 1 m tile is a Maryland-only product
+  that stops at the District line, and `dem.fetch_dem` now paints the older vintages underneath
+  when the newest leaves holes (TODO.md, "Recently fixed"). Heights are OSM-tagged or the 6 m
+  default: the lidar stage is killed for memory on this box (TODO.md).
+- **The city look** ([specs/PLAN-CITY-LOOK.md](../specs/PLAN-CITY-LOOK.md)): the travel cone
+  (`lod/travelcone.ts`, Rich's long-standing velocity-cone ask), puddles with screen-space
+  reflections (`visuals/puddles.ts`, `visuals/ssr.ts`), rooms and night lights behind the windows
+  (`visuals/windows.ts`). Compiles, boots, draws under SwiftShader, 1 045 tests pass. **No frame
+  time has been measured**: the first thing to do on a GPU is the rig at 134 m/s on a DC world,
+  then the SSR pass under the profiler. The plan lists what is next (cascades, far buildings,
+  aerial fog, tone mapping).
+- **The second round** (same day): ACES tone mapping with exposure and bloom, aerial-perspective
+  fog, procedural facades on the tall buildings, puddles only after rain, the stance as the
+  start-up build centre, `STREAM_BUILD_M` 350, and two bake fixes (the DEM vintage, the
+  skipped-lidar branch profiles). Two-cascade shadows are the one audited-but-not-started item.
+- **Probes:** `node scripts/boot-check.mjs <url>` (boots), `node scripts/look-check.mjs <url>`
+  (boots, photographs noon and 22:00 into `shots/`, prints shader errors; `LOOK_TUNE`, `LOOK_AT`,
+  `?depth=standard` for the reflections under SwiftShader). `scripts/live.mjs` was waiting for a
+  global that no longer exists and is fixed.
+
+## Where things stand (as of 2026-10-12, before the cluster came down)
 
 | Area | State |
 |---|---|

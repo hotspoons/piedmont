@@ -1,0 +1,24 @@
+[
+ {
+  "slug": "dc-downtown",
+  "kind": "network",
+  "lat": 38.899,
+  "lon": -77.03,
+  "radius_m": 1000,
+  "all_streets": true,
+  "primary": "Pennsylvania Avenue Northwest",
+  "photos": [],
+  "heading_deg": null
+ },
+ {
+  "slug": "dc-core",
+  "kind": "network",
+  "lat": 38.899,
+  "lon": -77.03,
+  "radius_m": 600,
+  "all_streets": true,
+  "primary": "Pennsylvania Avenue Northwest",
+  "photos": [],
+  "heading_deg": null
+ }
+]

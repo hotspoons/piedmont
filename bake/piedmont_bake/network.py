@@ -930,7 +930,21 @@ def fetch_site(site: dict, half_width: float, lidar_half_width: float, skip: set
                         had[b["id"]] = b
             except Exception as exc:
                 print(f"  branch  could not read the previous branches.json: {exc}")
+        # A FIRST bake with lidar skipped has no previous run to keep from, and dc-core (2026-10-29,
+        # the agent box killed for memory in the lidar stage) came out with every branch at z = 0
+        # under a 10-27 m DEM: 10th Street a trench between grass walls, the car "sunk below the
+        # street line". The elevation model is on disk by now, so a branch with no previous profile
+        # takes its profile from the DEM, exactly as the no-lidar path does; and so does the
+        # primary when no profile.json exists yet.
+        from . import network_tiles
+
+        dem_p = out / "dem_1m.tif"
+        if not (out / "profile.json").exists() and dem_p.exists():
+            (out / "profile.json").write_text(json.dumps(network_tiles.profile_from_dem(prim["line"], dem_p)))
+            print("  lidar   skipped and no previous profile: the primary's profile from the elevation model", flush=True)
         kept = 0
+        from_dem = 0
+        failed = 0
         for c in R["chains"]:
             if c is prim:
                 continue
@@ -938,9 +952,18 @@ def fetch_site(site: dict, half_width: float, lidar_half_width: float, skip: set
             bp = {"step_m": prev["profile"].get("step_m", 2.0), "s": prev["profile"]["s"], "road_z": prev["profile"]["road_z"], "structures": prev.get("structures") or []} if prev else None
             if bp:
                 kept += 1
+            elif dem_p.exists():
+                try:
+                    bp = network_tiles.profile_from_dem(c["line"], dem_p)
+                    from_dem += 1
+                except Exception as exc:
+                    if failed == 0:
+                        print(f"  branch  {c['ident']} profile from the DEM failed: {exc}")
+                    failed += 1
+                    bp = None
             branches.append(branch_rec(c, bp))
-        if had:
-            print(f"  branch  lidar skipped: kept {kept} of {len(branches)} branch profiles from the previous run", flush=True)
+        if had or from_dem or failed:
+            print(f"  branch  lidar skipped: kept {kept} of {len(branches)} branch profiles from the previous run, {from_dem} from the elevation model, {failed} failed", flush=True)
     #
     # THE GLOBAL CANOPY, AND WHEN IT IS NEEDED.
     #
