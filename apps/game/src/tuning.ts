@@ -1918,6 +1918,13 @@ export let BLADE_WALK_M = 14
  * same both paved the grid twice over and cost 21.7 s of a 427-branch build.
  */
 export let BRANCH_VERGE = 14
+/**
+ * W1 — CITY STREETS (world/streetsection.ts, PLAN-CITY-SWARM): a branch fronted by buildings on
+ * both sides, or run alongside by an OSM sidewalk, for most of its length is URBAN: kerbed
+ * whatever its class (a gutter, no shoulder, no edge line) and its verge kept turf, never rough.
+ * 0 draws every branch with the suburban section as before. Reload to re-pave.
+ */
+export let URBAN_STREETS = 1
 
 /**
  * The building dressing: the windows, doors, gutters and trim `buildings.ts` puts on the massing.
@@ -2975,6 +2982,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('KERB_BEVEL_DEG', () => KERB_BEVEL_DEG, (v) => (KERB_BEVEL_DEG = v), [5, 175], 5, 'sharper turns bevel instead of mitre (deg)'),
           tune('FURNITURE_CHUNK_M', () => FURNITURE_CHUNK_M, (v) => (FURNITURE_CHUNK_M = v), [50, 2000], 25, 'm per cull chunk for linear furniture'),
           tune('BRANCH_VERGE', () => BRANCH_VERGE, (v) => (BRANCH_VERGE = v), [4, 40], 1, 'm of verge on a branch road strip'),
+          tune('URBAN_STREETS', () => URBAN_STREETS, (v) => (URBAN_STREETS = Math.round(v)), [0, 1], 1, 'a branch fronted by buildings or a sidewalk is a city street: kerbed whatever its class, verge kept turf. Reload to re-pave'),
         ],
       },
       {

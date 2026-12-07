@@ -190,6 +190,8 @@ export async function buildStrip(
     grassTint: { value: new THREE.Color(0xffffff) },
     /** a style's hold on the photo: 0 as shot, 1 greyscale under the ground tint */
     imageryDesat: { value: 0 },
+    /** 1 on an URBAN branch (streetsection.ts): the verge is kept turf to its edge, never rough */
+    kept: { value: 0 },
     // the relief underlayment (GRASS_GROUND 1), read by this material only
     ...grassReliefUniforms,
   }
@@ -208,6 +210,7 @@ export async function buildStrip(
         uniform vec3 litterTint;
         uniform float litterSpread;
         uniform float imageryDesat;
+        uniform float kept;
         uniform vec3 grassTint;
         varying float vEdge;
         varying float vCanopy;
@@ -246,8 +249,9 @@ export async function buildStrip(
           if (hasGrass == 1) {
             vec3 n = normalize(vWorldN);
             // the mow line ~8 m out, rough grass to ~22 m, then the air photo takes over
-            float wMown = 1.0 - smoothstep(6.5, 9.5, vEdge);
-            float wRough = smoothstep(6.5, 9.5, vEdge) * (1.0 - smoothstep(18.0, 26.0, vEdge));
+            // ... unless this is a city street (kept = 1): mown to the verge's edge, no rough band
+            float wMown = max(1.0 - smoothstep(6.5, 9.5, vEdge), kept);
+            float wRough = smoothstep(6.5, 9.5, vEdge) * (1.0 - smoothstep(18.0, 26.0, vEdge)) * (1.0 - kept);
             vec3 grass;
             float wGrass;
             if (uGROn > 0.5) {

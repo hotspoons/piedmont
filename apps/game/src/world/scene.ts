@@ -38,6 +38,7 @@ import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
 import { buildPower } from './power'
 import { buildBarriers, buildFurniture, buildSidewalks, sidewalkCover } from './furniture'
+import { urbanIndex } from './streetsection'
 import { buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBars, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { buildParking, parkingCover } from './parking'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
@@ -1160,7 +1161,13 @@ if (uLodOn > 0.5) {
     return !['motorway', 'motorway_link', 'trunk_link', 'primary_link'].includes(tg.highway ?? '')
   }
   /** a kerbed street (residential, tertiary…) has a gutter, no shoulder and no edge line — see props.KERBED */
-  const kerbedAt = (s: number) => isKerbed(segAt(s)?.tags?.highway)
+  // W1 (PLAN-CITY-SWARM): which roads are CITY STREETS, from what fronts them. Inline bakes carry
+  // their buildings and walks here; a tiled world's stream in later and its roads keep the
+  // suburban section (the index is empty, nothing is urban). The spine is judged like a branch:
+  // Pennsylvania Avenue is a primary with a gutter, not a highway with a shoulder and an edge line.
+  const urbanIx = urbanIndex(manifest.buildings, manifest.sidewalks)
+  const urbanSpine = T.URBAN_STREETS >= 0.5 && urbanIx.branch(manifest.spine?.coords ?? [])
+  const kerbedAt = (s: number) => urbanSpine || isKerbed(segAt(s)?.tags?.highway)
   const pavedHalfAt = (s: number) => pavedWidth(lanesAt(s), twoWayAt(s), kerbedAt(s)) / 2
   // How far right of the spine the asphalt's centre sits: 0 on a two-way road, half the shoulder
   // difference on a carriageway, because OSM draws a motorway down its travel lanes and not down
@@ -1523,7 +1530,7 @@ if (uLodOn > 0.5) {
   // `road` builds the branch's asphalt and paint; it runs inside the branch's lazy unit, with its strip
   // one per branchAts entry, same order: the raw graded points and a way to rebuild the curve after they move
   const branchRaw: { br: NonNullable<Manifest['branches']>[number]; rawB: THREE.Vector3[]; dirty: boolean; recurve: () => void }[] = []
-  const branchAts: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number; half: number; name: string; ref: string | null; lanes: number; twoWay: boolean; highway: string | null; road: (skip?: ((s: number) => boolean) | null) => THREE.Group; bounds: [number, number, number, number] }[] = []
+  const branchAts: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number; half: number; name: string; ref: string | null; lanes: number; twoWay: boolean; highway: string | null; /** a city street (streetsection.ts, W1): kerbed, kept verge */ urban: boolean; road: (skip?: ((s: number) => boolean) | null) => THREE.Group; bounds: [number, number, number, number] }[] = []
   const laterBranches: NonNullable<Manifest['branches']>[number][] = []
   // Roads whose box sits inside a kilometre of the start, plus the roads that meet them, are
   // built now so the junction grade is settled before any asphalt exists. The rest wait for the
@@ -1592,7 +1599,10 @@ if (uLodOn > 0.5) {
     }
     const lanesB = branchLanes(br.lanes)
     const twoWayB = br.oneway === 'yes' || br.oneway === '-1' ? false : br.oneway === 'no' ? true : !['motorway', 'motorway_link', 'trunk_link', 'primary_link'].includes(br.highway ?? '')
-    const kerbedB = isKerbed(br.highway)
+    // a city street is kerbed whatever its class: Pennsylvania Avenue is a primary with a gutter,
+    // not a highway with a shoulder and an edge line (streetsection.ts, URBAN_STREETS)
+    const urbanB = T.URBAN_STREETS >= 0.5 && urbanIx.branch(br.coords)
+    const kerbedB = isKerbed(br.highway) || urbanB
     const halfB = pavedWidth(lanesB, twoWayB, kerbedB) / 2
     let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity
     for (const q of rawB) { if (q.x < bx0) bx0 = q.x; if (q.x > bx1) bx1 = q.x; if (q.z < bz0) bz0 = q.z; if (q.z > bz1) bz1 = q.z }
@@ -1614,7 +1624,7 @@ if (uLodOn > 0.5) {
      */
     const bi = branchAts.length
     branchRaw.push({ br, rawB, dirty: false, recurve: () => { cB = new THREE.CatmullRomCurve3(rawB, false, 'centripetal'); cB.arcLengthDivisions = Math.max(100, rawB.length * 8); lenB = cB.getLength(); branchAts[bi].len = lenB } })
-    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, twoWay: twoWayB, highway: br.highway ?? null, bounds: [bx0, bz0, bx1, bz1], road: (skip = null) => roadMesh(stations(atB, lenB, 6), () => lanesB, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip) })
+    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, bounds: [bx0, bz0, bx1, bz1], road: (skip = null) => roadMesh(stations(atB, lenB, 6), () => lanesB, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip) })
     return true
   }
   const branchTiles = manifest.vt?.branch ?? []
@@ -2473,7 +2483,9 @@ if (uLodOn > 0.5) {
       const s1 = Math.min(curveLen, s0 + CHUNK)
       const mid = spineAt((s0 + s1) / 2).pos
       spineUnits.push({ key: `spine:${Math.round(s0)}`, x: mid.x, z: mid.z, r: (s1 - s0) / 2 + VERGE + 60, done: false, run: async (budget) => {
-        await adoptStrip(await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround), budget)
+        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround)
+        if (urbanSpine) st.mesh.userData.uniforms.kept.value = 1 // a city street's verge is kept turf (W1)
+        await adoptStrip(st, budget)
       } })
     }
     mark('grade: sink primary')
@@ -2727,7 +2739,9 @@ if (uLodOn > 0.5) {
         }
         branchUnits.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await buildBranchChunk(i, k, budget)
-          await adoptStrip(await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround), budget)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround)
+          if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's verge is kept turf (W1)
+          await adoptStrip(st, budget)
         } })
       }
     })
@@ -2753,7 +2767,9 @@ if (uLodOn > 0.5) {
         }
         into.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await buildBranchChunk(i, k, budget)
-          await adoptStrip(await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround), budget)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround)
+          if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's verge is kept turf (W1)
+          await adoptStrip(st, budget)
         } })
       }
     }
@@ -3142,6 +3158,8 @@ if (uLodOn > 0.5) {
       // carriageways only: the nearest station beside a house is its driveway, which has no class
       const e = edgeDistance(x, z, -1, true)
       if (!Number.isFinite(e.d) || e.d > 60) return null
+      // a city street's verge is kept (mown, short) whatever its class (streetsection.ts, W1)
+      if ((e.who === 0 && urbanSpine) || (e.who >= branchWho0 && branchAts[e.who - branchWho0]?.urban)) return 'kept'
       const hw = e.who === 0 ? segAt(e.s)?.tags?.highway : e.who >= branchWho0 ? branchAts[e.who - branchWho0]?.highway : null
       return zoneOfRoad(hw)
     }
