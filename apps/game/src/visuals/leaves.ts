@@ -1,0 +1,60 @@
+// Leaf translucency (PLAN-CITY-SWARM W3b).
+//
+// Rich, 2026-12-07: "the trees look kind of lame — the big thing is translucency". Looking against
+// the light, a real leaf glows with the light it lets through; a Lambert card is dark on the side
+// away from the sun, so a backlit crown reads as a flat cut-out. This adds Barré-Brisebois &
+// Bouchard's fast approximation (GDC 2011; slop-newyork's `createTreeMaterial` uses the same) to
+// the leaf material's directional-light term: the light's direction bent a little along the
+// normal, the view's alignment with it raised to a power, times the light's colour AFTER the
+// shadow map has dimmed it — so the crown's own shade dims the glow like it dims the sunlit side.
+//
+// One shared set of uniforms: a knob writes once and every leaf program moves (near, sparse and
+// far canopies share one material per variant; the impostor cards get their own term).
+import * as THREE from 'three'
+
+/** `shading.chainCompile`, inlined: this module must not import shading.ts (tuning.ts imports this; shading imports tuning). */
+function chainCompile(mat: THREE.Material, inject: (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }) => void, key: string): void {
+  const prev = mat.onBeforeCompile
+  const prevKey = mat.customProgramCacheKey?.bind(mat)
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev?.call(mat, shader, renderer)
+    inject(shader as unknown as { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> })
+  }
+  mat.customProgramCacheKey = () => `${prevKey?.() ?? ''}|${key}`
+  mat.needsUpdate = true
+}
+
+/** the glow's strength (0 off), its tightness (higher = a narrower halo round the sun), the normal's bend, its colour */
+export const leafTrans = { value: 1 }
+export const leafTransPower = { value: 3 }
+export const leafTransDistort = { value: 0.25 }
+export const leafTransTint = { value: new THREE.Color(1.0, 1.08, 0.62) }
+
+const GLSL_TERM = /* glsl */ `
+		// LEAF TRANSLUCENCY (visuals/leaves.ts): looking against the light, the leaf glows with what it
+		// lets through. directLight.color already carries the shadow, so the crown shades its own glow.
+		{
+			vec3 lT = normalize( directLight.direction + geometryNormal * uLeafDistort );
+			float vT = pow( saturate( dot( geometryViewDir, -lT ) ), uLeafPower ) * uLeafTrans;
+			reflectedLight.directDiffuse += directLight.color * vT * uLeafTint * BRDF_Lambert( material.diffuseColor );
+		}
+`
+
+/** Add the term to a leaf material (Lambert or Standard) — the directional lights only: the sun and the moon. */
+export function injectLeafTranslucency(mat: THREE.Material): void {
+  chainCompile(mat, (shader) => {
+    shader.uniforms.uLeafTrans = leafTrans
+    shader.uniforms.uLeafPower = leafTransPower
+    shader.uniforms.uLeafDistort = leafTransDistort
+    shader.uniforms.uLeafTint = leafTransTint
+    // the chunk is expanded here so the term can go inside the directional loop, after the shadow
+    let chunk = THREE.ShaderChunk.lights_fragment_begin
+    const dir = chunk.indexOf('NUM_DIR_LIGHTS > 0')
+    const call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );'
+    const at = dir >= 0 ? chunk.indexOf(call, dir) : -1
+    if (at >= 0) chunk = chunk.slice(0, at + call.length) + GLSL_TERM + chunk.slice(at + call.length)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uLeafTrans;\nuniform float uLeafPower;\nuniform float uLeafDistort;\nuniform vec3 uLeafTint;')
+      .replace('#include <lights_fragment_begin>', chunk)
+  }, 'leaf-translucency')
+}

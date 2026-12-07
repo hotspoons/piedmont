@@ -7,6 +7,16 @@ this, then the plan, then [AGENTS.md](../../../AGENTS.md). The older project-wid
 
 ## Log (newest first)
 
+- **2026-12-07, W3b slice 1: leaf translucency** (Fable). `visuals/leaves.ts` adds the
+  Barré-Brisebois & Bouchard term to every near-leaf material (ez-tree's Lambert cards: near,
+  sparse and far canopies share it) inside three's directional-light loop, after the shadow
+  has dimmed `directLight.color`, so a crown shades its own glow. Knobs `LEAF_TRANS`,
+  `LEAF_TRANS_POWER`, `LEAF_TRANS_DISTORT` (live, shared uniforms). `look-check.mjs` takes
+  `LOOK_TIMES='dusk=16:00'` for a low-sun frame; `shots/dc-core-dusk.png` compiles and shows
+  the backlit crowns lifting. **Not yet:** the impostor cards (own ShaderMaterial, need the sun
+  direction as a uniform), a leaf atlas with a thickness channel, crown normals / open-crown
+  geometry, understory. Judge on a GPU before tuning further. Next: W12 crashes.
+
 - **2026-12-07, W1 landed in two slices** (Fable). **Correction to the plan's premise:** the
   October "no sidewalks/signals in DC" was read off the wrong file (`data/sites/<slug>/
   manifest.json` is the bake's metadata; the viewer's is `web/manifest.json`). dc-core's web
@@ -78,7 +88,7 @@ in progress (branch) · landed (commit, knob) · measured (numbers).
 | W1 | City street: kerb, sidewalk, verge | Fable | landed (`148aadf` + W1b), `URBAN_STREETS` | urban = block frontage; kerbed; paved past the kerb unless GREEN landuse. Suburban regression shot still owed; the kerb-line API (`kerbAt`) for W2/W3 not yet written |
 | W2 | Street furniture from OSM | Fable | data landed | the `street` array reaches every cell manifest (2026-12-07); the meshes are next, after W1's kerb line |
 | W3a | Street trees from the data | Fable | data landed | 1 963 `kind: tree` points in dc-core's `street`; planting is next; then why the global canopy did not fill DC |
-| W3b | The trees' look | — | planned | translucency, leaf atlas, crown geometry, LOD; fork ez-tree in-repo if needed |
+| W3b | The trees' look | Fable | slice 1 landed, `LEAF_TRANS` | translucency on the near canopies; impostor cards, leaf atlas, crown geometry, understory still to do |
 | W4a | Building style classifier + palettes | — | planned | wave 1; pure TS with tests |
 | W4b | Storefronts | — | planned | wave 2 |
 | W4c | Rooftop and wall kit | — | planned | wave 3 |

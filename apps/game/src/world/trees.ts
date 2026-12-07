@@ -22,6 +22,7 @@
 import * as THREE from 'three'
 import { leafShadowDepth, linearShadowDepth } from '../visuals/shading'
 import { installRoadClip } from '../visuals/roadcover'
+import { injectLeafTranslucency } from '../visuals/leaves'
 import { Budget } from './budget'
 import { Tree } from '@dgreenheck/ez-tree'
 import { Flora, type FloraSpecies, type SpeciesWeight } from './flora'
@@ -135,6 +136,8 @@ function buildVariant(a: Archetype, capacity: number, h: number): Variant {
    * pixel count saved what halving the pixel count saves. A leaf has no specular worth the money.
    */
   const leafMat = new THREE.MeshLambertMaterial({ map: src.map, color: src.color, side: THREE.DoubleSide, alphaTest: 0.5 })
+  // backlit, a leaf glows with the light it lets through (W3b, visuals/leaves.ts; LEAF_TRANS)
+  injectLeafTranslucency(leafMat)
   /*
    * BARK AND GROUND GET THE ROAD MASK; LEAVES DO NOT, and that is the whole point of the mask.
    *

@@ -8,6 +8,7 @@
 //   LOOK_SETTLE_S=20 node scripts/look-check.mjs
 //   LOOK_TUNE='{"WATER_LEVEL":-50}' node scripts/look-check.mjs   knobs to set before shooting
 //   LOOK_AT=0.3 node scripts/look-check.mjs                        teleport this far along the spine first
+//   LOOK_TIMES='dusk=16:00' node scripts/look-check.mjs            which frames: name=local time, comma-separated
 //
 // SwiftShader has no EXT_clip_control, so the renderer falls back to log depth and the puddle
 // reflections stand down; add `?depth=standard` to the url to see them under a forward buffer.
@@ -53,8 +54,9 @@ try {
     console.log(`${name}: ${JSON.stringify(info)}`)
     await page.screenshot({ path: `shots/${slug}-${name}.png` })
   }
-  await shoot('day', '12:00')
-  await shoot('night', '22:00')
+  // LOOK_TIMES='day=12:00,night=22:00' — or 'dusk=16:00' for one low-sun frame against the light
+  const times = (process.env.LOOK_TIMES ?? 'day=12:00,night=22:00').split(',').map((s) => s.split('='))
+  for (const [name, t] of times) await shoot(name, t)
 } catch (e) {
   errors.push(`look-check: ${e.message.split('\n')[0]}`)
 }

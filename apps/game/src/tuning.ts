@@ -9,6 +9,7 @@
 import { tune, type TuneKey, type TuneSection } from '@apex/engine/app/TunePanel'
 import { PROFILES, type DriveProfile } from '@apex/engine/physics/profiles'
 import { OPEN_CONE, coneOutside, travelCone, type ConeKnobs, type TravelCone } from './lod/travelcone'
+import { leafTrans, leafTransDistort, leafTransPower } from './visuals/leaves'
 
 // --- grass ------------------------------------------------------------------------------------
 /** blades per square metre in the mown strip beside the shoulder, and in the rough beyond */
@@ -640,6 +641,15 @@ export let TREE_LEAF_LOD_M = 400
 /** the far canopy's share of the leaves, and how much bigger each one is */
 export let TREE_FAR_LEAF_SHARE = 0.3
 export let TREE_FAR_LEAF_SIZE = 1.9
+/**
+ * W3b — LEAF TRANSLUCENCY (visuals/leaves.ts): looking against the light a leaf glows with what it
+ * lets through (Barré-Brisebois & Bouchard). LEAF_TRANS is the strength (0 off), LEAF_TRANS_POWER
+ * how tight the glow sits round the sun, LEAF_TRANS_DISTORT how far the light bends along the
+ * leaf's normal. Live: the uniforms are shared by every leaf program.
+ */
+export let LEAF_TRANS = 1
+export let LEAF_TRANS_POWER = 3
+export let LEAF_TRANS_DISTORT = 0.25
 /**
  * The near set is a CONE in front of the camera, not a circle around it.
  *
@@ -2799,6 +2809,9 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TREE_LEAF_LOD_M', () => TREE_LEAF_LOD_M, (v) => (TREE_LEAF_LOD_M = v), [0, 400], 5, 'beyond this a near tree wears the cheap far canopy (m)'),
           tune('TREE_FAR_LEAF_SHARE', () => TREE_FAR_LEAF_SHARE, (v) => (TREE_FAR_LEAF_SHARE = v), [0.05, 1], 0.05, 'far canopy: share of the leaves (rebuild)'),
           tune('TREE_FAR_LEAF_SIZE', () => TREE_FAR_LEAF_SIZE, (v) => (TREE_FAR_LEAF_SIZE = v), [1, 4], 0.1, 'far canopy: leaf size multiplier (rebuild)'),
+          tune('LEAF_TRANS', () => LEAF_TRANS, (v) => { LEAF_TRANS = v; leafTrans.value = v }, [0, 3], 0.05, 'leaf translucency: how much a backlit leaf glows with the light through it (0 off)'),
+          tune('LEAF_TRANS_POWER', () => LEAF_TRANS_POWER, (v) => { LEAF_TRANS_POWER = v; leafTransPower.value = v }, [1, 12], 0.5, 'leaf translucency: how tightly the glow sits round the sun (higher = narrower)'),
+          tune('LEAF_TRANS_DISTORT', () => LEAF_TRANS_DISTORT, (v) => { LEAF_TRANS_DISTORT = v; leafTransDistort.value = v }, [0, 1], 0.05, 'leaf translucency: how far the light bends along the leaf normal'),
           tune('TREE_REFRESH_TURN', () => TREE_REFRESH_TURN, (v) => (TREE_REFRESH_TURN = v), [0.05, 1.5], 0.01, 'refill the near set after turning this far (rad)'),
           tune('TREE_SIMPLE', () => TREE_SIMPLE, (v) => (TREE_SIMPLE = v), [0, 1], 1, '1 = impostor cards everywhere — no procedural models at all'),
           tune('TREE_LOLLIPOP', () => TREE_LOLLIPOP, (v) => (TREE_LOLLIPOP = v), [0, 1], 1, '1 = the editor’s lollipop trees instead of models and cards'),
