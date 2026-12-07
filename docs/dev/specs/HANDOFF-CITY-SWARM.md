@@ -7,6 +7,39 @@ this, then the plan, then [AGENTS.md](../../../AGENTS.md). The older project-wid
 
 ## Log (newest first)
 
+- **2026-12-07, end of the serial session — the white blocks are LIGHTING** (Fable,
+  `aaf84a0`). Chased to the end with look-check's new in-frame probes: the vertex colours are
+  the family palette (samples 0.76/0.70/0.58 limestone, 0.56/0.56/0.54 concrete…),
+  `vertexColors` on, facade-proc chained, no texture pool (the dev server answers index.html
+  for `/assetsvc/*`, so the pool's images reject and the palette stands — and the worker no
+  longer writes white for a textured face). Then four frames at the same stance: `EXPOSURE 0.6`
+  — blocks still white; `AERIAL_FOG 0` — still white; `AMBIENT_GAIN 0.05` (sun only) — the
+  SUNLIT faces still white, the SHADE faces deep blue-grey. So: the sun term alone clips a
+  0.76 albedo on a wall facing a 28° noon sun (a vertical face catches ~2× the ground's
+  irradiance — physically right), and the sky ambient + env clip the shade faces too. A
+  camera would expose for it; we expose at 1 with ACES and no per-preset look. **This is W5's
+  look-preset work and wants a GPU and taste** — `EXPOSURE`, `SKY_LIGHT`, `AMBIENT_GAIN` and
+  the preset sun intensity are the dials; slop's per-time-of-day exposure/contrast/saturation
+  is the model. Not a palette bug; stop looking there. **For Rich, first thing on a GPU:** open
+  dc-core at Pennsylvania Avenue (`LOOK_AT=0.5`'s stance), F6 → `EXPOSURE` ≈ 0.55 and
+  `SKY_LIGHT` ≈ 0.5 by day, then judge the palette, the leaf glow (`LEAF_TRANS`), the paved
+  verge, the lamps, and drive into traffic at 15 mph for the shunt. Then the swarm.
+
+- **2026-12-07, W4a slice 1 + the white-block finding** (Fable, `d068792`). `massing.ts
+  wallFor/roofFor`: a wall colour per building within its kind (tower / block / low-rise /
+  house from height and footprint), ±6 % jitter. It did not show, and the hunt found two
+  things worth knowing: (1) `setStyle()` runs on every load and repainted every vertex with
+  the style's seven sidings (`REAL_WALLS`) by entry index — now a style's palettes may be
+  `null` and the realistic one is, so buildings keep their as-built colour; (2) even so the DC
+  blocks read white-blue, and the probes (`scripts/page-eval.mjs`; look-check's new
+  `biggest`/`buildingStats`/`hits` line and `LOOK_HIDE`) proved the blocks are
+  `buildings:massing` with `facades: null` (no asset library in `just dev`): the whiteness is
+  the LIGHTING — a 0.76 limestone under noon sun + sky hemisphere at `EXPOSURE 1` through ACES
+  clips to white. The per-preset look (exposure, contrast, saturation — W5/W13) is the lever,
+  not the palette. Also learned: under SwiftShader the building worker often has not delivered
+  within a 20–25 s settle (`buildingStats.count` 0 in three probes, 73 in the fourth) — read
+  the `buildings` count in look-check's `day:` line before judging a frame.
+
 - **2026-12-07, W2 slice 1: the street kit** (Fable). `world/streetkit.ts` stands the
   `street` array up: one merged vertex-coloured geometry per kind (a Washington-style post
   lamp with a glowing globe, a park bench, a bin, a hydrant, a bollard, an inverted-U bike
@@ -116,10 +149,10 @@ in progress (branch) · landed (commit, knob) · measured (numbers).
 | W2 | Street furniture from OSM | Fable | slice 1 landed | `streetkit.ts` stands 15 kinds as plain instanced primitives at their OSM positions; glow at night. Next: real models per kind, fill rules where OSM is silent, light pools on the pavement, pixel-size culling |
 | W3a | Street trees from the data | Fable | data landed | 1 963 `kind: tree` points in dc-core's `street`; planting is next; then why the global canopy did not fill DC |
 | W3b | The trees' look | Fable | slice 1 landed, `LEAF_TRANS` | translucency on the near canopies; impostor cards, leaf atlas, crown geometry, understory still to do |
-| W4a | Building style classifier + palettes | — | planned | wave 1; pure TS with tests |
+| W4a | Building style classifier + palettes | Fable | slice 1 landed (`d068792`, `aaf84a0`) | a colour per building within its kind; the style no longer repaints; invisible until W5 calibrates the light. Tag-driven styles (era, material, retail) still to do |
 | W4b | Storefronts | — | planned | wave 2 |
 | W4c | Rooftop and wall kit | — | planned | wave 3 |
-| W5 | Cascades, AO, look presets | — | planned | wave 1 (cascades), wave 2 (AO, presets) |
+| W5 | Cascades, AO, look presets | — | planned — **now the top item** | the look presets first: sun + sky clip every mid-high albedo at EXPOSURE 1 (see the 2026-12-07 log); then cascades, then AO. Needs a GPU |
 | W6 | Road wear, paint, flags | — | planned | wave 1 |
 | W7 | Lofted cars on our paint | — | planned | wave 1 |
 | W8 | Traffic that behaves | — | planned | wave 1 (DC signals, junction paths), wave 2 (reactions) |
