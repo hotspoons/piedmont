@@ -15,7 +15,15 @@
 import type { Manifest } from './site'
 import { BoundsIndex } from './strip'
 
-export type Zone = 'kept' | 'rural'
+/**
+ * kept: mown turf · rural: a mown shoulder then tall rough grass · paved: a city street's ground
+ * past the kerb (W1, streetsection.ts) — concrete, no blades — unless a GREEN polygon says lawn
+ */
+export type Zone = 'kept' | 'rural' | 'paved'
+
+/** landuse classes whose ground is green: inside one, a city street's verge is a lawn, not paving */
+export const GREEN = new Set(['grass', 'meadow', 'park', 'garden', 'village_green', 'greenfield', 'flowerbed', 'recreation_ground', 'cemetery',
+  'forest', 'wood', 'scrub', 'heath', 'grassland', 'wetland', 'orchard', 'farmland', 'farmyard', 'allotments', 'plant_nursery', 'pitch', 'golf_course'])
 
 const KEPT = new Set(['residential', 'commercial', 'retail', 'industrial', 'recreation_ground', 'religious', 'education', 'civic_admin', 'cemetery', 'construction', 'grass', 'flowerbed', 'military', 'garages', 'institutional', 'school', 'village_green'])
 const RURAL = new Set(['farmland', 'farmyard', 'meadow', 'forest', 'orchard', 'vineyard', 'quarry', 'basin', 'greenhouse_horticulture', 'plant_nursery', 'wood', 'scrub', 'grassland', 'heath'])
@@ -33,6 +41,8 @@ export interface LanduseIndex {
   add: (list: NonNullable<Manifest['landuse']>) => void
   /** the zone at site (x, y), or null where no polygon answers */
   zoneAt: (x: number, y: number) => Zone | null
+  /** true inside a GREEN polygon (grass, park, garden…): where a city street's ground is lawn */
+  greenAt: (x: number, y: number) => boolean
   /** how many rings are held (diagnostics) */
   count: () => number
 }
@@ -45,17 +55,18 @@ export interface LanduseIndex {
  * whole array was resident.
  */
 export function landuseZone(manifest: Manifest): LanduseIndex {
-  type Item = { zone: Zone; ring: [number, number][]; bounds: [number, number, number, number] }
+  type Item = { zone: Zone | null; green: boolean; ring: [number, number][]; bounds: [number, number, number, number] }
   const items: Item[] = []
   let index: BoundsIndex<Item> | null = null
   const add = (list: NonNullable<Manifest['landuse']>) => {
     let grew = false
     for (const l of list ?? []) {
       const zone: Zone | null = KEPT.has(l.class) ? 'kept' : RURAL.has(l.class) ? 'rural' : null
-      if (!zone || !l.ring || l.ring.length < 3) continue
+      const green = GREEN.has(l.class)
+      if ((!zone && !green) || !l.ring || l.ring.length < 3) continue
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
       for (const [x, y] of l.ring) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
-      items.push({ zone, ring: l.ring, bounds: [x0, y0, x1, y1] })
+      items.push({ zone, green, ring: l.ring, bounds: [x0, y0, x1, y1] })
       grew = true
     }
     if (grew) index = null
@@ -83,13 +94,18 @@ export function landuseZone(manifest: Manifest): LanduseIndex {
     }
     return hit
   }
-  const at = (x: number, y: number): Zone | null => {
+  const ensure = (): BoundsIndex<Item> => {
     if (!index) {
       // smaller polygons first: a lawn inside a residential area is the more specific answer
       const sorted = [...items].sort((a, b) => (a.bounds[2] - a.bounds[0]) * (a.bounds[3] - a.bounds[1]) - (b.bounds[2] - b.bounds[0]) * (b.bounds[3] - b.bounds[1]))
       index = new BoundsIndex(sorted, 250, NEAR)
     }
-    return index.firstAt(x, y, (it) => (inside(it.ring, x, y) ? it.zone : null)) ?? index.firstAt(x, y, (it) => (it.zone === 'kept' && nearRing(it.ring, x, y, NEAR) ? 'kept' : null))
+    return index
   }
-  return { add, zoneAt: at, count: () => items.length }
+  const at = (x: number, y: number): Zone | null => {
+    const ix = ensure()
+    return ix.firstAt(x, y, (it) => (it.zone && inside(it.ring, x, y) ? it.zone : null)) ?? ix.firstAt(x, y, (it) => (it.zone === 'kept' && nearRing(it.ring, x, y, NEAR) ? 'kept' : null))
+  }
+  const greenAt = (x: number, y: number): boolean => ensure().firstAt(x, y, (it) => (it.green && inside(it.ring, x, y) ? true : null)) === true
+  return { add, zoneAt: at, greenAt, count: () => items.length }
 }

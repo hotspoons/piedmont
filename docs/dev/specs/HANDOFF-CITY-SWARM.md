@@ -7,6 +7,27 @@ this, then the plan, then [AGENTS.md](../../../AGENTS.md). The older project-wid
 
 ## Log (newest first)
 
+- **2026-12-07, W1 landed in two slices** (Fable). **Correction to the plan's premise:** the
+  October "no sidewalks/signals in DC" was read off the wrong file (`data/sites/<slug>/
+  manifest.json` is the bake's metadata; the viewer's is `web/manifest.json`). dc-core's web
+  manifest has 1 614 sidewalk runs (993 walks + 621 crossings, 83.6 km, from OSM footways) and
+  `buildSidewalks` already lays kerbed concrete for them; the bake reports 70 signalised
+  junctions. What made the street a country road was three rules: DC's avenues are
+  `primary`/`secondary`, which `props.KERBED` does not list, so they drew with highway shoulders
+  and edge lines; the strip grows rough grass past 9.5 m; the blades go weedy by the same
+  mow line. **W1a** (`148aadf`): `world/streetsection.ts` — a road fronted by BLOCKS (≥ 400 m²
+  or ≥ 12 m; houses do not count, so a subdivision keeps its lawns) on both sides within 30 m at
+  ≥ 50 % of its 25 m stations is urban; urban ⇒ kerbed whatever its class. **W1b**: the ground
+  past an urban kerb is PAVED — `zoning.GREEN` landuse polygons (grass, park, garden…) are the
+  exception and stay lawn; the strip takes a `pavedAt` callback (attribute `aPaved`, a 150 mm
+  kerb lip, concrete flags with tooled joints in the shader, `fwidth`-faded), the grass zone
+  `'paved'` plants no blades, and the verdict is a property of the ground (`urbanAt`) so a
+  cross street that is not urban cannot re-weed a paved plaza. Knob `URBAN_STREETS`. Shots:
+  `shots/dc-core-before-day.png` vs `shots/dc-core-day.png` at `LOOK_AT=0.5` (Pennsylvania
+  Avenue): edge line and shoulder gone, gutter in, Freedom Plaza paved. **Not verified: a
+  suburban world.** `sites.local.json` has only the DC worlds; bake a Crofton-class site and
+  hold its shot before W1 is called done. Next: W3b (the trees' look).
+
 - **2026-12-07, later** (Fable). Rich's answers: dc-core + dc-downtown are the acceptance
   worlds with one suburban shot held as a regression; **serial for now**, fork when the credits
   reset. Four more considerations folded into the plan: unused OSM data (subway entrances were
@@ -54,7 +75,7 @@ in progress (branch) · landed (commit, knob) · measured (numbers).
 | W | Name | Owner | State | Notes |
 |---|---|---|---|---|
 | W0 | Measure on a GPU | Rich | planned | rig at 134 m/s on dc-core, each October knob toggled, p50/p99 |
-| W1 | City street: kerb, sidewalk, verge | — | planned | wave 1; the kerb-line API others depend on |
+| W1 | City street: kerb, sidewalk, verge | Fable | landed (`148aadf` + W1b), `URBAN_STREETS` | urban = block frontage; kerbed; paved past the kerb unless GREEN landuse. Suburban regression shot still owed; the kerb-line API (`kerbAt`) for W2/W3 not yet written |
 | W2 | Street furniture from OSM | Fable | data landed | the `street` array reaches every cell manifest (2026-12-07); the meshes are next, after W1's kerb line |
 | W3a | Street trees from the data | Fable | data landed | 1 963 `kind: tree` points in dc-core's `street`; planting is next; then why the global canopy did not fill DC |
 | W3b | The trees' look | — | planned | translucency, leaf atlas, crown geometry, LOD; fork ez-tree in-repo if needed |

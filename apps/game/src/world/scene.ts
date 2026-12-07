@@ -230,7 +230,7 @@ export interface Site {
   /** every carriageway whose pavement covers a point, lowest first — QA for a crossing */
   edgeLevels: (x: number, z: number) => { who: number; y: number; d: number }[]
   /** kept (trimmed lawn) or rural (mown shoulder, tall grass) at world (x, z), from landuse then road class — see zoning.ts */
-  zoneAt: (x: number, z: number) => 'kept' | 'rural' | null
+  zoneAt: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null
   /**
    * WHICH ROAD IS THIS. The name, ref and class of the carriageway nearest a world point, from the
    * same station grid the car already stands on — so what the HUD says you are driving on is the
@@ -1161,12 +1161,15 @@ if (uLodOn > 0.5) {
     return !['motorway', 'motorway_link', 'trunk_link', 'primary_link'].includes(tg.highway ?? '')
   }
   /** a kerbed street (residential, tertiary…) has a gutter, no shoulder and no edge line — see props.KERBED */
-  // W1 (PLAN-CITY-SWARM): which roads are CITY STREETS, from what fronts them. Inline bakes carry
-  // their buildings and walks here; a tiled world's stream in later and its roads keep the
-  // suburban section (the index is empty, nothing is urban). The spine is judged like a branch:
-  // Pennsylvania Avenue is a primary with a gutter, not a highway with a shoulder and an edge line.
-  const urbanIx = urbanIndex(manifest.buildings, manifest.sidewalks)
+  // W1 (PLAN-CITY-SWARM): which roads are CITY STREETS, from the BLOCKS that front them (houses
+  // do not count: a subdivision keeps its lawns). Inline bakes carry their buildings here; a tiled
+  // world's stream in later and its roads keep the suburban section (the index is empty, nothing
+  // is urban). The spine is judged like a branch: Pennsylvania Avenue is a primary with a gutter,
+  // not a highway with a shoulder and an edge line.
+  const urbanIx = urbanIndex(manifest.buildings)
   const urbanSpine = T.URBAN_STREETS >= 0.5 && urbanIx.branch(manifest.spine?.coords ?? [])
+  /** an urban strip's ground past the kerb: 1 paved (concrete, no blades), 0 inside a green polygon (lawn) */
+  const pavedAt = (x: number, z: number) => (luIndex.greenAt(x, -z) ? 0 : 1)
   const kerbedAt = (s: number) => urbanSpine || isKerbed(segAt(s)?.tags?.highway)
   const pavedHalfAt = (s: number) => pavedWidth(lanesAt(s), twoWayAt(s), kerbedAt(s)) / 2
   // How far right of the spine the asphalt's centre sits: 0 on a two-way road, half the shoulder
@@ -1929,7 +1932,7 @@ if (uLodOn > 0.5) {
   // the grass generator's road-distance answer, lifted out of the strip block for the Site's probes
   let grassRoadDistanceOut: (x: number, z: number) => number = () => Infinity
   let grassBlockedOut: (x: number, z: number) => boolean = () => false
-  let zoneAtOut: (x: number, z: number) => 'kept' | 'rural' | null = () => null
+  let zoneAtOut: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null = () => null
   let roadAtOut: (x: number, z: number) => { name: string | null; ref: string | null; highway: string | null; d: number } | null = () => null
   let edgeInfoOut: (x: number, z: number, exclude?: number, roadsOnly?: boolean) => { d: number; who: number; y: number; s: number; gx: number; gz: number } = () => ({ d: Infinity, who: -1, y: 0, s: 0, gx: 0, gz: 0 })
   let edgeDistanceWorld: (x: number, z: number) => number = () => Infinity
@@ -2483,8 +2486,8 @@ if (uLodOn > 0.5) {
       const s1 = Math.min(curveLen, s0 + CHUNK)
       const mid = spineAt((s0 + s1) / 2).pos
       spineUnits.push({ key: `spine:${Math.round(s0)}`, x: mid.x, z: mid.z, r: (s1 - s0) / 2 + VERGE + 60, done: false, run: async (budget) => {
-        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround)
-        if (urbanSpine) st.mesh.userData.uniforms.kept.value = 1 // a city street's verge is kept turf (W1)
+        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround, urbanSpine ? pavedAt : null)
+        if (urbanSpine) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
         await adoptStrip(st, budget)
       } })
     }
@@ -2739,8 +2742,8 @@ if (uLodOn > 0.5) {
         }
         branchUnits.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround)
-          if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's verge is kept turf (W1)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null)
+          if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })
       }
@@ -2767,8 +2770,8 @@ if (uLodOn > 0.5) {
         }
         into.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround)
-          if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's verge is kept turf (W1)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null)
+          if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })
       }
@@ -3158,8 +3161,12 @@ if (uLodOn > 0.5) {
       // carriageways only: the nearest station beside a house is its driveway, which has no class
       const e = edgeDistance(x, z, -1, true)
       if (!Number.isFinite(e.d) || e.d > 60) return null
-      // a city street's verge is kept (mown, short) whatever its class (streetsection.ts, W1)
-      if ((e.who === 0 && urbanSpine) || (e.who >= branchWho0 && branchAts[e.who - branchWho0]?.urban)) return 'kept'
+      // a city street's ground past the kerb is PAVED whatever its class — a lawn only inside a
+      // green landuse polygon (streetsection.ts, zoning.GREEN; W1)
+      // The ground's own verdict first (beside a city street's paved verge the nearest carriageway
+      // can be a cross street that is not urban), then the road's.
+      const urbanHere = T.URBAN_STREETS >= 0.5 && (urbanIx.urbanAt(x, -z) || (e.who === 0 && urbanSpine) || (e.who >= branchWho0 && branchAts[e.who - branchWho0]?.urban))
+      if (urbanHere) return luIndex.greenAt(x, -z) ? 'kept' : 'paved'
       const hw = e.who === 0 ? segAt(e.s)?.tags?.highway : e.who >= branchWho0 ? branchAts[e.who - branchWho0]?.highway : null
       return zoneOfRoad(hw)
     }

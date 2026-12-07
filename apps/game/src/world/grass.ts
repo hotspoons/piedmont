@@ -259,7 +259,7 @@ export class Grass {
   private canopyAt: (x: number, y: number) => number
   private roadDistance: (x: number, z: number) => number
   /** kept (mown lawn everywhere) or rural (a mown shoulder, then tall grass), world x,z — see zoning.ts */
-  private zoneAt: ((x: number, z: number) => 'kept' | 'rural' | null) | undefined
+  private zoneAt: ((x: number, z: number) => 'kept' | 'rural' | 'paved' | null) | undefined
   /** the direction in which the road distance grows (scene.ts edgeDistance): a blade's own distance
    * from the cell's, without a second grid walk per blade */
   private roadGrad: ((x: number, z: number) => [number, number]) | undefined
@@ -365,7 +365,7 @@ export class Grass {
     adjustAt: ((x: number, y: number) => [number, number]) | undefined = undefined,
     sun = new THREE.Vector3(-3000, 4000, 2500).normalize(),
     demAt: ((x: number, y: number) => number) | undefined = undefined,
-    zoneAt: ((x: number, z: number) => 'kept' | 'rural' | null) | undefined = undefined,
+    zoneAt: ((x: number, z: number) => 'kept' | 'rural' | 'paved' | null) | undefined = undefined,
     roadGrad: ((x: number, z: number) => [number, number]) | undefined = undefined,
     /** where a MASK forbids grass — parking, a walk, bare ground, paved imagery. See below. */
     blockedAt: ((x: number, z: number) => boolean) | undefined = undefined,
@@ -1412,6 +1412,7 @@ export class Grass {
         // the zone (zoning.ts): kept is mown everywhere; rural is a mown shoulder then tall rough
         // grass; no zone means the old mow line
         const zone = this.zoneAt ? this.zoneAt(wx, wz) : null
+        if (zone === 'paved') continue // a city street's ground past the kerb (W1): concrete, no blades
         const mown = zone === 'kept' ? true : roadD < this.pavedHalf + (zone === 'rural' ? T.GRASS_RURAL_MOW_LINE : T.GRASS_MOW_LINE)
         const tall = zone === 'rural' && !mown ? T.GRASS_RURAL_TALL : 1
         if (mown) mownCells++
