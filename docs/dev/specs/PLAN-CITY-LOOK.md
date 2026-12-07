@@ -3,6 +3,9 @@
 Status: written 2026-10-29, the night Rich asked for it. The first three items landed that night
 (the travel cone, puddles with screen-space reflections, rooms behind the windows); the rest is
 the order to do them in. Nothing here has been measured on a GPU yet — see "What is not verified".
+Committed 2026-12-07 (`901f8f0`). **Superseded for planning by
+[PLAN-CITY-SWARM.md](PLAN-CITY-SWARM.md)**, which re-reads slop-newyork at its November head and
+splits the remaining work for a team; the "Next, in order" list below is folded into it.
 
 ## The ask
 

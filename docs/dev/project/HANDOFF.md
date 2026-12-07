@@ -4,6 +4,13 @@ For an agent picking up piedmont after the split from siomporas-arcade. Read thi
 [AGENTS.md](../../../AGENTS.md), [DEVELOPING.md](../../../DEVELOPING.md) and
 [ACCEPTANCE.md](ACCEPTANCE.md). State as of 2026-10-12.
 
+## 2026-12-07: the city look is committed; the city swarm is planned
+
+The October round below was committed and pushed today (`901f8f0`) after the gate. The work on
+the DC look continues under [specs/PLAN-CITY-SWARM.md](../specs/PLAN-CITY-SWARM.md), with its own
+live handoff, [specs/HANDOFF-CITY-SWARM.md](../specs/HANDOFF-CITY-SWARM.md) — read that first if
+you are picking up the city.
+
 ## 2026-10-29: the cluster is gone, the work is local, and the city look landed
 
 Rich, 2026-10-29: nothing is installed in the cluster any more. Work locally in containers on the

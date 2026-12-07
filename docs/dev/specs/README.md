@@ -48,10 +48,12 @@ For how things work now, read the pages in [docs/dev](../README.md) and the code
 | [PLAN-MCP-PORT.md](PLAN-MCP-PORT.md) | porting the arcade's `agent/mcp-fixes` into piedmont: which of its ten findings still reproduce, and how to port the survivors |
 | [PLAN-AUTH.md](PLAN-AUTH.md) | accounts, roles and per-user worlds in the world editor (not started) |
 | [PLAN-CITY-LOOK.md](PLAN-CITY-LOOK.md) | what piedmont takes from mrdoob's slop-newyork: the travel cone, puddles with screen-space reflections, rooms behind the windows (landed 2026-10-29, unmeasured), and the order for cascades, far buildings, aerial fog, tone mapping |
+| [PLAN-CITY-SWARM.md](PLAN-CITY-SWARM.md) | the city by a swarm (2026-12-07): where the DC look stands against slop-newyork's current head, what OSM already gives us, eleven workstreams with file ownership in three waves. Live status: [HANDOFF-CITY-SWARM.md](HANDOFF-CITY-SWARM.md) |
 
 ## Handoffs
 
 | Doc | About |
 |---|---|
+| [HANDOFF-CITY-SWARM.md](HANDOFF-CITY-SWARM.md) | **live** — the city swarm's status: log, one row per workstream, how to work, open questions for Rich |
 | [HANDOFF-CAR-LIBRARY.md](HANDOFF-CAR-LIBRARY.md) | building a library of car models with the image and mesh models |
 | [HANDOFF-SPLAT-CAPTURE.md](HANDOFF-SPLAT-CAPTURE.md) | turning a 360° capture into a splat world |

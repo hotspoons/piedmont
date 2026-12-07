@@ -1,0 +1,75 @@
+# Handoff: the city swarm (live)
+
+**The live status of [PLAN-CITY-SWARM.md](PLAN-CITY-SWARM.md).** Whoever is working on the
+city look keeps this current: the log at the top, one row per workstream in the table. Read
+this, then the plan, then [AGENTS.md](../../../AGENTS.md). The older project-wide handoff is
+[../project/HANDOFF.md](../project/HANDOFF.md).
+
+## Log (newest first)
+
+- **2026-12-07** (Fable, with Rich). Picked the repo up after five weeks idle. Committed and
+  pushed the whole October city-look round that had been sitting uncommitted (`901f8f0`: travel
+  cone, puddles + SSR, window rooms, ACES/bloom, aerial fog, procedural facades, two bake fixes,
+  `look-check.mjs`, `sites.local.json`) after the gate: `tsc` clean, vitest 1 045/1 045, Node
+  24.22. Re-read slop-newyork at its current head (`a5fa3e2`, 2026-11-30 — storefronts, lofted
+  cars, pedestrians, fire escapes, road wear and 2-cascade shadows have all landed there since
+  the October analysis). Counted what OSM gives us over dc-core (1 963 street trees, 191 lamps,
+  272 benches, 168 shops, 2 361 footways — none drawn). Wrote the plan: eleven workstreams in
+  three waves, file ownership per stream. **Nothing new in the game code today.** Next: Rich
+  spawns wave 1 (W1, W4a, W5, W6, W7, W8, W11) and runs W0 on a GPU.
+
+## Where things are
+
+| Thing | State |
+|---|---|
+| Branch | `main` at `901f8f0` + this doc. Swarm branches: `swarm/w<N>-<slug>` (none yet). |
+| Gate | `npx tsc -b` clean · `npx vitest run` 1 045 tests, 81 files · bake tests not re-run today (last 375) |
+| Local worlds | `data/sites/dc-core` (1.2 km, lidar skipped), `dc-downtown` (2 km, lidar skipped); `sites.local.json`. `just dev` serves them on :5185. Both: OSM heights only, no canopy, no signals, no sidewalks in the manifest. |
+| Shots | `shots/dc-core-day.png`, `-night.png` from 2026-10-29 (SwiftShader) are the baseline. Re-take with `node scripts/look-check.mjs http://localhost:5185/#dc-core` after any change. |
+| GPU numbers | **None.** No frame time exists for anything landed in October. W0 first. |
+| slop-newyork | cloned at `a5fa3e2` for reference; its module map is in the plan §1. Its `PORTING.md` names what is Manhattan-specific. |
+
+## Workstreams
+
+One row each; keep it to one line of status so merges stay trivial. `state`: planned ·
+in progress (branch) · landed (commit, knob) · measured (numbers).
+
+| W | Name | Owner | State | Notes |
+|---|---|---|---|---|
+| W0 | Measure on a GPU | Rich | planned | rig at 134 m/s on dc-core, each October knob toggled, p50/p99 |
+| W1 | City street: kerb, sidewalk, verge | — | planned | wave 1; the kerb-line API others depend on |
+| W2 | Street furniture from OSM | — | planned | wave 2; stub the kerb line until W1 lands |
+| W3 | Street trees + canopy fallback | — | planned | wave 2; first find why the global canopy did not fill DC |
+| W4a | Building style classifier + palettes | — | planned | wave 1; pure TS with tests |
+| W4b | Storefronts | — | planned | wave 2 |
+| W4c | Rooftop and wall kit | — | planned | wave 3 |
+| W5 | Cascades, AO, look presets | — | planned | wave 1 (cascades), wave 2 (AO, presets) |
+| W6 | Road wear, paint, flags | — | planned | wave 1 |
+| W7 | Lofted cars on our paint | — | planned | wave 1 |
+| W8 | Traffic that behaves | — | planned | wave 1 (DC signals, junction paths), wave 2 (reactions) |
+| W9 | Pedestrians | — | planned | wave 3 |
+| W10 | Far city + precompile | — | planned | wave 2 |
+| W11 | Streaming lidar for laptop bakes | — | planned | wave 1 |
+
+## How to work here (the short version)
+
+```sh
+npm run setup                    # once, on a fresh clone
+just dev                         # serves data/sites on :5185
+npx tsc -b && npx vitest run     # the gate
+node scripts/look-check.mjs http://localhost:5185/#dc-core   # shots/ + shader errors
+cd bake && python -m unittest discover -s tests               # when bake/ changed
+cd bake && PIEDMONT_SITES=../sites.local.json PIEDMONT_DATA=../data .venv/bin/python -u -m piedmont_bake fetch dc-core --skip lidar
+```
+
+- Commit named paths, never `git add -A` (AGENTS.md). Push to `swarm/w<N>-<slug>`.
+- A shader change without `look-check` is not done; a perf claim without the rig is not a claim.
+- Keep `main.ts` / `scene.ts` / `tuning.ts` edits to one hook block headed by your W-id.
+
+## Open questions for Rich
+
+1. Which worlds are the acceptance worlds for the swarm — dc-core (fast) and dc-downtown
+   (2 km), or does Rich want a Crofton shot held as the suburban regression too? (The plan
+   assumes both DC worlds plus one suburban shot that must not change.)
+2. Does Rich's machine have time for W0 before wave 1 merges, or do we merge on look-check
+   alone and measure once?
