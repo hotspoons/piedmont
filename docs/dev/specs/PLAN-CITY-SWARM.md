@@ -49,6 +49,26 @@ In order of how much each one breaks "this is a city":
 | footways (`highway=footway`) | 2 361 | no |
 | `building=*` | 1 027 (780 of 5 028 in dc-downtown have a height) | massing only |
 
+And the rest of the extract (audited 2026-12-07 against `osm.py`'s `FEATURE_FILTERS`):
+
+| OSM feature | count in dc-core | fetched by the bake | drawn |
+|---|---|---|---|
+| `railway=subway` lines / station points (`subway=yes`, `public_transport=platform`) | 26 / 8 / 13 | lines yes; **`node[railway=subway_entrance]` is not in the query at all** | no |
+| `leisure=garden` / `landuse=grass` / `leisure=park` polygons | 265 / 265 / 28 | yes | no (the strip paints grass by distance from the pavement, not by these) |
+| `barrier=hedge` / `fence` / `wall` / `retaining_wall` lines | 66 / 43 / 24 / 129 | yes | barriers partly (`buildBarriers`) |
+| `barrier=bollard` points and lines, `barrier=kerb` points | 76+52, 1 127 | yes | no |
+| `tourism=artwork` (statues, sculptures), `historic=memorial`, `man_made=flagpole` | ~90, 12, 36 | yes | no |
+| `highway=crossing` points, `highway=steps`, `highway=cycleway` | 963, 138, 128 | yes | crossings via the bake's `crossings.json` only |
+| `power=generator` | 56 | yes | no |
+
+Rich, 2026-12-07: *"is there data we aren't using, like subway and plant markers? If so we need
+to prioritise getting this in."* That is **W2** (furniture: lamps, bins, hydrants, bollards,
+flagpoles, statues as a generic plinth + seeded figure, **subway entrances** with the stair, the
+railing and the lit globe — slop's `subway-entrances.js`, styled by a world parameter not by NYC)
+and **W3** (trees, plus `leisure=garden` / `landuse=grass` / `leisure=park` as planted beds and
+lawns and `barrier=hedge` as hedge geometry). The bake side of both is one change: add the
+missing node filters to `osm.py` and carry the tagged points into the furniture tiles.
+
 **This is the general-purpose answer.** Slop needed NYC's own tree-point and footprint datasets
 and a hand-written Manhattan grid (`city-grid.js`, 3 400 lines, Manhattan through and through —
 its own PORTING.md says so). Piedmont's bake already fetches OSM for any place on earth, and OSM
@@ -133,23 +153,53 @@ the Overpass query in `osm.py`. Depends on W1's kerb line (stub it with the asph
 - Done when the night shot has a lit avenue and the day shot has lamps, bins and hydrants on
   the kerb, and the furniture count in the `[boot]` line names them.
 
-### W3 · Street trees and the canopy fallback
+### W3 · Trees: where they stand, and what they look like
 
-**Owns** `world/trees.ts` planting, `world/species.ts` (tag → genus), `bake/piedmont_bake/
-canopy.py`'s fallback path. Depends on W1's tree-pit lane.
+Rich, 2026-12-07: the plant generator is fine for performance but *"the trees look kind of
+lame — the big thing is translucency, and maybe geometric improvements at high detail up close,
+and scaling that for low detail"*, with a GTA6 marsh scene as the bar: sunlit leaves glowing
+from behind, open crowns with visible branch structure, layered understory, no "lollipop". Fork
+ez-tree into the repo if it must change at the generator; otherwise extend in our own code —
+either way it stays in this repo.
+
+**W3a · Planting (data).** **Owns** `world/trees.ts` planting, `world/species.ts` (tag →
+genus), `bake/piedmont_bake/canopy.py`'s fallback path. Depends on W1's tree-pit lane.
 
 - Plant OSM `natural=tree` points as street trees: `genus`/`species`/`leaf_type` tags when
   present, else the flora mix; height from `height` or `est_height`, else 8–12 m seeded; a
   tree pit with a grate (slop `createTreeGrateMaterial`) cut into the sidewalk by W1's API.
+- `leisure=garden`, `landuse=grass`, `leisure=park` polygons as lawns and planted beds (the
+  ground-cover classes already exist in `groundcover.ts`); `barrier=hedge` lines as clipped
+  hedge geometry; `natural=tree_row` as a row.
 - Fill rule where OSM has no trees but the street is urban and wide enough: one every 9–12 m
   between lamps and hydrants (slop `tree-placements.js` fits them to the kerb between props).
 - **Why DC has no trees at all:** `--skip lidar` leaves no canopy model and the Meta/WRI global
   canopy fallback evidently did not fill. Find out why (first task); the bake must produce a
   canopy for a world baked without lidar.
-- Leaf translucency (Barré-Brisebois & Bouchard, slop `createTreeMaterial`) and wind sway on
-  the near models; the trees cast in W5's near cascade.
-- Done when both DC worlds have trees on their avenues and `piedmont.site.trees` reports the
-  source split (osm / canopy / fill).
+
+**W3b · The look (the near model).** **Owns** `world/trees.ts` build + materials, a new
+`visuals/leaves.ts`, and `vendor/ez-tree/` if forked (today `@dgreenheck/ez-tree ^1.1.0`, a
+`MeshLambertMaterial` with an alpha-tested leaf texture, `trees.ts:137`).
+
+- **Translucency first**: the Barré-Brisebois & Bouchard fast approximation (slop
+  `createTreeMaterial`): looking against the light a leaf glows with what it lets through, in
+  the direct light's colour, dimmed by the shadow map so the crown's own shade dims it. Needs a
+  leaf *thickness* channel in the atlas and a `MeshStandard`-class material with the hook; the
+  far cards and impostors get the same term so the hand-over does not flash.
+- **The leaf atlas**: slop's `createLeafAtlas` — sprays of leaves drawn in metres per species
+  (plane, locust, elm, oak…), coverage-preserving mips so a distant crown keeps its density;
+  per-leaf hue jitter and a twig mask in the channels. Ours is one texture per ez-tree preset.
+- **Geometry up close**: fewer, larger leaf cards placed on the twig ends with crown-normal
+  shading (baked per-vertex crown normal + occlusion + sway weight, slop `makeCrown` /
+  `placeCards`), so a crown has an inside and an outside; the branch structure visible
+  through it (open crowns for the species that have them); a second LOD at ~40 m with the
+  whole-crown clump cards; the impostor past that. Wind: height² lean + bob + flutter in the
+  vertex shader.
+- **Understory**: shrubs and saplings under the canopy and along hedges from the ground-cover
+  class (the GTA6 frame is three layers deep). Cheap: cards from the same atlas.
+- Done when a noon shot into the sun through a street tree shows lit leaves, the 40 m hand-
+  over is invisible in a drive-by, and the near-tree frame cost is within the tree budget's
+  adapt range (`TREE_ADAPT_*`).
 
 ### W4 · Building styles, storefronts, the rooftop kit
 
@@ -265,6 +315,65 @@ horizon with the facade shader's `fwidth` fade; shadow stand-ins from the same c
 precompile behind the loading screen + a warm-up frame with culling off (slop
 `precompileShaders`).
 
+### W12 · Crashes: car-to-car contact with mass
+
+Rich, 2026-12-07: *"the driving physics are nice and configurable; smashing cars feels very
+1994."* **Owns** `game/traffic/trafficlayer.ts` (`wake`, `recycle`, `hitCar`, the kinematic
+body), the `TRAFFIC_KNOCK_MS` / `TRAFFIC_WAKE_NS` knobs, and a new `game/traffic/contact.ts`.
+
+Why it feels like 1994, read from the code: a traffic car is a **kinematic** box (infinite
+mass) until a hit over `TRAFFIC_KNOCK_MS` = 24 m/s — **54 mph** — so every ordinary shunt is
+the player bouncing off a wall while the other car plays a scripted `swerveCar`. Over the
+threshold the car is **wrecked for good**: its `Driver` is removed, the body goes dynamic and
+is `kick`ed with a 0.55 lift, so it leaves the ground. There is no middle, and the middle is
+every crash a player actually has.
+
+- **Contact with mass.** On any contact the hit car becomes dynamic *with its own velocity*
+  (its lane speed seeded into the body, not zero), mass from its spec, restitution ~0.15,
+  friction from the tyres; the impulse resolves through Rapier between two finite masses, so a
+  2 t SUV shoves a 1.2 t sedan and not the other way round. No lift unless a blast.
+- **A driver who was hit, not a wreck.** The `Driver` stays. Δv under a threshold (~2 m/s): a
+  nudge, drive on. Δv over it (slop's "crashes" block): stop, hazards on for 4–7 s, then a
+  `recover` state that steers the dynamic body back onto its lane heading and, once speed and
+  heading are within tolerance, hands it back to kinematic following. Only a rollover or a
+  blast makes a wreck.
+- **Both cars dent** from the same impact (the player's `dents.ts` already takes an `Impact`),
+  crash sound by Δv, hazards and brake lights through W7's light set.
+- **Swept contact** for the player at speed against a traffic body (slop
+  `sweptVehicleContact`), so a 134 m/s pass does not tunnel through a car.
+- Headless test: two ECS cars, one driven into the other at 5, 15 and 40 m/s; assert the
+  shove distance scales with mass ratio, the hazards state, the return to kinematic within
+  15 s, and no vertical launch below the blast threshold.
+- Done when a 15 mph rear-end on 10th St shoves the car ahead a metre, it brakes, hazards
+  blink, and it drives off; and the stunts profile's blasts still throw cars as before.
+
+### W13 · The rendering loop, after slop's
+
+Rich, 2026-12-07: *"slop does wonderful things with reflection shaders and runs at a solid
+clip — take some lessons from its rendering loop and lift some shaders."* Cross-cutting; owned
+by whoever holds W5, applied as a checklist to the others:
+
+- **One environment, baked once per preset** (slop `lighting.js`): the sky PMREM is re-baked
+  only when the time of day changes (15 Hz during a transition), never per frame; every
+  material's env reflection is a texture read. Audit `sky.ts`/`sun.ts` for per-frame PMREM.
+- **Shared uniforms uploaded once per render**, not per material (`cityUniforms`): ours are
+  the typed-array trick in `aerialfog.ts` — extend it to the puddle, window and facade
+  uniforms so one write moves every program.
+- **Reflections beyond the puddles.** The SSR pass marches depth; today only the pavement mask
+  reads it. Slop reads it for everything with roughness < 0.75 through an MRT G-buffer
+  (normal, metal/rough): the glass towers, the car paint, the wet kerb. Extend `ssr.ts`'s mask
+  pass to a thin G-buffer (view normal + roughness, half res) so the facades' glazing (W4) and
+  the cars (W7) reflect the street; fade past 180–360 m; the cube probe stays for what SSR
+  cannot see (behind the camera).
+- **Precompile and warm** (slop `precompileShaders`): every material compiled behind the
+  loading screen, a warm-up frame with culling off, so no hitch on the first turn.
+- **Cull by pixel size, chunk by cell** (slop `scene-culling.js`): applies to W2's furniture,
+  W4c's kit, the near trees; and shadow stand-ins so the cascades draw position-only copies.
+- **Filter-width fading in every procedural shader** (`fwidth`): the road, the flags, the
+  facades, the leaf atlas mips — nothing shimmers at distance, and the detail costs nothing
+  where it is sub-pixel.
+- **Per-preset exposure/contrast/saturation/bloom, eased** (slop `post-processing.js`).
+
 ### W11 · Heights for a city baked on a laptop
 
 **Owns** `bake/piedmont_bake/lidar.py`. The EPT read holds every point of the bbox (48 M for
@@ -275,11 +384,27 @@ is wrong before any shader runs.
 
 ## 3. Waves, and the rules for not colliding
 
-**Wave 1 (parallel, no shared files):** W1 street · W4a styles · W5 cascades · W6 road shader ·
-W7 car loft · W8 signals + junction paths · W11 lidar streaming. Plus W0 on Rich's machine.
+**Serial first (Rich, 2026-12-07: one agent until the credits reset, then fork).** The order
+one agent takes them, by Rich's priorities — data in, the street, the trees, the crashes, the
+reflections — each committed and photographed before the next:
+
+1. **Data in** (the bake half of W2/W3): the missing node filters in `osm.py` (subway
+   entrances, hedges as nodes, etc.), the tagged points into the furniture tiles, dc-core
+   re-baked (`--skip lidar`, a minute).
+2. **W1** the city street.
+3. **W3b** translucency and the leaf atlas (the look), then **W3a** planting from the data.
+4. **W12** crashes with mass.
+5. **W13** the render loop + SSR on glass and paint, with **W5** cascades.
+6. **W2** furniture + subway entrances, **W6** road wear, **W7** cars, **W4a/b** styles and
+   storefronts — then the rest.
+
+**When the swarm forks**, the waves (parallel, no shared files):
+
+**Wave 1:** W1 street · W4a styles · W5 cascades · W6 road shader · W7 car loft · W8 signals +
+junction paths · W11 lidar streaming · W12 crashes. Plus W0 on Rich's machine.
 
 **Wave 2:** W2 furniture · W3 trees · W4b storefronts · W5 AO + look presets · W8 reactions ·
-W10 far city.
+W10 far city · W13 render-loop audit.
 
 **Wave 3:** W4c rooftop kit · W9 pedestrians · the palette retune across everything.
 
