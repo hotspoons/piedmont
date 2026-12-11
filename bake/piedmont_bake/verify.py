@@ -262,7 +262,12 @@ def verify(site_dir: Path) -> dict:
     # crofton-md 29 of the 38 "wrong" masts were exactly that. An older mast without `road` still
     # gets the lane comparison, which is the best that file can be asked.
     masts = ((m.get("signals") or {}).get("masts")) or []
-    branches = m.get("branches") or []
+    branches = list(m.get("branches") or [])
+    # the primary is not a branch, but masts stand on it too; a bake since 2026-12-11 names it in
+    # `spine` (id/ident/name/ref), an older one is still a road to measure bearing against
+    sp = m.get("spine") or {}
+    if isinstance(sp, dict) and sp.get("coords"):
+        branches.append({**{k: sp.get(k) for k in ("id", "ident", "name", "ref")}, "coords": sp["coords"], "lanes": None})
     if masts and branches:
         def _seg_dist(px, py, a, b) -> float:
             dx, dy = b[0] - a[0], b[1] - a[1]
@@ -273,10 +278,11 @@ def verify(site_dir: Path) -> dict:
         def _seg_bearing(a, b) -> float:
             return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) % 360.0
 
-        def _idents(name, ref, rid=None) -> set[str]:
+        def _idents(name, ref, rid=None, ident=None) -> set[str]:
             out = {f"#{rid}"} if rid is not None else set()
-            if isinstance(name, str) and name.strip():
-                out.add(name.strip().lower())
+            for nm in (name, ident):
+                if isinstance(nm, str) and nm.strip():
+                    out.add(nm.strip().lower())
             if isinstance(ref, str):
                 out |= {r.strip().lower() for r in ref.split(";") if r.strip()}
             return out
@@ -299,7 +305,7 @@ def verify(site_dir: Path) -> dict:
             along: set[str] = set()
             for br in branches:
                 lanes = br.get("lanes")
-                theirs = _idents(br.get("name"), br.get("ref"), br.get("id"))
+                theirs = _idents(br.get("name"), br.get("ref"), br.get("id"), br.get("ident"))
                 if named and not theirs:
                     continue
                 if not named and not isinstance(lanes, int):

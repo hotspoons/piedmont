@@ -894,7 +894,7 @@ def furniture(built: dict, roads_by_id: dict) -> dict:
                     "x_id": X["id"], "phase": a.get("phase", 0), "arm": ai,
                     # the road this approach arrives on, so verify can tell a mast on the wrong arm
                     # from one whose per-direction lane count differs from the road's two-way total
-                    "road_id": a["road"], "road": road.get("name") or None, "road_ref": road.get("ref") or None,
+                    "road_id": a["road"], "road": road.get("name") or road.get("ident") or None, "road_ref": road.get("ref") or None,
                 })
             if a["stop"]:
                 signs.append({
