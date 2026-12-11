@@ -20,5 +20,189 @@
   "primary": "Pennsylvania Avenue Northwest",
   "photos": [],
   "heading_deg": null
+ },
+ {
+  "slug": "crofton-md",
+  "kind": "network",
+  "lat": 39.0159547,
+  "lon": -76.6842057,
+  "radius_m": 2600,
+  "all_streets": true,
+  "primary": "Crofton Parkway",
+  "photos": [],
+  "heading_deg": null,
+  "note": "Crofton, Anne Arundel County: the Crofton triangle (MD 3 west, MD 424 east, MD 450 south) with every drivable street; Crofton Parkway primary. Town centre per OSM/Nominatim 2026-12-11."
+ },
+ {
+  "slug": "gambrills-md",
+  "kind": "network",
+  "lat": 39.0963486,
+  "lon": -76.6549097,
+  "radius_m": 2600,
+  "roads": [
+   "MD 3",
+   "MD 175",
+   "MD 178",
+   "Waugh Chapel Road",
+   "Sappington Station Road",
+   "Strawberry Lake Way",
+   "Annapolis Road"
+  ],
+  "primary": "MD 3",
+  "photos": [],
+  "heading_deg": null,
+  "note": ""
+ },
+ {
+  "slug": "bowie-md",
+  "kind": "network",
+  "lat": 39.0080601,
+  "lon": -76.7797899,
+  "radius_m": 3000,
+  "roads": [
+   "MD 450",
+   "MD 197",
+   "MD 3",
+   "US 50",
+   "MD 564",
+   "Race Track Road",
+   "Collington Road"
+  ],
+  "primary": "MD 450",
+  "photos": [],
+  "heading_deg": null,
+  "note": ""
+ },
+ {
+  "slug": "odenton-md",
+  "kind": "network",
+  "lat": 39.0657788,
+  "lon": -76.6876169,
+  "radius_m": 2600,
+  "roads": [
+   "MD 175",
+   "MD 170",
+   "MD 178",
+   "Annapolis Road",
+   "Sappington Station Road",
+   "Charter Oaks Boulevard"
+  ],
+  "primary": "MD 175",
+  "photos": [],
+  "heading_deg": null,
+  "note": ""
+ },
+ {
+  "slug": "crownsville-md",
+  "kind": "network",
+  "lat": 39.0197327,
+  "lon": -76.5902677,
+  "radius_m": 2600,
+  "roads": [
+   "Crownsville Road",
+   "MD 178",
+   "MD 450",
+   "Honeysuckle Lane",
+   "Severn Chapel Road"
+  ],
+  "primary": "Crownsville Road",
+  "photos": [],
+  "heading_deg": null,
+  "note": ""
+ },
+ {
+  "slug": "annapolis-md",
+  "kind": "network",
+  "lat": 38.9786401,
+  "lon": -76.492786,
+  "radius_m": 3200,
+  "roads": [
+   "MD 70",
+   "MD 665",
+   "MD 450",
+   "MD 2",
+   "MD 435",
+   "MD 178",
+   "MD 179",
+   "MD 393",
+   "MD 387",
+   "MD 436",
+   "West Street",
+   "US 50",
+   "US 301"
+  ],
+  "primary": "MD 70",
+  "photos": [],
+  "heading_deg": null,
+  "note": ""
+ },
+ {
+  "slug": "columbia-md",
+  "kind": "network",
+  "lat": 39.1938429,
+  "lon": -76.8646092,
+  "radius_m": 3400,
+  "roads": [
+   "MD 175",
+   "MD 108",
+   "MD 100",
+   "MD 32",
+   "US 29",
+   "Little Patuxent Parkway",
+   "Broken Land Parkway",
+   "Columbia Pike",
+   "MD 104"
+  ],
+  "primary": "MD 175",
+  "photos": [],
+  "heading_deg": null,
+  "note": ""
+ },
+ {
+  "slug": "ellicott-city-md",
+  "kind": "network",
+  "lat": 39.2757359,
+  "lon": -76.8317417,
+  "radius_m": 2800,
+  "roads": [
+   "MD 144",
+   "MD 103",
+   "Frederick Road",
+   "Old Columbia Pike",
+   "River Road",
+   "US 40",
+   "US 29",
+   "MD 104",
+   "Rolling Road"
+  ],
+  "primary": "MD 144",
+  "photos": [],
+  "heading_deg": null,
+  "note": ""
+ },
+ {
+  "slug": "patapsco-river-md",
+  "kind": "network",
+  "lat": 39.2322538,
+  "lon": -76.785061,
+  "radius_m": 4200,
+  "roads": [
+   "Bonnie Branch Road",
+   "MD 144",
+   "MD 100",
+   "MD 108",
+   "MD 99",
+   "Frederick Road",
+   "Old Columbia Pike",
+   "River Road",
+   "US 40",
+   "US 29",
+   "US 1",
+   "Washington Boulevard"
+  ],
+  "primary": "Bonnie Branch Road",
+  "photos": [],
+  "heading_deg": null,
+  "note": ""
  }
 ]
