@@ -1,0 +1,23 @@
+# The nine Maryland worlds for Richard's Crofton/Annapolis/Patapsco brief, baked on the
+# cluster instead of a laptop: the zip-ties workspace egress proxy 502s USGS S3 and hangs
+# Overpass, so neither agent box can fetch sources (2026-12-11).
+#
+#   helm upgrade --install piedmont-bake deploy/helm/bake -n piedmont \
+#     -f deploy/helm/bake/values-maryland.yaml \
+#     --set-file bake.sitesJson=sites.local.json
+#
+# `bake.sitesJson` is passed with --set-file rather than pasted here so the world list has one
+# source of truth (sites.local.json at the repo root). The chart mounts it at /config/sites.json
+# and points PIEDMONT_SITES at it.
+
+# First pass is --skip lidar: the seven small/medium worlds bake in minutes each and the game can
+# load them while the lidar rebake runs. Flip to "" (or a comma list without lidar) for the full
+# pass. dem,naip,geology,horizon still run — only the USGS 1 m point cloud is deferred.
+bake:
+  sites: all
+  skip: "lidar"
+  # patapsco-river-md (8.4 km) and columbia-md (6.8 km) cross the 6 km tile threshold; the chart's
+  # default 64 CPU / 384 GiB ceiling covers the forked profile/surface pool (PIEDMONT_JOBS).
+  resources:
+    requests: {cpu: "8", memory: "32Gi"}
+    limits: {cpu: "64", memory: "384Gi"}
