@@ -208,7 +208,6 @@ def verify(site_dir: Path) -> dict:
     # road's own polyline is near zero in a consistent frame and grows LINEARLY with distance from
     # the origin in a rotated one. Fitting that slope separates a frame error from ordinary slop.
     if m.get("frame", {}).get("kind") == "enu":
-        import math
 
         num = den = 0.0
         worst = 0.0
@@ -242,61 +241,102 @@ def verify(site_dir: Path) -> dict:
             elif worst > 60:
                 warnings.append(f"a junction sits {worst:.0f} m from its own road's polyline over {n_j} junctions")
 
-    # 9. a signal mast carries the lane count of the road it actually governs
+    # 9. a signal mast stands on the road it actually governs
     #
     # `export._signals` used to read `n["ways"][0]` -- one arbitrary way of however many meet at a
     # signal node -- so a mast at Route 3 and Johns Hopkins Road was built from Johns Hopkins Road:
     # two lanes, its bearing, and nothing at all on Route 3. Nothing could see that from the
     # manifest alone, because the mast was internally consistent; it was consistent with the WRONG
-    # ROAD. The manifest already holds every road's polyline and lane count, so the two halves can
-    # be made to agree with each other.
+    # ROAD. The manifest already holds every road's polyline, so the two halves can be made to
+    # agree with each other.
     #
     # The road a mast governs is not simply the nearest one -- at a junction two roads cross within
     # metres -- it is the one running ALONG the mast's own direction of travel. That is what makes
     # this a check and not a coin toss.
+    #
+    # WHAT is compared. A mast written since 2026-12-11 names its road (`road`, `road_ref`: the OSM
+    # way it was built from), so the check compares ROADS. It used to compare lane counts, and that
+    # failed every Maryland world with masts on the right road: a signal node sits on the short way
+    # through the junction, tagged with the junction's width (Robert Crain Highway is `lanes=5` on
+    # the 82 m way under the signal), while a branch carries its length-weighted majority (3). On
+    # crofton-md 29 of the 38 "wrong" masts were exactly that. An older mast without `road` still
+    # gets the lane comparison, which is the best that file can be asked.
     masts = ((m.get("signals") or {}).get("masts")) or []
     branches = m.get("branches") or []
     if masts and branches:
+        def _seg_dist(px, py, a, b) -> float:
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L2 = dx * dx + dy * dy
+            t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((px - a[0]) * dx + (py - a[1]) * dy) / L2))
+            return math.hypot(px - a[0] - t * dx, py - a[1] - t * dy)
+
         def _seg_bearing(a, b) -> float:
             return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) % 360.0
 
+        def _idents(name, ref, rid=None) -> set[str]:
+            out = {f"#{rid}"} if rid is not None else set()
+            if isinstance(name, str) and name.strip():
+                out.add(name.strip().lower())
+            if isinstance(ref, str):
+                out |= {r.strip().lower() for r in ref.split(";") if r.strip()}
+            return out
+
         wrong: list[str] = []
         checked = 0
+        by_road = 0
         for mast in masts:
             mx, my, want = mast.get("x"), mast.get("y"), mast.get("travel_deg")
             if not all(isinstance(v, (int, float)) for v in (mx, my, want)):
                 continue
-            best = None  # (bearing error, lanes, name)
+            named = "road" in mast or "road_ref" in mast or "road_id" in mast
+            mine = _idents(mast.get("road"), mast.get("road_ref"), mast.get("road_id"))
+            if named and not mine:
+                continue  # an unnamed way: nothing to compare a road against
+            best = None  # (bearing error, lanes, label, idents)
+            # every road running along the mast within the tolerance, not only the closest: a road
+            # that changes its name at the junction (Johns Hopkins Road becomes Evergreen Road at
+            # MD 175) has both names collinear through the node, and either is the mast's own road
+            along: set[str] = set()
             for br in branches:
                 lanes = br.get("lanes")
-                if not isinstance(lanes, int):
+                theirs = _idents(br.get("name"), br.get("ref"), br.get("id"))
+                if named and not theirs:
+                    continue
+                if not named and not isinstance(lanes, int):
                     continue
                 cs = br.get("coords") or []
                 for i in range(len(cs) - 1):
                     a, b = cs[i], cs[i + 1]
-                    if abs(a[0] - mx) > 25 or abs(a[1] - my) > 25:
+                    if min(a[0], b[0]) - 25 > mx or max(a[0], b[0]) + 25 < mx or min(a[1], b[1]) - 25 > my or max(a[1], b[1]) + 25 < my:
                         continue
-                    if math.hypot(a[0] - mx, a[1] - my) > 25:
+                    if _seg_dist(mx, my, a, b) > 25:
                         continue
                     bear = _seg_bearing(a, b)
                     # either way along a two-way road: the mast may face with it or against it
                     err = min(abs((bear - want + 180) % 360 - 180), abs((bear + 180 - want + 180) % 360 - 180))
+                    if err <= 20.0:
+                        along |= theirs
                     if best is None or err < best[0]:
-                        best = (err, lanes, br.get("name") or br.get("ref") or br.get("id"))
+                        best = (err, lanes, br.get("name") or br.get("ref") or br.get("id"), theirs)
             # only where the road is unambiguous: 20 degrees is well inside the angle between any
             # two arms of a junction and well outside the wobble of a polyline vertex
             if best and best[0] <= 20.0:
                 checked += 1
-                if best[1] != mast.get("lanes"):
+                if named:
+                    by_road += 1
+                    if not (mine & along):
+                        wrong.append(f"a mast built from {mast.get('road') or mast.get('road_ref')} faces along {best[2]}")
+                elif best[1] != mast.get("lanes"):
                     wrong.append(f"{best[2]} is {best[1]} lanes, its mast says {mast.get('lanes')}")
+        what = "stand on a different road from the one they face along" if by_road else \
+            "carry a different lane count from the road they stand on and face along"
         if checked >= 4 and len(wrong) > max(1, checked // 10):
             errors.append(
-                f"{len(wrong)} of {checked} signal masts carry a different lane count from the road they stand on "
-                f"and face along, e.g. {wrong[0]}. That is the signature of a mast built from the wrong arm of its "
-                f"junction (export._signals)."
+                f"{len(wrong)} of {checked} signal masts {what}, e.g. {wrong[0]}. That is the signature of a mast "
+                f"built from the wrong arm of its junction (export._signals)."
             )
         elif wrong:
-            warnings.append(f"{len(wrong)} of {checked} signal masts disagree with their road's lane count, e.g. {wrong[0]}")
+            warnings.append(f"{len(wrong)} of {checked} signal masts {what}, e.g. {wrong[0]}")
 
     return {"slug": slug, "errors": errors, "warnings": warnings, "ok": not errors}
 

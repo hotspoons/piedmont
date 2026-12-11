@@ -671,6 +671,10 @@ def _signals(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
                         "lanes": lanes,
                         "junction": len(grp),
                         "tagged": bool(n["dir"]),
+                        # the road this approach is ON, so verify can tell a mast on the wrong arm
+                        # from a mast whose junction way is wider than the road's usual width
+                        "road": wp.get("name") or None,
+                        "road_ref": wp.get("ref") or None,
                     })
 
     # stop and give-way: a sign on a post, facing the traffic it stops
