@@ -219,6 +219,11 @@ export interface Manifest {
   bbox: [number, number, number, number]
   layers: Partial<Record<'dem' | 'chm' | 'naip' | 'horizon' | 'horizon_naip' | 'flora', Layer>> & { tiles?: TileIndex; pyramid?: PyrIndex }
   spine: {
+    /** network sites: the primary chain's identity (it is not in `branches`); a signal mast on it names it by `id` */
+    id?: string
+    ident?: string
+    name?: string
+    ref?: string
     dead_ends?: DeadEnd[] | null
     /**
      * The bake's own deck decision: along-track runs `[s0, s1]` (station metres) where the

@@ -2107,7 +2107,12 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         "frame": frame.manifest_frame(),
         "bbox": rel_bbox(bbox),
         "layers": layers,
-        "spine": {"coords": spine_rel, "photo_s": spine["photo_s"], "length_m": round(float(line.length), 1), "segments": spine.get("segments", [])},
+        "spine": {
+            "coords": spine_rel, "photo_s": spine["photo_s"], "length_m": round(float(line.length), 1), "segments": spine.get("segments", []),
+            # the primary chain's identity, which `branches` (the siblings) does not carry: a mast
+            # intersections.py stands on the primary names it by this id (verify check 9)
+            **{k: (spine.get("primary") or {}).get(k) for k in ("id", "ident", "name", "ref") if (spine.get("primary") or {}).get(k)},
+        },
         "siblings": siblings,
         "structures": structures,
         # The crossing keeps its structure tags. `tunnel`/`layer`/`bridge` are what tell a road that

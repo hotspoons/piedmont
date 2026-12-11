@@ -27,12 +27,12 @@ def _mast(x, y, travel, lanes, road=None, ref=None, named=True):
     return m
 
 
-def _run(masts):
+def _run(masts, spine=None, branches=None):
     with tempfile.TemporaryDirectory() as d:
         site = Path(d) / "x"
         (site / "web").mkdir(parents=True)
         (site / "manifest.json").write_text("{}")
-        (site / "web" / "manifest.json").write_text(json.dumps({"branches": BRANCHES, "signals": {"masts": masts}}))
+        (site / "web" / "manifest.json").write_text(json.dumps({"branches": BRANCHES if branches is None else branches, "spine": spine or {}, "signals": {"masts": masts}}))
         r = verify(site)
     return [e for e in r["errors"] + r["warnings"] if "signal masts" in e], r
 
@@ -76,6 +76,25 @@ class MastRoadCheckTest(unittest.TestCase):
     def test_a_road_id_on_the_wrong_chain_is_an_error(self):
         masts = [{**_mast(4, 18, 0, 2, named=False), "road_id": 2, "road": None, "road_ref": None} for _ in range(5)]
         msgs, r = _run(masts)
+        self.assertTrue(any("different road" in e for e in r["errors"]), msgs)
+
+    def test_a_mast_on_the_primary_chain_is_matched_by_the_spine(self):
+        # bowie-md: the primary (MD 197, id r6142224) is the spine, not a branch; its chain has no
+        # name or ref, only an ident, and far-side masts on it carry road_id = the chain id
+        spine = {"id": "r6142224", "ident": "MD 197", "coords": [[0, -200], [0, -10], [0, 10], [0, 200]]}
+        side_only = [BRANCHES[1]]
+        masts = [{**_mast(4, 18, 0, 2, named=False), "road_id": "r6142224", "road": "MD 197", "road_ref": None} for _ in range(5)]
+        msgs, _ = _run(masts, spine=spine, branches=side_only)
+        self.assertEqual(msgs, [])
+        # and export._signals' masts on it, named by the OSM way (whose ref is the spine's ident)
+        masts = [_mast(0, -5, 0, 5, "Laurel Bowie Road", "MD 197") for _ in range(5)]
+        msgs, _ = _run(masts, spine=spine, branches=side_only)
+        self.assertEqual(msgs, [])
+
+    def test_a_mast_facing_along_the_primary_but_built_from_a_branch_is_still_an_error(self):
+        spine = {"id": "r6142224", "ident": "MD 197", "coords": [[0, -200], [0, -10], [0, 10], [0, 200]]}
+        masts = [{**_mast(4, 18, 0, 2, named=False), "road_id": 2, "road": "Side Road", "road_ref": None} for _ in range(5)]
+        msgs, r = _run(masts, spine=spine, branches=[BRANCHES[1]])
         self.assertTrue(any("different road" in e for e in r["errors"]), msgs)
 
 
