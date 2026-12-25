@@ -3735,6 +3735,7 @@ if (uLodOn > 0.5) {
         const nb = performance.now()
         void reseated
         imp!.setReach(T.TREE_PLANT_RADIUS_M, T.SHADOW_CARDS >= 0.5 ? T.SHADOW_REACH : 0)
+        imp!.follow(eye)
         const nc = performance.now()
         const n1 = performance.now()
         nearPerf.treesPlant = na - n0

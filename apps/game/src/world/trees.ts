@@ -162,7 +162,7 @@ export class NearTrees {
       m.instanceMatrix = matrices
       m.count = 0
       m.frustumCulled = false
-      m.castShadow = casts
+      m.castShadow = m.userData.casts = casts
       m.receiveShadow = !casts
       m.customDepthMaterial = depth
       m.name = `near-tree:${v.id}:${v.habit}:${casts ? `cast${box}-` : ''}${tag}${k}`
@@ -170,10 +170,10 @@ export class NearTrees {
       return m
     }
     const d = { wood: make(v.plant.wood, v.plant.woodStart[k], v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, 0, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), n: 0, cap }
-    // main.ts marks everything in this group as casting, so each of the two steps aside for the other
-    for (const m of [d.wood, d.leaves]) {
-      m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera, w = o.right - o.left; m.count = casts && w <= MESH_SHADOW_BOX && (w < 60 ? 0 : 1) === box ? d.n : 0 }
-      m.onAfterShadow = () => { m.count = casts ? 0 : d.n }
+    // the sun's draws are empty in the picture, and in the sun boxes that are not theirs
+    if (casts) for (const m of [d.wood, d.leaves]) {
+      m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera, w = o.right - o.left; m.count = w <= MESH_SHADOW_BOX && (w < 60 ? 0 : 1) === box ? d.n : 0 }
+      m.onAfterShadow = () => { m.count = 0 }
     }
     return d
   }

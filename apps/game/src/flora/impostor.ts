@@ -65,6 +65,11 @@ const COPY_FRAG = /* glsl */ `
 
 export class PlantImpostors {
   mesh: THREE.InstancedMesh
+  /** the same cards for the sun: only the trees near enough to cast, packed, so a sun box does not walk the whole buffer */
+  readonly casters: THREE.InstancedMesh
+  private castAt = new THREE.Vector3(Infinity, 0, 0)
+  private castDirty = true
+  private castWhen = 0
   /** per variant: half the side of its cell, metres at native size; and the height it is centred at */
   extents: number[] = []
   readonly rows: number
@@ -105,26 +110,32 @@ export class PlantImpostors {
     this.aInst = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
     geo.setAttribute('aInst', this.aInst)
     this.mesh = new THREE.InstancedMesh(geo, this.material(), capacity)
-    this.mesh.customDepthMaterial = this.depth()
     this.mesh.instanceMatrix.onUpload(() => this.uploads.uploaded())
     this.mesh.count = 0
     this.mesh.frustumCulled = false
-    this.mesh.castShadow = true
+    this.mesh.castShadow = this.mesh.userData.casts = false
     // after the ground, the houses and the near trees, which hide most of a wood's cards
     this.mesh.renderOrder = 4
     this.mesh.name = 'impostors'
     // The near boxes take the trees that are meshes from the meshes. In the far ones a texel is a
     // quarter of a metre or more and a tree is its outline: there the card casts for every tree
-    let n = 0
-    this.mesh.onBeforeShadow = (_r, _o, _c, cam, _g, mat) => {
+    const cg = new THREE.PlaneGeometry(2, 2)
+    cg.setAttribute('aInst', new THREE.InstancedBufferAttribute(new Float32Array(1024 * 4), 4))
+    this.casters = new THREE.InstancedMesh(cg, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false }), 1024)
+    this.casters.customDepthMaterial = this.depth()
+    this.casters.count = 0
+    this.casters.frustumCulled = false
+    this.casters.castShadow = this.casters.userData.casts = true
+    this.casters.name = 'impostor-casters'
+    this.mesh.add(this.casters)
+    this.casters.onBeforeShadow = (_r, _o, _c, cam, _g, mat) => {
       const o = cam as THREE.OrthographicCamera, wide = o.right - o.left
-      n = this.mesh.count
       if (wide <= MESH_SHADOW_BOX) noteShadowBox(wide < 60 ? 0 : 1, o.matrixWorld.elements, wide / 2)
-      if (wide < 60) this.mesh.count = 0
+      this.casters.count = wide < 60 ? 0 : this.castN
       this.cardsFrom.value = wide > MESH_SHADOW_BOX ? 1 : 0
       ;(mat as THREE.ShaderMaterial).uniformsNeedUpdate = true
     }
-    this.mesh.onAfterShadow = () => { this.mesh.count = n }
+    this.casters.onAfterShadow = () => { this.casters.count = 0 }
   }
 
   private vertex(shadow: boolean): string {
@@ -152,6 +163,8 @@ export class PlantImpostors {
         float edge = 1.0 - smoothstep(uFarEdge * (0.84 + 0.08 * h), uFarEdge * (0.92 + 0.08 * h), d);
         gone = s < 1e-4 || edge <= 0.0 ? 1.0 : 0.0;
         ${shadow ? 'share *= 1.0 - uCardsFrom; if (share >= 0.999 || d > uShadowReach || edge < 0.5) gone = 1.0;' : 'if (share >= 0.999) gone = 1.0;'}
+        // most of the buffer is not drawn in any one pass: leave before the trigonometry
+        if (gone > 0.5) return org;
         vec3 c = org + vec3(0.0, sh.y * s, 0.0);
         ${shadow ? 'vec3 to = normalize(uImpSun);' : 'vec3 to = normalize(cameraPosition - c);'}
         float flat_ = max(1e-3, length(to.xz));
@@ -277,6 +290,36 @@ export class PlantImpostors {
     return mat
   }
 
+  private castN = 0
+  /** once a frame: pack the cards that can cast, when the eye has moved or the trees have */
+  follow(eye: THREE.Vector3) {
+    const now = performance.now(), moved = Math.hypot(eye.x - this.castAt.x, eye.z - this.castAt.z)
+    if (!(moved > 14) && !(this.castDirty && now - this.castWhen > 300)) return
+    this.castAt.copy(eye)
+    this.castDirty = false
+    this.castWhen = now
+    const m = this.mesh.instanceMatrix.array as Float32Array, a = this.aInst.array as Float32Array, R = (this.own.uShadowReach.value as number) + 16, n = this.mesh.count
+    const inside = (o: number) => m[o + 5] > 1e-4 && Math.abs(m[o + 12] - eye.x) < R && Math.abs(m[o + 14] - eye.z) < R && (m[o + 12] - eye.x) ** 2 + (m[o + 14] - eye.z) ** 2 < R * R
+    let k = 0
+    for (let i = 0; i < n; i++) if (inside(i * 16)) k++
+    if (k > this.casters.instanceMatrix.count) {
+      const cap = Math.ceil(k * 1.4)
+      this.casters.dispose()
+      this.casters.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16)
+      this.casters.geometry.dispose()
+      this.casters.geometry = new THREE.PlaneGeometry(2, 2)
+      this.casters.geometry.setAttribute('aInst', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4))
+    }
+    const cm = this.casters.instanceMatrix, ca = this.casters.geometry.getAttribute('aInst') as THREE.InstancedBufferAttribute
+    this.castN = 0
+    for (let i = 0; i < n; i++) if (inside(i * 16)) {
+      const at = this.castN++
+      for (let q = 0; q < 16; q++) (cm.array as Float32Array)[at * 16 + q] = m[i * 16 + q]
+      for (let q = 0; q < 4; q++) (ca.array as Float32Array)[at * 4 + q] = a[i * 4 + q]
+    }
+    for (const [b, size] of [[cm, 16], [ca, 4]] as const) { b.clearUpdateRanges(); b.addUpdateRange(0, this.castN * size); b.needsUpdate = true }
+  }
+
   private readonly sunDir = { value: new THREE.Vector3(0, 1, 0) }
   private depth(): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
@@ -386,6 +429,7 @@ export class PlantImpostors {
     this.aInst.needsUpdate = true
   }
   private touch(i: number) {
+    this.castDirty = true
     this.uploads.mark(i * 16, 16)
     if (this.uploads.shouldRegister()) this.mesh.instanceMatrix.addUpdateRange(i * 16, 16)
     this.mesh.instanceMatrix.needsUpdate = true
@@ -398,6 +442,7 @@ export class PlantImpostors {
   /** a full rewrite just happened (assets/uploads.ts says why the ranges must go) */
   commit(count: number) {
     this.mesh.count = count
+    this.castDirty = true
     this.mesh.instanceMatrix.clearUpdateRanges()
     this.aInst.clearUpdateRanges()
     this.uploads.markAll()

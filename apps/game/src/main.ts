@@ -3544,6 +3544,8 @@ function armShadows(root: THREE.Object3D) {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh) return
+    // the plants know which of their draws are for the sun: a draw of nothing still costs its setup, a cascade
+    if (mesh.userData.casts !== undefined) { mesh.castShadow = mesh.userData.casts as boolean; return }
     let cast = false
     let receive = false
     for (let p: THREE.Object3D | null = o; p; p = p.parent) {

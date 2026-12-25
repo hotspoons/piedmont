@@ -113,6 +113,7 @@ export class Undergrowth {
       x.instanceMatrix = matrices
       x.frustumCulled = false
       x.receiveShadow = true
+      x.castShadow = x.userData.casts = s.shadow !== 'none'
       x.customDepthMaterial = depth
       x.name = `undergrowth:${s.id}${b}`
       this.group.add(x)
