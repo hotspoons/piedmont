@@ -87,6 +87,11 @@ sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real 
 - **Signs on buildings** (`world/shopsigns.ts`, `SHOP_SIGNS`): names from the POIs and tags, awnings,
   blade signs, and the light a shop throws on the pavement. **Road signs** (`world/roadsigns.ts`,
   `visuals/signface.ts`): faces drawn from the map with real lettering.
+- **Cars standing still** (`world/parkedcars.ts`, `PARKED_CARS`): the lofted bodies of `world/carloft.ts`
+  at the kerb (`kerbSpots`: downtown mostly full, a subdivision nearly clear, a through road empty) and
+  in the bays of a lot, filling from the door outwards. One instanced draw a kind, three levels by the
+  group's distance, a dark patch under each. The middle level carries the name physics reads, so a parked
+  car is solid. Moving traffic does not know about them yet: a kerb lane can hold both.
 - **The ground underfoot** (`nearGround` in `world/scene.ts`): within ~200 m the air photo only says
   what the ground is; the turf texture says what it looks like.
 - **Puddles and their reflections** (`visuals/puddles.ts`, `visuals/ssr.ts`): a procedural
@@ -124,7 +129,9 @@ with uniforms shared by reference through every `ShaderLib` entry. Every lit mat
 without knowing; there is nothing to add per material.
 
 - **Sun shadows in four cascades** (`visuals/csm.ts`): one light, one atlas, centimetre texels at the
-  kerb and shade on the far tree line. The outer cascades are cached and redrawn in turn.
+  kerb and shade on the far tree line. The outer cascades are cached and redrawn in turn. Everything
+  catches the sun's shade; what casts it is the list in `armShadows` (main.ts), or a mesh's own
+  `userData.casts`.
 - **Bounced light and ambient occlusion** (`visuals/ssgi.ts`): a half-resolution screen-space trace
   with a visibility bitmask, read back by the materials one frame late, so occlusion takes only the
   sky's light and the bounce goes through the surface's own colour. A NaN in one pixel would spread
@@ -169,6 +176,8 @@ differences from the code defaults are stored); a level can apply a named preset
 - **`onBeforeCompile` on an `InstancedMesh` must use `instanceMatrix`**, and a material's first use
   compiles a program; warm materials with `renderer.compileAsync` before they are needed, or pool
   them, or a burst of effects costs ~30 ms per new program mid-run.
+- **Never ask GL a question on a frame.** `getParameter`, `readPixels` and a program's info log wait for
+  the GPU to finish what it was sent. One `getParameter(COLOR_CLEAR_VALUE)` cost 60 ms five times a second.
 - **`addUpdateRange` makes an upload partial.** Never clear ranges yourself, and never mix a full
   rewrite with a ranged write in the same frame.
 - **Restore viewport and scissor** after rendering a sub-viewport, or the main view draws into a
