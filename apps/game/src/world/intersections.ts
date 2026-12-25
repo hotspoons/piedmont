@@ -25,7 +25,10 @@
 // recolouring it: the mast is one merged geometry per lane-count bucket, so its vertex colours are
 // shared by every instance in the bucket and cannot say anything per-signal.
 import * as THREE from 'three'
-import { makeRetroreflective, paintMaterial, retro } from '../visuals/retro'
+import { SignArt, signMaterial, signMetal } from '../visuals/signface'
+import { drawBlade } from './signs'
+import { signName } from './streetfacts'
+import { paintMaterial, retro } from '../visuals/retro'
 
 /** road paint: lit, and retroreflective — see retro.ts */
 function paint(color = 0xf4f4f0): THREE.Material {
@@ -283,48 +286,6 @@ export interface BladesResult {
   counts: { junctions: number; blades: number; truncated: number; fellBack: number; noCorner: number; atlas: string }
 }
 
-const CELL_W = 256
-const CELL_H = 48
-const COLS = 16
-
-function bladeAtlas(texts: string[]): { tex: THREE.CanvasTexture; uv: Map<string, [number, number, number, number]>; size: string } {
-  const rows = Math.max(1, Math.ceil(texts.length / COLS))
-  const cv = document.createElement('canvas')
-  cv.width = CELL_W * COLS
-  cv.height = CELL_H * rows
-  const ctx = cv.getContext('2d')!
-  const uv = new Map<string, [number, number, number, number]>()
-  ctx.clearRect(0, 0, cv.width, cv.height)
-  texts.forEach((t, i) => {
-    const cx = (i % COLS) * CELL_W
-    const cy = Math.floor(i / COLS) * CELL_H
-    ctx.fillStyle = '#12613a' // Maryland street blades are green with white legend
-    ctx.fillRect(cx, cy, CELL_W, CELL_H)
-    ctx.strokeStyle = '#eef2ee'
-    ctx.lineWidth = 2
-    ctx.strokeRect(cx + 3, cy + 3, CELL_W - 6, CELL_H - 6)
-    ctx.fillStyle = '#ffffff'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    // shrink to fit rather than overflow: the bake has already truncated to the character budget,
-    // and this is the backstop for a name that is short but wide
-    // and a real margin: a street blade carries its legend well inside the border, about a
-    // letter-height clear at each end (Rich, 2026-09-26: "need a little padding around the text")
-    let px = 26
-    do {
-      ctx.font = `600 ${px}px "IBM Plex Sans", system-ui, sans-serif`
-      if (ctx.measureText(t).width <= CELL_W - 56) break
-      px -= 2
-    } while (px > 10)
-    ctx.fillText(t, cx + CELL_W / 2, cy + CELL_H / 2 + 1)
-    uv.set(t, [cx / cv.width, 1 - (cy + CELL_H) / cv.height, CELL_W / cv.width, CELL_H / cv.height])
-  })
-  const tex = new THREE.CanvasTexture(cv)
-  tex.anisotropy = 8
-  tex.needsUpdate = true
-  return { tex, uv, size: `${cv.width}x${cv.height}` }
-}
-
 export function buildBlades(
   manifest: Manifest,
   groundAt: (x: number, z: number) => number | null,
@@ -336,46 +297,7 @@ export function buildBlades(
   const model = manifest.intersections?.list ?? []
   if (!model.length) return { group, counts }
 
-  const texts = [...new Set(model.flatMap((X) => (X.blades ?? []).map((b) => b.text)))].filter(Boolean)
-  if (!texts.length) return { group, counts }
-  const { tex, uv, size } = bladeAtlas(texts)
-  counts.atlas = size
-
-  const pos: number[] = []
-  const uvs: number[] = []
-  const idx: number[] = []
-  const postPos: number[] = []
-  const postIdx: number[] = []
-
-  const quad = (cx: number, cy: number, cz: number, yaw: number, w: number, h: number, cell: [number, number, number, number]) => {
-    const th = (yaw * Math.PI) / 180
-    // the blade runs parallel to the road it names; its face normal is across that
-    const ax = Math.sin(th)
-    const az = -Math.cos(th)
-    const [u0, v0, du, dv] = cell
-    for (const flip of [1, -1]) {
-      const base = pos.length / 3
-      const c = [
-        [-w / 2, h / 2], [w / 2, h / 2], [w / 2, -h / 2], [-w / 2, -h / 2],
-      ] as [number, number][]
-      for (const [u, v] of c) {
-        pos.push(cx + ax * u * flip, cy + v, cz + az * u * flip)
-      }
-      // The SAME UVs on both sheets. The back sheet's corners are mirrored in space (u * flip), so
-      // giving its corners the same texture coordinates puts the legend's left end at the other end
-      // of the plate — which is exactly what reading correctly from behind means. Mirroring the
-      // UVs as well (the old code) put both legends the same way round in space, and the back one
-      // read backwards: "Crofton Parkway" in mirror writing at Farnborn Street.
-      for (const [a, b] of [[u0, v0 + dv], [u0 + du, v0 + dv], [u0 + du, v0], [u0, v0]]) uvs.push(a, b)
-      // ONE index order for both sheets. Mirroring the positions along the blade (u * flip) already
-      // reverses the winding, so reversing the indices as well put both sheets' normals on the SAME
-      // side: the blade was one-sided, and from behind it was culled. At Farnborn Street the
-      // "Crofton Parkway" plate faced away from the car and vanished, leaving its slot as a gap
-      // under the other plate, which then looked as if it floated (Rich, 2026-09-26). Measured:
-      // every triangle's normal was (-0.445, 0, 0.137) for both flips.
-      idx.push(base, base + 2, base + 1, base, base + 3, base + 2)
-    }
-  }
+  const art = new SignArt()
 
   for (const X of model) {
     const blades = X.blades ?? []
@@ -422,52 +344,28 @@ export function buildBlades(
     // bracket on the post cap carries the plates, one above the other, at 90 degrees. They used to
     // hang from the top DOWN the post, which put the post through the middle of every legend and
     // hid the letters behind it (Rich, 2026-09-26). The post ends where the lowest blade starts.
-    const top = gy + T.BLADE_POST_H
-    const r = 0.045
-    const seg = 6
-    const pb = postPos.length / 3
-    for (let s = 0; s <= seg; s++) {
-      const a = (s / seg) * Math.PI * 2
-      postPos.push(w.x + Math.cos(a) * r, gy, w.z + Math.sin(a) * r)
-      postPos.push(w.x + Math.cos(a) * r, top, w.z + Math.sin(a) * r)
-    }
-    for (let s = 0; s < seg; s++) {
-      const b = pb + s * 2
-      postIdx.push(b, b + 1, b + 3, b, b + 3, b + 2)
-    }
+    const top = T.BLADE_POST_H
+    art.at(w.x, gy, w.z, 0).post(0, 0, top + 0.02, 0.055, 0)
     blades.forEach((bl, i) => {
-      const cell = uv.get(bl.text)
-      if (!cell) return
       const h = T.BLADE_H
-      const wdt = Math.max(T.BLADE_H * 2.2, bl.text.length * T.BLADE_H * 0.46)
-      quad(w.x, top + i * (h + 0.04) + h / 2, w.z, bl.yaw_deg, wdt, h, cell)
+      // the blade runs along the road it names, so its face looks across it
+      const th = (bl.yaw_deg * Math.PI) / 180
+      // the street's own name as OSM has it, its type shortened as a sign shop does; the bake's
+      // sixteen-letter cut is for a texture cell this no longer has
+      drawBlade(art, w.x, gy + top + i * (h + 0.035) + h / 2, w.z, Math.atan2(-Math.cos(th), -Math.sin(th)), signName(bl.full || bl.text), h)
       counts.blades++
-      if (bl.truncated) counts.truncated++
     })
+    // the bracket between two plates that cross
+    art.at(w.x, gy, w.z, 0).post(0, top + 0.02, top + blades.length * (T.BLADE_H + 0.035), 0.022, 0)
   }
   if (!counts.blades) return { group, counts }
 
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geo.setIndex(idx)
-  geo.computeVertexNormals()
-  geo.computeBoundingSphere()
-  // a street blade is retroreflective sheeting: it keeps its PBR look by day and answers the
-  // headlights at night, which is how you actually read one (retro.ts)
-  const bladeMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0, side: THREE.FrontSide })
-  makeRetroreflective(bladeMat, retro.uniforms, 1)
-  retro.add(bladeMat, 'sign')
-  const mesh = new THREE.Mesh(geo, bladeMat)
+  const mesh = new THREE.Mesh(art.faceGeometry(), signMaterial())
   mesh.name = 'blades:faces'
-  group.add(mesh)
-
-  const pg = new THREE.BufferGeometry()
-  pg.setAttribute('position', new THREE.Float32BufferAttribute(postPos, 3))
-  pg.setIndex(postIdx)
-  pg.computeVertexNormals()
-  pg.computeBoundingSphere()
-  group.add(new THREE.Mesh(pg, new THREE.MeshStandardMaterial({ color: 0x6e6e68, roughness: 0.7, metalness: 0.2 })))
+  const posts = new THREE.Mesh(art.metalGeometry(), signMetal())
+  posts.name = 'blades:posts'
+  posts.castShadow = true
+  group.add(mesh, posts)
   return { group, counts }
 }
 

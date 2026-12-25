@@ -70,6 +70,30 @@ export interface DressingSite {
   opening: boolean
   /** on the wall that faces the street — the only elevation anybody looks at closely */
   front: boolean
+  /** paint, as a screen colour, where the house chose its own */
+  tint?: [number, number, number]
+  /** the house's hash: everything on one house shares its joinery pattern */
+  style?: number
+}
+
+/** paints a front door and a pair of shutters come in */
+const DOORS: [number, number, number][] = [[0.42, 0.12, 0.10], [0.12, 0.19, 0.30], [0.13, 0.13, 0.14], [0.36, 0.22, 0.14], [0.16, 0.27, 0.21], [0.82, 0.81, 0.77], [0.25, 0.36, 0.42]]
+const SHUTTERS: [number, number, number][] = [[0.14, 0.15, 0.16], [0.17, 0.23, 0.32], [0.17, 0.27, 0.21], [0.36, 0.14, 0.13], [0.33, 0.30, 0.27]]
+
+/** parts of a house that are not in the asset kit: `dressingdraw.ts` draws them as plain solids */
+const own = (id: string): DressingPart => ({ id, attach: { to: 'wall' } })
+const SHUTTER = own('window-shutter')
+const PORCH_ROOF = own('porch-roof')
+const PORCH_BEAM = own('porch-beam')
+const PORCH_POST = own('porch-post')
+const PORCH_FLOOR = own('porch-floor')
+
+/** a whole number from where a building stands: its choices, the same on every load */
+export function houseHash(ring: [number, number][]): number {
+  const [x, y] = ring[0]
+  let h = (Math.round(x * 10) * 73856093) ^ (Math.round(y * 10) * 19349663)
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d)
+  return (h ^ (h >>> 12)) >>> 0
 }
 
 type Wall = { a: [number, number]; b: [number, number]; len: number; yaw: number; mid: [number, number] }
@@ -196,6 +220,8 @@ export interface PlanOpts {
    * with another house behind it. Measured, not guessed (probes/_zzcount.mjs). 4 is everything.
    */
   windowWalls?: number
+  /** the house's own choices (paint, bays, porch); from where it stands when not given */
+  seed?: number
 }
 
 /** Storeys at `storeyM` each — a bungalow gets one row of windows, a three-storey block three. */
@@ -233,10 +259,15 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
   const wallTop = gabled ? height * 0.7 : height
 
   const storeys = storeysOf(wallTop, storeyM)
+  const hash = opts.seed ?? houseHash(ring)
+  // a house is built on bays: the windows of every floor, and the front door, stand on the same
+  // centres. How wide the bays are, whether it has shutters or a porch, is the house's own choice.
+  const bayGap = 1.5 + ((hash >>> 3) % 5) * 0.22
+  const bays = (len: number) => spaceAlong(len, 0.9, { inset: 0.75, minGap: bayGap })
   const sites: DressingSite[] = []
   const by = (id: string) => kit.find((p) => p.id === id)
 
-  const put = (p: DressingPart | undefined, at: [number, number, number], yaw: number, wall: number, size?: { w?: number; h?: number }) => {
+  const put = (p: DressingPart | undefined, at: [number, number, number], yaw: number, wall: number, size?: { w?: number; h?: number; tint?: [number, number, number] }) => {
     if (!p) return
     sites.push({
       part: p.id,
@@ -247,6 +278,8 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
       height: size?.h ?? p.attach.heightM ?? p.attach.profileM ?? 1,
       wall,
       opening: !!p.attach.opening,
+      style: hash,
+      ...(size?.tint ? { tint: size.tint } : {}),
     })
   }
 
@@ -271,12 +304,25 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
     // a third along rather than centred: a door in the exact middle reads as civic, and almost no
     // house is symmetrical. Which third is fixed by the wall's own direction, not a random draw.
     const flip = fw.a[0] + fw.a[1] < fw.b[0] + fw.b[1]
-    const t = Math.min(fw.len - dw / 2 - 0.4, Math.max(dw / 2 + 0.4, fw.len * (flip ? 0.32 : 0.68)))
-    put(door, [...onWall(fw, t), base] as [number, number, number], fw.yaw, front)
+    let t = Math.min(fw.len - dw / 2 - 0.4, Math.max(dw / 2 + 0.4, fw.len * (flip ? 0.32 : 0.68)))
+    // on a house, in the nearest bay
+    if (cls === 'house') for (const [i, x] of bays(fw.len).entries()) if (i === 0 || Math.abs(x - fw.len * (flip ? 0.32 : 0.68)) < Math.abs(t - fw.len * (flip ? 0.32 : 0.68))) t = x
+    put(door, [...onWall(fw, t), base] as [number, number, number], fw.yaw, front, cls === 'house' ? { tint: DOORS[(hash >>> 7) % DOORS.length] } : undefined)
     reserve(front, t - dw / 2, t + dw / 2)
 
+    // a porch over the door of two houses in three, where the wall is tall enough to carry one
+    const porch = cls === 'house' && (hash >>> 11) % 3 > 0 && wallTop > 2.75 && fw.len > 5
+    if (porch) {
+      const wide = (hash >>> 13) % 2 ? 2.4 : Math.min(3.6, fw.len - 0.4)
+      const c = Math.min(fw.len - wide / 2, Math.max(wide / 2, t))
+      const p = (u: number, z: number) => [...onWall(fw, u), base + z] as [number, number, number]
+      put(PORCH_FLOOR, p(c, -0.3), fw.yaw, front, { w: wide, h: 0.36 })
+      put(PORCH_BEAM, p(c, 2.32), fw.yaw, front, { w: wide - 0.05, h: 0.2 })
+      put(PORCH_ROOF, p(c, 2.52), fw.yaw, front, { w: wide + 0.3, h: 0.12 })
+      for (const s of [-1, 1]) put(PORCH_POST, p(c + s * (wide / 2 - 0.12), 0.06), fw.yaw, front, { w: 0.14, h: 2.26 })
+    }
     const step = by('porch-step-concrete')
-    if (step) put(step, [...onWall(fw, t), base] as [number, number, number], fw.yaw, front)
+    if (step && !porch) put(step, [...onWall(fw, t), base] as [number, number, number], fw.yaw, front)
     const box = by('mailbox-wall-mounted')
     if (box && cls === 'house') {
       const bt = t + dw / 2 + 0.45
@@ -312,7 +358,7 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
   const shopfront = cls === 'commercial' || cls === 'block'
   // which elevations get glass: the street's first, then the longest, up to the budget
   const order = w.map((_x, i) => i).sort((a, c) => (a === front ? -1 : c === front ? 1 : w[c].len - w[a].len))
-  const glazed = new Set(order.slice(0, Math.max(1, Math.min(w.length, Math.round(opts.windowWalls ?? 4)))))
+  const glazed = new Set(order.slice(0, Math.max(1, (opts.windowWalls ?? 4) >= 4 ? w.length : Math.min(w.length, Math.round(opts.windowWalls ?? 4)))))
   const store = by('window-commercial-storefront')
   const hung = by('window-double-hung-white')
   const picture = by('window-picture-large')
@@ -324,7 +370,7 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
         // a shopfront only goes on the ground floor of a street-facing wall; the floors above it
         // and the back of the building keep ordinary windows
         const p = shopfront && ground && (i === front || w[i].len > 8) ? store
-          : cls === 'house' && ground && i === front && picture ? picture
+          : cls === 'house' && ground && i === front && picture && (hash >>> 17) % 3 === 0 ? picture
             : hung
         if (!p) continue
         const pw = p.attach.widthM ?? 0.9
@@ -348,11 +394,18 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
         // six windows along the front of a bungalow, which reads as a motel.
         const inset = shopfront && ground ? 0.4 : 0.6
         const minGap = shopfront ? (ground ? 0.3 : 1.2) : 2.5
-        for (const t of spaceAlong(w[i].len, pw, { inset, minGap })) {
+        const shutters = cls === 'house' && i === front && (hash >>> 19) % 2 === 0
+        for (const t of cls === 'house' ? bays(w[i].len) : spaceAlong(w[i].len, pw, { inset, minGap })) {
+          if (t - pw / 2 < 0.3 || t + pw / 2 > w[i].len - 0.3) continue
           if (ground && !free(i, t, pw)) continue
           const at = onWall(w[i], t)
           put(p, [at[0], at[1], base + sill + s * storeyM], w[i].yaw, i, { w: pw, h: ph })
           if (ground) reserve(i, t - pw / 2, t + pw / 2)
+          if (shutters && p === hung) for (const s2 of [-1, 1]) {
+            const u = t + s2 * (pw / 2 + 0.29)
+            if (u < 0.25 || u > w[i].len - 0.25) continue
+            put(SHUTTER, [...onWall(w[i], u), base + sill + s * storeyM] as [number, number, number], w[i].yaw, i, { w: 0.38, h: ph, tint: SHUTTERS[(hash >>> 21) % SHUTTERS.length] })
+          }
         }
       }
     }

@@ -306,6 +306,24 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
    * sixty metres out can wait a few.
    */
   const TREES_PER_FRAME = 10
+  /**
+   * IS THE TREE STILL THERE? A road that streams in clears the trees under it, and the planter moves
+   * others, but a trunk's collider was dropped only once the car was far away: the car hit a tree
+   * nobody could see, in the middle of the new road. A few are asked about every frame.
+   */
+  const TREES_CHECKED = 4
+  let treeCheck: IterableIterator<string> | null = null
+  function checkTrees() {
+    for (let n = 0; n < TREES_CHECKED && trees.size; n++) {
+      const next = (treeCheck ??= trees.keys()).next()
+      if (next.done) { treeCheck = null; return }
+      const t = trees.get(next.value)
+      if (!t || site.treesNear(t.x, t.z, 0.01).some((q) => Math.hypot(q[0] - t.x, q[1] - t.z) < 0.01)) continue
+      const body = t.collider.parent()
+      if (body) phys.world.removeRigidBody(body)
+      trees.delete(next.value)
+    }
+  }
 
   function refreshTrees(x: number, z: number) {
     const radius = T.PHYS_PROP_RADIUS_M
@@ -333,6 +351,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         trees.delete(key)
       }
     }
+    checkTrees()
     let made = 0
     while (treeQueue.length && made < TREES_PER_FRAME) {
       const [tx, tz, r] = treeQueue.shift()!

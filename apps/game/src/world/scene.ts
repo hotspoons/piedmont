@@ -50,8 +50,10 @@ import { buildParking, parkingCover } from './parking'
 import { kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { setTurf } from '../visuals/flags'
 import { buildTreePits } from './treepits'
-import { buildRoadside, type RoadsideEnv, type RoadsideRoad } from './roadside'
+import { buildRoadside, type RoadsideEnv } from './roadside'
 import { loadStreetFacts } from './streetfacts'
+import { buildRoadSigns, type SignedRoad } from './roadsigns'
+import { signFont } from '../visuals/signface'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { StreetTrees, URBAN } from './streettrees'
@@ -1197,7 +1199,7 @@ if (uLodOn > 0.5) {
   // lamps and poles, built with the road and hung under the furniture layer, where colliders look
   const roadside = new THREE.Group()
   roadside.name = 'roadside'
-  const streetFacts = await loadStreetFacts(manifest.slug)
+  const [streetFacts] = await Promise.all([loadStreetFacts(manifest.slug), signFont()])
   road.name = 'road'
   /**
    * Concrete for the bridges carried by streamed branch ways (the crossing carriageway over an
@@ -2132,15 +2134,18 @@ if (uLodOn > 0.5) {
       }
       return false
     }
-    const deadEnds: { x: number; z: number; dx: number; dz: number; who: number; s: number; radius?: number }[] = []
+    const deadEnds: { x: number; z: number; dx: number; dz: number; who: number; s: number; radius?: number; guess?: boolean }[] = []
     // the bake's answer wins where it has one: `dead_ends` per road resolves the ends against OSM
     // (a shared node, a turning circle, a way outside our list) and the editor can turn any of
     // them into a true dead end. Geometry only decides for roads the bake has not spoken about.
     const authored = new Map<number, import('./site').DeadEnd[]>()
-    if (manifest.spine.dead_ends?.length) authored.set(0, manifest.spine.dead_ends)
+    // AN EMPTY LIST IS AN ANSWER: "none of its ends is dead". Read as silence it sent the road to the
+    // guess below, which on a streamed world was asked before the road it meets had arrived: the ramp
+    // off MD 450 got a turning circle in the middle of the highway, 9 m of it with no asphalt.
+    if (manifest.spine.dead_ends) authored.set(0, manifest.spine.dead_ends)
     for (let i = 0; i < branchRaw.length; i++) {
       const de = branchRaw[i].br.dead_ends
-      if (de?.length) authored.set(branchWho0 + i, de)
+      if (de) authored.set(branchWho0 + i, de)
     }
     const endsFor = (who: number) => {
       const c = curves[who]
@@ -2162,12 +2167,14 @@ if (uLodOn > 0.5) {
         const atEdge = nearBboxEdge(st.pos.x, st.pos.z), atJunction = junctionNear(st.pos.x, st.pos.z, who)
         console.info(`end who=${who} s=${s.toFixed(0)} edge=${atEdge} junction=${atJunction} at ${st.pos.x.toFixed(0)},${st.pos.z.toFixed(0)}`)
         if (atEdge || atJunction) continue
-        deadEnds.push({ x: st.pos.x, z: st.pos.z, dx: d.x, dz: d.z, who, s })
+        deadEnds.push({ x: st.pos.x, z: st.pos.z, dx: d.x, dz: d.z, who, s, guess: true })
       }
     }
     for (let who = 0; who < curves.length; who++) endsFor(who)
     type St = { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; bulb?: boolean }
     const bulbStations: St[] = []
+    /** draws the turning circles that have no asphalt yet and forgets those that are gone; set where they are drawn */
+    let syncBulbs: () => void = () => {}
     const placeBulbs = () => {
       for (const b of bulbStations) {
         const arr = stGrid.get(`${Math.floor(b.x / stCell)},${Math.floor(b.z / stCell)}`)
@@ -2176,6 +2183,8 @@ if (uLodOn > 0.5) {
       bulbStations.length = 0
       if (T.CULDESAC_RADIUS <= 0) return
       for (const e of deadEnds) {
+        // a guess is asked again each time, because the street it meets may have arrived since
+        if (e.guess && junctionNear(e.x, e.z, e.who)) continue
         // the bulb sits just beyond the last metre of pavement, as a turning circle does
         const r = e.radius && e.radius > 0 ? e.radius : T.CULDESAC_RADIUS
         const bx = e.x + e.dx * r * 0.6, bz = e.z + e.dz * r * 0.6
@@ -2630,8 +2639,8 @@ if (uLodOn > 0.5) {
           pourKerbs(pour)
         }
         {
-          const seg = segAt((s0 + s1) / 2) as { osm_id?: number; tags?: { highway?: string } } | undefined
-          lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], junctions: [] }, s0, s1, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
+          const seg = segAt((s0 + s1) / 2) as { osm_id?: number; tags?: { highway?: string; name?: string; ref?: string } } | undefined
+          lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], name: seg?.tags?.name ?? null, ref: seg?.tags?.ref ?? null, twoWay: twoWayAt((s0 + s1) / 2), signals: [], junctions: [] }, s0, s1, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
         }
       } })
     }
@@ -2907,12 +2916,25 @@ if (uLodOn > 0.5) {
       town: (x, z) => luIndex.zoneAt(x, -z) === 'kept',
       lampNear: lampSet.near, addLamp: lampSet.add, poleNear: poleSet.near, skip,
     })
-    const lineRoadside = (key: string, r: RoadsideRoad, s0: number, s1: number, skip?: (s: number) => boolean) => {
+    const signSet = nearSet()
+    for (const p of manifest.signals?.signs ?? []) signSet.add(p.x, -p.y)
+    // the signals along each road, and what the street across each is called
+    const signalsOf = new Map<string, SignedRoad['signals']>()
+    for (const x of manifest.intersections?.list ?? []) {
+      if (x.control !== 'signals') continue
+      for (const a of x.approaches) {
+        const cross = x.approaches.find((o) => o.name && o.name !== a.name)?.name
+        const list = signalsOf.get(a.road) ?? []
+        if (cross && !list.some((q) => Math.abs(q.s - a.s) < 20)) { list.push({ s: a.s, cross }); signalsOf.set(a.road, list) }
+      }
+    }
+    const lineRoadside = (key: string, r: SignedRoad, s0: number, s1: number, skip?: (s: number) => boolean) => {
       if (T.ROADSIDE < 0.5) return
       const side = buildRoadside(r, roadsideEnv(skip), s0, s1)
-      if (!side.group.children.length) return
-      roadside.add(side.group)
+      if (side.group.children.length) roadside.add(side.group)
       lightGrid.setGroup(`street-lamps:${key}`, side.lamps)
+      const signs = buildRoadSigns(r, roadsideEnv(skip), s0, s1, signSet)
+      if (signs.count) roadside.add(signs.group)
     }
     const pourKerbs = (pour: Pour) => { setTurf(grassTex('grass_mown')); for (const m of pour.meshes('road:kerb')) road.add(m) }
     const buildBranchChunk = async (i: number, k: number, budget: Budget) => {
@@ -2936,7 +2958,7 @@ if (uLodOn > 0.5) {
       {
         const id = branchRaw[i].br.id ?? b.name
         const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
-        lineRoadside(key, { id, at: b.at, len: b.len, half: () => b.half, off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), deck)
+        lineRoadside(key, { id, at: b.at, len: b.len, half: () => b.half, off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], name: b.name, ref: b.ref, twoWay: b.twoWay, signals: signalsOf.get(id) ?? [], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), deck)
       }
       // the bridge concrete is one mesh per branch, not per chunk — build it once, on the first chunk
       if (!bridgeDone.has(i)) { bridgeDone.add(i); addBranchBridge(i, branchWho0 + i, stationsByWho[branchWho0 + i]) }
@@ -3015,9 +3037,10 @@ if (uLodOn > 0.5) {
       await budget.tick()
       addStations(branchWho0 + i, () => b.half, () => b.off, br.elev_s ?? null)
       const de = br.dead_ends
-      if (de?.length) authored.set(branchWho0 + i, de)
+      if (de) authored.set(branchWho0 + i, de)
       endsFor(branchWho0 + i)
       placeBulbs()
+      syncBulbs()
       // The new asphalt (and its stations) can run under trees already planted in this box. Send
       // them back to the planter's cursor so a trunk the pavement now covers is dropped instead of
       // left standing in the lane for the mask to hide.
@@ -3273,12 +3296,21 @@ if (uLodOn > 0.5) {
     const bulbGroup = new THREE.Group()
     bulbGroup.name = 'culdesacs'
     road.add(bulbGroup)
-    const makeBulbs = () => {
-      for (const o of [...bulbGroup.children]) {
-        bulbGroup.remove(o)
-        ;(o as THREE.Mesh).geometry.dispose()
+    const bulbDrawn = new Map<string, THREE.Object3D[]>()
+    // A street that arrives later brings its circle with it. They were drawn once, at load, so the end
+    // of every court further off was pavement to the car and the grass and bare ground to the eye.
+    syncBulbs = () => {
+      const want = new Set(bulbStations.map((b) => `${b.who}:${b.s}`))
+      for (const [key, objs] of bulbDrawn) {
+        if (want.has(key)) continue
+        for (const o of objs) { bulbGroup.remove(o); (o as THREE.Mesh).geometry.dispose() }
+        bulbDrawn.delete(key)
       }
       for (const b of bulbStations) {
+        const key = `${b.who}:${b.s}`
+        if (bulbDrawn.has(key)) continue
+        const objs: THREE.Object3D[] = []
+        bulbDrawn.set(key, objs)
         const geo = new THREE.CircleGeometry(b.half, 36)
         geo.rotateX(-Math.PI / 2)
         // UVs in METRES over the tile, like roadMesh: CircleGeometry's own 0..1 UVs stretch one
@@ -3294,11 +3326,20 @@ if (uLodOn > 0.5) {
         mesh.position.set(b.x, c.at(Math.min(c.len, Math.max(0, b.s))).pos.y + 0.02, b.z)
         mesh.name = 'road:culdesac'
         bulbGroup.add(mesh)
+        objs.push(mesh)
         if (T.STREET_KERBS >= 0.5) {
           const pour = new Pour(1e6)
-          void kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false, b.who)).then(() => { for (const m of pour.meshes('road:kerb')) bulbGroup.add(m) })
+          void kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false, b.who)).then(() => {
+            if (bulbDrawn.get(key) !== objs) return // redrawn or gone while the kerb was poured
+            for (const m of pour.meshes('road:kerb')) { bulbGroup.add(m); objs.push(m) }
+          })
         }
       }
+    }
+    const makeBulbs = () => {
+      for (const objs of bulbDrawn.values()) for (const o of objs) { bulbGroup.remove(o); (o as THREE.Mesh).geometry.dispose() }
+      bulbDrawn.clear()
+      syncBulbs()
     }
     makeBulbs()
     mark('grade: lazy — nothing built at load')
