@@ -137,9 +137,11 @@ if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
     vec2 fw = vec2(fwidth(vFWall.x), fwidth(vFWallY)) + 1e-4;
     if (c.r > c.b * 1.9) c = fpBrick(c, m, fw);
     else {
-      float lap = fract(m.y / 0.125);
       float seen = 1.0 - smoothstep(0.02, 0.09, fw.y);
-      c *= 1.0 - 0.45 * seen * smoothstep(0.86, 0.97, lap);
+      // the shade under each board, averaged over the pixel: sampled at a point it broke into dashes
+      float fy = max(fw.y, 0.006), a0 = (m.y - 0.5 * fy) / 0.125, a1 = (m.y + 0.5 * fy) / 0.125;
+      float shade = (floor(a1) + clamp((fract(a1) - 0.9) / 0.1, 0.0, 1.0) - floor(a0) - clamp((fract(a0) - 0.9) / 0.1, 0.0, 1.0)) * 0.0125 / fy;
+      c *= 1.0 - 0.45 * clamp(shade, 0.0, 1.0);
       c *= 1.0 + (winHash(floor(m.y / 0.125) + floor(m.x / 3.6) * 17.0) - 0.5) * 0.07 * seen;
       // each board leans out at the foot
       fpN = normalize(normalize(vPaneN) - normalize(vPaneB) * 0.10 * seen);
@@ -153,16 +155,17 @@ if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
         fpBent *= 1.0 - board;
       }
     }
-    // the foundation: what shows of it above the ground, in block or poured concrete
-    if (vFWall.z > 0.5) {
-      float foot = clamp((0.62 - m.y) / fw.y + 0.5, 0.0, 1.0);
-      vec3 block = vec3(0.34, 0.33, 0.31) * (1.0 - 0.3 * max(fpJoint(m.y, 0.2, 0.012, fw.y), fpJoint(m.x + mod(floor(m.y / 0.2), 2.0) * 0.2, 0.4, 0.012, fw.x)));
-      c = mix(c, block, foot);
-      c *= 1.0 - 0.4 * fpIn(m.y - 0.61, 0.02, fw.y);
-      fpBent *= 1.0 - foot;
-    }
     c *= 1.0 - 0.14 * fpNoise(m * vec2(0.5, 0.3) + vFStyle.y * 30.0);
-    c *= mix(0.72, 1.0, smoothstep(0.1, 0.9, m.y));
+  } else if (cover == 11) {
+    // the foundation, from the ground to the first floor: brick, painted block, or poured and stained
+    vec2 m = vec2(vFWall.x, vFWallY - vFWall.w);
+    vec2 fw = vec2(fwidth(vFWall.x), fwidth(vFWallY)) + 1e-4;
+    if (c.r > c.b * 1.6) c = fpBrick(c, m, fw);
+    else if (vFStyle.y > 0.5) c *= 1.0 - 0.3 * max(fpJoint(m.y, 0.2, 0.012, fw.y), fpJoint(m.x + mod(floor(m.y / 0.2), 2.0) * 0.2, 0.4, 0.012, fw.x));
+    else c *= 1.0 - 0.12 * fpJoint(m.y, 0.6, 0.01, fw.y);
+    c *= 1.0 - 0.22 * fpNoise(m * vec2(1.3, 0.5) + vFStyle.y * 30.0) - 0.08 * fpNoise(m * 6.0);
+    // the wall above stands a finger proud and shades the top of it
+    c *= 1.0 - 0.45 * fpIn(vFWall.z - m.y, 0.05, fw.y);
   } else if (cover == 9) {
     // a flat roof: sheets with lapped seams, stains where the water stands
     vec2 m = vec2(vFWall.x, vFWall.z);

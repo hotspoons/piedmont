@@ -111,8 +111,8 @@ export interface MassRect {
   d: number
 }
 
-/** One building's massing inputs. `base` is the sunk lowest ground under the ring, sampled on the
- * main thread (the only thing the worker cannot compute). */
+/** One building's massing inputs. `base` is its lowest floor and `foot` the bottom of its foundation
+ * (footing.ts), worked out on the main thread: the ground is the one thing the worker cannot ask. */
 export interface MassInput {
   ring: [number, number][]
   /** its courtyards, each a ring; either winding */
@@ -122,6 +122,7 @@ export interface MassInput {
   area: number
   rect?: MassRect | null
   base: number
+  foot?: number
   /** the building's class slot in `MassPool.facades` (facades.ts), classified on the main thread; -1 or absent is none */
   fslot?: number
   /** the kind of building it is (buildingstyle.ts `styleFor`), or -1/absent for a house */
@@ -254,7 +255,9 @@ function carveRects(ring: [number, number][], cx: number, cy: number, ux: number
 export const reflectance = (c: number): number => Math.min(0.86, c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
 
 /** what a face that is not a styled wall is covered in: see SURFACE in visuals/facadeproc.ts */
-const COVER = { siding: 8, deck: 9, shingle: 10 } as const
+const COVER = { siding: 8, deck: 9, shingle: 10, foundation: 11 } as const
+/** poured concrete, painted block, rubble, brick: what stands under a house */
+const FOOTINGS: [number, number, number][] = [[0.66, 0.64, 0.60], [0.58, 0.57, 0.54], [0.72, 0.70, 0.66], [0.52, 0.30, 0.24]]
 
 /** A fresh-vertex triangle in SITE coords, projected to world. Every massing vertex is unique. */
 function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, colour: [number, number, number], pal: number, layer: number, wall?: { s: [number, number, number]; w: number; h: number; base: number; st?: [number, number, number, number] }) {
@@ -492,8 +495,7 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
     const gable = style < 0 && !!rect && area > 25 && area < 500 && h < 12 && rect.d > 3
     const eaves = gable ? base + h * 0.7 : base + h
 
-    // the base was sunk 0.3 m so nothing floats: a styled wall counts its storeys from the pavement
-    const fl = style >= 0 ? storeysFor(style, h - 0.3, bd.levels) : null
+    const fl = style >= 0 ? storeysFor(style, h, bd.levels) : null
     const st: [number, number, number, number] | undefined = fl ? [style, seed, fl.ground, fl.storey] : undefined
 
     // the courtyards run the other way round, so their walls face into them by the same rule
@@ -503,9 +505,17 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
       const [x1, y1] = w[(i + 1) % w.length]
       // the wall's frame for the procedural facade: metres along it from this corner, its width
       const wlen = Math.hypot(x1 - x0, y1 - y0)
-      const wf = fl ? { w: wlen, h: eaves - base - 0.3, base: base + 0.3, st } : { w: wlen, h: eaves - base, base, st: [COVER.siding, seed, 1, 0] as [number, number, number, number] }
+      const wf = fl ? { w: wlen, h: eaves - base, base, st } : { w: wlen, h: eaves - base, base, st: [COVER.siding, seed, 1, 0] as [number, number, number, number] }
       pushTri(b, x0, y0, base, x1, y1, base, x1, y1, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, wlen] })
       pushTri(b, x0, y0, base, x1, y1, eaves, x0, y0, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, 0] })
+      // from the floor down into the ground
+      const foot = bd.foot ?? base
+      if (foot < base) {
+        const ff = { w: wlen, h: base - foot, base: foot, st: [COVER.foundation, seed, 1, 0] as [number, number, number, number] }
+        const stone = FOOTINGS[Math.floor(hash2(r[0][0] + 5.3, r[0][1]) * FOOTINGS.length) % FOOTINGS.length]
+        pushTri(b, x0, y0, foot, x1, y1, foot, x1, y1, base, stone, -1, -1, { ...ff, s: [0, wlen, wlen] })
+        pushTri(b, x0, y0, foot, x1, y1, base, x0, y0, base, stone, -1, -1, { ...ff, s: [0, wlen, 0] })
+      }
     }
 
     if (gable && rect && !yards.length) {
@@ -563,7 +573,7 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
       gabled++
     } else {
       if (fl) {
-        flatTop(b, r, yards, base + 0.3, eaves, fl, style, seed, area, wall, roof, wi, ri, wallLayer, roofLayer)
+        flatTop(b, r, yards, base, eaves, fl, style, seed, area, wall, roof, wi, ri, wallLayer, roofLayer)
         continue
       }
       // a flat roof with no parapet: what a shed or a church gets

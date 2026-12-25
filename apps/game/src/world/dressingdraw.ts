@@ -76,6 +76,7 @@ export const DRESS: Record<string, Draw> = {
   'porch-roof': { kind: 'box', colour: [0.34, 0.32, 0.31], depth: 1.7 },
   'porch-beam': { kind: 'box', colour: [0.90, 0.90, 0.87], depth: 1.6 },
   'porch-post': { kind: 'box', colour: [0.92, 0.92, 0.90], depth: 0.14 },
+  'door-stair': { kind: 'box', colour: [0.66, 0.64, 0.61] },
   'porch-floor': { kind: 'box', colour: [0.66, 0.64, 0.62], depth: 1.7 },
   'fire-escape-landing': { kind: 'box', colour: [0.28, 0.28, 0.30], depth: 1, anchor: 'below' },
 }
@@ -261,10 +262,10 @@ export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
     return
   }
   // a box: depth from the spec where it has one, `anchor` says what at[2] measures
-  const depth = spec?.depthM ?? spec?.projectionM ?? spec?.diameterM ?? d.depth ?? 0.3
+  const depth = s.deep ?? spec?.depthM ?? spec?.projectionM ?? spec?.diameterM ?? d.depth ?? 0.3
   const z0 = anchorZ(s, d.anchor ?? 'bottom')
   // a part standing on the wall face sits just off it so it never z-fights the wall behind it
-  const standoff = s.part === 'ac-condenser-unit' ? 0.25 : s.part === 'porch-post' ? 1.42 : -0.02
+  const standoff = s.out ?? (s.part === 'ac-condenser-unit' ? 0.25 : s.part === 'porch-post' ? 1.42 : -0.02)
   // flush against a wall: its back face is buried in the wall and nothing can see it
   const flush = s.wall >= 0 && standoff <= 0
   pushBoxSite(b, s.at[0], s.at[1], s.yaw, s.width, z0, z0 + s.height, standoff, standoff + depth, s.tint ?? d.colour, { flush, under: s.part === 'porch-roof' || s.part === 'porch-beam' })

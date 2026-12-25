@@ -11,6 +11,7 @@ import { ACCUM_PARS, accumUniforms } from '../visuals/weather'
 import { injectWetStreak } from '../visuals/shading'
 import { installRoadClip } from '../visuals/roadcover'
 import { GRASS_RELIEF_PARS, grassReliefUniforms } from '../visuals/grassrelief'
+import { FLOOR_PARS, floorUniforms } from '../flora/undergrowth'
 import { isDeck } from './overpass'
 import * as T from '../tuning'
 
@@ -282,7 +283,7 @@ export async function buildStrip(
     ...grassReliefUniforms,
   }
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms)
+    Object.assign(shader.uniforms, uniforms, floorUniforms)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aEdge;\nattribute float aCanopy;\nattribute float aPaved;\nvarying float vPaved;\nvarying float vEdge;\nvarying float vCanopy;\nvarying vec3 vWorldXZ;\nvarying vec3 vWorldN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = aEdge;\nvCanopy = aCanopy;\nvPaved = aPaved;\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xyz;\nvWorldN = normalize(mat3(modelMatrix) * objectNormal);')
@@ -304,6 +305,7 @@ export async function buildStrip(
         varying vec3 vWorldXZ;
         varying vec3 vWorldN;
         ${ACCUM_PARS}
+        ${FLOOR_PARS}
         ${GRASS_RELIEF_PARS}
         // the relief turf's world-space shading normal, written in map_fragment and consumed in
         // normal_fragment_begin (a file-scope global; map_fragment runs first). gGRW is how much of
@@ -391,20 +393,12 @@ export async function buildStrip(
               }
               wGrass = clamp(wMown + wRough, 0.0, 1.0);
             } else {
-              // two scales of each turf, the second four times larger and offset, mixed 40 %: a
-              // single 2 m tile repeats visibly from any height ("the repeating grass texture is
-              // terrible") and the product of two incommensurate periods does not
-              vec3 mown = mix(triplanar(grassMown, vWorldXZ, n, 0.5, vec2(0.0)), triplanar(grassMown, vWorldXZ, n, 0.137, vec2(0.31, 0.77)), 0.4);
-              vec3 rough = mix(triplanar(grassRough, vWorldXZ, n, 0.485, vec2(0.13, 0.41)), triplanar(grassRough, vWorldXZ, n, 0.121, vec2(0.62, 0.19)), 0.4);
-              // a style that greys the photo greys the turf too, or a lilac tint over a green
-              // texture is mud; greyscale turf under the tint IS lilac turf
-              mown = mix(mown, vec3(dot(mown, vec3(0.3, 0.5, 0.2))), imageryDesat);
-              rough = mix(rough, vec3(dot(rough, vec3(0.3, 0.5, 0.2))), imageryDesat);
-              // the imagery's own brightness is kept as a large-scale modulation so fields and
-              // woods still read through the grass tiles
-              float lum = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 2.2, 0.55, 1.35);
-              grass = (mown * wMown + rough * wRough) * grassTint * lum;
+              // the same recipe as the terrain beyond the strip (flora/undergrowth.ts): two of them met in a
+              // line across every lawn. A crew mows under an overhanging crown, so no litter by the shoulder
               wGrass = clamp(wMown + wRough, 0.0, 1.0);
+              grass = groundCover(min(img.rgb * 1.7, vec3(0.75)), vWorldXZ, wGrass * (1.0 - smoothstep(9.0, 18.0, vEdge)), smoothstep(3.0, 8.0, vEdge));
+              gGRW = 0.0;
+              wGrass = 1.0;
             }
             ground = vec4(mix(img.rgb, grass, wGrass), 1.0);
             // A CITY STREET'S PAVING (W1, streetsection.ts): past the kerb the ground is concrete
@@ -431,7 +425,7 @@ export async function buildStrip(
             // Chesterfield verge) should stop the ground reading as mown grass too. Blended over
             // 2–4 m of canopy height so a hedge line is a gradient and not a cut-out, and kept
             // off the pavement by the same edge distance everything else uses.
-            if (hasForest == 1) {
+            if (hasForest == 1 && uGROn > 0.5) {
               // canopy closing over AND clear of the mown strip: a highway crew mows under an
               // overhanging crown, so the first few metres off the shoulder stay turf even in
               // closed woodland. 41 % of Bowie's verge is under canopy by the CHM and most of that

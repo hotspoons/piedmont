@@ -60,8 +60,8 @@ goes where the driver looks.
 
 | band | terrain | trees | grass | props |
 |---|---|---|---|---|
-| under the wheels → 40 m | strip, 1 m × 2 m | — | blades, full density inside `GRASS_LOD_NEAR` (12 m) | full GLBs |
-| → `GRASS_RADIUS` (106 m) | strip / near DEM (2 m, stride to ≤ 1.1 M verts) | ez-tree models inside `TREE_NEAR_RADIUS` (240 m), ≤ `TREE_NEAR_CAPACITY` per variant, re-picked when the eye moves 15 m or turns 25° | blades thinned to `GRASS_LOD_MID_DENSITY` / `FAR_DENSITY` | GLBs |
+| under the wheels → 40 m | strip, 1 m × 2 m | — | single blades, all of them inside 4.5 m, thinned by distance beyond (`flora/sward.ts`) | full GLBs |
+| → `GRASS_RADIUS` (54 m) | strip / near DEM (2 m, stride to ≤ 1.1 M verts) | ez-tree models inside `TREE_NEAR_RADIUS` (240 m), ≤ `TREE_NEAR_CAPACITY` per variant, re-picked when the eye moves 15 m or turns 25° | blades thinned and widened with distance; cards from `GRASS_LOD_MID` | GLBs |
 | → `GRASS_SPRITE_RADIUS` (300 m) | near DEM | impostors: 8-yaw + top atlas of the same models, one quad each, static slots | sprite cards, thinned toward the rim | boxes/GLBs |
 | → edge of the 600 m road band | near DEM draped in NAIP | impostors | — | — |
 | → 30 km | horizon 60 m, NAIP-draped, cut under the near DEM | — | — | — |

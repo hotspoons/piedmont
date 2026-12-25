@@ -25,6 +25,8 @@ import { dressBuilding, porchLamps, type DressBuild, type Ground } from './dress
 import type { FacadeRuntime } from './facadesrt'
 import { buildSignsSteps, planSigns, type SignBuilding } from './shopsigns'
 import type { Lamp } from '../visuals/lightgrid'
+import { footing } from './footing'
+import type { Dressed } from './beds'
 
 export interface BuildingStats {
   count: number
@@ -302,7 +304,7 @@ async function dressArrays(list: { bd: Footprint; base: number; street: [number,
   return { pos: Float32Array.from(dg.pos), col: Float32Array.from(dg.col), idx: Uint32Array.from(dg.idx), pane: Float32Array.from(dg.pane), paneSize: Float32Array.from(dg.paneSize), dressed }
 }
 
-export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }> {
+export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; /** what the houses were dressed from, for their gardens (beds.ts) */ houses: Dressed[]; recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }> {
   const group = new THREE.Group()
   group.name = 'buildings'
   const list = manifest.buildings ?? []
@@ -330,24 +332,20 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     await budget.tick()
     const ring = (bd.ring ?? []) as [number, number][]
     if (ring.length < 3) continue
-    const h = Math.max(2.4, bd.height_m ?? 6) // an unmeasured one was given a height when it arrived (househeight.ts)
+    const measured = Math.max(2.4, bd.height_m ?? 6) // an unmeasured one was given a height when it arrived (househeight.ts)
     if (bd.height_src === 'lidar' || bd.height_src === 'osm') fromLidar++
 
-    // ground: the lowest sample under the ring, so nothing floats on a slope
-    let base = Infinity
-    for (const [x, y] of ring) {
-      const g = groundAt(x, -y)
-      if (g !== null && g < base) base = g
-    }
-    if (!Number.isFinite(base)) continue
-    base -= 0.3
     // the building's CLASS (facades.ts): read off its tags here, where they are, so the worker
     // gets a number rather than every footprint's tag dictionary
     const fslot = opts.facades ? opts.facades.slotOf(bd) : -1
     // its STYLE: the kind of building it is, for everything that is not a house (buildingstyle.ts)
-    const style = FACADE_PROC > 0 ? styleFor(ring, h, bd.area_m2 ?? 0, (bd as { tags?: Record<string, string> }).tags, FACADE_PROC_MIN_H) : -1
-    if (style >= 0) signed.push({ ring, ground: base + 0.3, height: h - 0.3, style, levels: Number((bd as { tags?: Record<string, string> }).tags?.['building:levels']) || undefined, tags: (bd as { tags?: Record<string, string> }).tags })
-    sites.push({ ring, holes: (bd as { holes?: [number, number][][] }).holes, height: h, heightSrc: bd.height_src, area: bd.area_m2 ?? 0, rect: bd.rect ?? null, base, fslot, style, levels: Number((bd as { tags?: Record<string, string> }).tags?.['building:levels']) || undefined })
+    const style = FACADE_PROC > 0 ? styleFor(ring, measured, bd.area_m2 ?? 0, (bd as { tags?: Record<string, string> }).tags, FACADE_PROC_MIN_H) : -1
+    // the floor clears the highest ground at its walls, and stands on a foundation from there down
+    const stand = footing(ring, (x, y) => groundAt(x, -y), measured, style < 0)
+    if (!stand) continue
+    const { base, foot, height: h, grounds } = stand
+    if (style >= 0) signed.push({ ring, ground: base, height: h, style, levels: Number((bd as { tags?: Record<string, string> }).tags?.['building:levels']) || undefined, tags: (bd as { tags?: Record<string, string> }).tags })
+    sites.push({ ring, holes: (bd as { holes?: [number, number][][] }).holes, height: h, heightSrc: bd.height_src, area: bd.area_m2 ?? 0, rect: bd.rect ?? null, base, foot, fslot, style, levels: Number((bd as { tags?: Record<string, string> }).tags?.['building:levels']) || undefined })
     // a curtain wall is its own windows: dressing one draws a grid of house windows over the glass;
     // a styled building's windows are the procedural facade's (visuals/facadeproc.ts), not the kit's
     if (dress && style < 0 && !(fslot >= 0 && opts.facades!.glazed(fslot))) {
@@ -355,7 +353,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
       for (const p of ring) { cx += p[0]; cy += p[1] }
       // the street facing, from the road index — the only other main-thread input the dressing
       // needs besides the ground, so it is resolved here and sent with the building
-      dressList.push({ bd: bd as Footprint, base, street: roads?.nearest(cx / ring.length, cy / ring.length) ?? null })
+      dressList.push({ bd: { ...(bd as Footprint), height_m: h, grounds }, base, street: roads?.nearest(cx / ring.length, cy / ring.length) ?? null })
     }
   }
   buildTiming.massMs += performance.now() - tGround0
@@ -429,7 +427,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     recolour = (walls, roofs) => {
       const arr = colAttr.array as Float32Array
       for (let i = 0; i < pal.length; i++) {
-        if (lay[i] >= 0) continue
+        if (lay[i] >= 0 || pal[i] < 0) continue // a photographed face, or a foundation
         const k = pal[i]
         const list = k >= 100 ? roofs : walls
         if (!list) {
@@ -483,7 +481,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   await budget.tick()
   if (dressPos && dressPane) lamps = lamps.concat(porchLamps(dressPos, dressPane))
   buildTiming.normMs += performance.now() - tn
-  return { group, stats: { count: list.length, gabled: mass.gabled, fromLidar, dressed, signs, lamps }, recolour }
+  return { group, stats: { count: list.length, gabled: mass.gabled, fromLidar, dressed, signs, lamps }, houses: dressList, recolour }
 }
 
 /**

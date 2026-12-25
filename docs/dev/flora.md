@@ -55,7 +55,12 @@ Bakes without a flora block fall back to an OSM land-use rule in the viewer.
 | `world/streettrees.ts` | street trees from the city survey and rows guessed where there is none, kept off the kerb |
 | `world/treebudget.ts` | adapts the near-tree radius live: the cost of a wood is canopy fill, so it bounds the number of modelled trees near the eye (`TREE_ADAPT_*`) |
 | `world/groundcover.ts` | eighteen ground classes (annual grassland, chaparral, conifer duff...), each a set of multipliers on the season palette, a blade style and a floor texture |
-| `world/grass.ts` | grass and weeds: Bézier blades near the eye, sprite clumps further out, from a cache of 8 m world-aligned tiles generated a few per frame, each with its blades in random-rank order so any prefix is a uniform thinning |
+| `flora/sward.ts` | single blades of grass and single fallen leaves, planted by the graphics card from a map of the ground (256 × 256 cells of 0.5 m round the eye: height, cover, blade height, litter). Nothing is made or moved on the CPU but that map, a few blocks a frame; near patches draw every blade, far ones fewer and wider |
+| `flora/litter.ts` | the fallen leaf's material: lit, curled, both sides |
+| `world/grass.ts` | what the ground IS (`spotAt`: cover, height, litter; lawn, verge, rough or wood floor), how blades are lit (light through them, their own shade), and the far clump cards |
+| `world/beds.ts` | shrubs along the foot of houses, by rule, from the house's own walls and doors |
+| `world/footing.ts` | where a building's floor stands: above the highest ground it touches, on a foundation down to the lowest |
+| `sward.html` | a test page for one patch of ground: `sv.season`, `sv.sun`, `sv.eye` |
 
 **The hand-over** from card to mesh is a matter of time, not distance. When a tree is large enough on
 the screen (`SWAP` in `lodmath.ts`, with a margin so it does not go back and forth) it is stamped,

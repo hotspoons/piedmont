@@ -8,7 +8,7 @@
 import { chromium } from 'playwright'
 const PORT = process.env.PORT ?? '5201'
 const SLUG = process.env.SLUG ?? 'bowie-racetrack-rd'
-const KNOBS = (process.env.KNOBS ?? 'GRASS_HUE,GRASS_SAT,GRASS_LIGHT,GRASS_DRY_ADD,GRASS_WIND,GRASS_SPRITE_WIDTH,GRASS_SPRITE_LEAN,GRASS_LOD_MID_DENSITY,GRASS_LOD_FAR_DENSITY,GRASS_ROUGH_PER_M2,GRASS_MOW_LINE,GRASS_ROUGH_HEIGHT').split(',')
+const KNOBS = (process.env.KNOBS ?? 'GRASS_HUE,GRASS_SAT,GRASS_LIGHT,GRASS_DRY_ADD,GRASS_WIND,GRASS_SPRITE_WIDTH,GRASS_SPRITE_LEAN,GRASS_ROUGH_PER_M2,GRASS_MOW_LINE,GRASS_ROUGH_HEIGHT').split(',')
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 const page = await browser.newPage({ viewport: { width: 1000, height: 700 } })
 page.on('pageerror', (e) => console.log('pageerror', e.message))

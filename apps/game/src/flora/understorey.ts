@@ -144,6 +144,15 @@ export const SMALL: Small[] = [
     twig: { kind: 'plant', card: 1.5, leaf: 0, count: 0, paint: four((p, r, k) => fallen(p, r, k < 2 ? ['whiteoak', 'redoak', 'ovate'] : ['maple', 'tulip', 'ovate', 'redoak'], 1.5, 300, 0.085)) },
     build: { kind: 'tuft', cards: 1, lean: [0, 0], spread: 0, segs: 1, bow: 0, flat: true },
     colours: { leaf: [0x6b5136, 0x8d6c48, 0xa98a5e, 0xb8954f], wood: [0x2c241c, 0x6a5a48, 0x7a6a56] } },
+  // what is planted round houses (world/beds.ts); nothing below grows wild
+  { id: 'boxwood', evergreen: true, leaf: 'live', tall: [0.6, 1.2], gone: [26, 9], shadow: 'far',
+    twig: { kind: 'broad', shape: 'elliptic', card: 0.24, leaf: 0.03, count: 44, spread: 58, droop: 0 },
+    build: { kind: 'grown', form: shrub({ height: 1, trunk: 0.014, base: 0.04, crown: 1.1, stems: 7, limbs: 22, subs: 5, cards: 1500, gnarl: 0.8, hang: 0 }) },
+    colours: { leaf: [0x24401f, 0x305228, 0x446a33, 0x6b8a48], wood: [0x3a3026, 0x7a6a56, 0x8b7b66] } },
+  { id: 'azalea', evergreen: true, leaf: 'live', tall: [0.7, 1.3], gone: [28, 10], shadow: 'far',
+    twig: { kind: 'broad', shape: 'elliptic', card: 0.3, leaf: 0.045, count: 30, spread: 64, droop: 0.05 },
+    build: { kind: 'grown', form: shrub({ height: 1.1, trunk: 0.016, base: 0.05, crown: 1.25, stems: 6, limbs: 18, subs: 4, cards: 1200, gnarl: 1.5, hang: 0 }) },
+    colours: { leaf: [0x2c4a22, 0x3b5d2c, 0x587038, 0x7d5a38], wood: [0x3a2c22, 0x7c6654, 0x8d7663] } },
 ]
 
 /** Cards round one foot. Same buffers as a crown, no wood. `flat`: one card lying on the ground, 1 m across. */

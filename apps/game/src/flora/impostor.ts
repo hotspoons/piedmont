@@ -207,7 +207,7 @@ export class PlantImpostors {
   private material(): THREE.MeshLambertMaterial {
     const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaTest: 0.5 })
     mat.alphaToCoverage = true
-    injectLeafTranslucency(mat, 'leafThin')
+    injectLeafTranslucency(mat, 'leafThin', 'impSky')
     const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat)
     const splat = splatMaskUniforms()
     mat.customProgramCacheKey = () => `${key()}|plant-impostor`

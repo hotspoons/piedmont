@@ -2,8 +2,8 @@
 //
 //   PORT=5201 SLUG=bowie-racetrack-rd node probes/grassload.mjs
 //
-// The camera stands still on the road; the only thing that changes between steps is the LOD
-// density, so the only thing that changes is the instance count. Everything else in the frame —
+// The camera stands still on the road; the only thing that changes between steps is
+// GRASS_DENSITY, so the only thing that changes is the instance count. Everything else in the frame —
 // terrain, imagery, trees, impostors, structures, horizon — is identical. The curve this prints
 // is therefore the grass's own cost, measured rather than reasoned about.
 import { chromium } from 'playwright'
@@ -27,7 +27,7 @@ console.log(JSON.stringify(await page.evaluate(async ({ steps, n }) => {
   camera.position.set(p.pos.x, p.pos.y + 1.6, p.pos.z)
   camera.lookAt(p.pos.x + p.dir.x * 60, p.pos.y + 1.2, p.pos.z + p.dir.z * 60)
   const fwd = camera.getWorldDirection(camera.position.clone())
-  const midD = tune.get('GRASS_LOD_MID_DENSITY'), farD = tune.get('GRASS_LOD_FAR_DENSITY')
+  const full = tune.get('GRASS_DENSITY')
 
   const frames = (k) => new Promise((resolve) => {
     const out = []
@@ -45,16 +45,14 @@ console.log(JSON.stringify(await page.evaluate(async ({ steps, n }) => {
 
   const rows = []
   for (const d of steps) {
-    tune.set('GRASS_LOD_MID_DENSITY', midD * d)
-    tune.set('GRASS_LOD_FAR_DENSITY', farD * d)
+    tune.set('GRASS_DENSITY', full * d)
     // retune() emptied the cache; refill it synchronously so the timed frames do no generation
     let guard = 0
     do { grass.update(camera.position, fwd, 0) } while (grass.counts.pending > 0 && ++guard < 6000)
     const ms = med(await frames(n))
     rows.push({ density: +d.toFixed(2), blades: grass.counts.blades, cards: grass.counts.cards, triangles: grass.perf.triangles, frame_ms: ms })
   }
-  tune.set('GRASS_LOD_MID_DENSITY', midD)
-  tune.set('GRASS_LOD_FAR_DENSITY', farD)
+  tune.set('GRASS_DENSITY', full)
   return { site: site.manifest.slug, viewport: [innerWidth, innerHeight], frames_each: n, rows }
 }, { steps: STEPS, n: N })))
 await browser.close()

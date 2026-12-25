@@ -24,6 +24,8 @@ import { growTuft, SMALL, type Small } from './understorey'
 const TILE = 16
 /** palette rows above the trees' */
 const FIRST_ROW = 40
+/** what fallen leaves are coloured by */
+export const LITTER_ROW = FIRST_ROW + SMALL.findIndex((s) => s.id === 'fallen-leaves')
 
 export interface Site {
   /** ground height at site metres (x east, y north) */
@@ -35,6 +37,8 @@ export interface Site {
   /** kept lawn, paved, or open country */
   zone: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null
   cover: (x: number, y: number) => GroundClass | null
+  /** what somebody planted in a world box: the shrubs round the houses (world/beds.ts) */
+  beds?: (x0: number, z0: number, x1: number, z1: number) => { id: string; x: number; z: number; tall: number }[]
 }
 
 interface Kind {
@@ -211,6 +215,16 @@ export class Undergrowth {
         }
       })
     }
+    for (const b of this.site.beds?.(tx * TILE, tz * TILE, (tx + 1) * TILE, (tz + 1) * TILE) ?? []) {
+      const ki = this.kinds.findIndex((k) => k.s.id === b.id), y = this.site.ground(b.x, -b.z)
+      // a walk to the door, a drive, the wall next door
+      if (ki < 0 || !Number.isFinite(y) || this.site.road(b.x, b.z) < 0.35) continue
+      const k0 = b.tall / this.kinds[ki].plant.height
+      q.setFromAxisAngle(up, hash(b.x * 10, b.z * 10, 7) * 6.283)
+      m.compose(p.set(b.x, y - 0.03, b.z), q, s.set(k0, k0, k0))
+      lists[ki].push(...m.elements)
+      mid = y
+    }
     if (!mid) mid = this.site.ground(tx * TILE + 8, -(tz * TILE + 8)) || 0
     return { x: tx * TILE, z: tz * TILE, y: mid, items: lists.map((l) => new Float32Array(l)), key: `${tx},${tz}` }
   }
@@ -298,6 +312,21 @@ export class Undergrowth {
   stats() { return { tiles: this.tiles.size, queued: this.queue.length, drawn: this.drawn } }
 }
 
+/** what the ground wears, for every shader that draws ground: the terrain's and the verge's (world/strip.ts) */
+export const floorUniforms = {
+  uFloorMap: { value: null as THREE.DataTexture | null },
+  /** world x, z of the corner; 1 / side in metres; 1 once there is anything to read */
+  uFloorBox: { value: new THREE.Vector4(0, 0, 1, 0) },
+  uFloorTex: { value: null as THREE.Texture | null },
+  /** cut turf, light and dark */
+  uTurf: { value: null as THREE.Texture | null },
+  /** the colour of the open ground's grass this season */
+  uSward: { value: new THREE.Color(0.2, 0.2, 0.08) },
+  uFloorTint: { value: new THREE.Color(1.55, 1.5, 1.45) },
+  /** how far single blades of grass go, metres: the ground between them is soil in their shade */
+  uBladeReach: { value: 0 },
+}
+
 /**
  * Where the forest floor is: a square of canopy cover round the eye, for the terrain's shader. Rows are
  * measured a few a frame into a second buffer and the two are swapped when it is whole.
@@ -305,17 +334,7 @@ export class Undergrowth {
 export class FloorMap {
   private static readonly N = 160
   private static readonly M = 3
-  readonly uniforms = {
-    uFloorMap: { value: null as THREE.DataTexture | null },
-    /** world x, z of the corner; 1 / side in metres; 1 once there is anything to read */
-    uFloorBox: { value: new THREE.Vector4(0, 0, 1, 0) },
-    uFloorTex: { value: null as THREE.Texture | null },
-    /** cut turf, light and dark */
-    uTurf: { value: null as THREE.Texture | null },
-    /** the colour of the open ground's grass this season */
-    uSward: { value: new THREE.Color(0.2, 0.2, 0.08) },
-    uFloorTint: { value: new THREE.Color(1.55, 1.5, 1.45) },
-  }
+  readonly uniforms = floorUniforms
   private next = new Uint8Array(FloorMap.N * FloorMap.N * 4)
   private row = 0
   private x0 = 0
@@ -357,16 +376,20 @@ export class FloorMap {
 
 /** goes after the terrain's own albedo is settled; needs vWWorld */
 export const FLOOR_PARS = /* glsl */ `
-  uniform sampler2D uFloorMap; uniform vec4 uFloorBox; uniform sampler2D uFloorTex; uniform sampler2D uTurf; uniform vec3 uFloorTint; uniform vec3 uSward;
-  vec3 forestFloor(vec3 albedo, vec3 wp) {
+  uniform sampler2D uFloorMap; uniform vec4 uFloorBox; uniform sampler2D uFloorTex; uniform sampler2D uTurf; uniform vec3 uFloorTint; uniform vec3 uSward; uniform float uBladeReach;
+  // turf: 1 where it is grass whatever the photo shows (a verge the photo has cars on); wood: how far litter may lie
+  vec3 groundCover(vec3 albedo, vec3 wp, float turf, float wood) {
     // An air photo of grass is dark, blue-green and has no blades in it. Where the photo is green it
     // keeps its light and dark and takes the colour of the sward that stands on it
     float lum = dot(albedo, vec3(0.3, 0.55, 0.15));
     float green = smoothstep(0.0, 0.16, (albedo.g - 0.5 * albedo.r - 0.5 * min(albedo.b, albedo.g)) / max(lum, 0.02));
+    green = max(green, turf);
     // blades from above at two scales, turned so the repeat never lines up, and wide patches. The mean of the sheet is about 0.45
     float grain = texture2D(uTurf, wp.xz * 0.83).r + 0.6 * texture2D(uTurf, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.27).r;
     float patch_ = texture2D(uFloorTex, wp.xz * 0.023).g + 1.5 * texture2D(uFloorTex, mat2(0.6, -0.8, 0.8, 0.6) * wp.xz * 0.09).g;
-    albedo = mix(albedo, uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.35 + 0.95 * grain) * (0.6 + 1.25 * patch_), 0.85 * green);
+    // under real blades it is the shade at their feet
+    float shade = uBladeReach > 0.0 ? mix(0.5, 1.0, smoothstep(uBladeReach * 0.1, uBladeReach * 0.8, distance(cameraPosition, wp))) : 1.0;
+    albedo = mix(albedo, shade * uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.35 + 0.95 * grain) * (0.6 + 1.25 * patch_), 0.85 * green);
     if (uFloorBox.w < 0.5) return albedo;
     vec2 uv = (wp.xz - uFloorBox.xy) * uFloorBox.z;
     vec2 e = min(uv, 1.0 - uv);
@@ -377,8 +400,11 @@ export const FLOOR_PARS = /* glsl */ `
     vec3 b = texture2D(uFloorTex, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.115 + 0.31).rgb;
     float wide = b.g;
     float k = texture2D(uFloorMap, uv).r;
-    k = smoothstep(0.25, 0.75, k + (wide - 0.3) * 0.9) * rim;
-    vec3 floor_ = a * (0.55 + 1.5 * b) * uFloorTint;
+    k = smoothstep(0.25, 0.75, k + (wide - 0.3) * 0.9) * rim * wood;
+    // deep and thin, this year's leaves and last year's: from thirty metres it is patches, not one brown
+    vec3 floor_ = a * (0.55 + 1.5 * b) * uFloorTint * (0.5 + 1.55 * patch_);
+    floor_ = mix(floor_, vec3(dot(floor_, vec3(0.3, 0.55, 0.15))) * vec3(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
     return mix(albedo, floor_, k);
   }
+  vec3 woodFloor(vec3 albedo, vec3 wp) { return groundCover(albedo, wp, 0.0, 1.0); }
 `

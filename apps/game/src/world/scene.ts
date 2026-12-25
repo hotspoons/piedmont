@@ -25,6 +25,8 @@ import { NearTrees, type TreeRecord } from './trees'
 import { PlantImpostors } from '../flora/impostor'
 import { plantUniforms } from '../flora/plantmaterial'
 import { SEASON_DAY, yearShift } from '../flora/phenology'
+import { Beds } from './beds'
+import { KIT } from './dressingdraw'
 import { FLOOR_PARS, FloorMap, Undergrowth } from '../flora/undergrowth'
 import { Grass } from './grass'
 import { lookOn, seasonOn, siteLook, type Season } from '../visuals/season'
@@ -880,7 +882,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = forestFloor(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
+        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = woodFloor(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.
@@ -2154,6 +2156,7 @@ if (uLodOn > 0.5) {
   let setDay: (day: number, force?: boolean) => void = (d) => { currentDay = d; currentSeason = seasonOn(d) }
   let grassRef: Grass | null = null
   let underRef: Undergrowth | null = null
+  const beds = new Beds(KIT)
   /** pavement was laid in this box after the ground round the eye was planted: plant it again. Far
    *  from the eye nothing is planted yet, and near it only the tiles in the box are made again. */
   const COVER_REACH_M = 200
@@ -3793,6 +3796,8 @@ if (uLodOn > 0.5) {
     // grass involves. Its own group, its own layer toggle.
     // a world bake covers everything, so the ground decides where grass grows (docs/dev/specs/PLAN-OPEN-WORLD.md)
     grass.world = manifest.world === true
+    grass.drawnAt = (x, z) => gradedHeight(x, z) ?? drawnGround(x, z) ?? NaN
+    grass.bare = (x, z) => (clearPolys.length > 0 && clearedAt(x, -z)) || footprints.inside(x, -z, 0.15)
     group.add(grass.mesh)
     grassRef = grass
 
@@ -3802,6 +3807,7 @@ if (uLodOn > 0.5) {
       road: (x, z) => { if ((clearPolys.length && clearedAt(x, -z)) || footprints.inside(x, -z, 0.7)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
       zone: zoneAtWorld,
       cover: (x, y) => flora?.at(x, y)?.ground ?? null,
+      beds: (x0, z0, x1, z1) => beds.within(x0, z0, x1, z1),
     }, lite)
     const sward = (l: ReturnType<typeof lookNow>) => forestFloorMap.uniforms.uSward.value.copy(l.grass.base).lerp(l.grass.tip, 0.3 * l.grass.dry).multiplyScalar(0.72)
     sward(lookNow())
@@ -4566,6 +4572,8 @@ if (uLodOn > 0.5) {
       b.group.userData.enuX = cx
       b.group.userData.enuY = cy
       buildingsGroup.add(b.group)
+      const planted = beds.add(b.houses)
+      if (planted) underRef?.invalidateWithin(...planted)
       builtParts.push(b)
       if (palette) b.recolour(palette.walls, palette.roofs)
       built.stats.count += b.stats.count

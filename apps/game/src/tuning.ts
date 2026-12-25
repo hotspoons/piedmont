@@ -16,21 +16,12 @@ import { leafTrans, leafTransDistort, leafTransPower } from './visuals/leaves'
 export let GRASS_MOWN_PER_M2 = 240
 export let GRASS_ROUGH_PER_M2 = 130
 /**
- * THE BLADE RING and its LOD — the NEAR half of the two-tier grass. The 3D blades are drawn thinner
- * from the eye outward: full inside GRASS_LOD_NEAR, GRASS_LOD_MID_DENSITY of them out to
- * GRASS_LOD_MID, then GRASS_LOD_FAR_DENSITY out to GRASS_RADIUS. Past GRASS_RADIUS the imposter
- * clump cards are the FAR tier and carry the field to GRASS_SPRITE_RADIUS. That pairing is the
- * point: spend the geometry on the turf you can read up close, let the cheap impostors fill the
- * distance, so the verge stays grass all the way out without paying for 3D blades to the horizon.
- * A smaller GRASS_RADIUS is therefore CHEAPER and lets the near ring be denser — the blades are what
- * the sun shadow pass re-renders, so pulling the ring in is the biggest single shadow win.
- * (GRASS_GROUND 1 is a separate shader underlayment; it is opt-in and not what fills the default look.)
+ * THE BLADE RING — the NEAR half of the two-tier grass. How the 3D blades thin with distance is
+ * flora/sward.ts's: every blade underfoot, a smooth power of the distance after that, and the ones
+ * that are left widen to cover. Cards (GRASS_MODE 0) take over from GRASS_LOD_MID.
  */
-export let GRASS_RADIUS = 45
-export let GRASS_LOD_NEAR = 16
+export let GRASS_RADIUS = 54
 export let GRASS_LOD_MID = 32
-export let GRASS_LOD_MID_DENSITY = 0.55
-export let GRASS_LOD_FAR_DENSITY = 0.3
 /**
  * THE SHAPE CONTROLS — one set, and they apply to every grass TYPE and every layer: the 3D blades
  * (GRASS_MODE 0), the imposter cards (both modes), and the relief underlayment (GRASS_GROUND 1).
@@ -267,7 +258,7 @@ export let GRASS_DRY_ADD = 0
  * Both read the SAME shape controls (GRASS_DENSITY/THICK/HEIGHT/WIND) plus the density, radius and
  * LOD knobs above.
  */
-export let GRASS_MODE = 1
+export let GRASS_MODE = 0
 /** The vegetation layer as 0/1. Only the cards detent is cards; anything else is the 3D blades,
  * so a stale persisted value can never strand the user on cards. */
 export function grassMode(): number {
@@ -346,28 +337,17 @@ export function grassLipM(): number {
   return GRASS_LIFT_M * GRASS_HEIGHT * (GRASS_MOWN_HEIGHT / 0.22)
 }
 /**
- * GRASS CASTS ON GRASS, fake and real:
+ * GRASS CASTS ON GRASS, on the distant cards (the blades near the eye shade themselves by depth, grass.ts):
  *   GRASS_CAST       the FAKE term, in the blade and card shaders with no depth pass. The turf is a
  *                    procedural canopy and a couple of samples are marched along the ground toward
  *                    the brightest light (sun by day, nearest headlamp by night); a fragment darkens
  *                    where the canopy up-light stands above it. 0 = off.
- *   GRASS_CAST_REAL  the REAL term: the 3D blades also spool into the sun's shadow map (a depth-only
- *                    twin of the blade shader), so the verge, road and world receive true blade
- *                    shadows. Cannot do headlamps (they are shader lamps, not shadow-casting lights),
- *                    so the fake term covers those and the billboard cards.
  */
 export let GRASS_CAST = 0.55
 /** self-shadow: clump size (m) of the procedural canopy the fake shadow marches over */
 export let GRASS_CAST_SCALE = 1.3
 /** self-shadow: how far up-light (m) the canopy march reaches — longer is a softer, longer throw */
 export let GRASS_CAST_REACH = 1.8
-/**
- * REAL sun cast. The 3D blades also cast into the sun's shadow map (a depth-only twin of the blade
- * vertex shader), so the verge, the road and the world under a low sun receive true blade shadows —
- * the fake term above handles the headlamps and the far cards, which a billboard can't cast well.
- * 0 = fake only. This is a second vertex pass over the blade ring, so it is the costlier half.
- */
-export let GRASS_CAST_REAL = 1
 /** dark/light spread of the shader turf (all modes): 1 is neutral, higher pushes roots and tips apart */
 export let GRASS_CONTRAST = 1.2
 /**
@@ -391,6 +371,8 @@ export let SEASON = -1
 export let GRASS_TILES_PER_FRAME = 48
 /** and no longer than this per frame generating them: the real budget, since tile cost varies 30× */
 export let GRASS_MS_PER_FRAME = 4
+/** and measuring the ground the blades stand on (flora/sward.ts GroundField) */
+export let GRASS_FIELD_MS = 1.5
 /** evict cached tiles once the map holds this multiple of what the ring needs */
 export let GRASS_CACHE_SLACK = 1.5
 
@@ -639,7 +621,7 @@ export let TREE_NEAR_RADIUS = 220
  * how tight the glow sits round the sun, LEAF_TRANS_DISTORT how far the light bends along the
  * leaf's normal. Live: the uniforms are shared by every leaf program.
  */
-export let LEAF_TRANS = 0.6
+export let LEAF_TRANS = 0.8
 export let LEAF_TRANS_POWER = 3
 export let LEAF_TRANS_DISTORT = 0.25
 /**
@@ -2608,7 +2590,6 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         keys: [
           tune('GRASS_CAST', () => GRASS_CAST, (v) => (GRASS_CAST = v), [0, 1], 0.05, 'fake grass-on-grass shadow in the shader, along the brightest light (sun or headlamp). 0 = off'),
-          tune('GRASS_CAST_REAL', () => GRASS_CAST_REAL, (v) => (GRASS_CAST_REAL = v), [0, 1], 1, 'also CAST the real 3D blades into the sun shadow map, so the verge/road/world receive blade shadows. 0 = fake only'),
           tune('GRASS_CAST_SCALE', () => GRASS_CAST_SCALE, (v) => (GRASS_CAST_SCALE = v), [0.3, 6], 0.1, 'fake self-shadow: clump size of the canopy marched over (m)'),
           tune('GRASS_CAST_REACH', () => GRASS_CAST_REACH, (v) => (GRASS_CAST_REACH = v), [0.2, 8], 0.1, 'self-shadow: how far up-light the canopy march reaches (m)'),
         ],
@@ -2655,6 +2636,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('GRASS_SPRITE_LEAN', () => GRASS_SPRITE_LEAN, (v) => (GRASS_SPRITE_LEAN = v), [0, 1], 0.02),
           tune('GRASS_TILES_PER_FRAME', () => GRASS_TILES_PER_FRAME, (v) => (GRASS_TILES_PER_FRAME = v), [1, 64], 1, 'ceiling on tiles generated per frame'),
           tune('GRASS_MS_PER_FRAME', () => GRASS_MS_PER_FRAME, (v) => (GRASS_MS_PER_FRAME = v), [0.2, 12], 0.1, 'ms per frame spent generating them'),
+          tune('GRASS_FIELD_MS', () => GRASS_FIELD_MS, (v) => (GRASS_FIELD_MS = v), [0.2, 8], 0.1, 'ms per frame spent measuring the ground under the 3D blades'),
           tune('GRASS_CACHE_SLACK', () => GRASS_CACHE_SLACK, (v) => (GRASS_CACHE_SLACK = v), [1, 4], 0.1, 'cached tiles as a multiple of the ring'),
         ],
       },
@@ -2786,10 +2768,7 @@ export const TUNE_TABS: TuneTab[] = [
         title: 'grass',
         keys: [
           tune('GRASS_RADIUS', () => GRASS_RADIUS, (v) => (GRASS_RADIUS = v), [10, 120], 1, 'no blades beyond this (m)'),
-          tune('GRASS_LOD_NEAR', () => GRASS_LOD_NEAR, (v) => (GRASS_LOD_NEAR = v), [2, 60], 1, 'full density inside (m)'),
-          tune('GRASS_LOD_MID', () => GRASS_LOD_MID, (v) => (GRASS_LOD_MID = v), [4, 100], 1, 'mid density inside (m)'),
-          tune('GRASS_LOD_MID_DENSITY', () => GRASS_LOD_MID_DENSITY, (v) => (GRASS_LOD_MID_DENSITY = v), [0, 1], 0.05, 'share of blades kept between NEAR and MID \u2014 geometry only; the ground stays 100 % grass'),
-          tune('GRASS_LOD_FAR_DENSITY', () => GRASS_LOD_FAR_DENSITY, (v) => (GRASS_LOD_FAR_DENSITY = v), [0, 1], 0.05, 'share of blades kept between MID and RADIUS \u2014 geometry only'),
+          tune('GRASS_LOD_MID', () => GRASS_LOD_MID, (v) => (GRASS_LOD_MID = v), [4, 100], 1, 'clump cards take over from the blades round here (m)'),
         ],
       },
       {

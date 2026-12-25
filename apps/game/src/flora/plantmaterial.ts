@@ -165,7 +165,7 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
 
   const leaf = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaTest: 0.5 })
   leaf.alphaToCoverage = true
-  injectLeafTranslucency(leaf, 'leafThin')
+  injectLeafTranslucency(leaf, 'leafThin', 'vPlant.x')
   const chain = (mat: THREE.Material, f: (s: Shader) => void, key: string) => {
     const prev = mat.onBeforeCompile, pk = mat.customProgramCacheKey.bind(mat)
     mat.onBeforeCompile = (s, r) => { prev?.call(mat, s, r); f(s as unknown as Shader) }

@@ -247,6 +247,7 @@ export default defineConfig({
         editor: fileURLToPath(new URL('editor.html', import.meta.url)),
         world: fileURLToPath(new URL('world.html', import.meta.url)),
         plants: fileURLToPath(new URL('plants.html', import.meta.url)),
+        sward: fileURLToPath(new URL('sward.html', import.meta.url)),
       },
     },
   },
