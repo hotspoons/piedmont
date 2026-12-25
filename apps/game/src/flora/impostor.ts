@@ -83,6 +83,8 @@ export class PlantImpostors {
   /** what the photographs cannot hold: a crown's leaves shade each other, and a drawn leaf's rim is sharp.
    *  x light that reaches a leaf in another's shade, y and z the openness where sun starts and is whole, w coverage */
   readonly match = { value: new THREE.Vector4(0.55, 0.22, 0.92, 0.76) }
+  /** coverage at which a card stops the sun: higher is a thinner shadow, to match the mesh's (SHADOW_AREA) */
+  readonly castCut = { value: 0.55 }
   private readonly cardsFrom = { value: 0 }
   private readonly own: Record<string, { value: unknown }>
 
@@ -102,6 +104,7 @@ export class PlantImpostors {
       uShadowReach: { value: 420 },
       uCardsFrom: this.cardsFrom,
       uImpMatch: this.match,
+      uCastCut: this.castCut,
     }
     this.rebake(sources)
 
@@ -327,14 +330,14 @@ export class PlantImpostors {
       uniforms: { ...plantUniforms, ...this.own, uImpSun: this.sunDir } as unknown as Record<string, THREE.IUniform>,
       vertexShader: `${this.vertex(true)}\nvoid main() { float gone; vec3 p = impostorPoint(gone); gl_Position = gone > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
       fragmentShader: /* glsl */ `
-        uniform sampler2D uImpMain; uniform float uRows;
+        uniform sampler2D uImpMain; uniform float uRows; uniform float uCastCut;
         varying vec2 vQuad; varying vec4 vImp; varying vec4 vView;
         ${VIEW_GLSL}
         ${DITHER_GLSL}
         void main() {
           if (plantDither(gl_FragCoord.xy) < vImp.z) discard;
           float k = mod(floor(vView.x + 0.5), ${YAWS.toFixed(1)});
-          if (texture2D(uImpMain, cellUv(vImp.x, vView.y + step(0.5, vView.z), k, vQuad)).a < 0.4) discard;
+          if (texture2D(uImpMain, cellUv(vImp.x, vView.y + step(0.5, vView.z), k, vQuad)).a < uCastCut) discard;
           gl_FragColor = vec4(1.0);
         }`,
     })
