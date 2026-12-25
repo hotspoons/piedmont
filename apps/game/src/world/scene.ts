@@ -835,7 +835,7 @@ if (uLodOn > 0.5) {
      * underpass it deleted the land the road runs through — the fine DEM went, the coarse overview
      * showed from underneath, and the world was see-through (Rich, 2026-10-06).
      */
-    installRoadClip(m, 2.5)
+    installRoadClip(m, 2.5, true)
     return m
   }
   const roadCover = renderer ? new RoadCover(renderer) : null
@@ -2346,6 +2346,10 @@ if (uLodOn > 0.5) {
           if (p.y == null || Math.abs(p.y - y) > 2.5 || Math.abs(p.y - y) < above) continue
           if (p.dx * hx + p.dz * hz < 0.7) continue
           if (Math.abs((p.x - x) * hz - (p.z - z) * hx) > half + 0.5) continue
+          // BESIDE US, not somewhere along our line: stations are 5 m apart. Without this the walk took
+          // a wider road thirty metres on for a double of ours, and six metres of asphalt (and of a
+          // bridge's deck) went missing at every junction met at a shallow angle.
+          if (Math.abs((p.x - x) * hx + (p.z - z) * hz) > 3.5) continue
           return true
         }
       }

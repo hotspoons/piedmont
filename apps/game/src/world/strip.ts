@@ -145,7 +145,10 @@ export async function buildStrip(
       // over the same 0.6–7 m band the DEM blend uses
       const off = offsetAt ? offsetAt(x, -z) * t : 0
       let base = (e.d < verge.lo ? e.y - 0.02 : (e.y - 0.02) * (1 - t) + dem * t) + off
-      if (rasterAt && !isDeck(e.y, dem, T.OVERPASS_CLEAR_M)) { const r = rasterAt(x, z); if (r !== null) base = r }
+      // ON THE BENCH THE ROAD IS THE GROUND, to the millimetre. The raster's pixels are over two metres,
+      // so where a bank starts at the kerb its height leaks in over the asphalt's edge, and the bank
+      // cut the road in teeth the size of this mesh's cells.
+      if (rasterAt && e.d >= verge.lo && !isDeck(e.y, dem, T.OVERPASS_CLEAR_M)) { const r = rasterAt(x, z); if (r !== null) base = r }
       baseY[k] = base
       // GRASS LIP. The mown/rough turf stands proud of the pavement: real mown grass beside asphalt
       // forms a lip, and raising the whole band (not a thin skirt) makes the ground itself the slab.

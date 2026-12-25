@@ -10,7 +10,7 @@
 //   bump      a kink of over 10 cm in that ground within 2 m: a step in the road the car hits
 //   verge     grass, dirt or terrain drawn above the asphalt
 //   twice     two sheets of asphalt over one point, 3 cm to 1.5 m apart: a floating ribbon
-//   grass     asphalt the grass planter believes is open ground
+//   grass     asphalt the grass planter believes is open ground, per km of road walked
 //   hits      what a car-sized box swept down the lane runs into, by what put it there. A solid
 //             thing in a lane is a fault whether or not it is drawn.
 //
@@ -132,7 +132,6 @@ for (let i = Math.floor((job * stops.length) / JOBS); i < Math.floor(((job + 1) 
           if (over > 0.005) out.verge.push([+over.toFixed(2), +x.toFixed(1), +z.toFixed(1), name])
           const gap = road[0] - road[road.length - 1]
           if (gap > 0.045 && gap < 1.5) out.twice.push([+gap.toFixed(2), +x.toFixed(1), +z.toFixed(1), name])
-          if (S.grassRoadDistance(x, z) > 0) out.grass.push([+x.toFixed(1), +z.toFixed(1), name])
         }
         for (let i = 2; i < hs.length; i++) {
           if (hs[i] === null || hs[i - 1] === null || hs[i - 2] === null) continue
@@ -140,6 +139,13 @@ for (let i = Math.floor((job * stops.length) / JOBS); i < Math.floor(((job + 1) 
           const k = Math.abs(hs[i] - 2 * hs[i - 1] + hs[i - 2])
           if (k > 0.1) out.bumps.push([+k.toFixed(2), +px[i - 1][0].toFixed(1), +px[i - 1][1].toFixed(1), name])
         }
+      }
+      // asphalt the field does not know about, looked for out past where the field says it ends
+      for (let off = -half - 5; off <= half + 5; off += 0.5) for (let s = 0; s < L; s += 2) {
+        const x = ax + dx * s - dz * off, z = az + dz * s + dx * off
+        if (Math.hypot(x - X, z - Z) > R || S.grassRoadDistance(x, z) <= 0.25) continue
+        const g = S.groundAt(x, z)
+        if (hits(x, z).road.some((y) => Math.abs(y - g) < 1)) out.grass.push([+x.toFixed(1), +z.toFixed(1), name])
       }
       // the car: 1.8 wide, 4.4 long, its body from 0.35 to 1.4 m over the road, down each lane
       if (P.overlaps) for (const off of [-half * 0.5, 0, half * 0.5]) for (let s = 0; s < L; s += 2) {
@@ -177,7 +183,7 @@ console.log(`ground  |wheels - asphalt| p50 ${q(0.5)} p95 ${q(0.95)} p99 ${q(0.9
 console.log(`bump    ${T.bump} kinks over 10 cm in ${T.steps} m, ${((1000 * T.bump) / Math.max(1, T.steps)).toFixed(2)} per km; worst ${Math.max(0, ...T.bumps.map((b) => b[0]))}`)
 console.log(`verge   ${T.verge} (${pct(T.verge, T.pts)}) with ground drawn over the asphalt`)
 console.log(`twice   ${T.twice} (${pct(T.twice, T.pts)}) under two sheets of asphalt`)
-console.log(`grass   ${T.grass} (${pct(T.grass, T.pts)}) where grass may grow on asphalt`)
+console.log(`grass   ${T.grass} samples (1 m2 each) where grass may grow on asphalt, ${((1000 * T.grass) / Math.max(1, T.steps / 5)).toFixed(1)} m2 per km of road`)
 console.log(`undrawn ${T.undrawn} (${pct(T.undrawn, T.pts)}) pavement in the field with no asphalt drawn`)
 console.log('hits   ', Object.entries(T.hits).map(([k, v]) => `${k} ${v.count}`).join(', ') || 'none')
 const j = opt('--json', null)
