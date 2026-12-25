@@ -87,6 +87,8 @@ const PORCH_ROOF = own('porch-roof')
 const PORCH_BEAM = own('porch-beam')
 const PORCH_POST = own('porch-post')
 const PORCH_FLOOR = own('porch-floor')
+const PORCH_LAMP = own('porch-lamp')
+const PORCH_LAMP_OFF = own('porch-lamp-off')
 
 /** a whole number from where a building stands: its choices, the same on every load */
 export function houseHash(ring: [number, number][]): number {
@@ -320,6 +322,11 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
       put(PORCH_BEAM, p(c, 2.32), fw.yaw, front, { w: wide - 0.05, h: 0.2 })
       put(PORCH_ROOF, p(c, 2.52), fw.yaw, front, { w: wide + 0.3, h: 0.12 })
       for (const s of [-1, 1]) put(PORCH_POST, p(c + s * (wide / 2 - 0.12), 0.06), fw.yaw, front, { w: 0.14, h: 2.26 })
+    }
+    // the lamp by the door, on the side the latch is, left on at two houses in three
+    if (cls === 'house') {
+      const lt = t + dw / 2 + 0.32 < fw.len - 0.15 ? t + dw / 2 + 0.32 : t - dw / 2 - 0.32
+      put((hash >>> 23) % 3 ? PORCH_LAMP : PORCH_LAMP_OFF, [...onWall(fw, lt), base + 1.68] as [number, number, number], fw.yaw, front, { w: 0.15, h: 0.27 })
     }
     const step = by('porch-step-concrete')
     if (step && !porch) put(step, [...onWall(fw, t), base] as [number, number, number], fw.yaw, front)

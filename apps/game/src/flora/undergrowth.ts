@@ -306,6 +306,8 @@ export class FloorMap {
     /** world x, z of the corner; 1 / side in metres; 1 once there is anything to read */
     uFloorBox: { value: new THREE.Vector4(0, 0, 1, 0) },
     uFloorTex: { value: null as THREE.Texture | null },
+    /** cut turf, light and dark */
+    uTurf: { value: null as THREE.Texture | null },
     /** the colour of the open ground's grass this season */
     uSward: { value: new THREE.Color(0.2, 0.2, 0.08) },
     uFloorTint: { value: new THREE.Color(1.55, 1.5, 1.45) },
@@ -315,8 +317,9 @@ export class FloorMap {
   private x0 = 0
   private z0 = 0
   private busy = false
-  constructor(tex: THREE.Texture) {
+  constructor(tex: THREE.Texture, turf: THREE.Texture) {
     this.uniforms.uFloorTex.value = tex
+    this.uniforms.uTurf.value = turf
     const t = new THREE.DataTexture(new Uint8Array(FloorMap.N * FloorMap.N * 4), FloorMap.N, FloorMap.N)
     t.minFilter = t.magFilter = THREE.LinearFilter
     this.uniforms.uFloorMap.value = t
@@ -350,15 +353,16 @@ export class FloorMap {
 
 /** goes after the terrain's own albedo is settled; needs vWWorld */
 export const FLOOR_PARS = /* glsl */ `
-  uniform sampler2D uFloorMap; uniform vec4 uFloorBox; uniform sampler2D uFloorTex; uniform vec3 uFloorTint; uniform vec3 uSward;
+  uniform sampler2D uFloorMap; uniform vec4 uFloorBox; uniform sampler2D uFloorTex; uniform sampler2D uTurf; uniform vec3 uFloorTint; uniform vec3 uSward;
   vec3 forestFloor(vec3 albedo, vec3 wp) {
     // An air photo of grass is dark, blue-green and has no blades in it. Where the photo is green it
     // keeps its light and dark and takes the colour of the sward that stands on it
     float lum = dot(albedo, vec3(0.3, 0.55, 0.15));
     float green = smoothstep(0.0, 0.16, (albedo.g - 0.5 * albedo.r - 0.5 * min(albedo.b, albedo.g)) / max(lum, 0.02));
-    // thatch and gaps between the clumps, in the litter's own grain; gone before it could shimmer
-    float grain = texture2D(uFloorTex, wp.xz * 0.9).g, patch_ = texture2D(uFloorTex, wp.xz * 0.06).g;
-    albedo = mix(albedo, uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.75 + 2.2 * grain) * (0.8 + 1.4 * patch_), 0.85 * green);
+    // blades from above at two scales, turned so the repeat never lines up, and wide patches. The mean of the sheet is about 0.45
+    float grain = texture2D(uTurf, wp.xz * 0.83).r + 0.6 * texture2D(uTurf, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.27).r;
+    float patch_ = texture2D(uFloorTex, wp.xz * 0.023).g + 1.5 * texture2D(uFloorTex, mat2(0.6, -0.8, 0.8, 0.6) * wp.xz * 0.09).g;
+    albedo = mix(albedo, uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.35 + 0.95 * grain) * (0.6 + 1.25 * patch_), 0.85 * green);
     if (uFloorBox.w < 0.5) return albedo;
     vec2 uv = (wp.xz - uFloorBox.xy) * uFloorBox.z;
     vec2 e = min(uv, 1.0 - uv);

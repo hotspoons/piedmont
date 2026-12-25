@@ -169,6 +169,7 @@ ${ROOM_GLSL}
 //   1 a bare pane   2 a sash window in its frame   3 a front door   4 a garage door   5 a shutter
 // joGlass is the share of the pixel that is glass; joN leans the normal at a moulding's edges.
 float joGlass = 0.0;
+float joLamp = 0.0;
 vec2 joN = vec2(0.0);
 float joIn(float x, float h, float w) { return clamp((h - abs(x)) / w + 0.5, 0.0, 1.0); }
 float joBox(vec2 p, vec2 h, vec2 w) { return joIn(p.x, h.x, w.x) * joIn(p.y, h.y, w.y); }
@@ -248,6 +249,12 @@ vec3 joinery(int kind, vec3 base, vec2 uv, vec2 size, float id, vec2 w) {
     float seen = 1.0 - smoothstep(0.01, 0.04, w.y);
     c *= mix(1.0, mix(0.72, 0.5 + 0.55 * slat, seen), in1);
   }
+  if (kind >= 6) {
+    // a lantern: a black frame, four panes, a cap
+    float glass = joBox(q + vec2(0.0, 0.015), size * 0.5 - vec2(0.02, 0.045), w) * (1.0 - joIn(q.x, 0.006, w.x));
+    c = mix(vec3(0.02), vec3(0.42, 0.38, 0.30), glass);
+    joLamp = kind == 6 ? glass : 0.0;
+  }
   return c;
 }
 `
@@ -283,6 +290,7 @@ roughnessFactor = mix(roughnessFactor, 0.12, winIsPane);
 `
 // after <emissivemap_fragment>: the lit rooms glow at night
 const FRAG_EMIT = /* glsl */ `
+totalEmissiveRadiance += vec3(5.0, 3.5, 1.9) * joLamp * uWindowNight;
 if (winIsPane > 0.0) {
   float litEmit = mix(winRoom.a, step(1.0 - uWindowLitShare, winHash(vPane.z * 0.7 + 63.2)), 1.0 - uWindowRooms);
   totalEmissiveRadiance += winRoom.rgb * winIsPane * litEmit * uWindowNight * uWindowGain * 2.2;

@@ -1,6 +1,6 @@
 // How tall is a building nobody measured?
 //
-// Most footprints outside the lidar road band arrive with `height_src: 'default'` and six metres:
+// Most footprints outside the lidar strip arrive with `height_src: 'default'` and six metres:
 // 12,650 of Crofton's 17,074. A subdivision where every ridge is at the same height is the first
 // thing that says "generated", so an unmeasured building takes a height a building of its size and
 // use would have, from where it stands (the same one on every load). The spread is the measured
