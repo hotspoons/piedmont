@@ -25,6 +25,7 @@ export function* bankGeometrySteps(surfaces: THREE.BufferGeometry[], groundAt: (
     const rim = new Map<number, [number, number, number] | null>()
     const n = p.count
     for (let t = 0; t < ix.count; t += 3) for (let e = 0; e < 3; e++) {
+      if (t % 1536 === 0 && e === 0) yield
       const a = ix.getX(t + e), b = ix.getX(t + ((e + 1) % 3)), k = a < b ? a * n + b : b * n + a
       rim.set(k, rim.has(k) ? null : [a, b, ix.getX(t + ((e + 2) % 3))])
     }

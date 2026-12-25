@@ -179,7 +179,7 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
         run.b = i === n ? rows[n].s : bisect(rows[i].s, rows[i + 1].s, true)
         run.cb = i === n ? null : cornerAt(station(run.b), 1)
       }
-      if (budget && i % 16 === 0) await budget.tick()
+      if (budget && i % 4 === 0) await budget.tick()
     }
 
     for (const run of runs) {

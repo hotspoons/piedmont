@@ -4673,6 +4673,7 @@ if (uLodOn > 0.5) {
     const first = !streetRoot
     const yieldFn = () => budget.tick()
     const wrap = async <T>(name: string, fn: () => T | Promise<T>): Promise<T> => {
+      await yieldFn()
       if (!first) return fn()
       const t0 = performance.now()
       const r = await fn()
