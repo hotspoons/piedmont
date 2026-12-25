@@ -486,7 +486,8 @@ export async function buildStrip(
       const o0 = origins[i], sd = sides[i]
       // a per-crossing height jitter so the lip is TORN, not ruled: the last row of turf reads as
       // blades defining the edge. 1.0…1.35, never below 1, so the shelf can never sink under the strip.
-      const h = 1.0 + 0.35 * hash2(i * 1.37 + (sgn > 0 ? 0.0 : 51.7), j * 2.11)
+      // Paving has no blades: torn, it stood five centimetres over its own kerb in saw teeth.
+      const h = pavedAt ? 1 : 1.0 + 0.35 * hash2(i * 1.37 + (sgn > 0 ? 0.0 : 51.7), j * 2.11)
       return {
         x: o0.x + sd.x * o,
         y: baseY[k0] * (1 - f) + baseY[k1] * f,
