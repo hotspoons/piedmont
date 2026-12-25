@@ -91,7 +91,7 @@ sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real 
   at the kerb (`kerbSpots`: downtown mostly full, a subdivision nearly clear, a through road empty) and
   in the bays of a lot, filling from the door outwards. One instanced draw a kind, three levels by the
   group's distance, a dark patch under each. The middle level carries the name physics reads, so a parked
-  car is solid. Moving traffic does not know about them yet: a kerb lane can hold both.
+  car is solid. Moving traffic goes round them (`game/traffic/drivers.ts`), and one that is rammed, shot or blown up becomes a car (`game/traffic/loosecars.ts`).
 - **The ground underfoot** (`nearGround` in `world/scene.ts`): within ~200 m the air photo only says
   what the ground is; the turf texture says what it looks like.
 - **Puddles and their reflections** (`visuals/puddles.ts`, `visuals/ssr.ts`): a procedural

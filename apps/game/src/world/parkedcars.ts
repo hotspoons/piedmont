@@ -162,7 +162,9 @@ export function carLamps(kind: number): Record<'head' | 'tail' | 'left' | 'right
   return { head: shape([head], (z) => Math.abs(z) < out), tail: shape([tail], (z) => Math.abs(z) < out), left: shape([head, tail], (z) => z < -out), right: shape([head, tail], (z) => z > out) }
 }
 
-interface Held { group: THREE.Group; levels: THREE.Object3D[][]; x: number; z: number; r: number; level: number; under: THREE.Object3D | null; spots: ParkedSpot[] }
+/** one car of a place: which body in which paint, and its slot in the buffers that draw it */
+export interface ParkedCar { spot: ParkedSpot; kind: number; paint: number; spec: CarSpec; /** the batch the physics catalogue reads, and its slot there */ mesh: THREE.InstancedMesh; slot: number; /** driven off, or thrown off, by somebody (game/traffic/loosecars.ts) */ gone: boolean; /** gone, but no further than a shove: drivers still go round it */ beside?: boolean; draws: [THREE.InstancedMesh, number][] }
+interface Held { group: THREE.Group; levels: THREE.InstancedMesh[][]; x: number; z: number; r: number; level: number; under: THREE.InstancedMesh | null; cars: ParkedCar[] }
 const held = new Set<Held>()
 /** where the near body gives way to the middle one, that to the speck, and that to nothing */
 const ENDS = [30, 110, 700]
@@ -176,19 +178,19 @@ export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
   const mat = carMaterial()
   const group = new THREE.Group()
   group.name = 'parked-cars'
-  const h: Held = { group, levels: [[], [], []], x: 0, z: 0, r: 0, level: 1, under: null, spots }
+  const h: Held = { group, levels: [[], [], []], x: 0, z: 0, r: 0, level: 1, under: null, cars: [] }
   for (const p of spots) { h.x += p.x / spots.length; h.z += p.z / spots.length }
   for (const p of spots) h.r = Math.max(h.r, Math.hypot(p.x - h.x, p.z - h.z))
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3(), c = new THREE.Color()
+  const m4 = new THREE.Matrix4(), c = new THREE.Color()
+  const under = new THREE.InstancedMesh(...underneath(), spots.length)
   KINDS.forEach((kind, k) => {
     const mine = spots.filter((p) => KINDS.findIndex((x) => frac(p.seed * 7.13) < x.share) === k)
     if (!mine.length) return
     for (let l = 0; l < 3; l++) {
       const im = new THREE.InstancedMesh(shapes![k][l], mat, mine.length)
       mine.forEach((p, i) => {
-        im.setMatrixAt(i, m4.compose(v.set(p.x, p.y, p.z), q.setFromEuler(e.set(p.roll ?? 0, p.yaw, p.pitch ?? 0)), one))
-        const u = frac(p.seed * 31.7)
-        im.setColorAt(i, c.setHex(PAINTS.find(([, share]) => u < share)![0]))
+        im.setMatrixAt(i, stand(p, m4))
+        im.setColorAt(i, c.setHex(paintOf(p.seed)))
       })
       im.computeBoundingSphere()
       im.castShadow = l < 2
@@ -198,9 +200,12 @@ export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
       h.levels[l].push(im)
       group.add(im)
     }
+    mine.forEach((spot, slot) => h.cars.push({
+      spot, kind: k, paint: paintOf(spot.seed), spec: kind.spec, mesh: h.levels[1][h.levels[1].length - 1], slot, gone: false,
+      draws: [...h.levels.map((l) => [l[l.length - 1], slot] as [THREE.InstancedMesh, number]), [under, spots.indexOf(spot)]],
+    }))
   })
-  const under = new THREE.InstancedMesh(...underneath(), spots.length)
-  spots.forEach((p, i) => under.setMatrixAt(i, m4.compose(v.set(p.x, p.y, p.z), q.setFromEuler(e.set(p.roll ?? 0, p.yaw, p.pitch ?? 0)), one)))
+  spots.forEach((p, i) => under.setMatrixAt(i, stand(p, m4)))
   under.computeBoundingSphere()
   under.name = 'parked-car:shade:face'
   under.userData.casts = false
@@ -208,8 +213,62 @@ export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
   h.under = under
   group.add(under)
   held.add(h)
+  // a street that is built again does not bring back who has left it
+  if (away.size) for (const car of h.cars) if (away.has(keyOf(car.spot))) show(car, false)
   alongMemo = null
   return group
+}
+
+const place = { q: new THREE.Quaternion(), e: new THREE.Euler(0, 0, 0, 'YZX'), one: new THREE.Vector3(1, 1, 1), v: new THREE.Vector3() }
+/** where a parked car stands, as a matrix */
+export function stand(p: ParkedSpot, into: THREE.Matrix4): THREE.Matrix4 {
+  return into.compose(place.v.set(p.x, p.y, p.z), place.q.setFromEuler(place.e.set(p.roll ?? 0, p.yaw, p.pitch ?? 0)), place.one)
+}
+const paintOf = (seed: number): number => { const u = frac(seed * 31.7); return PAINTS.find(([, share]) => u < share)![0] }
+
+/* ---- leaving --------------------------------------------------------------------------------- */
+
+/** the places whose car is not in them, whatever is built there */
+const away = new Set<string>()
+const keyOf = (p: ParkedSpot) => `${p.x.toFixed(2)}|${p.z.toFixed(2)}`
+const NOTHING = new THREE.Matrix4().makeScale(0, 0, 0)
+const back = new THREE.Matrix4()
+function show(car: ParkedCar, on: boolean): void {
+  car.gone = !on
+  car.beside = false
+  for (const [im, i] of car.draws) { im.setMatrixAt(i, on ? stand(car.spot, back) : NOTHING); im.instanceMatrix.needsUpdate = true }
+}
+/** This one is no longer parked: it is drawn, and solid, somewhere else. */
+export function takeParked(car: ParkedCar): void {
+  away.add(keyOf(car.spot))
+  show(car, false)
+  alongMemo = null
+}
+/** It has been pushed about: is it still, more or less, at the kerb? */
+export function setBeside(car: ParkedCar, on: boolean): void {
+  if (!!car.beside === on) return
+  car.beside = on
+  alongMemo = null
+}
+/** Its place has it again: the car that stands there now, or null where nothing is built. */
+export function returnParked(spot: ParkedSpot): ParkedCar | null {
+  const key = keyOf(spot)
+  if (!away.delete(key)) return null
+  alongMemo = null
+  for (const h of held) if (h.group.parent) for (const car of h.cars) if (car.gone && keyOf(car.spot) === key) { show(car, true); return car }
+  return null
+}
+/** Every car standing within `r` of here. */
+export function parkedWithin(x: number, z: number, r: number, each: (car: ParkedCar) => void): void {
+  for (const h of held) {
+    if (!h.group.parent || Math.hypot(x - h.x, z - h.z) > h.r + r) continue
+    for (const car of h.cars) if (!car.gone && Math.hypot(x - car.spot.x, z - car.spot.z) < r) each(car)
+  }
+}
+/** The parked car drawn by this slot of this batch. */
+export function parkedAt(mesh: THREE.Object3D, slot: number): ParkedCar | null {
+  for (const h of held) if (h.levels[1].includes(mesh as THREE.InstancedMesh)) return h.cars.find((c) => c.mesh === mesh && c.slot === slot && !c.gone) ?? null
+  return null
 }
 
 /** who is parked along each road, for those driving by (game/traffic). A new object whenever that changes */
@@ -218,8 +277,8 @@ export function parkedAlong(): Map<string, { s: number; o: number }[]> {
   for (const h of held) if (!h.group.parent) { held.delete(h); alongMemo = null }
   if (alongMemo) return alongMemo
   alongMemo = new Map()
-  for (const h of held) for (const { kerb } of h.spots) {
-    if (!kerb) continue
+  for (const h of held) for (const { spot: { kerb }, gone, beside } of h.cars) {
+    if (!kerb || (gone && !beside)) continue
     const l = alongMemo.get(kerb.road)
     if (l) l.push(kerb); else alongMemo.set(kerb.road, [kerb])
   }
@@ -230,7 +289,7 @@ export function parkedAlong(): Map<string, { s: number; o: number }[]> {
 export function parkedNear(x: number, z: number, m: number): boolean {
   for (const h of held) {
     if (!h.group.parent || Math.hypot(x - h.x, z - h.z) > h.r + m) continue
-    if (h.spots.some((p) => Math.hypot(x - p.x, z - p.z) < m)) return true
+    if (h.cars.some((c) => !c.gone && Math.hypot(x - c.spot.x, z - c.spot.z) < m)) return true
   }
   return false
 }

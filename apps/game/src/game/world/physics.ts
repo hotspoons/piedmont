@@ -119,6 +119,10 @@ export interface WorldPhysics {
    */
   readonly breakables: Breakables
   onBreak(fn: (e: BreakEvent) => void): () => void
+  /** a catalogued prop, by the slot that draws it, stops being solid where it stands, or is so again */
+  setPropSolid(mesh: THREE.Object3D, instance: number, on: boolean): void
+  /** which slot draws the prop this collider stands for */
+  propOf(collider: number): { mesh: THREE.Object3D; instance: number } | null
   /**
    * The nearest catalogued prop whose kind contains one of `include` and none of `exclude`.
    *
@@ -173,6 +177,10 @@ export interface TrafficBody {
   wake: (massKg: number, gentle?: boolean) => void
   /** set its velocity outright, m/s (a woken car keeps the lane speed it had, not zero) */
   setVelocity: (vx: number, vy: number, vz: number) => void
+  /** stand it somewhere at once, by its foot: for a car that was parked there until now */
+  put: (x: number, y: number, z: number, q: { x: number; y: number; z: number; w: number }) => void
+  /** a loose body that was standing on its brakes flies and rolls from here on */
+  tumble: () => void
   /** back on rails: kinematic again, still, undamaged as far as the solver knows */
   rest: () => void
   /** in or out of the solver. A car 600 m away costs a broad-phase update a step for nothing */
@@ -439,7 +447,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         for (const p of propList()) {
           const k = at(p), old = have.get(k)
           // the same post in a new batch: what breaks off has to come out of the one that is drawn
-          if (old) { old.mesh = p.mesh; old.instance = p.instance } else { have.set(k, p); props.push(p) }
+          if (old) { old.mesh = p.mesh; old.instance = p.instance; old.off = false } else { have.set(k, p); props.push(p) }
         }
       }
       propsCount = count
@@ -456,8 +464,8 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     const want = new Set<number>()
     for (const { i } of near.slice(0, T.PHYS_PROP_BUDGET)) {
       want.add(i)
-      if (standing.has(i)) continue
       const p = props[i]
+      if (standing.has(i) || p.off) continue
       const collider = addStatic(phys, {
         kind: 'box',
         x: p.x, y: p.y, z: p.z,
@@ -762,7 +770,21 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         pose() {
           const t = body.translation()
           const r = body.rotation()
-          return { x: t.x, y: t.y - half.y, z: t.z, qx: r.x, qy: r.y, qz: r.z, qw: r.w }
+          // the foot is half a height down the car's OWN up: a car on its roof has it above
+          const ux = 2 * (r.x * r.y - r.w * r.z), uy = 1 - 2 * (r.x * r.x + r.z * r.z), uz = 2 * (r.y * r.z + r.w * r.x)
+          return { x: t.x - ux * half.y, y: t.y - uy * half.y, z: t.z - uz * half.y, qx: r.x, qy: r.y, qz: r.z, qw: r.w }
+        },
+        put(x, y, z, q) {
+          if (!alive) return
+          const ux = 2 * (q.x * q.y - q.w * q.z), uy = 1 - 2 * (q.x * q.x + q.z * q.z), uz = 2 * (q.y * q.z + q.w * q.x)
+          body.setTranslation({ x: x + ux * half.y, y: y + uy * half.y, z: z + uz * half.y }, false)
+          body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, false)
+        },
+        tumble() {
+          if (!alive || !loose) return
+          collider.setRestitution(0.3)
+          body.setAngularDamping(0.6)
+          body.setLinearDamping(0.05)
         },
         free() {
           if (!alive) return
@@ -791,6 +813,19 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
 
     breakables,
     onBreak: (fn) => breakables.onBreak(fn),
+
+    setPropSolid(mesh, instance, on) {
+      const i = (props ?? []).findIndex((p) => p.mesh === mesh && p.instance === instance)
+      if (i < 0) return
+      props![i].off = !on
+      standing.get(i)?.collider.setEnabled(on)
+      // one that streamed out meanwhile is looked for again
+      if (on && !standing.has(i)) propsAt = { x: Infinity, z: Infinity }
+    },
+    propOf(collider) {
+      for (const { rec, collider: c } of standing.values()) if (c.handle === collider) return rec.mesh && rec.instance !== undefined ? { mesh: rec.mesh, instance: rec.instance } : null
+      return null
+    },
 
     nearestProp(x, z, include = [], exclude = []) {
       props ??= firstProps()

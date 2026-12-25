@@ -3,6 +3,7 @@
 // with lamps that say what the driver is doing.
 import * as THREE from 'three'
 import { carGeometry, carKind, carLamps, carMaterial, carWheels, underneath } from '../../world/parkedcars'
+import type { CarSpec } from '../../world/carloft'
 import { defaultVehicle, type VehicleDoc } from '../vehicle/vehicles'
 
 /** the detail of the body, and how far off it gives way to the next */
@@ -24,7 +25,12 @@ const made = new Map<string, { object: THREE.Object3D; doc: VehicleDoc }>()
 
 /** one of them, as a model to clone: kind and paint as they are sold */
 export function streetCar(rand: () => number): { object: THREE.Object3D; doc: VehicleDoc } {
-  const { kind, paint, spec } = carKind(rand(), rand()), key = `${kind}|${paint}`
+  const { kind, paint, spec } = carKind(rand(), rand())
+  return streetCarOf(kind, paint, spec)
+}
+/** the same for one that is known: a parked car that is driven, or thrown, out of its place */
+export function streetCarOf(kind: number, paint: number, spec: CarSpec): { object: THREE.Object3D; doc: VehicleDoc } {
+  const key = `${kind}|${paint}`
   let m = made.get(key)
   if (m) return m
   const levels = LEVELS.map(([d], i) => carGeometry(kind, d, paint, i >= ROLLING))

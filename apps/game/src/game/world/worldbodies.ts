@@ -58,6 +58,8 @@ export interface PropRecord {
   /** which InstancedMesh and which slot, so a broken one can be taken out of the buffer */
   mesh?: THREE.InstancedMesh
   instance?: number
+  /** not solid here now: a parked car that has become a body of its own (game/traffic/loosecars.ts) */
+  off?: boolean
 }
 
 /**

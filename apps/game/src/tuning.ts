@@ -329,6 +329,8 @@ export let TRAFFIC_SIM_REACH_FADE = 40
  * a dynamic body plus a 130k-vertex mesh drawn at full detail, so a pile of hundreds was 13 fps.
  */
 export let TRAFFIC_WRECKS_MAX = 40
+/** parked cars knocked out of their places at once (game/traffic/loosecars.ts); past this the furthest is parked again */
+export let PARKED_LOOSE_MAX = 40
 /**
  * DENTS ARE MEMORY. A dented traffic car carries a private copy of its geometry — three copies of
  * its vertices plus GPU buffers, ~6-8 MB for a 130k-vertex reconstruction — and on a 4000-car
@@ -2599,6 +2601,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TRAFFIC_SIM_REACH_SPEED', () => TRAFFIC_SIM_REACH_SPEED, (v) => (TRAFFIC_SIM_REACH_SPEED = v), [5, 200], 5, 'eye speed (m/s) at which the reach bias is fully in'),
           tune('TRAFFIC_RESPAWN_M', () => TRAFFIC_RESPAWN_M, (v) => (TRAFFIC_RESPAWN_M = v), [50, 1000], 10, 'a car that ran off its road comes back at least this far away'),
           tune('TRAFFIC_WRECKS_MAX', () => TRAFFIC_WRECKS_MAX, (v) => (TRAFFIC_WRECKS_MAX = v), [1, 400], 1, 'loose wrecks at once; the oldest is recycled into traffic'),
+          tune('PARKED_LOOSE_MAX', () => PARKED_LOOSE_MAX, (v) => (PARKED_LOOSE_MAX = v), [1, 200], 1, 'parked cars rammed or blown out of their places at once; past this the furthest goes back'),
           tune('TRAFFIC_DENTS_MAX', () => TRAFFIC_DENTS_MAX, (v) => (TRAFFIC_DENTS_MAX = v), [0, 400], 1, 'dented cars at once (each holds its own copy of the mesh); the farthest are straightened'),
           tune('TRAFFIC_DENTS_KEEP_M', () => TRAFFIC_DENTS_KEEP_M, (v) => (TRAFFIC_DENTS_KEEP_M = v), [50, 3000], 50, 'a dent farther than this from the eye is released'),
         ],

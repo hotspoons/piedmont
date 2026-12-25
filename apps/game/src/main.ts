@@ -44,7 +44,8 @@ import { Sky } from './visuals/sky'
 import { Stars } from './visuals/stars'
 import { MilkyWay } from './visuals/milkyway'
 import { applyLevel, loadLevel, type LevelPlacement } from './game/world/level'
-import { TrafficLayer, type TrafficSpec } from './game/traffic/trafficlayer'
+import { TrafficLayer, type TrafficSpec, type TrafficCrashEvent, type TrafficHitEvent } from './game/traffic/trafficlayer'
+import { LooseCars, type Mover } from './game/traffic/loosecars'
 import { FixtureLayer, loadFixtures, settingsOf, type FixtureDoc } from './game/world/fixtures'
 import { EMPTY_POINTS, loadPoints, startOf, type Point, type PointsDoc } from './game/world/points'
 import { ZoneMarks } from './game/world/markers'
@@ -1219,6 +1220,8 @@ async function loadSite(slug: string) {
   stopProgram()
   traffic?.dispose()
   traffic = null
+  loose?.dispose()
+  loose = null
   missiles?.dispose()
   missiles = null
   gun?.dispose()
@@ -1395,6 +1398,10 @@ async function loadSite(slug: string) {
     get traffic() {
       return traffic
     },
+    /** the parked cars somebody has hit */
+    get loose() { return loose },
+    setDrive: (on: boolean) => setDrive(on),
+    boom,
     scene,
     camera,
     /** the analytic lamp pool (retro.ts), for probes of the FAKE lighting path */
@@ -2007,32 +2014,14 @@ async function buildTraffic(want: TrafficSpec): Promise<void> {
   // frame its first car is drawn (KHR_parallel_shader_compile where the driver has it)
   traffic.warm = (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) }
   // every hit on a car goes to whatever program is listening, in the program's frame (site metres)
-  traffic.onHit((ev) => {
-    if (!trafficHitFns.size) return
-    const info: TrafficHitInfo = { entity: ev.e, effect: ev.effect, force: ev.force, weapon: ev.weapon, at: { x: ev.at.x, y: -ev.at.z, z: ev.at.y } }
-    for (const fn of trafficHitFns) fn(info)
-  })
+  traffic.onHit(tellHit)
   /*
    * THE TRAFFIC'S CRASHES, placed where they happen, in each car's own voice, and rationed: a
    * pile-up reports hundreds of contacts a second and SFX_TRAFFIC_CRASH_PER_S of them are heard.
    * The player's own contacts are left to `watchPlayerImpacts`, which already plays them —
    * anything within three metres of the player's car is taken to be one of those.
    */
-  let crashTokens = 0
-  let crashTokensAt = performance.now()
-  traffic.onCrash((ev) => {
-    const now = performance.now()
-    crashTokens = Math.min(T.SFX_TRAFFIC_CRASH_PER_S, crashTokens + ((now - crashTokensAt) / 1000) * T.SFX_TRAFFIC_CRASH_PER_S)
-    crashTokensAt = now
-    if (crashTokens < 1) return
-    const c = crashSlot(ev.peak, T.CRASH_LIGHT_NS, T.CRASH_HEAVY_NS)
-    if (!c) return
-    const p = drive.car?.pos
-    if (p && Math.hypot(p.x - ev.at.x, p.z - ev.at.z) < 3) return
-    crashTokens -= 1
-    sfx.play(c.slot, { at: ev.at, gain: c.gain, scopes: [ev.sounds], ref: c.slot === 'crash.heavy' ? 25 : undefined })
-    if (c.glass) sfx.play('crash.glass', { at: ev.at, gain: 0.6, scopes: [ev.sounds] })
-  })
+  traffic.onCrash(hearCrash)
   try {
     const n = await traffic.load(site.manifest.slug, want, camera.position)
     // cars going about their day are not news
@@ -2042,6 +2031,51 @@ async function buildTraffic(want: TrafficSpec): Promise<void> {
   } catch (e) {
     toast(`traffic: ${String((e as Error).message ?? e)}`, 'warn', 8000)
   }
+}
+function tellHit(ev: TrafficHitEvent): void {
+  if (!trafficHitFns.size) return
+  const info: TrafficHitInfo = { entity: ev.e, effect: ev.effect, force: ev.force, weapon: ev.weapon, at: { x: ev.at.x, y: -ev.at.z, z: ev.at.y } }
+  for (const fn of trafficHitFns) fn(info)
+}
+let crashTokens = 0
+let crashTokensAt = 0
+function hearCrash(ev: TrafficCrashEvent): void {
+  const now = performance.now()
+  crashTokens = Math.min(T.SFX_TRAFFIC_CRASH_PER_S, crashTokens + ((now - crashTokensAt) / 1000) * T.SFX_TRAFFIC_CRASH_PER_S)
+  crashTokensAt = now
+  if (crashTokens < 1) return
+  const c = crashSlot(ev.peak, T.CRASH_LIGHT_NS, T.CRASH_HEAVY_NS)
+  if (!c) return
+  const p = drive.car?.pos
+  if (p && Math.hypot(p.x - ev.at.x, p.z - ev.at.z) < 3) return
+  crashTokens -= 1
+  sfx.play(c.slot, { at: ev.at, gain: c.gain, scopes: [ev.sounds], ref: c.slot === 'crash.heavy' ? 25 : undefined })
+  if (c.glass) sfx.play('crash.glass', { at: ev.at, gain: 0.6, scopes: [ev.sounds] })
+}
+
+/** the parked cars somebody has hit: bodies of their own, with or without traffic about (game/traffic/loosecars.ts) */
+let loose: LooseCars | null = null
+let looseFor: object | null = null
+function looseCars(): LooseCars | null {
+  if (loose && looseFor === physics) return loose
+  loose?.dispose()
+  loose = physics ? new LooseCars(physics) : null
+  looseFor = physics
+  if (loose) { scene.add(loose.group); loose.onHit(tellHit); loose.onCrash(hearCrash) }
+  return loose
+}
+/** Before the physics steps: who is about to be run into has a body by then. */
+function tickLoose(dt: number): void {
+  const l = looseCars()
+  if (!l || !physics) return
+  const movers: Mover[] = []
+  if (drive.on && drive.car instanceof RapierCar && !rig.on) {
+    const p = drive.car.pos, v = physics.phys.world.getRigidBody(drive.car.bodyHandle)?.linvel()
+    if (v) movers.push({ x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, r: 1 })
+  }
+  traffic?.movers((x, y, z, vx, vz) => movers.push({ x, y: y + 0.6, z, vx, vz, r: 1.6 }))
+  l.tick(dt, camera.position, movers, lightsLevel())
+  if (traffic) { const s: { x: number; y: number }[] = []; l.each((x, z) => s.push({ x, y: -z })); traffic.strays = s }
 }
 /** what the player fires (M), and the bang where it lands */
 let missiles: MissileLayer | null = null
@@ -2176,7 +2210,7 @@ function fireGun(dt: number): void {
       // a round that lands on a car knocks it loose and shoves it; one on a soft prop breaks it
       onHit: ({ at, dir }) => {
         const w = weaponsNow()
-        if (traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage)) {
+        if (looseCars()?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage)) {
           sfx.play('gun.hit', { at })
         } else {
           physics?.explode(at, { radius: 0.8, impulse: 0.5, breakAt: 1 })
@@ -2204,7 +2238,8 @@ let lastPlayerCrashAt = 0
  */
 function boom(at: { x: number; y: number; z: number }, opts: { radius: number; impulse: number; lift?: number; breakAt?: number; damage?: number; weapon?: string }): number {
   // the traffic first, and with no physics too: a car on rails can still swerve
-  const cars = traffic?.blast(at, opts.radius, opts.impulse, opts.lift, { damage: opts.damage, weapon: opts.weapon }) ?? 0
+  const how = { damage: opts.damage, weapon: opts.weapon }
+  const cars = (traffic?.blast(at, opts.radius, opts.impulse, opts.lift, how) ?? 0) + (looseCars()?.blast(at, opts.radius, opts.impulse, opts.lift, how) ?? 0)
   // under the test rig the player's own body feels nothing: it fires every half second at the
   // car in front, and a blast under its own bonnet would end the drive it exists to repeat
   const exclude = rig.on && rig.shield && drive.car instanceof RapierCar ? drive.car.bodyHandle : undefined
@@ -2252,7 +2287,10 @@ function ensureMissiles(): MissileLayer | null {
         // a 0.45 m ball: fat enough to catch a car it grazes, thin enough to clear the road it
         // is launched 0.7 m above — a 0.9 m one touched the ground at the muzzle and landed there
         const toi = physics!.sweepHit(from, d, len, 0.45, mine)
-        return toi === null ? null : from.clone().addScaledVector(d, toi)
+        // a parked car has a box only near the player, and a missile goes further than that
+        const t = looseCars()?.along(from, to, 0.45) ?? null, far = t === null ? null : t * len
+        const first = toi === null ? far : far === null ? toi : Math.min(toi, far)
+        return first === null ? null : from.clone().addScaledVector(d, first)
       },
       groundAt: (x, z) => site?.groundAt(x, z) ?? null,
       lowerAt: (x, z) => site?.physGroundAt(x, z) ?? null,
@@ -4688,6 +4726,7 @@ function frame() {
     } else traffic.player = null
     traffic.tick(real, camera.position)
   }
+  if (!paused) tickLoose(real)
   fpMark('traffic')
   if (game && !paused) {
     game.tick(real)
@@ -5281,6 +5320,10 @@ registerBridgeContext({
   /** the level's traffic layer, or null: `count`, `problems`, `zones`, `entities`, `tick(dt, eye)` */
   get traffic() {
     return traffic
+  },
+  /** the parked cars somebody has hit */
+  get loose() {
+    return loose
   },
   /** the level's program run, or null: `goalText`, `score`, `outcome`, `error`, `messages` */
   get game() {

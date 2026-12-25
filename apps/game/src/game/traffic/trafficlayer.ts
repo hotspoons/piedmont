@@ -1015,15 +1015,31 @@ export class TrafficLayer {
     }
   }
   private near = (x: number, y: number) => this.inSim(x, y)
-  /** the player, ahead in a car's own lane */
+  /** what else lies about on the road, in the site frame: parked cars somebody has thrown there (loosecars.ts) */
+  strays: { x: number; y: number }[] = []
+  /** the player, or a stray, ahead in a car's own lane: the nearer of them */
   private seePlayer = (x: number, y: number, yaw: number, speed: number) => {
-    const p = this.player
-    if (!p) return null
+    let best = this.player ? this.ahead(this.player, x, y, yaw, speed) : null
+    for (const s of this.strays) {
+      const o = this.ahead({ ...s, vx: 0, vy: 0, length: 3.4 }, x, y, yaw, speed, 1.95)
+      if (o && (!best || o.gap < best.gap)) best = o
+    }
+    return best
+  }
+  /** loose cars and their velocities, in the world frame: what may run into somebody parked */
+  movers(each: (x: number, y: number, z: number, vx: number, vz: number) => void): void {
+    for (const s of this.shown) {
+      if (!s.body || !(s.wrecked || (s.shuntT ?? -1) >= 0)) continue
+      const v = s.body.state(), p = s.mesh.position
+      each(p.x, p.y, p.z, v.vx, v.vz)
+    }
+  }
+  private ahead(p: { x: number; y: number; vx: number; vy: number; length: number }, x: number, y: number, yaw: number, speed: number, wide = T.LANE_WIDTH * 0.75) {
     const dx = p.x - x, dy = p.y - y
     if (dx * dx + dy * dy > 90 * 90) return null
     const cos = Math.cos(yaw), sin = Math.sin(yaw), along = dx * cos + dy * sin
     // a lane and a half wide, so a car straddling the line still counts
-    if (along <= 0 || Math.abs(-dx * sin + dy * cos) > T.LANE_WIDTH * 0.75) return null
+    if (along <= 0 || Math.abs(-dx * sin + dy * cos) > wide) return null
     return { gap: Math.max(0, along - p.length / 2 - 2.2), dv: speed - (p.vx * cos + p.vy * sin) }
   }
 
