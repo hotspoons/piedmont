@@ -78,9 +78,21 @@ BRIDGE_TAPER = 10.0     # stripEdgeLimitAt: the parapet limit fades in over this
 PARAPET = 1.0           # "the parapets in the structures pass stand 0.6 m outside the pavement"
 ST_STEP = 5.0           # a station every 5 m
 ST_CELL = 20.0          # the station hash cell, and the 7x7 walk edgeDistance does over it
-ROAD_LIFT = 0.4         # every spline is the road surface + 0.4 (toWorld(x, y, z + 0.4))
+#: GRADE_REV 2 (written to `layers.pyramid`, with the lift): what the viewer has to do to agree with
+#: this raster. Rev 1, a bake without the key, is a 0.4 m lift, a 0.6-7 m verge and the nearest
+#: carriageway's height alone.
+GRADE_REV = 2
+ROAD_LIFT = 0.1         # every spline is the measured road surface + this (scene.ts ROAD_LIFT)
 SURFACE_DROP = 0.02     # ... and the ground under the pavement is e.y - 0.02
-BLEND_LO, BLEND_HI = 0.6, 7.0
+#: the ground is the road's out to BLEND_LO past the pavement and the DEM's from BLEND_HI. The flat
+#: part has to be about a raster pixel wide (2.4 m at z14), or a bilinear read AT the pavement edge
+#: already has some of the bank in it.
+BLEND_LO, BLEND_HI = 2.0, 8.0
+DECK_EDGE_M = 0.6       # a branch's deck keeps its height this far past the pavement, then the ground is the earth
+#: how far past a pavement's edge that road still has a say in its neighbour's height (surface_field)
+MEET_REACH_M = 4.0
+#: carriageways further apart than this in height are two levels, not one surface
+LEVEL_LO, LEVEL_HI = 1.5, 3.0
 MEET_NEAR_M = 6.0       # a junction node must be within 6 m of a raw vertex to meet there
 HOME_M = 1000.0
 #: a deck is at least this many stations (5 m each) long; a gap in one up to this many is not a gap
@@ -201,6 +213,13 @@ def two_way_of(oneway, highway) -> bool:
     if oneway == "no":
         return True
     return (highway or "") not in ONE_WAY_CLASSES
+
+
+def precedence_class(highway) -> float:
+    """RANK, with a link half a place under the class it belongs to: a ramp yields to its road."""
+    hw = highway or ""
+    link = hw.endswith("_link")
+    return RANK.get(hw[: -len("_link")] if link else hw, 9) + (0.5 if link else 0.0)
 
 
 # --- the curves (three.js CatmullRomCurve3, 'centripetal', and the long-spine polyline) ---------
@@ -390,6 +409,7 @@ class Stations:
     off: np.ndarray = field(default_factory=lambda: np.zeros(0))
     who: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))
     y: np.ndarray = field(default_factory=lambda: np.zeros(0))       # NaN where the curve answers
+    dy: np.ndarray = field(default_factory=lambda: np.zeros(0))      # a driveway station's own slope, m per m
     elev: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
     order: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))  # insertion order
 
@@ -547,11 +567,15 @@ class RoadModel:
                 continue  # "a road shorter than a metre is not a road"
             lanes = branch_lanes(br.get("lanes"))
             two_way = two_way_of(br.get("oneway"), br.get("highway"))
-            half = paved_width(lanes, two_way, is_kerbed(br.get("highway")), k) / 2
-            self.branches.append({"br": br, "raw": raw, "curve": curve, "half": half, "dirty": False})
+            kerbed = is_kerbed(br.get("highway"))
+            half = paved_width(lanes, two_way, kerbed, k) / 2
+            # the asphalt of a one-way carriageway is off its centreline (props.pavedOffset), for a
+            # branch exactly as for the spine: without it the ground stood 0.9 m to one side of the road
+            off = paved_offset(two_way, kerbed, k)
+            self.branches.append({"br": br, "raw": raw, "curve": curve, "half": half, "off": off, "dirty": False})
         for b in self.branches:
             who = len(self.roads)
-            self.roads.append(_Road(who, b["curve"], lambda s, h=b["half"]: np.full(len(np.atleast_1d(s)), h), lambda s: np.zeros(len(np.atleast_1d(s))), b["br"].get("name") or b["br"].get("ref") or "branch"))
+            self.roads.append(_Road(who, b["curve"], lambda s, h=b["half"]: np.full(len(np.atleast_1d(s)), h), lambda s, o=b["off"]: np.full(len(np.atleast_1d(s)), o), b["br"].get("name") or b["br"].get("ref") or "branch"))
 
     # --- ROADS MEET AT THE SAME HEIGHT (scene.ts meetOne, run once over the whole network) -----
     def _meet_junctions(self) -> None:
@@ -678,6 +702,7 @@ class RoadModel:
             setattr(st, n, np.concatenate(arrs) if arrs else np.zeros(0))
         st.who = st.who.astype(int)
         st.elev = st.elev.astype(bool)
+        st.dy = np.zeros(len(st.x))
         # A DECK IS A RUN, NOT A COIN TOSS. Route 3 rides a 3 m embankment for kilometres, and
         # OVERPASS_CLEAR_M is 3 m: against the 1 m DEM the flag flips station by station along it
         # (measured 2026-10-09: the stations behind the old bake's disagreements sat 2.9–4.0 m up),
@@ -787,7 +812,7 @@ class RoadModel:
         self._append_stations(rows, y=None, elev=False)
         self.bulb_count = len(rows)
 
-    def _append_stations(self, rows, y, elev: bool) -> None:
+    def _append_stations(self, rows, y, elev: bool, dy=None) -> None:
         if not rows:
             return
         a = np.asarray(rows, dtype=float)
@@ -798,6 +823,7 @@ class RoadModel:
         st.s = np.concatenate([st.s, a[:, 4]]); st.half = np.concatenate([st.half, a[:, 5]])
         st.off = np.concatenate([st.off, a[:, 6]]); st.who = np.concatenate([st.who, a[:, 7].astype(int)])
         st.y = np.concatenate([st.y, np.full(len(a), np.nan) if y is None else np.asarray(y, dtype=float)])
+        st.dy = np.concatenate([st.dy, np.zeros(len(a)) if dy is None else np.asarray(dy, dtype=float)])
         st.elev = np.concatenate([st.elev, np.full(len(a), elev, dtype=bool)])
         st.order = np.concatenate([st.order, n0 + np.arange(len(a))])
 
@@ -810,7 +836,7 @@ class RoadModel:
             return
         # the flare test asks edgeDistance of the carriageways and bulbs laid so far — index them now
         self._index()
-        rows, ys = [], []
+        rows, ys, dys = [], [], []
         MOUTH = 11.0
         for coords, width, flare in ribbons:
             pts = _to_world(coords)
@@ -863,7 +889,10 @@ class RoadModel:
                         hw = half + f * f * half * 1.5
                 rows.append((pts[i, 0], pts[i, 2], dx / n, dz / n, 0.0, hw + 0.4, 0.0, WHO_DRIVEWAY))
                 ys.append(g[i])
-        self._append_stations(rows, y=np.asarray(ys), elev=False)
+                # its slope, so the ground follows the ribbon between two points instead of stepping
+                i0, i1 = max(0, i - 1), min(len(pts) - 1, i + 1)
+                dys.append((g[i1] - g[i0]) / (run[i1] - run[i0]) if run[i1] - run[i0] > 0.5 else 0.0)
+        self._append_stations(rows, y=np.asarray(ys), elev=False, dy=np.asarray(dys))
         self.driveway_count = len(rows)
 
     # --- the index ------------------------------------------------------------------------------
@@ -876,8 +905,28 @@ class RoadModel:
         # what edgeDistance reads per carriageway: the (re)curved spline, by `who`
         self.curves = [r.curve for r in self.roads]
         self.road_count = len(self.roads)
+        self.order_of = self._precedence()
         # bridges on the primary: the strip's verge stops at the parapet across them
         self.bridges = [(float(b["s_start"]), float(b["s_end"])) for b in (self.m.get("structures") or []) if b.get("kind") == "bridge"]
+
+    def _precedence(self) -> np.ndarray:
+        """`who` -> its place in the order of precedence, 0 the highest; the last place is a driveway's.
+
+        The spine, then by class (a link under the class it serves), then the longer road, then the
+        id. scene.ts `precedenceKey` sorts by the same key, so both agree who yields to whom.
+        """
+        keys = []
+        for r in self.roads:
+            if r.who < self.branch_who0:
+                keys.append((-1.0, float(r.who), "", r.who))
+                continue
+            br = self.branches[r.who - self.branch_who0]["br"]
+            keys.append((precedence_class(br.get("highway")), -float(br.get("length_m") or 0), str(br.get("id") or ""), r.who))
+        out = np.zeros(len(self.roads) + 1, dtype=int)
+        for place, key in enumerate(sorted(keys)):
+            out[key[3]] = place
+        out[-1] = len(self.roads)
+        return out
 
     def strip_edge_limit_at(self, s) -> np.ndarray:
         """scene.stripEdgeLimitAt: VERGE, narrowing to the parapet across a bridge of the primary."""
@@ -916,7 +965,7 @@ class RoadModel:
         # 4 cells (80 m) can be in it. Prune further by the best possible d: the nearest station
         # by centre distance gives d <= dist_q; a candidate needs dist_p - band - half_p <= dist_q.
         dist_q, _ = self.tree.query(pts)
-        radius = np.minimum(dist_q + k.EDGE_BAND_M + self.max_half + 1e-6, 4 * ST_CELL * np.sqrt(2) + 1e-6)
+        radius = np.minimum(np.maximum(dist_q, 0) + k.EDGE_BAND_M + self.max_half + MEET_REACH_M + 1e-6, 4 * ST_CELL * np.sqrt(2) + 1e-6)
         cx = np.floor(x / ST_CELL)
         cz = np.floor(z / ST_CELL)
         scx = np.floor(st.x / ST_CELL)
@@ -954,33 +1003,80 @@ class RoadModel:
                 in_band = np.abs(along) <= k.EDGE_BAND_M
                 d = np.where(in_band, lat, np.hypot(ux, uz)) - st.half[si]
                 walk = (a + 3) * 7 + (b + 3)
-                order = np.lexsort((st.order[si], walk, d, qi))
-                qi_s = qi[order]
-                first = np.concatenate([[True], qi_s[1:] != qi_s[:-1]])
-                win = order[first]
-                q = qi[win]
-                out["d"][q] = d[win]
-                out["who"][q] = st.who[si[win]]
-                out["along"][q] = along[win]
-                out["s"][q] = st.s[si[win]]
-                out["y"][q] = st.y[si[win]]
-                self._road_heights(out, q, si[win], along[win])
+                # the nearest station of EACH carriageway, then the nearest carriageway of them
+                order = np.lexsort((st.order[si], walk, d, st.who[si], qi))
+                q_s, w_s = qi[order], st.who[si][order]
+                one = order[np.concatenate([[True], (q_s[1:] != q_s[:-1]) | (w_s[1:] != w_s[:-1])])]
+                q1, s1, d1, al1, wk1 = qi[one], si[one], d[one], along[one], walk[one]
+                near = np.lexsort((st.order[s1], wk1, d1, q1))
+                qn = q1[near]
+                win = near[np.concatenate([[True], qn[1:] != qn[:-1]])]
+                q = q1[win]
+                out["d"][q] = d1[win]
+                out["who"][q] = st.who[s1[win]]
+                out["along"][q] = al1[win]
+                y1, son1 = self._road_heights(s1, al1)
+                out["s"][q] = son1[win]
+                out["y"][q] = y1[win]
+                self._surface_field(out, q1, d1, y1, st.who[s1])
             start = end
         return out
 
-    def _road_heights(self, out: dict, q: np.ndarray, si: np.ndarray, along: np.ndarray) -> None:
-        """The road height HERE: the carriageway spline at the projected along-track metre."""
+    def _road_heights(self, si: np.ndarray, along: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The road height HERE, (y, s): the carriageway spline at the projected along-track metre."""
         st = self.st
         who = st.who[si]
+        y = st.y[si] + st.dy[si] * np.clip(along, -self.k.EDGE_BAND_M, self.k.EDGE_BAND_M)  # a driveway's own
+        s = st.s[si].copy()
         for w in np.unique(who):
             if w < 0:
-                continue  # a driveway carries its own height
+                continue
             m = who == w
             c = self.curves[int(w)]
             s_on = np.clip(st.s[si[m]] + along[m], 0.0, c.len)
             pos, _ = c.at(s_on)
-            out["y"][q[m]] = pos[:, 1]
-            out["s"][q[m]] = s_on
+            y[m] = pos[:, 1]
+            s[m] = s_on
+        return y, s
+
+    def _surface_field(self, out: dict, q: np.ndarray, d: np.ndarray, y: np.ndarray, who: np.ndarray) -> None:
+        """
+        ONE SURFACE WHERE ROADS MEET (scene.ts `surfaceField`): overwrite `out["y"]` with the blend.
+
+        `q, d, y, who` are one row per (point, carriageway). The nearest pavement used to answer
+        alone, so wherever two pavements met at different heights the ground had a wall along the
+        line where the winner changed. Now every carriageway whose edge is within MEET_REACH_M has a
+        say that fades with distance, and a road has NO say on the pavement of one that outranks
+        it: the through road keeps its cross-section and the side road ramps to its edge over
+        those four metres, which is how a real junction is built. Levels (LEVEL_LO..HI apart from the
+        nearest) are not blended: a bridge is not part of the road under it.
+        """
+        reach = MEET_REACH_M
+        d_near = np.maximum(out["d"][q], 0.0)
+        dp = np.maximum(d, 0.0)
+        level = 1.0 - smoothstep(np.abs(y - out["y"][q]), LEVEL_LO, LEVEL_HI)
+        keep = (dp - d_near < reach) & (level > 0)
+        q, d, y, who, dp, d_near, level = q[keep], d[keep], y[keep], who[keep], dp[keep], d_near[keep], level[keep]
+        rank = self.order_of[np.where(who < 0, len(self.order_of) - 1, who)]
+        order = np.lexsort((rank, q))
+        q, y, dp, d_near, level, d = q[order], y[order], dp[order], d_near[order], level[order], d[order]
+        if len(q) < 2:
+            return
+        w = (1.0 - (dp - d_near) / reach) ** 2 * level
+        # what every road yields to the ones above it: the running product along each point's rows
+        gives = 1.0 - level * (1.0 - smoothstep(d, 0.0, reach))
+        first = np.concatenate([[True], q[1:] != q[:-1]])
+        place = np.arange(len(q)) - np.maximum.accumulate(np.where(first, np.arange(len(q)), 0))
+        left = np.ones(len(q))
+        for p in range(1, int(place.max()) + 1):
+            i = np.flatnonzero(place == p)
+            left[i] = left[i - 1] * gives[i - 1]
+        w = w * left
+        n = len(out["y"])
+        tw = np.bincount(q, w, minlength=n)
+        ty = np.bincount(q, w * y, minlength=n)
+        ok = tw > 1e-9
+        out["y"][ok] = ty[ok] / tw[ok]
 
     # --- THE GROUND IS A FORMULA (scene.gradedHeight) ------------------------------------------
     def graded_height(self, x, z, dem_up, grade: bool = True) -> np.ndarray:
@@ -1004,7 +1100,7 @@ class RoadModel:
         lim = self.strip_edge_limit_at(s)
         ok &= ~(primary & (d > lim))
         # ... and the spine's ground must not climb to a crossing BRANCH's deck
-        ok &= ~(~primary & (d > BLEND_LO) & ((y - dem) > k.OVERPASS_CLEAR_M))
+        ok &= ~(~primary & (d > DECK_EDGE_M) & ((y - dem) > k.OVERPASS_CLEAR_M))
         t = smoothstep(d, BLEND_LO, BLEND_HI)
         ramp = np.where(primary, 0.6, 2.4)
         lift = np.where(d > 0, k.GRASS_LIFT_M * np.minimum(1.0, d / ramp), 0.0)

@@ -499,6 +499,10 @@ def _bake_serial(site_dir, web, frame, zmax: int | None = None, zmin: int | None
         # `graded` is the viewer's switch: physGroundAt and the strips read the raster directly
         # and the deck tests ask `bareAt`. An old bake has no flag and grades at run time as before.
         out_block["graded"] = True
+        from . import grade
+
+        out_block["grade_rev"] = grade.GRADE_REV
+        out_block["road_lift_m"] = grade.ROAD_LIFT
         out_block["graded_levels"] = sorted(grade_z)
         out_block["grade_ms"] = round(grade_ms)
     return out_block
