@@ -1,33 +1,29 @@
-// Trees in two levels of detail.
+// The trees near the eye: real models, grown by flora/treegen.ts.
 //
-//   far   one instanced lollipop per canopy cell (props.ts treesFromCanopy) — tens of thousands
-//   near  ez-tree procedural trees (MIT, @dgreenheck/ez-tree): textured bark, billboard leaves —
-//         a few hundred, re-assigned to the trees nearest the camera every half second
+// Every tree has a MEASURED height from the lidar canopy, and the model is scaled to it. What it IS
+// comes from the bake where the bake knows (LANDFIRE class and FIA mix per 30 m pixel, world/flora.ts)
+// and from a regional list where it does not (flora/mix.ts); whether it wears its open-grown or its
+// stand-grown shape comes from how many trees stand round it.
 //
-// Every tree has a MEASURED height from the lidar canopy; the near model is scaled so its crown top
-// lands at that height.
-//
-// SPECIES, since 2026-09-21, is measured too. It used to be a documented stand-in — `pickVariant`
-// sorted a fixed five presets (oak, ash, aspen) by canopy height alone, so Acadia's spruce-fir and
-// Big Sur's redwoods both came out as a Maryland oak wood, and there was no conifer variant at all.
-// Now the bake (`bake/piedmont_bake/flora.py`) hands over, per 30 m pixel, the LANDFIRE
-// vegetation class and a ranked species mix with weights, and species.ts turns a genus into a
-// silhouette. The height is still an input — it chooses between the large and small build of a
-// silhouette, and it weights the draw toward the species whose measured canopy height it matches —
-// but it is no longer the only one.
-//
-// Two properties of the old code are kept exactly:
-//   * a tree keeps its identity across frames, because the draw is a stable hash of its index;
+// Two properties are load-bearing:
+//   * a tree keeps its identity across frames, because the draw is a stable hash of where it stands;
 //   * an adjustment area's `species` override still wins over the data.
+//
+// NOTHING HERE SWITCHES A TREE. flora/lodmath.ts gives each tree a continuous share of leaf cards,
+// worked out in the shader. Mesh or card is decided here, once per crossing: the tree gets a stamp,
+// the mesh and the card both read it, and they change hands over FADE_S seconds.
 import * as THREE from 'three'
-import { leafShadowDepth, linearShadowDepth } from '../visuals/shading'
-import { installRoadClip } from '../visuals/roadcover'
-import { injectLeafTranslucency } from '../visuals/leaves'
+import { BY_ID, forestForm, SPECIES, type Species } from '../flora/catalog'
+import { MESH_SHADOW_BOX, type ImpostorSource } from '../flora/impostor'
+import { leafSheet, type LeafSheet } from '../flora/leafatlas'
+import { boxSees, bucketFor, BUCKETS, CARD, FADE_S, JITTER, keepAt, lodUniforms, lodView, MESH, plantHash, publishLod, SHADOW_SWAP, shadowKeep, sphereSeen, stepFade, SWAP, swapDistance } from '../flora/lodmath'
+import { draw, heaviest, idFor, regionFor, type Mix } from '../flora/mix'
+import { rampFor, writeRow } from '../flora/palette'
+import { plantMaterials, plantUniforms, type PlantMaterials } from '../flora/plantmaterial'
+import { growPlant, type Plant, type TreeForm } from '../flora/treegen'
 import { Budget } from './budget'
-import { Tree } from '@dgreenheck/ez-tree'
-import { Flora, type FloraSpecies, type SpeciesWeight } from './flora'
-import { ARCHETYPES, archetypeFor, optionsFor, type Archetype, type LeafKind } from './species'
-import { greyscaleTexture, type SeasonLook } from '../visuals/season'
+import type { Flora } from './flora'
+import type { Season, SeasonLook } from '../visuals/season'
 import * as T from '../tuning'
 import { TREE_BUDGET } from './treebudget'
 
@@ -36,6 +32,8 @@ export interface TreeRecord {
   z: number // world Z (south, = -north)
   y: number // ground
   h: number // canopy height, m
+  /** a catalogue id: a surveyed tree (world/streettrees.ts) is what its tags say */
+  kind?: string
   species?: 'oak' | 'ash' | 'aspen' | 'pine' // an adjustment area's override; undefined = from the bake
   /** canopy cell that grew this tree. A patch replant keeps the slot, so the index stays put. */
   ci?: number
@@ -45,177 +43,27 @@ export interface TreeRecord {
 }
 
 interface Variant {
-  name: string
-  archetype: Archetype
-  leaf: LeafKind
-  branches: THREE.InstancedMesh
-  leaves: THREE.InstancedMesh
-  leavesFull: THREE.InstancedMesh // the sparse (density<1) leaf set is a second geometry with fewer leaves
-  leavesSparse: THREE.InstancedMesh
-  /** the canopy a tree wears beyond `TREE_LEAF_LOD_M`: a few big leaves instead of many small ones */
-  leavesFar: THREE.InstancedMesh
-  nativeHeight: number
-  leafMat: THREE.MeshLambertMaterial
-  srcMap: THREE.Texture | null
-  grey: boolean
+  id: string
+  species: Species
+  habit: 'open' | 'forest'
+  row: number
+  plant: Plant
+  materials: PlantMaterials
+  /** one draw a bucket for the picture, and another for the sun, which sees other trees and fewer leaves */
+  draws: Draw[]
+  /** by sun box, then bucket */
+  casts: Draw[][]
 }
+/** wood and leaves, sharing one buffer of matrices */
+interface Draw { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; fade: THREE.InstancedBufferAttribute; n: number; cap: number }
 
-/** The five that stood here before there was any species data: a mid-Atlantic hardwood wood. */
-const FALLBACK = ['oak', 'hardwood', 'aspen', 'oak-large', 'hardwood-small']
+/** what a caster wears in the picture, where it is never drawn: its own depth material does its work */
+const CASTER = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false })
 
-/**
- * Which silhouettes to build for this site.
- *
- * Building an ez-tree variant costs a full procedural generate (twice — the full and the thinned
- * leaf set), so the list has to be short. It is chosen by AREA-WEIGHTED BASAL AREA: every EVT class
- * in the road band contributes its species mix scaled by its share of the ground, the species are
- * mapped to silhouettes, and the heaviest `limit` silhouettes are built. A road band that is 20 %
- * red spruce and 14 % paper birch gets a spruce and a birch; one that is 36 % coastal-plain
- * hardwood gets oaks.
- */
-export function paletteFor(flora: Flora | null, heights: number[] = [], limit = 6): Archetype[] {
-  const byId = new Map(ARCHETYPES.map((a) => [a.id, a]))
-  // F6 → trees → palette: force one archetype everywhere (to look at one species), and cap how
-  // many the site's own mix may produce
-  if (T.TREE_SPECIES >= 0) return [ARCHETYPES[Math.min(ARCHETYPES.length - 1, Math.round(T.TREE_SPECIES))]]
-  limit = Math.max(1, Math.min(limit, Math.round(T.TREE_SPECIES_LIMIT)))
-  if (!flora) return FALLBACK.map((id) => byId.get(id)!).filter(Boolean)
-  const weight = new Map<string, number>()
-  const add = (a: Archetype, w: number) => weight.set(a.id, (weight.get(a.id) ?? 0) + w)
-  // The palette is asked at SEVERAL heights, because a species has more than one build and which
-  // one a tree gets depends on how tall that tree is. Asking once at the species' mean height put
-  // only `oak-large` in Chesterfield Road's palette, so every oak under 22 m — the understorey and
-  // the young edge — was drawn as a 28 m open-grown oak. The heights are this site's own
-  // canopy quartiles, so the question asked is "what silhouettes do the trees that are actually
-  // here need", not "what does the average tree of this species look like".
-  const hs = heights.length ? heights : [12, 18, 26]
-  for (const c of flora.classes) {
-    if (c.lifeform !== 'Tree' || !c.species) continue
-    for (const s of c.species) {
-      const sp = flora.block.canopy.ref[s.key]
-      if (!sp) continue
-      for (const h of hs) add(archetypeFor(sp, Flora.isBroadleafEvergreen(c), h), (s.weight * c.share) / hs.length)
-    }
-  }
-  if (!weight.size) return FALLBACK.map((id) => byId.get(id)!).filter(Boolean)
-  const ranked = [...weight.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => byId.get(id)!).filter(Boolean)
-  const out = ranked.slice(0, limit)
-  // a wood with nothing small in it reads as a plantation; keep one understorey build if the
-  // dominant silhouettes are all full-height and there is room
-  if (out.length < limit && !out.some((a) => a.id.endsWith('-small'))) out.push(byId.get('hardwood-small')!)
-  return out
-}
-
-function buildVariant(a: Archetype, capacity: number, h: number): Variant {
-  const t = new Tree()
-  t.loadFromJson(optionsFor(a, h))
-  // the presets carry ~20k leaf vertices a tree; with hundreds of instances that is the whole
-  // frame budget. Half the leaves, a third bigger, reads the same from the road.
-  const fullCount = Math.max(4, Math.round(t.options.leaves.count * 0.5))
-  t.options.leaves.count = fullCount
-  t.options.leaves.size *= 1.3
-  t.generate()
-  t.branchesMesh.geometry.computeBoundingBox()
-  t.leavesMesh.geometry.computeBoundingBox()
-  const top = Math.max(t.branchesMesh.geometry.boundingBox!.max.y, t.leavesMesh.geometry.boundingBox!.max.y)
-  const branches = new THREE.InstancedMesh(t.branchesMesh.geometry, t.branchesMesh.material, capacity)
-  // ez-tree's leaf material patches the vertex shader for wind; under instancing the leaves did not
-  // draw at all. A plain material with the same leaf texture and alpha test does. The texture is
-  // swapped for a greyscale mask on the first season change so the season tint IS the colour.
-  const src = t.leavesMesh.material as THREE.MeshPhongMaterial
-  /*
-   * LAMBERT, NOT STANDARD, and it is the single biggest frame-time decision in this app.
-   *
-   * Every leaf is an alpha-tested card, and the discard means the GPU shades every card fragment
-   * before it can reject it — so the cost of a canopy is its screen area times the price of the
-   * fragment shader, many layers deep. Measured on Rich's machine, stopped in the woods on
-   * arrowhead at 2560 × 1323: the same leaves with `MeshStandardMaterial` (roughness 0.9,
-   * metalness 0 — which is to say, Lambert with a PBR shader wrapped round it) cost 41.5 ms a
-   * frame; with `MeshLambertMaterial` 22.7 ms. Nothing else that was tried came close: single-sided
-   * cards saved 15 ms and lost half the leaves, a depth pre-pass made it worse, and halving the
-   * pixel count saved what halving the pixel count saves. A leaf has no specular worth the money.
-   */
-  const leafMat = new THREE.MeshLambertMaterial({ map: src.map, color: src.color, side: THREE.DoubleSide, alphaTest: 0.5 })
-  // backlit, a leaf glows with the light it lets through (W3b, visuals/leaves.ts; LEAF_TRANS)
-  injectLeafTranslucency(leafMat)
-  /*
-   * BARK AND GROUND GET THE ROAD MASK; LEAVES DO NOT, and that is the whole point of the mask.
-   *
-   * It exists so a trunk or a rock does not stand in the lane where the station distance and the
-   * asphalt disagree. A crown arcing over the lane from a tree beside it is the picture, not the
-   * bug — and clipping the leaf material cut a hole in the canopy over every road instead. Bark
-   * keeps it; the near leaves, the far canopy and the impostors are all one leaf material and all
-   * come off it here (Rich, 2026-10-03).
-   */
-  installRoadClip(t.branchesMesh.material as THREE.Material)
-  const leavesFull = new THREE.InstancedMesh(t.leavesMesh.geometry, leafMat, capacity)
-  // a thinner canopy for spring and autumn: same tree, a third of the leaves, same seed
-  const sparseGeo = t.leavesMesh.geometry.clone()
-  {
-    const t2 = new Tree()
-    t2.loadFromJson(optionsFor(a, h))
-    t2.options.leaves.count = Math.max(2, Math.round(fullCount * 0.35))
-    t2.options.leaves.size *= 1.3
-    t2.generate()
-    sparseGeo.copy(t2.leavesMesh.geometry)
-  }
-  const leavesSparse = new THREE.InstancedMesh(sparseGeo, leafMat, capacity)
-  leavesSparse.visible = false
-  /*
-   * THE FAR CANOPY, and this is where the frame budget was going.
-   *
-   * Measured on Rich's machine (arrowhead, 2560 × 1323, 700 near trees): hiding the leaf meshes
-   * took the frame from 22.7 ms to the display's 16.7 ms floor, while hiding the BRANCHES — which
-   * are five million triangles to the leaves' three — saved 2.2 ms. Leaves are dear per triangle
-   * because each one is an alpha-tested, double-sided card: the discard defeats early depth
-   * rejection, so every leaf behind every other leaf is shaded and thrown away. That cost scales
-   * with how many cards there are, not with how big they are — and at a hundred metres a tree is
-   * fifty pixels tall, where forty big leaves and four hundred small ones are the same picture.
-   *
-   * So a tree past `TREE_LEAF_LOD_M` wears this set: `TREE_FAR_LEAF_SHARE` of the leaves at
-   * `TREE_FAR_LEAF_SIZE` times the size, same seed, same silhouette. The material is shared, so
-   * the season tints all three canopies at once.
-   */
-  const farGeo = t.leavesMesh.geometry.clone()
-  {
-    const t3 = new Tree()
-    t3.loadFromJson(optionsFor(a, h))
-    t3.options.leaves.count = Math.max(2, Math.round(fullCount * T.TREE_FAR_LEAF_SHARE))
-    t3.options.leaves.size *= 1.3 * T.TREE_FAR_LEAF_SIZE
-    t3.generate()
-    farGeo.copy(t3.leavesMesh.geometry)
-  }
-  const leavesFar = new THREE.InstancedMesh(farGeo, leafMat, capacity)
-  for (const m of [branches, leavesFull, leavesSparse, leavesFar]) {
-    m.count = 0
-    m.frustumCulled = false
-    m.castShadow = true
-    m.receiveShadow = true
-    m.name = `near-tree:${a.id}`
-  }
-  // regrow throws these meshes away. Arming them here, not in a one-time scene walk, is what
-  // keeps a tree-detail change from silently dropping the shadows.
-  branches.customDepthMaterial = linearShadowDepth
-  const leafDepth = leafShadowDepth(leafMat.map, leafMat.alphaTest)
-  for (const m of [leavesFull, leavesSparse, leavesFar]) m.customDepthMaterial = leafDepth
-  leavesFar.name = `near-tree:${a.id}:far`
-  return { name: a.id, archetype: a, leaf: a.leaf, branches, leaves: leavesFull, leavesFull, leavesSparse, leavesFar, nativeHeight: Math.max(1, top), leafMat, srcMap: src.map, grey: false }
-}
-
-/**
- * How well a measured canopy height matches a species' measured height in this road band.
- *
- * Both numbers are lidar: `h` is the height of THIS tree from the CHM, `hm` is the mean CHM height
- * over the pixels where the bake found that species' basal area. So "a 40 m stem in a redwood mix
- * is a redwood and an 8 m one is a tanoak" is arithmetic over two measurements, not a rule. A
- * species with no measured height (the EVT-name fallback, where no basal-area raster had data)
- * scores 1 and is chosen on its mix weight alone.
- */
-function heightAffinity(h: number, hm: number | null | undefined): number {
-  if (!hm || hm <= 0) return 1
-  const d = (h - hm) / Math.max(4, hm * 0.7)
-  return Math.exp(-d * d)
-}
+/** what an adjustment area's old leaf-kind words mean now */
+const OVERRIDE: Record<string, string[]> = { oak: ['white-oak', 'red-oak'], ash: ['red-maple', 'sweetgum'], aspen: ['tulip-poplar', 'aspen'], pine: ['loblolly-pine', 'virginia-pine', 'spruce'] }
+/** below this a hardwood species is a young tree, and half of them are understorey species instead */
+const SMALL_H = 8
 
 export class NearTrees {
   group = new THREE.Group()
@@ -224,76 +72,114 @@ export class NearTrees {
   private grid = new Map<string, number[]>()
   private cell = 50
   private last = new THREE.Vector3(Infinity, Infinity, Infinity)
-  private lastHeading = 0
-  private capacity: number
-  /**
-   * How far the procedural models ACTUALLY reach this frame, in lodDistance.
-   *
-   * Not the same as TREE_NEAR_RADIUS. The near set takes the closest `capacity x variants`
-   * candidates inside that radius, so in woodland it runs out of capacity long before it runs out
-   * of radius and the real model horizon is much closer in — and a dissolve band anchored to the
-   * radius then covers trees the near set never drew, i.e. nobody, which is why the impostor
-   * cards were popping rather than fading (Rich, 2026-09-27: "design a cross fading mechanism for
-   * trees and sprites, where imposters fade out as full detail trees fade in"). `cands` is sorted
-   * by distance, so the last one seated is the farthest, and that is where the handover is.
-   */
+  /** the farthest a tree can still own a mesh pixel, metres */
   horizon = 0
-  /** the effective near radius the last seat used — the adaptive budget's answer, not the knob */
   radiusNow = 0
-  /** trees detected inside the knob-level near footprint, and when it was last counted (ms) */
   private detected = 0
   private countedAt = 0
   private flora: Flora | null
-  /** memoised variant per tree index: the draw is stable, so it is worth computing once */
+  private readonly region: ReturnType<typeof regionFor>
   private chosen: Int16Array
-  /** the site's typical canopy height, which tunes the archetypes that scale with it */
-  private median = 18
-  /** 20th / 55th / 90th percentile canopy height, the sizes the palette has to cover */
-  private quantiles: number[] = []
-  /** which tree index is currently drawn as a near model, so the far set can skip it */
+  /** trees that own mesh pixels, as of the last look round */
   near = new Set<number>()
+  private cands: { i: number; h: number; v: number; m: Float32Array; r: number; top: number; wide: number; stamp: number; cast: number }[] = []
+  /** told when a tree changes hands, so its card does the opposite */
+  onHandOver: ((i: number, stamp: number, cast: number) => void) | null = null
+  private quality = 1
+  /** a probe holds the hand-over where it wants it; null = the budget decides */
+  hold: number | null = null
+  private season: Season = 'summer'
+  private readonly sheetSize: number
+  /** kinds the surveyed trees need, beyond the region's */
+  private readonly asked: string[]
 
-  constructor(trees: TreeRecord[], radius = 220, capacity = 240, flora: Flora | null = null) {
+  constructor(trees: TreeRecord[], lite: boolean, flora: Flora | null = null, at: { lat: number; lon: number } | null = null, asked: string[] = []) {
+    this.asked = asked
     this.trees = trees
     this.flora = flora
-    void radius // live radius is the knob TREE_NEAR_RADIUS
-    this.capacity = capacity
+    this.region = regionFor(at)
+    this.sheetSize = lite ? 512 : 1024
     this.group.name = 'near-trees'
-    // this site's own canopy quartiles: the archetypes are tuned for the wood they are in, and
-    // the palette is chosen for the range of tree sizes that are actually standing in it
-    const hs = trees.map((t) => t.h).sort((a, b) => a - b)
-    const q = (f: number) => (hs.length ? hs[Math.min(hs.length - 1, Math.floor(hs.length * f))] : 18)
-    this.median = q(0.6)
-    this.quantiles = hs.length ? [q(0.2), q(0.55), q(0.9)] : []
     this.chosen = new Int16Array(trees.length).fill(-1)
     this.indexTrees(trees)
     TREE_BUDGET.reset()
   }
 
-  /**
-   * Generate the procedural tree variants, yielding between them.
-   *
-   * An earlier version of this comment claimed `t.generate()` costs ~800 ms a variant and that the
-   * variants were the largest phase of the build. Both were wrong: they were inferred from the
-   * `growing…` phase total, and that phase builds the grass too. Timed on their own through the
-   * dev bridge (crofton-triangle, Rich's machine, 2026-09-21) five variants — ten `generate()`
-   * calls, full and sparse — cost **83 ms** and yield 3.2 MB. The grass is the other four seconds.
-   *
-   * So the yielding here is not buying much, and it is not where to look for load time. It stays
-   * because it is free and a large palette is allowed to grow; it is not a saving.
-   *
-   * WHICH variants is `paletteFor`: the site's own species mix, not a fixed five.
-   */
+  /** the species to build: the site's own mix, or the region's, and the understorey of the region */
+  private wanted(): { id: string; habit: 'open' | 'forest' }[] {
+    if (T.TREE_SPECIES >= 0) {
+      const s = SPECIES[Math.min(SPECIES.length - 1, Math.round(T.TREE_SPECIES))]
+      return s.noForest ? [{ id: s.id, habit: 'open' }] : [{ id: s.id, habit: 'open' }, { id: s.id, habit: 'forest' }]
+    }
+    const limit = Math.max(1, Math.round(T.TREE_SPECIES_LIMIT))
+    const site: Mix = this.flora ? this.flora.classes.flatMap((c) => (c.species ?? []).flatMap((s) => {
+      const ref = this.flora!.block.canopy.ref[s.key]
+      return ref ? [[idFor(ref, c.leaf_cycle === 'evergreen' && c.physiognomy === 'Hardwood'), s.weight * Math.max(0.01, c.share)] as [string, number]] : []
+    })) : []
+    const forest = heaviest(site.length ? site : this.region.forest, limit)
+    const street = heaviest(this.region.street, Math.max(1, Math.ceil(limit / 2)))
+    const small = heaviest(this.region.small, Math.max(1, Math.floor(limit / 2)))
+    const out = new Map<string, { id: string; habit: 'open' | 'forest' }>()
+    const add = (id: string, habit: 'open' | 'forest') => { const h = BY_ID.get(id)!.noForest ? 'open' : habit; out.set(`${id}|${h}`, { id, habit: h }) }
+    for (const [id] of forest) { add(id, 'forest'); add(id, 'open') }
+    for (const [id] of street) add(id, 'open')
+    for (const id of this.asked) if (BY_ID.has(id)) add(id, 'open')
+    for (const [id] of small) add(id, 'open')
+    return [...out.values()].slice(0, 24)
+  }
+
   async grow(sliceMs = 8): Promise<this> {
     const b = new Budget(sliceMs)
-    for (const a of paletteFor(this.flora, this.quantiles)) {
-      const v = buildVariant(a, this.capacity, this.median)
+    const sheets = new Map<string, LeafSheet>()
+    for (const w of this.wanted()) {
+      const s = BY_ID.get(w.id)!
+      let sheet = sheets.get(w.id)
+      if (!sheet) { sheets.set(w.id, (sheet = leafSheet(s.twig, this.sheetSize, sheets.size + 1))); await b.tick() }
+      const row = this.variants.length
+      const form = shaped(w.habit === 'forest' ? forestForm(s.form) : s.form)
+      const plant = growPlant(form, s.twig.card * T.TREE_LEAF_SIZE, 11 + row * 7, Math.max(0.4, T.TREE_DETAIL), sheet.cover)
+      const materials = plantMaterials(sheet, s.bark, row, plant.height, this.sheetSize / 2)
+      const v: Variant = { id: w.id, species: s, habit: w.habit, row, plant, materials, draws: [], casts: [[], []] }
+      for (let k = 0; k < BUCKETS.length; k++) { v.draws.push(this.bucket(v, k, 24)); for (const x of [0, 1]) v.casts[x].push(this.bucket(v, k, 8, x)) }
       this.variants.push(v)
-      this.group.add(v.branches, v.leavesFull, v.leavesSparse, v.leavesFar)
       await b.tick()
     }
+    this.colour()
     b.finish()
     return this
+  }
+
+  private bucket(v: Variant, k: number, cap: number, box = -1): Draw {
+    const casts = box >= 0
+    const matrices = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16)
+    matrices.setUsage(THREE.DynamicDrawUsage)
+    const fade = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1)
+    fade.setUsage(THREE.DynamicDrawUsage)
+    const make = (src: THREE.BufferGeometry, start: number, count: number, mat: THREE.Material, depth: THREE.Material, tag: string) => {
+      // the attributes are shared; only how much of the index is drawn differs
+      const g = new THREE.BufferGeometry()
+      for (const [name, a] of Object.entries(src.attributes)) g.setAttribute(name, a)
+      g.setAttribute('aFade', fade)
+      g.setIndex(src.index)
+      g.setDrawRange(start, count)
+      const m = new THREE.InstancedMesh(g, casts ? CASTER : mat, 0)
+      m.instanceMatrix = matrices
+      m.count = 0
+      m.frustumCulled = false
+      m.castShadow = m.userData.casts = casts
+      m.receiveShadow = !casts
+      m.customDepthMaterial = depth
+      m.name = `near-tree:${v.id}:${v.habit}:${casts ? `cast${box}-` : ''}${tag}${k}`
+      this.group.add(m)
+      return m
+    }
+    const d = { wood: make(v.plant.wood, v.plant.woodStart[k], v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, 0, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), fade, n: 0, cap }
+    // the sun's draws are empty in the picture, and in the sun boxes that are not theirs
+    if (casts) for (const m of [d.wood, d.leaves]) {
+      m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera, w = o.right - o.left; m.count = w <= MESH_SHADOW_BOX && (w < 60 ? 0 : 1) === box ? d.n : 0 }
+      m.onAfterShadow = () => { m.count = 0 }
+    }
+    return d
   }
 
   /**
@@ -305,7 +191,8 @@ export class NearTrees {
     this.grid.clear()
     if (this.chosen.length < this.trees.length) this.chosen = new Int16Array(this.trees.length)
     this.chosen.fill(-1)
-    this.last.set(Infinity, Infinity, Infinity)
+    this.release()
+    this.invalidate()
     this.indexTrees(this.trees)
   }
 
@@ -331,7 +218,7 @@ export class NearTrees {
       }
       if (!arr.length) this.grid.delete(k)
     }
-    this.near.delete(i)
+    if (this.near.delete(i)) { this.onHandOver?.(i, CARD, CARD); this.cands = this.cands.filter((c) => c.i !== i) }
     if (i < this.chosen.length) this.chosen[i] = -1
   }
 
@@ -362,184 +249,97 @@ export class NearTrees {
     })
   }
 
-  /**
-   * Trees past the models, down the view, for the card and canopy shadows.
-   *
-   * Nothing inside `minDist` and nothing this set is already drawing: those trees cast from
-   * their own meshes, and a second caster there stacks a shadow on the same trunk. Slots are
-   * spread from that line out to `maxDist`, and each band keeps the trees closest to the view
-   * so the shade falls on the road.
-   */
-  shadowAhead(eye: THREE.Vector3, fwdX: number, fwdZ: number, minDist: number, maxDist: number, limit: number): number[] {
-    if (!(maxDist > minDist) || limit <= 0) return []
-    const fl = Math.hypot(fwdX, fwdZ) || 1
-    const ux = fwdX / fl
-    const uz = fwdZ / fl
-    const minD = Math.max(0, minDist)
-    const maxD = maxDist
-    const bands = 16
-    const buckets: { i: number; lat: number }[][] = []
-    for (let b = 0; b < bands; b++) buckets.push([])
-    const c0 = Math.floor(eye.x / this.cell)
-    const c1 = Math.floor(eye.z / this.cell)
-    const n = Math.ceil(maxD / this.cell)
-    for (let a = -n; a <= n; a++) {
-      for (let b = -n; b <= n; b++) {
-        const arr = this.grid.get(`${c0 + a},${c1 + b}`)
-        if (!arr) continue
-        for (const i of arr) {
-          if (this.near.has(i)) continue
-          const t = this.trees[i]
-          if (!t || !Number.isFinite(t.x) || t.spare) continue
-          const dx = t.x - eye.x
-          const dz = t.z - eye.z
-          const d = Math.hypot(dx, dz)
-          if (d <= minD || d > maxD) continue
-          const along = dx * ux + dz * uz
-          if (along <= 0) continue
-          const lat = Math.abs(dx * uz - dz * ux)
-          if (lat > 80 && lat > along * 0.55) continue
-          const u = (d - minD) / (maxD - minD)
-          buckets[Math.min(bands - 1, Math.floor(u * bands))].push({ i, lat })
-        }
-      }
-    }
-    const per = Math.max(1, Math.ceil(limit / bands))
-    const out: number[] = []
-    const rest: { i: number; lat: number }[] = []
-    for (const bucket of buckets) {
-      bucket.sort((p, q) => p.lat - q.lat)
-      const take = Math.min(per, bucket.length, limit - out.length)
-      for (let k = 0; k < take; k++) out.push(bucket[k].i)
-      for (let k = take; k < bucket.length; k++) rest.push(bucket[k])
-    }
-    rest.sort((p, q) => p.lat - q.lat)
-    for (let k = 0; k < rest.length && out.length < limit; k++) out.push(rest[k].i)
-    return out
-  }
-
   /** What was built, for the F6 panel and the probes. */
-  get palette(): { id: string; after: string; leaf: LeafKind; evergreen: boolean }[] {
-    return this.variants.map((v) => ({ id: v.archetype.id, after: v.archetype.after, leaf: v.leaf, evergreen: v.archetype.evergreen }))
+  get palette(): { id: string; after: string; leaf: string; evergreen: boolean }[] {
+    return this.variants.map((v) => ({ id: `${v.id}${v.habit === 'forest' ? ' (stand)' : ''}`, after: v.species.after, leaf: v.species.leaf, evergreen: v.species.evergreen }))
   }
 
-  /** Geometry + materials of each variant, for the impostor baker (the leaf set the season shows). */
-  sources() {
-    return this.variants.map((v) => ({ branches: new THREE.Mesh(v.branches.geometry, v.branches.material), leaves: new THREE.Mesh(v.leaves.visible ? v.leaves.geometry : new THREE.BufferGeometry(), v.leafMat), nativeHeight: v.nativeHeight }))
+  /** Shapes and facts of each variant, for the impostor baker. */
+  sources(): ImpostorSource[] {
+    return this.variants.map((v) => ({ plant: v.plant, materials: v.materials, row: v.row }))
   }
 
-  /** Recolour and thin the canopy for a season. Returns false if leaf textures are not decoded yet. */
-  setSeason(look: SeasonLook): boolean {
-    let ok = true
+  /** The season: colours are a rewrite of the palette table, leaf fall is a share of the cards. */
+  setSeason(look: SeasonLook, season?: Season): boolean {
+    if (season) this.season = season
     for (const v of this.variants) {
-      if (!v.grey && v.srcMap) {
-        const g = greyscaleTexture(v.srcMap)
-        if (g) {
-          v.leafMat.map = g
-          v.leafMat.needsUpdate = true
-          v.grey = true
-        } else ok = false
-      }
-      const leaf = look.leaves[v.leaf] ?? look.leaves.oak
-      v.leafMat.color.copy(leaf.tint)
-      const bare = leaf.density <= 0.05
-      const sparse = !bare && leaf.density < 0.85
-      v.leavesFull.visible = !bare && !sparse
-      v.leavesSparse.visible = sparse
-      v.leavesFar.visible = !bare
-      v.leaves = sparse ? v.leavesSparse : v.leavesFull
-      if (bare) v.leaves.visible = false
+      const d = v.species.evergreen ? 1 : (look.leaves[v.species.leaf]?.density ?? 1)
+      v.materials.own.uPlantShare.value = Math.max(0.001, d)
+      for (const b of [...v.draws, ...v.casts.flat()]) b.leaves.visible = d > 0.02
     }
-    return ok
+    this.colour()
+    return true
+  }
+  private colour() {
+    for (const v of this.variants) writeRow(v.row, v.species.colours, rampFor(v.species.colours, this.season, v.species.evergreen))
   }
 
-  /**
-   * Pick a silhouette for one tree: a stable draw from the species mix of the 30 m pixel it stands
-   * on, weighted by how well its measured height matches each species' measured height.
-   *
-   * Stability is the whole game here. The hash is of the tree INDEX, exactly as before, so a tree
-   * keeps its identity across frames, across re-picks and across a change of near radius; only the
-   * data underneath it can change what it is.
-   */
   variantFor(t: TreeRecord, i: number): number {
     const memo = this.chosen[i]
     if (memo >= 0) return memo
-    const hash = (i * 2654435761) >>> 0
-    const pick = this.compute(t, hash)
+    const pick = this.compute(t)
     this.chosen[i] = pick
     return pick
   }
 
-  private compute(t: TreeRecord, hash: number): number {
-    // an adjustment area's override is a leaf kind, and it still wins
-    if (t.species) {
-      const want: LeafKind = t.species
-      const idx = this.variants.map((v, k) => (v.leaf === want ? k : -1)).filter((k) => k >= 0)
-      if (idx.length) return idx[hash % idx.length]
-    }
-    const mix: SpeciesWeight[] = this.flora ? this.flora.mixAt(t.x, -t.z) : []
-    if (mix.length) {
-      const evergreenBroadleaf = this.flora!.broadleafEvergreenAt(t.x, -t.z)
-      const scores: number[] = []
-      const wants: Archetype[] = []
-      let total = 0
-      for (const s of mix) {
-        const sp: FloraSpecies = s.species
-        const w = s.weight * heightAffinity(t.h, sp.canopy_h_m)
-        if (w <= 0) continue
-        wants.push(archetypeFor(sp, evergreenBroadleaf, t.h))
-        scores.push(w)
-        total += w
-      }
-      if (total > 0) {
-        // a stable uniform in [0,1) from the same hash, then a cumulative draw
-        let u = ((hash >>> 8) / 0x01000000) * total
-        for (let k = 0; k < scores.length; k++) {
-          u -= scores[k]
-          if (u <= 0) return this.nearest(wants[k], hash)
-        }
-        return this.nearest(wants[wants.length - 1], hash)
+  /** trees standing within r of a point, itself included; stops counting at `enough` */
+  private crowd(x: number, z: number, r: number, enough: number): number {
+    let n = 0
+    for (let a = Math.floor((x - r) / this.cell); a <= Math.floor((x + r) / this.cell); a++) for (let b = Math.floor((z - r) / this.cell); b <= Math.floor((z + r) / this.cell); b++) {
+      for (const i of this.grid.get(`${a},${b}`) ?? []) {
+        const t = this.trees[i]
+        if ((t.x - x) ** 2 + (t.z - z) ** 2 <= r * r && ++n >= enough) return n
       }
     }
-    // no flora: the old behaviour, so a bake from before this layer still looks like it did
-    if (t.h > 22) return hash % 2 === 0 ? Math.min(3, this.variants.length - 1) : 0
-    if (t.h < 8) return Math.min(4, this.variants.length - 1)
-    return hash % Math.min(3, this.variants.length)
+    return n
   }
 
-  /** The built variant closest to a wanted silhouette: itself, else one with the same leaf kind. */
-  private nearest(a: Archetype, hash: number): number {
-    const exact = this.variants.findIndex((v) => v.archetype.id === a.id)
-    if (exact >= 0) return exact
-    const same = this.variants.map((v, k) => (v.leaf === a.leaf ? k : -1)).filter((k) => k >= 0)
-    if (same.length) return same[hash % same.length]
-    const ever = this.variants.map((v, k) => (v.archetype.evergreen === a.evergreen ? k : -1)).filter((k) => k >= 0)
-    return ever.length ? ever[hash % ever.length] : 0
+  private compute(t: TreeRecord): number {
+    const u = plantHash(t.x + 31.7, t.z - 12.3), u2 = plantHash(t.z + 5.1, t.x)
+    const stand = this.crowd(t.x, t.z, 14, 7) >= 7
+    const has = (id: string) => this.variants.some((v) => v.id === id)
+    let id: string | null = null
+    if (t.kind && has(t.kind)) id = t.kind
+    if (!id && t.species) id = draw((OVERRIDE[t.species] ?? []).map((k) => [k, 1] as [string, number]), u, has)
+    if (!id && T.TREE_SPECIES < 0 && t.h < SMALL_H && u2 < 0.6) id = draw(this.region.small, u, has)
+    if (!id && this.flora) {
+      const cls = this.flora.at(t.x, -t.z)
+      if (cls?.lifeform === 'Developed' && !stand && u2 < 0.6) id = draw(this.region.street, u, has)
+      if (!id) {
+        const live = this.flora.broadleafEvergreenAt(t.x, -t.z)
+        id = draw(this.flora.mixAt(t.x, -t.z).map((s) => [idFor(s.species, live), s.weight * heightAffinity(t.h, s.species.canopy_h_m)] as [string, number]), u, has)
+      }
+    }
+    id ??= draw(stand ? this.region.forest : this.region.street, u, has) ?? this.variants[Math.floor(u * this.variants.length)]?.id ?? null
+    const want = stand && !t.kind ? 'forest' : 'open'
+    let at = this.variants.findIndex((v) => v.id === id && v.habit === want)
+    if (at < 0) at = this.variants.findIndex((v) => v.id === id)
+    return Math.max(0, at)
   }
 
-  /** Force a re-pick on the next update (a knob changed). */
+  /** where a tree faces and how wide it is against its height: the mesh and the card ask the same question */
+  poseOf(t: TreeRecord, v: number): { yaw: number; wide: number } {
+    const a = plantHash(t.x - 7.7, t.z + 3.9), b = plantHash(t.z - 1.3, t.x + 9.1)
+    // a tree half its species' height is not half as wide
+    const young = Math.pow(Math.min(1.6, Math.max(0.3, t.h / this.variants[v].plant.height)), -0.3)
+    return { yaw: a * Math.PI * 2, wide: (0.86 + 0.28 * b) * Math.min(1.35, Math.max(0.85, young)) }
+  }
+
+  /** Look round again on the next update: trees arrived, left, or a knob moved. */
   invalidate() {
     this.last.set(Infinity, Infinity, Infinity)
   }
 
-  /**
-   * Throw the species models away and build them again — what a SHAPE knob needs (F6 → trees →
-   * shape), since every variant's geometry came out of ez-tree with the old numbers. ~100 ms for
-   * five variants, which is why the panel debounces it. The caller re-bakes the impostors after,
-   * or the cards still show the old tree.
-   */
   async regrow(): Promise<this> {
-    for (const v of this.variants) { v.branches.dispose(); v.leaves.dispose(); v.leavesSparse.geometry.dispose() }
+    for (const v of this.variants) { v.plant.wood.dispose(); v.plant.leaves.dispose(); v.materials.sheet.map.dispose(); v.materials.sheet.aux.dispose(); for (const m of [v.materials.leaf, v.materials.wood, v.materials.leafDepth, v.materials.woodDepth]) m.dispose() }
     this.group.clear()
     this.variants.length = 0
+    this.cands.length = 0
     this.chosen.fill(-1)
     await this.grow()
     this.invalidate()
     return this
   }
-
-  /** was the simple style on last time `update` ran, so switching it rebuilds the far set once */
-  private wasSimple = false
 
   /**
    * How many trees stand inside `radius` of the eye — the signal the adaptive budget reads.
@@ -575,125 +375,160 @@ export class NearTrees {
     return { count: this.detected, radius: this.radiusNow }
   }
 
-  update(eye: THREE.Vector3, force = false, fwd = new THREE.Vector3(1, 0, 0), pitch = 0): boolean {
-    /*
-     * LOLLIPOPS EVERYWHERE. `TREE_SIMPLE` drops the near set entirely — the far LOD then draws
-     * every tree, because it skips exactly the ones this set has claimed. Returning `true` on the
-     * frame the style CHANGES is what makes the far set rebuild its instances; returning it every
-     * frame would rebuild tens of thousands of matrices for ever.
-     */
-    // 0 on the detail slider is the same picture as cards-everywhere: no models, every tree a card.
-    const simple = T.TREE_DETAIL <= 0 || T.TREE_SIMPLE >= 0.5 || T.TREE_LOLLIPOP >= 0.5
-    if (simple) {
-      this.group.visible = false
-      const changed = !this.wasSimple || this.near.size > 0
-      this.near.clear()
-      this.horizon = 0
-      this.wasSimple = true
-      return changed
+  /** what is being drawn, for the probes */
+  stats() {
+    let seen = 0, all = 0, tris = 0, shadowTris = 0
+    for (const v of this.variants) for (let k = 0; k < BUCKETS.length; k++) {
+      const t = (v.plant.woodPrefix[k] + v.plant.leafPrefix[k]) / 3
+      seen += v.draws[k].n; all += v.casts[1][k].n
+      tris += t * v.draws[k].n; shadowTris += t * (v.casts[0][k].n + v.casts[1][k].n)
     }
-    if (this.wasSimple) {
-      this.group.visible = true
-      this.wasSimple = false
-      force = true // the near set has to be rebuilt from nothing
-    }
-    const heading = Math.atan2(fwd.x, fwd.z)
-    // with a view cone the set has to be refilled as the camera turns, well before the cone's edge shows
-    let dh = Math.abs(heading - this.lastHeading)
-    if (dh > Math.PI) dh = 2 * Math.PI - dh
-    const turned = dh > T.TREE_REFRESH_TURN
-    const moved = eye.distanceTo(this.last)
-    /*
-     * THE ADAPTIVE BUDGET. The radius and capacity below are the KNOBS; the seat uses what the
-     * budget makes of them from the tree count (see treebudget.ts). Counting is a grid walk, so it
-     * is throttled — and only runs on a frame that could reseat anyway.
-     */
-    if (force || turned || moved >= 15 || performance.now() - this.countedAt > 450) {
-      this.countedAt = performance.now()
+    return { seen, all, tris, shadowTris, quality: this.quality, horizon: this.horizon, cands: this.cands.length, variants: this.variants.length, region: this.region.name }
+  }
+
+  update(eye: THREE.Vector3, force = false, _fwd?: THREE.Vector3, _pitch = 0): boolean {
+    if (!lodView.ready) { lodView.x = eye.x; lodView.y = eye.y; lodView.z = eye.z }
+    // cards only, or lollipops: the shader hands every pixel to the card
+    const none = T.TREE_DETAIL <= 0 || T.TREE_SIMPLE >= 0.5 || T.TREE_LOLLIPOP >= 0.5
+    this.group.visible = !none
+    const now = performance.now()
+    if (force || now - this.countedAt > 450) {
+      this.countedAt = now
       this.detected = this.countWithin(eye, Math.min(T.TREE_NEAR_RADIUS, 200))
-      TREE_BUDGET.trees(this.detected, Math.min(this.capacity, T.TREE_NEAR_CAPACITY) * this.variants.length, T.TREE_NEAR_RADIUS)
+      TREE_BUDGET.trees(this.detected, Infinity, T.TREE_NEAR_RADIUS)
     }
-    // radius and capacity are knobs (F6 → trees); the footprint is stretched behind the view
-    const radius = TREE_BUDGET.radius(T.TREE_NEAR_RADIUS)
-    const cap = Math.min(this.capacity, Math.round(TREE_BUDGET.capacity(T.TREE_NEAR_CAPACITY)))
-    // a material budget change reseats even from a standstill, or the new answer would wait for 15 m
-    const rChanged = this.radiusNow > 0 && Math.abs(radius - this.radiusNow) > Math.max(3, this.radiusNow * 0.08)
-    if (!force && !turned && moved < 15 && !rChanged) return false
-    this.radiusNow = radius
-    const cands: { i: number; d2: number }[] = []
-    const c0 = Math.floor(eye.x / this.cell), c1 = Math.floor(eye.z / this.cell)
-    const n = Math.ceil((radius * (1 + T.LOD_BEHIND_PENALTY)) / this.cell)
-    for (let a = -n; a <= n; a++) {
-      for (let b = -n; b <= n; b++) {
-        const arr = this.grid.get(`${c0 + a},${c1 + b}`)
-        if (!arr) continue
-        for (const i of arr) {
-          const t = this.trees[i]
-          const d = T.lodDistance(t.x - eye.x, t.z - eye.z, fwd.x, fwd.z, pitch)
-          if (d <= radius) cands.push({ i, d2: d * d })
-        }
-      }
-    }
-    // The ring fills after the first look, far to near. Latching an empty pick here is what made
-    // the models wait until the car had rolled far enough to break the 15 m gate.
-    if (cands.length === 0 && this.near.size === 0) return false
-    this.last.copy(eye)
-    this.lastHeading = heading
-    cands.sort((p, q) => p.d2 - q.d2)
-    const total = Math.min(cands.length, cap * this.variants.length)
-    const counts = this.variants.map(() => 0)
-    // the near canopy and the far canopy are separate instance lists; the branches carry both
-    const nearCounts = this.variants.map(() => 0)
-    const farCounts = this.variants.map(() => 0)
-    const lodM = T.TREE_LEAF_LOD_M
-    const m = new THREE.Matrix4()
-    const q = new THREE.Quaternion()
-    const s = new THREE.Vector3()
-    const p = new THREE.Vector3()
+    /*
+     * THE BUDGET MOVES THE HAND-OVER, SLOWLY. The knob, the detail level and the frame time become one
+     * factor on every tree's pixels per metre, held to 6 % a second, so a wood that gets dense draws
+     * its trees a little coarser over several seconds and no tree is seen to change.
+     */
+    // somewhere else altogether: there is nothing on the screen to be seen changing
+    const jumped = eye.distanceTo(this.last) > 80
+    const want = none ? 1e-4 : Math.min(1.5, Math.max(0.65, TREE_BUDGET.radius(T.TREE_NEAR_RADIUS) / 220))
+    const dt = Math.min(0.1, (now - this.lastUpdate) / 1000)
+    this.lastUpdate = now
+    this.quality = none || jumped || this.quality < 0.01 || !this.cands.length ? want : Math.min(this.quality * (1 + 0.06 * dt), Math.max(this.quality * (1 - 0.06 * dt), want))
+    if (this.hold !== null && !none) this.quality = this.hold
+    lodView.quality = this.quality
+    publishLod()
+    plantUniforms.uPlantTime.value = now / 1000
+    // a frame that hangs must not swallow a hand-over
+    lodUniforms.uFadeNow.value += Math.min(0.05, dt)
+    if (none) { this.release(); this.horizon = 0; this.last.set(Infinity, Infinity, Infinity); return false }
+    const px = lodView.px * this.quality
+    const reach = swapDistance(px)
+    const looked = force || eye.distanceTo(this.last) > 8 || Math.abs(reach - this.radiusNow) > 6
+    if (looked) this.look(eye, reach)
+    this.fill(px)
+    return looked
+  }
+  private lastUpdate = 0
+
+  /** every tree back to its card, at once */
+  private release() {
+    for (const i of this.near) this.onHandOver?.(i, CARD, CARD)
     this.near.clear()
-    this.horizon = 0
-    for (let k = 0; k < total; k++) {
-      const { i } = cands[k]
-      const t = this.trees[i]
-      let vi = this.variantFor(t, i)
-      if (counts[vi] >= cap) vi = counts.indexOf(Math.min(...counts))
-      if (counts[vi] >= cap) break
-      const v = this.variants[vi]
-      const scale = t.h / v.nativeHeight
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), ((i * 137) % 360) * (Math.PI / 180))
-      s.set(scale, scale, scale)
-      p.set(t.x, t.y, t.z)
-      m.compose(p, q, s)
-      v.branches.setMatrixAt(counts[vi], m)
-      if (Math.sqrt(cands[k].d2) > lodM) {
-        v.leavesFar.setMatrixAt(farCounts[vi], m)
-        farCounts[vi]++
-      } else {
-        v.leavesFull.setMatrixAt(nearCounts[vi], m)
-        v.leavesSparse.setMatrixAt(nearCounts[vi], m)
-        nearCounts[vi]++
+    this.cands.length = 0
+  }
+
+  /** every tree that could own a mesh pixel before the next look */
+  private look(eye: THREE.Vector3, reach: number) {
+    this.last.copy(eye)
+    this.radiusNow = reach
+    this.horizon = reach
+    const before = new Map(this.cands.map((c) => [c.i, c]))
+    this.cands.length = 0
+    this.near.clear()
+    const R = reach + 16, px = lodView.px * this.quality
+    const q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), m = new THREE.Matrix4()
+    for (let a = Math.floor((eye.x - R) / this.cell); a <= Math.floor((eye.x + R) / this.cell); a++) for (let b = Math.floor((eye.z - R) / this.cell); b <= Math.floor((eye.z + R) / this.cell); b++) {
+      for (const i of this.grid.get(`${a},${b}`) ?? []) {
+        const t = this.trees[i]
+        if (!t || !Number.isFinite(t.x) || t.spare || (t.x - eye.x) ** 2 + (t.z - eye.z) ** 2 > R * R) continue
+        const vi = this.variantFor(t, i), v = this.variants[vi]
+        if (!v) continue
+        const pose = this.poseOf(t, vi), k = t.h / v.plant.height
+        m.compose(p.set(t.x, t.y, t.z), q.setFromAxisAngle(up, pose.yaw), s.set(k * pose.wide, k, k * pose.wide))
+        // one that was not here a moment ago (planted, or the eye jumped) has nothing to fade from
+        const old = before.get(i), h = plantHash(t.x, t.z), ppm = px / (Math.max(0.5, Math.hypot(t.x - eye.x, t.y - eye.y, t.z - eye.z)) * (1 + (h * 2 - 1) * JITTER))
+        const stamp = old ? old.stamp : ppm > SWAP ? MESH : CARD, cast = old ? old.cast : ppm * SHADOW_SWAP > SWAP ? MESH : CARD
+        if (!old && stamp) this.onHandOver?.(i, stamp, cast)
+        before.delete(i)
+        this.cands.push({ i, h, stamp, cast, v: vi, m: new Float32Array(m.elements), r: Math.max(t.h * 0.5, v.plant.radius * k * pose.wide) * 1.25 + 1, top: t.h, wide: v.plant.radius * k * pose.wide })
+        this.near.add(i)
       }
-      counts[vi]++
-      this.near.add(i)
-      this.horizon = Math.sqrt(cands[k].d2)
     }
-    this.variants.forEach((v, vi) => {
-      v.branches.count = counts[vi]
-      v.leavesFull.count = nearCounts[vi]
-      v.leavesSparse.count = nearCounts[vi]
-      v.leavesFar.count = farCounts[vi]
-      v.branches.instanceMatrix.needsUpdate = true
-      v.leavesFull.instanceMatrix.needsUpdate = true
-      v.leavesSparse.instanceMatrix.needsUpdate = true
-      v.leavesFar.instanceMatrix.needsUpdate = true
-    })
-    return true
+    for (const i of before.keys()) this.onHandOver?.(i, CARD, CARD)
+    // nearest first: what stands behind a crown is then stopped by its depth
+    const far = (c: { m: Float32Array }) => (c.m[12] - eye.x) ** 2 + (c.m[14] - eye.z) ** 2
+    this.cands.sort((a, b) => far(a) - far(b))
+  }
+
+  /** this frame's draw lists: the trees in the picture, and the trees whose shadow a mesh still casts */
+  private fill(px: number) {
+    const now = lodUniforms.uFadeNow.value
+    for (const v of this.variants) for (const d of [...v.draws, ...v.casts.flat()]) d.n = 0
+    for (const k of this.cands) {
+      const m = k.m, v = this.variants[k.v]
+      const d = Math.max(0.5, Math.hypot(m[12] - lodView.x, m[13] - lodView.y, m[14] - lodView.z))
+      const ppm = px / (d * (1 + (k.h * 2 - 1) * JITTER))
+      const stamp = stepFade(k.stamp, ppm, now), cast = stepFade(k.cast, ppm * SHADOW_SWAP, now)
+      if (stamp !== k.stamp || cast !== k.cast) { k.stamp = stamp; k.cast = cast; this.onHandOver?.(k.i, stamp, cast) }
+      if ((stamp > 0 || now + stamp < FADE_S) && sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)) this.put(v.draws[bucketFor(keepAt(ppm))], m, stamp)
+      if (cast <= 0 && now + cast >= FADE_S) continue
+      const b = bucketFor(shadowKeep(ppm))
+      for (let x = 0; x < 2; x++) if (boxSees(x, m[12], m[13], m[14], k.top, k.wide)) this.put(v.casts[x][b], m, cast)
+    }
+    for (const v of this.variants) for (const list of [v.draws, ...v.casts]) for (const d of list) {
+      d.wood.count = d.leaves.count = list === v.draws ? d.n : 0
+      d.wood.visible = d.n > 0
+      d.leaves.visible = d.n > 0 && v.materials.own.uPlantShare.value > 0.02
+      if (!d.n) continue
+      const a = d.wood.instanceMatrix
+      a.clearUpdateRanges()
+      a.addUpdateRange(0, d.n * 16)
+      a.needsUpdate = true
+      d.fade.clearUpdateRanges()
+      d.fade.addUpdateRange(0, d.n)
+      d.fade.needsUpdate = true
+    }
+  }
+  private put(d: Draw, m: Float32Array, stamp: number) {
+    if (d.n >= d.cap) {
+      // a new attribute, not a bigger one: the renderer sizes its buffer once
+      d.cap *= 2
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(d.cap * 16), 16)
+      a.setUsage(THREE.DynamicDrawUsage)
+      a.array.set(d.wood.instanceMatrix.array)
+      d.wood.dispose(); d.leaves.dispose()
+      d.wood.instanceMatrix = d.leaves.instanceMatrix = a
+      const f = new THREE.InstancedBufferAttribute(new Float32Array(d.cap), 1)
+      f.setUsage(THREE.DynamicDrawUsage)
+      f.array.set(d.fade.array)
+      d.fade = f
+      for (const x of [d.wood, d.leaves]) x.geometry.setAttribute('aFade', f)
+    }
+    d.fade.array[d.n] = stamp
+    ;(d.wood.instanceMatrix.array as Float32Array).set(m, d.n++ * 16)
   }
 
   dispose() {
-    for (const v of this.variants) {
-      v.branches.dispose()
-      v.leaves.dispose()
-    }
+    for (const v of this.variants) { v.plant.wood.dispose(); v.plant.leaves.dispose() }
   }
+}
+
+/** the F6 shape knobs, over the species' own numbers */
+function shaped(f: TreeForm): TreeForm {
+  return { ...f, crown: f.crown * T.TREE_CROWN_SPREAD, limbs: Math.max(1, Math.round(f.limbs * T.TREE_BRANCH_COUNT)), gnarl: f.gnarl * T.TREE_GNARLINESS, trunk: f.trunk * T.TREE_TRUNK_RADIUS, cards: Math.round(f.cards * T.TREE_LEAF_COUNT) }
+}
+
+/**
+ * How well a measured canopy height matches a species' measured height in this road band. Both are
+ * lidar: "a 40 m stem in a redwood mix is a redwood and an 8 m one is a tanoak" is arithmetic over
+ * two measurements. A species with no measured height scores 1 and is chosen on its weight alone.
+ */
+function heightAffinity(h: number, hm: number | null | undefined): number {
+  if (!hm || hm <= 0) return 1
+  const d = (h - hm) / Math.max(4, hm * 0.7)
+  return Math.exp(-d * d)
 }

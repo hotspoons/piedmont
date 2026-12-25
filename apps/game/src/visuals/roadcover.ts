@@ -17,6 +17,14 @@ const TEX = 2048
 const GROUND_HALF = 512
 /** how far the eye moves before the wider ground cover is drawn again, metres */
 const GROUND_STEP = 24
+/**
+ * The same again, coarse and twice as far, above the near one in the same texture (the terrain has no
+ * texture unit to spare). Streets are drawn out to a kilometre and the near cover ends at half of
+ * that: past it the 12 m terrain lattice stood through every road in patches.
+ */
+const FAR_HALF = 1280
+const FAR_TEX = 1024
+const FAR_STEP = 96
 
 /**
  * Shared by every clipped material. One write here updates the trees, the grass and the terrain
@@ -40,6 +48,7 @@ export const roadClipUniforms = {
    * itself, so this default is what keeps grass blades on a hillside too.
    */
   uRoadCoverCeil: { value: 2.5 as number },
+  uGroundCeil: { value: 2.5 as number },
   /**
    * THE DETAILED GROUND, a second and wider mask. Red is the lowest height of ANY fine surface at
    * that spot (a road, its verge strip, a car park, a walk), green the lowest HARD one (all but the
@@ -52,6 +61,7 @@ export const roadClipUniforms = {
    */
   uGroundCover: { value: null as THREE.Texture | null },
   uGroundRect: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uGroundFar: { value: new THREE.Vector4(0, 0, 0, 0) },
   uGroundRef: { value: 0 },
 }
 
@@ -82,25 +92,39 @@ bool roadCovered(vec3 world) {
 // uGroundRect: the mask's west and north edge, one over its width, and 1 when it is live
 uniform sampler2D uGroundCover;
 uniform vec4 uGroundRect;
+uniform vec4 uGroundFar;
 uniform float uGroundRef;
-bool groundIn(float h, float y) { return h < 9000.0 && y > h - 1.2 && y < h + 2.5; }
+uniform float uGroundCeil;
+const vec2 GROUND_ATLAS = vec2(1.0, ${(TEX / (TEX + FAR_TEX)).toFixed(8)});
+bool groundIn(float h, float y) { return h < 9000.0 && y > h - 1.2 && y < h + uGroundCeil; }
 /** Inside by a texel on every side: at the rim the terrain runs on under the strip and no gap opens. */
 bool groundCovered(vec3 world) {
   if (uGroundRect.w < 0.5) return false;
+  float y = world.y - uGroundRef;
   vec2 uv = (world.xz - uGroundRect.xy) * uGroundRect.z;
   const float e = ${(1 / TEX).toFixed(8)};
-  if (min(uv.x, uv.y) < e || max(uv.x, uv.y) > 1.0 - e) return false;
-  float y = world.y - uGroundRef;
-  return groundIn(textureLod(uGroundCover, uv + vec2(-e, -e), 0.0).r, y)
-    && groundIn(textureLod(uGroundCover, uv + vec2(e, -e), 0.0).r, y)
-    && groundIn(textureLod(uGroundCover, uv + vec2(-e, e), 0.0).r, y)
-    && groundIn(textureLod(uGroundCover, uv + vec2(e, e), 0.0).r, y);
+  if (min(uv.x, uv.y) < e || max(uv.x, uv.y) > 1.0 - e) {
+    const float f = ${(1 / FAR_TEX).toFixed(8)};
+    uv = (world.xz - uGroundFar.xy) * uGroundFar.z;
+    if (uGroundFar.w < 0.5 || min(uv.x, uv.y) < f || max(uv.x, uv.y) > 1.0 - f) return false;
+    // half a texel each way: at this grain a whole one would leave nothing of a street
+    vec2 s = vec2(${(FAR_TEX / TEX).toFixed(8)}, 1.0 - GROUND_ATLAS.y);
+    vec2 o = vec2(0.0, GROUND_ATLAS.y);
+    return groundIn(textureLod(uGroundCover, o + (uv + vec2(-f, -f) * 0.5) * s, 0.0).r, y)
+      && groundIn(textureLod(uGroundCover, o + (uv + vec2(f, -f) * 0.5) * s, 0.0).r, y)
+      && groundIn(textureLod(uGroundCover, o + (uv + vec2(-f, f) * 0.5) * s, 0.0).r, y)
+      && groundIn(textureLod(uGroundCover, o + (uv + vec2(f, f) * 0.5) * s, 0.0).r, y);
+  }
+  return groundIn(textureLod(uGroundCover, (uv + vec2(-e, -e)) * GROUND_ATLAS, 0.0).r, y)
+    && groundIn(textureLod(uGroundCover, (uv + vec2(e, -e)) * GROUND_ATLAS, 0.0).r, y)
+    && groundIn(textureLod(uGroundCover, (uv + vec2(-e, e)) * GROUND_ATLAS, 0.0).r, y)
+    && groundIn(textureLod(uGroundCover, (uv + vec2(e, e)) * GROUND_ATLAS, 0.0).r, y);
 }
 bool hardCovered(vec3 world) {
   if (uGroundRect.w < 0.5) return false;
   vec2 uv = (world.xz - uGroundRect.xy) * uGroundRect.z;
   if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return false;
-  return groundIn(textureLod(uGroundCover, uv, 0.0).g, world.y - uGroundRef);
+  return groundIn(textureLod(uGroundCover, uv * GROUND_ATLAS, 0.0).g, world.y - uGroundRef);
 }
 /** The same a texel in: what lies under a kerbed slab stops beneath it, not beside it in steps. */
 bool hardCoveredInside(vec3 world) {
@@ -146,7 +170,7 @@ export function groundKind(name: string): 0 | 1 | 2 {
  * Chain the clip onto a three built-in material (terrain, bark, leaves, lollipops, rocks).
  * Custom shader materials splice {@link ROAD_CLIP_PARS} themselves and share {@link roadClipUniforms}.
  */
-export function installRoadClip(mat: THREE.Material, ceil = 80, ground: boolean | 'verge' = false): void {
+export function installRoadClip(mat: THREE.Material, ceil = 80, ground: boolean | 'verge' = false, groundCeil = ceil): void {
   const ud = mat.userData as { roadClip?: boolean }
   if (ud.roadClip) return
   ud.roadClip = true
@@ -159,6 +183,7 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground: boolean 
     // A ceiling of its own: the shared 80 is for foliage. Assigning a fresh object (not mutating
     // the shared one) keeps terrain at its tight band while trunks and crowns keep the wide one.
     shader.uniforms.uRoadCoverCeil = { value: ceil }
+    if (ground) shader.uniforms.uGroundCeil = { value: groundCeil }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${ROAD_VERTEX}`)
@@ -166,7 +191,7 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground: boolean 
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}\n${ROAD_CLIP_PARS}`)
       .replace('#include <clipping_planes_fragment>', `${ground === 'verge' ? VERGE_DISCARD : ground ? GROUND_DISCARD : ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
     }
-  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip|${ceil}${ground ? `|${ground}` : ''}`
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip${ground ? `|${ground}` : ''}`
 }
 
 /**
@@ -226,6 +251,9 @@ export class RoadCover {
   private groundX = Number.NaN
   private groundZ = Number.NaN
   private groundCount = -1
+  private farX = Number.NaN
+  private farZ = Number.NaN
+  private farCount = -1
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer
@@ -241,7 +269,7 @@ export class RoadCover {
     this.target.texture.colorSpace = THREE.NoColorSpace
     roadClipUniforms.uRoadCover.value = this.target.texture
     // half float: it blends without an extension, and heights near the eye's are good to centimetres
-    this.ground = new THREE.WebGLRenderTarget(TEX, TEX, {
+    this.ground = new THREE.WebGLRenderTarget(TEX, TEX + FAR_TEX, {
       format: THREE.RGFormat, type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
       depthBuffer: false, stencilBuffer: false,
     })
@@ -259,7 +287,9 @@ export class RoadCover {
     this.groundX = eye.x
     this.groundZ = eye.z
     const rect = roadClipUniforms.uGroundRect.value
-    if (!count) { rect.w = 0; return }
+    if (!count) { rect.w = 0; roadClipUniforms.uGroundFar.value.w = 0; return }
+    // the height both halves are told from: it moves only when the far one is drawn again
+    const far = count !== this.farCount || !(Math.hypot(eye.x - this.farX, eye.z - this.farZ) < FAR_STEP) || Math.abs(eye.y - roadClipUniforms.uGroundRef.value) > 40
     const hidden: THREE.Object3D[] = []
     const swapped: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = []
     for (const root of roots) root.traverse((o) => {
@@ -269,16 +299,18 @@ export class RoadCover {
       swapped.push({ mesh: o, material: o.material })
       o.material = this.groundMats[kind - 1]
     })
+    if (far) {
+      this.farCount = count
+      this.farX = eye.x
+      this.farZ = eye.z
+      roadClipUniforms.uGroundRef.value = Math.round(eye.y)
+    }
     this.groundCam.position.set(eye.x, eye.y + 1500, eye.z)
     // up is SOUTH, so v grows with world z and a fragment looks itself up with no flip. That mirrors
     // nothing: u then grows west, so the camera's own left and right are swapped to put east back.
     this.groundCam.up.set(0, 0, 1)
-    this.groundCam.left = GROUND_HALF
-    this.groundCam.right = -GROUND_HALF
     this.groundCam.lookAt(eye.x, eye.y, eye.z)
-    this.groundCam.updateProjectionMatrix()
     this.groundCam.updateMatrixWorld()
-    roadClipUniforms.uGroundRef.value = Math.round(eye.y)
     const r = this.renderer
     const prevTarget = r.getRenderTarget()
     const prevAlpha = r.getClearAlpha()
@@ -291,12 +323,26 @@ export class RoadCover {
     try {
       r.shadowMap.autoUpdate = false
       r.autoClear = false
-      r.setRenderTarget(this.ground)
-      gl.clearColor(9999, 9999, 0, 1)
-      gl.clear(gl.COLOR_BUFFER_BIT)
-      // three caches the clear colour, so a raw one has to be put back raw
-      gl.clearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3])
-      for (const root of roots) r.render(root, this.groundCam)
+      const draw = (half: number, y: number, size: number) => {
+        const c = this.groundCam, t = this.ground
+        c.left = c.top = half
+        c.right = c.bottom = -half
+        c.updateProjectionMatrix()
+        t.viewport.set(0, y, size, size)
+        t.scissor.set(0, y, size, size)
+        t.scissorTest = true
+        r.setRenderTarget(t)
+        gl.clearColor(9999, 9999, 0, 1)
+        gl.clear(gl.COLOR_BUFFER_BIT)
+        // three caches the clear colour, so a raw one has to be put back raw
+        gl.clearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3])
+        for (const root of roots) r.render(root, c)
+      }
+      if (far) {
+        draw(FAR_HALF, TEX, FAR_TEX)
+        roadClipUniforms.uGroundFar.value.set(eye.x - FAR_HALF, eye.z - FAR_HALF, 1 / (2 * FAR_HALF), 1)
+      }
+      draw(GROUND_HALF, 0, TEX)
       rect.set(eye.x - GROUND_HALF, eye.z - GROUND_HALF, 1 / (2 * GROUND_HALF), 1)
     } finally {
       r.setRenderTarget(prevTarget)

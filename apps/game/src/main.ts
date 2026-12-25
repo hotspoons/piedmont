@@ -72,6 +72,7 @@ import { buildPlacements, fitModel, loadAssetModel, loadCatalog, type CatalogEnt
 import { timeControls } from './ui/timecontrols'
 import { celestialToWorld, julianDate, moonPosition, radecToVec } from './visuals/celestial'
 import * as T from './tuning'
+import { setLodView } from './flora/lodmath'
 import { linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
 import { renderWaterReflection } from './visuals/waterReflect'
 import { tickWaterProbes } from './visuals/waterProbes'
@@ -251,6 +252,24 @@ let galaxy: MilkyWay | null = null
 /** what `applySky` last worked out, so the per-frame star turn matches the dome exactly */
 let skyNight = 0
 let skyCover = 0
+/**
+ * The iris: driving into a low sun, an eye or a camera stops down, and the road keeps its colour
+ * instead of going to sand. Follows the view over about half a second, both ways.
+ */
+let irisAt = 0
+let iris = 1
+const irisView = new THREE.Vector3()
+function sunStop(): number {
+  camera.getWorldDirection(irisView)
+  const facing = THREE.MathUtils.smoothstep(irisView.dot(lastSunDir), 0.35, 0.97)
+  const low = 1 - THREE.MathUtils.smoothstep(lastSunDir.y, 0.25, 0.62)
+  const want = 1 - 0.42 * facing * low * (1 - skyNight) * (1 - 0.7 * skyCover)
+  const now = performance.now()
+  const dt = Math.min(0.25, (now - irisAt) / 1000)
+  irisAt = now
+  iris += (want - iris) * (1 - Math.exp(-dt / 0.45))
+  return iris
+}
 /** captured worlds attached to this site (splats.ts) */
 let splats: SplatField[] = []
 /**
@@ -1070,6 +1089,11 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   }
   if (wantBloom) {
     bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), T.BLOOM, T.BLOOM_RADIUS, T.BLOOM_THRESHOLD)
+    // the sun is hundreds of times brighter than anything it lights: let in whole, the widest blur
+    // turns it into a white plate with an edge. And a soft knee, so nothing pops as it crosses.
+    const high = bloomPass.materialHighPassFilter
+    high.fragmentShader = high.fragmentShader.replace('mix( outputColor, texel, alpha )', 'mix( outputColor, vec4( min( texel.rgb, vec3( 7.0 ) ), texel.a ), alpha )')
+    high.uniforms.smoothWidth.value = 0.9
     c.addPass(bloomPass)
   }
   if (mode) c.addPass(mode === 'smaa' ? new SMAAPass() : new FXAAPass())
@@ -2931,9 +2955,20 @@ let worldPoints: PointsDoc = { ...EMPTY_POINTS, points: [] }
 function startPose(): { x: number; z: number; yaw: number; point: Point | null } {
   const pt = startOf(worldPoints, level?.start)
   if (pt) return { x: pt.at[0], z: -pt.at[1], yaw: -(pt.yaw_deg * Math.PI) / 180, point: pt }
-  const p = site!.spineAt(site!.manifest.spine.photo_s)
-  const side = p.dir.clone().cross(up).multiplyScalar(1.83)
-  return { x: p.pos.x + side.x, z: p.pos.z + side.z, yaw: Math.atan2(p.dir.z, p.dir.x), point: null }
+  // the right-hand lane is where the asphalt is, not a fixed step from the survey line: that line can
+  // run down a median, or beside a road that has been smoothed since. Look along it for a spot with a
+  // car's width of pavement, nearest first.
+  const s0 = site!.manifest.spine.photo_s
+  const put = (ds: number, off: number) => {
+    const p = site!.spineAt(s0 + ds)
+    const side = p.dir.clone().cross(up).multiplyScalar(off)
+    return { x: p.pos.x + side.x, z: p.pos.z + side.z, yaw: Math.atan2(p.dir.z, p.dir.x), point: null }
+  }
+  for (const room of [2.6, 1.3]) for (const ds of [0, 8, -8, 16, -16, 30, -30, 50, -50, 80, -80]) for (const off of [1.83, 2.8, 4, 5.5, 7.5, 10, 0.5]) {
+    const at = put(ds, off)
+    if (site!.edgeDistance(at.x, at.z) < -room && !site!.treesNear(at.x, at.z, 3).length) return at
+  }
+  return put(0, 1.83)
 }
 
 /** the height a point is at: the ground here, lifted, or an absolute height */
@@ -3561,6 +3596,8 @@ function armShadows(root: THREE.Object3D) {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh) return
+    // the plants know which of their draws are for the sun: a draw of nothing still costs its setup, a cascade
+    if (mesh.userData.casts !== undefined) { mesh.castShadow = mesh.userData.casts as boolean; return }
     let cast = false
     let receive = false
     for (let p: THREE.Object3D | null = o; p; p = p.parent) {
@@ -3818,7 +3855,9 @@ function applySky(s: Season, env = true) {
   // THE TOWN'S OWN GLOW: light thrown up by every lamp around and handed back by the haze. Downtown
   // it is brighter than a full moon and the colour of the lamps; in the woods there is none
   const town = Math.min(1, lightGrid.stats.lamps / 260)
-  const floor = T.NIGHT_AMBIENT * (1.7 + 2.6 * town)
+  // and never less than the sky above is seen to give: a ground four times darker than the sky over
+  // it reads as a hole, not as night
+  const floor = T.NIGHT_AMBIENT * (5.2 + 0.9 * town)
   ambient.color.copy(look.ambient.sky).lerp(new THREE.Color(0x3d4f76).lerp(new THREE.Color(0x7d6a58), 0.7 * town), night)
   ambient.groundColor.copy(look.ambient.ground).lerp(new THREE.Color(0x141b2b).lerp(new THREE.Color(0x4a3d30), 0.7 * town), night)
   ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * ((painted ? day : 0) + night * (floor + 1.2 * moonlight))
@@ -3828,7 +3867,7 @@ function applySky(s: Season, env = true) {
   // the shaders that light themselves — grass, tree impostors — take the same day/night level as
   // everything else, or they glow in the dark
   site?.setLight(
-    Math.max(0.03, day + night * (T.NIGHT_AMBIENT * 1.1 + 1.6 * moonlight)) * Math.max(0.05, T.AMBIENT_GAIN),
+    Math.max(0.03, day + night * (T.NIGHT_AMBIENT * 1.8 + 1.6 * moonlight)) * Math.max(0.05, T.AMBIENT_GAIN),
     new THREE.Color(1, 1, 1).lerp(new THREE.Color(0x7f93c4), night * 0.85),
     lastSunDir,
   )
@@ -4535,6 +4574,7 @@ const UP_LOCAL = new THREE.Vector3(0, 1, 0)
  * frames took the scale back to 1, the grass took its 4 ms on top of a 10 ms frame, and the next
  * frame halved it again. `governor` is what a probe reads.
  */
+const lodVP = new THREE.Matrix4()
 const governor = { cpuMs: 0, scale: 1, over: 0, headroom: 0 }
 /**
  * What the last frame's CPU went on, by section of `frame()`, ms. A dozen clock reads a frame,
@@ -4936,6 +4976,11 @@ function frame() {
     // the car's own velocity when driving: the streamers' travel cone (lod/travelcone.ts) is
     // aimed down the road at the car's speed, not at the camera swinging round it
     const vel = drive.on && drive.car ? carVel.copy(drive.car.forward).multiplyScalar(drive.car.speed) : undefined
+    // what the plants' level of detail is measured in: pixels a metre, in the view about to be drawn.
+    // A sharper screen than 1.25 does not buy trees; it would cost four times as many of them
+    camera.updateMatrixWorld()
+    lodVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    setLodView(camera.position, lodVP.elements, renderer.domElement.clientHeight * Math.min(1.25, renderer.getPixelRatio()), camera.fov, camera.zoom)
     site.updateNear(camera.position, clock.elapsedTime, fwd, pitch, vel)
     // splat tiles stream by locality like the imagery; site frame is x east, y north = -z
     for (const f of splats) {
@@ -5084,7 +5129,7 @@ function frame() {
       renderer.toneMapping = tm
       toneMappingApplied = tm
     }
-    renderer.toneMappingExposure = T.EXPOSURE
+    renderer.toneMappingExposure = T.EXPOSURE * sunStop()
   }
   if (site && ((T.SSR > 0) !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null) || (T.GI_SLICES > 0) !== (giPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
   if (giPass) {

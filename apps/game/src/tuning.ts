@@ -688,7 +688,7 @@ export let TREE_REFRESH_TURN = 0.22
  */
 export let TREE_ADAPT = 0
 /** the models the feed-forward aims to seat. Above the capacity ceiling it is clamped down. */
-export let TREE_ADAPT_MODELS = 120
+export let TREE_ADAPT_MODELS = 900
 /** the frame time the closed loop trims toward when the display itself is faster, ms */
 export let TREE_ADAPT_MS = 16
 /**
@@ -776,17 +776,6 @@ export let CONE_FADE = 4
 export let CONE_PENALTY = 3
 
 // --- pyramid tiles ------------------------------------------------------------------------------
-/** minimum metres a coarse tile sinks while a finer tile is drawn on top of it. With PYR_DROP_AUTO
- *  on this is a FLOOR: the measured sink (below) is usually larger on a big world. */
-export let PYR_DROP_M = 8
-/**
- * Measure the sink a coarse tile needs instead of trusting PYR_DROP_M. 1 (on): for each quadrant a
- * finer tile covers, sink the coarse surface just below that tile (sampled through its own raster),
- * plus PYR_DROP_M for margin. A constant tuned on a small flat site (crofton-triangle) is too small
- * for a graded cut or a hill in a country-sized one — "z10 still showing through" — and the amount
- * it is too small by scales with the world, not with the knob. 0 restores the old constant sink.
- */
-export let PYR_DROP_AUTO = 1
 /**
  * A tile must split when one of its texels would cover more than this many screen pixels.
  * Higher keeps fewer fine tiles.
@@ -1283,6 +1272,9 @@ export let TREE_DETAIL = 0.3
 export let TREE_SPECIES = -1
 /** how many variants the palette may hold */
 export let TREE_SPECIES_LIMIT = 6
+/** the plants between the trees (flora/undergrowth.ts): share of the full amount, and ms a frame to lay them out */
+export let UNDERGROWTH = 1
+export let UNDERGROWTH_MS = 1.5
 export let TREE_PLANT_RADIUS_M = 1400
 export let TREE_REPLANT_M = 350
 /**
@@ -2749,7 +2741,7 @@ export const TUNE_TABS: TuneTab[] = [
         collapsed: false,
         keys: [
           tune('TREE_ADAPT', () => TREE_ADAPT, (v) => (TREE_ADAPT = v), [-1, 1], 0.05, 'attenuator: 0 is the designed dynamic adjustment, -1 pins the near field to the knobs above, +1 doubles it'),
-          tune('TREE_ADAPT_MODELS', () => TREE_ADAPT_MODELS, (v) => (TREE_ADAPT_MODELS = v), [40, 900], 10, 'the models the tree count aims to seat near the eye'),
+          tune('TREE_ADAPT_MODELS', () => TREE_ADAPT_MODELS, (v) => (TREE_ADAPT_MODELS = v), [40, 4000], 10, 'the models the tree count aims to seat near the eye'),
           tune('TREE_ADAPT_MS', () => TREE_ADAPT_MS, (v) => (TREE_ADAPT_MS = v), [8, 33], 0.5, 'the frame time the closed loop trims toward (ms)'),
         ],
       },
@@ -2757,6 +2749,8 @@ export const TUNE_TABS: TuneTab[] = [
         title: 'planting (replants around the eye)',
         scope: 'world',
         keys: [
+          tune('UNDERGROWTH', () => UNDERGROWTH, (v) => (UNDERGROWTH = v), [0, 2], 0.05, 'shrubs, ferns, saplings, tall grass, flowers and fallen leaves: share of the full amount. 0 = none'),
+          tune('UNDERGROWTH_MS', () => UNDERGROWTH_MS, (v) => (UNDERGROWTH_MS = v), [0.2, 8], 0.1, 'ms a frame spent laying them out ahead of the car'),
           tune('TREE_CELL_M', () => TREE_CELL_M, (v) => (TREE_CELL_M = v), [3, 24], 0.5, 'metres between candidate trees — the density, and it no longer depends on how big the site is'),
           tune('TREE_MIN_H', () => TREE_MIN_H, (v) => (TREE_MIN_H = v), [1, 14], 0.5, 'canopy height (m) that counts as a tree; lower plants the scrub the CHM sees'),
           tune('TREE_HEIGHT_SCALE', () => TREE_HEIGHT_SCALE, (v) => (TREE_HEIGHT_SCALE = v), [0.3, 2.5], 0.05, 'multiplies every measured height'),
@@ -2829,8 +2823,6 @@ export const TUNE_TABS: TuneTab[] = [
       {
         title: 'tiles',
         keys: [
-          tune('PYR_DROP_M', () => PYR_DROP_M, (v) => (PYR_DROP_M = v), [0, 200], 1, 'minimum metres a coarse tile sinks while a finer one covers it. With measure on this is a floor; without it, a fixed sink. z10 still showing through wants more than 8'),
-          tune('PYR_DROP_AUTO', () => PYR_DROP_AUTO, (v) => (PYR_DROP_AUTO = v), [0, 1], 1, 'measure the sink a coarse tile needs from the finer tile it covers (plus PYR_DROP_M). Off = the old fixed sink'),
           tune('PYR_ERROR_PX', () => PYR_ERROR_PX, (v) => (PYR_ERROR_PX = v), [0.4, 12], 0.1, 'split a tile when it would cover more than this many screen pixels. Higher keeps fewer fine tiles'),
           tune('PYR_CONE_DEG', () => PYR_CONE_DEG, (v) => (PYR_CONE_DEG = v), [5, 180], 1, 'finest tiles only inside this angle of the view, degrees. 180 is the whole view. Height counts: a few miles up no longer forces z14'),
           tune('PYR_ROAD_Z', () => PYR_ROAD_Z, (v) => (PYR_ROAD_Z = v), [0, 18], 1, 'draw roads on tiles this fine or finer. 0 = always. A long road follows the tile under the camera; a short one follows its own'),

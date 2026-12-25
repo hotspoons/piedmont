@@ -1,0 +1,380 @@
+// What grows between the trees and past the mown edge.
+//
+// The ground round the eye is cut into tiles. A tile's plants are a pure function of where it is:
+// how much canopy stands over each spot, how far the road is, whether the ground is kept, and the
+// LANDFIRE ground class where the bake has one. Tiles are made a few a frame, nearest first, and
+// kept until the eye is well away.
+//
+// Nothing pops: a tile outside a plant's reach is made before the plant can own a pixel, and every
+// plant melts into the ground over a wide band at its own random distance (lodmath.ts). The ground
+// it melts into wears the same colours: `floor` below is a map of where the forest floor is, and
+// the terrain's shader lays leaf litter there.
+import * as THREE from 'three'
+import type { GroundClass } from '../world/flora'
+import type { Season, SeasonLook } from '../visuals/season'
+import { MESH_SHADOW_BOX } from './impostor'
+import { leafSheet } from './leafatlas'
+import { BUCKETS, bucketFor, JITTER, lodView, SHADOW_LOD, sphereSeen } from './lodmath'
+import { rampFor, writeRow } from './palette'
+import { plantMaterials, type PlantMaterials } from './plantmaterial'
+import { growPlant, SHRUB_DETAIL, type Plant } from './treegen'
+import { growTuft, SMALL, type Small } from './understorey'
+
+const TILE = 16
+/** palette rows above the trees' */
+const FIRST_ROW = 40
+
+export interface Site {
+  /** ground height at site metres (x east, y north) */
+  ground: (x: number, y: number) => number
+  /** canopy height, metres */
+  canopy: (x: number, y: number) => number
+  /** metres from the nearest pavement edge at world (x, z); -1 where nothing may grow */
+  road: (x: number, z: number) => number
+  /** kept lawn, paved, or open country */
+  zone: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null
+  cover: (x: number, y: number) => GroundClass | null
+}
+
+interface Kind {
+  s: Small
+  plant: Plant
+  materials: PlantMaterials
+  row: number
+  draws: { wood: THREE.InstancedMesh | null; leaves: THREE.InstancedMesh; cap: number; /** how many of them, nearest first, can reach the box round the wheels */ near: number }[]
+}
+interface Tile { x: number; z: number; y: number; items: Float32Array[]; /** highest pixels a metre this tile has been filled at */ key: string }
+
+const hash = (x: number, y: number, k: number) => {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(k, 1274126177)
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+/** smooth noise, 0 … 1: plants come in drifts */
+const drift = (x: number, y: number, m: number, k: number) => {
+  const u = x / m, v = y / m, i = Math.floor(u), j = Math.floor(v)
+  const f = (t: number) => t * t * (3 - 2 * t), a = f(u - i), b = f(v - j)
+  return (hash(i, j, k) * (1 - a) + hash(i + 1, j, k) * a) * (1 - b) + (hash(i, j + 1, k) * (1 - a) + hash(i + 1, j + 1, k) * a) * b
+}
+
+/** plants per square metre of each kind, by what the ground is */
+type Recipe = Partial<Record<string, number>>
+const WOOD: Recipe = { 'fallen-leaves': 0.45, fern: 0.07, spicebush: 0.028, viburnum: 0.016, laurel: 0.008, sapling: 0.03, weed: 0.05, 'short-grass': 0.04 }
+const EDGE: Recipe = { 'fallen-leaves': 0.12, fern: 0.03, spicebush: 0.05, viburnum: 0.05, laurel: 0.006, sapling: 0.045, weed: 0.22, goldenrod: 0.05, aster: 0.05, 'tall-grass': 0.5, 'short-grass': 0.9 }
+const FIELD: Recipe = { 'tall-grass': 1.1, 'short-grass': 1.5, goldenrod: 0.05, aster: 0.05, weed: 0.16 }
+const VERGE: Recipe = { 'tall-grass': 0.35, 'short-grass': 1.5, weed: 0.12, aster: 0.03 }
+const BY_CLASS: Partial<Record<GroundClass, Recipe>> = {
+  perennial_grass: FIELD, forb: { ...FIELD, goldenrod: 0.2, aster: 0.2 }, annual_grass: { 'tall-grass': 1.1, 'short-grass': 0.6 },
+  marsh: { 'tall-grass': 1.6, weed: 0.05 },
+  evergreen_scrub: { laurel: 0.09, 'tall-grass': 0.25, 'short-grass': 0.2 }, deciduous_scrub: { spicebush: 0.06, viburnum: 0.07, 'tall-grass': 0.4, weed: 0.15 },
+  mixed_scrub: { laurel: 0.04, viburnum: 0.05, 'tall-grass': 0.35 }, dwarf_heath: { weed: 0.5, 'short-grass': 0.4, laurel: 0.01 },
+  conifer_duff: { 'fallen-leaves': 0.05, fern: 0.12, laurel: 0.025, sapling: 0.02 }, broadleaf_evergreen_litter: { 'fallen-leaves': 0.25, fern: 0.06, laurel: 0.03 },
+  dune: { 'tall-grass': 0.4 }, ledge: { 'short-grass': 0.12, laurel: 0.01 }, barren: { 'short-grass': 0.05 }, water: {},
+}
+/** how strongly a kind gathers into drifts, and how wide those are */
+const DRIFT: Record<string, [m: number, k: number]> = { fern: [9, 2.6], goldenrod: [11, 2.4], aster: [8, 2.4], spicebush: [16, 1.8], viburnum: [13, 2], laurel: [21, 3], sapling: [15, 1.6], weed: [6, 1.6], 'tall-grass': [10, 1.5], 'short-grass': [5, 0.8] }
+
+export class Undergrowth {
+  readonly group = new THREE.Group()
+  private kinds: Kind[] = []
+  private readonly tiles = new Map<string, Tile>()
+  private readonly site: Site
+  private shown = ''
+  private lastEye = new THREE.Vector3(Infinity, 0, 0)
+  private queue: { k: string; tx: number; tz: number }[] = []
+  /** plants drawn, for the probes */
+  drawn = 0
+  /** 0 … 1.5: share of the plants, by the grass density knob */
+  density = 1
+
+  constructor(site: Site, lite: boolean) {
+    this.site = site
+    this.group.name = 'near-trees' // same rules as the trees for shadows (main.ts armShadows)
+    SMALL.forEach((s, i) => {
+      const row = FIRST_ROW + i
+      const sheet = leafSheet(s.twig, (lite ? 256 : 512) * (s.build.kind === 'tuft' && s.build.flat ? 2 : 1), 90 + i)
+      const plant = s.build.kind === 'grown' ? growPlant(s.build.form, s.twig.card, 300 + i, SHRUB_DETAIL, sheet.cover) : growTuft(s.build, s.twig.card, 300 + i)
+      const materials = plantMaterials(sheet, 'smooth', row, plant.height, 128, { full: s.gone[0] * 1.5, thin: s.gone[1] * 1.15, least: 0.22, swapHi: s.gone[0], swapLo: s.gone[1] }, s.build.kind === 'tuft' && s.build.flat)
+      this.kinds.push({ s, plant, materials, row, draws: BUCKETS.map((_, b) => this.draw(s, plant, materials, b, 64)) })
+    })
+  }
+
+  private draw(s: Small, plant: Plant, m: PlantMaterials, b: number, cap: number) {
+    const matrices = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16)
+    matrices.setUsage(THREE.DynamicDrawUsage)
+    const full = s.gone[0] * 1.5, thin = s.gone[1] * 1.15
+    const cast = Math.max(b, bucketFor(Math.pow(0.22, 1 - Math.min(1, Math.max(0, Math.log((full * SHADOW_LOD) / thin) / Math.log(full / thin))))))
+    const make = (src: THREE.BufferGeometry, from: number, n: number, lessFrom: number, less: number, mat: THREE.Material, depth: THREE.Material) => {
+      const g = new THREE.BufferGeometry()
+      for (const [k, a] of Object.entries(src.attributes)) g.setAttribute(k, a)
+      g.setIndex(src.index)
+      g.setDrawRange(from, n)
+      const x = new THREE.InstancedMesh(g, mat, 0)
+      x.instanceMatrix = matrices
+      x.frustumCulled = false
+      x.receiveShadow = true
+      x.castShadow = x.userData.casts = s.shadow !== 'none'
+      x.customDepthMaterial = depth
+      x.name = `undergrowth:${s.id}${b}`
+      this.group.add(x)
+      // blades shade the ground in the box round the wheels only; a shrub reaches the next one
+      const widest = s.shadow === 'near' ? 60 : s.shadow === 'far' ? MESH_SHADOW_BOX : 0
+      let n0 = 0
+      x.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera; const w = o.right - o.left; n0 = x.count; x.count = w > widest ? 0 : w < 60 ? Math.min(n0, d.near) : n0; g.setDrawRange(lessFrom, less) }
+      x.onAfterShadow = () => { x.count = n0; g.setDrawRange(from, n) }
+      x.count = 0
+      return x
+    }
+    const d: Kind['draws'][number] = { wood: null, leaves: null as unknown as THREE.InstancedMesh, cap, near: 0 }
+    if (plant.woodPrefix[b]) d.wood = make(plant.wood, plant.woodStart[b], plant.woodPrefix[b], plant.woodStart[cast], plant.woodPrefix[cast], m.wood, m.woodDepth)
+    d.leaves = make(plant.leaves, 0, plant.leafPrefix[b], 0, plant.leafPrefix[cast], m.leaf, m.leafDepth)
+    return d
+  }
+
+  setSeason(look: SeasonLook, season: Season) {
+    for (const k of this.kinds) {
+      const d = k.s.evergreen || k.s.build.kind === 'tuft' ? 1 : look.leaves[k.s.leaf].density
+      k.materials.own.uPlantShare.value = Math.max(0.001, d)
+      // a frost takes the herbs to straw and leaves them standing
+      const dry = k.s.evergreen ? 0 : season === 'winter' ? 0.75 : k.s.id.includes('grass') ? look.grass.dry * 0.35 : 0
+      writeRow(k.row, k.s.colours, rampFor(k.s.colours, season === 'winter' && k.s.build.kind === 'tuft' ? 'autumn' : season, k.s.evergreen), dry)
+    }
+    this.shown = ''
+  }
+
+  /** the ground changed (a road, a tile of canopy, a knob): make the tiles again */
+  invalidate() { this.tiles.clear(); this.shown = ''; this.lastEye.x = Infinity }
+  invalidateWithin(x0: number, z0: number, x1: number, z1: number) {
+    for (const [k, t] of this.tiles) if (t.x + TILE > x0 && t.x < x1 && t.z + TILE > z0 && t.z < z1) this.tiles.delete(k)
+    this.lastEye.x = Infinity
+  }
+
+  /** what this spot is, as a recipe */
+  private recipe(x: number, z: number): { r: Recipe; wood: number } {
+    const road = this.site.road(x, z)
+    if (road < 0.5) return { r: {}, wood: 0 }
+    const zone = this.site.zone(x, z)
+    if (zone === 'paved') return { r: {}, wood: 0 }
+    const y = -z
+    let under = 0
+    for (const [dx, dy] of [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]]) if (this.site.canopy(x + dx, y + dy) > 3) under++
+    const cls = this.site.cover(x, y)
+    if (cls === 'water') return { r: {}, wood: 0 }
+    // the first metres are mown whatever stands behind them
+    if (road < 3.2) return { r: under >= 4 ? { 'fallen-leaves': 0.1, 'short-grass': 0.25, weed: 0.04 } : { 'short-grass': 0.3 }, wood: 0 }
+    if (zone === 'kept') return { r: under >= 4 ? { 'fallen-leaves': 0.12, weed: 0.01 } : {}, wood: 0 }
+    if (under >= 5) return { r: (cls && /duff|litter|scrub/.test(cls) && BY_CLASS[cls]) || WOOD, wood: 1 }
+    if (under >= 1) return { r: EDGE, wood: 0.5 }
+    if (road < 8) return { r: VERGE, wood: 0 }
+    return { r: (cls && BY_CLASS[cls]) || (cls === 'crop' || cls === 'mown' ? {} : FIELD), wood: 0 }
+  }
+
+  private make(tx: number, tz: number): Tile {
+    const lists: number[][] = this.kinds.map(() => [])
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), n = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0)
+    const C = 4
+    let mid = 0
+    for (let a = 0; a < TILE / C; a++) for (let b = 0; b < TILE / C; b++) {
+      const cx = tx * TILE + a * C, cz = tz * TILE + b * C
+      const { r } = this.recipe(cx + C / 2, cz + C / 2)
+      this.kinds.forEach((k, ki) => {
+        let d = r[k.s.id] ?? 0
+        if (!d) return
+        const g = DRIFT[k.s.id]
+        // a drift: the same number of plants, but gathered
+        if (g) d *= Math.pow(drift(cx, cz, g[0], 40 + ki) * 1.75, g[1])
+        d *= C * C * (k.s.build.kind === 'tuft' ? this.density : Math.min(1, this.density))
+        const count = Math.floor(d + hash(cx, cz, 60 + ki))
+        for (let c = 0; c < count; c++) {
+          const x = cx + hash(cx, cz, 100 + ki * 31 + c * 5) * C, z = cz + hash(cx, cz, 101 + ki * 31 + c * 5) * C
+          const road = this.site.road(x, z)
+          if (road < (k.s.build.kind === 'grown' ? 3.6 : 0.6)) continue
+          const y = this.site.ground(x, -z)
+          if (!Number.isFinite(y)) continue
+          const u = hash(cx, cz, 102 + ki * 31 + c * 5), tall = (k.s.tall[0] + (k.s.tall[1] - k.s.tall[0]) * u * (0.6 + 0.4 * u)) * (road < 5 ? 0.62 : 1)
+          const k0 = tall / k.plant.height, wide = 0.85 + 0.4 * hash(cx, cz, 103 + ki * 31 + c * 5)
+          q.setFromAxisAngle(up, hash(cx, cz, 104 + ki * 31 + c * 5) * 6.283)
+          const flat = k.s.build.kind === 'tuft' && k.s.build.flat
+          if (flat) {
+            const e = 0.7
+            n.set(this.site.ground(x - e, -z) - this.site.ground(x + e, -z), 2 * e, this.site.ground(x, -z + e) - this.site.ground(x, -z - e)).normalize()
+            q.premultiply(q2.setFromUnitVectors(up, n))
+          }
+          p.set(x, y + (flat ? 0.025 + 0.02 * u : -0.02), z)
+          m.compose(p, q, s.set(k0 * wide, k0, k0 * wide))
+          lists[ki].push(...m.elements)
+          mid = y
+        }
+      })
+    }
+    if (!mid) mid = this.site.ground(tx * TILE + 8, -(tz * TILE + 8)) || 0
+    return { x: tx * TILE, z: tz * TILE, y: mid, items: lists.map((l) => new Float32Array(l)), key: `${tx},${tz}` }
+  }
+
+  update(eye: THREE.Vector3, budgetMs: number) {
+    const px = lodView.px * lodView.quality
+    const reach = Math.min(140, Math.max(...this.kinds.map((k) => (px / k.s.gone[1]) * (1 + JITTER))) + TILE)
+    if (Math.hypot(eye.x - this.lastEye.x, eye.z - this.lastEye.z) > 4 || !Number.isFinite(this.lastEye.x)) {
+      this.lastEye.copy(eye)
+      this.queue = []
+      const c0 = Math.floor(eye.x / TILE), c1 = Math.floor(eye.z / TILE), n = Math.ceil((reach + TILE) / TILE)
+      for (let a = -n; a <= n; a++) for (let b = -n; b <= n; b++) {
+        const k = `${c0 + a},${c1 + b}`
+        if (Math.hypot(a, b) * TILE < reach + TILE && !this.tiles.has(k)) this.queue.push({ k, tx: c0 + a, tz: c1 + b })
+      }
+      const d = (t: { tx: number; tz: number }) => (t.tx * TILE + 8 - eye.x) ** 2 + (t.tz * TILE + 8 - eye.z) ** 2
+      this.queue.sort((a, b) => d(b) - d(a))
+      for (const [k, t] of this.tiles) if (Math.hypot(t.x + 8 - eye.x, t.z + 8 - eye.z) > reach + TILE * 5) this.tiles.delete(k)
+    }
+    const t0 = performance.now()
+    while (this.queue.length && performance.now() - t0 < budgetMs) {
+      const q = this.queue.pop()!
+      this.tiles.set(q.k, this.make(q.tx, q.tz))
+    }
+    this.fill(eye, px)
+  }
+
+  private fill(eye: THREE.Vector3, px: number) {
+    const use: { t: Tile; near: number; seen: boolean }[] = []
+    let sig = ''
+    for (const t of this.tiles.values()) {
+      const near = Math.max(0.5, Math.hypot(Math.max(t.x - eye.x, 0, eye.x - t.x - TILE), eye.y - t.y > 0 ? Math.max(0, eye.y - t.y - 3) : 0, Math.max(t.z - eye.z, 0, eye.z - t.z - TILE)))
+      if (near > 160) continue
+      const seen = near < 14 || sphereSeen(t.x + 8, t.y + 1.5, t.z + 8, 13.5)
+      if (!seen) continue
+      use.push({ t, near, seen })
+      sig += `${t.key}:${Math.round(Math.log2(near) * 5)};`
+    }
+    sig += Math.round(Math.log(px) * 20)
+    if (sig === this.shown) return
+    this.shown = sig
+    this.drawn = 0
+    use.sort((a, b) => a.near - b.near)
+    for (const [ki, k] of this.kinds.entries()) {
+      const by: Tile[][] = BUCKETS.map(() => []), need = BUCKETS.map(() => 0), close = BUCKETS.map(() => 0)
+      const full = k.s.gone[0] * 1.5, thin = k.s.gone[1] * 1.15
+      for (const { t, near } of use) {
+        const n = t.items[ki].length / 16
+        if (!n) continue
+        // the nearest a plant of this tile can be, and a step of the signature's coarseness to spare
+        const ppm = (px / near) * (1 + JITTER * 1.2) * 1.16
+        if (ppm < k.s.gone[1]) continue
+        const u = Math.min(1, Math.max(0, Math.log(ppm / thin) / Math.log(full / thin)))
+        const b = bucketFor(Math.pow(0.22, 1 - u))
+        by[b].push(t)
+        need[b] += n
+        if (near < 34) close[b] += n
+      }
+      k.draws.forEach((d, b) => {
+        d.near = close[b]
+        if (need[b] > d.cap) {
+          d.cap = Math.ceil(need[b] * 1.4)
+          const a = new THREE.InstancedBufferAttribute(new Float32Array(d.cap * 16), 16)
+          a.setUsage(THREE.DynamicDrawUsage)
+          d.wood?.dispose()
+          d.leaves.dispose()
+          d.leaves.instanceMatrix = a
+          if (d.wood) d.wood.instanceMatrix = a
+        }
+        const a = d.leaves.instanceMatrix
+        let at = 0
+        for (const t of by[b]) { (a.array as Float32Array).set(t.items[ki], at * 16); at += t.items[ki].length / 16 }
+        d.leaves.count = at
+        d.leaves.visible = at > 0 && k.materials.own.uPlantShare.value > 0.02
+        if (d.wood) { d.wood.count = at; d.wood.visible = at > 0 }
+        this.drawn += at
+        if (!at) return
+        a.clearUpdateRanges()
+        a.addUpdateRange(0, at * 16)
+        a.needsUpdate = true
+      })
+    }
+  }
+
+  stats() { return { tiles: this.tiles.size, queued: this.queue.length, drawn: this.drawn } }
+}
+
+/**
+ * Where the forest floor is: a square of canopy cover round the eye, for the terrain's shader. Rows are
+ * measured a few a frame into a second buffer and the two are swapped when it is whole.
+ */
+export class FloorMap {
+  private static readonly N = 160
+  private static readonly M = 3
+  readonly uniforms = {
+    uFloorMap: { value: null as THREE.DataTexture | null },
+    /** world x, z of the corner; 1 / side in metres; 1 once there is anything to read */
+    uFloorBox: { value: new THREE.Vector4(0, 0, 1, 0) },
+    uFloorTex: { value: null as THREE.Texture | null },
+    /** cut turf, light and dark */
+    uTurf: { value: null as THREE.Texture | null },
+    /** the colour of the open ground's grass this season */
+    uSward: { value: new THREE.Color(0.2, 0.2, 0.08) },
+    uFloorTint: { value: new THREE.Color(1.55, 1.5, 1.45) },
+  }
+  private next = new Uint8Array(FloorMap.N * FloorMap.N * 4)
+  private row = 0
+  private x0 = 0
+  private z0 = 0
+  private busy = false
+  constructor(tex: THREE.Texture, turf: THREE.Texture) {
+    this.uniforms.uFloorTex.value = tex
+    this.uniforms.uTurf.value = turf
+    const t = new THREE.DataTexture(new Uint8Array(FloorMap.N * FloorMap.N * 4), FloorMap.N, FloorMap.N)
+    t.minFilter = t.magFilter = THREE.LinearFilter
+    this.uniforms.uFloorMap.value = t
+  }
+  again() { this.busy = false; this.uniforms.uFloorBox.value.w = Math.min(this.uniforms.uFloorBox.value.w, 0.999) }
+  update(eye: THREE.Vector3, canopy: (x: number, y: number) => number) {
+    const { N, M } = FloorMap, box = this.uniforms.uFloorBox.value, side = N * M
+    if (!this.busy) {
+      const cx = box.x + side / 2, cz = box.y + side / 2
+      if (box.w === 1 && Math.hypot(eye.x - cx, eye.z - cz) < 45) return
+      this.busy = true
+      this.row = 0
+      this.x0 = Math.round((eye.x - side / 2) / M) * M
+      this.z0 = Math.round((eye.z - side / 2) / M) * M
+    }
+    const until = box.w === 0 ? N : Math.min(N, this.row + 8)
+    for (; this.row < until; this.row++) for (let i = 0; i < N; i++) {
+      const h = canopy(this.x0 + (i + 0.5) * M, -(this.z0 + (this.row + 0.5) * M))
+      this.next[(this.row * N + i) * 4] = Math.min(255, Math.max(0, (h - 1.5) * 60))
+    }
+    if (this.row < N) return
+    const t = this.uniforms.uFloorMap.value!
+    const old = t.image.data as Uint8Array<ArrayBuffer>
+    t.image.data = this.next as unknown as typeof t.image.data
+    this.next = old
+    t.needsUpdate = true
+    box.set(this.x0, this.z0, 1 / side, 1)
+    this.busy = false
+  }
+}
+
+/** goes after the terrain's own albedo is settled; needs vWWorld */
+export const FLOOR_PARS = /* glsl */ `
+  uniform sampler2D uFloorMap; uniform vec4 uFloorBox; uniform sampler2D uFloorTex; uniform sampler2D uTurf; uniform vec3 uFloorTint; uniform vec3 uSward;
+  vec3 forestFloor(vec3 albedo, vec3 wp) {
+    // An air photo of grass is dark, blue-green and has no blades in it. Where the photo is green it
+    // keeps its light and dark and takes the colour of the sward that stands on it
+    float lum = dot(albedo, vec3(0.3, 0.55, 0.15));
+    float green = smoothstep(0.0, 0.16, (albedo.g - 0.5 * albedo.r - 0.5 * min(albedo.b, albedo.g)) / max(lum, 0.02));
+    // blades from above at two scales, turned so the repeat never lines up, and wide patches. The mean of the sheet is about 0.45
+    float grain = texture2D(uTurf, wp.xz * 0.83).r + 0.6 * texture2D(uTurf, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.27).r;
+    float patch_ = texture2D(uFloorTex, wp.xz * 0.023).g + 1.5 * texture2D(uFloorTex, mat2(0.6, -0.8, 0.8, 0.6) * wp.xz * 0.09).g;
+    albedo = mix(albedo, uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.35 + 0.95 * grain) * (0.6 + 1.25 * patch_), 0.85 * green);
+    if (uFloorBox.w < 0.5) return albedo;
+    vec2 uv = (wp.xz - uFloorBox.xy) * uFloorBox.z;
+    vec2 e = min(uv, 1.0 - uv);
+    float rim = smoothstep(0.0, 0.08, min(e.x, e.y));
+    if (rim <= 0.0) return albedo;
+    // the same litter at two scales and two angles, so it never shows its repeat
+    vec3 a = texture2D(uFloorTex, wp.xz * 0.42).rgb;
+    vec3 b = texture2D(uFloorTex, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.115 + 0.31).rgb;
+    float wide = b.g;
+    float k = texture2D(uFloorMap, uv).r;
+    k = smoothstep(0.25, 0.75, k + (wide - 0.3) * 0.9) * rim;
+    vec3 floor_ = a * (0.55 + 1.5 * b) * uFloorTint;
+    return mix(albedo, floor_, k);
+  }
+`

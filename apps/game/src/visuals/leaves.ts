@@ -30,18 +30,21 @@ export const leafTransPower = { value: 3 }
 export const leafTransDistort = { value: 0.25 }
 export const leafTransTint = { value: new THREE.Color(1.0, 1.08, 0.62) }
 
-const GLSL_TERM = /* glsl */ `
+/** `thin`: a GLSL expression for how much light this fragment lets through, 0 … 1. */
+const glslTerm = (thin: string) => /* glsl */ `
 		// LEAF TRANSLUCENCY (visuals/leaves.ts): looking against the light, the leaf glows with what it
 		// lets through. directLight.color already carries the shadow, so the crown shades its own glow.
 		{
 			vec3 lT = normalize( directLight.direction + geometryNormal * uLeafDistort );
 			float vT = pow( saturate( dot( geometryViewDir, -lT ) ), uLeafPower ) * uLeafTrans;
+			// and the plain light that falls through a blade lit from its far side
+			vT = ( vT + 0.4 * uLeafTrans * saturate( - dot( geometryNormal, directLight.direction ) ) ) * ( ${thin} );
 			reflectedLight.directDiffuse += directLight.color * vT * uLeafTint * BRDF_Lambert( material.diffuseColor );
 		}
 `
 
 /** Add the term to a leaf material (Lambert or Standard) — the directional lights only: the sun and the moon. */
-export function injectLeafTranslucency(mat: THREE.Material): void {
+export function injectLeafTranslucency(mat: THREE.Material, thin = '1.0'): void {
   chainCompile(mat, (shader) => {
     shader.uniforms.uLeafTrans = leafTrans
     shader.uniforms.uLeafPower = leafTransPower
@@ -52,9 +55,9 @@ export function injectLeafTranslucency(mat: THREE.Material): void {
     const dir = chunk.indexOf('NUM_DIR_LIGHTS > 0')
     const call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );'
     const at = dir >= 0 ? chunk.indexOf(call, dir) : -1
-    if (at >= 0) chunk = chunk.slice(0, at + call.length) + GLSL_TERM + chunk.slice(at + call.length)
+    if (at >= 0) chunk = chunk.slice(0, at + call.length) + glslTerm(thin) + chunk.slice(at + call.length)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uLeafTrans;\nuniform float uLeafPower;\nuniform float uLeafDistort;\nuniform vec3 uLeafTint;')
       .replace('#include <lights_fragment_begin>', chunk)
-  }, 'leaf-translucency')
+  }, `leaf-translucency:${thin}`)
 }

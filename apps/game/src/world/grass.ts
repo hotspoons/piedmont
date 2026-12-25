@@ -31,6 +31,8 @@
 import * as THREE from 'three'
 import { LAMPS, LAMP_PARS, retro } from '../visuals/retro'
 import { SCENE_LIGHT_PARS, sceneLightUniforms } from '../visuals/scenelight'
+import { leafSheet } from '../flora/leafatlas'
+import { SWARD } from '../flora/understorey'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
 import type { SeasonLook } from '../visuals/season'
 import { GRASS_LOOK, type GrassType } from './groundcover'
@@ -81,42 +83,38 @@ function cardGeometry(): THREE.InstancedBufferGeometry {
   return g
 }
 
-/** A tuft of blades painted once to a canvas: R = shade (root dark → tip light), A = coverage. */
+/** Four clumps on one sheet, drawn and mipped like a tree's twigs: R shade, G a number a blade, A coverage. */
 function clumpTexture(): THREE.Texture {
-  const S = 256
-  const cv = document.createElement('canvas')
-  cv.width = S
-  cv.height = S
-  const ctx = cv.getContext('2d')!
-  ctx.clearRect(0, 0, S, S)
-  let seed = 7
-  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
-  ctx.lineCap = 'round'
-  // the strokes used to sit in the middle 28% of the card, so a clump was a thin wisp inside a
-  // mostly empty quad and the verge read as dirt with a few tufts. Spread them across the card.
-  for (let i = 0; i < 140; i++) {
-    const x0 = S * (0.5 + (rnd() - 0.5) * 0.7)
-    const lean = (rnd() - 0.5) * 1.6
-    const h = S * (0.45 + rnd() * 0.5)
-    const w = 1.5 + rnd() * 4
-    const shade = 90 + rnd() * 110
-    const grad = ctx.createLinearGradient(0, S, 0, S - h)
-    grad.addColorStop(0, `rgba(${shade * 0.45 | 0},${shade * 0.45 | 0},${shade * 0.45 | 0},1)`)
-    grad.addColorStop(1, `rgba(${shade | 0},${shade | 0},${shade | 0},1)`)
-    ctx.strokeStyle = grad
-    ctx.lineWidth = w
-    ctx.beginPath()
-    ctx.moveTo(x0, S)
-    ctx.quadraticCurveTo(x0 + lean * h * 0.25, S - h * 0.6, x0 + lean * h * 0.55, S - h)
-    ctx.stroke()
-  }
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.NoColorSpace
-  tex.minFilter = THREE.LinearMipmapLinearFilter
-  tex.generateMipmaps = true
-  tex.anisotropy = 4
-  return tex
+  return leafSheet(SWARD, 1024, 5).map
 }
+
+/**
+ * The colour of standing grass: a mix of blades at every stage, not one colour with noise on it.
+ * `k` runs from a blade still growing to one gone to straw, and is moved by the patch it stands in
+ * (metres, and tens of metres), by the blade, and by the way up it.
+ */
+/** a mown card is a low strip of turf, this many times wider than it is high */
+const MOWN_ASPECT = 7
+/** metres, before the height knobs: what stands between the clumps of rough grass */
+const LOW_SWARD = 0.085
+
+const SWARD_GLSL = /* glsl */ `
+  float swardHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  float swardNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(swardHash(i), swardHash(i + vec2(1.0, 0.0)), f.x), mix(swardHash(i + vec2(0.0, 1.0)), swardHash(i + 1.0), f.x), f.y);
+  }
+  vec3 swardColour(vec2 at, float t, float blade, float clump) {
+    float patch_ = swardNoise(at * 0.055) * 0.5 + swardNoise(at * 0.23 + 7.0) * 0.32 + clump * 0.18;
+    float k = uDry * 0.42 + (patch_ - 0.5) * 0.95 + (blade - 0.5) * 0.55 + t * 0.22;
+    vec3 green = uBase * vec3(0.66, 0.92, 0.6);
+    vec3 c = mix(green, uBase, smoothstep(0.05, 0.42, k));
+    c = mix(c, uTip, smoothstep(0.45, 0.95, k));
+    // the odd dead or red stem
+    c = mix(c, uTip * vec3(0.78, 0.58, 0.42), step(0.93, blade) * 0.6);
+    return c * mix(0.62, 1.0, smoothstep(0.0, 0.55, t));
+  }
+`
 
 interface Tile {
   /** blades are only generated inside the blade radius — a card-only tile is ~50 records, a blade tile ~7000 */
@@ -456,6 +454,8 @@ export class Grass {
 
           // wind at the tip: sway + gust fronts + per-blade turbulence
           float sway = sin(uTime * 0.7 + root.x * 0.05 + root.z * 0.03) * 0.15;
+          // tall in one place and thin in the next, as nobody planted it
+          size *= mix(0.45 + 0.85 * vnoise(root.xz * 0.16) + 0.35 * (vnoise(root.xz * 0.9) - 0.5) + 0.25 * (fract(aCard2.x * 5.3) - 0.5), 1.0, aCard2.y);
           float gust = (vnoise(root.xz * 0.06 + vec2(uTime * 0.35, uTime * 0.12)) - 0.5) * 0.9;
           float turb = sin(uTime * 4.0 + aBlade.x * 60.0) * 0.06 * (0.5 + gust);
           vec3 windDir = normalize(vec3(0.8, 0.0, 0.5));
@@ -511,6 +511,7 @@ export class Grass {
         #include <fog_pars_fragment>
         #include <logdepthbuf_pars_fragment>
         ${ACCUM_PARS}
+  ${SWARD_GLSL}
   // colour grading over the season palette: hue rotation about the grey axis (YIQ), saturation, lightness
   vec3 grade(vec3 c, float hueDeg, float sat, float light) {
     float a = radians(hueDeg);
@@ -534,9 +535,7 @@ export class Grass {
           vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
           vec3 v = normalize(cameraPosition - vWorld);
           // colour: root to tip ramp, per-blade hue/brightness variation, dry-season straw
-          vec3 c = mix(uBase, uTip, smoothstep(0.1, 1.0, vT));
-          c *= 0.8 + 0.4 * vRand;
-          c = mix(c, c * vec3(1.15, 1.05, 0.65), uDry * (0.3 + 0.7 * vRand));
+          vec3 c = swardColour(vWorld.xz, vT, vRand, fract(vRand * 7.13)) * (0.82 + 0.36 * vRand);
           // ambient occlusion at the root, where blades shade each other
           float ao = mix(0.35, 1.0, smoothstep(0.0, 0.6, vT));
           // half-Lambert sun, sky ambient, and back-light translucency when the sun is behind.
@@ -683,12 +682,18 @@ export class Grass {
           vec3 right = normalize(vec3(toCam.z, 0.0, -toCam.x));
           // cards grow in where the blades thin out and shrink away at the far rim — size, not
           // alpha, so there is no alpha-test pop
-          float fade = smoothstep(uFadeIn - 8.0, uFadeIn, d) * (1.0 - smoothstep(uFadeOut * 0.8, uFadeOut, d));
+          // each at its own distance, over the outer half of the reach: there is no rim to see arrive
+          float dj = d * (0.82 + 0.36 * fract(aCard2.x * 13.7));
+          float fade = smoothstep(uFadeIn - 8.0, uFadeIn, d) * (1.0 - smoothstep(uFadeOut * 0.45, uFadeOut * 0.82, dj));
+          // a cut lawn is centimetres high: past a few metres it IS its ground, which wears the same blades
+          fade *= mix(1.0, 1.0 - smoothstep(9.0, 26.0, dj), aCard2.y);
           float size = aCard.w * fade * smoothstep(aCard2.z, aCard2.z + uGrow, uTime);
+          // tall in one place and thin in the next, as nobody planted it
+          size *= mix(0.45 + 0.85 * vnoise(root.xz * 0.16) + 0.35 * (vnoise(root.xz * 0.9) - 0.5) + 0.25 * (fract(aCard2.x * 5.3) - 0.5), 1.0, aCard2.y);
           float gust = (vnoise(root.xz * 0.06 + vec2(uTime * 0.35, uTime * 0.12)) - 0.5) * 0.35 * uWind * (1.0 - 0.9 * aCard2.y);
           // lean: the top of the card shears sideways by a per-card amount, so a field is not a row of fence posts
           float lean = (aCard2.x - 0.5) * 2.0 * uLean;
-          vec3 world = root + right * (position.x * size * uWidth + lean * position.y * size) + vec3(0.0, position.y * size, 0.0)
+          vec3 world = root + right * (position.x * size * mix(uWidth, ${MOWN_ASPECT.toFixed(1)}, aCard2.y) + lean * position.y * size) + vec3(0.0, position.y * size, 0.0)
                      + vec3(0.8, 0.0, 0.5) * gust * position.y * size;
           vCardWorld = world;
           // above the root, for the fake self-shadow; and this fragment in the sun's shadow clip
@@ -720,6 +725,7 @@ export class Grass {
         #include <fog_pars_fragment>
         #include <logdepthbuf_pars_fragment>
         ${ACCUM_PARS}
+  ${SWARD_GLSL}
   // colour grading over the season palette: hue rotation about the grey axis (YIQ), saturation, lightness
   vec3 grade(vec3 c, float hueDeg, float sat, float light) {
     float a = radians(hueDeg);
@@ -743,13 +749,16 @@ export class Grass {
           vec3 c;
           float shade;
           {
-            vec4 s = texture2D(uMap, vUv);
+            // one of the four clumps, or its mirror
+            float pick = floor(fract(vRand * 91.7) * 8.0);
+            // no seed head survives the mower: the first clump, or its mirror
+            if (vMown > 0.5) pick = pick >= 4.0 ? 4.0 : 0.0;
+            vec2 q = vec2(pick >= 4.0 ? 1.0 - vUv.x : vUv.x, vUv.y);
+            vec4 s = texture2D(uMap, (q * 0.98 + 0.01 + vec2(mod(pick, 2.0), mod(floor(pick * 0.5), 2.0))) * 0.5);
             if (s.a < 0.5) discard;
-            c = mix(uBase, uTip, smoothstep(0.1, 1.0, vUv.y));
-            shade = mix(0.55, 1.15, s.r);
+            c = swardColour(vCardWorld.xz, vUv.y, s.g, vRand);
+            shade = 0.5 + 0.85 * s.r;
           }
-          c *= 0.8 + 0.4 * vRand;
-          c = mix(c, c * vec3(1.15, 1.05, 0.65), uDry * (0.3 + 0.7 * vRand));
           // a mown card is a low even turf; keep it a touch darker like the strip's mown texture
           c *= shade * mix(1.0, 0.85, vMown);
           vec3 outCol = grade(c, uHue, uSat, uLight);
@@ -1225,7 +1234,7 @@ export class Grass {
     const rank = new Float32Array(maxBlades)
     // cards scale with the blade density and with how little ground a short clump covers, so the
     // buffer has to fit the densest cell, not the bare sprite count
-    const maxCards = Math.ceil(TILE * TILE * Math.min(18, T.GRASS_SPRITE_PER_M2 * (Math.max(T.GRASS_MOWN_PER_M2, T.GRASS_ROUGH_PER_M2) / 40) * 6 * 1.6 * T.GRASS_DENSITY)) + 16
+    const maxCards = Math.ceil(TILE * TILE * Math.min(18, T.GRASS_SPRITE_PER_M2 * (Math.max(T.GRASS_MOWN_PER_M2, T.GRASS_ROUGH_PER_M2) / 40) * 6 * 1.6 * T.GRASS_DENSITY) + 9) + 16
     const cards = new Float32Array(maxCards * CARD_F)
     const crank = new Float32Array(maxCards)
     let n = 0, nc = 0, mownCells = 0, cells = 0
@@ -1418,19 +1427,22 @@ export class Grass {
         // the mown strip (and a low height scale) plants more of them; GRASS_SPRITE_PER_M2 is the
         // count at 40 blades/m² and a ~0.6 m clump, not a fixed number of tufts.
         const bladePer = (mown ? T.GRASS_MOWN_PER_M2 : T.GRASS_ROUGH_PER_M2) * this.look.density * (0.7 + 0.6 * patch) * Math.max(0, ad) * T.GRASS_DENSITY
-        const baseH = mown ? T.GRASS_MOWN_HEIGHT * 1.6 * this.look.mown : this.heightScale * T.GRASS_ROUGH_HEIGHT * tall * 0.8 * this.look.height
+        const baseH = mown ? T.GRASS_MOWN_HEIGHT * 0.36 * this.look.mown : this.heightScale * T.GRASS_ROUGH_HEIGHT * tall * 0.8 * this.look.height
         const sizeNom = Math.max(0.2, baseH * Math.max(0.15, ah) * 1.5 * T.GRASS_HEIGHT * T.GRASS_SPRITE_SCALE)
         const cover = Math.min(6, (0.85 / sizeNom) * (0.85 / sizeNom))
         const cardsHere = Math.min(18, T.GRASS_SPRITE_PER_M2 * (bladePer / 40) * cover) * thin
         const want = Math.floor(cardsHere) + (hash(cx * 61 + cz * 67) < cardsHere % 1 ? 1 : 0)
-        for (let b = 0; b < want && nc < maxCards; b++) {
+        // rough grass has a floor: a low sward between the clumps, in the same strips as a lawn but uncut
+        const low = mown ? 0 : Math.round(9 * Math.min(1, bladePer / 60) * thin)
+        for (let b = 0; b < want + low && nc < maxCards; b++) {
+          const strip = mown || b >= want
           const x = wx + (hash(cx * 71 + cz * 73 + b * 79) - 0.5) * cell, z = wz + (hash(cx * 83 + cz * 89 + b * 97) - 0.5) * cell
           // a card is a metre wide and stands where it is put: the same test, at its own foot
           // A CARD IS WIDE, and it is centred on its foot. Measured 2026-09-27: a foot 0.08 m
           // inside the asphalt drew a tuft about 0.6 m out over the road, which at fifty metres
           // in headlights is exactly "grass growing through the road". Its half-width has to
           // clear the kerb, not its centre.
-          const cardHalf = 0.5 * sizeNom * T.GRASS_SPRITE_WIDTH * T.GRASS_THICK
+          const cardHalf = strip ? 0.5 * (mown ? baseH : LOW_SWARD) * 1.5 * MOWN_ASPECT : 0.5 * sizeNom * T.GRASS_SPRITE_WIDTH * T.GRASS_THICK
           // its foot from the lattice first (a fresh roadDistance would only fold the same masks
           // in again), then from the field
           if (maskBlocked(x, z)) continue
@@ -1438,7 +1450,7 @@ export class Grass {
           // a card is a metre across; its far edge must clear a mask too, not just its foot
           if (maskBlocked(x + 0.5, z) || maskBlocked(x - 0.5, z) || maskBlocked(x, z + 0.5) || maskBlocked(x, z - 0.5)) continue
           const y = cellGround(x, z, roadD < T.GRASS_EXACT_M) - 0.03
-          const size = baseH * ah * 1.5 * T.GRASS_HEIGHT * T.GRASS_SPRITE_SCALE * (0.75 + 0.5 * hash(cx * 101 + cz * 103 + b * 107))
+          const size = (strip && !mown ? LOW_SWARD : baseH) * ah * 1.5 * T.GRASS_HEIGHT * T.GRASS_SPRITE_SCALE * (strip ? 0.85 + 0.3 * hash(cx * 101 + cz * 103 + b * 107) : 0.75 + 0.5 * hash(cx * 101 + cz * 103 + b * 107))
           if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(size) || size > 12) continue
           const o = nc * CARD_F
           cards[o] = x
@@ -1446,7 +1458,7 @@ export class Grass {
           cards[o + 2] = z
           cards[o + 3] = size
           cards[o + 4] = hash(cx * 109 + cz * 113 + b * 127)
-          cards[o + 5] = mown ? 1 : 0
+          cards[o + 5] = strip ? 1 : 0
           crank[nc] = hash(cx * 131 + cz * 137 + b * 139)
           nc++
         }

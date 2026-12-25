@@ -43,6 +43,7 @@
 // `Tree`/Conifer respectively.
 import * as THREE from 'three'
 import type { Flora, GroundClass } from './flora'
+import { traceLeaf, type LeafShape } from '../flora/leafshapes'
 import type { Manifest } from './site'
 
 /** The blade shape. A ground class picks one of these and scales it. */
@@ -275,7 +276,7 @@ interface FloorRecipe {
 
 const FLOOR: Record<FloorKind, FloorRecipe> = {
   // piedmont oak-hickory: broad flat leaves, browns through russet to olive, deep loam
-  hardwood_litter: { base: '#3d3024', mottle: [40, 32, 22], litter: [[122, 82, 42], [146, 102, 50], [101, 72, 38], [138, 116, 58], [92, 84, 44], [160, 118, 62], [78, 60, 34]], count: 9000, size: [4, 13], aspect: [0.42, 0.72], twigs: 260, grain: 34 },
+  hardwood_litter: { base: '#3d3024', mottle: [40, 32, 22], litter: [[122, 82, 42], [146, 102, 50], [101, 72, 38], [138, 116, 58], [92, 84, 44], [160, 118, 62], [78, 60, 34]], count: 15000, size: [4, 13], aspect: [0.42, 0.72], twigs: 260, grain: 34 },
   // spruce-fir duff: NEEDLES. Thin, dark, red-brown, and there are a great many of them — the
   // floor of an Acadian spruce stand is a mat with no mineral soil showing and almost no plants
   conifer_duff: { base: '#33251a', mottle: [34, 26, 18], litter: [[96, 62, 34], [112, 74, 40], [78, 50, 28], [124, 88, 50], [66, 44, 26]], count: 16000, size: [5, 16], aspect: [0.08, 0.16], twigs: 420, grain: 26 },
@@ -310,6 +311,7 @@ export function floorTexture(kind: FloorKind = 'hardwood_litter', size = 1024): 
   const ctx = cv.getContext('2d')!
   let seed = 20260921
   const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  const shapes: LeafShape[] = kind === 'hardwood_litter' || kind === 'mixed_litter' ? ['whiteoak', 'maple', 'ovate', 'redoak', 'tulip', 'elliptic', 'sweetgum'] : kind === 'broadleaf_evergreen_litter' ? ['elliptic', 'holly', 'ovate'] : []
   ctx.fillStyle = r.base
   ctx.fillRect(0, 0, size, size)
   for (let i = 0; i < 2600; i++) {
@@ -334,8 +336,15 @@ export function floorTexture(kind: FloorKind = 'hardwood_litter', size = 1024): 
         ctx.translate(x + dx, y + dy)
         ctx.rotate(a)
         ctx.beginPath()
-        ctx.ellipse(0, 0, w, h, 0, 0, 6.2832)
-        ctx.fill()
+        if (shapes.length) {
+          // real outlines: at two metres an ellipse is a pebble, not a leaf
+          const shape = shapes[i % shapes.length]
+          ctx.translate(0, w * 1.1)
+          for (const side of [-1, 1] as const) { ctx.beginPath(); traceLeaf(ctx, shape, w * 2.2, side, 0); ctx.fill() }
+        } else {
+          ctx.ellipse(0, 0, w, h, 0, 0, 6.2832)
+          ctx.fill()
+        }
         ctx.restore()
       }
     }
@@ -374,6 +383,40 @@ export function floorTexture(kind: FloorKind = 'hardwood_litter', size = 1024): 
 }
 
 /** Kept for callers that only want the old single texture. */
+/**
+ * Cut turf from above, light and dark only: short blades lying every way, 1.2 m to the tile. The
+ * colour is the season's (flora/undergrowth.ts multiplies the two).
+ */
+export function turfTexture(size = 512): THREE.Texture {
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = size
+  const ctx = cv.getContext('2d')!
+  let seed = 7
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  ctx.fillStyle = 'rgb(46,46,46)'
+  ctx.fillRect(0, 0, size, size)
+  ctx.lineCap = 'round'
+  const n = Math.round(size * size * 0.085), px = size / 512
+  for (let i = 0; i < n; i++) {
+    // the upper blades are drawn last and catch the light
+    const v = Math.round(40 + 175 * Math.pow(i / n, 1.3) * (0.55 + 0.45 * rnd()))
+    const x = rnd() * size, y = rnd() * size, a = rnd() * 6.2832, l = (5 + rnd() * 13) * px, bend = (rnd() - 0.5) * l * 0.6
+    ctx.strokeStyle = `rgb(${v},${v},${v})`
+    ctx.lineWidth = (0.9 + rnd() * 1.1) * px
+    const c = Math.cos(a), s = Math.sin(a)
+    for (const dx of x < 20 * px ? [0, size] : x > size - 20 * px ? [0, -size] : [0]) for (const dy of y < 20 * px ? [0, size] : y > size - 20 * px ? [0, -size] : [0]) {
+      ctx.beginPath()
+      ctx.moveTo(x + dx, y + dy)
+      ctx.quadraticCurveTo(x + dx + c * l * 0.5 - s * bend, y + dy + s * l * 0.5 + c * bend, x + dx + c * l, y + dy + s * l)
+      ctx.stroke()
+    }
+  }
+  const t = new THREE.CanvasTexture(cv)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.anisotropy = 8
+  return t
+}
+
 export function forestFloorTexture(size = 1024): THREE.Texture {
   return floorTexture('hardwood_litter', size)
 }

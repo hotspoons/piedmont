@@ -2,7 +2,6 @@
 // Z = south — i.e. (x, y, z)_site -> (x, z, -y)_three, right-handed with Y up so nothing in
 // three's camera/controls code has to be told about Z-up.
 import * as THREE from 'three'
-import { setPolygonOffset } from '@apex/engine/render/depth'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { inside } from './polygon'
 import { VegCover } from '../lod/vegmask'
@@ -13,6 +12,7 @@ import { Anchor } from '@apex/engine/geo/wgs84'
 import { RasterFrame } from '@apex/engine/geo/raster'
 import { makeSplatFading, type SplatMaskUniforms } from '../visuals/splatmask'
 import { installRoadClip, RoadCover } from '../visuals/roadcover'
+import { SHEET_PARS } from '../lod/sheetcover'
 import { ImageryStream, PyramidSet, TileSet, loadTiles } from '../lod/tiles'
 import { PyramidStream } from '../lod/pyramidstream'
 import { OPEN_CONE, coneDistance, type TravelCone } from '../lod/travelcone'
@@ -20,10 +20,12 @@ import type { GridArrays } from '../lod/gridarrays'
 import { loadBakedTexture } from '../assets/textures'
 import { DATA_BASE, decodeHeights, decodeScalar, loadImage, loadVectorTile, vectorTileCacheSize, type Layer, type Manifest, type Structure, bilinear } from './site'
 import { NearTrees, type TreeRecord } from './trees'
-import { Impostors } from '../lod/impostors'
+import { PlantImpostors } from '../flora/impostor'
+import { plantUniforms } from '../flora/plantmaterial'
+import { FLOOR_PARS, FloorMap, Undergrowth } from '../flora/undergrowth'
 import { Grass } from './grass'
 import { siteLook, type Season } from '../visuals/season'
-import { GRASS_TYPES, GROUND_COVER, floorTexture, siteCover } from './groundcover'
+import { GRASS_TYPES, GROUND_COVER, floorTexture, turfTexture, latLonOf, siteCover } from './groundcover'
 import { loadFlora, type Flora } from './flora'
 import { CROP_TYPES, buildCrops, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
 import { ACCUM_PARS, Precipitation, WEATHER, accumUniforms, type Weather, type WeatherLook } from '../visuals/weather'
@@ -52,8 +54,10 @@ import { buildRoadside, type RoadsideEnv } from './roadside'
 import { loadStreetFacts } from './streetfacts'
 import { buildRoadSigns, type SignedRoad } from './roadsigns'
 import { signFont } from '../visuals/signface'
+import { guessedHeight } from './househeight'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
+import { fillRows, stepBack, StreetTrees, URBAN } from './streettrees'
 import { isKerbed, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
 import { FootprintMask } from './footprintmask'
 import { STYLE, styled, type Style } from '../visuals/style'
@@ -61,11 +65,41 @@ import { buildRocks, type RocksResult } from './rocks'
 import { buildWater } from './water'
 import { siteProjector } from '../game/move/minimap'
 import { reliefManifest } from '../visuals/relief'
-import { TreeShadowCasters } from '../lod/treeshadows'
 import { isBackgrounded } from './pageactive'
 import { param } from '../url'
 
 let surfaceSets: Record<string, SurfaceSet> | null = null
+
+/**
+ * THE GROUND UNDERFOOT. The terrain wears an air photo, which is a fine picture of ground from a
+ * hundred metres and a grey smear from a garden: 60 cm to the pixel, with the shadows of whatever
+ * stood there baked in. Close to, the photo only says WHAT the ground is (its blurred colour:
+ * growing, or bare and pale) and the turf texture says what it looks like.
+ */
+const NEAR_GROUND = /* glsl */ `
+uniform float uTurfOn;
+vec3 nearGround(vec3 photo, vec3 p) {
+#ifdef USE_MAP
+  float d = length(vViewPosition);
+  float near = (1.0 - smoothstep(70.0, 240.0, d)) * uTurfOn;
+  if (near <= 0.0 || vMapUv.x < -0.01) return photo;
+  vec3 low = min(texture2D(map, vMapUv, 3.0).rgb * 1.7, vec3(0.75));
+  float lum = dot(low, vec3(0.3, 0.55, 0.15));
+  float green = (2.0 * low.g - low.r - low.b) / (2.0 * lum + 0.04);
+  // paving, gravel and roofs are pale and have no green in them; anything dark is grass in shade
+  float hard = smoothstep(0.05, -0.02, green) * smoothstep(0.24, 0.38, lum);
+  vec3 a = texture2D(uFallback, p.xz * 0.35).rgb;
+  vec3 b = texture2D(uFallback, vec2(p.x * 0.8 - p.z * 0.6, p.x * 0.6 + p.z * 0.8) * 0.083).rgb;
+  vec3 turf = mix(a, a * (b / max(dot(b, vec3(0.3333)), 0.02)) * 0.5 + b * 0.5, 0.55);
+  // a little of the plot's own colour, so one lawn is not the next one
+  turf *= mix(vec3(1.0), clamp(low / max(lum, 0.03), 0.6, 1.5), 0.25) * mix(0.86, 1.12, smoothstep(0.05, 0.32, lum));
+  vec3 grit = low * (0.82 + 0.6 * dot(a, vec3(0.5)));
+  return mix(photo, mix(turf, grit, hard), near);
+#else
+  return photo;
+#endif
+}
+`
 
 /**
  * Streamed vector tiles are fetched *after* `reliefManifest(manifest)` ran at load, so a cell's
@@ -168,7 +202,8 @@ export interface Site {
    * `marked` means a write never left the process, which is the failure that looks intermittent
    * and clears on a reload.
    */
-  treeCards: () => { nearSet: number; cards: number; inBand: number; doubled: number; band: number; replants: number; uploads: Record<string, number | boolean> | null }
+  plants: () => { near: NearTrees; under: Undergrowth; cards: PlantImpostors | null; uniforms: typeof plantUniforms } | null
+  treeCards: () => { nearSet: number; cards: number; inBand: number; doubled: number; band: number; replants: number; uploads: Record<string, number | boolean> | null; near?: Record<string, number | string> }
   /** crop rows built per field, by crop type (probes read this) */
   cropRows: Record<string, number>
   /** what is falling and what has settled */
@@ -209,6 +244,8 @@ export interface Site {
   setWet: (wet: number) => void
   /** world-frame ground height under x,z: the fine strip near the road, the DEM beyond */
   groundAt: (x: number, z: number) => number | null
+  /** whether the terrain sheet of that pyramid level (negative: overview, horizon) is cut away there; for probes */
+  terrainCut: (level: number, x: number, z: number) => boolean
   /**
    * The ground the PHYSICS should stand on at a grade-separated crossing: like `groundAt`, but it
    * follows the LOWER carriageway where one road passes over another, because a heightfield is one
@@ -778,21 +815,28 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   }
   // the coarse terrain takes the settled layer as well, or snow stops at the strip's rim
   const terrainWeather = accumUniforms()
+  /** leaf litter under the crowns (flora/undergrowth.ts), which an air photo can only show as treetops */
+  const forestFloorMap = new FloorMap(floorTexture(cover.floor), turfTexture())
   /** one object shared by every terrain material: a style's hold on the photo (0 as shot, 1 grey) */
   const terrainDesat = { value: STYLE[initialStyle].desaturate }
   /**
    * Every terrain surface — the overview and each tile — is the same material with its own map.
    *
    * `fallbackAllowed` is the base texture's second gate, and the pyramid is why it exists. Its
-   * coarse levels are the BACKING STORE: a finer tile arrives and `seat()` drops the parent eight
-   * metres under it (tuning PYR_DROP_M). Painting turf on those dropped parents put grass at the
-   * wrong height — visible as grass standing in a hole the moment a leaf was missing (Rich,
+   * coarse levels are the BACKING STORE, cut away wherever a finer tile is held (lod/sheetcover.ts).
+   * Turf painted on them stood at the wrong height the moment a leaf was missing (Rich,
    * 2026-10-06). Only the TOP level (the leaf DEM, `z === zmax`) and the inferred coarse ground
    * (the overview/horizon, which is never dropped) may wear it. Where a real texture exists it is
    * always shown: the shader guards the sample with `#ifndef USE_MAP`, so a photo that streams in
    * after the material was built simply wins.
    */
-  const terrainMaterial = (map: THREE.Texture | null, fallbackAllowed = true) => {
+  // Which level of the pyramid is on top, cell by cell; every coarser sheet cuts itself by it. Until
+  // there is a pyramid nothing is held, and nothing is cut.
+  const noSheets = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat)
+  noSheets.needsUpdate = true
+  const sheetTex = { value: noSheets as THREE.Texture }
+  /** `level` is the sheet's own pyramid level, or -1 for the overview and the horizon under them all */
+  const terrainMaterial = (map: THREE.Texture | null, fallbackAllowed = true, level = -1, cell?: [number, number, number]) => {
     const m = new THREE.MeshStandardMaterial({ map, color: map ? 0xffffff : bare, roughness: 1, metalness: 0 })
     // Per tile, so the legend can tint this mesh without touching any other. The objects are the
     // uniform values: writing them takes effect next frame, with no shader rebuild.
@@ -800,30 +844,36 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     const lodOn = { value: 0 }
     m.userData.lodTint = lodTint
     m.userData.lodOn = lodOn
+    const sheetMine = { value: level + 1 }
+    const sheetCell = { value: new THREE.Vector4(...(cell ?? [0, 0, 0]), cell ? 1 : 0) }
+    m.userData.sheetMine = sheetMine
     m.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, terrainWeather)
+      Object.assign(shader.uniforms, terrainWeather, forestFloorMap.uniforms)
       shader.uniforms.uBare = { value: bare }
       shader.uniforms.uDesat = terrainDesat
       shader.uniforms.uLodTint = { value: lodTint }
       shader.uniforms.uLodOn = lodOn
+      Object.assign(shader.uniforms, { uSheetTex: sheetTex, uSheetMine: sheetMine, uSheetCell: sheetCell })
       // The base texture only stands in where there is no photo. `uFallback` is the shared turf (it
       // arrives with the surface sets, after this closure is built, so the object is shared and its
       // value read at draw time); `on` is 0 for any material that carries its own imagery, or one
       // whose ground is a dropped coarse level.
       shader.uniforms.uFallback = terrainFallbackTex
+      shader.uniforms.uTurfOn = terrainFallbackOn
       shader.uniforms.uFallbackOn = map || !fallbackAllowed ? { value: 0 } : terrainFallbackOn
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nvarying vec2 vSheet;\nuniform vec4 uSheetCell;\nattribute vec2 aSheet;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;\nvSheet = uSheetCell.w > 0.5 ? uSheetCell.xy + clamp(vec2(uv.x, 1.0 - uv.y), 0.0001, 0.9999) * uSheetCell.z : aSheet;')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}`)
+        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}\n${SHEET_PARS}`)
+        .replace('#include <clipping_planes_fragment>', 'sheetCut();\n#include <clipping_planes_fragment>')
         // a placeholder tile past the overview's edge carries the (-1, -1) uv sentinel: bare ground
         // there, not the overview's last row stretched across the rim; then the style's
         // desaturation of the photo (the material colour, the ground tint, multiplies after).
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
+        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = forestFloor(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.
@@ -845,7 +895,14 @@ if (uLodOn > 0.5) {
      * underpass it deleted the land the road runs through — the fine DEM went, the coarse overview
      * showed from underneath, and the world was see-through (Rich, 2026-10-06).
      */
-    installRoadClip(m, 2.5, true)
+    //
+    // A coarse level of the pyramid stands there only until the ground's own tile is in, and it is up
+    // to fifteen metres out: over a street or its verge it is always wrong, so it is cut whole.
+    //
+    // The finest one is a 12 m lattice, and on the lip of a cutting it stands up to 4.6 m over the
+    // strip drawn there. Under 5 m nothing real is over a street: a bridge or its fill is higher.
+    const coarse = level >= 0 && level < (L.pyramid?.zmax ?? 0)
+    installRoadClip(m, coarse ? 60 : 2.5, true, coarse ? 60 : 5)
     return m
   }
   const roadCover = renderer ? new RoadCover(renderer) : null
@@ -930,6 +987,19 @@ if (uLodOn > 0.5) {
    */
   let canopyArrived: (box: [number, number, number, number]) => void = () => {}
   let pyr: PyramidStream | null = null
+  /** the pyramid cell a scene point stands in, continuous */
+  const sheetCellAt = (x: number, y: number, z: number): [number, number] => {
+    const g = anchor!.toGeodetic(x, -z, y), n = 2 ** pyr!.cover.zmax
+    return [((g.lon + 180) / 180) * n - pyr!.cover.x0, ((90 - g.lat) / 180) * n - pyr!.cover.y0]
+  }
+  /** Give a sheet that is no tile (the overview, the horizon) its place in the pyramid's cells. */
+  const sheetPlace = (geo: THREE.BufferGeometry): void => {
+    if (!pyr) return
+    const p = geo.getAttribute('position') as THREE.BufferAttribute
+    const out = new Float32Array(p.count * 2)
+    for (let i = 0; i < p.count; i++) out.set(sheetCellAt(p.getX(i), p.getY(i), p.getZ(i)), i * 2)
+    geo.setAttribute('aSheet', new THREE.BufferAttribute(out, 2))
+  }
   if (pyrSet && L.pyramid && anchor) {
     const grp = new THREE.Group()
     // Named terrain so the sun's shadow lands on the tiles once the overview mesh is hidden.
@@ -950,18 +1020,9 @@ if (uLodOn > 0.5) {
         // Bare until the tile's own photo arrives. The overview's UVs are the whole site, so
         // painting it onto a quadtree tile stretches one picture across every tile.
         //
-        // The base turf is allowed only on the TOP level. Every coarser level is backing store that
-        // `seat()` drops under a resident child; turf there is grass at a seam nobody should see.
-        const m = terrainMaterial(null, t.z === L.pyramid!.zmax)
-        // Finer levels are biased further forward. A partial quad keeps its parent to cover the
-        // empty quadrants, and the child has to win the depth test on the ground they share.
-        // The offset is in window depth, which a reversed depth buffer turns round — and three r185
-        // already negates the FACTOR under a reversed buffer but not the units, so the hand flip
-        // that was here turned the factor twice and pushed finer levels BACK by their slope term.
-        // The engine's helper flips only what three does not (Rich, 2026-10-10: make the change).
-        const base = 1 + t.z - L.pyramid!.zmin
-        setPolygonOffset(m, renderer, -base, -base)
-        return m
+        // The base turf is allowed only on the TOP level: a coarser one is backing store, at the
+        // wrong height for grass.
+        return terrainMaterial(null, t.z === L.pyramid!.zmax, t.z, pyr!.cover.square(t))
       },
       // the jpg, and the ktx2 twin when the bake says every tile has one (`texture_ktx2`)
       textureFor: (t) => {
@@ -978,6 +1039,8 @@ if (uLodOn > 0.5) {
       // canopy the planter may have measured from a coarser tile: its bare cells are asked again
       onTile: (t) => { if (t.chm) canopyArrived(t.bounds) },
     })
+    sheetTex.value = pyr.cover.texture
+    sheetPlace(terrainGeo)
     // Prime under the car, not the ENU origin. Trailworks holds the stream on the foreground
     // until the ground under the view resolves; the origin of a geodesic frame is not the spawn.
     const spine = manifest.spine?.coords
@@ -1071,6 +1134,19 @@ if (uLodOn > 0.5) {
       mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1 })
     } else {
       mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })
+    }
+    if (pyr) {
+      sheetPlace(geo)
+      mat.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, { uSheetTex: sheetTex, uSheetMine: { value: 0 } })
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute vec2 aSheet;\nvarying vec2 vSheet;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSheet = aSheet;')
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>\n${SHEET_PARS}`)
+          .replace('#include <clipping_planes_fragment>', 'sheetCut();\n#include <clipping_planes_fragment>')
+      }
+      mat.customProgramCacheKey = () => 'piedmont-horizon-sheet'
     }
     horizon = new THREE.Mesh(geo, mat)
     horizon.name = 'horizon'
@@ -1178,6 +1254,8 @@ if (uLodOn > 0.5) {
   // world's stream in later and its roads keep the suburban section (the index is empty, nothing
   // is urban). The spine is judged like a branch: Pennsylvania Avenue is a primary with a gutter,
   // not a highway with a shoulder and an edge line.
+  // before anything reads a height: the facades, the walls you hit, the streets' own idea of a city
+  for (const bd of manifest.buildings ?? []) bd.height_m = guessedHeight(bd)
   const urbanIx = urbanIndex(manifest.buildings)
   const urbanSpine = T.URBAN_STREETS >= 0.5 && urbanIx.branch(manifest.spine?.coords ?? [])
   /** an urban strip's ground past the kerb: 1 paved (concrete, no blades), 0 inside a green polygon (lawn) */
@@ -1998,7 +2076,9 @@ if (uLodOn > 0.5) {
   let decksNearOut: (x: number, z: number, r: number) => { key: string; positions: Float32Array; indices: Uint32Array }[] = () => []
   /** run every road arrival that comes near a circle, before something is built against those roads */
   let settleWorld: (x: number, z: number, r: number, budget: Budget) => Promise<void> = async () => {}
-  let roadInfoWorld: (x: number, z: number) => { d: number; who: number } = () => ({ d: Infinity, who: -1 })
+  /** the road field's number for branch 0 */
+  let firstBranch = 0
+  let roadInfoWorld: (x: number, z: number, exclude?: number) => { d: number; who: number; gx?: number; gz?: number } = () => ({ d: Infinity, who: -1 })
   /** the road surface under a point near a carriageway: the spline's height, which the asphalt is built from */
   let roadHeightWorld: (x: number, z: number) => number | null = () => null
   let treesNearWorld: (x: number, z: number, r: number) => [number, number, number][] = () => []
@@ -2036,9 +2116,12 @@ if (uLodOn > 0.5) {
     return false
   }
   let nearRef: NearTrees | null = null
+  /** a furniture tile brought surveyed trees */
+  let mapTrees: ((list: NonNullable<Manifest['street']>) => void) | null = null
+  /** the plant layers themselves, for the probes that measure a hand-over */
+  let plantsRef: () => { near: NearTrees; under: Undergrowth; cards: PlantImpostors | null; uniforms: typeof plantUniforms } | null = () => null
   /** the impostor field, for the Site's setLight — a baked card lights itself */
-  let impRef: Impostors | null = null
-  let shadowRef: TreeShadowCasters | null = null
+  let impRef: PlantImpostors | null = null
   /** every physical material that can be wet, with what it looks like dry */
   const wettable = new Map<THREE.MeshStandardMaterial, { roughness: number; metalness: number; env: number; colour: THREE.Color }>()
   let wetNow = 0
@@ -2055,7 +2138,7 @@ if (uLodOn > 0.5) {
   let replantAt: (eye: THREE.Vector3, fwd?: THREE.Vector3, pitch?: number) => void = () => {}
   let treeRecords: TreeRecord[] = []
   let treePlantingRef: () => { count: number; cellM: number; radius: number; centre: [number, number]; capped: boolean; replants: number; lastMs: number; pending: number } = () => ({ count: 0, cellM: 0, radius: 0, centre: [0, 0], capped: false, replants: 0, lastMs: 0, pending: 0 })
-  let treeCardsRef: () => { nearSet: number; cards: number; inBand: number; doubled: number; band: number; replants: number; uploads: Record<string, number | boolean> | null } = () => ({ nearSet: 0, cards: 0, inBand: 0, doubled: 0, band: 0, replants: 0, uploads: null })
+  let treeCardsRef: () => { nearSet: number; cards: number; inBand: number; doubled: number; band: number; replants: number; uploads: Record<string, number | boolean> | null; near?: Record<string, number | string> } = () => ({ nearSet: 0, cards: 0, inBand: 0, doubled: 0, band: 0, replants: 0, uploads: null })
   let crops: ReturnType<typeof buildCrops> | null = null
   let precip: Precipitation | null = null
   let canopyAtRef: (x: number, y: number) => number = () => 0
@@ -3407,11 +3490,11 @@ if (uLodOn > 0.5) {
     let shapeDetail = T.TREE_DETAIL > 0 ? T.TREE_DETAIL : 1
     const shapeSignature = () => {
       if (T.TREE_DETAIL > 0) shapeDetail = T.TREE_DETAIL
-      return `${T.TREE_LEAF_COUNT}|${T.TREE_LEAF_SIZE}|${T.TREE_CROWN_SPREAD}|${T.TREE_BRANCH_COUNT}|${T.TREE_GNARLINESS}|${T.TREE_TAPER}|${T.TREE_TRUNK_RADIUS}|${shapeDetail}|${T.TREE_SPECIES}|${T.TREE_SPECIES_LIMIT}`
+      return `${T.TREE_LEAF_COUNT}|${T.TREE_LEAF_SIZE}|${T.TREE_CROWN_SPREAD}|${T.TREE_BRANCH_COUNT}|${T.TREE_GNARLINESS}|${T.TREE_TRUNK_RADIUS}|${shapeDetail}|${T.TREE_SPECIES}|${T.TREE_SPECIES_LIMIT}`
     }
     // Knobs that only change which models are seated. Lighting and colour are not in here:
     // invalidating the near set for those threw the models away and left the pale cards.
-    const seatSignature = () => `${T.TREE_NEAR_RADIUS}|${T.TREE_NEAR_CAPACITY}|${T.TREE_LEAF_LOD_M}|${T.TREE_CONE_DEG}|${T.TREE_CONE_PENALTY}|${T.TREE_SIMPLE}|${T.TREE_LOLLIPOP}|${T.TREE_DETAIL <= 0 ? 0 : 1}|${T.LOD_BEHIND_PENALTY}`
+    const seatSignature = () => `${T.TREE_NEAR_RADIUS}|${T.TREE_SIMPLE}|${T.TREE_LOLLIPOP}|${T.TREE_DETAIL <= 0 ? 0 : 1}`
     let treeSig = plantSignature()
     let treeShapeSig = shapeSignature()
     let seatSig = seatSignature()
@@ -3447,7 +3530,8 @@ if (uLodOn > 0.5) {
     edgeDistanceWorld = (x, z) => edgeDistance(x, z).d
     // the same field, but blind to driveways: a sidewalk SHOULD cross a drive, so a rule that
     // keeps concrete off the carriageway has to ask about carriageways only
-    roadInfoWorld = (x, z) => edgeDistance(x, z, undefined, true)
+    firstBranch = branchWho0
+    roadInfoWorld = (x, z, exclude) => edgeDistance(x, z, exclude, true)
     roadHeightWorld = (x, z) => { const e = edgeDistance(x, z); return e.d <= T.STOPBAR_MAX_FROM_ROAD ? e.y : null }
     status('planting…')
     const treeAdj = { ...NEUTRAL_ADJ }
@@ -3458,6 +3542,7 @@ if (uLodOn > 0.5) {
     const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
     const treeBudget = lite ? 25_000 : coarse ? Math.max(400, Math.round(T.MOBILE_TREE_BUDGET)) : 120_000
     // the reason is what F6 → perf → trees prints for a cell that grew nothing
+    const mapped = new StreetTrees(manifest.street ?? [])
     const t = treesFromCanopy(chm.data, chm.layer.size, chm.layer.bbox, chm.layer.res, heightAt, treeBudget, T.TREE_MIN_H, (x, y) => {
       if (withinPavement(x, -y, T.TREE_ROAD_CLEAR_M)) return 'road'
       // the canopy model reads some roofs as crowns; the footprint says where a building is
@@ -3476,7 +3561,17 @@ if (uLodOn > 0.5) {
       // The woods you can see from the photo station. pump() fills the rest of the disc.
       // STREAM_LOCAL = 0 measures the whole disc before the first frame, as before.
       seedM: T.STREAM_LOCAL > 0 ? 280 : 0,
+      mapped: {
+        at: (i, j, cellM, canopy) => mapped.at(i, j, cellM, canopy),
+        near: (x, y) => mapped.near(x, y),
+        // the survey outranks the canopy rules, but not asphalt that is really there
+        refuse: (x, y) => (edgeDistance(x, -y, undefined, true).d < 0.3 ? 'road' : footprints.inside(x, y, 0) ? 'building' : clearPolys.length && clearedAt(x, y) ? 'fixture' : false),
+      },
     })
+    mapTrees = (list) => {
+      const b = mapped.add(list)
+      if (b) { t.invalidateRegion(b[0], -b[3], b[2], -b[1]); replantDue = true }
+    }
     // a coarse grid of the trees for collision queries: cell 16 m, trunk radius from height
     const tgCell = 16
     const treeGrid = new Map<string, [number, number, number][]>()
@@ -3526,7 +3621,7 @@ if (uLodOn > 0.5) {
     group.add(trees)
     // near field: real (procedural) tree models around the eye
     status('growing…')
-    const near = await detail('growing: tree variants', () => new NearTrees(t.records, lite ? 140 : 240, lite ? 60 : 300, flora).grow()) // capacity here is the allocation ceiling; the live cap is the knob
+    const near = await detail('growing: tree variants', () => new NearTrees(t.records, lite, flora, latLonOf(manifest), mapped.points.length || manifest.vt?.cells?.length ? [...mapped.kinds(), ...URBAN.map(([id]) => id)] : []).grow())
     nearRef = near
     treeRecords = t.records
     treePlantingRef = () => ({ ...t.stats(), replants: replantStats.replants, lastMs: replantStats.lastMs, parts: { ...replantStats.parts } })
@@ -3581,6 +3676,19 @@ if (uLodOn > 0.5) {
     grass.world = manifest.world === true
     group.add(grass.mesh)
     grassRef = grass
+
+    const under = new Undergrowth({
+      ground: groundNear,
+      canopy: canopyAt,
+      road: (x, z) => { if ((clearPolys.length && clearedAt(x, -z)) || footprints.inside(x, -z, 0.7)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
+      zone: zoneAtWorld,
+      cover: (x, y) => flora?.at(x, y)?.ground ?? null,
+    }, lite)
+    const sward = (l: ReturnType<typeof look>) => forestFloorMap.uniforms.uSward.value.copy(l.grass.base).lerp(l.grass.tip, 0.3 * l.grass.dry).multiplyScalar(0.72)
+    sward(look(currentSeason))
+    under.setSeason(look(currentSeason), currentSeason)
+    group.add(under.group)
+    plantsRef = () => ({ near, under, cards: impRef, uniforms: plantUniforms })
 
     // --- crop fields ---------------------------------------------------------------------------
     // Two sources, as main's 009 sets out: OSM farmland rings from the bake, and the editor's
@@ -3699,9 +3807,8 @@ if (uLodOn > 0.5) {
     // what grows on this verge, read off the bake; GRASS_TYPE overrides it from the F6 panel
     const bakedGrassType = cover.grass
     grass.setType(bakedGrassType, GROUND_COVER[cover.open].blades)
-    let imp: Impostors | null = null
+    let imp: PlantImpostors | null = null
     let reseat = () => {}
-    let refreshFar = (_skip: Set<number>, _eye?: THREE.Vector3, _fwd?: THREE.Vector3, _pitch?: number) => {}
     /**
      * The budget is spent around the eye, so driving out of it has to replant. The lattice is
      * world-aligned and every jitter is a hash of the cell, so the trees that were already there
@@ -3747,7 +3854,6 @@ if (uLodOn > 0.5) {
       // the coarse lollipops are only in the scene when there is no renderer (no impostors);
       // writing 120k instance matrices for a mesh nobody draws is the replant's whole cost
       if (t.crowns.parent && t.crowns.visible) t.refresh(near.near)
-      refreshFar(near.near, eye, fwd, pitch)
       const t6 = performance.now()
       parts.plant = t1 - t0
       parts.grid = t2 - t1
@@ -3765,7 +3871,7 @@ if (uLodOn > 0.5) {
     cullTrees = (box) => {
       if (T.TREE_BUILDING_CLEAR_M < 0) return
       const pad = T.TREE_BUILDING_CLEAR_M
-      const n = t.cull(box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad, (x, y) => footprints.inside(x, y, pad))
+      const n = t.cull(box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad, (x, y) => footprints.inside(x, y, mapped.near(x, y, 0.01) ? 0 : pad))
       // the slots go out with the next plant's patch, which drops them from the grids too
       if (n) replantDue = true
     }
@@ -3813,37 +3919,35 @@ if (uLodOn > 0.5) {
     if (renderer) {
       // far field: the SAME models as impostors, one quad a tree, re-assigned as the eye moves
       status('baking impostors…')
-      near.setSeason(look(currentSeason))
-      imp = new Impostors(renderer, near.sources(), treeBudget, fog)
+      near.setSeason(look(currentSeason), currentSeason)
+      imp = new PlantImpostors(renderer, near.sources(), treeBudget, lite ? 128 : 256)
       impRef = imp
       trees.add(imp.mesh)
-      shadowRef = new TreeShadowCasters(imp)
-      group.add(shadowRef.group)
-      const m = new THREE.Matrix4()
+      near.onHandOver = (i, stamp, cast) => imp!.handOver(i, stamp, cast)
       // every tree gets its impostor slot ONCE (slot = tree index); the near set only toggles
       const sizes = new Float32Array(treeBudget)
-      // `shown` holds the indices whose card is currently HIDDEN (the name is the original's),
-      // `faded` the ones mid-dissolve. Both are a CACHE of what was written to the instance
-      // buffers, kept so a near-set move writes only the slots that changed.
-      let shown = new Set<number>()
-      let faded = new Set<number>()
-      const yawOf = (i: number) => ((i * 137) % 360) * (Math.PI / 180)
+      /** slots whose card is parked: a spare tree past the draw radius */
+      const shown = new Set<number>()
       const writeSlot = (i: number, ranged: boolean) => {
         const r = t.records[i]
         if (!r || !Number.isFinite(r.x)) return
         const v = near.variantFor(r, i)
-        sizes[i] = r.h * imp!.extents[v]
-        if (ranged) imp!.place(i, r.x, r.y, r.z, r.h, v, yawOf(i), m)
-        else imp!.set(i, r.x, r.y, r.z, r.h, v, yawOf(i), m)
+        const pose = near.poseOf(r, v)
+        sizes[i] = imp!.scaleFor(v, r.h)
+        if (ranged) imp!.place(i, r.x, r.y, r.z, r.h, v, pose.yaw, pose.wide)
+        else imp!.set(i, r.x, r.y, r.z, r.h, v, pose.yaw, pose.wide)
       }
       const hideSlot = (i: number) => {
         imp!.setVisible(i, false, sizes[i] || 1)
         shown.add(i)
-        faded.delete(i)
       }
+      // the patch note is about the last change only, and trees were planted all through the baking:
+      // the first seating writes every card, or the first few hundred trees never get one
+      let seated = false
       const seatImpostors = () => {
         const note = t.patch()
-        const usePatch = T.TREE_PATCH > 0.5 && !note.rebuilt
+        const usePatch = seated && T.TREE_PATCH > 0.5 && !note.rebuilt
+        seated = true
         if (!usePatch) {
           // a full seat rewrites every matrix. `commit` tells the upload bookkeeping so a
           // partial upload pending beside it is carried by the full one, not the other way round.
@@ -3855,8 +3959,6 @@ if (uLodOn > 0.5) {
             writeSlot(i, false)
           })
           imp!.commit(t.records.length)
-          for (const i of faded) imp!.setFade(i, 1)
-          faded.clear()
           shown.clear()
           // spare trees were just written at full size; hide them. The pending full upload
           // carries the scale of zero, so they are on the GPU and not drawn.
@@ -3884,7 +3986,6 @@ if (uLodOn > 0.5) {
             imp!.setVisible(i, false, sizes[i] || 1)
             sizes[i] = 0
             shown.delete(i)
-            faded.delete(i)
           }
           for (const i of note.changed) {
             writeSlot(i, true)
@@ -3905,7 +4006,6 @@ if (uLodOn > 0.5) {
           imp!.setVisible(i, false, sizes[i] || 1)
           sizes[i] = 0
           shown.delete(i)
-          faded.delete(i)
         }
         for (const i of note.changed) writeSlot(i, false)
         imp!.commit(t.records.length)
@@ -3934,96 +4034,8 @@ if (uLodOn > 0.5) {
         imp!.mesh.visible = !lolly
         if (lolly) t.refresh(new Set())
       }
-      /**
-       * Which far trees draw a card, and how solidly.
-       *
-       * The card is kept ALIVE for the first `TREE_FADE_M` metres INSIDE the near radius, on top
-       * of the procedural model that has already taken over, and dissolves to nothing across that
-       * band. That direction is the whole point and it is easy to get backwards: fading the card
-       * out on the way IN, before the model appears, makes the tree vanish and then reappear —
-       * worse than the pop it was meant to hide. Here the model arrives underneath a solid card,
-       * which hides the arrival, and then the card melts off it.
-       *
-       * The dissolve is a dither in the impostor shader, not alpha blending: 35k camera-facing
-       * quads cannot be depth-sorted. The band is measured with the SAME `lodDistance` the near
-       * set uses to choose its members, or the fade ring and the swap boundary would be
-       * different shapes.
-       */
-      const lastLod = { eye: new THREE.Vector3(), fwd: null as THREE.Vector3 | null, pitch: 0 }
-      refreshFar = (skip: Set<number>, eye?: THREE.Vector3, fwd?: THREE.Vector3, pitch = 0) => {
-        /*
-         * NO CLEARING HERE, and that was the bug (Rich, 2026-09-28: "tree impostors sometimes do
-         * not disappear when real trees are drawn... refresh the page then it goes away then the
-         * problem comes back").
-         *
-         * This runs TWICE in a frame whenever a replant fires one and the near set then moves —
-         * `updateNear` calls `replantIfMoved` and then `near.update`, and both end here. Clearing
-         * at the start threw away the ranges the first pass had registered, so those hides stayed
-         * in the CPU array and never reached the GPU: a card left standing on the model it had
-         * handed over to. A reload re-seats everything and the card goes, until it happens again.
-         *
-         * The ranges now accumulate and three clears them when it uploads (see uploads.ts).
-         */
-        if (eye) lastLod.eye.copy(eye)
-        lastLod.fwd = fwd ? fwd.clone() : null
-        lastLod.pitch = pitch
-        const band = Math.max(0, T.TREE_FADE_M)
-        // THE HANDOVER IS WHERE THE MODELS ACTUALLY STOP, not where the radius knob says.
-        // `near.horizon` is the lodDistance of the farthest tree the near set managed to seat;
-        // under a capacity cap that is far inside TREE_NEAR_RADIUS, and a band measured from the
-        // radius then selects no one and the card simply vanishes when the model appears. Taking
-        // the smaller of the two puts the dissolve exactly at the edge of the models, wherever
-        // that edge happens to be this frame.
-        const inner = Math.min(near.radiusNow || T.TREE_NEAR_RADIUS, near.horizon || near.radiusNow || T.TREE_NEAR_RADIUS)
-        // near-set trees that should still show a dissolving card, and how solid it is
-        const keep = new Map<number, number>()
-        if (band > 0 && eye && fwd) {
-          for (const i of skip) {
-            const r = t.records[i]
-            if (!r || !Number.isFinite(r.x) || r.spare) continue
-            const d = T.lodDistance(r.x - eye.x, r.z - eye.z, fwd.x, fwd.z, pitch)
-            if (d >= inner - band) keep.set(i, Math.min(1, Math.max(0, (d - (inner - band)) / band)))
-          }
-        }
-        const hide = new Set<number>()
-        for (const i of skip) if (!keep.has(i)) hide.add(i)
-        const parked = (i: number) => {
-          const r = t.records[i]
-          return !r || !Number.isFinite(r.x) || r.spare === true
-        }
-        for (const i of shown) {
-          if (hide.has(i) || parked(i)) continue
-          // a reused slot can have been hidden with its size cleared. Restoring scale 0 leaves
-          // the card invisible; write the tree again so turning back toward it can draw it.
-          if (!(sizes[i] > 1e-3)) writeSlot(i, true)
-          imp!.setVisible(i, true, sizes[i])
-        }
-        for (const i of hide) if (!shown.has(i)) imp!.setVisible(i, false, sizes[i])
-        shown = hide
-        for (const [i, f] of keep) imp!.setFade(i, f)
-        for (const i of faded) if (!keep.has(i)) imp!.setFade(i, 1)
-        faded = new Set(keep.keys())
-      }
-      // Measured from the instance matrices themselves rather than from the two sets above,
-      // because the two sets above are the thing under suspicion.
-      treeCardsRef = () => {
-        const band = Math.max(0, T.TREE_FADE_M)
-        const inner = Math.min(near.radiusNow || T.TREE_NEAR_RADIUS, near.horizon || near.radiusNow || T.TREE_NEAR_RADIUS)
-        const mat = imp!.mesh.instanceMatrix.array as Float32Array
-        let cards = 0
-        let inBand = 0
-        let doubled = 0
-        for (const i of near.near) {
-          const visible = mat[i * 16] > 1e-4
-          const r = t.records[i]
-          const f = lastLod.fwd
-          const banded = band > 0 && !!f && T.lodDistance(r.x - lastLod.eye.x, r.z - lastLod.eye.z, f.x, f.z, lastLod.pitch) >= inner - band
-          if (visible) cards++
-          if (banded) inBand++
-          if (visible && !banded) doubled++
-        }
-        return { nearSet: near.near.size, cards, inBand, doubled, band, replants: replantStats.replants, uploads: imp!.uploadState() }
-      }
+      // Which pixels a card owns is the shader's business (flora/impostor.ts): nothing to hide here.
+      treeCardsRef = () => ({ nearSet: near.near.size, cards: t.records.length - shown.size, inBand: 0, doubled: 0, band: 0, replants: replantStats.replants, uploads: imp!.uploadState(), near: near.stats() })
       updateNear = (eye: THREE.Vector3, time: number, fwd?: THREE.Vector3, pitch = 0) => {
         const n0 = performance.now()
         replantIfMoved(eye, fwd, pitch)
@@ -4031,20 +4043,24 @@ if (uLodOn > 0.5) {
         const na = performance.now()
         const reseated = near.update(eye, false, fwd, pitch)
         const nb = performance.now()
-        if (reseated) refreshFar(near.near, eye, fwd, pitch)
+        void reseated
+        imp!.setReach(T.TREE_PLANT_RADIUS_M, T.SHADOW_CARDS >= 0.5 ? T.SHADOW_REACH : 0)
+        imp!.follow(eye)
         const nc = performance.now()
-        shadowRef?.update(near, t.records, eye, reseated, fwd)
         const n1 = performance.now()
         nearPerf.treesPlant = na - n0
         nearPerf.treesNear = nb - na
         nearPerf.treesFar = nc - nb
         nearPerf.treesShadow = n1 - nc
+        under.density = T.UNDERGROWTH
+        under.group.visible = T.UNDERGROWTH > 0
+        if (T.UNDERGROWTH > 0) under.update(eye, scaledMs(T.UNDERGROWTH_MS))
+        forestFloorMap.update(eye, canopyAt)
         grass.update(eye, fwd, pitch)
         grass.tick(time)
         const n2 = performance.now()
         if (crops) tickCrops(crops.group, time)
         precip?.tick(eye, time)
-        imp!.tick()
         const n3 = performance.now()
         nearPerf.trees = n1 - n0
         nearPerf.grass = n2 - n1
@@ -4095,7 +4111,7 @@ if (uLodOn > 0.5) {
               // and the season's tint lives on the materials. Baking first left the atlas a summer
               // tree while the near models beside it wore autumn, and the cards never caught up
               // because only a later season change rebakes (Rich, 2026-10-05).
-              near.setSeason(look(currentSeason))
+              near.setSeason(look(currentSeason), currentSeason)
               imp?.rebake(near.sources())
             }
             if (replantWanted || regrowWanted) replantTrees(lastEye)
@@ -4123,7 +4139,9 @@ if (uLodOn > 0.5) {
       // the SITE's palette for this season, not the reference one: siteLook shifts it by how much
       // drier or greener this place is than the piedmont the four palettes were drawn against
       const lk = look(season)
-      near.setSeason(lk)
+      near.setSeason(lk, season)
+      under.setSeason(lk, season)
+      sward(lk)
       grass.setLook(lk)
       crops?.setSeason(season)
       for (const st of liveStrips) {
@@ -4442,6 +4460,7 @@ if (uLodOn > 0.5) {
           const files = await loadVectorTile(manifest.slug, dir, t.x, t.y)
           await hydrateCell(`${t.x},${t.y}`, files, budget)
           const list = (files.buildings ?? []) as NonNullable<Manifest['buildings']>
+          for (const bd of list) bd.height_m = guessedHeight(bd)
           if (!list.length) return
           // keep `manifest.buildings` a running view of what is loaded, so physics/attribution and
           // the editor see the near-eye footprints without a second pass
@@ -4579,7 +4598,7 @@ if (uLodOn > 0.5) {
    * can be long takes the budget as a bare yield and the whole cell is interruptible, like the
    * building and strip units it sits beside.
    */
-  const addStreet = async (m: Manifest, xnodes: typeof crossingNodes, budget: Budget) => {
+  const addStreet = async (m: Manifest, xnodes: typeof crossingNodes, budget: Budget, cell: [number, number] | null = null) => {
     const first = !streetRoot
     const yieldFn = () => budget.tick()
     const wrap = async <T>(name: string, fn: () => T | Promise<T>): Promise<T> => {
@@ -4597,6 +4616,23 @@ if (uLodOn > 0.5) {
     for (const w of m.sidewalks ?? []) for (const p of w.coords) seen(p)
     for (const w of m.signals?.signs ?? []) seen([w.x, w.y])
     if (bx1 >= bx0) await settleWorld((bx0 + bx1) / 2, (bz0 + bz1) / 2, Math.hypot(bx1 - bx0, bz1 - bz0) / 2, budget)
+    // the trees before their pits: both read these points. Rows only for a cell whose survey is all here
+    stepBack(m.street ?? [], roadInfoWorld)
+    if (cell && T.URBAN_STREETS >= 0.5) {
+      const [x0, y0] = [cell[0] * CELL + 12, cell[1] * CELL + 12], [x1, y1] = [x0 + CELL - 24, y0 + CELL - 24]
+      const known = new StreetTrees(m.street ?? [])
+      const streets = branchAts.flatMap((b, i) => (b.urban && b.bounds[0] < x1 && b.bounds[2] > x0 && b.bounds[1] < -y0 && b.bounds[3] > -y1 ? [{ ...b, who: firstBranch + i }] : []))
+      const things = [...(m.street ?? []), ...(m.signals?.masts ?? []).map((p) => ({ kind: 'mast', x: p.x, y: p.y })), ...(m.signals?.signs ?? []).map((p) => ({ kind: 'sign', x: p.x, y: p.y }))]
+      const rows = await fillRows(things, streets, {
+        road: roadInfoWorld,
+        near: (x, y, r) => known.near(x, y, r),
+        inside: (x, z) => x > x0 && x < x1 && -z > y0 && -z < y1,
+        tick: () => budget.tick(),
+        open: (_x, _z, out) => [0, 2.6].every((d) => { const [a, b] = out(d); return zoneAtOut(a, b) === 'paved' && !footprints.inside(a, -b, 0.8) }),
+      })
+      m.street = [...(m.street ?? []), ...rows.map((p) => ({ ...p, z: groundAtWorld(p.x, -p.y) ?? 0 }))]
+    }
+    mapTrees?.(m.street ?? [])
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, kerbDistance, yieldFn))
     const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d))
@@ -4710,7 +4746,7 @@ if (uLodOn > 0.5) {
     const k = `${cx},${cy}`
     if (builtStreet.has(k)) return
     builtStreet.add(k)
-    await addStreet(cellManifest(k, tiled), crossingsByCell.get(k) ?? [], budget)
+    await addStreet(cellManifest(k, tiled), crossingsByCell.get(k) ?? [], budget, [cx, cy])
   }
   if (tiledFurniture) {
     const size = tiledFurniture.size_m || CELL
@@ -4991,6 +5027,7 @@ if (uLodOn > 0.5) {
       return d ? { ...d, footprints: footprints.count } : null
     },
     treeCards: () => treeCardsRef(),
+    plants: () => plantsRef(),
     grass: grassRef,
     buildProfile,
     furnitureCounts: furniture.counts,
@@ -5007,8 +5044,7 @@ if (uLodOn > 0.5) {
     setLight: (level: number, tint: THREE.Color, sun?: THREE.Vector3) => {
       grassRef?.setLight(level, tint)
       if (sun) grassRef?.setSun(sun)
-      impRef?.setLight(level, tint)
-      if (sun) shadowRef?.setSun(sun)
+      if (sun) impRef?.setSun(sun)
       if (crops) setCropLight(crops.group, level, tint, sun)
     },
     setWet: (wet: number) => {
@@ -5066,6 +5102,7 @@ if (uLodOn > 0.5) {
     facades: () => facades,
     setSeason,
     groundAt: groundAtWorld,
+    terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     decksNear: (x, z, r) => decksNearOut(x, z, r),
     edgeDistance: edgeDistanceWorld,
