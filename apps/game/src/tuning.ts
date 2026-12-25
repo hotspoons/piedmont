@@ -416,9 +416,10 @@ export let RENDER_SCALE = 1
 /**
  * TONE MAPPING, the camera's response: 0 none (what every palette was tuned under until
  * 2026-10-29: highlights clip and the colours sit flat), 1 ACES filmic (slop-newyork's, with a
- * highlight shoulder), 2 AgX, 3 Neutral. EXPOSURE scales the scene before the curve.
+ * highlight shoulder), 2 AgX, 3 Neutral,
+ * 4 the film curve (visuals/filmcurve.ts: AgX with contrast and saturation put back). EXPOSURE scales the scene before the curve.
  */
-export let TONEMAP = 1
+export let TONEMAP = 4
 /**
  * AERIAL PERSPECTIVE (visuals/aerialfog.ts): the far field fades into the sky in that direction
  * (the dome's own gradient and sun halo) through a haze layer FOG_HEIGHT_M tall, instead of into
@@ -427,7 +428,7 @@ export let TONEMAP = 1
 export let AERIAL_FOG = 1
 export let FOG_HEIGHT_M = 900
 export let AERIAL_SUN_GLOW = 0.25
-export let EXPOSURE = 1
+export let EXPOSURE = 1.35
 /** lens bloom in the post chain: strength (0 = no pass), its radius, and the luminance that starts to glow */
 export let BLOOM = 0.12
 export let BLOOM_RADIUS = 0.4
@@ -730,7 +731,15 @@ export let IMPOSTOR_COLOR = 1
  * tree caster is allowed. The near models cast inside it; cards or an invisible canopy take the
  * trees the models never drew.
  */
-export let SHADOW_REACH = 95
+export let SHADOW_REACH = 420
+/** the sun's cascades (visuals/csm.ts): how many boxes, and the texels along each one's side */
+export let SHADOW_CASCADES = 4
+export let SHADOW_TILE = 2048
+/** bounced light and occlusion from the frame (visuals/ssgi.ts): slices per pixel (0 = no pass), steps along each side, metres of reach, bounce strength */
+export let GI_SLICES = 2
+export let GI_STEPS = 6
+export let GI_RADIUS = 3
+export let GI_BOUNCE = 1
 /** 1 = impostor cards beyond the modelled trees cast a shadow. */
 export let SHADOW_CARDS = 1
 /** 1 = an invisible crown casts instead of the card, for the same trees. It wins over the cards. */
@@ -1363,8 +1372,8 @@ export let SKY_CLOUDS_TWILIGHT = 0.4
 /** cumulus at night, including the band on the horizon. */
 export let SKY_CLOUDS_NIGHT = 0.1
 /** daytime sky, as HSV on the season colour. Hue 10 and saturation 2.36 are this sky. */
-export let SKY_DAY_HUE = 10
-export let SKY_DAY_SAT = 2.36
+export let SKY_DAY_HUE = 0
+export let SKY_DAY_SAT = 1
 export let SKY_DAY_VAL = 1
 /** daytime horizon wash. Slope is how tightly it sits on the horizon; the value is how strong it is. */
 export let SKY_DAY_ATTEN_SLOPE = 1.5
@@ -1402,7 +1411,7 @@ export let SUNSET_BOLD = 1
  */
 export let NIGHT_AMBIENT = 0.12
 /** how hard the sky itself lights the world (scene.environment, built from the dome) */
-export let SKY_LIGHT = 1
+export let SKY_LIGHT = 1.7
 /** everything ambient, multiplied: the one knob for "I cannot see" */
 export let AMBIENT_GAIN = 1
 /**
@@ -1411,9 +1420,9 @@ export let AMBIENT_GAIN = 1
  * at sunset and under the headlights. This one stays oblique, and it fades out once the real sun
  * is already low enough to do that job.
  */
-export let RAKE = 1
+export let RAKE = 0
 /** how hard a normal map's tilt is added back on top of the ordinary lighting, on the road and the water */
-export let RELIEF = 1.6
+export let RELIEF = 0
 /**
  * How dark the sun's shadows are. 0 skips the shadow pass. 1 already pulls the unshadowed fill
  * down so a tree reads on the road; the range goes on up from there for a harder shade.
@@ -1470,7 +1479,7 @@ export let CAR_PROBE_MOVE = 60
  */
 export let REFLECT = 1.8
 /** how much a closed canopy takes out of the sky light under it; 0 = the wood is as bright as the field */
-export let CANOPY_SHADE = 0.75
+export let CANOPY_SHADE = 0.3
 /**
  * Headlights and tail lights at night, on the hero car and on traffic.
  *
@@ -1506,8 +1515,8 @@ export let HEADLIGHT_ANGLE = 0.46
  * fallback: no displacement, a softer cone, no shadowing — but it costs a fraction and reads at
  * speed. The emissive lens is untouched either way, so the car still looks lit.
  */
-export let HERO_HEADLIGHTS_MODE = 1
-export let HERO_TAILLIGHTS_MODE = 1
+export let HERO_HEADLIGHTS_MODE = 2
+export let HERO_TAILLIGHTS_MODE = 2
 /**
  * MERGED hero lamps, per family: one centred real SpotLight instead of the symmetric pair.
  *
@@ -1567,7 +1576,7 @@ export let FAKE_LAMPS = 0.25
  * the budget; the rest show only their emissive lamps and the wet-road streaks. The hero car's own
  * beams are separate and always real.
  */
-export let TRAFFIC_LIGHTS = 16
+export let TRAFFIC_LIGHTS = 400
 /**
  * Traffic beams: 0 = off, 1 = real spot lights (budgeted by TRAFFIC_LIGHTS), 2 = fake (no real
  * spot; the nearest cars feed the analytic flood, nearest-first, up to TRAFFIC_LIGHTS lamps). Mode
@@ -2457,9 +2466,9 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SKY_CLOUDS_DAY', () => SKY_CLOUDS_DAY, (v) => (SKY_CLOUDS_DAY = v), [0, 1], 0.05, 'cumulus while the sun is up, including the band on the horizon'),
           tune('SKY_CLOUDS_TWILIGHT', () => SKY_CLOUDS_TWILIGHT, (v) => (SKY_CLOUDS_TWILIGHT = v), [0, 1], 0.05, 'cumulus at sunrise and sunset, one setting for both'),
           tune('SKY_CLOUDS_NIGHT', () => SKY_CLOUDS_NIGHT, (v) => (SKY_CLOUDS_NIGHT = v), [0, 1], 0.05, 'cumulus at night. 0 clears the horizon band'),
-          tune('SKY_DAY_HUE', () => SKY_DAY_HUE, (v) => (SKY_DAY_HUE = v), [-180, 180], 1, 'daytime sky hue, degrees off the season colour. 10 is this sky'),
-          tune('SKY_DAY_SAT', () => SKY_DAY_SAT, (v) => (SKY_DAY_SAT = v), [0, 4], 0.02, 'daytime sky saturation. 0 is grey, 1 is the season, 2.36 is this sky'),
-          tune('SKY_DAY_VAL', () => SKY_DAY_VAL, (v) => (SKY_DAY_VAL = v), [0, 3], 0.02, 'daytime sky value. 1 is the season as it is'),
+          tune('SKY_DAY_HUE', () => SKY_DAY_HUE, (v) => (SKY_DAY_HUE = v), [-180, 180], 1, 'hue shift on a painted style\'s sky; the realistic one is computed'),
+          tune('SKY_DAY_SAT', () => SKY_DAY_SAT, (v) => (SKY_DAY_SAT = v), [0, 4], 0.02, 'daytime sky saturation. 0 is grey, 1 is the computed air'),
+          tune('SKY_DAY_VAL', () => SKY_DAY_VAL, (v) => (SKY_DAY_VAL = v), [0, 3], 0.02, 'daytime sky brightness. 1 is the computed air'),
           tune('SKY_DAY_ATTEN_SLOPE', () => SKY_DAY_ATTEN_SLOPE, (v) => (SKY_DAY_ATTEN_SLOPE = v), [0.2, 24], 0.1, 'daytime wash slope. Low reaches the zenith, high is a thin band on the horizon'),
           tune('SKY_DAY_ATTEN', () => SKY_DAY_ATTEN, (v) => (SKY_DAY_ATTEN = v), [0, 1], 0.02, 'daytime wash value. How strong the horizon air is; 0 leaves the sky as it is'),
           tune('SKY_DAY_ATTEN_HUE', () => SKY_DAY_ATTEN_HUE, (v) => (SKY_DAY_ATTEN_HUE = v), [-180, 180], 1, 'daytime wash hue, degrees off a pale blue'),
@@ -2497,7 +2506,13 @@ export const TUNE_TABS: TuneTab[] = [
           tune('RELIEF', () => RELIEF, (v) => (RELIEF = v), [0, 4], 0.05, 'how hard a normal map shows on the road and the water'),
           tune('CANOPY_SHADE', () => CANOPY_SHADE, (v) => (CANOPY_SHADE = v), [0, 1], 0.05, 'how much a closed canopy takes out of the sky light under it, allowing for leaf-off and evergreens'),
           tune('SHADOW', () => SHADOW, (v) => (SHADOW = v), [0, 4], 0.05, 'how dark sun shadows are, including on the road; 0 turns the shadow pass off'),
-          tune('SHADOW_REACH', () => SHADOW_REACH, (v) => (SHADOW_REACH = v), [40, 280], 5, 'metres of shadow around the camera, and how far the card shadows reach. Larger softens the map'),
+          tune('SHADOW_REACH', () => SHADOW_REACH, (v) => (SHADOW_REACH = v), [40, 1000], 5, 'how far (m) the trees past the modelled ones still cast'),
+          tune('SHADOW_CASCADES', () => SHADOW_CASCADES, (v) => (SHADOW_CASCADES = Math.round(v)), [1, 4], 1, 'shadow boxes round the eye, each four times the last: 16 m, 64 m, 256 m, 1 km'),
+          tune('SHADOW_TILE', () => SHADOW_TILE, (v) => (SHADOW_TILE = Math.round(v)), [512, 4096], 512, 'texels along the side of one shadow box; the map holds four'),
+          tune('GI_SLICES', () => GI_SLICES, (v) => (GI_SLICES = Math.round(v)), [0, 4], 1, 'bounced light and occlusion: directions looked along from each pixel. 0 turns the pass off'),
+          tune('GI_STEPS', () => GI_STEPS, (v) => (GI_STEPS = Math.round(v)), [2, 12], 1, 'looks along each direction'),
+          tune('GI_RADIUS', () => GI_RADIUS, (v) => (GI_RADIUS = v), [0.5, 12], 0.25, 'how far (m) a surface looks for its neighbours, growing with distance'),
+          tune('GI_BOUNCE', () => GI_BOUNCE, (v) => (GI_BOUNCE = v), [0, 3], 0.05, 'how strongly lit surfaces light the ones beside them; 0 leaves only the occlusion'),
           tune('SHADOW_CARDS', () => SHADOW_CARDS, (v) => (SHADOW_CARDS = v), [0, 1], 1, 'impostor cards past the high-resolution trees cast a shadow. They do not cover the models'),
           tune('SHADOW_CANOPY', () => SHADOW_CANOPY, (v) => (SHADOW_CANOPY = v), [0, 1], 1, 'an invisible crown casts instead of the card, past the high-resolution trees. On, this replaces the cards'),
           tune('SHADOW_CANOPY_REACH', () => SHADOW_CANOPY_REACH, (v) => (SHADOW_CANOPY_REACH = v), [40, 1200], 10, 'how far the canopy shadows reach (m), starting where the high-resolution trees stop. Longer covers more of the road and softens the map while the canopy is on'),
@@ -2780,7 +2795,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('LOD_HERO_RATIO', () => LOD_HERO_RATIO, (v) => (LOD_HERO_RATIO = v), [0.01, 1], 0.01, 'fraction of its triangles the player’s car draws with (1 = original)'),
           tune('LOD_PROP_RATIO', () => LOD_PROP_RATIO, (v) => (LOD_PROP_RATIO = v), [0.01, 1], 0.01, 'fraction of its triangles a placed prop or a flying reward draws with (1 = original). New ones pick it up'),
           tune('RENDER_SCALE', () => RENDER_SCALE, (v) => (RENDER_SCALE = v), [0.4, 1], 0.05, 'render resolution × the screen’s. Lower is softer and much cheaper on the GPU'),
-          tune('TONEMAP', () => TONEMAP, (v) => (TONEMAP = Math.round(v)), [0, 3], 1, 'the camera response: 0 none · 1 ACES filmic · 2 AgX · 3 Neutral'),
+          tune('TONEMAP', () => TONEMAP, (v) => (TONEMAP = Math.round(v)), [0, 4], 1, 'the camera response: 0 none · 1 ACES filmic · 2 AgX · 3 Neutral · 4 film (AgX with a look)'),
           tune('AERIAL_FOG', () => AERIAL_FOG, (v) => (AERIAL_FOG = Math.round(v)), [0, 1], 1, 'the far field fades into the sky in that direction, through a haze layer; 0 = one fog colour'),
           tune('FOG_HEIGHT_M', () => FOG_HEIGHT_M, (v) => (FOG_HEIGHT_M = v), [50, 5000], 50, 'scale height of the haze (m): climbing above it clears the view'),
           tune('AERIAL_SUN_GLOW', () => AERIAL_SUN_GLOW, (v) => (AERIAL_SUN_GLOW = v), [0, 1], 0.05, 'how much the haze brightens toward the sun'),
@@ -3059,7 +3074,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TAILLIGHT_ANGLE', () => TAILLIGHT_ANGLE, (v) => (TAILLIGHT_ANGLE = v), [0.15, 1.57], 0.02, 'tail-light half-angle (rad). 1.57 is a flat 180° wash out the back; the old cones were 0.22'),
           tune('HEADLIGHT_RANGE', () => HEADLIGHT_RANGE, (v) => (HEADLIGHT_RANGE = v), [10, 200], 5, 'how far down the road they reach (m)'),
           tune('HEADLIGHT_ANGLE', () => HEADLIGHT_ANGLE, (v) => (HEADLIGHT_ANGLE = v), [0.1, 1.2], 0.02, 'the beam\u2019s half-angle (rad); the retro cone is this widened'),
-          tune('TRAFFIC_LIGHTS', () => TRAFFIC_LIGHTS, (v) => (TRAFFIC_LIGHTS = Math.round(v)), [0, 16], 1, 'how many traffic lights (head+tail slots) are real spot lights at once. Each one costs ground shading, super-linearly'),
+          tune('TRAFFIC_LIGHTS', () => TRAFFIC_LIGHTS, (v) => (TRAFFIC_LIGHTS = Math.round(v)), [0, 600], 4, 'how many traffic beams (head and tail) are lit at once. In mode 2 they go in the light grid and cost next to nothing; as real spots (mode 1) keep it under 16'),
           tune('TRAFFIC_LIGHTS_MODE', () => TRAFFIC_LIGHTS_MODE, (v) => (TRAFFIC_LIGHTS_MODE = Math.round(v)), [0, 2], 1, 'traffic beams: 0 off, 1 real spot lights, 2 fake (analytic flood, no real spots)'),
           tune('HERO_HEADLIGHTS_MODE', () => HERO_HEADLIGHTS_MODE, (v) => (HERO_HEADLIGHTS_MODE = Math.round(v)), [0, 2], 1, 'YOUR headlights: 0 off, 1 real three.js spots, 2 fake (analytic flood, no real spots)'),
           tune('HERO_TAILLIGHTS_MODE', () => HERO_TAILLIGHTS_MODE, (v) => (HERO_TAILLIGHTS_MODE = Math.round(v)), [0, 2], 1, 'YOUR tail lights: 0 off, 1 real spots, 2 fake. Fake drops ~2 ms behind the car for a red flood instead'),

@@ -8,9 +8,8 @@
 import * as THREE from 'three'
 import type { Budget } from './budget'
 import { ACCUM_PARS, accumUniforms } from '../visuals/weather'
-import { injectShade, injectWetStreak } from '../visuals/shading'
+import { injectWetStreak } from '../visuals/shading'
 import { GRASS_RELIEF_PARS, grassReliefUniforms } from '../visuals/grassrelief'
-import { injectFloodLamp } from '../visuals/retro'
 import { isDeck } from './overpass'
 import * as T from '../tuning'
 
@@ -398,11 +397,9 @@ export async function buildStrip(
           normal = normalize(mix(normal, grN, gGRW));
         }`,
       )
-    injectShade(shader)
     injectWetStreak(shader)
     // OPTIMIZED PATH (FAKE lamps): the analytic flood also lights the verge. car.ts turns the real
     // headlight spots off while they are fake, so the two never double up.
-    injectFloodLamp(shader)
   }
   mat.customProgramCacheKey = () => 'piedmont-strip-shade-wet-vert'
   const mesh = new THREE.Mesh(geo, mat)

@@ -1348,7 +1348,7 @@ export class TrafficLayer {
       const rig = s.lamps.userData.lamps as LampRig | undefined
       if (!rig) continue
       const d2 = (s.mesh.position.x - eye.x) ** 2 + (s.mesh.position.z - eye.z) ** 2
-      if (d2 > 80 * 80) continue
+      if (d2 > 300 * 300) continue
       for (const spot of rig.heads) cand.push({ d2, spot, tail: false })
       for (const spot of rig.tails) cand.push({ d2, spot, tail: true })
     }
@@ -1367,7 +1367,7 @@ export class TrafficLayer {
       const gain = c.tail ? T.TAILLIGHT / 0.025 : T.HEADLIGHT / 2.7
       if (gain < 0.02) continue
       if (c.tail) pool.add(p, aim, 1 * gain, 0.06 * gain, 0.03 * gain, T.TAILLIGHT_RANGE, T.TAILLIGHT_ANGLE)
-      else pool.add(p, aim, 1 * gain, 0.93 * gain, 0.72 * gain, T.HEADLIGHT_RANGE, headAngle)
+      else pool.add(p, aim, 1 * gain, 0.93 * gain, 0.72 * gain, Math.min(70, T.HEADLIGHT_RANGE), headAngle)
     }
   }
 

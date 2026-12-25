@@ -20,7 +20,7 @@ import { BoundsIndex } from './strip'
 import type { Manifest } from './site'
 import { hash01, pavementMaterial } from '../visuals/pavement'
 import { injectPaintWear } from '../visuals/paintwear'
-import { chainCompile, injectShade } from '../visuals/shading'
+import { chainCompile } from '../visuals/shading'
 import * as T from '../tuning'
 
 export interface ParkingResult {
@@ -51,7 +51,6 @@ const stallPaint = () => {
       transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
     })
     chainCompile(paintMat, injectPaintWear, 'paint-wear')
-    chainCompile(paintMat, injectShade, 'shade')
   }
   return paintMat
 }

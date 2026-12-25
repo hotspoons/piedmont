@@ -25,9 +25,8 @@
 // All neutral: a road's colour cast belongs to the light, never to the road.
 import * as THREE from 'three'
 import * as T from '../tuning'
-import { chainCompile, injectShade, injectWetStreak } from './shading'
+import { chainCompile, injectWetStreak } from './shading'
 import { injectPuddles } from './puddles'
-import { injectFloodLamp } from './retro'
 import { PAVE_LIB_GLSL, PAVE_ORIGIN_GLSL, paveTextures } from './pavetex'
 
 /** age 0 fresh … 1 bleached; concrete 0/1; patching 0 … 1; cracking 0 … 1 */
@@ -248,17 +247,15 @@ export function injectPavement(mat: THREE.MeshStandardMaterial, a: PaveClass, b:
   }, 'pavement')
 }
 
-/** A road class's material: the pavement, then what every road takes (shade, wet, lamps, puddles). */
+/** A road class's material: the pavement, then what every road takes (the wet and its puddles). */
 export function pavementMaterial(from: string, to = from): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, side: THREE.DoubleSide })
   mat.name = from === to ? `pave:${from}` : `pave:${from}>${to}`
   injectPavement(mat, PAVE_CLASSES[from] ?? PAVE_CLASSES.asphalt_aged, PAVE_CLASSES[to] ?? PAVE_CLASSES.asphalt_aged)
   chainCompile(mat, (shader) => {
-    injectShade(shader)
     injectWetStreak(shader)
-    injectFloodLamp(shader)
     injectPuddles(shader)
-  }, 'shade-wet-flood-puddles')
+  }, 'wet-puddles')
   return mat
 }
 
