@@ -848,7 +848,7 @@ export function buildBarriers(
         const dz = pts[i].z - pts[i - 1].z
         const seg = Math.hypot(dx, dz)
         const yaw = Math.atan2(dx, dz)
-        for (let t = spec.postEvery - carried; t < seg; t += spec.postEvery) {
+        for (let t = spec.postEvery - carried; t <= seg + 1e-6; t += spec.postEvery) { // a post ON a vertex counts: at 2 m on 2 m no rail had any
           if (gap[i] || gap[i - 1]) continue
           const u = t / seg
           b.posts.push({
