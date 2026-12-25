@@ -2701,7 +2701,7 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         keys: [
           tune('UNDERGROWTH', () => UNDERGROWTH, (v) => (UNDERGROWTH = v), [0, 2], 0.05, 'shrubs, ferns, saplings, tall grass, flowers and fallen leaves: share of the full amount. 0 = none'),
-          tune('WINTER_TREES', () => WINTER_TREES, (v) => (WINTER_TREES = Math.round(v)), [0, 1], 1, 'winter trees: 1 = bare trees and dry grass when the date says so; 0 = keep late October colours from November to March'),
+          tune('WINTER_TREES', () => WINTER_TREES, (v) => (WINTER_TREES = Math.round(v)), [0, 1], 1, 'winter trees: 1 = bare trees and dry grass when the date says so; 0 = keep late October colours from November to late April'),
           tune('UNDERGROWTH_MS', () => UNDERGROWTH_MS, (v) => (UNDERGROWTH_MS = v), [0.2, 8], 0.1, 'ms a frame spent laying them out ahead of the car'),
           tune('TREE_CELL_M', () => TREE_CELL_M, (v) => (TREE_CELL_M = v), [3, 24], 0.5, 'metres between candidate trees — the density, and it no longer depends on how big the site is'),
           tune('TREE_MIN_H', () => TREE_MIN_H, (v) => (TREE_MIN_H = v), [1, 14], 0.5, 'canopy height (m) that counts as a tree; lower plants the scrub the CHM sees'),
