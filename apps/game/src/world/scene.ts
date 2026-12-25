@@ -34,6 +34,7 @@ import { deckRibbon, isDeck } from './overpass'
 import { Budget } from './budget'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
+import { lightGrid } from '../visuals/lightgrid'
 import { buildBuildings, buildRoadIndex, buildTiming, type TexturePool } from './buildings'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
@@ -4089,7 +4090,7 @@ if (uLodOn > 0.5) {
   let palette: { walls: [number, number, number][] | null; roofs: [number, number, number][] | null } | null = null
   const built = {
     group: buildingsGroup,
-    stats: { count: 0, gabled: 0, fromLidar: 0, dressed: 0 },
+    stats: { count: 0, gabled: 0, fromLidar: 0, dressed: 0, signs: 0, lamps: [] },
     recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => {
       palette = walls || roofs ? { walls, roofs } : null // null palettes: as built, nothing to re-apply to a new cell
       for (const p of builtParts) p.recolour(walls, roofs)
@@ -4194,7 +4195,10 @@ if (uLodOn > 0.5) {
       built.stats.gabled += b.stats.gabled
       built.stats.fromLidar += b.stats.fromLidar
       built.stats.dressed += b.stats.dressed
+      built.stats.signs += b.stats.signs
       gradeStats.buildings += b.stats.count
+      // the light from the shop windows, on the pavement outside them
+      lightGrid.setGroup(`shops:${cx},${cy}`, b.stats.lamps)
     }
     if (manifest.vt?.buildings?.length) {
       // A tiled world: one unit per 1 km vector tile, fetched when the pump reaches it. The manifest

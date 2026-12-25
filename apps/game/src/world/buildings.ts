@@ -17,11 +17,13 @@ import { injectWindowRooms } from '../visuals/windows'
 import type { Manifest } from './site'
 import { Budget } from './budget'
 import { RoadIndex, type Footprint } from './dressing'
-import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, STREAM_LOCAL } from '../tuning'
+import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, SHOP_SIGNS, STREAM_LOCAL } from '../tuning'
 import { injectFacadeProc, injectFacadeProcTextured } from '../visuals/facadeproc'
 import { buildMassing, reflectance, styleFor, type MassArrays, type MassInput, type MassPool } from './massing'
 import { dressBuilding, type DressBuild, type Ground } from './dressingdraw'
 import type { FacadeRuntime } from './facadesrt'
+import { buildSigns, planSigns, type SignBuilding } from './shopsigns'
+import type { Lamp } from '../visuals/lightgrid'
 
 export interface BuildingStats {
   count: number
@@ -29,6 +31,9 @@ export interface BuildingStats {
   fromLidar: number
   /** parts of the dressing kit placed — windows, doors, gutters, the rest */
   dressed: number
+  /** names over doors, and the light their windows throw at night (world metres) */
+  signs: number
+  lamps: Lamp[]
 }
 
 /**
@@ -317,6 +322,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   // is a pure function of these numbers, so it runs in the worker and only the merged arrays
   // come back.
   const sites: MassInput[] = []
+  const signed: SignBuilding[] = []
   const dressList: { bd: Footprint; base: number; street: [number, number] | null }[] = []
   const tGround0 = performance.now()
   for (const bd of list) {
@@ -339,6 +345,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     const fslot = opts.facades ? opts.facades.slotOf(bd) : -1
     // its STYLE: the kind of building it is, for everything that is not a house (buildingstyle.ts)
     const style = FACADE_PROC > 0 ? styleFor(ring, h, bd.area_m2 ?? 0, (bd as { tags?: Record<string, string> }).tags, FACADE_PROC_MIN_H) : -1
+    if (style >= 0) signed.push({ ring, ground: base + 0.3, height: h - 0.3, style, levels: Number((bd as { tags?: Record<string, string> }).tags?.['building:levels']) || undefined, tags: (bd as { tags?: Record<string, string> }).tags })
     sites.push({ ring, holes: (bd as { holes?: [number, number][][] }).holes, height: h, heightSrc: bd.height_src, area: bd.area_m2 ?? 0, rect: bd.rect ?? null, base, fslot, style, levels: Number((bd as { tags?: Record<string, string> }).tags?.['building:levels']) || undefined })
     // a curtain wall is its own windows: dressing one draws a grid of house windows over the glass;
     // a styled building's windows are the procedural facade's (visuals/facadeproc.ts), not the kit's
@@ -456,8 +463,17 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     mesh.name = 'buildings:dressing'
     group.add(mesh)
   }
+  let signs = 0
+  let lamps: Lamp[] = []
+  if (SHOP_SIGNS > 0 && signed.length) {
+    await budget.tick()
+    const b = buildSigns(planSigns(signed, manifest.pois ?? [], (x, y) => roads?.nearest(x, y) ?? null))
+    if (b.mesh) group.add(b.mesh)
+    signs = b.drawn
+    lamps = b.lamps
+  }
   buildTiming.normMs += performance.now() - tn
-  return { group, stats: { count: list.length, gabled: mass.gabled, fromLidar, dressed }, recolour }
+  return { group, stats: { count: list.length, gabled: mass.gabled, fromLidar, dressed, signs, lamps }, recolour }
 }
 
 /**
