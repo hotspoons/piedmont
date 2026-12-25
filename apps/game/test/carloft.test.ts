@@ -20,6 +20,11 @@ describe('the lofted car', () => {
     })
   }
 
+  it('has no crease down its centreline', () => {
+    const m = buildCar(COUPE)
+    for (const v of m.parts.paint!) if (Math.abs(m.pos[v * 3 + 2]) < 1e-4) expect(Math.abs(m.norm[v * 3 + 2])).toBe(0)
+  })
+
   it('faces outward: the paint on the right flank points right, the roof up, the nose ahead', () => {
     const m = buildCar(COUPE)
     const near = (x: number, y: number, z: number) => {

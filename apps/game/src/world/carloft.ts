@@ -280,6 +280,9 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
     for (const v of [a, b, c]) { norm[v] += n[0]; norm[v + 1] += n[1]; norm[v + 2] += n[2] }
   }
   for (let i = 0; i < norm.length; i += 3) {
+    // The halves meet on the centreline in vertices of their own, each knowing one side. The body is the
+    // same both ways, so there it faces neither: a degree of crease cut the paint's reflection in two.
+    if (Math.abs(P[i + 2]) < 1e-4) norm[i + 2] = 0
     const l = Math.hypot(norm[i], norm[i + 1], norm[i + 2]) || 1
     norm[i] /= l; norm[i + 1] /= l; norm[i + 2] /= l
   }
