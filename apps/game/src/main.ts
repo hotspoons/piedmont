@@ -3821,7 +3821,9 @@ function applySky(s: Season, env = true) {
   // THE TOWN'S OWN GLOW: light thrown up by every lamp around and handed back by the haze. Downtown
   // it is brighter than a full moon and the colour of the lamps; in the woods there is none
   const town = Math.min(1, lightGrid.stats.lamps / 260)
-  const floor = T.NIGHT_AMBIENT * (1.7 + 2.6 * town)
+  // and never less than the sky above is seen to give: a ground four times darker than the sky over
+  // it reads as a hole, not as night
+  const floor = T.NIGHT_AMBIENT * (5.2 + 0.9 * town)
   ambient.color.copy(look.ambient.sky).lerp(new THREE.Color(0x3d4f76).lerp(new THREE.Color(0x7d6a58), 0.7 * town), night)
   ambient.groundColor.copy(look.ambient.ground).lerp(new THREE.Color(0x141b2b).lerp(new THREE.Color(0x4a3d30), 0.7 * town), night)
   ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * ((painted ? day : 0) + night * (floor + 1.2 * moonlight))
@@ -3831,7 +3833,7 @@ function applySky(s: Season, env = true) {
   // the shaders that light themselves — grass, tree impostors — take the same day/night level as
   // everything else, or they glow in the dark
   site?.setLight(
-    Math.max(0.03, day + night * (T.NIGHT_AMBIENT * 1.1 + 1.6 * moonlight)) * Math.max(0.05, T.AMBIENT_GAIN),
+    Math.max(0.03, day + night * (T.NIGHT_AMBIENT * 1.8 + 1.6 * moonlight)) * Math.max(0.05, T.AMBIENT_GAIN),
     new THREE.Color(1, 1, 1).lerp(new THREE.Color(0x7f93c4), night * 0.85),
     lastSunDir,
   )

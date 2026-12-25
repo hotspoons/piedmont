@@ -20,7 +20,7 @@ import { RoadIndex, type Footprint } from './dressing'
 import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, SHOP_SIGNS, STREAM_LOCAL } from '../tuning'
 import { injectFacadeProc, injectFacadeProcTextured } from '../visuals/facadeproc'
 import { buildMassing, reflectance, styleFor, type MassArrays, type MassInput, type MassPool } from './massing'
-import { dressBuilding, type DressBuild, type Ground } from './dressingdraw'
+import { dressBuilding, porchLamps, type DressBuild, type Ground } from './dressingdraw'
 import type { FacadeRuntime } from './facadesrt'
 import { buildSigns, planSigns, type SignBuilding } from './shopsigns'
 import type { Lamp } from '../visuals/lightgrid'
@@ -472,6 +472,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     signs = b.drawn
     lamps = b.lamps
   }
+  if (dressPos && dressPane) lamps = lamps.concat(porchLamps(dressPos, dressPane))
   buildTiming.normMs += performance.now() - tn
   return { group, stats: { count: list.length, gabled: mass.gabled, fromLidar, dressed, signs, lamps }, recolour }
 }

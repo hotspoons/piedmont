@@ -71,6 +71,8 @@ export const DRESS: Record<string, Draw> = {
   'awning-fabric-shop': { kind: 'box', colour: [0.50, 0.16, 0.16], anchor: 'below' },
   // the parts below are not in the asset kit: plain boxes and panels a house is built with
   'window-shutter': { kind: 'panel', colour: [0.16, 0.20, 0.24] },
+  'porch-lamp': { kind: 'panel', colour: [0.10, 0.10, 0.10] },
+  'porch-lamp-off': { kind: 'panel', colour: [0.10, 0.10, 0.10] },
   'porch-roof': { kind: 'box', colour: [0.34, 0.32, 0.31], depth: 1.7 },
   'porch-beam': { kind: 'box', colour: [0.90, 0.90, 0.87], depth: 1.6 },
   'porch-post': { kind: 'box', colour: [0.92, 0.92, 0.90], depth: 0.14 },
@@ -81,6 +83,7 @@ export const DRESS: Record<string, Draw> = {
 /** parts the window shader draws as joinery, and which kind of it (`JOINERY` in visuals/windows.ts) */
 const JOINERY: Record<string, number> = {
   'window-double-hung-white': 2, 'window-picture-large': 2, 'door-front-panelled': 3, 'door-garage-sectional': 4, 'window-shutter': 5,
+  'porch-lamp': 6, 'porch-lamp-off': 7,
 }
 
 /** the kit's placement rules, as `pipelines/assetlib/specs/buildings-dressing.json` declares them */
@@ -179,6 +182,27 @@ export function paneId(x: number, y: number, z: number): number {
   return Math.floor((h - Math.floor(h)) * 4096)
 }
 
+/**
+ * The porch lamps in a drawn dressing: read back off the panes' own tags (kind 6), so the worker
+ * has nothing more to send. World metres, a little out from the glass.
+ */
+export function porchLamps(pos: ArrayLike<number>, pane: ArrayLike<number>): { x: number; y: number; z: number; r: number; g: number; b: number; range: number }[] {
+  const out: ReturnType<typeof porchLamps> = []
+  for (let v = 0; v * 4 < pane.length; v += 4) {
+    if (pane[v * 4 + 3] !== 6) continue
+    const p = (i: number, k: number) => pos[(v + i) * 3 + k]
+    // along the wall from the first corner to the second; out of it is a quarter turn of that
+    const ax = p(1, 0) - p(0, 0), az = p(1, 2) - p(0, 2)
+    const l = Math.hypot(ax, az) || 1
+    const warm = (pane[v * 4 + 2] % 7) / 7
+    out.push({
+      x: (p(0, 0) + p(2, 0)) / 2 - (az / l) * 0.18, y: (p(0, 1) + p(2, 1)) / 2, z: (p(0, 2) + p(2, 2)) / 2 + (ax / l) * 0.18,
+      r: 9, g: 6.2 + 1.2 * warm, b: 3.0 + 2.4 * warm, range: 9,
+    })
+  }
+  return out
+}
+
 /** Draw one planned site into the merged arrays. Copied verbatim from buildings.ts. */
 export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
   const d = DRESS[s.part]
@@ -221,12 +245,12 @@ export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
     // the joinery the shader draws whole (visuals/windows.ts): frame, sashes and panels in one quad
     const joinery = JOINERY[s.part]
     if (joinery) {
-      const grow = s.part === 'window-shutter' ? 0 : s.part.startsWith('door-') ? 0.10 : 0.085
+      const grow = s.part === 'window-shutter' || s.part.startsWith('porch-lamp') ? 0 : s.part.startsWith('door-') ? 0.10 : 0.085
       const w = s.width + grow * 2
       const h = s.height + grow * (s.part.startsWith('door-') ? 1 : 2)
       // eight ids to a house share a glazing pattern: the pattern reads id / 8
       const id = s.style === undefined ? paneId(s.at[0], s.at[1], s.at[2]) : (s.style & 511) * 8 + (paneId(s.at[0], s.at[1], s.at[2]) & 7)
-      face(w, h, s.at[2] - (s.part.startsWith('door-') ? 0 : grow), 0.035, s.tint ?? d.colour, { id, w, h, kind: joinery })
+      face(w, h, s.at[2] - (s.part.startsWith('door-') ? 0 : grow), s.part.startsWith('porch-lamp') ? 0.13 : 0.035, s.tint ?? d.colour, { id, w, h, kind: joinery })
       return
     }
     if (d.trim && s.front) face(s.width + 0.14, s.height + 0.14, s.at[2] - 0.07, 0.02, d.trim)
