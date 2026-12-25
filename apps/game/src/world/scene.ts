@@ -57,7 +57,7 @@ import { signFont } from '../visuals/signface'
 import { guessedHeight } from './househeight'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
-import { StreetTrees, URBAN } from './streettrees'
+import { fillRows, stepBack, StreetTrees, URBAN } from './streettrees'
 import { isKerbed, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
 import { FootprintMask } from './footprintmask'
 import { STYLE, styled, type Style } from '../visuals/style'
@@ -2034,7 +2034,9 @@ if (uLodOn > 0.5) {
   let decksNearOut: (x: number, z: number, r: number) => { key: string; positions: Float32Array; indices: Uint32Array }[] = () => []
   /** run every road arrival that comes near a circle, before something is built against those roads */
   let settleWorld: (x: number, z: number, r: number, budget: Budget) => Promise<void> = async () => {}
-  let roadInfoWorld: (x: number, z: number) => { d: number; who: number } = () => ({ d: Infinity, who: -1 })
+  /** the road field's number for branch 0 */
+  let firstBranch = 0
+  let roadInfoWorld: (x: number, z: number, exclude?: number) => { d: number; who: number; gx?: number; gz?: number } = () => ({ d: Infinity, who: -1 })
   /** the road surface under a point near a carriageway: the spline's height, which the asphalt is built from */
   let roadHeightWorld: (x: number, z: number) => number | null = () => null
   let treesNearWorld: (x: number, z: number, r: number) => [number, number, number][] = () => []
@@ -3431,7 +3433,8 @@ if (uLodOn > 0.5) {
     edgeDistanceWorld = (x, z) => edgeDistance(x, z).d
     // the same field, but blind to driveways: a sidewalk SHOULD cross a drive, so a rule that
     // keeps concrete off the carriageway has to ask about carriageways only
-    roadInfoWorld = (x, z) => edgeDistance(x, z, undefined, true)
+    firstBranch = branchWho0
+    roadInfoWorld = (x, z, exclude) => edgeDistance(x, z, exclude, true)
     roadHeightWorld = (x, z) => { const e = edgeDistance(x, z); return e.d <= T.STOPBAR_MAX_FROM_ROAD ? e.y : null }
     status('planting…')
     const treeAdj = { ...NEUTRAL_ADJ }
@@ -3841,9 +3844,13 @@ if (uLodOn > 0.5) {
         imp!.setVisible(i, false, sizes[i] || 1)
         shown.add(i)
       }
+      // the patch note is about the last change only, and trees were planted all through the baking:
+      // the first seating writes every card, or the first few hundred trees never get one
+      let seated = false
       const seatImpostors = () => {
         const note = t.patch()
-        const usePatch = T.TREE_PATCH > 0.5 && !note.rebuilt
+        const usePatch = seated && T.TREE_PATCH > 0.5 && !note.rebuilt
+        seated = true
         if (!usePatch) {
           // a full seat rewrites every matrix. `commit` tells the upload bookkeeping so a
           // partial upload pending beside it is carried by the full one, not the other way round.
@@ -4494,8 +4501,7 @@ if (uLodOn > 0.5) {
    * can be long takes the budget as a bare yield and the whole cell is interruptible, like the
    * building and strip units it sits beside.
    */
-  const addStreet = async (m: Manifest, xnodes: typeof crossingNodes, budget: Budget) => {
-    mapTrees?.(m.street ?? [])
+  const addStreet = async (m: Manifest, xnodes: typeof crossingNodes, budget: Budget, cell: [number, number] | null = null) => {
     const first = !streetRoot
     const yieldFn = () => budget.tick()
     const wrap = async <T>(name: string, fn: () => T | Promise<T>): Promise<T> => {
@@ -4513,6 +4519,23 @@ if (uLodOn > 0.5) {
     for (const w of m.sidewalks ?? []) for (const p of w.coords) seen(p)
     for (const w of m.signals?.signs ?? []) seen([w.x, w.y])
     if (bx1 >= bx0) await settleWorld((bx0 + bx1) / 2, (bz0 + bz1) / 2, Math.hypot(bx1 - bx0, bz1 - bz0) / 2, budget)
+    // the trees before their pits: both read these points. Rows only for a cell whose survey is all here
+    stepBack(m.street ?? [], roadInfoWorld)
+    if (cell && T.URBAN_STREETS >= 0.5) {
+      const [x0, y0] = [cell[0] * CELL + 12, cell[1] * CELL + 12], [x1, y1] = [x0 + CELL - 24, y0 + CELL - 24]
+      const known = new StreetTrees(m.street ?? [])
+      const streets = branchAts.flatMap((b, i) => (b.urban && b.bounds[0] < x1 && b.bounds[2] > x0 && b.bounds[1] < -y0 && b.bounds[3] > -y1 ? [{ ...b, who: firstBranch + i }] : []))
+      const things = [...(m.street ?? []), ...(m.signals?.masts ?? []).map((p) => ({ kind: 'mast', x: p.x, y: p.y })), ...(m.signals?.signs ?? []).map((p) => ({ kind: 'sign', x: p.x, y: p.y }))]
+      const rows = await fillRows(things, streets, {
+        road: roadInfoWorld,
+        near: (x, y, r) => known.near(x, y, r),
+        inside: (x, z) => x > x0 && x < x1 && -z > y0 && -z < y1,
+        tick: () => budget.tick(),
+        open: (_x, _z, out) => [0, 2.6].every((d) => { const [a, b] = out(d); return zoneAtOut(a, b) === 'paved' && !footprints.inside(a, -b, 0.8) }),
+      })
+      m.street = [...(m.street ?? []), ...rows.map((p) => ({ ...p, z: groundAtWorld(p.x, -p.y) ?? 0 }))]
+    }
+    mapTrees?.(m.street ?? [])
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, edgeDistanceWorld, yieldFn))
     const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d))
@@ -4624,7 +4647,7 @@ if (uLodOn > 0.5) {
     const k = `${cx},${cy}`
     if (builtStreet.has(k)) return
     builtStreet.add(k)
-    await addStreet(cellManifest(k, tiled), crossingsByCell.get(k) ?? [], budget)
+    await addStreet(cellManifest(k, tiled), crossingsByCell.get(k) ?? [], budget, [cx, cy])
   }
   if (tiledFurniture) {
     const size = tiledFurniture.size_m || CELL
