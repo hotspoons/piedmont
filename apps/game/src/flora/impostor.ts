@@ -388,23 +388,37 @@ export class PlantImpostors {
   /** how far the planted world reaches, and how far a card still casts */
   setReach(far: number, shadow: number) { this.own.uFarEdge.value = far; this.own.uShadowReach.value = shadow }
 
-  /** Photograph every plant again: the leaves on it changed (a season's density), or the shapes did. */
-  rebake(sources: ImpostorSource[]) {
+  /** kept between bakes: a disposed material takes its program with it, and compiling them again was 0.4 s a species */
+  private readonly lenses = new Map<PlantMaterials, { wood: THREE.ShaderMaterial; leaf: THREE.ShaderMaterial }>()
+  private readonly copy = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { a: { value: null }, b: { value: null }, uOrigin: { value: new THREE.Vector2() } }, vertexShader: COPY_VERT, fragmentShader: COPY_FRAG.replace('uniform sampler2D a;', 'uniform vec2 uOrigin; uniform sampler2D a;'), depthTest: false, depthWrite: false })
+
+  /** Photograph plants again: the leaves on them changed (the day of the year), or the shapes did. `rows`: only these. */
+  rebake(sources: ImpostorSource[], rows: number[] | null = null) {
+    const todo = sources.map((src, row) => ({ src, row })).filter(({ row }) => !rows || rows.includes(row))
+    if (!todo.length) return
     const r = this.renderer, C = this.cell
     const big = new THREE.WebGLRenderTarget(C * YAWS * SS, C * SS, { count: 2, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
     const saved = { target: r.getRenderTarget(), colour: r.getClearColor(new THREE.Color()), alpha: r.getClearAlpha(), vp: r.getViewport(new THREE.Vector4()), sc: r.getScissor(new THREE.Vector4()), st: r.getScissorTest(), auto: r.autoClear, tone: r.toneMapping }
     r.toneMapping = THREE.NoToneMapping
     r.autoClear = false
     r.setClearColor(0x000000, 0)
-    const copy = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { a: { value: big.textures[0] }, b: { value: big.textures[1] }, uOrigin: { value: new THREE.Vector2() } }, vertexShader: COPY_VERT, fragmentShader: COPY_FRAG.replace('uniform sampler2D a;', 'uniform vec2 uOrigin; uniform sampler2D a;'), depthTest: false, depthWrite: false })
+    const copy = this.copy
+    copy.uniforms.a.value = big.textures[0]
+    copy.uniforms.b.value = big.textures[1]
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copy)
     quad.frustumCulled = false
     const flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     // three multiplies a renderer viewport by the pixel ratio; a target's own viewport is in texels
     const view = (t: THREE.WebGLRenderTarget, x: number, y: number, w: number, h: number) => { t.viewport.set(x, y, w, h); t.scissor.set(x, y, w, h); t.scissorTest = true; r.setRenderTarget(t) }
-    view(this.target, 0, 0, this.target.width, this.target.height)
-    r.clear()
-    sources.forEach((src, row) => {
+    if (!rows) {
+      view(this.target, 0, 0, this.target.width, this.target.height)
+      r.clear()
+      for (const [m, l] of this.lenses) if (!sources.some((s) => s.materials === m)) { l.wood.dispose(); l.leaf.dispose(); this.lenses.delete(m) }
+    }
+    // the mips are made once, after the last photograph
+    const mips = (on: boolean) => { for (const t of this.target.textures) t.generateMipmaps = on }
+    mips(false)
+    todo.forEach(({ src, row }, at) => {
       const { plant, materials } = src
       const half = plant.height / 2
       const E = Math.max(...ELEV.map((e) => half * Math.cos(e) + plant.radius * Math.sin(e)), plant.radius) * (1 + PAD)
@@ -413,7 +427,9 @@ export class PlantImpostors {
       this.heights[row] = plant.height
       this.shape[row].set(E, half, plant.height, reach / E)
       const scene = new THREE.Scene()
-      const wood = plantGBuffer(materials, false), leaf = plantGBuffer(materials, true)
+      let lens = this.lenses.get(materials)
+      if (!lens) this.lenses.set(materials, (lens = { wood: plantGBuffer(materials, false), leaf: plantGBuffer(materials, true) }))
+      const { wood, leaf } = lens
       const leaves = new THREE.Mesh(plant.leaves, leaf)
       leaves.visible = materials.own.uPlantShare.value > 0.02
       scene.add(new THREE.Mesh(plant.wood, wood), leaves)
@@ -436,12 +452,10 @@ export class PlantImpostors {
         const x0 = ring === 2 ? C * 4 : 0
         copy.uniforms.uOrigin.value.set(x0, row * C * 1.5 + y)
         view(this.target, x0, row * C * 1.5 + y, w * YAWS, w)
+        if (at === todo.length - 1 && ring === 2) mips(true)
         r.render(quad, flat)
       }
-      wood.dispose()
-      leaf.dispose()
     })
-    copy.dispose()
     quad.geometry.dispose()
     big.dispose()
     this.target.scissorTest = false

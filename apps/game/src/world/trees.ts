@@ -18,12 +18,12 @@ import { MESH_SHADOW_BOX, type ImpostorSource } from '../flora/impostor'
 import { leafSheet, type LeafSheet } from '../flora/leafatlas'
 import { boxSees, bucketFor, BUCKETS, CARD, FADE_S, JITTER, keepAt, lodUniforms, lodView, MESH, plantHash, publishLod, SHADOW_SWAP, shadowKeep, sphereSeen, stepFade, SWAP, swapDistance } from '../flora/lodmath'
 import { draw, heaviest, idFor, regionFor, type Mix } from '../flora/mix'
-import { rampFor, writeRow } from '../flora/palette'
+import { writeRow } from '../flora/palette'
+import { leavesOn, SEASON_DAY, yearShift } from '../flora/phenology'
 import { plantMaterials, plantUniforms, type PlantMaterials } from '../flora/plantmaterial'
 import { growPlant, type Plant, type TreeForm } from '../flora/treegen'
 import { Budget } from './budget'
 import type { Flora } from './flora'
-import type { Season, SeasonLook } from '../visuals/season'
 import * as T from '../tuning'
 import { TREE_BUDGET } from './treebudget'
 
@@ -90,7 +90,9 @@ export class NearTrees {
   private quality = 1
   /** a probe holds the hand-over where it wants it; null = the budget decides */
   hold: number | null = null
-  private season: Season = 'summer'
+  /** day of the year, and how far this place's year runs from Maryland's */
+  private day = SEASON_DAY.summer
+  readonly shift: { autumn: number; spring: number }
   private readonly sheetSize: number
   /** kinds the surveyed trees need, beyond the region's */
   private readonly asked: string[]
@@ -100,6 +102,7 @@ export class NearTrees {
     this.trees = trees
     this.flora = flora
     this.region = regionFor(at)
+    this.shift = yearShift(at?.lat ?? null, flora?.block.climate?.tmax_c?.[9] ?? null)
     this.sheetSize = lite ? 512 : 1024
     this.group.name = 'near-trees'
     this.chosen = new Int16Array(trees.length).fill(-1)
@@ -146,7 +149,7 @@ export class NearTrees {
       this.variants.push(v)
       await b.tick()
     }
-    this.colour()
+    this.setDay(this.day)
     b.finish()
     return this
   }
@@ -261,20 +264,23 @@ export class NearTrees {
     return this.variants.map((v) => ({ plant: v.plant, materials: v.materials, row: v.row }))
   }
 
-  /** The season: colours are a rewrite of the palette table, leaf fall is a share of the cards. */
-  setSeason(look: SeasonLook, season?: Season): boolean {
-    if (season) this.season = season
+  /** The day of the year: colours are a rewrite of the palette table, leaf fall is a share of the cards.
+   *  Returns the rows whose far cards must be photographed again: enough leaves came or went to show. */
+  setDay(day: number): number[] {
+    this.day = day
+    const stale: number[] = []
     for (const v of this.variants) {
-      const d = v.species.evergreen ? 1 : (look.leaves[v.species.leaf]?.density ?? 1)
-      v.materials.own.uPlantShare.value = Math.max(0.001, d)
-      for (const b of [...v.draws, ...v.casts.flat()]) b.leaves.visible = d > 0.02
+      const { share, ramp } = leavesOn(v.id, v.species.colours, v.species.evergreen, day, this.shift)
+      const was = v.materials.own.uPlantShare.value
+      // the mesh and the photograph change together: a day's fall waits until both can
+      if (Math.abs(share - was) > 0.04 || (share <= 0 && was > 0.001) || (share >= 1 && was < 1)) { v.materials.own.uPlantShare.value = Math.max(0.001, share); stale.push(v.row) }
+      for (const b of [...v.draws, ...v.casts.flat()]) b.leaves.visible = v.materials.own.uPlantShare.value > 0.02
+      writeRow(v.row, v.species.colours, ramp)
     }
-    this.colour()
-    return true
+    return stale
   }
-  private colour() {
-    for (const v of this.variants) writeRow(v.row, v.species.colours, rampFor(v.species.colours, this.season, v.species.evergreen))
-  }
+  /** the share of a full summer's leaf standing over this site, 0 … 1 */
+  foliage(): number { return this.variants.reduce((n, v) => n + v.materials.own.uPlantShare.value, 0) / Math.max(1, this.variants.length) }
 
   variantFor(t: TreeRecord, i: number): number {
     const memo = this.chosen[i]

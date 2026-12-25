@@ -80,7 +80,7 @@ const vertBody = (leaf: boolean, shadow = false) => /* glsl */ `
     float ppm = plantPpm(org, h);
     // a shadow map is coarser than the screen: it is cast by about a third of the crown, grown to cover the same
     float keep = plantKeep(${shadow ? `min(ppm, uLodA.x) * ${SHADOW_LOD}` : 'ppm'});
-    float cs = cardScale(aPlant.x / max(uPlantShare, 1e-3), keep)${shadow ? ` * sqrt(max(keep, ${SHADOW_AREA}))` : ''};
+    float cs = cardScale(aPlant.x${leaf ? ' / max(uPlantShare, 1e-3)' : ''}, keep)${shadow ? ` * sqrt(max(keep, ${SHADOW_AREA}))` : ''};
     vPlant = vec4(aPlant.y, aPlant.w, uMelt > 0.5 ? 1.0 : fadeShare(aFade.x), h);
     ${leaf
       ? 'transformed += aOff * (cs * (uPlantShare < 0.999 ? min(1.25, inversesqrt(uPlantShare)) : 1.0) - 1.0);'

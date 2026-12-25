@@ -193,6 +193,25 @@ export function siteLook(season: Season, flora: { block: { climate?: { ppt_mm: n
   }
 }
 
+/** the year between the four snapshots: which day each one stands for (summer is one long one) */
+const YEAR: [day: number, season: Season][] = [[-15, 'winter'], [45, 'winter'], [105, 'spring'], [155, 'summer'], [262, 'summer'], [312, 'autumn'], [350, 'winter'], [411, 'winter']]
+/** the look of a day of the year, from a look for each season */
+export function lookOn(day: number, of: (s: Season) => SeasonLook): SeasonLook {
+  let k = 0
+  while (k + 2 < YEAR.length && YEAR[k + 1][0] <= day) k++
+  const [d0, a] = YEAR[k], [d1, b] = YEAR[k + 1]
+  if (a === b) return of(a)
+  const t = Math.min(1, Math.max(0, (day - d0) / (d1 - d0)))
+  const mix = (x: unknown, y: unknown): unknown =>
+    x instanceof THREE.Color ? x.clone().lerp(y as THREE.Color, t) : typeof x === 'number' ? x + ((y as number) - x) * t
+      : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([n, v]) => [n, mix(v, (y as Record<string, unknown>)[n])])) : x
+  return mix(of(a), of(b)) as SeasonLook
+}
+/** the season a day falls in, for what only knows four */
+export function seasonOn(day: number): Season {
+  return day < 80 || day >= 335 ? 'winter' : day < 145 ? 'spring' : day < 287 ? 'summer' : 'autumn'
+}
+
 /** A greyscale copy of a leaf texture (alpha kept), so a tint IS the leaf colour. */
 export function greyscaleTexture(src: THREE.Texture): THREE.Texture | null {
   const img = src.image as HTMLImageElement | undefined
