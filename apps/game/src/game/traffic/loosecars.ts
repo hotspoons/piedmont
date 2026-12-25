@@ -18,7 +18,7 @@ import * as T from '../../tuning'
 import { parkedAt, parkedWithin, returnParked, setBeside, stand, takeParked, type ParkedCar } from '../../world/parkedcars'
 import { dentObject, releaseObject } from '../vehicle/dents'
 import type { TrafficBody, WorldPhysics } from '../world/physics'
-import { classifyImpact } from './contact'
+import { classifyImpact, fromBody } from './contact'
 import { driveStreetCar, streetCarOf } from './streetcar'
 import type { TrafficCrashEvent, TrafficHitEvent } from './trafficlayer'
 
@@ -83,6 +83,7 @@ export class LooseCars {
   private dented = new Set<Loose>()
   private q = new THREE.Quaternion()
   private m = new THREE.Matrix4()
+  private e = new THREE.Euler()
   /** ever, for a probe */
   readonly stats = { armed: 0, missed: 0, loose: 0, returned: 0 }
 
@@ -261,19 +262,21 @@ export class LooseCars {
   /** A blast, as `TrafficLayer.blast` has it: thrown away from the centre, less with distance. */
   blast(at: V3, radius: number, impulse: number, lift = 0.55, opts: { damage?: number; weapon?: string } = {}): number {
     const hits: { l: Loose; k: number; dir: V3 }[] = []
-    const see = (l: Loose | null, x: number, y: number, z: number) => {
-      const dx = x - at.x, dy = y + 0.7 - at.y, dz = z - at.z, d = Math.hypot(dx, dy, dz), k = 1 - d / radius
+    const see = (l: Loose | null, x: number, y: number, z: number, yaw: number) => {
+      const dx = x - at.x, dy = y + 0.7 - at.y, dz = z - at.z, d = Math.hypot(dx, dy, dz), s = l?.car.spec
+      const k = s ? 1 - fromBody(at, { x, y, z, yaw, halfL: s.halfL, halfW: s.halfW, height: s.roofY }) / radius : 0
       if (l && k > 0) hits.push({ l, k, dir: d < 1e-3 ? { x: 0, y: 1, z: 0 } : { x: dx / d, y: dy / d, z: dz / d } })
     }
-    for (const l of this.list) if (l.mesh) see(l, l.mesh.position.x, l.mesh.position.y, l.mesh.position.z)
+    for (const l of this.list) if (l.mesh) see(l, l.mesh.position.x, l.mesh.position.y, l.mesh.position.z, this.e.setFromQuaternion(l.mesh.quaternion, 'YZX').y)
     const near: ParkedCar[] = []
-    parkedWithin(at.x, at.z, radius, (c) => near.push(c))
+    parkedWithin(at.x, at.z, radius + 3, (c) => near.push(c))
     // the rim of a blast rocks nobody out of a bay
-    for (const c of near) if (impulse * (1 - Math.hypot(c.spot.x - at.x, c.spot.y + 0.7 - at.y, c.spot.z - at.z) / radius) >= 2) see(this.arm(c), c.spot.x, c.spot.y, c.spot.z)
+    for (const c of near) if (impulse * (1 - fromBody(at, { ...c.spot, halfL: c.spec.halfL, halfW: c.spec.halfW, height: c.spec.roofY }) / radius) >= 2) see(this.arm(c), c.spot.x, c.spot.y, c.spot.z, c.spot.yaw)
     hits.sort((a, b) => b.k - a.k)
     hits.forEach(({ l, k, dir }, i) => {
       const f = impulse * k
-      this.throw(l, dir, f, lift, i < DENTS ? (opts.damage === undefined ? Math.min(1, f / Math.max(1, T.TRAFFIC_DAMAGE_MS)) : opts.damage * k) : 0, opts.weapon ?? 'blast', 0.35, f)
+      // the physics' own blast comes next, and does not find the weight of a body made this moment: its share is given here
+      this.throw(l, dir, l.mesh ? f : f * 1.7, lift, i < DENTS ? (opts.damage === undefined ? Math.min(1, f / Math.max(1, T.TRAFFIC_DAMAGE_MS)) : opts.damage * k) : 0, opts.weapon ?? 'blast', 0.35, f)
     })
     return hits.length
   }

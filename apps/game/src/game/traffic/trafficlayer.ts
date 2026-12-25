@@ -27,7 +27,7 @@ import { addComponent } from 'bitecs'
 import { ActorWorld, setPhysical, spawnVehicle } from '../actors/actorworld'
 import { hasComponent, removeComponent } from 'bitecs'
 import { Driver } from './traffic'
-import { classifyImpact, laneVelocity, shuntHoldS, shuntPhase } from './contact'
+import { BLAST_THROW, fromBody, classifyImpact, laneVelocity, shuntHoldS, shuntPhase } from './contact'
 import { setDetail } from '../../lod/simplify'
 import { dentObject, releaseObject, repairObject } from '../vehicle/dents'
 import type { Impact } from '@apex/engine/physics/world'
@@ -152,6 +152,8 @@ export interface HitOpts {
   weapon?: string
   /** m/s given to a car that is already loose, when that should differ from `force` (a gun round) */
   kick?: number
+  /** m/s from which it is knocked loose, when that is not TRAFFIC_KNOCK_MS (a blast) */
+  knock?: number
   /** tumble per m/s of kick */
   spin?: number
 }
@@ -812,7 +814,7 @@ export class TrafficLayer {
    */
   blast(at: { x: number; y: number; z: number }, radius: number, impulse: number, lift = 0.55, opts: { damage?: number; weapon?: string } = {}): number {
     let n = 0
-    const r2 = radius * radius
+    const r2 = (radius + 3) ** 2
     const hits: { s: Shown; falloff: number; dx: number; dy: number; dz: number }[] = []
     for (const s of this.shown) {
       if (s.hidden) continue
@@ -820,7 +822,7 @@ export class TrafficLayer {
       let dx = p.x - at.x, dy = p.y + 0.7 - at.y, dz = p.z - at.z
       if (dx * dx + dz * dz > r2) continue
       const d = Math.hypot(dx, dy, dz)
-      const falloff = Math.max(0, 1 - d / radius)
+      const falloff = Math.max(0, 1 - fromBody(at, { x: p.x, y: p.y, z: p.z, yaw: s.mesh.rotation.y, halfL: Vehicle.lengthM[s.e] / 2, halfW: Vehicle.widthM[s.e] / 2, height: 1.4 }) / radius)
       if (falloff <= 0) continue
       if (d < 1e-3) { dx = 0; dy = 1; dz = 0 } else { dx /= d; dy /= d; dz /= d }
       hits.push({ s, falloff, dx, dy, dz })
@@ -835,7 +837,7 @@ export class TrafficLayer {
       const dmg = opts.damage === undefined ? undefined : i < BLAST_DENTS && opts.damage * falloff >= BLAST_DENT_MIN ? opts.damage * falloff : 0
       // the tumble scales with the throw: a nudge that spun a car at full tilt swung its corners
       // into the cars beside it and woke half the jam
-      const hit = this.hitCar(s, { force: impulse * falloff, dir: { x: dx, y: dy, z: dz }, lift, damage: dmg, weapon: opts.weapon ?? 'blast', spin: 0.35 })
+      const hit = this.hitCar(s, { force: impulse * falloff, dir: { x: dx, y: dy, z: dz }, lift, damage: dmg, weapon: opts.weapon ?? 'blast', spin: 0.35, knock: Math.min(T.TRAFFIC_KNOCK_MS, impulse * BLAST_THROW) })
       if (hit) n++
     }
     return n
@@ -890,7 +892,7 @@ export class TrafficLayer {
     const dmg = o.damage ?? Math.min(1, o.force / Math.max(1, T.TRAFFIC_DAMAGE_MS))
     if (dmg > 0) this.dentFrom(s, o.dir, dmg)
     let effect: HitEffect = 'swerve'
-    if (!s.wrecked && o.force >= T.TRAFFIC_KNOCK_MS && s.body) this.wake(s, 'impact', o.force * s.massKg)
+    if (!s.wrecked && o.force >= (o.knock ?? T.TRAFFIC_KNOCK_MS) && s.body) this.wake(s, 'impact', o.force * s.massKg)
     if (s.wrecked && s.body) {
       const v = o.kick ?? o.force
       const ly = o.dir.y + (o.lift ?? 0.55)

@@ -20,7 +20,7 @@ import * as THREE from 'three'
 
 /** the shared values: typed arrays on purpose (see the header) */
 const u = {
-  /** x = on, y = scale height of the haze (m), z = the ground level the height is measured from (m), w = unused */
+  /** x = on, y = scale height of the haze (m), z = the ground level the height is measured from (m), w = how much the air near by lights up toward a low sun */
   uAerialMode: { value: new Float32Array([0, 900, 0, 0]) },
   uAerialZenith: { value: new Float32Array([0.36, 0.56, 0.84]) },
   uAerialHorizon: { value: new Float32Array([0.85, 0.89, 0.93]) },
@@ -71,6 +71,7 @@ const FRAGMENT = /* glsl */ `
 #ifdef USE_FOG
 	float fogFactor;
 	vec3 fogCol = fogColor;
+	float fogLit = 0.0;
 	if ( uAerialMode.x > 0.5 ) {
 		vec3 toF = vFogWorld - cameraPosition;
 		float fogDist = length( toF );
@@ -99,6 +100,13 @@ const FRAGMENT = /* glsl */ `
 			// Beer's law. The square three uses holds the near field clear and then shuts, which is a
 			// wall of fog; air takes the same share of every metre
 			fogFactor = 1.0 - exp( - fogTau );
+			// THE AIR DOWN THE STREET. Dust and damp hang low and throw the sun forward (Henyey-Greenstein,
+			// g = 0.7, 1 toward the sun), so looking into a low one the end of the block swims in light. It
+			// is gone where the haze has closed: there the sky's own glow above has it already
+			if ( uAerialMode.w > 0.0 ) {
+				float fogHg = pow( 0.09 / ( 1.49 - 1.4 * fogCos ), 1.5 );
+				fogLit = uAerialMode.w * fogHg * ( 1.0 - exp( - 14.0 * fogTau ) ) * ( 1.0 - fogFactor ) * ( 1.0 - fogFactor );
+			}
 		#else
 			fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
 		#endif
@@ -110,6 +118,7 @@ const FRAGMENT = /* glsl */ `
 		#endif
 	}
 	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogCol, fogFactor );
+	if ( uAerialMode.x > 0.5 ) gl_FragColor.rgb += uAerialSunColour * fogLit * ( 1.0 - 0.5 * fogFactor );
 #endif
 `
 
@@ -141,6 +150,8 @@ export interface AerialLook {
   attenAmt?: number
   sunDir: THREE.Vector3
   sunColour: THREE.Color
+  /** the lit air toward a low sun, 0…1 */
+  air?: number
 }
 
 /** The sky the dome is drawing, so the far field fades into the same one (main.ts applySky). */
@@ -152,6 +163,7 @@ export function setAerialSky(look: AerialLook, sunGlow = 0.25) {
   u.uAerialParams.value.set([look.haze, look.attenSlope ?? 1.5, look.attenAmt ?? 0, 0])
   const d = look.sunDir
   u.uAerialSun.value.set([d.x, d.y, d.z, sunGlow])
+  u.uAerialMode.value[3] = look.air ?? 0
   u.uAerialSunColour.value.set([look.sunColour.r, look.sunColour.g, look.sunColour.b])
 }
 

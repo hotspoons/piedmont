@@ -94,9 +94,11 @@ void main() {
   // the frame to hit
   float facing = dot(r, -v);
   if (facing > 0.98) { gl_FragColor = vec4(0.0); return; }
-  float stepLen = uMaxDist / float(uSteps);
+  // short steps by the pool, long ones down the street: the k-th ends at (k/N)^2 of the way
+  float stepN = float(uSteps);
   float jitter = ign(gl_FragCoord.xy + fract(uTime) * 61.0);
-  float t = stepLen * (0.25 + 0.75 * jitter);
+  float first = 0.25 + 0.75 * jitter;
+  float t = uMaxDist * first * first / (stepN * stepN);
   float tPrev = 0.0;
   vec2 hitUv = vec2(-1.0);
   float hitT = 0.0;
@@ -109,7 +111,7 @@ void main() {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
     float sz = viewZAt(uv);
     float dz = sz - p.z; // > 0: the ray is behind what the frame shows here
-    if (dz > 0.0 && dz < uThickness + t * 0.03) {
+    if (dz > 0.0 && dz < uThickness + t * 0.03 + (t - tPrev) * 0.5) {
       // bisect between the last miss and this hit
       float a = tPrev, b = t;
       for (int k = 0; k < 5; k++) {
@@ -125,14 +127,15 @@ void main() {
       break;
     }
     tPrev = t;
-    t += stepLen;
+    float kth = (float(i) + 1.0 + first) / stepN;
+    t = uMaxDist * kth * kth;
   }
   if (!hit) { gl_FragColor = vec4(0.0); return; }
   // fade at the screen's edge (the reflection would run off the frame) and with distance along the ray
   vec2 edge = smoothstep(vec2(0.0), vec2(0.08), hitUv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - hitUv);
   float fade = edge.x * edge.y * (1.0 - smoothstep(0.6, 1.0, hitT / uMaxDist));
   vec3 c = texture2D(tColor, hitUv).rgb;
-  gl_FragColor = vec4(c, fade);
+  gl_FragColor = vec4(c * fade, fade);
 }
 `
 
@@ -173,7 +176,14 @@ void main() {
   s /= 16.0;
   // matte stretches reflect nothing; the gloss under a pool reflects it all
   float roughFade = 1.0 - smoothstep(0.55, 0.75, rough);
-  gl_FragColor = vec4(base.rgb + s.rgb * s.a * mask.r * roughFade * uIntensity, base.a);
+  // what the ray found stands IN FRONT of the sky the material has already put in the pool: it takes the
+  // sky's place, it is not added to it. (s is weighted by its hits, so s.rgb / s.a is their colour)
+  vec3 found = s.rgb / max(s.a, 1e-4);
+  float seen = clamp(s.a * roughFade, 0.0, 1.0);
+  // toward a low sun that sky is many times brighter than any wall, and a tenth of it left behind would
+  // still be all there is to see: it goes faster than the wall comes
+  float gone = 1.0 - min(1.0, mask.r / 0.85);
+  gl_FragColor = vec4(base.rgb * (1.0 - seen * (1.0 - gone * gone)) + found * uIntensity * mask.r * seen, base.a);
 }
 `
 

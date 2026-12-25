@@ -503,6 +503,12 @@ export class ViewerUI {
         options: WEATHERS.map((w) => ({ value: w, label: w[0].toUpperCase() + w.slice(1) })),
         onChange: (v) => this.o.onWeather(v),
       })),
+      ...(this.o.settings ? only('display.weather', () => toggle({
+        label: 'Puddles all the time',
+        value: !!this.o.settings!.data.puddles,
+        note: 'standing water in the streets in any weather, not only after rain',
+        onChange: (v) => this.o.settings!.update((d) => (d.puddles = v)),
+      })) : []),
     ]
     if (conditions.length) {
       const g = group('Conditions')

@@ -35,6 +35,7 @@ export interface Level {
    * "this game is set at dusk in the rain" has to win over "this place usually looks like this".
    */
   preset?: string | Record<string, number>
+  /** `time` is "17:40" at the place, or by its sun: "sunset-45m", "sunrise+30m" */
   defaults?: { time?: string; weather?: string; season?: string }
   splats?: { run?: string; id?: string; at?: number[] }[]
   placements?: LevelPlacement[]

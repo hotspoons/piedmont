@@ -99,6 +99,8 @@ export let WET_REFLECT = 1.8
  * the streets should have reflective puddles always, not just when it rains.
  */
 export let PUDDLES = 0
+/** the same with Display ▸ Puddles all the time switched on */
+export let PUDDLES_ALWAYS = 0.4
 /** how fast the pools drain once the rain stops, per second (the wet film dries at WEATHER_DRY_RATE; pools last longer) */
 export let PUDDLE_DRY_RATE = 0.0015
 /** metres: scales the puddle field — larger pools above 1, more and smaller below */
@@ -114,7 +116,7 @@ export let SSR_SCALE = 0.5
 /** coarse march steps a reflected ray takes before it gives up; each hit is then bisected */
 export let SSR_STEPS = 24
 /** metres a reflected ray may travel */
-export let SSR_DIST = 40
+export let SSR_DIST = 90
 /** metres a hit may lie behind what the frame shows and still count: thinner is crisper, thicker misses less */
 export let SSR_THICK = 0.6
 /** multiplier on the reflection's brightness */
@@ -242,6 +244,9 @@ export let TONEMAP = 4
 export let AERIAL_FOG = 1
 export let FOG_HEIGHT_M = 900
 export let AERIAL_SUN_GLOW = 0.25
+/** the evening and the early morning, after slop-newyork: cool shade against warm light (visuals/filmcurve.ts), and the air down the street lit by the low sun (visuals/aerialfog.ts). Nothing at midday */
+export let LOW_SUN_GRADE = 1
+export let LOW_SUN_AIR = 1
 export let EXPOSURE = 1.35
 /** lens bloom in the post chain: strength (0 = no pass), its radius, and the luminance that starts to glow */
 export let BLOOM = 0.12
@@ -1549,6 +1554,9 @@ export let CHASE_BACK = 7.5
 export let CHASE_UP = 2.6
 export let CHASE_LOOK_AHEAD = 6
 export let CHASE_LAG = 8
+/** a look round the car with the mouse comes back behind it after this many metres (0: it stays), this fast (1/s) */
+export let LOOK_RETURN_M = 12
+export let LOOK_RETURN_RATE = 2.6
 /**
  * How much of the car's own up the chase camera takes on, 0…1.
  *
@@ -2178,6 +2186,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('PUDDLE_DRY_RATE', () => PUDDLE_DRY_RATE, (v) => (PUDDLE_DRY_RATE = v), [0.0002, 0.02], 0.0002, 'how fast the pools drain after the rain stops (per second); the wet film dries at WEATHER_DRY_RATE'),
           tune('PUDDLE_SCALE', () => PUDDLE_SCALE, (v) => (PUDDLE_SCALE = v), [0.25, 4], 0.05, 'the size of the pools (m): larger above 1, more and smaller below'),
           tune('SSR', () => SSR, (v) => (SSR = Math.round(v)), [0, 1], 1, 'screen-space reflections in the pools: cars, lamps and buildings. Rebuilds the post chain when toggled'),
+          tune('PUDDLES_ALWAYS', () => PUDDLES_ALWAYS, (v) => (PUDDLES_ALWAYS = v), [0, 1], 0.02, 'how much of it there is with "Puddles all the time" switched on in the display settings'),
           tune('SSR_SCALE', () => SSR_SCALE, (v) => (SSR_SCALE = v), [0.25, 1], 0.05, 'resolution of the reflection passes as a fraction of the frame; 0.5 is a quarter of the pixels'),
           tune('SSR_STEPS', () => SSR_STEPS, (v) => (SSR_STEPS = Math.round(v)), [8, 64], 1, 'march steps per ray; more finds thin things further away, and costs'),
           tune('SSR_DIST', () => SSR_DIST, (v) => (SSR_DIST = v), [5, 150], 1, 'how far a reflected ray travels (m)'),
@@ -2530,6 +2539,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('AERIAL_FOG', () => AERIAL_FOG, (v) => (AERIAL_FOG = Math.round(v)), [0, 1], 1, 'the far field fades into the sky in that direction, through a haze layer; 0 = one fog colour'),
           tune('FOG_HEIGHT_M', () => FOG_HEIGHT_M, (v) => (FOG_HEIGHT_M = v), [50, 5000], 50, 'scale height of the haze (m): climbing above it clears the view'),
           tune('AERIAL_SUN_GLOW', () => AERIAL_SUN_GLOW, (v) => (AERIAL_SUN_GLOW = v), [0, 1], 0.05, 'how much the haze brightens toward the sun'),
+          tune('LOW_SUN_GRADE', () => LOW_SUN_GRADE, (v) => (LOW_SUN_GRADE = v), [0, 1], 0.05, 'a low sun is graded: cool shade, warm light, a little more between them'),
+          tune('LOW_SUN_AIR', () => LOW_SUN_AIR, (v) => (LOW_SUN_AIR = v), [0, 2], 0.05, 'a low sun lights the air in front of it: the end of the street swims in it'),
           tune('EXPOSURE', () => EXPOSURE, (v) => (EXPOSURE = v), [0.2, 4], 0.05, 'exposure before the tone curve'),
           tune('BLOOM', () => BLOOM, (v) => (BLOOM = v), [0, 2], 0.02, 'lens bloom strength; 0 removes the pass'),
           tune('BLOOM_RADIUS', () => BLOOM_RADIUS, (v) => (BLOOM_RADIUS = v), [0, 1], 0.05, 'how far the glow spreads'),
@@ -3020,6 +3031,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('CHASE_BACK', () => CHASE_BACK, (v) => (CHASE_BACK = v), [2, 30], 0.5),
           tune('CHASE_UP', () => CHASE_UP, (v) => (CHASE_UP = v), [0.5, 15], 0.1),
           tune('CHASE_LOOK_AHEAD', () => CHASE_LOOK_AHEAD, (v) => (CHASE_LOOK_AHEAD = v), [0, 40], 0.5),
+          tune('LOOK_RETURN_M', () => LOOK_RETURN_M, (v) => (LOOK_RETURN_M = v), [0, 100], 1, 'metres driven after a mouse look is let go before the view swings back behind the car; 0 = it stays'),
+          tune('LOOK_RETURN_RATE', () => LOOK_RETURN_RATE, (v) => (LOOK_RETURN_RATE = v), [0.5, 10], 0.1, 'how fast it swings back'),
           tune('CHASE_LAG', () => CHASE_LAG, (v) => (CHASE_LAG = v), [1, 30], 0.5, 'higher = stiffer'),
           tune('CHASE_ROLL', () => CHASE_ROLL, (v) => (CHASE_ROLL = v), [0, 1], 0.05, 'camera up follows the car (1) or the horizon (0) — loops'),
           tune('CHASE_ROLL_LAG', () => CHASE_ROLL_LAG, (v) => (CHASE_ROLL_LAG = v), [0.5, 30], 0.5, 'how fast the roll follows; lower = calmer'),

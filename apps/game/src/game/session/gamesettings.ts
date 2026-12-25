@@ -146,6 +146,8 @@ export interface GameSettingsData {
   ui: UiMode | null
   /** Display ▸ Detail: how much geometry traffic, the car and props draw with (game/session/detail.ts) */
   detail: Detail | 'auto'
+  /** Display ▸ Puddles: standing water in the streets in any weather, not only while they dry */
+  puddles?: boolean
 }
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
@@ -176,6 +178,7 @@ export const DEFAULT_SETTINGS: GameSettingsData = {
   mapExpand: false,
   mapHeading: false,
   detail: 'auto',
+  puddles: false,
 }
 
 export class GameSettings extends SettingsStore<GameSettingsData> {

@@ -3,7 +3,7 @@ import { installLightGridChunks, lightGrid } from './visuals/lightgrid'
 // game viewer: look at what bake baked, from above and from the driver's seat.
 import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
-import { installFilmCurve } from './visuals/filmcurve'
+import { gradeUniform, installFilmCurve, setGrade } from './visuals/filmcurve'
 import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
 import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
@@ -89,7 +89,7 @@ import { LOOK, SEASONS, type Season } from './visuals/season'
 import { plantDay } from './flora/phenology'
 import { STYLE, styled, isStyle, type Style } from './visuals/style'
 import { setRelief, relief, clampRelief, spineDatum, reliefManifest } from './visuals/relief'
-import { WorldClock, sunPosition, sunVector } from './visuals/sun'
+import { WorldClock, sunMoment, sunPosition, sunVector } from './visuals/sun'
 import { SplatField, attachmentsFor } from './visuals/splats'
 import { antialiasFor, bootSlug, noteCaptureAttached, postAAFor } from './visuals/render'
 import * as url from './url'
@@ -115,6 +115,7 @@ import { installShellKeys, toast, status, clearStatus } from './ui/shell'
 import { LAYER_GROUPS, setTheme } from './ui/viewer'
 import { aaMode, setAAMode, type AAMode } from './visuals/render'
 import { STYLES } from './visuals/style'
+import { settleLook } from './game/session/looksettle'
 import { GameSettings, engineGain, sfxGain, type Action } from './game/session/gamesettings'
 import { GameInput } from './game/move/gameinput'
 import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
@@ -546,6 +547,7 @@ const menu = new GameMenu({
       set: (v) => chooseTrees(v as 'realistic' | 'cards' | 'lollipop'),
     },
     weather: { options: WEATHERS.map((v) => ({ value: v, label: v })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
+    puddles: { get: () => !!settings.data.puddles, set: (v) => { settings.update((d) => (d.puddles = v)) } },
     perf: { get: () => perfHud.open, set: (v) => { perfHud.show(v); setPerfWanted(v) } },
     detail: {
       options: [{ value: 'auto', label: `auto (${autoDetail})` }, ...DETAILS.map((v) => ({ value: v, label: v }))],
@@ -699,7 +701,7 @@ function chooseAA(v: AAMode) {
 }
 let dragging = false, lastX = 0, lastY = 0, downAt = 0
 // drive mode: a real car (stuntin dynamics) on the road-band strip, chase camera behind it
-const drive = { on: false, cockpit: false, yaw: 0, pitch: 0, stickYaw: 0, stickPitch: 0, snapCam: false, car: null as DrivableCar | null, input: { throttle: 0, brake: 0, steer: 0, handbrake: false } as CarInput, steerKey: 0 }
+const drive = { on: false, cockpit: false, yaw: 0, pitch: 0, run: 0, stickYaw: 0, stickPitch: 0, snapCam: false, car: null as DrivableCar | null, input: { throttle: 0, brake: 0, steer: 0, handbrake: false } as CarInput, steerKey: 0 }
 
 /*
  * THE ENGINE YOU CAN HEAR.
@@ -1108,7 +1110,9 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
     c.addPass(bloomPass)
   }
   if (mode) c.addPass(mode === 'smaa' ? new SMAAPass() : new FXAAPass())
-  c.addPass(new OutputPass())
+  const out = new OutputPass()
+  ;(out as unknown as { uniforms: Record<string, unknown> }).uniforms.uGrade = gradeUniform
+  c.addPass(out)
   c.setSize(innerWidth, innerHeight)
   c.setPixelRatio(renderer.getPixelRatio())
   composer = c
@@ -1710,6 +1714,8 @@ async function loadSite(slug: string) {
   // or shared view's style gives way to the world's, as before.
   if (tuned.look?.style && !urlQ.get('style') && isStyle(tuned.look.style) && tuned.look.style !== style) setStyle(tuned.look.style)
   if (tuned.look?.season && !urlQ.get('season') && SEASONS.includes(tuned.look.season as Season) && tuned.look.season !== season) setSeason(tuned.look.season as Season)
+  // when it opens; a shared view keeps its own hour, a level's comes after this, and so does the player's own
+  if (tuned.look?.time && !(st && st.site === slug)) { setClock(undefined, tuned.look.time); applySky(season, false) }
   if (tuned.applied || tuned.unknown.length || tuned.kept.length) {
     onTuneChange()
     toast(`${slug}: ${tuned.applied} site knobs applied${tuned.kept.length ? `, ${tuned.kept.length} left as you set them (${tuned.kept.slice(0, 3).join(', ')})` : ''}${tuned.unknown.length ? `, ${tuned.unknown.length} unknown (${tuned.unknown.slice(0, 3).join(', ')})` : ''}`, 'ok', 4000)
@@ -1781,6 +1787,13 @@ function readClockPin(): ClockPin | null {
     if (j?.follow === 'set' && j.date && j.time) return j
   } catch { /* corrupt or blocked */ }
   return null
+}
+/** a time of day as a world or a level writes it: by the clock of the place ("17:40"), or by its sun ("sunset-45m") */
+function setClock(date: string | undefined, time: string | undefined): void {
+  if (date) worldClock.setLocal(siteZone(), date, undefined)
+  const s = sunNow(), at = time ? sunMoment(time, worldClock.ms, s.lat, s.lon) : null
+  if (at !== null) worldClock.ms = at
+  else if (time) worldClock.setLocal(siteZone(), undefined, time)
 }
 function applyClockPin() {
   const pin = readClockPin()
@@ -1894,7 +1907,7 @@ async function openLevel(id: string) {
   const report = await applyLevel(lvl, {
     world: site?.manifest.slug ?? '',
     setTimeLocal: (date, time) => {
-      worldClock.setLocal(siteZone(), date, time)
+      setClock(date, time)
       applySky(season, false)
     },
     setWeather: (w) => setWeatherSelection(w as Weather),
@@ -3728,6 +3741,8 @@ const BOUNCE = [0.13, 0.125, 0.085]
  * share as the sun drops (an eye adapts, but not all the way), and the RATIO between sun and sky,
  * which is what gives a scene its shape, is left exactly as the air makes it.
  */
+/** 0…1, how much of an evening (or an early morning) it is: the sun low and still up */
+const lowSun = (el: number): number => (1 - THREE.MathUtils.smoothstep(el, 8, 26)) * THREE.MathUtils.smoothstep(el, -3, 2)
 function daylight(el: number, overcast: number, tint: THREE.Color) {
   const m = airNow(el, 3.6 + 1.6 * overcast)
   const sinEl = Math.max(0, Math.sin((el * Math.PI) / 180))
@@ -3762,7 +3777,9 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   const skyE = rgb(m.sky, Math.PI)
   // the light in the shade is not clear-sky blue alone: a third of the sky is lit cloud, and what
   // the sunlit ground and walls throw back is warm
-  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), 0.68 * (1 - overcast)).multiplyScalar(1.35)
+  // (less of it when the sun is low: the walls it reaches are few, and the shade is the sky's)
+  const low = lowSun(el)
+  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), (0.68 - 0.3 * low) * (1 - overcast)).multiplyScalar(1.35 - 0.2 * low * (1 - overcast))
   const ground = new THREE.Color(
     (BOUNCE[0] * (sunE.r * sinEl + skyE.r)) / Math.PI,
     (BOUNCE[1] * (sunE.g * sinEl + skyE.g)) / Math.PI,
@@ -3852,7 +3869,9 @@ function applySky(s: Season, env = true) {
     attenAmt,
     sunDir: sunAt.dir,
     sunColour: painted ? skySunColour : air.sunE.clone().multiplyScalar(day / Math.PI),
+    air: painted ? 0 : T.LOW_SUN_AIR * lowSun(sunAt.el) * (1 - w.skyMix),
   }, T.AERIAL_SUN_GLOW * (1 - w.skyMix))
+  setGrade(painted ? 0 : T.LOW_SUN_GRADE * lowSun(sunAt.el) * (1 - w.skyMix))
   const inPi = 1 / Math.PI
   skyDome.set({
     table: air.table,
@@ -4481,6 +4500,8 @@ canvas.addEventListener('pointerup', (e) => {
   if (!drive.on && e.button === 0 && !pick(e)) driveHere(e)
   else pick(e)
 })
+// let go outside the canvas, or with the window gone: it is still let go
+for (const ev of ['pointerup', 'pointercancel', 'blur'] as const) addEventListener(ev, () => { dragging = false })
 canvas.addEventListener('pointermove', (e) => {
   if (!dragging || !drive.on) return
   drive.yaw -= (e.clientX - lastX) * 0.004
@@ -4882,6 +4903,8 @@ function frame() {
       if (Math.abs(drive.stickYaw) < 1e-3) drive.stickYaw = 0
       if (Math.abs(drive.stickPitch) < 1e-3) drive.stickPitch = 0
     }
+    // and the mouse's own look comes home once the car has driven on (looksettle.ts)
+    if (!paused) settleLook(drive, dt, car.speed, dragging, T.LOOK_RETURN_M, T.LOOK_RETURN_RATE)
     const lookYaw = drive.yaw + drive.stickYaw
     const lookPitch = Math.max(-0.8, Math.min(0.8, drive.pitch + drive.stickPitch))
     // chase camera: behind and above, looking over the bonnet; drag adds a look-around yaw
@@ -5070,7 +5093,7 @@ function frame() {
       const wet = site.weather.wetness
       const rate = wet > puddleLevel ? T.WEATHER_WET_RATE : T.PUDDLE_DRY_RATE
       puddleLevel += Math.max(-rate * dtp, Math.min(rate * dtp, wet - puddleLevel))
-      setPuddles(T.PUDDLES, T.PUDDLE_SCALE, puddleLevel)
+      setPuddles(settings.data.puddles ? Math.max(T.PUDDLES, T.PUDDLES_ALWAYS) : T.PUDDLES, T.PUDDLE_SCALE, puddleLevel)
     }
     setWindowKnobs(T.WINDOW_LIT_SHARE, T.WINDOW_LIGHTS, T.WINDOW_ROOMS)
     setFacadeProc(T.FACADE_PROC)

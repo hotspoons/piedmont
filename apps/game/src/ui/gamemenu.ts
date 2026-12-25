@@ -51,6 +51,7 @@ export interface GameMenuHost {
     relief: Choice
     trees: Choice
     weather: Choice
+    puddles: Flag
     perf: Flag
     aa: Choice
     detail: Choice
@@ -241,7 +242,7 @@ export class GameMenu {
     if (p.allows('display.style')) items.push(choice('Style', d.style))
     if (p.allows('display.relief')) items.push(choice('Relief', d.relief, 'terrain exaggeration — the world reloads'))
     if (p.allows('display.trees')) items.push(choice('Trees', d.trees))
-    if (p.allows('display.weather')) items.push(choice('Weather', d.weather))
+    if (p.allows('display.weather')) items.push(choice('Weather', d.weather), flag('Puddles all the time', d.puddles, 'standing water in the streets in any weather, not only after rain'))
     if (['display.perf', 'display.aa', 'display.detail'].some((id) => p.allows(id))) sec('Rendering')
     if (p.allows('display.detail')) items.push(choice('Detail', d.detail, 'how much geometry traffic, your car and props draw with — resets the LOD knobs in F6'))
     if (p.allows('display.aa')) items.push(choice('Anti-aliasing', d.aa, 'MSAA reloads the page'))
