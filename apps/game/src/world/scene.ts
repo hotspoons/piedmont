@@ -3573,6 +3573,7 @@ if (uLodOn > 0.5) {
     status('growing…')
     const near = await detail('growing: tree variants', () => new NearTrees(t.records, lite, flora, latLonOf(manifest), mapped.points.length || manifest.vt?.cells?.length ? [...mapped.kinds(), ...URBAN.map(([id]) => id)] : []).grow())
     nearRef = near
+    near.canopy = (x, z) => canopyOf(x, -z)
     treeRecords = t.records
     treePlantingRef = () => ({ ...t.stats(), replants: replantStats.replants, lastMs: replantStats.lastMs, parts: { ...replantStats.parts } })
     trees.add(near.group)
@@ -3885,8 +3886,8 @@ if (uLodOn > 0.5) {
         const v = near.variantFor(r, i)
         const pose = near.poseOf(r, v)
         sizes[i] = imp!.scaleFor(v, r.h)
-        if (ranged) imp!.place(i, r.x, r.y, r.z, r.h, v, pose.yaw, pose.wide)
-        else imp!.set(i, r.x, r.y, r.z, r.h, v, pose.yaw, pose.wide)
+        if (ranged) imp!.place(i, r.x, r.y, r.z, r.h, v, pose.yaw, pose.wide, near.standOf(r))
+        else imp!.set(i, r.x, r.y, r.z, r.h, v, pose.yaw, pose.wide, near.standOf(r))
       }
       const hideSlot = (i: number) => {
         imp!.setVisible(i, false, sizes[i] || 1)

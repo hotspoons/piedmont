@@ -82,7 +82,9 @@ export class NearTrees {
   private chosen: Int16Array
   /** trees that own mesh pixels, as of the last look round */
   near = new Set<number>()
-  private cands: { i: number; h: number; v: number; m: Float32Array; r: number; top: number; wide: number; stamp: number; cast: number }[] = []
+  private cands: { i: number; h: number; v: number; m: Float32Array; r: number; top: number; wide: number; stamp: number; cast: number; stand: number }[] = []
+  /** canopy height at a point (x, z), for how deep in a wood a tree stands */
+  canopy: ((x: number, z: number) => number) | null = null
   /** told when a tree changes hands, so its card does the opposite */
   onHandOver: ((i: number, stamp: number, cast: number) => void) | null = null
   private quality = 1
@@ -153,7 +155,7 @@ export class NearTrees {
     const casts = box >= 0
     const matrices = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16)
     matrices.setUsage(THREE.DynamicDrawUsage)
-    const fade = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1)
+    const fade = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2)
     fade.setUsage(THREE.DynamicDrawUsage)
     const make = (src: THREE.BufferGeometry, start: number, count: number, mat: THREE.Material, depth: THREE.Material, tag: string) => {
       // the attributes are shared; only how much of the index is drawn differs
@@ -317,6 +319,18 @@ export class NearTrees {
     return Math.max(0, at)
   }
 
+  /** 0 in the open … 1 with crowns all round it. From the measured canopy, so mesh and card agree whenever they ask */
+  standOf(t: TreeRecord): number {
+    if (!this.canopy) return 0
+    let n = 0
+    for (let k = 0; k < 10; k++) {
+      const a = k * 0.628, r = k & 1 ? 9 : 15
+      if (this.canopy(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r) > 6) n++
+    }
+    const u = Math.min(1, Math.max(0, (n - 5) / 5))
+    return u * u * (3 - 2 * u)
+  }
+
   /** where a tree faces and how wide it is against its height: the mesh and the card ask the same question */
   poseOf(t: TreeRecord, v: number): { yaw: number; wide: number } {
     const a = plantHash(t.x - 7.7, t.z + 3.9), b = plantHash(t.z - 1.3, t.x + 9.1)
@@ -454,7 +468,7 @@ export class NearTrees {
         const stamp = old ? old.stamp : ppm > SWAP ? MESH : CARD, cast = old ? old.cast : ppm * SHADOW_SWAP > SWAP ? MESH : CARD
         if (!old && stamp) this.onHandOver?.(i, stamp, cast)
         before.delete(i)
-        this.cands.push({ i, h, stamp, cast, v: vi, m: new Float32Array(m.elements), r: Math.max(t.h * 0.5, v.plant.radius * k * pose.wide) * 1.25 + 1, top: t.h, wide: v.plant.radius * k * pose.wide })
+        this.cands.push({ i, h, stamp, cast, stand: old ? old.stand : this.standOf(t), v: vi, m: new Float32Array(m.elements), r: Math.max(t.h * 0.5, v.plant.radius * k * pose.wide) * 1.25 + 1, top: t.h, wide: v.plant.radius * k * pose.wide })
         this.near.add(i)
       }
     }
@@ -474,11 +488,11 @@ export class NearTrees {
       const ppm = px / (d * (1 + (k.h * 2 - 1) * JITTER))
       const stamp = stepFade(k.stamp, ppm, now), cast = stepFade(k.cast, ppm * SHADOW_SWAP, now)
       if (stamp !== k.stamp || cast !== k.cast) { k.stamp = stamp; k.cast = cast; this.onHandOver?.(k.i, stamp, cast) }
-      if ((stamp > 0 || now + stamp < FADE_S) && sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)) this.put(v.draws[bucketFor(keepAt(ppm))], m, stamp)
+      if ((stamp > 0 || now + stamp < FADE_S) && sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)) this.put(v.draws[bucketFor(keepAt(ppm))], m, stamp, k.stand)
       if (cast <= 0 && now + cast >= FADE_S) continue
       // the two thinnest share a draw: a call costs more than the cards collapsed in it
       const b = Math.min(BUCKETS.length - 2, bucketFor(shadowKeep(ppm)))
-      for (let x = 0; x < 2; x++) if (boxSees(x, m[12], m[13], m[14], k.top, k.wide)) this.put(v.casts[x][b], m, cast)
+      for (let x = 0; x < 2; x++) if (boxSees(x, m[12], m[13], m[14], k.top, k.wide)) this.put(v.casts[x][b], m, cast, k.stand)
     }
     for (const v of this.variants) for (const list of [v.draws, ...v.casts]) for (const d of list) {
       d.wood.count = d.leaves.count = list === v.draws ? d.n : 0
@@ -490,11 +504,11 @@ export class NearTrees {
       a.addUpdateRange(0, d.n * 16)
       a.needsUpdate = true
       d.fade.clearUpdateRanges()
-      d.fade.addUpdateRange(0, d.n)
+      d.fade.addUpdateRange(0, d.n * 2)
       d.fade.needsUpdate = true
     }
   }
-  private put(d: Draw, m: Float32Array, stamp: number) {
+  private put(d: Draw, m: Float32Array, stamp: number, stand: number) {
     if (d.n >= d.cap) {
       // a new attribute, not a bigger one: the renderer sizes its buffer once
       d.cap *= 2
@@ -503,13 +517,14 @@ export class NearTrees {
       a.array.set(d.wood.instanceMatrix.array)
       d.wood.dispose(); d.leaves.dispose()
       d.wood.instanceMatrix = d.leaves.instanceMatrix = a
-      const f = new THREE.InstancedBufferAttribute(new Float32Array(d.cap), 1)
+      const f = new THREE.InstancedBufferAttribute(new Float32Array(d.cap * 2), 2)
       f.setUsage(THREE.DynamicDrawUsage)
       f.array.set(d.fade.array)
       d.fade = f
       for (const x of [d.wood, d.leaves]) x.geometry.setAttribute('aFade', f)
     }
-    d.fade.array[d.n] = stamp
+    d.fade.array[d.n * 2] = stamp
+    d.fade.array[d.n * 2 + 1] = stand
     ;(d.wood.instanceMatrix.array as Float32Array).set(m, d.n++ * 16)
   }
 

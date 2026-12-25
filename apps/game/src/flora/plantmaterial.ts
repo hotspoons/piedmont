@@ -29,6 +29,16 @@ export const plantUniforms = {
   uPlantTurn: { value: 0.7 },
 }
 
+/** Under a closed canopy little sky is left, and it has come through leaves. One rule for the mesh and the card. */
+export const STAND_GLSL = /* glsl */ `
+  // stand: 0 in the open, 1 with crowns all round; up: 0 at the foot, 1 at the top
+  float standAt(float stand, float up) { return stand * (1.0 - smoothstep(0.3, 0.78, up)); }
+`
+export const STAND_LIGHT_GLSL = /* glsl */ `
+  vec3 standSky(float s) { return mix(vec3(1.0), vec3(0.46, 0.43, 0.34), s); }
+  vec3 standSun(float s) { return mix(vec3(1.0), vec3(0.68, 0.64, 0.53), s); }
+`
+
 const VERT_PARS = /* glsl */ `
   attribute vec3 aOff;
   attribute vec4 aPlant; // rank, open sky, flex, random
@@ -38,7 +48,9 @@ const VERT_PARS = /* glsl */ `
   uniform float uPlantHeight;
   uniform float uPlantShare;
   uniform float uMelt;
-  attribute float aFade; // when this tree began to change hands (lodmath.ts, stepFade)
+  attribute vec2 aFade; // when this tree began to change hands (lodmath.ts, stepFade), and how deep in a wood it stands
+  varying float vStand;
+  ${STAND_GLSL}
   varying vec2 vPUv;
   varying vec4 vPlant; // open sky, random, mesh share, instance hash
   ${LOD_GLSL}
@@ -69,10 +81,11 @@ const vertBody = (leaf: boolean, shadow = false) => /* glsl */ `
     // a shadow map is coarser than the screen: it is cast by about a third of the crown, grown to cover the same
     float keep = plantKeep(${shadow ? `min(ppm, uLodA.x) * ${SHADOW_LOD}` : 'ppm'});
     float cs = cardScale(aPlant.x / max(uPlantShare, 1e-3), keep)${shadow ? ` * sqrt(max(keep, ${SHADOW_AREA}))` : ''};
-    vPlant = vec4(aPlant.y, aPlant.w, uMelt > 0.5 ? 1.0 : fadeShare(aFade), h);
+    vPlant = vec4(aPlant.y, aPlant.w, uMelt > 0.5 ? 1.0 : fadeShare(aFade.x), h);
     ${leaf
       ? 'transformed += aOff * (cs * (uPlantShare < 0.999 ? min(1.25, inversesqrt(uPlantShare)) : 1.0) - 1.0);'
       : 'transformed += aOff * (min(1.0, cs) - 1.0);'}
+    vStand = uMelt > 0.5 ? 0.0 : standAt(aFade.y, position.y / uPlantHeight);
     if (uMelt > 0.5) transformed *= plantMelt(ppm);
     // the wind blows in the world; bring it into the plant's own turned and scaled frame
     vec3 w = plantWind(position, org, h, aPlant.z, aPlant.w);
@@ -90,6 +103,8 @@ const LEAF_FRAG_PARS = /* glsl */ `
   varying vec2 vPUv;
   varying vec4 vPlant;
   float leafThin = 1.0;
+  varying float vStand;
+  ${STAND_LIGHT_GLSL}
   vec4 plantAux;
   ${PALETTE_GLSL}
   ${DITHER_GLSL}
@@ -114,9 +129,9 @@ const OCCLUDE = /* glsl */ `
   {
     // light bounces about inside a crown: even its heart is not black
     float sky = mix(1.0, (0.3 + 0.7 * vPlant.x) * SELF_AO, uPlantOcc);
-    reflectedLight.indirectDiffuse *= sky;
+    reflectedLight.indirectDiffuse *= sky * standSky(vStand);
     // what the shadow map is too coarse to catch, deep in the crown
-    reflectedLight.directDiffuse *= mix(1.0, smoothstep(0.02, 0.42, vPlant.x), 0.6 * uPlantOcc);
+    reflectedLight.directDiffuse *= mix(1.0, smoothstep(0.02, 0.42, vPlant.x), 0.6 * uPlantOcc) * standSun(vStand);
   }
 `
 
