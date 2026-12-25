@@ -33,6 +33,7 @@
 // it.
 
 import * as THREE from 'three'
+import { SCENE_LIGHT_PARS, sceneLightUniforms } from './scenelight'
 import * as T from '../tuning'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from './splatmask'
 
@@ -258,6 +259,7 @@ export function paintMaterial(u: RetroUniforms, opts: { vertexColors?: boolean; 
       #include <logdepthbuf_pars_fragment>
       ${RETRO_PARS}
       ${SPLAT_MASK_PARS}
+      ${SCENE_LIGHT_PARS}
       uniform vec3 uBase;
       varying vec3 vCol;
       varying vec3 vWorld;
@@ -266,8 +268,9 @@ export function paintMaterial(u: RetroUniforms, opts: { vertexColors?: boolean; 
         splatDissolve(vWorld);
         #include <logdepthbuf_fragment>
         vec3 base = uBase * vCol;
-        // the ambient half goes to almost nothing at night; the retro half is all yours
-        vec3 lit = base * (uNight * uTint) + base * retroAt(vWorld, normalize(vNrm), uRetroFacing);
+        // lit as the road under it is, shadows and all; the retro half is all yours
+        vec3 up = vec3(0.0, 1.0, 0.0);
+        vec3 lit = base * 0.72 * sceneDiffuse(up, sunVisibility(vWorld, up)) + base * retroAt(vWorld, normalize(vNrm), uRetroFacing);
         gl_FragColor = vec4(lit, 1.0);
         #include <fog_fragment>
         #include <colorspace_fragment>
@@ -277,7 +280,7 @@ export function paintMaterial(u: RetroUniforms, opts: { vertexColors?: boolean; 
     fog: true,
   })
   // share the rig's uniforms by reference, and give this material its own gain
-  Object.assign(m.uniforms, u, splatMaskUniforms(), {
+  Object.assign(m.uniforms, u, splatMaskUniforms(), sceneLightUniforms, {
     uBase: { value: new THREE.Color(opts.color ?? 0xffffff) },
     uRetro: { value: 0 },
     uRetroFacing: { value: 0 },
