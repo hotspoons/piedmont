@@ -169,6 +169,13 @@ def _smooth_on_line(raw, sigma: float = 15.0, max_dev: float = 1.5):
     smoothing went in, and those come from vertex-to-vertex direction changes, not from position —
     so smooth, then pull every point back to within `max_dev` of the raw polyline. Jitter of a
     metre disappears; a real curve is kept.
+
+    A HAIRPIN IS A FIXED POINT. `max_dev` cannot hold one: near the tip the two legs are closer
+    together than `max_dev`, so a point pulled 24 m back down the leg is still "on the line". The
+    tip of MD 450's split at Patuxent River Road retreated 24 m that way and left the carriageways
+    short of the road they join. The line is smoothed in pieces between its hairpins, and every
+    hairpin vertex stays where OSM put it. One output point per input point, always: `AlongTrack`
+    depends on it.
     """
     import numpy as np
     from scipy.ndimage import gaussian_filter1d
@@ -176,17 +183,125 @@ def _smooth_on_line(raw, sigma: float = 15.0, max_dev: float = 1.5):
 
     if len(raw) < 4:
         return raw
-    sm = np.column_stack([gaussian_filter1d(raw[:, 0], sigma, mode="nearest"), gaussian_filter1d(raw[:, 1], sigma, mode="nearest")])
-    sm[0], sm[-1] = raw[0], raw[-1]
-    line = LineString(raw)
-    for i in range(1, len(sm) - 1):
-        p = Point(sm[i])
-        d = p.distance(line)
-        if d > max_dev:
-            q = line.interpolate(line.project(p))
-            f = (d - max_dev) / d
-            sm[i] = (sm[i][0] + (q.x - sm[i][0]) * f, sm[i][1] + (q.y - sm[i][1]) * f)
+    cuts = [0, *_hairpins(raw), len(raw) - 1]
+    sm = np.array(raw, dtype=float)
+    for a, b in zip(cuts, cuts[1:]):
+        if b - a < 3:
+            continue
+        # The line goes on through its ends as their point mirror. Repeating the end point instead
+        # ("nearest") drags the last 30 m of road in towards its middle, and then pinning the end
+        # leaves a 12 m chord into the junction with every height beside it read that far out.
+        pad = int(4 * sigma)
+        ext = np.pad(np.asarray(raw, dtype=float)[a : b + 1], ((pad, pad), (0, 0)), mode="reflect", reflect_type="odd")
+        sm[a : b + 1] = gaussian_filter1d(ext, sigma, axis=0, mode="nearest")[pad:-pad]
+        # each piece is held to ITS OWN leg: the other leg of a hairpin is not this road
+        line = LineString(raw[a : b + 1])
+        for i in range(a, b + 1):
+            if i in (a, b):
+                sm[i] = raw[i]
+                continue
+            p = Point(sm[i])
+            d = p.distance(line)
+            if d > max_dev:
+                q = line.interpolate(line.project(p))
+                f = (d - max_dev) / d
+                sm[i] = (sm[i][0] + (q.x - sm[i][0]) * f, sm[i][1] + (q.y - sm[i][1]) * f)
     return sm
+
+
+#: a turn sharper than this (cosine of the heading change, 120 degrees) within HAIRPIN_REACH points
+#: either side of a vertex is a hairpin
+HAIRPIN_COS = -0.5
+HAIRPIN_REACH = 3
+
+
+def _hairpins(raw) -> list[int]:
+    """Indices of the vertices where a densified centreline doubles back on itself."""
+    import numpy as np
+
+    a = np.asarray(raw, dtype=float)
+    r = HAIRPIN_REACH
+    if len(a) < 2 * r + 1:
+        return []
+    u, v = a[r:-r] - a[: -2 * r], a[2 * r :] - a[r:-r]
+    n = np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1)
+    c = np.where(n > 1e-9, np.einsum("ij,ij->i", u, v) / np.where(n > 1e-9, n, 1.0), 1.0)
+    out: list[int] = []
+    i = 0
+    while i < len(c):
+        if c[i] >= HAIRPIN_COS:
+            i += 1
+            continue
+        j = i
+        while j < len(c) and c[j] < HAIRPIN_COS:
+            j += 1
+        out.append(i + int(np.argmin(c[i:j])) + r)
+        i = j
+    return out
+
+
+class AlongTrack:
+    """
+    The two along-track metres of one road: `raw` (the OSM polyline) and `drawn` (the smoothed one).
+
+    THE TWO ARE NOT THE SAME METRE. Smoothing shortens a line, and everything the bake measured —
+    `profile["s"]`, `structures[].s_start`, `junctions[].s` — was measured along the RAW line, while
+    the coords the viewer builds its spline from are the drawn one. Reading the profile at the drawn
+    metre slid every height along the road by however much the line had been shortened so far: 44 m
+    after the hairpin on MD 450, which on its 5 % hill stood the whole eastbound carriageway 2.2 m
+    in the air (4.3 % of all road points in crofton-world were over 0.5 m off their own earth).
+
+    The smoothing moves points and never adds or drops one, so vertex i of one line IS vertex i of
+    the other, and the map between the metres is the pair of cumulative lengths.
+    """
+
+    def __init__(self, raw, drawn):
+        import numpy as np
+
+        if len(raw) != len(drawn):
+            raise ValueError("AlongTrack: the drawn line must be the raw one, point for point")
+        cum = lambda p: np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.asarray(p, dtype=float), axis=0).T))])  # noqa: E731
+        self._raw, self._drawn = cum(raw), cum(drawn)
+
+    def to_raw(self, s):
+        import numpy as np
+
+        return np.interp(np.asarray(s, dtype=float), self._drawn, self._raw)
+
+    def to_drawn(self, s):
+        import numpy as np
+
+        return np.interp(np.asarray(s, dtype=float), self._raw, self._drawn)
+
+    def record(self, rec: dict, keys=("s", "s_start", "s_end")) -> dict:
+        """A record measured along the raw line, with its along-track keys moved to the drawn one."""
+        return {**rec, **{k: round(float(self.to_drawn(rec[k])), 1) for k in keys if rec.get(k) is not None}}
+
+
+#: a road this far under its own DEM is on the wrong survey, not in a cut (the DEM has the cut too)
+BURIED_LO, BURIED_HI = 0.3, 1.0
+
+
+def lift_to_dem(zs, pts, dem_path: Path):
+    """
+    A road's grade, raised to the site's DEM where it runs UNDER it.
+
+    The profile is read from the lidar point cloud and the ground from the 1 m DEM, and the two can
+    be different years: Oleander Way (a subdivision built between them) was profiled on the field
+    that used to be there, 6 m under the ground the viewer draws. Above the DEM is meaningful — a
+    bridge, a culvert the DEM fell into — and is left alone. Below it never is: the DEM is the bare
+    earth and a road's own cut is in it. `pts` are UTM, one per `zs`.
+    """
+    if not Path(dem_path).exists() or len(zs) == 0:
+        return zs
+    import rasterio
+
+    with rasterio.open(dem_path) as src:
+        dem = np.array([v[0] for v in src.sample([(float(x), float(y)) for x, y in pts])], dtype=float)
+    dem[dem < -9000] = np.nan
+    gap = np.where(np.isfinite(dem), dem - zs, 0.0)
+    t = np.clip((gap - BURIED_LO) / (BURIED_HI - BURIED_LO), 0.0, 1.0)
+    return zs + np.where(gap > 0, gap, 0.0) * t * t * (3 - 2 * t)
 
 
 def _service_ways(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
@@ -1960,10 +2075,12 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     raw = np.array([line.interpolate(v).coords[0] for v in fine])
     sm = _smooth_on_line(raw)
     smooth_line = LineString(sm)
+    track = AlongTrack(raw, sm)  # the profile and the structures are in RAW metres
     s_dense = np.arange(0.0, smooth_line.length, step).tolist() + [smooth_line.length]
     pts = np.array([smooth_line.interpolate(v).coords[0] for v in s_dense])
     if prof:
-        zs = np.interp(np.array(s_dense), np.array(prof["s"]), np.array(prof["road_z"]))
+        zs = np.interp(track.to_raw(s_dense), np.array(prof["s"]), np.array(prof["road_z"]))
+        zs = lift_to_dem(zs, pts, site_dir / "dem_1m.tif")
     else:
         # No lidar here (the 2008 Oregon delivery has no CRS, the California coast has no EPT):
         # the road's grade is then the bare-earth DEM under the centreline, lightly smoothed. Zero
@@ -2017,9 +2134,10 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     if prof:
         step = max(1, int(round(10.0 / prof["step_m"])))
         keys = ["left_8", "right_8", "left_15", "right_15", "left_40", "right_40"]
-        road_z_curved = np.interp(np.asarray(prof["s"], dtype=float), s_dense_a, spine_z)
+        prof_s = track.to_drawn(prof["s"])
+        road_z_curved = np.interp(prof_s, s_dense_a, spine_z)
         profile_10 = {
-            "s": prof["s"][::step],
+            "s": np.round(prof_s, 1)[::step].tolist(),
             "road_z": np.round(road_z_curved, 2)[::step].tolist(),
             "ground_rel": {k: prof["ground_rel"][k][::step] for k in keys if k in prof["ground_rel"]},
             "canopy": {k: prof["canopy"][k][::step] for k in ("left_15", "right_15", "left_40", "right_40") if k in prof["canopy"]},
@@ -2031,7 +2149,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     structures = []
     if prof:
         for st0 in prof["structures"]:
-            st = dict(st0)
+            st = track.record(st0)
             smid = 0.5 * (float(st.get("s_start", 0.0)) + float(st.get("s_end", st.get("s_start", 0.0))))
             x = float(np.interp(smid, s_dense_a, pts[:, 0]))
             y = float(np.interp(smid, s_dense_a, pts[:, 1]))
@@ -2042,6 +2160,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
 
     surface = json.loads((site_dir / "surface.json").read_text()) if (site_dir / "surface.json").exists() else None
     crossings = json.loads((site_dir / "crossings.json").read_text()) if (site_dir / "crossings.json").exists() else []
+    crossings = [track.record(c) for c in crossings]
     geology = json.loads((site_dir / "geology.json").read_text()) if (site_dir / "geology.json").exists() else {}
 
     # `derived` stays in UTM site metres (the canopy mask above rasterises its rings against a UTM
@@ -2108,7 +2227,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         "bbox": rel_bbox(bbox),
         "layers": layers,
         "spine": {
-            "coords": spine_rel, "photo_s": spine["photo_s"], "length_m": round(float(line.length), 1), "segments": spine.get("segments", []),
+            "coords": spine_rel, "photo_s": round(float(track.to_drawn(spine["photo_s"])), 1), "length_m": round(float(smooth_line.length), 1), "segments": [track.record(g) for g in spine.get("segments", [])],
             # the primary chain's identity, which `branches` (the siblings) does not carry: a mast
             # intersections.py stands on the primary names it by this id (verify check 9)
             **{k: (spine.get("primary") or {}).get(k) for k in ("id", "ident", "name", "ref") if (spine.get("primary") or {}).get(k)},
@@ -2129,7 +2248,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             }
             for c in crossings
         ],
-        "surface": {"step_m": surface["step_m"], "s": surface["stations"]["s"], "class": surface["stations"]["class"], "lidar_ratio": surface["stations"]["lidar_ratio"], "naip_brightness": surface["stations"]["naip_brightness"], "segments": surface["segments"], "summary": surface["summary"]} if surface else None,
+        "surface": {"step_m": surface["step_m"], "s": np.round(track.to_drawn(surface["stations"]["s"]), 1).tolist(), "class": surface["stations"]["class"], "lidar_ratio": surface["stations"]["lidar_ratio"], "naip_brightness": surface["stations"]["naip_brightness"], "segments": [track.record(g) for g in surface["segments"]], "summary": surface["summary"]} if surface else None,
         "profile": profile_10,
         "geology": {"named_formations": geology.get("named_formations", []), "units": [{k: u.get(k) for k in ("name", "strat_name", "lith", "descrip", "b_age", "t_age")} for u in geology.get("units", []) if u.get("strat_name")]},
         "photos": [{"file": p["file"], "heading_deg": p.get("heading_deg"), "taken": p.get("taken")} for p in site.get("photos", [])],
