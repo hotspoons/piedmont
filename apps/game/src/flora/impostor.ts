@@ -85,6 +85,8 @@ export class PlantImpostors {
   readonly match = { value: new THREE.Vector4(0.55, 0.22, 0.92, 0.76) }
   /** coverage at which a card stops the sun: higher is a thinner shadow, to match the mesh's (SHADOW_AREA) */
   readonly castCut = { value: 0.55 }
+  /** light through a leaf: the photograph has the leaves' coverage but not how thin each is */
+  readonly thin = { value: 2 }
   private readonly cardsFrom = { value: 0 }
   private readonly own: Record<string, { value: unknown }>
 
@@ -105,6 +107,7 @@ export class PlantImpostors {
       uCardsFrom: this.cardsFrom,
       uImpMatch: this.match,
       uCastCut: this.castCut,
+      uImpThin: this.thin,
     }
     this.rebake(sources)
 
@@ -208,7 +211,7 @@ export class PlantImpostors {
         .replace('#include <lights_lambert_pars_fragment>', /* glsl */ `#include <lights_lambert_pars_fragment>
           uniform sampler2D uImpMain; uniform sampler2D uImpAux; uniform float uRows; uniform float uCellPx;
           uniform vec4 uShape[${MAX_VARIANTS}];
-          uniform float uPlantOcc; uniform float uPlantTurn; uniform vec4 uImpMatch;
+          uniform float uPlantOcc; uniform float uPlantTurn; uniform vec4 uImpMatch; uniform float uImpThin;
           varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld;
           float leafThin = 0.0;
           vec3 impNormal; float impSky; float impDepth; float impShade;
@@ -248,22 +251,35 @@ export class PlantImpostors {
           splatDissolve(vImpWorld);
           if (plantDither(gl_FragCoord.xy) < vImp.z) discard;
           vec4 m = vec4(0.0), a = vec4(0.0); vec3 n = vec3(0.0);
+          vec2 vq = vQuad; float shard = 0.0;
           float y0 = floor(vView.x), yf = smoothstep(0.12, 0.88, vView.x - y0);
           // one level for the whole quad: the cells are not continuous, so the hardware cannot pick it
           vec2 dq = fwidth(vQuad) * 0.5 * uCellPx;
           float lod = max(0.0, log2(max(dq.x, dq.y)));
+          // nearer than its texels are fine, a photograph turns to smooth blobs: cut it into pieces the
+          // size of leaves, each a texel or so out of place, and it keeps the ragged edge of a crown
+          float big = 1.0 - smoothstep(0.55, 1.15, max(dq.x, dq.y));
+          if (big > 0.0) {
+            vec2 leafAt = mat2(0.82, -0.57, 0.57, 0.82) * vQuad * vImp.w * 6.5;
+            leafAt.x += 0.5 * floor(leafAt.y);
+            vec3 h3 = fract(vec3(floor(leafAt).xyx) * vec3(0.1031, 0.1030, 0.0973) + vImp.y);
+            h3 += dot(h3, h3.yxz + 33.33);
+            vec2 rnd2 = fract((h3.xx + h3.yz) * h3.zy) - 0.5;
+            vq += rnd2 * big * 5.0 / uCellPx;
+            shard = rnd2.x * big;
+          }
           if (lod > 1.4) {
             // small on screen: each pixel takes ONE of the four photographs, by weight. Two reads, not
             // sixteen, and most pixels of a card are the empty ones that stop after the first
             vec2 pick = fract(plantDither(gl_FragCoord.yx + 17.0) + vec2(vImp.y, vImp.y * 7.31));
             float r1 = vView.y + step(pick.x, vView.z), y1 = y0 + step(pick.y, yf);
-            if (textureLod(uImpMain, cellUv(vImp.x, r1, mod(y1, ${YAWS.toFixed(1)}), vQuad), lod).a * (uImpMatch.w + 0.22 * min(lod, 5.0)) < 0.3) discard;
-            impSample(r1, y1, 1.0, vQuad, lod, m, a, n);
+            if (textureLod(uImpMain, cellUv(vImp.x, r1, mod(y1, ${YAWS.toFixed(1)}), vq), lod).a * (uImpMatch.w + 0.22 * min(lod, 5.0)) < 0.3) discard;
+            impSample(r1, y1, 1.0, vq, lod, m, a, n);
           } else {
-            impSample(vView.y, y0, (1.0 - yf) * (1.0 - vView.z), vQuad, lod, m, a, n);
-            impSample(vView.y, y0 + 1.0, yf * (1.0 - vView.z), vQuad, lod, m, a, n);
-            impSample(vView.y + 1.0, y0, (1.0 - yf) * vView.z, vQuad, lod, m, a, n);
-            impSample(vView.y + 1.0, y0 + 1.0, yf * vView.z, vQuad, lod, m, a, n);
+            impSample(vView.y, y0, (1.0 - yf) * (1.0 - vView.z), vq, lod, m, a, n);
+            impSample(vView.y, y0 + 1.0, yf * (1.0 - vView.z), vq, lod, m, a, n);
+            impSample(vView.y + 1.0, y0, (1.0 - yf) * vView.z, vq, lod, m, a, n);
+            impSample(vView.y + 1.0, y0 + 1.0, yf * vView.z, vq, lod, m, a, n);
           }
           // averaging thins a crown with distance; the threshold falls to keep its area
           diffuseColor.a = clamp(m.a * (uImpMatch.w + 0.22 * min(lod, 5.0)), 0.0, 1.0);
@@ -271,9 +287,10 @@ export class PlantImpostors {
           float inv = 1.0 / max(m.a, 1e-3);
           vec3 f = clamp(m.rgb * inv, 0.0, 1.0);
           a *= inv;
+          f.r *= 1.0 + 0.5 * shard;
           float turn = f.g + (vImp.y - 0.62) * uPlantTurn;
           diffuseColor.rgb = mix(plantColour(vImp.x, 0.0, 0.0, f.r, f.g), plantColour(vImp.x, turn, 1.0, f.r, 0.0), f.b);
-          leafThin = f.b * 0.8;
+          leafThin = f.b * uImpThin;
           impNormal = normalize((viewMatrix * vec4(n + vec3(0.0, 1e-4, 0.0), 0.0)).xyz);
           impSky = a.a;
           impShade = f.r;
