@@ -14,4 +14,22 @@ describe('buildStrip', () => {
       expect(st.heightAt(length - 0.1, 9)).not.toBeNull()
     }
   })
+
+  it('cuts city paving at the kerb: none of it lies over the asphalt, and a median narrower than a cell is there', async () => {
+    const at = (s: number) => ({ pos: new THREE.Vector3(s, 0, 0), dir: new THREE.Vector3(1, 0, 0) })
+    // a road 4.3 m each side of a 0.8 m median that stands off the centreline
+    const edge = (_x: number, z: number) => ({ d: Math.abs(z - 1.1) < 0.4 ? 0.4 - Math.abs(z - 1.1) : Math.max(Math.abs(z) - 4.3, -Math.abs(Math.abs(z - 1.1) - 0.4)), y: 0 })
+    const st = await buildStrip(at, 30, 12, 12, edge as never, () => 0, null as never, [-200, -200, 200, 200], null as never, null as never, 3, 2, null, null, null, null, null, undefined, null, () => 1)
+    let median = 0
+    st.mesh.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry, a = g.getAttribute('position'), ix = g.index!
+      for (let t = 0; t < ix.count; t += 3) {
+        const v = [0, 1, 2].map((q) => ix.getX(t + q))
+        const x = v.reduce((q, w) => q + a.getZ(w) / 3, 0), y = v.reduce((q, w) => q + a.getY(w) / 3, 0)
+        if (y > 0.1 && Math.abs(x - 1.1) < 0.4) median++
+        if (edge(0, x).d < -0.25) expect(y).toBeLessThan(0.005)
+      }
+    })
+    expect(median).toBeGreaterThan(0)
+  })
 })

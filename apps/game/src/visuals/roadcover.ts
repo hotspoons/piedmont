@@ -100,6 +100,13 @@ uniform float uGroundCeil;
 uniform float uGroundSill;
 const vec2 GROUND_ATLAS = vec2(1.0, ${(TEX / (TEX + FAR_TEX)).toFixed(8)});
 bool groundIn(float h, float y) { return h < 9000.0 && y > h - uGroundSill && y < h + uGroundCeil; }
+// Cut only what would come UP THROUGH the finer ground. What lies under it is hidden by it, except at
+// its rim: a car park or a strip has no side wall, and where the earth was cut from beneath one, the sky
+// showed under its edge from anywhere low. The lowest of the four readings is the slope's allowance.
+bool groundOver(vec4 h, float y) {
+  float lo = min(min(h.x, h.y), min(h.z, h.w)), hi = max(max(h.x, h.y), max(h.z, h.w));
+  return hi < 9000.0 && y > lo - 0.02 && y < lo + uGroundCeil;
+}
 /** Inside by a texel on every side: at the rim the terrain runs on under the strip and no gap opens. */
 bool groundCovered(vec3 world) {
   if (uGroundRect.w < 0.5) return false;
@@ -113,15 +120,15 @@ bool groundCovered(vec3 world) {
     // half a texel each way: at this grain a whole one would leave nothing of a street
     vec2 s = vec2(${(FAR_TEX / TEX).toFixed(8)}, 1.0 - GROUND_ATLAS.y);
     vec2 o = vec2(0.0, GROUND_ATLAS.y);
-    return groundIn(textureLod(uGroundCover, o + (uv + vec2(-f, -f) * 0.5) * s, 0.0).r, y)
-      && groundIn(textureLod(uGroundCover, o + (uv + vec2(f, -f) * 0.5) * s, 0.0).r, y)
-      && groundIn(textureLod(uGroundCover, o + (uv + vec2(-f, f) * 0.5) * s, 0.0).r, y)
-      && groundIn(textureLod(uGroundCover, o + (uv + vec2(f, f) * 0.5) * s, 0.0).r, y);
+    return groundOver(vec4(textureLod(uGroundCover, o + (uv + vec2(-f, -f) * 0.5) * s, 0.0).r,
+      textureLod(uGroundCover, o + (uv + vec2(f, -f) * 0.5) * s, 0.0).r,
+      textureLod(uGroundCover, o + (uv + vec2(-f, f) * 0.5) * s, 0.0).r,
+      textureLod(uGroundCover, o + (uv + vec2(f, f) * 0.5) * s, 0.0).r), y);
   }
-  return groundIn(textureLod(uGroundCover, (uv + vec2(-e, -e)) * GROUND_ATLAS, 0.0).r, y)
-    && groundIn(textureLod(uGroundCover, (uv + vec2(e, -e)) * GROUND_ATLAS, 0.0).r, y)
-    && groundIn(textureLod(uGroundCover, (uv + vec2(-e, e)) * GROUND_ATLAS, 0.0).r, y)
-    && groundIn(textureLod(uGroundCover, (uv + vec2(e, e)) * GROUND_ATLAS, 0.0).r, y);
+  return groundOver(vec4(textureLod(uGroundCover, (uv + vec2(-e, -e)) * GROUND_ATLAS, 0.0).r,
+      textureLod(uGroundCover, (uv + vec2(e, -e)) * GROUND_ATLAS, 0.0).r,
+      textureLod(uGroundCover, (uv + vec2(-e, e)) * GROUND_ATLAS, 0.0).r,
+      textureLod(uGroundCover, (uv + vec2(e, e)) * GROUND_ATLAS, 0.0).r), y);
 }
 bool hardCovered(vec3 world) {
   if (uGroundRect.w < 0.5) return false;
@@ -136,17 +143,17 @@ float roadTexel(ivec2 c, float y) {
   float s = texelFetch(uRoadCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).r;
   return s < 9000.0 && y > s - 2000.0 - uGroundSill && y < s - 2000.0 + uRoadCoverCeil ? 1.0 : 0.0;
 }
-bool roadCoveredInside(vec3 world) {
-  if (uRoadCoverOn < 0.5) return false;
+float roadCoverage(vec3 world) {
+  if (uRoadCoverOn < 0.5) return 0.0;
   vec4 c = uRoadViewProj * vec4(world, 1.0);
   vec2 uv = c.xy / c.w * 0.5 + 0.5;
-  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return false;
+  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return 0.0;
   vec2 q = uv * ${TEX}.0 - 0.5, f = fract(q);
   ivec2 i = ivec2(floor(q));
-  float in4 = mix(mix(roadTexel(i, world.y), roadTexel(i + ivec2(1, 0), world.y), f.x),
+  return mix(mix(roadTexel(i, world.y), roadTexel(i + ivec2(1, 0), world.y), f.x),
     mix(roadTexel(i + ivec2(0, 1), world.y), roadTexel(i + ivec2(1, 1), world.y), f.x), f.y);
-  return in4 > 0.8;
 }
+bool roadCoveredInside(vec3 world) { return roadCoverage(world) > 0.8; }
 float hardTexel(ivec2 c, float y) {
   return groundIn(texelFetch(uGroundCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).g, y) ? 1.0 : 0.0;
 }
@@ -171,11 +178,13 @@ const ROAD_VERTEX = /* glsl */ `
   vRoadWorld = (modelMatrix * roadW).xyz;
 }
 `
+// Well inside, too: at 0.8 a kerb lying aslant the grid cut a slot a hand wide just behind itself, and
+// there is nothing under the verge but sky.
 // The verge goes only where it would come up through the asphalt. Lower than that it stays: a drive
-// laid a hand above the lawn has no side wall, and with the turf cut from under it the sky showed there.
-const VERGE_DISCARD = 'if (roadCoveredInside(vRoadWorld) && roadCovered(vRoadWorld + vec3(0.0, -1.14, 0.0))) discard;'
+// laid a finger above the lawn has no side wall, and with the turf cut from under it the sky showed there.
+const VERGE_DISCARD = 'if (roadCoverage(vRoadWorld) > 0.999 && roadCovered(vRoadWorld + vec3(0.0, -1.2, 0.0))) discard;'
 const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
-const GROUND_DISCARD = 'if (roadCoveredInside(vRoadWorld) || hardCoveredInside(vRoadWorld) || groundCovered(vRoadWorld)) discard;'
+const GROUND_DISCARD = 'if (roadCoveredInside(vRoadWorld) || hardCoveredInside(vRoadWorld + vec3(0.0, -1.18, 0.0)) || groundCovered(vRoadWorld)) discard;'
 
 /** Pavement, not paint and not the verge. The mask's edge is this mesh's edge. */
 function isPavement(name: string): boolean {
