@@ -1848,8 +1848,8 @@ export let PARKING_MIN_GRID_M2 = 400
 /** extra clearance past the aisle's own edge before a bay starts (m) */
 /** (over 0.4: an aisle's own keep-clear is its half width + 0.4, and at 0.3 every bay beside one was refused) */
 export let PARKING_AISLE_GAP = 0.5
-/** a lot with fewer than one stall per this many m² gets the squared grid as well (m²) */
-export let PARKING_FILL_M2 = 45
+/** a lot this big has kerbed, planted islands at its rows' ends (m²) */
+export let PARKING_ISLAND_M2 = 2500
 /** every barrier's height × this */
 export let BARRIER_HEIGHT_SCALE = 1
 /** the kerb lip's height (m) — a US kerb is about 150 mm */
@@ -3010,7 +3010,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('PARKING_ROAD_OVERLAP', () => PARKING_ROAD_OVERLAP, (v) => (PARKING_ROAD_OVERLAP = v), [0, 1], 0.05, 'share over a carriageway before a lot is skipped'),
           tune('PARKING_MIN_GRID_M2', () => PARKING_MIN_GRID_M2, (v) => (PARKING_MIN_GRID_M2 = v), [50, 5000], 50, 'no fallback grid below this area (m²)'),
           tune('PARKING_AISLE_GAP', () => PARKING_AISLE_GAP, (v) => (PARKING_AISLE_GAP = v), [0, 3], 0.05, 'clearance past the aisle edge (m)'),
-          tune('PARKING_FILL_M2', () => PARKING_FILL_M2, (v) => (PARKING_FILL_M2 = v), [10, 300], 5, 'm² per stall below which the grid fills in too'),
+          tune('PARKING_ISLAND_M2', () => PARKING_ISLAND_M2, (v) => (PARKING_ISLAND_M2 = v), [500, 100000], 500, 'lots from this size have planted islands (m²)'),
           tune('BARRIER_HEIGHT_SCALE', () => BARRIER_HEIGHT_SCALE, (v) => (BARRIER_HEIGHT_SCALE = v), [0.3, 3], 0.05, 'guard rail, fence, wall and hedge height ×'),
         ],
       },
