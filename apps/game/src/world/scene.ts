@@ -1015,6 +1015,12 @@ if (uLodOn > 0.5) {
     const c = sheetCellAt(x, h, z)
     return pyr.drawnAt(c[0], c[1]) ?? h
   }
+  /** the drawn ground where its own finest tile is in, else null: a coarser one is metres out and will be replaced */
+  const rimGround = (x: number, z: number): number | null => {
+    if (!pyr) return null
+    const c = sheetCellAt(x, heightAt(x, -z), z)
+    return pyr.cover.levelAt(c[0], c[1]) === pyr.cover.zmax ? pyr.drawnAt(c[0], c[1]) : null
+  }
   /** the same, or the verge strip where one is drawn; for banks.ts */
   let besideAt: (x: number, z: number) => number | null = drawnGround
   /** Give a sheet that is no tile (the overview, the horizon) its place in the pyramid's cells. */
@@ -2784,7 +2790,7 @@ if (uLodOn > 0.5) {
       const s1 = Math.min(curveLen, s0 + CHUNK)
       const mid = spineAt((s0 + s1) / 2).pos
       spineUnits.push({ key: `spine:${Math.round(s0)}`, x: mid.x, z: mid.z, r: (s1 - s0) / 2 + VERGE + 60, done: false, run: async (budget) => {
-        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround, urbanSpine ? pavedAt : null, null, rules)
+        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround, urbanSpine ? pavedAt : null, null, rules, rimGround)
         if (urbanSpine) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
         await adoptStrip(st, budget)
         if (T.STREET_KERBS >= 0.5) {
@@ -3227,7 +3233,7 @@ if (uLodOn > 0.5) {
         branchUnits.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })
@@ -3256,7 +3262,7 @@ if (uLodOn > 0.5) {
         into.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })

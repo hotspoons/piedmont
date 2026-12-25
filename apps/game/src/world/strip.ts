@@ -19,6 +19,9 @@ export const CITY_LIP_M = 0.15
 /** and how soon behind the kerb it does (m): paving is level with its kerb, and a median two metres wide has no room to climb */
 export const CITY_LIP_RUN = 0.3
 
+/** how far over the drawn land a strip's lifted rim ends (m), and the most it is lifted: more is a wall */
+const RIM_OVER = 0.05, RIM_RISE_MAX = 5
+
 export interface Edge {
   d: number // signed distance to the nearest pavement edge (negative on the pavement)
   y: number // road surface height at that station
@@ -85,6 +88,13 @@ export async function buildStrip(
   mineAt: ((x: number, z: number, e: Edge) => boolean) | null = null,
   /** the bench beside the pavement and where the earth takes over (roadsurface.gradeRules) */
   verge: { lo: number; hi: number } = { lo: 0.6, hi: 7 },
+  /**
+   * THE LAND AS IT IS DRAWN, at the strip's rim. The terrain is a 12 m lattice and on the lip of a
+   * cutting its chords stand metres over the measured ground this strip lies on; it is cut away over the
+   * strip, and a ledge was left at the rim with the sky under it, down both sides of a road through a
+   * wood. The rim is lifted to the land there, so the two cross instead of parting.
+   */
+  rimAt: ((x: number, z: number) => number | null) | null = null,
 ): Promise<{
   mesh: THREE.Mesh
   heightAt: (x: number, z: number) => number | null
@@ -222,6 +232,22 @@ export async function buildStrip(
       idxAll[n++] = b; idxAll[n++] = d; idxAll[n++] = c
     }
     if (budget && (i & 7) === 7) await budget.tick()
+  }
+  if (rimAt) for (const [rim, step] of [[0, 1], [nL - 1, -1]]) {
+    for (let i = 0; i < nS; i++) {
+      const q = i * nL + rim
+      if (skipped[i] || dead[q] || (drawn && !drawn[q])) continue
+      const land = rimAt(pos[q * 3], pos[q * 3 + 2])
+      const rise = land === null ? 0 : Math.min(RIM_RISE_MAX, land + RIM_OVER - pos[q * 3 + 1])
+      if (rise <= 0) continue
+      // the bank eases in over the last cells, and never beside another road's asphalt
+      for (const [c, share] of [[0, 1], [1, 0.4], [2, 0.1]]) {
+        const v = q + step * c, up = rise * share * THREE.MathUtils.smoothstep(edge[v], 1.5, 4)
+        pos[v * 3 + 1] += up
+        heights[v] += up
+      }
+    }
+    if (budget) await budget.tick()
   }
   // what is not drawn has no height and hides no terrain
   if (drawn) for (let q = 0; q < drawn.length; q++) if (!drawn[q]) heights[q] = NaN

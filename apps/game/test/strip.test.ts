@@ -32,4 +32,14 @@ describe('buildStrip', () => {
     })
     expect(median).toBeGreaterThan(0)
   })
+
+  it('lifts its rim to land drawn higher than it lies, and leaves the road and lower land alone', async () => {
+    const at = (s: number) => ({ pos: new THREE.Vector3(s, 0, 0), dir: new THREE.Vector3(1, 0, 0) })
+    const edge = (_x: number, z: number) => ({ d: Math.abs(z) - 4, y: 0 })
+    const st = await buildStrip(at, 30, 14, 14, edge as never, () => 0, null as never, [-200, -200, 200, 200], null as never, null as never, 3, 2,
+      null, null, null, null, null, undefined, null, null, null, { lo: 0.6, hi: 7 }, (_x, z) => (z > 0 ? 1.5 : -1.5))
+    expect(st.heightAt(15, 14)).toBeCloseTo(1.55, 2)
+    expect(st.heightAt(15, 5)).toBeLessThan(0.2)
+    expect(st.heightAt(15, -13.9)).toBeLessThan(0.2)
+  })
 })
