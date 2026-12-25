@@ -95,9 +95,11 @@ const CLASSES: { prefix: string; material: Material; solidity: number; breakMul:
   { prefix: 'furniture:signal', material: 'steel', solidity: 0.02, breakMul: 160 },
   // a creosoted trunk set two metres in the ground: about 500 kg in a 2.4 x 10.6 x 0.5 m envelope
   { prefix: 'furniture:utility', material: 'timber', solidity: 0.06, breakMul: 0 },
+  { prefix: 'furniture:letterbox', material: 'timber', solidity: 0.15, breakMul: 60 },
   // a tonne and a half in a 4.7 x 1.8 x 1.5 m envelope
   { prefix: 'furniture:car', material: 'steel', solidity: 0.015, breakMul: 0 },
-  { prefix: 'furniture:letterbox', material: 'timber', solidity: 0.15, breakMul: 60 },
+  // bolted to a concrete drum: the car park's poles stop a car
+  { prefix: 'furniture:lamp:lot', material: 'steel', solidity: 0.02, breakMul: 0 },
   { prefix: 'furniture', material: 'steel', solidity: 0.02, breakMul: 60 },
   /*
    * A `power:tower` is a pole with a crossarm, so its envelope is a big empty box around a thin
@@ -132,7 +134,7 @@ function classOf(name: string) {
 // buildBlades), so there is no instance to give a collider to or to detach — which is why you
 // drive through them (Rich, 2026-09-30: "street signs don't move when run over"). Making them
 // fly means building them as instances; a static collider alone would only make them walls.
-const SOLID_LAYERS = ['furniture', 'power', 'barriers', 'placements'] as const
+const SOLID_LAYERS = ['furniture', 'power', 'barriers', 'placements', 'parking'] as const
 
 /**
  * What stands on ONE POST under something wide: how much of the drawn width is solid at car height,
@@ -141,6 +143,7 @@ const SOLID_LAYERS = ['furniture', 'power', 'barriers', 'placements'] as const
  */
 const POST_WIDTH: { prefix: string; width: number }[] = [
   { prefix: 'furniture:signal', width: 0.5 },
+  { prefix: 'furniture:lamp:lot', width: 0.52 }, // its drum
   { prefix: 'furniture:lamp', width: 0.3 }, // the post; its arm is over the road
   { prefix: 'furniture:utility', width: 0.34 },
   { prefix: 'power:pole', width: 0.032 }, // the trunk at its foot, in heights

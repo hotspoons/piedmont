@@ -114,7 +114,7 @@ function underneath(): [THREE.PlaneGeometry, THREE.MeshBasicMaterial] {
   return [shadeGeo, shadeMat]
 }
 
-interface Held { group: THREE.Group; levels: THREE.Object3D[][]; x: number; z: number; r: number; level: number; under: THREE.Object3D | null }
+interface Held { group: THREE.Group; levels: THREE.Object3D[][]; x: number; z: number; r: number; level: number; under: THREE.Object3D | null; spots: ParkedSpot[] }
 const held = new Set<Held>()
 /** where the near body gives way to the middle one, that to the speck, and that to nothing */
 const ENDS = [30, 110, 700]
@@ -128,7 +128,7 @@ export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
   const mat = carMaterial()
   const group = new THREE.Group()
   group.name = 'parked-cars'
-  const h: Held = { group, levels: [[], [], []], x: 0, z: 0, r: 0, level: 1, under: null }
+  const h: Held = { group, levels: [[], [], []], x: 0, z: 0, r: 0, level: 1, under: null, spots }
   for (const p of spots) { h.x += p.x / spots.length; h.z += p.z / spots.length }
   for (const p of spots) h.r = Math.max(h.r, Math.hypot(p.x - h.x, p.z - h.z))
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3(), c = new THREE.Color()
@@ -161,6 +161,15 @@ export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
   group.add(under)
   held.add(h)
   return group
+}
+
+/** Is one of them standing within `m` of here? The player is not put down inside a parked car. */
+export function parkedNear(x: number, z: number, m: number): boolean {
+  for (const h of held) {
+    if (!h.group.parent || Math.hypot(x - h.x, z - h.z) > h.r + m) continue
+    if (h.spots.some((p) => Math.hypot(x - p.x, z - p.z) < m)) return true
+  }
+  return false
 }
 
 /** Once a frame: each group at the level its distance asks for, and nothing for a group that has gone. */
@@ -196,6 +205,8 @@ export interface KerbEnv {
   ground: (x: number, z: number) => number | null
   /** signed distance to the nearest pavement edge: under the walk it is positive unless a drive is there */
   edge: (x: number, z: number) => number
+  /** is this kerb kept clear: a hydrant, a bus stop, a crossing? */
+  keepClear?: (x: number, z: number) => boolean
   skip?: (s: number) => boolean
 }
 
@@ -233,7 +244,9 @@ export function kerbSpots(r: KerbRoad, env: KerbEnv, s0: number, s1: number, sha
       // a drive or a side street crosses the walk here: it would be blocked
       const bx = pos.x + rx * (r.off(s) + side * (half + 1.6)), bz = pos.z + rz * (r.off(s) + side * (half + 1.6))
       let blocked = false
-      for (const k of [-2.6, 0, 2.6]) if (env.edge(bx + dx * k, bz + dz * k) < 0.4) blocked = true
+      // (a car and a metre more at each end, for the drive's flare)
+      for (const k of [-3.6, -1.8, 0, 1.8, 3.6]) if (env.edge(bx + dx * k, bz + dz * k) < 0.4) blocked = true
+      if (env.keepClear?.(bx, bz)) blocked = true
       if (blocked) continue
       const y = env.ground(x, z), yn = env.ground(x + dx * 1.4 * side, z + dz * 1.4 * side), yt = env.ground(x - dx * 1.4 * side, z - dz * 1.4 * side)
       if (y === null || yn === null || yt === null || Math.abs(y - pos.y) > 1.5) continue

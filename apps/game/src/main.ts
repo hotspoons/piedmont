@@ -9,7 +9,7 @@ import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { tickParkedCars } from './world/parkedcars'
+import { parkedNear, tickParkedCars } from './world/parkedcars'
 import { buildSite, describe, type Site } from './world/scene'
 import { buildPhysics, type WorldPhysics } from './game/world/physics'
 import { fetchStuntDoc, makeStuntWorld, type StuntWorld } from './game/stunt/stuntworld'
@@ -2970,7 +2970,7 @@ function startPose(): { x: number; z: number; yaw: number; point: Point | null }
   }
   for (const room of [2.6, 1.3]) for (const ds of [0, 8, -8, 16, -16, 30, -30, 50, -50, 80, -80]) for (const off of [1.83, 2.8, 4, 5.5, 7.5, 10, 0.5]) {
     const at = put(ds, off)
-    if (site!.edgeDistance(at.x, at.z) < -room && !site!.treesNear(at.x, at.z, 3).length) return at
+    if (site!.edgeDistance(at.x, at.z) < -room && !site!.treesNear(at.x, at.z, 3).length && !parkedNear(at.x, at.z, 5)) return at
   }
   return put(0, 1.83)
 }
