@@ -1854,7 +1854,8 @@ export let PARKING_ROAD_OVERLAP = 0.35
 /** below this area a lot with no aisle mapped gets no stalls at all (m²) */
 export let PARKING_MIN_GRID_M2 = 400
 /** extra clearance past the aisle's own edge before a bay starts (m) */
-export let PARKING_AISLE_GAP = 0.3
+/** (over 0.4: an aisle's own keep-clear is its half width + 0.4, and at 0.3 every bay beside one was refused) */
+export let PARKING_AISLE_GAP = 0.5
 /** a lot with fewer than one stall per this many m² gets the squared grid as well (m²) */
 export let PARKING_FILL_M2 = 45
 /** every barrier's height × this */
@@ -1864,6 +1865,12 @@ export let SIDEWALK_KERB_H = 0.15
 /** sidewalk width × this, and how far the concrete floats over the ground (m) */
 export let SIDEWALK_WIDTH_SCALE = 1
 export let SIDEWALK_LIFT = 0.02
+/** 1: the kerb stands at the street's edge (kerbs.ts) and a walk is a flat slab; 0: the old kerb on the walk */
+export let STREET_KERBS = 1
+/** how far a walk's slab stands out of the lawn, metres */
+export let SIDEWALK_SLAB = 0.05
+/** a street kerb's height above the gutter where the ground behind it is lawn, metres */
+export let KERB_H = 0.12
 /** how far either side to look for the asphalt, to decide which side the kerb goes on (m) */
 export let SIDEWALK_KERB_PROBE = 2.5
 /** no kerb where the nearest carriageway is further than this — that is a path, not a sidewalk (m) */

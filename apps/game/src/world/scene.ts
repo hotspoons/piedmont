@@ -43,6 +43,8 @@ import { buildStreetKit } from './streetkit'
 import { hash01 } from '../visuals/pavement'
 import { buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBars, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { buildParking, parkingCover } from './parking'
+import { kerbRing, kerbRun, type KerbOpts } from './kerbs'
+import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { isKerbed, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
 import { FootprintMask } from './footprintmask'
@@ -2520,6 +2522,15 @@ if (uLodOn > 0.5) {
         const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround, urbanSpine ? pavedAt : null)
         if (urbanSpine) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
         await adoptStrip(st, budget)
+        if (T.STREET_KERBS >= 0.5) {
+          const pour = new Pour(1e6)
+          // the half width is a station's own, so the run is cut where the lanes change
+          for (let a = s0; a < s1; a += 30) {
+            const e = Math.min(s1, a + 30)
+            if (kerbedAt((a + e) / 2)) await kerbRun(pour, spineAt, a, e, pavedHalfAt((a + e) / 2), pavedOffsetAt((a + e) / 2), kerbOpts(`spine${Math.round(a)}`, urbanSpine), budget)
+          }
+          pourKerbs(pour)
+        }
       } })
     }
     mark('grade: sink primary')
@@ -2730,6 +2741,15 @@ if (uLodOn > 0.5) {
       const h = Math.hypot(r.dir.x, r.dir.z) || 1
       return dupAt(branchWho0 + i, q.x, q.y, q.z, branchAts[i].half, r.dir.x / h, r.dir.z / h)
     }
+    // --- the street's edge (kerbs.ts) ---
+    const rampCover = sidewalkCover({ ...manifest, sidewalks: (manifest.sidewalks ?? []).map((w) => ({ ...w, kind: 'sidewalk' })) }, 0)
+    const kerbOpts = (id: string, urban: boolean, skip?: (s: number) => boolean): KerbOpts => ({
+      id, skip, height: urban ? 0.15 : T.KERB_H, lawn: !urban,
+      probe: (x, z) => edgeDistance(x, z),
+      // a walk ON BOTH SIDES of the kerb line goes over it; one only outside runs along it
+      ramp: (ox, oz, ix, iz) => rampCover(ox, oz) && rampCover(ix, iz),
+    })
+    const pourKerbs = (pour: Pour) => { for (const m of pour.meshes('road:kerb')) road.add(m) }
     const buildBranchChunk = async (i: number, k: number, budget: Budget) => {
       const key = `${i}:${k}`
       if (chunkBuilt.has(key)) return
@@ -2742,6 +2762,12 @@ if (uLodOn > 0.5) {
       road.add(rm)
       roadParts.push(rm)
       branchRoad[i].base[k] = rm
+      if (T.STREET_KERBS >= 0.5 && (isKerbed(b.highway) || b.urban)) {
+        const pour = new Pour(1e6)
+        const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
+        await kerbRun(pour, b.at, st[0].s, Math.min(b.len, st[st.length - 1].s), b.half, 0, kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, deck), budget)
+        pourKerbs(pour)
+      }
       // the bridge concrete is one mesh per branch, not per chunk — build it once, on the first chunk
       if (!bridgeDone.has(i)) { bridgeDone.add(i); addBranchBridge(i, branchWho0 + i, stationsByWho[branchWho0 + i]) }
       holeBranchChunk(i, k)
@@ -3041,6 +3067,10 @@ if (uLodOn > 0.5) {
         mesh.position.set(b.x, c.at(Math.min(c.len, Math.max(0, b.s))).pos.y + 0.02, b.z)
         mesh.name = 'road:culdesac'
         bulbGroup.add(mesh)
+        if (T.STREET_KERBS >= 0.5) {
+          const pour = new Pour(1e6)
+          void kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false)).then(() => { for (const m of pour.meshes('road:kerb')) bulbGroup.add(m) })
+        }
       }
     }
     makeBulbs()

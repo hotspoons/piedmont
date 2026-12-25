@@ -289,7 +289,9 @@ export function buildParking(
   // the aisles, already in the manifest as driveways — no need to carry them twice
   const aisles: { pts: Pt[]; half: number }[] = []
   for (const d of manifest.driveways ?? []) {
-    if (d.service !== 'parking_aisle') continue
+    // 37 of crofton-world's 98 lots have no way tagged as an aisle, only plain service ways through
+    // them, and those are the aisles; one outside every lot is dropped by the `inside` test below
+    if (d.service === 'driveway' || d.service === 'alley') continue
     aisles.push({ pts: d.coords.map((c) => [c[0], -c[1]] as Pt), half: (d.width_m || 5) / 2 })
   }
 
@@ -363,6 +365,19 @@ export function buildParking(
      * before this, almost all of it the aisle's own.
      */
     let nearAisle: ((x: number, z: number) => boolean) | null = null
+    // two aisles that meet each lay a row into the corner between them: the first row keeps it
+    const bays: number[][] = []
+    const clash = (x: number, z: number, dx: number, dz: number) => {
+      for (const b of bays) {
+        const u = x - b[0], v = z - b[1]
+        if (u * u + v * v > D * D) continue
+        const same = Math.abs(b[2] * dx + b[3] * dz) > 0.98
+        // across the row a neighbour is a bay's width off; anything nearer, or at an angle, overlaps
+        if (!same || (Math.abs(u * -b[3] + v * b[2]) < W * 0.8 && Math.abs(u * b[2] + v * b[3]) < D * 0.95)) return true
+      }
+      bays.push([x, z, dx, dz])
+      return false
+    }
     const bayAlong = (ax: number, az: number, bx: number, bz: number, half: number) => {
       const dx = bx - ax
       const dz = bz - az
@@ -388,6 +403,7 @@ export function buildParking(
           if (holes.some((h) => inside(h, fx, fz) || inside(h, nx, nz))) continue
           if (edgeDistance(fx, fz) < 0 || edgeDistance(nx, nz) < 0) continue
           if (nearAisle && nearAisle(nx, nz)) continue
+          if (clash((nx + fx) / 2, (nz + fz) / 2, px * sgn, pz * sgn)) continue
           // in short pieces, so a bay's line bends with the asphalt instead of bridging it
           const mxz = (f: number): [number, number] => [nx + (fx - nx) * f, nz + (fz - nz) * f]
           for (let q = 0; q < 3; q++) {

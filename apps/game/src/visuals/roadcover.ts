@@ -115,7 +115,7 @@ const ROAD_VERTEX = /* glsl */ `
 }
 `
 const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
-const GROUND_DISCARD = 'if (roadCovered(vRoadWorld) || groundCovered(vRoadWorld)) discard;'
+const GROUND_DISCARD = 'if (roadCovered(vRoadWorld) || hardCovered(vRoadWorld) || groundCovered(vRoadWorld)) discard;'
 
 /** Pavement, not paint and not the verge. The mask's edge is this mesh's edge. */
 function isPavement(name: string): boolean {
