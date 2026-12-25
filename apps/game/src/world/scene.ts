@@ -13,6 +13,7 @@ import { RasterFrame } from '@apex/engine/geo/raster'
 import { makeSplatFading, type SplatMaskUniforms } from '../visuals/splatmask'
 import { installRoadClip, RoadCover } from '../visuals/roadcover'
 import { SHEET_PARS } from '../lod/sheetcover'
+import { bankGeometry } from './banks'
 import { ImageryStream, PyramidSet, TileSet, loadTiles } from '../lod/tiles'
 import { PyramidStream } from '../lod/pyramidstream'
 import { OPEN_CONE, coneDistance, type TravelCone } from '../lod/travelcone'
@@ -887,7 +888,7 @@ if (uLodOn > 0.5) {
   gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.02), clamp(lodBorder, 0.0, 1.0));
 }`)
     }
-    m.customProgramCacheKey = () => 'piedmont-terrain-lod'
+    m.customProgramCacheKey = () => `piedmont-terrain-lod${level === 98 ? '-bank' : ''}`
     /*
      * THE TERRAIN'S CLIP BAND IS MILLIMETRES, NOT EIGHTY METRES. The road cover exists to hide the
      * sliver of ground that the road mesh is standing on, so the terrain gives up a thin shell at
@@ -903,10 +904,19 @@ if (uLodOn > 0.5) {
     // The finest one is a 12 m lattice, and on the lip of a cutting it stands up to 4.6 m over the
     // strip drawn there. Under 5 m nothing real is over a street: a bridge or its fill is higher.
     const coarse = level >= 0 && level < (L.pyramid?.zmax ?? 0)
-    installRoadClip(m, coarse ? 60 : 2.5, true, coarse ? 60 : 5)
+    // (a bank, level 98, runs in under the asphalt's own edge and is not cut by it)
+    if (level !== 98) installRoadClip(m, coarse ? 60 : 2.5, true, coarse ? 60 : 5)
     return m
   }
   const roadCover = renderer ? new RoadCover(renderer) : null
+  /** the slope from a drive's or a lot's edge to the ground beside it (banks.ts): ground, on no level */
+  let bankMat: THREE.MeshStandardMaterial | null = null
+  const bankMesh = (geo: THREE.BufferGeometry) => {
+    const m = new THREE.Mesh(geo, (bankMat ??= terrainMaterial(null, true, 98)))
+    m.name = 'bank'
+    m.receiveShadow = true
+    return m
+  }
   const terrainMat = terrainMaterial(imagery)
   const terrainMats: THREE.MeshStandardMaterial[] = [terrainMat]
   const terrainGeos: THREE.BufferGeometry[] = [terrainGeo]
@@ -993,6 +1003,15 @@ if (uLodOn > 0.5) {
     const g = anchor!.toGeodetic(x, -z, y), n = 2 ** pyr!.cover.zmax
     return [((g.lon + 180) / 180) * n - pyr!.cover.x0, ((90 - g.lat) / 180) * n - pyr!.cover.y0]
   }
+  /** the ground as it is DRAWN, which between a 12 m lattice's corners is not where `heightAt` says */
+  const drawnGround = (x: number, z: number): number | null => {
+    const h = heightAt(x, -z)
+    if (!pyr) return h
+    const c = sheetCellAt(x, h, z)
+    return pyr.drawnAt(c[0], c[1]) ?? h
+  }
+  /** the same, or the verge strip where one is drawn; for banks.ts */
+  let besideAt: (x: number, z: number) => number | null = drawnGround
   /** Give a sheet that is no tile (the overview, the horizon) its place in the pyramid's cells. */
   const sheetPlace = (geo: THREE.BufferGeometry): void => {
     if (!pyr) return
@@ -3371,6 +3390,8 @@ if (uLodOn > 0.5) {
       const mesh = new THREE.Mesh(geo, mat)
       mesh.name = 'road:driveways'
       driveGroup.add(mesh)
+      const bank = bankGeometry([geo], besideAt, (px, pz) => edgeDistance(px, pz).d < -0.2 || lotCover.at(px, pz)) // the field runs 0.4 m past a drive's own edge
+      if (bank) driveGroup.add(bankMesh(bank))
     }
     const makeDriveways = () => { clearDriveways(); addDriveways(manifest.driveways ?? [], manifest.stubs ?? []) }
     addDrivewaysBatch = addDriveways
@@ -3474,6 +3495,8 @@ if (uLodOn > 0.5) {
     makeDriveways()
     const groundNear = (x: number, y: number) => gradedHeight(x, -y) ?? heightAt(x, y)
     groundAtWorld = (x, z) => gradedHeight(x, z) ?? heightAt(x, -z)
+    // the higher of the two: too low lets the sky in, too high is a lip in the turf
+    besideAt = (x, z) => { const g = gradedHeight(x, z), d = drawnGround(x, z); return g === null || d === null ? g ?? d : Math.max(g, d) }
     physGroundAtOut = (x, z) => gradedHeight(x, z, true) ?? heightAt(x, -z)
     edgeDistanceWorld = (x, z) => edgeDistance(x, z).d
     // the same field, but blind to driveways: a sidewalk SHOULD cross a drive, so a rule that
@@ -4589,6 +4612,9 @@ if (uLodOn > 0.5) {
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, edgeDistanceWorld, yieldFn))
     const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad)))
+    const rims = parkingG.group.children.filter((o) => o.name === 'parking:surface').map((o) => (o as THREE.Mesh).geometry)
+    const bank = rims.length ? bankGeometry(rims, besideAt, (x, z) => edgeDistanceWorld(x, z) < -0.2) : null
+    if (bank) parkingG.group.add(bankMesh(bank))
     // the planted islands' trees, with the surveyed ones: the lot itself grows none
     if (parkingG.trees.length) mapTrees?.(parkingG.trees)
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true); return e.d < -0.4 && Math.abs(e.y - y) < 2 }))
