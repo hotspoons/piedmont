@@ -11,11 +11,12 @@
 // the terrain's shader lays leaf litter there.
 import * as THREE from 'three'
 import type { GroundClass } from '../world/flora'
-import type { Season, SeasonLook } from '../visuals/season'
+import type { SeasonLook } from '../visuals/season'
 import { MESH_SHADOW_BOX } from './impostor'
 import { leafSheet } from './leafatlas'
 import { BUCKETS, bucketFor, JITTER, lodView, SHADOW_LOD, sphereSeen } from './lodmath'
 import { rampFor, writeRow } from './palette'
+import { leavesOn, LIKE, mixRamp } from './phenology'
 import { plantMaterials, type PlantMaterials } from './plantmaterial'
 import { growPlant, SHRUB_DETAIL, type Plant } from './treegen'
 import { growTuft, SMALL, type Small } from './understorey'
@@ -131,13 +132,16 @@ export class Undergrowth {
     return d
   }
 
-  setSeason(look: SeasonLook, season: Season) {
+  setDay(look: SeasonLook, day: number, shift: { autumn: number; spring: number }) {
+    const late = day + shift.autumn, step = (a: number, b: number) => Math.min(1, Math.max(0, (late - a) / (b - a)))
+    const frost = day < 90 ? 1 - Math.max(0, day - 75) / 15 : step(318, 340)
     for (const k of this.kinds) {
-      const d = k.s.evergreen || k.s.build.kind === 'tuft' ? 1 : look.leaves[k.s.leaf].density
+      const tuft = k.s.build.kind === 'tuft'
+      const on = leavesOn(LIKE[k.s.leaf], k.s.colours, k.s.evergreen, day, shift), d = tuft ? 1 : on.share
       k.materials.own.uPlantShare.value = Math.max(0.001, d)
       // a frost takes the herbs to straw and leaves them standing
-      const dry = k.s.evergreen ? 0 : season === 'winter' ? 0.75 : k.s.id.includes('grass') ? look.grass.dry * 0.35 : 0
-      writeRow(k.row, k.s.colours, rampFor(k.s.colours, season === 'winter' && k.s.build.kind === 'tuft' ? 'autumn' : season, k.s.evergreen), dry)
+      const dry = k.s.evergreen ? 0 : frost > 0 ? 0.75 * frost + (k.s.id.includes('grass') ? look.grass.dry * 0.35 * (1 - frost) : 0) : k.s.id.includes('grass') ? look.grass.dry * 0.35 : 0
+      writeRow(k.row, k.s.colours, tuft && !k.s.evergreen ? mixRamp(k.s.colours.leaf, rampFor(k.s.colours, 'autumn', false), day < 90 ? 1 : step(255, 291)) : on.ramp, dry)
     }
     this.shown = ''
   }

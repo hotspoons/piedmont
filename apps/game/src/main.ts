@@ -9,7 +9,7 @@ import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { tickParkedCars } from './world/parkedcars'
+import { parkedNear, tickParkedCars } from './world/parkedcars'
 import { buildSite, describe, type Site } from './world/scene'
 import { buildPhysics, type WorldPhysics } from './game/world/physics'
 import { fetchStuntDoc, makeStuntWorld, type StuntWorld } from './game/stunt/stuntworld'
@@ -85,6 +85,7 @@ import { loadPresets, savePresets } from './game/session/presetstore'
 
 import { DATA_BASE, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
 import { LOOK, SEASONS, type Season } from './visuals/season'
+import { dayOfYear } from './flora/phenology'
 import { STYLE, styled, isStyle, type Style } from './visuals/style'
 import { setRelief, relief, clampRelief, spineDatum, reliefManifest } from './visuals/relief'
 import { WorldClock, sunPosition, sunVector } from './visuals/sun'
@@ -397,6 +398,7 @@ const tuneUI = new TuneUI({
         },
         setLocal: (date, time) => {
           worldClock.setLocal(siteZone(), date, time)
+          seasonPinned = false
           saveClockPin({ follow: 'set', date, time })
           applySky(season, false)
         },
@@ -1584,6 +1586,7 @@ async function loadSite(slug: string) {
       parts: (tz = Intl.DateTimeFormat().resolvedOptions().timeZone) => worldClock.parts(tz),
       setLocal: (date?: string, time?: string, tz = Intl.DateTimeFormat().resolvedOptions().timeZone) => {
         worldClock.setLocal(tz, date, time)
+        if (date) seasonPinned = false
         applySky(season, false)
       },
       sun: () => sunNow(),
@@ -2967,7 +2970,7 @@ function startPose(): { x: number; z: number; yaw: number; point: Point | null }
   }
   for (const room of [2.6, 1.3]) for (const ds of [0, 8, -8, 16, -16, 30, -30, 50, -50, 80, -80]) for (const off of [1.83, 2.8, 4, 5.5, 7.5, 10, 0.5]) {
     const at = put(ds, off)
-    if (site!.edgeDistance(at.x, at.z) < -room && !site!.treesNear(at.x, at.z, 3).length) return at
+    if (site!.edgeDistance(at.x, at.z) < -room && !site!.treesNear(at.x, at.z, 3).length && !parkedNear(at.x, at.z, 5)) return at
   }
   return put(0, 1.83)
 }
@@ -3494,12 +3497,7 @@ let baseAmbient = 1
 let baseEnv = 1
 let canopyShade = 1
 function foliageFraction(): number {
-  const lk = LOOK[season].leaves
-  const pal = site?.treePalette() ?? []
-  if (!pal.length) return (lk.oak.density + lk.ash.density) / 2
-  let sum = 0
-  for (const a of pal) sum += a.evergreen ? 1 : (lk[a.leaf as keyof typeof lk]?.density ?? 1)
-  return sum / pal.length
+  return site?.foliage() ?? 1
 }
 /** 0 = pitch under the trees, 1 = open sky, sampled in a small kernel around the eye */
 function canopyTransmittance(eye: THREE.Vector3): number {
@@ -3727,6 +3725,7 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
 }
 
 function applySky(s: Season, env = true) {
+  followDate()
   const look = styled(LOOK[s], style)
   const def = STYLE[style]
   const w = site?.weatherLook() ?? WEATHER[weatherNow()]
@@ -3920,8 +3919,14 @@ function applyLights() {
 function weatherNow(): Weather {
   return WEATHERS[Math.min(4, Math.max(0, Math.round(T.WEATHER)))]
 }
+/** a season picked by hand holds until the date is set again; otherwise what grows follows the clock's date */
+let seasonPinned = !!url.param('season')
+function followDate() {
+  if (!seasonPinned) site?.setDay(dayOfYear(worldClock.parts(siteZone()).date))
+}
 function setSeason(s: Season) {
   season = s
+  seasonPinned = true
   applySky(s)
   site?.setSeason(s)
   toast(s, 'info', 1200)
