@@ -219,7 +219,7 @@ export function paintMaterial(u: RetroUniforms, opts: { vertexColors?: boolean; 
         vec3 base = uBase * vCol;
         // lit as the road under it is, shadows and all; the retro half is all yours
         vec3 up = vec3(0.0, 1.0, 0.0);
-        vec3 lit = base * 0.72 * sceneDiffuse(up, sunVisibility(vWorld, up)) + base * retroAt(vWorld, normalize(vNrm), uRetroFacing);
+        vec3 lit = base * 0.72 * (sceneDiffuse(up, sunVisibility(vWorld, up)) + gridDiffuse(vWorld, up)) + base * retroAt(vWorld, normalize(vNrm), uRetroFacing);
         gl_FragColor = vec4(lit, 1.0);
         #include <fog_fragment>
         #include <colorspace_fragment>
