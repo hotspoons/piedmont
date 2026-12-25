@@ -47,6 +47,10 @@ import { buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopB
 import { buildParking, parkingCover } from './parking'
 import { kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { setTurf } from '../visuals/flags'
+import { buildTreePits } from './treepits'
+import { buildRoadside, type RoadsideEnv, type RoadsideRoad } from './roadside'
+import { loadStreetFacts } from './streetfacts'
+import { lightGrid } from '../visuals/lightgrid'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { isKerbed, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
@@ -1186,6 +1190,10 @@ if (uLodOn > 0.5) {
   // the two-way width fix removed.
   const pavedOffsetAt = (s: number) => pavedOffset(twoWayAt(s), kerbedAt(s))
   const road = new THREE.Group()
+  // lamps and poles, built with the road and hung under the furniture layer, where colliders look
+  const roadside = new THREE.Group()
+  roadside.name = 'roadside'
+  const streetFacts = await loadStreetFacts(manifest.slug)
   road.name = 'road'
   /**
    * Concrete for the bridges carried by streamed branch ways (the crossing carriageway over an
@@ -2614,6 +2622,10 @@ if (uLodOn > 0.5) {
           }
           pourKerbs(pour)
         }
+        {
+          const seg = segAt((s0 + s1) / 2) as { osm_id?: number; tags?: { highway?: string } } | undefined
+          lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], junctions: [] }, s0, s1, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
+        }
       } })
     }
     mark('grade: sink primary')
@@ -2865,6 +2877,36 @@ if (uLodOn > 0.5) {
       ramp: (ox, oz, ix, iz) => rampCover(ox, oz) && rampCover(ix, iz),
       }
     }
+    // --- what stands along the road's edge: lamps, timber poles (roadside.ts) ---
+    const NEAR_CELL = 32
+    const nearSet = () => {
+      const cells = new Map<string, [number, number][]>()
+      return {
+        add: (x: number, z: number) => { const k = `${Math.floor(x / NEAR_CELL)},${Math.floor(z / NEAR_CELL)}`; const a = cells.get(k); if (a) a.push([x, z]); else cells.set(k, [[x, z]]) },
+        near: (x: number, z: number, r: number) => {
+          const c = Math.ceil(r / NEAR_CELL), cx = Math.floor(x / NEAR_CELL), cz = Math.floor(z / NEAR_CELL)
+          for (let a = -c; a <= c; a++) for (let b = -c; b <= c; b++) for (const p of cells.get(`${cx + a},${cz + b}`) ?? []) if (Math.hypot(p[0] - x, p[1] - z) < r) return true
+          return false
+        },
+      }
+    }
+    const lampSet = nearSet(), poleSet = nearSet()
+    for (const p of manifest.street ?? []) if (p.kind === 'lamp') lampSet.add(p.x, -p.y)
+    for (const p of manifest.power?.supports ?? []) poleSet.add(p.x, -p.y)
+    const roadsideEnv = (skip?: (s: number) => boolean): RoadsideEnv => ({
+      ground: (x, z) => gradedHeight(x, z) ?? heightAt(x, -z),
+      edge: (x, z) => edgeDistance(x, z).d,
+      city: (x, z) => urbanIx.urbanAt(x, -z),
+      town: (x, z) => luIndex.zoneAt(x, -z) === 'kept',
+      lampNear: lampSet.near, addLamp: lampSet.add, poleNear: poleSet.near, skip,
+    })
+    const lineRoadside = (key: string, r: RoadsideRoad, s0: number, s1: number, skip?: (s: number) => boolean) => {
+      if (T.ROADSIDE < 0.5) return
+      const side = buildRoadside(r, roadsideEnv(skip), s0, s1)
+      if (!side.group.children.length) return
+      roadside.add(side.group)
+      lightGrid.setGroup(`street-lamps:${key}`, side.lamps)
+    }
     const pourKerbs = (pour: Pour) => { setTurf(grassTex('grass_mown')); for (const m of pour.meshes('road:kerb')) road.add(m) }
     const buildBranchChunk = async (i: number, k: number, budget: Budget) => {
       const key = `${i}:${k}`
@@ -2883,6 +2925,11 @@ if (uLodOn > 0.5) {
         const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
         await kerbRun(pour, b.at, st[0].s, Math.min(b.len, st[st.length - 1].s), b.half, b.off, kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, branchWho0 + i, deck), budget)
         pourKerbs(pour)
+      }
+      {
+        const id = branchRaw[i].br.id ?? b.name
+        const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
+        lineRoadside(key, { id, at: b.at, len: b.len, half: () => b.half, off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), deck)
       }
       // the bridge concrete is one mesh per branch, not per chunk — build it once, on the first chunk
       if (!bridgeDone.has(i)) { bridgeDone.add(i); addBranchBridge(i, branchWho0 + i, stationsByWho[branchWho0 + i]) }
@@ -3393,9 +3440,14 @@ if (uLodOn > 0.5) {
     // kept or rural (zoning.ts): the landuse polygon the point is in, else the nearest road's class
     const zoneAtWorld = (x: number, z: number) => {
       const lu = luIndex.zoneAt(x, -z)
-      if (lu) return lu
       // carriageways only: the nearest station beside a house is its driveway, which has no class
       const e = edgeDistance(x, z, -1, true)
+      // BESIDE A CITY STREET THE STREET DECIDES, as it does for the ground itself (the strip's
+      // pavedAt). A downtown block lies in a `commercial` polygon, whose answer is a kept lawn, and
+      // blades grew out of the paving from the kerb to the office wall.
+      const cityStreet = T.URBAN_STREETS >= 0.5 && e.d < T.BRANCH_VERGE && ((e.who === 0 && urbanSpine) || !!(e.who >= branchWho0 && branchAts[e.who - branchWho0]?.urban))
+      if (cityStreet) return luIndex.greenAt(x, -z) ? 'kept' : 'paved'
+      if (lu) return lu
       if (!Number.isFinite(e.d) || e.d > 60) return null
       // a city street's ground past the kerb is PAVED whatever its class — a lawn only inside a
       // green landuse polygon (streetsection.ts, zoning.GREEN; W1)
@@ -4450,7 +4502,8 @@ if (uLodOn > 0.5) {
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, edgeDistanceWorld, yieldFn))
     const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d))
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld))
-    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, groundAtWorld, edgeDistanceWorld, roadInfoWorld, yieldFn))
+    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, groundAtWorld, edgeDistanceWorld, roadInfoWorld, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved'))
+    await wrap('street: tree pits', () => buildTreePits(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'))
     const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
     const stopbarsG = await wrap('street: stopbars', () => buildStopBars(m, roadSurfaceAt, edgeDistanceWorld, facts.lanes))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, sidewalkCover(m, 1.0), xnodes, nearestBranchDir, yieldFn))
@@ -4461,12 +4514,15 @@ if (uLodOn > 0.5) {
     // W2: lamps, benches, bins, hydrants, bollards, bus stops, Metro entrances… at their OSM positions
     const kitG = await wrap('street: kit', () => buildStreetKit(m, groundAtWorld))
     if (first && Object.keys(kitG.counts).length) console.info(`[street] kit: ${Object.entries(kitG.counts).map(([k, n]) => `${n} ${k}`).join(', ')}; no shape yet for ${Object.entries(kitG.skipped).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing'}`)
+    // the mapped lamps light the pavement under them (visuals/lightgrid.ts); a key per cell
+    if (kitG.lamps.length) lightGrid.setGroup(`street-lamps:kit:${kitG.lamps[0].x},${kitG.lamps[0].z}`, kitG.lamps)
     signalTicks.push(signalsG.tick)
     if (!streetRoot) {
       streetRoot = {
         power: powerG, furniture: furnitureG, parking: parkingG, barriers: barriersG, sidewalks: sidewalksG,
         signals: signalsG, stopbars: stopbarsG, blades: bladesG, crosswalks: crosswalksG, arrows: arrowsG, kit: kitG,
       }
+      furnitureG.group.add(roadside)
       group.add(powerG.group, furnitureG.group, parkingG.group, barriersG.group, sidewalksG.group, signalsG.group, stopbarsG.group, bladesG.group, kitG.group)
     } else {
       streetRoot.kit.group.add(kitG.group)

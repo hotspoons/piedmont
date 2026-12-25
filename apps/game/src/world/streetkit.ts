@@ -15,6 +15,8 @@
 //
 // Night: the lamp globes and the Metro pylons' caps glow with the windows' own night level
 // (visuals/windows.ts `uWindowNight`), so one dial moves the whole street.
+import { globeLamp } from './roadside'
+import type { Lamp } from '../visuals/lightgrid'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Manifest } from './site'
@@ -80,8 +82,8 @@ function shapes(): { solid: Record<string, THREE.BufferGeometry>; glow: Record<s
   const solid: Record<string, THREE.BufferGeometry> = {}
   const glow: Record<string, THREE.BufferGeometry> = {}
   // a Washington-style post lamp: a fluted pole, a collar, a globe on top (the globe glows)
-  solid.lamp = merge([cyl(0.09, 3.6, IRON, 0, 0, 0, 10, 0.07), cyl(0.16, 0.25, IRON, 0, 3.55), cyl(0.2, 0.08, IRON, 0, 0, 0, 10)])
-  glow.lamp = ball(0.3, GLOBE, 0, 4.05, 0)
+  solid.lamp = globeLamp().solid
+  glow.lamp = globeLamp().glass
   // a park bench: two cast ends, slats, a back
   solid.bench = merge([
     box(1.8, 0.05, 0.45, WOOD, 0, 0.42, 0), box(1.8, 0.4, 0.04, WOOD, 0, 0.5, 0.2),
@@ -142,6 +144,8 @@ export interface StreetKitResult {
   /** how many of each kind stood, and how many kinds had no shape (trees, shrubs, kerbs, stations… by design) */
   counts: Record<string, number>
   skipped: Record<string, number>
+  /** the light each standing lamp throws, for visuals/lightgrid.ts */
+  lamps: Lamp[]
 }
 
 /**
@@ -153,8 +157,9 @@ export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: numb
   group.name = 'streetkit'
   const counts: Record<string, number> = {}
   const skipped: Record<string, number> = {}
+  const lamps: Lamp[] = []
   const pts = manifest.street ?? []
-  if (!pts.length) return { group, counts, skipped }
+  if (!pts.length) return { group, counts, skipped, lamps }
   const byShape = new Map<string, StreetPoint[]>()
   for (const p of pts) {
     const shape = SHAPE[p.kind]
@@ -184,9 +189,11 @@ export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: numb
       const yaw = Number.isFinite(dir) ? -(dir * Math.PI) / 180 : hashYaw(p.id)
       q.setFromAxisAngle(up, yaw)
       // a tagged height scales the pole kinds; the rest stand as built
-      const sy = (shape === 'lamp' || shape === 'flagpole' || shape === 'bus_stop') && p.h_m && p.h_m > 1 ? p.h_m / (shape === 'lamp' ? 4.3 : shape === 'flagpole' ? 9 : 2.8) : 1
+      const sy = (shape === 'lamp' || shape === 'flagpole' || shape === 'bus_stop') && p.h_m && p.h_m > 1 ? p.h_m / (shape === 'lamp' ? 4.76 : shape === 'flagpole' ? 9 : 2.8) : 1
       s.set(1, sy, 1)
       pos.set(x, y, z)
+      // a globe: every way at once, warm, about a third of a cobra head's throw
+      if (shape === 'lamp') lamps.push({ x, y: y + 4.32 * sy, z, r: 72, g: 57, b: 38, range: 26 })
       m.compose(pos, q, s)
       mesh.setMatrixAt(i, m)
       glowMesh?.setMatrixAt(i, m)
@@ -201,5 +208,5 @@ export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: numb
       group.add(im)
     }
   }
-  return { group, counts, skipped }
+  return { group, counts, skipped, lamps }
 }
