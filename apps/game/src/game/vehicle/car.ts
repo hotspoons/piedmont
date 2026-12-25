@@ -650,7 +650,7 @@ export class Car {
     }
     const tailOn = v > 0.02 && T.TAILLIGHT > 0.001 && tailReal
     for (const b of this.activeTailBeams()) {
-      b.intensity = v * 140 * T.TAILLIGHT * (b === this.mergedTailBeam ? 2 : 1)
+      b.intensity = v * 55 * T.TAILLIGHT * (b === this.mergedTailBeam ? 2 : 1)
       // The pair's 1.5 m cutoff lands right where the merged lamp's map fades out, and at a grazing
       // chase angle that window is a dead-straight line across the road (Rich, 2026-10-05). The two
       // real spots mask it by overlapping; the single merged one has nothing to, so its cutoff sits

@@ -160,8 +160,10 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
         if (v > 0.06 && v < 0.33 && z < s.halfW * 0.62) part = 'trim'
         if (v > 0.56 && v < 0.8 && z < s.halfW * 0.3) part = 'trim'
       }
-      if (nx > 0.12 && v > 0.56 && v < 0.9 && z > s.halfW * 0.5 && x > s.halfL - 0.4) part = 'head'
-      if (nx < -0.12 && v > 0.56 && v < 0.9 && z > s.halfW * 0.42 && x < -s.halfL + 0.3) part = 'tail'
+      if (nx > 0.12 && v > 0.69 && v < 0.9 && z > s.halfW * 0.5 && x > s.halfL - 0.4) part = 'head'
+      // a black panel across the tail, with the lamps and the plate in it
+      if (nx < -0.05 && v > 0.56 && v < 0.93 && x < -s.halfL + 0.32) part = 'trim'
+      if (nx < -0.12 && v > 0.69 && v < 0.88 && z > s.halfW * 0.4 && x < -s.halfL + 0.3) part = 'tail'
       if (nx < -0.5 && v > 0.56 && v < 0.82 && z < s.halfW * 0.27 && y > 0.3) part = 'plate'
       if (nx < -0.5 && v < 0.2 && z < s.halfW * 0.72) part = 'trim'
       quad(part, at(j, i), at(j + 1, i), at(j + 1, i + 1), at(j, i + 1))

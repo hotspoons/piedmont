@@ -2964,9 +2964,9 @@ function startPose(): { x: number; z: number; yaw: number; point: Point | null }
     const side = p.dir.clone().cross(up).multiplyScalar(off)
     return { x: p.pos.x + side.x, z: p.pos.z + side.z, yaw: Math.atan2(p.dir.z, p.dir.x), point: null }
   }
-  for (const ds of [0, 8, -8, 16, -16, 30, -30, 50, -50, 80, -80]) for (const off of [1.83, 2.8, 4, 5.5, 7.5, 10, 0.5]) {
+  for (const room of [2.6, 1.3]) for (const ds of [0, 8, -8, 16, -16, 30, -30, 50, -50, 80, -80]) for (const off of [1.83, 2.8, 4, 5.5, 7.5, 10, 0.5]) {
     const at = put(ds, off)
-    if (site!.edgeDistance(at.x, at.z) < -1.3 && !site!.treesNear(at.x, at.z, 3).length) return at
+    if (site!.edgeDistance(at.x, at.z) < -room && !site!.treesNear(at.x, at.z, 3).length) return at
   }
   return put(0, 1.83)
 }
