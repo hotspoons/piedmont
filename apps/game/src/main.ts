@@ -4070,6 +4070,8 @@ interface Stance {
   car?: { p: number[]; yaw: number; speed: number; look: number[] }
   layers: Record<string, boolean>
   lite: boolean
+  /** the world's clock, ms: a shared frame is also its light. A reload's resume point leaves it out */
+  clock?: number
 }
 function captureStance(): Stance | null {
   if (!site) return null
@@ -4128,6 +4130,7 @@ function stanceUrl(st: Stance): string {
   })
 }
 function applyStance(st: Stance) {
+  if (typeof st.clock === 'number' && Number.isFinite(st.clock)) { worldClock.ms = st.clock; applySky(season) }
   ui.setLayers(st.layers)
   applyLayers()
   if (st.style && isStyle(st.style) && st.style !== style) setStyle(st.style)
@@ -4175,7 +4178,7 @@ function clearStanceParam(): void {
 async function copyStance() {
   const st = captureStance()
   if (!st) return
-  const link = stanceUrl(st)
+  const link = stanceUrl({ ...st, clock: Math.round(worldClock.ms) })
   // The clipboard only. This used to also rewrite the address bar, so the page's own URL changed
   // under you every time you pressed C — Rich: "copy a link to this view replaces the URL for no
   // reason" (2026-09-26). The address bar is left alone; if the clipboard is blocked the link is
