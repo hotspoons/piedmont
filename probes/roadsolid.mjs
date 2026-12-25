@@ -30,6 +30,8 @@ const open = async () => {
   page.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 300)))
   await page.goto(`${URL0}index.html#${site}?lite=1`, { waitUntil: 'load', timeout: 120000 })
   await page.waitForFunction(() => !!window.piedmont?.site && !!window.piedmont.physics, null, { timeout: 600000 })
+  // it measures meshes, not pixels: a software renderer spent over a minute on the first frame's shaders
+  await page.evaluate(() => { const r = window.piedmont.renderer; r.render = () => {}; r.compileAsync = async () => {}; r.compile = () => new Set() })
   return page
 }
 const pages = await Promise.all(Array.from({ length: JOBS }, open))
