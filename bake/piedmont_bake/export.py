@@ -176,9 +176,15 @@ def _smooth_on_line(raw, sigma: float = 15.0, max_dev: float = 1.5):
     short of the road they join. The line is smoothed in pieces between its hairpins, and every
     hairpin vertex stays where OSM put it. One output point per input point, always: `AlongTrack`
     depends on it.
+
+    A CORNER GETS A NARROWER GAUSSIAN, NOT A CLAMP. Pulling a bend back to `max_dev` puts a run of
+    points at exactly that distance from the raw line, which is the raw corner again, moved in by
+    1.5 m, and every painted line broke on it. So sigma is cut around a bend until the bend fits
+    inside `max_dev` by itself; the pull is left as the guard.
     """
     import numpy as np
-    from scipy.ndimage import gaussian_filter1d
+    from scipy.ndimage import gaussian_filter1d, minimum_filter1d
+    import shapely
     from shapely.geometry import LineString, Point
 
     if len(raw) < 4:
@@ -193,9 +199,27 @@ def _smooth_on_line(raw, sigma: float = 15.0, max_dev: float = 1.5):
         # leaves a 12 m chord into the junction with every height beside it read that far out.
         pad = int(4 * sigma)
         ext = np.pad(np.asarray(raw, dtype=float)[a : b + 1], ((pad, pad), (0, 0)), mode="reflect", reflect_type="odd")
-        sm[a : b + 1] = gaussian_filter1d(ext, sigma, axis=0, mode="nearest")[pad:-pad]
         # each piece is held to ITS OWN leg: the other leg of a hairpin is not this road
         line = LineString(raw[a : b + 1])
+        # a stack of gaussians, and per point the widest one that stays on the road
+        sig = [sigma * 0.8**k for k in range(14)]
+        stack = np.stack([gaussian_filter1d(ext, q, axis=0, mode="nearest")[pad:-pad] for q in sig])
+        level = np.zeros(b - a + 1)
+        todo = np.arange(b - a + 1)
+        for k in range(len(sig)):
+            todo = todo[shapely.distance(shapely.points(stack[k][todo]), line) > 0.9 * max_dev]
+            if not len(todo):
+                break
+            level[todo] = k + 1
+        if level.any():
+            # the width eases from one to the other, over the reach of the wide one
+            width = sigma * 0.8 ** np.minimum(level, len(sig) - 1)
+            width = np.pad(width, pad, mode="edge")
+            width = gaussian_filter1d(minimum_filter1d(width, int(2 * sigma) | 1), sigma / 2, mode="nearest")[pad:-pad]
+            level = np.clip(np.log(width / sigma) / np.log(0.8), 0, len(sig) - 1)
+        lo = np.minimum(level.astype(int), len(sig) - 2)
+        f, i = (level - lo)[:, None], np.arange(b - a + 1)
+        sm[a : b + 1] = stack[lo, i] * (1 - f) + stack[lo + 1, i] * f
         for i in range(a, b + 1):
             if i in (a, b):
                 sm[i] = raw[i]

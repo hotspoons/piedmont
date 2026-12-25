@@ -50,14 +50,33 @@ export function rampFor(c: Colours, season: Season, evergreen: boolean): Ramp {
   return c.leaf
 }
 
-export function writeRow(row: number, c: Colours, leaf: Ramp, dry = 0): void {
+const toLinear = (v: number) => (v /= 255) <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+const toByte = (v: number) => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055)
+
+/**
+ * The catalogue's leaves were picked by eye off sunlit photographs, so they hold the sun already: two to
+ * four times what a leaf reflects, and too pure. A broadleaf in summer gives back about 0.05, 0.09, 0.03.
+ * This brings a green there, keeps one species lighter than the next, and touches a turned leaf less
+ * (there is no chlorophyll left in it to eat the light).
+ */
+export function leafTone(srgb: number[], amount = 1): number[] {
+  const c = srgb.map(toLinear), l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+  if (l < 1e-5) return srgb
+  const green = Math.min(1, Math.max(0, ((c[1] - c[0]) / Math.max(c[1], 1e-5)) * 2.6))
+  const dull = 0.077 * Math.pow(l / 0.13, 0.62), to = Math.min(l, dull + (l * 0.72 - dull) * (1 - green))
+  const grey = 0.12 + 0.08 * green
+  return c.map((v, i) => srgb[i] + (toByte(to * (v / l + (1 - v / l) * grey)) - srgb[i]) * amount)
+}
+
+/** `tone`: how far to bring the leaves to what a leaf reflects (blades are matched to the ground they stand on) */
+export function writeRow(row: number, c: Colours, leaf: Ramp, dry = 0, tone = 1): void {
   const put = (x: number, v: number[]) => {
     const o = (row * PAL_W + x) * 4
     data[o] = v[0]; data[o + 1] = v[1]; data[o + 2] = v[2]; data[o + 3] = 255
   }
   // a filtered edge between leaf and wood reads the flower's texels for a pixel: with no flower they must be neither
-  const l = leaf.map(rgb), w = c.wood.map(rgb), fl = c.flower === undefined ? mix(rgb(leaf[1]), rgb(c.wood[1]), 0.4) : rgb(c.flower), straw = rgb(0xb09a62)
-  for (let x = 0; x < LEAF_N; x++) put(x, mix(ramp(l, x / (LEAF_N - 1)), straw, dry))
+  const l = leaf.map(rgb), w = c.wood.map(rgb), fl = c.flower === undefined ? mix(leafTone(rgb(leaf[1]), tone), rgb(c.wood[1]), 0.4) : rgb(c.flower), straw = rgb(0xb09a62)
+  for (let x = 0; x < LEAF_N; x++) put(x, mix(leafTone(ramp(l, x / (LEAF_N - 1)), tone), straw, dry))
   for (let x = FLOWER_AT; x < WOOD_AT; x++) put(x, mix(mix(fl.map((v) => v * 0.62), fl, (x - FLOWER_AT) / 15), straw, Math.min(1, dry * 1.3)))
   // first half of the wood: dark to light; second half: the same toward the patch colour
   for (let x = 0; x < 8; x++) put(WOOD_AT + x, mix(w[0], w[1], x / 7))

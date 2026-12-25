@@ -233,7 +233,7 @@ export function kerbSpots(r: KerbRoad, env: KerbEnv, s0: number, s1: number, sha
       const seed = frac(Math.sin(n * 12.9898 + side * 4.1 + r.len * 0.731 + r.id.length * 3.3) * 43758.5453)
       if (seed > full) continue
       const half = r.half(s)
-      if (half < (r.urban ? 4.4 : 3.6)) continue
+      if (half < (r.urban ? 5 : 3.6)) continue
       const { pos, dir } = r.at(s)
       const l = Math.hypot(dir.x, dir.z) || 1
       const dx = dir.x / l, dz = dir.z / l

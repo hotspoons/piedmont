@@ -1,7 +1,7 @@
 // The year of the trees: right on the day it was drawn for, and never a jump.
 import { describe, expect, it } from 'vitest'
 import { BY_ID, SPECIES } from '../src/flora/catalog'
-import { dayOfYear, leavesOn, SEASON_DAY, yearShift } from '../src/flora/phenology'
+import { dayOfYear, plantDay, leavesOn, SEASON_DAY, yearShift } from '../src/flora/phenology'
 
 const on = (id: string, day: number, shift?: { autumn: number; spring: number }) => { const s = BY_ID.get(id)!; return leavesOn(id, s.colours, s.evergreen, day, shift) }
 /** mean red minus green of the ramp: below zero is a green tree */
@@ -29,6 +29,13 @@ describe('phenology', () => {
       expect(Math.abs(a.share - b.share), `${s.id} ${d}`).toBeLessThan(0.12)
       a.ramp.forEach((h, i) => { for (const k of [16, 8, 0]) expect(Math.abs(((h >> k) & 255) - ((b.ramp[i] >> k) & 255)), `${s.id} ${d}`).toBeLessThan(26) })
     }
+  })
+  it('plants follow the date from April to 1 November and hold 22 October outside it', () => {
+    const held = dayOfYear('2026-10-22')
+    for (const d of ['2026-11-02', '2026-12-25', '2026-01-01', '2026-03-31', '2026-04-24']) expect(plantDay(d, false), d).toBe(held)
+    for (const d of ['2026-04-25', '2026-07-04', '2026-10-18', '2026-11-01']) expect(plantDay(d, false), d).toBe(dayOfYear(d))
+    expect(plantDay('2028-02-29', false)).toBe(dayOfYear('2028-10-22'))
+    for (const d of ['2026-12-25', '2026-01-20', '2026-06-01']) expect(plantDay(d, true), d).toBe(dayOfYear(d))
   })
   it('the north turns first', () => {
     const maine = yearShift(44.3, null)

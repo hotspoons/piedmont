@@ -122,6 +122,8 @@ export async function buildStrip(
   const edge = new Float32Array(nS * nL)
   const canopy = new Float32Array(nS * nL)
   const paved = new Float32Array(nS * nL)
+  /** the un-lifted ground before it dips under the asphalt */
+  const flat = new Float32Array(nS * nL)
   /** the un-lifted ground height: the pavement edge face (below) starts from this */
   const baseY = new Float32Array(nS * nL)
   const up = new THREE.Vector3(0, 1, 0)
@@ -162,6 +164,7 @@ export async function buildStrip(
       // UNDER THE ASPHALT IT DIPS OUT OF THE WAY. Two metres between vertices is too coarse to follow a
       // side road ramping to a through road's edge, and the chord came up through the lane by a hand's
       // breadth. Nobody sees this ground; from the kerb out it is where it was.
+      flat[k] = base
       base -= 0.2 * THREE.MathUtils.smoothstep(-e.d, 0.2, 1.5)
       baseY[k] = base
       // GRASS LIP. The mown/rough turf stands proud of the pavement: real mown grass beside asphalt
@@ -172,7 +175,8 @@ export async function buildStrip(
       // BUILD-TIME, and the height is grassLipM() so the step tracks the grass-height dials.
       const y = base + lipM * Math.max(0, Math.min(1, e.d / liftRamp))
       pos[k * 3] = x
-      pos[k * 3 + 1] = y
+      // paving is drawn at the kerb's full height right up to its edge: the cut cells below end there
+      pos[k * 3 + 1] = pavedAt && e.d > 0 ? base + lipM : y
       pos[k * 3 + 2] = z
       if (e.d > edgeLimit) dead[k] = 1
       if (mineAt && !mineAt(x, z, e)) mine[k] = 0
@@ -190,6 +194,8 @@ export async function buildStrip(
     if (budget) await budget.tick()
   }
   const drawn = mineAt ? new Uint8Array(nS * nL) : null
+  /** a city street's cells that the kerb runs through (or may), to be cut along it */
+  const kerbCells: number[] = []
   const idxAll = new Uint32Array((nS - 1) * (nL - 1) * 6)
   let n = 0
   for (let i = 0; i < nS - 1; i++) {
@@ -200,6 +206,11 @@ export async function buildStrip(
       if (mineAt) {
         if (!(mine[a] || mine[b] || mine[c] || mine[d])) continue
         drawn![a] = drawn![b] = drawn![c] = drawn![d] = 1
+      }
+      if (pavedAt) {
+        const lo = Math.min(edge[a], edge[b], edge[c], edge[d]), hi = Math.max(edge[a], edge[b], edge[c], edge[d])
+        // a median narrower than a cell has every corner in the road
+        if (lo < 0.12 && hi > -1.5) { kerbCells.push(i, j); continue }
       }
       // WINDING. b is one step along `side` (= dir × up) and c is one step along `dir`, so
       // (a, c, b) has normal dir × side = −up: the sheet's front faces pointed DOWN. The material
@@ -453,13 +464,17 @@ export async function buildStrip(
   // to the next strip column, so the strip's own ramp is hidden underneath. It shares the strip's
   // material, so it is the same turf texture, tint, weather and light. Emitted with both windings:
   // the face is thin and the material is FrontSide, so this avoids a per-side winding guess.
-  if (lipM > 0) {
+  if (kerbCells.length) {
+    const cut = await cutAtKerb(kerbCells)
+    if (cut) mesh.add(cut)
+  }
+  if (lipM > 0 && !pavedAt) {
     const fp: number[] = []
     const fuv: number[] = []
     const fn: number[] = []
     const fe: number[] = []
     const fc: number[] = []
-    const fpv: number[] = [] // aPaved: the lip is a kerb face on a city street
+    const fpv: number[] = [] // aPaved: a city street has no turf lip, it is cut at its kerb
     const fi: number[] = []
     const lift0 = lipM
     // The face is the crisp lip: a near-vertical run from the pavement edge up to the turf. Keep it
@@ -475,7 +490,7 @@ export async function buildStrip(
       const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453
       return s - Math.floor(s)
     }
-    const cross = (i: number, j: number): { x: number; y: number; z: number; ox: number; oz: number; h: number } | null => {
+    const cross = (i: number, j: number): { x: number; y: number; z: number; ox: number; oz: number; h: number; out: number } | null => {
       const k0 = i * nL + (j - 1), k1 = i * nL + j
       if (dead[k0] || dead[k1]) return null
       const d0 = edge[k0], d1 = edge[k1]
@@ -488,9 +503,14 @@ export async function buildStrip(
       const o0 = origins[i], sd = sides[i]
       // a per-crossing height jitter so the lip is TORN, not ruled: the last row of turf reads as
       // blades defining the edge. 1.0…1.35, never below 1, so the shelf can never sink under the strip.
-      // Paving has no blades: torn, it stood five centimetres over its own kerb in saw teeth.
-      const h = pavedAt ? 1 : 1.0 + 0.35 * hash2(i * 1.37 + (sgn > 0 ? 0.0 : 51.7), j * 2.11)
+      const h = 1.0 + 0.35 * hash2(i * 1.37 + (sgn > 0 ? 0.0 : 51.7), j * 2.11)
+      // THE SHELF STOPS AT THE NEXT KERB. On a median's tip the other carriageway is closer than the
+      // shelf is wide, and it lay across that road's lane.
+      const cx = o0.x + sd.x * o, cz = o0.z + sd.z * o
+      let out = shelfOut
+      while (out > run && edgeAt(cx + sd.x * sgn * out, cz + sd.z * sgn * out).d < 0.05) out -= 0.4
       return {
+        out: Math.max(run, out),
         x: o0.x + sd.x * o,
         y: baseY[k0] * (1 - f) + baseY[k1] * f,
         z: o0.z + sd.z * o,
@@ -511,7 +531,7 @@ export async function buildStrip(
       fn.push(nx, ny, nz)
       fe.push(0)
       fc.push(0)
-      fpv.push(pavedAt ? 1 : 0)
+      fpv.push(0)
       return vi
     }
     // The lip's normal is kept CLOSE TO UP on purpose. The ground shader is triplanar: it blends the
@@ -536,8 +556,8 @@ export async function buildStrip(
         const b = push(c0.x + c0.ox * run, c0.y + l0, c0.z + c0.oz * run, 0, 1, 0)
         const e = push(c1.x, c1.y, c1.z, n1[0], n1[1], n1[2])
         const f = push(c1.x + c1.ox * run, c1.y + l1, c1.z + c1.oz * run, 0, 1, 0)
-        const g = push(c0.x + c0.ox * shelfOut, c0.y + l0 + shelfUp, c0.z + c0.oz * shelfOut, 0, 1, 0)
-        const h = push(c1.x + c1.ox * shelfOut, c1.y + l1 + shelfUp, c1.z + c1.oz * shelfOut, 0, 1, 0)
+        const g = push(c0.x + c0.ox * c0.out, c0.y + l0 + shelfUp, c0.z + c0.oz * c0.out, 0, 1, 0)
+        const h = push(c1.x + c1.ox * c1.out, c1.y + l1 + shelfUp, c1.z + c1.oz * c1.out, 0, 1, 0)
         // BOTH WINDINGS. The material is FrontSide and which way the face looks depends on which side
         // of the carriageway the edge is on, so picking one winding culled the lip on one side of
         // every divided highway. The extra triangles are hidden back-faces.
@@ -578,6 +598,85 @@ export async function buildStrip(
   // behind you.
   mesh.frustumCulled = true
   geo.computeBoundingSphere()
+
+  /**
+   * THE PAVING ENDS AT THE KERB, not near it. A cell the pavement's edge runs through is split finer,
+   * asked again how far each point is from the asphalt, and cut along the zero: flat paving on one side,
+   * nothing on the other. Whole cells hung from the kerb's height down over the gutter, and the shelves
+   * that hid it lay over one another in steps wherever a median drew to a point.
+   */
+  async function cutAtKerb(cells: number[]): Promise<THREE.Mesh | null> {
+    const N = 3
+    /** under the kerb's top, which reaches from 2 to 20 cm out: the two are level, and paving that ran to the edge fought it */
+    const UNDER = 0.12
+    const fp: number[] = [], fuv: number[] = [], fn: number[] = [], fe: number[] = [], fc: number[] = [], fpv: number[] = [], fi: number[] = []
+    /** x, z, un-lifted height, distance past the edge, paved, canopy */
+    type P = [number, number, number, number, number, number]
+    const put = (q: P, y: number, n: THREE.Vector3Tuple): number => {
+      fp.push(q[0], y, q[1]); fn.push(...n)
+      fuv.push((q[0] - bx0) / (bx1 - bx0), (-q[1] - by0) / (by1 - by0))
+      fe.push(Math.max(0, q[3])); fpv.push(q[4]); fc.push(q[5])
+      return fp.length / 3 - 1
+    }
+    const mix = (a: P, b: P, t: number): P => a.map((v, i) => v + (b[i] - v) * t) as P
+    for (let m = 0; m < cells.length; m += 2) {
+      const i = cells[m], j = cells[m + 1]
+      const ks = [i * nL + j, i * nL + j + 1, (i + 1) * nL + j, (i + 1) * nL + j + 1]
+      const corner = ks.map((q): P => [pos[q * 3], pos[q * 3 + 2], flat[q], edge[q] - UNDER, paved[q], canopy[q]])
+      /** a side whose two corners both stand clear of the road is shared with a whole cell: stay on its line */
+      const whole = (p: number, q: number) => edge[ks[p]] >= UNDER && edge[ks[q]] >= UNDER
+      const g: P[] = []
+      for (let u = 0; u <= N; u++) for (let v = 0; v <= N; v++) {
+        const q = mix(mix(corner[0], corner[1], v / N), mix(corner[2], corner[3], v / N), u / N)
+        const isCorner = (u === 0 || u === N) && (v === 0 || v === N)
+        const shared = (u === 0 && whole(0, 1)) || (u === N && whole(2, 3)) || (v === 0 && whole(0, 2)) || (v === N && whole(1, 3))
+        if (!isCorner) {
+          const e = edgeAt(q[0], q[1])
+          q[3] = e.d - UNDER
+          if (e.d < verge.lo && !shared) q[2] = e.y - 0.02
+        }
+        g.push(q)
+      }
+      const tri = (a: P, b: P, c: P) => {
+        const poly: P[] = [], rim: P[] = []
+        const t = [a, b, c]
+        for (let w = 0; w < 3; w++) {
+          const p = t[w], q = t[(w + 1) % 3]
+          if (p[3] >= 0) poly.push(p)
+          if (p[3] >= 0 !== q[3] >= 0) { const x = mix(p, q, p[3] / (p[3] - q[3])); poly.push(x); rim.push(x) }
+        }
+        if (poly.length < 3) return
+        const v = poly.map((q) => put(q, q[2] + lipM, [0, 1, 0]))
+        for (let w = 1; w + 1 < v.length; w++) fi.push(v[0], v[w], v[w + 1])
+        if (rim.length < 2) return
+        // the face under the rim, both ways round (as the turf lip is)
+        const f = [put(rim[0], rim[0][2], [0, 1, 0]), put(rim[0], rim[0][2] + lipM, [0, 1, 0]), put(rim[1], rim[1][2], [0, 1, 0]), put(rim[1], rim[1][2] + lipM, [0, 1, 0])]
+        fi.push(f[0], f[2], f[3], f[0], f[3], f[1], f[0], f[1], f[3], f[0], f[3], f[2])
+      }
+      for (let u = 0; u < N; u++) for (let v = 0; v < N; v++) {
+        const a = g[u * (N + 1) + v], b = g[u * (N + 1) + v + 1], c = g[(u + 1) * (N + 1) + v], d = g[(u + 1) * (N + 1) + v + 1]
+        tri(a, b, c); tri(b, d, c)
+      }
+      // and a floor under the whole cell: where two lengths of road meet a few centimetres apart in
+      // height, the slot between them looked out on the sky
+      const f = corner.map((q) => put(q, q[2] - 0.1, [0, 1, 0]))
+      fi.push(f[0], f[1], f[2], f[1], f[3], f[2])
+      if (budget) await budget.tick()
+    }
+    if (!fi.length) return null
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(fp, 3))
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(fn, 3))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(fuv, 2))
+    g.setAttribute('aEdge', new THREE.Float32BufferAttribute(fe, 1))
+    g.setAttribute('aCanopy', new THREE.Float32BufferAttribute(fc, 1))
+    g.setAttribute('aPaved', new THREE.Float32BufferAttribute(fpv, 1))
+    g.setIndex(fi)
+    const out = new THREE.Mesh(g, mat)
+    out.name = 'strip:edge'
+    out.receiveShadow = true
+    return out
+  }
 
   // height lookup: nearest station by projecting onto the spine polyline (origins every `along`).
   // `lat` comes back too, because the sink taper below needs to know how near the rim we are.

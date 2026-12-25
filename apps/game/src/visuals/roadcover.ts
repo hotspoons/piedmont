@@ -49,6 +49,8 @@ export const roadClipUniforms = {
    */
   uRoadCoverCeil: { value: 2.5 as number },
   uGroundCeil: { value: 2.5 as number },
+  /** and how far below a surface something still counts as on it */
+  uGroundSill: { value: 1.2 as number },
   /**
    * THE DETAILED GROUND, a second and wider mask. Red is the lowest height of ANY fine surface at
    * that spot (a road, its verge strip, a car park, a walk), green the lowest HARD one (all but the
@@ -95,8 +97,9 @@ uniform vec4 uGroundRect;
 uniform vec4 uGroundFar;
 uniform float uGroundRef;
 uniform float uGroundCeil;
+uniform float uGroundSill;
 const vec2 GROUND_ATLAS = vec2(1.0, ${(TEX / (TEX + FAR_TEX)).toFixed(8)});
-bool groundIn(float h, float y) { return h < 9000.0 && y > h - 1.2 && y < h + uGroundCeil; }
+bool groundIn(float h, float y) { return h < 9000.0 && y > h - uGroundSill && y < h + uGroundCeil; }
 // Cut only what would come UP THROUGH the finer ground. What lies under it is hidden by it, except at
 // its rim: a car park or a strip has no side wall, and where the earth was cut from beneath one, the sky
 // showed under its edge from anywhere low. The lowest of the four readings is the slope's allowance.
@@ -138,7 +141,7 @@ bool hardCovered(vec3 world) {
 // the four texels round the spot and blended, the answer runs straight along a straight edge.
 float roadTexel(ivec2 c, float y) {
   float s = texelFetch(uRoadCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).r;
-  return s < 9000.0 && y > s - 2001.2 && y < s - 2000.0 + uRoadCoverCeil ? 1.0 : 0.0;
+  return s < 9000.0 && y > s - 2000.0 - uGroundSill && y < s - 2000.0 + uRoadCoverCeil ? 1.0 : 0.0;
 }
 float roadCoverage(vec3 world) {
   if (uRoadCoverOn < 0.5) return 0.0;
@@ -210,7 +213,9 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground: boolean 
     // A ceiling of its own: the shared 80 is for foliage. Assigning a fresh object (not mutating
     // the shared one) keeps terrain at its tight band while trunks and crowns keep the wide one.
     shader.uniforms.uRoadCoverCeil = { value: ceil }
-    if (ground) shader.uniforms.uGroundCeil = { value: groundCeil }
+    // ground that lies UNDER a surface hides nothing, and seen past the surface's edge it is what keeps
+    // the sky out: only what stands at its height or over it goes
+    if (ground) Object.assign(shader.uniforms, { uGroundCeil: { value: groundCeil }, uGroundSill: { value: 0.03 } })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${ROAD_VERTEX}`)

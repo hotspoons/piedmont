@@ -509,6 +509,15 @@ export class PyramidStream {
     }
   }
 
+  /** the height of the ground as drawn at a place in cells (lod/sheetcover.ts), or null where no tile is */
+  drawnAt(cx: number, cy: number): number | null {
+    const z = this.cover.levelAt(cx, cy)
+    if (z < 0) return null
+    const s = 2 ** (this.cover.zmax - z), x = (cx + this.cover.x0) / s, y = (cy + this.cover.y0) / s
+    const h = this.held.get(`${z}/${Math.floor(x)}/${Math.floor(y)}`)
+    return h ? latticeHeight(h.lattice, x - Math.floor(x), y - Math.floor(y)) : null
+  }
+
   /** the drawn height next door to a tile's edge at (u, v), or null where no tile is */
   private beside(h: Held, cx: number, cy: number, k: number, u: number, v: number): number | null {
     // half a thousandth of a cell outside: across the edge, in the neighbour's own square
