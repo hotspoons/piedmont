@@ -1,12 +1,32 @@
 // The rules the seamless hand-over rests on, and that the buffers behind them always hold enough.
 import { describe, expect, it } from 'vitest'
 import { BY_ID } from '../src/flora/catalog'
-import { boxSees, bucketFor, BUCKETS, EDGE, keepAt, LOD, meshShare, noteShadowBox, plantHash, shadowKeep, shadowShare } from '../src/flora/lodmath'
+import { boxSees, bucketFor, BUCKETS, CARD, EDGE, FADE_S, fadeShare, HYSTERESIS, keepAt, LOD, MESH, noteShadowBox, plantHash, shadowKeep, stepFade, SWAP } from '../src/flora/lodmath'
 import { growPlant, SHRUB_DETAIL } from '../src/flora/treegen'
 
 describe('plant detail', () => {
   it('never jumps: 1 % of distance moves nothing by more than a few percent', () => {
-    for (let p = 5; p < 200; p *= 1.01) for (const f of [keepAt, meshShare, shadowShare, shadowKeep]) expect(Math.abs(f(p * 1.01) - f(p))).toBeLessThan(0.06)
+    for (let p = 5; p < 200; p *= 1.01) for (const f of [keepAt, shadowKeep]) expect(Math.abs(f(p * 1.01) - f(p))).toBeLessThan(0.06)
+  })
+  it('a tree is wholly a mesh or wholly a card half a second after the eye stops, wherever it stops', () => {
+    for (let p = 5; p < 40; p *= 1.01) for (const from of [CARD, MESH]) {
+      const s = stepFade(from, p, 20)
+      expect(stepFade(s, p, 20 + FADE_S)).toBe(s)
+      expect([0, 1]).toContain(fadeShare(s, 20 + FADE_S + 1e-9))
+    }
+  })
+  it('a hand-over never jumps, even one that turns back half-way', () => {
+    let s: number = CARD, was = 0
+    for (let k = 0; k < 400; k++) {
+      const now = 20 + k / 60, p = SWAP * (1 + 0.3 * Math.sin(k / 9))
+      s = stepFade(s, p, now)
+      const share = fadeShare(s, now)
+      expect(Math.abs(share - was)).toBeLessThan(0.06)
+      was = share
+    }
+  })
+  it('a wobble inside the hysteresis changes nothing', () => {
+    for (const from of [CARD, MESH]) for (const k of [-0.9, 0.9]) expect(stepFade(from, SWAP * (1 + k * HYSTERESIS), 20)).toBe(from)
   })
   it('a bucket holds every card still on show, and the last one is used', () => {
     for (let p = 5; p < 200; p *= 1.01) for (const k of [keepAt(p), shadowKeep(p)]) expect(BUCKETS[bucketFor(k)]).toBeGreaterThanOrEqual(Math.min(1, k * (1 + EDGE)))

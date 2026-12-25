@@ -3823,6 +3823,7 @@ if (uLodOn > 0.5) {
       imp = new PlantImpostors(renderer, near.sources(), treeBudget, lite ? 128 : 256)
       impRef = imp
       trees.add(imp.mesh)
+      near.onHandOver = (i, stamp, cast) => imp!.handOver(i, stamp, cast)
       // every tree gets its impostor slot ONCE (slot = tree index); the near set only toggles
       const sizes = new Float32Array(treeBudget)
       /** slots whose card is parked: a spare tree past the draw radius */

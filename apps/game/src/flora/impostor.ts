@@ -11,12 +11,11 @@
 // elevations both pairs are blended.
 //
 // EVERY tree is always in this buffer. Which pixels it owns is decided in the shader from the same
-// pixels-per-metre and the same per-pixel threshold as the mesh, inverted, so nothing on the CPU
-// has to agree about who is drawn.
+// stamp (lodmath.ts, stepFade) and the same per-pixel threshold as the mesh, inverted.
 import * as THREE from 'three'
 import { injectLeafTranslucency } from '../visuals/leaves'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
-import { DITHER_GLSL, LOD_GLSL, noteShadowBox, SHADOW_SWAP } from './lodmath'
+import { DITHER_GLSL, LOD_GLSL, noteShadowBox } from './lodmath'
 import { PALETTE_GLSL } from './palette'
 import { plantGBuffer, plantUniforms, type PlantMaterials } from './plantmaterial'
 import type { Plant } from './treegen'
@@ -79,6 +78,10 @@ export class PlantImpostors {
   private readonly heights: number[] = []
   private readonly shape = Array.from({ length: MAX_VARIANTS }, () => new THREE.Vector4(1, 0, 1, 0))
   private readonly aInst: THREE.InstancedBufferAttribute
+  /** by tree: the hand-over in the picture, the one in the shadow maps, and where it is among the casters */
+  private readonly stamps: Float32Array
+  private readonly castStamps: Float32Array
+  private readonly castSlot: Int32Array
   private readonly uploads = new Uploads()
   /** what the photographs cannot hold: a crown's leaves shade each other, and a drawn leaf's rim is sharp.
    *  x light that reaches a leaf in another's shade, y and z the openness where sun starts and is whole, w coverage */
@@ -112,7 +115,10 @@ export class PlantImpostors {
     this.rebake(sources)
 
     const geo = new THREE.PlaneGeometry(2, 2)
-    /** variant, yaw, width against height, 0 */
+    this.stamps = new Float32Array(capacity)
+    this.castStamps = new Float32Array(capacity)
+    this.castSlot = new Int32Array(capacity).fill(-1)
+    /** variant, yaw, width against height, the stamp of its last hand-over */
     this.aInst = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
     geo.setAttribute('aInst', this.aInst)
     this.mesh = new THREE.InstancedMesh(geo, this.material(), capacity)
@@ -153,7 +159,7 @@ export class PlantImpostors {
       uniform float uCardsFrom;
       uniform vec3 uImpSun;
       varying vec2 vQuad;
-      varying vec4 vImp;      // row, hash, mesh share (after the far edge), metres of half a cell
+      varying vec4 vImp;      // row, hash, mesh share, metres of half a cell
       varying vec4 vView;     // yaw in cells, elevation ring, blend to the next, instance yaw
       varying vec3 vImpUp;
       varying vec3 vImpFwd;
@@ -162,15 +168,16 @@ export class PlantImpostors {
         vec3 org = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         float s = instanceMatrix[1].y;
         float h = plantHash(org.xz);
-        float share = plantMesh(plantPpm(org, h)${shadow ? ` * ${SHADOW_SWAP.toFixed(2)}` : ''});
+        float share = fadeShare(aInst.w);
         vec4 sh = uShape[int(aInst.x + 0.5)];
         float d = distance(uLodEye.xz, org.xz);
-        // the edge of the planted world is a dissolve too, each tree at its own distance
+        // at the edge of the planted world a tree shrinks away, each at its own distance
         float edge = 1.0 - smoothstep(uFarEdge * (0.84 + 0.08 * h), uFarEdge * (0.92 + 0.08 * h), d);
         gone = s < 1e-4 || edge <= 0.0 ? 1.0 : 0.0;
         ${shadow ? 'share *= 1.0 - uCardsFrom; if (share >= 0.999 || d > uShadowReach || edge < 0.5) gone = 1.0;' : 'if (share >= 0.999) gone = 1.0;'}
         // most of the buffer is not drawn in any one pass: leave before the trigonometry
         if (gone > 0.5) return org;
+        s *= edge;
         vec3 c = org + vec3(0.0, sh.y * s, 0.0);
         ${shadow ? 'vec3 to = normalize(uImpSun);' : 'vec3 to = normalize(cameraPosition - c);'}
         float flat_ = max(1e-3, length(to.xz));
@@ -182,7 +189,7 @@ export class PlantImpostors {
         float lo = min(1.0, floor(ring));
         float f = smoothstep(0.3, 0.75, ring - lo);
         vView = vec4((atan(to.x, to.z) - aInst.y) * ${(YAWS / (Math.PI * 2)).toFixed(6)}, lo, f, aInst.y);
-        vImp = vec4(aInst.x, h, ${shadow ? 'share' : '1.0 - (1.0 - share) * edge'}, sh.x * s);
+        vImp = vec4(aInst.x, h, share, sh.x * s);
         vQuad = position.xy;
         vImpUp = up;
         vImpFwd = to;
@@ -332,10 +339,13 @@ export class PlantImpostors {
     }
     const cm = this.casters.instanceMatrix, ca = this.casters.geometry.getAttribute('aInst') as THREE.InstancedBufferAttribute
     this.castN = 0
+    this.castSlot.fill(-1)
     for (let i = 0; i < n; i++) if (inside(i * 16)) {
       const at = this.castN++
       for (let q = 0; q < 16; q++) (cm.array as Float32Array)[at * 16 + q] = m[i * 16 + q]
-      for (let q = 0; q < 4; q++) (ca.array as Float32Array)[at * 4 + q] = a[i * 4 + q]
+      for (let q = 0; q < 3; q++) (ca.array as Float32Array)[at * 4 + q] = a[i * 4 + q]
+      ;(ca.array as Float32Array)[at * 4 + 3] = this.castStamps[i]
+      this.castSlot[i] = at
     }
     for (const [b, size] of [[cm, 16], [ca, 4]] as const) { b.clearUpdateRanges(); b.addUpdateRange(0, this.castN * size); b.needsUpdate = true }
   }
@@ -439,7 +449,7 @@ export class PlantImpostors {
     a.fill(0, o, o + 16)
     a[o] = a[o + 5] = a[o + 10] = s
     a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1
-    this.aInst.setXYZW(i, variant, yaw, wide, 0)
+    this.aInst.setXYZW(i, variant, yaw, wide, this.stamps[i])
   }
   place(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number) {
     this.set(i, x, y, z, h, variant, yaw, wide)
@@ -448,8 +458,27 @@ export class PlantImpostors {
     this.touch(i)
     this.aInst.needsUpdate = true
   }
-  private touch(i: number) {
-    this.castDirty = true
+  /** tree i began to change hands: in the picture, and in the shadow maps (world/trees.ts) */
+  handOver(i: number, stamp: number, cast: number) {
+    if (i >= this.stamps.length) return
+    if (this.stamps[i] !== stamp) {
+      this.stamps[i] = stamp
+      ;(this.aInst.array as Float32Array)[i * 4 + 3] = stamp
+      if (this.uploads.shouldRegister()) this.aInst.addUpdateRange(i * 4, 4)
+      this.touch(i, false)
+      this.aInst.needsUpdate = true
+    }
+    if (this.castStamps[i] === cast) return
+    this.castStamps[i] = cast
+    const at = this.castSlot[i]
+    if (at < 0) return
+    const ca = this.casters.geometry.getAttribute('aInst') as THREE.InstancedBufferAttribute
+    ;(ca.array as Float32Array)[at * 4 + 3] = cast
+    ca.addUpdateRange(at * 4, 4)
+    ca.needsUpdate = true
+  }
+  private touch(i: number, moved = true) {
+    if (moved) this.castDirty = true
     this.uploads.mark(i * 16, 16)
     if (this.uploads.shouldRegister()) this.mesh.instanceMatrix.addUpdateRange(i * 16, 16)
     this.mesh.instanceMatrix.needsUpdate = true
