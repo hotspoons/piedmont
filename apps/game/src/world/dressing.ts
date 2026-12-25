@@ -52,6 +52,8 @@ export interface Footprint {
   rect?: { w: number; d: number; yaw_deg: number } | null
   /** the ground at each corner of `ring` (footing.ts); level with the floor when it is not given */
   grounds?: number[]
+  /** where the driveway meets the house (drives.ts): null, no garage; not given, it is worked out here */
+  garage?: { wall: number; t: number; w: number } | null
   /** OSM building= value, when the bake kept one */
   kind?: string | null
 }
@@ -83,6 +85,7 @@ export interface DressingSite {
 
 /** paints a front door and a pair of shutters come in */
 const DOORS: [number, number, number][] = [[0.42, 0.12, 0.10], [0.12, 0.19, 0.30], [0.13, 0.13, 0.14], [0.36, 0.22, 0.14], [0.16, 0.27, 0.21], [0.82, 0.81, 0.77], [0.25, 0.36, 0.42]]
+const GARAGES: [number, number, number][] = [[0.36, 0.33, 0.29], [0.55, 0.50, 0.42], [0.30, 0.22, 0.17], [0.42, 0.44, 0.45]]
 const SHUTTERS: [number, number, number][] = [[0.14, 0.15, 0.16], [0.17, 0.23, 0.32], [0.17, 0.27, 0.21], [0.36, 0.14, 0.13], [0.33, 0.30, 0.27]]
 
 /** parts of a house that are not in the asset kit: `dressingdraw.ts` draws them as plain solids */
@@ -162,7 +165,8 @@ export function frontWall(ring: [number, number][], street: [number, number] | n
     const n = normalOf(w[i].yaw)
     const facing = (to[0] / d) * n[0] + (to[1] / d) * n[1]
     // facing dominates; nearness only separates two walls that both look at the road
-    const score = facing - d / 200
+    // ... and a jog in a stepped front, too short for a door, is not the front
+    const score = facing - d / 200 - (w[i].len < 2.6 ? 0.45 : 0) + Math.min(w[i].len, 10) * 0.012
     if (score > bestScore) { bestScore = score; best = i }
   }
   return best
@@ -325,10 +329,18 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
     const dw = door?.attach.widthM ?? 0.91
     // a third along rather than centred: a door in the exact middle reads as civic, and almost no
     // house is symmetrical. Which third is fixed by the wall's own direction, not a random draw.
-    const flip = fw.a[0] + fw.a[1] < fw.b[0] + fw.b[1]
+    // With a garage on the front already, it is the third the garage is not in.
+    const planned = b.garage && b.garage.wall === front ? b.garage : null
+    const flip = planned ? planned.t > fw.len / 2 : fw.a[0] + fw.a[1] < fw.b[0] + fw.b[1]
+    if (planned) reserve(front, planned.t - planned.w / 2, planned.t + planned.w / 2)
     let t = Math.min(fw.len - dw / 2 - 0.4, Math.max(dw / 2 + 0.4, fw.len * (flip ? 0.32 : 0.68)))
     // on a house, in the nearest bay
     if (cls === 'house') for (const [i, x] of bays(fw.len).entries()) if (i === 0 || Math.abs(x - fw.len * (flip ? 0.32 : 0.68)) < Math.abs(t - fw.len * (flip ? 0.32 : 0.68))) t = x
+    if (planned && !free(front, t, dw)) {
+      // the longer of the two pieces of wall the garage leaves
+      const lo = planned.t - planned.w / 2, hi = fw.len - planned.t - planned.w / 2
+      t = lo > hi ? lo / 2 : fw.len - hi / 2
+    }
     doorFloor = floorAt(front, t)
     const sill = base + doorFloor * storeyM, lawn = Math.min(sill, groundAt(front, t)), drop = sill - lawn
     put(door, [...onWall(fw, t), sill] as [number, number, number], fw.yaw, front, cls === 'house' ? { tint: DOORS[(hash >>> 7) % DOORS.length] } : undefined)
@@ -370,7 +382,13 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
 
     // a garage on a house wide enough to have one, at the far end of the frontage from the door
     const garage = by('door-garage-sectional')
-    if (garage && cls === 'house' && fw.len > 9) {
+    const pg = b.garage
+    if (garage && cls === 'house' && pg && w[pg.wall]) {
+      // hung where the driveway comes to it, on whichever wall that is; the driveway itself is a road's (scene.ts)
+      const pad = b.grounds ? Math.max(groundAt(pg.wall, pg.t - pg.w / 2), groundAt(pg.wall, pg.t + pg.w / 2)) + 0.03 : base
+      put(garage, [...onWall(w[pg.wall], pg.t), pad] as [number, number, number], w[pg.wall].yaw, pg.wall, { w: pg.w, tint: hash % 3 === 0 ? GARAGES[(hash >>> 9) % GARAGES.length] : undefined })
+      if (pg.wall !== front) reserve(pg.wall, pg.t - pg.w / 2, pg.t + pg.w / 2)
+    } else if (garage && cls === 'house' && pg === undefined && fw.len > 9) {
       const gw = garage.attach.widthM ?? 2.9
       const gt = flip ? fw.len - gw / 2 - 0.6 : gw / 2 + 0.6
       if (free(front, gt, gw)) {

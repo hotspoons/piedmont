@@ -1805,6 +1805,10 @@ export let ROADSIDE = 1
 export let STREET_KERBS = 1
 /** how far a walk's slab stands out of the lawn, metres */
 export let SIDEWALK_SLAB = 0.05
+/** driveways planned from the street to every garage (world/drives.ts); 0 lays only the mapped ones */
+export let DRIVEWAYS = 1
+/** the number every made-up choice hangs from: change it and the houses are paved differently */
+export let WORLD_SEED = 1
 /** a street kerb's height above the gutter where the ground behind it is lawn, metres */
 export let KERB_H = 0.12
 /** how far either side to look for the asphalt, to decide which side the kerb goes on (m) */
@@ -2950,6 +2954,8 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('STREET_KERBS', () => STREET_KERBS, (v) => (STREET_KERBS = Math.round(v)), [0, 1], 1, 'kerbs and gutters along the roads (next load)'),
           tune('KERB_H', () => KERB_H, (v) => (KERB_H = v), [0.05, 0.25], 0.01, 'kerb height outside the city (m, next load)'),
+          tune('DRIVEWAYS', () => DRIVEWAYS, (v) => (DRIVEWAYS = Math.round(v)), [0, 1], 1, 'a driveway from the street to every garage; 0 lays only the ones on the map (next load)'),
+          tune('WORLD_SEED', () => WORLD_SEED, (v) => (WORLD_SEED = Math.round(v)), [1, 9999], 1, 'the seed of every made-up choice: what a driveway is laid in (next load)'),
           tune('SIDEWALK_SLAB', () => SIDEWALK_SLAB, (v) => (SIDEWALK_SLAB = v), [0, 0.2], 0.01, 'how far a walk stands over the ground (m, next load)'),
           tune('ROADSIDE', () => ROADSIDE, (v) => (ROADSIDE = Math.round(v)), [0, 1], 1, 'generated street lamps and utility poles (next load)'),
           tune('SIDEWALK_KERB_H', () => SIDEWALK_KERB_H, (v) => (SIDEWALK_KERB_H = v), [0, 0.5], 0.01, 'kerb lip (m)'),

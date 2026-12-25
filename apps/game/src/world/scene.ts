@@ -25,7 +25,10 @@ import { NearTrees, type TreeRecord } from './trees'
 import { PlantImpostors } from '../flora/impostor'
 import { plantUniforms } from '../flora/plantmaterial'
 import { SEASON_DAY, yearShift } from '../flora/phenology'
+import { flagMaterial } from '../visuals/flags'
 import { Beds } from './beds'
+import { Drives, DRIVE, type MadeDrive } from './drives'
+import { classify, type Footprint } from './dressing'
 import { KIT } from './dressingdraw'
 import { FLOOR_PARS, FloorMap, Undergrowth } from '../flora/undergrowth'
 import { Grass } from './grass'
@@ -1317,6 +1320,14 @@ if (uLodOn > 0.5) {
   branchBridges.name = 'branchBridges'
   /** Set once `addDriveways` is defined inside the road block below; the tile pump calls it per
    *  cell to lay a streamed world's driveways as its tiles arrive (the load path lays them all). */
+  /** the houses whose garages and driveways are to be planned, by cell (drives.ts); set with the roads */
+  const houseUnits: { key: string; x: number; z: number; r: number; done: boolean; run: (budget: Budget) => void | Promise<void> }[] = []
+  let addHousesTo: (list: Footprint[]) => void = () => {}
+  /** pulls the trees of a box out and asks again who may stand there; set with the planter */
+  let invalidateTrees: (x0: number, z0: number, x1: number, z1: number) => void = () => {}
+  /** every walk there is, for the apron that runs under one: a tiled world brings them a cell at a time */
+  const walkCovers: ((x: number, z: number) => boolean)[] = []
+  if (manifest.sidewalks?.length) walkCovers.push(sidewalkCover(manifest, 0.2))
   let addDrivewaysBatch: (driveways: NonNullable<Manifest['driveways']>, stubs: NonNullable<Manifest['stubs']>) => void = () => {}
   /** Set at the branch-segment grid below; a streamed branch adds its segments as its tile arrives,
    *  so the crosswalk pass finds the nearest road direction near a crossing node. */
@@ -2968,10 +2979,19 @@ if (uLodOn > 0.5) {
      * roads beside it, so a road that has not arrived yet would leave them built to the wrong one.
      * Run every arrival whose box comes near this one before building.
      */
-    const settle = async (x: number, z: number, r: number, budget: Budget) => {
+    const settleRoads = async (x: number, z: number, r: number, budget: Budget) => {
       for (const u of gradeUnits) {
         if (u.done || !(u.key.startsWith('branch-arrive:') || u.key.startsWith('branch-cell:'))) continue
         if (Math.hypot(u.x - x, u.z - z) > u.r + r + MEET_REACH_M + 5) continue
+        u.done = true
+        await u.run(budget)
+      }
+    }
+    /** ... and then the driveways that will meet it: a kerb is dropped for a drive that is there when it is poured */
+    const settle = async (x: number, z: number, r: number, budget: Budget) => {
+      await settleRoads(x, z, r, budget)
+      for (const u of houseUnits) {
+        if (u.done || Math.hypot(u.x - x, u.z - z) > u.r + r) continue
         u.done = true
         await u.run(budget)
       }
@@ -3370,9 +3390,52 @@ if (uLodOn > 0.5) {
     // knows it is on pavement when it pulls in.
     const driveGroup = new THREE.Group()
     driveGroup.name = 'driveways'
+    // Every house's garage and the way to it (drives.ts), planned a cell of houses at a time once the
+    // streets around them are known and before anything is built on either.
+    const planner = new Drives((x, y) => { const e = edgeDistance(x, -y, -1, true); return { d: e.d, gx: e.gx, gy: -e.gz } }, Math.round(T.WORLD_SEED))
+    const made: MadeDrive[] = []
+    const HOUSE_CELL = 160
+    addHousesTo = (list) => {
+      if (T.DRIVEWAYS < 0.5) return
+      planner.addHouses(list)
+      const cells = new Map<string, Footprint[]>()
+      for (const b of list) if (b.ring?.length > 2) {
+        const k = `${Math.floor(b.ring[0][0] / HOUSE_CELL)},${Math.floor(-b.ring[0][1] / HOUSE_CELL)}`, at = cells.get(k)
+        if (at) at.push(b)
+        else cells.set(k, [b])
+      }
+      for (const [k, houses] of cells) {
+        const [cx, cz] = k.split(',').map(Number), x = (cx + 0.5) * HOUSE_CELL, z = (cz + 0.5) * HOUSE_CELL
+        const unit: GradeUnit = { key: `houses:${k}`, x, z, r: HOUSE_CELL * 0.71 + 30, done: false, run: async (budget) => {
+          await settleRoads(x, z, HOUSE_CELL * 0.71 + 65, budget)
+          const drives: MadeDrive[] = []
+          for (const b of houses) {
+            await budget.tick()
+            const tags = (b as { tags?: Record<string, string> }).tags
+            const kind = tags?.building ?? 'yes'
+            const plan = planner.plan(b, classify(b) === 'house' && /^(yes|house|detached|semidetached_house|residential|bungalow|villa|farmhouse|cabin)$/.test(kind) && !tags?.amenity && !tags?.shop && !tags?.office)
+            b.garage = plan.garage
+            if (plan.street) (b as { street?: [number, number] | null }).street = plan.street
+            if (plan.drive) drives.push(plan.drive)
+          }
+          if (!drives.length) return
+          made.push(...drives)
+          layDrives([], [], drives)
+          let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
+          for (const d of drives) for (const [px, py] of d.pts) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); z0 = Math.min(z0, -py); z1 = Math.max(z1, -py) }
+          // what was planted there before the drive was known comes out again
+          paved(x0 - 3, z0 - 3, x1 + 3, z1 + 3)
+          invalidateTrees(x0 - 3, z0 - 3, x1 + 3, z1 + 3)
+        } }
+        houseUnits.push(unit)
+        gradeUnits.push(unit)
+      }
+    }
     road.add(driveGroup)
     const driveStations: St[] = []
     interface DrivePt { x: number; z: number; dx: number; dz: number; y: number; hw: number }
+    /** `laid`: what a house's own driveway is made of (drives.ts); without it, a street's asphalt */
+    interface DriveLine { pts: DrivePt[]; laid: { kind: number; tone: number; lift: number; /** a mapped one asks when it is drawn: the houses arrive after it */ from?: NonNullable<Manifest['driveways']>[number] } | null }
     const DRIVE_CELL = 200
     const driveUnits: GradeUnit[] = []
     const clearDriveways = () => {
@@ -3392,11 +3455,13 @@ if (uLodOn > 0.5) {
     /** Lay one batch of driveways and stubs as road-group ribbons. Batched because a tiled world
      *  streams them a cell at a time rather than holding 40 MB resident; the load path lays all of
      *  them at once. Stations join `stGrid`, so grass, trees and the car know the asphalt is there. */
-    const addDriveways = (driveways: NonNullable<Manifest['driveways']>, stubs: NonNullable<Manifest['stubs']>) => {
-      const cells = new Map<string, DrivePt[][]>()
-      const ribbons: { coords: [number, number, number][]; width: number; flare?: boolean }[] = [
+    const addDriveways = (driveways: NonNullable<Manifest['driveways']>, stubs: NonNullable<Manifest['stubs']>, own: MadeDrive[] = []) => {
+      planner.addMapped(driveways)
+      const cells = new Map<string, DriveLine[]>()
+      const ribbons: { coords: [number, number, number][]; width: number; flare?: boolean; made?: MadeDrive; from?: (typeof driveways)[number] }[] = [
+        ...own.map((m) => ({ coords: m.pts.map(([x, y]) => [x, y, NaN] as [number, number, number]), width: 0, flare: false, made: m })),
         // a driveway meets the road at a dropped kerb, not a flared mouth
-        ...driveways.map((d) => ({ coords: d.coords, width: d.width_m ?? 3.6, flare: false })),
+        ...driveways.map((d) => ({ coords: d.coords, width: d.width_m ?? 3.6, flare: false, from: d })),
         // a road we do not model, stubbed in from the junction: full width, still unmarked —
         // paint on a 60 m stub that ends in nothing would draw the eye to the seam
         ...stubs.map((s) => ({ coords: s.coords, width: Math.max(5.5, (s.lanes ?? 2) * 3.1 + 0.8), flare: true })),
@@ -3404,6 +3469,7 @@ if (uLodOn > 0.5) {
       for (const dw of ribbons) {
         const pts = (dw.coords ?? []).map(([x, y, z]) => toWorld(x, y, z))
         if (pts.length < 2) continue
+        const m = dw.made
         const half = Math.max(1.2, (dw.width ?? 3.6) / 2)
         // the mouth: a side road flares where it meets ours, and drawing it at a constant width
         // right to the edge is most of why Rich's junction read as an abandoned track. Widen over
@@ -3415,6 +3481,7 @@ if (uLodOn > 0.5) {
         for (let i = 1; i < pts.length; i++) run.push(run[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
         const total = run[run.length - 1]
         const halfAtI = (i: number) => {
+          if (m) return m.hw[i]
           if (flareAt < 0) return half
           const d = flareAt === 0 ? run[i] : total - run[i]
           if (d >= MOUTH) return half
@@ -3422,7 +3489,9 @@ if (uLodOn > 0.5) {
           return half + f * f * half * 1.5 // a quadratic flare reads as the corner radius
         }
         const line: DrivePt[] = []
-        const yOf = pts.map((p) => ((bakeGraded ? p.y : groundAtWorld(p.x, p.z)) ?? p.y) + 0.03)
+        // one of ours lies on the ground as it is, and nobody graded it: the last metres come up to the garage floor
+        const yOf = pts.map((p) => ((bakeGraded && !m ? p.y : groundAtWorld(p.x, p.z)) ?? p.y) + 0.03)
+        if (m && yOf.some((y) => !Number.isFinite(y))) continue
         for (let i = 0; i < pts.length; i++) {
           const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)]
           let dx = b.x - a.x, dz = b.z - a.z
@@ -3465,11 +3534,12 @@ if (uLodOn > 0.5) {
           else stGrid.set(k, [rec])
         }
         if (line.length < 2) continue
+        const laid = m ? { kind: m.kind, tone: m.tone, lift: 0.004 } : dw.from && T.DRIVEWAYS >= 0.5 ? { kind: -1, tone: 0, lift: 0, from: dw.from } : null
         const mid = line[line.length >> 1]
         const key = `${Math.floor(mid.x / DRIVE_CELL)},${Math.floor(mid.z / DRIVE_CELL)}`
         const list = cells.get(key)
-        if (list) list.push(line)
-        else cells.set(key, [line])
+        if (list) list.push({ pts: line, laid })
+        else cells.set(key, [{ pts: line, laid }])
       }
       for (const [key, lines] of cells) {
         const [cx, cz] = key.split(',').map(Number)
@@ -3485,8 +3555,15 @@ if (uLodOn > 0.5) {
      * stood 0.4 m under the street with the last quad cutting up through the kerb as a saw tooth.
      * Built around the eye, after the roads beside it have arrived.
      */
-    const drawDriveways = async (lines: DrivePt[][], x: number, z: number, budget: Budget) => {
+    const drawDriveways = async (all: DriveLine[], x: number, z: number, budget: Budget) => {
       await settle(x, z, DRIVE_CELL * 0.75, budget)
+      const lines: DrivePt[][] = [], homes: { pts: DrivePt[]; kind: number; tone: number; lift: number }[] = []
+      for (const l of all) {
+        const k = l.laid?.from ? planner.kindOf(l.laid.from) : l.laid
+        if (k) homes.push({ pts: l.pts, kind: k.kind, tone: k.tone, lift: l.laid?.lift ?? 0 })
+        else lines.push(l.pts)
+      }
+      if (homes.length) await drawHomes(homes, budget)
       const set = surfaceSets?.asphalt_aged
       const mat = set ? set.material : new THREE.MeshStandardMaterial({ color: 0x3b3b3d, roughness: 1 })
       const mpt = set?.metresPerTile ?? 1
@@ -3541,7 +3618,89 @@ if (uLodOn > 0.5) {
       const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz).d < -0.2 || lotCover.at(px, pz)), () => budget.tick()) // the field runs 0.4 m past a drive's own edge
       if (bank) driveGroup.add(bankMesh(bank))
     }
-    const makeDriveways = () => { clearDriveways(); addDriveways(manifest.driveways ?? [], manifest.stubs ?? []) }
+    /**
+     * A house's driveway, in what the house is paved with. Where the street has a kerb the first of it is the
+     * town's: a concrete apron from the dropped kerb to the back of the walk, and the house's own surface from there.
+     */
+    const drawHomes = async (homes: { pts: DrivePt[]; kind: number; tone: number; lift: number }[], budget: Budget) => {
+      const drape = drapeFor(-2)
+      const pos: number[] = [], flag: number[] = [], idx: number[] = []
+      for (const h of homes) {
+        await budget.tick()
+        const first = h.pts[0], last = h.pts[h.pts.length - 1]
+        const eA = edgeDistance(first.x, first.z, -1, true), eB = edgeDistance(last.x, last.z, -1, true)
+        // from the street inward, whichever way it was drawn
+        const pts = eB.d < eA.d ? [...h.pts].reverse().map((p) => ({ ...p, dx: -p.dx, dz: -p.dz })) : h.pts
+        const e0 = eB.d < eA.d ? eB : eA
+        const kerbed = T.STREET_KERBS >= 0.5 && e0.d < 1.5 && (e0.who === 0 ? isKerbed(manifest.spine.segments[0]?.tags?.highway) : !!branchAts[e0.who - branchWho0]?.kerbed)
+        type Row = { x: number; z: number; dx: number; dz: number; y: number; hw: number; s: number }
+        const rows: Row[] = [{ ...pts[0], s: 0 }]
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1], b = pts[i], len = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.ceil(len / 1.2)), s0 = rows[rows.length - 1].s
+          for (let k = 1; k <= n; k++) {
+            const f = k / n, dx = a.dx + (b.dx - a.dx) * f, dz = a.dz + (b.dz - a.dz) * f, L = Math.hypot(dx, dz) || 1
+            rows.push({ x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, dx: dx / L, dz: dz / L, y: a.y + (b.y - a.y) * f, hw: a.hw + (b.hw - a.hw) * f, s: s0 + len * f })
+          }
+        }
+        let apron = -1
+        if (kerbed) {
+          let edge = 0
+          for (const q of rows) {
+            if (q.s > 14) break
+            const d = edgeDistance(q.x, q.z, -1, true).d
+            if (d < 0) edge = q.s
+            if (d < 7 && walkCovers.some((f) => f(q.x, q.z))) apron = Math.max(apron, q.s + 0.35)
+          }
+          apron = Math.min(Math.max(apron, edge + 1.9), rows[rows.length - 1].s - 1)
+        }
+        const along = 3 * Math.floor(h.tone * 300)
+        const lay = (from: number, to: number, kind: number) => {
+          const own: Row[] = []
+          for (let i = 0; i < rows.length; i++) {
+            const q = rows[i], p = rows[i - 1]
+            for (const cut of [from, to]) if (p && p.s < cut && q.s > cut) {
+              const f = (cut - p.s) / (q.s - p.s), g = (a: number, b: number) => a + (b - a) * f
+              own.push({ x: g(p.x, q.x), z: g(p.z, q.z), dx: q.dx, dz: q.dz, y: g(p.y, q.y), hw: g(p.hw, q.hw), s: cut })
+            }
+            if (q.s >= from && q.s <= to) own.push(q)
+          }
+          if (own.length < 2) return
+          let wide = 0
+          for (const q of own) wide = Math.max(wide, q.hw)
+          const nx = Math.max(2, Math.ceil(wide)), base = pos.length / 3, under: number[] = []
+          for (const q of own) for (let c = 0; c <= nx; c++) {
+            const o = q.hw * ((2 * c) / nx - 1), vx = q.x - q.dz * o, vz = q.z + q.dx * o
+            const g = drape ? drape.at(vx, vz, q.y) : { y: q.y, under: 0 }
+            under.push(g.under)
+            pos.push(vx, g.y + 0.018 - h.lift - (g.under > 0 ? Math.min(0.04, g.under * 0.12) : 0), vz)
+            flag.push(o, along + q.s, kind)
+          }
+          for (let r = 0; r < own.length - 1; r++) for (let c = 0; c < nx; c++) {
+            const i0 = r * (nx + 1) + c, i2 = i0 + nx + 1
+            if (Math.min(under[i0], under[i0 + 1], under[i2], under[i2 + 1]) > 0.3) continue
+            idx.push(base + i0, base + i0 + 1, base + i2, base + i0 + 1, base + i2 + 1, base + i2)
+          }
+        }
+        const end = rows[rows.length - 1].s + 0.01
+        if (apron > 0) lay(0, apron, DRIVE.concrete + 0.2)
+        lay(Math.max(0, apron), end, h.kind + 0.4 * Math.min(0.99, h.tone))
+      }
+      if (!idx.length) return
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      geo.setAttribute('aFlag', new THREE.Float32BufferAttribute(flag, 3))
+      geo.setIndex(idx)
+      geo.computeVertexNormals()
+      const mesh = new THREE.Mesh(geo, flagMaterial())
+      mesh.name = 'road:homes'
+      mesh.receiveShadow = true
+      driveGroup.add(mesh)
+      const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz).d < -0.2 || lotCover.at(px, pz)), () => budget.tick())
+      if (bank) driveGroup.add(bankMesh(bank))
+    }
+    const layDrives = addDriveways
+    const makeDriveways = () => { clearDriveways(); addDriveways(manifest.driveways ?? [], manifest.stubs ?? [], made) }
+    if (!manifest.vt?.buildings?.length) addHousesTo((manifest.buildings ?? []) as unknown as Footprint[])
     addDrivewaysBatch = addDriveways
 
     const bulbGroup = new THREE.Group()
@@ -3685,10 +3844,11 @@ if (uLodOn > 0.5) {
       mapped: {
         at: (i, j, cellM, canopy) => mapped.at(i, j, cellM, canopy),
         near: (x, y) => mapped.near(x, y),
-        // the survey outranks the canopy rules, but not asphalt that is really there
-        refuse: (x, y) => (edgeDistance(x, -y, undefined, true).d < 0.3 ? 'road' : footprints.inside(x, y, 0) ? 'building' : clearPolys.length && clearedAt(x, y) ? 'fixture' : false),
+        // the survey outranks the canopy rules, but not asphalt that is really there, a driveway's either
+        refuse: (x, y) => (edgeDistance(x, -y).d < 0.3 ? 'road' : footprints.inside(x, y, 0) ? 'building' : clearPolys.length && clearedAt(x, y) ? 'fixture' : false),
       },
     })
+    invalidateTrees = (x0, z0, x1, z1) => { t.invalidateRegion(x0, z0, x1, z1); replantDue = true }
     mapTrees = (list) => {
       const b = mapped.add(list)
       if (b) { t.invalidateRegion(b[0], -b[3], b[2], -b[1]); replantDue = true }
@@ -4556,6 +4716,10 @@ if (uLodOn > 0.5) {
     for (const st of sts) { (manifest.stubs ??= []).push(st); roads.addLine(st.coords) }
     await budget?.tick()
     addDrivewaysBatch(dws, sts)
+    if ((files.sidewalks as unknown[] | undefined)?.length) walkCovers.push(sidewalkCover({ ...manifest, sidewalks: files.sidewalks as Manifest['sidewalks'] }, 0.2))
+    const homes = (files.buildings ?? []) as NonNullable<Manifest['buildings']>
+    for (const bd of homes) bd.height_m = guessedHeight(bd)
+    addHousesTo(homes as unknown as Footprint[])
     // junction facts, so a branch that meets here learns who has priority even though it was taken
     // before this tile arrived (the meet re-runs when branches stream — see the branch pump)
     const ixs = (files.intersections as Manifest['intersections'] | undefined)?.list ?? []
@@ -4568,6 +4732,8 @@ if (uLodOn > 0.5) {
       // the footprints first: a tree planted here before the tile arrived is standing in a lobby
       const box = footprints.add(list)
       if (box) cullTrees(box)
+      // a garage door is hung where the driveway comes to the house, so the driveways are settled first
+      if (box && T.DRIVEWAYS >= 0.5) await settleWorld((box[0] + box[2]) / 2, -(box[1] + box[3]) / 2, Math.hypot(box[2] - box[0], box[3] - box[1]) / 2, budget)
       const b = await buildBuildings({ ...manifest, buildings: list }, groundAtWorld, T.STREAM_BUDGET_MS, { roads, pool: poolOf(surfacesDoc), facades, budget })
       b.group.userData.enuX = cx
       b.group.userData.enuY = cy

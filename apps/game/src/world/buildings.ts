@@ -353,7 +353,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
       for (const p of ring) { cx += p[0]; cy += p[1] }
       // the street facing, from the road index — the only other main-thread input the dressing
       // needs besides the ground, so it is resolved here and sent with the building
-      dressList.push({ bd: { ...(bd as Footprint), height_m: h, grounds }, base, street: roads?.nearest(cx / ring.length, cy / ring.length) ?? null })
+      dressList.push({ bd: { ...(bd as Footprint), height_m: h, grounds }, base, street: (bd as { street?: [number, number] | null }).street ?? roads?.nearest(cx / ring.length, cy / ring.length) ?? null })
     }
   }
   buildTiming.massMs += performance.now() - tGround0

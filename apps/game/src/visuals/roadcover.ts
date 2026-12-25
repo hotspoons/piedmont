@@ -139,21 +139,23 @@ bool hardCovered(vec3 world) {
 // WHAT LIES UNDER A HARD SURFACE STOPS JUST INSIDE ITS EDGE: cut at the edge, the sky showed through
 // the slits; cut texel by texel, the ground that stood a little over a drive's rim was a saw. Asked of
 // the four texels round the spot and blended, the answer runs straight along a straight edge.
-float roadTexel(ivec2 c, float y) {
-  float s = texelFetch(uRoadCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).r;
-  return s < 9000.0 && y > s - 2000.0 - uGroundSill && y < s - 2000.0 + uRoadCoverCeil ? 1.0 : 0.0;
-}
-float roadCoverage(vec3 world) {
+// A texel holds one height, and a drive up a slope of one in five is two fingers higher at the next: the
+// LOWEST of the four is what the ground is told from, or turf just over the asphalt came through in stripes.
+float roadTexel(ivec2 c) { return texelFetch(uRoadCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).r; }
+float roadCoverage(vec3 world, float sill) {
   if (uRoadCoverOn < 0.5) return 0.0;
   vec4 c = uRoadViewProj * vec4(world, 1.0);
   vec2 uv = c.xy / c.w * 0.5 + 0.5;
   if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return 0.0;
   vec2 q = uv * ${TEX}.0 - 0.5, f = fract(q);
   ivec2 i = ivec2(floor(q));
-  return mix(mix(roadTexel(i, world.y), roadTexel(i + ivec2(1, 0), world.y), f.x),
-    mix(roadTexel(i + ivec2(0, 1), world.y), roadTexel(i + ivec2(1, 1), world.y), f.x), f.y);
+  vec4 s = vec4(roadTexel(i), roadTexel(i + ivec2(1, 0)), roadTexel(i + ivec2(0, 1)), roadTexel(i + ivec2(1, 1)));
+  float lo = min(min(s.x, s.y), min(s.z, s.w)) - 2000.0;
+  if (world.y < lo - sill || world.y > lo + uRoadCoverCeil) return 0.0;
+  s = step(s, vec4(9000.0));
+  return mix(mix(s.x, s.y, f.x), mix(s.z, s.w, f.x), f.y);
 }
-bool roadCoveredInside(vec3 world) { return roadCoverage(world) > 0.8; }
+bool roadCoveredInside(vec3 world) { return roadCoverage(world, uGroundSill) > 0.8; }
 float hardTexel(ivec2 c, float y) {
   return groundIn(texelFetch(uGroundCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).g, y) ? 1.0 : 0.0;
 }
@@ -182,7 +184,7 @@ const ROAD_VERTEX = /* glsl */ `
 // there is nothing under the verge but sky.
 // The verge goes only where it would come up through the asphalt. Lower than that it stays: a drive
 // laid a finger above the lawn has no side wall, and with the turf cut from under it the sky showed there.
-const VERGE_DISCARD = 'if (roadCoverage(vRoadWorld) > 0.999 && roadCovered(vRoadWorld + vec3(0.0, -1.2, 0.0))) discard;'
+const VERGE_DISCARD = 'if (roadCoverage(vRoadWorld, 0.0) > 0.999) discard;'
 const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
 const GROUND_DISCARD = 'if (roadCoveredInside(vRoadWorld) || hardCoveredInside(vRoadWorld + vec3(0.0, -1.18, 0.0)) || groundCovered(vRoadWorld)) discard;'
 

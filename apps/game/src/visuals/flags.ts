@@ -8,7 +8,9 @@
 //
 // `aFlag` picks what is poured, per vertex, so one material draws the lot in one call a chunk:
 //   0 a broom-finished walk   1 kerb and gutter   2 a yellow dome pad   3 brick   4 wide city flags
-//   5 a red dome pad   6 a storm drain's grate   7 its throat   8 turf
+//   5 a red dome pad   6 a storm drain's grate   7 its throat   8 turf   9 soil
+// and what a driveway is laid in (world/drives.ts), the house's own tone in the fraction, times 0.4:
+//   10 asphalt   11 broomed concrete   12 stamped concrete   13 pavers   14 gravel
 import * as THREE from 'three'
 import { chainCompile, injectWetStreak } from './shading'
 import { PAVE_LIB_GLSL, PAVE_ORIGIN_GLSL, paveTextures } from './pavetex'
@@ -70,6 +72,66 @@ vec3 fgSurface() {
     fgRough = mix(0.92, 0.6, frame);
     return mix(grey * 0.85, mix(vec3(0.075, 0.068, 0.06), vec3(0.008), bars), frame);
   }
+  if (kind == 10.0) {
+    // SEALED ASPHALT, a small job: finer than a street's, blacker the year it was sealed, grey later
+    float tone = fract(vFg.z) * 2.5;
+    vec4 st = texture2D(pvAgg, vFgW * 2.6);
+    float show = 1.0 - smoothstep(0.004, 0.014, px);
+    fgRough = mix(0.8, 0.95, tone);
+    fgTilt = (st.ba - 0.5) * 0.5 * show;
+    vec3 c = mix(vec3(0.03, 0.03, 0.032), vec3(0.105, 0.102, 0.097), tone);
+    c *= 1.0 + (st.r - 0.5) * 0.9 * show + (m1.r - 0.5) * 0.35 + (m2.g - 0.5) * 0.25;
+    // the two tracks the tyres polish, and oil where the car stands
+    c *= 1.0 + 0.10 * pvIn(abs(abs(uv.x) - 0.78) - 0.16, 0.12);
+    c *= 1.0 - 0.4 * smoothstep(0.62, 0.8, m2.r) * smoothstep(0.55, 0.7, m1.g);
+    float cr = pvLine((m1.b - 0.004) * 1.6, 0.004, px) * step(0.45, tone);
+    return mix(c, vec3(0.018), cr * 0.8);
+  }
+  if (kind == 14.0) {
+    vec4 st = texture2D(pvAgg, vFgW * 0.9);
+    float show = 1.0 - smoothstep(0.01, 0.04, px);
+    fgRough = 1.0;
+    fgTilt = (st.ba - 0.5) * 1.3 * show;
+    return vec3(0.27, 0.25, 0.215) * (0.75 + (mix(0.5, st.r, show)) * 0.6) * mix(1.0, 0.55 + 0.6 * st.g, show) * (0.8 + 0.4 * m1.r);
+  }
+  if (kind == 12.0) {
+    // STAMPED: ashlar pressed into one pour. Courses of three heights, each stone its own colour of release powder
+    float tone = fract(vFg.z) * 2.5;
+    float row = floor(uv.y / 0.9), y = fract(uv.y / 0.9) * 0.9;
+    float r = pvHash(vec2(row, 3.0));
+    float cut = r < 0.5 ? 0.3 : 0.6, part = step(cut, y);
+    float hgt = mix(cut, 0.9 - cut, part), yy = y - part * cut;
+    float wdt = 0.45 + 0.45 * pvHash(vec2(row, part + 7.0));
+    float xx = uv.x + 9.0 * pvHash(vec2(row, part + 1.0));
+    vec2 sid = vec2(floor(xx / wdt), row * 2.0 + part);
+    float t = pvHash(sid), show = 1.0 - smoothstep(0.02, 0.08, px);
+    float ex = (0.5 - abs(fract(xx / wdt) - 0.5)) * wdt, ey = min(yy, hgt - yy);
+    float j = max(pvLine(ex, 0.007, pu), pvLine(ey, 0.007, pv));
+    vec3 a = mix(vec3(0.24, 0.175, 0.125), vec3(0.20, 0.19, 0.18), step(0.5, tone)), b = mix(vec3(0.33, 0.25, 0.18), vec3(0.29, 0.28, 0.265), step(0.5, tone));
+    vec3 c = mix(a, b, mix(0.5, t, show)) * (0.78 + 0.44 * m2.r);
+    // the skin of the stamp: slate, not broomed
+    float skin = texture2D(pvMac, vFgW * 0.9 + sid * 0.37).a;
+    c *= 1.0 + (skin - 0.5) * 0.35 * near;
+    fgTilt = ((vec2(skin, texture2D(pvMac, vFgW * 0.7).a) - 0.5) * 0.35 * near + (pvHash2(sid) - 0.5) * 0.03 * show);
+    fgRough = 0.72;
+    return mix(c, a * 0.4, j * 0.85);
+  }
+  if (kind == 13.0) {
+    // PAVERS in herringbone, 100 by 200 mm: two bricks to an L, the L's stepping down the diagonal
+    float tone = fract(vFg.z) * 2.5;
+    vec2 q = uv / 0.1, c0 = floor(q);
+    float m = mod(c0.x - c0.y, 4.0);
+    // cells 0,1 lie along x; 2,3 stand along y
+    vec2 org = m < 0.5 ? c0 : m < 1.5 ? c0 - vec2(1.0, 0.0) : m < 2.5 ? c0 - vec2(0.0, 1.0) : c0;
+    vec2 siz = m < 1.5 ? vec2(2.0, 1.0) : vec2(1.0, 2.0);
+    vec2 f = min(q - org, org + siz - q) * 0.1;
+    float t = pvHash(org + 0.5), show = 1.0 - smoothstep(0.02, 0.05, px);
+    vec3 a = mix(vec3(0.20, 0.085, 0.06), vec3(0.17, 0.165, 0.16), step(0.45, tone)), b = mix(vec3(0.30, 0.15, 0.105), vec3(0.30, 0.285, 0.26), step(0.45, tone));
+    vec3 c = mix(a, b, mix(0.5, t, show)) * (0.8 + 0.4 * m2.r) * (0.85 + 0.3 * m1.g);
+    float j = max(pvLine(f.x, 0.0035, pu), pvLine(f.y, 0.0035, pv));
+    fgTilt = (pvHash2(org) - 0.5) * 0.06 * show;
+    return mix(c, vec3(0.12, 0.105, 0.085), j * 0.8);
+  }
   if (kind == 3.0) {
     // RUNNING BOND, 100 by 200 mm, the courses across the walk, sand in the joints
     vec2 q = vec2(uv.x / 0.2, uv.y / 0.1);
@@ -84,8 +146,9 @@ vec3 fgSurface() {
     return mix(b, vec3(0.13, 0.115, 0.09), j * 0.8);
   }
   // a flag's length along the walk: five feet, a three-metre kerb stone, or the city's wide square
-  float len = kind == 1.0 ? 3.0 : kind == 4.0 ? 1.83 : 1.524;
-  float wid = kind == 4.0 ? 1.83 : 1e3;
+  // ... and a driveway's, cut in three-metre squares
+  float len = kind == 1.0 ? 3.0 : kind == 4.0 ? 1.83 : kind == 11.0 ? 3.0 : 1.524;
+  float wid = kind == 4.0 ? 1.83 : kind == 11.0 ? 2.7 : 1e3;
   vec2 g = vec2(uv.x / wid, uv.y / len);
   vec2 id = floor(g);
   vec2 h = pvHash2(id + 17.0 * kind);
