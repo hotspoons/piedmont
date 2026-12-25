@@ -14,7 +14,7 @@ import { RasterFrame } from '@apex/engine/geo/raster'
 import { makeSplatFading, type SplatMaskUniforms } from '../visuals/splatmask'
 import { installRoadClip, RoadCover } from '../visuals/roadcover'
 import { SHEET_PARS } from '../lod/sheetcover'
-import { bankGeometry } from './banks'
+import { bankGeometrySteps } from './banks'
 import { ImageryStream, PyramidSet, TileSet, loadTiles } from '../lod/tiles'
 import { PyramidStream } from '../lod/pyramidstream'
 import { OPEN_CONE, coneDistance, type TravelCone } from '../lod/travelcone'
@@ -36,7 +36,7 @@ import { buildStrip, refreshNormals, sinkUnderStrips } from './strip'
 import { blendRows, comparePrecedence, gradeRules, LEVEL_LO, MEET_REACH_M, precedenceOf, type Drape, type Precedence, type RoadRow } from './roadsurface'
 import { chunkStations } from './branchchunks'
 import { deckRibbon, isDeck } from './overpass'
-import { Budget } from './budget'
+import { Budget, paced } from './budget'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
 import { lightGrid } from '../visuals/lightgrid'
@@ -48,11 +48,11 @@ import { buildBarriers, buildFurniture, buildSidewalks, sidewalkCover } from './
 import { urbanIndex } from './streetsection'
 import { buildStreetKit } from './streetkit'
 import { hash01 } from '../visuals/pavement'
-import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBars, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
-import { buildParking, parkingCover } from './parking'
+import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBarsSteps, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
+import { buildParkingSteps, parkingCover } from './parking'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { setTurf } from '../visuals/flags'
-import { buildTreePits } from './treepits'
+import { buildTreePitsSteps } from './treepits'
 import { buildRoadside, type RoadsideEnv } from './roadside'
 import { loadStreetFacts } from './streetfacts'
 import { buildRoadSigns, type SignedRoad } from './roadsigns'
@@ -2766,7 +2766,7 @@ if (uLodOn > 0.5) {
         }
         {
           const seg = segAt((s0 + s1) / 2) as { osm_id?: number; tags?: { highway?: string; name?: string; ref?: string } } | undefined
-          lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], name: seg?.tags?.name ?? null, ref: seg?.tags?.ref ?? null, twoWay: twoWayAt((s0 + s1) / 2), signals: [], junctions: [] }, s0, s1, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
+          await lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], name: seg?.tags?.name ?? null, ref: seg?.tags?.ref ?? null, twoWay: twoWayAt((s0 + s1) / 2), signals: [], junctions: [] }, s0, s1, budget, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
         }
       } })
     }
@@ -3121,13 +3121,15 @@ if (uLodOn > 0.5) {
     // How far a strip reaches from its road's CENTRE. Fourteen metres of a four-lane street is six past
     // the kerb, and the last of a downtown pavement was lawn: there it runs ten, which is to the wall.
     const vergeOf = (b: { urban: boolean; half: number }) => (b.urban ? Math.max(T.BRANCH_VERGE, b.half + 10) : T.BRANCH_VERGE)
-    const lineRoadside = (key: string, r: SignedRoad, s0: number, s1: number, skip?: (s: number) => boolean) => {
+    const lineRoadside = async (key: string, r: SignedRoad, s0: number, s1: number, budget: Budget, skip?: (s: number) => boolean) => {
       if (T.ROADSIDE < 0.5) return
       const side = buildRoadside(r, roadsideEnv(skip), s0, s1)
       if (side.group.children.length) roadside.add(side.group)
       lightGrid.setGroup(`street-lamps:${key}`, side.lamps)
+      await budget.tick()
       const signs = buildRoadSigns(r, roadsideEnv(skip), s0, s1, signSet)
       if (signs.count) roadside.add(signs.group)
+      await budget.tick()
       if (T.PARKED_CARS > 0) {
         const cars = buildParkedCars(kerbSpots(r, roadsideEnv(skip), s0, s1, T.PARKED_CARS))
         if (cars) roadside.add(cars)
@@ -3162,7 +3164,7 @@ if (uLodOn > 0.5) {
       {
         const id = branchRaw[i].br.id ?? b.name
         const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
-        lineRoadside(key, { id, at: b.at, len: b.len, half: (s: number) => branchHalf(i, s), off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], name: b.name, ref: b.ref, twoWay: b.twoWay, signals: signalsOf.get(id) ?? [], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), deck)
+        await lineRoadside(key, { id, at: b.at, len: b.len, half: (s: number) => branchHalf(i, s), off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], name: b.name, ref: b.ref, twoWay: b.twoWay, signals: signalsOf.get(id) ?? [], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), budget, deck)
       }
       // the bridge concrete is one mesh per branch, not per chunk — build it once, on the first chunk
       if (!bridgeDone.has(i)) { bridgeDone.add(i); addBranchBridge(i, branchWho0 + i, stationsByWho[branchWho0 + i]) }
@@ -3493,7 +3495,7 @@ if (uLodOn > 0.5) {
       const mesh = new THREE.Mesh(geo, mat)
       mesh.name = 'road:driveways'
       driveGroup.add(mesh)
-      const bank = bankGeometry([geo], besideAt, (px, pz) => edgeDistance(px, pz).d < -0.2 || lotCover.at(px, pz)) // the field runs 0.4 m past a drive's own edge
+      const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz).d < -0.2 || lotCover.at(px, pz)), () => budget.tick()) // the field runs 0.4 m past a drive's own edge
       if (bank) driveGroup.add(bankMesh(bank))
     }
     const makeDriveways = () => { clearDriveways(); addDriveways(manifest.driveways ?? [], manifest.stubs ?? []) }
@@ -4660,11 +4662,11 @@ if (uLodOn > 0.5) {
   let streetRoot: {
     power: Awaited<ReturnType<typeof buildPower>>
     furniture: Awaited<ReturnType<typeof buildFurniture>>
-    parking: Awaited<ReturnType<typeof buildParking>>
+    parking: import('./parking').ParkingResult
     barriers: Awaited<ReturnType<typeof buildBarriers>>
     sidewalks: Awaited<ReturnType<typeof buildSidewalks>>
     signals: Awaited<ReturnType<typeof buildSignals>>
-    stopbars: Awaited<ReturnType<typeof buildStopBars>>
+    stopbars: import('./intersections').BarsResult
     blades: Awaited<ReturnType<typeof buildBlades>>
     crosswalks: Awaited<ReturnType<typeof buildCrosswalks>>
     arrows: Awaited<ReturnType<typeof buildLaneArrows>>
@@ -4685,6 +4687,7 @@ if (uLodOn > 0.5) {
     const first = !streetRoot
     const yieldFn = () => budget.tick()
     const wrap = async <T>(name: string, fn: () => T | Promise<T>): Promise<T> => {
+      await yieldFn()
       if (!first) return fn()
       const t0 = performance.now()
       const r = await fn()
@@ -4718,9 +4721,9 @@ if (uLodOn > 0.5) {
     mapTrees?.(m.street ?? [])
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, kerbDistance, yieldFn))
-    const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad)))
+    const parkingG = await wrap('street: parking', () => paced(buildParkingSteps(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad)), yieldFn))
     const rims = parkingG.group.children.filter((o) => o.name === 'parking:surface').map((o) => (o as THREE.Mesh).geometry)
-    const bank = rims.length ? bankGeometry(rims, besideAt, (x, z) => edgeDistanceWorld(x, z) < -0.2) : null
+    const bank = rims.length ? await paced(bankGeometrySteps(rims, besideAt, (x, z) => edgeDistanceWorld(x, z) < -0.2), yieldFn) : null
     if (bank) parkingG.group.add(bankMesh(bank))
     // the planted islands' trees, with the surveyed ones: the lot itself grows none
     if (parkingG.lamps.length) lightGrid.setGroup(`street-lamps:lot:${parkingG.lamps[0].x},${parkingG.lamps[0].z}`, parkingG.lamps)
@@ -4729,9 +4732,9 @@ if (uLodOn > 0.5) {
     const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
     const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, groundAtWorld, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, painted: crosswalksG.covers, paint: roadPaint() }))
-    await wrap('street: tree pits', () => buildTreePits(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'))
+    await wrap('street: tree pits', () => paced(buildTreePitsSteps(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'), yieldFn))
     const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
-    const stopbarsG = await wrap('street: stopbars', () => buildStopBars(m, roadSurfaceAt, edgeDistanceWorld, facts.lanes, legs))
+    const stopbarsG = await wrap('street: stopbars', () => paced(buildStopBarsSteps(m, roadSurfaceAt, edgeDistanceWorld, facts.lanes, legs), yieldFn))
     const arrowsG = await wrap('street: arrows', () => buildLaneArrows(m, roadSurfaceAt, facts.lanes, legs))
     stopbarsG.group.add(crosswalksG.group)
     stopbarsG.group.add(arrowsG.group)

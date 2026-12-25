@@ -606,7 +606,6 @@ export async function buildStrip(
    * that hid it lay over one another in steps wherever a median drew to a point.
    */
   async function cutAtKerb(cells: number[]): Promise<THREE.Mesh | null> {
-    const N = 3
     /** under the kerb's top, which reaches from 2 to 20 cm out: the two are level, and paving that ran to the edge fought it */
     const UNDER = 0.12
     const fp: number[] = [], fuv: number[] = [], fn: number[] = [], fe: number[] = [], fc: number[] = [], fpv: number[] = [], fi: number[] = []
@@ -625,6 +624,10 @@ export async function buildStrip(
       const corner = ks.map((q): P => [pos[q * 3], pos[q * 3 + 2], flat[q], edge[q] - UNDER, paved[q], canopy[q]])
       /** a side whose two corners both stand clear of the road is shared with a whole cell: stay on its line */
       const whole = (p: number, q: number) => edge[ks[p]] >= UNDER && edge[ks[q]] >= UNDER
+      // Along a straight kerb the distance is a plane, and the corners alone say where to cut. One
+      // reading in the middle tells: only a bend, a corner or a median's tip is worth asking more.
+      const mid = edgeAt((corner[0][0] + corner[3][0]) / 2, (corner[0][1] + corner[3][1]) / 2).d - UNDER
+      const N = Math.abs(mid - (corner[0][3] + corner[1][3] + corner[2][3] + corner[3][3]) / 4) < 0.05 ? 1 : 3
       const g: P[] = []
       for (let u = 0; u <= N; u++) for (let v = 0; v <= N; v++) {
         const q = mix(mix(corner[0], corner[1], v / N), mix(corner[2], corner[3], v / N), u / N)

@@ -4,6 +4,7 @@
 // cut left an open slit along the far edge, with the sky in it. This closes it the way a builder does:
 // a short slope from the asphalt's edge to the ground, running in under the turf.
 import * as THREE from 'three'
+import { drain } from './budget'
 
 /** how far out the slope runs, metres; and how far under the ground its outer edge ends */
 const OUT = 0.6, TUCK = 0.04, LAP = 0.12
@@ -12,8 +13,11 @@ const OUT = 0.6, TUCK = 0.04, LAP = 0.12
  * One slope along every open edge of these surfaces. `groundAt` is the ground as drawn; `covered`
  * says that something else hard lies there (the street a drive meets), which needs no bank.
  */
-export function bankGeometry(surfaces: THREE.BufferGeometry[], groundAt: (x: number, z: number) => number | null, covered: (x: number, z: number) => boolean): THREE.BufferGeometry | null {
+/** Every slope in one call. */
+export const bankGeometry = (...a: Parameters<typeof bankGeometrySteps>): THREE.BufferGeometry | null => drain(bankGeometrySteps(...a))
+export function* bankGeometrySteps(surfaces: THREE.BufferGeometry[], groundAt: (x: number, z: number) => number | null, covered: (x: number, z: number) => boolean): Generator<void, THREE.BufferGeometry | null> {
   const pos: number[] = [], uv: number[] = [], idx: number[] = []
+  let done = 0
   for (const g of surfaces) {
     const p = g.getAttribute('position'), ix = g.getIndex()
     if (!ix) continue
@@ -21,11 +25,13 @@ export function bankGeometry(surfaces: THREE.BufferGeometry[], groundAt: (x: num
     const rim = new Map<number, [number, number, number] | null>()
     const n = p.count
     for (let t = 0; t < ix.count; t += 3) for (let e = 0; e < 3; e++) {
+      if (t % 1536 === 0 && e === 0) yield
       const a = ix.getX(t + e), b = ix.getX(t + ((e + 1) % 3)), k = a < b ? a * n + b : b * n + a
       rim.set(k, rim.has(k) ? null : [a, b, ix.getX(t + ((e + 2) % 3))])
     }
     for (const r of rim.values()) {
       if (!r) continue
+      if ((++done & 7) === 0) yield
       const [a, b, c] = r
       const ax = p.getX(a), az = p.getZ(a), bx = p.getX(b), bz = p.getZ(b), l = Math.hypot(bx - ax, bz - az)
       if (l < 1e-4) continue

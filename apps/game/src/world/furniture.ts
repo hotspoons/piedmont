@@ -1214,7 +1214,8 @@ export async function buildSidewalks(
      * and a flat distance rule deleted 56 km of real pavement to remove 3 km of crossings.
      */
     const tally = new Map<number, number>()
-    const info = pts.map((p) => roadInfo(p.x, p.z))
+    const info: ReturnType<typeof roadInfo>[] = []
+    for (const p of pts) { info.push(roadInfo(p.x, p.z)); if (info.length % 8 === 0) await yieldFn?.() }
     for (const q of info) tally.set(q.who, (tally.get(q.who) ?? 0) + 1)
     let own = -1
     let ownN = 0
@@ -1248,6 +1249,7 @@ export async function buildSidewalks(
     const said = walkKind(r.surface)
     const kind = said === FLAG.walk && cityAt(mid.x, mid.z) ? FLAG.city : said
     for (let i = 0; i < pts.length; i++) {
+      if (i % 4 === 3) await yieldFn?.()
       const a = pts[Math.max(0, i - 1)]
       const d = pts[Math.min(pts.length - 1, i + 1)]
       const dx = d.x - a.x
@@ -1377,6 +1379,7 @@ export async function buildSidewalks(
   {
     const used = new Set<KerbEnd>()
     for (const a of kerbEnds) {
+      await yieldFn?.()
       for (const ae of [a.first, a.last]) {
         if (!ae || !ae.kerbed || !ae.clear || used.has(ae)) continue
         let best: KerbEnd | null = null
@@ -1402,7 +1405,9 @@ export async function buildSidewalks(
     }
   }
 
+  await yieldFn?.()
   concrete.addTo(group, 'sidewalk:concrete')
+  await yieldFn?.()
   bars.addTo(group, 'sidewalk:crossingbars', crossing.paint ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
   // paths and railways ride this stream but are not walks: sweep them as ribbons
   if (trailRuns.length) {

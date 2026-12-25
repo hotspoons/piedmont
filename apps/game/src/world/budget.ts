@@ -156,3 +156,17 @@ export async function mapBudgeted<T, R>(
   b.finish()
   return out
 }
+
+/**
+ * Work written once, run two ways: a generator that yields where it may be interrupted.
+ *
+ * `drain` runs it to its end (tests, load); `paced` gives the frame back between steps. Something that
+ * builds a square kilometre in one call is a stall however quick its parts are: a cell's car parks held
+ * the frame for two and a half seconds.
+ */
+export function drain<T>(g: Generator<void, T>): T {
+  for (;;) { const r = g.next(); if (r.done) return r.value }
+}
+export async function paced<T>(g: Generator<void, T>, tick: () => Promise<void>): Promise<T> {
+  for (;;) { const r = g.next(); if (r.done) return r.value; await tick() }
+}

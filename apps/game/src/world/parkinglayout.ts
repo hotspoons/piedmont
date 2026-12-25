@@ -8,6 +8,8 @@
 // the module is fitted to the lot as a whole: one axis (the lot's own long side), and of the places
 // the first row could start, the one that fits the most bays around the ways already there.
 
+import { drain } from './budget'
+
 export type P2 = [number, number]
 
 export interface LayoutOpts {
@@ -73,7 +75,9 @@ const THROUGH_M = 45
 /** bays between one planted island and the next */
 const ISLAND_EVERY = 14
 
-export function layoutLot(ring: P2[], holes: P2[][], o: LayoutOpts): Layout {
+/** The whole layout in one call. */
+export const layoutLot = (...a: Parameters<typeof layoutLotSteps>): Layout => drain(layoutLotSteps(...a))
+export function* layoutLotSteps(ring: P2[], holes: P2[][], o: LayoutOpts): Generator<void, Layout> {
   const none: Layout = { ux: 1, uz: 0, bays: [], lines: [], islands: [] }
   if (ring.length < 3) return none
   const rim = axisOf([ring], true)
@@ -111,10 +115,12 @@ export function layoutLot(ring: P2[], holes: P2[][], o: LayoutOpts): Layout {
           if ((s > 0 ? v + o.d < v0 : v < v0) || (s > 0 ? v > v1 : v - o.d > v1)) continue
           const ok: boolean[] = []
           for (let i = 0; i < cols; i++) {
+            if (i % 8 === 7) yield
             const l = uAt(i), r = l + o.w
             ok.push([l + 0.15, (l + r) / 2, r - 0.15].every((u) => free(u, v + s * 0.2) && free(u, v + s * (o.d - 0.1)) && free(u, v + (s * o.d) / 2))
               && drivable((l + r) / 2, v - s * o.aisle * 0.8))
           }
+          yield
           const runs: [number, number][] = []
           for (let i = 0; i < cols;) {
             if (!ok[i]) { i++; continue }

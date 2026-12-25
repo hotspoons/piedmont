@@ -6,6 +6,7 @@
 // lawn needs none.
 import * as THREE from 'three'
 import { FLAG } from '../visuals/flags'
+import { drain } from './budget'
 import { Pour } from './pour'
 import { CITY_LIP_M, CITY_LIP_RUN } from './strip'
 import type { Manifest } from './site'
@@ -15,13 +16,15 @@ export const PIT_W = 1.2
 export const PIT_L = 2.4
 const EDGE = 0.1
 
-export function buildTreePits(
+/** Every pit in one call. */
+export const buildTreePits = (...a: Parameters<typeof buildTreePitsSteps>): number => drain(buildTreePitsSteps(...a))
+export function* buildTreePitsSteps(
   manifest: Manifest,
   group: THREE.Group,
   groundAt: (x: number, z: number) => number | null,
   roadInfo: (x: number, z: number) => { d: number; gx?: number; gz?: number },
   pavedAt: (x: number, z: number) => boolean,
-): number {
+): Generator<void, number> {
   const pour = new Pour(T.FURNITURE_CHUNK_M)
   // on what is drawn, not on the ground: a walk's slab, or the paved strip, which stands at the
   // kerb's height (strip.ts). Laid on the bare ground a pit was under one or the other.
@@ -29,6 +32,7 @@ export function buildTreePits(
   let n = 0
   for (const p of manifest.street ?? []) {
     if (p.kind !== 'tree') continue
+    yield
     const x = p.x, z = -p.y
     if (!pavedAt(x, z)) continue
     const e = roadInfo(x, z)
