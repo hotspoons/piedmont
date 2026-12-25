@@ -34,12 +34,15 @@ export function setWindowKnobs(litShare: number, gain: number, rooms: number) {
 }
 
 const DECL = /* glsl */ `
+#ifndef WINDOW_DECL
+#define WINDOW_DECL
 uniform float uWindowNight;
 uniform float uWindowLitShare;
 uniform float uWindowGain;
 uniform float uWindowRooms;
 float winHash(float n) { return fract(sin(n * 12.9898 + 78.233) * 43758.5453); }
 float winHash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+#endif
 `
 
 /** The vertex side: the pane's corner uv, id and size, and the frame the room is built in. */

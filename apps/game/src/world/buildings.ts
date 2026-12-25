@@ -18,8 +18,8 @@ import type { Manifest } from './site'
 import { Budget } from './budget'
 import { RoadIndex, type Footprint } from './dressing'
 import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, STREAM_LOCAL } from '../tuning'
-import { injectFacadeProc } from '../visuals/facadeproc'
-import { buildMassing, type MassArrays, type MassInput, type MassPool } from './massing'
+import { injectFacadeProc, injectFacadeProcTextured } from '../visuals/facadeproc'
+import { buildMassing, styleFor, type MassArrays, type MassInput, type MassPool } from './massing'
 import { dressBuilding, type DressBuild, type Ground } from './dressingdraw'
 import type { FacadeRuntime } from './facadesrt'
 
@@ -204,6 +204,7 @@ function massWorkerFor(): Worker | null {
         idx: (d as unknown as { idx: Uint32Array }).idx,
         norm: (d as unknown as { norm: Float32Array }).norm,
         fw: (d as unknown as { fw?: Float32Array }).fw ?? new Float32Array(0),
+        fs: (d as unknown as { fs?: Float32Array }).fs ?? new Float32Array(0),
         gabled: (d as unknown as { gabled: number }).gabled,
         fromLidar: (d as unknown as { fromLidar: number }).fromLidar,
       })
@@ -336,11 +337,12 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     // the building's CLASS (facades.ts): read off its tags here, where they are, so the worker
     // gets a number rather than every footprint's tag dictionary
     const fslot = opts.facades ? opts.facades.slotOf(bd) : -1
-    sites.push({ ring, height: h, heightSrc: bd.height_src, area: bd.area_m2 ?? 0, rect: bd.rect ?? null, base, fslot })
+    // its STYLE: the kind of building it is, for everything that is not a house (buildingstyle.ts)
+    const style = FACADE_PROC > 0 ? styleFor(ring, h, bd.area_m2 ?? 0, (bd as { tags?: Record<string, string> }).tags, FACADE_PROC_MIN_H) : -1
+    sites.push({ ring, holes: (bd as { holes?: [number, number][][] }).holes, height: h, heightSrc: bd.height_src, area: bd.area_m2 ?? 0, rect: bd.rect ?? null, base, fslot, style, levels: Number((bd as { tags?: Record<string, string> }).tags?.['building:levels']) || undefined })
     // a curtain wall is its own windows: dressing one draws a grid of house windows over the glass;
-    // a tall building's windows are the procedural facade's (visuals/facadeproc.ts), not the kit's
-    const procFacade = FACADE_PROC > 0 && h >= FACADE_PROC_MIN_H
-    if (dress && !procFacade && !(fslot >= 0 && opts.facades!.glazed(fslot))) {
+    // a styled building's windows are the procedural facade's (visuals/facadeproc.ts), not the kit's
+    if (dress && style < 0 && !(fslot >= 0 && opts.facades!.glazed(fslot))) {
       let cx = 0, cy = 0
       for (const p of ring) { cx += p[0]; cy += p[1] }
       // the street facing, from the road index — the only other main-thread input the dressing
@@ -389,12 +391,18 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     geo.setAttribute('normal', new THREE.BufferAttribute(mass.norm, 3))
     // each wall's metres, for the procedural facade (zeros on roofs and on an older worker's arrays)
     if (mass.fw && mass.fw.length === mass.pos.length / 3 * 4) geo.setAttribute('fwall', new THREE.BufferAttribute(mass.fw, 4))
+    if (mass.fs && mass.fs.length === mass.pos.length / 3 * 4) geo.setAttribute('fstyle', new THREE.BufferAttribute(mass.fs, 4))
     geo.setIndex(new THREE.BufferAttribute(mass.idx, 1))
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
+    const plain = mat.onBeforeCompile
     if (opts.facades && mass.lay.some((l) => l >= 0)) await opts.facades.apply(mat)
     else if (opts.pool && mass.lay.some((l) => l >= 0)) await texturePoolMaterial(mat, opts.pool)
-    // the tall buildings' bays, storeys and rooms, over whatever the wall already is
-    if (geo.getAttribute('fwall')) chainCompile(mat, injectFacadeProc, 'facade-proc')
+    // the bays, storeys and insides, over whatever the wall already is: a photographed brick when
+    // the library gave one (its hook is on the material by now), drawn brick when it did not
+    if (geo.getAttribute('fwall') && geo.getAttribute('fstyle')) {
+      if (mat.onBeforeCompile !== plain) chainCompile(mat, injectFacadeProcTextured, 'facade-proc2-tex')
+      else chainCompile(mat, injectFacadeProc, 'facade-proc2')
+    }
     const mesh = new THREE.Mesh(geo, mat)
     mesh.name = 'buildings:massing'
     group.add(mesh)
