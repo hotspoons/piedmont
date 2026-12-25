@@ -25,7 +25,7 @@
 // -(yaw_deg · π / 180)` (placements.ts), and under that a model's −Z is what ends up pointing
 // along the bearing.
 import * as THREE from 'three'
-import { signName } from './streetfacts'
+import { signName, wrongWay } from './streetfacts'
 import { SignArt, signMaterial, signMetal } from '../visuals/signface'
 import * as S from './signs'
 import type { Manifest } from './site'
@@ -477,8 +477,10 @@ export async function buildFurniture(
     return other ? signName(other) : null
   }
 
+  const nobody = wrongWay(manifest)
   for (const m of data.masts ?? []) {
     await yieldFn?.()
+    if (m.x_id != null && nobody.has(`${m.x_id}:${m.arm}`)) continue
     const lanes = Math.max(1, Math.min(6, Math.round(m.lanes || 2)))
     const arm = Math.max(2.5, (m.arm_m || 4.7) * T.FURNITURE_SIGNAL_ARM_SCALE)
     // the heads face `yaw_deg`; traffic travels the other way; right of travel is where the pole

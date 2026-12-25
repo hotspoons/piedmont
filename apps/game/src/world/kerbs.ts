@@ -121,11 +121,11 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
   const cut = (x: number, z: number, mx: number, mz: number, own: number, say: KerbSay, slide?: P2, inset = PAN(), rise = 1) => {
     const y0 = lie(x, z, own)
     const p = (out: number, y: number) => [x + mx * out, y0 + y, z + mz * out]
-    const h = Math.max(0.03, (say === 'drop' ? 0.035 : o.height) * rise)
+    const h = Math.max(0.042, (say === 'drop' ? 0.035 : o.height) * rise)
     const foot = [x - mx * inset + (slide?.[0] ?? 0), 0, z - mz * inset + (slide?.[1] ?? 0)]
     // the pan's foot lies on the asphalt THERE: where two roads blend it is not the edge's height
-    foot[1] = lie(foot[0], foot[2], own) + 0.029
-    return [foot, p(0, 0.024), p(0.02, h), p(0.17, h), p(0.2, h - 0.012), p(0.75, -0.03)]
+    foot[1] = lie(foot[0], foot[2], own) + 0.042
+    return [foot, p(0, 0.038), p(0.02, h), p(0.17, h), p(0.2, h - 0.012), p(0.75, -0.03)]
   }
   const sweep = (a: number[][], b: number[][], sa: number, sb: number, say: KerbSay) => {
     const h = say === 'drop' ? 0.035 : o.height
@@ -251,7 +251,7 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
       const own = from.y
       const inn = theirs ? PAN() / Math.tan(c.half) : PAN() / Math.tan(2 * c.half)
       const hx = c.p[0] - c.n[0] * PAN() + c.t[0] * inn, hz = c.p[1] - c.n[1] * PAN() + c.t[1] * inn
-      const hub = [hx, lie(hx, hz, own) + 0.029, hz]
+      const hub = [hx, lie(hx, hz, own) + 0.042, hz]
       const bez = (i: 0 | 1, w: number) => { const v = 1 - w; return v * v * v * t1[i] + 3 * v * v * w * q1[i] + 3 * v * w * w * q2[i] + w * w * w * t2[i] }
       const slope = (i: 0 | 1, w: number) => { const v = 1 - w; return v * v * (q1[i] - t1[i]) + 2 * v * w * (q2[i] - q1[i]) + w * w * (t2[i] - q2[i]) }
       // which way the lawn lies from the direction of travel; the same all the way round

@@ -95,8 +95,8 @@ export interface UrbanIndex {
   downtownAt(x: number, y: number): boolean
 }
 
-/** a downtown: this many buildings at least this tall within this many metres */
-export const DOWNTOWN = { count: 4, tallM: 15, withinM: 80 }
+/** a downtown: this many buildings at least this tall within this many metres; `share` of a street's length between them makes it the city's, if that is `lengthM` or more */
+export const DOWNTOWN = { count: 4, tallM: 15, withinM: 80, share: 0.4, lengthM: 250 }
 
 /** Build the index once from a manifest's inline building rings (site x, y). */
 export function urbanIndex(buildings: readonly UrbanBuilding[] | null | undefined, opts: Partial<UrbanOptions> = {}): UrbanIndex {
@@ -126,7 +126,8 @@ export function urbanIndex(buildings: readonly UrbanBuilding[] | null | undefine
     }
     return false
   }
-  const score = (coords: readonly (readonly number[])[]): number => {
+  /** the share of stations with frontage, or with tall buildings both sides of a wide avenue; `tallOnly` counts just the latter */
+  const score = (coords: readonly (readonly number[])[], tallOnly = false): number => {
     if (coords.length < 2 || (grid.size === 0 && !tall.size)) return 0
     let stations = 0, fronted = 0
     let carry = 0 // metres since the last station
@@ -141,19 +142,21 @@ export function urbanIndex(buildings: readonly UrbanBuilding[] | null | undefine
       for (; s <= len; s += o.stepM) {
         stations++
         grid.near(a[0] + dx * s, a[1] + dy * s, o.buildingM, dx, dy, hit)
-        if ((hit.left && hit.right) || downtownAt(a[0] + dx * s, a[1] + dy * s, dx, dy)) fronted++
+        if ((!tallOnly && hit.left && hit.right) || downtownAt(a[0] + dx * s, a[1] + dy * s, dx, dy)) fronted++
       }
       carry = len - (s - o.stepM)
     }
     return stations ? fronted / stations : 0
   }
+  const long = (c: readonly (readonly number[])[]): number => c.reduce((l, p, i) => (i ? l + Math.hypot(p[0] - c[i - 1][0], p[1] - c[i - 1][1]) : 0), 0)
   const urbanAt = (x: number, y: number): boolean => {
     grid.near(x, y, o.buildingM, 1, 0, hit)
     return hit.any
   }
   return {
-    branch: (coords) => score(coords) >= o.share,
-    score,
+    // an avenue between towers stays a city street past the squares and plazas along it
+    branch: (coords) => score(coords) >= o.share || long(coords) * score(coords, true) >= Math.max(DOWNTOWN.lengthM, DOWNTOWN.share * long(coords)),
+    score: (coords) => score(coords),
     urbanAt,
     downtownAt,
     counts: { blocks: grid.size, houses },

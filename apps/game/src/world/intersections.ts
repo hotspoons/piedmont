@@ -27,7 +27,7 @@
 import * as THREE from 'three'
 import { SignArt, signMaterial, signMetal } from '../visuals/signface'
 import { drawBlade } from './signs'
-import { signName } from './streetfacts'
+import { oneWays, signName } from './streetfacts'
 import { paintMaterial, retro } from '../visuals/retro'
 
 /** road paint: lit, and retroreflective — see retro.ts */
@@ -190,8 +190,7 @@ export function buildStopBars(
   roadAt: (x: number, z: number) => number | null,
   edgeDistance: (x: number, z: number) => number,
   info: LaneInfoMap = new Map(),
-  /** the nearest carriageway's edge, `exclude` left out; its gradient points off that road */
-  roadInfo?: (x: number, z: number, exclude: number) => { d: number; who: number; gx: number; gz: number },
+  legs?: Legs,
 ): BarsResult {
   const group = new THREE.Group()
   group.name = 'stopbars'
@@ -203,7 +202,11 @@ export function buildStopBars(
 
   const pos: number[] = []
   const idx: number[] = []
-  for (const b of bars) {
+  for (const b0 of bars) {
+    const X = b0.x_id != null ? byId.get(b0.x_id) : undefined
+    if (X && b0.arm != null && legs?.oneway.has(X.approaches[b0.arm]?.road) && X.approaches[b0.arm].sgn < 0) continue // against the traffic
+    const at = X && b0.arm != null && X.approaches[b0.arm] ? legs?.leg(X.approaches[b0.arm], X.control === 'signals' ? BAR_BACK.walk : BAR_BACK.bare) : null
+    const b = at ? { ...b0, ...at } : b0
     const p = toWorld(b.x, b.y)
     if (edgeDistance(p.x, p.z) > T.STOPBAR_MAX_FROM_ROAD) {
       counts.noRoad++
@@ -211,34 +214,17 @@ export function buildStopBars(
     }
     const th = (b.travel_deg * Math.PI) / 180
     const travel = new THREE.Vector3(Math.sin(th), 0, -Math.cos(th))
-    // THE BAR STANDS CLEAR OF THE STREET IT STOPS FOR. The bake sets it a fixed way back from the
-    // junction's node, and a divided road's node is in the median: the bar lay across the through
-    // lanes. Back it up the approach until the crossing street's edge is a metre and a bit ahead.
-    if (roadInfo) {
-      const crossing = (d: number): boolean => {
-        const x = p.x - travel.x * d, z = p.z - travel.z * d
-        const along = (e: { gx: number; gz: number }) => Math.abs(e.gx * travel.x + e.gz * travel.z) < 0.6
-        let e = roadInfo(x, z, -1)
-        if (along(e)) e = roadInfo(x, z, e.who)
-        return e.d < 0.9 && !along(e)
-      }
-      for (let d = 0.5; crossing(0) && d <= 14; d += 0.5) {
-        if (crossing(d)) continue
-        if (edgeDistance(p.x - travel.x * d, p.z - travel.z * d) < 0) p.addScaledVector(travel, -d)
-        break
-      }
-    }
     const across = new THREE.Vector3(-travel.z, 0, travel.x)
     // a bar spans the lanes that STOP here: the whole carriageway of a one-way road, and on a
     // two-way road only the approach's own half — the oncoming lanes have their own bar
     const appr = b.x_id != null && b.arm != null ? byId.get(b.x_id)?.approaches[b.arm] : undefined
     const lanesHere = appr ? approachLanes(appr, info) : null
-    const oneway = lanesHere?.oneway ?? false
+    const oneway = (appr && legs?.oneway.has(appr.road)) || (lanesHere?.oneway ?? false)
     const ownHalf = lanesHere && !oneway ? Math.min(b.width_m / 2, lanesHere.count * T.LANE_WIDTH) : b.width_m / 2
     // how wide is the asphalt here? walk out both ways until it ends
     const reach = (sgn: number) => {
       let d = 0
-      for (let k = 0.25; k <= b.width_m; k += 0.25) {
+      for (let k = 0.25; k <= Math.max(b.width_m, 14); k += 0.25) {
         if (edgeDistance(p.x + across.x * k * sgn, p.z + across.z * k * sgn) >= 0) break
         d = k
       }
@@ -255,8 +241,9 @@ export function buildStopBars(
     // the approach's own lanes on a two-way road are 0..+ownHalf and the oncoming half is left
     // out. The first cut of this had the sign backwards and painted the bar across the
     // oncoming lanes; Rich saw it in the plan view.
-    const a0 = Math.min(rL, oneway ? b.width_m / 2 : ownHalf)
-    const a1 = oneway ? Math.min(rR, b.width_m / 2) : 0
+    // on its own centreline the kerbs are the width; off it, only the bake's figure is
+    const a0 = Math.min(rL, oneway ? (at ? 14 : b.width_m / 2) : ownHalf)
+    const a1 = oneway ? Math.min(rR, at ? 14 : b.width_m / 2) : 0
     const hw = T.STOPBAR_DEPTH / 2
     const corners = [
       [a0, hw], [-a1, hw], [-a1, -hw], [a0, -hw],
@@ -407,6 +394,8 @@ export interface Approach {
   highway: string
   lanes: number
   bearing_deg: number
+  /** metres along the road's own line */
+  s: number
   sgn: number
   stop: boolean
   stop_x: number
@@ -520,6 +509,96 @@ export function signalBars(manifest: Manifest): { x: number; y: number; z: numbe
   return out
 }
 
+/** the nearest carriageway's edge, `exclude` left out; its gradient points off that road */
+export type RoadInfo = (x: number, z: number, exclude: number) => { d: number; who: number; gx: number; gz: number }
+/** where a road crosses out of a junction's box: the point on its own centreline, and the way traffic drives there */
+export interface Leg { x: number; y: number; travel_deg: number }
+const LADDER_M = 2.4
+/** clear of the cross street's edge: a ladder with a stride either side of it, or a bar's own metre and a bit */
+const BAR_BACK = { walk: 1.2 + LADDER_M + 1.2, bare: 1.2 }
+
+/**
+ * THE APPROACH AS THE ROAD LIES, not as the bake summed it up. A divided avenue's junction is one record
+ * for two nodes, and its stop points were set back from the middle of the pair along a bearing taken inside
+ * it: bars lay in the median and slantwise across the lanes, and no ladder found a kerb. The road's own
+ * line, walked back from the junction until the cross street's edge is behind, has none of that.
+ */
+export class Legs {
+  private roads = new Map<string, { c: number[][]; s: number[] }>()
+  private info: RoadInfo
+  readonly oneway: Set<string>
+  constructor(manifest: Manifest, info: RoadInfo) {
+    this.info = info
+    this.oneway = oneWays(manifest)
+    const add = (id: string | null | undefined, c: number[][] | undefined) => {
+      if (!id || !c || c.length < 2 || this.roads.has(id)) return
+      const s = [0]
+      for (let i = 1; i < c.length; i++) s.push(s[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]))
+      this.roads.set(id, { c, s })
+    }
+    const m = manifest as unknown as { spine?: { id?: string; coords?: number[][] }; branches?: { id?: string; coords: number[][] }[] }
+    for (const b of m.branches ?? []) add(b.id, b.coords)
+    add(m.spine?.id, m.spine?.coords)
+  }
+  private at(r: { c: number[][]; s: number[] }, s: number): { x: number; y: number; dx: number; dy: number } | null {
+    const len = r.s[r.s.length - 1]
+    if (s < 0 || s > len) return null
+    let i = 1
+    while (i < r.s.length - 1 && r.s[i] < s) i++
+    const a = r.c[i - 1], b = r.c[i], l = r.s[i] - r.s[i - 1] || 1, t = (s - r.s[i - 1]) / l
+    return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, dx: (b[0] - a[0]) / l, dy: (b[1] - a[1]) / l }
+  }
+  pointOn(road: string, s: number): { x: number; y: number } | null {
+    const r = this.roads.get(road)
+    return r ? this.at(r, s) : null
+  }
+  /** the leg traffic arrives by (`out` false) or, for a one-way street, the one it leaves by; `clear` metres off the cross street */
+  leg(a: { road: string; s: number; sgn: number }, clear: number, out = false): Leg | null {
+    const r = this.roads.get(a.road)
+    if (!r) return null
+    const k = out ? a.sgn : -a.sgn // the way we walk off the junction
+    // whose road this is, asked where nothing else is near
+    let own = -1
+    for (const d of [30, 22, 15]) { const q = this.at(r, a.s + k * d); if (q) { own = this.info(q.x, -q.y, -1).who; break } }
+    if (own < 0) return null
+    for (let d = 1; d <= 40; d += 0.5) {
+      const q = this.at(r, a.s + k * d)
+      if (!q) return null
+      const e = this.info(q.x, -q.y, own)
+      // a carriageway beside ours is not one we stop for: its edge runs along, not across
+      const across = Math.abs(e.gx * q.dx - e.gz * q.dy) > 0.5
+      if (e.d < clear && (across || e.d < -1)) continue
+      return { x: q.x, y: q.y, travel_deg: (Math.atan2(q.dx * a.sgn, q.dy * a.sgn) * 180) / Math.PI }
+    }
+    return null
+  }
+}
+
+/**
+ * Where a road's own lines stop: from its stop line, through the box, to the far side of the ladder it
+ * leaves by. `junctionPaintCut` works from the bake's stop points; this from the bars that were drawn.
+ */
+export function lineCut(list: readonly Junction[], legs: Legs, road: string): (x: number, z: number) => boolean {
+  const cuts: { x: number; y: number; ux: number; uy: number; r: number }[] = []
+  for (const X of list) for (const a of X.approaches) {
+    if (a.road !== road || !(X.control === 'signals' || a.stop)) continue
+    const c = legs.pointOn(road, a.s)
+    if (!c) continue
+    const one = legs.oneway.has(road)
+    if (one && a.sgn < 0) continue
+    const clear = X.control === 'signals' ? BAR_BACK.walk : BAR_BACK.bare
+    for (const leg of [legs.leg(a, clear), one ? legs.leg(a, clear, true) : null]) {
+      if (!leg) continue
+      const dx = leg.x - c.x, dy = leg.y - c.y, r = Math.hypot(dx, dy)
+      if (r > 0.5) cuts.push({ x: c.x, y: c.y, ux: dx / r, uy: dy / r, r: r + 0.1 })
+    }
+  }
+  return (x, z) => cuts.some((c) => {
+    const dx = x - c.x, dy = -z - c.y, on = dx * c.ux + dy * c.uy
+    return on > -1 && on < c.r && Math.abs(dx * c.uy - dy * c.ux) < 14
+  })
+}
+
 export interface CrosswalksResult {
   group: THREE.Group
   counts: { atSignals: number; atNodes: number; skippedNoWalk: number; skippedNoRoad: number }
@@ -539,6 +618,8 @@ export async function buildCrosswalks(
   nearestDir?: (x: number, y: number) => THREE.Vector3 | null,
   /** the caller's frame budget, as a bare yield; one tile's signals and nodes can be a long task */
   yieldFn?: () => Promise<void>,
+  legs?: Legs,
+  info: LaneInfoMap = new Map(),
 ): Promise<CrosswalksResult> {
   const group = new THREE.Group()
   group.name = 'crosswalks'
@@ -546,7 +627,7 @@ export async function buildCrosswalks(
   const pos: number[] = []
   const idx: number[] = []
   const placed: THREE.Vector3[] = []
-  const DEPTH = 2.4, BAR = 0.4, GAP = 0.6
+  const DEPTH = LADDER_M, BAR = 0.4, GAP = 0.6
 
   /** walk out from `p` along ±across until the asphalt ends; the ladder spans what it finds */
   const reach = (p: THREE.Vector3, across: THREE.Vector3, sgn: number, max: number) => {
@@ -588,12 +669,19 @@ export async function buildCrosswalks(
     if (X.control !== 'signals') continue
     await yieldFn?.()
     for (const a of X.approaches) {
-      const { travel } = frameOf(a.bearing_deg)
-      const stop = toWorld(a.stop_x, a.stop_y)
-      // between the stop line and the box: 1.2 m clear, then the 2.4 m ladder
-      const centre = stop.clone().add(travel.clone().multiplyScalar(1.2 + DEPTH / 2))
-      centre.y = roadAt(centre.x, centre.z) ?? 0
-      if (ladder(centre, travel, a.width_m / 2, true)) counts.atSignals++
+      const one = legs?.oneway.has(a.road) || approachLanes(a, info).oneway
+      if (one && a.sgn < 0) continue
+      // between the stop line and the box: 1.2 m clear, then the 2.4 m ladder; a one-way street is
+      // crossed on its way out as well, and has no approach there to say so
+      for (const out of one ? [false, true] : [false]) {
+        const at = legs?.leg(a, 1.2 + DEPTH / 2, out)
+        if (out && !at) continue
+        const { travel } = frameOf(at?.travel_deg ?? a.bearing_deg)
+        const centre = at ? toWorld(at.x, at.y) : toWorld(a.stop_x, a.stop_y).add(travel.clone().multiplyScalar(1.2 + DEPTH / 2))
+        if (placed.some((p) => p.distanceTo(centre) < 3)) continue
+        centre.y = roadAt(centre.x, centre.z) ?? 0
+        if (ladder(centre, travel, at ? Math.max(9, a.width_m / 2) : a.width_m / 2, true)) counts.atSignals++
+      }
     }
   }
   // OSM crossing nodes not already covered by a signal's ladder: the direction comes from the
@@ -656,7 +744,7 @@ export interface ArrowsResult {
  * Lanes are listed left to right in OSM; for right-hand traffic lane 0 sits against the centre
  * line on a two-way road and against the left edge on a one-way carriageway.
  */
-export function buildLaneArrows(manifest: Manifest, roadAt: (x: number, z: number) => number | null, info: LaneInfoMap): ArrowsResult {
+export function buildLaneArrows(manifest: Manifest, roadAt: (x: number, z: number) => number | null, info: LaneInfoMap, legs?: Legs): ArrowsResult {
   const group = new THREE.Group()
   group.name = 'lanearrows'
   const counts = { approaches: 0, arrows: 0, lanesTagged: 0 }
@@ -691,10 +779,11 @@ export function buildLaneArrows(manifest: Manifest, roadAt: (x: number, z: numbe
   for (const X of list) {
     for (const a of X.approaches) {
       const { count, turns, oneway } = approachLanes(a, info)
-      if (!turns) continue
+      if (!turns || (oneway && a.sgn < 0)) continue
       counts.approaches++
-      const { travel, right } = frameOf(a.bearing_deg)
-      const stop = toWorld(a.stop_x, a.stop_y)
+      const at = legs?.leg(a, X.control === 'signals' ? BAR_BACK.walk : BAR_BACK.bare)
+      const { travel, right } = frameOf(at?.travel_deg ?? a.bearing_deg)
+      const stop = at ? toWorld(at.x, at.y) : toWorld(a.stop_x, a.stop_y)
       stop.y = roadAt(stop.x, stop.z) ?? 0
       turns.forEach((moves, j) => {
         if (!moves.length) return
