@@ -1,0 +1,246 @@
+// Cars standing still: at the kerb of a city street, in the bays of a lot.
+//
+// A street with nobody parked on it is a street after an evacuation. These are the lofted bodies of
+// carloft.ts at a fraction of the detail, the whole car in ONE instanced draw per kind: the paint is
+// the instance's colour, everything else on the car is in the vertices.
+//
+// Three levels a group, swapped by the group's distance (`tickParkedCars`). The middle one carries the name the physics catalogue reads (worldbodies.ts), so a parked car is as
+// solid as it looks.
+import * as THREE from 'three'
+import { COUPE, SEDAN, SUV, buildCar, buildWheel, type CarPart, type CarSpec } from './carloft'
+
+/** world metres; `yaw` turns the nose (+x) about up, as three does */
+export interface ParkedSpot { x: number; y: number; z: number; yaw: number; pitch?: number; roll?: number; seed: number }
+
+const KINDS: { spec: CarSpec; share: number; name: string }[] = [
+  { spec: SEDAN, share: 0.44, name: 'sedan' }, { spec: SUV, share: 0.94, name: 'suv' }, { spec: COUPE, share: 1, name: 'coupe' },
+]
+/** what Americans buy, as screen colours: white, black, the greys, then the rest */
+const PAINTS: [number, number][] = [
+  [0xe4e5e4, 0.25], [0x14161a, 0.45], [0x55595e, 0.62], [0xa9adb0, 0.75], [0x1f3557, 0.84], [0x7c1417, 0.91], [0x2f4a3a, 0.94], [0x8b7a5e, 0.97], [0x9fb4c4, 1],
+]
+
+const PART: Record<CarPart, { c: [number, number, number]; rough: number; metal: number; paint: number }> = {
+  paint: { c: [1, 1, 1], rough: 0.3, metal: 0.3, paint: 1 },
+  glass: { c: [0.012, 0.016, 0.02], rough: 0.07, metal: 0.2, paint: 0 },
+  trim: { c: [0.012, 0.012, 0.013], rough: 0.85, metal: 0, paint: 0 },
+  chrome: { c: [0.55, 0.56, 0.57], rough: 0.2, metal: 1, paint: 0 },
+  head: { c: [0.62, 0.65, 0.68], rough: 0.12, metal: 0.3, paint: 0 },
+  tail: { c: [0.3, 0.012, 0.012], rough: 0.2, metal: 0, paint: 0 },
+  amber: { c: [0.5, 0.18, 0.02], rough: 0.25, metal: 0, paint: 0 },
+  plate: { c: [0.6, 0.62, 0.6], rough: 0.6, metal: 0, paint: 0 },
+}
+
+function whole(spec: CarSpec, detail: number): THREE.BufferGeometry {
+  const m = buildCar(spec, detail)
+  const pos: number[] = [], norm: number[] = [], col: number[] = [], fin: number[] = [], idx: number[] = []
+  for (const [part, list] of Object.entries(m.parts) as [CarPart, Uint32Array][]) {
+    const look = PART[part]
+    const map = new Map<number, number>()
+    for (const v of list) {
+      let k = map.get(v)
+      if (k === undefined) {
+        k = pos.length / 3
+        map.set(v, k)
+        pos.push(m.pos[v * 3], m.pos[v * 3 + 1], m.pos[v * 3 + 2])
+        norm.push(m.norm[v * 3], m.norm[v * 3 + 1], m.norm[v * 3 + 2])
+        col.push(...look.c)
+        fin.push(look.paint, look.rough, look.metal)
+      }
+      idx.push(k)
+    }
+  }
+  const w = buildWheel(spec.wheelR, 0.23, detail)
+  for (const x of [spec.axleF, spec.axleR]) for (const s of [-1, 1]) {
+    const base = pos.length / 3
+    for (let i = 0; i < w.pos.length; i += 3) {
+      pos.push(w.pos[i] + x, w.pos[i + 1] + spec.wheelR, w.pos[i + 2] + s * (spec.halfW - 0.15))
+      norm.push(w.norm[i], w.norm[i + 1], w.norm[i + 2])
+      col.push(w.col[i], w.col[i + 1], w.col[i + 2])
+      fin.push(0, 0.55, 0.2)
+    }
+    for (const v of w.idx) idx.push(base + v)
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3))
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  g.setAttribute('finish', new THREE.Float32BufferAttribute(fin, 3))
+  g.setIndex(idx)
+  return g
+}
+
+const DETAIL = [0.35, 0.2, 0.05]
+let shapes: THREE.BufferGeometry[][] | null = null
+let material: THREE.MeshStandardMaterial | null = null
+
+function carMaterial(): THREE.MeshStandardMaterial {
+  if (material) return material
+  material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.3 })
+  material.name = 'parked-car'
+  material.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 finish;\nvarying vec3 vFinish;')
+      // the paint takes the instance's colour; rubber, glass and lamps keep their own
+      .replace('#include <color_vertex>', '#include <color_vertex>\nvFinish = finish;\n#ifdef USE_INSTANCING_COLOR\nvColor.xyz = color.xyz * mix(vec3(1.0), instanceColor.xyz, finish.x);\n#endif')
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFinish;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vFinish.y;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vFinish.z;')
+  }
+  material.customProgramCacheKey = () => 'parked-car'
+  return material
+}
+
+/**
+ * The dark under a car. The sun's shadow falls beside it, but what seats it on the road is the sky it
+ * hides, and that is there at noon, in the shade and in the rain.
+ */
+let shadeMat: THREE.MeshBasicMaterial | null = null
+let shadeGeo: THREE.PlaneGeometry | null = null
+function underneath(): [THREE.PlaneGeometry, THREE.MeshBasicMaterial] {
+  if (!shadeGeo) { shadeGeo = new THREE.PlaneGeometry(5.5, 2.75); shadeGeo.rotateX(-Math.PI / 2); shadeGeo.translate(0, 0.025, 0) }
+  if (!shadeMat) {
+    shadeMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
+    shadeMat.name = 'parked-car-shade'
+    shadeMat.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vUnder;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvUnder = position.xz;')
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vUnder;')
+        // distance outside a rounded 4.2 x 1.5 m box, let go over 60 cm
+        .replace('#include <opaque_fragment>', 'vec2 q = abs(vUnder) - vec2(1.85, 0.5);\nfloat d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);\nfloat a = 1.0 - smoothstep(0.0, 0.86, d);\ndiffuseColor.a = 0.78 * a * a;\n#include <opaque_fragment>')
+    }
+    shadeMat.customProgramCacheKey = () => 'parked-car-shade'
+  }
+  return [shadeGeo, shadeMat]
+}
+
+interface Held { group: THREE.Group; levels: THREE.Object3D[][]; x: number; z: number; r: number; level: number; under: THREE.Object3D | null }
+const held = new Set<Held>()
+/** where the near body gives way to the middle one, that to the speck, and that to nothing */
+const ENDS = [30, 110, 700]
+
+const frac = (x: number) => x - Math.floor(x)
+
+/** The cars of one place. Null when there are none. */
+export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
+  if (!spots.length) return null
+  shapes ??= KINDS.map((k) => DETAIL.map((d) => whole(k.spec, d)))
+  const mat = carMaterial()
+  const group = new THREE.Group()
+  group.name = 'parked-cars'
+  const h: Held = { group, levels: [[], [], []], x: 0, z: 0, r: 0, level: 1, under: null }
+  for (const p of spots) { h.x += p.x / spots.length; h.z += p.z / spots.length }
+  for (const p of spots) h.r = Math.max(h.r, Math.hypot(p.x - h.x, p.z - h.z))
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3(), c = new THREE.Color()
+  KINDS.forEach((kind, k) => {
+    const mine = spots.filter((p) => KINDS.findIndex((x) => frac(p.seed * 7.13) < x.share) === k)
+    if (!mine.length) return
+    for (let l = 0; l < 3; l++) {
+      const im = new THREE.InstancedMesh(shapes![k][l], mat, mine.length)
+      mine.forEach((p, i) => {
+        im.setMatrixAt(i, m4.compose(v.set(p.x, p.y, p.z), q.setFromEuler(e.set(p.roll ?? 0, p.yaw, p.pitch ?? 0)), one))
+        const u = frac(p.seed * 31.7)
+        im.setColorAt(i, c.setHex(PAINTS.find(([, share]) => u < share)![0]))
+      })
+      im.computeBoundingSphere()
+      im.castShadow = l < 2
+      im.receiveShadow = true
+      im.name = l === 1 ? `furniture:car:${kind.name}` : `parked-car:${l === 0 ? 'near' : 'speck'}:face`
+      im.visible = l === h.level
+      h.levels[l].push(im)
+      group.add(im)
+    }
+  })
+  const under = new THREE.InstancedMesh(...underneath(), spots.length)
+  spots.forEach((p, i) => under.setMatrixAt(i, m4.compose(v.set(p.x, p.y, p.z), q.setFromEuler(e.set(p.roll ?? 0, p.yaw, p.pitch ?? 0)), one)))
+  under.computeBoundingSphere()
+  under.name = 'parked-car:shade:face'
+  under.userData.casts = false
+  under.renderOrder = 2
+  h.under = under
+  group.add(under)
+  held.add(h)
+  return group
+}
+
+/** Once a frame: each group at the level its distance asks for, and nothing for a group that has gone. */
+export function tickParkedCars(x: number, z: number): void {
+  for (const h of held) {
+    if (!h.group.parent) { held.delete(h); continue }
+    const d = Math.hypot(x - h.x, z - h.z) - h.r
+    let level = 0
+    // a level is kept a little past its end, so standing on the line does not flicker
+    while (level < 3 && d > ENDS[level] + (h.level <= level ? 6 : 0)) level++
+    if (level === h.level) continue
+    h.level = level
+    h.levels.forEach((list, l) => { for (const o of list) o.visible = l === level })
+    if (h.under) h.under.visible = level < 3
+  }
+}
+
+/* ---- at the kerb ------------------------------------------------------------------------------ */
+
+export interface KerbRoad {
+  id: string
+  at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }
+  len: number
+  half: (s: number) => number
+  off: (s: number) => number
+  highway: string | null
+  urban: boolean
+  kerbed: boolean
+  fact?: { noParking?: ('both' | 'left' | 'right')[] }
+  junctions: number[]
+}
+export interface KerbEnv {
+  ground: (x: number, z: number) => number | null
+  /** signed distance to the nearest pavement edge: under the walk it is positive unless a drive is there */
+  edge: (x: number, z: number) => number
+  skip?: (s: number) => boolean
+}
+
+const BAY = 6.4
+
+/**
+ * Who has parked along [s0, s1) of a road. Downtown the kerb lane is mostly full; in a subdivision
+ * there is one car every few houses. Nobody parks near a corner, across a drive, on a road too
+ * narrow to pass, or where the map says no.
+ */
+export function kerbSpots(r: KerbRoad, env: KerbEnv, s0: number, s1: number, share = 1): ParkedSpot[] {
+  const hw = r.highway ?? ''
+  const local = /^(residential|living_street|unclassified)$/.test(hw)
+  if (!r.kerbed || !(local || (r.urban && /^(tertiary|secondary|primary)$/.test(hw)))) return []
+  const full = (r.urban ? 0.66 : 0.07) * share
+  const out: ParkedSpot[] = []
+  const no = r.fact?.noParking ?? []
+  if (no.includes('both')) return []
+  for (let n = Math.ceil(s0 / BAY); n * BAY < s1; n++) {
+    const s = n * BAY
+    if (s < 12 || s > r.len - 12 || env.skip?.(s) || r.junctions.some((j) => Math.abs(j - s) < 15)) continue
+    for (const side of [-1, 1]) {
+      if (no.includes(side < 0 ? 'left' : 'right')) continue
+      const seed = frac(Math.sin(n * 12.9898 + side * 4.1 + r.len * 0.731 + r.id.length * 3.3) * 43758.5453)
+      if (seed > full) continue
+      const half = r.half(s)
+      if (half < (r.urban ? 4.4 : 3.6)) continue
+      const { pos, dir } = r.at(s)
+      const l = Math.hypot(dir.x, dir.z) || 1
+      const dx = dir.x / l, dz = dir.z / l
+      const rx = -dz, rz = dx
+      const u = frac(seed * 91.7)
+      const o = r.off(s) + side * (half - 1.22 - 0.12 * u)
+      const x = pos.x + rx * o + dx * (u - 0.5) * 0.7, z = pos.z + rz * o + dz * (u - 0.5) * 0.7
+      // a drive or a side street crosses the walk here: it would be blocked
+      const bx = pos.x + rx * (r.off(s) + side * (half + 1.6)), bz = pos.z + rz * (r.off(s) + side * (half + 1.6))
+      let blocked = false
+      for (const k of [-2.6, 0, 2.6]) if (env.edge(bx + dx * k, bz + dz * k) < 0.4) blocked = true
+      if (blocked) continue
+      const y = env.ground(x, z), yn = env.ground(x + dx * 1.4 * side, z + dz * 1.4 * side), yt = env.ground(x - dx * 1.4 * side, z - dz * 1.4 * side)
+      if (y === null || yn === null || yt === null || Math.abs(y - pos.y) > 1.5) continue
+      // keep right: the nose points the way that side drives
+      const nx = dx * side, nz = dz * side
+      out.push({ x, y: (yn + yt) / 2 + 0.01, z, yaw: Math.atan2(-nz, nx) + (u - 0.5) * 0.03, pitch: Math.atan2(yn - yt, 2.8), seed: frac(seed * 577.3) })
+    }
+  }
+  return out
+}

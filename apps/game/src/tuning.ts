@@ -760,6 +760,8 @@ export let JUNCTION_CLEAR = 9
 export let SHOULDER_OUT = 3.0
 /** a KERBED street has no shoulder: the asphalt ends this far past the lane at the gutter (m) */
 export let KERB_GUTTER = 0.3
+/** the radius a suburban kerb turns a corner on (m); downtown corners stay square under their walks */
+export let KERB_CORNER_R = 4.5
 export let SHOULDER_IN = 1.2
 /** m: width of the transition strip where the surface class changes. 0 = the old hard joint. */
 export let ROAD_BLEND_M = 0.15
@@ -1786,6 +1788,8 @@ export let FURNITURE_BOOM_SNAP_M = 45
 
 /** a stall bay, in metres: the American standard is 8'6" × 18' */
 export let PARKING_STALL_W = 2.6
+/** cars standing at the kerb and in the lots (world/parkedcars.ts): 1 is a weekday, 0 is none. Reload to repark. */
+export let PARKED_CARS = 1
 export let PARKING_STALL_D = 5.4
 /** the drive aisle between two facing rows, for lots with no aisle mapped (m) */
 export let PARKING_AISLE_W = 6.5
@@ -1803,8 +1807,8 @@ export let PARKING_MIN_GRID_M2 = 400
 /** extra clearance past the aisle's own edge before a bay starts (m) */
 /** (over 0.4: an aisle's own keep-clear is its half width + 0.4, and at 0.3 every bay beside one was refused) */
 export let PARKING_AISLE_GAP = 0.5
-/** a lot with fewer than one stall per this many m² gets the squared grid as well (m²) */
-export let PARKING_FILL_M2 = 45
+/** a lot this big has kerbed, planted islands at its rows' ends (m²) */
+export let PARKING_ISLAND_M2 = 2500
 /** every barrier's height × this */
 export let BARRIER_HEIGHT_SCALE = 1
 /** the kerb lip's height (m) — a US kerb is about 150 mm */
@@ -2864,6 +2868,7 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         keys: [
           tune('BUILDING_DRESSING', () => BUILDING_DRESSING, (v) => (BUILDING_DRESSING = v), [0, 1], 1, 'windows, doors, gutters and trim on the generated massing'),
+          tune('PARKED_CARS', () => PARKED_CARS, (v) => (PARKED_CARS = v), [0, 1.5], 0.1, 'how many cars stand at the kerb and in the lots'),
           tune('DRESS_WINDOW_WALLS', () => DRESS_WINDOW_WALLS, (v) => (DRESS_WINDOW_WALLS = v), [1, 4], 1, 'how many elevations get glass: the street\u2019s first, then the longest'),
           tune('WINDOW_ROOMS', () => WINDOW_ROOMS, (v) => (WINDOW_ROOMS = Math.round(v)), [0, 1], 1, 'a parallax room behind every dressing window (floor, ceiling, back wall, curtains). 0 = flat panes'),
           tune('FACADE_PROC', () => FACADE_PROC, (v) => (FACADE_PROC = Math.round(v)), [0, 1], 1, 'procedural facades on the tall buildings: bays, storeys, storefronts, cornices and rooms, over the wall’s own colour or brick'),
@@ -2885,6 +2890,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SHOULDER_OUT', () => SHOULDER_OUT, (v) => (SHOULDER_OUT = v), [0, 5], 0.1),
           tune('ROAD_DESCRIBED', () => ROAD_DESCRIBED, (v) => (ROAD_DESCRIBED = Math.round(v)), [0, 1], 1, '1 the described pavement, 0 the texture library — world reload'),
           tune('ROAD_WEAR', () => ROAD_WEAR, (v) => (ROAD_WEAR = Math.round(v)), [0, 1], 1, 'patches, cracks, seams and manholes in the pavement shader'),
+          tune('KERB_CORNER_R', () => KERB_CORNER_R, (v) => (KERB_CORNER_R = v), [0, 10], 0.5, 'corner radius of a suburban kerb (m)'),
           tune('KERB_GUTTER', () => KERB_GUTTER, (v) => (KERB_GUTTER = v), [0, 1.5], 0.05, 'a kerbed street: gutter past the lane instead of a shoulder (m)'),
           tune('SHOULDER_IN', () => SHOULDER_IN, (v) => (SHOULDER_IN = v), [0, 5], 0.1),
           tune('ROAD_BLEND_M', () => ROAD_BLEND_M, (v) => (ROAD_BLEND_M = v), [0, 2], 0.05, 'transition strip where the surface class changes (m); 0 = hard joint'),
@@ -2951,7 +2957,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('PARKING_ROAD_OVERLAP', () => PARKING_ROAD_OVERLAP, (v) => (PARKING_ROAD_OVERLAP = v), [0, 1], 0.05, 'share over a carriageway before a lot is skipped'),
           tune('PARKING_MIN_GRID_M2', () => PARKING_MIN_GRID_M2, (v) => (PARKING_MIN_GRID_M2 = v), [50, 5000], 50, 'no fallback grid below this area (m²)'),
           tune('PARKING_AISLE_GAP', () => PARKING_AISLE_GAP, (v) => (PARKING_AISLE_GAP = v), [0, 3], 0.05, 'clearance past the aisle edge (m)'),
-          tune('PARKING_FILL_M2', () => PARKING_FILL_M2, (v) => (PARKING_FILL_M2 = v), [10, 300], 5, 'm² per stall below which the grid fills in too'),
+          tune('PARKING_ISLAND_M2', () => PARKING_ISLAND_M2, (v) => (PARKING_ISLAND_M2 = v), [500, 100000], 500, 'lots from this size have planted islands (m²)'),
           tune('BARRIER_HEIGHT_SCALE', () => BARRIER_HEIGHT_SCALE, (v) => (BARRIER_HEIGHT_SCALE = v), [0.3, 3], 0.05, 'guard rail, fence, wall and hedge height ×'),
         ],
       },

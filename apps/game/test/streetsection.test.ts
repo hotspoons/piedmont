@@ -71,3 +71,17 @@ describe('urbanIndex', () => {
     expect(ix.branch([[0, 0, 0], [0, 0, 0]])).toBe(false)
   })
 })
+
+describe('an avenue wider than its frontage test', () => {
+  it('is urban where tall buildings stand all about, and a suburb is not', async () => {
+    const { urbanIndex } = await import('../src/world/streetsection')
+    // two rows of six-storey blocks, 45 m either side of the centreline
+    const block = (x: number, y: number, h: number) => ({ ring: [[x, y], [x + 30, y], [x + 30, y + 20], [x, y + 20]], area_m2: 600, height_m: h })
+    const rows = (h: number) => [0, 40, 80, 120, 160].flatMap((x) => [block(x, 45, h), block(x, -65, h)])
+    const line: [number, number][] = [[0, 0], [190, 0]]
+    expect(urbanIndex(rows(22)).branch(line)).toBe(true)
+    expect(urbanIndex(rows(8)).branch(line)).toBe(false)
+    expect(urbanIndex(rows(22)).downtownAt(90, 0)).toBe(true)
+    expect(urbanIndex(rows(8)).downtownAt(90, 0)).toBe(false)
+  })
+})

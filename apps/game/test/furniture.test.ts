@@ -134,3 +134,14 @@ describe('which junctions earn a boom sign', () => {
     expect(at(100, 0, [jx()])).toBe(false)
   })
 })
+
+describe('a fence line drawn over a street', () => {
+  it('stops at one edge and goes on from the other; a guard rail is let be', async () => {
+    const { buildBarriers } = await import('../src/world/furniture')
+    const coords = Array.from({ length: 31 }, (_, i) => [i * 2, 0, 0] as [number, number, number])
+    const at = (kind: string) => buildBarriers({ barriers: [{ kind, height_m: 1.5, coords }] } as never, () => 0, (x) => x > 20 && x < 32).counts[kind]
+    expect(at('fence').metres).toBe(48) // 60 m less the six pieces that touch the street
+    expect(at('guard_rail').metres).toBe(60)
+    expect(at('fence').posts).toBeLessThan(at('guard_rail').posts)
+  })
+})

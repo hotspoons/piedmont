@@ -947,6 +947,8 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
 
     Multi-storey and underground lots are tagged and passed through rather than dropped, because
     the viewer wants to NOT pave a roof or a basement, and it cannot tell without being told.
+
+    Then the lots OSM does not have, read off the photo (lots.py); those carry `inferred`.
     """
     gj_p = site_dir / "osm.geojson"
     if not gj_p.exists():
@@ -959,6 +961,7 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
     dem_p = site_dir / "dem_1m.tif"
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
+    areas: list[tuple[dict, object]] = []
     for f in json.loads(gj_p.read_text())["features"]:
         p = f["properties"]
         if p.get("amenity") != "parking" or f["geometry"]["type"] != "Polygon":
@@ -969,6 +972,14 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
             continue
         if not poly.is_valid:
             poly = poly.buffer(0)
+        areas.append((p, poly))
+    from . import lots
+
+    # a mapped lot is often drawn round the shop that stands in it: the shop is not asphalt
+    roofs = lots.roofs_over([a for _, a in areas], site_dir, frame)
+    areas = [(p, a.difference(r) if r is not None else a) for (p, a), r in zip(areas, roofs)]
+    areas += [({"inferred": True}, x["poly"]) for x in lots.infer_lots(site_dir, frame, bbox, [a for _, a in areas])]
+    for p, poly in areas:
         poly = poly.intersection(site_box)
         if poly.is_empty:
             continue
@@ -992,6 +1003,7 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
                 "z": _enu_z(frame, cx, cy, z)[2],
                 "ring": ring,
                 "holes": [_enu_ring(frame, h.coords[:-1]) for h in part.interiors],
+                **({"inferred": True} if p.get("inferred") else {}),
             })
     if src is not None:
         src.close()

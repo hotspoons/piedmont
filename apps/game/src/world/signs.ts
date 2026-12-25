@@ -134,6 +134,16 @@ export function drawGuide(a: SignArt, v: number, name: string, k: number): numbe
   a.text('NEXT SIGNAL', 0, v - 0.2 * k, 0.12 * k, SHEET.white, SHEET.green, w - 0.25 * k)
   return h
 }
+/** a street's name over the lanes: one-sided, bare metal behind */
+export const boomWidth = (name: string): number => Math.max(1.2, SignArt.width(name, 0.3) + 0.36)
+export function drawBoom(a: SignArt, x: number, y: number, z: number, ry: number, name: string, w: number): void {
+  const h = 0.56
+  a.at(x, y + h / 2, z, ry)
+  a.plate(rrect(w, h, 0.05), 0, 0.02)
+  a.poly(rrect(w, h, 0.05), SHEET.white, 0)
+  a.poly(rrect(w - 0.05, h - 0.05, 0.035), SHEET.green, 1)
+  a.text(name, 0, 0.01, 0.3, SHEET.white, SHEET.green, w - 0.26, 3)
+}
 export function drawExit(a: SignArt, v: number, label: string, k: number): number {
   const w = 1.5 * k, h = 0.6 * k, t = label.trim()
   panel(a, v, w, h, SHEET.green, SHEET.white, 0.016 * k, 0.01 * k)

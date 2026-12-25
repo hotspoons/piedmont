@@ -25,7 +25,7 @@
 // -(yaw_deg · π / 180)` (placements.ts), and under that a model's −Z is what ends up pointing
 // along the bearing.
 import * as THREE from 'three'
-import { makeRetroreflective, retro } from '../visuals/retro'
+import { signName, wrongWay } from './streetfacts'
 import { SignArt, signMaterial, signMetal } from '../visuals/signface'
 import * as S from './signs'
 import type { Manifest } from './site'
@@ -213,7 +213,8 @@ function tint(g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
 }
 
 /**
- * One signal head: a dark housing with three lenses on its −Z face.
+ * One signal head: three sections in a dark housing on a black backplate with its reflective yellow
+ * edge (MUTCD 4D.12), a tunnel visor over each lens.
  *
  * The lenses are flat discs rather than spheres on purpose. A head is 0.3 m of plastic seen from
  * fifty metres; what the eye reads is three circles in a row on a dark rectangle, and a sphere
@@ -221,21 +222,40 @@ function tint(g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
  */
 function headGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const housing = new THREE.BoxGeometry(0.36, 1.0, 0.3)
-  parts.push(tint(housing, 0x23282c))
-  const visor = new THREE.BoxGeometry(0.4, 0.06, 0.12)
-  visor.translate(0, 0.52, -0.12)
-  parts.push(tint(visor, 0x1a1e21))
+  const block = (w: number, h: number, d: number, y: number, z: number, hex: number) => {
+    const g = new THREE.BoxGeometry(w, h, d)
+    g.translate(0, y, z)
+    parts.push(tint(g, hex))
+  }
+  block(0.66, 1.36, 0.012, 0, -0.02, 0x121314)
+  // the tape is on the front only: from behind a head is black
+  for (const y of [-0.655, 0.655]) block(0.66, 0.05, 0.004, y, -0.029, 0xd8a800)
+  for (const x of [-0.305, 0.305]) { const g = new THREE.BoxGeometry(0.05, 1.26, 0.004); g.translate(x, 0, -0.029); parts.push(tint(g, 0xd8a800)) }
   const LENS = [
-    { y: 0.3, hex: 0x5a1a16 }, // unlit red: the colour a dark lens actually is, not a bright one
-    { y: 0.0, hex: 0x5c4a16 },
-    { y: -0.3, hex: 0x16401f },
+    { y: SIGNAL_LENS_Y[0], hex: 0x5a1a16 }, // unlit red: the colour a dark lens actually is, not a bright one
+    { y: SIGNAL_LENS_Y[1], hex: 0x5c4a16 },
+    { y: SIGNAL_LENS_Y[2], hex: 0x16401f },
   ]
   for (const l of LENS) {
-    const lens = new THREE.CircleGeometry(0.12, 12)
+    block(0.32, 0.29, 0.26, l.y, -0.02, 0x191b1d)
+    const lens = new THREE.CircleGeometry(0.12, 16)
     lens.rotateY(Math.PI) // face −Z
     lens.translate(0, l.y, -0.152)
     parts.push(tint(lens, l.hex))
+    // the tunnel: three quarters of a tube, open below, seen from inside as well as out
+    for (const r of [0.138, 0.134]) {
+      const v = new THREE.CylinderGeometry(r, r, 0.22, 14, 1, true, -Math.PI * 0.78, Math.PI * 1.56)
+      v.rotateX(Math.PI / 2)
+      v.rotateZ(Math.PI)
+      if (r < 0.138) { // the inside wall
+        const ix = v.index!
+        for (let i = 0; i < ix.count; i += 3) { const t = ix.getX(i); ix.setX(i, ix.getX(i + 1)); ix.setX(i + 1, t) }
+        const n = v.getAttribute('normal')
+        for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i))
+      }
+      v.translate(0, l.y, -0.26)
+      parts.push(tint(v, 0x121314))
+    }
   }
   return merge(parts)
 }
@@ -252,21 +272,21 @@ function headGeometry(): THREE.BufferGeometry {
 function mastGeometry(lanes: number, arm: number, side: number): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
   const H = T.FURNITURE_SIGNAL_HEIGHT
-  const pole = new THREE.CylinderGeometry(0.11, 0.15, H, 8)
+  const pole = new THREE.CylinderGeometry(0.11, 0.16, H, 14)
   pole.translate(0, H / 2, 0)
-  parts.push(tint(pole, 0x4c5358))
+  parts.push(tint(pole, 0x8b8f91))
   const base = new THREE.CylinderGeometry(0.26, 0.3, 0.35, 8)
   base.translate(0, 0.17, 0)
   parts.push(tint(base, 0x9a9a95))
   // the arm: a shallow taper out over the road, with a brace back to the pole
-  const armGeo = new THREE.CylinderGeometry(0.06, 0.1, arm, 6)
+  const armGeo = new THREE.CylinderGeometry(side > 0 ? 0.055 : 0.1, side > 0 ? 0.1 : 0.055, arm, 12)
   armGeo.rotateZ(-Math.PI / 2)
   armGeo.translate((side * arm) / 2, H - 0.25, 0)
-  parts.push(tint(armGeo, 0x4c5358))
+  parts.push(tint(armGeo, 0x8b8f91))
   const brace = new THREE.CylinderGeometry(0.04, 0.04, Math.hypot(arm * 0.55, 1.3), 5)
   brace.rotateZ(-side * Math.atan2(arm * 0.55, 1.3))
   brace.translate(side * arm * 0.27, H - 0.9, 0)
-  parts.push(tint(brace, 0x4c5358))
+  parts.push(tint(brace, 0x8b8f91))
   // a head per lane, hung under the arm and spread across it
   const head = headGeometry()
   const n = Math.max(1, Math.min(lanes, 6))
@@ -302,57 +322,6 @@ export function boomSignAt(mx: number, my: number, junctions: BoomJunction[], sn
     if (Math.hypot(j.x - mx, j.y - my) <= snapM) return true
   }
   return false
-}
-
-/** The panel body: highway green, hung under the arm at 55 % of its reach, facing −Z like the heads. */
-function boomPanelGeometry(side: number, arm: number, w: number, h: number): THREE.BufferGeometry {
-  const body = new THREE.BoxGeometry(w, h, 0.07)
-  body.translate(side * arm * 0.55, T.FURNITURE_SIGNAL_HEIGHT - T.FURNITURE_BOOM_DROP - h / 2, 0)
-  return tint(body, 0x0f5132)
-}
-
-let boomTexture: THREE.CanvasTexture | null = null
-/** A generic lane-assignment legend (the MUTCD R3-8 family): white plate, black border and arrow. */
-function boomPanelTexture(): THREE.CanvasTexture {
-  if (boomTexture) return boomTexture
-  const W = 256
-  const H = 96
-  const cv = document.createElement('canvas')
-  cv.width = W
-  cv.height = H
-  const ctx = cv.getContext('2d')!
-  ctx.fillStyle = '#f4f4f0'
-  ctx.fillRect(0, 0, W, H)
-  ctx.strokeStyle = '#141414'
-  ctx.lineWidth = 8
-  ctx.strokeRect(5, 5, W - 10, H - 10)
-  ctx.fillStyle = '#141414'
-  ctx.beginPath()
-  ctx.moveTo(W / 2, 16)
-  ctx.lineTo(W / 2 + 22, 40)
-  ctx.lineTo(W / 2 + 9, 40)
-  ctx.lineTo(W / 2 + 9, 80)
-  ctx.lineTo(W / 2 - 9, 80)
-  ctx.lineTo(W / 2 - 9, 40)
-  ctx.lineTo(W / 2 - 22, 40)
-  ctx.closePath()
-  ctx.fill()
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
-  boomTexture = tex
-  return tex
-}
-
-/** The painted face of a boom panel, in front of the body. */
-function boomPanelFace(side: number, arm: number, w: number, h: number): { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } {
-  const g = new THREE.PlaneGeometry(w - 0.08, h - 0.08)
-  g.rotateY(Math.PI)
-  g.translate(side * arm * 0.55, T.FURNITURE_SIGNAL_HEIGHT - T.FURNITURE_BOOM_DROP - h / 2, -0.045)
-  const material = new THREE.MeshStandardMaterial({ map: boomPanelTexture(), roughness: 0.5, metalness: 0.05 })
-  makeRetroreflective(material, retro.uniforms, 1)
-  retro.add(material, 'sign')
-  return { geometry: g, material }
 }
 
 /**
@@ -499,10 +468,19 @@ export async function buildFurniture(
     for (const a of ix.approaches) if (a.superior) rank = Math.max(rank, a.rank)
     boomJunctions.push({ x: ix.x, y: ix.y, control: ix.control, arms: ix.arms, rank })
   }
-  const boomBuckets = new Map<number, { arm: number; side: number; at: { pos: THREE.Vector3; yaw: number }[] }>()
+  const booms: { pos: THREE.Vector3; yaw: number; arm: number; side: number; name: string }[] = []
+  /** what the street across this mast's own is called */
+  const crossName = (m: { x: number; y: number; road?: string | null; x_id?: string | null }): string | null => {
+    const list = manifest.intersections?.list ?? []
+    const X = list.find((q) => q.id === m.x_id) ?? list.find((q) => q.control === 'signals' && Math.hypot(q.x - m.x, q.y - m.y) < T.FURNITURE_BOOM_SNAP_M)
+    const other = X?.approaches.filter((q) => q.name && q.name !== m.road).sort((p, q) => q.rank - p.rank)[0]?.name
+    return other ? signName(other) : null
+  }
 
+  const nobody = wrongWay(manifest)
   for (const m of data.masts ?? []) {
     await yieldFn?.()
+    if (m.x_id != null && nobody.has(`${m.x_id}:${m.arm}`)) continue
     const lanes = Math.max(1, Math.min(6, Math.round(m.lanes || 2)))
     const arm = Math.max(2.5, (m.arm_m || 4.7) * T.FURNITURE_SIGNAL_ARM_SCALE)
     // the heads face `yaw_deg`; traffic travels the other way; right of travel is where the pole
@@ -569,9 +547,9 @@ export async function buildFurniture(
     // a major junction gets a panel under this boom. Matched on the mast's OWN manifest point
     // (m.x, m.y), before the kerb walk moved it, because the junction is where OSM put the signal.
     if (boomSignAt(m.x, m.y, boomJunctions, T.FURNITURE_BOOM_SNAP_M, T.FURNITURE_BOOM_MIN_RANK, T.FURNITURE_BOOM_MIN_ARMS)) {
-      if (!boomBuckets.has(key)) boomBuckets.set(key, { arm: armLen, side: sign < 0 ? -1 : 1, at: [] })
-      boomBuckets.get(key)!.at.push({ pos: p, yaw: m.yaw_deg })
-      counts.boomSigns++
+      const name = crossName(m)
+      if (name) booms.push({ pos: p, yaw: m.yaw_deg, arm: armLen, side: sign < 0 ? -1 : 1, name })
+      if (name) counts.boomSigns++
     }
   }
   for (const [key, b] of byLanes) {
@@ -595,29 +573,20 @@ export async function buildFurniture(
     group.add(mesh)
   }
 
-  // The boom panels: one instanced body and one face per (arm, side) bucket, on the masts that
-  // qualified. A no-op when no junction on the site is major enough, which is most of them.
-  for (const [, b] of boomBuckets) {
-    const body = new THREE.InstancedMesh(boomPanelGeometry(b.side, b.arm, T.FURNITURE_BOOM_W, T.FURNITURE_BOOM_H), metal, b.at.length)
-    body.name = 'furniture:boom'
-    const face = boomPanelFace(b.side, b.arm, T.FURNITURE_BOOM_W, T.FURNITURE_BOOM_H)
-    const faces = new THREE.InstancedMesh(face.geometry, face.material, b.at.length)
+  // THE CROSS STREET'S NAME, on the arm over the lanes: read at the stop line across the junction, so
+  // the letters are a foot tall. It rides above the arm, where no head can hide it.
+  if (booms.length) {
+    const art = new SignArt()
+    for (const b of booms) {
+      const w = Math.min(S.boomWidth(b.name), 3.4)
+      const x = b.side * Math.max(w / 2 + 0.3, b.arm * 0.4), ry = -(b.yaw * Math.PI) / 180
+      S.drawBoom(art, b.pos.x + Math.cos(ry) * x, b.pos.y + T.FURNITURE_SIGNAL_HEIGHT + 0.16, b.pos.z - Math.sin(ry) * x, ry, b.name, w)
+    }
+    const body = new THREE.Mesh(art.metalGeometry(), signMetal()), faces = new THREE.Mesh(art.faceGeometry(), signMaterial())
+    // merged, and over the road: neither is anything a car can reach
+    body.name = 'furniture:boom:body:face'
     faces.name = 'furniture:boom:face'
-    const mat4 = new THREE.Matrix4()
-    const q = new THREE.Quaternion()
-    const one = new THREE.Vector3(1, 1, 1)
-    b.at.forEach((a, i) => {
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -(a.yaw * Math.PI) / 180)
-      mat4.compose(a.pos, q, one)
-      body.setMatrixAt(i, mat4)
-      faces.setMatrixAt(i, mat4)
-    })
-    body.instanceMatrix.needsUpdate = true
-    faces.instanceMatrix.needsUpdate = true
-    body.frustumCulled = false
-    faces.frustumCulled = false
-    group.add(body)
-    group.add(faces)
+    group.add(body, faces)
   }
 
   // --- stop, give-way, school-zone and exit signs ----------------------------------------------
@@ -784,6 +753,11 @@ export interface BarrierResult {
 export function buildBarriers(
   manifest: Manifest,
   groundAt: (x: number, z: number) => number | null,
+  /**
+   * Is this spot inside a carriageway that lies at this height? A fence line drawn straight over a
+   * street is a mapper's shortcut, or a gate left out: four posts stood across Pennsylvania Avenue.
+   */
+  onRoad: (x: number, z: number, y: number) => boolean = () => false,
 ): BarrierResult {
   const group = new THREE.Group()
   group.name = 'barriers'
@@ -808,6 +782,8 @@ export function buildBarriers(
       return { x, z, y: groundAt(x, z) ?? p[2] }
     })
     if (pts.length < 2) continue
+    // a guard rail is a road's own, and stands at its edge or on its deck
+    const gap = pts.map((p) => run.kind !== 'guard_rail' && onRoad(p.x, p.z, p.y))
 
     // height: OSM's where it had one, scaled by the knob. A guard rail keeps its beam profile and
     // only its posts grow; a wall or a hedge scales bodily.
@@ -825,7 +801,7 @@ export function buildBarriers(
       const px = -dz / l
       const pz = dx / l
       const here = prof.map((q) => [pts[i].x + px * q.out, pts[i].y + q.y, pts[i].z + pz * q.out, px, pz, c.r, c.g, c.b])
-      if (i > 0) {
+      if (i > 0 && !gap[i] && !gap[i - 1]) {
         b.chunks.strip(ring, here)
         st.metres += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
       }
@@ -841,7 +817,8 @@ export function buildBarriers(
         const dz = pts[i].z - pts[i - 1].z
         const seg = Math.hypot(dx, dz)
         const yaw = Math.atan2(dx, dz)
-        for (let t = spec.postEvery - carried; t < seg; t += spec.postEvery) {
+        for (let t = spec.postEvery - carried; t <= seg + 1e-6; t += spec.postEvery) { // a post ON a vertex counts: at 2 m on 2 m no rail had any
+          if (gap[i] || gap[i - 1]) continue
           const u = t / seg
           b.posts.push({
             x: pts[i - 1].x + dx * u,
@@ -1103,6 +1080,8 @@ export async function buildSidewalks(
   yieldFn?: () => Promise<void>,
   /** a city street's paving: its walks are the wide square flags, tagged or not */
   cityAt: (x: number, z: number) => boolean = () => false,
+  /** crossings: the drawn asphalt's height (null off it), and where a junction's own ladder is down already */
+  crossing: { roadAt?: (x: number, z: number) => number | null; painted?: (x: number, z: number) => boolean; paint?: THREE.Material } = {},
 ): Promise<SidewalkResult> {
   const group = new THREE.Group()
   group.name = 'sidewalks'
@@ -1201,14 +1180,17 @@ export async function buildSidewalks(
           const u = t / seg
           const cxp = pts[i - 1].x + dx * u
           const czp = pts[i - 1].z + dz * u
-          const cy = (pts[i - 1].y + (pts[i].y - pts[i - 1].y) * u) + T.SIDEWALK_PAINT_LIFT
+          if (crossing.painted?.(cxp, czp) || edgeDistance(cxp, czp) > -T.SIDEWALK_BAR_W / 2) continue
+          const plain = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * u
+          // each corner on the asphalt as drawn: a flat bar went under the crown and showed one end
+          const on = (x: number, z: number): [number, number, number] => [x, (crossing.roadAt?.(x, z) ?? plain) + T.SIDEWALK_PAINT_LIFT, z]
           // a bar runs ACROSS the crossing line, which is along the traffic's direction
           const hb = T.SIDEWALK_BAR_W / 2
           bars.quad([
-            [cxp + px * (w / 2) + ux * hb, cy, czp + pz * (w / 2) + uz * hb],
-            [cxp - px * (w / 2) + ux * hb, cy, czp - pz * (w / 2) + uz * hb],
-            [cxp - px * (w / 2) - ux * hb, cy, czp - pz * (w / 2) - uz * hb],
-            [cxp + px * (w / 2) - ux * hb, cy, czp + pz * (w / 2) - uz * hb],
+            on(cxp + px * (w / 2) + ux * hb, czp + pz * (w / 2) + uz * hb),
+            on(cxp - px * (w / 2) + ux * hb, czp - pz * (w / 2) + uz * hb),
+            on(cxp - px * (w / 2) - ux * hb, czp - pz * (w / 2) - uz * hb),
+            on(cxp + px * (w / 2) - ux * hb, czp + pz * (w / 2) - uz * hb),
           ], [0.85, 0.85, 0.82])
           counts.bars++
         }
@@ -1362,11 +1344,13 @@ export async function buildSidewalks(
         const n = Math.max(1, Math.ceil(seg / T.SIDEWALK_CLIP_M))
         const { spans, onRoad } = clearSpans(n, clearAt)
         counts.overRoad += onRoad
+        // a walk that doubles back on itself in one step ends in a fold, not at a street
+        const folded = (prev[2][0] - prev[0][0]) * (here[2][0] - here[0][0]) + (prev[2][2] - prev[0][2]) * (here[2][2] - here[0][2]) < 0.4 * w * w
         for (const [t0, t1] of spans) {
           concrete.sweep(lerpRing(t0), lerpRing(t1), w)
           // cut short by ANOTHER road: the walk comes down to the street here, with a dome pad
           if (T.STREET_KERBS >= 0.5) for (const [t, back] of [[t0, 1], [t1, -1]] as const) {
-            if (t <= 0 || t >= 1) continue
+            if (t <= 0 || t >= 1 || folded) continue
             const L = Math.min(0.61, (t1 - t0) * seg)
             const a0 = lerpRing(t), a1 = lerpRing(t + (back * L) / seg)
             concrete.pad([a0[1], a0[2], a1[2], a1[1]], w, L, kind === FLAG.brick || kind === FLAG.city ? FLAG.domesRed : FLAG.domes)
@@ -1419,7 +1403,7 @@ export async function buildSidewalks(
   }
 
   concrete.addTo(group, 'sidewalk:concrete')
-  bars.addTo(group, 'sidewalk:crossingbars', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
+  bars.addTo(group, 'sidewalk:crossingbars', crossing.paint ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
   // paths and railways ride this stream but are not walks: sweep them as ribbons
   if (trailRuns.length) {
     const t = buildTrailsAndRail(trailRuns, groundAt, manifest.slug)

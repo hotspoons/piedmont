@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
+import { buildParkedCars, kerbSpots, tickParkedCars, type KerbRoad } from '../src/world/parkedcars'
+
+/** a street running east for 300 m, 12 m wide */
+const road = (over: Partial<KerbRoad> = {}): KerbRoad => ({
+  id: 'way-1', at: (s) => ({ pos: new THREE.Vector3(s, 5, 0), dir: new THREE.Vector3(1, 0, 0) }), len: 300, half: () => 6, off: () => 0,
+  highway: 'tertiary', urban: true, kerbed: true, junctions: [150], ...over,
+})
+const env = { ground: () => 5, edge: () => 3 }
+
+describe('cars at the kerb', () => {
+  it('fills a downtown kerb lane, inside the kerb, nose the way that side drives', () => {
+    const cars = kerbSpots(road(), env, 0, 300)
+    expect(cars.length).toBeGreaterThan(35)
+    for (const c of cars) {
+      expect(Math.abs(c.z)).toBeGreaterThan(4.4)
+      expect(Math.abs(c.z) + 0.95).toBeLessThan(6)
+      // +z is the right of an eastbound driver
+      expect(Math.sign(Math.cos(c.yaw))).toBe(Math.sign(c.z))
+      expect(c.y).toBeCloseTo(5.01, 5)
+    }
+    for (const a of cars) for (const b of cars) if (a !== b && Math.sign(a.z) === Math.sign(b.z)) expect(Math.abs(a.x - b.x)).toBeGreaterThan(4.9)
+  })
+  it('keeps off corners, drives, narrow lanes, highways and signed kerbs', () => {
+    for (const c of kerbSpots(road(), env, 0, 300)) expect(Math.abs(c.x - 150)).toBeGreaterThan(14)
+    expect(kerbSpots(road(), { ...env, edge: () => -1 }, 0, 300)).toHaveLength(0)
+    expect(kerbSpots(road({ half: () => 3 }), env, 0, 300)).toHaveLength(0)
+    expect(kerbSpots(road({ highway: 'motorway' }), env, 0, 300)).toHaveLength(0)
+    expect(kerbSpots(road({ urban: false }), env, 0, 300)).toHaveLength(0)
+    expect(kerbSpots(road({ fact: { noParking: ['both'] } }), env, 0, 300)).toHaveLength(0)
+    for (const c of kerbSpots(road({ fact: { noParking: ['left'] } }), env, 0, 300)) expect(c.z).toBeGreaterThan(0)
+  })
+  it('leaves a subdivision street mostly clear', () => {
+    expect(kerbSpots(road({ urban: false, highway: 'residential' }), env, 0, 300).length).toBeLessThan(12)
+  })
+  it('draws one level at a time, coarser with distance, and none out of sight', () => {
+    const g = buildParkedCars(kerbSpots(road(), env, 0, 100))!
+    new THREE.Group().add(g)
+    const seen = () => { const l = g.children.filter((o) => o.visible && !o.name.includes('shade')) as THREE.InstancedMesh[]; return { names: new Set(l.map((o) => o.name.split(':').slice(0, 2).join(':'))), tris: Math.max(0, ...l.map((o) => o.geometry.index!.count / 3)) } }
+    const at = (x: number) => { tickParkedCars(x, 0); return seen() }
+    expect(at(5000).names.size).toBe(0)
+    const speck = at(400), mid = at(170), near = at(50)
+    expect([...speck.names]).toEqual(['parked-car:speck'])
+    expect([...mid.names]).toEqual(['furniture:car'])
+    expect([...near.names]).toEqual(['parked-car:near'])
+    expect(speck.tris).toBeLessThan(600)
+    expect(mid.tris).toBeLessThan(2600)
+    expect(near.tris).toBeLessThan(7000)
+  })
+})

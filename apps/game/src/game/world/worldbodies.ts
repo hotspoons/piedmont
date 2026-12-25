@@ -95,6 +95,9 @@ const CLASSES: { prefix: string; material: Material; solidity: number; breakMul:
   { prefix: 'furniture:signal', material: 'steel', solidity: 0.02, breakMul: 160 },
   // a creosoted trunk set two metres in the ground: about 500 kg in a 2.4 x 10.6 x 0.5 m envelope
   { prefix: 'furniture:utility', material: 'timber', solidity: 0.06, breakMul: 0 },
+  // a tonne and a half in a 4.7 x 1.8 x 1.5 m envelope
+  { prefix: 'furniture:car', material: 'steel', solidity: 0.015, breakMul: 0 },
+  { prefix: 'furniture:letterbox', material: 'timber', solidity: 0.15, breakMul: 60 },
   { prefix: 'furniture', material: 'steel', solidity: 0.02, breakMul: 60 },
   /*
    * A `power:tower` is a pole with a crossarm, so its envelope is a big empty box around a thin
@@ -140,8 +143,9 @@ const POST_WIDTH: { prefix: string; width: number }[] = [
   { prefix: 'furniture:signal', width: 0.5 },
   { prefix: 'furniture:lamp', width: 0.3 }, // the post; its arm is over the road
   { prefix: 'furniture:utility', width: 0.34 },
-  { prefix: 'power:pole', width: 0.38 }, // the trunk at its foot
-  { prefix: 'power:tower', width: 0.56 }, // the four legs and what is between them
+  { prefix: 'power:pole', width: 0.032 }, // the trunk at its foot, in heights
+  { prefix: 'power:tower', width: 0.2 }, // the four feet and what is between them
+  { prefix: 'power:portal', width: 0.37 }, // from one pole of the H to the other
 ]
 
 const m4 = new THREE.Matrix4()
