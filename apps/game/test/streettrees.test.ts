@@ -5,7 +5,7 @@ vi.mock('../src/tuning', () => ({ LANE_WIDTH: 3.66, SHOULDER_OUT: 3, SHOULDER_IN
 
 import { BY_ID } from '../src/flora/catalog'
 import { treesFromCanopy } from '../src/world/props'
-import { CLEAR_M, StreetTrees, taggedKind, URBAN } from '../src/world/streettrees'
+import { CLEAR_M, fillRows, KERB_M, stepBack, StreetTrees, taggedKind, URBAN } from '../src/world/streettrees'
 
 const plant = (s: StreetTrees, canopy: number, refuse: (x: number, y: number) => string | false = () => false) =>
   treesFromCanopy(new Float32Array(4), [2, 2], [-200, -200, 200, 200], 10, () => 5, 5000, 3, () => false, undefined, {
@@ -30,6 +30,27 @@ describe('street trees', () => {
   })
   it('drops one that stands in the carriageway', () => {
     expect(plant(new StreetTrees(row), 0, (x) => (x === 9 ? 'road' : false))).toHaveLength(row.length - 1)
+  })
+  // a street along x, 10 m wide, its kerbs at y = +-5
+  const road = (_x: number, z: number) => ({ d: Math.abs(z) - 5, gx: 0, gz: Math.sign(z) || 1 })
+  it('steps a tree in our gutter back behind the kerb, and leaves one on an island alone', () => {
+    const p = [4.6, 5.4, 7, 0.5].map((y) => ({ kind: 'tree', x: 1, y }))
+    expect(stepBack(p, road)).toBe(2)
+    expect(p[0].y).toBeGreaterThanOrEqual(5 + KERB_M)
+    expect(p[1].y).toBeGreaterThanOrEqual(5 + KERB_M)
+    expect([p[2].y, p[3].y, p[0].x]).toEqual([7, 0.5, 1])
+  })
+  it('fills only the gaps of a survey, clear of lamps', async () => {
+    const had = [{ kind: 'tree', x: 20, y: 6.2 }, { kind: 'lamp', x: 80, y: 6.2 }], known = new StreetTrees(had)
+    const st = { name: 'F Street', at: (s: number) => ({ pos: { x: s, z: 0 }, dir: { x: 1, z: 0 } }), len: 150, half: 5, off: 0, who: 0 }
+    const got = await fillRows(had, [st], { road: (x, z, ex) => (ex === undefined ? road(x, z) : { d: 50 }), near: (x, y, r) => known.near(x, y, r), inside: () => true, open: (_x, z) => z < 0 })
+    expect(got.length).toBeGreaterThan(9)
+    for (const g of got) {
+      expect(g.y).toBeCloseTo(6.25, 5)
+      expect(Math.hypot(g.x - 20, g.y - 6.2)).toBeGreaterThanOrEqual(12)
+      expect(Math.hypot(g.x - 80, g.y - 6.2)).toBeGreaterThanOrEqual(3)
+      for (const o of got) if (o !== g) expect(Math.abs(o.x - g.x)).toBeGreaterThanOrEqual(7)
+    }
   })
   it('reads the tags', () => {
     expect(taggedKind({ species: 'Quercus phellos' })).toBe('willow-oak')

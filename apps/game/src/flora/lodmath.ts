@@ -7,8 +7,12 @@
 //   keep     the share of leaf cards drawn. Cards are stored in random order, so any prefix is a
 //            fair sample of the crown; the last few shrink to nothing rather than vanish, and the
 //            survivors grow by 1/sqrt(keep) so the crown covers the same area
-//   mesh     the share of PIXELS the mesh owns against its impostor. Both sides compare it with the
-//            same per-pixel threshold, one inverted, so every pixel has exactly one owner
+//   mesh     which of the two stands there, the mesh or its impostor. This one is a matter of TIME: a
+//            tree that crosses SWAP hands over in FADE_S seconds and is then wholly one of them, so
+//            nobody standing still ever looks at half a tree. The CPU stamps the moment (stepFade);
+//            both shaders work the share out from the stamp and compare it with the same per-pixel
+//            threshold, one inverted, so every pixel has exactly one owner
+//   melt     small plants have no impostor: they shrink into the ground between swapHi and swapLo
 //
 // Pixels per metre, not metres: a zoom, a phone or a larger window moves the hand-over by itself.
 // The vertex buffers are drawn as prefixes (BUCKETS). A bucket always holds more cards than `keep`
@@ -19,12 +23,18 @@ export interface LodTuning {
   /** the crown stops thinning here, at `least` of its cards */
   thin: number
   least: number
-  /** the mesh starts giving way to the impostor at `swapHi` and is gone at `swapLo` */
+  /** a small plant starts shrinking at `swapHi` and is gone at `swapLo` */
   swapHi: number
   swapLo: number
 }
 
 export const LOD: LodTuning = { full: 70, thin: 13, least: 0.1, swapHi: 15, swapLo: 10 }
+
+/** a tree is a mesh above this many pixels a metre and a card below it, give or take HYSTERESIS */
+export const SWAP = 12.5
+export const HYSTERESIS = 0.06
+/** seconds a hand-over takes */
+export const FADE_S = 0.5
 
 /** half the spread of the per-plant factor: 0.12 is +-12 % of distance */
 export const JITTER = 0.12
@@ -54,18 +64,31 @@ export function plantHash(x: number, z: number): number {
 
 const smooth = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u) }
 
+/*
+ * A hand-over is one number: the moment it began on the fade clock, positive towards the mesh and
+ * negative towards the card. 0 has always been a card and 1 has always been a mesh (the clock starts
+ * at 10). The GLSL twin of fadeShare is in LOD_GLSL.
+ */
+export const CARD = 0, MESH = 1
+export function fadeShare(stamp: number, now: number): number {
+  const u = smooth((now - Math.abs(stamp)) / FADE_S)
+  return stamp > 0 ? u : 1 - u
+}
+/** the stamp after a look at a tree of `ppm`; one that turns back half-way goes back from where it is */
+export function stepFade(stamp: number, ppm: number, now: number): number {
+  const on = stamp > 0, want = ppm > SWAP * (on ? 1 - HYSTERESIS : 1 + HYSTERESIS)
+  if (want === on) return stamp
+  const start = now - Math.max(0, FADE_S - (now - Math.abs(stamp)))
+  return want ? start : -start
+}
+
 export function keepAt(ppm: number, l: LodTuning = LOD): number {
   const t = Math.min(1, Math.max(0, Math.log(ppm / l.thin) / Math.log(l.full / l.thin)))
   // geometric, so each halving of the crown takes the same ratio of distance
   return Math.pow(l.least, 1 - t)
 }
 
-export function meshShare(ppm: number, l: LodTuning = LOD): number {
-  return smooth((ppm - l.swapLo) / (l.swapHi - l.swapLo))
-}
-
-/** the share of shadow-map texels the mesh casts into, and the crown it casts them with */
-export function shadowShare(ppm: number): number { return meshShare(ppm * SHADOW_SWAP) }
+/** the crown a mesh casts its shadow with */
 export function shadowKeep(ppm: number): number { return keepAt(Math.min(ppm, LOD.full) * SHADOW_LOD) }
 
 /** The smallest prefix that still holds every card `keep` can show, with room for the shrinking edge. */
@@ -79,9 +102,9 @@ export function bucketFor(keep: number): number {
 /** cards ranked within this fraction above `keep` are part-way through shrinking */
 export const EDGE = 0.25
 
-/** metres at which a plant with the least favourable random factor has finished handing over */
-export function swapDistance(scale: number, l: LodTuning = LOD): number {
-  return (scale / l.swapLo) * (1 + JITTER)
+/** metres beyond which no tree, whatever its random factor, is still a mesh */
+export function swapDistance(scale: number): number {
+  return (scale / (SWAP * (1 - HYSTERESIS))) * (1 + JITTER)
 }
 
 /** Shared by reference: one write a frame moves every plant, mesh, impostor and shadow. */
@@ -89,6 +112,8 @@ export const lodUniforms = {
   /** the viewer's eye, not the camera of the pass: a shadow map must show the crown the viewer sees */
   uLodEye: { value: { x: 0, y: 0, z: 0 } as { x: number; y: number; z: number } },
   uLodPx: { value: 1000 },
+  /** the fade clock, seconds; a frame that hangs moves it a twentieth, so a hitch cannot swallow a fade */
+  uFadeNow: { value: 10 },
   /** full, thin, least, 0 */
   uLodA: { value: [LOD.full, LOD.thin, LOD.least, 0] as number[] },
   /** swapHi, swapLo */
@@ -98,6 +123,7 @@ export const lodUniforms = {
 export const LOD_GLSL = /* glsl */ `
   uniform vec3 uLodEye;
   uniform float uLodPx;
+  uniform float uFadeNow;
   uniform vec4 uLodA;
   uniform vec2 uLodB;
   float plantHash(vec2 p) {
@@ -113,7 +139,11 @@ export const LOD_GLSL = /* glsl */ `
     float t = clamp(log(ppm / uLodA.y) / log(uLodA.x / uLodA.y), 0.0, 1.0);
     return pow(uLodA.z, 1.0 - t);
   }
-  float plantMesh(float ppm) { return smoothstep(uLodB.y, uLodB.x, ppm); }
+  float plantMelt(float ppm) { return smoothstep(uLodB.y, uLodB.x, ppm); }
+  float fadeShare(float stamp) {
+    float u = smoothstep(0.0, 1.0, (uFadeNow - abs(stamp)) / ${FADE_S.toFixed(3)});
+    return stamp > 0.0 ? u : 1.0 - u;
+  }
   // scale of a card of this rank: 1 in the crown, falling to 0 across the edge, times the regrowth
   float cardScale(float rank, float keep) {
     float edge = 1.0 - smoothstep(keep, keep * ${(1 + EDGE).toFixed(3)} + 0.002, rank);

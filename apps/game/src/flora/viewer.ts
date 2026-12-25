@@ -52,6 +52,7 @@ function build(id: string, habit: Habit) {
   const plant = growPlant(f, s.twig.card, 7 + row, 1, sheet.cover)
   const t2 = performance.now()
   const m = plantMaterials(sheet, s.bark, row, plant.height)
+  m.own.uMelt.value = 1 // no card here to hand over to
   const t3 = performance.now()
   writeRow(row, s.colours, rampFor(s.colours, season, s.evergreen))
   const group = new THREE.Group()
