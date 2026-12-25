@@ -24,7 +24,7 @@ await page.waitForFunction(([x, z]) => { const S = window.piedmont.site, eye = w
 await page.waitForTimeout(3000)
 const rows = await page.evaluate(([X, Z]) => {
   const p = window.piedmont, P = p.physics, S = p.site
-  const KINDS = ['furniture:lamp', 'furniture:utility', 'furniture:sign', 'furniture:signal', 'furniture:letterbox', 'furniture:kit:hydrant', 'furniture:kit:bin', 'power:tower']
+  const KINDS = ['furniture:lamp', 'furniture:lamp:lot', 'furniture:car', 'furniture:utility', 'furniture:sign', 'furniture:signal', 'furniture:letterbox', 'furniture:kit:hydrant', 'furniture:kit:bin', 'power:tower']
   const best = {}
   let root = S.layers.road
   while (root.parent) root = root.parent

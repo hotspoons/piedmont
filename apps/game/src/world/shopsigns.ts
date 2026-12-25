@@ -40,7 +40,15 @@ export interface Sign {
   blade: boolean
   /** 0..1, its own number */
   seed: number
+  /** a strip mall's letters: lit, in colour, on the band that runs the length of the shops */
+  channel?: boolean
+  /** that band, drawn with the first sign on each wall: its middle along the wall from this sign, and its length */
+  raceway?: { along: number; len: number; seed: number }
 }
+
+// What is over the units of a strip mall whose tenants nobody mapped: trades, and no business's name.
+const UNITS = ['NAILS', 'CLEANERS', 'PIZZA', 'LIQUORS', 'BARBER SHOP', 'DENTAL', 'TAX SERVICE', 'DELI', 'FLORIST', 'HAIR SALON', 'CHINESE FOOD', 'SHOE REPAIR', 'BAGELS', 'TAILOR', 'PET SUPPLIES', 'KARATE', 'PRINTING', 'OPTICAL', 'COFFEE', 'JEWELERS', 'HARDWARE', 'FITNESS', 'SEAFOOD', 'PHONE REPAIR', 'THRIFT SHOP', 'BAKERY']
+const UNIT_M = 8.5
 
 const TRADES = /^(shop=|tourism=(hotel|hostel|museum|gallery)|amenity=(restaurant|cafe|fast_food|bar|pub|bank|pharmacy|ice_cream|cinema|theatre|clinic|dentist|doctors|post_office|library|nightclub|veterinary|childcare))/
 const OFFICES = /^(office=|amenity=(school|college|university|courthouse|townhall|police|fire_station))/
@@ -91,10 +99,12 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
       const faces = st ? ((st[0] - mx) * ey - (st[1] - my) * ex) / (d || 1) : -1
       return { a, len, ex, ey, d: faces > 0.25 ? d : Infinity, taken: [] as [number, number][] }
     })
+    // one storey of shops behind a car park: the whole front carries one band, and every unit has its letters on it
+    const strip = b.style === STYLE.retail && b.height < 9 && Math.abs(area) / 2 > 450
     const place = (text: string, px: number, py: number, trade: boolean): boolean => {
       let best = -1, score = Infinity
       walls.forEach((w, i) => {
-        if (w.len < 3.4 || w.d > 60) return
+        if (w.len < 3.4 || w.d > (strip ? 160 : 60)) return
         const s = Math.min(w.len, Math.max(0, (px - w.a[0]) * w.ex + (py - w.a[1]) * w.ey))
         const off = Math.hypot(px - (w.a[0] + w.ex * s), py - (w.a[1] + w.ey * s))
         const v = off + w.d * 0.8 - Math.min(w.len, 20) * 0.2
@@ -117,6 +127,7 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
       }
       return false
     }
+    const first = out.length
     const said = new Set<string>()
     let trades = 0
     for (const p of left) {
@@ -133,6 +144,40 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
       const cx = r.reduce((s, p) => s + p[0], 0) / r.length, cy = r.reduce((s, p) => s + p[1], 0) / r.length
       place(own, cx, cy, !!b.tags?.shop || TRADES.test(`amenity=${b.tags?.amenity ?? ''}`))
     }
+    if (strip) {
+      const key = buildingKey(r) % 9973
+      // the front is every wall that looks at the car park, however the bays step in and out
+      const near = Math.min(...walls.filter((w) => w.len > 8).map((w) => w.d))
+      const mine = new Map<(typeof walls)[number], Sign[]>()
+      for (let i = first; i < out.length; i++) {
+        const q = out[i], w = walls.find((v) => Math.abs((q.x - v.a[0]) * v.ey - (q.y - v.a[1]) * v.ex) < 0.01 && q.nx === v.ey && q.ny === -v.ex)
+        q.channel = true; q.awning = q.blade = false; q.letter = 0.5
+        if (w) mine.set(w, [...(mine.get(w) ?? []), q])
+      }
+      let n = 0
+      walls.forEach((w, wi) => {
+        if (w.len < 5 || w.d > near + 18 || w.d > 160) return
+        const list = mine.get(w) ?? []
+        const units = Math.max(1, Math.round(w.len / UNIT_M)), step = w.len / units
+        for (let u = 0; u < units; u++) {
+          const s = (u + 0.5) * step, h = frac(Math.sin(key + wi * 7.7 + u * 3.31) * 43758.5453)
+          // one in six stands empty
+          if (h > 0.84) continue
+          let k = Math.floor(h * 7919) % UNITS.length
+          for (let t = 0; t < UNITS.length && said.has(UNITS[k]); t++) k = (k + 1) % UNITS.length
+          const room = Math.min(step - 0.9, UNITS[k].length * 0.46 + 0.6)
+          if (room < 1.6 || w.taken.some(([p, q]) => s + room / 2 + 0.4 > p && s - room / 2 - 0.4 < q)) continue
+          if (said.has(UNITS[k]) && ++n > 40) break
+          said.add(UNITS[k])
+          w.taken.push([s - room / 2, s + room / 2])
+          list.push({ text: UNITS[k], board: false, x: w.a[0] + w.ex * s, y: w.a[1] + w.ey * s, z: b.ground + band, nx: w.ey, ny: -w.ex, room, letter: 0.5, awning: false, blade: false, seed: h, channel: true })
+          out.push(list[list.length - 1])
+        }
+        if (!list.length) return
+        const q = list[0], at = (q.x - w.a[0]) * w.ex + (q.y - w.a[1]) * w.ey
+        q.raceway = { along: w.len / 2 - at, len: w.len - 0.5, seed: frac(key * 0.6180339) }
+      })
+    }
   }
   return out
 }
@@ -140,6 +185,13 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
 const BOARDS: [number, number, number][] = [
   [0.012, 0.014, 0.016], [0.010, 0.035, 0.026], [0.012, 0.022, 0.060], [0.085, 0.012, 0.012],
   [0.50, 0.49, 0.45], [0.045, 0.028, 0.016], [0.16, 0.055, 0.012], [0.020, 0.055, 0.070],
+]
+/** a strip mall's band, and the letter colours that read on it */
+const BANDS: { wall: [number, number, number]; inks: [number, number, number][] }[] = [
+  { wall: [0.52, 0.48, 0.40], inks: [[0.42, 0.02, 0.02], [0.02, 0.05, 0.30], [0.01, 0.14, 0.05], [0.03, 0.03, 0.03]] },
+  { wall: [0.60, 0.59, 0.55], inks: [[0.45, 0.02, 0.02], [0.02, 0.06, 0.34], [0.02, 0.15, 0.07]] },
+  { wall: [0.06, 0.09, 0.08], inks: [[0.8, 0.78, 0.72], [0.75, 0.5, 0.08], [0.8, 0.78, 0.72]] },
+  { wall: [0.30, 0.22, 0.15], inks: [[0.8, 0.78, 0.72], [0.75, 0.55, 0.15]] },
 ]
 const FACES = ['600 PX "Helvetica Neue", Arial, sans-serif', '700 PX Futura, "Avenir Next", "Century Gothic", sans-serif', '600 PX Georgia, "Times New Roman", serif', '700 PX "Gill Sans", "Trebuchet MS", sans-serif', '700 PX "Avenir Next Condensed", "Arial Narrow", Arial, sans-serif']
 const SHEET = 2048
@@ -151,7 +203,7 @@ export function buildSigns(signs: Sign[]): { mesh: THREE.Mesh | null; lamps: Lam
   if (!signs.length || typeof document === 'undefined') return { mesh: null, lamps, drawn: 0 }
   const cv = document.createElement('canvas')
   const g = cv.getContext('2d', { willReadFrequently: true })!
-  const font = (s: Sign) => (s.board ? FACES[Math.floor(frac(s.seed * 13) * FACES.length)] : FACES[2]).replace('PX', `${LINE * 0.72}px`)
+  const font = (s: Sign) => (s.board || s.channel ? FACES[Math.floor(frac(s.seed * 13) * FACES.length)] : FACES[2]).replace('PX', `${LINE * 0.72}px`)
   // lay the names out on shelves first, so the sheet is only as tall as it needs to be
   let x = 8, row = 0
   const slots: { s: Sign; x: number; row: number; w: number }[] = []
@@ -194,6 +246,8 @@ export function buildSigns(signs: Sign[]): { mesh: THREE.Mesh | null; lamps: Lam
     p.forEach((v, i) => { pos.push(v[0], v[2], -v[1]); nor.push(n[0], n[2], -n[1]); col.push(...c); uv.push(u[i][0], u[i][1]); glow.push(lit) })
     idx.push(k, k + 1, k + 2, k, k + 2, k + 3)
   }
+  const tone = new Map<string, number>()
+  for (const { s } of slots) if (s.raceway) tone.set(`${s.nx.toFixed(3)},${s.z.toFixed(2)}`, s.raceway.seed)
   for (const q of slots) {
     const s = q.s
     // along the wall, left to right as read from the street
@@ -207,7 +261,23 @@ export function buildSigns(signs: Sign[]): { mesh: THREE.Mesh | null; lamps: Lam
     const board = BOARDS[Math.floor(frac(s.seed * 29) * BOARDS.length)]
     const dark = board[0] < 0.3
     let ink: V = dark ? (frac(s.seed * 31) > 0.7 ? [0.72, 0.50, 0.16] : [0.78, 0.76, 0.70]) : [0.02, 0.02, 0.022]
-    if (s.board) {
+    if (s.raceway) {
+      const c = BANDS[Math.floor(s.raceway.seed * BANDS.length)].wall
+      const l = s.raceway.along - s.raceway.len / 2, e = s.raceway.along + s.raceway.len / 2, d = 0.22, lo = -0.52, hi = 0.52
+      quad([at(l, d, lo), at(e, d, lo), at(e, d, hi), at(l, d, hi)], flat, c, solid, 0)
+      quad([at(l, 0, hi), at(l, d, hi), at(e, d, hi), at(e, 0, hi)], [0, 0, 1], c, solid, 0)
+      quad([at(l, 0, lo), at(e, 0, lo), at(e, d, lo), at(l, d, lo)], [0, 0, -1], c, solid, 0)
+      quad([at(e, d, lo), at(e, 0, lo), at(e, 0, hi), at(e, d, hi)], [ax, ay, 0], c, solid, 0)
+      quad([at(l, 0, lo), at(l, d, lo), at(l, d, hi), at(l, 0, hi)], [-ax, -ay, 0], c, solid, 0)
+      // a thin coping, so the top edge reads against the wall behind
+      const cap: V = [c[0] * 0.45, c[1] * 0.45, c[2] * 0.45]
+      quad([at(l, d + 0.03, hi - 0.07), at(e, d + 0.03, hi - 0.07), at(e, d + 0.03, hi), at(l, d + 0.03, hi)], flat, cap, solid, 0)
+    }
+    if (s.channel) {
+      // every sign on a building is on the same band, so its palette is the building's
+      const inks = BANDS[Math.floor((tone.get(`${s.nx.toFixed(3)},${s.z.toFixed(2)}`) ?? 0) * BANDS.length)].inks
+      ink = inks[Math.floor(frac(s.seed * 31) * inks.length)]
+    } else if (s.board) {
       const hw = s.room / 2, d = 0.09
       quad([at(-hw, d, -0.35), at(hw, d, -0.35), at(hw, d, 0.35), at(-hw, d, 0.35)], flat, board, solid, 0)
       quad([at(-hw, 0, 0.35), at(-hw, d, 0.35), at(hw, d, 0.35), at(hw, 0, 0.35)], [0, 0, 1], board, solid, 0)
@@ -215,8 +285,8 @@ export function buildSigns(signs: Sign[]): { mesh: THREE.Mesh | null; lamps: Lam
       quad([at(hw, d, -0.35), at(hw, 0, -0.35), at(hw, 0, 0.35), at(hw, d, 0.35)], [ax, ay, 0], board, solid, 0)
       quad([at(-hw, 0, -0.35), at(-hw, d, -0.35), at(-hw, d, 0.35), at(-hw, 0, 0.35)], [-ax, -ay, 0], board, solid, 0)
     } else ink = frac(s.seed * 31) > 0.5 ? [0.025, 0.022, 0.018] : [0.30, 0.20, 0.08]
-    const o = s.board ? 0.12 : 0.06
-    quad([at(-w / 2, o, -h / 2), at(w / 2, o, -h / 2), at(w / 2, o, h / 2), at(-w / 2, o, h / 2)], flat, ink, t, s.board ? 1 : 0.35)
+    const o = s.channel ? 0.27 : s.board ? 0.12 : 0.06
+    quad([at(-w / 2, o, -h / 2), at(w / 2, o, -h / 2), at(w / 2, o, h / 2), at(-w / 2, o, h / 2)], flat, ink, t, s.channel ? 2.2 : s.board ? 1 : 0.35)
     if (s.awning) {
       const hw = s.room / 2 + 0.1, top = -0.42, foot = -1.05, out = 1.15
       const c: V = dark ? [board[0] * 2.2 + 0.02, board[1] * 2.2 + 0.02, board[2] * 2.2 + 0.02] : [0.13, 0.02, 0.018]
@@ -243,7 +313,7 @@ export function buildSigns(signs: Sign[]): { mesh: THREE.Mesh | null; lamps: Lam
         quad([at(off + side * 0.012, m + k, yc - bh / 2), at(off + side * 0.012, m - k, yc - bh / 2), at(off + side * 0.012, m - k, yc + bh / 2), at(off + side * 0.012, m + k, yc + bh / 2)], n, ink, t, 0.8)
       }
     }
-    if (s.board) {
+    if (s.board || s.channel) {
       const [lx, ly, lz] = at(0, 1.6, -0.9)
       const warm = frac(s.seed * 5)
       lamps.push({ x: lx, y: lz, z: -ly, r: 13, g: 10.5 + warm, b: 6.5 + warm * 4, range: 9 })

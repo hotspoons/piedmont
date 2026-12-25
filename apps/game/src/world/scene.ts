@@ -55,7 +55,7 @@ import { loadStreetFacts } from './streetfacts'
 import { buildRoadSigns, type SignedRoad } from './roadsigns'
 import { signFont } from '../visuals/signface'
 import { guessedHeight } from './househeight'
-import { buildParkedCars, kerbSpots } from './parkedcars'
+import { buildParkedCars, kerbSpots, type KerbEnv } from './parkedcars'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { fillRows, stepBack, StreetTrees, URBAN } from './streettrees'
@@ -3037,14 +3037,22 @@ if (uLodOn > 0.5) {
     const lampSet = nearSet(), poleSet = nearSet(), kitSet = nearSet()
     for (const p of manifest.street ?? []) if (p.kind !== 'tree' && p.kind !== 'lamp') kitSet.add(p.x, -p.y)
     for (const p of manifest.street ?? []) if (p.kind === 'lamp') lampSet.add(p.x, -p.y)
+    // where nobody may leave a car: 15 feet of a hydrant, the length of a bus at its stop, a marked crossing
+    const hydrants = nearSet(), stops = nearSet(), zebras = nearSet()
+    for (const p of manifest.street ?? []) if (p.kind === 'hydrant') hydrants.add(p.x, -p.y); else if (p.kind === 'bus_stop' || p.kind === 'shelter') stops.add(p.x, -p.y)
+    for (const w of manifest.sidewalks ?? []) if (w.kind === 'crossing' && w.marked) for (let i = 1; i < w.coords.length; i++) {
+      const [ax, ay] = w.coords[i - 1], [bx, by] = w.coords[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 3))
+      for (let k = 0; k <= n; k++) zebras.add(ax + ((bx - ax) * k) / n, -(ay + ((by - ay) * k) / n))
+    }
+    const keepClear = (x: number, z: number) => hydrants.near(x, z, 6) || stops.near(x, z, 14) || zebras.near(x, z, 7)
     for (const p of manifest.power?.supports ?? []) poleSet.add(p.x, -p.y)
-    const roadsideEnv = (skip?: (s: number) => boolean): RoadsideEnv => ({
+    const roadsideEnv = (skip?: (s: number) => boolean): RoadsideEnv & KerbEnv => ({
       ground: (x, z) => gradedHeight(x, z) ?? heightAt(x, -z),
       edge: (x, z) => edgeDistance(x, z).d,
       city: (x, z) => urbanIx.urbanAt(x, -z) || urbanIx.downtownAt(x, -z),
       downtown: (x, z) => urbanIx.downtownAt(x, -z),
       town: (x, z) => luIndex.zoneAt(x, -z) === 'kept',
-      lampNear: lampSet.near, addLamp: lampSet.add, poleNear: poleSet.near, kitNear: kitSet.near, skip,
+      lampNear: lampSet.near, addLamp: lampSet.add, addHydrant: hydrants.add, keepClear, poleNear: poleSet.near, kitNear: kitSet.near, skip,
     })
     const signSet = nearSet()
     for (const p of manifest.signals?.signs ?? []) signSet.add(p.x, -p.y)
@@ -4649,6 +4657,7 @@ if (uLodOn > 0.5) {
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, kerbDistance, yieldFn))
     const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad)))
     // the planted islands' trees, with the surveyed ones: the lot itself grows none
+    if (parkingG.lamps.length) lightGrid.setGroup(`street-lamps:lot:${parkingG.lamps[0].x},${parkingG.lamps[0].z}`, parkingG.lamps)
     if (parkingG.trees.length) mapTrees?.(parkingG.trees)
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true); return e.d < -0.4 && Math.abs(e.y - y) < 2 }))
     const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
