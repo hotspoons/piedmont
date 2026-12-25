@@ -279,6 +279,24 @@ describe('planDressing', () => {
     }
   })
 
+  it('gives houses in different places different fronts, and each the same one every load', () => {
+    const at = (x: number) => planDressing(house({ ring: box(12, 8, x, 0) }), KIT, { street: [x, -20] })
+    expect(at(40)).toEqual(at(40))
+    const looks = new Set(Array.from({ length: 30 }, (_, i) => {
+      const s = at(i * 25)
+      return [named(s, 'porch-roof').length, named(s, 'window-shutter').length, String(named(s, 'door-front-panelled')[0].tint)].join('|')
+    }))
+    expect(looks.size).toBeGreaterThan(8)
+  })
+
+  it('stands the windows of both floors on the same bays', () => {
+    const win = named(planDressing(house({ height_m: 8.5 }), KIT, { street }), 'window-double-hung-white')
+    const up = win.filter((s) => s.at[2] > 3)
+    const spots = new Set(up.map((s) => `${s.wall}|${s.at[0].toFixed(3)}|${s.at[1].toFixed(3)}`))
+    expect(up.length).toBeGreaterThan(6)
+    for (const s of win) expect(spots.has(`${s.wall}|${s.at[0].toFixed(3)}|${s.at[1].toFixed(3)}`)).toBe(true)
+  })
+
   it('leaves a shed bare', () => {
     const sites = planDressing({ ring: box(4, 3), area_m2: 12, height_m: 2.4 }, KIT, { street })
     expect(named(sites, 'door-front-panelled')).toHaveLength(0)
@@ -381,8 +399,8 @@ describe('planDressing', () => {
   })
 
   it('places the whole plan relative to a footprint that is nowhere near the origin', () => {
-    const near = planDressing(house(), KIT, { street: [0, -20] })
-    const far = planDressing(house({ ring: box(12, 8, 900, -400) }), KIT, { street: [900, -420] })
+    const near = planDressing(house(), KIT, { seed: 7, street: [0, -20] })
+    const far = planDressing(house({ ring: box(12, 8, 900, -400) }), KIT, { seed: 7, street: [900, -420] })
     expect(far).toHaveLength(near.length)
     for (let i = 0; i < near.length; i += 1) {
       expect(far[i].at[0] - 900).toBeCloseTo(near[i].at[0], 6)

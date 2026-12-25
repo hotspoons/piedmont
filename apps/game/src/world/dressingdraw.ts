@@ -69,7 +69,18 @@ export const DRESS: Record<string, Draw> = {
   'chimney-brick-residential': { kind: 'box', colour: [0.48, 0.33, 0.28] },
   'mailbox-wall-mounted': { kind: 'panel', colour: [0.24, 0.25, 0.28] },
   'awning-fabric-shop': { kind: 'box', colour: [0.50, 0.16, 0.16], anchor: 'below' },
+  // the parts below are not in the asset kit: plain boxes and panels a house is built with
+  'window-shutter': { kind: 'panel', colour: [0.16, 0.20, 0.24] },
+  'porch-roof': { kind: 'box', colour: [0.34, 0.32, 0.31], depth: 1.7 },
+  'porch-beam': { kind: 'box', colour: [0.90, 0.90, 0.87], depth: 1.6 },
+  'porch-post': { kind: 'box', colour: [0.92, 0.92, 0.90], depth: 0.14 },
+  'porch-floor': { kind: 'box', colour: [0.66, 0.64, 0.62], depth: 1.7 },
   'fire-escape-landing': { kind: 'box', colour: [0.28, 0.28, 0.30], depth: 1, anchor: 'below' },
+}
+
+/** parts the window shader draws as joinery, and which kind of it (`JOINERY` in visuals/windows.ts) */
+const JOINERY: Record<string, number> = {
+  'window-double-hung-white': 2, 'window-picture-large': 2, 'door-front-panelled': 3, 'door-garage-sectional': 4, 'window-shutter': 5,
 }
 
 /** the kit's placement rules, as `pipelines/assetlib/specs/buildings-dressing.json` declares them */
@@ -95,7 +106,7 @@ export function axes(yaw: number): { ax: number; ay: number; nx: number; ny: num
  * sharing is a third of the dressing's vertex count, and it is what makes the normals worth
  * smoothing — a box's corner vertex is in two faces and takes the average.
  */
-function pushQuad(b: DressBuild, p: [number, number, number][], colour: [number, number, number], pane?: { id: number; w: number; h: number }) {
+function pushQuad(b: DressBuild, p: [number, number, number][], colour: [number, number, number], pane?: { id: number; w: number; h: number; kind?: number }) {
   const k = b.pos.length / 3
   const uv = [[0, 0], [1, 0], [1, 1], [0, 1]]
   p.forEach(([x, y, z], i) => {
@@ -104,7 +115,7 @@ function pushQuad(b: DressBuild, p: [number, number, number][], colour: [number,
     b.pal.push(-1)
     b.lay.push(-1)
     if (pane) {
-      b.pane.push(uv[i][0], uv[i][1], pane.id, 1)
+      b.pane.push(uv[i][0], uv[i][1], pane.id, pane.kind ?? 1)
       b.paneSize.push(pane.w, pane.h)
     } else {
       b.pane.push(0, 0, 0, 0)
@@ -122,7 +133,7 @@ function pushQuad(b: DressBuild, p: [number, number, number][], colour: [number,
  * back is not either. That is a third of the geometry of the second-biggest item in the dressing
  * budget for no visible difference.
  */
-function pushBoxSite(b: DressBuild, cx: number, cy: number, yaw: number, w: number, z0: number, z1: number, d0: number, d1: number, colour: [number, number, number], { flush = false } = {}) {
+function pushBoxSite(b: DressBuild, cx: number, cy: number, yaw: number, w: number, z0: number, z1: number, d0: number, d1: number, colour: [number, number, number], { flush = false, under = false } = {}) {
   const { ax, ay, nx, ny } = axes(yaw)
   const at = (u: number, v: number, z: number): [number, number, number] => [cx + ax * u + nx * v, cy + ay * u + ny * v, z]
   const h = w / 2
@@ -133,6 +144,7 @@ function pushBoxSite(b: DressBuild, cx: number, cy: number, yaw: number, w: numb
     [at(-h, d0, z1), at(h, d0, z1), at(h, d1, z1), at(-h, d1, z1)], // top
   ]
   if (!flush) c.push([at(h, d0, z0), at(-h, d0, z0), at(-h, d0, z1), at(h, d0, z1)]) // back
+  if (under) c.push([at(-h, d0, z0), at(h, d0, z0), at(h, d1, z0), at(-h, d1, z0)]) // a porch roof is seen from below
   for (const q of c) pushQuad(b, q, colour)
 }
 
@@ -190,7 +202,7 @@ export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
   }
   if (d.kind === 'panel' || d.kind === 'strip') {
     const { ax, ay, nx, ny } = axes(s.yaw)
-    const face = (w: number, h: number, z0: number, out: number, colour: [number, number, number], pane?: { id: number; w: number; h: number }) => {
+    const face = (w: number, h: number, z0: number, out: number, colour: [number, number, number], pane?: { id: number; w: number; h: number; kind?: number }) => {
       const hw = w / 2
       const at = (u: number, z: number): [number, number, number] => [s.at[0] + ax * u + nx * out, s.at[1] + ay * u + ny * out, z]
       // corners wound from the wall's left at the sill, so the pane's u runs along the wall and v up
@@ -206,6 +218,17 @@ export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
     // THE FRAME COSTS AS MUCH AS THE PANE, so it is spent on the elevation somebody looks at.
     // On the street side: frame 2 cm proud, pane 3 cm further out, and the reveal between the
     // two is what makes it read as a hole rather than a sticker. Everywhere else: just the pane.
+    // the joinery the shader draws whole (visuals/windows.ts): frame, sashes and panels in one quad
+    const joinery = JOINERY[s.part]
+    if (joinery) {
+      const grow = s.part === 'window-shutter' ? 0 : s.part.startsWith('door-') ? 0.10 : 0.085
+      const w = s.width + grow * 2
+      const h = s.height + grow * (s.part.startsWith('door-') ? 1 : 2)
+      // eight ids to a house share a glazing pattern: the pattern reads id / 8
+      const id = s.style === undefined ? paneId(s.at[0], s.at[1], s.at[2]) : (s.style & 511) * 8 + (paneId(s.at[0], s.at[1], s.at[2]) & 7)
+      face(w, h, s.at[2] - (s.part.startsWith('door-') ? 0 : grow), 0.035, s.tint ?? d.colour, { id, w, h, kind: joinery })
+      return
+    }
     if (d.trim && s.front) face(s.width + 0.14, s.height + 0.14, s.at[2] - 0.07, 0.02, d.trim)
     // a window's pane is tagged for the room shader: its id is a hash of where it stands, so two
     // panes never share a room and a rebuild gets the same rooms back
@@ -217,10 +240,10 @@ export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
   const depth = spec?.depthM ?? spec?.projectionM ?? spec?.diameterM ?? d.depth ?? 0.3
   const z0 = anchorZ(s, d.anchor ?? 'bottom')
   // a part standing on the wall face sits just off it so it never z-fights the wall behind it
-  const standoff = s.part === 'ac-condenser-unit' ? 0.25 : -0.02
+  const standoff = s.part === 'ac-condenser-unit' ? 0.25 : s.part === 'porch-post' ? 1.42 : -0.02
   // flush against a wall: its back face is buried in the wall and nothing can see it
   const flush = s.wall >= 0 && standoff <= 0
-  pushBoxSite(b, s.at[0], s.at[1], s.yaw, s.width, z0, z0 + s.height, standoff, standoff + depth, d.colour, { flush })
+  pushBoxSite(b, s.at[0], s.at[1], s.yaw, s.width, z0, z0 + s.height, standoff, standoff + depth, s.tint ?? d.colour, { flush, under: s.part === 'porch-roof' || s.part === 'porch-beam' })
 }
 
 /** Plan and draw one building into the merged arrays. The main-thread fallback path. */

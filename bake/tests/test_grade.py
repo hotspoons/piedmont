@@ -359,12 +359,18 @@ class CulDeSacTest(unittest.TestCase):
 
     def test_geometry_decides_when_the_bake_has_not_spoken(self):
         # no authored dead ends: a free end away from the bbox edge and from other roads is a dead end
-        br = dict(self.branch, dead_ends=[])
+        br = {k: v for k, v in self.branch.items() if k != "dead_ends"}
         model = grade.RoadModel(world(spine_east(), branches=[br], bbox=[-10, -400, 610, 400]), self.dem)
         self.assertEqual(model.bulb_count, 2)  # both ends of this isolated street
         # ... and nothing in a world where the knob is off
         off = grade.RoadModel(world(spine_east(), branches=[br], bbox=[-10, -400, 610, 400]), self.dem, knobs=grade.Knobs(CULDESAC_RADIUS=0))
         self.assertEqual(off.bulb_count, 0)
+
+    def test_an_empty_list_is_the_bake_speaking(self):
+        # "none of its ends is dead": a ramp cut off where the area ends is not a court
+        br = dict(self.branch, dead_ends=[])
+        model = grade.RoadModel(world(spine_east(), branches=[br], bbox=[-10, -400, 610, 400]), self.dem)
+        self.assertEqual(model.bulb_count, 0)
 
 
 class DeckRunTest(unittest.TestCase):
