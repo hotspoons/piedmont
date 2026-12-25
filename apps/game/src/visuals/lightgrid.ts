@@ -105,9 +105,11 @@ export function installLightGridChunks(): void {
   for (const k of Object.keys(lib)) if (lib[k]?.uniforms) Object.assign(lib[k].uniforms!, uniforms)
 }
 
-/** For a shader that lights itself: uniforms from here, then `albedo * gridDiffuse( worldPos, worldNormal )`. */
+/** For a shader that lights itself (scenelight.ts brings both along): `...lightGridUniforms`, then `albedo * gridDiffuse( worldPos, worldNormal )`. */
 export const lightGridUniforms = uniforms
 export const LIGHT_GRID_PARS = /* glsl */ `
+#ifndef LIGHT_GRID_PARS
+#define LIGHT_GRID_PARS
 ${PARS}
 vec3 gridDiffuse( vec3 wp, vec3 n ) {
 	vec3 sum = vec3( 0.0 );
@@ -136,6 +138,7 @@ vec3 gridDiffuse( vec3 wp, vec3 n ) {
 	}
 	return sum / 3.14159265;
 }
+#endif
 `
 
 export class LightGrid {
