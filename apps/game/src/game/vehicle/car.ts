@@ -27,6 +27,8 @@ import * as THREE from 'three'
 import { clamp, expApproach } from '@apex/engine/math/scalar'
 import * as T from '../../tuning'
 import { applyCarShine } from '../../visuals/shading'
+import { COUPE } from '../../world/carloft'
+import { loftedCar, wheelGeometry } from './loftmesh'
 
 export interface CarInput {
   throttle: number
@@ -47,7 +49,7 @@ export interface Surface {
 export type CarEvent = 'none' | 'bump' | 'launch' | 'land' | 'crash' | 'rocket'
 
 // body geometry (the mesh is built from these; the sim uses the half width for wheel spread and
-// trunk collisions). The length lives in the silhouette profile in buildMesh, which is 4.4 m nose
+// trunk collisions). The length lives in COUPE (world/carloft.ts), which is 4.4 m nose
 // to tail — change it there.
 const CAR_HALF_WIDTH = 0.95
 
@@ -168,6 +170,8 @@ export class Car {
   private wheels: THREE.Mesh[] = []
   /** the headlamp meshes and their beams; setLights drives both (main.ts, from the sun's elevation) */
   private headLamps: THREE.Mesh[] = []
+  /** the plain lamps a worn model gets, since its own are only painted on */
+  private modelLamps: THREE.Mesh[] = []
   private beams: THREE.SpotLight[] = []
   /** the tail lamps and the red light they throw back down the road */
   private tailLamps: THREE.Mesh[] = []
@@ -469,40 +473,13 @@ export class Car {
   /** A stand-in car: low wedge body, four wheels. Kestrel-ish proportions, 4.4 × 1.9 m. */
   private buildMesh(): THREE.Group {
     const g = new THREE.Group()
-    // The silhouette, as a side profile extruded across the car. A box reads as a box from every
-    // angle; a profile with a bonnet line, a raked screen and a fastback costs the same draw call
-    // and is a CAR from the chase camera, which is where it is looked at. Nose at +x.
-    const side = new THREE.Shape()
-    const prof: [number, number][] = [
-      [2.16, 0.42], [2.2, 0.62], [1.98, 0.76], [1.5, 0.84], // nose, bonnet
-      [0.92, 1.1], [0.3, 1.3], [-0.5, 1.31], [-1.12, 1.16], // screen, roof
-      [-1.72, 0.84], [-2.08, 0.76], [-2.2, 0.6], [-2.2, 0.4], // fastback, tail
-      [-1.75, 0.3], [-1.05, 0.26], [0.95, 0.26], [1.7, 0.3], // sills between the arches
-    ]
-    side.moveTo(prof[0][0], prof[0][1])
-    for (const [x, y] of prof.slice(1)) side.lineTo(x, y)
-    side.closePath()
-    const bodyGeo = new THREE.ExtrudeGeometry(side, { depth: CAR_HALF_WIDTH * 2 - 0.16, bevelEnabled: true, bevelSize: 0.06, bevelThickness: 0.05, bevelSegments: 2, curveSegments: 1 })
-    bodyGeo.translate(0, 0, -(CAR_HALF_WIDTH - 0.08)) // extrusion runs along +z; centre it
-    bodyGeo.computeVertexNormals()
-    const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ color: 0xc8322a, roughness: 0.35, metalness: 0.3 }))
-    g.add(body)
-    // glasshouse: the same profile, slightly proud, in dark glass — screen, roof band and backlight
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x141922, roughness: 0.12, metalness: 0.6 })
+    // a lofted coupe: one skin, with its lamps, glass and grille as patches of it (world/carloft.ts)
+    const loft = loftedCar(COUPE)
     const cabin = new THREE.Group()
-    for (const zz of [-1, 1]) {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.34, 0.06), glassMat)
-      win.position.set(-0.15, 1.12, zz * (CAR_HALF_WIDTH - 0.06))
-      cabin.add(win)
-    }
-    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 1.62), glassMat)
-    screen.position.set(0.62, 1.22, 0)
-    screen.rotation.z = 0.62
-    cabin.add(screen)
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.05, 1.66), glassMat)
-    roof.position.set(-0.1, 1.33, 0)
-    cabin.add(roof)
+    for (const m of Object.values(loft)) cabin.add(m!)
     g.add(cabin)
+    if (loft.head) this.headLamps.push(loft.head)
+    if (loft.tail) this.tailLamps.push(loft.tail)
     // lamps, so which end is the front is never a question
     const lampMat = new THREE.MeshStandardMaterial({ color: 0xfff3d0, emissive: 0xfff0c0, emissiveIntensity: 0.55, roughness: 0.3 })
     const tailMat = new THREE.MeshStandardMaterial({ color: 0x8e1414, emissive: 0x8e1414, emissiveIntensity: 0.4, roughness: 0.4 })
@@ -510,7 +487,9 @@ export class Car {
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.13, 0.42), lampMat)
       head.position.set(2.14, 0.66, zz * 0.52)
       g.add(head)
+      head.visible = false // a worn model's (setBody): the coupe has its own lenses
       this.headLamps.push(head)
+      this.modelLamps.push(head)
       // THE BEAM. A lamp that glows but lights nothing is a lamp in a photograph; at night the
       // road ahead is the only thing you steer by. One spot per side, aimed down the nose and a
       // little down, with its target parented to the car so it turns with the wheel.
@@ -523,7 +502,9 @@ export class Car {
       const tail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.38), tailMat)
       tail.position.set(-2.2, 0.66, zz * 0.56)
       g.add(tail)
+      tail.visible = false
       this.tailLamps.push(tail)
+      this.modelLamps.push(tail)
       // Red, aimed back and a little down, so the road behind the car and the bumper actually
       // catch it. The mesh alone is a photograph of a lamp.
       // Aimed at the road a short way back. A level beam with a wide cone climbs the boot
@@ -596,12 +577,13 @@ export class Car {
     this.steeringWheel = wheelRim
     this.interior = interior
     g.add(interior)
-    this.shell = [body, cabin]
+    this.shell = [cabin]
 
-    const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 16)
-    wheelGeo.rotateX(Math.PI / 2)
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 })
-    for (const [x, z] of [[1.4, -0.9], [1.4, 0.9], [-1.4, -0.9], [-1.4, 0.9]]) {
+    const wheelGeo = wheelGeometry(0.34, 0.24)
+    // rubber and alloy in one material: the vertex colour says which, and rough enough to be both
+    const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.25 })
+    wheelMat.userData.coat = 1
+    for (const [x, z] of [[1.4, -0.8], [1.4, 0.8], [-1.4, -0.8], [-1.4, 0.8]]) {
       const w = new THREE.Mesh(wheelGeo, wheelMat)
       w.position.set(x, 0.34, z)
       g.add(w)
@@ -804,6 +786,7 @@ export class Car {
     }
     const wearing = obj !== null
     for (const o of this.shell) o.visible = !wearing
+    for (const o of this.modelLamps) o.visible = wearing
     for (const w of this.wheels) w.visible = !wearing
   }
 
