@@ -20,10 +20,10 @@ import type { GridArrays } from '../lod/gridarrays'
 import { loadBakedTexture } from '../assets/textures'
 import { DATA_BASE, decodeHeights, decodeScalar, loadImage, loadVectorTile, vectorTileCacheSize, type Layer, type Manifest, type Structure, bilinear } from './site'
 import { NearTrees, type TreeRecord } from './trees'
-import { Impostors } from '../lod/impostors'
+import { PlantImpostors } from '../flora/impostor'
 import { Grass } from './grass'
 import { siteLook, type Season } from '../visuals/season'
-import { GRASS_TYPES, GROUND_COVER, floorTexture, siteCover } from './groundcover'
+import { GRASS_TYPES, GROUND_COVER, floorTexture, latLonOf, siteCover } from './groundcover'
 import { loadFlora, type Flora } from './flora'
 import { CROP_TYPES, buildCrops, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
 import { ACCUM_PARS, Precipitation, WEATHER, accumUniforms, type Weather, type WeatherLook } from '../visuals/weather'
@@ -51,7 +51,6 @@ import { buildWater } from './water'
 import { siteProjector } from '../game/move/minimap'
 import { injectShade } from '../visuals/shading'
 import { reliefManifest } from '../visuals/relief'
-import { TreeShadowCasters } from '../lod/treeshadows'
 import { isBackgrounded } from './pageactive'
 import { param } from '../url'
 
@@ -158,7 +157,7 @@ export interface Site {
    * `marked` means a write never left the process, which is the failure that looks intermittent
    * and clears on a reload.
    */
-  treeCards: () => { nearSet: number; cards: number; inBand: number; doubled: number; band: number; replants: number; uploads: Record<string, number | boolean> | null }
+  treeCards: () => { nearSet: number; cards: number; inBand: number; doubled: number; band: number; replants: number; uploads: Record<string, number | boolean> | null; near?: Record<string, number | string> }
   /** crop rows built per field, by crop type (probes read this) */
   cropRows: Record<string, number>
   /** what is falling and what has settled */
@@ -1985,8 +1984,7 @@ if (uLodOn > 0.5) {
   }
   let nearRef: NearTrees | null = null
   /** the impostor field, for the Site's setLight — a baked card lights itself */
-  let impRef: Impostors | null = null
-  let shadowRef: TreeShadowCasters | null = null
+  let impRef: PlantImpostors | null = null
   /** every physical material that can be wet, with what it looks like dry */
   const wettable = new Map<THREE.MeshStandardMaterial, { roughness: number; metalness: number; env: number; colour: THREE.Color }>()
   let wetNow = 0
@@ -2003,7 +2001,7 @@ if (uLodOn > 0.5) {
   let replantAt: (eye: THREE.Vector3, fwd?: THREE.Vector3, pitch?: number) => void = () => {}
   let treeRecords: TreeRecord[] = []
   let treePlantingRef: () => { count: number; cellM: number; radius: number; centre: [number, number]; capped: boolean; replants: number; lastMs: number; pending: number } = () => ({ count: 0, cellM: 0, radius: 0, centre: [0, 0], capped: false, replants: 0, lastMs: 0, pending: 0 })
-  let treeCardsRef: () => { nearSet: number; cards: number; inBand: number; doubled: number; band: number; replants: number; uploads: Record<string, number | boolean> | null } = () => ({ nearSet: 0, cards: 0, inBand: 0, doubled: 0, band: 0, replants: 0, uploads: null })
+  let treeCardsRef: () => { nearSet: number; cards: number; inBand: number; doubled: number; band: number; replants: number; uploads: Record<string, number | boolean> | null; near?: Record<string, number | string> } = () => ({ nearSet: 0, cards: 0, inBand: 0, doubled: 0, band: 0, replants: 0, uploads: null })
   let crops: ReturnType<typeof buildCrops> | null = null
   let precip: Precipitation | null = null
   let canopyAtRef: (x: number, y: number) => number = () => 0
@@ -3026,11 +3024,11 @@ if (uLodOn > 0.5) {
     let shapeDetail = T.TREE_DETAIL > 0 ? T.TREE_DETAIL : 1
     const shapeSignature = () => {
       if (T.TREE_DETAIL > 0) shapeDetail = T.TREE_DETAIL
-      return `${T.TREE_LEAF_COUNT}|${T.TREE_LEAF_SIZE}|${T.TREE_CROWN_SPREAD}|${T.TREE_BRANCH_COUNT}|${T.TREE_GNARLINESS}|${T.TREE_TAPER}|${T.TREE_TRUNK_RADIUS}|${shapeDetail}|${T.TREE_SPECIES}|${T.TREE_SPECIES_LIMIT}`
+      return `${T.TREE_LEAF_COUNT}|${T.TREE_LEAF_SIZE}|${T.TREE_CROWN_SPREAD}|${T.TREE_BRANCH_COUNT}|${T.TREE_GNARLINESS}|${T.TREE_TRUNK_RADIUS}|${shapeDetail}|${T.TREE_SPECIES}|${T.TREE_SPECIES_LIMIT}`
     }
     // Knobs that only change which models are seated. Lighting and colour are not in here:
     // invalidating the near set for those threw the models away and left the pale cards.
-    const seatSignature = () => `${T.TREE_NEAR_RADIUS}|${T.TREE_NEAR_CAPACITY}|${T.TREE_LEAF_LOD_M}|${T.TREE_CONE_DEG}|${T.TREE_CONE_PENALTY}|${T.TREE_SIMPLE}|${T.TREE_LOLLIPOP}|${T.TREE_DETAIL <= 0 ? 0 : 1}|${T.LOD_BEHIND_PENALTY}`
+    const seatSignature = () => `${T.TREE_NEAR_RADIUS}|${T.TREE_SIMPLE}|${T.TREE_LOLLIPOP}|${T.TREE_DETAIL <= 0 ? 0 : 1}`
     let treeSig = plantSignature()
     let treeShapeSig = shapeSignature()
     let seatSig = seatSignature()
@@ -3145,7 +3143,7 @@ if (uLodOn > 0.5) {
     group.add(trees)
     // near field: real (procedural) tree models around the eye
     status('growing…')
-    const near = await detail('growing: tree variants', () => new NearTrees(t.records, lite ? 140 : 240, lite ? 60 : 300, flora).grow()) // capacity here is the allocation ceiling; the live cap is the knob
+    const near = await detail('growing: tree variants', () => new NearTrees(t.records, lite, flora, latLonOf(manifest)).grow())
     nearRef = near
     treeRecords = t.records
     treePlantingRef = () => ({ ...t.stats(), replants: replantStats.replants, lastMs: replantStats.lastMs, parts: { ...replantStats.parts } })
@@ -3313,9 +3311,8 @@ if (uLodOn > 0.5) {
     // what grows on this verge, read off the bake; GRASS_TYPE overrides it from the F6 panel
     const bakedGrassType = cover.grass
     grass.setType(bakedGrassType, GROUND_COVER[cover.open].blades)
-    let imp: Impostors | null = null
+    let imp: PlantImpostors | null = null
     let reseat = () => {}
-    let refreshFar = (_skip: Set<number>, _eye?: THREE.Vector3, _fwd?: THREE.Vector3, _pitch?: number) => {}
     /**
      * The budget is spent around the eye, so driving out of it has to replant. The lattice is
      * world-aligned and every jitter is a hash of the cell, so the trees that were already there
@@ -3361,7 +3358,6 @@ if (uLodOn > 0.5) {
       // the coarse lollipops are only in the scene when there is no renderer (no impostors);
       // writing 120k instance matrices for a mesh nobody draws is the replant's whole cost
       if (t.crowns.parent && t.crowns.visible) t.refresh(near.near)
-      refreshFar(near.near, eye, fwd, pitch)
       const t6 = performance.now()
       parts.plant = t1 - t0
       parts.grid = t2 - t1
@@ -3427,33 +3423,26 @@ if (uLodOn > 0.5) {
     if (renderer) {
       // far field: the SAME models as impostors, one quad a tree, re-assigned as the eye moves
       status('baking impostors…')
-      near.setSeason(look(currentSeason))
-      imp = new Impostors(renderer, near.sources(), treeBudget, fog)
+      near.setSeason(look(currentSeason), currentSeason)
+      imp = new PlantImpostors(renderer, near.sources(), treeBudget, lite ? 128 : 256)
       impRef = imp
       trees.add(imp.mesh)
-      shadowRef = new TreeShadowCasters(imp)
-      group.add(shadowRef.group)
-      const m = new THREE.Matrix4()
       // every tree gets its impostor slot ONCE (slot = tree index); the near set only toggles
       const sizes = new Float32Array(treeBudget)
-      // `shown` holds the indices whose card is currently HIDDEN (the name is the original's),
-      // `faded` the ones mid-dissolve. Both are a CACHE of what was written to the instance
-      // buffers, kept so a near-set move writes only the slots that changed.
-      let shown = new Set<number>()
-      let faded = new Set<number>()
-      const yawOf = (i: number) => ((i * 137) % 360) * (Math.PI / 180)
+      /** slots whose card is parked: a spare tree past the draw radius */
+      const shown = new Set<number>()
       const writeSlot = (i: number, ranged: boolean) => {
         const r = t.records[i]
         if (!r || !Number.isFinite(r.x)) return
         const v = near.variantFor(r, i)
-        sizes[i] = r.h * imp!.extents[v]
-        if (ranged) imp!.place(i, r.x, r.y, r.z, r.h, v, yawOf(i), m)
-        else imp!.set(i, r.x, r.y, r.z, r.h, v, yawOf(i), m)
+        const pose = near.poseOf(r, v)
+        sizes[i] = imp!.scaleFor(v, r.h)
+        if (ranged) imp!.place(i, r.x, r.y, r.z, r.h, v, pose.yaw, pose.wide)
+        else imp!.set(i, r.x, r.y, r.z, r.h, v, pose.yaw, pose.wide)
       }
       const hideSlot = (i: number) => {
         imp!.setVisible(i, false, sizes[i] || 1)
         shown.add(i)
-        faded.delete(i)
       }
       const seatImpostors = () => {
         const note = t.patch()
@@ -3469,8 +3458,6 @@ if (uLodOn > 0.5) {
             writeSlot(i, false)
           })
           imp!.commit(t.records.length)
-          for (const i of faded) imp!.setFade(i, 1)
-          faded.clear()
           shown.clear()
           // spare trees were just written at full size; hide them. The pending full upload
           // carries the scale of zero, so they are on the GPU and not drawn.
@@ -3498,7 +3485,6 @@ if (uLodOn > 0.5) {
             imp!.setVisible(i, false, sizes[i] || 1)
             sizes[i] = 0
             shown.delete(i)
-            faded.delete(i)
           }
           for (const i of note.changed) {
             writeSlot(i, true)
@@ -3519,7 +3505,6 @@ if (uLodOn > 0.5) {
           imp!.setVisible(i, false, sizes[i] || 1)
           sizes[i] = 0
           shown.delete(i)
-          faded.delete(i)
         }
         for (const i of note.changed) writeSlot(i, false)
         imp!.commit(t.records.length)
@@ -3548,96 +3533,8 @@ if (uLodOn > 0.5) {
         imp!.mesh.visible = !lolly
         if (lolly) t.refresh(new Set())
       }
-      /**
-       * Which far trees draw a card, and how solidly.
-       *
-       * The card is kept ALIVE for the first `TREE_FADE_M` metres INSIDE the near radius, on top
-       * of the procedural model that has already taken over, and dissolves to nothing across that
-       * band. That direction is the whole point and it is easy to get backwards: fading the card
-       * out on the way IN, before the model appears, makes the tree vanish and then reappear —
-       * worse than the pop it was meant to hide. Here the model arrives underneath a solid card,
-       * which hides the arrival, and then the card melts off it.
-       *
-       * The dissolve is a dither in the impostor shader, not alpha blending: 35k camera-facing
-       * quads cannot be depth-sorted. The band is measured with the SAME `lodDistance` the near
-       * set uses to choose its members, or the fade ring and the swap boundary would be
-       * different shapes.
-       */
-      const lastLod = { eye: new THREE.Vector3(), fwd: null as THREE.Vector3 | null, pitch: 0 }
-      refreshFar = (skip: Set<number>, eye?: THREE.Vector3, fwd?: THREE.Vector3, pitch = 0) => {
-        /*
-         * NO CLEARING HERE, and that was the bug (Rich, 2026-09-28: "tree impostors sometimes do
-         * not disappear when real trees are drawn... refresh the page then it goes away then the
-         * problem comes back").
-         *
-         * This runs TWICE in a frame whenever a replant fires one and the near set then moves —
-         * `updateNear` calls `replantIfMoved` and then `near.update`, and both end here. Clearing
-         * at the start threw away the ranges the first pass had registered, so those hides stayed
-         * in the CPU array and never reached the GPU: a card left standing on the model it had
-         * handed over to. A reload re-seats everything and the card goes, until it happens again.
-         *
-         * The ranges now accumulate and three clears them when it uploads (see uploads.ts).
-         */
-        if (eye) lastLod.eye.copy(eye)
-        lastLod.fwd = fwd ? fwd.clone() : null
-        lastLod.pitch = pitch
-        const band = Math.max(0, T.TREE_FADE_M)
-        // THE HANDOVER IS WHERE THE MODELS ACTUALLY STOP, not where the radius knob says.
-        // `near.horizon` is the lodDistance of the farthest tree the near set managed to seat;
-        // under a capacity cap that is far inside TREE_NEAR_RADIUS, and a band measured from the
-        // radius then selects no one and the card simply vanishes when the model appears. Taking
-        // the smaller of the two puts the dissolve exactly at the edge of the models, wherever
-        // that edge happens to be this frame.
-        const inner = Math.min(near.radiusNow || T.TREE_NEAR_RADIUS, near.horizon || near.radiusNow || T.TREE_NEAR_RADIUS)
-        // near-set trees that should still show a dissolving card, and how solid it is
-        const keep = new Map<number, number>()
-        if (band > 0 && eye && fwd) {
-          for (const i of skip) {
-            const r = t.records[i]
-            if (!r || !Number.isFinite(r.x) || r.spare) continue
-            const d = T.lodDistance(r.x - eye.x, r.z - eye.z, fwd.x, fwd.z, pitch)
-            if (d >= inner - band) keep.set(i, Math.min(1, Math.max(0, (d - (inner - band)) / band)))
-          }
-        }
-        const hide = new Set<number>()
-        for (const i of skip) if (!keep.has(i)) hide.add(i)
-        const parked = (i: number) => {
-          const r = t.records[i]
-          return !r || !Number.isFinite(r.x) || r.spare === true
-        }
-        for (const i of shown) {
-          if (hide.has(i) || parked(i)) continue
-          // a reused slot can have been hidden with its size cleared. Restoring scale 0 leaves
-          // the card invisible; write the tree again so turning back toward it can draw it.
-          if (!(sizes[i] > 1e-3)) writeSlot(i, true)
-          imp!.setVisible(i, true, sizes[i])
-        }
-        for (const i of hide) if (!shown.has(i)) imp!.setVisible(i, false, sizes[i])
-        shown = hide
-        for (const [i, f] of keep) imp!.setFade(i, f)
-        for (const i of faded) if (!keep.has(i)) imp!.setFade(i, 1)
-        faded = new Set(keep.keys())
-      }
-      // Measured from the instance matrices themselves rather than from the two sets above,
-      // because the two sets above are the thing under suspicion.
-      treeCardsRef = () => {
-        const band = Math.max(0, T.TREE_FADE_M)
-        const inner = Math.min(near.radiusNow || T.TREE_NEAR_RADIUS, near.horizon || near.radiusNow || T.TREE_NEAR_RADIUS)
-        const mat = imp!.mesh.instanceMatrix.array as Float32Array
-        let cards = 0
-        let inBand = 0
-        let doubled = 0
-        for (const i of near.near) {
-          const visible = mat[i * 16] > 1e-4
-          const r = t.records[i]
-          const f = lastLod.fwd
-          const banded = band > 0 && !!f && T.lodDistance(r.x - lastLod.eye.x, r.z - lastLod.eye.z, f.x, f.z, lastLod.pitch) >= inner - band
-          if (visible) cards++
-          if (banded) inBand++
-          if (visible && !banded) doubled++
-        }
-        return { nearSet: near.near.size, cards, inBand, doubled, band, replants: replantStats.replants, uploads: imp!.uploadState() }
-      }
+      // Which pixels a card owns is the shader's business (flora/impostor.ts): nothing to hide here.
+      treeCardsRef = () => ({ nearSet: near.near.size, cards: t.records.length - shown.size, inBand: 0, doubled: 0, band: 0, replants: replantStats.replants, uploads: imp!.uploadState(), near: near.stats() })
       updateNear = (eye: THREE.Vector3, time: number, fwd?: THREE.Vector3, pitch = 0) => {
         const n0 = performance.now()
         replantIfMoved(eye, fwd, pitch)
@@ -3645,9 +3542,9 @@ if (uLodOn > 0.5) {
         const na = performance.now()
         const reseated = near.update(eye, false, fwd, pitch)
         const nb = performance.now()
-        if (reseated) refreshFar(near.near, eye, fwd, pitch)
+        void reseated
+        imp!.setReach(T.TREE_PLANT_RADIUS_M, T.SHADOW_CARDS >= 0.5 ? T.SHADOW_REACH : 0)
         const nc = performance.now()
-        shadowRef?.update(near, t.records, eye, reseated, fwd)
         const n1 = performance.now()
         nearPerf.treesPlant = na - n0
         nearPerf.treesNear = nb - na
@@ -3658,7 +3555,6 @@ if (uLodOn > 0.5) {
         const n2 = performance.now()
         if (crops) tickCrops(crops.group, time)
         precip?.tick(eye, time)
-        imp!.tick()
         const n3 = performance.now()
         nearPerf.trees = n1 - n0
         nearPerf.grass = n2 - n1
@@ -3709,7 +3605,7 @@ if (uLodOn > 0.5) {
               // and the season's tint lives on the materials. Baking first left the atlas a summer
               // tree while the near models beside it wore autumn, and the cards never caught up
               // because only a later season change rebakes (Rich, 2026-10-05).
-              near.setSeason(look(currentSeason))
+              near.setSeason(look(currentSeason), currentSeason)
               imp?.rebake(near.sources())
             }
             if (replantWanted || regrowWanted) replantTrees(lastEye)
@@ -3737,7 +3633,7 @@ if (uLodOn > 0.5) {
       // the SITE's palette for this season, not the reference one: siteLook shifts it by how much
       // drier or greener this place is than the piedmont the four palettes were drawn against
       const lk = look(season)
-      near.setSeason(lk)
+      near.setSeason(lk, season)
       grass.setLook(lk)
       crops?.setSeason(season)
       for (const st of liveStrips) {
@@ -4602,8 +4498,7 @@ if (uLodOn > 0.5) {
     setLight: (level: number, tint: THREE.Color, sun?: THREE.Vector3) => {
       grassRef?.setLight(level, tint)
       if (sun) grassRef?.setSun(sun)
-      impRef?.setLight(level, tint)
-      if (sun) shadowRef?.setSun(sun)
+      if (sun) impRef?.setSun(sun)
       if (crops) setCropLight(crops.group, level, tint, sun)
     },
     setWet: (wet: number) => {

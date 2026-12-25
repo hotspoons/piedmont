@@ -1,0 +1,374 @@
+// Far plants: one quad each, showing photographs of the same mesh.
+//
+// The photographs hold FACTS, not light: how shaded the drawn leaf is, where it sits on the colour
+// ramp, leaf or wood, coverage; then the normal, the depth and the crown occlusion. The quad runs
+// the same palette row, the same Lambert lights and cascades, the same occlusion and the same light
+// through leaves as the mesh (plantmaterial.ts), so a sunset, a season or a headlight reaches both
+// alike and the hand-over has no colour step to hide.
+//
+// Views: eight yaws at three elevations (0, 35 and 70 degrees). The two nearest yaws are blended,
+// each sample first moved by its own depth so the trunk and the limbs line up; between two
+// elevations both pairs are blended.
+//
+// EVERY tree is always in this buffer. Which pixels it owns is decided in the shader from the same
+// pixels-per-metre and the same per-pixel threshold as the mesh, inverted, so nothing on the CPU
+// has to agree about who is drawn.
+import * as THREE from 'three'
+import { injectLeafTranslucency } from '../visuals/leaves'
+import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
+import { DITHER_GLSL, LOD_GLSL } from './lodmath'
+import { PALETTE_GLSL } from './palette'
+import { plantGBuffer, plantUniforms, type PlantMaterials } from './plantmaterial'
+import type { Plant } from './treegen'
+import { Uploads } from '../assets/uploads'
+
+export interface ImpostorSource { plant: Plant; materials: PlantMaterials; row: number }
+
+const YAWS = 8
+const ELEV = [0, 35, 70].map((d) => (d * Math.PI) / 180)
+export const MAX_VARIANTS = 32
+/** supersampling of the photograph: coverage in the sheet is an average, not a coin toss */
+const SS = 4
+const PAD = 0.03
+
+/** x of a cell block, in base cells: the level views on top, the two raised rings at half size below */
+const VIEW_GLSL = /* glsl */ `
+  // uv of a point p (-1..1 on the cell) in view k of ring e of this plant's block
+  vec2 cellUv(float row, float e, float k, vec2 p) {
+    vec2 q = clamp(p, -0.985, 0.985) * 0.5 + 0.5;
+    vec2 at = e < 0.5 ? vec2(k, 0.5) + q * vec2(1.0, 1.0) : vec2((e - 1.0) * 4.0, 0.0) + (vec2(k, 0.0) + q) * 0.5;
+    return vec2(at.x / ${YAWS.toFixed(1)}, (row * 1.5 + at.y) / uRows);
+  }
+`
+
+const COPY_VERT = 'out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }'
+const COPY_FRAG = /* glsl */ `
+  precision highp float;
+  layout(location = 0) out vec4 oMain;
+  layout(location = 1) out vec4 oAux;
+  uniform sampler2D a; uniform sampler2D b;
+  in vec2 vUv;
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy) * ${SS} - ivec2(uOrigin) * ${SS};
+    vec4 m = vec4(0.0), n = vec4(0.0);
+    for (int y = 0; y < ${SS}; y++) for (int x = 0; x < ${SS}; x++) {
+      vec4 t = texelFetch(a, p + ivec2(x, y), 0);
+      m += vec4(t.rgb * t.a, t.a);
+      n += texelFetch(b, p + ivec2(x, y), 0) * t.a;
+    }
+    // premultiplied by coverage, here and in every mip under it
+    oMain = m / ${(SS * SS).toFixed(1)};
+    oAux = n / ${(SS * SS).toFixed(1)};
+  }`
+
+export class PlantImpostors {
+  mesh: THREE.InstancedMesh
+  /** per variant: half the side of its cell, metres at native size; and the height it is centred at */
+  extents: number[] = []
+  readonly rows: number
+  private readonly renderer: THREE.WebGLRenderer
+  private target: THREE.WebGLRenderTarget
+  private readonly cell: number
+  private readonly heights: number[] = []
+  private readonly shape = Array.from({ length: MAX_VARIANTS }, () => new THREE.Vector4(1, 0, 1, 0))
+  private readonly aInst: THREE.InstancedBufferAttribute
+  private readonly uploads = new Uploads()
+  private readonly own: Record<string, { value: unknown }>
+
+  constructor(renderer: THREE.WebGLRenderer, sources: ImpostorSource[], capacity: number, cell = 256) {
+    this.renderer = renderer
+    this.cell = cell
+    this.rows = sources.length
+    // no colour space on the target: these are numbers
+    this.target = new THREE.WebGLRenderTarget(cell * YAWS, cell * 1.5 * this.rows, { count: 2, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 2 })
+    this.own = {
+      uImpMain: { value: this.target.textures[0] },
+      uImpAux: { value: this.target.textures[1] },
+      uRows: { value: this.rows * 1.5 },
+      uShape: { value: this.shape },
+      uCellPx: { value: cell },
+      uFarEdge: { value: 1400 },
+      uShadowReach: { value: 420 },
+    }
+    this.rebake(sources)
+
+    const geo = new THREE.PlaneGeometry(2, 2)
+    /** variant, yaw, width against height, 0 */
+    this.aInst = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
+    geo.setAttribute('aInst', this.aInst)
+    this.mesh = new THREE.InstancedMesh(geo, this.material(), capacity)
+    this.mesh.customDepthMaterial = this.depth()
+    this.mesh.instanceMatrix.onUpload(() => this.uploads.uploaded())
+    this.mesh.count = 0
+    this.mesh.frustumCulled = false
+    this.mesh.castShadow = true
+    this.mesh.name = 'impostors'
+    // the first boxes hold only trees that are still meshes, or their feet: a card there is a wasted pass
+    let n = 0
+    this.mesh.onBeforeShadow = (_r, _o, _c, cam) => { n = this.mesh.count; const o = cam as THREE.OrthographicCamera; if (o.right - o.left < 100) this.mesh.count = 0 }
+    this.mesh.onAfterShadow = () => { this.mesh.count = n }
+  }
+
+  private vertex(shadow: boolean): string {
+    return /* glsl */ `
+      attribute vec4 aInst;
+      uniform vec4 uShape[${MAX_VARIANTS}];
+      uniform float uFarEdge;
+      uniform float uShadowReach;
+      uniform vec3 uImpSun;
+      varying vec2 vQuad;
+      varying vec4 vImp;      // row, hash, mesh share (after the far edge), metres of half a cell
+      varying vec4 vView;     // yaw in cells, elevation ring, blend to the next, instance yaw
+      varying vec3 vImpUp;
+      varying vec3 vImpFwd;
+      ${LOD_GLSL}
+      vec3 impostorPoint(out float gone) {
+        vec3 org = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float s = instanceMatrix[1].y;
+        float h = plantHash(org.xz);
+        float share = plantMesh(plantPpm(org, h));
+        vec4 sh = uShape[int(aInst.x + 0.5)];
+        float d = distance(uLodEye.xz, org.xz);
+        // the edge of the planted world is a dissolve too, each tree at its own distance
+        float edge = 1.0 - smoothstep(uFarEdge * (0.84 + 0.08 * h), uFarEdge * (0.92 + 0.08 * h), d);
+        gone = s < 1e-4 || edge <= 0.0 ? 1.0 : 0.0;
+        ${shadow ? 'if (share >= 0.5 || d > uShadowReach || edge < 0.5) gone = 1.0;' : 'if (share >= 0.999) gone = 1.0;'}
+        vec3 c = org + vec3(0.0, sh.y * s, 0.0);
+        ${shadow ? 'vec3 to = normalize(uImpSun);' : 'vec3 to = normalize(cameraPosition - c);'}
+        float flat_ = max(1e-3, length(to.xz));
+        vec3 right = vec3(to.z, 0.0, -to.x) / flat_;
+        vec3 up = cross(to, right);
+        float el = atan(to.y, flat_);
+        float ring = clamp(el / ${ELEV[1].toFixed(5)}, 0.0, 2.0);
+        // hold each ring for the middle of its range, turn to the next over the rest
+        float lo = min(1.0, floor(ring));
+        float f = smoothstep(0.3, 0.75, ring - lo);
+        vView = vec4((atan(to.x, to.z) - aInst.y) * ${(YAWS / (Math.PI * 2)).toFixed(6)}, lo, f, aInst.y);
+        vImp = vec4(aInst.x, h, ${shadow ? '0.0' : '1.0 - (1.0 - share) * edge'}, sh.x * s);
+        vQuad = position.xy;
+        vImpUp = up;
+        vImpFwd = to;
+        return c + right * position.x * sh.x * s * aInst.z + up * position.y * sh.x * s;
+      }
+    `
+  }
+
+  private material(): THREE.MeshLambertMaterial {
+    const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaTest: 0.5 })
+    mat.alphaToCoverage = true
+    injectLeafTranslucency(mat, 'leafThin')
+    const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat)
+    const splat = splatMaskUniforms()
+    mat.customProgramCacheKey = () => `${key()}|plant-impostor`
+    mat.onBeforeCompile = (s, r) => {
+      prev?.call(mat, s, r)
+      Object.assign(s.uniforms, plantUniforms, this.own, splat, { uImpSun: { value: new THREE.Vector3(0, 1, 0) } })
+      s.vertexShader = s.vertexShader
+        .replace('#include <common>', `#include <common>\n${this.vertex(false)}\nvarying vec3 vImpWorld;`)
+        .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
+        .replace('#include <begin_vertex>', 'float gone; vec3 impWorld = impostorPoint(gone); vImpWorld = impWorld; vec3 transformed = position;')
+        .replace('#include <project_vertex>', 'vec4 mvPosition = viewMatrix * vec4(impWorld, 1.0); gl_Position = gone > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mvPosition;')
+        .replace('#include <worldpos_vertex>', 'vec4 worldPosition = vec4(impWorld, 1.0);')
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <lights_lambert_pars_fragment>', /* glsl */ `#include <lights_lambert_pars_fragment>
+          uniform sampler2D uImpMain; uniform sampler2D uImpAux; uniform float uRows; uniform float uCellPx;
+          uniform vec4 uShape[${MAX_VARIANTS}];
+          uniform float uPlantOcc; uniform float uPlantTurn;
+          varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld;
+          float leafThin = 0.0;
+          vec3 impNormal; float impSky; float impDepth;
+          ${PALETTE_GLSL}
+          ${DITHER_GLSL}
+          ${SPLAT_MASK_PARS}
+          ${VIEW_GLSL}
+          void impSample(float ring, float yaw, float w, vec2 q, float lod, inout vec4 m, inout vec4 a, inout vec3 n) {
+            if (w < 0.004) return;
+            float k = mod(yaw, ${YAWS.toFixed(1)});
+            float off = (vView.x - yaw) * ${((Math.PI * 2) / YAWS).toFixed(6)};
+            off = atan(sin(off), cos(off));
+            // what stands in front of the middle of the tree slides across as the view turns
+            vec4 g = textureLod(uImpAux, cellUv(vImp.x, ring, k, q), lod + 1.5);
+            float c0 = textureLod(uImpMain, cellUv(vImp.x, ring, k, q), lod + 1.5).a;
+            float z = c0 > 0.05 ? (g.b / c0 * 2.0 - 1.0) : 0.0;
+            vec2 p = vec2(q.x + z * sin(off) * uShape[int(vImp.x + 0.5)].w, q.y);
+            vec2 uv = cellUv(vImp.x, ring, k, p);
+            float l = ring < 0.5 ? lod : max(0.0, lod - 1.0);
+            vec4 mm = textureLod(uImpMain, uv, l), aa = textureLod(uImpAux, uv, l);
+            m += mm * w; a += aa * w;
+            // the photograph's own frame, turned to where it was taken from
+            vec2 xy = aa.xy - 0.5 * mm.a;
+            xy = xy * 2.0 / max(mm.a, 1e-3);
+            float zz = sqrt(max(0.0, 1.0 - dot(xy, xy)));
+            float ang = yaw * ${((Math.PI * 2) / YAWS).toFixed(6)} + vView.w;
+            float e = ring * ${ELEV[1].toFixed(6)};
+            vec3 to = vec3(sin(ang) * cos(e), sin(e), cos(ang) * cos(e));
+            vec3 rt = vec3(cos(ang), 0.0, -sin(ang));
+            n += (rt * xy.x + cross(to, rt) * xy.y + to * zz) * mm.a * w;
+          }
+        `)
+        .replace('#include <map_fragment>', /* glsl */ `
+          splatDissolve(vImpWorld);
+          if (plantDither(gl_FragCoord.xy) < vImp.z) discard;
+          vec4 m = vec4(0.0), a = vec4(0.0); vec3 n = vec3(0.0);
+          float y0 = floor(vView.x), yf = smoothstep(0.12, 0.88, vView.x - y0);
+          // one level for the whole quad: the cells are not continuous, so the hardware cannot pick it
+          vec2 dq = fwidth(vQuad) * 0.5 * uCellPx;
+          float lod = max(0.0, log2(max(dq.x, dq.y)));
+          impSample(vView.y, y0, (1.0 - yf) * (1.0 - vView.z), vQuad, lod, m, a, n);
+          impSample(vView.y, y0 + 1.0, yf * (1.0 - vView.z), vQuad, lod, m, a, n);
+          impSample(vView.y + 1.0, y0, (1.0 - yf) * vView.z, vQuad, lod, m, a, n);
+          impSample(vView.y + 1.0, y0 + 1.0, yf * vView.z, vQuad, lod, m, a, n);
+          // averaging thins a crown with distance; the threshold falls to keep its area
+          diffuseColor.a = clamp(m.a * (1.0 + 0.22 * min(lod, 5.0)), 0.0, 1.0);
+          if (diffuseColor.a < 0.3) discard;
+          float inv = 1.0 / max(m.a, 1e-3);
+          vec3 f = clamp(m.rgb * inv, 0.0, 1.0);
+          a *= inv;
+          float turn = f.g + (vImp.y - 0.5) * uPlantTurn;
+          diffuseColor.rgb = mix(plantColour(vImp.x, 0.0, 0.0, f.r, f.g), plantColour(vImp.x, turn, 1.0, f.r, 0.0), f.b);
+          leafThin = f.b * 0.8;
+          impNormal = normalize((viewMatrix * vec4(n + vec3(0.0, 1e-4, 0.0), 0.0)).xyz);
+          impSky = a.a;
+          impDepth = (a.b * 2.0 - 1.0) * vImp.w * uShape[int(vImp.x + 0.5)].w;
+        `)
+        .replace('#include <normal_fragment_begin>', 'vec3 normal = impNormal; vec3 nonPerturbedNormal = impNormal; float faceDirection = 1.0;')
+        .replace('#include <normal_fragment_maps>', '')
+        // the crown has depth for the cascades to shade: a leaf at the back is not at the quad
+        .replace('vec3 geometryPosition = - vViewPosition;', 'vec3 geometryPosition = - vViewPosition + normalize( vViewPosition ) * impDepth;')
+        .replace('#include <aomap_fragment>', /* glsl */ `
+          reflectedLight.indirectDiffuse *= mix(1.0, 0.3 + 0.7 * impSky, uPlantOcc);
+          reflectedLight.directDiffuse *= mix(1.0, smoothstep(0.02, 0.42, impSky), 0.6 * uPlantOcc);
+        `)
+    }
+    return mat
+  }
+
+  private readonly sunDir = { value: new THREE.Vector3(0, 1, 0) }
+  private depth(): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      uniforms: { ...plantUniforms, ...this.own, uImpSun: this.sunDir } as unknown as Record<string, THREE.IUniform>,
+      vertexShader: `${this.vertex(true)}\nvoid main() { float gone; vec3 p = impostorPoint(gone); gl_Position = gone > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uImpMain; uniform float uRows;
+        varying vec2 vQuad; varying vec4 vImp; varying vec4 vView;
+        ${VIEW_GLSL}
+        void main() {
+          float k = mod(floor(vView.x + 0.5), ${YAWS.toFixed(1)});
+          if (texture2D(uImpMain, cellUv(vImp.x, vView.y + step(0.5, vView.z), k, vQuad)).a < 0.4) discard;
+          gl_FragColor = vec4(1.0);
+        }`,
+    })
+  }
+
+  setSun(dir: THREE.Vector3) { if (dir.lengthSq() > 1e-6) this.sunDir.value.copy(dir).normalize() }
+  /** how far the planted world reaches, and how far a card still casts */
+  setReach(far: number, shadow: number) { this.own.uFarEdge.value = far; this.own.uShadowReach.value = shadow }
+
+  /** Photograph every plant again: the leaves on it changed (a season's density), or the shapes did. */
+  rebake(sources: ImpostorSource[]) {
+    const r = this.renderer, C = this.cell
+    const big = new THREE.WebGLRenderTarget(C * YAWS * SS, C * SS, { count: 2, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
+    const saved = { target: r.getRenderTarget(), colour: r.getClearColor(new THREE.Color()), alpha: r.getClearAlpha(), vp: r.getViewport(new THREE.Vector4()), sc: r.getScissor(new THREE.Vector4()), st: r.getScissorTest(), auto: r.autoClear, tone: r.toneMapping }
+    r.toneMapping = THREE.NoToneMapping
+    r.autoClear = false
+    r.setClearColor(0x000000, 0)
+    const copy = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { a: { value: big.textures[0] }, b: { value: big.textures[1] }, uOrigin: { value: new THREE.Vector2() } }, vertexShader: COPY_VERT, fragmentShader: COPY_FRAG.replace('uniform sampler2D a;', 'uniform vec2 uOrigin; uniform sampler2D a;'), depthTest: false, depthWrite: false })
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copy)
+    quad.frustumCulled = false
+    const flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+    // three multiplies a renderer viewport by the pixel ratio; a target's own viewport is in texels
+    const view = (t: THREE.WebGLRenderTarget, x: number, y: number, w: number, h: number) => { t.viewport.set(x, y, w, h); t.scissor.set(x, y, w, h); t.scissorTest = true; r.setRenderTarget(t) }
+    view(this.target, 0, 0, this.target.width, this.target.height)
+    r.clear()
+    sources.forEach((src, row) => {
+      const { plant, materials } = src
+      const half = plant.height / 2
+      const E = Math.max(...ELEV.map((e) => half * Math.cos(e) + plant.radius * Math.sin(e)), plant.radius) * (1 + PAD)
+      const reach = Math.hypot(half, plant.radius)
+      this.extents[row] = E
+      this.heights[row] = plant.height
+      this.shape[row].set(E, half, plant.height, reach / E)
+      const scene = new THREE.Scene()
+      const wood = plantGBuffer(materials, false), leaf = plantGBuffer(materials, true)
+      const leaves = new THREE.Mesh(plant.leaves, leaf)
+      leaves.visible = materials.own.uPlantShare.value > 0.02
+      scene.add(new THREE.Mesh(plant.wood, wood), leaves)
+      const cam = new THREE.OrthographicCamera(-E, E, E, -E, 0.01, reach * 4)
+      const depth = new THREE.Vector2(reach * 2 - reach, reach * 2)
+      wood.uniforms.uDepth.value = depth
+      leaf.uniforms.uDepth.value = depth
+      const strips: [ring: number, w: number, y: number][] = [[0, C, C * 0.5], [1, C / 2, 0], [2, C / 2, 0]]
+      for (const [ring, w, y] of strips) {
+        view(big, 0, 0, big.width, big.height)
+        r.clear()
+        for (let k = 0; k < YAWS; k++) {
+          const a = (k / YAWS) * Math.PI * 2, e = ELEV[ring]
+          cam.position.set(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(reach * 2)
+          cam.position.y += half
+          cam.lookAt(0, half, 0)
+          view(big, k * w * SS, 0, w * SS, w * SS)
+          r.render(scene, cam)
+        }
+        const x0 = ring === 2 ? C * 4 : 0
+        copy.uniforms.uOrigin.value.set(x0, row * C * 1.5 + y)
+        view(this.target, x0, row * C * 1.5 + y, w * YAWS, w)
+        r.render(quad, flat)
+      }
+      wood.dispose()
+      leaf.dispose()
+    })
+    copy.dispose()
+    quad.geometry.dispose()
+    big.dispose()
+    this.target.scissorTest = false
+    this.target.viewport.set(0, 0, this.target.width, this.target.height)
+    r.toneMapping = saved.tone
+    r.autoClear = saved.auto
+    r.setRenderTarget(saved.target)
+    r.setViewport(saved.vp)
+    r.setScissor(saved.sc)
+    r.setScissorTest(saved.st)
+    r.setClearColor(saved.colour, saved.alpha)
+  }
+
+  /** the scale that brings variant v to height h */
+  scaleFor(v: number, h: number): number { return h / (this.heights[v] || 1) }
+
+  set(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number) {
+    const s = this.scaleFor(variant, h), a = this.mesh.instanceMatrix.array as Float32Array, o = i * 16
+    a.fill(0, o, o + 16)
+    a[o] = a[o + 5] = a[o + 10] = s
+    a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1
+    this.aInst.setXYZW(i, variant, yaw, wide, 0)
+  }
+  place(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number) {
+    this.set(i, x, y, z, h, variant, yaw, wide)
+    // both buffers go up on the same draw, so one set of books answers for both
+    if (this.uploads.shouldRegister()) this.aInst.addUpdateRange(i * 4, 4)
+    this.touch(i)
+    this.aInst.needsUpdate = true
+  }
+  private touch(i: number) {
+    this.uploads.mark(i * 16, 16)
+    if (this.uploads.shouldRegister()) this.mesh.instanceMatrix.addUpdateRange(i * 16, 16)
+    this.mesh.instanceMatrix.needsUpdate = true
+  }
+  setVisible(i: number, on: boolean, size: number) {
+    const a = this.mesh.instanceMatrix.array as Float32Array, s = on ? size : 0
+    a[i * 16] = a[i * 16 + 5] = a[i * 16 + 10] = s
+    this.touch(i)
+  }
+  /** a full rewrite just happened (assets/uploads.ts says why the ranges must go) */
+  commit(count: number) {
+    this.mesh.count = count
+    this.mesh.instanceMatrix.clearUpdateRanges()
+    this.aInst.clearUpdateRanges()
+    this.uploads.markAll()
+    this.mesh.instanceMatrix.needsUpdate = true
+    this.aInst.needsUpdate = true
+  }
+  uploadState() {
+    return { matrixAll: this.uploads.pendingAll, matrixRanges: this.uploads.pendingRanges.length, matrixMarked: this.uploads.marked, matrixSent: this.uploads.sent }
+  }
+}

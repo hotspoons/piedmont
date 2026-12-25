@@ -68,6 +68,7 @@ import { buildPlacements, fitModel, loadAssetModel, loadCatalog, type CatalogEnt
 import { timeControls } from './ui/timecontrols'
 import { celestialToWorld, julianDate, moonPosition, radecToVec } from './visuals/celestial'
 import * as T from './tuning'
+import { setLodView } from './flora/lodmath'
 import { chainCompile, linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
 import { renderWaterReflection } from './visuals/waterReflect'
 import { tickWaterProbes } from './visuals/waterProbes'
@@ -4512,6 +4513,7 @@ const UP_LOCAL = new THREE.Vector3(0, 1, 0)
  * frames took the scale back to 1, the grass took its 4 ms on top of a 10 ms frame, and the next
  * frame halved it again. `governor` is what a probe reads.
  */
+const lodVP = new THREE.Matrix4()
 const governor = { cpuMs: 0, scale: 1, over: 0, headroom: 0 }
 /**
  * What the last frame's CPU went on, by section of `frame()`, ms. A dozen clock reads a frame,
@@ -4913,6 +4915,11 @@ function frame() {
     // the car's own velocity when driving: the streamers' travel cone (lod/travelcone.ts) is
     // aimed down the road at the car's speed, not at the camera swinging round it
     const vel = drive.on && drive.car ? carVel.copy(drive.car.forward).multiplyScalar(drive.car.speed) : undefined
+    // what the plants' level of detail is measured in: pixels a metre, in the view about to be drawn.
+    // A sharper screen than 1.25 does not buy trees; it would cost four times as many of them
+    camera.updateMatrixWorld()
+    lodVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    setLodView(camera.position, lodVP.elements, renderer.domElement.clientHeight * Math.min(1.25, renderer.getPixelRatio()), camera.fov, camera.zoom)
     site.updateNear(camera.position, clock.elapsedTime, fwd, pitch, vel)
     // splat tiles stream by locality like the imagery; site frame is x east, y north = -z
     for (const f of splats) {

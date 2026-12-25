@@ -115,3 +115,31 @@ export const LOD_GLSL = /* glsl */ `
 export const DITHER_GLSL = /* glsl */ `
   float plantDither(vec2 px) { return fract(52.9829189 * fract(dot(floor(px), vec2(0.06711056, 0.00583715)))); }
 `
+
+/** What the game is looking through this frame. One call a frame, before anything is chosen. */
+export const lodView = { x: 0, y: 0, z: 0, px: 1000, quality: 1, planes: new Float32Array(24), ready: false }
+export function setLodView(eye: { x: number; y: number; z: number }, viewProjection: ArrayLike<number>, viewportPx: number, fovDeg: number, zoom = 1): void {
+  lodView.x = eye.x; lodView.y = eye.y; lodView.z = eye.z
+  lodView.px = pixelScale(viewportPx, fovDeg, zoom)
+  const m = viewProjection, p = lodView.planes
+  // four side planes; near and far are left out, distance does their work
+  for (let k = 0; k < 4; k++) {
+    const c = k >> 1, s = k & 1 ? -1 : 1
+    let len = 0
+    for (let i = 0; i < 4; i++) { const v = m[i * 4 + 3] + s * m[i * 4 + c]; p[k * 4 + i] = v; if (i < 3) len += v * v }
+    len = Math.sqrt(len) || 1
+    for (let i = 0; i < 4; i++) p[k * 4 + i] /= len
+  }
+  lodView.ready = true
+}
+export function sphereSeen(x: number, y: number, z: number, r: number): boolean {
+  const p = lodView.planes
+  for (let k = 0; k < 16; k += 4) if (p[k] * x + p[k + 1] * y + p[k + 2] * z + p[k + 3] < -r) return false
+  return true
+}
+/** hand the frame's numbers to every plant program */
+export function publishLod(): void {
+  const e = lodUniforms.uLodEye.value
+  e.x = lodView.x; e.y = lodView.y; e.z = lodView.z
+  lodUniforms.uLodPx.value = lodView.px * lodView.quality
+}
