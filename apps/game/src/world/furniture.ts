@@ -1256,6 +1256,8 @@ export async function buildSidewalks(
   roadInfo: (x: number, z: number) => { d: number; who: number; gx?: number; gz?: number } = (x, z) => ({ d: edgeDistance(x, z), who: -1 }),
   /** the caller's frame budget, as a bare yield; one tile of walks is ~180 ms, so it yields per run */
   yieldFn?: () => Promise<void>,
+  /** a city street's paving: its walks are the wide square flags, tagged or not */
+  cityAt: (x: number, z: number) => boolean = () => false,
 ): Promise<SidewalkResult> {
   const group = new THREE.Group()
   group.name = 'sidewalks'
@@ -1415,7 +1417,9 @@ export async function buildSidewalks(
     let ring: number[][] | null = null
     // the joints start somewhere else on every walk, or two walks side by side show one pattern
     let along = 1.524 * Math.floor(hash01(`${raw[0][0]},${raw[0][1]}`) * 400)
-    const kind = walkKind(r.surface)
+    const mid = pts[pts.length >> 1]
+    const said = walkKind(r.surface)
+    const kind = said === FLAG.walk && cityAt(mid.x, mid.z) ? FLAG.city : said
     for (let i = 0; i < pts.length; i++) {
       const a = pts[Math.max(0, i - 1)]
       const d = pts[Math.min(pts.length - 1, i + 1)]

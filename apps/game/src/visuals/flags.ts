@@ -14,7 +14,7 @@ import { chainCompile, injectWetStreak } from './shading'
 import { PAVE_LIB_GLSL, PAVE_ORIGIN_GLSL, paveTextures } from './pavetex'
 import { paveDetail } from './pavement'
 
-export const FLAG = { walk: 0, kerb: 1, domes: 2, brick: 3, city: 4, domesRed: 5, grate: 6, throat: 7, turf: 8 } as const
+export const FLAG = { walk: 0, kerb: 1, domes: 2, brick: 3, city: 4, domesRed: 5, grate: 6, throat: 7, turf: 8, soil: 9 } as const
 
 const FRAG = /* glsl */ `
 varying vec2 vFgW;
@@ -53,6 +53,13 @@ vec3 fgSurface() {
     if (fgTurfOn < 0.5) return vec3(0.075, 0.095, 0.03);
     vec3 a = texture2D(fgTurf, vFgA * 0.5).rgb, b = texture2D(fgTurf, vFgA * 0.137 + vec2(0.31, 0.77)).rgb;
     return mix(a, b, 0.4) * (0.22 + 0.13 * m1.r);
+  }
+  if (kind == 9.0) {
+    // A TREE PIT: shredded bark, dark where it is damp, chips by the metre close to
+    float chip = texture2D(pvMac, vFgW * 2.0).a, damp = m2.g;
+    fgRough = 1.0;
+    fgTilt = (vec2(chip, texture2D(pvMac, vFgW * 1.5).a) - 0.5) * 0.5 * near;
+    return mix(vec3(0.052, 0.034, 0.022), vec3(0.105, 0.072, 0.047), mix(0.5, chip, near)) * (0.75 + 0.5 * damp);
   }
   if (kind == 7.0) { fgRough = 1.0; return vec3(0.006); }
   if (kind == 6.0) {
