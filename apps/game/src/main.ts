@@ -3798,9 +3798,13 @@ function applySky(s: Season, env = true) {
   // A NIGHT YOU CAN SEE. There is no such thing as a black night outdoors — there is airglow, the
   // moon, and in a neighbourhood a sky full of other people's lights. At 0.10 the road went
   // genuinely pitch black (Rich, 2026-09-26); NIGHT_AMBIENT is the floor, and the moon adds to it.
-  ambient.color.copy(look.ambient.sky).lerp(new THREE.Color(0x3d4f76), night)
-  ambient.groundColor.copy(look.ambient.ground).lerp(new THREE.Color(0x141b2b), night)
-  ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * ((painted ? day : 0) + night * (T.NIGHT_AMBIENT + 1.2 * moonlight))
+  // THE TOWN'S OWN GLOW: light thrown up by every lamp around and handed back by the haze. Downtown
+  // it is brighter than a full moon and the colour of the lamps; in the woods there is none
+  const town = Math.min(1, lightGrid.stats.lamps / 260)
+  const floor = T.NIGHT_AMBIENT * (1.7 + 2.6 * town)
+  ambient.color.copy(look.ambient.sky).lerp(new THREE.Color(0x3d4f76).lerp(new THREE.Color(0x7d6a58), 0.7 * town), night)
+  ambient.groundColor.copy(look.ambient.ground).lerp(new THREE.Color(0x141b2b).lerp(new THREE.Color(0x4a3d30), 0.7 * town), night)
+  ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * ((painted ? day : 0) + night * (floor + 1.2 * moonlight))
   // and the image-based half: the sky itself, as an environment map. Its intensity carries the
   // night floor, so what lights the car at midnight is a dark blue sky with a moon in it rather
   // than a grey constant.
@@ -3820,7 +3824,7 @@ function applySky(s: Season, env = true) {
     setSceneLight({ sunDir: lastSunDir, sun: sun.color.clone().multiplyScalar(sun.intensity * inPi), sky: up, side: up.clone().add(down).multiplyScalar(0.5), ground: down })
   }
   baseAmbient = ambient.intensity
-  baseEnv = T.SKY_LIGHT * (day + night * (T.NIGHT_AMBIENT * 1.2 + 1.5 * moonlight))
+  baseEnv = T.SKY_LIGHT * (day + night * (floor * 1.2 + 1.5 * moonlight))
   applyCanopyShade(true)
   if (env) skyEnvironment()
   else envDue = true
@@ -4938,7 +4942,7 @@ function frame() {
     setWindowKnobs(T.WINDOW_LIT_SHARE, T.WINDOW_LIGHTS, T.WINDOW_ROOMS)
     setFacadeProc(T.FACADE_PROC)
     // the haze layer is measured from the ground under the eye
-    setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, -camera.position.z) ?? camera.position.y)
+    setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, camera.position.z) ?? camera.position.y)
     // pavement streamed in since last time joins the reflection mask (a layer bit per mesh)
     if ((++puddleMaskTick & 31) === 0) reflectsInPuddles(site.layers.road)
     // THE SKY TURNS. One matrix for nine thousand stars, rebuilt each frame from the clock — so
