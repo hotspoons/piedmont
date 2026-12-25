@@ -2000,15 +2000,38 @@ if (uLodOn > 0.5) {
    * the car is wasted.
    */
   const unitDist = (u: GradeUnit) => (u.key === 'spine-window' ? -Infinity : coneDistance(u.x - gradeEye.x, u.z - gradeEye.z, u.r, gradeCone))
-  /** the nearest unfinished unit inside STREAM_BUILD_M of the eye, or null */
+  /*
+   * A LOT, A WALK AND A SIGN STAND ON THE GROUND AS IT IS WHEN THEY ARE BUILT, and are not moved
+   * again. After a jump, or at speed, that could be a coarse tile: a car park 0.6 to 6.6 m off the
+   * ground that then arrived under it. A street cell waits for the finest tiles (one coarser is
+   * enough past GROUND_NEAR_M), but no longer than GROUND_WAIT_MS: some ground has no finer tile.
+   */
+  const GROUND_NEAR_M = 500, GROUND_WAIT_MS = 4000
+  const waiting = new Map<GradeUnit, number>()
+  const onItsGround = (u: GradeUnit): boolean => {
+    if (!pyr || !u.key.startsWith('street:')) return true
+    const now = performance.now(), since = waiting.get(u)
+    if (since === undefined) waiting.set(u, now)
+    else if (now - since > GROUND_WAIT_MS) return true
+    const h = u.r * 0.6
+    for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) {
+      const x = u.x + a * h, z = u.z + b * h, c = sheetCellAt(x, 0, z)
+      const need = pyr.cover.zmax - (Math.hypot(x - gradeEye.x, z - gradeEye.z) < GROUND_NEAR_M ? 0 : 1)
+      if (pyr.cover.levelAt(c[0], c[1]) < need) return false
+    }
+    return true
+  }
+  /** the nearest unfinished unit inside STREAM_BUILD_M of the eye that has its ground, or null */
   const nextUnit = (): GradeUnit | null => {
     let best: GradeUnit | null = null, bd = Infinity
     for (const u of gradeUnits) {
       if (u.done) continue
       const d = unitDist(u)
-      if (d < bd) { bd = d; best = u }
+      if (d > T.STREAM_BUILD_M) waiting.delete(u)
+      else if (d < bd && onItsGround(u)) { bd = d; best = u }
     }
-    return best && bd <= T.STREAM_BUILD_M ? best : null
+    if (best) waiting.delete(best)
+    return best
   }
   const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= T.STREAM_BUILD_M) n++; return n }
   // THE PUMP IS A MACROTASK LOOP, NOT A FRAME HOOK. Building on requestAnimationFrame would tie
