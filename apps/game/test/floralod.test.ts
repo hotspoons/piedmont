@@ -57,6 +57,8 @@ describe('grown plants', () => {
   it('prefixes shrink and stay inside the index', () => {
     BUCKETS.forEach((_, k) => {
       expect(a.woodStart[k] + a.woodPrefix[k]).toBeLessThanOrEqual(a.wood.index!.count)
+      expect(a.castStart + a.castPrefix[k]).toBeLessThanOrEqual(a.wood.index!.count)
+      expect(a.castPrefix[k]).toBeLessThanOrEqual(a.woodPrefix[k])
       if (k) { expect(a.leafPrefix[k]).toBeLessThan(a.leafPrefix[k - 1]); expect(a.woodPrefix[k]).toBeLessThan(a.woodPrefix[k - 1]) }
     })
     const n = a.wood.getAttribute('position').count
