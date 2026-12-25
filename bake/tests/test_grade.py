@@ -94,7 +94,7 @@ def world(spine, branches=(), intersections=None, bbox=None, structures=(), driv
 
 
 class StraightRoadOnASlopeTest(unittest.TestCase):
-    """The pavement is the road, the verge blends to the DEM over 0.6–7 m, past VERGE it is NaN."""
+    """The pavement is the road, the verge blends to the DEM over BLEND_LO..HI, past VERGE it is NaN."""
 
     def setUp(self):
         self.dem = slope_dem(0.1)
@@ -106,25 +106,26 @@ class StraightRoadOnASlopeTest(unittest.TestCase):
         return self.model.graded_height(x, z, self.dem(x, z))
 
     def test_the_pavement_is_the_road_minus_two_centimetres(self):
-        # the spline is the road + 0.4; the ground under the pavement is that - 0.02
+        # the spline is the road + ROAD_LIFT; the ground under the pavement is that - 0.02
         g = self.ground(300.0, [0.0, 3.0, -3.0, LANES2_TWOWAY_HALF - 0.1, -(LANES2_TWOWAY_HALF - 0.1)])
         np.testing.assert_allclose(g, ROAD_Z + grade.ROAD_LIFT - grade.SURFACE_DROP, atol=1e-6)
 
-    def test_the_verge_blends_to_the_dem_and_reaches_it_at_seven_metres(self):
+    def test_the_verge_is_flat_for_a_pixel_then_blends_to_the_dem(self):
         edge = LANES2_TWOWAY_HALF
         road = ROAD_Z + grade.ROAD_LIFT - grade.SURFACE_DROP
-        # just past the edge, inside 0.6 m: still the road
-        self.assertAlmostEqual(float(self.ground(300.0, [edge + 0.5])[0]), road, places=6)
-        # at d = 7 the blend is complete: the DEM, exactly
-        n7 = edge + 7.0
+        lo, hi = grade.BLEND_LO, grade.BLEND_HI
+        # just past the edge, inside the shoulder: still the road
+        self.assertAlmostEqual(float(self.ground(300.0, [edge + lo - 0.1])[0]), road, places=6)
+        # at BLEND_HI the blend is complete: the DEM, exactly
+        n7 = edge + hi
         self.assertAlmostEqual(float(self.ground(300.0, [n7])[0]), float(self.dem(300.0, -n7)), places=6)
-        # at d = 3.8 (the middle of the band) it is the smoothstep mix of the two
-        n = edge + 3.8
-        t = float(grade.smoothstep(3.8, 0.6, 7.0))
+        # in the middle of the band it is the smoothstep mix of the two
+        n = edge + (lo + hi) / 2
+        t = 0.5
         want = road * (1 - t) + float(self.dem(300.0, -n)) * t
         self.assertAlmostEqual(float(self.ground(300.0, [n])[0]), want, places=6)
         # and it is monotone between: the ground climbs the slope, never dips
-        ns = edge + np.linspace(0.6, 7.0, 30)
+        ns = edge + np.linspace(lo, hi, 30)
         g = self.ground(300.0, ns)
         self.assertTrue(np.all(np.diff(g) >= -1e-9))
 
@@ -278,6 +279,52 @@ class JunctionMeetTest(unittest.TestCase):
         self.assertAlmostEqual(float(g[0]), ROAD_Z + 2.0 + grade.ROAD_LIFT - grade.SURFACE_DROP, places=3)
 
 
+class OneSurfaceTest(unittest.TestCase):
+    """Where two pavements overlap at different heights the ground is one surface, not two and a wall."""
+
+    def setUp(self):
+        self.dem = slope_dem(0.0)
+        # a side street 1 m above the primary, ending on it, with no junction record to meet at
+        self.branch = {
+            "id": "b1", "highway": "residential", "lanes": 2, "oneway": None, "length_m": 150.0,
+            "coords": [[300.0, float(y), ROAD_Z + 1.0] for y in np.arange(0.0, 150.1, 10.0)], "junctions": [], "dead_ends": [],
+        }
+        self.model = grade.RoadModel(world(spine_east(), branches=[self.branch], bbox=[-10, -160, 610, 160]), self.dem)
+        self.road = ROAD_Z + grade.ROAD_LIFT - grade.SURFACE_DROP
+
+    def ground(self, x, north):
+        x, z = np.broadcast_arrays(np.asarray(x, dtype=float), -np.asarray(north, dtype=float))
+        return self.model.graded_height(x, z, self.dem(x, z))
+
+    def test_the_through_road_keeps_its_cross_section(self):
+        north = np.linspace(-LANES2_TWOWAY_HALF, LANES2_TWOWAY_HALF, 41)
+        np.testing.assert_allclose(self.ground(300.0, north), self.road, atol=1e-6)
+
+    def test_the_side_road_ramps_up_from_the_edge_without_a_step(self):
+        north = np.arange(0.0, 40.0, 0.1)
+        g = self.ground(300.0, north)
+        self.assertAlmostEqual(float(g[-1]), self.road + 1.0, places=6)
+        self.assertLess(float(np.abs(np.diff(g)).max()), 0.06)  # 1 m over 4 m: a wall would be 1.0
+        self.assertTrue(np.all(np.diff(g) >= -1e-9))
+
+    def test_a_level_is_not_blended(self):
+        over = dict(self.branch, coords=[[300.0, float(y), ROAD_Z + 6.0] for y in np.arange(-150.0, 150.1, 10.0)], length_m=300.0)
+        m = grade.RoadModel(world(spine_east(), branches=[over], bbox=[-10, -160, 610, 160]), self.dem)
+        e = m.edge_distance([310.0], [0.0])
+        self.assertAlmostEqual(float(e["y"][0]), ROAD_Z + grade.ROAD_LIFT, places=6)
+
+    def test_a_ramp_yields_to_its_road(self):
+        self.assertLess(grade.precedence_class("motorway"), grade.precedence_class("motorway_link"))
+        self.assertLess(grade.precedence_class("motorway_link"), grade.precedence_class("trunk"))
+
+    def test_a_one_way_branch_is_graded_where_its_asphalt_is(self):
+        br = dict(self.branch, highway="secondary", oneway="yes", coords=[[300.0, float(y), ROAD_Z] for y in np.arange(20.0, 150.1, 10.0)])
+        m = grade.RoadModel(world(spine_east(), branches=[br], bbox=[-10, -160, 610, 160]), self.dem)
+        # northbound, so right of travel is east: the asphalt centre is 0.9 m east of the line
+        e = m.edge_distance([300.0 + 0.9 - 3.0, 300.0 + 0.9 + 3.0], [-80.0, -80.0])
+        self.assertAlmostEqual(float(e["d"][0]), float(e["d"][1]), places=6)
+
+
 class CulDeSacTest(unittest.TestCase):
     """A dead end gets a bulb: one station, radius 9, just beyond the last metre of pavement."""
 
@@ -304,10 +351,10 @@ class CulDeSacTest(unittest.TestCase):
         # 7 m east of the bulb centre is well past the street's 3.96 m half width, and still pavement
         g = model.graded_height([bx + 7.0], [bz], self.dem(bx + 7.0, bz))
         self.assertAlmostEqual(float(g[0]), road, places=3)
-        # 9.3 m out is the rim: still the road (d < 0.6); 14 m out is in the blend
+        # 9.3 m out is the rim: still the road; 14 m out is in the blend
         g = model.graded_height([bx + 9.3, bx + 14.0], [bz, bz], self.dem([bx + 9.3, bx + 14.0], [bz, bz]))
         self.assertAlmostEqual(float(g[0]), road, places=3)
-        t = float(grade.smoothstep(5.0, 0.6, 7.0))
+        t = float(grade.smoothstep(5.0, grade.BLEND_LO, grade.BLEND_HI))
         self.assertAlmostEqual(float(g[1]), road * (1 - t) + ROAD_Z * t, places=3)
 
     def test_geometry_decides_when_the_bake_has_not_spoken(self):

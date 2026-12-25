@@ -39,6 +39,8 @@ export interface KerbOpts {
   height: number
   /** the ground behind is lawn: bank it up to the kerb, whose back otherwise stands bare like a plank */
   lawn: boolean
+  /** the one surface roads share where they meet (roadsurface.ts); the road's own height without it */
+  surface?: (x: number, z: number, own: number) => number
   id: string
 }
 
@@ -49,38 +51,63 @@ const PAN = () => T.KERB_GUTTER + 0.1
 /** `at(s)` gives the centreline; `half` and `off` place the edges as the pavement's do. */
 export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }, s0: number, s1: number, half: number, off: number, o: KerbOpts, budget?: Budget): Promise<void> {
   const n = Math.max(1, Math.round((s1 - s0) / KERB_STEP))
-  const rows = Array.from({ length: n + 1 }, (_, i) => {
-    const s = s0 + ((s1 - s0) * i) / n
+  const station = (s: number) => {
     const { pos, dir } = at(s)
     const l = Math.hypot(dir.x, dir.z) || 1
     return { s, x: pos.x, y: pos.y, z: pos.z, rx: -dir.z / l, rz: dir.x / l }
-  })
+  }
+  const rows = Array.from({ length: n + 1 }, (_, i) => station(s0 + ((s1 - s0) * i) / n))
   for (const side of [-1, 1]) {
     const edge = side * half + off
-    let prev: number[][] | null = null
-    for (const r of rows) {
-      const p = (out: number, y: number) => [r.x + r.rx * (edge + side * out), r.y + y, r.z + r.rz * (edge + side * out)]
-      const q = p(OUT, 0), inn = p(-1, 0)
-      const e = o.probe(q[0], q[2])
-      const say: KerbSay = o.skip?.(r.s) ? 'none' : kerbSay(e.d, e.who, OUT, o.ramp(q[0], q[2], inn[0], inn[2]))
-      if (say === 'none') { prev = null; continue }
+    const sayAt = (r: ReturnType<typeof station>): KerbSay => {
+      if (o.skip?.(r.s)) return 'none'
+      const at2 = (out: number) => [r.x + r.rx * (edge + side * out), r.z + r.rz * (edge + side * out)]
+      const q = at2(OUT), inn = at2(-1)
+      const e = o.probe(q[0], q[1])
+      return kerbSay(e.d, e.who, OUT, o.ramp(q[0], q[1], inn[0], inn[1]))
+    }
+    const section = (r: ReturnType<typeof station>, say: KerbSay) => {
+      const ex = r.x + r.rx * edge, ez = r.z + r.rz * edge
+      const y0 = o.surface ? o.surface(ex, ez, r.y) : r.y
+      const p = (out: number, y: number) => [ex + r.rx * side * out, y0 + y, ez + r.rz * side * out]
       const h = say === 'drop' ? 0.035 : o.height
-      const row = [p(-PAN(), 0.029), p(0, 0.024), p(0.02, h), p(0.17, h), p(0.2, h - 0.012), p(0.75, -0.03)]
+      return [p(-PAN(), 0.029), p(0, 0.024), p(0.02, h), p(0.17, h), p(0.2, h - 0.012), p(0.75, -0.03)]
+    }
+    let prev: { r: ReturnType<typeof station>; say: KerbSay; row: number[][] } | null = null
+    let last: { r: ReturnType<typeof station>; say: KerbSay } | null = null
+    for (let r of rows) {
+      let say = sayAt(r)
+      const here = { r, say }
+      // THE RUN ENDS WHERE THE OTHER PAVEMENT BEGINS, not at the nearest metre and a half: five
+      // halvings put the end on the corner, where the side street's own kerb arrives from its side.
+      if (last && (last.say === 'none') !== (say === 'none')) {
+        let lo = last.r.s, hi = r.s
+        const inLo = last.say !== 'none'
+        for (let k = 0; k < 5; k++) { const m = (lo + hi) / 2; if ((sayAt(station(m)) !== 'none') === inLo) lo = m; else hi = m }
+        const end = station(inLo ? lo : hi)
+        const endSay = sayAt(end)
+        if (inLo) { r = end; say = endSay }
+        else prev = { r: end, say: endSay, row: section(end, endSay) }
+      }
+      last = here
+      if (say === 'none') { prev = null; continue }
+      const row = section(r, say)
       if (prev) {
-        const a = prev, w = [0, PAN(), PAN() + h, PAN() + h + 0.15, PAN() + h + 0.18, PAN() + h + 0.75]
+        const a = prev.row, sa = prev.r.s, h = say === 'drop' ? 0.035 : o.height
+        const w = [0, PAN(), PAN() + h, PAN() + h + 0.15, PAN() + h + 0.18, PAN() + h + 0.75]
         for (let k = 0; k < (o.lawn && say === 'kerb' ? 5 : 4); k++) {
           const f = k === 4 ? FLAG.turf : FLAG.kerb
-          pour.face([a[k], row[k], row[k + 1], a[k + 1]], [[w[k], r.s - KERB_STEP, f], [w[k], r.s, f], [w[k + 1], r.s, f], [w[k + 1], r.s - KERB_STEP, f]])
+          pour.face([a[k], row[k], row[k + 1], a[k + 1]], [[w[k], sa, f], [w[k], r.s, f], [w[k + 1], r.s, f], [w[k + 1], sa, f]])
         }
         // a storm drain now and then on a full kerb: a grate in the pan and a throat in the face
         const cell = Math.floor(r.s / 58)
-        if (say === 'kerb' && Math.floor((r.s - KERB_STEP) / 58) !== cell && hash01(`${o.id}:${side}:${cell}`) < 0.55) {
+        if (say === 'kerb' && r.s - sa > KERB_STEP * 0.8 && Math.floor(sa / 58) !== cell && hash01(`${o.id}:${side}:${cell}`) < 0.55) {
           pour.pad([a[0], row[0], row[1], a[1]], KERB_STEP, PAN(), FLAG.grate)
           const lift = (v: number[], f: number[], t: number) => [v[0] + (f[0] - v[0]) * t - r.rx * side * 0.006, v[1] + (f[1] - v[1]) * t, v[2] + (f[2] - v[2]) * t - r.rz * side * 0.006]
           pour.face([lift(a[1], a[2], 0.1), lift(row[1], row[2], 0.1), lift(row[1], row[2], 0.85), lift(a[1], a[2], 0.85)], Array(4).fill([0, 0, FLAG.throat]))
         }
       }
-      prev = row
+      prev = here.say === 'none' ? null : { r, say, row }
       if (budget) await budget.tick()
     }
   }

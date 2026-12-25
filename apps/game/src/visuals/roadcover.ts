@@ -102,6 +102,20 @@ bool hardCovered(vec3 world) {
   if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return false;
   return groundIn(textureLod(uGroundCover, uv, 0.0).g, world.y - uGroundRef);
 }
+/** The same a texel in: what lies under a kerbed slab stops beneath it, not beside it in steps. */
+bool hardCoveredInside(vec3 world) {
+  const float t = 0.55;
+  return hardCovered(world + vec3(t, 0.0, 0.0)) && hardCovered(world - vec3(t, 0.0, 0.0))
+    && hardCovered(world + vec3(0.0, 0.0, t)) && hardCovered(world - vec3(0.0, 0.0, t));
+}
+// The same, a texel in from the edge. The mask is a grid and the kerb is not: cut to the mask, the
+// GROUND stopped up to a texel short of the asphalt in steps, and the sky showed through the slits.
+// It now runs a little way under the asphalt, which lies above it.
+bool roadCoveredInside(vec3 world) {
+  const float t = ${((2 * HALF) / TEX).toFixed(3)};
+  return roadCovered(world + vec3(t, 0.0, 0.0)) && roadCovered(world - vec3(t, 0.0, 0.0))
+    && roadCovered(world + vec3(0.0, 0.0, t)) && roadCovered(world - vec3(0.0, 0.0, t));
+}
 `
 
 const ROAD_VARYING = 'varying vec3 vRoadWorld;'
@@ -115,7 +129,7 @@ const ROAD_VERTEX = /* glsl */ `
 }
 `
 const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
-const GROUND_DISCARD = 'if (roadCovered(vRoadWorld) || hardCovered(vRoadWorld) || groundCovered(vRoadWorld)) discard;'
+const GROUND_DISCARD = 'if (roadCoveredInside(vRoadWorld) || hardCoveredInside(vRoadWorld) || groundCovered(vRoadWorld)) discard;'
 
 /** Pavement, not paint and not the verge. The mask's edge is this mesh's edge. */
 function isPavement(name: string): boolean {
@@ -150,7 +164,7 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground = false):
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}\n${ROAD_CLIP_PARS}`)
       .replace('#include <clipping_planes_fragment>', `${ground ? GROUND_DISCARD : ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
-  }
+    }
   mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip|${ceil}${ground ? '|ground' : ''}`
 }
 

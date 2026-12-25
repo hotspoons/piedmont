@@ -146,6 +146,11 @@ class Chunked {
       geo.setAttribute('color', new THREE.Float32BufferAttribute(c.col, 3))
       geo.setIndex(c.idx)
       geo.computeVertexNormals()
+      // A corner whose faces cancel gets a normal of no length; normalised in the shader that is NaN,
+      // and the light bounced on screen carried one such pixel of kerb over the whole frame (K Street
+      // in DC went black, sky and all).
+      const nn = geo.getAttribute('normal')
+      for (let k = 0; k < nn.count; k++) if (nn.getX(k) === 0 && nn.getY(k) === 0 && nn.getZ(k) === 0) nn.setY(k, 1)
       geo.computeBoundingSphere()
       const mesh = new THREE.Mesh(geo, material)
       mesh.name = `${name}:${i++}`

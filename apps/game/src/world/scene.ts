@@ -28,6 +28,7 @@ import { loadFlora, type Flora } from './flora'
 import { CROP_TYPES, buildCrops, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
 import { ACCUM_PARS, Precipitation, WEATHER, accumUniforms, type Weather, type WeatherLook } from '../visuals/weather'
 import { buildStrip, refreshNormals, sinkUnderStrips } from './strip'
+import { blendRows, comparePrecedence, gradeRules, LEVEL_LO, MEET_REACH_M, precedenceOf, type Drape, type Precedence, type RoadRow } from './roadsurface'
 import { chunkStations } from './branchchunks'
 import { deckRibbon, isDeck } from './overpass'
 import { Budget } from './budget'
@@ -1073,7 +1074,9 @@ if (uLodOn > 0.5) {
   // ONE smooth curve for everything that follows the road — pavement, paint, grading, the driver's
   // eye. A polyline through OSM nodes gives angular paint and a camera that snaps at every node;
   // a centripetal Catmull-Rom through the 10 m densified spine does not overshoot and is C1.
-  const raw = manifest.spine.coords.map(([x, y, z]) => toWorld(x, y, z + 0.4))
+  /** the lift, the bench and the junction rule this bake's ground was graded with (roadsurface.ts) */
+  const rules = gradeRules(L.pyramid)
+  const raw = manifest.spine.coords.map(([x, y, z]) => toWorld(x, y, z + rules.lift))
   // A centripetal Catmull-Rom is the road the short worlds were tuned on. Past a few thousand
   // nodes its arc-length table is the hitch, so a long spine (STREAM_LOCAL) is the polyline the
   // bake already densified. STREAM_LOCAL = 0 always takes the curve, however long the road is.
@@ -1539,7 +1542,7 @@ if (uLodOn > 0.5) {
     const raw2 = sib.map(([x, y]) => {
       const wz = -y
       const n = nearestSpine(x, wz)
-      const ground = bareAt(x, y) + 0.4
+      const ground = bareAt(x, y) + rules.lift
       const t = THREE.MathUtils.smoothstep(n.dist, 40, 80)
       const z = n.y + (ground - n.y) * t
       return new THREE.Vector3(x, z, wz)
@@ -1564,7 +1567,7 @@ if (uLodOn > 0.5) {
   // `road` builds the branch's asphalt and paint; it runs inside the branch's lazy unit, with its strip
   // one per branchAts entry, same order: the raw graded points and a way to rebuild the curve after they move
   const branchRaw: { br: NonNullable<Manifest['branches']>[number]; rawB: THREE.Vector3[]; dirty: boolean; recurve: () => void }[] = []
-  const branchAts: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number; half: number; name: string; ref: string | null; lanes: number; twoWay: boolean; highway: string | null; /** a city street (streetsection.ts, W1): kerbed, kept verge */ urban: boolean; road: (skip?: ((s: number) => boolean) | null) => THREE.Group; bounds: [number, number, number, number] }[] = []
+  const branchAts: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number; half: number; /** kerbed: as drawn, class or city; off: the asphalt's centre from the line, + right (props.pavedOffset) */ kerbed: boolean; off: number; name: string; ref: string | null; lanes: number; twoWay: boolean; highway: string | null; /** a city street (streetsection.ts, W1): kerbed, kept verge */ urban: boolean; road: (skip?: ((s: number) => boolean) | null) => THREE.Group; bounds: [number, number, number, number] }[] = []
   const laterBranches: NonNullable<Manifest['branches']>[number][] = []
   // Roads whose box sits inside a kilometre of the start, plus the roads that meet them, are
   // built now so the junction grade is settled before any asphalt exists. The rest wait for the
@@ -1615,7 +1618,7 @@ if (uLodOn > 0.5) {
     const key = br.id ?? `${c0[0]},${c0[1]},${br.coords.length},${br.name ?? ''}`
     if (takenBranchKeys.has(key)) return false
     takenBranchKeys.add(key)
-    const rawB = br.coords.map(([x, y, z]) => toWorld(x, y, (Number.isFinite(z) ? z : bareAt(x, y)) + 0.4))
+    const rawB = br.coords.map(([x, y, z]) => toWorld(x, y, (Number.isFinite(z) ? z : bareAt(x, y)) + rules.lift))
     let cB = new THREE.CatmullRomCurve3(rawB, false, 'centripetal')
     cB.arcLengthDivisions = Math.max(100, rawB.length * 8)
     let lenB = cB.getLength()
@@ -1658,7 +1661,7 @@ if (uLodOn > 0.5) {
      */
     const bi = branchAts.length
     branchRaw.push({ br, rawB, dirty: false, recurve: () => { cB = new THREE.CatmullRomCurve3(rawB, false, 'centripetal'); cB.arcLengthDivisions = Math.max(100, rawB.length * 8); lenB = cB.getLength(); branchAts[bi].len = lenB } })
-    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, bounds: [bx0, bz0, bx1, bz1], road: (skip = null) => roadMesh(stations(atB, lenB, 6), () => lanesB, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip, wearOf(br.id ?? br.name ?? `b${bi}`, br.highway)) })
+    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, kerbed: kerbedB, off: pavedOffset(twoWayB, kerbedB), bounds: [bx0, bz0, bx1, bz1], road: (skip = null) => roadMesh(stations(atB, lenB, 6), () => lanesB, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip, wearOf(br.id ?? br.name ?? `b${bi}`, br.highway)) })
     return true
   }
   const branchTiles = manifest.vt?.branch ?? []
@@ -2044,7 +2047,7 @@ if (uLodOn > 0.5) {
     // stations every 5 m from the spine and every sibling, hashed on a 20 m grid with each
     // station carrying its own half width. Grass, verges and tree exclusion all ask this.
     const stCell = 20
-    const stGrid = new Map<string, { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; elev?: boolean }[]>()
+    const stGrid = new Map<string, { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; bulb?: boolean }[]>()
     // every station of a carriageway, in order — the deck builder walks one whole road to find its
     // elevated runs, and the hashed grid cannot answer that without a full scan
     const stationsByWho: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean }[][] = []
@@ -2086,7 +2089,7 @@ if (uLodOn > 0.5) {
     }
     addStations(0, pavedHalfAt, pavedOffsetAt, manifest.spine.elev_s ?? null)
     for (let i = 0; i < sibAts.length; i++) addStations(i + 1, () => pavedWidth(2) / 2)
-    for (let i = 0; i < branchAts.length; i++) addStations(branchWho0 + i, () => branchAts[i].half, undefined, branchRaw[i].br.elev_s ?? null)
+    for (let i = 0; i < branchAts.length; i++) addStations(branchWho0 + i, () => branchAts[i].half, () => branchAts[i].off, branchRaw[i].br.elev_s ?? null)
 
     // --- cul-de-sacs ------------------------------------------------------------------------
     // "if a street dead ends, assume a cul de sac" (Rich, 2026-09-21). An end is a dead end when
@@ -2144,7 +2147,7 @@ if (uLodOn > 0.5) {
       }
     }
     for (let who = 0; who < curves.length; who++) endsFor(who)
-    type St = { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number }
+    type St = { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; bulb?: boolean }
     const bulbStations: St[] = []
     const placeBulbs = () => {
       for (const b of bulbStations) {
@@ -2157,7 +2160,7 @@ if (uLodOn > 0.5) {
         // the bulb sits just beyond the last metre of pavement, as a turning circle does
         const r = e.radius && e.radius > 0 ? e.radius : T.CULDESAC_RADIUS
         const bx = e.x + e.dx * r * 0.6, bz = e.z + e.dz * r * 0.6
-        const rec: St = { x: bx, z: bz, dx: e.dx, dz: e.dz, s: e.s, half: r, who: e.who, off: 0 }
+        const rec: St = { x: bx, z: bz, dx: e.dx, dz: e.dz, s: e.s, half: r, who: e.who, off: 0, bulb: true }
         bulbStations.push(rec)
         const k = `${Math.floor(bx / stCell)},${Math.floor(bz / stCell)}`
         const arr = stGrid.get(k)
@@ -2167,13 +2170,52 @@ if (uLodOn > 0.5) {
     }
     placeBulbs()
     /** signed distance to the nearest pavement edge, and which carriageway that was */
-    const edgeDistance = (x: number, z: number, exclude = -1, roadsOnly = false, grade = false, skipBranchDecks = false): { d: number; who: number; y: number; s: number; gx: number; gz: number } => {
+    type EdgeInfo = { d: number; who: number; y: number; s: number; gx: number; gz: number; near: number; spineLat: number; spineS: number }
+    type Rec = typeof stGrid extends Map<string, (infer R)[]> ? R : never
+    // THE NEAREST STATION OF EACH ROAD near the point, kept from the walk below: the height is
+    // every such road's to share (roadsurface.ts), not the nearest one's alone. Reused, not
+    // allocated: this runs per vertex, per blade and per physics sample.
+    const cand: { who: number; d: number; p: Rec; along: number }[] = []
+    let nCand = 0
+    const precedence = new Map<number, Precedence>()
+    const precedenceFor = (who: number): Precedence => {
+      let p = precedence.get(who)
+      if (!p) {
+        p = who < 0 ? { cls: 99, len: 0, id: '' } : who < branchWho0 ? { cls: -1, len: -who, id: '' } : precedenceOf(branchRaw[who - branchWho0].br)
+        precedence.set(who, p)
+      }
+      return p
+    }
+    const outranks = (a: number, b: number) => comparePrecedence(precedenceFor(a), precedenceFor(b))
+    /** the along-track metre and the surface height of a road beside the station that answered for it */
+    const roadHeightAt = (p: Rec, along: number): number => {
+      if (p.who < 0) return (p.y ?? 0) + (p.dy ?? 0) * Math.min(T.EDGE_BAND_M, Math.max(-T.EDGE_BAND_M, along))
+      const c = curves[p.who]
+      return c.at(Math.min(c.len, Math.max(0, p.s + along))).pos.y
+    }
+    const rows: RoadRow[] = []
+    /**
+     * Is there asphalt of the road's own here? The field rounds a road's end off with a disc half its
+     * width across, which keeps grass off the end, but the ribbon stops square at the last metre. A
+     * bulb's disc is drawn (makeBulbs).
+     */
+    const isDrawn = (p: Rec, along: number) => p.who < 0 || p.bulb === true || (p.s + along > -0.2 && p.s + along < curves[p.who].len + 0.2)
+    /** the roads whose edge is within reach of the point, from the walk edgeDistance has just made */
+    const gatherRows = (nearest: number) => {
+      rows.length = 0
+      const lim = Math.max(0, nearest) + MEET_REACH_M
+      for (let i = 0; i < nCand; i++) { const c = cand[i]; if (c.d < lim) rows.push({ who: c.who, d: c.d, y: roadHeightAt(c.p, c.along), drawn: isDrawn(c.p, c.along) }) }
+      return rows
+    }
+    const edgeDistance = (x: number, z: number, exclude = -1, roadsOnly = false, grade = false, skipBranchDecks = false): EdgeInfo => {
       const cx = Math.floor(x / stCell), cz = Math.floor(z / stCell)
       let best = Infinity, who = -1, bp: (typeof stGrid extends Map<string, (infer R)[]> ? R : never) | null = null
       // how the distance GROWS from the winning station: away from its centreline inside the
       // along-track band, radially outside it. The grass planter needs it to place a blade's own
       // distance from the cell's, without a second (expensive) grid walk per blade.
       let bLat = false, bux = 0, buz = 0
+      nCand = 0
+      let nearD = Infinity, near = -1, spineLat = Infinity, spineS = -1
       for (let a = -3; a <= 3; a++) {
         for (let b = -3; b <= 3; b++) {
           const arr = stGrid.get(`${cx + a},${cz + b}`)
@@ -2219,11 +2261,20 @@ if (uLodOn > 0.5) {
              * and keeps grass off rather than letting it on.
              */
             const d = (Math.abs(along) <= T.EDGE_BAND_M ? lat : Math.hypot(ux, uz)) - p.half
+            // whose strip draws the ground here (buildStrip's mineAt): the nearest carriageway's
+            if (p.who >= 0 && d < nearD) { nearD = d; near = p.who }
+            if (p.who === 0 && Math.abs(along) <= T.EDGE_BAND_M) { const l = Math.abs(uz * p.dx - ux * p.dz); if (l < spineLat) { spineLat = l; spineS = p.s + along } }
+            if (d < best + MEET_REACH_M || d < MEET_REACH_M) {
+              let c = 0
+              while (c < nCand && cand[c].who !== p.who) c++
+              if (c === nCand) { if (nCand === cand.length) cand.push({ who: p.who, d, p, along }); else { const o = cand[nCand]; o.who = p.who; o.d = d; o.p = p; o.along = along } nCand++ }
+              else if (d < cand[c].d) { const o = cand[c]; o.d = d; o.p = p; o.along = along }
+            }
             if (d < best) { best = d; who = p.who; bp = p; bLat = Math.abs(along) <= T.EDGE_BAND_M; bux = ux; buz = uz }
           }
         }
       }
-      if (!bp) return { d: best, who, y: 0, s: 0, gx: 0, gz: 0 }
+      if (!bp) return { d: best, who, y: 0, s: 0, gx: 0, gz: 0, near, spineLat, spineS }
       // a driveway (who < 0) is not a carriageway and has no spline: it carries its own height
       const grad = (): [number, number] => {
         if (bLat) {
@@ -2233,17 +2284,42 @@ if (uLodOn > 0.5) {
         const L = Math.hypot(bux, buz) || 1
         return [bux / L, buz / L]
       }
-      if (bp.who < 0) { const [gx, gz] = grad(); return { d: best, who: bp.who, y: bp.y ?? 0, s: 0, gx, gz } }
+      if (bp.who < 0) {
+        const [gx, gz] = grad()
+        const own = roadHeightAt(bp, (x - bp.x) * bp.dx + (z - bp.z) * bp.dz)
+        return { d: best, who: bp.who, y: rules.blend ? blendRows(gatherRows(best), own, outranks) : own, s: 0, gx, gz, near, spineLat, spineS }
+      }
       // the road height HERE, from the carriageway spline at the projected along-track metre —
       // the very same function the asphalt mesh is built from, so ground and road agree to the mm
       const along = (x - bp.x) * bp.dx + (z - bp.z) * bp.dz
       const c = curves[bp.who]
       const sOn = Math.min(c.len, Math.max(0, bp.s + along))
-      const y = c.at(sOn).pos.y // the spline IS the road surface
+      let y = c.at(sOn).pos.y // the spline IS the road surface
+      // ... and where another road is close enough to share it, the one surface the two agree on
+      if (rules.blend && nCand > 1) y = blendRows(gatherRows(best), y, outranks)
       const [gx, gz] = grad()
-      return { d: best, who: bp.who, y, s: sOn, gx, gz }
+      return { d: best, who: bp.who, y, s: sOn, gx, gz, near, spineLat, spineS }
     }
     const roadDistance = (x: number, z: number) => edgeDistance(x, z).d
+    /** how road `who`'s ribbon lies where others are near it: on the surface they share (props.roadMesh) */
+    const drapeFor = (who: number): Drape | null => {
+      if (!rules.blend) return null
+      return {
+        // 3 m: half the ribbon's station spacing, so a road met between two stations is seen from one
+        busy: (x, z, half) => edgeDistance(x, z, who, true).d < half + MEET_REACH_M + 3,
+        at: (x, z, own) => {
+          edgeDistance(x, z)
+          let y = own, under = 0, me = false
+          for (const r of gatherRows(0)) {
+            if (r.who === who) { r.y = own; me = true }
+            else if (r.drawn && r.d < 0 && -r.d > under && outranks(r.who, who) < 0 && Math.abs(r.y - own) < LEVEL_LO) under = -r.d
+          }
+          if (!me) rows.push({ who, d: 0, y: own })
+          y = blendRows(rows, own, outranks)
+          return { y, under }
+        },
+      }
+    }
     /**
      * EVERY carriageway whose pavement covers a point, lowest first — the raw vertical picture at a
      * crossing, for QA and probes. `edgeInfo` returns only the winner, which is exactly the fact a
@@ -2294,16 +2370,20 @@ if (uLodOn > 0.5) {
      * this is true, or the hero car wedges under asphalt nobody can see (Rich, 2026-10-06). The
      * parallel-direction test keeps at-grade cross streets — which run ACROSS us — out of it.
      */
-    const dupAt = (self: number, x: number, y: number, z: number, half: number, hx: number, hz: number): boolean => {
+    const dupAt = (self: number, x: number, y: number, z: number, half: number, hx: number, hz: number, above = 0): boolean => {
       const c0 = Math.floor(x / stCell), c1 = Math.floor(z / stCell)
       const rr = Math.ceil((half + 3) / stCell)
       for (let a = -rr; a <= rr; a++) for (let b = -rr; b <= rr; b++) {
         for (const p of stGrid.get(`${c0 + a},${c1 + b}`) ?? []) {
           if (p.who === self) continue
           if (!(p.half > half + 0.5)) continue
-          if (p.y == null || Math.abs(p.y - y) > 2.5) continue
+          if (p.y == null || Math.abs(p.y - y) > 2.5 || Math.abs(p.y - y) < above) continue
           if (p.dx * hx + p.dz * hz < 0.7) continue
           if (Math.abs((p.x - x) * hz - (p.z - z) * hx) > half + 0.5) continue
+          // BESIDE US, not somewhere along our line: stations are 5 m apart. Without this the walk took
+          // a wider road thirty metres on for a double of ours, and six metres of asphalt (and of a
+          // bridge's deck) went missing at every junction met at a shallow angle.
+          if (Math.abs((p.x - x) * hx + (p.z - z) * hz) > 3.5) continue
           return true
         }
       }
@@ -2445,7 +2525,7 @@ if (uLodOn > 0.5) {
     mark('grade: setup')
     // --- THE GROUND IS A FORMULA, NOT A MESH -------------------------------------------------
     // Exactly what a strip vertex computes (strip.ts): road grade under and just beside the
-    // pavement, blended to the DEM over 0.6–7 m, plus the editor's ground offset — answered here
+    // pavement, blended to the DEM over `rules.lo`–`rules.hi` m, plus the editor's ground offset — answered here
     // straight from edgeDistance. The car, the grass, the furniture and the buildings all stand on
     // this, whether or not the strip MESH near them exists yet, which is what lets the meshes be
     // built lazily around the eye instead of 427 of them at load. Past the verge, and past a
@@ -2469,14 +2549,14 @@ if (uLodOn > 0.5) {
       // formula kept following the deck and stood a mound of earth in the underpass roadway. Keep
       // the pavement itself (objects on the deck still stand on it); drop the verge to the DEM.
       if (!primary && e.d > 0.6 && isDeck(e.y, bareAt(x, -z), T.OVERPASS_CLEAR_M)) return null
-      const t = THREE.MathUtils.smoothstep(e.d, 0.6, 7.0)
+      const t = THREE.MathUtils.smoothstep(e.d, rules.lo, rules.hi)
       const off = offsetFn ? offsetFn(x, -z) * t : 0
       // THE TURF LIP (buildStrip). The mesh stands the grass-scaled lip proud of the pavement over
       // its ramp; if this model omits it, every blade (and the car) inside the ramp is placed UNDER
       // the mesh and is never seen — which is why no blades ever defined the raised edge.
       const ramp = primary ? 0.6 : 2.4
       const lift = e.d > 0 ? T.grassLipM() * Math.min(1, e.d / ramp) : 0
-      return (e.d < 0.6 ? e.y - 0.02 : (e.y - 0.02) * (1 - t) + bareAt(x, -z) * t) + off + lift
+      return (e.d < rules.lo ? e.y - 0.02 : (e.y - 0.02) * (1 - t) + bareAt(x, -z) * t) + off + lift
     }
     // What a strip vertex stands on when the bake graded the ground: the raster, read once, where
     // the formula would have blended road to earth. Null on an older bake — the strip then
@@ -2508,7 +2588,6 @@ if (uLodOn > 0.5) {
       gradeStats.strips++
       dressStrip(st)
     }
-    const edgeAt = (x: number, z: number) => edgeDistance(x, z)
     // the spine strip must not grade up to a crossing branch's deck (see `skipBranchDecks`)
     const edgeAtSpine = (x: number, z: number) => edgeDistance(x, z, -1, false, false, true)
     // the primary in chunks along s: a chunk's stations start at its own s0, so two chunks meet
@@ -2519,7 +2598,7 @@ if (uLodOn > 0.5) {
       const s1 = Math.min(curveLen, s0 + CHUNK)
       const mid = spineAt((s0 + s1) / 2).pos
       spineUnits.push({ key: `spine:${Math.round(s0)}`, x: mid.x, z: mid.z, r: (s1 - s0) / 2 + VERGE + 60, done: false, run: async (budget) => {
-        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround, urbanSpine ? pavedAt : null)
+        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround, urbanSpine ? pavedAt : null, null, rules)
         if (urbanSpine) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
         await adoptStrip(st, budget)
         if (T.STREET_KERBS >= 0.5) {
@@ -2527,7 +2606,7 @@ if (uLodOn > 0.5) {
           // the half width is a station's own, so the run is cut where the lanes change
           for (let a = s0; a < s1; a += 30) {
             const e = Math.min(s1, a + 30)
-            if (kerbedAt((a + e) / 2)) await kerbRun(pour, spineAt, a, e, pavedHalfAt((a + e) / 2), pavedOffsetAt((a + e) / 2), kerbOpts(`spine${Math.round(a)}`, urbanSpine), budget)
+            if (kerbedAt((a + e) / 2)) await kerbRun(pour, spineAt, a, e, pavedHalfAt((a + e) / 2), pavedOffsetAt((a + e) / 2), kerbOpts(`spine${Math.round(a)}`, urbanSpine, 0), budget)
           }
           pourKerbs(pour)
         }
@@ -2570,7 +2649,7 @@ if (uLodOn > 0.5) {
     const bridgeYaw = (d: THREE.Vector3) => Math.atan2(d.x, d.z)
     /** one group of concrete per branch, so a junction-warped rebuild replaces it instead of doubling */
     const branchBridgeFor: (THREE.Group | null)[] = []
-    const addBranchBridge = (i: number, self: number, list: { x: number; z: number; y: number; half: number; s: number; elev?: boolean }[]) => {
+    const addBranchBridge = (i: number, self: number, list: { x: number; z: number; y: number; half: number; off: number; s: number; elev?: boolean }[]) => {
       const old = branchBridgeFor[i]
       if (old) {
         branchBridges.remove(old)
@@ -2653,7 +2732,8 @@ if (uLodOn > 0.5) {
         const l = dir.length() + 0.05
         dir.normalize()
         const side = dir.clone().cross(up)
-        const cx = (A.x + B.x) / 2, cy = (A.y + B.y) / 2, cz = (A.z + B.z) / 2
+        const off = (A.off + B.off) / 2
+        const cx = (A.x + B.x) / 2 + side.x * off, cy = (A.y + B.y) / 2, cz = (A.z + B.z) / 2 + side.z * off
         segs.push({
           dx, dz, seg, l, w, cx, cy, cz,
           sx: side.x, sz: side.z, ry: bridgeYaw(dir),
@@ -2684,6 +2764,25 @@ if (uLodOn > 0.5) {
       g.add(new THREE.Mesh(mergeGeometries(parts, false), branchBridgeMat))
     }
     const branchUnits: GradeUnit[] = []
+    /**
+     * THE NEIGHBOURS FIRST. A ribbon and its strip lie on the surface their road shares with the
+     * roads beside it, so a road that has not arrived yet would leave them built to the wrong one.
+     * Run every arrival whose box comes near this one before building.
+     */
+    const settle = async (x: number, z: number, r: number, budget: Budget) => {
+      for (const u of gradeUnits) {
+        if (u.done || !(u.key.startsWith('branch-arrive:') || u.key.startsWith('branch-cell:'))) continue
+        if (Math.hypot(u.x - x, u.z - z) > u.r + r + MEET_REACH_M + 5) continue
+        u.done = true
+        await u.run(budget)
+      }
+    }
+    /** which ground road `who`'s strip draws: what is nearest it, less what the primary's strip covers */
+    const mineFor = (who: number) => (_x: number, _z: number, e: { near?: number; spineLat?: number; spineS?: number; d: number }): boolean => {
+      if (e.near !== who) return false
+      const s = e.spineS ?? -1
+      return !(e.spineLat! < VERGE - 1 && s > 1 && s < curveLen - 1 && e.d < stripEdgeLimitAt(s))
+    }
     // ONE MESH PER CHUNK, NOT ONE PER BRANCH. A branch can be a motorway ring 60 km long — the two
     // Capital Beltway carriageways are 63.0 and 61.9 km — and building a whole one in a single pump
     // unit means the pump cannot build anything else, and nothing appears, until all 60 km are done.
@@ -2717,7 +2816,7 @@ if (uLodOn > 0.5) {
       let touched = false
       if (skip) { const [ia, ib] = chunkStations(b.len, k, CHUNK); for (let q = ia; q <= ib && !touched; q++) touched = skip(i + 1, q * 6) }
       if (!touched) { base.visible = true; return }
-      const rm = roadMesh(segStations(b, k), () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => isKerbed(b.highway) || b.urban, (s) => duplicatesWider(i, s) || skip!(i + 1, s), wearOf(branchRaw[i].br.id ?? b.name, b.highway))
+      const rm = roadMesh(segStations(b, k), () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s) || skip!(i + 1, s), wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
       road.add(rm)
       roadParts.push(rm)
@@ -2734,21 +2833,28 @@ if (uLodOn > 0.5) {
      * drawn a metre above the main road: Rich's "random chunk of road" (2026-10-06). Where a wider
      * carriageway runs WITH us, at our height and on our line, the wider road's surface already
      * stands there, so draw none of our own. A cross street at grade fails the parallel test.
+     *
+     * Where the two are one SURFACE (roadsurface.ts), the drape already cuts the road that yields,
+     * and it goes by precedence, not by width: MD 450's one-way half, a primary, was left out here
+     * for the wider street beside it while that street was cut for the primary, and neither drew.
      */
     const duplicatesWider = (i: number, s: number): boolean => {
       const r = branchAts[i].at(s)
       const q = r.pos
       const h = Math.hypot(r.dir.x, r.dir.z) || 1
-      return dupAt(branchWho0 + i, q.x, q.y, q.z, branchAts[i].half, r.dir.x / h, r.dir.z / h)
+      return dupAt(branchWho0 + i, q.x, q.y, q.z, branchAts[i].half, r.dir.x / h, r.dir.z / h, rules.blend ? LEVEL_LO : 0)
     }
     // --- the street's edge (kerbs.ts) ---
     const rampCover = sidewalkCover({ ...manifest, sidewalks: (manifest.sidewalks ?? []).map((w) => ({ ...w, kind: 'sidewalk' })) }, 0)
-    const kerbOpts = (id: string, urban: boolean, skip?: (s: number) => boolean): KerbOpts => ({
-      id, skip, height: urban ? 0.15 : T.KERB_H, lawn: !urban,
+    const kerbOpts = (id: string, urban: boolean, who: number, skip?: (s: number) => boolean): KerbOpts => {
+      const drape = drapeFor(who)
+      return {
+      id, skip, surface: drape ? (x, z, own) => drape.at(x, z, own).y : undefined, height: urban ? 0.15 : T.KERB_H, lawn: !urban,
       probe: (x, z) => edgeDistance(x, z),
       // a walk ON BOTH SIDES of the kerb line goes over it; one only outside runs along it
       ramp: (ox, oz, ix, iz) => rampCover(ox, oz) && rampCover(ix, iz),
-    })
+      }
+    }
     const pourKerbs = (pour: Pour) => { for (const m of pour.meshes('road:kerb')) road.add(m) }
     const buildBranchChunk = async (i: number, k: number, budget: Budget) => {
       const key = `${i}:${k}`
@@ -2757,7 +2863,7 @@ if (uLodOn > 0.5) {
       const st = segStations(b, k)
       if (st.length < 2) return
       chunkBuilt.add(key)
-      const rm = await roadMeshPaced(st, () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => isKerbed(b.highway) || b.urban, (s) => duplicatesWider(i, s), budget, wearOf(branchRaw[i].br.id ?? b.name, b.highway))
+      const rm = await roadMeshPaced(st, () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s), budget, wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
       road.add(rm)
       roadParts.push(rm)
@@ -2765,7 +2871,7 @@ if (uLodOn > 0.5) {
       if (T.STREET_KERBS >= 0.5 && (isKerbed(b.highway) || b.urban)) {
         const pour = new Pour(1e6)
         const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
-        await kerbRun(pour, b.at, st[0].s, Math.min(b.len, st[st.length - 1].s), b.half, 0, kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, deck), budget)
+        await kerbRun(pour, b.at, st[0].s, Math.min(b.len, st[st.length - 1].s), b.half, b.off, kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, branchWho0 + i, deck), budget)
         pourKerbs(pour)
       }
       // the bridge concrete is one mesh per branch, not per chunk — build it once, on the first chunk
@@ -2773,11 +2879,8 @@ if (uLodOn > 0.5) {
       holeBranchChunk(i, k)
     }
     branchAts.forEach((b, i) => {
-      // A station is left out only where another CARRIAGEWAY's strip covers it. The rule used to
-      // ask the nearest station of any other `who`, and a driveway (who -2) counted: every station
-      // beside a driveway was skipped, nothing covered the hole, the terrain under it was never
-      // sunk, and the coarse terrain stood 0.4-0.9 m above the road as a dark blob (Saint
-      // Stephens Church Road, crownsville, measured in probes/crosssection.mjs).
+      // Another road's strip is no reason to leave a station out: `mineFor` shares the ground out
+      // cell by cell, and a station rule asked of both roads left the ground between them to nobody.
       const skip = (s: number) => {
         const q = b.at(s).pos
         // ... and a branch on a DECK emits no verge at all: this is the crossing carriageway over
@@ -2785,7 +2888,7 @@ if (uLodOn > 0.5) {
         // span and stand in the roadway below — the "DEM in the underpass" Rich kept driving into.
         // The pavement mesh still carries the car; only the grass verge goes.
         if (isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M)) return true
-        return edgeDistance(q.x, q.z, branchWho0 + i, true).d < T.BRANCH_VERGE
+        return false
       }
       const nChunks = Math.max(1, Math.ceil(b.len / CHUNK))
       for (let k = 0; k < nChunks; k++) {
@@ -2798,8 +2901,9 @@ if (uLodOn > 0.5) {
           for (let s = s0; s <= s1; s += 20) { const q = b.at(s).pos; if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x; if (q.z < z0) z0 = q.z; if (q.z > z1) z1 = q.z }
         }
         branchUnits.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
+          await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })
@@ -2814,7 +2918,7 @@ if (uLodOn > 0.5) {
         // span and stand in the roadway below — the "DEM in the underpass" Rich kept driving into.
         // The pavement mesh still carries the car; only the grass verge goes.
         if (isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M)) return true
-        return edgeDistance(q.x, q.z, branchWho0 + i, true).d < T.BRANCH_VERGE
+        return false
       }
       const nChunks = Math.max(1, Math.ceil(b.len / CHUNK))
       for (let k = 0; k < nChunks; k++) {
@@ -2826,8 +2930,9 @@ if (uLodOn > 0.5) {
           for (let s = s0; s <= s1; s += 20) { const q = b.at(s).pos; if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x; if (q.z < z0) z0 = q.z; if (q.z > z1) z1 = q.z }
         }
         into.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
+          await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAt, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })
@@ -2844,7 +2949,7 @@ if (uLodOn > 0.5) {
       const b = branchAts[i]
       curves.push({ at: b.at, len: b.len })
       await budget.tick()
-      addStations(branchWho0 + i, () => b.half, undefined, br.elev_s ?? null)
+      addStations(branchWho0 + i, () => b.half, () => b.off, br.elev_s ?? null)
       const de = br.dead_ends
       if (de?.length) authored.set(branchWho0 + i, de)
       endsFor(branchWho0 + i)
@@ -2931,6 +3036,9 @@ if (uLodOn > 0.5) {
     driveGroup.name = 'driveways'
     road.add(driveGroup)
     const driveStations: St[] = []
+    interface DrivePt { x: number; z: number; dx: number; dz: number; y: number; hw: number }
+    const DRIVE_CELL = 200
+    const driveUnits: GradeUnit[] = []
     const clearDriveways = () => {
       for (const o of [...driveGroup.children]) {
         driveGroup.remove(o)
@@ -2942,15 +3050,14 @@ if (uLodOn > 0.5) {
         if (arr && i >= 0) arr.splice(i, 1)
       }
       driveStations.length = 0
+      for (const u of driveUnits) { u.done = true; const i = gradeUnits.indexOf(u); if (i >= 0) gradeUnits.splice(i, 1) }
+      driveUnits.length = 0
     }
     /** Lay one batch of driveways and stubs as road-group ribbons. Batched because a tiled world
      *  streams them a cell at a time rather than holding 40 MB resident; the load path lays all of
      *  them at once. Stations join `stGrid`, so grass, trees and the car know the asphalt is there. */
     const addDriveways = (driveways: NonNullable<Manifest['driveways']>, stubs: NonNullable<Manifest['stubs']>) => {
-      const set = surfaceSets?.asphalt_aged
-      const mat = set ? set.material : new THREE.MeshStandardMaterial({ color: 0x3b3b3d, roughness: 1 })
-      const mpt = set?.metresPerTile ?? 1
-      const pos: number[] = [], uv: number[] = [], idx: number[] = []
+      const cells = new Map<string, DrivePt[][]>()
       const ribbons: { coords: [number, number, number][]; width: number; flare?: boolean }[] = [
         // a driveway meets the road at a dropped kerb, not a flared mouth
         ...driveways.map((d) => ({ coords: d.coords, width: d.width_m ?? 3.6, flare: false })),
@@ -2978,7 +3085,8 @@ if (uLodOn > 0.5) {
           const f = 1 - d / MOUTH
           return half + f * f * half * 1.5 // a quadratic flare reads as the corner radius
         }
-        const base = pos.length / 3
+        const line: DrivePt[] = []
+        const yOf = pts.map((p) => ((bakeGraded ? p.y : groundAtWorld(p.x, p.z)) ?? p.y) + 0.03)
         for (let i = 0; i < pts.length; i++) {
           const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)]
           let dx = b.x - a.x, dz = b.z - a.z
@@ -2997,48 +3105,103 @@ if (uLodOn > 0.5) {
             dx = (pts[j].x - pts[i].x) * sgn; dz = (pts[j].z - pts[i].z) * sgn
             n = Math.hypot(dx, dz)
           }
-          const sx = -dz / n, sz = dx / n // right of travel
           // ON THE BAKE'S OWN z when the bake graded the ground. `_service_ways` wrote each point's
           // height from the 1 m DEM and graded the raster to it; laying the station on the earth
           // held at boot instead — the 8 m overview for most of a site — put a stub on Route 3
           // 3.5 m above the ground it stands on, with a 40 m verge graded up to it, and the
           // formula and the raster disagreed by that much all round it (measured 2026-10-09).
           // An older bake keeps the boot-time earth, exactly as before.
-          const g = bakeGraded ? pts[i].y : groundAtWorld(pts[i].x, pts[i].z)
-          const y = (g ?? pts[i].y) + 0.03
+          const y = yOf[i]
           const hw = halfAtI(i)
-          for (const s of [-1, 1]) {
-            pos.push(pts[i].x + sx * hw * s, y, pts[i].z + sz * hw * s)
-            uv.push((pts[i].x + sx * hw * s) / mpt, (pts[i].z + sz * hw * s) / mpt)
-          }
+          line.push({ x: pts[i].x, z: pts[i].z, dx: dx / n, dz: dz / n, y, hw })
+          // its slope, so the ground follows the ribbon between two points instead of stepping
+          const i0 = Math.max(0, i - 1), i1 = Math.min(pts.length - 1, i + 1)
+          const dy = run[i1] - run[i0] > 0.5 ? (yOf[i1] - yOf[i0]) / (run[i1] - run[i0]) : 0
           // A STATION AT EVERY POINT. edgeDistance treats a lone station as a disc beyond ±2.6 m
           // along-track, so stations 8 m apart left 1.4 m gaps between the discs and grass grew
           // up through the asphalt in every one of them (Rich, 2026-09-21). At 4 m spacing every
           // point on the ribbon is inside some station's along-track band.
-          const rec: St = { x: pts[i].x, z: pts[i].z, dx: dx / n, dz: dz / n, s: 0, half: hw + 0.4, who: -2, off: 0, y }
+          const rec: St = { x: pts[i].x, z: pts[i].z, dx: dx / n, dz: dz / n, s: 0, half: hw + 0.4, who: -2, off: 0, y, dy }
           driveStations.push(rec)
           const k = `${Math.floor(rec.x / stCell)},${Math.floor(rec.z / stCell)}`
           const arr = stGrid.get(k)
           if (arr) arr.push(rec)
           else stGrid.set(k, [rec])
         }
-        for (let i = 0; i < pts.length - 1; i++) {
+        if (line.length < 2) continue
+        const mid = line[line.length >> 1]
+        const key = `${Math.floor(mid.x / DRIVE_CELL)},${Math.floor(mid.z / DRIVE_CELL)}`
+        const list = cells.get(key)
+        if (list) list.push(line)
+        else cells.set(key, [line])
+      }
+      for (const [key, lines] of cells) {
+        const [cx, cz] = key.split(',').map(Number)
+        const x = (cx + 0.5) * DRIVE_CELL, z = (cz + 0.5) * DRIVE_CELL
+        const unit: GradeUnit = { key: `driveways:${key}`, x, z, r: DRIVE_CELL * 0.75, done: false, run: (budget) => drawDriveways(lines, x, z, budget) }
+        driveUnits.push(unit)
+        gradeUnits.push(unit)
+      }
+    }
+    /**
+     * The asphalt of one cell's driveways, LAID ON THE GROUND THE ROADS LEFT. A driveway is the lowest
+     * in precedence, so it ramps to the street's edge and stops there; drawn at its own heights it
+     * stood 0.4 m under the street with the last quad cutting up through the kerb as a saw tooth.
+     * Built around the eye, after the roads beside it have arrived.
+     */
+    const drawDriveways = async (lines: DrivePt[][], x: number, z: number, budget: Budget) => {
+      await settle(x, z, DRIVE_CELL * 0.75, budget)
+      const set = surfaceSets?.asphalt_aged
+      const mat = set ? set.material : new THREE.MeshStandardMaterial({ color: 0x3b3b3d, roughness: 1 })
+      const mpt = set?.metresPerTile ?? 1
+      const pos: number[] = [], uv: number[] = [], idx: number[] = []
+      const drape = drapeFor(-2)
+      for (const line of lines) {
+        await budget.tick()
+        let maxHw = 0
+        for (const p of line) maxHw = Math.max(maxHw, p.hw)
+        const nx = Math.max(2, Math.ceil(maxHw))
+        const under: number[] = []
+        const base = pos.length / 3
+        let nr = 0
+        const row = (px: number, pz: number, dx: number, dz: number, y: number, hw: number) => {
+          for (let c = 0; c <= nx; c++) {
+            const o = hw * ((2 * c) / nx - 1)
+            const vx = px - dz * o, vz = pz + dx * o // right of travel = (-dz, dx)
+            const h = drape ? drape.at(vx, vz, y) : { y, under: 0 }
+            under.push(h.under)
+            pos.push(vx, h.y + (drape ? 0.015 : 0) - (h.under > 0 ? Math.min(0.04, h.under * 0.12) : 0), vz)
+            uv.push(vx / mpt, vz / mpt)
+          }
+          nr++
+        }
+        row(line[0].x, line[0].z, line[0].dx, line[0].dz, line[0].y, line[0].hw)
+        for (let i = 1; i < line.length; i++) {
+          const a = line[i - 1], b = line[i]
+          const n = drape ? Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 1.5)) : 1
+          for (let k = 1; k <= n; k++) {
+            const f = k / n, dx = a.dx + (b.dx - a.dx) * f, dz = a.dz + (b.dz - a.dz) * f, L = Math.hypot(dx, dz) || 1
+            row(a.x + (b.x - a.x) * f, a.z + (b.z - a.z) * f, dx / L, dz / L, a.y + (b.y - a.y) * f, a.hw + (b.hw - a.hw) * f)
+          }
+        }
+        for (let r = 0; r < nr - 1; r++) for (let c = 0; c < nx; c++) {
+          const i0 = r * (nx + 1) + c, i2 = i0 + nx + 1
+          if (Math.min(under[i0], under[i0 + 1], under[i2], under[i2 + 1]) > 0.3) continue
           // an aisle inside a car park IS the car park's asphalt: a second sheet there only fights it
-          if (lotCover.at(pts[i].x, pts[i].z) && lotCover.at(pts[i + 1].x, pts[i + 1].z)) continue
-          const a = base + i * 2
-          idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+          const v = (k: number) => lotCover.at(pos[(base + k) * 3], pos[(base + k) * 3 + 2])
+          if (v(i0) && v(i0 + 1) && v(i2) && v(i2 + 1)) continue
+          idx.push(base + i0, base + i0 + 1, base + i2, base + i0 + 1, base + i2 + 1, base + i2)
         }
       }
-      if (idx.length) {
-        const geo = new THREE.BufferGeometry()
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
-        geo.setIndex(idx)
-        geo.computeVertexNormals()
-        const mesh = new THREE.Mesh(geo, mat)
-        mesh.name = 'road:driveways'
-        driveGroup.add(mesh)
-      }
+      if (!idx.length) return
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+      geo.setIndex(idx)
+      geo.computeVertexNormals()
+      const mesh = new THREE.Mesh(geo, mat)
+      mesh.name = 'road:driveways'
+      driveGroup.add(mesh)
     }
     const makeDriveways = () => { clearDriveways(); addDriveways(manifest.driveways ?? [], manifest.stubs ?? []) }
     addDrivewaysBatch = addDriveways
@@ -3069,7 +3232,7 @@ if (uLodOn > 0.5) {
         bulbGroup.add(mesh)
         if (T.STREET_KERBS >= 0.5) {
           const pour = new Pour(1e6)
-          void kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false)).then(() => { for (const m of pour.meshes('road:kerb')) bulbGroup.add(m) })
+          void kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false, b.who)).then(() => { for (const m of pour.meshes('road:kerb')) bulbGroup.add(m) })
         }
       }
     }
@@ -3101,7 +3264,7 @@ if (uLodOn > 0.5) {
     // async because the branch strips are budgeted: a knob change on a 427-branch network used to
     // freeze the tab for as long as the first build did
     const rebuildRoad = async () => {
-      for (const arr of stGrid.values()) for (const r of arr) { if (bulbStations.includes(r as St)) continue; r.half = halfOf(r.who, r.s); r.off = r.who === 0 ? pavedOffsetAt(r.s) : 0 }
+      for (const arr of stGrid.values()) for (const r of arr) { if (bulbStations.includes(r as St)) continue; r.half = halfOf(r.who, r.s); r.off = r.who === 0 ? pavedOffsetAt(r.s) : r.who >= branchWho0 ? branchAts[r.who - branchWho0].off : 0 }
       placeBulbs()
       makeBulbs()
       makeDriveways()
