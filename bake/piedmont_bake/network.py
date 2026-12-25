@@ -32,6 +32,7 @@ function takes a line: profile per chain, cuts/rock/water per chain.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from pathlib import Path
@@ -1214,6 +1215,76 @@ def _enu_cols(frame, pts, zs=None, nd: int = 2) -> list:
     return np.column_stack(cols).round(nd).tolist()
 
 
+#: two ways that meet end to end are one road through the node when they turn less than this there
+JOINT_TURN_DEG = 50.0
+#: how much of the neighbour the smoothing reads: four sigma of `_smooth_on_line` at 2 m a sample
+JOINT_REACH_M = 120.0
+
+
+def _sib_coords(sib: dict) -> list:
+    g = sib["geometry"]
+    parts = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]
+    return [c for part in parts for c in part]
+
+
+def end_joints(sibs: list[dict]) -> dict[tuple[int, int], tuple[int, int]]:
+    """{(road, end): (road, end)}, end 0 or -1: which way carries on where another stops.
+
+    OSM ends a way wherever a tag changes, so a street is often two ways end to end. Each was
+    smoothed alone, pinned to the shared node and mirrored past it, and the street came out with a
+    corner there: the edge line of Crofton Parkway broke at Duke of Kent Drive. Two ends are joined
+    when each is the other's straightest continuation, they are the same class and both one-way or
+    both not (a divided road closing into one is a fork, not a joint), and a one-way runs on.
+    """
+    from shapely.geometry import LineString
+
+    ends: dict[tuple[float, float], list] = {}
+    for i, sib in enumerate(sibs):
+        c = _sib_coords(sib)
+        if len(c) < 2:
+            continue
+        ln = LineString(c)
+        if ln.length < 4 or math.dist(c[0][:2], c[-1][:2]) < 1:
+            continue  # a ring has no ends
+        for e, s in ((0, min(15.0, ln.length / 2)), (-1, ln.length - min(15.0, ln.length / 2))):
+            q, p = ln.interpolate(s), c[e]
+            if any(math.dist(v[:2], p[:2]) < 0.5 for v in (c[1:] if e == 0 else c[:-1])):
+                continue  # the ball of a court closes on its own stem: not the end of a street
+            d = math.hypot(q.x - p[0], q.y - p[1]) or 1.0
+            ends.setdefault((round(p[0], 1), round(p[1], 1)), []).append((i, e, (q.x - p[0]) / d, (q.y - p[1]) / d))
+    one = [str(sib.get("oneway")) in ("yes", "1", "-1", "True") for sib in sibs]
+    out: dict = {}
+    limit = -math.cos(math.radians(JOINT_TURN_DEG))
+    for at in ends.values():
+        best = {}
+        for a in at:
+            fits = [(a[2] * b[2] + a[3] * b[3], b[:2]) for b in at
+                    if b[0] != a[0] and sibs[a[0]].get("highway") == sibs[b[0]].get("highway") and one[a[0]] == one[b[0]] and not (one[a[0]] and a[1] == b[1])]
+            if fits and min(fits)[0] < limit:
+                best[a[:2]] = min(fits)[1]
+        out.update({a: b for a, b in best.items() if best.get(b) == a})
+    return out
+
+
+def smooth_joined(raw, before=None, after=None):
+    """`_smooth_on_line` for a way whose neighbours carry it on: `before` and `after` are their
+    samples, running outward from the shared node. An end with a neighbour is smoothed through the
+    node like any other point of the road; an end without one stays where OSM put it."""
+    from .export import _smooth_on_line
+
+    parts = [np.asarray(before)[::-1]] if before is not None and len(before) else []
+    n0 = len(parts[0]) if parts else 0
+    parts.append(np.asarray(raw))
+    if after is not None and len(after):
+        parts.append(np.asarray(after))
+    sm = np.array(_smooth_on_line(np.vstack(parts)), dtype=float)[n0 : n0 + len(raw)]
+    if not n0:
+        sm[0] = raw[0]
+    if len(parts) == (1 if not n0 else 2):
+        sm[-1] = raw[-1]
+    return sm
+
+
 def export_branches(site_dir: Path, frame) -> list[dict] | None:
     """The manifest's `branches` (cadre §6 / main's 011): every non-primary chain with coords
     [x, y, z] every 10 m (Gaussian-smoothed like the spine, z from its own lidar profile), its
@@ -1239,33 +1310,61 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
     by_pos = _br  # a branches.json written before chains carried ids: its order is the sibling order
 
     out = []
-    for si, sib in enumerate(spine.get("siblings", [])):
-        b = by_id.get(sib.get("id")) or (by_pos[si] if not by_id and si < len(by_pos) else None) or {}
-        if not b:  # a road with no profile is still a road: emit it and say so, never drop it
-            print(f"  branches no profile for {sib.get('ident')} ({sib.get('id')}) — emitted with profile: null; run `python -m piedmont_bake.network_tiles <slug>` to compute it")
-        g = sib["geometry"]
-        parts = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]
-        coords = [c for part in parts for c in part]
-        if len(coords) < 2:
-            continue
-        ln = LineString(coords)
-        placed = place_junctions(frame, b.get("junctions") or [], ln, what=f"{sib.get('ident')} ({sib.get('id')})")
+    sibs = spine.get("siblings", [])
+    joints = end_joints(sibs)
+
+    def onward(end) -> list | None:
+        """the neighbour's own 2 m samples from the shared node outward, the node left out"""
+        if end not in joints:
+            return None
+        k, e = joints[end]
+        c = _sib_coords(sibs[k])
+        nl = LineString(c if e == 0 else c[::-1])
+        return [nl.interpolate(v).coords[0][:2] for v in np.arange(2.0, min(JOINT_REACH_M, nl.length), 2.0)]
+
+    def smoothed(si: int):
+        ln = LineString([c[:2] for c in _sib_coords(sibs[si])])
         fine = np.arange(0.0, ln.length, 2.0).tolist() + [ln.length]
         raw = np.array([ln.interpolate(v).coords[0] for v in fine])
-        from .export import AlongTrack, _smooth_on_line, lift_to_dem
-
-        sm = _smooth_on_line(raw)
-        sm[0], sm[-1] = raw[0], raw[-1]
-        ln2 = LineString(sm)
+        sm = smooth_joined(raw, onward((si, 0)), onward((si, -1)))
         # A CLOSED way — a cul-de-sac ring, start and end on the same node — collapses under the
         # smoothing: Nancarles Drive (59 m, r351763585) came out as two identical points on
         # 2026-09-26 and its zero-length curve took the whole viewer down. If smoothing lost more
         # than half the length, it was not smoothing, and the raw densified line is kept.
-        if ln2.length < max(1.0, 0.5 * ln.length):
-            sm = raw
-            ln2 = LineString(raw)
+        if LineString(sm).length < max(1.0, 0.5 * ln.length):
+            sm = raw.copy()
+        return raw, sm
+
+    ends_at: dict = {}
+    for si in {i for i, _ in joints}:
+        sm = smoothed(si)[1]
+        ends_at[(si, 0)], ends_at[(si, -1)] = sm[0], sm[-1]
+    for si, sib in enumerate(sibs):
+        b = by_id.get(sib.get("id")) or (by_pos[si] if not by_id and si < len(by_pos) else None) or {}
+        if not b:  # a road with no profile is still a road: emit it and say so, never drop it
+            print(f"  branches no profile for {sib.get('ident')} ({sib.get('id')}) — emitted with profile: null; run `python -m piedmont_bake.network_tiles <slug>` to compute it")
+        coords = _sib_coords(sib)
+        if len(coords) < 2:
+            continue
+        ln = LineString(coords)
+        placed = place_junctions(frame, b.get("junctions") or [], ln, what=f"{sib.get('ident')} ({sib.get('id')})")
+        from .export import AlongTrack, lift_to_dem
+
+        raw, sm = smoothed(si)
+        # the two roads of a joint end on ONE point: what little they differ by is eased out over 20 m
+        for e in (0, -1):
+            if (si, e) in joints:
+                gap = (ends_at[(si, e)] + ends_at[joints[(si, e)]]) / 2 - sm[e]
+                far = np.arange(len(sm)) * 2.0
+                sm += np.clip(1 - (far if e == 0 else far[::-1]) / 20.0, 0, 1)[:, None] * gap
+        ln2 = LineString(sm)
         track = AlongTrack(raw, sm)  # the profile, junctions and structures are in RAW metres
         s_d = np.arange(0.0, ln2.length, 10.0).tolist() + [ln2.length]
+        # the viewer's spline leaves its last point along the last chord: a short one at a joint, so
+        # that the two roads leave it in one direction
+        if ln2.length > 20:
+            s_d = sorted({*s_d, *([2.0] if (si, 0) in joints else []), *([ln2.length - 2.0] if (si, -1) in joints else [])})
+            s_d = [v for k, v in enumerate(s_d) if k in (0, len(s_d) - 1) or v == 2.0 or v == ln2.length - 2.0 or min(v - s_d[k - 1], s_d[k + 1] - v) > 0.5]
         pts = np.array([ln2.interpolate(v).coords[0] for v in s_d])
         prof = b.get("profile")
         if prof and prof.get("s"):

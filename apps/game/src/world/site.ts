@@ -80,6 +80,8 @@ export interface PyrIndex {
   graded?: boolean
   /** which levels were graded; coarser ones are bare (a 10–40 m pixel cannot hold a 7 m verge) */
   graded_levels?: number[]
+  /** 'node': the roads the ground was graded to met every road at their shared nodes (junctionrank.ts) */
+  meet?: 'node'
   /** the rules the graded raster was written with (roadsurface.gradeRules); absent = revision 1 */
   grade_rev?: number
   road_lift_m?: number
