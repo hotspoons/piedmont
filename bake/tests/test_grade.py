@@ -278,6 +278,20 @@ class JunctionMeetTest(unittest.TestCase):
         g = model.graded_height([300.0], [-20.0], self.dem(300.0, -20.0))
         self.assertAlmostEqual(float(g[0]), ROAD_Z + 2.0 + grade.ROAD_LIFT - grade.SURFACE_DROP, places=3)
 
+    def test_two_ways_of_one_street_meet_at_their_shared_end(self):
+        # no intersection record at a plain end-to-end node, and `with` names the road, not its id
+        def way(rid, xs, up, length):
+            return {"id": rid, "name": "Crain Hwy", "highway": "trunk", "lanes": 2, "oneway": "yes", "length_m": length,
+                    "coords": [[float(x), 100.0, ROAD_Z + up] for x in xs], "dead_ends": [],
+                    "junctions": [{"node": 9, "x": 300.0, "y": 100.0, "s": 0.0, "with": ["Crain Hwy"], "z": ROAD_Z + up}]}
+        ways = [way("short", np.arange(300.0, 500.1, 10.0), 0.6, 200.0), way("long", np.arange(20.0, 300.1, 10.0), 0.0, 280.0)]
+        model = grade.RoadModel(world(spine_east(), branches=ways, bbox=[-10, -160, 610, 160]), self.dem)
+        short, long = (b["raw"] for b in model.branches)
+        self.assertAlmostEqual(float(short[0, 1]), float(long[-1, 1]), places=6)
+        self.assertAlmostEqual(float(long[-1, 1]), ROAD_Z + grade.ROAD_LIFT, places=6)
+        self.assertAlmostEqual(float(short[2, 1]) - float(long[-1, 1]), 0.3, places=3)  # 20 m: half of it
+        self.assertAlmostEqual(float(short[5, 1]) - float(long[-1, 1]), 0.6, places=6)
+
 
 class OneSurfaceTest(unittest.TestCase):
     """Where two pavements overlap at different heights the ground is one surface, not two and a wall."""

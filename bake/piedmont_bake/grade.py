@@ -599,11 +599,26 @@ class RoadModel:
             j = int(np.argmin(d))
             return float(raw[j, 1]) if d[j] < MEET_NEAR_M * MEET_NEAR_M else np.nan
 
+        # the roads at each node, best first (junctionrank.ts): a junction's `with` holds NAMES, so
+        # looking those up by id met nothing, and two ways of one street stayed at two heights
+        def precedence(i):
+            br = self.branches[i]["br"]
+            return (rank(br.get("highway")), -float(br.get("length_m") or 0), str(br.get("id") or ""))
+
+        order = sorted(range(len(self.branches)), key=precedence)
+        at_node: dict = {}
+        for i in order:
+            for j in self.branches[i]["br"].get("junctions") or []:
+                if j.get("node") is not None:
+                    at_node.setdefault(j["node"], []).append(i)
+
         met: set[str] = set()
         jm = self.junction_meet
-        for i, b in enumerate(self.branches):
+        for i in order:  # the roads that keep their grade first: nothing meets a height that then moves
+            b = self.branches[i]
             br = b["br"]
             raw = b["raw"]
+            pins: set[int] = set()  # vertices already met: a second junction near by leaves them where they are
             for j in br.get("junctions") or []:
                 key = f"{i}:{j.get('node') if j.get('node') is not None else j['x']},{j['y']}"
                 if key in met:
@@ -620,22 +635,16 @@ class RoadModel:
                 if sup and sup.get("road") in self.spine_ways:
                     target = self.nearest_spine(wx, wz)[2]
                 elif sup and sup.get("road") in by_id:
+                    # NaN when one junction spans the two nodes of a median and this is the other node
                     target = height_of(by_id[sup["road"]], wx, wz)
-                else:
+                if not np.isfinite(target):
                     ns = self.nearest_spine(wx, wz)
                     if ns[4] < 4:
                         target = ns[2]
                     else:
-                        my_rank, my_len = rank(br.get("highway")), float(br.get("length_m") or 0)
-                        for other in j.get("with") or []:
-                            kk = by_id.get(other)
-                            if kk is None or kk == i:
-                                continue
-                            o = self.branches[kk]["br"]
-                            better = rank(o.get("highway")) < my_rank or (rank(o.get("highway")) == my_rank and float(o.get("length_m") or 0) > my_len)
-                            if better:
-                                target = height_of(kk, wx, wz)
-                                break
+                        kk = next(iter(at_node.get(j.get("node")) or []), i)
+                        if kk != i:
+                            target = height_of(kk, wx, wz)
                 if not np.isfinite(target):
                     jm["noTarget"] += 1
                     continue
@@ -645,21 +654,29 @@ class RoadModel:
                     continue
                 met.add(key)
                 step = target - raw[vi, 1]
+                pins.add(vi)
                 jm["junctions"] += 1
                 if abs(step) < 0.05:
                     continue
                 jm["warped"] += 1
                 jm["maxStep"] = max(jm["maxStep"], float(abs(step)))
                 for direction in (-1, 1):
+                    reach, dist, kk = MEET, 0.0, vi + direction
+                    while 0 <= kk < len(raw) and dist <= MEET:
+                        dist += float(np.hypot(raw[kk, 0] - raw[kk - direction, 0], raw[kk, 2] - raw[kk - direction, 2]))
+                        if kk in pins:
+                            reach = min(MEET, dist)
+                            break
+                        kk += direction
                     dist = 0.0
                     kk = vi
                     while 0 <= kk < len(raw):
                         if kk != vi:
                             dist += float(np.hypot(raw[kk, 0] - raw[kk - direction, 0], raw[kk, 2] - raw[kk - direction, 2]))
-                        if dist > MEET:
+                        if dist > reach or (kk != vi and kk in pins):
                             break
                         if not (direction == 1 and kk == vi):
-                            raw[kk, 1] += step * (1 - float(smoothstep(dist, 0.0, MEET)))
+                            raw[kk, 1] += step * (1 - float(smoothstep(dist, 0.0, reach)))
                         kk += direction
                 b["dirty"] = True
         for b in self.branches:

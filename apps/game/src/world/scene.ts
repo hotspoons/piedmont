@@ -1,6 +1,7 @@
 // Build a three.js scene from a site manifest. World frame: X = east, Y = up (metres NAVD88),
 // Z = south — i.e. (x, y, z)_site -> (x, z, -y)_three, right-handed with Y up so nothing in
 // three's camera/controls code has to be told about Z-up.
+import { NodeRoads, byPrecedence } from './junctionrank'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { inside } from './polygon'
@@ -1818,8 +1819,10 @@ if (uLodOn > 0.5) {
   // to it as intersection tiles arrive (hydrateCell), and `finishJunctions` re-runs the meet.
   const xByNode = new Map<number, NonNullable<Manifest['intersections']>['list'][number]>()
   {
-    const RANK: Record<string, number> = { motorway: 0, trunk: 1, primary: 2, secondary: 3, tertiary: 4, unclassified: 5, residential: 6, living_street: 7, service: 8 }
-    const rank = (hw?: string | null) => RANK[(hw ?? '').replace(/_link$/, '')] ?? 9
+    const nodeRoads = new NodeRoads()
+    // A graded pyramid's ground was met by the bake, and the asphalt has to meet the same way or the
+    // wheels leave it: a world baked before the node rule (`meet`) keeps the old one until re-baked.
+    const byNode = !gradedBake || L.pyramid?.meet === 'node'
     const spineWays = new Set((manifest.spine.segments ?? []).map((g) => `r${(g as { osm_id?: number }).osm_id}`))
     const byId = new Map<string, number>()
     branchRaw.forEach((b, i) => { if (b.br.id) byId.set(b.br.id, i) })
@@ -1831,50 +1834,54 @@ if (uLodOn > 0.5) {
       return best < 6 * 6 ? y : NaN
     }
     const MEET = T.JUNCTION_MEET_M
-    const metJunction = new Set<string>()
+    // junction -> what it met: a better road that streams in later is met again, the same one is not
+    const metJunction = new Map<string, string>()
+    const spineNear = new Map<string, { dist: number; y: number }>()
+    // per branch, the vertices already met: a second junction near by leaves them where they are
+    const metAt = new Map<number, Set<number>>()
     const meetOne = (b: (typeof branchRaw)[number], i: number) => {
       for (const j of b.br.junctions ?? []) {
         const key = `${i}:${j.node ?? j.x},${j.y}`
-        if (metJunction.has(key)) continue
         const w = toWorld(j.x, j.y, 0)
         const x = j.node != null ? xByNode.get(j.node) : undefined
         const mine = x?.approaches.find((a) => a.road === b.br.id)
-        if (mine?.superior) { metJunction.add(key); continue }
-        let target = NaN
+        if (mine?.superior) continue
         const sup = x?.approaches.find((a) => a.superior && a.road !== b.br.id)
-        if (sup && spineWays.has(sup.road)) target = nearestSpine(w.x, w.z).y
-        else if (sup && byId.has(sup.road)) target = heightOf(byId.get(sup.road)!, w.x, w.z)
-        else {
-          const ns = nearestSpine(w.x, w.z)
-          if (ns.dist < 4) target = ns.y
-          else {
-            const myRank = rank(b.br.highway), myLen = b.br.length_m ?? 0
-            for (const other of j.with ?? []) {
-              const k = byId.get(other)
-              if (k == null || k === i) continue
-              const o = branchRaw[k].br
-              const better = rank(o.highway) < myRank || (rank(o.highway) === myRank && (o.length_m ?? 0) > myLen)
-              if (better) { target = heightOf(k, w.x, w.z); break }
-            }
-          }
-        }
+        let ns = spineNear.get(key)
+        if (!ns) spineNear.set(key, ns = nearestSpine(w.x, w.z))
+        // the bake's superior road, if it is at THIS node (one junction can span the two nodes of a
+        // median); else the spine under the node; else the first of the roads that share it
+        const supK = sup ? byId.get(sup.road) : undefined
+        let k = supK ?? -1
+        let spine = !!sup && spineWays.has(sup.road)
+        if (!spine && (k < 0 || (byNode && !Number.isFinite(heightOf(k, w.x, w.z))))) { spine = ns.dist < 4; k = byNode ? nodeRoads.above(branchRaw, i, j.node) : -1 }
+        const to = spine ? 'spine' : k < 0 ? '' : `${k}`
+        if (to && metJunction.get(key) === to) continue
+        const target = spine ? ns.y : k < 0 ? NaN : heightOf(k, w.x, w.z)
         if (!Number.isFinite(target)) { junctionMeet.noTarget++; continue }
         let vi = -1, best = Infinity
         b.rawB.forEach((q, k) => { const d = (q.x - w.x) ** 2 + (q.z - w.z) ** 2; if (d < best) { best = d; vi = k } })
         if (vi < 0 || best > 6 * 6) continue
-        metJunction.add(key)
+        metJunction.set(key, to)
         const step = target - b.rawB[vi].y
+        const pins = metAt.get(i) ?? new Set<number>()
+        if (byNode) metAt.set(i, pins.add(vi))
         junctionMeet.junctions++
         if (Math.abs(step) < 0.05) continue
         junctionMeet.warped++
         if (Math.abs(step) > junctionMeet.maxStep) junctionMeet.maxStep = Math.abs(step)
         for (const dir of [-1, 1]) {
-          let dist = 0
+          let reach = MEET, dist = 0
+          for (let k = vi + dir; k >= 0 && k < b.rawB.length && dist <= MEET; k += dir) {
+            dist += Math.hypot(b.rawB[k].x - b.rawB[k - dir].x, b.rawB[k].z - b.rawB[k - dir].z)
+            if (pins.has(k)) { reach = Math.min(MEET, dist); break }
+          }
+          dist = 0
           for (let k = vi; k >= 0 && k < b.rawB.length; k += dir) {
             if (k !== vi) dist += Math.hypot(b.rawB[k].x - b.rawB[k - dir].x, b.rawB[k].z - b.rawB[k - dir].z)
-            if (dist > MEET) break
+            if (dist > reach || (k !== vi && pins.has(k))) break
             if (dir === 1 && k === vi) continue // the node itself is done on the -1 pass
-            b.rawB[k].y += step * (1 - THREE.MathUtils.smoothstep(dist, 0, MEET))
+            b.rawB[k].y += step * (1 - THREE.MathUtils.smoothstep(dist, 0, reach))
           }
         }
         b.dirty = true
@@ -1891,7 +1898,11 @@ if (uLodOn > 0.5) {
         // `gradeStats.worstMs` on a `branch-cell` unit — the same un-budgeted freeze as the street
         // furniture, one scope down. It still re-runs (an arriving intersection can give an unmet
         // junction a target at last), but it yields per branch, so the frame paints between.
-        for (let i = 0; i < branchRaw.length; i++) { await budget?.tick(); meetOne(branchRaw[i], i) }
+        // the roads that keep their grade first, so that nothing meets a height that then moves
+        nodeRoads.add(branchRaw)
+        const order = branchRaw.map((_, i) => i)
+        if (byNode) order.sort((a, b) => byPrecedence(branchRaw[a].br, branchRaw[b].br))
+        for (const i of order) { await budget?.tick(); meetOne(branchRaw[i], i) }
         for (let i = 0; i < branchRaw.length; i++) {
           const b = branchRaw[i]
           if (!b.dirty) continue
