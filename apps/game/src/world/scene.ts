@@ -47,8 +47,10 @@ import { buildParking, parkingCover } from './parking'
 import { kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { setTurf } from '../visuals/flags'
 import { buildTreePits } from './treepits'
-import { buildRoadside, type RoadsideEnv, type RoadsideRoad } from './roadside'
+import { buildRoadside, type RoadsideEnv } from './roadside'
 import { loadStreetFacts } from './streetfacts'
+import { buildRoadSigns, type SignedRoad } from './roadsigns'
+import { signFont } from '../visuals/signface'
 import { lightGrid } from '../visuals/lightgrid'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
@@ -1192,7 +1194,7 @@ if (uLodOn > 0.5) {
   // lamps and poles, built with the road and hung under the furniture layer, where colliders look
   const roadside = new THREE.Group()
   roadside.name = 'roadside'
-  const streetFacts = await loadStreetFacts(manifest.slug)
+  const [streetFacts] = await Promise.all([loadStreetFacts(manifest.slug), signFont()])
   road.name = 'road'
   /**
    * Concrete for the bridges carried by streamed branch ways (the crossing carriageway over an
@@ -2622,8 +2624,8 @@ if (uLodOn > 0.5) {
           pourKerbs(pour)
         }
         {
-          const seg = segAt((s0 + s1) / 2) as { osm_id?: number; tags?: { highway?: string } } | undefined
-          lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], junctions: [] }, s0, s1, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
+          const seg = segAt((s0 + s1) / 2) as { osm_id?: number; tags?: { highway?: string; name?: string; ref?: string } } | undefined
+          lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], name: seg?.tags?.name ?? null, ref: seg?.tags?.ref ?? null, twoWay: twoWayAt((s0 + s1) / 2), signals: [], junctions: [] }, s0, s1, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
         }
       } })
     }
@@ -2899,12 +2901,25 @@ if (uLodOn > 0.5) {
       town: (x, z) => luIndex.zoneAt(x, -z) === 'kept',
       lampNear: lampSet.near, addLamp: lampSet.add, poleNear: poleSet.near, skip,
     })
-    const lineRoadside = (key: string, r: RoadsideRoad, s0: number, s1: number, skip?: (s: number) => boolean) => {
+    const signSet = nearSet()
+    for (const p of manifest.signals?.signs ?? []) signSet.add(p.x, -p.y)
+    // the signals along each road, and what the street across each is called
+    const signalsOf = new Map<string, SignedRoad['signals']>()
+    for (const x of manifest.intersections?.list ?? []) {
+      if (x.control !== 'signals') continue
+      for (const a of x.approaches) {
+        const cross = x.approaches.find((o) => o.name && o.name !== a.name)?.name
+        const list = signalsOf.get(a.road) ?? []
+        if (cross && !list.some((q) => Math.abs(q.s - a.s) < 20)) { list.push({ s: a.s, cross }); signalsOf.set(a.road, list) }
+      }
+    }
+    const lineRoadside = (key: string, r: SignedRoad, s0: number, s1: number, skip?: (s: number) => boolean) => {
       if (T.ROADSIDE < 0.5) return
       const side = buildRoadside(r, roadsideEnv(skip), s0, s1)
-      if (!side.group.children.length) return
-      roadside.add(side.group)
+      if (side.group.children.length) roadside.add(side.group)
       lightGrid.setGroup(`street-lamps:${key}`, side.lamps)
+      const signs = buildRoadSigns(r, roadsideEnv(skip), s0, s1, signSet)
+      if (signs.count) roadside.add(signs.group)
     }
     const pourKerbs = (pour: Pour) => { setTurf(grassTex('grass_mown')); for (const m of pour.meshes('road:kerb')) road.add(m) }
     const buildBranchChunk = async (i: number, k: number, budget: Budget) => {
@@ -2928,7 +2943,7 @@ if (uLodOn > 0.5) {
       {
         const id = branchRaw[i].br.id ?? b.name
         const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
-        lineRoadside(key, { id, at: b.at, len: b.len, half: () => b.half, off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), deck)
+        lineRoadside(key, { id, at: b.at, len: b.len, half: () => b.half, off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], name: b.name, ref: b.ref, twoWay: b.twoWay, signals: signalsOf.get(id) ?? [], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), deck)
       }
       // the bridge concrete is one mesh per branch, not per chunk — build it once, on the first chunk
       if (!bridgeDone.has(i)) { bridgeDone.add(i); addBranchBridge(i, branchWho0 + i, stationsByWho[branchWho0 + i]) }
