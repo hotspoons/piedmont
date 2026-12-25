@@ -34,9 +34,9 @@
 
 import * as THREE from 'three'
 import { lightGrid } from './lightgrid'
-import { SCENE_LIGHT_PARS, sceneLightUniforms } from './scenelight'
 import * as T from '../tuning'
-import { SPLAT_MASK_PARS, splatMaskUniforms } from './splatmask'
+import { injectPaintWear } from './paintwear'
+import { chainCompile } from './shading'
 
 /** One lamp: where it is, where it points, in world space. */
 interface Lamp {
@@ -168,73 +168,17 @@ export const RETRO_PARS = /* glsl */ `
  * marking geometry is one mesh whose colours (white edge line, yellow centre) live in the
  * attribute — see props.ts.
  */
-export function paintMaterial(u: RetroUniforms, opts: { vertexColors?: boolean; color?: number } = {}): THREE.ShaderMaterial {
-  const m = new THREE.ShaderMaterial({
-    uniforms: THREE.UniformsUtils.merge([
-      THREE.UniformsLib.fog,
-      // NOT merged: merge() clones, and these must stay shared by reference so one update per
-      // frame reaches every material. They are assigned over the top afterwards.
-      {},
-    ]),
-    defines: opts.vertexColors ? { USE_PAINT_VCOL: '' } : {},
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <fog_pars_vertex>
-      #include <logdepthbuf_pars_vertex>
-      #ifdef USE_PAINT_VCOL
-        attribute vec3 color;
-      #endif
-      varying vec3 vCol;
-      varying vec3 vWorld;
-      varying vec3 vNrm;
-      void main() {
-        #ifdef USE_PAINT_VCOL
-          vCol = color;
-        #else
-          vCol = vec3(1.0);
-        #endif
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorld = wp.xyz;
-        vNrm = normalize(mat3(modelMatrix) * normal);
-        vec4 mvPosition = viewMatrix * wp;
-        gl_Position = projectionMatrix * mvPosition;
-        #include <logdepthbuf_vertex>
-        #include <fog_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <fog_pars_fragment>
-      #include <logdepthbuf_pars_fragment>
-      ${RETRO_PARS}
-      ${SPLAT_MASK_PARS}
-      ${SCENE_LIGHT_PARS}
-      uniform vec3 uBase;
-      varying vec3 vCol;
-      varying vec3 vWorld;
-      varying vec3 vNrm;
-      void main() {
-        splatDissolve(vWorld);
-        #include <logdepthbuf_fragment>
-        vec3 base = uBase * vCol;
-        // lit as the road under it is, shadows and all; the retro half is all yours
-        vec3 up = vec3(0.0, 1.0, 0.0);
-        vec3 lit = base * 0.72 * (sceneDiffuse(up, sunVisibility(vWorld, up)) + gridDiffuse(vWorld, up)) + base * retroAt(vWorld, normalize(vNrm), uRetroFacing);
-        gl_FragColor = vec4(lit, 1.0);
-        #include <fog_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-    side: THREE.DoubleSide,
-    fog: true,
+export function paintMaterial(u: RetroUniforms, opts: { vertexColors?: boolean; color?: number } = {}): THREE.MeshStandardMaterial {
+  // A STANDARD material since the street pass: the paint takes the sun's cascades, the sky, the lamp
+  // grid and the wet from the same chunks as the asphalt under it. The beads (the retro term) go on top, exactly as a sign's sheeting does.
+  const m = new THREE.MeshStandardMaterial({
+    color: opts.vertexColors ? 0xffffff : new THREE.Color(opts.color ?? 0xffffff).multiplyScalar(0.66),
+    vertexColors: !!opts.vertexColors, roughness: 0.62, metalness: 0, side: THREE.DoubleSide,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   })
-  // share the rig's uniforms by reference, and give this material its own gain
-  Object.assign(m.uniforms, u, splatMaskUniforms(), sceneLightUniforms, {
-    uBase: { value: new THREE.Color(opts.color ?? 0xffffff) },
-    uRetro: { value: 0 },
-    uRetroFacing: { value: 0 },
-  })
+  makeRetroreflective(m, u, 0)
   m.userData.retroKind = 'paint'
+  chainCompile(m, injectPaintWear, 'paint-wear')
   return m
 }
 
@@ -334,7 +278,7 @@ export class Retro {
     u.uCosOuter.value = Math.cos(outer)
     u.uCosInner.value = Math.cos(outer * 0.35)
     for (const { mat, kind } of this.mats) {
-      const own = (kind === 'sign' ? mat.userData.retroOwn : (mat as THREE.ShaderMaterial).uniforms) as Record<string, { value: number }> | undefined
+      const own = (mat.userData.retroOwn ?? (mat as THREE.ShaderMaterial).uniforms) as Record<string, { value: number }> | undefined
       if (!own?.uRetro) continue
       own.uRetro.value = kind === 'paint' ? T.RETRO_MARKINGS : T.RETRO_SIGNS
     }

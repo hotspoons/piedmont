@@ -36,6 +36,7 @@ import { deckRibbon, isDeck } from './overpass'
 import { Budget } from './budget'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
+import { lightGrid } from '../visuals/lightgrid'
 import { buildBuildings, buildRoadIndex, buildTiming, type TexturePool } from './buildings'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
@@ -43,8 +44,15 @@ import { buildPower } from './power'
 import { buildBarriers, buildFurniture, buildSidewalks, sidewalkCover } from './furniture'
 import { urbanIndex } from './streetsection'
 import { buildStreetKit } from './streetkit'
+import { hash01 } from '../visuals/pavement'
 import { buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBars, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { buildParking, parkingCover } from './parking'
+import { kerbRing, kerbRun, type KerbOpts } from './kerbs'
+import { setTurf } from '../visuals/flags'
+import { buildTreePits } from './treepits'
+import { buildRoadside, type RoadsideEnv, type RoadsideRoad } from './roadside'
+import { loadStreetFacts } from './streetfacts'
+import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { StreetTrees, URBAN } from './streettrees'
 import { isKerbed, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
@@ -1186,6 +1194,10 @@ if (uLodOn > 0.5) {
   // the two-way width fix removed.
   const pavedOffsetAt = (s: number) => pavedOffset(twoWayAt(s), kerbedAt(s))
   const road = new THREE.Group()
+  // lamps and poles, built with the road and hung under the furniture layer, where colliders look
+  const roadside = new THREE.Group()
+  roadside.name = 'roadside'
+  const streetFacts = await loadStreetFacts(manifest.slug)
   road.name = 'road'
   /**
    * Concrete for the bridges carried by streamed branch ways (the crossing carriageway over an
@@ -1231,6 +1243,28 @@ if (uLodOn > 0.5) {
     return { walls: (b.walls ?? []).map(entry), roofs: (b.roofs ?? []).map(entry), seed: b.seed ?? 1 }
   }
   const surf = manifest.surface
+  // WHAT IS THE SPINE PAVED WITH. The bake's classifier reads the brightness of the air photo every
+  // few metres, so shade, a car or a cloud flips it: Crofton Parkway, one asphalt street, came back as
+  // 183 pieces in four materials, 53 of them concrete. OSM's `surface` decides concrete; the
+  // classifier only votes, over a couple of hundred metres, on how old the asphalt is.
+  const spineClass: string[] = (() => {
+    if (!surf) return []
+    const half = Math.max(1, Math.round(120 / surf.step_m))
+    return surf.class.map((_, i) => {
+      const tag = segAt(i * surf.step_m)?.tags?.surface ?? ''
+      if (/^concrete/.test(tag)) return 'concrete'
+      const votes = new Map<string, number>()
+      // the vote is taken per block, so a boundary is one joint and not a flutter
+      const mid = Math.floor(i / (2 * half)) * 2 * half + half
+      for (let k = Math.max(0, mid - half); k < Math.min(surf.class.length, mid + half); k++) {
+        const c = surf.class[k]
+        if (/^asphalt|^chipseal/.test(c)) votes.set(c, (votes.get(c) ?? 0) + 1)
+      }
+      let best = 'asphalt_aged', n = 0
+      for (const [c, v] of votes) if (v > n) [best, n] = [c, v]
+      return best
+    })
+  })()
   const adjScratch = { ...NEUTRAL_ADJ }
   const classAt = (s: number) => {
     if (adjustments.active) {
@@ -1240,7 +1274,7 @@ if (uLodOn > 0.5) {
     }
     if (!surf) return 'asphalt_aged'
     const i = Math.min(surf.class.length - 1, Math.max(0, Math.floor(s / surf.step_m)))
-    const cls = surf.class[i]
+    const cls = T.ROAD_DESCRIBED >= 0.5 ? spineClass[i] : surf.class[i]
     // `unknown` is the classifier saying it could not label this piece, not a surface. Used as a
     // class it resolved to no surface set and fell to a flat #444446 — crofton is 113/449 pieces
     // (2.3 km of trunk, including the whole home stretch), so the road lost its asphalt texture
@@ -1263,6 +1297,13 @@ if (uLodOn > 0.5) {
   // photo station is the fallback because `homeS` already centres the windowed spine on it; using
   // anything else would draw the road around one point and the fields around another.
   const focus = opts.focus ?? (local ? { x: spineAt(photoS).pos.x, z: spineAt(photoS).pos.z } : undefined)
+  // a road's own seed and age (visuals/pavement.ts): a street resurfaced last year beside one that was
+  // not, by a hash of its id so a re-bake keeps it; an arterial is resurfaced more often than a court
+  const wearOf = (id: string, highway?: string | null) => {
+    const h = hash01(id)
+    const kept = /^(motorway|trunk|primary|secondary)/.test(highway ?? '') ? 0.12 : 0
+    return { seed: 0.01 + 0.98 * h, age: (hash01(`${id}:age`) < 0.16 ? -0.45 : (hash01(`${id}:a2`) - 0.5) * 0.5) - kept }
+  }
   let homeS = photoS
   if (local && focus) {
     let best = Infinity
@@ -1377,7 +1418,7 @@ if (uLodOn > 0.5) {
   // a builder takes the skip it should apply, so the same one makes the base road and the holed one
   type RoadSkip = ((chain: number, s: number) => boolean) | null
   const roadBuilders: ((skip: RoadSkip) => THREE.Object3D)[] = [
-    (skip) => roadMesh(mainSt, lanesAt, classAt, roadSets, 0.02, twoWayAt, paintOff, kerbedAt, skip ? (s: number) => skip(0, s) : null),
+    (skip) => roadMesh(mainSt, lanesAt, classAt, roadSets, 0.02, twoWayAt, paintOff, kerbedAt, skip ? (s: number) => skip(0, s) : null, wearOf(manifest.spine.id ?? manifest.slug, manifest.spine.segments[0]?.tags?.highway)),
   ]
   let roadParts: THREE.Object3D[] = []
   /*
@@ -1634,7 +1675,7 @@ if (uLodOn > 0.5) {
      */
     const bi = branchAts.length
     branchRaw.push({ br, rawB, dirty: false, recurve: () => { cB = new THREE.CatmullRomCurve3(rawB, false, 'centripetal'); cB.arcLengthDivisions = Math.max(100, rawB.length * 8); lenB = cB.getLength(); branchAts[bi].len = lenB } })
-    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, kerbed: kerbedB, off: pavedOffset(twoWayB, kerbedB), bounds: [bx0, bz0, bx1, bz1], road: (skip = null) => roadMesh(stations(atB, lenB, 6), () => lanesB, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip) })
+    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, kerbed: kerbedB, off: pavedOffset(twoWayB, kerbedB), bounds: [bx0, bz0, bx1, bz1], road: (skip = null) => roadMesh(stations(atB, lenB, 6), () => lanesB, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip, wearOf(br.id ?? br.name ?? `b${bi}`, br.highway)) })
     return true
   }
   const branchTiles = manifest.vt?.branch ?? []
@@ -1939,6 +1980,8 @@ if (uLodOn > 0.5) {
   // the grass generator's road-distance answer, lifted out of the strip block for the Site's probes
   let grassRoadDistanceOut: (x: number, z: number) => number = () => Infinity
   let grassBlockedOut: (x: number, z: number) => boolean = () => false
+  // a tiled world's lots come with its cells, so the grass has to hear about each as it lands
+  const lotCover = parkingCover(manifest)
   let zoneAtOut: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null = () => null
   let roadAtOut: (x: number, z: number) => { name: string | null; ref: string | null; highway: string | null; d: number } | null = () => null
   let edgeInfoOut: (x: number, z: number, exclude?: number, roadsOnly?: boolean) => { d: number; who: number; y: number; s: number; gx: number; gz: number } = () => ({ d: Infinity, who: -1, y: 0, s: 0, gx: 0, gz: 0 })
@@ -1952,6 +1995,8 @@ if (uLodOn > 0.5) {
   // y north, z up) — the deck colliders that keep a car on a bridge whose ground fell to the road
   // below it. Built once per carriageway and cached.
   let decksNearOut: (x: number, z: number, r: number) => { key: string; positions: Float32Array; indices: Uint32Array }[] = () => []
+  /** run every road arrival that comes near a circle, before something is built against those roads */
+  let settleWorld: (x: number, z: number, r: number, budget: Budget) => Promise<void> = async () => {}
   let roadInfoWorld: (x: number, z: number) => { d: number; who: number } = () => ({ d: Infinity, who: -1 })
   /** the road surface under a point near a carriageway: the spline's height, which the asphalt is built from */
   let roadHeightWorld: (x: number, z: number) => number | null = () => null
@@ -2425,7 +2470,7 @@ if (uLodOn > 0.5) {
     // EDGE, and a lot sits beyond that edge, so turf was growing straight across the asphalt —
     // visible as green tufts over any open lot. Parking meshes are built much later than the
     // grass, so the cover comes from the manifest directly.
-    const onParking = parkingCover(manifest)
+    const onParking = lotCover.at
     const onSidewalk = sidewalkCover(manifest)
     // -1 means "do not plant here": a mapped lot or a walk.
     /*
@@ -2575,6 +2620,19 @@ if (uLodOn > 0.5) {
         const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround, urbanSpine ? pavedAt : null, null, rules)
         if (urbanSpine) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
         await adoptStrip(st, budget)
+        if (T.STREET_KERBS >= 0.5) {
+          const pour = new Pour(1e6)
+          // the half width is a station's own, so the run is cut where the lanes change
+          for (let a = s0; a < s1; a += 30) {
+            const e = Math.min(s1, a + 30)
+            if (kerbedAt((a + e) / 2)) await kerbRun(pour, spineAt, a, e, pavedHalfAt((a + e) / 2), pavedOffsetAt((a + e) / 2), kerbOpts(`spine${Math.round(a)}`, urbanSpine, 0), budget)
+          }
+          pourKerbs(pour)
+        }
+        {
+          const seg = segAt((s0 + s1) / 2) as { osm_id?: number; tags?: { highway?: string } } | undefined
+          lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], junctions: [] }, s0, s1, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
+        }
       } })
     }
     mark('grade: sink primary')
@@ -2742,6 +2800,7 @@ if (uLodOn > 0.5) {
         await u.run(budget)
       }
     }
+    settleWorld = settle
     /** which ground road `who`'s strip draws: what is nearest it, less what the primary's strip covers */
     const mineFor = (who: number) => (_x: number, _z: number, e: { near?: number; spineLat?: number; spineS?: number; d: number }): boolean => {
       if (e.near !== who) return false
@@ -2769,6 +2828,11 @@ if (uLodOn > 0.5) {
         const p = b.at(s)
         st.push({ pos: p.pos, dir: p.dir.clone().setY(0).normalize(), s })
       }
+      // the last chunk runs to the road's own end, not to its last whole six metres (props.stations)
+      if (ib >= Math.floor(b.len / 6) && b.len - ib * 6 > 0.05) {
+        const p = b.at(b.len)
+        st.push({ pos: p.pos, dir: p.dir.clone().setY(0).normalize(), s: b.len })
+      }
       return st
     }
     const holeBranchChunk = (i: number, k: number) => {
@@ -2781,7 +2845,7 @@ if (uLodOn > 0.5) {
       let touched = false
       if (skip) { const [ia, ib] = chunkStations(b.len, k, CHUNK); for (let q = ia; q <= ib && !touched; q++) touched = skip(i + 1, q * 6) }
       if (!touched) { base.visible = true; return }
-      const rm = roadMesh(segStations(b, k), () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s) || skip!(i + 1, s), drapeFor(branchWho0 + i))
+      const rm = roadMesh(segStations(b, k), () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s) || skip!(i + 1, s), wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
       road.add(rm)
       roadParts.push(rm)
@@ -2809,6 +2873,48 @@ if (uLodOn > 0.5) {
       const h = Math.hypot(r.dir.x, r.dir.z) || 1
       return dupAt(branchWho0 + i, q.x, q.y, q.z, branchAts[i].half, r.dir.x / h, r.dir.z / h, rules.blend ? LEVEL_LO : 0)
     }
+    // --- the street's edge (kerbs.ts) ---
+    const rampCover = sidewalkCover({ ...manifest, sidewalks: (manifest.sidewalks ?? []).map((w) => ({ ...w, kind: 'sidewalk' })) }, 0)
+    const kerbOpts = (id: string, urban: boolean, who: number, skip?: (s: number) => boolean): KerbOpts => {
+      const drape = drapeFor(who)
+      return {
+      id, skip, surface: drape ? (x, z, own) => drape.at(x, z, own).y : undefined, height: urban ? 0.15 : T.KERB_H, lawn: !urban,
+      probe: (x, z) => edgeDistance(x, z),
+      // a walk ON BOTH SIDES of the kerb line goes over it; one only outside runs along it
+      ramp: (ox, oz, ix, iz) => rampCover(ox, oz) && rampCover(ix, iz),
+      }
+    }
+    // --- what stands along the road's edge: lamps, timber poles (roadside.ts) ---
+    const NEAR_CELL = 32
+    const nearSet = () => {
+      const cells = new Map<string, [number, number][]>()
+      return {
+        add: (x: number, z: number) => { const k = `${Math.floor(x / NEAR_CELL)},${Math.floor(z / NEAR_CELL)}`; const a = cells.get(k); if (a) a.push([x, z]); else cells.set(k, [[x, z]]) },
+        near: (x: number, z: number, r: number) => {
+          const c = Math.ceil(r / NEAR_CELL), cx = Math.floor(x / NEAR_CELL), cz = Math.floor(z / NEAR_CELL)
+          for (let a = -c; a <= c; a++) for (let b = -c; b <= c; b++) for (const p of cells.get(`${cx + a},${cz + b}`) ?? []) if (Math.hypot(p[0] - x, p[1] - z) < r) return true
+          return false
+        },
+      }
+    }
+    const lampSet = nearSet(), poleSet = nearSet()
+    for (const p of manifest.street ?? []) if (p.kind === 'lamp') lampSet.add(p.x, -p.y)
+    for (const p of manifest.power?.supports ?? []) poleSet.add(p.x, -p.y)
+    const roadsideEnv = (skip?: (s: number) => boolean): RoadsideEnv => ({
+      ground: (x, z) => gradedHeight(x, z) ?? heightAt(x, -z),
+      edge: (x, z) => edgeDistance(x, z).d,
+      city: (x, z) => urbanIx.urbanAt(x, -z),
+      town: (x, z) => luIndex.zoneAt(x, -z) === 'kept',
+      lampNear: lampSet.near, addLamp: lampSet.add, poleNear: poleSet.near, skip,
+    })
+    const lineRoadside = (key: string, r: RoadsideRoad, s0: number, s1: number, skip?: (s: number) => boolean) => {
+      if (T.ROADSIDE < 0.5) return
+      const side = buildRoadside(r, roadsideEnv(skip), s0, s1)
+      if (!side.group.children.length) return
+      roadside.add(side.group)
+      lightGrid.setGroup(`street-lamps:${key}`, side.lamps)
+    }
+    const pourKerbs = (pour: Pour) => { setTurf(grassTex('grass_mown')); for (const m of pour.meshes('road:kerb')) road.add(m) }
     const buildBranchChunk = async (i: number, k: number, budget: Budget) => {
       const key = `${i}:${k}`
       if (chunkBuilt.has(key)) return
@@ -2816,11 +2922,22 @@ if (uLodOn > 0.5) {
       const st = segStations(b, k)
       if (st.length < 2) return
       chunkBuilt.add(key)
-      const rm = await roadMeshPaced(st, () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s), budget, drapeFor(branchWho0 + i))
+      const rm = await roadMeshPaced(st, () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s), budget, wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
       road.add(rm)
       roadParts.push(rm)
       branchRoad[i].base[k] = rm
+      if (T.STREET_KERBS >= 0.5 && (isKerbed(b.highway) || b.urban)) {
+        const pour = new Pour(1e6)
+        const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
+        await kerbRun(pour, b.at, st[0].s, Math.min(b.len, st[st.length - 1].s), b.half, b.off, kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, branchWho0 + i, deck), budget)
+        pourKerbs(pour)
+      }
+      {
+        const id = branchRaw[i].br.id ?? b.name
+        const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
+        lineRoadside(key, { id, at: b.at, len: b.len, half: () => b.half, off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), deck)
+      }
       // the bridge concrete is one mesh per branch, not per chunk — build it once, on the first chunk
       if (!bridgeDone.has(i)) { bridgeDone.add(i); addBranchBridge(i, branchWho0 + i, stationsByWho[branchWho0 + i]) }
       holeBranchChunk(i, k)
@@ -3134,6 +3251,9 @@ if (uLodOn > 0.5) {
         for (let r = 0; r < nr - 1; r++) for (let c = 0; c < nx; c++) {
           const i0 = r * (nx + 1) + c, i2 = i0 + nx + 1
           if (Math.min(under[i0], under[i0 + 1], under[i2], under[i2 + 1]) > 0.3) continue
+          // an aisle inside a car park IS the car park's asphalt: a second sheet there only fights it
+          const v = (k: number) => lotCover.at(pos[(base + k) * 3], pos[(base + k) * 3 + 2])
+          if (v(i0) && v(i0 + 1) && v(i2) && v(i2 + 1)) continue
           idx.push(base + i0, base + i0 + 1, base + i2, base + i0 + 1, base + i2 + 1, base + i2)
         }
       }
@@ -3174,6 +3294,10 @@ if (uLodOn > 0.5) {
         mesh.position.set(b.x, c.at(Math.min(c.len, Math.max(0, b.s))).pos.y + 0.02, b.z)
         mesh.name = 'road:culdesac'
         bulbGroup.add(mesh)
+        if (T.STREET_KERBS >= 0.5) {
+          const pour = new Pour(1e6)
+          void kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false, b.who)).then(() => { for (const m of pour.meshes('road:kerb')) bulbGroup.add(m) })
+        }
       }
     }
     makeBulbs()
@@ -3334,9 +3458,14 @@ if (uLodOn > 0.5) {
     // kept or rural (zoning.ts): the landuse polygon the point is in, else the nearest road's class
     const zoneAtWorld = (x: number, z: number) => {
       const lu = luIndex.zoneAt(x, -z)
-      if (lu) return lu
       // carriageways only: the nearest station beside a house is its driveway, which has no class
       const e = edgeDistance(x, z, -1, true)
+      // BESIDE A CITY STREET THE STREET DECIDES, as it does for the ground itself (the strip's
+      // pavedAt). A downtown block lies in a `commercial` polygon, whose answer is a kept lawn, and
+      // blades grew out of the paving from the kerb to the office wall.
+      const cityStreet = T.URBAN_STREETS >= 0.5 && e.d < T.BRANCH_VERGE && ((e.who === 0 && urbanSpine) || !!(e.who >= branchWho0 && branchAts[e.who - branchWho0]?.urban))
+      if (cityStreet) return luIndex.greenAt(x, -z) ? 'kept' : 'paved'
+      if (lu) return lu
       if (!Number.isFinite(e.d) || e.d > 60) return null
       // a city street's ground past the kerb is PAVED whatever its class — a lawn only inside a
       // green landuse polygon (streetsection.ts, zoning.GREEN; W1)
@@ -4026,7 +4155,7 @@ if (uLodOn > 0.5) {
   let palette: { walls: [number, number, number][] | null; roofs: [number, number, number][] | null } | null = null
   const built = {
     group: buildingsGroup,
-    stats: { count: 0, gabled: 0, fromLidar: 0, dressed: 0 },
+    stats: { count: 0, gabled: 0, fromLidar: 0, dressed: 0, signs: 0, lamps: [] },
     recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => {
       palette = walls || roofs ? { walls, roofs } : null // null palettes: as built, nothing to re-apply to a new cell
       for (const p of builtParts) p.recolour(walls, roofs)
@@ -4086,6 +4215,7 @@ if (uLodOn > 0.5) {
     const sibs = (files.siblings ?? []) as NonNullable<Manifest['siblings']>
     const dws = (files.driveways ?? []) as NonNullable<Manifest['driveways']>
     const sts = (files.stubs ?? []) as NonNullable<Manifest['stubs']>
+    lotCover.add((files.parking ?? []) as NonNullable<Manifest['parking']>)
     // cut faces and outcrops arrive with the cell; `relieveCell` above already lifted them
     addRocksCell(key, files.cuts as Manifest['cuts'], files.rock as Manifest['rock'])
     await budget?.tick()
@@ -4131,7 +4261,10 @@ if (uLodOn > 0.5) {
       built.stats.gabled += b.stats.gabled
       built.stats.fromLidar += b.stats.fromLidar
       built.stats.dressed += b.stats.dressed
+      built.stats.signs += b.stats.signs
       gradeStats.buildings += b.stats.count
+      // the light from the shop windows, on the pavement outside them
+      lightGrid.setGroup(`shops:${cx},${cy}`, b.stats.lamps)
     }
     if (manifest.vt?.buildings?.length) {
       // A tiled world: one unit per 1 km vector tile, fetched when the pump reaches it. The manifest
@@ -4294,11 +4427,20 @@ if (uLodOn > 0.5) {
       bootDetail.push({ phase: name, ms: Math.round(performance.now() - t0) })
       return r
     }
+    // THE ROADS FIRST. A walk is clipped to the streets it meets, a lot stays off the carriageway and
+    // a sign stands at a kerb: asked before the street had arrived, the field said there was none, and
+    // the concrete ran straight over it.
+    let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity
+    const seen = (p: readonly number[]) => { bx0 = Math.min(bx0, p[0]); bx1 = Math.max(bx1, p[0]); bz0 = Math.min(bz0, -p[1]); bz1 = Math.max(bz1, -p[1]) }
+    for (const w of m.sidewalks ?? []) for (const p of w.coords) seen(p)
+    for (const w of m.signals?.signs ?? []) seen([w.x, w.y])
+    if (bx1 >= bx0) await settleWorld((bx0 + bx1) / 2, (bz0 + bz1) / 2, Math.hypot(bx1 - bx0, bz1 - bz0) / 2, budget)
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, edgeDistanceWorld, yieldFn))
-    const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, surfaceSets ?? {}))
+    const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d))
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld))
-    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, groundAtWorld, edgeDistanceWorld, roadInfoWorld, yieldFn))
+    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, groundAtWorld, edgeDistanceWorld, roadInfoWorld, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved'))
+    await wrap('street: tree pits', () => buildTreePits(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'))
     const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
     const stopbarsG = await wrap('street: stopbars', () => buildStopBars(m, roadSurfaceAt, edgeDistanceWorld, facts.lanes))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, sidewalkCover(m, 1.0), xnodes, nearestBranchDir, yieldFn))
@@ -4309,12 +4451,15 @@ if (uLodOn > 0.5) {
     // W2: lamps, benches, bins, hydrants, bollards, bus stops, Metro entrances… at their OSM positions
     const kitG = await wrap('street: kit', () => buildStreetKit(m, groundAtWorld))
     if (first && Object.keys(kitG.counts).length) console.info(`[street] kit: ${Object.entries(kitG.counts).map(([k, n]) => `${n} ${k}`).join(', ')}; no shape yet for ${Object.entries(kitG.skipped).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing'}`)
+    // the mapped lamps light the pavement under them (visuals/lightgrid.ts); a key per cell
+    if (kitG.lamps.length) lightGrid.setGroup(`street-lamps:kit:${kitG.lamps[0].x},${kitG.lamps[0].z}`, kitG.lamps)
     signalTicks.push(signalsG.tick)
     if (!streetRoot) {
       streetRoot = {
         power: powerG, furniture: furnitureG, parking: parkingG, barriers: barriersG, sidewalks: sidewalksG,
         signals: signalsG, stopbars: stopbarsG, blades: bladesG, crosswalks: crosswalksG, arrows: arrowsG, kit: kitG,
       }
+      furnitureG.group.add(roadside)
       group.add(powerG.group, furnitureG.group, parkingG.group, barriersG.group, sidewalksG.group, signalsG.group, stopbarsG.group, bladesG.group, kitG.group)
     } else {
       streetRoot.kit.group.add(kitG.group)
@@ -4536,6 +4681,7 @@ if (uLodOn > 0.5) {
       const pyrCone: TravelCone = { ...cone, dirZ: -cone.dirZ }
       lastEyeSeen.copy(eye)
       roadCover?.refresh(road, eye)
+      roadCover?.refreshGround(streetRoot ? [road, streetRoot.parking.group, streetRoot.sidewalks.group] : [road], eye)
       const m1 = performance.now()
       inner(eye, time, fwd, pitch)
       const m2 = performance.now()

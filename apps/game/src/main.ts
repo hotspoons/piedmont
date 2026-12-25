@@ -1,6 +1,7 @@
 import { GiPass, installGiChunks } from './visuals/ssgi'
 import { installLightGridChunks, lightGrid } from './visuals/lightgrid'
 // game viewer: look at what bake baked, from above and from the driver's seat.
+import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
 import { installFilmCurve } from './visuals/filmcurve'
 import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
@@ -49,6 +50,7 @@ import { ZoneMarks } from './game/world/markers'
 import { AvatarBeacon } from './game/world/beacon'
 import { setDetail } from './lod/simplify'
 import { DETAILS, applyDetail, type Detail } from './game/session/detail'
+import { Governor, startingDetail } from './game/session/governor'
 import { TestRig } from './game/session/testrig'
 import { setWakeLock, wakeLockState } from './game/session/wakelock'
 import { setStreamScale, streamScale } from './world/streamscale'
@@ -387,8 +389,21 @@ const tuneUI = new TuneUI({
       }).el,
   },
 })
+// Display ▸ Detail ▸ auto: the level this machine starts at, and what holds its frame rate after that
+const pixels = new Governor()
+let autoDetail: Detail = (() => {
+  const gl = renderer.getContext()
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  return startingDetail({
+    coarse: matchMedia('(pointer: coarse)').matches,
+    short: Math.min(screen.width, screen.height),
+    gpu: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? ''),
+  })
+})()
+const isAuto = () => (settings.data.detail ?? 'auto') === 'auto'
+const detailNow = (): Detail => (isAuto() ? autoDetail : (settings.data.detail as Detail))
 // the saved Display ▸ Detail level, into the LOD knobs this browser has not overridden in the panel
-applyDetail(tuneUI, settings.data.detail ?? 'ultra', false)
+applyDetail(tuneUI, detailNow(), false)
 // a browser that saved SCREEN_WAKE_LOCK on gets its lock back at boot, not at the first retune
 void setWakeLock(T.SCREEN_WAKE_LOCK > 0)
 
@@ -504,12 +519,13 @@ const menu = new GameMenu({
     weather: { options: WEATHERS.map((v) => ({ value: v, label: v })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
     perf: { get: () => perfHud.open, set: (v) => { perfHud.show(v); setPerfWanted(v) } },
     detail: {
-      options: DETAILS.map((v) => ({ value: v, label: v })),
-      get: () => settings.data.detail ?? 'ultra',
+      options: [{ value: 'auto', label: `auto (${autoDetail})` }, ...DETAILS.map((v) => ({ value: v, label: v }))],
+      get: () => settings.data.detail ?? 'auto',
       set: (v) => {
-        settings.update((d) => (d.detail = v as Detail))
+        settings.update((d) => (d.detail = v as Detail | 'auto'))
+        pixels.reset()
         // a chosen level resets every LOD knob it governs; the panel overrides again from here
-        const n = applyDetail(tuneUI, v as Detail, true)
+        const n = applyDetail(tuneUI, detailNow(), true)
         toast(`detail: ${v}${n ? ` · ${n} LOD knob${n === 1 ? '' : 's'} reset` : ''}`, 'ok', 1600)
       },
     },
@@ -1069,8 +1085,8 @@ let renderScaleApplied = 1
 function resize() {
   const w = innerWidth, h = innerHeight
   // RENDER_SCALE (Display ▸ Detail): draw fewer pixels and let the canvas stretch them
-  renderScaleApplied = T.RENDER_SCALE
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio) * Math.max(0.25, Math.min(1, T.RENDER_SCALE)))
+  renderScaleApplied = T.RENDER_SCALE * pixels.scale
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio) * Math.max(0.25, Math.min(1, renderScaleApplied)))
   renderer.setSize(w, h, false)
   composer?.setPixelRatio(renderer.getPixelRatio())
   composer?.setSize(w, h)
@@ -1351,6 +1367,8 @@ async function loadSite(slug: string) {
     /** the analytic lamp pool (retro.ts), for probes of the FAKE lighting path */
     flood,
     /** every lamp that is not the sun (visuals/lightgrid.ts): `setGroup(key, lamps)`, `stats` */
+    /** the detail level in force and the resolution `auto` has settled on; `use` tries one without saving it */
+    detail: { now: detailNow, pixels, use: (v: Detail) => { applyDetail(tuneUI, v, false, true); return v } },
     lightGrid,
     /** the shadow cascades and the bounced-light pass, for a probe */
     cascades,
@@ -1633,7 +1651,7 @@ async function loadSite(slug: string) {
   const tuned = await applySiteTuning(slug, siteTuneAccess)
   // the player's Display ▸ Detail outranks the world's own look file on the knobs it governs
   // (DC's tuning.json sets the hero lamp modes, for one); the panel's own overrides still win
-  applyDetail(tuneUI, settings.data.detail ?? 'ultra', false, true)
+  applyDetail(tuneUI, detailNow(), false, true)
   const urlQ = url.read().params
   const st = readStanceParam()
   const resume = st && st.site === slug ? null : readResume(slug)
@@ -3660,7 +3678,7 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   const skyE = rgb(m.sky, Math.PI)
   // the light in the shade is not clear-sky blue alone: a third of the sky is lit cloud, and what
   // the sunlit ground and walls throw back is warm
-  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), 0.5 * (1 - overcast)).multiplyScalar(1.35)
+  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), 0.68 * (1 - overcast)).multiplyScalar(1.35)
   const ground = new THREE.Color(
     (BOUNCE[0] * (sunE.r * sinEl + skyE.r)) / Math.PI,
     (BOUNCE[1] * (sunE.g * sinEl + skyE.g)) / Math.PI,
@@ -3800,9 +3818,13 @@ function applySky(s: Season, env = true) {
   // A NIGHT YOU CAN SEE. There is no such thing as a black night outdoors — there is airglow, the
   // moon, and in a neighbourhood a sky full of other people's lights. At 0.10 the road went
   // genuinely pitch black (Rich, 2026-09-26); NIGHT_AMBIENT is the floor, and the moon adds to it.
-  ambient.color.copy(look.ambient.sky).lerp(new THREE.Color(0x3d4f76), night)
-  ambient.groundColor.copy(look.ambient.ground).lerp(new THREE.Color(0x141b2b), night)
-  ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * ((painted ? day : 0) + night * (T.NIGHT_AMBIENT + 1.2 * moonlight))
+  // THE TOWN'S OWN GLOW: light thrown up by every lamp around and handed back by the haze. Downtown
+  // it is brighter than a full moon and the colour of the lamps; in the woods there is none
+  const town = Math.min(1, lightGrid.stats.lamps / 260)
+  const floor = T.NIGHT_AMBIENT * (1.7 + 2.6 * town)
+  ambient.color.copy(look.ambient.sky).lerp(new THREE.Color(0x3d4f76).lerp(new THREE.Color(0x7d6a58), 0.7 * town), night)
+  ambient.groundColor.copy(look.ambient.ground).lerp(new THREE.Color(0x141b2b).lerp(new THREE.Color(0x4a3d30), 0.7 * town), night)
+  ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * ((painted ? day : 0) + night * (floor + 1.2 * moonlight))
   // and the image-based half: the sky itself, as an environment map. Its intensity carries the
   // night floor, so what lights the car at midnight is a dark blue sky with a moon in it rather
   // than a grey constant.
@@ -3822,7 +3844,7 @@ function applySky(s: Season, env = true) {
     setSceneLight({ sunDir: lastSunDir, sun: sun.color.clone().multiplyScalar(sun.intensity * inPi), sky: up, side: up.clone().add(down).multiplyScalar(0.5), ground: down })
   }
   baseAmbient = ambient.intensity
-  baseEnv = T.SKY_LIGHT * (day + night * (T.NIGHT_AMBIENT * 1.2 + 1.5 * moonlight))
+  baseEnv = T.SKY_LIGHT * (day + night * (floor * 1.2 + 1.5 * moonlight))
   applyCanopyShade(true)
   if (env) skyEnvironment()
   else envDue = true
@@ -4946,7 +4968,7 @@ function frame() {
     setWindowKnobs(T.WINDOW_LIT_SHARE, T.WINDOW_LIGHTS, T.WINDOW_ROOMS)
     setFacadeProc(T.FACADE_PROC)
     // the haze layer is measured from the ground under the eye
-    setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, -camera.position.z) ?? camera.position.y)
+    setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, camera.position.z) ?? camera.position.y)
     // pavement streamed in since last time joins the reflection mask (a layer bit per mesh)
     if ((++puddleMaskTick & 31) === 0) reflectsInPuddles(site.layers.road)
     // THE SKY TURNS. One matrix for nine thousand stars, rebuilt each frame from the clock — so
@@ -5038,6 +5060,7 @@ function frame() {
   }
   fpMark('map')
   tickShading()
+  tickPavement()
   followShadow()
   skyDome.tick(performance.now() / 1000)
   // the finish screen is up and its backdrop copied: the world is not drawn at all, nor its probes
@@ -5050,7 +5073,17 @@ function frame() {
   // where the car is, for whoever is not in it (fly, walk, or a craft). The camera is settled by
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
   beacon.update(camera, !drive.on && drive.car ? drive.car.pos : null, dt)
-  if (T.RENDER_SCALE !== renderScaleApplied) resize()
+  // `auto` holds the frame rate: resolution first, and a lower level when that has run out
+  if (site && isAuto()) {
+    pixels.frame(real * 1000)
+    const at = DETAILS.indexOf(autoDetail)
+    if (pixels.wantsLower && at > 0) {
+      autoDetail = DETAILS[at - 1]
+      pixels.reset()
+      applyDetail(tuneUI, autoDetail, false, true)
+    }
+  } else if (pixels.scale !== 1) pixels.reset()
+  if (T.RENDER_SCALE * pixels.scale !== renderScaleApplied) resize()
   // THE LOOK: tone mapping and exposure are the renderer's (the composer's OutputPass applies the
   // same ones), read every frame so the F6 knobs are live; bloom and the puddle reflections are
   // passes, so a toggle rebuilds the chain and their knobs are read every frame

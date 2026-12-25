@@ -27,6 +27,9 @@
 import * as THREE from 'three'
 import { makeRetroreflective, retro } from '../visuals/retro'
 import type { Manifest } from './site'
+import { hash01 } from '../visuals/pavement'
+import { FLAG } from '../visuals/flags'
+import { Pour } from './pour'
 import * as T from '../tuning'
 import { BoundsIndex } from './strip'
 import { buildTrailsAndRail, trailKind, type TrailRun } from './trail'
@@ -154,6 +157,13 @@ class Chunked {
       group.add(mesh)
     }
   }
+}
+
+/** What a walk is laid in: the OSM tag, else broom-finished concrete. */
+export function walkKind(surface: string | null | undefined): number {
+  if (/brick|paving_stones|sett/.test(surface ?? '')) return FLAG.brick
+  if (/concrete:plates|stone|tiles/.test(surface ?? '')) return FLAG.city
+  return FLAG.walk
 }
 
 /** Merge a list of geometries, keeping position, normal and colour. */
@@ -1231,7 +1241,7 @@ export function kerbJoinRings(a: KerbEnd, b: KerbEnd, bevelDeg: number): number[
 
 export interface SidewalkResult {
   group: THREE.Group
-  counts: { walks: number; crossings: number; marked: number; bars: number; metres: number; kerbFlat: number; overRoad: number; corners: number; trails: number; rail: number }
+  counts: { walks: number; crossings: number; marked: number; bars: number; metres: number; kerbFlat: number; overRoad: number; ramps: number; corners: number; trails: number; rail: number }
 }
 
 export async function buildSidewalks(
@@ -1243,13 +1253,15 @@ export async function buildSidewalks(
    * WHICH road it found — that identity is what separates a walk sitting a little inside the
    * shoulder of its own road from a walk running out across somebody else's.
    */
-  roadInfo: (x: number, z: number) => { d: number; who: number } = (x, z) => ({ d: edgeDistance(x, z), who: -1 }),
+  roadInfo: (x: number, z: number) => { d: number; who: number; gx?: number; gz?: number } = (x, z) => ({ d: edgeDistance(x, z), who: -1 }),
   /** the caller's frame budget, as a bare yield; one tile of walks is ~180 ms, so it yields per run */
   yieldFn?: () => Promise<void>,
+  /** a city street's paving: its walks are the wide square flags, tagged or not */
+  cityAt: (x: number, z: number) => boolean = () => false,
 ): Promise<SidewalkResult> {
   const group = new THREE.Group()
   group.name = 'sidewalks'
-  const counts = { walks: 0, crossings: 0, marked: 0, bars: 0, metres: 0, kerbFlat: 0, overRoad: 0, corners: 0, trails: 0, rail: 0 }
+  const counts = { walks: 0, crossings: 0, marked: 0, bars: 0, metres: 0, kerbFlat: 0, overRoad: 0, ramps: 0, corners: 0, trails: 0, rail: 0 }
   const runs = [
     // Trails and railways are their own layers now (bake/export.py `_paths`): a walk is local, a trail
     // can span a continent. They still stream through this builder's routing until they get a layer
@@ -1261,7 +1273,7 @@ export async function buildSidewalks(
   ]
   if (!runs.length) return { group, counts }
 
-  const concrete = new Chunked(T.FURNITURE_CHUNK_M)
+  const concrete = new Pour(T.FURNITURE_CHUNK_M)
   const bars = new Chunked(T.FURNITURE_CHUNK_M)
   const cWalk = new THREE.Color(0xb4b2ab)
   const cKerb = new THREE.Color(0xa09e97)
@@ -1380,7 +1392,34 @@ export async function buildSidewalks(
     let own = -1
     let ownN = 0
     for (const [who, n] of tally) if (n > ownN) [own, ownN] = [who, n]
+    /*
+     * BEHIND THE KERB. An offset walk is laid at a nominal distance from its road's centreline, and
+     * where the road is drawn wider the slab lay across the gutter. Step it out until its road edge
+     * is at the kerb's back. Only its own road counts, and only where it runs along it: `gx, gz` is
+     * the way out of the road, so a walk heading that way is crossing, not lining, the street.
+     */
+    const lines = (e: { gx?: number; gz?: number }, dx: number, dz: number) => e.gx === undefined || Math.abs(e.gx * dx + e.gz! * dz) < 0.6
+    if (T.STREET_KERBS >= 0.5) {
+      const heading = pts.map((_, i) => {
+        const a = pts[Math.max(0, i - 1)], d = pts[Math.min(pts.length - 1, i + 1)]
+        const l = Math.hypot(d.x - a.x, d.z - a.z) || 1
+        return [(d.x - a.x) / l, (d.z - a.z) / l]
+      })
+      pts.forEach((p, i) => {
+        const e = info[i] as { d: number; who: number; gx?: number; gz?: number }
+        const short = w / 2 + 0.2 - e.d
+        if (e.who !== own || e.gx === undefined || short <= 0 || short > 4 || !lines(e, heading[i][0], heading[i][1])) return
+        p.x += e.gx * short
+        p.z += e.gz! * short
+        p.y = groundAt(p.x, p.z) ?? p.y
+      })
+    }
     let ring: number[][] | null = null
+    // the joints start somewhere else on every walk, or two walks side by side show one pattern
+    let along = 1.524 * Math.floor(hash01(`${raw[0][0]},${raw[0][1]}`) * 400)
+    const mid = pts[pts.length >> 1]
+    const said = walkKind(r.surface)
+    const kind = said === FLAG.walk && cityAt(mid.x, mid.z) ? FLAG.city : said
     for (let i = 0; i < pts.length; i++) {
       const a = pts[Math.max(0, i - 1)]
       const d = pts[Math.min(pts.length - 1, i + 1)]
@@ -1401,12 +1440,14 @@ export async function buildSidewalks(
       // and the lip ramps away at a crossing — that is what a dropped kerb is
       const dc = nearCrossing(pts[i].x, pts[i].z)
       if (dc < T.SIDEWALK_DROP_M) kerb *= dc / T.SIDEWALK_DROP_M
+      if (T.STREET_KERBS >= 0.5) kerb = Math.min(kerb || T.SIDEWALK_SLAB, T.SIDEWALK_SLAB)
+      if (i > 0) along += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
       const profile = [
         { out: (side * w) / 2, y: 0, c: cKerb },
         { out: (side * w) / 2, y: kerb + T.SIDEWALK_LIFT, c: cKerb },
         { out: (-side * w) / 2, y: kerb + T.SIDEWALK_LIFT, c: cWalk },
       ]
-      const here = profile.map((q) => [pts[i].x + px * q.out, pts[i].y + q.y, pts[i].z + pz * q.out, 0, 1, q.c.r, q.c.g, q.c.b])
+      const here = profile.map((q) => [pts[i].x + px * q.out, pts[i].y + q.y, pts[i].z + pz * q.out, 0, 1, q.c.r, q.c.g, q.c.b, along, kind])
       if (i === 0 || i === pts.length - 1) {
         const end: KerbEnd = {
           x: pts[i].x, z: pts[i].z, y: pts[i].y,
@@ -1467,15 +1508,25 @@ export async function buildSidewalks(
           const kx = prev[0][0] + (here[0][0] - prev[0][0]) * t
           const kz = prev[0][2] + (here[0][2] - prev[0][2]) * t
           const e = roadInfo(kx, kz)
+          // crossing a street, even the one it belongs to, is crossing a street
+          if (T.STREET_KERBS >= 0.5) return e.d >= (e.who === own && lines(e, dx / l, dz / l) ? -0.3 : 0.18)
           return e.d >= -(e.who !== own ? T.SIDEWALK_ROAD_CLEAR_M : T.SIDEWALK_OWN_CLEAR_M)
         }
         const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
-        const lerpRing = (t: number) => prev.map((v, k) => [v[0] + (here[k][0] - v[0]) * t, v[1] + (here[k][1] - v[1]) * t, v[2] + (here[k][2] - v[2]) * t, v[3], v[4], v[5], v[6], v[7]])
+        const lerpRing = (t: number) => prev.map((v, k) => [v[0] + (here[k][0] - v[0]) * t, v[1] + (here[k][1] - v[1]) * t, v[2] + (here[k][2] - v[2]) * t, v[3], v[4], v[5], v[6], v[7], v[8] + (here[k][8] - v[8]) * t, v[9]])
         const n = Math.max(1, Math.ceil(seg / T.SIDEWALK_CLIP_M))
         const { spans, onRoad } = clearSpans(n, clearAt)
         counts.overRoad += onRoad
         for (const [t0, t1] of spans) {
-          concrete.strip(lerpRing(t0), lerpRing(t1))
+          concrete.sweep(lerpRing(t0), lerpRing(t1), w)
+          // cut short by ANOTHER road: the walk comes down to the street here, with a dome pad
+          if (T.STREET_KERBS >= 0.5) for (const [t, back] of [[t0, 1], [t1, -1]] as const) {
+            if (t <= 0 || t >= 1) continue
+            const L = Math.min(0.61, (t1 - t0) * seg)
+            const a0 = lerpRing(t), a1 = lerpRing(t + (back * L) / seg)
+            concrete.pad([a0[1], a0[2], a1[2], a1[1]], w, L, kind === FLAG.brick || kind === FLAG.city ? FLAG.domesRed : FLAG.domes)
+            counts.ramps++
+          }
           counts.metres += seg * (t1 - t0)
         }
       }
@@ -1515,14 +1566,14 @@ export async function buildSidewalks(
         used.add(ae)
         used.add(best)
         let prev = ae.ring
-        for (const r of rings) { concrete.strip(prev, r); prev = r }
-        concrete.strip(prev, best.ring)
+        for (const r of rings) { concrete.sweep(prev, r, ae.w); prev = r }
+        concrete.sweep(prev, best.ring, ae.w)
         counts.corners++
       }
     }
   }
 
-  concrete.addTo(group, 'sidewalk:concrete', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }))
+  concrete.addTo(group, 'sidewalk:concrete')
   bars.addTo(group, 'sidewalk:crossingbars', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
   // paths and railways ride this stream but are not walks: sweep them as ribbons
   if (trailRuns.length) {

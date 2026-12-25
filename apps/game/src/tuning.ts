@@ -817,6 +817,12 @@ export let KERB_GUTTER = 0.3
 export let SHOULDER_IN = 1.2
 /** m: width of the transition strip where the surface class changes. 0 = the old hard joint. */
 export let ROAD_BLEND_M = 0.15
+// STREET (look/street) ----
+/** 1: the road classes are the described pavement (visuals/pavement.ts); 0: the texture library. World reload. */
+export let ROAD_DESCRIBED = 1
+/** how much of a road's wear is drawn: 0 stone, mottling and wheel paths; 1 patches, cracks, seams and manholes too */
+export let ROAD_WEAR = 1
+// ---- STREET
 /** m: length a lane-count change is ramped over, so an auxiliary lane tapers instead of appearing
  *  sideways in one quad. 0 = the old step. */
 export let ROAD_TAPER_M = 60
@@ -1844,12 +1850,15 @@ export let PARKING_PAINT_W = 0.12
 export let PARKING_PAINT_LIFT = 0.02
 /** how far the asphalt floats over the ground (m) */
 export let PARKING_LIFT = 0.04
+/** longest edge of a lot's triangles, metres: how closely its asphalt follows the ground */
+export let PARKING_CELL_M = 4
 /** a lot with more than this share of its interior over a carriageway is not paved, 0…1 */
 export let PARKING_ROAD_OVERLAP = 0.35
 /** below this area a lot with no aisle mapped gets no stalls at all (m²) */
 export let PARKING_MIN_GRID_M2 = 400
 /** extra clearance past the aisle's own edge before a bay starts (m) */
-export let PARKING_AISLE_GAP = 0.3
+/** (over 0.4: an aisle's own keep-clear is its half width + 0.4, and at 0.3 every bay beside one was refused) */
+export let PARKING_AISLE_GAP = 0.5
 /** a lot with fewer than one stall per this many m² gets the squared grid as well (m²) */
 export let PARKING_FILL_M2 = 45
 /** every barrier's height × this */
@@ -1859,6 +1868,13 @@ export let SIDEWALK_KERB_H = 0.15
 /** sidewalk width × this, and how far the concrete floats over the ground (m) */
 export let SIDEWALK_WIDTH_SCALE = 1
 export let SIDEWALK_LIFT = 0.02
+/** 1: the kerb stands at the street's edge (kerbs.ts) and a walk is a flat slab; 0: the old kerb on the walk */
+export let ROADSIDE = 1
+export let STREET_KERBS = 1
+/** how far a walk's slab stands out of the lawn, metres */
+export let SIDEWALK_SLAB = 0.05
+/** a street kerb's height above the gutter where the ground behind it is lawn, metres */
+export let KERB_H = 0.12
 /** how far either side to look for the asphalt, to decide which side the kerb goes on (m) */
 export let SIDEWALK_KERB_PROBE = 2.5
 /** no kerb where the nearest carriageway is further than this — that is a path, not a sidewalk (m) */
@@ -1985,6 +2001,8 @@ export let WINDOW_ROOMS = 1
 export let FACADE_PROC = 1
 export let FACADE_PROC_MIN_H = 11
 /** the share of rooms with a light on at night, 0 … 1 */
+/** the names of shops and offices over their doors (world/shopsigns.ts) */
+export let SHOP_SIGNS = 1
 export let WINDOW_LIT_SHARE = 0.35
 /** how bright the lit windows are at night (the glazed towers' cells and the rooms alike) */
 export let WINDOW_LIGHTS = 1
@@ -2922,6 +2940,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('WINDOW_ROOMS', () => WINDOW_ROOMS, (v) => (WINDOW_ROOMS = Math.round(v)), [0, 1], 1, 'a parallax room behind every dressing window (floor, ceiling, back wall, curtains). 0 = flat panes'),
           tune('FACADE_PROC', () => FACADE_PROC, (v) => (FACADE_PROC = Math.round(v)), [0, 1], 1, 'procedural facades on the tall buildings: bays, storeys, storefronts, cornices and rooms, over the wall’s own colour or brick'),
           tune('FACADE_PROC_MIN_H', () => FACADE_PROC_MIN_H, (v) => (FACADE_PROC_MIN_H = v), [4, 40], 1, 'buildings at least this tall (m) get the procedural facade; shorter ones keep the dressing kit. Reload to re-dress'),
+          tune('SHOP_SIGNS', () => SHOP_SIGNS, (v) => (SHOP_SIGNS = Math.round(v)), [0, 1], 1, 'the names of shops and offices on their buildings, from the map. Reload to rebuild'),
           tune('WINDOW_LIT_SHARE', () => WINDOW_LIT_SHARE, (v) => (WINDOW_LIT_SHARE = v), [0, 1], 0.05, 'the share of windows lit at night'),
           tune('WINDOW_LIGHTS', () => WINDOW_LIGHTS, (v) => (WINDOW_LIGHTS = v), [0, 4], 0.1, 'how bright the lit windows are at night; 0 turns them off'),
           tune('BUILDING_FACADES', () => BUILDING_FACADES, (v) => (BUILDING_FACADES = v), [0, 1], 1, 'walls and roofs from each building class\u2019s texture pool (Assets \u2192 Buildings); 0 is the flat palette'),
@@ -2936,6 +2955,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('CULDESAC_RADIUS', () => CULDESAC_RADIUS, (v) => (CULDESAC_RADIUS = v), [0, 20], 0.5, 'turning bulb at a dead end (m); 0 = none'),
           tune('JUNCTION_CLEAR', () => JUNCTION_CLEAR, (v) => (JUNCTION_CLEAR = v), [0, 30], 0.5, 'bare asphalt radius at a junction (m)'),
           tune('SHOULDER_OUT', () => SHOULDER_OUT, (v) => (SHOULDER_OUT = v), [0, 5], 0.1),
+          tune('ROAD_DESCRIBED', () => ROAD_DESCRIBED, (v) => (ROAD_DESCRIBED = Math.round(v)), [0, 1], 1, '1 the described pavement, 0 the texture library — world reload'),
+          tune('ROAD_WEAR', () => ROAD_WEAR, (v) => (ROAD_WEAR = Math.round(v)), [0, 1], 1, 'patches, cracks, seams and manholes in the pavement shader'),
           tune('KERB_GUTTER', () => KERB_GUTTER, (v) => (KERB_GUTTER = v), [0, 1.5], 0.05, 'a kerbed street: gutter past the lane instead of a shoulder (m)'),
           tune('SHOULDER_IN', () => SHOULDER_IN, (v) => (SHOULDER_IN = v), [0, 5], 0.1),
           tune('ROAD_BLEND_M', () => ROAD_BLEND_M, (v) => (ROAD_BLEND_M = v), [0, 2], 0.05, 'transition strip where the surface class changes (m); 0 = hard joint'),
@@ -3011,6 +3032,10 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         collapsed: false,
         keys: [
+          tune('STREET_KERBS', () => STREET_KERBS, (v) => (STREET_KERBS = Math.round(v)), [0, 1], 1, 'kerbs and gutters along the roads (next load)'),
+          tune('KERB_H', () => KERB_H, (v) => (KERB_H = v), [0.05, 0.25], 0.01, 'kerb height outside the city (m, next load)'),
+          tune('SIDEWALK_SLAB', () => SIDEWALK_SLAB, (v) => (SIDEWALK_SLAB = v), [0, 0.2], 0.01, 'how far a walk stands over the ground (m, next load)'),
+          tune('ROADSIDE', () => ROADSIDE, (v) => (ROADSIDE = Math.round(v)), [0, 1], 1, 'generated street lamps and utility poles (next load)'),
           tune('SIDEWALK_KERB_H', () => SIDEWALK_KERB_H, (v) => (SIDEWALK_KERB_H = v), [0, 0.5], 0.01, 'kerb lip (m)'),
           tune('SIDEWALK_WIDTH_SCALE', () => SIDEWALK_WIDTH_SCALE, (v) => (SIDEWALK_WIDTH_SCALE = v), [0.4, 3], 0.05, 'width ×'),
           tune('SIDEWALK_LIFT', () => SIDEWALK_LIFT, (v) => (SIDEWALK_LIFT = v), [0, 0.3], 0.005, 'concrete over ground (m)'),

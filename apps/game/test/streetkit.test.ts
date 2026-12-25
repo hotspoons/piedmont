@@ -6,7 +6,7 @@ import type { Manifest } from '../src/world/site'
 
 const street: NonNullable<Manifest['street']> = [
   { kind: 'lamp', id: 'node/1', x: 10, y: 20, z: 5 },
-  { kind: 'lamp', id: 'node/2', x: 12, y: 20, z: 5, h_m: 8.6 },
+  { kind: 'lamp', id: 'node/2', x: 12, y: 20, z: 5, h_m: 9.52 },
   { kind: 'bench', id: 'node/3', x: 30, y: 40, z: 6, tags: { direction: '90' } },
   { kind: 'subway_entrance', id: 'node/4', x: 50, y: 60, z: 7, tags: { name: 'Metro Center' } },
   { kind: 'hydrant', id: 'node/5', x: 70, y: 80, z: 8 },
