@@ -1,4 +1,10 @@
+import { GiPass, installGiChunks } from './visuals/ssgi'
+import { installLightGridChunks, lightGrid } from './visuals/lightgrid'
 // game viewer: look at what bake baked, from above and from the driver's seat.
+import { SunCascades, installCascadeChunks } from './visuals/csm'
+import { installFilmCurve } from './visuals/filmcurve'
+import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
+import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -23,7 +29,7 @@ import { Car, type CarInput, type DrivableCar } from './game/vehicle/car'
 import { EngineSound, spawnPlayerEngine } from './game/vehicle/enginesound'
 import { ActorWorld } from './game/actors/actorworld'
 import { Transform } from './game/actors/actors'
-import { flood, injectFloodLamp, retro } from './visuals/retro'
+import { flood, retro } from './visuals/retro'
 import { SiteSearch } from './game/move/search'
 
 /** 16-point compass, indexed by bearing/22.5 — N at 0, clockwise through E. */
@@ -64,7 +70,7 @@ import { buildPlacements, fitModel, loadAssetModel, loadCatalog, type CatalogEnt
 import { timeControls } from './ui/timecontrols'
 import { celestialToWorld, julianDate, moonPosition, radecToVec } from './visuals/celestial'
 import * as T from './tuning'
-import { chainCompile, injectShade, linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
+import { linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
 import { renderWaterReflection } from './visuals/waterReflect'
 import { tickWaterProbes } from './visuals/waterProbes'
 import { tickCarProbe } from './visuals/carProbe'
@@ -154,6 +160,11 @@ const antialias = antialiasFor(bootSlug())
  */
 // the fog chunks are replaced before the first program is built (visuals/aerialfog.ts)
 installAerialFog()
+// the sun's shadow cascades and the film curve are chunk edits too (visuals/csm.ts, filmcurve.ts)
+installCascadeChunks()
+installFilmCurve()
+installLightGridChunks()
+installGiChunks()
 const { renderer } = createRenderer({
   canvas,
   antialias,
@@ -196,19 +207,10 @@ rake.userData.family = 'rake'
 scene.add(rake)
 const lastSunDir = new THREE.Vector3(-3000, 4000, 2500).normalize()
 renderer.shadowMap.enabled = true
-renderer.shadowMap.type = THREE.PCFSoftShadowMap
+renderer.shadowMap.type = THREE.PCFShadowMap
 sun.castShadow = true
-sun.shadow.mapSize.set(2048, 2048)
-sun.shadow.bias = -0.0004
-// a large normal bias lifts the sample off a flat road and the shadow never lands on the asphalt
-sun.shadow.normalBias = 0.006
-sun.shadow.camera.near = 1
-sun.shadow.camera.far = 520
-sun.shadow.camera.left = -55
-sun.shadow.camera.right = 55
-sun.shadow.camera.top = 55
-sun.shadow.camera.bottom = -55
-sun.shadow.camera.updateProjectionMatrix()
+/** the sun's shadow, four boxes round the eye in one map (visuals/csm.ts) */
+const cascades = new SunCascades(renderer, sun, camera)
 scene.add(sun.target)
 // the dome behind everything; `scene.background` stays as the colour under it for the one frame
 // before the shader compiles and for anything that reads it
@@ -1002,6 +1004,8 @@ if (perfWanted()) perfHud.show(true)
 let composer: EffectComposer | null = null
 /** the puddle reflections (visuals/ssr.ts), when the chain has them; the frame loop feeds it the knobs */
 let ssrPass: SSRPass | null = null
+/** bounced light and occlusion (visuals/ssgi.ts), when GI_SLICES is not 0 */
+let giPass: GiPass | null = null
 /** the bloom (UnrealBloomPass), when BLOOM is on; the frame loop feeds it the knobs */
 let bloomPass: UnrealBloomPass | null = null
 /** the tone mapping the renderer was last set to, so a knob change is applied once */
@@ -1018,16 +1022,19 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   composer = null
   ssrPass?.dispose()
   ssrPass = null
+  giPass?.dispose()
+  giPass = null
   bloomPass?.dispose()
   bloomPass = null
   const wantSSR = T.SSR > 0
   const wantBloom = T.BLOOM > 0
-  if (!mode && !wantSSR && !wantBloom) return
+  const wantGi = T.GI_SLICES > 0
+  if (!mode && !wantSSR && !wantBloom && !wantGi) return
   // with the reversed depth buffer the scene target needs float depth (see the renderer's note);
   // a forward buffer (`?depth=standard`, or a GPU without EXT_clip_control that was not sent to
   // the log fallback) gets an ordinary depth texture, which the reflections can read as well
   let target = composerTarget(renderer, innerWidth, innerHeight)
-  if (!target && wantSSR && !renderer.capabilities.logarithmicDepthBuffer) {
+  if (!target && (wantSSR || wantGi) && !renderer.capabilities.logarithmicDepthBuffer) {
     target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(innerWidth, innerHeight, THREE.UnsignedIntType) })
   }
   // bloom wants the linear half-float frame; with no float depth to hand (log depth) it still works
@@ -1036,6 +1043,11 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   if (target && antialias) target.samples = 4
   const c = new EffectComposer(renderer, target)
   c.addPass(new RenderPass(scene, camera))
+  // first: it reads the frame as the materials drew it, before anything is laid over it
+  if (wantGi && target) {
+    giPass = new GiPass(() => camera)
+    c.addPass(giPass)
+  }
   if (wantSSR && target) {
     ssrPass = new SSRPass(scene, () => camera)
     c.addPass(ssrPass)
@@ -1337,6 +1349,10 @@ async function loadSite(slug: string) {
     camera,
     /** the analytic lamp pool (retro.ts), for probes of the FAKE lighting path */
     flood,
+    /** every lamp that is not the sun (visuals/lightgrid.ts): `setGroup(key, lamps)`, `stats` */
+    lightGrid,
+    /** the shadow cascades and the bounced-light pass, for a probe */
+    cascades,
     // probes that need to read PIXELS must render and call gl.readPixels in the same turn: the
     // viewer's renderer has no preserveDrawingBuffer, so a drawImage a frame later reads a
     // cleared buffer and every measurement comes back black
@@ -3479,7 +3495,9 @@ function skyEnvironment() {
   // the dome lives in the main scene; borrow it for the capture and put it straight back
   const parent = skyDome.mesh.parent
   skyScene.add(skyDome.mesh)
+  skyDome.capture(true)
   const next = pmrem.fromScene(skyScene, 0, 0.1, 100)
+  skyDome.capture(false)
   if (parent) parent.add(skyDome.mesh)
   envRT?.dispose()
   envRT = next
@@ -3495,45 +3513,30 @@ let envDue = false
  * the dome and every light move on the frame the clock moves them, and only the prefiltered
  * irradiance lags — which is the one term that can lag without anyone seeing it.
  */
-/**
- * Shadows stay with the camera. The box is SHADOW_REACH metres on a side, and grows to the
- * canopy distance while that caster is on, so a crown down the road can land on the lane.
- * Impostors, grass and crops stay out of the colour pass's shadow; the extra casters are their
- * own meshes, and only for trees the models are not already drawing.
- */
+/** The knobs onto the cascades, and the light's map onto the shaders that read it themselves. */
+let lastArmed = 0
 function followShadow() {
   sun.castShadow = T.SHADOW > 0.02
-  // the engine's intensity only removes the sun. Past 1 the shade uniform (tickShading) darkens
-  // the fill, which is what makes the shadow read on the road.
-  sun.shadow.intensity = Math.min(1, Math.max(0, T.SHADOW))
-  if (!sun.castShadow) return
-  const reach = Math.max(20, T.SHADOW_REACH, T.SHADOW_CANOPY >= 0.5 ? T.SHADOW_CANOPY_REACH : 0)
-  const dist = reach * 2.2
-  const cam = sun.shadow.camera
-  cam.left = -reach
-  cam.right = reach
-  cam.top = reach
-  cam.bottom = -reach
-  cam.near = Math.max(1, dist - reach * 1.2)
-  cam.far = dist + reach * 1.4
-  cam.updateProjectionMatrix()
-  sun.target.position.set(camera.position.x, camera.position.y - 1.2, camera.position.z)
-  sun.position.copy(sun.target.position).addScaledVector(lastSunDir, dist)
-  sun.target.updateMatrixWorld()
+  cascades.dir.copy(lastSunDir)
+  cascades.settings.count = Math.max(1, Math.min(4, T.SHADOW_CASCADES))
+  cascades.settings.tile = Math.max(512, Math.min(renderer.capabilities.maxTextureSize / 2, T.SHADOW_TILE))
+  cascades.settings.strength = Math.min(1, Math.max(0, T.SHADOW))
+  setSceneShadow(sun)
+  if (!sun.castShadow) {
+    sun.position.copy(sun.target.position).addScaledVector(lastSunDir, 1000)
+    return
+  }
+  // the world streams in for minutes after the first walk, and what arrives has to cast as well
+  const now = performance.now()
+  if (site && now - lastArmed > 700) {
+    lastArmed = now
+    armShadows(site.group)
+  }
 }
 
-const SHADOW_CAST = new Set(['buildings', 'near-trees', 'car', 'traffic'])
+const SHADOW_CAST = new Set(['buildings', 'near-trees', 'car', 'traffic', 'furniture', 'props', 'street', 'streetkit', 'signals', 'poles', 'signs', 'power', 'barriers', 'bridges', 'fences', 'landmarks', 'structures', 'placements', 'rocks'])
 const SHADOW_RECEIVE = new Set(['road', 'terrain', 'water', 'buildings', 'near-trees', 'strip'])
 
-const shadeMats = new WeakSet<THREE.Material>()
-
-/**
- * Every standard material that has taken the FAKE-lamp flood (retro.ts). One walk here wires the
- * whole built world — the road and the verge signed up at their own factories, but buildings,
- * poles, kerbs, signs and the odds and ends are made in a dozen modules, and this is the one place
- * that already sees all of them.
- */
-const floodMats = new WeakSet<THREE.Material>()
 
 /** Mark the meshes that should cast or catch the sun. A card, a blade and a field do neither. */
 function armShadows(root: THREE.Object3D) {
@@ -3553,20 +3556,6 @@ function armShadows(root: THREE.Object3D) {
     // a regrown tree and the shadow cards bring their own depth material. Overwriting it with the
     // shared one is what made a tree-detail change stop casting.
     if (cast && !mesh.customDepthMaterial) mesh.customDepthMaterial = linearShadowDepth
-    if (!mesh.material) return
-    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      const std = m as THREE.MeshStandardMaterial
-      // the FAKE-lamp fallback (retro.ts): every standard material answers the analytic flood,
-      // shadow receiver or not — buildings, poles, kerbs and signs are the point of it
-      if (std.isMeshStandardMaterial && !floodMats.has(m)) {
-        floodMats.add(m)
-        chainCompile(std, injectFloodLamp, 'flood-lamp')
-      }
-      if (!receive) continue
-      if (shadeMats.has(m)) continue
-      shadeMats.add(m)
-      if (std.isMeshStandardMaterial) chainCompile(std, injectShade, 'shade')
-    }
   })
 }
 
@@ -3616,6 +3605,67 @@ function cloudWind(headingDeg: number, speed: number, base: number, out: THREE.V
 const cirrusWind = new THREE.Vector2()
 const cumulusWind = new THREE.Vector2()
 
+/** the air for this sun, kept until the sun or the haze has moved enough to see */
+let air: { model: SkyModel; el: number; mie: number } | null = null
+function airNow(el: number, mie: number): SkyModel {
+  if (!air || Math.abs(air.el - el) > (el < 12 ? 0.08 : 0.25) || Math.abs(air.mie - mie) > 0.04) air = { model: computeSky(el, mie), el, mie }
+  return air.model
+}
+/** how much of the light on level ground goes back up: grass, asphalt and roofs, on average */
+const BOUNCE = [0.13, 0.125, 0.085]
+
+/**
+ * THE DAYLIGHT, in the renderer's units, from the computed air (visuals/atmosphere.ts).
+ *
+ * The exposure is folded into the light here rather than put on the camera: the scene is full of
+ * things with their own brightness (windows, lamps, signals, the HUD's map) that were set against
+ * a day whose sunlit white is about 1. So the total on level ground is scaled to that, less a
+ * share as the sun drops (an eye adapts, but not all the way), and the RATIO between sun and sky,
+ * which is what gives a scene its shape, is left exactly as the air makes it.
+ */
+function daylight(el: number, overcast: number, tint: THREE.Color) {
+  const m = airNow(el, 3.6 + 1.6 * overcast)
+  const sinEl = Math.max(0, Math.sin((el * Math.PI) / 180))
+  const total = [0, 1, 2].map((c) => m.sun[c] * sinEl + m.sky[c])
+  const lum = Math.max(1e-5, luminance(total))
+  // the camera's white balance: most of the way to neutral at midday, none at sunset
+  const wbAmt = 0.6 * THREE.MathUtils.smoothstep(el, 3, 28)
+  const level = Math.min(1.08, Math.pow(lum / 0.5, 0.34)) * (1 - 0.3 * overcast)
+  const k = (level * Math.PI) / lum
+  const gain = total.map((t) => k * Math.pow(lum / Math.max(1e-5, t), wbAmt))
+  const grey = (level * 0.8) as number
+  const tl = Math.max(0.05, luminance([tint.r, tint.g, tint.b]))
+  const cloudy = [tint.r, tint.g, tint.b].map((c) => (c / tl) * grey)
+  const mix = (a: number, b: number, t: number) => a + (b - a) * t
+  const table = new Float32Array(m.table.length)
+  for (let i = 0; i < table.length; i += 3) {
+    let r = mix(m.table[i] * gain[0], cloudy[0], overcast)
+    let g = mix(m.table[i + 1] * gain[1], cloudy[1], overcast)
+    let b = mix(m.table[i + 2] * gain[2], cloudy[2], overcast)
+    if (T.SKY_DAY_SAT !== 1 || T.SKY_DAY_VAL !== 1) {
+      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+      r = Math.max(0, l + (r - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
+      g = Math.max(0, l + (g - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
+      b = Math.max(0, l + (b - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
+    }
+    table[i] = r; table[i + 1] = g; table[i + 2] = b
+  }
+  const rgb = (v: ArrayLike<number>, over: number) => new THREE.Color(mix(v[0] * gain[0], cloudy[0] * over, overcast), mix(v[1] * gain[1], cloudy[1] * over, overcast), mix(v[2] * gain[2], cloudy[2] * over, overcast))
+  const through = 1 - 0.94 * overcast
+  /** the sun's irradiance, square on */
+  const sunE = new THREE.Color(m.sun[0] * gain[0] * through, m.sun[1] * gain[1] * through, m.sun[2] * gain[2] * through)
+  const skyE = rgb(m.sky, Math.PI)
+  // the light in the shade is not clear-sky blue alone: a third of the sky is lit cloud, and what
+  // the sunlit ground and walls throw back is warm
+  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), 0.5 * (1 - overcast)).multiplyScalar(1.35)
+  const ground = new THREE.Color(
+    (BOUNCE[0] * (sunE.r * sinEl + skyE.r)) / Math.PI,
+    (BOUNCE[1] * (sunE.g * sinEl + skyE.g)) / Math.PI,
+    (BOUNCE[2] * (sunE.b * sinEl + skyE.b)) / Math.PI,
+  )
+  return { table, sunE, skyE, ground, zenith: rgb(m.zenith, 1), horizonSun: rgb(m.horizonSun, 1), horizonAway: rgb(m.horizonAway, 1) }
+}
+
 function applySky(s: Season, env = true) {
   const look = styled(LOOK[s], style)
   const def = STYLE[style]
@@ -3633,6 +3683,10 @@ function applySky(s: Season, env = true) {
   // These mixes happen in the renderer's LINEAR working space (three converts on setHex), so a
   // mix of 0.92 toward a dark blue still reads as a mid slate once it is written back out to
   // sRGB. The numbers are chosen against what the screen shows, not against the arithmetic.
+  /** a style that paints its own sky keeps the palettes below; the realistic day is computed */
+  const painted = !!def.sky
+  const air = daylight(sunAt.el, w.skyMix, w.skyTint)
+  const dayMix = painted ? 0 : day
   const NIGHT_SKY = nightSkyColor(new THREE.Color())
   const DUSK = shiftHsv(new THREE.Color(0xe8a765), T.SKY_SUNSET_HUE, T.SKY_SUNSET_SAT, T.SKY_SUNSET_VAL)
   const SUNSET = shiftHsv(new THREE.Color(0xff6b2a), T.SKY_SUNSET_HUE, T.SKY_SUNSET_SAT, T.SKY_SUNSET_VAL)
@@ -3641,13 +3695,16 @@ function applySky(s: Season, env = true) {
   const sky = dayBase.lerp(w.skyTint, w.skyMix).lerp(DUSK, Math.min(0.9, golden * 0.45 * T.SUNSET_BOLD)).lerp(NIGHT_SKY, night * 0.985)
   ;(scene.background as THREE.Color).copy(sky)
   ;(scene.fog as THREE.FogExp2).color.copy(sky)
-  ;(scene.fog as THREE.FogExp2).density = look.fog * w.fogScale
+  // per metre, through Beer's law (aerialfog.ts): 0.06 of a kilometre's light on a clear autumn day
+  ;(scene.fog as THREE.FogExp2).density = look.fog * w.fogScale * 2.2
   // the dome reads the same two inputs: the season's blue overhead, the fog colour at the horizon,
   // the weather's cover — a clear day is a third cumulus, an overcast one (skyMix ~0.9) is shut
   // the sun is a direction now, not a fixed corner of the sky; the light is 3 km out along it so
   // shadows and specular agree with the disc the dome draws
-  sun.position.copy(sunAt.dir).multiplyScalar(5000)
-  lastSunDir.copy(sunAt.dir)
+  // once it is down, the lamp is the moon: it stands where the moon does and throws its shadows
+  const lampDir = sunAt.el < -4 && sunAt.moon.y > 0.05 ? sunAt.moon : sunAt.dir
+  lastSunDir.copy(lampDir)
+  if (lastSunDir.y < 0.02) lastSunDir.y = 0.02
   if (lastSunDir.lengthSq() > 1e-8) lastSunDir.normalize()
   // the fill stays low even at noon, and drops out once the real sun is already oblique
   {
@@ -3674,19 +3731,35 @@ function applySky(s: Season, env = true) {
   const attenAmt = THREE.MathUtils.lerp(T.SKY_DAY_ATTEN, T.SKY_NIGHT_ATTEN, night)
   const attenSlope = THREE.MathUtils.lerp(T.SKY_DAY_ATTEN_SLOPE, T.SKY_NIGHT_ATTEN_SLOPE, night)
   const horizonFog = sky.clone().lerp(atten, attenAmt)
+  horizonFog.lerp(air.horizonAway, dayMix)
   ;(scene.background as THREE.Color).copy(horizonFog)
   ;(scene.fog as THREE.FogExp2).color.copy(horizonFog)
   const skySunColour = look.sun.colour.clone().lerp(SUNSET, Math.min(0.95, golden * 0.8 * T.SUNSET_BOLD))
   const skyHaze = Math.min(1, 0.35 + w.skyMix * 0.6)
   // the far field fades into this same sky (visuals/aerialfog.ts)
-  setAerialSky({ zenith, horizon: sky, haze: skyHaze, atten, attenSlope, attenAmt, sunDir: sunAt.dir, sunColour: skySunColour }, T.AERIAL_SUN_GLOW)
+  setAerialSky({
+    zenith: zenith.clone().lerp(air.zenith, dayMix),
+    horizon: sky.clone().lerp(air.horizonAway, dayMix),
+    haze: skyHaze,
+    atten: sky.clone().lerp(air.horizonSun, dayMix),
+    attenSlope,
+    attenAmt,
+    sunDir: sunAt.dir,
+    sunColour: painted ? skySunColour : air.sunE.clone().multiplyScalar(day / Math.PI),
+  }, T.AERIAL_SUN_GLOW * (1 - w.skyMix))
+  const inPi = 1 / Math.PI
   skyDome.set({
+    table: air.table,
+    tableMix: dayMix,
+    cloudSun: air.sunE.clone().multiplyScalar(inPi),
+    cloudSky: air.skyE.clone().multiplyScalar(inPi),
+    ground: painted ? sky.clone().multiplyScalar(0.5) : air.ground.clone().multiplyScalar(day).add(NIGHT_SKY.clone().multiplyScalar(night * 0.5)),
     zenith,
     horizon: sky,
     cover: skyCover,
     haze: skyHaze,
     sunDir: sunAt.dir,
-    sunColour: skySunColour,
+    sunColour: painted ? skySunColour : skySunColour.clone().lerp(air.sunE.clone().multiplyScalar(inPi), dayMix),
     night,
     // the dome's procedural stars are the FALLBACK: a hash has no Orion in it, so once the real
     // catalogue is loaded the dome draws none and `stars.ts` owns them
@@ -3709,6 +3782,14 @@ function applySky(s: Season, env = true) {
   // overcast: the sun goes down and the sky comes up, which is what a grey day actually is
   const moonlight = T.MOON_LIGHT * sunAt.phase * moonUp
   sun.intensity = look.sun.intensity * (1 - 0.72 * w.skyMix) * (day + night * moonlight)
+  if (!painted) {
+    // irradiance: three wants a colour and a strength, and the panel reads both
+    const night3 = sun.color.clone().multiplyScalar(look.sun.intensity * night * moonlight)
+    const e = air.sunE.clone().multiplyScalar(day).add(night3)
+    const peak = Math.max(1e-4, e.r, e.g, e.b)
+    sun.color.copy(e).multiplyScalar(1 / peak)
+    sun.intensity = peak
+  }
   rake.color.copy(sun.color)
   rake.intensity = sun.intensity * 0.42 * THREE.MathUtils.smoothstep(sunAt.el, 18, 50) * day * T.RAKE
   // at night the light comes from the whole sky, not from a lamp: the ambient carries it, cold and
@@ -3718,7 +3799,7 @@ function applySky(s: Season, env = true) {
   // genuinely pitch black (Rich, 2026-09-26); NIGHT_AMBIENT is the floor, and the moon adds to it.
   ambient.color.copy(look.ambient.sky).lerp(new THREE.Color(0x3d4f76), night)
   ambient.groundColor.copy(look.ambient.ground).lerp(new THREE.Color(0x141b2b), night)
-  ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * (day + night * (T.NIGHT_AMBIENT + 1.2 * moonlight))
+  ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * ((painted ? day : 0) + night * (T.NIGHT_AMBIENT + 1.2 * moonlight))
   // and the image-based half: the sky itself, as an environment map. Its intensity carries the
   // night floor, so what lights the car at midnight is a dark blue sky with a moon in it rather
   // than a grey constant.
@@ -3727,11 +3808,16 @@ function applySky(s: Season, env = true) {
   site?.setLight(
     Math.max(0.03, day + night * (T.NIGHT_AMBIENT * 1.1 + 1.6 * moonlight)) * Math.max(0.05, T.AMBIENT_GAIN),
     new THREE.Color(1, 1, 1).lerp(new THREE.Color(0x7f93c4), night * 0.85),
-    sunAt.dir,
+    lastSunDir,
   )
-  // the grass blades receive the sun's shadow; they light themselves, so they need the light
-  // itself (for its depth map), not just the direction the shade uniform carries
-  site?.grass?.setSunShadow(sun)
+  {
+    // the same light for the shaders that do their own (visuals/scenelight.ts), as radiance off white
+    const gain = Math.max(0.05, T.AMBIENT_GAIN) * T.SKY_LIGHT
+    const hemi = ambient.intensity * inPi
+    const up = air.skyE.clone().multiplyScalar(inPi * (painted ? 0 : day) * 1.15).add(ambient.color.clone().multiplyScalar(hemi)).multiplyScalar(gain)
+    const down = air.ground.clone().multiplyScalar(painted ? 0 : day).add(ambient.groundColor.clone().multiplyScalar(hemi)).multiplyScalar(gain)
+    setSceneLight({ sunDir: lastSunDir, sun: sun.color.clone().multiplyScalar(sun.intensity * inPi), sky: up, side: up.clone().add(down).multiplyScalar(0.5), ground: down })
+  }
   baseAmbient = ambient.intensity
   baseEnv = T.SKY_LIGHT * (day + night * (T.NIGHT_AMBIENT * 1.2 + 1.5 * moonlight))
   applyCanopyShade(true)
@@ -4892,6 +4978,8 @@ function frame() {
      * so a fragment is only ever lit once.
      */
     flood.begin()
+    lightGrid.begin()
+    lightGrid.level = skyNight
     {
       const car = drive.car
       const level = car?.lampLevel ?? 0
@@ -4915,7 +5003,7 @@ function frame() {
       }
       if (Math.round(T.TRAFFIC_LIGHTS_MODE) === 2) traffic?.feedFlood(flood, camera.position, Math.max(0, Math.round(T.TRAFFIC_LIGHTS)))
     }
-    flood.end()
+    lightGrid.end(camera.position)
     fpMark('world')
     // wet tarmac mirrors the lamps that are on: a vertical streak from each one down to the camera
     const wetMarks: WetMark[] = []
@@ -4958,14 +5046,20 @@ function frame() {
   // same ones), read every frame so the F6 knobs are live; bloom and the puddle reflections are
   // passes, so a toggle rebuilds the chain and their knobs are read every frame
   {
-    const tm = T.TONEMAP >= 3 ? THREE.NeutralToneMapping : T.TONEMAP >= 2 ? THREE.AgXToneMapping : T.TONEMAP >= 1 ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping
+    const tm = T.TONEMAP >= 4 ? THREE.CustomToneMapping : T.TONEMAP >= 3 ? THREE.NeutralToneMapping : T.TONEMAP >= 2 ? THREE.AgXToneMapping : T.TONEMAP >= 1 ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping
     if (tm !== toneMappingApplied) {
       renderer.toneMapping = tm
       toneMappingApplied = tm
     }
     renderer.toneMappingExposure = T.EXPOSURE
   }
-  if (site && ((T.SSR > 0) !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
+  if (site && ((T.SSR > 0) !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null) || (T.GI_SLICES > 0) !== (giPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
+  if (giPass) {
+    giPass.settings.slices = T.GI_SLICES
+    giPass.settings.steps = T.GI_STEPS
+    giPass.settings.radius = T.GI_RADIUS
+    giPass.settings.bounce = T.GI_BOUNCE
+  }
   if (bloomPass) {
     bloomPass.strength = T.BLOOM
     bloomPass.radius = T.BLOOM_RADIUS
@@ -5205,6 +5299,8 @@ registerBridgeContext({
    */
   assist: (dt = 1 / 60) => holdToTrack(drive.car, dt),
 
+  /** the lamps in the grid (visuals/lightgrid.ts) */
+  lightGrid,
   get perfMeter() {
     return perfMeter
   },
