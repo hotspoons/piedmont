@@ -1366,6 +1366,8 @@ async function loadSite(slug: string) {
     /** the analytic lamp pool (retro.ts), for probes of the FAKE lighting path */
     flood,
     /** every lamp that is not the sun (visuals/lightgrid.ts): `setGroup(key, lamps)`, `stats` */
+    /** the detail level in force and the resolution `auto` has settled on; `use` tries one without saving it */
+    detail: { now: detailNow, pixels, use: (v: Detail) => { applyDetail(tuneUI, v, false, true); return v } },
     lightGrid,
     /** the shadow cascades and the bounced-light pass, for a probe */
     cascades,
@@ -3673,7 +3675,7 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   const skyE = rgb(m.sky, Math.PI)
   // the light in the shade is not clear-sky blue alone: a third of the sky is lit cloud, and what
   // the sunlit ground and walls throw back is warm
-  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), 0.5 * (1 - overcast)).multiplyScalar(1.35)
+  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), 0.68 * (1 - overcast)).multiplyScalar(1.35)
   const ground = new THREE.Color(
     (BOUNCE[0] * (sunE.r * sinEl + skyE.r)) / Math.PI,
     (BOUNCE[1] * (sunE.g * sinEl + skyE.g)) / Math.PI,
@@ -5331,8 +5333,6 @@ registerBridgeContext({
   assist: (dt = 1 / 60) => holdToTrack(drive.car, dt),
 
   /** the lamps in the grid (visuals/lightgrid.ts) */
-  /** the detail level in force and the resolution `auto` has settled on; `use` tries one without saving it */
-  detail: { now: detailNow, pixels, use: (v: Detail) => { applyDetail(tuneUI, v, false, true); return v } },
   lightGrid,
   get perfMeter() {
     return perfMeter
