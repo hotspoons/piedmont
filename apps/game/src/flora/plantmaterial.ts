@@ -10,7 +10,7 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import type { BarkKind } from './bark'
 import { barkSheet } from './bark'
 import type { LeafSheet } from './leafatlas'
-import { DITHER_GLSL, LOD_GLSL, lodUniforms } from './lodmath'
+import { DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
 import { PALETTE_GLSL, paletteTexture } from './palette'
 
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }
@@ -26,7 +26,7 @@ export const plantUniforms = {
   /** how strongly the baked crown occlusion counts */
   uPlantOcc: { value: 1 },
   /** share of the leaves still on deciduous trees is per material; this is the instance spread of turning */
-  uPlantTurn: { value: 0.35 },
+  uPlantTurn: { value: 0.7 },
 }
 
 const VERT_PARS = /* glsl */ `
@@ -136,9 +136,11 @@ export interface PlantMaterials {
   bark: { map: THREE.DataTexture; aux: THREE.DataTexture }
 }
 
-export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, height: number, barkSize = 512): PlantMaterials {
+export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, height: number, barkSize = 512, lod?: LodTuning): PlantMaterials {
   const wood = barkSheet(bark, barkSize)
   const own = { uPlantHeight: { value: height }, uPlantShare: { value: 1 }, uRow: { value: row } }
+  // small plants have a rule of their own: they thin and melt into the ground, not into a card
+  if (lod) Object.assign(own, { uLodA: { value: [lod.full, lod.thin, lod.least, 0] }, uLodB: { value: [lod.swapHi, lod.swapLo] } })
   const leafU = { uSheet: { value: sheet.map }, uSheetAux: { value: sheet.aux } }
   const woodU = { uSheet: { value: wood.map }, uSheetAux: { value: wood.aux } }
 
@@ -161,7 +163,7 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
         vec4 sheet = texture2D(uSheet, vPUv);
         plantAux = texture2D(uSheetAux, vPUv);
         diffuseColor.a = sheet.a;
-        float turn = leafTurn(sheet.g, vPlant.y, vPlant.x) + (vPlant.w - 0.5) * uPlantTurn;
+        float turn = leafTurn(sheet.g, vPlant.y, vPlant.x) + (vPlant.w - 0.62) * uPlantTurn;
         diffuseColor.rgb = plantColour(uRow, turn, sheet.b, sheet.r, 0.0);
         leafThin = plantAux.b;
       `)

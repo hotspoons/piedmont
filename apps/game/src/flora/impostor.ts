@@ -248,7 +248,7 @@ export class PlantImpostors {
           float inv = 1.0 / max(m.a, 1e-3);
           vec3 f = clamp(m.rgb * inv, 0.0, 1.0);
           a *= inv;
-          float turn = f.g + (vImp.y - 0.5) * uPlantTurn;
+          float turn = f.g + (vImp.y - 0.62) * uPlantTurn;
           diffuseColor.rgb = mix(plantColour(vImp.x, 0.0, 0.0, f.r, f.g), plantColour(vImp.x, turn, 1.0, f.r, 0.0), f.b);
           leafThin = f.b * 0.8;
           impNormal = normalize((viewMatrix * vec4(n + vec3(0.0, 1e-4, 0.0), 0.0)).xyz);

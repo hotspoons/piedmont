@@ -138,7 +138,7 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
     const foot = stems > 1 ? new THREE.Vector3(Math.cos(az0) * f.trunk * 1.6, 0, Math.sin(az0) * f.trunk * 1.6) : new THREE.Vector3()
     const tall = H * (stems > 1 ? 0.78 + 0.2 * rnd() : 1)
     const straight = f.palm || f.fork >= 1
-    const trunk = sweep(foot.clone().setY(-0.25), new THREE.Vector3(Math.cos(az0) * lean, 1, Math.sin(az0) * lean), tall * (f.palm ? 1 : 0.97) + 0.25, straight ? 22 : 20, f.trunk * 1.12, f.palm ? f.trunk * 0.8 : f.trunk * 0.07, f.gnarl * (f.palm ? 0.03 : f.fork >= 0.85 ? 0.014 : 0.07), f.fork >= 0.85 ? 0.9 : 0.25, f.palm ? 1 : 0.82)
+    const trunk = sweep(foot.clone().setY(-0.7), new THREE.Vector3(Math.cos(az0) * lean, 1, Math.sin(az0) * lean), tall * (f.palm ? 1 : 0.97) + 0.7, straight ? 22 : 20, f.trunk * 1.12, f.palm ? f.trunk * 0.8 : f.trunk * 0.07, f.gnarl * (f.palm ? 0.03 : f.fork >= 0.85 ? 0.014 : 0.07), f.fork >= 0.85 ? 0.9 : 0.25, f.palm ? 1 : 0.82)
     // a stem that forks hands most of its wood to the limbs there
     if (!straight) for (const r of trunk) { const t = r.p.y / tall; if (t > f.fork) r.r *= 1 - 0.5 * Math.min(1, (t - f.fork) / 0.14) }
     branches.push({ rings: trunk, segs: Math.max(7, Math.round(16 * detail)), rank: 0, level: 0, flex: 0.05 })
@@ -156,7 +156,7 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
       az += f.whorl ? (Math.PI * 2) / f.whorl + pm(0.35) + (i % f.whorl === 0 ? 0.6 : 0) : 2.39996 + pm(0.45)
       // limbs leave a forking stem below the crown they fill, and an upright stem level with it
       const yb = straight ? y0 + (H * 0.98 - y0) * u : y0 * 0.82 + (H * Math.max(f.fork + 0.12, 0.6) - y0 * 0.82) * u
-      const from = at(trunk, Math.min(0.97, (yb + 0.25) / (tall + 0.25)))
+      const from = at(trunk, Math.min(0.97, (yb + 0.7) / (tall + 0.7)))
       const ang = ((f.angle[0] + (f.angle[1] - f.angle[0]) * u) * Math.PI) / 180 + pm(0.13)
       const dir = new THREE.Vector3(Math.cos(az) * Math.sin(ang), Math.cos(ang), Math.sin(az) * Math.sin(ang))
       // walk out until the envelope is met: that is how long this limb is
@@ -343,7 +343,7 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
     const round = Math.max(1, Math.round((b.rings[0].r * 6.28) / 0.9))
     let along = rnd()
     // extra rings through the flare
-    const rings = b.level === 0 ? [0, 0.1, 0.22, 0.4, 0.7].map((q) => at(b.rings, ((q * flareH * 1.6 + 0.25) / (H + 0.25)))).concat(b.rings.filter((r) => r.p.y > flareH * 1.7)) : b.rings
+    const rings = b.level === 0 ? [0, 0.1, 0.22, 0.4, 0.7].map((q) => at(b.rings, ((q * flareH * 1.6 + 0.7) / (H + 0.7)))).concat(b.rings.filter((r) => r.p.y > flareH * 1.7)) : b.rings
     if (b.level === 0) rings.unshift(b.rings[0])
     rings.forEach((r, i) => {
       if (i) along += r.p.distanceTo(rings[i - 1].p) / 0.9

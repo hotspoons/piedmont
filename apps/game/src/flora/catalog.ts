@@ -173,6 +173,7 @@ export function forestForm(f: TreeForm): TreeForm {
     fork: conifer ? 1 : Math.max(f.fork, 0.62),
     limbs: Math.round(f.limbs * (conifer ? 0.8 : 1)),
     angle: [f.angle[0] * 0.82, f.angle[1] * 0.9],
+    gnarl: f.gnarl * 0.55,
     lift: f.lift + 0.25,
     cards: Math.round(f.cards * 0.62),
     stubs: (f.stubs ?? 0) + 5,

@@ -21,6 +21,7 @@ import { loadBakedTexture } from '../assets/textures'
 import { DATA_BASE, decodeHeights, decodeScalar, loadImage, loadVectorTile, vectorTileCacheSize, type Layer, type Manifest, type Structure, bilinear } from './site'
 import { NearTrees, type TreeRecord } from './trees'
 import { PlantImpostors } from '../flora/impostor'
+import { FLOOR_PARS, FloorMap, Undergrowth } from '../flora/undergrowth'
 import { Grass } from './grass'
 import { siteLook, type Season } from '../visuals/season'
 import { GRASS_TYPES, GROUND_COVER, floorTexture, latLonOf, siteCover } from './groundcover'
@@ -766,6 +767,8 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   }
   // the coarse terrain takes the settled layer as well, or snow stops at the strip's rim
   const terrainWeather = accumUniforms()
+  /** leaf litter under the crowns (flora/undergrowth.ts), which an air photo can only show as treetops */
+  const forestFloorMap = new FloorMap(floorTexture(cover.floor))
   /** one object shared by every terrain material: a style's hold on the photo (0 as shot, 1 grey) */
   const terrainDesat = { value: STYLE[initialStyle].desaturate }
   /**
@@ -789,7 +792,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     m.userData.lodTint = lodTint
     m.userData.lodOn = lodOn
     m.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, terrainWeather)
+      Object.assign(shader.uniforms, terrainWeather, forestFloorMap.uniforms)
       shader.uniforms.uBare = { value: bare }
       shader.uniforms.uDesat = terrainDesat
       shader.uniforms.uLodTint = { value: lodTint }
@@ -804,14 +807,14 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
         .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}`)
+        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}`)
         // a placeholder tile past the overview's edge carries the (-1, -1) uv sentinel: bare ground
         // there, not the overview's last row stretched across the rim; then the style's
         // desaturation of the photo (the material colour, the ground tint, multiplies after).
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
+        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = forestFloor(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.
@@ -3192,6 +3195,16 @@ if (uLodOn > 0.5) {
     group.add(grass.mesh)
     grassRef = grass
 
+    const under = new Undergrowth({
+      ground: groundNear,
+      canopy: canopyAt,
+      road: (x, z) => { if (clearPolys.length && clearedAt(x, -z)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
+      zone: zoneAtWorld,
+      cover: (x, y) => flora?.at(x, y)?.ground ?? null,
+    }, lite)
+    under.setSeason(look(currentSeason), currentSeason)
+    group.add(under.group)
+
     // --- crop fields ---------------------------------------------------------------------------
     // Two sources, as main's 009 sets out: OSM farmland rings from the bake, and the editor's
     // authored `cover: 'crop'` areas, which win where they overlap because a person looked.
@@ -3548,6 +3561,10 @@ if (uLodOn > 0.5) {
         nearPerf.treesNear = nb - na
         nearPerf.treesFar = nc - nb
         nearPerf.treesShadow = n1 - nc
+        under.density = T.UNDERGROWTH
+        under.group.visible = T.UNDERGROWTH > 0
+        if (T.UNDERGROWTH > 0) under.update(eye, scaledMs(T.UNDERGROWTH_MS))
+        forestFloorMap.update(eye, canopyAt)
         grass.update(eye, fwd, pitch)
         grass.tick(time)
         const n2 = performance.now()
@@ -3632,6 +3649,7 @@ if (uLodOn > 0.5) {
       // drier or greener this place is than the piedmont the four palettes were drawn against
       const lk = look(season)
       near.setSeason(lk, season)
+      under.setSeason(lk, season)
       grass.setLook(lk)
       crops?.setSeason(season)
       for (const st of liveStrips) {
