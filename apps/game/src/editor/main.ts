@@ -1375,6 +1375,8 @@ function editorGround() {
     // resident here), and a tile drawn ahead of the underlay let the underlay win the depth test
     // wherever its coarser surface stood higher — the same camouflage by another route
     ov.renderOrder = -1000
+    // and whole: it lies under tiles that may be hidden, so it is not cut to them here
+    ;(m.userData.sheetMine as { value: number }).value = -1
   }
   ov.visible = true
   // every frame, not every few: a tile drawn even once before its photo compiles its bare program
@@ -1393,6 +1395,7 @@ function gameGround() {
   if (!site) return
   ;(site.terrain.material as THREE.Material).depthWrite = true
   site.terrain.renderOrder = 0
+  ;((site.terrain.material as THREE.Material).userData.sheetMine as { value: number }).value = 0
   const pyr = site.group.children.find((o) => o.type === 'Group' && o.name === 'terrain')
   for (const t of pyr?.children ?? []) t.visible = true
 }

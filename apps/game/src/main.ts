@@ -2955,9 +2955,20 @@ let worldPoints: PointsDoc = { ...EMPTY_POINTS, points: [] }
 function startPose(): { x: number; z: number; yaw: number; point: Point | null } {
   const pt = startOf(worldPoints, level?.start)
   if (pt) return { x: pt.at[0], z: -pt.at[1], yaw: -(pt.yaw_deg * Math.PI) / 180, point: pt }
-  const p = site!.spineAt(site!.manifest.spine.photo_s)
-  const side = p.dir.clone().cross(up).multiplyScalar(1.83)
-  return { x: p.pos.x + side.x, z: p.pos.z + side.z, yaw: Math.atan2(p.dir.z, p.dir.x), point: null }
+  // the right-hand lane is where the asphalt is, not a fixed step from the survey line: that line can
+  // run down a median, or beside a road that has been smoothed since. Look along it for a spot with a
+  // car's width of pavement, nearest first.
+  const s0 = site!.manifest.spine.photo_s
+  const put = (ds: number, off: number) => {
+    const p = site!.spineAt(s0 + ds)
+    const side = p.dir.clone().cross(up).multiplyScalar(off)
+    return { x: p.pos.x + side.x, z: p.pos.z + side.z, yaw: Math.atan2(p.dir.z, p.dir.x), point: null }
+  }
+  for (const room of [2.6, 1.3]) for (const ds of [0, 8, -8, 16, -16, 30, -30, 50, -50, 80, -80]) for (const off of [1.83, 2.8, 4, 5.5, 7.5, 10, 0.5]) {
+    const at = put(ds, off)
+    if (site!.edgeDistance(at.x, at.z) < -room && !site!.treesNear(at.x, at.z, 3).length) return at
+  }
+  return put(0, 1.83)
 }
 
 /** the height a point is at: the ground here, lifted, or an absolute height */
