@@ -188,6 +188,8 @@ export interface Branch {
   profile?: { s: number[]; road_z: number[] } | null
   structures?: Structure[] | null
   dead_ends?: DeadEnd[] | null
+  /** the lane count of the narrower way that carries this one on past its start / its end */
+  end_lanes?: (number | null)[]
 }
 
 export interface Manifest {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { laneEnds } from '../src/world/props'
 import { NodeRoads, byPrecedence } from '../src/world/junctionrank'
 
 const road = (id: string, highway: string, length_m: number, ...nodes: number[]) => ({ br: { id, highway, length_m, junctions: nodes.map((node) => ({ node, with: ['Crain Highway'] })) } })
@@ -24,5 +25,18 @@ describe('the road that gives way in height at a shared node', () => {
     const a = road('a', 'service', 5).br, b = road('b', 'service', 5).br
     expect(byPrecedence(a, b)).toBeLessThan(0)
     expect(byPrecedence(b, a)).toBeGreaterThan(0)
+  })
+})
+
+describe('a road that runs on into a narrower one', () => {
+  it('narrows to it at the shared end and is its own width away from it', () => {
+    const at = laneEnds(3, [null, 2], () => 500)
+    expect(at(0)).toBe(3)
+    expect(at(400)).toBe(3)
+    expect(at(500)).toBe(2)
+    expect(at(485)).toBeGreaterThan(2)
+    expect(at(485)).toBeLessThan(3)
+    expect(laneEnds(2, [3, null], () => 500)(0)).toBe(2)
+    expect(laneEnds(3, null, () => 500)(500)).toBe(3)
   })
 })

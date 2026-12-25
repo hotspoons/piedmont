@@ -227,6 +227,17 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground: boolean 
 }
 
 /**
+ * Put three's clear colour back after a raw `gl.clearColor`. Three caches the last one it set and skips
+ * a repeat, so it is given another first. Never by asking GL what it was: a `getParameter` waits
+ * for the GPU to finish everything it has been sent, 60 ms on a busy frame, five times a second at speed.
+ */
+function restoreClear(r: THREE.WebGLRenderer, color: THREE.Color, alpha: number): void {
+  r.setClearColor(OTHER, alpha > 0.5 ? 0.25 : 0.75)
+  r.setClearColor(color, alpha)
+}
+const OTHER = new THREE.Color(0.123, 0.456, 0.789)
+
+/**
  * Orthographic pavement mask for the neighbourhood around the eye. Refreshed as the eye moves
  * and as new road meshes arrive. The main camera never sees this pass.
  */
@@ -351,7 +362,6 @@ export class RoadCover {
     const prevAuto = r.autoClear
     const prevShadow = r.shadowMap.autoUpdate
     const gl = r.getContext()
-    const prevClear = gl.getParameter(gl.COLOR_CLEAR_VALUE) as Float32Array
     try {
       r.shadowMap.autoUpdate = false
       r.autoClear = false
@@ -366,8 +376,6 @@ export class RoadCover {
         r.setRenderTarget(t)
         gl.clearColor(9999, 9999, 0, 1)
         gl.clear(gl.COLOR_BUFFER_BIT)
-        // three caches the clear colour, so a raw one has to be put back raw
-        gl.clearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3])
         for (const root of roots) r.render(root, c)
       }
       if (far) {
@@ -378,7 +386,7 @@ export class RoadCover {
       rect.set(eye.x - GROUND_HALF, eye.z - GROUND_HALF, 1 / (2 * GROUND_HALF), 1)
     } finally {
       r.setRenderTarget(prevTarget)
-      r.setClearColor(prevColor, prevAlpha)
+      restoreClear(r, prevColor, prevAlpha)
       r.autoClear = prevAuto
       r.shadowMap.autoUpdate = prevShadow
       for (const s of swapped) s.mesh.material = s.material
@@ -448,7 +456,7 @@ export class RoadCover {
       roadClipUniforms.uRoadCoverOn.value = 1
     } finally {
       this.renderer.setRenderTarget(prevTarget)
-      this.renderer.setClearColor(prevColor, prevAlpha)
+      restoreClear(this.renderer, prevColor, prevAlpha)
       this.renderer.autoClear = prevAuto
       this.renderer.shadowMap.autoUpdate = prevShadow
       for (const s of swapped) s.mesh.material = s.material
