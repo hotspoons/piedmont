@@ -784,6 +784,11 @@ export interface BarrierResult {
 export function buildBarriers(
   manifest: Manifest,
   groundAt: (x: number, z: number) => number | null,
+  /**
+   * Is this spot inside a carriageway that lies at this height? A fence line drawn straight over a
+   * street is a mapper's shortcut, or a gate left out: four posts stood across Pennsylvania Avenue.
+   */
+  onRoad: (x: number, z: number, y: number) => boolean = () => false,
 ): BarrierResult {
   const group = new THREE.Group()
   group.name = 'barriers'
@@ -808,6 +813,8 @@ export function buildBarriers(
       return { x, z, y: groundAt(x, z) ?? p[2] }
     })
     if (pts.length < 2) continue
+    // a guard rail is a road's own, and stands at its edge or on its deck
+    const gap = pts.map((p) => run.kind !== 'guard_rail' && onRoad(p.x, p.z, p.y))
 
     // height: OSM's where it had one, scaled by the knob. A guard rail keeps its beam profile and
     // only its posts grow; a wall or a hedge scales bodily.
@@ -825,7 +832,7 @@ export function buildBarriers(
       const px = -dz / l
       const pz = dx / l
       const here = prof.map((q) => [pts[i].x + px * q.out, pts[i].y + q.y, pts[i].z + pz * q.out, px, pz, c.r, c.g, c.b])
-      if (i > 0) {
+      if (i > 0 && !gap[i] && !gap[i - 1]) {
         b.chunks.strip(ring, here)
         st.metres += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
       }
@@ -841,7 +848,8 @@ export function buildBarriers(
         const dz = pts[i].z - pts[i - 1].z
         const seg = Math.hypot(dx, dz)
         const yaw = Math.atan2(dx, dz)
-        for (let t = spec.postEvery - carried; t < seg; t += spec.postEvery) {
+        for (let t = spec.postEvery - carried; t <= seg + 1e-6; t += spec.postEvery) { // a post ON a vertex counts: at 2 m on 2 m no rail had any
+          if (gap[i] || gap[i - 1]) continue
           const u = t / seg
           b.posts.push({
             x: pts[i - 1].x + dx * u,
