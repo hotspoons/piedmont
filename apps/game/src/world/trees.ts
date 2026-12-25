@@ -17,7 +17,7 @@ import * as THREE from 'three'
 import { BY_ID, forestForm, SPECIES, type Species } from '../flora/catalog'
 import { MESH_SHADOW_BOX, type ImpostorSource } from '../flora/impostor'
 import { leafSheet, type LeafSheet } from '../flora/leafatlas'
-import { bucketFor, BUCKETS, JITTER, keepAt, lodView, meshShare, plantHash, publishLod, sphereSeen, swapDistance } from '../flora/lodmath'
+import { bucketFor, BUCKETS, JITTER, keepAt, lodView, meshShare, plantHash, publishLod, shadowKeep, shadowShare, sphereSeen, swapDistance } from '../flora/lodmath'
 import { draw, heaviest, idFor, regionFor, type Mix } from '../flora/mix'
 import { rampFor, writeRow } from '../flora/palette'
 import { plantMaterials, plantUniforms, type PlantMaterials } from '../flora/plantmaterial'
@@ -48,9 +48,15 @@ interface Variant {
   row: number
   plant: Plant
   materials: PlantMaterials
-  /** one draw a bucket: wood and leaves, sharing one buffer of matrices */
-  draws: { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; seen: number; all: number; cap: number }[]
+  /** one draw a bucket for the picture, and another for the sun, which sees other trees and fewer leaves */
+  draws: Draw[]
+  casts: Draw[]
 }
+/** wood and leaves, sharing one buffer of matrices */
+interface Draw { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; n: number; cap: number }
+
+/** what a caster wears in the picture, where it is never drawn: its own depth material does its work */
+const CASTER = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false })
 
 /** what an adjustment area's old leaf-kind words mean now */
 const OVERRIDE: Record<string, string[]> = { oak: ['white-oak', 'red-oak'], ash: ['red-maple', 'sweetgum'], aspen: ['tulip-poplar', 'aspen'], pine: ['loblolly-pine', 'virginia-pine', 'spruce'] }
@@ -125,8 +131,8 @@ export class NearTrees {
       const form = shaped(w.habit === 'forest' ? forestForm(s.form) : s.form)
       const plant = growPlant(form, s.twig.card * T.TREE_LEAF_SIZE, 11 + row * 7, Math.max(0.4, T.TREE_DETAIL), sheet.cover)
       const materials = plantMaterials(sheet, s.bark, row, plant.height, this.sheetSize / 2)
-      const v: Variant = { id: w.id, species: s, habit: w.habit, row, plant, materials, draws: [] }
-      for (let k = 0; k < BUCKETS.length; k++) v.draws.push(this.bucket(v, k, 24))
+      const v: Variant = { id: w.id, species: s, habit: w.habit, row, plant, materials, draws: [], casts: [] }
+      for (let k = 0; k < BUCKETS.length; k++) { v.draws.push(this.bucket(v, k, 24, false)); v.casts.push(this.bucket(v, k, 12, true)) }
       this.variants.push(v)
       await b.tick()
     }
@@ -135,7 +141,7 @@ export class NearTrees {
     return this
   }
 
-  private bucket(v: Variant, k: number, cap: number): Variant['draws'][number] {
+  private bucket(v: Variant, k: number, cap: number, casts: boolean): Draw {
     const matrices = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16)
     matrices.setUsage(THREE.DynamicDrawUsage)
     const make = (src: THREE.BufferGeometry, count: number, mat: THREE.Material, depth: THREE.Material, tag: string) => {
@@ -144,22 +150,22 @@ export class NearTrees {
       for (const [name, a] of Object.entries(src.attributes)) g.setAttribute(name, a)
       g.setIndex(src.index)
       g.setDrawRange(0, count)
-      const m = new THREE.InstancedMesh(g, mat, 0)
+      const m = new THREE.InstancedMesh(g, casts ? CASTER : mat, 0)
       m.instanceMatrix = matrices
       m.count = 0
       m.frustumCulled = false
-      m.castShadow = m.receiveShadow = true
+      m.castShadow = casts
+      m.receiveShadow = !casts
       m.customDepthMaterial = depth
-      m.name = `near-tree:${v.id}:${v.habit}:${tag}${k}`
+      m.name = `near-tree:${v.id}:${v.habit}:${casts ? 'cast-' : ''}${tag}${k}`
       this.group.add(m)
       return m
     }
-    const d = { wood: make(v.plant.wood, v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), seen: 0, all: 0, cap }
-    // the view draws the trees in it; the sun also sees the ones behind the eye, which stand after them
-    const down = Math.min(BUCKETS.length - 1, k + 1)
-    for (const [m, more, less] of [[d.wood, v.plant.woodPrefix[k], v.plant.woodPrefix[down]], [d.leaves, v.plant.leafPrefix[k], v.plant.leafPrefix[down]]] as const) {
-      m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera; m.count = o.right - o.left > MESH_SHADOW_BOX ? 0 : d.all; m.geometry.setDrawRange(0, less) }
-      m.onAfterShadow = () => { m.count = d.seen; m.geometry.setDrawRange(0, more) }
+    const d = { wood: make(v.plant.wood, v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), n: 0, cap }
+    // main.ts marks everything in this group as casting, so each of the two steps aside for the other
+    for (const m of [d.wood, d.leaves]) {
+      m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera; m.count = casts && o.right - o.left <= MESH_SHADOW_BOX ? d.n : 0 }
+      m.onAfterShadow = () => { m.count = casts ? 0 : d.n }
     }
     return d
   }
@@ -246,7 +252,7 @@ export class NearTrees {
     for (const v of this.variants) {
       const d = v.species.evergreen ? 1 : (look.leaves[v.species.leaf]?.density ?? 1)
       v.materials.own.uPlantShare.value = Math.max(0.001, d)
-      for (const b of v.draws) b.leaves.visible = d > 0.02
+      for (const b of [...v.draws, ...v.casts]) b.leaves.visible = d > 0.02
     }
     this.colour()
     return true
@@ -358,11 +364,11 @@ export class NearTrees {
   /** what is being drawn, for the probes */
   stats() {
     let seen = 0, all = 0, tris = 0, shadowTris = 0
-    for (const v of this.variants) v.draws.forEach((d, k) => {
-      seen += d.seen; all += d.all
+    for (const v of this.variants) for (let k = 0; k < BUCKETS.length; k++) {
       const t = (v.plant.woodPrefix[k] + v.plant.leafPrefix[k]) / 3
-      tris += t * d.seen; shadowTris += t * d.all
-    })
+      seen += v.draws[k].n; all += v.casts[k].n
+      tris += t * v.draws[k].n; shadowTris += t * v.casts[k].n
+    }
     return { seen, all, tris, shadowTris, quality: this.quality, horizon: this.horizon, cands: this.cands.length, variants: this.variants.length, region: this.region.name }
   }
 
@@ -425,54 +431,39 @@ export class NearTrees {
     }
   }
 
-  /** this frame's draw lists: the trees in view first, then those only the sun can see */
+  /** this frame's draw lists: the trees in the picture, and the trees whose shadow a mesh still casts */
   private fill(px: number) {
-    const n = this.cands.length
-    const slot = new Int8Array(n)
-    const need = this.variants.map(() => BUCKETS.map(() => 0))
-    for (const v of this.variants) for (const d of v.draws) { d.seen = 0; d.all = 0 }
-    for (let c = 0; c < n; c++) {
-      const k = this.cands[c], m = k.m
+    for (const v of this.variants) for (const d of [...v.draws, ...v.casts]) d.n = 0
+    for (const k of this.cands) {
+      const m = k.m, v = this.variants[k.v]
       const d = Math.max(0.5, Math.hypot(m[12] - lodView.x, m[13] - lodView.y, m[14] - lodView.z))
       const ppm = px / (d * (1 + (k.h * 2 - 1) * JITTER))
-      if (meshShare(ppm) <= 0) { slot[c] = -1; continue }
-      const b = bucketFor(keepAt(ppm))
-      const seen = sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)
-      // out of view and out of reach of the boxes meshes cast into
-      if (!seen && d > 80) { slot[c] = -1; continue }
-      slot[c] = seen ? b : b + 8
-      need[k.v][b]++
-      if (seen) this.variants[k.v].draws[b].seen++
+      if (meshShare(ppm) <= 0) continue
+      if (sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)) this.put(v.draws[bucketFor(keepAt(ppm))], m)
+      if (shadowShare(ppm) > 0) this.put(v.casts[bucketFor(shadowKeep(ppm))], m)
     }
-    this.variants.forEach((v, vi) => v.draws.forEach((d, b) => {
-      if (need[vi][b] <= d.cap) return
-      // a new attribute, not a bigger one: the renderer sizes its buffer once
-      const cap = Math.ceil(need[vi][b] * 1.5)
-      const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16)
-      a.setUsage(THREE.DynamicDrawUsage)
-      d.wood.dispose(); d.leaves.dispose()
-      d.wood.instanceMatrix = d.leaves.instanceMatrix = a
-      d.cap = cap
-    }))
-    const front = this.variants.map(() => BUCKETS.map(() => 0)), back = this.variants.map((v) => v.draws.map((d) => d.seen))
-    for (let c = 0; c < n; c++) {
-      const s = slot[c]
-      if (s < 0) continue
-      const k = this.cands[c], b = s & 7
-      const at = s < 8 ? front[k.v][b]++ : back[k.v][b]++
-      ;(this.variants[k.v].draws[b].wood.instanceMatrix.array as Float32Array).set(k.m, at * 16)
-    }
-    this.variants.forEach((v, vi) => v.draws.forEach((d, b) => {
-      d.all = need[vi][b]
-      d.wood.count = d.leaves.count = d.seen
-      d.wood.visible = d.all > 0
-      d.leaves.visible = d.all > 0 && v.materials.own.uPlantShare.value > 0.02
-      if (!d.all) return
+    for (const v of this.variants) for (const list of [v.draws, v.casts]) for (const d of list) {
+      d.wood.count = d.leaves.count = list === v.draws ? d.n : 0
+      d.wood.visible = d.n > 0
+      d.leaves.visible = d.n > 0 && v.materials.own.uPlantShare.value > 0.02
+      if (!d.n) continue
       const a = d.wood.instanceMatrix
       a.clearUpdateRanges()
-      a.addUpdateRange(0, d.all * 16)
+      a.addUpdateRange(0, d.n * 16)
       a.needsUpdate = true
-    }))
+    }
+  }
+  private put(d: Draw, m: Float32Array) {
+    if (d.n >= d.cap) {
+      // a new attribute, not a bigger one: the renderer sizes its buffer once
+      d.cap *= 2
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(d.cap * 16), 16)
+      a.setUsage(THREE.DynamicDrawUsage)
+      a.array.set(d.wood.instanceMatrix.array)
+      d.wood.dispose(); d.leaves.dispose()
+      d.wood.instanceMatrix = d.leaves.instanceMatrix = a
+    }
+    ;(d.wood.instanceMatrix.array as Float32Array).set(m, d.n++ * 16)
   }
 
   dispose() {

@@ -10,7 +10,7 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import type { BarkKind } from './bark'
 import { barkSheet } from './bark'
 import type { LeafSheet } from './leafatlas'
-import { SHADOW_LOD, DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
+import { SHADOW_LOD, SHADOW_SWAP, DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
 import { PALETTE_GLSL, paletteTexture } from './palette'
 
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }
@@ -37,6 +37,7 @@ const VERT_PARS = /* glsl */ `
   uniform vec2 uPlantWindDir;
   uniform float uPlantHeight;
   uniform float uPlantShare;
+  uniform float uShadowSwap;
   varying vec2 vPUv;
   varying vec4 vPlant; // open sky, random, mesh share, instance hash
   ${LOD_GLSL}
@@ -67,7 +68,7 @@ const vertBody = (leaf: boolean, shadow = false) => /* glsl */ `
     // a shadow map is coarser than the screen: it is cast by about a third of the crown, grown to cover the same
     float keep = plantKeep(${shadow ? `min(ppm, uLodA.x) * ${SHADOW_LOD}` : 'ppm'});
     float cs = cardScale(aPlant.x / max(uPlantShare, 1e-3), keep);
-    vPlant = vec4(aPlant.y, aPlant.w, plantMesh(ppm), h);
+    vPlant = vec4(aPlant.y, aPlant.w, plantMesh(ppm${shadow ? ' * uShadowSwap' : ''}), h);
     ${leaf
       ? 'transformed += aOff * (cs * (uPlantShare < 0.999 ? min(1.25, inversesqrt(uPlantShare)) : 1.0) - 1.0);'
       : 'transformed += aOff * (min(1.0, cs) - 1.0);'}
@@ -132,14 +133,14 @@ export interface PlantMaterials {
   wood: THREE.MeshLambertMaterial
   leafDepth: THREE.MeshDepthMaterial
   woodDepth: THREE.MeshDepthMaterial
-  own: { uPlantHeight: { value: number }; uPlantShare: { value: number }; uRow: { value: number } }
+  own: { uPlantHeight: { value: number }; uPlantShare: { value: number }; uRow: { value: number }; uShadowSwap: { value: number } }
   sheet: LeafSheet
   bark: { map: THREE.DataTexture; aux: THREE.DataTexture }
 }
 
 export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, height: number, barkSize = 512, lod?: LodTuning, flat = false): PlantMaterials {
   const wood = barkSheet(bark, barkSize)
-  const own = { uPlantHeight: { value: height }, uPlantShare: { value: 1 }, uRow: { value: row } }
+  const own = { uPlantHeight: { value: height }, uPlantShare: { value: 1 }, uRow: { value: row }, uShadowSwap: { value: lod ? 1 : SHADOW_SWAP } }
   // small plants have a rule of their own: they thin and melt into the ground, not into a card
   if (lod) Object.assign(own, { uLodA: { value: [lod.full, lod.thin, lod.least, 0] }, uLodB: { value: [lod.swapHi, lod.swapLo] } })
   const leafU = { uSheet: { value: sheet.map }, uSheetAux: { value: sheet.aux } }
@@ -196,7 +197,7 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
       .replace('#include <aomap_fragment>', OCCLUDE)
   }, 'plant-wood')
 
-  // the shadow of a plant in its hand-over is the mesh's for the first half and the card's after
+  // a shadow is handed over texel by texel, as the picture is pixel by pixel: the card casts into the rest
   const depth = (isLeaf: boolean) => {
     const m = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide })
     m.onBeforeCompile = (raw) => {
@@ -205,8 +206,8 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
       Object.assign(s.uniforms, plantUniforms, own, leafU)
       vertex(s, isLeaf, true)
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D uSheet;\nvarying vec2 vPUv;\nvarying vec4 vPlant;')
-        .replace('#include <map_fragment>', `if (vPlant.z < 0.5) discard;\n${isLeaf ? 'if (texture2D(uSheet, vPUv).a < 0.5) discard;' : ''}`)
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uSheet;\nvarying vec2 vPUv;\nvarying vec4 vPlant;\n' + DITHER_GLSL)
+        .replace('#include <map_fragment>', `if (vPlant.z < 0.999 && plantDither(gl_FragCoord.xy) >= vPlant.z) discard;\n${isLeaf ? 'if (texture2D(uSheet, vPUv).a < 0.5) discard;' : ''}`)
     }
     m.customProgramCacheKey = () => (isLeaf ? 'plant-leaf-depth' : 'plant-wood-depth')
     return m

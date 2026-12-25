@@ -28,8 +28,10 @@ export const LOD: LodTuning = { full: 70, thin: 13, least: 0.1, swapHi: 15, swap
 
 /** half the spread of the per-plant factor: 0.12 is +-12 % of distance */
 export const JITTER = 0.12
-/** what the shadow pass multiplies a plant's pixels per metre by; low enough that the next bucket down always holds it */
+/** what the shadow pass multiplies a plant's pixels per metre by when it thins the crown */
 export const SHADOW_LOD = 0.4
+/** and when it hands the shadow from the mesh to the card: sooner than the picture does, the shadow being the blunter of the two */
+export const SHADOW_SWAP = 0.6
 export const BUCKETS = [1, 0.5, 0.25, 0.125] as const
 
 /** pixels a metre covers at one metre: viewport height over the view's height there */
@@ -58,6 +60,10 @@ export function keepAt(ppm: number, l: LodTuning = LOD): number {
 export function meshShare(ppm: number, l: LodTuning = LOD): number {
   return smooth((ppm - l.swapLo) / (l.swapHi - l.swapLo))
 }
+
+/** the share of shadow-map texels the mesh casts into, and the crown it casts them with */
+export function shadowShare(ppm: number): number { return meshShare(ppm * SHADOW_SWAP) }
+export function shadowKeep(ppm: number): number { return keepAt(Math.min(ppm, LOD.full) * SHADOW_LOD) }
 
 /** The smallest prefix that still holds every card `keep` can show, with room for the shrinking edge. */
 export function bucketFor(keep: number): number {

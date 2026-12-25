@@ -16,7 +16,7 @@
 import * as THREE from 'three'
 import { injectLeafTranslucency } from '../visuals/leaves'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
-import { DITHER_GLSL, LOD_GLSL } from './lodmath'
+import { DITHER_GLSL, LOD_GLSL, SHADOW_SWAP } from './lodmath'
 import { PALETTE_GLSL } from './palette'
 import { plantGBuffer, plantUniforms, type PlantMaterials } from './plantmaterial'
 import type { Plant } from './treegen'
@@ -78,7 +78,7 @@ export class PlantImpostors {
   /** what the photographs cannot hold: a crown's leaves shade each other, and a drawn leaf's rim is sharp.
    *  x light that reaches a leaf in another's shade, y and z the openness where sun starts and is whole, w coverage */
   readonly match = { value: new THREE.Vector4(0.55, 0.22, 0.92, 0.76) }
-  private readonly cardsFrom = { value: 0.5 }
+  private readonly cardsFrom = { value: 0 }
   private readonly own: Record<string, { value: unknown }>
 
   constructor(renderer: THREE.WebGLRenderer, sources: ImpostorSource[], capacity: number, cell = 256) {
@@ -120,7 +120,7 @@ export class PlantImpostors {
       const o = cam as THREE.OrthographicCamera, wide = o.right - o.left
       n = this.mesh.count
       if (wide < 60) this.mesh.count = 0
-      this.cardsFrom.value = wide > MESH_SHADOW_BOX ? 2 : 0.5
+      this.cardsFrom.value = wide > MESH_SHADOW_BOX ? 1 : 0
       ;(mat as THREE.ShaderMaterial).uniformsNeedUpdate = true
     }
     this.mesh.onAfterShadow = () => { this.mesh.count = n }
@@ -144,13 +144,13 @@ export class PlantImpostors {
         vec3 org = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         float s = instanceMatrix[1].y;
         float h = plantHash(org.xz);
-        float share = plantMesh(plantPpm(org, h));
+        float share = plantMesh(plantPpm(org, h)${shadow ? ` * ${SHADOW_SWAP.toFixed(2)}` : ''});
         vec4 sh = uShape[int(aInst.x + 0.5)];
         float d = distance(uLodEye.xz, org.xz);
         // the edge of the planted world is a dissolve too, each tree at its own distance
         float edge = 1.0 - smoothstep(uFarEdge * (0.84 + 0.08 * h), uFarEdge * (0.92 + 0.08 * h), d);
         gone = s < 1e-4 || edge <= 0.0 ? 1.0 : 0.0;
-        ${shadow ? 'if (share >= uCardsFrom || d > uShadowReach || edge < 0.5) gone = 1.0;' : 'if (share >= 0.999) gone = 1.0;'}
+        ${shadow ? 'share *= 1.0 - uCardsFrom; if (share >= 0.999 || d > uShadowReach || edge < 0.5) gone = 1.0;' : 'if (share >= 0.999) gone = 1.0;'}
         vec3 c = org + vec3(0.0, sh.y * s, 0.0);
         ${shadow ? 'vec3 to = normalize(uImpSun);' : 'vec3 to = normalize(cameraPosition - c);'}
         float flat_ = max(1e-3, length(to.xz));
@@ -162,7 +162,7 @@ export class PlantImpostors {
         float lo = min(1.0, floor(ring));
         float f = smoothstep(0.3, 0.75, ring - lo);
         vView = vec4((atan(to.x, to.z) - aInst.y) * ${(YAWS / (Math.PI * 2)).toFixed(6)}, lo, f, aInst.y);
-        vImp = vec4(aInst.x, h, ${shadow ? '0.0' : '1.0 - (1.0 - share) * edge'}, sh.x * s);
+        vImp = vec4(aInst.x, h, ${shadow ? 'share' : '1.0 - (1.0 - share) * edge'}, sh.x * s);
         vQuad = position.xy;
         vImpUp = up;
         vImpFwd = to;
@@ -286,7 +286,9 @@ export class PlantImpostors {
         uniform sampler2D uImpMain; uniform float uRows;
         varying vec2 vQuad; varying vec4 vImp; varying vec4 vView;
         ${VIEW_GLSL}
+        ${DITHER_GLSL}
         void main() {
+          if (plantDither(gl_FragCoord.xy) < vImp.z) discard;
           float k = mod(floor(vView.x + 0.5), ${YAWS.toFixed(1)});
           if (texture2D(uImpMain, cellUv(vImp.x, vView.y + step(0.5, vView.z), k, vQuad)).a < 0.4) discard;
           gl_FragColor = vec4(1.0);
