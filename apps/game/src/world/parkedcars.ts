@@ -4,8 +4,7 @@
 // carloft.ts at a fraction of the detail, the whole car in ONE instanced draw per kind: the paint is
 // the instance's colour, everything else on the car is in the vertices.
 //
-// Two levels a group, swapped by the group's distance (`tickParkedCars`). The far one is always
-// there and carries the name the physics catalogue reads (worldbodies.ts), so a parked car is as
+// Three levels a group, swapped by the group's distance (`tickParkedCars`). The middle one carries the name the physics catalogue reads (worldbodies.ts), so a parked car is as
 // solid as it looks.
 import * as THREE from 'three'
 import { COUPE, SEDAN, SUV, buildCar, buildWheel, type CarPart, type CarSpec } from './carloft'
@@ -71,7 +70,8 @@ function whole(spec: CarSpec, detail: number): THREE.BufferGeometry {
   return g
 }
 
-let shapes: { near: THREE.BufferGeometry; far: THREE.BufferGeometry }[] | null = null
+const DETAIL = [0.35, 0.2, 0.05]
+let shapes: THREE.BufferGeometry[][] | null = null
 let material: THREE.MeshStandardMaterial | null = null
 
 function carMaterial(): THREE.MeshStandardMaterial {
@@ -92,41 +92,40 @@ function carMaterial(): THREE.MeshStandardMaterial {
   return material
 }
 
-interface Held { group: THREE.Group; near: THREE.Object3D[]; far: THREE.Object3D[]; x: number; z: number; r: number; isNear: boolean; gone: boolean }
+interface Held { group: THREE.Group; levels: THREE.Object3D[][]; x: number; z: number; r: number; level: number }
 const held = new Set<Held>()
-const NEAR_M = 38
-/** past this a car is two pixels, and there are ten thousand of them */
-const GONE_M = 700
+/** where the near body gives way to the middle one, that to the speck, and that to nothing */
+const ENDS = [30, 110, 700]
 
 const frac = (x: number) => x - Math.floor(x)
 
 /** The cars of one place. Null when there are none. */
 export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
   if (!spots.length) return null
-  shapes ??= KINDS.map((k) => ({ near: whole(k.spec, 0.35), far: whole(k.spec, 0.2) }))
+  shapes ??= KINDS.map((k) => DETAIL.map((d) => whole(k.spec, d)))
   const mat = carMaterial()
   const group = new THREE.Group()
   group.name = 'parked-cars'
-  const h: Held = { group, near: [], far: [], x: 0, z: 0, r: 0, isNear: false, gone: false }
+  const h: Held = { group, levels: [[], [], []], x: 0, z: 0, r: 0, level: 1 }
   for (const p of spots) { h.x += p.x / spots.length; h.z += p.z / spots.length }
   for (const p of spots) h.r = Math.max(h.r, Math.hypot(p.x - h.x, p.z - h.z))
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3(), c = new THREE.Color()
   KINDS.forEach((kind, k) => {
     const mine = spots.filter((p) => KINDS.findIndex((x) => frac(p.seed * 7.13) < x.share) === k)
     if (!mine.length) return
-    for (const far of [true, false]) {
-      const im = new THREE.InstancedMesh(far ? shapes![k].far : shapes![k].near, mat, mine.length)
+    for (let l = 0; l < 3; l++) {
+      const im = new THREE.InstancedMesh(shapes![k][l], mat, mine.length)
       mine.forEach((p, i) => {
         im.setMatrixAt(i, m4.compose(v.set(p.x, p.y, p.z), q.setFromEuler(e.set(p.roll ?? 0, p.yaw, p.pitch ?? 0)), one))
         const u = frac(p.seed * 31.7)
         im.setColorAt(i, c.setHex(PAINTS.find(([, share]) => u < share)![0]))
       })
       im.computeBoundingSphere()
-      im.castShadow = true
+      im.castShadow = l < 2
       im.receiveShadow = true
-      im.name = far ? `furniture:car:${kind.name}` : 'parked-car:near:face'
-      im.visible = far
-      ;(far ? h.far : h.near).push(im)
+      im.name = l === 1 ? `furniture:car:${kind.name}` : `parked-car:${l === 0 ? 'near' : 'speck'}:face`
+      im.visible = l === h.level
+      h.levels[l].push(im)
       group.add(im)
     }
   })
@@ -134,18 +133,17 @@ export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
   return group
 }
 
-/** Once a frame: the near bodies near, the far ones far, and nothing for a group that has gone. */
+/** Once a frame: each group at the level its distance asks for, and nothing for a group that has gone. */
 export function tickParkedCars(x: number, z: number): void {
   for (const h of held) {
     if (!h.group.parent) { held.delete(h); continue }
     const d = Math.hypot(x - h.x, z - h.z) - h.r
-    const near = d < NEAR_M + (h.isNear ? 6 : 0)
-    const gone = d > GONE_M - (h.gone ? 30 : 0)
-    if (near === h.isNear && gone === h.gone) continue
-    h.isNear = near
-    h.gone = gone
-    for (const o of h.near) o.visible = near
-    for (const o of h.far) o.visible = !near && !gone
+    let level = 0
+    // a level is kept a little past its end, so standing on the line does not flicker
+    while (level < 3 && d > ENDS[level] + (h.level <= level ? 6 : 0)) level++
+    if (level === h.level) continue
+    h.level = level
+    h.levels.forEach((list, l) => { for (const o of list) o.visible = l === level })
   }
 }
 

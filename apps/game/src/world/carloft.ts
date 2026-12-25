@@ -81,12 +81,12 @@ interface Station { x: number; z: number; nx: number }
 function outline(front: number, rear: number, half: number, rf: number, rr: number, step: number, xs: number[]): Station[] {
   const right: Station[] = []
   const cross = (x: number, w: number, sgn: number) => {
-    const n = Math.max(2, Math.round(w / (step * 1.6)))
+    const n = Math.max(step > 0.5 ? 1 : 2, Math.round(w / (step * 1.6)))
     for (let i = 0; i < n; i++) right.push({ x, z: sgn > 0 ? (w * i) / n : w - (w * i) / n, nx: sgn })
   }
   cross(front, half - rf, 1)
   const arc = (cx: number, r: number, a0: number, a1: number) => {
-    const n = Math.max(4, Math.round((r * 1.57) / step))
+    const n = Math.max(step > 0.5 ? 2 : 4, Math.round((r * 1.57) / step))
     for (let i = 0; i < n; i++) {
       const a = lerp(a0, a1, i / n)
       right.push({ x: cx + Math.cos(a) * r, z: half - r + Math.sin(a) * r, nx: Math.cos(a) })
@@ -110,12 +110,14 @@ function outline(front: number, rear: number, half: number, rf: number, rr: numb
 export function buildCar(s: CarSpec, detail = 1): CarMesh {
   const pos: number[] = []
   const parts: Partial<Record<CarPart, number[]>> = {}
-  const step = 0.05 / clamp(detail, 0.12, 1)
+  const step = 0.05 / clamp(detail, 0.04, 1)
   const tri = (part: CarPart, a: number, b: number, c: number) => (parts[part] ??= []).push(a, b, c)
   const quad = (part: CarPart, a: number, b: number, c: number, d: number) => { tri(part, a, b, c); tri(part, a, c, d) }
   const fine = detail > 0.6
   /** seen from across the street: a silhouette, its glass and its lamps */
   const far = detail < 0.3
+  /** ... and from across the car park, where a hundred of them stand */
+  const speck = detail < 0.1
 
   const belt = (x: number) => curve([[-s.halfL, s.belt[3]], [-s.halfL + 0.35, s.belt[3] + 0.02], [s.cabin[1] * 0.6, s.belt[2]], [s.cabin[0], s.belt[1]], [s.halfL - 0.55, lerp(s.belt[0], s.belt[1], 0.45)], [s.halfL, s.belt[0]]], x)
   const archR = s.wheelR + 0.065
@@ -130,11 +132,12 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
   // v: height 0..1 from the lower edge to the belt; w: share of the half width there; l: of the length
   const PROFILE: [number, number, number][] = fine
     ? [[0, 0.955, 0.962], [0.06, 0.985, 0.985], [0.2, 0.993, 1], [0.34, 0.985, 0.998], [0.38, 0.978, 0.99], [0.55, 0.99, 0.985], [0.7, 1, 0.98], [0.82, 0.994, 0.97], [0.92, 0.972, 0.95], [0.975, 0.945, 0.925], [1, 0.915, 0.9]]
+    : speck ? [[0, 0.97, 0.975], [0.6, 0.99, 0.99], [1, 0.915, 0.9]]
     : far ? [[0, 0.97, 0.975], [0.45, 0.99, 0.99], [0.86, 0.985, 0.965], [1, 0.915, 0.9]]
     : [[0, 0.96, 0.965], [0.18, 0.993, 1], [0.5, 0.985, 0.985], [0.8, 0.995, 0.97], [0.94, 0.965, 0.945], [1, 0.915, 0.9]]
   const seamW = 0.005
   const xs = fine ? s.seams.flatMap((x) => [x - seamW, x + seamW]) : []
-  for (const a of [s.axleF, s.axleR]) for (const k of fine ? [-1, -0.97, -0.88, -0.7, -0.5, -0.25, 0, 0.25, 0.5, 0.7, 0.88, 0.97, 1] : far ? [-1, -0.6, 0.6, 1] : [-1, -0.8, -0.4, 0, 0.4, 0.8, 1]) xs.push(a + archR * k)
+  for (const a of [s.axleF, s.axleR]) for (const k of fine ? [-1, -0.97, -0.88, -0.7, -0.5, -0.25, 0, 0.25, 0.5, 0.7, 0.88, 0.97, 1] : speck ? [-1, 0, 1] : far ? [-1, -0.6, 0.6, 1] : [-1, -0.8, -0.4, 0, 0.4, 0.8, 1]) xs.push(a + archR * k)
   const loop = outline(s.halfL, -s.halfL, s.halfW, 0.42, 0.34, step, xs)
   const N = loop.length
   const onFlank = (p: Station) => Math.abs(Math.abs(p.z) - s.halfW) < 0.2 && Math.abs(p.nx) < 0.5
@@ -175,7 +178,7 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
 
   /* ---- bonnet, boot and floor: the top and bottom rims drawn in to the centre line ----------- */
   const lid = (rim: number, height: (x: number, t: number) => number, part: CarPart, up: boolean) => {
-    const rows = fine ? [1, 0.93, 0.8, 0.6, 0.35, 0.12, 0] : far ? [1, 0.6, 0] : [1, 0.75, 0.4, 0]
+    const rows = fine ? [1, 0.93, 0.8, 0.6, 0.35, 0.12, 0] : speck ? [1, 0] : far ? [1, 0.6, 0] : [1, 0.75, 0.4, 0]
     const first = pos.length / 3
     for (let r = 1; r < rows.length; r++) for (let i = 0; i < N; i++) {
       const o = (rim + i) * 3
@@ -190,7 +193,7 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
   }
   // two power lines and a crown on the bonnet
   lid(at(PROFILE.length - 1, 0), (x, t) => 0.045 * (1 - t * t) + 0.014 * Math.exp(-(((t - 0.62) / 0.1) ** 2)) * smooth(s.cabin[0] - 0.1, s.cabin[0] + 0.3, x), 'paint', true)
-  {
+  if (!speck) {
     // the floor hangs level between the sills, so an arch is a hole with a dark inside
     const rim = pos.length / 3
     for (let i = 0; i < N; i++) { const o = (skin + i) * 3; pos.push(pos[o] * 0.99, pos[o + 1], pos[o + 2] * 0.985) }
@@ -209,7 +212,7 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
     const u = (x: number) => (x - cr) / (cf - cr)
     const base = outline(cf, cr, s.cabinW, 0.2, 0.2, step, [s.pillar - 0.045, s.pillar + 0.045])
     const M = base.length
-    const rows = fine ? [0, 0.06, 0.3, 0.6, 0.86, 0.95, 1] : far ? [0, 0.5, 0.92, 1] : [0, 0.08, 0.5, 0.9, 1]
+    const rows = fine ? [0, 0.06, 0.3, 0.6, 0.86, 0.95, 1] : speck ? [0, 0.88, 1] : far ? [0, 0.5, 0.92, 1] : [0, 0.08, 0.5, 0.9, 1]
     const first = pos.length / 3
     for (const v of rows) for (const p of base) {
       const xt = lerp(rr, rf, u(p.x))
@@ -290,11 +293,11 @@ export interface WheelMesh { pos: Float32Array; norm: Float32Array; col: Float32
 /** Tyre and alloy as one mesh, axle along z, face at +z and at -z, vertex colours linear. */
 export function buildWheel(radius: number, width: number, detail = 1): WheelMesh {
   const pos: number[] = [], norm: number[] = [], col: number[] = [], idx: number[] = []
-  const n = detail > 0.6 ? 40 : detail < 0.3 ? 10 : 16
+  const n = detail > 0.6 ? 40 : detail < 0.1 ? 6 : detail < 0.3 ? 10 : 16
   const RUBBER = [0.012, 0.012, 0.013], ALLOY = [0.42, 0.43, 0.45], DARK = [0.02, 0.02, 0.022]
   const h = width / 2, r = radius
   // the section: [radius, z, colour]; walked from the middle of one face over the tread to the other
-  const half: [number, number, number[]][] = detail < 0.3 ? [[r * 0.02, h * 0.7, DARK], [r * 0.3, h * 0.75, ALLOY], [r * 0.68, h * 0.85, ALLOY], [r * 0.7, h, RUBBER], [r, h * 0.8, RUBBER]] : [
+  const half: [number, number, number[]][] = detail < 0.1 ? [[r * 0.02, h * 0.8, ALLOY], [r * 0.66, h, ALLOY], [r, h * 0.8, RUBBER]] : detail < 0.3 ? [[r * 0.02, h * 0.7, DARK], [r * 0.3, h * 0.75, ALLOY], [r * 0.68, h * 0.85, ALLOY], [r * 0.7, h, RUBBER], [r, h * 0.8, RUBBER]] : [
     [r * 0.10, h * 0.62, DARK], [r * 0.62, h * 0.45, DARK], [r * 0.64, h * 0.8, ALLOY], [r * 0.69, h * 0.9, ALLOY], [r * 0.71, h * 0.86, RUBBER], [r * 0.85, h * 1.0, RUBBER], [r * 0.96, h * 0.92, RUBBER], [r, h * 0.7, RUBBER],
   ]
   const ring = [...half, ...half.slice().reverse().map(([a, z, c]) => [a, -z, c] as [number, number, number[]])]

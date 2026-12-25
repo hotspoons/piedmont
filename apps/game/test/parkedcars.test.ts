@@ -34,17 +34,18 @@ describe('cars at the kerb', () => {
   it('leaves a subdivision street mostly clear', () => {
     expect(kerbSpots(road({ urban: false, highway: 'residential' }), env, 0, 300).length).toBeLessThan(12)
   })
-  it('draws the far bodies until someone comes near', () => {
+  it('draws one level at a time, coarser with distance, and none out of sight', () => {
     const g = buildParkedCars(kerbSpots(road(), env, 0, 100))!
     new THREE.Group().add(g)
-    const seen = (near: boolean) => g.children.filter((o) => o.name.includes('near') === near && o.visible).length
-    tickParkedCars(500, 0)
-    expect(seen(true)).toBe(0)
-    expect(seen(false)).toBeGreaterThan(0)
-    tickParkedCars(5000, 0)
-    expect(seen(false)).toBe(0)
-    tickParkedCars(50, 0)
-    expect(seen(true)).toBeGreaterThan(0)
-    expect(seen(false)).toBe(0)
+    const seen = () => { const l = g.children.filter((o) => o.visible) as THREE.InstancedMesh[]; return { names: new Set(l.map((o) => o.name.split(':').slice(0, 2).join(':'))), tris: Math.max(0, ...l.map((o) => o.geometry.index!.count / 3)) } }
+    const at = (x: number) => { tickParkedCars(x, 0); return seen() }
+    expect(at(5000).names.size).toBe(0)
+    const speck = at(400), mid = at(170), near = at(50)
+    expect([...speck.names]).toEqual(['parked-car:speck'])
+    expect([...mid.names]).toEqual(['furniture:car'])
+    expect([...near.names]).toEqual(['parked-car:near'])
+    expect(speck.tris).toBeLessThan(600)
+    expect(mid.tris).toBeLessThan(2600)
+    expect(near.tris).toBeLessThan(7000)
   })
 })
