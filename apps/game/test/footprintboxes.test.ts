@@ -26,6 +26,13 @@ describe('a building as boxes', () => {
     expect(within(b, 0, 14, 12)).toBe(false)
     expect(within(b, 0, 3, 12)).toBe(true)
   })
+  it('leaves a courtyard open', () => {
+    const b = footprintBoxes(turn([[0, 0], [40, 0], [40, 30], [0, 30]], 0.7), 0.7, [turn([[10, 8], [30, 8], [30, 22], [10, 22]], 0.7)])
+    expect(area(b)).toBeCloseTo(40 * 30 - 20 * 14, 3)
+    const [[x, y], [wx, wy]] = turn([[20, 15], [5, 15]], 0.7)
+    expect(within(b, 0.7, x, y)).toBe(false)
+    expect(within(b, 0.7, wx, wy)).toBe(true)
+  })
   it('follows a slanted wall within a couple of metres', () => {
     const b = footprintBoxes([[0, 0], [30, 0], [30, 30]], 0)
     expect(Math.abs(area(b) - 450)).toBeLessThan(5)

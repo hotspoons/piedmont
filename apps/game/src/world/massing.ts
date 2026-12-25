@@ -7,7 +7,7 @@
 // closed-form function of the footprint. The one main-thread input is the ground, and that is
 // sampled once per ring vertex up front (`bases`), so what crosses to the worker is plain numbers.
 //
-// This module has NO THREE and no DOM. `build` fills plain arrays (which the worker converts to
+// This module has NO THREE (bar its ear clipper, which is plain arithmetic) and no DOM. `build` fills plain arrays (which the worker converts to
 // transferables and the fallback path converts to BufferAttributes), and `flatNormals` reproduces
 // what `computeVertexNormals` does to the result — the massing pushes three fresh vertices per
 // triangle, so every vertex lies in exactly one face and its normal IS the face normal.
@@ -15,7 +15,9 @@
 // The loop is copied verbatim from buildings.ts (same winding, same carve, the same palette and
 // pool picks) so a worker cell is identical to a main-thread one. Keep them in step.
 
+import { Earcut } from 'three/src/extras/Earcut.js'
 import { pickFromPool } from '../assets/surfacesdoc'
+import { STYLE, storeysFor, styleOf, styleWall } from './buildingstyle'
 import { buildingKey, packLayer, pickWeighted, type PlanClass } from './facades'
 
 /** site x, y (north), z (up) → three.js world; the mapping buildings.ts keeps local too */
@@ -113,6 +115,8 @@ export interface MassRect {
  * main thread (the only thing the worker cannot compute). */
 export interface MassInput {
   ring: [number, number][]
+  /** its courtyards, each a ring; either winding */
+  holes?: [number, number][][]
   height: number
   heightSrc?: string
   area: number
@@ -120,6 +124,10 @@ export interface MassInput {
   base: number
   /** the building's class slot in `MassPool.facades` (facades.ts), classified on the main thread; -1 or absent is none */
   fslot?: number
+  /** the kind of building it is (buildingstyle.ts `styleFor`), or -1/absent for a house */
+  style?: number
+  /** storeys the map says it has */
+  levels?: number
 }
 
 /** The world's building texture pools, reduced to what the palette pick needs. */
@@ -147,6 +155,8 @@ export interface MassArrays {
   norm: Float32Array
   /** per vertex (along, width, height, base) of the wall, zeros on a roof (facadeproc.ts) */
   fw: Float32Array
+  /** per vertex (style, seed, ground floor height, storey height), style -1 on anything that is not a styled wall */
+  fs: Float32Array
   gabled: number
   fromLidar: number
 }
@@ -160,6 +170,13 @@ interface Build {
   idx: number[]
   /** per vertex (metres along the wall, wall width, building height, base height); zeros on a roof — the procedural facade's frame (visuals/facadeproc.ts) */
   fw: number[]
+  fs: number[]
+}
+
+/** the style of a footprint, by the same seed its colours use: the main thread asks before the worker draws */
+export function styleFor(ring: [number, number][], height: number, area: number, tags: Record<string, string> | undefined, minH: number): number {
+  const r = signedArea(ring) < 0 ? [...ring].reverse() : ring
+  return styleOf({ height, area, tags }, hash2(r[0][0], r[0][1]), minH)
 }
 
 function hash2(x: number, y: number): number {
@@ -233,8 +250,14 @@ function carveRects(ring: [number, number][], cx: number, cy: number, ux: number
   return out
 }
 
+/** Palettes are written as screen colours; a vertex colour is a reflectance. 0.30 grey is 7 % tar, not 30 % concrete. */
+export const reflectance = (c: number): number => Math.min(0.86, c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+
+/** what a face that is not a styled wall is covered in: see SURFACE in visuals/facadeproc.ts */
+const COVER = { siding: 8, deck: 9, shingle: 10 } as const
+
 /** A fresh-vertex triangle in SITE coords, projected to world. Every massing vertex is unique. */
-function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, colour: [number, number, number], pal: number, layer: number, wall?: { s: [number, number, number]; w: number; h: number; base: number }) {
+function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, colour: [number, number, number], pal: number, layer: number, wall?: { s: [number, number, number]; w: number; h: number; base: number; st?: [number, number, number, number] }) {
   const k = b.pos.length / 3
   const v = [[ax, ay, az], [cx, cy, cz], [dx, dy, dz]]
   v.forEach(([x, y, z], i) => {
@@ -243,13 +266,179 @@ function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: n
     // (buildings.ts texturePoolMaterial, facadesrt.ts), so the bricks are not tinted — and when
     // the map cannot load (no asset library in `just dev`: every DC block drew white for weeks,
     // 2026-12-07) the colour the massing chose is what stands, not white.
-    b.col.push(colour[0], colour[1], colour[2])
+    b.col.push(reflectance(colour[0]), reflectance(colour[1]), reflectance(colour[2]))
     b.pal.push(pal)
     b.lay.push(layer)
     if (wall) b.fw.push(wall.s[i], wall.w, wall.h, wall.base)
     else b.fw.push(0, 0, 0, 0)
+    if (wall?.st) b.fs.push(wall.st[0], wall.st[1], wall.st[2], wall.st[3])
+    else b.fs.push(-1, 0, 0, 0)
   })
   b.idx.push(k, k + 1, k + 2)
+}
+
+/** Move every edge of a counter-clockwise ring out by `d` metres (in, when negative), corners mitred. */
+export function offsetRing(r: [number, number][], d: number): [number, number][] {
+  const n = r.length
+  const out: [number, number][] = []
+  for (let i = 0; i < n; i++) {
+    const p = r[(i + n - 1) % n], q = r[i], s = r[(i + 1) % n]
+    const l1 = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1e-6, l2 = Math.hypot(s[0] - q[0], s[1] - q[1]) || 1e-6
+    const n1x = (q[1] - p[1]) / l1, n1y = -(q[0] - p[0]) / l1
+    const n2x = (s[1] - q[1]) / l2, n2y = -(s[0] - q[0]) / l2
+    const k = 1 + n1x * n2x + n1y * n2y
+    // a needle of a corner would throw its mitre metres out: hold it to twice the offset
+    const m = d / Math.max(k, 0.5)
+    out.push([q[0] + (n1x + n2x) * m, q[1] + (n1y + n2y) * m])
+  }
+  return out
+}
+
+/** Does the inset ring still go the same way round as the one it came from, edge by edge? */
+function sound(r: [number, number][], q: [number, number][]): boolean {
+  for (let i = 0; i < r.length; i++) {
+    const j = (i + 1) % r.length
+    if ((r[j][0] - r[i][0]) * (q[j][0] - q[i][0]) + (r[j][1] - r[i][1]) * (q[j][1] - q[i][1]) <= 0) return false
+  }
+  return signedArea(q) > 0 === signedArea(r) > 0
+}
+
+function insideRing(r: [number, number][], x: number, y: number): boolean {
+  let hit = false
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    if (r[i][1] > y !== r[j][1] > y && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) hit = !hit
+  }
+  return hit
+}
+
+function pushDeckTri(b: Build, p: [number, number], q: [number, number], s: [number, number], z: number, colour: [number, number, number], pal: number, layer: number) {
+  pushTri(b, p[0], p[1], z, q[0], q[1], z, s[0], s[1], z, colour, pal, layer)
+  // plan metres in the wall's frame: along is x, and north rides in the slot a wall keeps its height in
+  const v = [p, q, s]
+  for (let k = 0; k < 3; k++) {
+    const f = b.fw.length - 12 + k * 4
+    b.fw[f] = v[k][0]; b.fw[f + 1] = 1; b.fw[f + 2] = v[k][1]; b.fw[f + 3] = 0
+    b.fs[f] = COVER.deck; b.fs[f + 1] = 0.5; b.fs[f + 2] = 1; b.fs[f + 3] = 0
+  }
+}
+
+/** A level roof over an outline and round its courtyards. */
+function pushDeck(b: Build, rings: [number, number][][], z: number, colour: [number, number, number], pal: number, layer: number) {
+  const pts = rings.flat()
+  const holes: number[] = []
+  for (let i = 1, at = rings[0].length; i < rings.length; at += rings[i].length, i++) holes.push(at)
+  const tri = Earcut.triangulate(pts.flat(), holes, 2)
+  for (let i = 0; i < tri.length; i += 3) {
+    const p = pts[tri[i]]
+    let q = pts[tri[i + 1]], s = pts[tri[i + 2]]
+    if ((q[0] - p[0]) * (s[1] - p[1]) - (q[1] - p[1]) * (s[0] - p[0]) < 0) [q, s] = [s, q]
+    pushDeckTri(b, p, q, s, z, colour, pal, layer)
+  }
+}
+
+/** An upright box on the roof, turned by (ux, uy), sides and top, no floor. */
+function pushBox(b: Build, cx: number, cy: number, ux: number, uy: number, w: number, d: number, z0: number, z1: number, side: [number, number, number], top: [number, number, number], pal: number) {
+  const c = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([a, e]) => [cx + ux * a * w / 2 - uy * e * d / 2, cy + uy * a * w / 2 + ux * e * d / 2])
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = c[i], [bx, by] = c[(i + 1) % 4]
+    pushTri(b, ax, ay, z0, bx, by, z0, bx, by, z1, side, pal, -1)
+    pushTri(b, ax, ay, z0, bx, by, z1, ax, ay, z1, side, pal, -1)
+  }
+  pushTri(b, c[0][0], c[0][1], z1, c[1][0], c[1][1], z1, c[2][0], c[2][1], z1, top, pal, -1)
+  pushTri(b, c[0][0], c[0][1], z1, c[2][0], c[2][1], z1, c[3][0], c[3][1], z1, top, pal, -1)
+}
+
+/** A moulding round the building: out from the wall at `z0`, `out` metres proud, up to `z1`. */
+function pushBand(b: Build, r: [number, number][], out: number, z0: number, z1: number, colour: [number, number, number], pal: number, layer: number) {
+  const q = offsetRing(r, out)
+  if (!sound(r, q)) return
+  for (let i = 0; i < r.length; i++) {
+    const j = (i + 1) % r.length
+    if (Math.hypot(r[j][0] - r[i][0], r[j][1] - r[i][1]) < 0.05) continue
+    const quad = (p0: [number, number], a: number, p1: [number, number], p2: [number, number], c: number, p3: [number, number]) => {
+      pushTri(b, p0[0], p0[1], a, p1[0], p1[1], a, p2[0], p2[1], c, colour, pal, layer)
+      pushTri(b, p0[0], p0[1], a, p2[0], p2[1], c, p3[0], p3[1], c, colour, pal, layer)
+    }
+    quad(r[i], z0, r[j], q[j], z0 + (z1 - z0) * 0.45, q[i]) // the soffit slopes out
+    quad(q[i], z0 + (z1 - z0) * 0.45, q[j], q[j], z1, q[i])
+    quad(q[i], z1, q[j], r[j], z1, r[i])
+  }
+}
+
+/**
+ * The top of a styled building: a roof set down behind a parapet with a coping on it, the
+ * mouldings its style carries, and the plant that stands on every flat roof there is (the lift
+ * house, the air handlers), which is most of what a skyline is made of from above and from afar.
+ */
+function flatTop(b: Build, r: [number, number][], yards: [number, number][][], foot: number, top: number, fl: { ground: number; parapet: number }, style: number, seed: number, area: number, wall: [number, number, number], roof: [number, number, number], wi: number, ri: number, wallLayer: number, roofLayer: number) {
+  const rings = [r, ...yards]
+  const inners = rings.map((q) => offsetRing(q, -0.34))
+  const walled = rings.every((q, i) => sound(q, inners[i]))
+  const deck = walled ? top - Math.min(0.9, fl.parapet * 0.8) : top
+  const cap: [number, number, number] = [Math.min(1, wall[0] * 1.15), Math.min(1, wall[1] * 1.15), Math.min(1, wall[2] * 1.15)]
+  pushDeck(b, walled ? inners : rings, deck, roof, 100 + ri, roofLayer)
+  if (walled) rings.forEach((r, k) => {
+    const inner = inners[k]
+    for (let i = 0; i < r.length; i++) {
+      const j = (i + 1) % r.length
+      // the coping, then the parapet's inside face
+      pushTri(b, r[i][0], r[i][1], top, r[j][0], r[j][1], top, inner[j][0], inner[j][1], top, cap, wi, wallLayer)
+      pushTri(b, r[i][0], r[i][1], top, inner[j][0], inner[j][1], top, inner[i][0], inner[i][1], top, cap, wi, wallLayer)
+      pushTri(b, inner[j][0], inner[j][1], deck, inner[i][0], inner[i][1], deck, inner[i][0], inner[i][1], top, wall, wi, wallLayer)
+      pushTri(b, inner[j][0], inner[j][1], deck, inner[i][0], inner[i][1], top, inner[j][0], inner[j][1], top, wall, wi, wallLayer)
+    }
+  })
+  const tall = top - foot
+  if (style === STYLE.classical) {
+    pushBand(b, r, 0.75, top - fl.parapet - 0.55, top - fl.parapet + 0.25, cap, wi, wallLayer)
+    pushBand(b, r, 0.28, foot + fl.ground - 0.35, foot + fl.ground, cap, wi, wallLayer)
+  } else if (style === STYLE.masonry && tall > 8) {
+    if ((seed * 41) % 1 > 0.35) pushBand(b, r, 0.42, top - 0.75, top - 0.12, cap, wi, wallLayer)
+  } else if (style === STYLE.retail) {
+    pushBand(b, r, 0.12, top - 0.35, top + 0.02, cap, wi, wallLayer)
+  }
+
+  // what stands on it: placed by the building's own numbers, kept clear of the edge
+  if (area < 180 || style === STYLE.deck) return
+  let rnd = Math.floor(seed * 4294967295) >>> 0
+  const next = () => { rnd = (Math.imul(rnd, 1664525) + 1013904223) >>> 0; return rnd / 4294967296 }
+  for (let i = 0; i < 4; i++) next()
+  let ex = 1, ey = 0, best = 0
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+  for (let i = 0; i < r.length; i++) {
+    const j = (i + 1) % r.length
+    const l = Math.hypot(r[j][0] - r[i][0], r[j][1] - r[i][1])
+    if (l > best) { best = l; ex = (r[j][0] - r[i][0]) / l; ey = (r[j][1] - r[i][1]) / l }
+    x0 = Math.min(x0, r[i][0]); x1 = Math.max(x1, r[i][0]); y0 = Math.min(y0, r[i][1]); y1 = Math.max(y1, r[i][1])
+  }
+  const placed: [number, number, number][] = []
+  const fits = (x: number, y: number, w: number, d: number): boolean => {
+    const rad = Math.hypot(w, d) / 2
+    for (const [px, py, pr] of placed) if (Math.hypot(px - x, py - y) < pr + rad + 0.6) return false
+    for (const [a, e] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
+      const w2 = w / 2 + 1.8, d2 = d / 2 + 1.8
+      const px = x + ex * a * w2 - ey * e * d2, py = y + ey * a * w2 + ex * e * d2
+      if (!insideRing(r, px, py) || yards.some((q) => insideRing(q, px, py))) return false
+    }
+    placed.push([x, y, rad])
+    return true
+  }
+  const put = (w: number, d: number, h: number, side: [number, number, number], lid: [number, number, number]) => {
+    for (let t = 0; t < 10; t++) {
+      const x = x0 + (x1 - x0) * (t < 3 ? 0.35 + 0.3 * next() : next()), y = y0 + (y1 - y0) * (t < 3 ? 0.35 + 0.3 * next() : next())
+      if (!fits(x, y, w, d)) continue
+      pushBox(b, x, y, ex, ey, w, d, deck, deck + h, side, lid, 100 + ri)
+      return
+    }
+  }
+  const grey: [number, number, number] = [0.42, 0.42, 0.41], dark: [number, number, number] = [0.20, 0.20, 0.20]
+  if (tall > 12) {
+    const k = Math.min(1.6, Math.sqrt(area) / 28)
+    put(7 * k + 3 * next(), 4.5 * k + 2 * next(), 3.4 + 1.6 * next(), style === STYLE.curtain ? grey : wall, roof)
+    if (area > 2200) put(9 * next() + 6, 6, 3 + 1.4 * next(), grey, dark)
+  }
+  const units = Math.min(16, Math.floor(area / (style === STYLE.shed ? 900 : 260)) + 1)
+  for (let i = 0; i < units; i++) put(1.6 + 2.6 * next(), 1.3 + 1.1 * next(), 1.1 + 0.9 * next(), next() > 0.5 ? grey : [0.55, 0.55, 0.53], dark)
 }
 
 /**
@@ -257,7 +446,7 @@ function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: n
  * main-thread fallback can hand the frame back; the worker passes nothing.
  */
 export async function buildMassing(list: MassInput[], pool: MassPool | null, yieldFn?: () => Promise<void>): Promise<MassArrays> {
-  const b: Build = { pos: [], col: [], pal: [], lay: [], idx: [], fw: [] }
+  const b: Build = { pos: [], col: [], pal: [], lay: [], idx: [], fw: [], fs: [] }
   let gabled = 0
   let fromLidar = 0
   for (const bd of list) {
@@ -276,7 +465,8 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
     // recolours by (buildings.ts); the colour drawn by default is the building's kind's (W4a)
     const wi = Math.floor(seed * WALLS.length) % WALLS.length
     const ri = Math.floor(hash2(r[0][1], r[0][0]) * ROOFS.length) % ROOFS.length
-    const wall = wallFor(h, bd.area ?? 0, seed)
+    const style = bd.style ?? STYLE.none
+    const wall = style >= 0 ? styleWall(style, seed) : wallFor(h, bd.area ?? 0, seed)
     const roof = roofFor(h, bd.area ?? 0, hash2(r[0][1], r[0][0]))
     let wallLayer = -1
     let roofLayer = -1
@@ -299,20 +489,26 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
     // house-sized things get a gable; sheds, strip malls, warehouses and towers stay flat
     const area = bd.area ?? 0
     const rect = bd.rect
-    const gable = !!rect && area > 25 && area < 500 && h < 12 && rect.d > 3
+    const gable = style < 0 && !!rect && area > 25 && area < 500 && h < 12 && rect.d > 3
     const eaves = gable ? base + h * 0.7 : base + h
 
-    for (let i = 0; i < r.length; i++) {
-      const [x0, y0] = r[i]
-      const [x1, y1] = r[(i + 1) % r.length]
+    // the base was sunk 0.3 m so nothing floats: a styled wall counts its storeys from the pavement
+    const fl = style >= 0 ? storeysFor(style, h - 0.3, bd.levels) : null
+    const st: [number, number, number, number] | undefined = fl ? [style, seed, fl.ground, fl.storey] : undefined
+
+    // the courtyards run the other way round, so their walls face into them by the same rule
+    const yards = (bd.holes ?? []).filter((q) => q.length >= 3).map((q) => (signedArea(q) > 0 ? [...q].reverse() : q))
+    for (const w of [r, ...yards]) for (let i = 0; i < w.length; i++) {
+      const [x0, y0] = w[i]
+      const [x1, y1] = w[(i + 1) % w.length]
       // the wall's frame for the procedural facade: metres along it from this corner, its width
       const wlen = Math.hypot(x1 - x0, y1 - y0)
-      const wf = { w: wlen, h: eaves - base, base }
+      const wf = fl ? { w: wlen, h: eaves - base - 0.3, base: base + 0.3, st } : { w: wlen, h: eaves - base, base, st: [COVER.siding, seed, 1, 0] as [number, number, number, number] }
       pushTri(b, x0, y0, base, x1, y1, base, x1, y1, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, wlen] })
       pushTri(b, x0, y0, base, x1, y1, eaves, x0, y0, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, 0] })
     }
 
-    if (gable && rect) {
+    if (gable && rect && !yards.length) {
       // rect.yaw_deg is a MATH angle counter-clockwise from east describing the long axis — the
       // long axis is (cos, sin) of it, in SITE coordinates. The ring is carved into rectangles in
       // that frame and each one gets a gable along ITS long side; a ring that carves to nothing (a
@@ -337,35 +533,41 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
         const ry = eaves + rise
         const um = (pu0 + pu1) / 2, vm = (pv0 + pv1) / 2
         const e00 = at(pu0, pv0, eaves), e10 = at(pu1, pv0, eaves), e11 = at(pu1, pv1, eaves), e01 = at(pu0, pv1, eaves)
+        // metres along the ridge (a roof) or along the wall (its gable end), and how much longer the
+        // slope is than it is high: enough for the shader to lay courses
+        const run = Math.min(pu1 - pu0, pv1 - pv0) / 2
+        const slopeK = Math.hypot(run, rise) / Math.max(rise, 0.05)
+        const cover = (kind: number, k: number, ...p: [number, number, number][]) => {
+          const onU = kind === COVER.shingle ? alongU : !alongU
+          const d = p.map((q) => (onU ? (q[0] - cxs) * ux + (q[1] - cys) * uy : (q[0] - cxs) * vx + (q[1] - cys) * vy) + 100)
+          return { s: d as [number, number, number], w: 1, h: 0, base, st: [kind, seed, k, 0] as [number, number, number, number] }
+        }
         if (alongU) {
           const rA = at(pu0, vm, ry), rB = at(pu1, vm, ry)
-          pushTri(b, e00[0], e00[1], e00[2], e10[0], e10[1], e10[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e00[0], e00[1], e00[2], rB[0], rB[1], rB[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e11[0], e11[1], e11[2], e01[0], e01[1], e01[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e11[0], e11[1], e11[2], rA[0], rA[1], rA[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e00[0], e00[1], e00[2], rA[0], rA[1], rA[2], e01[0], e01[1], e01[2], wall, wi, wallLayer)
-          pushTri(b, e10[0], e10[1], e10[2], e11[0], e11[1], e11[2], rB[0], rB[1], rB[2], wall, wi, wallLayer)
+          pushTri(b, e00[0], e00[1], e00[2], e10[0], e10[1], e10[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e00, e10, rB))
+          pushTri(b, e00[0], e00[1], e00[2], rB[0], rB[1], rB[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e00, rB, rA))
+          pushTri(b, e11[0], e11[1], e11[2], e01[0], e01[1], e01[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e11, e01, rA))
+          pushTri(b, e11[0], e11[1], e11[2], rA[0], rA[1], rA[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e11, rA, rB))
+          pushTri(b, e00[0], e00[1], e00[2], rA[0], rA[1], rA[2], e01[0], e01[1], e01[2], wall, wi, wallLayer, cover(COVER.siding, 1, e00, rA, e01))
+          pushTri(b, e10[0], e10[1], e10[2], e11[0], e11[1], e11[2], rB[0], rB[1], rB[2], wall, wi, wallLayer, cover(COVER.siding, 1, e10, e11, rB))
         } else {
           const rA = at(um, pv0, ry), rB = at(um, pv1, ry)
-          pushTri(b, e10[0], e10[1], e10[2], e11[0], e11[1], e11[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e10[0], e10[1], e10[2], rB[0], rB[1], rB[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e01[0], e01[1], e01[2], e00[0], e00[1], e00[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e01[0], e01[1], e01[2], rA[0], rA[1], rA[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e00[0], e00[1], e00[2], e10[0], e10[1], e10[2], rA[0], rA[1], rA[2], wall, wi, wallLayer)
-          pushTri(b, e11[0], e11[1], e11[2], e01[0], e01[1], e01[2], rB[0], rB[1], rB[2], wall, wi, wallLayer)
+          pushTri(b, e10[0], e10[1], e10[2], e11[0], e11[1], e11[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e10, e11, rB))
+          pushTri(b, e10[0], e10[1], e10[2], rB[0], rB[1], rB[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e10, rB, rA))
+          pushTri(b, e01[0], e01[1], e01[2], e00[0], e00[1], e00[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e01, e00, rA))
+          pushTri(b, e01[0], e01[1], e01[2], rA[0], rA[1], rA[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e01, rA, rB))
+          pushTri(b, e00[0], e00[1], e00[2], e10[0], e10[1], e10[2], rA[0], rA[1], rA[2], wall, wi, wallLayer, cover(COVER.siding, 1, e00, e10, rA))
+          pushTri(b, e11[0], e11[1], e11[2], e01[0], e01[1], e01[2], rB[0], rB[1], rB[2], wall, wi, wallLayer, cover(COVER.siding, 1, e11, e01, rB))
         }
       }
       gabled++
     } else {
-      // flat roof: fan from the centroid, which is exact for convex rings and close enough for
-      // the simplified L-shapes the bake emits
-      const cxs = r.reduce((s, p) => s + p[0], 0) / r.length
-      const cys = r.reduce((s, p) => s + p[1], 0) / r.length
-      for (let i = 0; i < r.length; i++) {
-        const [x0, y0] = r[i]
-        const [x1, y1] = r[(i + 1) % r.length]
-        pushTri(b, cxs, cys, eaves, x0, y0, eaves, x1, y1, eaves, roof, 100 + ri, roofLayer)
+      if (fl) {
+        flatTop(b, r, yards, base + 0.3, eaves, fl, style, seed, area, wall, roof, wi, ri, wallLayer, roofLayer)
+        continue
       }
+      // a flat roof with no parapet: what a shed or a church gets
+      pushDeck(b, [r, ...yards], eaves, roof, 100 + ri, roofLayer)
     }
   }
 
@@ -375,9 +577,10 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
   const lay = Float32Array.from(b.lay)
   const idx = Uint32Array.from(b.idx)
   const fw = Float32Array.from(b.fw)
+  const fs = Float32Array.from(b.fs)
   const norm = new Float32Array(pos.length)
   flatNormals(pos, idx, norm)
-  return { pos, col, pal, lay, idx, norm, fw, gabled, fromLidar }
+  return { pos, col, pal, lay, idx, norm, fw, fs, gabled, fromLidar }
 }
 
 /**

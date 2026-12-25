@@ -1317,6 +1317,9 @@ def _paths(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict[str, list[
         g = f["geometry"]
         if g["type"] != "LineString":
             continue
+        # what runs UNDER the ground is not on it: Metro crossed Pennsylvania Avenue on sleepers
+        if p.get("tunnel") not in (None, "no") or str(p.get("layer") or "0").startswith("-"):
+            continue
         hw, rw = p.get("highway"), p.get("railway")
         if hw in TRAIL_KINDS and p.get("footway") not in ("sidewalk", "crossing"):
             kind, width = hw, width_of(p, TRAIL_W.get(hw, 1.4))
@@ -1479,7 +1482,7 @@ def _enu_derived(frame: Frame, derived: dict) -> dict:
 
     out = dict(derived)
     out["buildings"] = [
-        {**b, "ring": ring(b.get("ring")),
+        {**b, "ring": ring(b.get("ring")), **({"holes": [ring(q) for q in b["holes"]]} if b.get("holes") else {}),
          **({"rect": {**b["rect"], "yaw_deg": round((b["rect"]["yaw_deg"] - conv) % 360.0, 1)}} if b.get("rect") else {})}
         for b in derived.get("buildings", [])
     ]

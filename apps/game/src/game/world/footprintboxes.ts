@@ -6,6 +6,8 @@
  * square-cornered footprints most buildings have, and for a slanted wall a run of boxes no wider
  * than `STEP_M`. Neighbours with the same sides are joined again, so a plain house is one box.
  *
+ * `holes` are courtyards, and stay open.
+ *
  * Site metres in, site metres out (x east, y north); `yaw` is the long axis, counter-clockwise from
  * east, and the half-extents are along and across it.
  */
@@ -15,18 +17,18 @@ const STEP_M = 3
 /** what a wall may stand off its box, metres: less than a car can tell, and a bay window is not a box */
 const EPS = 0.6
 
-export function footprintBoxes(ring: [number, number][], yaw: number): FootprintBox[] {
+export function footprintBoxes(ring: [number, number][], yaw: number, holes: [number, number][][] = []): FootprintBox[] {
   const c = Math.cos(yaw), s = Math.sin(yaw)
-  const p = ring.map(([x, y]) => [x * c + y * s, -x * s + y * c])
-  const xs = p.map((q) => q[0]).sort((a, b) => a - b)
+  const rings = [ring, ...holes].map((r) => r.map(([x, y]) => [x * c + y * s, -x * s + y * c]))
+  const xs = rings.flat().map((q) => q[0]).sort((a, b) => a - b)
   const cuts: number[] = []
   for (const x of xs) if (!cuts.length || x - cuts[cuts.length - 1] > EPS) cuts.push(x)
   // the last cut is the end wall itself, not the first corner near it
   if (cuts.length > 1) cuts[cuts.length - 1] = Math.max(cuts[cuts.length - 1], xs[xs.length - 1])
-  /** where the ring crosses the line at `x`, bottom to top */
+  /** where the walls cross the line at `x`, bottom to top: in and out by turns, courtyards too */
   const cross = (x: number) => {
     const out: number[] = []
-    for (let i = 0; i < p.length; i++) {
+    for (const p of rings) for (let i = 0; i < p.length; i++) {
       const a = p[i], b = p[(i + 1) % p.length]
       if (a[0] <= x === b[0] <= x) continue
       out.push(a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]))

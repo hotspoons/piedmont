@@ -13,6 +13,7 @@
 // The draw loop is copied verbatim from buildings.ts (same winding, same anchors, same box faces)
 // so a worker cell is identical to a main-thread one. Keep them in step.
 
+import { reflectance } from './massing'
 import { planDressing, type DressingPart, type DressingSite, type Footprint } from './dressing'
 import kitSpec from '../../../../pipelines/assetlib/specs/buildings-dressing.json'
 
@@ -99,7 +100,7 @@ function pushQuad(b: DressBuild, p: [number, number, number][], colour: [number,
   const uv = [[0, 0], [1, 0], [1, 1], [0, 1]]
   p.forEach(([x, y, z], i) => {
     b.pos.push(x, z, -y)
-    b.col.push(colour[0], colour[1], colour[2])
+    b.col.push(reflectance(colour[0]), reflectance(colour[1]), reflectance(colour[2]))
     b.pal.push(-1)
     b.lay.push(-1)
     if (pane) {

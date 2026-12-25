@@ -317,7 +317,7 @@ function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) =>
     // site coordinates. A rotation about world +Y by that same angle takes local +X to
     // (cos a, 0, −sin a), the long axis carried into the world frame, so it passes straight through.
     const a = ((b.rect?.yaw_deg ?? 0) * Math.PI) / 180
-    for (const q of footprintBoxes(ring as [number, number][], a)) {
+    for (const q of footprintBoxes(ring as [number, number][], a, (b as { holes?: [number, number][][] }).holes)) {
       if (out.length >= room) break
       out.push({
         x: q.x, y: g + h / 2, z: -q.y,
