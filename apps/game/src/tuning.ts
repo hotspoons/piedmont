@@ -1977,12 +1977,12 @@ export let URBAN_STREETS = 1
  *
  * DRESS_WINDOW_WALLS is the cost knob and it is not a small one. Glazing all four elevations of
  * crofton-triangle's 7506 footprints plans 138,532 windows; most of them are on the back of a
- * house with another house behind it. 3 spends the budget on the street and the two long
- * elevations. 0 on BUILDING_DRESSING gives the bare massing back. Both take effect on the cells
+ * house with another house behind it. 4 glazes every wall: a window is one quad now that its frame
+ * and sashes are drawn in the shader, and a blank wall is the first thing seen from the street. 0 on BUILDING_DRESSING gives the bare massing back. Both take effect on the cells
  * built after they change, so reload to redress the whole site.
  */
 export let BUILDING_DRESSING = 1
-export let DRESS_WINDOW_WALLS = 3
+export let DRESS_WINDOW_WALLS = 4
 /**
  * ROOMS BEHIND THE WINDOWS (visuals/windows.ts, after slop-newyork): each dressing pane is the
  * mouth of a parallax room, and a share of the rooms are lit at night. 1 draws the rooms; 0 keeps

@@ -163,32 +163,129 @@ varying vec3 vPaneN;
 varying vec3 vPaneT;
 varying vec3 vPaneB;
 ${ROOM_GLSL}
+
+// JOINERY: the kinds of flat panel the dressing hangs on a wall, drawn in the shader so that a
+// window with its frame, sashes, glazing bars and sill is ONE quad. vPane.w says which:
+//   1 a bare pane   2 a sash window in its frame   3 a front door   4 a garage door   5 a shutter
+// joGlass is the share of the pixel that is glass; joN leans the normal at a moulding's edges.
+float joGlass = 0.0;
+vec2 joN = vec2(0.0);
+float joIn(float x, float h, float w) { return clamp((h - abs(x)) / w + 0.5, 0.0, 1.0); }
+float joBox(vec2 p, vec2 h, vec2 w) { return joIn(p.x, h.x, w.x) * joIn(p.y, h.y, w.y); }
+// a raised or sunk panel: the flat stays, the moulding round it leans
+void joPanel(inout vec3 c, vec2 p, vec2 h, vec2 w) {
+  float seen = 1.0 - smoothstep(0.012, 0.05, max(w.x, w.y));
+  float rim = joBox(p, h, w) - joBox(p, h - 0.022, w);
+  c *= 1.0 - 0.22 * rim * seen;
+  vec2 e = abs(p) - h;
+  joN += (e.x > e.y ? vec2(-sign(p.x), 0.0) : vec2(0.0, -sign(p.y))) * rim * 0.45 * seen;
+}
+vec3 joinery(int kind, vec3 base, vec2 uv, vec2 size, float id, vec2 w) {
+  vec2 m = uv * size;
+  vec2 q = m - size * 0.5;
+  const vec3 PAINT = vec3(0.78, 0.78, 0.75);
+  vec3 c = base;
+  if (kind == 2) {
+    float fr = 0.085;
+    vec2 h = size * 0.5 - fr;
+    float open = joBox(q, h, w);
+    // two sashes over each other, or one light where the window is wide
+    bool wide = size.x > 1.45;
+    float bars = joIn(q.x, wide ? 0.03 : -1.0, w.x);
+    if (!wide) bars = max(bars, joIn(q.y, 0.03, w.y));
+    bars = max(bars, open - joBox(q, h - 0.04, w));
+    // six over six on some houses, plain sashes on others
+    float grid = winHash(floor(id / 8.0) + 4.0);
+    float nx = wide ? 6.0 : 3.0;
+    vec2 cell = vec2(2.0 * h.x / nx, h.y * 0.5);
+    vec2 g = abs(fract((q + h) / cell + 0.5) - 0.5) * cell;
+    float fine = max(joIn(g.x, 0.011, w.x), joIn(g.y, 0.011, w.y));
+    fine = mix(fine, 0.12, smoothstep(0.03, 0.10, max(w.x, w.y)));
+    if (grid > 0.45) bars = max(bars, fine * 0.95);
+    joGlass = open * (1.0 - bars);
+    // the sill catches the light, the head throws a shadow on the sash
+    c = PAINT * (1.0 - 0.45 * joIn(q.y + size.y * 0.5 - fr, 0.012, w.y));
+    c *= mix(1.0, 0.62, open * smoothstep(h.y - 0.16, h.y - 0.02, q.y));
+    c *= mix(1.0, 0.82, open);
+  } else if (kind == 3) {
+    float fr = 0.10;
+    vec2 h = size * 0.5 - vec2(fr, fr * 0.5);
+    vec2 p = q + vec2(0.0, fr * 0.5);
+    float leaf = joBox(p, h, w);
+    vec3 d = base;
+    vec2 a = vec2(abs(p.x) - h.x * 0.47, p.y + h.y);
+    float pw = h.x * 0.34;
+    joPanel(d, vec2(a.x, a.y - 0.42), vec2(pw, 0.26), w);
+    joPanel(d, vec2(a.x, a.y - 1.10), vec2(pw, 0.34), w);
+    // a light across the head of the door
+    float glass = joBox(vec2(a.x, a.y - 1.72), vec2(pw, 0.15), w);
+    joGlass = glass * leaf;
+    d = mix(d, vec3(0.55, 0.42, 0.18), joBox(vec2(p.x - h.x * 0.84, a.y - 0.92), vec2(0.028), w));
+    d *= mix(1.0, 0.6, smoothstep(h.y - 0.12, h.y, p.y));
+    c = mix(PAINT, d, leaf);
+    c = mix(c, vec3(0.05), joBox(vec2(p.x, a.y), vec2(h.x, 0.02), w));
+  } else if (kind == 4) {
+    float fr = 0.11;
+    vec2 h = size * 0.5 - vec2(fr, fr * 0.5);
+    vec2 p = q + vec2(0.0, fr * 0.5);
+    float leaf = joBox(p, h, w);
+    float cols = max(4.0, floor(h.x * 2.0 / 0.62));
+    vec2 cell = vec2(2.0 * h.x / cols, 2.0 * h.y / 4.0);
+    vec2 t = (p + h) / cell;
+    vec2 g = (fract(t) - 0.5) * cell;
+    vec3 d = base;
+    bool lights = t.y > 3.0 && winHash(id + 9.0) > 0.35;
+    if (lights) joGlass = joBox(g, cell * 0.5 - vec2(0.07, 0.11), w) * leaf;
+    else joPanel(d, g, cell * 0.5 - vec2(0.06, 0.08), w);
+    d *= 1.0 - 0.5 * joIn(abs(g.y) - cell.y * 0.5, 0.008, w.y);
+    d *= mix(1.0, 0.6, smoothstep(h.y - 0.2, h.y, p.y));
+    c = mix(PAINT, d, leaf);
+  } else if (kind == 5) {
+    // louvres between two stiles and three rails
+    vec2 h = size * 0.5 - 0.05;
+    float in1 = joBox(q, h, w) * (1.0 - joIn(q.y, 0.035, w.y));
+    float slat = fract(m.y / 0.045);
+    float seen = 1.0 - smoothstep(0.01, 0.04, w.y);
+    c *= mix(1.0, mix(0.72, 0.5 + 0.55 * slat, seen), in1);
+  }
+  return c;
+}
 `
 // after <color_fragment>: the pane becomes the room, and the glass over it
 const FRAG_COLOUR = /* glsl */ `
 vec4 winRoom = vec4(0.0);
-float winIsPane = step(0.5, vPane.w);
-if (winIsPane > 0.5) {
+int winKind = int(vPane.w + 0.5);
+float winIsPane = winKind == 1 ? 1.0 : 0.0;
+vec3 winWood = diffuseColor.rgb;
+vec3 winDark = diffuseColor.rgb;
+if (winKind > 1) {
+  vec2 jw = vec2(fwidth(vPane.x) * vPaneSize.x, fwidth(vPane.y) * vPaneSize.y) + 1e-4;
+  winWood = joinery(winKind, diffuseColor.rgb, vPane.xy, vPaneSize, vPane.z, jw);
+  winIsPane = joGlass;
+  winDark = vec3(0.012, 0.018, 0.026);
+}
+if (winIsPane > 0.0) {
   vec3 ray = normalize(-vViewPosition);
   float dist = length(vViewPosition);
   // past ~150 m a room is a pixel: the pane goes flat, lit as a whole when its room is lit
   float far = smoothstep(90.0, 170.0, dist);
   winRoom = windowRoom(vPane.xy, vPane.z, vPaneSize, ray);
   float lit = step(1.0 - uWindowLitShare, winHash(vPane.z * 0.7 + 63.2));
-  vec3 flatPane = mix(diffuseColor.rgb, vec3(0.62, 0.55, 0.40) * 0.6, lit * uWindowNight);
+  vec3 flatPane = mix(winDark, vec3(0.62, 0.55, 0.40) * 0.6, lit * uWindowNight);
   vec3 room = mix(winRoom.rgb, flatPane, max(far, 1.0 - uWindowRooms));
   // the room is seen through the glass: dim by day (the outside is brighter), the glass keeps a sheen
   diffuseColor.rgb = mix(room * 0.55, room * 0.18, uWindowNight * (1.0 - winRoom.a));
 }
+if (winKind > 1) diffuseColor.rgb = mix(winWood, diffuseColor.rgb, winIsPane);
 `
 const FRAG_ROUGH = /* glsl */ `
-if (winIsPane > 0.5) roughnessFactor = 0.12;
+roughnessFactor = mix(roughnessFactor, 0.12, winIsPane);
 `
 // after <emissivemap_fragment>: the lit rooms glow at night
 const FRAG_EMIT = /* glsl */ `
-if (winIsPane > 0.5) {
+if (winIsPane > 0.0) {
   float litEmit = mix(winRoom.a, step(1.0 - uWindowLitShare, winHash(vPane.z * 0.7 + 63.2)), 1.0 - uWindowRooms);
-  totalEmissiveRadiance += winRoom.rgb * litEmit * uWindowNight * uWindowGain * 2.2;
+  totalEmissiveRadiance += winRoom.rgb * winIsPane * litEmit * uWindowNight * uWindowGain * 2.2;
 }
 `
 
@@ -206,6 +303,7 @@ export function injectWindowRooms(shader: { vertexShader: string; fragmentShader
     .replace('#include <common>', `#include <common>\n${FRAG_DECL}`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_COLOUR}`)
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${FRAG_ROUGH}`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nif (winKind > 2) normal = normalize(normal + vPaneT * joN.x + vPaneB * joN.y);`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${FRAG_EMIT}`)
 }
 

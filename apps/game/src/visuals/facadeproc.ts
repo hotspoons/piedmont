@@ -144,6 +144,22 @@ if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
       // each board leans out at the foot
       fpN = normalize(normalize(vPaneN) - normalize(vPaneB) * 0.10 * seen);
       fpBent = 1.0;
+      // painted boards up the corners, on a wall (a gable has no height of its own) wide enough
+      if (vFWall.z > 0.5 && vFWall.y > 1.4) {
+        float edge = min(vFWall.x, vFWall.y - vFWall.x);
+        float board = fpIn(edge, 0.12, fw.x);
+        c = mix(c, vec3(0.74, 0.74, 0.71), board);
+        c *= 1.0 - 0.35 * fpIn(edge - 0.13, 0.012, fw.x);
+        fpBent *= 1.0 - board;
+      }
+    }
+    // the foundation: what shows of it above the ground, in block or poured concrete
+    if (vFWall.z > 0.5) {
+      float foot = clamp((0.62 - m.y) / fw.y + 0.5, 0.0, 1.0);
+      vec3 block = vec3(0.34, 0.33, 0.31) * (1.0 - 0.3 * max(fpJoint(m.y, 0.2, 0.012, fw.y), fpJoint(m.x + mod(floor(m.y / 0.2), 2.0) * 0.2, 0.4, 0.012, fw.x)));
+      c = mix(c, block, foot);
+      c *= 1.0 - 0.4 * fpIn(m.y - 0.61, 0.02, fw.y);
+      fpBent *= 1.0 - foot;
     }
     c *= 1.0 - 0.14 * fpNoise(m * vec2(0.5, 0.3) + vFStyle.y * 30.0);
     c *= mix(0.72, 1.0, smoothstep(0.1, 0.9, m.y));
