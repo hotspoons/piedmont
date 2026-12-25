@@ -673,6 +673,13 @@ export function treesFromCanopy(
      * 0 keeps the old path: the whole disc is measured before the function returns.
      */
     seedM?: number
+    /** trees with a surveyed place (world/streettrees.ts): each takes over a cell, and nothing scattered stands near one */
+    mapped?: {
+      at: (i: number, j: number, cellM: number, canopy: (x: number, y: number) => number) => { x: number; y: number; h: number; kind: string } | null
+      near: (x: number, y: number) => boolean
+      /** a reason it cannot stand there after all: it is in the carriageway, or in a building */
+      refuse: (x: number, y: number) => string | false
+    }
   } = {},
 ): { crowns: THREE.InstancedMesh; trunks: THREE.InstancedMesh; count: number; records: TreeRecord[]; refresh: (skip: Set<number>) => void; plant: (cx: number, cy: number) => number; pump: (budgetMs: number) => boolean; patch: () => TreePatch; forget: () => void; invalidateRegion: (x0: number, z0: number, x1: number, z1: number) => void; invalidateAll: () => void; recheck: (x0: number, y0: number, x1: number, y1: number) => void; cull: (x0: number, y0: number, x1: number, y1: number, pred: (x: number, y: number) => boolean) => number; diagnose: (x: number, y: number, r: number) => TreeDiagnosis; stats: () => { count: number; cellM: number; radius: number; centre: [number, number]; capped: boolean; spare: number; drawn: number; changed: number; evicted: number; pending: number; walked: number; movedMs: number; blocks: number; records: number; rechecks: number; staleFixed: number; culled: number; pump: { cells: number; measured: number; placed: number; measureMaxMs: number; nextMs: number; ms: number } } } {
   const [w, h] = size
@@ -857,10 +864,14 @@ export function treesFromCanopy(
       const hit = cellCache.get(key)
       if (hit) return hit.rec
     }
-    const hgt = sample(x0, y0)
+    const set = opts.mapped?.at(i, j, cellM, sample)
+    const hgt = set ? 0 : sample(x0, y0)
     let rec: Rec | null = null
     let why = 'low'
-    if (hgt >= threshold()) {
+    if (set) {
+      why = opts.mapped!.refuse(set.x, set.y) || 'tree'
+      if (why === 'tree') rec = { x: set.x, z: -set.y, y: groundAt(set.x, set.y), h: set.h, rad: Math.min(7, Math.max(1.2, set.h * 0.28)), hue: 0.27, kind: set.kind, ci: i, cj: j, spare: false }
+    } else if (hgt >= threshold()) {
       if (T.TREE_DENSITY < 1 && hash(i, j, 9) > T.TREE_DENSITY) why = 'thinned'
       else {
         const jitter = cellM * 0.45
@@ -868,7 +879,7 @@ export function treesFromCanopy(
         const y = y0 + (hash(i, j, 2) - 0.5) * 2 * jitter
         const H = hgt * (0.9 + hash(i, j, 3) * 0.2) * T.TREE_HEIGHT_SCALE
         const rad = Math.min(7, Math.max(1.2, H * 0.28 * (0.8 + hash(i, j, 4) * 0.4)))
-        const ex = exclude(x, y)
+        const ex = opts.mapped?.near(x, y) ? 'mapped' : exclude(x, y)
         if (ex) why = typeof ex === 'string' ? ex : 'excluded'
         else {
           why = 'tree'

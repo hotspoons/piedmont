@@ -70,7 +70,7 @@ export const PALETTE_GLSL = /* glsl */ `
   // t: where on the leaf ramp; kind: 1 leaf, 0.5 flower, 0 wood; shade: the drawn light and dark
   vec3 plantColour(float row, float t, float kind, float shade, float patch_) {
     float v = (row + 0.5) / ${PAL_ROWS.toFixed(1)};
-    if (kind > 0.75) return texture2D(uPal, vec2((0.5 + clamp(t, 0.0, 1.0) * 31.0) / 64.0, v)).rgb * (0.7 + 1.0 * shade);
+    if (kind > 0.75) return texture2D(uPal, vec2((0.5 + clamp(t, 0.0, 1.0) * 31.0) / 64.0, v)).rgb * (0.55 + 0.85 * shade);
     if (kind > 0.25) return texture2D(uPal, vec2((32.5 + clamp(shade, 0.0, 1.0) * 15.0) / 64.0, v)).rgb;
     float s = clamp(shade, 0.0, 1.0) * 7.0;
     return mix(texture2D(uPal, vec2((48.5 + s) / 64.0, v)).rgb, texture2D(uPal, vec2((56.5 + s) / 64.0, v)).rgb, patch_);

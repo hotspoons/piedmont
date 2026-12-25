@@ -46,6 +46,7 @@ import { buildStreetKit } from './streetkit'
 import { buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBars, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { buildParking, parkingCover } from './parking'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
+import { StreetTrees, URBAN } from './streettrees'
 import { isKerbed, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
 import { FootprintMask } from './footprintmask'
 import { STYLE, styled, type Style } from '../visuals/style'
@@ -1989,6 +1990,8 @@ if (uLodOn > 0.5) {
     return false
   }
   let nearRef: NearTrees | null = null
+  /** a furniture tile brought surveyed trees */
+  let mapTrees: ((list: NonNullable<Manifest['street']>) => void) | null = null
   /** the plant layers themselves, for the probes that measure a hand-over */
   let plantsRef: () => { near: NearTrees; under: Undergrowth; cards: PlantImpostors | null; uniforms: typeof plantUniforms } | null = () => null
   /** the impostor field, for the Site's setLight — a baked card lights itself */
@@ -3239,6 +3242,7 @@ if (uLodOn > 0.5) {
     const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
     const treeBudget = lite ? 25_000 : coarse ? Math.max(400, Math.round(T.MOBILE_TREE_BUDGET)) : 120_000
     // the reason is what F6 → perf → trees prints for a cell that grew nothing
+    const mapped = new StreetTrees(manifest.street ?? [])
     const t = treesFromCanopy(chm.data, chm.layer.size, chm.layer.bbox, chm.layer.res, heightAt, treeBudget, T.TREE_MIN_H, (x, y) => {
       if (withinPavement(x, -y, T.TREE_ROAD_CLEAR_M)) return 'road'
       // the canopy model reads some roofs as crowns; the footprint says where a building is
@@ -3257,7 +3261,17 @@ if (uLodOn > 0.5) {
       // The woods you can see from the photo station. pump() fills the rest of the disc.
       // STREAM_LOCAL = 0 measures the whole disc before the first frame, as before.
       seedM: T.STREAM_LOCAL > 0 ? 280 : 0,
+      mapped: {
+        at: (i, j, cellM, canopy) => mapped.at(i, j, cellM, canopy),
+        near: (x, y) => mapped.near(x, y),
+        // the survey outranks the canopy rules, but not asphalt that is really there
+        refuse: (x, y) => (edgeDistance(x, -y, undefined, true).d < 0.3 ? 'road' : footprints.inside(x, y, 0) ? 'building' : clearPolys.length && clearedAt(x, y) ? 'fixture' : false),
+      },
     })
+    mapTrees = (list) => {
+      const b = mapped.add(list)
+      if (b) { t.invalidateRegion(b[0], -b[3], b[2], -b[1]); replantDue = true }
+    }
     // a coarse grid of the trees for collision queries: cell 16 m, trunk radius from height
     const tgCell = 16
     const treeGrid = new Map<string, [number, number, number][]>()
@@ -3307,7 +3321,7 @@ if (uLodOn > 0.5) {
     group.add(trees)
     // near field: real (procedural) tree models around the eye
     status('growing…')
-    const near = await detail('growing: tree variants', () => new NearTrees(t.records, lite, flora, latLonOf(manifest)).grow())
+    const near = await detail('growing: tree variants', () => new NearTrees(t.records, lite, flora, latLonOf(manifest), mapped.points.length || manifest.vt?.cells?.length ? [...mapped.kinds(), ...URBAN.map(([id]) => id)] : []).grow())
     nearRef = near
     treeRecords = t.records
     treePlantingRef = () => ({ ...t.stats(), replants: replantStats.replants, lastMs: replantStats.lastMs, parts: { ...replantStats.parts } })
@@ -3552,7 +3566,7 @@ if (uLodOn > 0.5) {
     cullTrees = (box) => {
       if (T.TREE_BUILDING_CLEAR_M < 0) return
       const pad = T.TREE_BUILDING_CLEAR_M
-      const n = t.cull(box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad, (x, y) => footprints.inside(x, y, pad))
+      const n = t.cull(box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad, (x, y) => footprints.inside(x, y, mapped.near(x, y, 0.01) ? 0 : pad))
       // the slots go out with the next plant's patch, which drops them from the grids too
       if (n) replantDue = true
     }
@@ -4269,6 +4283,7 @@ if (uLodOn > 0.5) {
    * building and strip units it sits beside.
    */
   const addStreet = async (m: Manifest, xnodes: typeof crossingNodes, budget: Budget) => {
+    mapTrees?.(m.street ?? [])
     const first = !streetRoot
     const yieldFn = () => budget.tick()
     const wrap = async <T>(name: string, fn: () => T | Promise<T>): Promise<T> => {

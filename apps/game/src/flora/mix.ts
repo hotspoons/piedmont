@@ -23,14 +23,15 @@ const GENUS_ID: Record<string, string> = {
   cornus: 'dogwood', cercis: 'redbud', sassafras: 'redbud', prunus: 'redbud', amelanchier: 'dogwood', oxydendrum: 'dogwood', diospyros: 'redbud',
   pinus: 'loblolly-pine', juniperus: 'red-cedar', thuja: 'red-cedar', chamaecyparis: 'red-cedar', calocedrus: 'red-cedar', cupressus: 'red-cedar',
   picea: 'spruce', abies: 'fir', pseudotsuga: 'douglas-fir', tsuga: 'hemlock', sequoia: 'redwood', sequoiadendron: 'redwood', taxodium: 'redwood', larix: 'larch',
+  gleditsia: 'honeylocust', lagerstroemia: 'crape-myrtle', cedrus: 'spruce', metasequoia: 'redwood',
   sabal: 'sabal-palm', washingtonia: 'sabal-palm', cocos: 'feather-palm', syagrus: 'feather-palm', phoenix: 'feather-palm',
 }
 
-export function idFor(s: Pick<FloraSpecies, 'scientific' | 'genus' | 'softwood'>, evergreenBroadleaf = false): string {
+export function idFor(s: Pick<FloraSpecies, 'scientific' | 'genus' | 'softwood'>, evergreenBroadleaf = false, unknown?: string): string {
   const sci = s.scientific.toLowerCase().split(/\s+/).slice(0, 2).join(' ')
   const genus = s.genus.toLowerCase()
   if (genus === 'quercus' && evergreenBroadleaf) return 'live-oak'
-  return SPECIES_ID[sci] ?? GENUS_ID[genus] ?? (s.softwood ? 'loblolly-pine' : evergreenBroadleaf ? 'live-oak' : 'red-maple')
+  return SPECIES_ID[sci] ?? GENUS_ID[genus] ?? unknown ?? (s.softwood ? 'loblolly-pine' : evergreenBroadleaf ? 'live-oak' : 'red-maple')
 }
 
 export interface Region { forest: Mix; street: Mix; small: Mix }

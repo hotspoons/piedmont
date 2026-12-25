@@ -33,6 +33,8 @@ export interface TreeRecord {
   z: number // world Z (south, = -north)
   y: number // ground
   h: number // canopy height, m
+  /** a catalogue id: a surveyed tree (world/streettrees.ts) is what its tags say */
+  kind?: string
   species?: 'oak' | 'ash' | 'aspen' | 'pine' // an adjustment area's override; undefined = from the bake
   /** canopy cell that grew this tree. A patch replant keeps the slot, so the index stays put. */
   ci?: number
@@ -87,8 +89,11 @@ export class NearTrees {
   hold: number | null = null
   private season: Season = 'summer'
   private readonly sheetSize: number
+  /** kinds the surveyed trees need, beyond the region's */
+  private readonly asked: string[]
 
-  constructor(trees: TreeRecord[], lite: boolean, flora: Flora | null = null, at: { lat: number; lon: number } | null = null) {
+  constructor(trees: TreeRecord[], lite: boolean, flora: Flora | null = null, at: { lat: number; lon: number } | null = null, asked: string[] = []) {
+    this.asked = asked
     this.trees = trees
     this.flora = flora
     this.region = regionFor(at)
@@ -117,6 +122,7 @@ export class NearTrees {
     const add = (id: string, habit: 'open' | 'forest') => { const h = BY_ID.get(id)!.noForest ? 'open' : habit; out.set(`${id}|${h}`, { id, habit: h }) }
     for (const [id] of forest) { add(id, 'forest'); add(id, 'open') }
     for (const [id] of street) add(id, 'open')
+    for (const id of this.asked) if (BY_ID.has(id)) add(id, 'open')
     for (const [id] of small) add(id, 'open')
     return [...out.values()].slice(0, 24)
   }
@@ -288,7 +294,8 @@ export class NearTrees {
     const stand = this.crowd(t.x, t.z, 14, 7) >= 7
     const has = (id: string) => this.variants.some((v) => v.id === id)
     let id: string | null = null
-    if (t.species) id = draw((OVERRIDE[t.species] ?? []).map((k) => [k, 1] as [string, number]), u, has)
+    if (t.kind && has(t.kind)) id = t.kind
+    if (!id && t.species) id = draw((OVERRIDE[t.species] ?? []).map((k) => [k, 1] as [string, number]), u, has)
     if (!id && T.TREE_SPECIES < 0 && t.h < SMALL_H && u2 < 0.6) id = draw(this.region.small, u, has)
     if (!id && this.flora) {
       const cls = this.flora.at(t.x, -t.z)
@@ -299,7 +306,7 @@ export class NearTrees {
       }
     }
     id ??= draw(stand ? this.region.forest : this.region.street, u, has) ?? this.variants[Math.floor(u * this.variants.length)]?.id ?? null
-    const want = stand ? 'forest' : 'open'
+    const want = stand && !t.kind ? 'forest' : 'open'
     let at = this.variants.findIndex((v) => v.id === id && v.habit === want)
     if (at < 0) at = this.variants.findIndex((v) => v.id === id)
     return Math.max(0, at)

@@ -357,7 +357,7 @@ export const FLOOR_PARS = /* glsl */ `
     float green = smoothstep(0.0, 0.16, (albedo.g - 0.5 * albedo.r - 0.5 * min(albedo.b, albedo.g)) / max(lum, 0.02));
     // thatch and gaps between the clumps, in the litter's own grain; gone before it could shimmer
     float grain = texture2D(uFloorTex, wp.xz * 0.9).g, patch_ = texture2D(uFloorTex, wp.xz * 0.06).g;
-    albedo = mix(albedo, uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.45 + 2.6 * grain) * (0.6 + 2.2 * patch_), 0.85 * green);
+    albedo = mix(albedo, uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.75 + 2.2 * grain) * (0.8 + 1.4 * patch_), 0.85 * green);
     if (uFloorBox.w < 0.5) return albedo;
     vec2 uv = (wp.xz - uFloorBox.xy) * uFloorBox.z;
     vec2 e = min(uv, 1.0 - uv);
