@@ -85,7 +85,7 @@ for (let i = Math.floor((job * stops.length) / JOBS); i < Math.floor(((job + 1) 
       }
     }
     const shown = (o) => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true }
-    S.layers.road.traverse((o) => { if (!o.isMesh || !shown(o)) return; if (o.geometry.getAttribute('aEdge')) add(o, 'strip'); else if (o.name.startsWith('road:') && o.name !== 'road:markings') add(o, 'road') })
+    S.layers.road.traverse((o) => { if (!o.isMesh || !shown(o)) return; if (o.geometry.getAttribute('aEdge')) add(o, 'strip'); else if (o.name.startsWith('road:') && o.name !== 'road:markings' && o.name !== 'road:kerb') add(o, 'road') })
     const hits = (x, z) => {
       const out = { road: [], strip: [], terrain: [] }
       for (const [kind, v] of grid.get(`${Math.floor(x / cell)},${Math.floor(z / cell)}`) ?? []) {
@@ -98,7 +98,7 @@ for (let i = Math.floor((job * stops.length) / JOBS); i < Math.floor(((job + 1) 
       }
       return out
     }
-    const out = { pts: 0, ground: [], bumps: [], verge: [], twice: [], grass: [], undrawn: 0, steps: 0, hits: [] }
+    const out = { pts: 0, ground: [], bumps: [], verge: [], twice: [], grass: [], holes: [], undrawn: 0, steps: 0, hits: [] }
     const lines = []
     for (const r of S.chains()) {
       let a = null
@@ -107,6 +107,14 @@ for (let i = Math.floor((job * stops.length) / JOBS); i < Math.floor(((job + 1) 
         if (near && a) lines.push([a[0], a[1], q.x, q.z, r.name ?? r.ref ?? `road ${r.index}`])
         a = near ? [q.x, q.z] : null
       }
+    }
+    // a court's turning circle lies beyond the last metre of its centreline
+    for (const b of S.manifest.branches ?? []) for (const de of b.dead_ends ?? []) {
+      if (de.kind !== 'cul_de_sac' || Math.hypot(de.x - X, -de.y - Z) > R + 12) continue
+      const c = b.coords, last = Math.hypot(c[0][0] - de.x, c[0][1] - de.y) > Math.hypot(c[c.length - 1][0] - de.x, c[c.length - 1][1] - de.y)
+      const p = last ? c[c.length - 1] : c[0], q = last ? c[c.length - 2] : c[1], h = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1
+      const r = 1.5 * (de.radius_m || 9)
+      lines.push([p[0], -p[1], p[0] + ((p[0] - q[0]) / h) * r, -(p[1] + ((p[1] - q[1]) / h) * r), `${b.name ?? 'court'} (circle)`])
     }
     for (const [ax, az, bx, bz, name] of lines) {
       const L = Math.hypot(bx - ax, bz - az); if (L < 0.5) continue
@@ -126,7 +134,7 @@ for (let i = Math.floor((job * stops.length) / JOBS); i < Math.floor(((job + 1) 
           out.pts++
           const h = hits(x, z)
           const road = h.road.filter((y) => Math.abs(y - g) < 3).sort((a, b) => b - a)
-          if (!road.length) { out.undrawn++; continue }
+          if (!road.length) { out.undrawn++; out.holes.push([0, +x.toFixed(1), +z.toFixed(1), name]); continue }
           out.ground.push([+(g - road[0]).toFixed(3), +x.toFixed(1), +z.toFixed(1), name])
           const over = Math.max(-9, ...h.strip.filter((y) => Math.abs(y - g) < 3)) - road[0]
           if (over > 0.005) out.verge.push([+over.toFixed(2), +x.toFixed(1), +z.toFixed(1), name])
@@ -161,7 +169,7 @@ for (let i = Math.floor((job * stops.length) / JOBS); i < Math.floor(((job + 1) 
   T.pts += r.pts; T.undrawn += r.undrawn; T.steps += r.steps
   T.ground.push(...r.ground); T.bumps.push(...r.bumps); T.bump += r.bumps.length
   T.verge += r.verge.length; T.twice += r.twice.length; T.grass += r.grass.length
-  T.where.push(...r.verge.map((v) => ['verge', ...v]), ...r.twice.map((v) => ['twice', ...v]), ...r.grass.map((v) => ['grass', 0, ...v]))
+  T.where.push(...r.holes.map((v) => ['undrawn', ...v]), ...r.verge.map((v) => ['verge', ...v]), ...r.twice.map((v) => ['twice', ...v]), ...r.grass.map((v) => ['grass', 0, ...v]))
   for (const h of r.hits) {
     const kind = h.kind.replace(/:\d+[A-Za-z]*$/, '').replace(/^deck:.*/, 'deck') + (h.soft ? ' (breaks)' : '')
     const id = `${kind}@${h.x.toFixed(1)},${h.z.toFixed(1)}`
