@@ -16,14 +16,14 @@ import { chainCompile } from '../visuals/shading'
 import { injectWindowRooms } from '../visuals/windows'
 import type { Manifest } from './site'
 import { refreshNormals } from './strip'
-import { Budget } from './budget'
+import { Budget, paced } from './budget'
 import { RoadIndex, type Footprint } from './dressing'
 import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, SHOP_SIGNS, STREAM_LOCAL } from '../tuning'
 import { injectFacadeProc, injectFacadeProcTextured } from '../visuals/facadeproc'
 import { buildMassing, reflectance, styleFor, type MassArrays, type MassInput, type MassPool } from './massing'
 import { dressBuilding, porchLamps, type DressBuild, type Ground } from './dressingdraw'
 import type { FacadeRuntime } from './facadesrt'
-import { buildSigns, planSigns, type SignBuilding } from './shopsigns'
+import { buildSignsSteps, planSigns, type SignBuilding } from './shopsigns'
 import type { Lamp } from '../visuals/lightgrid'
 
 export interface BuildingStats {
@@ -403,8 +403,10 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     geo.setIndex(new THREE.BufferAttribute(mass.idx, 1))
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
     const plain = mat.onBeforeCompile
-    if (opts.facades && mass.lay.some((l) => l >= 0)) await opts.facades.apply(mat)
-    else if (opts.pool && mass.lay.some((l) => l >= 0)) await texturePoolMaterial(mat, opts.pool)
+    await budget.tick()
+    const layered = mass.lay.some((l) => l >= 0)
+    if (opts.facades && layered) await opts.facades.apply(mat)
+    else if (opts.pool && layered) await texturePoolMaterial(mat, opts.pool)
     // the bays, storeys and insides, over whatever the wall already is: a photographed brick when
     // the library gave one (its hook is on the material by now), drawn brick when it did not
     if (geo.getAttribute('fwall') && geo.getAttribute('fstyle')) {
@@ -421,7 +423,9 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     // every block the same seven sidings on load.
     const pal = mass.pal
     const lay = mass.lay
+    await budget.tick()
     const asBuilt = (colAttr.array as Float32Array).slice()
+    await budget.tick()
     recolour = (walls, roofs) => {
       const arr = colAttr.array as Float32Array
       for (let i = 0; i < pal.length; i++) {
@@ -469,7 +473,9 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   let lamps: Lamp[] = []
   if (SHOP_SIGNS > 0 && signed.length) {
     await budget.tick()
-    const b = buildSigns(planSigns(signed, manifest.pois ?? [], (x, y) => roads?.nearest(x, y) ?? null))
+    const plan = planSigns(signed, manifest.pois ?? [], (x, y) => roads?.nearest(x, y) ?? null)
+    await budget.tick()
+    const b = await paced(buildSignsSteps(plan), () => budget.tick())
     if (b.mesh) group.add(b.mesh)
     signs = b.drawn
     lamps = b.lamps
