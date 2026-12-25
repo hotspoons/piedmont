@@ -213,6 +213,8 @@ void main() {
 				uint fresh = m & ~ seen;
 				if ( fresh != 0u ) {
 					vec3 c = min( texture2D( tColor, uv ).rgb, vec3( 4.0 ) );
+					// one bad pixel must stay one bad pixel: read as light it would spread over the frame
+					if ( any( isnan( c ) ) || any( isinf( c ) ) ) c = vec3( 0.0 );
 					light += c * ( float( bits( fresh ) ) / SECTORS ) * max( dot( N, L ), 0.0 );
 				}
 				seen |= m;
@@ -269,6 +271,7 @@ void main() {
 			float od = texelFetch( tOldDepth, o, 0 ).r;
 			if ( abs( od - clip.w ) < 0.04 * clip.w + 0.1 ) {
 				vec4 old = clamp( texelFetch( tOld, o, 0 ), mean - dev * 1.25 - 0.01, mean + dev * 1.25 + 0.01 );
+				if ( any( isnan( old ) ) ) old = mean;
 				res = mix( old, mean, uBlend );
 			}
 		}
