@@ -7,7 +7,6 @@
 import * as THREE from 'three'
 import { FLAG } from '../visuals/flags'
 import { Pour } from './pour'
-import { sidewalkCover } from './furniture'
 import type { Manifest } from './site'
 import * as T from '../tuning'
 
@@ -23,7 +22,9 @@ export function buildTreePits(
   pavedAt: (x: number, z: number) => boolean,
 ): number {
   const pour = new Pour(T.FURNITURE_CHUNK_M)
-  const onWalk = sidewalkCover(manifest, 0)
+  // always at the height of the slab: a walk is drawn wider than its mapped line and the paved strip
+  // stands 6 cm over the ground too, so a pit laid on the bare ground is under one or the other
+  const SLAB = T.SIDEWALK_SLAB + T.SIDEWALK_LIFT
   let n = 0
   for (const p of manifest.street ?? []) {
     if (p.kind !== 'tree') continue
@@ -36,7 +37,7 @@ export function buildTreePits(
     const lx = -az, lz = ax // along it
     const at = (u: number, v: number, lift: number) => {
       const px = x + ax * u + lx * v, pz = z + az * u + lz * v
-      return [px, (groundAt(px, pz) ?? p.z) + (onWalk(px, pz) ? T.SIDEWALK_SLAB + T.SIDEWALK_LIFT : 0) + lift, pz]
+      return [px, (groundAt(px, pz) ?? p.z) + (lift > 0 ? SLAB + lift : 0), pz]
     }
     const w = PIT_W / 2, l = PIT_L / 2, top = 0.05
     pour.face([at(-w, -l, 0.022), at(w, -l, 0.022), at(w, l, 0.022), at(-w, l, 0.022)], [[0, 0, FLAG.soil], [PIT_W, 0, FLAG.soil], [PIT_W, PIT_L, FLAG.soil], [0, PIT_L, FLAG.soil]])
