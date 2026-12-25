@@ -93,6 +93,8 @@ const CLASSES: { prefix: string; material: Material; solidity: number; breakMul:
   { prefix: 'furniture:stop', material: 'steel', solidity: 0.0094, breakMul: 40 },
   // a signal mast is a serious piece of steel on a concrete base; it goes, but it takes a lot
   { prefix: 'furniture:signal', material: 'steel', solidity: 0.02, breakMul: 160 },
+  // a creosoted trunk set two metres in the ground: about 500 kg in a 2.4 x 10.6 x 0.5 m envelope
+  { prefix: 'furniture:utility', material: 'timber', solidity: 0.06, breakMul: 0 },
   { prefix: 'furniture', material: 'steel', solidity: 0.02, breakMul: 60 },
   /*
    * A `power:tower` is a pole with a crossarm, so its envelope is a big empty box around a thin
@@ -136,6 +138,8 @@ const SOLID_LAYERS = ['furniture', 'power', 'barriers', 'placements'] as const
  */
 const POST_WIDTH: { prefix: string; width: number }[] = [
   { prefix: 'furniture:signal', width: 0.5 },
+  { prefix: 'furniture:lamp', width: 0.3 }, // the post; its arm is over the road
+  { prefix: 'furniture:utility', width: 0.34 },
   { prefix: 'power:pole', width: 0.38 }, // the trunk at its foot
   { prefix: 'power:tower', width: 0.56 }, // the four legs and what is between them
 ]
@@ -144,6 +148,14 @@ const m4 = new THREE.Matrix4()
 const pos = new THREE.Vector3()
 const quat = new THREE.Quaternion()
 const scl = new THREE.Vector3()
+
+/** how many objects the solid layers hold: when it grows, a streamed cell or road has brought more to hit */
+export function solidCount(site: Site): number {
+  const layers = site.layers as unknown as Record<string, THREE.Object3D | undefined>
+  let n = 0
+  for (const name of SOLID_LAYERS) layers[name]?.traverse(() => { n++ })
+  return n
+}
 
 /**
  * Walk the built scene once and write down every prop.

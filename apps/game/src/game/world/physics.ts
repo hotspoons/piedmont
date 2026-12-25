@@ -34,7 +34,7 @@ import { Vehicle } from '@apex/engine/physics/vehicle'
 import { PhysicsWorld } from '@apex/engine/physics/world'
 import type { Site } from '../../world/scene'
 import { toDriveProfile, toVehicleSpec, type VehicleDoc } from '../vehicle/vehicles'
-import { catalogue, detachInstance, detachedOffset, type PropRecord } from './worldbodies'
+import { catalogue, solidCount, detachInstance, detachedOffset, type PropRecord } from './worldbodies'
 import * as T from '../../tuning'
 import { param } from '../../url'
 
@@ -382,6 +382,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   const soft = new Map<number, { rec: PropRecord; spec: { threshold: number; mass: number; transfer: number; tag: number } }>()
   const detached: { mesh: THREE.Object3D; rec: PropRecord; collider: ReturnType<typeof addStatic> }[] = []
   let propsAt = { x: Infinity, z: Infinity }
+  let propsCount = -1
   let brokenCount = 0
 
   function refreshProps(x: number, z: number) {
@@ -390,6 +391,17 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     const radius = T.PHYS_PROP_RADIUS_M
     if (Math.hypot(x - propsAt.x, z - propsAt.z) < radius * 0.25) return
     propsAt = { x, z }
+    // THE WORLD ARRIVES AS YOU DRIVE, and what a street brings with it stands from then on. The list
+    // only ever GROWS, at its end: `standing` and the breakables hold indices into it.
+    const count = solidCount(site)
+    if (count !== propsCount) {
+      if (propsCount >= 0) {
+        const at = (p: PropRecord) => `${p.kind}|${p.x.toFixed(2)}|${p.z.toFixed(2)}`
+        const have = new Set(props.map(at))
+        for (const p of propList()) if (!have.has(at(p))) props.push(p)
+      }
+      propsCount = count
+    }
 
     // nearest first, and only what is in range: the budget goes where it can be hit
     const near: { i: number; d: number }[] = []
