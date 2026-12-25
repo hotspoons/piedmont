@@ -2124,6 +2124,15 @@ if (uLodOn > 0.5) {
   const lookNow = () => styled(lookOn(currentDay, (s) => siteLook(s, flora)), currentStyle)
   let setDay: (day: number, force?: boolean) => void = (d) => { currentDay = d; currentSeason = seasonOn(d) }
   let grassRef: Grass | null = null
+  let underRef: Undergrowth | null = null
+  /** pavement was laid in this box after the ground round the eye was planted: plant it again. Far
+   *  from the eye nothing is planted yet, and near it only the tiles in the box are made again. */
+  const COVER_REACH_M = 200
+  const paved = (x0: number, z0: number, x1: number, z1: number) => {
+    if (gradeEye.x < x0 - COVER_REACH_M || gradeEye.x > x1 + COVER_REACH_M || gradeEye.z < z0 - COVER_REACH_M || gradeEye.z > z1 + COVER_REACH_M) return
+    grassRef?.invalidateWithin(x0, z0, x1, z1)
+    underRef?.invalidateWithin(x0, z0, x1, z1)
+  }
   // the near-tree set and the measured tree list, for probes/flora.mjs: which silhouettes
   // this site built and which one every one of its tens of thousands of trees drew
   /**
@@ -3247,6 +3256,8 @@ if (uLodOn > 0.5) {
       // left standing in the lane for the mask to hide.
       const [bx0, bz0, bx1, bz1] = b.bounds
       t.invalidateRegion(bx0, bz0, bx1, bz1)
+      // after a jump the verge is planted before the road under it is here, and tall grass stood in the lanes
+      for (let s = 0; s <= b.len; s += 12) { const q = b.at(s).pos, w = b.half + 8; paved(q.x - w, q.z - w, q.x + w, q.z + w) }
       // ONE REPLANT PER FRAME, FROM THE FRAME. A replant here, per branch, ran unbudgeted inside
       // the cell's unit — a cell of six branches was six walks over 60k records between two
       // yields, and `graded().worstMs` read 237 on a branch cell (2026-10-08). The frame does it
@@ -3762,6 +3773,7 @@ if (uLodOn > 0.5) {
     sward(lookNow())
     under.setDay(lookNow(), currentDay, yearShift(latLonOf(manifest)?.lat ?? null, flora?.block.climate?.tmax_c?.[9] ?? null))
     group.add(under.group)
+    underRef = under
     plantsRef = () => ({ near, under, cards: impRef, uniforms: plantUniforms })
 
     // --- crop fields ---------------------------------------------------------------------------
@@ -4476,7 +4488,11 @@ if (uLodOn > 0.5) {
     const sts = (files.stubs ?? []) as NonNullable<Manifest['stubs']>
     const lots = (files.parking ?? []) as NonNullable<Manifest['parking']>
     lotCover.add(lots)
-    for (const l of lots) if (l.ring?.length) cullLots([Math.min(...l.ring.map((p) => p[0])), Math.min(...l.ring.map((p) => p[1])), Math.max(...l.ring.map((p) => p[0])), Math.max(...l.ring.map((p) => p[1]))])
+    for (const l of lots) if (l.ring?.length) {
+      const xs = l.ring.map((p) => p[0]), ys = l.ring.map((p) => p[1]), box: [number, number, number, number] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+      cullLots(box)
+      paved(box[0], -box[3], box[2], -box[1])
+    }
     // cut faces and outcrops arrive with the cell; `relieveCell` above already lifted them
     addRocksCell(key, files.cuts as Manifest['cuts'], files.rock as Manifest['rock'])
     await budget?.tick()

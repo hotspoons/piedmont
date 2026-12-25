@@ -17,7 +17,9 @@ const open = async () => {
     r.render = () => {}; r.compileAsync = async () => {}; r.compile = () => new Set(); r.setAnimationLoop?.(null)
     const V3 = P.camera.position.constructor
     const inside = (g, x, z) => { let c = false; for (let i = 0, j = g.length - 1; i < g.length; j = i++) { const [a, b] = g[i], [e, f] = g[j]; if (b > z !== f > z && x < ((e - a) * (z - b)) / (f - b) + a) c = !c } return c }
-    window.__near = (x, z) => { const eye = new V3(x, (S.groundAt(x, z) ?? 0) + 2, z); P.camera.position.copy(eye); S.updateNear(eye, performance.now() / 1000, new V3(1, 0, 0), 0) }
+    // only this probe moves the eye: the game's own frame would call every tile back to the car
+    const near = S.updateNear.bind(S); S.updateNear = () => {}
+    window.__near = (x, z) => { const eye = new V3(x, (S.groundAt(x, z) ?? 0) + 2, z); P.camera.position.copy(eye); near(eye, performance.now() / 1000, new V3(1, 0, 0), 0) }
     window.__lot = (k) => {
       const l = S.manifest.parking[k], ring = l.ring.map(([x, y]) => [x, -y]), holes = (l.holes ?? []).map((h) => h.map(([x, y]) => [x, -y]))
       const on = (x, z) => inside(ring, x, z) && !holes.some((h) => inside(h, x, z))

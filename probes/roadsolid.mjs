@@ -11,6 +11,7 @@
 //   verge     grass, dirt or terrain drawn above the asphalt
 //   twice     two sheets of asphalt over one point, 3 cm to 1.5 m apart: a floating ribbon
 //   grass     asphalt the grass planter believes is open ground, per km of road walked
+//   plants    undergrowth standing on the asphalt, plant by plant as drawn
 //   hits      what a car-sized box swept down the lane runs into, by what put it there. A solid
 //             thing in a lane is a fault whether or not it is drawn.
 //
@@ -48,7 +49,7 @@ const stops = AT ? [AT.split(',').map(Number)] : await pages[0].evaluate(({ EVER
   return Array.from({ length: n }, (_, i) => all[Math.floor((i * all.length) / n)])
 }, { EVERY, MAX })
 
-const T = { pts: 0, ground: [], bump: 0, bumps: [], verge: 0, twice: 0, grass: 0, undrawn: 0, steps: 0, hits: {} , where: [] }
+const T = { pts: 0, ground: [], bump: 0, bumps: [], verge: 0, twice: 0, grass: 0, plants: 0, undrawn: 0, steps: 0, hits: {} , where: [] }
 const seen = new Set()
 // each page takes a run of neighbouring stops, so what it built at one is there at the next
 await Promise.all(pages.map(async (page, job) => {
@@ -166,8 +167,15 @@ for (let i = Math.floor((job * stops.length) / JOBS); i < Math.floor(((job + 1) 
         for (const q of P.overlaps({ x, y: g + 0.9, z }, { x: 2.2, y: 0.5, z: 0.9 }, Math.atan2(dz, dx))) out.hits.push({ ...q, cx: +x.toFixed(1), cz: +z.toFixed(1), g: +g.toFixed(2), name })
       }
     }
+    out.plants = 0
+    S.group.traverse((o) => {
+      if (!o.isInstancedMesh || !/^undergrowth/.test(o.name) || !o.visible) return
+      const m = o.instanceMatrix.array
+      for (let i = 0; i < o.count; i++) { const px = m[i * 16 + 12], pz = m[i * 16 + 14]; if (Math.hypot(px - X, pz - Z) < R && S.edgeInfo(px, pz, -1, true).d < -0.3 && Math.abs(S.edgeInfo(px, pz, -1, true).y - m[i * 16 + 13]) < 1) out.plants++ }
+    })
     return out
   }, [x, z])
+  T.plants += r.plants
   T.pts += r.pts; T.undrawn += r.undrawn; T.steps += r.steps
   T.ground.push(...r.ground); T.bumps.push(...r.bumps); T.bump += r.bumps.length
   T.verge += r.verge.length; T.twice += r.twice.length; T.grass += r.grass.length
@@ -194,6 +202,7 @@ console.log(`bump    ${T.bump} kinks over 10 cm in ${T.steps} m, ${((1000 * T.bu
 console.log(`verge   ${T.verge} (${pct(T.verge, T.pts)}) with ground drawn over the asphalt`)
 console.log(`twice   ${T.twice} (${pct(T.twice, T.pts)}) under two sheets of asphalt`)
 console.log(`grass   ${T.grass} samples (1 m2 each) where grass may grow on asphalt, ${((1000 * T.grass) / Math.max(1, T.steps / 5)).toFixed(1)} m2 per km of road`)
+console.log(`plants  ${T.plants} undergrowth plants on the asphalt`)
 console.log(`undrawn ${T.undrawn} (${pct(T.undrawn, T.pts)}) pavement in the field with no asphalt drawn`)
 console.log('hits   ', Object.entries(T.hits).map(([k, v]) => `${k} ${v.count}`).join(', ') || 'none')
 const j = opt('--json', null)
