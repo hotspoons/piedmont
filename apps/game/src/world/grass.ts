@@ -552,6 +552,7 @@ export class Grass {
           // a little specular sheen along the blade
           vec3 hvec = normalize(uSun + v);
           lit += uSlSun * 0.05 * pow(max(0.0, dot(n, hvec)), 24.0) * vT * sh;
+          lit += c * ao * gridDiffuse(vWorld, vec3(0.0, 1.0, 0.0));
           vec3 outCol = grade(lit, uHue, uSat, uLight);
           // and the car's headlights, which a self-lighting shader would otherwise never see
           outCol += c * ao * lampDiffuse(vWorld, n, uLampGain) * selfSh;
@@ -758,7 +759,7 @@ export class Grass {
           // goes dark with the ground beside it and clumps cast on their neighbours
           float shR = sunShadowMask();
           float selfSh = grassSelfShadow(vCardWorld, vAbove, vMown);
-          outCol = outCol * sceneDiffuse(vec3(0.0, 1.0, 0.0), shR * selfSh) + c * lampDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0), uLampGain);
+          outCol = outCol * (sceneDiffuse(vec3(0.0, 1.0, 0.0), shR * selfSh) + gridDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0))) + c * lampDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0), uLampGain);
           outCol = applyWeather(outCol, vec3(0.0, mix(0.1, 1.0, vUv.y), 0.0), vCardWorld);
           gl_FragColor = vec4(outCol, 1.0);
           #include <fog_fragment>
