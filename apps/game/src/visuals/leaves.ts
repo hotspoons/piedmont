@@ -25,10 +25,10 @@ function chainCompile(mat: THREE.Material, inject: (shader: { vertexShader: stri
 }
 
 /** the glow's strength (0 off), its tightness (higher = a narrower halo round the sun), the normal's bend, its colour */
-export const leafTrans = { value: 1 }
+export const leafTrans = { value: 0.6 }
 export const leafTransPower = { value: 3 }
 export const leafTransDistort = { value: 0.25 }
-export const leafTransTint = { value: new THREE.Color(1.0, 1.08, 0.62) }
+export const leafTransTint = { value: new THREE.Color(1.12, 1.0, 0.5) }
 
 /** `thin`: a GLSL expression for how much light this fragment lets through, 0 … 1. */
 const glslTerm = (thin: string) => /* glsl */ `

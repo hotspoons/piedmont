@@ -91,7 +91,7 @@ const profileAt = (p: Profile, t: number): number => {
   }
 }
 
-interface Ring { p: THREE.Vector3; d: THREE.Vector3; r: number; /** at a joint: the parent's axis there, and how far to take its roundness */ axis?: THREE.Vector3; k?: number }
+interface Ring { p: THREE.Vector3; d: THREE.Vector3; r: number; /** at a joint: the parent's axis there, how far to take its roundness, and where the skin lies in a direction */ axis?: THREE.Vector3; k?: number; skin?: (e: THREE.Vector3) => THREE.Vector3 }
 interface Branch { rings: Ring[]; segs: number; rank: number; level: number; flex: number }
 
 const UP = new THREE.Vector3(0, 1, 0)
@@ -182,15 +182,26 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
       len = Math.min(f.crown * 1.35, Math.max(f.crown * 0.12, len * (0.8 + rnd() * 0.28)))
       const r0 = Math.min(from.r * 0.72, Math.max(0.006, f.trunk * (straight ? 0.2 : 0.42) * Math.sqrt(Math.min(1.3, len / f.crown))))
       const limb = sweep(from.p.clone(), dir, len, 9, r0, Math.max(0.004, r0 * 0.14), f.gnarl * 0.2, (f.lift * len) / f.crown, 0.8)
-      // The joint: closed to a point on the parent's axis, then a collar that swells through the bark
-      // and settles, its roundness turning from the parent's into the limb's own, so there is no edge
-      const out = Math.min(len * 0.3, from.r / Math.max(0.3, Math.sin(ang)))
-      const joint: Ring[] = [{ p: from.p.clone(), d: dir.clone().normalize(), r: from.r * 0.1 }]
-      for (const [x, swell, k] of [[0.5, 0.8, 1], [0.95, 1.15, 0.85], [1.5, 1.16, 0.4], [2.2, 1.05, 0.08]]) {
-        const c = at(limb, (x * out) / len)
-        joint.push({ ...c, r: Math.min(c.r * swell, from.r * (0.9 - 0.08 * x)), axis: from.p.clone().addScaledVector(from.d, c.p.clone().sub(from.p).dot(from.d)), k })
+      // The joint. The limb's first ring lies ON the parent's skin, an ellipse wider than the limb, and
+      // the next ones draw it in: a collar. (Rings square to the limb, starting inside the parent, came
+      // out through its side as a long pointed tongue wherever the angle was small.)
+      const reachOf = (e: THREE.Vector3): number => {
+        const we = e.dot(from.d), wd = dir0.dot(from.d), R = from.r * 0.95
+        const A = Math.max(0.03, 1 - wd * wd), B = -we * wd * wide, C = wide * wide * (1 - we * we) - R * R
+        return (-B + Math.sqrt(Math.max(0, B * B - A * C))) / A
       }
-      const whole = joint.concat(limb.filter((_, j) => (j * len) / 9 > out * 2.6))
+      const dir0 = dir.clone().normalize(), wide = Math.min(r0 * 1.45, from.r * 0.86)
+      const e1 = new THREE.Vector3().crossVectors(dir0, from.d).normalize(), e2 = new THREE.Vector3().crossVectors(e1, dir0)
+      const reach = Math.min(len * 0.45, Math.max(reachOf(e2), reachOf(e2.clone().negate()), reachOf(e1)) + r0 * 1.8)
+      const joint: Ring[] = [0, 0.22, 0.55, 1].map((t) => {
+        const c = at(limb, (reach * t) / len), r = c.r + (wide - c.r) * (1 - t) * (1 - t)
+        const skin = (e: THREE.Vector3) => {
+          const s0 = Math.min(reach, reachOf(e)), s1 = s0 + (reach - s0) * t
+          return (t ? at(limb, s1 / len).p : from.p.clone().addScaledVector(dir0, s1)).addScaledVector(e, r)
+        }
+        return { ...c, r, skin, axis: from.p.clone().addScaledVector(from.d, c.p.clone().sub(from.p).dot(from.d)), k: (1 - t) * (1 - t) }
+      })
+      const whole = joint.concat(limb.filter((_, j) => (j * len) / 9 > reach * 1.15))
       branches.push({ rings: small ? sparse(limb, 3) : whole, segs: small ? 3 : 2 * Math.max(straight ? 2 : 4, Math.round((straight ? 2.5 : 4.5) * detail)), rank: 0.02 + 0.06 * rnd(), level: 1, flex: 0.35 })
       seat(limb, straight ? 0.3 : 0.55, 1)
 
@@ -375,10 +386,11 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
         const rad = r.r * (1 + fl * ((f.flare ?? 0.5) + (f.buttress ?? 0.4) * lobe * lobe))
         nrm.copy(X).multiplyScalar(cs).addScaledVector(Z, sn)
         const ox = nrm.x * rad, oy = nrm.y * rad, oz = nrm.z * rad
-        wp.push(r.p.x + ox, r.p.y + oy, r.p.z + oz)
+        const on = r.skin ? r.skin(nrm) : v.set(r.p.x + ox, r.p.y + oy, r.p.z + oz), px = on.x, py = on.y, pz = on.z
+        wp.push(px, py, pz)
         wo.push(ox, oy, oz)
         nrm.addScaledVector(UP, fl * 0.5).normalize()
-        if (r.axis) nrm.multiplyScalar(1 - r.k!).addScaledVector(v.set(r.p.x + ox - r.axis.x, 0, r.p.z + oz - r.axis.z).normalize(), r.k!).normalize()
+        if (r.axis) nrm.multiplyScalar(1 - r.k!).addScaledVector(v.set(px - r.axis.x, 0, pz - r.axis.z).normalize(), r.k!).normalize()
         wn.push(nrm.x, nrm.y, nrm.z)
         wuv.push((s / b.segs) * round, along)
         wa.push(b.rank, o * foot, b.flex * (i / rings.length), phase)

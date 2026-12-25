@@ -85,7 +85,7 @@ import { loadPresets, savePresets } from './game/session/presetstore'
 
 import { DATA_BASE, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
 import { LOOK, SEASONS, type Season } from './visuals/season'
-import { dayOfYear } from './flora/phenology'
+import { plantDay } from './flora/phenology'
 import { STYLE, styled, isStyle, type Style } from './visuals/style'
 import { setRelief, relief, clampRelief, spineDatum, reliefManifest } from './visuals/relief'
 import { WorldClock, sunPosition, sunVector } from './visuals/sun'
@@ -3922,7 +3922,7 @@ function weatherNow(): Weather {
 /** a season picked by hand holds until the date is set again; otherwise what grows follows the clock's date */
 let seasonPinned = !!url.param('season')
 function followDate() {
-  if (!seasonPinned) site?.setDay(dayOfYear(worldClock.parts(siteZone()).date))
+  if (!seasonPinned) site?.setDay(plantDay(worldClock.parts(siteZone()).date, T.WINTER_TREES > 0))
 }
 function setSeason(s: Season) {
   season = s

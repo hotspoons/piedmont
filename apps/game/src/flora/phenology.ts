@@ -31,6 +31,16 @@ export function dayOfYear(date: string): number {
   return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86400000) + 1
 }
 
+/**
+ * The day the plants show for a date. A player who opens the game in December should not meet a bare
+ * wood: from 1 April to 1 November they follow the date, and through the cold half of the year they
+ * hold the look of 22 October. `winter` (the WINTER_TREES knob) follows the true date all year.
+ */
+export function plantDay(date: string, winter: boolean): number {
+  const md = date.slice(5)
+  return winter || (md >= '04-01' && md <= '11-01') ? dayOfYear(date) : dayOfYear(`${date.slice(0, 4)}-10-22`)
+}
+
 /** days by which this place runs ahead of Maryland in autumn, and behind it in spring */
 export function yearShift(lat: number | null, octoberMax: number | null): { autumn: number; spring: number } {
   const clamp = (v: number) => Math.max(-35, Math.min(35, v))
