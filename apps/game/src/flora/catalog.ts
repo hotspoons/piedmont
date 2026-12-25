@@ -53,7 +53,7 @@ export const SPECIES: Species[] = [
     form: F({ height: 30, trunk: 0.48, crown: 6.6, profile: 'column', base: 0.27, fork: 0.92, limbs: 22, angle: [70, 28], lift: 0.45, gnarl: 0.55, subs: 6, cards: 2900, flare: 0.4, buttress: 0.2 }),
     twig: { kind: 'broad', shape: 'tulip', card: 0.78, leaf: 0.145, count: 17, spread: 66, droop: 0.45 },
     colours: { leaf: [0x3c5f24, 0x4c742d, 0x64893a, 0x7fa04c], autumn: [0x5b7a2e, 0x828b32, 0xb79c36, 0xa9782f], wood: [0x322d28, 0x968d81, 0xa79f93] } }),
-  S({ id: 'red-maple', after: 'red maple (Acer rubrum)', leaf: 'ash', evergreen: false, bark: 'smooth',
+  S({ id: 'red-maple', after: 'red maple (Acer rubrum)', leaf: 'ash', evergreen: false, bark: 'shallow',
     form: F({ height: 19, trunk: 0.32, crown: 6, profile: 'round', base: 0.2, fork: 0.42, limbs: 13, angle: [56, 20], lift: 0.6, gnarl: 0.8, cards: 2800 }),
     twig: { kind: 'broad', shape: 'maple', card: 0.66, leaf: 0.105, count: 20, spread: 58, opposite: true, droop: 0.25 },
     colours: { leaf: [0x36521f, 0x456529, 0x5b7a37, 0x79924b], autumn: [0x5d7030, 0x8d8233, 0xb06431, 0x9c3a2b], spring: [0x8a5a3c, 0x93803f, 0x9aa04a, 0xb06a4a], wood: [0x37332f, 0x8f8a82, 0xa9a59c] } }),

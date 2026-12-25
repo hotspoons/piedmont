@@ -66,6 +66,8 @@ export interface Plant {
   /** index counts of each prefix in lodmath BUCKETS */
   woodPrefix: number[]
   leafPrefix: number[]
+  /** where each of them starts: the last two run over half the rings and half the sides of the same vertices */
+  woodStart: number[]
   height: number
   /** the crown's bounding cylinder, metres */
   radius: number
@@ -86,14 +88,18 @@ const profileAt = (p: Profile, t: number): number => {
   }
 }
 
-interface Ring { p: THREE.Vector3; d: THREE.Vector3; r: number }
+interface Ring { p: THREE.Vector3; d: THREE.Vector3; r: number; /** at a joint: the parent's axis there, and how far to take its roundness */ axis?: THREE.Vector3; k?: number }
 interface Branch { rings: Ring[]; segs: number; rank: number; level: number; flex: number }
 
 const UP = new THREE.Vector3(0, 1, 0)
+/** a stem as thick as a finger: no round section, no joints, and its leaves hide the twigs */
+export const SHRUB_DETAIL = 0.25
+const sparse = (r: Ring[], n: number) => r.filter((_, i) => i % n === 0 || i === r.length - 1)
 
 export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover = 0.4): Plant {
   const rnd = rng(seed)
   const pm = (v: number) => (rnd() - 0.5) * 2 * v
+  const small = detail <= SHRUB_DETAIL
   const H = f.height
   const y0 = H * f.base
   const branches: Branch[] = []
@@ -141,7 +147,7 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
     const trunk = sweep(foot.clone().setY(-0.7), new THREE.Vector3(Math.cos(az0) * lean, 1, Math.sin(az0) * lean), tall * (f.palm ? 1 : 0.97) + 0.7, straight ? 22 : 20, f.trunk * 1.12, f.palm ? f.trunk * 0.8 : f.trunk * 0.07, f.gnarl * (f.palm ? 0.03 : f.fork >= 0.85 ? 0.014 : 0.07), f.fork >= 0.85 ? 0.9 : 0.25, f.palm ? 1 : 0.82)
     // a stem that forks hands most of its wood to the limbs there
     if (!straight) for (const r of trunk) { const t = r.p.y / tall; if (t > f.fork) r.r *= 1 - 0.5 * Math.min(1, (t - f.fork) / 0.14) }
-    branches.push({ rings: trunk, segs: Math.max(7, Math.round(16 * detail)), rank: 0, level: 0, flex: 0.05 })
+    branches.push({ rings: small ? sparse(trunk, 3) : trunk, segs: small ? 4 : 2 * Math.max(7, Math.round(9 * detail)), rank: 0, level: 0, flex: 0.05 })
     if (f.palm) {
       seats.push({ p: trunk[trunk.length - 1].p, d: UP.clone(), w: 1 })
       continue
@@ -173,12 +179,16 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
       len = Math.min(f.crown * 1.35, Math.max(f.crown * 0.12, len * (0.8 + rnd() * 0.28)))
       const r0 = Math.min(from.r * 0.72, Math.max(0.006, f.trunk * (straight ? 0.2 : 0.42) * Math.sqrt(Math.min(1.3, len / f.crown))))
       const limb = sweep(from.p.clone(), dir, len, 9, r0, Math.max(0.004, r0 * 0.14), f.gnarl * 0.2, (f.lift * len) / f.crown, 0.8)
-      // the collar: a limb swells where it joins
-      limb[0].r = Math.min(limb[0].r * 1.5, from.r * 0.6)
-      limb[1].r = Math.min(limb[1].r * 1.12, from.r * 0.8)
-      // closed to a point inside the parent, so a steep limb never shows its cut end
-      limb.unshift({ p: from.p.clone().addScaledVector(dir, -from.r * 0.9), d: dir.clone().normalize(), r: from.r * 0.1 })
-      branches.push({ rings: limb, segs: Math.max(4, Math.round((straight ? 5 : 8) * detail)), rank: 0.02 + 0.06 * rnd(), level: 1, flex: 0.35 })
+      // The joint: closed to a point on the parent's axis, then a collar that swells through the bark
+      // and settles, its roundness turning from the parent's into the limb's own, so there is no edge
+      const out = Math.min(len * 0.3, from.r / Math.max(0.3, Math.sin(ang)))
+      const joint: Ring[] = [{ p: from.p.clone(), d: dir.clone().normalize(), r: from.r * 0.1 }]
+      for (const [x, swell, k] of [[0.5, 0.8, 1], [0.95, 1.15, 0.85], [1.5, 1.16, 0.4], [2.2, 1.05, 0.08]]) {
+        const c = at(limb, (x * out) / len)
+        joint.push({ ...c, r: Math.min(c.r * swell, from.r * (0.9 - 0.08 * x)), axis: from.p.clone().addScaledVector(from.d, c.p.clone().sub(from.p).dot(from.d)), k })
+      }
+      const whole = joint.concat(limb.filter((_, j) => (j * len) / 9 > out * 2.6))
+      branches.push({ rings: small ? sparse(limb, 3) : whole, segs: small ? 3 : 2 * Math.max(straight ? 2 : 4, Math.round((straight ? 2.5 : 4.5) * detail)), rank: 0.02 + 0.06 * rnd(), level: 1, flex: 0.35 })
       seat(limb, straight ? 0.3 : 0.55, 1)
 
       const ns = Math.max(1, Math.round(f.subs * (0.6 + 0.5 * (len / f.crown))))
@@ -194,7 +204,7 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
         const l2 = len * f.subLength * (1.15 - 0.6 * t) * (0.75 + rnd() * 0.5)
         const r2 = Math.min(c.r * 0.75, Math.max(0.004, r0 * 0.4))
         const sub = sweep(c.p, d2, l2, 5, r2, Math.max(0.0025, r2 * 0.25), f.gnarl * 0.26, (f.lift * l2) / f.crown * 1.1)
-        branches.push({ rings: sub, segs: Math.max(3, Math.round(4 * detail)), rank: 0.12 + 0.86 * rnd(), level: 2, flex: 0.7 })
+        branches.push({ rings: small ? sparse(sub, 3) : sub, segs: Math.max(3, Math.round(4 * detail)), rank: 0.12 + 0.86 * rnd(), level: 2, flex: 0.7 })
         seat(sub, 0.3, 0.7)
         // the third order: the fine wood that carries the leaves and fills the space between limbs
         const nt = Math.max(2, Math.round((f.twigs ?? 5) * (0.5 + 0.7 * Math.min(1.4, l2 / (f.crown * 0.4)))))
@@ -208,7 +218,7 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
           const d3 = c3.d.clone().multiplyScalar(0.55).addScaledVector(o3, 0.85).normalize()
           const l3 = Math.max(card * 0.5, l2 * 0.5 * (0.6 + rnd() * 0.7))
           const tw = sweep(c3.p, d3, l3, 2, Math.min(c3.r * 0.8, Math.max(0.0035, r2 * 0.4)), 0.002, f.gnarl * 0.34, (f.lift * l3) / f.crown)
-          branches.push({ rings: tw, segs: 3, rank: 0.3 + 0.7 * rnd(), level: 3, flex: 0.9 })
+          if (!small) branches.push({ rings: tw, segs: 3, rank: 0.3 + 0.7 * rnd(), level: 3, flex: 0.9 })
           seat(tw, 0.15, 1)
         }
       }
@@ -331,8 +341,8 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
 
   // wood, largest first by rank, so a prefix of the index is a coarser tree
   branches.sort((a, c) => a.rank - c.rank)
-  const wp: number[] = [], wn: number[] = [], wuv: number[] = [], wo: number[] = [], wa: number[] = [], wi: number[] = []
-  const woodEnd: { rank: number; end: number }[] = []
+  const wp: number[] = [], wn: number[] = [], wuv: number[] = [], wo: number[] = [], wa: number[] = [], wi: number[] = [], wc: number[] = []
+  const woodEnd: { rank: number; end: number; coarse: number }[] = []
   const X = new THREE.Vector3(), Z = new THREE.Vector3(), nrm = new THREE.Vector3()
   const flareH = Math.max(0.35, f.trunk * 3.2), lobes = 5 + Math.floor(rnd() * 3), phase = rnd() * 6
   for (const b of branches) {
@@ -345,8 +355,8 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
     const round = Math.max(1, Math.round((b.rings[0].r * 6.28) / 0.9))
     let along = rnd()
     // extra rings through the flare
-    const rings = b.level === 0 ? [0, 0.1, 0.22, 0.4, 0.7].map((q) => at(b.rings, ((q * flareH * 1.6 + 0.7) / (H + 0.7)))).concat(b.rings.filter((r) => r.p.y > flareH * 1.7)) : b.rings
-    if (b.level === 0) rings.unshift(b.rings[0])
+    const rings = b.level === 0 && !small ? [0, 0.1, 0.22, 0.4, 0.7].map((q) => at(b.rings, ((q * flareH * 1.6 + 0.7) / (H + 0.7)))).concat(b.rings.filter((r) => r.p.y > flareH * 1.7)) : b.rings
+    if (b.level === 0 && !small) rings.unshift(b.rings[0])
     rings.forEach((r, i) => {
       if (i) along += r.p.distanceTo(rings[i - 1].p) / 0.9
       X.addScaledVector(r.d, -X.dot(r.d)).normalize()
@@ -365,6 +375,7 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
         wp.push(r.p.x + ox, r.p.y + oy, r.p.z + oz)
         wo.push(ox, oy, oz)
         nrm.addScaledVector(UP, fl * 0.5).normalize()
+        if (r.axis) nrm.multiplyScalar(1 - r.k!).addScaledVector(v.set(r.p.x + ox - r.axis.x, 0, r.p.z + oz - r.axis.z).normalize(), r.k!).normalize()
         wn.push(nrm.x, nrm.y, nrm.z)
         wuv.push((s / b.segs) * round, along)
         wa.push(b.rank, o * foot, b.flex * (i / rings.length), phase)
@@ -375,8 +386,14 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
       const p = base + i * N + s
       wi.push(p, p + N, p + 1, p + 1, p + N, p + N + 1)
     }
+    // the same branch where it is a pixel or two wide: every other ring, and every other side where four remain
+    const by = b.segs >= 8 ? 2 : 1, last = rings.length - 1
+    for (let i = 0; i < last; i += 2) for (let s = 0; s < b.segs; s += by) {
+      const p = base + i * N + s, q = base + Math.min(last, i + 2) * N + s
+      wc.push(p, q, p + by, p + by, q, q + by)
+    }
     top = Math.max(top, b.rings[b.rings.length - 1].p.y)
-    woodEnd.push({ rank: b.rank, end: wi.length })
+    woodEnd.push({ rank: b.rank, end: wi.length, coarse: wc.length })
   }
   const wood = new THREE.BufferGeometry()
   wood.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3))
@@ -384,11 +401,12 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
   wood.setAttribute('uv', new THREE.Float32BufferAttribute(wuv, 2))
   wood.setAttribute('aOff', new THREE.Float32BufferAttribute(wo, 3))
   wood.setAttribute('aPlant', new THREE.Float32BufferAttribute(wa, 4))
-  wood.setIndex(new THREE.BufferAttribute(new Uint32Array(wi), 1))
-  const woodPrefix = BUCKETS.map((bk) => {
-    let end = woodEnd[0].end
-    for (const e of woodEnd) if (bk >= 1 || e.rank <= bk) end = e.end
-    return end
+  wood.setIndex(new THREE.BufferAttribute(new Uint32Array(wi.concat(wc)), 1))
+  wood.setDrawRange(0, wi.length)
+  const woodPrefix = BUCKETS.map((bk, k) => {
+    let e = woodEnd[0]
+    for (const w of woodEnd) if (bk >= 1 || w.rank <= bk) e = w
+    return k < 2 ? e.end : e.coarse
   })
-  return { wood, leaves, woodPrefix, leafPrefix, height: top, radius: ext, cards: cards.length }
+  return { wood, leaves, woodPrefix, woodStart: BUCKETS.map((_, k) => (k < 2 ? 0 : wi.length)), leafPrefix, height: top, radius: ext, cards: cards.length }
 }

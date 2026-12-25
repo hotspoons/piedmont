@@ -10,7 +10,7 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import type { BarkKind } from './bark'
 import { barkSheet } from './bark'
 import type { LeafSheet } from './leafatlas'
-import { SHADOW_LOD, SHADOW_SWAP, DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
+import { SHADOW_AREA, SHADOW_LOD, SHADOW_SWAP, DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
 import { PALETTE_GLSL, paletteTexture } from './palette'
 
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }
@@ -67,7 +67,7 @@ const vertBody = (leaf: boolean, shadow = false) => /* glsl */ `
     float ppm = plantPpm(org, h);
     // a shadow map is coarser than the screen: it is cast by about a third of the crown, grown to cover the same
     float keep = plantKeep(${shadow ? `min(ppm, uLodA.x) * ${SHADOW_LOD}` : 'ppm'});
-    float cs = cardScale(aPlant.x / max(uPlantShare, 1e-3), keep);
+    float cs = cardScale(aPlant.x / max(uPlantShare, 1e-3), keep)${shadow ? ` * sqrt(max(keep, ${SHADOW_AREA}))` : ''};
     vPlant = vec4(aPlant.y, aPlant.w, plantMesh(ppm${shadow ? ' * uShadowSwap' : ''}), h);
     ${leaf
       ? 'transformed += aOff * (cs * (uPlantShare < 0.999 ? min(1.25, inversesqrt(uPlantShare)) : 1.0) - 1.0);'

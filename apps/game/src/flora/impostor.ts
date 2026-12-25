@@ -16,7 +16,7 @@
 import * as THREE from 'three'
 import { injectLeafTranslucency } from '../visuals/leaves'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
-import { DITHER_GLSL, LOD_GLSL, SHADOW_SWAP } from './lodmath'
+import { DITHER_GLSL, LOD_GLSL, noteShadowBox, SHADOW_SWAP } from './lodmath'
 import { PALETTE_GLSL } from './palette'
 import { plantGBuffer, plantUniforms, type PlantMaterials } from './plantmaterial'
 import type { Plant } from './treegen'
@@ -119,6 +119,7 @@ export class PlantImpostors {
     this.mesh.onBeforeShadow = (_r, _o, _c, cam, _g, mat) => {
       const o = cam as THREE.OrthographicCamera, wide = o.right - o.left
       n = this.mesh.count
+      if (wide <= MESH_SHADOW_BOX) noteShadowBox(wide < 60 ? 0 : 1, o.matrixWorld.elements, wide / 2)
       if (wide < 60) this.mesh.count = 0
       this.cardsFrom.value = wide > MESH_SHADOW_BOX ? 1 : 0
       ;(mat as THREE.ShaderMaterial).uniformsNeedUpdate = true

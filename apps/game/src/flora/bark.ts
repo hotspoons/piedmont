@@ -7,7 +7,7 @@
 import * as THREE from 'three'
 import { rng } from './leafatlas'
 
-export type BarkKind = 'furrowed' | 'blocky' | 'plated' | 'smooth' | 'mottled' | 'stringy' | 'lenticel' | 'ringed'
+export type BarkKind = 'furrowed' | 'blocky' | 'plated' | 'smooth' | 'mottled' | 'stringy' | 'lenticel' | 'ringed' | 'shallow'
 
 const fract = (v: number) => v - Math.floor(v)
 const hash = (x: number, y: number, s: number) => fract(Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453)
@@ -51,6 +51,13 @@ function sample(k: BarkKind, u: number, v: number): [number, number] {
     const cross = ss(0.0, 0.1, Math.abs(noise(u + wob * 0.1, v, 26, 22, 33) - 0.5))
     return [0.2 + ridge * (0.56 + 0.1 * cross) + grain * 0.3, fbm(u, v, 6, 5, 34)]
   }
+  if (k === 'shallow') {
+    // a grown maple: long flat strips, loose at their edges, over a skin that is still half smooth
+    const w = v + wob * 0.2
+    const a = Math.abs(noise(u + wob * 0.05, w, 17, 3, 41) - 0.5) * 2, c = Math.abs(noise(u - wob * 0.05, w, 41, 9, 42) - 0.5) * 2
+    const old = ss(0.34, 0.6, fbm(u, v, 4, 3, 43))
+    return [0.64 - (1 - ss(0.0, 0.4, a)) * (0.1 + 0.16 * old) - (1 - ss(0, 0.4, c)) * 0.12 * old + (grain - 0.5) * 0.42 + (fbm(u, v, 6, 5, 45) - 0.5) * 0.25, fbm(u, v, 5, 4, 44)]
+  }
   if (k === 'blocky') {
     const [e, id] = cells(u + wob * 0.07, v + wob * 0.07, 12, 9, 1)
     return [ss(0.0, 0.34, e) * (0.62 + 0.2 * id) + grain * 0.28, id]
@@ -82,11 +89,16 @@ function sample(k: BarkKind, u: number, v: number): [number, number] {
   }
   // smooth: beech, holly, young maple. Faint wrinkles and pale blotches
   const wr = Math.abs(noise(u, v + wob * 0.1, 5, 34, 19) - 0.5)
-  return [0.62 + ss(0, 0.09, wr) * 0.035 + grain * 0.13, fbm(u, v, 4, 5, 20)]
+  // old branch scars, dark and wider than high; lichen in pale islands; rain running down
+  const [e, id] = cells(u, v, 3, 4, 23)
+  const scar = id > 0.6 ? ss(0.55, 0.9, e) : 0
+  const lichen = ss(0.52, 0.6, fbm(u + wob * 0.15, v, 7, 7, 24))
+  const run = fbm(u + wob * 0.03, v, 14, 2, 25) - 0.5
+  return [0.56 + ss(0, 0.09, wr) * 0.05 + grain * 0.2 + lichen * 0.16 + run * 0.3 - scar * 0.22, fbm(u, v, 4, 5, 20)]
 }
 
 const cache = new Map<string, { map: THREE.DataTexture; aux: THREE.DataTexture }>()
-const RELIEF: Record<BarkKind, number> = { furrowed: 4.6, blocky: 4.5, plated: 4.5, smooth: 0.9, mottled: 1.6, stringy: 3.6, lenticel: 1.4, ringed: 3.6 }
+const RELIEF: Record<BarkKind, number> = { furrowed: 4.6, blocky: 4.5, plated: 4.5, smooth: 0.9, shallow: 3, mottled: 1.6, stringy: 3.6, lenticel: 1.4, ringed: 3.6 }
 
 export function barkSheet(kind: BarkKind, size = 512): { map: THREE.DataTexture; aux: THREE.DataTexture } {
   const key = `${kind}|${size}`

@@ -30,9 +30,12 @@ export const LOD: LodTuning = { full: 70, thin: 13, least: 0.1, swapHi: 15, swap
 export const JITTER = 0.12
 /** what the shadow pass multiplies a plant's pixels per metre by when it thins the crown */
 export const SHADOW_LOD = 0.4
+/** the share of a crown's leaf area that casts: leaves lie several deep, so half of them stop nearly as much sun for half the fill */
+export const SHADOW_AREA = 0.4
 /** and when it hands the shadow from the mesh to the card: sooner than the picture does, the shadow being the blunter of the two */
 export const SHADOW_SWAP = 0.6
-export const BUCKETS = [1, 0.5, 0.25, 0.125] as const
+/** the last holds LOD.least and the cards still shrinking above it */
+export const BUCKETS = [1, 0.5, 0.25, 0.13] as const
 
 /** pixels a metre covers at one metre: viewport height over the view's height there */
 export function pixelScale(viewportPx: number, fovDeg: number, zoom = 1): number {
@@ -143,6 +146,25 @@ export function setLodView(eye: { x: number; y: number; z: number }, viewProject
 export function sphereSeen(x: number, y: number, z: number, r: number): boolean {
   const p = lodView.planes
   for (let k = 0; k < 16; k += 4) if (p[k] * x + p[k + 1] * y + p[k + 2] * z + p[k + 3] < -r) return false
+  return true
+}
+/** The two sun boxes meshes cast into, as last drawn: a caster outside a box costs its triangles for nothing. */
+const boxes = [0, 1].map(() => ({ e: new Float32Array(6), x: 0, y: 0, r: -1 }))
+export function noteShadowBox(k: 0 | 1, matrixWorld: ArrayLike<number>, half: number): void {
+  const b = boxes[k], m = matrixWorld
+  for (let i = 0; i < 3; i++) { b.e[i] = m[i]; b.e[3 + i] = m[4 + i] }
+  b.x = m[12] * m[0] + m[13] * m[1] + m[14] * m[2]
+  b.y = m[12] * m[4] + m[13] * m[5] + m[14] * m[6]
+  b.r = half
+}
+/** can an upright plant (foot, height, crown radius) throw anything into box k? 3 m spare: the box is a frame old, and the eye moves */
+export function boxSees(k: number, x: number, y: number, z: number, h: number, r: number): boolean {
+  const b = boxes[k], far = b.r + r + 3
+  if (b.r < 0) return true
+  for (let i = 0; i < 6; i += 3) {
+    const foot = x * b.e[i] + y * b.e[i + 1] + z * b.e[i + 2] - (i ? b.y : b.x), top = foot + h * b.e[i + 1]
+    if (Math.min(foot, top) > far || Math.max(foot, top) < -far) return false
+  }
   return true
 }
 /** hand the frame's numbers to every plant program */

@@ -14,10 +14,10 @@ import type { GroundClass } from '../world/flora'
 import type { Season, SeasonLook } from '../visuals/season'
 import { MESH_SHADOW_BOX } from './impostor'
 import { leafSheet } from './leafatlas'
-import { BUCKETS, bucketFor, JITTER, lodView, sphereSeen } from './lodmath'
+import { BUCKETS, bucketFor, JITTER, lodView, SHADOW_LOD, sphereSeen } from './lodmath'
 import { rampFor, writeRow } from './palette'
 import { plantMaterials, type PlantMaterials } from './plantmaterial'
-import { growPlant, type Plant } from './treegen'
+import { growPlant, SHRUB_DETAIL, type Plant } from './treegen'
 import { growTuft, SMALL, type Small } from './understorey'
 
 const TILE = 16
@@ -41,7 +41,7 @@ interface Kind {
   plant: Plant
   materials: PlantMaterials
   row: number
-  draws: { wood: THREE.InstancedMesh | null; leaves: THREE.InstancedMesh; cap: number }[]
+  draws: { wood: THREE.InstancedMesh | null; leaves: THREE.InstancedMesh; cap: number; /** how many of them, nearest first, can reach the box round the wheels */ near: number }[]
 }
 interface Tile { x: number; z: number; y: number; items: Float32Array[]; /** highest pixels a metre this tile has been filled at */ key: string }
 
@@ -93,7 +93,7 @@ export class Undergrowth {
     SMALL.forEach((s, i) => {
       const row = FIRST_ROW + i
       const sheet = leafSheet(s.twig, (lite ? 256 : 512) * (s.build.kind === 'tuft' && s.build.flat ? 2 : 1), 90 + i)
-      const plant = s.build.kind === 'grown' ? growPlant(s.build.form, s.twig.card, 300 + i, 0.6, sheet.cover) : growTuft(s.build, s.twig.card, 300 + i)
+      const plant = s.build.kind === 'grown' ? growPlant(s.build.form, s.twig.card, 300 + i, SHRUB_DETAIL, sheet.cover) : growTuft(s.build, s.twig.card, 300 + i)
       const materials = plantMaterials(sheet, 'smooth', row, plant.height, 128, { full: s.gone[0] * 1.5, thin: s.gone[1] * 1.15, least: 0.22, swapHi: s.gone[0], swapLo: s.gone[1] }, s.build.kind === 'tuft' && s.build.flat)
       this.kinds.push({ s, plant, materials, row, draws: BUCKETS.map((_, b) => this.draw(s, plant, materials, b, 64)) })
     })
@@ -102,11 +102,13 @@ export class Undergrowth {
   private draw(s: Small, plant: Plant, m: PlantMaterials, b: number, cap: number) {
     const matrices = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16)
     matrices.setUsage(THREE.DynamicDrawUsage)
-    const make = (src: THREE.BufferGeometry, n: number, mat: THREE.Material, depth: THREE.Material) => {
+    const full = s.gone[0] * 1.5, thin = s.gone[1] * 1.15
+    const cast = Math.max(b, bucketFor(Math.pow(0.22, 1 - Math.min(1, Math.max(0, Math.log((full * SHADOW_LOD) / thin) / Math.log(full / thin))))))
+    const make = (src: THREE.BufferGeometry, from: number, n: number, lessFrom: number, less: number, mat: THREE.Material, depth: THREE.Material) => {
       const g = new THREE.BufferGeometry()
       for (const [k, a] of Object.entries(src.attributes)) g.setAttribute(k, a)
       g.setIndex(src.index)
-      g.setDrawRange(0, n)
+      g.setDrawRange(from, n)
       const x = new THREE.InstancedMesh(g, mat, 0)
       x.instanceMatrix = matrices
       x.frustumCulled = false
@@ -117,12 +119,15 @@ export class Undergrowth {
       // blades shade the ground in the box round the wheels only; a shrub reaches the next one
       const widest = s.shadow === 'near' ? 60 : s.shadow === 'far' ? MESH_SHADOW_BOX : 0
       let n0 = 0
-      x.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera; n0 = x.count; if (o.right - o.left > widest) x.count = 0 }
-      x.onAfterShadow = () => { x.count = n0 }
+      x.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera; const w = o.right - o.left; n0 = x.count; x.count = w > widest ? 0 : w < 60 ? Math.min(n0, d.near) : n0; g.setDrawRange(lessFrom, less) }
+      x.onAfterShadow = () => { x.count = n0; g.setDrawRange(from, n) }
       x.count = 0
       return x
     }
-    return { wood: plant.woodPrefix[b] ? make(plant.wood, plant.woodPrefix[b], m.wood, m.woodDepth) : null, leaves: make(plant.leaves, plant.leafPrefix[b], m.leaf, m.leafDepth), cap }
+    const d: Kind['draws'][number] = { wood: null, leaves: null as unknown as THREE.InstancedMesh, cap, near: 0 }
+    if (plant.woodPrefix[b]) d.wood = make(plant.wood, plant.woodStart[b], plant.woodPrefix[b], plant.woodStart[cast], plant.woodPrefix[cast], m.wood, m.woodDepth)
+    d.leaves = make(plant.leaves, 0, plant.leafPrefix[b], 0, plant.leafPrefix[cast], m.leaf, m.leafDepth)
+    return d
   }
 
   setSeason(look: SeasonLook, season: Season) {
@@ -243,8 +248,9 @@ export class Undergrowth {
     if (sig === this.shown) return
     this.shown = sig
     this.drawn = 0
+    use.sort((a, b) => a.near - b.near)
     for (const [ki, k] of this.kinds.entries()) {
-      const by: Tile[][] = BUCKETS.map(() => []), need = BUCKETS.map(() => 0)
+      const by: Tile[][] = BUCKETS.map(() => []), need = BUCKETS.map(() => 0), close = BUCKETS.map(() => 0)
       const full = k.s.gone[0] * 1.5, thin = k.s.gone[1] * 1.15
       for (const { t, near } of use) {
         const n = t.items[ki].length / 16
@@ -256,8 +262,10 @@ export class Undergrowth {
         const b = bucketFor(Math.pow(0.22, 1 - u))
         by[b].push(t)
         need[b] += n
+        if (near < 34) close[b] += n
       }
       k.draws.forEach((d, b) => {
+        d.near = close[b]
         if (need[b] > d.cap) {
           d.cap = Math.ceil(need[b] * 1.4)
           const a = new THREE.InstancedBufferAttribute(new Float32Array(d.cap * 16), 16)
