@@ -1,18 +1,20 @@
-// Grass: every blade its own geometry out to GRASS_RADIUS (flora/sward.ts: the graphics card plants
-// them from a map of the ground), and past that clump CARDS, billboards of a drawn tuft in the same
-// season colours, out to GRASS_SPRITE_RADIUS. The blades never touch the CPU. This file says what the
-// ground IS (`spotAt`), lights both, and keeps the cards.
+// Grass: every blade its own geometry near the eye, tufts drawn on cards beyond that, and the same sward
+// painted on the ground under both (flora/turf.ts).
 //
-// The cards come from a cache of world-aligned 8 m tiles, filled a few milliseconds a frame and
-// assembled by copying cached prefixes: records lie in random order, so any prefix is an even
-// thinning. Positions are hashed from the lattice, so nothing jumps when a tile is made again.
+// The graphics card plants all of it, from a picture of the ground it draws itself (flora/groundmap.ts).
+// There is no queue and nothing is measured on the way: what a frame costs the processor is the list of
+// patches in view. Where grass grows, how thick and how tall is the ground's own shader's to say
+// (flora/undergrowth.ts `swardSpot`), and what it looks like is the season's. This file lights it.
 import * as THREE from 'three'
 import { LAMPS, LAMP_PARS, retro } from '../visuals/retro'
 import { SCENE_LIGHT_PARS, sceneLightUniforms } from '../visuals/scenelight'
 import { leafSheet } from '../flora/leafatlas'
 import { litterMaterial } from '../flora/litter'
 import { lodView } from '../flora/lodmath'
-import { BLADE_VERT, BLADE_VERT_PARS, bladeDraws, FIELD_REACH, GroundField, LITTER_REACH, litterDraws, litterRing, ringFor, type PatchDraws, type Spot } from '../flora/sward'
+import { BLADE_VERT, BLADE_VERT_PARS, bladeDraws, litterDraws, LITTER_REACH, litterRing, PATCH_M, type PatchDraws, ringFor } from '../flora/sward'
+import { GroundMaps, type GroundRoots } from '../flora/groundmap'
+import { TUFT_VERT, TUFT_VERT_PARS, tuftDraws, tuftRing } from '../flora/tufts'
+import { SWARD_GLSL, swardGain, swardUniforms } from '../flora/turf'
 import { floorUniforms } from '../flora/undergrowth'
 import { SWARD } from '../flora/understorey'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
@@ -20,74 +22,22 @@ import type { SeasonLook } from '../visuals/season'
 import { GRASS_LOOK, type GrassType } from './groundcover'
 import { ACCUM_PARS, accumUniforms } from '../visuals/weather'
 import * as T from '../tuning'
-import { scaledMs } from './streamscale'
 import { ROAD_CLIP_PARS, roadClipUniforms } from '../visuals/roadcover'
-import { grassReliefLook, grassReliefTick } from '../visuals/grassrelief'
-
-const TILE = 8
-const CARD_F = 6 // x y z | size rand mown
-/** shared empty instance array: an off-road road-band tile and a bare one both want zero records */
-const EMPTY_RECORDS = new Float32Array(0)
-
-function cardGeometry(): THREE.InstancedBufferGeometry {
-  // a unit quad standing on its bottom edge: x ±0.5, y 0..1
-  const g = new THREE.InstancedBufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3))
-  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2))
-  g.setIndex([0, 1, 2, 0, 2, 3])
-  return g
-}
 
 /** Four clumps on one sheet, drawn and mipped like a tree's twigs: R shade, G a number a blade, A coverage. */
 function clumpTexture(): THREE.Texture {
   return leafSheet(SWARD, 1024, 5).map
 }
 
-/**
- * The colour of standing grass: a mix of blades at every stage, not one colour with noise on it.
- * `k` runs from a blade still growing to one gone to straw, and is moved by the patch it stands in
- * (metres, and tens of metres), by the blade, and by the way up it.
- */
-/** a mown card is a low strip of turf, this many times wider than it is high */
-const MOWN_ASPECT = 7
-/** metres, before the height knobs: what stands between the clumps of rough grass */
-const LOW_SWARD = 0.085
-
-const SWARD_GLSL = /* glsl */ `
-  float swardHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-  float swardNoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(swardHash(i), swardHash(i + vec2(1.0, 0.0)), f.x), mix(swardHash(i + vec2(0.0, 1.0)), swardHash(i + 1.0), f.x), f.y);
-  }
-  vec3 swardColour(vec2 at, float t, float blade, float clump) {
-    float patch_ = swardNoise(at * 0.055) * 0.5 + swardNoise(at * 0.23 + 7.0) * 0.32 + clump * 0.18;
-    float k = uDry * 0.42 + (patch_ - 0.5) * 0.95 + (blade - 0.5) * 0.55 + t * 0.22;
-    vec3 green = uBase * vec3(0.66, 0.92, 0.6);
-    vec3 c = mix(green, uBase, smoothstep(0.05, 0.42, k));
-    c = mix(c, uTip, smoothstep(0.45, 0.95, k));
-    // the odd dead or red stem
-    c = mix(c, uTip * vec3(0.78, 0.58, 0.42), step(0.93, blade) * 0.6);
-    return c * mix(0.62, 1.0, smoothstep(0.0, 0.55, t));
-  }
-`
-
-interface Tile {
-  cards: Float32Array // CARD_F per card, in random-rank order
-  nc: number
-  /** the fast-bias thin factor this tile was GENERATED at, so a slowed eye knows to regenerate it */
-  thin: number
-  /** uTime when the tile was generated: its blades and cards grow in from then (GRASS_GROW_S) */
-  born: number
+/** Colour grading over the season's palette: hue turned about the grey axis (YIQ), saturation, lightness. */
+export function gradeSward(c: THREE.Color, hueDeg: number, sat: number, light: number): THREE.Color {
+  const { r, g, b } = c, a = (hueDeg * Math.PI) / 180, y = 0.299 * r + 0.587 * g + 0.114 * b
+  const i0 = 0.596 * r - 0.274 * g - 0.322 * b, q0 = 0.211 * r - 0.523 * g + 0.312 * b
+  const i = i0 * Math.cos(a) - q0 * Math.sin(a), q = i0 * Math.sin(a) + q0 * Math.cos(a)
+  const o = [y + 0.956 * i + 0.621 * q, y - 0.272 * i - 0.647 * q, y - 1.106 * i + 1.703 * q], m = 0.299 * o[0] + 0.587 * o[1] + 0.114 * o[2]
+  const f = (v: number) => Math.max(0, (m + (v - m) * sat) * light)
+  return c.setRGB(f(o[0]), f(o[1]), f(o[2]))
 }
-
-const GLSL_NOISE = /* glsl */ `
-  float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float vnoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash21(i), hash21(i + vec2(1, 0)), u.x), mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), u.x), u.y);
-  }
-`
 
 /**
  * SUN-SHADOW RECEIVE, shared by the blade and card materials. Both light themselves in raw
@@ -157,186 +107,74 @@ const GRASS_CAST_PARS = /* glsl */ `
   }
 `
 
+/** what a machine this size is given: texels and metres of the two ground maps, and how far each is read */
+const FULL = { maps: [{ n: 1024, m: 0.25 }, { n: 1024, m: 0.75 }] }, LITE = { maps: [{ n: 512, m: 0.375 }, { n: 512, m: 1 }] }
+
 export class Grass {
-  /** both tiers; scene adds this */
+  /** blades, leaves and tufts; the scene adds this */
   mesh: THREE.Group
   private blades: PatchDraws
   private litter: PatchDraws
+  private tufts: PatchDraws
   private litterMat: THREE.ShaderMaterial
-  private field: GroundField
-  /** what a machine this size draws: share of the blades */
-  private readonly lite: boolean
-  /** the ground as it is DRAWN at world (x, z), which a coarse tile holds higher or lower than it is */
-  drawnAt: ((x: number, z: number) => number) | undefined
-  /** ground that is indoors, or cleared: nothing grows there (scene.ts) */
-  bare: ((x: number, z: number) => boolean) | undefined
-  private cards: THREE.Mesh
-  private cardGeo: THREE.InstancedBufferGeometry
-  private aCard: THREE.InstancedBufferAttribute // (x, y, z, size)
-  private aCard2: THREE.InstancedBufferAttribute // (rand, mown, born)
   private bladeMat: THREE.ShaderMaterial
   private cardMat: THREE.ShaderMaterial
-  private cardCapacity: number
+  /** the ground as the graphics card draws it, near and far */
+  readonly maps: GroundMaps
+  private readonly lite: boolean
+  /** the ground's height at world (x, z), only to tell whether a patch is in view */
+  private readonly ground: (x: number, z: number) => number
+  private readonly heights = new Map<number, number>()
   private heightScale = 0.4
-  private groundAt: (x: number, y: number) => number
-  private canopyAt: (x: number, y: number) => number
-  private roadDistance: (x: number, z: number) => number
-  /** kept (mown lawn everywhere) or rural (a mown shoulder, then tall grass), world x,z — see zoning.ts */
-  private zoneAt: ((x: number, z: number) => 'kept' | 'rural' | 'paved' | null) | undefined
-  /** the direction in which the road distance grows (scene.ts edgeDistance): a blade's own distance
-   * from the cell's, without a second grid walk per blade */
-  private roadGrad: ((x: number, z: number) => [number, number]) | undefined
+  private dryBase = 0
+  private base = new THREE.Color()
+  private tip = new THREE.Color()
+  private readonly lead = new THREE.Vector3()
+  private readonly was = new THREE.Vector3(NaN, 0, 0)
+  private wasAt = 0
+  /** one frame's work for the processor, ms, and the last map drawn */
+  private ms = 0
   /**
-   * The masks, asked per blade rather than per cell.
-   *
-   * `roadDistance` folds two different things together: a smooth distance to the nearest
-   * carriageway, and a set of hard-edged rasters — a parking bay, a walk, the vegetation mask,
-   * the paving classifier — which it reports as the sentinel -1. The per-blade test below places
-   * a blade's own distance by stepping along the GEOMETRY's gradient, which is legitimate (the
-   * station field changes by about a third of a metre every half metre) but which steps straight
-   * over a raster edge, because a raster has no gradient. So the geometry is extrapolated and the
-   * masks are asked directly, at the blade's own feet. Rich, 2026-09-27: "found a couple more
-   * spots where grass is growing through the road."
-   */
-  private blockedAt: ((x: number, z: number) => boolean) | undefined
-  /** this site was baked as a world, so the ground decides where grass grows, not the road */
-  world = false
-  /** the last uTime pushed to the shaders; a tile born now grows in from here */
-  private now = 0
-  private pavedHalf: number
-  private adjustAt: ((x: number, y: number) => [number, number]) | undefined
-  /** the bare DEM, for the shelf test in generate(); undefined means the test is skipped */
-  private demAt: ((x: number, y: number) => number) | undefined
-  private tiles = new Map<string, Tile>()
-  private pending: { key: string; tx: number; tz: number }[] = []
-  private prevEye = new THREE.Vector3(NaN, NaN, NaN)
-  private prevT = 0
-  private motion = 1 // 1 still … 0 moving fast: scales the wind
-  /** 0 at rest … 1 at GRASS_CONE_SPEED: how tightly the footprint is focused ahead of the car */
-  private speedFrac = 0
-  /** 0 normal … 1 at GRASS_FAST_SPEED: how hard the thin/range fast bias is applied */
-  private fastFrac = 0
-  private lastSpeedFrac = -1
-  private lastFastFrac = -1
-  /** the live footprint shape, rebuilt from speed each update: half-angle ahead of the car */
-  private coneDeg = 180
-  /** 0 … 1 above GRASS_CONE_SPEED: how far the cone has closed toward GRASS_CONE_DEG_VMAX */
-  private tightenFrac = 0
-  private lastTightenFrac = -1
-  /** live fast-bias multipliers: blade/card density, and how far the far cards reach */
-  private thinMul = 1
-  private rangeMul = 1
-  /** the far rim the generator can actually clear, as a fraction of GRASS_SPRITE_RADIUS (see GRASS_RIM_DRAIN) */
-  private rimMul = 1
-  /** cards at every range: GRASS_MODE 1, or the eye moving faster than GRASS_WIND_STILL_BELOW */
-  private spritesOnly = T.grassMode() === 1
-  private lastTile = 'none'
-  private lastHeading = Infinity
-  private lastPitch = Infinity
-  private dirty = true
-  private frame = 0
-  /** the tile being generated, a cell per step (see `generateSteps`) */
-  private gen: { key: string; it: Generator<void, Tile, void>; ms: number } | null = null
-  private eye = new THREE.Vector3()
-  private fwd = new THREE.Vector3(1, 0, 0)
-  /** the visible tile set for this eye/heading, nearest first; rebuilt only when the view moved */
-  private vis: { key: string; tx: number; tz: number; d: number }[] = []
-  private visStale = true
-  /**
-   * The settled layer's uniforms, shared by the blade and card materials so Precipitation.follow
-   * drives both with one object. Snow has to lie on the grass as well as the ground: a white verge
-   * with green grass standing out of it is worse than no snow at all.
+   * The settled layer's uniforms, shared by every material here so Precipitation.follow drives them with one
+   * object. Snow has to lie on the grass as well as the ground: a white verge with green grass standing out
+   * of it is worse than no snow at all.
    */
   readonly weatherUniforms = accumUniforms()
   /** what grows here: shape multipliers over the season palette and the knobs (groundcover.ts) */
   private type: GrassType = 'common'
   private look = GRASS_LOOK.common
-  // per-frame cost of the last update(), milliseconds. This box has no GPU (swiftshader renders
-  // ~1 frame per 10 s at Rich's density), so the only honest frame-time number we can take here
-  // is the CPU half — tile generation and buffer assembly. probes/grasscpu.mjs reads it.
-  private genMs = 0
-  /*
-   * THE ELIGIBILITY QUESTIONS, COUNTED — since boot, so a probe can take a difference over a run.
-   *
-   * docs/dev/specs/PERF-RIG.md proposed baking "may grass grow here" per pyramid tile so the generator stops
-   * asking the road field, the canopy, the slope and the shelf of the same ground every time a
-   * tile is planted. Measured before building it (probes/bakephases.mjs --phase cpu,
-   * 2026-10-10, 78 m/s on crofton-triangle): the questions are 25 % of the generator — 13 µs a
-   * cell on a graded bake, 15 on the served one — and the generator is ~2.5 ms of a frame, so a
-   * mask that answered every rejected cell for free would return ~0.5 ms a frame, and a 2.3 m
-   * raster cannot answer a 1 m cell at a kerb or a driveway mouth without being asked again
-   * there. Not worth a bake format for; these counters stay so the next person can re-measure.
-   */
-  private questionsMs = 0
-  private cellsAsked = 0
-  private cellsRejected = 0
-  private genTotalMs = 0
-  /** the longest single generator step this frame, ms: how far one cell can push past the share */
-  private maxStepMs = 0
-  private asmMs = 0
-  private madeThisFrame = 0
+  private bladeScale = 1
 
-  constructor(
-    groundAt: (x: number, y: number) => number,
-    canopyAt: (x: number, y: number) => number,
-    roadDistance: (x: number, z: number) => number,
-    pavedHalf: number,
-    look: SeasonLook,
-    capacity = 400_000,
-    radius = 40,
-    fog: THREE.FogExp2 | null = null,
-    adjustAt: ((x: number, y: number) => [number, number]) | undefined = undefined,
-    sun = new THREE.Vector3(-3000, 4000, 2500).normalize(),
-    demAt: ((x: number, y: number) => number) | undefined = undefined,
-    zoneAt: ((x: number, z: number) => 'kept' | 'rural' | 'paved' | null) | undefined = undefined,
-    roadGrad: ((x: number, z: number) => [number, number]) | undefined = undefined,
-    /** where a MASK forbids grass — parking, a walk, bare ground, paved imagery. See below. */
-    blockedAt: ((x: number, z: number) => boolean) | undefined = undefined,
-  ) {
-    this.demAt = demAt
-    this.zoneAt = zoneAt
-    this.roadGrad = roadGrad
-    this.blockedAt = blockedAt
-    this.adjustAt = adjustAt
-    this.groundAt = groundAt
-    this.canopyAt = canopyAt
-    this.roadDistance = roadDistance
-    this.pavedHalf = pavedHalf
-    this.lite = capacity < 200_000
-    this.cardCapacity = Math.max(60_000, Math.round(capacity / 3))
-    void radius // the live radius is the knob GRASS_RADIUS; the argument is kept for call-site compatibility
+  constructor(ground: (x: number, z: number) => number, look: SeasonLook, lite = false, fog: THREE.FogExp2 | null = null, sun = new THREE.Vector3(-3000, 4000, 2500).normalize()) {
+    this.ground = ground
+    this.lite = lite
     this.heightScale = look.grass.height
     this.dryBase = look.grass.dry
+    this.base.copy(look.grass.base)
+    this.tip.copy(look.grass.tip)
+    this.maps = new GroundMaps((lite ? LITE : FULL).maps, [this.reach + PATCH_M, this.tuftReach])
+    const eye = { uFieldEye: { value: new THREE.Vector3() }, uPixel: { value: 0.001 }, uKeep: { value: 1 } }
+    const near = { ...eye, ...this.maps.maps[0].uniforms() }, far = { ...eye, ...this.maps.maps[1].uniforms() }
+    const lit = () => ({
+      ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
+      ...roadClipUniforms,
+      ...swardUniforms,
+      uTime: { value: 0 },
+      uWind: { value: 1 },
+      uSun: { value: sun },
+      // the car's lamps, shared BY REFERENCE with every other self-lighting shader (retro.ts)
+      ...retro.uniforms,
+      uLampGain: { value: 1 },
+      // the seam: where a capture has taken over, the blades dissolve away (splatmask.ts)
+      ...splatMaskUniforms(),
+      uNightMul: { value: 1 },
+      ...sceneLightUniforms,
+      ...this.weatherUniforms,
+    })
 
     // --- blades -------------------------------------------------------------------------------
-    this.field = new GroundField((x, z) => (this.drawnAt ? this.drawnAt(x, z) : this.groundAt(x, -z)), (x, z, out) => this.spotAt(x, z, out))
-    const fieldUniforms = { uField: { value: this.field.texture }, uFieldEye: { value: new THREE.Vector3() }, uPixel: { value: 0.001 }, uKeep: { value: 1 } }
     this.bladeMat = new THREE.ShaderMaterial({
-      uniforms: {
-        ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
-        ...roadClipUniforms,
-        uTime: { value: 0 },
-        uWind: { value: 1 },
-        ...fieldUniforms,
-        uBlade: { value: new THREE.Vector4(1, 0, 0.85, 0.95) },
-        uRadius: { value: 40 },
-        uBase: { value: look.grass.base.clone() },
-        uTip: { value: look.grass.tip.clone() },
-        uDry: { value: look.grass.dry },
-        uSun: { value: sun },
-        uHue: { value: 0 },
-        uSat: { value: 1 },
-        uLight: { value: 1 },
-        // the car's lamps, shared BY REFERENCE with every other self-lighting shader (retro.ts)
-        ...retro.uniforms,
-        uLampGain: { value: 1 },
-        // the seam: where a capture has taken over, the blades dissolve away (splatmask.ts)
-        ...splatMaskUniforms(),
-        uNightMul: { value: 1 },
-        uLightTint: { value: new THREE.Color(1, 1, 1) },
-        ...sceneLightUniforms,
-        ...this.weatherUniforms,
-      },
+      uniforms: { ...lit(), ...near, uBlade: { value: new THREE.Vector4(1, 0, 0.85, 0.95) }, uRadius: { value: 40 } },
       vertexShader: /* glsl */ `
         #include <common>
         #include <fog_pars_vertex>
@@ -351,17 +189,10 @@ export class Grass {
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uBase;
-        uniform vec3 uTip;
-        uniform float uDry;
         uniform vec3 uSun;
-        uniform float uHue;
-        uniform float uSat;
-        uniform float uLight;
         // the scene's day/night level: grass is drawn by its own shader and knows nothing about the
         // lights, so without this it glows in the dark (Rich, 2026-09-26)
         uniform float uNightMul;
-        uniform vec3 uLightTint;
         varying float vT;
         varying float vRand;
         varying float vMown;
@@ -373,16 +204,6 @@ export class Grass {
         #include <logdepthbuf_pars_fragment>
         ${ACCUM_PARS}
   ${SWARD_GLSL}
-  // colour grading over the season palette: hue rotation about the grey axis (YIQ), saturation, lightness
-  vec3 grade(vec3 c, float hueDeg, float sat, float light) {
-    float a = radians(hueDeg);
-    vec3 yiq = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312) * c;
-    float ca = cos(a), sa = sin(a);
-    yiq.yz = vec2(yiq.y * ca - yiq.z * sa, yiq.y * sa + yiq.z * ca);
-    c = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703) * yiq;
-    c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, sat);
-    return max(c * light, 0.0);
-  }
         ${LAMP_PARS}
         ${SPLAT_MASK_PARS}
         ${ROAD_CLIP_PARS}
@@ -396,28 +217,33 @@ export class Grass {
           // the side that faces the eye, whichever way the strip was wound
           if (dot(n, v) < 0.0) n = -n;
           vec3 up = vec3(0.0, 1.0, 0.0);
-          vec3 c = swardColour(vWorld.xz, vT, vRand, fract(vRand * 7.13)) * (0.8 + 0.4 * vRand);
-          c = grade(c, uHue, uSat, uLight);
+          // from some way off one pixel is many blades: what each does by itself (its shade of green, the way it
+          // is turned) goes over into what they do together, or the lawn is strewn with sparks
+          float off = distance(cameraPosition, vWorld), many = smoothstep(6.0, 26.0, off), own = mix(vRand, 0.45, many * 0.8), t = mix(vT, 0.5, many * 0.75);
+          vec3 c = swardColour(vWorld.xz, t, own, mix(fract(vRand * 7.13), 0.5, many * 0.8)) * (0.8 + 0.4 * own);
           // the sward shades itself: light has to come down through the blades above, and a low sun
           // through more of them; light that goes through a blade is not all lost to the next
-          float path = vDeep * mix(1.5, 0.75, vMown);
+          float path = mix(vDeep, 0.45, many * 0.6) * mix(1.5, 0.75, vMown);
           float sunDown = exp(-path * 0.9 / max(uSun.y, 0.22)), skyDown = exp(-path * 1.25);
           float vis = sunVisibility(vWorld, up);
-          float ndl = dot(n, uSun);
+          float ndl = dot(n, uSun), side = 0.32 * length(uSun.xz);
+          float front = mix(max(ndl, 0.0), side, many), back = mix(max(-ndl, 0.0), side, many);
           vec3 sun = uSlSun * vis;
           // off this side: part by the blade's own facing, part as the turf it belongs to
-          vec3 lit = c * sun * sunDown * (0.62 * max(ndl, 0.0) + 0.5 * max(uSun.y, 0.0));
+          vec3 lit = c * sun * sunDown * (0.62 * front + 0.5 * max(uSun.y, 0.0));
           // THROUGH it. A blade is two sheets of cells and passes about as much light as it throws
           // back, yellower and purer than it went in; it glows when the sun is behind it
           vec3 through = c * vec3(1.3, 1.22, 0.42);
           float ahead = max(dot(v, -uSun), 0.0);
-          lit += through * sun * mix(sunDown, 1.0, 0.4) * (1.05 * max(-ndl, 0.0) + (1.3 * pow(ahead, 4.0) + 2.2 * pow(ahead, 20.0)) * (0.3 + 0.7 * vT));
+          lit += through * sun * mix(sunDown, 1.0, 0.4) * (1.05 * back + (1.3 * pow(ahead, 4.0) + 2.2 * pow(ahead, 20.0)) * (0.3 + 0.7 * t));
           // wax: a narrow glint, stronger at a glance along the blade
           vec3 hv = normalize(uSun + v);
           float gl = pow(max(dot(n, hv), 0.0), 36.0) * (0.05 + 0.6 * pow(1.0 - max(dot(v, hv), 0.0), 5.0));
-          lit += sun * sunDown * gl * 1.5;
+          lit += sun * sunDown * gl * 1.5 * (1.0 - smoothstep(3.0, 12.0, off));
           vec3 amb = sceneAmbient(normalize(mix(up, n, 0.35)));
           lit += (c + through * 0.18) * amb * skyDown;
+          // it cannot give more light than it gets
+          lit = min(lit, (uSlSun + amb) * 0.6);
           lit += c * skyDown * gridDiffuse(vWorld, up);
           vec3 outCol = lit + c * skyDown * lampDiffuse(vWorld, n, uLampGain);
           // a blade catches the settled layer at its TIP, not at its root, so the normal it is
@@ -432,100 +258,32 @@ export class Grass {
       fog: !!fog,
     })
     this.blades = bladeDraws(this.bladeMat)
-    this.litterMat = litterMaterial({ ...fieldUniforms, ...this.weatherUniforms }, !!fog)
+    this.litterMat = litterMaterial({ ...near, ...this.weatherUniforms }, !!fog)
     this.litter = litterDraws(this.litterMat)
 
-    // --- clump cards ----------------------------------------------------------------------------
-    this.cardGeo = cardGeometry()
-    this.aCard = new THREE.InstancedBufferAttribute(new Float32Array(this.cardCapacity * 4), 4)
-    this.aCard2 = new THREE.InstancedBufferAttribute(new Float32Array(this.cardCapacity * 3), 3)
-    this.aCard.setUsage(THREE.DynamicDrawUsage)
-    this.aCard2.setUsage(THREE.DynamicDrawUsage)
-    this.cardGeo.setAttribute('aCard', this.aCard)
-    this.cardGeo.setAttribute('aCard2', this.aCard2)
-    this.cardGeo.instanceCount = 0
+    // --- tufts ----------------------------------------------------------------------------------
     this.cardMat = new THREE.ShaderMaterial({
       uniforms: {
-        ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
-        ...roadClipUniforms,
-        uTime: { value: 0 },
-        uWind: { value: 1 },
-        uGrow: { value: 0.8 },
-        uBase: { value: look.grass.base.clone() },
-        uTip: { value: look.grass.tip.clone() },
-        uDry: { value: look.grass.dry },
-        uSun: { value: sun },
-        uMap: { value: null as THREE.Texture | null },
-        uFadeIn: { value: 30 },
-        uFadeOut: { value: 300 },
+        ...lit(),
+        ...far,
+        uMap: { value: clumpTexture() },
+        /** where the blades hand over (from, to) and where the tufts end (from, to), metres */
+        uFade: { value: new THREE.Vector4(20, 60, 150, 300) },
         uWidth: { value: 1.2 },
         uLean: { value: 0.25 },
-        uHue: { value: 0 },
-        uSat: { value: 1 },
-        uLight: { value: 1 },
-        // the car's lamps, shared BY REFERENCE with every other self-lighting shader (retro.ts)
-        ...retro.uniforms,
-        uLampGain: { value: 1 },
-        // the seam: where a capture has taken over, the blades dissolve away (splatmask.ts)
-        ...splatMaskUniforms(),
-        uNightMul: { value: 1 },
-        uLightTint: { value: new THREE.Color(1, 1, 1) },
-        // sun-shadow RECEIVE and fake self-shadow, same chunks the blades use (see SUN_SHADOW_PARS
-        // / GRASS_CAST_PARS). Cards used to be outside the blade radius and skipped; now they fill
-        // the far field in every mode, so a shadowed card must go dark with the ground beside it.
-        ...sceneLightUniforms,
+        uSize: { value: 1 },
         uCastStrength: { value: 0.55 },
         uCastFreq: { value: 0.8 },
         uCastReach: { value: 1.8 },
         uCastHeight: { value: 0.6 },
-        ...this.weatherUniforms,
       },
       vertexShader: /* glsl */ `
-        attribute vec4 aCard;  // x y z size
-        attribute vec3 aCard2; // rand mown born
-        uniform float uTime;
-        uniform float uWind;
-        uniform float uGrow;
-        uniform float uFadeIn;
-        uniform float uFadeOut;
-        uniform float uWidth;
-        uniform float uLean;
-        varying vec2 vUv;
-        varying float vRand;
-        varying float vMown;
-        varying vec3 vCardWorld;
-        varying float vAbove;
         #include <common>
         #include <fog_pars_vertex>
         #include <logdepthbuf_pars_vertex>
-        ${GLSL_NOISE}
+        ${TUFT_VERT_PARS}
         void main() {
-          vUv = uv;
-          vRand = aCard2.x;
-          vMown = aCard2.y;
-          vec3 root = aCard.xyz;
-          // cylindrical billboard: face the camera about Y
-          vec3 toCam = cameraPosition - root;
-          float d = length(toCam.xz);
-          vec3 right = normalize(vec3(toCam.z, 0.0, -toCam.x));
-          // cards grow in where the blades thin out and shrink away at the far rim — size, not
-          // alpha, so there is no alpha-test pop
-          // each at its own distance, over the outer half of the reach: there is no rim to see arrive
-          float dj = d * (0.82 + 0.36 * fract(aCard2.x * 13.7));
-          float fade = smoothstep(uFadeIn - 8.0, uFadeIn, d) * (1.0 - smoothstep(uFadeOut * 0.45, uFadeOut * 0.82, dj));
-          // a cut lawn is centimetres high: past a few metres it IS its ground, which wears the same blades
-          fade *= mix(1.0, 1.0 - smoothstep(9.0, 26.0, dj), aCard2.y);
-          float size = aCard.w * fade * smoothstep(aCard2.z, aCard2.z + uGrow, uTime);
-          // tall in one place and thin in the next, as nobody planted it
-          size *= mix(0.45 + 0.85 * vnoise(root.xz * 0.16) + 0.35 * (vnoise(root.xz * 0.9) - 0.5) + 0.25 * (fract(aCard2.x * 5.3) - 0.5), 1.0, aCard2.y);
-          float gust = (vnoise(root.xz * 0.06 + vec2(uTime * 0.35, uTime * 0.12)) - 0.5) * 0.35 * uWind * (1.0 - 0.9 * aCard2.y);
-          // lean: the top of the card shears sideways by a per-card amount, so a field is not a row of fence posts
-          float lean = (aCard2.x - 0.5) * 2.0 * uLean;
-          vec3 world = root + right * (position.x * size * mix(uWidth, ${MOWN_ASPECT.toFixed(1)}, aCard2.y) + lean * position.y * size) + vec3(0.0, position.y * size, 0.0)
-                     + vec3(0.8, 0.0, 0.5) * gust * position.y * size;
-          vCardWorld = world;
-          // above the root, for the fake self-shadow; and this fragment in the sun's shadow clip
-          vAbove = position.y * size;
+          ${TUFT_VERT}
           vec4 mvPosition = viewMatrix * vec4(world, 1.0);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
@@ -533,18 +291,11 @@ export class Grass {
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uBase;
-        uniform vec3 uTip;
-        uniform float uDry;
         uniform sampler2D uMap;
         uniform vec3 uSun;
-        uniform float uHue;
-        uniform float uSat;
-        uniform float uLight;
         // the scene's day/night level: grass is drawn by its own shader and knows nothing about the
         // lights, so without this it glows in the dark (Rich, 2026-09-26)
         uniform float uNightMul;
-        uniform vec3 uLightTint;
         varying vec2 vUv;
         varying float vRand;
         varying float vMown;
@@ -554,16 +305,6 @@ export class Grass {
         #include <logdepthbuf_pars_fragment>
         ${ACCUM_PARS}
   ${SWARD_GLSL}
-  // colour grading over the season palette: hue rotation about the grey axis (YIQ), saturation, lightness
-  vec3 grade(vec3 c, float hueDeg, float sat, float light) {
-    float a = radians(hueDeg);
-    vec3 yiq = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312) * c;
-    float ca = cos(a), sa = sin(a);
-    yiq.yz = vec2(yiq.y * ca - yiq.z * sa, yiq.y * sa + yiq.z * ca);
-    c = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703) * yiq;
-    c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, sat);
-    return max(c * light, 0.0);
-  }
         ${LAMP_PARS}
         ${SPLAT_MASK_PARS}
         ${ROAD_CLIP_PARS}
@@ -589,7 +330,7 @@ export class Grass {
           }
           // a mown card is a low even turf; keep it a touch darker like the strip's mown texture
           c *= shade * mix(1.0, 0.85, vMown);
-          vec3 outCol = grade(c, uHue, uSat, uLight);
+          vec3 outCol = c;
           // a card is a billboard with no honest normal; light it as the turf it represents,
           // which is flat, so the beam rakes across it the way it rakes across the verge
           // RECEIVE the sun's shadow (tree/building/car) and ADD the fake self-shadow, so a card
@@ -606,17 +347,16 @@ export class Grass {
       side: THREE.DoubleSide,
       fog: !!fog,
     })
-    this.cardMat.uniforms.uMap.value = clumpTexture()
-    this.cards = new THREE.Mesh(this.cardGeo, this.cardMat)
-    this.cards.frustumCulled = false
-    this.cards.name = 'grass-cards'
+    this.tufts = tuftDraws(this.cardMat)
 
     this.mesh = new THREE.Group()
     this.mesh.name = 'grass'
-    this.mesh.add(this.blades.group, this.litter.group, this.cards)
-    this.sig = this.signature() // so the FIRST knob change is judged against the built tiles, not ''
-    this.lodSig = this.lodSignature()
+    this.mesh.add(this.blades.group, this.litter.group, this.tufts.group)
+    this.dress()
   }
+
+  /** the ground the maps are drawn from, and what lies on it (scene.ts) */
+  set roots(r: GroundRoots) { this.maps.roots = r }
 
   /**
    * The site's ground cover: the blade style, and how much of it there is.
@@ -624,758 +364,127 @@ export class Grass {
    * `blades` is the second half of a ground-cover class (groundcover.ts `CoverLook`). Chaparral and
    * conifer duff are not swards — they are woody scrub and needle mat with a few stems in the gaps —
    * so the class that chooses the blade SHAPE also says how many blades belong there at all.
-   * Regenerates only if something actually changed (see invalidate).
    */
   setType(t: GrassType, blades = 1) {
     if (t === this.type && blades === this.bladeScale) return
     this.type = t
     this.bladeScale = blades
     this.look = blades === 1 ? GRASS_LOOK[t] : { ...GRASS_LOOK[t], density: GRASS_LOOK[t].density * blades }
-    this.invalidate()
+    this.dress()
   }
-  private bladeScale = 1
-  get grassType(): GrassType {
-    return this.type
-  }
+  get grassType(): GrassType { return this.type }
 
-  /**
-   * What the blades are ACTUALLY drawing with, read back off the uniforms.
-   *
-   * probes/flora.mjs prints this per season. A screenshot cannot settle "is the hillside
-   * browner in September than it used to be"; `#97a054 -> #cfbd8a` can.
-   */
+  /** What the blades are ACTUALLY drawing with, read back off the uniforms. probes/flora.mjs prints this per season. */
   get applied(): { type: GrassType; blades: number; dry: number; base: string; tip: string } {
-    const u = this.bladeMat.uniforms
-    return {
-      type: this.type,
-      blades: this.bladeScale,
-      dry: u.uDry.value as number,
-      base: '#' + (u.uBase.value as THREE.Color).getHexString(),
-      tip: '#' + (u.uTip.value as THREE.Color).getHexString(),
-    }
+    return { type: this.type, blades: this.bladeScale, dry: swardUniforms.uSwDry.value, base: '#' + swardUniforms.uSwBase.value.getHexString(), tip: '#' + swardUniforms.uSwTip.value.getHexString() }
   }
 
   setLook(look: SeasonLook) {
-    for (const m of [this.bladeMat, this.cardMat]) {
-      ;(m.uniforms.uBase.value as THREE.Color).copy(look.grass.base)
-      ;(m.uniforms.uTip.value as THREE.Color).copy(look.grass.tip)
-      m.uniforms.uDry.value = look.grass.dry
-    }
+    this.base.copy(look.grass.base)
+    this.tip.copy(look.grass.tip)
     this.dryBase = look.grass.dry
     this.heightScale = look.grass.height
-    this.invalidate()
-  }
-  private dryBase = 0
-
-  tick(t: number) {
-    const u = this.bladeMat.uniforms
-    u.uRadius.value = this.reach
-    floorUniforms.uBladeReach.value = T.grassMode() === 0 ? this.reach : 0
-    ;(u.uBlade.value as THREE.Vector4).set((T.GRASS_THICK / 0.6) * this.look.width, this.look.lean * 0.6 + (T.GRASS_LEAN - 0.2), T.GRASS_TAPER_SHORT, T.GRASS_TAPER_LONG)
-    this.litterMat.uniforms.uLampGain.value = T.HEADLIGHT_BOUNCE
-    this.now = t
-    for (const m of [this.bladeMat, this.cardMat]) {
-      m.uniforms.uTime.value = t
-      // no sway from a moving car: the eye speed (measured in update) fades the wind out
-      m.uniforms.uWind.value = T.GRASS_WIND * this.motion
-      m.uniforms.uDry.value = Math.min(1, Math.max(0, this.dryBase + T.GRASS_DRY_ADD + this.look.dry))
-      m.uniforms.uHue.value = T.GRASS_HUE + this.look.hue
-      m.uniforms.uSat.value = T.GRASS_SAT * this.look.sat
-      m.uniforms.uLight.value = T.GRASS_LIGHT
-      m.uniforms.uLampGain.value = T.HEADLIGHT_BOUNCE
-    }
-    {
-      const u = this.cardMat.uniforms
-      u.uGrow.value = T.GRASS_GROW_S
-      u.uCastStrength.value = T.GRASS_CAST
-      u.uCastFreq.value = 1 / Math.max(0.05, T.GRASS_CAST_SCALE)
-      u.uCastReach.value = T.GRASS_CAST_REACH
-      u.uCastHeight.value = Math.max(0.15, this.heightScale * T.GRASS_ROUGH_HEIGHT * this.look.height)
-    }
-    // THICK is the same number on the blades and the cards; cards once ignored it, so the width
-    // knob never filled the tufts.
-    this.cardMat.uniforms.uWidth.value = T.GRASS_SPRITE_WIDTH * T.GRASS_THICK
-    this.cardMat.uniforms.uLean.value = T.GRASS_SPRITE_LEAN
-    this.blades.group.visible = this.litter.group.visible = T.grassMode() !== 1
-    grassReliefLook(
-      this.bladeMat.uniforms.uBase.value as THREE.Color,
-      this.bladeMat.uniforms.uTip.value as THREE.Color,
-      this.bladeMat.uniforms.uDry.value as number,
-    )
-    grassReliefTick(t, this.look)
+    this.dress()
   }
 
-  /**
-   * Everything about a tile's CONTENTS: change one of these and the cached tiles are wrong.
-   * Deliberately not here: colour, wind, dryness, sprite width/lean (uniforms, free), and the LOD
-   * densities and shape (they only choose how much of each cached tile to copy, in assemble).
-   */
-  private signature(): string {
-    return [
-      T.GRASS_MOWN_PER_M2, T.GRASS_ROUGH_PER_M2, T.GRASS_SPRITE_RADIUS,
-      T.GRASS_SPRITE_PER_M2, T.GRASS_MOW_LINE, T.GRASS_ROAD_CLEAR, T.GRASS_MAX_FROM_ROAD, T.GRASS_PATCHINESS,
-      T.GRASS_PATCH_SIZE, T.GRASS_SCATTER, T.GRASS_SLOPE_MAX, T.GRASS_MOWN_HEIGHT,
-      T.GRASS_ROUGH_HEIGHT, T.GRASS_LEAN, T.GRASS_HEIGHT, T.GRASS_THICK, T.GRASS_DENSITY,
-      T.GRASS_SPRITE_SCALE, T.GRASS_MAX_SHELF, this.heightScale, this.type,
-    ].join(',')
-  }
-  /** LOD knobs only change how much of a cached tile is copied. They must not rebuild the tiles. */
-  private lodSignature(): string {
-    return [T.GRASS_LOD_MID, T.GRASS_SPRITE_FAR_DENSITY].join(',')
-  }
-  private sig = ''
-  private lodSig = ''
-
-  /**
-   * A knob or the season changed. `retune()` cannot know WHICH knob, so it calls this for all of
-   * them — and a full cache clear is ~3 s of grass visibly growing back in. That is what made
-   * tuning miserable: dragging the hue slider threw away every tile, though hue is a uniform.
-   * So compare the signature first and only pay when the tiles would actually come out different.
-   * A lighting slider matches both signatures and does nothing here at all.
-   */
-  invalidate() {
-    const sig = this.signature()
-    const lod = this.lodSignature()
-    if (sig === this.sig && lod === this.lodSig && this.sig !== '') return
-    const contents = sig !== this.sig
-    this.sig = sig
-    this.lodSig = lod
-    this.visStale = true
-    this.dirty = true
-    if (!contents) return
-    this.tiles.clear()
-    this.field.invalidate()
-    this.pending = []
-    this.lastTile = 'none'
+  private rule = ''
+  /** the season, the kind of grass and the knobs, handed to the blades, the tufts and the ground alike */
+  private dress() {
+    const hue = T.GRASS_HUE + this.look.hue, sat = T.GRASS_SAT * this.look.sat
+    gradeSward(swardUniforms.uSwBase.value.copy(this.base), hue, sat, T.GRASS_LIGHT)
+    gradeSward(swardUniforms.uSwTip.value.copy(this.tip), hue, sat, T.GRASS_LIGHT)
+    swardUniforms.uSwDry.value = Math.min(1, Math.max(0, this.dryBase + T.GRASS_DRY_ADD + this.look.dry))
+    const high = 1.5 * T.GRASS_HEIGHT
+    floorUniforms.uSwardRule.value.set(T.GRASS_MOWN_HEIGHT * 0.36 * this.look.mown * high, this.heightScale * T.GRASS_ROUGH_HEIGHT * T.GRASS_RURAL_TALL * this.look.height * high, Math.min(1, this.look.density), T.GRASS_SLOPE_MAX)
+    // these change what is planted, so the maps have to be drawn again
+    const rule = floorUniforms.uSwardRule.value.toArray().join()
+    if (rule !== this.rule) { this.rule = rule; this.maps.invalidate() }
   }
 
-  /** how many tiles are still waiting to be generated (probes read this) */
-  get pendingTiles(): number {
-    return this.pending.length
+  /** the scene's day/night light level, for a shader that does its own lighting */
+  setLight(level: number, _tint: THREE.Color) {
+    for (const m of [this.bladeMat, this.cardMat]) m.uniforms.uNightMul.value = level
   }
 
-  /**
-   * Called every frame. Picks the tile set for this eye/heading, queues the tiles it has not seen
-   * (nearest first), generates at most GRASS_TILES_PER_FRAME of them, and re-assembles the
-   * instance buffers when the set or its contents changed.
-   */
-  update(eye: THREE.Vector3, fwd = new THREE.Vector3(1, 0, 0), pitch = 0) {
-    this.frame++
-    const now = performance.now()
-    let speed = 0
-    if (Number.isFinite(this.prevEye.x)) {
-      const dt = Math.max(1e-3, (now - this.prevT) / 1000)
-      speed = eye.distanceTo(this.prevEye) / dt
-      const still = T.GRASS_WIND_STILL_BELOW
-      const target = still <= 0 ? 1 : 1 - Math.min(1, Math.max(0, (speed - still) / Math.max(0.1, still * 1.5)))
-      this.motion += (target - this.motion) * Math.min(1, dt * 4)
-    }
-    this.plantBlades(eye)
-    this.prevEye.copy(eye)
-    this.prevT = now
-    this.eye.copy(eye)
-    this.fwd.copy(fwd)
-    // THE FOOTPRINT SHAPE, rebuilt from the live speed every frame. `speedFrac` opens from the
-    // all-round circle at rest to the first cone at GRASS_CONE_SPEED; `tightenFrac` then closes it
-    // further to GRASS_CONE_DEG_VMAX by GRASS_CONE_TIGHTEN_SPEED — the forward bias, a narrower
-    // wedge reaching further ahead the faster the car goes. `fastFrac` ramps the thin/range bias in
-    // as the car outruns the generator. See GRASS_CONE_* / GRASS_FAST_*.
-    this.speedFrac = THREE.MathUtils.smoothstep(speed, T.GRASS_CONE_SPEED - Math.max(0.1, T.GRASS_CONE_FADE), Math.max(0.2, T.GRASS_CONE_SPEED))
-    this.fastFrac = THREE.MathUtils.smoothstep(speed, Math.max(0.2, T.GRASS_FAST_SPEED - Math.max(0.1, T.GRASS_FAST_FADE)), Math.max(0.4, T.GRASS_FAST_SPEED))
-    this.tightenFrac = T.GRASS_CONE_TIGHTEN_SPEED > T.GRASS_CONE_SPEED
-      ? THREE.MathUtils.smoothstep(speed, T.GRASS_CONE_SPEED, T.GRASS_CONE_TIGHTEN_SPEED)
-      : 0
-    this.coneDeg =
-      T.GRASS_CONE_STILL_DEG +
-      (T.GRASS_CONE_DEG - T.GRASS_CONE_STILL_DEG) * this.speedFrac +
-      (T.GRASS_CONE_DEG_VMAX - T.GRASS_CONE_DEG) * this.tightenFrac
-    // the second thin stage: keep dropping density as the cone closes, which buys the generator the
-    // headroom to actually cover the narrower wedge further out
-    const thinVmax = T.GRASS_FAST_THIN > 1e-6 ? 1 + (T.GRASS_FAST_THIN_VMAX / T.GRASS_FAST_THIN - 1) * this.tightenFrac : 1
-    this.thinMul = (1 + (T.GRASS_FAST_THIN - 1) * this.fastFrac) * thinVmax
-    this.rangeMul = 1 + (T.GRASS_FAST_RANGE - 1) * this.fastFrac
-    // GRASS_MODE 1 keeps the distance cards everywhere, including beside the camera. With the
-    // blade mode on, a moving eye can still drop the blade mesh (GRASS_WIND_STILL_BELOW): generating
-    // it is the hitch, and the cards cover the same ground. Slowing back down asks for the blades.
-    const still = T.GRASS_WIND_STILL_BELOW
-    // 0 means the blades stay, however fast the eye moves. A positive threshold is the old
-    // swap: cards while moving, blades once you slow down.
-    const bySpeed = still > 0 && Number.isFinite(this.prevEye.x) && (this.spritesOnly ? speed > still * 0.6 : speed > still)
-    const wantSprites = T.grassMode() === 1 || bySpeed
-    let modeChanged = false
-    if (wantSprites !== this.spritesOnly) {
-      this.spritesOnly = wantSprites
-      modeChanged = true
-      this.dirty = true
-      this.visStale = true
-    }
-    const heading = Math.atan2(fwd.x, fwd.z)
-    const tileKey = `${Math.floor(eye.x / TILE)},${Math.floor(eye.z / TILE)}`
-    const turned = Math.abs(heading - this.lastHeading) > 0.25 || Math.abs(pitch - this.lastPitch) > 0.2
-    const moved = tileKey !== this.lastTile || turned || modeChanged
-    // the footprint changed SHAPE (speed) or REACH (fast bias): the visible set has to be rebuilt,
-    // or the ring keeps the old circle after the car has driven away from a stop
-    const reshaped = Math.abs(this.speedFrac - this.lastSpeedFrac) > 0.02 || Math.abs(this.fastFrac - this.lastFastFrac) > 0.02 || Math.abs(this.tightenFrac - this.lastTightenFrac) > 0.02
-    if (moved || this.visStale || reshaped) {
-      this.lastTile = tileKey
-      this.lastHeading = heading
-      this.lastPitch = pitch
-      this.lastSpeedFrac = this.speedFrac
-      this.lastFastFrac = this.fastFrac
-      this.lastTightenFrac = this.tightenFrac
-      this.revisit()
-      this.dirty = true
-      // the set of tiles that want blades changed with the footprint, so re-plan from here,
-      // nearest first, instead of finishing a queue that was planned for the old shape
-      this.queueMissing()
-    } else if (this.dirty && this.pending.length === 0) this.queueMissing()
-    // Generate the nearest missing tiles until this frame's MILLISECOND budget is spent. A fixed
-    // tile count cannot work: a card-only tile is ~50 records and a blade tile ~7000, and the same
-    // count is 0.3 ms of work in open country and 9 ms along a hedgerow. Spending time instead of
-    // tiles means the queue drains as fast as the frame can afford and never faster.
-    let made = 0, tiles = T.GRASS_TILES_PER_FRAME
-    const t0 = performance.now()
-    // the frame governor's share of the budget (streamscale.ts): the full knob while the frame
-    // has room, a fraction of it while the frame is over
-    const deadline = t0 + scaledMs(T.GRASS_MS_PER_FRAME)
-    // A TILE IS GENERATED A CELL AT A TIME. The deadline used to be checked only after a whole
-    // tile, so a 0.6 ms share still ran a 5-7 ms verge tile on the frame — the commonest spike left
-    // under the test rig (2026-10-08). `generateSteps` yields after each cell; the frame takes cells
-    // until its share is spent, and the tile lands when its last cell is in.
-    this.maxStepMs = 0
-    while (tiles > 0) {
-      if (!this.gen) {
-        // the next tile that is really missing
-        let p = this.pending[0]
-        while (p) {
-          const have = this.tiles.get(p.key)
-          if (have) { this.pending.shift(); p = this.pending[0]; continue }
-          break
-        }
-        if (!p) break
-        this.pending.shift()
-        this.gen = { key: p.key, it: this.generateSteps(p.tx, p.tz), ms: 0 }
-      }
-      const g = this.gen
-      let done = false
-      for (;;) {
-        const s0 = performance.now()
-        const r = g.it.next()
-        const stepMs = performance.now() - s0
-        g.ms += stepMs
-        if (stepMs > this.maxStepMs) this.maxStepMs = stepMs
-        if (r.done) { this.tiles.set(g.key, r.value); done = true; break }
-        if (performance.now() >= deadline) break
-      }
-      if (!done) break
-      this.gen = null
-      made++
-      tiles -= 0.15
-      if (performance.now() >= deadline) break
-    }
-    const t1 = performance.now()
-    if (made) this.dirty = true
-    // assemble: every 4th frame while a burst is still filling, at once when it is complete
-    if (this.dirty && (modeChanged || this.pending.length === 0 || this.frame % 4 === 0)) {
-      this.assemble()
-      this.dirty = this.pending.length > 0
-    }
-    this.genMs = t1 - t0
-    this.genTotalMs += t1 - t0
-    this.asmMs = performance.now() - t1
-    this.madeThisFrame = made
-    /*
-     * SIZE THE FAR RIM TO THE GENERATOR, NOT THE DRIVER.
-     *
-     * `rangeMul` is the ceiling the fast bias asks for (GRASS_FAST_RANGE), but
-     * a wide-open cone at 160 mph needs far more front than the budget clears, so left at the
-     * ceiling the eye sees a hard edge: cards to where generation stopped, then bare ground. Track
-     * what the queue is actually draining instead. While the queue is deeper than GRASS_RIM_DRAIN
-     * frames of work the rim contracts; while it is nearly empty the rim grows back toward the
-     * ceiling. The fade (uFadeOut) rides this rim, so the cards fade out where they END rather than
-     * at a distance nothing ever reached. At rest the queue empties and the rim returns to the
-     * ceiling — the all-round circle, not a shrunken one.
-     */
-    const rimFloor = T.GRASS_RADIUS / T.GRASS_SPRITE_RADIUS
-    if (speed < T.GRASS_CONE_SPEED) {
-      this.rimMul += (this.rangeMul - this.rimMul) * 0.08
-    } else {
-      // hold the queue at GRASS_RIM_DRAIN frames of generation: deeper, pull the rim in; emptier,
-      // let it out. A tiny proportional step, because the demand grows with the rim SQUARED — a
-      // bigger gain rings between a drained queue and an impossible one.
-      const target = Math.max(8, made * T.GRASS_RIM_DRAIN)
-      const err = Math.max(-1, Math.min(1, (this.pending.length - target) / target))
-      this.rimMul *= 1 - err * 0.012
-    }
-    this.rimMul = Math.min(this.rangeMul, Math.max(rimFloor, this.rimMul))
-    // only worth walking the map when the cache holds appreciably more than the ring needs
-    if (this.tiles.size > this.vis.length * T.GRASS_CACHE_SLACK + 64) this.evict()
-  }
-
-  // --- tiles --------------------------------------------------------------------------------------
-
-  /**
-   * The visible tile set, nearest first. At GRASS_SPRITE_RADIUS = 300 this walks a 76 × 76 box and
-   * sorts ~4500 entries, so it is computed ONCE per update() into `vis` and shared by the queue,
-   * the assembly and the eviction — they used to each rebuild it, three times a frame.
-   */
-  private revisit() {
-    const r = Math.max(T.GRASS_RADIUS, T.GRASS_SPRITE_RADIUS * this.rimMul)
-    const out = this.vis
-    out.length = 0
-    const tx0 = Math.floor((this.eye.x - r) / TILE), tx1 = Math.floor((this.eye.x + r) / TILE)
-    const tz0 = Math.floor((this.eye.z - r) / TILE), tz1 = Math.floor((this.eye.z + r) / TILE)
-    for (let tx = tx0; tx <= tx1; tx++) {
-      for (let tz = tz0; tz <= tz1; tz++) {
-        const cx = (tx + 0.5) * TILE, cz = (tz + 0.5) * TILE
-        const dx = cx - this.eye.x, dz = cz - this.eye.z
-        const dist = Math.hypot(dx, dz)
-        if (dist > r + TILE) continue
-        // THE FOOTPRINT IS A CONE, NOT A RING. At rest it is the true CIRCLE the verge wants: the
-        // ground is grass-textured in every direction, so a cone-shaped ring left the median and the
-        // verge beside the car as flat photo turf (Rich: "what's up with all this not grass?"). Once
-        // moving, the demand is a WEDGE facing the direction of travel — everything past the
-        // `coneDeg` half-angle (plus a 12° feather) is dropped outright, not merely sorted last. The
-        // old soft version still queued and planted the whole wake behind the car, which at speed is
-        // a large share of the ring and grass the driver can never see; cutting it puts that budget
-        // in front, where the eye is. `coneDeg` itself closes further with speed (the forward bias,
-        // GRASS_CONE_DEG_VMAX), and at rest it is GRASS_CONE_STILL_DEG (180 = all round).
-        if (this.coneDeg < 179.5 && dist > 1e-6) {
-          const cos = (dx * this.fwd.x + dz * this.fwd.z) / dist
-          const angle = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI
-          if (angle >= this.coneDeg + 12) continue
-        }
-        out.push({ key: `${tx},${tz}`, tx, tz, d: dist })
-      }
-    }
-    out.sort((a, b) => a.d - b.d)
-    this.visStale = false
-  }
-
-  /** how far single blades go */
-  private get reach() { return Math.min(FIELD_REACH, T.GRASS_RADIUS * (this.lite ? 0.55 : 1)) }
-
-  /** the map under the blades, and which square metres of it are in view */
-  private plantBlades(eye: THREE.Vector3) {
-    if (T.grassMode() === 1) return
-    this.field.update(eye.x, eye.z, scaledMs(T.GRASS_FIELD_MS))
-    const keep = Math.min(1, Math.max(0.25, T.GRASS_DENSITY / 3.1)) * (this.lite ? 0.5 : 1)
-    const u = this.bladeMat.uniforms
-    u.uKeep.value = keep
-    u.uPixel.value = 1 / Math.max(50, lodView.px)
-    ;(u.uFieldEye.value as THREE.Vector3).copy(eye)
-    this.blades.update(this.field, 0, eye, this.reach, (near) => ringFor(near, keep))
-    this.litter.update(this.field, 1, eye, Math.min(LITTER_REACH, this.reach), (near) => litterRing(near, keep))
-  }
-
-  /** What the ground at world (x, z) is: how much of it is grass, how tall, how much of it fallen leaves. */
-  private spotAt(x: number, z: number, out: Spot) {
-    if (this.bare?.(x, z)) return
-    const road = this.roadDistance(x, z)
-    if (road < this.pavedHalf + T.GRASS_ROAD_CLEAR) return
-    if (!this.world && road > this.pavedHalf + T.GRASS_MAX_FROM_ROAD) return
-    const zone = this.zoneAt ? this.zoneAt(x, z) : null
-    if (zone === 'paved') return
-    out.exact = road < T.GRASS_EXACT_M
-    const y = this.groundAt(x, -z), slope = Math.max(Math.abs(this.groundAt(x + 1, -z) - y), Math.abs(this.groundAt(x, -z - 1) - y))
-    if (slope > T.GRASS_SLOPE_MAX * 1.4) return
-    // nothing grows on a shelf in the air: a bridge's verge, a widened deck
-    if (this.demAt && T.GRASS_MAX_SHELF > 0 && road > this.pavedHalf + 8 && y - this.demAt(x, -z) > T.GRASS_MAX_SHELF) return
-    // how much of the sky overhead is crowns, over a few metres, so a wood has an edge and not a line
-    let under = 0
-    for (let k = 0; k < 5; k++) if (this.canopyAt(x + SHADE_X[k], -z + SHADE_Y[k]) > 3) under += 0.2
-    const kept = zone === 'kept'
-    const mown = kept || road < this.pavedHalf + (zone === 'rural' ? T.GRASS_RURAL_MOW_LINE : T.GRASS_MOW_LINE)
-    const [ah, ad] = this.adjustAt ? this.adjustAt(x, -z) : [1, 1]
-    const high = 1.5 * T.GRASS_HEIGHT * ah
-    const cut = T.GRASS_MOWN_HEIGHT * 0.36 * this.look.mown * high
-    const open = mown ? cut : this.heightScale * T.GRASS_ROUGH_HEIGHT * (zone === 'rural' ? T.GRASS_RURAL_TALL : 1) * this.look.height * high
-    // under trees a lawn goes thin, and rough grass gives way to a few low tufts between the leaves
-    const steep = 1 - Math.min(1, Math.max(0, (slope - T.GRASS_SLOPE_MAX * 0.7) / (T.GRASS_SLOPE_MAX * 0.7)))
-    // a lawn with a tree on it stays a lawn; inside a stand it is the wood's floor, whoever owns it
-    const deep = Math.min(1, Math.max(0, (under - 0.55) / 0.4)) * THREE.MathUtils.smoothstep(road - this.pavedHalf, 3, 8)
-    // and the first metres off a road are kept under any crown: the strip's shader paints turf there (strip.ts)
-    const lawn = kept || road < this.pavedHalf + 5
-    const share = lawn ? 0.72 + (0.24 - 0.72) * deep : 0.24
-    out.cover = Math.min(1, (1 + (share - 1) * under) * ad * Math.min(1, this.look.density) * steep)
-    out.tall = open + (Math.min(open, lawn ? cut : 0.17) - open) * Math.min(1, under * 1.4)
-    out.litter = Math.min(1, under * (lawn ? 0.4 + 0.75 * deep : 1.15))
-  }
-
-  /** the scene's day/night light level and its colour, for a shader that does its own lighting */
-  setLight(level: number, tint: THREE.Color) {
-    for (const m of [this.bladeMat, this.cardMat]) {
-      m.uniforms.uNightMul.value = level
-      ;(m.uniforms.uLightTint.value as THREE.Color).copy(tint)
-    }
-  }
-
-  /** the real sun. The constructor default is a fixed corner of the sky and nothing else ever wrote it. */
+  /** the real sun */
   setSun(dir: THREE.Vector3) {
     const u = this.bladeMat.uniforms.uSun.value as THREE.Vector3
     u.copy(dir)
     if (u.lengthSq() > 1e-8) u.normalize()
-    const card = this.cardMat.uniforms.uSun.value as THREE.Vector3
-    if (card !== u) card.copy(u)
+    swardGain(u.y)
   }
 
-  /** forget the cached tiles inside a world box (x0, z0, x1, z1) so they regenerate: the vegetation mask for that ground just arrived */
-  invalidateWithin(x0: number, z0: number, x1: number, z1: number) {
-    let n = 0
-    this.field.invalidateWithin(x0, z0, x1, z1)
-    for (const k of [...this.tiles.keys()]) {
-      const [tx, tz] = k.split(',').map(Number)
-      const ax = tx * TILE, az = tz * TILE
-      if (ax + TILE < x0 || ax > x1 || az + TILE < z0 || az > z1) continue
-      this.tiles.delete(k)
-      n++
+  tick(t: number) {
+    this.dress()
+    this.bladeMat.uniforms.uRadius.value = this.reach
+    ;(this.bladeMat.uniforms.uBlade.value as THREE.Vector4).set((T.GRASS_THICK / 0.6) * this.look.width, this.look.lean * 0.6 + (T.GRASS_LEAN - 0.2), T.GRASS_TAPER_SHORT, T.GRASS_TAPER_LONG)
+    this.litterMat.uniforms.uLampGain.value = T.HEADLIGHT_BOUNCE
+    for (const m of [this.bladeMat, this.cardMat]) {
+      m.uniforms.uTime.value = t
+      m.uniforms.uWind.value = T.GRASS_WIND
+      m.uniforms.uLampGain.value = T.HEADLIGHT_BOUNCE
     }
-    if (n) { this.dirty = true; this.queueMissing() }
-    return n
+    const u = this.cardMat.uniforms
+    u.uCastStrength.value = T.GRASS_CAST
+    u.uCastFreq.value = 1 / Math.max(0.05, T.GRASS_CAST_SCALE)
+    u.uCastReach.value = T.GRASS_CAST_REACH
+    u.uCastHeight.value = Math.max(0.15, this.heightScale * T.GRASS_ROUGH_HEIGHT * this.look.height)
+    u.uWidth.value = T.GRASS_SPRITE_WIDTH * T.GRASS_THICK
+    u.uLean.value = T.GRASS_SPRITE_LEAN
+    u.uSize.value = T.GRASS_SPRITE_SCALE
+    const cards = T.grassMode() === 1, r = this.tuftReach
+    ;(u.uFade.value as THREE.Vector4).set(cards ? -2 : T.GRASS_LOD_MID * 0.6, cards ? -1 : T.GRASS_LOD_MID * 1.8, r * 0.5, r * 0.96)
+    this.blades.group.visible = !cards
   }
 
-  private queueMissing() {
-    // a tile planted while fast was planted THIN; once the car slows and the bias lifts, the tile
-    // is under-dense and has to be asked for again. The margin stops a wobble around the threshold
-    // from re-queueing the whole ring every frame.
-    const wantThin = this.thinMul
-    this.pending = []
-    for (const t of this.vis) {
-      const have = this.tiles.get(t.key)
-      const stale = !!have && wantThin > have.thin + 0.2
-      if (!have || stale) this.pending.push(t)
-    }
+  /** how far single blades go, and how far tufts */
+  private get reach() { return Math.min(112, T.GRASS_RADIUS * (this.lite ? 0.5 : 1)) }
+  private get tuftReach() { return Math.min(this.lite ? 200 : 320, T.GRASS_SPRITE_RADIUS) }
+
+  /** the ground under a patch's middle, remembered: it only says whether the patch is in view */
+  private readonly heightAt = (x: number, z: number): number => {
+    const k = Math.round(x) * 1048583 + Math.round(z), had = this.heights.get(k)
+    if (had !== undefined) return had
+    const y = this.ground(x, z)
+    if (y === y) this.heights.set(k, y)
+    return y
   }
 
-  /**
-   * Drop tiles the ring no longer covers. The threshold is a multiple of what the ring NEEDS, not
-   * a constant: the old `> 1600` was below the ~2500 tiles GRASS_SPRITE_RADIUS = 300 m asks for,
-   * so this ran every single frame, rebuilt the visible set, and deleted nothing.
-   */
-  private evict() {
-    const keep = new Set<string>()
-    for (const t of this.vis) keep.add(t.key)
-    for (const k of this.tiles.keys()) if (!keep.has(k)) this.tiles.delete(k)
+  /** something under the grass changed */
+  invalidate() { this.dress(); this.heights.clear(); this.maps.invalidate() }
+  invalidateWithin(_x0: number, _z0: number, _x1: number, _z1: number) { this.maps.invalidate() }
+
+  /** Called every frame: the maps, when they are due, and which patches are in view. */
+  update(eye: THREE.Vector3, renderer: THREE.WebGLRenderer | null) {
+    const t0 = performance.now()
+    const dt = Math.min(0.25, Math.max(1e-3, (t0 - this.wasAt) / 1000))
+    // where the eye will be in half a second, so the window opens ahead of a fast car
+    if (this.was.x === this.was.x && eye.distanceTo(this.was) / dt < 250) this.lead.lerp(this.was.sub(eye).multiplyScalar(-0.5 / dt), 0.2)
+    else this.lead.set(0, 0, 0)
+    this.was.copy(eye)
+    this.wasAt = t0
+    if (this.heights.size > 60_000) this.heights.clear()
+    let scene: THREE.Object3D = this.mesh
+    while (scene.parent) scene = scene.parent
+    if (renderer && (scene as THREE.Scene).isScene) this.maps.update(renderer, scene as THREE.Scene, eye, this.ahead.copy(eye).add(this.lead), t0)
+    const keep = Math.min(1.3, Math.max(0.25, T.GRASS_DENSITY / 3.1)) * (this.lite ? 0.5 : 1)
+    const u = this.bladeMat.uniforms
+    u.uKeep.value = keep
+    u.uPixel.value = 1 / Math.max(50, lodView.px)
+    ;(u.uFieldEye.value as THREE.Vector3).copy(eye)
+    if (T.grassMode() === 0) this.blades.update(this.heightAt, eye, this.reach, (near) => ringFor(near, keep))
+    this.litter.update(this.heightAt, eye, Math.min(LITTER_REACH, this.reach), (near) => litterRing(near, keep))
+    this.tufts.update(this.heightAt, eye, this.tuftReach, (near) => tuftRing(near, this.tuftReach))
+    this.ms = performance.now() - t0
   }
+  private readonly ahead = new THREE.Vector3()
 
-  /**
-   * One 8 m tile at full density, a cell per step: `update` takes cells until the frame's share of
-   * the budget is spent, so no single tile can own a frame. Deterministic in
-   * (tx, tz) — everything the tile is seeded from is a hash of its own coordinates — so a tile is
-   * the same whether it took one step or eight.
-   */
-  private *generateSteps(tx: number, tz: number): Generator<void, Tile, void> {
-    /*
-     * A ROAD-BAND TILE AWAY FROM EVERY ROAD IS EMPTY, AND ONE QUERY SAYS SO.
-     *
-     * On a road-band bake grass only grows within GRASS_MAX_FROM_ROAD of the tarmac (the per-cell
-     * test further down), so the 64-cell walk below rejects every cell and pays a road/ground/canopy
-     * lookup to do it. A tile whose CENTRE is further than the band plus its own half-diagonal
-     * cannot touch the band at any cell, so it is empty by construction. The ring at speed is
-     * mostly off-road, and rejecting those tiles for the price of one query is what lets the
-     * 4 ms/frame budget reach the verge tiles the driver is actually heading at.
-     */
-    if (!this.world) {
-      const cx = tx * TILE + TILE * 0.5, cz = tz * TILE + TILE * 0.5
-      if (this.roadDistance(cx, cz) > this.pavedHalf + T.GRASS_MAX_FROM_ROAD + TILE * 0.71) {
-        return { cards: EMPTY_RECORDS, nc: 0, thin: this.thinMul, born: this.now }
-      }
-    }
-    const cell = 1.0
-    /*
-     * THIN THE FIELD WHEN IT IS PLANTED, NOT ONLY WHEN IT IS DRAWN.
-     *
-     * GRASS_FAST_THIN used to be applied in `assemble`, so at speed the generator still built every
-     * card and the renderer threw most of them away — the knob bought drawing, not the generation
-     * headroom it was FOR. A card tile is ~5 ms (dominated by a fresh road and ground walk per
-     * clump and per card; see the shared gradient and ground lattice below), the budget is
-     * GRASS_MS_PER_FRAME, and at 150 mph the verge cannot be planted faster
-     * than the car reaches it: the field only ever extends ~60 m ahead and the car outruns it
-     * (Rich, 2026-10-05). Planting `thinMul` of the cards instead makes the knob pay where the cost
-     * is, and it is visually the same — `assemble` keeps the same fraction, so the same density
-     * lands on screen. `tile.thin` records what a tile was planted at; when the car slows and
-     * `thinMul` rises, `queueMissing` asks for it again.
-     */
-    const thin = Math.max(0.05, this.thinMul)
-    // cards scale with the blade density and with how little ground a short clump covers, so the
-    // buffer has to fit the densest cell, not the bare sprite count
-    const maxCards = Math.ceil(TILE * TILE * Math.min(18, T.GRASS_SPRITE_PER_M2 * (Math.max(T.GRASS_MOWN_PER_M2, T.GRASS_ROUGH_PER_M2) / 40) * 6 * 1.6 * T.GRASS_DENSITY) + 9) + 16
-    const cards = new Float32Array(maxCards * CARD_F)
-    const crank = new Float32Array(maxCards)
-    let nc = 0
-    const patchCells = Math.max(1, Math.round(T.GRASS_PATCH_SIZE))
-    const x0 = tx * TILE, z0 = tz * TILE
-    /*
-     * ASK THE MASKS ONCE PER TILE, NOT ONCE PER BLADE.
-     *
-     * `blockedAt` (parking || sidewalk) used to be asked at every blade's own feet and at four
-     * corners of every card — measured at ~1800 calls for a single verge tile, each re-walking the
-     * same parking/walk bounds index. The per-call cost is small, but the count is not, so sample it
-     * once onto a half-metre lattice over the tile plus the reach the records can stray (a blade's
-     * scatter, a card's corners) and answer every later test from that. 0.5 m is the rounding error
-     * at most, and both covers already pad wider than that (a walk by 0.35 m, a lot by 3 m), so the
-     * lattice can never say "clear" over the surface of a walk it should keep grass off. Built
-     * lazily: a tile whose cells are all pavement, canopy or otherwise rejected never asks.
-     * (The bigger per-tile costs are the road and ground walks below — see the shared gradient and
-     * the ground lattice.)
-     */
-    const maskB = this.blockedAt
-    const maskStep = 0.5
-    const maskReach = 0.5 * cell + (T.GRASS_SCATTER * this.look.scatter) * 0.5
-    const maskMargin = Math.ceil(maskReach) + 0.5
-    const maskN = Math.round((TILE + maskMargin * 2) / maskStep) + 1
-    let mask: Uint8Array | null = null
-    const maskBlocked = (x: number, z: number): boolean => {
-      if (!maskB) return false
-      if (!mask) {
-        mask = new Uint8Array(maskN * maskN)
-        const ox = x0 - maskMargin, oz = z0 - maskMargin
-        for (let j = 0; j < maskN; j++) {
-          const zz = oz + j * maskStep, row = j * maskN
-          for (let i = 0; i < maskN; i++) if (maskB(ox + i * maskStep, zz)) mask[row + i] = 1
-        }
-      }
-      let i = Math.round((x - (x0 - maskMargin)) / maskStep)
-      let j = Math.round((z - (z0 - maskMargin)) / maskStep)
-      if (i < 0) i = 0; else if (i >= maskN) i = maskN - 1
-      if (j < 0) j = 0; else if (j >= maskN) j = maskN - 1
-      return mask[j * maskN + i] === 1
-    }
-    /*
-     * ONE GROUND HEIGHT PER CELL, NOT ONE PER BLADE.
-     *
-     * `groundAt` is `gradedHeight ?? heightAt` and `gradedHeight` walks the road station grid
-     * itself, so a fresh call per card and per blade was the other half of the per-tile cost
-     * (measured ~2.4 ms, alongside ~2.4 ms of road queries). The ground over a single 8 m tile is
-     * smooth, so sample it on the cell lattice (+ one row and column, for the slope test) and read
-     * the cell's value for everything that stands in that cell. Lazily, because a cell the canopy
-     * or the road rejects never needs a height. Within GRASS_EXACT_M of pavement the lip and the
-     * driveway aprons are NOT smooth, so blades and cards there still sample the ground exactly.
-     */
-    const GN = TILE + 1
-    const gy = new Float32Array(GN * GN).fill(NaN)
-    const gyAt = (i: number, j: number): number => {
-      if (i < 0) i = 0; else if (i >= GN) i = GN - 1
-      if (j < 0) j = 0; else if (j >= GN) j = GN - 1
-      const k = i * GN + j
-      let v = gy[k]
-      if (Number.isNaN(v)) { v = this.groundAt(x0 + i + 0.5, -(z0 + j + 0.5)); gy[k] = v }
-      return v
-    }
-    const cellGround = (x: number, z: number, exact: boolean): number =>
-      exact ? this.groundAt(x, -z) : gyAt(Math.round(x - (x0 + 0.5)), Math.round(z - (z0 + 0.5)))
-    for (let cx = x0; cx < x0 + TILE; cx += cell) {
-      for (let cz = z0; cz < z0 + TILE; cz += cell) {
-        const wx = cx + 0.5 * cell, wz = cz + 0.5 * cell
-        const q0 = performance.now()
-        this.cellsAsked++
-        const roadD = this.roadDistance(wx, wz)
-        if (roadD < this.pavedHalf + T.GRASS_ROAD_CLEAR) { this.questionsMs += performance.now() - q0; this.cellsRejected++; continue } // pavement
-        /*
-         * "Spend the budget on the verge, where the eye is" -- true of a ROAD BAND, false of a
-         * WORLD.
-         *
-         * On a road-band bake there is no imagery and no vegetation mask past the road buffer, so
-         * distance-from-a-road is a fair stand-in for "is there any data here" and this keeps the
-         * blades where they can be judged. On a world bake the data covers everything, and the
-         * same line means grass stops twenty-four metres from the tarmac and you walk out of it
-         * into a bare field. Rich, 2026-09-27: "proximity to a road shouldn't really dictate tree
-         * mappings and ground textures."
-         *
-         * The budget is not at risk either way: the ring radius and the LOD rings are already
-         * eye-relative and the blade count is capped, so a bigger area is spread, not added.
-         */
-        if (!this.world && roadD > this.pavedHalf + T.GRASS_MAX_FROM_ROAD) { this.questionsMs += performance.now() - q0; this.cellsRejected++; continue }
-        if (this.canopyAt(wx, -wz) > 3.0) { this.questionsMs += performance.now() - q0; this.cellsRejected++; continue } // a real crown
-        // slope rejection: a cut face or a steep embankment is rock and scrub, not turf
-        const ci = cx - x0, cj = cz - z0
-        const gy0 = gyAt(ci, cj)
-        const slope = Math.max(Math.abs(gyAt(ci + 1, cj) - gy0), Math.abs(gyAt(ci, cj + 1) - gy0))
-        if (slope > T.GRASS_SLOPE_MAX) { this.questionsMs += performance.now() - q0; this.cellsRejected++; continue }
-        // NOTHING GROWS ON A SHELF. Past the strip's blend band the strip IS the DEM — both come
-        // from the same raster — so any real gap there means this ground is not sitting on the
-        // world: a bridge verge at deck height over a valley, a retaining wall, a deck that has
-        // been widened. Grass standing on it is grass in the air. Inside the band the strip is
-        // between road grade and the DEM by construction, and a fill embankment lives there
-        // legitimately, so the test only applies once the blend has finished.
-        if (this.demAt && T.GRASS_MAX_SHELF > 0 && roadD > this.pavedHalf + 8 && gy0 - this.demAt(wx, -wz) > T.GRASS_MAX_SHELF) { this.questionsMs += performance.now() - q0; this.cellsRejected++; continue }
-        this.questionsMs += performance.now() - q0
-        // bare patches: low-frequency hash noise thins the field where soil shows
-        const patch = hash(Math.floor(cx / patchCells) * 971 + Math.floor(cz / patchCells) * 337)
-        if (patch < T.GRASS_PATCHINESS) continue
-        // the zone (zoning.ts): kept is mown everywhere; rural is a mown shoulder then tall rough
-        // grass; no zone means the old mow line
-        const zone = this.zoneAt ? this.zoneAt(wx, wz) : null
-        if (zone === 'paved') continue // a city street's ground past the kerb (W1): concrete, no blades
-        const mown = zone === 'kept' ? true : roadD < this.pavedHalf + (zone === 'rural' ? T.GRASS_RURAL_MOW_LINE : T.GRASS_MOW_LINE)
-        const tall = zone === 'rural' && !mown ? T.GRASS_RURAL_TALL : 1
-        // the editor's local corrections: [height multiplier, density multiplier]
-        const [ah, ad] = this.adjustAt ? this.adjustAt(wx, -wz) : [1, 1]
-        // ONE gradient walk per cell, shared by every card. The distance field near
-        // the road is linear, so any point in the cell is the cell's distance plus its offset along
-        // the gradient; a fresh roadDistance per clump and per card was ~half the per-tile cost.
-        // Exact within GRASS_EXACT_M, where the field bends harder than a straight line follows.
-        const grad = this.roadGrad ? this.roadGrad(wx, wz) : null
-        const distAt = (x: number, z: number): number =>
-          grad && roadD >= T.GRASS_EXACT_M ? roadD + (x - wx) * grad[0] + (z - wz) * grad[1] : this.roadDistance(x, z)
-        // clump cards follow the same density as the blades. A short card covers less ground, so
-        // the mown strip (and a low height scale) plants more of them; GRASS_SPRITE_PER_M2 is the
-        // count at 40 blades/m² and a ~0.6 m clump, not a fixed number of tufts.
-        const bladePer = (mown ? T.GRASS_MOWN_PER_M2 : T.GRASS_ROUGH_PER_M2) * this.look.density * (0.7 + 0.6 * patch) * Math.max(0, ad) * T.GRASS_DENSITY
-        const baseH = mown ? T.GRASS_MOWN_HEIGHT * 0.36 * this.look.mown : this.heightScale * T.GRASS_ROUGH_HEIGHT * tall * 0.8 * this.look.height
-        const sizeNom = Math.max(0.2, baseH * Math.max(0.15, ah) * 1.5 * T.GRASS_HEIGHT * T.GRASS_SPRITE_SCALE)
-        const cover = Math.min(6, (0.85 / sizeNom) * (0.85 / sizeNom))
-        const cardsHere = Math.min(18, T.GRASS_SPRITE_PER_M2 * (bladePer / 40) * cover) * thin
-        const want = Math.floor(cardsHere) + (hash(cx * 61 + cz * 67) < cardsHere % 1 ? 1 : 0)
-        // rough grass has a floor: a low sward between the clumps, in the same strips as a lawn but uncut
-        const low = mown ? 0 : Math.round(9 * Math.min(1, bladePer / 60) * thin)
-        for (let b = 0; b < want + low && nc < maxCards; b++) {
-          const strip = mown || b >= want
-          const x = wx + (hash(cx * 71 + cz * 73 + b * 79) - 0.5) * cell, z = wz + (hash(cx * 83 + cz * 89 + b * 97) - 0.5) * cell
-          // a card is a metre wide and stands where it is put: the same test, at its own foot
-          // A CARD IS WIDE, and it is centred on its foot. Measured 2026-09-27: a foot 0.08 m
-          // inside the asphalt drew a tuft about 0.6 m out over the road, which at fifty metres
-          // in headlights is exactly "grass growing through the road". Its half-width has to
-          // clear the kerb, not its centre.
-          const cardHalf = strip ? 0.5 * (mown ? baseH : LOW_SWARD) * 1.5 * MOWN_ASPECT : 0.5 * sizeNom * T.GRASS_SPRITE_WIDTH * T.GRASS_THICK
-          // its foot from the lattice first (a fresh roadDistance would only fold the same masks
-          // in again), then from the field
-          if (maskBlocked(x, z)) continue
-          if (distAt(x, z) < this.pavedHalf + T.GRASS_ROAD_CLEAR + cardHalf) continue
-          // a card is a metre across; its far edge must clear a mask too, not just its foot
-          if (maskBlocked(x + 0.5, z) || maskBlocked(x - 0.5, z) || maskBlocked(x, z + 0.5) || maskBlocked(x, z - 0.5)) continue
-          const y = cellGround(x, z, roadD < T.GRASS_EXACT_M) - 0.03
-          const size = (strip && !mown ? LOW_SWARD : baseH) * ah * 1.5 * T.GRASS_HEIGHT * T.GRASS_SPRITE_SCALE * (strip ? 0.85 + 0.3 * hash(cx * 101 + cz * 103 + b * 107) : 0.75 + 0.5 * hash(cx * 101 + cz * 103 + b * 107))
-          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(size) || size > 12) continue
-          const o = nc * CARD_F
-          cards[o] = x
-          cards[o + 1] = y
-          cards[o + 2] = z
-          cards[o + 3] = size
-          cards[o + 4] = hash(cx * 109 + cz * 113 + b * 127)
-          cards[o + 5] = strip ? 1 : 0
-          crank[nc] = hash(cx * 131 + cz * 137 + b * 139)
-          nc++
-        }
-        // a cell at a time, not a column: a verge cell asks the ground, the road field and the
-        // zoning for each of its clumps, and a column of them was 2 ms — past any share the frame
-        // had left (2026-10-08)
-        yield
-      }
-    }
-    return { cards: sortByRank(cards, crank, nc, CARD_F), nc, thin, born: this.now }
+  /** counts for probes and the HUD. Nothing is ever pending: the first map is drawn before the first blade */
+  get counts(): { blades: number; leaves: number; cards: number; maps: number[]; pending: number; type: GrassType } {
+    return { blades: this.blades.items, leaves: this.litter.items, cards: this.tufts.items, maps: this.maps.maps.map((m) => m.drawn), pending: this.maps.maps.some((m) => !m.drawn) ? 1 : 0, type: this.type }
   }
-
-  /** Copy the visible prefixes of the cached tiles into the instance buffers. */
-  private assemble() {
-    const cardArr = this.aCard.array as Float32Array
-    const card2Arr = this.aCard2.array as Float32Array
-    let kc = 0
-    // the tracked rim (GRASS_RIM_DRAIN) says how far the far cards reach; the fast bias still thins
-    // both tiers when the car outruns the generator (GRASS_FAST_*); at rest rimMul = thinMul = 1
-    const rCard = T.GRASS_SPRITE_RADIUS * this.rimMul
-    // Cards used to start where the blades thin out. With the blades put away they have to
-    // start at the eye, or the ground beside the car is bare until you slow down.
-    const cardFrom = this.spritesOnly ? 0 : T.GRASS_LOD_MID - 8
-    for (const t of this.vis) {
-      const tile = this.tiles.get(t.key)
-      if (!tile) continue
-      // the tile was already planted `tile.thin` dense; keep `thinMul / tile.thin` of it so the bias
-      // is applied exactly once (a tile planted before the car slowed is drawn at full until regenerated)
-      const bias = Math.min(1, this.thinMul / Math.max(1e-3, tile.thin))
-      if (t.d >= cardFrom - TILE && t.d <= rCard + TILE * 0.71 && tile.nc) {
-        // thin the cards toward the rim: full past the blades, GRASS_SPRITE_FAR_DENSITY at the far edge
-        const u = Math.min(1, Math.max(0, (t.d - T.GRASS_LOD_MID) / Math.max(1, rCard - T.GRASS_LOD_MID)))
-        const keep = (1 + (T.GRASS_SPRITE_FAR_DENSITY - 1) * u * u) * bias
-        const take = Math.min(tile.nc, Math.round(tile.nc * keep), this.cardCapacity - kc)
-        for (let i = 0; i < take; i++) {
-          const o = i * CARD_F
-          cardArr[kc * 4] = tile.cards[o]
-          cardArr[kc * 4 + 1] = tile.cards[o + 1]
-          cardArr[kc * 4 + 2] = tile.cards[o + 2]
-          cardArr[kc * 4 + 3] = tile.cards[o + 3]
-          card2Arr[kc * 3] = tile.cards[o + 4]
-          card2Arr[kc * 3 + 1] = tile.cards[o + 5]
-          card2Arr[kc * 3 + 2] = tile.born
-          kc++
-        }
-      }
-    }
-    this.cardGeo.instanceCount = kc
-    this.aCard.clearUpdateRanges()
-    this.aCard.addUpdateRange(0, kc * 4)
-    this.aCard.needsUpdate = true
-    this.aCard2.clearUpdateRanges()
-    this.aCard2.addUpdateRange(0, kc * 3)
-    this.aCard2.needsUpdate = true
-    // The card shader shrinks a clump to nothing inside uFadeIn, so the blades can own the
-    // foreground. With the blades put away that shrink is the pop: the ground beside the car
-    // is empty until a clump crosses the ring. Cards that start at the eye have to be full size there.
-    this.cardMat.uniforms.uFadeIn.value = this.spritesOnly ? 0 : T.GRASS_LOD_MID
-    this.cardMat.uniforms.uFadeOut.value = T.GRASS_SPRITE_RADIUS * this.rimMul
+  /** what the last update() cost the processor, and what it handed the graphics card */
+  get perf(): { ms: number; triangles: number } {
+    return { ms: this.ms, triangles: this.blades.triangles + this.litter.triangles + this.tufts.triangles }
   }
-
-  /** counts for probes and the HUD */
-  get counts(): { blades: number; leaves: number; cards: number; tiles: number; pending: number; motion: number; type: GrassType } {
-    return { blades: this.blades.items, leaves: this.litter.items, cards: this.cardGeo.instanceCount, tiles: this.tiles.size, pending: this.pending.length + (T.grassMode() === 1 ? 0 : this.field.pending), motion: +this.motion.toFixed(2), type: this.type }
-  }
-
-  /**
-   * What the last update() cost on the CPU, what it handed the GPU, and — the number that decides
-   * whether the ring shows bare ground — how far away the NEAREST tile still waiting to be
-   * generated is. The queue is nearest-first, so `nearestMissing` is the radius inside which the
-   * world is complete. While it stays above GRASS_RADIUS nothing the eye can resolve is missing,
-   * however deep the queue is: the tiles behind it are card-only tiles at the rim, where the size
-   * fade has already taken the cards to nothing.
-   */
-  get perf(): { genMs: number; maxStepMs: number; asmMs: number; made: number; triangles: number; nearestEmpty: number; nearestUpgrade: number; pendingEmpty: number; genTotalMs: number; questionsMs: number; cellsAsked: number; cellsRejected: number } {
-    // Two very different things sit in the queue and only one of them can show bare ground:
-    //   EMPTY    no tile cached at all — nothing is drawn there
-    //   UPGRADE  a card-only tile that has come inside the blade ring and wants blades too; the
-    //            ground is already covered, it is about to get better
-    // The ring crosses the blade radius continuously, so there is ALWAYS an upgrade pending at
-    // about rBlade. Only `nearestEmpty` says whether the eye can see a hole.
-    let empty = Infinity, upgrade = Infinity, nEmpty = 0
-    for (const p of this.pending) {
-      const d = Math.hypot(p.tx * TILE + TILE / 2 - this.eye.x, p.tz * TILE + TILE / 2 - this.eye.z)
-      if (this.tiles.has(p.key)) { if (d < upgrade) upgrade = d } else { nEmpty++; if (d < empty) empty = d }
-    }
-    return { maxStepMs: +this.maxStepMs.toFixed(2), 
-      nearestEmpty: +empty.toFixed(1),
-      nearestUpgrade: +upgrade.toFixed(1),
-      pendingEmpty: nEmpty,
-      genMs: this.genMs,
-      asmMs: this.asmMs,
-      made: this.madeThisFrame,
-      // since boot: the generator's total, and the per-cell eligibility questions' share of it
-      genTotalMs: this.genTotalMs,
-      questionsMs: this.questionsMs,
-      cellsAsked: this.cellsAsked,
-      cellsRejected: this.cellsRejected,
-      triangles: this.blades.triangles + this.litter.triangles + this.cardGeo.instanceCount * 2,
-    }
-  }
-}
-
-/** Reorder `n` records of `stride` floats by ascending rank, into a right-sized array. */
-function sortByRank(data: Float32Array, rank: Float32Array, n: number, stride: number): Float32Array {
-  const idx = new Uint32Array(n)
-  for (let i = 0; i < n; i++) idx[i] = i
-  idx.sort((a, b) => rank[a] - rank[b])
-  const out = new Float32Array(n * stride)
-  for (let i = 0; i < n; i++) {
-    const src = idx[i] * stride, dst = i * stride
-    for (let j = 0; j < stride; j++) out[dst + j] = data[src + j]
-  }
-  return out
-}
-
-/** where the crowns overhead are asked for, round a spot: metres */
-const SHADE_X = [0, 3.5, -3.5, 0, 0], SHADE_Y = [0, 0, 0, 3.5, -3.5]
-
-function hash(n: number): number {
-  let x = (n | 0) ^ 0x5bd1e995
-  x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d)
-  x = Math.imul(x ^ (x >>> 12), 0x297a2d39)
-  return ((x ^ (x >>> 15)) >>> 0) / 4294967296
 }

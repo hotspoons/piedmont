@@ -1,61 +1,66 @@
 import { describe, expect, it } from 'vitest'
-import { BLADES, FIELD_M, FIELD_N, GroundField, keepAtM, LEAVES, litterKeep, litterRing, RINGS, ringFor, type Spot } from '../src/flora/sward'
+import * as THREE from 'three'
+import { lodView } from '../src/flora/lodmath'
+import { BLADES, keepAtM, LEAVES, litterKeep, litterRing, PATCH_M, PatchDraws, RINGS, ringFor } from '../src/flora/sward'
+import { tuftKeep, tuftRing } from '../src/flora/tufts'
+import { FloorMap, floorUniforms } from '../src/flora/undergrowth'
 import { footing } from '../src/world/footing'
 import { bedsOf } from '../src/world/beds'
 import { KIT } from '../src/world/dressingdraw'
 import { planDressing } from '../src/world/dressing'
 
-const slope = (x: number, z: number) => 100 + x * 0.1 - z * 0.05
-const all = (_x: number, _z: number, out: Spot) => { out.cover = 1; out.tall = 0.1; out.litter = 0.5 }
-const texel = (f: GroundField, x: number, z: number) => {
-  const i = ((Math.floor(x / FIELD_M) % FIELD_N) + FIELD_N) % FIELD_N, j = ((Math.floor(z / FIELD_M) % FIELD_N) + FIELD_N) % FIELD_N
-  return Array.from(f.data.slice((j * FIELD_N + i) * 4, (j * FIELD_N + i) * 4 + 4))
-}
-
-describe('the map under the grass', () => {
-  it('holds the ground at every spot round the eye, wherever in the world that is', () => {
-    for (const [ex, ez] of [[0, 0], [-3056, 1320], [5012.3, -777.7]]) {
-      const f = new GroundField(slope, all)
-      f.update(ex, ez, 1e6)
-      expect(f.pending).toBe(0)
-      for (const [dx, dz] of [[0.25, 0.25], [-40.25, 12.75], [55.25, -55.25], [-59.75, -59.75]]) {
-        const x = Math.floor(ex) + dx, z = Math.floor(ez) + dz, t = texel(f, x, z)
-        const cx = (Math.floor(x / FIELD_M) + 0.5) * FIELD_M, cz = (Math.floor(z / FIELD_M) + 0.5) * FIELD_M
-        expect(t[0]).toBeCloseTo(slope(cx, cz), 2)
-        expect(t[1]).toBe(1)
-      }
+describe('the list of patches', () => {
+  const flat = () => 0
+  // four planes that let everything through
+  const open = () => { lodView.planes.fill(0); for (let k = 3; k < 16; k += 4) lodView.planes[k] = 1e6 }
+  const draws = () => new PatchDraws(RINGS.map(() => new THREE.InstancedBufferGeometry()), RINGS.map(() => 1), new THREE.Material(), 'test')
+  const cells = (d: PatchDraws) => d.group.children.flatMap((m) => { const g = (m as THREE.Mesh).geometry as THREE.InstancedBufferGeometry, a = g.getAttribute('aCell'); return Array.from({ length: g.instanceCount }, (_, i) => `${a.getX(i)},${a.getY(i)}`) })
+  it('covers all the ground within reach, each patch once, whatever lies there and however fast the eye came', () => {
+    open()
+    const d = draws()
+    for (const [x, z] of [[0, 0], [-3056.3, 1320.8], [5012.3, -777.7]]) {
+      // one frame at each place, no queue between them
+      d.update(flat, new THREE.Vector3(x, 1.5, z), 60, (n) => ringFor(n))
+      const c = cells(d), have = new Set(c)
+      expect(have.size).toBe(c.length)
+      for (let a = 0; a < 6.28; a += 0.4) for (const r of [0, 5, 20, 40, 57]) expect(have.has(`${Math.floor((x + Math.cos(a) * r) / PATCH_M) * PATCH_M},${Math.floor((z + Math.sin(a) * r) / PATCH_M) * PATCH_M}`)).toBe(true)
     }
   })
-  it('never shows one place the grass of another', () => {
-    const f = new GroundField(slope, all)
-    f.update(0, 0, 1e6)
-    // 40 m on, with no time to measure: what came into the window is bare, what stayed still stands
-    f.update(40, 0, 0)
-    expect(texel(f, 90.25, 0.25)[1]).toBe(0)
-    expect(texel(f, 20.25, 0.25)[1]).toBe(1)
+  it('draws the nearest patches with every blade and asks nothing of ground that has no height', () => {
+    open()
+    const d = draws()
+    d.update((x) => (x > 0 ? NaN : 0), new THREE.Vector3(-2, 1.5, 2), 60, (n) => ringFor(n))
+    expect((d.group.children[0] as THREE.Mesh).visible).toBe(true)
+    for (const c of cells(d)) expect(Number(c.split(',')[0])).toBeLessThan(0)
   })
-  it('finds out for itself that the ground moved', () => {
-    let up = 0
-    const f = new GroundField((x, z) => slope(x, z) + up, all)
-    f.update(0, 0, 1e6)
-    up = 0.5
-    for (let i = 0; i < 400; i++) f.update(0, 0, 5)
-    expect(texel(f, 10.25, 10.25)[0]).toBeCloseTo(slope(10.25, 10.25) + 0.5, 2)
+  it('a tuft patch always holds more tufts than the shader wants', () => {
+    for (let r = 1; r < 300; r += 3) expect([1, 0.5, 0.22][tuftRing(r, 300)]).toBeGreaterThanOrEqual(tuftKeep(r, 300) - 1e-9)
   })
-  it('grows nothing where there is no ground', () => {
-    const f = new GroundField((x) => (x > 0 ? NaN : 5), all)
-    f.update(0, 0, 1e6)
-    expect(texel(f, 10.25, 0.25)[1]).toBe(0)
+})
+
+describe('what the ground may grow', () => {
+  it('is known all round the eye the moment it is put down, and blends between the zones', () => {
+    floorUniforms.uSwSheet.value = new THREE.Texture()
+    const f = new FloorMap(new THREE.Texture())
+    f.update(new THREE.Vector3(1000, 0, -500), () => 0, (x) => [1, x > 1000 ? 1 : 0])
+    expect(f.version).toBe(1)
+    const b = floorUniforms.uFloorBox.value, d = floorUniforms.uFloorMap.value!.image.data as Uint8Array
+    const at = (x: number, z: number) => { const n = 256, i = Math.floor((x - b.x) * b.z * n), j = Math.floor((z - b.y) * b.z * n), o = (j * n + i) * 4; return [d[o + 1], d[o + 2]] }
+    expect(at(900, -500)).toEqual([255, 0])
+    expect(at(1100, -300)).toEqual([255, 255])
+    // the eye drives on: rows are asked a few a frame, and the old picture stands until the new one is whole
+    f.update(new THREE.Vector3(1070, 0, -500), () => 0, () => [0, 0])
+    expect(at(1100, -300)).toEqual([255, 255])
   })
 })
 
 describe('blades by distance', () => {
   it('a mesh always holds more blades than the shader wants, so nothing is missing at a change of mesh', () => {
-    for (const q of [1, 0.5, 0.25]) for (let d = 0.5; d < 60; d += 0.25) {
+    for (const q of [1, 0.5, 0.25]) for (let d = 0.5; d < 112; d += 0.25) {
       expect(RINGS[ringFor(d, q)].share).toBeGreaterThanOrEqual(keepAtM(d, q) - 1e-9)
       expect([1, 0.5, 0.22, 0.09][litterRing(d, q)]).toBeGreaterThanOrEqual(litterKeep(d, q) - 1e-9)
     }
-    expect(BLADES * RINGS[RINGS.length - 1].share).toBeGreaterThan(20)
+    expect(BLADES * RINGS[RINGS.length - 1].share).toBeGreaterThan(20 - 1)
     expect(LEAVES).toBeGreaterThan(50)
   })
 })

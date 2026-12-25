@@ -1,7 +1,7 @@
 // The rules the seamless hand-over rests on, and that the buffers behind them always hold enough.
 import { describe, expect, it } from 'vitest'
 import { BY_ID } from '../src/flora/catalog'
-import { boxSees, bucketFor, BUCKETS, CARD, EDGE, FADE_S, fadeShare, HYSTERESIS, keepAt, LOD, MESH, noteShadowBox, plantHash, shadowKeep, stepFade, SWAP } from '../src/flora/lodmath'
+import { boxSees, bucketFor, BUCKETS, CARD, EDGE, FADE_S, fadeShare, HYSTERESIS, keepAt, MESH, noteShadowBox, plantHash, SHADE, shadowKeep, stepFade, SWAP, tierFor, TIERS, WOOD } from '../src/flora/lodmath'
 import { growPlant, SHRUB_DETAIL } from '../src/flora/treegen'
 
 describe('bark', () => {
@@ -49,7 +49,14 @@ describe('plant detail', () => {
   })
   it('a bucket holds every card still on show, and the last one is used', () => {
     for (let p = 5; p < 200; p *= 1.01) for (const k of [keepAt(p), shadowKeep(p)]) expect(BUCKETS[bucketFor(k)]).toBeGreaterThanOrEqual(Math.min(1, k * (1 + EDGE)))
-    expect(bucketFor(LOD.least)).toBe(BUCKETS.length - 1)
+    expect(bucketFor(SHADE.least)).toBe(BUCKETS.length - 1)
+  })
+  it('a tier holds every card and every twig still on show', () => {
+    for (let p = 5; p < 200; p *= 1.01) {
+      const [leaf, wood] = TIERS[tierFor(p)]
+      expect(BUCKETS[leaf]).toBeGreaterThanOrEqual(Math.min(1, keepAt(p) * (1 + EDGE)))
+      expect(BUCKETS[wood]).toBeGreaterThanOrEqual(Math.min(1, keepAt(p, WOOD) * (1 + EDGE)))
+    }
   })
   it('spreads neighbours', () => {
     const h = Array.from({ length: 500 }, (_, i) => plantHash(i * 6.1, i * 2.3))

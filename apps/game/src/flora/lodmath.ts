@@ -28,10 +28,20 @@ export interface LodTuning {
   swapLo: number
 }
 
-export const LOD: LodTuning = { full: 70, thin: 13, least: 0.1, swapHi: 15, swapLo: 10 }
+/*
+ * Rich, 2026-12-25: "pop in and transitions for trees need to go way out, right now it happens like 30 feet
+ * from the camera, needs to be like hundreds of feet". It was 70 and 13: a crown began to lose twigs at 10 m
+ * and was a card at 65. Thinning never saved filling, for what is left grows to cover the same crown; it
+ * saves corners only, and those are cheap. A full crown now stands to some 60 m and a tree to some 200.
+ */
+export const LOD: LodTuning = { full: 17, thin: 6.5, least: 0.3, swapHi: 9, swapLo: 6 }
+/** the crown that casts: a shadow map is coarse, and what it saves is drawn twice */
+/** its twigs go sooner: at 45 pixels a metre one of two centimetres is thinner than a pixel, and they are half the corners */
+export const WOOD = { full: 45, thin: 10, least: 0.12 }
+export const SHADE = { full: 70, thin: 13, least: 0.1 }
 
 /** a tree is a mesh above this many pixels a metre and a card below it, give or take HYSTERESIS */
-export const SWAP = 12.5
+export const SWAP = 6
 export const HYSTERESIS = 0.06
 /** seconds a hand-over takes */
 export const FADE_S = 0.5
@@ -43,9 +53,11 @@ export const SHADOW_LOD = 0.4
 /** the share of a crown's leaf area that casts: leaves lie several deep, so half of them stop nearly as much sun for half the fill */
 export const SHADOW_AREA = 0.4
 /** and when it hands the shadow from the mesh to the card: sooner than the picture does, the shadow being the blunter of the two */
-export const SHADOW_SWAP = 0.6
+export const SHADOW_SWAP = 0.35
 /** the last holds LOD.least and the cards still shrinking above it */
 export const BUCKETS = [1, 0.5, 0.25, 0.13] as const
+/** what a tree is drawn with: which bucket of its leaves, which of its wood, whole tree first */
+export const TIERS = [[0, 0], [0, 1], [0, 2], [1, 2], [1, 3]] as const
 
 /** pixels a metre covers at one metre: viewport height over the view's height there */
 export function pixelScale(viewportPx: number, fovDeg: number, zoom = 1): number {
@@ -82,20 +94,28 @@ export function stepFade(stamp: number, ppm: number, now: number): number {
   return want ? start : -start
 }
 
-export function keepAt(ppm: number, l: LodTuning = LOD): number {
+export function keepAt(ppm: number, l: Pick<LodTuning, 'full' | 'thin' | 'least'> = LOD): number {
   const t = Math.min(1, Math.max(0, Math.log(ppm / l.thin) / Math.log(l.full / l.thin)))
   // geometric, so each halving of the crown takes the same ratio of distance
   return Math.pow(l.least, 1 - t)
 }
 
 /** the crown a mesh casts its shadow with */
-export function shadowKeep(ppm: number): number { return keepAt(Math.min(ppm, LOD.full) * SHADOW_LOD) }
+export function shadowKeep(ppm: number): number { return keepAt(Math.min(ppm, SHADE.full) * SHADOW_LOD, SHADE) }
 
 /** The smallest prefix that still holds every card `keep` can show, with room for the shrinking edge. */
 export function bucketFor(keep: number): number {
   const need = Math.min(1, keep * (1 + EDGE) + 0.004)
   let k = 0
   while (k + 1 < BUCKETS.length && BUCKETS[k + 1] >= need) k++
+  return k
+}
+
+/** the leanest tier that still holds all that shows of a tree of `ppm` */
+export function tierFor(ppm: number): number {
+  const leaf = bucketFor(keepAt(ppm)), wood = bucketFor(keepAt(ppm, WOOD))
+  let k = TIERS.length - 1
+  while (k > 0 && (TIERS[k][0] > leaf || TIERS[k][1] > wood)) k--
   return k
 }
 
@@ -116,6 +136,10 @@ export const lodUniforms = {
   uFadeNow: { value: 10 },
   /** full, thin, least, 0 */
   uLodA: { value: [LOD.full, LOD.thin, LOD.least, 0] as number[] },
+  /** the same for the wood */
+  uLodWood: { value: [WOOD.full, WOOD.thin, WOOD.least, 0] as number[] },
+  /** and for the crown that casts */
+  uLodShade: { value: [SHADE.full, SHADE.thin, SHADE.least, 0] as number[] },
   /** swapHi, swapLo */
   uLodB: { value: [LOD.swapHi, LOD.swapLo] as number[] },
 }
@@ -125,6 +149,8 @@ export const LOD_GLSL = /* glsl */ `
   uniform float uLodPx;
   uniform float uFadeNow;
   uniform vec4 uLodA;
+  uniform vec4 uLodShade;
+  uniform vec4 uLodWood;
   uniform vec2 uLodB;
   float plantHash(vec2 p) {
     vec3 q = fract(vec3(p.x * 0.1031, p.y * 0.1030, p.x * 0.0973));
@@ -135,9 +161,9 @@ export const LOD_GLSL = /* glsl */ `
     float d = max(0.5, distance(uLodEye, origin));
     return uLodPx / (d * (1.0 + (h * 2.0 - 1.0) * ${JITTER.toFixed(3)}));
   }
-  float plantKeep(float ppm) {
-    float t = clamp(log(ppm / uLodA.y) / log(uLodA.x / uLodA.y), 0.0, 1.0);
-    return pow(uLodA.z, 1.0 - t);
+  float plantKeep(float ppm, vec4 band) {
+    float t = clamp(log(ppm / band.y) / log(band.x / band.y), 0.0, 1.0);
+    return pow(band.z, 1.0 - t);
   }
   float plantMelt(float ppm) { return smoothstep(uLodB.y, uLodB.x, ppm); }
   float fadeShare(float stamp) {

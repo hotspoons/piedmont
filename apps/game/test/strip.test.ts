@@ -7,7 +7,7 @@ describe('buildStrip', () => {
     for (const length of [10, 82.3, 119.9]) {
       const at = (s: number) => ({ pos: new THREE.Vector3(s, 0, 0), dir: new THREE.Vector3(1, 0, 0) })
       const edge = (_x: number, z: number) => ({ d: Math.abs(z) - 4, y: 0 })
-      const st = await buildStrip(at, length, 12, 12, edge as never, () => 0, null as never, [-200, -200, 200, 200], null as never, null as never, 3, 2)
+      const st = await buildStrip(at, length, 12, 12, edge as never, () => 0, null as never, [-200, -200, 200, 200], 3, 2)
       const xs = st.mesh.geometry.getAttribute('position').array.filter((_, i) => i % 3 === 0)
       expect(Math.min(...xs)).toBeCloseTo(0, 3)
       expect(Math.max(...xs)).toBeCloseTo(length, 3)
@@ -19,7 +19,7 @@ describe('buildStrip', () => {
     const at = (s: number) => ({ pos: new THREE.Vector3(s, 0, 0), dir: new THREE.Vector3(1, 0, 0) })
     // a road 4.3 m each side of a 0.8 m median that stands off the centreline
     const edge = (_x: number, z: number) => ({ d: Math.abs(z - 1.1) < 0.4 ? 0.4 - Math.abs(z - 1.1) : Math.max(Math.abs(z) - 4.3, -Math.abs(Math.abs(z - 1.1) - 0.4)), y: 0 })
-    const st = await buildStrip(at, 30, 12, 12, edge as never, () => 0, null as never, [-200, -200, 200, 200], null as never, null as never, 3, 2, null, null, null, null, null, undefined, null, () => 1)
+    const st = await buildStrip(at, 30, 12, 12, edge as never, () => 0, null as never, [-200, -200, 200, 200], 3, 2, null, null, null, undefined, null, () => 1)
     let median = 0
     st.mesh.traverse((o) => {
       const g = (o as THREE.Mesh).geometry, a = g.getAttribute('position'), ix = g.index!
@@ -36,8 +36,8 @@ describe('buildStrip', () => {
   it('lifts its rim to land drawn higher than it lies, and leaves the road and lower land alone', async () => {
     const at = (s: number) => ({ pos: new THREE.Vector3(s, 0, 0), dir: new THREE.Vector3(1, 0, 0) })
     const edge = (_x: number, z: number) => ({ d: Math.abs(z) - 4, y: 0 })
-    const st = await buildStrip(at, 30, 14, 14, edge as never, () => 0, null as never, [-200, -200, 200, 200], null as never, null as never, 3, 2,
-      null, null, null, null, null, undefined, null, null, null, { lo: 0.6, hi: 7 }, (_x, z) => (z > 0 ? 1.5 : -1.5))
+    const st = await buildStrip(at, 30, 14, 14, edge as never, () => 0, null as never, [-200, -200, 200, 200], 3, 2,
+      null, null, null, undefined, null, null, null, { lo: 0.6, hi: 7 }, (_x, z) => (z > 0 ? 1.5 : -1.5))
     expect(st.heightAt(15, 14)).toBeCloseTo(1.55, 2)
     expect(st.heightAt(15, 5)).toBeLessThan(0.2)
     expect(st.heightAt(15, -13.9)).toBeLessThan(0.2)

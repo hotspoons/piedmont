@@ -34,7 +34,7 @@ it is on, the player's car is a ghost to traffic and props and excluded from bla
 | `apex.framePerf` | the last frame's CPU by section: weapons, traffic, game, waypoint, physics, dents, sky, world, map, shading, render; `offFrame` is budgeted work that ran outside the frame callback |
 | `piedmont.site.nearPerf` | the `world` section split by layer: trees (plant, near, far, shadow), grass, water, stream, pyramid, LOD, grading |
 | `piedmont.physics.stats()` | step and build milliseconds, steps, bodies |
-| `piedmont.site.grass.perf` | grass generation and assembly time, tiles made |
+| `piedmont.site.grass.perf` | the processor's share of the grass, and triangles drawn |
 | `apex.governor` | the frame governor's scale and the last frame's CPU |
 | `apex.sfx.stats()` | the sound bank: what loaded, voices live |
 

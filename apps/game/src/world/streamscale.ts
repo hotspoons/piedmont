@@ -1,7 +1,7 @@
 // One number every budgeted builder reads: how much of its per-frame budget the frame can afford.
 //
-// The grass generator, the tree planter, the grading pump and the building fill each take a fixed
-// millisecond budget a frame (GRASS_MS_PER_FRAME, TREE_PLANT_BUDGET_MS, STREAM_BUDGET_MS). Fixed is
+// The tree planter, the grading pump and the building fill each take a fixed
+// millisecond budget a frame (TREE_PLANT_BUDGET_MS, STREAM_BUDGET_MS). Fixed is
 // the problem: on the DC Beltway under the test rig the frame's own work was 16.6 ms at the median
 // (2026-10-08), so every one of those budgets was spent ON TOP of a full frame, and the grass alone
 // was 4.5 ms of it, every frame, by design — the generator runs to its deadline while the car moves.

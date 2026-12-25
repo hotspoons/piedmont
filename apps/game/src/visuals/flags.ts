@@ -21,9 +21,6 @@ export const FLAG = { walk: 0, kerb: 1, domes: 2, brick: 3, city: 4, domesRed: 5
 const FRAG = /* glsl */ `
 varying vec2 vFgW;
 varying vec3 vFg;
-varying vec2 vFgA;
-uniform sampler2D fgTurf;
-uniform float fgTurfOn;
 uniform float pvDetail;
 ${PAVE_LIB_GLSL}
 vec2 fgTilt = vec2(0.0);
@@ -49,12 +46,9 @@ vec3 fgSurface() {
     return plate * (0.72 + 0.35 * m2.r) * (1.0 + 0.22 * show * (top - 0.4 * (1.0 - top - side)));
   }
   if (kind == 8.0) {
-    // THE LAWN'S OWN TURF, on the lawn's own coordinates (strip.ts, mown), so the bank has no edge.
-    // Until the photograph is in, a plain green of the same value.
+    // the slope behind a kerb, where nobody made it ground (Pour.meshes)
     fgRough = 1.0;
-    if (fgTurfOn < 0.5) return vec3(0.075, 0.095, 0.03);
-    vec3 a = texture2D(fgTurf, vFgA * 0.5).rgb, b = texture2D(fgTurf, vFgA * 0.137 + vec2(0.31, 0.77)).rgb;
-    return mix(a, b, 0.4) * (0.22 + 0.13 * m1.r);
+    return vec3(0.075, 0.095, 0.03);
   }
   if (kind == 9.0) {
     // A TREE PIT: shredded bark, dark where it is damp, chips by the metre close to
@@ -184,13 +178,6 @@ vec3 fgSurface() {
 `
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }
 let mat: THREE.MeshStandardMaterial | null = null
-const turf: { value: THREE.Texture | null } = { value: null }
-const turfOn = { value: 0 }
-/** the photograph the verge is laid with, for the bank behind a kerb */
-export function setTurf(t: THREE.Texture | null): void {
-  turf.value = t
-  turfOn.value = t ? 1 : 0
-}
 /** one material for every pour on every street */
 export function flagMaterial(): THREE.MeshStandardMaterial {
   if (mat) return mat
@@ -198,10 +185,10 @@ export function flagMaterial(): THREE.MeshStandardMaterial {
   mat.name = 'flags'
   const { agg, mac } = paveTextures()
   chainCompile(mat, (s: Shader) => {
-    Object.assign(s.uniforms, { pvAgg: { value: agg }, pvMac: { value: mac }, pvDetail: paveDetail, fgTurf: turf, fgTurfOn: turfOn })
+    Object.assign(s.uniforms, { pvAgg: { value: agg }, pvMac: { value: mac }, pvDetail: paveDetail })
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute vec3 aFlag;\nvarying vec2 vFgW;\nvarying vec3 vFg;\nvarying vec2 vFgA;\n${PAVE_ORIGIN_GLSL}`)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFgA = (modelMatrix * vec4(position, 1.0)).xz;\nvFgW = vFgA - paveOrigin();\nvFg = aFlag;')
+      .replace('#include <common>', `#include <common>\nattribute vec3 aFlag;\nvarying vec2 vFgW;\nvarying vec3 vFg;\n${PAVE_ORIGIN_GLSL}`)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFgW = (modelMatrix * vec4(position, 1.0)).xz - paveOrigin();\nvFg = aFlag;')
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG}`)
       .replace('#include <map_fragment>', 'diffuseColor.rgb *= fgSurface();')

@@ -55,9 +55,12 @@ Bakes without a flora block fall back to an OSM land-use rule in the viewer.
 | `world/streettrees.ts` | street trees from the city survey and rows guessed where there is none, kept off the kerb |
 | `world/treebudget.ts` | adapts the near-tree radius live: the cost of a wood is canopy fill, so it bounds the number of modelled trees near the eye (`TREE_ADAPT_*`) |
 | `world/groundcover.ts` | eighteen ground classes (annual grassland, chaparral, conifer duff...), each a set of multipliers on the season palette, a blade style and a floor texture |
-| `flora/sward.ts` | single blades of grass and single fallen leaves, planted by the graphics card from a map of the ground (256 × 256 cells of 0.5 m round the eye: height, cover, blade height, litter). Nothing is made or moved on the CPU but that map, a few blocks a frame; near patches draw every blade, far ones fewer and wider |
+| `flora/groundmap.ts` | the ground as the graphics card draws it, from straight above, into two square textures round the eye (256 m at 0.25 m, 768 m at 0.75 m): height, how much is grass, how tall, how much litter. Pavement, walks, lots, water and buildings are drawn over it and say "nothing here" |
+| `flora/turf.ts` | grass as paint: the same blades, in the same colours, on the ground under the standing ones and beyond them |
+| `flora/sward.ts` | single blades of grass and single fallen leaves, planted from that map in the vertex shader. The processor only lists which 4 m patches are in view |
+| `flora/tufts.ts` | clumps of rough grass as cards, planted the same way, out to `GRASS_SPRITE_RADIUS` |
 | `flora/litter.ts` | the fallen leaf's material: lit, curled, both sides |
-| `world/grass.ts` | what the ground IS (`spotAt`: cover, height, litter; lawn, verge, rough or wood floor), how blades are lit (light through them, their own shade), and the far clump cards |
+| `world/grass.ts` | puts the four together: how blades are lit (light through them, their own shade), season and class, what is hidden while the eye is far above |
 | `world/beds.ts` | shrubs along the foot of houses, by rule, from the house's own walls and doors |
 | `world/footing.ts` | where a building's floor stands: above the highest ground it touches, on a foundation down to the lowest |
 | `sward.html` | a test page for one patch of ground: `sv.season`, `sv.sun`, `sv.eye` |
@@ -66,6 +69,11 @@ Bakes without a flora block fall back to an OSM land-use rule in the viewer.
 the screen (`SWAP` in `lodmath.ts`, with a margin so it does not go back and forth) it is stamped,
 and for half a second the two are drawn in complementary dots of one blue-noise pattern. A tree at
 rest is always wholly one or the other.
+
+A tree keeps every leaf to about 60 m, thins to three in ten by 160 and becomes a card at about 180 (at 17,
+6.5 and 6 pixels a metre; a zoom or a larger window moves all three out). Its twigs go sooner, where one is thinner
+than a pixel, and they are half the corners (`WOOD`, `TIERS`). The crown that casts has a band of its own
+(`SHADE`), for a shadow map is coarse. The frame budget may move all this by 0.85 to 1.5, no further.
 
 **The year** follows the game's date (`setDay` in `world/scene.ts`), unless a season is pinned by the
 URL or by hand. Each species has a day it starts to turn, a height of colour, a day it is bare, the
@@ -82,6 +90,8 @@ game to a bare wood (`plantDay`). The `WINTER_TREES` knob gives the true date in
 
 **What it costs**: in a Crofton wood on an M4 Pro at 1200x1223 (other tabs blank, median frame timed to
 the GPU's finish) 14.1 ms, of which 7.8 is the scene without vegetation; frame interval p50 16.5 ms.
+With crowns whole to 60 m and grass everywhere (2026-12-25, 1681x1223, detail ultra, one street view): 20 ms, where
+it was 16.6. Of that the grass is some 2.8, the near trees 2.3, all shadow drawing 4.3.
 
 `flora/viewer.ts` shows single plants, for work on their shape.
 
@@ -89,11 +99,20 @@ Trees are planted from canopy cells (a cell of 3 m or more on a lattice, never w
 of a pavement edge). Trunks collide (`PHYS_TREES`), queued nearest first so a replant does not
 build hundreds of colliders in one frame.
 
-**Where grass grows** is decided by the ground, not the photo: the strip paints the grass texture
-by distance from the pavement, and the grass is planted on the same rule. Open ground only (low
-canopy), off the pavement, mown short near the shoulder, taller with weeds further out, none on
-steep slopes. Wind fades out when the camera moves fast. `lod/vegmask.ts` still streams an
-excess-green mask from the imagery, now for diagnostics only.
+**Where grass grows** is one rule in the ground's own shader (`swardSpot` in `flora/undergrowth.ts`): it
+gives a spot's cover, height and litter from the canopy, the ground class, the slope and the distance to a
+pavement. The ground is painted by it, and the ground map is drawn by it, so blades never stand where the
+ground shows none and no bare ground is left where it shows grass. There is no queue and nothing to wait
+for: a map is one draw of the ground, a few times a second at any speed, and the window reaches past what is
+planted from it. Measured at one metre a frame: 0.2 ms of processor time at the median, 1.2 ms at p95.
+Roads have no say but to keep the first metres mown: a field, a back garden and a verge are all planted.
+A new kind of ground takes part by carrying `userData.sward` and calling `swardSpot`; a new hard surface by
+hanging under one of the `hard` roots (`grass.roots` in `world/scene.ts`).
+
+Blades and paint must agree in brightness, for one fades into the other. `swardGain` is a fit to
+measurements in `sward.html`: standing blades are 1.5 times the paint under a sun at 50 degrees, 1.8 at 25,
+2.2 to 2.6 at 12. From some 25 m a blade also gives up what is its own (turn, tone) for the sward's mean, or a
+lawn from above is full of sparks. `lod/vegmask.ts` still streams an excess-green mask, for diagnostics only.
 
 Adjustment areas (Place → Areas) correct all of this per polygon: canopy scale and offset (baked
 into the height model at load, so they change the tree list too), tree density (thinning only),

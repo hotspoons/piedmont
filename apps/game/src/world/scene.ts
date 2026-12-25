@@ -30,10 +30,10 @@ import { Beds } from './beds'
 import { Drives, DRIVE, type MadeDrive } from './drives'
 import { classify, type Footprint } from './dressing'
 import { KIT } from './dressingdraw'
-import { FLOOR_PARS, FloorMap, Undergrowth } from '../flora/undergrowth'
+import { FLOOR_PARS, FloorMap, GROUND_PASS, type Growth, Undergrowth } from '../flora/undergrowth'
 import { Grass } from './grass'
 import { lookOn, seasonOn, siteLook, type Season } from '../visuals/season'
-import { GRASS_TYPES, GROUND_COVER, floorTexture, turfTexture, latLonOf, siteCover } from './groundcover'
+import { GRASS_TYPES, GROUND_COVER, floorTexture, latLonOf, siteCover } from './groundcover'
 import { loadFlora, type Flora } from './flora'
 import { CROP_TYPES, buildCrops, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
 import { ACCUM_PARS, Precipitation, WEATHER, accumUniforms, type Weather, type WeatherLook } from '../visuals/weather'
@@ -56,7 +56,6 @@ import { hash01 } from '../visuals/pavement'
 import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBarsSteps, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { buildParkingSteps, parkingCover } from './parking'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
-import { setTurf } from '../visuals/flags'
 import { buildTreePitsSteps } from './treepits'
 import { buildRoadside, type RoadsideEnv } from './roadside'
 import { loadStreetFacts } from './streetfacts'
@@ -828,7 +827,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   // the coarse terrain takes the settled layer as well, or snow stops at the strip's rim
   const terrainWeather = accumUniforms()
   /** leaf litter under the crowns (flora/undergrowth.ts), which an air photo can only show as treetops */
-  const forestFloorMap = new FloorMap(floorTexture(cover.floor), turfTexture())
+  const forestFloorMap = new FloorMap(floorTexture(cover.floor))
   /** one object shared by every terrain material: a style's hold on the photo (0 as shot, 1 grey) */
   const terrainDesat = { value: STYLE[initialStyle].desaturate }
   /**
@@ -859,6 +858,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     const sheetMine = { value: level + 1 }
     const sheetCell = { value: new THREE.Vector4(...(cell ?? [0, 0, 0]), cell ? 1 : 0) }
     m.userData.sheetMine = sheetMine
+    m.userData.sward = true // it says what grows on it (flora/groundmap.ts)
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, terrainWeather, forestFloorMap.uniforms)
       shader.uniforms.uBare = { value: bare }
@@ -885,7 +885,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = woodFloor(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
+        .replace('#include <map_fragment>', `vec4 spot = swardSpot(vWWorld, normalize(vWNormal), ${level === 98 ? '2.0, 1.0' : '1e3, 0.0'});\n#ifdef USE_MAP\nif (vMapUv.x >= -0.01) spot.x *= 1.0 - paleGround(min(texture2D(map, vMapUv, 2.0).rgb * 1.7, vec3(0.75)));\n#endif\n${GROUND_PASS('vWWorld')}#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = groundCover(diffuseColor.rgb, vWWorld, spot);\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.
@@ -2166,6 +2166,8 @@ if (uLodOn > 0.5) {
   const lookNow = () => styled(lookOn(currentDay, (s) => siteLook(s, flora)), currentStyle)
   let setDay: (day: number, force?: boolean) => void = (d) => { currentDay = d; currentSeason = seasonOn(d) }
   let grassRef: Grass | null = null
+  let growthAt: Growth = () => [1, 0]
+  let floorSeen = 0
   let underRef: Undergrowth | null = null
   const beds = new Beds(KIT)
   /** pavement was laid in this box after the ground round the eye was planted: plant it again. Far
@@ -2695,15 +2697,7 @@ if (uLodOn > 0.5) {
       }
     }
     const VERGE = 40
-    const grassTex = (cls: string) => ((roadSets[cls]?.material as THREE.MeshStandardMaterial | undefined)?.map ?? null)
-    // the CHM the grass generator already rejects cells by; the strip needs it to know where the
-    // ground is forest floor rather than turf
     mark('grade: lateral extent')
-    const stripCanopyAt = chm ? sampler(chm) : null
-    // the forest floor is the site's dominant TREE ground class: spruce duff at Acadia, bay and
-    // live-oak litter at Big Sur, the oak-hickory that used to be painted everywhere in Maryland
-    const litter = renderer && chm ? floorTexture(cover.floor) : null
-    mark('grade: floor texture')
     /**
      * On a bridge the verge stops at the parapet. Everywhere else the strip blends from road grade
      * back to the DEM over 7 m, but on a deck the DEM is the valley floor 5–12 m below and the
@@ -2774,8 +2768,7 @@ if (uLodOn > 0.5) {
     const terrainBoxes = terrainGeos.map((g) => { g.computeBoundingBox(); const b = g.boundingBox!; return { g, x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z } })
     const dressStrip = (st: LiveStrip) => {
       const lk = lookNow()
-      st.setTint(lk.grass.base.clone().multiplyScalar(2.0).lerp(new THREE.Color(0xffffff), 0.4), imagery ? lk.ground : bare)
-      st.setLitter(lk.litter.tint, lk.litter.spread)
+      st.setTint(imagery ? lk.ground : bare)
       st.setImageryDesat(STYLE[currentStyle].desaturate)
       precip?.follow(st.weatherUniforms)
     }
@@ -2804,7 +2797,7 @@ if (uLodOn > 0.5) {
       const s1 = Math.min(curveLen, s0 + CHUNK)
       const mid = spineAt((s0 + s1) / 2).pos
       spineUnits.push({ key: `spine:${Math.round(s0)}`, x: mid.x, z: mid.z, r: (s1 - s0) / 2 + VERGE + 60, done: false, run: async (budget) => {
-        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), stripCanopyAt, litter, budget, rasterGround, urbanSpine ? pavedAt : null, null, rules, rimGround)
+        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), budget, rasterGround, urbanSpine ? pavedAt : null, null, rules, rimGround)
         if (urbanSpine) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
         await adoptStrip(st, budget)
         if (T.STREET_KERBS >= 0.5) {
@@ -3196,7 +3189,7 @@ if (uLodOn > 0.5) {
         if (cars) roadside.add(cars)
       }
     }
-    const pourKerbs = (pour: Pour) => { setTurf(grassTex('grass_mown')); for (const m of pour.meshes('road:kerb')) road.add(m) }
+    const pourKerbs = (pour: Pour) => { for (const m of pour.meshes('road:kerb', bankMesh)) road.add(m) }
     const chunkLegs = new Legs(manifest, (x, z, ex) => edgeDistance(x, z, ex, true))
     const linesOf = (id: string | null | undefined): ((x: number, z: number) => boolean) => {
       const own = id ? ((manifest.intersections?.list ?? []) as unknown as Junction[]).filter((X) => X.approaches.some((a) => a.road === id)) : []
@@ -3256,7 +3249,7 @@ if (uLodOn > 0.5) {
         branchUnits.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })
@@ -3285,7 +3278,7 @@ if (uLodOn > 0.5) {
         into.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })
@@ -3741,7 +3734,7 @@ if (uLodOn > 0.5) {
           const pour = new Pour(1e6)
           void kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false, b.who)).then(() => {
             if (bulbDrawn.get(key) !== objs) return // redrawn or gone while the kerb was poured
-            for (const m of pour.meshes('road:kerb')) { bulbGroup.add(m); objs.push(m) }
+            for (const m of pour.meshes('road:kerb', bankMesh)) { bulbGroup.add(m); objs.push(m) }
           })
         }
       }
@@ -3948,18 +3941,21 @@ if (uLodOn > 0.5) {
       if (b) return { name: b.name === 'branch' ? null : b.name, ref: null, highway: b.highway, d: e.d }
       return null
     }
-    const tGrass = performance.now()
-    const grass = new Grass(groundNear, canopyAt, grassRoadDistance, 0, lookNow(), lite ? 90_000 : 400_000, lite ? 26 : 40, fog, adjustments.active ? (x, y) => { const a = adjustments.at(x, y, grassAdj); return a.cover === 'crop' ? [1, 0] : [a.grass_height, a.grass_density] } : undefined, undefined, heightAt, zoneAtWorld, (x, z) => { const e = edgeDistance(x, z); return [e.gx, e.gz] }, grassBlocked)
-    bootDetail.push({ phase: 'growing: grass', ms: Math.round(performance.now() - tGrass) })
-    // NOT a child of `trees`. It was, and so the trees checkbox turned off all ground cover with
-    // them — you could not hide the trees to look at the grass, which is most of what looking at
-    // grass involves. Its own group, its own layer toggle.
-    // a world bake covers everything, so the ground decides where grass grows (docs/dev/specs/PLAN-OPEN-WORLD.md)
-    grass.world = manifest.world === true
-    grass.drawnAt = (x, z) => gradedHeight(x, z) ?? drawnGround(x, z) ?? NaN
-    grass.bare = (x, z) => (clearPolys.length > 0 && clearedAt(x, -z)) || footprints.inside(x, -z, 0.15)
+    const grass = new Grass((x, z) => gradedHeight(x, z) ?? drawnGround(x, z) ?? NaN, lookNow(), lite, fog)
+    // NOT a child of `trees`: the trees checkbox would turn off all ground cover with them. Its own group,
+    // its own layer toggle.
     group.add(grass.mesh)
     grassRef = grass
+    /** What may grow at a spot (flora/undergrowth.ts FloorMap): how much of it is grass, and how tall. */
+    growthAt = (x, z) => {
+      if (clearPolys.length && clearedAt(x, -z)) return [0, 0]
+      const zone = zoneAtWorld(x, z)
+      if (zone === 'paved') return [0, 0]
+      // the editor's local corrections: a crop is its own mesh
+      const a = adjustments.active ? adjustments.at(x, -z, grassAdj) : null
+      const share = a ? (a.cover === 'crop' ? 0 : Math.min(1, a.grass_density)) : 1, high = a && a.cover !== 'crop' ? a.grass_height : 1
+      return [share, zone === 'kept' ? 0 : Math.min(1, (zone === 'rural' ? 1 : 0.75) * high)]
+    }
 
     const under = new Undergrowth({
       ground: groundNear,
@@ -4342,8 +4338,9 @@ if (uLodOn > 0.5) {
         under.density = T.UNDERGROWTH
         under.group.visible = T.UNDERGROWTH > 0
         if (T.UNDERGROWTH > 0) under.update(eye, scaledMs(T.UNDERGROWTH_MS))
-        forestFloorMap.update(eye, canopyAt)
-        grass.update(eye, fwd, pitch)
+        forestFloorMap.update(eye, canopyAt, growthAt)
+        if (forestFloorMap.version !== floorSeen) { floorSeen = forestFloorMap.version; grass.maps.invalidate() }
+        grass.update(eye, renderer)
         grass.tick(time)
         const n2 = performance.now()
         if (crops) tickCrops(crops.group, time)
@@ -4359,7 +4356,7 @@ if (uLodOn > 0.5) {
       updateNear = (eye: THREE.Vector3, time: number, fwd?: THREE.Vector3, pitch = 0) => {
         replantIfMoved(eye, fwd, pitch)
         if (near.update(eye, false, fwd, pitch)) t.refresh(near.near)
-        grass.update(eye, fwd, pitch)
+        grass.update(eye, null)
         grass.tick(time)
         if (crops) tickCrops(crops.group, time)
         precip?.tick(eye, time)
@@ -4435,8 +4432,7 @@ if (uLodOn > 0.5) {
       grass.setLook(lk)
       if (turned) crops?.setSeason(season)
       for (const st of liveStrips) {
-        st.setTint(lk.grass.base.clone().multiplyScalar(2.0).lerp(new THREE.Color(0xffffff), 0.4), imagery ? lk.ground : bare)
-        st.setLitter(lk.litter.tint, lk.litter.spread)
+        st.setTint(imagery ? lk.ground : bare)
         st.setImageryDesat(STYLE[currentStyle].desaturate)
       }
       for (const m of terrainMats) m.color.copy(m.map ? lk.ground : bare)
@@ -5124,6 +5120,12 @@ if (uLodOn > 0.5) {
   }
   group.add(rocks.group)
   const water = buildWater(manifest.water, groundAtWorld, lowestGround)
+  // what the grass is planted from (flora/groundmap.ts): the ground as drawn, and everything that lies on it
+  if (grassRef) grassRef.roots = {
+    ground: [...group.children.filter((o) => o.name.startsWith('terrain')), road, parking.group],
+    hard: [road, parking.group, sidewalks.group, built.group, water.group, structures],
+    covers: (o) => !/^(strip|bank|road:markings|parking:paint|buildings:dressing)/.test(o.name),
+  }
   waterStream = water
   for (const w of pendingWater) water.add(w)
   pendingWater.length = 0

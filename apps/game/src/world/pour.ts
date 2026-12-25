@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { FLAG, flagMaterial } from '../visuals/flags'
 
-interface Cell { pos: number[]; nor: number[]; flag: number[]; idx: number[] }
+interface Cell { pos: number[]; nor: number[]; flag: number[]; idx: number[]; /** the faces that are lawn, not concrete */ turf: number[] }
 type P3 = readonly number[]
 
 export class Pour {
@@ -24,7 +24,7 @@ export class Pour {
     if (l < 1e-9) return
     const k = `${Math.floor(a[0] / this.size)},${Math.floor(a[2] / this.size)}`
     let cell = this.cells.get(k)
-    if (!cell) this.cells.set(k, (cell = { pos: [], nor: [], flag: [], idx: [] }))
+    if (!cell) this.cells.set(k, (cell = { pos: [], nor: [], flag: [], idx: [], turf: [] }))
     if (ny < 0) { nx = -nx; ny = -ny; nz = -nz }
     const base = cell.pos.length / 3
     for (let i = 0; i < 4; i++) {
@@ -38,7 +38,7 @@ export class Pour {
       const p = c[i], q = c[j], r = c[m]
       const ax = q[0] - p[0], ay = q[1] - p[1], az = q[2] - p[2], bx = r[0] - p[0], by = r[1] - p[1], bz = r[2] - p[2]
       const same = (ay * bz - az * by) * nx + (az * bx - ax * bz) * ny + (ax * by - ay * bx) * nz >= 0
-      cell.idx.push(base + i, base + (same ? j : m), base + (same ? m : j))
+      ;(flag[0][2] === FLAG.turf ? cell.turf : cell.idx).push(base + i, base + (same ? j : m), base + (same ? m : j))
     }
   }
 
@@ -62,15 +62,25 @@ export class Pour {
     this.face(c.map((p) => [p[0], p[1] + 0.012, p[2]]), [[0, 0, kind], [w, 0, kind], [w, l, kind], [0, l, kind]])
   }
 
-  meshes(name: string): THREE.Mesh[] {
+  /** `lawn` makes the mesh of what is turf (the slope behind a kerb): ground, which grows what the lawn beside it grows */
+  meshes(name: string, lawn?: (geo: THREE.BufferGeometry) => THREE.Mesh): THREE.Mesh[] {
     const out: THREE.Mesh[] = []
     for (const c of this.cells.values()) {
       const geo = new THREE.BufferGeometry()
       geo.setAttribute('position', new THREE.Float32BufferAttribute(c.pos, 3))
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(c.nor, 3))
       geo.setAttribute('aFlag', new THREE.Float32BufferAttribute(c.flag, 3))
-      geo.setIndex(c.idx)
+      geo.setIndex(lawn ? c.idx : [...c.idx, ...c.turf])
       geo.computeBoundingSphere()
+      if (lawn && c.turf.length) {
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', geo.getAttribute('position'))
+        g.setAttribute('normal', geo.getAttribute('normal'))
+        g.setIndex(c.turf)
+        g.computeBoundingSphere()
+        out.push(lawn(g))
+      }
+      if (!c.idx.length && lawn) continue
       const mesh = new THREE.Mesh(geo, flagMaterial())
       mesh.name = name
       mesh.receiveShadow = true

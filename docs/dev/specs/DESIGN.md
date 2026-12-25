@@ -61,7 +61,7 @@ goes where the driver looks.
 | band | terrain | trees | grass | props |
 |---|---|---|---|---|
 | under the wheels → 40 m | strip, 1 m × 2 m | — | single blades, all of them inside 4.5 m, thinned by distance beyond (`flora/sward.ts`) | full GLBs |
-| → `GRASS_RADIUS` (54 m) | strip / near DEM (2 m, stride to ≤ 1.1 M verts) | ez-tree models inside `TREE_NEAR_RADIUS` (240 m), ≤ `TREE_NEAR_CAPACITY` per variant, re-picked when the eye moves 15 m or turns 25° | blades thinned and widened with distance; cards from `GRASS_LOD_MID` | GLBs |
+| → `GRASS_RADIUS` (100 m) | strip / near DEM (2 m, stride to ≤ 1.1 M verts) | grown models to about 180 m, by pixels a metre (`flora/lodmath.ts`) | blades thinned and widened with distance; cards from `GRASS_LOD_MID` | GLBs |
 | → `GRASS_SPRITE_RADIUS` (300 m) | near DEM | impostors: 8-yaw + top atlas of the same models, one quad each, static slots | sprite cards, thinned toward the rim | boxes/GLBs |
 | → edge of the 600 m road band | near DEM draped in NAIP | impostors | — | — |
 | → 30 km | horizon 60 m, NAIP-draped, cut under the near DEM | — | — | — |
@@ -83,22 +83,12 @@ eye, so the ground under the camera is fetched first and the far ring waits. Rai
 cannot fix this: the drop only fires when a finer child is *already resident*, and the bug is that
 the child never arrived.
 
-## 4 · Grass as tiles
+## 4 · Grass from a map of the ground
 
-The first grass re-seeded the whole ring every 5 m of travel — up to 400 000 blades, a ground
-lookup and five hashes each, a 25 MB upload, every 0.75 s at road speed. That was the hiccup.
-
-Now (`grass.ts`): the world is cut into **8 m tiles**. A tile is generated **once**, at full
-density, with its blades in **random-rank order** so any prefix is a uniform thinning; it holds
-blades only if it is inside the blade radius (~7 000 records) and cards otherwise (~50). The
-visible set is a typed-array copy of cached prefixes; only tiles entering the ring cost anything,
-and at most `GRASS_TILES_PER_FRAME` of them per frame (`pending` is the queue; watch it at
-30 m/s — if it grows, generation moves to a worker). Placement is data: open ground (canopy
-< 3 m), off the pavement (`edgeDistance`), mown short inside `GRASS_MOW_LINE`, taller with
-weeds to `GRASS_MAX_FROM_ROAD`, none on slopes over `GRASS_SLOPE_MAX`, bare patches by hashed
-cells; positions are hashed from a fixed lattice so nothing jumps between re-seeds. Wind fades out
-above `GRASS_WIND_STILL_BELOW` (4 m/s) — nobody sees sway from a moving car. Season sets the
-colour ramp, height and dryness; `GRASS_DRY_ADD` puts September on top of it.
+Grass was first seeded round the eye every 5 m, then in tiles made a few a frame. Both were a pump: a fast
+car outran it. Now nothing is made. The ground is drawn from above into a texture that says what grows where,
+and the graphics card plants blades from it wherever the eye looks (`flora/groundmap.ts`, `flora/sward.ts`;
+[../flora.md](../flora.md)). Season sets the colour ramp, height and dryness.
 
 ## 5 · Detection rules, with their numbers
 

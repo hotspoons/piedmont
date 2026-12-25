@@ -20,6 +20,7 @@ import { leavesOn, LIKE, mixRamp } from './phenology'
 import { plantMaterials, type PlantMaterials } from './plantmaterial'
 import { growPlant, SHRUB_DETAIL, type Plant } from './treegen'
 import { growTuft, SMALL, type Small } from './understorey'
+import { swardSheet, swardUniforms, TURF_PARS } from './turf'
 
 const TILE = 16
 /** palette rows above the trees' */
@@ -314,54 +315,83 @@ export class Undergrowth {
 
 /** what the ground wears, for every shader that draws ground: the terrain's and the verge's (world/strip.ts) */
 export const floorUniforms = {
+  ...swardUniforms,
+  /** r how closed the crowns are overhead, g how much of the ground may be grass, b how tall: 0 a lawn, 1 the tallest */
   uFloorMap: { value: null as THREE.DataTexture | null },
   /** world x, z of the corner; 1 / side in metres; 1 once there is anything to read */
   uFloorBox: { value: new THREE.Vector4(0, 0, 1, 0) },
   uFloorTex: { value: null as THREE.Texture | null },
-  /** cut turf, light and dark */
-  uTurf: { value: null as THREE.Texture | null },
   /** the colour of the open ground's grass this season */
   uSward: { value: new THREE.Color(0.2, 0.2, 0.08) },
   uFloorTint: { value: new THREE.Color(1.55, 1.5, 1.45) },
-  /** how far single blades of grass go, metres: the ground between them is soil in their shade */
-  uBladeReach: { value: 0 },
+  /** a lawn's height, the tallest rough grass's, how much of the open ground grass covers, the steepest slope it holds on to */
+  uSwardRule: { value: new THREE.Vector4(0.08, 0.6, 1, 0.7) },
+  /** 1 while the ground says what grows on it instead of what colour it is (groundmap.ts) */
+  uGroundPass: { value: 0 },
 }
 
+/** what may grow at a spot: how much of it is grass, and how tall (0 a lawn, 1 the tallest there is) */
+export type Growth = (x: number, z: number) => [grass: number, tall: number]
+
 /**
- * Where the forest floor is: a square of canopy cover round the eye, for the terrain's shader. Rows are
- * measured a few a frame into a second buffer and the two are swapped when it is whole.
+ * What the ground is, a square of it round the eye: where the crowns close, and what is kept, left rough or
+ * paved. Rows are asked a few a frame into a second buffer and the two are swapped when it is whole. It
+ * reaches much further than anything is planted from it, so the eye never sees it arrive.
  */
 export class FloorMap {
-  private static readonly N = 160
+  private static readonly N = 256
   private static readonly M = 3
+  /** what grows is asked this many texels apart and blended: the zones are streets and fields */
+  private static readonly STEP = 4
   readonly uniforms = floorUniforms
   private next = new Uint8Array(FloorMap.N * FloorMap.N * 4)
   private row = 0
   private x0 = 0
   private z0 = 0
   private busy = false
-  constructor(tex: THREE.Texture, turf: THREE.Texture) {
+  private readonly known = new Map<string, [number, number]>()
+  /** counts the pictures finished, so whoever reads the ground knows it changed */
+  version = 0
+  constructor(tex: THREE.Texture) {
     this.uniforms.uFloorTex.value = tex
-    this.uniforms.uTurf.value = turf
+    this.uniforms.uSwSheet.value ??= swardSheet()
     const t = new THREE.DataTexture(new Uint8Array(FloorMap.N * FloorMap.N * 4), FloorMap.N, FloorMap.N)
     t.minFilter = t.magFilter = THREE.LinearFilter
     this.uniforms.uFloorMap.value = t
   }
-  again() { this.busy = false; this.uniforms.uFloorBox.value.w = Math.min(this.uniforms.uFloorBox.value.w, 0.999) }
-  update(eye: THREE.Vector3, canopy: (x: number, y: number) => number) {
-    const { N, M } = FloorMap, box = this.uniforms.uFloorBox.value, side = N * M
+  /** the zones or the crowns changed */
+  again() { this.known.clear(); this.busy = false; this.uniforms.uFloorBox.value.w = Math.min(this.uniforms.uFloorBox.value.w, 0.999) }
+  private grows(i: number, j: number, growth: Growth): [number, number] {
+    const k = `${i},${j}`, had = this.known.get(k)
+    if (had) return had
+    const S = FloorMap.STEP * FloorMap.M, g = growth((i + 0.5) * S, (j + 0.5) * S)
+    this.known.set(k, g)
+    return g
+  }
+  update(eye: THREE.Vector3, canopy: (x: number, y: number) => number, growth: Growth) {
+    const { N, M, STEP } = FloorMap, box = this.uniforms.uFloorBox.value, side = N * M, S = STEP * M
     if (!this.busy) {
       const cx = box.x + side / 2, cz = box.y + side / 2
-      if (box.w === 1 && Math.hypot(eye.x - cx, eye.z - cz) < 45) return
+      if (box.w === 1 && Math.hypot(eye.x - cx, eye.z - cz) < 60) return
       this.busy = true
       this.row = 0
       this.x0 = Math.round((eye.x - side / 2) / M) * M
       this.z0 = Math.round((eye.z - side / 2) / M) * M
+      if (this.known.size > 40_000) this.known.clear()
     }
-    const until = box.w === 0 ? N : Math.min(N, this.row + 8)
-    for (; this.row < until; this.row++) for (let i = 0; i < N; i++) {
-      const h = canopy(this.x0 + (i + 0.5) * M, -(this.z0 + (this.row + 0.5) * M))
-      this.next[(this.row * N + i) * 4] = Math.min(255, Math.max(0, (h - 1.5) * 60))
+    // the eye was put down somewhere else: all of it, now
+    const lost = box.w === 0 || Math.hypot(eye.x - box.x - side / 2, eye.z - box.y - side / 2) > side * 0.35
+    const until = lost ? N : Math.min(N, this.row + 8)
+    for (; this.row < until; this.row++) {
+      const z = this.z0 + (this.row + 0.5) * M, v = z / S - 0.5, j = Math.floor(v), fv = v - j
+      for (let i = 0; i < N; i++) {
+        const x = this.x0 + (i + 0.5) * M, u = x / S - 0.5, a = Math.floor(u), fu = u - a, o = (this.row * N + i) * 4
+        const p = this.grows(a, j, growth), q = this.grows(a + 1, j, growth), r = this.grows(a, j + 1, growth), s = this.grows(a + 1, j + 1, growth)
+        const mix = (k: 0 | 1) => (p[k] + (q[k] - p[k]) * fu) * (1 - fv) + (r[k] + (s[k] - r[k]) * fu) * fv
+        this.next[o] = Math.min(255, Math.max(0, (canopy(x, -z) - 1.5) * 60))
+        this.next[o + 1] = Math.round(255 * mix(0))
+        this.next[o + 2] = Math.round(255 * mix(1))
+      }
     }
     if (this.row < N) return
     const t = this.uniforms.uFloorMap.value!
@@ -371,40 +401,71 @@ export class FloorMap {
     t.needsUpdate = true
     box.set(this.x0, this.z0, 1 / side, 1)
     this.busy = false
+    this.version++
   }
 }
 
-/** goes after the terrain's own albedo is settled; needs vWWorld */
+/**
+ * What a spot of ground is, and its colour. One rule says what grows (`swardSpot`); the ground is painted by
+ * it, and in the ground pass (groundmap.ts) it is written out and the grass is planted by it. So there is
+ * never grass on ground that shows none, nor bare ground that ought to have some.
+ */
 export const FLOOR_PARS = /* glsl */ `
-  uniform sampler2D uFloorMap; uniform vec4 uFloorBox; uniform sampler2D uFloorTex; uniform sampler2D uTurf; uniform vec3 uFloorTint; uniform vec3 uSward; uniform float uBladeReach;
-  // turf: 1 where it is grass whatever the photo shows (a verge the photo has cars on); wood: how far litter may lie
-  vec3 groundCover(vec3 albedo, vec3 wp, float turf, float wood) {
+  uniform sampler2D uFloorMap; uniform vec4 uFloorBox; uniform sampler2D uFloorTex; uniform vec3 uFloorTint; uniform vec3 uSward; uniform vec4 uSwardRule; uniform float uGroundPass;
+  ${TURF_PARS}
+  // how much of a spot is grass, how tall, how much leaf litter lies there, and how far this is known at all.
+  // n: which way the ground faces; edge: metres to the nearest road; kept: 1 where it is a lawn whoever says otherwise
+  vec4 swardSpot(vec3 wp, vec3 n, float edge, float kept) {
+    vec2 uv = (wp.xz - uFloorBox.xy) * uFloorBox.z, e = min(uv, 1.0 - uv);
+    float known = uFloorBox.w < 0.5 ? 0.0 : smoothstep(0.0, 0.08, min(e.x, e.y));
+    if (known <= 0.0) return vec4(0.0);
+    vec3 m = texture2D(uFloorMap, uv).rgb;
+    m.g = max(m.g, kept); m.b *= 1.0 - kept;
+    // a wood has a ragged edge
+    float wide = texture2D(uFloorTex, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.115 + 0.31).g;
+    float under = smoothstep(0.25, 0.75, m.r + (wide - 0.3) * 0.9);
+    // a crew mows the first metres off a road, under any crown
+    float mown = 1.0 - smoothstep(3.0, 4.5, edge);
+    m.b *= 1.0 - mown;
+    float lawn = max(1.0 - smoothstep(0.1, 0.4, m.b), 1.0 - smoothstep(4.0, 6.0, edge));
+    // a lawn with trees on it stays a lawn, a few leaves in it; only where the crowns are closed ten metres
+    // about is it the wood's floor, whoever owns it
+    float r = 10.0 * uFloorBox.z, about = m.r + texture2D(uFloorMap, uv + vec2(r, 0.0)).r + texture2D(uFloorMap, uv - vec2(r, 0.0)).r + texture2D(uFloorMap, uv + vec2(0.0, r)).r + texture2D(uFloorMap, uv - vec2(0.0, r)).r;
+    float deep = smoothstep(0.76, 0.96, about * 0.2 + (wide - 0.3) * 0.2) * smoothstep(3.0, 8.0, edge);
+    float slope = length(n.xz) / max(n.y, 0.05), steep = 1.0 - clamp((slope - uSwardRule.w * 0.7) / (uSwardRule.w * 0.7), 0.0, 1.0);
+    float cover = m.g * mix(1.0, mix(0.24, mix(0.72, 0.24, deep), lawn), under) * steep * uSwardRule.z;
+    float tall = mix(uSwardRule.x, uSwardRule.y, m.b);
+    tall = mix(tall, min(tall, mix(0.17, uSwardRule.x, lawn)), min(1.0, under * 1.4));
+    float litter = min(1.0, under * mix(1.15, 0.3 + 0.85 * deep, lawn)) * smoothstep(2.0, 7.0, edge);
+    return vec4(cover, tall, litter, known);
+  }
+  // where a photo of the ground shows paving nobody mapped: pale, and no colour in it at all
+  float paleGround(vec3 a) { float hi = max(a.r, max(a.g, a.b)), lo = min(a.r, min(a.g, a.b)); return smoothstep(0.2, 0.3, hi) * smoothstep(0.16, 0.08, (hi - lo) / max(hi, 0.02)); }
+  vec3 groundCover(vec3 albedo, vec3 wp, vec4 spot) {
     // An air photo of grass is dark, blue-green and has no blades in it. Where the photo is green it
     // keeps its light and dark and takes the colour of the sward that stands on it
-    float lum = dot(albedo, vec3(0.3, 0.55, 0.15));
+    float lum = dot(albedo, vec3(0.3, 0.55, 0.15)), d = distance(cameraPosition, wp);
     float green = smoothstep(0.0, 0.16, (albedo.g - 0.5 * albedo.r - 0.5 * min(albedo.b, albedo.g)) / max(lum, 0.02));
-    green = max(green, turf);
-    // blades from above at two scales, turned so the repeat never lines up, and wide patches. The mean of the sheet is about 0.45
-    float grain = texture2D(uTurf, wp.xz * 0.83).r + 0.6 * texture2D(uTurf, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.27).r;
+    float near = spot.w * (1.0 - smoothstep(180.0, 340.0, d));
     float patch_ = texture2D(uFloorTex, wp.xz * 0.023).g + 1.5 * texture2D(uFloorTex, mat2(0.6, -0.8, 0.8, 0.6) * wp.xz * 0.09).g;
-    // under real blades it is the shade at their feet
-    float shade = uBladeReach > 0.0 ? mix(0.5, 1.0, smoothstep(uBladeReach * 0.1, uBladeReach * 0.8, distance(cameraPosition, wp))) : 1.0;
-    albedo = mix(albedo, shade * uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.35 + 0.95 * grain) * (0.6 + 1.25 * patch_), 0.85 * green);
-    if (uFloorBox.w < 0.5) return albedo;
-    vec2 uv = (wp.xz - uFloorBox.xy) * uFloorBox.z;
-    vec2 e = min(uv, 1.0 - uv);
-    float rim = smoothstep(0.0, 0.08, min(e.x, e.y));
-    if (rim <= 0.0) return albedo;
+    float open_ = smoothstep(0.02, 0.5, spot.x);
+    vec3 far_ = uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.6 + 1.25 * patch_);
+    albedo = mix(albedo, far_, 0.85 * mix(green, max(green * 0.6, open_), near));
+    if (near > 0.0 && open_ > 0.0) {
+      // the blades, painted; the ground shows between them, in their shade
+      vec4 turf = swardPaint(wp, spot.y);
+      vec3 soil = mix(albedo, uFloorTint * vec3(0.05, 0.042, 0.03), 0.35) * mix(0.55, 1.0, smoothstep(8.0, 60.0, d));
+      albedo = mix(albedo, mix(soil, turf.rgb * (0.75 + 0.25 * clamp(lum / 0.16, 0.5, 1.6)), 0.92 * turf.a), near * open_);
+    }
+    if (spot.z <= 0.0) return albedo;
     // the same litter at two scales and two angles, so it never shows its repeat
     vec3 a = texture2D(uFloorTex, wp.xz * 0.42).rgb;
     vec3 b = texture2D(uFloorTex, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.115 + 0.31).rgb;
-    float wide = b.g;
-    float k = texture2D(uFloorMap, uv).r;
-    k = smoothstep(0.25, 0.75, k + (wide - 0.3) * 0.9) * rim * wood;
     // deep and thin, this year's leaves and last year's: from thirty metres it is patches, not one brown
     vec3 floor_ = a * (0.55 + 1.5 * b) * uFloorTint * (0.5 + 1.55 * patch_);
     floor_ = mix(floor_, vec3(dot(floor_, vec3(0.3, 0.55, 0.15))) * vec3(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
-    return mix(albedo, floor_, k);
+    return mix(albedo, floor_, min(1.0, spot.z) * spot.w);
   }
-  vec3 woodFloor(vec3 albedo, vec3 wp) { return groundCover(albedo, wp, 0.0, 1.0); }
 `
+/** goes where the ground's colour is settled, after `vec4 spot = swardSpot(...)`: in the ground pass that is all there is to say */
+export const GROUND_PASS = (world: string) => /* glsl */ `if (uGroundPass > 0.5) { gl_FragColor = vec4(${world}.y, spot.xyz * vec3(spot.w, 1.0, spot.w)); return; }\n`

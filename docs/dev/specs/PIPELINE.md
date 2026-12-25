@@ -435,11 +435,9 @@ take world x, z.
    per season. Far field (`impostors.ts`): the same five variants baked to an atlas at 8 yaws + a
    top-down cell, one camera-facing quad per tree, slots static (slot = tree index) and toggled
    with `addUpdateRange` — rebuilding 35 k matrices per move was the phone jank.
-10. **Grass** (`grass.ts`): the world cut into 8 m tiles, each generated once (ground, canopy < 3 m,
-    off the pavement, mown inside `GRASS_MOW_LINE`, taller with weeds beyond, positions hashed
-    from a fixed lattice) and cached; blades (quadratic-Bezier strips, three wind layers, AO,
-    back-light) in LOD rings to `GRASS_RADIUS`, sprite cards out to `GRASS_SPRITE_RADIUS`; at most
-    `GRASS_TILES_PER_FRAME` new tiles a frame. Season sets the colour ramp and height.
+10. **Grass** (`grass.ts`): the ground drawn from above into a texture of what grows where, and blades,
+    leaves and tufts planted from it on the graphics card, only in view (`docs/dev/flora.md`). Season sets
+    the colour ramp and height.
 11. **Structures.** Detected `bridge`: parapets and edge beams along both pavement edges, on the
     spine and on siblings over the same stations (the deck *is* the road). `overpass`: a slab on
     two piers down to the measured ground (`overpassMesh`). `gantry`: a translucent bar.

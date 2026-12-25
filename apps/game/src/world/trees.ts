@@ -16,7 +16,7 @@ import * as THREE from 'three'
 import { BY_ID, forestForm, SPECIES, type Species } from '../flora/catalog'
 import { MESH_SHADOW_BOX, type ImpostorSource } from '../flora/impostor'
 import { leafSheet, type LeafSheet } from '../flora/leafatlas'
-import { boxSees, bucketFor, BUCKETS, CARD, FADE_S, JITTER, keepAt, lodUniforms, lodView, MESH, plantHash, publishLod, SHADOW_SWAP, shadowKeep, sphereSeen, stepFade, SWAP, swapDistance } from '../flora/lodmath'
+import { boxSees, bucketFor, BUCKETS, CARD, FADE_S, JITTER, lodUniforms, lodView, MESH, plantHash, publishLod, SHADOW_SWAP, shadowKeep, sphereSeen, stepFade, SWAP, swapDistance, tierFor, TIERS } from '../flora/lodmath'
 import { draw, heaviest, idFor, regionFor, type Mix } from '../flora/mix'
 import { writeRow } from '../flora/palette'
 import { leavesOn, SEASON_DAY, yearShift } from '../flora/phenology'
@@ -65,6 +65,20 @@ const OVERRIDE: Record<string, string[]> = { oak: ['white-oak', 'red-oak'], ash:
 /** below this a hardwood species is a young tree, and half of them are understorey species instead */
 const SMALL_H = 8
 
+/** one tree that stands, or is about to stand, as a mesh */
+interface Cand {
+  i: number
+  /** the tree's own random number, its variant, its matrix */
+  h: number; v: number; m: Float32Array
+  /** the sphere round it, its height and half its width */
+  r: number; top: number; wide: number
+  /** who owns its pixels and its shadow (lodmath, stepFade) */
+  stamp: number; cast: number
+  stand: number
+  /** the look that last found it, and how far off it was then, squared */
+  look: number; far: number
+}
+
 export class NearTrees {
   group = new THREE.Group()
   private variants: Variant[] = []
@@ -82,7 +96,8 @@ export class NearTrees {
   private chosen: Int16Array
   /** trees that own mesh pixels, as of the last look round */
   near = new Set<number>()
-  private cands: { i: number; h: number; v: number; m: Float32Array; r: number; top: number; wide: number; stamp: number; cast: number; stand: number }[] = []
+  private cands: Cand[] = []
+  private known = new Map<number, Cand>()
   /** canopy height at a point (x, z), for how deep in a wood a tree stands */
   canopy: ((x: number, z: number) => number) | null = null
   /** told when a tree changes hands, so its card does the opposite */
@@ -145,7 +160,8 @@ export class NearTrees {
       const plant = growPlant(form, s.twig.card * T.TREE_LEAF_SIZE, 11 + row * 7, Math.max(0.4, T.TREE_DETAIL), sheet.cover)
       const materials = plantMaterials(sheet, s.bark, row, plant.height, this.sheetSize / 2)
       const v: Variant = { id: w.id, species: s, habit: w.habit, row, plant, materials, draws: [], casts: [[], []] }
-      for (let k = 0; k < BUCKETS.length; k++) { v.draws.push(this.bucket(v, k, 24)); for (const x of [0, 1]) v.casts[x].push(this.bucket(v, k, 8, x)) }
+      for (const [leaf, wood] of TIERS) v.draws.push(this.bucket(v, leaf, 24, -1, wood))
+      for (let k = 0; k < BUCKETS.length; k++) for (const x of [0, 1]) v.casts[x].push(this.bucket(v, k, 8, x))
       this.variants.push(v)
       await b.tick()
     }
@@ -154,7 +170,7 @@ export class NearTrees {
     return this
   }
 
-  private bucket(v: Variant, k: number, cap: number, box = -1): Draw {
+  private bucket(v: Variant, k: number, cap: number, box = -1, w = k): Draw {
     const casts = box >= 0
     const matrices = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16)
     matrices.setUsage(THREE.DynamicDrawUsage)
@@ -178,7 +194,7 @@ export class NearTrees {
       this.group.add(m)
       return m
     }
-    const d = { wood: make(v.plant.wood, casts ? v.plant.castStart : v.plant.woodStart[k], casts ? v.plant.castPrefix[k] : v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, 0, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), fade, n: 0, cap }
+    const d = { wood: make(v.plant.wood, casts ? v.plant.castStart : v.plant.woodStart[w], casts ? v.plant.castPrefix[k] : v.plant.woodPrefix[w], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, 0, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), fade, n: 0, cap }
     // the sun's draws are empty in the picture, and in the sun boxes that are not theirs
     if (casts) for (const m of [d.wood, d.leaves]) {
       m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera, w = o.right - o.left; m.count = w <= MESH_SHADOW_BOX && (w < 60 ? 0 : 1) === box ? d.n : 0 }
@@ -223,7 +239,7 @@ export class NearTrees {
       }
       if (!arr.length) this.grid.delete(k)
     }
-    if (this.near.delete(i)) { this.onHandOver?.(i, CARD, CARD); this.cands = this.cands.filter((c) => c.i !== i) }
+    if (this.near.delete(i)) { this.known.delete(i); this.onHandOver?.(i, CARD, CARD); this.cands = this.cands.filter((c) => c.i !== i) }
     if (i < this.chosen.length) this.chosen[i] = -1
   }
 
@@ -355,6 +371,7 @@ export class NearTrees {
     this.group.clear()
     this.variants.length = 0
     this.cands.length = 0
+    this.known.clear()
     this.chosen.fill(-1)
     await this.grow()
     this.invalidate()
@@ -398,10 +415,9 @@ export class NearTrees {
   /** what is being drawn, for the probes */
   stats() {
     let seen = 0, all = 0, tris = 0, shadowTris = 0
-    for (const v of this.variants) for (let k = 0; k < BUCKETS.length; k++) {
-      const t = (v.plant.woodPrefix[k] + v.plant.leafPrefix[k]) / 3, ct = (v.plant.castPrefix[k] + v.plant.leafPrefix[k]) / 3
-      seen += v.draws[k].n; all += v.casts[1][k].n
-      tris += t * v.draws[k].n; shadowTris += ct * (v.casts[0][k].n + v.casts[1][k].n)
+    for (const v of this.variants) {
+      TIERS.forEach(([leaf, wood], k) => { seen += v.draws[k].n; tris += (v.plant.woodPrefix[wood] + v.plant.leafPrefix[leaf]) / 3 * v.draws[k].n })
+      BUCKETS.forEach((_, k) => { all += v.casts[1][k].n; shadowTris += (v.plant.castPrefix[k] + v.plant.leafPrefix[k]) / 3 * (v.casts[0][k].n + v.casts[1][k].n) })
     }
     return { seen, all, tris, shadowTris, quality: this.quality, horizon: this.horizon, cands: this.cands.length, variants: this.variants.length, region: this.region.name }
   }
@@ -424,7 +440,7 @@ export class NearTrees {
      */
     // somewhere else altogether: there is nothing on the screen to be seen changing
     const jumped = eye.distanceTo(this.last) > 80
-    const want = none ? 1e-4 : Math.min(1.5, Math.max(0.65, TREE_BUDGET.radius(T.TREE_NEAR_RADIUS) / 220))
+    const want = none ? 1e-4 : Math.min(1.5, Math.max(0.85, TREE_BUDGET.radius(T.TREE_NEAR_RADIUS) / 220))
     const dt = Math.min(0.1, (now - this.lastUpdate) / 1000)
     this.lastUpdate = now
     this.quality = none || jumped || this.quality < 0.01 || !this.cands.length ? want : Math.min(this.quality * (1 + 0.06 * dt), Math.max(this.quality * (1 - 0.06 * dt), want))
@@ -448,6 +464,7 @@ export class NearTrees {
   private release() {
     for (const i of this.near) this.onHandOver?.(i, CARD, CARD)
     this.near.clear()
+    this.known.clear()
     this.cands.length = 0
   }
 
@@ -456,33 +473,42 @@ export class NearTrees {
     this.last.copy(eye)
     this.radiusNow = reach
     this.horizon = reach
-    const before = new Map(this.cands.map((c) => [c.i, c]))
-    this.cands.length = 0
-    this.near.clear()
+    const look = ++this.looks, known = this.known, chosen = this.chosen
     const R = reach + 16, px = lodView.px * this.quality
     const q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), m = new THREE.Matrix4()
+    const f = Math.fround
     for (let a = Math.floor((eye.x - R) / this.cell); a <= Math.floor((eye.x + R) / this.cell); a++) for (let b = Math.floor((eye.z - R) / this.cell); b <= Math.floor((eye.z + R) / this.cell); b++) {
       for (const i of this.grid.get(`${a},${b}`) ?? []) {
         const t = this.trees[i]
-        if (!t || !Number.isFinite(t.x) || t.spare || (t.x - eye.x) ** 2 + (t.z - eye.z) ** 2 > R * R) continue
+        if (!t || t.spare) continue
+        const far = (t.x - eye.x) ** 2 + (t.z - eye.z) ** 2
+        if (!(far <= R * R)) continue
+        // some thousands of trees are in reach and a few change: one that stands where it stood is done
+        const old = known.get(i)
+        if (old && old.v === chosen[i] && old.top === t.h && old.m[12] === f(t.x) && old.m[13] === f(t.y) && old.m[14] === f(t.z)) { old.look = look; old.far = far; continue }
         const vi = this.variantFor(t, i), v = this.variants[vi]
         if (!v) continue
         const pose = this.poseOf(t, vi), k = t.h / v.plant.height
         m.compose(p.set(t.x, t.y, t.z), q.setFromAxisAngle(up, pose.yaw), s.set(k * pose.wide, k, k * pose.wide))
         // one that was not here a moment ago (planted, or the eye jumped) has nothing to fade from
-        const old = before.get(i), h = plantHash(t.x, t.z), ppm = px / (Math.max(0.5, Math.hypot(t.x - eye.x, t.y - eye.y, t.z - eye.z)) * (1 + (h * 2 - 1) * JITTER))
+        const h = plantHash(t.x, t.z), ppm = px / (Math.max(0.5, Math.hypot(t.x - eye.x, t.y - eye.y, t.z - eye.z)) * (1 + (h * 2 - 1) * JITTER))
         const stamp = old ? old.stamp : ppm > SWAP ? MESH : CARD, cast = old ? old.cast : ppm * SHADOW_SWAP > SWAP ? MESH : CARD
         if (!old && stamp) this.onHandOver?.(i, stamp, cast)
-        before.delete(i)
-        this.cands.push({ i, h, stamp, cast, stand: old ? old.stand : this.standOf(t), v: vi, m: new Float32Array(m.elements), r: Math.max(t.h * 0.5, v.plant.radius * k * pose.wide) * 1.25 + 1, top: t.h, wide: v.plant.radius * k * pose.wide })
+        known.set(i, { i, h, stamp, cast, stand: this.standOf(t), v: vi, m: new Float32Array(m.elements), r: Math.max(t.h * 0.5, v.plant.radius * k * pose.wide) * 1.25 + 1, top: t.h, wide: v.plant.radius * k * pose.wide, look, far })
         this.near.add(i)
       }
     }
-    for (const i of before.keys()) this.onHandOver?.(i, CARD, CARD)
+    this.cands.length = 0
+    for (const [i, c] of known) {
+      if (c.look === look) { this.cands.push(c); continue }
+      known.delete(i)
+      this.near.delete(i)
+      this.onHandOver?.(i, CARD, CARD)
+    }
     // nearest first: what stands behind a crown is then stopped by its depth
-    const far = (c: { m: Float32Array }) => (c.m[12] - eye.x) ** 2 + (c.m[14] - eye.z) ** 2
-    this.cands.sort((a, b) => far(a) - far(b))
+    this.cands.sort((a, b) => a.far - b.far)
   }
+  private looks = 0
 
   /** this frame's draw lists: the trees in the picture, and the trees whose shadow a mesh still casts */
   private fill(px: number) {
@@ -494,7 +520,7 @@ export class NearTrees {
       const ppm = px / (d * (1 + (k.h * 2 - 1) * JITTER))
       const stamp = stepFade(k.stamp, ppm, now), cast = stepFade(k.cast, ppm * SHADOW_SWAP, now)
       if (stamp !== k.stamp || cast !== k.cast) { k.stamp = stamp; k.cast = cast; this.onHandOver?.(k.i, stamp, cast) }
-      if ((stamp > 0 || now + stamp < FADE_S) && sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)) this.put(v.draws[bucketFor(keepAt(ppm))], m, stamp, k.stand)
+      if ((stamp > 0 || now + stamp < FADE_S) && sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)) this.put(v.draws[tierFor(ppm)], m, stamp, k.stand)
       if (cast <= 0 && now + cast >= FADE_S) continue
       // the two thinnest share a draw: a call costs more than the cards collapsed in it
       const b = Math.min(BUCKETS.length - 2, bucketFor(shadowKeep(ppm)))

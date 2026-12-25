@@ -372,7 +372,7 @@ anyway, the mask would be baked for tuning.ts's defaults the way the graded rast
 `GRASS_SLOPE_MAX` or `GRASS_MAX_FROM_ROAD` then disagrees with it), and it would be a raster per
 tile on the wire. On a graded bake the ground reads are already raster reads, which is where the
 13 µs comes from. Not worth a bake format for; the counters stay so it can be re-measured when
-the generator is next on the table.
+the generator is next on the table. (2026-12-25: there is no generator any more, see DESIGN.md 4.)
 
 ### What landed: the pyramid's imagery as KTX2 (2026-10-10, branch `agent/bake-phases`)
 

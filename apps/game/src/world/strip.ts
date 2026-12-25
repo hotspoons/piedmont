@@ -10,8 +10,7 @@ import type { Budget } from './budget'
 import { ACCUM_PARS, accumUniforms } from '../visuals/weather'
 import { injectWetStreak } from '../visuals/shading'
 import { installRoadClip } from '../visuals/roadcover'
-import { GRASS_RELIEF_PARS, grassReliefUniforms } from '../visuals/grassrelief'
-import { FLOOR_PARS, floorUniforms } from '../flora/undergrowth'
+import { FLOOR_PARS, floorUniforms, GROUND_PASS } from '../flora/undergrowth'
 import { isDeck } from './overpass'
 import * as T from '../tuning'
 
@@ -39,8 +38,6 @@ export async function buildStrip(
   demAt: (x: number, y: number) => number,
   imagery: THREE.Texture | null,
   bbox: [number, number, number, number],
-  grassMown: THREE.Texture | null,
-  grassRough: THREE.Texture | null,
   along = 2,
   across = 1,
   offsetAt: ((x: number, y: number) => number) | null = null,
@@ -57,10 +54,6 @@ export async function buildStrip(
    * triangles and heightAt returns null for them.
    */
   edgeLimitAt: ((s: number) => number) | null = null,
-  /** canopy height (m) at site x,y — the CHM. Where it closes over, the verge is forest floor. */
-  canopyAt: ((x: number, y: number) => number) | null = null,
-  /** the forest-floor texture that replaces turf under canopy (groundcover.forestFloorTexture) */
-  forestFloor: THREE.Texture | null = null,
   /** when set, the station fill yields once the slice is spent so a chunk cannot own the frame */
   budget?: Budget,
   /**
@@ -105,10 +98,9 @@ export async function buildStrip(
   coverAt: (x: number, z: number) => number
   /** the strip's own extent in world metres, [minX, minZ, maxX, maxZ] — sinkUnderStrip's fast path */
   bounds: [number, number, number, number]
-  setLitter: (tint: THREE.Color, spread: number) => void
   setImageryDesat: (v: number) => void
   weatherUniforms: Record<string, THREE.IUniform>
-  setTint: (c: THREE.Color, ground: THREE.Color) => void
+  setTint: (ground: THREE.Color) => void
 }> {
   // The stations share the length out evenly, so the last one IS the end. At a fixed step the sheet
   // stopped up to a step short, and every seam between two chunks of a road was a slot of missing
@@ -131,7 +123,6 @@ export async function buildStrip(
   const pos = new Float32Array(nS * nL * 3)
   const uv = new Float32Array(nS * nL * 2)
   const edge = new Float32Array(nS * nL)
-  const canopy = new Float32Array(nS * nL)
   const paved = new Float32Array(nS * nL)
   /** the un-lifted ground before it dips under the asphalt */
   const flat = new Float32Array(nS * nL)
@@ -196,7 +187,6 @@ export async function buildStrip(
       uv[k * 2] = (x - bx0) / (bx1 - bx0)
       uv[k * 2 + 1] = (-z - by0) / (by1 - by0)
       edge[k] = e.d
-      canopy[k] = canopyAt ? canopyAt(x, -z) : 0
       paved[k] = pavedAt ? pavedAt(x, z) : 0
       k++
       // a wide row is itself the hitch: one station of a primary strip is ~80 edgeDistance probes
@@ -258,149 +248,49 @@ export async function buildStrip(
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   geo.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1))
-  geo.setAttribute('aCanopy', new THREE.BufferAttribute(canopy, 1))
   geo.setAttribute('aPaved', new THREE.BufferAttribute(paved, 1))
   geo.setIndex(new THREE.BufferAttribute(idx, 1))
   geo.computeVertexNormals()
 
-  for (const t of [grassMown, grassRough, forestFloor]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping }
   const mat = new THREE.MeshStandardMaterial({ map: imagery, color: 0xffffff, roughness: 1, metalness: 0 })
   const uniforms = {
-    grassMown: { value: grassMown },
-    grassRough: { value: grassRough },
-    hasGrass: { value: grassMown && grassRough ? 1 : 0 },
-    forestFloor: { value: forestFloor },
-    hasForest: { value: forestFloor ? 1 : 0 },
-    litterTint: { value: new THREE.Color(0x7a6e56) },
-    litterSpread: { value: 0.2 },
     ...accumUniforms(),
-    grassTint: { value: new THREE.Color(0xffffff) },
     /** a style's hold on the photo: 0 as shot, 1 greyscale under the ground tint */
     imageryDesat: { value: 0 },
     /** 1 on an URBAN branch (streetsection.ts): the verge is kept turf to its edge, never rough */
     kept: { value: 0 },
-    // the relief underlayment (GRASS_GROUND 1), read by this material only
-    ...grassReliefUniforms,
   }
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, floorUniforms)
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aEdge;\nattribute float aCanopy;\nattribute float aPaved;\nvarying float vPaved;\nvarying float vEdge;\nvarying float vCanopy;\nvarying vec3 vWorldXZ;\nvarying vec3 vWorldN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = aEdge;\nvCanopy = aCanopy;\nvPaved = aPaved;\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xyz;\nvWorldN = normalize(mat3(modelMatrix) * objectNormal);')
+      .replace('#include <common>', '#include <common>\nattribute float aEdge;\nattribute float aPaved;\nvarying float vPaved;\nvarying float vEdge;\nvarying vec3 vWorldXZ;\nvarying vec3 vWorldN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = aEdge;\nvPaved = aPaved;\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xyz;\nvWorldN = normalize(mat3(modelMatrix) * objectNormal);')
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>
-        uniform sampler2D grassMown;
-        uniform sampler2D grassRough;
-        uniform int hasGrass;
-        uniform sampler2D forestFloor;
-        uniform int hasForest;
-        uniform vec3 litterTint;
-        uniform float litterSpread;
         uniform float imageryDesat;
         uniform float kept;
-        uniform vec3 grassTint;
         varying float vEdge;
-        varying float vCanopy;
         varying float vPaved;
         varying vec3 vWorldXZ;
         varying vec3 vWorldN;
         ${ACCUM_PARS}
-        ${FLOOR_PARS}
-        ${GRASS_RELIEF_PARS}
-        // the relief turf's world-space shading normal, written in map_fragment and consumed in
-        // normal_fragment_begin (a file-scope global; map_fragment runs first). gGRW is how much of
-        // it to apply, so the far photo turf keeps the ground's real upward normal.
-        vec3 gGRNormal = vec3(0.0, 1.0, 0.0);
-        float gGRW = 0.0;
-        // TRIPLANAR. The ground textures used to be projected straight down — uv = worldXZ / 2 —
-        // which is exact on the flat and degenerate on a cut face: a 40° bank gets a metre of uv
-        // for every 1.3 m of slope, and a near-vertical one smears a single row of texels all the
-        // way down. That is the vertical streaking on the Chesterfield embankment. Sampling on all
-        // three world planes and blending by the normal costs three fetches and holds scale
-        // whatever the ground is doing. The exponent decides how narrow the blend band is; 4 keeps
-        // flat ground effectively single-sampled and only pays on the slopes.
-        vec3 triplanar(sampler2D t, vec3 p, vec3 n, float scale, vec2 off) {
-          vec3 w = pow(abs(n), vec3(4.0));
-          w /= max(1e-4, w.x + w.y + w.z);
-          vec3 c = vec3(0.0);
-          if (w.y > 0.001) c += texture2D(t, p.xz * scale + off).rgb * w.y;
-          if (w.x > 0.001) c += texture2D(t, p.zy * scale + off).rgb * w.x;
-          if (w.z > 0.001) c += texture2D(t, p.xy * scale + off).rgb * w.z;
-          return c;
-        }`)
+        ${FLOOR_PARS}`)
       .replace(
         '#include <map_fragment>',
         `
-        #ifdef USE_MAP
-          vec4 img = texture2D(map, vMapUv);
+        // what grows here, by the terrain's own rule: mown for the first metres, and kept on a city street
+        vec4 spot = swardSpot(vWorldXZ, normalize(vWorldN), max(vEdge, 0.0), kept);
+        if (vPaved > 0.5) spot = vec4(0.0, 0.0, 0.0, 1.0);
+        ${GROUND_PASS('vWorldXZ')}
+        {
+          // with no photo under it, plain earth of a middling green
+          vec4 img = vec4(0.11, 0.115, 0.075, 1.0);
+          #ifdef USE_MAP
+          img = texture2D(map, vMapUv);
+          #endif
           img.rgb = mix(img.rgb, vec3(dot(img.rgb, vec3(0.3, 0.5, 0.2))), imageryDesat);
-          vec4 ground = img;
-          if (hasGrass == 1) {
-            vec3 n = normalize(vWorldN);
-            // the mow line ~8 m out, rough grass to ~22 m, then the air photo takes over
-            // ... unless this is a city street (kept = 1): mown to the verge's edge, no rough band
-            float wMown = max(1.0 - smoothstep(6.5, 9.5, vEdge), kept);
-            float wRough = smoothstep(6.5, 9.5, vEdge) * (1.0 - smoothstep(18.0, 26.0, vEdge)) * (1.0 - kept);
-            vec3 grass;
-            float wGrass;
-            if (uGROn > 0.5) {
-              // RELIEF UNDERLAYMENT (GRASS_GROUND 1). A dense, camera-facing grass surface painted on
-              // the ground itself, lit by the scene through gGRNormal below. No cards, no geometry —
-              // the real 3D blades (GRASS_MODE 0) are drawn above it by grass.ts.
-              //
-              // REGION. The walk in grRelief is ~200 hash evaluations per fragment, and the strip is
-              // 5 km of ground, so the relief is only evaluated inside a cone AHEAD of the driver
-              // (GRASS_SHADER_CONE, out to GRASS_SHADER_RADIUS) plus a small circle all round
-              // (GRASS_SHADER_NEAR). Everything else keeps the static photo turf, which is a few
-              // texture fetches. reg is the blend weight, and it also weights the relief normal, so
-              // the far photo turf keeps the ground's real upward normal.
-              float distCam = distance(cameraPosition, vWorldXZ);
-              vec3 cf = -normalize(vec3(mat3(viewMatrix)[0].z, mat3(viewMatrix)[1].z, mat3(viewMatrix)[2].z));
-              vec2 camFwd = normalize(cf.xz + vec2(1e-4, 0.0));
-              vec2 toFrag = normalize(vWorldXZ.xz - cameraPosition.xz + vec2(1e-4, 0.0));
-              float facing = dot(toFrag, camFwd);
-              float rd = 1.0 - smoothstep(uGRFar * 0.75, uGRFar, distCam);
-              float rc = smoothstep(uGRCone - 0.15, uGRCone, facing);
-              float rn = 1.0 - smoothstep(uGRNear * 0.6, max(uGRNear, 1e-3), distCam);
-              float reg = max(rd * rc, rn);
-              if (reg > 0.01) {
-                vec3 V = normalize(cameraPosition - vWorldXZ);
-                float roughMix = wRough / max(wMown + wRough, 1e-4);
-                float cov;
-                vec3 rc0 = grRelief(vWorldXZ, V, roughMix, cov, gGRNormal);
-                // the blade colour only; coverage says how much of the pixel it covers. It is blended
-                // over the ground below, so the gaps between blades are real ground, not green gel.
-                vec3 relief = rc0 * grassTint;
-                // the mode-0 photo turf underneath, for the fade and beyond
-                vec3 mown = mix(triplanar(grassMown, vWorldXZ, n, 0.5, vec2(0.0)), triplanar(grassMown, vWorldXZ, n, 0.137, vec2(0.31, 0.77)), 0.4);
-                vec3 roughTurf = mix(triplanar(grassRough, vWorldXZ, n, 0.485, vec2(0.13, 0.41)), triplanar(grassRough, vWorldXZ, n, 0.121, vec2(0.62, 0.19)), 0.4);
-                mown = mix(mown, vec3(dot(mown, vec3(0.3, 0.5, 0.2))), imageryDesat);
-                roughTurf = mix(roughTurf, vec3(dot(roughTurf, vec3(0.3, 0.5, 0.2))), imageryDesat);
-                float lum = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 2.2, 0.55, 1.35);
-                vec3 turf = (mown * wMown + roughTurf * wRough) * grassTint * lum;
-                float cw = clamp(reg * cov, 0.0, 1.0);
-                grass = mix(turf, relief, cw);
-                gGRW = cw;
-              } else {
-                // outside the cone: plain mode-0 photo turf
-                vec3 mown = mix(triplanar(grassMown, vWorldXZ, n, 0.5, vec2(0.0)), triplanar(grassMown, vWorldXZ, n, 0.137, vec2(0.31, 0.77)), 0.4);
-                vec3 roughTurf = mix(triplanar(grassRough, vWorldXZ, n, 0.485, vec2(0.13, 0.41)), triplanar(grassRough, vWorldXZ, n, 0.121, vec2(0.62, 0.19)), 0.4);
-                mown = mix(mown, vec3(dot(mown, vec3(0.3, 0.5, 0.2))), imageryDesat);
-                roughTurf = mix(roughTurf, vec3(dot(roughTurf, vec3(0.3, 0.5, 0.2))), imageryDesat);
-                float lum = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 2.2, 0.55, 1.35);
-                grass = (mown * wMown + roughTurf * wRough) * grassTint * lum;
-                gGRW = 0.0;
-              }
-              wGrass = clamp(wMown + wRough, 0.0, 1.0);
-            } else {
-              // the same recipe as the terrain beyond the strip (flora/undergrowth.ts): two of them met in a
-              // line across every lawn. A crew mows under an overhanging crown, so no litter by the shoulder
-              wGrass = clamp(wMown + wRough, 0.0, 1.0);
-              grass = groundCover(min(img.rgb * 1.7, vec3(0.75)), vWorldXZ, wGrass * (1.0 - smoothstep(9.0, 18.0, vEdge)), smoothstep(3.0, 8.0, vEdge));
-              gGRW = 0.0;
-              wGrass = 1.0;
-            }
-            ground = vec4(mix(img.rgb, grass, wGrass), 1.0);
+          vec4 ground = vec4(groundCover(min(img.rgb * 1.7, vec3(0.75)), vWorldXZ, spot), 1.0);
+          {
             // A CITY STREET'S PAVING (W1, streetsection.ts): past the kerb the ground is concrete
             // flags, not turf — 5 ft (1.524 m) flags with tooled joints, a tone per flag, the air
             // photo's brightness kept as a large-scale stain. The sidewalk meshes draw over this
@@ -418,55 +308,17 @@ export async function buildStrip(
               vec3 flag = vec3(0.315, 0.305, 0.284) * tone * lumP; // aged concrete, the walks' own (visuals/flags.ts)
               flag = mix(flag, flag * 0.72, joint * 0.6);
               ground = vec4(flag, 1.0);
-              gGRW = 0.0;
-            }
-            // FOREST FLOOR. Under a closed canopy the verge is leaf litter, not turf: the same
-            // CHM > 3 m that stops the grass generator putting a single blade here (68 % of the
-            // Chesterfield verge) should stop the ground reading as mown grass too. Blended over
-            // 2–4 m of canopy height so a hedge line is a gradient and not a cut-out, and kept
-            // off the pavement by the same edge distance everything else uses.
-            if (hasForest == 1 && uGROn > 0.5) {
-              // canopy closing over AND clear of the mown strip: a highway crew mows under an
-              // overhanging crown, so the first few metres off the shoulder stay turf even in
-              // closed woodland. 41 % of Bowie's verge is under canopy by the CHM and most of that
-              // is overhang, not forest floor.
-              //
-              // litterSpread moves the canopy threshold with the SEASON. A wood in leaf drops
-              // almost nothing on the verge beside it (spread 0.2: litter only where the CHM is
-              // really closed); the same wood in November has covered it (spread 1.0: litter
-              // wherever there is any canopy at all nearby). That, and not the bare branches
-              // alone, is what makes a winter wood read as winter.
-              float lo = mix(3.0, 0.2, litterSpread), hi = mix(5.0, 1.2, litterSpread);
-              float wForest = smoothstep(lo, hi, vCanopy) * smoothstep(4.0, 10.0, vEdge) * (1.0 - vPaved);
-              // NOT multiplied by the photo's luminance. Under a crown the air photo shows the
-              // crown, and the crown is dark, so litter x lum came out near black: the "weird
-              // brown areas along roadways" Rich saw from the air (2026-09-26), isolated by
-              // switching this blend off. The floor keeps its own brightness and is pulled a
-              // third of the way toward the photo, so from above it reads as shaded ground under
-              // trees and from the car it reads as litter, and neither is a black stripe.
-              vec3 litter = triplanar(forestFloor, vWorldXZ, n, 0.5, vec2(0.37, 0.11)) * litterTint * 1.6;
-              litter = mix(litter, img.rgb, 0.45);
-              // and never the whole way: a verge under trees is litter over turf, not a floor. The
-              // full replacement read as a brown stripe along the parkway from the air even after
-              // the luminance fix; at 0.65 the turf shows through and the stripe is a shading.
-              ground = vec4(mix(ground.rgb, litter, wForest * 0.65), 1.0);
             }
           }
           // snow, ice and rain last, over whatever the ground turned out to be
           ground = vec4(applyWeather(ground.rgb, normalize(vWorldN), vWorldXZ), 1.0);
+          #ifdef USE_MAP
           diffuseColor *= ground;
-        #endif
+          #else
+          diffuseColor.rgb = ground.rgb;
+          #endif
+        }
         `,
-      )
-      // the relief turf replaces the surface normal so the scene's own lights (sun, sky, headlights)
-      // shade it as relief — the "reactive to light" half of the idea
-      .replace(
-        '#include <normal_fragment_begin>',
-        `#include <normal_fragment_begin>
-        if (uGROn > 0.5 && gGRW > 0.0) {
-          vec3 grN = normalize((viewMatrix * vec4(gGRNormal, 0.0)).xyz);
-          normal = normalize(mix(normal, grN, gGRW));
-        }`,
       )
     injectWetStreak(shader)
     // OPTIMIZED PATH (FAKE lamps): the analytic flood also lights the verge. car.ts turns the real
@@ -475,6 +327,7 @@ export async function buildStrip(
   // the verge gives way to the asphalt and the kerb that were drawn: on a steep ramp its lattice cuts
   // the corner the road goes round, and grass rose through the gutter
   installRoadClip(mat, 0.4, 'verge')
+  mat.userData.sward = true // it says what grows on it (flora/groundmap.ts)
   mat.customProgramCacheKey = () => 'piedmont-strip-shade-wet-vert'
   const mesh = new THREE.Mesh(geo, mat)
   mesh.name = 'strip'
@@ -493,7 +346,6 @@ export async function buildStrip(
     const fuv: number[] = []
     const fn: number[] = []
     const fe: number[] = []
-    const fc: number[] = []
     const fpv: number[] = [] // aPaved: a city street has no turf lip, it is cut at its kerb
     const fi: number[] = []
     const lift0 = lipM
@@ -550,7 +402,6 @@ export async function buildStrip(
       // computeVertexNormals() cannot work here.
       fn.push(nx, ny, nz)
       fe.push(0)
-      fc.push(0)
       fpv.push(0)
       return vi
     }
@@ -591,7 +442,6 @@ export async function buildStrip(
       fgeo.setAttribute('normal', new THREE.Float32BufferAttribute(fn, 3))
       fgeo.setAttribute('uv', new THREE.Float32BufferAttribute(fuv, 2))
       fgeo.setAttribute('aEdge', new THREE.Float32BufferAttribute(fe, 1))
-      fgeo.setAttribute('aCanopy', new THREE.Float32BufferAttribute(fc, 1))
       fgeo.setAttribute('aPaved', new THREE.Float32BufferAttribute(fpv, 1))
       fgeo.setIndex(fi)
       // NO computeVertexNormals. Every quad below is emitted twice with opposite windings (so the
@@ -628,20 +478,20 @@ export async function buildStrip(
   async function cutAtKerb(cells: number[]): Promise<THREE.Mesh | null> {
     /** under the kerb's top, which reaches from 2 to 20 cm out: the two are level, and paving that ran to the edge fought it */
     const UNDER = 0.12
-    const fp: number[] = [], fuv: number[] = [], fn: number[] = [], fe: number[] = [], fc: number[] = [], fpv: number[] = [], fi: number[] = []
-    /** x, z, un-lifted height, distance past the edge, paved, canopy */
-    type P = [number, number, number, number, number, number]
+    const fp: number[] = [], fuv: number[] = [], fn: number[] = [], fe: number[] = [], fpv: number[] = [], fi: number[] = []
+    /** x, z, un-lifted height, distance past the edge, paved */
+    type P = [number, number, number, number, number]
     const put = (q: P, y: number, n: THREE.Vector3Tuple): number => {
       fp.push(q[0], y, q[1]); fn.push(...n)
       fuv.push((q[0] - bx0) / (bx1 - bx0), (-q[1] - by0) / (by1 - by0))
-      fe.push(Math.max(0, q[3])); fpv.push(q[4]); fc.push(q[5])
+      fe.push(Math.max(0, q[3])); fpv.push(q[4])
       return fp.length / 3 - 1
     }
     const mix = (a: P, b: P, t: number): P => a.map((v, i) => v + (b[i] - v) * t) as P
     for (let m = 0; m < cells.length; m += 2) {
       const i = cells[m], j = cells[m + 1]
       const ks = [i * nL + j, i * nL + j + 1, (i + 1) * nL + j, (i + 1) * nL + j + 1]
-      const corner = ks.map((q): P => [pos[q * 3], pos[q * 3 + 2], flat[q], edge[q] - UNDER, paved[q], canopy[q]])
+      const corner = ks.map((q): P => [pos[q * 3], pos[q * 3 + 2], flat[q], edge[q] - UNDER, paved[q]])
       /** a side whose two corners both stand clear of the road is shared with a whole cell: stay on its line */
       const whole = (p: number, q: number) => edge[ks[p]] >= UNDER && edge[ks[q]] >= UNDER
       // Along a straight kerb the distance is a plane, and the corners alone say where to cut. One
@@ -692,7 +542,6 @@ export async function buildStrip(
     g.setAttribute('normal', new THREE.Float32BufferAttribute(fn, 3))
     g.setAttribute('uv', new THREE.Float32BufferAttribute(fuv, 2))
     g.setAttribute('aEdge', new THREE.Float32BufferAttribute(fe, 1))
-    g.setAttribute('aCanopy', new THREE.Float32BufferAttribute(fc, 1))
     g.setAttribute('aPaved', new THREE.Float32BufferAttribute(fpv, 1))
     g.setIndex(fi)
     const out = new THREE.Mesh(g, mat)
@@ -776,14 +625,8 @@ export async function buildStrip(
     sinkAt,
     coverAt,
     bounds: [bb.min.x, bb.min.z, bb.max.x, bb.max.z] as [number, number, number, number],
-    setTint: (c: THREE.Color, ground: THREE.Color) => {
-      uniforms.grassTint.value.copy(c)
+    setTint: (ground: THREE.Color) => {
       mat.color.copy(ground)
-    },
-    /** the season's leaf litter: its colour, and how far past the crowns it has fallen */
-    setLitter: (tint: THREE.Color, spread: number) => {
-      uniforms.litterTint.value.copy(tint)
-      uniforms.litterSpread.value = spread
     },
     /** how much of the photo a style leaves: 0 realistic, toward 1 for a palette that is not this place */
     setImageryDesat: (v: number) => { uniforms.imageryDesat.value = v },

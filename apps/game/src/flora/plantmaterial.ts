@@ -79,7 +79,7 @@ const vertBody = (leaf: boolean, shadow = false) => /* glsl */ `
     float h = plantHash(org.xz);
     float ppm = plantPpm(org, h);
     // a shadow map is coarser than the screen: it is cast by about a third of the crown, grown to cover the same
-    float keep = plantKeep(${shadow ? `min(ppm, uLodA.x) * ${SHADOW_LOD}` : 'ppm'});
+    float keep = plantKeep(${shadow ? `min(ppm, uLodShade.x) * ${SHADOW_LOD}, uLodShade` : leaf ? 'ppm, uLodA' : 'ppm, uLodWood'});
     float cs = cardScale(aPlant.x${leaf ? ' / max(uPlantShare, 1e-3)' : ''}, keep)${shadow ? ` * sqrt(max(keep, ${SHADOW_AREA}))` : ''};
     vPlant = vec4(aPlant.y, aPlant.w, uMelt > 0.5 ? 1.0 : fadeShare(aFade.x), h);
     ${leaf
@@ -159,7 +159,7 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
   const wood = barkSheet(bark, barkSize)
   const own = { uPlantHeight: { value: height }, uPlantShare: { value: 1 }, uRow: { value: row }, uMelt: { value: lod ? 1 : 0 } }
   // small plants have a rule of their own: they thin and shrink into the ground, not into a card
-  if (lod) Object.assign(own, { uLodA: { value: [lod.full, lod.thin, lod.least, 0] }, uLodB: { value: [lod.swapHi, lod.swapLo] } })
+  if (lod) Object.assign(own, { uLodA: { value: [lod.full, lod.thin, lod.least, 0] }, uLodShade: { value: [lod.full, lod.thin, lod.least, 0] }, uLodWood: { value: [lod.full, lod.thin, lod.least, 0] }, uLodB: { value: [lod.swapHi, lod.swapLo] } })
   const leafU = { uSheet: { value: sheet.map }, uSheetAux: { value: sheet.aux } }
   const woodU = { uSheet: { value: wood.map }, uSheetAux: { value: wood.aux } }
 

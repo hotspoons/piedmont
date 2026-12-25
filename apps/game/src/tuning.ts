@@ -12,19 +12,16 @@ import { OPEN_CONE, coneOutside, travelCone, type ConeKnobs, type TravelCone } f
 import { leafTrans, leafTransDistort, leafTransPower } from './visuals/leaves'
 
 // --- grass ------------------------------------------------------------------------------------
-/** blades per square metre in the mown strip beside the shoulder, and in the rough beyond */
-export let GRASS_MOWN_PER_M2 = 240
-export let GRASS_ROUGH_PER_M2 = 130
 /**
  * THE BLADE RING — the NEAR half of the two-tier grass. How the 3D blades thin with distance is
  * flora/sward.ts's: every blade underfoot, a smooth power of the distance after that, and the ones
  * that are left widen to cover. Cards (GRASS_MODE 0) take over from GRASS_LOD_MID.
  */
-export let GRASS_RADIUS = 54
-export let GRASS_LOD_MID = 32
+export let GRASS_RADIUS = 100
+export let GRASS_LOD_MID = 34
 /**
  * THE SHAPE CONTROLS — one set, and they apply to every grass TYPE and every layer: the 3D blades
- * (GRASS_MODE 0), the imposter cards (both modes), and the relief underlayment (GRASS_GROUND 1).
+ * (GRASS_MODE 0), the clump cards, and the grass painted on the ground.
  * Each is a plain multiplier over the per-type/season baseline, so 1 is today's look; DENSITY is
  * blades per area, THICK is each blade's width, HEIGHT its length, and WIND its sway. The shader
  * reads the same numbers.
@@ -32,15 +29,6 @@ export let GRASS_LOD_MID = 32
 export let GRASS_DENSITY = 3.1
 export let GRASS_THICK = 0.6
 export let GRASS_HEIGHT = 1
-/**
- * Relief underlayment only: how far the ground grass's blade faces turn toward the driver. 0 leaves
- * each blade at its world azimuth (a flat hatch from above); 1 turns every face to the eye, so the
- * underlayment reads as blades from the car. It is a shading normal, not geometry, so it can only
- * go so far.
- */
-export let GRASS_ALIGN = 1
-/** how far from the pavement edge the mow line runs, and where grass stops entirely */
-export let GRASS_MOW_LINE = 13
 // zoning (zoning.ts): in a RURAL zone only this much beside the pavement is mown, the rest grows
 // GRASS_RURAL_TALL times the rough height; a KEPT zone is mown everywhere
 /**
@@ -54,111 +42,16 @@ export let GRASS_MOW_LINE = 13
  * a stadium.
  */
 export let EDGE_BAND_M = 3.5
-/**
- * How far a blade's or card's ROOT stands back from the pavement edge (m).
- *
- * This used to be the clearance for the leaning TIP: every blade was held far enough back that
- * its tip, lean and wind could not cross the kerb, which left a bare 2–3 m margin and read as "the
- * grass won't come right up to the road" (Rich, 2026-10-05). The root now sits at the edge and the
- * tip is free to lean out over the asphalt, as verge grass does; only the root is kept off the
- * pavement.
- */
-export let GRASS_ROAD_CLEAR = 0.1
-/**
- * How near a road a blade has to be before its own position is checked against the MASKS
- * (parking, walks, bare ground, paved imagery) rather than extrapolated from its cell.
- *
- * The masks have hard edges and no gradient, so a step along the geometry's gradient cannot see
- * them. It was 10 m, which covered the kerb but not the middle of a car park: 262 of 971 blades
- * at one of Rich's stances stood on ground a mask calls bare or paved (2026-09-27). A raster
- * lookup is cheaper than the station walk, so it now covers the whole verge band.
- */
-export let GRASS_MASK_CHECK_M = 60
-/**
- * Within this of pavement, every blade asks the distance field for its OWN position instead of
- * stepping there along the gradient from its cell.
- *
- * The step is exact along a road and wrong beside a driveway, where a handful of short, sharply
- * curved stations make the field bend faster than a straight line can follow. Raising this buys
- * accuracy with a grid walk per blade; lowering it puts grass back on the apron.
- */
-export let GRASS_EXACT_M = 3
-export let GRASS_RURAL_MOW_LINE = 3
+/** zoning (zoning.ts): a KEPT zone is mown everywhere; in a RURAL one the grass past the shoulder grows this many times the rough height */
 export let GRASS_RURAL_TALL = 1.3
-// a new grass tile grows in over this many seconds instead of appearing at full height
-export let GRASS_GROW_S = 0.8
-export let GRASS_MAX_FROM_ROAD = 24
 /** blade heights (m): mown turf, and the rough before the season multiplier */
 export let GRASS_MOWN_HEIGHT = 0.14
 export let GRASS_ROUGH_HEIGHT = 1.05
 /** how far a blade's tip leans from its root (fraction of height), and how hard the wind blows */
 export let GRASS_LEAN = 0.2
 export let GRASS_WIND = 0.45 // was 1.0: "way too much emphasis on its motion" (Rich, 2026-09-26)
-/**
- * BARE PATCHES — a desert/scrub dial, OFF by default. East-coast turf is dense and universal, so a
- * blade is planted in every patch cell; raise this (and GRASS_PATCH_SIZE) to punch holes for the dry
- * west. The share of patch cells left bare, and the patch size (m).
- */
-export let GRASS_PATCHINESS = 0
-export let GRASS_PATCH_SIZE = 6
-/** how far blades scatter around their clump centre (m), and the steepest turf slope (m/m) */
-export let GRASS_SCATTER = 1.0
+/** the steepest turf (m/m) */
 export let GRASS_SLOPE_MAX = 0.7
-/** past the strip's blend band, no grass where the ground stands this far above the bare DEM (m): that is a shelf, not ground. 0 = off */
-export let GRASS_MAX_SHELF = 1.0
-
-/**
- * THE DRIVING CONE — grass is focused where the car is going.
- *
- * The blade ring used to be a true circle: the ground is grass-textured in every direction, so a
- * cone left the verge behind the car as flat photo turf (Rich, 2026-09-26). That is right when you
- * are stopped, but at speed it spends the whole budget on the wake. So the footprint MORPHS: a full
- * circle at rest, tightening toward GRASS_CONE_DEG either side of the view as speed reaches
- * GRASS_CONE_SPEED, then tightening FURTHER to GRASS_CONE_DEG_VMAX as speed reaches
- * GRASS_CONE_TIGHTEN_SPEED. Past the half-angle (plus a 12° feather) tiles are DROPPED, not merely
- * sorted last, so the wake is never queued or planted (Rich, 2026-10-05: "it should not be a ring,
- * it should be a cone facing in the direction of motion").
- *
- * The second knee IS the forward-bias dial. A narrower wedge needs less area to cover the same
- * distance ahead, so closing it as the car goes faster spends the same budget further out instead
- * of falling behind — "draw a bit further ahead the faster you go".
- */
-export let GRASS_CONE_DEG = 70
-export let GRASS_CONE_STILL_DEG = 180
-export let GRASS_CONE_DEG_VMAX = 40
-export let GRASS_CONE_SPEED = 8
-export let GRASS_CONE_TIGHTEN_SPEED = 160
-export let GRASS_CONE_FADE = 4
-/**
- * THE FAST BIAS — thin and reach when the car outruns the generator.
- *
- * Above GRASS_FAST_SPEED the field thins to GRASS_FAST_THIN of its density, ramping in over
- * GRASS_FAST_FADE, and thins FURTHER to GRASS_FAST_THIN_VMAX as the cone tightens at
- * GRASS_CONE_TIGHTEN_SPEED. Thin and reach are separate dials (Rich, 2026-10-05); thinning is what
- * actually buys the generator speed, so it is the other half of the forward bias.
- *
- * GRASS_FAST_RANGE is only a CEILING on how far the far cards may reach, not a promise: the rim is
- * tracked to what the generator actually clears (see GRASS_RIM_DRAIN), so raising this matters only
- * when the generator is fast enough to fill that far.
- */
-export let GRASS_FAST_SPEED = 175
-export let GRASS_FAST_THIN = 0.5
-export let GRASS_FAST_THIN_VMAX = 0.25
-export let GRASS_FAST_RANGE = 4.4
-export let GRASS_FAST_FADE = 40
-
-/**
- * How deep the queue is allowed to get, in FRAMES OF GENERATION, before the far rim is pulled in.
- *
- * The rim is a ceiling, not a promise: GRASS_FAST_RANGE says how far the far cards MAY reach, but
- * the generator can only hold a front so wide. Left at the ceiling, the eye gets a hard edge where
- * generation stopped and empty ground beyond it (the "rim" was a request the generator never met).
- * So once the car is moving, the rim is sized to what the generator is actually clearing: while the
- * queue is deeper than this many frames of work the rim contracts, while it is nearly drained the
- * rim grows back toward the ceiling. At rest the ceiling is the circle GRASS_SPRITE_RADIUS.
- * (Rich, 2026-10-05: "size the far rim to what is affordable".)
- */
-export let GRASS_RIM_DRAIN = 6
 
 // --- crops --------------------------------------------------------------------------------------
 /** 1 = grow crops on every OSM farmland ring as well as on authored areas */
@@ -234,13 +127,11 @@ export let WEATHER_MELT_RATE = 0.06
  */
 export let WEATHER_GRIP_SCALE = 1
 /** sprite clumps: from the mid ring out to this radius (m), cards per m², size multiplier */
-export let GRASS_SPRITE_RADIUS = 150
-export let GRASS_SPRITE_PER_M2 = 1.1
+export let GRASS_SPRITE_RADIUS = 300
 export let GRASS_SPRITE_SCALE = 1.0
 /** sprite look: card width multiplier, lean (shear of the top), and the density kept at the far rim */
 export let GRASS_SPRITE_WIDTH = 1.05
 export let GRASS_SPRITE_LEAN = 0.02
-export let GRASS_SPRITE_FAR_DENSITY = 0.45 // was 0.25: the far rim was a quarter as dense as the near, and read as bare
 /** colour over the season palette: hue shift (deg), saturation, lightness, and extra straw/dryness
  *  (September verge grass is not April grass: default +0.3 dryness) */
 export let GRASS_HUE = 0
@@ -248,11 +139,9 @@ export let GRASS_SAT = 0.9
 export let GRASS_LIGHT = 1.0
 export let GRASS_DRY_ADD = 0
 /**
- * THE VEGETATION LAYER — how the grass ABOVE the ground is drawn. Independent of GRASS_GROUND,
- * which chooses what the GROUND itself looks like.
+ * THE VEGETATION LAYER — how the grass ABOVE the ground is drawn.
  *
- *   0  dynamic 3D blades up close, cards only in the distance (GRASS_WIND_STILL_BELOW can still
- *      swap a moving eye over to cards)
+ *   0  dynamic 3D blades up close, cards only in the distance
  *   1  the static cards at every range and nothing generated as blades — the cheap detent
  *
  * Both read the SAME shape controls (GRASS_DENSITY/THICK/HEIGHT/WIND) plus the density, radius and
@@ -264,57 +153,16 @@ export let GRASS_MODE = 0
 export function grassMode(): number {
   return Math.round(GRASS_MODE) === 1 ? 1 : 0
 }
-/**
- * THE GROUND LAYER — the ground under the blades, independent of GRASS_MODE. This is the switch the
- * owner asked for: the east-coast answer is full, dense turf everywhere, not bare turf between
- * blades.
- *
- *   0  STATIC TEXTURES (default): the baked photo turf (mown/rough albedo + clump decals) — nearly
- *      free, but it tiles and reads flat up close
- *   1  RELIEF UNDERLAYMENT (grassrelief.ts): a dense, camera-facing, light-reactive grass surface
- *      painted on the ground itself — no geometry, fills 100 % of the band
- *
- * Default 0: the relief is a fallback that hides the ground, not the goal. The look is meant to be
- * carried by the real 3D blades, so the shader turf is opt-in (GRASS_GROUND 1) for cheap distance.
- */
-export let GRASS_GROUND = 0
-/** The ground layer, normalised to 0/1. INDEPENDENT of GRASS_MODE.
- *
- * The two layers are orthogonal: GRASS_MODE picks the vegetation over the ground, GRASS_GROUND the
- * ground itself. Mode 1 used to force the relief underlayment on — with no blades, the cards alone
- * read as flat static turf at a driving angle — but that made the shader grass impossible to switch
- * off. Rich, 2026-06-22: "there is already a switch for shader grass". GRASS_GROUND is that switch,
- * and it now applies in both modes: 0 = static photo turf under whatever stands on it, 1 = relief. */
-export function grassGround(): number {
-  return GRASS_GROUND >= 0.5 ? 1 : 0
-}
-/** relief underlayment only: the pattern size — cells per metre */
-export let GRASS_SHADER_SCALE = 10.75
-/** relief underlayment only: how far (m) the relief turf is drawn before the static ground takes
- * over. The POM walk is ~200 hash evaluations per fragment, so this is the relief's main dial. */
-export let GRASS_SHADER_RADIUS = 115
-/** relief underlayment only: half-angle (degrees) of the forward cone the relief is drawn in. The
- * rest of the ground stays static, which is nearly free. */
-export let GRASS_SHADER_CONE = 30
-/** relief underlayment only: a full circle of relief this close (m), so looking down or beside the car still has it */
-export let GRASS_SHADER_NEAR = 16
-/** relief underlayment only: extra per-cell root offset as a fraction of a cell (roots cross cell borders) */
-export let GRASS_SHADER_JITTER = 0.75
-/** relief underlayment only: per-blade lean spread in radians (scaled down for long blades) */
-export let GRASS_SHADER_SPREAD = 0.45
-/** relief underlayment only: blade width in metres, before GRASS_THICK. The 3D blades take their
- * width from the per-type look instead; this is the single number the ground shader draws at. */
-export let GRASS_RELIEF_WIDTH = 0.006
-/** tip taper for short (mown) grass on both the relief and the 3-D blades, 0 = cut flat, 1 = point */
+/** tip taper for short (mown) grass 0 = cut flat, 1 = point */
 export let GRASS_TAPER_SHORT = 0.85
-/** tip taper for long (rough) grass on both the relief and the 3-D blades, 0 = cut flat, 1 = point */
+/** tip taper for long (rough) grass 0 = cut flat, 1 = point */
 export let GRASS_TAPER_LONG = 0.95
 /**
  * How far (m) the mown/rough turf stands PROUD of the pavement. DEFAULT OFF (0).
  *
  * This was 0.215 m: a raised band plus a near-vertical face, to give the ground plane a slab of
  * thickness because a fragment shader cannot draw above its own pixel. That was a crutch for
- * SHADER grass (GRASS_GROUND 1). Now that the real 3D blades carry the verge (GRASS_GROUND 0), the
+ * grass drawn in the ground's shader. Now that real blades carry the verge, the
  * fake lip only fights them — it floats a flat slab over the blades' roots and reads as jello. With
  * it at 0 the ground meets the asphalt flush and the blades define the edge themselves.
  *
@@ -348,14 +196,6 @@ export let GRASS_CAST = 0.55
 export let GRASS_CAST_SCALE = 1.3
 /** self-shadow: how far up-light (m) the canopy march reaches — longer is a softer, longer throw */
 export let GRASS_CAST_REACH = 1.8
-/** dark/light spread of the shader turf (all modes): 1 is neutral, higher pushes roots and tips apart */
-export let GRASS_CONTRAST = 1.2
-/**
- * Above this eye speed (m/s) the grass is static cards and nothing is generated as blades.
- * Below it, the blades come back and the wind with them. 0 keeps the blades on at any speed.
- * Ignored when GRASS_MODE is 1 (cards everywhere).
- */
-export let GRASS_WIND_STILL_BELOW = 0
 /**
  * Which grass grows here: -1 reads it off the bake (latitude, longitude and OSM land use, see
  * groundcover.ts), 0…3 forces common / wheat / bermuda / coastal.
@@ -367,14 +207,6 @@ export let GRASS_TYPE = -1
  * Rich watches a verge go from September to bare in one drag.
  */
 export let SEASON = -1
-/** how many 8 m tiles may be generated per frame while the ring fills */
-export let GRASS_TILES_PER_FRAME = 48
-/** and no longer than this per frame generating them: the real budget, since tile cost varies 30× */
-export let GRASS_MS_PER_FRAME = 4
-/** and measuring the ground the blades stand on (flora/sward.ts GroundField) */
-export let GRASS_FIELD_MS = 1.5
-/** evict cached tiles once the map holds this multiple of what the ring needs */
-export let GRASS_CACHE_SLACK = 1.5
 
 /**
  * MODEL DETAIL, BY CLASS (lod/simplify.ts). The reconstructions are ~120k triangles each — every
@@ -2531,43 +2363,14 @@ export const TUNE_TABS: TuneTab[] = [
           tune('GRASS_THICK', () => GRASS_THICK, (v) => (GRASS_THICK = v), [0.15, 3], 0.05, 'blade/tuft width ×'),
           tune('GRASS_HEIGHT', () => GRASS_HEIGHT, (v) => (GRASS_HEIGHT = v), [0.2, 3], 0.05, 'blade/tuft length ×'),
           tune('GRASS_WIND', () => GRASS_WIND, (v) => (GRASS_WIND = v), [0, 3], 0.05, 'sway ×'),
-          tune('GRASS_MOWN_PER_M2', () => GRASS_MOWN_PER_M2, (v) => (GRASS_MOWN_PER_M2 = v), [0, 400], 1, 'base blades/m² inside the mow line, before GRASS_DENSITY'),
-          tune('GRASS_ROUGH_PER_M2', () => GRASS_ROUGH_PER_M2, (v) => (GRASS_ROUGH_PER_M2 = v), [0, 240], 1, 'base blades/m² beyond it'),
         ],
       },
       {
         title: 'placement',
         scope: 'world',
         keys: [
-          tune('GRASS_MOW_LINE', () => GRASS_MOW_LINE, (v) => (GRASS_MOW_LINE = v), [0, 30], 0.5, 'mown strip width from the pavement edge (m)'),
-          tune('GRASS_ROAD_CLEAR', () => GRASS_ROAD_CLEAR, (v) => (GRASS_ROAD_CLEAR = v), [0, 3], 0.05, 'how far a grass ROOT stands back from the pavement edge (m). The tip may lean out over the kerb'),
-          tune('GRASS_MAX_FROM_ROAD', () => GRASS_MAX_FROM_ROAD, (v) => (GRASS_MAX_FROM_ROAD = v), [10, 200], 1),
-          tune('GRASS_PATCHINESS', () => GRASS_PATCHINESS, (v) => (GRASS_PATCHINESS = v), [0, 0.7], 0.01, 'share of patches left bare'),
-          tune('GRASS_PATCH_SIZE', () => GRASS_PATCH_SIZE, (v) => (GRASS_PATCH_SIZE = v), [1, 30], 1, 'bare patch size (m)'),
-          tune('GRASS_SCATTER', () => GRASS_SCATTER, (v) => (GRASS_SCATTER = v), [0.1, 2], 0.05, 'blade scatter around the clump (m)'),
           tune('EDGE_BAND_M', () => EDGE_BAND_M, (v) => (EDGE_BAND_M = v), [2.5, 8], 0.1, 'half the along-track band of a road station (m); must exceed half the 5 m spacing'),
-          tune('GRASS_EXACT_M', () => GRASS_EXACT_M, (v) => (GRASS_EXACT_M = v), [0, 12], 0.5, 'within this of pavement a blade asks the field directly instead of stepping along the gradient (m)'),
-          tune('GRASS_MASK_CHECK_M', () => GRASS_MASK_CHECK_M, (v) => (GRASS_MASK_CHECK_M = v), [0, 40], 1, 'check each blade against the parking/walk/paving masks within this of a road (m)'),
           tune('GRASS_SLOPE_MAX', () => GRASS_SLOPE_MAX, (v) => (GRASS_SLOPE_MAX = v), [0.1, 3], 0.05, 'no turf steeper than this (m/m)'),
-          tune('GRASS_MAX_SHELF', () => GRASS_MAX_SHELF, (v) => (GRASS_MAX_SHELF = v), [0, 8], 0.1, 'no turf this far above the bare DEM (m); 0 = off'),
-        ],
-      },
-      {
-        title: 'driving (cone + fast bias)',
-        scope: 'world',
-        keys: [
-          tune('GRASS_CONE_STILL_DEG', () => GRASS_CONE_STILL_DEG, (v) => (GRASS_CONE_STILL_DEG = v), [20, 180], 5, 'footprint half-angle at rest: 180 is the full all-round circle'),
-          tune('GRASS_CONE_DEG', () => GRASS_CONE_DEG, (v) => (GRASS_CONE_DEG = v), [20, 180], 5, 'footprint half-angle at GRASS_CONE_SPEED: degrees either side of the view the grass stays full resolution'),
-          tune('GRASS_CONE_DEG_VMAX', () => GRASS_CONE_DEG_VMAX, (v) => (GRASS_CONE_DEG_VMAX = v), [10, 180], 5, 'footprint half-angle at GRASS_CONE_TIGHTEN_SPEED: the forward-bias dial — a narrower wedge reaches further ahead'),
-          tune('GRASS_CONE_SPEED', () => GRASS_CONE_SPEED, (v) => (GRASS_CONE_SPEED = v), [1, 60], 0.5, 'speed (m/s) at which the cone first tightens to GRASS_CONE_DEG (~8 m/s = 18 mph)'),
-          tune('GRASS_CONE_TIGHTEN_SPEED', () => GRASS_CONE_TIGHTEN_SPEED, (v) => (GRASS_CONE_TIGHTEN_SPEED = v), [20, 250], 5, 'speed (m/s) at which the cone has tightened all the way to GRASS_CONE_DEG_VMAX (~160 m/s = 358 mph)'),
-          tune('GRASS_CONE_FADE', () => GRASS_CONE_FADE, (v) => (GRASS_CONE_FADE = v), [0, 30], 0.5, 'speed band (m/s) over which the cone morphs in as you pull away'),
-          tune('GRASS_FAST_SPEED', () => GRASS_FAST_SPEED, (v) => (GRASS_FAST_SPEED = v), [10, 200], 1, 'speed (m/s) at which the thin/range fast bias is full (~80 m/s = 180 mph)'),
-          tune('GRASS_FAST_THIN', () => GRASS_FAST_THIN, (v) => (GRASS_FAST_THIN = v), [0.05, 1], 0.05, 'density × at full fast bias (thins the field as you outrun the generator)'),
-          tune('GRASS_FAST_THIN_VMAX', () => GRASS_FAST_THIN_VMAX, (v) => (GRASS_FAST_THIN_VMAX = v), [0.02, 1], 0.01, 'density × once the cone is fully tightened: the other forward-bias dial — thinner grass is cheaper and reaches further'),
-          tune('GRASS_FAST_RANGE', () => GRASS_FAST_RANGE, (v) => (GRASS_FAST_RANGE = v), [1, 6], 0.1, 'CEILING on far-card range × at full fast bias (the tracked rim stays under this)'),
-          tune('GRASS_FAST_FADE', () => GRASS_FAST_FADE, (v) => (GRASS_FAST_FADE = v), [0, 100], 1, 'speed band (m/s) over which the fast bias ramps in'),
-          tune('GRASS_RIM_DRAIN', () => GRASS_RIM_DRAIN, (v) => (GRASS_RIM_DRAIN = v), [1, 40], 1, 'queue depth, in frames of generation, before the far rim is pulled in to what the generator is actually clearing'),
         ],
       },
       {
@@ -2575,18 +2378,10 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         collapsed: false,
         keys: [
-          tune('GRASS_MODE', () => GRASS_MODE, (v) => (GRASS_MODE = v), [0, 1], 1, 'vegetation: 0 3D blades up close + cards in the distance | 1 imposter cards everywhere. The GROUND is separate: see GRASS_GROUND'),
+          tune('GRASS_MODE', () => GRASS_MODE, (v) => (GRASS_MODE = v), [0, 1], 1, 'vegetation: 0 3D blades up close + cards in the distance | 1 imposter cards everywhere.'),
           tune('GRASS_MOWN_HEIGHT', () => GRASS_MOWN_HEIGHT, (v) => (GRASS_MOWN_HEIGHT = v), [0.05, 1], 0.01, 'short/mown blade height (m)'),
           tune('GRASS_ROUGH_HEIGHT', () => GRASS_ROUGH_HEIGHT, (v) => (GRASS_ROUGH_HEIGHT = v), [0.2, 4], 0.05, 'tall/rough blade height (m), before the season multiplier'),
           tune('GRASS_LEAN', () => GRASS_LEAN, (v) => (GRASS_LEAN = v), [0, 1.5], 0.05, 'how far a blade tip leans from its root, as a fraction of height'),
-        ],
-      },
-      {
-        title: 'ground layer (independent of mode)',
-        scope: 'world',
-        collapsed: false,
-        keys: [
-          tune('GRASS_GROUND', () => GRASS_GROUND, (v) => (GRASS_GROUND = v), [0, 1], 1, 'the GROUND under the blades: 0 static photo turf (tiles, flat up close) | 1 relief underlayment (dense shader turf, fills 100 %)'),
         ],
       },
       {
@@ -2599,22 +2394,13 @@ export const TUNE_TABS: TuneTab[] = [
         ],
       },
       {
-        title: 'relief underlayment (GRASS_GROUND 1)',
+        title: 'blade tips and the turf edge',
         scope: 'world',
         keys: [
-          tune('GRASS_SHADER_SCALE', () => GRASS_SHADER_SCALE, (v) => (GRASS_SHADER_SCALE = v), [0.5, 20], 0.25, 'pattern size: cells per metre'),
-          tune('GRASS_SHADER_RADIUS', () => GRASS_SHADER_RADIUS, (v) => (GRASS_SHADER_RADIUS = v), [5, 300], 5, 'how far (m) the relief is drawn \u2014 the perf dial'),
-          tune('GRASS_SHADER_CONE', () => GRASS_SHADER_CONE, (v) => (GRASS_SHADER_CONE = v), [5, 75], 2, 'half-angle of the forward cone the relief is drawn in'),
-          tune('GRASS_SHADER_NEAR', () => GRASS_SHADER_NEAR, (v) => (GRASS_SHADER_NEAR = v), [0, 40], 2, 'a full circle of relief this close (m)'),
-          tune('GRASS_SHADER_JITTER', () => GRASS_SHADER_JITTER, (v) => (GRASS_SHADER_JITTER = v), [0, 1.5], 0.05, 'root offset across cells'),
-          tune('GRASS_SHADER_SPREAD', () => GRASS_SHADER_SPREAD, (v) => (GRASS_SHADER_SPREAD = v), [0, 1.5], 0.05, 'blade direction spread (radians)'),
-          tune('GRASS_RELIEF_WIDTH', () => GRASS_RELIEF_WIDTH, (v) => (GRASS_RELIEF_WIDTH = v), [0.002, 0.03], 0.001, 'relief blade width (m), before GRASS_THICK'),
-          tune('GRASS_TAPER_SHORT', () => GRASS_TAPER_SHORT, (v) => (GRASS_TAPER_SHORT = v), [0, 1], 0.05, 'tip taper of short/mown grass (relief + 3D blades)'),
-          tune('GRASS_TAPER_LONG', () => GRASS_TAPER_LONG, (v) => (GRASS_TAPER_LONG = v), [0, 1], 0.05, 'tip taper of long/rough grass (relief + 3D blades)'),
+          tune('GRASS_TAPER_SHORT', () => GRASS_TAPER_SHORT, (v) => (GRASS_TAPER_SHORT = v), [0, 1], 0.05, 'tip taper of short/mown grass '),
+          tune('GRASS_TAPER_LONG', () => GRASS_TAPER_LONG, (v) => (GRASS_TAPER_LONG = v), [0, 1], 0.05, 'tip taper of long/rough grass '),
           tune('GRASS_LIFT_M', () => GRASS_LIFT_M, (v) => (GRASS_LIFT_M = v), [0, 0.3], 0.005, 'grass turf lip above the pavement (m) — world rebuild'),
           tune('GRASS_EDGE_M', () => GRASS_EDGE_M, (v) => (GRASS_EDGE_M = v), [0.04, 0.6], 0.01, 'run of the grass edge face at the pavement (m)'),
-          tune('GRASS_CONTRAST', () => GRASS_CONTRAST, (v) => (GRASS_CONTRAST = v), [0, 2], 0.05, 'dark/light spread of the relief turf'),
-          tune('GRASS_ALIGN', () => GRASS_ALIGN, (v) => (GRASS_ALIGN = v), [0, 1], 0.05, 'turn the relief blades\u2019 faces to the driver'),
         ],
       },
       {
@@ -2625,23 +2411,16 @@ export const TUNE_TABS: TuneTab[] = [
           tune('GRASS_SAT', () => GRASS_SAT, (v) => (GRASS_SAT = v), [0, 2], 0.02),
           tune('GRASS_LIGHT', () => GRASS_LIGHT, (v) => (GRASS_LIGHT = v), [0.3, 2], 0.02),
           tune('GRASS_DRY_ADD', () => GRASS_DRY_ADD, (v) => (GRASS_DRY_ADD = v), [-1, 1], 0.02, 'straw on top of the season'),
-          tune('GRASS_WIND_STILL_BELOW', () => GRASS_WIND_STILL_BELOW, (v) => (GRASS_WIND_STILL_BELOW = v), [0, 40], 0.5, 'with blades on: above this speed (m/s) the cards replace them. 0 keeps the blades on'),
           tune('GRASS_TYPE', () => GRASS_TYPE, (v) => (GRASS_TYPE = v), [-1, 6], 1, '-1 from the bake (LANDFIRE ground class); 0 common 1 wheat 2 bermuda 3 coastal 4 annual 5 meadow 6 heath'),
         ],
       },
       {
         title: 'cards',
         keys: [
-          tune('GRASS_SPRITE_RADIUS', () => GRASS_SPRITE_RADIUS, (v) => (GRASS_SPRITE_RADIUS = v), [20, 1500], 10, 'clump cards out to here (m). The vegetation/ground switches are GRASS_MODE and GRASS_GROUND, in the grass tab'),
-          tune('GRASS_SPRITE_PER_M2', () => GRASS_SPRITE_PER_M2, (v) => (GRASS_SPRITE_PER_M2 = v), [0, 4], 0.05, 'cards/m² at 40 blades/m² and a ~0.6 m clump; the mown and rough density knobs, and a shorter clump, scale this up'),
-          tune('GRASS_SPRITE_FAR_DENSITY', () => GRASS_SPRITE_FAR_DENSITY, (v) => (GRASS_SPRITE_FAR_DENSITY = v), [0, 1], 0.05, 'share of cards kept at the far rim'),
+          tune('GRASS_SPRITE_RADIUS', () => GRASS_SPRITE_RADIUS, (v) => (GRASS_SPRITE_RADIUS = v), [20, 1500], 10, 'clump cards out to here (m).'),
           tune('GRASS_SPRITE_SCALE', () => GRASS_SPRITE_SCALE, (v) => (GRASS_SPRITE_SCALE = v), [0.3, 3], 0.05, 'height'),
           tune('GRASS_SPRITE_WIDTH', () => GRASS_SPRITE_WIDTH, (v) => (GRASS_SPRITE_WIDTH = v), [0.3, 3], 0.05, 'thickness'),
           tune('GRASS_SPRITE_LEAN', () => GRASS_SPRITE_LEAN, (v) => (GRASS_SPRITE_LEAN = v), [0, 1], 0.02),
-          tune('GRASS_TILES_PER_FRAME', () => GRASS_TILES_PER_FRAME, (v) => (GRASS_TILES_PER_FRAME = v), [1, 64], 1, 'ceiling on tiles generated per frame'),
-          tune('GRASS_MS_PER_FRAME', () => GRASS_MS_PER_FRAME, (v) => (GRASS_MS_PER_FRAME = v), [0.2, 12], 0.1, 'ms per frame spent generating them'),
-          tune('GRASS_FIELD_MS', () => GRASS_FIELD_MS, (v) => (GRASS_FIELD_MS = v), [0.2, 8], 0.1, 'ms per frame spent measuring the ground under the 3D blades'),
-          tune('GRASS_CACHE_SLACK', () => GRASS_CACHE_SLACK, (v) => (GRASS_CACHE_SLACK = v), [1, 4], 0.1, 'cached tiles as a multiple of the ring'),
         ],
       },
       {

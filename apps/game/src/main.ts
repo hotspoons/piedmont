@@ -919,7 +919,7 @@ perfHud.detail = () => {
   }
   if (site?.grass) {
     const g = site.grass.perf
-    rows.push(`grass gen ${avg('gen', g.genMs).toFixed(1)} · asm ${avg('asm', g.asmMs).toFixed(1)} ms · ${short(avg('gtris', g.triangles))} tris · pend ${g.pendingEmpty}`)
+rows.push(`grass ${avg('gen', g.ms).toFixed(1)} ms · ${short(avg('gtris', g.triangles))} tris · maps ${site.grass.counts.maps.join('/')}`)
   }
   if (splats.length) {
     let resident = 0, gauss = 0, mb = 0
@@ -4613,8 +4613,8 @@ function governFrame(cpuMs: number, budgetedMs: number): void {
   }
   const target = Math.max(1, T.STREAM_TARGET_MS)
   if (cpuMs > target) governor.over++
-  // what the builders could spend at full scale: the grass, the tree pump and one grading slice
-  const full = Math.max(1, T.GRASS_MS_PER_FRAME + T.TREE_PLANT_BUDGET_MS + T.STREAM_BUDGET_MS)
+  // what the builders could spend at full scale: the tree pump and one grading slice
+  const full = Math.max(1, T.TREE_PLANT_BUDGET_MS + T.STREAM_BUDGET_MS)
   const fixed = Math.max(0, cpuMs - budgetedMs)
   const headroom = target - fixed
   governor.headroom = headroom
@@ -5218,7 +5218,7 @@ function frame() {
   const cpuMs = performance.now() - cpu0
   // what the builders spent this frame: the grass, the tree pump, the off-frame slices
   const np = site?.nearPerf
-  governFrame(cpuMs + framePerf.offFrame, framePerf.offFrame + (np ? np.grass + np.treesPump : 0))
+  governFrame(cpuMs + framePerf.offFrame, framePerf.offFrame + (np ? np.treesPump : 0))
   if (perfHud.open) {
     const info = renderer.info
     perfMeter.frame(real * 1000, cpuMs, {
