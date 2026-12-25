@@ -27,6 +27,7 @@ tooling that never leaves this machine.
 | [three.js](https://threejs.org) | MIT | the renderer, and most of the engine's maths |
 | [postprocessing](https://github.com/pmndrs/postprocessing) | Zlib | bloom, SMAA and the effect composer behind the modern style |
 | [ez-tree](https://github.com/dgreenheck/ez-tree) | MIT | the method behind the game's plants: `apps/game/src/flora/treegen.ts` is a fork (licence text beside it in `LICENSE-ez-tree`) |
+| [slop-newyork](https://github.com/mrdoob/slop-newyork) by mrdoob | MIT, © 2026 Mr.doob | the way traffic thinks (`apps/game/src/game/traffic/drivers.ts` and `network.ts`, adapted; licence text beside them in `LICENSE-slop-newyork`), and the ideas behind the building windows, puddles, reflections and aerial haze in `apps/game/src/visuals/` |
 | [Heroicons](https://heroicons.com) | MIT | the game's interface icons. The package itself is dev-only; `scripts/heroicons.mjs` inlines the path data of the ~35 icons used into `apps/game/src/ui/icons.ts`, so what ships is that generated file, not the 1,300-icon package |
 | [Engine Simulator](https://github.com/ange-yaghi/engine-sim) — with [piranha](https://github.com/ange-yaghi/piranha) and [simple-2d-constraint-solver](https://github.com/ange-yaghi/simple-2d-constraint-solver) | MIT | the engine you hear in the game. Compiled to WebAssembly and shipped as `vendor/arcade/packages/enginesim/wasm/enginesim.wasm` — see below |
 

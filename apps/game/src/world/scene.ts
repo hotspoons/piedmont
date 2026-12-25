@@ -53,6 +53,7 @@ import { buildBarriers, buildFurniture, buildSidewalks, sidewalkCover } from './
 import { urbanIndex } from './streetsection'
 import { buildStreetKit } from './streetkit'
 import { hash01 } from '../visuals/pavement'
+import { signalClock } from './signalclock'
 import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBarsSteps, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { buildParkingSteps, parkingCover } from './parking'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
@@ -362,7 +363,7 @@ export interface Site {
    * are what a traffic plan needs to put cars in lanes and a race needs to lay a gate across the
    * road; a chain that has not been measured reports the road builder's own defaults.
    */
-  chains: () => { index: number; name: string; ref: string | null; length_m: number; lanes: number; twoWay: boolean; half: number; highway: string | null; at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 } }[]
+  chains: () => { index: number; /** the road's id in the bake: junctions name it by this */ id: string; name: string; ref: string | null; length_m: number; lanes: number; twoWay: boolean; half: number; urban: boolean; highway: string | null; at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 } }[]
   /** the terrain's texture, so the imagery toggle can swap it in and out */
   setImagery: (on: boolean) => void
   /** draw the terrain as a wireframe */
@@ -5304,6 +5305,7 @@ if (uLodOn > 0.5) {
         }
       }
       const m6 = performance.now()
+      signalClock.now = time * T.SIGNAL_RATE
       for (const tick of signalTicks) tick(time)
       gradeNear(eye, cone)
       const m7 = performance.now()
@@ -5522,8 +5524,8 @@ if (uLodOn > 0.5) {
       const mid = curveLen / 2
       const tg = segAt(mid)?.tags ?? {}
       return [
-        { index: 0, name: tg.name ?? 'spine', ref: tg.ref ?? null, length_m: curveLen, lanes: lanesAt(mid), twoWay: twoWayAt(mid), half: pavedHalfAt(mid), highway: tg.highway ?? null, at: spineAt },
-        ...branchAts.map((b, i) => ({ index: i + 1, name: b.name, ref: b.ref, length_m: b.len, lanes: b.lanes, twoWay: b.twoWay, half: b.half, highway: b.highway, at: b.at })),
+        { index: 0, id: String((manifest.spine as { id?: string } | undefined)?.id ?? manifest.slug), name: tg.name ?? 'spine', ref: tg.ref ?? null, length_m: curveLen, lanes: lanesAt(mid), twoWay: twoWayAt(mid), half: pavedHalfAt(mid), urban: urbanSpine, highway: tg.highway ?? null, at: spineAt },
+        ...branchAts.map((b, i) => ({ index: i + 1, id: String(branchRaw[i].br.id), name: b.name, ref: b.ref, length_m: b.len, lanes: b.lanes, twoWay: b.twoWay, half: b.half, urban: b.urban, highway: b.highway, at: b.at })),
       ]
     },
     /**

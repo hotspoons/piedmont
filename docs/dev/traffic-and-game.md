@@ -17,8 +17,11 @@ as that buys, capped. Programs reach it as `api.world` and `api.actors`.
 |---|---|
 | `game/world/zones.ts` | traffic zones: a polygon with a density (0 empty … 1 stationary, converted to vehicles per km per lane by `vehiclesPerKm`), an optional maximum to roll between, an obey rate and a speed factor. Separate from adjustment areas on purpose: a zone is a fact about a game, an adjustment about the world |
 | `game/traffic/trafficplan.ts` | pure: road chains + zones in, car placements out. Even spacing (1000 / density metres), jittered, not a Poisson draw, which clumps at low density and never packs at high |
-| `game/traffic/traffic.ts` | the driving: the **Intelligent Driver Model** (Treiber, Hennecke & Helbing) with a personality per driver drawn from a seed (desired speed, headway, compliance; 97% obey lights by default). A red light is a stationary virtual car at the stop line, so queues, shock waves and green-light platoons emerge |
-| `game/traffic/signals-ecs.ts` | signal controllers as entities: a fixed cycle by default; minimum green, clearance intervals, actuation and coordination are the opt-in vocabulary |
+| `game/traffic/network.ts` | pure: the roads and the junctions the bake found, joined into one network. Where each stop line is, which ways on there are, the curve a car drives through the junction, and which curves cross |
+| `game/traffic/drivers.ts` | pure: the driving. The **Intelligent Driver Model** (Treiber, Hennecke & Helbing) with a personality per driver; who may enter a junction (lights, stop signs, right of way, no stopping in the box); lane choice and lane changes (MOBIL); going round parked cars; turning round at a dead end. Adapted from [slop-newyork](https://github.com/mrdoob/slop-newyork) (MIT, licence beside it) |
+| `world/signalclock.ts` | what a traffic light shows and when. The lit lenses and the drivers both ask it, so nobody runs a red you can see |
+| `game/traffic/streetcar.ts` | the everyday car: the bodies parked at the kerb, finer near the eye, with turning wheels, running lights, brake lights and indicators |
+| `game/traffic/traffic.ts`, `signals-ecs.ts` | the ECS components, the seeded random numbers and the older signal vocabulary programs use |
 | `game/traffic/trafficsets.ts` | which vehicle builds a jam is made of, and in what shares |
 | `game/traffic/trafficlayer.ts` | the glue: per car an ECS entity (Transform, Vehicle, OnRoad, Driver), a position along a chain, a cloned model fitted to its chassis, and a kinematic body moved each frame so the player can hit it |
 
@@ -29,8 +32,17 @@ simplified model and are detached from the scene graph; model programs compile i
 as they load (`TrafficLayer.warm`).
 
 A level runs traffic when its `simulations` contains `{ kind: "traffic", set?, density?, max?, seed?, blind? }`
-(blind drivers brake for nobody: a pile-up). The `TRAFFIC_DENSITY` knob runs traffic in the plain
-viewer.
+(blind drivers brake for nobody: a pile-up).
+
+**Every other world has everyday traffic.** `TRAFFIC_ROAM` is cars per kilometre of lane within
+`TRAFFIC_ROAM_M` of the player, never more than `TRAFFIC_ROAM_MAX`; the same cars are put back out of
+sight ahead when they are left behind, so the count, and the cost, does not grow with the map. It needs
+nothing from a level: any world with roads and `manifest.intersections` has it. 0 turns it off.
+`TRAFFIC_DENSITY` lays a fixed density over the whole world instead.
+
+`test/drivers.test.ts` drives every kind of junction with several seeds and fails if two cars touch,
+if one touches a parked car, or if anybody is stuck. Use more than one seed: a gridlock depends on who
+meets whom.
 
 ## Levels
 

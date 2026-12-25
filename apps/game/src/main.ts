@@ -228,6 +228,10 @@ scene.add(skyDome.mesh)
 let site: Site | null = null
 /** the last TRAFFIC_DENSITY the tune surface saw, so a rebuild only happens when that knob moved */
 let lastDensityKnob = Number.NaN
+let lastRoamKnob = ''
+const roamKey = () => `${T.TRAFFIC_ROAM}|${T.TRAFFIC_ROAM_MAX}`
+/** are there cars about in a world whose level asks for none? */
+const anyTraffic = () => T.TRAFFIC_DENSITY > 0 || (T.TRAFFIC_ROAM > 0 && T.TRAFFIC_ROAM_MAX > 0)
 /**
  * The physics world, when `PHYS_ENABLED` is on — null otherwise, and null is the honest answer
  * rather than a live-looking object that simulates nothing (see physics.ts).
@@ -1304,7 +1308,7 @@ async function loadSite(slug: string) {
    */
   const levelId = url.param('level')
   const early = levelId && earlyLevel?.id === levelId ? earlyLevel : levelId ? await loadLevel(levelId).catch(() => null) : null
-  const trafficNeedsPhysics = !!early?.simulations?.some((x) => x.kind === 'traffic') || T.TRAFFIC_DENSITY > 0
+  const trafficNeedsPhysics = !!early?.simulations?.some((x) => x.kind === 'traffic') || anyTraffic()
   physics = await buildPhysics(site, {
     // `?phys=` first, then the player's own choice (Escape menu → Physics), then what the world
     // needs, then the world's PHYS_ENABLED knob (its tuning.json) — Rich, 2026-09-30: a world may
@@ -1740,8 +1744,9 @@ async function loadSite(slug: string) {
   }
   // a BARE world with the knob already on: the switch is a world setting, so bring traffic up
   // without waiting for the slider to move (a stage's own openLevel call has handled it above)
-  if (!level && !traffic && T.TRAFFIC_DENSITY > 0 && site) {
+  if (!level && !traffic && anyTraffic() && site) {
     lastDensityKnob = T.TRAFFIC_DENSITY
+    lastRoamKnob = roamKey()
     void buildTraffic({ kind: 'traffic' })
   }
   // after the level, so "now" wins over the level's saved clock and a pinned time wins over both
@@ -1932,7 +1937,7 @@ async function openLevel(id: string) {
    */
   const levelTraffic = lvl.simulations?.find((x) => x.kind === 'traffic') as TrafficSpec | undefined
   // the TRAFFIC_DENSITY knob can put traffic on the roads of ANY level, whether or not it asked
-  const wantTraffic = levelTraffic ?? (T.TRAFFIC_DENSITY > 0 ? ({ kind: 'traffic' } as TrafficSpec) : undefined)
+  const wantTraffic = levelTraffic ?? (anyTraffic() ? ({ kind: 'traffic' } as TrafficSpec) : undefined)
   if (wantTraffic) await buildTraffic(wantTraffic)
   else {
     traffic?.dispose()
@@ -2029,10 +2034,11 @@ async function buildTraffic(want: TrafficSpec): Promise<void> {
     if (c.glass) sfx.play('crash.glass', { at: ev.at, gain: 0.6, scopes: [ev.sounds] })
   })
   try {
-    const n = await traffic.load(site.manifest.slug, want)
-    status(`traffic: ${n} cars`)
+    const n = await traffic.load(site.manifest.slug, want, camera.position)
+    // cars going about their day are not news
+    if (!traffic.roaming) status(`traffic: ${n} cars`)
     for (const p of traffic.problems) toast(`traffic: ${p}`, 'warn', 6000)
-    if (!n) toast(`${level?.id ?? 'level'}: traffic asked for, but no zone or density put a car anywhere`, 'warn', 6000)
+    if (!n && !traffic.roaming) toast(`${level?.id ?? 'level'}: traffic asked for, but no zone or density put a car anywhere`, 'warn', 6000)
   } catch (e) {
     toast(`traffic: ${String((e as Error).message ?? e)}`, 'warn', 8000)
   }
@@ -3970,6 +3976,14 @@ function onTuneChange() {
   sfx.refreshGain()
   // TRAFFIC_DENSITY is a switch as well as a level: raised on a world with no traffic simulation,
   // it builds one on the spot. Lowering it, or nudging any other knob, leaves the layer alone.
+  if (roamKey() !== lastRoamKnob && site) {
+    // everyday traffic is counted when it is made: more or fewer cars is a new lot of them
+    lastRoamKnob = roamKey()
+    if (traffic?.roaming || !traffic) {
+      if (anyTraffic()) void buildTraffic((level?.simulations?.find((x) => x.kind === 'traffic') as TrafficSpec | undefined) ?? { kind: 'traffic' })
+      else { traffic?.dispose(); traffic = null }
+    }
+  }
   if (T.TRAFFIC_DENSITY !== lastDensityKnob) {
     lastDensityKnob = T.TRAFFIC_DENSITY
     // the level is optional: a bare world (no stage opened) still has roads, and the knob is meant

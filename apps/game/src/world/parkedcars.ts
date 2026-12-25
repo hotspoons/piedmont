@@ -10,7 +10,7 @@ import * as THREE from 'three'
 import { COUPE, SEDAN, SUV, buildCar, buildWheel, type CarPart, type CarSpec } from './carloft'
 
 /** world metres; `yaw` turns the nose (+x) about up, as three does */
-export interface ParkedSpot { x: number; y: number; z: number; yaw: number; pitch?: number; roll?: number; seed: number }
+export interface ParkedSpot { x: number; y: number; z: number; yaw: number; pitch?: number; roll?: number; seed: number; /** at a kerb: the road's id in the bake, metres along it as drawn, metres right of its line */ kerb?: { road: string; s: number; o: number } }
 
 const KINDS: { spec: CarSpec; share: number; name: string }[] = [
   { spec: SEDAN, share: 0.44, name: 'sedan' }, { spec: SUV, share: 0.94, name: 'suv' }, { spec: COUPE, share: 1, name: 'coupe' },
@@ -31,7 +31,7 @@ const PART: Record<CarPart, { c: [number, number, number]; rough: number; metal:
   plate: { c: [0.6, 0.62, 0.6], rough: 0.6, metal: 0, paint: 0 },
 }
 
-function whole(spec: CarSpec, detail: number): THREE.BufferGeometry {
+function whole(spec: CarSpec, detail: number, wheels = true): THREE.BufferGeometry {
   const m = buildCar(spec, detail)
   const pos: number[] = [], norm: number[] = [], col: number[] = [], fin: number[] = [], idx: number[] = []
   for (const [part, list] of Object.entries(m.parts) as [CarPart, Uint32Array][]) {
@@ -51,7 +51,7 @@ function whole(spec: CarSpec, detail: number): THREE.BufferGeometry {
     }
   }
   const w = buildWheel(spec.wheelR, 0.23, detail)
-  for (const x of [spec.axleF, spec.axleR]) for (const s of [-1, 1]) {
+  if (wheels) for (const x of [spec.axleF, spec.axleR]) for (const s of [-1, 1]) {
     const base = pos.length / 3
     for (let i = 0; i < w.pos.length; i += 3) {
       pos.push(w.pos[i] + x, w.pos[i + 1] + spec.wheelR, w.pos[i + 2] + s * (spec.halfW - 0.15))
@@ -74,7 +74,7 @@ const DETAIL = [0.35, 0.2, 0.05]
 let shapes: THREE.BufferGeometry[][] | null = null
 let material: THREE.MeshStandardMaterial | null = null
 
-function carMaterial(): THREE.MeshStandardMaterial {
+export function carMaterial(): THREE.MeshStandardMaterial {
   if (material) return material
   material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.3 })
   material.name = 'parked-car'
@@ -98,7 +98,7 @@ function carMaterial(): THREE.MeshStandardMaterial {
  */
 let shadeMat: THREE.MeshBasicMaterial | null = null
 let shadeGeo: THREE.PlaneGeometry | null = null
-function underneath(): [THREE.PlaneGeometry, THREE.MeshBasicMaterial] {
+export function underneath(): [THREE.PlaneGeometry, THREE.MeshBasicMaterial] {
   if (!shadeGeo) { shadeGeo = new THREE.PlaneGeometry(5.5, 2.75); shadeGeo.rotateX(-Math.PI / 2); shadeGeo.translate(0, 0.025, 0) }
   if (!shadeMat) {
     shadeMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
@@ -112,6 +112,54 @@ function underneath(): [THREE.PlaneGeometry, THREE.MeshBasicMaterial] {
     shadeMat.customProgramCacheKey = () => 'parked-car-shade'
   }
   return [shadeGeo, shadeMat]
+}
+
+/** what somebody drives, from two random numbers: which body, and its paint */
+export function carKind(u: number, w: number): { kind: number; paint: number; spec: CarSpec } {
+  const kind = KINDS.findIndex((x) => u < x.share)
+  return { kind, paint: PAINTS.find(([, share]) => w < share)![0], spec: KINDS[kind].spec }
+}
+/** the body of that car in its paint, with or without its wheels */
+export function carGeometry(kind: number, detail: number, paint: number, wheels: boolean): THREE.BufferGeometry {
+  const g = whole(KINDS[kind].spec, detail, wheels), c = new THREE.Color(paint), col = g.getAttribute('color'), fin = g.getAttribute('finish')
+  for (let i = 0; i < col.count; i++) if (fin.getX(i) > 0.5) col.setXYZ(i, col.getX(i) * c.r, col.getY(i) * c.g, col.getZ(i) * c.b)
+  return g
+}
+const axles = new Map<number, THREE.BufferGeometry>()
+/** the two wheels of an axle, about the axle */
+export function carWheels(kind: number): THREE.BufferGeometry {
+  let g = axles.get(kind)
+  if (g) return g
+  const { spec } = KINDS[kind], w = buildWheel(spec.wheelR, 0.23, 0.65), n = w.pos.length / 3
+  g = new THREE.BufferGeometry()
+  const twice = (a: Float32Array, z = 0) => { const o = new Float32Array(a.length * 2); o.set(a); o.set(a, a.length); if (z) for (let i = 0; i < n; i++) { o[i * 3 + 2] -= z; o[(n + i) * 3 + 2] += z } return new THREE.BufferAttribute(o, 3) }
+  g.setAttribute('position', twice(w.pos, spec.halfW - 0.15))
+  g.setAttribute('normal', twice(w.norm))
+  g.setAttribute('color', twice(w.col))
+  const fin = new Float32Array(n * 6)
+  for (let i = 0; i < n * 2; i++) fin.set([0, 0.55, 0.2], i * 3)
+  g.setAttribute('finish', new THREE.BufferAttribute(fin, 3))
+  g.setIndex([...w.idx, ...Array.from(w.idx, (v) => v + n)])
+  axles.set(kind, g)
+  return g
+}
+/** its lamps as shapes of their own, a hair proud of the body: what glows when they are lit */
+export function carLamps(kind: number): Record<'head' | 'tail' | 'left' | 'right', THREE.BufferGeometry> {
+  const { spec } = KINDS[kind], m = buildCar(spec, 0.65)
+  const shape = (lists: (Uint32Array | undefined)[], keep: (z: number) => boolean) => {
+    const pos: number[] = []
+    for (const list of lists) for (let t = 0; list && t < list.length; t += 3) {
+      const v = [list[t], list[t + 1], list[t + 2]]
+      if (!keep((m.pos[v[0] * 3 + 2] + m.pos[v[1] * 3 + 2] + m.pos[v[2] * 3 + 2]) / 3)) continue
+      for (const i of v) for (let k = 0; k < 3; k++) pos.push(m.pos[i * 3 + k] + m.norm[i * 3 + k] * 0.006)
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    return g
+  }
+  const { head, tail } = m.parts, out = spec.halfW * 0.78
+  // the outer end of each lamp is the indicator; +z is the right
+  return { head: shape([head], (z) => Math.abs(z) < out), tail: shape([tail], (z) => Math.abs(z) < out), left: shape([head, tail], (z) => z < -out), right: shape([head, tail], (z) => z > out) }
 }
 
 interface Held { group: THREE.Group; levels: THREE.Object3D[][]; x: number; z: number; r: number; level: number; under: THREE.Object3D | null; spots: ParkedSpot[] }
@@ -160,7 +208,22 @@ export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
   h.under = under
   group.add(under)
   held.add(h)
+  alongMemo = null
   return group
+}
+
+/** who is parked along each road, for those driving by (game/traffic). A new object whenever that changes */
+let alongMemo: Map<string, { s: number; o: number }[]> | null = null
+export function parkedAlong(): Map<string, { s: number; o: number }[]> {
+  for (const h of held) if (!h.group.parent) { held.delete(h); alongMemo = null }
+  if (alongMemo) return alongMemo
+  alongMemo = new Map()
+  for (const h of held) for (const { kerb } of h.spots) {
+    if (!kerb) continue
+    const l = alongMemo.get(kerb.road)
+    if (l) l.push(kerb); else alongMemo.set(kerb.road, [kerb])
+  }
+  return alongMemo
 }
 
 /** Is one of them standing within `m` of here? The player is not put down inside a parked car. */
@@ -175,7 +238,7 @@ export function parkedNear(x: number, z: number, m: number): boolean {
 /** Once a frame: each group at the level its distance asks for, and nothing for a group that has gone. */
 export function tickParkedCars(x: number, z: number): void {
   for (const h of held) {
-    if (!h.group.parent) { held.delete(h); continue }
+    if (!h.group.parent) { held.delete(h); alongMemo = null; continue }
     const d = Math.hypot(x - h.x, z - h.z) - h.r
     let level = 0
     // a level is kept a little past its end, so standing on the line does not flicker
@@ -228,14 +291,19 @@ export function kerbSpots(r: KerbRoad, env: KerbEnv, s0: number, s1: number, sha
   const out: ParkedSpot[] = []
   const no = r.fact?.noParking ?? []
   if (no.includes('both')) return []
+  // where cars on both sides would leave one lane between them, people keep to one side of the street
+  let h = 0
+  for (const ch of r.id) h = (h * 31 + ch.charCodeAt(0)) | 0
+  const mine = h & 1 ? 1 : -1, sole = no.includes(mine < 0 ? 'left' : 'right') ? -mine : mine
   for (let n = Math.ceil(s0 / BAY); n * BAY < s1; n++) {
     const s = n * BAY
     if (s < 12 || s > r.len - 12 || env.skip?.(s) || r.junctions.some((j) => Math.abs(j - s) < 15)) continue
     for (const side of [-1, 1]) {
       if (no.includes(side < 0 ? 'left' : 'right')) continue
       const seed = frac(Math.sin(n * 12.9898 + side * 4.1 + r.len * 0.731 + r.id.length * 3.3) * 43758.5453)
-      if (seed > full) continue
       const half = r.half(s)
+      if (half < 5 && side !== sole) continue
+      if (seed > (half < 5 ? full * 2 : full)) continue
       if (half < (r.urban ? 5 : 3.6)) continue
       const { pos, dir } = r.at(s)
       const l = Math.hypot(dir.x, dir.z) || 1
@@ -255,7 +323,7 @@ export function kerbSpots(r: KerbRoad, env: KerbEnv, s0: number, s1: number, sha
       if (y === null || yn === null || yt === null || Math.abs(y - pos.y) > 1.5) continue
       // keep right: the nose points the way that side drives
       const nx = dx * side, nz = dz * side
-      out.push({ x, y: (yn + yt) / 2 + 0.01, z, yaw: Math.atan2(-nz, nx) + (u - 0.5) * 0.03, pitch: Math.atan2(yn - yt, 2.8), seed: frac(seed * 577.3) })
+      out.push({ x, y: (yn + yt) / 2 + 0.01, z, yaw: Math.atan2(-nz, nx) + (u - 0.5) * 0.03, pitch: Math.atan2(yn - yt, 2.8), seed: frac(seed * 577.3), kerb: { road: r.id, s: s + (u - 0.5) * 0.7, o } })
     }
   }
   return out

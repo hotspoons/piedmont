@@ -38,20 +38,11 @@ export function paint(color = 0xf4f4f0): THREE.Material {
 }
 import { SIGNAL_LENS_Y, signalLensOffsets, type FurnitureResult } from './furniture'
 import { drain } from './budget'
+import { signalAt, signalPlan, type SignalPlan } from './signalclock'
 import type { Manifest } from './site'
 import * as T from '../tuning'
 
 const toWorld = (x: number, y: number) => new THREE.Vector3(x, 0, -y)
-
-/** stable small offset per junction, so they do not all switch together */
-function hashOffset(id: string): number {
-  let h = 2166136261
-  for (let i = 0; i < id.length; i++) {
-    h ^= id.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return ((h >>> 0) % 100000) / 100000
-}
 
 export interface SignalsResult {
   group: THREE.Group
@@ -59,8 +50,6 @@ export interface SignalsResult {
   /** advance the clock; `t` is seconds and must be wall-clock, not a frame count */
   tick: (t: number) => void
 }
-
-type Phase = { arms: number[]; green_s: number; amber_s: number; all_red_s: number; superior: boolean }
 
 /**
  * The lit lenses, and the clock that drives them.
@@ -74,22 +63,13 @@ export function buildSignals(manifest: Manifest, placed: FurnitureResult['placed
   group.name = 'signals'
   const counts = { junctions: 0, lit: 0, masts: 0, phases: 0 }
   const model = manifest.intersections?.list ?? []
-  const byId = new Map<string, { phases: Phase[]; cycle: number; offset: number }>()
+  const byId = new Map<string, SignalPlan>()
   for (const X of model) {
-    if (X.control !== 'signals' || !X.phases?.length) continue
-    // durations are knobs, so the bake's numbers are a default and Rich can drive them
-    const phases: Phase[] = X.phases.map((p) => ({
-      arms: p.arms,
-      green_s: X.phases.length > 2 ? T.SIGNAL_GREEN_RR : p.superior ? T.SIGNAL_GREEN_MAJOR : T.SIGNAL_GREEN_MINOR,
-      amber_s: T.SIGNAL_AMBER,
-      all_red_s: T.SIGNAL_ALL_RED,
-      superior: p.superior,
-    }))
-    const cycle = phases.reduce((s, p) => s + p.green_s + p.amber_s + p.all_red_s, 0)
-    if (cycle <= 0) continue
-    byId.set(X.id, { phases, cycle, offset: hashOffset(X.id) * cycle })
+    const plan = signalPlan(X)
+    if (!plan) continue
+    byId.set(X.id, plan)
     counts.junctions++
-    counts.phases += phases.length
+    counts.phases += plan.phases.length
   }
   if (!byId.size) return { group, counts, tick: () => {} }
 
@@ -138,20 +118,9 @@ export function buildSignals(manifest: Manifest, placed: FurnitureResult['placed
   const c = new THREE.Color()
   const tick = (t: number) => {
     for (let i = 0; i < items.length; i += 3) {
-      const it = items[i]
-      const J = byId.get(it.x)!
-      let u = (t * T.SIGNAL_RATE + J.offset) % J.cycle
-      // which phase owns the clock right now, and what is this arm's aspect?
-      let showing = 0 // 0 red, 1 amber, 2 green
-      for (let pi = 0; pi < J.phases.length; pi++) {
-        const P = J.phases[pi]
-        const span = P.green_s + P.amber_s + P.all_red_s
-        if (u < span) {
-          if (pi === it.phase) showing = u < P.green_s ? 2 : u < P.green_s + P.amber_s ? 1 : 0
-          break
-        }
-        u -= span
-      }
+      const it = items[i], at = signalAt(byId.get(it.x)!, t * T.SIGNAL_RATE)
+      // 0 red, 1 amber, 2 green
+      const showing = at.phase !== it.phase || at.light === 'red' ? 0 : at.light === 'amber' ? 1 : 2
       for (let li = 0; li < 3; li++) {
         c.copy(showing === 2 - li ? LIT[li] : dark)
         mesh.setColorAt(i + li, c)

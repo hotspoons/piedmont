@@ -97,8 +97,10 @@ export class PlantImpostors {
 
   constructor(renderer: THREE.WebGLRenderer, sources: ImpostorSource[], capacity: number, cell = 256) {
     this.renderer = renderer
-    this.cell = cell
     this.rows = sources.length
+    // a city has more kinds of tree than a chip may have rows: a smaller picture of each, not a sheet it refuses
+    const most = renderer.capabilities.maxTextureSize
+    this.cell = cell = Math.min(cell, Math.floor(most / (1.5 * Math.max(1, this.rows)) / 16) * 16, Math.floor(most / YAWS / 16) * 16)
     // no colour space on the target: these are numbers
     this.target = new THREE.WebGLRenderTarget(cell * YAWS, cell * 1.5 * this.rows, { count: 2, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 2 })
     this.own = {

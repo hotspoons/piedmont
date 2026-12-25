@@ -262,6 +262,13 @@ export let TRAFFIC_MAX = 600
  * Live: changing it re-plans and respawns the cars within a fraction of a second, no level reload.
  */
 export let TRAFFIC_DENSITY = 0
+/**
+ * EVERYDAY TRAFFIC, where no level asked for any: cars a kilometre of lane, within `TRAFFIC_ROAM_M` of the
+ * player and never more than `TRAFFIC_ROAM_MAX`. A quiet street carries a third of it. 0 = empty roads.
+ */
+export let TRAFFIC_ROAM = 7
+export let TRAFFIC_ROAM_M = 520
+export let TRAFFIC_ROAM_MAX = 90
 /** traffic cars further than this from the eye are simulated but not drawn (m) */
 export let TRAFFIC_DRAW_M = 700
 /** m from the player a car that ran off its road may come back at. Closer is a car from thin air */
@@ -2572,6 +2579,8 @@ export const TUNE_TABS: TuneTab[] = [
       {
         title: 'traffic',
         keys: [
+          tune('TRAFFIC_ROAM', () => TRAFFIC_ROAM, (v) => (TRAFFIC_ROAM = v), [0, 30], 1, 'everyday traffic where no level asks for any: cars a kilometre of lane round you. 0 = empty roads'),
+          tune('TRAFFIC_ROAM_MAX', () => TRAFFIC_ROAM_MAX, (v) => (TRAFFIC_ROAM_MAX = v), [0, 300], 10, 'and never more than this many'),
           tune('TRAFFIC_DENSITY', () => TRAFFIC_DENSITY, (v) => (TRAFFIC_DENSITY = v), [0, 1], 0.05, 'traffic on all roads: a world-wide density under the painted zones. 0 lets the level decide; >0 overrides it and puts cars everywhere, live'),
           tune('TRAFFIC_MAX', () => TRAFFIC_MAX, (v) => (TRAFFIC_MAX = v), [0, 2000], 10, 'cap on traffic cars (reload the level)'),
           tune('TRAFFIC_WAKE_NS', () => TRAFFIC_WAKE_NS, (v) => (TRAFFIC_WAKE_NS = v), [200, 20000], 100, 'a hit harder than this (N·s) knocks a traffic car loose (weapons and blasts; a physics contact is graded by Δv, below)'),
