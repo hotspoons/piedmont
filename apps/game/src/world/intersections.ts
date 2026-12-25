@@ -37,6 +37,7 @@ export function paint(color = 0xf4f4f0): THREE.Material {
   return m
 }
 import { SIGNAL_LENS_Y, signalLensOffsets, type FurnitureResult } from './furniture'
+import { drain } from './budget'
 import type { Manifest } from './site'
 import * as T from '../tuning'
 
@@ -185,13 +186,15 @@ export interface BarsResult {
  * sampler said 53.6 m where the asphalt mesh sat at 54.12, and every bar drawn at ground + 0.05
  * was buried 0.4 m under the pavement while its counts read as fine. Paint goes on the road.
  */
-export function buildStopBars(
+/** Every bar in one call. */
+export const buildStopBars = (...a: Parameters<typeof buildStopBarsSteps>): BarsResult => drain(buildStopBarsSteps(...a))
+export function* buildStopBarsSteps(
   manifest: Manifest,
   roadAt: (x: number, z: number) => number | null,
   edgeDistance: (x: number, z: number) => number,
   info: LaneInfoMap = new Map(),
   legs?: Legs,
-): BarsResult {
+): Generator<void, BarsResult> {
   const group = new THREE.Group()
   group.name = 'stopbars'
   const counts = { bars: 0, metres: 0, clipped: 0, noRoad: 0 }
@@ -203,6 +206,7 @@ export function buildStopBars(
   const pos: number[] = []
   const idx: number[] = []
   for (const b0 of bars) {
+    yield
     const X = b0.x_id != null ? byId.get(b0.x_id) : undefined
     if (X && b0.arm != null && legs?.oneway.has(X.approaches[b0.arm]?.road) && X.approaches[b0.arm].sgn < 0) continue // against the traffic
     const at = X && b0.arm != null && X.approaches[b0.arm] ? legs?.leg(X.approaches[b0.arm], X.control === 'signals' ? BAR_BACK.walk : BAR_BACK.bare) : null

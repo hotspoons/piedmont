@@ -196,6 +196,7 @@ export interface KerbRoad {
   half: (s: number) => number
   off: (s: number) => number
   highway: string | null
+  name?: string | null
   urban: boolean
   kerbed: boolean
   fact?: { noParking?: ('both' | 'left' | 'right')[] }
@@ -221,6 +222,8 @@ export function kerbSpots(r: KerbRoad, env: KerbEnv, s0: number, s1: number, sha
   const hw = r.highway ?? ''
   const local = /^(residential|living_street|unclassified)$/.test(hw)
   if (!r.kerbed || !(local || (r.urban && /^(tertiary|secondary|primary)$/.test(hw)))) return []
+  // a road that goes somewhere, whatever OSM calls it: a double yellow and nobody at the kerb
+  if (!r.urban && (r.len > 1200 || (r.len > 600 && /\b(road|highway|parkway|pike|boulevard)$/i.test(r.name ?? '')))) return []
   const full = (r.urban ? 0.66 : 0.07) * share
   const out: ParkedSpot[] = []
   const no = r.fact?.noParking ?? []

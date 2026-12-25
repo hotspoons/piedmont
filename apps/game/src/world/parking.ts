@@ -15,7 +15,8 @@ import type { Manifest } from './site'
 import { hash01, pavementMaterial } from '../visuals/pavement'
 import { injectPaintWear } from '../visuals/paintwear'
 import { chainCompile } from '../visuals/shading'
-import { layoutLot } from './parkinglayout'
+import { layoutLotSteps } from './parkinglayout'
+import { drain } from './budget'
 import { buildParkedCars, type ParkedSpot } from './parkedcars'
 import { buildLotLamps, planLotLamps, type LotLamp } from './lotlamps'
 import type { Lamp } from '../visuals/lightgrid'
@@ -97,7 +98,7 @@ function ringArea(poly: Pt[]): number {
  * in x/z and the height comes afterwards, per vertex, from the ground — a lot on a slope is still
  * a flat plane in OSM and very much is not one on the site.
  */
-function lotGeometry(ring: Pt[], holes: Pt[][], groundAt: (x: number, z: number) => number | null, fallbackY: number): THREE.BufferGeometry | null {
+function* lotGeometry(ring: Pt[], holes: Pt[][], groundAt: (x: number, z: number) => number | null, fallbackY: number): Generator<void, THREE.BufferGeometry | null> {
   if (ring.length < 3) return null
   const shape = new THREE.Shape(ring.map(([x, z]) => new THREE.Vector2(x, z)))
   for (const h of holes) {
@@ -122,6 +123,7 @@ function lotGeometry(ring: Pt[], holes: Pt[][], groundAt: (x: number, z: number)
   const n = fine.xz.length / 2
   const arr = new Float32Array(n * 3)
   for (let i = 0; i < n; i++) {
+    if (i % 24 === 0) yield
     const x = fine.xz[i * 2]
     const z = fine.xz[i * 2 + 1]
     arr[i * 3] = x
@@ -286,7 +288,9 @@ export function parkingCover(manifest: Pick<Manifest, 'parking'>, margin = 0.5):
 /** a roof or a basement is not ground to pave */
 const isPaved = (kind: string) => kind !== 'multi-storey' && kind !== 'underground' && kind !== 'rooftop'
 
-export function buildParking(
+/** Every lot in one call. */
+export const buildParking = (...a: Parameters<typeof buildParkingSteps>): ParkingResult => drain(buildParkingSteps(...a))
+export function* buildParkingSteps(
   manifest: Manifest,
   groundAt: (x: number, z: number) => number | null,
   edgeDistance: (x: number, z: number) => number,
@@ -298,7 +302,7 @@ export function buildParking(
   carriagewayDistance: (x: number, z: number) => number = edgeDistance,
   /** is there a building within `pad` metres? the accessible bays go by the door */
   nearBuilding: (x: number, z: number, pad: number) => boolean = () => false,
-): ParkingResult {
+): Generator<void, ParkingResult> {
   const group = new THREE.Group()
   group.name = 'parking'
   const counts = { lots: 0, stalls: 0, skippedOnRoad: 0, skippedKind: 0, islands: 0, accessible: 0, stops: 0, cars: 0 }
@@ -379,6 +383,7 @@ export function buildParking(
     let samples = 0
     const gstep = Math.max(2, Math.min(12, Math.hypot(x1 - x0, z1 - z0) / 12))
     for (let x = x0; x <= x1; x += gstep) {
+      yield
       for (let z = z0; z <= z1; z += gstep) {
         if (!inside(ring, x, z)) continue
         samples++
@@ -391,7 +396,7 @@ export function buildParking(
     }
 
     const holes: Pt[][] = (lot.holes ?? []).map((h) => h.map(([x, y]) => [x, -y] as Pt))
-    const geo = lotGeometry(ring, holes, surfaceAt, lot.z)
+    const geo = yield* lotGeometry(ring, holes, surfaceAt, lot.z)
     if (!geo) continue
     let lx = 1, lz = 0, longest = 0
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -428,23 +433,37 @@ export function buildParking(
       return (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 < r * r
     })
     if (ringArea(ring) < T.PARKING_MIN_GRID_M2) continue
-    const fit = (kept: (x: number, z: number) => boolean) => layoutLot(ring, holes, {
+    // The layout tries two dozen ways to lay the rows over the same ground and asks of every bay, each
+    // time, how far the street is. That answer does not change: kept by half metres it is asked once.
+    // And most of a lot is nowhere near a street: a point four metres clear answers for all round it.
+    const taken = new Map<number, boolean>(), clear = new Map<number, boolean>()
+    const offLimits = (x: number, z: number) => {
+      const ci = Math.round((x - x0) / 4), cj = Math.round((z - z0) / 4), c = ci * 65536 + cj
+      let far = clear.get(c)
+      if (far === undefined) { const qx = x0 + ci * 4, qz = z0 + cj * 4; clear.set(c, (far = carriagewayDistance(qx, qz) > 4.5 && !nearBuilding(qx, qz, 4.5))) }
+      if (far) return false
+      const i = Math.round((x - x0) * 2), j = Math.round((z - z0) * 2), k = i * 65536 + j
+      let t = taken.get(k)
+      if (t === undefined) { const qx = x0 + i / 2, qz = z0 + j / 2; taken.set(k, (t = carriagewayDistance(qx, qz) < 0.75 || nearBuilding(qx, qz, 1))) }
+      return t
+    }
+    const fit = (kept: (x: number, z: number) => boolean) => layoutLotSteps(ring, holes, {
       w: W, d: D, aisle: T.PARKING_AISLE_W, islandM2: T.PARKING_ISLAND_M2,
-      blocked: (x, z) => kept(x, z) || carriagewayDistance(x, z) < 0.6 || nearBuilding(x, z, 1),
+      blocked: (x, z) => kept(x, z) || offLimits(x, z),
       ways: segs.map(([ax, az, bx, bz]) => [[ax, az], [bx, bz]]),
     })
     // The mapped ways are kept clear while the rows can live with them. Hand-drawn aisles that agree
     // with no regular module would leave half the lot bare; then the lot's own rows make the aisles.
-    const free = segs.length ? fit(() => false) : null
-    let plan = fit((x, z) => onWay(x, z, true))
-    if (free && plan.bays.length < 0.65 * free.bays.length) plan = fit((x, z) => onWay(x, z, false))
+    const free = segs.length ? yield* fit(() => false) : null
+    let plan = yield* fit((x, z) => onWay(x, z, true))
+    if (free && plan.bays.length < 0.65 * free.bays.length) plan = yield* fit((x, z) => onWay(x, z, false))
     if (free && plan.bays.length < 0.65 * free.bays.length) plan = free
     counts.stalls += plan.bays.length
-    for (const l of plan.lines) draw(...l)
+    for (const [i, l] of plan.lines.entries()) { draw(...l); if (i % 16 === 15) yield }
     // the accessible bays: by the building, one in twenty-five, each with the hatched strip beside it
     const want = plan.bays.length >= 8 ? Math.min(8, Math.ceil(plan.bays.length / 25)) : 0
     let from = -1
-    for (const pad of [6, 12, 20, 31]) if (want && from < 0) from = plan.bays.findIndex((b) => nearBuilding(b.x, b.z, pad))
+    for (const pad of [6, 12, 20, 31]) { yield; if (want && from < 0) from = plan.bays.findIndex((b) => nearBuilding(b.x, b.z, pad)) }
     if (want && from < 0) from = 0
     const special = new Set<number>()
     if (want) for (let i = from; i < plan.bays.length && special.size < want * 2; i++) special.add(i)
@@ -469,11 +488,12 @@ export function buildParking(
     // WHO IS PARKED. A lot has a level of business of its own, and it fills from the door outwards.
     if (T.PARKED_CARS > 0) {
       const busy = (0.22 + 0.4 * hash01(`busy:${cx.toFixed(0)},${cz.toFixed(0)}`)) * T.PARKED_CARS
-      plan.bays.forEach((b, i) => {
+      for (const [i, b] of plan.bays.entries()) {
+        if (i % 8 === 7) yield
         const hatched = special.has(i) && [...special].indexOf(i) % 2 === 1
         const h = hash01(`car:${b.x.toFixed(1)},${b.z.toFixed(1)}`)
         const door = nearBuilding(b.x, b.z, 14) ? 1.5 : nearBuilding(b.x, b.z, 31) ? 1.2 : 0.8
-        if (hatched || h > busy * door * (special.has(i) ? 0.5 : 1)) return
+        if (hatched || h > busy * door * (special.has(i) ? 0.5 : 1)) continue
         const u = hash01(`car2:${b.x.toFixed(1)},${b.z.toFixed(1)}`)
         // one in five backs in; nobody is quite square to the lines
         const way = u < 0.2 ? -1 : 1, nx = b.dx * way, nz = b.dz * way
@@ -485,20 +505,23 @@ export function buildParking(
         // the right side of the car is (-nz, nx); a positive roll puts it down
         list.push({ x, y: (yn + yt) / 2, z, yaw: Math.atan2(-nz, nx) + (((u * 13) % 1) - 0.5) * 0.05, pitch: Math.atan2(yn - yt, 2.8), roll: Math.atan2(yl - yr, 1.6), seed: (h * 977.3 + u) % 1 })
         counts.cars++
-      })
+      }
     }
     // a wheel stop where a bay runs up to a building, a walk or a fence and not to another bay
-    if (plan.bays.length <= 400) plan.bays.forEach((b, i) => {
-      if (!b.open || (special.has(i) && [...special].indexOf(i) % 2)) return
+    if (plan.bays.length <= 400) for (const [i, b] of plan.bays.entries()) {
+      if (i % 16 === 15) yield
+      if (!b.open || (special.has(i) && [...special].indexOf(i) % 2)) continue
       const v = D / 2 - 0.65, pts = [[-0.85, -0.08], [0.85, -0.08], [0.85, 0.08], [-0.85, 0.08]].map(([u, w]): Pt => [b.x + plan.ux * u + b.dx * (v + w), b.z + plan.uz * u + b.dz * (v + w)])
       const o = outward(pts)
       slab(solid, o, o.map(([x, z]) => yAt(x, z)), 0.11, CONCRETE)
       counts.stops++
-    })
+    }
+    yield
     const lit = planLotLamps(plan, { w: W, d: D }, (x, z) => carriagewayDistance(x, z) > 1 && !nearBuilding(x, z, 1.2))
     for (const l of lit) poles.push({ ...l, y: yAt(l.x, l.z) })
     const hasPole = new Set(lit.map((l) => l.island))
     for (const [i, s] of plan.islands.entries()) {
+      if (i % 8 === 7) yield
       // rounded at the corners, kerb first and the bed inside it
       const ring = (a: number, b: number): Pt[] => {
         const r = Math.min(0.7, a, b), out: Pt[] = []
@@ -525,6 +548,7 @@ export function buildParking(
     const aRoad: number[] = [], aLane: number[] = []
     for (const lot of surf) {
       if (lot.cls !== cls) continue
+      yield
       const gp = lot.geo.getAttribute('position') as THREE.BufferAttribute
       const gn = lot.geo.getAttribute('normal') as THREE.BufferAttribute
       const base = pos.length / 3
@@ -556,6 +580,7 @@ export function buildParking(
     mesh.receiveShadow = true
     group.add(mesh)
   }
+  yield
   if (paint.pos.length) {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(paint.pos, 3))
@@ -568,6 +593,7 @@ export function buildParking(
     mesh.renderOrder = 1
     group.add(mesh)
   }
+  yield
   if (solid.pos.length) {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(solid.pos, 3))
@@ -579,7 +605,7 @@ export function buildParking(
     mesh.receiveShadow = true
     group.add(mesh)
   }
-  for (const spots of parked.values()) { const cars = buildParkedCars(spots); if (cars) group.add(cars) }
+  for (const spots of parked.values()) { yield; const cars = buildParkedCars(spots); if (cars) group.add(cars) }
   const light = buildLotLamps(poles)
   if (light.meshes.length) group.add(...light.meshes)
   return { group, counts, trees, lamps: light.lamps }

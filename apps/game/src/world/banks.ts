@@ -4,6 +4,7 @@
 // cut left an open slit along the far edge, with the sky in it. This closes it the way a builder does:
 // a short slope from the asphalt's edge to the ground, running in under the turf.
 import * as THREE from 'three'
+import { drain } from './budget'
 
 /** how far out the slope runs, metres; and how far under the ground its outer edge ends */
 const OUT = 0.6, TUCK = 0.04, LAP = 0.12
@@ -12,8 +13,11 @@ const OUT = 0.6, TUCK = 0.04, LAP = 0.12
  * One slope along every open edge of these surfaces. `groundAt` is the ground as drawn; `covered`
  * says that something else hard lies there (the street a drive meets), which needs no bank.
  */
-export function bankGeometry(surfaces: THREE.BufferGeometry[], groundAt: (x: number, z: number) => number | null, covered: (x: number, z: number) => boolean): THREE.BufferGeometry | null {
+/** Every slope in one call. */
+export const bankGeometry = (...a: Parameters<typeof bankGeometrySteps>): THREE.BufferGeometry | null => drain(bankGeometrySteps(...a))
+export function* bankGeometrySteps(surfaces: THREE.BufferGeometry[], groundAt: (x: number, z: number) => number | null, covered: (x: number, z: number) => boolean): Generator<void, THREE.BufferGeometry | null> {
   const pos: number[] = [], uv: number[] = [], idx: number[] = []
+  let done = 0
   for (const g of surfaces) {
     const p = g.getAttribute('position'), ix = g.getIndex()
     if (!ix) continue
@@ -26,6 +30,7 @@ export function bankGeometry(surfaces: THREE.BufferGeometry[], groundAt: (x: num
     }
     for (const r of rim.values()) {
       if (!r) continue
+      if ((++done & 7) === 0) yield
       const [a, b, c] = r
       const ax = p.getX(a), az = p.getZ(a), bx = p.getX(b), bz = p.getZ(b), l = Math.hypot(bx - ax, bz - az)
       if (l < 1e-4) continue
