@@ -190,6 +190,8 @@ export function buildStopBars(
   roadAt: (x: number, z: number) => number | null,
   edgeDistance: (x: number, z: number) => number,
   info: LaneInfoMap = new Map(),
+  /** the nearest carriageway's edge, `exclude` left out; its gradient points off that road */
+  roadInfo?: (x: number, z: number, exclude: number) => { d: number; who: number; gx: number; gz: number },
 ): BarsResult {
   const group = new THREE.Group()
   group.name = 'stopbars'
@@ -209,6 +211,23 @@ export function buildStopBars(
     }
     const th = (b.travel_deg * Math.PI) / 180
     const travel = new THREE.Vector3(Math.sin(th), 0, -Math.cos(th))
+    // THE BAR STANDS CLEAR OF THE STREET IT STOPS FOR. The bake sets it a fixed way back from the
+    // junction's node, and a divided road's node is in the median: the bar lay across the through
+    // lanes. Back it up the approach until the crossing street's edge is a metre and a bit ahead.
+    if (roadInfo) {
+      const crossing = (d: number): boolean => {
+        const x = p.x - travel.x * d, z = p.z - travel.z * d
+        const along = (e: { gx: number; gz: number }) => Math.abs(e.gx * travel.x + e.gz * travel.z) < 0.6
+        let e = roadInfo(x, z, -1)
+        if (along(e)) e = roadInfo(x, z, e.who)
+        return e.d < 0.9 && !along(e)
+      }
+      for (let d = 0.5; crossing(0) && d <= 14; d += 0.5) {
+        if (crossing(d)) continue
+        if (edgeDistance(p.x - travel.x * d, p.z - travel.z * d) < 0) p.addScaledVector(travel, -d)
+        break
+      }
+    }
     const across = new THREE.Vector3(-travel.z, 0, travel.x)
     // a bar spans the lanes that STOP here: the whole carriageway of a one-way road, and on a
     // two-way road only the approach's own half — the oncoming lanes have their own bar

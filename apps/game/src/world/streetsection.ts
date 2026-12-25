@@ -88,21 +88,46 @@ export interface UrbanIndex {
   urbanAt(x: number, y: number): boolean
   /** how many block vertices the index holds (0: nothing is urban) and how many buildings were houses */
   readonly counts: { blocks: number; houses: number }
+  /**
+   * Do tall buildings stand all about this point? `urbanAt` asks who fronts a kerb and looks a street's
+   * width; an avenue is wider than that, and Pennsylvania Avenue read as a suburb's arterial.
+   */
+  downtownAt(x: number, y: number): boolean
 }
+
+/** a downtown: this many buildings at least this tall within this many metres */
+export const DOWNTOWN = { count: 4, tallM: 15, withinM: 80 }
 
 /** Build the index once from a manifest's inline building rings (site x, y). */
 export function urbanIndex(buildings: readonly UrbanBuilding[] | null | undefined, opts: Partial<UrbanOptions> = {}): UrbanIndex {
   const o = { ...URBAN_DEFAULTS, ...opts }
   const grid = new PointGrid(Math.max(10, o.buildingM))
   let houses = 0
+  const tall = new Map<string, { x: number; y: number; id: number }[]>()
+  let id = 0
   for (const b of buildings ?? []) {
+    if ((b.height_m ?? 0) >= DOWNTOWN.tallM) {
+      id++
+      for (const p of b.ring) { const k = `${Math.floor(p[0] / 40)},${Math.floor(p[1] / 40)}`; const a = tall.get(k); if (a) a.push({ x: p[0], y: p[1], id }); else tall.set(k, [{ x: p[0], y: p[1], id }]) }
+    }
     const big = (b.area_m2 ?? 0) >= o.bigM2 || (b.height_m ?? 0) >= o.tallM
     if (!big) { houses++; continue }
     for (const p of b.ring) if (p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])) grid.add(p[0], p[1])
   }
   const hit = { left: false, right: false, any: false }
+  /** given a direction, as many are asked for as two on each side of it */
+  const downtownAt = (x: number, y: number, dx = 0, dy = 0): boolean => {
+    if (!tall.size) return false
+    const left = new Set<number>(), right = new Set<number>(), aimed = dx !== 0 || dy !== 0, R = DOWNTOWN.withinM, c = Math.ceil(R / 40), cx = Math.floor(x / 40), cy = Math.floor(y / 40)
+    for (let i = -c; i <= c; i++) for (let j = -c; j <= c; j++) for (const p of tall.get(`${cx + i},${cy + j}`) ?? []) {
+      if ((p.x - x) ** 2 + (p.y - y) ** 2 > R * R) continue
+      ;(aimed && dx * (p.y - y) - dy * (p.x - x) < 0 ? right : left).add(p.id)
+      if (aimed ? Math.min(left.size, right.size) >= DOWNTOWN.count / 2 : left.size >= DOWNTOWN.count) return true
+    }
+    return false
+  }
   const score = (coords: readonly (readonly number[])[]): number => {
-    if (coords.length < 2 || grid.size === 0) return 0
+    if (coords.length < 2 || (grid.size === 0 && !tall.size)) return 0
     let stations = 0, fronted = 0
     let carry = 0 // metres since the last station
     for (let i = 0; i + 1 < coords.length; i++) {
@@ -116,7 +141,7 @@ export function urbanIndex(buildings: readonly UrbanBuilding[] | null | undefine
       for (; s <= len; s += o.stepM) {
         stations++
         grid.near(a[0] + dx * s, a[1] + dy * s, o.buildingM, dx, dy, hit)
-        if (hit.left && hit.right) fronted++
+        if ((hit.left && hit.right) || downtownAt(a[0] + dx * s, a[1] + dy * s, dx, dy)) fronted++
       }
       carry = len - (s - o.stepM)
     }
@@ -130,6 +155,7 @@ export function urbanIndex(buildings: readonly UrbanBuilding[] | null | undefine
     branch: (coords) => score(coords) >= o.share,
     score,
     urbanAt,
+    downtownAt,
     counts: { blocks: grid.size, houses },
   }
 }

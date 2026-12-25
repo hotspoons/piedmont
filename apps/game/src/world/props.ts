@@ -409,7 +409,8 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
           const h = drape!.at(x, z, q.pos.y)
           under.push(h.under)
           // the sliver that stays under the through road's edge goes beneath it, not beside it
-          bk.pos.push(x, h.y + lift - (h.under > 0 ? Math.min(0.03, h.under * 0.1) : 0), z)
+          // and a kerbed road dips under its concrete gutter, whose own lattice is not this one
+          bk.pos.push(x, h.y + lift - (h.under > 0 ? Math.min(0.03, h.under * 0.1) : 0) - (kerbed && (c === 0 || c === nx) ? 0.045 : 0), z)
           bk.uv.push((w * c) / nx / mpt, q.s / mpt)
           frameAt(q, w, off, twoWay, kerbed, (w * c) / nx, bk.road, bk.lane)
         }

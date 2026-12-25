@@ -84,6 +84,7 @@ const STONE = new THREE.Color(0xa8a49a)
 const BRONZE = new THREE.Color(0x5a4a2a)
 const BROWN = new THREE.Color(0x4a3222)
 const WHITE = new THREE.Color(0xd8d8d2)
+const GLASS = new THREE.Color(0x5c6a6c)
 const NAVY = new THREE.Color(0x1c2748)
 const CAP = new THREE.Color(0xb9bcbd)
 const GLOBE = new THREE.Color(0xfff2d0)
@@ -140,6 +141,14 @@ function shapes(): { solid: Record<string, THREE.BufferGeometry>; glow: Record<s
     cyl(0.035, 2.8, STEEL, 0, 0, 0, 8), box(0.46, 0.2, 0.025, WHITE, 0.2, 2.18, 0), box(0.46, 0.34, 0.025, BLUE, 0.2, 2.38, 0), box(0.3, 0.06, 0.03, WHITE, 0.2, 2.52, 0),
     box(0.24, 0.16, 0.03, WHITE, 0.2, 2.44, 0.0), box(0.3, 0.5, 0.04, IRON, 0, 1.25, -0.03), box(0.25, 0.44, 0.012, WHITE, 0, 1.28, -0.055),
   ])
+  // a bus shelter: a glazed back and one end on slim posts, a flat roof, a bench
+  solid.shelter = merge([
+    ...[[-1.9, 0.62], [0, 0.62], [1.9, 0.62], [-1.9, -0.6], [1.9, -0.6]].map(([x, z]) => box(0.07, 2.35, 0.07, IRON, x, 0, z)),
+    box(4.1, 0.1, 1.5, IRON, 0, 2.35, 0), box(3.95, 0.02, 1.35, STEEL, 0, 2.32, 0), box(3.8, 0.06, 0.05, IRON, 0, 0.2, 0.62), box(3.8, 0.06, 0.05, IRON, 0, 2.05, 0.62),
+    box(3.74, 1.79, 0.012, GLASS, 0, 0.26, 0.62), box(0.012, 1.79, 1.12, GLASS, 1.9, 0.26, 0), box(2.2, 0.05, 0.36, WOOD, -0.5, 0.45, 0.36), box(0.05, 0.45, 0.3, IRON, -1.4, 0, 0.36), box(0.05, 0.45, 0.3, IRON, 0.4, 0, 0.36),
+  ])
+  // a newspaper box: pedestal, body, the window with its handle, a sloped head; tinted per box
+  solid.newsbox = merge([box(0.36, 0.1, 0.34, IRON), cyl(0.05, 0.3, IRON, 0, 0.1, 0, 8), box(0.46, 0.74, 0.4, WHITE, 0, 0.38, 0), box(0.48, 0.05, 0.42, WHITE, 0, 1.12, 0), box(0.36, 0.38, 0.012, IRON, 0, 0.66, -0.202), box(0.3, 0.02, 0.03, STEEL, 0, 1.06, -0.21), box(0.1, 0.09, 0.03, STEEL, 0.14, 1.17, -0.12)])
   // a Metro entrance: the stairwell's two walls and the brown pylon beside it (its cap glows)
   solid.subway_entrance = merge([
     box(0.12, 1.0, 3.2, STONE, -0.95, 0, 0), box(0.12, 1.0, 3.2, STONE, 0.95, 0, 0), box(1.8, 0.02, 3.2, IRON, 0, 0, 0),
@@ -166,6 +175,9 @@ function shapes(): { solid: Record<string, THREE.BufferGeometry>; glow: Record<s
   GLOWS = glow
   return { solid, glow }
 }
+
+/** one kit shape, for whoever else stands things on a kerb (roadside.ts) */
+export const kitShape = (name: string): THREE.BufferGeometry => shapes().solid[name]
 
 let solidMat: THREE.MeshStandardMaterial | null = null
 let glowMat: THREE.MeshStandardMaterial | null = null
@@ -205,7 +217,11 @@ export interface StreetKitResult {
  * Stand a cell's street objects up. `groundAt` is world (x, z) → height, as the other builders take
  * it; the bake's own z is the fallback where the ground is not built yet.
  */
-export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: number) => number | null): StreetKitResult {
+export function buildStreetKit(
+  manifest: Manifest, groundAt: (x: number, z: number) => number | null,
+  /** the nearest carriageway's edge and the way off that road: what stands by a street faces it, and nothing stands in it */
+  road?: (x: number, z: number) => { d: number; gx: number; gz: number },
+): StreetKitResult {
   const group = new THREE.Group()
   group.name = 'streetkit'
   const counts: Record<string, number> = {}
@@ -215,7 +231,7 @@ export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: numb
   if (!pts.length) return { group, counts, skipped, lamps }
   const byShape = new Map<string, StreetPoint[]>()
   for (const p of pts) {
-    const shape = SHAPE[p.kind]
+    const shape = p.kind === 'bus_stop' && p.tags?.shelter === 'yes' ? 'shelter' : SHAPE[p.kind]
     if (!shape) { skipped[p.kind] = (skipped[p.kind] ?? 0) + 1; continue }
     counts[p.kind] = (counts[p.kind] ?? 0) + 1
     const a = byShape.get(shape)
@@ -235,11 +251,16 @@ export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: numb
     const mesh = new THREE.InstancedMesh(geo, solidMat, list.length)
     const glowMesh = glowGeo ? new THREE.InstancedMesh(glowGeo, glowMat, list.length) : null
     list.forEach((p, i) => {
-      const x = p.x, z = -p.y
+      let x = p.x, z = -p.y
+      const e = road?.(x, z)
+      const beside = !!e && e.d < 12
+      // half the thing's depth and a foot of kerb
+      const clear = shape === 'shelter' ? 1.3 : 0.45
+      if (e && e.d > -6 && e.d < clear && shape !== 'bollard') { x += e.gx * (clear - e.d); z += e.gz * (clear - e.d) }
       const y = groundAt(x, z) ?? p.z
       // OSM `direction` is a compass bearing the object faces; the kit faces −Z, which is north
       const dir = p.tags?.direction !== undefined ? Number(p.tags.direction) : NaN
-      const yaw = Number.isFinite(dir) ? -(dir * Math.PI) / 180 : hashYaw(p.id)
+      const yaw = Number.isFinite(dir) ? -(dir * Math.PI) / 180 : beside ? Math.atan2(e.gx, e.gz) : hashYaw(p.id)
       q.setFromAxisAngle(up, yaw)
       // a tagged height scales the pole kinds; the rest stand as built
       const sy = (shape === 'lamp' || shape === 'flagpole' || shape === 'bus_stop') && p.h_m && p.h_m > 1 ? p.h_m / (shape === 'lamp' ? 4.76 : shape === 'flagpole' ? 9 : 2.8) : 1
@@ -257,7 +278,8 @@ export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: numb
       im.computeBoundingSphere()
       im.castShadow = shape !== 'fountain'
       im.receiveShadow = true
-      im.name = `streetkit:${shape}`
+      // solid like the rest of the furniture (worldbodies.ts), but for a stair you walk down and the glow
+      im.name = `furniture:kit:${shape}${shape === 'subway_entrance' || im === glowMesh ? ':face' : ''}`
       group.add(im)
     }
   }

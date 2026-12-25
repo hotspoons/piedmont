@@ -814,6 +814,8 @@ export let JUNCTION_CLEAR = 9
 export let SHOULDER_OUT = 3.0
 /** a KERBED street has no shoulder: the asphalt ends this far past the lane at the gutter (m) */
 export let KERB_GUTTER = 0.3
+/** the radius a suburban kerb turns a corner on (m); downtown corners stay square under their walks */
+export let KERB_CORNER_R = 4.5
 export let SHOULDER_IN = 1.2
 /** m: width of the transition strip where the surface class changes. 0 = the old hard joint. */
 export let ROAD_BLEND_M = 0.15
@@ -2952,6 +2954,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SHOULDER_OUT', () => SHOULDER_OUT, (v) => (SHOULDER_OUT = v), [0, 5], 0.1),
           tune('ROAD_DESCRIBED', () => ROAD_DESCRIBED, (v) => (ROAD_DESCRIBED = Math.round(v)), [0, 1], 1, '1 the described pavement, 0 the texture library — world reload'),
           tune('ROAD_WEAR', () => ROAD_WEAR, (v) => (ROAD_WEAR = Math.round(v)), [0, 1], 1, 'patches, cracks, seams and manholes in the pavement shader'),
+          tune('KERB_CORNER_R', () => KERB_CORNER_R, (v) => (KERB_CORNER_R = v), [0, 10], 0.5, 'corner radius of a suburban kerb (m)'),
           tune('KERB_GUTTER', () => KERB_GUTTER, (v) => (KERB_GUTTER = v), [0, 1.5], 0.05, 'a kerbed street: gutter past the lane instead of a shoulder (m)'),
           tune('SHOULDER_IN', () => SHOULDER_IN, (v) => (SHOULDER_IN = v), [0, 5], 0.1),
           tune('ROAD_BLEND_M', () => ROAD_BLEND_M, (v) => (ROAD_BLEND_M = v), [0, 2], 0.05, 'transition strip where the surface class changes (m); 0 = hard joint'),

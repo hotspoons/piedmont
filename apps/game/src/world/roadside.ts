@@ -14,6 +14,7 @@ import * as THREE from 'three'
 import { windowUniforms } from '../visuals/windows'
 import type { Lamp } from '../visuals/lightgrid'
 import type { StreetFact } from './streetfacts'
+import { kitShape } from './streetkit'
 import { hash01 } from '../visuals/pavement'
 
 type LampKind = 'globe' | 'cobra' | 'lantern' | 'arm'
@@ -36,6 +37,8 @@ export interface RoadsideEnv {
   edge: (x: number, z: number) => number
   /** is this downtown, where the wires run under the street? */
   city: (x: number, z: number) => boolean
+  /** do tall buildings stand about this point? The wires go under well before the last of them */
+  downtown?: (x: number, z: number) => boolean
   /** is this ground part of a town (a built-up landuse polygon, or beside one)? */
   town: (x: number, z: number) => boolean
   /** a mapped or already standing lamp within r */
@@ -43,6 +46,8 @@ export interface RoadsideEnv {
   addLamp: (x: number, z: number) => void
   /** a mapped power pole within r */
   poleNear: (x: number, z: number, r: number) => boolean
+  /** a mapped bin, hydrant, rack, bench or stop within r */
+  kitNear?: (x: number, z: number, r: number) => boolean
   skip?: (s: number) => boolean
 }
 
@@ -167,6 +172,7 @@ function letterBox(): THREE.BufferGeometry {
   ])
   return boxGeo
 }
+const NEWS_TINTS = [[0.75, 0.05, 0.04], [0.04, 0.12, 0.5], [0.85, 0.6, 0.03], [0.9, 0.9, 0.9], [0.05, 0.3, 0.12]]
 const BOX_TINTS = [[1, 1, 1], [0.09, 0.09, 0.1], [0.09, 0.09, 0.1], [2.2, 2.2, 2.1]]
 
 let solidMat: THREE.MeshStandardMaterial | null = null, glassMat: THREE.MeshStandardMaterial | null = null, wireMat: THREE.LineBasicMaterial | null = null
@@ -234,6 +240,8 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
   // --- timber poles, down one side of a suburban arterial, and their wires ---
   const poles: Spot[] = [], cans: Spot[] = []
   const wired = !r.urban && ARTERIAL.has(r.highway ?? '') && r.highway !== 'trunk' && !env.city(mid.x, mid.z)
+    && ![-400, -200, 0, 200, 400].some((d) => { const p = r.at(Math.min(r.len, Math.max(0, (s0 + s1) / 2 + d))).pos; return env.downtown?.(p.x, p.z) })
+    && ![[250, 0], [-250, 0], [0, 250], [0, -250]].some(([a, b]) => env.downtown?.(mid.x + a, mid.z + b))
   if (wired) {
     const side = seed < 0.5 ? -1 : 1
     const place = (n: number) => {
@@ -282,6 +290,24 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
     each(plan.gap, plan.gap * (0.3 + 0.4 * seed), (s, n) => light(plan.kind, stand(s, n % 2 ? 1 : -1, back, 0.45), plan.gap * 0.55))
   }
 
+  // --- what a downtown kerb collects: a bin near each corner, hydrants, racks, newspaper boxes ---
+  const kit = new Map<string, Spot[]>()
+  if (r.urban && !/_link$|motorway|trunk|service/.test(r.highway ?? '')) {
+    const put = (shape: string, s: number, side: number, apart: number) => {
+      const p = stand(s, side, 0.85, 0.6)
+      if (!p || env.kitNear?.(p.x, p.z, apart) || env.lampNear(p.x, p.z, 1.6)) return
+      // the kit faces -Z; a stand's own yaw points +X at the road
+      ;(kit.get(shape) ?? kit.set(shape, []).get(shape)!).push({ ...p, ry: p.ry - Math.PI / 2 })
+    }
+    each(38, 9 + 20 * seed, (s, n) => {
+      const h = hash01(`${r.id}:kit:${n}`), side = n % 2 ? 1 : -1
+      if (h < 0.34) put('bin', s, side, 14)
+      else if (h < 0.52) put('hydrant', s, side, 60)
+      else if (h < 0.74) for (const d of [0, 1.1, 2.2]) put('bike_rack', s + d, side, 10)
+      else if (h < 0.9) for (const d of [0, 0.56, 1.12, 1.68].slice(0, 2 + Math.floor(h * 100) % 3)) put('newsbox', s + d, side, 8)
+    })
+  }
+
   // --- a letter box where a drive comes out onto a subdivision's street ---
   const boxes: Spot[] = []
   if (town && !r.urban && LOCAL.has(r.highway ?? '')) {
@@ -325,6 +351,7 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
   }
   many(utilityPole(), solidMaterial(), poles, 'furniture:utility', true)
   many(transformer(), solidMaterial(), cans, 'roadside:can:face', true)
+  for (const [shape, at] of kit) many(kitShape(shape), solidMaterial(), at, `furniture:kit:${shape}`, true, shape === 'newsbox' ? NEWS_TINTS : undefined)
   many(letterBox(), solidMaterial(), boxes, 'furniture:letterbox', true, BOX_TINTS)
   return { group, lamps, counts: { lamps: lamps.length, poles: poles.length, boxes: boxes.length } }
 }

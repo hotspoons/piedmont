@@ -9,6 +9,7 @@ import * as THREE from 'three'
 import type { Budget } from './budget'
 import { ACCUM_PARS, accumUniforms } from '../visuals/weather'
 import { injectWetStreak } from '../visuals/shading'
+import { installRoadClip } from '../visuals/roadcover'
 import { GRASS_RELIEF_PARS, grassReliefUniforms } from '../visuals/grassrelief'
 import { isDeck } from './overpass'
 import * as T from '../tuning'
@@ -431,6 +432,9 @@ export async function buildStrip(
     // OPTIMIZED PATH (FAKE lamps): the analytic flood also lights the verge. car.ts turns the real
     // headlight spots off while they are fake, so the two never double up.
   }
+  // the verge gives way to the asphalt and the kerb that were drawn: on a steep ramp its lattice cuts
+  // the corner the road goes round, and grass rose through the gutter
+  installRoadClip(mat, 0.4, 'verge')
   mat.customProgramCacheKey = () => 'piedmont-strip-shade-wet-vert'
   const mesh = new THREE.Mesh(geo, mat)
   mesh.name = 'strip'
