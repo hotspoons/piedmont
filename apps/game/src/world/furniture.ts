@@ -26,6 +26,8 @@
 // along the bearing.
 import * as THREE from 'three'
 import { makeRetroreflective, retro } from '../visuals/retro'
+import { SignArt, signMaterial, signMetal } from '../visuals/signface'
+import * as S from './signs'
 import type { Manifest } from './site'
 import { hash01 } from '../visuals/pavement'
 import { FLAG } from '../visuals/flags'
@@ -361,178 +363,21 @@ function boomPanelFace(side: number, arm: number, w: number, h: number): { geome
 type SignKind = 'stop' | 'give_way' | 'school' | 'school_end' | 'exit'
 const SIGN_KINDS: SignKind[] = ['stop', 'give_way', 'school', 'school_end', 'exit']
 
-function signPostGeometry(kind: SignKind): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = []
-  const H = T.FURNITURE_SIGN_HEIGHT
-  const post = new THREE.CylinderGeometry(0.035, 0.035, H, 5)
-  post.translate(0, H / 2, 0)
-  parts.push(tint(post, 0x6e6e68))
-  // the back, so it is not a hole when you drive past it. Same outline as the face.
-  const back = signOutline(kind)
-  back.translate(0, H - 0.05, 0.02)
-  parts.push(tint(back, 0x8e8e88))
-  return merge(parts)
-}
-
-/**
- * The outline of a sign, EDGE UP. `CircleGeometry(r, 8)` starts its first vertex at θ = 0, on the
- * +X axis, which puts a CORNER at the top and every edge 22.5° off the horizontal — Rich: "stop
- * signs are mounted like 22.5 degrees off" (2026-09-26). thetaStart = π/8 rotates the polygon half
- * a step so a flat edge is on top, which is how an octagon is hung.
- */
-function signOutline(kind: SignKind): THREE.BufferGeometry {
-  // MUTCD: a 30" STOP is 0.76 m across the flats (circumradius 0.41); FURNITURE_SIGN_SCALE is Rich's
-  // "about twice as big as they are in the renderings" (2026-09-26) on top of that
-  const S = T.FURNITURE_SIGN_SCALE
-  let g: THREE.BufferGeometry
-  if (kind === 'stop') g = new THREE.CircleGeometry(0.41 * S, 8, Math.PI / 8)
-  else if (kind === 'give_way') g = new THREE.CircleGeometry(0.45 * S, 3, -Math.PI / 2)
-  // a school sign is a DIAMOND: a square on its corner, vertex up (MUTCD S1-1's silhouette)
-  else if (kind === 'school') g = new THREE.CircleGeometry(0.42 * S, 4, Math.PI / 2)
-  // END SCHOOL ZONE is a wide plate, not a polygon (MUTCD S4-3 family)
-  else if (kind === 'school_end') g = new THREE.PlaneGeometry(1.25 * S, 0.42 * S)
-  // an exit sign is a wide green guide sign (MUTCD E-series)
-  else g = new THREE.PlaneGeometry(2.0 * S, 0.7 * S)
-  g.rotateY(Math.PI) // face −Z, the way every head here faces
-  return g
-}
-
-/** The painted face, its texture drawn once and shared by every sign of that kind on the site. */
-function signFace(kind: SignKind, label?: string): { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } {
-  const geometry = signOutline(kind)
-  geometry.translate(0, T.FURNITURE_SIGN_HEIGHT - 0.05, -0.04)
-  // a regulatory sign is prismatic sheeting: by day a painted plate, at night the brightest thing
-  // on the road because it throws your own headlights straight back at you (retro.ts)
-  const material = new THREE.MeshStandardMaterial({ map: signTexture(kind, label), roughness: 0.55, metalness: 0.05 })
-  makeRetroreflective(material, retro.uniforms, 1)
-  retro.add(material, 'sign')
-  return { geometry, material }
-}
-
-const signTextures = new Map<string, THREE.CanvasTexture>()
-/**
- * The legend as a canvas: MUTCD R1-1 for stop — red field, white border, white STOP — and R1-2
- * for give way. `CircleGeometry`'s UVs map the polygon's bounding square to 0..1, so the picture
- * is drawn on a square and the geometry clips it to the outline; the border is drawn as its own
- * inset polygon so it is white in the texture, not a rim the geometry happens to leave.
- */
-function signTexture(kind: SignKind, label?: string): THREE.CanvasTexture {
-  const cacheKey = kind + '|' + (label ?? '')
-  const had = signTextures.get(cacheKey)
-  if (had) return had
-  // the plates are wide; the canvas matches its aspect so the legend is not squashed
-  const S = 256
-  const W = kind === 'school_end' ? 320 : kind === 'exit' ? 384 : S
-  const H = kind === 'school_end' ? 100 : kind === 'exit' ? 134 : S
-  const cv = document.createElement('canvas')
-  cv.width = W
-  cv.height = H
-  const ctx = cv.getContext('2d')!
-  const poly = (n: number, r: number, start: number) => {
-    ctx.beginPath()
-    for (let i = 0; i < n; i++) {
-      const a = start + (i / n) * Math.PI * 2
-      const x = W / 2 + Math.cos(a) * r, y = H / 2 - Math.sin(a) * r
-      if (i === 0) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
-    }
-    ctx.closePath()
-  }
-  if (kind === 'stop') {
-    // white behind everything, then the red field inset — the ring between them is the border
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, S, S)
-    poly(8, S / 2 - 14, Math.PI / 8)
-    ctx.fillStyle = '#b8261f'
-    ctx.fill()
-    ctx.fillStyle = '#ffffff'
-    // R1-1 proportions: the legend is about 60 % of the sign's width, with clear red either side
-    // — "stop signs and street signs need a little padding around the text" (Rich, 2026-09-26)
-    ctx.font = `bold ${Math.round(S * 0.27)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('STOP', S / 2, S / 2 + 4)
-  } else if (kind === 'give_way') {
-    // give way: white triangle, red border, point down. The geometry's UV square is the triangle's
-    // bounding box, so the drawing uses the same start angle the outline does.
-    ctx.fillStyle = '#c62828'
-    ctx.fillRect(0, 0, S, S)
-    poly(3, S / 2 - 22, -Math.PI / 2)
-    ctx.fillStyle = '#ffffff'
-    ctx.fill()
-    ctx.fillStyle = '#c62828'
-    ctx.font = `bold ${Math.round(S * 0.11)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('YIELD', S / 2, S / 2 - 22)
-  } else if (kind === 'school') {
-    // S1-1: a black-bordered DIAMOND on fluorescent yellow-green — #c7ea46, not ordinary warning
-    // yellow, which is the whole tell that this is a school sign and not a curve warning
-    ctx.fillStyle = '#141414'
-    poly(4, S / 2 - 6, Math.PI / 2)
-    ctx.fill()
-    ctx.fillStyle = '#c7ea46'
-    poly(4, S / 2 - 16, Math.PI / 2)
-    ctx.fill()
-    ctx.fillStyle = '#141414'
-    const person = (cx: number, cy: number, h: number) => {
-      ctx.beginPath()
-      ctx.arc(cx, cy - h * 0.34, h * 0.14, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.beginPath()
-      ctx.moveTo(cx - h * 0.18, cy + h * 0.5)
-      ctx.lineTo(cx - h * 0.09, cy - h * 0.04)
-      ctx.lineTo(cx + h * 0.09, cy - h * 0.04)
-      ctx.lineTo(cx + h * 0.18, cy + h * 0.5)
-      ctx.lineTo(cx + h * 0.05, cy + h * 0.5)
-      ctx.lineTo(cx, cy + h * 0.1)
-      ctx.lineTo(cx - h * 0.05, cy + h * 0.5)
-      ctx.closePath()
-      ctx.fill()
-    }
-    person(S * 0.39, S * 0.66, S * 0.34)
-    person(S * 0.63, S * 0.62, S * 0.42)
-  } else if (kind === 'school_end') {
-    // S4-3: END SCHOOL ZONE, black on white
-    ctx.fillStyle = '#f7f7f2'
-    ctx.fillRect(0, 0, W, H)
-    ctx.strokeStyle = '#141414'
-    ctx.lineWidth = 8
-    ctx.strokeRect(6, 6, W - 12, H - 12)
-    ctx.fillStyle = '#141414'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.font = `bold ${Math.round(H * 0.26)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-    ctx.fillText('END', W / 2, H * 0.26)
-    ctx.fillText('SCHOOL ZONE', W / 2, H * 0.61)
-  } else {
-    // an EXIT guide sign: white on highway green. A short label is the exit number ("EXIT 19A");
-    // a long one is the destination, wrapped to two lines.
-    ctx.fillStyle = '#0f6b3a'
-    ctx.fillRect(0, 0, W, H)
-    ctx.strokeStyle = '#f7f7f2'
-    ctx.lineWidth = 8
-    ctx.strokeRect(6, 6, W - 12, H - 12)
-    ctx.fillStyle = '#f7f7f2'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    const txt = (label ?? '').trim()
-    if (txt.length <= 4) {
-      ctx.font = `bold ${Math.round(H * 0.42)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-      ctx.fillText(`EXIT ${txt}`.trim(), W / 2, H / 2 + 2)
-    } else {
-      const words = txt.split(/\s+/)
-      const mid = Math.ceil(words.length / 2)
-      ctx.font = `bold ${Math.round(H * 0.3)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-      ctx.fillText(words.slice(0, mid).join(' '), W / 2, H * 0.33)
-      ctx.fillText(words.slice(mid).join(' '), W / 2, H * 0.7)
-    }
-  }
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
-  signTextures.set(cacheKey, tex)
-  return tex
+/** the art of one kind, at the origin and facing −Z: the plate on its post, and the sheeting on it (signs.ts) */
+function signArt(kind: SignKind, label?: string): SignArt {
+  const a = new SignArt()
+  const H = T.FURNITURE_SIGN_HEIGHT, k = T.FURNITURE_SIGN_SCALE
+  // FURNITURE_SIGN_SCALE is Rich's "about twice as big as they are in the renderings" (2026-09-26),
+  // asked of the STOP sign; the triangle goes with it and the plates take half of the extra
+  const half = 1 + (k - 1) / 2
+  let top: number
+  if (kind === 'stop') top = H - 0.05 + S.drawStop(a, H - 0.05, k) / 2
+  else if (kind === 'give_way') top = H + S.drawYield(a, H, k * 0.75) * 0.32
+  else if (kind === 'school') top = H + S.drawSchool(a, H, half) / 2
+  else if (kind === 'school_end') top = H + S.drawSchoolEnd(a, H, half) / 2
+  else top = H + S.drawExit(a, H, label ?? '', half) / 2
+  a.post(0, 0, top - 0.04)
+  return a
 }
 
 /**
@@ -812,10 +657,10 @@ export async function buildFurniture(
     // two instanced meshes with the same transforms: the metal (post + back plate) and the
     // painted face. `furniture:sign:<kind>` keeps its name so the probes that count signs and
     // read `userData.src` per instance are unchanged.
-    const face = signFace(kind, label)
-    const mesh = new THREE.InstancedMesh(signPostGeometry(kind), metal, at.length)
+    const art = signArt(kind, label)
+    const mesh = new THREE.InstancedMesh(art.metalGeometry(), signMetal(), at.length)
     mesh.name = `furniture:sign:${kind}`
-    const faces = new THREE.InstancedMesh(face.geometry, face.material, at.length)
+    const faces = new THREE.InstancedMesh(art.faceGeometry(), signMaterial(), at.length)
     faces.name = `furniture:sign:${kind}:face`
     const mat4 = new THREE.Matrix4()
     const q = new THREE.Quaternion()
