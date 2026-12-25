@@ -43,6 +43,13 @@ export function stations(spineAt: (s: number) => { pos: THREE.Vector3; dir: THRE
     const p = spineAt(s)
     out.push({ pos: p.pos, dir: p.dir.clone().setY(0).normalize(), s })
   }
+  // AND THE ROAD'S OWN LAST METRE. Whole steps alone stopped every ribbon up to six metres short of
+  // the street it runs into, and the mouth of the junction was a wedge of grass.
+  const end = out.length ? out[out.length - 1].s : 0
+  if (out.length && length - end > 0.05) {
+    const p = spineAt(length)
+    out.push({ pos: p.pos, dir: p.dir.clone().setY(0).normalize(), s: length })
+  }
   return out
 }
 

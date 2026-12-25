@@ -45,6 +45,7 @@ import { hash01 } from '../visuals/pavement'
 import { buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBars, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { buildParking, parkingCover } from './parking'
 import { kerbRing, kerbRun, type KerbOpts } from './kerbs'
+import { setTurf } from '../visuals/flags'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { isKerbed, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
@@ -1981,6 +1982,8 @@ if (uLodOn > 0.5) {
   // y north, z up) — the deck colliders that keep a car on a bridge whose ground fell to the road
   // below it. Built once per carriageway and cached.
   let decksNearOut: (x: number, z: number, r: number) => { key: string; positions: Float32Array; indices: Uint32Array }[] = () => []
+  /** run every road arrival that comes near a circle, before something is built against those roads */
+  let settleWorld: (x: number, z: number, r: number, budget: Budget) => Promise<void> = async () => {}
   let roadInfoWorld: (x: number, z: number) => { d: number; who: number } = () => ({ d: Infinity, who: -1 })
   /** the road surface under a point near a carriageway: the spline's height, which the asphalt is built from */
   let roadHeightWorld: (x: number, z: number) => number | null = () => null
@@ -2777,6 +2780,7 @@ if (uLodOn > 0.5) {
         await u.run(budget)
       }
     }
+    settleWorld = settle
     /** which ground road `who`'s strip draws: what is nearest it, less what the primary's strip covers */
     const mineFor = (who: number) => (_x: number, _z: number, e: { near?: number; spineLat?: number; spineS?: number; d: number }): boolean => {
       if (e.near !== who) return false
@@ -2803,6 +2807,11 @@ if (uLodOn > 0.5) {
         const s = q * 6
         const p = b.at(s)
         st.push({ pos: p.pos, dir: p.dir.clone().setY(0).normalize(), s })
+      }
+      // the last chunk runs to the road's own end, not to its last whole six metres (props.stations)
+      if (ib >= Math.floor(b.len / 6) && b.len - ib * 6 > 0.05) {
+        const p = b.at(b.len)
+        st.push({ pos: p.pos, dir: p.dir.clone().setY(0).normalize(), s: b.len })
       }
       return st
     }
@@ -2855,7 +2864,7 @@ if (uLodOn > 0.5) {
       ramp: (ox, oz, ix, iz) => rampCover(ox, oz) && rampCover(ix, iz),
       }
     }
-    const pourKerbs = (pour: Pour) => { for (const m of pour.meshes('road:kerb')) road.add(m) }
+    const pourKerbs = (pour: Pour) => { setTurf(grassTex('grass_mown')); for (const m of pour.meshes('road:kerb')) road.add(m) }
     const buildBranchChunk = async (i: number, k: number, budget: Budget) => {
       const key = `${i}:${k}`
       if (chunkBuilt.has(key)) return
@@ -4425,6 +4434,14 @@ if (uLodOn > 0.5) {
       bootDetail.push({ phase: name, ms: Math.round(performance.now() - t0) })
       return r
     }
+    // THE ROADS FIRST. A walk is clipped to the streets it meets, a lot stays off the carriageway and
+    // a sign stands at a kerb: asked before the street had arrived, the field said there was none, and
+    // the concrete ran straight over it.
+    let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity
+    const seen = (p: readonly number[]) => { bx0 = Math.min(bx0, p[0]); bx1 = Math.max(bx1, p[0]); bz0 = Math.min(bz0, -p[1]); bz1 = Math.max(bz1, -p[1]) }
+    for (const w of m.sidewalks ?? []) for (const p of w.coords) seen(p)
+    for (const w of m.signals?.signs ?? []) seen([w.x, w.y])
+    if (bx1 >= bx0) await settleWorld((bx0 + bx1) / 2, (bz0 + bz1) / 2, Math.hypot(bx1 - bx0, bz1 - bz0) / 2, budget)
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, edgeDistanceWorld, yieldFn))
     const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d))
