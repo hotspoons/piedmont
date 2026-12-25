@@ -41,13 +41,38 @@ Bakes without a flora block fall back to an OSM land-use rule in the viewer.
 | Module | What it does |
 |---|---|
 | `world/flora.ts` | reads the flora block: the class grid, `mixAt(x, y)`, `leafCycleAt`, seasonal curing |
-| `world/species.ts` | genus → silhouette (spruce, fir, pine, redwood, cedar, hemlock, oak, poplar, willow...). The one place in this path where a judgement is written down, deliberately at the level of the genus, which is what a driver reads |
-| `world/trees.ts` | near trees: procedural ez-tree models, scaled so the crown top lands on the measured height, re-assigned to the trees nearest the camera as it moves |
-| `lod/impostors.ts` | far trees: the same models baked once to an 8-yaw atlas; each distant tree is one camera-facing quad, with a dither dissolve at the hand-over, so the switch is a change of technique, not of species |
-| `lod/treeshadows.ts` | shadows past the near set, from impostor cards or invisible crowns |
+| `world/species.ts` | which catalogue plant stands for a recorded species |
+| `flora/catalog.ts` | the species: form (height, crown, forks, limbs), twig, bark, colours for summer, autumn and spring. Colours are by eye; `palette.ts` brings the leaves down to what a leaf reflects |
+| `flora/treegen.ts` | grows a plant from its form: our fork of ez-tree (`LICENSE-ez-tree`). Leaves and branches are laid out in rank order, so any prefix of the index is a thinner tree |
+| `flora/leafatlas.ts`, `leafshapes.ts`, `bark.ts` | the twig and bark sheets, drawn in code at load. They hold shade, normals and thinness, never colour |
+| `flora/palette.ts` | one small table texture, a row a plant. Mesh, card and undergrowth all read their colour from it, so a season is a rewrite of the table |
+| `flora/phenology.ts` | the year of each species, see below |
+| `flora/plantmaterial.ts` | the leaf and wood shader: wind, crown and stand shade, thinning, the hand-over |
+| `flora/lodmath.ts` | every rule of detail, in pixels per metre: how much of a crown is drawn, when a tree changes hands, the fade clock |
+| `flora/impostor.ts` | far trees: each species photographed at load from eight sides and several heights as shade, normal, depth and openness, then lit in the shader by the same sun, shadows and palette as the mesh |
+| `flora/undergrowth.ts`, `understorey.ts` | shrubs, ferns, saplings, tall grass, flowers and fallen leaves, by ground class, in tiles laid out ahead of the eye |
+| `world/trees.ts` | which trees are meshes now, and the draws for them |
+| `world/streettrees.ts` | street trees from the city survey and rows guessed where there is none, kept off the kerb |
 | `world/treebudget.ts` | adapts the near-tree radius live: the cost of a wood is canopy fill, so it bounds the number of modelled trees near the eye (`TREE_ADAPT_*`) |
 | `world/groundcover.ts` | eighteen ground classes (annual grassland, chaparral, conifer duff...), each a set of multipliers on the season palette, a blade style and a floor texture |
 | `world/grass.ts` | grass and weeds: Bézier blades near the eye, sprite clumps further out, from a cache of 8 m world-aligned tiles generated a few per frame, each with its blades in random-rank order so any prefix is a uniform thinning |
+
+**The hand-over** from card to mesh is a matter of time, not distance. When a tree is large enough on
+the screen (`SWAP` in `lodmath.ts`, with a margin so it does not go back and forth) it is stamped,
+and for half a second the two are drawn in complementary dots of one blue-noise pattern. A tree at
+rest is always wholly one or the other.
+
+**The year** follows the game's date (`setDay` in `world/scene.ts`), unless a season is pinned by the
+URL or by hand. Each species has a day it starts to turn, a height of colour, a day it is bare, the
+leaves it holds through winter and a day it leafs out. The days are for the Maryland piedmont and are
+general knowledge, not a measurement. A site is moved earlier or later by its own October warmth
+(Daymet) where the bake has it, and by latitude where not. The catalogue's autumn colours are what a
+species wears on 18 October there. Colour changes every day; leaf fall moves in steps of 4 %, because
+each step photographs that species' cards again.
+
+**Leaves let light through** by one rule for mesh and card (`visuals/leaves.ts`, `LEAF_TRANS*`).
+
+`flora/viewer.ts` shows single plants, for work on their shape.
 
 Trees are planted from canopy cells (a cell of 3 m or more on a lattice, never within a few metres
 of a pavement edge). Trunks collide (`PHYS_TREES`), queued nearest first so a replant does not

@@ -4043,7 +4043,7 @@ if (uLodOn > 0.5) {
         near.invalidate()
       }
       // F6 → trees. Planting knobs replant where the eye is; shape and palette knobs have to
-      // regrow the ez-tree variants (~100 ms) and re-bake the impostor atlas off them, so both
+      // regrow the species (~100 ms) and re-bake the impostor atlas off them, so both
       // are debounced the way the road's cross-section knobs are.
       const plantSig = plantSignature()
       const shapeSig = shapeSignature()
