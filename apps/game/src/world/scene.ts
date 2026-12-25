@@ -2,7 +2,6 @@
 // Z = south — i.e. (x, y, z)_site -> (x, z, -y)_three, right-handed with Y up so nothing in
 // three's camera/controls code has to be told about Z-up.
 import * as THREE from 'three'
-import { setPolygonOffset } from '@apex/engine/render/depth'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { inside } from './polygon'
 import { VegCover } from '../lod/vegmask'
@@ -13,6 +12,7 @@ import { Anchor } from '@apex/engine/geo/wgs84'
 import { RasterFrame } from '@apex/engine/geo/raster'
 import { makeSplatFading, type SplatMaskUniforms } from '../visuals/splatmask'
 import { installRoadClip, RoadCover } from '../visuals/roadcover'
+import { SHEET_PARS } from '../lod/sheetcover'
 import { ImageryStream, PyramidSet, TileSet, loadTiles } from '../lod/tiles'
 import { PyramidStream } from '../lod/pyramidstream'
 import { OPEN_CONE, coneDistance, type TravelCone } from '../lod/travelcone'
@@ -244,6 +244,8 @@ export interface Site {
   setWet: (wet: number) => void
   /** world-frame ground height under x,z: the fine strip near the road, the DEM beyond */
   groundAt: (x: number, z: number) => number | null
+  /** whether the terrain sheet of that pyramid level (negative: overview, horizon) is cut away there; for probes */
+  terrainCut: (level: number, x: number, z: number) => boolean
   /**
    * The ground the PHYSICS should stand on at a grade-separated crossing: like `groundAt`, but it
    * follows the LOWER carriageway where one road passes over another, because a heightfield is one
@@ -821,15 +823,20 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
    * Every terrain surface — the overview and each tile — is the same material with its own map.
    *
    * `fallbackAllowed` is the base texture's second gate, and the pyramid is why it exists. Its
-   * coarse levels are the BACKING STORE: a finer tile arrives and `seat()` drops the parent eight
-   * metres under it (tuning PYR_DROP_M). Painting turf on those dropped parents put grass at the
-   * wrong height — visible as grass standing in a hole the moment a leaf was missing (Rich,
+   * coarse levels are the BACKING STORE, cut away wherever a finer tile is held (lod/sheetcover.ts).
+   * Turf painted on them stood at the wrong height the moment a leaf was missing (Rich,
    * 2026-10-06). Only the TOP level (the leaf DEM, `z === zmax`) and the inferred coarse ground
    * (the overview/horizon, which is never dropped) may wear it. Where a real texture exists it is
    * always shown: the shader guards the sample with `#ifndef USE_MAP`, so a photo that streams in
    * after the material was built simply wins.
    */
-  const terrainMaterial = (map: THREE.Texture | null, fallbackAllowed = true) => {
+  // Which level of the pyramid is on top, cell by cell; every coarser sheet cuts itself by it. Until
+  // there is a pyramid nothing is held, and nothing is cut.
+  const noSheets = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat)
+  noSheets.needsUpdate = true
+  const sheetTex = { value: noSheets as THREE.Texture }
+  /** `level` is the sheet's own pyramid level, or -1 for the overview and the horizon under them all */
+  const terrainMaterial = (map: THREE.Texture | null, fallbackAllowed = true, level = -1, cell?: [number, number, number]) => {
     const m = new THREE.MeshStandardMaterial({ map, color: map ? 0xffffff : bare, roughness: 1, metalness: 0 })
     // Per tile, so the legend can tint this mesh without touching any other. The objects are the
     // uniform values: writing them takes effect next frame, with no shader rebuild.
@@ -837,12 +844,16 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     const lodOn = { value: 0 }
     m.userData.lodTint = lodTint
     m.userData.lodOn = lodOn
+    const sheetMine = { value: level + 1 }
+    const sheetCell = { value: new THREE.Vector4(...(cell ?? [0, 0, 0]), cell ? 1 : 0) }
+    m.userData.sheetMine = sheetMine
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, terrainWeather, forestFloorMap.uniforms)
       shader.uniforms.uBare = { value: bare }
       shader.uniforms.uDesat = terrainDesat
       shader.uniforms.uLodTint = { value: lodTint }
       shader.uniforms.uLodOn = lodOn
+      Object.assign(shader.uniforms, { uSheetTex: sheetTex, uSheetMine: sheetMine, uSheetCell: sheetCell })
       // The base texture only stands in where there is no photo. `uFallback` is the shared turf (it
       // arrives with the surface sets, after this closure is built, so the object is shared and its
       // value read at draw time); `on` is 0 for any material that carries its own imagery, or one
@@ -851,10 +862,11 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       shader.uniforms.uTurfOn = terrainFallbackOn
       shader.uniforms.uFallbackOn = map || !fallbackAllowed ? { value: 0 } : terrainFallbackOn
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nvarying vec2 vSheet;\nuniform vec4 uSheetCell;\nattribute vec2 aSheet;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;\nvSheet = uSheetCell.w > 0.5 ? uSheetCell.xy + clamp(vec2(uv.x, 1.0 - uv.y), 0.0001, 0.9999) * uSheetCell.z : aSheet;')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}`)
+        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}\n${SHEET_PARS}`)
+        .replace('#include <clipping_planes_fragment>', 'sheetCut();\n#include <clipping_planes_fragment>')
         // a placeholder tile past the overview's edge carries the (-1, -1) uv sentinel: bare ground
         // there, not the overview's last row stretched across the rim; then the style's
         // desaturation of the photo (the material colour, the ground tint, multiplies after).
@@ -883,7 +895,14 @@ if (uLodOn > 0.5) {
      * underpass it deleted the land the road runs through — the fine DEM went, the coarse overview
      * showed from underneath, and the world was see-through (Rich, 2026-10-06).
      */
-    installRoadClip(m, 2.5, true)
+    //
+    // A coarse level of the pyramid stands there only until the ground's own tile is in, and it is up
+    // to fifteen metres out: over a street or its verge it is always wrong, so it is cut whole.
+    //
+    // The finest one is a 12 m lattice, and on the lip of a cutting it stands up to 4.6 m over the
+    // strip drawn there. Under 5 m nothing real is over a street: a bridge or its fill is higher.
+    const coarse = level >= 0 && level < (L.pyramid?.zmax ?? 0)
+    installRoadClip(m, coarse ? 60 : 2.5, true, coarse ? 60 : 5)
     return m
   }
   const roadCover = renderer ? new RoadCover(renderer) : null
@@ -968,6 +987,19 @@ if (uLodOn > 0.5) {
    */
   let canopyArrived: (box: [number, number, number, number]) => void = () => {}
   let pyr: PyramidStream | null = null
+  /** the pyramid cell a scene point stands in, continuous */
+  const sheetCellAt = (x: number, y: number, z: number): [number, number] => {
+    const g = anchor!.toGeodetic(x, -z, y), n = 2 ** pyr!.cover.zmax
+    return [((g.lon + 180) / 180) * n - pyr!.cover.x0, ((90 - g.lat) / 180) * n - pyr!.cover.y0]
+  }
+  /** Give a sheet that is no tile (the overview, the horizon) its place in the pyramid's cells. */
+  const sheetPlace = (geo: THREE.BufferGeometry): void => {
+    if (!pyr) return
+    const p = geo.getAttribute('position') as THREE.BufferAttribute
+    const out = new Float32Array(p.count * 2)
+    for (let i = 0; i < p.count; i++) out.set(sheetCellAt(p.getX(i), p.getY(i), p.getZ(i)), i * 2)
+    geo.setAttribute('aSheet', new THREE.BufferAttribute(out, 2))
+  }
   if (pyrSet && L.pyramid && anchor) {
     const grp = new THREE.Group()
     // Named terrain so the sun's shadow lands on the tiles once the overview mesh is hidden.
@@ -988,18 +1020,9 @@ if (uLodOn > 0.5) {
         // Bare until the tile's own photo arrives. The overview's UVs are the whole site, so
         // painting it onto a quadtree tile stretches one picture across every tile.
         //
-        // The base turf is allowed only on the TOP level. Every coarser level is backing store that
-        // `seat()` drops under a resident child; turf there is grass at a seam nobody should see.
-        const m = terrainMaterial(null, t.z === L.pyramid!.zmax)
-        // Finer levels are biased further forward. A partial quad keeps its parent to cover the
-        // empty quadrants, and the child has to win the depth test on the ground they share.
-        // The offset is in window depth, which a reversed depth buffer turns round — and three r185
-        // already negates the FACTOR under a reversed buffer but not the units, so the hand flip
-        // that was here turned the factor twice and pushed finer levels BACK by their slope term.
-        // The engine's helper flips only what three does not (Rich, 2026-10-10: make the change).
-        const base = 1 + t.z - L.pyramid!.zmin
-        setPolygonOffset(m, renderer, -base, -base)
-        return m
+        // The base turf is allowed only on the TOP level: a coarser one is backing store, at the
+        // wrong height for grass.
+        return terrainMaterial(null, t.z === L.pyramid!.zmax, t.z, pyr!.cover.square(t))
       },
       // the jpg, and the ktx2 twin when the bake says every tile has one (`texture_ktx2`)
       textureFor: (t) => {
@@ -1016,6 +1039,8 @@ if (uLodOn > 0.5) {
       // canopy the planter may have measured from a coarser tile: its bare cells are asked again
       onTile: (t) => { if (t.chm) canopyArrived(t.bounds) },
     })
+    sheetTex.value = pyr.cover.texture
+    sheetPlace(terrainGeo)
     // Prime under the car, not the ENU origin. Trailworks holds the stream on the foreground
     // until the ground under the view resolves; the origin of a geodesic frame is not the spawn.
     const spine = manifest.spine?.coords
@@ -1109,6 +1134,19 @@ if (uLodOn > 0.5) {
       mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1 })
     } else {
       mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })
+    }
+    if (pyr) {
+      sheetPlace(geo)
+      mat.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, { uSheetTex: sheetTex, uSheetMine: { value: 0 } })
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute vec2 aSheet;\nvarying vec2 vSheet;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSheet = aSheet;')
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>\n${SHEET_PARS}`)
+          .replace('#include <clipping_planes_fragment>', 'sheetCut();\n#include <clipping_planes_fragment>')
+      }
+      mat.customProgramCacheKey = () => 'piedmont-horizon-sheet'
     }
     horizon = new THREE.Mesh(geo, mat)
     horizon.name = 'horizon'
@@ -4979,6 +5017,7 @@ if (uLodOn > 0.5) {
     facades: () => facades,
     setSeason,
     groundAt: groundAtWorld,
+    terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     decksNear: (x, z, r) => decksNearOut(x, z, r),
     edgeDistance: edgeDistanceWorld,

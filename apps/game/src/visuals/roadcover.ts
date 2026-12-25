@@ -40,6 +40,7 @@ export const roadClipUniforms = {
    * itself, so this default is what keeps grass blades on a hillside too.
    */
   uRoadCoverCeil: { value: 2.5 as number },
+  uGroundCeil: { value: 2.5 as number },
   /**
    * THE DETAILED GROUND, a second and wider mask. Red is the lowest height of ANY fine surface at
    * that spot (a road, its verge strip, a car park, a walk), green the lowest HARD one (all but the
@@ -83,7 +84,8 @@ bool roadCovered(vec3 world) {
 uniform sampler2D uGroundCover;
 uniform vec4 uGroundRect;
 uniform float uGroundRef;
-bool groundIn(float h, float y) { return h < 9000.0 && y > h - 1.2 && y < h + 2.5; }
+uniform float uGroundCeil;
+bool groundIn(float h, float y) { return h < 9000.0 && y > h - 1.2 && y < h + uGroundCeil; }
 /** Inside by a texel on every side: at the rim the terrain runs on under the strip and no gap opens. */
 bool groundCovered(vec3 world) {
   if (uGroundRect.w < 0.5) return false;
@@ -145,7 +147,7 @@ export function groundKind(name: string): 0 | 1 | 2 {
  * Chain the clip onto a three built-in material (terrain, bark, leaves, lollipops, rocks).
  * Custom shader materials splice {@link ROAD_CLIP_PARS} themselves and share {@link roadClipUniforms}.
  */
-export function installRoadClip(mat: THREE.Material, ceil = 80, ground = false): void {
+export function installRoadClip(mat: THREE.Material, ceil = 80, ground = false, groundCeil = ceil): void {
   const ud = mat.userData as { roadClip?: boolean }
   if (ud.roadClip) return
   ud.roadClip = true
@@ -158,6 +160,7 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground = false):
     // A ceiling of its own: the shared 80 is for foliage. Assigning a fresh object (not mutating
     // the shared one) keeps terrain at its tight band while trunks and crowns keep the wide one.
     shader.uniforms.uRoadCoverCeil = { value: ceil }
+    if (ground) shader.uniforms.uGroundCeil = { value: groundCeil }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${ROAD_VERTEX}`)
@@ -165,7 +168,7 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground = false):
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}\n${ROAD_CLIP_PARS}`)
       .replace('#include <clipping_planes_fragment>', `${ground ? GROUND_DISCARD : ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
     }
-  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip|${ceil}${ground ? '|ground' : ''}`
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip${ground ? '|ground' : ''}`
 }
 
 /**
