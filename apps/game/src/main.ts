@@ -3589,10 +3589,14 @@ function followShadow() {
 }
 
 const SHADOW_CAST = new Set(['buildings', 'near-trees', 'car', 'traffic', 'furniture', 'props', 'street', 'streetkit', 'signals', 'poles', 'signs', 'power', 'barriers', 'bridges', 'fences', 'landmarks', 'structures', 'placements', 'rocks'])
-const SHADOW_RECEIVE = new Set(['road', 'terrain', 'water', 'buildings', 'near-trees', 'strip'])
 
 
-/** Mark the meshes that should cast or catch the sun. A card, a blade and a field do neither. */
+/**
+ * Mark the meshes that should cast or catch the sun. A card, a blade and a field do neither.
+ *
+ * Everything else CATCHES it. That used to be a list of names, and whatever was built after the list
+ * (sidewalks, car parks, crosswalks, signs) stood in full sun under a tree and beside a tower.
+ */
 function armShadows(root: THREE.Object3D) {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
@@ -3600,15 +3604,15 @@ function armShadows(root: THREE.Object3D) {
     // the plants know which of their draws are for the sun: a draw of nothing still costs its setup, a cascade
     if (mesh.userData.casts !== undefined) { mesh.castShadow = mesh.userData.casts as boolean; return }
     let cast = false
-    let receive = false
     for (let p: THREE.Object3D | null = o; p; p = p.parent) {
       if (p.name === 'impostors' || p.name === 'grass' || p.name === 'crops') return
       if (p.name === 'tree-shadows') { cast = true; break }
-      if (SHADOW_CAST.has(p.name) || p.name.startsWith('car')) cast = true
-      if (SHADOW_RECEIVE.has(p.name) || p.name.startsWith('road')) receive = true
+      if (SHADOW_CAST.has(p.name) || p.name === 'parked-cars' || p.name.startsWith('car')) cast = true
     }
+    // a car across the car park is too small to owe a shadow
+    if (mesh.name.startsWith('parked-car:speck')) cast = false
     mesh.castShadow = cast
-    mesh.receiveShadow = receive
+    mesh.receiveShadow = true
     // a regrown tree and the shadow cards bring their own depth material. Overwriting it with the
     // shared one is what made a tree-detail change stop casting.
     if (cast && !mesh.customDepthMaterial) mesh.customDepthMaterial = linearShadowDepth

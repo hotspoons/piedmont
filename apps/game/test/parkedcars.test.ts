@@ -37,7 +37,7 @@ describe('cars at the kerb', () => {
   it('draws one level at a time, coarser with distance, and none out of sight', () => {
     const g = buildParkedCars(kerbSpots(road(), env, 0, 100))!
     new THREE.Group().add(g)
-    const seen = () => { const l = g.children.filter((o) => o.visible) as THREE.InstancedMesh[]; return { names: new Set(l.map((o) => o.name.split(':').slice(0, 2).join(':'))), tris: Math.max(0, ...l.map((o) => o.geometry.index!.count / 3)) } }
+    const seen = () => { const l = g.children.filter((o) => o.visible && !o.name.includes('shade')) as THREE.InstancedMesh[]; return { names: new Set(l.map((o) => o.name.split(':').slice(0, 2).join(':'))), tris: Math.max(0, ...l.map((o) => o.geometry.index!.count / 3)) } }
     const at = (x: number) => { tickParkedCars(x, 0); return seen() }
     expect(at(5000).names.size).toBe(0)
     const speck = at(400), mid = at(170), near = at(50)
