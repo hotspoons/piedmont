@@ -3074,6 +3074,9 @@ if (uLodOn > 0.5) {
         if (cross && !list.some((q) => Math.abs(q.s - a.s) < 20)) { list.push({ s: a.s, cross }); signalsOf.set(a.road, list) }
       }
     }
+    // How far a strip reaches from its road's CENTRE. Fourteen metres of a four-lane street is six past
+    // the kerb, and the last of a downtown pavement was lawn: there it runs ten, which is to the wall.
+    const vergeOf = (b: { urban: boolean; half: number }) => (b.urban ? Math.max(T.BRANCH_VERGE, b.half + 10) : T.BRANCH_VERGE)
     const lineRoadside = (key: string, r: SignedRoad, s0: number, s1: number, skip?: (s: number) => boolean) => {
       if (T.ROADSIDE < 0.5) return
       const side = buildRoadside(r, roadsideEnv(skip), s0, s1)
@@ -3146,7 +3149,7 @@ if (uLodOn > 0.5) {
         branchUnits.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })
@@ -3175,7 +3178,7 @@ if (uLodOn > 0.5) {
         into.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, T.BRANCH_VERGE, T.BRANCH_VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, grassTex('grass_mown'), grassTex('grass_rough'), lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, null, null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
         } })

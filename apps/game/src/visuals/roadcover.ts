@@ -140,17 +140,17 @@ float roadTexel(ivec2 c, float y) {
   float s = texelFetch(uRoadCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).r;
   return s < 9000.0 && y > s - 2001.2 && y < s - 2000.0 + uRoadCoverCeil ? 1.0 : 0.0;
 }
-bool roadCoveredInside(vec3 world) {
-  if (uRoadCoverOn < 0.5) return false;
+float roadCoverage(vec3 world) {
+  if (uRoadCoverOn < 0.5) return 0.0;
   vec4 c = uRoadViewProj * vec4(world, 1.0);
   vec2 uv = c.xy / c.w * 0.5 + 0.5;
-  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return false;
+  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return 0.0;
   vec2 q = uv * ${TEX}.0 - 0.5, f = fract(q);
   ivec2 i = ivec2(floor(q));
-  float in4 = mix(mix(roadTexel(i, world.y), roadTexel(i + ivec2(1, 0), world.y), f.x),
+  return mix(mix(roadTexel(i, world.y), roadTexel(i + ivec2(1, 0), world.y), f.x),
     mix(roadTexel(i + ivec2(0, 1), world.y), roadTexel(i + ivec2(1, 1), world.y), f.x), f.y);
-  return in4 > 0.8;
 }
+bool roadCoveredInside(vec3 world) { return roadCoverage(world) > 0.8; }
 float hardTexel(ivec2 c, float y) {
   return groundIn(texelFetch(uGroundCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).g, y) ? 1.0 : 0.0;
 }
@@ -175,9 +175,11 @@ const ROAD_VERTEX = /* glsl */ `
   vRoadWorld = (modelMatrix * roadW).xyz;
 }
 `
+// Well inside, too: at 0.8 a kerb lying aslant the grid cut a slot a hand wide just behind itself, and
+// there is nothing under the verge but sky.
 // The verge goes only where it would come up through the asphalt. Lower than that it stays: a drive
 // laid a finger above the lawn has no side wall, and with the turf cut from under it the sky showed there.
-const VERGE_DISCARD = 'if (roadCoveredInside(vRoadWorld) && roadCovered(vRoadWorld + vec3(0.0, -1.2, 0.0))) discard;'
+const VERGE_DISCARD = 'if (roadCoverage(vRoadWorld) > 0.999 && roadCovered(vRoadWorld + vec3(0.0, -1.2, 0.0))) discard;'
 const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
 const GROUND_DISCARD = 'if (roadCoveredInside(vRoadWorld) || hardCoveredInside(vRoadWorld + vec3(0.0, -1.18, 0.0)) || groundCovered(vRoadWorld)) discard;'
 

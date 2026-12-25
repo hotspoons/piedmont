@@ -16,6 +16,8 @@ import * as T from '../tuning'
 
 /** how far a city street's paving stands over its asphalt (m): the kerb */
 export const CITY_LIP_M = 0.15
+/** and how soon behind the kerb it does (m): paving is level with its kerb, and a median two metres wide has no room to climb */
+export const CITY_LIP_RUN = 0.3
 
 export interface Edge {
   d: number // signed distance to the nearest pavement edge (negative on the pavement)
@@ -109,7 +111,7 @@ export async function buildStrip(
   // the lift ramps from zero at the pavement edge to full over this run, so the strip itself never
   // pokes up through the asphalt (its own triangles are not edge-aligned); the fringe below owns the
   // crisp face and the raised top over this same run
-  const liftRamp = Math.max(0.6, across + 0.2)
+  const liftRamp = pavedAt ? CITY_LIP_RUN : Math.max(0.6, across + 0.2)
   // THE LIP SCALES WITH THE GRASS. grassLipM() is GRASS_LIFT_M at the reference grass height, scaled
   // by the grass-height dials; the blade roots in scene.ts's gradedHeight use the same value, so the
   // mesh top and the blades stay together at any height. Read once, the strip is thousands of verts.
