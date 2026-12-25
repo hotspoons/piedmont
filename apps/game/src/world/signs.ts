@@ -143,6 +143,8 @@ export function drawBoom(a: SignArt, x: number, y: number, z: number, ry: number
   a.poly(rrect(w, h, 0.05), SHEET.white, 0)
   a.poly(rrect(w - 0.05, h - 0.05, 0.035), SHEET.green, 1)
   a.text(name, 0, 0.01, 0.3, SHEET.white, SHEET.green, w - 0.26, 3)
+  // the two uprights that carry it, clamped to the back of the arm
+  for (const s of [-1, 1]) a.post(s * w * 0.32, -h / 2 - 0.24, h / 2 - 0.05, 0.06, -0.12)
 }
 export function drawExit(a: SignArt, v: number, label: string, k: number): number {
   const w = 1.5 * k, h = 0.6 * k, t = label.trim()

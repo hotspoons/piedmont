@@ -165,13 +165,22 @@ export function solidCount(site: Site): number {
 }
 
 /**
- * Walk the built scene once and write down every prop.
+ * What an earlier walk has already written down: a batch with the instance count it had, and buildings.
+ * Things arrive every few seconds of a drive, and each arrival used to read the whole world again,
+ * 17,000 footprints with it: a third of a second, on the frame.
+ */
+export interface Seen { batches: WeakMap<THREE.Object3D, number>; buildings: WeakSet<object> }
+export const newSeen = (): Seen => ({ batches: new WeakMap(), buildings: new WeakSet() })
+
+/**
+ * Walk the built scene once and write down every prop; with `seen`, only what is new since.
  *
  * `max` is a ceiling on the whole catalogue, because a big site's fence posts alone are two thousand
  * and there is no point cataloguing a hedge nobody will ever hit. It is not a budget on what STANDS
  * at once — that is `WorldBodies` — it is a ceiling on the memory this list occupies.
  */
-export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } = {}): PropRecord[] & { merged?: number } {
+export function catalogue(site: Site, opts: { max?: number; maxHalf?: number; seen?: Seen } = {}): PropRecord[] & { merged?: number } {
+  const seen = opts.seen
   const out: PropRecord[] = []
   const max = opts.max ?? 20000
   /** biggest half-extent a single prop may have. Anything larger is a merged batch — see `push` */
@@ -188,6 +197,11 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
       const mesh = o as THREE.Mesh
       const isInst = inst.isInstancedMesh === true
       if (!isInst && !mesh.isMesh) return
+      if (seen) {
+        const n = isInst ? inst.count : 1
+        if (seen.batches.get(o) === n) return
+        seen.batches.set(o, n)
+      }
       /*
        * A `:face` BATCH IS NOT A SECOND PROP.
        *
@@ -257,6 +271,8 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
        * the runs broken back into segments, which is the renderer's data rather than its geometry.
        */
       const push = (matrix: THREE.Matrix4) => {
+        // an instance that has been knocked off is a matrix of zeros, and not a post at the origin
+        if (matrix.determinant() === 0) return
         matrix.decompose(pos, quat, scl)
         // the box's centre is the geometry's own centre, carried through the instance's transform
         const c = centre.clone().multiply(scl).applyQuaternion(quat).add(pos)
@@ -277,12 +293,14 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
       }
 
       if (isInst) {
+        inst.updateWorldMatrix(true, false)
         for (let i = 0; i < inst.count && out.length < max; i++) {
           inst.getMatrixAt(i, m4)
           // instance matrices are in the InstancedMesh's own space; put them in the world's
           m4.premultiply(inst.matrixWorld)
+          const had = out.length
           push(m4)
-          const r = out[out.length - 1]
+          const r = out[had]
           if (r) { r.mesh = inst; r.instance = i }
         }
       } else {
@@ -295,7 +313,7 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
   // ---- buildings, from the manifest rather than from the merged mesh
   // their own ceiling: a town is more boxes than everything else together, and a building past the
   // shared one had no collider at all
-  out.push(...buildingRecords(site.manifest, site.groundAt, max * 3))
+  out.push(...buildingRecords(site.manifest, site.groundAt, max * 3, seen?.buildings))
   return Object.assign(out, { merged })
 }
 
@@ -311,12 +329,13 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
  * unless the corners are spread evenly: the box round an L-shaped house closed its own yard and
  * leaned out over the drive or the street, solid and not drawn.
  */
-function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) => number | null, room: number): PropRecord[] {
+function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) => number | null, room: number, seen?: WeakSet<object>): PropRecord[] {
   const out: PropRecord[] = []
   const list = manifest.buildings
   if (!Array.isArray(list)) return out
   for (const b of list) {
     if (out.length >= room) break
+    if (seen?.has(b)) continue
     const ring = b.ring
     if (!Array.isArray(ring) || ring.length < 3) continue
     const h = Math.max(2.5, b.height_m ?? 6)
@@ -331,6 +350,7 @@ function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) =>
     const cz = -cys
     const g = groundAt(cx, cz)
     if (g === null) continue
+    seen?.add(b)
 
     // `rect.yaw_deg` is a MATH angle counter-clockwise from east naming the footprint's long axis in
     // site coordinates. A rotation about world +Y by that same angle takes local +X to

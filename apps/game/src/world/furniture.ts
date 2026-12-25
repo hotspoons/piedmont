@@ -574,13 +574,13 @@ export async function buildFurniture(
   }
 
   // THE CROSS STREET'S NAME, on the arm over the lanes: read at the stop line across the junction, so
-  // the letters are a foot tall. It rides above the arm, where no head can hide it.
+  // the letters are a foot tall. It stands on the arm, where no head can hide it.
   if (booms.length) {
     const art = new SignArt()
     for (const b of booms) {
       const w = Math.min(S.boomWidth(b.name), 3.4)
       const x = b.side * Math.max(w / 2 + 0.3, b.arm * 0.4), ry = -(b.yaw * Math.PI) / 180
-      S.drawBoom(art, b.pos.x + Math.cos(ry) * x, b.pos.y + T.FURNITURE_SIGNAL_HEIGHT + 0.16, b.pos.z - Math.sin(ry) * x, ry, b.name, w)
+      S.drawBoom(art, b.pos.x + Math.cos(ry) * x, b.pos.y + T.FURNITURE_SIGNAL_HEIGHT - 0.13, b.pos.z - Math.sin(ry) * x, ry, b.name, w)
     }
     const body = new THREE.Mesh(art.metalGeometry(), signMetal()), faces = new THREE.Mesh(art.faceGeometry(), signMaterial())
     // merged, and over the road: neither is anything a car can reach

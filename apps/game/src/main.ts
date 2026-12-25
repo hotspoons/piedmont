@@ -184,6 +184,9 @@ const { renderer } = createRenderer({
  * sky-only frame, 2026-10-08). `createRenderer` installs the comparators that sort every key the
  * opposite way, so three's reverse() lands the list in the order it should have been.
  */
+// Asking a shader whether it compiled waits until it has: 60 ms and more each time something new comes
+// into view. Asked where somebody is there to read the answer.
+renderer.debug.checkShaderErrors = !import.meta.env.PROD || url.param('ui') === 'dev'
 renderer.setPixelRatio(Math.min(2, devicePixelRatio))
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xbfd2ea)
@@ -4070,6 +4073,8 @@ interface Stance {
   car?: { p: number[]; yaw: number; speed: number; look: number[] }
   layers: Record<string, boolean>
   lite: boolean
+  /** the world's clock, ms: a shared frame is also its light. A reload's resume point leaves it out */
+  clock?: number
 }
 function captureStance(): Stance | null {
   if (!site) return null
@@ -4121,13 +4126,15 @@ function stanceUrl(st: Stance): string {
     slug: st.site,
     set: {
       stance: btoa(JSON.stringify(st)),
-      season: st.season,
+      // only a season somebody chose: otherwise the plants go by the frame's own date
+      season: seasonPinned ? st.season : null,
       style: st.style && st.style !== 'realistic' ? st.style : null,
       relief: st.relief && st.relief !== 1 ? st.relief : null,
     },
   })
 }
 function applyStance(st: Stance) {
+  if (typeof st.clock === 'number' && Number.isFinite(st.clock)) { worldClock.ms = st.clock; applySky(season) }
   ui.setLayers(st.layers)
   applyLayers()
   if (st.style && isStyle(st.style) && st.style !== style) setStyle(st.style)
@@ -4175,7 +4182,7 @@ function clearStanceParam(): void {
 async function copyStance() {
   const st = captureStance()
   if (!st) return
-  const link = stanceUrl(st)
+  const link = stanceUrl({ ...st, clock: Math.round(worldClock.ms) })
   // The clipboard only. This used to also rewrite the address bar, so the page's own URL changed
   // under you every time you pressed C — Rich: "copy a link to this view replaces the URL for no
   // reason" (2026-09-26). The address bar is left alone; if the clipboard is blocked the link is

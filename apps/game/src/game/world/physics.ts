@@ -34,7 +34,7 @@ import { Vehicle } from '@apex/engine/physics/vehicle'
 import { PhysicsWorld } from '@apex/engine/physics/world'
 import type { Site } from '../../world/scene'
 import { toDriveProfile, toVehicleSpec, type VehicleDoc } from '../vehicle/vehicles'
-import { catalogue, solidCount, detachInstance, detachedOffset, type PropRecord } from './worldbodies'
+import { catalogue, newSeen, solidCount, detachInstance, detachedOffset, type PropRecord } from './worldbodies'
 import * as T from '../../tuning'
 import { param } from '../../url'
 
@@ -395,8 +395,14 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
    * how the filter can be in a single place.
    */
   const PROPS_LOOK = 45 // updates between two looks at what has arrived
+  const seen = newSeen()
+  const at = (p: PropRecord) => `${p.kind}|${p.x.toFixed(2)}|${p.z.toFixed(2)}`
+  /** every place that already has its record: a cell that is rebuilt brings the same things again */
+  const have = new Map<string, PropRecord>()
+  /** what has arrived since it was last asked */
   const propList = (): PropRecord[] =>
-    catalogue(site, { max: T.PHYS_PROP_CATALOGUE }).filter((p) => !site.sceneryCleared(p.x, -p.z))
+    catalogue(site, { max: T.PHYS_PROP_CATALOGUE, seen }).filter((p) => !site.sceneryCleared(p.x, -p.z))
+  const firstProps = (): PropRecord[] => { const list = propList(); for (const p of list) have.set(at(p), p); return list }
   const standing = new Map<number, { rec: PropRecord; collider: ReturnType<typeof addStatic> }>()
   /** the soft breakables, by collider handle: what breaks them is a touch, not an impulse */
   const soft = new Map<number, { rec: PropRecord; spec: { threshold: number; mass: number; transfer: number; tag: number } }>()
@@ -409,7 +415,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
 
   function refreshProps(x: number, z: number) {
     if (T.PHYS_PROPS <= 0) return
-    if (!props) props = propList()
+    props ??= firstProps()
     const radius = T.PHYS_PROP_RADIUS_M
     /*
      * A street can also arrive round a car that stands still (after a teleport, or parked), and its
@@ -430,9 +436,11 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     const count = solidCount(site)
     if (count !== propsCount) {
       if (propsCount >= 0) {
-        const at = (p: PropRecord) => `${p.kind}|${p.x.toFixed(2)}|${p.z.toFixed(2)}`
-        const have = new Set(props.map(at))
-        for (const p of propList()) if (!have.has(at(p))) props.push(p)
+        for (const p of propList()) {
+          const k = at(p), old = have.get(k)
+          // the same post in a new batch: what breaks off has to come out of the one that is drawn
+          if (old) { old.mesh = p.mesh; old.instance = p.instance } else { have.set(k, p); props.push(p) }
+        }
       }
       propsCount = count
     }
@@ -785,7 +793,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     onBreak: (fn) => breakables.onBreak(fn),
 
     nearestProp(x, z, include = [], exclude = []) {
-      if (!props) props = propList()
+      props ??= firstProps()
       let best: PropRecord | null = null
       let bestD = Infinity
       for (const p of props) {
@@ -838,7 +846,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     },
 
     propMasses() {
-      if (!props) props = propList()
+      props ??= firstProps()
       const out: Record<string, { count: number; min: number; max: number; mean: number; breakable: boolean }> = {}
       for (const p of props) {
         // by the batch's own name minus its index, so `furniture:signal:2` and `:3` are one row
