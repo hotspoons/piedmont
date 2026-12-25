@@ -9,6 +9,7 @@ import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { tickParkedCars } from './world/parkedcars'
 import { buildSite, describe, type Site } from './world/scene'
 import { buildPhysics, type WorldPhysics } from './game/world/physics'
 import { fetchStuntDoc, makeStuntWorld, type StuntWorld } from './game/stunt/stuntworld'
@@ -4982,6 +4983,7 @@ function frame() {
     lodVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     setLodView(camera.position, lodVP.elements, renderer.domElement.clientHeight * Math.min(1.25, renderer.getPixelRatio()), camera.fov, camera.zoom)
     site.updateNear(camera.position, clock.elapsedTime, fwd, pitch, vel)
+    tickParkedCars(camera.position.x, camera.position.z)
     // splat tiles stream by locality like the imagery; site frame is x east, y north = -z
     for (const f of splats) {
       f.update(camera.position.x, -camera.position.z)

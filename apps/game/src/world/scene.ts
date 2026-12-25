@@ -55,6 +55,7 @@ import { loadStreetFacts } from './streetfacts'
 import { buildRoadSigns, type SignedRoad } from './roadsigns'
 import { signFont } from '../visuals/signface'
 import { guessedHeight } from './househeight'
+import { buildParkedCars, kerbSpots } from './parkedcars'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { fillRows, stepBack, StreetTrees, URBAN } from './streettrees'
@@ -3010,6 +3011,10 @@ if (uLodOn > 0.5) {
       lightGrid.setGroup(`street-lamps:${key}`, side.lamps)
       const signs = buildRoadSigns(r, roadsideEnv(skip), s0, s1, signSet)
       if (signs.count) roadside.add(signs.group)
+      if (T.PARKED_CARS > 0) {
+        const cars = buildParkedCars(kerbSpots(r, roadsideEnv(skip), s0, s1, T.PARKED_CARS))
+        if (cars) roadside.add(cars)
+      }
     }
     const pourKerbs = (pour: Pour) => { setTurf(grassTex('grass_mown')); for (const m of pour.meshes('road:kerb')) road.add(m) }
     const buildBranchChunk = async (i: number, k: number, budget: Budget) => {

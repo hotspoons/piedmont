@@ -95,6 +95,8 @@ const CLASSES: { prefix: string; material: Material; solidity: number; breakMul:
   { prefix: 'furniture:signal', material: 'steel', solidity: 0.02, breakMul: 160 },
   // a creosoted trunk set two metres in the ground: about 500 kg in a 2.4 x 10.6 x 0.5 m envelope
   { prefix: 'furniture:utility', material: 'timber', solidity: 0.06, breakMul: 0 },
+  // a tonne and a half in a 4.7 x 1.8 x 1.5 m envelope
+  { prefix: 'furniture:car', material: 'steel', solidity: 0.015, breakMul: 0 },
   { prefix: 'furniture', material: 'steel', solidity: 0.02, breakMul: 60 },
   /*
    * A `power:tower` is a pole with a crossarm, so its envelope is a big empty box around a thin

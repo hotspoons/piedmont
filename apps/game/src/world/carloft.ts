@@ -110,10 +110,12 @@ function outline(front: number, rear: number, half: number, rf: number, rr: numb
 export function buildCar(s: CarSpec, detail = 1): CarMesh {
   const pos: number[] = []
   const parts: Partial<Record<CarPart, number[]>> = {}
-  const step = 0.05 / clamp(detail, 0.2, 1)
+  const step = 0.05 / clamp(detail, 0.12, 1)
   const tri = (part: CarPart, a: number, b: number, c: number) => (parts[part] ??= []).push(a, b, c)
   const quad = (part: CarPart, a: number, b: number, c: number, d: number) => { tri(part, a, b, c); tri(part, a, c, d) }
   const fine = detail > 0.6
+  /** seen from across the street: a silhouette, its glass and its lamps */
+  const far = detail < 0.3
 
   const belt = (x: number) => curve([[-s.halfL, s.belt[3]], [-s.halfL + 0.35, s.belt[3] + 0.02], [s.cabin[1] * 0.6, s.belt[2]], [s.cabin[0], s.belt[1]], [s.halfL - 0.55, lerp(s.belt[0], s.belt[1], 0.45)], [s.halfL, s.belt[0]]], x)
   const archR = s.wheelR + 0.065
@@ -128,10 +130,11 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
   // v: height 0..1 from the lower edge to the belt; w: share of the half width there; l: of the length
   const PROFILE: [number, number, number][] = fine
     ? [[0, 0.955, 0.962], [0.06, 0.985, 0.985], [0.2, 0.993, 1], [0.34, 0.985, 0.998], [0.38, 0.978, 0.99], [0.55, 0.99, 0.985], [0.7, 1, 0.98], [0.82, 0.994, 0.97], [0.92, 0.972, 0.95], [0.975, 0.945, 0.925], [1, 0.915, 0.9]]
+    : far ? [[0, 0.97, 0.975], [0.45, 0.99, 0.99], [0.86, 0.985, 0.965], [1, 0.915, 0.9]]
     : [[0, 0.96, 0.965], [0.18, 0.993, 1], [0.5, 0.985, 0.985], [0.8, 0.995, 0.97], [0.94, 0.965, 0.945], [1, 0.915, 0.9]]
   const seamW = 0.005
   const xs = fine ? s.seams.flatMap((x) => [x - seamW, x + seamW]) : []
-  for (const a of [s.axleF, s.axleR]) for (const k of fine ? [-1, -0.97, -0.88, -0.7, -0.5, -0.25, 0, 0.25, 0.5, 0.7, 0.88, 0.97, 1] : [-1, -0.8, -0.4, 0, 0.4, 0.8, 1]) xs.push(a + archR * k)
+  for (const a of [s.axleF, s.axleR]) for (const k of fine ? [-1, -0.97, -0.88, -0.7, -0.5, -0.25, 0, 0.25, 0.5, 0.7, 0.88, 0.97, 1] : far ? [-1, -0.6, 0.6, 1] : [-1, -0.8, -0.4, 0, 0.4, 0.8, 1]) xs.push(a + archR * k)
   const loop = outline(s.halfL, -s.halfL, s.halfW, 0.42, 0.34, step, xs)
   const N = loop.length
   const onFlank = (p: Station) => Math.abs(Math.abs(p.z) - s.halfW) < 0.2 && Math.abs(p.nx) < 0.5
@@ -172,7 +175,7 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
 
   /* ---- bonnet, boot and floor: the top and bottom rims drawn in to the centre line ----------- */
   const lid = (rim: number, height: (x: number, t: number) => number, part: CarPart, up: boolean) => {
-    const rows = fine ? [1, 0.93, 0.8, 0.6, 0.35, 0.12, 0] : [1, 0.75, 0.4, 0]
+    const rows = fine ? [1, 0.93, 0.8, 0.6, 0.35, 0.12, 0] : far ? [1, 0.6, 0] : [1, 0.75, 0.4, 0]
     const first = pos.length / 3
     for (let r = 1; r < rows.length; r++) for (let i = 0; i < N; i++) {
       const o = (rim + i) * 3
@@ -206,7 +209,7 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
     const u = (x: number) => (x - cr) / (cf - cr)
     const base = outline(cf, cr, s.cabinW, 0.2, 0.2, step, [s.pillar - 0.045, s.pillar + 0.045])
     const M = base.length
-    const rows = fine ? [0, 0.06, 0.3, 0.6, 0.86, 0.95, 1] : [0, 0.08, 0.5, 0.9, 1]
+    const rows = fine ? [0, 0.06, 0.3, 0.6, 0.86, 0.95, 1] : far ? [0, 0.5, 0.92, 1] : [0, 0.08, 0.5, 0.9, 1]
     const first = pos.length / 3
     for (const v of rows) for (const p of base) {
       const xt = lerp(rr, rf, u(p.x))
@@ -235,7 +238,7 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
     }
     // the roof panel
     const rim = first + (rows.length - 1) * M
-    const rr2 = fine ? [1, 0.85, 0.55, 0.25, 0] : [1, 0.5, 0]
+    const rr2 = fine ? [1, 0.85, 0.55, 0.25, 0] : far ? [1, 0] : [1, 0.5, 0]
     const start = pos.length / 3
     for (let r = 1; r < rr2.length; r++) for (let i = 0; i < M; i++) {
       const o = (rim + i) * 3
@@ -259,7 +262,7 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
       quad(part, id(j, i), id(j, i + 1), id(j + 1, i + 1), id(j + 1, i))
     }
   }
-  for (const side of [-1, 1]) {
+  if (!far) for (const side of [-1, 1]) {
     blob('paint', [s.cabin[0] - 0.42, belt(s.cabin[0]) + 0.1, side * (s.halfW + 0.02)], [0.07, 0.065, 0.11], fine ? 8 : 4, fine ? 12 : 6)
   }
 
@@ -287,11 +290,11 @@ export interface WheelMesh { pos: Float32Array; norm: Float32Array; col: Float32
 /** Tyre and alloy as one mesh, axle along z, face at +z and at -z, vertex colours linear. */
 export function buildWheel(radius: number, width: number, detail = 1): WheelMesh {
   const pos: number[] = [], norm: number[] = [], col: number[] = [], idx: number[] = []
-  const n = detail > 0.6 ? 40 : 16
+  const n = detail > 0.6 ? 40 : detail < 0.3 ? 10 : 16
   const RUBBER = [0.012, 0.012, 0.013], ALLOY = [0.42, 0.43, 0.45], DARK = [0.02, 0.02, 0.022]
   const h = width / 2, r = radius
   // the section: [radius, z, colour]; walked from the middle of one face over the tread to the other
-  const half: [number, number, number[]][] = [
+  const half: [number, number, number[]][] = detail < 0.3 ? [[r * 0.02, h * 0.7, DARK], [r * 0.3, h * 0.75, ALLOY], [r * 0.68, h * 0.85, ALLOY], [r * 0.7, h, RUBBER], [r, h * 0.8, RUBBER]] : [
     [r * 0.10, h * 0.62, DARK], [r * 0.62, h * 0.45, DARK], [r * 0.64, h * 0.8, ALLOY], [r * 0.69, h * 0.9, ALLOY], [r * 0.71, h * 0.86, RUBBER], [r * 0.85, h * 1.0, RUBBER], [r * 0.96, h * 0.92, RUBBER], [r, h * 0.7, RUBBER],
   ]
   const ring = [...half, ...half.slice().reverse().map(([a, z, c]) => [a, -z, c] as [number, number, number[]])]
@@ -319,7 +322,7 @@ export function buildWheel(radius: number, width: number, detail = 1): WheelMesh
     for (const q of p) { pos.push(...q); norm.push(m[0] / l, m[1] / l, m[2] / l); col.push(...c) }
     idx.push(f, f + 1, f + 2, f, f + 2, f + 3)
   }
-  for (const face of [1, -1]) {
+  if (detail >= 0.3) for (const face of [1, -1]) {
     for (let k = 0; k < 5; k++) for (const o of [-0.17, 0.17]) {
       const a = (k / 5) * Math.PI * 2 + o
       const cx = Math.cos(a), cy = Math.sin(a), tx = -cy, ty = cx
