@@ -1,4 +1,6 @@
 // What OSM says about one street, and what is assumed where it says nothing (scripts/street-facts.mjs).
+import type { Manifest } from './site'
+
 export interface StreetFact {
   mph?: number
   ref?: string
@@ -55,4 +57,22 @@ export function signName(name: string): string {
   if (end > 0 && TYPE[w[end]]) w[end] = TYPE[w[end]]
   if (end > 1 && QUAD[w[0]]) w[0] = QUAD[w[0]]
   return w.join(' ')
+}
+
+/**
+ * Which roads run one way, by id, from the bake's own records: the spine's tags and the branches'. A
+ * `-1` way is one drawn against its traffic, and is not told apart here: nothing asks yet.
+ */
+export function oneWays(manifest: Manifest): Set<string> {
+  const m = manifest as unknown as { spine?: { id?: string; segments?: { tags?: { oneway?: string } }[] }; branches?: { id?: string; oneway?: string | null }[] }
+  const out = new Set<string>()
+  if (m.spine?.id && m.spine.segments?.[0]?.tags?.oneway === 'yes') out.add(m.spine.id)
+  for (const b of m.branches ?? []) if (b.id && b.oneway === 'yes') out.add(b.id)
+  return out
+}
+/** the approaches the bake counted against the traffic of a one-way street, as `junction:arm`: nobody arrives there */
+export function wrongWay(manifest: Manifest): Set<string> {
+  const one = oneWays(manifest), out = new Set<string>()
+  for (const X of manifest.intersections?.list ?? []) X.approaches.forEach((a, i) => { if (a.sgn < 0 && one.has(a.road)) out.add(`${X.id}:${i}`) })
+  return out
 }

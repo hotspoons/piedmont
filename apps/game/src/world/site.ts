@@ -272,7 +272,7 @@ export interface Manifest {
       superior: string
       approaches: {
         road: string; name: string | null; highway: string; rank: number; lanes: number
-        bearing_deg: number; s: number; through: boolean; superior: boolean; stop: boolean
+        bearing_deg: number; s: number; sgn: number; through: boolean; superior: boolean; stop: boolean
         stop_x: number; stop_y: number; width_m: number; phase?: number; stop_source?: string
       }[]
       phases: { arms: number[]; green_s: number; amber_s: number; all_red_s: number; superior: boolean }[]

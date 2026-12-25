@@ -394,6 +394,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
    * Three callers asked for this list and each built it for itself; they now share one, which is
    * how the filter can be in a single place.
    */
+  const PROPS_LOOK = 45 // updates between two looks at what has arrived
   const propList = (): PropRecord[] =>
     catalogue(site, { max: T.PHYS_PROP_CATALOGUE }).filter((p) => !site.sceneryCleared(p.x, -p.z))
   const standing = new Map<number, { rec: PropRecord; collider: ReturnType<typeof addStatic> }>()
@@ -402,13 +403,27 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   const detached: { mesh: THREE.Object3D; rec: PropRecord; collider: ReturnType<typeof addStatic> }[] = []
   let propsAt = { x: Infinity, z: Infinity }
   let propsCount = -1
+  let propsLook = 0
+  let propsSeen = -1
   let brokenCount = 0
 
   function refreshProps(x: number, z: number) {
     if (T.PHYS_PROPS <= 0) return
     if (!props) props = propList()
     const radius = T.PHYS_PROP_RADIUS_M
-    if (Math.hypot(x - propsAt.x, z - propsAt.z) < radius * 0.25) return
+    /*
+     * A street can also arrive round a car that stands still (after a teleport, or parked), and its
+     * poles were air until the car had gone 22 m. So look every so often as well, and take the new
+     * ones once the count has settled: the catalogue is a walk of the whole street, not a per-cell cost.
+     */
+    let arrived = false
+    if (propsCount >= 0 && ++propsLook >= PROPS_LOOK) {
+      propsLook = 0
+      const n = solidCount(site)
+      arrived = n !== propsCount && n === propsSeen
+      propsSeen = n
+    }
+    if (!arrived && Math.hypot(x - propsAt.x, z - propsAt.z) < radius * 0.25) return
     propsAt = { x, z }
     // THE WORLD ARRIVES AS YOU DRIVE, and what a street brings with it stands from then on. The list
     // only ever GROWS, at its end: `standing` and the breakables hold indices into it.
