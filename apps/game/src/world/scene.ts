@@ -2000,15 +2000,38 @@ if (uLodOn > 0.5) {
    * the car is wasted.
    */
   const unitDist = (u: GradeUnit) => (u.key === 'spine-window' ? -Infinity : coneDistance(u.x - gradeEye.x, u.z - gradeEye.z, u.r, gradeCone))
-  /** the nearest unfinished unit inside STREAM_BUILD_M of the eye, or null */
+  /*
+   * A LOT, A WALK AND A SIGN STAND ON THE GROUND AS IT IS WHEN THEY ARE BUILT, and are not moved
+   * again. After a jump, or at speed, that could be a coarse tile: a car park 0.6 to 6.6 m off the
+   * ground that then arrived under it. A street cell waits for the finest tiles (one coarser is
+   * enough past GROUND_NEAR_M), but no longer than GROUND_WAIT_MS: some ground has no finer tile.
+   */
+  const GROUND_NEAR_M = 500, GROUND_WAIT_MS = 4000
+  const waiting = new Map<GradeUnit, number>()
+  const onItsGround = (u: GradeUnit): boolean => {
+    if (!pyr || !u.key.startsWith('street:')) return true
+    const now = performance.now(), since = waiting.get(u)
+    if (since === undefined) waiting.set(u, now)
+    else if (now - since > GROUND_WAIT_MS) return true
+    const h = u.r * 0.6
+    for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) {
+      const x = u.x + a * h, z = u.z + b * h, c = sheetCellAt(x, 0, z)
+      const need = pyr.cover.zmax - (Math.hypot(x - gradeEye.x, z - gradeEye.z) < GROUND_NEAR_M ? 0 : 1)
+      if (pyr.cover.levelAt(c[0], c[1]) < need) return false
+    }
+    return true
+  }
+  /** the nearest unfinished unit inside STREAM_BUILD_M of the eye that has its ground, or null */
   const nextUnit = (): GradeUnit | null => {
     let best: GradeUnit | null = null, bd = Infinity
     for (const u of gradeUnits) {
       if (u.done) continue
       const d = unitDist(u)
-      if (d < bd) { bd = d; best = u }
+      if (d > T.STREAM_BUILD_M) waiting.delete(u)
+      else if (d < bd && onItsGround(u)) { bd = d; best = u }
     }
-    return best && bd <= T.STREAM_BUILD_M ? best : null
+    if (best) waiting.delete(best)
+    return best
   }
   const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= T.STREAM_BUILD_M) n++; return n }
   // THE PUMP IS A MACROTASK LOOP, NOT A FRAME HOOK. Building on requestAnimationFrame would tie
@@ -2124,6 +2147,15 @@ if (uLodOn > 0.5) {
   const lookNow = () => styled(lookOn(currentDay, (s) => siteLook(s, flora)), currentStyle)
   let setDay: (day: number, force?: boolean) => void = (d) => { currentDay = d; currentSeason = seasonOn(d) }
   let grassRef: Grass | null = null
+  let underRef: Undergrowth | null = null
+  /** pavement was laid in this box after the ground round the eye was planted: plant it again. Far
+   *  from the eye nothing is planted yet, and near it only the tiles in the box are made again. */
+  const COVER_REACH_M = 200
+  const paved = (x0: number, z0: number, x1: number, z1: number) => {
+    if (gradeEye.x < x0 - COVER_REACH_M || gradeEye.x > x1 + COVER_REACH_M || gradeEye.z < z0 - COVER_REACH_M || gradeEye.z > z1 + COVER_REACH_M) return
+    grassRef?.invalidateWithin(x0, z0, x1, z1)
+    underRef?.invalidateWithin(x0, z0, x1, z1)
+  }
   // the near-tree set and the measured tree list, for probes/flora.mjs: which silhouettes
   // this site built and which one every one of its tens of thousands of trees drew
   /**
@@ -3252,6 +3284,8 @@ if (uLodOn > 0.5) {
       // left standing in the lane for the mask to hide.
       const [bx0, bz0, bx1, bz1] = b.bounds
       t.invalidateRegion(bx0, bz0, bx1, bz1)
+      // after a jump the verge is planted before the road under it is here, and tall grass stood in the lanes
+      for (let s = 0; s <= b.len; s += 12) { const q = b.at(s).pos, w = b.half + 8; paved(q.x - w, q.z - w, q.x + w, q.z + w) }
       // ONE REPLANT PER FRAME, FROM THE FRAME. A replant here, per branch, ran unbudgeted inside
       // the cell's unit — a cell of six branches was six walks over 60k records between two
       // yields, and `graded().worstMs` read 237 on a branch cell (2026-10-08). The frame does it
@@ -3767,6 +3801,7 @@ if (uLodOn > 0.5) {
     sward(lookNow())
     under.setDay(lookNow(), currentDay, yearShift(latLonOf(manifest)?.lat ?? null, flora?.block.climate?.tmax_c?.[9] ?? null))
     group.add(under.group)
+    underRef = under
     plantsRef = () => ({ near, under, cards: impRef, uniforms: plantUniforms })
 
     // --- crop fields ---------------------------------------------------------------------------
@@ -4481,7 +4516,11 @@ if (uLodOn > 0.5) {
     const sts = (files.stubs ?? []) as NonNullable<Manifest['stubs']>
     const lots = (files.parking ?? []) as NonNullable<Manifest['parking']>
     lotCover.add(lots)
-    for (const l of lots) if (l.ring?.length) cullLots([Math.min(...l.ring.map((p) => p[0])), Math.min(...l.ring.map((p) => p[1])), Math.max(...l.ring.map((p) => p[0])), Math.max(...l.ring.map((p) => p[1]))])
+    for (const l of lots) if (l.ring?.length) {
+      const xs = l.ring.map((p) => p[0]), ys = l.ring.map((p) => p[1]), box: [number, number, number, number] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+      cullLots(box)
+      paved(box[0], -box[3], box[2], -box[1])
+    }
     // cut faces and outcrops arrive with the cell; `relieveCell` above already lifted them
     addRocksCell(key, files.cuts as Manifest['cuts'], files.rock as Manifest['rock'])
     await budget?.tick()

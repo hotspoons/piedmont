@@ -26,10 +26,12 @@ const open = async () => {
     r.render = () => {}; r.compileAsync = async () => {}; r.compile = () => new Set()
     P.renderer.setAnimationLoop?.(null)
     const V3 = P.camera.position.constructor
+    // only this probe moves the eye: the game's own frame would call every tile back to the car
+    const near = S.updateNear.bind(S); S.updateNear = () => {}
     window.__near = (x, z, fx, fz) => {
       const eye = new V3(x, (S.groundAt(x, z) ?? 0) + 2, z)
       P.camera.position.copy(eye)
-      S.updateNear(eye, performance.now() / 1000, fx === undefined ? undefined : new V3(fx, 0, fz), 0)
+      near(eye, performance.now() / 1000, fx === undefined ? undefined : new V3(fx, 0, fz), 0)
     }
     window.__sheets = (X, Z, step) => {
       const cell = 8, grid = new Map()
