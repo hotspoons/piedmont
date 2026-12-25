@@ -173,7 +173,7 @@ export class NearTrees {
       this.group.add(m)
       return m
     }
-    const d = { wood: make(v.plant.wood, v.plant.woodStart[k], v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, 0, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), fade, n: 0, cap }
+    const d = { wood: make(v.plant.wood, casts ? v.plant.castStart : v.plant.woodStart[k], casts ? v.plant.castPrefix[k] : v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, 0, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), fade, n: 0, cap }
     // the sun's draws are empty in the picture, and in the sun boxes that are not theirs
     if (casts) for (const m of [d.wood, d.leaves]) {
       m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera, w = o.right - o.left; m.count = w <= MESH_SHADOW_BOX && (w < 60 ? 0 : 1) === box ? d.n : 0 }
@@ -379,9 +379,9 @@ export class NearTrees {
   stats() {
     let seen = 0, all = 0, tris = 0, shadowTris = 0
     for (const v of this.variants) for (let k = 0; k < BUCKETS.length; k++) {
-      const t = (v.plant.woodPrefix[k] + v.plant.leafPrefix[k]) / 3
+      const t = (v.plant.woodPrefix[k] + v.plant.leafPrefix[k]) / 3, ct = (v.plant.castPrefix[k] + v.plant.leafPrefix[k]) / 3
       seen += v.draws[k].n; all += v.casts[1][k].n
-      tris += t * v.draws[k].n; shadowTris += t * (v.casts[0][k].n + v.casts[1][k].n)
+      tris += t * v.draws[k].n; shadowTris += ct * (v.casts[0][k].n + v.casts[1][k].n)
     }
     return { seen, all, tris, shadowTris, quality: this.quality, horizon: this.horizon, cands: this.cands.length, variants: this.variants.length, region: this.region.name }
   }
@@ -476,7 +476,8 @@ export class NearTrees {
       if (stamp !== k.stamp || cast !== k.cast) { k.stamp = stamp; k.cast = cast; this.onHandOver?.(k.i, stamp, cast) }
       if ((stamp > 0 || now + stamp < FADE_S) && sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)) this.put(v.draws[bucketFor(keepAt(ppm))], m, stamp)
       if (cast <= 0 && now + cast >= FADE_S) continue
-      const b = bucketFor(shadowKeep(ppm))
+      // the two thinnest share a draw: a call costs more than the cards collapsed in it
+      const b = Math.min(BUCKETS.length - 2, bucketFor(shadowKeep(ppm)))
       for (let x = 0; x < 2; x++) if (boxSees(x, m[12], m[13], m[14], k.top, k.wide)) this.put(v.casts[x][b], m, cast)
     }
     for (const v of this.variants) for (const list of [v.draws, ...v.casts]) for (const d of list) {

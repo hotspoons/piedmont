@@ -197,5 +197,5 @@ export function growTuft(t: Tuft, card: number, seed: number): Plant {
   g.setAttribute('aOff', new THREE.BufferAttribute(O, 3))
   g.setAttribute('aPlant', new THREE.BufferAttribute(A, 4))
   g.setIndex(new THREE.BufferAttribute(I, 1))
-  return { wood: new THREE.BufferGeometry(), leaves: g, woodStart: BUCKETS.map(() => 0), woodPrefix: BUCKETS.map(() => 0), leafPrefix: BUCKETS.map((b) => Math.ceil(t.cards * b) * N * 6), height: Math.max(0.01, t.flat ? 1 : top), radius: rad, cards: t.cards }
+  return { wood: new THREE.BufferGeometry(), leaves: g, woodStart: BUCKETS.map(() => 0), woodPrefix: BUCKETS.map(() => 0), castPrefix: BUCKETS.map(() => 0), castStart: 0, leafPrefix: BUCKETS.map((b) => Math.ceil(t.cards * b) * N * 6), height: Math.max(0.01, t.flat ? 1 : top), radius: rad, cards: t.cards }
 }

@@ -65,6 +65,9 @@ export interface Plant {
   leaves: THREE.BufferGeometry
   /** index counts of each prefix in lodmath BUCKETS */
   woodPrefix: number[]
+  /** the same tree for the sun, always in coarse rings: how much of the index from castStart */
+  castPrefix: number[]
+  castStart: number
   leafPrefix: number[]
   /** where each of them starts: the last two run over half the rings and half the sides of the same vertices */
   woodStart: number[]
@@ -403,10 +406,11 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
   wood.setAttribute('aPlant', new THREE.Float32BufferAttribute(wa, 4))
   wood.setIndex(new THREE.BufferAttribute(new Uint32Array(wi.concat(wc)), 1))
   wood.setDrawRange(0, wi.length)
-  const woodPrefix = BUCKETS.map((bk, k) => {
+  const upTo = BUCKETS.map((bk) => {
     let e = woodEnd[0]
     for (const w of woodEnd) if (bk >= 1 || w.rank <= bk) e = w
-    return k < 2 ? e.end : e.coarse
+    return e
   })
-  return { wood, leaves, woodPrefix, woodStart: BUCKETS.map((_, k) => (k < 2 ? 0 : wi.length)), leafPrefix, height: top, radius: ext, cards: cards.length }
+  const woodPrefix = upTo.map((e, k) => (k < 2 ? e.end : e.coarse))
+  return { wood, leaves, castPrefix: upTo.map((e) => e.coarse), castStart: wi.length, woodPrefix, woodStart: BUCKETS.map((_, k) => (k < 2 ? 0 : wi.length)), leafPrefix, height: top, radius: ext, cards: cards.length }
 }
