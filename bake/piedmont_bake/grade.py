@@ -771,17 +771,18 @@ class RoadModel:
 
         authored: dict[int, list] = {}
         de = self.m["spine"].get("dead_ends")
-        if de:
+        # an empty list is an answer ("no end of it is dead"), as in the viewer; only silence is guessed
+        if de is not None:
             authored[0] = de
         for i, b in enumerate(self.branches):
             de = b["br"].get("dead_ends")
-            if de:
+            if de is not None:
                 authored[self.branch_who0 + i] = de
         ends = []  # (x, z, dx, dz, who, s, radius)
         for r in self.roads:
             c = r.curve
             said = authored.get(r.who)
-            if said:
+            if said is not None:
                 for e in said:
                     if e.get("kind") != "cul_de_sac":
                         continue
