@@ -29,8 +29,8 @@
 // assembling the visible set is a typed-array copy of cached prefixes. Only tiles entering the
 // ring cost anything, and no more than GRASS_TILES_PER_FRAME of them per frame.
 import * as THREE from 'three'
-import { shadowBias } from '@apex/engine/render/depth'
 import { LAMPS, LAMP_PARS, retro } from '../visuals/retro'
+import { SCENE_LIGHT_PARS, sceneLightUniforms } from '../visuals/scenelight'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
 import type { SeasonLook } from '../visuals/season'
 import { GRASS_LOOK, type GrassType } from './groundcover'
@@ -151,34 +151,10 @@ const GLSL_NOISE = /* glsl */ `
  * vSunShadow` is declared here; each vertex shader declares its own and writes it.
  */
 const SUN_SHADOW_PARS = /* glsl */ `
-  uniform sampler2DShadow uSunShadow;
-  uniform vec2 uSunShadowSize;
-  uniform float uSunShadowBias;
-  uniform float uSunShadowRadius;
-  uniform float uSunShadowIntensity;
-  uniform float uSunShadowOn;
-  varying vec4 vSunShadow;
+  // the sun's cascades (visuals/csm.ts), and the light the lit materials are using (scenelight.ts)
+  ${SCENE_LIGHT_PARS}
   float sunShadowMask() {
-    if (uSunShadowOn < 0.5) return 1.0;
-    // THE SUN'S SHADOW IS THE SUN'S. Below civil twilight the sun light sits under the ground, so
-    // its depth map is a view from beneath the world and rakes long phantom shadows across grass
-    // that only the headlights are lighting — they read as "cast towards the headlights"
-    // (Rich, 2026-06-22). Fade the sun's shadow out with the sun, on the scene's own twilight
-    // curve: day is smoothstep(el, -6°, +4°), which is uSun.y across the same two elevations.
-    // (uSun is declared by each fragment before this block.)
-    float dayGate = smoothstep(-0.105, 0.070, uSun.y);
-    if (dayGate <= 0.001) return 1.0;
-    vec3 sc = vSunShadow.xyz / vSunShadow.w;
-    if (sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;
-    sc.z += uSunShadowBias;
-    vec2 texel = vec2(1.0) / uSunShadowSize;
-    float r = uSunShadowRadius * texel.x;
-    float s = 0.0;
-    s += texture(uSunShadow, vec3(sc.xy + vec2(-r, -r), sc.z));
-    s += texture(uSunShadow, vec3(sc.xy + vec2( r, -r), sc.z));
-    s += texture(uSunShadow, vec3(sc.xy + vec2(-r,  r), sc.z));
-    s += texture(uSunShadow, vec3(sc.xy + vec2( r,  r), sc.z));
-    return mix(1.0, s * 0.25, dayGate);
+    return sunVisibility(vWorld, vec3(0.0, 1.0, 0.0));
   }
 `
 
@@ -427,16 +403,7 @@ export class Grass {
         // shadow map by hand — the same depth texture the strip and the trees use — so a tree, a
         // building or the car drops a shadow across the blades. RECEIVE only: casting would mean a
         // second depth pass over ~90k blades for a self-shadow that reads as noise.
-        uSunShadow: { value: null as THREE.Texture | null },
-        uSunShadowMatrix: { value: new THREE.Matrix4() },
-        uSunShadowSize: { value: new THREE.Vector2(1, 1) },
-        uSunShadowBias: { value: 0 },
-        uSunShadowRadius: { value: 1 },
-        uSunShadowIntensity: { value: 1 },
-        uSunShadowOn: { value: 0 },
-        // the strip's extras for `SHADOW` past 1 (visuals/shading.ts SHADE): crush the soft shadow
-        // mask and pull the whole fill down, so a shadowed blade matches the shadowed road
-        uShade: { value: 1 },
+        ...sceneLightUniforms,
         // FAKE grass-on-grass self-shadow (no depth pass): strength, canopy clump frequency, and
         // how far up-light the canopy march reaches
         uCastStrength: { value: 0.55 },
@@ -460,9 +427,7 @@ export class Grass {
         varying float vMown;
         varying vec3 vNormal;
         varying vec3 vWorld;
-        varying vec4 vSunShadow;
         varying float vAbove;
-        uniform mat4 uSunShadowMatrix;
         #include <common>
         #include <fog_pars_vertex>
         #include <logdepthbuf_pars_vertex>
@@ -519,7 +484,6 @@ export class Grass {
           vNormal = normalize(n + side * position.x * 0.35);
           vWorld = world;
           vAbove = world.y - root.y;
-          vSunShadow = uSunShadowMatrix * vec4(world, 1.0);
           vec4 mvPosition = viewMatrix * vec4(world, 1.0);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
@@ -538,7 +502,6 @@ export class Grass {
         // lights, so without this it glows in the dark (Rich, 2026-09-26)
         uniform float uNightMul;
         uniform vec3 uLightTint;
-        uniform float uShade;
         varying float vT;
         varying float vRand;
         varying float vMown;
@@ -581,23 +544,20 @@ export class Grass {
           // is what stops a shadowed blade going black.
           float selfSh = grassSelfShadow(vWorld, vAbove, vMown);
           float shR = sunShadowMask();
-          float sh = mix(1.0, shR, uSunShadowIntensity) * selfSh;
+          float sh = shR * selfSh;
           float ndl = dot(n, uSun) * 0.5 + 0.5;
           float back = pow(max(0.0, dot(v, -uSun)), 4.0) * 0.6 * vT;
-          vec3 lit = c * (0.35 + 0.75 * ndl * sh) * ao + uTip * back * sh;
+          // half-Lambert against the light the road is lit by, so blade and verge agree
+          vec3 lit = c * (sceneAmbient(vec3(0.0, 1.0, 0.0)) * ao + uSlSun * ndl * sh * mix(ao, 1.0, 0.5)) + uTip * uSlSun * back * sh;
           // a little specular sheen along the blade
           vec3 hvec = normalize(uSun + v);
-          lit += vec3(0.08) * pow(max(0.0, dot(n, hvec)), 24.0) * vT * sh;
-          vec3 outCol = grade(lit, uHue, uSat, uLight) * uNightMul * uLightTint;
+          lit += uSlSun * 0.05 * pow(max(0.0, dot(n, hvec)), 24.0) * vT * sh;
+          vec3 outCol = grade(lit, uHue, uSat, uLight);
           // and the car's headlights, which a self-lighting shader would otherwise never see
           outCol += c * ao * lampDiffuse(vWorld, n, uLampGain) * selfSh;
           // a blade catches the settled layer at its TIP, not at its root, so the normal it is
           // weighed by is faked upright near the top — the real one points sideways all the way up
           outCol = applyWeather(outCol, vec3(0.0, mix(0.1, 1.0, vT), 0.0), vWorld);
-          // the same extra darkening the strip gets (visuals/shading.ts SHADE): past SHADOW 1 the
-          // sun's own shadow is not enough, so crush the soft mask and pull the fill down, or a
-          // shadowed blade would sit brighter than the shadowed road beside it
-          outCol *= mix(1.0 / (1.0 + uShade * 3.0), 1.0, pow(clamp(shR, 0.0, 1.0), 1.0 + uShade * 2.0));
           gl_FragColor = vec4(outCol, 1.0);
           #include <fog_fragment>
           #include <colorspace_fragment>
@@ -685,14 +645,7 @@ export class Grass {
         // sun-shadow RECEIVE and fake self-shadow, same chunks the blades use (see SUN_SHADOW_PARS
         // / GRASS_CAST_PARS). Cards used to be outside the blade radius and skipped; now they fill
         // the far field in every mode, so a shadowed card must go dark with the ground beside it.
-        uSunShadow: { value: null as THREE.Texture | null },
-        uSunShadowMatrix: { value: new THREE.Matrix4() },
-        uSunShadowSize: { value: new THREE.Vector2(1, 1) },
-        uSunShadowBias: { value: 0 },
-        uSunShadowRadius: { value: 1 },
-        uSunShadowIntensity: { value: 1 },
-        uSunShadowOn: { value: 0 },
-        uShade: { value: 1 },
+        ...sceneLightUniforms,
         uCastStrength: { value: 0.55 },
         uCastFreq: { value: 0.8 },
         uCastReach: { value: 1.8 },
@@ -713,9 +666,7 @@ export class Grass {
         varying float vRand;
         varying float vMown;
         varying vec3 vCardWorld;
-        varying vec4 vSunShadow;
         varying float vAbove;
-        uniform mat4 uSunShadowMatrix;
         #include <common>
         #include <fog_pars_vertex>
         #include <logdepthbuf_pars_vertex>
@@ -741,7 +692,6 @@ export class Grass {
           vCardWorld = world;
           // above the root, for the fake self-shadow; and this fragment in the sun's shadow clip
           vAbove = position.y * size;
-          vSunShadow = uSunShadowMatrix * vec4(world, 1.0);
           vec4 mvPosition = viewMatrix * vec4(world, 1.0);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
@@ -761,7 +711,6 @@ export class Grass {
         // lights, so without this it glows in the dark (Rich, 2026-09-26)
         uniform float uNightMul;
         uniform vec3 uLightTint;
-        uniform float uShade;
         varying vec2 vUv;
         varying float vRand;
         varying float vMown;
@@ -783,7 +732,7 @@ export class Grass {
         ${LAMP_PARS}
         ${SPLAT_MASK_PARS}
         ${ROAD_CLIP_PARS}
-        ${SUN_SHADOW_PARS}
+        ${SUN_SHADOW_PARS.replace('vWorld', 'vCardWorld')}
         ${GRASS_CAST_PARS}
         uniform float uLampGain;
         void main() {
@@ -802,18 +751,15 @@ export class Grass {
           c = mix(c, c * vec3(1.15, 1.05, 0.65), uDry * (0.3 + 0.7 * vRand));
           // a mown card is a low even turf; keep it a touch darker like the strip's mown texture
           c *= shade * mix(1.0, 0.85, vMown);
-          vec3 outCol = grade(c, uHue, uSat, uLight) * uNightMul * uLightTint;
+          vec3 outCol = grade(c, uHue, uSat, uLight);
           // a card is a billboard with no honest normal; light it as the turf it represents,
           // which is flat, so the beam rakes across it the way it rakes across the verge
-          outCol += c * lampDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0), uLampGain);
           // RECEIVE the sun's shadow (tree/building/car) and ADD the fake self-shadow, so a card
           // goes dark with the ground beside it and clumps cast on their neighbours
           float shR = sunShadowMask();
           float selfSh = grassSelfShadow(vCardWorld, vAbove, vMown);
-          outCol *= mix(1.0, shR, uSunShadowIntensity) * selfSh;
+          outCol = outCol * sceneDiffuse(vec3(0.0, 1.0, 0.0), shR * selfSh) + c * lampDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0), uLampGain);
           outCol = applyWeather(outCol, vec3(0.0, mix(0.1, 1.0, vUv.y), 0.0), vCardWorld);
-          // the same extra crush the blades and the strip get past SHADOW 1
-          outCol *= mix(1.0 / (1.0 + uShade * 3.0), 1.0, pow(clamp(shR, 0.0, 1.0), 1.0 + uShade * 2.0));
           gl_FragColor = vec4(outCol, 1.0);
           #include <fog_fragment>
           #include <colorspace_fragment>
@@ -903,28 +849,12 @@ export class Grass {
     // and `castShadow` flips with the SHADOW knob, so this is a per-frame read rather than a
     // one-time bind. BOTH the blades and the cards receive it (and fake-self-shadow).
     {
-      const light = this.sunLight
-      const shadow = light && light.castShadow ? light.shadow : null
-      const map = shadow && shadow.map ? (shadow.map.depthTexture ?? shadow.map.texture) : null
-      const intensity = shadow ? ((shadow as THREE.LightShadow & { intensity?: number }).intensity ?? 1) : 1
       for (const mat of [this.bladeMat, this.cardMat]) {
         const u = mat.uniforms
-        u.uSunShadowOn.value = map ? 1 : 0
-        u.uSunShadow.value = map
-        u.uShade.value = T.SHADOW
         u.uCastStrength.value = T.GRASS_CAST
         u.uCastFreq.value = 1 / Math.max(0.05, T.GRASS_CAST_SCALE)
         u.uCastReach.value = T.GRASS_CAST_REACH
         u.uCastHeight.value = Math.max(0.15, this.heightScale * T.GRASS_ROUGH_HEIGHT * this.look.height)
-        if (map && shadow) {
-          u.uSunShadowMatrix.value.copy(shadow.matrix)
-          u.uSunShadowSize.value.set(shadow.mapSize.x, shadow.mapSize.y)
-          // the bias moves the receiver away from the light in window depth; a reversed depth
-          // buffer (three marks the shadow camera) counts the other way
-          u.uSunShadowBias.value = shadowBias(shadow)
-          u.uSunShadowRadius.value = 1
-          u.uSunShadowIntensity.value = intensity
-        }
       }
     }
     // REAL CAST: spool the blades into the sun's shadow map so the world receives them. The depth
@@ -1207,16 +1137,6 @@ export class Grass {
     if (u.lengthSq() > 1e-8) u.normalize()
     const card = this.cardMat.uniforms.uSun.value as THREE.Vector3
     if (card !== u) card.copy(u)
-  }
-
-  private sunLight: THREE.DirectionalLight | null = null
-  /**
-   * The sun light itself, so the blades can RECEIVE its shadow. They light themselves with
-   * half-Lambert in a raw ShaderMaterial, which sits outside three's light/shadow system, so
-   * `receiveShadow` on the mesh does nothing — tick() samples the light's depth texture by hand.
-   */
-  setSunShadow(light: THREE.DirectionalLight | null) {
-    this.sunLight = light
   }
 
   /** forget the cached tiles inside a world box (x0, z0, x1, z1) so they regenerate: the vegetation mask for that ground just arrived */

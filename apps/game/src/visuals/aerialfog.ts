@@ -75,14 +75,16 @@ const FRAGMENT = /* glsl */ `
 		vec3 toF = vFogWorld - cameraPosition;
 		float fogDist = length( toF );
 		vec3 fogDir = toF / max( fogDist, 0.001 );
-		// the sky the dome draws in this direction (visuals/sky.ts), just above the horizon at least
-		float fogUp = max( fogDir.y, 0.015 );
-		float fogT = pow( fogUp, mix( 0.55, 0.25, uAerialParams.x ) );
-		vec3 fogSky = mix( uAerialHorizon, uAerialZenith, fogT );
-		float fogBand = pow( 1.0 - fogUp, max( uAerialParams.y, 0.05 ) );
-		fogSky = mix( fogSky, uAerialAtten, fogBand * uAerialParams.z );
+		// the sky the dome draws in this direction (visuals/atmosphere.ts): the horizon on the
+		// sun's side and on the other are different colours, and it thins toward the zenith's
+		float fogUp = max( fogDir.y, 0.0 );
+		vec2 fogAz = normalize( fogDir.xz + vec2( 1e-6, 0.0 ) );
+		vec2 fogSunAz = normalize( uAerialSun.xz + vec2( 1e-6, 0.0 ) );
+		float fogSide = pow( clamp( dot( fogAz, fogSunAz ) * 0.5 + 0.5, 0.0, 1.0 ), 2.5 );
+		vec3 fogSky = mix( uAerialHorizon, uAerialAtten, fogSide );
+		fogSky = mix( fogSky, uAerialZenith, sqrt( fogUp ) );
 		float fogCos = dot( fogDir, uAerialSun.xyz );
-		fogSky += uAerialSunColour * pow( max( 0.0, fogCos ), 32.0 ) * uAerialSun.w;
+		fogSky += uAerialSunColour * pow( max( 0.0, fogCos ), 24.0 ) * uAerialSun.w;
 		fogCol = fogSky;
 		#ifdef FOG_EXP2
 			// the mean density of an exponential haze layer along the ray, from the fragment to the eye
@@ -94,7 +96,9 @@ const FRAGMENT = /* glsl */ `
 			float fogEb = exp( - fogYb / fogH );
 			float fogMean = abs( fogDy ) > 1.0 ? ( fogEa - fogEb ) * fogH / fogDy : fogEa;
 			float fogTau = fogDensity * fogDist * fogMean;
-			fogFactor = 1.0 - exp( - fogTau * fogTau );
+			// Beer's law. The square three uses holds the near field clear and then shuts, which is a
+			// wall of fog; air takes the same share of every metre
+			fogFactor = 1.0 - exp( - fogTau );
 		#else
 			fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
 		#endif
