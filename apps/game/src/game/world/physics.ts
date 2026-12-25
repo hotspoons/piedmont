@@ -260,6 +260,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   const R = rapier()
   const breakables = new Breakables(phys)
   let buildMs = 0
+  /** how far round the car the ground is re-checked against what the tiles hold, metres (see update) */
+  const STALE_LOOK_M = 80
+  let staleAt = 0
   const parts = { terrain: 0, trees: 0, props: 0, decks: 0, step: 0, detached: 0 }
 
   /*
@@ -811,6 +814,16 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
 
     update(eye, dt, focus) {
       const t0 = performance.now()
+      /*
+       * STALE GROUND, FOUND BEFORE THE CAR IS ON IT. A tile is sampled once, 180 m out, and the ground
+       * goes on changing: a road arrives, a finer height tile replaces a coarse one. The engine
+       * re-checks a tile only under the wheels, so the car met the old ground as a step nobody could
+       * see and then had it corrected beneath it. One point a frame, round and round within
+       * STALE_LOOK_M, asks the same question early; a tile that still agrees costs 25 samples.
+       */
+      const look = (staleAt = (staleAt + 1) % 72)
+      const lookR = 12 + (STALE_LOOK_M - 12) * Math.sqrt(look / 72), lookA = look * 2.39996
+      terrain.update(eye.x + Math.cos(lookA) * lookR, eye.z + Math.sin(lookA) * lookR, 0)
       terrain.update(eye.x, eye.z, T.PHYS_TILE_BUDGET, T.PHYS_TILE_MS, focus)
       const t1 = performance.now()
       refreshTrees(eye.x, eye.z)
