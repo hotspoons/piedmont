@@ -384,7 +384,7 @@ export class NearTrees {
      */
     // somewhere else altogether: there is nothing on the screen to be seen changing
     const jumped = eye.distanceTo(this.last) > 80
-    const want = none ? 1e-4 : Math.min(1.5, Math.max(0.45, TREE_BUDGET.radius(T.TREE_NEAR_RADIUS) / 220))
+    const want = none ? 1e-4 : Math.min(1.5, Math.max(0.65, TREE_BUDGET.radius(T.TREE_NEAR_RADIUS) / 220))
     const dt = Math.min(0.1, (now - this.lastUpdate) / 1000)
     this.lastUpdate = now
     this.quality = none || jumped || this.quality < 0.01 || !this.cands.length ? want : Math.min(this.quality * (1 + 0.06 * dt), Math.max(this.quality * (1 - 0.06 * dt), want))
@@ -438,6 +438,8 @@ export class NearTrees {
       if (meshShare(ppm) <= 0) { slot[c] = -1; continue }
       const b = bucketFor(keepAt(ppm))
       const seen = sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)
+      // out of view and out of reach of the boxes meshes cast into
+      if (!seen && d > 80) { slot[c] = -1; continue }
       slot[c] = seen ? b : b + 8
       need[k.v][b]++
       if (seen) this.variants[k.v].draws[b].seen++

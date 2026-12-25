@@ -3206,6 +3206,8 @@ if (uLodOn > 0.5) {
       zone: zoneAtWorld,
       cover: (x, y) => flora?.at(x, y)?.ground ?? null,
     }, lite)
+    const sward = (l: ReturnType<typeof look>) => forestFloorMap.uniforms.uSward.value.copy(l.grass.base).lerp(l.grass.tip, 0.3 * l.grass.dry).multiplyScalar(0.72)
+    sward(look(currentSeason))
     under.setSeason(look(currentSeason), currentSeason)
     group.add(under.group)
     plantsRef = () => ({ near, under, cards: impRef, uniforms: plantUniforms })
@@ -3655,6 +3657,7 @@ if (uLodOn > 0.5) {
       const lk = look(season)
       near.setSeason(lk, season)
       under.setSeason(lk, season)
+      sward(lk)
       grass.setLook(lk)
       crops?.setSeason(season)
       for (const st of liveStrips) {

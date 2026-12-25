@@ -13,12 +13,12 @@ import type { Plant, TreeForm } from './treegen'
 type Rnd = () => number
 
 /** `n` blades from the foot of a card, each its own height, width, lean and curl; some carry a head */
-function blades(p: Painter, rnd: Rnd, o: { n: number; h: number; w: number; curl: number; heads?: number; head?: 'panicle' | 'spike' }) {
+function blades(p: Painter, rnd: Rnd, o: { n: number; h: number; w: number; curl: number; heads?: number; head?: 'panicle' | 'spike' }, broad = 0.36) {
   const list = Array.from({ length: o.n }, () => ({ z: rnd(), h: o.h * (0.35 + 0.65 * Math.sqrt(rnd())) }))
   list.sort((a, b) => b.h - a.h)
   list.forEach((l, i) => {
-    const x = (rnd() - 0.5) * o.h * 0.36
-    const lean = (x / o.h) * 1.5 + (rnd() - 0.5) * 0.5
+    const x = (rnd() - 0.5) * o.h * broad
+    const lean = (x / o.h) * (0.54 / broad) + (rnd() - 0.5) * 0.5
     const curl = Math.sign(lean || 1) * o.curl * (0.2 + rnd() * rnd() * 1.6)
     // back blades are the tall ones and stand in the others' shade
     const shade = 0.38 + 0.5 * (i / list.length) + (rnd() - 0.5) * 0.14
@@ -77,6 +77,9 @@ function fallen(p: Painter, rnd: Rnd, shapes: LeafShape[], C: number, n: number,
 }
 
 const four = (f: (p: Painter, rnd: Rnd, k: number) => void) => [0, 1, 2, 3].map((k) => (p: Painter, rnd: Rnd) => f(p, rnd, k))
+
+/** the roadside sward's four clumps (world/grass.ts), in a unit card */
+export const SWARD: TwigSpec = { kind: 'plant', card: 1, leaf: 0, count: 0, paint: four((p, r, k) => blades(p, r, k === 0 ? { n: 90, h: 0.8, w: 0.012, curl: 1.4 } : { n: 80, h: 0.95, w: 0.012, curl: 0.7 + 0.35 * k, heads: k, head: k === 2 ? 'spike' : 'panicle' }, 0.8)) }
 
 export interface Tuft { kind: 'tuft'; cards: number; lean: [number, number]; spread: number; segs: number; bow: number; flat?: boolean }
 export interface Small {
