@@ -112,7 +112,8 @@ const buf = (): Buf => ({ pos: [], nor: [], col: [], idx: [], ink: [], sdf: [] }
 
 /** sheeting colours, as reflectances (linear) */
 export const SHEET = {
-  white: [0.7, 0.7, 0.68], black: [0.018, 0.018, 0.019], red: [0.4, 0.022, 0.026], green: [0.008, 0.13, 0.062], blue: [0.012, 0.055, 0.26],
+  // sheeting a few years out in the sun, not the sample card: 0.7 burned out in afternoon light
+  white: [0.52, 0.52, 0.5], black: [0.018, 0.018, 0.019], red: [0.4, 0.022, 0.026], green: [0.008, 0.13, 0.062], blue: [0.012, 0.055, 0.26],
   yellow: [0.66, 0.36, 0.012], lime: [0.5, 0.68, 0.035],
 } as const
 export type Sheet = readonly number[]

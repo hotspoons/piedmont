@@ -17,13 +17,15 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
 import { DITHER_GLSL, LOD_GLSL, noteShadowBox } from './lodmath'
 import { PALETTE_GLSL } from './palette'
-import { plantGBuffer, plantUniforms, type PlantMaterials } from './plantmaterial'
+import { plantGBuffer, plantUniforms, STAND_GLSL, STAND_LIGHT_GLSL, type PlantMaterials } from './plantmaterial'
 import type { Plant } from './treegen'
 import { Uploads } from '../assets/uploads'
 
 export interface ImpostorSource { plant: Plant; materials: PlantMaterials; row: number }
 
 const YAWS = 8
+/** how deep in a wood a tree stands rides in the fraction of its row number */
+const STAND_PACK = 0.9
 const ELEV = [0, 35, 70].map((d) => (d * Math.PI) / 180)
 export const MAX_VARIANTS = 32
 /** shadow boxes wider than this, metres, are cast into by cards alone */
@@ -163,13 +165,16 @@ export class PlantImpostors {
       varying vec4 vView;     // yaw in cells, elevation ring, blend to the next, instance yaw
       varying vec3 vImpUp;
       varying vec3 vImpFwd;
+      varying float vStand;
       ${LOD_GLSL}
+      ${STAND_GLSL}
       vec3 impostorPoint(out float gone) {
         vec3 org = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         float s = instanceMatrix[1].y;
         float h = plantHash(org.xz);
         float share = fadeShare(aInst.w);
-        vec4 sh = uShape[int(aInst.x + 0.5)];
+        float row = floor(aInst.x);
+        vec4 sh = uShape[int(row)];
         float d = distance(uLodEye.xz, org.xz);
         // at the edge of the planted world a tree shrinks away, each at its own distance
         float edge = 1.0 - smoothstep(uFarEdge * (0.84 + 0.08 * h), uFarEdge * (0.92 + 0.08 * h), d);
@@ -189,7 +194,8 @@ export class PlantImpostors {
         float lo = min(1.0, floor(ring));
         float f = smoothstep(0.3, 0.75, ring - lo);
         vView = vec4((atan(to.x, to.z) - aInst.y) * ${(YAWS / (Math.PI * 2)).toFixed(6)}, lo, f, aInst.y);
-        vImp = vec4(aInst.x, h, share, sh.x * s);
+        vStand = standAt((aInst.x - row) * ${(1 / STAND_PACK).toFixed(4)}, (sh.y + position.y * sh.x) / sh.z);
+        vImp = vec4(row, h, share, sh.x * s);
         vQuad = position.xy;
         vImpUp = up;
         vImpFwd = to;
@@ -219,7 +225,8 @@ export class PlantImpostors {
           uniform sampler2D uImpMain; uniform sampler2D uImpAux; uniform float uRows; uniform float uCellPx;
           uniform vec4 uShape[${MAX_VARIANTS}];
           uniform float uPlantOcc; uniform float uPlantTurn; uniform vec4 uImpMatch; uniform float uImpThin;
-          varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld;
+          varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld; varying float vStand;
+          ${STAND_LIGHT_GLSL}
           float leafThin = 0.0;
           vec3 impNormal; float impSky; float impDepth; float impShade;
           ${PALETTE_GLSL}
@@ -267,6 +274,11 @@ export class PlantImpostors {
           // size of leaves, each a texel or so out of place, and it keeps the ragged edge of a crown
           float big = 1.0 - smoothstep(0.55, 1.15, max(dq.x, dq.y));
           if (big > 0.0) {
+            // leaves only: a trunk cut into pieces is a picket fence
+            vec4 what = textureLod(uImpMain, cellUv(vImp.x, vView.y, mod(floor(vView.x + 0.5), ${YAWS.toFixed(1)}), vq), 1.5);
+            big *= smoothstep(0.35, 0.75, what.b / max(what.a, 0.02));
+          }
+          if (big > 0.0) {
             vec2 leafAt = mat2(0.82, -0.57, 0.57, 0.82) * vQuad * vImp.w * 6.5;
             leafAt.x += 0.5 * floor(leafAt.y);
             vec3 h3 = fract(vec3(floor(leafAt).xyx) * vec3(0.1031, 0.1030, 0.0973) + vImp.y);
@@ -289,7 +301,9 @@ export class PlantImpostors {
             impSample(vView.y + 1.0, y0 + 1.0, yf * vView.z, vq, lod, m, a, n);
           }
           // averaging thins a crown with distance; the threshold falls to keep its area
-          diffuseColor.a = clamp(m.a * (uImpMatch.w + 0.22 * min(lod, 5.0)), 0.0, 1.0);
+          // and a stem narrower than a texel must not fall under it, or a trunk comes and goes up its length
+          float leafy = m.b / max(m.a, 1e-3);
+          diffuseColor.a = clamp(m.a * mix(1.0 + 0.45 * min(lod, 4.0), uImpMatch.w + 0.22 * min(lod, 5.0), leafy), 0.0, 1.0);
           if (diffuseColor.a < 0.3) discard;
           float inv = 1.0 / max(m.a, 1e-3);
           vec3 f = clamp(m.rgb * inv, 0.0, 1.0);
@@ -310,8 +324,8 @@ export class PlantImpostors {
         .replace('#include <aomap_fragment>', /* glsl */ `
           // leaf against leaf: the drawn shade says which leaves of a spray lie under the others
           float lit = smoothstep(uImpMatch.y, uImpMatch.z, impSky + (impShade - 0.6) * 0.9);
-          reflectedLight.indirectDiffuse *= mix(1.0, (0.3 + 0.7 * impSky) * mix(uImpMatch.x, 1.0, lit), uPlantOcc);
-          reflectedLight.directDiffuse *= mix(1.0, lit, uPlantOcc);
+          reflectedLight.indirectDiffuse *= mix(1.0, (0.3 + 0.7 * impSky) * mix(uImpMatch.x, 1.0, lit), uPlantOcc) * standSky(vStand);
+          reflectedLight.directDiffuse *= mix(1.0, lit, uPlantOcc) * standSun(vStand);
         `)
     }
     return mat
@@ -374,23 +388,37 @@ export class PlantImpostors {
   /** how far the planted world reaches, and how far a card still casts */
   setReach(far: number, shadow: number) { this.own.uFarEdge.value = far; this.own.uShadowReach.value = shadow }
 
-  /** Photograph every plant again: the leaves on it changed (a season's density), or the shapes did. */
-  rebake(sources: ImpostorSource[]) {
+  /** kept between bakes: a disposed material takes its program with it, and compiling them again was 0.4 s a species */
+  private readonly lenses = new Map<PlantMaterials, { wood: THREE.ShaderMaterial; leaf: THREE.ShaderMaterial }>()
+  private readonly copy = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { a: { value: null }, b: { value: null }, uOrigin: { value: new THREE.Vector2() } }, vertexShader: COPY_VERT, fragmentShader: COPY_FRAG.replace('uniform sampler2D a;', 'uniform vec2 uOrigin; uniform sampler2D a;'), depthTest: false, depthWrite: false })
+
+  /** Photograph plants again: the leaves on them changed (the day of the year), or the shapes did. `rows`: only these. */
+  rebake(sources: ImpostorSource[], rows: number[] | null = null) {
+    const todo = sources.map((src, row) => ({ src, row })).filter(({ row }) => !rows || rows.includes(row))
+    if (!todo.length) return
     const r = this.renderer, C = this.cell
     const big = new THREE.WebGLRenderTarget(C * YAWS * SS, C * SS, { count: 2, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
     const saved = { target: r.getRenderTarget(), colour: r.getClearColor(new THREE.Color()), alpha: r.getClearAlpha(), vp: r.getViewport(new THREE.Vector4()), sc: r.getScissor(new THREE.Vector4()), st: r.getScissorTest(), auto: r.autoClear, tone: r.toneMapping }
     r.toneMapping = THREE.NoToneMapping
     r.autoClear = false
     r.setClearColor(0x000000, 0)
-    const copy = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { a: { value: big.textures[0] }, b: { value: big.textures[1] }, uOrigin: { value: new THREE.Vector2() } }, vertexShader: COPY_VERT, fragmentShader: COPY_FRAG.replace('uniform sampler2D a;', 'uniform vec2 uOrigin; uniform sampler2D a;'), depthTest: false, depthWrite: false })
+    const copy = this.copy
+    copy.uniforms.a.value = big.textures[0]
+    copy.uniforms.b.value = big.textures[1]
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copy)
     quad.frustumCulled = false
     const flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     // three multiplies a renderer viewport by the pixel ratio; a target's own viewport is in texels
     const view = (t: THREE.WebGLRenderTarget, x: number, y: number, w: number, h: number) => { t.viewport.set(x, y, w, h); t.scissor.set(x, y, w, h); t.scissorTest = true; r.setRenderTarget(t) }
-    view(this.target, 0, 0, this.target.width, this.target.height)
-    r.clear()
-    sources.forEach((src, row) => {
+    if (!rows) {
+      view(this.target, 0, 0, this.target.width, this.target.height)
+      r.clear()
+      for (const [m, l] of this.lenses) if (!sources.some((s) => s.materials === m)) { l.wood.dispose(); l.leaf.dispose(); this.lenses.delete(m) }
+    }
+    // the mips are made once, after the last photograph
+    const mips = (on: boolean) => { for (const t of this.target.textures) t.generateMipmaps = on }
+    mips(false)
+    todo.forEach(({ src, row }, at) => {
       const { plant, materials } = src
       const half = plant.height / 2
       const E = Math.max(...ELEV.map((e) => half * Math.cos(e) + plant.radius * Math.sin(e)), plant.radius) * (1 + PAD)
@@ -399,7 +427,9 @@ export class PlantImpostors {
       this.heights[row] = plant.height
       this.shape[row].set(E, half, plant.height, reach / E)
       const scene = new THREE.Scene()
-      const wood = plantGBuffer(materials, false), leaf = plantGBuffer(materials, true)
+      let lens = this.lenses.get(materials)
+      if (!lens) this.lenses.set(materials, (lens = { wood: plantGBuffer(materials, false), leaf: plantGBuffer(materials, true) }))
+      const { wood, leaf } = lens
       const leaves = new THREE.Mesh(plant.leaves, leaf)
       leaves.visible = materials.own.uPlantShare.value > 0.02
       scene.add(new THREE.Mesh(plant.wood, wood), leaves)
@@ -422,12 +452,10 @@ export class PlantImpostors {
         const x0 = ring === 2 ? C * 4 : 0
         copy.uniforms.uOrigin.value.set(x0, row * C * 1.5 + y)
         view(this.target, x0, row * C * 1.5 + y, w * YAWS, w)
+        if (at === todo.length - 1 && ring === 2) mips(true)
         r.render(quad, flat)
       }
-      wood.dispose()
-      leaf.dispose()
     })
-    copy.dispose()
     quad.geometry.dispose()
     big.dispose()
     this.target.scissorTest = false
@@ -444,15 +472,15 @@ export class PlantImpostors {
   /** the scale that brings variant v to height h */
   scaleFor(v: number, h: number): number { return h / (this.heights[v] || 1) }
 
-  set(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number) {
+  set(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number, stand = 0) {
     const s = this.scaleFor(variant, h), a = this.mesh.instanceMatrix.array as Float32Array, o = i * 16
     a.fill(0, o, o + 16)
     a[o] = a[o + 5] = a[o + 10] = s
     a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1
-    this.aInst.setXYZW(i, variant, yaw, wide, this.stamps[i])
+    this.aInst.setXYZW(i, variant + stand * STAND_PACK, yaw, wide, this.stamps[i])
   }
-  place(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number) {
-    this.set(i, x, y, z, h, variant, yaw, wide)
+  place(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number, stand = 0) {
+    this.set(i, x, y, z, h, variant, yaw, wide, stand)
     // both buffers go up on the same draw, so one set of books answers for both
     if (this.uploads.shouldRegister()) this.aInst.addUpdateRange(i * 4, 4)
     this.touch(i)

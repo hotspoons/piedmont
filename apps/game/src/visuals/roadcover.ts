@@ -171,6 +171,9 @@ const ROAD_VERTEX = /* glsl */ `
   vRoadWorld = (modelMatrix * roadW).xyz;
 }
 `
+// The verge goes only where it would come up through the asphalt. Lower than that it stays: a drive
+// laid a hand above the lawn has no side wall, and with the turf cut from under it the sky showed there.
+const VERGE_DISCARD = 'if (roadCoveredInside(vRoadWorld) && roadCovered(vRoadWorld + vec3(0.0, -1.14, 0.0))) discard;'
 const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
 const GROUND_DISCARD = 'if (roadCoveredInside(vRoadWorld) || hardCoveredInside(vRoadWorld) || groundCovered(vRoadWorld)) discard;'
 
@@ -188,7 +191,7 @@ export function groundKind(name: string): 0 | 1 | 2 {
  * Chain the clip onto a three built-in material (terrain, bark, leaves, lollipops, rocks).
  * Custom shader materials splice {@link ROAD_CLIP_PARS} themselves and share {@link roadClipUniforms}.
  */
-export function installRoadClip(mat: THREE.Material, ceil = 80, ground = false, groundCeil = ceil): void {
+export function installRoadClip(mat: THREE.Material, ceil = 80, ground: boolean | 'verge' = false, groundCeil = ceil): void {
   const ud = mat.userData as { roadClip?: boolean }
   if (ud.roadClip) return
   ud.roadClip = true
@@ -209,9 +212,9 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground = false, 
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${ROAD_VERTEX}`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}\n${ROAD_CLIP_PARS}`)
-      .replace('#include <clipping_planes_fragment>', `${ground ? GROUND_DISCARD : ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
+      .replace('#include <clipping_planes_fragment>', `${ground === 'verge' ? VERGE_DISCARD : ground ? GROUND_DISCARD : ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
     }
-  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip${ground ? '|ground' : ''}`
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip${ground ? `|${ground}` : ''}`
 }
 
 /**
