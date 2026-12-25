@@ -46,6 +46,8 @@ import { buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopB
 import { buildParking, parkingCover } from './parking'
 import { kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { setTurf } from '../visuals/flags'
+import { buildTreePits } from './treepits'
+import { lightGrid } from '../visuals/lightgrid'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { isKerbed, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
@@ -3392,9 +3394,14 @@ if (uLodOn > 0.5) {
     // kept or rural (zoning.ts): the landuse polygon the point is in, else the nearest road's class
     const zoneAtWorld = (x: number, z: number) => {
       const lu = luIndex.zoneAt(x, -z)
-      if (lu) return lu
       // carriageways only: the nearest station beside a house is its driveway, which has no class
       const e = edgeDistance(x, z, -1, true)
+      // BESIDE A CITY STREET THE STREET DECIDES, as it does for the ground itself (the strip's
+      // pavedAt). A downtown block lies in a `commercial` polygon, whose answer is a kept lawn, and
+      // blades grew out of the paving from the kerb to the office wall.
+      const cityStreet = T.URBAN_STREETS >= 0.5 && e.d < T.BRANCH_VERGE && ((e.who === 0 && urbanSpine) || !!(e.who >= branchWho0 && branchAts[e.who - branchWho0]?.urban))
+      if (cityStreet) return luIndex.greenAt(x, -z) ? 'kept' : 'paved'
+      if (lu) return lu
       if (!Number.isFinite(e.d) || e.d > 60) return null
       // a city street's ground past the kerb is PAVED whatever its class — a lawn only inside a
       // green landuse polygon (streetsection.ts, zoning.GREEN; W1)
@@ -4446,7 +4453,8 @@ if (uLodOn > 0.5) {
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, edgeDistanceWorld, yieldFn))
     const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d))
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld))
-    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, groundAtWorld, edgeDistanceWorld, roadInfoWorld, yieldFn))
+    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, groundAtWorld, edgeDistanceWorld, roadInfoWorld, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved'))
+    await wrap('street: tree pits', () => buildTreePits(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'))
     const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
     const stopbarsG = await wrap('street: stopbars', () => buildStopBars(m, roadSurfaceAt, edgeDistanceWorld, facts.lanes))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, sidewalkCover(m, 1.0), xnodes, nearestBranchDir, yieldFn))
@@ -4457,6 +4465,8 @@ if (uLodOn > 0.5) {
     // W2: lamps, benches, bins, hydrants, bollards, bus stops, Metro entrances… at their OSM positions
     const kitG = await wrap('street: kit', () => buildStreetKit(m, groundAtWorld))
     if (first && Object.keys(kitG.counts).length) console.info(`[street] kit: ${Object.entries(kitG.counts).map(([k, n]) => `${n} ${k}`).join(', ')}; no shape yet for ${Object.entries(kitG.skipped).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing'}`)
+    // the mapped lamps light the pavement under them (visuals/lightgrid.ts); a key per cell
+    if (kitG.lamps.length) lightGrid.setGroup(`street-lamps:kit:${kitG.lamps[0].x},${kitG.lamps[0].z}`, kitG.lamps)
     signalTicks.push(signalsG.tick)
     if (!streetRoot) {
       streetRoot = {

@@ -15,6 +15,7 @@
 //
 // Night: the lamp globes and the Metro pylons' caps glow with the windows' own night level
 // (visuals/windows.ts `uWindowNight`), so one dial moves the whole street.
+import type { Lamp } from '../visuals/lightgrid'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Manifest } from './site'
@@ -142,6 +143,8 @@ export interface StreetKitResult {
   /** how many of each kind stood, and how many kinds had no shape (trees, shrubs, kerbs, stations… by design) */
   counts: Record<string, number>
   skipped: Record<string, number>
+  /** the light each standing lamp throws, for visuals/lightgrid.ts */
+  lamps: Lamp[]
 }
 
 /**
@@ -153,8 +156,9 @@ export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: numb
   group.name = 'streetkit'
   const counts: Record<string, number> = {}
   const skipped: Record<string, number> = {}
+  const lamps: Lamp[] = []
   const pts = manifest.street ?? []
-  if (!pts.length) return { group, counts, skipped }
+  if (!pts.length) return { group, counts, skipped, lamps }
   const byShape = new Map<string, StreetPoint[]>()
   for (const p of pts) {
     const shape = SHAPE[p.kind]
@@ -187,6 +191,8 @@ export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: numb
       const sy = (shape === 'lamp' || shape === 'flagpole' || shape === 'bus_stop') && p.h_m && p.h_m > 1 ? p.h_m / (shape === 'lamp' ? 4.3 : shape === 'flagpole' ? 9 : 2.8) : 1
       s.set(1, sy, 1)
       pos.set(x, y, z)
+      // a globe: every way at once, warm, about a third of a cobra head's throw
+      if (shape === 'lamp') lamps.push({ x, y: y + 4.05 * sy, z, r: 34, g: 26, b: 16, range: 18 })
       m.compose(pos, q, s)
       mesh.setMatrixAt(i, m)
       glowMesh?.setMatrixAt(i, m)
@@ -201,5 +207,5 @@ export function buildStreetKit(manifest: Manifest, groundAt: (x: number, z: numb
       group.add(im)
     }
   }
-  return { group, counts, skipped }
+  return { group, counts, skipped, lamps }
 }

@@ -373,8 +373,8 @@ export async function buildStrip(
               vec2 fw = fwidth(fp) + 1e-4;
               vec2 jd = min(inFlag, 1.0 - inFlag) / fw; // distance to the nearest joint, in pixels
               float joint = 1.0 - smoothstep(0.0, 1.5, min(jd.x, jd.y));
-              float lumP = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 1.6, 0.7, 1.15);
-              vec3 flag = vec3(0.60, 0.59, 0.56) * tone * lumP;
+              float lumP = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 1.6, 0.82, 1.12);
+              vec3 flag = vec3(0.315, 0.305, 0.284) * tone * lumP; // aged concrete, the walks' own (visuals/flags.ts)
               flag = mix(flag, flag * 0.72, joint * 0.6);
               ground = vec4(flag, 1.0);
               gGRW = 0.0;
