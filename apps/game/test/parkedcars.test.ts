@@ -38,9 +38,11 @@ describe('cars at the kerb', () => {
     const g = buildParkedCars(kerbSpots(road(), env, 0, 100))!
     new THREE.Group().add(g)
     const seen = (near: boolean) => g.children.filter((o) => o.name.includes('near') === near && o.visible).length
-    tickParkedCars(5000, 0)
+    tickParkedCars(500, 0)
     expect(seen(true)).toBe(0)
     expect(seen(false)).toBeGreaterThan(0)
+    tickParkedCars(5000, 0)
+    expect(seen(false)).toBe(0)
     tickParkedCars(50, 0)
     expect(seen(true)).toBeGreaterThan(0)
     expect(seen(false)).toBe(0)

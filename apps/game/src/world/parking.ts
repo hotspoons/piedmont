@@ -16,11 +16,12 @@ import { hash01, pavementMaterial } from '../visuals/pavement'
 import { injectPaintWear } from '../visuals/paintwear'
 import { chainCompile } from '../visuals/shading'
 import { layoutLot } from './parkinglayout'
+import { buildParkedCars, type ParkedSpot } from './parkedcars'
 import * as T from '../tuning'
 
 export interface ParkingResult {
   group: THREE.Group
-  counts: { lots: number; stalls: number; skippedOnRoad: number; skippedKind: number; islands: number; accessible: number; stops: number }
+  counts: { lots: number; stalls: number; skippedOnRoad: number; skippedKind: number; islands: number; accessible: number; stops: number; cars: number }
   /** where the planted islands want a tree, site metres (y north) */
   trees: { kind: 'tree'; x: number; y: number; z: number; h_m: number }[]
 }
@@ -296,7 +297,7 @@ export function buildParking(
 ): ParkingResult {
   const group = new THREE.Group()
   group.name = 'parking'
-  const counts = { lots: 0, stalls: 0, skippedOnRoad: 0, skippedKind: 0, islands: 0, accessible: 0, stops: 0 }
+  const counts = { lots: 0, stalls: 0, skippedOnRoad: 0, skippedKind: 0, islands: 0, accessible: 0, stops: 0, cars: 0 }
   const trees: ParkingResult['trees'] = []
   const lots = manifest.parking ?? []
   if (!lots.length) return { group, counts, trees }
@@ -339,6 +340,8 @@ export function buildParking(
   const surf: { geo: THREE.BufferGeometry; cls: string; seed: number; ux: number; uz: number }[] = []
   const paint = { pos: [] as number[], idx: [] as number[], col: [] as number[] }
   const solid = { pos: [] as number[], idx: [] as number[], col: [] as number[] }
+  /** who is parked, by 60 m square: a square is near or far as one */
+  const parked = new Map<string, ParkedSpot[]>()
 
   for (const lot of lots) {
     if (!isPaved(lot.kind)) {
@@ -458,6 +461,27 @@ export function buildParking(
         s(-0.04 + 0.3 * Math.cos(a), -0.2 + 0.3 * Math.sin(a), -0.04 + 0.3 * Math.cos(c), -0.2 + 0.3 * Math.sin(c))
       }
     }
+    // WHO IS PARKED. A lot has a level of business of its own, and it fills from the door outwards.
+    if (T.PARKED_CARS > 0) {
+      const busy = (0.22 + 0.4 * hash01(`busy:${cx.toFixed(0)},${cz.toFixed(0)}`)) * T.PARKED_CARS
+      plan.bays.forEach((b, i) => {
+        const hatched = special.has(i) && [...special].indexOf(i) % 2 === 1
+        const h = hash01(`car:${b.x.toFixed(1)},${b.z.toFixed(1)}`)
+        const door = nearBuilding(b.x, b.z, 14) ? 1.5 : nearBuilding(b.x, b.z, 31) ? 1.2 : 0.8
+        if (hatched || h > busy * door * (special.has(i) ? 0.5 : 1)) return
+        const u = hash01(`car2:${b.x.toFixed(1)},${b.z.toFixed(1)}`)
+        // one in five backs in; nobody is quite square to the lines
+        const way = u < 0.2 ? -1 : 1, nx = b.dx * way, nz = b.dz * way
+        const x = b.x + plan.ux * (u - 0.5) * 0.24 - b.dx * 0.25 * ((u * 7) % 1), z = b.z + plan.uz * (u - 0.5) * 0.24 - b.dz * 0.25 * ((u * 7) % 1)
+        const yn = yAt(x + nx * 1.4, z + nz * 1.4), yt = yAt(x - nx * 1.4, z - nz * 1.4)
+        const yl = yAt(x + nz * 0.8, z - nx * 0.8), yr = yAt(x - nz * 0.8, z + nx * 0.8)
+        const k = `${Math.floor(x / 60)},${Math.floor(z / 60)}`
+        const list = parked.get(k) ?? parked.set(k, []).get(k)!
+        // the right side of the car is (-nz, nx); a positive roll puts it down
+        list.push({ x, y: (yn + yt) / 2, z, yaw: Math.atan2(-nz, nx) + (((u * 13) % 1) - 0.5) * 0.05, pitch: Math.atan2(yn - yt, 2.8), roll: Math.atan2(yl - yr, 1.6), seed: (h * 977.3 + u) % 1 })
+        counts.cars++
+      })
+    }
     // a wheel stop where a bay runs up to a building, a walk or a fence and not to another bay
     if (plan.bays.length <= 400) plan.bays.forEach((b, i) => {
       if (!b.open || (special.has(i) && [...special].indexOf(i) % 2)) return
@@ -547,5 +571,6 @@ export function buildParking(
     mesh.receiveShadow = true
     group.add(mesh)
   }
+  for (const spots of parked.values()) { const cars = buildParkedCars(spots); if (cars) group.add(cars) }
   return { group, counts, trees }
 }

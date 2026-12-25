@@ -92,9 +92,11 @@ function carMaterial(): THREE.MeshStandardMaterial {
   return material
 }
 
-interface Held { group: THREE.Group; near: THREE.Object3D[]; far: THREE.Object3D[]; x: number; z: number; r: number; isNear: boolean }
+interface Held { group: THREE.Group; near: THREE.Object3D[]; far: THREE.Object3D[]; x: number; z: number; r: number; isNear: boolean; gone: boolean }
 const held = new Set<Held>()
 const NEAR_M = 38
+/** past this a car is two pixels, and there are ten thousand of them */
+const GONE_M = 700
 
 const frac = (x: number) => x - Math.floor(x)
 
@@ -105,7 +107,7 @@ export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
   const mat = carMaterial()
   const group = new THREE.Group()
   group.name = 'parked-cars'
-  const h: Held = { group, near: [], far: [], x: 0, z: 0, r: 0, isNear: false }
+  const h: Held = { group, near: [], far: [], x: 0, z: 0, r: 0, isNear: false, gone: false }
   for (const p of spots) { h.x += p.x / spots.length; h.z += p.z / spots.length }
   for (const p of spots) h.r = Math.max(h.r, Math.hypot(p.x - h.x, p.z - h.z))
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3(), c = new THREE.Color()
@@ -138,10 +140,12 @@ export function tickParkedCars(x: number, z: number): void {
     if (!h.group.parent) { held.delete(h); continue }
     const d = Math.hypot(x - h.x, z - h.z) - h.r
     const near = d < NEAR_M + (h.isNear ? 6 : 0)
-    if (near === h.isNear) continue
+    const gone = d > GONE_M - (h.gone ? 30 : 0)
+    if (near === h.isNear && gone === h.gone) continue
     h.isNear = near
+    h.gone = gone
     for (const o of h.near) o.visible = near
-    for (const o of h.far) o.visible = !near
+    for (const o of h.far) o.visible = !near && !gone
   }
 }
 
