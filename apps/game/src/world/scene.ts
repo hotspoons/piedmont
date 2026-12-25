@@ -62,7 +62,7 @@ import { buildParkedCars, kerbSpots, type KerbEnv } from './parkedcars'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { fillRows, stepBack, StreetTrees, URBAN } from './streettrees'
-import { isKerbed, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
+import { isKerbed, laneEnds, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
 import { FootprintMask } from './footprintmask'
 import { STYLE, styled, type Style } from '../visuals/style'
 import { buildRocks, type RocksResult } from './rocks'
@@ -1681,7 +1681,7 @@ if (uLodOn > 0.5) {
   // `road` builds the branch's asphalt and paint; it runs inside the branch's lazy unit, with its strip
   // one per branchAts entry, same order: the raw graded points and a way to rebuild the curve after they move
   const branchRaw: { br: NonNullable<Manifest['branches']>[number]; rawB: THREE.Vector3[]; dirty: boolean; recurve: () => void }[] = []
-  const branchAts: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number; half: number; /** kerbed: as drawn, class or city; off: the asphalt's centre from the line, + right (props.pavedOffset) */ kerbed: boolean; off: number; name: string; ref: string | null; lanes: number; twoWay: boolean; highway: string | null; /** a city street (streetsection.ts, W1): kerbed, kept verge */ urban: boolean; road: (skip?: ((s: number) => boolean) | null) => THREE.Group; bounds: [number, number, number, number] }[] = []
+  const branchAts: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number; half: number; /** kerbed: as drawn, class or city; off: the asphalt's centre from the line, + right (props.pavedOffset) */ kerbed: boolean; off: number; name: string; ref: string | null; lanes: number; /** `lanes`, narrowing to the road that carries on */ lanesAt: (s: number) => number; twoWay: boolean; highway: string | null; /** a city street (streetsection.ts, W1): kerbed, kept verge */ urban: boolean; road: (skip?: ((s: number) => boolean) | null) => THREE.Group; bounds: [number, number, number, number] }[] = []
   const laterBranches: NonNullable<Manifest['branches']>[number][] = []
   // Roads whose box sits inside a kilometre of the start, plus the roads that meet them, are
   // built now so the junction grade is settled before any asphalt exists. The rest wait for the
@@ -1775,7 +1775,7 @@ if (uLodOn > 0.5) {
      */
     const bi = branchAts.length
     branchRaw.push({ br, rawB, dirty: false, recurve: () => { cB = new THREE.CatmullRomCurve3(rawB, false, 'centripetal'); cB.arcLengthDivisions = Math.max(100, rawB.length * 8); lenB = cB.getLength(); branchAts[bi].len = lenB } })
-    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, kerbed: kerbedB, off: pavedOffset(twoWayB, kerbedB), bounds: [bx0, bz0, bx1, bz1], road: (skip = null) => roadMesh(stations(atB, lenB, 6), () => lanesB, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip, wearOf(br.id ?? br.name ?? `b${bi}`, br.highway)) })
+    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, lanesAt: laneEnds(lanesB, kerbedB ? null : br.end_lanes, () => lenB), twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, kerbed: kerbedB, off: pavedOffset(twoWayB, kerbedB), bounds: [bx0, bz0, bx1, bz1], road: (skip = null) => roadMesh(stations(atB, lenB, 6), branchAts[bi].lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip, wearOf(br.id ?? br.name ?? `b${bi}`, br.highway)) })
     return true
   }
   const branchTiles = manifest.vt?.branch ?? []
@@ -2105,6 +2105,7 @@ if (uLodOn > 0.5) {
   // its own deck collider. Only the physics asks this; the drawn strip must follow the road it draws.
   let physGroundAtOut: (x: number, z: number) => number | null = () => null
   let edgeLevelsOut: (x: number, z: number) => { who: number; y: number; d: number }[] = () => []
+  let carriesOnSet: (f: (a: number, b: number) => boolean) => void = () => {}
   // the elevated carriageways near a point, as drivable trimesh ribbons in the site frame (x east,
   // y north, z up) — the deck colliders that keep a car on a bridge whose ground fell to the road
   // below it. Built once per carriageway and cached.
@@ -2195,7 +2196,8 @@ if (uLodOn > 0.5) {
     // one height function per carriageway: the SAME spline the road mesh is drawn from
     const curves: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number }[] = [{ at: spineAt, len: curveLen }, ...sibAts.map((s) => ({ at: s.at, len: s.len })), ...branchAts.map((b) => ({ at: b.at, len: b.len }))]
     const branchWho0 = 1 + sibAts.length // `who` of the first branch in the station grid
-    const halfOf = (who: number, s: number) => (who === 0 ? pavedHalfAt(s) : who < branchWho0 ? pavedWidth(2) / 2 : branchAts[who - branchWho0].half)
+    const branchHalf = (i: number, s: number) => { const b = branchAts[i]; return b.half - ((b.lanes - b.lanesAt(s)) * T.LANE_WIDTH) / 2 }
+    const halfOf = (who: number, s: number) => (who === 0 ? pavedHalfAt(s) : who < branchWho0 ? pavedWidth(2) / 2 : branchHalf(who - branchWho0, s))
     /**
      * The bake's own deck runs for a carriageway, when it wrote them (`elev_s`): the raster under
      * those stations is the EARTH, so the deck collider, the strip and the formula have to call
@@ -2230,7 +2232,7 @@ if (uLodOn > 0.5) {
     }
     addStations(0, pavedHalfAt, pavedOffsetAt, manifest.spine.elev_s ?? null)
     for (let i = 0; i < sibAts.length; i++) addStations(i + 1, () => pavedWidth(2) / 2)
-    for (let i = 0; i < branchAts.length; i++) addStations(branchWho0 + i, () => branchAts[i].half, () => branchAts[i].off, branchRaw[i].br.elev_s ?? null)
+    for (let i = 0; i < branchAts.length; i++) addStations(branchWho0 + i, (s) => branchHalf(i, s), () => branchAts[i].off, branchRaw[i].br.elev_s ?? null)
 
     // --- cul-de-sacs ------------------------------------------------------------------------
     // "if a street dead ends, assume a cul de sac" (Rich, 2026-09-21). An end is a dead end when
@@ -2449,6 +2451,10 @@ if (uLodOn > 0.5) {
       return { d: best, who: bp.who, y, s: sOn, gx, gz, near, spineLat, spineS }
     }
     const roadDistance = (x: number, z: number) => edgeDistance(x, z).d
+    /** is `b` the road that carries `a` on past its end? Its pavement runs a little past the shared
+     *  node, and that is not a through road to stop the paint of `a` for (set where joints are found) */
+    let carriesOn = (_a: number, _b: number) => false
+    carriesOnSet = (f) => { carriesOn = f }
     /** how road `who`'s ribbon lies where others are near it: on the surface they share (props.roadMesh) */
     const drapeFor = (who: number): Drape | null => {
       if (!rules.blend) return null
@@ -2460,7 +2466,7 @@ if (uLodOn > 0.5) {
           let y = own, under = 0, me = false
           for (const r of gatherRows(0)) {
             if (r.who === who) { r.y = own; me = true }
-            else if (r.drawn && r.d < 0 && -r.d > under && outranks(r.who, who) < 0 && Math.abs(r.y - own) < LEVEL_LO) under = -r.d
+            else if (r.drawn && r.d < 0 && -r.d > under && outranks(r.who, who) < 0 && Math.abs(r.y - own) < LEVEL_LO && !carriesOn(who, r.who)) under = -r.d
           }
           if (!me) rows.push({ who, d: 0, y: own })
           y = blendRows(rows, own, outranks)
@@ -2961,17 +2967,25 @@ if (uLodOn > 0.5) {
       const b = branchAts[i], q = b.at(end ? b.len : 0), l = Math.hypot(q.dir.x, q.dir.z) || 1, k = end ? 1 / l : -1 / l
       return { x: q.pos.x, y: q.pos.y, z: q.pos.z, ox: q.dir.x * k, oz: q.dir.z * k }
     }
-    const partnerOf = (i: number, end: number): [number, number] | null => {
+    const partnerOf = (i: number, end: number, wide = 1.5): [number, number] | null => {
       for (; endsSeen < branchAts.length; endsSeen++) for (const e of [0, 1]) { const q = endOf(endsSeen, e), k = `${Math.round(q.x / 4)},${Math.round(q.z / 4)}`; endCells.set(k, [...(endCells.get(k) ?? []), [endsSeen, e]]) }
       const me = endOf(i, end)
       let best: [number, number] | null = null, straight = 0.75
       for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) for (const [j, e] of endCells.get(`${Math.round(me.x / 4) + a},${Math.round(me.z / 4) + c}`) ?? []) {
-        if ((j === i && e === end) || Math.abs(branchAts[j].half - branchAts[i].half) > 1.5) continue
+        if ((j === i && e === end) || Math.abs(branchAts[j].half - branchAts[i].half) > wide) continue
         const q = endOf(j, e), on = -(q.ox * me.ox + q.oz * me.oz)
         if (on > straight && Math.hypot(q.x - me.x, q.z - me.z) < 0.75 && Math.abs(q.y - me.y) < 1) { best = [j, e]; straight = on }
       }
       return best
     }
+    const carries = new Map<string, boolean>()
+    carriesOnSet((a, b) => {
+      if (a < branchWho0 || b < branchWho0) return false
+      const key = `${a}:${b}`
+      let on = carries.get(key)
+      if (on === undefined) carries.set(key, on = [0, 1].some((e) => partnerOf(a - branchWho0, e, Infinity)?.[0] === b - branchWho0))
+      return on
+    })
     const joints = new Map<string, THREE.Vector3 | null>()
     const jointDir = (i: number, end: number): THREE.Vector3 | null => {
       const key = `${i}:${end}`
@@ -3017,7 +3031,7 @@ if (uLodOn > 0.5) {
       let touched = false
       if (skip) { const [ia, ib] = chunkStations(b.len, k, CHUNK); for (let q = ia; q <= ib && !touched; q++) touched = skip(i + 1, q * 6) }
       if (!touched) { base.visible = true; return }
-      const rm = roadMesh(segStations({ at: sweptAt(i), len: b.len }, k), () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s) || skip!(i + 1, s), wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
+      const rm = roadMesh(segStations({ at: sweptAt(i), len: b.len }, k), b.lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s) || skip!(i + 1, s), wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
       road.add(rm)
       roadParts.push(rm)
@@ -3131,7 +3145,7 @@ if (uLodOn > 0.5) {
       const st = segStations({ at: sweptAt(i), len: b.len }, k)
       if (st.length < 2) return
       chunkBuilt.add(key)
-      const rm = await roadMeshPaced(st, () => b.lanes, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, streetFacts[branchRaw[i].br.id ?? '']?.unpainted ? () => true : linesOf(branchRaw[i].br.id), () => b.kerbed, (s) => duplicatesWider(i, s), budget, wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
+      const rm = await roadMeshPaced(st, b.lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, streetFacts[branchRaw[i].br.id ?? '']?.unpainted ? () => true : linesOf(branchRaw[i].br.id), () => b.kerbed, (s) => duplicatesWider(i, s), budget, wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
       road.add(rm)
       roadParts.push(rm)
@@ -3145,7 +3159,7 @@ if (uLodOn > 0.5) {
       {
         const id = branchRaw[i].br.id ?? b.name
         const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
-        lineRoadside(key, { id, at: b.at, len: b.len, half: () => b.half, off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], name: b.name, ref: b.ref, twoWay: b.twoWay, signals: signalsOf.get(id) ?? [], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), deck)
+        lineRoadside(key, { id, at: b.at, len: b.len, half: (s: number) => branchHalf(i, s), off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], name: b.name, ref: b.ref, twoWay: b.twoWay, signals: signalsOf.get(id) ?? [], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), deck)
       }
       // the bridge concrete is one mesh per branch, not per chunk — build it once, on the first chunk
       if (!bridgeDone.has(i)) { bridgeDone.add(i); addBranchBridge(i, branchWho0 + i, stationsByWho[branchWho0 + i]) }
@@ -3222,7 +3236,7 @@ if (uLodOn > 0.5) {
       const b = branchAts[i]
       curves.push({ at: b.at, len: b.len })
       await budget.tick()
-      addStations(branchWho0 + i, () => b.half, () => b.off, br.elev_s ?? null)
+      addStations(branchWho0 + i, (s) => branchHalf(i, s), () => b.off, br.elev_s ?? null)
       const de = br.dead_ends
       if (de) authored.set(branchWho0 + i, de)
       endsFor(branchWho0 + i)

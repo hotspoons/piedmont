@@ -35,7 +35,7 @@ const open = async () => {
   return p
 }
 const pages = await Promise.all(Array.from({ length: JOBS }, open))
-const picks = await pages[0].evaluate((MAX) => { const l = window.piedmont.site.manifest.parking.map((p, i) => [i, p.ring.reduce((s, q) => s + q[0], 0) / p.ring.length, -p.ring.reduce((s, q) => s + q[1], 0) / p.ring.length, p.area_m2, !!p.inferred]); const n = Math.min(MAX, l.length); return Array.from({ length: n }, (_, i) => l[Math.floor((i * l.length) / n)]) }, MAX)
+const picks = await pages[0].evaluate((MAX) => { const l = window.piedmont.site.manifest.parking.map((p, i) => [p, i]).filter(([p]) => !/^(underground|multi-storey|rooftop)$/.test(p.kind ?? '')).map(([p, i]) => [i, p.ring.reduce((s, q) => s + q[0], 0) / p.ring.length, -p.ring.reduce((s, q) => s + q[1], 0) / p.ring.length, p.area_m2, !!p.inferred]); const n = Math.min(MAX, l.length); return Array.from({ length: n }, (_, i) => l[Math.floor((i * l.length) / n)]) }, MAX)
 const T = { mapped: { lots: 0, ha: 0, trees: 0, planted: 0, blades: 0, under: 0, looked: 0 }, inferred: { lots: 0, ha: 0, trees: 0, planted: 0, blades: 0, under: 0, looked: 0 } }
 let next = 0
 await Promise.all(pages.map(async (p) => {
@@ -43,6 +43,7 @@ await Promise.all(pages.map(async (p) => {
     const [k, x, z, a, inf] = picks[next++]
     for (let q = 0; q < 60; q++) { await p.evaluate(([x, z]) => window.__near(x, z), [x, z]); await p.waitForTimeout(200) }
     const r = await p.evaluate((k) => window.__lot(k), k), t = T[inf ? 'inferred' : 'mapped']
+    if (r.trees + r.blades + r.under) console.log(`  lot ${k} at ${x.toFixed(0)},${z.toFixed(0)} ${a} m2: ${r.trees} trees, ${r.blades} blades, ${r.under} undergrowth`)
     t.lots++; t.ha += a / 1e4
     for (const n of ['trees', 'planted', 'blades', 'under', 'looked']) t[n] += r[n]
   }

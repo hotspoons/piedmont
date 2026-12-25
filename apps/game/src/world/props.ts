@@ -114,6 +114,21 @@ export function taperedLanes(lanesAt: (s: number) => number, length: number, tap
   }
 }
 
+/**
+ * The lanes of a way that runs on into a narrower one (`end_lanes`: the neighbour's count at each end,
+ * from the bake). The step from three lanes to two at the shared node was a notch in both edges of the
+ * asphalt; the wider way now narrows to its neighbour over ROAD_TAPER_M.
+ */
+export function laneEnds(lanes: number, ends: (number | null)[] | null | undefined, length: () => number): (s: number) => number {
+  const a = ends?.[0] ?? lanes, b = ends?.[1] ?? lanes
+  if (a >= lanes && b >= lanes) return () => lanes
+  return (s) => {
+    const over = Math.min(T.ROAD_TAPER_M, length() / 2) || 1
+    const from = (n: number, d: number) => (n < lanes ? n + (lanes - n) * Math.min(1, Math.max(0, d / over)) : lanes)
+    return Math.min(from(a, s), from(b, length() - s))
+  }
+}
+
 /** Width of the paved surface at station s: lanes × 3.66 + both shoulders. */
 /**
  * Road classes that are KERBED in an American suburb: the asphalt ends at a gutter a few hundred
@@ -491,13 +506,18 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
       const perSide = Math.max(1, Math.floor(la / 2))
       if (dash) for (const sgn of [-1, 1]) for (let l = 1; l < perSide; l++) paintSeg(sgn * l * T.LANE_WIDTH, sgn * l * T.LANE_WIDTH, ml, white, a0, dashEnd)
     } else {
-      // one-way carriageway: yellow left (median side), white right, on the shoulder boundaries
-      const leftA = -wa / 2 + T.SHOULDER_IN + off, leftB = -wb / 2 + T.SHOULDER_IN + off
-      const rightA = wa / 2 - T.SHOULDER_OUT + off, rightB = wb / 2 - T.SHOULDER_OUT + off
-      paintSeg(leftA, leftB, ml, yellow)
-      paintSeg(rightA, rightB, ml, white)
+      // one-way carriageway: yellow left (median side), white right, on the shoulder boundaries. A
+      // kerbed one has no shoulders and, like a kerbed two-way street, no edge lines: its lanes start
+      // at the gutter. Laid out with shoulders it does not have, a two-lane street carried its white
+      // edge line down the middle, 6 cm beside its own lane dashes, and the line jogged at every dash.
+      const inner = kerbed ? T.KERB_GUTTER : T.SHOULDER_IN
+      const leftA = -wa / 2 + inner + off
+      if (!kerbed) {
+        paintSeg(leftA, -wb / 2 + inner + off, ml, yellow)
+        paintSeg(wa / 2 - T.SHOULDER_OUT + off, wb / 2 - T.SHOULDER_OUT + off, ml, white)
+      }
       // lane dashes: 3 m paint / 9 m gap is the US standard; one dash per 12 m station cycle
-      if (dash) for (let l = 1; l < la; l++) paintSeg(leftA + l * T.LANE_WIDTH, leftA + l * T.LANE_WIDTH, ml, white, a0, dashEnd)
+      if (dash) for (let l = 1; l < Math.round(la); l++) paintSeg(leftA + l * T.LANE_WIDTH, leftA + l * T.LANE_WIDTH, ml, white, a0, dashEnd)
     }
 
     // the transition strip into the gap this quad's trimmed end left
