@@ -26,7 +26,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from '../tuning'
-import { chainCompile, injectRelief, injectShade, noteShiny } from '../visuals/shading'
+import { chainCompile, injectRelief, noteShiny } from '../visuals/shading'
 import { configureWaterReflection, injectWaterReflect, registerWaterReflectBodies } from '../visuals/waterReflect'
 import { MAX_WATER_PROBES, registerWaterProbes, type WaterProbeBody } from '../visuals/waterProbes'
 import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, refreshLook, waterTints, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
@@ -192,7 +192,6 @@ function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1): TH
   chainCompile(mat, (shader) => {
     if (T.WATER_FANCY >= 0.5) injectWaterReflect(shader)
     injectRelief(shader)
-    injectShade(shader)
   }, 'reflect-relief-shade')
   return mat
 }

@@ -21,7 +21,9 @@ vec3 CustomToneMapping( vec3 color ) {
 	color = clamp( ( log2( max( color, 1e-10 ) ) + 12.47393 ) / 16.500003, 0.0, 1.0 );
 	color = agxDefaultContrastApprox( color );
 	color = max( color, 0.0 );
-	color = pow( color / 0.46, vec3( 1.16 ) ) * 0.46;
+	// contrast above middle grey only: a shaded lawn is three stops down and has to stay a lawn
+	vec3 above = max( color - 0.46, 0.0 );
+	color = pow( color / 0.46, vec3( 1.04 ) ) * 0.46 + above * ( 1.0 - color ) * 0.35;
 	float luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
 	color = luma + 1.18 * ( color - luma );
 	color = outset * color;
