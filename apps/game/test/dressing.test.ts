@@ -15,6 +15,7 @@ import {
   RoadIndex, classify, frontWall, normalOf, onWall, planDressing, spaceAlong, storeysOf, walls,
   type DressingPart, type DressingSite, type Footprint,
 } from '../src/world/dressing'
+import { drawSite, porchLamps } from '../src/world/dressingdraw'
 
 const KIT: DressingPart[] = JSON.parse(
   readFileSync(fileURLToPath(new URL('../../../pipelines/assetlib/specs/buildings-dressing.json', import.meta.url)), 'utf8'),
@@ -485,5 +486,28 @@ describe('RoadIndex', () => {
     const three = new RoadIndex([], { step: 4 })
     three.addLine([[-300, 0, 5], [300, 0, 6]])
     expect(three.nearest(0, 20)).toBeTruthy()
+  })
+})
+
+describe('porch lamps', () => {
+  it('stand by the front door, out from the wall, for the houses that left theirs on', () => {
+    const build = { pos: [], col: [], pal: [], lay: [], idx: [], pane: [], paneSize: [] }
+    let lit = 0
+    for (let i = 0; i < 24; i += 1) {
+      const b = house({ ring: box(12, 8, i * 30, 0) })
+      const sites = planDressing(b, KIT, { street: [i * 30, -20] })
+      lit += named(sites, 'porch-lamp').length
+      for (const s of sites) drawSite(build, s, () => 0)
+    }
+    const lamps = porchLamps(build.pos, build.pane)
+    expect(lamps).toHaveLength(lit)
+    expect(lit).toBeGreaterThan(8)
+    expect(lit).toBeLessThan(24)
+    // the street side is -y in site metres, +z in the world; the wall is at z = 4
+    for (const l of lamps) {
+      expect(l.z).toBeGreaterThan(4.1)
+      expect(l.z).toBeLessThan(4.6)
+      expect(l.y).toBeCloseTo(1.815, 2)
+    }
   })
 })

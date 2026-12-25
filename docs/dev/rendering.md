@@ -71,11 +71,24 @@ sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real 
   a per-room light that comes on at night (`WINDOW_LIT_SHARE`, `WINDOW_LIGHTS`; `WINDOW_ROOMS 0`
   keeps the panes flat). Glazed classes get a grid of lit cells over their glass mask instead.
   Taken from mrdoob's slop-newyork; see [specs/PLAN-CITY-LOOK.md](specs/PLAN-CITY-LOOK.md).
-- **Procedural facades on the tall buildings** (`visuals/facadeproc.ts`): every massing wall
-  carries its metres (`fwall`, `world/massing.ts`) and the shader fits window bays between corner
-  piers, storeys on a taller ground floor, cornice bands, sills, mullions and the shared room
-  behind each opening, over the wall's own colour or brick. `FACADE_PROC_MIN_H` (11 m) is where
-  the dressing kit hands over to it.
+- **Procedural facades** (`visuals/facadeproc.ts`, `world/buildingstyle.ts`): every massing wall
+  carries its metres (`fwall`) and its style (`fstyle`). `styleOf` picks one of eight kinds from the
+  tags, height and footprint (masonry, classical, ribbon, curtain wall, grid, retail, shed, parking
+  deck) and the shader draws bays, recessed openings with parallax and their own shadow, brick,
+  stone or panels, office floors and shops. Houses get siding or brick, corner boards, a foundation
+  and shingles. Nothing is a texture, so it holds up at a metre and costs no download.
+  `world/massing.ts` builds courtyards, parapets, cornices and roof plant.
+- **Joinery** (`joinery` in `visuals/windows.ts`): a house window with its frame, sashes, glazing
+  bars and sill is ONE quad; so are front doors, garage doors, shutters and porch lamps. `pane.w`
+  says which. `world/dressing.ts` lays houses out on bays shared by every floor, and each house takes
+  its paint, porch and shutters from a hash of where it stands.
+- **Unmeasured heights** (`world/househeight.ts`): a footprint with `height_src: 'default'` gets a
+  height its size and use would have, once, on arrival, so walls, windows and colliders agree.
+- **Signs on buildings** (`world/shopsigns.ts`, `SHOP_SIGNS`): names from the POIs and tags, awnings,
+  blade signs, and the light a shop throws on the pavement. **Road signs** (`world/roadsigns.ts`,
+  `visuals/signface.ts`): faces drawn from the map with real lettering.
+- **The ground underfoot** (`nearGround` in `world/scene.ts`): within ~200 m the air photo only says
+  what the ground is; the turf texture says what it looks like.
 - **Puddles and their reflections** (`visuals/puddles.ts`, `visuals/ssr.ts`): a procedural
   field of standing water in every pavement material — `PUDDLES` is the dry-day amount, the
   weather raises it — mirror-smooth inside a pool with the water's Fresnel on metalness, so the
@@ -90,23 +103,52 @@ sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real 
 
 ## The camera and the air
 
-- **Tone mapping** (`TONEMAP`, `EXPOSURE`): ACES filmic by default since 2026-10-29 — before
-  that the renderer had none, so highlights clipped. The composer's `OutputPass` applies the
-  renderer's curve when the chain is on. **Bloom** (`BLOOM`, `BLOOM_RADIUS`, `BLOOM_THRESHOLD`) is
-  an `UnrealBloomPass` in the chain, its threshold kept above the retro paint.
+- **Tone mapping** (`TONEMAP`, `EXPOSURE`): the film curve by default (`visuals/filmcurve.ts`: AgX
+  with contrast and saturation put back). The composer's `OutputPass` applies it when the chain is
+  on. **Bloom** (`BLOOM`, `BLOOM_RADIUS`, `BLOOM_THRESHOLD`) is an `UnrealBloomPass` in the chain.
+- **The air** (`visuals/atmosphere.ts`): single and multiple scattering computed per sun elevation
+  gives the sky table, the sun's colour and the sky's irradiance together, so they cannot disagree.
+  `daylight()` in main.ts scales the sum to the renderer's units: sunlit white is a radiance of ~1.
 - **Aerial perspective** (`visuals/aerialfog.ts`, `AERIAL_FOG`, `FOG_HEIGHT_M`): three's fog
   chunks are replaced globally at start-up, with their uniforms added to every `ShaderLib` entry
   as typed arrays (cloned by reference). The far field fades into the sky dome's gradient in the
   view direction through a haze layer measured from the ground under the eye. A
   `ShaderMaterial` that includes the fog chunks keeps three's fog (its uniforms read as zero).
-- **The post chain** (`buildPostAA` in main.ts): RenderPass → SSR → bloom → post AA → OutputPass,
-  built whenever any of them is on; multisampled when the context has MSAA.
+- **The post chain** (`buildPostAA` in main.ts): RenderPass → bounced light → SSR → bloom → post AA →
+  OutputPass, built whenever any of them is on; multisampled when the context has MSAA.
+
+## Light
+
+Four pieces, each installed by editing `THREE.ShaderChunk` once, before the first program is built,
+with uniforms shared by reference through every `ShaderLib` entry. Every lit material gets them
+without knowing; there is nothing to add per material.
+
+- **Sun shadows in four cascades** (`visuals/csm.ts`): one light, one atlas, centimetre texels at the
+  kerb and shade on the far tree line. The outer cascades are cached and redrawn in turn.
+- **Bounced light and ambient occlusion** (`visuals/ssgi.ts`): a half-resolution screen-space trace
+  with a visibility bitmask, read back by the materials one frame late, so occlusion takes only the
+  sky's light and the bounce goes through the surface's own colour. A NaN in one pixel would spread
+  through the history: the guards there are load-bearing.
+- **The lamp grid** (`visuals/lightgrid.ts`): lamps live in a texture, binned on the ground; a pixel
+  runs only the few that reach it. Up to 1,056 lamps, 12 to a 6 m cell. Add lamps with
+  `lightGrid.setGroup(key, lamps)` (they stand still) or `begin/add/end` (they move). Do not add a
+  `PointLight`: three charges every pixel for it and recompiles the world.
+- **Shaders that light themselves** (grass, cards, paint, signs) include `SCENE_LIGHT_PARS`
+  (`visuals/scenelight.ts`) and get the same sun, sky, shadows and lamps in the same units.
+
+Vertex colours are linear reflectances. A palette picked on a screen goes through `reflectance()`
+(`world/massing.ts`) first, or everything washes out.
 
 ## Detail and the tuning panel
 
 **Display ▸ Detail** (`game/session/detail.ts`) is one setting, Low to Ultra, that writes a set of
 knobs: model LODs for traffic, the car and props, sun shadows, the hero's lights, reflections, the
 near-tree radius, grass and render resolution. It resets the panel's overrides of those knobs.
+
+**Auto is the default** (`game/session/governor.ts`): the level starts from what the browser says of
+the machine (a phone starts at Low, a tablet at Medium, a big GPU at Ultra), then the governor trades
+render resolution for frame rate a step at a time and asks for a lower level only when resolution
+has run out. `window.piedmont.detail` shows and sets it from the console.
 
 Every live knob is an `export let` in `apps/game/src/tuning.ts`, grouped into the F6 panel's tabs.
 Values persist per browser; **Copy JSON** in the panel gives the numbers back so the defaults in

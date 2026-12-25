@@ -14,6 +14,7 @@ and the traps in each source. This page is the map.
 cd bake
 .venv/bin/python -m piedmont_bake fetch <slug>          # bake one site (or `all`); --skip lidar for a quick pass
 .venv/bin/python -m piedmont_bake export <slug>         # rewrite web/ without fetching again
+.venv/bin/python -m piedmont_bake footprints <slug>     # rebuild buildings (with multipolygon ones and courtyards); then export
 .venv/bin/python -m piedmont_bake plan|shard|finalize   # a sharded bake, step by step (finalize --prune drops intermediates)
 .venv/bin/python -m piedmont_bake prune <slug|all>     # reclaim a shipped world's intermediates (--all, --dry-run)
 .venv/bin/python -m piedmont_bake publish <slug>        # mirror to an S3-compatible bucket

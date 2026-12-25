@@ -98,8 +98,16 @@ export function installGiChunks(): void {
 {
 	vec4 gi = giAt( geometryPosition );
 	irradiance = irradiance * gi.a + gi.rgb * PI * uGiParams.w;
+	// THE LIGHT IN THE SHADE. The sky image is the dome alone, and a clear dome is far bluer than what
+	// falls in a real street, where half the light has come off sunlit walls, cloud and haze. An
+	// eye (and any camera) also balances for it: unweighted, asphalt in shade came out navy.
+	iblIrradiance = mix( iblIrradiance, vec3( dot( iblIrradiance, vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.66 ) * 1.2;
 	iblIrradiance *= gi.a;
 	#if defined( RE_IndirectSpecular )
+		// grit shadows itself: at a grazing sun three's lobe has asphalt and lawns shining like sand
+		reflectedLight.directSpecular *= 1.0 - 0.6 * smoothstep( 0.55, 0.9, material.roughness );
+		// a rough surface gathers its reflection from the same mixed light; a mirror keeps its blue sky
+		radiance = mix( radiance, vec3( dot( radiance, vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.66 * smoothstep( 0.3, 0.75, material.roughness ) );
 		// a mirror sees past the occluder more often than not; a matte surface does not
 		radiance *= mix( 1.0, gi.a, 0.75 );
 	#endif
