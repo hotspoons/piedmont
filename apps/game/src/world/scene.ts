@@ -54,6 +54,7 @@ import { buildRoadside, type RoadsideEnv } from './roadside'
 import { loadStreetFacts } from './streetfacts'
 import { buildRoadSigns, type SignedRoad } from './roadsigns'
 import { signFont } from '../visuals/signface'
+import { guessedHeight } from './househeight'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { StreetTrees, URBAN } from './streettrees'
@@ -68,6 +69,37 @@ import { isBackgrounded } from './pageactive'
 import { param } from '../url'
 
 let surfaceSets: Record<string, SurfaceSet> | null = null
+
+/**
+ * THE GROUND UNDERFOOT. The terrain wears an air photo, which is a fine picture of ground from a
+ * hundred metres and a grey smear from a garden: 60 cm to the pixel, with the shadows of whatever
+ * stood there baked in. Close to, the photo only says WHAT the ground is (its blurred colour:
+ * growing, or bare and pale) and the turf texture says what it looks like.
+ */
+const NEAR_GROUND = /* glsl */ `
+uniform float uTurfOn;
+vec3 nearGround(vec3 photo, vec3 p) {
+#ifdef USE_MAP
+  float d = length(vViewPosition);
+  float near = (1.0 - smoothstep(70.0, 240.0, d)) * uTurfOn;
+  if (near <= 0.0 || vMapUv.x < -0.01) return photo;
+  vec3 low = min(texture2D(map, vMapUv, 3.0).rgb * 1.7, vec3(0.75));
+  float lum = dot(low, vec3(0.3, 0.55, 0.15));
+  float green = (2.0 * low.g - low.r - low.b) / (2.0 * lum + 0.04);
+  // paving, gravel and roofs are pale and have no green in them; anything dark is grass in shade
+  float hard = smoothstep(0.05, -0.02, green) * smoothstep(0.24, 0.38, lum);
+  vec3 a = texture2D(uFallback, p.xz * 0.35).rgb;
+  vec3 b = texture2D(uFallback, vec2(p.x * 0.8 - p.z * 0.6, p.x * 0.6 + p.z * 0.8) * 0.083).rgb;
+  vec3 turf = mix(a, a * (b / max(dot(b, vec3(0.3333)), 0.02)) * 0.5 + b * 0.5, 0.55);
+  // a little of the plot's own colour, so one lawn is not the next one
+  turf *= mix(vec3(1.0), clamp(low / max(lum, 0.03), 0.6, 1.5), 0.25) * mix(0.86, 1.12, smoothstep(0.05, 0.32, lum));
+  vec3 grit = low * (0.82 + 0.6 * dot(a, vec3(0.5)));
+  return mix(photo, mix(turf, grit, hard), near);
+#else
+  return photo;
+#endif
+}
+`
 
 /**
  * Streamed vector tiles are fetched *after* `reliefManifest(manifest)` ran at load, so a cell's
@@ -816,19 +848,20 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       // value read at draw time); `on` is 0 for any material that carries its own imagery, or one
       // whose ground is a dropped coarse level.
       shader.uniforms.uFallback = terrainFallbackTex
+      shader.uniforms.uTurfOn = terrainFallbackOn
       shader.uniforms.uFallbackOn = map || !fallbackAllowed ? { value: 0 } : terrainFallbackOn
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}`)
+        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}`)
         // a placeholder tile past the overview's edge carries the (-1, -1) uv sentinel: bare ground
         // there, not the overview's last row stretched across the rim; then the style's
         // desaturation of the photo (the material colour, the ground tint, multiplies after).
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = forestFloor(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
+        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = forestFloor(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.
@@ -1183,6 +1216,8 @@ if (uLodOn > 0.5) {
   // world's stream in later and its roads keep the suburban section (the index is empty, nothing
   // is urban). The spine is judged like a branch: Pennsylvania Avenue is a primary with a gutter,
   // not a highway with a shoulder and an edge line.
+  // before anything reads a height: the facades, the walls you hit, the streets' own idea of a city
+  for (const bd of manifest.buildings ?? []) bd.height_m = guessedHeight(bd)
   const urbanIx = urbanIndex(manifest.buildings)
   const urbanSpine = T.URBAN_STREETS >= 0.5 && urbanIx.branch(manifest.spine?.coords ?? [])
   /** an urban strip's ground past the kerb: 1 paved (concrete, no blades), 0 inside a green polygon (lawn) */
@@ -4320,6 +4355,7 @@ if (uLodOn > 0.5) {
           const files = await loadVectorTile(manifest.slug, dir, t.x, t.y)
           await hydrateCell(`${t.x},${t.y}`, files, budget)
           const list = (files.buildings ?? []) as NonNullable<Manifest['buildings']>
+          for (const bd of list) bd.height_m = guessedHeight(bd)
           if (!list.length) return
           // keep `manifest.buildings` a running view of what is loaded, so physics/attribution and
           // the editor see the near-eye footprints without a second pass

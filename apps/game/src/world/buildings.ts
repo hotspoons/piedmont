@@ -329,7 +329,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     await budget.tick()
     const ring = (bd.ring ?? []) as [number, number][]
     if (ring.length < 3) continue
-    const h = Math.max(2.4, bd.height_m ?? 6)
+    const h = Math.max(2.4, bd.height_m ?? 6) // an unmeasured one was given a height when it arrived (househeight.ts)
     if (bd.height_src === 'lidar' || bd.height_src === 'osm') fromLidar++
 
     // ground: the lowest sample under the ring, so nothing floats on a slope
