@@ -399,13 +399,13 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
     const N = b.segs + 1
     for (let i = 0; i + 1 < rings.length; i++) for (let s = 0; s < b.segs; s++) {
       const p = base + i * N + s
-      wi.push(p, p + N, p + 1, p + 1, p + N, p + N + 1)
+      wi.push(p, p + 1, p + N, p + 1, p + N + 1, p + N) // counter-clockwise from OUTSIDE: Z = d x X runs clockwise seen from above
     }
     // the same branch where it is a pixel or two wide: every other ring, and every other side where four remain
     const by = b.segs >= 8 ? 2 : 1, last = rings.length - 1
     for (let i = 0; i < last; i += 2) for (let s = 0; s < b.segs; s += by) {
       const p = base + i * N + s, q = base + Math.min(last, i + 2) * N + s
-      wc.push(p, q, p + by, p + by, q, q + by)
+      wc.push(p, p + by, q, p + by, q + by, q)
     }
     top = Math.max(top, b.rings[b.rings.length - 1].p.y)
     woodEnd.push({ rank: b.rank, end: wi.length, coarse: wc.length })

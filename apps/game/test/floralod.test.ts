@@ -4,6 +4,25 @@ import { BY_ID } from '../src/flora/catalog'
 import { boxSees, bucketFor, BUCKETS, CARD, EDGE, FADE_S, fadeShare, HYSTERESIS, keepAt, LOD, MESH, noteShadowBox, plantHash, shadowKeep, stepFade, SWAP } from '../src/flora/lodmath'
 import { growPlant, SHRUB_DETAIL } from '../src/flora/treegen'
 
+describe('bark', () => {
+  // the order was once reversed: every trunk drew the inside of its far wall, lit as the far side
+  it('faces outward, in the full rings and in the coarse ones', () => {
+    for (const id of ['white-oak', 'spruce', 'river-birch', 'sabal-palm']) {
+      const s = BY_ID.get(id)!, g = growPlant(s.form, s.twig.card, 3).wood, P = g.getAttribute('position'), N = g.getAttribute('normal'), I = g.getIndex()!
+      const at = (i: number) => [P.getX(i), P.getY(i), P.getZ(i)]
+      let out = 0, n = 0
+      for (let i = 0; i < I.count; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => at(I.getX(i + k))), u = b.map((v, k) => v - a[k]), w = c.map((v, k) => v - a[k]), j = I.getX(i)
+        const f = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+        if (Math.hypot(...f) < 1e-9) continue
+        n++
+        if (f[0] * N.getX(j) + f[1] * N.getY(j) + f[2] * N.getZ(j) > 0) out++
+      }
+      expect(out / n, id).toBeGreaterThan(0.98)
+    }
+  })
+})
+
 describe('plant detail', () => {
   it('never jumps: 1 % of distance moves nothing by more than a few percent', () => {
     for (let p = 5; p < 200; p *= 1.01) for (const f of [keepAt, shadowKeep]) expect(Math.abs(f(p * 1.01) - f(p))).toBeLessThan(0.06)
