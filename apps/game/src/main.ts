@@ -4123,7 +4123,8 @@ function stanceUrl(st: Stance): string {
     slug: st.site,
     set: {
       stance: btoa(JSON.stringify(st)),
-      season: st.season,
+      // only a season somebody chose: otherwise the plants go by the frame's own date
+      season: seasonPinned ? st.season : null,
       style: st.style && st.style !== 'realistic' ? st.style : null,
       relief: st.relief && st.relief !== 1 ? st.relief : null,
     },
