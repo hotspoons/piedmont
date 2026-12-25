@@ -149,6 +149,10 @@ export async function buildStrip(
       // so where a bank starts at the kerb its height leaks in over the asphalt's edge, and the bank
       // cut the road in teeth the size of this mesh's cells.
       if (rasterAt && e.d >= verge.lo && !isDeck(e.y, dem, T.OVERPASS_CLEAR_M)) { const r = rasterAt(x, z); if (r !== null) base = r }
+      // UNDER THE ASPHALT IT DIPS OUT OF THE WAY. Two metres between vertices is too coarse to follow a
+      // side road ramping to a through road's edge, and the chord came up through the lane by a hand's
+      // breadth. Nobody sees this ground; from the kerb out it is where it was.
+      base -= 0.2 * THREE.MathUtils.smoothstep(-e.d, 0.2, 1.5)
       baseY[k] = base
       // GRASS LIP. The mown/rough turf stands proud of the pavement: real mown grass beside asphalt
       // forms a lip, and raising the whole band (not a thin skirt) makes the ground itself the slab.
