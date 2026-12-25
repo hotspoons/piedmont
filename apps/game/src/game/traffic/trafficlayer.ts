@@ -1336,7 +1336,7 @@ export class TrafficLayer {
       const dist2 = eye ? (eye.x - x) ** 2 + (eye.z + y) ** 2 : 0
       // and it lies on the hill it is on
       let tip = 0
-      if (dist2 < 150 * 150) {
+      if (dist2 < 90 * 90) {
         const cx = Math.cos(yaw) * 1.4, cy = Math.sin(yaw) * 1.4, front = this.site.groundAt(x + cx, -(y + cy)), back = this.site.groundAt(x - cx, -(y - cy))
         if (front !== null && back !== null && Math.abs(front - back) < 1.2) tip = Math.atan2(front - back, 2.8)
       }
