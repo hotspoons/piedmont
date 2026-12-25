@@ -31,7 +31,7 @@ import { oneWays, signName } from './streetfacts'
 import { paintMaterial, retro } from '../visuals/retro'
 
 /** road paint: lit, and retroreflective — see retro.ts */
-function paint(color = 0xf4f4f0): THREE.Material {
+export function paint(color = 0xf4f4f0): THREE.Material {
   const m = paintMaterial(retro.uniforms, { color })
   retro.add(m, 'paint')
   return m
@@ -601,6 +601,8 @@ export function lineCut(list: readonly Junction[], legs: Legs, road: string): (x
 
 export interface CrosswalksResult {
   group: THREE.Group
+  /** is there a bar of a painted ladder within a crossing's width of here? */
+  covers: (x: number, z: number) => boolean
   counts: { atSignals: number; atNodes: number; skippedNoWalk: number; skippedNoRoad: number }
 }
 
@@ -627,6 +629,7 @@ export async function buildCrosswalks(
   const pos: number[] = []
   const idx: number[] = []
   const placed: THREE.Vector3[] = []
+  const bars: [number, number][] = []
   const DEPTH = LADDER_M, BAR = 0.4, GAP = 0.6
 
   /** walk out from `p` along ±across until the asphalt ends; the ladder spans what it finds */
@@ -650,8 +653,14 @@ export async function buildCrosswalks(
       }
       if (!walk) { counts.skippedNoWalk++; return false }
     }
+    // a skewed junction maps two crossings of one leg almost on top of each other: the first is the
+    // ladder, and a bar of a later one is only painted where it is clear of the bars already down
+    const mine: [number, number][] = []
     for (let u = -rL + GAP / 2; u + BAR <= rR; u += BAR + GAP) {
       const c0 = u, c1 = u + BAR
+      const bx = centre.x + across.x * (u + BAR / 2), bz = centre.z + across.z * (u + BAR / 2)
+      if (bars.some(([x, z]) => Math.hypot(x - bx, z - bz) < DEPTH * 0.9)) continue
+      mine.push([bx, bz])
       const base = pos.length / 3
       for (const [cu, cv] of [[c0, -DEPTH / 2], [c1, -DEPTH / 2], [c1, DEPTH / 2], [c0, DEPTH / 2]] as [number, number][]) {
         const x = centre.x + across.x * cu + travel.x * cv
@@ -660,6 +669,7 @@ export async function buildCrosswalks(
       }
       idx.push(base, base + 2, base + 1, base, base + 3, base + 2)
     }
+    bars.push(...mine)
     placed.push(centre.clone())
     return true
   }
@@ -730,7 +740,7 @@ export async function buildCrosswalks(
     mesh.name = 'crosswalks:paint'
     group.add(mesh)
   }
-  return { group, counts }
+  return { group, counts, covers: (x, z) => bars.some(([bx, bz]) => Math.hypot(bx - x, bz - z) < 5) }
 }
 
 export interface ArrowsResult {

@@ -294,6 +294,8 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
   const kit = new Map<string, Spot[]>()
   if (r.urban && !/_link$|motorway|trunk|service/.test(r.highway ?? '')) {
     const put = (shape: string, s: number, side: number, apart: number) => {
+      // the corner belongs to the signal masts, the ramps and the people waiting
+      if (r.junctions.some((j) => Math.abs(j - s) < 18)) return
       const p = stand(s, side, 0.85, 0.6)
       if (!p || env.kitNear?.(p.x, p.z, apart) || env.lampNear(p.x, p.z, 1.6)) return
       // the kit faces -Z; a stand's own yaw points +X at the road

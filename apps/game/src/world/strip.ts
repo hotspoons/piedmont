@@ -14,6 +14,9 @@ import { GRASS_RELIEF_PARS, grassReliefUniforms } from '../visuals/grassrelief'
 import { isDeck } from './overpass'
 import * as T from '../tuning'
 
+/** how far a city street's paving stands over its asphalt (m): the kerb */
+export const CITY_LIP_M = 0.15
+
 export interface Edge {
   d: number // signed distance to the nearest pavement edge (negative on the pavement)
   y: number // road surface height at that station
@@ -94,7 +97,11 @@ export async function buildStrip(
   weatherUniforms: Record<string, THREE.IUniform>
   setTint: (c: THREE.Color, ground: THREE.Color) => void
 }> {
-  const nS = Math.floor(length / along) + 1
+  // The stations share the length out evenly, so the last one IS the end. At a fixed step the sheet
+  // stopped up to a step short, and every seam between two chunks of a road was a slot of missing
+  // ground across the verge, up to three metres wide.
+  const nS = Math.max(2, Math.ceil(length / along - 1e-6) + 1)
+  along = length / (nS - 1)
   const skipped = new Uint8Array(nS)
   const offs: number[] = []
   for (let o = -left; o <= right + 1e-6; o += across) offs.push(o)
@@ -107,7 +114,7 @@ export async function buildStrip(
   // by the grass-height dials; the blade roots in scene.ts's gradedHeight use the same value, so the
   // mesh top and the blades stay together at any height. Read once, the strip is thousands of verts.
   // on a city street the lip is the KERB (150 mm), not a grass lip that tracks the blade height
-  const lipM = pavedAt ? 0.15 : T.grassLipM()
+  const lipM = pavedAt ? CITY_LIP_M : T.grassLipM()
   const pos = new Float32Array(nS * nL * 3)
   const uv = new Float32Array(nS * nL * 2)
   const edge = new Float32Array(nS * nL)

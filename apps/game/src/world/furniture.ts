@@ -1072,6 +1072,8 @@ export async function buildSidewalks(
   yieldFn?: () => Promise<void>,
   /** a city street's paving: its walks are the wide square flags, tagged or not */
   cityAt: (x: number, z: number) => boolean = () => false,
+  /** crossings: the drawn asphalt's height (null off it), and where a junction's own ladder is down already */
+  crossing: { roadAt?: (x: number, z: number) => number | null; painted?: (x: number, z: number) => boolean; paint?: THREE.Material } = {},
 ): Promise<SidewalkResult> {
   const group = new THREE.Group()
   group.name = 'sidewalks'
@@ -1170,14 +1172,17 @@ export async function buildSidewalks(
           const u = t / seg
           const cxp = pts[i - 1].x + dx * u
           const czp = pts[i - 1].z + dz * u
-          const cy = (pts[i - 1].y + (pts[i].y - pts[i - 1].y) * u) + T.SIDEWALK_PAINT_LIFT
+          if (crossing.painted?.(cxp, czp) || edgeDistance(cxp, czp) > -T.SIDEWALK_BAR_W / 2) continue
+          const plain = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * u
+          // each corner on the asphalt as drawn: a flat bar went under the crown and showed one end
+          const on = (x: number, z: number): [number, number, number] => [x, (crossing.roadAt?.(x, z) ?? plain) + T.SIDEWALK_PAINT_LIFT, z]
           // a bar runs ACROSS the crossing line, which is along the traffic's direction
           const hb = T.SIDEWALK_BAR_W / 2
           bars.quad([
-            [cxp + px * (w / 2) + ux * hb, cy, czp + pz * (w / 2) + uz * hb],
-            [cxp - px * (w / 2) + ux * hb, cy, czp - pz * (w / 2) + uz * hb],
-            [cxp - px * (w / 2) - ux * hb, cy, czp - pz * (w / 2) - uz * hb],
-            [cxp + px * (w / 2) - ux * hb, cy, czp + pz * (w / 2) - uz * hb],
+            on(cxp + px * (w / 2) + ux * hb, czp + pz * (w / 2) + uz * hb),
+            on(cxp - px * (w / 2) + ux * hb, czp - pz * (w / 2) + uz * hb),
+            on(cxp - px * (w / 2) - ux * hb, czp - pz * (w / 2) - uz * hb),
+            on(cxp + px * (w / 2) - ux * hb, czp + pz * (w / 2) - uz * hb),
           ], [0.85, 0.85, 0.82])
           counts.bars++
         }
@@ -1390,7 +1395,7 @@ export async function buildSidewalks(
   }
 
   concrete.addTo(group, 'sidewalk:concrete')
-  bars.addTo(group, 'sidewalk:crossingbars', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
+  bars.addTo(group, 'sidewalk:crossingbars', crossing.paint ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
   // paths and railways ride this stream but are not walks: sweep them as ribbons
   if (trailRuns.length) {
     const t = buildTrailsAndRail(trailRuns, groundAt, manifest.slug)

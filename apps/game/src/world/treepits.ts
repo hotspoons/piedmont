@@ -7,6 +7,7 @@
 import * as THREE from 'three'
 import { FLAG } from '../visuals/flags'
 import { Pour } from './pour'
+import { CITY_LIP_M } from './strip'
 import type { Manifest } from './site'
 import * as T from '../tuning'
 
@@ -22,8 +23,8 @@ export function buildTreePits(
   pavedAt: (x: number, z: number) => boolean,
 ): number {
   const pour = new Pour(T.FURNITURE_CHUNK_M)
-  // always at the height of the slab: a walk is drawn wider than its mapped line and the paved strip
-  // stands 6 cm over the ground too, so a pit laid on the bare ground is under one or the other
+  // on what is drawn, not on the ground: a walk's slab, or the paved strip, which climbs to the kerb's
+  // height over its first 2.4 m (strip.ts). Laid on the bare ground a pit was under one or the other.
   const SLAB = T.SIDEWALK_SLAB + T.SIDEWALK_LIFT
   let n = 0
   for (const p of manifest.street ?? []) {
@@ -37,7 +38,7 @@ export function buildTreePits(
     const lx = -az, lz = ax // along it
     const at = (u: number, v: number, lift: number) => {
       const px = x + ax * u + lx * v, pz = z + az * u + lz * v
-      return [px, (groundAt(px, pz) ?? p.z) + (lift > 0 ? SLAB + lift : 0), pz]
+      return [px, (groundAt(px, pz) ?? p.z) + (lift > 0 ? Math.max(SLAB, CITY_LIP_M * Math.min(1, Math.max(0, e.d + u) / 2.4)) + lift : 0), pz]
     }
     const w = PIT_W / 2, l = PIT_L / 2, top = 0.05
     pour.face([at(-w, -l, 0.022), at(w, -l, 0.022), at(w, l, 0.022), at(-w, l, 0.022)], [[0, 0, FLAG.soil], [PIT_W, 0, FLAG.soil], [PIT_W, PIT_L, FLAG.soil], [0, PIT_L, FLAG.soil]])
