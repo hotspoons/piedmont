@@ -6,26 +6,24 @@
 // park at any distance is the STALL GRID, the regular ladder of white bays either side of an
 // aisle, and that is what most of this file is about.
 //
-// The aisles are not invented. OSM maps them as `highway=service, service=parking_aisle` and the
-// bake already carries them, as `driveways` — 895 of them on Crofton. So a bay is laid at right
-// angles to a real aisle, on both sides, clipped to the lot, which puts the rows where the rows
-// actually are and makes them bend when the aisle bends. Only where a lot has no aisle mapped at
-// all does it fall back to a grid squared to the lot's own longest edge.
-//
-// Two meshes for every lot on the site: one for the asphalt, one for the paint. The paint sits a
-// couple of centimetres above the surface rather than being blended into it, which is the cheap
-// way and also the one that survives the lot being on a slope.
+// Where the bays go is parkinglayout.ts: whole double rows on one axis, fitted round the ways OSM maps
+// through the lot. This draws them: the asphalt, the paint a couple of centimetres above it, and the
+// kerbed islands and wheel stops that stand on it.
 import * as THREE from 'three'
 import { BoundsIndex } from './strip'
 import type { Manifest } from './site'
 import { hash01, pavementMaterial } from '../visuals/pavement'
 import { injectPaintWear } from '../visuals/paintwear'
 import { chainCompile } from '../visuals/shading'
+import { layoutLot } from './parkinglayout'
+import { buildParkedCars, type ParkedSpot } from './parkedcars'
 import * as T from '../tuning'
 
 export interface ParkingResult {
   group: THREE.Group
-  counts: { lots: number; stalls: number; skippedOnRoad: number; skippedKind: number; fromAisles: number; fromFallback: number }
+  counts: { lots: number; stalls: number; skippedOnRoad: number; skippedKind: number; islands: number; accessible: number; stops: number; cars: number }
+  /** where the planted islands want a tree, site metres (y north) */
+  trees: { kind: 'tree'; x: number; y: number; z: number; h_m: number }[]
 }
 
 type Pt = [number, number] // world x, z
@@ -38,8 +36,9 @@ const lotMaterial = (cls: string) => {
   let m = lotMats.get(cls)
   if (!m) {
     lotMats.set(cls, (m = pavementMaterial(cls)))
-    // ahead of the terrain's own offset (up to -5 on the finest tile): at the rim both are drawn
-    Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 })
+    // A little ahead of the terrain at the rim, where both are drawn, and no more: at -6 a kerb 15 cm
+    // high was behind the asphalt it stands on from anywhere but overhead.
+    Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
   }
   return m
 }
@@ -47,13 +46,20 @@ let paintMat: THREE.MeshStandardMaterial | null = null
 const stallPaint = () => {
   if (!paintMat) {
     paintMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color().setRGB(0.5, 0.5, 0.48), roughness: 0.7, metalness: 0, side: THREE.DoubleSide,
-      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
+      vertexColors: true, roughness: 0.7, metalness: 0, side: THREE.DoubleSide,
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     })
     chainCompile(paintMat, injectPaintWear, 'paint-wear')
   }
   return paintMat
 }
+
+let islandMat: THREE.MeshStandardMaterial | null = null
+const islandMaterial = () => (islandMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }))
+
+const WHITE = [0.5, 0.5, 0.48], BLUE = [0.02, 0.09, 0.3]
+const CONCRETE = [0.42, 0.41, 0.38], MULCH = [0.085, 0.055, 0.035]
+const KERB_H = 0.15, KERB_W = 0.16
 
 /** Even-odd point in polygon, on world x/z. */
 function inside(poly: Pt[], x: number, z: number): boolean {
@@ -64,6 +70,13 @@ function inside(poly: Pt[], x: number, z: number): boolean {
     if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + EPS) + xi) c = !c
   }
   return c
+}
+
+/** the outline wound so that `slab`'s sides face out and its top up */
+function outward(p: Pt[]): Pt[] {
+  let a = 0
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) a += p[j][0] * p[i][1] - p[i][0] * p[j][1]
+  return a > 0 ? p : [...p].reverse()
 }
 
 function ringArea(poly: Pt[]): number {
@@ -173,7 +186,7 @@ export function refine(xz: number[], idx: number[], max: number): { xz: number[]
 }
 
 /** A painted stripe on the ground: a thin quad from a to b, `w` wide, at the given heights. */
-function stripe(into: { pos: number[]; idx: number[] }, ax: number, az: number, bx: number, bz: number, ya: number, yb: number, w: number) {
+function stripe(into: { pos: number[]; idx: number[]; col: number[] }, ax: number, az: number, bx: number, bz: number, ya: number, yb: number, w: number, rgb = WHITE) {
   const dx = bx - ax
   const dz = bz - az
   const l = Math.hypot(dx, dz)
@@ -182,7 +195,27 @@ function stripe(into: { pos: number[]; idx: number[] }, ax: number, az: number, 
   const nz = (dx / l) * w * 0.5
   const base = into.pos.length / 3
   into.pos.push(ax - nx, ya, az - nz, ax + nx, ya, az + nz, bx + nx, yb, bz + nz, bx - nx, yb, bz - nz)
+  into.col.push(...rgb, ...rgb, ...rgb, ...rgb)
   into.idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
+}
+
+/** Something low with a flat top and upright sides, e.g. a kerb: an outline's corners, y at each, and its height. */
+function slab(into: { pos: number[]; idx: number[]; col: number[] }, pts: Pt[], y: number[], h: number, rgb: number[]) {
+  const n = pts.length
+  const tri = (a: number[], b: number[], c: number[]) => {
+    const base = into.pos.length / 3
+    // faces outward whichever way the outline runs: the sides are told by the middle, the top by up
+    into.pos.push(...a, ...b, ...c)
+    into.col.push(...rgb, ...rgb, ...rgb)
+    into.idx.push(base, base + 1, base + 2)
+  }
+  const top = pts.map((p, i) => [p[0], y[i] + h, p[1]]), foot = pts.map((p, i) => [p[0], y[i] - 0.12, p[1]])
+  for (let i = 1; i + 1 < n; i++) tri(top[0], top[i + 1], top[i])
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n
+    tri(foot[i], top[i], top[j])
+    tri(foot[i], top[j], foot[j])
+  }
 }
 
 /**
@@ -213,7 +246,7 @@ export function parkingCover(manifest: Pick<Manifest, 'parking'>, margin = 0.5):
       if (z < z0) z0 = z
       if (z > z1) z1 = z
     }
-    return { ring, bounds: [x0, z0, x1, z1] as [number, number, number, number] }
+    return { ring, holes: (l.holes ?? []).map((h) => h.map(([x, y]) => [x, -y] as Pt)), bounds: [x0, z0, x1, z1] as [number, number, number, number] }
   })
   const rings = shaped(manifest.parking ?? [])
   let index = new BoundsIndex(rings, 250, margin + 1)
@@ -242,7 +275,7 @@ export function parkingCover(manifest: Pick<Manifest, 'parking'>, margin = 0.5):
   // from it, so blades do lean past a lot's edge; it used to be 3 m to keep them off, which left a
   // bald ring round every lot. The ground cover (roadcover.ts) now cuts each blade on the asphalt
   // that was drawn, so this only has to save planting what would never be seen.
-  const at = (x: number, z: number) => index.firstAt(x, z, (r) => (inside(r.ring, x, z) || nearEdge(r.ring, x, z) ? true : null)) === true
+  const at = (x: number, z: number) => index.firstAt(x, z, (r) => ((inside(r.ring, x, z) && !r.holes.some((h) => inside(h, x, z))) || nearEdge(r.ring, x, z) ? true : null)) === true
   return { at, add }
 }
 
@@ -259,12 +292,15 @@ export function buildParking(
    * of the area, were "on a road" and left as grass. By this one, none is.
    */
   carriagewayDistance: (x: number, z: number) => number = edgeDistance,
+  /** is there a building within `pad` metres? the accessible bays go by the door */
+  nearBuilding: (x: number, z: number, pad: number) => boolean = () => false,
 ): ParkingResult {
   const group = new THREE.Group()
   group.name = 'parking'
-  const counts = { lots: 0, stalls: 0, skippedOnRoad: 0, skippedKind: 0, fromAisles: 0, fromFallback: 0 }
+  const counts = { lots: 0, stalls: 0, skippedOnRoad: 0, skippedKind: 0, islands: 0, accessible: 0, stops: 0, cars: 0 }
+  const trees: ParkingResult['trees'] = []
   const lots = manifest.parking ?? []
-  if (!lots.length) return { group, counts }
+  if (!lots.length) return { group, counts, trees }
 
   /**
    * THE LOT'S OWN SURFACE: the ground read on a `PARKING_CELL_M` lattice and laid straight between.
@@ -275,7 +311,13 @@ export function buildParking(
   const knot = (i: number, j: number) => {
     const k = `${i},${j}`
     let y = lattice.get(k)
-    if (y === undefined) lattice.set(k, (y = groundAt(i * T.PARKING_CELL_M, j * T.PARKING_CELL_M)))
+    if (y === undefined) {
+      // a lot is graded: the mean of five readings, so a parked car in the lidar is not a hump in it
+      const x = i * T.PARKING_CELL_M, z = j * T.PARKING_CELL_M
+      let sum = 0, n = 0
+      for (const [a, b] of [[0, 0], [1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6]]) { const g = groundAt(x + a, z + b); if (g !== null) { sum += g; n++ } }
+      lattice.set(k, (y = n ? sum / n : null))
+    }
     return y
   }
   const surfaceAt = (x: number, z: number): number | null => {
@@ -287,16 +329,19 @@ export function buildParking(
   }
 
   // the aisles, already in the manifest as driveways — no need to carry them twice
-  const aisles: { pts: Pt[]; half: number }[] = []
+  const aisles: { pts: Pt[]; half: number; row: boolean }[] = []
   for (const d of manifest.driveways ?? []) {
     // 37 of crofton-world's 98 lots have no way tagged as an aisle, only plain service ways through
     // them, and those are the aisles; one outside every lot is dropped by the `inside` test below
     if (d.service === 'driveway' || d.service === 'alley') continue
-    aisles.push({ pts: d.coords.map((c) => [c[0], -c[1]] as Pt), half: (d.width_m || 5) / 2 })
+    aisles.push({ pts: d.coords.map((c) => [c[0], -c[1]] as Pt), half: (d.width_m || 5) / 2, row: d.service === 'parking_aisle' })
   }
 
   const surf: { geo: THREE.BufferGeometry; cls: string; seed: number; ux: number; uz: number }[] = []
-  const paint = { pos: [] as number[], idx: [] as number[] }
+  const paint = { pos: [] as number[], idx: [] as number[], col: [] as number[] }
+  const solid = { pos: [] as number[], idx: [] as number[], col: [] as number[] }
+  /** who is parked, by 60 m square: a square is near or far as one */
+  const parked = new Map<string, ParkedSpot[]>()
 
   for (const lot of lots) {
     if (!isPaved(lot.kind)) {
@@ -353,134 +398,114 @@ export function buildParking(
     counts.lots++
 
     // --- the stalls ----------------------------------------------------------------------------
-    const W = T.PARKING_STALL_W
-    const D = T.PARKING_STALL_D
-    const yAt = (x: number, z: number) => (surfaceAt(x, z) ?? lot.z) + T.PARKING_LIFT + T.PARKING_PAINT_LIFT
-    /**
-     * Lay bays along a line, on both sides.
-     *
-     * `half` is how far out the bay STARTS. An OSM aisle is a centreline and the aisle itself is
-     * drawn as asphalt about five metres wide, so bays that start at the centreline are painted
-     * down the middle of the lane cars drive along — 36 % of the paint was over a carriageway
-     * before this, almost all of it the aisle's own.
-     */
-    let nearAisle: ((x: number, z: number) => boolean) | null = null
-    // two aisles that meet each lay a row into the corner between them: the first row keeps it
-    const bays: number[][] = []
-    const clash = (x: number, z: number, dx: number, dz: number) => {
-      for (const b of bays) {
-        const u = x - b[0], v = z - b[1]
-        if (u * u + v * v > D * D) continue
-        const same = Math.abs(b[2] * dx + b[3] * dz) > 0.98
-        // across the row a neighbour is a bay's width off; anything nearer, or at an angle, overlaps
-        if (!same || (Math.abs(u * -b[3] + v * b[2]) < W * 0.8 && Math.abs(u * b[2] + v * b[3]) < D * 0.95)) return true
-      }
-      bays.push([x, z, dx, dz])
-      return false
-    }
-    const bayAlong = (ax: number, az: number, bx: number, bz: number, half: number) => {
-      const dx = bx - ax
-      const dz = bz - az
-      const len = Math.hypot(dx, dz)
-      if (len < W) return
-      const ux = dx / len
-      const uz = dz / len
-      const px = -uz
-      const pz = ux
-      const n = Math.floor(len / W)
-      for (let i = 0; i <= n; i++) {
-        const t = i * W
-        const sx = ax + ux * t
-        const sz = az + uz * t
-        for (const sgn of [1, -1]) {
-          // the bay runs from the aisle EDGE outward; keep it only if both ends are in the lot and
-          // off the road, which is what stops a row running out across the verge
-          const nx = sx + px * sgn * half
-          const nz = sz + pz * sgn * half
-          const fx = sx + px * sgn * (half + D)
-          const fz = sz + pz * sgn * (half + D)
-          if (!inside(ring, fx, fz) || !inside(ring, nx, nz)) continue
-          if (holes.some((h) => inside(h, fx, fz) || inside(h, nx, nz))) continue
-          if (edgeDistance(fx, fz) < 0 || edgeDistance(nx, nz) < 0) continue
-          if (nearAisle && nearAisle(nx, nz)) continue
-          if (clash((nx + fx) / 2, (nz + fz) / 2, px * sgn, pz * sgn)) continue
-          // in short pieces, so a bay's line bends with the asphalt instead of bridging it
-          const mxz = (f: number): [number, number] => [nx + (fx - nx) * f, nz + (fz - nz) * f]
-          for (let q = 0; q < 3; q++) {
-            const [ax, az] = mxz(q / 3), [bx, bz] = mxz((q + 1) / 3)
-            stripe(paint, ax, az, bx, bz, yAt(ax, az), yAt(bx, bz), T.PARKING_PAINT_W)
-          }
-          counts.stalls++
-        }
+    const W = T.PARKING_STALL_W, D = T.PARKING_STALL_D
+    const yAt = (x: number, z: number) => (surfaceAt(x, z) ?? lot.z) + T.PARKING_LIFT
+    // in short pieces, so a line bends with the asphalt instead of bridging it
+    const draw = (ax: number, az: number, bx: number, bz: number, w = T.PARKING_PAINT_W, rgb = WHITE) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 1.8))
+      let x = ax, z = az, y = yAt(ax, az) + T.PARKING_PAINT_LIFT
+      for (let q = 1; q <= n; q++) {
+        const nx = ax + ((bx - ax) * q) / n, nz = az + ((bz - az) * q) / n, ny = yAt(nx, nz) + T.PARKING_PAINT_LIFT
+        stripe(paint, x, z, nx, nz, y, ny, w, rgb)
+        x = nx; z = nz; y = ny
       }
     }
-
-    let used = 0
-    const mine: { ax: number; az: number; bx: number; bz: number }[] = []
-    const before = counts.stalls
-    for (const a of aisles) {
-      for (let i = 0; i + 1 < a.pts.length; i++) {
-        const [ax, az] = a.pts[i]
-        const [bx, bz] = a.pts[i + 1]
-        // the segment has to be in this lot
-        if (!inside(ring, (ax + bx) / 2, (az + bz) / 2)) continue
-        mine.push({ ax, az, bx, bz })
-        bayAlong(ax, az, bx, bz, a.half + T.PARKING_AISLE_GAP)
-        used++
+    const ways = aisles.filter((a) => a.pts.some(([x, z]) => x > x0 - 30 && x < x1 + 30 && z > z0 - 30 && z < z1 + 30))
+    const segs: [number, number, number, number, number, boolean][] = []
+    for (const a of ways) for (let i = 1; i < a.pts.length; i++) {
+      const [px, pz] = a.pts[i - 1], [qx, qz] = a.pts[i]
+      if (inside(ring, (px + qx) / 2, (pz + qz) / 2) || inside(ring, px, pz) || inside(ring, qx, qz)) segs.push([px, pz, qx, qz, a.half + T.PARKING_AISLE_GAP - 0.4, a.row])
+    }
+    const onWay = (x: number, z: number, rows: boolean) => segs.some(([ax, az, bx, bz, r, row]) => {
+      if (row && !rows) return false
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz
+      const t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2))
+      return (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 < r * r
+    })
+    if (ringArea(ring) < T.PARKING_MIN_GRID_M2) continue
+    const fit = (kept: (x: number, z: number) => boolean) => layoutLot(ring, holes, {
+      w: W, d: D, aisle: T.PARKING_AISLE_W, islandM2: T.PARKING_ISLAND_M2,
+      blocked: (x, z) => kept(x, z) || carriagewayDistance(x, z) < 0.6 || nearBuilding(x, z, 1),
+      ways: segs.map(([ax, az, bx, bz]) => [[ax, az], [bx, bz]]),
+    })
+    // The mapped ways are kept clear while the rows can live with them. Hand-drawn aisles that agree
+    // with no regular module would leave half the lot bare; then the lot's own rows make the aisles.
+    const free = segs.length ? fit(() => false) : null
+    let plan = fit((x, z) => onWay(x, z, true))
+    if (free && plan.bays.length < 0.65 * free.bays.length) plan = fit((x, z) => onWay(x, z, false))
+    if (free && plan.bays.length < 0.65 * free.bays.length) plan = free
+    counts.stalls += plan.bays.length
+    for (const l of plan.lines) draw(...l)
+    // the accessible bays: by the building, one in twenty-five, each with the hatched strip beside it
+    const want = plan.bays.length >= 8 ? Math.min(8, Math.ceil(plan.bays.length / 25)) : 0
+    let from = -1
+    for (const pad of [6, 12, 20, 31]) if (want && from < 0) from = plan.bays.findIndex((b) => nearBuilding(b.x, b.z, pad))
+    if (want && from < 0) from = 0
+    const special = new Set<number>()
+    if (want) for (let i = from; i < plan.bays.length && special.size < want * 2; i++) special.add(i)
+    let turn = 0
+    for (const i of special) {
+      const b = plan.bays[i], ux = plan.ux, uz = plan.uz
+      const p = (u: number, v: number): Pt => [b.x + ux * u + b.dx * v, b.z + uz * u + b.dz * v]
+      if (turn++ % 2) {
+        for (let k = 0; k < 5; k++) { const v = -D / 2 + 0.5 + k * 0.95; draw(...p(-W / 2 + 0.1, v), ...p(W / 2 - 0.1, v + 0.55)) }
+        continue
+      }
+      counts.accessible++
+      draw(...p(0, -1.35), ...p(0, 0.15), 1.5, BLUE)
+      // the wheelchair, near enough: a back, a seat, a leg, and the wheel in eight strokes
+      const s = (u0: number, v0: number, u1: number, v1: number) => draw(...p(u0, v0 - 0.6), ...p(u1, v1 - 0.6), 0.09)
+      s(-0.12, 0.45, -0.08, -0.05); s(-0.08, -0.05, 0.22, -0.05); s(0.22, -0.05, 0.34, -0.42)
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4, c = a + Math.PI / 4
+        s(-0.04 + 0.3 * Math.cos(a), -0.2 + 0.3 * Math.sin(a), -0.04 + 0.3 * Math.cos(c), -0.2 + 0.3 * Math.sin(c))
       }
     }
-    if (used) counts.fromAisles++
-    // Aisles are mapped patchily, and a 64 000 m² park-and-ride with its aisles drawn only round
-    // the rim comes out as a lake of asphalt with one ladder of bays at the top. So if what the
-    // aisles produced is thin for the lot's size, fill the rest with the squared grid as well —
-    // keeping clear of the aisles that ARE mapped, so the two do not paint over each other.
-    const area = ringArea(ring)
-    const got = counts.stalls - before
-    const thin = area > T.PARKING_MIN_GRID_M2 && got * T.PARKING_FILL_M2 < area
-    if (!used || thin) {
-      // rows squared to the lot's longest edge, which is the direction a lot is almost always
-      // laid out along
-      counts.fromFallback++
-      nearAisle = (x: number, z: number) => {
-        for (const m of mine) {
-          const dx = m.bx - m.ax
-          const dz = m.bz - m.az
-          const l2 = dx * dx + dz * dz
-          const t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((x - m.ax) * dx + (z - m.az) * dz) / l2))
-          if (Math.hypot(x - (m.ax + dx * t), z - (m.az + dz * t)) < T.PARKING_STALL_D + T.PARKING_AISLE_W * 0.5) return true
+    // WHO IS PARKED. A lot has a level of business of its own, and it fills from the door outwards.
+    if (T.PARKED_CARS > 0) {
+      const busy = (0.22 + 0.4 * hash01(`busy:${cx.toFixed(0)},${cz.toFixed(0)}`)) * T.PARKED_CARS
+      plan.bays.forEach((b, i) => {
+        const hatched = special.has(i) && [...special].indexOf(i) % 2 === 1
+        const h = hash01(`car:${b.x.toFixed(1)},${b.z.toFixed(1)}`)
+        const door = nearBuilding(b.x, b.z, 14) ? 1.5 : nearBuilding(b.x, b.z, 31) ? 1.2 : 0.8
+        if (hatched || h > busy * door * (special.has(i) ? 0.5 : 1)) return
+        const u = hash01(`car2:${b.x.toFixed(1)},${b.z.toFixed(1)}`)
+        // one in five backs in; nobody is quite square to the lines
+        const way = u < 0.2 ? -1 : 1, nx = b.dx * way, nz = b.dz * way
+        const x = b.x + plan.ux * (u - 0.5) * 0.24 - b.dx * 0.25 * ((u * 7) % 1), z = b.z + plan.uz * (u - 0.5) * 0.24 - b.dz * 0.25 * ((u * 7) % 1)
+        const yn = yAt(x + nx * 1.4, z + nz * 1.4), yt = yAt(x - nx * 1.4, z - nz * 1.4)
+        const yl = yAt(x + nz * 0.8, z - nx * 0.8), yr = yAt(x - nz * 0.8, z + nx * 0.8)
+        const k = `${Math.floor(x / 60)},${Math.floor(z / 60)}`
+        const list = parked.get(k) ?? parked.set(k, []).get(k)!
+        // the right side of the car is (-nz, nx); a positive roll puts it down
+        list.push({ x, y: (yn + yt) / 2, z, yaw: Math.atan2(-nz, nx) + (((u * 13) % 1) - 0.5) * 0.05, pitch: Math.atan2(yn - yt, 2.8), roll: Math.atan2(yl - yr, 1.6), seed: (h * 977.3 + u) % 1 })
+        counts.cars++
+      })
+    }
+    // a wheel stop where a bay runs up to a building, a walk or a fence and not to another bay
+    if (plan.bays.length <= 400) plan.bays.forEach((b, i) => {
+      if (!b.open || (special.has(i) && [...special].indexOf(i) % 2)) return
+      const v = D / 2 - 0.65, pts = [[-0.85, -0.08], [0.85, -0.08], [0.85, 0.08], [-0.85, 0.08]].map(([u, w]): Pt => [b.x + plan.ux * u + b.dx * (v + w), b.z + plan.uz * u + b.dz * (v + w)])
+      const o = outward(pts)
+      slab(solid, o, o.map(([x, z]) => yAt(x, z)), 0.11, CONCRETE)
+      counts.stops++
+    })
+    for (const s of plan.islands) {
+      // rounded at the corners, kerb first and the bed inside it
+      const ring = (a: number, b: number): Pt[] => {
+        const r = Math.min(0.7, a, b), out: Pt[] = []
+        for (const [su, sv, t0] of [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]]) for (let k = 0; k <= 3; k++) {
+          const t = (t0 + k / 3) * (Math.PI / 2), u = su * (a - r) + r * Math.cos(t), v = sv * (b - r) + r * Math.sin(t)
+          out.push([s.x + plan.ux * u - plan.uz * v, s.z + plan.uz * u + plan.ux * v])
         }
-        return false
+        return outward(out)
       }
-      let lx = 1
-      let lz = 0
-      let best = 0
-      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const dx = ring[i][0] - ring[j][0]
-        const dz = ring[i][1] - ring[j][1]
-        const l = Math.hypot(dx, dz)
-        if (l > best) {
-          best = l
-          lx = dx / l
-          lz = dz / l
-        }
-      }
-      let x0 = Infinity
-      let x1 = -Infinity
-      let z0 = Infinity
-      let z1 = -Infinity
-      for (const [x, z] of ring) {
-        x0 = Math.min(x0, x)
-        x1 = Math.max(x1, x)
-        z0 = Math.min(z0, z)
-        z1 = Math.max(z1, z)
-      }
-      const span = Math.hypot(x1 - x0, z1 - z0)
-      const pitch = D * 2 + T.PARKING_AISLE_W
-      for (let o = -span / 2; o <= span / 2; o += pitch) {
-        const mx = cx - lz * o
-        const mz = cz + lx * o
-        bayAlong(mx - lx * span * 0.5, mz - lz * span * 0.5, mx + lx * span * 0.5, mz + lz * span * 0.5, T.PARKING_AISLE_W / 2)
-      }
+      const kerb = ring(s.a, s.b), bed = ring(s.a - KERB_W, s.b - KERB_W)
+      slab(solid, kerb, kerb.map(([x, z]) => yAt(x, z)), KERB_H, CONCRETE)
+      slab(solid, bed, bed.map(([x, z]) => yAt(x, z)), KERB_H + 0.015, MULCH)
+      counts.islands++
+      const h = hash01(`isle:${s.x.toFixed(1)},${s.z.toFixed(1)}`)
+      if (h < 0.55) trees.push({ kind: 'tree', x: +s.x.toFixed(2), y: +(-s.z).toFixed(2), z: +yAt(s.x, s.z).toFixed(2), h_m: +(5 + h * 6).toFixed(1) })
     }
   }
 
@@ -526,6 +551,7 @@ export function buildParking(
   if (paint.pos.length) {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(paint.pos, 3))
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(paint.col, 3))
     geo.setIndex(paint.idx)
     geo.computeVertexNormals()
     const mesh = new THREE.Mesh(geo, stallPaint())
@@ -534,5 +560,17 @@ export function buildParking(
     mesh.renderOrder = 1
     group.add(mesh)
   }
-  return { group, counts }
+  if (solid.pos.length) {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(solid.pos, 3))
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(solid.col, 3))
+    geo.setIndex(solid.idx)
+    geo.computeVertexNormals()
+    const mesh = new THREE.Mesh(geo, islandMaterial())
+    mesh.name = 'parking:islands'
+    mesh.receiveShadow = true
+    group.add(mesh)
+  }
+  for (const spots of parked.values()) { const cars = buildParkedCars(spots); if (cars) group.add(cars) }
+  return { group, counts, trees }
 }

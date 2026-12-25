@@ -126,19 +126,35 @@ bool hardCovered(vec3 world) {
   if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return false;
   return groundIn(textureLod(uGroundCover, uv * GROUND_ATLAS, 0.0).g, world.y - uGroundRef);
 }
-/** The same a texel in: what lies under a kerbed slab stops beneath it, not beside it in steps. */
-bool hardCoveredInside(vec3 world) {
-  const float t = 0.55;
-  return hardCovered(world + vec3(t, 0.0, 0.0)) && hardCovered(world - vec3(t, 0.0, 0.0))
-    && hardCovered(world + vec3(0.0, 0.0, t)) && hardCovered(world - vec3(0.0, 0.0, t));
+// WHAT LIES UNDER A HARD SURFACE STOPS JUST INSIDE ITS EDGE: cut at the edge, the sky showed through
+// the slits; cut texel by texel, the ground that stood a little over a drive's rim was a saw. Asked of
+// the four texels round the spot and blended, the answer runs straight along a straight edge.
+float roadTexel(ivec2 c, float y) {
+  float s = texelFetch(uRoadCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).r;
+  return s < 9000.0 && y > s - 2001.2 && y < s - 2000.0 + uRoadCoverCeil ? 1.0 : 0.0;
 }
-// The same, a texel in from the edge. The mask is a grid and the kerb is not: cut to the mask, the
-// GROUND stopped up to a texel short of the asphalt in steps, and the sky showed through the slits.
-// It now runs a little way under the asphalt, which lies above it.
 bool roadCoveredInside(vec3 world) {
-  const float t = ${((2 * HALF) / TEX).toFixed(3)};
-  return roadCovered(world + vec3(t, 0.0, 0.0)) && roadCovered(world - vec3(t, 0.0, 0.0))
-    && roadCovered(world + vec3(0.0, 0.0, t)) && roadCovered(world - vec3(0.0, 0.0, t));
+  if (uRoadCoverOn < 0.5) return false;
+  vec4 c = uRoadViewProj * vec4(world, 1.0);
+  vec2 uv = c.xy / c.w * 0.5 + 0.5;
+  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return false;
+  vec2 q = uv * ${TEX}.0 - 0.5, f = fract(q);
+  ivec2 i = ivec2(floor(q));
+  float in4 = mix(mix(roadTexel(i, world.y), roadTexel(i + ivec2(1, 0), world.y), f.x),
+    mix(roadTexel(i + ivec2(0, 1), world.y), roadTexel(i + ivec2(1, 1), world.y), f.x), f.y);
+  return in4 > 0.8;
+}
+float hardTexel(ivec2 c, float y) {
+  return groundIn(texelFetch(uGroundCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).g, y) ? 1.0 : 0.0;
+}
+bool hardCoveredInside(vec3 world) {
+  if (uGroundRect.w < 0.5) return false;
+  vec2 uv = (world.xz - uGroundRect.xy) * uGroundRect.z;
+  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return false;
+  vec2 q = uv * ${TEX}.0 - 0.5, f = fract(q);
+  ivec2 i = ivec2(floor(q));
+  float y = world.y - uGroundRef;
+  return mix(mix(hardTexel(i, y), hardTexel(i + ivec2(1, 0), y), f.x), mix(hardTexel(i + ivec2(0, 1), y), hardTexel(i + ivec2(1, 1), y), f.x), f.y) > 0.8;
 }
 `
 

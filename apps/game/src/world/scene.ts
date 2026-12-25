@@ -55,6 +55,7 @@ import { loadStreetFacts } from './streetfacts'
 import { buildRoadSigns, type SignedRoad } from './roadsigns'
 import { signFont } from '../visuals/signface'
 import { guessedHeight } from './househeight'
+import { buildParkedCars, kerbSpots } from './parkedcars'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { fillRows, stepBack, StreetTrees, URBAN } from './streettrees'
@@ -156,7 +157,7 @@ export interface Site {
   /** what street furniture was placed, and how much of it had to be walked off the carriageway */
   furnitureCounts: { masts: number; signs: number; movedOffPavement: number; stillOnPavement: number; onTheLeft: number; noRoadNearby: number; armNoRoad: number }
   /** what parking was paved, and why the rest was not */
-  parkingCounts: { lots: number; stalls: number; skippedOnRoad: number; skippedKind: number; fromAisles: number; fromFallback: number }
+  parkingCounts: { lots: number; stalls: number; skippedOnRoad: number; skippedKind: number; islands: number; accessible: number; stops: number }
   /** guard rail, fence, wall and hedge: runs, metres and posts by kind */
   barrierCounts: Record<string, { runs: number; metres: number; posts: number }>
   /** sidewalks, kerbs and painted crossings */
@@ -2110,6 +2111,8 @@ if (uLodOn > 0.5) {
   const footprints = new FootprintMask()
   /** a footprint tile arrived: free the trees already standing in it (set once the trees exist) */
   let cullTrees: (box: [number, number, number, number]) => void = () => {}
+  /** the same for a car park */
+  let cullLots: (box: [number, number, number, number]) => void = () => {}
   let treeDiagnoseRef: (x: number, y: number, r: number) => TreeDiagnosis | null = () => null
   const clearedAt = (x: number, y: number): boolean => {
     for (const poly of clearPolys) if (inside(poly, x, y)) return true
@@ -3062,6 +3065,10 @@ if (uLodOn > 0.5) {
       lightGrid.setGroup(`street-lamps:${key}`, side.lamps)
       const signs = buildRoadSigns(r, roadsideEnv(skip), s0, s1, signSet)
       if (signs.count) roadside.add(signs.group)
+      if (T.PARKED_CARS > 0) {
+        const cars = buildParkedCars(kerbSpots(r, roadsideEnv(skip), s0, s1, T.PARKED_CARS))
+        if (cars) roadside.add(cars)
+      }
     }
     const pourKerbs = (pour: Pour) => { setTurf(grassTex('grass_mown')); for (const m of pour.meshes('road:kerb')) road.add(m) }
     const chunkLegs = new Legs(manifest, (x, z, ex) => edgeDistance(x, z, ex, true))
@@ -3547,6 +3554,8 @@ if (uLodOn > 0.5) {
       if (withinPavement(x, -y, T.TREE_ROAD_CLEAR_M)) return 'road'
       // the canopy model reads some roofs as crowns; the footprint says where a building is
       if (T.TREE_BUILDING_CLEAR_M >= 0 && footprints.inside(x, y, T.TREE_BUILDING_CLEAR_M)) return 'building'
+      // the canopy over a car park is its islands' trees, and those are planted on the islands (parking.ts)
+      if (lotCover.at(x, -y)) return 'lot'
       // nothing grows through a stunt fixture
       if (clearPolys.length && clearedAt(x, y)) return 'fixture'
       if (!adjustments.active) return false
@@ -3875,6 +3884,7 @@ if (uLodOn > 0.5) {
       // the slots go out with the next plant's patch, which drops them from the grids too
       if (n) replantDue = true
     }
+    cullLots = (box) => { if (t.cull(...box, (x, y) => lotCover.at(x, -y) && !mapped.near(x, y, 0.01))) replantDue = true }
     canopyArrived = (box) => t.recheck(box[0], box[1], box[2], box[3])
     treeDiagnoseRef = (x, y, r) => t.diagnose(x, y, r)
     replantAt = replantTrees
@@ -4396,7 +4406,9 @@ if (uLodOn > 0.5) {
     const sibs = (files.siblings ?? []) as NonNullable<Manifest['siblings']>
     const dws = (files.driveways ?? []) as NonNullable<Manifest['driveways']>
     const sts = (files.stubs ?? []) as NonNullable<Manifest['stubs']>
-    lotCover.add((files.parking ?? []) as NonNullable<Manifest['parking']>)
+    const lots = (files.parking ?? []) as NonNullable<Manifest['parking']>
+    lotCover.add(lots)
+    for (const l of lots) if (l.ring?.length) cullLots([Math.min(...l.ring.map((p) => p[0])), Math.min(...l.ring.map((p) => p[1])), Math.max(...l.ring.map((p) => p[0])), Math.max(...l.ring.map((p) => p[1]))])
     // cut faces and outcrops arrive with the cell; `relieveCell` above already lifted them
     addRocksCell(key, files.cuts as Manifest['cuts'], files.rock as Manifest['rock'])
     await budget?.tick()
@@ -4635,8 +4647,10 @@ if (uLodOn > 0.5) {
     mapTrees?.(m.street ?? [])
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, kerbDistance, yieldFn))
-    const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d))
-    const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld))
+    const parkingG = await wrap('street: parking', () => buildParking(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad)))
+    // the planted islands' trees, with the surveyed ones: the lot itself grows none
+    if (parkingG.trees.length) mapTrees?.(parkingG.trees)
+    const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true); return e.d < -0.4 && Math.abs(e.y - y) < 2 }))
     const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
     const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, groundAtWorld, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, painted: crosswalksG.covers, paint: roadPaint() }))
