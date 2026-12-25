@@ -383,6 +383,40 @@ export function floorTexture(kind: FloorKind = 'hardwood_litter', size = 1024): 
 }
 
 /** Kept for callers that only want the old single texture. */
+/**
+ * Cut turf from above, light and dark only: short blades lying every way, 1.2 m to the tile. The
+ * colour is the season's (flora/undergrowth.ts multiplies the two).
+ */
+export function turfTexture(size = 512): THREE.Texture {
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = size
+  const ctx = cv.getContext('2d')!
+  let seed = 7
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  ctx.fillStyle = 'rgb(46,46,46)'
+  ctx.fillRect(0, 0, size, size)
+  ctx.lineCap = 'round'
+  const n = Math.round(size * size * 0.085), px = size / 512
+  for (let i = 0; i < n; i++) {
+    // the upper blades are drawn last and catch the light
+    const v = Math.round(40 + 175 * Math.pow(i / n, 1.3) * (0.55 + 0.45 * rnd()))
+    const x = rnd() * size, y = rnd() * size, a = rnd() * 6.2832, l = (5 + rnd() * 13) * px, bend = (rnd() - 0.5) * l * 0.6
+    ctx.strokeStyle = `rgb(${v},${v},${v})`
+    ctx.lineWidth = (0.9 + rnd() * 1.1) * px
+    const c = Math.cos(a), s = Math.sin(a)
+    for (const dx of x < 20 * px ? [0, size] : x > size - 20 * px ? [0, -size] : [0]) for (const dy of y < 20 * px ? [0, size] : y > size - 20 * px ? [0, -size] : [0]) {
+      ctx.beginPath()
+      ctx.moveTo(x + dx, y + dy)
+      ctx.quadraticCurveTo(x + dx + c * l * 0.5 - s * bend, y + dy + s * l * 0.5 + c * bend, x + dx + c * l, y + dy + s * l)
+      ctx.stroke()
+    }
+  }
+  const t = new THREE.CanvasTexture(cv)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.anisotropy = 8
+  return t
+}
+
 export function forestFloorTexture(size = 1024): THREE.Texture {
   return floorTexture('hardwood_litter', size)
 }
