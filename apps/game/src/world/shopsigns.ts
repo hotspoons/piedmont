@@ -198,7 +198,7 @@ const SHEET = 2048
 const LINE = 56
 
 /** The signs of one cell as one mesh, and the light their windows throw on the pavement. */
-export function buildSigns(signs: Sign[]): { mesh: THREE.Mesh | null; lamps: Lamp[]; drawn: number } {
+export function* buildSignsSteps(signs: Sign[]): Generator<void, { mesh: THREE.Mesh | null; lamps: Lamp[]; drawn: number }> {
   const lamps: Lamp[] = []
   if (!signs.length || typeof document === 'undefined') return { mesh: null, lamps, drawn: 0 }
   const cv = document.createElement('canvas')
@@ -226,9 +226,14 @@ export function buildSigns(signs: Sign[]): { mesh: THREE.Mesh | null; lamps: Lam
     g.font = font(q.s)
     g.fillText(q.s.text, q.x + 5, q.row * LINE + LINE * 0.52, q.w - 10)
   }
-  const rgba = g.getImageData(0, 0, SHEET, H).data
-  const cover = new Uint8Array(SHEET * H)
-  for (let i = 0; i < cover.length; i++) cover[i] = rgba[i * 4 + 3]
+  // the sheet is up to four million pixels: read back a band at a time
+  const cover = new Uint8Array(SHEET * H), BAND = 256
+  for (let y = 0; y < H; y += BAND) {
+    yield
+    const n = Math.min(BAND, H - y), rgba = g.getImageData(0, y, SHEET, n).data
+    for (let i = 0, o = y * SHEET; i < n * SHEET; i++) cover[o + i] = rgba[i * 4 + 3]
+  }
+  yield
   const tex = new THREE.DataTexture(cover, SHEET, H, THREE.RedFormat, THREE.UnsignedByteType)
   tex.generateMipmaps = true
   tex.minFilter = THREE.LinearMipmapLinearFilter
@@ -248,7 +253,8 @@ export function buildSigns(signs: Sign[]): { mesh: THREE.Mesh | null; lamps: Lam
   }
   const tone = new Map<string, number>()
   for (const { s } of slots) if (s.raceway) tone.set(`${s.nx.toFixed(3)},${s.z.toFixed(2)}`, s.raceway.seed)
-  for (const q of slots) {
+  for (const [i, q] of slots.entries()) {
+    if (i % 12 === 11) yield
     const s = q.s
     // along the wall, left to right as read from the street
     const ax = -s.ny, ay = s.nx

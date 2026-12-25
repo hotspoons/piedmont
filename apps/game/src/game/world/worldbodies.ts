@@ -151,6 +151,8 @@ const POST_WIDTH: { prefix: string; width: number }[] = [
   { prefix: 'power:portal', width: 0.37 }, // from one pole of the H to the other
 ]
 
+const weighed = new WeakMap<THREE.BufferGeometry, { cls: object; kg: number }>()
+
 const m4 = new THREE.Matrix4()
 const pos = new THREE.Vector3()
 const quat = new THREE.Quaternion()
@@ -253,9 +255,20 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number; se
        * plainly that it wants local coordinates, because every tetrahedron is measured from the
        * origin and a shape a kilometre out loses precision subtracting itself back.
        */
-      const p = geo.getAttribute('position').array as ArrayLike<number>
-      const idx = geo.index ? (geo.index.array as ArrayLike<number>) : null
-      const base = estimateMass(p, idx, cls.material, { solidity: cls.solidity, minKg: 1 })
+      // a cell's things in one mesh are refused below whatever they weigh, and weighing half a million
+      // of their triangles held the frame for fifty milliseconds: out before the scales
+      if (!isInst) {
+        mesh.updateWorldMatrix(true, false)
+        if (Math.max(size.x, size.z) * mesh.matrixWorld.getMaxScaleOnAxis() > maxHalf * 2 * Math.SQRT2) { merged++; return }
+      }
+      // a shape weighs the same in every street that has it
+      let base = weighed.get(geo)
+      if (!base || base.cls !== cls) {
+        const p = geo.getAttribute('position').array as ArrayLike<number>
+        const idx = geo.index ? (geo.index.array as ArrayLike<number>) : null
+        weighed.set(geo, (base = { cls, kg: estimateMass(p, idx, cls.material, { solidity: cls.solidity, minKg: 1 }).kg }))
+      }
+      const { kg: unitKg } = base
 
       /*
        * A MERGED BATCH IS NOT A PROP, and this is the check that tells them apart.
@@ -276,7 +289,7 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number; se
         matrix.decompose(pos, quat, scl)
         // the box's centre is the geometry's own centre, carried through the instance's transform
         const c = centre.clone().multiply(scl).applyQuaternion(quat).add(pos)
-        const kg = base.kg * Math.abs(scl.x * scl.y * scl.z)
+        const kg = unitKg * Math.abs(scl.x * scl.y * scl.z)
         const footX = (size.x * Math.abs(scl.x)) / 2
         const footZ = (size.z * Math.abs(scl.z)) / 2
         if (Math.max(footX, footZ) > maxHalf) { merged++; return }
