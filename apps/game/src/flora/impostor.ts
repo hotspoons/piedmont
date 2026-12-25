@@ -76,8 +76,8 @@ export class PlantImpostors {
   private readonly aInst: THREE.InstancedBufferAttribute
   private readonly uploads = new Uploads()
   /** what the photographs cannot hold: a crown's leaves shade each other, and a drawn leaf's rim is sharp.
-   *  x share of the sun, y and z the open sky where it starts and ends, w coverage gained a mip */
-  readonly match = { value: new THREE.Vector4(1, 0.02, 0.42, 0.22) }
+   *  x light that reaches a leaf in another's shade, y and z the openness where sun starts and is whole, w coverage */
+  readonly match = { value: new THREE.Vector4(0.55, 0.22, 0.92, 0.76) }
   private readonly cardsFrom = { value: 0.5 }
   private readonly own: Record<string, { value: unknown }>
 
@@ -194,7 +194,7 @@ export class PlantImpostors {
           uniform float uPlantOcc; uniform float uPlantTurn; uniform vec4 uImpMatch;
           varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld;
           float leafThin = 0.0;
-          vec3 impNormal; float impSky; float impDepth;
+          vec3 impNormal; float impSky; float impDepth; float impShade;
           ${PALETTE_GLSL}
           ${DITHER_GLSL}
           ${SPLAT_MASK_PARS}
@@ -240,7 +240,7 @@ export class PlantImpostors {
             // sixteen, and most pixels of a card are the empty ones that stop after the first
             vec2 pick = fract(plantDither(gl_FragCoord.yx + 17.0) + vec2(vImp.y, vImp.y * 7.31));
             float r1 = vView.y + step(pick.x, vView.z), y1 = y0 + step(pick.y, yf);
-            if (textureLod(uImpMain, cellUv(vImp.x, r1, mod(y1, ${YAWS.toFixed(1)}), vQuad), lod).a * (1.0 + uImpMatch.w * min(lod, 5.0)) < 0.3) discard;
+            if (textureLod(uImpMain, cellUv(vImp.x, r1, mod(y1, ${YAWS.toFixed(1)}), vQuad), lod).a * (uImpMatch.w + 0.22 * min(lod, 5.0)) < 0.3) discard;
             impSample(r1, y1, 1.0, vQuad, lod, m, a, n);
           } else {
             impSample(vView.y, y0, (1.0 - yf) * (1.0 - vView.z), vQuad, lod, m, a, n);
@@ -249,7 +249,7 @@ export class PlantImpostors {
             impSample(vView.y + 1.0, y0 + 1.0, yf * vView.z, vQuad, lod, m, a, n);
           }
           // averaging thins a crown with distance; the threshold falls to keep its area
-          diffuseColor.a = clamp(m.a * (1.0 + uImpMatch.w * min(lod, 5.0)), 0.0, 1.0);
+          diffuseColor.a = clamp(m.a * (uImpMatch.w + 0.22 * min(lod, 5.0)), 0.0, 1.0);
           if (diffuseColor.a < 0.3) discard;
           float inv = 1.0 / max(m.a, 1e-3);
           vec3 f = clamp(m.rgb * inv, 0.0, 1.0);
@@ -259,6 +259,7 @@ export class PlantImpostors {
           leafThin = f.b * 0.8;
           impNormal = normalize((viewMatrix * vec4(n + vec3(0.0, 1e-4, 0.0), 0.0)).xyz);
           impSky = a.a;
+          impShade = f.r;
           impDepth = (a.b * 2.0 - 1.0) * vImp.w * uShape[int(vImp.x + 0.5)].w;
         `)
         .replace('#include <normal_fragment_begin>', 'vec3 normal = impNormal; vec3 nonPerturbedNormal = impNormal; float faceDirection = 1.0;')
@@ -266,8 +267,10 @@ export class PlantImpostors {
         // the crown has depth for the cascades to shade: a leaf at the back is not at the quad
         .replace('vec3 geometryPosition = - vViewPosition;', 'vec3 geometryPosition = - vViewPosition + normalize( vViewPosition ) * impDepth;')
         .replace('#include <aomap_fragment>', /* glsl */ `
-          reflectedLight.indirectDiffuse *= mix(1.0, 0.3 + 0.7 * impSky, uPlantOcc);
-          reflectedLight.directDiffuse *= mix(1.0, smoothstep(uImpMatch.y, uImpMatch.z, impSky), 0.6 * uPlantOcc) * uImpMatch.x;
+          // leaf against leaf: the drawn shade says which leaves of a spray lie under the others
+          float lit = smoothstep(uImpMatch.y, uImpMatch.z, impSky + (impShade - 0.6) * 0.9);
+          reflectedLight.indirectDiffuse *= mix(1.0, (0.3 + 0.7 * impSky) * mix(uImpMatch.x, 1.0, lit), uPlantOcc);
+          reflectedLight.directDiffuse *= mix(1.0, lit, uPlantOcc);
         `)
     }
     return mat

@@ -51,7 +51,7 @@ function stem(p: Painter, rnd: Rnd, h: number, shape: LeafShape, leaf: number, b
   if (bloom === 'plume') for (let k = 0; k < 9; k++) {
     const b = shoot(tx, ty - k * h * 0.012, (k % 2 ? 1 : -1) * (0.4 + rnd() * 0.7), h * 0.17 * (1 - k / 14), (k % 2 ? 1 : -1) * 0.9, rnd, 9)
     p.line(b, 0.002, 0.001, 0.6, 0.3, LEAF)
-    for (const [x, y] of b) for (let q = 0; q < 3; q++) p.dot(x + (rnd() - 0.5) * 0.014, y + rnd() * 0.014, 0.0055, 0.55 + rnd() * 0.45, rnd(), FLOWER)
+    for (const [x, y] of b) for (let q = 0; q < 3; q++) p.dot(x + (rnd() - 0.5) * 0.014, y + rnd() * 0.014, 0.0038, 0.35 + rnd() * 0.65, rnd(), FLOWER)
   }
   if (bloom === 'daisy') for (let k = 0; k < 7; k++) {
     const x = tx + (rnd() - 0.5) * h * 0.24, y = ty + rnd() * h * 0.18
@@ -111,11 +111,11 @@ export const SMALL: Small[] = [
   { id: 'goldenrod', evergreen: false, leaf: 'oak', tall: [0.6, 1.2], gone: [50, 18], shadow: 'near',
     twig: { kind: 'plant', card: 1, leaf: 0, count: 0, paint: four((p, r) => { for (let i = 0; i < 3; i++) stem(p, r, 0.92, 'lanceolate', 0.13, 'plume') }) },
     build: { kind: 'tuft', cards: 5, lean: [0, 0.3], spread: 0.16, segs: 2, bow: 0.1 },
-    colours: { leaf: [0x3f5f2b, 0x4f7034, 0x67823f, 0x8a8f4c], autumn: [0x52682e, 0x6c7a38, 0x8a8542, 0x8a6f3c], flower: 0xd9a81e, wood: [0x4a4030, 0x8a7a58, 0x9a8a66] } },
+    colours: { leaf: [0x3f5f2b, 0x4f7034, 0x67823f, 0x8a8f4c], autumn: [0x52682e, 0x6c7a38, 0x8a8542, 0x8a6f3c], flower: 0xc9a22a, wood: [0x4a4030, 0x8a7a58, 0x9a8a66] } },
   { id: 'aster', evergreen: false, leaf: 'oak', tall: [0.4, 0.8], gone: [56, 22], shadow: 'near',
     twig: { kind: 'plant', card: 0.8, leaf: 0, count: 0, paint: four((p, r, k) => { for (let i = 0; i < 4; i++) stem(p, r, 0.72, 'lanceolate', 0.07, k === 3 ? 'umbel' : 'daisy') }) },
     build: { kind: 'tuft', cards: 5, lean: [0, 0.45], spread: 0.18, segs: 2, bow: 0.12 },
-    colours: { leaf: [0x41602c, 0x537336, 0x6c8644, 0x8f9452], autumn: [0x526a30, 0x6f7e3a, 0x8c8846, 0x94783f], flower: 0xdcd6ea, wood: [0x4a4030, 0x8a7a58, 0x9a8a66] } },
+    colours: { leaf: [0x41602c, 0x537336, 0x6c8644, 0x8f9452], autumn: [0x526a30, 0x6f7e3a, 0x8c8846, 0x94783f], flower: 0xb9b0d2, wood: [0x4a4030, 0x8a7a58, 0x9a8a66] } },
   { id: 'weed', evergreen: false, leaf: 'ash', tall: [0.3, 0.75], gone: [56, 22], shadow: 'near',
     twig: { kind: 'plant', card: 0.7, leaf: 0, count: 0, paint: four((p, r, k) => { for (let i = 0; i < 4; i++) stem(p, r, 0.66, k % 2 ? 'ovate' : 'heart', 0.12, 'none') }) },
     build: { kind: 'tuft', cards: 7, lean: [0.05, 0.7], spread: 0.16, segs: 2, bow: 0.2 },

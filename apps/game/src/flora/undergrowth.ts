@@ -60,9 +60,9 @@ const drift = (x: number, y: number, m: number, k: number) => {
 /** plants per square metre of each kind, by what the ground is */
 type Recipe = Partial<Record<string, number>>
 const WOOD: Recipe = { 'fallen-leaves': 0.45, fern: 0.07, spicebush: 0.028, viburnum: 0.016, laurel: 0.008, sapling: 0.03, weed: 0.05, 'short-grass': 0.04 }
-const EDGE: Recipe = { 'fallen-leaves': 0.12, fern: 0.03, spicebush: 0.05, viburnum: 0.05, laurel: 0.006, sapling: 0.045, weed: 0.22, goldenrod: 0.09, aster: 0.07, 'tall-grass': 0.3, 'short-grass': 0.35 }
-const FIELD: Recipe = { 'tall-grass': 0.75, 'short-grass': 0.7, goldenrod: 0.09, aster: 0.08, weed: 0.16 }
-const VERGE: Recipe = { 'tall-grass': 0.16, 'short-grass': 0.85, weed: 0.12, aster: 0.03 }
+const EDGE: Recipe = { 'fallen-leaves': 0.12, fern: 0.03, spicebush: 0.05, viburnum: 0.05, laurel: 0.006, sapling: 0.045, weed: 0.22, goldenrod: 0.05, aster: 0.05, 'tall-grass': 0.5, 'short-grass': 0.9 }
+const FIELD: Recipe = { 'tall-grass': 1.1, 'short-grass': 1.5, goldenrod: 0.05, aster: 0.05, weed: 0.16 }
+const VERGE: Recipe = { 'tall-grass': 0.35, 'short-grass': 1.5, weed: 0.12, aster: 0.03 }
 const BY_CLASS: Partial<Record<GroundClass, Recipe>> = {
   perennial_grass: FIELD, forb: { ...FIELD, goldenrod: 0.2, aster: 0.2 }, annual_grass: { 'tall-grass': 1.1, 'short-grass': 0.6 },
   marsh: { 'tall-grass': 1.6, weed: 0.05 },
@@ -347,7 +347,9 @@ export const FLOOR_PARS = /* glsl */ `
     // keeps its light and dark and takes the colour of the sward that stands on it
     float lum = dot(albedo, vec3(0.3, 0.55, 0.15));
     float green = smoothstep(0.0, 0.16, (albedo.g - 0.5 * albedo.r - 0.5 * min(albedo.b, albedo.g)) / max(lum, 0.02));
-    albedo = mix(albedo, uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)), 0.8 * green);
+    // thatch and gaps between the clumps, in the litter's own grain; gone before it could shimmer
+    float grain = texture2D(uFloorTex, wp.xz * 0.9).g, patch_ = texture2D(uFloorTex, wp.xz * 0.06).g;
+    albedo = mix(albedo, uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.45 + 2.6 * grain) * (0.6 + 2.2 * patch_), 0.85 * green);
     if (uFloorBox.w < 0.5) return albedo;
     vec2 uv = (wp.xz - uFloorBox.xy) * uFloorBox.z;
     vec2 e = min(uv, 1.0 - uv);
