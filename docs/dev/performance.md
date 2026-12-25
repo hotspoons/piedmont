@@ -84,6 +84,12 @@ frame CPU went from p50 16.6 / p99 43 ms to p50 8.6 / p99 13 ms at 65 to 75 m/s.
    samples) and KTX2 imagery twins (no JPEG decode or mipmap pass on the frame a tile arrives). See
    [terrain.md](terrain.md).
 
+8. **Driving hitches, 2026-12-25** (M4 Pro, 25 m/s along the spine). Standing still hid three stalls:
+   physics read the whole world again whenever a street arrived (300 ms; `catalogue` now reads only what
+   is new), the ground mask asked GL for its clear colour (60 ms, five times a second), and a car park
+   was laid out in one go (seconds). `probes/hitches.console.js` is the drive that shows them: run
+   it after anything that streams.
+
 ## What is left
 
 Measured and not yet fixed, roughly by size: water merging a whole look-bucket when a cell arrives;
