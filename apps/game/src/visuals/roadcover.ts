@@ -169,8 +169,8 @@ const ROAD_VERTEX = /* glsl */ `
 }
 `
 // The verge goes only where it would come up through the asphalt. Lower than that it stays: a drive
-// laid a hand above the lawn has no side wall, and with the turf cut from under it the sky showed there.
-const VERGE_DISCARD = 'if (roadCoveredInside(vRoadWorld) && roadCovered(vRoadWorld + vec3(0.0, -1.14, 0.0))) discard;'
+// laid a finger above the lawn has no side wall, and with the turf cut from under it the sky showed there.
+const VERGE_DISCARD = 'if (roadCoveredInside(vRoadWorld) && roadCovered(vRoadWorld + vec3(0.0, -1.2, 0.0))) discard;'
 const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
 const GROUND_DISCARD = 'if (roadCoveredInside(vRoadWorld) || hardCoveredInside(vRoadWorld) || groundCovered(vRoadWorld)) discard;'
 

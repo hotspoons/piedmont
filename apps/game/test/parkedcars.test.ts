@@ -31,6 +31,14 @@ describe('cars at the kerb', () => {
     expect(kerbSpots(road({ fact: { noParking: ['both'] } }), env, 0, 300)).toHaveLength(0)
     for (const c of kerbSpots(road({ fact: { noParking: ['left'] } }), env, 0, 300)) expect(c.z).toBeGreaterThan(0)
   })
+  it('leaves a kerb that is kept clear empty, and nobody else moves', () => {
+    const hydrant = { x: 60, z: 7 }
+    const keepClear = (x: number, z: number) => Math.hypot(x - hydrant.x, z - hydrant.z) < 6
+    const all = kerbSpots(road(), env, 0, 300), kept = kerbSpots(road(), { ...env, keepClear }, 0, 300)
+    for (const c of kept) if (c.z > 0) expect(Math.abs(c.x - 60)).toBeGreaterThan(5)
+    expect(kept.length).toBeLessThan(all.length)
+    expect(kept.filter((c) => c.z < 0)).toEqual(all.filter((c) => c.z < 0))
+  })
   it('leaves a subdivision street mostly clear', () => {
     expect(kerbSpots(road({ urban: false, highway: 'residential' }), env, 0, 300).length).toBeLessThan(12)
   })
