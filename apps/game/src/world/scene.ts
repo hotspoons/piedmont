@@ -49,7 +49,6 @@ import { STYLE, styled, type Style } from '../visuals/style'
 import { buildRocks, type RocksResult } from './rocks'
 import { buildWater } from './water'
 import { siteProjector } from '../game/move/minimap'
-import { injectShade } from '../visuals/shading'
 import { reliefManifest } from '../visuals/relief'
 import { TreeShadowCasters } from '../lod/treeshadows'
 import { isBackgrounded } from './pageactive'
@@ -813,7 +812,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n#endif\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
+        .replace('#include <map_fragment>', `#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = applyWeather(diffuseColor.rgb, normalize(vWNormal), vWWorld);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.
@@ -825,7 +824,6 @@ if (uLodOn > 0.5) {
   float lodBorder = 1.0 - smoothstep(lodFw * 0.5, lodFw * 2.4, min(lodEdge.x, lodEdge.y));
   gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.02), clamp(lodBorder, 0.0, 1.0));
 }`)
-      injectShade(shader)
     }
     m.customProgramCacheKey = () => 'piedmont-terrain-lod'
     /*

@@ -735,6 +735,11 @@ export let SHADOW_REACH = 420
 /** the sun's cascades (visuals/csm.ts): how many boxes, and the texels along each one's side */
 export let SHADOW_CASCADES = 4
 export let SHADOW_TILE = 2048
+/** bounced light and occlusion from the frame (visuals/ssgi.ts): slices per pixel (0 = no pass), steps along each side, metres of reach, bounce strength */
+export let GI_SLICES = 2
+export let GI_STEPS = 6
+export let GI_RADIUS = 3
+export let GI_BOUNCE = 1
 /** 1 = impostor cards beyond the modelled trees cast a shadow. */
 export let SHADOW_CARDS = 1
 /** 1 = an invisible crown casts instead of the card, for the same trees. It wins over the cards. */
@@ -1400,7 +1405,7 @@ export let SUNSET_BOLD = 1
  */
 export let NIGHT_AMBIENT = 0.12
 /** how hard the sky itself lights the world (scene.environment, built from the dome) */
-export let SKY_LIGHT = 1.35
+export let SKY_LIGHT = 1.7
 /** everything ambient, multiplied: the one knob for "I cannot see" */
 export let AMBIENT_GAIN = 1
 /**
@@ -1504,8 +1509,8 @@ export let HEADLIGHT_ANGLE = 0.46
  * fallback: no displacement, a softer cone, no shadowing — but it costs a fraction and reads at
  * speed. The emissive lens is untouched either way, so the car still looks lit.
  */
-export let HERO_HEADLIGHTS_MODE = 1
-export let HERO_TAILLIGHTS_MODE = 1
+export let HERO_HEADLIGHTS_MODE = 2
+export let HERO_TAILLIGHTS_MODE = 2
 /**
  * MERGED hero lamps, per family: one centred real SpotLight instead of the symmetric pair.
  *
@@ -1565,7 +1570,7 @@ export let FAKE_LAMPS = 0.25
  * the budget; the rest show only their emissive lamps and the wet-road streaks. The hero car's own
  * beams are separate and always real.
  */
-export let TRAFFIC_LIGHTS = 16
+export let TRAFFIC_LIGHTS = 400
 /**
  * Traffic beams: 0 = off, 1 = real spot lights (budgeted by TRAFFIC_LIGHTS), 2 = fake (no real
  * spot; the nearest cars feed the analytic flood, nearest-first, up to TRAFFIC_LIGHTS lamps). Mode
@@ -2496,6 +2501,10 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SHADOW_REACH', () => SHADOW_REACH, (v) => (SHADOW_REACH = v), [40, 1000], 5, 'how far (m) the trees past the modelled ones still cast'),
           tune('SHADOW_CASCADES', () => SHADOW_CASCADES, (v) => (SHADOW_CASCADES = Math.round(v)), [1, 4], 1, 'shadow boxes round the eye, each four times the last: 16 m, 64 m, 256 m, 1 km'),
           tune('SHADOW_TILE', () => SHADOW_TILE, (v) => (SHADOW_TILE = Math.round(v)), [512, 4096], 512, 'texels along the side of one shadow box; the map holds four'),
+          tune('GI_SLICES', () => GI_SLICES, (v) => (GI_SLICES = Math.round(v)), [0, 4], 1, 'bounced light and occlusion: directions looked along from each pixel. 0 turns the pass off'),
+          tune('GI_STEPS', () => GI_STEPS, (v) => (GI_STEPS = Math.round(v)), [2, 12], 1, 'looks along each direction'),
+          tune('GI_RADIUS', () => GI_RADIUS, (v) => (GI_RADIUS = v), [0.5, 12], 0.25, 'how far (m) a surface looks for its neighbours, growing with distance'),
+          tune('GI_BOUNCE', () => GI_BOUNCE, (v) => (GI_BOUNCE = v), [0, 3], 0.05, 'how strongly lit surfaces light the ones beside them; 0 leaves only the occlusion'),
           tune('SHADOW_CARDS', () => SHADOW_CARDS, (v) => (SHADOW_CARDS = v), [0, 1], 1, 'impostor cards past the high-resolution trees cast a shadow. They do not cover the models'),
           tune('SHADOW_CANOPY', () => SHADOW_CANOPY, (v) => (SHADOW_CANOPY = v), [0, 1], 1, 'an invisible crown casts instead of the card, past the high-resolution trees. On, this replaces the cards'),
           tune('SHADOW_CANOPY_REACH', () => SHADOW_CANOPY_REACH, (v) => (SHADOW_CANOPY_REACH = v), [40, 1200], 10, 'how far the canopy shadows reach (m), starting where the high-resolution trees stop. Longer covers more of the road and softens the map while the canopy is on'),
@@ -3055,7 +3064,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TAILLIGHT_ANGLE', () => TAILLIGHT_ANGLE, (v) => (TAILLIGHT_ANGLE = v), [0.15, 1.57], 0.02, 'tail-light half-angle (rad). 1.57 is a flat 180° wash out the back; the old cones were 0.22'),
           tune('HEADLIGHT_RANGE', () => HEADLIGHT_RANGE, (v) => (HEADLIGHT_RANGE = v), [10, 200], 5, 'how far down the road they reach (m)'),
           tune('HEADLIGHT_ANGLE', () => HEADLIGHT_ANGLE, (v) => (HEADLIGHT_ANGLE = v), [0.1, 1.2], 0.02, 'the beam\u2019s half-angle (rad); the retro cone is this widened'),
-          tune('TRAFFIC_LIGHTS', () => TRAFFIC_LIGHTS, (v) => (TRAFFIC_LIGHTS = Math.round(v)), [0, 16], 1, 'how many traffic lights (head+tail slots) are real spot lights at once. Each one costs ground shading, super-linearly'),
+          tune('TRAFFIC_LIGHTS', () => TRAFFIC_LIGHTS, (v) => (TRAFFIC_LIGHTS = Math.round(v)), [0, 600], 4, 'how many traffic beams (head and tail) are lit at once. In mode 2 they go in the light grid and cost next to nothing; as real spots (mode 1) keep it under 16'),
           tune('TRAFFIC_LIGHTS_MODE', () => TRAFFIC_LIGHTS_MODE, (v) => (TRAFFIC_LIGHTS_MODE = Math.round(v)), [0, 2], 1, 'traffic beams: 0 off, 1 real spot lights, 2 fake (analytic flood, no real spots)'),
           tune('HERO_HEADLIGHTS_MODE', () => HERO_HEADLIGHTS_MODE, (v) => (HERO_HEADLIGHTS_MODE = Math.round(v)), [0, 2], 1, 'YOUR headlights: 0 off, 1 real three.js spots, 2 fake (analytic flood, no real spots)'),
           tune('HERO_TAILLIGHTS_MODE', () => HERO_TAILLIGHTS_MODE, (v) => (HERO_TAILLIGHTS_MODE = Math.round(v)), [0, 2], 1, 'YOUR tail lights: 0 off, 1 real spots, 2 fake. Fake drops ~2 ms behind the car for a red flood instead'),

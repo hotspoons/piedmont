@@ -1,3 +1,5 @@
+import { GiPass, installGiChunks } from './visuals/ssgi'
+import { installLightGridChunks, lightGrid } from './visuals/lightgrid'
 // game viewer: look at what bake baked, from above and from the driver's seat.
 import { SunCascades, installCascadeChunks } from './visuals/csm'
 import { installFilmCurve } from './visuals/filmcurve'
@@ -27,7 +29,7 @@ import { Car, type CarInput, type DrivableCar } from './game/vehicle/car'
 import { EngineSound, spawnPlayerEngine } from './game/vehicle/enginesound'
 import { ActorWorld } from './game/actors/actorworld'
 import { Transform } from './game/actors/actors'
-import { flood, injectFloodLamp, retro } from './visuals/retro'
+import { flood, retro } from './visuals/retro'
 import { SiteSearch } from './game/move/search'
 
 /** 16-point compass, indexed by bearing/22.5 — N at 0, clockwise through E. */
@@ -68,7 +70,7 @@ import { buildPlacements, fitModel, loadAssetModel, loadCatalog, type CatalogEnt
 import { timeControls } from './ui/timecontrols'
 import { celestialToWorld, julianDate, moonPosition, radecToVec } from './visuals/celestial'
 import * as T from './tuning'
-import { chainCompile, linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
+import { linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
 import { renderWaterReflection } from './visuals/waterReflect'
 import { tickWaterProbes } from './visuals/waterProbes'
 import { tickCarProbe } from './visuals/carProbe'
@@ -161,6 +163,8 @@ installAerialFog()
 // the sun's shadow cascades and the film curve are chunk edits too (visuals/csm.ts, filmcurve.ts)
 installCascadeChunks()
 installFilmCurve()
+installLightGridChunks()
+installGiChunks()
 const { renderer } = createRenderer({
   canvas,
   antialias,
@@ -1000,6 +1004,8 @@ if (perfWanted()) perfHud.show(true)
 let composer: EffectComposer | null = null
 /** the puddle reflections (visuals/ssr.ts), when the chain has them; the frame loop feeds it the knobs */
 let ssrPass: SSRPass | null = null
+/** bounced light and occlusion (visuals/ssgi.ts), when GI_SLICES is not 0 */
+let giPass: GiPass | null = null
 /** the bloom (UnrealBloomPass), when BLOOM is on; the frame loop feeds it the knobs */
 let bloomPass: UnrealBloomPass | null = null
 /** the tone mapping the renderer was last set to, so a knob change is applied once */
@@ -1016,16 +1022,19 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   composer = null
   ssrPass?.dispose()
   ssrPass = null
+  giPass?.dispose()
+  giPass = null
   bloomPass?.dispose()
   bloomPass = null
   const wantSSR = T.SSR > 0
   const wantBloom = T.BLOOM > 0
-  if (!mode && !wantSSR && !wantBloom) return
+  const wantGi = T.GI_SLICES > 0
+  if (!mode && !wantSSR && !wantBloom && !wantGi) return
   // with the reversed depth buffer the scene target needs float depth (see the renderer's note);
   // a forward buffer (`?depth=standard`, or a GPU without EXT_clip_control that was not sent to
   // the log fallback) gets an ordinary depth texture, which the reflections can read as well
   let target = composerTarget(renderer, innerWidth, innerHeight)
-  if (!target && wantSSR && !renderer.capabilities.logarithmicDepthBuffer) {
+  if (!target && (wantSSR || wantGi) && !renderer.capabilities.logarithmicDepthBuffer) {
     target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(innerWidth, innerHeight, THREE.UnsignedIntType) })
   }
   // bloom wants the linear half-float frame; with no float depth to hand (log depth) it still works
@@ -1034,6 +1043,11 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   if (target && antialias) target.samples = 4
   const c = new EffectComposer(renderer, target)
   c.addPass(new RenderPass(scene, camera))
+  // first: it reads the frame as the materials drew it, before anything is laid over it
+  if (wantGi && target) {
+    giPass = new GiPass(() => camera)
+    c.addPass(giPass)
+  }
   if (wantSSR && target) {
     ssrPass = new SSRPass(scene, () => camera)
     c.addPass(ssrPass)
@@ -1335,6 +1349,10 @@ async function loadSite(slug: string) {
     camera,
     /** the analytic lamp pool (retro.ts), for probes of the FAKE lighting path */
     flood,
+    /** every lamp that is not the sun (visuals/lightgrid.ts): `setGroup(key, lamps)`, `stats` */
+    lightGrid,
+    /** the shadow cascades and the bounced-light pass, for a probe */
+    cascades,
     // probes that need to read PIXELS must render and call gl.readPixels in the same turn: the
     // viewer's renderer has no preserveDrawingBuffer, so a drawImage a frame later reads a
     // cleared buffer and every measurement comes back black
@@ -3516,16 +3534,9 @@ function followShadow() {
   }
 }
 
-const SHADOW_CAST = new Set(['buildings', 'near-trees', 'car', 'traffic', 'furniture', 'props', 'street', 'streetkit', 'signals', 'poles', 'signs', 'power', 'barriers', 'bridges', 'fences', 'landmarks'])
+const SHADOW_CAST = new Set(['buildings', 'near-trees', 'car', 'traffic', 'furniture', 'props', 'street', 'streetkit', 'signals', 'poles', 'signs', 'power', 'barriers', 'bridges', 'fences', 'landmarks', 'structures', 'placements', 'rocks'])
 const SHADOW_RECEIVE = new Set(['road', 'terrain', 'water', 'buildings', 'near-trees', 'strip'])
 
-/**
- * Every standard material that has taken the FAKE-lamp flood (retro.ts). One walk here wires the
- * whole built world — the road and the verge signed up at their own factories, but buildings,
- * poles, kerbs, signs and the odds and ends are made in a dozen modules, and this is the one place
- * that already sees all of them.
- */
-const floodMats = new WeakSet<THREE.Material>()
 
 /** Mark the meshes that should cast or catch the sun. A card, a blade and a field do neither. */
 function armShadows(root: THREE.Object3D) {
@@ -3545,16 +3556,6 @@ function armShadows(root: THREE.Object3D) {
     // a regrown tree and the shadow cards bring their own depth material. Overwriting it with the
     // shared one is what made a tree-detail change stop casting.
     if (cast && !mesh.customDepthMaterial) mesh.customDepthMaterial = linearShadowDepth
-    if (!mesh.material) return
-    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      const std = m as THREE.MeshStandardMaterial
-      // the FAKE-lamp fallback (retro.ts): every standard material answers the analytic flood,
-      // shadow receiver or not — buildings, poles, kerbs and signs are the point of it
-      if (std.isMeshStandardMaterial && !floodMats.has(m)) {
-        floodMats.add(m)
-        chainCompile(std, injectFloodLamp, 'flood-lamp')
-      }
-    }
   })
 }
 
@@ -3656,7 +3657,7 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   const skyE = rgb(m.sky, Math.PI)
   // the light in the shade is not clear-sky blue alone: a third of the sky is lit cloud, and what
   // the sunlit ground and walls throw back is warm
-  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), 0.35 * (1 - overcast)).multiplyScalar(1.35)
+  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), 0.5 * (1 - overcast)).multiplyScalar(1.35)
   const ground = new THREE.Color(
     (BOUNCE[0] * (sunE.r * sinEl + skyE.r)) / Math.PI,
     (BOUNCE[1] * (sunE.g * sinEl + skyE.g)) / Math.PI,
@@ -4977,6 +4978,8 @@ function frame() {
      * so a fragment is only ever lit once.
      */
     flood.begin()
+    lightGrid.begin()
+    lightGrid.level = skyNight
     {
       const car = drive.car
       const level = car?.lampLevel ?? 0
@@ -5000,7 +5003,7 @@ function frame() {
       }
       if (Math.round(T.TRAFFIC_LIGHTS_MODE) === 2) traffic?.feedFlood(flood, camera.position, Math.max(0, Math.round(T.TRAFFIC_LIGHTS)))
     }
-    flood.end()
+    lightGrid.end(camera.position)
     fpMark('world')
     // wet tarmac mirrors the lamps that are on: a vertical streak from each one down to the camera
     const wetMarks: WetMark[] = []
@@ -5050,7 +5053,13 @@ function frame() {
     }
     renderer.toneMappingExposure = T.EXPOSURE
   }
-  if (site && ((T.SSR > 0) !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
+  if (site && ((T.SSR > 0) !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null) || (T.GI_SLICES > 0) !== (giPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
+  if (giPass) {
+    giPass.settings.slices = T.GI_SLICES
+    giPass.settings.steps = T.GI_STEPS
+    giPass.settings.radius = T.GI_RADIUS
+    giPass.settings.bounce = T.GI_BOUNCE
+  }
   if (bloomPass) {
     bloomPass.strength = T.BLOOM
     bloomPass.radius = T.BLOOM_RADIUS
@@ -5290,6 +5299,8 @@ registerBridgeContext({
    */
   assist: (dt = 1 / 60) => holdToTrack(drive.car, dt),
 
+  /** the lamps in the grid (visuals/lightgrid.ts) */
+  lightGrid,
   get perfMeter() {
     return perfMeter
   },

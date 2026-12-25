@@ -265,7 +265,12 @@ const FRAG = /* glsl */ `
       float gain = mix(0.55, 1.05, uCumulusAmt);
       sky = mix(sky, cloudCol, cloud * (1.0 - far * 0.5) * gain * uCloud);
     }
-    if (uCapture > 0.5) sky = mix(uGround, sky, smoothstep(-0.04, 0.02, d.y));
+    if (uCapture > 0.5) {
+      // what fills a shadow has been round the houses first: off lit walls, grass and cloud. The
+      // capture sees only the dome, so by day it is taken half way to its own grey
+      sky = mix(sky, vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), 0.5 * uTableMix);
+      sky = mix(uGround, sky, smoothstep(-0.04, 0.02, d.y));
+    }
     gl_FragColor = vec4(sky, 1.0);
     #include <colorspace_fragment>
   }

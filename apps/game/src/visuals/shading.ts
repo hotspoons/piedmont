@@ -22,8 +22,6 @@ import type { VehicleFinish } from '../game/vehicle/vehicles'
 /** shared so a knob moves every material that compiled with it, without a rebuild */
 export const reliefUniform = { value: 1.6 }
 export const shineUniform = { value: 1 }
-/** extra darkening of shadowed pixels, past the sun's own shadow, so ambient and the rake don't wash it out */
-export const shadeUniform = { value: 1 }
 const shiny: THREE.MeshStandardMaterial[] = []
 
 const RELIEF = /* glsl */ `
@@ -200,32 +198,6 @@ export function injectWetStreak(shader: { fragmentShader: string; uniforms: Reco
     ? shader.fragmentShader.replace('#include <common>', `#include <common>\n${WET_DECL}`)
     : WET_DECL + shader.fragmentShader
   shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${WET_BODY}`)
-}
-
-const SHADE = /* glsl */ `
-#if defined( USE_SHADOWMAP ) && ( NUM_DIR_LIGHT_SHADOWS > 0 )
-  {
-    DirectionalLightShadow shadeLight;
-    float mask = 1.0;
-    #pragma unroll_loop_start
-    for ( int i = 0; i < NUM_DIR_LIGHT_SHADOWS; i ++ ) {
-      shadeLight = directionalLightShadows[ i ];
-      mask *= getShadow( directionalShadowMap[ i ], shadeLight.shadowMapSize, 1.0, shadeLight.shadowBias, shadeLight.shadowRadius, vDirectionalShadowCoord[ i ] );
-    }
-    #pragma unroll_loop_end
-    // the sun's own shadow only removes the sun. Ambient and the rake stay, which is why a
-    // tree was a wisp and the road showed nothing. A soft mask stays near 1, so crush it
-    // before pulling the fill down — otherwise the slider's top end never reads.
-    float crushed = pow(clamp(mask, 0.0, 1.0), 1.0 + uShade * 2.0);
-    float floor = 1.0 / (1.0 + uShade * 3.0);
-    gl_FragColor.rgb *= mix(floor, 1.0, crushed);
-  }
-#endif
-`
-
-/** Receivers: darken the unshadowed fill so the shade reads on the road, not only on the sun term. */
-export function injectShade(shader: { fragmentShader: string; uniforms: Record<string, { value: unknown }> }) {
-  afterOpaque(shader, 'uShade', shadeUniform, SHADE)
 }
 
 /**
@@ -406,7 +378,6 @@ export function applyCarShine(root: THREE.Object3D, finish?: VehicleFinish) {
 export function tickShading() {
   reliefUniform.value = T.RELIEF
   shineUniform.value = T.CAR_SHINE
-  shadeUniform.value = T.SHADOW
   // as the car's probe takes over its reflection, the sky map it replaces steps back with it
   const carBlend = carProbeOn.value > 0.5 ? Math.max(0, Math.min(1, carProbeBlend.value)) : 0
   carProbeGain.value = Math.max(0, Math.min(1, T.REFLECT))
