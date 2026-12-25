@@ -46,8 +46,8 @@ self.onmessage = async (ev: MessageEvent<Job>) => {
   try {
     if (job.kind === 'mass') {
       const r = await buildMassing(job.list, job.pool)
-      const transfer: Transferable[] = [r.pos.buffer, r.col.buffer, r.pal.buffer, r.lay.buffer, r.idx.buffer, r.norm.buffer, r.fw.buffer]
-      self.postMessage({ kind: 'mass', id: job.id, pos: r.pos, col: r.col, pal: r.pal, lay: r.lay, idx: r.idx, norm: r.norm, fw: r.fw, gabled: r.gabled, fromLidar: r.fromLidar }, { transfer })
+      const transfer: Transferable[] = [r.pos.buffer, r.col.buffer, r.pal.buffer, r.lay.buffer, r.idx.buffer, r.norm.buffer, r.fw.buffer, r.fs.buffer]
+      self.postMessage({ kind: 'mass', id: job.id, pos: r.pos, col: r.col, pal: r.pal, lay: r.lay, idx: r.idx, norm: r.norm, fw: r.fw, fs: r.fs, gabled: r.gabled, fromLidar: r.fromLidar }, { transfer })
       return
     }
     if (job.kind === 'dress') {

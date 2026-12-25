@@ -468,13 +468,76 @@ FEATURE_FILTERS = [
 ]
 
 
-def features(road_band: Polygon, frame: Frame, cache: Path) -> dict:
+def relation_buildings(els: list[dict]) -> tuple[list[dict], set[int]]:
+    """
+    Building RELATIONS as polygons with their courtyards, and the ways that are their outlines.
+
+    OSM maps any building with a courtyard as a multipolygon relation whose member ways carry no
+    tags, so a query for `way[building]` never sees it. In downtown Washington that was the whole
+    Federal Triangle: the IRS, Justice, EPA and the National Archives were bare ground
+    (2026-12-25). A relation with several outlines is several footprints with one set of tags.
+    """
+    from shapely.ops import polygonize, unary_union
+
+    feats: list[dict] = []
+    outlines: set[int] = set()
+    for el in els:
+        if el.get("type") != "relation":
+            continue
+        tags = el.get("tags", {})
+        if tags.get("type") not in ("multipolygon", "building", None) or "building" not in tags:
+            continue
+        lines: dict[str, list] = {"outer": [], "inner": []}
+        for m in el.get("members", []):
+            if m.get("type") != "way" or not m.get("geometry"):
+                continue
+            role = "inner" if m.get("role") == "inner" else "outer" if m.get("role") in ("outer", "outline", "") else None
+            pts = [(p["lon"], p["lat"]) for p in m["geometry"] if p]
+            if role is None or len(pts) < 2:
+                continue
+            lines[role].append(LineString(pts))
+            if role == "outer":
+                outlines.add(int(m["ref"]))
+        # a ring is often several ways end to end: node them and take the faces
+        outer = [p for p in polygonize(unary_union(lines["outer"]))] if lines["outer"] else []
+        inner = [p for p in polygonize(unary_union(lines["inner"]))] if lines["inner"] else []
+        if not outer:
+            continue
+        solid = unary_union(outer)
+        if inner:
+            solid = solid.difference(unary_union(inner))
+        for i, g in enumerate(getattr(solid, "geoms", [solid])):
+            if g.geom_type != "Polygon" or g.is_empty:
+                continue
+            feats.append({"type": "Feature", "id": f"relation/{el['id']}" + (f"#{i}" if i else ""),
+                          "properties": {"osm_type": "relation", "osm_id": el["id"], **tags}, "geometry": mapping(g)})
+    return feats, outlines
+
+
+def add_relation_buildings(fc: dict, poly: str, cache: Path) -> int:
+    """Fetch the building relations inside an Overpass `poly:` string into a feature collection, in place."""
+    # its own request: `out tags geom` drops a relation's members, and the ways' cached answer stays good
+    els = overpass(f'[out:json][timeout:180];relation[building](poly:"{poly}");out geom;', cache)["elements"]
+    feats, outlines = relation_buildings(els)
+    have = {f["id"] for f in feats}
+    fc["features"] = [f for f in fc["features"] if f.get("id") not in have
+                      # an outline that is ALSO tagged as a building would stand inside the relation's own
+                      and not (f["properties"].get("osm_type") == "way" and "building" in f["properties"] and int(f["properties"]["osm_id"]) in outlines)]
+    fc["features"].extend(feats)
+    return len(feats)
+
+
+def _poly_filter(road_band: Polygon, frame: Frame) -> str:
     poly = road_band.simplify(15)
     if poly.geom_type != "Polygon":  # a tight curve can buffer into pieces; the hull is fine for a filter
         poly = poly.convex_hull
     ring = poly.exterior.coords
     lon, lat = frame.to_wgs(np.array([c[0] for c in ring]), np.array([c[1] for c in ring]))
-    poly = " ".join(f"{la:.6f} {lo:.6f}" for la, lo in zip(lat, lon))
+    return " ".join(f"{la:.6f} {lo:.6f}" for la, lo in zip(lat, lon))
+
+
+def features(road_band: Polygon, frame: Frame, cache: Path) -> dict:
+    poly = _poly_filter(road_band, frame)
     body = "".join(f'{f}(poly:"{poly}");' for f in FEATURE_FILTERS)
     q = f"[out:json][timeout:180];({body});out geom tags;"
     els = overpass(q, cache)["elements"]
@@ -491,7 +554,9 @@ def features(road_band: Polygon, frame: Frame, cache: Path) -> dict:
         else:
             continue
         feats.append({"type": "Feature", "id": f"{el['type']}/{el['id']}", "properties": {"osm_type": el["type"], "osm_id": el["id"], **tags}, "geometry": geom})
-    return {"type": "FeatureCollection", "features": feats}
+    fc = {"type": "FeatureCollection", "features": feats}
+    add_relation_buildings(fc, poly, cache)
+    return fc
 
 
 #: The minimap's own style table; the viewer keeps the same list. Only these classes are worth

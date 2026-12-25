@@ -1364,7 +1364,7 @@ def _enu_derived(frame: Frame, derived: dict) -> dict:
 
     out = dict(derived)
     out["buildings"] = [
-        {**b, "ring": ring(b.get("ring")),
+        {**b, "ring": ring(b.get("ring")), **({"holes": [ring(q) for q in b["holes"]]} if b.get("holes") else {}),
          **({"rect": {**b["rect"], "yaw_deg": round((b["rect"]["yaw_deg"] - conv) % 360.0, 1)}} if b.get("rect") else {})}
         for b in derived.get("buildings", [])
     ]
