@@ -528,7 +528,7 @@ export class Grass {
         ${GRASS_CAST_PARS}
         uniform float uLampGain;
         void main() {
-          if (roadCovered(vWorld)) discard;
+          if (roadCovered(vWorld) || hardCovered(vWorld)) discard;
           splatDissolve(vWorld);
           #include <logdepthbuf_fragment>
           vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
@@ -737,7 +737,7 @@ export class Grass {
         ${GRASS_CAST_PARS}
         uniform float uLampGain;
         void main() {
-          if (roadCovered(vCardWorld)) discard;
+          if (roadCovered(vCardWorld) || hardCovered(vCardWorld)) discard;
           splatDissolve(vCardWorld);
           #include <logdepthbuf_fragment>
           vec3 c;

@@ -1,6 +1,7 @@
 import { GiPass, installGiChunks } from './visuals/ssgi'
 import { installLightGridChunks, lightGrid } from './visuals/lightgrid'
 // game viewer: look at what bake baked, from above and from the driver's seat.
+import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
 import { installFilmCurve } from './visuals/filmcurve'
 import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
@@ -5029,6 +5030,7 @@ function frame() {
   }
   fpMark('map')
   tickShading()
+  tickPavement()
   followShadow()
   skyDome.tick(performance.now() / 1000)
   // the finish screen is up and its backdrop copied: the world is not drawn at all, nor its probes
