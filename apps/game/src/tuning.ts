@@ -688,7 +688,7 @@ export let TREE_REFRESH_TURN = 0.22
  */
 export let TREE_ADAPT = 0
 /** the models the feed-forward aims to seat. Above the capacity ceiling it is clamped down. */
-export let TREE_ADAPT_MODELS = 120
+export let TREE_ADAPT_MODELS = 900
 /** the frame time the closed loop trims toward when the display itself is faster, ms */
 export let TREE_ADAPT_MS = 16
 /**
@@ -2729,7 +2729,7 @@ export const TUNE_TABS: TuneTab[] = [
         collapsed: false,
         keys: [
           tune('TREE_ADAPT', () => TREE_ADAPT, (v) => (TREE_ADAPT = v), [-1, 1], 0.05, 'attenuator: 0 is the designed dynamic adjustment, -1 pins the near field to the knobs above, +1 doubles it'),
-          tune('TREE_ADAPT_MODELS', () => TREE_ADAPT_MODELS, (v) => (TREE_ADAPT_MODELS = v), [40, 900], 10, 'the models the tree count aims to seat near the eye'),
+          tune('TREE_ADAPT_MODELS', () => TREE_ADAPT_MODELS, (v) => (TREE_ADAPT_MODELS = v), [40, 4000], 10, 'the models the tree count aims to seat near the eye'),
           tune('TREE_ADAPT_MS', () => TREE_ADAPT_MS, (v) => (TREE_ADAPT_MS = v), [8, 33], 0.5, 'the frame time the closed loop trims toward (ms)'),
         ],
       },

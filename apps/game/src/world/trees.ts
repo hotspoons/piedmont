@@ -15,7 +15,7 @@
 // so what it does cannot be seen, and it can run every frame.
 import * as THREE from 'three'
 import { BY_ID, forestForm, SPECIES, type Species } from '../flora/catalog'
-import type { ImpostorSource } from '../flora/impostor'
+import { MESH_SHADOW_BOX, type ImpostorSource } from '../flora/impostor'
 import { leafSheet, type LeafSheet } from '../flora/leafatlas'
 import { bucketFor, BUCKETS, JITTER, keepAt, lodView, meshShare, plantHash, publishLod, sphereSeen, swapDistance } from '../flora/lodmath'
 import { draw, heaviest, idFor, regionFor, type Mix } from '../flora/mix'
@@ -155,7 +155,7 @@ export class NearTrees {
     const d = { wood: make(v.plant.wood, v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), seen: 0, all: 0, cap }
     // the view draws the trees in it; the sun also sees the ones behind the eye, which stand after them
     for (const m of [d.wood, d.leaves]) {
-      m.onBeforeShadow = () => { m.count = d.all }
+      m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera; m.count = o.right - o.left > MESH_SHADOW_BOX ? 0 : d.all }
       m.onAfterShadow = () => { m.count = d.seen }
     }
     return d
@@ -379,7 +379,7 @@ export class NearTrees {
      * factor on every tree's pixels per metre, held to 6 % a second, so a wood that gets dense draws
      * its trees a little coarser over several seconds and no tree is seen to change.
      */
-    const want = none ? 1e-4 : Math.min(1.5, Math.max(0.3, TREE_BUDGET.radius(T.TREE_NEAR_RADIUS) / 220))
+    const want = none ? 1e-4 : Math.min(1.5, Math.max(0.45, TREE_BUDGET.radius(T.TREE_NEAR_RADIUS) / 220))
     const dt = Math.min(0.1, (now - this.lastUpdate) / 1000)
     this.lastUpdate = now
     this.quality = none || this.quality < 0.01 || !this.cands.length ? want : Math.min(this.quality * (1 + 0.06 * dt), Math.max(this.quality * (1 - 0.06 * dt), want))

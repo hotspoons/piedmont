@@ -27,6 +27,8 @@ export interface ImpostorSource { plant: Plant; materials: PlantMaterials; row: 
 const YAWS = 8
 const ELEV = [0, 35, 70].map((d) => (d * Math.PI) / 180)
 export const MAX_VARIANTS = 32
+/** shadow boxes wider than this, metres, are cast into by cards alone */
+export const MESH_SHADOW_BOX = 200
 /** supersampling of the photograph: coverage in the sheet is an average, not a coin toss */
 const SS = 4
 const PAD = 0.03
@@ -73,6 +75,7 @@ export class PlantImpostors {
   private readonly shape = Array.from({ length: MAX_VARIANTS }, () => new THREE.Vector4(1, 0, 1, 0))
   private readonly aInst: THREE.InstancedBufferAttribute
   private readonly uploads = new Uploads()
+  private readonly cardsFrom = { value: 0.5 }
   private readonly own: Record<string, { value: unknown }>
 
   constructor(renderer: THREE.WebGLRenderer, sources: ImpostorSource[], capacity: number, cell = 256) {
@@ -89,6 +92,7 @@ export class PlantImpostors {
       uCellPx: { value: cell },
       uFarEdge: { value: 1400 },
       uShadowReach: { value: 420 },
+      uCardsFrom: this.cardsFrom,
     }
     this.rebake(sources)
 
@@ -103,9 +107,16 @@ export class PlantImpostors {
     this.mesh.frustumCulled = false
     this.mesh.castShadow = true
     this.mesh.name = 'impostors'
-    // the first boxes hold only trees that are still meshes, or their feet: a card there is a wasted pass
+    // The near boxes take the trees that are meshes from the meshes. In the far ones a texel is a
+    // quarter of a metre or more and a tree is its outline: there the card casts for every tree
     let n = 0
-    this.mesh.onBeforeShadow = (_r, _o, _c, cam) => { n = this.mesh.count; const o = cam as THREE.OrthographicCamera; if (o.right - o.left < 100) this.mesh.count = 0 }
+    this.mesh.onBeforeShadow = (_r, _o, _c, cam, _g, mat) => {
+      const o = cam as THREE.OrthographicCamera, wide = o.right - o.left
+      n = this.mesh.count
+      if (wide < 60) this.mesh.count = 0
+      this.cardsFrom.value = wide > MESH_SHADOW_BOX ? 2 : 0.5
+      ;(mat as THREE.ShaderMaterial).uniformsNeedUpdate = true
+    }
     this.mesh.onAfterShadow = () => { this.mesh.count = n }
   }
 
@@ -115,6 +126,7 @@ export class PlantImpostors {
       uniform vec4 uShape[${MAX_VARIANTS}];
       uniform float uFarEdge;
       uniform float uShadowReach;
+      uniform float uCardsFrom;
       uniform vec3 uImpSun;
       varying vec2 vQuad;
       varying vec4 vImp;      // row, hash, mesh share (after the far edge), metres of half a cell
@@ -132,7 +144,7 @@ export class PlantImpostors {
         // the edge of the planted world is a dissolve too, each tree at its own distance
         float edge = 1.0 - smoothstep(uFarEdge * (0.84 + 0.08 * h), uFarEdge * (0.92 + 0.08 * h), d);
         gone = s < 1e-4 || edge <= 0.0 ? 1.0 : 0.0;
-        ${shadow ? 'if (share >= 0.5 || d > uShadowReach || edge < 0.5) gone = 1.0;' : 'if (share >= 0.999) gone = 1.0;'}
+        ${shadow ? 'if (share >= uCardsFrom || d > uShadowReach || edge < 0.5) gone = 1.0;' : 'if (share >= 0.999) gone = 1.0;'}
         vec3 c = org + vec3(0.0, sh.y * s, 0.0);
         ${shadow ? 'vec3 to = normalize(uImpSun);' : 'vec3 to = normalize(cameraPosition - c);'}
         float flat_ = max(1e-3, length(to.xz));
@@ -187,9 +199,12 @@ export class PlantImpostors {
             float off = (vView.x - yaw) * ${((Math.PI * 2) / YAWS).toFixed(6)};
             off = atan(sin(off), cos(off));
             // what stands in front of the middle of the tree slides across as the view turns
+            float z = 0.0;
+            if (lod <= 1.4) {
             vec4 g = textureLod(uImpAux, cellUv(vImp.x, ring, k, q), lod + 1.5);
             float c0 = textureLod(uImpMain, cellUv(vImp.x, ring, k, q), lod + 1.5).a;
-            float z = c0 > 0.05 ? (g.b / c0 * 2.0 - 1.0) : 0.0;
+            z = c0 > 0.05 ? (g.b / c0 * 2.0 - 1.0) : 0.0;
+            }
             vec2 p = vec2(q.x + z * sin(off) * uShape[int(vImp.x + 0.5)].w, q.y);
             vec2 uv = cellUv(vImp.x, ring, k, p);
             float l = ring < 0.5 ? lod : max(0.0, lod - 1.0);
@@ -214,10 +229,19 @@ export class PlantImpostors {
           // one level for the whole quad: the cells are not continuous, so the hardware cannot pick it
           vec2 dq = fwidth(vQuad) * 0.5 * uCellPx;
           float lod = max(0.0, log2(max(dq.x, dq.y)));
-          impSample(vView.y, y0, (1.0 - yf) * (1.0 - vView.z), vQuad, lod, m, a, n);
-          impSample(vView.y, y0 + 1.0, yf * (1.0 - vView.z), vQuad, lod, m, a, n);
-          impSample(vView.y + 1.0, y0, (1.0 - yf) * vView.z, vQuad, lod, m, a, n);
-          impSample(vView.y + 1.0, y0 + 1.0, yf * vView.z, vQuad, lod, m, a, n);
+          if (lod > 1.4) {
+            // small on screen: each pixel takes ONE of the four photographs, by weight. Two reads, not
+            // sixteen, and most pixels of a card are the empty ones that stop after the first
+            vec2 pick = fract(plantDither(gl_FragCoord.yx + 17.0) + vec2(vImp.y, vImp.y * 7.31));
+            float r1 = vView.y + step(pick.x, vView.z), y1 = y0 + step(pick.y, yf);
+            if (textureLod(uImpMain, cellUv(vImp.x, r1, mod(y1, ${YAWS.toFixed(1)}), vQuad), lod).a * (1.0 + 0.22 * min(lod, 5.0)) < 0.3) discard;
+            impSample(r1, y1, 1.0, vQuad, lod, m, a, n);
+          } else {
+            impSample(vView.y, y0, (1.0 - yf) * (1.0 - vView.z), vQuad, lod, m, a, n);
+            impSample(vView.y, y0 + 1.0, yf * (1.0 - vView.z), vQuad, lod, m, a, n);
+            impSample(vView.y + 1.0, y0, (1.0 - yf) * vView.z, vQuad, lod, m, a, n);
+            impSample(vView.y + 1.0, y0 + 1.0, yf * vView.z, vQuad, lod, m, a, n);
+          }
           // averaging thins a crown with distance; the threshold falls to keep its area
           diffuseColor.a = clamp(m.a * (1.0 + 0.22 * min(lod, 5.0)), 0.0, 1.0);
           if (diffuseColor.a < 0.3) discard;
