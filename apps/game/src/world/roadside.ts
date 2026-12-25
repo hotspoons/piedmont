@@ -48,6 +48,8 @@ export interface RoadsideEnv {
   poleNear: (x: number, z: number, r: number) => boolean
   /** a mapped bin, hydrant, rack, bench or stop within r */
   kitNear?: (x: number, z: number, r: number) => boolean
+  /** a hydrant of our own went in here: no parking in front of it */
+  addHydrant?: (x: number, z: number) => void
   skip?: (s: number) => boolean
 }
 
@@ -72,7 +74,7 @@ const paint = (g: THREE.BufferGeometry, c: readonly number[]): THREE.BufferGeome
   g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: n * 3 }, (_, i) => c[i % 3]), 3))
   return g
 }
-function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
+export function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = []
   for (const g of list) {
     const base = pos.length / 3
@@ -88,12 +90,12 @@ function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   out.setIndex(idx)
   return out
 }
-const cyl = (r0: number, r1: number, y0: number, y1: number, c: readonly number[], n = 10, x = 0, z = 0) => {
+export const cyl = (r0: number, r1: number, y0: number, y1: number, c: readonly number[], n = 10, x = 0, z = 0) => {
   const g = new THREE.CylinderGeometry(r1, r0, y1 - y0, n, 1)
   g.translate(x, (y0 + y1) / 2, z)
   return paint(g, c)
 }
-const box = (w: number, h: number, d: number, x: number, y: number, z: number, c: readonly number[], tilt = 0) => {
+export const box = (w: number, h: number, d: number, x: number, y: number, z: number, c: readonly number[], tilt = 0) => {
   const g = new THREE.BoxGeometry(w, h, d)
   if (tilt) g.rotateZ(tilt)
   g.translate(x, y, z)
@@ -176,9 +178,9 @@ const NEWS_TINTS = [[0.75, 0.05, 0.04], [0.04, 0.12, 0.5], [0.85, 0.6, 0.03], [0
 const BOX_TINTS = [[1, 1, 1], [0.09, 0.09, 0.1], [0.09, 0.09, 0.1], [2.2, 2.2, 2.1]]
 
 let solidMat: THREE.MeshStandardMaterial | null = null, glassMat: THREE.MeshStandardMaterial | null = null, wireMat: THREE.LineBasicMaterial | null = null
-const solidMaterial = () => (solidMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.15 }))
+export const solidMaterial = () => (solidMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.15 }))
 /** glass that is grey by day and burns in its own colour at night */
-function glassMaterial(): THREE.MeshStandardMaterial {
+export function glassMaterial(): THREE.MeshStandardMaterial {
   if (glassMat) return glassMat
   glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0, emissive: 0xffffff, emissiveIntensity: 9 })
   glassMat.onBeforeCompile = (s) => {
@@ -299,6 +301,7 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
       const p = stand(s, side, 0.85, 0.6)
       if (!p || env.kitNear?.(p.x, p.z, apart) || env.lampNear(p.x, p.z, 1.6)) return
       // the kit faces -Z; a stand's own yaw points +X at the road
+      if (shape === 'hydrant') env.addHydrant?.(p.x, p.z)
       ;(kit.get(shape) ?? kit.set(shape, []).get(shape)!).push({ ...p, ry: p.ry - Math.PI / 2 })
     }
     each(38, 9 + 20 * seed, (s, n) => {

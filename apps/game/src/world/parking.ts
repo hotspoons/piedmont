@@ -17,6 +17,8 @@ import { injectPaintWear } from '../visuals/paintwear'
 import { chainCompile } from '../visuals/shading'
 import { layoutLot } from './parkinglayout'
 import { buildParkedCars, type ParkedSpot } from './parkedcars'
+import { buildLotLamps, planLotLamps, type LotLamp } from './lotlamps'
+import type { Lamp } from '../visuals/lightgrid'
 import * as T from '../tuning'
 
 export interface ParkingResult {
@@ -24,6 +26,8 @@ export interface ParkingResult {
   counts: { lots: number; stalls: number; skippedOnRoad: number; skippedKind: number; islands: number; accessible: number; stops: number; cars: number }
   /** where the planted islands want a tree, site metres (y north) */
   trees: { kind: 'tree'; x: number; y: number; z: number; h_m: number }[]
+  /** the light of the poles between the rows */
+  lamps: Lamp[]
 }
 
 type Pt = [number, number] // world x, z
@@ -300,7 +304,7 @@ export function buildParking(
   const counts = { lots: 0, stalls: 0, skippedOnRoad: 0, skippedKind: 0, islands: 0, accessible: 0, stops: 0, cars: 0 }
   const trees: ParkingResult['trees'] = []
   const lots = manifest.parking ?? []
-  if (!lots.length) return { group, counts, trees }
+  if (!lots.length) return { group, counts, trees, lamps: [] }
 
   /**
    * THE LOT'S OWN SURFACE: the ground read on a `PARKING_CELL_M` lattice and laid straight between.
@@ -342,6 +346,7 @@ export function buildParking(
   const solid = { pos: [] as number[], idx: [] as number[], col: [] as number[] }
   /** who is parked, by 60 m square: a square is near or far as one */
   const parked = new Map<string, ParkedSpot[]>()
+  const poles: (LotLamp & { y: number })[] = []
 
   for (const lot of lots) {
     if (!isPaved(lot.kind)) {
@@ -490,7 +495,10 @@ export function buildParking(
       slab(solid, o, o.map(([x, z]) => yAt(x, z)), 0.11, CONCRETE)
       counts.stops++
     })
-    for (const s of plan.islands) {
+    const lit = planLotLamps(plan, { w: W, d: D }, (x, z) => carriagewayDistance(x, z) > 1 && !nearBuilding(x, z, 1.2))
+    for (const l of lit) poles.push({ ...l, y: yAt(l.x, l.z) })
+    const hasPole = new Set(lit.map((l) => l.island))
+    for (const [i, s] of plan.islands.entries()) {
       // rounded at the corners, kerb first and the bed inside it
       const ring = (a: number, b: number): Pt[] => {
         const r = Math.min(0.7, a, b), out: Pt[] = []
@@ -505,7 +513,7 @@ export function buildParking(
       slab(solid, bed, bed.map(([x, z]) => yAt(x, z)), KERB_H + 0.015, MULCH)
       counts.islands++
       const h = hash01(`isle:${s.x.toFixed(1)},${s.z.toFixed(1)}`)
-      if (h < 0.55) trees.push({ kind: 'tree', x: +s.x.toFixed(2), y: +(-s.z).toFixed(2), z: +yAt(s.x, s.z).toFixed(2), h_m: +(5 + h * 6).toFixed(1) })
+      if (h < 0.55 && !hasPole.has(i)) trees.push({ kind: 'tree', x: +s.x.toFixed(2), y: +(-s.z).toFixed(2), z: +yAt(s.x, s.z).toFixed(2), h_m: +(5 + h * 6).toFixed(1) })
     }
   }
 
@@ -572,5 +580,7 @@ export function buildParking(
     group.add(mesh)
   }
   for (const spots of parked.values()) { const cars = buildParkedCars(spots); if (cars) group.add(cars) }
-  return { group, counts, trees }
+  const light = buildLotLamps(poles)
+  if (light.meshes.length) group.add(...light.meshes)
+  return { group, counts, trees, lamps: light.lamps }
 }

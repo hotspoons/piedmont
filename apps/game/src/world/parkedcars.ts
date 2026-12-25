@@ -205,6 +205,8 @@ export interface KerbEnv {
   ground: (x: number, z: number) => number | null
   /** signed distance to the nearest pavement edge: under the walk it is positive unless a drive is there */
   edge: (x: number, z: number) => number
+  /** is this kerb kept clear: a hydrant, a bus stop, a crossing? */
+  keepClear?: (x: number, z: number) => boolean
   skip?: (s: number) => boolean
 }
 
@@ -242,7 +244,9 @@ export function kerbSpots(r: KerbRoad, env: KerbEnv, s0: number, s1: number, sha
       // a drive or a side street crosses the walk here: it would be blocked
       const bx = pos.x + rx * (r.off(s) + side * (half + 1.6)), bz = pos.z + rz * (r.off(s) + side * (half + 1.6))
       let blocked = false
-      for (const k of [-2.6, 0, 2.6]) if (env.edge(bx + dx * k, bz + dz * k) < 0.4) blocked = true
+      // (a car and a metre more at each end, for the drive's flare)
+      for (const k of [-3.6, -1.8, 0, 1.8, 3.6]) if (env.edge(bx + dx * k, bz + dz * k) < 0.4) blocked = true
+      if (env.keepClear?.(bx, bz)) blocked = true
       if (blocked) continue
       const y = env.ground(x, z), yn = env.ground(x + dx * 1.4 * side, z + dz * 1.4 * side), yt = env.ground(x - dx * 1.4 * side, z - dz * 1.4 * side)
       if (y === null || yn === null || yt === null || Math.abs(y - pos.y) > 1.5) continue
