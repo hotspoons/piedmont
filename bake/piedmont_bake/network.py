@@ -1415,6 +1415,10 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
             "profile": {"s": np.round(prof_s, 1)[::5].tolist(), "road_z": prof_road_z[::5].tolist()} if prof_road_z is not None else None,
             "structures": structs, "surface": None,
         })
+        # where a narrower way carries the road on, the viewer tapers to it (props.laneEnds)
+        ends = [sibs[joints[(si, e)][0]].get("lanes") if (si, e) in joints else None for e in (0, -1)]
+        if isinstance(b.get("lanes"), int) and any(isinstance(n, int) and n < b["lanes"] for n in ends):
+            out[-1]["end_lanes"] = ends
     return out
 
 
