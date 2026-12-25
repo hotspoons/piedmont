@@ -17,6 +17,7 @@ import * as T from '../tuning'
 import { installRoadClip } from '../visuals/roadcover'
 import { chainCompile, injectRelief, injectShade, injectWetStreak } from '../visuals/shading'
 import { injectPuddles } from '../visuals/puddles'
+import { PAVE_CLASSES, pavementMaterial } from '../visuals/pavement'
 
 // road cross-section: knobs in tuning.ts (F6 → road); a change needs a site reload to rebuild
 /** @deprecated read T.LANE_WIDTH live — a knob changes it */
@@ -148,6 +149,8 @@ export interface SurfaceSet {
   name: string
   material: THREE.Material
   metresPerTile: number
+  /** a described surface (visuals/pavement.ts): the class it draws, so a paving joint can carry two */
+  pave?: string
   /** the hex-tiling inputs, kept so two sets can be mixed in one shader (see blendMaterial) */
   hex?: {
     albedo: THREE.DataArrayTexture
@@ -174,6 +177,10 @@ export interface SurfaceSet {
  * metresPerTile here, because the two sets tile at different scales.
  */
 export function blendMaterial(a: SurfaceSet, b: SurfaceSet): THREE.Material | null {
+  if (a.pave && b.pave) return pavementMaterial(a.pave, b.pave)
+  // one side described and the other a library texture: the joint takes the first, so the strip the
+  // two quads were trimmed back for is never left as a hole
+  if (a.pave || b.pave) return a.material
   if (!a.hex || !b.hex) return null
   const base = a.material as THREE.MeshStandardMaterial
   const mat = new THREE.MeshStandardMaterial({ map: base.map, normalMap: base.normalMap, normalScale: new THREE.Vector2(1.25, 1.25), roughnessMap: base.roughnessMap, roughness: 1, metalness: 0, side: THREE.DoubleSide })
@@ -290,16 +297,32 @@ function blendFor(sets: Record<string, SurfaceSet>, from: string, to: string): T
  * quad is trimmed at a class boundary and blended across it, so a vertex-level skip would leave
  * half-quads and torn blend bands at the edge of every fixture.
  */
-function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null): Generator<void, THREE.Group, void> {
+/** what the pavement shader is told about a road: its own seed, and how far from its class's age it is */
+export interface RoadWearFrame { seed: number; age: number }
+
+function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null, wear: RoadWearFrame = { seed: 0.5, age: 0 }): Generator<void, THREE.Group, void> {
   const g = new THREE.Group()
   // one asphalt geometry per surface class, so each gets its own textured material
-  const byClass: Record<string, { pos: number[]; uv: number[]; idx: number[] }> = {}
-  const bucket = (cls: string) => (byClass[cls] ??= { pos: [], uv: [], idx: [] })
+  const byClass: Record<string, { pos: number[]; uv: number[]; idx: number[]; road: number[]; lane: number[] }> = {}
+  const bucket = (cls: string) => (byClass[cls] ??= { pos: [], uv: [], idx: [], road: [], lane: [] })
+  /**
+   * The pavement shader's frame for the two edge vertices of one station (visuals/pavement.ts): lateral
+   * metres from the lane grid's origin, the station, the metres to each edge; the shoulder (negative
+   * on a one-way carriageway), the road's seed and age, and 0 inside a junction, where nothing wears in a line.
+   */
+  const frame = (p: Station, w: number, off: number, twoWay: boolean, kerbed: boolean, road: number[], lane: number[]) => {
+    const origin = twoWay ? 0 : off - w / 2 + (kerbed ? T.KERB_GUTTER : T.SHOULDER_IN)
+    const shoulder = (kerbed ? T.KERB_GUTTER : T.SHOULDER_OUT) * (twoWay ? 1 : -1)
+    const open = paintOff && paintOff(p.pos.x, p.pos.z) ? 0 : 1
+    road.push(off - w / 2 - origin, p.s, 0, w, off + w / 2 - origin, p.s, w, 0)
+    for (let k = 0; k < 2; k++) lane.push(shoulder || 1e-3, Math.max(1e-3, wear.seed), wear.age, open)
+  }
   const marks: number[] = []
   const mcol: number[] = []
   const midx: number[] = []
-  const white = [0.92, 0.92, 0.9]
-  const yellow = [0.95, 0.78, 0.1]
+  // linear albedo of thermoplastic a few years down, not of the bead-blasted sample in the catalogue
+  const white = [0.62, 0.62, 0.6]
+  const yellow = [0.62, 0.36, 0.035]
 
   const quad = (pos: number[], idx: number[], a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, col?: number[], cols?: number[], uv?: number[], uvs?: number[]) => {
     const k = pos.length / 3
@@ -314,7 +337,7 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
   // no quad overlaps another, so there is nothing to z-fight.
   const quadClass: string[] = []
   for (let i = 0; i < st.length - 1; i++) quadClass.push(classAt((st[i].s + st[i + 1].s) / 2))
-  const blends: Record<string, { pos: number[]; uv: number[]; idx: number[]; bl: number[] }> = {}
+  const blends: Record<string, { pos: number[]; uv: number[]; idx: number[]; bl: number[]; road: number[]; lane: number[] }> = {}
   const lerpSt = (a: Station, b: Station, t: number): Station => ({
     pos: a.pos.clone().lerp(b.pos, t),
     dir: a.dir.clone().lerp(b.dir, t).normalize(),
@@ -358,6 +381,8 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     // repeats at its real scale and lane dashes stay where paint would be
     quad(bk.pos, bk.idx, P(a.pos, sa, off - wa / 2, ya), P(a.pos, sa, off + wa / 2, ya), P(b.pos, sb, off - wb / 2, yb), P(b.pos, sb, off + wb / 2, yb), undefined, undefined,
       [0, a.s / mpt, wa / mpt, a.s / mpt, 0, b.s / mpt, wb / mpt, b.s / mpt], bk.uv)
+    frame(a, wa, off, twoWay, kerbed, bk.road, bk.lane)
+    frame(b, wb, off, twoWay, kerbed, bk.road, bk.lane)
     // Paint runs over the untrimmed station interval: it sits 0.04 m above the asphalt, so it
     // crosses the blend band without a gap and without fighting it. Widths are MUTCD's: normal
     // lines 150 mm (edge, lane), the double yellow two 100 mm lines 100 mm apart.
@@ -386,7 +411,7 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
         if (t1 - t0 < 0.02) return
       }
       const A = at(t0), B = at(t1)
-      const yA = A.s.pos.y + lift + 0.02, yB = B.s.pos.y + lift + 0.02
+      const yA = A.s.pos.y + lift + 0.006, yB = B.s.pos.y + lift + 0.006
       quad(marks, midx, P(A.s.pos, A.sd, A.o - half, yA), P(A.s.pos, A.sd, A.o + half, yA), P(B.s.pos, B.sd, B.o - half, yB), P(B.s.pos, B.sd, B.o + half, yB), col, mcol)
     }
     const cycle = Math.floor(a0.s / 12) * 12
@@ -418,7 +443,7 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     if (cutEnd > 0 && T.ROAD_BLEND_M > 0) {
       const from = quadClass[i], to = quadClass[i + 1]
       const key = `${from}>${to}`
-      const bk2 = (blends[key] ??= { pos: [], uv: [], idx: [], bl: [] })
+      const bk2 = (blends[key] ??= { pos: [], uv: [], idx: [], bl: [], road: [], lane: [] })
       const n0 = lerpSt(a0, b0, 1 - cutEnd / span) // = b
       const nextSpan = st[i + 2] ? st[i + 2].s - b0.s || 1 : span
       const n1 = st[i + 2] ? lerpSt(b0, st[i + 2], Math.min(T.ROAD_BLEND_M / 2, nextSpan * 0.4) / nextSpan) : b0
@@ -429,6 +454,7 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
       for (const [p, sd, w, yy] of [[n0, s0, w0, y0], [n1, s1, w1, y1]] as [Station, THREE.Vector3, number, number][]) {
         const bo = pavedOffset(twoWayAt(p.s), kerbedAt(p.s))
         for (const o of [bo - w / 2, bo + w / 2]) bk2.pos.push(p.pos.x + sd.x * o, yy, p.pos.z + sd.z * o)
+        frame(p, w, bo, twoWayAt(p.s), kerbedAt(p.s), bk2.road, bk2.lane)
       }
       // uv in METRES here (blendMaterial divides by each set's metresPerTile)
       bk2.uv.push(0, n0.s, w0, n0.s, 0, n1.s, w1, n1.s)
@@ -449,6 +475,8 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     bg.setAttribute('position', new THREE.Float32BufferAttribute(bk2.pos, 3))
     bg.setAttribute('uv', new THREE.Float32BufferAttribute(bk2.uv, 2))
     bg.setAttribute('blend', new THREE.Float32BufferAttribute(bk2.bl, 1))
+    bg.setAttribute('aRoad', new THREE.Float32BufferAttribute(bk2.road, 4))
+    bg.setAttribute('aLane', new THREE.Float32BufferAttribute(bk2.lane, 4))
     bg.setIndex(bk2.idx)
     bg.computeVertexNormals()
     const mesh = new THREE.Mesh(bg, mat)
@@ -460,6 +488,8 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     const ag = new THREE.BufferGeometry()
     ag.setAttribute('position', new THREE.Float32BufferAttribute(bk.pos, 3))
     ag.setAttribute('uv', new THREE.Float32BufferAttribute(bk.uv, 2))
+    ag.setAttribute('aRoad', new THREE.Float32BufferAttribute(bk.road, 4))
+    ag.setAttribute('aLane', new THREE.Float32BufferAttribute(bk.lane, 4))
     ag.setIndex(bk.idx)
     ag.computeVertexNormals()
     const mat = sets[cls]?.material ?? fallbackMaterial(cls)
@@ -468,6 +498,8 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     mesh.receiveShadow = true
     g.add(mesh)
   }
+  // a chunk wholly inside a junction, or skipped, has asphalt and no paint
+  if (!midx.length) return g
   const mg = new THREE.BufferGeometry()
   mg.setAttribute('position', new THREE.Float32BufferAttribute(marks, 3))
   mg.setAttribute('color', new THREE.Float32BufferAttribute(mcol, 3))
@@ -489,16 +521,16 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
 }
 
 /** The whole ribbon in one turn. Load time and a fixture hole, where nothing is driving. */
-export function roadMesh(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null): THREE.Group {
-  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt)
+export function roadMesh(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null, wear?: RoadWearFrame): THREE.Group {
+  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt, wear)
   let step = gen.next()
   while (!step.done) step = gen.next()
   return step.value
 }
 
 /** The same ribbon, yielding every quad so a branch that comes online beside the car stays inside the frame budget. */
-export async function roadMeshPaced(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string, sets: Record<string, SurfaceSet>, lift: number, twoWayAt: (s: number) => boolean, paintOff: ((x: number, z: number) => boolean) | null, kerbedAt: (s: number) => boolean, skipAt: ((s: number) => boolean) | null, budget: Budget): Promise<THREE.Group> {
-  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt)
+export async function roadMeshPaced(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string, sets: Record<string, SurfaceSet>, lift: number, twoWayAt: (s: number) => boolean, paintOff: ((x: number, z: number) => boolean) | null, kerbedAt: (s: number) => boolean, skipAt: ((s: number) => boolean) | null, budget: Budget, wear?: RoadWearFrame): Promise<THREE.Group> {
+  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt, wear)
   let step = gen.next()
   while (!step.done) {
     await budget.tick()
@@ -520,7 +552,7 @@ export function repaintMarkings(road: THREE.Object3D, centre: THREE.Color, edge:
     const attr = m.geometry.getAttribute('color') as THREE.BufferAttribute
     const arr = attr.array as Float32Array
     for (let i = 0; i < laid.length; i += 3) {
-      const yellow = laid[i + 2] < 0.6 && laid[i] > 0.6
+      const yellow = laid[i + 2] < laid[i] * 0.5
       const cc = yellow ? centre : edge
       arr[i] = cc.r
       arr[i + 1] = cc.g
@@ -1576,6 +1608,10 @@ async function serviceSurfaceCatalog(): Promise<{ sets: SurfaceEntry[] }> {
 /** Load pipelines/surfaces output: a library of variants per class, hex-tiled at real scale. */
 export async function loadSurfaceSets(base = '/surfaces/'): Promise<Record<string, SurfaceSet>> {
   const out: Record<string, SurfaceSet> = {}
+  // the road classes are described, not photographed (visuals/pavement.ts); a world that names a
+  // library material for a class still gets it, because the library's sets are loaded below by id
+  const described = T.ROAD_DESCRIBED >= 0.5 ? Object.keys(PAVE_CLASSES) : []
+  for (const name of described) out[name] = { name, metresPerTile: 1, material: pavementMaterial(name), pave: name }
   let cat: { sets: SurfaceEntry[] } = { sets: [] }
   try {
     const r = await fetch(`${base}surfaces.json`, { cache: 'no-cache' })
@@ -1604,6 +1640,7 @@ export async function loadSurfaceSets(base = '/surfaces/'): Promise<Record<strin
   const { arrayTexture } = await import('../visuals/hextile')
   const normalChunk = THREE.ShaderChunk.normal_fragment_maps.replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;', 'vec3 mapN = hexN;')
   for (const s of cat.sets) {
+    if (out[s.name]) continue
     // variant 0 stays on the material so three enables USE_MAP / USE_NORMALMAP and the uv varyings
     const mat = new THREE.MeshStandardMaterial({ map: tex(s.albedo, true), normalMap: tex(s.normal, false), normalScale: new THREE.Vector2(1.25, 1.25), roughnessMap: tex(s.roughness, false), roughness: 1, metalness: 0, side: THREE.DoubleSide })
     const variants = s.variants && s.variants.length > 1 ? s.variants : null

@@ -1,4 +1,5 @@
 // game viewer: look at what bake baked, from above and from the driver's seat.
+import { tickPavement } from './visuals/pavement'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -4941,6 +4942,7 @@ function frame() {
   }
   fpMark('map')
   tickShading()
+  tickPavement()
   followShadow()
   skyDome.tick(performance.now() / 1000)
   // the finish screen is up and its backdrop copied: the world is not drawn at all, nor its probes

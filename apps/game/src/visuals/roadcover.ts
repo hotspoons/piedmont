@@ -13,6 +13,10 @@ import { setDepthClear } from '@apex/engine/render/depth'
 /** Half-width of the mask around the eye, metres. Past this, nothing is clipped. */
 const HALF = 256
 const TEX = 2048
+/** Half-width of the ground cover (the strips, lots and walks), metres: half a metre a texel. */
+const GROUND_HALF = 512
+/** how far the eye moves before the wider ground cover is drawn again, metres */
+const GROUND_STEP = 24
 
 /**
  * Shared by every clipped material. One write here updates the trees, the grass and the terrain
@@ -36,6 +40,19 @@ export const roadClipUniforms = {
    * itself, so this default is what keeps grass blades on a hillside too.
    */
   uRoadCoverCeil: { value: 2.5 as number },
+  /**
+   * THE DETAILED GROUND, a second and wider mask. Red is the lowest height of ANY fine surface at
+   * that spot (a road, its verge strip, a car park, a walk), green the lowest HARD one (all but the
+   * verge), both relative to `uGroundRef`; an empty texel holds a height nothing reaches.
+   *
+   * The coarse terrain gives way wherever red says something finer is drawn. Sinking its vertices
+   * cannot do that: a pyramid tile's lattice is some 18 m, wider than most verges, so the chord
+   * between two sunk vertices still rises through the strip. Grass gives way to green, so a blade
+   * stops at the edge of the asphalt that was drawn, not at a polygon's idea of it.
+   */
+  uGroundCover: { value: null as THREE.Texture | null },
+  uGroundRect: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uGroundRef: { value: 0 },
 }
 
 /**
@@ -62,6 +79,29 @@ bool roadCovered(vec3 world) {
   float roadY = s - 2000.0;
   return world.y > roadY - 1.2 && world.y < roadY + uRoadCoverCeil;
 }
+// uGroundRect: the mask's west and north edge, one over its width, and 1 when it is live
+uniform sampler2D uGroundCover;
+uniform vec4 uGroundRect;
+uniform float uGroundRef;
+bool groundIn(float h, float y) { return h < 9000.0 && y > h - 1.2 && y < h + 2.5; }
+/** Inside by a texel on every side: at the rim the terrain runs on under the strip and no gap opens. */
+bool groundCovered(vec3 world) {
+  if (uGroundRect.w < 0.5) return false;
+  vec2 uv = (world.xz - uGroundRect.xy) * uGroundRect.z;
+  const float e = ${(1 / TEX).toFixed(8)};
+  if (min(uv.x, uv.y) < e || max(uv.x, uv.y) > 1.0 - e) return false;
+  float y = world.y - uGroundRef;
+  return groundIn(textureLod(uGroundCover, uv + vec2(-e, -e), 0.0).r, y)
+    && groundIn(textureLod(uGroundCover, uv + vec2(e, -e), 0.0).r, y)
+    && groundIn(textureLod(uGroundCover, uv + vec2(-e, e), 0.0).r, y)
+    && groundIn(textureLod(uGroundCover, uv + vec2(e, e), 0.0).r, y);
+}
+bool hardCovered(vec3 world) {
+  if (uGroundRect.w < 0.5) return false;
+  vec2 uv = (world.xz - uGroundRect.xy) * uGroundRect.z;
+  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return false;
+  return groundIn(textureLod(uGroundCover, uv, 0.0).g, world.y - uGroundRef);
+}
 `
 
 const ROAD_VARYING = 'varying vec3 vRoadWorld;'
@@ -75,17 +115,23 @@ const ROAD_VERTEX = /* glsl */ `
 }
 `
 const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
+const GROUND_DISCARD = 'if (roadCovered(vRoadWorld) || groundCovered(vRoadWorld)) discard;'
 
 /** Pavement, not paint and not the verge. The mask's edge is this mesh's edge. */
 function isPavement(name: string): boolean {
   return name.startsWith('road:') && name !== 'road:markings'
+}
+/** What the ground cover draws: 2 a hard surface, 1 the verge strip, 0 nothing of ours. */
+export function groundKind(name: string): 0 | 1 | 2 {
+  if (isPavement(name) || name === 'parking:surface' || name.startsWith('sidewalk:')) return 2
+  return name === 'strip' ? 1 : 0
 }
 
 /**
  * Chain the clip onto a three built-in material (terrain, bark, leaves, lollipops, rocks).
  * Custom shader materials splice {@link ROAD_CLIP_PARS} themselves and share {@link roadClipUniforms}.
  */
-export function installRoadClip(mat: THREE.Material, ceil = 80): void {
+export function installRoadClip(mat: THREE.Material, ceil = 80, ground = false): void {
   const ud = mat.userData as { roadClip?: boolean }
   if (ud.roadClip) return
   ud.roadClip = true
@@ -103,9 +149,9 @@ export function installRoadClip(mat: THREE.Material, ceil = 80): void {
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${ROAD_VERTEX}`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}\n${ROAD_CLIP_PARS}`)
-      .replace('#include <clipping_planes_fragment>', `${ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
+      .replace('#include <clipping_planes_fragment>', `${ground ? GROUND_DISCARD : ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
   }
-  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip|${ceil}`
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip|${ceil}${ground ? '|ground' : ''}`
 }
 
 /**
@@ -143,6 +189,28 @@ export class RoadCover {
   private lastX = Number.NaN
   private lastZ = Number.NaN
   private lastCount = -1
+  private ground: THREE.WebGLRenderTarget
+  private groundCam = new THREE.OrthographicCamera(-GROUND_HALF, GROUND_HALF, GROUND_HALF, -GROUND_HALF, 1, 4000)
+  /** MIN blending keeps the lowest surface of each kind, with no depth buffer to pay for */
+  private groundMats = [1, 2].map((kind) => new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, toneMapped: false, fog: false, depthTest: false, depthWrite: false,
+    transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MinEquation,
+    blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    uniforms: { uGroundRef: roadClipUniforms.uGroundRef },
+    vertexShader: /* glsl */ `
+      varying float vY;
+      uniform float uGroundRef;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vY = w.y - uGroundRef;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }
+    `,
+    fragmentShader: `varying float vY;\nvoid main() { gl_FragColor = vec4(vY, ${kind === 2 ? 'vY' : '9999.0'}, 0.0, 1.0); }`,
+  }))
+  private groundX = Number.NaN
+  private groundZ = Number.NaN
+  private groundCount = -1
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer
@@ -157,6 +225,72 @@ export class RoadCover {
     this.target.texture.generateMipmaps = false
     this.target.texture.colorSpace = THREE.NoColorSpace
     roadClipUniforms.uRoadCover.value = this.target.texture
+    // half float: it blends without an extension, and heights near the eye's are good to centimetres
+    this.ground = new THREE.WebGLRenderTarget(TEX, TEX, {
+      format: THREE.RGFormat, type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+      depthBuffer: false, stencilBuffer: false,
+    })
+    this.ground.texture.generateMipmaps = false
+    this.ground.texture.colorSpace = THREE.NoColorSpace
+    roadClipUniforms.uGroundCover.value = this.ground.texture
+  }
+
+  /** Draw every fine ground surface under `roots` into the ground cover (see `uGroundCover`). */
+  refreshGround(roots: readonly THREE.Object3D[], eye: THREE.Vector3): void {
+    let count = 0
+    for (const root of roots) root.traverseVisible((o) => { if (o instanceof THREE.Mesh && groundKind(o.name)) count++ })
+    if (count === this.groundCount && Math.hypot(eye.x - this.groundX, eye.z - this.groundZ) < GROUND_STEP) return
+    this.groundCount = count
+    this.groundX = eye.x
+    this.groundZ = eye.z
+    const rect = roadClipUniforms.uGroundRect.value
+    if (!count) { rect.w = 0; return }
+    const hidden: THREE.Object3D[] = []
+    const swapped: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = []
+    for (const root of roots) root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return
+      const kind = groundKind(o.name)
+      if (!kind) { if (o.visible) { hidden.push(o); o.visible = false } return }
+      swapped.push({ mesh: o, material: o.material })
+      o.material = this.groundMats[kind - 1]
+    })
+    this.groundCam.position.set(eye.x, eye.y + 1500, eye.z)
+    // up is SOUTH, so v grows with world z and a fragment looks itself up with no flip. That mirrors
+    // nothing: u then grows west, so the camera's own left and right are swapped to put east back.
+    this.groundCam.up.set(0, 0, 1)
+    this.groundCam.left = GROUND_HALF
+    this.groundCam.right = -GROUND_HALF
+    this.groundCam.lookAt(eye.x, eye.y, eye.z)
+    this.groundCam.updateProjectionMatrix()
+    this.groundCam.updateMatrixWorld()
+    roadClipUniforms.uGroundRef.value = Math.round(eye.y)
+    const r = this.renderer
+    const prevTarget = r.getRenderTarget()
+    const prevAlpha = r.getClearAlpha()
+    const prevColor = new THREE.Color()
+    r.getClearColor(prevColor)
+    const prevAuto = r.autoClear
+    const prevShadow = r.shadowMap.autoUpdate
+    const gl = r.getContext()
+    const prevClear = gl.getParameter(gl.COLOR_CLEAR_VALUE) as Float32Array
+    try {
+      r.shadowMap.autoUpdate = false
+      r.autoClear = false
+      r.setRenderTarget(this.ground)
+      gl.clearColor(9999, 9999, 0, 1)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      // three caches the clear colour, so a raw one has to be put back raw
+      gl.clearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3])
+      for (const root of roots) r.render(root, this.groundCam)
+      rect.set(eye.x - GROUND_HALF, eye.z - GROUND_HALF, 1 / (2 * GROUND_HALF), 1)
+    } finally {
+      r.setRenderTarget(prevTarget)
+      r.setClearColor(prevColor, prevAlpha)
+      r.autoClear = prevAuto
+      r.shadowMap.autoUpdate = prevShadow
+      for (const s of swapped) s.mesh.material = s.material
+      for (const o of hidden) o.visible = true
+    }
   }
 
   /** Draw `root`'s pavement into the mask and publish the matrix the shaders project with. */
@@ -232,6 +366,12 @@ export class RoadCover {
   dispose(): void {
     this.target.dispose()
     this.mat.dispose()
+    this.ground.dispose()
+    for (const m of this.groundMats) m.dispose()
+    if (roadClipUniforms.uGroundCover.value === this.ground.texture) {
+      roadClipUniforms.uGroundCover.value = null
+      roadClipUniforms.uGroundRect.value.w = 0
+    }
     if (roadClipUniforms.uRoadCover.value === this.target.texture) {
       roadClipUniforms.uRoadCover.value = null
       roadClipUniforms.uRoadCoverOn.value = 0

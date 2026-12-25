@@ -808,6 +808,12 @@ export let KERB_GUTTER = 0.3
 export let SHOULDER_IN = 1.2
 /** m: width of the transition strip where the surface class changes. 0 = the old hard joint. */
 export let ROAD_BLEND_M = 0.15
+// STREET (look/street) ----
+/** 1: the road classes are the described pavement (visuals/pavement.ts); 0: the texture library. World reload. */
+export let ROAD_DESCRIBED = 1
+/** how much of a road's wear is drawn: 0 stone, mottling and wheel paths; 1 patches, cracks, seams and manholes too */
+export let ROAD_WEAR = 1
+// ---- STREET
 /** m: length a lane-count change is ramped over, so an auxiliary lane tapers instead of appearing
  *  sideways in one quad. 0 = the old step. */
 export let ROAD_TAPER_M = 60
@@ -1832,6 +1838,8 @@ export let PARKING_PAINT_W = 0.12
 export let PARKING_PAINT_LIFT = 0.02
 /** how far the asphalt floats over the ground (m) */
 export let PARKING_LIFT = 0.04
+/** longest edge of a lot's triangles, metres: how closely its asphalt follows the ground */
+export let PARKING_CELL_M = 4
 /** a lot with more than this share of its interior over a carriageway is not paved, 0…1 */
 export let PARKING_ROAD_OVERLAP = 0.35
 /** below this area a lot with no aisle mapped gets no stalls at all (m²) */
@@ -2916,6 +2924,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('CULDESAC_RADIUS', () => CULDESAC_RADIUS, (v) => (CULDESAC_RADIUS = v), [0, 20], 0.5, 'turning bulb at a dead end (m); 0 = none'),
           tune('JUNCTION_CLEAR', () => JUNCTION_CLEAR, (v) => (JUNCTION_CLEAR = v), [0, 30], 0.5, 'bare asphalt radius at a junction (m)'),
           tune('SHOULDER_OUT', () => SHOULDER_OUT, (v) => (SHOULDER_OUT = v), [0, 5], 0.1),
+          tune('ROAD_DESCRIBED', () => ROAD_DESCRIBED, (v) => (ROAD_DESCRIBED = Math.round(v)), [0, 1], 1, '1 the described pavement, 0 the texture library — world reload'),
+          tune('ROAD_WEAR', () => ROAD_WEAR, (v) => (ROAD_WEAR = Math.round(v)), [0, 1], 1, 'patches, cracks, seams and manholes in the pavement shader'),
           tune('KERB_GUTTER', () => KERB_GUTTER, (v) => (KERB_GUTTER = v), [0, 1.5], 0.05, 'a kerbed street: gutter past the lane instead of a shoulder (m)'),
           tune('SHOULDER_IN', () => SHOULDER_IN, (v) => (SHOULDER_IN = v), [0, 5], 0.1),
           tune('ROAD_BLEND_M', () => ROAD_BLEND_M, (v) => (ROAD_BLEND_M = v), [0, 2], 0.05, 'transition strip where the surface class changes (m); 0 = hard joint'),

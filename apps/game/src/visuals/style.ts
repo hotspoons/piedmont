@@ -61,7 +61,7 @@ export const STYLE: Record<Style, StyleDef> = {
     // same pale cream whatever the massing picked (2026-12-07).
     walls: null,
     roofs: null,
-    paint: { centre: c(0xf2c400), edge: c(0xf2f2ee) },
+    paint: { centre: c(0xcfa034), edge: c(0xcdcdc9) } /* worn thermoplastic, 0.6 linear: the catalogue's 0.9 clipped in the sun */,
   },
   // Not Crofton. Violet and teal canopies over lilac turf, whitewash and pale stone under slate
   // and copper roofs, a peach horizon going to deep violet overhead, turquoise water you cannot
