@@ -13,6 +13,7 @@ import { injectFloodLamp, paintMaterial, retro } from '../visuals/retro'
 import { HEX_GLSL } from '../visuals/hextile'
 import type { TreeRecord } from './trees'
 
+import type { Drape } from './roadsurface'
 import * as T from '../tuning'
 import { installRoadClip } from '../visuals/roadcover'
 import { chainCompile, injectRelief, injectShade, injectWetStreak } from '../visuals/shading'
@@ -290,7 +291,9 @@ function blendFor(sets: Record<string, SurfaceSet>, from: string, to: string): T
  * quad is trimmed at a class boundary and blended across it, so a vertex-level skip would leave
  * half-quads and torn blend bands at the edge of every fixture.
  */
-function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null): Generator<void, THREE.Group, void> {
+/** the grid a ribbon is cut into where it shares its surface with another road, metres */
+const DRAPE_CELL_M = 2
+function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null, drape: Drape | null = null): Generator<void, THREE.Group, void> {
   const g = new THREE.Group()
   // one asphalt geometry per surface class, so each gets its own textured material
   const byClass: Record<string, { pos: number[]; uv: number[]; idx: number[] }> = {}
@@ -356,7 +359,36 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     const mpt = sets[cls]?.metresPerTile ?? 1
     // UVs in metres over the tile size: u across the pavement, v along the road, so the texture
     // repeats at its real scale and lane dashes stay where paint would be
-    quad(bk.pos, bk.idx, P(a.pos, sa, off - wa / 2, ya), P(a.pos, sa, off + wa / 2, ya), P(b.pos, sb, off - wb / 2, yb), P(b.pos, sb, off + wb / 2, yb), undefined, undefined,
+    // WHERE ANOTHER ROAD IS NEAR, the quad becomes a grid lying on the one surface the two share
+    // (roadsurface.ts): the side road ramps to the through road's edge, and what is well inside
+    // the through road's pavement is not drawn at all, so no two ribbons cross or fight.
+    const busy = drape !== null && (drape.busy(a.pos.x, a.pos.z, wa / 2 + Math.abs(off)) || drape.busy(b.pos.x, b.pos.z, wb / 2 + Math.abs(off)))
+    if (busy) {
+      const nx = Math.max(2, Math.ceil(Math.max(wa, wb) / DRAPE_CELL_M)), ns = Math.max(1, Math.ceil((b.s - a.s) / DRAPE_CELL_M))
+      const k0 = bk.pos.length / 3
+      const under: number[] = []
+      for (let r = 0; r <= ns; r++) {
+        const t = r / ns
+        const q = r === 0 ? a : r === ns ? b : lerpSt(a, b, t)
+        const sd = q.dir.clone().cross(UP)
+        const w = wa + (wb - wa) * t
+        for (let c = 0; c <= nx; c++) {
+          const o = off - w / 2 + (w * c) / nx
+          const x = q.pos.x + sd.x * o, z = q.pos.z + sd.z * o
+          const h = drape!.at(x, z, q.pos.y)
+          under.push(h.under)
+          // the sliver that stays under the through road's edge goes beneath it, not beside it
+          bk.pos.push(x, h.y + lift - (h.under > 0 ? Math.min(0.03, h.under * 0.1) : 0), z)
+          bk.uv.push((w * c) / nx / mpt, q.s / mpt)
+        }
+      }
+      for (let r = 0; r < ns; r++) for (let c = 0; c < nx; c++) {
+        const i0 = r * (nx + 1) + c, i2 = i0 + nx + 1
+        if (Math.min(under[i0], under[i0 + 1], under[i2], under[i2 + 1]) > 0.3) continue
+        const k = k0 + i0, m = k0 + i2
+        bk.idx.push(k, k + 1, m, k + 1, m + 1, m)
+      }
+    } else quad(bk.pos, bk.idx, P(a.pos, sa, off - wa / 2, ya), P(a.pos, sa, off + wa / 2, ya), P(b.pos, sb, off - wb / 2, yb), P(b.pos, sb, off + wb / 2, yb), undefined, undefined,
       [0, a.s / mpt, wa / mpt, a.s / mpt, 0, b.s / mpt, wb / mpt, b.s / mpt], bk.uv)
     // Paint runs over the untrimmed station interval: it sits 0.04 m above the asphalt, so it
     // crosses the blend band without a gap and without fighting it. Widths are MUTCD's: normal
@@ -384,6 +416,23 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
         if (i0) { let lo = 0, hi = 1; for (let k = 0; k < 7; k++) { const m = (lo + hi) / 2; if (inside(m)) lo = m; else hi = m } t0 = hi }
         if (i1) { let lo = 0, hi = 1; for (let k = 0; k < 7; k++) { const m = (lo + hi) / 2; if (inside(m)) hi = m; else lo = m } t1 = lo }
         if (t1 - t0 < 0.02) return
+      }
+      if (busy) {
+        // on the shared surface, in pieces no longer than the grid under them, and none of it on
+        // the through road's pavement
+        const n = Math.max(1, Math.ceil(((to.s - from.s) * (t1 - t0)) / DRAPE_CELL_M))
+        for (let k = 0; k < n; k++) {
+          const A = at(t0 + ((t1 - t0) * k) / n), B = at(t0 + ((t1 - t0) * (k + 1)) / n)
+          const V = (e: ReturnType<typeof at>, o: number) => {
+            const x = e.s.pos.x + e.sd.x * o, z = e.s.pos.z + e.sd.z * o
+            const h = drape!.at(x, z, e.s.pos.y)
+            return { p: new THREE.Vector3(x, h.y + lift + 0.02, z), under: h.under }
+          }
+          const v = [V(A, A.o - half), V(A, A.o + half), V(B, B.o - half), V(B, B.o + half)]
+          if (v.some((q) => q.under > 0)) continue
+          quad(marks, midx, v[0].p, v[1].p, v[2].p, v[3].p, col, mcol)
+        }
+        return
       }
       const A = at(t0), B = at(t1)
       const yA = A.s.pos.y + lift + 0.02, yB = B.s.pos.y + lift + 0.02
@@ -489,16 +538,16 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
 }
 
 /** The whole ribbon in one turn. Load time and a fixture hole, where nothing is driving. */
-export function roadMesh(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null): THREE.Group {
-  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt)
+export function roadMesh(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null, drape: Drape | null = null): THREE.Group {
+  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt, drape)
   let step = gen.next()
   while (!step.done) step = gen.next()
   return step.value
 }
 
 /** The same ribbon, yielding every quad so a branch that comes online beside the car stays inside the frame budget. */
-export async function roadMeshPaced(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string, sets: Record<string, SurfaceSet>, lift: number, twoWayAt: (s: number) => boolean, paintOff: ((x: number, z: number) => boolean) | null, kerbedAt: (s: number) => boolean, skipAt: ((s: number) => boolean) | null, budget: Budget): Promise<THREE.Group> {
-  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt)
+export async function roadMeshPaced(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string, sets: Record<string, SurfaceSet>, lift: number, twoWayAt: (s: number) => boolean, paintOff: ((x: number, z: number) => boolean) | null, kerbedAt: (s: number) => boolean, skipAt: ((s: number) => boolean) | null, budget: Budget, drape: Drape | null = null): Promise<THREE.Group> {
+  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt, drape)
   let step = gen.next()
   while (!step.done) {
     await budget.tick()
