@@ -31,7 +31,11 @@ describe('cars at the kerb', () => {
     expect(kerbSpots(road({ fact: { noParking: ['both'] } }), env, 0, 300)).toHaveLength(0)
     for (const c of kerbSpots(road({ fact: { noParking: ['left'] } }), env, 0, 300)) expect(c.z).toBeGreaterThan(0)
   })
-  it('leaves a subdivision street mostly clear', () => {
+  it('leaves a subdivision street mostly clear, and a through road empty', () => {
+    const through = { urban: false, highway: 'residential', len: 2318, name: 'Patuxent River Road' }
+    expect(kerbSpots(road(through), env, 0, 2318)).toHaveLength(0)
+    expect(kerbSpots(road({ ...through, len: 800 }), env, 0, 800)).toHaveLength(0)
+    expect(kerbSpots(road({ ...through, len: 800, name: 'Eton Way' }), env, 0, 800).length).toBeGreaterThan(0)
     expect(kerbSpots(road({ urban: false, highway: 'residential' }), env, 0, 300).length).toBeLessThan(12)
   })
   it('draws one level at a time, coarser with distance, and none out of sight', () => {
