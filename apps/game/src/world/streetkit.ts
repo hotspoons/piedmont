@@ -48,6 +48,18 @@ function ball(r: number, c: THREE.Color, dx: number, dy: number, dz: number): TH
   g.translate(dx, dy, dz)
   return paint(g, c)
 }
+/** a profile of [radius, height] turned about the post */
+function turned(profile: [number, number][], c: THREE.Color, seg = 14): THREE.BufferGeometry {
+  return paint(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), seg), c)
+}
+/** a short cylinder on its side, `at` along its own axis and y up */
+function lying(r: number, len: number, c: THREE.Color, axis: 'x' | 'z', at: number, y: number): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(r, r, len, 12)
+  if (axis === 'x') g.rotateZ(Math.PI / 2)
+  else g.rotateX(Math.PI / 2)
+  g.translate(axis === 'x' ? at : 0, y, axis === 'z' ? at : 0)
+  return paint(g, c)
+}
 function paint(g: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry {
   const n = g.getAttribute('position').count
   const col = new Float32Array(n * 3)
@@ -71,6 +83,9 @@ const BLUE = new THREE.Color(0x1f3f8a)
 const STONE = new THREE.Color(0xa8a49a)
 const BRONZE = new THREE.Color(0x5a4a2a)
 const BROWN = new THREE.Color(0x4a3222)
+const WHITE = new THREE.Color(0xd8d8d2)
+const NAVY = new THREE.Color(0x1c2748)
+const CAP = new THREE.Color(0xb9bcbd)
 const GLOBE = new THREE.Color(0xfff2d0)
 
 /** the kit's geometries, built once per page; the foot at the origin, facing −Z, metres */
@@ -84,30 +99,68 @@ function shapes(): { solid: Record<string, THREE.BufferGeometry>; glow: Record<s
   // a Washington-style post lamp: a fluted pole, a collar, a globe on top (the globe glows)
   solid.lamp = globeLamp().solid
   glow.lamp = globeLamp().glass
-  // a park bench: two cast ends, slats, a back
+  // a park bench: cast ends with arms, seat slats, a leaning back of four slats
   solid.bench = merge([
-    box(1.8, 0.05, 0.45, WOOD, 0, 0.42, 0), box(1.8, 0.4, 0.04, WOOD, 0, 0.5, 0.2),
-    box(0.06, 0.45, 0.45, IRON, -0.85, 0, 0), box(0.06, 0.45, 0.45, IRON, 0.85, 0, 0),
-    box(0.06, 0.45, 0.05, IRON, -0.85, 0.45, 0.2), box(0.06, 0.45, 0.05, IRON, 0.85, 0.45, 0.2),
+    ...[-0.19, -0.095, 0, 0.095].map((z) => box(1.8, 0.03, 0.075, WOOD, 0, 0.42, z)),
+    ...[0, 1, 2, 3].map((k) => box(1.8, 0.075, 0.025, WOOD, 0, 0.5 + k * 0.1, 0.17 + k * 0.025)),
+    ...[-0.82, 0.82].flatMap((x) => [
+      box(0.045, 0.42, 0.045, IRON, x, 0, -0.2), box(0.045, 0.9, 0.045, IRON, x, 0, 0.2), box(0.045, 0.03, 0.44, IRON, x, 0.39, 0),
+      box(0.05, 0.03, 0.44, IRON, x, 0.64, 0), box(0.045, 0.24, 0.03, IRON, x, 0.42, -0.2),
+    ]),
   ])
-  solid.bin = merge([cyl(0.3, 0.9, PAINT_GREEN, 0, 0, 0, 10), cyl(0.32, 0.06, IRON, 0, 0.9, 0, 10)])
-  solid.hydrant = merge([cyl(0.13, 0.72, RED, 0, 0, 0, 10), ball(0.15, RED, 0, 0.76, 0), cyl(0.07, 0.14, RED, 0.18, 0.45, 0, 6), cyl(0.07, 0.14, RED, -0.18, 0.45, 0, 6), cyl(0.2, 0.06, RED, 0, 0.2, 0, 10)])
-  solid.bollard = merge([cyl(0.09, 0.95, IRON, 0, 0, 0, 10), ball(0.1, IRON, 0, 0.97, 0)])
-  // an inverted-U rack: two posts and a bar
-  solid.bike_rack = merge([cyl(0.025, 0.8, STEEL, -0.4, 0, 0, 6), cyl(0.025, 0.8, STEEL, 0.4, 0, 0, 6), (() => { const g = new THREE.CylinderGeometry(0.025, 0.025, 0.85, 6); g.rotateZ(Math.PI / 2); g.translate(0, 0.8, 0); return paint(g, STEEL) })()])
-  solid.post_box = merge([box(0.6, 1.1, 0.55, BLUE, 0, 0.2, 0), box(0.62, 0.1, 0.57, BLUE, 0, 1.3, 0), box(0.5, 0.2, 0.5, IRON, 0, 0, 0)])
-  solid.bus_stop = merge([cyl(0.04, 2.8, STEEL, 0, 0, 0, 6), box(0.55, 0.35, 0.03, BLUE, 0, 2.4, 0)])
+  // a slatted litter bin: steel straps round a dark liner, a rolled rim, a domed lid with its mouth
+  solid.bin = merge([
+    cyl(0.25, 0.86, IRON, 0, 0.06, 0, 14), cyl(0.2, 0.06, IRON, 0, 0, 0, 14), turned([[0.32, 0.9], [0.33, 0.93], [0.31, 0.96], [0.24, 1.03], [0.12, 1.06], [0.12, 1.0]], PAINT_GREEN, 18),
+    ...Array.from({ length: 18 }, (_, k) => { const g = box(0.055, 0.84, 0.012, PAINT_GREEN, 0, 0.07, -0.29); g.rotateY((k / 18) * Math.PI * 2); return g }),
+  ])
+  // a dry-barrel hydrant: flange, barrel, bonnet and operating nut, the pumper cap toward the road, a hose cap each side
+  solid.hydrant = merge([
+    turned([[0.17, 0], [0.17, 0.05], [0.115, 0.05], [0.1, 0.09], [0.1, 0.5], [0.135, 0.52], [0.135, 0.56], [0.12, 0.6], [0.085, 0.67], [0.035, 0.71], [0.03, 0.71], [0.03, 0.77], [0, 0.77]], RED, 16),
+    lying(0.075, 0.1, RED, 'z', -0.14, 0.4), lying(0.085, 0.05, CAP, 'z', -0.2, 0.4),
+    ...[-1, 1].flatMap((k) => [lying(0.05, 0.08, RED, 'x', k * 0.13, 0.42), lying(0.058, 0.045, CAP, 'x', k * 0.18, 0.42)]),
+  ])
+  solid.bollard = merge([turned([[0.11, 0], [0.11, 0.08], [0.075, 0.12], [0.07, 0.8], [0.09, 0.82], [0.09, 0.86], [0.07, 0.88], [0.08, 0.94], [0.05, 1.0], [0, 1.02]], IRON, 14)])
+  // an inverted-U rack, one bent pipe on two plates
+  {
+    const bend = new THREE.CatmullRomCurve3([[-0.38, 0], [-0.38, 0.6], [-0.3, 0.78], [-0.12, 0.85], [0.12, 0.85], [0.3, 0.78], [0.38, 0.6], [0.38, 0]].map(([x, y]) => new THREE.Vector3(x, y, 0)))
+    solid.bike_rack = merge([paint(new THREE.TubeGeometry(bend, 24, 0.026, 8), STEEL), cyl(0.07, 0.012, STEEL, -0.38, 0, 0, 10), cyl(0.07, 0.012, STEEL, 0.38, 0, 0, 10)])
+  }
+  // the blue collection box: four legs, a body with a rounded top, the pull-down door
+  {
+    const top = new THREE.CylinderGeometry(0.27, 0.27, 0.62, 16, 1, false, 0, Math.PI)
+    top.rotateZ(Math.PI / 2)
+    top.translate(0, 1.0, 0)
+    solid.post_box = merge([
+      box(0.62, 0.86, 0.54, BLUE, 0, 0.14, 0), paint(top, BLUE), box(0.46, 0.05, 0.03, STEEL, 0, 1.02, -0.27), box(0.4, 0.2, 0.012, WHITE, 0, 0.62, -0.272),
+      ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => box(0.06, 0.16, 0.06, BLUE, x * 0.27, 0, z * 0.23)),
+    ])
+  }
+  // a bus stop flag: post, a two-tone plate with thickness, the timetable case at eye height
+  solid.bus_stop = merge([
+    cyl(0.035, 2.8, STEEL, 0, 0, 0, 8), box(0.46, 0.2, 0.025, WHITE, 0.2, 2.18, 0), box(0.46, 0.34, 0.025, BLUE, 0.2, 2.38, 0), box(0.3, 0.06, 0.03, WHITE, 0.2, 2.52, 0),
+    box(0.24, 0.16, 0.03, WHITE, 0.2, 2.44, 0.0), box(0.3, 0.5, 0.04, IRON, 0, 1.25, -0.03), box(0.25, 0.44, 0.012, WHITE, 0, 1.28, -0.055),
+  ])
   // a Metro entrance: the stairwell's two walls and the brown pylon beside it (its cap glows)
   solid.subway_entrance = merge([
     box(0.12, 1.0, 3.2, STONE, -0.95, 0, 0), box(0.12, 1.0, 3.2, STONE, 0.95, 0, 0), box(1.8, 0.02, 3.2, IRON, 0, 0, 0),
     box(0.35, 2.9, 0.35, BROWN, 1.4, 0, 1.9),
   ])
   glow.subway_entrance = box(0.36, 0.3, 0.36, GLOBE, 1.4, 2.9, 1.9)
-  solid.flagpole = merge([cyl(0.06, 9, STEEL, 0, 0, 0, 8, 0.035), ball(0.08, STEEL, 0, 9.05, 0), box(1.5, 0.9, 0.02, RED, 0.78, 7.9, 0)])
+  // the stars and stripes, thirteen of them, hanging still
+  solid.flagpole = merge([
+    cyl(0.16, 0.12, STONE, 0, 0, 0, 14), cyl(0.06, 9, STEEL, 0, 0, 0, 10, 0.035), ball(0.08, BRONZE, 0, 9.05, 0),
+    ...Array.from({ length: 13 }, (_, k) => box(k > 5 ? 0.9 : 1.5, 0.9 / 13, 0.015, k % 2 ? WHITE : RED, k > 5 ? 1.09 : 0.79, 7.9 + (k * 0.9) / 13, 0)),
+    box(0.6, (0.9 * 7) / 13, 0.016, NAVY, 0.34, 7.9 + (0.9 * 6) / 13, 0),
+  ])
   solid.statue = merge([box(1.2, 1.0, 1.2, STONE), cyl(0.3, 1.8, BRONZE, 0, 1.0, 0, 8, 0.22), ball(0.16, BRONZE, 0, 2.95, 0)])
   solid.fountain = merge([cyl(2.0, 0.6, STONE, 0, 0, 0, 16), cyl(1.85, 0.02, new THREE.Color(0x4a7a8a), 0, 0.5, 0, 16), cyl(0.25, 1.4, STONE, 0, 0, 0, 8), cyl(0.7, 0.12, STONE, 0, 1.3, 0, 12)])
-  solid.cabinet = box(0.7, 1.5, 0.5, STEEL)
-  solid.meter = merge([cyl(0.03, 1.3, STEEL, 0, 0, 0, 6), box(0.18, 0.3, 0.1, STEEL, 0, 1.2, 0)])
+  // a controller cabinet on its pad: two doors, their gap, the handle, a vent
+  solid.cabinet = merge([
+    box(0.95, 0.1, 0.7, STONE), box(0.76, 1.4, 0.48, STEEL, 0, 0.1, 0), box(0.8, 0.04, 0.54, STEEL, 0, 1.5, 0), box(0.68, 1.26, 0.02, STEEL, 0, 0.17, -0.245),
+    box(0.012, 1.26, 0.022, IRON, 0, 0.17, -0.246), box(0.03, 0.14, 0.05, IRON, 0.07, 0.8, -0.26), ...[0, 1, 2, 3].map((k) => box(0.22, 0.012, 0.024, IRON, -0.18, 0.3 + k * 0.035, -0.247)),
+  ])
+  // a parking meter: the pipe, the housing with its domed window
+  solid.meter = merge([cyl(0.03, 1.15, STEEL, 0, 0, 0, 8), cyl(0.045, 0.06, IRON, 0, 1.12, 0, 10), box(0.17, 0.2, 0.1, IRON, 0, 1.18, 0), lying(0.085, 0.1, IRON, 'z', 0, 1.38), lying(0.06, 0.106, STEEL, 'z', 0, 1.39), box(0.1, 0.05, 0.106, STEEL, 0, 1.24, 0)])
   for (const g of [...Object.values(solid), ...Object.values(glow)]) g.computeBoundingSphere()
   SHAPES = solid
   GLOWS = glow

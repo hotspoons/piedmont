@@ -111,7 +111,11 @@ vec4 fpOffice(vec2 p, vec3 d, float storey, float id, float lit, float px) {
   float desk = step(h.y, 1.05 + 0.25 * winHash2(vec2(floor(h.x / 0.9), id + 5.0))) * 0.55;
   vec3 c = mix(mix(vec3(0.20, 0.19, 0.18), vec3(0.62), up), mix(wallC, vec3(0.13, 0.13, 0.14), desk), back);
   c += vec3(1.0, 0.97, 0.9) * lamp * up * (1.0 - back) * mix(0.25, 3.0, lit);
-  float fall = 1.0 / (1.0 + h.z * mix(0.55, 0.10, lit));
+  // after dark every tenant has their own idea of white, and half of them have gone home
+  float who = winHash(id * 1.9 + 11.0 + floor(p.x / 7.0) * 0.61);
+  vec3 lampC = who > 0.72 ? vec3(1.0, 0.72, 0.42) : who > 0.35 ? vec3(1.0, 0.90, 0.74) : vec3(0.82, 0.92, 1.0);
+  c *= mix(vec3(1.0), lampC * mix(0.35, 1.15, fract(who * 7.0)), lit * uWindowNight);
+  float fall = 1.0 / (1.0 + h.z * mix(0.55, 0.22, lit));
   return vec4(c * fall, lit * mix(0.55, 1.0, back));
 }
 vec3 fpN = vec3(0.0);
@@ -304,7 +308,7 @@ if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5 && vFStyle.x < 7.5) 
       shade *= nearby;
     }
 #endif
-    float litFloor = step(1.0 - uWindowLitShare, winHash(floorIdx * 5.3 + seed * 77.0 + floor(bay / 6.0) * 3.0));
+    float litFloor = step(1.0 - uWindowLitShare, winHash(floorIdx * 5.3 + seed * 77.0 + floor(bay / 4.0) * 3.0));
     float litRoom = step(1.0 - uWindowLitShare, cellId);
     float gone = smoothstep(130.0, 260.0, dist);         // past this a room is a tone
     if (kind == 7) {
@@ -362,7 +366,7 @@ if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5 && vFStyle.x < 7.5) 
       float day = 1.0 - uWindowNight;
       vec3 seen = room.rgb * tint * (shop ? 0.6 : 0.24);
       seen = mix(seen, tint * 0.10, spandrel);
-      glow = room.rgb * tint * room.a * (1.0 - spandrel) * (uWindowNight * uWindowGain * (shop ? 1.5 : 1.1) + day * (shop ? 0.22 : 0.05));
+      glow = room.rgb * tint * room.a * (1.0 - spandrel) * (uWindowNight * uWindowGain * (shop ? 1.3 : 0.62) + day * (shop ? 0.22 : 0.05));
       seen *= 1.0 - 0.55 * shade;
       inside = mix(seen, frame * (1.0 - 0.5 * shade), bar);
       glow *= 1.0 - bar;

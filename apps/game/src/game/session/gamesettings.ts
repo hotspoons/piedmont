@@ -145,7 +145,7 @@ export interface GameSettingsData {
   /** the interface the player chose in the Escape menu; null = the deployment's default */
   ui: UiMode | null
   /** Display ▸ Detail: how much geometry traffic, the car and props draw with (game/session/detail.ts) */
-  detail: Detail
+  detail: Detail | 'auto'
 }
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
@@ -175,7 +175,7 @@ export const DEFAULT_SETTINGS: GameSettingsData = {
   ui: null,
   mapExpand: false,
   mapHeading: false,
-  detail: 'ultra',
+  detail: 'auto',
 }
 
 export class GameSettings extends SettingsStore<GameSettingsData> {

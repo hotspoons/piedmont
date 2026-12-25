@@ -1998,6 +1998,8 @@ export let WINDOW_ROOMS = 1
 export let FACADE_PROC = 1
 export let FACADE_PROC_MIN_H = 11
 /** the share of rooms with a light on at night, 0 … 1 */
+/** the names of shops and offices over their doors (world/shopsigns.ts) */
+export let SHOP_SIGNS = 1
 export let WINDOW_LIT_SHARE = 0.35
 /** how bright the lit windows are at night (the glazed towers' cells and the rooms alike) */
 export let WINDOW_LIGHTS = 1
@@ -2933,6 +2935,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('WINDOW_ROOMS', () => WINDOW_ROOMS, (v) => (WINDOW_ROOMS = Math.round(v)), [0, 1], 1, 'a parallax room behind every dressing window (floor, ceiling, back wall, curtains). 0 = flat panes'),
           tune('FACADE_PROC', () => FACADE_PROC, (v) => (FACADE_PROC = Math.round(v)), [0, 1], 1, 'procedural facades on the tall buildings: bays, storeys, storefronts, cornices and rooms, over the wall’s own colour or brick'),
           tune('FACADE_PROC_MIN_H', () => FACADE_PROC_MIN_H, (v) => (FACADE_PROC_MIN_H = v), [4, 40], 1, 'buildings at least this tall (m) get the procedural facade; shorter ones keep the dressing kit. Reload to re-dress'),
+          tune('SHOP_SIGNS', () => SHOP_SIGNS, (v) => (SHOP_SIGNS = Math.round(v)), [0, 1], 1, 'the names of shops and offices on their buildings, from the map. Reload to rebuild'),
           tune('WINDOW_LIT_SHARE', () => WINDOW_LIT_SHARE, (v) => (WINDOW_LIT_SHARE = v), [0, 1], 0.05, 'the share of windows lit at night'),
           tune('WINDOW_LIGHTS', () => WINDOW_LIGHTS, (v) => (WINDOW_LIGHTS = v), [0, 4], 0.1, 'how bright the lit windows are at night; 0 turns them off'),
           tune('BUILDING_FACADES', () => BUILDING_FACADES, (v) => (BUILDING_FACADES = v), [0, 1], 1, 'walls and roofs from each building class\u2019s texture pool (Assets \u2192 Buildings); 0 is the flat palette'),

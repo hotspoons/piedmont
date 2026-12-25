@@ -213,7 +213,8 @@ function tint(g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
 }
 
 /**
- * One signal head: a dark housing with three lenses on its −Z face.
+ * One signal head: three sections in a dark housing on a black backplate with its reflective yellow
+ * edge (MUTCD 4D.12), a tunnel visor over each lens.
  *
  * The lenses are flat discs rather than spheres on purpose. A head is 0.3 m of plastic seen from
  * fifty metres; what the eye reads is three circles in a row on a dark rectangle, and a sphere
@@ -221,21 +222,38 @@ function tint(g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
  */
 function headGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const housing = new THREE.BoxGeometry(0.36, 1.0, 0.3)
-  parts.push(tint(housing, 0x23282c))
-  const visor = new THREE.BoxGeometry(0.4, 0.06, 0.12)
-  visor.translate(0, 0.52, -0.12)
-  parts.push(tint(visor, 0x1a1e21))
+  const block = (w: number, h: number, d: number, y: number, z: number, hex: number) => {
+    const g = new THREE.BoxGeometry(w, h, d)
+    g.translate(0, y, z)
+    parts.push(tint(g, hex))
+  }
+  block(0.66, 1.36, 0.012, 0, -0.02, 0xd8a800)
+  block(0.56, 1.26, 0.012, 0, -0.03, 0x121314)
   const LENS = [
-    { y: 0.3, hex: 0x5a1a16 }, // unlit red: the colour a dark lens actually is, not a bright one
-    { y: 0.0, hex: 0x5c4a16 },
-    { y: -0.3, hex: 0x16401f },
+    { y: SIGNAL_LENS_Y[0], hex: 0x5a1a16 }, // unlit red: the colour a dark lens actually is, not a bright one
+    { y: SIGNAL_LENS_Y[1], hex: 0x5c4a16 },
+    { y: SIGNAL_LENS_Y[2], hex: 0x16401f },
   ]
   for (const l of LENS) {
-    const lens = new THREE.CircleGeometry(0.12, 12)
+    block(0.32, 0.29, 0.26, l.y, -0.02, 0x191b1d)
+    const lens = new THREE.CircleGeometry(0.12, 16)
     lens.rotateY(Math.PI) // face −Z
     lens.translate(0, l.y, -0.152)
     parts.push(tint(lens, l.hex))
+    // the tunnel: three quarters of a tube, open below, seen from inside as well as out
+    for (const r of [0.138, 0.134]) {
+      const v = new THREE.CylinderGeometry(r, r, 0.22, 14, 1, true, -Math.PI * 0.78, Math.PI * 1.56)
+      v.rotateX(Math.PI / 2)
+      v.rotateZ(Math.PI)
+      if (r < 0.138) { // the inside wall
+        const ix = v.index!
+        for (let i = 0; i < ix.count; i += 3) { const t = ix.getX(i); ix.setX(i, ix.getX(i + 1)); ix.setX(i + 1, t) }
+        const n = v.getAttribute('normal')
+        for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i))
+      }
+      v.translate(0, l.y, -0.26)
+      parts.push(tint(v, 0x121314))
+    }
   }
   return merge(parts)
 }
@@ -252,21 +270,21 @@ function headGeometry(): THREE.BufferGeometry {
 function mastGeometry(lanes: number, arm: number, side: number): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
   const H = T.FURNITURE_SIGNAL_HEIGHT
-  const pole = new THREE.CylinderGeometry(0.11, 0.15, H, 8)
+  const pole = new THREE.CylinderGeometry(0.11, 0.16, H, 14)
   pole.translate(0, H / 2, 0)
-  parts.push(tint(pole, 0x4c5358))
+  parts.push(tint(pole, 0x8b8f91))
   const base = new THREE.CylinderGeometry(0.26, 0.3, 0.35, 8)
   base.translate(0, 0.17, 0)
   parts.push(tint(base, 0x9a9a95))
   // the arm: a shallow taper out over the road, with a brace back to the pole
-  const armGeo = new THREE.CylinderGeometry(0.06, 0.1, arm, 6)
+  const armGeo = new THREE.CylinderGeometry(side > 0 ? 0.055 : 0.1, side > 0 ? 0.1 : 0.055, arm, 12)
   armGeo.rotateZ(-Math.PI / 2)
   armGeo.translate((side * arm) / 2, H - 0.25, 0)
-  parts.push(tint(armGeo, 0x4c5358))
+  parts.push(tint(armGeo, 0x8b8f91))
   const brace = new THREE.CylinderGeometry(0.04, 0.04, Math.hypot(arm * 0.55, 1.3), 5)
   brace.rotateZ(-side * Math.atan2(arm * 0.55, 1.3))
   brace.translate(side * arm * 0.27, H - 0.9, 0)
-  parts.push(tint(brace, 0x4c5358))
+  parts.push(tint(brace, 0x8b8f91))
   // a head per lane, hung under the arm and spread across it
   const head = headGeometry()
   const n = Math.max(1, Math.min(lanes, 6))

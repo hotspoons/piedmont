@@ -6,7 +6,7 @@
 //
 //   a city street          a Washington globe every 20 m, sides taking turns, so 40 m apart on each; a wide one gets cobra heads
 //   a suburban arterial    timber poles down one side with their wires, a sodium cobra on every other
-//   a subdivision street   one lantern at each corner
+//   a subdivision street   one lantern at each corner, a letter box where a drive comes out
 //
 // Every lamp is a drawn luminaire AND an entry in visuals/lightgrid.ts at the same point. The glass
 // glows with the windows' night level, the light with the grid's; both follow the same night.
@@ -154,6 +154,21 @@ function transformer(): THREE.BufferGeometry {
   return (canGeo ??= join([cyl(0.24, 0.24, 7.95, 8.85, CAN, 12, -0.42, 0), cyl(0.25, 0.12, 8.85, 8.95, CAN, 12, -0.42, 0), cyl(0.04, 0.03, 8.95, 9.2, PORCELAIN, 6, -0.5, 0), box(0.2, 0.5, 0.06, -0.18, 8.4, 0, STEEL)]))
 }
 
+let boxGeo: THREE.BufferGeometry | null = null
+/** a kerbside letter box on its timber post, the door toward the road (+X), the flag down */
+function letterBox(): THREE.BufferGeometry {
+  if (boxGeo) return boxGeo
+  const top = new THREE.CylinderGeometry(0.085, 0.085, 0.48, 12, 1, false, 0, Math.PI)
+  top.rotateX(Math.PI / 2); top.rotateZ(Math.PI / 2); top.rotateY(Math.PI / 2)
+  top.translate(0.1, 1.17, 0)
+  boxGeo = join([
+    box(0.09, 1.02, 0.09, 0, 0.51, 0, WOOD), box(0.42, 0.04, 0.14, 0.08, 1.03, 0, WOOD), box(0.48, 0.12, 0.17, 0.1, 1.11, 0, CAN), paint(top, CAN),
+    box(0.012, 0.13, 0.13, 0.345, 1.12, 0, STEEL), box(0.03, 0.02, 0.05, 0.36, 1.18, 0, IRON), box(0.16, 0.025, 0.008, 0.02, 1.15, 0.09, [0.45, 0.03, 0.02]),
+  ])
+  return boxGeo
+}
+const BOX_TINTS = [[1, 1, 1], [0.09, 0.09, 0.1], [0.09, 0.09, 0.1], [2.2, 2.2, 2.1]]
+
 let solidMat: THREE.MeshStandardMaterial | null = null, glassMat: THREE.MeshStandardMaterial | null = null, wireMat: THREE.LineBasicMaterial | null = null
 const solidMaterial = () => (solidMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.15 }))
 /** glass that is grey by day and burns in its own colour at night */
@@ -174,7 +189,7 @@ function glassMaterial(): THREE.MeshStandardMaterial {
 export const globeLamp = () => lampShapes().globe
 
 interface Spot { x: number; y: number; z: number; ry: number; s: number }
-export interface Roadside { group: THREE.Group; lamps: Lamp[]; counts: { lamps: number; poles: number } }
+export interface Roadside { group: THREE.Group; lamps: Lamp[]; counts: { lamps: number; poles: number; boxes: number } }
 
 /** Everything due along [s0, s1) of a road. */
 export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1: number): Roadside {
@@ -267,11 +282,34 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
     each(plan.gap, plan.gap * (0.3 + 0.4 * seed), (s, n) => light(plan.kind, stand(s, n % 2 ? 1 : -1, back, 0.45), plan.gap * 0.55))
   }
 
+  // --- a letter box where a drive comes out onto a subdivision's street ---
+  const boxes: Spot[] = []
+  if (town && !r.urban && LOCAL.has(r.highway ?? '')) {
+    for (const side of [-1, 1]) {
+      let from = -1
+      for (let s = Math.max(1, s0 - 9); s < Math.min(r.len - 1, s1); s++) {
+        const { pos, dir } = r.at(s)
+        const l = Math.hypot(dir.x, dir.z) || 1, o = r.off(s) + side * (r.half(s) + 2)
+        const paved = env.edge(pos.x - (dir.z / l) * o, pos.z + (dir.x / l) * o) < 0
+        if (paved && from < 0) from = s
+        if (paved || from < 0) continue
+        // a drive is two to eight metres of pavement across the verge; wider is a street
+        const wide = s - from
+        const drive = wide >= 2 && wide <= 8 && from > Math.max(1, s0 - 9) && s >= s0 && !r.junctions.some((j) => Math.abs(j - s) < 14)
+        from = -1
+        if (!drive || hash01(`${r.id}:box:${side}:${s}`) > 0.85) continue
+        const p = stand(s + 0.8, side, 0.35, 0.3)
+        if (p) boxes.push(p)
+      }
+    }
+  }
+
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3()
-  const many = (geo: THREE.BufferGeometry, mat: THREE.Material, at: Spot[], name: string, shadow: boolean) => {
+  const many = (geo: THREE.BufferGeometry, mat: THREE.Material, at: Spot[], name: string, shadow: boolean, tints?: number[][]) => {
     if (!at.length) return
     const im = new THREE.InstancedMesh(geo, mat, at.length)
     at.forEach((p, i) => im.setMatrixAt(i, m4.compose(v.set(p.x, p.y, p.z), q.setFromAxisAngle(up, p.ry), one)))
+    if (tints) at.forEach((p, i) => { const c = tints[Math.floor(hash01(`${r.id}:${p.s}:tint`) * tints.length)]; im.setColorAt(i, new THREE.Color(c[0], c[1], c[2])) })
     im.instanceMatrix.needsUpdate = true
     im.computeBoundingSphere()
     im.name = name
@@ -287,5 +325,6 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
   }
   many(utilityPole(), solidMaterial(), poles, 'furniture:utility', true)
   many(transformer(), solidMaterial(), cans, 'roadside:can:face', true)
-  return { group, lamps, counts: { lamps: lamps.length, poles: poles.length } }
+  many(letterBox(), solidMaterial(), boxes, 'furniture:letterbox', true, BOX_TINTS)
+  return { group, lamps, counts: { lamps: lamps.length, poles: poles.length, boxes: boxes.length } }
 }

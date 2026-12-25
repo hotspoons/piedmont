@@ -59,3 +59,13 @@ describe('what a sign says', () => {
     expect(speedLimit(undefined, 'primary', true)).toBe(25)
   })
 })
+
+describe('a letter box at a drive', () => {
+  it('stands one beside each drive of a subdivision street, off the asphalt, and none at a side street', () => {
+    // a 4 m drive at s = 100 on +z, a 12 m street at s = 200
+    const edge = (x: number, z: number) => Math.min(Math.abs(z) - 4, z > 0 ? Math.abs(x - 100) - 2 : 99, z > 0 ? Math.abs(x - 200) - 6 : 99)
+    const boxes = [1, 2, 3, 4, 5, 6].map((k) => buildRoadside(road({ id: `r${k}`, highway: 'residential', half: () => 4 }), env({ edge }), 0, 400).counts.boxes)
+    expect(Math.max(...boxes)).toBe(1)
+    expect(boxes.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(3)
+  })
+})
