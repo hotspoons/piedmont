@@ -31,8 +31,7 @@ quarter of the terrain vertices, 4k imagery, fewer near trees); touch devices ge
 | `src/site.ts` | the manifest types, height decoding (RGB-encoded PNGs) |
 | `src/scene.ts` | terrain, horizon, canopy blanket, spine overlay, structures — one `Site` per load |
 | `src/props.ts` | stand-ins: road mesh split by surface class with real-scale UVs, lollipop trees, overpass piers, surface texture sets |
-| `src/trees.ts` | near-field procedural trees (ez-tree) with seasonal leaf tint/density, re-assigned around the eye |
-| `src/impostors.ts` | far trees: the same models baked to an 8-yaw atlas, one camera-facing quad per tree, toggled per tree as the near set moves |
+| `src/flora/`, `src/world/trees.ts` | plants: the generator, the species, far cards, undergrowth and the year ([docs/dev/flora.md](../../docs/dev/flora.md)) |
 | `src/grass.ts` | instanced grass/weed blades in a ring around the eye, on open ground off the pavement, mown near the shoulder |
 | `src/hextile.ts` | stochastic hex tiling over a texture-array library, for the pavement |
 | `src/season.ts` | the four-season palette: leaf tints and densities, grass ramp, ground tint, sky and fog |
@@ -72,6 +71,5 @@ grounding, and shoots it with and without the layer. Phones get a move pad (hold
 - The renderer uses a **logarithmic depth buffer**; any custom `ShaderMaterial` must include `common`, `logdepthbuf_pars_*` and `logdepthbuf_*` or it silently fails every depth test (the grass was invisible for an hour over this).
 - `UniformsUtils.merge` cannot clone a render-target texture; attach it after the merge.
 - After rendering to a render target with sub-viewports, restore viewport and scissor or the main view draws into a corner.
-- Under `InstancedMesh`, ez-tree's leaf material (custom wind shader) draws nothing; a plain material with the same texture does.
 - Per-frame rebuilds of tens of thousands of instance matrices stall a phone for a second; keep instance slots static and toggle with `addUpdateRange`.
 - **One surface, one height function.** Every bug of the form "green stuff on the road", "ribbons on the embankment", "the car shakes" has been two meshes modelling the same ground at different samplings (horizon vs near DEM; strip vs terrain; strip's stepped pavement vs the spline road). The rule: the carriageway spline is the road height, the strip is the only ground within 40 m of it, the horizon exists only outside the near DEM footprint. Reproduce with a stance and isolate by hiding layers before changing anything.

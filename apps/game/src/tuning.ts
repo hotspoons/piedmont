@@ -633,33 +633,13 @@ export let SFX_GUN_GAIN = 0.35
  * in the worst case that was found; the F6 trees tab has all of it.
  */
 export let TREE_NEAR_RADIUS = 220
-/** the band just outside that radius over which the impostor card dissolves away, so a tree does
- *  not pop from card to model in one frame. 0 disables the fade (the old hard switch). */
-export let TREE_FADE_M = 30
-/** instanced models per variant in the near field (5 variants) */
-export let TREE_NEAR_CAPACITY = 90
-/**
- * Beyond this distance a near tree wears its far canopy: a few big leaves rather than many small.
- *
- * Measured on Rich's machine, 2026-09-29: the full canopies of 700 near trees were the difference
- * between 44 fps and the display's 60, and the branches were not (see `trees.ts` buildVariant).
- */
-// OFF BY DEFAULT (past any near radius). Measured on Rich's machine the same night it was built:
-// leaf LOD at 1000, 90 and 0 m gave the same frame time, because a far tree is small on screen
-// and fill is what costs — and the few big leaves read as lollipops beside the real trees
-// (Rich, 2026-09-30: "I am still seeing both lollipop and regular trees"). The knob stays for
-// experiments; the look does not.
-export let TREE_LEAF_LOD_M = 400
-/** the far canopy's share of the leaves, and how much bigger each one is */
-export let TREE_FAR_LEAF_SHARE = 0.3
-export let TREE_FAR_LEAF_SIZE = 1.9
 /**
  * W3b — LEAF TRANSLUCENCY (visuals/leaves.ts): looking against the light a leaf glows with what it
  * lets through (Barré-Brisebois & Bouchard). LEAF_TRANS is the strength (0 off), LEAF_TRANS_POWER
  * how tight the glow sits round the sun, LEAF_TRANS_DISTORT how far the light bends along the
  * leaf's normal. Live: the uniforms are shared by every leaf program.
  */
-export let LEAF_TRANS = 1
+export let LEAF_TRANS = 0.6
 export let LEAF_TRANS_POWER = 3
 export let LEAF_TRANS_DISTORT = 0.25
 /**
@@ -670,13 +650,11 @@ export let LEAF_TRANS_DISTORT = 0.25
  * counts `TREE_CONE_PENALTY` times further away than it is, so the near budget goes to what is on
  * screen and the trees behind you are impostors until you turn round. 180 is the old circle. The
  * default is wider than the widest view (a 2560-wide window at the 60° vertical FOV sees about
- * 48° either side) by enough that a turn smaller than `TREE_REFRESH_TURN` cannot show the edge.
+ * 48° either side) by enough that an ordinary turn cannot show the edge.
  */
 export let TREE_CONE_DEG = 80
 /** how much further a tree outside the cone counts, as a multiple of its distance (0 = no cone) */
 export let TREE_CONE_PENALTY = 3
-/** the near set is refilled once the camera has turned this far (rad) */
-export let TREE_REFRESH_TURN = 0.22
 /**
  * ATTENUATOR for the dynamic near-tree budget — the "r/l" adjustment (radius and per-species
  * capacity) that `world/treebudget.ts` makes from the tree count around the eye.
@@ -715,17 +693,6 @@ export let TREE_SIMPLE = 0
  * shows the crown meshes and hides the cards and the models. Settings → Display → Trees sets both.
  */
 export let TREE_LOLLIPOP = 0
-/** impostor cards lie flat above this view pitch (rad) */
-export let IMPOSTOR_FLAT_PITCH = 0.62
-/**
- * Far tree cards are baked under a dimmer sun than the live models, so the same tree reads dark
- * once it swaps to a card. This is that gap, and only the cards see it.
- */
-export let IMPOSTOR_LIGHT = 1.65
-/** hue shift of a far card, degrees. 0 keeps the bake. */
-export let IMPOSTOR_HUE = 0
-/** colour gain of a far card. 1 is the bake, 0 is grey, above 1 pushes the green. */
-export let IMPOSTOR_COLOR = 1
 /**
  * Half-size of the shadow map around the camera, in metres, and how far past the eye an extra
  * tree caster is allowed. The near models cast inside it; cards or an invisible canopy take the
@@ -742,16 +709,6 @@ export let GI_RADIUS = 3
 export let GI_BOUNCE = 1
 /** 1 = impostor cards beyond the modelled trees cast a shadow. */
 export let SHADOW_CARDS = 1
-/** 1 = an invisible crown casts instead of the card, for the same trees. It wins over the cards. */
-export let SHADOW_CANOPY = 0
-/**
- * How far the canopy shadows reach, in metres, measured from the eye. Casters start where the
- * high-resolution trees stop, so the two shadows do not stack. While the canopy is on, the shadow
- * map grows to this distance.
- */
-export let SHADOW_CANOPY_REACH = 400
-/** invisible crown size as a fraction of the tree's height. */
-export let SHADOW_CANOPY_SCALE = 0.75
 
 // --- LOD shape ----------------------------------------------------------------------------------
 /** how much farther a thing BEHIND the view counts than one ahead (0 = circle, 1 = behind counts double) */
@@ -1254,14 +1211,12 @@ export let TREE_ROAD_CLEAR_M = 4.5
  * the planter asks the OSM footprints as well as the canopy. Negative turns the mask off.
  */
 export let TREE_BUILDING_CLEAR_M = 1
-// --- shape: multipliers over the ez-tree preset each archetype starts from (species.ts
-// optionsFor). A change regrows the variants, which is ~100 ms, so the panel debounces it.
+// --- shape: multipliers over the form each species starts from (flora/catalog.ts). A change regrows the variants, which is ~100 ms, so the panel debounces it.
 export let TREE_LEAF_COUNT = 1
 export let TREE_LEAF_SIZE = 1
 export let TREE_CROWN_SPREAD = 1
 export let TREE_BRANCH_COUNT = 1
 export let TREE_GNARLINESS = 1
-export let TREE_TAPER = 1
 export let TREE_TRUNK_RADIUS = 1
 /**
  * Sections and segments per branch. 0 hides the models and leaves every tree as an impostor
@@ -1275,6 +1230,8 @@ export let TREE_SPECIES_LIMIT = 6
 /** the plants between the trees (flora/undergrowth.ts): share of the full amount, and ms a frame to lay them out */
 export let UNDERGROWTH = 1
 export let UNDERGROWTH_MS = 1.5
+/** 1 = trees and ground cover follow the true date all year; 0 = from 2 November to 31 March they keep the look of 22 October (flora/phenology.ts) */
+export let WINTER_TREES = 0
 export let TREE_PLANT_RADIUS_M = 1400
 export let TREE_REPLANT_M = 350
 /**
@@ -2520,9 +2477,6 @@ export const TUNE_TABS: TuneTab[] = [
           tune('GI_RADIUS', () => GI_RADIUS, (v) => (GI_RADIUS = v), [0.5, 12], 0.25, 'how far (m) a surface looks for its neighbours, growing with distance'),
           tune('GI_BOUNCE', () => GI_BOUNCE, (v) => (GI_BOUNCE = v), [0, 3], 0.05, 'how strongly lit surfaces light the ones beside them; 0 leaves only the occlusion'),
           tune('SHADOW_CARDS', () => SHADOW_CARDS, (v) => (SHADOW_CARDS = v), [0, 1], 1, 'impostor cards past the high-resolution trees cast a shadow. They do not cover the models'),
-          tune('SHADOW_CANOPY', () => SHADOW_CANOPY, (v) => (SHADOW_CANOPY = v), [0, 1], 1, 'an invisible crown casts instead of the card, past the high-resolution trees. On, this replaces the cards'),
-          tune('SHADOW_CANOPY_REACH', () => SHADOW_CANOPY_REACH, (v) => (SHADOW_CANOPY_REACH = v), [40, 1200], 10, 'how far the canopy shadows reach (m), starting where the high-resolution trees stop. Longer covers more of the road and softens the map while the canopy is on'),
-          tune('SHADOW_CANOPY_SCALE', () => SHADOW_CANOPY_SCALE, (v) => (SHADOW_CANOPY_SCALE = v), [0.3, 1.8], 0.05, 'invisible crown size, as a fraction of the tree height'),
           tune('REFLECT', () => REFLECT, (v) => (REFLECT = v), [0, 4], 0.05, 'environment-map reflections on paint, glass and water'),
           tune('CAR_SHINE', () => CAR_SHINE, (v) => (CAR_SHINE = v), [0, 3], 0.05, 'clearcoat on the cars'),
           tune('CAR_CHROME', () => CAR_CHROME, (v) => (CAR_CHROME = v), [0, 1], 0.05, 'push the fleet to a chrome mirror: 0 is each car\u2019s own finish, 1 is all-mirror (best with CAR_PROBES on)'),
@@ -2728,13 +2682,8 @@ export const TUNE_TABS: TuneTab[] = [
         collapsed: false,
         keys: [
           tune('TREE_NEAR_RADIUS', () => TREE_NEAR_RADIUS, (v) => (TREE_NEAR_RADIUS = v), [30, 600], 5, 'the impostor line, in metres. High-resolution trees inside it, cards past it'),
-          tune('TREE_FADE_M', () => TREE_FADE_M, (v) => (TREE_FADE_M = v), [0, 120], 1, 'metres where the card dissolves off the model. 0 is a hard line'),
           tune('TREE_CONE_DEG', () => TREE_CONE_DEG, (v) => (TREE_CONE_DEG = v), [20, 180], 5, 'cone angle: degrees either side of the view that stay high resolution. 180 is a full circle'),
           tune('TREE_CONE_PENALTY', () => TREE_CONE_PENALTY, (v) => (TREE_CONE_PENALTY = v), [0, 10], 0.25, 'how hard that cone cuts. Higher sends trees outside the angle back to cards'),
-          tune('TREE_NEAR_CAPACITY', () => TREE_NEAR_CAPACITY, (v) => (TREE_NEAR_CAPACITY = v), [10, 500], 5, 'models per species. In a thick wood this, not the radius, is what ends the high-res line'),
-          tune('IMPOSTOR_LIGHT', () => IMPOSTOR_LIGHT, (v) => (IMPOSTOR_LIGHT = v), [0, 6], 0.05, 'brightness of the far tree cards'),
-          tune('IMPOSTOR_COLOR', () => IMPOSTOR_COLOR, (v) => (IMPOSTOR_COLOR = v), [0, 3], 0.05, 'saturation of the far tree cards. 1 is the bake, 0 is grey, above 1 pushes the colour'),
-          tune('IMPOSTOR_HUE', () => IMPOSTOR_HUE, (v) => (IMPOSTOR_HUE = v), [-60, 60], 1, 'hue of the far tree cards, degrees'),
         ],
       },
       {
@@ -2752,6 +2701,7 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         keys: [
           tune('UNDERGROWTH', () => UNDERGROWTH, (v) => (UNDERGROWTH = v), [0, 2], 0.05, 'shrubs, ferns, saplings, tall grass, flowers and fallen leaves: share of the full amount. 0 = none'),
+          tune('WINTER_TREES', () => WINTER_TREES, (v) => (WINTER_TREES = Math.round(v)), [0, 1], 1, 'winter trees: 1 = bare trees and dry grass when the date says so; 0 = keep late October colours from November to late April'),
           tune('UNDERGROWTH_MS', () => UNDERGROWTH_MS, (v) => (UNDERGROWTH_MS = v), [0.2, 8], 0.1, 'ms a frame spent laying them out ahead of the car'),
           tune('TREE_CELL_M', () => TREE_CELL_M, (v) => (TREE_CELL_M = v), [3, 24], 0.5, 'metres between candidate trees — the density, and it no longer depends on how big the site is'),
           tune('TREE_MIN_H', () => TREE_MIN_H, (v) => (TREE_MIN_H = v), [1, 14], 0.5, 'canopy height (m) that counts as a tree; lower plants the scrub the CHM sees'),
@@ -2776,7 +2726,6 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TREE_CROWN_SPREAD', () => TREE_CROWN_SPREAD, (v) => (TREE_CROWN_SPREAD = v), [0.3, 2.5], 0.05, 'branch length away from the trunk — a columnar tree or a spreading one'),
           tune('TREE_BRANCH_COUNT', () => TREE_BRANCH_COUNT, (v) => (TREE_BRANCH_COUNT = v), [0.2, 3], 0.05, 'children per branch level'),
           tune('TREE_GNARLINESS', () => TREE_GNARLINESS, (v) => (TREE_GNARLINESS = v), [0, 4], 0.05, 'how much a branch wanders as it grows'),
-          tune('TREE_TAPER', () => TREE_TAPER, (v) => (TREE_TAPER = v), [0.3, 1.4], 0.02, 'how fast a branch thins along its length'),
           tune('TREE_TRUNK_RADIUS', () => TREE_TRUNK_RADIUS, (v) => (TREE_TRUNK_RADIUS = v), [0.3, 3], 0.05, 'trunk thickness'),
           tune('TREE_DETAIL', () => TREE_DETAIL, (v) => (TREE_DETAIL = v), [0, 1], 0.05, '0 = impostor cards only, no 3D trees. Above that, sections and segments per branch'),
         ],
@@ -2846,16 +2795,11 @@ export const TUNE_TABS: TuneTab[] = [
       {
         title: 'trees',
         keys: [
-          tune('TREE_LEAF_LOD_M', () => TREE_LEAF_LOD_M, (v) => (TREE_LEAF_LOD_M = v), [0, 400], 5, 'beyond this a near tree wears the cheap far canopy (m)'),
-          tune('TREE_FAR_LEAF_SHARE', () => TREE_FAR_LEAF_SHARE, (v) => (TREE_FAR_LEAF_SHARE = v), [0.05, 1], 0.05, 'far canopy: share of the leaves (rebuild)'),
-          tune('TREE_FAR_LEAF_SIZE', () => TREE_FAR_LEAF_SIZE, (v) => (TREE_FAR_LEAF_SIZE = v), [1, 4], 0.1, 'far canopy: leaf size multiplier (rebuild)'),
           tune('LEAF_TRANS', () => LEAF_TRANS, (v) => { LEAF_TRANS = v; leafTrans.value = v }, [0, 3], 0.05, 'leaf translucency: how much a backlit leaf glows with the light through it (0 off)'),
           tune('LEAF_TRANS_POWER', () => LEAF_TRANS_POWER, (v) => { LEAF_TRANS_POWER = v; leafTransPower.value = v }, [1, 12], 0.5, 'leaf translucency: how tightly the glow sits round the sun (higher = narrower)'),
           tune('LEAF_TRANS_DISTORT', () => LEAF_TRANS_DISTORT, (v) => { LEAF_TRANS_DISTORT = v; leafTransDistort.value = v }, [0, 1], 0.05, 'leaf translucency: how far the light bends along the leaf normal'),
-          tune('TREE_REFRESH_TURN', () => TREE_REFRESH_TURN, (v) => (TREE_REFRESH_TURN = v), [0.05, 1.5], 0.01, 'refill the near set after turning this far (rad)'),
           tune('TREE_SIMPLE', () => TREE_SIMPLE, (v) => (TREE_SIMPLE = v), [0, 1], 1, '1 = impostor cards everywhere — no procedural models at all'),
           tune('TREE_LOLLIPOP', () => TREE_LOLLIPOP, (v) => (TREE_LOLLIPOP = v), [0, 1], 1, '1 = the editor’s lollipop trees instead of models and cards'),
-          tune('IMPOSTOR_FLAT_PITCH', () => IMPOSTOR_FLAT_PITCH, (v) => (IMPOSTOR_FLAT_PITCH = v), [0.2, 1.5], 0.02, 'cards lie flat above this view pitch (rad)'),
         ],
       },
     ],

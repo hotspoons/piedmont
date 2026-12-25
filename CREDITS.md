@@ -45,7 +45,7 @@ redistribute it, and minified CSS is output, not a derivative work.
 dev-only dependency used by the asset pipelines and the asset service — it is never linked
 into the game, and never present in a deployed bundle.
 
-The built game contains our own code, three.js, postprocessing, ez-tree,
+The built game contains our own code, three.js, postprocessing, a fork of ez-tree's generator,
 the inlined Heroicons path data, and the engine simulator's WebAssembly module.
 
 ### The engine simulator
