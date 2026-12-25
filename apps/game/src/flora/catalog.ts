@@ -31,8 +31,8 @@ const F = (f: Partial<TreeForm> & Pick<TreeForm, 'height' | 'trunk' | 'crown' | 
   base: 0.2, fork: 0.4, limbs: 11, angle: [68, 25], lift: 0.35, gnarl: 1, subs: 6, subLength: 0.48, cards: 2600, hang: 0.15, flare: 0.5, buttress: 0.4, ...f,
 })
 
-const GREY_BROWN: Colours['wood'] = [0x2a2520, 0x8a8074, 0x9a9286]
-const PALE_ASH: Colours['wood'] = [0x35302a, 0xa39b8d, 0xb5aea0]
+const GREY_BROWN: Colours['wood'] = [0x2a241e, 0x7c7063, 0x8c8273]
+const PALE_ASH: Colours['wood'] = [0x332c25, 0x91877a, 0xa1988a]
 
 const S = (s: Species) => s
 
@@ -44,7 +44,7 @@ export const SPECIES: Species[] = [
   S({ id: 'red-oak', after: 'northern and southern red oak, scarlet oak (Quercus rubra and kin)', leaf: 'oak', evergreen: false, bark: 'furrowed',
     form: F({ height: 25, trunk: 0.45, crown: 8, profile: 'round', base: 0.24, fork: 0.5, limbs: 12, angle: [66, 24], gnarl: 0.9, cards: 3000 }),
     twig: { kind: 'broad', shape: 'redoak', card: 0.8, leaf: 0.19, count: 15, spread: 52, droop: 0.25 },
-    colours: { leaf: [0x2c4a1e, 0x385a27, 0x4b6d32, 0x62823f], autumn: [0x3d5a24, 0x51682b, 0x78692e, 0x8f4a2b], wood: [0x231f1b, 0x7b7268, 0x91897d] } }),
+    colours: { leaf: [0x2c4a1e, 0x385a27, 0x4b6d32, 0x62823f], autumn: [0x3d5a24, 0x51682b, 0x78692e, 0x8f4a2b], wood: [0x231e19, 0x6e6458, 0x82786b] } }),
   S({ id: 'willow-oak', after: 'willow oak (Quercus phellos), pin oak: the mid-Atlantic street oak', leaf: 'oak', evergreen: false, bark: 'furrowed', noForest: true,
     form: F({ height: 18, trunk: 0.36, crown: 6.5, profile: 'round', base: 0.2, fork: 0.85, limbs: 20, angle: [88, 26], lift: 0.1, gnarl: 0.7, subs: 7, cards: 2800 }),
     twig: { kind: 'broad', shape: 'lanceolate', card: 0.6, leaf: 0.11, count: 80, spread: 42, droop: 0.1 },
@@ -52,11 +52,11 @@ export const SPECIES: Species[] = [
   S({ id: 'tulip-poplar', after: 'tulip poplar (Liriodendron tulipifera)', leaf: 'aspen', evergreen: false, bark: 'furrowed',
     form: F({ height: 30, trunk: 0.48, crown: 6.6, profile: 'column', base: 0.27, fork: 0.92, limbs: 22, angle: [70, 28], lift: 0.45, gnarl: 0.55, subs: 6, cards: 2900, flare: 0.4, buttress: 0.2 }),
     twig: { kind: 'broad', shape: 'tulip', card: 0.78, leaf: 0.145, count: 17, spread: 66, droop: 0.45 },
-    colours: { leaf: [0x3c5f24, 0x4c742d, 0x64893a, 0x7fa04c], autumn: [0x5b7a2e, 0x828b32, 0xb79c36, 0xa9782f], wood: [0x322d28, 0x968d81, 0xa79f93] } }),
+    colours: { leaf: [0x3c5f24, 0x4c742d, 0x64893a, 0x7fa04c], autumn: [0x5b7a2e, 0x828b32, 0xb79c36, 0xa9782f], wood: [0x302a24, 0x857a6c, 0x958b7d] } }),
   S({ id: 'red-maple', after: 'red maple (Acer rubrum)', leaf: 'ash', evergreen: false, bark: 'shallow',
     form: F({ height: 19, trunk: 0.32, crown: 6, profile: 'round', base: 0.2, fork: 0.42, limbs: 13, angle: [56, 20], lift: 0.6, gnarl: 0.8, cards: 2800 }),
     twig: { kind: 'broad', shape: 'maple', card: 0.66, leaf: 0.105, count: 20, spread: 58, opposite: true, droop: 0.25 },
-    colours: { leaf: [0x36521f, 0x456529, 0x5b7a37, 0x79924b], autumn: [0x5d7030, 0x8d8233, 0xb06431, 0x9c3a2b], spring: [0x8a5a3c, 0x93803f, 0x9aa04a, 0xb06a4a], wood: [0x37332f, 0x8f8a82, 0xa9a59c] } }),
+    colours: { leaf: [0x36521f, 0x456529, 0x5b7a37, 0x79924b], autumn: [0x5d7030, 0x8d8233, 0xb06431, 0x9c3a2b], spring: [0x8a5a3c, 0x93803f, 0x9aa04a, 0xb06a4a], wood: [0x35302a, 0x807870, 0x989085] } }),
   S({ id: 'sweetgum', after: 'sweetgum (Liquidambar styraciflua)', leaf: 'ash', evergreen: false, bark: 'furrowed',
     form: F({ height: 24, trunk: 0.36, crown: 5.2, profile: 'cone', base: 0.2, fork: 0.95, limbs: 24, angle: [72, 34], lift: 0.4, gnarl: 0.6, cards: 2700 }),
     twig: { kind: 'broad', shape: 'sweetgum', card: 0.68, leaf: 0.12, count: 18, spread: 62, droop: 0.35 },

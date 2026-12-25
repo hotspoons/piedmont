@@ -17,13 +17,15 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
 import { DITHER_GLSL, LOD_GLSL, noteShadowBox } from './lodmath'
 import { PALETTE_GLSL } from './palette'
-import { plantGBuffer, plantUniforms, type PlantMaterials } from './plantmaterial'
+import { plantGBuffer, plantUniforms, STAND_GLSL, STAND_LIGHT_GLSL, type PlantMaterials } from './plantmaterial'
 import type { Plant } from './treegen'
 import { Uploads } from '../assets/uploads'
 
 export interface ImpostorSource { plant: Plant; materials: PlantMaterials; row: number }
 
 const YAWS = 8
+/** how deep in a wood a tree stands rides in the fraction of its row number */
+const STAND_PACK = 0.9
 const ELEV = [0, 35, 70].map((d) => (d * Math.PI) / 180)
 export const MAX_VARIANTS = 32
 /** shadow boxes wider than this, metres, are cast into by cards alone */
@@ -163,13 +165,16 @@ export class PlantImpostors {
       varying vec4 vView;     // yaw in cells, elevation ring, blend to the next, instance yaw
       varying vec3 vImpUp;
       varying vec3 vImpFwd;
+      varying float vStand;
       ${LOD_GLSL}
+      ${STAND_GLSL}
       vec3 impostorPoint(out float gone) {
         vec3 org = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         float s = instanceMatrix[1].y;
         float h = plantHash(org.xz);
         float share = fadeShare(aInst.w);
-        vec4 sh = uShape[int(aInst.x + 0.5)];
+        float row = floor(aInst.x);
+        vec4 sh = uShape[int(row)];
         float d = distance(uLodEye.xz, org.xz);
         // at the edge of the planted world a tree shrinks away, each at its own distance
         float edge = 1.0 - smoothstep(uFarEdge * (0.84 + 0.08 * h), uFarEdge * (0.92 + 0.08 * h), d);
@@ -189,7 +194,8 @@ export class PlantImpostors {
         float lo = min(1.0, floor(ring));
         float f = smoothstep(0.3, 0.75, ring - lo);
         vView = vec4((atan(to.x, to.z) - aInst.y) * ${(YAWS / (Math.PI * 2)).toFixed(6)}, lo, f, aInst.y);
-        vImp = vec4(aInst.x, h, share, sh.x * s);
+        vStand = standAt((aInst.x - row) * ${(1 / STAND_PACK).toFixed(4)}, (sh.y + position.y * sh.x) / sh.z);
+        vImp = vec4(row, h, share, sh.x * s);
         vQuad = position.xy;
         vImpUp = up;
         vImpFwd = to;
@@ -219,7 +225,8 @@ export class PlantImpostors {
           uniform sampler2D uImpMain; uniform sampler2D uImpAux; uniform float uRows; uniform float uCellPx;
           uniform vec4 uShape[${MAX_VARIANTS}];
           uniform float uPlantOcc; uniform float uPlantTurn; uniform vec4 uImpMatch; uniform float uImpThin;
-          varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld;
+          varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld; varying float vStand;
+          ${STAND_LIGHT_GLSL}
           float leafThin = 0.0;
           vec3 impNormal; float impSky; float impDepth; float impShade;
           ${PALETTE_GLSL}
@@ -267,6 +274,11 @@ export class PlantImpostors {
           // size of leaves, each a texel or so out of place, and it keeps the ragged edge of a crown
           float big = 1.0 - smoothstep(0.55, 1.15, max(dq.x, dq.y));
           if (big > 0.0) {
+            // leaves only: a trunk cut into pieces is a picket fence
+            vec4 what = textureLod(uImpMain, cellUv(vImp.x, vView.y, mod(floor(vView.x + 0.5), ${YAWS.toFixed(1)}), vq), 1.5);
+            big *= smoothstep(0.35, 0.75, what.b / max(what.a, 0.02));
+          }
+          if (big > 0.0) {
             vec2 leafAt = mat2(0.82, -0.57, 0.57, 0.82) * vQuad * vImp.w * 6.5;
             leafAt.x += 0.5 * floor(leafAt.y);
             vec3 h3 = fract(vec3(floor(leafAt).xyx) * vec3(0.1031, 0.1030, 0.0973) + vImp.y);
@@ -289,7 +301,9 @@ export class PlantImpostors {
             impSample(vView.y + 1.0, y0 + 1.0, yf * vView.z, vq, lod, m, a, n);
           }
           // averaging thins a crown with distance; the threshold falls to keep its area
-          diffuseColor.a = clamp(m.a * (uImpMatch.w + 0.22 * min(lod, 5.0)), 0.0, 1.0);
+          // and a stem narrower than a texel must not fall under it, or a trunk comes and goes up its length
+          float leafy = m.b / max(m.a, 1e-3);
+          diffuseColor.a = clamp(m.a * mix(1.0 + 0.45 * min(lod, 4.0), uImpMatch.w + 0.22 * min(lod, 5.0), leafy), 0.0, 1.0);
           if (diffuseColor.a < 0.3) discard;
           float inv = 1.0 / max(m.a, 1e-3);
           vec3 f = clamp(m.rgb * inv, 0.0, 1.0);
@@ -310,8 +324,8 @@ export class PlantImpostors {
         .replace('#include <aomap_fragment>', /* glsl */ `
           // leaf against leaf: the drawn shade says which leaves of a spray lie under the others
           float lit = smoothstep(uImpMatch.y, uImpMatch.z, impSky + (impShade - 0.6) * 0.9);
-          reflectedLight.indirectDiffuse *= mix(1.0, (0.3 + 0.7 * impSky) * mix(uImpMatch.x, 1.0, lit), uPlantOcc);
-          reflectedLight.directDiffuse *= mix(1.0, lit, uPlantOcc);
+          reflectedLight.indirectDiffuse *= mix(1.0, (0.3 + 0.7 * impSky) * mix(uImpMatch.x, 1.0, lit), uPlantOcc) * standSky(vStand);
+          reflectedLight.directDiffuse *= mix(1.0, lit, uPlantOcc) * standSun(vStand);
         `)
     }
     return mat
@@ -444,15 +458,15 @@ export class PlantImpostors {
   /** the scale that brings variant v to height h */
   scaleFor(v: number, h: number): number { return h / (this.heights[v] || 1) }
 
-  set(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number) {
+  set(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number, stand = 0) {
     const s = this.scaleFor(variant, h), a = this.mesh.instanceMatrix.array as Float32Array, o = i * 16
     a.fill(0, o, o + 16)
     a[o] = a[o + 5] = a[o + 10] = s
     a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1
-    this.aInst.setXYZW(i, variant, yaw, wide, this.stamps[i])
+    this.aInst.setXYZW(i, variant + stand * STAND_PACK, yaw, wide, this.stamps[i])
   }
-  place(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number) {
-    this.set(i, x, y, z, h, variant, yaw, wide)
+  place(i: number, x: number, y: number, z: number, h: number, variant: number, yaw: number, wide: number, stand = 0) {
+    this.set(i, x, y, z, h, variant, yaw, wide, stand)
     // both buffers go up on the same draw, so one set of books answers for both
     if (this.uploads.shouldRegister()) this.aInst.addUpdateRange(i * 4, 4)
     this.touch(i)
