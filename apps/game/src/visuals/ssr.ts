@@ -11,8 +11,8 @@
 //      half resolution, writing how reflective each pixel is (puddles.ts: the same field the road
 //      shader darkens by), the roughness under the water and the view-space depth
 //   2. the march: a full-screen pass at the same half resolution, reading the frame's colour and
-//      depth; the surface normal comes from the depth's own derivatives (a road is flat at the
-//      scale of a pixel), so no normal buffer is drawn. A hit is refined by bisection
+//      depth, off a level surface (standing water is), so no normal buffer is drawn. A hit is
+//      refined by bisection
 //   3. the composite: the reflection added to the frame where the mask says so, faded by the
 //      roughness, and only where the mask's depth agrees with the frame's (a car standing on the
 //      road is drawn over the road, not reflected through)
@@ -47,6 +47,7 @@ const MARCH_FRAG = /* glsl */ `
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
 uniform sampler2D tMask;
+uniform vec3 uUp;          // straight up, in view space
 uniform vec2 uProj;        // projectionMatrix[0][0], [1][1]
 uniform float uNear;
 uniform float uFar;
@@ -77,17 +78,9 @@ void main() {
   float z0 = viewZAt(vUv);
   if (z0 > -0.1 || z0 < -uFar * 0.9) { gl_FragColor = vec4(0.0); return; }
   vec3 p0 = viewPosAt(vUv, z0);
-  // the surface normal from the depth's own slope: the pavement is flat at the scale of a pixel
-  vec2 px = 1.0 / uResolution;
-  vec3 pr = viewPosAt(vUv + vec2(px.x, 0.0), viewZAt(vUv + vec2(px.x, 0.0)));
-  vec3 pu = viewPosAt(vUv + vec2(0.0, px.y), viewZAt(vUv + vec2(0.0, px.y)));
-  vec3 pl = viewPosAt(vUv - vec2(px.x, 0.0), viewZAt(vUv - vec2(px.x, 0.0)));
-  vec3 pd = viewPosAt(vUv - vec2(0.0, px.y), viewZAt(vUv - vec2(0.0, px.y)));
-  // the shorter difference on each axis, so a depth edge beside the pixel does not tilt it
-  vec3 dx = length(pr - p0) < length(p0 - pl) ? pr - p0 : p0 - pl;
-  vec3 dy = length(pu - p0) < length(p0 - pd) ? pu - p0 : p0 - pd;
-  vec3 n = normalize(cross(dx, dy));
-  if (dot(n, -p0) < 0.0) n = -n;
+  // water lies level, whatever the road under it does; the depth's own slope is noise at this scale, and a
+  // ray thrown off it finds the pool it came from
+  vec3 n = uUp;
   vec3 v = normalize(p0);
   vec3 r = reflect(v, n);
   // a ray that comes back toward the camera (the pavement seen from well above) has nothing in
@@ -98,11 +91,15 @@ void main() {
   float stepN = float(uSteps);
   float jitter = ign(gl_FragCoord.xy + fract(uTime) * 61.0);
   float first = 0.25 + 0.75 * jitter;
-  float t = uMaxDist * first * first / (stepN * stepN);
+  // clear of the road it leaves before it looks for anything
+  float t = 0.25 + uMaxDist * first * first / (stepN * stepN);
   float tPrev = 0.0;
   vec2 hitUv = vec2(-1.0);
   float hitT = 0.0;
   bool hit = false;
+  // where the ray went in behind something and has not come out: a wall it cannot be shown to touch
+  vec2 lostUv = vec2(-1.0);
+  float lostT = 0.0;
   for (int i = 0; i < 64; i++) {
     if (i >= uSteps) break;
     vec3 p = p0 + r * t;
@@ -111,7 +108,7 @@ void main() {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
     float sz = viewZAt(uv);
     float dz = sz - p.z; // > 0: the ray is behind what the frame shows here
-    if (dz > 0.0 && dz < uThickness + t * 0.03 + (t - tPrev) * 0.5) {
+    if (dz > 0.02 && dz < uThickness + t * 0.03 + (t - tPrev) * 0.5) {
       // bisect between the last miss and this hit
       float a = tPrev, b = t;
       for (int k = 0; k < 5; k++) {
@@ -126,10 +123,14 @@ void main() {
       hit = true;
       break;
     }
+    if (dz <= 0.02) lostUv = vec2(-1.0);
+    else if (lostUv.x < 0.0) { lostUv = uv; lostT = t; }
     tPrev = t;
     float kth = (float(i) + 1.0 + first) / stepN;
-    t = uMaxDist * kth * kth;
+    t = 0.25 + uMaxDist * kth * kth;
   }
+  // it is behind it still, so that is what stands there; without it the sky would shine through the wall
+  if (!hit && lostUv.x >= 0.0) { hit = true; hitUv = lostUv; hitT = lostT; }
   if (!hit) { gl_FragColor = vec4(0.0); return; }
   // fade at the screen's edge (the reflection would run off the frame) and with distance along the ray
   vec2 edge = smoothstep(vec2(0.0), vec2(0.08), hitUv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - hitUv);
@@ -223,7 +224,7 @@ export class SSRPass extends Pass {
       name: 'ssr-march',
       uniforms: {
         tColor: { value: null }, tDepth: { value: null }, tMask: { value: this.maskTarget.texture },
-        uProj: { value: new THREE.Vector2(1, 1) }, uNear: { value: 0.5 }, uFar: { value: 1000 },
+        uUp: { value: new THREE.Vector3(0, 1, 0) }, uProj: { value: new THREE.Vector2(1, 1) }, uNear: { value: 0.5 }, uFar: { value: 1000 },
         uResolution: { value: new THREE.Vector2(1, 1) }, uMaxDist: { value: 40 }, uThickness: { value: 0.6 }, uSteps: { value: 24 }, uTime: { value: 0 },
       },
       vertexShader: VERT,
@@ -284,12 +285,16 @@ export class SSRPass extends Pass {
     this.maskCamera.layers.set(SSR_LAYER)
     renderer.shadowMap.autoUpdate = false
     this.scene.overrideMaterial = this.maskMaterial
+    // the sky's colour behind the road is not a mask: everything that is not pavement reflects nothing
+    const prevBackground = this.scene.background
+    this.scene.background = null
     renderer.setRenderTarget(this.maskTarget)
     renderer.setClearColor(0x000000, 0)
     renderer.autoClear = true
     renderer.clear()
     renderer.render(this.scene, this.maskCamera)
     this.scene.overrideMaterial = prevOverride
+    this.scene.background = prevBackground
     renderer.shadowMap.autoUpdate = prevShadow
 
     // 2. the march
@@ -298,6 +303,7 @@ export class SSRPass extends Pass {
     mu.tColor.value = readBuffer.texture
     mu.tDepth.value = depth
     ;(mu.uProj.value as THREE.Vector2).set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5])
+    ;(mu.uUp.value as THREE.Vector3).set(0, 1, 0).transformDirection(camera.matrixWorldInverse)
     mu.uNear.value = camera.near
     mu.uFar.value = camera.far
     ;(mu.uResolution.value as THREE.Vector2).set(this.maskTarget.width, this.maskTarget.height)

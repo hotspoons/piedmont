@@ -193,3 +193,16 @@ differences from the code defaults are stored); a level can apply a named preset
   [specs/SPIKE-water-gerstner.md](specs/SPIKE-water-gerstner.md),
   [specs/PLAN-GRADE-SEPARATION-RENDER.md](specs/PLAN-GRADE-SEPARATION-RENDER.md),
   [specs/PLAN-SPLAT-ROUTES.md](specs/PLAN-SPLAT-ROUTES.md).
+
+## The low sun, and water in the street
+
+After slop-newyork (mrdoob, MIT; see CREDITS.md). All of it hangs on the sun's height (`lowSun` in main.ts): nothing
+is fixed to an hour, and there is none of it with the sun high, at night or under cloud.
+
+- `visuals/filmcurve.ts`: the grade, cool shade against warm light (`LOW_SUN_GRADE`).
+- `visuals/aerialfog.ts`: the air between here and the end of the street, lit toward the sun (`LOW_SUN_AIR`).
+- A world opens at an hour of its own with `look.time` in its `tuning.json`, a level with `defaults.time`: `"17:40"`, or
+  by the sun, `"sunset-45m"`, which is the same light in June and in December.
+- `visuals/puddles.ts` and `visuals/ssr.ts`: standing water after rain, or always with Display > Puddles all the time
+  (`PUDDLES_ALWAYS`). What a ray finds takes the place of the sky in the pool. The mask's depth is metres AHEAD, positive,
+  and the scene's background must not be drawn into it: either mistake loses every reflection and nothing says so.

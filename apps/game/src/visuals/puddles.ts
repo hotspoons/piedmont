@@ -172,7 +172,8 @@ export function puddleMaskMaterial(): THREE.ShaderMaterial {
         float fres = puddleFresnel(dot(normalize(vViewPosition), upV));
         float refl = puddleReflectivity(m, fres);
         float rough = puddleRoughness(0.92, m);
-        gl_FragColor = vec4(refl, rough, -vViewPosition.z, 1.0);
+        // metres ahead, as the composite (ssr.ts) has the frame: with the sign turned it threw every reflection away
+        gl_FragColor = vec4(refl, rough, vViewPosition.z, 1.0);
       }
     `,
   })

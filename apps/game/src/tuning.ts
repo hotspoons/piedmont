@@ -100,7 +100,7 @@ export let WET_REFLECT = 1.8
  */
 export let PUDDLES = 0
 /** the same with Display ▸ Puddles all the time switched on */
-export let PUDDLES_ALWAYS = 0.4
+export let PUDDLES_ALWAYS = 0.55
 /** how fast the pools drain once the rain stops, per second (the wet film dries at WEATHER_DRY_RATE; pools last longer) */
 export let PUDDLE_DRY_RATE = 0.0015
 /** metres: scales the puddle field — larger pools above 1, more and smaller below */
