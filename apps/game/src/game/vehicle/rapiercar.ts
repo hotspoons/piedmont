@@ -34,6 +34,15 @@ const q = { x: 0, y: 0, z: 0, w: 1 }
 const v3 = { x: 0, y: 0, z: 0 }
 const drop = new THREE.Vector3()
 
+/**
+ * A car nobody is driving stays where it is. Put down on a 7 % grade with nobody at the pedals it
+ * rolled off on its own, left the road at the first bend and was in the trees half a minute later,
+ * while its driver was looking at the view. A touch of any pedal lets it go; so does a shove, since
+ * past walking pace it is coasting and not standing.
+ */
+export const standing = (i: CarInput, speed: number) => i.throttle === 0 && i.brake === 0 && Math.abs(speed) < 0.7
+const HELD: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: true }
+
 export class RapierCar implements DrivableCar {
   readonly pos = new THREE.Vector3()
   readonly forward = new THREE.Vector3(1, 0, 0)
@@ -159,7 +168,7 @@ export class RapierCar implements DrivableCar {
    */
   tick(_dt: number, input: CarInput) {
     this.lastInput = input
-    this.vehicle.control(input)
+    this.vehicle.control(standing(input, this.vehicle.state.speed) ? HELD : input)
     this.sync()
   }
 
