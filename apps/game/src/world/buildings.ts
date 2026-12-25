@@ -15,6 +15,7 @@ import * as THREE from 'three'
 import { chainCompile } from '../visuals/shading'
 import { injectWindowRooms } from '../visuals/windows'
 import type { Manifest } from './site'
+import { refreshNormals } from './strip'
 import { Budget } from './budget'
 import { RoadIndex, type Footprint } from './dressing'
 import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, SHOP_SIGNS, STREAM_LOCAL } from '../tuning'
@@ -452,8 +453,9 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
       geo.setAttribute('paneSize', new THREE.BufferAttribute(dressPaneSize, 2))
     }
     // the dressing shares vertices between a box's faces, so unlike the massing its normals are
-    // smooth: computeVertexNormals runs here rather than in the worker (tens of ms a cell)
-    geo.computeVertexNormals()
+    // smooth, and made here rather than in the worker: tens of ms a cell, so in slices
+    await refreshNormals(geo, budget)
+    await budget.tick()
     // FrontSide, unlike the massing: every part here is a closed box or a pane with a wall behind
     // it, and double-siding them doubles the overdraw on the densest geometry in the scene
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 })
@@ -472,6 +474,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     signs = b.drawn
     lamps = b.lamps
   }
+  await budget.tick()
   if (dressPos && dressPane) lamps = lamps.concat(porchLamps(dressPos, dressPane))
   buildTiming.normMs += performance.now() - tn
   return { group, stats: { count: list.length, gabled: mass.gabled, fromLidar, dressed, signs, lamps }, recolour }
