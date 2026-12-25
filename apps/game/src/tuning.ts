@@ -1230,6 +1230,8 @@ export let TREE_SPECIES_LIMIT = 6
 /** the plants between the trees (flora/undergrowth.ts): share of the full amount, and ms a frame to lay them out */
 export let UNDERGROWTH = 1
 export let UNDERGROWTH_MS = 1.5
+/** 1 = trees and ground cover follow the true date all year; 0 = from 2 November to 31 March they keep the look of 22 October (flora/phenology.ts) */
+export let WINTER_TREES = 0
 export let TREE_PLANT_RADIUS_M = 1400
 export let TREE_REPLANT_M = 350
 /**
@@ -2699,6 +2701,7 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         keys: [
           tune('UNDERGROWTH', () => UNDERGROWTH, (v) => (UNDERGROWTH = v), [0, 2], 0.05, 'shrubs, ferns, saplings, tall grass, flowers and fallen leaves: share of the full amount. 0 = none'),
+          tune('WINTER_TREES', () => WINTER_TREES, (v) => (WINTER_TREES = Math.round(v)), [0, 1], 1, 'winter trees: 1 = bare trees and dry grass when the date says so; 0 = keep late October colours from November to March'),
           tune('UNDERGROWTH_MS', () => UNDERGROWTH_MS, (v) => (UNDERGROWTH_MS = v), [0.2, 8], 0.1, 'ms a frame spent laying them out ahead of the car'),
           tune('TREE_CELL_M', () => TREE_CELL_M, (v) => (TREE_CELL_M = v), [3, 24], 0.5, 'metres between candidate trees — the density, and it no longer depends on how big the site is'),
           tune('TREE_MIN_H', () => TREE_MIN_H, (v) => (TREE_MIN_H = v), [1, 14], 0.5, 'canopy height (m) that counts as a tree; lower plants the scrub the CHM sees'),

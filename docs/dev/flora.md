@@ -70,7 +70,13 @@ general knowledge, not a measurement. A site is moved earlier or later by its ow
 species wears on 18 October there. Colour changes every day; leaf fall moves in steps of 4 %, because
 each step photographs that species' cards again.
 
+From 2 November to 31 March plants and ground cover hold the look of 22 October, so nobody opens the
+game to a bare wood (`plantDay`). The `WINTER_TREES` knob gives the true date instead.
+
 **Leaves let light through** by one rule for mesh and card (`visuals/leaves.ts`, `LEAF_TRANS*`).
+
+**What it costs**: in a Crofton wood on an M4 Pro at 1200x1223 (other tabs blank, median frame timed to
+the GPU's finish) 14.1 ms, of which 7.8 is the scene without vegetation; frame interval p50 16.5 ms.
 
 `flora/viewer.ts` shows single plants, for work on their shape.
 
