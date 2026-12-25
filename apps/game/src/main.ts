@@ -4942,7 +4942,7 @@ function frame() {
       setPuddles(T.PUDDLES, T.PUDDLE_SCALE, puddleLevel)
     }
     setWindowKnobs(T.WINDOW_LIT_SHARE, T.WINDOW_LIGHTS, T.WINDOW_ROOMS)
-    setFacadeProc(T.FACADE_PROC, T.FACADE_PROC_MIN_H)
+    setFacadeProc(T.FACADE_PROC)
     // the haze layer is measured from the ground under the eye
     setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, -camera.position.z) ?? camera.position.y)
     // pavement streamed in since last time joins the reflection mask (a layer bit per mesh)

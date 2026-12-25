@@ -119,6 +119,34 @@ def _chain_line(chain: list[dict], frame: Frame) -> LineString:
     return LineString(np.column_stack([x, y]))
 
 
+def split_hairpins(chain: list[dict], uses: dict[int, int]) -> list[list[dict]]:
+    """
+    Cut a chain where it doubles back through a node that a third way also uses.
+
+    `osm._chains` joins ways by shared end nodes and never looks at the heading. Where a two-way
+    road splits around an island, the two one-way halves share their end node with it, and whichever
+    pair is left when the two-way road has been claimed is joined through the point: MD 450 at
+    Patuxent River Road came out as ONE road that runs up the hill, turns 170 degrees in its own
+    width and comes back down — a U-turn drawn in asphalt where the real road simply continues.
+    Two carriageways are two roads. A one-way loop with nothing else at its tip (a divided
+    residential dead end) really is one road and is left alone.
+    """
+    def heading(w: dict, end: bool):
+        g = [(p["lon"] * np.cos(np.radians(p["lat"])), p["lat"]) for p in w["geometry"]]
+        a, b = (g[-2], g[-1]) if end else (g[0], g[1])
+        v = np.array([b[0] - a[0], b[1] - a[1]])
+        return v / max(float(np.hypot(*v)), 1e-12)
+
+    out: list[list[dict]] = [[]]
+    for i, w in enumerate(chain):
+        if i and len(w["geometry"]) > 1 and len(chain[i - 1]["geometry"]) > 1:
+            node = w["nodes"][0]
+            if uses.get(node, 0) >= 3 and float(heading(chain[i - 1], True) @ heading(w, False)) < -0.5:
+                out.append([])
+        out[-1].append(w)
+    return out
+
+
 #: every highway kind a car can drive on, for `all_streets` sites
 DRIVABLE = (
     "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
@@ -205,8 +233,14 @@ def roads(site: dict, frame: Frame, cache: Path) -> dict:
         if ident:
             by.setdefault(ident, []).append(wy)
     chains: list[dict] = []
+    # how many drivable ways use each node: a hairpin through a shared node is a junction, not a bend
+    uses: dict[int, int] = {}
+    for ws in by.values():
+        for wy in ws:
+            for nid in set(wy["nodes"]):
+                uses[nid] = uses.get(nid, 0) + 1
     for ident, ws in by.items():
-        for c in osm._chains(ws):
+        for c in (part for whole in osm._chains(ws) for part in split_hairpins(whole, uses)):
             ln = _chain_line(c, frame)
             if ln.length < MIN_CHAIN_M:
                 continue
@@ -1218,7 +1252,7 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
         placed = place_junctions(frame, b.get("junctions") or [], ln, what=f"{sib.get('ident')} ({sib.get('id')})")
         fine = np.arange(0.0, ln.length, 2.0).tolist() + [ln.length]
         raw = np.array([ln.interpolate(v).coords[0] for v in fine])
-        from .export import _smooth_on_line
+        from .export import AlongTrack, _smooth_on_line, lift_to_dem
 
         sm = _smooth_on_line(raw)
         sm[0], sm[-1] = raw[0], raw[-1]
@@ -1228,17 +1262,19 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
         # 2026-09-26 and its zero-length curve took the whole viewer down. If smoothing lost more
         # than half the length, it was not smoothing, and the raw densified line is kept.
         if ln2.length < max(1.0, 0.5 * ln.length):
+            sm = raw
             ln2 = LineString(raw)
+        track = AlongTrack(raw, sm)  # the profile, junctions and structures are in RAW metres
         s_d = np.arange(0.0, ln2.length, 10.0).tolist() + [ln2.length]
         pts = np.array([ln2.interpolate(v).coords[0] for v in s_d])
         prof = b.get("profile")
         if prof and prof.get("s"):
             pz = np.asarray(prof["road_z"], dtype=float)
             good = np.isfinite(pz)
-            zs = np.interp(np.array(s_d), np.asarray(prof["s"], dtype=float)[good], pz[good]) if good.any() else np.zeros(len(s_d))
+            zs = np.interp(track.to_raw(s_d), np.asarray(prof["s"], dtype=float)[good], pz[good]) if good.any() else np.zeros(len(s_d))
         else:
             zs = np.zeros(len(s_d))
-        zs = np.nan_to_num(zs, nan=0.0, posinf=0.0, neginf=0.0)
+        zs = lift_to_dem(np.nan_to_num(zs, nan=0.0, posinf=0.0, neginf=0.0), pts, site_dir / "dem_1m.tif")
         s_d_a = np.asarray(s_d, dtype=float)
         coords_curved = _enu_cols(frame, pts, zs)
         # The branch grade, the junctions and the deck heights are all measured on the SAME road,
@@ -1256,14 +1292,14 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
             return out
 
         js = []
-        for j in placed:
+        for j in (track.record(j) for j in placed):
             z = None
             if prof and prof.get("s"):
                 z = float(np.interp(j["s"], s_d_a, spine_zb))
             js.append({**j, "z": None if z is None or not np.isfinite(z) else round(z, 2)})
         structs = []
         for st0 in (b.get("structures") or []):
-            st = dict(st0)
+            st = track.record(st0)
             smid = 0.5 * (float(st.get("s_start", 0.0)) + float(st.get("s_end", st.get("s_start", 0.0))))
             for k in ("deck_z_min", "deck_z_max"):
                 if st.get(k) is not None:
@@ -1271,12 +1307,13 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
             structs.append(st)
         prof_road_z = None
         if prof and prof.get("s"):
-            prof_road_z = np.round(np.interp(np.asarray(prof["s"], dtype=float), s_d_a, spine_zb), 2)
+            prof_s = track.to_drawn(prof["s"])
+            prof_road_z = np.round(np.interp(prof_s, s_d_a, spine_zb), 2)
         out.append({
             "id": b["id"], "name": b.get("name"), "ref": b.get("ref"), "ident": b.get("ident"), "highway": b.get("highway"), "lanes": b.get("lanes"), "oneway": b.get("oneway"), "length_m": b.get("length_m"),
             "coords": coords_curved,
-            "junctions": js, "dead_ends": sib.get("dead_ends") or b.get("dead_ends") or [], "s_on_primary": b.get("s_on_primary"),
-            "profile": {"s": prof["s"][::5], "road_z": prof_road_z[::5].tolist()} if prof_road_z is not None else None,
+            "junctions": js, "dead_ends": [track.record(d) for d in (sib.get("dead_ends") or b.get("dead_ends") or [])], "s_on_primary": b.get("s_on_primary"),
+            "profile": {"s": np.round(prof_s, 1)[::5].tolist(), "road_z": prof_road_z[::5].tolist()} if prof_road_z is not None else None,
             "structures": structs, "surface": None,
         })
     return out

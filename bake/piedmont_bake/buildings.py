@@ -22,6 +22,7 @@ from shapely.ops import transform as shp_transform
 
 from .geo import Frame
 
+MIN_YARD = 60.0
 MIN_AREA = 15.0
 SIMPLIFY = 0.5
 LEVEL_M = 3.2
@@ -105,6 +106,8 @@ def derive(site_dir: Path) -> dict:
             continue
         if not g.is_valid:
             g = g.buffer(0)
+        if g.geom_type == "MultiPolygon":  # a self-crossing outline mended into pieces: the building is the big one
+            g = max(g.geoms, key=lambda q: q.area)
         if g.is_empty or g.area < MIN_AREA:
             continue
         rect = g.minimum_rotated_rectangle
@@ -128,9 +131,12 @@ def derive(site_dir: Path) -> dict:
         if h is None or h < 2.0:
             h, src = DEFAULT_H, "default"
         s, lat = road_band_pos(g.centroid)
-        ring = [[round(x, 1), round(y, 1)] for x, y in g.simplify(SIMPLIFY).exterior.coords[:-1]]
+        slim = g.simplify(SIMPLIFY)
+        ring = [[round(x, 1), round(y, 1)] for x, y in slim.exterior.coords[:-1]]
+        # its courtyards; a light well under MIN_YARD is roof as far as anyone outside can tell
+        holes = [[[round(x, 1), round(y, 1)] for x, y in q.coords[:-1]] for q in slim.interiors if Polygon(q).area >= MIN_YARD]
         buildings.append({
-            "ring": ring, "area_m2": round(float(g.area), 1),
+            "ring": ring, **({"holes": holes} if holes else {}), "area_m2": round(float(g.area), 1),
             "rect": {"w": round(float(w), 1), "d": round(float(d), 1), "yaw_deg": round(yaw, 1)},
             "height_m": round(float(h), 1), "height_src": src, "s": s, "lat": lat,
             "tags": {k: v for k, v in p.items() if k in ("building", "name", "height", "building:levels", "addr:street") or k in POI_KEYS},

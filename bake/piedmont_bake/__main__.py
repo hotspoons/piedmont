@@ -240,6 +240,8 @@ def cmd_context(a: argparse.Namespace) -> None:
     raw extract. A site baked before it existed can be backfilled here without a rebake — the whole
     point is that a tab stops pulling 389 MB of raw OSM to draw a handful of lanes.
     """
+    from . import osm
+
     if a.slug == "all":
         sites = sorted(d for d in (DATA / "sites").glob("*") if (d / "osm.geojson").exists())
     else:
@@ -252,6 +254,29 @@ def cmd_context(a: argparse.Namespace) -> None:
         prov = osm.write_context(json.loads(gj.read_text()), d)
         ctx = d / "context.json"
         print(f"  {d.name}: lanes={prov['lanes']} crossings={prov['crossings']} roads={prov['roads']} -> {ctx.stat().st_size / 1e6:.1f} MB (osm.geojson {gj.stat().st_size / 1e6:.0f} MB)", flush=True)
+
+
+def cmd_footprints(a: argparse.Namespace) -> None:
+    """Add the building RELATIONS (everything with a courtyard) to a site baked without them.
+
+    One small Overpass request over the site's own area and a rewrite of `osm.geojson`; run
+    `export <slug>` after it. A fresh bake fetches them itself (osm.py `features`).
+    """
+    from shapely.geometry import shape as _shape
+
+    from . import osm
+    from .geo import Frame as _Frame
+
+    d = DATA / "sites" / a.slug
+    site = json.loads((d / "site.json").read_text())
+    frame = _Frame(site["frame"]["epsg"], tuple(site["frame"]["origin"]))
+    area = _shape(site.get("region") or site["road_band"]).convex_hull
+    fc = json.loads((d / "osm.geojson").read_text())
+    n = osm.add_relation_buildings(fc, osm._poly_filter(area, frame), CACHE)
+    tmp = d / "osm.geojson.tmp"
+    tmp.write_text(json.dumps(fc))
+    tmp.replace(d / "osm.geojson")
+    print(f"  {a.slug}: {n} building relations; now run `export {a.slug}`", flush=True)
 
 
 def cmd_vectors(a: argparse.Namespace) -> None:
@@ -690,6 +715,9 @@ def main() -> None:
     ctx = sub.add_parser("context", help="write the compact context.json the viewer reads, from an existing osm.geojson")
     ctx.add_argument("slug", nargs="?", default="all")
     ctx.set_defaults(fn=cmd_context)
+    fp = sub.add_parser("footprints", help="add the buildings OSM maps as relations (courtyards) to an existing site")
+    fp.add_argument("slug")
+    fp.set_defaults(fn=cmd_footprints)
     vec = sub.add_parser("vectors", help="split the heavy spatial arrays out of an exported manifest into per-1 km vector tiles")
     vec.add_argument("slug", nargs="?", default="all")
     vec.add_argument("--force", action="store_true", help="re-tile even a site below the inline threshold")

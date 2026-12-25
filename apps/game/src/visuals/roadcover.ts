@@ -62,6 +62,14 @@ bool roadCovered(vec3 world) {
   float roadY = s - 2000.0;
   return world.y > roadY - 1.2 && world.y < roadY + uRoadCoverCeil;
 }
+// The same, a texel in from the edge. The mask is a grid and the kerb is not: cut to the mask, the
+// GROUND stopped up to a texel short of the asphalt in steps, and the sky showed through the slits.
+// It now runs a little way under the asphalt, which lies above it.
+bool roadCoveredInside(vec3 world) {
+  const float t = ${((2 * HALF) / TEX).toFixed(3)};
+  return roadCovered(world + vec3(t, 0.0, 0.0)) && roadCovered(world - vec3(t, 0.0, 0.0))
+    && roadCovered(world + vec3(0.0, 0.0, t)) && roadCovered(world - vec3(0.0, 0.0, t));
+}
 `
 
 const ROAD_VARYING = 'varying vec3 vRoadWorld;'
@@ -74,7 +82,6 @@ const ROAD_VERTEX = /* glsl */ `
   vRoadWorld = (modelMatrix * roadW).xyz;
 }
 `
-const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
 
 /** Pavement, not paint and not the verge. The mask's edge is this mesh's edge. */
 function isPavement(name: string): boolean {
@@ -85,7 +92,7 @@ function isPavement(name: string): boolean {
  * Chain the clip onto a three built-in material (terrain, bark, leaves, lollipops, rocks).
  * Custom shader materials splice {@link ROAD_CLIP_PARS} themselves and share {@link roadClipUniforms}.
  */
-export function installRoadClip(mat: THREE.Material, ceil = 80): void {
+export function installRoadClip(mat: THREE.Material, ceil = 80, ground = false): void {
   const ud = mat.userData as { roadClip?: boolean }
   if (ud.roadClip) return
   ud.roadClip = true
@@ -103,9 +110,9 @@ export function installRoadClip(mat: THREE.Material, ceil = 80): void {
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${ROAD_VERTEX}`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}\n${ROAD_CLIP_PARS}`)
-      .replace('#include <clipping_planes_fragment>', `${ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
+      .replace('#include <clipping_planes_fragment>', `if (${ground ? 'roadCoveredInside' : 'roadCovered'}(vRoadWorld)) discard;\n#include <clipping_planes_fragment>`)
   }
-  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip|${ceil}`
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip|${ceil}|${ground}`
 }
 
 /**

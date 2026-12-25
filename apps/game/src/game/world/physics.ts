@@ -150,6 +150,11 @@ export interface WorldPhysics {
   propMasses(): Record<string, { count: number; min: number; max: number; mean: number; breakable: boolean }>
   /** what has come off and where it is now — the renderer half, for a probe to check end to end */
   detachedProps(): { kind: string; x: number; y: number; z: number }[]
+  /**
+   * Everything solid a box overlaps, the ground aside, and what each one is. For probes: a car-sized
+   * box swept along a lane should meet nothing, and where it does the name says who to blame.
+   */
+  overlaps(at: { x: number; y: number; z: number }, half: { x: number; y: number; z: number }, yaw: number): { kind: string; soft: boolean; x: number; y: number; z: number; half: [number, number, number] | null }[]
   stats(): PhysicsStats
   free(): void
 }
@@ -255,6 +260,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   const R = rapier()
   const breakables = new Breakables(phys)
   let buildMs = 0
+  /** how far round the car the ground is re-checked against what the tiles hold, metres (see update) */
+  const STALE_LOOK_M = 80
+  let staleAt = 0
   const parts = { terrain: 0, trees: 0, props: 0, decks: 0, step: 0, detached: 0 }
 
   /*
@@ -806,6 +814,16 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
 
     update(eye, dt, focus) {
       const t0 = performance.now()
+      /*
+       * STALE GROUND, FOUND BEFORE THE CAR IS ON IT. A tile is sampled once, 180 m out, and the ground
+       * goes on changing: a road arrives, a finer height tile replaces a coarse one. The engine
+       * re-checks a tile only under the wheels, so the car met the old ground as a step nobody could
+       * see and then had it corrected beneath it. One point a frame, round and round within
+       * STALE_LOOK_M, asks the same question early; a tile that still agrees costs 25 samples.
+       */
+      const look = (staleAt = (staleAt + 1) % 72)
+      const lookR = 12 + (STALE_LOOK_M - 12) * Math.sqrt(look / 72), lookA = look * 2.39996
+      terrain.update(eye.x + Math.cos(lookA) * lookR, eye.z + Math.sin(lookA) * lookR, 0)
       terrain.update(eye.x, eye.z, T.PHYS_TILE_BUDGET, T.PHYS_TILE_MS, focus)
       const t1 = performance.now()
       refreshTrees(eye.x, eye.z)
@@ -825,6 +843,21 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       parts.decks = t4 - t3
       parts.step = t5 - t4
       parts.detached = t6 - t5
+    },
+
+    overlaps(at, half, yaw) {
+      const names = new Map<number, { kind: string; soft: boolean; half: [number, number, number] | null }>()
+      for (const { rec, collider } of standing.values()) names.set(collider.handle, { kind: rec.kind, soft: soft.has(collider.handle), half: [rec.hx, rec.hy, rec.hz] })
+      for (const t of trees.values()) names.set(t.collider.handle, { kind: 'tree', soft: false, half: null })
+      for (const [key, c] of deckCols) names.set(c.handle, { kind: key, soft: false, half: null })
+      for (const [key, c] of stuntCols) names.set(c.handle, { kind: `stunt:${key}`, soft: false, half: null })
+      const out: ReturnType<WorldPhysics['overlaps']> = []
+      phys.world.intersectionsWithShape(at, { x: 0, y: Math.sin(-yaw / 2), z: 0, w: Math.cos(-yaw / 2) }, new R.Cuboid(half.x, half.y, half.z), (c) => {
+        const n = names.get(c.handle)
+        if (n) { const p = c.translation(); out.push({ ...n, x: p.x, y: p.y, z: p.z }) }
+        return true
+      })
+      return out
     },
 
     groundUnder(x, z) {

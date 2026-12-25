@@ -32,6 +32,7 @@ import * as THREE from 'three'
 import { estimateMass, type Material } from '@apex/engine/physics/massprops'
 import type { Manifest } from '../../world/site'
 import type { Site } from '../../world/scene'
+import { footprintBoxes } from './footprintboxes'
 
 /** One thing that can be hit, in world metres. */
 export interface PropRecord {
@@ -128,6 +129,17 @@ function classOf(name: string) {
 // fly means building them as instances; a static collider alone would only make them walls.
 const SOLID_LAYERS = ['furniture', 'power', 'barriers', 'placements'] as const
 
+/**
+ * What stands on ONE POST under something wide: how much of the drawn width is solid at car height,
+ * in the geometry's own units (a power support's geometry is a metre tall and scaled up). The box
+ * round the whole drawing takes in the crossarm: a 24 m tower was a wall ten metres long.
+ */
+const POST_WIDTH: { prefix: string; width: number }[] = [
+  { prefix: 'furniture:signal', width: 0.5 },
+  { prefix: 'power:pole', width: 0.38 }, // the trunk at its foot
+  { prefix: 'power:tower', width: 0.56 }, // the four legs and what is between them
+]
+
 const m4 = new THREE.Matrix4()
 const pos = new THREE.Vector3()
 const quat = new THREE.Quaternion()
@@ -182,12 +194,19 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
        * 2026-09-30: "like there is an invisible wall here"). The post stands at the geometry's
        * origin; the box is the post's width and the whole height, and the arm is not solid.
        */
-      if (nm.startsWith('furniture:signal')) {
-        size.x = 0.5
-        size.z = 0.5
+      const post = POST_WIDTH.find((w) => nm.startsWith(w.prefix))
+      if (post) {
+        size.x = size.z = post.width
         centre.x = 0
         centre.z = 0
       }
+      /*
+       * A RUN OF FENCE, RAIL OR WALL IS NOT A BOX. It is one merged mesh per run or chunk, and the
+       * box round a run that bends or lies at an angle is a solid block over everything beside it:
+       * a rail curving with the road closed the lane next to it. The size check below caught the
+       * long ones only. The posts, one instance each, are what stands for the run.
+       */
+      if (!isInst && nm.startsWith('barrier')) { merged++; return }
 
       /*
        * MASS ONCE PER BATCH, NOT ONCE PER PROP.
@@ -255,21 +274,23 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
   }
 
   // ---- buildings, from the manifest rather than from the merged mesh
-  out.push(...buildingRecords(site.manifest, site.groundAt, max - out.length))
+  // their own ceiling: a town is more boxes than everything else together, and a building past the
+  // shared one had no collider at all
+  out.push(...buildingRecords(site.manifest, site.groundAt, max * 3))
   return Object.assign(out, { merged })
 }
 
 /**
- * A box per building, from the manifest's own footprints.
+ * Boxes for every building, from the manifest's own footprints.
  *
  * NOT from the scene graph: `buildings.ts` merges every footprint on the site into one geometry —
  * 7,506 of them at Crofton — so there is nothing per-building to read back, and a single collider
  * around the merged mesh would be one box over a whole town.
  *
- * An axis-aligned box around the footprint ring, which is a coarse but honest approximation: a
- * terrace reads as a terrace, an L-shaped house reads as its own bounding box, and a car that hits
- * either of them stops. A convex hull per footprint is the refinement, and it is not worth doing
- * before somebody has driven into a house and said what is wrong with it.
+ * THE BOXES FILL THE FOOTPRINT AND NOTHING ELSE (footprintboxes.ts). It was one box, the footprint's
+ * best rectangle, stood on the mean of the ring's corners, which is not the rectangle's middle
+ * unless the corners are spread evenly: the box round an L-shaped house closed its own yard and
+ * leaned out over the drive or the street, solid and not drawn.
  */
 function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) => number | null, room: number): PropRecord[] {
   const out: PropRecord[] = []
@@ -292,50 +313,21 @@ function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) =>
     const g = groundAt(cx, cz)
     if (g === null) continue
 
-    if (b.rect && b.rect.w > 0 && b.rect.d > 0) {
-      /*
-       * THE ORIENTED BOX, which is the whole reason to read `rect` rather than the ring's extent.
-       *
-       * `rect.yaw_deg` is a MATH angle counter-clockwise from east naming the footprint's LONG axis
-       * in site coordinates (see `buildings.ts`, which builds its gables along the same axis). A
-       * rotation about world +Y by that same angle takes local +X to (cos a, 0, −sin a) — which is
-       * that long axis carried into the world frame — so the angle passes straight through and the
-       * box's local X is the building's length.
-       *
-       * A diagonal terrace is the case that makes this worth it: its axis-aligned extent is half as
-       * big again as the house, and a car would stop in the garden.
-       */
-      const a = (b.rect.yaw_deg * Math.PI) / 180
+    // `rect.yaw_deg` is a MATH angle counter-clockwise from east naming the footprint's long axis in
+    // site coordinates. A rotation about world +Y by that same angle takes local +X to
+    // (cos a, 0, −sin a), the long axis carried into the world frame, so it passes straight through.
+    const a = ((b.rect?.yaw_deg ?? 0) * Math.PI) / 180
+    for (const q of footprintBoxes(ring as [number, number][], a, (b as { holes?: [number, number][][] }).holes)) {
+      if (out.length >= room) break
       out.push({
-        x: cx, y: g + h / 2, z: cz,
-        hx: b.rect.w / 2, hy: h / 2, hz: b.rect.d / 2,
+        x: q.x, y: g + h / 2, z: -q.y,
+        hx: q.hx, hy: h / 2, hz: q.hy,
         qx: 0, qy: Math.sin(a / 2), qz: 0, qw: Math.cos(a / 2),
-        mass: b.rect.w * b.rect.d * h * 350 * 0.05,
+        mass: 4 * q.hx * q.hy * h * 350 * 0.05,
         kind: 'building',
         breakAt: 0,
       })
-      continue
     }
-
-    // no rotated rectangle in the bake: fall back to the ring's own extent, axis aligned
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    for (const pt of ring) {
-      if (pt[0] < minX) minX = pt[0]
-      if (pt[0] > maxX) maxX = pt[0]
-      if (pt[1] < minY) minY = pt[1]
-      if (pt[1] > maxY) maxY = pt[1]
-    }
-    if (!Number.isFinite(minX)) continue
-    out.push({
-      x: (minX + maxX) / 2, y: g + h / 2, z: -(minY + maxY) / 2,
-      hx: Math.max(0.5, (maxX - minX) / 2), hy: h / 2, hz: Math.max(0.5, (maxY - minY) / 2),
-      qx: 0, qy: 0, qz: 0, qw: 1,
-      // A building's massing is mostly air, and it is fixed anyway — the mass is here for
-      // completeness rather than because anything will ever move it.
-      mass: (maxX - minX) * (maxY - minY) * h * 350 * 0.05,
-      kind: 'building',
-      breakAt: 0,
-    })
   }
   return out
 }

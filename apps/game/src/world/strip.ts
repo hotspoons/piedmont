@@ -16,6 +16,8 @@ import * as T from '../tuning'
 export interface Edge {
   d: number // signed distance to the nearest pavement edge (negative on the pavement)
   y: number // road surface height at that station
+  /** the nearest carriageway (a driveway is not one), -1 when there is none */
+  near?: number
 }
 
 export async function buildStrip(
@@ -66,6 +68,17 @@ export async function buildStrip(
    * Null on a suburban or rural road: turf as ever.
    */
   pavedAt: ((x: number, z: number) => number) | null = null,
+  /**
+   * WHOSE GROUND IS THIS? Where two roads run close, each strip draws the cells nearest its own
+   * road and no others. The rule used to be per station, "leave out what another road's strip
+   * covers", asked of BOTH roads: between the halves of a divided road, and all round every
+   * junction, each left the ground to the other and there was no fine ground at all — a 2.4 m
+   * terrain triangle stood there instead, cutting the kerb into a saw. A cell is drawn when any
+   * corner is ours, so two neighbours overlap by one cell of the same surface and leave no gap.
+   */
+  mineAt: ((x: number, z: number, e: Edge) => boolean) | null = null,
+  /** the bench beside the pavement and where the earth takes over (roadsurface.gradeRules) */
+  verge: { lo: number; hi: number } = { lo: 0.6, hi: 7 },
 ): Promise<{
   mesh: THREE.Mesh
   heightAt: (x: number, z: number) => number | null
@@ -108,6 +121,8 @@ export async function buildStrip(
   const heights = new Float32Array(nS * nL)
   /** vertices outside this station's width limit: no triangles touch them, heightAt ignores them */
   const dead = new Uint8Array(nS * nL)
+  /** 1 where the ground is this strip's to draw (see mineAt) */
+  const mine = new Uint8Array(nS * nL).fill(1)
   const origins: THREE.Vector3[] = []
   const sides: THREE.Vector3[] = []
   for (let i = 0; i < nS; i++) {
@@ -125,12 +140,19 @@ export async function buildStrip(
       const dem = demAt(x, -z)
       // road height under and just beside the pavement, DEM beyond; the road wins where it is
       // higher than the DEM under it (a fill) AND where it is lower (a cut)
-      const t = THREE.MathUtils.smoothstep(e.d, 0.6, 7.0)
+      const t = THREE.MathUtils.smoothstep(e.d, verge.lo, verge.hi)
       // the editor's ground_offset_m raises or lowers the verge, never the pavement, fading in
       // over the same 0.6–7 m band the DEM blend uses
       const off = offsetAt ? offsetAt(x, -z) * t : 0
-      let base = (e.d < 0.6 ? e.y - 0.02 : (e.y - 0.02) * (1 - t) + dem * t) + off
-      if (rasterAt && !isDeck(e.y, dem, T.OVERPASS_CLEAR_M)) { const r = rasterAt(x, z); if (r !== null) base = r }
+      let base = (e.d < verge.lo ? e.y - 0.02 : (e.y - 0.02) * (1 - t) + dem * t) + off
+      // ON THE BENCH THE ROAD IS THE GROUND, to the millimetre. The raster's pixels are over two metres,
+      // so where a bank starts at the kerb its height leaks in over the asphalt's edge, and the bank
+      // cut the road in teeth the size of this mesh's cells.
+      if (rasterAt && e.d >= verge.lo && !isDeck(e.y, dem, T.OVERPASS_CLEAR_M)) { const r = rasterAt(x, z); if (r !== null) base = r }
+      // UNDER THE ASPHALT IT DIPS OUT OF THE WAY. Two metres between vertices is too coarse to follow a
+      // side road ramping to a through road's edge, and the chord came up through the lane by a hand's
+      // breadth. Nobody sees this ground; from the kerb out it is where it was.
+      base -= 0.2 * THREE.MathUtils.smoothstep(-e.d, 0.2, 1.5)
       baseY[k] = base
       // GRASS LIP. The mown/rough turf stands proud of the pavement: real mown grass beside asphalt
       // forms a lip, and raising the whole band (not a thin skirt) makes the ground itself the slab.
@@ -143,6 +165,7 @@ export async function buildStrip(
       pos[k * 3 + 1] = y
       pos[k * 3 + 2] = z
       if (e.d > edgeLimit) dead[k] = 1
+      if (mineAt && !mineAt(x, z, e)) mine[k] = 0
       heights[k] = skipped[i] || dead[k] ? NaN : y
       // imagery uv from world position inside the site bbox (site y = -world z)
       uv[k * 2] = (x - bx0) / (bx1 - bx0)
@@ -156,6 +179,7 @@ export async function buildStrip(
     }
     if (budget) await budget.tick()
   }
+  const drawn = mineAt ? new Uint8Array(nS * nL) : null
   const idxAll = new Uint32Array((nS - 1) * (nL - 1) * 6)
   let n = 0
   for (let i = 0; i < nS - 1; i++) {
@@ -163,6 +187,10 @@ export async function buildStrip(
     for (let j = 0; j < nL - 1; j++) {
       const a = i * nL + j, b = a + 1, c = a + nL, d = c + 1
       if (dead[a] || dead[b] || dead[c] || dead[d]) continue
+      if (mineAt) {
+        if (!(mine[a] || mine[b] || mine[c] || mine[d])) continue
+        drawn![a] = drawn![b] = drawn![c] = drawn![d] = 1
+      }
       // WINDING. b is one step along `side` (= dir × up) and c is one step along `dir`, so
       // (a, c, b) has normal dir × side = −up: the sheet's front faces pointed DOWN. The material
       // is FrontSide, so the strip was back-face culled from above and drew nothing at all — the
@@ -174,6 +202,8 @@ export async function buildStrip(
     }
     if (budget && (i & 7) === 7) await budget.tick()
   }
+  // what is not drawn has no height and hides no terrain
+  if (drawn) for (let q = 0; q < drawn.length; q++) if (!drawn[q]) heights[q] = NaN
   const idx = n === idxAll.length ? idxAll : idxAll.slice(0, n)
   if (budget) await budget.tick()
   const geo = new THREE.BufferGeometry()
