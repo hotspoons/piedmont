@@ -78,7 +78,7 @@ vec3 fpBrick(vec3 c, vec2 m, vec2 w) {
   float j = max(fpJoint(m.y, 0.075, 0.011, w.y), fpJoint(u, 0.215, 0.011, w.x));
   float tint = winHash2(vec2(floor(u / 0.215), row));
   vec3 brick = c * (1.0 + (tint - 0.5) * 0.5 * near);
-  return mix(brick, vec3(0.46, 0.43, 0.38) * 0.9, j * 0.75);
+  return mix(brick, vec3(0.27, 0.25, 0.21), j * 0.75);
 }
 // cut stone in blocks
 vec3 fpAshlar(vec3 c, vec2 m, vec2 w, vec2 block, float joint) {
@@ -122,7 +122,50 @@ vec3 fpGlow = vec3(0.0);
 `
 // after <color_fragment>
 const FRAG_COLOUR = /* glsl */ `
-if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5) {
+#ifndef FACADE_TEXTURED
+if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
+  // SURFACE: what covers a face that is not one of the styled walls
+  int cover = int(vFStyle.x + 0.5);
+  vec3 c = diffuseColor.rgb;
+  if (cover == 8) {
+    // a house: brick if it is brick coloured, lap siding if it is not
+    vec2 m = vec2(vFWall.x, vFWallY - vFWall.w);
+    vec2 fw = vec2(fwidth(vFWall.x), fwidth(vFWallY)) + 1e-4;
+    if (c.r > c.b * 1.9) c = fpBrick(c, m, fw);
+    else {
+      float lap = fract(m.y / 0.125);
+      float seen = 1.0 - smoothstep(0.02, 0.09, fw.y);
+      c *= 1.0 - 0.45 * seen * smoothstep(0.86, 0.97, lap);
+      c *= 1.0 + (winHash(floor(m.y / 0.125) + floor(m.x / 3.6) * 17.0) - 0.5) * 0.07 * seen;
+      // each board leans out at the foot
+      fpN = normalize(normalize(vPaneN) - normalize(vPaneB) * 0.10 * seen);
+      fpBent = 1.0;
+    }
+    c *= 1.0 - 0.14 * fpNoise(m * vec2(0.5, 0.3) + vFStyle.y * 30.0);
+    c *= mix(0.72, 1.0, smoothstep(0.1, 0.9, m.y));
+  } else if (cover == 9) {
+    // a flat roof: sheets with lapped seams, stains where the water stands
+    vec2 m = vec2(vFWall.x, vFWall.z);
+    float px = max(fwidth(m.x), fwidth(m.y)) + 1e-4;
+    float stain = fpNoise(m * 0.09) * 0.6 + fpNoise(m * 0.37 + 4.0) * 0.4;
+    c *= 0.72 + 0.5 * stain;
+    c *= 1.0 - 0.28 * fpJoint(m.x, 3.0, 0.08, px);
+    c *= 0.92 + 0.16 * winHash2(floor(m * 22.0)) * (1.0 - smoothstep(0.01, 0.05, px)) + 0.08 * smoothstep(0.01, 0.05, px);
+  } else {
+    // shingles: courses of 14 cm up the slope, tabs of 30 cm
+    vec2 m = vec2(vFWall.x, vFWallY * vFStyle.z);
+    vec2 fw = vec2(fwidth(m.x), fwidth(m.y)) + 1e-4;
+    float seen = 1.0 - smoothstep(0.03, 0.12, max(fw.x, fw.y));
+    float row = floor(m.y / 0.14);
+    float u = m.x / 0.30 + winHash(row) * 5.0;
+    c *= 1.0 + (winHash2(vec2(floor(u), row)) - 0.5) * 0.55 * seen;
+    c *= 1.0 - 0.4 * seen * smoothstep(0.2, 0.0, fract(m.y / 0.14));
+    c *= 0.86 + 0.28 * fpNoise(m * vec2(0.6, 0.25));
+  }
+  diffuseColor.rgb = c;
+}
+#endif
+if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5 && vFStyle.x < 7.5) {
   int kind = int(vFStyle.x + 0.5);
   float seed = vFStyle.y;
   float W = vFWall.y;
@@ -211,7 +254,7 @@ if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5) {
     float nearX = fpIn(x, ow + 0.13, fw.x) * has;
     float sill = nearX * fpIn(y - (y0 - 0.07), 0.07, fw.y);
     float head = nearX * fpIn(y - (y1 + 0.11), 0.11, fw.y);
-    vec3 stone = kind == 0 ? mix(base * 1.25, vec3(0.62, 0.59, 0.52), step(0.35, fract(seed * 13.0))) : base * 1.12;
+    vec3 stone = kind == 0 ? mix(base * 1.25, vec3(0.38, 0.35, 0.28), step(0.35, fract(seed * 13.0))) : base * 1.12;
     wall = mix(wall, stone, max(sill, head * step(0.3, fract(seed * 5.0) + float(kind == 1))));
     // the sill's own shadow on the wall under it
     wall *= 1.0 - 0.4 * nearX * fpIn(y - (y0 - 0.21), 0.06, fw.y);
@@ -272,7 +315,7 @@ if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5) {
       glow = vec3(1.0, 0.93, 0.78) * 0.30 * (1.0 - in01) * uWindowNight;
     } else if (door) {
       float slat = fpJoint(y, 0.55, 0.05, fw.y);
-      inside = mix(vec3(0.60, 0.60, 0.58), base * 0.6, step(0.5, fract(cellId * 7.0))) * (1.0 - 0.45 * slat);
+      inside = mix(vec3(0.42, 0.42, 0.40), base * 0.6, step(0.5, fract(cellId * 7.0))) * (1.0 - 0.45 * slat);
       inside *= 1.0 - 0.5 * shade;
     } else {
       vec2 uv = vec2(band || skin ? fract(q.x / bayW + 0.5) : clamp(q.x / (2.0 * ow) + 0.5, 0.0, 1.0), clamp((q.y - y0) / (y1 - y0), 0.0, 1.0));
@@ -313,7 +356,7 @@ if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5) {
         bar = max(bar, mid);
       }
       bar *= 1.0 - smoothstep(0.10, 0.4, px);
-      vec3 frame = kind == 0 ? (fract(seed * 37.0) > 0.4 ? vec3(0.62, 0.61, 0.57) : vec3(0.05, 0.06, 0.06)) : kind == 3 ? base : fract(seed * 37.0) > 0.5 ? vec3(0.06, 0.055, 0.05) : vec3(0.36, 0.36, 0.35);
+      vec3 frame = kind == 0 ? (fract(seed * 37.0) > 0.4 ? vec3(0.52, 0.51, 0.47) : vec3(0.05, 0.06, 0.06)) : kind == 3 ? base : fract(seed * 37.0) > 0.5 ? vec3(0.06, 0.055, 0.05) : vec3(0.24, 0.24, 0.235);
       // a curtain wall hides its slab behind dark glass
       float spandrel = skin ? 1.0 - clamp((y - 0.85) / fw.y + 0.5, 0.0, 1.0) * clamp((cellH - 0.35 - y) / fw.y + 0.5, 0.0, 1.0) : 0.0;
       float day = 1.0 - uWindowNight;

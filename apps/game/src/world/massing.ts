@@ -250,6 +250,12 @@ function carveRects(ring: [number, number][], cx: number, cy: number, ux: number
   return out
 }
 
+/** Palettes are written as screen colours; a vertex colour is a reflectance. 0.30 grey is 7 % tar, not 30 % concrete. */
+export const reflectance = (c: number): number => Math.min(0.86, c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+
+/** what a face that is not a styled wall is covered in: see SURFACE in visuals/facadeproc.ts */
+const COVER = { siding: 8, deck: 9, shingle: 10 } as const
+
 /** A fresh-vertex triangle in SITE coords, projected to world. Every massing vertex is unique. */
 function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, colour: [number, number, number], pal: number, layer: number, wall?: { s: [number, number, number]; w: number; h: number; base: number; st?: [number, number, number, number] }) {
   const k = b.pos.length / 3
@@ -260,7 +266,7 @@ function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: n
     // (buildings.ts texturePoolMaterial, facadesrt.ts), so the bricks are not tinted — and when
     // the map cannot load (no asset library in `just dev`: every DC block drew white for weeks,
     // 2026-12-07) the colour the massing chose is what stands, not white.
-    b.col.push(colour[0], colour[1], colour[2])
+    b.col.push(reflectance(colour[0]), reflectance(colour[1]), reflectance(colour[2]))
     b.pal.push(pal)
     b.lay.push(layer)
     if (wall) b.fw.push(wall.s[i], wall.w, wall.h, wall.base)
@@ -305,6 +311,17 @@ function insideRing(r: [number, number][], x: number, y: number): boolean {
   return hit
 }
 
+function pushDeckTri(b: Build, p: [number, number], q: [number, number], s: [number, number], z: number, colour: [number, number, number], pal: number, layer: number) {
+  pushTri(b, p[0], p[1], z, q[0], q[1], z, s[0], s[1], z, colour, pal, layer)
+  // plan metres in the wall's frame: along is x, and north rides in the slot a wall keeps its height in
+  const v = [p, q, s]
+  for (let k = 0; k < 3; k++) {
+    const f = b.fw.length - 12 + k * 4
+    b.fw[f] = v[k][0]; b.fw[f + 1] = 1; b.fw[f + 2] = v[k][1]; b.fw[f + 3] = 0
+    b.fs[f] = COVER.deck; b.fs[f + 1] = 0.5; b.fs[f + 2] = 1; b.fs[f + 3] = 0
+  }
+}
+
 /** A level roof over an outline and round its courtyards. */
 function pushDeck(b: Build, rings: [number, number][][], z: number, colour: [number, number, number], pal: number, layer: number) {
   const pts = rings.flat()
@@ -315,7 +332,7 @@ function pushDeck(b: Build, rings: [number, number][][], z: number, colour: [num
     const p = pts[tri[i]]
     let q = pts[tri[i + 1]], s = pts[tri[i + 2]]
     if ((q[0] - p[0]) * (s[1] - p[1]) - (q[1] - p[1]) * (s[0] - p[0]) < 0) [q, s] = [s, q]
-    pushTri(b, p[0], p[1], z, q[0], q[1], z, s[0], s[1], z, colour, pal, layer)
+    pushDeckTri(b, p, q, s, z, colour, pal, layer)
   }
 }
 
@@ -486,7 +503,7 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
       const [x1, y1] = w[(i + 1) % w.length]
       // the wall's frame for the procedural facade: metres along it from this corner, its width
       const wlen = Math.hypot(x1 - x0, y1 - y0)
-      const wf = fl ? { w: wlen, h: eaves - base - 0.3, base: base + 0.3, st } : { w: wlen, h: eaves - base, base }
+      const wf = fl ? { w: wlen, h: eaves - base - 0.3, base: base + 0.3, st } : { w: wlen, h: eaves - base, base, st: [COVER.siding, seed, 1, 0] as [number, number, number, number] }
       pushTri(b, x0, y0, base, x1, y1, base, x1, y1, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, wlen] })
       pushTri(b, x0, y0, base, x1, y1, eaves, x0, y0, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, 0] })
     }
@@ -516,22 +533,31 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
         const ry = eaves + rise
         const um = (pu0 + pu1) / 2, vm = (pv0 + pv1) / 2
         const e00 = at(pu0, pv0, eaves), e10 = at(pu1, pv0, eaves), e11 = at(pu1, pv1, eaves), e01 = at(pu0, pv1, eaves)
+        // metres along the ridge (a roof) or along the wall (its gable end), and how much longer the
+        // slope is than it is high: enough for the shader to lay courses
+        const run = Math.min(pu1 - pu0, pv1 - pv0) / 2
+        const slopeK = Math.hypot(run, rise) / Math.max(rise, 0.05)
+        const cover = (kind: number, k: number, ...p: [number, number, number][]) => {
+          const onU = kind === COVER.shingle ? alongU : !alongU
+          const d = p.map((q) => (onU ? (q[0] - cxs) * ux + (q[1] - cys) * uy : (q[0] - cxs) * vx + (q[1] - cys) * vy) + 100)
+          return { s: d as [number, number, number], w: 1, h: 0, base, st: [kind, seed, k, 0] as [number, number, number, number] }
+        }
         if (alongU) {
           const rA = at(pu0, vm, ry), rB = at(pu1, vm, ry)
-          pushTri(b, e00[0], e00[1], e00[2], e10[0], e10[1], e10[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e00[0], e00[1], e00[2], rB[0], rB[1], rB[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e11[0], e11[1], e11[2], e01[0], e01[1], e01[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e11[0], e11[1], e11[2], rA[0], rA[1], rA[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e00[0], e00[1], e00[2], rA[0], rA[1], rA[2], e01[0], e01[1], e01[2], wall, wi, wallLayer)
-          pushTri(b, e10[0], e10[1], e10[2], e11[0], e11[1], e11[2], rB[0], rB[1], rB[2], wall, wi, wallLayer)
+          pushTri(b, e00[0], e00[1], e00[2], e10[0], e10[1], e10[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e00, e10, rB))
+          pushTri(b, e00[0], e00[1], e00[2], rB[0], rB[1], rB[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e00, rB, rA))
+          pushTri(b, e11[0], e11[1], e11[2], e01[0], e01[1], e01[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e11, e01, rA))
+          pushTri(b, e11[0], e11[1], e11[2], rA[0], rA[1], rA[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e11, rA, rB))
+          pushTri(b, e00[0], e00[1], e00[2], rA[0], rA[1], rA[2], e01[0], e01[1], e01[2], wall, wi, wallLayer, cover(COVER.siding, 1, e00, rA, e01))
+          pushTri(b, e10[0], e10[1], e10[2], e11[0], e11[1], e11[2], rB[0], rB[1], rB[2], wall, wi, wallLayer, cover(COVER.siding, 1, e10, e11, rB))
         } else {
           const rA = at(um, pv0, ry), rB = at(um, pv1, ry)
-          pushTri(b, e10[0], e10[1], e10[2], e11[0], e11[1], e11[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e10[0], e10[1], e10[2], rB[0], rB[1], rB[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e01[0], e01[1], e01[2], e00[0], e00[1], e00[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e01[0], e01[1], e01[2], rA[0], rA[1], rA[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer)
-          pushTri(b, e00[0], e00[1], e00[2], e10[0], e10[1], e10[2], rA[0], rA[1], rA[2], wall, wi, wallLayer)
-          pushTri(b, e11[0], e11[1], e11[2], e01[0], e01[1], e01[2], rB[0], rB[1], rB[2], wall, wi, wallLayer)
+          pushTri(b, e10[0], e10[1], e10[2], e11[0], e11[1], e11[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e10, e11, rB))
+          pushTri(b, e10[0], e10[1], e10[2], rB[0], rB[1], rB[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e10, rB, rA))
+          pushTri(b, e01[0], e01[1], e01[2], e00[0], e00[1], e00[2], rA[0], rA[1], rA[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e01, e00, rA))
+          pushTri(b, e01[0], e01[1], e01[2], rA[0], rA[1], rA[2], rB[0], rB[1], rB[2], roof, 100 + ri, roofLayer, cover(COVER.shingle, slopeK, e01, rA, rB))
+          pushTri(b, e00[0], e00[1], e00[2], e10[0], e10[1], e10[2], rA[0], rA[1], rA[2], wall, wi, wallLayer, cover(COVER.siding, 1, e00, e10, rA))
+          pushTri(b, e11[0], e11[1], e11[2], e01[0], e01[1], e01[2], rB[0], rB[1], rB[2], wall, wi, wallLayer, cover(COVER.siding, 1, e11, e01, rB))
         }
       }
       gabled++

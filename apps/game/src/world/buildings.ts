@@ -19,7 +19,7 @@ import { Budget } from './budget'
 import { RoadIndex, type Footprint } from './dressing'
 import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, STREAM_LOCAL } from '../tuning'
 import { injectFacadeProc, injectFacadeProcTextured } from '../visuals/facadeproc'
-import { buildMassing, styleFor, type MassArrays, type MassInput, type MassPool } from './massing'
+import { buildMassing, reflectance, styleFor, type MassArrays, type MassInput, type MassPool } from './massing'
 import { dressBuilding, type DressBuild, type Ground } from './dressingdraw'
 import type { FacadeRuntime } from './facadesrt'
 
@@ -427,9 +427,9 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
           continue
         }
         const e = k >= 100 ? list[(k - 100) % list.length] : list[k % list.length]
-        arr[i * 3] = e[0]
-        arr[i * 3 + 1] = e[1]
-        arr[i * 3 + 2] = e[2]
+        arr[i * 3] = reflectance(e[0])
+        arr[i * 3 + 1] = reflectance(e[1])
+        arr[i * 3 + 2] = reflectance(e[2])
       }
       colAttr.needsUpdate = true
     }

@@ -86,6 +86,7 @@ describe('the massing of a styled building', () => {
   it('a house carries no style and no parapet', async () => {
     const m = await buildMassing([{ ring: [[0, 0], [12, 0], [12, 8], [0, 8]], height: 7, area: 96, base: 0, rect: { yaw_deg: 0, w: 12, d: 8 } }], null)
     expect(m.gabled).toBe(1)
-    for (let i = 0; i < m.fs.length; i += 4) expect(m.fs[i]).toBe(-1)
+    // siding on the walls, shingles on the slopes, and none of the eight kinds
+    for (let i = 0; i < m.fs.length; i += 4) expect([8, 10]).toContain(m.fs[i])
   })
 })

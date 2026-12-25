@@ -1202,6 +1202,9 @@ def _paths(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict[str, list[
         g = f["geometry"]
         if g["type"] != "LineString":
             continue
+        # what runs UNDER the ground is not on it: Metro crossed Pennsylvania Avenue on sleepers
+        if p.get("tunnel") not in (None, "no") or str(p.get("layer") or "0").startswith("-"):
+            continue
         hw, rw = p.get("highway"), p.get("railway")
         if hw in TRAIL_KINDS and p.get("footway") not in ("sidewalk", "crossing"):
             kind, width = hw, width_of(p, TRAIL_W.get(hw, 1.4))
