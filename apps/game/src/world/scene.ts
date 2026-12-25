@@ -25,7 +25,7 @@ import { plantUniforms } from '../flora/plantmaterial'
 import { FLOOR_PARS, FloorMap, Undergrowth } from '../flora/undergrowth'
 import { Grass } from './grass'
 import { siteLook, type Season } from '../visuals/season'
-import { GRASS_TYPES, GROUND_COVER, floorTexture, latLonOf, siteCover } from './groundcover'
+import { GRASS_TYPES, GROUND_COVER, floorTexture, turfTexture, latLonOf, siteCover } from './groundcover'
 import { loadFlora, type Flora } from './flora'
 import { CROP_TYPES, buildCrops, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
 import { ACCUM_PARS, Precipitation, WEATHER, accumUniforms, type Weather, type WeatherLook } from '../visuals/weather'
@@ -782,7 +782,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   // the coarse terrain takes the settled layer as well, or snow stops at the strip's rim
   const terrainWeather = accumUniforms()
   /** leaf litter under the crowns (flora/undergrowth.ts), which an air photo can only show as treetops */
-  const forestFloorMap = new FloorMap(floorTexture(cover.floor))
+  const forestFloorMap = new FloorMap(floorTexture(cover.floor), turfTexture())
   /** one object shared by every terrain material: a style's hold on the photo (0 as shot, 1 grey) */
   const terrainDesat = { value: STYLE[initialStyle].desaturate }
   /**
@@ -3545,7 +3545,7 @@ if (uLodOn > 0.5) {
     const under = new Undergrowth({
       ground: groundNear,
       canopy: canopyAt,
-      road: (x, z) => { if (clearPolys.length && clearedAt(x, -z)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
+      road: (x, z) => { if ((clearPolys.length && clearedAt(x, -z)) || footprints.inside(x, -z, 0.7)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
       zone: zoneAtWorld,
       cover: (x, y) => flora?.at(x, y)?.ground ?? null,
     }, lite)
