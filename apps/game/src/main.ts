@@ -252,6 +252,24 @@ let galaxy: MilkyWay | null = null
 /** what `applySky` last worked out, so the per-frame star turn matches the dome exactly */
 let skyNight = 0
 let skyCover = 0
+/**
+ * The iris: driving into a low sun, an eye or a camera stops down, and the road keeps its colour
+ * instead of going to sand. Follows the view over about half a second, both ways.
+ */
+let irisAt = 0
+let iris = 1
+const irisView = new THREE.Vector3()
+function sunStop(): number {
+  camera.getWorldDirection(irisView)
+  const facing = THREE.MathUtils.smoothstep(irisView.dot(lastSunDir), 0.35, 0.97)
+  const low = 1 - THREE.MathUtils.smoothstep(lastSunDir.y, 0.25, 0.62)
+  const want = 1 - 0.42 * facing * low * (1 - skyNight) * (1 - 0.7 * skyCover)
+  const now = performance.now()
+  const dt = Math.min(0.25, (now - irisAt) / 1000)
+  irisAt = now
+  iris += (want - iris) * (1 - Math.exp(-dt / 0.45))
+  return iris
+}
 /** captured worlds attached to this site (splats.ts) */
 let splats: SplatField[] = []
 /**
@@ -1071,6 +1089,11 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   }
   if (wantBloom) {
     bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), T.BLOOM, T.BLOOM_RADIUS, T.BLOOM_THRESHOLD)
+    // the sun is hundreds of times brighter than anything it lights: let in whole, the widest blur
+    // turns it into a white plate with an edge. And a soft knee, so nothing pops as it crosses.
+    const high = bloomPass.materialHighPassFilter
+    high.fragmentShader = high.fragmentShader.replace('mix( outputColor, texel, alpha )', 'mix( outputColor, vec4( min( texel.rgb, vec3( 7.0 ) ), texel.a ), alpha )')
+    high.uniforms.smoothWidth.value = 0.9
     c.addPass(bloomPass)
   }
   if (mode) c.addPass(mode === 'smaa' ? new SMAAPass() : new FXAAPass())
@@ -5095,7 +5118,7 @@ function frame() {
       renderer.toneMapping = tm
       toneMappingApplied = tm
     }
-    renderer.toneMappingExposure = T.EXPOSURE
+    renderer.toneMappingExposure = T.EXPOSURE * sunStop()
   }
   if (site && ((T.SSR > 0) !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null) || (T.GI_SLICES > 0) !== (giPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
   if (giPass) {

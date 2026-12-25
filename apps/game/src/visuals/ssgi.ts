@@ -104,6 +104,8 @@ export function installGiChunks(): void {
 	iblIrradiance = mix( iblIrradiance, vec3( dot( iblIrradiance, vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.66 ) * 1.2;
 	iblIrradiance *= gi.a;
 	#if defined( RE_IndirectSpecular )
+		// grit shadows itself: at a grazing sun three's lobe has asphalt and lawns shining like sand
+		reflectedLight.directSpecular *= 1.0 - 0.6 * smoothstep( 0.55, 0.9, material.roughness );
 		// a rough surface gathers its reflection from the same mixed light; a mirror keeps its blue sky
 		radiance = mix( radiance, vec3( dot( radiance, vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.66 * smoothstep( 0.3, 0.75, material.roughness ) );
 		// a mirror sees past the occluder more often than not; a matte surface does not
