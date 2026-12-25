@@ -141,7 +141,7 @@ export class Undergrowth {
       k.materials.own.uPlantShare.value = Math.max(0.001, d)
       // a frost takes the herbs to straw and leaves them standing
       const dry = k.s.evergreen ? 0 : frost > 0 ? 0.75 * frost + (k.s.id.includes('grass') ? look.grass.dry * 0.35 * (1 - frost) : 0) : k.s.id.includes('grass') ? look.grass.dry * 0.35 : 0
-      writeRow(k.row, k.s.colours, tuft && !k.s.evergreen ? mixRamp(k.s.colours.leaf, rampFor(k.s.colours, 'autumn', false), day < 90 ? 1 : step(255, 291)) : on.ramp, dry)
+      writeRow(k.row, k.s.colours, tuft && !k.s.evergreen ? mixRamp(k.s.colours.leaf, rampFor(k.s.colours, 'autumn', false), day < 90 ? 1 : step(255, 291)) : on.ramp, dry, tuft ? 0.5 : 1)
     }
     this.shown = ''
   }
