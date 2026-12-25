@@ -176,6 +176,8 @@ export function growPlant(f: TreeForm, card: number, seed = 1, detail = 1, cover
       // the collar: a limb swells where it joins
       limb[0].r = Math.min(limb[0].r * 1.5, from.r * 0.6)
       limb[1].r = Math.min(limb[1].r * 1.12, from.r * 0.8)
+      // closed to a point inside the parent, so a steep limb never shows its cut end
+      limb.unshift({ p: from.p.clone().addScaledVector(dir, -from.r * 0.9), d: dir.clone().normalize(), r: from.r * 0.1 })
       branches.push({ rings: limb, segs: Math.max(4, Math.round((straight ? 5 : 8) * detail)), rank: 0.02 + 0.06 * rnd(), level: 1, flex: 0.35 })
       seat(limb, straight ? 0.3 : 0.55, 1)
 

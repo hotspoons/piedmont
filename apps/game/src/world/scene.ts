@@ -21,6 +21,7 @@ import { loadBakedTexture } from '../assets/textures'
 import { DATA_BASE, decodeHeights, decodeScalar, loadImage, loadVectorTile, vectorTileCacheSize, type Layer, type Manifest, type Structure, bilinear } from './site'
 import { NearTrees, type TreeRecord } from './trees'
 import { PlantImpostors } from '../flora/impostor'
+import { plantUniforms } from '../flora/plantmaterial'
 import { FLOOR_PARS, FloorMap, Undergrowth } from '../flora/undergrowth'
 import { Grass } from './grass'
 import { siteLook, type Season } from '../visuals/season'
@@ -157,6 +158,7 @@ export interface Site {
    * `marked` means a write never left the process, which is the failure that looks intermittent
    * and clears on a reload.
    */
+  plants: () => { near: NearTrees; under: Undergrowth; cards: PlantImpostors | null; uniforms: typeof plantUniforms } | null
   treeCards: () => { nearSet: number; cards: number; inBand: number; doubled: number; band: number; replants: number; uploads: Record<string, number | boolean> | null; near?: Record<string, number | string> }
   /** crop rows built per field, by crop type (probes read this) */
   cropRows: Record<string, number>
@@ -1984,6 +1986,8 @@ if (uLodOn > 0.5) {
     return false
   }
   let nearRef: NearTrees | null = null
+  /** the plant layers themselves, for the probes that measure a hand-over */
+  let plantsRef: () => { near: NearTrees; under: Undergrowth; cards: PlantImpostors | null; uniforms: typeof plantUniforms } | null = () => null
   /** the impostor field, for the Site's setLight — a baked card lights itself */
   let impRef: PlantImpostors | null = null
   /** every physical material that can be wet, with what it looks like dry */
@@ -3204,6 +3208,7 @@ if (uLodOn > 0.5) {
     }, lite)
     under.setSeason(look(currentSeason), currentSeason)
     group.add(under.group)
+    plantsRef = () => ({ near, under, cards: impRef, uniforms: plantUniforms })
 
     // --- crop fields ---------------------------------------------------------------------------
     // Two sources, as main's 009 sets out: OSM farmland rings from the bake, and the editor's
@@ -4498,6 +4503,7 @@ if (uLodOn > 0.5) {
       return d ? { ...d, footprints: footprints.count } : null
     },
     treeCards: () => treeCardsRef(),
+    plants: () => plantsRef(),
     grass: grassRef,
     buildProfile,
     furnitureCounts: furniture.counts,

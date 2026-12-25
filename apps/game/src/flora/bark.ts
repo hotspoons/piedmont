@@ -45,11 +45,11 @@ function sample(k: BarkKind, u: number, v: number): [number, number] {
   if (k === 'furrowed') {
     // interlacing ridges: the level lines of a tall noise close into long lozenges, as oak bark does
     const w = v + wob * 0.12
-    const a = Math.abs(noise(u + wob * 0.07, w, 15, 4, 31) - 0.5) * 2
-    const c = Math.abs(noise(u - wob * 0.06, w, 24, 7, 32) - 0.5) * 2
+    const a = Math.abs(noise(u + wob * 0.07, w, 20, 5, 31) - 0.5) * 2
+    const c = Math.abs(noise(u - wob * 0.06, w, 33, 9, 32) - 0.5) * 2
     const ridge = ss(0.02, 0.5, a) * 0.72 + ss(0.0, 0.45, c) * 0.28
     const cross = ss(0.0, 0.1, Math.abs(noise(u + wob * 0.1, v, 26, 22, 33) - 0.5))
-    return [ridge * (0.78 + 0.1 * cross) + grain * 0.26, fbm(u, v, 6, 5, 34)]
+    return [0.2 + ridge * (0.56 + 0.1 * cross) + grain * 0.3, fbm(u, v, 6, 5, 34)]
   }
   if (k === 'blocky') {
     const [e, id] = cells(u + wob * 0.07, v + wob * 0.07, 12, 9, 1)
@@ -82,11 +82,11 @@ function sample(k: BarkKind, u: number, v: number): [number, number] {
   }
   // smooth: beech, holly, young maple. Faint wrinkles and pale blotches
   const wr = Math.abs(noise(u, v + wob * 0.1, 5, 34, 19) - 0.5)
-  return [0.62 + ss(0, 0.06, wr) * 0.1 + grain * 0.1, fbm(u, v, 4, 5, 20)]
+  return [0.62 + ss(0, 0.09, wr) * 0.035 + grain * 0.13, fbm(u, v, 4, 5, 20)]
 }
 
 const cache = new Map<string, { map: THREE.DataTexture; aux: THREE.DataTexture }>()
-const RELIEF: Record<BarkKind, number> = { furrowed: 4.6, blocky: 4.5, plated: 4.5, smooth: 1.1, mottled: 1.6, stringy: 3.6, lenticel: 1.4, ringed: 3.6 }
+const RELIEF: Record<BarkKind, number> = { furrowed: 4.6, blocky: 4.5, plated: 4.5, smooth: 0.9, mottled: 1.6, stringy: 3.6, lenticel: 1.4, ringed: 3.6 }
 
 export function barkSheet(kind: BarkKind, size = 512): { map: THREE.DataTexture; aux: THREE.DataTexture } {
   const key = `${kind}|${size}`

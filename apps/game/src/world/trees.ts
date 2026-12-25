@@ -76,6 +76,8 @@ export class NearTrees {
   near = new Set<number>()
   private cands: { i: number; h: number; v: number; m: Float32Array; r: number; top: number }[] = []
   private quality = 1
+  /** a probe holds the hand-over where it wants it; null = the budget decides */
+  hold: number | null = null
   private season: Season = 'summer'
   private readonly sheetSize: number
 
@@ -154,9 +156,10 @@ export class NearTrees {
     }
     const d = { wood: make(v.plant.wood, v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), seen: 0, all: 0, cap }
     // the view draws the trees in it; the sun also sees the ones behind the eye, which stand after them
-    for (const m of [d.wood, d.leaves]) {
-      m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera; m.count = o.right - o.left > MESH_SHADOW_BOX ? 0 : d.all }
-      m.onAfterShadow = () => { m.count = d.seen }
+    const down = Math.min(BUCKETS.length - 1, k + 1)
+    for (const [m, more, less] of [[d.wood, v.plant.woodPrefix[k], v.plant.woodPrefix[down]], [d.leaves, v.plant.leafPrefix[k], v.plant.leafPrefix[down]]] as const) {
+      m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera; m.count = o.right - o.left > MESH_SHADOW_BOX ? 0 : d.all; m.geometry.setDrawRange(0, less) }
+      m.onAfterShadow = () => { m.count = d.seen; m.geometry.setDrawRange(0, more) }
     }
     return d
   }
@@ -379,10 +382,13 @@ export class NearTrees {
      * factor on every tree's pixels per metre, held to 6 % a second, so a wood that gets dense draws
      * its trees a little coarser over several seconds and no tree is seen to change.
      */
+    // somewhere else altogether: there is nothing on the screen to be seen changing
+    const jumped = eye.distanceTo(this.last) > 80
     const want = none ? 1e-4 : Math.min(1.5, Math.max(0.45, TREE_BUDGET.radius(T.TREE_NEAR_RADIUS) / 220))
     const dt = Math.min(0.1, (now - this.lastUpdate) / 1000)
     this.lastUpdate = now
-    this.quality = none || this.quality < 0.01 || !this.cands.length ? want : Math.min(this.quality * (1 + 0.06 * dt), Math.max(this.quality * (1 - 0.06 * dt), want))
+    this.quality = none || jumped || this.quality < 0.01 || !this.cands.length ? want : Math.min(this.quality * (1 + 0.06 * dt), Math.max(this.quality * (1 - 0.06 * dt), want))
+    if (this.hold !== null && !none) this.quality = this.hold
     lodView.quality = this.quality
     publishLod()
     plantUniforms.uPlantTime.value = now / 1000

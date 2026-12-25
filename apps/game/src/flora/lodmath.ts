@@ -28,6 +28,8 @@ export const LOD: LodTuning = { full: 70, thin: 13, least: 0.1, swapHi: 15, swap
 
 /** half the spread of the per-plant factor: 0.12 is +-12 % of distance */
 export const JITTER = 0.12
+/** what the shadow pass multiplies a plant's pixels per metre by; low enough that the next bucket down always holds it */
+export const SHADOW_LOD = 0.4
 export const BUCKETS = [1, 0.5, 0.25, 0.125] as const
 
 /** pixels a metre covers at one metre: viewport height over the view's height there */

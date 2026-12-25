@@ -59,7 +59,7 @@ const drift = (x: number, y: number, m: number, k: number) => {
 
 /** plants per square metre of each kind, by what the ground is */
 type Recipe = Partial<Record<string, number>>
-const WOOD: Recipe = { 'fallen-leaves': 0.3, fern: 0.07, spicebush: 0.028, viburnum: 0.016, laurel: 0.008, sapling: 0.03, weed: 0.05, 'short-grass': 0.04 }
+const WOOD: Recipe = { 'fallen-leaves': 0.45, fern: 0.07, spicebush: 0.028, viburnum: 0.016, laurel: 0.008, sapling: 0.03, weed: 0.05, 'short-grass': 0.04 }
 const EDGE: Recipe = { 'fallen-leaves': 0.12, fern: 0.03, spicebush: 0.05, viburnum: 0.05, laurel: 0.006, sapling: 0.045, weed: 0.22, goldenrod: 0.09, aster: 0.07, 'tall-grass': 0.3, 'short-grass': 0.35 }
 const FIELD: Recipe = { 'tall-grass': 0.75, 'short-grass': 0.7, goldenrod: 0.09, aster: 0.08, weed: 0.16 }
 const VERGE: Recipe = { 'tall-grass': 0.16, 'short-grass': 0.85, weed: 0.12, aster: 0.03 }
@@ -92,9 +92,9 @@ export class Undergrowth {
     this.group.name = 'near-trees' // same rules as the trees for shadows (main.ts armShadows)
     SMALL.forEach((s, i) => {
       const row = FIRST_ROW + i
-      const sheet = leafSheet(s.twig, lite ? 256 : 512, 90 + i)
+      const sheet = leafSheet(s.twig, (lite ? 256 : 512) * (s.build.kind === 'tuft' && s.build.flat ? 2 : 1), 90 + i)
       const plant = s.build.kind === 'grown' ? growPlant(s.build.form, s.twig.card, 300 + i, 0.6, sheet.cover) : growTuft(s.build, s.twig.card, 300 + i)
-      const materials = plantMaterials(sheet, 'smooth', row, plant.height, 128, { full: s.gone[0] * 1.5, thin: s.gone[1] * 1.15, least: 0.22, swapHi: s.gone[0], swapLo: s.gone[1] })
+      const materials = plantMaterials(sheet, 'smooth', row, plant.height, 128, { full: s.gone[0] * 1.5, thin: s.gone[1] * 1.15, least: 0.22, swapHi: s.gone[0], swapLo: s.gone[1] }, s.build.kind === 'tuft' && s.build.flat)
       this.kinds.push({ s, plant, materials, row, draws: BUCKETS.map((_, b) => this.draw(s, plant, materials, b, 64)) })
     })
   }
@@ -297,7 +297,7 @@ export class FloorMap {
     /** world x, z of the corner; 1 / side in metres; 1 once there is anything to read */
     uFloorBox: { value: new THREE.Vector4(0, 0, 1, 0) },
     uFloorTex: { value: null as THREE.Texture | null },
-    uFloorTint: { value: new THREE.Color(1, 1, 1) },
+    uFloorTint: { value: new THREE.Color(1.55, 1.5, 1.45) },
   }
   private next = new Uint8Array(FloorMap.N * FloorMap.N * 4)
   private row = 0

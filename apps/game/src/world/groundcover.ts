@@ -43,6 +43,7 @@
 // `Tree`/Conifer respectively.
 import * as THREE from 'three'
 import type { Flora, GroundClass } from './flora'
+import { traceLeaf, type LeafShape } from '../flora/leafshapes'
 import type { Manifest } from './site'
 
 /** The blade shape. A ground class picks one of these and scales it. */
@@ -275,7 +276,7 @@ interface FloorRecipe {
 
 const FLOOR: Record<FloorKind, FloorRecipe> = {
   // piedmont oak-hickory: broad flat leaves, browns through russet to olive, deep loam
-  hardwood_litter: { base: '#3d3024', mottle: [40, 32, 22], litter: [[122, 82, 42], [146, 102, 50], [101, 72, 38], [138, 116, 58], [92, 84, 44], [160, 118, 62], [78, 60, 34]], count: 9000, size: [4, 13], aspect: [0.42, 0.72], twigs: 260, grain: 34 },
+  hardwood_litter: { base: '#3d3024', mottle: [40, 32, 22], litter: [[122, 82, 42], [146, 102, 50], [101, 72, 38], [138, 116, 58], [92, 84, 44], [160, 118, 62], [78, 60, 34]], count: 15000, size: [4, 13], aspect: [0.42, 0.72], twigs: 260, grain: 34 },
   // spruce-fir duff: NEEDLES. Thin, dark, red-brown, and there are a great many of them — the
   // floor of an Acadian spruce stand is a mat with no mineral soil showing and almost no plants
   conifer_duff: { base: '#33251a', mottle: [34, 26, 18], litter: [[96, 62, 34], [112, 74, 40], [78, 50, 28], [124, 88, 50], [66, 44, 26]], count: 16000, size: [5, 16], aspect: [0.08, 0.16], twigs: 420, grain: 26 },
@@ -310,6 +311,7 @@ export function floorTexture(kind: FloorKind = 'hardwood_litter', size = 1024): 
   const ctx = cv.getContext('2d')!
   let seed = 20260921
   const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  const shapes: LeafShape[] = kind === 'hardwood_litter' || kind === 'mixed_litter' ? ['whiteoak', 'maple', 'ovate', 'redoak', 'tulip', 'elliptic', 'sweetgum'] : kind === 'broadleaf_evergreen_litter' ? ['elliptic', 'holly', 'ovate'] : []
   ctx.fillStyle = r.base
   ctx.fillRect(0, 0, size, size)
   for (let i = 0; i < 2600; i++) {
@@ -334,8 +336,15 @@ export function floorTexture(kind: FloorKind = 'hardwood_litter', size = 1024): 
         ctx.translate(x + dx, y + dy)
         ctx.rotate(a)
         ctx.beginPath()
-        ctx.ellipse(0, 0, w, h, 0, 0, 6.2832)
-        ctx.fill()
+        if (shapes.length) {
+          // real outlines: at two metres an ellipse is a pebble, not a leaf
+          const shape = shapes[i % shapes.length]
+          ctx.translate(0, w * 1.1)
+          for (const side of [-1, 1] as const) { ctx.beginPath(); traceLeaf(ctx, shape, w * 2.2, side, 0); ctx.fill() }
+        } else {
+          ctx.ellipse(0, 0, w, h, 0, 0, 6.2832)
+          ctx.fill()
+        }
         ctx.restore()
       }
     }

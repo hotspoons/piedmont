@@ -10,7 +10,7 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import type { BarkKind } from './bark'
 import { barkSheet } from './bark'
 import type { LeafSheet } from './leafatlas'
-import { DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
+import { SHADOW_LOD, DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
 import { PALETTE_GLSL, paletteTexture } from './palette'
 
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }
@@ -52,7 +52,7 @@ const VERT_PARS = /* glsl */ `
   }
 `
 
-const vertBody = (leaf: boolean) => /* glsl */ `
+const vertBody = (leaf: boolean, shadow = false) => /* glsl */ `
   vec3 transformed = position;
   {
     vPUv = uv;
@@ -64,7 +64,8 @@ const vertBody = (leaf: boolean) => /* glsl */ `
     vec3 org = pm[3].xyz;
     float h = plantHash(org.xz);
     float ppm = plantPpm(org, h);
-    float keep = plantKeep(ppm);
+    // a shadow map is coarser than the screen: it is cast by about a third of the crown, grown to cover the same
+    float keep = plantKeep(${shadow ? `min(ppm, uLodA.x) * ${SHADOW_LOD}` : 'ppm'});
     float cs = cardScale(aPlant.x / max(uPlantShare, 1e-3), keep);
     vPlant = vec4(aPlant.y, aPlant.w, plantMesh(ppm), h);
     ${leaf
@@ -122,8 +123,8 @@ function linearDepth(s: Shader) {
   s.fragmentShader = s.fragmentShader.replace('#include <logdepthbuf_pars_fragment>', '').replace('#include <logdepthbuf_fragment>', '')
 }
 
-function vertex(s: Shader, leaf: boolean) {
-  s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${VERT_PARS}`).replace('#include <begin_vertex>', vertBody(leaf))
+function vertex(s: Shader, leaf: boolean, shadow = false) {
+  s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${VERT_PARS}`).replace('#include <begin_vertex>', vertBody(leaf, shadow))
 }
 
 export interface PlantMaterials {
@@ -136,7 +137,7 @@ export interface PlantMaterials {
   bark: { map: THREE.DataTexture; aux: THREE.DataTexture }
 }
 
-export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, height: number, barkSize = 512, lod?: LodTuning): PlantMaterials {
+export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, height: number, barkSize = 512, lod?: LodTuning, flat = false): PlantMaterials {
   const wood = barkSheet(bark, barkSize)
   const own = { uPlantHeight: { value: height }, uPlantShare: { value: 1 }, uRow: { value: row } }
   // small plants have a rule of their own: they thin and melt into the ground, not into a card
@@ -170,7 +171,10 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
       // the normal is the crown's: it does not flip with the card, or every crown is salt and pepper
       .replace('#include <normal_fragment_maps>', 'normal = plantNormal(normalize(vNormal), plantAux.rg * 2.0 - 1.0, 0.75);')
       .replace('#include <aomap_fragment>', OCCLUDE)
-  }, 'plant-leaf')
+    // a leaf on the ground must not sink where the drawn terrain is coarser than the measured one:
+    // brought nearer along its own line of sight it stays exactly where it was on the screen
+    if (flat) s.vertexShader = s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nmvPosition.xyz *= 1.0 - min(0.3, 0.06 * length(mvPosition.xyz)) / length(mvPosition.xyz);\ngl_Position = projectionMatrix * mvPosition;')
+  }, flat ? 'plant-leaf-flat' : 'plant-leaf')
 
   const trunk = new THREE.MeshLambertMaterial()
   installRoadClip(trunk)
@@ -199,7 +203,7 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
       const s = raw as unknown as Shader
       linearDepth(s)
       Object.assign(s.uniforms, plantUniforms, own, leafU)
-      vertex(s, isLeaf)
+      vertex(s, isLeaf, true)
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform sampler2D uSheet;\nvarying vec2 vPUv;\nvarying vec4 vPlant;')
         .replace('#include <map_fragment>', `if (vPlant.z < 0.5) discard;\n${isLeaf ? 'if (texture2D(uSheet, vPUv).a < 0.5) discard;' : ''}`)

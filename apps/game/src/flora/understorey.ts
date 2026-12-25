@@ -124,7 +124,7 @@ export const SMALL: Small[] = [
   { id: 'spicebush', evergreen: false, leaf: 'aspen', tall: [1.1, 2.6], gone: [34, 13], shadow: 'far',
     twig: { kind: 'broad', shape: 'elliptic', card: 0.46, leaf: 0.085, count: 17, spread: 55, droop: 0.2 },
     build: { kind: 'grown', form: shrub({}) },
-    colours: { leaf: [0x3f652b, 0x507735, 0x688c43, 0x86a355], autumn: [0x7c8a38, 0xa79a3a, 0xc4a83a, 0xa8853a], wood: [0x3a332b, 0x7d7264, 0x8e8272] } },
+    colours: { leaf: [0x3f652b, 0x507735, 0x688c43, 0x86a355], autumn: [0x647f35, 0x8b8f3a, 0xb09e3c, 0xa0803a], wood: [0x3a332b, 0x7d7264, 0x8e8272] } },
   { id: 'viburnum', evergreen: false, leaf: 'ash', tall: [1, 2.2], gone: [34, 13], shadow: 'far',
     twig: { kind: 'broad', shape: 'ovate', card: 0.42, leaf: 0.07, count: 20, spread: 52, opposite: true, droop: 0.15 },
     build: { kind: 'grown', form: shrub({ height: 1.6, crown: 1.15, stems: 7, limbs: 18 }) },
@@ -136,11 +136,11 @@ export const SMALL: Small[] = [
   { id: 'sapling', evergreen: false, leaf: 'ash', tall: [1.8, 4.2], gone: [28, 11], shadow: 'far',
     twig: { kind: 'broad', shape: 'maple', card: 0.5, leaf: 0.095, count: 13, spread: 60, opposite: true, droop: 0.2 },
     build: { kind: 'grown', form: shrub({ height: 3.4, trunk: 0.024, crown: 0.95, profile: 'column', base: 0.22, fork: 0.95, limbs: 16, stems: 1, angle: [66, 34], subs: 3, cards: 650 }) },
-    colours: { leaf: [0x3c5c26, 0x4b6d2f, 0x62833d, 0x809a50], autumn: [0x657a33, 0x94873a, 0xb0783a, 0xa04a33], wood: [0x3a3630, 0x8a8278, 0x9b9388] } },
+    colours: { leaf: [0x3c5c26, 0x4b6d2f, 0x62833d, 0x809a50], autumn: [0x54712f, 0x74803a, 0x9c853c, 0xa3603a], wood: [0x3a3630, 0x8a8278, 0x9b9388] } },
   { id: 'fallen-leaves', evergreen: true, leaf: 'oak', tall: [1.5, 2.5], gone: [40, 13], shadow: 'none',
-    twig: { kind: 'plant', card: 1.5, leaf: 0, count: 0, paint: four((p, r, k) => fallen(p, r, k < 2 ? ['whiteoak', 'redoak', 'ovate'] : ['maple', 'tulip', 'ovate', 'redoak'], 1.5, 330, 0.115)) },
+    twig: { kind: 'plant', card: 1.5, leaf: 0, count: 0, paint: four((p, r, k) => fallen(p, r, k < 2 ? ['whiteoak', 'redoak', 'ovate'] : ['maple', 'tulip', 'ovate', 'redoak'], 1.5, 300, 0.085)) },
     build: { kind: 'tuft', cards: 1, lean: [0, 0], spread: 0, segs: 1, bow: 0, flat: true },
-    colours: { leaf: [0x5e4326, 0x86613a, 0xa77e4b, 0xb58a45], wood: [0x2c241c, 0x6a5a48, 0x7a6a56] } },
+    colours: { leaf: [0x6b5136, 0x8d6c48, 0xa98a5e, 0xb8954f], wood: [0x2c241c, 0x6a5a48, 0x7a6a56] } },
 ]
 
 /** Cards round one foot. Same buffers as a crown, no wood. `flat`: one card lying on the ground, 1 m across. */

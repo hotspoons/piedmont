@@ -106,6 +106,8 @@ export class PlantImpostors {
     this.mesh.count = 0
     this.mesh.frustumCulled = false
     this.mesh.castShadow = true
+    // after the ground, the houses and the near trees, which hide most of a wood's cards
+    this.mesh.renderOrder = 4
     this.mesh.name = 'impostors'
     // The near boxes take the trees that are meshes from the meshes. In the far ones a texel is a
     // quarter of a metre or more and a tree is its outline: there the card casts for every tree
