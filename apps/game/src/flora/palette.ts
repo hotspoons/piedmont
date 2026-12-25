@@ -58,7 +58,7 @@ export function writeRow(row: number, c: Colours, leaf: Ramp, dry = 0): void {
   // a filtered edge between leaf and wood reads the flower's texels for a pixel: with no flower they must be neither
   const l = leaf.map(rgb), w = c.wood.map(rgb), fl = c.flower === undefined ? mix(rgb(leaf[1]), rgb(c.wood[1]), 0.4) : rgb(c.flower), straw = rgb(0xb09a62)
   for (let x = 0; x < LEAF_N; x++) put(x, mix(ramp(l, x / (LEAF_N - 1)), straw, dry))
-  for (let x = FLOWER_AT; x < WOOD_AT; x++) put(x, mix(fl.map((v) => v * 0.62), fl, (x - FLOWER_AT) / 15))
+  for (let x = FLOWER_AT; x < WOOD_AT; x++) put(x, mix(mix(fl.map((v) => v * 0.62), fl, (x - FLOWER_AT) / 15), straw, Math.min(1, dry * 1.3)))
   // first half of the wood: dark to light; second half: the same toward the patch colour
   for (let x = 0; x < 8; x++) put(WOOD_AT + x, mix(w[0], w[1], x / 7))
   for (let x = 0; x < 8; x++) put(WOOD_AT + 8 + x, mix(w[0], w[2], x / 7))

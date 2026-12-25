@@ -22,9 +22,10 @@ import { DATA_BASE, decodeHeights, decodeScalar, loadImage, loadVectorTile, vect
 import { NearTrees, type TreeRecord } from './trees'
 import { PlantImpostors } from '../flora/impostor'
 import { plantUniforms } from '../flora/plantmaterial'
+import { SEASON_DAY, yearShift } from '../flora/phenology'
 import { FLOOR_PARS, FloorMap, Undergrowth } from '../flora/undergrowth'
 import { Grass } from './grass'
-import { siteLook, type Season } from '../visuals/season'
+import { lookOn, seasonOn, siteLook, type Season } from '../visuals/season'
 import { GRASS_TYPES, GROUND_COVER, floorTexture, turfTexture, latLonOf, siteCover } from './groundcover'
 import { loadFlora, type Flora } from './flora'
 import { CROP_TYPES, buildCrops, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
@@ -228,6 +229,10 @@ export interface Site {
   facades: () => FacadeRuntime | null
   /** recolour everything living */
   setSeason: (season: Season) => void
+  /** dress everything that grows for a day of the year, 1 … 366 */
+  setDay: (day: number) => void
+  /** the share of a full summer's leaf on the trees, 0 … 1 */
+  foliage: () => number
   /** the palette: realistic is the bake as measured; anything else is a place that is not this one */
   setStyle: (style: Style) => void
   /** the scene's day/night light level and colour, for the shaders that do their own lighting:
@@ -651,7 +656,6 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   const cover = siteCover(manifest, flora)
   let currentStyle: Style = initialStyle
   // the site's own palette for the season, then the style over it — see style.ts
-  const look = (s: Season) => styled(siteLook(s, flora), currentStyle)
   const overrides = await loadStructureOverrides(manifest.slug)
   // authored `flatten` intervals rewrite the spine's grade before anything is built from it
   if (overrides.length) manifest = { ...manifest, spine: { ...manifest.spine, coords: flattenSpine(manifest.spine.coords, overrides) }, structures: suppressed(manifest.structures, overrides) }
@@ -1904,7 +1908,7 @@ if (uLodOn > 0.5) {
   const nearPerf: NearPerf = { roadCover: 0, trees: 0, treesPlant: 0, treesPump: 0, treesPatch: 0, treesNear: 0, treesFar: 0, treesShadow: 0, grass: 0, other: 0, water: 0, stream: 0, pyr: 0, lod: 0, grade: 0, veg: 0, total: 0 }
   let retune: () => void = () => {}
   let applySurfaces: (doc: SurfacesDoc) => void = () => {}
-  let setSeason: (season: Season) => void = () => {}
+  const setSeason = (season: Season) => setDay(SEASON_DAY[season])
   let groundAtWorld: (x: number, z: number) => number | null = (x, z) => heightAt(x, -z)
   // --- LAZY GRADING: the strips, the terrain sink and the buildings are built around the eye ---
   // A unit is a chunk of the primary strip, one branch strip, or one 500 m cell of buildings.
@@ -2084,6 +2088,10 @@ if (uLodOn > 0.5) {
   let roadHeightWorld: (x: number, z: number) => number | null = () => null
   let treesNearWorld: (x: number, z: number, r: number) => [number, number, number][] = () => []
   let currentSeason: Season = initialSeason
+  /** the day of the year everything that grows is dressed for */
+  let currentDay = SEASON_DAY[initialSeason]
+  const lookNow = () => styled(lookOn(currentDay, (s) => siteLook(s, flora)), currentStyle)
+  let setDay: (day: number, force?: boolean) => void = (d) => { currentDay = d; currentSeason = seasonOn(d) }
   let grassRef: Grass | null = null
   // the near-tree set and the measured tree list, for probes/flora.mjs: which silhouettes
   // this site built and which one every one of its tens of thousands of trees drew
@@ -2677,7 +2685,7 @@ if (uLodOn > 0.5) {
     // the terrain surfaces a new strip must sink: every geometry whose box it touches, not all 60
     const terrainBoxes = terrainGeos.map((g) => { g.computeBoundingBox(); const b = g.boundingBox!; return { g, x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z } })
     const dressStrip = (st: LiveStrip) => {
-      const lk = look(currentSeason)
+      const lk = lookNow()
       st.setTint(lk.grass.base.clone().multiplyScalar(2.0).lerp(new THREE.Color(0xffffff), 0.4), imagery ? lk.ground : bare)
       st.setLitter(lk.litter.tint, lk.litter.spread)
       st.setImageryDesat(STYLE[currentStyle].desaturate)
@@ -3685,7 +3693,7 @@ if (uLodOn > 0.5) {
       return null
     }
     const tGrass = performance.now()
-    const grass = new Grass(groundNear, canopyAt, grassRoadDistance, 0, look(currentSeason), lite ? 90_000 : 400_000, lite ? 26 : 40, fog, adjustments.active ? (x, y) => { const a = adjustments.at(x, y, grassAdj); return a.cover === 'crop' ? [1, 0] : [a.grass_height, a.grass_density] } : undefined, undefined, heightAt, zoneAtWorld, (x, z) => { const e = edgeDistance(x, z); return [e.gx, e.gz] }, grassBlocked)
+    const grass = new Grass(groundNear, canopyAt, grassRoadDistance, 0, lookNow(), lite ? 90_000 : 400_000, lite ? 26 : 40, fog, adjustments.active ? (x, y) => { const a = adjustments.at(x, y, grassAdj); return a.cover === 'crop' ? [1, 0] : [a.grass_height, a.grass_density] } : undefined, undefined, heightAt, zoneAtWorld, (x, z) => { const e = edgeDistance(x, z); return [e.gx, e.gz] }, grassBlocked)
     bootDetail.push({ phase: 'growing: grass', ms: Math.round(performance.now() - tGrass) })
     // NOT a child of `trees`. It was, and so the trees checkbox turned off all ground cover with
     // them — you could not hide the trees to look at the grass, which is most of what looking at
@@ -3702,9 +3710,9 @@ if (uLodOn > 0.5) {
       zone: zoneAtWorld,
       cover: (x, y) => flora?.at(x, y)?.ground ?? null,
     }, lite)
-    const sward = (l: ReturnType<typeof look>) => forestFloorMap.uniforms.uSward.value.copy(l.grass.base).lerp(l.grass.tip, 0.3 * l.grass.dry).multiplyScalar(0.72)
-    sward(look(currentSeason))
-    under.setSeason(look(currentSeason), currentSeason)
+    const sward = (l: ReturnType<typeof lookNow>) => forestFloorMap.uniforms.uSward.value.copy(l.grass.base).lerp(l.grass.tip, 0.3 * l.grass.dry).multiplyScalar(0.72)
+    sward(lookNow())
+    under.setDay(lookNow(), currentDay, yearShift(latLonOf(manifest)?.lat ?? null, flora?.block.climate?.tmax_c?.[9] ?? null))
     group.add(under.group)
     plantsRef = () => ({ near, under, cards: impRef, uniforms: plantUniforms })
 
@@ -3938,7 +3946,7 @@ if (uLodOn > 0.5) {
     if (renderer) {
       // far field: the SAME models as impostors, one quad a tree, re-assigned as the eye moves
       status('baking impostors…')
-      near.setSeason(look(currentSeason), currentSeason)
+      near.setDay(currentDay)
       imp = new PlantImpostors(renderer, near.sources(), treeBudget, lite ? 128 : 256)
       impRef = imp
       trees.add(imp.mesh)
@@ -4130,7 +4138,7 @@ if (uLodOn > 0.5) {
               // and the season's tint lives on the materials. Baking first left the atlas a summer
               // tree while the near models beside it wore autumn, and the cards never caught up
               // because only a later season change rebakes (Rich, 2026-10-05).
-              near.setSeason(look(currentSeason), currentSeason)
+              near.setDay(currentDay)
               imp?.rebake(near.sources())
             }
             if (replantWanted || regrowWanted) replantTrees(lastEye)
@@ -4153,16 +4161,19 @@ if (uLodOn > 0.5) {
         }, 250)
       }
     }
-    setSeason = (season: Season) => {
+    setDay = (day, force = false) => {
+      if (day === currentDay && !force) return
+      currentDay = day
+      const season = seasonOn(day), turned = season !== currentSeason
       currentSeason = season
       // the SITE's palette for this season, not the reference one: siteLook shifts it by how much
       // drier or greener this place is than the piedmont the four palettes were drawn against
-      const lk = look(season)
-      near.setSeason(lk, season)
-      under.setSeason(lk, season)
+      const lk = lookNow()
+      const stale = near.setDay(day)
+      under.setDay(lk, day, near.shift)
       sward(lk)
       grass.setLook(lk)
-      crops?.setSeason(season)
+      if (turned) crops?.setSeason(season)
       for (const st of liveStrips) {
         st.setTint(lk.grass.base.clone().multiplyScalar(2.0).lerp(new THREE.Color(0xffffff), 0.4), imagery ? lk.ground : bare)
         st.setLitter(lk.litter.tint, lk.litter.spread)
@@ -4170,7 +4181,7 @@ if (uLodOn > 0.5) {
       }
       for (const m of terrainMats) m.color.copy(m.map ? lk.ground : bare)
       if (horizon && (horizon.material as THREE.MeshStandardMaterial).map) (horizon.material as THREE.MeshStandardMaterial).color.copy(lk.ground)
-      if (imp) imp.rebake(near.sources())
+      if (imp && stale.length) imp.rebake(near.sources(), stale)
     }
   }
   // the photo: a ring on the road and an arrow along the recorded heading
@@ -4848,7 +4859,7 @@ if (uLodOn > 0.5) {
   const setStyle = (style: Style) => {
     currentStyle = style
     const def = STYLE[style]
-    setSeason(currentSeason)
+    setDay(currentDay, true)
     terrainDesat.value = def.desaturate
     built.recolour(def.walls, def.roofs)
     water.setColours(def.water.stream, def.water.still, def.water.sea, def.water.opacityBias)
@@ -5125,6 +5136,8 @@ if (uLodOn > 0.5) {
     surfaces: () => surfacesDoc,
     facades: () => facades,
     setSeason,
+    setDay: (day) => setDay(day),
+    foliage: () => nearRef?.foliage() ?? 1,
     groundAt: groundAtWorld,
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
@@ -5262,7 +5275,7 @@ if (uLodOn > 0.5) {
         // uv1), else bare — never the raw overview, which the first cut of this handed out and
         // which put the whole site's photo on every tile the overview did not reach
         else m.map = (m.userData.own as THREE.Texture | undefined) ?? (m.userData.placeholder as THREE.Texture | null) ?? null
-        m.color.copy(on && m.map ? look(currentSeason).ground : bare)
+        m.color.copy(on && m.map ? lookNow().ground : bare)
         m.needsUpdate = true
       }
     },
