@@ -184,6 +184,9 @@ const { renderer } = createRenderer({
  * sky-only frame, 2026-10-08). `createRenderer` installs the comparators that sort every key the
  * opposite way, so three's reverse() lands the list in the order it should have been.
  */
+// Asking a shader whether it compiled waits until it has: 60 ms and more each time something new comes
+// into view. Asked where somebody is there to read the answer.
+renderer.debug.checkShaderErrors = !import.meta.env.PROD || url.param('ui') === 'dev'
 renderer.setPixelRatio(Math.min(2, devicePixelRatio))
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xbfd2ea)
