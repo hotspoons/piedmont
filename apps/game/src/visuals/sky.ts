@@ -204,7 +204,7 @@ const FRAG = /* glsl */ `
     // sun: a disc and a soft halo, brighter through haze the way it really is. Below the horizon
     // it stops lighting the sky — but not abruptly: the halo is what twilight IS.
     float cosang = dot(d, uSunDir);
-    float disc = smoothstep(0.9993, 0.9997, cosang) * step(-0.02, uSunDir.y);
+    float disc = smoothstep(0.99986, 0.99993, cosang) * step(-0.02, uSunDir.y);
     float halo = pow(max(0.0, cosang), 32.0) * (0.10 + 0.25 * uHaze);
     float sunUp = smoothstep(-0.18, 0.02, uSunDir.y);
     // the table already has the glow round the sun; the disc is light the sun lamp carries, so the

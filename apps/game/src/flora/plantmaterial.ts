@@ -10,7 +10,7 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import type { BarkKind } from './bark'
 import { barkSheet } from './bark'
 import type { LeafSheet } from './leafatlas'
-import { SHADOW_AREA, SHADOW_LOD, SHADOW_SWAP, DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
+import { SHADOW_AREA, SHADOW_LOD, DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
 import { PALETTE_GLSL, paletteTexture } from './palette'
 
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }
@@ -37,7 +37,8 @@ const VERT_PARS = /* glsl */ `
   uniform vec2 uPlantWindDir;
   uniform float uPlantHeight;
   uniform float uPlantShare;
-  uniform float uShadowSwap;
+  uniform float uMelt;
+  attribute float aFade; // when this tree began to change hands (lodmath.ts, stepFade)
   varying vec2 vPUv;
   varying vec4 vPlant; // open sky, random, mesh share, instance hash
   ${LOD_GLSL}
@@ -68,10 +69,11 @@ const vertBody = (leaf: boolean, shadow = false) => /* glsl */ `
     // a shadow map is coarser than the screen: it is cast by about a third of the crown, grown to cover the same
     float keep = plantKeep(${shadow ? `min(ppm, uLodA.x) * ${SHADOW_LOD}` : 'ppm'});
     float cs = cardScale(aPlant.x / max(uPlantShare, 1e-3), keep)${shadow ? ` * sqrt(max(keep, ${SHADOW_AREA}))` : ''};
-    vPlant = vec4(aPlant.y, aPlant.w, plantMesh(ppm${shadow ? ' * uShadowSwap' : ''}), h);
+    vPlant = vec4(aPlant.y, aPlant.w, uMelt > 0.5 ? 1.0 : fadeShare(aFade), h);
     ${leaf
       ? 'transformed += aOff * (cs * (uPlantShare < 0.999 ? min(1.25, inversesqrt(uPlantShare)) : 1.0) - 1.0);'
       : 'transformed += aOff * (min(1.0, cs) - 1.0);'}
+    if (uMelt > 0.5) transformed *= plantMelt(ppm);
     // the wind blows in the world; bring it into the plant's own turned and scaled frame
     vec3 w = plantWind(position, org, h, aPlant.z, aPlant.w);
     mat3 im = mat3(pm);
@@ -133,15 +135,15 @@ export interface PlantMaterials {
   wood: THREE.MeshLambertMaterial
   leafDepth: THREE.MeshDepthMaterial
   woodDepth: THREE.MeshDepthMaterial
-  own: { uPlantHeight: { value: number }; uPlantShare: { value: number }; uRow: { value: number }; uShadowSwap: { value: number } }
+  own: { uPlantHeight: { value: number }; uPlantShare: { value: number }; uRow: { value: number }; uMelt: { value: number } }
   sheet: LeafSheet
   bark: { map: THREE.DataTexture; aux: THREE.DataTexture }
 }
 
 export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, height: number, barkSize = 512, lod?: LodTuning, flat = false): PlantMaterials {
   const wood = barkSheet(bark, barkSize)
-  const own = { uPlantHeight: { value: height }, uPlantShare: { value: 1 }, uRow: { value: row }, uShadowSwap: { value: lod ? 1 : SHADOW_SWAP } }
-  // small plants have a rule of their own: they thin and melt into the ground, not into a card
+  const own = { uPlantHeight: { value: height }, uPlantShare: { value: 1 }, uRow: { value: row }, uMelt: { value: lod ? 1 : 0 } }
+  // small plants have a rule of their own: they thin and shrink into the ground, not into a card
   if (lod) Object.assign(own, { uLodA: { value: [lod.full, lod.thin, lod.least, 0] }, uLodB: { value: [lod.swapHi, lod.swapLo] } })
   const leafU = { uSheet: { value: sheet.map }, uSheetAux: { value: sheet.aux } }
   const woodU = { uSheet: { value: wood.map }, uSheetAux: { value: wood.aux } }

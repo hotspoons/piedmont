@@ -8,7 +8,7 @@ import { BY_ID } from '../flora/catalog'
 import { plantHash } from '../flora/lodmath'
 import { draw, idFor, type Mix } from '../flora/mix'
 
-export interface TreePoint { kind: string; x: number; y: number; h_m?: number; tags?: Record<string, string> }
+export interface TreePoint { kind: string; x: number; y: number; h_m?: number; /** a catalogue id, where we chose it (fillRows) */ as?: string; tags?: Record<string, string> }
 export interface MappedTree { x: number; y: number; h: number; kind: string }
 
 /** no scattered tree stands closer to a surveyed one than this */
@@ -24,6 +24,72 @@ export function taggedKind(tags: Record<string, string> | undefined): string | n
   if (!words[0]) return null
   const id = idFor({ scientific: words.slice(0, 2).join(' '), genus: words[0], softwood: false }, false, '')
   return id || null
+}
+
+type RoadAt = (x: number, z: number, exclude?: number) => { d: number; gx?: number; gz?: number }
+/** a trunk stands at least this far behind the kerb, so its pit (treepits.ts) clears the gutter */
+export const KERB_M = 0.9
+/** a surveyed tree further inside our asphalt than this is on an island we do not draw, not behind our kerb */
+const STEP_MAX = 3.5
+
+/**
+ * Our streets are drawn to a standard width and the survey is not: where ours is the wider, a tree
+ * that stands behind the real kerb stands in our gutter. It takes the step back that the kerb took.
+ * The points are moved in place, before the pits are cut and the trees planted, so both agree.
+ */
+export function stepBack(points: TreePoint[], road: RoadAt): number {
+  let n = 0
+  for (const p of points) {
+    if (p.kind !== 'tree') continue
+    let x = p.x, z = -p.y, e = road(x, z)
+    if (!(e.d < KERB_M) || e.d < -STEP_MAX) continue
+    for (let k = 0; k < 3 && e.d < KERB_M && e.gx !== undefined && Number.isFinite(e.gx); k++) {
+      x += e.gx * (KERB_M + 0.02 - e.d)
+      z += (e.gz ?? 0) * (KERB_M + 0.02 - e.d)
+      e = road(x, z)
+    }
+    if (e.d < KERB_M - 0.05 || Math.hypot(x - p.x, -z - p.y) > STEP_MAX + KERB_M + 0.5) continue
+    p.x = x
+    p.y = -z
+    n++
+  }
+  return n
+}
+
+export interface Street { name: string; at: (s: number) => { pos: { x: number; z: number }; dir: { x: number; z: number } }; len: number; half: number; off: number; who: number }
+/** trunk to trunk in a row, metres; and how far from a surveyed tree a row we made up keeps */
+const ROW_M = 9, GAP_M = 12
+/** how much room a street object wants round it; anything not named here, 1.5 m */
+const ROOM: Record<string, number> = { lamp: 3, hydrant: 3, bus_stop: 7, subway_entrance: 5, bike_rack: 2, post_box: 2, mast: 6 }
+
+/**
+ * The rows the survey missed. Where a downtown pavement is wide and the survey has no tree on it for
+ * GAP_M either way, it gets the usual row: ROW_M apart behind the kerb, one kind to a block side, clear
+ * of corners and of everything mapped on the pavement. This is a GUESS, and each point says so in `tags`.
+ */
+export async function fillRows(points: TreePoint[], streets: Street[], env: { road: RoadAt; /** the cheap question, asked first: is this spot ours to plant? */ inside: (x: number, z: number) => boolean; tick?: () => Promise<void> | void; /** wide paved pavement, no building within reach */ open: (x: number, z: number, out: (m: number) => [number, number]) => boolean; near: (x: number, y: number, r: number) => boolean }): Promise<TreePoint[]> {
+  const out: TreePoint[] = []
+  const things = points.filter((p) => p.kind !== 'tree')
+  for (const st of streets) for (const side of [-1, 1]) {
+    let last = -Infinity
+    for (let s = 6; s < st.len - 6; s += 1.5) {
+      if (s - last < ROW_M) continue
+      const { pos, dir } = st.at(s), l = Math.hypot(dir.x, dir.z) || 1, rx = -dir.z / l, rz = dir.x / l
+      const lat = st.off + side * (st.half + 1.25), x = pos.x + rx * lat, z = pos.z + rz * lat, y = -z
+      if (!env.inside(x, z) || env.near(x, y, GAP_M)) continue
+      await env.tick?.()
+      const e = env.road(x, z)
+      if (!(e.d >= KERB_M && e.d < 3) || env.road(x, z, st.who).d < 9) continue
+      if (out.some((p) => Math.hypot(p.x - x, p.y - y) < ROW_M * 0.8)) continue
+      if (things.some((p) => Math.hypot(p.x - x, p.y - y) < (ROOM[p.kind] ?? 1.5))) continue
+      if (!env.open(x, z, (m) => [x + rx * side * m, z + rz * side * m])) continue
+      const block = Math.round(s / 130)
+      const as = draw(URBAN, plantHash(block * 37.7 + st.name.length * 11.3 + side, st.name.charCodeAt(0) * 3.1 + (st.name.charCodeAt(1) || 0)), (id) => BY_ID.has(id))!
+      out.push({ kind: 'tree', x, y, as, tags: { source: 'guess: street row' } })
+      last = s
+    }
+  }
+  return out
 }
 
 const metres = (v: string | undefined) => { const n = parseFloat(v ?? ''); return !(n > 0) ? 0 : /ft|'/.test(v!) ? n * 0.3048 : n }
@@ -49,7 +115,7 @@ export class StreetTrees {
       const at = this.grid.get(k)
       if (at) at.push(this.points.length)
       else this.grid.set(k, [this.points.length])
-      this.points.push({ ...p, named: taggedKind(p.tags) })
+      this.points.push({ ...p, named: p.as ?? taggedKind(p.tags) })
       box = box ? [Math.min(box[0], p.x), Math.min(box[1], p.y), Math.max(box[2], p.x), Math.max(box[3], p.y)] : [p.x, p.y, p.x, p.y]
     }
     if (box) this.cellsFor = 0

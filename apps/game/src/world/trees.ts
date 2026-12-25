@@ -9,15 +9,14 @@
 //   * a tree keeps its identity across frames, because the draw is a stable hash of where it stands;
 //   * an adjustment area's `species` override still wins over the data.
 //
-// NOTHING HERE SWITCHES A TREE. flora/lodmath.ts gives each tree a continuous share of leaf cards and
-// a continuous share of pixels against its far card, both worked out in the shader. This class only
-// has to put every tree that could own a pixel into a buffer that holds at least the cards it needs,
-// so what it does cannot be seen, and it can run every frame.
+// NOTHING HERE SWITCHES A TREE. flora/lodmath.ts gives each tree a continuous share of leaf cards,
+// worked out in the shader. Mesh or card is decided here, once per crossing: the tree gets a stamp,
+// the mesh and the card both read it, and they change hands over FADE_S seconds.
 import * as THREE from 'three'
 import { BY_ID, forestForm, SPECIES, type Species } from '../flora/catalog'
 import { MESH_SHADOW_BOX, type ImpostorSource } from '../flora/impostor'
 import { leafSheet, type LeafSheet } from '../flora/leafatlas'
-import { boxSees, bucketFor, BUCKETS, JITTER, keepAt, lodView, meshShare, plantHash, publishLod, shadowKeep, shadowShare, sphereSeen, swapDistance } from '../flora/lodmath'
+import { boxSees, bucketFor, BUCKETS, CARD, FADE_S, JITTER, keepAt, lodUniforms, lodView, MESH, plantHash, publishLod, SHADOW_SWAP, shadowKeep, sphereSeen, stepFade, SWAP, swapDistance } from '../flora/lodmath'
 import { draw, heaviest, idFor, regionFor, type Mix } from '../flora/mix'
 import { rampFor, writeRow } from '../flora/palette'
 import { plantMaterials, plantUniforms, type PlantMaterials } from '../flora/plantmaterial'
@@ -56,7 +55,7 @@ interface Variant {
   casts: Draw[][]
 }
 /** wood and leaves, sharing one buffer of matrices */
-interface Draw { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; n: number; cap: number }
+interface Draw { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; fade: THREE.InstancedBufferAttribute; n: number; cap: number }
 
 /** what a caster wears in the picture, where it is never drawn: its own depth material does its work */
 const CASTER = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false })
@@ -83,7 +82,9 @@ export class NearTrees {
   private chosen: Int16Array
   /** trees that own mesh pixels, as of the last look round */
   near = new Set<number>()
-  private cands: { i: number; h: number; v: number; m: Float32Array; r: number; top: number; wide: number }[] = []
+  private cands: { i: number; h: number; v: number; m: Float32Array; r: number; top: number; wide: number; stamp: number; cast: number }[] = []
+  /** told when a tree changes hands, so its card does the opposite */
+  onHandOver: ((i: number, stamp: number, cast: number) => void) | null = null
   private quality = 1
   /** a probe holds the hand-over where it wants it; null = the budget decides */
   hold: number | null = null
@@ -152,10 +153,13 @@ export class NearTrees {
     const casts = box >= 0
     const matrices = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16)
     matrices.setUsage(THREE.DynamicDrawUsage)
+    const fade = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1)
+    fade.setUsage(THREE.DynamicDrawUsage)
     const make = (src: THREE.BufferGeometry, start: number, count: number, mat: THREE.Material, depth: THREE.Material, tag: string) => {
       // the attributes are shared; only how much of the index is drawn differs
       const g = new THREE.BufferGeometry()
       for (const [name, a] of Object.entries(src.attributes)) g.setAttribute(name, a)
+      g.setAttribute('aFade', fade)
       g.setIndex(src.index)
       g.setDrawRange(start, count)
       const m = new THREE.InstancedMesh(g, casts ? CASTER : mat, 0)
@@ -169,7 +173,7 @@ export class NearTrees {
       this.group.add(m)
       return m
     }
-    const d = { wood: make(v.plant.wood, v.plant.woodStart[k], v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, 0, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), n: 0, cap }
+    const d = { wood: make(v.plant.wood, v.plant.woodStart[k], v.plant.woodPrefix[k], v.materials.wood, v.materials.woodDepth, 'wood'), leaves: make(v.plant.leaves, 0, v.plant.leafPrefix[k], v.materials.leaf, v.materials.leafDepth, 'leaf'), fade, n: 0, cap }
     // the sun's draws are empty in the picture, and in the sun boxes that are not theirs
     if (casts) for (const m of [d.wood, d.leaves]) {
       m.onBeforeShadow = (_r, _o, _c, cam) => { const o = cam as THREE.OrthographicCamera, w = o.right - o.left; m.count = w <= MESH_SHADOW_BOX && (w < 60 ? 0 : 1) === box ? d.n : 0 }
@@ -187,6 +191,7 @@ export class NearTrees {
     this.grid.clear()
     if (this.chosen.length < this.trees.length) this.chosen = new Int16Array(this.trees.length)
     this.chosen.fill(-1)
+    this.release()
     this.invalidate()
     this.indexTrees(this.trees)
   }
@@ -213,7 +218,7 @@ export class NearTrees {
       }
       if (!arr.length) this.grid.delete(k)
     }
-    this.near.delete(i)
+    if (this.near.delete(i)) { this.onHandOver?.(i, CARD, CARD); this.cands = this.cands.filter((c) => c.i !== i) }
     if (i < this.chosen.length) this.chosen[i] = -1
   }
 
@@ -407,7 +412,9 @@ export class NearTrees {
     lodView.quality = this.quality
     publishLod()
     plantUniforms.uPlantTime.value = now / 1000
-    if (none) { this.near.clear(); this.cands.length = 0; this.horizon = 0; this.last.set(Infinity, Infinity, Infinity); return false }
+    // a frame that hangs must not swallow a hand-over
+    lodUniforms.uFadeNow.value += Math.min(0.05, dt)
+    if (none) { this.release(); this.horizon = 0; this.last.set(Infinity, Infinity, Infinity); return false }
     const px = lodView.px * this.quality
     const reach = swapDistance(px)
     const looked = force || eye.distanceTo(this.last) > 8 || Math.abs(reach - this.radiusNow) > 6
@@ -417,14 +424,22 @@ export class NearTrees {
   }
   private lastUpdate = 0
 
+  /** every tree back to its card, at once */
+  private release() {
+    for (const i of this.near) this.onHandOver?.(i, CARD, CARD)
+    this.near.clear()
+    this.cands.length = 0
+  }
+
   /** every tree that could own a mesh pixel before the next look */
   private look(eye: THREE.Vector3, reach: number) {
     this.last.copy(eye)
     this.radiusNow = reach
     this.horizon = reach
+    const before = new Map(this.cands.map((c) => [c.i, c]))
     this.cands.length = 0
     this.near.clear()
-    const R = reach + 16
+    const R = reach + 16, px = lodView.px * this.quality
     const q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), m = new THREE.Matrix4()
     for (let a = Math.floor((eye.x - R) / this.cell); a <= Math.floor((eye.x + R) / this.cell); a++) for (let b = Math.floor((eye.z - R) / this.cell); b <= Math.floor((eye.z + R) / this.cell); b++) {
       for (const i of this.grid.get(`${a},${b}`) ?? []) {
@@ -434,10 +449,16 @@ export class NearTrees {
         if (!v) continue
         const pose = this.poseOf(t, vi), k = t.h / v.plant.height
         m.compose(p.set(t.x, t.y, t.z), q.setFromAxisAngle(up, pose.yaw), s.set(k * pose.wide, k, k * pose.wide))
-        this.cands.push({ i, h: plantHash(t.x, t.z), v: vi, m: new Float32Array(m.elements), r: Math.max(t.h * 0.5, v.plant.radius * k * pose.wide) * 1.25 + 1, top: t.h, wide: v.plant.radius * k * pose.wide })
+        // one that was not here a moment ago (planted, or the eye jumped) has nothing to fade from
+        const old = before.get(i), h = plantHash(t.x, t.z), ppm = px / (Math.max(0.5, Math.hypot(t.x - eye.x, t.y - eye.y, t.z - eye.z)) * (1 + (h * 2 - 1) * JITTER))
+        const stamp = old ? old.stamp : ppm > SWAP ? MESH : CARD, cast = old ? old.cast : ppm * SHADOW_SWAP > SWAP ? MESH : CARD
+        if (!old && stamp) this.onHandOver?.(i, stamp, cast)
+        before.delete(i)
+        this.cands.push({ i, h, stamp, cast, v: vi, m: new Float32Array(m.elements), r: Math.max(t.h * 0.5, v.plant.radius * k * pose.wide) * 1.25 + 1, top: t.h, wide: v.plant.radius * k * pose.wide })
         this.near.add(i)
       }
     }
+    for (const i of before.keys()) this.onHandOver?.(i, CARD, CARD)
     // nearest first: what stands behind a crown is then stopped by its depth
     const far = (c: { m: Float32Array }) => (c.m[12] - eye.x) ** 2 + (c.m[14] - eye.z) ** 2
     this.cands.sort((a, b) => far(a) - far(b))
@@ -445,16 +466,18 @@ export class NearTrees {
 
   /** this frame's draw lists: the trees in the picture, and the trees whose shadow a mesh still casts */
   private fill(px: number) {
+    const now = lodUniforms.uFadeNow.value
     for (const v of this.variants) for (const d of [...v.draws, ...v.casts.flat()]) d.n = 0
     for (const k of this.cands) {
       const m = k.m, v = this.variants[k.v]
       const d = Math.max(0.5, Math.hypot(m[12] - lodView.x, m[13] - lodView.y, m[14] - lodView.z))
       const ppm = px / (d * (1 + (k.h * 2 - 1) * JITTER))
-      if (meshShare(ppm) <= 0) continue
-      if (sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)) this.put(v.draws[bucketFor(keepAt(ppm))], m)
-      if (shadowShare(ppm) <= 0) continue
+      const stamp = stepFade(k.stamp, ppm, now), cast = stepFade(k.cast, ppm * SHADOW_SWAP, now)
+      if (stamp !== k.stamp || cast !== k.cast) { k.stamp = stamp; k.cast = cast; this.onHandOver?.(k.i, stamp, cast) }
+      if ((stamp > 0 || now + stamp < FADE_S) && sphereSeen(m[12], m[13] + k.top * 0.5, m[14], k.r)) this.put(v.draws[bucketFor(keepAt(ppm))], m, stamp)
+      if (cast <= 0 && now + cast >= FADE_S) continue
       const b = bucketFor(shadowKeep(ppm))
-      for (let x = 0; x < 2; x++) if (boxSees(x, m[12], m[13], m[14], k.top, k.wide)) this.put(v.casts[x][b], m)
+      for (let x = 0; x < 2; x++) if (boxSees(x, m[12], m[13], m[14], k.top, k.wide)) this.put(v.casts[x][b], m, cast)
     }
     for (const v of this.variants) for (const list of [v.draws, ...v.casts]) for (const d of list) {
       d.wood.count = d.leaves.count = list === v.draws ? d.n : 0
@@ -465,9 +488,12 @@ export class NearTrees {
       a.clearUpdateRanges()
       a.addUpdateRange(0, d.n * 16)
       a.needsUpdate = true
+      d.fade.clearUpdateRanges()
+      d.fade.addUpdateRange(0, d.n)
+      d.fade.needsUpdate = true
     }
   }
-  private put(d: Draw, m: Float32Array) {
+  private put(d: Draw, m: Float32Array, stamp: number) {
     if (d.n >= d.cap) {
       // a new attribute, not a bigger one: the renderer sizes its buffer once
       d.cap *= 2
@@ -476,7 +502,13 @@ export class NearTrees {
       a.array.set(d.wood.instanceMatrix.array)
       d.wood.dispose(); d.leaves.dispose()
       d.wood.instanceMatrix = d.leaves.instanceMatrix = a
+      const f = new THREE.InstancedBufferAttribute(new Float32Array(d.cap), 1)
+      f.setUsage(THREE.DynamicDrawUsage)
+      f.array.set(d.fade.array)
+      d.fade = f
+      for (const x of [d.wood, d.leaves]) x.geometry.setAttribute('aFade', f)
     }
+    d.fade.array[d.n] = stamp
     ;(d.wood.instanceMatrix.array as Float32Array).set(m, d.n++ * 16)
   }
 
