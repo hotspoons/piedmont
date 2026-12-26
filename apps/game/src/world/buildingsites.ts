@@ -8,7 +8,8 @@
 // Pure: no THREE, no tuning, no DOM.
 import { STYLE } from './buildingstyle'
 import { footing } from './footing'
-import { hash2, type MassInput } from './massing'
+import { hash2, styleFor, type MassInput } from './massing'
+import { classifyFootprint, type FacadeClass, type FootprintFacts } from './facades'
 import { ccw, frontFrame, frontGround, inFrame, isStrip, isVillage, MOST_FALL, planVillage, walkRing, wallGrounds } from './stripmall'
 import type { SignBuilding } from './shopsigns'
 
@@ -37,6 +38,25 @@ export interface SitePlan {
   walks: [number, number][][]
   /** the houses to be dressed: which of the list, and where they stand */
   dress: { i: number; base: number; height: number; grounds: number[] }[]
+}
+
+/** what a building is read by, as plain data: the world's classes (facades.ts), the slot of each and which are glazed; and from what height a kind of front is drawn (null: never) */
+export interface SiteRule { classes: FacadeClass[] | null; slots: string[]; glazed: boolean[]; minH: number | null }
+
+/** the building's CLASS (facades.ts) and STYLE (buildingstyle.ts), read off its tags; and the street, for a row of shops */
+export function factsOf(list: readonly SiteFacts[], rule: SiteRule, nearest: ((x: number, y: number) => [number, number] | null) | null): SiteFacts[] {
+  return list.map((b) => {
+    const ring = b.ring ?? []
+    const fslot = rule.classes ? rule.slots.indexOf(classifyFootprint(b as FootprintFacts, rule.classes)) : -1
+    const style = rule.minH !== null && ring.length >= 3 ? styleFor(ring, measuredHeight(b), b.area_m2 ?? 0, b.tags, rule.minH) : -1
+    const f: SiteFacts = { ring, holes: b.holes, height_m: b.height_m, height_src: b.height_src, area_m2: b.area_m2, rect: b.rect, roof: b.roof, tags: b.tags, fslot, style, glazed: fslot >= 0 && rule.glazed[fslot] }
+    if (nearest && ring.length >= 3 && mayBeShops(f)) {
+      let cx = 0, cy = 0
+      for (const p of ring) { cx += p[0] / ring.length; cy += p[1] / ring.length }
+      f.street = nearest(cx, cy)
+    }
+    return f
+  })
 }
 
 type Ground = (x: number, y: number) => number | null

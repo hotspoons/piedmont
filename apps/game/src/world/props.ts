@@ -15,6 +15,7 @@ import type { TreeRecord } from './trees'
 
 import type { Drape } from './roadsurface'
 import * as T from '../tuning'
+import { KERBED } from './farroads'
 import { installRoadClip } from '../visuals/roadcover'
 import { cellHash, thinned, treeH, treeX, treeY } from '../flora/lattice'
 import { chainCompile, injectRelief, injectWetStreak } from '../visuals/shading'
@@ -143,7 +144,7 @@ export function laneEnds(lanes: number, ends: (number | null)[] | null | undefin
  * residential street was modelled with a 3 m shoulder and its edge line 2.5 m from the centre,
  * so the bar crossed the edge line onto asphalt that is not there.
  */
-export const KERBED = new Set(['residential', 'living_street', 'unclassified', 'service', 'tertiary', 'tertiary_link'])
+export { KERBED } from './farroads'
 export const isKerbed = (highway: string | undefined | null) => KERBED.has(highway ?? '')
 
 export function pavedWidth(lanes: number, twoWay = false, kerbed = false): number {
