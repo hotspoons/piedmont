@@ -1,3 +1,4 @@
+import type { PassLog } from './passlog'
 // The few passes WebGL does for itself and WebGPU leaves to us: mip levels, depth resolves, scissored clears, the canvas.
 const FULL = /* wgsl */ `
 struct V { @builtin(position) p: vec4f, @location(0) uv: vec2f }
@@ -50,7 +51,7 @@ export class Quads {
   private at = 0
   private readonly cache = new Map<string, GPUBindGroup>()
   /** clear what the scissor lets through, inside a pass */
-  clear(pass: GPURenderPassEncoder, formats: (GPUTextureFormat | null)[], depthFormat: GPUTextureFormat | null, count: number, colour: number[] | null, mask: number, depth: number | null): void {
+  clear(pass: PassLog, formats: (GPUTextureFormat | null)[], depthFormat: GPUTextureFormat | null, count: number, colour: number[] | null, mask: number, depth: number | null): void {
     const n = formats.length
     const outs = formats.map((_, i) => `@location(${i}) c${i}: vec4f`).join(', ')
     const z = depth === null ? 0 : depth

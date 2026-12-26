@@ -19,8 +19,11 @@
 //   (`used === serial`) is sent off first (`flush`) before it is written again.
 //
 //   PASSES. WebGPU wants the clear and the draws of a target said together. A clear is therefore held
-//   (`pend`) until the first draw or the next target.
+//   (`pend`) until the first draw or the next target, and the pass itself is only noted down (`PassLog`)
+//   and played once GL has said where it is resolved to and what of it is not wanted again.
 import { BLEND, COMPARE, EQUATION, EXT, TOPOLOGY, texel, vertexFormat, type Texel } from './formats'
+import { PassLog } from './passlog'
+import { PassTimer, type PassTime } from './passtimer'
 import { Quads } from './quads'
 import { GBuffer, GFramebuffer, GProgram, GRenderbuffer, GShader, GSync, GTexture, GVertexArray, type Attachment, type AttribPointer, type GLocation, type VertexSetup } from './things'
 import type { Translator } from './translate'
@@ -48,7 +51,10 @@ export class GpuGL {
   private readonly shown: GPUTextureFormat
   // ---- what is being recorded
   private enc: GPUCommandEncoder | null = null
-  private pass: GPURenderPassEncoder | null = null
+  private pass: PassLog | null = null
+  /** ended, and not yet played: a blit or an invalidate may still say how */
+  private sealed: PassLog | null = null
+  private timer: PassTimer | null = null
   serial = 0
   private queued = false
   private canvasDirty = false
@@ -121,7 +127,17 @@ export class GpuGL {
   get drawingBufferHeight() { return this.canvas.height }
 
   // =================================================================== recording
+  /** where the next thing goes, after whatever pass was waiting */
   private encoder(): GPUCommandEncoder {
+    const enc = this.bare(), p = this.sealed
+    if (p) {
+      this.sealed = null
+      if (this.timer) p.to.timestampWrites = this.timer.writes(`${p.name || 'clear'} ${p.fb.first?.tex.w}x${p.fb.first?.tex.h}`)
+      p.play(enc)
+    }
+    return enc
+  }
+  private bare(): GPUCommandEncoder {
     if (!this.enc) {
       this.enc = this.device.createCommandEncoder()
       if (!this.queued) { this.queued = true; queueMicrotask(() => { this.queued = false; this.present() }) }
@@ -131,6 +147,7 @@ export class GpuGL {
   /** send what is recorded; the next thing written cannot reach back past it */
   flush(): void {
     this.endPass()
+    if (this.sealed) this.encoder()
     if (!this.enc) return
     for (let i = 0; i <= this.page && i < this.pages.length; i++) {
       const n = i < this.page ? PAGE : this.cursor
@@ -149,7 +166,7 @@ export class GpuGL {
     if (!this.blind && this.canvasDirty && c?.tex.gpu && this.canvas.width && this.canvas.height) {
       this.canvasDirty = false
       let from = c
-      if (this.canvasSamples > 1) { from = { tex: this.canvasResolve!, level: 0, layer: 0 }; this.resolveColour(c, from) }
+      if (this.canvasSamples > 1) { from = { tex: this.canvasResolve!, level: 0, layer: 0 }; this.resolveColour(this.canvasFb, 0, from) }
       this.quads.blit(this.encoder(), from.tex.sampled('2d'), this.ctx.getCurrentTexture().createView(), this.shown, false, true)
     }
     this.flush()
@@ -158,7 +175,7 @@ export class GpuGL {
   async snapshot(): Promise<ImageData> {
     this.present()
     const c = this.sizeCanvas().color[0]!, many = this.canvasSamples > 1, t = many ? this.canvasResolve! : c.tex
-    if (many) this.resolveColour(c, { tex: t, level: 0, layer: 0 })
+    if (many) this.resolveColour(this.canvasFb, 0, { tex: t, level: 0, layer: 0 })
     const { w, h } = t, row = Math.ceil((w * 4) / 256) * 256
     const staging = this.device.createBuffer({ size: row * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
     this.encoder().copyTextureToBuffer({ texture: t.gpu! }, { buffer: staging, bytesPerRow: row }, [w, h, 1])
@@ -194,12 +211,14 @@ export class GpuGL {
   private target(): GFramebuffer { return this.drawFb ?? this.sizeCanvas() }
   private endPass(): void {
     if (this.pend) this.beginPass()
-    if (this.pass) { this.pass.end(); this.pass = null }
+    if (this.pass) this.seal()
   }
-  private beginPass(): GPURenderPassEncoder {
+  private seal() { if (this.sealed) this.encoder(); this.sealed = this.pass; this.pass = null }
+  private beginPass(): PassLog {
     const f = this.target(), p = this.pend
     this.pend = null
-    const enc = this.encoder()
+    if (this.pass) this.seal()
+    this.encoder()
     if (f === this.canvasFb) this.canvasDirty = true
     const [r, g, b, a] = p?.colour ?? [0, 0, 0, 0]
     const colorAttachments: (GPURenderPassColorAttachment | null)[] = f.color.map((c, i) => {
@@ -214,7 +233,7 @@ export class GpuGL {
       depthStencilAttachment = { view: d.tex.attachment(d.level, d.layer), depthLoadOp: p?.depth != null ? 'clear' : 'load', depthStoreOp: 'store', depthClearValue: p?.depth ?? 1 }
       if (d.tex.texel.format.includes('stencil')) { depthStencilAttachment.stencilLoadOp = p?.stencil ? 'clear' : 'load'; depthStencilAttachment.stencilStoreOp = 'store'; depthStencilAttachment.stencilClearValue = 0 }
     }
-    this.pass = enc.beginRenderPass({ colorAttachments, depthStencilAttachment })
+    this.pass = new PassLog(f, { colorAttachments, depthStencilAttachment })
     this.work.passes++
     this.setPipe = this.setGroup = this.setIndex = null
     this.setOffset = this.setPage = this.setVerts = -1
@@ -233,7 +252,7 @@ export class GpuGL {
     if (part || (colour && this.s.mask !== 15)) {
       const pass = this.pass ?? this.beginPass()
       this.area(pass, w, h)
-      pass.setViewport(0, 0, w, h, 0, 1)
+      pass.setViewport(0, 0, w, h)
       const on = f.color.map((c, i) => (c && f.draw[i] !== false ? c.tex.texel.format : null))
       this.quads.clear(pass, on, f.depth?.tex.texel.format ?? null, at.tex.gpu!.sampleCount, colour, this.s.mask, depth)
       this.setPipe = null
@@ -241,16 +260,16 @@ export class GpuGL {
       this.areaDirty = true
       return
     }
-    if (this.pass) { this.pass.end(); this.pass = null }
+    if (this.pass) this.seal()
     const p = (this.pend ??= { colour: null, depth: null, stencil: false })
     if (colour) p.colour = colour
     if (depth !== null) p.depth = depth
     if (bits & 0x400) p.stencil = true
   }
   /** false: nothing can get through the scissor */
-  private area(pass: GPURenderPassEncoder, w: number, h: number): boolean {
+  private area(pass: PassLog, w: number, h: number): boolean {
     const [x, y, vw, vh] = this.vp
-    pass.setViewport(x, y, Math.max(0, vw), Math.max(0, vh), 0, 1)
+    pass.setViewport(x, y, Math.max(0, vw), Math.max(0, vh))
     if (!this.caps.has(0xc11)) { pass.setScissorRect(0, 0, w, h); return true }
     const x0 = Math.min(w, Math.max(0, this.sc[0])), y0 = Math.min(h, Math.max(0, this.sc[1]))
     const x1 = Math.min(w, Math.max(0, this.sc[0] + this.sc[2])), y1 = Math.min(h, Math.max(0, this.sc[1] + this.sc[3]))
@@ -337,8 +356,8 @@ export class GpuGL {
     const keep = { ...t, gpu: null }
     t.gpu = null
     this.allocate(t, x, keep.w, keep.h, keep.d, this.full(t))
-    const enc = this.encoder()
     this.endPass()
+    const enc = this.encoder()
     for (let l = 0; l < had; l++) enc.copyTextureToTexture({ texture: old, mipLevel: l }, { texture: t.gpu!, mipLevel: l }, [Math.max(1, keep.w >> l), Math.max(1, keep.h >> l), layers])
     this.flush()
     old.destroy()
@@ -495,30 +514,54 @@ export class GpuGL {
   framebufferRenderbuffer(target: number, point: number, _rt: number, r: GRenderbuffer | null) { this.attach(target, point, r?.tex ? { tex: r.tex, level: 0, layer: 0 } : null) }
   checkFramebufferStatus() { return 0x8cd5 }
   drawBuffers(b: number[]) { const f = this.target(); const d = b.map((x) => x !== 0); if (d.length === f.draw.length && d.every((x, i) => x === f.draw[i])) return; this.endPass(); f.draw = d; f.sig = '' }
-  invalidateFramebuffer() {}
-  private resolveColour(from: Attachment, to: Attachment) {
-    const enc = this.encoder()
-    from.tex.used = to.tex.used = this.serial
-    enc.beginRenderPass({ colorAttachments: [{ view: from.tex.attachment(from.level, from.layer), resolveTarget: to.tex.attachment(to.level, to.layer), loadOp: 'load', storeOp: 'store' }] }).end()
+  invalidateFramebuffer(target: number, points: number[]) {
+    const f = target === 0x8ca8 ? this.readFb : this.drawFb, p = this.sealed
+    if (!f || !p || p.fb !== f) return
+    for (const at of points) {
+      const c = at >= 0x8ce0 && at < 0x8cf0 ? p.to.colorAttachments[at - 0x8ce0] : null, d = p.to.depthStencilAttachment
+      if (c) c.storeOp = 'discard'
+      if ((at === 0x8d00 || at === 0x821a) && d && !p.after.length) { d.depthStoreOp = 'discard'; if (d.stencilStoreOp) d.stencilStoreOp = 'discard' }
+    }
   }
+  /** in the pass that drew it, if that is still waiting; else in one of its own */
+  private resolveColour(f: GFramebuffer, i: number, to: Attachment) {
+    const from = f.color[i]!, view = to.tex.attachment(to.level, to.layer)
+    from.tex.used = to.tex.used = this.serial
+    const had = this.sealed?.fb === f ? this.sealed.to.colorAttachments[i] : null
+    if (had && !had.resolveTarget) { had.resolveTarget = view; return }
+    this.encoder().beginRenderPass({ colorAttachments: [{ view: from.tex.attachment(from.level, from.layer), resolveTarget: view, loadOp: 'load', storeOp: 'store' }] }).end()
+  }
+  /** after the waiting pass if it drew this, so that pass can still be told more; else now */
+  private afterPass(f: GFramebuffer, work: (e: GPUCommandEncoder) => void) { if (this.sealed?.fb === f) this.sealed.after.push(work); else work(this.encoder()) }
   blitFramebuffer(x0: number, y0: number, x1: number, y1: number, X0: number, Y0: number, _X1: number, _Y1: number, bits: number) {
     this.endPass()
     const from = this.readFb ?? this.sizeCanvas(), to = this.target()
     if (bits & 0x4000) from.color.forEach((a, i) => {
       const b = to.color[i]
       if (!a?.tex.gpu || !b?.tex.gpu) return
-      if (a.tex.gpu.sampleCount > 1) this.resolveColour(a, b)
-      else if (a.tex.texel.format === b.tex.texel.format) this.encoder().copyTextureToTexture({ texture: a.tex.gpu, mipLevel: a.level, origin: [x0, y0, a.layer] }, { texture: b.tex.gpu, mipLevel: b.level, origin: [X0, Y0, b.layer] }, [x1 - x0, y1 - y0, 1])
-      else this.quads.blit(this.encoder(), a.tex.attachment(a.level, a.layer), b.tex.attachment(b.level, b.layer), b.tex.texel.format, false)
       a.tex.used = b.tex.used = this.serial
+      const s = a.tex.gpu, d = b.tex.gpu
+      if (s.sampleCount > 1) this.resolveColour(from, i, b)
+      else if (a.tex.texel.format === b.tex.texel.format) this.afterPass(from, (e) => e.copyTextureToTexture({ texture: s, mipLevel: a.level, origin: [x0, y0, a.layer] }, { texture: d, mipLevel: b.level, origin: [X0, Y0, b.layer] }, [x1 - x0, y1 - y0, 1]))
+      else this.quads.blit(this.encoder(), a.tex.attachment(a.level, a.layer), b.tex.attachment(b.level, b.layer), b.tex.texel.format, false)
     })
     if (bits & 0x100 && from.depth && to.depth) {
-      const a = from.depth, b = to.depth
-      if (a.tex.gpu!.sampleCount > 1) this.quads.resolveDepth(this.encoder(), a.tex.sampled('2d'), b.tex.attachment(b.level, b.layer), b.tex.texel.format)
-      else this.encoder().copyTextureToTexture({ texture: a.tex.gpu!, origin: [0, 0, a.layer] }, { texture: b.tex.gpu!, origin: [0, 0, b.layer] }, [a.tex.w, a.tex.h, 1])
+      const a = from.depth, b = to.depth, s = a.tex.gpu!, d = b.tex.gpu!
       a.tex.used = b.tex.used = this.serial
+      if (s.sampleCount > 1) this.afterPass(from, (e) => this.quads.resolveDepth(e, a.tex.sampled('2d'), b.tex.attachment(b.level, b.layer), b.tex.texel.format))
+      else this.afterPass(from, (e) => e.copyTextureToTexture({ texture: s, origin: [0, 0, a.layer] }, { texture: d, origin: [0, 0, b.layer] }, [a.tex.w, a.tex.h, 1]))
     }
     if (to === this.canvasFb) this.canvasDirty = true
+  }
+  /** what each pass of the frame `draw` draws costs the GPU, in ms, longest first */
+  async profile(draw: () => void): Promise<PassTime[]> {
+    if (!this.device.features.has('timestamp-query')) return []
+    this.flush()
+    const t = (this.timer = new PassTimer(this.device))
+    draw()
+    this.present()
+    this.timer = null
+    return (await t.read()).sort((a, b) => b.ms - a.ms)
   }
   copyTexSubImage2D(target: number, level: number, dx: number, dy: number, x: number, y: number, w: number, h: number) { this.copyIn(target, level, dx, dy, this.layer(target), x, y, w, h) }
   copyTexSubImage3D(target: number, level: number, dx: number, dy: number, dz: number, x: number, y: number, w: number, h: number) { this.copyIn(target, level, dx, dy, dz, x, y, w, h) }
@@ -846,7 +889,7 @@ export class GpuGL {
     return { buf, cpu, f: new Float32Array(cpu.buffer), group: this.device.createBindGroup({ layout: this.blocks, entries: [{ binding: 0, resource: { buffer: buf, size: BLOCK } }] }) }
   }
   /** everything a draw needs in the pass; null when there is nothing to draw with or onto */
-  private ready(mode: number, indexType: number): GPURenderPassEncoder | null {
+  private ready(mode: number, indexType: number): PassLog | null {
     const p = this.program
     if (!p?.sh || p.error) return null
     const f = this.target(), at = f.first
@@ -868,7 +911,7 @@ export class GpuGL {
       this.cursor = (this.cursor + n + 255) & ~255
     }
     if (p.offset !== this.setOffset || p.page !== this.setPage) { pass.setBindGroup(0, this.pages[p.page].group, [p.offset]); this.setOffset = p.offset; this.setPage = p.page }
-    if (p.group !== this.setGroup) { pass.setBindGroup(1, p.group); this.setGroup = p.group }
+    if (p.group !== this.setGroup) { pass.setBindGroup(1, p.group!); this.setGroup = p.group }
     if (v.id !== this.setVerts) {
       this.setVerts = v.id
       v.buffers.forEach((x, i) => { if (!x.b) pass.setVertexBuffer(i, this.constant); else if (x.ap) pass.setVertexBuffer(i, this.asFloats(x.b, x.ap)); else if (x.b.gpu) pass.setVertexBuffer(i, x.b.gpu, x.at) })
