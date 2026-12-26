@@ -90,6 +90,8 @@ uniform float uRise;       // metres the lumps have climbed through the cloud
 float bodyTall, bodyUp, bodyOver, sheetTall;
 // an edge is no sharper than this, metres: the march would step over it, now here now there
 float blunt = 0.0;
+// of the last density(): how low a storm's floor hangs there, 0 to 1
+float hangs;
 
 // p.xz in the world, p.y metres above the ground. What stands here before the edges are cut: x how many
 // metres inside the heap or the tower, y inside the sheet, z how far up it, 0 to 1, w the anvil, 0 to 1. The floor is not in it: density() cuts that last, straight across
@@ -167,7 +169,12 @@ float density( vec3 p, vec4 b, int look ) {
 	vec2 big = textureLod( tShape, q / ${SHAPE_M.toFixed(1)}, 0.0 ).rg;
 	float n = 1.0 - big.r, rag = big.g;
 	// a storm's lumps are the size of a whole fair-weather cloud
-	if ( bodyTall > 2500.0 || b.w > 0.0 ) n = mix( n, 1.0 - textureLod( tShape, q / ${(SHAPE_M * 3).toFixed(1)}, 0.0 ).r, 0.62 );
+	hangs = 0.5;
+	if ( bodyTall > 2500.0 || b.w > 0.0 ) {
+		vec2 vast = textureLod( tShape, q / ${(SHAPE_M * 3).toFixed(1)}, 0.0 ).rg;
+		n = mix( n, 1.0 - vast.r, 0.62 );
+		hangs = 1.0 - ( vast.g * 0.65 + rag * 0.35 );
+	}
 	float m = 0.5, r = 0.5;
 	if ( look > 0 ) {
 		m = 1.0 - textureLod( tDetail, q / ${DETAIL_M.toFixed(1)}, 0.0 ).r;
@@ -185,7 +192,7 @@ float density( vec3 p, vec4 b, int look ) {
 		// (never so big a bite that it goes through: what is thin would be gone, and leave the thick standing as posts)
 		float bite = bodyTall > 2500.0 ? 700.0 : min( 300.0, 60.0 + bodyTall * 0.55 );
 		float in_ = b.x - bite * max( mix( torn, lumps, lumpy ) - 0.12, 0.0 );
-		s += uHeap.w * smoothstep( 0.0, max( mix( 130.0, 45.0, lumpy ), blunt ), in_ ) * smoothstep( 0.0, 1.0, ( bodyUp - 110.0 * torn * torn ) / 60.0 ) * mix( 0.25 + 1.1 * torn, 1.0, lumpy );
+		s += uHeap.w * smoothstep( 0.0, max( mix( 130.0, 45.0, lumpy ), blunt ), in_ ) * smoothstep( 0.0, 1.0, ( bodyUp - 110.0 * torn * torn - ( bodyTall > 2500.0 ? 420.0 * ( 1.0 - hangs ) : 0.0 ) ) / 60.0 ) * mix( 0.25 + 1.1 * torn, 1.0, lumpy );
 	}
 	if ( b.y > 0.0 ) {
 		// a sheet that covers everything is only thicker and thinner; one in pieces is torn
@@ -389,7 +396,7 @@ void main() {
 		float tall = bodyTall, above = bodyOver;
 		dt *= 0.6;
 		blunt = dt * 0.8;
-		float s = density( p, b, t < 3500.0 ? 2 : t < 20000.0 ? 1 : 0 );
+		float s = density( p, b, t < 3500.0 ? 2 : t < 20000.0 ? 1 : 0 ), hung = hangs;
 		if ( s > 1e-5 ) {
 			// how much cloud between here and the sun: near looks close together, the last far off. Each
 			// pixel looks at its own depths, or the few of them would show as steps. Every other sample: the
@@ -416,9 +423,14 @@ void main() {
 			// the sky's light comes from above and the sides and dies away inward; the ground's from below
 			// (what comes down through a cloud goes as one over its depth, not as its exponent: so thick ones are
 			// grey underneath, thin ones and rims bright)
-			float down = 1.0 / ( 1.0 + 0.2 * above );
+			// a scrap has nothing solid above it either, whatever the map says stands here: they came out darker than the sky
+			float solid = smoothstep( 0.0, 0.35, s / max( heaped ? uHeap.w : uSheet.w, 1e-5 ) );
+			float down = 1.0 / ( 1.0 + 0.2 * above * solid );
 			// kilometres of storm overhead leave its base nearly black
 			float gloom = heaped ? mix( 1.0, 0.14 + 0.86 * up, smoothstep( 2000.0, 7000.0, tall ) * core ) : 1.0;
+			// its floor is no lid: shelves and rags of it hang lower than the rest, and the light from the sides finds the
+			// hollows between them last
+			if ( tall > 2500.0 ) gloom *= mix( 1.0, mix( 0.55, 1.5, hung ), 1.0 - smoothstep( 0.05, 0.2, b.z ) );
 			vec3 c = uSun * dot( turns, e ) * powder
 				+ ( uSky * ( 0.2 + 0.85 * down ) + uSun * max( uLightDir.y, 0.0 ) * 0.2 * down ) * gloom
 				+ uBounce * ( 1.0 - up ) * 0.5;
