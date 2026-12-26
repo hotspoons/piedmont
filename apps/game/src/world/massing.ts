@@ -18,6 +18,7 @@
 import { Earcut } from 'three/src/extras/Earcut.js'
 import { pickFromPool } from '../assets/surfacesdoc'
 import { STYLE, storeysFor, styleOf, styleWall } from './buildingstyle'
+import { ccw, villageDecks, villageFaces, type VillagePlan } from './stripmall'
 import { buildingKey, packLayer, pickWeighted, type PlanClass } from './facades'
 
 /** site x, y (north), z (up) → three.js world; the mapping buildings.ts keeps local too */
@@ -129,6 +130,12 @@ export interface MassInput {
   style?: number
   /** storeys the map says it has */
   levels?: number
+  /** the corner its colours are drawn from: the whole building's, when this is one section of it */
+  key?: [number, number]
+  /** per wall of a counter-clockwise ring, the ground along it at its two ends (stripmall.ts `wallGrounds`) */
+  rises?: [number, number][]
+  /** a shingled strip of shops, laid out where the ground could be asked (stripmall.ts) */
+  village?: VillagePlan
 }
 
 /** The world's building texture pools, reduced to what the palette pick needs. */
@@ -158,6 +165,8 @@ export interface MassArrays {
   fw: Float32Array
   /** per vertex (style, seed, ground floor height, storey height), style -1 on anything that is not a styled wall */
   fs: Float32Array
+  /** per vertex (ground here, its rise per metre along): what a styled wall's openings stay above */
+  fg: Float32Array
   gabled: number
   fromLidar: number
 }
@@ -172,6 +181,7 @@ interface Build {
   /** per vertex (metres along the wall, wall width, building height, base height); zeros on a roof — the procedural facade's frame (visuals/facadeproc.ts) */
   fw: number[]
   fs: number[]
+  fg: number[]
 }
 
 /** the style of a footprint, by the same seed its colours use: the main thread asks before the worker draws */
@@ -180,7 +190,7 @@ export function styleFor(ring: [number, number][], height: number, area: number,
   return styleOf({ height, area, tags }, hash2(r[0][0], r[0][1]), minH)
 }
 
-function hash2(x: number, y: number): number {
+export function hash2(x: number, y: number): number {
   let n = Math.imul(Math.round(x * 7.3) | 0, 374761393) ^ Math.imul(Math.round(y * 7.3) | 0, 668265263)
   n = Math.imul(n ^ (n >>> 13), 1274126177)
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296
@@ -260,7 +270,7 @@ const COVER = { siding: 8, deck: 9, shingle: 10, foundation: 11 } as const
 const FOOTINGS: [number, number, number][] = [[0.66, 0.64, 0.60], [0.58, 0.57, 0.54], [0.72, 0.70, 0.66], [0.52, 0.30, 0.24]]
 
 /** A fresh-vertex triangle in SITE coords, projected to world. Every massing vertex is unique. */
-function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, colour: [number, number, number], pal: number, layer: number, wall?: { s: [number, number, number]; w: number; h: number; base: number; st?: [number, number, number, number] }) {
+function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, colour: [number, number, number], pal: number, layer: number, wall?: { s: [number, number, number]; w: number; h: number; base: number; st?: [number, number, number, number]; g?: [number, number] }) {
   const k = b.pos.length / 3
   const v = [[ax, ay, az], [cx, cy, cz], [dx, dy, dz]]
   v.forEach(([x, y, z], i) => {
@@ -276,6 +286,8 @@ function pushTri(b: Build, ax: number, ay: number, az: number, cx: number, cy: n
     else b.fw.push(0, 0, 0, 0)
     if (wall?.st) b.fs.push(wall.st[0], wall.st[1], wall.st[2], wall.st[3])
     else b.fs.push(-1, 0, 0, 0)
+    if (wall?.g) b.fg.push(wall.g[0] + ((wall.g[1] - wall.g[0]) * wall.s[i]) / wall.w, (wall.g[1] - wall.g[0]) / wall.w)
+    else b.fg.push(-1e4, 0)
   })
   b.idx.push(k, k + 1, k + 2)
 }
@@ -449,7 +461,7 @@ function flatTop(b: Build, r: [number, number][], yards: [number, number][][], f
  * main-thread fallback can hand the frame back; the worker passes nothing.
  */
 export async function buildMassing(list: MassInput[], pool: MassPool | null, yieldFn?: () => Promise<void>): Promise<MassArrays> {
-  const b: Build = { pos: [], col: [], pal: [], lay: [], idx: [], fw: [], fs: [] }
+  const b: Build = { pos: [], col: [], pal: [], lay: [], idx: [], fw: [], fs: [], fg: [] }
   let gabled = 0
   let fromLidar = 0
   for (const bd of list) {
@@ -463,14 +475,21 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
     // wind the ring counter-clockwise so wall quads face outward
     const cw = signedArea(ring) < 0
     const r = cw ? [...ring].reverse() : ring
-    const seed = hash2(r[0][0], r[0][1])
+    const key = bd.key ?? r[0]
+    const seed = hash2(key[0], key[1])
+    if (bd.village) {
+      villageFaces(bd.village, ccw(ring), (p, q, s, colour, wall) => pushTri(b, p[0], p[1], p[2], q[0], q[1], q[2], s[0], s[1], s[2], colour, -1, -1, wall))
+      for (const d of villageDecks(bd.village, ccw(ring))) pushDeck(b, [d.ring], d.z, [0.40, 0.39, 0.37], -1, -1)
+      gabled++
+      continue
+    }
     // the ENTRY every vertex remembers (0..6 a wall, 100 + 0..3 a roof) is what a style swap
     // recolours by (buildings.ts); the colour drawn by default is the building's kind's (W4a)
     const wi = Math.floor(seed * WALLS.length) % WALLS.length
-    const ri = Math.floor(hash2(r[0][1], r[0][0]) * ROOFS.length) % ROOFS.length
+    const ri = Math.floor(hash2(key[1], key[0]) * ROOFS.length) % ROOFS.length
     const style = bd.style ?? STYLE.none
     const wall = style >= 0 ? styleWall(style, seed) : wallFor(h, bd.area ?? 0, seed)
-    const roof = roofFor(h, bd.area ?? 0, hash2(r[0][1], r[0][0]))
+    const roof = roofFor(h, bd.area ?? 0, hash2(key[1], key[0]))
     let wallLayer = -1
     let roofLayer = -1
     const fc = pool?.facades && bd.fslot !== undefined && bd.fslot >= 0 ? pool.facades.classes[bd.fslot] : null
@@ -478,9 +497,9 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
       // ONE WALL AND ONE ROOF PER BUILDING, from its class's pools, by its own key: the same
       // building draws the same bricks on every load and in whichever tile holds it
       if (fc) {
-        const key = buildingKey(r)
-        const w = pickWeighted(fc.walls.map((e) => e.weight), key, 0x5bd1e995)
-        const f = pickWeighted(fc.roofs.map((e) => e.weight), key, 0x27d4eb2f)
+        const bkey = buildingKey(bd.key ? [bd.key] : r)
+        const w = pickWeighted(fc.walls.map((e) => e.weight), bkey, 0x5bd1e995)
+        const f = pickWeighted(fc.roofs.map((e) => e.weight), bkey, 0x27d4eb2f)
         if (w >= 0) wallLayer = packLayer(bd.fslot!, fc.walls[w].layer)
         if (f >= 0) roofLayer = packLayer(bd.fslot!, fc.roofs[f].layer)
       }
@@ -505,14 +524,14 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
       const [x1, y1] = w[(i + 1) % w.length]
       // the wall's frame for the procedural facade: metres along it from this corner, its width
       const wlen = Math.hypot(x1 - x0, y1 - y0)
-      const wf = fl ? { w: wlen, h: eaves - base, base, st } : { w: wlen, h: eaves - base, base, st: [COVER.siding, seed, 1, 0] as [number, number, number, number] }
+      const wf = fl ? { w: wlen, h: eaves - base, base, st, g: w === r ? bd.rises?.[i] : undefined } : { w: wlen, h: eaves - base, base, st: [COVER.siding, seed, 1, 0] as [number, number, number, number] }
       pushTri(b, x0, y0, base, x1, y1, base, x1, y1, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, wlen] })
       pushTri(b, x0, y0, base, x1, y1, eaves, x0, y0, eaves, wall, wi, wallLayer, { ...wf, s: [0, wlen, 0] })
       // from the floor down into the ground
       const foot = bd.foot ?? base
       if (foot < base) {
         const ff = { w: wlen, h: base - foot, base: foot, st: [COVER.foundation, seed, 1, 0] as [number, number, number, number] }
-        const stone = FOOTINGS[Math.floor(hash2(r[0][0] + 5.3, r[0][1]) * FOOTINGS.length) % FOOTINGS.length]
+        const stone = FOOTINGS[Math.floor(hash2(key[0] + 5.3, key[1]) * FOOTINGS.length) % FOOTINGS.length]
         pushTri(b, x0, y0, foot, x1, y1, foot, x1, y1, base, stone, -1, -1, { ...ff, s: [0, wlen, wlen] })
         pushTri(b, x0, y0, foot, x1, y1, base, x0, y0, base, stone, -1, -1, { ...ff, s: [0, wlen, 0] })
       }
@@ -588,9 +607,10 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
   const idx = Uint32Array.from(b.idx)
   const fw = Float32Array.from(b.fw)
   const fs = Float32Array.from(b.fs)
+  const fg = Float32Array.from(b.fg)
   const norm = new Float32Array(pos.length)
   flatNormals(pos, idx, norm)
-  return { pos, col, pal, lay, idx, norm, fw, fs, gabled, fromLidar }
+  return { pos, col, pal, lay, idx, norm, fw, fs, fg, gabled, fromLidar }
 }
 
 /**

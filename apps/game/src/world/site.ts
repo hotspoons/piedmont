@@ -354,6 +354,8 @@ export interface Manifest {
     rect?: { w: number; d: number; yaw_deg: number }
     height_m: number
     height_src?: string
+    /** what the lidar says its roof is: level, sloped all over, or a slope along the shopfronts with a flat deck behind */
+    roof?: 'flat' | 'pitched' | 'front'
     s?: number
     lat?: number
     tags?: Record<string, string>

@@ -22,6 +22,7 @@
 // There is not one texture in it, so it costs a phone no memory. What it needs per vertex:
 //   fwall  = metres along the wall, the wall's width, the building's height, its base height
 //   fstyle = kind (-1: none), the building's seed, ground floor height, storey height
+//   fground = the ground along the wall here, and its rise per metre along (far below = not asked)
 import { glassF0, glassUniforms, markGloss } from './gloss'
 import { PANE_FRAME_VERT, ROOM_GLSL, windowUniforms } from './windows'
 
@@ -37,6 +38,8 @@ export function setFacadeProc(on: number) {
 const VERT_DECL = /* glsl */ `
 attribute vec4 fwall;
 attribute vec4 fstyle;
+attribute vec2 fground;
+varying vec2 vFGround;
 varying vec4 vFWall;
 varying vec4 vFStyle;
 varying float vFWallY;
@@ -47,6 +50,7 @@ varying vec3 vPaneB;
 const VERT_BODY = /* glsl */ `
 vFWall = fwall;
 vFStyle = fstyle;
+vFGround = fground;
 vFWallY = position.y;
 ${PANE_FRAME_VERT}
 `
@@ -54,6 +58,7 @@ const FRAG_DECL = /* glsl */ `
 uniform float uFacadeProc;
 varying vec4 vFWall;
 varying vec4 vFStyle;
+varying vec2 vFGround;
 varying float vFWallY;
 varying vec3 vPaneN;
 varying vec3 vPaneT;
@@ -245,6 +250,10 @@ if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5 && vFStyle.x < 7.5) 
   if (ground && !shop && kind != 6 && kind != 7) y0 += 0.35;
   // a shop bay is sometimes its door: the glass goes to the pavement
   if (shop && winHash(bay * 7.3 + seed * 31.0 + W) > 0.72) y0 = 0.04;
+  // NOTHING OPENS INTO THE GROUND. The hill along this wall, at the uphill side of the bay, above this
+  // storey's floor: a sill keeps a hand above it, and an opening with no room left for one is wall
+  float hill = vFGround.x + vFGround.y * ((bay + 0.5) * bayW + corner - s) + abs(vFGround.y) * bayW * 0.5 - (vFWallY - y);
+  if (hill > y0 - 0.02) { y0 = hill + 0.3; has *= door ? 0.0 : step(y0 + 0.75, y1); }
 
   // what share of the pixel is opening; its average once a whole bay is a pixel or two
   float oy = clamp((y - y0) / fw.y + 0.5, 0.0, 1.0) * clamp((y1 - y) / fw.y + 0.5, 0.0, 1.0);

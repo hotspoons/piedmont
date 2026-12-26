@@ -77,6 +77,57 @@ def _lidar_height(ring_site: Polygon, site_dir: Path, ox: float, oy: float) -> f
     return float(np.median(h[h >= q])) if (h >= q).any() else float(np.median(h))
 
 
+#: footprints whose roof is worth asking the survey about: a row of shops, a hall, an office
+ROOF_AREA = (300.0, 8000.0)
+
+
+def roof_kind(z: np.ndarray, inside: np.ndarray) -> str | None:
+    """What the survey's one metre surface says a roof is: "flat", "pitched", or "front".
+
+    `front` is the American strip: a shingled slope along the shopfronts and a flat deck behind it.
+    Measured over 845 long low footprints of crofton-world, a flat roof has under a tenth of itself on
+    a slope (its parapet), a gabled one over eight tenths, and the shops at Davidsonville and Annapolis
+    Road three tenths, with half of it level.
+    """
+    v = np.where(inside, z, np.nan).astype(float)
+    gy, gx = np.gradient(v)
+    s = np.hypot(gx, gy)
+    s = s[np.isfinite(s)]
+    if len(s) < 120:
+        return None
+    slope, level = float(((s > 0.25) & (s < 1.1)).mean()), float((s < 0.12).mean())
+    if slope >= 0.6 and level < 0.2:
+        return "pitched"
+    if slope >= 0.2 and level >= 0.2:
+        return "front"
+    return "flat" if slope < 0.2 and level > 0.4 else None
+
+
+class Roofs:
+    """`roof_kind` of a footprint in site metres, from whatever lidar surface the site has."""
+
+    def __init__(self, site_dir: Path, ox: float, oy: float):
+        import rasterio
+
+        p = next((q for q in (site_dir / "lidar" / "dsm.vrt", site_dir / "lidar" / "dsm.tif") if q.exists()), None)
+        self.ds, self.o = (rasterio.open(p) if p else None), (ox, oy)
+
+    def of(self, g: Polygon) -> str | None:
+        if self.ds is None or not ROOF_AREA[0] <= g.area <= ROOF_AREA[1]:
+            return None
+        from rasterio.features import rasterize
+        from rasterio.transform import from_origin
+        from rasterio.windows import from_bounds
+        from shapely.affinity import translate
+
+        q = translate(g, *self.o).buffer(-1.0)
+        if q.is_empty:
+            return None
+        x0, y0, x1, y1 = np.floor(q.bounds[0]), np.floor(q.bounds[1]), np.ceil(q.bounds[2]), np.ceil(q.bounds[3])
+        z = self.ds.read(1, window=from_bounds(x0, y0, x1, y1, self.ds.transform), out_shape=(int(y1 - y0), int(x1 - x0)), boundless=True, fill_value=-9999)
+        return roof_kind(z, rasterize([(q, 1)], out_shape=z.shape, transform=from_origin(x0, y1, 1, 1)).astype(bool) & (z > -9000))
+
+
 def derive(site_dir: Path) -> dict:
     site = json.loads((site_dir / "site.json").read_text())
     frame = Frame.at(site["lon"], site["lat"])
@@ -96,6 +147,7 @@ def derive(site_dir: Path) -> dict:
         return round(float(s), 1), round(float(lat), 1)
 
     buildings: list[dict] = []
+    roofs = Roofs(site_dir, ox, oy)
     for f in feats:
         p = f["properties"]
         if "building" not in p or f["geometry"]["type"] != "Polygon":
@@ -130,6 +182,7 @@ def derive(site_dir: Path) -> dict:
             src = "lidar"
         if h is None or h < 2.0:
             h, src = DEFAULT_H, "default"
+        roof = roofs.of(g)
         s, lat = road_band_pos(g.centroid)
         slim = g.simplify(SIMPLIFY)
         ring = [[round(x, 1), round(y, 1)] for x, y in slim.exterior.coords[:-1]]
@@ -138,8 +191,8 @@ def derive(site_dir: Path) -> dict:
         buildings.append({
             "ring": ring, **({"holes": holes} if holes else {}), "area_m2": round(float(g.area), 1),
             "rect": {"w": round(float(w), 1), "d": round(float(d), 1), "yaw_deg": round(yaw, 1)},
-            "height_m": round(float(h), 1), "height_src": src, "s": s, "lat": lat,
-            "tags": {k: v for k, v in p.items() if k in ("building", "name", "height", "building:levels", "addr:street") or k in POI_KEYS},
+            "height_m": round(float(h), 1), "height_src": src, **({"roof": roof} if roof else {}), "s": s, "lat": lat,
+            "tags": {k: v for k, v in p.items() if k in ("building", "name", "height", "building:levels", "addr:street", "roof:shape") or k in POI_KEYS},
             "_geom": g,
         })
 

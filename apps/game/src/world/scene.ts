@@ -4753,6 +4753,9 @@ if (uLodOn > 0.5) {
       b.group.userData.enuX = cx
       b.group.userData.enuY = cy
       buildingsGroup.add(b.group)
+      // a covered walk is ground nothing grows on, like the shops behind it
+      const paved = footprints.add(b.walks.map((ring) => ({ ring })))
+      if (paved) { cullTrees(paved); underRef?.invalidateWithin(...paved) }
       const planted = beds.add(b.houses)
       if (planted) underRef?.invalidateWithin(...planted)
       builtParts.push(b)
@@ -5109,9 +5112,6 @@ if (uLodOn > 0.5) {
     }
   }
   const power = streetRoot!.power
-  const furniture = streetRoot!.furniture
-  const parking = streetRoot!.parking
-  const barriers = streetRoot!.barriers
   // The radio masts, whole: they are landmarks. Stood on the ground as it is known now, and again when the ground
   // round one has settled; nothing grows in a compound.
   for (const m of manifest.masts ?? []) {
@@ -5127,6 +5127,9 @@ if (uLodOn > 0.5) {
       power.group.add((up = again))
     } })
   }
+  const furniture = streetRoot!.furniture
+  const parking = streetRoot!.parking
+  const barriers = streetRoot!.barriers
   const sidewalks = streetRoot!.sidewalks
   const signals = streetRoot!.signals
   const stopbars = streetRoot!.stopbars

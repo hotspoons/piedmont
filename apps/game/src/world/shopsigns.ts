@@ -22,6 +22,12 @@ export interface SignBuilding {
   style: number
   levels?: number
   tags?: Record<string, string>
+  /** one section of a row of shops, which is a row whatever the section's size */
+  strip?: boolean
+  /** where its names go, metres up in the site, and how tall they may be: a siding fascia, with no band of its own */
+  fascia?: { z: number; letter: number }
+  /** the whole building's corner: one row, one palette */
+  key?: [number, number]
 }
 export interface SignPoi { x: number; y: number; kind: string; name?: string | null }
 
@@ -82,7 +88,8 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
     const fl = storeysFor(b.style, b.height, b.levels)
     // the band over the shop window: the same arithmetic as the facade shader's
     const band = Math.min(fl.ground - 1.05, 3.4) + 0.47
-    if (band < 2.4) continue
+    if (band < 2.4 && !b.fascia) continue
+    const over = b.fascia ? b.fascia.z : b.ground + band
     // each wall, how far it stands from a street, and what is already on it
     const walls = r.map((a, i) => {
       const c = r[(i + 1) % r.length]
@@ -96,7 +103,7 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
       return { a, len, ex, ey, d: faces > 0.25 ? d : Infinity, taken: [] as [number, number][] }
     })
     // one storey of shops behind a car park: the whole front carries one band, and every unit has its letters on it
-    const strip = b.style === STYLE.retail && b.height < 9 && Math.abs(area) / 2 > 450
+    const strip = b.strip || b.style === STYLE.retail && b.height < 9 && Math.abs(area) / 2 > 450
     const place = (text: string, px: number, py: number, trade: boolean): boolean => {
       let best = -1, score = Infinity
       walls.forEach((w, i) => {
@@ -118,7 +125,7 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
         if (w.taken.some(([p, q]) => s + want / 2 + 0.5 > p && s - want / 2 - 0.5 < q)) continue
         w.taken.push([s - want / 2, s + want / 2])
         const seed = frac(Math.sin(buildingKey(r) % 9973 + s * 12.9898) * 43758.5453)
-        out.push({ text, board: trade, x: w.a[0] + w.ex * s, y: w.a[1] + w.ey * s, z: b.ground + band, nx: w.ey, ny: -w.ex, room: want, letter, awning: trade && seed > 0.62, blade: trade && frac(seed * 7) > 0.6, seed })
+        out.push({ text, board: trade, x: w.a[0] + w.ex * s, y: w.a[1] + w.ey * s, z: over, nx: w.ey, ny: -w.ex, room: want, letter, awning: trade && seed > 0.62, blade: trade && frac(seed * 7) > 0.6, seed })
         return true
       }
       return false
@@ -141,13 +148,13 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
       place(own, cx, cy, !!b.tags?.shop || TRADES.test(`amenity=${b.tags?.amenity ?? ''}`))
     }
     if (strip) {
-      const key = buildingKey(r) % 9973
+      const key = buildingKey(b.key ? [b.key] : r) % 9973
       // the front is every wall that looks at the car park, however the bays step in and out
       const near = Math.min(...walls.filter((w) => w.len > 8).map((w) => w.d))
       const mine = new Map<(typeof walls)[number], Sign[]>()
       for (let i = first; i < out.length; i++) {
         const q = out[i], w = walls.find((v) => Math.abs((q.x - v.a[0]) * v.ey - (q.y - v.a[1]) * v.ex) < 0.01 && q.nx === v.ey && q.ny === -v.ex)
-        q.channel = true; q.awning = q.blade = false; q.letter = 0.5
+        q.channel = true; q.awning = q.blade = false; q.letter = b.fascia?.letter ?? 0.5
         if (w) mine.set(w, [...(mine.get(w) ?? []), q])
       }
       // only who is really there: a unit whose tenant nobody mapped has a bare front, never a made-up trade
@@ -155,7 +162,7 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
       walls.forEach((w) => {
         if (w.len < 5 || w.d > near + 18 || w.d > 160) return
         const list = mine.get(w) ?? []
-        if (!list.length) return
+        if (!list.length || b.fascia) return
         const q = list[0], at = (q.x - w.a[0]) * w.ex + (q.y - w.a[1]) * w.ey
         q.raceway = { along: w.len / 2 - at, len: w.len - 0.5, seed: frac(key * 0.6180339) }
       })
