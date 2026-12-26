@@ -48,9 +48,9 @@ export interface TexChoice {
  * the callers hand it straight to a material. If the ktx2 fails for any reason the jpg is loaded
  * into the SAME texture object, so nothing downstream has to know which one it got.
  */
-export function loadBakedTexture(base: string, choice: TexChoice, renderer?: THREE.WebGLRenderer, onLoad?: (t: THREE.Texture) => void): THREE.Texture {
+export function loadBakedTexture(base: string, choice: TexChoice, renderer?: THREE.WebGLRenderer, onLoad?: (t: THREE.Texture) => void, onFail?: () => void): THREE.Texture {
   const jpg = () => {
-    const t = new THREE.TextureLoader().load(base + choice.file, onLoad)
+    const t = new THREE.TextureLoader().load(base + choice.file, onLoad, undefined, onFail)
     t.colorSpace = THREE.SRGBColorSpace
     return t
   }
@@ -84,7 +84,7 @@ export function loadBakedTexture(base: string, choice: TexChoice, renderer?: THR
         out.image = f.image
         out.needsUpdate = true
         onLoad?.(out)
-      })
+      }, undefined, onFail)
     },
   )
   return out

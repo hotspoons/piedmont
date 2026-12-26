@@ -364,6 +364,8 @@ export interface Manifest {
   }[]
   /** OSM points of interest (bake/piedmont_bake/buildings.py): an amenity/shop kind and the
    *  index of the building it sits in. Streams per cell like the footprints. */
+  /** set when the map came with brand logos (logosigns.ts), for the credits; not in the bake's file */
+  logos?: boolean
   pois?: { x: number; y: number; s?: number; lat?: number; kind: string; name?: string | null; building?: number | null }[]
   /** what grows here: LANDFIRE EVT classes with their road-band share, an FIA species mix,
    *  a ground-cover class per vegetation type and Daymet monthly climate (bake/piedmont_bake/flora.py).

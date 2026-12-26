@@ -24,6 +24,7 @@ import { buildMassing, hash2, reflectance, styleFor, type MassArrays, type MassI
 import { dressBuilding, porchLamps, type DressBuild, type Ground } from './dressingdraw'
 import type { FacadeRuntime } from './facadesrt'
 import { buildSignsSteps, planSigns, type SignBuilding } from './shopsigns'
+import { LogoQuads, type SiteLogos } from './logosigns'
 import type { Lamp } from '../visuals/lightgrid'
 import { footing } from './footing'
 import { ccw, frontFrame, frontGround, isStrip, isVillage, MOST_FALL, planVillage, inFrame, walkRing, wallGrounds } from './stripmall'
@@ -307,7 +308,7 @@ async function dressArrays(list: { bd: Footprint; base: number; street: [number,
   return { pos: Float32Array.from(dg.pos), col: Float32Array.from(dg.col), idx: Uint32Array.from(dg.idx), pane: Float32Array.from(dg.pane), paneSize: Float32Array.from(dg.paneSize), dressed }
 }
 
-export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; /** what the houses were dressed from, for their gardens (beds.ts) */ houses: Dressed[]; /** the covered walks in front of its shops, as rings: nothing grows there */ walks: [number, number][][]; recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }> {
+export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget; logos?: Promise<SiteLogos | null> } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; /** what the houses were dressed from, for their gardens (beds.ts) */ houses: Dressed[]; /** the covered walks in front of its shops, as rings: nothing grows there */ walks: [number, number][][]; recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }> {
   const group = new THREE.Group()
   group.name = 'buildings'
   const list = manifest.buildings ?? []
@@ -515,10 +516,18 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   let lamps: Lamp[] = []
   if (SHOP_SIGNS > 0 && signed.length) {
     await budget.tick()
-    const plan = planSigns(signed, manifest.pois ?? [], (x, y) => roads?.nearest(x, y) ?? null)
+    const nearest = (x: number, y: number) => roads?.nearest(x, y) ?? null
+    const known = await opts.logos
+    let plan = planSigns(signed, manifest.pois ?? [], nearest, known?.find)
+    const sheet = known && plan.some((s) => s.logo) ? await known.material() : null
+    // the sheet did not come: these signs are lettered like the rest, and sized for it
+    if (!sheet && plan.some((s) => s.logo)) plan = planSigns(signed, manifest.pois ?? [], nearest)
+    const quads = sheet ? new LogoQuads(sheet) : null
     await budget.tick()
-    const b = await paced(buildSignsSteps(plan), () => budget.tick())
+    const b = await paced(buildSignsSteps(plan, quads), () => budget.tick())
     if (b.mesh) group.add(b.mesh)
+    const lm = quads?.mesh()
+    if (lm) group.add(lm)
     signs = b.drawn
     lamps = b.lamps
   }

@@ -691,6 +691,25 @@ def cmd_areas(a: argparse.Namespace) -> None:
     areas.main(DATA / "sites", a.slug, overwrite=a.overwrite, dry_run=a.dry_run)
 
 
+def cmd_logos(a: argparse.Namespace) -> None:
+    """Put the brands' logos on the signs of maps already baked: writes web/logos.* and nothing else."""
+    from . import logos
+
+    dirs = sorted(d for d in (DATA / "sites").glob("*") if (d / "web" / "manifest.json").exists()) if a.slug == "all" else [DATA / "sites" / a.slug]
+    scope = a.scope or logos.scope_default()
+    cl = logos.client(CACHE, a.max)
+    if a.dry_run:
+        logos.dry_run(dirs, cl.store, scope)
+        return
+    if a.out and len(dirs) != 1:
+        sys.exit("--out takes one site")
+    for d in dirs:
+        print(d.name, flush=True)
+        web = Path(a.out) if a.out else d / "web"
+        web.mkdir(parents=True, exist_ok=True)
+        logos.bake(d, web, cl, scope, a.only)
+
+
 def cmd_publish(a: argparse.Namespace) -> None:
     from . import publish
 
@@ -746,6 +765,14 @@ def main() -> None:
     ar.add_argument("--overwrite", action="store_true", help="replace the file instead of appending missing ids")
     ar.add_argument("--dry-run", action="store_true")
     ar.set_defaults(fn=cmd_areas)
+    lg = sub.add_parser("logos", help="fetch the known brands' logos and write web/logos.* (env LOGO_DEV_SECRET_KEY)")
+    lg.add_argument("slug", nargs="?", default="all")
+    lg.add_argument("--dry-run", action="store_true", help="count the brands and the credits; asks logo.dev nothing")
+    lg.add_argument("--max", type=int, help="most logo.dev requests this run (default $PIEDMONT_LOGO_MAX_REQUESTS or 100; 0: cache only)")
+    lg.add_argument("--scope", choices=("brands", "all"), help="chains only (default), or also shops known by their own website")
+    lg.add_argument("--only", help="ask for this one domain and no other")
+    lg.add_argument("--out", help="write one site's files to this directory instead of its web/")
+    lg.set_defaults(fn=cmd_logos)
     pub = sub.add_parser("publish", help="sync data/sites to an S3-compatible bucket (R2); env PIEDMONT_S3_* / AWS_*")
     pub.add_argument("slug", nargs="?", default="all")
     pub.add_argument("--prefix", default=os.environ.get("PIEDMONT_S3_PREFIX", "piedmont"))

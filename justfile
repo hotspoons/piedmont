@@ -120,6 +120,10 @@ bake-fetch slug="all" *args:
 bake-export slug="all":
     cd bake && {{ py }} -m piedmont_bake export {{ slug }}
 
+# the known brands' logos for maps already baked; `just bake-logos all --dry-run` counts the cost first
+bake-logos slug="all" *args:
+    cd bake && {{ py }} -m piedmont_bake logos {{ slug }} {{ args }}
+
 # one line per fetched site
 bake-report:
     cd bake && {{ py }} -m piedmont_bake report
