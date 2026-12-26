@@ -20,6 +20,16 @@ await p.waitForTimeout(800)
 ok('F6 opens the panel', await p.evaluate(() => !!document.querySelector('.group')))
 // move two knobs in the same section, and one in another
 const A = 'GRASS_WIND', B = 'GRASS_DRY_ADD', C = 'TREE_CELL_M'
+// a tab is built when it is first opened: open the one these two are in
+const tab = await p.evaluate((name) => {
+  for (const t of document.querySelectorAll('.tune-body .tab')) {
+    t.click()
+    const panel = [...document.querySelectorAll('.tune-body .tab-panel')].find((x) => !x.hidden)
+    if ([...panel.querySelectorAll('.field-label')].some((l) => l.title.includes(name))) return t.textContent
+  }
+  return null
+}, A)
+ok('a tab holds the knob', !!tab, tab)
 const defs = { A: await get(A), B: await get(B), C: await get(C) }
 await set(A, defs.A + 0.2); await set(B, defs.B + 0.3); await set(C, defs.C + 4)
 await p.waitForTimeout(600)

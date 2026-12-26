@@ -88,6 +88,8 @@ await p.keyboard.up('KeyW')
 ok('the car does not move while paused (W held)', before && during && Math.hypot(during.x - before.x, during.z - before.z) < 0.05, `${JSON.stringify(before)} -> ${JSON.stringify(during)}`)
 
 /* ---- 4 · the keys drive the menu; a section opens beside the list ---- */
+// the menu ignores input for two frames after it opens, which here is over a second
+await frames(); await frames()
 const sel0 = await selected()
 await key('ArrowDown')
 const sel1 = await selected()
