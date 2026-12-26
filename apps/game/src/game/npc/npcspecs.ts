@@ -188,7 +188,7 @@ export function resolveNpc(s: Partial<NpcSpec>, rand: () => number = Math.random
     name: typeof s.name === 'string' ? s.name : '',
     kind, actor, team, does,
     temper: s.temper && s.temper in TEMPERS ? s.temper : does === 'fight' || does === 'guard' || does === 'chase' ? 'fierce' : team === 'neutral' ? 'timid' : 'steady',
-    radius: num(s.radius, 0, 2000, does === 'follow' ? 3 : does === 'wander' ? 30 : 15),
+    radius: num(s.radius, 0, 2000, does === 'follow' || does === 'talk' ? 3 : does === 'wander' ? 30 : 15),
     sight: num(s.sight, 0, 1000, 35),
     skill: num(s.skill, 0, 1, 0.4),
     says: Array.isArray(s.says) ? s.says.filter((l): l is string => typeof l === 'string' && !!l.trim()).slice(0, 40) : [],

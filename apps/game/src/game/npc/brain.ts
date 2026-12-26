@@ -186,8 +186,8 @@ export function think(n: Npc, v: View): void {
     default: {
       if (dist(n.home, n) > 1.5) return to(n, n.home.x, n.home.y, move.walk_ms)
       const d = dist(v.me, n)
-      still(n, v.me.afoot && d < 6 ? v.me : { x: n.x + Math.cos(n.home.yaw) * 5, y: n.y + Math.sin(n.home.yaw) * 5 })
-      if (v.me.afoot && d < 3.2 && n.spec.says.length && v.t > n.saidAt + 4.5 && does === 'talk') {
+      still(n, v.me.afoot && d < Math.max(6, n.task.radius) ? v.me : { x: n.x + Math.cos(n.home.yaw) * 5, y: n.y + Math.sin(n.home.yaw) * 5 })
+      if (v.me.afoot && d < n.task.radius && n.spec.says.length && v.t > n.saidAt + 4.5 && does === 'talk') {
         n.saidAt = v.t
         v.tell('talk', n, v.me, n.spec.says[n.line % n.spec.says.length])
         n.line++

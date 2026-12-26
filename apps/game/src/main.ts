@@ -38,6 +38,7 @@ import { SiteSearch } from './game/move/search'
 /** 16-point compass, indexed by bearing/22.5 — N at 0, clockwise through E. */
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
 import { FlyControls } from './game/move/fly'
+import { Person } from './game/modes/figures'
 import { ModePlayer } from './game/modes/player'
 import { PeopleLayer, type PlayerBody } from './game/npc/npclayer'
 import type { Mover as Passing } from './game/npc/crowd'
@@ -710,6 +711,7 @@ function restartLevel() {
   goToStart(level?.mode ?? null)
   people.reset()
   if (level?.program) void startProgram(level.program)
+  else if (consoleProgram) void runProgram(consoleProgram)
   else stopProgram()
   toast('restarted', 'info', 1200)
 }
@@ -2134,7 +2136,7 @@ async function openLevel(id: string) {
   people.open(await loadPeople(site!.manifest.slug), lvl.id)
   // and the program, last: it may read the traffic and the races, so both are in place first
   if (lvl.program) await startProgram(lvl.program)
-  else stopProgram()
+  else { consoleProgram = ''; stopProgram() }
 }
 
 /** the level in force, for the probe surface and for whatever runs simulations later */
@@ -2615,6 +2617,8 @@ async function startProgram(path: string): Promise<boolean> {
   }
   return runProgram(js, path)
 }
+/** the JavaScript the console handed over, so that Restart can run it again */
+let consoleProgram = ''
 /** run a program that is already JavaScript: what `startProgram` built, or what the console was handed */
 async function runProgram(js: string, path = 'console'): Promise<boolean> {
   stopProgram()
@@ -2632,6 +2636,7 @@ async function runProgram(js: string, path = 'console'): Promise<boolean> {
     return false
   }
   game = run
+  consoleProgram = path === 'console' ? js : ''
   gameLine = ''
   showGame()
   return true
@@ -2706,10 +2711,19 @@ function exitFinishToMenu(): void {
   pause()
 }
 
+/** the player's own figure at ease, facing the way the turntable expects */
+let finishFigure: THREE.Object3D | null = null
+function playerFigure(): THREE.Object3D {
+  const p = new Person(), g = new THREE.Group()
+  p.set({})
+  p.root.rotation.y = -Math.PI / 2
+  return g.add(p.root)
+}
+
 /**
  * What stands on the turntable. A catalog model when the program named one; the car AS IT IS ON
  * SCREEN — the level's model, the build's paint, the run's dents — cloned with its geometry and
- * materials shared; null for the stand-in figure (or nothing at all for 'none').
+ * materials shared; the player's own figure; nothing at all for 'none'.
  */
 async function finishSubject(kind: FinishShow, model: string | null): Promise<THREE.Object3D | null> {
   if (kind === 'none') return null
@@ -2720,6 +2734,7 @@ async function finishSubject(kind: FinishShow, model: string | null): Promise<TH
     if (entry && m) return fitModel(m, entry, entry.height_m)
     toast(`finish screen: no model "${model}" in the library — showing the ${kind}`, 'warn', 5000)
   }
+  if (kind === 'character') return (finishFigure ??= playerFigure())
   if (kind !== 'car') return null
   const car = drive.car
   let copy: THREE.Object3D | null = null

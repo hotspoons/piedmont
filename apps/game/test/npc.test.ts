@@ -199,6 +199,11 @@ describe('people', () => {
     run(c, 4)
     expect(c.get(e)!.x).toBeGreaterThan(8)
   })
+  it('talk from as far away as their radius says', () => {
+    const says = (radius?: number) => { const c = crowd(); place(c, 0, 0); c.add({ x: 4.5, y: 0, does: 'talk', radius, says: ['one'] }); return run(c, 3).some((x) => x.kind === 'talk') }
+    expect(says()).toBe(false)
+    expect(says(6)).toBe(true)
+  })
   it('talk to whoever comes up, one line and then the next', () => {
     const c = crowd(); place(c, 0, 0)
     c.add({ id: 'wick', x: 2, y: 0, does: 'talk', says: ['one', 'two'] })
