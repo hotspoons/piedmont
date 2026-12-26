@@ -31,22 +31,15 @@ interface Missile {
 
 interface Flash {
   mesh: THREE.Mesh
-  /** a light from the fixed pool, or null once a newer flash has taken it over */
-  light: THREE.PointLight | null
   age: number
 }
 
-/**
- * How many flash lights the pool keeps.
- *
- * ONE, not six. Three bakes the visible light COUNT into every material's shader and includes a
- * light even at `intensity: 0`, so this pool is a permanent per-fragment cost for as long as the car
- * is armed. Measured parked, same geometry, 2026-10-03: six lights cost ~13 ms/frame (~2.2 ms each),
- * one costs ~0.9 ms. One still lights the ground under a missile without the bill; a second
- * overlapping flash shares it (the newest takes it over). The count must still never change, which
- * is the whole point of the pool.
- */
-const FLASH_LIGHTS = 1
+/** the flash at its brightest (0xffaa55 at 40, linear), and it is gone in FLASH_S */
+const FLASH: [number, number, number] = [40, 16.1, 3.63]
+const FLASH_S = 0.45
+
+/** what the flashes light the world through (visuals/lightgrid.ts) */
+export interface FlashSink { add(x: number, y: number, z: number, r: number, g: number, b: number, range: number): void }
 
 /** the fallback missile's cone, made once (see weaponfx.ts `builtinMissile` for why) */
 let flashGeo: THREE.SphereGeometry | null = null
@@ -57,20 +50,6 @@ export class MissileLayer {
   readonly group = new THREE.Group()
   private live: Missile[] = []
   private flashes: Flash[] = []
-  /**
-   * The flash lights, a FIXED pool made once and never removed.
-   *
-   * Three bakes the scene's light COUNT into every material's shader, so a `new PointLight` per
-   * explosion recompiled the whole world on that frame — a 200-280 ms stall on the first missile
-   * and on any new overlapping count after it. Holding `numPointLights` still (fade to zero,
-   * never remove) means a landing missile compiles nothing.
-   */
-  private readonly flashLights: THREE.PointLight[] = Array.from({ length: FLASH_LIGHTS }, () => {
-    const l = new THREE.PointLight(0xffaa55, 0, T.MISSILE_RADIUS * 4)
-    this.group.add(l)
-    return l
-  })
-  private flashCursor = 0
   /** the first solid thing along a segment, or null: the app supplies it from the physics world */
   private hitTest: (from: THREE.Vector3, to: THREE.Vector3) => THREE.Vector3 | null
   private groundAt: (x: number, z: number) => number | null
@@ -163,17 +142,29 @@ export class MissileLayer {
   private ageFlashes(dt: number): void {
     for (const f of [...this.flashes]) {
       f.age += dt
-      const t = f.age / 0.45
+      const t = f.age / FLASH_S
       if (t >= 1) {
         this.group.remove(f.mesh)
         this.flashPool.push(f.mesh.material as THREE.MeshBasicMaterial)
-        if (f.light) f.light.intensity = 0 // back to the pool: dim, never removed
         this.flashes.splice(this.flashes.indexOf(f), 1)
         continue
       }
       f.mesh.scale.setScalar(1 + t * T.MISSILE_RADIUS * 0.8)
       ;(f.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - t)
-      if (f.light) f.light.intensity = 40 * (1 - t)
+    }
+  }
+
+  /**
+   * The flashes, as lamps in the light grid, each frame.
+   *
+   * Never a THREE light. three counts the scene's lights into every material's shader, so the first car
+   * to be armed rebuilt the world's thirty-odd programs in one frame (0.8 s of WebGL, 4.7 s of WebGPU,
+   * 2026-12-26), and a light at rest is still paid for by every pixel. The grid holds any number.
+   */
+  light(sink: FlashSink): void {
+    for (const f of this.flashes) {
+      const k = Math.max(0, 1 - f.age / FLASH_S), p = f.mesh.position
+      sink.add(p.x, p.y, p.z, FLASH[0] * k, FLASH[1] * k, FLASH[2] * k, T.MISSILE_RADIUS * 4)
     }
   }
 
@@ -185,15 +176,8 @@ export class MissileLayer {
     mat.opacity = 0.9
     const mesh = new THREE.Mesh((flashGeo ??= new THREE.SphereGeometry(1, 16, 12)), mat)
     mesh.position.copy(at)
-    // A light from the pool, round-robin. If every one is busy the oldest is taken over; the count
-    // is what matters and it never changes.
-    const light = this.flashLights[this.flashCursor++ % this.flashLights.length]
-    const taken = this.flashes.find((f) => f.light === light)
-    if (taken) taken.light = null
-    light.position.copy(at)
-    light.intensity = 40
     this.group.add(mesh)
-    this.flashes.push({ mesh, light, age: 0 })
+    this.flashes.push({ mesh, age: 0 })
   }
 
   get inFlight(): number {
@@ -205,6 +189,6 @@ export class MissileLayer {
     for (const f of this.flashes) this.group.remove(f.mesh)
     this.live = []
     this.flashes = []
-    this.group.removeFromParent() // the pool lights ride the group out
+    this.group.removeFromParent()
   }
 }

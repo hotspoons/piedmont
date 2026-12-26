@@ -596,14 +596,21 @@ export class GpuGL {
   bindAttribLocation() {}
   deleteProgram(p: GProgram | null) { if (p) { p.pipes.clear(); p.groups.clear() } }
   validateProgram() {}
+  /** the browser reads a long shader at about a millisecond a kilobyte: the same text is read once */
+  private module(label: string, code: string): GPUShaderModule {
+    let m = this.modules.get(code)
+    if (!m) { m = this.device.createShaderModule({ label, code }); this.modules.set(code, m) }
+    return m
+  }
+  private readonly modules = new Map<string, GPUShaderModule>()
   linkProgram(p: GProgram) {
     const vs = p.shaders.find((s) => s.vertex)!.src, fs = p.shaders.find((s) => !s.vertex)!.src
     p.points = /\bgl_PointSize\b/.test(vs)
     try {
       const sh = (p.sh = this.translator.run(vs, fs, p.points))
       const label = /#define SHADER_NAME (.*)/.exec(fs)?.[1] ?? 'shader'
-      p.vs = this.device.createShaderModule({ label, code: sh.vertex })
-      p.fs = this.device.createShaderModule({ label, code: sh.fragment })
+      p.vs = this.module(label, sh.vertex)
+      p.fs = this.module(label, sh.fragment)
       if (sh.size > BLOCK) throw new Error(`uniform block of ${sh.size} bytes`)
       p.block = new ArrayBuffer(sh.size); p.f = new Float32Array(p.block); p.i = new Int32Array(p.block); p.u = new Uint8Array(p.block)
       p.units = new Int32Array(sh.samplers.length)

@@ -497,6 +497,9 @@ export class Car {
       beam.position.set(2.1, 0.7, zz * 0.52)
       beam.target.position.set(2.1 + 40, -2.5, zz * 0.52)
       beam.userData.family = 'hero-head' // the lighting panel's per-light dump reads this
+      // dark until setLights says otherwise: three counts the lights it can see into every material, and
+      // one frame with these four on rebuilt every program in the world, and the next frame put them back
+      beam.visible = false
       g.add(beam, beam.target)
       this.beams.push(beam)
       const tail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.38), tailMat)
@@ -514,6 +517,7 @@ export class Car {
       tailBeam.target.position.set(-2.18 - T.TAILLIGHT_RANGE * 0.65, 0.02, zz * 0.56)
       tailBeam.castShadow = false
       tailBeam.userData.family = 'hero-tail'
+      tailBeam.visible = false
       g.add(tailBeam, tailBeam.target)
       this.tailBeams.push(tailBeam)
     }

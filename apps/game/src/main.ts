@@ -2336,9 +2336,7 @@ function weaponsNow(): Required<WeaponTuning> {
 const trafficHitFns = new Set<(e: TrafficHitInfo) => void>()
 
 /**
- * Build the missile layer once. Called when the car is armed, not when the first missile fires, so
- * the layer's fixed pool of flash lights is already in the scene before any shot — adding lights
- * mid-drive would recompile the world (the very stall this pool exists to avoid).
+ * Build the missile layer once, when the car is armed.
  */
 function ensureMissiles(): MissileLayer | null {
   if (!drive.car || !physics || !site) return null
@@ -5190,6 +5188,7 @@ function frame() {
     flood.begin()
     lightGrid.begin()
     lightGrid.level = skyNight
+    missiles?.light(lightGrid)
     {
       const car = drive.car
       const level = car?.lampLevel ?? 0
