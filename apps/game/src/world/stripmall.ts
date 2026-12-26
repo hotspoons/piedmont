@@ -1,8 +1,8 @@
-// Long low buildings on a slope, and the suburban strip of shops.
+// The suburban strip of shops, and what a wall on a slope may open onto.
 //
-// A row of shops is built the way its lot falls. One box with one floor has its uphill doors in the
-// lawn and its downhill ones at chest height, so a long building is cut across into SECTIONS, each on
-// its own floor with its own roof: the row steps down the hill. The cuts are where the ground says.
+// A row of shops has ONE floor and ONE roof line. Its builder graded the lot to it, and where the ground
+// still falls away under the low end the walk stays level and ends in a low retaining wall (Rich,
+// 2026-12-26). So the floor clears the highest ground along the shopfronts and no door is ever in the lawn.
 //
 // And a strip in an American suburb is seldom a flat box. Rich's photo of the one at Davidsonville and
 // Annapolis Road is the common kind: a shingled roof along the front, a gable over the end units and
@@ -41,7 +41,6 @@ export function frontFrame(ring: P2[], yaw: number, street: P2 | null): FrontFra
   return { o: [u[0] * u0 + n[0] * v1, u[1] * u0 + n[1] * v1], u, n, L: u1 - u0, D: v1 - v0 }
 }
 export const inFrame = (f: FrontFrame, s: number, out: number): P2 => [f.o[0] + f.u[0] * s + f.n[0] * out, f.o[1] + f.u[1] * s + f.n[1] * out]
-const alongOf = (f: FrontFrame, p: P2) => (p[0] - f.o[0]) * f.u[0] + (p[1] - f.o[1]) * f.u[1]
 const outOf = (f: FrontFrame, p: P2) => (p[0] - f.o[0]) * f.n[0] + (p[1] - f.o[1]) * f.n[1]
 
 /** The part of a ring where `side(p) <= 0` (Sutherland and Hodgman). */
@@ -55,39 +54,19 @@ export function clipRing(ring: P2[], side: (p: P2) => number): P2[] {
   return out.filter((p, i) => { const q = out[(i + 1) % out.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.02 })
 }
 
-/**
- * Where a front of length `L` is cut so that no section's ground falls more than `fall`: each cut stands
- * where another share of the whole climb has been spent, and no section is shorter than `least`.
- */
-export function stepCuts(L: number, z: (s: number) => number, fall: number, least: number): number[] {
-  const n = Math.max(1, Math.round(L / 2)), at = Array.from({ length: n + 1 }, (_, i) => (L * i) / n), zs = at.map(z)
-  let lo = Infinity, hi = -Infinity
-  for (const v of zs) { lo = Math.min(lo, v); hi = Math.max(hi, v) }
-  if (hi - lo <= fall) return [0, L]
-  const spent = [0]
-  for (let i = 1; i <= n; i++) spent.push(spent[i - 1] + Math.abs(zs[i] - zs[i - 1]))
-  const k = Math.min(Math.floor(L / least), Math.ceil(spent[n] / fall - 1e-6))
-  const cuts = [0]
-  for (let j = 1; j < k; j++) {
-    const want = (spent[n] * j) / k
-    let i = 1
-    while (i < n && spent[i] < want) i++
-    const f = (want - spent[i - 1]) / Math.max(1e-6, spent[i] - spent[i - 1])
-    const s = at[i - 1] + (at[i] - at[i - 1]) * f
-    cuts.push(Math.min(L - least * (k - j), Math.max(cuts[j - 1] + least, s)))
-  }
-  return [...cuts, L]
-}
+/** How far the ground may fall along a row of shops before it is no longer one floor with a low wall at the end. */
+export const MOST_FALL = 2.2
 
-/** The footprint cut across its front at `cuts`. */
-export function sectionRings(ring: P2[], f: FrontFrame, cuts: number[]): P2[][] {
-  const out: P2[][] = []
-  for (let i = 1; i < cuts.length; i++) {
-    let r = i > 1 ? clipRing(ring, (p) => cuts[i - 1] - alongOf(f, p)) : ring
-    if (i < cuts.length - 1) r = clipRing(r, (p) => alongOf(f, p) - cuts[i])
-    if (r.length >= 3 && Math.abs(area2(r)) > 8) out.push(r)
+/** The highest and lowest ground along the front, from `outs` metres in front of it; null where none is known. */
+export function frontGround(f: FrontFrame, ground: GroundAt, outs: number[]): { hi: number; lo: number } | null {
+  let hi = -Infinity, lo = Infinity
+  const n = Math.max(2, Math.ceil(f.L / 2.5))
+  for (let i = 0; i <= n; i++) for (const out of outs) {
+    const p = inFrame(f, (f.L * i) / n, out), g = ground(p[0], p[1])
+    if (g === null || !Number.isFinite(g)) continue
+    hi = Math.max(hi, g); lo = Math.min(lo, g)
   }
-  return out
+  return hi >= lo ? { hi, lo } : null
 }
 
 /**
@@ -124,13 +103,15 @@ export function wallGrounds(ring: P2[], ground: GroundAt): P2[] {
 export const WALK_IN = 2.4, WALK_OUT = 1.6
 const KERB = 0.14, CLEAR = 2.85, TRIM = 0.42, FASCIA = 1.2, EAVE = 0.45, PITCH = 0.62, GABLE_OUT = 0.2
 
-export interface Unit { u0: number; u1: number; /** its floor */ floor: number }
+export interface Unit { u0: number; u1: number }
 export interface Block { u0: number; u1: number; /** the underside of the covered walk */ soffit: number; eave: number; rise: number; /** middles of its front gables */ gables: number[]; units: Unit[] }
 export interface VillagePlan {
   f: FrontFrame
-  blocks: Block[]
-  /** the walk's top at each pier line */
-  walk: P2[]
+  block: Block
+  /** the walk's top: level, a kerb over the highest ground along it */
+  walk: number
+  /** the ground at the walk's outer edge at each pier line: what its wall goes down to */
+  low: P2[]
   foot: number
   gableW: number
   arched: boolean
@@ -142,7 +123,9 @@ export interface VillagePlan {
 const SIDING: RGB[] = [[0.80, 0.72, 0.58], [0.86, 0.82, 0.72], [0.70, 0.72, 0.70], [0.74, 0.66, 0.55], [0.62, 0.68, 0.72], [0.88, 0.86, 0.82]]
 const BRICK: RGB[] = [[0.62, 0.38, 0.30], [0.55, 0.32, 0.26], [0.68, 0.47, 0.36], [0.50, 0.30, 0.26]]
 const SHINGLE: RGB[] = [[0.34, 0.27, 0.23], [0.30, 0.28, 0.27], [0.40, 0.31, 0.25], [0.27, 0.30, 0.30]]
-const WHITE: RGB = [0.88, 0.88, 0.85], CONCRETE: RGB = [0.70, 0.68, 0.64]
+const WHITE: RGB = [0.88, 0.88, 0.85], CONCRETE: RGB = [0.70, 0.68, 0.64], IRON: RGB = [0.13, 0.13, 0.14]
+/** a drop off the walk's edge that is a wall and no longer a kerb, and one that wants a rail */
+const WALL = 0.4, RAIL = 0.75
 const frac = (x: number) => x - Math.floor(x)
 
 export interface StripFacts { area: number; height: number; tags?: Record<string, string> | null; /** another building stands against it: a city street, not a car park */ attached: boolean }
@@ -162,53 +145,26 @@ export function isVillage(seed: number, tags?: Record<string, string> | null, me
 }
 
 export function planVillage(ring: P2[], f: FrontFrame, height: number, ground: GroundAt, seed: number): VillagePlan | null {
-  // the walk lies on whatever ground is highest across it
-  let foot = Infinity
-  const across = (s: number) => {
-    let z = -Infinity
-    for (const out of [WALK_OUT, 0.4, -1, -WALK_IN]) {
-      const p = inFrame(f, s, out), g = ground(p[0], p[1])
-      if (g !== null && Number.isFinite(g)) z = Math.max(z, g)
-    }
-    return z
-  }
+  const edge = frontGround(f, ground, [WALK_OUT, 0.4, -1, -WALK_IN])
+  if (!edge || edge.hi - edge.lo > MOST_FALL) return null
+  let foot = edge.lo
   for (const p of ring) { const g = ground(p[0], p[1]); if (g !== null && Number.isFinite(g)) foot = Math.min(foot, g) }
+  const walk = edge.hi + KERB
   const piers = Math.max(3, Math.round(f.L / (5.2 + 1.8 * frac(seed * 5.77))))
   const lines = Array.from({ length: piers + 1 }, (_, i) => (f.L * i) / piers)
-  const raw = lines.map(across)
-  if (raw.some((v) => !Number.isFinite(v)) || !Number.isFinite(foot)) return null
-  for (const v of raw) foot = Math.min(foot, v)
-  const walk = lines.map((s, i) => {
-    // a hump between two piers is ground too
-    const mids = [i > 0 ? across((lines[i - 1] + s) / 2) : -Infinity, i < piers ? across((s + lines[i + 1]) / 2) : -Infinity]
-    const chord = Math.max(...mids.map((m, k) => (Number.isFinite(m) ? m - (raw[k ? i + 1 : i - 1] + raw[i]) / 2 : 0)), 0)
-    return [s, raw[i] + chord + KERB] as P2
-  })
-  // the roof steps where the walk has fallen about a metre, and always at a pier
-  const zAt = (s: number) => { const i = Math.min(piers - 1, Math.max(0, Math.floor((s / f.L) * piers))), t = (s - lines[i]) / (lines[i + 1] - lines[i]); return walk[i][1] + (walk[i + 1][1] - walk[i][1]) * t }
-  const cuts = [...new Set(stepCuts(f.L, zAt, 1.05, 14).map((s) => Math.round((s / f.L) * piers)))]
+  const low = lines.map((s) => { const p = inFrame(f, s, WALK_OUT), g = ground(p[0], p[1]); return [s, g !== null && Number.isFinite(g) ? g : edge.lo] as P2 })
   const rise = Math.min(3.1, Math.max(2.1, height - CLEAR - TRIM - FASCIA + 0.9), f.D * 0.3)
   const gableW = Math.min(9.5, Math.max(6.2, (2 * rise) / (0.66 + 0.16 * frac(seed * 3.1))))
-  const blocks: Block[] = []
-  for (let k = 1; k < cuts.length; k++) {
-    const [i0, i1] = [cuts[k - 1], cuts[k]]
-    if (i1 <= i0) continue
-    let top = -Infinity
-    for (let i = i0; i <= i1; i++) top = Math.max(top, walk[i][1])
-    const soffit = top + CLEAR, u0 = lines[i0], u1 = lines[i1]
-    blocks.push({ u0, u1, soffit, eave: soffit + TRIM + FASCIA, rise, gables: [], units: Array.from({ length: i1 - i0 }, (_, j) => ({ u0: lines[i0 + j], u1: lines[i0 + j + 1], floor: Math.max(walk[i0 + j][1], walk[i0 + j + 1][1]) })) })
-  }
+  const soffit = walk + CLEAR
+  const block: Block = { u0: 0, u1: f.L, soffit, eave: soffit + TRIM + FASCIA, rise, gables: [], units: Array.from({ length: piers }, (_, j) => ({ u0: lines[j], u1: lines[j + 1] })) }
   // a gable over each end of the row, and between them every thirty metres or so
   const half = gableW / 2 + 0.3, n = Math.max(1, Math.round(f.L / (24 + 9 * frac(seed * 11.3))))
   const want = Array.from({ length: n + 1 }, (_, i) => half + ((f.L - 2 * half) * i) / n)
   for (const s of f.L > gableW * 2.6 ? want : [f.L / 2]) {
-    const b = blocks.find((q) => s >= q.u0 && s <= q.u1)
-    if (!b || b.u1 - b.u0 < 2 * half) continue
-    const at = Math.min(b.u1 - half, Math.max(b.u0 + half, s))
-    if (b.gables.every((g) => Math.abs(g - at) > gableW + 2)) b.gables.push(at)
+    if (block.gables.every((g) => Math.abs(g - s) > gableW + 2)) block.gables.push(s)
   }
   const pick = <V>(l: V[], k: number) => l[Math.floor(frac(seed * k) * l.length)]
-  return { f, blocks, walk, foot: foot - 0.6, gableW, arched: frac(seed * 7.7) < 0.7, round: frac(seed * 23.9) < 0.65, siding: pick(SIDING, 41.3), brick: pick(BRICK, 67.1), roof: pick(SHINGLE, 97.7), seed }
+  return { f, block, walk, low, foot: foot - 0.6, gableW, arched: frac(seed * 7.7) < 0.7, round: frac(seed * 23.9) < 0.65, siding: pick(SIDING, 41.3), brick: pick(BRICK, 67.1), roof: pick(SHINGLE, 97.7), seed }
 }
 
 /** the ground the walk covers, as a ring: nothing grows there */
@@ -249,31 +205,40 @@ export function villageFaces(p: VillagePlan, ring: P2[], emit: Emit): void {
     face([P(s0, o0, z0), P(s1, o0, z0), P(s1, o1, z0), P(s0, o1, z0)], DOWN, colour)
   }
 
-  // the walk: one slab that falls with the ground, a kerb's height over the lot
-  for (let i = 1; i < p.walk.length; i++) {
-    const [s0, z0] = p.walk[i - 1], [s1, z1] = p.walk[i]
-    face([P(s0, -WALK_IN, z0), P(s1, -WALK_IN, z1), P(s1, WALK_OUT, z1), P(s0, WALK_OUT, z0)], UP, CONCRETE)
-    face([P(s0, WALK_OUT, z0 - 0.8), P(s1, WALK_OUT, z1 - 0.8), P(s1, WALK_OUT, z1), P(s0, WALK_OUT, z0)], FRONT, CONCRETE)
+  // the walk: one level slab a kerb's height over the lot, and a retaining wall where the lot falls away from it
+  const top = p.walk
+  face([P(0, -WALK_IN, top), P(f.L, -WALK_IN, top), P(f.L, WALK_OUT, top), P(0, WALK_OUT, top)], UP, CONCRETE)
+  for (let i = 1; i < p.low.length; i++) {
+    const [s0, g0] = p.low[i - 1], [s1, g1] = p.low[i], drop = Math.max(top - g0, top - g1)
+    face([P(s0, WALK_OUT, g0 - 0.4), P(s1, WALK_OUT, g1 - 0.4), P(s1, WALK_OUT, top), P(s0, WALK_OUT, top)], FRONT, drop > WALL ? p.brick : CONCRETE, drop > WALL ? lap : undefined, su, 1)
+    if (drop > WALL) box(s0, s1, WALK_OUT - 0.3, WALK_OUT + 0.05, top - 0.02, top + 0.08, CONCRETE)
+    if (drop > RAIL) {
+      for (const z of [0.5, 1.0]) box(s0, s1, WALK_OUT - 0.17, WALK_OUT - 0.12, top + z, top + z + 0.05, IRON)
+      const n = Math.max(1, Math.round((s1 - s0) / 1.8))
+      for (let k = 0; k <= n; k++) { const s = Math.min(s1 - 0.03, Math.max(s0 + 0.03, s0 + ((s1 - s0) * k) / n)); box(s - 0.025, s + 0.025, WALK_OUT - 0.17, WALK_OUT - 0.12, top, top + 1.05, IRON) }
+    }
   }
-  for (const [s, z, n] of [[0, p.walk[0][1], LEFT], [f.L, p.walk[p.walk.length - 1][1], RIGHT]] as [number, number, P3][]) face([P(s, -WALK_IN, z - 0.8), P(s, WALK_OUT, z - 0.8), P(s, WALK_OUT, z), P(s, -WALK_IN, z)], n, CONCRETE)
+  for (const [s, g, n] of [[0, p.low[0][1], LEFT], [f.L, p.low[p.low.length - 1][1], RIGHT]] as [number, number, P3][]) {
+    const wall = top - g > WALL
+    face([P(s, -WALK_IN, g - 0.4), P(s, WALK_OUT, g - 0.4), P(s, WALK_OUT, top), P(s, -WALK_IN, top)], n, wall ? p.brick : CONCRETE, wall ? lap : undefined, so, 1)
+  }
 
-  for (const [bi, b] of p.blocks.entries()) {
+  {
+    const b = p.block
     const { u0, u1, soffit, eave, rise } = b, run = rise / PITCH, ridge = eave + rise
     const deck = eave + 0.25, back = EAVE - 2 * run
 
-    // the shops: brick and glass, each unit on its own floor, all their heads in one line
+    // the shops: brick and glass on one floor, all their heads in one line
     for (const [i, q] of b.units.entries()) {
-      const w = q.u1 - q.u0, h = soffit - 0.3 - q.floor + 1.05, lo = Math.min(...p.walk.filter(([s]) => s > q.u0 - 0.01 && s < q.u1 + 0.01).map(([, z]) => z)) - 0.2
-      face([P(q.u0, -WALK_IN, lo), P(q.u1, -WALK_IN, lo), P(q.u1, -WALK_IN, soffit), P(q.u0, -WALK_IN, soffit)], FRONT, p.brick, [SHOP, frac(seed + (bi * 7 + i) * 0.137), h, 3.8], (v) => su(v) - 200 - q.u0, w, h, q.floor)
+      const w = q.u1 - q.u0, h = soffit - 0.3 - top + 1.05, lo = top - 0.2
+      face([P(q.u0, -WALK_IN, lo), P(q.u1, -WALK_IN, lo), P(q.u1, -WALK_IN, soffit), P(q.u0, -WALK_IN, soffit)], FRONT, p.brick, [SHOP, frac(seed + i * 0.137), h, 3.8], (v) => su(v) - 200 - q.u0, w, h, top)
     }
     face([P(u0, -WALK_IN, soffit), P(u1, -WALK_IN, soffit), P(u1, 0, soffit), P(u0, 0, soffit)], DOWN, WHITE)
 
     // the piers, from the walk to the band
     const piers = [b.units[0].u0 + 0.3, ...b.units.slice(1).map((q) => q.u0), b.units[b.units.length - 1].u1 - 0.3]
-    const zWalk = (s: number) => { let i = 1; while (i < p.walk.length - 1 && p.walk[i][0] < s) i++; const [a, za] = p.walk[i - 1], [c, zc] = p.walk[i]; return za + ((zc - za) * (s - a)) / (c - a) }
     for (const s of piers) {
-      const z = zWalk(s)
-      box(s - 0.27, s + 0.27, -0.62, -0.08, z - 0.3, soffit, p.brick, lap)
+      box(s - 0.27, s + 0.27, -0.62, -0.08, top - 0.3, soffit, p.brick, lap)
       box(s - 0.33, s + 0.33, -0.68, -0.02, soffit - 0.2, soffit, WHITE)
     }
     // the white band over them, with a shallow arch between each pair
@@ -342,10 +307,7 @@ export function villageFaces(p: VillagePlan, ring: P2[], emit: Emit): void {
     }
 
     // the body behind: a plain brick box with a flat roof the street never sees
-    let body = clipRing(ring, (q) => outOf(f, q) + WALK_IN)
-    if (bi > 0) body = clipRing(body, (q) => u0 - alongOf(f, q))
-    if (bi < p.blocks.length - 1) body = clipRing(body, (q) => alongOf(f, q) - u1)
-    if (body.length < 3) continue
+    const body = clipRing(ring, (q) => outOf(f, q) + WALK_IN)
     for (let i = 0; i < body.length; i++) {
       const a = body[i], c = body[(i + 1) % body.length], l = Math.hypot(c[0] - a[0], c[1] - a[1])
       if (Math.abs(outOf(f, a) + WALK_IN) < 0.02 && Math.abs(outOf(f, c) + WALK_IN) < 0.02) continue // the glass is there
@@ -355,12 +317,7 @@ export function villageFaces(p: VillagePlan, ring: P2[], emit: Emit): void {
   }
 }
 
-/** the flat roofs behind the ridges, for whoever has an ear clipper */
-export function villageDecks(p: VillagePlan, ring: P2[]): { ring: P2[]; z: number }[] {
-  return p.blocks.map((b, i) => {
-    let r = clipRing(ring, (q) => outOf(p.f, q) + WALK_IN)
-    if (i > 0) r = clipRing(r, (q) => b.u0 - alongOf(p.f, q))
-    if (i < p.blocks.length - 1) r = clipRing(r, (q) => alongOf(p.f, q) - b.u1)
-    return { ring: r, z: b.eave + 0.25 }
-  }).filter((d) => d.ring.length >= 3)
+/** the flat roof behind the ridge, for whoever has an ear clipper */
+export function villageDeck(p: VillagePlan, ring: P2[]): { ring: P2[]; z: number } {
+  return { ring: clipRing(ring, (q) => outOf(p.f, q) + WALK_IN), z: p.block.eave + 0.25 }
 }

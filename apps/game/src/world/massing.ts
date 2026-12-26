@@ -18,7 +18,7 @@
 import { Earcut } from 'three/src/extras/Earcut.js'
 import { pickFromPool } from '../assets/surfacesdoc'
 import { STYLE, storeysFor, styleOf, styleWall } from './buildingstyle'
-import { ccw, villageDecks, villageFaces, type VillagePlan } from './stripmall'
+import { ccw, villageDeck, villageFaces, type VillagePlan } from './stripmall'
 import { buildingKey, packLayer, pickWeighted, type PlanClass } from './facades'
 
 /** site x, y (north), z (up) → three.js world; the mapping buildings.ts keeps local too */
@@ -479,7 +479,8 @@ export async function buildMassing(list: MassInput[], pool: MassPool | null, yie
     const seed = hash2(key[0], key[1])
     if (bd.village) {
       villageFaces(bd.village, ccw(ring), (p, q, s, colour, wall) => pushTri(b, p[0], p[1], p[2], q[0], q[1], q[2], s[0], s[1], s[2], colour, -1, -1, wall))
-      for (const d of villageDecks(bd.village, ccw(ring))) pushDeck(b, [d.ring], d.z, [0.40, 0.39, 0.37], -1, -1)
+      const d = villageDeck(bd.village, ccw(ring))
+      if (d.ring.length >= 3) pushDeck(b, [d.ring], d.z, [0.40, 0.39, 0.37], -1, -1)
       gabled++
       continue
     }

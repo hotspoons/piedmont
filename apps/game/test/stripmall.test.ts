@@ -1,8 +1,8 @@
-// world/stripmall.ts: long low buildings step down their hill, and nothing opens into the ground.
+// world/stripmall.ts: a row of shops has one floor and one roof line, and nothing opens into the ground.
 import { describe, expect, it } from 'vitest'
 import { STYLE } from '../src/world/buildingstyle'
 import { planSigns } from '../src/world/shopsigns'
-import { ccw, clipRing, frontFrame, inFrame, isStrip, isVillage, planVillage, sectionRings, stepCuts, villageDecks, villageFaces, walkRing, wallGrounds, type P2, type P3 } from '../src/world/stripmall'
+import { ccw, clipRing, frontFrame, inFrame, frontGround, isStrip, isVillage, planVillage, villageDeck, villageFaces, walkRing, wallGrounds, type P2, type P3 } from '../src/world/stripmall'
 
 const area = (r: P2[]) => Math.abs(r.reduce((a, p, i) => { const q = r[(i + 1) % r.length]; return a + p[0] * q[1] - q[0] * p[1] }, 0)) / 2
 /** 80 m along x, 20 m deep, the street to the south, the ground climbing 4 % to the east */
@@ -23,34 +23,8 @@ describe('the front of a long building', () => {
   })
 })
 
-describe('stepCuts', () => {
-  it('leaves level ground in one piece and cuts a slope so that no section falls more than it may', () => {
-    expect(stepCuts(80, () => 50, 0.6, 12)).toEqual([0, 80])
-    const cuts = stepCuts(80, hill, 0.8, 12)
-    expect(cuts).toHaveLength(5)
-    for (let i = 1; i < cuts.length; i++) {
-      expect(cuts[i] - cuts[i - 1]).toBeGreaterThanOrEqual(12 - 1e-9)
-      expect(hill(cuts[i]) - hill(cuts[i - 1])).toBeLessThanOrEqual(0.8 + 1e-6)
-    }
-  })
-  it('puts the step where the ground steps, and never makes a section too short to be one', () => {
-    const cuts = stepCuts(80, (s) => (s < 40 ? 50 : 51.5), 1, 12)
-    expect(cuts.some((c) => c > 36 && c < 42)).toBe(true)
-    const steep = stepCuts(80, (s) => 50 + s * 0.3, 0.6, 12)
-    for (let i = 1; i < steep.length; i++) expect(steep[i] - steep[i - 1]).toBeGreaterThanOrEqual(12 - 1e-9)
-  })
-})
-
-describe('sections', () => {
-  it('cover the footprint once, an L as well as a box', () => {
-    const ell: P2[] = [[0, 0], [80, 0], [80, 35], [60, 35], [60, 20], [0, 20]]
-    for (const r of [ring, ell]) {
-      const f = frontFrame(r, 0, [40, -60]), parts = sectionRings(r, f, [0, 25, 52, 80])
-      expect(parts).toHaveLength(3)
-      expect(parts.reduce((a, p) => a + area(p), 0)).toBeCloseTo(area(r), 4)
-    }
-  })
-  it('come out of a clip that only touches a corner whole', () => {
+describe('clipRing', () => {
+  it('leaves a ring whole that only touches the line', () => {
     expect(area(clipRing(ring, (p) => p[0] - 80))).toBeCloseTo(1600, 6)
     expect(clipRing(ring, (p) => p[0] + 1)).toHaveLength(0)
   })
@@ -89,16 +63,24 @@ describe('the shingled strip', () => {
     expect(n).toBeGreaterThan(160)
     expect(n).toBeLessThan(330)
   })
-  const plan = planVillage(ring, front, 6, (x) => hill(x), 0.37)!
-  it('steps its roof down the hill and keeps every floor above the walk in front of it', () => {
-    expect(plan.blocks.length).toBeGreaterThan(1)
-    for (let i = 1; i < plan.blocks.length; i++) expect(plan.blocks[i].eave).toBeGreaterThan(plan.blocks[i - 1].eave)
-    for (const b of plan.blocks) for (const u of b.units) {
-      expect(u.floor).toBeGreaterThan(hill(u.u1))
-      expect(b.soffit - u.floor).toBeGreaterThan(2.5)
-    }
-    for (const [s, z] of plan.walk) expect(z - hill(s)).toBeGreaterThan(0.1)
-    expect(plan.blocks.flatMap((b) => b.gables).length).toBeGreaterThanOrEqual(2)
+  const plan = planVillage(ring, front, 6, (x) => hill(x) - 50 > 1.6 ? 51.6 : hill(x), 0.37)!
+  const g = (s: number) => Math.min(51.6, hill(s))
+  it('has one floor over the highest ground in front of it, and a wall down to the lowest', () => {
+    expect(plan.walk).toBeGreaterThan(51.6 + 0.1)
+    expect(plan.walk).toBeLessThan(51.6 + 0.2)
+    expect(plan.block.u1 - plan.block.u0).toBe(80)
+    expect(plan.block.soffit - plan.walk).toBeGreaterThan(2.5)
+    expect(plan.block.gables.length).toBeGreaterThanOrEqual(2)
+    // whatever stands along the walk's outer edge reaches into the ground there
+    const foot = new Map<number, number>()
+    villageFaces(plan, ccw(ring), (...t) => { for (const v of t.slice(0, 3) as P3[]) if (Math.abs(v[1] + 1.6) < 1e-6) foot.set(v[0], Math.min(foot.get(v[0]) ?? Infinity, v[2])) })
+    expect(foot.size).toBeGreaterThan(3)
+    for (const [s, z] of plan.low) expect(foot.get(s)!).toBeLessThan(g(s) - 0.2)
+  })
+  it('gives up where the hill is more than a low wall can take', () => {
+    expect(planVillage(ring, front, 6, (x) => 50 + x * 0.06, 0.37)).toBeNull()
+    expect(frontGround(front, (x) => hill(x), [0.6])!.hi).toBeCloseTo(53.2, 6)
+    expect(frontGround(front, () => null, [0.6])).toBeNull()
   })
   it('is all real triangles, inside its own ground, with its shops facing the street', () => {
     let n = 0, glass = 0
@@ -120,14 +102,12 @@ describe('the shingled strip', () => {
       }
     })
     expect(n).toBeGreaterThan(200)
-    expect(glass).toBe(2 * plan.blocks.reduce((s, b) => s + b.units.length, 0))
-    const decks = villageDecks(plan, ccw(ring))
-    expect(decks).toHaveLength(plan.blocks.length)
-    expect(decks.reduce((s, d) => s + area(d.ring), 0)).toBeCloseTo(80 * (20 - 2.4), 3)
+    expect(glass).toBe(2 * plan.block.units.length)
+    expect(area(villageDeck(plan, ccw(ring)).ring)).toBeCloseTo(80 * (20 - 2.4), 3)
     expect(area(walkRing(plan))).toBeCloseTo(80 * 4, 6)
   })
   it('carries its tenants\u2019 real names on the siding, and nobody else\u2019s', () => {
-    const b = plan.blocks[0]
+    const b = plan.block
     const face: P2[] = [inFrame(front, b.u0, 0), inFrame(front, b.u0, -20), inFrame(front, b.u1, -20), inFrame(front, b.u1, 0)]
     const shop = { ring: face, ground: b.soffit - 3, height: 6, style: STYLE.retail, strip: true, fascia: { z: b.eave - 0.6, letter: 0.46 }, key: ring[0] }
     const out = planSigns([shop], [{ x: 8, y: 4, kind: 'shop=books', name: 'Second Story' }], (x) => [x, -60])

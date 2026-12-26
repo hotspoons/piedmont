@@ -26,7 +26,7 @@ import type { FacadeRuntime } from './facadesrt'
 import { buildSignsSteps, planSigns, type SignBuilding } from './shopsigns'
 import type { Lamp } from '../visuals/lightgrid'
 import { footing } from './footing'
-import { ccw, frontFrame, isStrip, isVillage, planVillage, sectionRings, stepCuts, inFrame, walkRing, wallGrounds } from './stripmall'
+import { ccw, frontFrame, frontGround, isStrip, isVillage, MOST_FALL, planVillage, inFrame, walkRing, wallGrounds } from './stripmall'
 import { STYLE } from './buildingstyle'
 import type { Dressed } from './beds'
 
@@ -336,10 +336,10 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   const cornerKey = (x: number, y: number) => `${Math.floor(x / 2)},${Math.floor(y / 2)}`
   for (const [i, bd] of list.entries()) for (const [x, y] of (bd.ring ?? []) as [number, number][]) corners.set(cornerKey(x, y), corners.has(cornerKey(x, y)) && corners.get(cornerKey(x, y)) !== i ? -1 : i)
   /**
-   * A long low building on falling ground, as sections that step down it (stripmall.ts); a row of shops
-   * with a front to a street, as the strip it is. False: it is neither, and stands in one piece.
+   * A row of shops with a front to a street, as the strip it is (stripmall.ts): one floor over the highest
+   * ground along its shopfronts, whatever the hill behind does. False: it is not one, or its hill is too much for one.
    */
-  const stepped = (ring0: [number, number][], yaw: number, height: number, area: number, style: number, tags: Record<string, string> | undefined, fslot: number, heightSrc: string | undefined, roof?: 'flat' | 'pitched' | 'front'): boolean => {
+  const shopRow = (ring0: [number, number][], yaw: number, height: number, area: number, style: number, tags: Record<string, string> | undefined, fslot: number, heightSrc: string | undefined, roof?: 'flat' | 'pitched' | 'front'): boolean => {
     const ring = ccw(ring0), key = ring[0]
     let cx = 0, cy = 0
     for (const p of ring) { cx += p[0] / ring.length; cy += p[1] / ring.length }
@@ -347,42 +347,23 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     const f = frontFrame(ring, yaw, street)
     // a corner shared with a neighbour is a party wall: a city's row, and not one that stands behind a car park
     const attached = ring.some(([x, y]) => corners.get(cornerKey(x, y)) === -1)
-    const row = style === STYLE.retail && isStrip(ring, f, { area, height, tags, attached })
+    if (!isStrip(ring, f, { area, height, tags, attached })) return false
     const seed = hash2(key[0], key[1])
-    if (row && isVillage(seed, tags, roof)) {
+    if (isVillage(seed, tags, roof)) {
       const plan = planVillage(ring, f, height, G, seed)
       if (plan) {
-        sites.push({ ring, height, heightSrc, area, base: plan.walk[0][1], foot: plan.foot, style, key, village: plan })
+        sites.push({ ring, height, heightSrc, area, base: plan.walk, foot: plan.foot, style, key, village: plan })
         walks.push(walkRing(plan))
-        plan.blocks.forEach((b, i) => {
-          const face: [number, number][] = [inFrame(f, b.u0, 0), inFrame(f, b.u0, -f.D), inFrame(f, b.u1, -f.D), inFrame(f, b.u1, 0)]
-          signed.push({ ring: face, ground: b.soffit - 3, height: 6, style, key, strip: true, fascia: { z: b.eave - 0.6, letter: 0.46 }, tags: i === plan.blocks.length >> 1 ? tags : undefined })
-        })
+        const b = plan.block
+        signed.push({ ring: [inFrame(f, 0, 0), inFrame(f, 0, -f.D), inFrame(f, f.L, -f.D), inFrame(f, f.L, 0)], ground: b.soffit - 3, height: 6, style, key, strip: true, fascia: { z: b.eave - 0.6, letter: 0.46 }, tags })
         return true
       }
     }
-    if (f.L < 24 || f.L < f.D * 1.25) return false
-    // the ground along the line the doors are on; a building that is not shops takes a bigger step
-    const z = (s: number) => { let m = -Infinity; for (const out of row ? [0.6] : [0.6, -f.D - 0.6]) { const p = inFrame(f, s, out), g = G(p[0], p[1]); if (g !== null && Number.isFinite(g)) m = Math.max(m, g) } return Number.isFinite(m) ? m : 0 }
-    const cuts = stepCuts(f.L, z, style === STYLE.retail ? 0.6 : 1.1, 12)
-    if (cuts.length < 3) return false
-    const rings = sectionRings(ring, f, cuts)
-    if (rings.length < 2) return false
-    rings.forEach((r, i) => {
-      const stand = footing(r, G, height, false)
-      if (!stand) return
-      let { base, foot } = stand
-      const top = base + stand.height
-      if (row) {
-        // the shops open on the pavement in front, whatever the hill behind them does
-        const g = [0.1, 0.5, 0.9].map((t) => z(cuts[i] + (cuts[i + 1] - cuts[i]) * t))
-        base = Math.max(...g) + 0.1
-        foot = Math.min(foot, base - 0.6)
-      }
-      const h = Math.max(3, top - base)
-      sites.push({ ring: r, height: h, heightSrc, area: area / rings.length, rect: null, base, foot, fslot, style, key, rises: wallGrounds(r, G) })
-      signed.push({ ring: r, ground: base, height: h, style, key, strip: row, tags: i === rings.length >> 1 ? tags : undefined })
-    })
+    const edge = frontGround(f, G, [0.6]), stand = footing(ring, G, height, false)
+    if (!edge || !stand || edge.hi - edge.lo > MOST_FALL) return false
+    const base = edge.hi + 0.1, h = Math.max(3, stand.base + stand.height - base)
+    sites.push({ ring, height: h, heightSrc, area, rect: null, base, foot: Math.min(stand.foot, base - 0.6), fslot, style, key, rises: wallGrounds(ring, G) })
+    signed.push({ ring, ground: base, height: h, style, key, strip: true, tags })
     return true
   }
   const tGround0 = performance.now()
@@ -399,8 +380,8 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     // its STYLE: the kind of building it is, for everything that is not a house (buildingstyle.ts)
     const style = FACADE_PROC > 0 ? styleFor(ring, measured, bd.area_m2 ?? 0, (bd as { tags?: Record<string, string> }).tags, FACADE_PROC_MIN_H) : -1
     const tags = (bd as { tags?: Record<string, string> }).tags
-    if (style >= 0 && bd.rect && measured < 14 && !(bd as { holes?: unknown[] }).holes?.length && style !== STYLE.deck) {
-      if (stepped(ring, bd.rect.yaw_deg, measured, bd.area_m2 ?? 0, style, tags, fslot, bd.height_src, (bd as { roof?: 'flat' | 'pitched' | 'front' }).roof)) continue
+    if (style === STYLE.retail && bd.rect && measured < 14 && !(bd as { holes?: unknown[] }).holes?.length) {
+      if (shopRow(ring, bd.rect.yaw_deg, measured, bd.area_m2 ?? 0, style, tags, fslot, bd.height_src, (bd as { roof?: 'flat' | 'pitched' | 'front' }).roof)) continue
     }
     // the floor clears the highest ground at its walls, and stands on a foundation from there down
     const stand = footing(ring, (x, y) => groundAt(x, -y), measured, style < 0)
