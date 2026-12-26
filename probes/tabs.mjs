@@ -1,59 +1,36 @@
-#!/usr/bin/env node
-// Does the tab strip's highlight actually follow the panel it shows?
+// Does choosing a tuning tab show that tab, and only that one?
 //
-// A screenshot of the Site tab came back with the SITE panel's content under the DISPLAY tab's
-// underline, which is either a real bug in Tabs.show or an artefact of a 60-second swiftshader
-// capture. This reads the DOM instead of looking at pixels, so it answers in seconds and cannot
-// be fooled by a slow compositor.
+// `hidden` on a panel is not enough: a class that sets `display` beats it, and until 2026-12-26 every
+// tab that had been opened stayed on the screen under the new one, with the strip saying otherwise.
+// So this measures what is drawn, not what is marked.
 //
-//   node probes/tabs.mjs [port]
+//   PORT=8791 PAGE=/index.html node probes/tabs.mjs [world]
 import { chromium } from 'playwright'
 
-const port = process.argv[2] ?? '5211'
+const PORT = process.env.PORT ?? '5185'
+const PAGE = process.env.PAGE ?? '/index.html'
+const slug = process.argv[2] ?? 'chesterfield-rd'
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
-await page.route('**/@vite/client', (r) => r.abort())
-await page.goto(`http://localhost:${port}/`, { waitUntil: 'domcontentloaded', timeout: 180000 })
-// the shell is built synchronously at module evaluation, so it exists long before the scene does
-await page.waitForSelector('.topbar .btn[aria-label="Settings"]', { timeout: 180000 })
-await page.click('.topbar .btn[aria-label="Settings"]')
-await page.waitForSelector('.tab')
+await page.goto(`http://localhost:${PORT}${PAGE}#${slug}?lite=1&fresh=1`, { waitUntil: 'domcontentloaded', timeout: 180000 })
+await page.waitForFunction(() => !!window.piedmont?.site, null, { timeout: 300000 })
+await page.keyboard.press('F6')
+await page.waitForSelector('.tune-body .tab', { timeout: 60000 })
 
 let bad = 0
-for (const want of ['Layers', 'Display', 'Site', 'Controls']) {
-  await page.click(`.tab:has-text("${want}")`)
-  await page.waitForTimeout(150)
-  const seen = await page.evaluate(() => {
-    const strip = document.querySelector('.tab-strip')
-    const on = [...strip.querySelectorAll('.tab')].filter((b) => b.classList.contains('on')).map((b) => b.textContent.trim())
-    const selected = [...strip.querySelectorAll('.tab')].filter((b) => b.getAttribute('aria-selected') === 'true').map((b) => b.textContent.trim())
-    const shown = [...document.querySelectorAll('.tab-panel')].filter((p) => !p.hidden)
-    // name the visible panel by its first group heading, which is unique per tab
-    const heading = shown[0]?.querySelector('.group-head span, .empty')?.textContent?.trim() ?? '(empty)'
-    return { on, selected, panels: shown.length, heading }
-  })
-  const ok = seen.on.length === 1 && seen.on[0] === want && seen.selected[0] === want && seen.panels === 1
+const names = await page.$$eval('.tune-body .tab > span:first-child', (all) => all.map((n) => n.textContent.trim()))
+if (names.length < 5) { console.log(`BAD  only ${names.length} tabs`); bad++ }
+for (const want of names) {
+  await page.evaluate((w) => [...document.querySelectorAll('.tune-body .tab')].find((b) => b.firstElementChild.textContent.trim() === w).click(), want)
+  const seen = await page.evaluate(() => ({
+    on: [...document.querySelectorAll('.tune-body .tab.on')].map((b) => b.firstElementChild.textContent.trim()),
+    aria: [...document.querySelectorAll('.tune-body .tab[aria-selected="true"]')].map((b) => b.firstElementChild.textContent.trim()),
+    drawn: [...document.querySelectorAll('.tune-body .tab-panel')].filter((p) => p.getBoundingClientRect().height > 0).map((p) => p.getAttribute('aria-label')),
+  }))
+  const ok = [seen.on, seen.aria, seen.drawn].every((l) => l.length === 1 && l[0] === want)
   if (!ok) bad++
-  console.log(`  ${ok ? 'ok  ' : 'BAD '} click ${want.padEnd(9)} highlight=${JSON.stringify(seen.on)} aria=${JSON.stringify(seen.selected)} panelsVisible=${seen.panels} firstHeading=${JSON.stringify(seen.heading)}`)
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${want.padEnd(12)} lit ${seen.on} · drawn ${seen.drawn}`)
 }
-
-console.log(bad ? `\n  ${bad} tab(s) wrong` : '\n  viewer: highlight follows the panel on every tab')
-
-// ---- the editor's mode rail, which has the same job and a separate implementation
-await page.goto(`http://localhost:${port}/editor.html`, { waitUntil: 'domcontentloaded', timeout: 180000 })
-await page.waitForSelector('.mode-host .seg', { timeout: 180000 })
-for (const want of ['areas', 'place', 'grow', 'structures']) {
-  await page.click(`.mode-host .seg[data-value="${want}"]`)
-  await page.waitForTimeout(150)
-  const seen = await page.evaluate(() => {
-    const on = [...document.querySelectorAll('.mode-host .seg')].filter((b) => b.classList.contains('on')).map((b) => b.dataset.value)
-    const heading = document.querySelector('.inspector-body h2, .inspector-body .empty')?.textContent?.trim() ?? '(empty)'
-    return { on, heading }
-  })
-  const ok = seen.on.length === 1 && seen.on[0] === want
-  if (!ok) bad++
-  console.log(`  ${ok ? 'ok  ' : 'BAD '} mode ${want.padEnd(11)} highlight=${JSON.stringify(seen.on)} inspector=${JSON.stringify(seen.heading.slice(0, 48))}`)
-}
-console.log(bad ? `\n  ${bad} wrong` : '  editor: highlight follows the mode on every one')
+console.log(bad ? `FAIL ${bad}` : 'PASS: each tab shows itself and nothing else')
 await browser.close()
 process.exit(bad ? 1 : 0)

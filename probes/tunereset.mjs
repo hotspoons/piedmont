@@ -26,7 +26,7 @@ await p.waitForTimeout(600)
 // the section holding A should now be marked, and show a reset button
 const marked = await p.evaluate((name) => {
   for (const g of document.querySelectorAll('.group')) {
-    if (![...g.querySelectorAll('.field-label')].some((l) => l.textContent === name)) continue
+    if (![...g.querySelectorAll('.field-label')].some((l) => l.title.includes(name))) continue
     return { changed: g.classList.contains('changed'), hasAction: !!g.querySelector('.group-actions .btn'), title: g.querySelector('.group-head span')?.textContent }
   }
   return null
@@ -36,7 +36,7 @@ ok('and carries its own reset button', marked?.hasAction === true)
 // the per-knob reset appears on the moved knob and puts just that one back
 const clicked = await p.evaluate((name) => {
   for (const f of document.querySelectorAll('.field.slider')) {
-    if (f.querySelector('.field-label')?.textContent !== name) continue
+    if (!f.querySelector('.field-label')?.title.includes(name)) continue
     const btn = f.querySelector('.field-reset')
     if (!btn) return 'no button'
     if (getComputedStyle(btn).display === 'none') return 'button hidden'
@@ -51,7 +51,7 @@ ok('and clicking it restores only that knob', Math.abs((await get(A)) - defs.A) 
 // the section reset puts the rest of that section back but leaves other sections alone
 await p.evaluate((name) => {
   for (const g of document.querySelectorAll('.group')) {
-    if (![...g.querySelectorAll('.field-label')].some((l) => l.textContent === name)) continue
+    if (![...g.querySelectorAll('.field-label')].some((l) => l.title.includes(name))) continue
     g.querySelector('.group-actions .btn')?.click()
     return
   }
@@ -60,7 +60,7 @@ await p.waitForTimeout(600)
 ok('the section reset restores its own knobs', Math.abs((await get(B)) - defs.B) < 1e-9, `${B}=${await get(B)} want ${defs.B}`)
 ok('and leaves other sections alone', Math.abs((await get(C)) - (defs.C + 4)) < 1e-9, `${C}=${await get(C)} want ${defs.C + 4}`)
 const unmarked = await p.evaluate((name) => {
-  for (const g of document.querySelectorAll('.group')) if ([...g.querySelectorAll('.field-label')].some((l) => l.textContent === name)) return g.classList.contains('changed')
+  for (const g of document.querySelectorAll('.group')) if ([...g.querySelectorAll('.field-label')].some((l) => l.title.includes(name))) return g.classList.contains('changed')
   return null
 }, B)
 ok('the section stops being marked once it is back', unmarked === false)
