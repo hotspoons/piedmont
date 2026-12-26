@@ -713,6 +713,8 @@ export class Crowd implements View {
           this.after(n, m.mine ? this.me.e : 0, 'car', struck(n.f, Math.max(0, sp - 3) * 5.5, { topple: 300, vx: ux * v - uy * away * 2, vy: uy * v + ux * away * 2, faced: this.facedBy(n, m.x, m.y), big: true }, this.rules))
           this.toss(n, Math.min(6, sp * 0.3))
         } else if (Math.abs(off) < 1.7 && on > 0 && n.f.act !== 'dodge') {
+          // a driver who can still stop for them will
+          if (!m.mine && (sp * sp) / 12 < on - m.r) continue
           // a moment to see it, longer for some and longest in the middle of a fight: come fast and close, and it is too late
           if (this.t > n.carAt + 0.5) n.jumpAt = this.t + 0.3 + this.rand() * 0.7 + (n.foe ? 0.4 : 0)
           n.carAt = this.t

@@ -196,6 +196,16 @@ export class PeopleLayer {
     }
   }
 
+  private readonly walking: { x: number; y: number; vx: number; vy: number }[] = []
+  /** everybody on foot, the player with them, for whoever drives: where, and how fast; the fallen are in the way too */
+  afoot(who: PlayerBody): readonly { x: number; y: number; vx: number; vy: number }[] {
+    const out = this.walking
+    out.length = 0
+    if (who.afoot) out.push({ x: who.x, y: who.y, vx: who.vx, vy: who.vy })
+    for (const n of this.crowd?.list ?? []) out.push({ x: n.x, y: n.y, vx: n.vx, vy: n.vy })
+    return out
+  }
+
   private heard(e: NpcEvent): void {
     const c = this.crowd!
     const mine = e.who === c.me.e

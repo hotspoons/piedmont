@@ -23,7 +23,8 @@ which takes hold of the view.
 - Nobody dies. At no health you are knocked out, and get up again after a few seconds unless the
   level says otherwise.
 
-People get out of the way of a car if they see it in time. A car, an explosion or the car's gun
+The traffic stops for people, or goes round them. People jump out of the way of your car if they see it
+in time. A car, an explosion or the car's gun
 knocks them down.
 
 ## Placing people

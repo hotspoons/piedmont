@@ -45,6 +45,14 @@ moved by setting the walker's velocity, so walls still stop them.
 
 `piedmont.people.stats` has the milliseconds, the thoughts, the looks and the number drawn.
 
+## Cars
+
+`Drivers` (`game/traffic/drivers.ts`) gets everybody on foot each step, the player and the fallen with them.
+A driver works out where each will be when the car gets there, leans round them inside its lane where there
+is room, stops six metres short where there is not, and after three seconds goes round over the line if
+nobody is coming. Close to anybody it slows down. The player's own car is the player's business: people have
+between a third of a second and a second and a half to see it, longer in a fight, and then they jump.
+
 ## Fighting
 
 Wind-up, strike, rest. `tick` answers `strike` at the moment of the blow and the crowd finds who is in

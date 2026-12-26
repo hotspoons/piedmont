@@ -5057,8 +5057,9 @@ function frame() {
       const c = drive.car
       const sp = c.speed
       traffic.player = { x: c.pos.x, y: -c.pos.z, vx: c.forward.x * sp, vy: -c.forward.z * sp, length: 4.6 }
-    } else if (me?.id) traffic.player = me.state.grounded ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4) } : null
+    } else if (me?.id) traffic.player = me.state.grounded ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4), afoot: me.row?.scheme === 'foot' } : null
     else traffic.player = null
+    traffic.people = people.afoot(playerBody())
     traffic.tick(real, camera.position)
   }
   if (!paused) tickLoose(real)

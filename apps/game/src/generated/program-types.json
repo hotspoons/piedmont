@@ -16,7 +16,7 @@
   "apps/game/src/game/session/objectives.ts": "03f5dd5ffec3612d",
   "apps/game/src/game/session/peopleapi.ts": "d0c908df8a496315",
   "apps/game/src/game/npc/npcspecs.ts": "61601eb237b6c2d1",
-  "apps/game/src/game/npc/crowd.ts": "b336a82d9522ffaa",
+  "apps/game/src/game/npc/crowd.ts": "d69b812160df6f1a",
   "apps/game/src/game/npc/fight.ts": "9ceb4ac1acb6b537",
   "apps/game/src/game/session/gamepolicy.ts": "58cf8249a96fc444",
   "apps/game/src/editor/store/schema.ts": "89662b30d9144b8e",
