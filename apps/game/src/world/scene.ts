@@ -50,6 +50,7 @@ import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
 import { buildPower } from './power'
 import { buildMast, compoundHalf } from './masts'
+import { buildRetaining } from './retaining'
 import { buildBarriers, buildFurniture, buildSidewalks, sidewalkCover } from './furniture'
 import { urbanIndex } from './streetsection'
 import { buildStreetKit } from './streetkit'
@@ -3029,8 +3030,8 @@ if (uLodOn > 0.5) {
      * tag changes, often on a bend, and each half ended square to itself: on the outside of the bend
      * asphalt and kerb left a wedge of grass between them. Both ends now lie on the line that halves
      * the bend. The partner is the straightest one about as wide, and each has to be the other's.
-     */
      * Where a road FORKS (a traffic circle's approach) both legs start on the last line of the road they leave.
+     */
     const endCells = new Map<string, [number, number][]>()
     let endsSeen = 0
     const endOf = (i: number, end: number) => {
@@ -5128,6 +5129,7 @@ if (uLodOn > 0.5) {
     }
   }
   const power = streetRoot!.power
+  if (manifest.walls?.length) road.add(buildRetaining(manifest.walls))
   // The radio masts, whole: they are landmarks. Stood on the ground as it is known now, and again when the ground
   // round one has settled; nothing grows in a compound.
   for (const m of manifest.masts ?? []) {

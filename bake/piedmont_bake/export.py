@@ -31,6 +31,7 @@ from rasterio.enums import Resampling
 from shapely.geometry import LineString
 
 from . import masts
+from . import pads
 from . import progress
 from . import BakeFault
 from .geo import Frame
@@ -346,7 +347,7 @@ def _service_ways(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dic
 
     WIDTH = {"driveway": 3.2, "parking_aisle": 5.0, "alley": 3.6}
     site_box = box(bbox[0], bbox[1], bbox[2], bbox[3])
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
     for f in json.loads(gj_p.read_text())["features"]:
@@ -492,7 +493,7 @@ def _stub_roads(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]
     LANES = {"motorway": 4, "trunk": 4, "primary": 2, "secondary": 2, "tertiary": 2, "unclassified": 2, "residential": 2, "living_street": 1, "track": 1}
     STUB_M = 60.0
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
     for f in json.loads(gj_p.read_text())["features"]:
@@ -698,7 +699,7 @@ def _signals(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
     from shapely.geometry import Point, box, shape
 
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
 
     def ground(x: float, y: float) -> float:
@@ -983,7 +984,7 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
     from shapely.ops import transform as shp_transform
 
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
     areas: list[tuple[dict, object]] = []
@@ -1056,7 +1057,7 @@ def _barriers(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
 
     KIND = {"guard_rail": 0.72, "fence": 1.5, "wall": 1.8, "hedge": 1.4, "city_wall": 3.0, "retaining_wall": 1.6}
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
     for f in json.loads(gj_p.read_text())["features"]:
@@ -1187,7 +1188,7 @@ def _street(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
         return []
     import rasterio
 
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     x0, y0, x1, y1 = bbox
     found: list[tuple[str, str | None, float, float, dict]] = []
@@ -1260,7 +1261,7 @@ def _paths(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict[str, list[
     from shapely.ops import transform as shp_transform
 
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
 
     def grade(pts):
@@ -1411,7 +1412,7 @@ def _power(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
 
     HEIGHT = {"tower": 26.0, "pole": 9.5, "portal": 18.0}
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
 
     def ground(x: float, y: float) -> float:
@@ -1922,8 +1923,8 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     tiled = bool(manifest.get("tiled"))
 
     # --- near terrain --------------------------------------------------------------------------
-    if (site_dir / "dem_1m.tif").exists() and not tiled:
-        z, g = _read_at(site_dir / "dem_1m.tif", 2.0, bbox)
+    if pads.earth(site_dir).exists() and not tiled:
+        z, g = _read_at(pads.earth(site_dir), 2.0, bbox)
         z = _fill(z, -9999)
         rgb, zmin, scale = _encode_height(z)
         Image.fromarray(rgb, "RGB").save(web / "dem_2m.png", optimize=True)
@@ -2257,6 +2258,9 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         tall = masts.mapped(site_dir, frame, bbox)
         if tall:
             tall = [{**{k: v for k, v in m.items() if k not in ("x", "y")}, "x": ex, "y": ny} for m, (ex, ny, _z) in zip(tall, _enu_cols(frame, np.array([[m["x"], m["y"]] for m in tall]), np.zeros(len(tall))))]
+    from .grade import site_dem_up
+
+    retaining = pads.walls(site_dir, frame, site_dem_up(frame, pads.earth(site_dir)))
     out = {
         "slug": site["slug"],
         "ident": site.get("ident"),
@@ -2307,6 +2311,8 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         "street": street,
         # radio masts and cell towers, whole: they are seen from kilometres away (masts.py)
         "masts": tall,
+        # where a row of shops is cut into its hill (pads.py)
+        "walls": retaining,
         "sidewalks": paths["sidewalks"],
         "trails": paths["trails"],
         "rail": paths["rail"],

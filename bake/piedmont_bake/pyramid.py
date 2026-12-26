@@ -59,6 +59,7 @@ import math
 from dataclasses import dataclass
 
 from . import masts
+from . import pads
 from .naip import NAIP_BLANK_MAX
 
 # --- the quadtree (mirrors vendor/arcade/packages/engine/src/geo/wgs84.ts) -------------------------------------
@@ -365,7 +366,7 @@ def _bake_serial(site_dir, web, frame, zmax: int | None = None, zmin: int | None
         # a worker's slice: the parent decided the plan; a worker just renders its share
         tiles = [Tile(int(z), int(x), int(y)) for z, x, y in only_tiles]
 
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     ldir = site_dir / "lidar"
     chm_p = masts.trees(site_dir)  # the lidar canopy without its masts
     # WHERE THE LIDAR STOPS, THE CANOPY IS THE GLOBAL MODEL — the rule the flat tiles already
@@ -543,7 +544,7 @@ def road_model(site_dir, frame, manifest: dict):
 
     if os.environ.get("PIEDMONT_GRADE", "1").strip().lower() in ("0", "false", "no", "off"):
         return None
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     if not dem_p.exists() or not manifest or not manifest.get("spine", {}).get("coords"):
         return None
     t0 = time.perf_counter()

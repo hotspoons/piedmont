@@ -47,6 +47,7 @@ from shapely.geometry import LineString, box
 
 from . import lidar
 from . import masts
+from . import pads
 from . import progress
 from .geo import Frame
 from . import rastercache
@@ -749,7 +750,7 @@ def _export_tiles_serial(site_dir: Path, web: Path, frame, mask_shapes: list, vi
     tdir = web / "tiles" / "0"
     tdir.mkdir(parents=True, exist_ok=True)
     n = int(TILE_M)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     chm_p = masts.trees(site_dir)  # the lidar canopy without its masts
     naip_p = site_dir / "naip_1m.tif"
     entries = []
@@ -1278,7 +1279,7 @@ def reprofile_from_dtm(site_dir: Path, step_m: float = 2.0) -> dict:
     if not spine.get("network"):
         raise SystemExit(f"{site_dir.name} is not a network site")
     dtm = rasterio.open(site_dir / "lidar" / "dtm.vrt")
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     dem = rasterio.open(dem_p) if dem_p.exists() else None
     branches_old: dict[str, dict] = {}
     if (site_dir / "branches.json").exists():
@@ -1433,7 +1434,7 @@ def overview(site_dir: Path, web: Path, frame, mask_shapes: list, vivid) -> dict
     def read(path: Path, res: float, count: int = 1):
         return _read_strips(path, bbox, res, count)
 
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     if dem_p.exists():
         z, (w, h) = read(dem_p, OVERVIEW_DEM_M)
         z = _fill(z.astype(np.float32), -9999)
