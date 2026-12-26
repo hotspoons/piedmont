@@ -104,8 +104,12 @@ The page has two interfaces over one settings store, one input map and one polic
   error, not a control that quietly stays.
 - **Input** (`game/move/gameinput.ts`): hotkeys arrive by DOM event through `input.actionOf(code)`,
   so rebinding changes what the switch does; pedals, sticks and menu edges are polled once a frame.
-- **Transport** (`game/move/transport.ts`): drive, walk, walk-third, fly and the craft
-  (helicopter, omnicopter, ornithopter, plane, jet, UFO) are controllers over one camera and world.
+- **Ways of getting about** (`game/modes/`): one table, `registry.ts`; a row names a motion model
+  (`motion.ts` legs and wheels, `air.ts` over the flight models in `game/move/transport.ts`), a figure
+  (`figures.ts`), its size, camera and keys (`SCHEME_ACTIONS` in `gamesettings.ts`). `place.ts` puts a
+  mode where there is room, `collide.ts` asks the physics world, `player.ts` runs it. The car keeps its
+  own physics. A world turns modes off with `look.modes` in its `tuning.json`; the `MODE_*` knobs
+  override it
 
 **The finish screen** (`ui/finishscreen.ts`) holds the world still, draws the last frame once into
 a small blurred texture, and then renders only that quad and a turntable of the car as it is (paint,

@@ -1,0 +1,31 @@
+// The way of getting about, named for a moment when it changes: what it is, and what Tab and Shift+Tab
+// would give next. It fades by itself and never takes a click.
+import { el } from './shell'
+
+const SHOWN_MS = 1900
+
+export class ModeName {
+  readonly root = el('div', 'modename')
+  private readonly before = el('span', 'modename-side')
+  private readonly name = el('span', 'modename-name')
+  private readonly after = el('span', 'modename-side')
+  private readonly note = el('div', 'modename-note')
+  private timer = 0
+
+  constructor() {
+    const row = el('div', 'modename-row')
+    row.append(this.before, this.name, this.after)
+    this.root.append(row, this.note)
+    this.root.setAttribute('role', 'status')
+  }
+
+  show(name: string, note = '', before = '', after = ''): void {
+    this.name.textContent = name
+    this.note.textContent = note
+    this.before.textContent = before
+    this.after.textContent = after
+    this.root.classList.add('on')
+    clearTimeout(this.timer)
+    this.timer = window.setTimeout(() => this.root.classList.remove('on'), SHOWN_MS)
+  }
+}

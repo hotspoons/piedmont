@@ -43,7 +43,8 @@ export interface GameMenuHost {
   mode: Choice<UiMode>
   /** open the F6 tuning panel */
   tuning(): void
-  transport: { driving(): boolean; setDriving(on: boolean): void }
+  /** the ways of getting about this world offers, and the free camera */
+  transport: { list(): { value: string; label: string }[]; get(): string; set(id: string): void }
   race: { active(): boolean; abandon(): void }
   display: {
     season: Choice
@@ -153,12 +154,7 @@ export class GameMenu {
     if (p.allows('game.restart')) items.push({ kind: 'action', label: 'Restart', hint: 'back to the start point', onSelect: () => h.restart() })
     if (h.race.active()) items.push({ kind: 'action', label: 'Abandon the race', danger: true, onSelect: () => { h.race.abandon(); h.resume() } })
     if (p.transport && p.allows('game.transport')) {
-      items.push({
-        kind: 'action',
-        label: h.transport.driving() ? 'Leave the car' : 'Drive',
-        hint: h.transport.driving() ? 'fly the free camera' : 'get in the car',
-        onSelect: () => { h.transport.setDriving(!h.transport.driving()); h.resume() },
-      })
+      items.push(choice('Getting about', { options: h.transport.list(), get: () => h.transport.get(), set: (v) => h.transport.set(v) }, 'Tab goes to the next one while you play'))
     }
     if (p.allows('game.physics')) {
       const opts = ['world', 'on', 'off'] as const

@@ -363,7 +363,7 @@ def cmd_plan(a: argparse.Namespace) -> None:
     properties of the whole network. Doing them once, in one small Job, is what lets every shard be
     a self-contained block with no shared mutable state.
     """
-    from . import network, shards
+    from . import naip, network, shards
     from .geo import Frame
 
     sites = json.loads(SITES.read_text())
@@ -383,6 +383,12 @@ def cmd_plan(a: argparse.Namespace) -> None:
         tc = network.write_tilesets(out, frame, R, tuple(V["bbox"]))
         print(f"  tileset {tc['tilesets']} tile-sets: {tc['owned']} owned segments, {tc['context']} in halos", flush=True)
         plan = shards.build_plan(slug, tuple(V["bbox"]), R["chains"], R["primary"], max_side_m=a.max_side, max_shards=a.max_shards)
+        # ONE SOURCE OF PHOTOGRAPHS FOR THE WHOLE WORLD. Alone, a block whose archive stumbled went on
+        # with the other source, whose mosaic is of other years: tiles of another colour in the middle
+        # of a world. Where the archive has a year for all of it, a block waits for it or fails.
+        policy = naip.year_policy(frame, tuple(V["bbox"]))
+        if naip.source_choice() == "auto" and policy is not None and policy.year is not None:
+            plan["naip_source"] = "pc"
         shards.write_plan(out, plan)
         counts = [len(plan["tiles"][str(i)]) for i in range(plan["n"])]
         chains = [0] * plan["n"]
@@ -399,12 +405,15 @@ def cmd_plan(a: argparse.Namespace) -> None:
 
 def cmd_shard(a: argparse.Namespace) -> None:
     """STEP 2 of a sharded bake: the area stages for ONE block, into `sites/<slug>/shards/<i>/`."""
-    from . import network
+    from . import network, shards
 
     sites = json.loads(SITES.read_text())
     wanted = [s for s in sites if s["slug"] == a.slug]
     if not wanted:
         sys.exit(f"no site {a.slug!r}")
+    source = (shards.read_plan(DATA / "sites" / a.slug) or {}).get("naip_source")
+    if source:
+        os.environ.setdefault("PIEDMONT_NAIP_SOURCE", source)
     skip = set(filter(None, a.skip.split(",")))
     network.fetch_shard(_resolve_route(wanted[0], a.half_width), a.index, a.half_width, a.lidar_half_width, skip, DATA, CACHE)
 
