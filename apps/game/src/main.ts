@@ -3672,6 +3672,9 @@ function skyEnvironment() {
 
 /** set when the light has moved but the environment map has not been rebuilt for it yet */
 let envDue = false
+/** the glow of the lamps round about, 0 to 1, now; and the one the sky was last worked out with */
+const townGlow = () => Math.min(1, lightGrid.stats.lamps / 260)
+let skyTown = 0
 /**
  * `env` false does everything but the environment map, leaving it owed: the sun, the sky colour,
  * the dome and every light move on the frame the clock moves them, and only the prefiltered
@@ -3976,7 +3979,7 @@ function applySky(s: Season, env = true) {
   // genuinely pitch black (Rich, 2026-09-26); NIGHT_AMBIENT is the floor, and the moon adds to it.
   // THE TOWN'S OWN GLOW: light thrown up by every lamp around and handed back by the haze. Downtown
   // it is brighter than a full moon and the colour of the lamps; in the woods there is none
-  const town = Math.min(1, lightGrid.stats.lamps / 260)
+  const town = skyTown = townGlow()
   // and never less than the sky above is seen to give: a ground four times darker than the sky over
   // it reads as a hole, not as night
   const floor = T.NIGHT_AMBIENT * (5.2 + 0.9 * town)
@@ -4854,7 +4857,8 @@ function frame() {
    * stopped drawing entirely -- measured at 0 frames in 5 s.
    */
   const nowReal = performance.now()
-  if (site?.weatherBlending() || Math.abs(worldClock.ms - lastSkyMs) > 20000) {
+  // the lamps are counted a frame after they light: a jump into the night had its town glow twenty seconds late
+  if (site?.weatherBlending() || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
     lastSkyMs = worldClock.ms
     applySky(season, false)
   }

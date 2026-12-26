@@ -50,31 +50,41 @@ def _num(v) -> float | None:
         return None
 
 
-def _lidar_height(ring_site: Polygon, site_dir: Path, ox: float, oy: float) -> float | None:
-    dsm_p, dtm_p = site_dir / "lidar" / "dsm.tif", site_dir / "lidar" / "dtm.tif"
-    if not (dsm_p.exists() and dtm_p.exists()):
-        return None
-    import rasterio
-    from rasterio.mask import mask
-    from shapely.affinity import translate
+#: metres a roof climbs across three cells: 12 in 12 is 2, and a little for noise
+ROOF_STEP = 2.6
+#: above this a height has to be the roof's beyond doubt
+TALL = 12.5
 
-    poly = translate(ring_site, ox, oy)
-    try:
-        with rasterio.open(dsm_p) as dsm, rasterio.open(dtm_p) as dtm:
-            a, _ = mask(dsm, [poly.__geo_interface__], crop=True, filled=False)
-            b, _ = mask(dtm, [poly.__geo_interface__], crop=True, filled=False)
-    except Exception:
+
+def roof_height(top: np.ndarray, ground: np.ndarray, inside: np.ndarray, roof: np.ndarray | None) -> float | None:
+    """How high a roof stands over its ground, from the survey's one metre cells: the middle of the top quarter.
+
+    That is the ridge of a house and the deck of an office, under the chimneys and the plant. `roof` marks
+    the cells where the survey met a building; where it knows them only they count, and a footprint it
+    calls mostly something else was not there when it flew. A crown over a house still tops such a cell, so
+    only cells that lie as a roof does count: leaves are metres up and down from one to the next. A house
+    that is under trees altogether has no height here (half of Crofton's sheds were 25 m tall).
+    """
+    from scipy import ndimage
+
+    seen = inside & (top > -9000)
+    # the ground is not to be seen under a big roof: then it is the ground round about, all the window has
+    known = ground > -9000
+    base = ground[inside & known] if (inside & known).sum() >= max(4, 0.1 * inside.sum()) else ground[known]
+    if seen.sum() < 8 or len(base) < 4:
         return None
-    top = np.ma.masked_where(a[0] <= -9000, a[0])
-    ground = np.ma.masked_where(b[0] <= -9000, b[0])
-    if top.count() < 4 or ground.count() < 4:
+    if roof is not None:
+        if (seen & roof).sum() < max(8, 0.4 * seen.sum()):
+            return None
+        seen = seen & roof
+    lies = seen & (ndimage.maximum_filter(top, 3) - ndimage.minimum_filter(np.where(seen, top, np.inf), 3) < ROOF_STEP)
+    if lies.sum() < max(6, 0.2 * seen.sum()):
         return None
-    h = top - float(np.ma.median(ground))
-    h = h.compressed()
-    if len(h) < 4:
-        return None
-    q = np.percentile(h, 75)
-    return float(np.median(h[h >= q])) if (h >= q).any() else float(np.median(h))
+    covers = lies.sum() / seen.sum()
+    h = top[lies] - float(np.median(base))
+    got = float(np.median(h[h >= np.percentile(h, 75)]))
+    # taller than a house, and most of it does not lie as a roof does: a closed crown with a flat patch or two
+    return None if got > TALL and covers < 0.6 else got
 
 
 #: footprints whose roof is worth asking the survey about: a row of shops, a hall, an office
@@ -103,28 +113,61 @@ def roof_kind(z: np.ndarray, inside: np.ndarray) -> str | None:
     return "flat" if slope < 0.2 and level > 0.4 else None
 
 
+def _cells(ds, x0: float, y0: float, x1: float, y1: float, empty: float) -> np.ndarray:
+    """One metre cells of a north-up raster, `empty` past its edge. (rasterio's own `boundless` opens the
+    whole mosaic again for every window: minutes, over a county of footprints.)"""
+    from rasterio.windows import Window
+
+    out = np.full((int(y1 - y0), int(x1 - x0)), empty, dtype=np.float32)
+    c, r = round(x0 - ds.bounds.left), round(ds.bounds.top - y1)
+    c0, r0, c1, r1 = max(c, 0), max(r, 0), min(c + out.shape[1], ds.width), min(r + out.shape[0], ds.height)
+    if c1 > c0 and r1 > r0:
+        out[r0 - r : r1 - r, c0 - c : c1 - c] = ds.read(1, window=Window(c0, r0, c1 - c0, r1 - r0))
+    return out
+
+
 class Roofs:
-    """`roof_kind` of a footprint in site metres, from whatever lidar surface the site has."""
+    """`roof_kind` and `roof_height` of a footprint in site metres, from whatever lidar surface the site has:
+    one raster for a short site, a mosaic of tiles (.vrt) for a wide one."""
 
     def __init__(self, site_dir: Path, ox: float, oy: float):
         import rasterio
 
-        p = next((q for q in (site_dir / "lidar" / "dsm.vrt", site_dir / "lidar" / "dsm.tif") if q.exists()), None)
-        self.ds, self.o = (rasterio.open(p) if p else None), (ox, oy)
+        def raster(name: str):
+            p = next((q for q in (site_dir / "lidar" / f"{name}.vrt", site_dir / "lidar" / f"{name}.tif") if q.exists()), None)
+            return rasterio.open(p) if p else None
+
+        self.ds, self.o = raster("dsm"), (ox, oy)
+        self.ground, self.marked = raster("dtm"), raster("building_n")
+
+    def height(self, g: Polygon) -> float | None:
+        if self.ds is None or self.ground is None:
+            return None
+        from rasterio.features import rasterize
+        from rasterio.transform import from_origin
+        from shapely.affinity import translate
+
+        q = translate(g, *self.o)
+        # off the walls, where a cell is half roof and half lawn; a shed is too small to spare it
+        q = q if q.buffer(-0.7).area < 12 else q.buffer(-0.7)
+        x0, y0, x1, y1 = np.floor(q.bounds[0]) - 6, np.floor(q.bounds[1]) - 6, np.ceil(q.bounds[2]) + 6, np.ceil(q.bounds[3]) + 6
+        inside = rasterize([(q, 1)], out_shape=(int(y1 - y0), int(x1 - x0)), transform=from_origin(x0, y1, 1, 1)).astype(bool)
+        h = roof_height(_cells(self.ds, x0, y0, x1, y1, -9999), _cells(self.ground, x0, y0, x1, y1, -9999), inside, None if self.marked is None else _cells(self.marked, x0, y0, x1, y1, 0) > 0)
+        # a shed as tall as a house is the tree beside it
+        return None if h is None or (g.area < 60 and h > 8) else h
 
     def of(self, g: Polygon) -> str | None:
         if self.ds is None or not ROOF_AREA[0] <= g.area <= ROOF_AREA[1]:
             return None
         from rasterio.features import rasterize
         from rasterio.transform import from_origin
-        from rasterio.windows import from_bounds
         from shapely.affinity import translate
 
         q = translate(g, *self.o).buffer(-1.0)
         if q.is_empty:
             return None
         x0, y0, x1, y1 = np.floor(q.bounds[0]), np.floor(q.bounds[1]), np.ceil(q.bounds[2]), np.ceil(q.bounds[3])
-        z = self.ds.read(1, window=from_bounds(x0, y0, x1, y1, self.ds.transform), out_shape=(int(y1 - y0), int(x1 - x0)), boundless=True, fill_value=-9999)
+        z = _cells(self.ds, x0, y0, x1, y1, -9999)
         return roof_kind(z, rasterize([(q, 1)], out_shape=z.shape, transform=from_origin(x0, y1, 1, 1)).astype(bool) & (z > -9000))
 
 
@@ -178,7 +221,7 @@ def derive(site_dir: Path) -> dict:
             if lv:
                 h = lv * LEVEL_M
         if h is None:
-            h = _lidar_height(g, site_dir, ox, oy)
+            h = roofs.height(g)
             src = "lidar"
         if h is None or h < 2.0:
             h, src = DEFAULT_H, "default"

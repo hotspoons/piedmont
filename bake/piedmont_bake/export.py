@@ -1503,7 +1503,7 @@ def _enu_derived(frame: Frame, derived: dict) -> dict:
     Convert `buildings.derive`'s output to ENU, at the LAST moment.
 
     buildings.py works in UTM-relative site metres throughout and has to keep doing so: it samples
-    the DSM/DTM by translating a ring back onto the raster (`_lidar_height`), and export.py
+    the DSM/DTM by translating a ring back onto the raster (`Roofs`), and export.py
     rasterises the same rings against a UTM transform to mask the canopy. Converting inside that
     module would have broken both silently — the heights would have been read from the wrong
     footprints. So the frame change happens here, on the way into the manifest, and nothing

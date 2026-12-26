@@ -200,11 +200,14 @@ export class Precipitation {
         uniform float uGrow;  // how fast a particle is widened with distance
         varying vec2 vUv;
         varying float vFade;
+        varying float vRound;
         #include <common>
         #include <fog_pars_vertex>
         #include <logdepthbuf_pars_vertex>
         void main() {
           vUv = uv;
+          // a flake is about as long as it is wide; a streak of rain is many times that
+          vRound = 1.0 - smoothstep(1.5, 4.0, uSize.y / max(uSize.x, 1e-5));
           // where this particle is in the world. The wrap is against a WORLD lattice, not against
           // the camera, so particles stream PAST you as you drive instead of travelling with you.
           vec3 origin = uCam - uBox * 0.5;
@@ -239,6 +242,7 @@ export class Precipitation {
         uniform float uOpacity;
         varying vec2 vUv;
         varying float vFade;
+        varying float vRound;
         #include <fog_pars_fragment>
         #include <logdepthbuf_pars_fragment>
         void main() {
@@ -247,6 +251,8 @@ export class Precipitation {
           vec2 q = (vUv - 0.5) * 2.0;
           float r = max(abs(q.x), 0.0);
           float a = (1.0 - smoothstep(0.35, 1.0, r)) * (1.0 - smoothstep(0.7, 1.0, abs(q.y)));
+          // and the flake is round: the capsule's two fades make a square of it
+          a = mix(a, 1.0 - smoothstep(0.25, 1.0, length(q)), vRound);
           a *= uOpacity * vFade;
           if (a < 0.01) discard;
           gl_FragColor = vec4(uColour, a);
