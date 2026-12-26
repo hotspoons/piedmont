@@ -23,7 +23,8 @@ and body-size settings, and CORS is `*` (`server.mjs:258–265`).
 **The one secret is the MCP token, and it leaks.** `mcpauth.mjs` mints an `aat_…` bearer token.
 It is checked only on `POST /api/agent/mcp` and the bridge WebSocket. But
 `GET /api/agent/mcp/config` hands it to any caller in clear (`server.mjs:1049`), and
-`POST /api/agent/mcp/config` regenerates it with no check at all.
+`POST /api/agent/mcp/config` regenerates it with no check at all. *(Closed 2026-12: both need the
+token now, and CORS is off by default; see `mcpauth.mjs`.)*
 
 **Every piece of data is global.** The volume (`store.mjs:12–21`) holds the following, each keyed
 by a world slug (one flat namespace, no owner) or by a global id:

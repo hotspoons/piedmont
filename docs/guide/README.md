@@ -6,7 +6,7 @@ For people making and shipping game worlds with piedmont. In the order you will 
 2. [Creating worlds](worlds.md): find a place, draw it, choose its roads, bake it; what data a bake
    uses, in and outside the United States.
 3. [Playing a world](playing.md): game and developer views, the Escape menu, keys and gamepad.
-4. [The editor](editor.md): every mode of the world editor: Place, Stage, Assets, Program, Shell,
+4. [The editor](editor.md): every mode of the world editor: Place, Levels, Assets, Program, Shell,
    Splats and Settings.
 5. [Writing a game program](programs.md): the TypeScript game API, winnings and the finish screen.
 6. [People and fighting](people.md): passers-by, friends and foes, in the editor and from a program.

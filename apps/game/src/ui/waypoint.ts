@@ -13,8 +13,7 @@
 // it to a marker, another opens it, and a new waypoint opens it again.
 //
 // It lives in the LOWER LEFT, clear of the corner (Rich: the upper right is busy), and steps up
-// over the attribution block when that is open — measured each frame, since the block is a
-// different height for every world.
+// over the attribution block when that is open, measured when that list opens and not each frame.
 
 import { el } from './shell'
 
@@ -33,6 +32,9 @@ export class WaypointHud {
   private target: Waypoint | null = null
   private folded = false
   private lastText = ''
+  private lastFar = ''
+  /** the bearing on the canvas now */
+  private drawn = Infinity
 
   constructor() {
     this.canvas.width = 132
@@ -72,9 +74,11 @@ export class WaypointHud {
     const dy = t.y - y
     const d = Math.hypot(dx, dy)
     const bearing = Math.atan2(dy, dx) - heading // 0 = dead ahead, +ve = to the left
-    this.dist.textContent = d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`
+    const far = d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`
+    if (far !== this.lastFar) this.dist.textContent = this.lastFar = far
+    if (Math.abs(bearing - this.drawn) < 0.004) return
+    this.drawn = bearing
     this.draw(bearing)
-    this.dodge()
   }
 
   private watching: HTMLElement | null = null
@@ -89,6 +93,7 @@ export class WaypointHud {
     if (slot) slot.append(this.root)
     else document.body.append(this.root)
     this.root.style.bottom = ''
+    this.dodge()
   }
 
   /** Sit above the attribution block while its list is open; otherwise a hand off the corner. */

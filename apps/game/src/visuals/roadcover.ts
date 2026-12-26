@@ -200,7 +200,7 @@ function isPavement(name: string): boolean {
 }
 /** What the ground cover draws: 2 a hard surface, 1 the verge strip, 0 nothing of ours. */
 export function groundKind(name: string): 0 | 1 | 2 {
-  if (isPavement(name) || name === 'parking:surface' || name.startsWith('sidewalk:')) return 2
+  if (isPavement(name) || name === 'far-roads' || name === 'parking:surface' || name.startsWith('sidewalk:')) return 2
   return name === 'strip' ? 1 : 0
 }
 

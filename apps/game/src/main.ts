@@ -143,7 +143,7 @@ import { FIGHT_ACTIONS, GameSettings, MODE_ACTIONS, engineGain, sfxGain, type Ac
 import { GameInput } from './game/move/gameinput'
 import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
 import { GameHud } from './ui/gamehud'
-import { GameMenu } from './ui/gamemenu'
+import { GameMenu, clock as clockText, placeName } from './ui/gamemenu'
 import { UiSound } from './ui/uisound'
 import { Sfx } from './game/audio/sfx'
 import { checkPage, isUnattended, onPageState } from './world/pageactive'
@@ -414,6 +414,26 @@ function effectiveUiMode(): UiMode {
   return uiMode
 }
 
+/** a fact for whoever is building the world; a player is not told how many hertz the physics runs at */
+function devNote(message: string): void {
+  if (document.body.classList.contains('game-mode')) console.info(message)
+  else toast(message, 'info', 4000)
+}
+
+/** the clock, set by hand and remembered in this browser */
+function setWorldTime(date: string, time: string): void {
+  worldClock.setLocal(siteZone(), date, time)
+  seasonPinned = false
+  saveClockPin({ follow: 'set', date, time })
+  applySky(season, false)
+}
+/** the clock back to the date and time it really is there */
+function followRealClock(): void {
+  worldClock.home()
+  saveClockPin({ follow: 'now' })
+  applySky(season, false)
+}
+
 // The interface. Built before anything else touches a tunable, because TuneUI's constructor
 // restores this browser's saved knobs and everything downstream reads them as its starting value.
 restoreTheme()
@@ -432,7 +452,7 @@ const tuneUI = new TuneUI({
       if (!slug || !presets) return
       try {
         const r = await savePresets(slug, presets.toDoc(slug))
-        toast(`saved ${r.count} preset${r.count === 1 ? '' : 's'} to data/sites/${slug}/presets.json (${r.bytes} bytes)`, 'ok', 6000)
+        toast(`Saved ${r.count} preset${r.count === 1 ? '' : 's'} to ${placeName(slug)}`, 'ok', 6000)
       } catch (e) {
         toast(`presets: ${(e as Error).message}`, 'danger')
       }
@@ -451,7 +471,7 @@ const tuneUI = new TuneUI({
       // should give you both. Same id replaces, which is how you take an updated one.
       const r = presets.load(doc as never, { merge: true })
       for (const d of r.dropped) toast(`presets: ${d}`, 'warn', 5000)
-      toast(`imported ${r.loaded.length} preset${r.loaded.length === 1 ? '' : 's'} — press Save to keep them`, 'ok', 6000)
+      toast(`Imported ${r.loaded.length} preset${r.loaded.length === 1 ? '' : 's'}. Press Save to keep them`, 'ok', 6000)
     },
   },
   extras: {
@@ -462,17 +482,8 @@ const tuneUI = new TuneUI({
           const p = worldClock.parts(siteZone())
           return { date: p.date, time: p.time, offsetMs: worldClock.offsetMs, rate: T.TIME_RATE }
         },
-        setLocal: (date, time) => {
-          worldClock.setLocal(siteZone(), date, time)
-          seasonPinned = false
-          saveClockPin({ follow: 'set', date, time })
-          applySky(season, false)
-        },
-        home: () => {
-          worldClock.home()
-          saveClockPin({ follow: 'now' })
-          applySky(season, false)
-        },
+        setLocal: setWorldTime,
+        home: followRealClock,
       }).el,
   },
 })
@@ -536,6 +547,7 @@ const ui = new ViewerUI({
     url.write({ slug })
     void loadSite(slug)
   },
+  onSeasonByDate: () => seasonByDate(),
   onSeason: (s) => setSeason(s),
   onStyle: (s) => setStyle(s),
   onOpenLevel: (id) => {
@@ -563,6 +575,7 @@ const ui = new ViewerUI({
   settings,
   onAudio: () => applyAudio(),
   onBindings: () => applyBindings(),
+  now: () => ({ season: seasonPinned ? season : null, style, weather: WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], trees: T.TREE_SIMPLE > 0 ? 'cards' : T.TREE_LOLLIPOP > 0 ? 'lollipop' : 'realistic' }),
   onRebind: () => { ui.settings.close(); pause(); menu.showAt('controls') },
   uiMode: { get: () => effectiveUiMode(), set: (m) => chooseUiMode(m), offered: () => policy.developer || uiParam === 'dev' },
 })
@@ -583,6 +596,13 @@ const menu = new GameMenu({
   policy,
   input,
   sounds,
+  where: () => ({ world: placeName(site?.manifest.slug ?? ''), level: level ? stageList.find((l) => l.id === level?.id)?.name || placeName(level.id) : null }),
+  time: {
+    get: () => { const [h, m] = worldClock.parts(siteZone()).time.split(':').map(Number); return h * 60 + m },
+    set: (min) => setWorldTime(worldClock.parts(siteZone()).date, clockText(min)),
+    now: () => followRealClock(),
+    real: () => T.TIME_RATE === 1 && Math.abs(worldClock.offsetMs) < 30_000,
+  },
   resume: () => resumeGame(),
   restart: () => restartLevel(),
   mode: {
@@ -598,10 +618,14 @@ const menu = new GameMenu({
   },
   race: {
     active: () => { const ph = raceWorld?.state.phase; return ph === 'armed' || ph === 'countdown' || ph === 'running' },
-    abandon: () => { raceWorld?.session.abandon(); status('race abandoned — drive back into the ring to try again') },
+    abandon: () => { raceWorld?.session.abandon(); toast('Race abandoned. Drive back into the ring to try again', 'info', 5000) },
   },
   display: {
-    season: { options: SEASONS.map((v) => ({ value: v, label: v })), get: () => season, set: (v) => setSeason(v as Season) },
+    season: {
+      options: [{ value: 'date', label: 'by the date' }, ...SEASONS.map((v) => ({ value: v, label: v }))],
+      get: () => (seasonPinned ? season : 'date'),
+      set: (v) => { if (v === 'date') seasonByDate(); else setSeason(v as Season) },
+    },
     style: { options: STYLES.map((v) => ({ value: v, label: v })), get: () => style, set: (v) => setStyle(v as Style) },
     relief: {
       options: RELIEFS.map((k) => ({ value: k, label: k === '1' ? 'as measured' : `${k}× hills` })),
@@ -635,7 +659,7 @@ const menu = new GameMenu({
         autoDetail = autoStart
         // a chosen level resets every LOD knob it governs; the panel overrides again from here
         const n = applyDetail(tuneUI, detailNow(), true)
-        toast(`detail: ${v}${n ? ` · ${n} LOD knob${n === 1 ? '' : 's'} reset` : ''}`, 'ok', 1600)
+        toast(`Detail: ${v}${n ? `. ${n} detail knob${n === 1 ? '' : 's'} reset` : ''}`, 'ok', 1600)
       },
     },
     aa: {
@@ -720,14 +744,13 @@ function restartLevel() {
   if (level?.program) void startProgram(level.program)
   else if (consoleProgram) void runProgram(consoleProgram)
   else stopProgram()
-  toast('restarted', 'info', 1200)
+  toast('Restarted', 'info', 1200)
 }
 /** the game's interface or the developer's, on the body and on the widgets */
 function applyUiMode() {
   const m = effectiveUiMode()
   document.body.classList.toggle('game-mode', m === 'game')
-  const fs = document.getElementById('fsbtn')
-  if (fs) fs.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
+  if (menu.open) menu.refresh()
   gameHud.show(m === 'game')
   gameHud.setParts(policy.hud)
   waypointHud.dock(m === 'game' ? gameHud.waypointSlot : null)
@@ -739,7 +762,7 @@ function chooseUiMode(m: UiMode) {
   settings.update((d) => (d.ui = m))
   applyUiMode()
   if (menu.open) menu.refresh()
-  toast(m === 'game' ? 'game view — Esc for the menu' : 'developer view', 'info', 1800)
+  toast(m === 'game' ? 'Game view. Esc opens the menu' : 'Developer view', 'info', 1800)
 }
 /** the player's volumes and mute, at the engine bus and the menu blips */
 function applyAudio() {
@@ -1413,7 +1436,7 @@ async function loadSite(slug: string) {
   stuntDoc = null
   minimap?.dispose()
   minimap = null
-  status(`loading ${slug}…`)
+  status(`Loading ${placeName(slug)}`)
   const manifest = await fetchJSON<Manifest>(`/sites/${slug}/web/manifest.json`)
   // terrain exaggeration is decided BEFORE anything decodes: the URL, else the stance, else the
   // world's own look (tuning.json, written by the world editor). It is a load-time transform on
@@ -1499,7 +1522,7 @@ async function loadSite(slug: string) {
     console.warn('physics: not started —', e)
     return null
   })
-  if (physics) status(`physics: ${physics.phys.hz} Hz`)
+  if (physics) devNote(`physics: ${physics.phys.hz} Hz`)
   // the restored PHYS_GRAVITY knob, before anything falls
   applyPhysicsCarTune()
   applySky(season)
@@ -1545,7 +1568,7 @@ async function loadSite(slug: string) {
   if (stuntsHere) {
     stuntWorld = stuntsHere
     scene.add(stuntsHere.group)
-    status(`stunts: ${stuntsHere.count} fixture${stuntsHere.count === 1 ? '' : 's'}${physics ? '' : ' — no physics, so they are scenery'}`)
+    devNote(`stunts: ${stuntsHere.count} fixture${stuntsHere.count === 1 ? '' : 's'}${physics ? '' : ' — no physics, so they are scenery'}`)
   }
   // for probes and the console. `tune` is the same knob table the F6 panel drives, so a probe can
   // sweep a knob exactly as Rich would and see the same rebuild — the module's `export let`s
@@ -2044,7 +2067,7 @@ async function openLevel(id: string) {
   const needsPhysics = !!lvl.simulations?.some((x) => x.kind === 'traffic')
   if (needsPhysics && !physics && site) {
     physics = await buildPhysics(site, { enabled: true }).catch((e) => { console.warn('physics: not started —', e); return null })
-    if (physics) status(`physics: ${physics.phys.hz} Hz`)
+    if (physics) devNote(`physics: ${physics.phys.hz} Hz`)
   }
   playerVehicle = null
   playerModel = null
@@ -2080,7 +2103,7 @@ async function openLevel(id: string) {
     // mesh on the asset, a file that will not decode — and the wedge is the fallback, never no car.
     const spec = (playerVehicle ?? defaultVehicle('hero-car')).spec
     playerModel = await loadCarModel(modelId, spec, playerVehicle?.mesh, playerVehicle?.finish)
-    if (playerModel) status(`car: ${lvl.player.vehicle} (${playerModel.variant}, ×${playerModel.scale.toFixed(2)}, ${playerModel.glazed} glazed)`)
+    if (playerModel) devNote(`car: ${lvl.player.vehicle} (${playerModel.variant}, ×${playerModel.scale.toFixed(2)}, ${playerModel.glazed} glazed)`)
     else toast(`${lvl.player.vehicle} has no usable model — driving the default body`, 'warn', 5000)
   }
   const report = await applyLevel(lvl, {
@@ -2221,7 +2244,7 @@ async function buildTraffic(want: TrafficSpec): Promise<void> {
   try {
     const n = await traffic.load(site.manifest.slug, want, camera.position)
     // cars going about their day are not news
-    if (!traffic.roaming) status(`traffic: ${n} cars`)
+    if (!traffic.roaming) devNote(`traffic: ${n} cars`)
     for (const p of traffic.problems) toast(`traffic: ${p}`, 'warn', 6000)
     if (!n && !traffic.roaming) toast(`${level?.id ?? 'level'}: traffic asked for, but no zone or density put a car anywhere`, 'warn', 6000)
   } catch (e) {
@@ -3315,7 +3338,7 @@ async function loadRaces(): Promise<void> {
     if (!w) return
     raceWorld = w
     scene.add(w.group)
-    status(`races: ${w.courses.length}`)
+    devNote(`races: ${w.courses.length}`)
   } catch (e) {
     console.warn('races:', e)
   }
@@ -3845,7 +3868,7 @@ function setDrive(on: boolean) {
           surface,
           playerModel?.object,
         )
-        status(`driving: rapier, ${wantProfile ?? T.physProfileId()}${playerDoc ? `, ${level?.player?.vehicle ?? 'hero-car'}` : ''}`)
+        devNote(`driving: rapier, ${wantProfile ?? T.physProfileId()}${playerDoc ? `, ${level?.player?.vehicle ?? 'hero-car'}` : ''}`)
         watchPlayerImpacts()
       } else {
         const car = new Car(surface)
@@ -3913,16 +3936,13 @@ function goToStructure(st: Structure) {
   camera.position.copy(p.pos).add(new THREE.Vector3(0, 12, 0)).add(p.dir.clone().multiplyScalar(-20))
   orbit.target.copy(site.spineAt((st.s_start + st.s_end) / 2).pos).add(new THREE.Vector3(0, st.kind === 'bridge' ? 0 : (st.clearance_m ?? 6), 0))
   orbit.update()
-  status(describe(st))
+  toast(describe(st), 'info', 6000)
 }
 
 // phone: bottom-sheet panel and on-screen drive buttons. LITE is also how the scene builder
 // knows to hand a phone GPU a quarter of the vertices and a 4k texture instead of a 22 MP one.
 export const LITE = matchMedia('(pointer: coarse)').matches || innerWidth < 900 || url.hasParam('lite')
-document.getElementById('fsbtn')?.addEventListener('click', () => {
-  if (document.fullscreenElement) void document.exitFullscreen()
-  else void document.documentElement.requestFullscreen()
-})
+document.getElementById('menubtn')?.addEventListener('click', (e) => { (e.currentTarget as HTMLElement).blur(); if (!menu.open) pause() })
 document.addEventListener('fullscreenchange', () => applyUiMode())
 
 /** phone tilt, degrees, and the zero a tap of TILT sets */
@@ -4549,6 +4569,11 @@ let seasonPinned = !!url.param('season')
 function followDate() {
   if (!seasonPinned) site?.setDay(plantDay(worldClock.parts(siteZone()).date, T.WINTER_TREES > 0))
 }
+/** the season back to what the date says: the leaves turn as the days go by */
+function seasonByDate(): void {
+  seasonPinned = false
+  applySky(season, false)
+}
 function setSeason(s: Season) {
   season = s
   seasonPinned = true
@@ -4828,10 +4853,10 @@ async function copyStance() {
   // printed to the console instead, which is where a blocked clipboard's caller is looking anyway.
   try {
     await navigator.clipboard.writeText(link)
-    toast('view copied to the clipboard', 'ok')
+    toast('Link to this view copied', 'ok')
   } catch {
     console.log(link)
-    toast('clipboard blocked — the view link is in the console', 'warn')
+    toast('The browser would not copy. The link is in the console', 'warn')
   }
 }
 
@@ -4859,7 +4884,7 @@ async function doSaveSiteTuning() {
   if (!site) return
   try {
     const r = await saveSiteTuning(site.manifest.slug, siteTuneAccess, TUNE_BASELINE)
-    toast(`saved ${r.count} knobs to data/sites/${site.manifest.slug}/tuning.json (${r.bytes} bytes)`, 'ok', 6000)
+    toast(`Saved ${r.count} knobs to ${placeName(site.manifest.slug)}`, 'ok', 6000)
   } catch (e) {
     toast(`site tuning: ${(e as Error).message}`, 'danger')
   }
@@ -4871,7 +4896,7 @@ async function doClearSiteTuning() {
   try {
     const r = await clearSiteTuning(slug, siteTuneAccess)
     onTuneChange()
-    toast(r.cleared ? `cleared ${r.cleared} knobs from ${slug}/tuning.json; ${r.restored} put back` : `${slug}/tuning.json was already empty`, r.cleared ? 'ok' : 'info', 6000)
+    toast(r.cleared ? `Cleared ${r.cleared} saved knobs, ${r.restored} put back` : 'This world had no saved tuning', r.cleared ? 'ok' : 'info', 6000)
   } catch (e) {
     toast(`clearing ${slug}/tuning.json: ${(e as Error).message}`, 'danger')
   }
@@ -4896,14 +4921,14 @@ function hotkey(action: Action, shift = false): boolean {
   switch (action) {
     case 'drive':
       // Rich: the transport switch is "disablable" by the program, and on by default
-      if (!policy.transport) { toast('this level keeps you where you are', 'info', 1200); return true }
+      if (!policy.transport) { toast('This level keeps you where you are', 'info', 1200); return true }
       {
         const on = modesOffered(), at = currentMode()
         setMode(at ? nextMode(on, at, shift) : on.includes(lastMode) ? lastMode : on[0])
       }
       return true
     case 'freefly':
-      if (!policy.transport) { toast('this level keeps you where you are', 'info', 1200); return true }
+      if (!policy.transport) { toast('This level keeps you where you are', 'info', 1200); return true }
       if (currentMode()) setMode(null)
       else backToBody()
       return true
@@ -4913,7 +4938,7 @@ function hotkey(action: Action, shift = false): boolean {
       if (!afoot && at) beforeWalk = at
       const to = afoot ? beforeWalk : modesOffered().find((id) => modeRow(id).boards && modeRow(id).scheme === 'foot')
       if (to) setMode(to)
-      else toast('this world is not for walking', 'info', 1200)
+      else toast('You cannot walk in this world', 'info', 1200)
       return true
     }
     case 'enter':
@@ -4949,7 +4974,7 @@ function hotkey(action: Action, shift = false): boolean {
       const lit = lightsLevel() > 0.05
       lightsOverride = { on: lit ? 0 : 1, wasNight: skyNight > 0.5 }
       applyLights()
-      toast(lit ? 'lights off' : 'lights on', 'info', 1000)
+      toast(lit ? 'Lights off' : 'Lights on', 'info', 1000)
       return true
     }
     // R backs you out the way you came (stuntin's recover); Shift+R is the old teleport to the
@@ -4962,7 +4987,7 @@ function hotkey(action: Action, shift = false): boolean {
         drive.car.recover(T.CAR_RECOVER_BACK)
         // Rich: "make recover car (r key) reset the damage (optionally, this should be per game but
         // overridable in the options)". The level says; the settings dialog can overrule it.
-        if (recoverRepairs() && playerModel && repairObject(playerModel.object)) toast('straightened out', 'info', 900)
+        if (recoverRepairs() && playerModel && repairObject(playerModel.object)) toast('Repaired', 'info', 900)
       }
       return true
     case 'pause':
@@ -5020,7 +5045,7 @@ addEventListener('keydown', (e) => {
       if (phase === 'armed' || phase === 'countdown' || phase === 'running') {
         e.preventDefault()
         raceWorld.session.abandon()
-        status('race abandoned — drive back into the ring to try again')
+        toast('Race abandoned. Drive back into the ring to try again', 'info', 5000)
         return
       }
       if (phase === 'finished' || phase === 'abandoned') {
@@ -5065,7 +5090,7 @@ addEventListener('keydown', (e) => {
       e.preventDefault()
       const on = perfHud.toggle()
       setPerfWanted(on)
-      toast(on ? 'performance stats on' : 'performance stats off', 'info', 1200)
+      toast(on ? 'Performance stats on' : 'Performance stats off', 'info', 1200)
       break
     }
   }
@@ -5162,7 +5187,7 @@ function driveHere(e: PointerEvent): boolean {
   drive.car?.place(x, z, yaw)
   drive.yaw = 0
   drive.pitch = 0
-  status(edge.d < 30 ? 'drive here — on the road' : 'drive here')
+  toast(edge.d < 30 ? 'Starting here, on the road' : 'Starting here', 'info', 2000)
   return true
 }
 /**
@@ -5174,7 +5199,7 @@ function driveHere(e: PointerEvent): boolean {
 function teleportTo(sx: number, sy: number): boolean {
   if (!site) return false
   const x = sx, z = -sy
-  if (site.groundAt(x, z) === null) { toast('off the edge of the world', 'warn', 1800); return false }
+  if (site.groundAt(x, z) === null) { toast('That is off the edge of the world', 'warn', 1800); return false }
   if (me?.held && me.id) {
     // whatever you are in goes there, at its own height
     setMode(me.id, { at: { x, y: (site.groundAt(x, z) ?? 0) + 1, z }, yaw: me.from().yaw, vel: { x: 0, y: 0, z: 0 } }, false)
@@ -5195,7 +5220,7 @@ function teleportTo(sx: number, sy: number): boolean {
   drive.yaw = 0
   drive.pitch = 0
   if (minimap?.expanded) minimap.setExpanded(false)
-  toast(Number.isFinite(edge.d) && edge.d < 30 ? 'dropped on the road' : 'dropped here', 'ok', 1600)
+  toast(Number.isFinite(edge.d) && edge.d < 30 ? 'Moved to the road' : 'Moved here', 'ok', 1600)
   return true
 }
 /**
@@ -5224,7 +5249,7 @@ function gotoHit(h: { label: string; x: number; z: number; kind: string }) {
     drive.car.place(x, z, yaw)
     drive.yaw = 0
     drive.pitch = 0
-    toast(`${h.label} — on the road`, 'ok', 2200)
+    toast(`${h.label}, on the road`, 'ok', 2200)
     return
   }
   if (me?.held && me.id) {
@@ -5248,8 +5273,8 @@ function pick(e: PointerEvent): boolean {
   if (!hit) return false
   const st = hit.object.userData.structure as Structure | undefined
   const c = hit.object.userData.crossing as Crossing | undefined
-  if (st) status(describe(st))
-  else if (c) status(`${c.kind ?? 'way'} ${c.name ?? ''} crosses ${c.relation} us at ${c.s.toFixed(0)} m${c.inferred ? ' (inferred from OSM)' : ''}`)
+  if (st) toast(describe(st), 'info', 6000)
+  else if (c) toast(`${c.kind ?? 'way'} ${c.name ?? ''} crosses ${c.relation} us at ${c.s.toFixed(0)} m${c.inferred ? ' (inferred from OSM)' : ''}`, 'info', 6000)
   else return false
   return true
 }
@@ -5570,7 +5595,7 @@ function frame() {
       const onCar = Math.min(1, Math.abs(drive.stickYaw) / 0.35)
       camera.lookAt(car.pos.clone().add(car.forward.clone().multiplyScalar(T.CHASE_LOOK_AHEAD * (1 - onCar))).add(chaseUp.clone().multiplyScalar(1.0)))
     }
-    if (car.event === 'bump') { status('bump'); input.haptics.rumble(0.45, 0.3, 120) }
+    if (car.event === 'bump') { input.haptics.rumble(0.45, 0.3, 120) }
     // the pad buzzes on the grass, quietly, the way the wheel would
     if (car.onGrass && Math.abs(car.speed) > 3) input.haptics.rumble(0.04, 0.22, 80)
     // what road is this? The name comes from the same station grid the car stands on, so the
@@ -5983,7 +6008,7 @@ function frame() {
 // shader or a missing layer several files down
 loadIndex().then(frame).catch((e) => {
   console.error('piedmont: load failed', e)
-  status(`failed: ${e.message}`)
+  status(`Could not start: ${e.message}`)
 })
 
 // --- dev operator shell ---------------------------------------------------------------------

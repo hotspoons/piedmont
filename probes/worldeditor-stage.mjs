@@ -24,35 +24,35 @@ await page.waitForTimeout(1200)
 
 const empty = await page.evaluate(() => document.getElementById('panel').textContent.slice(0, 160))
 // start a new level
-await page.click('#panel button:has-text("New level")')
+await page.click('[data-side="stage"] button:has-text("New level")')
 await page.waitForTimeout(600)
 
-const fields = await page.$$eval('#panel .field-label', (ls) => ls.map((l) => l.textContent.trim()))
-const worldOptions = await page.$$eval('#panel select', (ss) => ss.map((s) => s.options.length))
+const fields = await page.$$eval('[data-side="stage"] .field-label', (ls) => ls.map((l) => l.textContent.trim()))
+const worldOptions = await page.$$eval('[data-side="stage"] select', (ss) => ss.map((s) => s.options.length))
 
 // name it, and give the scenario a condition on a fact that does not exist
-await page.fill('#panel .field.text input', 'probe-level')
-await page.dispatchEvent('#panel .field.text input', 'change')
+await page.fill('[data-side="stage"] .field.text input', 'probe-level')
+await page.dispatchEvent('[data-side="stage"] .field.text input', 'change')
 await page.waitForTimeout(400)
-await page.click('#panel button:has-text("Add a scenario")')
+await page.click('[data-side="stage"] button:has-text("Add a scenario")')
 await page.waitForTimeout(600)
 
-const factsShown = await page.evaluate(() => [...document.querySelectorAll('#panel .panel-hint')].map((h) => h.textContent.trim()).find((t) => t.startsWith('Conditions read')) ?? null)
+const factsShown = await page.evaluate(() => [...document.querySelectorAll('[data-side="stage"] .panel-hint')].map((h) => h.textContent.trim()).find((t) => t.startsWith('Conditions read')) ?? null)
 
-const inputs = await page.$$('#panel .field.text input')
+const inputs = await page.$$('[data-side="stage"] .field.text input')
 // the last two text fields are `when` and `message`
 await inputs[inputs.length - 2].fill('rage_meter >= 80')
 await inputs[inputs.length - 2].dispatchEvent('change')
-await page.click('#panel button:has-text("Add event")')
+await page.click('[data-side="stage"] button:has-text("Add event")')
 await page.waitForTimeout(900)
 
-const refusal = await page.evaluate(() => [...document.querySelectorAll('#panel .panel-hint.warn')].map((h) => h.textContent.trim()))
+const refusal = await page.evaluate(() => [...document.querySelectorAll('[data-side="stage"] .panel-hint.warn')].map((h) => h.textContent.trim()))
 
 console.log(JSON.stringify({ tabs, empty: empty.slice(0, 90), fields, worldOptions, factsShown, refusal }, null, 1))
 await browser.close()
 const fail = (m) => { console.error(`FAIL: ${m}`); process.exitCode = 1 }
 if (errors.length) fail(`the page threw: ${errors[0]}`)
-else if (!tabs.some((t) => /stage/i.test(t))) fail(`no Stage tab — the modes are ${tabs.join(', ')}`)
+else if (!tabs.some((t) => /level/i.test(t))) fail(`no Levels screen — the modes are ${tabs.join(', ')}`)
 else if (!fields.includes('id') || !fields.includes('time')) fail(`the level form did not render: fields are ${fields.join(', ')}`)
 else if (!factsShown || !/score/.test(factsShown)) fail(`the panel does not show the facts a condition may read: ${factsShown}`)
 else if (!refusal.some((r) => /rage_meter/.test(r))) fail(`a condition on a fact nothing measures was accepted quietly: ${JSON.stringify(refusal)}`)

@@ -25,7 +25,7 @@ const fails = []
 const ok = (name, cond, detail) => { console.log(`${cond ? 'ok  ' : 'FAIL'}  ${name} — ${detail}`); if (!cond) fails.push(name) }
 
 // Draw a world, which is what makes the Define panel long: extent, contents, roads, look, name.
-await page.evaluate(() => window.__we.setMode('define'))
+await page.keyboard.press('n') // a new world: the empty form
 await page.waitForFunction(() => window.__we.map.mode === 'draw', null, { timeout: 10000 })
 await page.mouse.move(380, 300)
 await page.mouse.down()

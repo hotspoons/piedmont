@@ -13,6 +13,7 @@
 //
 // STREAMABLE HTTP, one POST per request, no session state. MCP's stdio transport needs a process
 // on the agent's side; this needs a URL it can reach, which in a cluster it has.
+import { refusal } from './mcpargs.mjs'
 import { readdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -185,7 +186,8 @@ export async function callTool(name, args, { root, store, levels }) {
       const content = String(args?.content ?? '')
       if (at.kind === 'program') {
         if (content.length > 512 * 1024) return bad('a program may be 512 kB')
-        await store.putProgram(path.basename(at.file, '.ts'), content)
+        // the id is the path under programs/, folders and extension and all
+        await store.putProgram(String(args.path).replace(/^programs\//, ''), content)
         return ok(`wrote ${args.path}`)
       }
       let doc
@@ -247,6 +249,9 @@ function siteDocAccess(ctx) {
   }
 }
 
+/** the hints a client uses to decide what to ask its person about */
+export const annotate = (t) => ({ readOnlyHint: /_(list|get|status|log|plan|search|view|read|check|jobs?|runs?|scan|files|refs|vocab|api|version|config|ready|health|windows|outputs|draft|coverage|regions?|roads|servers|gpus|manifest|history|revisions|preview|validate|state|project|platform|services)$/.test(t.name), destructiveHint: !!t.destructive })
+
 export async function handle(message, ctx) {
   const { id, method, params } = message ?? {}
   const reply = (result) => ({ jsonrpc: '2.0', id, result })
@@ -271,10 +276,10 @@ export async function handle(message, ctx) {
    *                  service, the live view. Absent from the list when no page is attached,
    *                  because advertising a tool that must fail is worse than not having it.
    */
-  const extra = ctx.apiFetch ? serverTools({ apiFetch: ctx.apiFetch, root: ctx.root, siteDoc: siteDocAccess(ctx) }) : []
+  const extra = ctx.apiFetch ? serverTools({ apiFetch: ctx.apiFetch, root: ctx.root, siteDoc: siteDocAccess(ctx), fetchBytes: ctx.fetchBytes }) : []
   const bridged = ctx.bridge?.tools() ?? []
   // only the three fields MCP defines — `run` is ours and must not go over the wire
-  const all = [...TOOLS, ...extra.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })), ...bridged]
+  const all = [...TOOLS, ...extra.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: annotate(t) })), ...bridged]
 
   if (method === 'tools/list') return reply({ tools: all })
   if (method === 'tools/call') {
@@ -284,6 +289,8 @@ export async function handle(message, ctx) {
       if (TOOLS.some((t) => t.name === name)) return reply(await callTool(name, args, ctx))
       const own = extra.find((t) => t.name === name)
       if (own) {
+        const why = refusal(own, args)
+        if (why) return reply(bad(why))
         const r = await own.run(args)
         // a tool that made MCP content itself — an image — hands it over as it is
         return reply(r && r.__mcp === 'content' && Array.isArray(r.content) ? { content: r.content } : ok(JSON.stringify(r, null, 2)))

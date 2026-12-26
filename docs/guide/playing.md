@@ -7,8 +7,8 @@ https://<your install>/#<world>
 https://<your install>/#<world>?level=<level-id>
 ```
 
-From the world editor, the globe button beside the world picker (or **Open in the viewer** in
-**World → Bake**) opens the selected world. A world deployed to Cloudflare opens on its launch
+From the world editor, **Drive** beside the world's name (or **Drive it** in **World → Bake**) opens
+the chosen world. A world deployed to Cloudflare opens on its launch
 level ([Deploying to Cloudflare](cloudflare.md)).
 
 ## Two views: game and developer
@@ -26,19 +26,26 @@ the address still gets you there.
 
 ## The Escape menu
 
-Escape pauses the world (the car, the traffic, the physics and the level's clock stop) and opens
-the menu:
+Escape, or the menu button in the top left corner, pauses the world (the car, the traffic, the
+physics and the level's clock stop) and opens the menu. The sections are on the left; the one you are
+on opens beside them (on a phone, in place of them):
 
-- **Resume**, **Restart** (back to the start point, the level from the beginning), **Abandon the
-  race** while one is on.
-- **Getting about** (the car, on foot, on wheels, an animal, an aircraft, the free camera), **Physics**
-  (the world's default, on or off; applies when the world next loads), **Mute**, **Full screen**.
-- **Levels**: the world's other stages, when it has more than one.
-- **Settings**: Display (season, style, relief, trees, weather, detail, anti-aliasing, performance
-  stats, units, theme), Layers (show or hide each part of the world), Audio (master, engine and
-  interface volume) and Controls (below).
+- **Resume**, **Abandon the race** while one is on, and **Restart** (back to the start point, the level
+  from the beginning), which asks first.
+- **Levels**: the world's other levels, when it has more than one.
+- **Playing**: how you get about (the car, on foot, on wheels, an
+  animal, an aircraft, the free camera) and
+  whether the world is solid (applies when the world next loads).
+- **Time and weather**: the time of day, the season and the weather.
+- **Graphics**: detail, reflections, smooth edges, style, hill height and trees.
+- **Layers**: show or hide each part of the world.
+- **Sound**: mute, and the volume of everything, the engine and the interface.
+- **Controls**: the keys and buttons (below).
+- **Screen**: full screen, units, hiding the interface, performance stats, light or dark panels, and
+  the **Developer view**.
 - **Tuning panel** (F6): every live setting of the renderer and the simulation, for when you want
-  to tinker.
+  to tinker. Its search box finds a setting by its name or what it does, **Changed** shows only what
+  you have moved, and each setting, section or tab can be put back.
   The *display* section has the camera's tone curve and bloom (`TONEMAP`, `EXPOSURE`, `BLOOM`)
   and the haze (`AERIAL_FOG`); the *weather* section the standing water after rain (`PUDDLES`,
   `PUDDLE_DRY_RATE`) and its reflections (`SSR`); the
@@ -51,8 +58,8 @@ and Start pauses.
 
 ## Controls
 
-These are the defaults. Every one can be rebound, keyboard and gamepad separately, in **Settings →
-Controls** (tap a key to set it, hold it to add a second).
+These are the defaults. Every one can be rebound, keyboard and gamepad separately, in **Controls** in the
+Escape menu (tap a key to set it, hold it to add a second).
 
 | Action | Keyboard | Gamepad |
 |---|---|---|
@@ -79,7 +86,7 @@ while driving.
 
 **The map.** The inset map shows where you are and the next waypoint. Double-click it to drop the
 car on the nearest road at that spot, facing along it (a level can turn this off). The full-screen
-map is off until you turn on **Expand the map** in Settings → Controls; **Map follows heading**
+map is off until you turn on **Expand the map** in the menu's Controls; **Map follows heading**
 keeps ahead at the top.
 
 ## Ways of getting about
@@ -126,7 +133,7 @@ On a gamepad the left stick moves or steers and the right one looks; RB runs, A 
 triggers are the throttle and the brake, or up and down for what hovers.
 
 **Gamepads** use the standard layout, including pads a browser reports in a non-standard way. Turn
-the pad on or off and set **Rumble** strength in Settings → Controls. Rumble responds to bumps,
+the pad on or off and set **Rumble** strength in the menu's Controls. Rumble responds to bumps,
 grass and your own collisions.
 
 **Phones and tablets** get a lighter build automatically (less terrain detail, smaller imagery,
@@ -159,6 +166,6 @@ Options go after the world, inside the hash, as `#<world>?key=value&flag`:
 
 ## If it runs slowly
 
-- **Settings → Display → Detail** sets how much geometry is drawn: start at Low and raise it.
+- **Graphics → Detail** in the Escape menu sets how much geometry is drawn: start at Low and raise it.
 - **Performance stats** (or F7) shows the frame rate, frame-time percentiles, draw calls and memory.
-- Layers you do not need (grass, trees, buildings) can be hidden in **Settings → Layers**.
+- Layers you do not need (grass, trees, buildings) can be hidden under **Layers**.

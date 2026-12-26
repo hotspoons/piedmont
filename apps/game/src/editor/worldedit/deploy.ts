@@ -72,8 +72,6 @@ export class DeployPanel {
     prune: false,
     sources: storedSources(),
   }
-  /** set for one start(): delete this prefix, then upload the current bake there */
-  private replacePrefix: string | null = null
 
   constructor(o: DeployOpts) {
     this.o = o
@@ -135,10 +133,9 @@ export class DeployPanel {
     }
   }
 
-  private async start(dryRun: boolean) {
+  /** `replacePrefix`: the copy this one takes over from; the service removes it once the new one is live */
+  private async start(dryRun: boolean, replacePrefix: string | null = null) {
     const f = this.form
-    const replacePrefix = this.replacePrefix
-    this.replacePrefix = null
     if (!this.worlds.length) return toast('choose a world first', 'warn')
     // THE TOKEN IS IN THE SERVICE'S MEMORY, and the service restarts on every deploy of the editor
     // itself. Ask again before starting, so "no Cloudflare token" arrives as "enter it again"
@@ -183,18 +180,23 @@ export class DeployPanel {
   }
 
   /**
-   * Send this deployment again: same worker, same prefix, current bake.
-   * The objects under that prefix are deleted first, then the worlds as they are now are uploaded.
+   * Send this deployment again: same worker and address, current bake. The new copy goes up beside
+   * the old one, the worker moves to it, and only then is the old one deleted.
    */
   private async redeploy(d: DeployRecord) {
     const named = new Set((this.status?.worlds ?? []).map((w) => w.slug))
     const missing = d.worlds.filter((w) => !named.has(w))
     if (missing.length) return toast(`${missing.join(', ')} is not in this site`, 'warn')
+    const where = d.worker.hostname ?? d.urls?.[0] ?? d.worker.name
+    const ok = await confirm({
+      title: 'Deploy again?',
+      message: `This publishes ${d.worlds.join(', ')} as they are baked now to ${where}, in place of the copy from ${d.at.slice(0, 16).replace('T', ' ')}. Players keep the old copy until the new one is complete; then the old one is deleted.`,
+      ok: 'Deploy again',
+      icon: 'cloud-arrow-up',
+    })
+    if (!ok) return
     this.loadRecord(d)
-    this.form.prefix = d.prefix
-    this.form.prefixTouched = true
-    this.replacePrefix = d.prefix
-    await this.start(false)
+    await this.start(false, d.prefix)
   }
 
   /**
@@ -257,7 +259,7 @@ export class DeployPanel {
     const named = new Set((st.worlds ?? []).map((w) => w.slug))
     const usable = this.history.filter((d) => d.worlds.length > 0 && d.worlds.every((w) => named.has(w)))
     if (usable.length) {
-      const past = group(`Past deployments (${usable.length})`, { collapsed: false, note: 'these contain worlds in this site. Redeploy deletes that copy in R2 and uploads the current bake in its place' })
+      const past = group(`Past deployments (${usable.length})`, { collapsed: false, note: 'these contain worlds in this site. Redeploy uploads the current bake, switches the site to it, then deletes that copy' })
       const pb = bodyOf(past)
       for (const d of usable.slice(0, 20)) {
         const row = el('div', 'deploy-row')

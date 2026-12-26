@@ -75,11 +75,15 @@ export interface BudgetStats {
   worstSliceMs: number
 }
 
+/** for a probe (probes/lateness.mjs): told of every slice over 12 ms, with the stack where it began and where it gave way */
+export const sliceWatch: { on: ((ms: number, from: string, to: string) => void) | null } = { on: null }
+
 export class Budget {
   private sliceMs: number | (() => number)
   /** run after each yield, before the work goes on: where a road that is due gets in */
   between: (() => Promise<void>) | null = null
   private sliceStart = performance.now()
+  private sliceFrom = ''
   private started = performance.now()
   private onProgress?: (done: number, total: number) => void
   private done = 0
@@ -122,22 +126,35 @@ export class Budget {
       this.sliceStart = now
       return
     }
-    if (slice > this.stats.worstSliceMs) this.stats.worstSliceMs = slice
-    this.stats.workMs += slice
+    this.book(slice)
+    const here = sliceWatch.on ? new Error().stack ?? '' : ''
     sliceStats.ms += slice
     sliceStats.slices++
     this.stats.yields++
     this.onProgress?.(this.done, this.total)
     await nextSlice()
     if (this.between) await this.between()
+    this.sliceFrom = here
     this.sliceStart = performance.now()
+  }
+
+  /**
+   * Wait for something done elsewhere: a worker's answer, a file. Nothing of the frame is spent meanwhile, so it
+   * is not part of a slice, and the work after it has a slice to itself.
+   */
+  async waiting<R>(p: Promise<R> | R): Promise<R> {
+    this.book(performance.now() - this.sliceStart, 'waiting')
+    try { return await p } finally { this.sliceFrom = sliceWatch.on ? new Error().stack ?? '' : ''; this.sliceStart = performance.now() }
+  }
+  private book(slice: number, why = ''): void {
+    if (sliceWatch.on && slice > 12) sliceWatch.on(slice, this.sliceFrom, `${why}\n${new Error().stack ?? ''}`)
+    if (slice > this.stats.worstSliceMs) this.stats.worstSliceMs = slice
+    this.stats.workMs += slice
   }
 
   /** close the books — `stats.elapsedMs` is wall clock including the time spent yielded */
   finish(): BudgetStats {
-    const slice = performance.now() - this.sliceStart
-    this.stats.workMs += slice
-    if (slice > this.stats.worstSliceMs) this.stats.worstSliceMs = slice
+    this.book(performance.now() - this.sliceStart, 'end')
     this.stats.elapsedMs = Math.round(performance.now() - this.started)
     this.stats.worstSliceMs = Math.round(this.stats.worstSliceMs)
     return this.stats

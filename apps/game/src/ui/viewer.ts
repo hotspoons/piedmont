@@ -177,6 +177,8 @@ export interface ViewerUIOpts {
   drawer?: { why: string | null; get(): 'webgl' | 'webgpu'; set(v: 'webgl' | 'webgpu'): void }
   onSite: (slug: string) => void
   onSeason: (s: Season) => void
+  /** let the date decide the season */
+  onSeasonByDate?: () => void
   onStyle: (s: Style) => void
   /** which trees to draw: models with cards beyond, cards only, or the editor's lollipops */
   onTrees: (t: TreeStyle) => void
@@ -204,6 +206,8 @@ export interface ViewerUIOpts {
    * settings by id, and the Escape menu asks the same function, so the two views agree.
    */
   allow?: (id: string) => boolean
+  /** what is in force, so a setting shows the truth and not its first option */
+  now?: () => { season: Season | null; style: Style; weather: Weather; trees: TreeStyle }
   /** the player's settings — volumes, bindings, units — for the Audio and Controls tabs */
   settings?: GameSettings
   /** a volume moved */
@@ -253,7 +257,7 @@ export class ViewerUI {
     for (const g of LAYER_GROUPS) for (const l of g.layers) this.layerState[l.id] = l.on
 
     // ---- top bar
-    const hamburger = button({ icon: 'bars-3', variant: 'ghost', title: 'menu', onClick: () => this.drawer.toggle() })
+    const hamburger = button({ icon: 'bars-3', variant: 'ghost', title: 'Menu', onClick: () => this.drawer.toggle() })
     this.driveBtn = button({ label: 'Drive', icon: 'play', key: 'Tab', onClick: () => this.o.onDrive() })
     this.bar.append(
       hamburger,
@@ -262,11 +266,11 @@ export class ViewerUI {
       el('div', 'topbar-spacer'),
       this.posEl,
       this.driveBtn,
-      button({ icon: 'camera', title: 'to the photo', key: 'P', onClick: () => this.o.onPhoto() }),
-      button({ icon: 'map', title: 'top down', key: 'H', onClick: () => this.o.onTop() }),
-      button({ icon: 'link', title: 'copy a link to this view', key: 'X', onClick: () => this.o.onStance() }),
-      button({ icon: 'adjustments-horizontal', title: 'tuning', key: 'F6', onClick: () => this.o.onTune() }),
-      button({ icon: 'cog-6-tooth', title: 'settings', onClick: () => this.settings.open() }),
+      button({ icon: 'camera', title: 'Go to the photo', key: 'P', onClick: () => this.o.onPhoto() }),
+      button({ icon: 'map', title: 'Look from above', key: 'H', onClick: () => this.o.onTop() }),
+      button({ icon: 'link', title: 'Copy a link to this view', key: 'X', onClick: () => this.o.onStance() }),
+      button({ icon: 'adjustments-horizontal', title: 'Tuning', key: 'F6', onClick: () => this.o.onTune() }),
+      button({ icon: 'cog-6-tooth', title: 'Settings', onClick: () => this.openSettings() }),
     )
     this.buildSearch()
     document.body.append(this.bar)
@@ -277,6 +281,12 @@ export class ViewerUI {
     this.settings.body.append(this.settingsTabs.root)
 
     this.buildDrawer()
+  }
+
+  /** the season, the weather and the rest move while the dialog is shut: draw them again */
+  private openSettings(): void {
+    this.settingsTabs.invalidate()
+    this.settings.open()
   }
 
   /** may this tab or control be shown? (the policy's question; everything is allowed without one) */
@@ -328,9 +338,9 @@ export class ViewerUI {
   // ---- drawer ------------------------------------------------------------------------------
   private buildDrawer() {
     const nav = this.drawer.section('')
-    this.drawer.item(nav, { id: 'settings', label: 'Settings', icon: 'cog-6-tooth', hint: 'layers, display, site, controls', onClick: () => this.settings.open() })
+    this.drawer.item(nav, { id: 'settings', label: 'Settings', icon: 'cog-6-tooth', hint: 'Layers, display, sound, site, controls', onClick: () => this.openSettings() })
     this.drawer.item(nav, { id: 'tune', label: 'Tuning', icon: 'adjustments-horizontal', hint: 'live knobs over the world', key: 'F6', onClick: () => this.o.onTune() })
-    this.drawer.item(nav, { id: 'editor', label: 'Editor', icon: 'pencil-square', hint: 'areas, placements, structures', onClick: () => (location.href = '/editor.html') })
+    this.drawer.item(nav, { id: 'editor', label: 'Editor', icon: 'pencil-square', hint: 'areas, placements, structures', onClick: () => (location.href = new URL('editor.html', document.baseURI).href) })
 
     // the stages set in this world; filled by `setStages` once the site (and its levels) are known
     this.stagesSection = this.drawer.section('Stages')
@@ -369,7 +379,7 @@ export class ViewerUI {
     const i = this.searchInput
     i.type = 'search'
     i.className = 'search-input'
-    i.placeholder = 'address, place or road'
+    i.placeholder = 'Address, place or road'
     i.autocomplete = 'off'
     i.spellcheck = false
     i.disabled = true
@@ -439,7 +449,7 @@ export class ViewerUI {
   setSearch(find: ((q: string) => { label: string; detail: string; x: number; z: number; kind: string }[]) | null, note = '') {
     this.searchFind = find
     this.searchInput.disabled = !find
-    this.searchInput.placeholder = find ? note || 'address, place or road' : 'address, place or road'
+    this.searchInput.placeholder = find ? note || 'Address, place or road' : 'Address, place or road'
     this.searchInput.value = ''
     this.searchHits = []
     this.searchList.hidden = true
@@ -472,15 +482,15 @@ export class ViewerUI {
     // each row asks the policy: a program may take any one of these away (gamepolicy.ts)
     const only = (id: string, make: () => HTMLElement): HTMLElement[] => (this.allow(id) ? [make()] : [])
     const conditions = [
-      ...only('display.season', () => select<Season>({
+      ...only('display.season', () => select<Season | 'date'>({
         label: 'Season',
-        value: 'summer',
-        options: SEASONS.map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) })),
-        onChange: (v) => this.o.onSeason(v),
+        value: this.o.now?.().season ?? 'date',
+        options: [{ value: 'date' as const, label: 'By the date' }, ...SEASONS.map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))],
+        onChange: (v) => (v === 'date' ? this.o.onSeasonByDate?.() : this.o.onSeason(v)),
       })),
       ...only('display.style', () => select<Style>({
         label: 'Style',
-        value: (param('style') as Style) || 'realistic',
+        value: this.o.now?.().style ?? ((param('style') as Style) || 'realistic'),
         options: STYLES.map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) })),
         onChange: (v) => this.o.onStyle(v),
       })),
@@ -492,7 +502,7 @@ export class ViewerUI {
       }))),
       ...only('display.trees', () => select<TreeStyle>({
         label: 'Trees',
-        value: 'realistic',
+        value: this.o.now?.().trees ?? 'realistic',
         options: [
           { value: 'realistic', label: 'Realistic — models, cards beyond' },
           { value: 'cards', label: 'Basic — impostor cards only' },
@@ -502,7 +512,7 @@ export class ViewerUI {
       })),
       ...only('display.weather', () => select<Weather>({
         label: 'Weather',
-        value: WEATHERS[0],
+        value: this.o.now?.().weather ?? WEATHERS[0],
         options: WEATHERS.map((w) => ({ value: w, label: w[0].toUpperCase() + w.slice(1) })),
         onChange: (v) => this.o.onWeather(v),
       })),
@@ -648,7 +658,7 @@ export class ViewerUI {
     const a = () => st.data.audio
     const set = (fn: (x: ReturnType<typeof a>) => void) => { st.update((d) => fn(d.audio)); this.o.onAudio?.() }
     const vol = (id: string, label: string, get: () => number, put: (v: number) => void, note?: string): HTMLElement[] =>
-      this.allow(id) ? [slider({ label, value: get(), min: 0, max: 1, step: 0.05, unit: '%', note, onInput: (v) => set(() => put(v)) })] : []
+      this.allow(id) ? [slider({ label, value: get(), min: 0, max: 1, step: 0.05, percent: true, note, onInput: (v) => set(() => put(v)) })] : []
     const rows = [
       ...(this.allow('audio.mute') ? [toggle({ label: 'Mute', value: a().muted, note: 'silence, whatever the sliders say — the tab going to the background mutes on its own', onChange: (v) => set((x) => (x.muted = v)) })] : []),
       ...vol('audio.master', 'Master', () => a().master, (v) => (a().master = v)),
@@ -754,7 +764,7 @@ export class ViewerUI {
         ...(this.allow('controls.gamepad') ? [toggle({ label: 'Gamepad', value: st.data.gamepad, note: 'the first connected pad: triggers are the pedals, the left stick steers, Start pauses', onChange: (v) => { st.update((d) => (d.gamepad = v)); this.o.onBindings?.() } })] : []),
         ...(this.allow('controls.map') ? [toggle({ label: 'Expand the map', value: st.data.mapExpand, note: 'left stick click and N fill the screen. Off until this is on — Esc, N, or the stick closes it', onChange: (v) => { st.update((d) => (d.mapExpand = v)); this.o.onBindings?.() } })] : []),
         ...(this.allow('controls.map') ? [toggle({ label: 'Map follows heading', value: st.data.mapHeading, note: 'ahead is up. Off keeps north at the top', onChange: (v) => { st.update((d) => (d.mapHeading = v)); this.o.onBindings?.() } })] : []),
-        ...(this.allow('controls.haptics') ? [slider({ label: 'Rumble', value: st.data.haptics, min: 0, max: 1, step: 0.1, unit: '%', note: 'bumps, grass and impacts, on a pad that can', onInput: (v) => { st.update((d) => (d.haptics = v)); this.o.onBindings?.() } })] : []),
+        ...(this.allow('controls.haptics') ? [slider({ label: 'Rumble', value: st.data.haptics, min: 0, max: 1, step: 0.1, percent: true, note: 'Bumps, grass and impacts, on a pad that can', onInput: (v) => { st.update((d) => (d.haptics = v)); this.o.onBindings?.() } })] : []),
       ]
       if (pad.length) {
         const g = group('Gamepad')
@@ -863,8 +873,10 @@ export class ViewerUI {
     document.body.classList.toggle('driving', driving)
   }
 
+  private lastPos = ''
+  /** called every frame, so it writes only what is new */
   setPos(text: string) {
-    this.posEl.textContent = text
+    if (text !== this.lastPos) this.posEl.textContent = this.lastPos = text
   }
 }
 

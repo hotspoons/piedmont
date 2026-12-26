@@ -34,20 +34,20 @@ page.on('pageerror', (e) => { errors.push(e.message.slice(0, 200)); console.log(
 await page.goto(UI, { waitUntil: 'domcontentloaded', timeout: 60000 })
 await page.waitForSelector('.seg', { timeout: 30000 })
 await page.click('.seg[data-value="splats"]')
-await page.waitForSelector('#panel button:has-text("New capture")', { timeout: 30000 })
-await page.click('#panel button:has-text("New capture")')
-await page.waitForSelector('#panel input[type=file]', { timeout: 20000 })
+await page.waitForSelector('[data-side="splats"] button:has-text("New capture")', { timeout: 30000 })
+await page.click('[data-side="splats"] button:has-text("New capture")')
+await page.waitForSelector('[data-side="splats"] input[type=file]', { timeout: 20000 })
 
-const chunkNote = await page.evaluate(() => [...document.querySelectorAll('#panel .panel-hint')].map((h) => h.textContent.trim()).find((t) => /Chunks of/.test(t)) ?? null)
-const captureId = await page.evaluate(() => document.querySelector('#panel .group-head span:last-child')?.textContent.trim() ?? null)
+const chunkNote = await page.evaluate(() => [...document.querySelectorAll('[data-side="splats"] .panel-hint')].map((h) => h.textContent.trim()).find((t) => /Chunks of/.test(t)) ?? null)
+const captureId = await page.evaluate(() => document.querySelector('[data-side="splats"] .group-head span:last-child')?.textContent.trim() ?? null)
 
 // upload both chapters through the panel
-await page.setInputFiles('#panel input[type=file]', files.map((f) => f.path))
-await page.waitForFunction(() => [...document.querySelectorAll('#panel .readout')].filter((r) => /done$/.test(r.textContent.trim())).length >= 2, null, { timeout: 120000 })
+await page.setInputFiles('[data-side="splats"] input[type=file]', files.map((f) => f.path))
+await page.waitForFunction(() => [...document.querySelectorAll('[data-side="splats"] .readout')].filter((r) => /done$/.test(r.textContent.trim())).length >= 2, null, { timeout: 120000 })
 await page.waitForTimeout(1500)
 
 // what the panel says, and what actually landed
-const chapters = await page.$$eval('#panel .readout', (rs) => rs.map((r) => r.textContent.trim()))
+const chapters = await page.$$eval('[data-side="splats"] .readout', (rs) => rs.map((r) => r.textContent.trim()))
 const onDisk = []
 for (const f of files) {
   const p = path.join(DATA, 'captures', captureId, 'video', 'max2-front', f.name)
@@ -57,16 +57,16 @@ for (const f of files) {
 
 // AND THE RESUME. Re-adding a finished chapter must be refused as already uploaded, not silently
 // re-sent — the same code path that carries on from a half-uploaded one.
-const before = await page.evaluate(() => document.querySelectorAll('#panel .readout').length)
-await page.setInputFiles('#panel input[type=file]', [files[0].path])
+const before = await page.evaluate(() => document.querySelectorAll('[data-side="splats"] .readout').length)
+await page.setInputFiles('[data-side="splats"] input[type=file]', [files[0].path])
 await page.waitForTimeout(3000)
-const resumeNote = await page.$$eval('#panel .readout', (rs) => rs.map((r) => r.textContent.trim()).filter((t) => /failed|already/.test(t)))
+const resumeNote = await page.$$eval('[data-side="splats"] .readout', (rs) => rs.map((r) => r.textContent.trim()).filter((t) => /failed|already/.test(t)))
 
 // and what the run would be
-await page.click('#panel button:has-text("Show what would run")')
+await page.click('[data-side="splats"] button:has-text("Show what would run")')
 await page.waitForTimeout(2500)
-const manifest = await page.evaluate(() => document.querySelector('#panel pre.manifest')?.textContent?.slice(0, 400) ?? null)
-const willUse = await page.evaluate(() => [...document.querySelectorAll('#panel .readout')].map((r) => r.textContent.trim()).find((t) => /^will use/.test(t)) ?? null)
+const manifest = await page.evaluate(() => document.querySelector('[data-side="splats"] pre.manifest')?.textContent?.slice(0, 400) ?? null)
+const willUse = await page.evaluate(() => [...document.querySelectorAll('[data-side="splats"] .readout')].map((r) => r.textContent.trim()).find((t) => /^will use/.test(t)) ?? null)
 
 console.log(JSON.stringify({ captureId, chunkNote, chapters: chapters.slice(0, 8), onDisk, resumeNote, willUse, manifestHead: manifest?.slice(0, 120) }, null, 1))
 await browser.close()

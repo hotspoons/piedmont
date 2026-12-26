@@ -17,6 +17,8 @@ import { mkdirSync } from 'node:fs'
 
 const slug = process.argv[2] ?? 'crofton-triangle'
 const PORT = process.env.PORT ?? '5198'
+// the game's page: '/' on the dev server, '/index.html' on the world editor's service
+const PAGE = process.env.PAGE ?? '/'
 const OUT = process.env.OUT ?? '/tmp/piedmont-finish'
 mkdirSync(OUT, { recursive: true })
 
@@ -92,10 +94,18 @@ const waitFinish = async () => {
 }
 
 /* ---- 1 · the run, driving: the screen is not up until the program finishes ---- */
-await p.goto(`http://127.0.0.1:${PORT}/#${slug}?lite=1&fresh=1&ui=game&level=finish-probe`, { waitUntil: 'domcontentloaded', timeout: 120000 })
+await p.goto(`http://127.0.0.1:${PORT}${PAGE}#${slug}?lite=1&fresh=1&ui=game&level=finish-probe`, { waitUntil: 'domcontentloaded', timeout: 120000 })
 await p.waitForFunction(() => !!window.piedmont?.site && !!window.piedmont?.game, null, { timeout: 600000 })
 ok('the screen is hidden while the run is on', !(await fin()).visible)
-const world = await p.evaluate(() => ({ calls: window.piedmont.renderer.info.render.calls, tris: window.piedmont.renderer.info.render.triangles }))
+// a frame is several passes and `info` keeps only the last one, so it is told to add them up for one frame
+const world = await p.evaluate(async () => {
+  const { info } = window.piedmont.renderer, frame = () => new Promise((r) => requestAnimationFrame(r))
+  const was = info.autoReset
+  await frame(); info.autoReset = false; info.reset(); await frame()
+  const out = { calls: info.render.calls, tris: info.render.triangles }
+  info.autoReset = was
+  return out
+})
 await p.waitForTimeout(3000)
 const worldMs = await frameMs(20)
 
@@ -157,7 +167,7 @@ await p.screenshot({ path: `${OUT}/finish-exit-menu.png`, timeout: 180000 })
 
 /* ---- 4 · show: 'character', from the menu's Restart ---- */
 js = program({ show: 'character' })
-await p.evaluate(() => window.piedmont.chrome.menu.stack.current.items.find((i) => i.label === 'Restart').onSelect())
+await p.click('.menu .item:has-text("Restart")'); await p.click('.menu .item:has-text("Restart now")')
 f = await waitFinish()
 ok("show: 'character' puts the figure on the turntable", f.show === 'character', f.show)
 ok('…and it is drawn', f.draws.calls >= 3, JSON.stringify(f.draws))

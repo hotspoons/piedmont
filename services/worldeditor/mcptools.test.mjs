@@ -322,3 +322,32 @@ test('run_bake passes refreshOsm only when asked', async () => {
   // the fake records the body only through extra.apiFetch; check the schema says what it does
   assert.match(tool('run_bake').inputSchema.properties.refreshOsm.description, /re-fetch/)
 })
+
+test('a world lands where the agent said: latitude first, and a swapped point is refused', async () => {
+  const sent = []
+  const { tool } = toolsFor(volume(), { apiFetch: async (method, p, body) => { sent.push([p, body]); return {} } })
+  const want = [{ lat: 39, lon: -76.7 }, { lat: 39.1, lon: -76.7 }, { lat: 39.1, lon: -76.6 }]
+  for (const boundary of [want, want.map((p) => [p.lat, p.lon])]) {
+    await tool('world_preview').run({ boundary })
+    await tool('world_create').run({ name: 'Crofton', boundary, spine: 'MD 3' })
+    assert.deepEqual(sent.at(-2)[1].boundary, want)
+    assert.deepEqual(sent.at(-1)[1].boundary, want)
+  }
+  assert.equal(sent.at(-1)[1].primary, 'MD 3', 'the main road goes under the name the route reads')
+  assert.ok(!('spine' in sent.at(-1)[1]))
+  await tool('world_create').run({ name: 'US 1', kind: 'route', refs: ['US 1'], primary: 'US 1', clip: [[39, -76.7]] })
+  assert.deepEqual(sent.at(-1)[1].clip, [[-76.7, 39]], 'a clip is stored longitude first')
+  const n = sent.length
+  assert.throws(() => tool('world_preview').run({ boundary: want.map((p) => [p.lon, p.lat]).map(([a, b]) => [a - 20, b]) }), /latitude first/)
+  assert.throws(() => tool('world_preview').run({ centre: { lat: 39 }, radius_m: 500 }), /not a point/)
+  assert.equal(sent.length, n, 'nothing was asked of the service')
+})
+
+test('the shape a tool sends is the one worlds.mjs builds a world from', async () => {
+  const { fromDraw } = await import('./worlds.mjs')
+  let world = null
+  const { tool } = toolsFor(volume(), { apiFetch: async (_m, _p, body) => { world = fromDraw(body); return {} } })
+  await tool('world_create').run({ name: 'Crofton', primary: 'MD 3', boundary: [[39, -76.7], [39.02, -76.7], [39.02, -76.68], [39, -76.68]] })
+  assert.ok(Math.abs(world.lat - 39.01) < 0.001 && Math.abs(world.lon + 76.69) < 0.001, `the centre is ${world.lat}, ${world.lon}`)
+  assert.deepEqual(world.boundary[0], [-76.7, 39])
+})

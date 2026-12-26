@@ -34,7 +34,7 @@ const TILE_STEP = Math.SQRT2
 const TILE_CACHE = 96
 
 const SIZE_KEY = 'piedmont-minimap-size'
-const MIN = 160
+const MIN = 130
 const DEFAULT = 240
 
 export class MiniMap {
@@ -136,9 +136,9 @@ export class MiniMap {
     this.el.id = 'minimap'
     this.canvas = document.createElement('canvas')
     this.ctx = this.canvas.getContext('2d')!
-    const locate = button({ icon: 'viewfinder-circle', variant: 'ghost', title: 'follow the car / camera again', onClick: () => { this.follow = true; this.draw(null) } })
+    const locate = button({ icon: 'viewfinder-circle', variant: 'ghost', title: 'Follow me again', onClick: () => { this.follow = true; this.draw(null) } })
     locate.classList.add('mm-locate')
-    this.expandBtn = button({ icon: 'arrows-pointing-out', variant: 'ghost', title: 'the whole screen — double-click the map to drive there', key: 'N', onClick: () => this.setExpanded(!this.expanded) })
+    this.expandBtn = button({ icon: 'arrows-pointing-out', variant: 'ghost', title: 'Full screen. Double-click the map to go there', key: 'N', onClick: () => this.setExpanded(!this.expanded) })
     this.expandBtn.classList.add('mm-expand')
     this.expandBtn.hidden = true
     // THE GRIP IS AT THE TOP-LEFT. The panel is pinned to the bottom-right corner of the screen,
@@ -147,7 +147,7 @@ export class MiniMap {
     // (Rich, 2026-09-26). This one is where the map's free corner actually is.
     this.grip = document.createElement('div')
     this.grip.className = 'mm-grip'
-    this.grip.title = 'drag to resize'
+    this.grip.title = 'Drag to resize'
     this.grip.addEventListener('pointerdown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -616,8 +616,8 @@ export class MiniMap {
     ctx.restore()
     this.edgeArrow(marker, W, H)
     // rim, north arrow, scale
-    ctx.strokeStyle = 'rgba(255,255,255,0.6)'
-    ctx.lineWidth = 1
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'
+    ctx.lineWidth = 1.5
     ctx.beginPath()
     if (!this.expanded && Math.abs(W - H) < 2) ctx.arc(W / 2, H / 2, W / 2 - 1, 0, Math.PI * 2)
     else ctx.roundRect(1, 1, W - 2, H - 2, this.expanded ? 0 : 11)
@@ -673,7 +673,7 @@ export class MiniMap {
       label.textContent = 'Close map'
       this.expandBtn.append(label)
     }
-    this.expandBtn.title = on ? 'close the map (N, Esc, or left stick)' : 'the whole screen (N) — double-click the map to drive there'
+    this.expandBtn.title = on ? 'Close the map (N, Esc or the left stick)' : 'Full screen (N). Double-click the map to go there'
     this.fit()
     this.draw(null)
   }

@@ -10,10 +10,9 @@
   flex-direction: column;
   gap: 4px;
   padding: 4px;
-  border: 1px solid var(--hud-line, var(--line-1));
-  border-radius: var(--r-2, 8px);
-  background: var(--hud-bg, var(--bg-1));
-  backdrop-filter: blur(8px);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--bg-1);
   box-shadow: var(--shadow-2);
   user-select: none;
 }
@@ -25,7 +24,7 @@
   height: 30px;
   padding: 0;
   border: 0;
-  border-radius: var(--r-1, 6px);
+  border-radius: var(--r1);
   background: transparent;
   color: var(--ink-2);
   cursor: pointer;

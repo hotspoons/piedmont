@@ -232,6 +232,28 @@ test('init makes a repository that commits the work and ignores the cache', asyn
   assert.ok(!files.includes('.git-credentials'))
 })
 
+test('no key or token on the volume is ever committed, and an older repository is put right', async () => {
+  const { root, put } = volume()
+  const secrets = ['.git-ssh-key', '.platform-credential', '.logo-dev-key', 'settings.json', 'agent/mcp-token.json']
+  put('worlds/a.json', 10)
+  for (const s of secrets) put(s, 20)
+  put('sites/a/zones.json', 10)
+  const repo = new GitRepo(root)
+  await repo.init({})
+  // as an older version left it: its ignore file did not know these, and they were committed
+  writeFileSync(path.join(root, '.gitignore'), 'cache/\nsites/**\n!sites/*/\n!sites/*/tuning.json\n# mine\nscratch/\n')
+  execFileSync('git', ['-C', root, 'add', '-A'])
+  execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'old'])
+  put('worlds/b.json', 10)
+  await repo.commit('new')
+  const files = execFileSync('git', ['-C', root, 'ls-files'], { encoding: 'utf8' }).trim().split('\n')
+  for (const s of secrets) assert.ok(!files.includes(s), `${s} is tracked`)
+  assert.ok(files.includes('sites/a/zones.json'), 'authored files the old list forgot')
+  assert.ok(files.includes('worlds/b.json'))
+  const ig = readFileSync(path.join(root, '.gitignore'), 'utf8')
+  assert.ok(ig.includes('scratch/'), 'a line a person added was lost')
+})
+
 test('committing twice with nothing changed does nothing rather than making an empty commit', async () => {
   const { root, put } = volume()
   put('worlds/a.json', 10)

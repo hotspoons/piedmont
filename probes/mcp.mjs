@@ -11,6 +11,7 @@
 //
 //   node probes/mcp.mjs
 import { chromium } from 'playwright'
+import { editorToken, signIn } from './editor-token.mjs'
 
 const PORT = process.env.PORT ?? '5185'
 const SVC = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
@@ -22,8 +23,10 @@ const fail = []
 const say = (k, v) => console.log(`${k.padEnd(26)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
 
 const cfg = await fetch(`${SVC}/api/agent/mcp/config`).then((r) => r.json())
-const token = cfg.auth?.token
-if (!token) fail.push('the service minted no token')
+if (cfg.auth?.token) fail.push('the service gave its token to a caller who did not have it')
+const token = editorToken()
+if (!token) fail.push('no MCP token to be had; set PIEDMONT_EDITOR_MCP_TOKEN')
+await signIn(page.context(), `http://localhost:${PORT}`)
 
 /** One MCP call, from outside the browser entirely. */
 async function mcp(method, params, auth = token) {
@@ -55,7 +58,7 @@ const pane = await page.evaluate(() => {
   const text = root.textContent
   return {
     url: /\/api\/agent\/mcp/.test(text),
-    token: /aat_/.test(text),
+    token: !!root.querySelector('.secret input')?.value,
     config: /mcpServers/.test(text),
     status: (root.querySelector('.mcp-status, .dot')?.parentElement?.textContent ?? '').trim().slice(0, 40),
     saidNoService: /did not answer/i.test(text),
