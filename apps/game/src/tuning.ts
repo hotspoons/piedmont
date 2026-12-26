@@ -338,8 +338,10 @@ export let TRAFFIC_SIM_REACH_FADE = 40
  * a dynamic body plus a 130k-vertex mesh drawn at full detail, so a pile of hundreds was 13 fps.
  */
 export let TRAFFIC_WRECKS_MAX = 40
-/** parked cars knocked out of their places at once (game/traffic/loosecars.ts); past this the furthest is parked again */
-export let PARKED_LOOSE_MAX = 40
+/** wrecks of parked cars lying about at once (game/traffic/loosecars.ts); past this the furthest is towed, and its place stays empty */
+export let PARKED_LOOSE_MAX = 80
+/** a parked car is in its place again once the player is this far from it (m) */
+export let PARKED_RETURN_M = 600
 /**
  * DENTS ARE MEMORY. A dented traffic car carries a private copy of its geometry — three copies of
  * its vertices plus GPU buffers, ~6-8 MB for a 130k-vertex reconstruction — and on a 4000-car
@@ -1910,6 +1912,9 @@ export let OVERPASS_COVER_M = 1.0
 /** how far the elevated-deck colliders reach from the eye, and how far it moves before they rebuild */
 export let DECK_RADIUS_M = 170
 export let DECK_REFRESH_M = 55
+/** how far round the car kerbs and islands are something to drive over (m; 0: nowhere), and its travel between looks */
+export let CLIMB_RADIUS_M = 90
+export let CLIMB_REFRESH_M = 24
 /**
  * How high `groundUnder` starts its ray, metres.
  *
@@ -2652,7 +2657,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TRAFFIC_SIM_REACH_SPEED', () => TRAFFIC_SIM_REACH_SPEED, (v) => (TRAFFIC_SIM_REACH_SPEED = v), [5, 200], 5, 'eye speed (m/s) at which the reach bias is fully in'),
           tune('TRAFFIC_RESPAWN_M', () => TRAFFIC_RESPAWN_M, (v) => (TRAFFIC_RESPAWN_M = v), [50, 1000], 10, 'a car that ran off its road comes back at least this far away'),
           tune('TRAFFIC_WRECKS_MAX', () => TRAFFIC_WRECKS_MAX, (v) => (TRAFFIC_WRECKS_MAX = v), [1, 400], 1, 'loose wrecks at once; the oldest is recycled into traffic'),
-          tune('PARKED_LOOSE_MAX', () => PARKED_LOOSE_MAX, (v) => (PARKED_LOOSE_MAX = v), [1, 200], 1, 'parked cars rammed or blown out of their places at once; past this the furthest goes back'),
+          tune('PARKED_LOOSE_MAX', () => PARKED_LOOSE_MAX, (v) => (PARKED_LOOSE_MAX = v), [1, 200], 1, 'wrecks of parked cars at once; past this the furthest is towed away'),
+          tune('PARKED_RETURN_M', () => PARKED_RETURN_M, (v) => (PARKED_RETURN_M = v), [100, 3000], 50, 'a parked car you wrecked is back in its place once you are this far away (m)'),
           tune('TRAFFIC_DENTS_MAX', () => TRAFFIC_DENTS_MAX, (v) => (TRAFFIC_DENTS_MAX = v), [0, 400], 1, 'dented cars at once (each holds its own copy of the mesh); the farthest are straightened'),
           tune('TRAFFIC_DENTS_KEEP_M', () => TRAFFIC_DENTS_KEEP_M, (v) => (TRAFFIC_DENTS_KEEP_M = v), [50, 3000], 50, 'a dent farther than this from the eye is released'),
         ],
@@ -3146,6 +3152,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('OVERPASS_COVER_M', () => OVERPASS_COVER_M, (v) => (OVERPASS_COVER_M = v), [0, 6], 0.25, 'lateral slack (m) for the edgeLevels QA view'),
           tune('DECK_RADIUS_M', () => DECK_RADIUS_M, (v) => (DECK_RADIUS_M = v), [64, 500], 10, 'how far the elevated-deck colliders reach'),
           tune('DECK_REFRESH_M', () => DECK_REFRESH_M, (v) => (DECK_REFRESH_M = v), [10, 200], 5, 'eye travel before the deck colliders rebuild'),
+          tune('CLIMB_RADIUS_M', () => CLIMB_RADIUS_M, (v) => (CLIMB_RADIUS_M = v), [0, 200], 10, 'kerbs and islands are solid to the wheels this far out (m); 0 = nowhere'),
+          tune('CLIMB_REFRESH_M', () => CLIMB_REFRESH_M, (v) => (CLIMB_REFRESH_M = v), [5, 80], 1, 'travel before the kerbs round the car are looked up again (m)'),
         ],
       },
       {

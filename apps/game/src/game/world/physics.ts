@@ -540,6 +540,36 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   }
 
   /*
+   * KERBS, for the wheels only: `track` is the layer a chassis does not meet (engine/physics/layers.ts), and
+   * a bumper clears a kerb. A cell comes back under a new key when more has been laid in it; the old one goes
+   * a step after the new one stands, since a collider is invisible to a wheel's ray until the world has stepped.
+   */
+  const climbCols = new Map<string, NonNullable<ReturnType<typeof addSurface>>>()
+  let climbsAt = { x: Infinity, z: Infinity }, climbsSeen = -1, climbsOld: string[] = [], climbsWait = 0
+  function refreshClimbs(x: number, z: number) {
+    for (const k of climbsOld) {
+      const body = climbCols.get(k)?.parent()
+      if (body) phys.world.removeRigidBody(body)
+      climbCols.delete(k)
+    }
+    climbsOld = []
+    // while streets are being laid the version changes every few frames: a quarter of a second is soon enough
+    const more = site.climbVersion() !== climbsSeen && ++climbsWait > 15
+    if (!more && Math.hypot(x - climbsAt.x, z - climbsAt.z) < T.CLIMB_REFRESH_M) return
+    climbsAt = { x, z }
+    climbsSeen = site.climbVersion()
+    climbsWait = 0
+    const want = new Set<string>()
+    for (const c of T.CLIMB_RADIUS_M > 0 ? site.climbsNear(x, z, T.CLIMB_RADIUS_M) : []) {
+      want.add(c.key)
+      if (climbCols.has(c.key)) continue
+      const col = addSurface(phys, c.positions, c.indices, { friction: T.PHYS_GROUND_FRICTION, layer: 'track', flags: 0 })
+      if (col) climbCols.set(c.key, col)
+    }
+    climbsOld = [...climbCols.keys()].filter((k) => !want.has(k))
+  }
+
+  /*
    * THE TOUCH THAT BREAKS A SOFT ONE. Whatever dynamic body reaches a soft breakable breaks it
    * with the momentum a thing of the breakable's mass would take from it — enough to fly, not
    * enough to slow a car — and from then on it is solid and loose.
@@ -920,6 +950,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       refreshProps(eye.x, eye.z)
       const t3 = performance.now()
       refreshDecks(eye.x, eye.z)
+      refreshClimbs(eye.x, eye.z)
       const t4 = performance.now()
       buildMs = terrain.stats.built ? t1 - t0 : 0
       phys.step(dt)

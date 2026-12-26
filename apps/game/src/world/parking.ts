@@ -19,6 +19,7 @@ import { layoutLotSteps } from './parkinglayout'
 import { nearIndex } from './planindex'
 import { drain } from './budget'
 import { buildParkedCars, type ParkedSpot } from './parkedcars'
+import type { Climbs } from './climb'
 import { buildLotLamps, planLotLamps, type LotLamp } from './lotlamps'
 import type { Lamp } from '../visuals/lightgrid'
 import * as T from '../tuning'
@@ -303,6 +304,8 @@ export function* buildParkingSteps(
   carriagewayDistance: (x: number, z: number) => number = edgeDistance,
   /** is there a building within `pad` metres? the accessible bays go by the door */
   nearBuilding: (x: number, z: number, pad: number) => boolean = () => false,
+  /** where the wheels learn of its islands and wheel stops */
+  climbs?: Climbs,
 ): Generator<void, ParkingResult> {
   const group = new THREE.Group()
   group.name = 'parking'
@@ -516,6 +519,7 @@ export function* buildParkingSteps(
       const v = D / 2 - 0.65, pts = [[-0.85, -0.08], [0.85, -0.08], [0.85, 0.08], [-0.85, 0.08]].map(([u, w]): Pt => [b.x + plan.ux * u + b.dx * (v + w), b.z + plan.uz * u + b.dz * (v + w)])
       const o = outward(pts)
       slab(solid, o, o.map(([x, z]) => yAt(x, z)), 0.11, CONCRETE)
+      climbs?.block(`stop:${b.x.toFixed(1)},${b.z.toFixed(1)}`, o, o.map(([x, z]) => yAt(x, z)), 0.11)
       counts.stops++
     }
     yield
@@ -535,6 +539,7 @@ export function* buildParkingSteps(
       }
       const kerb = ring(s.a, s.b), bed = ring(s.a - KERB_W, s.b - KERB_W)
       slab(solid, kerb, kerb.map(([x, z]) => yAt(x, z)), KERB_H, CONCRETE)
+      climbs?.block(`isle:${s.x.toFixed(1)},${s.z.toFixed(1)}`, kerb, kerb.map(([x, z]) => yAt(x, z)), KERB_H)
       slab(solid, bed, bed.map(([x, z]) => yAt(x, z)), KERB_H + 0.015, MULCH)
       counts.islands++
       const h = hash01(`isle:${s.x.toFixed(1)},${s.z.toFixed(1)}`)

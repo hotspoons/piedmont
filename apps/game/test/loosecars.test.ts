@@ -35,7 +35,7 @@ const all = () => { const l: ParkedCar[] = []; parkedWithin(40, 0, 1000, (c) => 
 
 let scene: THREE.Group
 beforeEach(() => { scene?.clear(); scene = new THREE.Group(); scene.add(buildParkedCars(spots())!) })
-afterEach(() => { for (const s of spots(50)) returnParked(s) })
+afterEach(() => { for (const s of spots(120)) returnParked(s) })
 
 describe('a car leaves its place', () => {
   it('at every distance it is drawn at, its shade too, and nobody beside it', () => {
@@ -132,16 +132,19 @@ describe('hitting one', () => {
     expect(-f.bodies[0].v[2]).toBeGreaterThan(15)
     l.dispose()
   })
-  it('puts the furthest back when there are more than the street can carry', () => {
+  it('leaves its place empty while the player is about, however many there are, and is back when they have gone', () => {
     scene.clear()
-    scene.add(buildParkedCars(spots(50))!)
+    scene.add(buildParkedCars(spots(120))!)
     const f = fake(), l = new LooseCars(f.physics)
-    l.blast({ x: 175, y: 1, z: 0 }, 2000, 60)
-    expect(l.count).toBe(50)
-    l.tick(0.016, EYE, [], 0)
-    expect(l.count).toBe(40)
-    expect(all().map((c) => c.spot.x)).toEqual(spots(50).slice(40).map((p) => p.x))
+    l.blast({ x: 420, y: 1, z: 0 }, 4000, 60)
+    expect(l.count).toBe(120)
+    // more wrecks than a street carries: the furthest are towed, and nobody parks where they stood
+    for (let i = 0; i < 200; i++) l.tick(0.016, { x: 420, y: 2, z: 0 }, [], 0)
+    expect(l.count).toBe(80)
+    expect(all()).toHaveLength(0)
+    l.tick(0.016, { x: 420, y: 2, z: 5000 }, [], 0)
+    expect(l.count).toBe(0)
+    expect(all()).toHaveLength(120)
     l.dispose()
-    expect(all()).toHaveLength(50)
   })
 })

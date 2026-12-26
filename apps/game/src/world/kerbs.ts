@@ -13,6 +13,7 @@ import { FLAG } from '../visuals/flags'
 import { hash01 } from '../visuals/pavement'
 import { Pour } from './pour'
 import type { Budget } from './budget'
+import { rollUp, type Climbs } from './climb'
 import * as T from '../tuning'
 
 /** what the ground just outside an edge says */
@@ -52,6 +53,8 @@ export interface KerbOpts {
   corner?: number
   /** told of every corner poured, so nothing grows through it */
   cover?: CornerCover
+  /** where the wheels learn of it (climb.ts) */
+  climbs?: Climbs
 }
 
 type P2 = [number, number]
@@ -127,6 +130,14 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
     foot[1] = lie(foot[0], foot[2], own) + 0.042
     return [foot, p(0, 0.038), p(0.02, h), p(0.17, h), p(0.2, h - 0.012), p(0.75, -0.03)]
   }
+  /** the same section as a wheel rides it: up round the lip from the pan, over, and down the lawn behind */
+  const climb = (row: number[][]): number[][] => {
+    const lip = row[2], back = row[4], l = Math.hypot(back[0] - lip[0], back[2] - lip[2]) || 1, mx = (back[0] - lip[0]) / l, mz = (back[2] - lip[2]) / l
+    const base = row[1][1] - 0.038, end = row[5]
+    return [...rollUp(Math.max(0.02, lip[1] - base)).map(([d, up]) => [lip[0] - mx * d, base + up, lip[2] - mz * d]), row[3], end, [end[0] + mx * 0.4, end[1] - 0.12, end[2] + mz * 0.4]]
+  }
+  /** drawn clear of the ground, where two roads' heights disagree: nothing for a wheel to meet */
+  const hangs = (row: number[][]): boolean => { const g = o.ground?.(row[2][0], row[2][2]); return g !== null && g !== undefined && row[1][1] - g > 0.25 }
   const sweep = (a: number[][], b: number[][], sa: number, sb: number, say: KerbSay) => {
     const h = say === 'drop' ? 0.035 : o.height
     const w = [0, PAN(), PAN() + h, PAN() + h + 0.15, PAN() + h + 0.18, PAN() + h + 0.75]
@@ -134,6 +145,7 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
       const f = k === 4 ? FLAG.turf : FLAG.kerb
       pour.face([a[k], b[k], b[k + 1], a[k + 1]], [[w[k], sa, f], [w[k], sb, f], [w[k + 1], sb, f], [w[k + 1], sa, f]])
     }
+    if (o.climbs && say === 'kerb' && !hangs(a) && !hangs(b)) o.climbs.strip(o.id, climb(a), climb(b))
   }
   for (const side of [-1, 1]) {
     const halfAt = typeof half === 'number' ? () => half : half

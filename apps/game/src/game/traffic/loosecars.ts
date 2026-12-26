@@ -15,7 +15,7 @@
 import * as THREE from 'three'
 import type { Impact } from '@apex/engine/physics/world'
 import * as T from '../../tuning'
-import { parkedAt, parkedWithin, returnParked, setBeside, stand, takeParked, type ParkedCar } from '../../world/parkedcars'
+import { parkedAt, parkedWithin, returnParked, setBeside, stand, takeParked, type ParkedCar, type ParkedSpot } from '../../world/parkedcars'
 import { dentObject, releaseObject } from '../vehicle/dents'
 import type { TrafficBody, WorldPhysics } from '../world/physics'
 import { classifyImpact, fromBody } from './contact'
@@ -81,6 +81,8 @@ export class LooseCars {
   private hitFns = new Set<(ev: TrafficHitEvent) => void>()
   private crashFns = new Set<(ev: TrafficCrashEvent) => void>()
   private dented = new Set<Loose>()
+  /** places whose wreck has been towed: empty until the player has gone */
+  private towed = new Set<ParkedSpot>()
   private q = new THREE.Quaternion()
   private m = new THREE.Matrix4()
   private e = new THREE.Euler()
@@ -132,11 +134,16 @@ export class LooseCars {
         if (Math.hypot(v.vx, v.vz) > 0.5) this.reach({ x: p.x, y: p.y + 0.6, z: p.z, vx: v.vx, vz: v.vz, r: 1.6 }, ahead)
       }
     }
-    // the one furthest off goes back to its place: a street is not empty for ever, and a pile is bounded
+    // NOBODY IS PARKED AGAIN WHILE YOU ARE ABOUT. The cap used to put the furthest one back in its bay, so a
+    // blast in a full lot refilled it on the spot (Rich, 2026-12-26). Past the cap a wreck is towed and its
+    // place stays empty; the place fills once the player has gone.
+    const away = (p: V3) => Math.hypot(p.x - eye.x, p.z - eye.z) > T.PARKED_RETURN_M
+    for (const l of [...this.list]) if (l.mesh && away(l.car.spot) && away(l.mesh.position)) this.putBack(l)
+    for (const spot of [...this.towed]) if (away(spot)) { this.towed.delete(spot); this.refill(spot) }
     for (let n = this.count - Math.max(1, Math.round(T.PARKED_LOOSE_MAX)); n > 0; n--) {
       let far: Loose | null = null, best = -1
       for (const l of this.list) if (l.mesh) { const d = Math.hypot(l.mesh.position.x - eye.x, l.mesh.position.z - eye.z); if (d > best) { best = d; far = l } }
-      if (far) this.putBack(far)
+      if (far) { this.tow(far); this.towed.add(far.car.spot) }
     }
   }
 
@@ -192,14 +199,17 @@ export class LooseCars {
     this.physics.setPropSolid(l.car.mesh, l.car.slot, true)
     this.stats.missed++
   }
-  private putBack(l: Loose): void {
+  private tow(l: Loose): void {
     this.drop(l)
     this.dented.delete(l)
     if (l.mesh) { releaseObject(l.mesh); l.mesh.removeFromParent() }
-    const car = returnParked(l.car.spot)
+  }
+  private refill(spot: ParkedSpot): void {
+    const car = returnParked(spot)
     if (car) this.physics.setPropSolid(car.mesh, car.slot, true)
     this.stats.returned++
   }
+  private putBack(l: Loose): void { this.tow(l); this.refill(l.car.spot) }
 
   private dent(l: Loose, im: Impact, other: boolean): void {
     if (dentObject(this.loosen(l), im, other)) this.dented.add(l)
@@ -301,6 +311,8 @@ export class LooseCars {
   dispose(): void {
     this.off()
     for (const l of [...this.list]) if (l.mesh) this.putBack(l); else this.disarm(l)
+    for (const spot of this.towed) this.refill(spot)
+    this.towed.clear()
     this.group.removeFromParent()
   }
 }

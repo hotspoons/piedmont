@@ -64,6 +64,7 @@ import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCro
 import { Channels } from './channels'
 import { buildParkingSteps, parkingCover } from './parking'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
+import { Climbs, type ClimbPart } from './climb'
 import { buildTreePitsSteps } from './treepits'
 import { buildRoadside, type RoadsideEnv } from './roadside'
 import { loadStreetFacts } from './streetfacts'
@@ -278,6 +279,9 @@ export interface Site {
    * y north, z up), keyed by carriageway — the deck colliders for `physGroundAt`'s omitted levels.
    */
   decksNear: (x: number, z: number, r: number) => { key: string; positions: Float32Array; indices: Uint32Array }[]
+  /** the kerbs, planted islands and wheel stops near a point, as wheels climb them (climb.ts); `climbVersion` goes up when more are laid */
+  climbsNear: (x: number, z: number, r: number) => ClimbPart[]
+  climbVersion: () => number
   /** signed distance to the nearest pavement edge (negative on the pavement) */
   edgeDistance: (x: number, z: number) => number
   /** what the grass generator is told at world (x, z): -1 on pavement, a lot, a walk or air-photo paving; else metres from the nearest road. For probes. */
@@ -2212,6 +2216,7 @@ if (uLodOn > 0.5) {
   // the elevated carriageways near a point, as drivable trimesh ribbons in the site frame (x east,
   // y north, z up) — the deck colliders that keep a car on a bridge whose ground fell to the road
   // below it. Built once per carriageway and cached.
+  const climbs = new Climbs()
   let decksNearOut: (x: number, z: number, r: number) => { key: string; positions: Float32Array; indices: Uint32Array }[] = () => []
   /** run every road arrival that comes near a circle, before something is built against those roads */
   let settleWorld: (x: number, z: number, r: number, budget: Budget) => Promise<void> = async () => {}
@@ -3198,7 +3203,7 @@ if (uLodOn > 0.5) {
       return {
       id, skip, surface: drape ? (x, z, own) => drape.at(x, z, own).y : undefined, height: urban ? 0.15 : T.KERB_H, lawn: !urban,
       ground: (x, z) => gradedHeight(x, z),
-      who, corner: urban ? 0 : T.KERB_CORNER_R, cover: cornerCover,
+      who, corner: urban ? 0 : T.KERB_CORNER_R, cover: cornerCover, climbs,
       kerbed: (w) => (w === 0 ? urbanSpine || isKerbed(manifest.spine.segments[0]?.tags?.highway) : !!branchAts[w - branchWho0]?.kerbed),
       probe: (x, z) => edgeDistance(x, z),
       // a walk ON BOTH SIDES of the kerb line goes over it; one only outside runs along it
@@ -5047,7 +5052,7 @@ if (uLodOn > 0.5) {
     mapTrees?.(m.street ?? [])
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, kerbDistance, yieldFn))
-    const parkingG = await wrap('street: parking', () => paced(buildParkingSteps(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad)), yieldFn))
+    const parkingG = await wrap('street: parking', () => paced(buildParkingSteps(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad), climbs), yieldFn))
     const rims = parkingG.group.children.filter((o) => o.name === 'parking:surface').map((o) => (o as THREE.Mesh).geometry)
     const bank = rims.length ? await paced(bankGeometrySteps(rims, besideAt, (x, z) => edgeDistanceWorld(x, z) < -0.2), yieldFn) : null
     if (bank) parkingG.group.add(bankMesh(bank))
@@ -5548,6 +5553,8 @@ if (uLodOn > 0.5) {
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     decksNear: (x, z, r) => decksNearOut(x, z, r),
+    climbsNear: (x, z, r) => climbs.near(x, z, r),
+    climbVersion: () => climbs.version,
     edgeDistance: edgeDistanceWorld,
     setSplatMask: (u) => {
       let n = 0
