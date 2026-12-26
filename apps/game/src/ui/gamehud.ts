@@ -1,15 +1,11 @@
-// The game's widget in the lower-left corner: the objective, the last few things the game said,
-// the waypoint arrow, and a stylised readout of what the car is doing.
+// The game's HUD in the lower-left corner: the objective, the last few things the game said, the
+// waypoint arrow, and what the car is doing.
 //
-// Rich, 2026-09-30: game mode hides the status listing in the bar and "instead adds to the widget
-// in the lower left corner for objective findings and include a nicer stylized version of the
-// speed, heading, road, elevation, and maybe the gear and engine speed too when driving."
+// A dashboard for a player glancing at it. The speed is big and its unit small; the gear and the
+// rev line sit against it; one quiet line under them says which way, which road and how high.
 //
-// The bar's readout was a line of text for a developer reading numbers; this is a dashboard for a
-// player glancing at it. The speed is big and the unit is small; the gear sits beside a rev bar
-// that turns red at the redline; the heading is a compass point with the degrees under it; the
-// road name is the line you would read off a sign. Every value is written only when it changes,
-// because this runs every frame and a DOM write a frame per field is a layout a frame.
+// This runs every frame, so every value is written only when it changes, and the rev line moves by
+// `transform`, which costs no layout. Nothing here reads a size or a position back.
 //
 // It has no idea what a race or a program is: `main.ts` hands it an objective and a telemetry
 // record and it draws them. `HudPart` from gamepolicy.ts is what a program switches off.
@@ -69,6 +65,8 @@ export class GameHud {
   private gearNum = el('span', 'gh-gear-num mono', 'N')
   private revBar = el('div', 'gh-rev')
   private revFill = el('div', 'gh-rev-fill')
+  /** which way, which road, how high */
+  private where = el('div', 'gh-where')
   private headingEl = el('div', 'gh-heading')
   private headingPt = el('span', 'gh-heading-pt', '—')
   private headingDeg = el('span', 'gh-heading-deg mono', '')
@@ -88,9 +86,13 @@ export class GameHud {
     this.list.hidden = true
     this.speedEl.append(this.speedNum, this.speedUnit)
     this.revBar.append(this.revFill)
-    this.gearEl.append(this.gearNum, this.revBar)
+    this.gearEl.append(this.gearNum)
     this.headingEl.append(this.headingPt, this.headingDeg)
-    this.telemetry.append(this.craftEl, this.speedEl, this.gearEl, this.headingEl, this.roadEl, this.elevEl, this.tagsEl)
+    this.where.append(this.headingEl, this.roadEl, this.elevEl)
+    this.telemetry.append(this.craftEl, this.speedEl, this.gearEl, this.revBar, this.where, this.tagsEl)
+    // the objective changes rarely and matters when it does
+    this.objective.setAttribute('role', 'status')
+    this.telemetry.setAttribute('aria-hidden', 'true')
     this.root.append(this.objective, this.waypointSlot, this.telemetry)
     this.root.hidden = true
     this.objective.hidden = true
@@ -110,7 +112,7 @@ export class GameHud {
   setParts(parts: Record<HudPart, boolean>): void {
     this.parts = { ...parts }
     this.speedEl.hidden = !parts.speed
-    this.gearEl.hidden = !parts.gear
+    this.gearEl.hidden = this.revBar.hidden = !parts.gear
     this.headingEl.hidden = !parts.heading
     this.roadEl.hidden = !parts.road
     this.elevEl.hidden = !parts.elevation
@@ -136,7 +138,10 @@ export class GameHud {
     this.list.hidden = !items.length
     if (items.length && this.parts.objectives) this.objective.hidden = false
     else if (!items.length && !this.last.goal && !this.last.score && this.notes.childElementCount === 0) this.objective.hidden = true
-    this.dodge()
+  }
+
+  private hide(node: HTMLElement, on: boolean): void {
+    if (node.hidden !== on) node.hidden = on
   }
 
   private write(key: string, node: HTMLElement, text: string): void {
@@ -156,25 +161,27 @@ export class GameHud {
     this.write('speed', this.speedNum, String(Math.round(v)))
     this.write('unit', this.speedUnit, t.units === 'kmh' ? 'km/h' : 'mph')
     this.write('craft', this.craftEl, t.craft ?? '')
-    this.craftEl.hidden = !t.craft
+    this.hide(this.craftEl, !t.craft)
     if (t.gear === null) {
-      this.gearEl.hidden = true
+      this.hide(this.gearEl, true)
+      this.hide(this.revBar, true)
     } else {
-      this.gearEl.hidden = !this.parts.gear
+      this.hide(this.gearEl, !this.parts.gear)
+      this.hide(this.revBar, !this.parts.gear || t.rpm === null)
       this.write('gear', this.gearNum, t.speed < -0.3 ? 'R' : t.gear > 0 ? String(t.gear) : 'N')
       const rl = t.redline && t.redline > 0 ? t.redline : 1
       const f = Math.max(0, Math.min(1, (t.rpm ?? 0) / rl))
       const pct = `${Math.round(f * 100)}%`
       if (this.last.rev !== pct) {
         this.last.rev = pct
-        this.revFill.style.width = pct
+        this.revFill.style.transform = `scaleX(${Math.round(f * 100) / 100})`
         this.revFill.classList.toggle('hot', f > 0.9)
       }
     }
     if (t.heading === null) {
-      this.headingEl.hidden = true
+      this.hide(this.headingEl, true)
     } else {
-      this.headingEl.hidden = !this.parts.heading
+      this.hide(this.headingEl, !this.parts.heading)
       const brg = ((t.heading % 360) + 360) % 360
       this.write('pt', this.headingPt, COMPASS[Math.round(brg / 22.5) % 16])
       this.write('deg', this.headingDeg, `${String(Math.round(brg)).padStart(3, '0')}°`)
@@ -204,14 +211,13 @@ export class GameHud {
     this.write('goal', this.goal, o.goal)
     this.write('score', this.score, o.score ? (o.scoreText ?? `${o.score.toLocaleString()} pts`) : '')
     this.write('race', this.race, o.race ?? '')
-    const oc = o.outcome ? (o.outcome === 'win' ? 'WIN' : o.outcome === 'lose' ? 'LOSE' : 'ABANDONED') : ''
+    const oc = o.outcome ? (o.outcome === 'win' ? 'You win' : o.outcome === 'lose' ? 'You lose' : 'Abandoned') : ''
     if (this.last.outcome !== oc) {
       this.last.outcome = oc
       this.outcome.textContent = oc
       this.outcome.className = `gh-outcome${o.outcome ? ` ${o.outcome}` : ''}`
     }
-    this.objective.hidden = !this.parts.objectives
-    this.dodge()
+    this.hide(this.objective, !this.parts.objectives)
   }
 
   /** something the game said: kept for a while under the goal, newest at the bottom */
@@ -228,7 +234,6 @@ export class GameHud {
       }, 600)
     }, ms)
     this.noteTimers.push(t)
-    this.dodge()
   }
 
   /** Sit above the attribution block while its list is open; otherwise a hand off the corner. */

@@ -56,6 +56,7 @@ export const SETTING_CONTROLS = {
   'display.style': 'the style (realistic, fantasy, …)',
   'display.relief': 'terrain exaggeration',
   'display.trees': 'which trees to draw',
+  'display.time': 'the time of day in the Escape menu',
   'display.weather': 'the weather selector',
   'display.perf': 'the performance stats panel toggle',
   'display.aa': 'anti-aliasing',

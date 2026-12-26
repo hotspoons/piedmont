@@ -9,9 +9,16 @@
 // The engine component stays where it is, untouched, for the games that use it.
 import { TUNE_TABS } from '../tuning'
 import type { TuneKey } from '@apex/engine/app/TunePanel'
-import { Dialog, Tabs, button, toast, type Tab } from './shell'
-import { bodyOf, group, slider } from './controls'
+import { Dialog, Tabs, button, confirm, el, toast, type Tab } from './shell'
+import { bodyOf, emptyState, group, segmented, sentence, slider } from './controls'
+import { icon } from './icons'
+import { knobMatches, knobName } from './knobname'
 import { buildPresetPanel, type PresetPanelOpts } from './presetpanel'
+
+const TAB_LABELS: Record<string, string> = { lod: 'Detail' }
+const tabLabel = (name: string) => TAB_LABELS[name] ?? name.charAt(0).toUpperCase() + name.slice(1)
+/** results drawn at once; past this the words typed are not narrow enough to help anybody */
+const MOST = 80
 
 const storeKey = (tab: string) => `piedmont-${tab}.tune.v1`
 
@@ -48,10 +55,16 @@ export class TuneUI {
   private tabs: Tabs
   /** every key by name, so a reset or a paste can find one without walking the tabs */
   private keys = new Map<string, TuneKey>()
-  /** the live range inputs, so a programmatic set redraws the control */
-  private redraw = new Map<string, () => void>()
   /** move a control to an exact value without re-entering its own input handler; see `setExact` */
   private sync = new Map<string, (v: number) => void>()
+  /** the same for the copies of a knob in the search results */
+  private found = new Map<string, (v: number) => void>()
+  private tabOf = new Map<string, string>()
+  private query = ''
+  private onlyChanged = false
+  private search = el('input', 'search-input')
+  private results = el('div', 'tune-results')
+  private changedBtn: HTMLElement | null = null
   /** each rendered section, so the changed dot can be kept in step with its knobs */
   private groups: { el: HTMLElement; keys: TuneKey[] }[] = []
   /** every knob this browser has moved or explicitly reset — a site file does not override these */
@@ -61,12 +74,12 @@ export class TuneUI {
 
   constructor(o: TuneUIOpts) {
     this.o = o
-    for (const t of TUNE_TABS) for (const s of t.sections) for (const k of s.keys) this.keys.set(k.name, k)
+    for (const t of TUNE_TABS) for (const s of t.sections) for (const k of s.keys) { this.keys.set(k.name, k); this.tabOf.set(k.name, t.name) }
     this.restore()
 
     const tabs: Tab[] = TUNE_TABS.map((tab) => ({
       id: tab.name,
-      label: tab.name,
+      label: tabLabel(tab.name),
       build: (host) => {
         for (const sec of tab.sections) {
           // A section that does not apply right now is not built at all — the car tab is the
@@ -79,14 +92,15 @@ export class TuneUI {
           const reset = button({
             icon: 'arrow-uturn-left',
             variant: 'ghost',
-            title: `put ${sec.title} back to the code defaults`,
-            onClick: () => this.resetSection(tab.name, sec),
+            small: true,
+            title: `Put ${sec.title} back`,
+            onClick: () => this.resetSection(sec),
           })
           // A section says whether it starts shut; where it does not, length decides. The length
           // rule alone put `weather` and `intersections` away purely because they are long, which
           // is not a reason (Rich, 2026-09-27) — it is the sections nobody touches that should be
           // shut, and only the section itself knows which those are.
-          const g = group(sec.title, { collapsed: sec.collapsed ?? sec.keys.length > 12, actions: [reset] })
+          const g = group(sec.title.charAt(0).toUpperCase() + sec.title.slice(1), { collapsed: sec.collapsed ?? sec.keys.length > 12, actions: [reset] })
           const body = bodyOf(g)
           const extra = this.o.extras?.[sec.title]
           if (extra) body.append(extra())
@@ -103,7 +117,7 @@ export class TuneUI {
       const opts = this.o.presets
       tabs.push({
         id: 'presets',
-        label: 'presets',
+        label: 'Presets',
         build: (host) => {
           host.textContent = ''
           buildPresetPanel(host, { ...opts, refresh: () => this.tabs.invalidate('presets') })
@@ -115,63 +129,153 @@ export class TuneUI {
     // movable: tuning is a loop of change-something / look-at-it, so this one docks to a side and
     // drops the scrim rather than dimming the world you are trying to judge
     this.dialog = new Dialog({ title: 'Tuning', icon: 'adjustments-horizontal', size: 'lg', movable: true })
-    this.dialog.body.append(this.tabs.root)
+    this.dialog.body.append(this.bar(), this.tabs.root, this.results)
+    this.results.hidden = true
     this.dialog.body.classList.add('tune-body')
+    const resetTab = button({ label: 'Reset this tab', icon: 'arrow-uturn-left', variant: 'ghost', onClick: () => void this.resetTab() })
+    const resetAll = button({ label: 'Reset all', variant: 'ghost', title: 'Every knob back to the value it came with', onClick: () => void this.resetAll() })
+    resetAll.classList.add('push')
     this.dialog.footer(
-      button({ label: 'Copy JSON', icon: 'link', title: 'every knob that differs from the default, plus the stance — paste this back into tuning.ts', onClick: () => this.copy() }),
-      button({ label: 'Reset tab', icon: 'arrow-path', title: 'put this tab’s knobs back to the code defaults', onClick: () => this.resetTab() }),
-      button({ label: 'Clear site file', icon: 'trash', title: 'empty this site’s tuning.json and put its knobs back', onClick: () => this.o.onClearSite() }),
-      button({ label: 'Save to site', icon: 'document-arrow-down', variant: 'primary', title: 'write the changed knobs into data/sites/<slug>/tuning.json', onClick: () => this.o.onSaveSite() }),
+      resetTab,
+      resetAll,
+      button({ label: 'Copy', icon: 'document-duplicate', title: 'Copy the changed knobs and where you are standing, as JSON', onClick: () => this.copy() }),
+      button({ label: 'Clear this world', icon: 'trash', title: 'Empty this world’s saved tuning and put its knobs back', onClick: () => void this.clearSite() }),
+      button({ label: 'Save to this world', icon: 'document-arrow-down', variant: 'primary', title: 'Everybody who opens this world gets these values', onClick: () => this.o.onSaveSite() }),
     )
+    this.markGroups()
   }
 
-  private field(tabName: string, k: TuneKey): HTMLElement {
+  /** the search box and the changed-only switch, over the tabs */
+  private bar(): HTMLElement {
+    const bar = el('div', 'tune-bar')
+    this.search.type = 'search'
+    this.search.placeholder = `Search ${this.keys.size} knobs`
+    this.search.setAttribute('aria-label', 'Search the knobs')
+    this.search.oninput = () => { this.query = this.search.value.trim(); this.drawResults() }
+    this.search.onkeydown = (e) => e.stopPropagation()
+    const box = el('label', 'search-box')
+    box.append(icon('magnifying-glass', 16), this.search)
+    this.changedBtn = segmented<'all' | 'changed'>({
+      label: 'Which knobs',
+      value: 'all',
+      options: [{ value: 'all', label: 'All' }, { value: 'changed', label: 'Changed' }],
+      onChange: (v) => { this.onlyChanged = v === 'changed'; this.drawResults() },
+    })
+    bar.append(box, this.changedBtn)
+    return bar
+  }
+
+  /** What was searched for, or what has been changed, under the tab and section it belongs to. */
+  private drawResults(): void {
+    const on = !!this.query || this.onlyChanged
+    this.tabs.root.hidden = on
+    this.results.hidden = !on
+    this.found.clear()
+    this.results.replaceChildren()
+    if (!on) return
+    let n = 0
+    let more = 0
+    for (const tab of TUNE_TABS) for (const sec of tab.sections) {
+      if (sec.when && !sec.when()) continue
+      const hits = sec.keys.filter((k) => (!this.onlyChanged || k.get() !== k.default) && knobMatches(this.query, k.name, k.hint, tabLabel(tab.name), sec.title))
+      if (!hits.length) continue
+      if (n >= MOST) { more += hits.length; continue }
+      const box = el('section', 'tune-hit')
+      const head = el('button', 'tune-hit-head', `${tabLabel(tab.name)} › ${sec.title}`)
+      head.type = 'button'
+      head.title = 'Open this tab'
+      head.onclick = () => { this.clearSearch(); this.tabs.show(tab.name) }
+      box.append(head, ...hits.map((k) => this.field(tab.name, k, this.found)))
+      this.results.append(box)
+      n += hits.length
+    }
+    if (more) this.results.append(el('p', 'empty', `${more} more. Type another word to narrow it down.`))
+    if (!n) {
+      this.results.append(this.onlyChanged && !this.query
+        ? emptyState({ icon: 'check-circle', title: 'Nothing is changed', text: 'Every knob is at the value it came with.' })
+        : emptyState({ icon: 'magnifying-glass', title: 'No knob matches', text: `Nothing ${this.onlyChanged ? 'you have changed ' : ''}has “${this.query}” in its name or its description.` }))
+    }
+  }
+
+  private clearSearch(): void {
+    this.query = this.search.value = ''
+    if (this.onlyChanged) this.changedBtn?.querySelector<HTMLButtonElement>('[data-value="all"]')?.click()
+    this.drawResults()
+  }
+
+  private field(tabName: string, k: TuneKey, into = this.sync): HTMLElement {
     const node = slider({
-      label: k.name,
+      label: knobName(k.name),
       value: k.get(),
       min: k.min,
       max: k.max,
       step: k.step,
       neutral: k.default,
-      note: k.hint,
       resettable: true,
-      onSync: (set) => this.sync.set(k.name, set),
+      onSync: (set) => into.set(k.name, set),
       onInput: (v) => {
         k.set(v)
-        this.touched.add(k.name)
-        this.persist(tabName)
-        this.o.onChange(k.name, v)
-        this.markGroups()
+        const other = into === this.sync ? this.found : this.sync
+        other.get(k.name)?.(v)
+        this.moved(tabName, k)
       },
     })
-    // Redrawing goes through the range's own input event, so the readout, the off-neutral dot and
-    // the value all update by the one path a drag uses — there is no second place to keep in step.
-    const range = node.querySelector<HTMLInputElement>('input.range')!
-    this.redraw.set(k.name, () => {
-      range.value = String(k.get())
-      range.dispatchEvent(new Event('input'))
-    })
+    const name = node.querySelector<HTMLElement>('.field-label')!
+    name.title = [k.hint, `${k.name}, ${k.min} to ${k.max}. Double-click for ${k.default}.`].filter(Boolean).join('\n')
+    // what it does, in one line; the whole of it is in the tooltip
+    if (k.hint) node.append(el('p', 'field-note knob-hint', sentence(k.hint)))
     return node
   }
 
-  /** Put one section's knobs back to the code defaults. */
-  private resetSection(tabName: string, sec: { title: string; keys: TuneKey[] }) {
-    let n = 0
-    for (const k of sec.keys) {
+  /** a knob was moved here: remember it and tell the world */
+  private moved(tabName: string, k: TuneKey): void {
+    this.touched.add(k.name)
+    this.persist(tabName)
+    this.o.onChange(k.name, k.get())
+    this.markGroups()
+  }
+
+  /** the knob's controls, wherever they are drawn, show what it is */
+  private show(k: TuneKey): boolean {
+    const v = k.get()
+    this.sync.get(k.name)?.(v)
+    this.found.get(k.name)?.(v)
+    return this.sync.has(k.name) || this.found.has(k.name)
+  }
+
+  /** Put these back to the values they came with. Returns how many moved. */
+  private putBack(keys: Iterable<TuneKey>): number {
+    const tabs = new Set<string>()
+    const moved: TuneKey[] = []
+    for (const k of keys) {
       if (k.get() === k.default) continue
       k.set(k.default)
       this.touched.add(k.name)
-      this.redraw.get(k.name)?.()
-      n++
+      this.show(k)
+      tabs.add(this.tabOf.get(k.name) ?? '')
+      moved.push(k)
     }
-    this.persist(tabName)
+    for (const t of tabs) this.persist(t)
+    for (const k of moved) this.o.onChange(k.name, k.default)
     this.markGroups()
-    toast(n ? `${sec.title}: ${n} back to default` : `${sec.title} was already at the defaults`, n ? 'ok' : 'info', 2000)
+    if (this.onlyChanged) this.drawResults()
+    return moved.length
+  }
+
+  private resetSection(sec: { title: string; keys: TuneKey[] }) {
+    const n = this.putBack(sec.keys)
+    toast(n ? `${sec.title}: ${n} put back` : `Nothing in ${sec.title} was changed`, n ? 'ok' : 'info', 2000)
   }
 
   /** A dot on every section holding a knob that has been moved. */
   private markGroups() {
     for (const g of this.groups) g.el.classList.toggle('changed', g.keys.some((k) => k.get() !== k.default))
+    const per = new Map<string, number>()
+    let all = 0
+    for (const [name, k] of this.keys) if (k.get() !== k.default) { all++; const t = this.tabOf.get(name)!; per.set(t, (per.get(t) ?? 0) + 1) }
+    for (const t of TUNE_TABS) this.tabs?.count(t.name, per.get(t.name) ?? 0)
+    const label = this.changedBtn?.querySelector('[data-value="changed"] span')
+    if (label) label.textContent = all ? `Changed (${all})` : 'Changed'
   }
 
   /**
@@ -229,29 +333,31 @@ export class TuneUI {
     const text = JSON.stringify(payload, null, 2)
     navigator.clipboard
       ?.writeText(text)
-      .then(() => toast(`copied ${Object.keys(changed).length} changed knobs`, 'ok'))
-      .catch(() => toast('clipboard blocked — the JSON is in the console', 'warn'))
+      .then(() => toast(`Copied ${Object.keys(changed).length} changed knobs`, 'ok'))
+      .catch(() => toast('The browser would not copy. The JSON is in the console', 'warn'))
     console.log(text)
   }
 
-  private resetTab() {
+  private async resetTab() {
     const tab = TUNE_TABS.find((t) => t.name === this.tabs.current)
     if (!tab) return
-    let n = 0
-    for (const s of tab.sections) {
-      if (s.when && !s.when()) continue
-      for (const k of s.keys) {
-        if (k.get() === k.default) continue
-        k.set(k.default)
-        this.touched.add(k.name)
-        this.redraw.get(k.name)?.()
-        this.o.onChange(k.name, k.default)
-        n++
-      }
-    }
-    this.persist(tab.name)
-    toast(n ? `${tab.name}: ${n} knobs back to default` : `${tab.name} was already at the defaults`, n ? 'ok' : 'info')
-    this.markGroups()
+    const keys = tab.sections.filter((x) => !x.when || x.when()).flatMap((x) => x.keys)
+    const n = keys.filter((k) => k.get() !== k.default).length
+    if (n > 3 && !(await confirm({ title: `Reset ${tabLabel(tab.name)}?`, message: `${n} knobs go back to the values they came with.`, ok: 'Reset', danger: true }))) return
+    this.putBack(keys)
+    toast(n ? `${tabLabel(tab.name)}: ${n} put back` : `Nothing in ${tabLabel(tab.name)} was changed`, n ? 'ok' : 'info')
+  }
+
+  private async resetAll() {
+    const n = [...this.keys.values()].filter((k) => k.get() !== k.default).length
+    if (!n) return toast('Nothing is changed')
+    if (!(await confirm({ title: 'Reset every knob?', message: `${n} knobs in every tab go back to the values they came with. What is saved in this world stays saved.`, ok: 'Reset all', danger: true }))) return
+    this.putBack(this.keys.values())
+    toast(`${n} knobs put back`, 'ok')
+  }
+
+  private async clearSite() {
+    if (await confirm({ title: 'Clear this world’s tuning?', message: 'The values saved in this world are removed for everybody who opens it. This cannot be undone.', ok: 'Clear', danger: true })) this.o.onClearSite()
   }
 
   /** How sitetuning.ts reaches the knobs without knowing about TUNE_TABS. */
@@ -262,17 +368,16 @@ export class TuneUI {
         const k = this.keys.get(name)
         if (!k) return false
         k.set(v)
-        this.redraw.get(name)?.()
+        // a knob nobody has drawn is only a number; one on screen moves as if by hand
+        if (this.show(k)) this.moved(this.tabOf.get(name)!, k)
         return true
       },
       names: () => [...this.keys.keys()],
       /**
        * Write a knob with no side effects but the knob itself.
        *
-       * `set` above goes through the slider's own input event, which is right for a site file —
-       * it marks the knob touched, persists it and re-derives the world, exactly as a drag would.
-       * It is wrong for a PRESET TWEEN, in three ways: the range snaps the value to its `step`, so
-       * a smooth transition moves in twenty jumps; the knob is recorded as this browser's opinion,
+       * `set` above marks the knob touched, persists it and re-derives the world, as a drag would.
+       * It is wrong for a PRESET TWEEN, in two ways: the knob is recorded as this browser's opinion,
        * which it is not; and the world is re-derived once per knob, so a 237-knob preset costs 237
        * retunes a frame. The tween re-derives once from the frame loop instead.
        */
@@ -280,7 +385,7 @@ export class TuneUI {
         const k = this.keys.get(name)
         if (!k) return false
         k.set(v)
-        this.sync.get(name)?.(v)
+        this.show(k)
         return true
       },
       /** what this browser has an opinion about; a site's tuning.json leaves these alone */
@@ -303,10 +408,9 @@ export class TuneUI {
       if (!force && this.touched.has(name)) continue
       if (force) this.touched.delete(name)
       if (k.get() !== v) { k.set(v); n++ }
-      // `sync`, not `redraw`: redraw fires the slider's input event, which runs onTuneChange at once —
-      // at page load that reached `traffic` and `season` before main.ts had declared them and the tab
+      // `show` and not `moved`, which runs onTuneChange at once: at page load that reached `traffic` and `season` before main.ts had declared them and the tab
       // would not start (2026-10-08, twice). The world is told below, and only when asked to be.
-      this.sync.get(name)?.(v)
+      this.show(k)
       // only a level the player CHOSE re-derives the world: at page load (unforced) nothing is built
       // yet, and the retune it would run reaches things main.ts has not declared ("Cannot access
       // 'traffic' before initialization", the tab would not start — 2026-10-08)
@@ -347,6 +451,8 @@ export class TuneUI {
   }
 
   toggle() {
+    // the values may have moved while it was shut: a preset, the governor, another tab
+    if (!this.dialog.isOpen) { this.markGroups(); this.drawResults() }
     this.dialog.toggle()
   }
 }

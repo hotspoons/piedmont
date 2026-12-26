@@ -28,7 +28,7 @@ export const HUD_PARTS = ['speed', 'gear', 'heading', 'road', 'elevation', 'obje
 export const FREEDOMS = ['developer', 'teleport', 'transport']
 export const SETTING_TABS = ['display', 'layers', 'audio', 'controls', 'site', 'game']
 export const SETTING_CONTROLS = [
-  'display.season', 'display.style', 'display.relief', 'display.trees', 'display.weather', 'display.perf', 'display.aa', 'display.detail', 'display.theme', 'display.interface', 'display.units',
+  'display.season', 'display.style', 'display.relief', 'display.trees', 'display.time', 'display.weather', 'display.perf', 'display.aa', 'display.detail', 'display.theme', 'display.interface', 'display.units',
   'layers.imagery', 'layers.horizon', 'layers.canopy', 'layers.trees', 'layers.splats', 'layers.grass', 'layers.rocks', 'layers.water',
   'layers.road', 'layers.structures', 'layers.barriers', 'layers.sidewalks', 'layers.parking',
   'layers.buildings', 'layers.power', 'layers.furniture', 'layers.signals', 'layers.stopbars', 'layers.blades',

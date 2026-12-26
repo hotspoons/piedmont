@@ -138,10 +138,10 @@ body.worldedit {
   border-radius: var(--r1) var(--r1) 0 0;
   background: var(--bg-2);
 }
-.code-tab:hover { background: var(--bg-3, var(--bg-2)); }
+.code-tab:hover { background: var(--bg-3); }
 .code-tab.on {
   background: var(--bg-0);
-  border-color: var(--line);
+  border-color: var(--line-1);
   box-shadow: inset 0 2px 0 var(--accent);
 }
 .code-tab-name {
@@ -150,7 +150,7 @@ body.worldedit {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: none; border: 0; font: inherit; color: var(--ink-2); cursor: pointer;
 }
-.code-tab.on .code-tab-name { color: var(--ink-0); font-weight: 500; }
+.code-tab.on .code-tab-name { color: var(--ink-1); font-weight: 500; }
 .code-tab-x.btn { padding: 2px 4px; opacity: 0.55; }
 .code-tab-x.btn:hover { opacity: 1; }
 /* with tabs in it the bar is the tab strip, so its own padding goes */
@@ -161,12 +161,12 @@ body.worldedit {
   align-items: center;
   gap: var(--s2);
   padding: var(--s2) var(--s3);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-1);
   background: var(--bg-1);
 }
 #code .panel-title, .agent-pane .panel-title {
   font-weight: 600;
-  font-size: var(--fs-1);
+  font-size: var(--text-md);
 }
 #code .panel-bar-actions, .agent-pane .panel-bar-actions {
   display: flex;
@@ -187,7 +187,7 @@ body.worldedit {
 .row.diag .row-name {
   flex: 0 0 auto;
   font-variant-numeric: tabular-nums;
-  color: var(--fg-2);
+  color: var(--ink-2);
 }
 .row.diag .row-note {
   white-space: normal;
@@ -222,7 +222,7 @@ body.worldedit {
 .refs-row > .row { flex: 1 1 auto; min-width: 0; padding: 3px var(--s2); cursor: grab; user-select: none; }
 .refs-row > .row:focus-visible, .refs-head:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .refs-row > .row:active { cursor: grabbing; }
-.refs-row .row-name { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: var(--text-xs); }
+.refs-row .row-name { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--num); font-size: var(--text-xs); }
 .refs-play.btn { flex: none; padding: 2px 4px; }
 .refs-more[hidden] { display: none; }
 
@@ -234,7 +234,7 @@ body.worldedit {
   min-height: 0;
   background: var(--bg-0);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--fs-0);
+  font-size: var(--text-sm);
 }
 #code .term-out, .agent-pane .term-out {
   margin: 0;
@@ -242,7 +242,7 @@ body.worldedit {
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--fg-1);
+  color: var(--ink-1);
   min-height: 0;
 }
 #code .term-line, .agent-pane .term-line {
@@ -250,7 +250,7 @@ body.worldedit {
   align-items: center;
   gap: var(--s1);
   padding: var(--s2) var(--s3);
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-1);
   background: var(--bg-1);
 }
 #code .term-prompt, .agent-pane .term-prompt { color: var(--accent); }
@@ -259,12 +259,12 @@ body.worldedit {
   min-width: 0;
   border: 0;
   background: none;
-  color: var(--fg-0);
+  color: var(--ink-1);
   font: inherit;
   outline: none;
 }
-.term-echo { color: var(--fg-2); }
-.term-dim { color: var(--fg-3, var(--fg-2)); }
+.term-echo { color: var(--ink-2); }
+.term-dim { color: var(--ink-3); }
 .term-ok { color: var(--ok); }
 .term-bad { color: var(--danger); }
 
@@ -537,11 +537,11 @@ body.worldedit .inspector {
   color: var(--ink-2);
 }
 .state-chip.ok {
-  background: rgb(86 185 130 / 16%);
+  background: var(--ok-dim);
   color: var(--ok);
 }
 .state-chip.warn {
-  background: rgb(217 164 65 / 16%);
+  background: var(--warn-dim);
   color: var(--warn);
 }
 .state-chip.danger {
@@ -703,7 +703,7 @@ body.worldedit .inspector {
 .roster-row { cursor: grab; }
 .roster-row:active { cursor: grabbing; }
 .roster-row.dragging { opacity: 0.45; }
-.roster-row.on { background: var(--bg-2); color: var(--ink-0); }
+.roster-row.on { background: var(--bg-2); color: var(--ink-1); }
 .roster-row-wrap { display: grid; gap: var(--s2); }
 .roster-detail { display: grid; gap: var(--s2); padding: var(--s2) 0 var(--s3); }
 /* small: this is "is that the right barn", not a model viewer */
@@ -745,7 +745,7 @@ canvas.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-1);
   border-radius: var(--r2);
   overflow: hidden;
 }
