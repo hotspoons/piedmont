@@ -31,9 +31,13 @@ export function blend(d: Float32Array, w: number, h: number, u: number, v: numbe
 
 /** how many decoded tiles are kept: some 2 MB each */
 const KEEP = 40
+const GRID_M = 2000
 
 export class FarLand implements Land {
   private readonly held: Held[]
+  /** the tiles over each two-kilometre square, so that a large world's list is not walked for each question */
+  private readonly over = new Map<string, Held[]>()
+  private readonly full = new Set<Held>()
   private readonly dem: (x: number, y: number) => number
   private readonly chm: (x: number, y: number) => number
   private last: Held | null = null
@@ -51,28 +55,33 @@ export class FarLand implements Land {
       for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { rf.toEnu(u, v, 0, e); box[0] = Math.min(box[0], e[0]); box[1] = Math.min(box[1], e[1]); box[2] = Math.max(box[2], e[0]); box[3] = Math.max(box[3], e[1]) }
       return { rf, box, id, tile: null, asked: null, used: 0 }
     }) : []
+    for (const t of this.held) for (let b = Math.floor(t.box[1] / GRID_M); b <= Math.floor(t.box[3] / GRID_M); b++) for (let a = Math.floor(t.box[0] / GRID_M); a <= Math.floor(t.box[2] / GRID_M); a++) {
+      const k = `${a},${b}`, had = this.over.get(k)
+      if (had) had.push(t); else this.over.set(k, [t])
+    }
   }
 
   /** resolves when the tiles under this box (site metres) are in hand, or will not come */
   async ready(x0: number, y0: number, x1: number, y1: number): Promise<void> {
-    const need = this.held.filter((t) => t.box[0] <= x1 && t.box[2] >= x0 && t.box[1] <= y1 && t.box[3] >= y0)
+    const need = new Set<Held>()
+    for (let b = Math.floor(y0 / GRID_M); b <= Math.floor(y1 / GRID_M); b++) for (let a = Math.floor(x0 / GRID_M); a <= Math.floor(x1 / GRID_M); a++) for (const t of this.over.get(`${a},${b}`) ?? []) if (t.box[0] <= x1 && t.box[2] >= x0 && t.box[1] <= y1 && t.box[3] >= y0) need.add(t)
     const now = ++this.clock
-    await Promise.all(need.map((t) => {
+    await Promise.all([...need].map((t) => {
       t.used = now
       if (t.tile) return undefined
       return (t.asked ??= this.load(t.id).then((v) => { t.tile = v }, () => {}).then(() => {
         // one that failed is asked for again by the next that needs it; one that is empty is not there
         if (!t.tile) t.asked = null
+        else this.full.add(t)
       }))
     }))
-    const full = this.held.filter((t) => t.tile)
-    if (full.length > KEEP) for (const t of full.sort((a, b) => a.used - b.used).slice(0, full.length - KEEP)) if (t.used < now) { t.tile = null; t.asked = null; if (this.last === t) this.last = null }
+    if (this.full.size > KEEP) for (const t of [...this.full].sort((a, b) => a.used - b.used).slice(0, this.full.size - KEEP)) if (t.used < now) { t.tile = null; t.asked = null; this.full.delete(t); if (this.last === t) this.last = null }
   }
 
   private at(x: number, y: number): Held | null {
     const l = this.last
     if (l && inBox(l.box, x, y) && l.rf.contains(x, y, 1)) return l
-    for (const t of this.held) if (t.tile && inBox(t.box, x, y) && t.rf.contains(x, y, 1)) return (this.last = t)
+    for (const t of this.over.get(`${Math.floor(x / GRID_M)},${Math.floor(y / GRID_M)}`) ?? []) if (t.tile && inBox(t.box, x, y) && t.rf.contains(x, y, 1)) return (this.last = t)
     return null
   }
 
