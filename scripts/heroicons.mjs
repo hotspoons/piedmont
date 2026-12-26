@@ -36,7 +36,7 @@ const NAMES = [
   'magnifying-glass', 'cloud-arrow-up', 'stop', 'bolt', 'clock', 'server-stack',
   'arrow-down-tray', 'arrow-up-tray', 'queue-list', 'exclamation-triangle', 'folder-open',
   // back out of a panel, step back through a list, mark a level's finish
-  'chevron-left', 'arrow-left', 'flag',
+  'chevron-left', 'chevron-up', 'arrow-left', 'flag',
   // the program editor's file tree: folders and files, new ones (these were added to icons.ts by
   // hand once, and the next regeneration silently dropped them — the list here is the source)
   'folder', 'folder-plus', 'document-text', 'document-plus',
@@ -44,6 +44,8 @@ const NAMES = [
   'speaker-wave', 'speaker-x-mark', 'pause', 'question-mark-circle', 'computer-desktop',
   // the shared components: toasts, callouts, the command palette, filters
   'check-circle', 'funnel', 'ellipsis-horizontal', 'command-line', 'home', 'document-duplicate',
+  // people in a world, and redo beside undo
+  'user', 'arrow-uturn-right',
 ]
 
 /*

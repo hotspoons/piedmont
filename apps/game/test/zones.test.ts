@@ -123,8 +123,8 @@ describe('the colour scale is the interface', () => {
   })
 
   it('says in a sentence what a zone will do', () => {
-    expect(describeTraffic({ density: 1 })).toMatch(/Jammed, always/)
-    expect(describeTraffic({ density: 0.2, densityMax: 0.9 })).toMatch(/rolled when the level loads/)
+    expect(describeTraffic({ density: 1 })).toMatch(/Jammed: \d+ cars a kilometre/)
+    expect(describeTraffic({ density: 0.2, densityMax: 0.9 })).toMatch(/chosen when the world starts/)
     expect(describeTraffic({ density: 0.5, obeyRate: 0.6 })).toMatch(/60% stop for a red/)
     expect(describeTraffic(undefined)).toMatch(/no traffic/)
   })

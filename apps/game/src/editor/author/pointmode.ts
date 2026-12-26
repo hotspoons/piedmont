@@ -6,23 +6,24 @@
 
 import * as THREE from 'three'
 import type { Site } from '../../world/scene'
-import { el, dragChip, paneTabs } from './ui'
-import { nextId, frameOf } from '../store/schema'
+import { button, css, doing, dragChip, el, fromCompass, nameField, nothingYet, numberField, pair, paneTabs, select, textField, thingActions, thingList, toCompass, toggle } from './ui'
+import { loadDoc, nextId, frameOf } from '../store/schema'
 import { frameNotice, guardFrame } from '../store/frameguard'
 import type { FrameVerdict } from '../store/framecheck'
-import { loadPoints, savePoints, validatePoints, POINT_KINDS, POINT_MODES, type Point, type PointKind, type PointMode as PointHow, type PointsDoc } from '../../game/world/points'
+import { savePoints, validatePoints, POINT_KINDS, POINT_MODES, type Point, type PointKind, type PointMode as PointHow, type PointsDoc } from '../../game/world/points'
 
 type HeightAt = (x: number, y: number) => number
 
 const COLOUR: Record<PointKind, number> = { home: 0xffd54f, start: 0x4fc3f7, finish: 0xff8a65, checkpoint: 0xb39ddb, spot: 0xa5d6a7 }
 const LABEL: Record<PointKind, string> = { home: 'Home', start: 'Start', finish: 'Finish', checkpoint: 'Checkpoint', spot: 'Spot' }
 const ABOUT: Record<PointKind, string> = {
-  home: 'where the world opens when no level says',
-  start: 'where a level begins — the Stage panel picks one',
-  finish: 'where a level ends',
-  checkpoint: 'a place a level passes through',
-  spot: 'a named place a program can send you to',
+  home: 'Where the world opens',
+  start: 'Where a level begins',
+  finish: 'Where a level ends',
+  checkpoint: 'A place a level passes through',
+  spot: 'Any place a program can use',
 }
+const HOW: Record<PointHow, string> = { drive: 'Driving', walk: 'On foot', fly: 'Flying' }
 
 export class PointMode {
   group = new THREE.Group()
@@ -53,10 +54,19 @@ export class PointMode {
     this.slug = slug
     this.h = h
     this.site = site
-    this.doc = await loadPoints(slug, '')
-    this.frame = site ? guardFrame(this.doc, site, { polygons: [], points: this.doc.points.map((p) => ({ id: p.id, at: p.at })) }, 'points') : null
-    this.dirty = false
+    this.doc = { version: 1, points: [] } // never the last world's, whatever happens to the read
     this.selected = null
+    // not the game's own loader, which reads a broken file as an empty one: saving that would lose it
+    const doc = await loadDoc<PointsDoc>(`/sites/${slug}/points.json`, { version: 1, points: [] })
+    this.restore({ ...doc, version: 1, points: doc.points ?? [] })
+    this.dirty = false
+  }
+
+  /** Show this document instead: what was read, or a step undone. */
+  restore(doc: PointsDoc) {
+    this.doc = doc
+    this.frame = this.site ? guardFrame(doc, this.site, { polygons: [], points: doc.points.map((p) => ({ id: p.id, at: p.at })) }, 'points') : null
+    if (!doc.points.some((p) => p.id === this.selected)) this.selected = null
     this.arming = null
     this.rebuild()
   }
@@ -225,17 +235,17 @@ export class PointMode {
 
   key(e: KeyboardEvent): boolean {
     if (e.key === 'Escape' && this.arming) { this.arm(null); return true }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { this.remove(this.selected); return true }
-    if ((e.key === 'z' || e.key === 'x') && this.selected) {
-      const p = this.doc.points.find((x) => x.id === this.selected)
-      if (!p) return false
-      p.yaw_deg = ((p.yaw_deg + (e.key === 'z' ? 1 : -1) * (e.shiftKey ? 45 : 5)) % 360 + 360) % 360
-      this.dirty = true
-      this.rebuild()
-      this.onChange()
-      return true
-    }
-    return false
+    const p = this.doc.points.find((x) => x.id === this.selected)
+    if (!p) return false
+    if (e.key === 'Escape') { this.select(null); return true }
+    if (e.key === 'Delete' || e.key === 'Backspace') { this.remove(p.id); return true }
+    const k = e.key.toLowerCase()
+    if (k !== 'z' && k !== 'x') return false
+    p.yaw_deg = ((p.yaw_deg + (k === 'z' ? 1 : -1) * (e.shiftKey ? 45 : 5)) % 360 + 360) % 360
+    this.dirty = true
+    this.rebuild()
+    this.onChange()
+    return true
   }
 
   remove(id: string) {
@@ -250,15 +260,18 @@ export class PointMode {
   async save(): Promise<string> {
     const problems = validatePoints(this.doc)
     if (problems.length) throw new Error(problems.join('; '))
-    const bytes = await savePoints(this.slug, this.doc)
+    await savePoints(this.slug, this.doc)
     this.dirty = false
     this.onChange()
-    return `saved ${this.doc.points.length} point${this.doc.points.length === 1 ? '' : 's'} (${bytes} bytes) to ${this.slug}/points.json`
+    return `${this.doc.points.length} point${this.doc.points.length === 1 ? '' : 's'}`
   }
 
   panel(root: HTMLElement, go: (p: Point) => void) {
     root.replaceChildren()
-    const tabs = [{ id: 'kinds', label: 'Kinds' }, { id: 'points', label: `Points (${this.doc.points.length})` }, ...(this.coursesTab ? [{ id: 'courses', label: 'Courses' }] : [])]
+    const notice = frameNotice(this.frame, () => this.moveIntoFrame())
+    if (notice) root.append(notice)
+    if (this.arming) root.append(doing(`Click the ground to put the ${LABEL[this.arming].toLowerCase()} there.`, button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.arm(null) })))
+    const tabs = [{ id: 'kinds', label: 'Add' }, { id: 'points', label: `Points (${this.doc.points.length})` }, ...(this.coursesTab ? [{ id: 'courses', label: 'Races' }] : [])]
     paneTabs(root, tabs, this.panelTab, (id) => {
       this.panelTab = id as 'kinds' | 'points' | 'courses'
       this.onChange(true)
@@ -274,76 +287,49 @@ export class PointMode {
   }
 
   private kindsTab(root: HTMLElement) {
-    root.append(el('h2', '', this.arming ? `click the ground to place a ${LABEL[this.arming].toLowerCase()}` : 'drag one in, or pick it and click the ground'))
-    const pal = el('div', 'palette')
-    for (const k of POINT_KINDS) {
-      const chip = dragChip({ mode: 'points', id: k, label: LABEL[k], note: ABOUT[k], on: this.arming === k, onClick: () => this.arm(this.arming === k ? null : k) })
-      chip.style.borderLeft = `4px solid #${COLOUR[k].toString(16).padStart(6, '0')}`
-      pal.append(chip)
-    }
+    root.append(el('p', 'panel-hint', 'Mark the places that matter: where you arrive, where a level starts and ends. Drag one onto the ground, or click it and then the ground.'))
+    const pal = el('div', 'palette one')
+    for (const k of POINT_KINDS) pal.append(dragChip({ mode: 'points', id: k, label: LABEL[k], note: ABOUT[k], colour: css(COLOUR[k]), on: this.arming === k, onClick: () => this.arm(this.arming === k ? null : k) }))
     root.append(pal)
     const home = this.doc.home ? this.doc.points.find((p) => p.id === this.doc.home) : null
-    root.append(el('p', 'dim', home ? `the world opens at “${home.name}”` : 'no home yet: the world opens at the bake’s photo station until a home is placed'))
+    root.append(el('p', 'panel-hint', home ? `The world opens at “${home.name}”.` : 'There is no home yet, so the world opens where its photograph was taken.'))
   }
 
   private pointsTab(root: HTMLElement, go: (p: Point) => void) {
-    const notice = frameNotice('points.json', this.frame, () => this.moveIntoFrame())
-    if (notice) root.append(notice)
-    if (!this.doc.points.length) { root.append(el('p', 'dim', 'nothing placed yet')); return }
-    const list = el('div', 'list')
-    for (const p of this.doc.points) {
-      const row = el('div', `list-row${this.selected === p.id ? ' on' : ''}`)
-      const btn = el('button', 'list-main')
-      btn.append(el('span', 'nm', `${p.name}${this.doc.home === p.id ? ' · home' : ''}`), el('span', 'mono', `${p.kind} · ${p.mode ?? 'level'} · ${p.yaw_deg}°`))
-      btn.onclick = () => { this.select(p.id); go(p) }
-      row.append(btn)
-      list.append(row)
-      if (this.selected !== p.id) continue
-      const det = el('div', 'detail')
-      const field = (label: string, input: HTMLElement) => { const w = el('label', 'field text'); w.append(el('span', 'field-label', label), input); return w }
-      const name = el('input', 'input wide') as HTMLInputElement
-      name.value = p.name
-      name.onchange = () => { p.name = name.value.trim() || p.id; this.dirty = true; this.onChange() }
-      det.append(field('name', name))
-      const kind = el('select', 'input') as HTMLSelectElement
-      for (const k of POINT_KINDS) kind.append(Object.assign(document.createElement('option'), { value: k, textContent: LABEL[k] }))
-      kind.value = p.kind
-      kind.onchange = () => { p.kind = kind.value as PointKind; this.dirty = true; this.rebuild(); this.onChange() }
-      det.append(field('kind', kind))
-      const mode = el('select', 'input') as HTMLSelectElement
-      mode.append(Object.assign(document.createElement('option'), { value: '', textContent: 'as the level says' }))
-      for (const m of POINT_MODES) mode.append(Object.assign(document.createElement('option'), { value: m, textContent: m }))
-      mode.value = p.mode ?? ''
-      mode.onchange = () => { if (mode.value) p.mode = mode.value as PointHow; else delete p.mode; this.dirty = true; this.onChange() }
-      det.append(field('how you are there', mode))
-      const num = (label: string, value: number | null | undefined, step: number, set: (v: number | null) => void) => {
-        const i = el('input', 'input') as HTMLInputElement
-        i.type = 'number'
-        i.step = String(step)
-        i.value = value === null || value === undefined ? '' : String(value)
-        i.onchange = () => { const v = i.value.trim() === '' ? null : Number(i.value); set(v === null || Number.isFinite(v) ? v : null); this.dirty = true; this.rebuild(); this.onChange() }
-        return field(label, i)
-      }
-      det.append(num('x (m east)', p.at[0], 0.5, (v) => (p.at[0] = v ?? p.at[0])))
-      det.append(num('y (m north)', p.at[1], 0.5, (v) => (p.at[1] = v ?? p.at[1])))
-      det.append(num('heading° (Z/X)', p.yaw_deg, 1, (v) => (p.yaw_deg = ((v ?? 0) % 360 + 360) % 360)))
-      det.append(num('above the ground (m)', p.lift_m, 0.5, (v) => { if (v === null || v <= 0) delete p.lift_m; else p.lift_m = v }))
-      det.append(num('absolute height (m), blank = ground', p.z, 0.5, (v) => { if (v === null) delete p.z; else p.z = v }))
-      const note = el('input', 'input wide') as HTMLInputElement
-      note.value = p.note ?? ''
-      note.placeholder = 'what the level says on arrival'
-      note.onchange = () => { if (note.value.trim()) p.note = note.value.trim(); else delete p.note; this.dirty = true; this.onChange() }
-      det.append(field('note', note))
-      const acts = el('div', 'row')
-      const homeBtn = el('button', this.doc.home === p.id ? 'on' : '', this.doc.home === p.id ? 'the world’s home' : 'make this the world’s home')
-      homeBtn.onclick = () => { this.doc.home = this.doc.home === p.id ? null : p.id; this.dirty = true; this.onChange() }
-      const del = el('button', 'danger', 'remove')
-      del.onclick = () => this.remove(p.id)
-      acts.append(homeBtn, del)
-      det.append(acts)
-      list.append(det)
+    if (!this.doc.points.length) {
+      return void root.append(nothingYet({ icon: 'flag', title: 'No points yet', text: 'A home says where the world opens. A start and a finish make a level.', add: 'Add a point', onAdd: () => { this.panelTab = 'kinds'; this.onChange() } }))
     }
-    root.append(list)
+    root.append(thingList({
+      items: this.doc.points.map((p) => ({ id: p.id, name: p.name, sub: `${this.doc.home === p.id ? 'The world opens here' : LABEL[p.kind]}${p.mode ? ` · ${HOW[p.mode].toLowerCase()}` : ''}`, colour: css(COLOUR[p.kind]) })),
+      selected: this.selected,
+      noun: 'points',
+      onPick: (id) => this.select(id),
+      onGo: (id) => { const p = this.doc.points.find((x) => x.id === id); if (p) go(p) },
+      detail: (id) => this.detail(this.doc.points.find((x) => x.id === id)!),
+    }))
+  }
+
+  private detail(p: Point): HTMLElement {
+    const det = el('div', 'detail')
+    const set = (fn: () => void, structural = false) => { fn(); this.dirty = true; this.rebuild(); this.onChange(structural) }
+    det.append(
+      nameField(p.name, (v) => { p.name = v.trim() || p.id; this.dirty = true; this.onChange(false) }),
+      select<PointKind>({ label: 'What it is', value: p.kind, options: POINT_KINDS.map((k) => ({ value: k, label: LABEL[k] })), note: ABOUT[p.kind], onChange: (v) => set(() => { p.kind = v }, true) }),
+      toggle({ label: 'The world opens here', note: 'When no level says where to start.', value: this.doc.home === p.id, onChange: (on) => set(() => { this.doc.home = on ? p.id : null }, true) }),
+      select<PointHow | ''>({ label: 'You arrive', value: p.mode ?? '', options: [{ value: '', label: 'As the level says' }, ...POINT_MODES.map((m) => ({ value: m, label: HOW[m] }))], onChange: (v) => set(() => { if (v) p.mode = v; else delete p.mode }) }),
+      textField({ label: 'What it says', value: p.note ?? '', placeholder: 'Nothing', note: 'Shown to the player on arrival.', onChange: (v) => set(() => { if (v.trim()) p.note = v.trim(); else delete p.note }) }),
+      pair(
+        numberField({ label: 'East (m)', value: p.at[0], step: 0.5, onSet: (v) => set(() => { p.at[0] = v! }) }),
+        numberField({ label: 'North (m)', value: p.at[1], step: 0.5, onSet: (v) => set(() => { p.at[1] = v! }) }),
+      ),
+      pair(
+        numberField({ label: 'Faces (°)', value: toCompass(p.yaw_deg), step: 5, onSet: (v) => set(() => { p.yaw_deg = fromCompass(v!) }) }),
+        numberField({ label: 'Above ground (m)', value: p.lift_m ?? 0, step: 0.5, min: 0, onSet: (v) => set(() => { if (v) p.lift_m = v; else delete p.lift_m }) }),
+      ),
+      numberField({ label: 'Height above sea level (m)', value: p.z, step: 0.5, blank: 'ground', note: `For a place inside a tunnel or on a roof. The ground is at ${this.h(p.at[0], p.at[1]).toFixed(1)} m here.`, onSet: (v) => set(() => { if (v === null) delete p.z; else p.z = v }) }),
+      thingActions({ what: 'point', onRemove: () => this.remove(p.id) }),
+    )
+    return det
   }
 }
 

@@ -345,15 +345,20 @@ body.worldedit #gl {
   touch-action: none;
 }
 body.worldedit #gl[hidden] { display: none; }
-/* The rail the site editor mounts into sits above the panels, not inside them. */
-body.worldedit #se-rail {
-  padding: var(--s2);
-  border-bottom: 1px solid var(--line-1);
-}
-body.worldedit #se-actions {
-  padding: var(--s2);
-  border-top: 1px solid var(--line-1);
-}
+/* The eight tools sit above the panel, not inside what scrolls: four across, a name under each. */
+body.worldedit #se-rail { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line-1); }
+body.worldedit #se-rail .mode-host { display: block; }
+body.worldedit #se-rail .segmented { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: none; box-shadow: none; padding: 0; }
+body.worldedit #se-rail .seg { position: relative; flex-direction: column; gap: 2px; min-height: 44px; padding: 5px 2px 4px; font-size: var(--text-xs); }
+body.worldedit #se-rail .seg:hover { background: var(--bg-2); }
+body.worldedit #se-rail .seg.on { background: var(--accent-dim); color: var(--accent); box-shadow: none; }
+body.worldedit #se-rail .seg kbd { display: none; }
+/* it holds changes that are not saved */
+.seg.changed::after { content: ''; position: absolute; top: 5px; right: calc(50% - 16px); width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+/* undo, redo and what is shown on the left; the two that finish the job on the right */
+body.worldedit #se-actions { flex-wrap: nowrap; align-items: center; gap: var(--s1); margin: 0; padding: var(--s2) var(--s3); border-top: 1px solid var(--line-1); }
+body.worldedit #se-actions .dirty { margin-left: auto; }
+body.worldedit #se-actions .btn:not(.icon-only) { margin-left: var(--s1); }
 
 .map-readout {
   white-space: nowrap;

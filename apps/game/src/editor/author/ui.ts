@@ -1,15 +1,14 @@
-// Panel bits for the editor's four mode panels.
-//
-// These are now thin adapters over the shared control set in `src/ui/controls.ts`, kept at this
-// path and with these signatures so areas.ts / place.ts / grow.ts / structures.ts did not have to
-// change to pick up the new look. One definition of what a slider is, for both apps.
+// What every authoring tool's panel is built from: the tabs, the palette chips you drag onto the
+// world, the list of what is placed with the selected thing opened under its row, and the few
+// fields the shared control set in `src/ui/controls.ts` does not have.
 // `el` is both imported and re-exported: a bare `export { el } from '...'` forwards it to this
 // module's consumers WITHOUT binding it in this module's own scope, so nothing below could use it.
 // (The frame banner that once lived here is `frameNotice` in store/frameguard.ts now.)
-import { el } from '../../ui/shell'
-import { slider as uiSlider } from '../../ui/controls'
+import { button, el } from '../../ui/shell'
+import { badge, bodyOf, emptyState, group, select, slider as uiSlider, textField, toggle } from '../../ui/controls'
+import type { IconName } from '../../ui/icons'
 
-export { el }
+export { badge, bodyOf, button, el, emptyState, group, select, textField, toggle }
 
 /**
  * A labelled range with its value, and a dot that tells you at a glance whether this knob is
@@ -25,16 +24,11 @@ export function slider(
   neutral: number,
   note: string,
   onInput: (v: number) => void,
+  more: { unit?: string; percent?: boolean } = {},
 ): HTMLElement {
-  return uiSlider({ label, value, min, max, step, neutral, note, onInput })
+  return uiSlider({ label, value, min, max, step, neutral, note, onInput, resettable: true, ...more })
 }
 
-/**
- * The loudest thing the panel can say. A frame mismatch means every coordinate in the file is
- * displaced — on 2026-09-22 by a median of 40 m and up to 439 m — while every polygon still draws
- * a plausible shape over plausible ground. Nothing else in this editor is wrong in a way you
- * cannot see, so nothing else gets a banner.
- */
 /**
  * The two tabs every mode's panel has: what you can ADD, and what is PLACED.
  *
@@ -49,7 +43,9 @@ export function paneTabs(root: HTMLElement, tabs: { id: string; label: string }[
   strip.setAttribute('role', 'tablist')
   for (const t of tabs) {
     const b = el('button', `tab${current === t.id ? ' on' : ''}`)
+    b.type = 'button'
     b.setAttribute('role', 'tab')
+    b.setAttribute('aria-selected', String(current === t.id))
     b.append(el('span', '', t.label))
     b.onclick = () => pick(t.id)
     strip.append(b)
@@ -69,11 +65,15 @@ export const DROP_TYPE = 'text/apex-drop'
  * Rich, 2026-09-30: *"we can drag out of the 'place' palette but no other palette."* Every mode's
  * palette is made of these now: the same chip, the same drag, the same drop.
  */
-export function dragChip(o: { mode: string; id: string; label: string; note?: string; on?: boolean; title?: string; onClick: () => void }): HTMLButtonElement {
+export function dragChip(o: { mode: string; id: string; label: string; note?: string; on?: boolean; title?: string; colour?: string; onClick: () => void }): HTMLButtonElement {
   const b = el('button', `chip${o.on ? ' on' : ''}`) as HTMLButtonElement
   b.append(el('span', 'nm', o.label))
-  if (o.note) b.append(el('span', 'mono', o.note))
-  b.title = o.title ?? `${o.label} — drag it onto the world, or click to arm it`
+  b.type = 'button'
+  b.dataset.id = o.id
+  b.setAttribute('aria-pressed', String(!!o.on))
+  if (o.note) b.append(el('span', 'chip-note', o.note))
+  if (o.colour) { b.classList.add('keyed'); b.style.setProperty('--key', o.colour) }
+  if (o.title) b.title = o.title
   b.draggable = true
   b.ondragstart = (e) => {
     e.dataTransfer?.setData(DROP_TYPE, JSON.stringify({ mode: o.mode, id: o.id }))
@@ -81,6 +81,163 @@ export function dragChip(o: { mode: string; id: string; label: string; note?: st
   }
   b.onclick = o.onClick
   return b
+}
+
+/** `#rrggbb` from a three.js colour number. */
+export const css = (n: number) => `#${n.toString(16).padStart(6, '0')}`
+
+/** The world's documents write a heading anticlockwise from east; a person reads a compass. */
+export const toCompass = (yaw: number) => ((Math.round((90 - yaw) * 10) / 10) % 360 + 360) % 360
+export const fromCompass = (deg: number) => ((Math.round((90 - deg) * 10) / 10) % 360 + 360) % 360
+
+/**
+ * What the tool is waiting for, and the ways out of it. Shown above everything while a piece is in
+ * hand or an outline is half drawn, whichever tab is open.
+ */
+export function doing(text: string, ...actions: HTMLElement[]): HTMLElement {
+  const n = el('div', 'doing')
+  n.setAttribute('role', 'status')
+  n.append(el('span', 'doing-text', text), ...actions)
+  return n
+}
+
+export interface Thing {
+  id: string
+  name: string
+  /** the second line: what it is, in a few words */
+  sub?: string
+  colour?: string
+  /** something is wrong with it: said in the row, in the warning colour */
+  bad?: string | null
+}
+
+/** Never more rows than this at once: a grown town is ten thousand buildings. */
+export const MOST_ROWS = 200
+
+/** Which of a long list to draw: those that match, the selected one always among them. */
+export function shownThings<T extends Thing>(items: T[], find: string, selected: string | null, most = MOST_ROWS): { shown: T[]; matched: number } {
+  const q = find.trim().toLowerCase()
+  const hit = q ? items.filter((t) => `${t.name} ${t.sub ?? ''} ${t.id}`.toLowerCase().includes(q)) : items
+  const shown = hit.slice(0, most)
+  const sel = selected ? items.find((t) => t.id === selected) : null
+  if (sel && !shown.includes(sel)) shown.unshift(sel)
+  return { shown, matched: hit.length }
+}
+
+/**
+ * What is placed, as a list, with the selected thing's fields opened under its own row.
+ *
+ * The list stays when something is selected (Rich, 2026-09-30: "The list of stunts disappears from
+ * the editor when you select one"). Every row is a button, so it is reached and opened by keyboard.
+ */
+export function thingList<T extends Thing>(o: {
+  items: T[]
+  selected: string | null
+  /** 'areas', 'zones': for the search box and the count */
+  noun: string
+  onPick: (id: string | null) => void
+  onGo: (id: string) => void
+  detail: (id: string) => HTMLElement
+}): HTMLElement {
+  const root = el('div', 'things')
+  const list = el('div', 'list')
+  const draw = () => {
+    const { shown, matched } = shownThings(o.items, finds.get(o.noun) ?? '', o.selected)
+    list.replaceChildren()
+    for (const t of shown) {
+      const on = t.id === o.selected
+      const row = el('div', `list-row thing${on ? ' on sel' : ''}`)
+      const main = el('button', 'list-main')
+      main.type = 'button'
+      main.dataset.thing = t.id
+      main.setAttribute('aria-expanded', String(on))
+      const nm = el('span', 'nm', t.name)
+      main.append(nm)
+      if (t.bad) main.append(el('span', 'list-sub bad', t.bad))
+      else if (t.sub) main.append(el('span', 'list-sub', t.sub))
+      main.onclick = () => o.onPick(on ? null : t.id)
+      if (t.colour) { const dot = el('i', 'thing-dot'); dot.style.background = t.colour; row.append(dot) }
+      row.append(main, button({ icon: 'viewfinder-circle', variant: 'ghost', small: true, title: `Go to ${t.name}`, key: t.id === o.selected ? 'C' : undefined, onClick: () => o.onGo(t.id) }))
+      list.append(row)
+      if (on) list.append(o.detail(t.id))
+    }
+    if (!shown.length) list.append(el('p', 'empty', `Nothing here matches “${(finds.get(o.noun) ?? '').trim()}”.`))
+    if (matched > shown.length) list.append(el('p', 'empty', `The first ${MOST_ROWS} of ${matched.toLocaleString()} ${o.noun}. Search to see the others.`))
+  }
+  if (o.items.length > 12) {
+    const f = textField({ label: `Search ${o.items.length.toLocaleString()} ${o.noun}`, value: finds.get(o.noun) ?? '', stack: true, onChange: () => {}, onInput: (v) => { finds.set(o.noun, v); draw() } })
+    f.classList.add('thing-find')
+    root.append(f)
+  } else finds.delete(o.noun)
+  draw()
+  root.append(list)
+  return root
+}
+/** what is typed in each list's search box, kept across a redraw */
+const finds = new Map<string, string>()
+
+/** Change the selected row's name as it is typed, without redrawing the list. */
+export function renameRow(within: HTMLElement, name: string): void {
+  const nm = within.closest('.things')?.querySelector('.thing.on .nm')
+  if (nm) nm.textContent = name
+}
+
+/** The name, live in the list as it is typed. */
+export function nameField(value: string, set: (v: string) => void): HTMLElement {
+  const f: HTMLElement = textField({ label: 'Name', value, onChange: (v) => set(v), onInput: (v) => { set(v); renameRow(f, v || 'unnamed') } })
+  return f
+}
+
+/** A number typed exactly. A blank or a word goes back to what it was, unless blank means something. */
+export function numberField(o: {
+  label: string
+  value: number | null | undefined
+  step?: number
+  min?: number
+  max?: number
+  note?: string
+  /** what blank means, shown while it is blank; without it a blank is refused */
+  blank?: string
+  onSet: (v: number | null) => void
+}): HTMLElement {
+  const show = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(Math.round(v * 100) / 100))
+  let was = show(o.value)
+  const f = textField({
+    label: o.label, value: was, type: 'number', step: o.step, note: o.note, placeholder: o.blank,
+    onChange: (raw) => {
+      const input = f.querySelector('input')!
+      const t = raw.trim()
+      if (t === '' && o.blank !== undefined) { was = ''; return o.onSet(null) }
+      let v = Number(t)
+      if (t === '' || !Number.isFinite(v)) { input.value = was; return }
+      if (o.min !== undefined) v = Math.max(o.min, v)
+      if (o.max !== undefined) v = Math.min(o.max, v)
+      was = show(v)
+      input.value = was
+      o.onSet(v)
+    },
+  })
+  return f
+}
+
+/** Two short fields side by side: east and north, start and end. */
+export function pair(a: HTMLElement, b: HTMLElement): HTMLElement {
+  const n = el('div', 'field-pair')
+  n.append(a, b)
+  return n
+}
+
+/** The buttons under a thing's fields. Remove is last and asks nothing: undo puts it back. */
+export function thingActions(o: { onCopy?: () => void; onRemove: () => void; what: string }, ...more: HTMLElement[]): HTMLElement {
+  const n = el('div', 'panel-actions thing-actions')
+  if (o.onCopy) n.append(button({ label: 'Copy', icon: 'document-duplicate', small: true, title: `Put another ${o.what} like this beside it`, onClick: o.onCopy }))
+  n.append(...more, button({ label: 'Remove', icon: 'trash', variant: 'danger', key: 'Del', small: true, onClick: o.onRemove }))
+  return n
+}
+
+/** Nothing placed yet: what would go here, and the way to the tab that adds it. */
+export function nothingYet(o: { icon: IconName; title: string; text: string; add: string; onAdd: () => void }): HTMLElement {
+  return emptyState({ icon: o.icon, title: o.title, text: o.text, actions: [button({ label: o.add, icon: 'plus', variant: 'primary', onClick: o.onAdd })] })
 }
 
 /**

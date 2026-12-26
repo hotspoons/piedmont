@@ -15,129 +15,81 @@
 //               worse than what was there before.
 //   SETTINGS    layers, appearance, keys. A dialog, as in the viewer.
 import { Dialog, Drawer, Tabs, button, el, type Tab } from '../../ui/shell'
-import { icon } from '../../ui/icons'
+import { icon, type IconName } from '../../ui/icons'
 import { bodyOf, group, layerToggle, segmented, select } from '../../ui/controls'
 import type { IndexEntry } from '../../world/site'
 
 export type Mode = 'areas' | 'place' | 'structures' | 'traffic' | 'stunts' | 'points' | 'people' | 'world'
 
-const MODES: { value: Mode; label: string; icon: 'pencil-square' | 'map-pin' | 'sparkles' | 'rectangle-group' | 'map' | 'bolt' | 'flag' | 'user' | 'adjustments-horizontal'; key: string }[] = [
-  { value: 'areas', label: 'Areas', icon: 'pencil-square', key: '1' },
-  { value: 'place', label: 'Place', icon: 'map-pin', key: '2' },
-  // Grow is a tab inside Place now (src/editor/place.ts `growTab`): it writes placements
-  { value: 'structures', label: 'Structures', icon: 'rectangle-group', key: '3' },
-  // Traffic zones (src/editor/zones.ts): the same polygon tool, a different document. Painted with
-  // the map colours everybody reads, because the fill IS the value.
-  { value: 'traffic', label: 'Traffic', icon: 'map', key: '4' },
-  // Stunt fixtures (src/editor/stuntmode.ts): a loop, a corkscrew or a jump standing on the road,
-  // with its two ends linked back to the tarmac by a bezier.
-  { value: 'stunts', label: 'Stunts', icon: 'bolt', key: '5' },
-  // Points (src/editor/pointmode.ts): where a world opens, where a level starts and ends, named,
-  // driving, walking or flying. The race courses (src/editor/coursemode.ts) are its third tab.
-  { value: 'points', label: 'Points', icon: 'flag', key: '6' },
-  // People (src/editor/author/peoplemode.ts): who stands about, whose side they are on, what they do
-  { value: 'people', label: 'People', icon: 'user', key: '8' },
-  // The world's own settings — the road cross-section, the surfaces it is drawn with. It was a
-  // floating "road" button that overlaid every mode; Rich: "maybe this needs to be world settings".
-  { value: 'world', label: 'World', icon: 'adjustments-horizontal', key: '7' },
+const MODES: { value: Mode; label: string; what: string; icon: IconName; key: string }[] = [
+  { value: 'areas', label: 'Areas', what: 'Change the trees, grass, ground or road in one part of the world', icon: 'pencil-square', key: '1' },
+  // Grow is a tab inside this one (author/grow.ts): it writes placements
+  { value: 'place', label: 'Objects', what: 'Stand buildings, signs and anything else from the library', icon: 'cube', key: '2' },
+  { value: 'structures', label: 'Bridges', what: 'Put a bridge over the road, or correct what was measured on it', icon: 'rectangle-group', key: '3' },
+  // the same outline tool as Areas and another document, painted in the colours every map uses
+  { value: 'traffic', label: 'Traffic', what: 'Say how busy each road is', icon: 'map', key: '4' },
+  { value: 'stunts', label: 'Stunts', what: 'Loops, jumps and banked curves', icon: 'bolt', key: '5' },
+  // the races are its third tab (author/coursemode.ts)
+  { value: 'points', label: 'Points', what: 'Where the world opens, where levels start and end, and races', icon: 'flag', key: '6' },
+  { value: 'people', label: 'People', what: 'Who is about, whose side they are on, what they do', icon: 'user', key: '8' },
+  { value: 'world', label: 'Look', what: 'Textures and road width for the whole world', icon: 'swatch', key: '7' },
 ]
 
 export const EDITOR_LAYERS: { title: string; layers: { id: string; label: string; on: boolean }[] }[] = [
   {
-    title: 'Reference',
+    title: 'The ground',
     layers: [
-      { id: 'imagery', label: 'Aerial imagery', on: true },
-      { id: 'spine', label: 'Centreline', on: true },
+      { id: 'imagery', label: 'Aerial photograph', on: true },
+      { id: 'spine', label: 'Line of the main road', on: true },
       { id: 'horizon', label: 'Far hills', on: false },
       { id: 'trees', label: 'Trees', on: false },
     ],
   },
   {
-    title: 'What you are editing',
+    title: 'What is in the world',
     layers: [
-      { id: 'areas', label: 'Adjustment areas', on: true },
-      { id: 'placements', label: 'Placements', on: true },
-      { id: 'structures', label: 'Structures', on: true },
-      { id: 'authored', label: 'Authored geometry', on: true },
+      { id: 'areas', label: 'Your areas', on: true },
+      { id: 'placements', label: 'Your objects', on: true },
+      { id: 'authored', label: 'Your bridges', on: true },
+      { id: 'structures', label: 'Bridges the map has', on: true },
     ],
   },
 ]
 
-/** Per-mode keyboard reference. The old footer carried all of it at once, for every mode. */
-const KEYS: Record<Mode | 'general', [string, string][]> = {
+/** What the keys do, for the tool that is open and for all of them. */
+const TURN: [string, string] = ['Z X', 'turn it left or right · shift for bigger steps']
+const DEL: [string, string] = ['Del', 'remove it']
+const OUTLINE: [string, string][] = [['N', 'draw an outline'], ['Enter', 'finish it, or click the first corner'], ['Del', 'take back the last corner'], ['Esc', 'stop drawing']]
+const KEYS: Record<Mode | 'general' | 'camera', [string, string][]> = {
   general: [
-    ['drag', 'grab the ground and slide it'],
-    ['wheel', 'zoom toward the cursor'],
-    ['right-drag', 'zoom about the point pressed'],
-    ['middle-drag', 'orbit and tilt about the point · or shift+drag'],
-    ['W A S D', 'slide the view · shift faster'],
-    ['Q E', 'turn left and right'],
-    ['R F', 'rise and drop'],
-    ['+ −', 'zoom about the centre'],
+    ['Ctrl Z', 'undo'],
+    ['Ctrl Shift Z', 'redo'],
+    ['Ctrl S', 'save everything'],
+    ['V', 'preview: saves, then lets you drive'],
+    ['C', 'go to what is selected'],
+    ['Esc', 'put down what is in hand, or select nothing'],
+    ['1 … 8', 'choose a tool'],
+  ],
+  camera: [
+    ['drag', 'slide the ground'],
+    ['wheel', 'zoom to the pointer'],
+    ['right-drag', 'zoom'],
+    ['middle-drag', 'turn and tilt · or shift and drag'],
+    ['W A S D', 'slide · shift for faster'],
+    ['Q E', 'turn'],
+    ['R F', 'up and down'],
+    ['+ −', 'zoom'],
     ['Home', 'north up, straight down'],
-    ['T', 'frame the whole world'],
-    ['C', 'centre on the selection'],
-    ['V', 'preview — saves everything and rebuilds'],
-    ['Ctrl S', 'save this mode’s file'],
-    ['1 … 8', 'switch mode'],
+    ['T', 'the whole world'],
   ],
-  areas: [
-    ['N', 'draw a new area'],
-    ['click', 'add a vertex'],
-    ['Enter', 'close the ring (or click the first vertex)'],
-    ['Esc', 'cancel the drawing'],
-    ['drag', 'nudge a handle'],
-    ['Del', 'remove'],
-  ],
-  place: [
-    ['pick', 'choose an asset, then click the ground'],
-    ['drag', 'the gizmo handles — move, or turn'],
-    ['G', 'cycle the gizmo: move, turn, size'],
-    ['Z X', 'rotate (or shift+wheel)'],
-    ['[ ]', 'scale'],
-    ['Del', 'remove'],
-    ['Grow tab · G', 'generate from the bake’s footprints, with the assets you ticked'],
-    ['Grow tab', 'editing a generated item locks it; a deleted one stays deleted through a regenerate'],
-  ],
-  world: [
-    ['sliders', 'the road cross-section: lane and shoulder widths, then apply to rebuild'],
-  ],
-  structures: [
-    ['N', 'then click the road twice — start, then end'],
-    ['drag', 'move an end sphere'],
-    ['Z X', 'turn a bridge'],
-    ['Del', 'remove'],
-  ],
-  people: [
-    ['drag / click', 'stand somebody there; the list says what they do'],
-    ['drag', 'the ball over their head moves them'],
-    ['Z X', 'turn them'],
-    ['Del', 'remove'],
-  ],
-  points: [
-    ['drag / click', 'place a home, a start, a finish, a checkpoint or a spot'],
-    ['Z X', 'turn the heading'],
-    ['Del', 'remove'],
-    ['Courses tab', 'the race gates, as before'],
-    ['pick', 'a gate kind, then click the road — it is laid square across it'],
-    ['arrow', 'which way counts; "turn it round" flips it'],
-    ['drag', 'a post moves that end'],
-    ['Del', 'remove the selected gate'],
-  ],
-  stunts: [
-    ['pick', 'choose a piece, then click the road'],
-    ['drag', 'the orange spheres move where it joins the road'],
-    ['Z X', 'turn it'],
-    ['Esc', 'put the piece back'],
-    ['Del', 'remove'],
-  ],
-  traffic: [
-    ['N', 'draw a zone over a stretch of road'],
-    ['click', 'add a vertex'],
-    ['Enter', 'close the ring (or click the first vertex)'],
-    ['colour', 'clear · light · heavy · slow · jammed'],
-    ['Del', 'remove'],
-  ],
+  areas: [...OUTLINE, DEL],
+  place: [['double-click', 'put down the model in hand'], ['G', 'handles: move, turn, size'], TURN, ['[ ]', 'smaller, bigger'], DEL, ['G', 'on the Grow tab: grow']],
+  world: [],
+  structures: [['N', 'mark where a bridge starts and ends'], TURN, DEL],
+  people: [['drag', 'the ball over their head moves them'], TURN, DEL],
+  points: [['drag', 'the ball on the post moves it'], TURN, DEL],
+  stunts: [['G', 'handles: move, turn'], TURN, DEL],
+  traffic: [...OUTLINE, DEL],
 }
 
 export interface EditorUIOpts {
@@ -146,6 +98,8 @@ export interface EditorUIOpts {
   onLayers: () => void
   onSave: () => void
   onPreview: () => void
+  onUndo: () => void
+  onRedo: () => void
   /** open the generated-asset catalog (ui/assets.ts) */
   onAssets: () => void
 }
@@ -186,6 +140,8 @@ export class EditorUI {
   private siteSel = el('div', 'topbar-site')
   private dirtyEl = el('span', 'dirty')
   private saveBtn: HTMLButtonElement
+  private undoBtn = button({ icon: 'arrow-uturn-left', variant: 'ghost', title: 'Nothing to undo', disabled: true, onClick: () => this.o.onUndo() })
+  private redoBtn = button({ icon: 'arrow-uturn-right', variant: 'ghost', title: 'Nothing to redo', disabled: true, onClick: () => this.o.onRedo() })
   private layerState: Record<string, boolean> = {}
   private settingsTabs: Tabs
   private current = ''
@@ -212,22 +168,28 @@ export class EditorUI {
     })
     this.modeHost.append(rail)
 
-    this.saveBtn = button({ label: 'Save', icon: 'document-arrow-down', key: 'Ctrl S', onClick: () => this.o.onSave() })
-    const preview = button({ label: 'Preview', icon: 'eye', variant: 'primary', key: 'V', onClick: () => this.o.onPreview() })
-    const settings = button({ icon: 'cog-6-tooth', title: 'settings', onClick: () => this.settings.open() })
+    for (const b of rail.querySelectorAll<HTMLElement>('.seg')) {
+      const m = MODES.find((x) => x.value === b.dataset.value)!
+      b.title = `${m.what} (${m.key})`
+    }
+    this.saveBtn = button({ label: 'Save', icon: 'document-arrow-down', variant: 'primary', key: 'Ctrl S', disabled: true, onClick: () => this.o.onSave() })
+    const preview = button({ label: 'Preview', icon: 'play', title: 'Save, then drive about in it', key: 'V', onClick: () => this.o.onPreview() })
+    const settings = button({ icon: 'squares-2x2', variant: 'ghost', title: 'What is shown, and the keys', onClick: () => this.settings.open() })
 
     if (mounts) {
       // No bar, no aside, no drawer, and no site picker: the host owns all four, and a second
       // picker for the same thing under a different name is how somebody ends up with the world
       // editor pointed at one place and the site editor at another.
       mounts.rail.append(this.modeHost)
-      mounts.actions.append(this.dirtyEl, this.saveBtn, preview, settings)
+      mounts.actions.append(this.undoBtn, this.redoBtn, settings, this.dirtyEl, preview, this.saveBtn)
     } else {
       this.bar.append(
         hamburger,
         this.siteSel,
         this.modeHost,
         el('div', 'topbar-spacer'),
+        this.undoBtn,
+        this.redoBtn,
         this.dirtyEl,
         this.saveBtn,
         preview,
@@ -244,11 +206,11 @@ export class EditorUI {
     }
 
     const tabs: Tab[] = [
-      { id: 'layers', label: 'Layers', icon: 'squares-2x2', build: (h) => this.buildLayers(h) },
+      { id: 'layers', label: 'Shown', icon: 'squares-2x2', build: (h) => this.buildLayers(h) },
       { id: 'keys', label: 'Keys', icon: 'information-circle', build: (h) => this.buildKeys(h) },
     ]
     this.settingsTabs = new Tabs(tabs)
-    this.settings = new Dialog({ title: 'Settings', icon: 'cog-6-tooth', size: 'md' })
+    this.settings = new Dialog({ title: 'What is shown, and the keys', icon: 'squares-2x2', size: 'md' })
     this.settings.body.append(this.settingsTabs.root)
 
     if (!mounts) this.buildDrawer()
@@ -321,8 +283,9 @@ export class EditorUI {
       }
       host.append(g)
     }
-    show(MODES.find((m) => m.value === this.mode)!.label, KEYS[this.mode])
-    show('Anywhere', KEYS.general)
+    if (KEYS[this.mode].length) show(MODES.find((m) => m.value === this.mode)!.label, KEYS[this.mode])
+    show('Every tool', KEYS.general)
+    show('Moving about', KEYS.camera)
   }
 
   // ---- handles -------------------------------------------------------------------------------
@@ -371,15 +334,27 @@ export class EditorUI {
     this.mode = m
     for (const b of this.modeHost.querySelectorAll<HTMLButtonElement>('.seg')) {
       b.classList.toggle('on', b.dataset.value === m)
+      b.setAttribute('aria-checked', String(b.dataset.value === m))
     }
     this.settingsTabs.invalidate('keys')
   }
 
-  /** The save button reflects whether there is anything to save, and for which mode. */
-  setDirty(dirty: boolean, label = 'Save') {
-    this.dirtyEl.textContent = dirty ? 'unsaved edits' : ''
-    this.dirtyEl.classList.toggle('on', dirty)
-    this.saveBtn.replaceChildren(icon('document-arrow-down', 16), el('span', 'btn-label', label))
-    this.saveBtn.disabled = !dirty
+  /** What is not saved yet: the button, a word beside it, and a mark on each tool that has some. */
+  setDirty(unsaved: { mode: Mode; what: string }[]) {
+    const n = unsaved.length
+    this.dirtyEl.textContent = n ? 'Not saved' : ''
+    this.dirtyEl.title = n ? `Changed: ${unsaved.map((u) => u.what).join(', ')}` : ''
+    this.dirtyEl.classList.toggle('on', n > 0)
+    this.saveBtn.disabled = !n
+    for (const b of this.modeHost.querySelectorAll<HTMLElement>('.seg')) b.classList.toggle('changed', unsaved.some((u) => u.mode === b.dataset.value))
+  }
+
+  /** What undo and redo would do next, said on the buttons. */
+  setHistory(next: { undo: string | null; redo: string | null }) {
+    for (const [b, what, verb, key] of [[this.undoBtn, next.undo, 'undo', 'Ctrl Z'], [this.redoBtn, next.redo, 'redo', 'Ctrl Shift Z']] as const) {
+      b.disabled = !what
+      b.title = what ? `${verb === 'undo' ? 'Undo' : 'Redo'}: ${what} (${key})` : `Nothing to ${verb}`
+      b.setAttribute('aria-label', b.title)
+    }
   }
 }
