@@ -110,6 +110,17 @@ The page has two interfaces over one settings store, one input map and one polic
   mode where there is room, `collide.ts` asks the physics world, `player.ts` runs it. The car keeps its
   own physics. A world turns modes off with `look.modes` in its `tuning.json`; the `MODE_*` knobs
   override it
+
+**The finish screen** (`ui/finishscreen.ts`) holds the world still, draws the last frame once into
+a small blurred texture, and then renders only that quad and a turntable of the car as it is (paint,
+dents) or a stand-in figure. Its shader programs compile with `compileAsync` before the swap, so
+opening it is not a hitch. `probes/finish.mjs` checks it end to end.
+
+From a console or the bridge, `piedmont.chrome` (mode, policy, settings, input, menu, HUD, pause,
+teleport) and `piedmont.finish` expose all of this.
+
+## Audio
+
 - **The engine sound** is `@apex/enginesim` (engine-sim as a Web Audio node) on its own bus:
   `ENGINE_MASTER` × the player's master × engine volume.
 - **Effects** (`game/audio/sfx.ts`): one `AudioContext` made on the first user gesture, one bus,
