@@ -1234,7 +1234,7 @@ export let CAR_CHROME = 0
  */
 export let CAR_PROBES = 1
 /** how much the probe replaces the reflected colour, 0..1; the sky map steps back as it rises */
-export let CAR_PROBE_BLEND = 0.6
+export let CAR_PROBE_BLEND = 1
 /** fade distance (m) from the capture point; paint farther than this keeps the sky reflection */
 export let CAR_PROBE_REACH = 60
 /** probe cube face size (px). Higher is sharper and costs capture time + memory (a 2048 face is ~200 MB) */

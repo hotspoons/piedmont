@@ -46,10 +46,6 @@ export interface Sign {
   raceway?: { along: number; len: number; seed: number }
 }
 
-// What is over the units of a strip mall whose tenants nobody mapped: trades, and no business's name.
-const UNITS = ['NAILS', 'CLEANERS', 'PIZZA', 'LIQUORS', 'BARBER SHOP', 'DENTAL', 'TAX SERVICE', 'DELI', 'FLORIST', 'HAIR SALON', 'CHINESE FOOD', 'SHOE REPAIR', 'BAGELS', 'TAILOR', 'PET SUPPLIES', 'KARATE', 'PRINTING', 'OPTICAL', 'COFFEE', 'JEWELERS', 'HARDWARE', 'FITNESS', 'SEAFOOD', 'PHONE REPAIR', 'THRIFT SHOP', 'BAKERY']
-const UNIT_M = 8.5
-
 const TRADES = /^(shop=|tourism=(hotel|hostel|museum|gallery)|amenity=(restaurant|cafe|fast_food|bar|pub|bank|pharmacy|ice_cream|cinema|theatre|clinic|dentist|doctors|post_office|library|nightclub|veterinary|childcare))/
 const OFFICES = /^(office=|amenity=(school|college|university|courthouse|townhall|police|fire_station))/
 
@@ -154,25 +150,11 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
         q.channel = true; q.awning = q.blade = false; q.letter = 0.5
         if (w) mine.set(w, [...(mine.get(w) ?? []), q])
       }
-      let n = 0
-      walls.forEach((w, wi) => {
+      // only who is really there: a unit whose tenant nobody mapped has a bare front, never a made-up trade
+      // (Rich, 2026-12-26)
+      walls.forEach((w) => {
         if (w.len < 5 || w.d > near + 18 || w.d > 160) return
         const list = mine.get(w) ?? []
-        const units = Math.max(1, Math.round(w.len / UNIT_M)), step = w.len / units
-        for (let u = 0; u < units; u++) {
-          const s = (u + 0.5) * step, h = frac(Math.sin(key + wi * 7.7 + u * 3.31) * 43758.5453)
-          // one in six stands empty
-          if (h > 0.84) continue
-          let k = Math.floor(h * 7919) % UNITS.length
-          for (let t = 0; t < UNITS.length && said.has(UNITS[k]); t++) k = (k + 1) % UNITS.length
-          const room = Math.min(step - 0.9, UNITS[k].length * 0.46 + 0.6)
-          if (room < 1.6 || w.taken.some(([p, q]) => s + room / 2 + 0.4 > p && s - room / 2 - 0.4 < q)) continue
-          if (said.has(UNITS[k]) && ++n > 40) break
-          said.add(UNITS[k])
-          w.taken.push([s - room / 2, s + room / 2])
-          list.push({ text: UNITS[k], board: false, x: w.a[0] + w.ex * s, y: w.a[1] + w.ey * s, z: b.ground + band, nx: w.ey, ny: -w.ex, room, letter: 0.5, awning: false, blade: false, seed: h, channel: true })
-          out.push(list[list.length - 1])
-        }
         if (!list.length) return
         const q = list[0], at = (q.x - w.a[0]) * w.ex + (q.y - w.a[1]) * w.ey
         q.raceway = { along: w.len / 2 - at, len: w.len - 0.5, seed: frac(key * 0.6180339) }

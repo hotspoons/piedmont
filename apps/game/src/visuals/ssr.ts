@@ -24,7 +24,7 @@
 
 import * as THREE from 'three'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
-import { CAR_PROBE_LOOKUP, carProbeCube, carProbeOn, carProbeOrigin, carProbeProxy } from './carProbe'
+import { CAR_PROBE_LOOKUP, carProbeCube, carProbeDepth, carProbeLens, carProbeOn, carProbeOrigin, carProbeProxy } from './carProbe'
 
 export interface SSRSettings {
   /** 0 … 1 of the frame's resolution the march runs at */
@@ -67,6 +67,8 @@ uniform float uTime;
 uniform sampler2D tSky;
 uniform float uSkyGain;
 uniform samplerCube tProbe;
+uniform highp samplerCube tProbeDepth;
+uniform vec3 uProbeLens;
 uniform float uProbeOn;
 uniform float uProbeReach;
 uniform float uProbeProxy;
@@ -117,7 +119,7 @@ void main() {
   vec3 lit = sky * uSkyGain;
   if (uProbeOn > 0.5) {
     float known = 1.0 - smoothstep(uProbeReach * 0.5, uProbeReach, distance(wp, uProbeOrigin));
-    if (known > 0.0) around = mix(sky, textureCube(tProbe, probeDir(wp, wr, uProbeOrigin, uProbeProxy)).rgb, known);
+    if (known > 0.0) around = mix(sky, textureCube(tProbe, probeDir(wp, wr, uProbeOrigin, uProbeProxy, tProbeDepth, uProbeLens)).rgb, known);
   }
 
   // short steps by the surface, long ones down the street: the k-th ends at (k/N)^2 of the way
@@ -242,7 +244,7 @@ export class SSRPass extends Pass {
         uUp: { value: new THREE.Vector3(0, 1, 0) }, uProj: { value: new THREE.Vector2(1, 1) }, uPixel: { value: new THREE.Vector2(1, 1) }, uCamWorld: { value: new THREE.Matrix4() },
         uMaxDist: { value: 40 }, uThickness: { value: 0.6 }, uSteps: { value: 24 }, uTime: { value: 0 },
         tSky: { value: null }, uSkyGain: { value: 1 },
-        tProbe: carProbeCube, uProbeOn: carProbeOn, uProbeOrigin: carProbeOrigin, uProbeProxy: carProbeProxy, uProbeReach: { value: 120 },
+        tProbe: carProbeCube, tProbeDepth: carProbeDepth, uProbeLens: carProbeLens, uProbeOn: carProbeOn, uProbeOrigin: carProbeOrigin, uProbeProxy: carProbeProxy, uProbeReach: { value: 120 },
       },
       vertexShader: VERT,
       fragmentShader: MARCH_FRAG,

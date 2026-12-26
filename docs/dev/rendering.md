@@ -106,7 +106,8 @@ sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real 
     the pass takes the normal from the depth.
   - *What they show.* A half-resolution march through the depth finds what is on screen. What is not
     comes from the live cube at the car, looked up from where the surface stands
-    (`CAR_PROBE_LOOKUP`), out to `SSR_PROBE_REACH`. The pass writes the difference from the sky the
+    (`CAR_PROBE_LOOKUP`: it keeps its depth, and the lookup walks to where ray and street agree, so a new
+    cube puts things where the last one did), out to `SSR_PROBE_REACH`. The pass writes the difference from the sky the
     material was lit with, so nothing is counted twice; that sky is taken without
     `environmentIntensity`, which is more light than the sky has.
   - *The cube.* Drawn a face every `CAR_PROBE_EVERY` frames into a spare, and shown when whole.

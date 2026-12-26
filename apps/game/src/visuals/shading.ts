@@ -16,7 +16,7 @@
 // so the map stays linear and the receivers' shadow coordinates match it.
 import * as THREE from 'three'
 import * as T from '../tuning'
-import { CAR_PROBE_LOOKUP, carProbeBlend, carProbeCube, carProbeGain, carProbeOn, carProbeOrigin, carProbeReach, carProbeProxy } from './carProbe'
+import { CAR_PROBE_LOOKUP, carProbeBlend, carProbeCube, carProbeDepth, carProbeLens, carProbeGain, carProbeOn, carProbeOrigin, carProbeReach, carProbeProxy } from './carProbe'
 import type { VehicleFinish } from '../game/vehicle/vehicles'
 
 /** shared so a knob moves every material that compiled with it, without a rebuild */
@@ -243,17 +243,35 @@ const CAR_PROBE = /* glsl */ `
     float cpFres = cpBase + (1.0 - cpBase) * pow(1.0 - cpNdv, 5.0);
     vec3 cpW = transformDirectionByInverseViewMatrix(reflect(-cpV, cpN), viewMatrix);
     // from where this bit of paint IS, not where the cube was taken: between captures the street still slides
-    vec3 cpCol = textureCube(uCarProbe, probeDir(vCarWorld, cpW, uCarProbeOrigin, uCarProbeProxy)).rgb;
+    vec3 cpCol = textureCube(uCarProbe, probeDir(vCarWorld, cpW, uCarProbeOrigin, uCarProbeProxy, uCarProbeDepth, uCarProbeLens)).rgb;
     float cpFade = 1.0 - smoothstep(uCarProbeReach * 0.5, uCarProbeReach, distance(vCarWorld, uCarProbeOrigin));
     gl_FragColor.rgb = mix(gl_FragColor.rgb, cpCol, clamp(uCarProbeBlend * cpFres * cpFade * uCarProbeGain, 0.0, 1.0));
   }
 }
 `
 
+/**
+ * One surface, one reflection. The sky map moves with the frame and the cube a few times a second, so
+ * any of the first left under the second is a ghost of it: it goes by exactly as much as the cube comes.
+ */
+const SKY_STEPS_BACK = /* glsl */ `
+#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+  if (uCarProbeOn > 0.5) {
+    float cpSky = 1.0 - clamp(uCarProbeBlend * uCarProbeGain, 0.0, 1.0) * (1.0 - smoothstep(uCarProbeReach * 0.5, uCarProbeReach, distance(vCarWorld, uCarProbeOrigin)));
+    radiance *= cpSky;
+    #ifdef USE_CLEARCOAT
+      clearcoatRadiance *= cpSky;
+    #endif
+  }
+#endif
+`
+
 /** Paint and glass: sample the car's reflection probe along the reflected ray (carProbe.ts). */
 export function injectCarProbe(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }) {
   if (shader.fragmentShader.includes('uniform samplerCube uCarProbe')) return
   shader.uniforms.uCarProbe = carProbeCube
+  shader.uniforms.uCarProbeDepth = carProbeDepth
+  shader.uniforms.uCarProbeLens = carProbeLens
   shader.uniforms.uCarProbeOn = carProbeOn
   shader.uniforms.uCarProbeBlend = carProbeBlend
   shader.uniforms.uCarProbeGain = carProbeGain
@@ -263,11 +281,12 @@ export function injectCarProbe(shader: { vertexShader: string; fragmentShader: s
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vCarWorld;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCarWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;')
-  const decl = 'uniform samplerCube uCarProbe;\nuniform float uCarProbeOn;\nuniform float uCarProbeBlend;\nuniform float uCarProbeGain;\nuniform float uCarProbeReach;\nuniform vec3 uCarProbeOrigin;\nuniform float uCarProbeProxy;\nvarying vec3 vCarWorld;\n' + CAR_PROBE_LOOKUP
+  const decl = 'uniform samplerCube uCarProbe;\nuniform highp samplerCube uCarProbeDepth;\nuniform vec3 uCarProbeLens;\nuniform float uCarProbeOn;\nuniform float uCarProbeBlend;\nuniform float uCarProbeGain;\nuniform float uCarProbeReach;\nuniform vec3 uCarProbeOrigin;\nuniform float uCarProbeProxy;\nvarying vec3 vCarWorld;\n' + CAR_PROBE_LOOKUP
   shader.fragmentShader = shader.fragmentShader.includes('#include <common>')
     ? shader.fragmentShader.replace('#include <common>', `#include <common>\n${decl}`)
     : decl + shader.fragmentShader
   shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${CAR_PROBE}`)
+    .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${SKY_STEPS_BACK}`)
 }
 
 /**
@@ -380,14 +399,12 @@ export function applyCarShine(root: THREE.Object3D, finish?: VehicleFinish) {
 export function tickShading() {
   reliefUniform.value = T.RELIEF
   shineUniform.value = T.CAR_SHINE
-  // as the car's probe takes over its reflection, the sky map it replaces steps back with it
-  const carBlend = carProbeOn.value > 0.5 ? Math.max(0, Math.min(1, carProbeBlend.value)) : 0
   carProbeGain.value = Math.max(0, Math.min(1, T.REFLECT))
   // the fleet-wide chrome dial: 0 leaves each car's own finish, 1 pushes every coat to a mirror
   const chrome = Math.max(0, Math.min(1, T.CAR_CHROME))
   for (const m of shiny) {
     const finish = typeof m.userData.finishReflect === 'number' ? m.userData.finishReflect : 1
-    m.envMapIntensity = T.REFLECT * finish * (m.userData.coat ? 1 - 0.65 * carBlend : 1)
+    m.envMapIntensity = T.REFLECT * finish
     if (m.userData.coat) {
       const baseR = typeof m.userData.finishRough === 'number' ? m.userData.finishRough : m.roughness
       const baseM = typeof m.userData.finishMetal === 'number' ? m.userData.finishMetal : m.metalness

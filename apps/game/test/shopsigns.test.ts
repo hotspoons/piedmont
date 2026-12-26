@@ -35,18 +35,17 @@ describe('planSigns', () => {
     expect(planSigns([{ ...block, style: STYLE.deck }], offices, street)).toHaveLength(0)
     expect(planSigns([block], [{ x: 5, y: 5, kind: 'tourism=artwork', name: 'Statue' }], street)).toHaveLength(0)
   })
-  it('letters every shop of a strip mall on one band, real tenants first', () => {
+  it('names the tenants of a strip mall the map knows, on one band, and makes none up', () => {
     const mall: SignBuilding = { ring: [[0, 0], [80, 0], [80, 20], [0, 20]], ground: 5, height: 6, style: STYLE.retail, tags: { building: 'retail' } }
-    const all = planSigns([mall], [{ x: 30, y: 4, kind: 'shop=books', name: 'Second Story' }], (x) => [x, -70])
-    expect(all.length).toBeGreaterThan(5)
-    expect(all.some((s) => s.text === 'Second Story')).toBe(true)
-    expect(new Set(all.map((s) => s.text)).size).toBe(all.length)
+    const known = [{ x: 30, y: 4, kind: 'shop=books', name: 'Second Story' }, { x: 60, y: 4, kind: 'shop=shoes', name: 'Rack Room' }]
+    const all = planSigns([mall], known, (x) => [x, -70])
+    expect(all.map((s) => s.text).sort()).toEqual(['Rack Room', 'Second Story'])
     expect(all.every((s) => s.channel && Math.abs(s.y) < 0.01 && !s.awning && !s.blade)).toBe(true)
     const bands = all.filter((s) => s.raceway)
     expect(bands).toHaveLength(1)
     expect(bands[0].x + bands[0].raceway!.along).toBeCloseTo(40, 5)
-    const row = [...all].sort((a, b) => a.x - b.x)
-    row.forEach((s, i) => { if (i) expect(s.x - s.room / 2).toBeGreaterThan(row[i - 1].x + row[i - 1].room / 2) })
+    expect(planSigns([mall], [], (x) => [x, -70])).toHaveLength(0)
+    expect(planSigns([mall], [{ x: 30, y: 4, kind: 'shop=alcohol', name: null }], (x) => [x, -70])).toHaveLength(0)
   })
   it('cuts a name down to what goes over a door', () => {
     expect(signText('Bank of America (ATM lobby)')).toBe('Bank of America')

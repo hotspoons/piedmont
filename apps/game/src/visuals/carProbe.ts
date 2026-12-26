@@ -36,16 +36,35 @@ export const carProbeOrigin = { value: new THREE.Vector3() }
 
 /** how far off the street is taken to stand (m), for a lookup from somewhere else than the capture */
 export const carProbeProxy = { value: 25 }
+/** how far away each texel of the cube is: its depth, beside its colour */
+export const carProbeDepth = { value: null as THREE.Texture | null }
+/** near, far, and 1 when the depth is reversed */
+export const carProbeLens = { value: new THREE.Vector3(0.5, 400, 0) }
 /**
- * A cube says what is seen in a direction from ONE point. For a surface standing elsewhere, the thing
- * its ray meets is taken to be `proxy` metres on, and the cube is asked about that point. It is what
- * makes a facade slide along the paint between two captures, and what puts the street in the right
- * place in a window that is not at the car.
+ * A cube says what is seen in a direction from ONE point, at one moment. Read from anywhere else, or
+ * any later, it has to be asked about the POINT the ray meets, and for that it must know how far away
+ * things are. With one guessed distance for everything, each new cube put the street somewhere else
+ * than the last: the paint slid, then jumped, several times a second, and where a screen-space
+ * reflection was mixed over it the two showed as a ghost (Rich, 2026-12-26). So the cube keeps its
+ * depth, and the lookup walks to where the ray and the street agree. What stands still then stays put
+ * from one cube to the next; `proxy` is only where the walk starts.
  */
 export const CAR_PROBE_LOOKUP = /* glsl */ `
-vec3 probeDir(vec3 at, vec3 ray, vec3 origin, float proxy) {
+float probeDistance(highp samplerCube depths, vec3 dir, vec3 lens) {
+  float d = textureCube(depths, dir).r;
+  float z = lens.x * lens.y / (lens.z > 0.5 ? lens.x + d * (lens.y - lens.x) : lens.y - d * (lens.y - lens.x));
+  vec3 a = abs(dir);
+  return z / max(a.x, max(a.y, a.z));
+}
+vec3 probeDir(vec3 at, vec3 ray, vec3 origin, float proxy, highp samplerCube depths, vec3 lens) {
   vec3 off = at - origin;
-  return ray * (proxy + length(off)) + off;
+  float t = proxy + length(off);
+  for (int i = 0; i < 4; i++) {
+    vec3 p = off + ray * t;
+    float l = max(length(p), 1e-3);
+    t = clamp(t + probeDistance(depths, p / l, lens) - l, 0.05, lens.y);
+  }
+  return off + ray * t;
 }
 `
 
@@ -63,16 +82,20 @@ let primed = false
 let rest = 0
 /** the face a spread refresh renders next, 0…5; -1 when no refresh is in progress */
 let nextFace = -1
+let reversedDepth = false
 /** what the captures cost, for a probe of the frame: draw calls and triangles of the last face, faces drawn so far */
 export const carProbeStats = { calls: 0, triangles: 0, faces: 0, ms: 0 }
 
 function disposeTargets() {
+  cubeRT?.depthTexture?.dispose()
+  backRT?.depthTexture?.dispose()
   cubeRT?.dispose()
   cubeRT = null
   backRT?.dispose()
   backRT = null
   cubeCam = null
   carProbeCube.value = null
+  carProbeDepth.value = null
   carProbeOn.value = 0
   built = { res: 0, far: 0 }
   primed = false
@@ -92,6 +115,7 @@ function ensureTargets(renderer: THREE.WebGLRenderer, res: number, far: number) 
       generateMipmaps: false,
     })
     t.texture.colorSpace = THREE.NoColorSpace
+    t.depthTexture = new THREE.CubeDepthTexture(face) as unknown as THREE.DepthTexture
     return t
   }
   cubeRT = make()
@@ -125,6 +149,7 @@ function captureFaces(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: T
   const face = renderer.getActiveCubeFace()
   const mip = renderer.getActiveMipmapLevel()
   const reversed = renderer.state.buffers.depth.getReversed()
+  reversedDepth = reversed
   const cams = cubeCam.children as THREE.Camera[]
   for (let i = from; i < Math.min(6, to); i++) {
     const calls = renderer.info.render.calls, tris = renderer.info.render.triangles
@@ -150,6 +175,8 @@ function show() {
   backRT = cubeRT
   cubeRT = done
   carProbeCube.value = done.texture
+  carProbeDepth.value = done.depthTexture
+  carProbeLens.value.set(0.5, built.far, reversedDepth ? 1 : 0)
   carProbeOrigin.value.copy(cubeCam.position)
   carProbeOn.value = 1
   capturedAt = performance.now()
