@@ -582,6 +582,9 @@ const hypso = (z: number): [number, number, number] => {
  * already has them (`manifest.spine.segments[].tags.lanes` and `taperedLanes`) — that is a bake
  * change, and this is what the viewer can do correctly with what it is given today.
  */
+/** a traffic circle and its legs turn on 10-20 m radii: closer stations, each with a shorter tangent (the bake's grade.py has the same) */
+const TIGHT_M = 50, TIGHT_STEP = 2, TIGHT_BAND_M = 1.4
+
 function branchLanes(v: unknown, fallback = 2): number {
   if (typeof v === 'number') return v > 0 ? v : fallback
   if (typeof v === 'string') {
@@ -1701,7 +1704,7 @@ if (uLodOn > 0.5) {
   // `road` builds the branch's asphalt and paint; it runs inside the branch's lazy unit, with its strip
   // one per branchAts entry, same order: the raw graded points and a way to rebuild the curve after they move
   const branchRaw: { br: NonNullable<Manifest['branches']>[number]; rawB: THREE.Vector3[]; dirty: boolean; recurve: () => void }[] = []
-  const branchAts: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number; half: number; /** kerbed: as drawn, class or city; off: the asphalt's centre from the line, + right (props.pavedOffset) */ kerbed: boolean; off: number; name: string; ref: string | null; lanes: number; /** `lanes`, narrowing to the road that carries on */ lanesAt: (s: number) => number; twoWay: boolean; highway: string | null; /** a city street (streetsection.ts, W1): kerbed, kept verge */ urban: boolean; road: (skip?: ((s: number) => boolean) | null) => THREE.Group; bounds: [number, number, number, number] }[] = []
+  const branchAts: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number; half: number; /** kerbed: as drawn, class or city; off: the asphalt's centre from the line, + right (props.pavedOffset) */ kerbed: boolean; off: number; name: string; ref: string | null; lanes: number; /** `lanes`, narrowing to the road that carries on */ lanesAt: (s: number) => number; twoWay: boolean; highway: string | null; /** a city street (streetsection.ts, W1): kerbed, kept verge */ urban: boolean; /** turns on 10-20 m: swept finer */ tight: boolean; road: (skip?: ((s: number) => boolean) | null) => THREE.Group; bounds: [number, number, number, number] }[] = []
   const laterBranches: NonNullable<Manifest['branches']>[number][] = []
   // Roads whose box sits inside a kilometre of the start, plus the roads that meet them, are
   // built now so the junction grade is settled before any asphalt exists. The rest wait for the
@@ -1753,7 +1756,9 @@ if (uLodOn > 0.5) {
     if (takenBranchKeys.has(key)) return false
     takenBranchKeys.add(key)
     const rawB = br.coords.map(([x, y, z]) => toWorld(x, y, (Number.isFinite(z) ? z : bareAt(x, y)) + rules.lift))
-    let cB = new THREE.CatmullRomCurve3(rawB, false, 'centripetal')
+    // a circle's ribbon closes on itself without a corner
+    const curveB = () => (br.circle && rawB.length > 4 && rawB[0].distanceTo(rawB[rawB.length - 1]) < 1 ? new THREE.CatmullRomCurve3(rawB.slice(0, -1), true, 'centripetal') : new THREE.CatmullRomCurve3(rawB, false, 'centripetal'))
+    let cB: THREE.CatmullRomCurve3 = curveB()
     cB.arcLengthDivisions = Math.max(100, rawB.length * 8)
     let lenB = cB.getLength()
     // A branch whose points all coincide has no length, and s / 0 is NaN: getPointAt(NaN) reads
@@ -1768,7 +1773,8 @@ if (uLodOn > 0.5) {
       const u = Math.min(1, Math.max(0, s / lenB))
       return { pos: cB.getPointAt(u), dir: cB.getTangentAt(u) }
     }
-    const lanesB = branchLanes(br.lanes)
+    // the one lane of a circle is wide enough for a lorry to turn in
+    const lanesB = br.circle && branchLanes(br.lanes) === 1 ? 1.4 : branchLanes(br.lanes)
     const twoWayB = br.oneway === 'yes' || br.oneway === '-1' ? false : br.oneway === 'no' ? true : !['motorway', 'motorway_link', 'trunk_link', 'primary_link'].includes(br.highway ?? '')
     // a city street is kerbed whatever its class: Pennsylvania Avenue is a primary with a gutter,
     // not a highway with a shoulder and an edge line (streetsection.ts, URBAN_STREETS)
@@ -1794,8 +1800,8 @@ if (uLodOn > 0.5) {
      * is how grass came to be growing through the asphalt there (Rich, 2026-09-27).
      */
     const bi = branchAts.length
-    branchRaw.push({ br, rawB, dirty: false, recurve: () => { cB = new THREE.CatmullRomCurve3(rawB, false, 'centripetal'); cB.arcLengthDivisions = Math.max(100, rawB.length * 8); lenB = cB.getLength(); branchAts[bi].len = lenB } })
-    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, lanesAt: laneEnds(lanesB, kerbedB ? null : br.end_lanes, () => lenB), twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, kerbed: kerbedB, off: pavedOffset(twoWayB, kerbedB), bounds: [bx0, bz0, bx1, bz1], road: (skip = null) => roadMesh(stations(atB, lenB, 6), branchAts[bi].lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip, wearOf(br.id ?? br.name ?? `b${bi}`, br.highway)) })
+    branchRaw.push({ br, rawB, dirty: false, recurve: () => { cB = curveB(); cB.arcLengthDivisions = Math.max(100, rawB.length * 8); lenB = cB.getLength(); branchAts[bi].len = lenB } })
+    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, lanesAt: laneEnds(lanesB, kerbedB ? null : br.end_lanes, () => lenB), twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, kerbed: kerbedB, off: pavedOffset(twoWayB, kerbedB), bounds: [bx0, bz0, bx1, bz1], tight: !!br.circle || lenB < TIGHT_M, road: (skip = null) => roadMesh(stations(atB, lenB, br.circle || lenB < TIGHT_M ? 2 : 6), branchAts[bi].lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip, wearOf(br.id ?? br.name ?? `b${bi}`, br.highway)) })
     return true
   }
   const branchTiles = manifest.vt?.branch ?? []
@@ -2244,7 +2250,7 @@ if (uLodOn > 0.5) {
     // stations every 5 m from the spine and every sibling, hashed on a 20 m grid with each
     // station carrying its own half width. Grass, verges and tree exclusion all ask this.
     const stCell = 20
-    const stGrid = new Map<string, { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; bulb?: boolean }[]>()
+    const stGrid = new Map<string, { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; band?: number }[]>()
     // every station of a carriageway, in order — the deck builder walks one whole road to find its
     // elevated runs, and the hashed grid cannot answer that without a full scan
     const stationsByWho: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean }[][] = []
@@ -2267,7 +2273,8 @@ if (uLodOn > 0.5) {
     const addStations = (who: number, halfAt: (s: number) => number, offAt: (s: number) => number = () => 0, elevRuns: [number, number][] | null = null) => {
       const c = curves[who]
       const list: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean }[] = []
-      for (let s = 0; s <= c.len; s += 5) {
+      const tight = who >= branchWho0 && branchAts[who - branchWho0].tight
+      for (let s = 0; s <= c.len; s += tight ? TIGHT_STEP : 5) {
         const st = c.at(s)
         const d = st.dir.clone().setY(0).normalize()
         const k = `${Math.floor(st.pos.x / stCell)},${Math.floor(st.pos.z / stCell)}`
@@ -2278,7 +2285,7 @@ if (uLodOn > 0.5) {
         // and it is the EARTH, not the graded raster, or a bridge approach graded up to its crown
         // would never read as a deck.
         const elev = elevRunsFor(elevRuns, s) ?? isDeck(st.pos.y, bareAt(st.pos.x, -st.pos.z), T.OVERPASS_CLEAR_M)
-        const rec = { x: st.pos.x, z: st.pos.z, dx: d.x, dz: d.z, s, half: halfAt(s), off: offAt(s), who, y: st.pos.y, elev }
+        const rec = { x: st.pos.x, z: st.pos.z, dx: d.x, dz: d.z, s, half: halfAt(s), off: offAt(s), who, y: st.pos.y, elev, ...(tight ? { band: TIGHT_BAND_M } : {}) }
         if (arr) arr.push(rec)
         else stGrid.set(k, [rec])
         list.push({ x: st.pos.x, z: st.pos.z, half: rec.half, off: rec.off, s, y: rec.y, dx: d.x, dz: d.z, elev })
@@ -2348,7 +2355,7 @@ if (uLodOn > 0.5) {
       }
     }
     for (let who = 0; who < curves.length; who++) endsFor(who)
-    type St = { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; bulb?: boolean }
+    type St = { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; /** half the along-track reach of its tangent; EDGE_BAND_M without it, 0 = a disc */ band?: number }
     const bulbStations: St[] = []
     /** draws the turning circles that have no asphalt yet and forgets those that are gone; set where they are drawn */
     let syncBulbs: () => void = () => {}
@@ -2365,7 +2372,7 @@ if (uLodOn > 0.5) {
         // the bulb sits just beyond the last metre of pavement, as a turning circle does
         const r = e.radius && e.radius > 0 ? e.radius : T.CULDESAC_RADIUS
         const bx = e.x + e.dx * r * 0.6, bz = e.z + e.dz * r * 0.6
-        const rec: St = { x: bx, z: bz, dx: e.dx, dz: e.dz, s: e.s, half: r, who: e.who, off: 0, bulb: true }
+        const rec: St = { x: bx, z: bz, dx: e.dx, dz: e.dz, s: e.s, half: r, who: e.who, off: 0, band: 0 }
         bulbStations.push(rec)
         const k = `${Math.floor(bx / stCell)},${Math.floor(bz / stCell)}`
         const arr = stGrid.get(k)
@@ -2374,6 +2381,9 @@ if (uLodOn > 0.5) {
       }
     }
     placeBulbs()
+    // A turning circle's one station is a disc all the way round. Read as a band across its middle it reached
+    // 0.7 m past the circle that is drawn, on both sides, and a drive that met it there was cut short of the kerb.
+    const inBand = (p: { band?: number }, along: number) => p.band === 0 ? false : Math.abs(along) <= (p.band ?? T.EDGE_BAND_M)
     /** signed distance to the nearest pavement edge, and which carriageway that was */
     type EdgeInfo = { d: number; who: number; y: number; s: number; gx: number; gz: number; near: number; spineLat: number; spineS: number }
     type Rec = typeof stGrid extends Map<string, (infer R)[]> ? R : never
@@ -2404,7 +2414,7 @@ if (uLodOn > 0.5) {
      * width across, which keeps grass off the end, but the ribbon stops square at the last metre. A
      * bulb's disc is drawn (makeBulbs).
      */
-    const isDrawn = (p: Rec, along: number) => p.who < 0 || p.bulb === true || (p.s + along > -0.2 && p.s + along < curves[p.who].len + 0.2)
+    const isDrawn = (p: Rec, along: number) => p.who < 0 || p.band === 0 || (p.s + along > -0.2 && p.s + along < curves[p.who].len + 0.2)
     /** the roads whose edge is within reach of the point, from the walk edgeDistance has just made */
     const gatherRows = (nearest: number) => {
       rows.length = 0
@@ -2465,7 +2475,7 @@ if (uLodOn > 0.5) {
              * curve, so a lateral measure taken a little further along under-reports the distance
              * and keeps grass off rather than letting it on.
              */
-            const d = (Math.abs(along) <= T.EDGE_BAND_M ? lat : Math.hypot(ux, uz)) - p.half
+            const d = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
             // whose strip draws the ground here (buildStrip's mineAt): the nearest carriageway's
             if (p.who >= 0 && d < nearD) { nearD = d; near = p.who }
             if (p.who === 0 && Math.abs(along) <= T.EDGE_BAND_M) { const l = Math.abs(uz * p.dx - ux * p.dz); if (l < spineLat) { spineLat = l; spineS = p.s + along } }
@@ -2475,7 +2485,7 @@ if (uLodOn > 0.5) {
               if (c === nCand) { if (nCand === cand.length) cand.push({ who: p.who, d, p, along }); else { const o = cand[nCand]; o.who = p.who; o.d = d; o.p = p; o.along = along } nCand++ }
               else if (d < cand[c].d) { const o = cand[c]; o.d = d; o.p = p; o.along = along }
             }
-            if (d < best) { best = d; who = p.who; bp = p; bLat = Math.abs(along) <= T.EDGE_BAND_M; bux = ux; buz = uz }
+            if (d < best) { best = d; who = p.who; bp = p; bLat = inBand(p, along); bux = ux; buz = uz }
           }
         }
       }
@@ -2546,7 +2556,7 @@ if (uLodOn > 0.5) {
             const ux = x - p.x, uz = z - p.z
             const along = ux * p.dx + uz * p.dz
             const lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
-            const d = (Math.abs(along) <= T.EDGE_BAND_M ? lat : Math.hypot(ux, uz)) - p.half
+            const d = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
             if (d > T.OVERPASS_COVER_M) continue
             const had = byWho.get(p.who)
             if (!had || d < had.d) byWho.set(p.who, { who: p.who, y: p.y, d })
@@ -2649,7 +2659,7 @@ if (uLodOn > 0.5) {
             const ux = x - p.x, uz = z - p.z
             const along = ux * p.dx + uz * p.dz
             const lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
-            const d = (Math.abs(along) <= T.EDGE_BAND_M ? lat : Math.hypot(ux, uz)) - p.half
+            const d = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
             if (d < limit) return true
           }
         }
@@ -3061,11 +3071,12 @@ if (uLodOn > 0.5) {
       const dir = s < 0.01 ? jointDir(i, 0) : s > b.len - 0.01 ? jointDir(i, 1) : null
       return dir ? { ...p, dir: dir.clone() } : p
     }
-    const segStations = (b: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number }, k: number) => {
+    const segStations = (b: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number; tight?: boolean }, k: number) => {
       const [ia, ib] = chunkStations(b.len, k, CHUNK)
       const st: { pos: THREE.Vector3; dir: THREE.Vector3; s: number }[] = []
-      for (let q = ia; q <= ib; q++) {
-        const s = q * 6
+      const fine = b.tight ? 3 : 1
+      for (let q = ia * fine; q <= ib * fine; q++) {
+        const s = (q * 6) / fine
         const p = b.at(s)
         st.push({ pos: p.pos, dir: p.dir.clone().setY(0).normalize(), s })
       }
@@ -3086,7 +3097,7 @@ if (uLodOn > 0.5) {
       let touched = false
       if (skip) { const [ia, ib] = chunkStations(b.len, k, CHUNK); for (let q = ia; q <= ib && !touched; q++) touched = skip(i + 1, q * 6) }
       if (!touched) { base.visible = true; return }
-      const rm = roadMesh(segStations({ at: sweptAt(i), len: b.len }, k), b.lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s) || skip!(i + 1, s), wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
+      const rm = roadMesh(segStations({ at: sweptAt(i), len: b.len, tight: b.tight }, k), b.lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s) || skip!(i + 1, s), wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
       road.add(rm)
       roadParts.push(rm)
@@ -3202,7 +3213,7 @@ if (uLodOn > 0.5) {
       const key = `${i}:${k}`
       if (chunkBuilt.has(key)) return
       const b = branchAts[i]
-      const st = segStations({ at: sweptAt(i), len: b.len }, k)
+      const st = segStations({ at: sweptAt(i), len: b.len, tight: b.tight }, k)
       if (st.length < 2) return
       chunkBuilt.add(key)
       const rm = await roadMeshPaced(st, b.lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, streetFacts[branchRaw[i].br.id ?? '']?.unpainted ? () => true : linesOf(branchRaw[i].br.id), () => b.kerbed, (s) => duplicatesWider(i, s), budget, wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))

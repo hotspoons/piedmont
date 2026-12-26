@@ -76,6 +76,8 @@ DEFAULT_KNOBS = Knobs()
 VERGE = 40.0            # the primary road's strip, m each side of the pavement
 BRIDGE_TAPER = 10.0     # stripEdgeLimitAt: the parapet limit fades in over this
 PARAPET = 1.0           # "the parapets in the structures pass stand 0.6 m outside the pavement"
+#: a traffic circle and its legs turn on 10-20 m: closer stations with a shorter tangent (scene.ts)
+TIGHT_STEP, TIGHT_BAND_M, TIGHT_M = 2.0, 1.4, 50.0
 ST_STEP = 5.0           # a station every 5 m
 ST_CELL = 20.0          # the station hash cell, and the 7x7 walk edgeDistance does over it
 #: GRADE_REV 2 (written to `layers.pyramid`, with the lift): what the viewer has to do to agree with
@@ -395,6 +397,7 @@ class _Road:
     half_at: object          # s -> half paved width
     off_at: object           # s -> asphalt centre offset to the right of the spine
     name: str = ""
+    tight: bool = False      # a circle, or a leg of one
 
 
 @dataclass
@@ -411,6 +414,7 @@ class Stations:
     y: np.ndarray = field(default_factory=lambda: np.zeros(0))       # NaN where the curve answers
     dy: np.ndarray = field(default_factory=lambda: np.zeros(0))      # a driveway station's own slope, m per m
     elev: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
+    band: np.ndarray = field(default_factory=lambda: np.zeros(0))  # half the along-track reach of each station's tangent
     order: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))  # insertion order
 
 
@@ -566,6 +570,8 @@ class RoadModel:
             if not curve.len > 1:
                 continue  # "a road shorter than a metre is not a road"
             lanes = branch_lanes(br.get("lanes"))
+            if br.get("circle") and lanes == 1:
+                lanes = 1.4  # the one lane of a circle is wide enough for a lorry to turn in
             two_way = two_way_of(br.get("oneway"), br.get("highway"))
             kerbed = is_kerbed(br.get("highway"))
             half = paved_width(lanes, two_way, kerbed, k) / 2
@@ -575,7 +581,7 @@ class RoadModel:
             self.branches.append({"br": br, "raw": raw, "curve": curve, "half": half, "off": off, "dirty": False})
         for b in self.branches:
             who = len(self.roads)
-            self.roads.append(_Road(who, b["curve"], lambda s, h=b["half"]: np.full(len(np.atleast_1d(s)), h), lambda s, o=b["off"]: np.full(len(np.atleast_1d(s)), o), b["br"].get("name") or b["br"].get("ref") or "branch"))
+            self.roads.append(_Road(who, b["curve"], lambda s, h=b["half"]: np.full(len(np.atleast_1d(s)), h), lambda s, o=b["off"]: np.full(len(np.atleast_1d(s)), o), b["br"].get("name") or b["br"].get("ref") or "branch", tight=bool(b["br"].get("circle")) or b["curve"].len < TIGHT_M))
 
     # --- ROADS MEET AT THE SAME HEIGHT (scene.ts meetOne, run once over the whole network) -----
     def _meet_junctions(self) -> None:
@@ -691,9 +697,10 @@ class RoadModel:
     # --- the station field ----------------------------------------------------------------------
     def _build_stations(self) -> None:
         k = self.k
-        cols: dict[str, list] = {n: [] for n in ("x", "z", "dx", "dz", "s", "half", "off", "who", "y", "elev", "dem")}
+        cols: dict[str, list] = {n: [] for n in ("x", "z", "dx", "dz", "s", "half", "off", "who", "y", "elev", "band", "dem")}
         for r in self.roads:
-            ss = np.arange(0.0, r.curve.len + 1e-9, ST_STEP)
+            step, band = (TIGHT_STEP, TIGHT_BAND_M) if r.tight else (ST_STEP, k.EDGE_BAND_M)
+            ss = np.arange(0.0, r.curve.len + 1e-9, step)
             ss = ss[ss <= r.curve.len]
             if len(ss) == 0:
                 ss = np.array([0.0])
@@ -713,6 +720,7 @@ class RoadModel:
             cols["who"].append(np.full(len(ss), r.who, dtype=int))
             cols["y"].append(pos[:, 1])
             cols["elev"].append(elev)
+            cols["band"].append(np.full(len(ss), band))
         dem_all = np.concatenate(cols.pop("dem")) if cols["dem"] else np.zeros(0)
         st = Stations()
         for n, arrs in cols.items():
@@ -827,10 +835,10 @@ class RoadModel:
         for (ex, ez, dx, dz, who, s, radius) in ends:
             r = radius if (radius is not None and radius > 0) else k.CULDESAC_RADIUS
             rows.append((ex + dx * r * 0.6, ez + dz * r * 0.6, dx, dz, s, r, 0.0, who))
-        self._append_stations(rows, y=None, elev=False)
+        self._append_stations(rows, y=None, elev=False, band=0.0)
         self.bulb_count = len(rows)
 
-    def _append_stations(self, rows, y, elev: bool, dy=None) -> None:
+    def _append_stations(self, rows, y, elev: bool, dy=None, band: float | None = None) -> None:
         if not rows:
             return
         a = np.asarray(rows, dtype=float)
@@ -843,6 +851,7 @@ class RoadModel:
         st.y = np.concatenate([st.y, np.full(len(a), np.nan) if y is None else np.asarray(y, dtype=float)])
         st.dy = np.concatenate([st.dy, np.zeros(len(a)) if dy is None else np.asarray(dy, dtype=float)])
         st.elev = np.concatenate([st.elev, np.full(len(a), elev, dtype=bool)])
+        st.band = np.concatenate([st.band, np.full(len(a), self.k.EDGE_BAND_M if band is None else band)])
         st.order = np.concatenate([st.order, n0 + np.arange(len(a))])
 
     # --- driveways and stubs (scene.ts addDriveways, laid at load over the bare DEM) -------------
@@ -1018,7 +1027,8 @@ class RoadModel:
                 uz = z[qi] - st.z[si]
                 along = ux * st.dx[si] + uz * st.dz[si]
                 lat = np.abs(uz * st.dx[si] - ux * st.dz[si] - st.off[si])
-                in_band = np.abs(along) <= k.EDGE_BAND_M
+                # a turning circle's one station is a disc all round (band 0), not a band across its middle
+                in_band = np.abs(along) <= st.band[si]
                 d = np.where(in_band, lat, np.hypot(ux, uz)) - st.half[si]
                 walk = (a + 3) * 7 + (b + 3)
                 # the nearest station of EACH carriageway, then the nearest carriageway of them

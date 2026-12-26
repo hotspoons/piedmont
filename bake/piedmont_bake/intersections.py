@@ -299,6 +299,7 @@ def _roads(site_dir: Path, frame) -> list[dict]:
             "highway": s.get("highway") or "residential", "tags": s.get("tags") or {},
             "oneway": str(s.get("oneway") or "no"), "line": line,
             "junctions": place_junctions(frame, s.get("junctions") or [], [c for p in gp for c in p], what=f"{s.get('ident')} ({s.get('id')})"), "primary": False,
+            "circle": bool(s.get("circle")),
         })
     # the road's own lidar grade, so a post beside it stands at road height. This is a FALLBACK:
     # the viewer re-grounds every post it places through `groundAt`, and only uses this z where
@@ -601,7 +602,9 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
         # stop sign set at the merge lands on the freeway shoulder — exactly the "random stop sign on
         # a freeway" Rich drove past, which is why the sign survived the motorway guard: it was the
         # RAMP's arm, drawn beside I-495. Only a surface road at the junction earns the usual rule.
-        freeway = all(a["highway"] in ("motorway", "motorway_link") for a in approaches)
+        # A TRAFFIC CIRCLE has no stop signs: what is on it goes, what comes to it gives way.
+        circle = any(r.get("circle") for m in members for r, _ in m["recs"])
+        freeway = circle or all(a["highway"] in ("motorway", "motorway_link") for a in approaches)
         if signalised:
             control = "signals"
             counts["signalised"] += 1
@@ -637,7 +640,7 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
                 a["stop"] = a["route"] not in main
         # an OSM stop/give_way node overrules the inference on the arm it sits on
         for sn in stop_nodes:
-            if math.dist((sn["x"], sn["y"]), (cx, cy)) > STOP_SNAP:
+            if circle or math.dist((sn["x"], sn["y"]), (cx, cy)) > STOP_SNAP:
                 continue
             for a in approaches:
                 if _ang_diff(_bearing(sn["x"] - cx, sn["y"] - cy), (a["bearing_deg"] + 180.0) % 360.0) < 45.0:
@@ -688,7 +691,8 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
                 counts["round_robin"] += 1
 
         # 7. the name blades and the corner they stand on
-        blades, corners = _blades(approaches, best, cx, cy, max_chars)
+        # (its corners would be on the island or in the ring)
+        blades, corners = ([], []) if circle else _blades(approaches, best, cx, cy, max_chars)
         counts["blades"] += len(blades)
 
         out.append({
@@ -697,6 +701,7 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
             "x": round(cx, 2), "y": round(cy, 2),
             "control": control,
             "arms": len(approaches),
+            **({"circle": True} if circle else {}),
             "superior": best["road"],
             "approaches": approaches,
             "phases": phases,
