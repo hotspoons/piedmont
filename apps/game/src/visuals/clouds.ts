@@ -431,10 +431,10 @@ void main() {
 			float gloom = heaped ? mix( 1.0, 0.14 + 0.86 * up, smoothstep( 2000.0, 7000.0, tall ) * core ) : 1.0;
 			// its floor is no lid: shelves and rags of it hang lower than the rest, and the light from the sides finds the
 			// hollows between them last
-			if ( tall > 2500.0 ) gloom *= mix( 1.0, mix( 0.55, 1.5, hung ), 1.0 - smoothstep( 0.05, 0.2, b.z ) );
+			float shelf = tall > 2500.0 ? mix( 1.0, mix( 0.45, 1.6, hung ), 1.0 - smoothstep( 0.05, 0.2, b.z ) ) : 1.0;
 			vec3 c = uSun * dot( turns, e ) * powder
-				+ ( uSky * ( 0.2 + 0.85 * down ) + uSun * max( uLightDir.y, 0.0 ) * 0.2 * down ) * gloom
-				+ uBounce * ( 1.0 - up ) * 0.5;
+				+ ( uSky * ( 0.2 + 0.85 * down ) + uSun * max( uLightDir.y, 0.0 ) * 0.2 * down ) * gloom * shelf
+				+ uBounce * ( 1.0 - up ) * 0.5 * shelf;
 			float keep = exp( -s * dt );
 			float w = through * ( 1.0 - keep );
 			light += c * w;

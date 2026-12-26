@@ -109,13 +109,17 @@ real weather is off until somebody chooses it.
   cloud; the sky's own light goes grey by `overcast` (`relations.ts`).
 - **Mirrors, probes and the environment map** see a panorama of 256 x 96, an eighth of it renewed a frame, laid over
   the dome (`sky.ts` `uAround`).
+- **A storm's floor** hangs in shelves up to 420 m deep, the hollows between them darker.
 - **Edges** come in over 45 m on top and 130 m underneath, and never faster than the march steps.
 - **Light.** Four octaves of scattering, each deeper and less directed; a forward and a backward lobe; the sky's light
   and the sun's by how much cloud is above, as one over its depth, so thick cloud is grey underneath and rims are
   bright; the ground's from below. The units are the sky dome's, linear, and the frame's tone curve is the only one.
-  Far cloud goes into the dome's own colour in that direction.
+  Far cloud goes into the dome's own colour in that direction. With the sun low the sky's light has the colour of the
+  whole sky, not of its red rim (`dome` in `daylight`), or a winter evening's deck comes out brown.
 - **Trace** at a quarter of the frame each way, **resolve** at half: each frame brings one texel of four, the
-  rest are moved from the last picture to where the cloud has gone.
+  rest are moved from the last picture to where the cloud has gone, held to the mean of what is about them now and 1.6
+  times how far that strays, weighed smoothly round the point itself. Held to the least and greatest round a traced
+  texel, the sky over the horizon broke into squares while the weather turned.
 - **Laid over the dome inside the scene**, at the far plane, after what is solid. Roofs and leaves cut it with
   the frame's own edge and no low-resolution depth is involved. Glass and rain draw over it.
 - **`CloudVeilPass`** draws the cloud between a flying eye and the ground. It runs only up there.
@@ -133,9 +137,22 @@ WebGL, Rich's Mac, another page open on the same chip:
 
 That was with cumulus and stratus alone. Measured again with everything in, at 1269 x 613 on High with other pages busy
 on the same chip (which runs slower for a small picture, so these do not compare with the table): clear 1.5 ms,
-overcast 0.7, under a storm 1.6, a storm 24 km off 1.5. **Not measured since at 2000 x 1200, nor the veil's cost aloft, nor at all since the shapes were remade** (a texture
-look more in each `body`, two more in each `density`).
-WebGPU draws the same pictures with an empty `gl.errors`.
+overcast 0.7, under a storm 1.6, a storm 24 km off 1.5.
+
+**Not measured on a graphics chip since the shapes were remade**, nor ever at 2000 x 1200, nor the veil's cost aloft.
+Texture reads counted instead, for one traced texel (a sixteenth of the frame's pixels), mean and most:
+
+| | before | now |
+|---|---|---|
+| clear, looking up | 120, 657 | 104, 529 |
+| cloudy | 226, 847 | 235, 973 |
+| overcast | 327, 727 | 405, 994 |
+| storm | 329, 1383 | 268, 991 |
+| clear, level | 67, 608 | 59, 561 |
+
+The resolve reads what it did, 20 or so a texel, now all filtered. The shade map reads 25 a texel when
+clear (18 before), 103 under a storm (97); the panorama 247 under an overcast (180), and otherwise what it did or less.
+WebGPU drew the same pictures with an empty `gl.errors` before that; not looked at since.
 
 ## What is left, in order
 
@@ -146,13 +163,21 @@ WebGPU draws the same pictures with an empty `gl.errors`.
    and thunder, rain shafts under distant storms.
 3. **Controls** beside the clock, saved.
 
-**Against photographs** (Wikimedia Commons, looked at only; the sun's height was not matched, and no thunderhead or
-overcast deck was compared). A field under fair-weather cumulus, Brest, April: ours have its flat grey floors, bright rims
-and mixed sizes; its small scraps between the big ones are more, its lumps finer and crisper. Broken stratocumulus,
-London, March: ours has its torn banks and gaps; its undersides are much darker and mottled, ours paler and smoother.
-Darker, mottled undersides and finer cirrus were added after the first look and seen once, in small.
+**Against photographs** (Wikimedia Commons, looked at only), beside ours in the software renderer with the sun at the
+photograph's height, worked out from its place and time:
 
-**Wet ground.** Soil and turf (`userData.soaks`) darken and do not shine; pavement takes the film. The cube the puddles and
+- *Thunderhead, Jena, July, sun 2.0 degrees.* Ours has the tower, the flat anvil blown far out to one side and the warm
+  light on the sunward face. The photograph's anvil has a crisp upper rim, fibres fanning out underneath and a shaded
+  underside; ours is an even sheet. Its sky is slate blue, ours pink all round.
+- *Overcast, New Jersey, January, sun 2.4 degrees.* Both a shut, nearly even deck with faint streaks. The photograph is
+  blue-grey, ours a neutral grey, a little mauve low down (some of that is the camera's white balance), and darker.
+- *Broken stratocumulus, London, March, sun 42 degrees.* Ours has the banks, the gaps and the bright rims. The
+  photograph's undersides are far darker and mottled, its edges torn finer, its gaps a deeper blue.
+- *Fair-weather cumulus, Brest, April, hour unknown.* Ours has the flat grey floors, bright rims and mixed sizes. The
+  photograph has more small scraps, crisper lumps, and less cirrus.
+
+**Wet ground.** What drinks water darkens and has little or no film to shine (`userData.soaks`: 1 for soil and turf, 0.7 for
+concrete flags); asphalt takes all of it. A pool gives back the sky there is and no more (`WET_REFLECT` 1). The cube the puddles and
 cars mirror (`visuals/carProbe.ts`) is taken again when the sky changes, also where it is held.
 
 Known faults: falling rain shows in front of the cloud when flying inside a raining storm, and stops at the horizon
