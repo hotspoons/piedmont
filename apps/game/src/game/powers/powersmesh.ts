@@ -40,7 +40,7 @@ export class PowersMesh {
     this.group.name = 'powers'
     const add = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })
     const solid = new THREE.MeshBasicMaterial({ toneMapped: false })
-    const thing = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.1, emissive: 0x2a2620 })
+    const thing = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.1, emissive: 0x302c26 })
     this.core = this.batch('core', new THREE.IcosahedronGeometry(1, 2), solid, 260)
     this.glow = this.batch('glow', new THREE.IcosahedronGeometry(1, 3), add, 420)
     this.ring = this.batch('ring', new THREE.RingGeometry(0.8, 1, 48).rotateX(-Math.PI / 2), add, 160)
@@ -128,8 +128,14 @@ export class PowersMesh {
         if (!h || (!h.ward && !h.haste && !h.charge) || Math.hypot(s.x - eye.x, s.y + eye.z) > 150) return
         if (h.ward && !(mine && inside)) {
           C.set(h.ward.colour)
-          const r = (s.afoot ? 1.15 : 2.6) * (1 + Math.sin(time * 5) * 0.015)
-          this.ball(this.glow, s.x, s.z + 0.95, -s.y, r, 0.1 + 0.16 * Math.max(0, h.ward.left / h.ward.of))
+          const r = (s.afoot ? 1.1 : 2.6) * (1 + Math.sin(time * 5) * 0.015), left = Math.max(0, h.ward.left / h.ward.of)
+          // hoops rather than a ball: a filled shell hides the one inside it. As it wears down they thin out
+          this.ball(this.glow, s.x, s.z + 0.95, -s.y, r, 0.035)
+          for (let i = 0; i < 5; i++) {
+            const u = (((i / 5 + time * 0.12) % 1) * 2 - 1) * 0.94, w = r * Math.sqrt(1 - u * u)
+            M.makeScale(w, 1, w).setPosition(s.x, s.z + 0.95 + u * r, -s.y)
+            this.put(this.ring, (0.12 + 0.5 * left) * (1 - u * u))
+          }
         }
         if (h.haste) {
           C.set(h.haste.colour)
@@ -164,7 +170,7 @@ export class PowersMesh {
       const k = 1 + Math.min(3, Math.max(0, d - 25) / 45)
       M.compose(W.set(q.x, q.z + 0.75 * k + Math.sin(time * 2 + q.n) * 0.07, -q.y), Q.setFromAxisAngle(UP, time * 1.4 + q.n), S.setScalar(k))
       this.put(this.lying[q.gives])
-      this.ball(this.glow, W.x, W.y, W.z, 0.55 * k, 0.22)
+      this.ball(this.glow, W.x, W.y, W.z, 0.42 * k, 0.1)
       M.makeScale(0.6 * k, 1, 0.6 * k).setPosition(q.x, q.z + 0.06, -q.y)
       this.put(this.ring, 0.5)
     }

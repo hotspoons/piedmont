@@ -32,7 +32,10 @@ export const WEAPONS = ['pistol', 'revolver', 'smg', 'rifle', 'battle-rifle', 's
 export const POINT_KINDS = ['home', 'start', 'finish', 'checkpoint', 'spot']
 export const POINT_MODES = ['drive', 'walk', 'fly']
 export const HIDEABLE = ['street-names', 'minimap', 'hud', 'traffic', 'signals', 'buildings']
-export const TRANSPORT = ['fly', 'drive', 'motorcycle', 'walk', 'walk-third', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo']
+export const TRANSPORT = [
+  'fly', 'drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'skates', 'walk', 'walk-third',
+  'horse', 'deer', 'fox', 'bird', 'winged', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
+]
 export const HUD_PARTS = ['speed', 'gear', 'heading', 'road', 'elevation', 'objectives', 'waypoint', 'health']
 export const FREEDOMS = ['developer', 'teleport', 'transport']
 export const SETTING_TABS = ['display', 'layers', 'audio', 'controls', 'site', 'game']

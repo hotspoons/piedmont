@@ -56,6 +56,8 @@ export interface KerbOpts {
   lawn: boolean
   /** the one surface roads share where they meet (roadsurface.ts); the road's own height without it */
   surface?: (x: number, z: number, own: number) => number
+  /** that surface where our own street may be out of reach: round a corner, on the way to the other street's edge */
+  meet?: (x: number, z: number, own: number) => number
   /** the drawn ground: a pan never lies under the verge */
   ground?: (x: number, z: number) => number | null
   id: string
@@ -129,6 +131,9 @@ export const KERB_STEP = 1
 /** how far past its own ends a piece looks for a corner */
 const CORNER_SIGHT = 12
 const PAN = () => T.KERB_GUTTER + 0.1
+/** how far under the foot of a pan the asphalt beside it lies: still over the street's own, which it is laid on */
+const PAN_DEEP = 0.02
+const under = (p: number[]) => [p[0], p[1] - PAN_DEEP, p[2]]
 
 type Meet = { kind: 'step'; by: number; end: number } | { kind: 'nose'; gap: number; n: P2; t: P2; who: number }
 interface Station { s: number; x: number; y: number; z: number; rx: number; rz: number }
@@ -163,19 +168,19 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
   ]
   const last = rows.length - 1
   /** the kerb's section at an edge point, `m` pointing off the pavement; `slide` moves the pan's foot along (dx, dz) to meet its neighbour's */
-  const lie = (x: number, z: number, own: number) => {
-    const y = o.surface ? o.surface(x, z, own) : own
+  const lie = (x: number, z: number, own: number, on = o.surface) => {
+    const y = on ? on(x, z, own) : own
     // no more than a few centimetres: past that the ground is another level, not a rough edge
     const g = o.ground?.(x, z)
     return g !== null && g !== undefined && g > y && g < y + 0.12 ? g : y
   }
-  const cut = (x: number, z: number, mx: number, mz: number, own: number, tall: number, slide?: P2, inset = PAN()) => {
-    const y0 = lie(x, z, own)
+  const cut = (x: number, z: number, mx: number, mz: number, own: number, tall: number, slide?: P2, inset = PAN(), on = o.surface) => {
+    const y0 = lie(x, z, own, on)
     const p = (out: number, y: number) => [x + mx * out, y0 + y, z + mz * out]
     const h = Math.max(0.042, tall)
     const foot = [x - mx * inset + (slide?.[0] ?? 0), 0, z - mz * inset + (slide?.[1] ?? 0)]
     // the pan's foot lies on the asphalt THERE: where two roads blend it is not the edge's height
-    foot[1] = lie(foot[0], foot[2], own) + 0.042
+    foot[1] = lie(foot[0], foot[2], own, on) + 0.042
     return [foot, p(0, 0.038), p(0.02, h), p(0.17, h), p(0.2, h - 0.012), p(0.75, -0.03)]
   }
   /** the same section as a wheel rides it: up round the lip from the pan, over, and down the lawn behind */
@@ -324,10 +329,10 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
         if (prev) {
           const pr = prev.row, sa = prev.r.s
           sweep(pr, row, sa, r.s, prev.h, h)
-          // where it eases out, concrete from the pan to our own asphalt, which goes on straight
+          // where it eases out, asphalt from the pan to our own, which goes on straight
           if (prev.out + out > 0.02) {
-            const at = (q: Station) => { const p = outAt(q, -PAN()); return [p[0], lie(p[0], p[1], q.y) + 0.04, p[1]] }
-            pour.face([pr[0], row[0], at(r), at(prev.r)], [[0, sa, FLAG.kerb], [0, r.s, FLAG.kerb], [0.3, r.s, FLAG.kerb], [0.3, sa, FLAG.kerb]])
+            const at = (q: Station) => { const p = outAt(q, -PAN()); return [p[0], lie(p[0], p[1], q.y) + 0.042 - PAN_DEEP, p[1]] }
+            pour.face([under(pr[0]), under(row[0]), at(r), at(prev.r)], [[0, sa, FLAG.street], [0, r.s, FLAG.street], [0.3, r.s, FLAG.street], [0.3, sa, FLAG.street]])
             o.cover?.pad([outAt(prev.r, 0), outAt(r, 0), outAt(r, out + 0.2), outAt(prev.r, prev.out + 0.2)])
           }
           // a storm drain now and then on a full kerb: a grate in the pan and a throat in the face
@@ -400,24 +405,30 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
       return { c, R, t1, t2, pts, drops, own: from.y, long }
     }
 
-    /** the kerb round it, and the concrete between it and the two streets */
+    /** the kerb round it with its pan, and the asphalt the two streets fill the corner with */
     function turn({ c, R, t1, t2, pts, own }: ReturnType<typeof bend>, tall: (s: number) => number) {
       const theirs = o.kerbed?.(c.who) ?? false
       o.cover?.add(c.p, t1, t2, [t1[0] + c.n[0] * R, t1[1] + c.n[1] * R], R)
       if (theirs && (o.who ?? 0) >= c.who) return
       const inn = theirs ? PAN() / Math.tan(c.half) : PAN() / Math.tan(2 * c.half)
       const hx = c.p[0] - c.n[0] * PAN() + c.t[0] * inn, hz = c.p[1] - c.n[1] * PAN() + c.t[1] * inn
-      const hub = [hx, lie(hx, hz, own) + 0.042, hz]
-      let prev: { row: number[][]; s: number; h: number } | null = null
+      const meet = o.meet ?? o.surface
+      // from a pan's foot to the corner in steps, each on the surface there: the two streets lean differently
+      const reach = Math.max(...pts.map((q) => Math.hypot(q.x - hx, q.z - hz))), K = Math.max(1, Math.min(8, Math.ceil(reach / 0.9)))
+      const spoke = (foot: number[]) => Array.from({ length: K + 1 }, (_, k) => {
+        const f = k / K, x = foot[0] + (hx - foot[0]) * f, z = foot[2] + (hz - foot[2]) * f
+        return k ? [x, lie(x, z, own, meet) + 0.042 - PAN_DEEP, z] : under(foot)
+      })
+      let prev: { row: number[][]; s: number; h: number; to: number[][] } | null = null
       for (const { x, z, mx, mz, w, s } of pts) {
         // a street with no kerb of its own: ours runs out into its edge instead of ending in a stump
         const h = theirs ? tall(s) : tall(s) * Math.min(1, (1 - w) * 4)
-        const row = cut(x, z, mx, mz, own, h, undefined, theirs ? PAN() : PAN() * (1 - w))
+        const row = cut(x, z, mx, mz, own, h, undefined, theirs ? PAN() : PAN() * (1 - w), meet), to = spoke(row[0])
         if (prev) {
           sweep(prev.row, row, prev.s, s, prev.h, h)
-          pour.face([prev.row[0], row[0], hub, hub], [[0, prev.s, FLAG.kerb], [0, s, FLAG.kerb], [0.3, s, FLAG.kerb], [0.3, prev.s, FLAG.kerb]])
+          for (let k = 0; k < K; k++) pour.face([prev.to[k], to[k], to[k + 1], prev.to[k + 1]], [[0, prev.s, FLAG.street], [0, s, FLAG.street], [0.3, s, FLAG.street], [0.3, prev.s, FLAG.street]])
         }
-        prev = { row, s, h }
+        prev = { row, s, h, to }
       }
     }
   }

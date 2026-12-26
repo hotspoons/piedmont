@@ -28,6 +28,7 @@ import { addComponent, addEntity, type World } from 'bitecs'
 import { Transform, Visual } from '../actors/actors'
 import type { ActorWorld } from '../actors/actorworld'
 import { inside } from '../../world/polygon'
+import { programModes, type ModesApi } from '../modes/api'
 import type { Freedom, HudPart, SettingId, UiMode } from './gamepolicy'
 import { RunPeople, type FightApi, type HealthApi, type NpcApi, type PeopleHost } from './peopleapi'
 import { Places, type PlacesApi, type PlacesHost } from './places'
@@ -60,7 +61,8 @@ export type Hideable = keyof typeof HIDEABLE
  * one to it; `fly` is the free camera, which is nobody's body.
  */
 export const TRANSPORT = [
-  'fly', 'drive', 'motorcycle', 'walk', 'walk-third', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
+  'fly', 'drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'skates', 'walk', 'walk-third',
+  'horse', 'deer', 'fox', 'bird', 'winged', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
 ] as const
 export type Transport = (typeof TRANSPORT)[number]
 
@@ -82,6 +84,8 @@ export interface ProgramHost {
   onFinish?: (outcome: 'win' | 'lose' | 'abandoned', result?: FinishResult) => void
   /** swap the player's controller */
   transport: (mode: Transport) => void
+  /** the ways of getting about: what is offered, getting in and out, vehicles put down (game/modes/api.ts) */
+  modes?: ModesApi
   /** apply or tween a named look from the world's presets library */
   preset: (id: string | Record<string, number>, opts?: { over?: number }) => void
   /** say something to the player */
@@ -622,6 +626,11 @@ export interface GameApi {
   hide(what: Hideable): void
   show(what: Hideable): void
   transport(mode: Transport): void
+  /**
+   * How the player gets about: `modes.offer(['walk', 'horse'])`, `modes.place('horse', { x, y })`,
+   * `modes.on('enter', …)`. What a program offers, locks or puts down goes when it stops.
+   */
+  readonly modes: ModesApi
   preset(id: string | Record<string, number>, opts?: { over?: number }): void
   say(text: string, kind?: 'info' | 'ok' | 'warn'): void
   time(hhmm: string): void
@@ -1008,6 +1017,7 @@ export class GameRun {
   private endFns: ((o: Outcome) => void)[] = []
   /** what to undo when the program stops: hit listeners, weapon overrides */
   private cleanups: (() => void)[] = []
+  private modesHeld: ModesApi | null = null
   private readonly people: RunPeople
   private readonly powers: RunPowers
   private readonly places: Places
@@ -1060,6 +1070,7 @@ export class GameRun {
       hide: (w) => H.hide(w, true),
       show: (w) => H.hide(w, false),
       transport: (m) => H.transport(m),
+      modes: (this.modesHeld ??= programModes(H.modes, this.cleanups, (fn) => this.guard(fn))),
       preset: (id, o) => H.preset(id, o),
       say: (t, k) => { this.messages.push({ text: t, kind: k ?? 'info', at: this.t }); H.say(t, k) },
       time: (hhmm) => H.setTime?.(hhmm),

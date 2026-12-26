@@ -1,6 +1,6 @@
 // The way of getting about, named for a moment when it changes: what it is, and what Tab and Shift+Tab
 // would give next. It fades by itself and never takes a click.
-import { el } from './shell'
+import { button, el } from './shell'
 
 const SHOWN_MS = 1900
 
@@ -27,5 +27,27 @@ export class ModeName {
     this.root.classList.add('on')
     clearTimeout(this.timer)
     this.timer = window.setTimeout(() => this.root.classList.remove('on'), SHOWN_MS)
+  }
+}
+
+/** what the key would do here: get into this, or out. A button as well, for a hand without a keyboard */
+export class RidePrompt {
+  readonly root = el('div', 'rideprompt')
+  private now = ''
+  private readonly press: () => void
+  constructor(press: () => void) { this.press = press }
+
+  /** null takes it down */
+  show(what: { key: string; text: string } | null): void {
+    const now = what ? `${what.key}|${what.text}` : ''
+    if (now === this.now) return
+    this.now = now
+    this.root.replaceChildren()
+    if (!what) return
+    const b = button({ label: what.text, onClick: this.press })
+    // the keyboard stays with the player
+    b.tabIndex = -1
+    if (what.key) b.prepend(el('kbd', '', what.key))
+    this.root.append(b)
   }
 }
