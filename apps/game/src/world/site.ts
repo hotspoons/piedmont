@@ -315,6 +315,8 @@ export interface Manifest {
   rail?: { kind: string; width_m: number; marked?: boolean; source?: string; coords: [number, number, number][]; surface?: string | null; trailblazed?: string | null; id?: string }[] | null
   /** power lines and their supports (OSM power=line|minor_line, tower|pole) */
   power?: { lines: { kind: string; voltage?: string | null; coords: [number, number, number][] }[]; supports: { kind: string; x: number; y: number; z: number; height_m: number }[] } | null
+  /** radio masts and cell towers (bake/masts.py): height by its tag, the lidar or its kind; `made` is OSM tower:construction */
+  masts?: { id?: string | null; x: number; y: number; h_m: number; from?: string; phone: boolean; made?: string | null }[] | null
   /** network sites: every road that is not the primary spine */
   branches?: Branch[]
   structures: Structure[]

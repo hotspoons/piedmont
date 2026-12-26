@@ -46,6 +46,7 @@ from scipy import ndimage
 from shapely.geometry import LineString, box
 
 from . import lidar
+from . import masts
 from . import progress
 from .geo import Frame
 from . import rastercache
@@ -749,7 +750,7 @@ def _export_tiles_serial(site_dir: Path, web: Path, frame, mask_shapes: list, vi
     tdir.mkdir(parents=True, exist_ok=True)
     n = int(TILE_M)
     dem_p = site_dir / "dem_1m.tif"
-    chm_p = site_dir / "lidar" / "chm.vrt"
+    chm_p = masts.trees(site_dir)  # the lidar canopy without its masts
     naip_p = site_dir / "naip_1m.tif"
     entries = []
     rev = int((site_dir / "manifest.json").stat().st_mtime) if (site_dir / "manifest.json").exists() else 0
@@ -1440,7 +1441,7 @@ def overview(site_dir: Path, web: Path, frame, mask_shapes: list, vivid) -> dict
         Image.fromarray(rgb, "RGB").save(web / "dem_8m.png", optimize=True)
         layers["dem"] = {"file": "dem_8m.png", "res": OVERVIEW_DEM_M, "size": [w, h], "bbox": rel(bbox), "geo": frame.control_lattice(bbox), "zmin": zmin, "zscale": scale, "overview": True}
 
-    chm_p = _raster(site_dir / "lidar", "chm")
+    chm_p = masts.trees(site_dir)
     gchm_p = site_dir / "canopy_global.tif"
     if (chm_p.exists() or gchm_p.exists()) and "dem" in layers:
         # the lidar canopy where the lidar DTM has ground, the global model everywhere else — the

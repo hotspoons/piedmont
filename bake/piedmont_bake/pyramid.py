@@ -58,6 +58,7 @@ import json
 import math
 from dataclasses import dataclass
 
+from . import masts
 from .naip import NAIP_BLANK_MAX
 
 # --- the quadtree (mirrors vendor/arcade/packages/engine/src/geo/wgs84.ts) -------------------------------------
@@ -366,7 +367,7 @@ def _bake_serial(site_dir, web, frame, zmax: int | None = None, zmin: int | None
 
     dem_p = site_dir / "dem_1m.tif"
     ldir = site_dir / "lidar"
-    chm_p = ldir / "chm.vrt" if (ldir / "chm.vrt").exists() else ldir / "chm.tif"
+    chm_p = masts.trees(site_dir)  # the lidar canopy without its masts
     # WHERE THE LIDAR STOPS, THE CANOPY IS THE GLOBAL MODEL — the rule the flat tiles already
     # follow (network_tiles.export). The point cloud is read only in a band along the roads, and
     # the lidar CHM reads 0 outside it, so every pyramid tile past the band carried "no trees":

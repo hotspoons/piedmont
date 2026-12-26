@@ -30,6 +30,7 @@ from PIL import Image
 from rasterio.enums import Resampling
 from shapely.geometry import LineString
 
+from . import masts
 from . import progress
 from . import BakeFault
 from .geo import Frame
@@ -1950,7 +1951,8 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # nothing on it at all. The `not tiled` condition below is about the COST of an 85-megapixel
     # overview from a point cloud; the global canopy is already a modest raster over the whole
     # region, so there is nothing to avoid.
-    chm_path = site_dir / "lidar" / "chm.tif"
+    trees = masts.trees(site_dir)  # the lidar canopy without its masts (masts.py)
+    chm_path = trees if (site_dir / "lidar" / "chm.tif").exists() else site_dir / "lidar" / "chm.tif"
     world_chm = site_dir / "canopy_global.tif"
     # the global canopy stands in where there is no lidar one, and unlike the lidar overview it is
     # cheap enough to write for a tiled site too. `tiled` itself is NOT touched here -- it decides
@@ -2252,6 +2254,9 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         barriers = _barriers(site_dir, frame, ox, oy, bbox)
     with progress.heartbeat("ways", "street"):
         street = _street(site_dir, frame, ox, oy, bbox)
+        tall = masts.mapped(site_dir, frame, bbox)
+        if tall:
+            tall = [{**{k: v for k, v in m.items() if k not in ("x", "y")}, "x": ex, "y": ny} for m, (ex, ny, _z) in zip(tall, _enu_cols(frame, np.array([[m["x"], m["y"]] for m in tall]), np.zeros(len(tall))))]
     out = {
         "slug": site["slug"],
         "ident": site.get("ident"),
@@ -2300,6 +2305,8 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         "parking": parking,
         "barriers": barriers,
         "street": street,
+        # radio masts and cell towers, whole: they are seen from kilometres away (masts.py)
+        "masts": tall,
         "sidewalks": paths["sidewalks"],
         "trails": paths["trails"],
         "rail": paths["rail"],

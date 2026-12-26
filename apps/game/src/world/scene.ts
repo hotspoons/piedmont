@@ -49,6 +49,7 @@ import { buildBuildings, buildRoadIndex, buildTiming, type TexturePool } from '.
 import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
 import { buildPower } from './power'
+import { buildMast, compoundHalf } from './masts'
 import { buildBarriers, buildFurniture, buildSidewalks, sidewalkCover } from './furniture'
 import { urbanIndex } from './streetsection'
 import { buildStreetKit } from './streetkit'
@@ -5111,6 +5112,21 @@ if (uLodOn > 0.5) {
   const furniture = streetRoot!.furniture
   const parking = streetRoot!.parking
   const barriers = streetRoot!.barriers
+  // The radio masts, whole: they are landmarks. Stood on the ground as it is known now, and again when the ground
+  // round one has settled; nothing grows in a compound.
+  for (const m of manifest.masts ?? []) {
+    let up = buildMast(m, groundAtWorld)
+    if (up) power.group.add(up)
+    const half = compoundHalf(m) + 1
+    if (half > 1) footprints.add([{ ring: [[m.x - half, m.y - half], [m.x + half, m.y - half], [m.x + half, m.y + half], [m.x - half, m.y + half]] }])
+    gradeUnits.push({ key: `mast:${m.id ?? m.x}`, x: m.x, z: -m.y, r: 60, done: false, run: async (budget) => {
+      await settleWorld(m.x, -m.y, 30, budget)
+      const again = buildMast(m, groundAtWorld)
+      if (!again) return
+      if (up) { power.group.remove(up); up.traverse((o) => (o as THREE.Mesh).geometry?.dispose()) }
+      power.group.add((up = again))
+    } })
+  }
   const sidewalks = streetRoot!.sidewalks
   const signals = streetRoot!.signals
   const stopbars = streetRoot!.stopbars
