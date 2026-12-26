@@ -57,7 +57,8 @@ each door.
 
 ## Hills
 
-A house on a slope can have ground above its ground floor inside its own outline. Its room is then squared
+The ground is taken as the higher of what the game stands on and what is drawn, and asked again when the
+building is opened up, because its finest tile can arrive late. A house on a slope can have ground above its ground floor inside its own outline. Its room is then squared
 off behind the front door as far as the ground allows (`squareRoom`). When there is not 1.5 m of room, the door
 stays a picture on the wall.
 

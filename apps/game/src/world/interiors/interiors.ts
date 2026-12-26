@@ -17,7 +17,7 @@ import type { Lamp } from '../../visuals/lightgrid'
 import { reflectance } from '../massing'
 import { carve, reaches, type CutBox, type Tri, type Vert } from './cut'
 import type { Door, GroundAt, Stood } from './doorplan'
-import { doorBox, lampSpots, planInterior, shellOf, SHELL_STRIDE, solidsOf, type Interior, type RoomUse } from './rooms'
+import { doorBox, flooded, lampSpots, planInterior, shellOf, SHELL_STRIDE, solidsOf, type Interior, type RoomUse } from './rooms'
 
 type P2 = [number, number]
 
@@ -257,6 +257,7 @@ export class Interiors {
   // ---- opening a building up -----------------------------------------------------------------------
 
   private open(e: Entry, physics: WorldPhysics | null): void {
+    if (flooded(e.plan!, this.h.ground)) { e.plan = planInterior(e.stood, this.h.ground, this.h.inside); if (!e.plan) return }
     const it = e.plan!, group = new THREE.Group(), cuts: Cut[] = []
     group.name = 'interior'
     const doors: Hung[] = it.doors.map((door) => ({ door, room: door.room, leaves: [], t: 0, hold: 0, collider: null }))

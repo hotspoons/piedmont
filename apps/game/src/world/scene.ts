@@ -4866,7 +4866,7 @@ if (uLodOn > 0.5) {
   const buildingsGroup = new THREE.Group()
   buildingsGroup.name = 'buildings'
   // the ones near the player can be walked into (interiors/interiors.ts)
-  const interiors = new Interiors({ ground: (x, y) => groundAtWorld(x, -y), inside: (x, y) => footprints.inside(x, y), street: (x, y) => roads.nearest(x, y), lamps: (k, l) => lightGrid.setGroup(k, l) })
+  const interiors = new Interiors({ ground: (x, y) => { const g = groundAtWorld(x, -y), d = rimGround(x, -y); return g === null || d === null ? g ?? d : Math.max(g, d) }, inside: (x, y) => footprints.inside(x, y), street: (x, y) => roads.nearest(x, y), lamps: (k, l) => lightGrid.setGroup(k, l) })
   group.add(interiors.root)
   const builtParts: { recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }[] = []
   let palette: { walls: [number, number, number][] | null; roofs: [number, number, number][] | null } | null = null

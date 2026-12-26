@@ -95,18 +95,21 @@ function squareRoom(d: Door, inner: P2[], ground: GroundAt, side: number, deep: 
 const grown = (r: P2[], d: number): P2[] => offsetRing(ccw(r), d)
 
 /** where the ground stands above a floor inside an outline: a hill that would come through it */
-function buried(ring: P2[], floor: number, ground: GroundAt): boolean {
+function buried(ring: P2[], floor: number, ground: GroundAt, room?: Room): boolean {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
   for (const [x, y] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
-  const nx = Math.min(14, Math.max(3, Math.ceil((x1 - x0) / 2))), ny = Math.min(14, Math.max(3, Math.ceil((y1 - y0) / 2)))
+  const nx = Math.min(24, Math.max(3, Math.ceil((x1 - x0) / 1.5))), ny = Math.min(24, Math.max(3, Math.ceil((y1 - y0) / 1.5)))
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
     const x = x0 + ((x1 - x0) * i) / nx, y = y0 + ((y1 - y0) * j) / ny
     if (!inRing(ring, x, y)) continue
     const g = ground(x, y)
-    if (g !== null && g > floor - 0.02) return true
+    if (g !== null && g > (room ? floorAt(room, x, y) + 0.01 : floor - 0.02)) return true
   }
   return false
 }
+
+/** has the ground come up through a floor since this was planned: its finest tile may have arrived after */
+export const flooded = (it: Interior, ground: GroundAt): boolean => it.rooms.some((r) => buried(r.ring, r.floor, ground, r))
 
 export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y: number) => boolean): Interior | null {
   const m = b.mass, body = bodyRing(b)
