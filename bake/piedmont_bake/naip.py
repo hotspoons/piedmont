@@ -45,7 +45,7 @@ import requests
 from PIL import Image
 from rasterio.transform import from_origin
 
-from . import net
+from . import cogrelay, net
 from . import BakeFault
 from .geo import Frame
 from . import naip_pc
@@ -477,7 +477,7 @@ def fetch_sentinel2(frame: Frame, bbox: tuple[float, float, float, float], out: 
             "-te", str(xmin), str(ymin), str(xmax), str(ymax), "-tr", str(res), str(res),
             "-r", "cubic", "-ot", "Byte",
             "-co", "COMPRESS=JPEG", "-co", "PHOTOMETRIC=YCBCR", "-co", "TILED=YES",
-            "/vsicurl/" + href, str(out),
+            cogrelay.readable("/vsicurl/" + href), str(out),
         ],
         check=True,
         env={**os.environ, **dem.VSICURL_ENV},

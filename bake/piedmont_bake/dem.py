@@ -20,7 +20,7 @@ from pathlib import Path
 
 import requests
 
-from . import net
+from . import cogrelay, net
 from .geo import Frame
 from . import rastercache
 
@@ -289,7 +289,7 @@ def fetch_dem(frame: Frame, bbox: tuple[float, float, float, float], out: Path, 
                 f"and Copernicus GLO-30 returned no tiles for {w:.4f},{s:.4f},{e:.4f},{n:.4f}"
             )
         print(f"  dem     outside the USGS ladder; Copernicus GLO-30 (30 m SURFACE model) from {len(cogs)} tile(s)", flush=True)
-        subprocess.run([*warp, *cogs, str(out)], check=True, env={**os.environ, **VSICURL_ENV})
+        subprocess.run([*warp, *map(cogrelay.readable, cogs), str(out)], check=True, env={**os.environ, **VSICURL_ENV})
         return {
             "file": out.name,
             "native_res_m": 30.0,

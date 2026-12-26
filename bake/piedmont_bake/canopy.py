@@ -33,7 +33,7 @@ import subprocess
 from pathlib import Path
 
 
-from . import net
+from . import cogrelay, net
 from . import write_atomic
 from .geo import Frame
 from . import rastercache
@@ -94,7 +94,7 @@ def fetch_chm(frame: Frame, bbox: tuple[float, float, float, float], out: Path, 
             "-te", str(xmin), str(ymin), str(xmax), str(ymax), "-tr", str(res), str(res),
             "-r", "bilinear", "-ot", "Float32", "-dstnodata", "-9999",
             "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "PREDICTOR=3",
-            *cogs, str(out),
+            *map(cogrelay.readable, cogs), str(out),
         ],
         check=True,
         env={**os.environ, **VSICURL_ENV},
