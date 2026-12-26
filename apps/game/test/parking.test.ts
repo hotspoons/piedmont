@@ -65,7 +65,7 @@ describe('parkingCover', () => {
 
 describe('groundKind', () => {
   it('knows the hard surfaces from the verge', () => {
-    expect(['road:asphalt_aged', 'road:driveways', 'parking:surface', 'sidewalk:concrete:3'].map(groundKind)).toEqual([2, 2, 2, 2])
+    expect(['road:asphalt_aged', 'road:driveways', 'parking:surface', 'sidewalk:concrete:3', 'far-roads'].map(groundKind)).toEqual([2, 2, 2, 2, 2])
     expect(['strip', 'strip:edge', 'road:markings', 'parking:paint', 'terrain'].map(groundKind)).toEqual([1, 0, 0, 0, 0])
   })
 })

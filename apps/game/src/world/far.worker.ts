@@ -34,8 +34,8 @@ export interface FarKeep { kind: 'keep'; roads?: Float32Array; fresh?: boolean; 
 export interface FarTrees { kind: 'mapped'; list: TreePoint[] }
 export interface FarWoodsJob { kind: 'woods'; id: number; level: number; x: number; y: number }
 /** how this world's cells are read: their size, and where they are fetched from if the world is streamed (`<vt>/<x>_<y>.json`) */
-export interface FarTown { kind: 'town'; size: number; vt: string | null; sites: SiteRule; roads: RoadRule }
-/** a cell's plain buildings (unless its finished ones stand) and roads. `list` and `lines`: what the page has of it */
+export interface FarTown { kind: 'town'; size: number; vt: string | null; sites: SiteRule; roads: RoadRule; /** a world that is not streamed: every street line, for which way a shop faces */ streets?: [number, number][][] }
+/** a cell's plain buildings (unless its finished ones stand) and roads. `list` and `lines`: what the page has of it, as it was baked */
 export interface FarCellJob { kind: 'cell'; id: number; x: number; y: number; list: SiteFacts[]; lines: RoadLine[]; pool: MassPool | null; houses: boolean }
 /** left behind: what was kept of these cells goes */
 export interface FarForget { kind: 'forget'; keys: string[] }
@@ -46,6 +46,7 @@ let env: WoodsEnv | null = null
 const mapped = new StreetTrees()
 const keep = new KeepOut()
 let town: FarTown | null = null
+let streets: RoadIndex | null = null
 let cellKeep: CellKeep | null = null
 /** cells on their way: a wood that asks about ground they lie on waits for them */
 const coming = new Map<string, Promise<void>>()
@@ -107,7 +108,7 @@ self.onmessage = async (ev: MessageEvent<FarJob>) => {
   const job = ev.data
   if (job.kind === 'start') { start(job); return }
   if (job.kind === 'rule') { if (env) { env.rule = job.rule; env.chooser = job.chooser } [keep.roadM, keep.wallM] = job.clear; if (cellKeep) [cellKeep.roadM, cellKeep.wallM] = job.clear; return }
-  if (job.kind === 'town') { town = job; if (job.vt) { cellKeep = new CellKeep(job.size); cellKeep.roadM = keep.roadM; cellKeep.wallM = keep.wallM } return }
+  if (job.kind === 'town') { town = job; streets = job.streets ? new RoadIndex(job.streets) : null; if (job.vt) { cellKeep = new CellKeep(job.size); cellKeep.roadM = keep.roadM; cellKeep.wallM = keep.wallM } return }
   if (job.kind === 'forget') { for (const k of job.keys) cellKeep?.forget(k); return }
   if (job.kind === 'keep') {
     if (job.roads) keep.addRoads(job.roads, job.fresh)
@@ -141,7 +142,7 @@ self.onmessage = async (ev: MessageEvent<FarJob>) => {
       const got = await read
       list = got.list
       lines = [...lines, ...got.lines]
-    }
+    } else if (job.houses) list = factsOf(list, t.sites, streets ? (x, y) => streets!.nearest(x, y) : null)
     const roads = roadRibbon(lines, box, t.roads.lift), parts: ArrayBufferLike[] = [roads.pos, roads.road, roads.idx, roads.span].map((a) => a.buffer)
     let mass = null, ms = 0
     if (job.houses && list.length) {

@@ -59,15 +59,15 @@ window.lateness = async ({ speed = 60, line = false, up = 2, metres = 3000, seco
   try { watch?.observe({ entryTypes: ['longtask'] }) } catch { /* not in this browser */ }
   // what the long steps were: a slice of building by where it began and ended, a frame by its sections
   const slices = [], frames = []
-  if (S.sliceWatch) S.sliceWatch.on = (ms, from, to) => { if (ms >= 16 && slices.length < 400) slices.push([Math.round(ms), from, to]) }
+  if (S.sliceWatch) S.sliceWatch.on = (ms, from, to) => { if (ms >= 16 && slices.length < 4000) slices.push([Math.round(ms), from, to]) }
   const t0 = performance.now()
   let last = t0, next = t0, s = 0, probe = 0
   while (s < end && last - t0 < seconds * 1000) {
     await new Promise((r) => requestAnimationFrame(r))
     const now = performance.now()
     gaps.push(now - last - probe)
-    const F = window.apex?.framePerf, N = S.nearPerf
-    if (F && frames.length < 400) { const own = Object.entries(F).filter(([k]) => k !== 'offFrame').reduce((a, [, v]) => a + v, 0); if (own > 16) frames.push({ ms: Math.round(own), s: Math.round(s), ...Object.fromEntries([...Object.entries(F), ...Object.entries(N ?? {}).map(([k, v]) => ['w.' + k, v])].filter(([, v]) => v >= 4).map(([k, v]) => [k, Math.round(v)])) }) }
+    const F = (window.apex ?? P).framePerf, N = S.nearPerf
+    if (F && frames.length < 4000) { const own = Object.entries(F).filter(([k]) => k !== 'offFrame').reduce((a, [, v]) => a + v, 0); if (own > 16) frames.push({ ms: Math.round(own), s: Math.round(s), ...Object.fromEntries([...Object.entries(F), ...Object.entries(N ?? {}).map(([k, v]) => ['w.' + k, v])].filter(([, v]) => v >= 4).map(([k, v]) => [k, Math.round(v)])) }) }
     const was = s
     s = Math.min(end, ((now - t0) / 1000) * speed)
     last = now

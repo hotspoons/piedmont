@@ -52,10 +52,11 @@ import { lightGrid } from '../visuals/lightgrid'
 import { SiteLogos } from './logosigns'
 import { loadNightSky } from './nightsky'
 import { grassShift, loadGreenness, localDay, placeYear } from '../flora/greenness'
-import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteFacts, siteRule, type TexturePool } from './buildings'
+import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteRule, streetLines, type TexturePool } from './buildings'
 import { stationEdge, type Station } from './keepout'
 import { branchKey, branchLanes, branchLine, branchTwoWay, branchWidthLanes, type RoadLine, type RoadRule } from './farroads'
 import { FarWorld, plainChooser, type NearPlanter } from './farworld'
+import type { SiteFacts } from './buildingsites'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
 import { buildPower } from './power'
@@ -3141,7 +3142,7 @@ if (uLodOn > 0.5) {
       const i = branchByKey.get(id)
       if (i === undefined) return false
       const n = Math.max(1, Math.ceil(branchAts[i].len / CHUNK)), r = branchRoad[i]
-      for (let k = Math.min(n - 1, Math.floor(f0 * n)); k <= Math.min(n - 1, Math.floor(f1 * n - 1e-6)); k++) if (!(r?.holed[k] ?? r?.base[k])?.visible) return false
+      for (let k = Math.min(n - 1, Math.floor(f0 * n)); k <= Math.min(n - 1, Math.floor(f1 * n - 1e-6)); k++) if (!cutChunks.has(`${i}:${k}`) || !(r?.holed[k] ?? r?.base[k])?.visible) return false
       return true
     }
     const branchByKey = new Map<string, number>()
@@ -3355,6 +3356,9 @@ if (uLodOn > 0.5) {
       const cut = lineCut(own, chunkLegs, id)
       return (x, z) => paintOff(x, z) || cut(x, z)
     }
+    /** a stretch is finished when the ground under it is cut: until then the earth stands over its asphalt here and there, and the plain ribbon stays */
+    const cutChunks = new Set<string>()
+    const groundCut = (i: number, k: number) => { cutChunks.add(`${i}:${k}`); far?.roadChanged(branchKey(branchRaw[i].br)) }
     const buildBranchChunk = async (i: number, k: number, budget: Budget) => {
       const key = `${i}:${k}`
       if (chunkBuilt.has(key)) return
@@ -3412,6 +3416,7 @@ if (uLodOn > 0.5) {
           const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
+          groundCut(i, k)
         } })
       }
     })
@@ -3441,6 +3446,7 @@ if (uLodOn > 0.5) {
           const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
+          groundCut(i, k)
         } })
       }
     }
@@ -5066,9 +5072,9 @@ if (uLodOn > 0.5) {
       const there = new Set(vt ? [...vt.cells!, ...(vt.buildings ?? []), ...(vt.branch ?? [])].map((c) => `${c.x},${c.y}`) : homeCells.keys())
       for (const k of roadCells.keys()) there.add(k)
       far.settle({
-        how: { size, vt: vt ? new URL(`${DATA_BASE}/sites/${manifest.slug}/web/${vt.dir}`, location.href).href : null, sites: siteRule(facades), roads: rule },
+        how: { size, vt: vt ? new URL(`${DATA_BASE}/sites/${manifest.slug}/web/${vt.dir}`, location.href).href : null, sites: siteRule(facades), roads: rule, streets: vt ? undefined : streetLines(manifest) },
         has: (k) => there.has(k),
-        facts: (k) => ({ list: vt ? [] : siteFacts(homeCells.get(k) ?? [], facades, roads), lines: [...(roadCells.get(k) ?? [])] }),
+        facts: (k) => ({ list: vt ? [] : (homeCells.get(k) ?? []) as unknown as SiteFacts[], lines: [...(roadCells.get(k) ?? [])] }),
         pool: () => massPool(facades, poolOf(surfacesDoc)),
         material: (m) => massMaterial(m, facades, poolOf(surfacesDoc)),
         finished: (id, f0, f1) => farFinished(id, f0, f1),
@@ -5502,7 +5508,10 @@ if (uLodOn > 0.5) {
       const pyrCone: TravelCone = { ...cone, dirZ: -cone.dirZ }
       lastEyeSeen.copy(eye)
       roadCover?.refresh(road, eye)
-      roadCover?.refreshGround(streetRoot ? [road, streetRoot.parking.group, streetRoot.sidewalks.group] : [road], eye)
+      // the plain roads far off too (farroads.ts): nothing has cut the earth for them
+      const fine: THREE.Object3D[] = streetRoot ? [road, streetRoot.parking.group, streetRoot.sidewalks.group] : [road]
+      if (far?.roadsGroup.visible) fine.push(far.roadsGroup)
+      roadCover?.refreshGround(fine, eye)
       const m1 = performance.now()
       inner(eye, time, fwd, pitch)
       const m2 = performance.now()

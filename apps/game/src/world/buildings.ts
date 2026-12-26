@@ -505,7 +505,8 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
  * Spine, siblings, service roads and the stubs that lead off the edge — a house on a cul-de-sac
  * faces the service road, not the arterial 200 m away, so the small stuff has to be in here too.
  */
-export function buildRoadIndex(manifest: Manifest): RoadIndex {
+export const buildRoadIndex = (manifest: Manifest): RoadIndex => new RoadIndex(streetLines(manifest))
+export function streetLines(manifest: Manifest): [number, number][][] {
   const lines: [number, number][][] = []
   const add = (coords: [number, number, number][] | undefined | null) => {
     if (coords?.length) lines.push(coords.map(([x, y]) => [x, y] as [number, number]))
@@ -514,5 +515,5 @@ export function buildRoadIndex(manifest: Manifest): RoadIndex {
   for (const sib of manifest.siblings ?? []) if (sib.length) lines.push(sib)
   for (const d of manifest.driveways ?? []) add(d.coords)
   for (const st of manifest.stubs ?? []) add(st.coords)
-  return new RoadIndex(lines)
+  return lines
 }
