@@ -10,6 +10,8 @@ import type { Place, PlaceKind } from '@apex/places'
 /** seconds of daylight to begin with, and what a lamp gives back */
 const DAYLIGHT = 330
 const LAMP_LIGHT = 40
+/** minutes before sunset that it starts: all of them have gone when the light has */
+const DUSK = 100
 /** knock-outs that end it, and what one costs */
 const FALLS = 3
 const FALL_COST = 20
@@ -32,7 +34,7 @@ export default defineGame({
   setup(api: GameApi) {
     const { places, pickups, magic, npcs, modes } = api
     api.ui.mode('game')
-    api.time('18:10')
+    api.time(`sunset-${DUSK}m`)
 
     /* ---- the start: on the pavement, whatever the player was in before ---------------------------- */
 
@@ -226,8 +228,8 @@ export default defineGame({
     })
 
     api.every(45, () => { if (!over && lit > 0) trouble(captain ? 1 : 2) })
-    // the sun goes with the light: an hour and three quarters of it, in steps nobody sees
-    api.every(30, () => { if (!over) { const gone = Math.min(1, 1 - light / (DAYLIGHT + LAMP_LIGHT * lit)), m = Math.round(18 * 60 + 10 + gone * 100); api.time(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`) } })
+    // the sun goes with the light, in steps nobody sees
+    api.every(30, () => { if (!over) api.time(`sunset-${Math.round(DUSK * Math.min(1, light / (DAYLIGHT + LAMP_LIGHT * lit)))}m`) })
     api.every(0.25, () => { if (!over) show() })
     api.every(5, () => { for (const n of npcs.list({ team: 'hush' })) if (n.distance > 260 && n.does === 'fight' && n.entity !== captain) npcs.remove(n.entity) })
 

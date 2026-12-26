@@ -95,7 +95,7 @@ export interface ProgramHost {
   /** the player's speed, m/s */
   playerSpeed: () => number
   /** set the clock, "HH:MM" local to the site */
-  setTime?: (hhmm: string) => void
+  setTime?: (when: string) => void
   /** the weather selection, by name */
   setWeather?: (what: string) => void
 
@@ -633,7 +633,8 @@ export interface GameApi {
   readonly modes: ModesApi
   preset(id: string | Record<string, number>, opts?: { over?: number }): void
   say(text: string, kind?: 'info' | 'ok' | 'warn'): void
-  time(hhmm: string): void
+  /** the hour, by the clock of the place ("17:40") or by its sun ("sunset-45m", "sunrise+30m"), which is right on any map in any season */
+  time(when: string): void
   weather(what: string): void
 
   /**
@@ -1073,7 +1074,7 @@ export class GameRun {
       modes: (this.modesHeld ??= programModes(H.modes, this.cleanups, (fn) => this.guard(fn))),
       preset: (id, o) => H.preset(id, o),
       say: (t, k) => { this.messages.push({ text: t, kind: k ?? 'info', at: this.t }); H.say(t, k) },
-      time: (hhmm) => H.setTime?.(hhmm),
+      time: (when) => H.setTime?.(when),
       weather: (w) => H.setWeather?.(w),
 
       ui: {

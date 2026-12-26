@@ -91,6 +91,9 @@ body.paused .gamehud { opacity: 0.35; }
 .gh-item.done { opacity: 0.5; }
 .gh-item.done .gh-item-title { text-decoration: line-through; }
 .gh-item-detail { font-size: var(--text-sm); opacity: 0.8; }
+/* a long list says more only about the one that is picked */
+.gh-item:nth-last-child(n + 4) ~ .gh-item:not(.sel) .gh-item-detail,
+.gh-item:not(.sel):nth-last-child(n + 4) .gh-item-detail { display: none; }
 .gh-notes { display: grid; gap: 1px; }
 .gh-notes:empty { display: none; }
 .gh-note { font-size: var(--text-sm); color: var(--ink-2); line-height: 1.35; transition: opacity 600ms ease; }

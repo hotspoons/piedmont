@@ -3200,7 +3200,7 @@ function programHost(): ProgramHost {
       for (const id of zoneMarks.list().map((m) => m.id)) if (id.startsWith('obj:')) zoneMarks.remove(id)
       for (const item of items) if (item.at && !item.done) zoneMarks.set(`obj:${item.id}`, item.at, 'dropoff', site?.groundAt(item.at.x, -item.at.y) ?? 0)
     } },
-    setTime: (hhmm) => { worldClock.setLocal(siteZone(), undefined, hhmm); applySky(season, false) },
+    setTime: (when) => { setClock(undefined, when); applySky(season, false) },
     setWeather: (w) => setWeatherSelection(w as Weather),
     // THE PROGRAM SPEAKS SITE METRES here as well: x east, y north, z up → three's x, z = -y, y = z
     audio: {
