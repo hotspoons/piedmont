@@ -295,3 +295,8 @@ class Site(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_shop_does_not_wear_its_owners_name():
+    tags = {"shop": "shoes", "brand": "DSW", "brand:website": "https://www.designerbrands.com/"}
+    assert logos.resolve([{"at": [0, 0], "name": "DSW", "tags": tags}], {}) == {}

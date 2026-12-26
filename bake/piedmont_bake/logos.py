@@ -69,6 +69,9 @@ SHARED = {
     "ubereats.com", "doordash.com", "grubhub.com", "opentable.com", "resy.com", "tripadvisor.com", "menufy.com", "chownow.com",
     "linktr.ee", "bit.ly", "tinyurl.com", "github.io", "wikipedia.org", "wikidata.org", "archive.org", "etsy.com", "ebay.com",
 }
+#: the shop's mapped domain, but what logo.dev has there is the company that owns it (seen on the sheet,
+#: 2026-12-26): DSW wore "Designer Brands", T.J. Maxx "TJX", Chico's "Chico's FAS". They keep their lettering
+PARENTS = {"designerbrands.com", "tjmaxx.com", "chicosfas.com"}
 _TWO_PART = {"co", "com", "org", "net", "ac", "gov", "edu", "or", "ne"}
 _FILLER = {"the", "of", "and", "a", "an", "at", "by", "in", "on", "for", "inc", "llc", "llp", "ltd", "co", "company", "corp"}
 _TYPE = {
@@ -303,7 +306,7 @@ def resolve(found: list[dict], sites: dict[str, list[str]], scope: str = "brands
             # Wikidata lists a chain's site in every country; the map's own link settles which is meant here
             had = [x for x in [*of_brand[:1], of_place, *of_brand[1:]] if x]
             d = min(had, key=_abroad, default=None)
-        if d:
+        if d and d not in PARENTS:
             by.setdefault(d, []).append({**pl, "brand": brand, "id": q or brand})
     for d, ps in list(by.items()):
         # two brands on one domain: it is the logo of the one it is named after, not of the other
