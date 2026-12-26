@@ -52,7 +52,9 @@ import { lightGrid } from '../visuals/lightgrid'
 import { SiteLogos } from './logosigns'
 import { loadNightSky } from './nightsky'
 import { grassShift, loadGreenness, localDay, placeYear } from '../flora/greenness'
-import { buildBuildings, buildRoadIndex, buildTiming, type TexturePool } from './buildings'
+import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteFacts, type TexturePool } from './buildings'
+import { stationEdge, type Station } from './keepout'
+import { FarWorld, plainChooser, type HouseCell, type NearPlanter } from './farworld'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
 import { buildPower } from './power'
@@ -65,7 +67,7 @@ import { hash01 } from '../visuals/pavement'
 import { signalClock } from './signalclock'
 import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBarsSteps, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { Channels } from './channels'
-import { buildParkingSteps, parkingCover } from './parking'
+import { buildParkingSteps, isPaved, parkingCover } from './parking'
 import { MOUTH_AT, clipBy, mouthRise, wingAt } from './mouth'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { Climbs, type ClimbPart } from './climb'
@@ -86,7 +88,7 @@ import { STYLE, styled, type Style } from '../visuals/style'
 import { buildRocks, type RocksResult } from './rocks'
 import { buildWater } from './water'
 import { siteProjector } from '../game/move/minimap'
-import { reliefManifest } from '../visuals/relief'
+import { relief, reliefManifest } from '../visuals/relief'
 import { isBackgrounded } from './pageactive'
 import { param } from '../url'
 
@@ -337,6 +339,7 @@ export interface Site {
   pyramidStream: PyramidStream | null
   /** how many parsed vector tiles are cached; the LRU cap bounds this on a long drive */
   vtileCache: () => number
+  farWorld: () => ReturnType<FarWorld['readout']> | null
   /** accumulated building-build timings, so a probe can see massing vs dressing vs normals */
   buildingsTiming: () => typeof buildTiming
   /** ground height (m) at site x,y from the DEM layer — the GRADED ground on a graded bake */
@@ -356,6 +359,11 @@ export interface Site {
    */
   /** is the asphalt of the road at this point drawn? False where no road has arrived yet */
   roadReady: (x: number, z: number) => boolean
+  /**
+   * How much of the world stands at a point, by class: 0 it is missing, 1 its simple form, 2 all of it.
+   * A class with nothing to show there is 2. For the lateness probe (probes/lateness.mjs).
+   */
+  presence: (x: number, z: number) => { road: number; building: number; tree: number; furniture: number }
   roadStream: () => {
     pumping: boolean
     current: string
@@ -2024,7 +2032,7 @@ if (uLodOn > 0.5) {
   // (vertices, the sink, a branch's asphalt) yields on the Budget it is handed, so one chunk
   // cannot own the frame. Nothing waits on them: the ground is a formula (gradedHeight below),
   // so the car, the grass and the furniture stand on the graded surface before its mesh exists.
-  interface GradeUnit { key: string; x: number; z: number; r: number; done: boolean; run: (budget: Budget) => void | Promise<void> }
+  interface GradeUnit { key: string; x: number; z: number; r: number; /** taken: under way or finished */ done: boolean; /** what it makes is in the world */ ready?: boolean; run: (budget: Budget) => void | Promise<void> }
   const gradeUnits: GradeUnit[] = []
   const signalTicks: ((time: number) => void)[] = []
   if (windowedSpine) {
@@ -2136,6 +2144,26 @@ if (uLodOn > 0.5) {
     making.push(u)
     try { await u.run(budget) } finally { whole--; making.splice(making.indexOf(u), 1) }
   }
+  let treeDecided: (x: number, z: number) => boolean = () => true
+  const presence = (x: number, z: number) => {
+    const out = { road: edgeDistanceWorld(x, z) > 0 || roadReadyOut(x, z) ? 2 : 0, building: 2, tree: treeDecided(x, z) ? 2 : far?.woodsAt(x, -z, lastEyeSeen.x, -lastEyeSeen.z) ?? 0, furniture: 2 }
+    for (const u of gradeUnits) {
+      if (u.ready || (u.done && !making.length && !gradePumping)) continue
+      const kind = u.key.startsWith('buildings:') ? 'building' : u.key.startsWith('street:') ? 'furniture' : null
+      if (kind && Math.hypot(u.x - x, u.z - z) < u.r * 0.9) out[kind] = Math.min(out[kind], kind === 'building' ? far?.houseAt(u.key) ?? 0 : 0)
+    }
+    return out
+  }
+  /** the woods to the horizon and the plain buildings far ahead (farworld.ts); null: there is no worker, or it is switched off */
+  let far: FarWorld | null = null
+  let farWoods = false
+  /** road stations laid since the far worker was last told (keepout.ts), and whether they are all of them again */
+  let laid: number[] = []
+  let laidAfresh = false
+  let laying = T.FAR_WORLD > 0
+  const lay = (p: Station) => { if (laying) laid.push(p.x, p.z, p.dx, p.dz, p.half, p.off, p.band ?? T.EDGE_BAND_M) }
+  const farGround = (lots: Manifest['parking'], lines: NonNullable<Manifest['water']>['lines'] | undefined) => { if (farWoods) far?.addGround((lots ?? []).filter((l) => l.ring?.length >= 3 && isPaved(l.kind)), lines ?? []) }
+  let farUpdate: (eye: THREE.Vector3, cone: TravelCone) => void = () => {}
   const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= T.STREAM_BUILD_M) n++; return n }
   // THE PUMP IS A MACROTASK LOOP, NOT A FRAME HOOK. Building on requestAnimationFrame would tie
   // the build to the frame rate (a slow frame, a hidden tab: no build — see reference-raf-budget-
@@ -2175,6 +2203,8 @@ if (uLodOn > 0.5) {
       await (isRoadUnit(u.key) || u.key.startsWith('houses:') ? inOnePiece(u, budget) : u.run(budget))
     } finally {
       currentUnitKey = interrupted
+      u.ready = true
+      if (u.key.startsWith('buildings:')) far?.houseDone(u.key)
     }
     const slice = budget.finish().worstSliceMs
     gradeStats.built++
@@ -2362,6 +2392,7 @@ if (uLodOn > 0.5) {
         // would never read as a deck.
         const elev = elevRunsFor(elevRuns, s) ?? isDeck(st.pos.y, bareAt(st.pos.x, -st.pos.z), T.OVERPASS_CLEAR_M)
         const rec = { x: st.pos.x, z: st.pos.z, dx: d.x, dz: d.z, s, half: halfAt(s), off: offAt(s), who, y: st.pos.y, elev, ...(tight ? { band: TIGHT_BAND_M } : {}) }
+        lay(rec)
         if (arr) arr.push(rec)
         else stGrid.set(k, [rec])
         list.push({ x: st.pos.x, z: st.pos.z, half: rec.half, off: rec.off, s, y: rec.y, dx: d.x, dz: d.z, elev })
@@ -2452,6 +2483,7 @@ if (uLodOn > 0.5) {
         bulbStations.push(rec)
         const k = `${Math.floor(bx / stCell)},${Math.floor(bz / stCell)}`
         const arr = stGrid.get(k)
+        lay(rec)
         if (arr) arr.push(rec)
         else stGrid.set(k, [rec])
       }
@@ -2742,13 +2774,7 @@ if (uLodOn > 0.5) {
         for (let b = -n; b <= n; b++) {
           const arr = stGrid.get(`${cx + a},${cz + b}`)
           if (!arr) continue
-          for (const p of arr) {
-            const ux = x - p.x, uz = z - p.z
-            const along = ux * p.dx + uz * p.dz
-            const lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
-            const d = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
-            if (d < limit) return true
-          }
+          for (const p of arr) if (stationEdge(p, x, z, T.EDGE_BAND_M) < limit) return true
         }
       }
       return false
@@ -3643,6 +3669,7 @@ if (uLodOn > 0.5) {
           driveStations.push(rec)
           const k = `${Math.floor(rec.x / stCell)},${Math.floor(rec.z / stCell)}`
           const arr = stGrid.get(k)
+          lay(rec)
           if (arr) arr.push(rec)
           else stGrid.set(k, [rec])
         }
@@ -3942,6 +3969,9 @@ if (uLodOn > 0.5) {
       placeBulbs()
       makeBulbs()
       makeDriveways()
+      laid = []
+      laidAfresh = true
+      for (const arr of stGrid.values()) for (const r of arr) lay(r)
       // a width change is new GEOMETRY, so the base is rebuilt rather than merely re-hidden
       buildRoads(true)
       for (const st of liveStrips) {
@@ -3997,6 +4027,7 @@ if (uLodOn > 0.5) {
       canopyAt: (x, y) => canopyOf(x, y),
       cellM: opts.plantWhole ? Math.max(T.TREE_CELL_M, 12) : T.TREE_CELL_M,
       radius: opts.plantWhole ? 0 : T.TREE_PLANT_RADIUS_M,
+      near: () => (far && !far.broken && farWoods ? { radius: Math.min(T.TREE_PLANT_RADIUS_M, T.TREE_FINE_M), spare: 250 } : null),
       centre: [photo0.x, -photo0.z],
       // The woods you can see from the photo station. pump() fills the rest of the disc.
       // STREAM_LOCAL = 0 measures the whole disc before the first frame, as before.
@@ -4008,9 +4039,10 @@ if (uLodOn > 0.5) {
         refuse: (x, y) => (edgeDistance(x, -y).d < 0.3 ? 'road' : footprints.inside(x, y, 0) ? 'building' : clearPolys.length && clearedAt(x, y) ? 'fixture' : false),
       },
     })
-    invalidateTrees = (x0, z0, x1, z1) => { t.invalidateRegion(x0, z0, x1, z1); replantDue = true }
+    invalidateTrees = (x0, z0, x1, z1) => { t.invalidateRegion(x0, z0, x1, z1); far?.reopened(Math.min(x0, x1), -Math.max(z0, z1), Math.max(x0, x1), -Math.min(z0, z1)); replantDue = true }
     mapTrees = (list) => {
-      const b = mapped.add(list)
+      const had = mapped.points.length, b = mapped.add(list)
+      if (farWoods) far?.addMapped(mapped.points.slice(had), b)
       if (b) { t.invalidateRegion(b[0], -b[3], b[2], -b[1]); replantDue = true }
     }
     // a coarse grid of the trees for collision queries: cell 16 m, trunk radius from height
@@ -4332,6 +4364,7 @@ if (uLodOn > 0.5) {
     }
     cullLots = (box) => { if (t.cull(...box, (x, y) => (lotCover.at(x, -y) || channels.at(x, -y, 0.8)) && !mapped.near(x, y, 0.01))) replantDue = true }
     canopyArrived = (box) => t.recheck(box[0], box[1], box[2], box[3])
+    treeDecided = (x, z) => t.decided(x, -z)
     treeDiagnoseRef = (x, y, r) => t.diagnose(x, y, r)
     replantAt = replantTrees
     replantNow = () => replantTrees(lastEye)
@@ -4342,7 +4375,7 @@ if (uLodOn > 0.5) {
         replantTrees(eye, fwd, pitch)
       } else if (T.TREE_REPLANT_M > 0 && T.TREE_PLANT_RADIUS_M > 0) {
         const c = t.stats().centre
-        if (Math.hypot(eye.x - c[0], -eye.z - c[1]) >= T.TREE_REPLANT_M) replantTrees(eye, fwd, pitch)
+        if (Math.hypot(eye.x - c[0], -eye.z - c[1]) >= (farWoods ? Math.min(120, T.TREE_REPLANT_M) : T.TREE_REPLANT_M)) replantTrees(eye, fwd, pitch)
       }
       // The crescent fills a few ms a frame, and the first look walks it from the far side in.
       // A tree that lands inside the model radius or the shadow box has to be seated this frame.
@@ -4379,6 +4412,36 @@ if (uLodOn > 0.5) {
       imp = new PlantImpostors(renderer, near.sources(), treeBudget, lite ? 128 : 256)
       impRef = imp
       trees.add(imp.mesh)
+      if (T.FAR_WORLD > 0 && !opts.plantWhole && T.STREAM_LOCAL > 0 && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
+        const P = pyrSet ? L.pyramid : undefined, tiles = (P?.list ?? []).filter((e) => e.z === P!.zmax && !e.empty && e.dem)
+        const sheet = (f: Field) => ({ data: f.data, size: f.layer.size, res: f.layer.res, bbox: f.layer.bbox, geo: f.layer.geo ?? null })
+        const { k, z0 } = relief(), tb = flora?.table() ?? null
+        try {
+          far = new FarWorld({ kind: 'start', land: { anchor: anchor ? [anchor.lon, anchor.lat, anchor.h] : null, dem: sheet(dem), chm: chm ? sheet(chm) : null, tiles: tiles.map(({ z, x, y }) => ({ z, x, y })) }, base: P ? new URL(`${DATA_BASE}${base}${P.dir}`, location.href).href : '', codes: tiles.map((e) => e.dem!), chmScale: 0.25, relief: [k, z0], chooser: plainChooser(near), flora: tb })
+        } catch (err) { console.warn('no far world', err) }
+        // a site of flat tiles has its fine canopy where the worker does not look, and a site with adjustment areas its own; both keep the planter's ring
+        farWoods = !!far && !tileSet && !adjustments.active && !!chm
+        if (far) {
+          group.add(far.group)
+          if (farWoods) {
+            far.plant(imp, lite ? 0.5 : 1)
+            far.addMapped(mapped.points, null)
+            farGround(manifest.parking, manifest.water?.lines)
+          }
+          let n = 0
+          const planter: NearPlanter = { centre: [0, 0], radius: 0, undecided: t.undecided }
+          farUpdate = (eye, cone) => {
+            if (farWoods && n++ % 30 === 0) far!.setRule({ cellM: Math.max(1, T.TREE_CELL_M || 6), minH: Math.max(0.2, T.TREE_MIN_H), density: T.TREE_DENSITY, heightScale: T.TREE_HEIGHT_SCALE }, plainChooser(near), [T.TREE_ROAD_CLEAR_M, T.TREE_BUILDING_CLEAR_M])
+            if (laid.length && farWoods) { far!.addRoads(laid, laidAfresh); laid = []; laidAfresh = false }
+            const s = t.stats()
+            planter.centre = s.centre
+            planter.radius = s.radius
+            far!.woodsGroup.visible = trees!.userData.layerOn !== false && T.TREE_LOLLIPOP < 0.5
+            far!.housesGroup.visible = built.group.visible
+            far!.update(eye, cone, farWoods ? planter : null)
+          }
+        }
+      }
       near.onHandOver = (i, stamp, cast) => imp!.handOver(i, stamp, cast)
       // every tree gets its impostor slot ONCE (slot = tree index); the near set only toggles
       const sizes = new Float32Array(treeBudget)
@@ -4500,7 +4563,8 @@ if (uLodOn > 0.5) {
         const reseated = near.update(eye, false, fwd, pitch)
         const nb = performance.now()
         void reseated
-        imp!.setReach(T.TREE_PLANT_RADIUS_M, T.SHADOW_CARDS >= 0.5 ? T.SHADOW_REACH : 0)
+        // with the far woods beyond, no tree here shrinks at a rim: the tile it stands on is handed over whole
+        imp!.setReach(farWoods && !far?.broken ? 1e6 : T.TREE_PLANT_RADIUS_M, T.SHADOW_CARDS >= 0.5 ? T.SHADOW_REACH : 0)
         imp!.follow(eye)
         const nc = performance.now()
         const n1 = performance.now()
@@ -4585,6 +4649,7 @@ if (uLodOn > 0.5) {
           void rebuildRoad().then(() => {
             // a wider lane or a new taper is new pavement under standing trees: measure them again
             t.invalidateAll()
+            far?.reopened(-Infinity, -Infinity, Infinity, Infinity)
             replantNow()
           })
           grass.invalidate()
@@ -4800,8 +4865,10 @@ if (uLodOn > 0.5) {
     recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => {
       palette = walls || roofs ? { walls, roofs } : null // null palettes: as built, nothing to re-apply to a new cell
       for (const p of builtParts) p.recolour(walls, roofs)
+      far?.recolour(walls, roofs)
     },
   }
+  if (!farWoods) { laying = false; laid = [] }
   // Cut-face and outcrop rock streams with the cell that owns it. `buildRocks` is pure — it makes a
   // group and reads only the cut/rock arrays it is handed — so a cell can build its own with no
   // global state, and a world with no tiles builds the lot in one call below. The group and the
@@ -4858,6 +4925,7 @@ if (uLodOn > 0.5) {
     const sts = (files.stubs ?? []) as NonNullable<Manifest['stubs']>
     const lots = (files.parking ?? []) as NonNullable<Manifest['parking']>
     lotCover.add(lots)
+    farGround(lots, undefined)
     for (const l of lots) if (l.ring?.length) {
       const xs = l.ring.map((p) => p[0]), ys = l.ring.map((p) => p[1]), box: [number, number, number, number] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
       cullLots(box)
@@ -4871,6 +4939,7 @@ if (uLodOn > 0.5) {
     if (w) {
       if (waterStream) waterStream.add(w); else pendingWater.push(w)
       const run = channels.add(w.lines)
+      farGround(undefined, w.lines)
       if (run) {
         cullLots([run[0], -run[3], run[2], -run[1]])
         paved(...run)
@@ -4931,6 +5000,7 @@ if (uLodOn > 0.5) {
       // the light from the shop windows, on the pavement outside them
       lightGrid.setGroup(`shops:${cx},${cy}`, b.stats.lamps)
     }
+    const farCells: HouseCell[] = []
     if (manifest.vt?.buildings?.length) {
       // A tiled world: one unit per 1 km vector tile, fetched when the pump reaches it. The manifest
       // no longer carries the footprints, and load no longer buckets them all — see export._vector_tiles.
@@ -4940,6 +5010,11 @@ if (uLodOn > 0.5) {
       for (const t of manifest.vt.buildings) {
         const cx = t.x * size + size / 2
         const cy = t.y * size + size / 2
+        farCells.push({ key: `buildings:${t.x},${t.y}`, x: cx, z: -cy, r: size * 0.71, facts: async () => {
+          const list = ((await loadVectorTile(manifest.slug, dir, t.x, t.y)).buildings ?? []) as NonNullable<Manifest['buildings']>
+          for (const bd of list) bd.height_m = guessedHeight(bd)
+          return siteFacts(list, facades, roads)
+        } })
         gradeUnits.push({ key: `buildings:${t.x},${t.y}`, x: cx, z: -cy, r: size * 0.71 + 10, done: false, run: async (budget) => {
           const files = await loadVectorTile(manifest.slug, dir, t.x, t.y)
           await hydrateCell(`${t.x},${t.y}`, files, budget)
@@ -4965,9 +5040,11 @@ if (uLodOn > 0.5) {
       }
       for (const [k, list] of cells) {
         const [cx, cy] = k.split(',').map(Number)
+        farCells.push({ key: `buildings:${k}`, x: cx * CELL + CELL / 2, z: -(cy * CELL + CELL / 2), r: CELL * 0.71, facts: () => siteFacts(list, facades, roads) })
         gradeUnits.push({ key: `buildings:${k}`, x: cx * CELL + CELL / 2, z: -(cy * CELL + CELL / 2), r: CELL * 0.71 + 10, done: false, run: (budget) => build(list, cx * CELL + CELL / 2, cy * CELL + CELL / 2, budget) })
       }
     }
+    far?.settle(farCells, () => massPool(facades, poolOf(surfacesDoc)), (m) => massMaterial(m, facades, poolOf(surfacesDoc)))
   }
   group.add(built.group)
   // Poles, signs, lots, walks and the junction paint. The streamed path does the kilometre
@@ -5427,7 +5504,8 @@ if (uLodOn > 0.5) {
           if (!obj) return
           obj.visible = layerOn(obj) && (minZ <= 0 || here == null || here >= minZ)
         }
-        show(trees, T.PYR_TREE_Z)
+        // the far woods hand their nearest tiles to these trees, so nobody else would draw the ones under a high camera
+        show(trees, farWoods && !far?.broken ? 0 : T.PYR_TREE_Z)
         show(grassRef?.mesh, T.PYR_GRASS_Z)
         road.visible = layerOn(road)
         built.group.visible = layerOn(built.group)
@@ -5473,6 +5551,13 @@ if (uLodOn > 0.5) {
             const x = c.userData.enuX as number | undefined
             const y = c.userData.enuY as number | undefined
             if (x === undefined || y === undefined) { c.visible = true; continue }
+            if (far && !far.broken) {
+              // a finished block took the plain one's place, so it stays: from afar with its walls and roofs only, like the plain ones round it
+              c.visible = true
+              const trim = Math.hypot(x - eye.x, y + eye.z) < T.DRESS_REACH_M
+              for (const m of c.children) if (m.name !== 'buildings:massing') m.visible = trim
+              continue
+            }
             const z = zAtP(x, y)
             c.visible = z == null || z >= T.PYR_HOUSE_Z
           }
@@ -5505,6 +5590,7 @@ if (uLodOn > 0.5) {
       signalClock.now = time * T.SIGNAL_RATE
       for (const tick of signalTicks) tick(time)
       gradeNear(eye, cone)
+      farUpdate(eye, cone)
       const m7 = performance.now()
       veg?.update(eye.x, -eye.z)
       const m8 = performance.now()
@@ -5666,6 +5752,8 @@ if (uLodOn > 0.5) {
     pyramidSet: pyrSet,
     /** how many parsed vector tiles are cached; the LRU cap bounds this on a long drive */
     vtileCache: () => vectorTileCacheSize(),
+    /** the far woods and plain buildings: tiles made, what the worker and the main thread spent on them, ms */
+    farWorld: () => far?.readout() ?? null,
     /** where the building build time went: massing loop, dressing loop, final normals pass */
     buildingsTiming: () => buildTiming,
     heightAt,
@@ -5683,6 +5771,7 @@ if (uLodOn > 0.5) {
       recent: [...gradeStats.recent],
     }),
     roadReady: (x: number, z: number) => roadReadyOut(x, z),
+    presence,
     roadStream: () => {
       const near: { key: string; d: number }[] = []
       let nearBranch = 0, nearStreet = 0, nearBuildings = 0
