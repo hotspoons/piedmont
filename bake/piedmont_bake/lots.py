@@ -55,6 +55,35 @@ def grey_ground(rgb: np.ndarray) -> np.ndarray:
     return (v > 50) & (v < 225) & (2 * g - r - b < 0.13 * v) & (r - b < 0.10 * v) & (b - r < 0.35 * v) & (np.abs(r - g) < 0.16 * v)
 
 
+def dull_ground(rgb: np.ndarray) -> np.ndarray:
+    """What asphalt looks like under a tree's shade, sun-bleached, or oiled: anything not green, black or white.
+
+    Far too much on its own (soil, roofs, dead lawn), so it is only believed in SHOP GROUND: see `infer_lots`.
+    """
+    r, g, b = (rgb[i].astype(np.float32) for i in range(3))
+    v = (r + g + b) / 3
+    return (v > 36) & (v < 235) & (2 * g - r - b < 0.17 * v) & (r - b < 0.17 * v) & (b - r < 0.5 * v) & (np.abs(r - g) < 0.32 * v)
+
+
+def lawn_ground(rgb: np.ndarray) -> np.ndarray:
+    """Wide unpaved ground: warm or green, and ten metres across every way. A strip of turf between two
+    aisles is not wide, and shade on asphalt is blue."""
+    r, g, b = (rgb[i].astype(np.float32) for i in range(3))
+    v = (r + g + b) / 3
+    from scipy.ndimage import uniform_filter
+
+    warm = ((np.minimum(r, g) - b) > 0.07 * v) | (2 * g - r - b > 0.13 * v)
+    return _open(uniform_filter(warm.astype(np.float32), 5) > 0.6, 5.0)
+
+
+def _small(m: np.ndarray, cells: float) -> np.ndarray:
+    """the patches of `m` under so many cells"""
+    from scipy.ndimage import label
+
+    lab, n = label(m)
+    return (np.bincount(lab.ravel(), minlength=n + 1) < cells)[lab] & m
+
+
 def _disk(cells: float) -> np.ndarray:
     n = int(math.ceil(cells))
     y, x = np.mgrid[-n:n + 1, -n:n + 1]
@@ -189,6 +218,7 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
     box = (x0, y0, x1, y1)
     tr = from_origin(x0, y1, CELL, CELL)
 
+    shops: list = []
     seeds, ways, off = [], [], [p.buffer(1.5) for p in mapped]
     roofs, homes = [], []
     for f in json.loads(gj.read_text())["features"]:
@@ -232,6 +262,8 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
             off.append(g)
         elif p.get("landuse") in VENUE_LANDUSE or p.get("amenity") in VENUE_AMENITY or p.get("shop"):
             seeds.append(g)
+            if p.get("landuse") in ("retail", "commercial") or p.get("shop") or p.get("amenity") in ("fuel", "fast_food", "restaurant", "bank", "car_wash", "pharmacy"):
+                shops.append(g)
 
     shp = (int(round((y1 - y0) / CELL)), int(round((x1 - x0) / CELL)))
 
@@ -245,10 +277,18 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
         return []
     rgb = _read(photo, box, Resampling.average)[:3]
     grey = grey_ground(rgb)
+    dull, lawn = dull_ground(rgb), lawn_ground(rgb)
     bright = rgb.mean(axis=0, dtype=np.float32)
     del rgb
     # cars and paint are specks in it, and a lone grey pixel is not a lot
     ok = uniform_filter(grey.astype(np.float32), 5) > 0.5
+    # SHOP GROUND: by a way that brings customers in, on a shop's own land. There what is not green is
+    # asphalt, whatever shade, oil and parked cars make of its colour, and a tree stands in an island
+    ground = np.zeros(shp, bool)
+    if shops and ways:
+        near_way = edt(~burn(ways)) * CELL < 30.0
+        ground = near_way & (edt(~burn(shops)) * CELL < 12.0) & ~lawn
+        ok |= ground & (uniform_filter(dull.astype(np.float32), 5) > 0.5)
     dem = site_dir / "dem_1m.tif"
     if dem.exists():
         z = _read(dem, box, Resampling.average)[0].astype(np.float32)
@@ -256,7 +296,8 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
         gy, gx = np.gradient(z)
         ok &= np.hypot(gx, gy) / CELL < MAX_SLOPE
         del z, gx, gy
-    blocked = burn(off) | burn(roofs, 1.5)
+    roof = burn(roofs, 1.5)
+    blocked = burn(off) | roof
     li = site_dir / "lidar"
     for name, top in (("building_n", 0), ("chm", 2.5)):
         p = next((q for q in (li / f"{name}.vrt", li / f"{name}.tif") if q.exists()), None)
@@ -266,10 +307,16 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
         if name == "building_n":
             blocked |= _open(a > 0, 2.0)  # a roof OSM has not drawn; a lone return is a car or a lamp
         else:
-            blocked |= _open(a > top, 2.5)  # a crown, or a roof with no class: a row of cars is lower
+            tall = _open(a > top, 2.5)  # a crown, or a roof with no class: a row of cars is lower
+            blocked |= tall & ~(ground & _small(tall, 160.0 / CELL / CELL))
+            ok |= ground & tall & ~blocked
         del a
     ok &= ~blocked
     ok = _close(ok, 2.5) & ~blocked
+    if ground.any():
+        ok |= ground & _close(ok & ground, 4.5) & ~blocked
+        # and up to the shop: the strip along its front lies in its own shade, black in the photo
+        ok |= ground & _close((ok & ground) | roof, 5.5) & ~blocked
     # the wide part, and then the corners the disk could not reach into
     ok &= edt(~_open(ok, WIDE_M / 2)) <= 2.5
     ok = _open(ok, 2.0)
