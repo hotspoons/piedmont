@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { FLAG, flagMaterial } from '../visuals/flags'
 
-interface Cell { pos: number[]; nor: number[]; flag: number[]; idx: number[]; /** the faces that are lawn, not concrete */ turf: number[] }
+interface Cell { pos: number[]; nor: number[]; flag: number[]; idx: number[]; /** the faces that are lawn, not concrete */ turf: number[]; /** and the street's asphalt */ street: number[] }
 type P3 = readonly number[]
 
 export class Pour {
@@ -24,12 +24,14 @@ export class Pour {
     if (l < 1e-9) return
     const k = `${Math.floor(a[0] / this.size)},${Math.floor(a[2] / this.size)}`
     let cell = this.cells.get(k)
-    if (!cell) this.cells.set(k, (cell = { pos: [], nor: [], flag: [], idx: [], turf: [] }))
+    if (!cell) this.cells.set(k, (cell = { pos: [], nor: [], flag: [], idx: [], turf: [], street: [] }))
     if (ny < 0) { nx = -nx; ny = -ny; nz = -nz }
     const base = cell.pos.length / 3
     for (let i = 0; i < 4; i++) {
       cell.pos.push(c[i][0], c[i][1], c[i][2])
-      cell.nor.push(nx / l, ny / l, nz / l)
+      // the street is one surface whatever pieces it is laid in: a fan of slivers each lit its own way showed every one
+      if (flag[0][2] === FLAG.street) cell.nor.push(0, 1, 0)
+      else cell.nor.push(nx / l, ny / l, nz / l)
       cell.flag.push(flag[i][0], flag[i][1], flag[i][2])
     }
     // each half wound to agree with the normal: a walk that turns sharply folds its last slab into a
@@ -38,7 +40,7 @@ export class Pour {
       const p = c[i], q = c[j], r = c[m]
       const ax = q[0] - p[0], ay = q[1] - p[1], az = q[2] - p[2], bx = r[0] - p[0], by = r[1] - p[1], bz = r[2] - p[2]
       const same = (ay * bz - az * by) * nx + (az * bx - ax * bz) * ny + (ax * by - ay * bx) * nz >= 0
-      ;(flag[0][2] === FLAG.turf ? cell.turf : cell.idx).push(base + i, base + (same ? j : m), base + (same ? m : j))
+      ;(flag[0][2] === FLAG.turf ? cell.turf : flag[0][2] === FLAG.street ? cell.street : cell.idx).push(base + i, base + (same ? j : m), base + (same ? m : j))
     }
   }
 
@@ -62,25 +64,28 @@ export class Pour {
     this.face(c.map((p) => [p[0], p[1] + 0.012, p[2]]), [[0, 0, kind], [w, 0, kind], [w, l, kind], [0, l, kind]])
   }
 
-  /** `lawn` makes the mesh of what is turf (the slope behind a kerb): ground, which grows what the lawn beside it grows */
-  meshes(name: string, lawn?: (geo: THREE.BufferGeometry) => THREE.Mesh): THREE.Mesh[] {
+  /** `lawn` makes the mesh of what is turf (the slope behind a kerb): ground, which grows what the lawn beside it grows.
+   *  `street` does the same for what is the street's asphalt. Without them both are drawn as the flags draw them. */
+  meshes(name: string, lawn?: (geo: THREE.BufferGeometry) => THREE.Mesh, street?: (geo: THREE.BufferGeometry) => THREE.Mesh): THREE.Mesh[] {
     const out: THREE.Mesh[] = []
     for (const c of this.cells.values()) {
       const geo = new THREE.BufferGeometry()
       geo.setAttribute('position', new THREE.Float32BufferAttribute(c.pos, 3))
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(c.nor, 3))
       geo.setAttribute('aFlag', new THREE.Float32BufferAttribute(c.flag, 3))
-      geo.setIndex(lawn ? c.idx : [...c.idx, ...c.turf])
+      const own = [...c.idx, ...(lawn ? [] : c.turf), ...(street ? [] : c.street)]
+      geo.setIndex(own)
       geo.computeBoundingSphere()
-      if (lawn && c.turf.length) {
+      for (const [make, idx] of [[lawn, c.turf], [street, c.street]] as const) {
+        if (!make || !idx.length) continue
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', geo.getAttribute('position'))
         g.setAttribute('normal', geo.getAttribute('normal'))
-        g.setIndex(c.turf)
+        g.setIndex(idx)
         g.computeBoundingSphere()
-        out.push(lawn(g))
+        out.push(make(g))
       }
-      if (!c.idx.length && lawn) continue
+      if (!own.length) continue
       const mesh = new THREE.Mesh(geo, flagMaterial())
       mesh.name = name
       mesh.receiveShadow = true

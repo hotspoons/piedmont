@@ -62,6 +62,24 @@ describe('a corner', () => {
     expect(cover.at(24.7, 4.3)).toBe(true)
     expect(cover.at(21.5, 7.5)).toBe(false)
   })
+  it('is filled with the street, not with concrete', async () => {
+    const p = new Pour(1e6), corner: THREE.BufferGeometry[] = []
+    await kerbRun(p, at, 0, 30, 4, 0, { id: 'x', who: 1, height: 0.12, lawn: false, probe, ramp: () => false, corner: 4, kerbed: () => true })
+    const concrete = p.meshes('k', undefined, (g) => { corner.push(g); return new THREE.Mesh(g) }).filter((m) => m.name === 'k').map((m) => m.geometry)
+    // the middle of the corner between the curve's pan and the two streets
+    const covers = (g: THREE.BufferGeometry, x: number, z: number) => {
+      const q = g.getAttribute('position'), ix = g.getIndex()!
+      for (let i = 0; i < ix.count; i += 3) {
+        const v = [0, 1, 2].map((k) => ix.getX(i + k)).map((j) => [q.getX(j) - x, q.getZ(j) - z])
+        const c = [0, 1, 2].map((k) => v[k][0] * v[(k + 1) % 3][1] - v[k][1] * v[(k + 1) % 3][0])
+        if (c.every((n) => n > 1e-6) || c.every((n) => n < -1e-6)) return true
+      }
+      return false
+    }
+    expect(corner.some((g) => covers(g, 24.7, 4.35))).toBe(true)
+    expect(concrete.some((g) => covers(g, 24.7, 4.35))).toBe(false)
+    expect(concrete.some((g) => covers(g, 19.4, 4.1))).toBe(true) // and the kerb itself still is
+  })
   it('is poured by one of the two streets', async () => {
     expect(Math.max(...(await run(4, 3)).v.map((p) => p[0]))).toBeLessThan(21.01)
   })
