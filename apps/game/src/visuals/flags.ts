@@ -18,6 +18,16 @@ import { paveDetail } from './pavement'
 
 export const FLAG = { walk: 0, kerb: 1, domes: 2, brick: 3, city: 4, domesRed: 5, grate: 6, throat: 7, turf: 8, soil: 9 } as const
 
+// A DRIVE'S EDGE IS ITS OWN MESH'S. The lawn lies a finger over the drive along both sides, and the mask
+// that cuts it (roadcover.ts) is a grid: its edge is a saw wherever the drive runs aslant. So the lawn is cut
+// only well inside, and over what is left of it the drive is drawn as if it lay a hand nearer the eye.
+const DRIVE_PULL = /* glsl */ `
+if (aFlag.z > 9.5 && projectionMatrix[2][3] != 0.0) {
+  float far = length(mvPosition.xyz);
+  float pull = min(0.14 + 0.003 * far, 0.05 * far) / max(far, 0.01);
+  gl_Position.z = projectionMatrix[2][2] * mvPosition.z + projectionMatrix[3][2] / (1.0 - pull);
+}`
+
 const FRAG = /* glsl */ `
 varying vec2 vFgW;
 varying vec3 vFg;
@@ -189,12 +199,13 @@ export function flagMaterial(): THREE.MeshStandardMaterial {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>\nattribute vec3 aFlag;\nvarying vec2 vFgW;\nvarying vec3 vFg;\n${PAVE_ORIGIN_GLSL}`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFgW = (modelMatrix * vec4(position, 1.0)).xz - paveOrigin();\nvFg = aFlag;')
+      .replace('#include <project_vertex>', `#include <project_vertex>\n${DRIVE_PULL}`)
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG}`)
       .replace('#include <map_fragment>', 'diffuseColor.rgb *= fgSurface();')
       .replace('#include <metalnessmap_fragment>', 'roughnessFactor *= fgRough;\n#include <metalnessmap_fragment>')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + (viewMatrix * vec4(fgTilt.x, 0.0, fgTilt.y, 0.0)).xyz);')
     injectWetStreak(s)
-  }, 'flags')
+  }, 'flags2')
   return mat
 }

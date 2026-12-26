@@ -158,7 +158,7 @@ bool roadCoveredInside(vec3 world, float sill) {
     cover += w;
     high += w * (h - 2000.0);
   }
-  if (cover < 0.72) return false;
+  if (cover < 0.93) return false; // never past the edge itself: the sky showed there, and the drive covers the rest (flags.ts)
   high /= cover;
   return world.y > high - sill && world.y < high + uRoadCoverCeil;
 }
@@ -231,7 +231,7 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground: boolean 
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}\n${ROAD_CLIP_PARS}`)
       .replace('#include <clipping_planes_fragment>', `${ground === 'verge' ? VERGE_DISCARD : ground ? GROUND_DISCARD : ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
     }
-  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip3${ground ? `|${ground}` : ''}`
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip4${ground ? `|${ground}` : ''}`
 }
 
 /**
