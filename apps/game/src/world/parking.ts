@@ -62,7 +62,7 @@ const stallPaint = () => {
 }
 
 let islandMat: THREE.MeshStandardMaterial | null = null
-const islandMaterial = () => (islandMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }))
+const islandMaterial = () => (islandMat ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }), { userData: { soaks: true } }))
 
 const WHITE = [0.5, 0.5, 0.48], BLUE = [0.02, 0.09, 0.3]
 const CONCRETE = [0.42, 0.41, 0.38], MULCH = [0.085, 0.055, 0.035]

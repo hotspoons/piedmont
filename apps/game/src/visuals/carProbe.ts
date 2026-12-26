@@ -15,7 +15,7 @@
 //
 // Modes. `CAR_PROBES 0` off: nothing is built and the injected branch is skipped. `1` live: the cube
 // is re-captured while the car moves or on a timer, so the wood slides over the paint. `2` hold:
-// captured once and kept, for a still shot or a cheap frame. A capture is six scene renders, so the
+// captured once and kept until the sky changes, for a still shot or a cheap frame. A capture is six scene renders, so the
 // near world is clipped by `CAR_PROBE_FAR` and the default — like every knob here — is off.
 import * as THREE from 'three'
 import * as T from '../tuning'
@@ -69,6 +69,8 @@ vec3 probeDir(vec3 at, vec3 ray, vec3 origin, float proxy, highp samplerCube dep
 }
 `
 
+/** while the sky goes on changing, no more often than this */
+const AGED_MS = 1500
 let cubeRT: THREE.WebGLCubeRenderTarget | null = null
 /** the one being drawn while `cubeRT` is being looked at: a refresh is spread over frames, and nobody sees half of one */
 let backRT: THREE.WebGLCubeRenderTarget | null = null
@@ -84,6 +86,12 @@ let rest = 0
 /** the face a spread refresh renders next, 0…5; -1 when no refresh is in progress */
 let nextFace = -1
 let reversedDepth = false
+/** the sky has changed since the cube was taken */
+let aged = false
+/** Held or live, a cube of another weather is wrong: puddles went on showing a blue sky in the rain. */
+export function ageCarProbe(): void {
+  aged = true
+}
 /** what the captures cost, for a probe of the frame: draw calls and triangles of the last face, faces drawn so far */
 export const carProbeStats = { calls: 0, triangles: 0, faces: 0, ms: 0 }
 
@@ -188,7 +196,7 @@ export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   // A teleport — a level rebuild, a respawn — must re-anchor whatever mode we are in, or every car
   // would reflect a place it is no longer at. Distance from the last capture is that signal.
   const jumped = !primed || origin.distanceTo(at) > far
-  let due = jumped
+  let due = jumped || (aged && performance.now() - capturedAt > AGED_MS)
   if (mode === 1) {
     const refreshMs = refresh > 0 ? refresh * 1000 : Infinity
     const move = T.CAR_PROBE_MOVE > 0 ? T.CAR_PROBE_MOVE : Infinity
@@ -202,6 +210,7 @@ export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
     cubeCam!.position.copy(origin)
     cubeCam!.updateMatrixWorld(true)
     nextFace = 0
+    aged = false
     set.gather(root, origin, T.CAR_PROBE_NEAR, far, groundAt)
   }
   // a face is a few milliseconds of GPU: every other frame, unless there is nothing to show yet

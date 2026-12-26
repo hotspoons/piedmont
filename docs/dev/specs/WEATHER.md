@@ -88,10 +88,16 @@ real weather is off until somebody chooses it.
 
 ## Drawing it (`apps/game/src/visuals/clouds.ts`)
 
-- **Shapes** (`weather/noise.ts`, made in a worker once a page): a 48 km map of where cloud stands, ranked so
-  that its top 34 % is 34 % of it; a 128-cubed block of lumps that is taken away from that; a 32-cubed one for
-  the edges with a swirl to pull them by. All tile, and one wind offset carries them. Because the noise eats
-  into the body, the sky is somewhat less covered than the state says; not calibrated yet.
+- **Shapes** (`weather/noise.ts`, made in a worker once a page): a 48 km map of where cloud stands, a 128-cubed block
+  and a 32-cubed one for the edges. All tile, and one wind offset carries them. For cumulus the map holds metres: how
+  far inside a heap a place is, and how tall it stands there. A heap is a family of 3 to 34 domes on one patch of
+  rising air, 200 m to 1.6 km across the half, a few large and many small, crowded here and absent there. `levels`
+  gives the rim for a cover. The sheets and the cells of a broken deck are ranked, so the top 34 % is 34 %.
+- **One floor.** Damp in rising air turns to drops at one height, so every heap is cut off flat there, with a few tens
+  of metres of rags. The noise takes metres off the body: round lumps on three scales and small ones on them above,
+  a noise with nothing round in it below and at the rim. With lumps underneath, clouds hung in balloons. The bite is
+  never bigger than what it bites, or thin cloud goes and leaves the thick standing as posts. Because of the bite the
+  sky is somewhat less covered than the state says; not calibrated.
 - **Storms** come from the provider's cells, drawn twice a second on a map of their own (160 km, 256 texels): how much
   tower, its top, how much anvil. The outline is pushed about by smooth 3D noise, differently at each height; the
   middle is black underneath because of the kilometres above it, and the flanks are lit from the side.
@@ -103,11 +109,11 @@ real weather is off until somebody chooses it.
   cloud; the sky's own light goes grey by `overcast` (`relations.ts`).
 - **Mirrors, probes and the environment map** see a panorama of 256 x 96, an eighth of it renewed a frame, laid over
   the dome (`sky.ts` `uAround`).
-- **Edges.** What the noise leaves is squared, so a rim comes in from nothing over a hundred metres or two and
-  the sky shows through it.
-- **Light.** Four octaves of scattering, each deeper and less directed; a forward and a backward lobe; the
-  sky's light by height and depth; the ground's from below. The units are the sky dome's, linear, and the
-  frame's tone curve is the only one. Far cloud goes into the dome's own colour in that direction.
+- **Edges** come in over 45 m on top and 130 m underneath, and never faster than the march steps.
+- **Light.** Four octaves of scattering, each deeper and less directed; a forward and a backward lobe; the sky's light
+  and the sun's by how much cloud is above, as one over its depth, so thick cloud is grey underneath and rims are
+  bright; the ground's from below. The units are the sky dome's, linear, and the frame's tone curve is the only one.
+  Far cloud goes into the dome's own colour in that direction.
 - **Trace** at a quarter of the frame each way, **resolve** at half: each frame brings one texel of four, the
   rest are moved from the last picture to where the cloud has gone.
 - **Laid over the dome inside the scene**, at the far plane, after what is solid. Roofs and leaves cut it with
@@ -127,7 +133,8 @@ WebGL, Rich's Mac, another page open on the same chip:
 
 That was with cumulus and stratus alone. Measured again with everything in, at 1269 x 613 on High with other pages busy
 on the same chip (which runs slower for a small picture, so these do not compare with the table): clear 1.5 ms,
-overcast 0.7, under a storm 1.6, a storm 24 km off 1.5. **Not measured since at 2000 x 1200, nor the veil's cost aloft.**
+overcast 0.7, under a storm 1.6, a storm 24 km off 1.5. **Not measured since at 2000 x 1200, nor the veil's cost aloft, nor at all since the shapes were remade** (a texture
+look more in each `body`, two more in each `density`).
 WebGPU draws the same pictures with an empty `gl.errors`.
 
 ## What is left, in order
@@ -138,6 +145,15 @@ WebGPU draws the same pictures with an empty `gl.errors`.
 2. **Effects**: rain slanting along the real wind (its strength follows now, its direction does not), sway, lightning
    and thunder, rain shafts under distant storms.
 3. **Controls** beside the clock, saved.
+
+**Against photographs** (Wikimedia Commons, looked at only; the sun's height was not matched, and no thunderhead or
+overcast deck was compared). A field under fair-weather cumulus, Brest, April: ours have its flat grey floors, bright rims
+and mixed sizes; its small scraps between the big ones are more, its lumps finer and crisper. Broken stratocumulus,
+London, March: ours has its torn banks and gaps; its undersides are much darker and mottled, ours paler and smoother.
+Darker, mottled undersides and finer cirrus were added after the first look and seen once, in small.
+
+**Wet ground.** Soil and turf (`userData.soaks`) darken and do not shine; pavement takes the film. The cube the puddles and
+cars mirror (`visuals/carProbe.ts`) is taken again when the sky changes, also where it is held.
 
 Known faults: falling rain shows in front of the cloud when flying inside a raining storm, and stops at the horizon
 line; distant cloud shows faint bands to an eye among the clouds; the first frames of a page show no cloud until its

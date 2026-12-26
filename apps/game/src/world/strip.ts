@@ -254,6 +254,7 @@ export async function buildStrip(
   geo.computeVertexNormals()
 
   const mat = new THREE.MeshStandardMaterial({ map: imagery, color: 0xffffff, roughness: 1, metalness: 0 })
+  mat.userData.soaks = true
   const uniforms = {
     ...accumUniforms(),
     /** a style's hold on the photo: 0 as shot, 1 greyscale under the ground tint */

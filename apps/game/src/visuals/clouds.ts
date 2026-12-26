@@ -537,6 +537,10 @@ void main() {
 	vec4 clip = uBefore * vec4( p, 1.0 );
 	vec2 was = clip.xy / clip.w * 0.5 + 0.5;
 	if ( clip.w <= 0.0 || was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 ) return;
+	// Far off, a step of the march is longer than a thin deck is deep: one texel finds it and the next does not,
+	// and while the weather turns there is no settled picture to hide that in. It showed as blue and white
+	// squares over the horizon. There the neighbours are taken together
+	now = mix( now, mean, smoothstep( 9000.0, 24000.0, farW > 1e-3 ? far / farW * 1000.0 : 0.0 ) );
 	vec4 room = ( hi - lo ) * 0.35 + 0.004;
 	vec4 old = clamp( textureLod( tOld, was, 0.0 ), lo - room, hi + room );
 	gl_FragColor = mix( old, now, fresh ? 0.12 : 0.02 );

@@ -961,7 +961,7 @@ if (uLodOn > 0.5) {
   /** the slope from a drive's or a lot's edge to the ground beside it (banks.ts): ground, on no level */
   let bankMat: THREE.MeshStandardMaterial | null = null
   const bankMesh = (geo: THREE.BufferGeometry) => {
-    const m = new THREE.Mesh(geo, (bankMat ??= terrainMaterial(null, true, 98)))
+    const m = new THREE.Mesh(geo, (bankMat ??= Object.assign(terrainMaterial(null, true, 98), { userData: { soaks: true } })))
     m.name = 'bank'
     m.receiveShadow = true
     return m
@@ -5566,9 +5566,13 @@ if (uLodOn > 0.5) {
       registerWet() // a road rebuilt by a knob change brings new materials with it
       wetNow = w
       for (const [m, base] of wettable) {
-        m.roughness = base.roughness * (1 - w) + T.WET_ROUGHNESS * w
-        m.metalness = base.metalness * (1 - w) + 0.12 * w
-        m.envMapIntensity = base.env * (1 + (T.WET_REFLECT - 1) * w)
+        // soil and turf drink the water: they darken and never shine. With a film on them lawns mirrored the
+        // sky, and in the rain a verge was as white as if it had snowed
+        if (!m.userData.soaks) {
+          m.roughness = base.roughness * (1 - w) + T.WET_ROUGHNESS * w
+          m.metalness = base.metalness * (1 - w) + 0.12 * w
+          m.envMapIntensity = base.env * (1 + (T.WET_REFLECT - 1) * w)
+        }
         m.color.copy(base.colour).multiplyScalar(1 - T.WET_DARKEN * w)
       }
     },

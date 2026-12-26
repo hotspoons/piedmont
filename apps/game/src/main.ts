@@ -87,7 +87,7 @@ import { linearShadowDepth, setWetStreak, tickShading, type WetMark } from './vi
 import { renderWaterReflection } from './visuals/waterReflect'
 import { streamMirror } from './visuals/streamMirror'
 import { tickWaterProbes } from './visuals/waterProbes'
-import { carProbeStats, tickCarProbe } from './visuals/carProbe'
+import { ageCarProbe, carProbeStats, tickCarProbe } from './visuals/carProbe'
 import { ProbeSet } from './visuals/probeset'
 import { TUNE_TABS } from './tuning'
 import { applySiteTuning, clearSiteTuning, saveSiteTuning } from './world/sitetuning'
@@ -3794,6 +3794,7 @@ function skyEnvironment() {
   envRT?.dispose()
   envRT = next
   scene.environment = next.texture
+  ageCarProbe() // the cube the cars and the puddles read has a sky in it as well
   // a rolling measure, so one hitch does not shut the sky down for a second
   envCostMs = envCostMs === 0 ? performance.now() - t0 : envCostMs * 0.7 + (performance.now() - t0) * 0.3
 }
