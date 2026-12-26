@@ -17,7 +17,7 @@
 // Pure, so the order is tested without a canvas: test/pick-order.test.ts.
 
 /** The editor's modes, as far as picking cares: `points` covers its Courses tab's race gates too. */
-export type PickMode = 'areas' | 'place' | 'structures' | 'traffic' | 'stunts' | 'points'
+export type PickMode = 'areas' | 'place' | 'structures' | 'traffic' | 'stunts' | 'points' | 'people'
 
 export interface PickHit {
   mode: PickMode
@@ -27,7 +27,7 @@ export interface PickHit {
 }
 
 /** A fixed order between modes, so two things of the same size never swap from one click to the next. */
-const ORDER: PickMode[] = ['points', 'stunts', 'place', 'structures', 'traffic', 'areas']
+const ORDER: PickMode[] = ['people', 'points', 'stunts', 'place', 'structures', 'traffic', 'areas']
 
 const key = (h: PickHit) => `${h.mode}:${h.id}`
 

@@ -28,7 +28,7 @@ committed to git from Settings (below).
 
 ## Place: dressing a world
 
-Place mode is a 3D view of the baked world from above, with its own seven modes along the left
+Place mode is a 3D view of the baked world from above, with its own eight modes along the left
 rail. The same tool is available on its own page at `/editor.html#<world>`.
 
 | Key | Place mode | What you make | Saved as |
@@ -40,6 +40,7 @@ rail. The same tool is available on its own page at `/editor.html#<world>`.
 | 5 | **Stunts** | loops, corkscrews, banked turns and jumps stood on the road, linked back to it at both ends | `stunts.json` |
 | 6 | **Points** | named places: the world's **home**, level **start** and **finish**, **checkpoints**, **spots**; the **Courses** tab lays out race gates | `points.json`, `courses.json` |
 | 7 | **World** | the world's textures: road surface by class, mown and rough grass, a pool of building walls and roofs | `surfaces.json` |
+| 8 | **People** | who stands about, whose side they are on and what they do ([People and fighting](people.md)) | `people.json` |
 
 Every mode's things stay visible in every other mode; the active mode's are drawn bolder and win
 a click. Clicking the same spot again picks the next thing under it.

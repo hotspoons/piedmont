@@ -20,11 +20,18 @@ const SOUND_BANK = path.resolve(HERE, '../../apps/game/public/sounds/bank.json')
 
 export const WEATHERS = ['clear', 'rain', 'sleet', 'snow', 'ice']
 export const SEASONS = ['winter', 'spring', 'summer', 'autumn']
+/** people on foot (npcspecs.ts): what kind of person, what they do, and what being hit makes them do */
+export const NPC_KINDS = ['passer-by', 'jogger', 'player-character', 'sprinter', 'thug', 'guard', 'brute']
+export const NPC_DOES = ['stand', 'wander', 'follow', 'guard', 'chase', 'fight', 'flee', 'talk', 'go']
+export const NPC_TEMPERS = ['timid', 'steady', 'fierce']
 export const POINT_KINDS = ['home', 'start', 'finish', 'checkpoint', 'spot']
 export const POINT_MODES = ['drive', 'walk', 'fly']
 export const HIDEABLE = ['street-names', 'minimap', 'hud', 'traffic', 'signals', 'buildings']
-export const TRANSPORT = ['fly', 'drive', 'motorcycle', 'walk', 'walk-third', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo']
-export const HUD_PARTS = ['speed', 'gear', 'heading', 'road', 'elevation', 'objectives', 'waypoint']
+export const TRANSPORT = [
+  'fly', 'drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'skates', 'walk', 'walk-third',
+  'horse', 'deer', 'fox', 'bird', 'winged', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
+]
+export const HUD_PARTS = ['speed', 'gear', 'heading', 'road', 'elevation', 'objectives', 'waypoint', 'health']
 export const FREEDOMS = ['developer', 'teleport', 'transport']
 export const SETTING_TABS = ['display', 'layers', 'audio', 'controls', 'site', 'game']
 export const SETTING_CONTROLS = [
@@ -83,6 +90,7 @@ export async function vocab() {
       physics: 'not a key: a level with a traffic simulation runs physics, and its player drives the physics car',
     },
     points: { kind: POINT_KINDS, mode: POINT_MODES },
+    people: { kind: NPC_KINDS, does: NPC_DOES, temper: NPC_TEMPERS, team: "'player', 'neutral', or any word: a side that is every other side's foe unless api.npcs.stance says otherwise" },
     vehicle: { kinds: VEHICLE_KINDS, drive: DRIVES, audio_setup: engines.map((e) => e.setup), engines },
     sounds: {
       note: 'a vehicle or actor document may carry `sounds: { <slot>: [clips] }`; a clip is a bank clip below, `slot:<other slot>`, `asset:<id>/<file>` (PUT /assetsvc/catalog/<id>/sound/<file>) or a URL. An empty list is silence. Programs: api.audio.play(slot, { at, gain, rate }), api.audio.override(slot, clips)',

@@ -288,7 +288,7 @@ export function parkingCover(manifest: Pick<Manifest, 'parking'>, margin = 0.5):
 }
 
 /** a roof or a basement is not ground to pave */
-const isPaved = (kind: string) => kind !== 'multi-storey' && kind !== 'underground' && kind !== 'rooftop'
+export const isPaved = (kind: string) => kind !== 'multi-storey' && kind !== 'underground' && kind !== 'rooftop'
 
 /** Every lot in one call. */
 export const buildParking = (...a: Parameters<typeof buildParkingSteps>): ParkingResult => drain(buildParkingSteps(...a))

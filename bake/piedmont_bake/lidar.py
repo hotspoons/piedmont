@@ -578,6 +578,37 @@ def _bridge_nan(a: np.ndarray) -> np.ndarray:
     return out
 
 
+def beside(line: LineString, x: np.ndarray, y: np.ndarray, within: float, chunk: int = 4_000_000) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The points within `within` metres of `line`: (which, how far along it, how far from it).
+
+    What `shapely.distance` and `line_locate_point` answer, by way of an index of the line's
+    segments. Those two walk the whole line for every point, and the Capital Beltway is 93 km with
+    tens of millions of points beside it: one interchange took eleven minutes for its primary and
+    more for one ramp's road (Beltway block 0, 2026-12-26), against seconds this way.
+    """
+    v = shapely.get_coordinates(line)
+    seg = v[1:] - v[:-1]
+    length = np.hypot(seg[:, 0], seg[:, 1])
+    start = np.concatenate(([0.0], np.cumsum(length)))[:-1]
+    keep = length > 0
+    v0, seg, length, start = v[:-1][keep], seg[keep], length[keep], start[keep]
+    tree = shapely.STRtree(shapely.linestrings(np.stack([v0, v0 + seg], axis=1)))
+    which, along, off = [], [], []
+    for a in range(0, len(x), chunk):
+        px, py = np.asarray(x[a:a + chunk], float), np.asarray(y[a:a + chunk], float)
+        i, k = tree.query_nearest(shapely.points(px, py), max_distance=within, all_matches=False)
+        o = np.argsort(i, kind="stable")
+        i, k = i[o], k[o]
+        dx, dy = px[i] - v0[k, 0], py[i] - v0[k, 1]
+        u = np.clip((dx * seg[k, 0] + dy * seg[k, 1]) / length[k] ** 2, 0.0, 1.0)
+        which.append(i + a)
+        along.append(start[k] + u * length[k])
+        off.append(np.hypot(dx - u * seg[k, 0], dy - u * seg[k, 1]))
+    if not which:
+        return np.zeros(0, int), np.zeros(0), np.zeros(0)
+    return np.concatenate(which), np.concatenate(along), np.concatenate(off)
+
+
 def profile(spine: LineString, dtm: np.ndarray, chm: np.ndarray, tr, pts: dict, step: float = 2.0, major_road: bool = True, crossings_over_s: list[float] | None = None) -> dict:
     """Along-track profile: road height, ground beside the road (cut/fill), canopy beside the
     road, and structures — bridges we are on, overpasses over us.
@@ -623,17 +654,18 @@ def profile(spine: LineString, dtm: np.ndarray, chm: np.ndarray, tr, pts: dict, 
     notnoise = (pts["cls"] != 7) & (pts["cls"] != 18)
 
     # --- 1. labelled decks (class 17) within 14 m of the centreline -----------------------------
-    deck = (pts["cls"] == 17) & notnoise
+    # every point of use to this road, once: 14 m for the labelled decks, 10 and 8 for the rest
+    real = np.flatnonzero(notnoise)
+    which, along, off_m = beside(spine, pts["x"][real], pts["y"][real], 14.0)
+    real = real[which]
+    station = np.clip((along / step).astype(int), 0, n - 1)
+    deck = pts["cls"][real] == 17
     deck_min = np.full(n, np.nan)
     deck_max = np.full(n, np.nan)
     if deck.any():
-        g = shapely.points(pts["x"][deck], pts["y"][deck])
-        near = shapely.distance(g, spine) <= 14.0
-        if near.any():
-            bins = np.clip((shapely.line_locate_point(spine, g[near]) / step).astype(int), 0, n - 1)
-            zd = pts["z"][deck][near]
-            np.fmin.at(deck_min, bins, zd)
-            np.fmax.at(deck_max, bins, zd)
+        zd = pts["z"][real[deck]]
+        np.fmin.at(deck_min, station[deck], zd)
+        np.fmax.at(deck_max, station[deck], zd)
     for i, j in _runs(~np.isnan(deck_min)):
         if (j - i + 1) * step < 4:
             continue
@@ -663,10 +695,9 @@ def profile(spine: LineString, dtm: np.ndarray, chm: np.ndarray, tr, pts: dict, 
     # bed (the car flew 101 m) and the deck itself is then flagged as a "gantry" 4.5 m over the
     # surface. So: a short run where ground_z sits ≥ DIP_MIN below the local grade AND the near
     # points cluster at the grade is a deck we are on; the surface is lifted onto those points.
-    g_near = shapely.points(pts["x"][notnoise], pts["y"][notnoise])
-    near_mask = shapely.distance(g_near, spine) <= 8.0
-    near_bins = np.clip((shapely.line_locate_point(spine, g_near[near_mask]) / step).astype(int), 0, n - 1)
-    near_z = pts["z"][notnoise][near_mask]
+    near_mask = off_m <= 8.0
+    near_bins = station[near_mask]
+    near_z = pts["z"][real[near_mask]]
     order = np.argsort(near_bins, kind="stable")
     near_bins, near_z = near_bins[order], near_z[order]
     starts = np.searchsorted(near_bins, np.arange(n + 1))
@@ -731,12 +762,11 @@ def profile(spine: LineString, dtm: np.ndarray, chm: np.ndarray, tr, pts: dict, 
     # real overpasses and gantries have a lateral std of the cell minima ≤ 0.28 m and a range
     # ≤ 0.74 m; Bowie's canopy runs have std 1.2–5.3 m and range 3–15 m, and the one Bowie run
     # that passes (s≈2350, std 0.28) sits exactly on an OSM bridleway tagged as crossing over.
-    g_all = shapely.points(pts["x"][notnoise], pts["y"][notnoise])
-    near_all = shapely.distance(g_all, spine) <= 10.0
+    near_all = off_m <= 10.0
     if near_all.any():
-        bins_all = np.clip((shapely.line_locate_point(spine, g_all[near_all]) / step).astype(int), 0, n - 1)
-        h_all = pts["z"][notnoise][near_all] - surface_ref[bins_all]
-        pxy = np.column_stack([pts["x"][notnoise][near_all], pts["y"][notnoise][near_all]])
+        bins_all, at = station[near_all], real[near_all]
+        h_all = pts["z"][at] - surface_ref[bins_all]
+        pxy = np.column_stack([pts["x"][at], pts["y"][at]])
         lat_off = np.einsum("ij,ij->i", pxy - p[bins_all], normal[bins_all])
         over = (h_all >= 4.5) & (h_all <= 40.0) & (np.abs(lat_off) <= 8.0)
         lat_bin = ((lat_off[over] + 8.0) / 2.0).astype(int).clip(0, 7)

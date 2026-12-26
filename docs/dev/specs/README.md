@@ -36,6 +36,7 @@ For how things work now, read the pages in [docs/dev](../README.md) and the code
 | [PLAN-TILED-NETWORK.md](PLAN-TILED-NETWORK.md) | the tiled network: area bakes cut to tile-sets with no global spine; spine bakes keep the spine as a selector |
 | [PLAN-OVERPASS-DRAWN.md](PLAN-OVERPASS-DRAWN.md) | adding a polygon drawn in the editor to an Overpass instance: the smallest-extract pick, and why it is a snapshot |
 | [PLAN-MONOLITHS.md](PLAN-MONOLITHS.md) | what the game still loads whole, measured, and the order to break it up |
+| [PLAN-NEVER-OUTRUN.md](PLAN-NEVER-OUTRUN.md) | the world ahead at any speed: how lateness is measured, the options with their numbers, the far worker |
 | [PLAN-GRADE-SEPARATION-RENDER.md](PLAN-GRADE-SEPARATION-RENDER.md) | grade-separated crossings: the DEM, the underside, the ground |
 | [PLAN-STREET-FURNITURE.md](PLAN-STREET-FURNITURE.md) | signs, kerbs, walks, trails and rail |
 | [PLAN-PHYSICS.md](PLAN-PHYSICS.md) | Rapier in the engine and how it is wired into the world |
@@ -48,6 +49,7 @@ For how things work now, read the pages in [docs/dev](../README.md) and the code
 | [PLAN-RIGGING.md](PLAN-RIGGING.md) | rigging vehicles and characters with Blender |
 | [PLAN-MCP-PORT.md](PLAN-MCP-PORT.md) | porting the arcade's `agent/mcp-fixes` into piedmont: which of its ten findings still reproduce, and how to port the survivors |
 | [PLAN-AUTH.md](PLAN-AUTH.md) | accounts, roles and per-user worlds in the world editor (not started) |
+| [PLAN-PROOF-GAME.md](PLAN-PROOF-GAME.md) | the proof-of-concept game: what it is, and the engine features it needs |
 | [PLAN-CITY-LOOK.md](PLAN-CITY-LOOK.md) | what piedmont takes from mrdoob's slop-newyork: the travel cone, puddles with screen-space reflections, rooms behind the windows (landed 2026-10-29, unmeasured), and the order for cascades, far buildings, aerial fog, tone mapping |
 | [PLAN-CITY-SWARM.md](PLAN-CITY-SWARM.md) | the city by a swarm (2026-12-07): where the DC look stands against slop-newyork's current head, what OSM already gives us, eleven workstreams with file ownership in three waves. Live status: [HANDOFF-CITY-SWARM.md](HANDOFF-CITY-SWARM.md) |
 

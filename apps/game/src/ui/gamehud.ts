@@ -74,7 +74,9 @@ export class GameHud {
   private elevEl = el('div', 'gh-elev mono', '')
   private tagsEl = el('div', 'gh-tags')
   private craftEl = el('div', 'gh-craft', '')
-  private parts: Record<HudPart, boolean> = { speed: true, gear: true, heading: true, road: true, elevation: true, objectives: true, waypoint: true }
+  private healthEl = el('div', 'gh-health')
+  private healthFill = el('div', 'gh-health-fill')
+  private parts: Record<HudPart, boolean> = { speed: true, gear: true, heading: true, road: true, elevation: true, objectives: true, waypoint: true, health: true }
   private last: Record<string, string> = {}
   private noteTimers: number[] = []
   private watching: HTMLElement | null = null
@@ -93,7 +95,9 @@ export class GameHud {
     // the objective changes rarely and matters when it does
     this.objective.setAttribute('role', 'status')
     this.telemetry.setAttribute('aria-hidden', 'true')
-    this.root.append(this.objective, this.waypointSlot, this.telemetry)
+    this.healthEl.append(this.healthFill)
+    this.healthEl.hidden = true
+    this.root.append(this.objective, this.waypointSlot, this.healthEl, this.telemetry)
     this.root.hidden = true
     this.objective.hidden = true
     this.telemetry.hidden = true
@@ -196,6 +200,18 @@ export class GameHud {
     }
   }
 
+  /** the player's health, 0…1; null where there is no fighting */
+  setHealth(k: number | null): void {
+    const off = k === null || !this.parts.health
+    if (this.healthEl.hidden !== off) this.healthEl.hidden = off
+    if (k === null) return
+    const pct = `${Math.round(Math.max(0, Math.min(1, k)) * 100)}%`
+    if (this.last.health === pct) return
+    this.last.health = pct
+    this.healthFill.style.width = pct
+    this.healthFill.classList.toggle('low', k < 0.3)
+  }
+
   /** the goal and the score; null clears the block */
   setObjective(o: Objective | null): void {
     if (!o) {
@@ -217,7 +233,10 @@ export class GameHud {
       this.outcome.textContent = oc
       this.outcome.className = `gh-outcome${o.outcome ? ` ${o.outcome}` : ''}`
     }
-    this.hide(this.objective, !this.parts.objectives)
+    // a program that has set no goal and scored nothing has no box either
+    const bare = !o.goal && !o.score && !o.race && !oc && this.list.hidden && this.notes.childElementCount === 0
+    this.hide(this.objective, !this.parts.objectives || bare)
+    this.dodge()
   }
 
   /** something the game said: kept for a while under the goal, newest at the bottom */

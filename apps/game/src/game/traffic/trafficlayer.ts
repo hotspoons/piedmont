@@ -34,7 +34,7 @@ import type { Impact } from '@apex/engine/physics/world'
 import type { TrafficBody } from '../world/physics'
 import { Doomed, OnRoad, Transform, Vehicle } from '../actors/actors'
 import { Driver as DriverC, makeDriver, rng, SpeedLimit } from './traffic'
-import { type Car, Drivers } from './drivers'
+import { type Car, Drivers, type Walker } from './drivers'
 import { lanesEach, type NetJunction, Network } from './network'
 import { driveStreetCar, isStreetCar, streetCar } from './streetcar'
 import { lanesPerDirection, planTraffic, type RoadChain, type TrafficSlot } from './trafficplan'
@@ -323,7 +323,9 @@ export class TrafficLayer {
    * The player, for the drivers to see: site metres and velocity. Set by the app each frame;
    * null when nobody is driving. A car whose lane the player sits in ahead brakes for him.
    */
-  player: { x: number; y: number; vx: number; vy: number; length: number } | null = null
+  player: { x: number; y: number; vx: number; vy: number; length: number; afoot?: boolean } | null = null
+  /** everybody on foot near the road, the player too: drivers lean round them, stop for them, and go round */
+  people: readonly Walker[] = []
   /** where the camera is, in the site frame — what a respawn keeps away from when nobody is driving */
   private eyeSite = { x: 0, y: 0 }
   /**
@@ -992,7 +994,7 @@ export class TrafficLayer {
         if (!c.curve) c.s = OnRoad.s[s.e]
       } else if (s.hidden && !c.out) c.out = true
     }
-    d.step(dt, { blind: this.blind, inRange: this.near, obstacle: this.seePlayer })
+    d.step(dt, { blind: this.blind, inRange: this.near, obstacle: this.seePlayer, people: this.people })
     this.parked = 0
     for (const s of this.shown) {
       const c = s.car, e = s.e
@@ -1021,7 +1023,7 @@ export class TrafficLayer {
   strays: { x: number; y: number }[] = []
   /** the player, or a stray, ahead in a car's own lane: the nearer of them */
   private seePlayer = (x: number, y: number, yaw: number, speed: number) => {
-    let best = this.player ? this.ahead(this.player, x, y, yaw, speed) : null
+    let best = this.player && !this.player.afoot ? this.ahead(this.player, x, y, yaw, speed) : null
     for (const s of this.strays) {
       const o = this.ahead({ ...s, vx: 0, vy: 0, length: 3.4 }, x, y, yaw, speed, 1.95)
       if (o && (!best || o.gap < best.gap)) best = o

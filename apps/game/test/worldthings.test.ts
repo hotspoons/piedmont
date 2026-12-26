@@ -23,6 +23,7 @@ const docs: WorldDocs = {
     { id: 'start', name: 'Start', kind: 'start', at: [0, 0], yaw_deg: 0 },
     { id: 'p-03', name: 'The yard', kind: 'spot', at: [100, 50], yaw_deg: 90 },
   ] },
+  people: { version: 1, people: [{ id: 'who-01', name: 'Wick', does: 'talk', at: [0, 0], yaw_deg: 0 }, { id: 'gang', name: 'The gang', kind: 'thug', team: 'grey', count: 4, waits: true, at: [9, 9], yaw_deg: 0 }] },
   sounds: [{ slot: 'crash.heavy', desc: 'a wreck', clips: 3 }, { slot: 'tire.squeal.loop', desc: 'the tyres letting go', loop: true, clips: 1 }],
   library: [{ id: 'watertower-01', name: 'Water tower', category: 'utility', type: 'prop' }],
   builds: [{ id: 'rx7', name: 'The RX-7', kind: 'vehicle', asset: 'fc-rx-7', usedBy: ['beltway (player)'], sounds: { 'crash.heavy': ['slot:crash.medium'] } }],
@@ -30,7 +31,7 @@ const docs: WorldDocs = {
 
 describe('what a program can name in this world', () => {
   it('lists every layer and everything a program brings to it', () => {
-    expect(countByKind(worldThings(docs))).toEqual({ traffic: 1, point: 2, placement: 1, stunt: 1, race: 1, build: 1, sound: 2, library: 1 })
+    expect(countByKind(worldThings(docs))).toEqual({ traffic: 1, point: 2, person: 2, placement: 1, stunt: 1, race: 1, build: 1, sound: 2, library: 1 })
     // in the order the groups are drawn
     const kinds = worldThings(docs).map((t) => t.kind)
     expect(kinds).toEqual([...kinds].sort((a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b)))
@@ -44,6 +45,8 @@ describe('what a program can name in this world', () => {
     const by = Object.fromEntries(worldThings(docs).map((t) => [`${t.kind}:${t.id}`, t.insert]))
     expect(by['traffic:z-01']).toMatch(/^api\.on\('enters', 'z-01', \(\) => \{\n[^]*api\.traffic\.set\('z-01', 1, \{ over: 4 \}\)\n\}\)$/)
     expect(by['point:p-03']).toMatch(/^api\.on\('enters', 'p-03', \(\) => \{/)
+    expect(by['person:who-01']).toMatch(/^api\.npcs\.on\('out', \(e\) => \{[^]*'who-01'/)
+    expect(by['person:gang']).toMatch(/api\.npcs\.place\('gang'\)/)
     expect(by['placement:p-01']).toBe("const p01 = api.placed('p-01') // apartments-02: an entity, or null")
     expect(by['stunt:sx-01']).toBe("api.stunts.show('sx-01', true)")
     expect(by['race:r-01']).toBe("api.races.start('r-01')")

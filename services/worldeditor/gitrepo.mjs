@@ -47,6 +47,7 @@ export const AUTHORED = [
   'sites/*/points.json',
   'sites/*/fixtures.json',
   'sites/*/surfaces.json',
+  'sites/*/people.json',
 ]
 
 /** Keys and tokens kept on the volume. Committing one is publishing it. */

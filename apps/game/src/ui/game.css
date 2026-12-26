@@ -50,6 +50,21 @@ body.chrome-off .menubtn, body.finished .menubtn { display: none; }
 }
 .gamehud[hidden], .gamehud [hidden] { display: none; }
 
+/* the player's health, where there is any fighting */
+.gh-health { width: 210px; height: 6px; max-width: 100%; border-radius: var(--r-full); background: var(--hud-track); box-shadow: 0 0 0 1px var(--hud-line); overflow: hidden; }
+.gh-health-fill { height: 100%; width: 100%; background: var(--ok); transition: width 160ms ease-out, background 160ms; }
+.gh-health-fill.low { background: var(--danger); }
+
+/* what somebody in the world says, over their head, and the edge of the screen when the player is hit */
+.npc-say {
+  position: fixed; left: 0; top: 0; z-index: var(--z-panel); max-width: 260px; padding: 5px 9px;
+  border-radius: var(--r2); background: var(--hud-bg-solid); border: 1px solid var(--hud-line); color: var(--hud-ink); font-size: var(--text-md); line-height: 1.35;
+  pointer-events: none; will-change: transform;
+}
+.npc-say[hidden] { display: none; }
+.npc-say b { display: block; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--hud-ink-2); }
+.hurt-glow { position: fixed; inset: 0; opacity: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse at center, transparent 45%, rgb(120 20 10 / 70%)); }
+
 /* the waypoint arrow docks in the widget: no longer fixed to the corner on its own */
 .gamehud .gh-waypoint .waypoint { position: static; }
 .gh-waypoint:not(:has(.waypoint:not([hidden]))) { display: none; }
@@ -348,3 +363,7 @@ body.finished .drivepad, body.finished .movepad, body.finished .radpad { display
 .modename-note { font-size: var(--text-sm); opacity: 0.8; }
 body.chrome-off .modename, body.paused .modename { display: none; }
 @media (max-width: 640px) { .modename-side { display: none; } .modename-row { display: block; } }
+.rideprompt { position: fixed; left: 50%; bottom: 24%; transform: translateX(-50%); z-index: var(--z-panel); }
+.rideprompt:empty { display: none; }
+.rideprompt .btn { gap: var(--s2); white-space: nowrap; }
+body.chrome-off .rideprompt, body.paused .rideprompt { display: none; }
