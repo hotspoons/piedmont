@@ -1148,6 +1148,15 @@ export let SKY_MILKYWAY_CONTRAST = 0.9
  * is 1, which is already a deep-sky glow rather than a band.
  */
 export let SKY_MILKYWAY_BLUR = 0
+/** clouds with height, marched (visuals/clouds.ts). 0 is the flat deck painted on the dome */
+export let CLOUDS = 1
+/** which hand-written sky (weather/state.ts), until the weather providers are here: 0 fair cumulus, 1 stratus, 2 both */
+export let CLOUD_SKY = 0
+/** looks along a ray through cloud, and toward the sun from each */
+export let CLOUD_STEPS = 56
+export let CLOUD_LIGHT_STEPS = 5
+/** the clouds' picture against the frame's size; each frame traces a quarter of it */
+export let CLOUD_SCALE = 0.5
 /** the wispy high layer's brightness, 0 … 1. How much sky it covers is SKY_CIRRUS_AMOUNT. */
 export let SKY_CIRRUS = 0.8
 /** how much of the sky the wisps cover. 0 is clear, 1 is a cirrus deck. */
@@ -2297,6 +2306,11 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SKY_MILKYWAY_SHARP', () => SKY_MILKYWAY_SHARP, (v) => (SKY_MILKYWAY_SHARP = v), [0, 2.4], 0.05, 'unsharp mask on the galaxy. 0 is the plate as ingested; higher pops the dust lanes'),
           tune('SKY_MILKYWAY_CONTRAST', () => SKY_MILKYWAY_CONTRAST, (v) => (SKY_MILKYWAY_CONTRAST = v), [0.3, 1.6], 0.05, 'contrast on the band\u2019s light, hue preserved. >1 pulls the mist off the dust lanes'),
           tune('SKY_MILKYWAY_BLUR', () => SKY_MILKYWAY_BLUR, (v) => (SKY_MILKYWAY_BLUR = v), [0, 1], 0.1, 'gaussian blur on the galaxy, in texels. 0 sharp; a fraction softens the grain, 1 is a glow'),
+          tune('CLOUDS', () => CLOUDS, (v) => (CLOUDS = v), [0, 1], 1, 'clouds with height. 0 is the flat deck painted on the sky'),
+          tune('CLOUD_SKY', () => CLOUD_SKY, (v) => (CLOUD_SKY = v), [0, 2], 1, '0 fair cumulus, 1 stratus, 2 both'),
+          tune('CLOUD_STEPS', () => CLOUD_STEPS, (v) => (CLOUD_STEPS = v), [16, 128], 4, 'looks along a ray through cloud'),
+          tune('CLOUD_LIGHT_STEPS', () => CLOUD_LIGHT_STEPS, (v) => (CLOUD_LIGHT_STEPS = v), [2, 8], 1, 'looks toward the sun from each'),
+          tune('CLOUD_SCALE', () => CLOUD_SCALE, (v) => (CLOUD_SCALE = v), [0.2, 0.5], 0.05, 'the clouds\u2019 picture against the frame\u2019s size'),
           tune('SKY_CIRRUS', () => SKY_CIRRUS, (v) => (SKY_CIRRUS = v), [0, 1], 0.05, 'how bright the wisps are. How many of them there are is the amount'),
           tune('SKY_CIRRUS_AMOUNT', () => SKY_CIRRUS_AMOUNT, (v) => (SKY_CIRRUS_AMOUNT = v), [0, 1], 0.02, 'cirrus coverage. 0 is a clear sky, 1 is a deck of wisps'),
           tune('SKY_CIRRUS_SPEED', () => SKY_CIRRUS_SPEED, (v) => (SKY_CIRRUS_SPEED = v), [0, 12], 0.05, 'how fast the high wisps travel. 1 is the present drift, 0 holds them still'),

@@ -4,6 +4,8 @@ import { installSettledChunks } from './visuals/settled'
 // game viewer: look at what bake baked, from above and from the driver's seat.
 import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
+import { CloudVeilPass, Clouds } from './visuals/clouds'
+import { TRIAL_SKIES } from './weather/state'
 import { gradeUniform, installFilmCurve, setGrade } from './visuals/filmcurve'
 import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
 import { setSceneLight, setSceneShadow } from './visuals/scenelight'
@@ -267,6 +269,9 @@ scene.add(sun.target)
 // before the shader compiles and for anything that reads it
 const skyDome = new Sky()
 scene.add(skyDome.mesh)
+/** clouds with height, drawn from the weather's state (visuals/clouds.ts) */
+const clouds = new Clouds(scene, camera, skyDome.u)
+let cloudVeil: CloudVeilPass | null = null
 
 let site: Site | null = null
 /** the last TRAFFIC_DENSITY the tune surface saw, so a rebuild only happens when that knob moved */
@@ -1134,6 +1139,7 @@ let toneMappingApplied = -1
 function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   composer?.dispose()
   composer = null
+  cloudVeil?.dispose()
   ssrPass?.dispose()
   ssrPass = null
   giPass?.dispose()
@@ -1157,6 +1163,8 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   if (target && antialias) target.samples = 4
   const c = new EffectComposer(renderer, target)
   c.addPass(new RenderPass(scene, camera))
+  cloudVeil = null
+  if (target) c.addPass((cloudVeil = new CloudVeilPass(clouds, () => camera)))
   // first: it reads the frame as the materials drew it, before anything is laid over it
   if (wantGi && target) {
     giPass = new GiPass(() => camera)
@@ -1658,6 +1666,7 @@ async function loadSite(slug: string) {
       composer.render()
       if (cam) for (const p of composer.passes) if (p instanceof RenderPass) p.camera = camera
     },
+    clouds,
     THREE, // probes need Raycaster/Vector3 in the page, and there is no other handle on it
     // the world's clock: probes and the console drive time of day through this
     time: {
@@ -3932,6 +3941,8 @@ function applySky(s: Season, env = true) {
   ;(scene.fog as THREE.FogExp2).color.copy(horizonFog)
   const skySunColour = look.sun.colour.clone().lerp(SUNSET, Math.min(0.95, golden * 0.8 * T.SUNSET_BOLD))
   const skyHaze = Math.min(1, 0.35 + w.skyMix * 0.6)
+  // a painted style keeps its painted clouds
+  clouds.on = T.CLOUDS >= 0.5 && !painted
   // the far field fades into this same sky (visuals/aerialfog.ts)
   setAerialSky({
     zenith: zenith.clone().lerp(air.zenith, dayMix),
@@ -3965,7 +3976,7 @@ function applySky(s: Season, env = true) {
     cirrus: T.SKY_CIRRUS * (1 - w.skyMix * 0.6),
     cirrusAmt: T.SKY_CIRRUS_AMOUNT,
     cirrusWind: cloudWind(T.SKY_CIRRUS_HEADING, T.SKY_CIRRUS_SPEED, 0.001709, cirrusWind),
-    clouds: skyClouds(sunAt.el),
+    clouds: clouds.on ? 0 : skyClouds(sunAt.el),
     cumulusAmt: T.SKY_CUMULUS_AMOUNT,
     cumulusWind: cloudWind(T.SKY_CUMULUS_HEADING, T.SKY_CUMULUS_SPEED, 0.004272, cumulusWind),
     atten,
@@ -4021,6 +4032,14 @@ function applySky(s: Season, env = true) {
     const up = air.skyE.clone().multiplyScalar(inPi * (painted ? 0 : day) * 1.15).add(ambient.color.clone().multiplyScalar(hemi)).multiplyScalar(gain)
     const down = air.ground.clone().multiplyScalar(painted ? 0 : day).add(ambient.groundColor.clone().multiplyScalar(hemi)).multiplyScalar(gain)
     setSceneLight({ sunDir: lastSunDir, sun: sun.color.clone().multiplyScalar(sun.intensity * inPi), sky: up, side: up.clone().add(down).multiplyScalar(0.5), ground: down })
+  }
+  if (clouds.on) {
+    // above the cloud the sun is not dimmed by it: undo what daylight() took off for the ground
+    const above = 1 / (1 - 0.94 * w.skyMix)
+    const night3 = NIGHT_SKY.clone().multiplyScalar(night)
+    clouds.setLight({ dir: lastSunDir, sun: sun.color.clone().multiplyScalar(sun.intensity * inPi * above), sky: air.skyE.clone().multiplyScalar(inPi * day).add(night3), ground: air.ground.clone().multiplyScalar(day) })
+    clouds.setAir(TRIAL_SKIES[Math.min(TRIAL_SKIES.length - 1, Math.max(0, Math.round(T.CLOUD_SKY)))])
+    clouds.ground = site?.groundAt(0, 0) ?? 0
   }
   baseAmbient = ambient.intensity
   baseEnv = T.SKY_LIGHT * (day + night * (floor * 1.2 + 1.5 * moonlight))
@@ -5267,6 +5286,11 @@ function frame() {
   tickPavement()
   followShadow()
   skyDome.tick(performance.now() / 1000)
+  clouds.settings.steps = T.CLOUD_STEPS
+  clouds.settings.lightSteps = T.CLOUD_LIGHT_STEPS
+  clouds.settings.scale = T.CLOUD_SCALE
+  clouds.tick(performance.now() / 1000)
+  if (cloudVeil) cloudVeil.enabled = clouds.aloft(camera)
   fpMark('shading')
   // the finish screen is up and its backdrop copied: the world is not drawn at all, nor its probes
   const finishing = finishView.open && !finishView.capturePending

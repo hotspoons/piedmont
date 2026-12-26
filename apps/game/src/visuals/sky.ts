@@ -278,7 +278,8 @@ const FRAG = /* glsl */ `
 
 export class Sky {
   readonly mesh: THREE.Mesh
-  private readonly u = {
+  /** the clouds (clouds.ts) fade into this same sky, so they read its uniforms */
+  readonly u = {
     uZenith: { value: new THREE.Color(0x5d8fd6) },
     uHorizon: { value: new THREE.Color(0xd9e4ee) },
     uSunDir: { value: new THREE.Vector3(-3000, 4000, 2500).normalize() },
