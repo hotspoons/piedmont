@@ -1,6 +1,6 @@
 # Never outrun the world
 
-Status: milestone 1 built (2026-12-26). What is left is in [What comes next](#what-comes-next).
+Status: milestones 1 (woods and buildings) and 2 (roads) built (2026-12-26). What is left is in [What comes next](#what-comes-next).
 
 The rule to hold: at any speed there is road surface, ground, and at least a simple form of every building
 and tree in view ahead. Detail comes on approach, with no line or strip where one level ends, and none of it
@@ -20,7 +20,12 @@ the way ahead for the first place where a class is missing, up to 2 km. `presenc
 simple form) or 2 (finished) for road, building, tree and furniture. It reports, per class and level, the metres
 ahead that are complete (10th percentile and median) and the metres travelled with something missing in the next
 200 m, with frame times, long tasks and the longest building slices. `?knobs=FAR_WORLD:0` in the address
-runs the same build the old way, for a comparison in the same minutes on the same machine.
+runs the same build the old way, for a comparison in the same minutes on the same machine. Roads are judged at the bake's
+own points within 300 m of the way (`site.roadStands`), so one the page has not heard of yet counts as missing.
+
+`probes/lateness-headless.mjs` does the same in a headless Chromium without a graphics card. Its draw calls do nothing,
+so a frame costs its script only and both runs give the builders the same wall time for each metre. It cannot say what a
+frame costs a real card, and masks drawn on the card stay empty, so pictures must be taken with drawing on.
 
 ## Where the time went
 
@@ -63,6 +68,14 @@ showing, and makes two things. The main thread wraps the buffers it sends back.
 - **Plain buildings to 3.2 km** (`world/buildingsites.ts`, `massing.ts`): the walls and roofs of the finished
   building, without its doors, windows and signs, until the finished cell stands.
 
+- **Plain roads to 3.2 km** (`world/farroads.ts`): every carriageway of a cell as one ribbon at its finished width, with
+  its lines drawn by the metre in the shader. Each stretch goes when its finished road stands *and the ground under
+  that has been cut*; before, asphalt was drawn first and the earth stood over it until then. The ribbons are in the ground cover mask
+  (`visuals/roadcover.ts`), so the coarse earth gives way under them to 1,280 m; past that they are drawn a little nearer than they are.
+
+A streamed world's worker reads the vector tiles itself. The page keeps and walks only the cells round the eye. The world opens
+when the far world within 700 m stands, or after five seconds.
+
 Which tree stands where is one rule (`flora/lattice.ts`, `flora/choose.ts`), used by both planters. The careful planter
 now works to `TREE_FINE_M` (650 m) and takes a tile over only when it has decided every cell of it, so nothing
 moves when it does. If it forgets one because a road arrived, the far tile stands in until it is done. The worker is
@@ -92,8 +105,27 @@ comparing the two columns, not to be quoted). Each row is the same build twice, 
 "Ahead" stops at 2 km or at the end of the road, which in dc-core is never far. What is still missed is the first second or two of a
 run: the probe sets off six seconds after the world opens, before the first tiles are in.
 
-**Not better yet.** Finished buildings, roads and furniture are built as before. Roads along the spine are missed nowhere
-in crofton-world; straight across country 700 to 900 of 3000 m have a gap in the next 200 m. Furniture is
+### With the roads
+
+Headless Chromium, script only (see above), so compare columns and not with the table before. Off → on.
+"Missed" is of the simple form; the first metre counts, since the nearest ring now stands before the world opens.
+
+| Run | Metres | Roads missed | Buildings missed | Trees missed | Roads ahead, p10 / median | Script a frame, ms | Load, s |
+|---|---|---|---|---|---|---|---|
+| crofton-world 90 m/s | 3000 | 782 → 0 | 2760 → 0 | 2760 → 0 | 0 / 425 → 952 / 2000 | 29.0 → 33.2 | 22.4 → 23.1 |
+| crofton-world 150 m/s | 3000 | 1862 → 0 | 2812 → 0 | 2812 → 0 | 0 / 125 → 946 / 2000 | 27.7 → 34.2 | 22.6 → 23.1 |
+| crofton-world 150 m/s across country, 60 m up | 3000 | 190 → 0 | 2128 → 0 | 2774 → 38 | 300 / 1075 → 2000 / 2000 | 26.6 → 31.0 | 22.7 → 23.4 |
+| dc-core 90 m/s | 1056 | 529 → 0 | 782 → 0 | 138 → 0 | 0 / 0 → 287 / 645 (the road's end) | 28.3 → 30.1 | 18.9 → 19.0 |
+| dc-core 150 m/s across, 60 m up | 1643 | 1368 → 0 | 1558 → 0 | 646 → 0 | 0 / 25 → 370 / 944 (the map's end) | 31.7 → 32.2 | 19.0 → 19.3 |
+| patapsco-river-md (vector tiles) 150 m/s across, 60 m up | 3000 | 0 → 0 | 646 → 0 | 2639 → 0 | 1800 / 2000 → 2000 / 2000 | 22.0 → 23.4 | 12.3 → 13.0 |
+
+The added script is frames over 16 ms only, on a processor two to three times slower than a desktop's. In crofton-world it pushed many
+frames over the 50 ms a browser calls long (36 → 139 at 90 m/s); those over 100 ms did not grow there (6 → 3), but did at 150 m/s (1 → 7).
+
+Colour, close up: at the same pixels in the same light the plain asphalt reads 71,78,88 where the finished one reads 69,73,83. WebGL and WebGPU
+draw it alike, without shader errors.
+
+**Not better yet.** Finished buildings, roads and furniture are built as before. Furniture is
 missed for 900 to 1400 m of 3000 at 90 m/s.
 
 **Repeats.** One run differed enough to be run again: finished buildings at 30 m/s in crofton-world came later in the
@@ -120,12 +152,12 @@ too low: the probe then asked the canopy at the point rather than at its cell. T
 
 In this order, each held against the same runs:
 
-1. **Roads across country.** Built, not yet measured: the worker lays a plain ribbon for every road of a cell
-   (`world/farroads.ts`), and each stretch goes when its finished road is drawn. Seen in WebGL on crofton-world only.
-   Still to do: the runs before and after, WebGPU, dc-core, and a map that streams vector tiles. The page also waits,
-   up to five seconds, for the far world within 700 m before the first frame; what that costs a load is not measured.
-2. **Long slices.** The finishing of a dense city block (up to 370 ms in one piece in DC): cut it up or move it.
-   Part of that figure was waiting for a worker, which a slice counted as work until `Budget.waiting`; measure it again.
+1. **Long steps.** Measured again without the waiting: in dc-core no slice of building is over 22 ms (the 370 ms was mostly the wait for a
+   worker). In crofton-world kerbs, roadside and signs run to 36 ms, 47 at worst. The rest is inside the frame. Half of the
+   script in the long frames was one question, how far the nearest road is (`edgeDistance`), asked by the physics ground,
+   the kerbs and the grass; its cells are now remembered (`world/stationgrid.ts`), and it is still the largest item. Next: fewer
+   stations looked at for each question, the physics tile made whole under an eye that has outrun it, the kerbs' own slices.
+2. **The frame cost of the far world**: 1.5 to 2 ms of script to draw it, more meshes than it needs. Merge tiles.
 3. **The near planter** adopts the worker's trees and only checks them, giving back most of its 3 ms a frame.
 4. **Furniture** at speed: poles and signals as a simple form, or skipped beyond the distance they can be seen from.
 5. **Letting go.** Finished cells are never unloaded. With a plain form to fall back on they can be.

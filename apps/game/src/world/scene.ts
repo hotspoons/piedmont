@@ -46,6 +46,7 @@ import { chunkStations } from './branchchunks'
 import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
 import { Budget, sliceWatch, paced } from './budget'
+import { StationGrid } from './stationgrid'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
 import { lightGrid } from '../visuals/lightgrid'
@@ -2356,7 +2357,7 @@ if (uLodOn > 0.5) {
     // stations every 5 m from the spine and every sibling, hashed on a 20 m grid with each
     // station carrying its own half width. Grass, verges and tree exclusion all ask this.
     const stCell = 20
-    const stGrid = new Map<string, { x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; band?: number }[]>()
+    const stGrid = new StationGrid<{ x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; band?: number }>()
     // every station of a carriageway, in order — the deck builder walks one whole road to find its
     // elevated runs, and the hashed grid cannot answer that without a full scan
     const stationsByWho: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean }[][] = []
@@ -2539,70 +2540,66 @@ if (uLodOn > 0.5) {
       let bLat = false, bux = 0, buz = 0
       nCand = 0
       let nearD = Infinity, near = -1, spineLat = Infinity, spineS = -1
-      for (let a = -3; a <= 3; a++) {
-        for (let b = -3; b <= 3; b++) {
-          const arr = stGrid.get(`${cx + a},${cz + b}`)
-          if (!arr) continue
-          for (const p of arr) {
-            if (p.who === exclude || (roadsOnly && p.who < 0)) continue
-            // THE LEVEL RULE (grade mode, the physics ground): an elevated carriageway is a deck, not
-            // the earth, so it is not a candidate at all. The point under an overpass then grades to
-            // the road below (or the DEM where there is none), and the overpass rides its own trimesh
-            // collider — the "invisible tunnel" under the structure. Without this the ground snapped
-            // to whichever deck was laterally nearest, a 7.65 m wall on the Beltway (Paul, 2026-10-06).
-            if (grade && p.elev) continue
-            // THE GROUND THE STRIP READS IS NOT A DECK OF ANOTHER ROAD. The spine's fine strip
-            // (buildStrip) grades up to whatever carriageway pavement is nearest. When a crossing
-            // branch rides a deck over the spine — University Blvd over the Beltway, Kenilworth over
-            // the Beltway — the bare-earth DEM below is the valley floor, but the strip kept
-            // climbing to the branch's deck and left a mound of earth standing in the roadway under
-            // the span. The branch's own strip already skips its deck (see the `isDeck` verge rule);
-            // here the spine strip must too, so it falls back to the DEM/road below.
-            if (skipBranchDecks && p.elev && p.who >= branchWho0) continue
-            // lateral distance to the station's tangent, so a point between two stations measures
-            // to the road and not to the nearer station's dot
-            const ux = x - p.x, uz = z - p.z
-            const along = ux * p.dx + uz * p.dz
-            // signed lateral, + to the right of travel (right = dir x UP = (-dz, 0, dx)), measured
-            // from the asphalt's centre rather than the spine; with off = 0 this is the old |lat|
-            const lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
-            /*
-             * THE BAND HAS TO OVERLAP, or there is a wedge between stations with nothing in it.
-             *
-             * Inside the band the distance is measured laterally from the station's tangent;
-             * outside it, radially from the station itself, which is what makes a lone station a
-             * disc and gives cul-de-sac bulbs their shape for free. Stations are 5 m apart, so a
-             * band of +/-2.6 m covers 5.2 m — twenty centimetres of overlap, on a STRAIGHT road.
-             * On the outside of a bend consecutive tangent bands fan apart, the overlap goes, and
-             * a point in the wedge falls through to the radial branch, which over-reports by
-             * roughly along^2 / (2 * half) — about 0.85 m. The road mesh interpolates its ribbon
-             * continuously between the same stations and has no such wedge, so the asphalt
-             * reached past what the field believed and grass grew on it.
-             *
-             * A wider band closes the wedge and errs the safe way: the tangent leans INSIDE the
-             * curve, so a lateral measure taken a little further along under-reports the distance
-             * and keeps grass off rather than letting it on.
-             */
-            const round = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
-            let d = round
-            // A ROAD THAT ENDS ON ANOTHER ENDS SQUARE. Its disc reached out past the FAR side of a street about as
-            // wide as itself: no kerb, no grass and no strip there, and a drive cut ragged, for a road that is not there.
-            // (The heights below keep the disc: the bake graded the ground with it.)
-            if (p.who >= branchWho0 && p.band !== 0) {
-              const s = p.s + along, len = curves[p.who].len, past = s < 0 ? -s : s - len
-              if (past > 0.05 && d < 6 && !goesOn(p.who, s < 0 ? 0 : 1)) d = Math.hypot(Math.max(0, lat - p.half), past)
-            }
-            // whose strip draws the ground here (buildStrip's mineAt): the nearest carriageway's
-            if (p.who >= 0 && d < nearD) { nearD = d; near = p.who }
-            if (p.who === 0 && Math.abs(along) <= T.EDGE_BAND_M) { const l = Math.abs(uz * p.dx - ux * p.dz); if (l < spineLat) { spineLat = l; spineS = p.s + along } }
-            if (round < best + MEET_REACH_M || round < MEET_REACH_M) {
-              let c = 0
-              while (c < nCand && cand[c].who !== p.who) c++
-              if (c === nCand) { if (nCand === cand.length) cand.push({ who: p.who, d: round, p, along }); else { const o = cand[nCand]; o.who = p.who; o.d = round; o.p = p; o.along = along } nCand++ }
-              else if (round < cand[c].d) { const o = cand[c]; o.d = round; o.p = p; o.along = along }
-            }
-            if (d < best) { best = d; who = p.who; bp = p; bLat = inBand(p, along); bux = ux; buz = uz }
+      for (const arr of stGrid.round(cx, cz)) {
+        for (const p of arr) {
+          if (p.who === exclude || (roadsOnly && p.who < 0)) continue
+          // THE LEVEL RULE (grade mode, the physics ground): an elevated carriageway is a deck, not
+          // the earth, so it is not a candidate at all. The point under an overpass then grades to
+          // the road below (or the DEM where there is none), and the overpass rides its own trimesh
+          // collider — the "invisible tunnel" under the structure. Without this the ground snapped
+          // to whichever deck was laterally nearest, a 7.65 m wall on the Beltway (Paul, 2026-10-06).
+          if (grade && p.elev) continue
+          // THE GROUND THE STRIP READS IS NOT A DECK OF ANOTHER ROAD. The spine's fine strip
+          // (buildStrip) grades up to whatever carriageway pavement is nearest. When a crossing
+          // branch rides a deck over the spine — University Blvd over the Beltway, Kenilworth over
+          // the Beltway — the bare-earth DEM below is the valley floor, but the strip kept
+          // climbing to the branch's deck and left a mound of earth standing in the roadway under
+          // the span. The branch's own strip already skips its deck (see the `isDeck` verge rule);
+          // here the spine strip must too, so it falls back to the DEM/road below.
+          if (skipBranchDecks && p.elev && p.who >= branchWho0) continue
+          // lateral distance to the station's tangent, so a point between two stations measures
+          // to the road and not to the nearer station's dot
+          const ux = x - p.x, uz = z - p.z
+          const along = ux * p.dx + uz * p.dz
+          // signed lateral, + to the right of travel (right = dir x UP = (-dz, 0, dx)), measured
+          // from the asphalt's centre rather than the spine; with off = 0 this is the old |lat|
+          const lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
+          /*
+           * THE BAND HAS TO OVERLAP, or there is a wedge between stations with nothing in it.
+           *
+           * Inside the band the distance is measured laterally from the station's tangent;
+           * outside it, radially from the station itself, which is what makes a lone station a
+           * disc and gives cul-de-sac bulbs their shape for free. Stations are 5 m apart, so a
+           * band of +/-2.6 m covers 5.2 m — twenty centimetres of overlap, on a STRAIGHT road.
+           * On the outside of a bend consecutive tangent bands fan apart, the overlap goes, and
+           * a point in the wedge falls through to the radial branch, which over-reports by
+           * roughly along^2 / (2 * half) — about 0.85 m. The road mesh interpolates its ribbon
+           * continuously between the same stations and has no such wedge, so the asphalt
+           * reached past what the field believed and grass grew on it.
+           *
+           * A wider band closes the wedge and errs the safe way: the tangent leans INSIDE the
+           * curve, so a lateral measure taken a little further along under-reports the distance
+           * and keeps grass off rather than letting it on.
+           */
+          const round = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
+          let d = round
+          // A ROAD THAT ENDS ON ANOTHER ENDS SQUARE. Its disc reached out past the FAR side of a street about as
+          // wide as itself: no kerb, no grass and no strip there, and a drive cut ragged, for a road that is not there.
+          // (The heights below keep the disc: the bake graded the ground with it.)
+          if (p.who >= branchWho0 && p.band !== 0) {
+            const s = p.s + along, len = curves[p.who].len, past = s < 0 ? -s : s - len
+            if (past > 0.05 && d < 6 && !goesOn(p.who, s < 0 ? 0 : 1)) d = Math.hypot(Math.max(0, lat - p.half), past)
           }
+          // whose strip draws the ground here (buildStrip's mineAt): the nearest carriageway's
+          if (p.who >= 0 && d < nearD) { nearD = d; near = p.who }
+          if (p.who === 0 && Math.abs(along) <= T.EDGE_BAND_M) { const l = Math.abs(uz * p.dx - ux * p.dz); if (l < spineLat) { spineLat = l; spineS = p.s + along } }
+          if (round < best + MEET_REACH_M || round < MEET_REACH_M) {
+            let c = 0
+            while (c < nCand && cand[c].who !== p.who) c++
+            if (c === nCand) { if (nCand === cand.length) cand.push({ who: p.who, d: round, p, along }); else { const o = cand[nCand]; o.who = p.who; o.d = round; o.p = p; o.along = along } nCand++ }
+            else if (round < cand[c].d) { const o = cand[c]; o.d = round; o.p = p; o.along = along }
+          }
+          if (d < best) { best = d; who = p.who; bp = p; bLat = inBand(p, along); bux = ux; buz = uz }
         }
       }
       if (!bp) return { d: best, who, y: 0, s: 0, gx: 0, gz: 0, near, spineLat, spineS }
@@ -2668,20 +2665,16 @@ if (uLodOn > 0.5) {
     const edgeLevelsAt = (x: number, z: number): { who: number; y: number; d: number }[] => {
       const cx = Math.floor(x / stCell), cz = Math.floor(z / stCell)
       const byWho = new Map<number, { who: number; y: number; d: number }>()
-      for (let a = -3; a <= 3; a++) {
-        for (let b = -3; b <= 3; b++) {
-          const arr = stGrid.get(`${cx + a},${cz + b}`)
-          if (!arr) continue
-          for (const p of arr) {
-            if (p.who < 0 || p.y === undefined) continue
-            const ux = x - p.x, uz = z - p.z
-            const along = ux * p.dx + uz * p.dz
-            const lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
-            const d = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
-            if (d > T.OVERPASS_COVER_M) continue
-            const had = byWho.get(p.who)
-            if (!had || d < had.d) byWho.set(p.who, { who: p.who, y: p.y, d })
-          }
+      for (const arr of stGrid.round(cx, cz)) {
+        for (const p of arr) {
+          if (p.who < 0 || p.y === undefined) continue
+          const ux = x - p.x, uz = z - p.z
+          const along = ux * p.dx + uz * p.dz
+          const lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
+          const d = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
+          if (d > T.OVERPASS_COVER_M) continue
+          const had = byWho.get(p.who)
+          if (!had || d < had.d) byWho.set(p.who, { who: p.who, y: p.y, d })
         }
       }
       return [...byWho.values()].sort((a, b) => a.y - b.y)
