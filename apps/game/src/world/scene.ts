@@ -3771,6 +3771,18 @@ if (uLodOn > 0.5) {
             await kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false, b.who), budget)
             if (bulbDrawn.get(key) !== objs) return
             for (const m of pour.meshes('road:kerb', bankMesh)) { bulbGroup.add(m); objs.push(m) }
+            // A street has a verge fitted to its edge; a circle has the bare terrain, which can stand a foot over the
+            // kerb, and the sky showed in the step. A bank from the kerb's back up to it, open where a drive comes in.
+            const back = new THREE.RingGeometry(b.half + 0.02, b.half + 0.2, 48)
+            back.rotateX(-Math.PI / 2)
+            back.translate(b.x, mesh.position.y, b.z)
+            const bank = await paced(bankGeometrySteps([back], besideAt, (px, pz) => edgeDistance(px, pz).d < -0.2), () => budget.tick())
+            back.dispose()
+            if (!bank) return
+            if (bulbDrawn.get(key) !== objs) { bank.dispose(); return }
+            const m = bankMesh(bank)
+            bulbGroup.add(m)
+            objs.push(m)
           } })
         }
       }
