@@ -83,8 +83,16 @@ general knowledge, not a measurement. A site is moved earlier or later by its ow
 species wears on 18 October there. Colour changes every day; leaf fall moves in steps of 4 %, because
 each step photographs that species' cards again.
 
-From 2 November to 31 March plants and ground cover hold the look of 22 October, so nobody opens the
-game to a bare wood (`plantDay`). The `WINTER_TREES` knob gives the true date instead.
+Trees are bare by the end of November, bud in late April and are full about ten days later. What a few
+kinds hold through the cold comes down in late winter. With `WINTER_TREES` off a map keeps the look of 22
+October from November to late April instead (`plantDay`).
+
+**A bare crown keeps its twigs.** A card is a twig with leaves on it; when they fall the card stays and draws
+the bare wood of it (the sheet's aux alpha, `LEAFED_GLSL`), in mesh and photograph alike. Bare stems shade one
+another from a low sun (`standAt`), or a wood in January is lit like a fence.
+
+**Winter grass is two grasses**: `uSwFade` is the share of the sward that has gone dormant, in patches from a
+hand to a few metres across, pale tan beside dark green.
 
 **Leaves let light through** by one rule for mesh and card (`visuals/leaves.ts`, `LEAF_TRANS*`).
 
@@ -105,7 +113,10 @@ pavement. The ground is painted by it, and the ground map is drawn by it, so bla
 ground shows none and no bare ground is left where it shows grass. There is no queue and nothing to wait
 for: a map is one draw of the ground, a few times a second at any speed, and the window reaches past what is
 planted from it. Measured at one metre a frame: 0.2 ms of processor time at the median, 1.2 ms at p95.
-Roads have no say but to keep the first metres mown: a field, a back garden and a verge are all planted.
+Roads keep the first metres mown, and a highway its whole verge and median (14 m). The last hand's breadth
+at a pavement is bare: dirt, crumbs and blown leaves in a ragged strip (`roadsideBare`, `roadsideDirt`).
+The season's tint is on the air photo only (`uPhotoTint`), one uniform for every sheet of ground: tinted by
+material, the strips beside the roads parted from the terrain tiles in every month but summer.
 A new kind of ground takes part by carrying `userData.sward` and calling `swardSpot`; a new hard surface by
 hanging under one of the `hard` roots (`grass.roots` in `world/scene.ts`).
 

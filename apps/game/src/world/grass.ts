@@ -127,6 +127,7 @@ export class Grass {
   private readonly heights = new Map<number, number>()
   private heightScale = 0.4
   private dryBase = 0
+  private fade = 0
   private base = new THREE.Color()
   private tip = new THREE.Color()
   private readonly lead = new THREE.Vector3()
@@ -150,6 +151,7 @@ export class Grass {
     this.lite = lite
     this.heightScale = look.grass.height
     this.dryBase = look.grass.dry
+    this.fade = look.grass.fade
     this.base.copy(look.grass.base)
     this.tip.copy(look.grass.tip)
     this.maps = new GroundMaps((lite ? LITE : FULL).maps, [this.reach + PATCH_M, this.tuftReach])
@@ -389,6 +391,7 @@ export class Grass {
     this.base.copy(look.grass.base)
     this.tip.copy(look.grass.tip)
     this.dryBase = look.grass.dry
+    this.fade = look.grass.fade
     this.heightScale = look.grass.height
     this.dress()
   }
@@ -400,6 +403,7 @@ export class Grass {
     gradeSward(swardUniforms.uSwBase.value.copy(this.base), hue, sat, T.GRASS_LIGHT)
     gradeSward(swardUniforms.uSwTip.value.copy(this.tip), hue, sat, T.GRASS_LIGHT)
     swardUniforms.uSwDry.value = Math.min(1, Math.max(0, this.dryBase + T.GRASS_DRY_ADD + this.look.dry))
+    swardUniforms.uSwFade.value = this.fade
     const high = 1.5 * T.GRASS_HEIGHT
     floorUniforms.uSwardRule.value.set(T.GRASS_MOWN_HEIGHT * 0.36 * this.look.mown * high, this.heightScale * T.GRASS_ROUGH_HEIGHT * T.GRASS_RURAL_TALL * this.look.height * high, Math.min(1, this.look.density), T.GRASS_SLOPE_MAX)
     // these change what is planted, so the maps have to be drawn again

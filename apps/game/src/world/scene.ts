@@ -25,6 +25,7 @@ import { DATA_BASE, decodeHeights, decodeScalar, loadImage, loadVectorTile, vect
 import { NearTrees, type TreeRecord } from './trees'
 import { PlantImpostors } from '../flora/impostor'
 import { plantUniforms } from '../flora/plantmaterial'
+import { swardMean } from '../flora/turf'
 import { SEASON_DAY, yearShift } from '../flora/phenology'
 import { flagMaterial } from '../visuals/flags'
 import { Beds } from './beds'
@@ -68,6 +69,7 @@ import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { Climbs, type ClimbPart } from './climb'
 import { buildTreePitsSteps } from './treepits'
 import { buildRoadside, type RoadsideEnv } from './roadside'
+import { railRuns } from './guardrail'
 import { loadStreetFacts } from './streetfacts'
 import { buildRoadSigns, type SignedRoad } from './roadsigns'
 import { signFont } from '../visuals/signface'
@@ -94,6 +96,7 @@ let surfaceSets: Record<string, SurfaceSet> | null = null
  * stood there baked in. Close to, the photo only says WHAT the ground is (its blurred colour:
  * growing, or bare and pale) and the turf texture says what it looks like.
  */
+const WHITE = new THREE.Color(1, 1, 1)
 const NEAR_GROUND = /* glsl */ `
 uniform float uTurfOn;
 vec3 nearGround(vec3 photo, vec3 p) {
@@ -2850,8 +2853,7 @@ if (uLodOn > 0.5) {
     // the terrain surfaces a new strip must sink: every geometry whose box it touches, not all 60
     const terrainBoxes = terrainGeos.map((g) => { g.computeBoundingBox(); const b = g.boundingBox!; return { g, x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z } })
     const dressStrip = (st: LiveStrip) => {
-      const lk = lookNow()
-      st.setTint(imagery ? lk.ground : bare)
+      st.setTint(imagery ? WHITE : bare)
       st.setImageryDesat(STYLE[currentStyle].desaturate)
       precip?.follow(st.weatherUniforms)
     }
@@ -3263,6 +3265,8 @@ if (uLodOn > 0.5) {
       town: (x, z) => luIndex.zoneAt(x, -z) === 'kept',
       lampNear: lampSet.near, addLamp: lampSet.add, addHydrant: hydrants.add, keepClear, poleNear: poleSet.near, kitNear: kitSet.near, skip,
     })
+    const railSet = nearSet()
+    for (const b of manifest.barriers ?? []) if (b.kind === 'guard_rail') for (const p of b.coords) railSet.add(p[0], -p[1])
     const signSet = nearSet()
     for (const p of manifest.signals?.signs ?? []) signSet.add(p.x, -p.y)
     // the signals along each road, and what the street across each is called
@@ -3286,6 +3290,9 @@ if (uLodOn > 0.5) {
       await budget.tick()
       const signs = buildRoadSigns(r, roadsideEnv(skip), s0, s1, signSet)
       if (signs.count) roadside.add(signs.group)
+      await budget.tick()
+      const env = roadsideEnv(skip), rails = railRuns(r, { ...env, railNear: railSet.near }, s0, s1)
+      if (rails.length) roadside.add(buildBarriers({ barriers: rails } as unknown as Manifest, env.ground).group)
       await budget.tick()
       if (T.PARKED_CARS > 0) {
         const cars = buildParkedCars(kerbSpots(r, roadsideEnv(skip), s0, s1, T.PARKED_CARS))
@@ -4066,6 +4073,9 @@ if (uLodOn > 0.5) {
       // blades grew out of the paving from the kerb to the office wall.
       const cityStreet = T.URBAN_STREETS >= 0.5 && e.d < T.BRANCH_VERGE && ((e.who === 0 && urbanSpine) || !!(e.who >= branchWho0 && branchAts[e.who - branchWho0]?.urban))
       if (cityStreet) return luIndex.greenAt(x, -z) ? 'kept' : 'paved'
+      // a highway's own ground is mown, its median with it, whatever field the map says it runs through
+      const wayClass = e.who === 0 ? segAt(e.s)?.tags?.highway : e.who >= branchWho0 ? branchAts[e.who - branchWho0]?.highway : null
+      if (lu !== 'paved' && e.d < 14 && /^(motorway|trunk|primary|secondary)/.test(wayClass ?? '')) return 'kept'
       if (lu) return lu
       if (!Number.isFinite(e.d) || e.d > 60) return null
       // a city street's ground past the kerb is PAVED whatever its class — a lawn only inside a
@@ -4116,7 +4126,8 @@ if (uLodOn > 0.5) {
       cover: (x, y) => flora?.at(x, y)?.ground ?? null,
       beds: (x0, z0, x1, z1) => beds.within(x0, z0, x1, z1),
     }, lite)
-    const sward = (l: ReturnType<typeof lookNow>) => forestFloorMap.uniforms.uSward.value.copy(l.grass.base).lerp(l.grass.tip, 0.3 * l.grass.dry).multiplyScalar(0.72)
+    const sward = (l: ReturnType<typeof lookNow>) => swardMean(forestFloorMap.uniforms.uSward.value, l.grass)
+    forestFloorMap.uniforms.uPhotoTint.value.copy(lookNow().ground)
     sward(lookNow())
     under.setDay(lookNow(), currentDay, yearShift(latLonOf(manifest)?.lat ?? null, flora?.block.climate?.tmax_c?.[9] ?? null))
     group.add(under.group)
@@ -4580,14 +4591,15 @@ if (uLodOn > 0.5) {
       const lk = lookNow()
       const stale = near.setDay(day)
       under.setDay(lk, day, near.shift)
+      forestFloorMap.uniforms.uPhotoTint.value.copy(lk.ground)
       sward(lk)
       grass.setLook(lk)
       if (turned) crops?.setSeason(season)
       for (const st of liveStrips) {
-        st.setTint(imagery ? lk.ground : bare)
+        st.setTint(imagery ? WHITE : bare)
         st.setImageryDesat(STYLE[currentStyle].desaturate)
       }
-      for (const m of terrainMats) m.color.copy(m.map ? lk.ground : bare)
+      for (const m of terrainMats) m.color.copy(m.map ? WHITE : bare)
       if (horizon && (horizon.material as THREE.MeshStandardMaterial).map) (horizon.material as THREE.MeshStandardMaterial).color.copy(lk.ground)
       if (imp && stale.length) imp.rebake(near.sources(), stale)
     }
@@ -5735,7 +5747,7 @@ if (uLodOn > 0.5) {
         // uv1), else bare — never the raw overview, which the first cut of this handed out and
         // which put the whole site's photo on every tile the overview did not reach
         else m.map = (m.userData.own as THREE.Texture | undefined) ?? (m.userData.placeholder as THREE.Texture | null) ?? null
-        m.color.copy(on && m.map ? lookNow().ground : bare)
+        m.color.copy(on && m.map ? WHITE : bare)
         m.needsUpdate = true
       }
     },

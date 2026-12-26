@@ -32,11 +32,26 @@ export const plantUniforms = {
 /** Under a closed canopy little sky is left, and it has come through leaves. One rule for the mesh and the card. */
 export const STAND_GLSL = /* glsl */ `
   // stand: 0 in the open, 1 with crowns all round; up: 0 at the foot, 1 at the top
-  float standAt(float stand, float up) { return stand * (1.0 - smoothstep(0.3, 0.78, up)); }
+  // x the shade of leaves overhead, y that of bare stems and twigs: a winter sun is low, and comes through the whole wood
+  vec2 standAt(float stand, float up, float leaf) {
+    return stand * vec2((1.0 - smoothstep(0.3, 0.78, up)) * leaf, (1.0 - 0.45 * smoothstep(0.55, 1.0, up)) * (1.0 - leaf));
+  }
 `
 export const STAND_LIGHT_GLSL = /* glsl */ `
-  vec3 standSky(float s) { return mix(vec3(1.0), vec3(0.46, 0.43, 0.34), s); }
-  vec3 standSun(float s) { return mix(vec3(1.0), vec3(0.68, 0.64, 0.53), s); }
+  vec3 standSky(vec2 s) { return mix(vec3(1.0), vec3(0.46, 0.43, 0.34), s.x) * (1.0 - 0.36 * s.y); }
+  vec3 standSun(vec2 s) { return mix(vec3(1.0), vec3(0.68, 0.64, 0.53), s.x) * (1.0 - 0.62 * s.y); }
+`
+
+/**
+ * LEAVES FALL OFF TWIGS. A card is a twig with its leaves on; when they go the card stays and shows the bare
+ * wood of it (the sheet's aux alpha). A crown used to lose the card and with it everything finer than a
+ * finger, so a wood in January was poles. Which cards are bare is the card's own number, not its rank: thinning
+ * a crown with distance must not change how much leaf is on it.
+ */
+export const LEAFED_GLSL = /* glsl */ `
+  // 1 a card in leaf, 0 a bare twig; and how much of a summer's shade the crown still gives itself
+  float leafed(float own, float share) { return share > 0.999 || own < share ? 1.0 : 0.0; }
+  float openSky(float sky, float share) { return mix(1.0, sky, 0.22 + 0.78 * share); }
 `
 
 const VERT_PARS = /* glsl */ `
@@ -48,8 +63,11 @@ const VERT_PARS = /* glsl */ `
   uniform float uPlantHeight;
   uniform float uPlantShare;
   uniform float uMelt;
+  uniform float uBare;   // the sheet has bare twigs
+  varying float vLeafed;
+  ${LEAFED_GLSL}
   attribute vec2 aFade; // when this tree began to change hands (lodmath.ts, stepFade), and how deep in a wood it stands
-  varying float vStand;
+  varying vec2 vStand;
   ${STAND_GLSL}
   varying vec2 vPUv;
   varying vec4 vPlant; // open sky, random, mesh share, instance hash
@@ -80,12 +98,13 @@ const vertBody = (leaf: boolean, shadow = false) => /* glsl */ `
     float ppm = plantPpm(org, h);
     // a shadow map is coarser than the screen: it is cast by about a third of the crown, grown to cover the same
     float keep = plantKeep(${shadow ? `min(ppm, uLodShade.x) * ${SHADOW_LOD}, uLodShade` : leaf ? 'ppm, uLodA' : 'ppm, uLodWood'});
-    float cs = cardScale(aPlant.x${leaf ? ' / max(uPlantShare, 1e-3)' : ''}, keep)${shadow ? ` * sqrt(max(keep, ${SHADOW_AREA}))` : ''};
-    vPlant = vec4(aPlant.y, aPlant.w, uMelt > 0.5 ? 1.0 : fadeShare(aFade.x), h);
+    float cs = cardScale(aPlant.x${leaf ? ' / (uBare > 0.5 ? 1.0 : max(uPlantShare, 1e-3))' : ''}, keep)${shadow ? ` * sqrt(max(keep, ${SHADOW_AREA}))` : ''};
+    vLeafed = leafed(aPlant.w, uPlantShare);
+    vPlant = vec4(openSky(aPlant.y, uPlantShare), aPlant.w, uMelt > 0.5 ? 1.0 : fadeShare(aFade.x), h);
     ${leaf
-      ? 'transformed += aOff * (cs * (uPlantShare < 0.999 ? min(1.25, inversesqrt(uPlantShare)) : 1.0) - 1.0);'
+      ? 'transformed += aOff * (cs * (uPlantShare < 0.999 && uBare < 0.5 ? min(1.25, inversesqrt(uPlantShare)) : 1.0) - 1.0);'
       : 'transformed += aOff * (min(1.0, cs) - 1.0);'}
-    vStand = uMelt > 0.5 ? 0.0 : standAt(aFade.y, position.y / uPlantHeight);
+    vStand = uMelt > 0.5 ? vec2(0.0) : standAt(aFade.y, position.y / uPlantHeight, uPlantShare);
     if (uMelt > 0.5) transformed *= plantMelt(ppm);
     // the wind blows in the world; bring it into the plant's own turned and scaled frame
     vec3 w = plantWind(position, org, h, aPlant.z, aPlant.w);
@@ -102,8 +121,9 @@ const LEAF_FRAG_PARS = /* glsl */ `
   uniform float uPlantTurn;
   varying vec2 vPUv;
   varying vec4 vPlant;
+  varying float vLeafed;
   float leafThin = 1.0;
-  varying float vStand;
+  varying vec2 vStand;
   ${STAND_LIGHT_GLSL}
   vec4 plantAux;
   ${PALETTE_GLSL}
@@ -150,14 +170,17 @@ export interface PlantMaterials {
   wood: THREE.MeshLambertMaterial
   leafDepth: THREE.MeshDepthMaterial
   woodDepth: THREE.MeshDepthMaterial
-  own: { uPlantHeight: { value: number }; uPlantShare: { value: number }; uRow: { value: number }; uMelt: { value: number } }
+  own: { uPlantHeight: { value: number }; uPlantShare: { value: number }; uRow: { value: number }; uMelt: { value: number }; uBare: { value: number } }
   sheet: LeafSheet
   bark: { map: THREE.DataTexture; aux: THREE.DataTexture }
 }
 
+/** is there anything on its cards today: leaves, or the twigs they fell from */
+export const showsCards = (m: PlantMaterials) => m.own.uBare.value > 0.5 || m.own.uPlantShare.value > 0.02
+
 export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, height: number, barkSize = 512, lod?: LodTuning, flat = false): PlantMaterials {
   const wood = barkSheet(bark, barkSize)
-  const own = { uPlantHeight: { value: height }, uPlantShare: { value: 1 }, uRow: { value: row }, uMelt: { value: lod ? 1 : 0 } }
+  const own = { uPlantHeight: { value: height }, uPlantShare: { value: 1 }, uRow: { value: row }, uMelt: { value: lod ? 1 : 0 }, uBare: { value: sheet.bare ? 1 : 0 } }
   // small plants have a rule of their own: they thin and shrink into the ground, not into a card
   if (lod) Object.assign(own, { uLodA: { value: [lod.full, lod.thin, lod.least, 0] }, uLodShade: { value: [lod.full, lod.thin, lod.least, 0] }, uLodWood: { value: [lod.full, lod.thin, lod.least, 0] }, uLodB: { value: [lod.swapHi, lod.swapLo] } })
   const leafU = { uSheet: { value: sheet.map }, uSheetAux: { value: sheet.aux } }
@@ -185,6 +208,12 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
         float turn = leafTurn(sheet.g, vPlant.y, vPlant.x) + (vPlant.w - 0.62) * uPlantTurn;
         diffuseColor.rgb = plantColour(uRow, turn, sheet.b, sheet.r, 0.0);
         leafThin = plantAux.b;
+        if (vLeafed < 0.5) {
+          diffuseColor.a = plantAux.a;
+          diffuseColor.rgb = plantColour(uRow, 0.0, 0.0, 0.12 + 0.34 * vPlant.y, 0.0);
+          leafThin = 0.0;
+          plantAux = vec4(0.5, 0.5, 0.0, 1.0);
+        }
       `)
       // the normal is the crown's: it does not flip with the card, or every crown is salt and pepper
       .replace('#include <normal_fragment_maps>', 'normal = plantNormal(normalize(vNormal), plantAux.rg * 2.0 - 1.0, 0.75);')
@@ -223,8 +252,8 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
       Object.assign(s.uniforms, plantUniforms, own, leafU)
       vertex(s, isLeaf, true)
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D uSheet;\nvarying vec2 vPUv;\nvarying vec4 vPlant;\n' + DITHER_GLSL)
-        .replace('#include <map_fragment>', `if (vPlant.z < 0.999 && plantDither(gl_FragCoord.xy) >= vPlant.z) discard;\n${isLeaf ? 'if (texture2D(uSheet, vPUv).a < 0.5) discard;' : ''}`)
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uSheet; uniform sampler2D uSheetAux;\nvarying vec2 vPUv;\nvarying vec4 vPlant;\nvarying float vLeafed;\n' + DITHER_GLSL)
+        .replace('#include <map_fragment>', `if (vPlant.z < 0.999 && plantDither(gl_FragCoord.xy) >= vPlant.z) discard;\n${isLeaf ? 'if ((vLeafed > 0.5 ? texture2D(uSheet, vPUv).a : texture2D(uSheetAux, vPUv).a) < 0.5) discard;' : ''}`)
     }
     m.customProgramCacheKey = () => (isLeaf ? 'plant-leaf-depth' : 'plant-wood-depth')
     return m
@@ -241,16 +270,19 @@ export function plantGBuffer(m: PlantMaterials, isLeaf: boolean): THREE.ShaderMa
       uSheet: { value: isLeaf ? m.sheet.map : m.bark.map },
       uSheetAux: { value: isLeaf ? m.sheet.aux : m.bark.aux },
       uPlantShare: m.own.uPlantShare,
+      uBare: m.own.uBare,
       uDepth: { value: new THREE.Vector2(0, 1) },
     },
     vertexShader: /* glsl */ `
       in vec4 aPlant; in vec3 aOff;
-      uniform float uPlantShare;
+      uniform float uPlantShare; uniform float uBare;
+      ${LEAFED_GLSL}
+      out float vLeafed;
       out vec2 vPUv; out vec4 vPlant; out vec3 vN; out vec3 vViewPosition;
       void main() {
-        vPUv = uv; vPlant = aPlant;
+        vPUv = uv; vPlant = aPlant; vPlant.y = openSky(aPlant.y, uPlantShare); vLeafed = leafed(aPlant.w, uPlantShare);
         vec3 p = position;
-        ${isLeaf ? 'p += aOff * (aPlant.x > uPlantShare ? -1.0 : (uPlantShare < 0.999 ? min(1.25, inversesqrt(uPlantShare)) : 1.0) - 1.0);' : ''}
+        ${isLeaf ? 'if (uBare < 0.5) p += aOff * (aPlant.x > uPlantShare ? -1.0 : (uPlantShare < 0.999 ? min(1.25, inversesqrt(uPlantShare)) : 1.0) - 1.0);' : ''}
         vN = normalMatrix * normal;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         vViewPosition = -mv.xyz;
@@ -261,14 +293,14 @@ export function plantGBuffer(m: PlantMaterials, isLeaf: boolean): THREE.ShaderMa
       layout(location = 0) out vec4 oMain;
       layout(location = 1) out vec4 oAux;
       uniform sampler2D uSheet; uniform sampler2D uSheetAux; uniform vec2 uDepth;
-      in vec2 vPUv; in vec4 vPlant; in vec3 vN; in vec3 vViewPosition;
+      in float vLeafed; in vec2 vPUv; in vec4 vPlant; in vec3 vN; in vec3 vViewPosition;
       void main() {
         vec4 s = texture(uSheet, vPUv), a = texture(uSheetAux, vPUv);
-        ${isLeaf ? 'if (s.a < 0.5) discard;' : ''}
+        ${isLeaf ? 'if ((vLeafed > 0.5 ? s.a : a.a) < 0.5) discard;' : ''}
         vec3 n = normalize(vN);
         float d = clamp((vViewPosition.z - uDepth.x) / uDepth.y, 0.0, 1.0);
         ${isLeaf
-          ? 'oMain = vec4(s.r, 0.5 * s.g + 0.25 * vPlant.w + 0.25 * vPlant.y, 1.0, 1.0);'
+          ? 'oMain = vec4(s.r, 0.5 * s.g + 0.25 * vPlant.w + 0.25 * vPlant.y, 1.0, 1.0); if (vLeafed < 0.5) oMain = vec4(0.12 + 0.34 * vPlant.w, 0.0, 0.0, 1.0);'
           : 'oMain = vec4(s.r, s.g, 0.0, 1.0);'}
         oAux = vec4(n.xy * 0.5 + 0.5, 1.0 - d, vPlant.y ${isLeaf ? '' : '* a.b'});
       }`,

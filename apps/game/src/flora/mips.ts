@@ -89,3 +89,26 @@ export function foliageMips(main: Uint8Array, aux: Uint8Array, size: number, ref
   }
   return { main: outM, aux: outA }
 }
+
+/** Put a picture's coverage (its alpha) in the alpha of a chain, every level scaled to keep the share that shows. */
+export function bareMips(px: Uint8Array, chain: Level[], ref = 128): void {
+  let s = chain[0].width, a = new Uint8Array(s * s)
+  for (let i = 0; i < a.length; i++) a[i] = px[i * 4 + 3]
+  const share = (v: Uint8Array, f: number) => { let n = 0; for (const x of v) if (x * f >= ref) n++; return n / v.length }
+  const want = share(a, 1)
+  for (const { data } of chain) {
+    let f = 1
+    if (s < chain[0].width && s >= 4) {
+      let lo = 0.5, hi = 24
+      for (let k = 0; k < 12; k++) { const mid = (lo + hi) / 2; if (share(a, mid) < want) lo = mid; else hi = mid }
+      f = (lo + hi) / 2
+    }
+    for (let i = 0; i < a.length; i++) data[i * 4 + 3] = Math.min(255, a[i] * f)
+    const n = s >> 1
+    if (n < 1) break
+    const b = new Uint8Array(n * n)
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) b[y * n + x] = (a[2 * y * s + 2 * x] + a[2 * y * s + 2 * x + 1] + a[(2 * y + 1) * s + 2 * x] + a[(2 * y + 1) * s + 2 * x + 1]) / 4
+    a = b
+    s = n
+  }
+}

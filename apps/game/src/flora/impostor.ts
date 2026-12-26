@@ -17,7 +17,7 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
 import { DITHER_GLSL, LOD_GLSL, noteShadowBox } from './lodmath'
 import { PALETTE_GLSL } from './palette'
-import { plantGBuffer, plantUniforms, STAND_GLSL, STAND_LIGHT_GLSL, type PlantMaterials } from './plantmaterial'
+import { showsCards, plantGBuffer, plantUniforms, STAND_GLSL, STAND_LIGHT_GLSL, type PlantMaterials } from './plantmaterial'
 import type { Plant } from './treegen'
 import { Uploads } from '../assets/uploads'
 
@@ -78,6 +78,7 @@ export class PlantImpostors {
   private target: THREE.WebGLRenderTarget
   private readonly cell: number
   private readonly heights: number[] = []
+  private readonly leaf: number[] = Array(MAX_VARIANTS).fill(1)
   private readonly shape = Array.from({ length: MAX_VARIANTS }, () => new THREE.Vector4(1, 0, 1, 0))
   private readonly aInst: THREE.InstancedBufferAttribute
   /** by tree: the hand-over in the picture, the one in the shadow maps, and where it is among the casters */
@@ -109,6 +110,7 @@ export class PlantImpostors {
       uRows: { value: this.rows * 1.5 },
       uShape: { value: this.shape },
       uCellPx: { value: cell },
+      uImpLeaf: { value: this.leaf },
       uFarEdge: { value: 1400 },
       uShadowReach: { value: 420 },
       uCardsFrom: this.cardsFrom,
@@ -158,6 +160,7 @@ export class PlantImpostors {
     return /* glsl */ `
       attribute vec4 aInst;
       uniform vec4 uShape[${MAX_VARIANTS}];
+      uniform float uImpLeaf[${MAX_VARIANTS}]; // the share of its leaves each kind has on
       uniform float uFarEdge;
       uniform float uShadowReach;
       uniform float uCardsFrom;
@@ -167,7 +170,7 @@ export class PlantImpostors {
       varying vec4 vView;     // yaw in cells, elevation ring, blend to the next, instance yaw
       varying vec3 vImpUp;
       varying vec3 vImpFwd;
-      varying float vStand;
+      varying vec2 vStand;
       ${LOD_GLSL}
       ${STAND_GLSL}
       vec3 impostorPoint(out float gone) {
@@ -196,7 +199,7 @@ export class PlantImpostors {
         float lo = min(1.0, floor(ring));
         float f = smoothstep(0.3, 0.75, ring - lo);
         vView = vec4((atan(to.x, to.z) - aInst.y) * ${(YAWS / (Math.PI * 2)).toFixed(6)}, lo, f, aInst.y);
-        vStand = standAt((aInst.x - row) * ${(1 / STAND_PACK).toFixed(4)}, (sh.y + position.y * sh.x) / sh.z);
+        vStand = standAt((aInst.x - row) * ${(1 / STAND_PACK).toFixed(4)}, (sh.y + position.y * sh.x) / sh.z, uImpLeaf[int(row)]);
         vImp = vec4(row, h, share, sh.x * s);
         vQuad = position.xy;
         vImpUp = up;
@@ -227,7 +230,7 @@ export class PlantImpostors {
           uniform sampler2D uImpMain; uniform sampler2D uImpAux; uniform float uRows; uniform float uCellPx;
           uniform vec4 uShape[${MAX_VARIANTS}];
           uniform float uPlantOcc; uniform float uPlantTurn; uniform vec4 uImpMatch; uniform float uImpThin;
-          varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld; varying float vStand;
+          varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld; varying vec2 vStand;
           ${STAND_LIGHT_GLSL}
           float leafThin = 0.0;
           vec3 impNormal; float impSky; float impDepth; float impShade;
@@ -433,7 +436,8 @@ export class PlantImpostors {
       if (!lens) this.lenses.set(materials, (lens = { wood: plantGBuffer(materials, false), leaf: plantGBuffer(materials, true) }))
       const { wood, leaf } = lens
       const leaves = new THREE.Mesh(plant.leaves, leaf)
-      leaves.visible = materials.own.uPlantShare.value > 0.02
+      leaves.visible = showsCards(materials)
+      this.leaf[row] = materials.own.uPlantShare.value
       scene.add(new THREE.Mesh(plant.wood, wood), leaves)
       const cam = new THREE.OrthographicCamera(-E, E, E, -E, 0.01, reach * 4)
       const depth = new THREE.Vector2(reach * 2 - reach, reach * 2)

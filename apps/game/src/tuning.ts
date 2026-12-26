@@ -1065,7 +1065,7 @@ export let TREE_SPECIES_LIMIT = 6
 export let UNDERGROWTH = 1
 export let UNDERGROWTH_MS = 1.5
 /** 1 = trees and ground cover follow the true date all year; 0 = from 2 November to 31 March they keep the look of 22 October (flora/phenology.ts) */
-export let WINTER_TREES = 0
+export let WINTER_TREES = 1
 export let TREE_PLANT_RADIUS_M = 1400
 export let TREE_REPLANT_M = 350
 /**

@@ -41,7 +41,7 @@ export interface LeafLook {
  */
 export interface SeasonLook {
   leaves: Record<'oak' | 'ash' | 'aspen' | 'pine' | 'live', LeafLook>
-  grass: { base: THREE.Color; tip: THREE.Color; height: number; dry: number }
+  grass: { base: THREE.Color; tip: THREE.Color; height: number; dry: number; /** the share gone dormant, in patches (flora/turf.ts) */ fade: number }
   /**
    * Leaf litter on the ground. `spread` is how far past the crowns it reaches, 0…1 — a hardwood
    * wood in leaf drops almost nothing on the verge, and the same wood in November has covered it,
@@ -66,7 +66,8 @@ const c = (hex: number) => new THREE.Color(hex)
 export const LOOK: Record<Season, SeasonLook> = {
   winter: {
     leaves: { oak: { tint: c(0x6b5a48), density: 0.08 }, ash: { tint: c(0x7a6a58), density: 0 }, aspen: { tint: c(0x8a7a66), density: 0 }, pine: { tint: c(0x3f5a3a), density: 1 }, live: { tint: c(0x3d5236), density: 1 } },
-    grass: { base: c(0x877a58), tip: c(0xc3b189), height: 0.18, dry: 1 },
+    // what still grows, kept dark by the cold; the rest is dead and tan (`fade`)
+    grass: { base: c(0x5e6540), tip: c(0x949866), height: 0.2, dry: 0.3, fade: 0.58 },
     litter: { tint: c(0xa89a86), spread: 1.0 }, // matted and grey by February, but the winter ground tint already darkens it
     ground: c(0xc9c0b2),
     sky: c(0xd6dde6),
@@ -77,7 +78,7 @@ export const LOOK: Record<Season, SeasonLook> = {
   spring: {
     leaves: { oak: { tint: c(0xc6e07e), density: 0.55 }, ash: { tint: c(0xd2ea92), density: 0.5 }, aspen: { tint: c(0xdcf0a0), density: 0.5 }, pine: { tint: c(0x6a9a5a), density: 1 }, live: { tint: c(0x5c8046), density: 1 } },
     // April, and the only season allowed to look like it
-    grass: { base: c(0x5f9a3a), tip: c(0xa6d66a), height: 0.22, dry: 0.12 },
+    grass: { base: c(0x587f38), tip: c(0x98b45e), height: 0.22, dry: 0.12, fade: 0.04 },
     litter: { tint: c(0x6e6350), spread: 0.15 },
     ground: c(0xf2f7e6),
     sky: c(0xcfdcec),
@@ -88,7 +89,7 @@ export const LOOK: Record<Season, SeasonLook> = {
   summer: {
     leaves: { oak: { tint: c(0x7fb54a), density: 1 }, ash: { tint: c(0x8cc45a), density: 1 }, aspen: { tint: c(0x9ed065), density: 1 }, pine: { tint: c(0x5a8a50), density: 1 }, live: { tint: c(0x4e7440), density: 1 } },
     // September: olive at the root, straw at the tip, seed heads standing a little taller
-    grass: { base: c(0x4c6b2e), tip: c(0x97a054), height: 0.46, dry: 0.45 },
+    grass: { base: c(0x4c6b2e), tip: c(0x97a054), height: 0.46, dry: 0.45, fade: 0 },
     litter: { tint: c(0x7a6e56), spread: 0.2 },
     ground: c(0xfaf6ec),
     sky: c(0xbfd2ea),
@@ -98,7 +99,7 @@ export const LOOK: Record<Season, SeasonLook> = {
   },
   autumn: {
     leaves: { oak: { tint: c(0xd6823a), density: 0.75 }, ash: { tint: c(0xe0b24a), density: 0.6 }, aspen: { tint: c(0xf7d23a), density: 0.65 }, pine: { tint: c(0x5a8a50), density: 1 }, live: { tint: c(0x4b6f3e), density: 1 } },
-    grass: { base: c(0x77803f), tip: c(0xc0b268), height: 0.36, dry: 0.85 },
+    grass: { base: c(0x77803f), tip: c(0xc0b268), height: 0.34, dry: 0.6, fade: 0.2 },
     litter: { tint: c(0xb07a44), spread: 0.85 },
     ground: c(0xf5e6cf),
     sky: c(0xd2d9df),
@@ -187,6 +188,7 @@ export function siteLook(season: Season, flora: { block: { climate?: { ppt_mm: n
       tip: mixTo(base.grass.tip, STRAW_TIP, cure * 0.85).lerp(LOOK.spring.grass.tip, green * 0.8),
       height: base.grass.height * (1 + cure * 0.25 - green * 0.1),
       dry: Math.max(0, Math.min(1, base.grass.dry + k)),
+      fade: Math.max(0, Math.min(0.95, base.grass.fade + k * 0.6)),
     },
     litter: { tint: mixTo(base.litter.tint, STRAW_TIP, cure * 0.45), spread: base.litter.spread },
     ground: mixTo(base.ground, c(0xfff0d2), cure * 0.5).lerp(c(0xeef7e0), green * 0.5),

@@ -20,7 +20,7 @@ import { boxSees, bucketFor, BUCKETS, CARD, FADE_S, JITTER, lodUniforms, lodView
 import { draw, heaviest, idFor, regionFor, type Mix } from '../flora/mix'
 import { writeRow } from '../flora/palette'
 import { leavesOn, SEASON_DAY, yearShift } from '../flora/phenology'
-import { plantMaterials, plantUniforms, type PlantMaterials } from '../flora/plantmaterial'
+import { showsCards, plantMaterials, plantUniforms, type PlantMaterials } from '../flora/plantmaterial'
 import { growPlant, type Plant, type TreeForm } from '../flora/treegen'
 import { Budget } from './budget'
 import type { Flora } from './flora'
@@ -290,7 +290,7 @@ export class NearTrees {
       const was = v.materials.own.uPlantShare.value
       // the mesh and the photograph change together: a day's fall waits until both can
       if (Math.abs(share - was) > 0.04 || (share <= 0 && was > 0.001) || (share >= 1 && was < 1)) { v.materials.own.uPlantShare.value = Math.max(0.001, share); stale.push(v.row) }
-      for (const b of [...v.draws, ...v.casts.flat()]) b.leaves.visible = v.materials.own.uPlantShare.value > 0.02
+      for (const b of [...v.draws, ...v.casts.flat()]) b.leaves.visible = showsCards(v.materials)
       writeRow(v.row, v.species.colours, ramp)
     }
     return stale
@@ -529,7 +529,7 @@ export class NearTrees {
     for (const v of this.variants) for (const list of [v.draws, ...v.casts]) for (const d of list) {
       d.wood.count = d.leaves.count = list === v.draws ? d.n : 0
       d.wood.visible = d.n > 0
-      d.leaves.visible = d.n > 0 && v.materials.own.uPlantShare.value > 0.02
+      d.leaves.visible = d.n > 0 && showsCards(v.materials)
       if (!d.n) continue
       const a = d.wood.instanceMatrix
       a.clearUpdateRanges()

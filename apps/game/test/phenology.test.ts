@@ -26,16 +26,27 @@ describe('phenology', () => {
   it('no day changes a tree by a jump', () => {
     for (const s of SPECIES) for (let d = 2; d <= 366; d++) {
       const a = on(s.id, d - 1), b = on(s.id, d)
-      expect(Math.abs(a.share - b.share), `${s.id} ${d}`).toBeLessThan(0.12)
-      a.ramp.forEach((h, i) => { for (const k of [16, 8, 0]) expect(Math.abs(((h >> k) & 255) - ((b.ramp[i] >> k) & 255)), `${s.id} ${d}`).toBeLessThan(26) })
+      expect(Math.abs(a.share - b.share), `${s.id} ${d}`).toBeLessThan(0.15)
+      // the last of the old leaves and the first of the new are other leaves: hardly any of either is on
+      if (a.share > 0.03) a.ramp.forEach((h, i) => { for (const k of [16, 8, 0]) expect(Math.abs(((h >> k) & 255) - ((b.ramp[i] >> k) & 255)), `${s.id} ${d}`).toBeLessThan(26) })
     }
   })
-  it('plants follow the date from April to 1 November and hold 22 October outside it', () => {
+  it('a map told to stay in leaf holds 22 October from November to late April; any other follows the date', () => {
     const held = dayOfYear('2026-10-22')
     for (const d of ['2026-11-02', '2026-12-25', '2026-01-01', '2026-03-31', '2026-04-24']) expect(plantDay(d, false), d).toBe(held)
     for (const d of ['2026-04-25', '2026-07-04', '2026-10-18', '2026-11-01']) expect(plantDay(d, false), d).toBe(dayOfYear(d))
     expect(plantDay('2028-02-29', false)).toBe(dayOfYear('2028-10-22'))
     for (const d of ['2026-12-25', '2026-01-20', '2026-06-01']) expect(plantDay(d, true), d).toBe(dayOfYear(d))
+  })
+  it('Maryland: colour at the turn of November, bare by its end, buds in late April and full a week and a half on', () => {
+    const wood = SPECIES.filter((s) => !s.evergreen && s.id !== 'aspen')
+    const mean = (d: string) => wood.reduce((n, s) => n + on(s.id, dayOfYear(d)).share, 0) / wood.length
+    expect(mean('2026-10-20')).toBeGreaterThan(0.85)
+    expect(mean('2026-11-30')).toBeLessThan(0.06)
+    expect(mean('2026-12-26')).toBeLessThan(0.05)
+    expect(mean('2027-04-10')).toBeLessThan(0.05)
+    expect(mean('2027-04-24')).toBeLessThan(0.45)
+    expect(mean('2027-05-14')).toBeGreaterThan(0.93)
   })
   it('the north turns first', () => {
     const maine = yearShift(44.3, null)

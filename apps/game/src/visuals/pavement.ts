@@ -104,7 +104,7 @@ vec3 pvSurface() {
   // stretched ten to one along the road: how hard this stretch was worn
   float drag = road ? texture2D(pvMac, vec2(lat / 9.0 + seed * 7.0, s / 70.0)).g : 0.5;
   float oil = exp(-pow(laneX / 0.42, 2.0)) * inLane * smoothstep(0.25, 0.85, drag);
-  float mottle = (m1.r - 0.5) * 0.34 + (m2.g - 0.5) * 0.26;
+  float mottle = (m1.r - 0.5) * 0.4 + (m2.g - 0.5) * 0.32;
 
   vec3 col;
   if (cls.y > 0.5) {
@@ -134,15 +134,18 @@ vec3 pvSurface() {
     // ASPHALT: stone standing out of binder. New mat is all binder; age strips it off the stone.
     float show = mix(0.22, 1.0, age);
     vec3 binder = vec3(mix(0.034, 0.082, age));
-    vec3 stone = mix(vec3(0.07), vec3(0.185, 0.178, 0.166), age) * (0.55 + 0.9 * st.r);
+    vec3 stone = mix(vec3(0.07), vec3(0.19, 0.183, 0.17), age) * (0.38 + 1.24 * st.r);
     // a few stones are warm river gravel, a few blue-grey traprock: a hue per stone, near neutral
     stone *= mix(vec3(0.95, 0.99, 1.05), vec3(1.07, 1.0, 0.92), st.r);
     col = mix(binder, stone, st.g * show);
     pvRough = 0.94;
     float relief = mix(0.45, 0.9, age);
     col *= 1.0 + mottle;
+    // the mat was never even: it is coarse where the paver dragged and tight where it was rolled twice
+    float farther = 1.0 - smoothstep(0.03, 0.09, px);
+    if (farther > 0.0) col *= 1.0 + (textureGrad(pvAgg, W * 0.61, Wx * 0.61, Wy * 0.61).g - 0.42) * 0.42 * age * farther;
     // tyres polish the stone and pump the fines out: paler and smoother on an old mat, darker on a new
-    col *= 1.0 + wheel * mix(-0.12, 0.17, smoothstep(0.2, 0.6, age)) * (0.6 + 0.6 * drag);
+    col *= 1.0 + wheel * mix(-0.12, 0.3, smoothstep(0.2, 0.6, age)) * (0.35 + 0.95 * drag);
     pvRough -= 0.13 * wheel;
     relief *= 1.0 - 0.45 * wheel;
     col *= 1.0 - 0.3 * oil;
@@ -150,7 +153,24 @@ vec3 pvSurface() {
     if (road) {
       // the unswept edge: grit and dust collect where nothing drives, and the mat ravels
       float dust = 1.0 - smoothstep(0.05, 1.0, edge + (m2.g - 0.5) * 0.9);
-      col = mix(col, vec3(0.128, 0.120, 0.105) * (0.8 + 0.4 * st.r), dust * 0.5 * vPvL.w);
+      col = mix(col, vec3(0.128, 0.120, 0.105) * (0.8 + 0.4 * st.r), dust * 0.6 * vPvL.w);
+      // and the last of it has broken away: the mat ends in a crumbled line with dirt in it, not a ruled one
+      float gone = pvIn(edge - 0.2 * m2.a * m2.a - 0.09 * m2.g, max(px, 0.012)) * vPvL.w * smoothstep(0.2, 0.6, age);
+      col = mix(col, vec3(0.115, 0.098, 0.075) * (0.6 + 0.8 * st.r), gone * 0.85);
+      relief = mix(relief, 1.0, gone);
+      // what lies about: chips of stone, bits of leaf and twig, thick along the edge and few where cars go
+      float seen = 1.0 - smoothstep(0.008, 0.03, px);
+      if (pvDetail > 0.5 && seen > 0.0) {
+        vec2 g = W * 5.5, id = floor(g), q = fract(g) - 0.5;
+        vec2 h = pvHash2(id), k = pvHash2(id + 19.0);
+        float bits = (0.02 + 0.5 * dust * dust) * (1.0 - 0.9 * wheel);
+        float an = k.x * 6.28;
+        q = mat2(cos(an), sin(an), -sin(an), cos(an)) * (q - (h - 0.5) * 0.6);
+        float size_ = mix(0.03, 0.15, k.y * k.y), leaf = step(0.4, h.y);
+        float in2 = pvIn(length(q * vec2(1.0, mix(1.2, 2.4, leaf))) - size_, px * 5.5) * step(h.x, bits) * seen;
+        vec3 tone = mix(vec3(0.27, 0.26, 0.24), mix(vec3(0.16, 0.085, 0.04), vec3(0.24, 0.17, 0.09), k.x), leaf);
+        col = mix(col, tone, in2);
+      }
     }
     if (pvDetail > 0.5 && px < 0.6) {
       float tar = 0.0;

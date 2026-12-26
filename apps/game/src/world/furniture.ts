@@ -679,10 +679,10 @@ const PROFILE: Record<string, { profile: Profile; colour: number; postEvery: num
       { out: 0.06, y: 0.68 },
       { out: 0, y: 0.76 },
     ],
-    colour: 0x9aa0a4,
+    colour: 0x858a8c,
     postEvery: 2,
     postW: 0.14,
-    postColour: 0x7c8286,
+    postColour: 0x5d5347, // timber, gone grey
   },
   fence: {
     profile: [
@@ -821,8 +821,9 @@ export function buildBarriers(
           if (gap[i] || gap[i - 1]) continue
           const u = t / seg
           b.posts.push({
-            x: pts[i - 1].x + dx * u,
-            z: pts[i - 1].z + dz * u,
+            // a rail's posts stand behind its beam, not through it
+            x: pts[i - 1].x + dx * u + (run.kind === 'guard_rail' ? (dz / seg) * 0.07 : 0),
+            z: pts[i - 1].z + dz * u - (run.kind === 'guard_rail' ? (dx / seg) * 0.07 : 0),
             y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * u,
             yaw,
             h: prof[prof.length - 1].y,

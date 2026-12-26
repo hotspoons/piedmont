@@ -11,19 +11,23 @@ import type { Season } from '../visuals/season'
 /** days of the year: first leaf turns, height of colour, bare; the share of leaves that hang on all winter; leaf-out begins */
 export type Year = [turn: number, peak: number, bare: number, keep: number, out: number]
 const YEAR: Record<string, Year> = {
-  dogwood: [252, 288, 320, 0, 98], redbud: [260, 292, 315, 0, 92], 'red-maple': [260, 294, 318, 0, 90], sweetgum: [268, 302, 326, 0.02, 100],
-  'tulip-poplar': [258, 294, 316, 0, 96], hickory: [264, 294, 315, 0, 110], sycamore: [264, 298, 326, 0.02, 106], elm: [268, 300, 320, 0, 98],
-  'river-birch': [260, 292, 314, 0, 96], honeylocust: [264, 293, 311, 0, 112], ginkgo: [278, 308, 318, 0, 102], zelkova: [270, 302, 325, 0, 98],
-  beech: [272, 306, 345, 0.16, 108], 'white-oak': [276, 310, 338, 0.04, 108], 'red-oak': [278, 312, 341, 0.05, 106], 'willow-oak': [280, 316, 346, 0.05, 102],
-  willow: [282, 318, 336, 0, 84], 'crape-myrtle': [272, 304, 322, 0, 118], aspen: [252, 282, 302, 0, 104], larch: [272, 300, 316, 0, 100],
+  dogwood: [252, 288, 318, 0, 106], redbud: [260, 292, 315, 0, 104], 'red-maple': [260, 294, 318, 0, 104], sweetgum: [268, 302, 326, 0.02, 110],
+  'tulip-poplar': [258, 294, 316, 0, 108], hickory: [264, 294, 315, 0, 117], sycamore: [264, 298, 325, 0.02, 114], elm: [268, 300, 320, 0, 109],
+  'river-birch': [260, 292, 314, 0, 108], honeylocust: [264, 293, 311, 0, 118], ginkgo: [278, 308, 318, 0, 112], zelkova: [270, 302, 325, 0, 110],
+  beech: [272, 306, 334, 0.16, 115], 'white-oak': [276, 310, 332, 0.03, 116], 'red-oak': [278, 312, 334, 0.04, 114], 'willow-oak': [280, 316, 336, 0.04, 112],
+  willow: [282, 316, 332, 0, 100], 'crape-myrtle': [272, 304, 320, 0, 122], aspen: [252, 282, 302, 0, 112], larch: [272, 300, 316, 0, 108],
 }
-const COMMON: Year = [264, 298, 322, 0, 100]
+const COMMON: Year = [264, 298, 322, 0, 111]
+/** a tree stands in bud for this many days, a haze of small leaves; then it is full in a week and a half */
+const BUD = 7, FLUSH = 10
+/** the share of its leaves a tree in bud shows */
+const HAZE = 0.12
 /** the day the catalogue's autumn ramps were drawn for */
 const DRAWN = 291
 const BROWN = 0x745638
 
 /** the day a season picked by hand stands for */
-export const SEASON_DAY: Record<Season, number> = { winter: 20, spring: 112, summer: 220, autumn: 298 }
+export const SEASON_DAY: Record<Season, number> = { winter: 20, spring: 128, summer: 220, autumn: 298 }
 
 /** 1 … 366 from a yyyy-mm-dd */
 export function dayOfYear(date: string): number {
@@ -32,9 +36,8 @@ export function dayOfYear(date: string): number {
 }
 
 /**
- * The day the plants show for a date. A player who opens the game in December should not meet a bare
- * wood: from 25 April (in leaf) to 1 November they follow the date, and through the cold half of the year they
- * hold the look of 22 October. `winter` (the WINTER_TREES knob) follows the true date all year.
+ * The day the plants show for a date: the date's own. With `winter` off (the WINTER_TREES knob) a map holds the look
+ * of 22 October from November to late April, for a game that wants its woods in leaf whatever the calendar says.
  */
 export function plantDay(date: string, winter: boolean): number {
   const md = date.slice(5)
@@ -60,8 +63,10 @@ export function leavesOn(id: string, c: Colours, evergreen: boolean, day: number
   const [turn, peak, bare, keep, out] = YEAR[id] ?? COMMON
   const late = day + shift.autumn, early = day - shift.spring
   const winter = rampFor(c, 'winter', false)
-  if (late >= bare + 20 || early < out) return { share: keep, ramp: winter }
-  if (day < 200) return { share: keep + (1 - keep) * smooth((early - out) / 26), ramp: mixRamp(mixRamp(winter, rampFor(c, 'spring', false), smooth((early - out) / 11)), c.leaf, smooth((early - out - 12) / 26)) }
+  // what hung on through the cold comes down with the winds of late winter, before anything opens
+  const held = day < 200 ? keep * (1 - 0.9 * smooth((day - 20) / 65)) : keep
+  if (late >= bare + 20 || early < out) return { share: held, ramp: winter }
+  if (day < 200) return { share: held + (1 - held) * (HAZE * smooth((early - out) / BUD) + (1 - HAZE) * smooth((early - out - BUD) / FLUSH)), ramp: mixRamp(rampFor(c, 'spring', false), c.leaf, smooth((early - out - 12) / 26)) }
   const drawn = Math.min(DRAWN, peak + 3), full = rampFor(c, 'autumn', false)
   // past its height the greens are gone and the deepest colour spreads through the crown
   const high: Ramp = [full[1], full[2], full[2], full[3]], brown: Ramp = [full[3], mixHex(full[3], BROWN, 0.4), BROWN, mixHex(BROWN, winter[3], 0.5)]

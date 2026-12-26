@@ -46,7 +46,7 @@ export function rampFor(c: Colours, season: Season, evergreen: boolean): Ramp {
     const [r, g, b] = rgb(h)
     return (Math.min(255, r * 1.35 + 18) << 16) | (Math.min(255, g * 1.25 + 14) << 8) | Math.min(255, b * 0.95)
   }) as Ramp)
-  if (season === 'winter') return [0x6b5a48, 0x7a6650, 0x86705a, 0x5e4e40]
+  if (season === 'winter') return [0x5c4636, 0x6e4e36, 0x7a5638, 0x4e3c30]
   return c.leaf
 }
 
@@ -92,6 +92,6 @@ export const PALETTE_GLSL = /* glsl */ `
     if (kind > 0.75) return texture2D(uPal, vec2((0.5 + clamp(t, 0.0, 1.0) * 31.0) / 64.0, v)).rgb * (0.55 + 0.85 * shade);
     if (kind > 0.25) return texture2D(uPal, vec2((32.5 + clamp(shade, 0.0, 1.0) * 15.0) / 64.0, v)).rgb;
     float s = clamp(shade, 0.0, 1.0) * 7.0;
-    return mix(texture2D(uPal, vec2((48.5 + s) / 64.0, v)).rgb, texture2D(uPal, vec2((56.5 + s) / 64.0, v)).rgb, patch_);
+    return mix(texture2D(uPal, vec2((48.5 + s) / 64.0, v)).rgb, texture2D(uPal, vec2((56.5 + s) / 64.0, v)).rgb, patch_) * 0.8;
   }
 `

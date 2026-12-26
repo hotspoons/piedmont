@@ -290,6 +290,7 @@ export async function buildStrip(
           #endif
           img.rgb = mix(img.rgb, vec3(dot(img.rgb, vec3(0.3, 0.5, 0.2))), imageryDesat);
           vec4 ground = vec4(groundCover(min(img.rgb * 1.7, vec3(0.75)), vWorldXZ, spot), 1.0);
+          ground.rgb = roadsideDirt(ground.rgb, vWorldXZ, max(vEdge, 0.0));
           {
             // A CITY STREET'S PAVING (W1, streetsection.ts): past the kerb the ground is concrete
             // flags, not turf — 5 ft (1.524 m) flags with tooled joints, a tone per flag, the air

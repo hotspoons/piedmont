@@ -92,3 +92,11 @@ The audit behind these, and the plans for furniture, are
 [specs/LANES-AND-SIGNALS.md](specs/LANES-AND-SIGNALS.md),
 [specs/PLAN-STREET-FURNITURE.md](specs/PLAN-STREET-FURNITURE.md) and
 [specs/DESIGN.md](specs/DESIGN.md) (section 5, every detection rule with its threshold).
+
+## Guard rail
+
+`world/guardrail.ts` stands a rail where a road is due one: a fast road (secondary and up; a slower one only
+over a deep drop) with ground falling away beside it by more than one in three for two metres. Gaps are
+bridged, ends lead in before the danger, and a run opens for every drive and side road. Near a mapped rail
+nothing is added. It is built with the road, a chunk at a time, by the mapped barriers' own builder
+(`buildBarriers`), so it is solid to the car.

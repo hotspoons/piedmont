@@ -4,6 +4,7 @@
 //   window.sv.eye(x, y, z, tx, ty, tz)   window.sv.sun(azimuthDeg, elevationDeg)   window.sv.season('autumn')
 //   x < 0: rough grass   x 0…2: a paved walk   x > 2: a lawn   z < -14: a wood
 import * as THREE from 'three'
+import { swardMean } from './turf'
 import { LOOK, type Season } from '../visuals/season'
 import { sceneLightUniforms, setSceneLight } from '../visuals/scenelight'
 import { Grass } from '../world/grass'
@@ -50,7 +51,7 @@ scene.add(hemi, sun)
 renderer.shadowMap.enabled = sun.castShadow = true
 sun.shadow.mapSize.set(8, 8)
 let az = 140, el = 38, seen = 0
-const sward = () => floorUniforms.uSward.value.copy(LOOK[season].grass.base).lerp(LOOK[season].grass.tip, 0.3 * LOOK[season].grass.dry).multiplyScalar(0.72)
+const sward = () => swardMean(floorUniforms.uSward.value, LOOK[season].grass)
 sward()
 const sv = {
   floorUniforms, THREE, ground,

@@ -17,7 +17,7 @@ import { leafSheet } from './leafatlas'
 import { BUCKETS, bucketFor, JITTER, lodView, SHADOW_LOD, sphereSeen } from './lodmath'
 import { rampFor, writeRow } from './palette'
 import { leavesOn, LIKE, mixRamp } from './phenology'
-import { plantMaterials, type PlantMaterials } from './plantmaterial'
+import { showsCards, plantMaterials, type PlantMaterials } from './plantmaterial'
 import { growPlant, SHRUB_DETAIL, type Plant } from './treegen'
 import { growTuft, SMALL, type Small } from './understorey'
 import { swardSheet, swardUniforms, TURF_PARS } from './turf'
@@ -299,7 +299,7 @@ export class Undergrowth {
         let at = 0
         for (const t of by[b]) { (a.array as Float32Array).set(t.items[ki], at * 16); at += t.items[ki].length / 16 }
         d.leaves.count = at
-        d.leaves.visible = at > 0 && k.materials.own.uPlantShare.value > 0.02
+        d.leaves.visible = at > 0 && showsCards(k.materials)
         if (d.wood) { d.wood.count = at; d.wood.visible = at > 0 }
         this.drawn += at
         if (!at) return
@@ -324,6 +324,8 @@ export const floorUniforms = {
   /** the colour of the open ground's grass this season */
   uSward: { value: new THREE.Color(0.2, 0.2, 0.08) },
   uFloorTint: { value: new THREE.Color(1.55, 1.5, 1.45) },
+  /** the season on the air photo, and on nothing else: grass and litter have their own. One for every sheet of ground, or they part where they meet */
+  uPhotoTint: { value: new THREE.Color(1, 1, 1) },
   /** a lawn's height, the tallest rough grass's, how much of the open ground grass covers, the steepest slope it holds on to */
   uSwardRule: { value: new THREE.Vector4(0.08, 0.6, 1, 0.7) },
   /** 1 while the ground says what grows on it instead of what colour it is (groundmap.ts) */
@@ -411,8 +413,32 @@ export class FloorMap {
  * never grass on ground that shows none, nor bare ground that ought to have some.
  */
 export const FLOOR_PARS = /* glsl */ `
-  uniform sampler2D uFloorMap; uniform vec4 uFloorBox; uniform sampler2D uFloorTex; uniform vec3 uFloorTint; uniform vec3 uSward; uniform vec4 uSwardRule; uniform float uGroundPass;
+  uniform sampler2D uFloorMap; uniform vec4 uFloorBox; uniform sampler2D uFloorTex; uniform vec3 uFloorTint; uniform vec3 uPhotoTint; uniform vec3 uSward; uniform vec4 uSwardRule; uniform float uGroundPass;
   ${TURF_PARS}
+  // THE EDGE OF A ROAD IS DIRT. Nothing roots in the last hand's breadth: the plough scrapes it, tyres run off on
+  // to it, and the grit, the leaves and the crumbs of the road's own edge collect there. 1 bare, 0 grown over
+  float roadsideBare(vec3 wp, float edge) {
+    if (edge > 1.6) return 0.0;
+    float n = swardNoise(wp.xz * 0.33 + 5.0) * 0.4 + swardNoise(wp.xz * 1.9) * 0.36 + swardNoise(wp.xz * 7.0 + 9.0) * 0.24;
+    float w = 0.1 + 1.5 * n * n;
+    return 1.0 - smoothstep(w * 0.55, w * 1.15, edge);
+  }
+  vec3 roadsideDirt(vec3 albedo, vec3 wp, float edge) {
+    float bare = roadsideBare(wp, edge);
+    if (bare <= 0.0) return albedo;
+    float px = max(length(fwidth(wp.xz)), 1e-4), near = 1.0 - smoothstep(0.006, 0.03, px);
+    float coarse = swardNoise(wp.xz * 3.1 + 21.0), fine = mix(0.5, swardNoise(wp.xz * 46.0), near);
+    vec3 dirt = mix(vec3(0.088, 0.070, 0.050), vec3(0.165, 0.148, 0.120), coarse * 0.7 + 0.3 * (1.0 - smoothstep(0.0, 0.5, edge))) * (0.72 + 0.56 * fine);
+    // dead leaves blown against the grass, in drifts, and crumbs of asphalt and stone on the road's side
+    float drift_ = smoothstep(0.42, 0.72, swardNoise(wp.xz * 0.9 + 40.0)) * smoothstep(0.05, 0.3, edge);
+    vec3 leaves = texture2D(uFloorTex, wp.xz * 0.61).rgb * uFloorTint * vec3(0.8, 0.84, 0.9);
+    dirt = mix(dirt, leaves, 0.75 * drift_);
+    vec2 g = wp.xz * 38.0, id = floor(g);
+    float h = swardHash(id), r = length(fract(g) - 0.5 - 0.25 * vec2(swardHash(id + 3.0) - 0.5, swardHash(id + 7.0) - 0.5));
+    float crumb = step(0.8, h) * (1.0 - smoothstep(0.2, 0.34, r)) * near * (1.0 - 0.7 * drift_);
+    dirt = mix(dirt, mix(vec3(0.05), vec3(0.3, 0.29, 0.27), swardHash(id + 11.0)), crumb);
+    return mix(albedo, dirt, bare);
+  }
   // how much of a spot is grass, how tall, how much leaf litter lies there, and how far this is known at all.
   // n: which way the ground faces; edge: metres to the nearest road; kept: 1 where it is a lawn whoever says otherwise
   vec4 swardSpot(vec3 wp, vec3 n, float edge, float kept) {
@@ -433,7 +459,7 @@ export const FLOOR_PARS = /* glsl */ `
     float r = 10.0 * uFloorBox.z, about = m.r + texture2D(uFloorMap, uv + vec2(r, 0.0)).r + texture2D(uFloorMap, uv - vec2(r, 0.0)).r + texture2D(uFloorMap, uv + vec2(0.0, r)).r + texture2D(uFloorMap, uv - vec2(0.0, r)).r;
     float deep = smoothstep(0.76, 0.96, about * 0.2 + (wide - 0.3) * 0.2) * smoothstep(3.0, 8.0, edge);
     float slope = length(n.xz) / max(n.y, 0.05), steep = 1.0 - clamp((slope - uSwardRule.w * 0.7) / (uSwardRule.w * 0.7), 0.0, 1.0);
-    float cover = m.g * mix(1.0, mix(0.24, mix(0.72, 0.24, deep), lawn), under) * steep * uSwardRule.z;
+    float cover = m.g * mix(1.0, mix(0.24, mix(0.72, 0.24, deep), lawn), under) * steep * uSwardRule.z * (1.0 - roadsideBare(wp, edge));
     float tall = mix(uSwardRule.x, uSwardRule.y, m.b);
     tall = mix(tall, min(tall, mix(0.17, uSwardRule.x, lawn)), min(1.0, under * 1.4));
     float litter = min(1.0, under * mix(1.15, 0.3 + 0.85 * deep, lawn)) * smoothstep(2.0, 7.0, edge);
@@ -442,6 +468,7 @@ export const FLOOR_PARS = /* glsl */ `
   // where a photo of the ground shows paving nobody mapped: pale, and no colour in it at all
   float paleGround(vec3 a) { float hi = max(a.r, max(a.g, a.b)), lo = min(a.r, min(a.g, a.b)); return smoothstep(0.2, 0.3, hi) * smoothstep(0.16, 0.08, (hi - lo) / max(hi, 0.02)); }
   vec3 groundCover(vec3 albedo, vec3 wp, vec4 spot) {
+    albedo *= uPhotoTint;
     // An air photo of grass is dark, blue-green and has no blades in it. Where the photo is green it
     // keeps its light and dark and takes the colour of the sward that stands on it
     float lum = dot(albedo, vec3(0.3, 0.55, 0.15)), d = distance(cameraPosition, wp);

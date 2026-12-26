@@ -10,20 +10,33 @@ export const swardUniforms = {
   uSwBase: { value: new THREE.Color(0.2, 0.25, 0.1) },
   uSwTip: { value: new THREE.Color(0.4, 0.4, 0.2) },
   uSwDry: { value: 0.3 },
+  /** the share of the sward that has gone dormant, and what it goes to: the pale tan of dead grass, not gold */
+  uSwFade: { value: 0 },
+  uSwStraw: { value: new THREE.Color(0xa39677) },
   uSwSheet: { value: null as THREE.Texture | null },
   /** how a painted blade is lit against a standing one (measured: docs/dev/flora.md) */
   uSwGain: { value: new THREE.Color(1.6, 1.6, 1.2) },
 }
 
+/** the sward's mean colour from far off, before the light: what is still green and what is not, together */
+export const swardMean = (out: THREE.Color, g: { base: THREE.Color; tip: THREE.Color; dry: number; fade: number }) =>
+  out.copy(g.base).lerp(g.tip, 0.3 * g.dry).lerp(swardUniforms.uSwStraw.value, g.fade * 0.8).multiplyScalar(0.72)
+
 /**
  * The colour of standing grass: a mix of blades at every stage, not one colour with noise on it.
  * `k` runs from a blade still growing to one gone to straw, and is moved by the patch it stands in
  * (metres, and tens of metres), by the blade, and by the way up it.
+ *
+ * WINTER IS TWO GRASSES. A lawn or a verge is a mix of kinds that stop growing in the cold and kinds that do
+ * not, and they stand in patches from a hand to a few metres across: dead tan here, dark green tufts beside it.
+ * One colour between the two is a lawn nobody has seen. `uSwFade` is how much has gone.
  */
 export const SWARD_GLSL = /* glsl */ `
   uniform vec3 uSwBase;
   uniform vec3 uSwTip;
   uniform float uSwDry;
+  uniform float uSwFade;
+  uniform vec3 uSwStraw;
   float swardHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float swardNoise(vec2 p) {
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -37,6 +50,15 @@ export const SWARD_GLSL = /* glsl */ `
     c = mix(c, uSwTip, smoothstep(0.45, 0.95, k));
     // the odd dead or red stem
     c = mix(c, uSwTip * vec3(0.78, 0.58, 0.42), step(0.93, blade) * 0.6);
+    if (uSwFade > 0.001) {
+      float lie = swardNoise(at * 0.8 + 3.0) * 0.34 + swardNoise(at * 2.9 + 11.0) * 0.4 + swardNoise(at * 0.09 + 23.0) * 0.26;
+      // the sum of three noises keeps to the middle: spread it, so that a share of 0.6 is six tenths of the ground
+      float gone = smoothstep(-0.3, 0.3, uSwFade - (0.5 + (lie - 0.5) * 1.6) + (blade - 0.5) * 0.75);
+      // from far off a pixel is many patches: their mean, not one of them
+      vec2 px = fwidth(at);
+      gone = mix(gone, uSwFade, smoothstep(0.12, 0.7, max(px.x, px.y)) * 0.8);
+      c = mix(c, uSwStraw * (0.6 + 0.55 * fract(blade * 5.7)) * mix(0.75, 1.0, t), gone * 0.94);
+    }
     return c * mix(0.62, 1.0, smoothstep(0.0, 0.55, t));
   }
 `
