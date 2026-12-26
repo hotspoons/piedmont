@@ -44,7 +44,7 @@ export const AUTHORED = [
 ]
 
 /** Never, under any setting: re-fetchable downloads and things with no meaning off this machine. */
-export const NEVER = ['cache/', 'runs/', '*.log', '.git-credentials', '.gitcreds', 'node_modules/', '.DS_Store']
+export const NEVER = ['cache/', 'runs/', '*.log', '.git-credentials', '.gitcreds', '.logo-dev-key', 'node_modules/', '.DS_Store']
 
 /**
  * Extensions that go to LFS when they are present.

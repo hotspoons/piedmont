@@ -300,3 +300,30 @@ if __name__ == "__main__":
 def test_a_shop_does_not_wear_its_owners_name():
     tags = {"shop": "shoes", "brand": "DSW", "brand:website": "https://www.designerbrands.com/"}
     assert L.resolve([{"at": [0, 0], "name": "DSW", "tags": tags}], {}) == {}
+
+
+def test_a_map_downloads_no_more_new_logos_than_it_may(tmp_path):
+    fake = FakeLogoDev({**{f"{x}.com": 200 for x in "abcd"}, "/assets": png()})
+    try:
+        (tmp_path / "osm.geojson").write_text("{}")
+        (tmp_path / "site.json").write_text("{}")
+        store = L.Store(tmp_path / "logos")
+        by = {f"{x}.com": [] for x in ("a", "none", "b", "c", "d")}
+        say = lambda env: (mock.patch.multiple(L, survey=lambda *a, **k: by, write=lambda *a: 0), mock.patch.dict(L.os.environ, env))
+        for env, asked in (({"PIEDMONT_LOGO_MAX": "2"}, ["a", "none", "b"]), ({"PIEDMONT_LOGO_MAX": "1"}, ["c"]), ({"PIEDMONT_LOGO_MAX": "0"}, [])):
+            fake.log.clear()
+            p, e = say(env)
+            with p, e:
+                L.bake(tmp_path, tmp_path, L.Client(store, "sk_test", 100, fake.url))
+            assert [d for _, d in fake.lookups] == [f"{x}.com" for x in asked]
+    finally:
+        fake.close()
+
+
+def test_the_key_may_come_in_a_file(tmp_path):
+    f = tmp_path / "key"
+    f.write_text("sk_from_file\n")
+    with mock.patch.dict(L.os.environ, {L.KEY_ENV: "", L.KEY_ENV + "_FILE": str(f)}):
+        assert L.key() == "sk_from_file"
+    with mock.patch.dict(L.os.environ, {L.KEY_ENV: "", L.KEY_ENV + "_FILE": str(tmp_path / "gone")}):
+        assert L.key() is None

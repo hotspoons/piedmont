@@ -507,6 +507,12 @@ export class Runs {
     // overpass-na at the same moment (2026-10-10) and one got a non-JSON 200 back — the bake died
     // on a load the plan had already done.
     if (run.refreshOsm && tag !== 'finalize' && !tag.startsWith('shard')) env.push({ name: 'PIEDMONT_OSM_REFRESH', value: '1' })
+    // The key never goes into a Job's spec, which anybody who may list Jobs can read: a typed one is read
+    // off the volume the Job mounts, the deployment's own comes from the Secret it named.
+    const logos = this.cfg.logos?.()
+    if (logos?.key) env.push({ name: 'PIEDMONT_LOGO_MAX', value: String(logos.max) })
+    if (logos?.key && logos.typed) env.push({ name: 'LOGO_DEV_SECRET_KEY_FILE', value: '/data/.logo-dev-key' })
+    const secrets = [this.cfg.secretName, logos?.key && !logos.typed ? this.cfg.logoSecret : ''].filter(Boolean)
     if (this.cfg.bucket) {
       env.push(
         { name: 'PIEDMONT_S3_BUCKET', value: this.cfg.bucket },
@@ -536,7 +542,7 @@ export class Runs {
                 imagePullPolicy: 'Always',
                 command: ['python', '-m', 'piedmont_bake', ...args],
                 env,
-                ...(this.cfg.secretName ? { envFrom: [{ secretRef: { name: this.cfg.secretName, optional: true } }] } : {}),
+                ...(secrets.length ? { envFrom: secrets.map((name) => ({ secretRef: { name, optional: true } })) } : {}),
                 resources: this.cfg.resources,
                 volumeMounts: [{ name: 'data', mountPath: '/data' }],
               },
@@ -919,6 +925,11 @@ export class Runs {
           }
         : {}),
     }
+    const logos = this.cfg.logos?.()
+    // no key in the editor is no key for the bake, whatever this process was started with
+    delete env.LOGO_DEV_SECRET_KEY
+    if (logos?.key) Object.assign(env, { LOGO_DEV_SECRET_KEY: logos.key, PIEDMONT_LOGO_MAX: String(logos.max) })
+    if (run.sharded) return this.#localPhases(run, env, sink)
     const child = spawn(this.cfg.python, ['-m', 'piedmont_bake', ...run.args], { cwd: this.cfg.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     // EVERY HANDLER BEFORE THE FIRST await. `spawn` reports a missing interpreter by emitting
     // 'error' on the next tick, and an unhandled 'error' on a ChildProcess throws — so an `await`
@@ -958,6 +969,45 @@ export class Runs {
     run.state = 'running'
     run.pod = `pid ${child.pid}`
     await this.#save(run)
+  }
+
+  /**
+   * A sharded world here: plan, then its blocks ONE AT A TIME, then finalize. A block can take over a
+   * hundred gigabytes, and this is one machine. It used to be handed to `piedmont_bake` with no command at all.
+   */
+  async #localPhases(run, env, sink) {
+    let child = null, stopped = false
+    this.live.set(run.id, { stop: () => { stopped = true; child?.kill('SIGTERM') } })
+    const step = (args, more = {}) => new Promise((resolve) => {
+      child = spawn(this.cfg.python, ['-m', 'piedmont_bake', ...args], { cwd: this.cfg.cwd, env: { ...env, ...more }, stdio: ['ignore', 'pipe', 'pipe'] })
+      child.on('error', (e) => resolve(`could not start ${this.cfg.python}: ${e.message ?? e}`))
+      child.on('close', (code, signal) => resolve(code === 0 ? null : signal === 'SIGKILL' ? 'killed — out of memory' : signal ? `killed by ${signal}` : `exited ${code}`))
+      child.stdout.pipe(sink, { end: false })
+      child.stderr.pipe(sink, { end: false })
+      run.pod = `pid ${child.pid}`
+      void this.#save(run)
+    })
+    const all = async () => {
+      let why = await step(this.#phaseArgs(run, 'plan'))
+      if (why || stopped) return why && `plan: ${why}`
+      const n = Number((await this.#readPlan(run.slug))?.n ?? 0)
+      if (!n) return 'the plan produced no shards'
+      run.phase = 'shard'
+      run.shardCount = n
+      for (let i = 0; i < n && !stopped; i++) {
+        sink.write(`\n=== block ${i + 1} of ${n}\n`)
+        // the plan has just asked OSM afresh; its answers are the blocks' too
+        why = await step(this.#phaseArgs(run, 'shard', i), { PIEDMONT_OSM_REFRESH: '' })
+        if (why) return `block ${i + 1} of ${n}: ${why}`
+      }
+      if (stopped) return 'stopped'
+      run.phase = 'finalize'
+      why = await step(this.#phaseArgs(run, 'finalize'), { PIEDMONT_OSM_REFRESH: '' })
+      return why && `finalize: ${why}`
+    }
+    run.state = 'running'
+    await this.#save(run)
+    void all().catch((e) => String(e?.message ?? e)).then((why) => { sink.end(); return this.#finish(run, why ? 'failed' : 'done', why ? 1 : 0, why ?? null) })
   }
 
   /* ---- ending ---------------------------------------------------------------------------------- */

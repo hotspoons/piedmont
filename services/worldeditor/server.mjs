@@ -257,6 +257,9 @@ const runs = new Runs(store, k8s, {
   // enough blocks that the side, not the count, decides: 36 covers a 60 km square at 10 km
   maxShards: Number(env.PIEDMONT_EDITOR_MAX_SHARDS ?? 36),
   resources: JSON.parse(env.PIEDMONT_EDITOR_BAKE_RESOURCES ?? '{"requests":{"cpu":"8","memory":"32Gi"},"limits":{"cpu":"64","memory":"384Gi"}}'),
+  // brand logos: read at every bake, so a key typed into Settings works for the next one
+  logos: () => ({ key: settings.get('logos.key'), max: settings.value('logos.max'), typed: settings.source('logos.key') === 'ui' }),
+  logoSecret: env.PIEDMONT_EDITOR_LOGO_SECRET ?? '',
   python: env.PIEDMONT_EDITOR_PYTHON ?? path.join(REPO, 'bake/.venv/bin/python'),
   cwd: env.PIEDMONT_EDITOR_BAKE_DIR ?? path.join(REPO, 'bake'),
 })

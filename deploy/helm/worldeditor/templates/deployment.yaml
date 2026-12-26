@@ -118,6 +118,14 @@ spec:
             {{- /* the live headless Blender the rigging pipeline and MCP clients drive */}}
             - name: PIEDMONT_EDITOR_BLENDER_AUTOSTART
               value: {{ (dig "autostart" false (.Values.blender | default dict)) | toString | quote }}
+            {{- with (.Values.logos | default dict).secretName }}
+            # logo.dev's key, for brand logos on shop signs: this process only needs to know there is one,
+            # the bake Job reads it from the same Secret
+            - name: LOGO_DEV_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: {{ . | quote }}, key: LOGO_DEV_SECRET_KEY, optional: true } }
+            - name: PIEDMONT_EDITOR_LOGO_SECRET
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.publish.bucket }}
             - name: PIEDMONT_EDITOR_S3_BUCKET
               value: {{ .Values.publish.bucket | quote }}

@@ -21,9 +21,11 @@ per day. "Not found" and "still indexing" are free, and so is the download. Henc
     A hit is kept for good, a miss for MISS_DAYS. A rebake asks for nothing.
   * at most PIEDMONT_LOGO_MAX_REQUESTS API requests a run (default 100), one at a time, and the
     first 401, 402, 403, 429 or anything unexpected ends the asking for that run.
+  * at most PIEDMONT_LOGO_MAX new logos a map, when it is set: the brands with the most signs first.
   * chains only, unless PIEDMONT_LOGO_SCOPE=all adds the shops known by their own website.
 
-The key is $LOGO_DEV_SECRET_KEY (an `sk_` key), read here and written nowhere. A request carries a
+The key is $LOGO_DEV_SECRET_KEY (an `sk_` key) or the file $LOGO_DEV_SECRET_KEY_FILE names, read here
+and written nowhere. A request carries a
 domain and nothing else. The API has no generated monograms: a brand without a logo is a 404.
 """
 from __future__ import annotations
@@ -574,8 +576,27 @@ def write(web: Path, by: dict[str, list[dict]], store: Store) -> int:
 
 
 def client(cache: Path, cap: int | None = None) -> Client:
-    n = cap if cap is not None else int(os.environ.get("PIEDMONT_LOGO_MAX_REQUESTS", "100"))
-    return Client(Store(Path(cache) / "logos"), os.environ.get(KEY_ENV) or None, max(0, n))
+    # a logo is one request, or two where only the square one exists
+    most = new_logos_max()
+    n = cap if cap is not None else int(os.environ.get("PIEDMONT_LOGO_MAX_REQUESTS") or (100 if most is None else max(100, 2 * most)))
+    return Client(Store(Path(cache) / "logos"), key(), max(0, n))
+
+
+def key() -> str | None:
+    k = os.environ.get(KEY_ENV)
+    f = os.environ.get(KEY_ENV + "_FILE")
+    if not k and f:
+        try:
+            k = Path(f).read_text().strip()
+        except OSError as exc:
+            print(f"  logos   the key file could not be read ({exc.__class__.__name__}): no new logos", flush=True)
+    return k or None
+
+
+def new_logos_max() -> int | None:
+    """How many logos one map may download, or None for no limit of its own."""
+    v = os.environ.get("PIEDMONT_LOGO_MAX", "").strip()
+    return max(0, int(v)) if v.isdigit() else None
 
 
 def survey(site_dir: Path, store: Store, scope: str, online: bool) -> dict[str, list[dict]]:
@@ -595,14 +616,20 @@ def bake(site_dir: Path, web: Path, cl: Client, scope: str | None = None, only: 
     # with no key there is nothing to look a website up for, unless the cache already has it
     by = survey(site_dir, cl.store, scope or scope_default(), online=bool(cl.key))
     before = cl.made, cl.credits
+    most, got = new_logos_max(), 0
     for d in by:
-        if only is None or d == only:
-            cl.fetch(d)
+        if only is not None and d != only:
+            continue
+        had = cl.store.get(d)
+        if had is None and most is not None and got >= most:
+            continue
+        rec = cl.fetch(d)
+        got += had is None and rec is not None and rec["status"] == "ok"
     n = write(web, by, cl.store)
     recs = [cl.store.get(d) for d in by]
     print(f"  logos   {len(by)} brands: {n} with a logo, {sum(1 for r in recs if r and r['status'] == 'miss')} without, "
           f"{sum(1 for r in recs if r is None)} not asked; {cl.made - before[0]} requests, {cl.credits - before[1]} credits"
-          f"{f', {cl.balance} left' if cl.balance else ''}{f' (stopped: {cl.stopped})' if cl.stopped else ''}", flush=True)
+          f"{f' ({got} new, the most allowed a map)' if most is not None and got >= most else ''}{f', {cl.balance} left' if cl.balance else ''}{f' (stopped: {cl.stopped})' if cl.stopped else ''}", flush=True)
     return n
 
 

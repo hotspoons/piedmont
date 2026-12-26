@@ -27,6 +27,7 @@ const SOURCE: Record<SettingRow['source'], string> = {
 const GROUP: Record<string, string> = {
   services: 'Services this editor reaches',
   bake: 'The bake',
+  logos: 'Brand logos on shop signs',
   splat: 'Splat training',
   blender: 'Blender (rigging)',
   docker: 'Docker runner (one-host install)',
@@ -38,6 +39,12 @@ interface Section {
   title: string
   load: () => Promise<{ settings: SettingRow[] }>
   save: (patch: Record<string, string | null>) => Promise<{ settings: SettingRow[] }>
+}
+
+/** one group of the editor's own settings, for the panel that uses it: the Bake tab shows its logos */
+export function buildSettingsGroup(host: HTMLElement, name: string): void {
+  const load = async () => ({ settings: (await api.settings()).settings.filter((r) => r.group === name) })
+  void drawSection(host, { title: 'World editor', load, save: api.putSettings })
 }
 
 export function buildSettings(host: HTMLElement): void {
@@ -95,7 +102,7 @@ async function drawSection(host: HTMLElement, sec: Section): Promise<void> {
   const touched = () => { saveBtn.disabled = draft.size === 0 }
 
   for (const [g, list] of groups) {
-    const box = group(`${sec.title} — ${GROUP[g] ?? g}`, { collapsed: false })
+    const box = group(groups.size > 1 ? `${sec.title} — ${GROUP[g] ?? g}` : GROUP[g] ?? g, { collapsed: false })
     const b = bodyOf(box)
     for (const r of list) b.append(row(r, draft, touched, () => void drawSection(host, sec), sec))
     host.append(box)
@@ -138,7 +145,8 @@ function row(
     control = textField({
       label: r.label,
       value: r.value,
-      placeholder: r.kind === 'json' ? '["a", "b"]' : r.kind === 'url' ? 'http://…' : '',
+      placeholder: r.kind === 'secret' ? (r.set ? 'saved — type to replace it' : 'sk_…') : r.kind === 'json' ? '["a", "b"]' : r.kind === 'url' ? 'http://…' : '',
+      secret: r.kind === 'secret',
       note: r.note ?? undefined,
       onChange: set,
     })
@@ -146,13 +154,13 @@ function row(
   wrap.append(control)
 
   const meta = el('div', 'setting-meta')
-  const badge = el('span', `setting-source source-${r.source}`, SOURCE[r.source])
+  const badge = el('span', `setting-source source-${r.source}`, r.kind === 'secret' && !r.set ? 'not set' : SOURCE[r.source])
   meta.append(badge)
   if (r.env) meta.append(el('span', 'mono dim', r.env))
   if (r.source === 'ui') {
     // RESET means "back to what the deployment said" — named, so it is not a guess
     meta.append(button({
-      label: `Reset to ${r.fallback ? (r.fallback.length > 32 ? `${r.fallback.slice(0, 32)}…` : r.fallback) : 'the default'}`,
+      label: r.kind === 'secret' ? 'Forget it' : `Reset to ${r.fallback ? (r.fallback.length > 32 ? `${r.fallback.slice(0, 32)}…` : r.fallback) : 'the default'}`,
       icon: 'arrow-path',
       variant: 'ghost',
       onClick: async () => {
@@ -167,7 +175,7 @@ function row(
     }))
   }
   wrap.append(meta)
-  if (r.kind !== 'url' && r.kind !== 'string' && r.kind !== 'json' && r.note) {
+  if (r.kind !== 'url' && r.kind !== 'string' && r.kind !== 'json' && r.kind !== 'secret' && r.kind !== 'int' && r.note) {
     wrap.append(el('p', 'dim setting-note', r.note))
   }
   return wrap

@@ -19,11 +19,11 @@
 // debug: when the image generator is unreachable, the first question is whether the URL was typed
 // by a person last Tuesday or rendered by the chart this morning. `describe()` answers that.
 //
-// NO SECRETS HERE. Endpoints, images, runner choices. A credential belongs in a Kubernetes Secret
-// the chart mounts, never in a JSON file the UI can read back — the git credential already works
-// that way (gitrepo.mjs), and this follows it.
+// A SECRET IS WRITTEN AND NEVER READ BACK. Kind `secret` is kept out of settings.json, in a file of its
+// own that only this user can read (as the git credential is, gitrepo.mjs), and `describe()` says
+// whether there is one and where from, never what it is.
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 /**
@@ -70,6 +70,18 @@ export const SCHEMA = [
     key: 'osm.importImage', group: 'bake', kind: 'string', env: 'PIEDMONT_EDITOR_OSM_IMPORT_IMAGE', def: 'wiktorn/overpass-api:latest',
     label: 'OSM import image',
     note: 'The container an osm-import Job runs in: the Overpass instances\' own image, which carries curl, osmium and pyosmium. Pin the digest the instances run.',
+  },
+
+  /* ---- brand logos on the shop signs (bake/piedmont_bake/logos.py) ---- */
+  {
+    key: 'logos.key', group: 'logos', kind: 'secret', env: 'LOGO_DEV_SECRET_KEY', def: '', file: '.logo-dev-key',
+    label: 'logo.dev API key',
+    note: 'A secret key (sk_…) from logo.dev. Without one, bakes download no logos and signs keep their lettering. It stays on this server: it is never shown again.',
+  },
+  {
+    key: 'logos.max', group: 'logos', kind: 'int', env: 'PIEDMONT_LOGO_MAX', def: '50',
+    label: 'Most logos to download per map',
+    note: 'New ones only, the most common brands first; what any map has downloaded before is free. A logo costs 3 to 5 logo.dev credits.',
   },
 
   /* ---- splat training ----
@@ -139,6 +151,7 @@ const BY_KEY = new Map(SCHEMA.map((s) => [s.key, s]))
 export function invalid(spec, value) {
   if (value === null || value === undefined || value === '') return null // clearing is always allowed
   const v = String(value)
+  if (spec.kind === 'secret' && !/^[\x21-\x7e]{8,200}$/.test(v)) return `${spec.label} does not look like a key`
   if (spec.kind === 'url') {
     try {
       const u = new URL(v)
@@ -170,6 +183,7 @@ export class Settings {
     this.file = path.join(dataDir, 'settings.json')
     this.env = env
     this.saved = {}
+    this.dir = dataDir
     this.listeners = new Set()
   }
 
@@ -178,9 +192,13 @@ export class Settings {
       const doc = JSON.parse(await readFile(this.file, 'utf8'))
       // only keys the schema knows: a file edited by hand, or written by a newer build, must not
       // smuggle an unknown key into something that reads it
-      this.saved = Object.fromEntries(Object.entries(doc?.values ?? {}).filter(([k]) => BY_KEY.has(k)))
+      this.saved = Object.fromEntries(Object.entries(doc?.values ?? {}).filter(([k]) => BY_KEY.has(k) && BY_KEY.get(k).kind !== 'secret'))
     } catch {
       this.saved = {}
+    }
+    for (const s of SCHEMA) if (s.kind === 'secret') {
+      const v = (await readFile(path.join(this.dir, s.file), 'utf8').catch(() => '')).trim()
+      if (v) this.saved[s.key] = v
     }
     return this
   }
@@ -217,12 +235,13 @@ export class Settings {
     return SCHEMA.map((s) => ({
       key: s.key, group: s.group, kind: s.kind, label: s.label, note: s.note ?? null,
       options: s.options ?? null,
-      value: this.get(s.key),
+      value: s.kind === 'secret' ? '' : this.get(s.key),
+      ...(s.kind === 'secret' ? { set: !!this.get(s.key) } : {}),
       source: this.source(s.key),
       env: s.env ?? null,
       // what the setting would fall back to if the UI value were cleared — shown so "reset" is a
       // decision somebody can make knowing what they get
-      fallback: (s.env && this.env[s.env]) || s.def,
+      fallback: s.kind === 'secret' ? '' : (s.env && this.env[s.env]) || s.def,
     }))
   }
 
@@ -249,9 +268,14 @@ export class Settings {
       else this.saved[k] = String(v)
     }
     await mkdir(path.dirname(this.file), { recursive: true })
+    for (const s of SCHEMA) if (s.kind === 'secret' && s.key in patch) {
+      const f = path.join(this.dir, s.file)
+      if (this.saved[s.key]) { await writeFile(f, `${this.saved[s.key]}\n`, { mode: 0o600 }); await chmod(f, 0o600) } else await rm(f, { force: true })
+    }
+    const open = Object.fromEntries(Object.entries(this.saved).filter(([k]) => BY_KEY.get(k).kind !== 'secret'))
     // written then renamed, so a crash mid-write leaves the old file rather than half a new one
     const tmp = `${this.file}.tmp`
-    await writeFile(tmp, JSON.stringify({ values: this.saved, updated: new Date().toISOString() }, null, 2))
+    await writeFile(tmp, JSON.stringify({ values: open, updated: new Date().toISOString() }, null, 2))
     await rename(tmp, this.file)
 
     const changed = SCHEMA.map((s) => s.key).filter((k) => this.get(k) !== before[k])

@@ -248,7 +248,9 @@ export interface Config {
 export interface SettingRow {
   key: string
   group: string
-  kind: 'url' | 'string' | 'enum' | 'json' | 'bool' | 'int'
+  kind: 'url' | 'string' | 'enum' | 'json' | 'bool' | 'int' | 'secret'
+  /** a secret: is there one? Its value never comes */
+  set?: boolean
   label: string
   note: string | null
   options: string[] | null

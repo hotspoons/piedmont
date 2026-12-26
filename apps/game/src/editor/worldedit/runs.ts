@@ -13,6 +13,7 @@
 import { Dialog, button, confirm, el, toast } from '../../ui/shell'
 import { bodyOf, empty, group, readout, select } from '../../ui/controls'
 import { icon } from '../../ui/icons'
+import { buildSettingsGroup } from './settingspanel'
 import { api, type Run, type World } from './api'
 import { downloadBakeGroup } from './transfer'
 import { format as gameHash } from '../../url'
@@ -289,6 +290,9 @@ export class RunsPanel {
       if (world.baked) sb.append(note('Re-baking is quicker: the sources are cached.'))
     }
     host.append(sel)
+    // kept as it is between renders: this panel redraws every few seconds, and a half-typed key would go with it
+    if (!this.logos) { this.logos = el('div', 'settings-section'); buildSettingsGroup(this.logos, 'logos') }
+    host.append(this.logos)
 
     /* publish */
     const pub = group('Publish')
@@ -429,6 +433,7 @@ export class RunsPanel {
   }
 
   /** The shard fields a bake request carries from the control above (empty = the runner decides). */
+  private logos: HTMLElement | null = null
   private bakeOpts(world: World): { sharded?: boolean; maxShards?: number; maxSide?: number } {
     if (this.runner === 'local' || this.blocks === 0) return {}
     if (this.blocks === 1) return { sharded: false }

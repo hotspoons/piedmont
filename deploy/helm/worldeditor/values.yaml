@@ -132,6 +132,11 @@ publish:
   prefix: piedmont
   secretName: piedmont-r2
 
+# Brand logos on shop signs (logo.dev). Name a Secret holding LOGO_DEV_SECRET_KEY, or leave it empty and
+# type a key into the editor's Bake tab. Without a key no logo is ever downloaded.
+logos:
+  secretName: ""
+
 # THE SMALLEST ROLE THAT WORKS, and the reason it exists is that a person should be able to start a
 # bake without a kubeconfig. Namespaced, no secrets, no cluster scope, and the only thing it can
 # create is a Job. `pods/log` is `get` — that is the log the editor streams.
