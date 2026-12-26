@@ -172,6 +172,8 @@ export type TreeStyle = 'realistic' | 'cards' | 'lollipop'
 export interface ViewerUIOpts {
   /** the AA mode changed; MSAA needs a reload, the post-process ones do not */
   onAAChange?: (m: AAMode) => void
+  /** what the world is drawn with, and why it is not what was asked for */
+  drawer?: { why: string | null; get(): 'webgl' | 'webgpu'; set(v: 'webgl' | 'webgpu'): void }
   onSite: (slug: string) => void
   onSeason: (s: Season) => void
   onStyle: (s: Style) => void
@@ -551,6 +553,13 @@ export class ViewerUI {
         options: [{ value: 'auto', label: 'Auto' }, { value: 'full', label: 'Full' }, { value: 'simple', label: 'Simple' }],
         note: 'full: cars and buildings in windows, puddles and paint. simple: the sky alone, for a slower machine',
         onChange: (v) => this.o.settings!.update((d) => (d.reflections = v)),
+      }))
+      if (this.o.drawer) bodyOf(r).append(select<'webgl' | 'webgpu'>({
+        label: 'Renderer',
+        value: this.o.drawer.get(),
+        options: [{ value: 'webgl', label: 'WebGL' }, { value: 'webgpu', label: 'WebGPU' }],
+        note: this.o.drawer.why ? `WebGPU was asked for, but ${this.o.drawer.why}` : 'WebGPU: new, and lighter on the processor. Goes back to WebGL by itself if it fails. Reloads the page',
+        onChange: (v) => this.o.drawer!.set(v),
       }))
       bodyOf(r).append(
         select<AAMode>({

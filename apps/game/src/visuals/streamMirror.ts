@@ -12,12 +12,17 @@
 //
 // Glass and puddles write 1 + how much they reflect, and the pass gives them the difference between
 // the sky they were lit with and what stands there. On a surface that is half reflection the leavings
-// of that sum were a grey film. So a stream writes 1 - its reflectance instead, draws itself with no
+// of that sum were a grey film. So a stream goes the other way from 1 instead, draws itself with no
 // sky at all, and gets the whole of its reflection from the pass; at an edge the two mix as any colour
-// does. Drawn by any other camera, into the car's cube say, or with the pass off, it keeps its sky.
+// does. It goes a long way (STREAM_MARK): the soft edge of every leaf leaves some alpha between 0 and 1
+// behind, and when a stream's mark was in there too, trees glittered with sky (2026-12-26).
+// Drawn by any other camera, into the car's cube say, or with the pass off, it keeps its sky.
 import * as THREE from 'three'
 import * as T from '../tuning'
 import { WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_VERT_BODY, WATER_VERT_PARS, type WaterWaveUniforms } from '../world/waterShader'
+
+/** the frame's alpha on a stream is 1 - this * its reflectance: under 0 for any that shows */
+export const STREAM_MARK = 64
 
 /** the camera the reflection pass runs for, null while there is no pass; set each frame before the draw */
 export const streamMirror = { camera: null as THREE.Camera | null }
@@ -72,7 +77,7 @@ void main() {
   float a004 = min(k.x * k.x, exp2(-9.28 * ndv)) * k.x + k.y;
   float wet = 0.04 * (-1.04 * a004 + k.z) + 1.04 * a004 + k.w;
   float mirror = (share + (1.0 - share) * wet) * uOpacity * waterEdge();
-  gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - clamp(mirror, 0.0, 1.0));
+  gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - ${STREAM_MARK.toFixed(1)} * clamp(mirror, 0.0, 1.0));
 }`,
     transparent: true,
     depthWrite: false,

@@ -50,6 +50,20 @@ describe('a missile fired along the road under an overpass', () => {
     const { hits } = flyUnder(true)
     expect(hits.filter((h) => h.x >= 40 && h.x <= 60)).toEqual([])
   })
+  it('lights what is round it without adding a light to the scene', () => {
+    const { layer } = flyUnder(false)
+    const lights: THREE.Object3D[] = []
+    layer.group.traverse((o) => { if ((o as THREE.Light).isLight) lights.push(o) })
+    expect(lights).toEqual([]) // one more would rebuild every material's program
+    const fresh = new MissileLayer({ hitTest: () => null, groundAt: () => 0, onHit: () => {} }), seen: number[] = []
+    const sink = { add: (...a: number[]) => void seen.push(a[3]) }
+    fresh.fire(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, -1, 0), 0)
+    fresh.light(sink)
+    expect(seen).toEqual([])
+    for (let i = 0; i < 90; i++) { fresh.tick(1 / 60); fresh.light(sink) }
+    expect(seen.length).toBeGreaterThan(5)
+    expect(seen[0]).toBeGreaterThan(seen.at(-1)!)
+  })
   it('went off under the deck before (the control)', () => {
     const { hits } = flyUnder(false)
     expect(hits.length).toBe(1)

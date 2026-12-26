@@ -25,6 +25,7 @@
 import * as THREE from 'three'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import { CAR_PROBE_LOOKUP, carProbeCube, carProbeDepth, carProbeLens, carProbeOn, carProbeOrigin, carProbeProxy } from './carProbe'
+import { STREAM_MARK } from './streamMirror'
 
 export interface SSRSettings {
   /** 0 … 1 of the frame's resolution the march runs at */
@@ -88,9 +89,10 @@ void main() {
   // alpha here is "there is a reflection in this texel", for the composite to weigh by
   gl_FragColor = vec4(0.0);
   float mark = texture2D(tColor, vUv).a;
-  // under 1 it is a stream (streamMirror.ts), drawn with no sky of its own: what it is given is the whole reflection
-  bool stream = mark < 0.998;
-  if (abs(mark - 1.0) < 0.002) return;
+  // under 0 it is a stream (streamMirror.ts), drawn with no sky of its own: what it is given is the whole
+  // reflection. Between 0 and 1 is what a leaf's soft edge leaves, and no mirror
+  bool stream = mark < 0.0;
+  if (!stream && mark < 1.002) return;
   vec3 p0 = viewPosAt(vUv);
   if (p0.z > -0.1 || -p0.z > uFar * 0.9) return;
   // the flat it lies on, from the nearer neighbour each way so an edge does not bend it
@@ -196,8 +198,8 @@ uniform float uIntensity;
 
 void main() {
   vec4 base = texture2D(tColor, vUv);
-  float mirror = min(abs(base.a - 1.0), 1.0);
-  gl_FragColor = vec4(base.rgb, min(base.a, 1.0));
+  float mirror = base.a < 0.0 ? min((1.0 - base.a) / ${STREAM_MARK.toFixed(1)}, 1.0) : clamp(base.a - 1.0, 0.0, 1.0);
+  gl_FragColor = vec4(base.rgb, clamp(base.a, 0.0, 1.0));
   if (mirror <= 0.002) return;
   // the half-resolution texels round this pixel, those on the same surface only
   float z = viewZAt(vUv);

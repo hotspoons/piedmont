@@ -120,6 +120,11 @@ bake-fetch slug="all" *args:
 bake-export slug="all":
     cd bake && {{ py }} -m piedmont_bake export {{ slug }}
 
+# the GLSL to WGSL translator the WebGPU path loads (needs rustup target wasm32-unknown-unknown)
+gpu-wasm:
+    cd tools/glsl2wgsl && cargo build --release --target wasm32-unknown-unknown
+    cp tools/glsl2wgsl/target/wasm32-unknown-unknown/release/glsl2wgsl.wasm apps/game/public/gpu/
+
 # the known brands' logos for maps already baked; `just bake-logos all --dry-run` counts the cost first
 bake-logos slug="all" *args:
     cd bake && {{ py }} -m piedmont_bake logos {{ slug }} {{ args }}

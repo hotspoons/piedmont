@@ -53,6 +53,7 @@ export interface GameMenuHost {
     weather: Choice
     puddles: Flag
     reflections: Choice
+    renderer?: Choice
     perf: Flag
     aa: Choice
     detail: Choice
@@ -247,6 +248,7 @@ export class GameMenu {
     if (['display.perf', 'display.aa', 'display.detail'].some((id) => p.allows(id))) sec('Rendering')
     if (p.allows('display.detail')) items.push(choice('Detail', d.detail, 'how much geometry traffic, your car and props draw with — resets the LOD knobs in F6'))
     if (p.allows('display.detail')) items.push(choice('Reflections', d.reflections, 'full: cars and buildings in windows, puddles and paint. simple: the sky, for a slower machine'))
+    if (p.allows('display.detail') && d.renderer) items.push(choice('Renderer', d.renderer, 'WebGPU: new, and lighter on the processor. Goes back to WebGL by itself if it fails. Reloads the page'))
     if (p.allows('display.aa')) items.push(choice('Anti-aliasing', d.aa, 'MSAA reloads the page'))
     if (p.allows('display.perf')) items.push(flag('Performance stats', d.perf, 'F7 — frame rate, p95/p99, draw calls, heap'))
     if (['display.theme', 'display.interface', 'display.units'].some((id) => p.allows(id))) sec('Interface')

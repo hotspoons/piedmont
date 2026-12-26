@@ -315,7 +315,9 @@ export class FloodLamps {
     this.n++
     // a beam in the light grid (lightgrid.ts), falling off as light does. FAKE_LAMPS is its strength;
     // 1200 puts a dipped beam's pool about as bright on the road ahead as the old flat one was
-    const k = T.FAKE_LAMPS * 1200
+    // A tail lamp is there to be seen, not to see by: a tenth of a headlamp's light and less, thrown wide.
+    // Given a headlamp's strength it floodlit the road behind every car
+    const k = T.FAKE_LAMPS * (g < r * 0.5 ? 220 : 1200)
     lightGrid.add(pos.x, pos.y, pos.z, r * k, g * k, b * k, range, { x: dir.x * 0.9994, y: -0.035, z: dir.z * 0.9994 }, Math.cos(angle * 0.35), Math.cos(angle))
   }
 

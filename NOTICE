@@ -54,6 +54,14 @@ Copyright (c) 2017 tuxalin
   baker writes at build time. The MIT notice travels in that file's header and is
   restated in CREDITS.md.
 
+naga — https://github.com/gfx-rs/wgpu — MIT or Apache-2.0
+pp-rs — https://github.com/Kangz/glslpp-rs — BSD-3-Clause
+Copyright (c) 2020, Corentin Wallez
+
+  Both are compiled, unmodified, into apps/game/public/gpu/glsl2wgsl.wasm, which turns the
+  game's shaders into WebGPU's language (tools/glsl2wgsl, our own code around them). The
+  licence texts ship beside the binary in that directory.
+
 Third-party data and models carry their own terms and are credited in the
 viewer's attribution panel (apps/game/src/attribution.ts) — OpenStreetMap
 (ODbL), Macrostrat (CC BY 4.0), USGS 3DEP, USDA NAIP, LANDFIRE, the Yale Bright
