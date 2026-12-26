@@ -33,32 +33,39 @@ FALL_M = (0.35, 9.0)
 LEVEL_M, FRONT_SLOPE, END_SLOPE = 5.0, 0.12, 0.5
 WALL_M = 1.5
 REACH_M = 45.0
-#: a public road keeps its own ground this far past its edge, and has it back by degrees over the next `FADE_M`
-ROAD_CLEAR_M, FADE_M = 5.0, 10.0
-RULES = "5"
+#: a public road keeps its own ground this far past its edge, and so does a pad already laid; from there the
+#: ground may be moved by `GIVE` of the distance
+ROAD_CLEAR_M, GIVE = 3.0, 0.7
+#: a lot was graded where there is a lot: a mapped car park or an aisle of one this near
+LOT_M = 40.0
+RULES = "6"
 
 
 def rows_of_shops(feats: list, frame) -> list:
     """Footprints, in projected metres, of the long low buildings the map puts a shop, an office or a restaurant in."""
-    from shapely.geometry import Point, Polygon
+    from shapely.geometry import LineString, Point, Polygon
     from shapely.strtree import STRtree
 
     def trade(t: dict) -> bool:
         return bool(t.get("shop") or t.get("office") or t.get("craft") or t.get("amenity") in ("restaurant", "fast_food", "cafe", "bank", "pharmacy", "bar", "pub"))
 
-    polys, tags, pts = [], [], []
+    polys, tags, pts, lots = [], [], [], []
     for f in feats:
         t, g = f["properties"], f["geometry"]
         if g["type"] == "Point" and trade(t):
             pts.append(Point(*frame.from_wgs(*g["coordinates"][:2])))
+        elif g["type"] == "LineString" and t.get("service") == "parking_aisle":
+            lots.append(LineString([frame.from_wgs(*c[:2]) for c in g["coordinates"]]))
+        elif g["type"] == "Polygon" and t.get("amenity") == "parking" and t.get("parking") in (None, "surface"):
+            lots.append(Polygon([frame.from_wgs(*c[:2]) for c in g["coordinates"][0]]))
         elif g["type"] == "Polygon" and t.get("building") and t["building"] not in HOUSES:
             p = Polygon([frame.from_wgs(*c[:2]) for c in g["coordinates"][0]])
             if p.is_valid and p.area > 20:
                 polys.append(p)
                 tags.append(t)
-    if not polys:
+    if not polys or not lots:
         return []
-    shops, near = STRtree(pts) if pts else None, STRtree(polys)
+    shops, near, cars = STRtree(pts) if pts else None, STRtree(polys), STRtree(lots)
     out = []
     for i, (p, t) in enumerate(zip(polys, tags)):
         if not AREA_M2[0] < p.area < AREA_M2[1] or _num(t.get("building:levels"), 1) > 2:
@@ -67,6 +74,8 @@ def rows_of_shops(feats: list, frame) -> list:
         if w < LONG_M or not DEEP_M[0] <= d <= DEEP_M[1] or w / d < RATIO or p.area < FULL * w * d:
             continue
         if not (t["building"] in ("retail", "commercial") or trade(t) or (shops is not None and len(shops.query(p, "contains")))):
+            continue
+        if not len(cars.query(p, "dwithin", LOT_M)):
             continue
         # a wall shared with a neighbour its own size is a street in a town, which climbs its hill; an annex is not
         if any(j != i and polys[j].distance(p) < 0.5 and polys[j].area > 0.5 * p.area for j in near.query(p.buffer(1.0))):
@@ -100,10 +109,10 @@ def allowed(along: np.ndarray, across: np.ndarray, wall: bool = True) -> np.ndar
     return up + FRONT_SLOPE * c
 
 
-def level_pad(z: np.ndarray, x: np.ndarray, y: np.ndarray, poly, keep: np.ndarray) -> tuple[np.ndarray, dict] | None:
+def level_pad(z: np.ndarray, x: np.ndarray, y: np.ndarray, poly, give: np.ndarray) -> tuple[np.ndarray, dict] | None:
     """The ground round one row with its pad in it, and where its walls stand; None where there is nothing to do.
 
-    `z`, `x`, `y` are a block of cells; `keep` is 0 where the ground is a road's and 1 where it may be moved.
+    `z`, `x`, `y` are a block of cells; `give` is how many metres each may be moved: none on a road.
     """
     c, u, L, D = _sides(poly)
     s, v = (x - c[0]) * u[0] + (y - c[1]) * u[1], -(x - c[0]) * u[1] + (y - c[1]) * u[0]
@@ -120,8 +129,8 @@ def level_pad(z: np.ndarray, x: np.ndarray, y: np.ndarray, poly, keep: np.ndarra
     # a fill has no wall: it goes down as a bank
     down = allowed(along, across, wall=False)
     g = np.clip(z, level - down, level + room)
-    fade = np.clip((REACH_M - np.maximum(along, across)) / 12.0, 0, 1) * keep
-    out = np.where(np.isfinite(z), z + (g - z) * fade, z)
+    fade = np.clip((REACH_M - np.maximum(along, across)) / 12.0, 0, 1)
+    out = np.where(np.isfinite(z), z + np.clip((g - z) * fade, -give, give), z)
     walls = []
     for e in (-1, 1):
         t = np.arange(-D / 2 - LEVEL_M, D / 2 + LEVEL_M + 0.1, 2.0)
@@ -166,7 +175,7 @@ def earth(site_dir: Path) -> Path:
     ways += [(LineString([c[:2] for c in b["geometry"]["coordinates"]]), HALF_M.get(b.get("highway"), 5.0)) for b in sp.get("siblings") or [] if len(b["geometry"]["coordinates"]) > 1]
     tree = STRtree([w for w, _ in ways])
     tmp = site_dir / f"dem_graded.{os.getpid()}.part.tif"
-    pads = []
+    pads, laid = [], []
     with rasterio.open(src) as ds:
         prof = {"driver": "GTiff", "dtype": ds.dtypes[0], "count": 1, "width": ds.width, "height": ds.height, "crs": ds.crs, "transform": ds.transform, "nodata": ds.nodata,
                 "tiled": True, "blockxsize": 512, "blockysize": 512, "compress": "deflate", "BIGTIFF": "IF_SAFER"}
@@ -187,15 +196,20 @@ def earth(site_dir: Path) -> Path:
                 raw = dst.read(1, window=w)
                 z = np.where((raw == ds.nodata) | (raw < -9000), np.nan, raw).astype(float)
                 x, y = np.meshgrid(T.c + (np.arange(c0, c1) + 0.5) * T.a, T.f + (np.arange(r0, r1) + 0.5) * T.e)
-                keep = np.ones(z.shape)
+                give = np.full(z.shape, 99.0)
+                at = points(x, y)
                 for k in tree.query(box(*b)):
                     line, half = ways[k]
-                    keep = np.minimum(keep, np.clip((distance(points(x, y), line) - half - ROAD_CLEAR_M) / FADE_M, 0, 1))
-                made = level_pad(z, x, y, p, keep)
+                    give = np.minimum(give, GIVE * np.maximum(0, distance(at, line) - half - ROAD_CLEAR_M))
+                for q in laid:
+                    if q.distance(p) < 2 * REACH_M:
+                        give = np.minimum(give, GIVE * np.maximum(0, distance(at, q) - LEVEL_M))
+                made = level_pad(z, x, y, p, give)
                 if not made:
                     continue
                 dst.write(np.where(np.isfinite(z), made[0], raw).astype(raw.dtype), 1, window=w)
                 pads.append(made[1])
+                laid.append(p)
             dst.build_overviews([2, 4, 8, 16], rasterio.enums.Resampling.average)
     tmp.replace(out)
     (site_dir / "pads.json").write_text(json.dumps(pads))

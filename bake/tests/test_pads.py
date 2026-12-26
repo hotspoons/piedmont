@@ -10,7 +10,7 @@ ROW = box(-40, -12, 40, 12)
 
 def test_a_five_metre_fall_becomes_one_floor():
     z = 50 + X * 0.06
-    g, facts = pads.level_pad(z, X, Y, ROW, np.ones(z.shape))
+    g, facts = pads.level_pad(z, X, Y, ROW, np.full(z.shape, 99.0))
     near = (np.abs(X) < 44) & (np.abs(Y) < 16)
     assert np.ptp(z[near]) > 5 and np.ptp(g[near]) < 0.01
     assert abs(facts["level"] - 50) < 0.1
@@ -28,13 +28,13 @@ def test_a_five_metre_fall_becomes_one_floor():
 
 def test_level_ground_and_a_hillside_are_left_alone():
     for k in (0.001, 0.3):
-        assert pads.level_pad(50 + X * k, X, Y, ROW, np.ones(X.shape)) is None
+        assert pads.level_pad(50 + X * k, X, Y, ROW, np.full(X.shape, 99.0)) is None
 
 
 def test_a_road_keeps_its_own_ground():
     z = 50 + X * 0.06
-    keep = np.where(Y < -20, 0.0, 1.0)
-    g, _ = pads.level_pad(z, X, Y, ROW, keep)
+    give = np.where(Y < -20, 0.0, 99.0)
+    g, _ = pads.level_pad(z, X, Y, ROW, give)
     assert np.array_equal(g[Y < -20], z[Y < -20])
 
 
@@ -50,7 +50,9 @@ def poly(p: Polygon, **t):
 
 def test_which_buildings_are_rows_of_shops():
     shop = {"geometry": {"type": "Point", "coordinates": [0, 0]}, "properties": {"shop": "books"}}
-    n = lambda *f: len(pads.rows_of_shops(list(f), Flat))
+    aisle = {"geometry": {"type": "LineString", "coordinates": [[-30, -30], [30, -30]]}, "properties": {"service": "parking_aisle"}}
+    n = lambda *f: len(pads.rows_of_shops([*f, aisle], Flat))
+    assert len(pads.rows_of_shops([poly(ROW), shop], Flat)) == 0  # no lot, nobody graded one
     assert n(poly(ROW), shop) == 1 and n(poly(ROW, building="retail")) == 1
     assert n(poly(ROW)) == 0 and n(poly(ROW, building="house"), shop) == 0
     assert n(poly(box(-15, -12, 15, 12)), shop) == 0  # as deep as it is long
