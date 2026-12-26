@@ -33,6 +33,30 @@ export const csmUniforms = {
   uCsmParams: { value: params },
 }
 
+/** where the sun's height stops counting, for a shadow's length */
+export const LOW_SUN = 0.07
+/** metres from the eye to half way out on the cloud shade's square; the horizon is its edge */
+export const SHADE_HALF = 7000
+/**
+ * What the clouds leave of the sun (visuals/clouds.ts draws it): x how much comes through, y how high in km the
+ * cloud that stops it stands. One texture unit in every lit material; the ground uses 15 of the 16 with it.
+ */
+export const cloudShade = new THREE.WebGLRenderTarget(320, 320, { type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+{
+  // three deep-clones a built-in material's uniforms: every one has to hold this very texture (see ssgi.ts)
+  const tex = cloudShade.texture
+  tex.isRenderTargetTexture = false
+  tex.clone = () => tex
+  tex.version = 0
+}
+export const cloudShadeUniforms = {
+  uCloudShade: { value: cloudShade.texture },
+  /** xy the middle of the square in the world, z the ground's height, w 1 when there is cloud */
+  uCloudShadeAt: { value: new Float32Array(4) },
+  /** metres a shadow falls away for each metre of height, x and z */
+  uCloudShadeSun: { value: new Float32Array(2) },
+}
+
 /** Needs `precision highp sampler2DShadow` (three's prefix has it). World space throughout. */
 export const CSM_PARS = /* glsl */ `
 #ifndef CSM_PARS
@@ -40,6 +64,17 @@ export const CSM_PARS = /* glsl */ `
 uniform mat4 uCsmMat[ ${CASCADES} ];
 uniform vec4 uCsmInfo[ ${CASCADES} ];
 uniform vec4 uCsmParams;
+uniform highp sampler2D uCloudShade;
+uniform vec4 uCloudShadeAt;
+uniform vec2 uCloudShadeSun;
+// how much of the sun the clouds let through to here; all of it above them
+float cloudSun( vec3 wp ) {
+	if ( uCloudShadeAt.w < 0.5 ) return 1.0;
+	float up = wp.y - uCloudShadeAt.z;
+	vec2 d = wp.xz - uCloudShadeSun * up - uCloudShadeAt.xy;
+	vec2 s = textureLod( uCloudShade, d / ( length( d ) + ${SHADE_HALF.toFixed(1)} ) * 0.5 + 0.5, 0.0 ).rg;
+	return mix( s.x, 1.0, smoothstep( -0.3, 0.3, up * 0.001 - s.y ) );
+}
 // a 5x5 tent from nine bilinear taps (Castano, "Shadow Mapping Summary"): smooth, and with no
 // noise in it, because there is no temporal filter here to hide any
 float csmTent( sampler2DShadow map, vec2 uv, float z, float tile ) {
@@ -87,8 +122,9 @@ float csmTap( sampler2DShadow map, int c, vec3 wp, vec3 n, vec3 l ) {
 	#endif
 }
 float csmSun( sampler2DShadow map, vec3 wp, vec3 n, vec3 l ) {
+	float cloud = cloudSun( wp );
 	int count = int( uCsmParams.x );
-	if ( count == 0 ) return 1.0;
+	if ( count == 0 ) return cloud;
 	for ( int c = 0; c < ${CASCADES}; c ++ ) {
 		if ( c >= count ) break;
 		vec3 p;
@@ -101,9 +137,9 @@ float csmSun( sampler2DShadow map, vec3 wp, vec3 n, vec3 l ) {
 			if ( c + 1 < count && csmInside( c + 1, wp, q ) > 0.0 ) next = csmTap( map, c + 1, wp, n, l );
 			s = mix( next, s, inside );
 		}
-		return mix( 1.0, s, uCsmParams.y );
+		return mix( 1.0, s, uCsmParams.y ) * cloud;
 	}
-	return 1.0;
+	return cloud;
 }
 #endif
 `
@@ -122,7 +158,7 @@ export function installCascadeChunks(): void {
     // world had streamed in, and the buildings had never been in a shadow at all
     'directLight.visible ? csmSun( directionalShadowMap[ i ], ( ( vec4( geometryPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz, ( vec4( nonPerturbedNormal, 0.0 ) * viewMatrix ).xyz, ( vec4( directLight.direction, 0.0 ) * viewMatrix ).xyz )')
   const lib = THREE.ShaderLib as unknown as Record<string, { uniforms?: Record<string, unknown> }>
-  for (const k of Object.keys(lib)) if (lib[k]?.uniforms) Object.assign(lib[k].uniforms!, csmUniforms)
+  for (const k of Object.keys(lib)) if (lib[k]?.uniforms) Object.assign(lib[k].uniforms!, csmUniforms, cloudShadeUniforms)
 }
 
 export interface CascadeSettings {

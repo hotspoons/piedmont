@@ -11,11 +11,12 @@
 //     lit += albedo * gridDiffuse(worldPos, worldNormal);                // every lamp that reaches it
 //     lit += albedo * sceneThrough(viewDirToEye, worldNormal, vis);      // light through a leaf
 import * as THREE from 'three'
-import { CSM_PARS, csmUniforms } from './csm'
+import { CSM_PARS, cloudShadeUniforms, csmUniforms } from './csm'
 import { LIGHT_GRID_PARS, lightGridUniforms } from './lightgrid'
 
 export const sceneLightUniforms = {
   ...csmUniforms,
+  ...cloudShadeUniforms,
   ...lightGridUniforms,
   uSlShadowMap: { value: null as THREE.Texture | null },
   /** 1 once the sun has a shadow map to read */
@@ -43,7 +44,7 @@ ${CSM_PARS}
 ${LIGHT_GRID_PARS}
 // 0 in the sun's shadow, 1 in the sun
 float sunVisibility( vec3 worldPos, vec3 worldNormal ) {
-	return uSlShadowOn > 0.5 ? csmSun( uSlShadowMap, worldPos, worldNormal, uSlSunDir ) : 1.0;
+	return uSlShadowOn > 0.5 ? csmSun( uSlShadowMap, worldPos, worldNormal, uSlSunDir ) : cloudSun( worldPos );
 }
 vec3 sceneAmbient( vec3 n ) {
 	return n.y > 0.0 ? mix( uSlSide, uSlSky, n.y ) : mix( uSlSide, uSlGround, - n.y );

@@ -104,6 +104,8 @@ const FRAG = /* glsl */ `
   uniform vec3 uCloudSky;
   uniform vec3 uGround;
   uniform float uCapture;
+  uniform sampler2D uAround;   // the clouds all round (clouds.ts), for a camera that has none of its own
+  uniform float uAroundOn;
   varying vec3 vDir;
 
   vec3 tableSky(vec3 d) {
@@ -265,6 +267,10 @@ const FRAG = /* glsl */ `
       float gain = mix(0.55, 1.05, uCumulusAmt);
       sky = mix(sky, cloudCol, cloud * (1.0 - far * 0.5) * gain * uCloud);
     }
+    if (uAroundOn > 0.5 && d.y > 0.0) {
+      vec4 c = textureLod(uAround, vec2(atan(d.z, d.x) / PI2 + 0.5, sqrt(asin(min(d.y, 1.0)) / (0.5 * PI))), 0.0);
+      sky = sky * (1.0 - c.a) + c.rgb;
+    }
     if (uCapture > 0.5) {
       // what fills a shadow has been round the houses first: off lit walls, grass and cloud. The
       // capture sees only the dome, so by day it is taken half way to its own grey
@@ -306,6 +312,8 @@ export class Sky {
     uCloudSky: { value: new THREE.Color(0.3, 0.3, 0.3) },
     uGround: { value: new THREE.Color(0.1, 0.1, 0.08) },
     uCapture: { value: 0 },
+    uAround: { value: null as THREE.Texture | null },
+    uAroundOn: { value: 0 },
   }
   private readonly tableData = new Uint16Array(SKY_W * SKY_H * 4)
 
@@ -368,8 +376,9 @@ export class Sky {
   }
 
   /** the environment capture wants the ground below the horizon and no sun disc */
-  capture(on: boolean) {
+  capture(on: boolean, clouds = false) {
     this.u.uCapture.value = on ? 1 : 0
+    this.u.uAroundOn.value = on && clouds ? 1 : 0
   }
 
   tick(seconds: number) {

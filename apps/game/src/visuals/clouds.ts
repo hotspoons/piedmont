@@ -16,12 +16,16 @@
 // out how much of the cloud is nearer than a wall from the two distances the trace keeps.
 //
 // The hook is `scene.onBeforeRender`: it runs before three has started on a frame, whoever asked for it.
-// A mirror's or a probe's camera gets no cloud yet (WEATHER.md, "what is left").
+// A mirror's, a probe's and the environment's camera get a small panorama instead, on the dome (sky.ts).
+//
+// What the clouds do to the light on the ground is a second small picture, the shade, which the sun's own
+// shadow lookup reads (csm.ts): so whatever knows the shadow of a tree knows the shadow of a cloud.
 import * as THREE from 'three'
 import { FAR_PLANE_GLSL } from '@apex/engine/render/depth'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import { sceneSize } from './scenesize'
 import { drift, type Air, type CloudKind } from '../weather/state'
+import { LOW_SUN, SHADE_HALF, cloudShade, cloudShadeUniforms } from './csm'
 import { DETAIL_M, DETAIL_N, FIELD_M, FIELD_N, SHAPE_M, SHAPE_N } from '../weather/noise'
 
 export interface CloudSettings {
@@ -49,6 +53,8 @@ export interface SkyUniforms {
   uZenith: THREE.IUniform
   uHorizon: THREE.IUniform
   uSunDir: THREE.IUniform
+  uAround: THREE.IUniform
+  uAroundOn: THREE.IUniform
 }
 
 const VERT = /* glsl */ `
@@ -56,7 +62,8 @@ varying vec2 vUv;
 void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }
 `
 
-const TRACE = /* glsl */ `
+/** where cloud is and how thick: shared by the trace, the panorama and the shade */
+const SHAPES = /* glsl */ `
 #include <common>
 precision highp sampler3D;
 uniform sampler3D tShape;
@@ -67,38 +74,8 @@ uniform vec4 uSheet;
 uniform float uGround;
 uniform vec2 uWind;        // metres the air has moved
 uniform float uRise;       // metres the lumps have climbed through the cloud
-uniform vec3 uEye;
-uniform mat3 uTurn;        // view to world
-uniform vec2 uLens;        // 1 / projection[0][0], 1 / projection[1][1]
-uniform vec2 uHalf;        // the built-up picture, texels
-uniform vec2 uOffset;      // which texel of each two by two this frame brings
-uniform float uFrame;
-uniform int uSteps;
-uniform int uLightSteps;
-uniform vec3 uLightDir;
-uniform vec3 uSun;
-uniform vec3 uSky;
-uniform vec3 uBounce;
-uniform float uAirKm;      // distance that takes 63 % of a cloud's own light
-uniform sampler2D uTable;
-uniform float uTableMix;
-uniform vec3 uZenith;
-uniform vec3 uHorizon;
-uniform vec3 uSunDir;
-layout( location = 1 ) out highp vec2 outFar;   // km: where it stands on average, and where it starts
-
 #define EARTH2 1.27e7
 #define REACH 65000.0
-
-float ign( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) ); }
-
-vec3 skyAt( vec3 d ) {
-	float up = clamp( d.y, 0.0, 1.0 );
-	vec3 painted = mix( uHorizon, uZenith, sqrt( up ) );
-	vec2 a = normalize( d.xz + vec2( 1e-6, 0.0 ) ), s = normalize( uSunDir.xz + vec2( 1e-6, 0.0 ) );
-	vec2 at = vec2( acos( clamp( dot( a, s ), -1.0, 1.0 ) ) / PI, sqrt( asin( up ) / ( 0.5 * PI ) ) );
-	return mix( painted, textureLod( uTable, ( at * vec2( 47.0, 31.0 ) + 0.5 ) / vec2( 48.0, 32.0 ), 0.0 ).rgb, uTableMix );
-}
 
 // p.xz in the world, p.y metres above the ground. What stands here before the edges are cut, each 0 at
 // the rim and 1 in the core, over hundreds of metres: x the heap, y the sheet, z how far up the heap
@@ -158,15 +135,58 @@ float density( vec3 p, vec3 b, int look ) {
 	}
 	return s;
 }
+`
+
+const TRACE = /* glsl */ `
+${SHAPES}
+uniform vec3 uEye;
+#ifdef PANORAMA
+varying vec2 vUv;
+#else
+uniform mat3 uTurn;        // view to world
+uniform vec2 uLens;        // 1 / projection[0][0], 1 / projection[1][1]
+uniform vec2 uHalf;        // the built-up picture, texels
+uniform vec2 uOffset;      // which texel of each two by two this frame brings
+layout( location = 1 ) out highp vec2 outFar;   // km: where it stands on average, and where it starts
+#endif
+uniform float uFrame;
+uniform int uSteps;
+uniform int uLightSteps;
+uniform vec3 uLightDir;
+uniform vec3 uSun;
+uniform vec3 uSky;
+uniform vec3 uBounce;
+uniform float uAirKm;      // distance that takes 63 % of a cloud's own light
+uniform sampler2D uTable;
+uniform float uTableMix;
+uniform vec3 uZenith;
+uniform vec3 uHorizon;
+uniform vec3 uSunDir;
+
+float ign( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) ); }
+
+vec3 skyAt( vec3 d ) {
+	float up = clamp( d.y, 0.0, 1.0 );
+	vec3 painted = mix( uHorizon, uZenith, sqrt( up ) );
+	vec2 a = normalize( d.xz + vec2( 1e-6, 0.0 ) ), s = normalize( uSunDir.xz + vec2( 1e-6, 0.0 ) );
+	vec2 at = vec2( acos( clamp( dot( a, s ), -1.0, 1.0 ) ) / PI, sqrt( asin( up ) / ( 0.5 * PI ) ) );
+	return mix( painted, textureLod( uTable, ( at * vec2( 47.0, 31.0 ) + 0.5 ) / vec2( 48.0, 32.0 ), 0.0 ).rgb, uTableMix );
+}
 
 // scattering toward the eye against that of a cloud that scatters evenly (1)
 float lobe( float c, float g ) { return ( 1.0 - g * g ) / pow( 1.0 + g * g - 2.0 * g * c, 1.5 ); }
 
 void main() {
+	gl_FragColor = vec4( 0.0 );
+	#ifdef PANORAMA
+	// all round, and up from the horizon to straight overhead, the horizon with the more of the texels
+	float over = vUv.y * vUv.y * 0.5 * PI, round = ( vUv.x * 2.0 - 1.0 ) * PI;
+	vec3 d = vec3( cos( over ) * cos( round ), sin( over ), cos( over ) * sin( round ) );
+	#else
 	vec2 at = ( floor( gl_FragCoord.xy ) * 2.0 + uOffset + 0.5 ) / uHalf;
 	vec3 d = normalize( uTurn * vec3( ( at * 2.0 - 1.0 ) * uLens, -1.0 ) );
-	gl_FragColor = vec4( 0.0 );
 	outFar = vec2( 0.0 );
+	#endif
 
 	float lo = 1e9, hi = -1e9;
 	if ( uHeap.z > 0.0 ) { lo = uHeap.x; hi = uHeap.y; }
@@ -227,6 +247,8 @@ void main() {
 				if ( lb.x + lb.y > 0.0 ) tau += density( l, lb, 0 ) * du;
 				u += du; du *= 2.0;
 			}
+			// a low sun comes the long way through a sheet, farther than those steps reach
+			if ( ( found & 1 ) == 1 && b.y > 0.0 ) tau += 0.5 * uSheet.w * uSheet.z * max( 0.0, uSheet.y - p.y - uLightDir.y * u ) / max( uLightDir.y, 0.05 );
 			vec4 e = exp( -tau * vec4( 1.0, 0.45, 0.2, 0.08 ) );
 			// light has not yet come round from the sides at a thin edge facing it (Schneider's "powder")
 			float powder = 1.0 - 0.22 * exp( -tau * 2.0 - s * 90.0 ) * clamp( 0.5 - cosSun, 0.0, 1.0 );
@@ -256,7 +278,42 @@ void main() {
 	air = max( air, smoothstep( REACH * 0.6, REACH * 0.95, mean ) );
 	light = mix( light, skyAt( d ) * hide, air );
 	gl_FragColor = vec4( light, hide );
+	#ifndef PANORAMA
 	outFar = vec2( mean, start ) * 0.001;
+	#endif
+}
+`
+
+/**
+ * How much sun comes through to the ground: x that, y how high (km) what stops it stands. The map is laid on
+ * the ground round the eye, fine near it and coarse away, so one small square reaches the horizon.
+ */
+const SHADE = /* glsl */ `
+${SHAPES}
+uniform vec3 uLightDir;
+uniform vec4 uShadeAt;     // xz of the middle, -, metres at half way out
+varying vec2 vUv;
+void main() {
+	vec2 e = vUv * 2.0 - 1.0;
+	float out_ = min( length( e ), 0.985 );
+	vec2 at = uShadeAt.xy + normalize( e + 1e-6 ) * uShadeAt.w * out_ / ( 1.0 - out_ );
+	vec3 l = vec3( uLightDir.x, max( uLightDir.y, ${LOW_SUN} ), uLightDir.z );
+	float lo = 1e9, hi = -1e9;
+	if ( uHeap.z > 0.0 ) { lo = uHeap.x; hi = uHeap.y; }
+	if ( uSheet.z > 0.0 ) { lo = min( lo, uSheet.x ); hi = max( hi, uSheet.y ); }
+	gl_FragColor = vec4( 1.0, 0.0, 0.0, 1.0 );
+	if ( hi <= lo ) return;
+	float tau = 0.0, high = 0.0, dy = ( hi - lo ) / 12.0;
+	for ( int i = 0; i < 12; i ++ ) {
+		float y = lo + ( float( i ) + 0.5 ) * dy;
+		vec3 p = vec3( at.x + l.x / l.y * y, y, at.y + l.z / l.y * y );
+		vec3 b = body( p );
+		if ( b.x + b.y <= 0.0 ) continue;
+		float s = density( p, b, 0 ) * dy / l.y;
+		tau += s; high += s * y;
+	}
+	// what cloud scatters it throws mostly onward: the light under a thin one is still the sun's
+	gl_FragColor = vec4( exp( -0.6 * tau ), high / max( tau, 1e-4 ) * 0.001, 0.0, 1.0 );
 }
 `
 
@@ -346,6 +403,8 @@ void main() {
 
 const target = (count: number) => new THREE.WebGLRenderTarget(4, 4, { count, type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
 const plain = (o: THREE.ShaderMaterialParameters) => new THREE.ShaderMaterial({ vertexShader: VERT, depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...o })
+/** the panorama's size, and how many frames it takes to go round */
+const PANO_W = 256, PANO_H = 96, STRIPS = 8
 /** which texel of the two by two each of four frames brings: opposite corners first */
 const ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]]
 
@@ -386,6 +445,7 @@ export class Clouds {
     tOld: { value: null as THREE.Texture | null },
     uBefore: { value: new THREE.Matrix4() },
     uMoved: { value: new THREE.Vector2() },
+    uShadeAt: { value: new THREE.Vector4(0, 0, 0, SHADE_HALF) },
     uKeep: { value: 0 },
   }
   /** what the sky quad and the veil read */
@@ -397,8 +457,14 @@ export class Clouds {
   /** open to a probe, which tunes the shader in the page */
   readonly trace: THREE.ShaderMaterial
   private readonly resolve: THREE.ShaderMaterial
+  private readonly shade: THREE.ShaderMaterial
+  private readonly round: THREE.ShaderMaterial
+  /** the clouds all round the eye, for whoever is not the main camera: mirrors, probes, the sky's light */
+  private readonly panorama = target(1)
+  private strip = -1
   private readonly quad: FullScreenQuad
   private readonly speed = new THREE.Vector2()
+  private readonly shadeWind = new THREE.Vector2()
   private readonly lastEye = new THREE.Vector3()
   private readonly lastTurn = new THREE.Matrix4()
   private frame = 0
@@ -411,6 +477,12 @@ export class Clouds {
     this.traced.textures[1].format = THREE.RGFormat
     this.trace = plain({ name: 'cloud-trace', uniforms: { ...this.u, uTable: sky.uTable, uTableMix: sky.uTableMix, uZenith: sky.uZenith, uHorizon: sky.uHorizon, uSunDir: sky.uSunDir }, fragmentShader: TRACE })
     this.resolve = plain({ name: 'cloud-resolve', uniforms: this.u, fragmentShader: RESOLVE })
+    this.shade = plain({ name: 'cloud-shade', uniforms: this.u, fragmentShader: SHADE })
+    // the same trace with its own, fewer steps
+    this.round = plain({ name: 'cloud-round', defines: { PANORAMA: 1 }, uniforms: { ...this.trace.uniforms, uSteps: { value: 28 }, uLightSteps: { value: 3 } }, fragmentShader: TRACE })
+    this.panorama.setSize(PANO_W, PANO_H)
+    this.panorama.texture.wrapS = THREE.RepeatWrapping
+    sky.uAround.value = this.panorama.texture
     this.quad = new FullScreenQuad(this.trace)
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
       name: 'cloud-sky',
@@ -428,8 +500,11 @@ export class Clouds {
     this.mesh.visible = false
     scene.add(this.mesh)
     scene.onBeforeRender = (renderer, _s, seen) => {
-      this.mesh.visible = this.on && this.ready && seen === camera
+      const there = this.on && this.ready
+      this.mesh.visible = there && seen === camera
       if (this.mesh.visible) this.draw(renderer as THREE.WebGLRenderer, camera)
+      // everybody else gets the panorama, on the dome itself
+      sky.uAroundOn.value = there && seen !== camera && this.strip >= 0 ? 1 : 0
     }
   }
 
@@ -492,6 +567,27 @@ export class Clouds {
     w.addScaledVector(this.speed, dt)
     w.set(w.x % FIELD_M, w.y % FIELD_M)
     this.u.uRise.value = (this.u.uRise.value + dt * 0.8) % SHAPE_M
+    this.tellShade()
+  }
+
+  /** the shade's place under the sun and the wind, for every lit material (csm.ts) */
+  private tellShade() {
+    const at = cloudShadeUniforms.uCloudShadeAt.value, sun = cloudShadeUniforms.uCloudShadeSun.value
+    const c = this.u.uShadeAt.value, w = this.u.uWind.value, l = this.u.uLightDir.value
+    // the wind's offset starts over where the noise repeats
+    const over = (v: number) => v - FIELD_M * Math.round(v / FIELD_M)
+    at[0] = c.x + over(w.x - this.shadeWind.x)
+    at[1] = c.y + over(w.y - this.shadeWind.y)
+    at[2] = this.ground
+    at[3] = this.on && this.ready && this.strip >= 0 ? 1 : 0
+    const y = Math.max(l.y, LOW_SUN)
+    sun[0] = l.x / y
+    sun[1] = l.z / y
+  }
+
+  /** is there a panorama for the dome to show? */
+  get around(): boolean {
+    return this.on && this.ready && this.strip >= 0
   }
 
   /** is the eye high enough for cloud to stand between it and the ground? */
@@ -518,7 +614,8 @@ export class Clouds {
     const P = camera.projectionMatrix.elements
     u.uLens.value.set(1 / P[0], 1 / P[5])
     // a jump (a teleport, a cut) leaves nothing worth keeping
-    if (this.lastEye.distanceToSquared(u.uEye.value) > 400 * 400) u.uKeep.value = 0
+    const jumped = this.lastEye.distanceToSquared(u.uEye.value) > 400 * 400
+    if (jumped) u.uKeep.value = 0
     this.lastEye.copy(u.uEye.value)
     this.frame = (this.frame + 1) % 4096
     u.uFrame.value = this.frame
@@ -544,6 +641,23 @@ export class Clouds {
     u.uKeep.value = 1
     this.picture.value = this.kept.texture
     this.far.value = this.traced.textures[1]
+
+    // the shade every other frame (between, it is carried by the wind); the panorama a strip a frame
+    const all = this.strip < 0 || jumped
+    if (all || (this.frame & 1) === 0) {
+      u.uShadeAt.value.set(u.uEye.value.x, u.uEye.value.z, 0, SHADE_HALF)
+      this.quad.material = this.shade
+      renderer.setRenderTarget(cloudShade)
+      this.quad.render(renderer)
+      this.shadeWind.copy(u.uWind.value)
+    }
+    this.strip = (this.strip + 1) % STRIPS
+    const wide = PANO_W / STRIPS
+    this.panorama.scissorTest = !all
+    this.panorama.scissor.set(this.strip * wide, 0, wide, PANO_H)
+    this.quad.material = this.round
+    renderer.setRenderTarget(this.panorama)
+    this.quad.render(renderer)
 
     renderer.shadowMap.autoUpdate = shadows
     renderer.autoClear = clears

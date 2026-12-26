@@ -3714,7 +3714,7 @@ function skyEnvironment() {
   // the dome lives in the main scene; borrow it for the capture and put it straight back
   const parent = skyDome.mesh.parent
   skyScene.add(skyDome.mesh)
-  skyDome.capture(true)
+  skyDome.capture(true, clouds.around)
   const next = pmrem.fromScene(skyScene, 0, 0.1, 100)
   skyDome.capture(false)
   if (parent) parent.add(skyDome.mesh)
@@ -3727,6 +3727,7 @@ function skyEnvironment() {
 
 /** set when the light has moved but the environment map has not been rebuilt for it yet */
 let envDue = false
+let skyHasClouds = false
 /** the glow of the lamps round about, 0 to 1, now; and the one the sky was last worked out with */
 const townGlow = () => Math.min(1, lightGrid.stats.lamps / 260)
 let skyTown = 0
@@ -3854,6 +3855,7 @@ const BOUNCE = [0.13, 0.125, 0.085]
 /** 0…1, how much of an evening (or an early morning) it is: the sun low and still up */
 const lowSun = (el: number): number => (1 - THREE.MathUtils.smoothstep(el, 8, 26)) * THREE.MathUtils.smoothstep(el, -3, 2)
 function daylight(el: number, overcast: number, tint: THREE.Color) {
+  // (`sunE` is what reaches the ground on the whole; `sunTop` what there is above the cloud)
   const m = airNow(el, 3.6 + 1.6 * overcast)
   const sinEl = Math.max(0, Math.sin((el * Math.PI) / 180))
   const total = [0, 1, 2].map((c) => m.sun[c] * sinEl + m.sky[c])
@@ -3884,6 +3886,7 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   const through = 1 - 0.94 * overcast
   /** the sun's irradiance, square on */
   const sunE = new THREE.Color(m.sun[0] * gain[0] * through, m.sun[1] * gain[1] * through, m.sun[2] * gain[2] * through)
+  const sunTop = new THREE.Color(m.sun[0] * gain[0], m.sun[1] * gain[1], m.sun[2] * gain[2])
   const skyE = rgb(m.sky, Math.PI)
   // the light in the shade is not clear-sky blue alone: a third of the sky is lit cloud, and what
   // the sunlit ground and walls throw back is warm
@@ -3895,8 +3898,11 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
     (BOUNCE[1] * (sunE.g * sinEl + skyE.g)) / Math.PI,
     (BOUNCE[2] * (sunE.b * sinEl + skyE.b)) / Math.PI,
   )
-  return { table, sunE, skyE, ground, zenith: rgb(m.zenith, 1), horizonSun: rgb(m.horizonSun, 1), horizonAway: rgb(m.horizonAway, 1) }
+  return { table, sunE, sunTop, skyE, ground, zenith: rgb(m.zenith, 1), horizonSun: rgb(m.horizonSun, 1), horizonAway: rgb(m.horizonAway, 1) }
 }
+
+/** do the clouds shade the ground themselves? Without a sun shadow the lamp is dimmed for all of it, as before */
+const cloudShadows = () => clouds.on && T.SHADOW > 0.02
 
 function applySky(s: Season, env = true) {
   followDate()
@@ -4024,13 +4030,14 @@ function applySky(s: Season, env = true) {
   if (!painted) {
     // irradiance: three wants a colour and a strength, and the panel reads both
     const night3 = sun.color.clone().multiplyScalar(look.sun.intensity * night * moonlight)
-    const e = air.sunE.clone().multiplyScalar(day).add(night3)
+    // where the clouds throw their own shadow (visuals/clouds.ts), the lamp is the sun above them
+    const e = (cloudShadows() ? air.sunTop : air.sunE).clone().multiplyScalar(day).add(night3)
     const peak = Math.max(1e-4, e.r, e.g, e.b)
     sun.color.copy(e).multiplyScalar(1 / peak)
     sun.intensity = peak
   }
   rake.color.copy(sun.color)
-  rake.intensity = sun.intensity * 0.42 * THREE.MathUtils.smoothstep(sunAt.el, 18, 50) * day * T.RAKE
+  rake.intensity = sun.intensity * (cloudShadows() ? 1 - 0.94 * w.skyMix : 1) * 0.42 * THREE.MathUtils.smoothstep(sunAt.el, 18, 50) * day * T.RAKE
   // at night the light comes from the whole sky, not from a lamp: the ambient carries it, cold and
   // dim, and the ground bounce all but disappears
   // A NIGHT YOU CAN SEE. There is no such thing as a black night outdoors — there is airglow, the
@@ -4064,10 +4071,8 @@ function applySky(s: Season, env = true) {
     setSceneLight({ sunDir: lastSunDir, sun: sun.color.clone().multiplyScalar(sun.intensity * inPi), sky: up, side: up.clone().add(down).multiplyScalar(0.5), ground: down })
   }
   if (clouds.on) {
-    // above the cloud the sun is not dimmed by it: undo what daylight() took off for the ground
-    const above = 1 / (1 - 0.94 * w.skyMix)
     const night3 = NIGHT_SKY.clone().multiplyScalar(night)
-    clouds.setLight({ dir: lastSunDir, sun: sun.color.clone().multiplyScalar(sun.intensity * inPi * above), sky: air.zenith.clone().lerp(air.horizonAway, 0.45).multiplyScalar(day).add(night3), ground: air.ground.clone().multiplyScalar(day) })
+    clouds.setLight({ dir: lastSunDir, sun: sun.color.clone().multiplyScalar((sun.intensity * inPi) / (cloudShadows() ? 1 : 1 - 0.94 * w.skyMix)), sky: air.zenith.clone().lerp(air.horizonAway, 0.45).multiplyScalar(day).add(night3), ground: air.ground.clone().multiplyScalar(day) })
     clouds.setAir(TRIAL_SKIES[Math.min(TRIAL_SKIES.length - 1, Math.max(0, Math.round(T.CLOUD_SKY)))])
     clouds.ground = site?.groundAt(0, 0) ?? 0
   }
@@ -5320,6 +5325,8 @@ function frame() {
   clouds.settings.lightSteps = T.CLOUD_LIGHT_STEPS
   clouds.settings.scale = T.CLOUD_SCALE
   clouds.tick(performance.now() / 1000)
+  // the sky's light has clouds in it from the first frame there is a picture of them
+  if (clouds.around !== skyHasClouds) { skyHasClouds = clouds.around; envDue = true }
   if (cloudVeil) cloudVeil.enabled = clouds.aloft(camera)
   fpMark('shading')
   // the finish screen is up and its backdrop copied: the world is not drawn at all, nor its probes
