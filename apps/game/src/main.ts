@@ -95,6 +95,7 @@ import { WorldClock, sunMoment, sunPosition, sunVector } from './visuals/sun'
 import { SplatField, attachmentsFor } from './visuals/splats'
 import { antialiasFor, bootSlug, noteCaptureAttached, postAAFor } from './visuals/render'
 import * as url from './url'
+import { GpuChoice, type Drawer } from './gpu/choice'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
@@ -177,9 +178,23 @@ installFilmCurve()
 installLightGridChunks()
 installGiChunks()
 installGlossChunk()
-// WebGPU under the same renderer (gpu/gl.ts): `#world?gpu`. Where there is none, or it will not start, WebGL as ever
-const gpu = url.param('gpu') !== null ? await openGpu(canvas, { alpha: false, antialias, depth: true, stencil: false }) : null
-if (gpu && url.param('gpu') === 'blind') gpu.blind = true
+// the player's settings, here because one of them says what the world is drawn with
+const settings = new GameSettings()
+// WebGPU under the same renderer (gpu/gl.ts): Display > Renderer, or `#world?gpu` and `?gpu=off` for one page.
+// Where there is none, or it will not start, or it was lost, WebGL as ever (gpu/choice.ts)
+const drawer = new GpuChoice(typeof sessionStorage === 'undefined' ? null : sessionStorage)
+const gpu = drawer.wants(settings.data.renderer, url.param('gpu')) ? await openGpu(canvas, { alpha: false, antialias, depth: true, stencil: false }) : null
+if (gpu) {
+  drawer.starting()
+  gpu.onShown = () => drawer.started()
+  // left while it was loading is not a failure; left after half a minute of nothing is
+  addEventListener('pagehide', () => { if (performance.now() < 30_000) drawer.started() })
+  if (url.param('gpu') === 'blind') gpu.blind = true
+  gpu.onLost = (why) => {
+    drawer.failed(why)
+    if (url.param('gpu') === null) location.reload()
+  }
+}
 const { renderer } = createRenderer({
   canvas,
   ...(gpu ? { context: gpu as unknown as WebGL2RenderingContext, clipControl: () => true } : {}),
@@ -330,7 +345,6 @@ const worldClock = new WorldClock()
  * `?ui=game` and `?ui=dev` override everything; otherwise the player's choice, else a production
  * build is a game and the dev server is a workbench (`resolveUiMode`).
  */
-const settings = new GameSettings()
 const policy = new GamePolicy()
 const input = new GameInput(settings.data.keys, settings.data.pad)
 input.attach(window)
@@ -473,6 +487,7 @@ function siteZone(): string {
   return off === 0 ? 'Etc/GMT' : `Etc/GMT${off > 0 ? '-' : '+'}${Math.abs(off)}`
 }
 const ui = new ViewerUI({
+  drawer: { why: drawer.why, get: () => (gpu ? 'webgpu' : 'webgl'), set: chooseDrawer },
   // Post-process AA can be rebuilt in place; MSAA is a context attribute and needs a
   // new context, so that one and only that one reloads.
   onAAChange: () => {
@@ -568,6 +583,11 @@ const menu = new GameMenu({
       options: [{ value: 'auto', label: 'auto' }, { value: 'full', label: 'full' }, { value: 'simple', label: 'simple' }],
       get: () => settings.data.reflections ?? 'auto',
       set: (v) => { settings.update((d) => (d.reflections = v as 'auto' | 'full' | 'simple')) },
+    },
+    renderer: {
+      options: [{ value: 'webgl', label: 'WebGL' }, { value: 'webgpu', label: drawer.why ? 'WebGPU (stopped)' : 'WebGPU' }],
+      get: () => (gpu ? 'webgpu' : 'webgl'),
+      set: (v) => chooseDrawer(v as Drawer),
     },
     puddles: { get: () => !!settings.data.puddles, set: (v) => { settings.update((d) => (d.puddles = v)) } },
     perf: { get: () => perfHud.open, set: (v) => { perfHud.show(v); setPerfWanted(v) } },
@@ -711,6 +731,12 @@ function chooseTrees(t: 'realistic' | 'cards' | 'lollipop') {
   tuneKey('TREE_SIMPLE')?.set(t === 'cards' ? 1 : 0)
   tuneKey('TREE_LOLLIPOP')?.set(t === 'lollipop' ? 1 : 0)
   onTuneChange()
+}
+/** Display → Renderer. A canvas has one kind of context for life: the page starts again. */
+function chooseDrawer(v: Drawer) {
+  drawer.forget()
+  settings.update((d) => (d.renderer = v))
+  url.navigate({ set: { gpu: null } })
 }
 /** Display → Anti-aliasing. Post-process AA rebuilds in place; MSAA is a context attribute and reloads. */
 function chooseAA(v: AAMode) {
@@ -5304,6 +5330,7 @@ function frame() {
   // THE LAST FRAME OF THE WORLD, copied in the same task it was drawn in (the canvas is not kept
   // after it is presented), then the finish screen over it from this frame on
   if (finishView.open && finishView.capturePending && !finishCompiling) {
+    gpu?.present() // WebGPU: the frame is on the canvas once its commands are handed in
     finishView.capture(renderer.domElement)
     finishView.render(renderer, 0)
   }
@@ -5411,6 +5438,7 @@ registerBridgeContext({
         const out = orig.call(this, s, cam)
         if (s === scene && cam === camera && !this.getRenderTarget()) {
           renderer.render = orig
+          gpu?.present()
           resolve(renderer.domElement.toDataURL('image/jpeg', quality))
         }
         return out

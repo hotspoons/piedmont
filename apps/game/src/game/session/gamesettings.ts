@@ -150,6 +150,8 @@ export interface GameSettingsData {
   puddles?: boolean
   /** the street in every window, pool and door (visuals/ssr.ts), or the sky alone; auto goes by the detail level */
   reflections?: 'auto' | 'full' | 'simple'
+  /** Display ▸ Renderer: WebGL unless the player asks for WebGPU (gpu/choice.ts) */
+  renderer?: 'webgl' | 'webgpu'
 }
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'

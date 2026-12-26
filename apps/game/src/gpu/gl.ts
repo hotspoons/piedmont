@@ -44,6 +44,10 @@ export class GpuGL {
   readonly isGpu = true
   /** draw everything and show nothing: a headless browser has no surface to put it on, and `snapshot` needs none */
   blind = false
+  /** the device is gone, and every texture with it: there is nothing to do but start again */
+  onLost: ((why: string) => void) | null = null
+  /** once, when the first picture has been drawn */
+  onShown: (() => void) | null = null
   drawingBufferColorSpace = 'srgb'
   unpackColorSpace = 'srgb'
   private readonly quads: Quads
@@ -117,7 +121,7 @@ export class GpuGL {
     this.blocks = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: { type: 'uniform', hasDynamicOffset: true } }] })
     this.constant = device.createBuffer({ size: 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
     device.queue.writeBuffer(this.constant, 0, new Float32Array([0, 0, 0, 1]))
-    void device.lost.then((i) => { this.lost = true; this.complain(`device lost (${i.reason}): ${i.message}`) })
+    void device.lost.then((i) => { this.lost = true; this.complain(`device lost (${i.reason}): ${i.message}`); if (i.reason !== 'destroyed') this.onLost?.(`the graphics device was lost: ${i.message}`) })
     device.addEventListener('uncapturederror', (e) => this.complain((e as GPUUncapturedErrorEvent).error.message))
   }
   private complain(m: string) {
@@ -168,6 +172,9 @@ export class GpuGL {
       let from = c
       if (this.canvasSamples > 1) { from = { tex: this.canvasResolve!, level: 0, layer: 0 }; this.resolveColour(this.canvasFb, 0, from) }
       this.quads.blit(this.encoder(), from.tex.sampled('2d'), this.ctx.getCurrentTexture().createView(), this.shown, false, true)
+      this.flush()
+      if (this.onShown) { const f = this.onShown; this.onShown = null; void this.device.queue.onSubmittedWorkDone().then(f) }
+      return
     }
     this.flush()
   }
