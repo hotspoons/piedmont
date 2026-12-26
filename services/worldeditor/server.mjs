@@ -38,7 +38,7 @@ import * as blender from './blender.mjs'
 import { GitRepo, scan as gitScan } from './gitrepo.mjs'
 import { Platform } from './platform.mjs'
 import { attachAgentRelay } from './agentws.mjs'
-import { McpAuth } from './mcpauth.mjs'
+import { McpAuth, sameOrigin, tokenMatches } from './mcpauth.mjs'
 import { publicMcpUrl } from './publicurl.mjs'
 import { McpBridge, documentsChanged } from './mcpbridge.mjs'
 import * as mcp from './mcp.mjs'
@@ -319,13 +319,24 @@ settings.onChange((changed) => {
 
 /* ---- http plumbing ---------------------------------------------------------------------------- */
 
+/*
+ * ANOTHER SITE MAY NOT READ THIS SERVICE. The page is served from here, and in development Vite
+ * proxies to here, so both are same-origin and need no header at all. PIEDMONT_EDITOR_CORS names
+ * the other origins an operator wants to let in, separated by commas; `*` is refused, because this
+ * API runs bakes, writes files and holds credentials, and a wildcard is every page on the web.
+ */
+const ALLOWED = String(env.PIEDMONT_EDITOR_CORS ?? '').split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean)
+if (ALLOWED.includes('*')) console.warn('PIEDMONT_EDITOR_CORS: "*" is ignored; name the origins that may call this service')
 const CORS = {
-  // In the pod the app is served from this origin and this costs nothing. In development Vite is
-  // on 5212 and proxies to here, which is also same-origin — so `*` is only ever reached by a
-  // person poking at the API with curl.
-  'Access-Control-Allow-Origin': env.PIEDMONT_EDITOR_CORS ?? '*',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
+}
+/** Name the caller's origin if the operator let it in. Set before any handler writes its head. */
+function allowOrigin(req, res) {
+  if (!ALLOWED.length) return
+  res.setHeader('Vary', 'Origin')
+  const from = req.headers.origin
+  if (from && from !== '*' && ALLOWED.includes(from)) res.setHeader('Access-Control-Allow-Origin', from)
 }
 
 // Returns true, always — `api()` hands that back so the router knows the route was handled. A
@@ -365,7 +376,7 @@ const json = (res, status, body) => {
       'Content-Type': 'application/json',
       'Content-Encoding': 'gzip',
       'Content-Length': out.length,
-      Vary: 'Accept-Encoding',
+      Vary: 'Accept-Encoding, Origin',
       ...CORS,
     })
     res.end(out)
@@ -448,7 +459,7 @@ async function sendFile(req, res, file, { cache = 'no-cache' } = {}) {
   const gz = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? '')) && /\.(json|geojson|js|mjs|css|html|svg|txt)$/i.test(file)
   const head = { 'Content-Type': typeOf(file), 'Cache-Control': cache, ...CORS }
   if (gz) {
-    res.writeHead(200, { ...head, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' })
+    res.writeHead(200, { ...head, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding, Origin' })
     createReadStream(file).pipe(createGzip()).pipe(res)
   } else {
     res.writeHead(200, { ...head, 'Content-Length': st.size })
@@ -551,6 +562,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`)
   const seg = url.pathname.split('/').filter(Boolean)
   const q = url.searchParams
+  allowOrigin(req, res)
   try {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, CORS)
@@ -607,7 +619,7 @@ const server = http.createServer(async (req, res) => {
   }
 })
 
-async function api(req, res, seg, q) {
+async function api(req, res, seg, q, url) {
   /* ---- liveness, readiness, what this is pointed at ---- */
   if (seg[0] === 'health') {
     // WHICH BUILD, because a program that typechecks against one editor can fail in another: the
@@ -1301,28 +1313,44 @@ async function api(req, res, seg, q) {
         if (req.method === 'DELETE') return json(res, 200, await platform.clear())
       }
       /*
-       * WHAT THE AGENT TAB NEEDS: the URL, the token to paste, whether it is enforced, and who is
-       * attached. It is NOT gated by the token — the page asking is the page that shows you the
-       * token, and requiring the secret to learn the secret is a locked door with the key inside.
-       * It is same-origin and behind whatever fronts the editor, which is the boundary that counts.
+       * WHAT SETTINGS, AGENT NEEDS: the URL, whether a token is enforced, who is attached, and the
+       * token to paste, that last one ONLY for a caller who already has it. The page is a stranger
+       * like any other until a person signs that browser in; see mcpauth.mjs.
        */
       if (seg[1] === 'mcp' && seg[2] === 'config' && req.method === 'GET') {
-        return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(), bridge: mcpBridge.describe() })
+        return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(mcpAuth.authorised(req, url)), bridge: mcpBridge.describe() })
+      }
+      /* sign this browser in with the token, or out */
+      if (seg[1] === 'mcp' && seg[2] === 'session') {
+        if (req.method === 'POST') {
+          const body = await readJson(req).catch(() => ({}))
+          if (!sameOrigin(req, env)) return json(res, 403, { error: 'sign in from the editor’s own page' })
+          if (!tokenMatches(String(body?.token ?? '').trim(), mcpAuth.token)) return json(res, 401, { error: 'That is not this editor’s token.' })
+          res.setHeader('Set-Cookie', mcpAuth.cookie(req))
+          return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(true) })
+        }
+        if (req.method === 'DELETE') {
+          res.setHeader('Set-Cookie', mcpAuth.cookie(req, { on: false }))
+          return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(false) })
+        }
+        return json(res, 405, { error: 'POST signs this browser in, DELETE signs it out' })
       }
       /* which window owns the MCP connection, and moving it. The panel in every editor calls
          this; `pageId` may be the short id or the window's name. */
       if (seg[1] === 'mcp' && seg[2] === 'claim' && req.method === 'POST') {
+        const verdict = mcpAuth.checkPage(req, url)
+        if (!verdict.ok) return json(res, 401, { error: verdict.why })
         const body = await readJson(req).catch(() => ({}))
         return json(res, 200, mcpBridge.claim(body?.page))
       }
       if (seg[1] === 'mcp' && seg[2] === 'config' && req.method === 'POST') {
+        // switched off or not, replacing a secret takes the secret
+        if (!mcpAuth.authorised(req, url)) return json(res, 401, { error: 'changing the token needs the current one: sign this browser in first, or send it as a bearer token' })
         const body = await readJson(req)
-        try {
-          const token = await mcpAuth.set(body?.token)
-          return json(res, 200, { url: mcpUrl(req), auth: { ...mcpAuth.describe(), token } })
-        } catch (e) {
-          return json(res, e.status ?? 500, { error: String(e.message ?? e) })
-        }
+        await mcpAuth.set(body?.token)
+        mcpBridge.dropAll()
+        res.setHeader('Set-Cookie', mcpAuth.cookie(req)) // the old cookie died with the old token
+        return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(true) })
       }
       /*
        * THE MCP SERVER, and what a session should be told about it.
@@ -1657,6 +1685,8 @@ server.listen(PORT, HOST, () => {
   console.log(`worldeditor on http://${HOST}:${PORT}`)
   console.log(`  data      ${store.root}`)
   console.log(`  app       ${APP}`)
+  // where, never what: a log is read by more people than the volume is
+  console.log(`  mcp       token ${mcpAuth.required ? 'required' : 'not required'}, kept in ${mcpAuth.describe().where}`)
   console.log(`  overpass  ${overpass.urls[0] ?? '(none)'}`)
   console.log(`  runner    ${runs.runner}${runs.runner === 'kubernetes' ? ` (${k8s.namespace}, ${runs.cfg.image}, pvc ${runs.cfg.claim})` : runs.runner === 'docker' ? ` (${k8s.socketPath}, network ${k8s.network}, ${runs.cfg.image}, ${k8s.describe().maxParallel} bake(s) at once)` : ` (${runs.cfg.python})`}`)
   if (env.PIEDMONT_EDITOR_RUNNER === 'docker' && runs.runner !== 'docker') console.warn(`  PIEDMONT_EDITOR_RUNNER=docker, but there is no Docker socket at ${k8s.socketPath}: bakes will run as local subprocesses`)

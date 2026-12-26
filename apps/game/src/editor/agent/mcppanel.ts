@@ -9,15 +9,15 @@
 // than three fields to assemble by hand. A configuration screen that makes you build the config is
 // only half a configuration screen.
 //
-// THE TOKEN IS SHOWN. That is a deliberate departure from the platform credential above it, which
-// is write-only on purpose. This one is different in kind: it is minted here, it authorises only
-// this editor, and its entire purpose is to be copied into a file. A token you cannot read is a
-// token you must regenerate every time you add a client, and regenerating breaks the clients that
-// already have it.
-import { api } from '../worldedit/api'
+// THE TOKEN IS SHOWN ONLY TO A BROWSER THAT ALREADY HAD IT. The service has no accounts, so this
+// page is a stranger until somebody pastes the token here once; the service then remembers the
+// browser (services/worldeditor/mcpauth.mjs). After that it can be read again, because its whole
+// purpose is to be copied into a file, and a token you cannot read is one you must replace, and
+// cut every agent off, each time you add a client.
+import { api, type McpAccess, type McpBridgeState } from '../worldedit/api'
 import type { AgentBridge, BridgeStatus } from '../../agent/bridge'
-import { bodyOf, group, readout } from '../../ui/controls'
-import { button, el, toast } from '../../ui/shell'
+import { bodyOf, callout, focusField, group, readout, setFieldError, textField } from '../../ui/controls'
+import { button, confirm, el, toast } from '../../ui/shell'
 
 /**
  * The URL the service reports, on the scheme this page was actually opened with.
@@ -37,18 +37,14 @@ export function sameOriginScheme(url: string, loc: { protocol: string; host: str
   }
 }
 
-export interface McpConfig {
-  url: string
-  auth: { required: boolean; source: 'env' | 'file' | 'minted' | 'none'; token: string | null }
-  bridge: { attached: number; pages: { id: string; label: string; tools: number }[]; tools: string[] }
-}
+export type McpConfig = McpAccess & { bridge: McpBridgeState }
 
 /** Where the token came from, said in a way that tells you whether you may change it. */
 const SOURCE_NOTE: Record<string, string> = {
-  env: 'set by PIEDMONT_EDITOR_MCP_TOKEN on the service — change it there, not here',
-  file: 'kept on the editor’s volume',
-  minted: 'generated the first time the service started',
-  none: 'no token',
+  env: 'Set by PIEDMONT_EDITOR_MCP_TOKEN on the service. Change it there.',
+  file: 'Kept on the editor’s volume.',
+  minted: 'Made the first time the service started, and kept on the editor’s volume.',
+  none: 'No token.',
 }
 
 export class McpPanel {
@@ -131,100 +127,29 @@ export class McpPanel {
       return
     }
 
-    const g = group('MCP — this editor as tools', { collapsed: false })
+    const g = group('Outside agents (MCP)', { collapsed: false })
     const b = bodyOf(g)
 
     b.append(
       el(
         'p',
         'note',
-        'An outside agent — Claude Code, or anything that speaks MCP — can drive this editor through one URL: '
-        + 'the worlds, the levels, the programs, the asset catalog, the bakes and the splat runs. '
-        + 'The shell and the TypeScript service need a page attached, because they run in one.',
+        'Claude Code, or any agent that speaks MCP, can drive this editor through one address: worlds, levels, programs, assets, bakes and captures. '
+        + 'The shell and the code checker need an editor window open, because they run in it.',
       ),
     )
-
-    b.append(readout('URL', sameOriginScheme(cfg.url), true))
-    b.append(readout('Auth', cfg.auth.required ? 'required' : 'off — anyone who can reach the URL can drive the editor', false))
-
-    /* ---- the token ---- */
-    const tokenRow = el('div', 'mcp-token')
-    const input = el('input', 'input wide')
-    input.type = 'text'
-    input.value = cfg.auth.token ?? ''
-    input.spellcheck = false
-    input.readOnly = cfg.auth.source === 'env'
-    tokenRow.append(input)
-    tokenRow.append(
-      button({
-        icon: 'link',
-        title: 'copy the token',
-        onClick: () => {
-          void navigator.clipboard?.writeText(input.value).then(
-            () => toast('token copied', 'ok'),
-            () => toast('the clipboard is blocked — select it and copy', 'warn'),
-          )
-        },
-      }),
-    )
-    b.append(el('label', 'field-label', 'Token'), tokenRow, el('p', 'note', SOURCE_NOTE[cfg.auth.source] ?? ''))
-
-    if (cfg.auth.source !== 'env') {
-      const row = el('div', 'asset-row-actions')
-      row.append(
-        button({
-          label: 'Save this token',
-          icon: 'check',
-          title: 'use the value in the box — paste your own to override the generated one',
-          onClick: () => void this.save(input.value),
-        }),
-        button({
-          label: 'Regenerate',
-          icon: 'arrow-path',
-          variant: 'danger',
-          // The consequence is the whole point of the confirm: this is not undoable and it is not
-          // local — every config that already has the old token stops working at once.
-          title: 'mint a new token; every agent configured with the old one stops working',
-          onClick: () => void this.regenerate(),
-        }),
-      )
-      b.append(row)
+    b.append(readout('Address', sameOriginScheme(cfg.url), true))
+    if (!cfg.auth.required) {
+      b.append(callout('No token is asked for. Anyone who can reach this address can change your worlds and run commands.', 'warn'))
     }
 
-    /* ---- the block somebody pastes ---- */
-    const snippet = JSON.stringify(
-      {
-        mcpServers: {
-          'piedmont-world-editor': {
-            type: 'http',
-            url: sameOriginScheme(cfg.url),
-            ...(cfg.auth.required ? { headers: { Authorization: `Bearer ${input.value}` } } : {}),
-          },
-        },
-      },
-      null,
-      2,
-    )
-    const pre = el('pre', 'mcp-snippet')
-    pre.textContent = snippet
-    b.append(el('label', 'field-label', 'Client configuration'), pre)
-    b.append(
-      button({
-        label: 'Copy configuration',
-        icon: 'document-arrow-down',
-        onClick: () => {
-          void navigator.clipboard?.writeText(snippet).then(
-            () => toast('configuration copied — paste it into the agent’s mcp config', 'ok'),
-            () => toast('the clipboard is blocked — select the block and copy', 'warn'),
-          )
-        },
-      }),
-    )
+    if (cfg.auth.authorised) this.drawToken(b, cfg)
+    else this.drawSignIn(b, cfg)
 
     /* ---- what is attached ---- */
     const live = el('div', 'mcp-live')
     live.append(...this.liveBits())
-    b.append(el('label', 'field-label', 'This page'), live)
+    b.append(el('span', 'field-label', 'This window'), live)
     /*
      * TAKING IT. Rich, 2026-09-29: "on other tabs or windows connected to the same back end we
      * offer the option to take the MCP connection and disconnect from the other one."
@@ -252,21 +177,111 @@ export class McpPanel {
     this.host.append(g)
   }
 
-  private async save(token: string): Promise<void> {
+  /** This browser has not shown the token yet: say where it is, and take it. */
+  private drawSignIn(b: HTMLElement, cfg: McpConfig): void {
+    const env = cfg.auth.source === 'env'
+    b.append(callout(cfg.auth.required
+      ? 'This browser is not signed in to agent access. Until it is, agents cannot use this window, and the token stays hidden.'
+      : 'Sign this browser in to see or replace the token.'))
+    let typed = ''
+    const go = async () => {
+      const token = typed.trim()
+      if (!token) { setFieldError(field, 'Paste the token.'); return focusField(field) }
+      try {
+        const r = await api.mcpSignIn(token)
+        this.cfg = { ...cfg, ...r }
+        this.draw()
+        toast('This browser is signed in', 'ok')
+        this.redial()
+      } catch (e) {
+        setFieldError(field, (e as Error).message)
+        focusField(field)
+      }
+    }
+    const field = textField({ label: 'Token', value: '', secret: true, stack: true, onInput: (v) => { typed = v; setFieldError(field, null) }, onChange: (v) => { typed = v } })
+    field.querySelector('input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void go() } })
+    const where = el('p', 'note')
+    where.append(env ? 'It is the value given to the service as ' : 'On the machine that runs the service it is in ', el('code', '', cfg.auth.where), '. You do this once in each browser.')
+    b.append(field, where, button({ label: 'Sign in', icon: 'check', variant: 'primary', onClick: () => void go() }))
+  }
+
+  /** The token, and the finished block to paste. Hidden on screen until asked: people share screens. */
+  private drawToken(b: HTMLElement, cfg: McpConfig): void {
+    const fixed = cfg.auth.source === 'env'
+    const token = cfg.auth.token ?? ''
+    const copy = (what: string, text: string) => void navigator.clipboard?.writeText(text).then(
+      () => toast(`${what} copied`, 'ok'),
+      () => toast('The browser blocked the clipboard. Show it, then select and copy.', 'warn'),
+    )
+    const block = (t: string) => JSON.stringify({
+      mcpServers: {
+        'piedmont-world-editor': {
+          type: 'http',
+          url: sameOriginScheme(cfg.url),
+          ...(cfg.auth.required ? { headers: { Authorization: `Bearer ${t}` } } : {}),
+        },
+      },
+    }, null, 2)
+    const pre = el('pre', 'mcp-snippet')
+    pre.textContent = block('••••••••')
+    const field = textField({ label: 'Token', value: token, secret: true, stack: true, note: SOURCE_NOTE[cfg.auth.source], onChange: () => {} })
+    const input = field.querySelector('input') as HTMLInputElement
+    input.readOnly = fixed
+    b.append(field)
+
+    b.append(el('span', 'field-label', 'Settings for the agent'), pre)
+    const acts = el('div', 'asset-row-actions')
+    acts.append(button({ label: 'Copy token', icon: 'link', title: 'Copy the token by itself', onClick: () => copy('Token', token) }))
+    acts.append(button({ label: 'Copy settings', icon: 'document-arrow-down', variant: 'primary', title: 'Copy this block, token included, to paste into the agent’s MCP settings', onClick: () => copy('Settings', block(token)) }))
+    if (!fixed) {
+      acts.append(
+        button({ label: 'Save this token', icon: 'check', title: 'Use the token in the box instead of the present one', onClick: () => void this.replace(input.value.trim(), token) }),
+        button({ label: 'Make a new token', icon: 'arrow-path', variant: 'danger', title: 'Replace the token with a new random one', onClick: () => void this.replace('', token) }),
+      )
+    }
+    acts.append(button({ label: 'Sign out', title: 'Forget the token in this browser', onClick: () => void this.signOut() }))
+    b.append(acts)
+  }
+
+  /** The service knows this page by its cookie, so a changed cookie needs a new connection. */
+  private redial(): void {
+    this.bridge()?.stop()
+    this.bridge()?.start()
+  }
+
+  private async signOut(): Promise<void> {
     try {
-      const r = await api.setMcpToken(token.trim())
-      this.cfg = { ...(this.cfg as McpConfig), url: r.url, auth: r.auth }
-      this.draw()
-      toast('token saved — reconnecting this page', 'ok')
+      const r = await api.mcpSignOut()
+      this.cfg = { ...(this.cfg as McpConfig), ...r }
       this.bridge()?.stop()
-      this.bridge()?.start()
+      if (!r.auth.required) this.bridge()?.start()
+      this.draw()
     } catch (e) {
       toast((e as Error).message, 'warn', 6000)
     }
   }
 
-  private async regenerate(): Promise<void> {
-    // Empty string means "mint a fresh one" to the service, which is the same path as the override.
-    await this.save('')
+  /** Replacing it cuts off everybody who has the old one, so it asks, and says so. */
+  private async replace(next: string, was: string): Promise<void> {
+    if (next === was) return toast('That is already the token', 'info')
+    const yes = await confirm({
+      title: next ? 'Use this token?' : 'Make a new token?',
+      message: 'Every agent and every other browser using the present token is cut off at once, until it is given the new one.',
+      ok: next ? 'Use it' : 'Make a new token',
+      danger: true,
+    })
+    if (yes) await this.save(next)
+  }
+
+  private async save(token: string): Promise<void> {
+    try {
+      const r = await api.setMcpToken(token.trim())
+      this.cfg = { ...(this.cfg as McpConfig), ...r }
+      this.draw()
+      toast('Token replaced. Give the new one to each agent.', 'ok', 6000)
+      this.redial()
+    } catch (e) {
+      toast((e as Error).message, 'warn', 6000)
+    }
   }
 }

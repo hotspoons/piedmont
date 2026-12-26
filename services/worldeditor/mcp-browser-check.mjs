@@ -21,6 +21,7 @@
 // The server serves the BUILT app (`apps/game/dist`), so build first if the page is stale
 // (`npm run build -w apps/game`) — a stale dist lacks ensureShell and fails the first call with
 // the old "open the Shell tab once" message, which is itself the thing this check is for.
+import { editorToken, signIn } from '../../probes/editor-token.mjs'
 import { chromium } from 'playwright'
 
 const BASE = process.env.WE_BASE ?? 'http://127.0.0.1:8782'
@@ -29,6 +30,8 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS  ' : 'FAIL  ') + msg); if 
 
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+const token = editorToken()
+await signIn(page.context(), BASE)
 page.on('pageerror', (e) => console.log('PAGEERR', e.message))
 await page.goto(`${BASE}/world.html`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
 await page.waitForFunction(() => globalThis.__we?.ready?.() === true, null, { timeout: 60_000 })
@@ -41,8 +44,7 @@ for (let i = 0; i < 40; i++) {
   if (cfg.bridge?.attached >= 1) break
   await new Promise((r) => setTimeout(r, 250))
 }
-const token = cfg.auth.token
-ok(!!token && cfg.auth.required === true, `MCP auth is required and a token exists (len ${token?.length})`)
+ok(!!token && cfg.auth.required === true, `MCP auth is required and a token exists`)
 ok(cfg.bridge.attached === 1, `exactly one editor page is attached (got ${cfg.bridge.attached})`)
 console.log('owner page:', cfg.bridge.owner?.name, '| label:', cfg.bridge.pages?.[0]?.label)
 

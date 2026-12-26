@@ -127,7 +127,7 @@ test('a page that disconnects mid-call fails that call at once', async () => {
 test('the socket enforces the token', async () => {
   const auth = {
     required: true,
-    check: (_req, url) => (url.searchParams.get('access_token') === 'right' ? { ok: true } : { ok: false, why: 'nope' }),
+    checkPage: (_req, url) => (url.searchParams.get('access_token') === 'right' ? { ok: true } : { ok: false, why: 'nope' }),
   }
   const h = await harness({ auth })
 

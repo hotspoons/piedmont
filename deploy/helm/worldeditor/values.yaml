@@ -152,7 +152,7 @@ serviceAccount:
   create: true
   name: ""
 
-corsOrigin: "*"    # the app is served from this same origin in the cluster; this is for curl
+corsOrigin: ""    # other origins that may call the service, separated by commas; "*" is ignored
 
 service:
   port: 80

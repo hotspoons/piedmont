@@ -7,7 +7,7 @@ and bake worlds, write levels and programs, place things, generate assets, and d
 ## Connect
 
 Open **Settings → Agent** in the world editor. The **MCP: this editor as tools** section shows the
-endpoint, the token and a ready-made configuration; **Copy configuration** copies it. It looks like
+endpoint, the token and a ready-made configuration; **Copy settings** copies it. It looks like
 this:
 
 ```json
@@ -25,9 +25,12 @@ this:
 Put it in your agent's MCP configuration (for Claude Code, a project's `.mcp.json`; keep that file
 out of version control, since it holds the token). Copy it rather than retyping it.
 
-**The token** is created on first start and kept on the editor's volume. In Settings → Agent you
-can paste your own and **Save this token**, or **Regenerate** it, which immediately disconnects
-every agent using the old one. Two settings control it:
+**The token** is created on first start and kept on the editor's volume, in `agent/mcp-token.json`.
+The editor shows it only to a browser that already has it: the first time you open Settings → Agent
+in a browser, paste the token there and press **Sign in**. After that the panel can copy it, and
+agents can use that browser's editor window. **Save this token** replaces it with your own and
+**Make a new token** with a random one; both ask first, because every agent and every other browser
+using the old token is cut off at once. Two settings control it:
 
 | Setting | Effect |
 |---|---|

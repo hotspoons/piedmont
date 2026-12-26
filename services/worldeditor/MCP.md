@@ -16,14 +16,15 @@ the splat runs. Two of those need a browser tab open; the rest do not.
 }
 ```
 
-The Agent tab prints that block with the real URL and token in it. Copy it; do not retype it.
+Settings, Agent prints that block with the real URL and token in it, once that browser is signed in.
+Copy it; do not retype it.
 
 ## The token
 
-Minted on first start, kept `0600` at `<data>/agent/mcp-token.json`, and shown in the Agent tab
-because its whole purpose is to be pasted into a config file. Override it by pasting your own and
-pressing **Save this token**, or regenerate — which immediately breaks every client configured
-with the old one, so the button says so.
+Minted on first start and kept `0600` at `<data>/agent/mcp-token.json`; the service prints that path,
+never the value, when it starts. Override it by pasting your own (at least 16 characters) and pressing
+**Save this token**, or press **Make a new token**. Either one cuts off every client that has the old
+one, so both ask first.
 
 | | |
 |---|---|
@@ -34,9 +35,20 @@ with the old one, so the button says so.
 The default is on because the failure modes are not symmetric: a needless token costs a
 copy-paste, and a missing one costs whatever the cluster can reach.
 
-`GET /api/agent/mcp/config` is deliberately **not** gated — it is what the Agent tab reads to show
-you the token, and needing the secret to learn the secret is a locked door with the key inside.
-It is same-origin, behind whatever fronts the editor.
+**Nobody is given the token who does not have it already.** The service has no accounts, so the
+editor's own page is a stranger too: a person signs each browser in once, by pasting the token.
+
+| Route | Who |
+|---|---|
+| `GET /api/agent/mcp/config` | anybody gets the URL, whether a token is asked for, where it is kept and who is attached. `auth.token` is `null` unless the caller sent the bearer token or comes from a signed-in browser |
+| `POST /api/agent/mcp/session` `{ token }` | exchanges the token for a cookie: `HttpOnly`, `SameSite=Strict`, derived from the token, so a new token signs every browser out. `DELETE` signs out |
+| `POST /api/agent/mcp/config` `{ token }` | replaces the token. Needs the present one, by bearer or cookie |
+| `POST /api/agent/mcp/claim`, the bridge socket | the same |
+| `POST /api/agent/mcp` | the bearer token only |
+
+The cookie counts only when the request comes from the editor's own origin. Behind a proxy that
+rewrites `Host`, have it send `X-Forwarded-Host`, or set `PIEDMONT_EDITOR_PUBLIC_URL`. No other site
+may read the API: `PIEDMONT_EDITOR_CORS` names exceptions, and `*` is ignored.
 
 ## Where the tools run, and why it matters
 
@@ -115,7 +127,7 @@ rather than sitting until the 120s timeout and reporting *"did not answer"* — 
 
 ```bash
 node services/worldeditor/server.mjs --port 8780
-curl -s localhost:8780/api/agent/mcp/config | jq        # the url, the token, who is attached
+curl -s localhost:8780/api/agent/mcp/config | jq        # the url, where the token is kept, who is attached
 node --test services/worldeditor/mcpbridge.test.mjs        # the socket, including its failures
 ```
 

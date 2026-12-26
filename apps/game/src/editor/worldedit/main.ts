@@ -373,7 +373,6 @@ const bridge = new AgentBridge({
     if (docs.some((d) => d.startsWith('worlds/'))) void refreshWorlds().then(worldsMoved)
     if (docs.some((d) => d.startsWith('levels/'))) void stagePanel.load()
   },
-  token: () => mcpToken,
   label: 'world editor',
   onStatus: (st) => {
     mcpPanel.onBridge(st)
@@ -405,16 +404,14 @@ const agentPanel = new AgentPanel({
 })
 
 /*
- * The token the bridge needs, fetched once. A browser's WebSocket cannot send an Authorization
- * header, so the socket carries it in the query — same-origin, to our own service — and that means
- * the page has to know it before it dials. See agent/bridge.ts.
+ * The bridge dials only from a browser that is signed in to agent access (or when no token is
+ * asked for): dialling anyway would be refused every few seconds for as long as the page is open.
+ * Settings, Agent signs it in and starts the bridge itself.
  */
-let mcpToken: string | null = null
 void api
   .mcpConfig()
   .then((c) => {
-    mcpToken = c.auth.token
-    bridge.start()
+    if (c.auth.authorised || !c.auth.required) bridge.start()
   })
   .catch((e) => {
     // An older service with no MCP config still runs the editor; the Agent tab says so. Warn rather

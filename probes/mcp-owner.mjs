@@ -14,15 +14,15 @@
 //
 //   node probes/mcp-owner.mjs
 import { chromium } from 'playwright'
+import { editorToken, signIn } from './editor-token.mjs'
 
 const PORT = process.env.PORT ?? '5185'
 const SVC = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
 const fail = []
 const say = (k, v) => console.log(`${k.padEnd(28)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
 
-const cfg0 = await fetch(`${SVC}/api/agent/mcp/config`).then((r) => r.json()).catch(() => null)
-if (!cfg0?.auth?.token) { console.log('\nSKIP: no MCP token from the service'); process.exit(0) }
-const token = cfg0.auth.token
+const token = editorToken()
+if (!token) { console.log('\nSKIP: no MCP token to be had; set PIEDMONT_EDITOR_MCP_TOKEN'); process.exit(0) }
 
 const bridge = () => fetch(`${SVC}/api/agent/mcp/config`).then((r) => r.json()).then((c) => c.bridge)
 const mcp = (method, params) => fetch(`${SVC}/api/agent/mcp`, {
@@ -38,6 +38,7 @@ say('attached before', before.attached)
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] })
 const open = async () => {
   const p = await browser.newPage({ viewport: { width: 1100, height: 760 } })
+  await signIn(p.context(), `http://localhost:${PORT}`)
   await p.goto(`http://localhost:${PORT}/world.html`, { waitUntil: 'networkidle', timeout: 90000 })
   await p.waitForFunction(() => window.__we?.ready(), null, { timeout: 90000 })
   await p.waitForFunction(() => !!window.__mcpown?.me, null, { timeout: 60000 })

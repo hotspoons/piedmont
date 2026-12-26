@@ -270,7 +270,7 @@ Environment only, so the chart and a laptop run the same code.
 | `PIEDMONT_EDITOR_PYTHON` `_BAKE_DIR` | the local runner's interpreter and working directory |
 | `LOGO_DEV_SECRET_KEY` `PIEDMONT_LOGO_MAX` | brand logos on shop signs: the logo.dev key (or type it into the Bake tab; no key, no downloads) and the most new logos a map may download (50) |
 | `PIEDMONT_EDITOR_SEED_SITES` | a `sites.json` to seed the worlds from on an empty volume |
-| `PIEDMONT_EDITOR_CORS` | allowed origin, `*` by default, which is for development |
+| `PIEDMONT_EDITOR_CORS` | other origins that may call the service, separated by commas. Empty by default: the page is same-origin. `*` is ignored |
 
 ## In the cluster
 

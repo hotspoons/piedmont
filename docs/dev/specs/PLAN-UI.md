@@ -1249,7 +1249,8 @@ How to read the table:
 | GET | /api/agent | 1296 | Platform base and user, whether a token is set | AG/agentpanel.ts:65 | none | no | **Missing**: read-only, never returns the token |
 | PUT | /api/agent/credential | 1298 | Stores the platform access token | AG/agentpanel.ts:163 | none | overwrites a secret | **Exception**: stored secret, write only |
 | DELETE | /api/agent/credential | 1299 | Forgets the platform token | none (wrapper WE/api.ts:746) | none | destructive: secret | **Exception**: stored secret |
-| GET | /api/agent/mcp/config | 1307 | MCP url, auth state **including the token**, attached windows | AG/mcppanel.ts:67 | editor_windows (returns only `.bridge`) | returns a secret | **Covered** in part on purpose: the tool must keep dropping `auth`. The route has no check |
+| GET | /api/agent/mcp/config | 1307 | MCP url, auth state, attached windows; the token only to a caller who already has it | AG/mcppanel.ts | editor_windows (returns only `.bridge`) | no | **Covered** in part on purpose: the tool must keep dropping `auth` |
+| POST, DELETE | /api/agent/mcp/session | new | Signs a browser in with the token, or out | AG/mcppanel.ts | none | no | **Exception**: a browser cookie means nothing to an agent |
 | POST | /api/agent/mcp/claim | 1312 | Moves the MCP connection to a window | none (the page sends a socket message, agent/bridge.ts:340) | editor_claim | takes it from another window | **Covered** |
 | POST | /api/agent/mcp/config | 1316 | Replaces or mints the MCP token and **returns it** | AG/mcppanel.ts:257 | none | cuts off every current client | **Exception**: stored secret, and a tool could lock its own caller out |
 | GET | /api/agent/mcp | 1334 | The mcpServers entry for an agent session | AG/agentpanel.ts:69, :252 | none | no | **Exception**: describes the MCP transport |
@@ -1390,7 +1391,7 @@ No tool has a `confirm` parameter. Only deploy_start has `dryRun`.
    - write_document on a world skips worlds.validate.
    - write_document on a new level skips the "world is baked" check that POST /api/levels makes.
    - tools that write site documents skip the change broadcast to open pages.
-4. Responses that return a stored secret: GET and POST /api/agent/mcp/config return the MCP token with no check. CORS defaults to `*` (line 326), so any web page open in a browser that can reach the service could read it. Every other credential route reports only whether a secret is set.
+4. *(Fixed.)* GET and POST /api/agent/mcp/config gave the MCP token to anybody, and CORS defaulted to `*`. Both now need the token itself (or a browser signed in with it), and no other origin is let in by default. Every other credential route reports only whether a secret is set.
 5. blender_exec and POST /api/blender/exec run Python as a child of this service, on the same volume as the credential files. The add-on is described as refusing some operators. Whether it blocks file reads was not checked.
 6. git commit runs `git add -A`. The ignore list (gitrepo.mjs:47) names .git-credentials and .logo-dev-key but not .git-ssh-key, .platform-credential or agent/mcp-token.json. As read, a commit would include those three when present, and a push would publish them. The same ignore file leaves out zones, courses, stunts, fixtures, surfaces and points, so those documents are not saved to git.
 7. write_document on a `.ts` program looks broken: mcp.mjs:188 strips the extension and the folders, then store.putProgram refuses a path with no extension. A program with another extension in a folder would be written at the top level instead. program_write is not affected.

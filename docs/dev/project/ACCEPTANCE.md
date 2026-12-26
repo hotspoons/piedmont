@@ -58,7 +58,7 @@ Proof runs so far: in the arcade's dev container (aarch64, no GPU, no Docker dae
       endpoint answers `tools/list` under the new server name.**
       Prove: `just worldeditor-svc`, then `curl localhost:8780/api/worlds`, and an MCP
       `initialize` + `tools/list` on `/api/agent/mcp` with the token from
-      `/api/agent/mcp/config`.
+      `<data>/agent/mcp-token.json`.
       *Proved locally* for the service: it started on an empty volume, listed 0 worlds, imported a
       `piedmont-worlds` bundle and listed it; MCP answered `initialize` as
       `piedmont-world-editor` and `tools/list` with 112 tools; `/world.html` served, and the site
