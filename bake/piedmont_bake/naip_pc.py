@@ -58,6 +58,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import requests
+
+from . import net
 import shapely
 from shapely.geometry import box, shape
 
@@ -119,8 +121,7 @@ for _ca in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.
         GDAL_ENV["GDAL_CURL_CA_BUNDLE"] = _ca
         break
 
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 
 
 def _backoff(attempt: int) -> float:

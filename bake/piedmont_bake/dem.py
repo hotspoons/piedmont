@@ -20,12 +20,12 @@ from pathlib import Path
 
 import requests
 
+from . import net
 from .geo import Frame
 from . import rastercache
 
 TNM = "https://tnmaccess.nationalmap.gov/api/v1/products"
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 
 
 # The TNM API and rockyweb are a politeness-limited front for a public S3 bucket, and the bucket is
@@ -165,13 +165,11 @@ def _newest_per_tile(items: list[dict]) -> list[dict]:
 
 
 def discover_1m(w: float, s: float, e: float, n: float, dataset: str = ONE_METRE) -> list[dict]:
-    r = session.get(
-        TNM,
+    items = net.ask_json(
+        session, "get", TNM,
         params={"datasets": dataset, "bbox": f"{w},{s},{e},{n}", "prodFormats": "GeoTIFF", "outputFormat": "JSON", "max": 100},
         timeout=90,
-    )
-    r.raise_for_status()
-    items = r.json().get("items", [])
+    ).get("items", [])
     items.sort(key=lambda it: it.get("publicationDate", ""))  # newest LAST: gdalwarp paints later inputs on top
     kept = _newest_per_tile(items)
     discover_1m.last_items = items  # every vintage, for fetch_dem's coverage fallback
@@ -230,14 +228,13 @@ COP_HTTPS = "https://copernicus-dem-30m.s3.amazonaws.com/"
 
 def discover_glo30(w: float, s: float, e: float, n: float) -> list[str]:
     """The GLO-30 COGs covering a bbox, as /vsicurl paths gdalwarp can open directly."""
-    r = session.post(
-        STAC_SEARCH,
+    found = net.ask_json(
+        session, "post", STAC_SEARCH,
         json={"collections": [COP_DEM], "bbox": [w, s, e, n], "limit": 100},
         timeout=90,
     )
-    r.raise_for_status()
     hrefs = []
-    for feat in r.json().get("features", []):
+    for feat in found.get("features", []):
         for asset in feat.get("assets", {}).values():
             href = asset.get("href", "")
             if not href.endswith(".tif"):

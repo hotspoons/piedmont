@@ -74,6 +74,8 @@ A tree keeps every leaf to about 60 m, thins to three in ten by 160 and becomes 
 6.5 and 6 pixels a metre; a zoom or a larger window moves all three out). Its twigs go sooner, where one is thinner
 than a pixel, and they are half the corners (`WOOD`, `TIERS`). The crown that casts has a band of its own
 (`SHADE`), for a shadow map is coarse. The frame budget may move all this by 0.85 to 1.5, no further.
+In every shadow box a tree casts from its mesh or from its card, never from neither: a low sun brings the shadow
+of a tree whose mesh stopped casting (some 50 m off) into the nearest box, 32 m wide.
 
 **The year** follows the game's date (`setDay` in `world/scene.ts`), unless a season is pinned by the
 URL or by hand. Each species has a day it starts to turn, a height of colour, a day it is bare, the

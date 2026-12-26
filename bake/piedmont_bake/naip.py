@@ -45,6 +45,7 @@ import requests
 from PIL import Image
 from rasterio.transform import from_origin
 
+from . import net
 from . import BakeFault
 from .geo import Frame
 from . import naip_pc
@@ -68,33 +69,12 @@ S2_RES = 10.0
 # Two months back is enough to find a clear scene almost anywhere without reaching into a
 # different season, which would show snow on a pass that is dry today.
 S2_LOOKBACK_DAYS = 60
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 
 
-def _get_with_retry(url: str, params: dict, timeout: int, tries: int = 9, session: requests.Session | None = None):
-    """USGS's ArcGIS image services answer 502/503/504 under load. Back off — PATIENTLY.
-
-    They usually recover in seconds, but on 2026-10-10 the NAIP ImageServer answered 504 for about
-    four minutes, and the old five tries (two minutes in all) killed one shard of a 25-shard
-    dc-metro bake and with it the run. Nine tries backing off 10, 20, 40, then 60 s gives an outage
-    about seven minutes to pass before this gives up.
-    """
-    import time
-
-    session = session or globals()["session"]
-    last = None
-    for attempt in range(tries):
-        try:
-            r = session.get(url, params=params, timeout=timeout)
-            if r.status_code < 500:
-                return r
-            last = RuntimeError(f"HTTP {r.status_code}")
-        except Exception as exc:
-            last = exc
-        if attempt + 1 < tries:
-            time.sleep(min(60, 10 * 2**attempt))
-    raise RuntimeError(f"{url}: {last}")
+def _get_with_retry(url: str, params: dict, timeout: int, tries: int = net.TRIES, session: requests.Session | None = None):
+    """USGS's image services answer 502/503/504 under load, once for four minutes: see net.ask."""
+    return net.ask(session or globals()["session"], "get", url, tries=tries, params=params, timeout=timeout)
 
 
 #: One `requests.Session` per worker thread. A Session owns a urllib3 connection pool and is not
@@ -466,8 +446,8 @@ def fetch_sentinel2(frame: Frame, bbox: tuple[float, float, float, float], out: 
     # "datetime value is invalid, does not match RFC3339 format", which is a 400 rather than an
     # empty result, so at least it fails loudly.
     since = (_dt.datetime.now(_dt.UTC) - _dt.timedelta(days=S2_LOOKBACK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    r = session.post(
-        STAC_SEARCH,
+    r = net.ask(
+        session, "post", STAC_SEARCH,
         json={
             "collections": [S2_COLLECTION],
             "bbox": [w, s, e, n],
