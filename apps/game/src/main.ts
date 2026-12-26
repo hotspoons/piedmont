@@ -102,6 +102,7 @@ import { GpuChoice, type Drawer } from './gpu/choice'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { ToneOutputPass } from './visuals/localtone'
+import { sceneSize, setSceneSize } from './visuals/scenesize'
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -231,6 +232,8 @@ const { renderer } = createRenderer({
 // into view. Asked where somebody is there to read the answer.
 renderer.debug.checkShaderErrors = !import.meta.env.PROD || url.param('ui') === 'dev'
 renderer.setPixelRatio(Math.min(2, devicePixelRatio))
+// which compressed pictures the GPU takes: asked now, for asked in the middle of a drive the answer waits for the GPU (0.7 s in DC)
+ktx2Loader(renderer)
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xbfd2ea)
 scene.fog = new THREE.FogExp2(0xbfd2ea, 0.000018)
@@ -1116,6 +1119,8 @@ if (perfWanted()) perfHud.show(true)
  * +8 on every channel.
  */
 let composer: EffectComposer | null = null
+/** the RENDER_SCALE the scene was last sized for; the frame loop resizes when the knob moves */
+let renderScaleApplied = 1
 /** the reflections (visuals/ssr.ts), when the chain has them; the frame loop feeds it the knobs */
 let ssrPass: SSRPass | null = null
 /** bounced light and occlusion (visuals/ssgi.ts), when GI_SLICES is not 0 */
@@ -1124,6 +1129,12 @@ let giPass: GiPass | null = null
 let bloomPass: UnrealBloomPass | null = null
 /** the end of the chain (visuals/localtone.ts); the frame loop feeds it the knobs */
 let toneOut: ToneOutputPass | null = null
+/**
+ * Every pass that was ever in the chain. A detail level that turns one off and on again rebuilds the chain, and a
+ * pass thrown away takes its shaders with it: the next chain compiled all thirty again, a second of stopped frames
+ * in the middle of a drive.
+ */
+const chainKept: { gi?: GiPass; ssr?: SSRPass; bloom?: UnrealBloomPass; smaa?: SMAAPass; fxaa?: FXAAPass; out?: ToneOutputPass } = {}
 /** the tone mapping the renderer was last set to, so a knob change is applied once */
 let toneMappingApplied = -1
 /**
@@ -1136,13 +1147,10 @@ let toneMappingApplied = -1
 function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   composer?.dispose()
   composer = null
-  ssrPass?.dispose()
   ssrPass = null
-  giPass?.dispose()
+  giPass?.off()
   giPass = null
-  bloomPass?.dispose()
   bloomPass = null
-  toneOut?.dispose()
   toneOut = null
   const wantSSR = mirrorsStreet()
   const wantBloom = T.BLOOM > 0
@@ -1163,45 +1171,60 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   c.addPass(new RenderPass(scene, camera))
   // first: it reads the frame as the materials drew it, before anything is laid over it
   if (wantGi && target) {
-    giPass = new GiPass(() => camera)
+    giPass = chainKept.gi ??= new GiPass(() => camera)
     c.addPass(giPass)
   }
   if (wantSSR && target) {
-    ssrPass = new SSRPass(scene, () => camera)
+    ssrPass = chainKept.ssr ??= new SSRPass(scene, () => camera)
     c.addPass(ssrPass)
   }
   if (wantBloom) {
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), T.BLOOM, T.BLOOM_RADIUS, T.BLOOM_THRESHOLD)
-    // the sun is hundreds of times brighter than anything it lights: let in whole, the widest blur
-    // turns it into a white plate with an edge. And a soft knee, so nothing pops as it crosses.
-    const high = bloomPass.materialHighPassFilter
-    high.fragmentShader = high.fragmentShader.replace('mix( outputColor, texel, alpha )', 'mix( outputColor, vec4( min( texel.rgb, vec3( 7.0 ) ), texel.a ), alpha )')
-    high.uniforms.smoothWidth.value = 0.9
+    if (!chainKept.bloom) {
+      chainKept.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), T.BLOOM, T.BLOOM_RADIUS, T.BLOOM_THRESHOLD)
+      // the sun is hundreds of times brighter than anything it lights: let in whole, the widest blur
+      // turns it into a white plate with an edge. And a soft knee, so nothing pops as it crosses.
+      const high = chainKept.bloom.materialHighPassFilter
+      high.fragmentShader = high.fragmentShader.replace('mix( outputColor, texel, alpha )', 'mix( outputColor, vec4( min( texel.rgb, vec3( 7.0 ) ), texel.a ), alpha )')
+      high.uniforms.smoothWidth.value = 0.9
+    }
+    bloomPass = chainKept.bloom
     c.addPass(bloomPass)
   }
-  if (mode) c.addPass(mode === 'smaa' ? new SMAAPass() : new FXAAPass())
-  const out = new ToneOutputPass()
+  if (mode === 'smaa') c.addPass((chainKept.smaa ??= new SMAAPass()))
+  else if (mode) c.addPass((chainKept.fxaa ??= new FXAAPass()))
+  const out = (chainKept.out ??= new ToneOutputPass())
   toneOut = out
   ;(out as unknown as { uniforms: Record<string, unknown> }).uniforms.uGrade = gradeUniform
   ;(out as unknown as { uniforms: Record<string, unknown> }).uniforms.uBalance = balanceUniform
   c.addPass(out)
-  c.setSize(innerWidth, innerHeight)
-  c.setPixelRatio(renderer.getPixelRatio())
+  c.setPixelRatio(sceneSize.ratio)
   composer = c
+  renderScaleApplied = NaN // the canvas may have been standing in for it: sized again before the next frame
 }
 
-/** the RENDER_SCALE the canvas was last sized for; the frame loop resizes when the knob moves */
-let renderScaleApplied = 1
 let dprApplied = devicePixelRatio
+/** the page's size the canvas was last made for */
+const canvasAt = [0, 0]
 function resize() {
   const w = innerWidth, h = innerHeight
-  // RENDER_SCALE (Display ▸ Detail): draw fewer pixels and let the canvas stretch them
+  // RENDER_SCALE (Display ▸ Detail): draw fewer pixels and stretch them
   renderScaleApplied = T.RENDER_SCALE * pixels.scale
   dprApplied = devicePixelRatio
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio) * Math.max(0.25, Math.min(1, renderScaleApplied)))
-  renderer.setSize(w, h, false)
-  composer?.setPixelRatio(renderer.getPixelRatio())
-  composer?.setSize(w, h)
+  const screen = Math.min(2, devicePixelRatio), scene = screen * Math.max(0.25, Math.min(1, renderScaleApplied))
+  setSceneSize(scene, w, h)
+  // with a post chain it is the chain that shrinks, and the canvas is left alone (visuals/scenesize.ts)
+  const canvas = composer ? screen : scene
+  if (renderer.getPixelRatio() !== canvas || canvasAt[0] !== w || canvasAt[1] !== h) {
+    canvasAt[0] = w
+    canvasAt[1] = h
+    renderer.setPixelRatio(canvas)
+    renderer.setSize(w, h, false)
+  }
+  if (composer) {
+    // both at once: the setters would make every target twice
+    ;(composer as unknown as { _pixelRatio: number })._pixelRatio = scene
+    composer.setSize(w, h)
+  }
   camera.aspect = w / h
   camera.updateProjectionMatrix()
 }
@@ -5155,7 +5178,7 @@ function frame() {
     // A sharper screen than 1.25 does not buy trees; it would cost four times as many of them
     camera.updateMatrixWorld()
     lodVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    setLodView(camera.position, lodVP.elements, renderer.domElement.clientHeight * Math.min(1.25, renderer.getPixelRatio()), camera.fov, camera.zoom)
+    setLodView(camera.position, lodVP.elements, renderer.domElement.clientHeight * Math.min(1.25, sceneSize.ratio), camera.fov, camera.zoom)
     site.updateNear(camera.position, clock.elapsedTime, fwd, pitch, vel)
     tickParkedCars(camera.position.x, camera.position.z)
     // splat tiles stream by locality like the imagery; site frame is x east, y north = -z
@@ -5189,7 +5212,7 @@ function frame() {
       stars.setTransform(celestialToWorld(a?.lat ?? 39, a?.lon ?? -76.7, julianDate(worldClock.ms)))
       const view = skyView(site.manifest.nightSky, worldClock.ms, T.SKY_BORTLE, T.SKY_GLOW_STARS, T.SKY_GLOW_MILKYWAY)
       stars.setLook(skyNight, T.SKY_STARS * view.stars, skyCover, view.limit)
-      stars.tick(clock.elapsedTime, renderer.getDrawingBufferSize(new THREE.Vector2()).y, T.STAR_PIXELS, T.STAR_SIZE, T.STAR_MAG_LIMIT)
+      stars.tick(clock.elapsedTime, sceneSize.height, T.STAR_PIXELS, T.STAR_SIZE, T.STAR_MAG_LIMIT)
       // the galaxy takes the same rotation: it is the same sky, and any second copy of that
       // arithmetic is a copy that can disagree with the first one
       galaxy?.setTransform(stars.points.matrix)
@@ -5264,7 +5287,7 @@ function frame() {
       }
       traffic?.fillWet(wetMarks, 8, camera.position)
     }
-    setWetStreak(site?.weather.wetness ?? 0, wetMarks, camera, renderer)
+    setWetStreak(site?.weather.wetness ?? 0, wetMarks, camera)
     // the inset map follows the car when driving, the camera when flying; site frame is x east, y north = -z
     syncMap()
     if (drive.on && drive.car) minimap?.draw({ x: drive.car.pos.x, y: -drive.car.pos.z, yaw: Math.atan2(-drive.car.forward.z, drive.car.forward.x) })

@@ -39,7 +39,8 @@ import { GRASS_TYPES, GROUND_COVER, floorTexture, latLonOf, siteCover } from './
 import { loadFlora, type Flora } from './flora'
 import { CROP_TYPES, buildCrops, buildCropsSteps, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
 import { ACCUM_PARS, Precipitation, WEATHER, accumUniforms, type Weather, type WeatherLook } from '../visuals/weather'
-import { buildStrip, refreshNormals, sinkUnderStrips } from './strip'
+import { buildStrip, sinkUnderStrips } from './strip'
+import { splitSheet } from './sheettiles'
 import { blendRows, comparePrecedence, gradeRules, LEVEL_LO, MEET_REACH_M, precedenceOf, type Drape, type Precedence, type RoadRow } from './roadsurface'
 import { chunkStations } from './branchchunks'
 import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
@@ -1128,6 +1129,24 @@ if (uLodOn > 0.5) {
     const prime: [number, number] = opts.focus ? [opts.focus.x, -opts.focus.z] : photoCoord() ?? (mid ? [mid[0], mid[1]] : [0, 0])
     pyr.update(prime[0], prime[1], true)
   }
+  // From here the roads sink it, strip by strip, so it is drawn as tiles (sheettiles.ts). The mesh itself stays as
+  // the one handle on the whole sheet (its material, its visibility, a ray at the ground) and draws nothing.
+  {
+    const cuts = splitSheet(terrainGeo)
+    if (cuts.length > 1) {
+      terrainGeos.splice(terrainGeos.indexOf(terrainGeo), 1, ...cuts)
+      for (const g of cuts) {
+        const m = new THREE.Mesh(g, terrainMat)
+        m.name = 'terrain'
+        m.receiveShadow = overview.receiveShadow
+        m.castShadow = overview.castShadow
+        overview.add(m)
+      }
+      overview.geometry = new THREE.BufferGeometry()
+      overview.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3))
+      terrainGeo.dispose()
+    }
+  }
 
   // --- canopy: the forest blanket (off by default; the trees below are the stand-ins) --------
   let canopy: THREE.Mesh | undefined
@@ -2181,24 +2200,6 @@ if (uLodOn > 0.5) {
     }
     void pump()
   }
-  // The overview is one mesh for the whole site. Rebuilding its normals per strip was the
-  // remaining hitch. Positions still sink; the normals wait until the mesh is actually drawn,
-  // and then on the same slice budget so coming back up onto it does not stop the frame.
-  let overviewNormalsDirty = false
-  let overviewNormalsRunning = false
-  const refreshOverviewNormals = async () => {
-    if (overviewNormalsRunning || !overview.visible) return
-    overviewNormalsRunning = true
-    try {
-      while (overviewNormalsDirty && overview.visible && !gradePumping) {
-        overviewNormalsDirty = false
-        const done = await refreshNormals(terrainGeo, new Budget(T.STREAM_BUDGET_MS), () => gradePumping || !overview.visible)
-        if (!done) overviewNormalsDirty = true
-      }
-    } finally {
-      overviewNormalsRunning = false
-    }
-  }
   // the grass generator's road-distance answer, lifted out of the strip block for the Site's probes
   let grassRoadDistanceOut: (x: number, z: number) => number = () => Infinity
   /** is the asphalt of the road at this point drawn? False where no road has arrived yet. */
@@ -2870,9 +2871,7 @@ if (uLodOn > 0.5) {
       const [x0, z0, x1, z1] = st.bounds
       for (const b of terrainBoxes) {
         if (x1 + 10 < b.x0 || x0 - 10 > b.x1 || z1 + 10 < b.z0 || z0 - 10 > b.z1) continue
-        const overviewMesh = b.g === terrainGeo
-        await sinkUnderStrips(b.g, [st], 9, 3.5, budget, !overviewMesh)
-        if (overviewMesh) overviewNormalsDirty = true
+        await sinkUnderStrips(b.g, [st], 9, 3.5, budget)
       }
       road.add(st.mesh)
       liveStrips.push(st)
@@ -5479,8 +5478,6 @@ if (uLodOn > 0.5) {
       // The overview mesh is the ground before a tile covers the camera. Once one does, drawing
       // both shades the same neighbourhood twice, which is most of the fill rate.
       overview.visible = !(pyrSet && pyrSet.covers(eye.x, -eye.z))
-      // After the pump is idle, so a normal pass never reads the overview while a strip is sinking it.
-      if (overview.visible && overviewNormalsDirty && !gradePumping) void refreshOverviewNormals()
       // Crop rows are full detail, and a county of them is in the frustum from anywhere in it.
       // Past this the photograph already shows the field.
       if (crops) {

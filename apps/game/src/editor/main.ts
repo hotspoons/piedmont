@@ -1374,7 +1374,7 @@ function editorGround() {
     // before EVERY tile: the pyramid gives its levels negative orders of their own (−11 … −9 were
     // resident here), and a tile drawn ahead of the underlay let the underlay win the depth test
     // wherever its coarser surface stood higher — the same camouflage by another route
-    ov.renderOrder = -1000
+    ov.traverse((o) => { o.renderOrder = -1000 }) // it is a sheet of tiles where the site has no pyramid
     // and whole: it lies under tiles that may be hidden, so it is not cut to them here
     ;(m.userData.sheetMine as { value: number }).value = -1
   }
@@ -1394,7 +1394,7 @@ let groundImagery = true
 function gameGround() {
   if (!site) return
   ;(site.terrain.material as THREE.Material).depthWrite = true
-  site.terrain.renderOrder = 0
+  site.terrain.traverse((o) => { o.renderOrder = 0 })
   ;((site.terrain.material as THREE.Material).userData.sheetMine as { value: number }).value = 0
   const pyr = site.group.children.find((o) => o.type === 'Group' && o.name === 'terrain')
   for (const t of pyr?.children ?? []) t.visible = true

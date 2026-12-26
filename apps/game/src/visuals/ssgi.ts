@@ -385,6 +385,12 @@ export class GiPass extends Pass {
     this.fresh = false
   }
 
+  /** out of the chain, for now: the materials read no map, and the next frame it is back owes nothing to the last */
+  off() {
+    params[0] = 0
+    this.fresh = true
+  }
+
   dispose() {
     params[0] = 0
     this.traced.dispose(); this.resolved.dispose()

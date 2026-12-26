@@ -17,6 +17,7 @@
 // The mirror camera, the oblique clipping plane that keeps the seabed out of the sky, and the
 // projected sample are adapted from three.js `examples/jsm/objects/Reflector.js` (MIT).
 import * as THREE from 'three'
+import { sceneSize } from './scenesize'
 import * as T from '../tuning'
 import { unmirrored } from './unmirrored'
 import { waterProbeAtlas, waterProbeCount, waterProbeWeight } from './waterProbes'
@@ -67,7 +68,6 @@ const invWorld = new THREE.Matrix4()
 const targetPoint = new THREE.Vector3()
 const clipPlane = new THREE.Vector4()
 const q = new THREE.Vector4()
-const size = new THREE.Vector2()
 
 /**
  * Point the reflection at the sea plane. `level` is the world Y of the sea, or `null` when the site
@@ -166,9 +166,8 @@ export function renderWaterReflection(renderer: THREE.WebGLRenderer, scene: THRE
   if (!on) return
   planeY = level
 
-  const full = renderer.getDrawingBufferSize(size)
-  const w = Math.max(2, Math.round(full.x * T.WATER_REFLECT_SCALE))
-  const h = Math.max(2, Math.round(full.y * T.WATER_REFLECT_SCALE))
+  const w = Math.max(2, Math.round(sceneSize.width * T.WATER_REFLECT_SCALE))
+  const h = Math.max(2, Math.round(sceneSize.height * T.WATER_REFLECT_SCALE))
   if (!target || target.width !== w || target.height !== h) {
     target?.dispose()
     // linear (the composer works in linear half-float and OutputPass does sRGB), so the water can
