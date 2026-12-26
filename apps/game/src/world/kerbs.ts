@@ -275,12 +275,12 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
 }
 
 /** the kerb round a cul-de-sac's bulb: the same run, along a circle, broken where the street comes in */
-export async function kerbRing(pour: Pour, x: number, y: number, z: number, radius: number, o: KerbOpts): Promise<void> {
+export async function kerbRing(pour: Pour, x: number, y: number, z: number, radius: number, o: KerbOpts, budget?: Budget): Promise<void> {
   // the centreline is a circle of radius/2 with its outer edge on the bulb's rim; the inner side is
   // well inside the pavement, so the probe says "not mine" there and nothing is drawn
   const at = (s: number) => {
     const a = s / radius
     return { pos: new THREE.Vector3(x + (Math.cos(a) * radius) / 2, y, z + (Math.sin(a) * radius) / 2), dir: new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)) }
   }
-  await kerbRun(pour, at, 0, Math.PI * 2 * radius, radius / 2, 0, { ...o, corner: 0 })
+  await kerbRun(pour, at, 0, Math.PI * 2 * radius, radius / 2, 0, { ...o, corner: 0 }, budget)
 }

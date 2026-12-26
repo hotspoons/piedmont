@@ -3743,11 +3743,17 @@ if (uLodOn > 0.5) {
         bulbGroup.add(mesh)
         objs.push(mesh)
         if (T.STREET_KERBS >= 0.5) {
-          const pour = new Pour(1e6)
-          void kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false, b.who)).then(() => {
-            if (bulbDrawn.get(key) !== objs) return // redrawn or gone while the kerb was poured
+          // AFTER THE DRIVES, like a street's kerb. Poured with the disc at load it was poured before one house
+          // had planned its way out, so it stood across the mouth of every drive on a court, turf bank and all:
+          // a strip of grass between the drive and the road (Rich, 2026-12-25, Grand Meadow Road).
+          gradeUnits.push({ key: `bulb-kerb:${key}`, x: b.x, z: b.z, r: b.half + 4, done: false, run: async (budget) => {
+            if (bulbDrawn.get(key) !== objs) return // redrawn or gone since
+            await settle(b.x, b.z, b.half + 4, budget)
+            const pour = new Pour(1e6)
+            await kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false, b.who), budget)
+            if (bulbDrawn.get(key) !== objs) return
             for (const m of pour.meshes('road:kerb', bankMesh)) { bulbGroup.add(m); objs.push(m) }
-          })
+          } })
         }
       }
     }

@@ -137,25 +137,31 @@ bool hardCovered(vec3 world) {
   return groundIn(textureLod(uGroundCover, uv * GROUND_ATLAS, 0.0).g, world.y - uGroundRef);
 }
 // WHAT LIES UNDER A HARD SURFACE STOPS JUST INSIDE ITS EDGE: cut at the edge, the sky showed through
-// the slits; cut texel by texel, the ground that stood a little over a drive's rim was a saw. Asked of
-// the four texels round the spot and blended, the answer runs straight along a straight edge.
-// A texel holds one height, and a drive up a slope of one in five is two fingers higher at the next: the
-// LOWEST of the four is what the ground is told from, or turf just over the asphalt came through in stripes.
+// the slits; cut texel by texel, or by a blend of four, both sides of every drive were a saw of 25 cm
+// teeth (Rich, 2026-12-25). Nine texels under a quadratic spline have a contour that runs straight along
+// a straight edge. The same weights give the surface's own height at the spot, slope and all: told from
+// the lowest texel near by, turf a finger UNDER a sloping drive was cut too, and the sky showed there.
 float roadTexel(ivec2 c) { return texelFetch(uRoadCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).r; }
-float roadCoverage(vec3 world, float sill) {
-  if (uRoadCoverOn < 0.5) return 0.0;
+bool roadCoveredInside(vec3 world, float sill) {
+  if (uRoadCoverOn < 0.5) return false;
   vec4 c = uRoadViewProj * vec4(world, 1.0);
   vec2 uv = c.xy / c.w * 0.5 + 0.5;
-  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return 0.0;
-  vec2 q = uv * ${TEX}.0 - 0.5, f = fract(q);
+  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) return false;
+  vec2 q = uv * ${TEX}.0, f = fract(q);
   ivec2 i = ivec2(floor(q));
-  vec4 s = vec4(roadTexel(i), roadTexel(i + ivec2(1, 0)), roadTexel(i + ivec2(0, 1)), roadTexel(i + ivec2(1, 1)));
-  float lo = min(min(s.x, s.y), min(s.z, s.w)) - 2000.0;
-  if (world.y < lo - sill || world.y > lo + uRoadCoverCeil) return 0.0;
-  s = step(s, vec4(9000.0));
-  return mix(mix(s.x, s.y, f.x), mix(s.z, s.w, f.x), f.y);
+  vec2 w0 = 0.5 * (1.0 - f) * (1.0 - f), w2 = 0.5 * f * f, w1 = 1.0 - w0 - w2;
+  float cover = 0.0, high = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    float h = roadTexel(i + ivec2(x, y));
+    if (h > 9000.0) continue;
+    float w = (x < 0 ? w0.x : x > 0 ? w2.x : w1.x) * (y < 0 ? w0.y : y > 0 ? w2.y : w1.y);
+    cover += w;
+    high += w * (h - 2000.0);
+  }
+  if (cover < 0.72) return false;
+  high /= cover;
+  return world.y > high - sill && world.y < high + uRoadCoverCeil;
 }
-bool roadCoveredInside(vec3 world) { return roadCoverage(world, uGroundSill) > 0.8; }
 float hardTexel(ivec2 c, float y) {
   return groundIn(texelFetch(uGroundCover, clamp(c, ivec2(0), ivec2(${TEX - 1})), 0).g, y) ? 1.0 : 0.0;
 }
@@ -184,9 +190,9 @@ const ROAD_VERTEX = /* glsl */ `
 // there is nothing under the verge but sky.
 // The verge goes only where it would come up through the asphalt. Lower than that it stays: a drive
 // laid a finger above the lawn has no side wall, and with the turf cut from under it the sky showed there.
-const VERGE_DISCARD = 'if (roadCoverage(vRoadWorld, 0.0) > 0.999) discard;'
+const VERGE_DISCARD = 'if (roadCoveredInside(vRoadWorld, 0.0)) discard;'
 const ROAD_DISCARD = 'if (roadCovered(vRoadWorld)) discard;'
-const GROUND_DISCARD = 'if (roadCoveredInside(vRoadWorld) || hardCoveredInside(vRoadWorld + vec3(0.0, -1.18, 0.0)) || groundCovered(vRoadWorld)) discard;'
+const GROUND_DISCARD = 'if (roadCoveredInside(vRoadWorld, uGroundSill) || hardCoveredInside(vRoadWorld + vec3(0.0, -1.18, 0.0)) || groundCovered(vRoadWorld)) discard;'
 
 /** Pavement, not paint and not the verge. The mask's edge is this mesh's edge. */
 function isPavement(name: string): boolean {
@@ -225,7 +231,7 @@ export function installRoadClip(mat: THREE.Material, ceil = 80, ground: boolean 
       .replace('#include <common>', `#include <common>\n${ROAD_VARYING}\n${ROAD_CLIP_PARS}`)
       .replace('#include <clipping_planes_fragment>', `${ground === 'verge' ? VERGE_DISCARD : ground ? GROUND_DISCARD : ROAD_DISCARD}\n#include <clipping_planes_fragment>`)
     }
-  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip${ground ? `|${ground}` : ''}`
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|roadclip3${ground ? `|${ground}` : ''}`
 }
 
 /**
