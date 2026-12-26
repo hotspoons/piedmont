@@ -1637,6 +1637,8 @@ async function loadSite(slug: string) {
     /** the reflections pass (visuals/ssr.ts), or null while they are simple or the depth is logarithmic */
     get ssr() { return ssrPass },
     probe: carProbeStats,
+    /** WebGL against WebGPU on what is loaded (gpu/race.ts) */
+    race: async (frames?: number) => (await import('./gpu/race')).race(renderer, scene, camera, frames),
     tune: {
       tabs: TUNE_TABS,
       names: () => TUNE_TABS.flatMap((t) => t.sections.flatMap((sec) => sec.keys.map((k) => k.name))),
