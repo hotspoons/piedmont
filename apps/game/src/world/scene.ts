@@ -63,6 +63,7 @@ import { signalClock } from './signalclock'
 import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBarsSteps, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
 import { Channels } from './channels'
 import { buildParkingSteps, parkingCover } from './parking'
+import { MOUTH_AT, clipBy, mouthRise, wingAt } from './mouth'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { Climbs, type ClimbPart } from './climb'
 import { buildTreePitsSteps } from './treepits'
@@ -2213,6 +2214,7 @@ if (uLodOn > 0.5) {
   let physGroundAtOut: (x: number, z: number) => number | null = () => null
   let edgeLevelsOut: (x: number, z: number) => { who: number; y: number; d: number }[] = () => []
   let carriesOnSet: (f: (a: number, b: number) => boolean) => void = () => {}
+  let goesOnSet: (f: (who: number, end: number) => boolean) => void = () => {}
   // the elevated carriageways near a point, as drivable trimesh ribbons in the site frame (x east,
   // y north, z up) — the deck colliders that keep a car on a bridge whose ground fell to the road
   // below it. Built once per carriageway and cached.
@@ -2534,15 +2536,23 @@ if (uLodOn > 0.5) {
              * curve, so a lateral measure taken a little further along under-reports the distance
              * and keeps grass off rather than letting it on.
              */
-            const d = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
+            const round = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
+            let d = round
+            // A ROAD THAT ENDS ON ANOTHER ENDS SQUARE. Its disc reached out past the FAR side of a street about as
+            // wide as itself: no kerb, no grass and no strip there, and a drive cut ragged, for a road that is not there.
+            // (The heights below keep the disc: the bake graded the ground with it.)
+            if (p.who >= branchWho0 && p.band !== 0) {
+              const s = p.s + along, len = curves[p.who].len, past = s < 0 ? -s : s - len
+              if (past > 0.05 && d < 6 && !goesOn(p.who, s < 0 ? 0 : 1)) d = Math.hypot(Math.max(0, lat - p.half), past)
+            }
             // whose strip draws the ground here (buildStrip's mineAt): the nearest carriageway's
             if (p.who >= 0 && d < nearD) { nearD = d; near = p.who }
             if (p.who === 0 && Math.abs(along) <= T.EDGE_BAND_M) { const l = Math.abs(uz * p.dx - ux * p.dz); if (l < spineLat) { spineLat = l; spineS = p.s + along } }
-            if (d < best + MEET_REACH_M || d < MEET_REACH_M) {
+            if (round < best + MEET_REACH_M || round < MEET_REACH_M) {
               let c = 0
               while (c < nCand && cand[c].who !== p.who) c++
-              if (c === nCand) { if (nCand === cand.length) cand.push({ who: p.who, d, p, along }); else { const o = cand[nCand]; o.who = p.who; o.d = d; o.p = p; o.along = along } nCand++ }
-              else if (d < cand[c].d) { const o = cand[c]; o.d = d; o.p = p; o.along = along }
+              if (c === nCand) { if (nCand === cand.length) cand.push({ who: p.who, d: round, p, along }); else { const o = cand[nCand]; o.who = p.who; o.d = round; o.p = p; o.along = along } nCand++ }
+              else if (round < cand[c].d) { const o = cand[c]; o.d = round; o.p = p; o.along = along }
             }
             if (d < best) { best = d; who = p.who; bp = p; bLat = inBand(p, along); bux = ux; buz = uz }
           }
@@ -2579,6 +2589,9 @@ if (uLodOn > 0.5) {
      *  node, and that is not a through road to stop the paint of `a` for (set where joints are found) */
     let carriesOn = (_a: number, _b: number) => false
     carriesOnSet = (f) => { carriesOn = f }
+    /** does another road start where `who` ends? Until that is known its end is round, as ever */
+    let goesOn = (_who: number, _end: number) => true
+    goesOnSet = (f) => { goesOn = f }
     /** how road `who`'s ribbon lies where others are near it: on the surface they share (props.roadMesh) */
     const drapeFor = (who: number): Drape | null => {
       if (!rules.blend) return null
@@ -2875,7 +2888,7 @@ if (uLodOn > 0.5) {
           // the half width is a station's own, so the run is cut where the lanes change
           for (let a = s0; a < s1; a += 30) {
             const e = Math.min(s1, a + 30)
-            if (kerbedAt((a + e) / 2)) await kerbRun(pour, spineAt, a, e, pavedHalfAt((a + e) / 2), pavedOffsetAt((a + e) / 2), kerbOpts(`spine${Math.round(a)}`, urbanSpine, 0), budget)
+            if (kerbedAt((a + e) / 2)) await kerbRun(pour, spineAt, a, e, pavedHalfAt((a + e) / 2), pavedOffsetAt((a + e) / 2), { ...kerbOpts(`spine${Math.round(a)}`, urbanSpine, 0), reach: [0, curveLen] }, budget)
           }
           pourKerbs(pour)
         }
@@ -3118,6 +3131,13 @@ if (uLodOn > 0.5) {
       if (on === undefined) carries.set(key, on = [0, 1].some((e) => partnerOf(a - branchWho0, e, Infinity)?.[0] === b - branchWho0))
       return on
     })
+    // asked again only when a road has arrived since: the one that goes on may be it
+    const ends: { on: boolean; of: number }[] = []
+    goesOnSet((who, end) => {
+      const i = who - branchWho0, k = i * 2 + end, had = ends[k]
+      if (had && (had.on || had.of === branchAts.length)) return had.on
+      return (ends[k] = { on: !!branchRaw[i].br.dead_ends?.some((q) => (q.s > branchAts[i].len / 2) === (end === 1)) || partnerOf(i, end, Infinity) !== null, of: branchAts.length }).on
+    })
     const joints = new Map<string, THREE.Vector3 | null>()
     const jointDir = (i: number, end: number): THREE.Vector3 | null => {
       const key = `${i}:${end}`
@@ -3295,7 +3315,7 @@ if (uLodOn > 0.5) {
       if (T.STREET_KERBS >= 0.5 && (isKerbed(b.highway) || b.urban)) {
         const pour = new Pour(1e6)
         const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
-        await kerbRun(pour, sweptAt(i), st[0].s, Math.min(b.len, st[st.length - 1].s), (s) => branchHalf(i, s), b.off, kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, branchWho0 + i, deck), budget)
+        await kerbRun(pour, sweptAt(i), st[0].s, Math.min(b.len, st[st.length - 1].s), (s) => branchHalf(i, s), b.off, { ...kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, branchWho0 + i, deck), reach: [0, b.len] }, budget)
         pourKerbs(pour)
       }
       {
@@ -3645,6 +3665,7 @@ if (uLodOn > 0.5) {
       const mpt = set?.metresPerTile ?? 1
       const pos: number[] = [], uv: number[] = [], idx: number[] = []
       const drape = drapeFor(-2)
+      const dist: number[] = [] // how far each vertex is from a kerbed street, which it stops at
       for (const line of lines) {
         await budget.tick()
         let maxHw = 0
@@ -3659,7 +3680,9 @@ if (uLodOn > 0.5) {
             const vx = px - dz * o, vz = pz + dx * o // right of travel = (-dz, dx)
             const h = drape ? drape.at(vx, vz, y) : { y, under: 0 }
             under.push(h.under)
-            pos.push(vx, h.y + (drape ? 0.015 : 0) - (h.under > 0 ? Math.min(0.04, h.under * 0.12) : 0), vz)
+            const e = edgeDistance(vx, vz, -1, true), kerb = e.d < 2 && kerbHeightOf(e.who)
+            dist.push(kerb ? e.d : 9)
+            pos.push(vx, kerb ? h.y + mouthRise(e.d, 0, kerb, 0.015) : h.y + (drape ? 0.015 : 0) - (h.under > 0 ? Math.min(0.04, h.under * 0.12) : 0), vz)
             uv.push(vx / mpt, vz / mpt)
           }
           nr++
@@ -3682,11 +3705,12 @@ if (uLodOn > 0.5) {
           idx.push(base + i0, base + i0 + 1, base + i2, base + i0 + 1, base + i2 + 1, base + i2)
         }
       }
-      if (!idx.length) return
+      const kept = clipBy(idx, dist, MOUTH_AT, [{ a: pos, n: 3 }, { a: uv, n: 2 }])
+      if (!kept.length) return
       const geo = new THREE.BufferGeometry()
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
-      geo.setIndex(idx)
+      geo.setIndex(kept)
       geo.computeVertexNormals()
       const mesh = new THREE.Mesh(geo, mat)
       mesh.name = 'road:driveways'
@@ -3696,13 +3720,20 @@ if (uLodOn > 0.5) {
       const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz).d < -0.2 || lotCover.at(px, pz)), () => budget.tick()) // the field runs 0.4 m past a drive's own edge
       if (bank) driveGroup.add(bankMesh(bank))
     }
+    /** how high road `who`'s kerb stands, 0 without one */
+    const kerbHeightOf = (who: number): number => {
+      if (T.STREET_KERBS < 0.5 || who < 0) return 0
+      if (who === 0) return urbanSpine ? 0.15 : isKerbed(manifest.spine.segments[0]?.tags?.highway) ? T.KERB_H : 0
+      const b = branchAts[who - branchWho0]
+      return b?.kerbed ? (b.urban ? 0.15 : T.KERB_H) : 0
+    }
     /**
      * A house's driveway, in what the house is paved with. Where the street has a kerb the first of it is the
      * town's: a concrete apron from the dropped kerb to the back of the walk, and the house's own surface from there.
      */
     const drawHomes = async (homes: { pts: DrivePt[]; kind: number; tone: number; lift: number }[], budget: Budget) => {
       const drape = drapeFor(-2)
-      const pos: number[] = [], flag: number[] = [], idx: number[] = []
+      const pos: number[] = [], flag: number[] = [], idx: number[] = [], dist: number[] = []
       for (const h of homes) {
         await budget.tick()
         const first = h.pts[0], last = h.pts[h.pts.length - 1]
@@ -3710,7 +3741,7 @@ if (uLodOn > 0.5) {
         // from the street inward, whichever way it was drawn
         const pts = eB.d < eA.d ? [...h.pts].reverse().map((p) => ({ ...p, dx: -p.dx, dz: -p.dz })) : h.pts
         const e0 = eB.d < eA.d ? eB : eA
-        const kerbed = T.STREET_KERBS >= 0.5 && e0.d < 1.5 && (e0.who === 0 ? isKerbed(manifest.spine.segments[0]?.tags?.highway) : !!branchAts[e0.who - branchWho0]?.kerbed)
+        const full = e0.d < 1.5 ? kerbHeightOf(e0.who) : 0, kerbed = full > 0
         type Row = { x: number; z: number; dx: number; dz: number; y: number; hw: number; s: number }
         const rows: Row[] = [{ ...pts[0], s: 0 }]
         for (let i = 1; i < pts.length; i++) {
@@ -3720,7 +3751,7 @@ if (uLodOn > 0.5) {
             rows.push({ x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, dx: dx / L, dz: dz / L, y: a.y + (b.y - a.y) * f, hw: a.hw + (b.hw - a.hw) * f, s: s0 + len * f })
           }
         }
-        let apron = -1
+        let apron = -1, deep = 2
         if (kerbed) {
           let edge = 0
           for (const q of rows) {
@@ -3730,6 +3761,11 @@ if (uLodOn > 0.5) {
             if (d < 7 && walkCovers.some((f) => f(q.x, q.z))) apron = Math.max(apron, q.s + 0.35)
           }
           apron = Math.min(Math.max(apron, edge + 1.9), rows[rows.length - 1].s - 1)
+          deep = Math.max(1, apron - edge)
+          // the lawn stops at the wings
+          const front = rows.find((q) => q.s >= edge)!, back = rows.find((q) => q.s >= apron) ?? rows[rows.length - 1]
+          const beside = (q: Row, o: number): [number, number] => [q.x - q.dz * o, q.z + q.dx * o]
+          for (const m of [-1, 1]) cornerCover.pad([beside(front, m * front.hw), beside(front, m * (front.hw + wingAt(MOUTH_AT, deep))), beside(back, m * back.hw)])
         }
         const along = 3 * Math.floor(h.tone * 300)
         const lay = (from: number, to: number, kind: number) => {
@@ -3745,16 +3781,25 @@ if (uLodOn > 0.5) {
           if (own.length < 2) return
           let wide = 0
           for (const q of own) wide = Math.max(wide, q.hw)
-          const nx = Math.max(2, Math.ceil(wide)), base = pos.length / 3, under: number[] = []
-          for (const q of own) for (let c = 0; c <= nx; c++) {
-            const o = q.hw * ((2 * c) / nx - 1), vx = q.x - q.dz * o, vz = q.z + q.dx * o
-            const g = drape ? drape.at(vx, vz, q.y) : { y: q.y, under: 0 }
-            under.push(g.under)
-            pos.push(vx, g.y + 0.018 - h.lift - (g.under > 0 ? Math.min(0.04, g.under * 0.12) : 0), vz)
-            flag.push(o, along + q.s, kind)
+          const mouth = kerbed && from === 0
+          const inner = Math.max(2, Math.ceil(wide)), nx = inner + (mouth ? 2 : 0), base = pos.length / 3, under: number[] = [], wings: number[] = []
+          for (const q of own) {
+            const wing = mouth ? wingAt(edgeDistance(q.x, q.z, -1, true).d, deep) : 0
+            wings.push(wing)
+            for (let c = 0; c <= nx; c++) {
+              const o = !mouth ? q.hw * ((2 * c) / inner - 1) : c === 0 ? -q.hw - wing : c === nx ? q.hw + wing : q.hw * ((2 * (c - 1)) / inner - 1)
+              const vx = q.x - q.dz * o, vz = q.z + q.dx * o
+              const g = drape ? drape.at(vx, vz, q.y) : { y: q.y, under: 0 }
+              const d = kerbed && q.s < 20 ? edgeDistance(vx, vz, -1, true).d : 9
+              under.push(kerbed ? 0 : g.under)
+              dist.push(d)
+              pos.push(vx, kerbed ? g.y + mouthRise(d, Math.abs(o) - q.hw, full, 0.018 - h.lift) : g.y + 0.018 - h.lift - (g.under > 0 ? Math.min(0.04, g.under * 0.12) : 0), vz)
+              flag.push(o, along + q.s, kind)
+            }
           }
           for (let r = 0; r < own.length - 1; r++) for (let c = 0; c < nx; c++) {
             const i0 = r * (nx + 1) + c, i2 = i0 + nx + 1
+            if (mouth && (c === 0 || c === nx - 1) && wings[r] + wings[r + 1] < 1e-3) continue
             if (Math.min(under[i0], under[i0 + 1], under[i2], under[i2 + 1]) > 0.3) continue
             idx.push(base + i0, base + i0 + 1, base + i2, base + i0 + 1, base + i2 + 1, base + i2)
           }
@@ -3763,11 +3808,12 @@ if (uLodOn > 0.5) {
         if (apron > 0) lay(0, apron, DRIVE.concrete + 0.2)
         lay(Math.max(0, apron), end, h.kind + 0.4 * Math.min(0.99, h.tone))
       }
-      if (!idx.length) return
+      const kept = clipBy(idx, dist, MOUTH_AT, [{ a: pos, n: 3 }, { a: flag, n: 3 }])
+      if (!kept.length) return
       const geo = new THREE.BufferGeometry()
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
       geo.setAttribute('aFlag', new THREE.Float32BufferAttribute(flag, 3))
-      geo.setIndex(idx)
+      geo.setIndex(kept)
       geo.computeVertexNormals()
       const mesh = new THREE.Mesh(geo, flagMaterial())
       mesh.name = 'road:homes'

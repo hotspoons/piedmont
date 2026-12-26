@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { CornerCover, kerbRun, kerbSay } from '../src/world/kerbs'
+import { CornerCover, KERB_LIP, kerbRun, kerbSay, kerbTall } from '../src/world/kerbs'
+import { clipBy, mouthRise, wingAt } from '../src/world/mouth'
 import { Pour } from '../src/world/pour'
 import { walkKind } from '../src/world/furniture'
 import { FLAG } from '../src/visuals/flags'
@@ -67,5 +68,56 @@ describe('a corner', () => {
   it('meets the other pan in a mitre when it is square', async () => {
     const { v } = await run(0)
     expect(Math.max(...v.map((p) => p[0]))).toBeCloseTo(25.4, 1)
+  })
+})
+
+describe('a dropped kerb', () => {
+  const at = (s: number) => ({ pos: new THREE.Vector3(s, 0, 0), dir: new THREE.Vector3(1, 0, 0) })
+  const road = (z: number) => ({ d: Math.abs(z) - 4, who: 3, gx: 0, gz: Math.sign(z) || 1 })
+  const pts = (p: Pour) => { const a = p.meshes('k')[0].geometry.getAttribute('position'); return Array.from({ length: a.count }, (_, i) => [a.getX(i), a.getY(i), a.getZ(i)]) }
+  const base = { id: 'x', height: 0.12, lawn: false, ramp: () => false }
+  it('slopes down to its lip and up again, with no step in its top', () => {
+    const tall = (s: number) => kerbTall(s, [[10, 14]], 0.12)
+    expect([tall(8), tall(9), tall(10), tall(12), tall(14), tall(15)]).toEqual([0.12, 0.12, KERB_LIP, KERB_LIP, KERB_LIP, 0.12])
+    expect(tall(9.5)).toBeCloseTo((0.12 + KERB_LIP) / 2, 6)
+  })
+  it('keeps the gutter going past the drive', async () => {
+    const p = new Pour(1e6)
+    await kerbRun(p, at, 0, 30, 4, 0, { ...base, probe: (x, z) => (z > 0 && x > 10 && x < 16 ? { d: -1, who: -2 } : road(z)) })
+    const xs = pts(p).filter((q) => q[2] > 3 && q[2] < 4.01).map((q) => q[0]).sort((a, b) => a - b)
+    expect(Math.max(...xs.slice(1).map((x, i) => x - xs[i]))).toBeLessThan(1.3)
+  })
+  it('comes out the same in two pieces as in one, a corner near the cut and all', async () => {
+    const probe = (x: number, z: number) => { const a = road(z), b = Math.abs(x - 40) - 5; return a.d < b ? a : { d: b, who: 9, gx: Math.sign(x - 40) || 1, gz: 0 } }
+    const o = { ...base, probe, who: 3, corner: 4.5, kerbed: () => true, reach: [0, 40] as [number, number] }
+    const whole = new Pour(1e6), cut = new Pour(1e6)
+    await kerbRun(whole, at, 0, 40, 4, 0, o)
+    for (const [a, b] of [[0, 33], [33, 40]]) await kerbRun(cut, at, a, b, 4, 0, o)
+    const box = (p: Pour) => { const v = pts(p); return [0, 1, 2].flatMap((k) => [Math.min(...v.map((q) => q[k])), Math.max(...v.map((q) => q[k]))]) }
+    box(cut).forEach((v, i) => expect(v).toBeCloseTo(box(whole)[i], 3))
+    // and the curve is there, not a square end
+    expect(Math.max(...pts(cut).map((q) => Math.abs(q[2])))).toBeGreaterThan(8)
+  })
+  it('eases out to a wider street that takes over', async () => {
+    const p = new Pour(1e6)
+    await kerbRun(p, at, 0, 30, 4, 0, { ...base, who: 3, kerbed: () => true, reach: [0, 30], probe: (x, z) => (x > 28 ? { d: Math.abs(z) - 5, who: 9, gx: 0, gz: Math.sign(z) || 1 } : road(z)) })
+    const end = pts(p).filter((q) => q[0] > 29 && q[1] > 0.119)
+    expect(Math.max(...end.map((q) => Math.abs(q[2])))).toBeGreaterThan(5)
+  })
+})
+
+describe('the mouth of a drive', () => {
+  it('is cut along the kerb, however the drive comes at it', () => {
+    const pos = [0, 0, 0, 4, 0, 0, 0, 0, 4, 4, 0, 4], d = [-1, -2, 3, 2] // the street's edge runs across it aslant
+    const idx = clipBy([0, 1, 2, 1, 3, 2], d, 0.1, [{ a: pos, n: 3 }])
+    expect(idx.length % 3).toBe(0)
+    expect(Math.min(...idx.map((i) => d[i]))).toBeCloseTo(0.1, 9)
+    expect(pos.length / 3).toBe(d.length)
+  })
+  it('starts at the lip and is level with the drive further in', () => {
+    expect(mouthRise(0.1, 0, 0.12, 0.018)).toBeCloseTo(KERB_LIP - 0.004, 6)
+    expect(mouthRise(3, 0, 0.12, 0.018)).toBeCloseTo(0.018, 6)
+    expect(wingAt(0.1, 3)).toBeCloseTo(1, 6)
+    expect(wingAt(3, 3)).toBe(0)
   })
 })

@@ -25,8 +25,22 @@ export type KerbSay = 'kerb' | 'drop' | 'none'
  * or a street's.
  */
 export function kerbSay(d: number, who: number, out: number, ramp: boolean): KerbSay {
-  if (d < out - 0.15) return who < 0 ? 'drop' : 'none'
+  // the field runs 0.4 m past a drive's own edge, to keep grass off it: the drive itself is what the kerb drops for
+  if (who < 0) return d < -0.3 || ramp ? 'drop' : 'kerb'
+  if (d < out - 0.15) return 'none'
   return ramp ? 'drop' : 'kerb'
+}
+
+/** what is left standing of a dropped kerb: a low rounded lip above the gutter, metres */
+export const KERB_LIP = 0.06
+/** a kerb goes down to its lip, and up again, over this length */
+export const KERB_TAPER = 1
+/** how tall the kerb stands at `s`, given the stretches it is dropped for */
+export function kerbTall(s: number, drops: readonly (readonly [number, number])[], full: number): number {
+  let away = KERB_TAPER
+  for (const [a, b] of drops) away = Math.min(away, s < a ? a - s : s > b ? s - b : 0)
+  const lip = Math.min(KERB_LIP, full)
+  return lip + ((full - lip) * away) / KERB_TAPER
 }
 
 export interface KerbOpts {
@@ -53,6 +67,8 @@ export interface KerbOpts {
   corner?: number
   /** told of every corner poured, so nothing grows through it */
   cover?: CornerCover
+  /** how far the road goes either way of the piece asked for: a corner just past the end of a piece shapes this one too */
+  reach?: [number, number]
   /** where the wheels learn of it (climb.ts) */
   climbs?: Climbs
 }
@@ -65,8 +81,17 @@ export class CornerCover {
     const k = `${Math.floor(p[0] / 16)},${Math.floor(p[1] / 16)}`
     this.cells.set(k, [...(this.cells.get(k) ?? []), { p, a, b, c, r }])
   }
+  private pads = new Map<string, P2[][]>()
+  /** a flat piece of concrete, its corners in order: the wing beside a driveway's mouth. No grass, but a walk goes over it */
+  pad(ring: P2[]) {
+    const k = `${Math.floor(ring[0][0] / 16)},${Math.floor(ring[0][1] / 16)}`
+    const at = this.pads.get(k)
+    if (at) at.push(ring)
+    else this.pads.set(k, [ring])
+  }
   /** signed distance to the curve's edge where a corner has been turned, positive on the lawn; Infinity elsewhere */
-  depth(x: number, z: number): number {
+  depth(x: number, z: number): number { return this.reach(x, z, false) }
+  private reach(x: number, z: number, pads: boolean): number {
     const cx = Math.floor(x / 16), cz = Math.floor(z / 16)
     let best = Infinity
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const f of this.cells.get(`${cx + i},${cz + j}`) ?? []) {
@@ -82,15 +107,30 @@ export class CornerCover {
       if (pos && neg) continue
       best = Math.min(best, f.r - Math.hypot(x - f.c[0], z - f.c[1]))
     }
+    if (pads) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const ring of this.pads.get(`${cx + i},${cz + j}`) ?? []) {
+      let lo = Infinity, hi = -Infinity
+      for (let k = 0; k < ring.length; k++) {
+        const u = ring[k], v = ring[(k + 1) % ring.length], l = Math.hypot(v[0] - u[0], v[1] - u[1])
+        if (l < 1e-6) continue
+        const d = ((v[0] - u[0]) * (z - u[1]) - (v[1] - u[1]) * (x - u[0])) / l
+        lo = Math.min(lo, d); hi = Math.max(hi, d)
+      }
+      // inside, every side has the point on the same hand
+      const d = Math.min(-lo, hi)
+      if (d < 0.6) best = Math.min(best, d)
+    }
     return best
   }
-  at(x: number, z: number): boolean { return this.depth(x, z) < 0.35 }
+  at(x: number, z: number): boolean { return this.reach(x, z, true) < 0.35 }
 }
 
 const OUT = 0.4
 export const KERB_STEP = 1
+/** how far past its own ends a piece looks for a corner */
+const CORNER_SIGHT = 12
 const PAN = () => T.KERB_GUTTER + 0.1
 
+type Meet = { kind: 'step'; by: number; end: number } | { kind: 'nose'; gap: number; n: P2; t: P2; who: number }
 interface Station { s: number; x: number; y: number; z: number; rx: number; rz: number }
 /** Where one of our edges runs into another street's: the corner itself, the way that street's edge leaves it, and what to do there. */
 interface Corner { p: P2; t: P2; n: P2; u: P2; m: P2; half: number; who: number }
@@ -113,7 +153,15 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
     const l = Math.hypot(dir.x, dir.z) || 1
     return { s, x: pos.x, y: pos.y, z: pos.z, rx: -dir.z / l, rz: dir.x / l }
   }
-  const rows = Array.from({ length: n + 1 }, (_, i) => station(s0 + ((s1 - s0) * i) / n))
+  const [lo0, hi0] = o.reach ?? [s0, s1]
+  // the piece's own stations, and a corner's length of the road either side of it
+  const before = Math.floor(Math.min(CORNER_SIGHT, Math.max(0, s0 - lo0)) / KERB_STEP), after = Math.floor(Math.min(CORNER_SIGHT, Math.max(0, hi0 - s1)) / KERB_STEP)
+  const rows = [
+    ...Array.from({ length: before }, (_, i) => station(s0 - (before - i) * KERB_STEP)),
+    ...Array.from({ length: n + 1 }, (_, i) => station(s0 + ((s1 - s0) * i) / n)),
+    ...Array.from({ length: after }, (_, i) => station(s1 + (i + 1) * KERB_STEP)),
+  ]
+  const last = rows.length - 1
   /** the kerb's section at an edge point, `m` pointing off the pavement; `slide` moves the pan's foot along (dx, dz) to meet its neighbour's */
   const lie = (x: number, z: number, own: number) => {
     const y = o.surface ? o.surface(x, z, own) : own
@@ -121,10 +169,10 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
     const g = o.ground?.(x, z)
     return g !== null && g !== undefined && g > y && g < y + 0.12 ? g : y
   }
-  const cut = (x: number, z: number, mx: number, mz: number, own: number, say: KerbSay, slide?: P2, inset = PAN(), rise = 1) => {
+  const cut = (x: number, z: number, mx: number, mz: number, own: number, tall: number, slide?: P2, inset = PAN()) => {
     const y0 = lie(x, z, own)
     const p = (out: number, y: number) => [x + mx * out, y0 + y, z + mz * out]
-    const h = Math.max(0.042, (say === 'drop' ? 0.035 : o.height) * rise)
+    const h = Math.max(0.042, tall)
     const foot = [x - mx * inset + (slide?.[0] ?? 0), 0, z - mz * inset + (slide?.[1] ?? 0)]
     // the pan's foot lies on the asphalt THERE: where two roads blend it is not the edge's height
     foot[1] = lie(foot[0], foot[2], own) + 0.042
@@ -138,14 +186,14 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
   }
   /** drawn clear of the ground, where two roads' heights disagree: nothing for a wheel to meet */
   const hangs = (row: number[][]): boolean => { const g = o.ground?.(row[2][0], row[2][2]); return g !== null && g !== undefined && row[1][1] - g > 0.25 }
-  const sweep = (a: number[][], b: number[][], sa: number, sb: number, say: KerbSay) => {
-    const h = say === 'drop' ? 0.035 : o.height
+  const sweep = (a: number[][], b: number[][], sa: number, sb: number, ha: number, hb: number) => {
+    const h = Math.max(ha, hb), stands = h > KERB_LIP + 0.005
     const w = [0, PAN(), PAN() + h, PAN() + h + 0.15, PAN() + h + 0.18, PAN() + h + 0.75]
-    for (let k = 0; k < (o.lawn && say === 'kerb' ? 5 : 4); k++) {
+    for (let k = 0; k < (o.lawn && stands ? 5 : 4); k++) {
       const f = k === 4 ? FLAG.turf : FLAG.kerb
       pour.face([a[k], b[k], b[k + 1], a[k + 1]], [[w[k], sa, f], [w[k], sb, f], [w[k + 1], sb, f], [w[k + 1], sa, f]])
     }
-    if (o.climbs && say === 'kerb' && !hangs(a) && !hangs(b)) o.climbs.strip(o.id, climb(a), climb(b))
+    if (o.climbs && stands && !hangs(a) && !hangs(b)) o.climbs.strip(o.id, climb(a), climb(b))
   }
   for (const side of [-1, 1]) {
     const halfAt = typeof half === 'number' ? () => half : half
@@ -170,8 +218,24 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
       return c && Math.hypot(c.p[0] - p[0], c.p[1] - p[1]) < 2.5 ? { ...c, who: e.who } : null
     }
 
+    /**
+     * A road that runs beside ours, or on from it, has no corner with it. `step`: its edge starts here, `by` further out
+     * (it carries ours on and is wider, or ends along ours), and the kerb eases out to its edge. `nose`: the two close on a median, and the kerbs meet round its tip.
+     */
+    const meetAt = (r: Station, dirSign: number): Meet | null => {
+      const p = outAt(r, 0), t: P2 = [r.rz * dirSign, -r.rx * dirSign], m: P2 = [r.rx * side, r.rz * side]
+      const ask = (on: number, out: number) => { const x = p[0] + t[0] * on + m[0] * out, z = p[1] + t[1] * on + m[1] * out, e = o.probe(x, z); return e.who >= 0 && e.who !== o.who && e.gx !== undefined && e.gz !== undefined && o.kerbed?.(e.who) ? { d: e.d, who: e.who, n: [e.gx, e.gz] as P2 } : null }
+      const end = dirSign > 0 ? hi0 : lo0, left = Math.abs(end - r.s) < 6 ? Math.abs(end - r.s) : 0
+      const on = ask(left + 1, 0)
+      if (on && on.d < -0.12 && on.d > -4 && on.n[0] * m[0] + on.n[1] * m[1] > 0.8) return { kind: 'step', by: -on.d, end: left ? end : r.s + dirSign * 0.6 }
+      const e = ask(0, OUT) // from our own edge the nearest is us
+      if (e) e.d += OUT
+      if (e && e.d > 0.2 && e.d < 1.2 && e.n[0] * m[0] + e.n[1] * m[1] < -0.8) return { kind: 'nose', gap: e.d, n: e.n, t, who: e.who }
+      return null
+    }
+
     // --- the stretches that have a kerb, and what ends each -------------------------------------
-    interface Run { a: number; b: number; ca: Corner | null; cb: Corner | null }
+    interface Run { a: number; b: number; ca: Corner | null; cb: Corner | null; /** what is there instead of a corner */ ma?: Meet | null; mb?: Meet | null }
     const runs: Run[] = []
     const says = rows.map(sayAt)
     const bisect = (lo: number, hi: number, inLo: boolean) => {
@@ -179,23 +243,35 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
       for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if ((sayAt(station(m)) !== 'none') === inLo) lo = m; else hi = m }
       return inLo ? lo : hi
     }
-    for (let i = 0; i <= n; i++) {
+    for (let i = 0; i <= last; i++) {
       if (says[i] === 'none') continue
-      const first = i === 0 || says[i - 1] === 'none', last = i === n || says[i + 1] === 'none'
+      const first = i === 0 || says[i - 1] === 'none', ends = i === last || says[i + 1] === 'none'
       if (first) {
         const a = i === 0 ? rows[0].s : bisect(rows[i - 1].s, rows[i].s, false)
         runs.push({ a, b: a, ca: i === 0 ? null : cornerAt(station(a), -1), cb: null })
       }
-      if (last) {
+      if (ends) {
         const run = runs[runs.length - 1]
-        run.b = i === n ? rows[n].s : bisect(rows[i].s, rows[i + 1].s, true)
-        run.cb = i === n ? null : cornerAt(station(run.b), 1)
+        run.b = i === last ? rows[last].s : bisect(rows[i].s, rows[i + 1].s, true)
+        run.cb = i === last ? null : cornerAt(station(run.b), 1)
       }
       if (budget && i % 4 === 0) await budget.tick()
     }
 
     for (const run of runs) {
+      if (!run.ca && (run.a > rows[0].s || run.a <= lo0 + 0.01)) run.ma = meetAt(station(run.a), -1)
+      if (!run.cb && (run.b < rows[last].s || run.b >= hi0 - 0.01)) run.mb = meetAt(station(run.b), 1)
+      // a scrap between two roads that part: a metre of kerb on its own in the asphalt
+      if (!run.ca && !run.cb && run.b - run.a < 2.5 && run.a > rows[0].s && run.b < rows[last].s) continue
+      if (run.ma?.kind === 'step') run.a = run.ma.end
+      if (run.mb?.kind === 'step') run.b = run.mb.end
       const len = run.b - run.a
+      const ease = (s: number, m: Meet | null | undefined) => {
+        if (m?.kind !== 'step') return 0
+        const u = Math.max(0, 1 - Math.abs(s - m.end) / Math.min(len * 0.45, 1 + 1.6 * m.by))
+        return m.by * u * u * (3 - 2 * u)
+      }
+      const shift = (s: number) => ease(s, run.ma) + ease(s, run.mb)
       /** how far back from the corner the curve starts; 0 is a square corner */
       const back = (c: Corner | null) => {
         const R = o.corner ?? 0
@@ -209,6 +285,25 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
       const a = run.ca ? sOfP(run.ca, run.a, -1) + la : run.a
       const b = run.cb ? sOfP(run.cb, run.b, 1) - lb : run.b
       if (b - a < 0.05) continue
+      const ta = run.ca && la ? bend(run.ca, la, station(a)) : null, tb = run.cb && lb ? bend(run.cb, lb, station(b)) : null
+      // --- where it is dropped, from the nearest metre in to the place itself, and on round the corners
+      const drops: [number, number][] = [...(ta?.drops ?? []).map(([u, v]): [number, number] => [a - v, a - u]), ...(tb?.drops ?? []).map(([u, v]): [number, number] => [b + u, b + v])]
+      const within = rows.map((r, i) => ({ s: r.s, low: says[i] === 'drop' })).filter((r) => r.s >= run.a && r.s <= run.b)
+      const flip = (lo: number, hi: number, low: boolean) => { for (let k = 0; k < 5; k++) { const m = (lo + hi) / 2; if ((sayAt(station(m)) === 'drop') === low) lo = m; else hi = m } return (lo + hi) / 2 }
+      for (let i = 0; i < within.length; i++) {
+        if (!within[i].low) continue
+        const from = i === 0 ? within[0].s : flip(within[i - 1].s, within[i].s, false)
+        while (i + 1 < within.length && within[i + 1].low) i++
+        drops.push([from, i + 1 < within.length ? flip(within[i].s, within[i + 1].s, true) : within[i].s])
+      }
+      const tall = (s: number) => kerbTall(s, drops, o.height)
+      if (ta && run.a >= s0 && run.a <= s1) turn(ta, (w) => tall(a - w))
+      if (tb && run.b >= s0 && run.b <= s1) turn(tb, (w) => tall(b + w))
+      if (run.ma?.kind === 'nose' && run.a >= s0 && run.a <= s1) tip(run.ma, station(run.a))
+      if (run.mb?.kind === 'nose' && run.b >= s0 && run.b <= s1) tip(run.mb, station(run.b))
+      // this piece's share of it
+      const from = Math.max(a, s0), to = Math.min(b, s1)
+      if (to - from < 0.05) continue
       /** a square corner: the foot of the pan goes on to meet the other street's pan, or its asphalt */
       const slide = (c: Corner | null, l: number): P2 | undefined => {
         if (!c || l > 0) return undefined
@@ -216,35 +311,58 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
         const k = Math.max(-0.8, Math.min(0.8, on))
         return [c.t[0] * k, c.t[1] * k]
       }
-      const list = [station(a), ...rows.filter((r) => r.s > a + 0.1 && r.s < b - 0.1), station(b)]
-      let prev: { r: Station; row: number[][] } | null = null
+      // a station at every bend of its top as well as every metre
+      const marks = drops.flatMap(([u, v]) => [u - KERB_TAPER, u, v, v + KERB_TAPER]).filter((s) => s > from + 0.05 && s < to - 0.05)
+      const inner = rows.filter((r) => r.s > from + 0.1 && r.s < to - 0.1 && !marks.some((s) => Math.abs(s - r.s) < 0.1))
+      const list = [station(from), ...[...inner, ...marks.map(station)].sort((p, q) => p.s - q.s), station(to)]
+      let prev: { r: Station; row: number[][]; h: number; out: number } | null = null
       for (let i = 0; i < list.length; i++) {
-        const r = list[i]
-        const say: KerbSay = sayAt(r) === 'drop' ? 'drop' : 'kerb'
-        const [ex, ez] = outAt(r, 0)
-        const row = cut(ex, ez, r.rx * side, r.rz * side, r.y, say, i === 0 ? slide(run.ca, la) : i === list.length - 1 ? slide(run.cb, lb) : undefined)
+        const r = list[i], h = tall(r.s)
+        const out = shift(r.s)
+        const [ex, ez] = outAt(r, out)
+        const row = cut(ex, ez, r.rx * side, r.rz * side, r.y, h, i === 0 && from === a ? slide(run.ca, la) : i === list.length - 1 && to === b ? slide(run.cb, lb) : undefined)
         if (prev) {
           const pr = prev.row, sa = prev.r.s
-          sweep(pr, row, sa, r.s, say)
+          sweep(pr, row, sa, r.s, prev.h, h)
+          // where it eases out, concrete from the pan to our own asphalt, which goes on straight
+          if (prev.out + out > 0.02) {
+            const at = (q: Station) => { const p = outAt(q, -PAN()); return [p[0], lie(p[0], p[1], q.y) + 0.04, p[1]] }
+            pour.face([pr[0], row[0], at(r), at(prev.r)], [[0, sa, FLAG.kerb], [0, r.s, FLAG.kerb], [0.3, r.s, FLAG.kerb], [0.3, sa, FLAG.kerb]])
+            o.cover?.pad([outAt(prev.r, 0), outAt(r, 0), outAt(r, out + 0.2), outAt(prev.r, prev.out + 0.2)])
+          }
           // a storm drain now and then on a full kerb: a grate in the pan and a throat in the face
           const cell = Math.floor(r.s / 58)
-          if (say === 'kerb' && r.s - sa > KERB_STEP * 0.8 && Math.floor(sa / 58) !== cell && hash01(`${o.id}:${side}:${cell}`) < 0.55) {
+          if (Math.min(prev.h, h) > o.height - 0.001 && r.s - sa > KERB_STEP * 0.8 && Math.floor(sa / 58) !== cell && hash01(`${o.id}:${side}:${cell}`) < 0.55) {
             pour.pad([pr[0], row[0], row[1], pr[1]], KERB_STEP, PAN(), FLAG.grate)
             const lift = (v: number[], f: number[], t: number) => [v[0] + (f[0] - v[0]) * t - r.rx * side * 0.006, v[1] + (f[1] - v[1]) * t, v[2] + (f[2] - v[2]) * t - r.rz * side * 0.006]
             pour.face([lift(pr[1], pr[2], 0.1), lift(row[1], row[2], 0.1), lift(row[1], row[2], 0.85), lift(pr[1], pr[2], 0.85)], Array(4).fill([0, 0, FLAG.throat]))
           }
         }
-        prev = { r, row }
+        prev = { r, row, h, out }
         if (budget) await budget.tick()
       }
-      if (run.ca && la) turn(run.ca, la, station(a))
-      if (run.cb && lb) turn(run.cb, lb, station(b))
     }
 
-    /** the kerb round the corner, and the concrete between it and the two streets */
-    function turn(c: Corner, L: number, from: Station) {
+    /** the kerbs of two roads that close on each other, joined round the tip of what is between them */
+    function tip(m: Extract<Meet, { kind: 'nose' }>, from: Station) {
+      if ((o.who ?? 0) >= m.who) return
+      const p = outAt(from, 0), R = m.gap / 2, c: P2 = [p[0] - m.n[0] * R, p[1] - m.n[1] * R], N = 6
+      const top = [c[0], lie(c[0], c[1], from.y) + o.height, c[1]]
+      let prev: number[][] | null = null
+      for (let i = 0; i <= N; i++) {
+        const a = (Math.PI * i) / N, ux = m.n[0] * Math.cos(a) + m.t[0] * Math.sin(a), uz = m.n[1] * Math.cos(a) + m.t[1] * Math.sin(a)
+        const row = cut(c[0] + ux * R, c[1] + uz * R, -ux, -uz, from.y, o.height).slice(0, 3)
+        if (prev) for (let k = 0; k < 3; k++) {
+          const s = (j: number) => (Math.PI * R * j) / N, w = [0, PAN(), PAN() + o.height, PAN() + o.height + R]
+          pour.face([prev[k], row[k], row[k + 1] ?? top, prev[k + 1] ?? top], [[w[k], s(i - 1), FLAG.kerb], [w[k], s(i), FLAG.kerb], [w[k + 1], s(i), FLAG.kerb], [w[k + 1], s(i - 1), FLAG.kerb]])
+        }
+        prev = row
+      }
+    }
+
+    /** the curve round a corner, `L` back from it, and where along it the kerb is dropped */
+    function bend(c: Corner, L: number, from: Station) {
       const R = L * Math.tan(c.half)
-      const theirs = o.kerbed?.(c.who) ?? false
       const t1 = outAt(from, 0)
       // their edge may bend on the way: the curve lands on the edge there, along it there
       let t2: P2 = [c.p[0] + c.u[0] * L, c.p[1] + c.u[1] * L], u = c.u
@@ -254,33 +372,52 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
         u = [-e.gz, e.gx]
         if (u[0] * c.u[0] + u[1] * c.u[1] < 0) u = [-u[0], -u[1]]
       }
-      o.cover?.add(c.p, t1, t2, [t1[0] + c.n[0] * R, t1[1] + c.n[1] * R], R)
-      if (theirs && (o.who ?? 0) >= c.who) return
       const round = Math.PI - 2 * c.half
       const k = (4 / 3) * Math.tan(round / 4) * R
       const q1: P2 = [t1[0] + c.t[0] * k, t1[1] + c.t[1] * k], q2: P2 = [t2[0] - u[0] * k, t2[1] - u[1] * k]
       const N = Math.max(4, Math.round((round * R) / 0.6))
-      const own = from.y
-      const inn = theirs ? PAN() / Math.tan(c.half) : PAN() / Math.tan(2 * c.half)
-      const hx = c.p[0] - c.n[0] * PAN() + c.t[0] * inn, hz = c.p[1] - c.n[1] * PAN() + c.t[1] * inn
-      const hub = [hx, lie(hx, hz, own) + 0.042, hz]
       const bez = (i: 0 | 1, w: number) => { const v = 1 - w; return v * v * v * t1[i] + 3 * v * v * w * q1[i] + 3 * v * w * w * q2[i] + w * w * w * t2[i] }
       const slope = (i: 0 | 1, w: number) => { const v = 1 - w; return v * v * (q1[i] - t1[i]) + 2 * v * w * (q2[i] - q1[i]) + w * w * (t2[i] - q2[i]) }
       // which way the lawn lies from the direction of travel; the same all the way round
       const hand = Math.sign(-c.t[1] * c.n[0] + c.t[0] * c.n[1]) || 1
-      let prev: number[][] | null = null
-      for (let i = 0; i <= N; i++) {
-        const w = i / N, x = bez(0, w), z = bez(1, w), dx = slope(0, w), dz = slope(1, w), l = Math.hypot(dx, dz) || 1
-        const mx = (-dz / l) * hand, mz = (dx / l) * hand
-        const say: KerbSay = o.ramp(x + mx * OUT, z + mz * OUT, x - mx, z - mz) ? 'drop' : 'kerb'
+      const long = round * R
+      const pts = Array.from({ length: N + 1 }, (_, i) => {
+        const w = i / N, dx = slope(0, w), dz = slope(1, w), l = Math.hypot(dx, dz) || 1
+        return { x: bez(0, w), z: bez(1, w), mx: (-dz / l) * hand, mz: (dx / l) * hand, w, s: w * long }
+      })
+      // on along the other street too: what drops the kerb just past the curve brings it down on the curve
+      const z = pts[N], m = Math.ceil(KERB_TAPER / 0.5)
+      const asked = [...pts, ...Array.from({ length: m }, (_, i) => ({ ...z, x: z.x + u[0] * 0.5 * (i + 1), z: z.z + u[1] * 0.5 * (i + 1), s: long + 0.5 * (i + 1) }))]
+      const drops: [number, number][] = []
+      const half = long / N / 2
+      for (const q of asked) {
+        const ox = q.x + q.mx * OUT, oz = q.z + q.mz * OUT, g = o.probe(ox, oz)
+        if (!o.ramp(ox, oz, q.x - q.mx, q.z - q.mz) && !(g.who < 0 && g.d < -0.3)) continue
+        const was = drops[drops.length - 1]
+        if (was && q.s - half <= was[1] + 0.02) was[1] = q.s + half
+        else drops.push([q.s - half, q.s + half])
+      }
+      return { c, R, t1, t2, pts, drops, own: from.y, long }
+    }
+
+    /** the kerb round it, and the concrete between it and the two streets */
+    function turn({ c, R, t1, t2, pts, own }: ReturnType<typeof bend>, tall: (s: number) => number) {
+      const theirs = o.kerbed?.(c.who) ?? false
+      o.cover?.add(c.p, t1, t2, [t1[0] + c.n[0] * R, t1[1] + c.n[1] * R], R)
+      if (theirs && (o.who ?? 0) >= c.who) return
+      const inn = theirs ? PAN() / Math.tan(c.half) : PAN() / Math.tan(2 * c.half)
+      const hx = c.p[0] - c.n[0] * PAN() + c.t[0] * inn, hz = c.p[1] - c.n[1] * PAN() + c.t[1] * inn
+      const hub = [hx, lie(hx, hz, own) + 0.042, hz]
+      let prev: { row: number[][]; s: number; h: number } | null = null
+      for (const { x, z, mx, mz, w, s } of pts) {
         // a street with no kerb of its own: ours runs out into its edge instead of ending in a stump
-        const row = theirs ? cut(x, z, mx, mz, own, say) : cut(x, z, mx, mz, own, say, undefined, PAN() * (1 - w), Math.min(1, (1 - w) * 4))
+        const h = theirs ? tall(s) : tall(s) * Math.min(1, (1 - w) * 4)
+        const row = cut(x, z, mx, mz, own, h, undefined, theirs ? PAN() : PAN() * (1 - w))
         if (prev) {
-          const s = (j: number) => (j * round * R) / N
-          sweep(prev, row, s(i - 1), s(i), say)
-          pour.face([prev[0], row[0], hub, hub], [[0, s(i - 1), FLAG.kerb], [0, s(i), FLAG.kerb], [0.3, s(i), FLAG.kerb], [0.3, s(i - 1), FLAG.kerb]])
+          sweep(prev.row, row, prev.s, s, prev.h, h)
+          pour.face([prev.row[0], row[0], hub, hub], [[0, prev.s, FLAG.kerb], [0, s, FLAG.kerb], [0.3, s, FLAG.kerb], [0.3, prev.s, FLAG.kerb]])
         }
-        prev = row
+        prev = { row, s, h }
       }
     }
   }
