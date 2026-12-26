@@ -1602,6 +1602,12 @@ async function api(req, res, seg, q) {
     if (body.slug !== 'all' && !(await store.getWorld(body.slug))) return json(res, 404, { error: `no world ${body.slug} — define it first` })
     return json(res, 202, { run: await runs.bake(body.slug, body) })
   }
+  if (seg[0] === 'runs' && seg[1] === 'refresh' && req.method === 'POST') {
+    const body = await readJson(req)
+    const slug = body.slug ?? 'all'
+    if (slug !== 'all' && !(await store.getWorld(slug))) return json(res, 404, { error: `no world ${slug}` })
+    return json(res, 202, { run: await runs.refresh(slug) })
+  }
   if (seg[0] === 'runs' && seg[1] === 'publish' && req.method === 'POST') {
     const body = await readJson(req)
     return json(res, 202, { run: await runs.publish(body.slug ?? 'all', body) })

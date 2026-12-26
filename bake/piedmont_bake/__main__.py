@@ -720,6 +720,22 @@ def cmd_nightsky(a: argparse.Namespace) -> None:
             nightsky.bake(d / "web", CACHE)
 
 
+def cmd_refresh(a: argparse.Namespace) -> None:
+    """The measured layers (measured.py) for maps already baked: small files in web/, and nothing else is touched."""
+    from . import measured
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    missed = []
+    for d in maps:
+        print(d.name, flush=True)
+        missed += [f"{d.name}: {m}" for m in measured.add(d / "web", CACHE)]
+    if missed:
+        raise SystemExit("could not get " + ", ".join(missed))
+
+
 def cmd_publish(a: argparse.Namespace) -> None:
     from . import publish
 
@@ -786,6 +802,9 @@ def main() -> None:
     ns = sub.add_parser("nightsky", help="measure the city light and the haze over a map and write web/nightsky.json (NASA, no key)")
     ns.add_argument("slug", nargs="?", default="all")
     ns.set_defaults(fn=cmd_nightsky)
+    rf = sub.add_parser("refresh", help="add the measured layers (night sky, the year of grass and trees) to maps already baked, without baking again")
+    rf.add_argument("slug", nargs="?", default="all")
+    rf.set_defaults(fn=cmd_refresh)
     pub = sub.add_parser("publish", help="sync data/sites to an S3-compatible bucket (R2); env PIEDMONT_S3_* / AWS_*")
     pub.add_argument("slug", nargs="?", default="all")
     pub.add_argument("--prefix", default=os.environ.get("PIEDMONT_S3_PREFIX", "piedmont"))

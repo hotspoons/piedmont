@@ -78,14 +78,22 @@ than a pixel, and they are half the corners (`WOOD`, `TIERS`). The crown that ca
 **The year** follows the game's date (`setDay` in `world/scene.ts`), unless a season is pinned by the
 URL or by hand. Each species has a day it starts to turn, a height of colour, a day it is bare, the
 leaves it holds through winter and a day it leafs out. The days are for the Maryland piedmont and are
-general knowledge, not a measurement. A site is moved earlier or later by its own October warmth
-(Daymet) where the bake has it, and by latitude where not. The catalogue's autumn colours are what a
+general knowledge, not a measurement. A site is moved by its own measured year (next paragraph), by its
+October warmth (Daymet) where that is missing, and by latitude where both are. The catalogue's autumn colours are what a
 species wears on 18 October there. Colour changes every day; leaf fall moves in steps of 4 %, because
 each step photographs that species' cards again.
 
 Trees are bare by the end of November, bud in late April and are full about ten days later. What a few
 kinds hold through the cold comes down in late winter. With `WINTER_TREES` off a map keeps the look of 22
 October from November to late April instead (`plantDay`).
+
+**Elsewhere has its own year**, and no table says which: the bake measures it (`web/greenness.json`,
+`bake/piedmont_bake/greenness.py`; [bake.md](bake.md#climate-and-sky)). `flora/greenness.ts` holds the same
+measurement for Crofton (`HOME`), where the palettes and dates were drawn, and hands out only the difference:
+days for the trees (when half of their leaf is out, and off), and for the grass a number from -1 (as green as
+grass gets) to +1 (cured) that `moveLook` (`visuals/season.ts`) applies to the season's look. So Crofton is
+unmoved, a Californian hill is green in February and gold in July, and south of the equator the year turns by half.
+A species that drops its leaves in summer drought is not known to it: trees move as one.
 
 **A bare crown keeps its twigs.** A card is a twig with leaves on it; when they fall the card stays and draws
 the bare wood of it (the sheet's aux alpha, `LEAFED_GLSL`), in mesh and photograph alike. Bare stems shade one

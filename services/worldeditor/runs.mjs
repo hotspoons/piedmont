@@ -196,6 +196,11 @@ export class Runs {
     return this.cfg.coverage ? `${root}/overpass/coverage.json` : null
   }
 
+  /** Add the measured layers (night sky, the year of the grass and the trees) to a baked world, without a bake. */
+  refresh(slug) {
+    return this.#start({ kind: 'refresh', slug, args: ['refresh', slug], label: `climate and sky ${slug}` })
+  }
+
   /** Mirror a baked world into the bucket. Needs the credentials Secret; see the chart. */
   publish(slug, opts = {}) {
     const args = ['publish', slug]

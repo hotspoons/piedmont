@@ -2446,13 +2446,10 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         logos.bake(site_dir, web, logos.client(site_dir.parent.parent / "cache"))
     except Exception as exc:
         print(f"  logos   SKIPPED: {exc.__class__.__name__}", flush=True)
-    # how dark its nights are and how hazy its air (nightsky.py): asked once a place, and optional
-    try:
-        from . import nightsky
+    # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional
+    from . import measured
 
-        nightsky.bake(web, site_dir.parent.parent / "cache")
-    except Exception as exc:
-        print(f"  sky     SKIPPED: {exc.__class__.__name__}", flush=True)
+    measured.add(web, site_dir.parent.parent / "cache")
     # GPU-compressed twins for every baked jpg. The overview NAIP alone is 4076x3762 and decodes
     # to ~82 MB of RGBA+mips; as ETC1S it is ~10 MB, and that is a saving the viewer gets TODAY,
     # before any streaming. Additive — the jpg stays and a client that cannot transcode uses it.

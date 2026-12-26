@@ -280,6 +280,7 @@ export function serverTools({ apiFetch, root, siteDoc }) {
       (a) => post('/api/osm/imports', { upstream: a.upstream, region: a.region }),
     ),
 
+    T('run_refresh', 'Add the measured layers (night sky, when grass and trees are green) to a baked world, or `all`, without baking again.', { slug: str('') }, ['slug'], (a) => post('/api/runs/refresh', { slug: a.slug })),
     T('run_publish', 'Publish a baked world to the bucket the viewer reads.', { slug: str('') }, ['slug'], (a) => post('/api/runs/publish', { slug: a.slug })),
     T('run_cancel', 'Stop a running bake or publish.', { id: str('') }, ['id'], (a) => post(`/api/runs/${a.id}/cancel`, {})),
 

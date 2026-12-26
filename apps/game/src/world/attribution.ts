@@ -73,6 +73,10 @@ export function creditsFor(m: Manifest): Credit[] {
     )
   }
   if (m.nightSky) out.push({ label: 'City light and haze over the night sky: NASA Black Marble (GIBS) and NASA POWER', href: 'https://earthdata.nasa.gov/gibs' })
+  if (m.greenness) {
+    out.push({ label: 'The year of the grass and the trees: NASA MODIS MOD13Q1 (LP DAAC)', href: 'https://lpdaac.usgs.gov/products/mod13q1v061/' })
+    out.push({ label: 'Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021)', href: 'https://esa-worldcover.org/', required: true })
+  }
   if (m.logos) out.push({ label: 'Logos provided by Logo.dev; each is its owner’s trademark', href: 'https://logo.dev' })
   if (flora?.evt) out.push({ label: 'Vegetation: LANDFIRE EVT (USGS/USFS)', href: 'https://landfire.gov/' })
   return out

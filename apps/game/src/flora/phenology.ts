@@ -45,11 +45,16 @@ export function plantDay(date: string, winter: boolean): number {
 }
 
 /** days by which this place runs ahead of Maryland in autumn, and behind it in spring */
-export function yearShift(lat: number | null, octoberMax: number | null): { autumn: number; spring: number } {
-  const clamp = (v: number) => Math.max(-35, Math.min(35, v))
+export function yearShift(lat: number | null, octoberMax: number | null, seen: { autumn: number | null; spring: number | null } | null = null): { autumn: number; spring: number } {
+  const clamp = (v: number) => Math.max(-45, Math.min(45, v))
+  // what was measured there comes before any rule of thumb
+  if (seen && (seen.autumn !== null || seen.spring !== null)) {
+    const rule = yearShift(lat, octoberMax)
+    return { autumn: clamp(seen.autumn ?? rule.autumn), spring: clamp(seen.spring ?? rule.spring) }
+  }
   // about three days a degree Celsius, and about four a degree of latitude: rules of thumb
   if (octoberMax !== null) { const c = 20.6 - octoberMax; return { autumn: clamp(c * 3), spring: clamp(c * 3) } }
-  const n = lat === null ? 0 : lat - 39
+  const n = lat === null ? 0 : Math.abs(lat) - 39
   return { autumn: clamp(n * 4), spring: clamp(n * 4) }
 }
 
