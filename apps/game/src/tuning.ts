@@ -93,7 +93,7 @@ export let WET_ROUGHNESS = 0.18
 /** how much water darkens what it soaks */
 export let WET_DARKEN = 0.45
 /** how hard a wet surface reflects the sky */
-export let WET_REFLECT = 1.8
+export let WET_REFLECT = 1
 /**
  * STANDING WATER (visuals/puddles.ts, after slop-newyork): pools in the pavement on a dry day,
  * 0 … 1. The weather's wetness raises it while it rains and for a while after. Rich, 2026-10-29:
@@ -2259,7 +2259,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('GLASS_MIRROR', () => GLASS_MIRROR, (v) => (GLASS_MIRROR = v), [0.02, 0.6], 0.01, 'how much of the street a window sends back face on; it is always a mirror at a slant'),
           tune('SSR_GAIN', () => SSR_GAIN, (v) => (SSR_GAIN = v), [0, 3], 0.05, 'brightness of the reflection'),
           tune('WET_DARKEN', () => WET_DARKEN, (v) => (WET_DARKEN = v), [0, 0.9], 0.05, 'how much water darkens what it soaks'),
-          tune('WET_REFLECT', () => WET_REFLECT, (v) => (WET_REFLECT = v), [0, 4], 0.1, 'how hard a wet surface reflects the sky'),
+          tune('WET_REFLECT', () => WET_REFLECT, (v) => (WET_REFLECT = v), [0, 4], 0.1, 'how hard a wet surface reflects the sky: 1 is the sky there is, more makes pools and walks whiter than it'),
           tune('WEATHER_MELT_RATE', () => WEATHER_MELT_RATE, (v) => (WEATHER_MELT_RATE = v), [0.01, 2], 0.01, 'melted per second'),
           tune('WEATHER_GRIP_SCALE', () => WEATHER_GRIP_SCALE, (v) => (WEATHER_GRIP_SCALE = v), [0.05, 1], 0.01, 'grip left — car.ts reads this'),
         ],

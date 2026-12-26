@@ -120,9 +120,10 @@ vec4 body( vec3 p ) {
 		float even = ( f.y - 1.0 + uSheet.z ) / mix( 0.45, 0.25, uSheet.z ) + 0.6 * smoothstep( 0.9, 1.0, uSheet.z );
 		float k = clamp( mix( even, ( f.w - 1.0 + uSheet.z ) / 0.5, uBroken ), 0.0, 1.0 );
 		if ( k > 0.0 ) {
-			float tall = deep * mix( 0.62 + 0.38 * f.y, 0.25 + 0.75 * k, uBroken ), z = up / tall;
+			// (thin at its rim, or a deck on its way in stands about in walls)
+			float tall = deep * mix( ( 0.62 + 0.38 * f.y ) * mix( 0.2, 1.0, smoothstep( 0.0, 0.5, k ) ), 0.25 + 0.75 * k, uBroken ), z = up / tall;
 			sheetTall = tall;
-			b.y = max( min( k * 900.0 + 500.0 * ( 1.0 - uBroken ), ( tall - up ) * 0.8 ), 0.0 );
+			b.y = max( min( k * mix( 1500.0, 900.0, uBroken ), ( tall - up ) * 0.8 ), 0.0 );
 			if ( b.y > b.x ) { b.z = clamp( z, 0.0, 1.0 ); bodyUp = up; bodyOver = max( tall - up, 0.0 ) * uSheet.w * k; }
 		}
 	}
@@ -520,13 +521,17 @@ void main() {
 	// where this texel lies among the trace's, which are off by the offset
 	vec2 among = ( gl_FragCoord.xy - uOffset - 0.5 ) * 0.5 + 0.5;
 	vec4 now = fresh ? texelFetch( tNew, min( cell, most ), 0 ) : textureLod( tNew, among / vec2( most + 1 ), 0.0 );
+	// What is about, to hold the last picture to. Looked up round this very point and not round the traced texel it
+	// falls in: that is the same for four of them, and while the weather turned, with all the picture held hard to
+	// it, the sky over the horizon broke up into squares
+	vec2 px = 1.0 / vec2( most + 1 ), mid = among * px;
 	vec4 lo = now, hi = now, mean = vec4( 0.0 );
 	float far = 0.0, farW = 0.0;
 	for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) {
-		ivec2 c = clamp( cell + ivec2( i, j ), ivec2( 0 ), most );
-		vec4 v = texelFetch( tNew, c, 0 );
+		vec2 c = mid + vec2( float( i ), float( j ) ) * px;
+		vec4 v = textureLod( tNew, c, 0.0 );
 		lo = min( lo, v ); hi = max( hi, v ); mean += v / 9.0;
-		far += texelFetch( tFar, c, 0 ).r * v.a; farW += v.a;
+		far += textureLod( tFar, c, 0.0 ).r * v.a; farW += v.a;
 	}
 	// nothing to build on, at a cut or where the frame's edge has just uncovered sky: soft before speckled
 	gl_FragColor = mean;
@@ -537,10 +542,6 @@ void main() {
 	vec4 clip = uBefore * vec4( p, 1.0 );
 	vec2 was = clip.xy / clip.w * 0.5 + 0.5;
 	if ( clip.w <= 0.0 || was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 ) return;
-	// Far off, a step of the march is longer than a thin deck is deep: one texel finds it and the next does not,
-	// and while the weather turns there is no settled picture to hide that in. It showed as blue and white
-	// squares over the horizon. There the neighbours are taken together
-	now = mix( now, mean, smoothstep( 9000.0, 24000.0, farW > 1e-3 ? far / farW * 1000.0 : 0.0 ) );
 	vec4 room = ( hi - lo ) * 0.35 + 0.004;
 	vec4 old = clamp( textureLod( tOld, was, 0.0 ), lo - room, hi + room );
 	gl_FragColor = mix( old, now, fresh ? 0.12 : 0.02 );

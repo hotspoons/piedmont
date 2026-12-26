@@ -193,6 +193,7 @@ export function flagMaterial(): THREE.MeshStandardMaterial {
   if (mat) return mat
   mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, side: THREE.DoubleSide })
   mat.name = 'flags'
+  mat.userData.soaks = 0.7 // open concrete: damp, with little standing on it
   const { agg, mac } = paveTextures()
   chainCompile(mat, (s: Shader) => {
     Object.assign(s.uniforms, { pvAgg: { value: agg }, pvMac: { value: mac }, pvDetail: paveDetail })
