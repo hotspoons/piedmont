@@ -52,6 +52,7 @@ import { lightGrid } from '../visuals/lightgrid'
 import { SiteLogos } from './logosigns'
 import { loadNightSky } from './nightsky'
 import { grassShift, loadGreenness, localDay, placeYear } from '../flora/greenness'
+import { Interiors } from './interiors/interiors'
 import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteFacts, type TexturePool } from './buildings'
 import { stationEdge, type Station } from './keepout'
 import { FarWorld, plainChooser, type HouseCell, type NearPlanter } from './farworld'
@@ -171,6 +172,8 @@ export interface Site {
   group: THREE.Group
   layers: { imagery?: THREE.Mesh; trees?: THREE.Group; grass?: THREE.Group; crops?: THREE.Group; road: THREE.Group; horizon?: THREE.Mesh; structures: THREE.Group; spine: THREE.Group; markers: THREE.Group; placements: THREE.Group; buildings: THREE.Group; power: THREE.Group; furniture: THREE.Group; parking: THREE.Group; barriers: THREE.Group; sidewalks: THREE.Group; rocks: THREE.Group; water: THREE.Group; signals: THREE.Group; stopbars: THREE.Group; blades: THREE.Group }
   /** how many footprints were massed, and how many had a real measured height */
+  /** the buildings near the player with their doors that open, and what is behind them */
+  interiors: Interiors
   buildingStats: { count: number; gabled: number; fromLidar: number; dressed: number }
   adjustments: Adjustments
   treeCount: number
@@ -4857,6 +4860,9 @@ if (uLodOn > 0.5) {
   // of the file and the probes expect; its stats accumulate as cells arrive.
   const buildingsGroup = new THREE.Group()
   buildingsGroup.name = 'buildings'
+  // the ones near the player can be walked into (interiors/interiors.ts)
+  const interiors = new Interiors({ ground: (x, y) => groundAtWorld(x, -y), inside: (x, y) => footprints.inside(x, y), street: (x, y) => roads.nearest(x, y), lamps: (k, l) => lightGrid.setGroup(k, l) })
+  group.add(interiors.root)
   const builtParts: { recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }[] = []
   let palette: { walls: [number, number, number][] | null; roofs: [number, number, number][] | null } | null = null
   const built = {
@@ -4864,6 +4870,7 @@ if (uLodOn > 0.5) {
     stats: { count: 0, gabled: 0, fromLidar: 0, dressed: 0, signs: 0, lamps: [] },
     recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => {
       palette = walls || roofs ? { walls, roofs } : null // null palettes: as built, nothing to re-apply to a new cell
+      interiors.reset()
       for (const p of builtParts) p.recolour(walls, roofs)
       far?.recolour(walls, roofs)
     },
@@ -4984,6 +4991,7 @@ if (uLodOn > 0.5) {
       b.group.userData.enuX = cx
       b.group.userData.enuY = cy
       buildingsGroup.add(b.group)
+      interiors.addCell(b.group, b.stood)
       // a covered walk is ground nothing grows on, like the shops behind it
       const paved = footprints.add(b.walks.map((ring) => ({ ring })))
       if (paved) { cullTrees(paved); underRef?.invalidateWithin(...paved) }
@@ -5617,6 +5625,7 @@ if (uLodOn > 0.5) {
     group,
     layers: { imagery: terrain, trees, grass: grassRef?.mesh, crops: crops?.group, road, horizon, structures, spine, markers, placements: placementsGroup, buildings: built.group, power: power.group, furniture: furniture.group, parking: parking.group, barriers: barriers.group, sidewalks: sidewalks.group, rocks: rocks.group, water: water.group, signals: signals.group, stopbars: stopbars.group, blades: blades.group },
     buildingStats: built.stats,
+    interiors,
     adjustments,
     treeCount,
     treePlanting: () => ({ ...treePlantingRef() }),
@@ -5705,7 +5714,8 @@ if (uLodOn > 0.5) {
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     waterAt: (x, z) => water.at(x, -z),
-    insideBuilding: (x, z, pad = 0) => footprints.inside(x, -z, pad),
+    // a room that can be stood in is not the inside of a solid building
+    insideBuilding: (x, z, pad = 0) => footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z)),
     decksNear: (x, z, r) => decksNearOut(x, z, r),
     climbsNear: (x, z, r) => climbs.near(x, z, r),
     climbVersion: () => climbs.version,

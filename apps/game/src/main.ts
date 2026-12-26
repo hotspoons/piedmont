@@ -44,6 +44,7 @@ import { ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
 import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, type Box, type Ride, type RideSource } from './game/modes/rides'
 import { LampRig } from './game/vehicle/lamprig'
 import { driveStreetCar, isStreetCar, streetCarOf } from './game/traffic/streetcar'
+import type { Visitor } from './world/interiors/interiors'
 import { MODE_IDS, isMode, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
 import { keyLabel } from '@apex/engine/input/bindings'
 import type { From } from './game/modes/place'
@@ -1323,6 +1324,8 @@ async function loadSite(slug: string) {
   url.write({ slug })
   ui.setSite(slug)
   if (site) {
+    // the open doors have walls in the physics that goes with it
+    site.interiors.reset()
     scene.remove(site.group)
     site.group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
@@ -3464,6 +3467,24 @@ function dropCar(o: OwnCar): void {
   scene.remove(o.car.mesh)
   ;(o.car as { free?: () => void }).free?.()
 }
+/** who the doors open for (world/interiors): the player's body, wherever the camera has gone */
+const comer: Visitor = { x: 0, y: 0, z: 0, vx: 0, vz: 0, half: 0, height: 0, vehicle: false }
+function atTheDoor(): Visitor | null {
+  const row = me?.id ? me.row : null, car = drive.car
+  if (row && me && me.id !== 'drive') {
+    const p = me.pos, v = me.vel
+    return Object.assign(comer, { x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, half: row.body.radius, height: row.body.height, vehicle: row.motion?.model === 'wheels' })
+  }
+  if (!car) return null
+  return Object.assign(comer, { x: car.pos.x, y: car.pos.y, z: car.pos.z, vx: car.forward.x * car.speed, vz: car.forward.z * car.speed, half: modeRow('drive').board!.size[1], height: modeRow('drive').board!.size[2], vehicle: true })
+}
+/** what has been left about, that no door may shut on */
+function standingAbout(): { x: number; z: number }[] {
+  const out: { x: number; z: number }[] = left.list.map((l) => l.box.at)
+  for (const o of garage) out.push(o.car.pos)
+  if (me?.id && drive.car) out.push(drive.car.pos)
+  return out
+}
 function dropCars(): void { for (const o of [...garage]) dropCar(o) }
 
 /** a car off the street that somebody can drive: its own body and paint on its own wheels */
@@ -5270,6 +5291,7 @@ function frame() {
     }
     physics.update(me?.id ? me.pos : c?.pos ?? camera.position, real, lead)
   }
+  if (site && !paused) { site.interiors.on = T.DOORS > 0.5; site.interiors.update(Math.min(dt, 0.1), atTheDoor(), standingAbout(), physics) }
   fpMark('physics')
   // the dents the steps just made, to the GPU — a couple of meshes a frame, the rest wait a frame
   flushDents()

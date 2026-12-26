@@ -11,6 +11,13 @@
  * Site metres in, site metres out (x east, y north); `yaw` is the long axis, counter-clockwise from
  * east, and the half-extents are along and across it.
  */
+/** the same for one outline however it is wound and wherever it starts: how a building's boxes are found again */
+export function footprintKey(ring: readonly (readonly number[])[]): string {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const [x, y] of ring) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y) }
+  return [x0, y0, x1, y1].map((v) => v.toFixed(2)).join()
+}
+
 export interface FootprintBox { x: number; y: number; hx: number; hy: number }
 
 const STEP_M = 3

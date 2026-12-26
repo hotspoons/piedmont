@@ -24,6 +24,7 @@
 // and because "does the physics agree with what I can see" is a question worth answering before
 // there is anything else to blame. `probes/physground.mjs` answers it.
 import * as THREE from 'three'
+import { footprintKey } from './footprintboxes'
 import { loadRapier, rapier } from '@apex/engine/physics/rapier'
 import { QUERY } from '@apex/engine/physics/layers'
 import { PROFILES, profile, type DriveProfile } from '@apex/engine/physics/profiles'
@@ -121,6 +122,8 @@ export interface WorldPhysics {
   onBreak(fn: (e: BreakEvent) => void): () => void
   /** a catalogued prop, by the slot that draws it, stops being solid where it stands, or is so again */
   setPropSolid(mesh: THREE.Object3D, instance: number, on: boolean): void
+  /** a building opened up (world/interiors) has walls of its own: its solid boxes go, and come back */
+  hollow(ring: readonly (readonly number[])[], on: boolean): void
   /** which slot draws the prop this collider stands for */
   propOf(collider: number): { mesh: THREE.Object3D; instance: number } | null
   /**
@@ -418,6 +421,8 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   const soft = new Map<number, { rec: PropRecord; spec: { threshold: number; mass: number; transfer: number; tag: number } }>()
   const detached: { mesh: THREE.Object3D; rec: PropRecord; collider: ReturnType<typeof addStatic> }[] = []
   let propsAt = { x: Infinity, z: Infinity }
+  /** the buildings that are open: `footprintKey`s */
+  const hollowed = new Set<string>()
   let propsCount = -1
   let propsLook = 0
   let propsSeen = -1
@@ -467,7 +472,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     for (const { i } of near.slice(0, T.PHYS_PROP_BUDGET)) {
       want.add(i)
       const p = props[i]
-      if (standing.has(i) || p.off) continue
+      if (standing.has(i) || p.off || (p.of && hollowed.has(p.of))) continue
       const collider = addStatic(phys, {
         kind: 'box',
         x: p.x, y: p.y, z: p.z,
@@ -855,6 +860,17 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       standing.get(i)?.collider.setEnabled(on)
       // one that streamed out meanwhile is looked for again
       if (on && !standing.has(i)) propsAt = { x: Infinity, z: Infinity }
+    },
+    hollow(ring, on) {
+      const key = footprintKey(ring)
+      if (!on) { if (hollowed.delete(key)) propsAt = { x: Infinity, z: Infinity }; return }
+      hollowed.add(key)
+      for (const [i, { rec, collider }] of standing) {
+        if (rec.of !== key) continue
+        const body = collider.parent()
+        if (body) phys.world.removeRigidBody(body)
+        standing.delete(i)
+      }
     },
     propOf(collider) {
       for (const { rec, collider: c } of standing.values()) if (c.handle === collider) return rec.mesh && rec.instance !== undefined ? { mesh: rec.mesh, instance: rec.instance } : null
