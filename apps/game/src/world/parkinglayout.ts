@@ -9,8 +9,9 @@
 // the first row could start, the one that fits the most bays around the ways already there.
 
 import { drain } from './budget'
+import { insideIndex, type P2 } from './planindex'
 
-export type P2 = [number, number]
+export type { P2 }
 
 export interface LayoutOpts {
   /** bay width along the row, bay depth, clear width of an aisle, metres */
@@ -83,7 +84,7 @@ export function* layoutLotSteps(ring: P2[], holes: P2[][], o: LayoutOpts): Gener
   const rim = axisOf([ring], true)
   const way = o.ways?.length ? axisOf(o.ways, false) : null
   const base = way && way.length > 60 ? way.angle : rim.angle
-  const inLot = (x: number, z: number) => inside(ring, x, z) && !holes.some((h) => inside(h, x, z))
+  const inLot = insideIndex([ring, ...holes], (x, z) => inside(ring, x, z) && !holes.some((h) => inside(h, x, z)))
   let best: { n: number; rows: Row[]; ux: number; uz: number; u: (i: number) => number } | null = null
   const pitch = 2 * o.d + o.aisle
   let area = 0

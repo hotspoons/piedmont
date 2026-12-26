@@ -21,6 +21,7 @@
 // is the whole reason a crop is a type rather than a texture.
 import * as THREE from 'three'
 import type { Season } from '../visuals/season'
+import { drain } from './budget'
 import * as T from '../tuning'
 import { LIGHT_GRID_PARS, lightGridUniforms } from '../visuals/lightgrid'
 import { LAMP_PARS, retro } from '../visuals/retro'
@@ -195,12 +196,15 @@ const GLSL_GRADE = /* glsl */ `
  * step intersect the row line with every edge. The spans that come back are the runs of crop, and
  * a run becomes a ribbon of segments short enough to follow the ground.
  */
-export function buildCrops(
+export const buildCrops = (...a: Parameters<typeof buildCropsSteps>): Crops => drain(buildCropsSteps(...a))
+export interface Crops { group: THREE.Group; counts: Record<string, number>; setSeason: (s: Season) => void }
+/** The same a row at a time, for the builder to stop between: a kilometre of fields was a freeze of 0.6 s. */
+export function* buildCropsSteps(
   fields: Field[],
   season: Season,
   groundAt: (x: number, z: number) => number | null,
   edgeDistance: (x: number, z: number) => number,
-): { group: THREE.Group; counts: Record<string, number>; setSeason: (s: Season) => void } {
+): Generator<void, Crops> {
   const group = new THREE.Group()
   group.name = 'crops'
   const counts: Record<string, number> = {}
@@ -253,6 +257,7 @@ export function buildCrops(
           hits.push((ax + (bx - ax) * t) * ux + (ay + (by - ay) * t) * uy)
         }
         hits.sort((a, b) => a - b)
+        yield
         for (let h = 0; h + 1 < hits.length; h += 2) emitRow(hits[h], hits[h + 1], v)
       }
 
@@ -418,6 +423,7 @@ export function buildCrops(
       fog: true,
     })
     for (const bkt of buckets.values()) {
+      yield
       const geo = new THREE.BufferGeometry()
       geo.setAttribute('position', new THREE.Float32BufferAttribute(bkt.pos, 3))
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(bkt.uv, 2))

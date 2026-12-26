@@ -9,7 +9,7 @@ import { inside } from './polygon'
 import { VegCover } from '../lod/vegmask'
 import { landuseZone, zoneOfRoad } from './zoning'
 import * as T from '../tuning'
-import { scaledMs } from './streamscale'
+import { frameIdle, scaledMs } from './streamscale'
 import { Anchor } from '@apex/engine/geo/wgs84'
 import { RasterFrame } from '@apex/engine/geo/raster'
 import { makeSplatFading, type SplatMaskUniforms } from '../visuals/splatmask'
@@ -36,11 +36,12 @@ import { Grass } from './grass'
 import { lookOn, seasonOn, siteLook, type Season } from '../visuals/season'
 import { GRASS_TYPES, GROUND_COVER, floorTexture, latLonOf, siteCover } from './groundcover'
 import { loadFlora, type Flora } from './flora'
-import { CROP_TYPES, buildCrops, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
+import { CROP_TYPES, buildCrops, buildCropsSteps, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
 import { ACCUM_PARS, Precipitation, WEATHER, accumUniforms, type Weather, type WeatherLook } from '../visuals/weather'
 import { buildStrip, refreshNormals, sinkUnderStrips } from './strip'
 import { blendRows, comparePrecedence, gradeRules, LEVEL_LO, MEET_REACH_M, precedenceOf, type Drape, type Precedence, type RoadRow } from './roadsurface'
 import { chunkStations } from './branchchunks'
+import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
 import { Budget, paced } from './budget'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
@@ -339,6 +340,8 @@ export interface Site {
    * within `STREAM_BUILD_M` of the eye (broken down by kind), and how much wall time the junction
    * meet is eating. A probe samples this while driving fast to catch roads lagging the car.
    */
+  /** is the asphalt of the road at this point drawn? False where no road has arrived yet */
+  roadReady: (x: number, z: number) => boolean
   roadStream: () => {
     pumping: boolean
     current: string
@@ -2065,12 +2068,37 @@ if (uLodOn > 0.5) {
     let best: GradeUnit | null = null, bd = Infinity
     for (const u of gradeUnits) {
       if (u.done) continue
-      const d = unitDist(u)
+      const d = unitDist(u), rank = rankOf(u.key, d)
       if (d > T.STREAM_BUILD_M) waiting.delete(u)
-      else if (d < bd && onItsGround(u)) { bd = d; best = u }
+      else if (rank < bd && onItsGround(u)) { bd = rank; best = u }
     }
     if (best) waiting.delete(best)
     return best
+  }
+  /** the nearest road that cannot wait: under the car, or on its way */
+  const roadDue = (): GradeUnit | null => {
+    let best: GradeUnit | null = null, bd = ROAD_DUE_M
+    for (const u of gradeUnits) {
+      if (u.done || !isRoadUnit(u.key)) continue
+      const d = unitDist(u)
+      if (d < bd) { bd = d; best = u }
+    }
+    return best
+  }
+  let due = false // as of the last yield: asked for every tick it would cost more than the work
+  const pumpSlice = () => sliceFor(scaledMs(T.STREAM_BUDGET_MS), frameIdle, due)
+  /**
+   * Over nought while a road is being taken into the network, or a house's drive is: another one started
+   * in the middle would be met by half of it. Only what stands beside the roads is interrupted.
+   */
+  let whole = 0
+  /** the units under way: one, the ones that interrupted it, and the ones it needed first */
+  const making: GradeUnit[] = []
+  const isDue = () => !!roadDue() || making.some((u) => isRoadUnit(u.key) && unitDist(u) < ROAD_DUE_M)
+  const inOnePiece = async (u: GradeUnit, budget: Budget) => {
+    whole++
+    making.push(u)
+    try { await u.run(budget) } finally { whole--; making.splice(making.indexOf(u), 1) }
   }
   const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= T.STREAM_BUILD_M) n++; return n }
   // THE PUMP IS A MACROTASK LOOP, NOT A FRAME HOOK. Building on requestAnimationFrame would tie
@@ -2089,29 +2117,38 @@ if (uLodOn > 0.5) {
       for (;;) {
         const u = nextUnit()
         if (!u) return
-        u.done = true
-        const budget = new Budget(T.STREAM_BUDGET_MS)
-        const u0 = performance.now()
-        currentUnitKey = u.key
-        try {
-          await u.run(budget)
-        } finally {
-          currentUnitKey = ''
-        }
-        const slice = budget.finish().worstSliceMs
-        gradeStats.built++
-        gradeStats.ms += performance.now() - u0
-        // the last units, with their main-thread cost (the budget's slices summed) and wall time
-        gradeStats.recent.push({ key: u.key, ms: Math.round(budget.stats.workMs), wall: Math.round(performance.now() - u0), at: Math.round(performance.now()) })
-        if (gradeStats.recent.length > 30) gradeStats.recent.shift()
-        if (slice > gradeStats.worstMs) { gradeStats.worstMs = slice; gradeStats.worst = u.key }
-        // the last few units whose longest unsliced stretch would have cost a frame, for a probe
-        if (slice >= 12) { gradeStats.long.push({ key: u.key, ms: Math.round(slice) }); if (gradeStats.long.length > 12) gradeStats.long.shift() }
+        await buildUnit(u)
         if (visible()) await new Promise<void>((r) => setTimeout(r, 0))
       }
     } finally {
       gradePumping = false
     }
+  }
+  const buildUnit = async (u: GradeUnit): Promise<void> => {
+    u.done = true
+    due = isDue() || (isRoadUnit(u.key) && unitDist(u) < ROAD_DUE_M)
+    const budget = new Budget(pumpSlice)
+    const interrupted = currentUnitKey
+    budget.between = async () => {
+      for (let next = roadDue(); next && !whole; next = roadDue()) await buildUnit(next)
+      due = isDue()
+    }
+    const u0 = performance.now()
+    currentUnitKey = u.key
+    try {
+      await (isRoadUnit(u.key) || u.key.startsWith('houses:') ? inOnePiece(u, budget) : u.run(budget))
+    } finally {
+      currentUnitKey = interrupted
+    }
+    const slice = budget.finish().worstSliceMs
+    gradeStats.built++
+    gradeStats.ms += performance.now() - u0
+    // the last units, with their main-thread cost (the budget's slices summed) and wall time
+    gradeStats.recent.push({ key: u.key, ms: Math.round(budget.stats.workMs), wall: Math.round(performance.now() - u0), at: Math.round(performance.now()) })
+    if (gradeStats.recent.length > 30) gradeStats.recent.shift()
+    if (slice > gradeStats.worstMs) { gradeStats.worstMs = slice; gradeStats.worst = u.key }
+    // the last few units whose longest unsliced stretch would have cost a frame, for a probe
+    if (slice >= 12) { gradeStats.long.push({ key: u.key, ms: Math.round(slice) }); if (gradeStats.long.length > 12) gradeStats.long.shift() }
   }
   const gradeNear = (eye: THREE.Vector3, cone: TravelCone = OPEN_CONE) => {
     gradeEye.copy(eye)
@@ -2151,6 +2188,8 @@ if (uLodOn > 0.5) {
   }
   // the grass generator's road-distance answer, lifted out of the strip block for the Site's probes
   let grassRoadDistanceOut: (x: number, z: number) => number = () => Infinity
+  /** is the asphalt of the road at this point drawn? False where no road has arrived yet. */
+  let roadReadyOut: (x: number, z: number) => boolean = () => false
   let grassBlockedOut: (x: number, z: number) => boolean = () => false
   // a tiled world's lots come with its cells, so the grass has to hear about each as it lands
   const lotCover = parkingCover(manifest)
@@ -3003,7 +3042,7 @@ if (uLodOn > 0.5) {
         if (u.done || !(u.key.startsWith('branch-arrive:') || u.key.startsWith('branch-cell:'))) continue
         if (Math.hypot(u.x - x, u.z - z) > u.r + r + MEET_REACH_M + 5) continue
         u.done = true
-        await u.run(budget)
+        await inOnePiece(u, budget)
       }
     }
     /** ... and then the driveways that will meet it: a kerb is dropped for a drive that is there when it is poured */
@@ -3012,7 +3051,7 @@ if (uLodOn > 0.5) {
       for (const u of houseUnits) {
         if (u.done || Math.hypot(u.x - x, u.z - z) > u.r + r) continue
         u.done = true
-        await u.run(budget)
+        await inOnePiece(u, budget)
       }
     }
     settleWorld = settle
@@ -3033,6 +3072,13 @@ if (uLodOn > 0.5) {
     const branchRoad: BranchRoad[] = branchAts.map(() => ({ base: [], holed: [] }))
     // which chunks have been built, so a junction warp rebuilds just those
     const chunkBuilt = new Set<string>()
+    roadReadyOut = (x, z) => {
+      const e = edgeDistance(x, z, -1, true)
+      if (e.d > 0 || e.who < 0) return false
+      if (e.who < branchWho0) return true
+      const i = e.who - branchWho0, len = branchAts[i].len, n = Math.max(1, Math.ceil(len / CHUNK))
+      return chunkBuilt.has(`${i}:${Math.min(n - 1, Math.max(0, Math.floor((e.s / len) * n)))}`)
+    }
     const bridgeDone = new Set<number>()
     /** chunk k's stations, on the global 6 m grid with ABSOLUTE `s` (roadMesh reads `s mod 12`) */
     /*
@@ -4110,16 +4156,17 @@ if (uLodOn > 0.5) {
       // tiled world streams its fields in per cell, below.
       crops = buildCrops([], currentSeason, groundAtWorld, edgeDistanceWorld)
       group.add(crops.group)
-      const addCropGroup = (fs: CropField[]) => {
+      const addCropGroup = async (fs: CropField[], budget: Budget) => {
         if (!fs.length || !crops) return
-        const c = buildCrops(fs, currentSeason, groundAtWorld, edgeDistanceWorld)
+        const c = await paced(buildCropsSteps(fs, currentSeason, groundAtWorld, edgeDistanceWorld), () => budget.tick())
+        c.setSeason(currentSeason) // it may have turned meanwhile
         for (const ch of [...c.group.children]) crops.group.add(ch)
         for (const [k, v] of Object.entries(c.counts)) crops.counts[k] = (crops.counts[k] ?? 0) + v
       }
-      addCropGroup(near)
+      await addCropGroup(near, new Budget(T.STREAM_BUDGET_MS))
       for (const [k, fs] of far) {
         const [cx, cy] = k.split(',').map(Number)
-        gradeUnits.push({ key: `crops:${k}`, x: cx * CELL + CELL / 2, z: -(cy * CELL + CELL / 2), r: CELL * 0.75, done: false, run: () => addCropGroup(fs) })
+        gradeUnits.push({ key: `crops:${k}`, x: cx * CELL + CELL / 2, z: -(cy * CELL + CELL / 2), r: CELL * 0.75, done: false, run: (budget) => addCropGroup(fs, budget) })
       }
       // Farmland that arrives with a vector tile becomes its own crop unit, so a streamed cell's
       // rows are built on the pump's budget rather than inside the unit that fetched the tile.
@@ -4127,7 +4174,7 @@ if (uLodOn > 0.5) {
         const fs = fieldsFromLanduse(list)
         if (!fs.length) return
         const [cx, cy] = key.split(',').map(Number)
-        gradeUnits.push({ key: `crops:${key}`, x: cx * CELL + CELL / 2, z: -(cy * CELL + CELL / 2), r: CELL * 0.75, done: false, run: () => addCropGroup(fs) })
+        gradeUnits.push({ key: `crops:${key}`, x: cx * CELL + CELL / 2, z: -(cy * CELL + CELL / 2), r: CELL * 0.75, done: false, run: (budget) => addCropGroup(fs, budget) })
       }
       bootDetail.push({ phase: 'growing: crops', ms: Math.round(performance.now() - tCrops) })
     }
@@ -5560,6 +5607,7 @@ if (uLodOn > 0.5) {
       cone: { speed: Math.round(gradeCone.speed), halfDeg: Math.round(gradeCone.halfDeg), reach: Math.round(gradeCone.reach) },
       recent: [...gradeStats.recent],
     }),
+    roadReady: (x: number, z: number) => roadReadyOut(x, z),
     roadStream: () => {
       const near: { key: string; d: number }[] = []
       let nearBranch = 0, nearStreet = 0, nearBuildings = 0

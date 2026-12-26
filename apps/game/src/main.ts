@@ -57,7 +57,8 @@ import { DETAILS, applyDetail, type Detail } from './game/session/detail'
 import { Governor, startingDetail } from './game/session/governor'
 import { TestRig } from './game/session/testrig'
 import { setWakeLock, wakeLockState } from './game/session/wakelock'
-import { setStreamScale, streamScale } from './world/streamscale'
+import { easeIdle } from './world/buildqueue'
+import { frameIdle, setFrameIdle, setStreamScale, streamScale } from './world/streamscale'
 import { sliceStats } from './world/budget'
 import { WaypointHud, type Waypoint } from './ui/waypoint'
 import { MissileLayer } from './game/combat/missiles'
@@ -4735,7 +4736,7 @@ const UP_LOCAL = new THREE.Vector3(0, 1, 0)
  * frame halved it again. `governor` is what a probe reads.
  */
 const lodVP = new THREE.Matrix4()
-const governor = { cpuMs: 0, scale: 1, over: 0, headroom: 0 }
+const governor = { cpuMs: 0, scale: 1, over: 0, headroom: 0, idle: 0 }
 /**
  * What the last frame's CPU went on, by section of `frame()`, ms. A dozen clock reads a frame,
  * so it is always on; `apex.framePerf` reads it, and `site.nearPerf` splits `world` further.
@@ -4747,8 +4748,10 @@ const fpMark = (k: string) => {
   framePerf[k] = n - fpLast
   fpLast = n
 }
-function governFrame(cpuMs: number, budgetedMs: number): void {
+function governFrame(cpuMs: number, budgetedMs: number, gapMs: number): void {
   governor.cpuMs = cpuMs
+  setFrameIdle(easeIdle(frameIdle, gapMs, cpuMs - budgetedMs))
+  governor.idle = frameIdle
   if (T.STREAM_GOVERNOR <= 0) {
     if (streamScale !== 1) setStreamScale(1)
     governor.scale = 1
@@ -5264,13 +5267,16 @@ function frame() {
   tickPavement()
   followShadow()
   skyDome.tick(performance.now() / 1000)
+  fpMark('shading')
   // the finish screen is up and its backdrop copied: the world is not drawn at all, nor its probes
   const finishing = finishView.open && !finishView.capturePending
   // the car's own reflection probe: one cube render at the car, at most once a frame, and none
   // unless CAR_PROBES > 0. The car is hidden from its own capture.
   if (!finishing && site) tickCarProbe(renderer, scene, drive.on && drive.car ? drive.car.pos : camera.position, drive.car?.mesh ?? null, probeSet, site.group, site.groundAt, mirrorsStreet() ? T.CAR_PROBE_REFRESH : Math.max(1, T.CAR_PROBE_REFRESH))
+  fpMark('carProbe')
   // per-body reflection probes, at most one capture a frame and none unless WATER_PROBES > 0
   if (!finishing) tickWaterProbes(renderer, scene, camera)
+  fpMark('waterProbes')
   // where the car is, for whoever is not in it (fly, walk, or a craft). The camera is settled by
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
   beacon.update(camera, !drive.on && drive.car ? drive.car.pos : null, dt)
@@ -5326,7 +5332,7 @@ function frame() {
     heroDetail.ratio = T.LOD_HERO_RATIO
     setDetail(drive.car.mesh, T.LOD_HERO_RATIO)
   }
-  fpMark('shading')
+  fpMark('look')
   // mirrored scene render for the water, before the frame itself; a no-op when WATER_REFLECT is 0
   if (finishing) {
     finishView.render(renderer, real)
@@ -5369,7 +5375,7 @@ function frame() {
   const cpuMs = performance.now() - cpu0
   // what the builders spent this frame: the grass, the tree pump, the off-frame slices
   const np = site?.nearPerf
-  governFrame(cpuMs + framePerf.offFrame, framePerf.offFrame + (np ? np.treesPump : 0))
+  governFrame(cpuMs + framePerf.offFrame, framePerf.offFrame + (np ? np.treesPump : 0), real * 1000)
   if (perfHud.open) {
     const info = renderer.info
     perfMeter.frame(real * 1000, cpuMs, {

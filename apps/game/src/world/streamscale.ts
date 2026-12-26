@@ -17,6 +17,10 @@ export function setStreamScale(v: number): void {
   streamScale = v > 1 ? 1 : v < 0.05 ? 0.05 : v
 }
 
+/** the time the last frames left unused, ms (buildqueue.ts `easeIdle`): on a slow graphics card the processor waits */
+export let frameIdle = 0
+export function setFrameIdle(v: number): void { frameIdle = v }
+
 /** a per-frame millisecond budget, scaled to what the frame can afford right now */
 export function scaledMs(base: number): number {
   return base * streamScale

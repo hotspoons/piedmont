@@ -16,6 +16,7 @@ import { hash01, pavementMaterial } from '../visuals/pavement'
 import { injectPaintWear } from '../visuals/paintwear'
 import { chainCompile } from '../visuals/shading'
 import { layoutLotSteps } from './parkinglayout'
+import { nearIndex } from './planindex'
 import { drain } from './budget'
 import { buildParkedCars, type ParkedSpot } from './parkedcars'
 import { buildLotLamps, planLotLamps, type LotLamp } from './lotlamps'
@@ -426,7 +427,8 @@ export function* buildParkingSteps(
       const [px, pz] = a.pts[i - 1], [qx, qz] = a.pts[i]
       if (inside(ring, (px + qx) / 2, (pz + qz) / 2) || inside(ring, px, pz) || inside(ring, qx, qz)) segs.push([px, pz, qx, qz, a.half + T.PARKING_AISLE_GAP - 0.4, a.row])
     }
-    const onWay = (x: number, z: number, rows: boolean) => segs.some(([ax, az, bx, bz, r, row]) => {
+    const waysNear = nearIndex(segs, ([ax, az, bx, bz, r]) => [ax, az, bx, bz, r])
+    const onWay = (x: number, z: number, rows: boolean) => waysNear(x, z).some(([ax, az, bx, bz, r, row]) => {
       if (row && !rows) return false
       const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz
       const t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2))

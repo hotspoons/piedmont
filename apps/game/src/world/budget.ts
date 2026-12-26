@@ -43,6 +43,10 @@ export const sliceStats = { ms: 0, slices: 0 }
  * So: a macrotask when the document is hidden, and even when it is visible, race the frame
  * against a timer. A build must never depend on a frame that may not come.
  */
+const afterFrame: (() => void)[] = []
+const wake = new MessageChannel()
+wake.port1.onmessage = () => { for (const f of afterFrame.splice(0)) f() }
+;(wake.port1 as { unref?: () => void }).unref?.() // node, under test: an open port keeps the process alive
 const nextSlice = (): Promise<void> => {
   if (typeof requestAnimationFrame !== 'function') return new Promise((r) => setTimeout(r, 0))
   return new Promise((r) => {
@@ -52,7 +56,9 @@ const nextSlice = (): Promise<void> => {
       done = true
       r()
     }
-    requestAnimationFrame(fin)
+    // after the frame, not in it: a slice run inside the frame's own task holds the picture back from
+    // the graphics card, and the two then wait for each other instead of working side by side
+    requestAnimationFrame(() => { afterFrame.push(fin); wake.port2.postMessage(0) })
     // only bites if rAF is not coming; a visible tab resolves on the frame, as intended
     setTimeout(fin, 100)
   })
@@ -70,7 +76,9 @@ export interface BudgetStats {
 }
 
 export class Budget {
-  private sliceMs: number
+  private sliceMs: number | (() => number)
+  /** run after each yield, before the work goes on: where a road that is due gets in */
+  between: (() => Promise<void>) | null = null
   private sliceStart = performance.now()
   private started = performance.now()
   private onProgress?: (done: number, total: number) => void
@@ -78,8 +86,8 @@ export class Budget {
   private total = 0
   readonly stats: BudgetStats = { workMs: 0, yields: 0, elapsedMs: 0, worstSliceMs: 0 }
 
-  /** @param sliceMs how long to work before handing the frame back */
-  constructor(sliceMs = 8) {
+  /** @param sliceMs how long to work before handing the frame back; a function is asked each time and is not scaled */
+  constructor(sliceMs: number | (() => number) = 8) {
     this.sliceMs = sliceMs
   }
 
@@ -102,7 +110,7 @@ export class Budget {
     const now = performance.now()
     const slice = now - this.sliceStart
     // the frame governor's share (streamscale.ts): a slice shrinks while the frame is over budget
-    if (slice < this.sliceMs * streamScale) return
+    if (slice < (typeof this.sliceMs === 'function' ? this.sliceMs() : this.sliceMs * streamScale)) return
     // A HIDDEN TAB HAS NO FRAMES TO PROTECT. requestAnimationFrame is paused outright there, and
     // setTimeout is clamped to about 1 Hz, so yielding costs a second an item and a 427-branch
     // build never finishes — measured crawling 1 -> 46 of 427 in a minute before this check, and
@@ -121,6 +129,7 @@ export class Budget {
     this.stats.yields++
     this.onProgress?.(this.done, this.total)
     await nextSlice()
+    if (this.between) await this.between()
     this.sliceStart = performance.now()
   }
 
