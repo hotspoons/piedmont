@@ -175,8 +175,10 @@ export class CrowdMesh {
     if (shown) { p.set(shown.pose as Pose); over = shown.over }
     else if (b.aloft) p.air(b.vz)
     else p.walk(b.phase, amount, Math.min(1, Math.max(0, (sp - 2.2) / 3)), time + b.e)
+    // along the ground they fell on, up the slope or down it
+    over -= b.f.fell * b.lie * Math.abs(Math.sin(over))
     // flat on the ground is a body's own thickness above it
-    root.position.set(b.x, b.z + Math.abs(Math.sin(over)) * 0.13 * k, -b.y)
+    root.position.set(b.x, b.z + Math.abs(Math.sin(over)) * 0.15 * k, -b.y)
     root.rotation.set(0, b.yaw, over, 'YZX')
     root.scale.set(k * widthOf(b), k, k * widthOf(b))
     root.updateMatrixWorld(true)
@@ -197,10 +199,11 @@ export class CrowdMesh {
   private bar(b: Body, crowd: Crowd, camera: THREE.Camera, d: number, n: number): number {
     const how = b.spec.bar
     if (how === 'never' || b.f.act === 'out' || d > 45 || (how === 'hurt' && crowd.t > b.barUntil) || n + 2 > this.cap * 2) return n
-    const w = 0.7, h = 0.075, left = b.f.hp / b.f.max
+    // no bigger on the screen than it is at three and a half metres
+    const near = Math.min(1, d / 3.5), w = 0.7 * near, h = 0.075 * near, edge = 0.05 * near, left = b.f.hp / b.f.max
     const y = b.z + (floored(b.f) ? 0.7 : b.spec.actor.body.height + 0.24)
     A.setFromMatrixColumn(camera.matrixWorld, 0)
-    M.makeRotationFromQuaternion(camera.quaternion).scale(V.set(w + 0.05, h + 0.05, 1)).setPosition(b.x, y, -b.y)
+    M.makeRotationFromQuaternion(camera.quaternion).scale(V.set(w + edge, h + edge, 1)).setPosition(b.x, y, -b.y)
     this.bars.setMatrixAt(n, M)
     this.bars.setColorAt(n, C.setHex(0x101418))
     V.set(b.x, y, -b.y).addScaledVector(A, -(w * (1 - left)) / 2).addScaledVector(A.setFromMatrixColumn(camera.matrixWorld, 2), 0.02)

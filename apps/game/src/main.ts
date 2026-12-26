@@ -2621,6 +2621,8 @@ async function startProgram(path: string): Promise<boolean> {
 let consoleProgram = ''
 /** run a program that is already JavaScript: what `startProgram` built, or what the console was handed */
 async function runProgram(js: string, path = 'console'): Promise<boolean> {
+  // over a finish screen, which holds the world still: that run is done with
+  if (finishView.open) { closeFinish(); resumeGame() }
   stopProgram()
   let def
   try {

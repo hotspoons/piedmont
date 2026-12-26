@@ -288,12 +288,32 @@ describe('cars, blasts and rounds', () => {
     const got: NpcEvent[] = []
     for (let t = 0; t < 4; t += DT) { m.x += m.vx * DT; c.step(DT, [m]); got.push(...c.drain()) }
     expect(got.filter((x) => x.how === 'car')).toHaveLength(0)
-    expect(Math.abs(c.get(e)!.y)).toBeGreaterThan(1)
+    expect(Math.abs(c.get(e)!.y)).toBeGreaterThan(0.8)
     const f = c.add({ x: 70, y: 0, does: 'stand' })
     m.x = 69
     c.step(DT, [m])
     expect(c.drain()).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'hurt', who: f, how: 'car', by: c.me.e })]))
     expect(floored(c.get(f)!.f)).toBe(true)
+  })
+  it('a car that is on them before they can have seen it hits them, whoever is about', () => {
+    const c = crowd(); place(c, 0, 100)
+    c.add({ x: 6, y: 0, does: 'stand' })
+    const m = { x: 0, y: 0, z: 0, vx: 20, vy: 0, r: 2.2, mine: true }
+    const got: NpcEvent[] = []
+    for (let t = 0; t < 1; t += DT) { m.x += m.vx * DT; c.step(DT, [m]); got.push(...c.drain()) }
+    expect(got.some((x) => x.how === 'car')).toBe(true)
+  })
+  it('whoever falls on a slope lies along it', () => {
+    const c = crowd({ ...field(), floor: (x) => x * 0.1 }); place(c, 100, 0)
+    const e = c.add({ x: 1, y: 0, does: 'stand', health: 500 })
+    c.blast(0, 0, 0, 5, 2, 10)
+    run(c, 0.8)
+    const n = c.get(e)!
+    expect(floored(n.f)).toBe(true)
+    // the head is the way they did not face, on their back
+    const up = Math.sign(-Math.cos(n.yaw) * n.f.fell)
+    if (Math.abs(Math.cos(n.yaw)) > 0.3) expect(Math.sign(n.lie)).toBe(up)
+    expect(Math.abs(n.lie)).toBeLessThan(0.11)
   })
   it('a blast throws the near ones and not the far', () => {
     const c = crowd(); place(c, 100, 0)

@@ -226,7 +226,9 @@ export class GameHud {
       this.outcome.textContent = oc
       this.outcome.className = `gh-outcome${o.outcome ? ` ${o.outcome}` : ''}`
     }
-    this.objective.hidden = !this.parts.objectives
+    // a program that has set no goal and scored nothing has no box either
+    const bare = !o.goal && !o.score && !o.race && !oc && this.list.hidden && this.notes.childElementCount === 0
+    this.objective.hidden = !this.parts.objectives || bare
     this.dodge()
   }
 

@@ -46,6 +46,9 @@ export interface Npc extends Soul {
   gaze: { x: number; y: number } | null
   /** which way round they circle */
   side: 1 | -1
+  /** the car coming at them: when they will have made up their mind to jump, run seconds, and when it was last seen coming */
+  jumpAt: number
+  carAt: number
   /** run seconds: when to think again, when a wanderer moves on, when a guard goes up or down */
   thinkAt: number
   idleUntil: number

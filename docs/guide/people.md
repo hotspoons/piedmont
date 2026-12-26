@@ -86,6 +86,7 @@ api.npcs.on('out', (e) => { if (e.id !== 'player') api.score.add(100, 'Knock-out
 | `api.fight.allow(false)`, `.attackers(n)` | no fighting; how many may go for one person at once |
 
 `who` is an entity or an id. A place inside a wall or a pond becomes the nearest one that is not.
+`api.physics.explode` hurts people too: its `damage` of 1 is 100 health at the middle.
 Everything is put back when the program stops. A dry run has the same people on a flat field, so a
 fight can be tested without a world.
 

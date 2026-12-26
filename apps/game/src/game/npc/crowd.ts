@@ -63,6 +63,8 @@ const ME = { hp: 140, armour: 0, damage: 16, reach: 1.15, steady: 85 }
 interface Body extends Npc {
   /** the floor where it stands and where it is going, and how far between it is */
   floor: number
+  /** how steeply the ground rises from the feet of somebody lying on it to their head, radians */
+  lie: number
   vz: number
   aloft: boolean
   /** the walls it last saw: a point on each and the way out of it, good until the next look */
@@ -151,9 +153,9 @@ export class Crowd implements View {
     const n: Body = {
       e, id, spec, team: spec.team, ...at, yaw, vx: 0, vy: 0, girth: 0.3 * (a.body.height / 1.75), afoot: true,
       f: fighter({ hp: a.body.health, armour: a.body.armour, ...bare, steady: steadyOf(a) }),
-      base: task, task: { ...task }, home: { ...at, yaw }, grudge: 0, grudgeUntil: 0, foe: 0, goal: null, pace: 0, gaze: null, side: this.rand() < 0.5 ? -1 : 1,
+      base: task, task: { ...task }, home: { ...at, yaw }, grudge: 0, grudgeUntil: 0, foe: 0, goal: null, pace: 0, gaze: null, side: this.rand() < 0.5 ? -1 : 1, jumpAt: 0, carAt: -9,
       thinkAt: this.t + this.rand() * 0.3, idleUntil: this.t + this.rand() * 4, guardUntil: 0, seen: -1, line: 0, saidAt: -99, caught: false,
-      floor: at.z, vz: 0, aloft: false, walls: [], lookAt: 0, stuck: 0, gap: Infinity, phase: this.rand(), weapon: null, bare, barUntil: 0, say: null, gone: false, roundUntil: 0, restUntil: 0,
+      floor: at.z, lie: 0, vz: 0, aloft: false, walls: [], lookAt: 0, stuck: 0, gap: Infinity, phase: this.rand(), weapon: null, bare, barUntil: 0, say: null, gone: false, roundUntil: 0, restUntil: 0,
     }
     this.list.push(n)
     this.byE.set(e, n)
@@ -553,9 +555,15 @@ export class Crowd implements View {
   /** What is under them and in front of them: the only questions the world is asked. */
   private look(n: Body): void {
     const sp = Math.hypot(n.vx + n.f.vx, n.vy + n.f.vy), moving = sp > 0.15 || (n.goal !== null && able(n.f))
-    n.lookAt = this.t + (!moving ? 1.2 : n.gap < NEAR ? 0.14 : n.gap < FAR ? 0.5 : 2.5)
+    n.lookAt = this.t + (!moving ? (floored(n.f) ? 0.3 : 1.2) : n.gap < NEAR ? 0.14 : n.gap < FAR ? 0.5 : 2.5)
     const f = this.ground.floor(n.x, n.y, n.z + 0.7)
     if (f !== null) n.floor = f
+    if (floored(n.f)) {
+      const x = n.x - Math.cos(n.yaw) * n.f.fell * 1.3, y = n.y - Math.sin(n.yaw) * n.f.fell * 1.3
+      const head = this.ground.floor(x, y, n.z + 0.7)
+      // off a kerb or against a step they lie as they would on the level
+      n.lie = head !== null && Math.abs(head - n.floor) < 0.6 ? Math.atan2(head - n.floor, 1.3) : 0
+    }
     n.walls.length = 0
     if (!moving || n.gap > FAR) return
     // the way they want to go AND the way they are going: somebody sliding along a wall is looking
@@ -692,7 +700,7 @@ export class Crowd implements View {
     for (const m of movers) {
       const sp = Math.hypot(m.vx, m.vy)
       if (sp < 2.5) continue
-      const ux = m.vx / sp, uy = m.vy / sp, reach = m.r + sp * 0.9
+      const ux = m.vx / sp, uy = m.vy / sp, reach = m.r + sp * 1.4
       for (const n of this.list) {
         const dx = n.x - m.x, dy = n.y - m.y
         if (Math.abs(dx) > reach + 2 || Math.abs(dy) > reach + 2 || Math.abs(n.z - m.z) > 2.2 || floored(n.f)) continue
@@ -704,7 +712,11 @@ export class Crowd implements View {
           const v = Math.min(16, sp * 0.75)
           this.after(n, m.mine ? this.me.e : 0, 'car', struck(n.f, Math.max(0, sp - 3) * 5.5, { topple: 300, vx: ux * v - uy * away * 2, vy: uy * v + ux * away * 2, faced: this.facedBy(n, m.x, m.y), big: true }, this.rules))
           this.toss(n, Math.min(6, sp * 0.3))
-        } else if (Math.abs(off) < 1.7 && on > 0 && n.f.act !== 'dodge' && on < sp * (n.foe ? 0.42 : 0.75) + m.r) {
+        } else if (Math.abs(off) < 1.7 && on > 0 && n.f.act !== 'dodge') {
+          // a moment to see it, longer for some and longest in the middle of a fight: come fast and close, and it is too late
+          if (this.t > n.carAt + 0.5) n.jumpAt = this.t + 0.3 + this.rand() * 0.7 + (n.foe ? 0.4 : 0)
+          n.carAt = this.t
+          if (this.t < n.jumpAt) continue
           const away = Math.sign(off || n.side)
           order(n.f, 'dodge', this.rules, { x: -uy * away, y: ux * away })
         }
