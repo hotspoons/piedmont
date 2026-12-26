@@ -46,3 +46,14 @@ def test_a_house_the_survey_never_saw_has_no_height():
     flat, inside = np.full((n, n), 100.0), np.ones((n, n), bool)
     assert roof_height(flat, flat, inside, np.zeros((n, n), bool)) is None
     assert roof_height(np.full((n, n), -9999.0), flat, inside, None) is None
+
+
+def test_a_lone_tall_house_is_a_tree_and_a_row_of_them_is_a_city():
+    from piedmont_bake.buildings import DEFAULT_H, doubt_lone_towers
+
+    def street(heights):
+        return [{"ring": [[20.0 * i, 0.0]], "area_m2": 150.0, "height_m": h, "height_src": "lidar"} for i, h in enumerate(heights)]
+
+    suburb = street([7, 8, 7.5, 24, 8, 7, 8, 9])
+    assert doubt_lone_towers(suburb) == 1 and suburb[3]["height_m"] == DEFAULT_H and suburb[3]["height_src"] == "default"
+    assert doubt_lone_towers(street([15, 16, 14, 18, 15, 17, 16, 15])) == 0

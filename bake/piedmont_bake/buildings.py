@@ -113,6 +113,29 @@ def roof_kind(z: np.ndarray, inside: np.ndarray) -> str | None:
     return "flat" if slope < 0.2 and level > 0.4 else None
 
 
+def doubt_lone_towers(buildings: list[dict], reach: float = 150.0) -> int:
+    """Take back a house's surveyed height when it stands far over all the houses round it.
+
+    A dense crown can lie as smooth as a roof. In a city the neighbours are as tall and it stays; on a
+    street of two floors a 25 m house is an oak. Returns how many were taken back.
+    """
+    from scipy.spatial import cKDTree
+
+    known = [b for b in buildings if b["height_src"] != "default" and b["area_m2"] >= 60]
+    if len(known) < 6:
+        return 0
+    tree = cKDTree([b["ring"][0] for b in known])
+    lone = []
+    for b in buildings:
+        if b["height_src"] == "lidar" and b["height_m"] > TALL and b["area_m2"] < 400:
+            near = [known[i]["height_m"] for i in tree.query_ball_point(b["ring"][0], reach) if known[i] is not b]
+            if len(near) < 3 or b["height_m"] > 1.6 * float(np.median(near)):
+                lone.append(b)
+    for b in lone:
+        b["height_m"], b["height_src"] = DEFAULT_H, "default"
+    return len(lone)
+
+
 def _cells(ds, x0: float, y0: float, x1: float, y1: float, empty: float) -> np.ndarray:
     """One metre cells of a north-up raster, `empty` past its edge. (rasterio's own `boundless` opens the
     whole mosaic again for every window: minutes, over a county of footprints.)"""
@@ -238,6 +261,8 @@ def derive(site_dir: Path) -> dict:
             "tags": {k: v for k, v in p.items() if k in ("building", "name", "height", "building:levels", "addr:street", "roof:shape") or k in POI_KEYS},
             "_geom": g,
         })
+
+    doubt_lone_towers(buildings)
 
     landuse = []
     for f in feats:
