@@ -71,6 +71,7 @@ Controls** (tap a key to set it, hold it to add a second).
 | Next way of getting about (Shift+Tab: the one before) | Tab | |
 | Free camera / back to where you were | V | |
 | On foot / back | B | |
+| Get in, on or out | G | D-pad ▲ |
 | Pause menu | Escape | Start |
 
 The right stick looks around the car. The gamepad's B button is "back" in menus and is left free

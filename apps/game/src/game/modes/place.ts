@@ -10,14 +10,16 @@ export interface From {
   at: Vec3
   yaw: number
   vel: Vec3
+  /** there and nowhere else: whoever asks has already found the room */
+  exact?: boolean
 }
 
 /** room for the body here: the four ways out of the spot are clear for its own width */
-function free(row: ModeRow, x: number, z: number, y: number, world: Around): boolean {
+export function free(row: ModeRow, x: number, z: number, y: number, world: Around, margin = 0.5): boolean {
   const { radius, step } = row.body
   // from outside in, since a sweep that begins inside a wall need not report it
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const r = radius + 0.5
+    const r = radius + margin
     if (world.sweep({ x: x + dx * r, y, z: z + dz * r }, { x: -dx * r, y: 0, z: -dz * r }, row.body, step)) return false
   }
   return true
@@ -45,6 +47,7 @@ export function standingRoom(row: ModeRow, from: Vec3, world: Around, inside: (x
 
 export function placeMode(row: ModeRow, from: From, world: Around, inside: (x: number, z: number) => boolean): ModeState {
   const { at, yaw } = from
+  if (from.exact) { const s = modeState(at, yaw); s.grounded = true; return s }
   const ground = world.support(at.x, at.z, at.y + 0.6) ?? at.y
   const pace = Math.max(0, Math.sin(yaw) * from.vel.x - Math.cos(yaw) * from.vel.z)
   const m = row.motion

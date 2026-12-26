@@ -14,6 +14,15 @@ export interface Figure {
   pose(s: ModeState, dt: number, t: number): void
   /** the first-person view: what would be in front of the eye goes */
   inside(on: boolean): void
+  /** somebody is on it; only for what can be left standing with nobody there */
+  rider?(on: boolean): void
+}
+
+/** the rider of a figure: seen when there is one and the eye is not theirs */
+const seat = (o: THREE.Object3D) => {
+  let on = true, eye = false
+  const show = () => { o.visible = on && !eye }
+  return { inside: (v: boolean) => { eye = v; show() }, rider: (v: boolean) => { on = v; show() } }
 }
 
 const TAU = Math.PI * 2
@@ -189,7 +198,7 @@ const motorcycle = (): Figure => {
         armL: [0.98 - s.steer * 0.25, 0.42], armR: [0.98 + s.steer * 0.25, 0.42], out: 0.28, head: 0.12,
       })
     },
-    inside: (on) => { rider.root.visible = !on },
+    ...seat(rider.root),
   }
 }
 
@@ -330,7 +339,7 @@ const jet = (): Figure => {
 
 const ornithopter = (): Figure => {
   const root = new THREE.Group(), wood = 0x7a5532, cloth = 0xd8c9a3, dark = 0x33302c
-  const frame = joint(root, [0, 0, 0], [
+  joint(root, [0, 0, 0], [
     limb([1.7, 0.75, 0], [-2.4, 1.05, 0], 0.045, 0.03, wood), limb([0.9, 0.6, 0], [0.25, 1.75, 0], 0.035, 0.03, wood), limb([-0.7, 0.75, 0], [0.25, 1.75, 0], 0.035, 0.03, wood),
     block(0.42, 0.05, 0.4, [-0.12, 0.72, 0], dark), block(0.05, 0.45, 0.38, [-0.36, 0.95, 0], dark, [0, 0, 0.18]),
     ...[-1, 1].flatMap((z) => [limb([0.7, 0.62, 0], [0.75, 0.14, z * 0.75], 0.03, 0.025, wood), limb([-0.7, 0.75, 0], [-0.7, 0.14, z * 0.75], 0.03, 0.025, wood), tube([[1.15, 0.12, z * 0.75, 0.03], [0.95, 0.05, z * 0.75, 0.035], [-1, 0.05, z * 0.75, 0.035]], { colour: wood })]),
@@ -359,7 +368,7 @@ const ornithopter = (): Figure => {
       tail.rotation.z = -s.pitch * 0.4
       tail.rotation.x = s.roll * 0.5
     },
-    inside: (on) => { p.root.visible = !on; frame.visible = true },
+    ...seat(p.root),
   }
 }
 
