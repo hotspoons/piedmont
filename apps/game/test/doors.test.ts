@@ -13,6 +13,7 @@ import { modeRow, type ModeId } from '../src/game/modes/registry'
 import { modeState } from '../src/game/modes/motion'
 import { Interiors, type Visitor } from '../src/world/interiors/interiors'
 import type { Stood } from '../src/world/interiors/doorplan'
+import { STYLE } from '../src/world/buildingstyle'
 import { buildMassing, type MassInput } from '../src/world/massing'
 import { dressBuilding, planBuilding, type DressBuild } from '../src/world/dressingdraw'
 import { footprintBoxes, footprintKey } from '../src/game/world/footprintboxes'
@@ -33,7 +34,7 @@ const moved = (dx: number, floor: number): Stood => {
 }
 
 async function scene(stood = here) {
-  const mass = stood.mass, ring = mass.ring, bd = stood.house!.bd, dx = ring[0][0] + 7
+  const mass = stood.mass, ring = mass.ring, dx = ring[0][0] + 7
   const m = await buildMassing([mass], null)
   const cell = new THREE.Group()
   const geo = (o: Record<string, [ArrayLike<number>, number]>, idx: ArrayLike<number>) => {
@@ -45,7 +46,7 @@ async function scene(stood = here) {
   const walls = new THREE.Mesh(geo({ position: [m.pos, 3], normal: [m.norm, 3], color: [m.col, 3], fwall: [m.fw, 4] }, m.idx), new THREE.MeshStandardMaterial())
   walls.name = 'buildings:massing'
   const d: DressBuild = { pos: [], col: [], pal: [], lay: [], idx: [], pane: [], paneSize: [] }
-  dressBuilding(d, bd, mass.base, stood.street, () => 0, 4)
+  if (stood.house) dressBuilding(d, stood.house.bd, mass.base, stood.street, () => 0, 4)
   const trim = new THREE.Mesh(geo({ position: [d.pos, 3], color: [d.col, 3], pane: [d.pane, 4], paneSize: [d.paneSize, 2] }, d.idx), new THREE.MeshStandardMaterial())
   trim.geometry.computeVertexNormals()
   trim.name = 'buildings:dressing'
@@ -119,6 +120,18 @@ describe('a building near the player', () => {
     // and shut again once they have gone
     settle(s, at({ z: 25 }), 5)
     expect(s.it.doorsNear(0, 0).map((d) => d.open)).toEqual([0, 0])
+    s.phys.free()
+  })
+
+  it('a shop door parts in the middle, each half to its own side', async () => {
+    const s = await scene({ mass: { ...mass, height: 5, base: 0.1, style: STYLE.retail }, street: [0, -30] })
+    const door = s.it.doorsNear(0, 0).find((d) => d.door.kind === 'slide')!.door, x = door.at[0]
+    settle(s, at({ x, y: 0.1, z: -door.at[1] + 1 }), 2)
+    const leaves = s.it.root.children[0].children.filter((c) => !c.matrixAutoUpdate).map(boundsOf).filter((b) => Math.abs((b.min.x + b.max.x) / 2 - x) < 3)
+    expect(leaves).toHaveLength(2)
+    const [a, b] = leaves.sort((p, q) => p.min.x - q.min.x)
+    expect(a.max.x).toBeLessThan(x - door.w / 2 + 0.1)
+    expect(b.min.x).toBeGreaterThan(x + door.w / 2 - 0.1)
     s.phys.free()
   })
 

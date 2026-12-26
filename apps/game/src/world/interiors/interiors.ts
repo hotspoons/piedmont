@@ -389,8 +389,9 @@ export class Interiors {
         const u = -door.w / 2 + 0.03, px = X + along[0] * u, pz = Z - along[1] * u
         m.makeTranslation(px, 0, pz).multiply(M1.makeRotationY(t * 1.5)).multiply(M2.makeTranslation(-px, 0, -pz))
       } else if (door.kind === 'slide') {
+        // the halves are numbered the way the wall is cut, which runs against `along`
         const s = l.part * (door.w / 2 - 0.05) * t, back = Math.min(1, d.t * 8) * 0.07
-        m.makeTranslation(along[0] * s - n[0] * back, 0, -(along[1] * s - n[1] * back))
+        m.makeTranslation(-along[0] * s - n[0] * back, 0, along[1] * s + n[1] * back)
       } else {
         // up its track, round the bend at the head, and back under the ceiling
         const head = Math.max(0.08, Math.min(0.24, (it.rooms[d.room]?.ceiling ?? door.z + door.h + 0.3) - door.z - door.h - 0.05))
