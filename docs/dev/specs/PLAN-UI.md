@@ -27,11 +27,37 @@ line numbers refer to that commit. Rows marked "(inferred)" were not proved by r
 | Area | State |
 |---|---|
 | Inventory | done (this file) |
-| Tokens and components | milestone 1 |
-| Game: HUD, map, Escape menu, settings, tuning (F6), developer bar | milestone 1 |
-| Editor: frame and World (Explore, Define, Bake) | milestone 1, the pattern for the rest |
+| Tokens and components | done |
+| Game: HUD, map, Escape menu, settings, tuning (F6), developer bar | done |
+| Editor: frame and World (Explore, Define, Bake) | done, the pattern for the rest |
 | Editor: Place, Stage, Assets, Program, Shell, Splats, Deploy, Settings | next; they wear the new components, their forms are not regrouped yet |
 | MCP: missing tools, confirm and dry run, coverage test | next |
+
+### Closed with the World area
+
+The inventories below are as found. These rows are fixed:
+
+- Choosing another world keeps the old form, and Save writes the old one: the form follows the picker,
+  and unsaved edits are asked about first (also for `N`, Start over and Undo changes).
+- A route world became an area when Define was left and opened again. "Along a road" is now a choice of
+  its own, apart from what a click on the map does.
+- A world that is not baked can be deleted. Deleting says what goes with it.
+- Number keys and `N` no longer act behind a dialog.
+- Every screen has its own side panel, so an upload or a check that ends elsewhere cannot draw over
+  the open form. The run list stops drawing once its step is left.
+- The "how long so far" clock of a run ticks. It had stopped itself before it was ever on the page.
+- Upload to a bucket and stopping a run ask first.
+- Map servers that are down no longer stop an area being measured and saved; the main road can be typed.
+- The editor starts with the basemap turned off.
+- Git never commits keys and tokens on the volume, and does commit zones, courses, stunts, points,
+  fixtures and surfaces.
+
+### The pattern for a screen
+
+A card at the top says what this is, what state it is in and the one next thing. Groups follow in the
+order a person needs them, the rare ones closed. Save sits at the bottom and stays in view. What is
+wrong is marked on its field. A long job shows on the card with its time, its log and Stop. Deleting is
+the last group, closed, and asks. Nothing is redrawn under the pointer when nothing changed.
 
 ## Game
 
@@ -62,7 +88,7 @@ line numbers refer to that commit. Rows marked "(inferred)" were not proved by r
 
 ## World editor inventory: worldedit/, program/, agent/
 
-Read from /workspace/wt/ui at a940132. Paths are relative to apps/game/src/editor; a bare file name is in worldedit/. Shared widgets are in apps/game/src/ui (`ui/…`). Everything was read from code; nothing was run. A route or tool is named where the control itself calls it or where a tool does the same job.
+Read from the code at a940132, before the redesign. Paths are relative to apps/game/src/editor; a bare file name is in worldedit/. Shared widgets are in apps/game/src/ui (`ui/…`). Everything was read from code; nothing was run. A route or tool is named where the control itself calls it or where a tool does the same job.
 
 ### Shared behaviour (applies to every screen below)
 
@@ -639,7 +665,7 @@ No MCP tool exists for any Git action.
 
 ## Inventory: 3D Place editor and asset library
 
-Read from code only (`/workspace/wt/ui`), nothing was run. Paths are relative to `apps/game/src/editor/` unless they start with `src/` or `services/`. "doc tools" = MCP `read_document` / `write_document` on `sites/<slug>/<file>.json` (whole-file replace). `PUT <x>.json` = `PUT /sites/<slug>/<x>.json`. `/assetsvc` routes are written without the origin. Rows marked (inferred) were deduced, not read directly.
+Read from code only, nothing was run. Paths are relative to `apps/game/src/editor/` unless they start with `src/` or `services/`. "doc tools" = MCP `read_document` / `write_document` on `sites/<slug>/<file>.json` (whole-file replace). `PUT <x>.json` = `PUT /sites/<slug>/<x>.json`. `/assetsvc` routes are written without the origin. Rows marked (inferred) were deduced, not read directly.
 
 ### Place: shell, header and settings
 

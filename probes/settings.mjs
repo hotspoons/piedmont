@@ -37,7 +37,7 @@ await page.goto(`http://localhost:${PORT}/world.html`, { waitUntil: 'networkidle
 await page.waitForFunction(() => window.__we?.ready(), null, { timeout: 90000 })
 
 /* ---- 1 · both services' settings are in the panel, each saying where it came from ---- */
-await page.click('.topbar button[title="settings"]')
+await page.click('.topbar button[title="Settings"]')
 await page.waitForTimeout(600)
 await page.click('.dialog .tab:has-text("Services")')
 await page.waitForFunction(() => document.querySelectorAll('.dialog .setting-row').length > 8, null, { timeout: 30000 }).catch(() => {})

@@ -1,23 +1,27 @@
 # The editor
 
-The world editor (`/world.html`) is where a world becomes a game. Its top bar is the pipeline, left
-to right, and each mode has a number key:
+The world editor (`/world.html`) is where a world becomes a game. Its screens are down the left
+side, in the order you use them, and each has a number key:
 
-| Key | Mode | What it is for |
+| Key | Screen | What it is for |
 |---|---|---|
 | 1 | **World** | find a place, draw it, bake it ([Creating worlds](worlds.md)) |
 | 2 | **Place** | dress a baked world: corrections, props, traffic, stunts, points, races, textures |
-| 3 | **Stage** | levels: a world with a car, conditions, traffic and something to do |
+| 3 | **Levels** | levels: a world with a car, conditions, traffic and something to do |
 | 4 | **Assets** | the library of models, materials, vehicles, actors, weapons, sounds and building textures |
 | 5 | **Program** | a level's game logic in TypeScript ([Writing a game program](programs.md)) |
 | 6 | **Shell** | a command line over the editor's documents |
-| 7 | **Splats** | captured 360° video turned into gaussian-splat scenery (needs GPUs) |
+| 7 | **Captures** | captured 360° video turned into gaussian-splat scenery (needs GPUs) |
 | 8 | **Deploy** | publish worlds to Cloudflare ([Deploying to Cloudflare](cloudflare.md)) |
 
-The world picker at the left of the bar selects the world every mode works on. The gear button
-opens **Settings**; the menu button opens the drawer. **OSM data** — each Overpass instance's
-coverage and adding data to one — is in **World → Explore** ([Creating worlds](worlds.md)) and under
-**Settings → Services**. An "unsaved" mark in the bar names anything not yet saved.
+The bar along the top says which world you are working on. Press its name to choose another, start a
+new one, or import and export world files; **Drive** opens it in the game. **Search or jump to…**
+(`Ctrl+K`, or `⌘K` on a Mac) finds any screen, world, action or settings page by name. The gear
+opens **Settings**. A mark in the bar names anything not yet saved, and the editor asks before a
+drawn area with unsaved changes is left behind.
+
+On a phone or a narrow window the screens are a strip under the bar and the side panel is the lower
+half of the page.
 
 Everything you make is stored on the install's data volume, beside the baked world, and can be
 committed to git from Settings (below).
@@ -62,14 +66,14 @@ Some details per mode:
   category `bridge`, spans the road at the clearance you set, and stands on abutments.
 - **Traffic zones** set density from 0 (empty) to 1 (stationary); a zone can also have a maximum
   (the level rolls between the two each time it loads), how many drivers obey red lights, and a
-  speed factor. Zones do nothing until a level runs traffic (Stage, below).
+  speed factor. Zones do nothing until a level runs traffic (Levels, below).
 - **Points:** pick a kind, then click the ground; the point takes the heading of the nearest road.
   Each point says how you are there: driving, walking or flying.
 - **Courses:** click the road to drop a gate across it at the road's width; gates show which way
   they are crossed, and a button turns one round. A course is a **circuit** (laps) or a **stage**
   (point to point). Driving into its start ring in the game starts the race.
 
-## Stage: levels
+## Levels
 
 A **level** is a baked world dressed and given something to do. **New level**, then:
 
@@ -155,7 +159,7 @@ out/                        scratch space; nothing here is saved
 Writing one of those files saves it to the editor immediately; there is no undo. The baked rasters
 are not in the shell.
 
-## Splats
+## Captures
 
 Turns 360° video of a place into gaussian-splat scenery that the game blends into the baked world
 where it was captured. Upload a capture, split it into chapters, and start a training run. Training

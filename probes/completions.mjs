@@ -41,7 +41,7 @@ const say = (k, v) => console.log(`${k.padEnd(22)} ${typeof v === 'object' ? JSO
 await page.goto(`http://localhost:${PORT}/world.html`, { waitUntil: 'networkidle', timeout: 60000 })
 await page.waitForSelector('.seg')
 await page.click('.seg[data-value="program"]')
-await page.waitForSelector('#panel .filetree', { timeout: 30000 })
+await page.waitForSelector('[data-side="program"] .filetree', { timeout: 30000 })
 await page.waitForFunction(() => !!window.__apexProgram, null, { timeout: 30000 })
 await page.evaluate((id) => window.__apexProgram.openFile(id), MAIN)
 await page.waitForTimeout(7000)

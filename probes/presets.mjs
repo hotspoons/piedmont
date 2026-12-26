@@ -121,7 +121,7 @@ if (Math.abs(home.rate - after.ground) > 1e-9) fail.push(`going home left WEATHE
 const tab = await page.evaluate(() => {
   const a = window.piedmont
   a.tuneDialog.open?.()
-  const btn = [...document.querySelectorAll('.tab')].find((b) => b.textContent?.trim() === 'presets')
+  const btn = [...document.querySelectorAll('.tab')].find((b) => /^presets/i.test(b.textContent?.trim() ?? ''))
   if (!btn) return { found: false }
   btn.click()
   const panel = [...document.querySelectorAll('.tab-panel')].find((p) => !p.hidden)

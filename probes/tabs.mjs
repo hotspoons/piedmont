@@ -15,8 +15,8 @@ const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
 await page.route('**/@vite/client', (r) => r.abort())
 await page.goto(`http://localhost:${port}/`, { waitUntil: 'domcontentloaded', timeout: 180000 })
 // the shell is built synchronously at module evaluation, so it exists long before the scene does
-await page.waitForSelector('.topbar .btn[aria-label="settings"]', { timeout: 180000 })
-await page.click('.topbar .btn[aria-label="settings"]')
+await page.waitForSelector('.topbar .btn[aria-label="Settings"]', { timeout: 180000 })
+await page.click('.topbar .btn[aria-label="Settings"]')
 await page.waitForSelector('.tab')
 
 let bad = 0

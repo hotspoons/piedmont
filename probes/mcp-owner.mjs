@@ -73,8 +73,8 @@ if (other.owner?.name !== owner.me?.name) fail.push('the non-owner does not know
  * window — and it did: reverting `call()` to the old "first attached page wins" left this probe
  * green. So each window is put in a different mode, and the answer has to be the OWNER's mode.
  */
-await a.click('.topbar .seg[data-value="assets"]')
-await b.click('.topbar .seg[data-value="stage"]')
+await a.click('.we-rail .seg[data-value="assets"]')
+await b.click('.we-rail .seg[data-value="stage"]')
 await a.waitForFunction(() => window.__we?.mode() === 'assets', null, { timeout: 15000 })
 await b.waitForFunction(() => window.__we?.mode() === 'stage', null, { timeout: 15000 })
 
@@ -131,7 +131,7 @@ if (after.owner?.name !== other.me.name) fail.push(`the service says ${after.own
  * to be missing, mislabelled, or shown on the window that already owns it.
  */
 const panelOf = async (p) => {
-  await p.click('.topbar .seg[data-value="agent"]').catch(() => {})
+  await p.click('.we-rail .seg[data-value="agent"]').catch(() => {})
   // WAIT FOR THE PANEL, not for a clock. `load()` fetches the MCP config before it can draw, and a
   // fixed delay measured the first window before that landed and called the empty line a bug.
   await p.waitForFunction(
