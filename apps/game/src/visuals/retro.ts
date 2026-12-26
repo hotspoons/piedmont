@@ -57,6 +57,8 @@ export interface RetroUniforms {
   uLampDir: { value: THREE.Vector3[] }
   uLampOn: { value: number }
   uLampRange: { value: number }
+  /** the beams as real lights, for shaders of their own; 0 when they come by way of the light grid */
+  uLampCd: { value: number }
   uCosOuter: { value: number }
   uCosInner: { value: number }
   [k: string]: { value: unknown }
@@ -72,6 +74,7 @@ export function retroUniforms(): RetroUniforms {
     uLampDir: { value: Array.from({ length: LAMPS }, () => new THREE.Vector3(1, 0, 0)) },
     uLampOn: { value: 0 },
     uLampRange: { value: 70 },
+    uLampCd: { value: 0 },
     uCosOuter: { value: Math.cos(0.7) },
     uCosInner: { value: Math.cos(0.2) },
   }
@@ -93,6 +96,7 @@ export const LAMP_PARS = /* glsl */ `
   uniform vec3 uLampDir[${LAMPS}];
   uniform float uLampOn;
   uniform float uLampRange;
+  uniform float uLampCd;
   uniform float uCosOuter;
   uniform float uCosInner;
 
@@ -113,21 +117,24 @@ export const LAMP_PARS = /* glsl */ `
    * Ordinary diffuse light from the headlamps, for a surface that is NOT retroreflective.
    *
    * This is what grass and the tree cards want: they are lit by the beam like anything else, they
-   * just had no way to know it. Lambert against the lamp direction, warm, and gated on uLampOn so
-   * it costs nothing by day.
+   * just had no way to know it. Only for beams that are three's own spots (HERO_HEADLIGHTS_MODE 1):
+   * by default they are in the light grid, and gridDiffuse brings them. Taking both lit the verge
+   * twice, the second time with no distance in it, and the grass glowed (Rich, 2026-12-26).
    */
   vec3 lampDiffuse(vec3 worldPos, vec3 nrm, float gain) {
-    if (uLampOn <= 0.0 || gain <= 0.0) return vec3(0.0);
+    if (uLampOn <= 0.0 || uLampCd <= 0.0) return vec3(0.0);
     float sum = 0.0;
     for (int k = 0; k < ${LAMPS}; k++) {
       vec3 dir;
       float reach = lampReach(worldPos, k, dir);
       if (reach <= 0.0) continue;
+      // off with distance as the spot itself is (car.ts, decay 1.4)
+      reach *= pow(max(distance(worldPos, uLampPos[k]), 1.0), -1.4);
       // half-Lambert: a blade of grass is thin and translucent, and a hard terminator on one
       // looks like a cardboard cutout
       sum += reach * (dot(nrm, -dir) * 0.5 + 0.5);
     }
-    return vec3(1.0, 0.96, 0.87) * (min(sum, 1.6) * gain * uLampOn);
+    return vec3(1.0, 0.96, 0.87) * (sum * uLampCd * gain * uLampOn / 3.14159265);
   }
 `
 
@@ -272,6 +279,7 @@ export class Retro {
   tick(): void {
     const u = this.uniforms
     u.uLampRange.value = T.HEADLIGHT_RANGE
+    u.uLampCd.value = Math.round(T.HERO_HEADLIGHTS_MODE) === 1 ? 140 * T.HEADLIGHT : 0
     // the retro cone is the beam's own angle, widened: the edge of the light is where a real
     // sign starts to answer, and Rich asked for exactly that
     const outer = Math.min(1.45, T.HEADLIGHT_ANGLE * T.RETRO_SPREAD)

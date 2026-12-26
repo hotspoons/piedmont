@@ -244,7 +244,7 @@ export class Grass {
           lit += (c + through * 0.18) * amb * skyDown;
           // it cannot give more light than it gets
           lit = min(lit, (uSlSun + amb) * 0.6);
-          lit += c * skyDown * gridDiffuse(vWorld, up);
+          lit += c * skyDown * uLampGain * gridDiffuse(vWorld, up);
           vec3 outCol = lit + c * skyDown * lampDiffuse(vWorld, n, uLampGain);
           // a blade catches the settled layer at its TIP, not at its root, so the normal it is
           // weighed by is faked upright near the top — the real one points sideways all the way up
@@ -337,7 +337,7 @@ export class Grass {
           // goes dark with the ground beside it and clumps cast on their neighbours
           float shR = sunShadowMask();
           float selfSh = grassSelfShadow(vCardWorld, vAbove, vMown);
-          outCol = outCol * (sceneDiffuse(vec3(0.0, 1.0, 0.0), shR * selfSh) + gridDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0))) + c * lampDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0), uLampGain);
+          outCol = outCol * (sceneDiffuse(vec3(0.0, 1.0, 0.0), shR * selfSh) + uLampGain * gridDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0))) + c * lampDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0), uLampGain);
           outCol = applyWeather(outCol, vec3(0.0, mix(0.1, 1.0, vUv.y), 0.0), vCardWorld);
           gl_FragColor = vec4(outCol, 1.0);
           #include <fog_fragment>

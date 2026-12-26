@@ -78,7 +78,7 @@ export function litterMaterial(shared: Record<string, THREE.IUniform>, fog: bool
         vec3 sun = uSlSun * vis;
         vec3 lit = c * sun * (max(ndl, 0.0) * mix(0.7, 1.0, vAbove) + 0.6 * max(-ndl, 0.0) * x.b);
         lit += sun * pow(max(dot(seen, normalize(uSlSunDir + v)), 0.0), 22.0) * 0.05;
-        lit += c * open * (sceneAmbient(seen) + gridDiffuse(vWorld, up) + lampDiffuse(vWorld, seen, uLampGain));
+        lit += c * open * (sceneAmbient(seen) + uLampGain * gridDiffuse(vWorld, up) + lampDiffuse(vWorld, seen, uLampGain));
         lit = applyWeather(lit, vec3(0.0, 1.0, 0.0), vWorld);
         gl_FragColor = vec4(lit, 1.0);
         #include <fog_fragment>

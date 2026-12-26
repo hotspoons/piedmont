@@ -31,6 +31,7 @@ ${FAR_PLANE_GLSL}
   attribute float aBV;
   uniform float uPixel;
   uniform float uMagLimit;
+  uniform float uFaintest;
   uniform float uSize;
   varying float vBright;
   varying vec3 vTint;
@@ -60,7 +61,8 @@ ${FAR_PLANE_GLSL}
     vAlt = normalize((modelMatrix * vec4(position, 1.0)).xyz).y;
     // BRIGHTNESS IS A MAGNITUDE, so it is logarithmic: five magnitudes is a factor of a hundred.
     // Without that the sky is a uniform dusting and Sirius looks like everything else.
-    vBright = clamp(pow(10.0, -0.4 * (aMag - 1.0)), 0.0, 6.0) * step(aMag, uMagLimit);
+    // and the faintest one the sky lets through is nothing: each loses that much (skyglow.ts)
+    vBright = clamp(pow(10.0, -0.4 * (aMag - 1.0)) - pow(10.0, -0.4 * (uFaintest - 1.0)), 0.0, 6.0) * step(aMag, uMagLimit);
     vTint = tintOf(aBV);
     vSeed = fract(aMag * 13.73 + aBV * 7.31 + float(gl_VertexID) * 0.0137);
     // A STAR IS A POINT. The sprite is only big enough to hold the core and its halo, and the
@@ -116,6 +118,7 @@ export class Stars {
     uTime: { value: 0 },
     uPixel: { value: 2.2 },
     uMagLimit: { value: 6.5 },
+    uFaintest: { value: 8 },
     uSize: { value: 1 },
   }
 
@@ -182,7 +185,8 @@ export class Stars {
     this.points.matrixWorldNeedsUpdate = true
   }
 
-  setLook(night: number, stars: number, cover: number) {
+  setLook(night: number, stars: number, cover: number, faintest = 8) {
+    this.u.uFaintest.value = faintest
     this.u.uNight.value = night
     this.u.uStars.value = stars
     this.u.uCover.value = cover

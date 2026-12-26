@@ -46,6 +46,7 @@ import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
 import { lightGrid } from '../visuals/lightgrid'
 import { SiteLogos } from './logosigns'
+import { loadNightSky } from './nightsky'
 import { buildBuildings, buildRoadIndex, buildTiming, type TexturePool } from './buildings'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
@@ -629,6 +630,8 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   // the known brands' own logos, when the bake wrote any (logosigns.ts); nothing waits for them but the signs
   const logos = T.SHOP_SIGNS > 0 ? SiteLogos.load(manifest.slug, renderer) : undefined
   void logos?.then((l) => { if (l) manifest.logos = true })
+  // how dark its nights are (skyglow.ts); a map that was never measured is a dark place
+  void loadNightSky(manifest.slug).then((d) => { if (d) manifest.nightSky = d })
 
   // BUILD PROFILE. A network site of 427 branches takes over two minutes to build and the browser
   // is frozen for all of it, so the first question is always which phase. `status()` already marks

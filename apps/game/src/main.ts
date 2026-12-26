@@ -41,6 +41,7 @@ import { TransportControls } from './game/move/transportcam'
 import { CRAFT, CRAFT_KINDS, type CraftKind } from './game/move/transport'
 import { MiniMap, siteProjector } from './game/move/minimap'
 import { Sky } from './visuals/sky'
+import { skyView } from './visuals/skyglow'
 import { Stars } from './visuals/stars'
 import { MilkyWay } from './visuals/milkyway'
 import { applyLevel, loadLevel, type LevelPlacement } from './game/world/level'
@@ -5154,14 +5155,15 @@ function frame() {
     if (stars) {
       const a = site.manifest.frame?.anchor
       stars.setTransform(celestialToWorld(a?.lat ?? 39, a?.lon ?? -76.7, julianDate(worldClock.ms)))
-      stars.setLook(skyNight, T.SKY_STARS, skyCover)
+      const view = skyView(site.manifest.nightSky, worldClock.ms, T.SKY_BORTLE, T.SKY_GLOW_STARS, T.SKY_GLOW_MILKYWAY)
+      stars.setLook(skyNight, T.SKY_STARS * view.stars, skyCover, view.limit)
       stars.tick(clock.elapsedTime, renderer.getDrawingBufferSize(new THREE.Vector2()).y, T.STAR_PIXELS, T.STAR_SIZE, T.STAR_MAG_LIMIT)
       // the galaxy takes the same rotation: it is the same sky, and any second copy of that
       // arithmetic is a copy that can disagree with the first one
       galaxy?.setTransform(stars.points.matrix)
       galaxy?.setLook({
         night: skyNight,
-        gain: T.SKY_MILKYWAY,
+        gain: T.SKY_MILKYWAY * view.milkyWay,
         cover: skyCover,
         sharp: T.SKY_MILKYWAY_SHARP,
         contrast: T.SKY_MILKYWAY_CONTRAST,

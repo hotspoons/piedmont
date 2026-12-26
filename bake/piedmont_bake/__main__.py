@@ -710,6 +710,16 @@ def cmd_logos(a: argparse.Namespace) -> None:
         logos.bake(d, web, cl, scope, a.only)
 
 
+def cmd_nightsky(a: argparse.Namespace) -> None:
+    """City light and haze over maps already baked: writes web/nightsky.json and nothing else."""
+    from . import nightsky
+
+    for d in sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]:
+        if (d / "web" / "manifest.json").exists():
+            print(d.name, flush=True)
+            nightsky.bake(d / "web", CACHE)
+
+
 def cmd_publish(a: argparse.Namespace) -> None:
     from . import publish
 
@@ -773,6 +783,9 @@ def main() -> None:
     lg.add_argument("--only", help="ask for this one domain and no other")
     lg.add_argument("--out", help="write one site's files to this directory instead of its web/")
     lg.set_defaults(fn=cmd_logos)
+    ns = sub.add_parser("nightsky", help="measure the city light and the haze over a map and write web/nightsky.json (NASA, no key)")
+    ns.add_argument("slug", nargs="?", default="all")
+    ns.set_defaults(fn=cmd_nightsky)
     pub = sub.add_parser("publish", help="sync data/sites to an S3-compatible bucket (R2); env PIEDMONT_S3_* / AWS_*")
     pub.add_argument("slug", nargs="?", default="all")
     pub.add_argument("--prefix", default=os.environ.get("PIEDMONT_S3_PREFIX", "piedmont"))

@@ -1114,8 +1114,20 @@ export let SKY_STARS = 26
  *
  * Rich, 2026-10-04: the default is 0.10 — at 0.25 the band dominated the sky. The interesting range
  * is the bottom fifth, so the detent is 0.01 (not 0.05) up to 0.10.
+ *
+ * Rich, 2026-12-26: 0.07 with a contrast of 0.9 is the boldest real sky, Utah in winter. Lesser skies
+ * come out of SKY_BORTLE's part below.
  */
-export let SKY_MILKYWAY = 0.1
+export let SKY_MILKYWAY = 0.07
+/**
+ * CITY LIGHT AND HAZE (visuals/skyglow.ts). The two knobs above are the darkest sky there is; the map's own
+ * measured city light and the month's haze take away from it. SKY_BORTLE 1 … 9 overrides the measurement
+ * (1 the desert, 9 the middle of a city), 0 leaves it; the other two are how hard it all bears on the
+ * Milky Way and on the stars: 0 not at all, 1 as it is.
+ */
+export let SKY_BORTLE = 0
+export let SKY_GLOW_MILKYWAY = 1
+export let SKY_GLOW_STARS = 1
 /**
  * unsharp-mask strength on the galaxy, 0 … 2.4, sitting at the middle. 0 is the plate exactly as
  * ingested; higher pulls the dust lanes and the nebulosity out against the band. The taps are only
@@ -1127,7 +1139,7 @@ export let SKY_MILKYWAY_SHARP = 1.2
  * luminance (hue preserved), so black stays black and only the midtones move: >1 lifts the mist off
  * the dust lanes, <1 lets the band's faint outer light up.
  */
-export let SKY_MILKYWAY_CONTRAST = 0.95
+export let SKY_MILKYWAY_CONTRAST = 0.9
 /**
  * gaussian blur on the galaxy, in texels, 0 … 1. 0 is sharp and is the default. A fraction of a
  * texel softens the JPEG grain and the one satellite trail NASA's composite still carries; the cap
@@ -1390,8 +1402,12 @@ export let RETRO_SPREAD = 1.4
  * How hard the headlamps light things that draw through their OWN shaders — grass and the tree
  * impostor cards. Those never see three.js's lights, so before this the beam swept over the verge
  * and nothing happened (Rich, 2026-09-27).
+ *
+ * A share of the real thing since 2026-12-26: 1 is what the beam puts there, over distance as on the road.
+ * It was 3 of a flat light with no distance in it, on top of the same beam from the light grid, and
+ * the verge glowed.
  */
-export let HEADLIGHT_BOUNCE = 3
+export let HEADLIGHT_BOUNCE = 1
 /**
  * The wet-road streak a lamp paints when it is aimed at the camera.
  * Spread below 1 is a thinner line.
@@ -2268,6 +2284,9 @@ export const TUNE_TABS: TuneTab[] = [
           tune('STAR_MAG_LIMIT', () => STAR_MAG_LIMIT, (v) => (STAR_MAG_LIMIT = v), [1, 10], 0.1, 'faintest magnitude drawn. The catalogue ends near 6.5, so 8 already draws every star'),
           tune('SKY_STARS', () => SKY_STARS, (v) => (SKY_STARS = v), [0, 48], 0.5, 'how bright a star burns. 26 is a dark western-Maryland winter night; size stays a point'),
           tune('SKY_MILKYWAY', () => SKY_MILKYWAY, (v) => (SKY_MILKYWAY = v), [0, 0.5], 0.01, 'the Milky Way \u2014 the real galaxy, on the same sphere as the stars'),
+          tune('SKY_BORTLE', () => SKY_BORTLE, (v) => (SKY_BORTLE = v), [0, 9], 0.5, 'city light: 0 is what was measured over this map, 1 the darkest desert … 9 the middle of a city'),
+          tune('SKY_GLOW_MILKYWAY', () => SKY_GLOW_MILKYWAY, (v) => (SKY_GLOW_MILKYWAY = v), [0, 2], 0.05, 'how hard city light and haze bear on the Milky Way. 0 not at all, 1 as it is'),
+          tune('SKY_GLOW_STARS', () => SKY_GLOW_STARS, (v) => (SKY_GLOW_STARS = v), [0, 2], 0.05, 'how hard city light and haze bear on the stars: the faintest one seen, and how bright the rest are'),
           tune('SKY_MILKYWAY_SHARP', () => SKY_MILKYWAY_SHARP, (v) => (SKY_MILKYWAY_SHARP = v), [0, 2.4], 0.05, 'unsharp mask on the galaxy. 0 is the plate as ingested; higher pops the dust lanes'),
           tune('SKY_MILKYWAY_CONTRAST', () => SKY_MILKYWAY_CONTRAST, (v) => (SKY_MILKYWAY_CONTRAST = v), [0.3, 1.6], 0.05, 'contrast on the band\u2019s light, hue preserved. >1 pulls the mist off the dust lanes'),
           tune('SKY_MILKYWAY_BLUR', () => SKY_MILKYWAY_BLUR, (v) => (SKY_MILKYWAY_BLUR = v), [0, 1], 0.1, 'gaussian blur on the galaxy, in texels. 0 sharp; a fraction softens the grain, 1 is a glow'),
@@ -2855,7 +2874,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('RETRO_MARKINGS', () => RETRO_MARKINGS, (v) => (RETRO_MARKINGS = v), [0, 6], 0.1, 'how hard road paint throws your headlights back'),
           tune('RETRO_SIGNS', () => RETRO_SIGNS, (v) => (RETRO_SIGNS = v), [0, 6], 0.1, 'how hard sign sheeting throws your headlights back'),
           tune('RETRO_SPREAD', () => RETRO_SPREAD, (v) => (RETRO_SPREAD = v), [1, 3], 0.05, 'retro cone as a multiple of the beam angle \u2014 above 1, the edge of the light lights things up'),
-          tune('HEADLIGHT_BOUNCE', () => HEADLIGHT_BOUNCE, (v) => (HEADLIGHT_BOUNCE = v), [0, 4], 0.1, 'how hard the beam lights grass and tree cards'),
+          tune('HEADLIGHT_BOUNCE', () => HEADLIGHT_BOUNCE, (v) => (HEADLIGHT_BOUNCE = v), [0, 4], 0.1, 'how hard lamps light the grass, the crops and the fallen leaves. 1 is as they light the road'),
           tune('WET_STREAK', () => WET_STREAK, (v) => (WET_STREAK = v), [0, 4], 0.05, 'how bright the vertical streak is. 0 hides it. It runs from a lamp aimed at you down toward the camera'),
           tune('WET_SPREAD', () => WET_SPREAD, (v) => (WET_SPREAD = v), [0.15, 3], 0.05, 'how wide that vertical streak is. 1 is a thin line; lower is sharper'),
         ],

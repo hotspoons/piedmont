@@ -22,6 +22,7 @@
 import * as THREE from 'three'
 import type { Season } from '../visuals/season'
 import * as T from '../tuning'
+import { LIGHT_GRID_PARS, lightGridUniforms } from '../visuals/lightgrid'
 import { LAMP_PARS, retro } from '../visuals/retro'
 
 export type CropType = 'corn' | 'soy' | 'wheat' | 'hay' | 'fallow'
@@ -318,6 +319,7 @@ export function buildCrops(
         uGlow: { value: 0 },
         uLampGain: { value: 1 },
         ...retro.uniforms,
+        ...lightGridUniforms,
       },
       vertexShader: /* glsl */ `
         attribute vec3 aInfo; // heightFrac, rnd, isMat
@@ -376,6 +378,7 @@ export function buildCrops(
         #include <logdepthbuf_pars_fragment>
         ${GLSL_GRADE}
         ${LAMP_PARS}
+        ${LIGHT_GRID_PARS}
         void main() {
           #include <logdepthbuf_fragment>
           float a = 1.0;
@@ -405,7 +408,7 @@ export function buildCrops(
           // uGlow 1 is the old full-bright night. 0 is the grass's own night.
           float night = mix(uNightMul, 1.0, clamp(uGlow, 0.0, 1.0));
           vec3 outCol = lit * night * uLightTint;
-          outCol += col * lampDiffuse(vWorld, n, uLampGain);
+          outCol += col * (lampDiffuse(vWorld, n, uLampGain) + uLampGain * gridDiffuse(vWorld, vec3(0.0, 1.0, 0.0)));
           gl_FragColor = vec4(outCol, 1.0);
           #include <fog_fragment>
           #include <colorspace_fragment>

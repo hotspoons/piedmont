@@ -364,6 +364,8 @@ export interface Manifest {
   }[]
   /** OSM points of interest (bake/piedmont_bake/buildings.py): an amenity/shop kind and the
    *  index of the building it sits in. Streams per cell like the footprints. */
+  /** the city light and haze over the map, when it was measured (nightsky.ts); not in the bake's file */
+  nightSky?: import('../visuals/skyglow').NightSkyDoc
   /** set when the map came with brand logos (logosigns.ts), for the credits; not in the bake's file */
   logos?: boolean
   pois?: { x: number; y: number; s?: number; lat?: number; kind: string; name?: string | null; building?: number | null }[]
