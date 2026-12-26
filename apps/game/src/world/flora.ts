@@ -16,6 +16,8 @@
 // changes is the numbers LANDFIRE and FIA return for it.
 import { Anchor } from '@apex/engine/geo/wgs84'
 import { RasterFrame } from '@apex/engine/geo/raster'
+import type { FloraTable } from '../flora/choose'
+import { idFor } from '../flora/mix'
 import { decodeIndex, loadImage, type Layer, type Manifest } from './site'
 
 export interface FloraSpecies {
@@ -178,6 +180,23 @@ export class Flora {
     const i = this.grid[r * w + c]
     return i === 255 || i >= this.classes.length ? null : this.classes[i]
   }
+
+  /** the index of the class at a point, or -1 */
+  classAt(x: number, y: number): number { const c = this.at(x, y); return c ? this.classes.indexOf(c) : -1 }
+
+  /** what the tree chooser needs (flora/choose.ts), as plain data: it goes to a worker too */
+  table(): FloraTable {
+    const rows = (mix: SpeciesWeight[], live: boolean) => mix.map((s) => ({ id: idFor(s.species, live), w: s.weight, hm: s.species.canopy_h_m }))
+    const L = this.layer
+    this.asTable ??= {
+      grid: this.grid, size: L?.size ?? [0, 0], res: L?.res ?? 30, bbox: L?.bbox ?? [0, 0, 0, 0], geo: this.frame ? L?.geo ?? null : null,
+      mixes: this.classes.map((c, i) => rows(this.mixes[i]?.length ? this.mixes[i] : this.siteMix, Flora.isBroadleafEvergreen(c))),
+      developed: this.classes.map((c) => c.lifeform === 'Developed'),
+      siteMix: rows(this.siteMix, false),
+    }
+    return this.asTable
+  }
+  private asTable: FloraTable | null = null
 
   /** the class stored at a grid index, or null for 255 — for probes comparing conventions */
   classOfCell(i: number | null): FloraClass | null {

@@ -209,11 +209,12 @@ export class TuneUI {
    * the weather, reloaded, and it was raining again. So the touched names are stored beside the
    * values, and `applySiteTuning` leaves those knobs alone.
    */
+  private readonly forPage = new Map<string, number>()
   private persist(tabName: string) {
     const tab = TUNE_TABS.find((t) => t.name === tabName)
     if (!tab) return
     const out: Record<string, number> = {}
-    for (const s of tab.sections) for (const k of s.keys) if (k.get() !== k.default) out[k.name] = k.get()
+    for (const s of tab.sections) for (const k of s.keys) if (k.get() !== k.default && k.get() !== this.forPage.get(k.name)) out[k.name] = k.get()
     try {
       localStorage.setItem(storeKey(tabName), JSON.stringify({ v: 2, values: out, touched: [...this.touched] }))
     } catch {
@@ -257,6 +258,14 @@ export class TuneUI {
   /** How sitetuning.ts reaches the knobs without knowing about TUNE_TABS. */
   get access() {
     return {
+      /** for this page only (`?knobs=` in the address): not written down with the others */
+      forPage: (name: string, v: number): boolean => {
+        const k = this.keys.get(name)
+        if (!k || !Number.isFinite(v)) return false
+        k.set(v)
+        this.forPage.set(name, k.get())
+        return true
+      },
       get: (name: string) => this.keys.get(name)?.get(),
       set: (name: string, v: number) => {
         const k = this.keys.get(name)
