@@ -3,7 +3,7 @@
 // The rule is one sentence: as near to where you were as there is room, standing if it stands and
 // flying if it flies, facing the way you faced, with as much of your speed as it can use.
 import type { Vec3 } from '../move/transport'
-import { clamp, modeState, type Around, type ModeState } from './motion'
+import { clamp, modeState, waterOver, type Around, type ModeState } from './motion'
 import type { ModeRow } from './registry'
 
 export interface From {
@@ -38,7 +38,7 @@ export function standingRoom(row: ModeRow, from: Vec3, world: Around, inside: (x
       // on a roof you were standing on is fine; under one, in the middle of a house, is not
       if (inside(x, z) && (Math.abs(y - from.y) > 1 || (world.support(x, z, y + 300) ?? y) > y + 1)) continue
       if (!free(row, x, z, y, world)) continue
-      if (world.water(x, z) && y < (world.water(x, z)?.y ?? -Infinity) + 0.6) { wet ??= { x, y, z }; continue }
+      if (waterOver(y, world.water(x, z)) > 0) { wet ??= { x, y, z }; continue }
       return { x, y, z }
     }
   }

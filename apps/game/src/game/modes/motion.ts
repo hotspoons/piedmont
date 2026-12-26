@@ -112,13 +112,24 @@ export function travel(s: ModeState, d: Vec3, body: Body, lift: number, world: A
   return bump
 }
 
+/**
+ * How deep the water is over a floor at height y. The bed under drawn water is not modelled: the
+ * ground lies a few centimetres below the surface and the depth is a guess (world/waterindex.ts).
+ * And an outline often runs on over a bank that stands above it, where none is seen. So it is as
+ * deep as the guess only where it covers the ground, coming in over the first centimetres.
+ */
+export function waterOver(y: number | null, w: { y: number; depth: number } | null): number {
+  if (!w) return 0
+  return y === null ? w.depth : clamp((w.y - y) * 20, 0, w.depth)
+}
+
 /** the floor under the feet, or the height a body floats at: how deep a swimmer sits, and how wet it is */
 function floorAt(s: ModeState, body: Body, world: Around): { y: number; wet: number } | null {
   const y = world.support(s.at.x, s.at.z, s.at.y + body.step)
   const w = world.water(s.at.x, s.at.z)
-  // a bridge over it is not in it
-  if (!w || (y !== null && y > w.y + 0.6)) return y === null ? null : { y, wet: 0 }
-  const deep = Math.min(w.depth, body.height * 0.72)
+  const over = waterOver(y, w)
+  if (!w || over <= 0) return y === null ? null : { y, wet: 0 }
+  const deep = Math.min(over, body.height * 0.72)
   return { y: w.y - deep, wet: deep }
 }
 
@@ -211,6 +222,9 @@ function stepLegs(m: LegSpec, body: Body, s: ModeState, c: Intent, dt: number, w
 /** m of water that still can be driven through */
 const FORD = 0.45
 
+/** m/s² the slowest of them backs with: enough for the hill it came down */
+const REVERSE = 5
+
 /** wheels: a bicycle model with a grip limit, on the ground under both axles */
 function stepWheels(m: WheelSpec, body: Body, s: ModeState, c: Intent, dt: number, world: Around): void {
   const soft = world.soft(s.at.x, s.at.z)
@@ -225,7 +239,7 @@ function stepWheels(m: WheelSpec, body: Body, s: ModeState, c: Intent, dt: numbe
       else if (v < top) v = Math.min(top, v + m.accel * c.fwd * hold * (1 - 0.85 * (v / top) ** 2) * dt)
     } else if (c.fwd < 0) {
       if (v > 0.3) v = toward(v, 0, -c.fwd * m.brake * (0.55 + 0.45 * hold) * dt)
-      else v = toward(v, -m.reverse, 2.5 * dt)
+      else v = toward(v, -m.reverse, Math.max(REVERSE, m.accel * hold) * dt)
     }
     // the hill pulls, and rolling and the air hold back; stood still it stays where it was left
     const pull = -G * Math.sin(s.pitch)
@@ -267,7 +281,8 @@ function stepWheels(m: WheelSpec, body: Body, s: ModeState, c: Intent, dt: numbe
     const slope = Math.atan2(clamp(a, s.at.y - 1, up) - clamp(b, s.at.y - 1, up), m.base)
     s.pitch += (slope - s.pitch) * ease(14, dt)
     s.climb = Math.sin(s.pitch) * v
-  } else if (!s.grounded) s.pitch += (clamp(Math.atan2(s.vel.y, Math.max(4, Math.abs(v))), -0.5, 0.5) - s.pitch) * ease(2, dt)
+  } else if (s.grounded) s.pitch += (0 - s.pitch) * ease(6, dt)
+  else s.pitch += (clamp(Math.atan2(s.vel.y, Math.max(4, Math.abs(v))), -0.5, 0.5) - s.pitch) * ease(2, dt)
   const lean = m.lean > 0 ? Math.atan((v * rate) / G) * m.lean : ((v * rate) / G) * m.lean
   s.roll += (clamp(lean, -0.95, 0.95) - s.roll) * ease(7, dt)
   s.speed = Math.sin(s.yaw) * s.vel.x - Math.cos(s.yaw) * s.vel.z

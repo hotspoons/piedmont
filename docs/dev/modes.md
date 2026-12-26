@@ -1,0 +1,108 @@
+# Ways of getting about
+
+The car, on foot, a bicycle, a horse, a helicopter: each is a **mode**, and a mode is a row of one
+table. How a player uses them is in [the guide](../guide/playing.md#ways-of-getting-about).
+
+| File (`apps/game/src/game/modes/`) | What it holds |
+|---|---|
+| `registry.ts` | the table, `offeredModes`, `nextMode` |
+| `motion.ts`, `air.ts` | the three motion models: legs, wheels, air. Pure functions of state, keys and world |
+| `collide.ts` | the world a mode meets: sweeps against Rapier, the floor, water, soft ground |
+| `place.ts` | where a mode is put when you change to it |
+| `figures.ts`, `person.ts`, `rollers.ts`, `animals.ts` | the procedural models and their animation |
+| `player.ts` | the one controller: keys to intent, steps the model, moves the figure and the camera |
+| `rides.ts` | getting in, on and out; vehicles left standing |
+| `api.ts` | the public surface |
+
+The car (`drive`) is a row with `motion: null`: its physics stay in `game/vehicle`.
+
+## Adding a mode
+
+1. Add a row to `MODES`. Its place in the table is its place in Tab's order. Pick a motion model and
+   fill in its numbers; `scheme` picks the keys.
+2. Add its builder to `FIGURES` in `figures.ts`, or name one that is there. Model frame: +x forward,
+   y up, +z right, the origin on the ground.
+3. Add the name to `TRANSPORT` in `game/session/program.ts` and in `services/worldeditor/vocab.mjs`,
+   in the same order. A test holds the three lists together.
+4. Run `node scripts/gen-program-types.mjs`.
+
+The menu, the tuning knob (`MODE_<NAME>`), the on-screen name, collisions, placement and the
+programs' API follow from the row. Optional fields:
+
+| Field | Meaning |
+|---|---|
+| `board` | it can be left standing and got into again: the prompt's verb, and the solid box it leaves |
+| `boards` | this is a person, who can get into things |
+| `lamps` | it drives at night: where the lamps sit, and their `power` against a car's |
+| `motion.legs` (air) | it has feet: it walks where it lands and jumps into the air |
+
+## The motion models
+
+- **legs**: goes where it is asked at the pace it is asked, turning to follow. `base` makes it four
+  legs that lie along the slope. Swims.
+- **wheels**: a bicycle model with a grip limit; the hill pulls. Water deeper than 0.45 m stops it,
+  and it can only back out.
+- **air**: a stick-and-lever pilot over `game/move/transport.ts`. Wings, flapping wings, rotors and
+  the two crafts that need neither.
+
+**Water.** Drawn water has no modelled bed: the ground lies a few centimetres under the surface and the
+depth is a guess from the outline (`world/waterindex.ts`). An outline can also run on over a bank that
+stands above it. `waterOver` in `motion.ts` is the one place that turns this into a depth: the guess,
+only where the water covers the ground. Use it rather than `waterAt(...).depth`.
+
+## Which modes a world offers
+
+A world's `tuning.json` may turn modes off; what it does not mention is offered:
+
+```json
+{ "version": 1, "values": {}, "look": { "modes": { "jet": false, "ufo": false } } }
+```
+
+`values` must be there, even empty, or the file is not read. The tuning panel's knob for a mode has the
+last word in that browser (1 always, -1 never, 0 the world's choice). A running program's
+`api.modes.offer([...])` replaces both until it stops.
+
+## Getting in and out
+
+A **ride source** answers "what have you got within reach of here", and the nearest answer wins. The
+sources are in `rideSources` in `main.ts`: the player's own cars, parked cars, and vehicles left
+standing (`LeftVehicles`). A new kind is a new source.
+
+- A parked car is claimed for good (`LooseCars.claim`): it leaves the parked set and its place stays
+  empty until the world is rebuilt. It becomes an `OwnCar` with its own model and paint.
+- **Moving traffic** cannot be entered yet. The comment "MOVING TRAFFIC GOES HERE" marks the place: find a
+  stopped car, take it out of the traffic, hand its kind, paint and pose to `streetCarAt`, call `useCar`.
+- `besideRoom` finds where a person stands on getting out: beside, behind or in front, with a clear
+  sweep from the seat, at the same level, never in deep water or indoors. With no room it says so and
+  the player stays in. Above 3 m/s, or in the air, it refuses.
+
+## Lamps
+
+`game/vehicle/lamprig.ts` is the car's lights, usable by any body. One rig is lit at a time, and
+switching vehicles does not add real lights, so no shader is rebuilt.
+
+## The public surface
+
+`api.modes` in a program and `window.piedmont.modes` in the page are the same `ModesApi`
+(`modes/api.ts`). This is what other code may hold on to; the rest of the folder may change. Places are in
+the site's frame: x east, y north, `yaw_deg` counter-clockwise from east.
+
+| Call | Does |
+|---|---|
+| `current()` | the mode now; null in the free camera |
+| `offered()` | what Tab goes through |
+| `set(id, at?)` | change to a mode, here or at a place; null is the free camera. Works for modes that are not offered |
+| `offer(ids)` | offer only these; null gives the world's list back |
+| `lock(on)` | the player may not change mode, nor get in or out |
+| `enter()`, `exit()` | what the G key does; false when it could not |
+| `place(id, at)` | leave a vehicle standing there; returns its number, 0 when it cannot |
+| `remove(n)` | take that one away again, if nobody is in it |
+| `on(kind, fn)` | `enter`, `exit` or `change`; returns the function that stops listening |
+
+What a program offers, locks, places and listens for is undone when it stops.
+
+## Known limits
+
+- A street car has no visible weapons but still fires from its bonnet.
+- A reload puts you back in the world's default car.
+- Only the car has engine sounds.

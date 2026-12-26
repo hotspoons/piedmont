@@ -9,7 +9,7 @@ import type * as THREE from 'three'
 import type { Vec3 } from '../move/transport'
 import type { WorldPhysics } from '../world/physics'
 import type { Figure } from './figures'
-import type { Around, ModeState } from './motion'
+import { waterOver, type Around, type ModeState } from './motion'
 import { free } from './place'
 import { modeRow, type ModeId, type ModeRow } from './registry'
 
@@ -61,8 +61,7 @@ export function besideRoom(row: ModeRow, b: Box, world: Around, inside: (x: numb
       const x = seat.x + f.x * along + r.x * across, z = seat.z + f.z * along + r.z * across
       const y = world.support(x, z, seat.y + 0.8)
       if (y === null || Math.abs(y - seat.y) > 0.9) continue
-      const w = world.water(x, z)
-      if (w && y < w.y + 0.3) continue
+      if (waterOver(y, world.water(x, z)) > 0.2) continue
       // under a roof that the vehicle is not under, or in the middle of a house
       if (inside(x, z) && !inside(seat.x, seat.z)) continue
       if (world.sweep({ x: seat.x, y: Math.max(y, seat.y), z: seat.z }, { x: x - seat.x, y: 0, z: z - seat.z }, row.body, row.body.step)) continue

@@ -2,7 +2,7 @@
 // world of walls, kerbs, slopes and water the way it should.
 import { describe, expect, it } from 'vitest'
 import { MODES, MODE_IDS, modeKnob, modeRow, nextMode, offeredModes, type ModeId } from '../src/game/modes/registry'
-import { STILL, modeState, stepMode, type Around, type Intent, type ModeState } from '../src/game/modes/motion'
+import { STILL, modeState, stepMode, waterOver, type Around, type Intent, type ModeState } from '../src/game/modes/motion'
 import { placeMode } from '../src/game/modes/place'
 import { FIGURES } from '../src/game/modes/figures'
 import { SCHEME_ACTIONS } from '../src/game/session/gamesettings'
@@ -215,6 +215,23 @@ describe('every wheel and every foot', () => {
     t.grounded = true
     for (let i = 0; i < 400; i++) stepMode(modeRow('horse'), t, { ...STILL, fwd: 1, boost: true, jump: t.at.z < -55 && t.at.z > -57 }, 1 / 60, fence)
     expect(t.at.z).toBeLessThan(-62)
+  })
+  it('a bank that stands above the water inside its outline is dry; the bed just under it is deep', () => {
+    expect(waterOver(0.02, { y: 0, depth: 3 })).toBe(0)
+    expect(waterOver(-0.06, { y: 0, depth: 3 })).toBeCloseTo(1.2)
+    expect(waterOver(-0.06, { y: 0, depth: 0.3 })).toBe(0.3)
+    expect(waterOver(5, { y: 0, depth: 3 })).toBe(0)
+    expect(waterOver(null, { y: 0, depth: 3 })).toBe(3)
+  })
+  it('everything on wheels can back up the slope it came down', () => {
+    for (const row of MODE_IDS.map(modeRow).filter((r) => r.motion?.model === 'wheels')) {
+      // facing north, downhill, on one in four
+      const s = modeState({ x: 0, y: 0, z: 0 }, 0)
+      s.grounded = true
+      const w = world({ ground: (_x, z) => z * 0.25, soft: 1 })
+      for (let i = 0; i < 240; i++) stepMode(row, s, { ...STILL, fwd: -1 }, 1 / 60, w)
+      expect(s.at.z, row.id).toBeGreaterThan(1)
+    }
   })
   it('wheels stop at deep water and can be backed out of it', () => {
     const w: Around = { ...world(), water: (_x, z) => (z < -10 ? { y: 0, depth: Math.min(3, (-10 - z) * 0.2) } : null), support: (_x, z) => (z < -10 ? -Math.min(3, (-10 - z) * 0.2) : 0) }

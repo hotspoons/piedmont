@@ -87,7 +87,7 @@ export function stepAir(m: AirSpec, body: Body, s: ModeState, c: Intent, dt: num
   const under: World = {
     groundAt: (x, z) => {
       const y = world.support(x, z, foot + 0.6), w = world.water(x, z)
-      return w && (y === null || y < w.y + 0.6) ? w.y : y
+      return w && (y === null || y < w.y) ? w.y : y
     },
   }
   // `at` is where its wheels or skids are; the model there keeps its own middle off the ground
