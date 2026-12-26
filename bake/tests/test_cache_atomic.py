@@ -59,7 +59,7 @@ class GetJsonTest(unittest.TestCase):
             hit = Path(d) / "ept" / "h" / "0-0-0-0.json"
             hit.parent.mkdir(parents=True)
             hit.write_text("")  # what a reader saw mid-write before the fix
-            resp = mock.Mock(content=b'{"0-0-0-0": 12}')
+            resp = mock.Mock(status_code=200, content=b'{"0-0-0-0": 12}')
             resp.json.return_value = {"0-0-0-0": 12}
             resp.raise_for_status.return_value = None
             with mock.patch.object(lidar.session, "get", return_value=resp) as get:

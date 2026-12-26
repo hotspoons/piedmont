@@ -32,8 +32,8 @@ import os
 import subprocess
 from pathlib import Path
 
-import requests
 
+from . import net
 from . import write_atomic
 from .geo import Frame
 from . import rastercache
@@ -41,8 +41,7 @@ from . import rastercache
 BUCKET = "https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float"
 INDEX = f"{BUCKET}/tiles.geojson"
 # The index is 15 MB and lists every tile on Earth; it is fetched once and cached like any source.
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 
 # Same as dem.py — GDAL lists the "directory" beside every object without it, which on S3 is a
 # bucket listing per tile.
@@ -60,7 +59,7 @@ def index(cache: Path) -> dict:
     if hit.exists():
         return json.loads(hit.read_text())
     hit.parent.mkdir(parents=True, exist_ok=True)
-    r = session.get(INDEX, timeout=300)
+    r = net.ask(session, "get", INDEX, json_body=True, timeout=300)
     r.raise_for_status()
     write_atomic(hit, r.text)
     return r.json()

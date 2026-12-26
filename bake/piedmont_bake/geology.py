@@ -15,15 +15,14 @@ import json
 from pathlib import Path
 
 import numpy as np
-import requests
 from shapely.geometry import LineString
 
+from . import net
 from . import write_atomic
 from .geo import Frame
 
 API = "https://macrostrat.org/api/v2/geologic_units/map"
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 KEEP = ("map_id", "source_id", "name", "strat_name", "age", "lith", "descrip", "comments", "b_age", "t_age", "b_int_name", "t_int_name", "color")
 
 
@@ -32,7 +31,7 @@ def _get(params: dict, cache: Path):
     hit = cache / "macrostrat" / f"{key}.json"
     if hit.exists():
         return json.loads(hit.read_text())
-    r = session.get(API, params=params, timeout=90)
+    r = net.ask(session, "get", API, json_body=True, params=params, timeout=90)
     r.raise_for_status()
     hit.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(hit, r.content)
