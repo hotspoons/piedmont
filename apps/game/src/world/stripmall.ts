@@ -125,7 +125,7 @@ const BRICK: RGB[] = [[0.62, 0.38, 0.30], [0.55, 0.32, 0.26], [0.68, 0.47, 0.36]
 const SHINGLE: RGB[] = [[0.34, 0.27, 0.23], [0.30, 0.28, 0.27], [0.40, 0.31, 0.25], [0.27, 0.30, 0.30]]
 const WHITE: RGB = [0.88, 0.88, 0.85], CONCRETE: RGB = [0.70, 0.68, 0.64], IRON: RGB = [0.13, 0.13, 0.14]
 /** a drop off the walk's edge that is a wall and no longer a kerb, and one that wants a rail */
-const WALL = 0.4, RAIL = 0.75
+const WALL = 0.6, RAIL = 0.75
 const frac = (x: number) => x - Math.floor(x)
 
 export interface StripFacts { area: number; height: number; tags?: Record<string, string> | null; /** another building stands against it: a city street, not a car park */ attached: boolean }

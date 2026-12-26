@@ -587,6 +587,8 @@ const hypso = (z: number): [number, number, number] => {
  * change, and this is what the viewer can do correctly with what it is given today.
  */
 /** a traffic circle and its legs turn on 10-20 m radii: closer stations, each with a shorter tangent (the bake's grade.py has the same) */
+/** how far past the asphalt a kerb and the slope behind it reach: ground a drive has no bank of its own on */
+const KERB_BACK_M = 1
 const TIGHT_M = 50, TIGHT_STEP = 2, TIGHT_BAND_M = 1.4
 
 function branchLanes(v: unknown, fallback = 2): number {
@@ -3634,7 +3636,7 @@ if (uLodOn > 0.5) {
       const mesh = new THREE.Mesh(geo, mat)
       mesh.name = 'road:driveways'
       driveGroup.add(mesh)
-      // only a STREET needs no bank against it: asked of the drives too, a drive's own flare at the kerb said
+      // only a STREET needs no bank against it, nor the slope its kerb has behind it: asked of the drives too, a drive's own flare at the kerb said
       // "covered", and where the lawn stood over the mouth the sky showed in the cut. Along its sides only: never across it.
       const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz).d < -0.2 || lotCover.at(px, pz)), () => budget.tick()) // the field runs 0.4 m past a drive's own edge
       if (bank) driveGroup.add(bankMesh(bank))
@@ -3716,7 +3718,7 @@ if (uLodOn > 0.5) {
       mesh.name = 'road:homes'
       mesh.receiveShadow = true
       driveGroup.add(mesh)
-      const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz, -1, true).d < -0.2 || lotCover.at(px, pz), (g, a, b) => { const f = g.getAttribute('aFlag'); return Math.abs(f.getY(a) - f.getY(b)) < 0.02 }), () => budget.tick())
+      const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz, -1, true).d < KERB_BACK_M || lotCover.at(px, pz), (g, a, b) => { const f = g.getAttribute('aFlag'); return Math.abs(f.getY(a) - f.getY(b)) < 0.02 }), () => budget.tick())
       if (bank) driveGroup.add(bankMesh(bank))
     }
     const layDrives = addDriveways
