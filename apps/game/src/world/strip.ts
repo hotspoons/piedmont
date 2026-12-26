@@ -13,6 +13,7 @@ import { installRoadClip } from '../visuals/roadcover'
 import { FLOOR_PARS, floorUniforms, GROUND_PASS } from '../flora/undergrowth'
 import { isDeck } from './overpass'
 import * as T from '../tuning'
+import { dropTriangles, sheetNormals } from './sheettiles'
 
 /** how far a city street's paving stands over its asphalt (m): the kerb */
 export const CITY_LIP_M = 0.15
@@ -733,7 +734,7 @@ export class BoundsIndex<T extends { bounds: [number, number, number, number] }>
  * targets, and keeps the deepest cover for the triangle test — a triangle buried under any strip
  * is dropped, which is what dropping it per strip used to achieve one strip at a time.
  */
-export async function sinkUnderStrips(geo: THREE.BufferGeometry, strips: StripCover[], margin = 9, maxLift = 3.5, budget?: Budget, normals = true) {
+export async function sinkUnderStrips(geo: THREE.BufferGeometry, strips: StripCover[], margin = 9, maxLift = 3.5, budget?: Budget) {
   const pos = geo.getAttribute('position') as THREE.BufferAttribute
   if (!strips.length || !pos) return
   const cover = new Float32Array(pos.count).fill(-1)
@@ -756,6 +757,7 @@ export async function sinkUnderStrips(geo: THREE.BufferGeometry, strips: StripCo
     }
   }
 
+  let touched = false
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i)
     const near = grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL)))
@@ -780,29 +782,16 @@ export async function sinkUnderStrips(geo: THREE.BufferGeometry, strips: StripCo
       if (y < lowest) lowest = y
     }
     cover[i] = bestCover
-    if (lowest < Infinity) pos.setY(i, Math.min(y0, lowest))
+    if (lowest < y0) { pos.setY(i, lowest); touched = true }
+    if (bestCover > margin) touched = true
     if (budget && (i & 63) === 63) await budget.tick()
   }
 
-  const idx = geo.getIndex()
-  if (idx) {
-    const src = idx.array
-    const kept = new Uint32Array(src.length)
-    let n = 0
-    for (let t = 0; t < src.length; t += 3) {
-      const a = src[t], b = src[t + 1], c = src[t + 2]
-      if (cover[a] > margin && cover[b] > margin && cover[c] > margin) continue
-      kept[n++] = a
-      kept[n++] = b
-      kept[n++] = c
-      if (budget && (t & 8191) === 8191) await budget.tick()
-    }
-    geo.setIndex(new THREE.BufferAttribute(kept.subarray(0, n), 1))
-  }
+  // a strip near a tile is not always over it: nothing sunk is nothing to send
+  if (!touched) return
+  dropTriangles(geo, (v) => cover[v] > margin)
   pos.needsUpdate = true
-  // The site overview is up to a million vertices. Rebuilding its normals here is the ~100 ms
-  // hitch at the end of every strip. Callers that defer that pass pass `normals` false.
-  if (normals) geo.computeVertexNormals()
+  sheetNormals(geo)
 }
 
 /**

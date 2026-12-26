@@ -16,6 +16,7 @@
 // so the map stays linear and the receivers' shadow coordinates match it.
 import { noSnow } from './settled'
 import * as THREE from 'three'
+import { sceneSize } from './scenesize'
 import * as T from '../tuning'
 import { CAR_PROBE_LOOKUP, carProbeBlend, carProbeCube, carProbeDepth, carProbeLens, carProbeGain, carProbeOn, carProbeOrigin, carProbeReach, carProbeProxy } from './carProbe'
 import type { VehicleFinish } from '../game/vehicle/vehicles'
@@ -167,13 +168,13 @@ const WET_BODY = /* glsl */ `
 export interface WetMark { x: number; y: number; z: number; dx: number; dz: number; r: number; g: number; b: number; gain: number }
 
 /** The lamps whose wet-road streaks are drawn this frame. Past eight, the farthest are dropped. */
-export function setWetStreak(wet: number, marks: readonly WetMark[], camera: THREE.Camera, renderer: THREE.WebGLRenderer) {
+export function setWetStreak(wet: number, marks: readonly WetMark[], camera: THREE.Camera) {
   wetAmount.value = wet
   wetGain.value = T.WET_STREAK
   wetSpread.value = T.WET_SPREAD
   camera.updateMatrixWorld()
   wetViewProj.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-  renderer.getDrawingBufferSize(wetSize.value)
+  wetSize.value.set(sceneSize.width, sceneSize.height)
   const n = Math.min(WET_N, marks.length)
   wetCount.value = n
   for (let i = 0; i < n; i++) {

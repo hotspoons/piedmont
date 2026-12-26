@@ -20,6 +20,7 @@
 import * as THREE from 'three'
 import { FAR_PLANE_GLSL } from '@apex/engine/render/depth'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
+import { sceneSize } from './scenesize'
 import { drift, type Air, type CloudKind } from '../weather/state'
 import { DETAIL_M, DETAIL_N, FIELD_M, FIELD_N, SHAPE_M, SHAPE_N } from '../weather/noise'
 
@@ -400,7 +401,6 @@ export class Clouds {
   private readonly speed = new THREE.Vector2()
   private readonly lastEye = new THREE.Vector3()
   private readonly lastTurn = new THREE.Matrix4()
-  private readonly size = new THREE.Vector2()
   private frame = 0
   private clock = -1
   private lowest = Infinity
@@ -501,9 +501,8 @@ export class Clouds {
 
   private draw(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
     const u = this.u, s = this.settings
-    renderer.getDrawingBufferSize(this.size)
     const scale = Math.min(0.5, Math.max(0.2, s.scale))
-    const w = Math.max(2, Math.ceil((this.size.x * scale) / 2)), h = Math.max(2, Math.ceil((this.size.y * scale) / 2))
+    const w = Math.max(2, Math.ceil((sceneSize.width * scale) / 2)), h = Math.max(2, Math.ceil((sceneSize.height * scale) / 2))
     if (this.traced.width !== w || this.traced.height !== h) {
       this.traced.setSize(w, h)
       this.kept.setSize(w * 2, h * 2)

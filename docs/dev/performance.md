@@ -105,3 +105,17 @@ Memory: nothing streamed is unloaded yet, and several files load whole
 
 The full log, with every measurement and the things that did not help, is
 [specs/PERF-RIG.md](specs/PERF-RIG.md).
+
+## What stops a frame (2026-12-26)
+
+Found by timing every WebGL call of a drive through dc-core (a call that takes over 4 ms is waiting for something),
+WebGL, M4 Pro, 22 s along the spine: 96 frames over 80 ms before, 7 after; p99 286 ms, now 84.
+
+- **One big mesh changed a little.** A strip of road sinks the ground under it. Where a map has no pyramid that
+  ground was one mesh, and each strip sent its whole 20 MB index again: 60 to 110 ms, 62 times.
+  `world/sheettiles.ts` cuts it into tiles; `dropTriangles` edits an index in place.
+- **Resizing the canvas**: 350 ms, each time `auto` detail took a step in resolution. The canvas now stays at the
+  screen's size and the post chain's targets shrink (`visuals/scenesize.ts`: ask it, not the renderer, for the size of the scene).
+- **Throwing a pass away** throws its shaders away: a detail level that toggled reflections compiled the
+  whole chain again, a second in all. Passes are kept (`chainKept` in `main.ts`).
+- **Asking the GPU a question** (`getExtension`, `getProgramParameter`) waits until it has caught up. Ask at start-up.
