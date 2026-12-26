@@ -219,7 +219,8 @@ export interface ProgramPanelOpts {
   reportHost: HTMLElement
   /** every file on the volume, and every folder — including the empty ones */
   list: () => Promise<{ programs: { id: string; bytes: number; modified: string | null }[]; dirs: string[] }>
-  load: (id: string) => Promise<string | null>
+  /** the text of a file; throws when it cannot be read */
+  load: (id: string) => Promise<string>
   save: (id: string, source: string) => Promise<void>
   remove: (id: string) => Promise<void>
   /** rename or move one — a file or a folder; the tree offers it only when a caller can do it */
@@ -656,7 +657,19 @@ export class ProgramPanel {
     const already = this.open.get(path)
     if (already) { if (focus) this.show(path); return }
 
-    const saved = (await this.o.load(path)) ?? TEMPLATE
+    /*
+     * NEVER SOMETHING ELSE IN ITS PLACE. A file that could not be read used to open as the starter
+     * template, with nothing said, and Save then wrote the template over the real program. No text,
+     * no tab: the file stays in the tree, and the draft, if there is one, stays on disk.
+     */
+    let saved: string
+    try {
+      saved = await this.o.load(path)
+    } catch (e) {
+      toast(`Could not open ${path}: ${(e as Error).message}. Nothing was changed; select it to try again.`, 'danger', 8000)
+      return
+    }
+    if (this.open.has(path)) { if (focus) this.show(path); return } // opened twice while it loaded
     let value = saved
     let draft: string | null = null
     try { draft = localStorage.getItem(DRAFT(path)) } catch { /* private window */ }

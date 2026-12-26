@@ -2,11 +2,13 @@
 //   PORT=5185 node probes/tunereset.mjs
 import { chromium } from 'playwright'
 const PORT = process.env.PORT ?? '5185'
+const PAGE = process.env.PAGE ?? '/' // '/index.html' on the world editor's service
+const SLUG = process.argv[2] ?? 'crofton-triangle'
 const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const p = await b.newPage({ viewport: { width: 1200, height: 800 } })
 p.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 200)))
 await p.route('**/@vite/client', (r) => r.abort())
-await p.goto(`http://localhost:${PORT}/#crofton-triangle?lite=1&fresh`, { waitUntil: 'domcontentloaded', timeout: 120000 })
+await p.goto(`http://localhost:${PORT}${PAGE}#${SLUG}?lite=1&fresh`, { waitUntil: 'domcontentloaded', timeout: 120000 })
 await p.waitForFunction(() => !!window.piedmont?.site, null, { timeout: 600000 })
 await p.waitForTimeout(2500)
 let fails = 0
@@ -18,13 +20,23 @@ await p.waitForTimeout(800)
 ok('F6 opens the panel', await p.evaluate(() => !!document.querySelector('.group')))
 // move two knobs in the same section, and one in another
 const A = 'GRASS_WIND', B = 'GRASS_DRY_ADD', C = 'TREE_CELL_M'
+// a tab is built when it is first opened: open the one these two are in
+const tab = await p.evaluate((name) => {
+  for (const t of document.querySelectorAll('.tune-body .tab')) {
+    t.click()
+    const panel = [...document.querySelectorAll('.tune-body .tab-panel')].find((x) => !x.hidden)
+    if ([...panel.querySelectorAll('.field-label')].some((l) => l.title.includes(name))) return t.textContent
+  }
+  return null
+}, A)
+ok('a tab holds the knob', !!tab, tab)
 const defs = { A: await get(A), B: await get(B), C: await get(C) }
 await set(A, defs.A + 0.2); await set(B, defs.B + 0.3); await set(C, defs.C + 4)
 await p.waitForTimeout(600)
 // the section holding A should now be marked, and show a reset button
 const marked = await p.evaluate((name) => {
   for (const g of document.querySelectorAll('.group')) {
-    if (![...g.querySelectorAll('.field-label')].some((l) => l.textContent === name)) continue
+    if (![...g.querySelectorAll('.field-label')].some((l) => l.title.includes(name))) continue
     return { changed: g.classList.contains('changed'), hasAction: !!g.querySelector('.group-actions .btn'), title: g.querySelector('.group-head span')?.textContent }
   }
   return null
@@ -34,7 +46,7 @@ ok('and carries its own reset button', marked?.hasAction === true)
 // the per-knob reset appears on the moved knob and puts just that one back
 const clicked = await p.evaluate((name) => {
   for (const f of document.querySelectorAll('.field.slider')) {
-    if (f.querySelector('.field-label')?.textContent !== name) continue
+    if (!f.querySelector('.field-label')?.title.includes(name)) continue
     const btn = f.querySelector('.field-reset')
     if (!btn) return 'no button'
     if (getComputedStyle(btn).display === 'none') return 'button hidden'
@@ -49,7 +61,7 @@ ok('and clicking it restores only that knob', Math.abs((await get(A)) - defs.A) 
 // the section reset puts the rest of that section back but leaves other sections alone
 await p.evaluate((name) => {
   for (const g of document.querySelectorAll('.group')) {
-    if (![...g.querySelectorAll('.field-label')].some((l) => l.textContent === name)) continue
+    if (![...g.querySelectorAll('.field-label')].some((l) => l.title.includes(name))) continue
     g.querySelector('.group-actions .btn')?.click()
     return
   }
@@ -58,7 +70,7 @@ await p.waitForTimeout(600)
 ok('the section reset restores its own knobs', Math.abs((await get(B)) - defs.B) < 1e-9, `${B}=${await get(B)} want ${defs.B}`)
 ok('and leaves other sections alone', Math.abs((await get(C)) - (defs.C + 4)) < 1e-9, `${C}=${await get(C)} want ${defs.C + 4}`)
 const unmarked = await p.evaluate((name) => {
-  for (const g of document.querySelectorAll('.group')) if ([...g.querySelectorAll('.field-label')].some((l) => l.textContent === name)) return g.classList.contains('changed')
+  for (const g of document.querySelectorAll('.group')) if ([...g.querySelectorAll('.field-label')].some((l) => l.title.includes(name))) return g.classList.contains('changed')
   return null
 }, B)
 ok('the section stops being marked once it is back', unmarked === false)

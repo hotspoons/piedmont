@@ -28,7 +28,9 @@ import { addComponent, addEntity, type World } from 'bitecs'
 import { Transform, Visual } from '../actors/actors'
 import type { ActorWorld } from '../actors/actorworld'
 import { inside } from '../../world/polygon'
+import { programModes, type ModesApi } from '../modes/api'
 import type { Freedom, HudPart, SettingId, UiMode } from './gamepolicy'
+import { RunPeople, type FightApi, type HealthApi, type NpcApi, type PeopleHost } from './peopleapi'
 
 /* ---- what a program can ask the world to do ---------------------------------------------- */
 
@@ -57,7 +59,8 @@ export type Hideable = keyof typeof HIDEABLE
  * one to it; `fly` is the free camera, which is nobody's body.
  */
 export const TRANSPORT = [
-  'fly', 'drive', 'motorcycle', 'walk', 'walk-third', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
+  'fly', 'drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'skates', 'walk', 'walk-third',
+  'horse', 'deer', 'fox', 'bird', 'winged', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
 ] as const
 export type Transport = (typeof TRANSPORT)[number]
 
@@ -79,6 +82,8 @@ export interface ProgramHost {
   onFinish?: (outcome: 'win' | 'lose' | 'abandoned', result?: FinishResult) => void
   /** swap the player's controller */
   transport: (mode: Transport) => void
+  /** the ways of getting about: what is offered, getting in and out, vehicles put down (game/modes/api.ts) */
+  modes?: ModesApi
   /** apply or tween a named look from the world's presets library */
   preset: (id: string | Record<string, number>, opts?: { over?: number }) => void
   /** say something to the player */
@@ -142,6 +147,8 @@ export interface ProgramHost {
   points?: () => WorldPoint[]
   /** the objective list, as the HUD draws it */
   objectives?: ObjectivesHost
+  /** the people on foot and the player's fists. Absent: the run has people of its own, on a flat field */
+  people?: PeopleHost
 }
 
 /** Where the player is and what they are doing, in site metres. */
@@ -613,6 +620,11 @@ export interface GameApi {
   hide(what: Hideable): void
   show(what: Hideable): void
   transport(mode: Transport): void
+  /**
+   * How the player gets about: `modes.offer(['walk', 'horse'])`, `modes.place('horse', { x, y })`,
+   * `modes.on('enter', …)`. What a program offers, locks or puts down goes when it stops.
+   */
+  readonly modes: ModesApi
   preset(id: string | Record<string, number>, opts?: { over?: number }): void
   say(text: string, kind?: 'info' | 'ok' | 'warn'): void
   time(hhmm: string): void
@@ -768,6 +780,15 @@ export interface GameApi {
     onImpact(fn: (e: { a: number; b: number; point: Vec3; impulse: number }) => void): void
   }
 
+  /** the player's own entity, for anything that takes one: `api.arm(api.me, 'crowbar')` */
+  readonly me: number
+  /** everybody on foot who is not the player: add them, tell them what to do, hear what happens */
+  readonly npcs: NpcApi
+  /** the player's health, or anybody's */
+  readonly health: HealthApi
+  /** the rules of hand-to-hand fighting, and whether there is any */
+  readonly fight: FightApi
+
   /**
    * COMBAT: arm something, and make it fire.
    *
@@ -778,7 +799,10 @@ export interface GameApi {
    * Safe with no combat host: `arm` returns false, `fire` returns null, nothing throws, and a
    * program that uses them is still a program you can step in a test.
    */
-  /** give an entity a weapon from the asset library, by id. False if there is no such weapon */
+  /**
+   * give an entity a weapon from the asset library, by id. False if there is no such weapon. In the
+   * hands of a person (`api.me`, or anybody in `api.npcs`) a hand weapon changes their blows
+   */
   arm(entity: number, weaponId: string): boolean
   /** what an entity is holding, or null */
   armed(entity: number): string | null
@@ -979,6 +1003,8 @@ export class GameRun {
   private endFns: ((o: Outcome) => void)[] = []
   /** what to undo when the program stops: hit listeners, weapon overrides */
   private cleanups: (() => void)[] = []
+  private modesHeld: ModesApi | null = null
+  private readonly people: RunPeople
   private readonly resetWeapons = (): void => { this.host.physics?.weapons?.(null) }
   /** the slots this program overrode, put back when it stops */
   private readonly audioOverrides = new Set<string>()
@@ -1013,10 +1039,11 @@ export class GameRun {
   constructor(host: ProgramHost, def: GameDef) {
     this.host = host
     this.def = def
+    this.people = new RunPeople(host.people, host.actors, (fn) => this.guard(fn))
   }
 
   get api(): GameApi {
-    const H = this.host
+    const H = this.host, P = this.people
     const api: GameApi = {
       get world() { return H.actors.world },
       get actors() { return H.actors },
@@ -1025,6 +1052,7 @@ export class GameRun {
       hide: (w) => H.hide(w, true),
       show: (w) => H.hide(w, false),
       transport: (m) => H.transport(m),
+      modes: (this.modesHeld ??= programModes(H.modes, this.cleanups, (fn) => this.guard(fn))),
       preset: (id, o) => H.preset(id, o),
       say: (t, k) => { this.messages.push({ text: t, kind: k ?? 'info', at: this.t }); H.say(t, k) },
       time: (hhmm) => H.setTime?.(hhmm),
@@ -1109,10 +1137,15 @@ export class GameRun {
         onImpact: (fn) => H.physics?.onImpact?.((e) => this.guard(() => fn(e))),
       },
 
-      arm: (e, id) => (typeof id === 'string' && id ? H.combat?.arm?.(e, id) ?? false : false),
-      armed: (e) => H.combat?.armed?.(e) ?? null,
+      get me() { return P.me },
+      npcs: P.npcs,
+      health: P.health,
+      fight: P.fight,
+
+      arm: (e, id) => (typeof id === 'string' && id ? (P.knows(e) ? P.arm(e, id) : H.combat?.arm?.(e, id) ?? false) : false),
+      armed: (e) => (P.knows(e) ? P.armed(e) : H.combat?.armed?.(e) ?? null),
       fire: (e, dir) => (H.combat?.fire && vec(dir) ? H.combat.fire(e, dir) : null),
-      hurt: (e, amount) => (H.combat?.damage && finite(amount) ? H.combat.damage(e, amount) : 0),
+      hurt: (e, amount) => (P.knows(e) && finite(amount) ? P.hurt(e, amount) : H.combat?.damage && finite(amount) ? H.combat.damage(e, amount) : 0),
 
       audio: {
         play: (slot, opts) => {
@@ -1444,6 +1477,8 @@ export class GameRun {
       }
     }
 
+    this.people.tick(step, at)
+
     // a copy, because a timer may add another and a repeating one is rescheduled in place
     for (const timer of [...this.timers]) {
       if (this.outcome || this.error) break
@@ -1568,6 +1603,7 @@ export class GameRun {
     if (!this.outcome) this.finishWith({ outcome: 'abandoned' }, false)
     this.guard(() => this.def.teardown?.(this.api))
     for (const fn of this.cleanups.splice(0)) this.guard(fn)
+    this.people.stop()
     this.objectiveItems = []
     this.selectedObjective = null
     this.host.objectives?.show?.([], null)

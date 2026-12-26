@@ -10,13 +10,13 @@
 //   0 a broom-finished walk   1 kerb and gutter   2 a yellow dome pad   3 brick   4 wide city flags
 //   5 a red dome pad   6 a storm drain's grate   7 its throat   8 turf   9 soil
 // and what a driveway is laid in (world/drives.ts), the house's own tone in the fraction, times 0.4:
-//   10 asphalt   11 broomed concrete   12 stamped concrete   13 pavers   14 gravel
+//   10 asphalt (what a kerb run leaves of the street itself is poured as this too, and takes the street's own)   11 broomed concrete   12 stamped concrete   13 pavers   14 gravel
 import * as THREE from 'three'
 import { chainCompile, injectWetStreak } from './shading'
 import { PAVE_LIB_GLSL, PAVE_ORIGIN_GLSL, paveTextures } from './pavetex'
 import { paveDetail } from './pavement'
 
-export const FLAG = { walk: 0, kerb: 1, domes: 2, brick: 3, city: 4, domesRed: 5, grate: 6, throat: 7, turf: 8, soil: 9 } as const
+export const FLAG = { walk: 0, kerb: 1, domes: 2, brick: 3, city: 4, domesRed: 5, grate: 6, throat: 7, turf: 8, soil: 9, street: 10 } as const
 
 // A DRIVE'S EDGE IS ITS OWN MESH'S. The lawn lies a finger over the drive along both sides, and the mask
 // that cuts it (roadcover.ts) is a grid: its edge is a saw wherever the drive runs aslant. So the lawn is cut

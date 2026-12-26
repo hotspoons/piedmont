@@ -5,7 +5,7 @@
 // other check here is shape; that one is the reason the validator exists.
 //
 //   node services/worldeditor/levels.test.mjs
-import { validate, withDefaults, blank, FACTS, PROFILES } from './levels.mjs'
+import { validate, withDefaults, blank, FACTS, PROFILES, merged } from './levels.mjs'
 import { readFileSync } from 'node:fs'
 
 let failed = 0
@@ -23,7 +23,7 @@ console.log('level document\n')
 const rage = withDefaults({
   id: 'route3-rage-01',
   world: 'crofton-triangle',
-  defaults: { time: '17:30', weather: 'wet', season: 'autumn' },
+  defaults: { time: '17:30', weather: 'rain', season: 'autumn' },
   placements: [{ asset: 'water-tower-01', at: [120, -340], yaw: 90 }],
   simulations: [{ kind: 'traffic', density: 'rush', seed: 7, bounds: 'world', model: 'idm+mobil' }],
   mode: 'drive',
@@ -43,7 +43,11 @@ const rage = withDefaults({
 const r = validate(rage)
 check('Route 3 rage validates', r.ok, true)
 if (!r.ok) console.log('      ', r.errors.join('\n       '))
-check('  and warns about nothing', r.warnings.length, 0)
+check('  and says only that the game does not play a scenario yet', r.warnings.length === 1 && /does not play a scenario/.test(r.warnings[0]), true)
+check('  a level with no scenario warns about nothing', validate({ ...rage, scenario: null }).warnings.length, 0)
+check('  a weather the game does not have is said', /not a weather the game has/.test(validate({ ...rage, scenario: null, defaults: { weather: 'storm' } }).warnings[0]), true)
+check('  null takes a field out of a saved level', 'order' in merged({ id: 'a', order: 3, name: 'x' }, { order: null }, 'a'), false)
+check('  and a field left out is kept', merged({ id: 'a', order: 3 }, { name: 'y' }, 'a').order, 3)
 
 /* THE ONE THAT MATTERS */
 check(
@@ -65,7 +69,7 @@ check('ending without saying how', first({ ...rage, scenario: { ...rage.scenario
 
 /* the warning that is a warning and not an error: it is a valid document and an unplayable level */
 const unwinnable = validate({ ...rage, scenario: { ...rage.scenario, scoring: [] } })
-check('a score goal with no scoring warns', unwinnable.warnings[0], 'the goal is a score and nothing scores: this level cannot be won')
+check('a score goal with no scoring warns', unwinnable.warnings.at(-1), 'the goal is a score and nothing scores: this level cannot be won')
 check('  and still validates', unwinnable.ok, true)
 
 /* defaults */

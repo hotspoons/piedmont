@@ -21,14 +21,16 @@ import type { Scheme } from '../modes/registry'
  */
 export type Action =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'handbrake'
-  | 'drive' | 'freefly' | 'walk' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
+  | 'drive' | 'freefly' | 'walk' | 'enter' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
   | 'sprint' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
+  | 'strike' | 'heavy' | 'guard' | 'dodge'
   | 'objPrev' | 'objNext'
   | 'pause' | 'confirm'
 export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
-  'drive', 'freefly', 'walk', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
+  'drive', 'freefly', 'walk', 'enter', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
   'sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
+  'strike', 'heavy', 'guard', 'dodge',
   'objPrev', 'objNext',
   'pause', 'confirm',
 ]
@@ -41,6 +43,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   drive: 'Next way of getting about (Shift: previous)',
   freefly: 'Fly free of the body / back to it',
   walk: 'On foot / back',
+  enter: 'Get in, on or out',
   recover: 'Recover the car, or get unstuck',
   lights: 'Headlights',
   camera: 'First person / from behind',
@@ -58,6 +61,10 @@ export const ACTION_LABELS: Record<Action, string> = {
   noseDown: 'In the air: nose down / forward',
   rollLeft: 'In the air: bank or slide left',
   rollRight: 'In the air: bank or slide right',
+  strike: 'Fighting on foot: strike (or click)',
+  heavy: 'Fighting on foot: heavy blow (or middle click)',
+  guard: 'Fighting on foot: guard, hold (or right click)',
+  dodge: 'Fighting on foot: dodge',
   objPrev: 'Previous objective',
   objNext: 'Next objective',
   pause: 'Pause menu',
@@ -72,6 +79,7 @@ export const DEFAULT_KEYS: KeyBindings = {
   drive: ['Tab'],
   freefly: ['KeyV'],
   walk: ['KeyB'],
+  enter: ['KeyG'],
   recover: ['KeyR'],
   lights: ['KeyL'],
   camera: ['KeyC'],
@@ -89,6 +97,10 @@ export const DEFAULT_KEYS: KeyBindings = {
   noseDown: ['ArrowUp'],
   rollLeft: ['ArrowLeft'],
   rollRight: ['ArrowRight'],
+  strike: ['KeyJ'],
+  heavy: ['KeyK'],
+  guard: ['KeyI'],
+  dodge: ['KeyX'],
   // the objective list pages with Q / E on the keyboard; the D-pad on a pad (Rich, 2026-09-30)
   objPrev: ['KeyQ'],
   objNext: ['KeyE'],
@@ -96,8 +108,10 @@ export const DEFAULT_KEYS: KeyBindings = {
   confirm: ['Enter'],
 }
 /** the controls that mean something only out of the car: in it their keys are the car's */
-export const MODE_ACTIONS: readonly Action[] = ['sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight']
-const AIR: readonly Action[] = MODE_ACTIONS
+export const MODE_ACTIONS: readonly Action[] = ['sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'strike', 'heavy', 'guard', 'dodge']
+/** fighting on foot (game/npc): they mean something only while there is anybody to fight */
+export const FIGHT_ACTIONS: readonly Action[] = ['strike', 'heavy', 'guard', 'dodge']
+const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.includes(a))
 /**
  * Which of those each kind of mode listens to. While it does, they come before anything else on the
  * same key: Q turns a walker and pages the objectives for a driver, and the arrows are a pilot's
@@ -105,7 +119,7 @@ const AIR: readonly Action[] = MODE_ACTIONS
  */
 export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
   car: [],
-  foot: ['sprint', 'jump', 'turnLeft', 'turnRight'],
+  foot: ['sprint', 'jump', 'turnLeft', 'turnRight', ...FIGHT_ACTIONS],
   ground: ['sprint', 'jump'],
   rotor: AIR,
   wing: AIR,
@@ -119,6 +133,7 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
  *   left stick     steer                         X   headlights       RB  missile   LB  machine gun
  *   right stick    look round the car (main.ts)  LS  the map, once Expand the map is on
  *                                                 Start  pause
+ *   D-pad ▲        get in, on or out
  *   D-pad ◀ ▶      the objective list            View (the left centre button)  chase / cockpit
  *
  * B is the menus' "back" and is left free in play. Changing how you get about is NOT on the pad by
@@ -135,6 +150,7 @@ export const DEFAULT_PAD: PadBindings = {
   drive: [],
   freefly: [],
   walk: [],
+  enter: ['b12'],
   recover: ['b3'],
   lights: ['b2'],
   camera: ['b8'],
@@ -152,6 +168,10 @@ export const DEFAULT_PAD: PadBindings = {
   noseDown: [],
   rollLeft: [],
   rollRight: [],
+  strike: ['b2'],
+  heavy: ['b3'],
+  guard: ['b4'],
+  dodge: ['b1'],
   objPrev: ['b14'],
   objNext: ['b15'],
   pause: ['b9'],
@@ -205,7 +225,7 @@ export interface GameSettingsData {
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
 /** bump when a NEW default key arrives: saved key lists gain it (a player's own stay) */
-const KEYS_VERSION = 5
+const KEYS_VERSION = 6
 /**
  * Bump when the default pad LAYOUT changes: the saved pad is replaced by the new defaults.
  *

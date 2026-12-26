@@ -14,15 +14,15 @@
 //
 //   node probes/mcp-owner.mjs
 import { chromium } from 'playwright'
+import { editorToken, signIn } from './editor-token.mjs'
 
 const PORT = process.env.PORT ?? '5185'
 const SVC = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
 const fail = []
 const say = (k, v) => console.log(`${k.padEnd(28)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
 
-const cfg0 = await fetch(`${SVC}/api/agent/mcp/config`).then((r) => r.json()).catch(() => null)
-if (!cfg0?.auth?.token) { console.log('\nSKIP: no MCP token from the service'); process.exit(0) }
-const token = cfg0.auth.token
+const token = editorToken()
+if (!token) { console.log('\nSKIP: no MCP token to be had; set PIEDMONT_EDITOR_MCP_TOKEN'); process.exit(0) }
 
 const bridge = () => fetch(`${SVC}/api/agent/mcp/config`).then((r) => r.json()).then((c) => c.bridge)
 const mcp = (method, params) => fetch(`${SVC}/api/agent/mcp`, {
@@ -38,6 +38,7 @@ say('attached before', before.attached)
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] })
 const open = async () => {
   const p = await browser.newPage({ viewport: { width: 1100, height: 760 } })
+  await signIn(p.context(), `http://localhost:${PORT}`)
   await p.goto(`http://localhost:${PORT}/world.html`, { waitUntil: 'networkidle', timeout: 90000 })
   await p.waitForFunction(() => window.__we?.ready(), null, { timeout: 90000 })
   await p.waitForFunction(() => !!window.__mcpown?.me, null, { timeout: 60000 })
@@ -73,8 +74,8 @@ if (other.owner?.name !== owner.me?.name) fail.push('the non-owner does not know
  * window — and it did: reverting `call()` to the old "first attached page wins" left this probe
  * green. So each window is put in a different mode, and the answer has to be the OWNER's mode.
  */
-await a.click('.topbar .seg[data-value="assets"]')
-await b.click('.topbar .seg[data-value="stage"]')
+await a.click('.we-rail .seg[data-value="assets"]')
+await b.click('.we-rail .seg[data-value="stage"]')
 await a.waitForFunction(() => window.__we?.mode() === 'assets', null, { timeout: 15000 })
 await b.waitForFunction(() => window.__we?.mode() === 'stage', null, { timeout: 15000 })
 
@@ -131,7 +132,7 @@ if (after.owner?.name !== other.me.name) fail.push(`the service says ${after.own
  * to be missing, mislabelled, or shown on the window that already owns it.
  */
 const panelOf = async (p) => {
-  await p.click('.topbar .seg[data-value="agent"]').catch(() => {})
+  await p.click('.we-rail .seg[data-value="agent"]').catch(() => {})
   // WAIT FOR THE PANEL, not for a clock. `load()` fetches the MCP config before it can draw, and a
   // fixed delay measured the first window before that landed and called the empty line a bug.
   await p.waitForFunction(

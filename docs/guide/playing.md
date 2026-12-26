@@ -7,8 +7,8 @@ https://<your install>/#<world>
 https://<your install>/#<world>?level=<level-id>
 ```
 
-From the world editor, the globe button beside the world picker (or **Open in the viewer** in
-**World → Bake**) opens the selected world. A world deployed to Cloudflare opens on its launch
+From the world editor, **Drive** beside the world's name (or **Drive it** in **World → Bake**) opens
+the chosen world. A world deployed to Cloudflare opens on its launch
 level ([Deploying to Cloudflare](cloudflare.md)).
 
 ## Two views: game and developer
@@ -26,19 +26,26 @@ the address still gets you there.
 
 ## The Escape menu
 
-Escape pauses the world (the car, the traffic, the physics and the level's clock stop) and opens
-the menu:
+Escape, or the menu button in the top left corner, pauses the world (the car, the traffic, the
+physics and the level's clock stop) and opens the menu. The sections are on the left; the one you are
+on opens beside them (on a phone, in place of them):
 
-- **Resume**, **Restart** (back to the start point, the level from the beginning), **Abandon the
-  race** while one is on.
-- **Getting about** (the car, on foot, a motorcycle, an aircraft, the free camera), **Physics** (the world's default, on or off; applies when the world
-  next loads), **Mute**, **Full screen**.
-- **Levels**: the world's other stages, when it has more than one.
-- **Settings**: Display (season, style, relief, trees, weather, detail, anti-aliasing, performance
-  stats, units, theme), Layers (show or hide each part of the world), Audio (master, engine and
-  interface volume) and Controls (below).
+- **Resume**, **Abandon the race** while one is on, and **Restart** (back to the start point, the level
+  from the beginning), which asks first.
+- **Levels**: the world's other levels, when it has more than one.
+- **Playing**: how you get about (the car, on foot, on wheels, an
+  animal, an aircraft, the free camera) and
+  whether the world is solid (applies when the world next loads).
+- **Time and weather**: the time of day, the season and the weather.
+- **Graphics**: detail, reflections, smooth edges, style, hill height and trees.
+- **Layers**: show or hide each part of the world.
+- **Sound**: mute, and the volume of everything, the engine and the interface.
+- **Controls**: the keys and buttons (below).
+- **Screen**: full screen, units, hiding the interface, performance stats, light or dark panels, and
+  the **Developer view**.
 - **Tuning panel** (F6): every live setting of the renderer and the simulation, for when you want
-  to tinker.
+  to tinker. Its search box finds a setting by its name or what it does, **Changed** shows only what
+  you have moved, and each setting, section or tab can be put back.
   The *display* section has the camera's tone curve and bloom (`TONEMAP`, `EXPOSURE`, `BLOOM`)
   and the haze (`AERIAL_FOG`); the *weather* section the standing water after rain (`PUDDLES`,
   `PUDDLE_DRY_RATE`) and its reflections (`SSR`); the
@@ -51,8 +58,8 @@ and Start pauses.
 
 ## Controls
 
-These are the defaults. Every one can be rebound, keyboard and gamepad separately, in **Settings →
-Controls** (tap a key to set it, hold it to add a second).
+These are the defaults. Every one can be rebound, keyboard and gamepad separately, in **Controls** in the
+Escape menu (tap a key to set it, hold it to add a second).
 
 | Action | Keyboard | Gamepad |
 |---|---|---|
@@ -71,6 +78,7 @@ Controls** (tap a key to set it, hold it to add a second).
 | Next way of getting about (Shift+Tab: the one before) | Tab | |
 | Free camera / back to where you were | V | |
 | On foot / back | B | |
+| Get in, on or out | G | D-pad ▲ |
 | Pause menu | Escape | Start |
 
 The right stick looks around the car. The gamepad's B button is "back" in menus and is left free
@@ -78,7 +86,7 @@ while driving.
 
 **The map.** The inset map shows where you are and the next waypoint. Double-click it to drop the
 car on the nearest road at that spot, facing along it (a level can turn this off). The full-screen
-map is off until you turn on **Expand the map** in Settings → Controls; **Map follows heading**
+map is off until you turn on **Expand the map** in the menu's Controls; **Map follows heading**
 keeps ahead at the top.
 
 ## Ways of getting about
@@ -86,9 +94,17 @@ keeps ahead at the top.
 **Tab** goes to the next way of getting about and **Shift+Tab** to the one before; the name shows on
 screen for a moment. You keep your place, your heading and as much of your speed as the new one can
 use. **V** leaves your body where it is and flies a free camera; V again goes back to it. A world may
-offer only some of them, and a level can stop you changing. Out of the car the same keys mean:
+offer only some of them, and a level can stop you changing.
 
-| | On foot | Motorcycle | Helicopter, drone, UFO | Plane, jet | Ornithopter |
+- **On wheels**: car, motorcycle, ATV, bicycle, tricycle, kick scooter, skateboard, skates. They
+  stop at deep water; back out of it.
+- **On legs**: on foot (first or third person), horse, deer, fox. They swim.
+- **In the air**: hawk, winged person, ornithopter, helicopter, prop plane, jet, drone, UFO. The hawk
+  and the winged person also walk: Space takes off, and they land on their feet.
+
+Out of the car the same keys mean:
+
+| | On legs | On wheels | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
 |---|---|---|---|---|---|
 | W / S | walk | throttle / brake, then back | forward / back | more / less throttle | beat faster / slow down |
 | A / D | sidestep in first person, turn in third | steer | turn | bank | bank |
@@ -98,13 +114,22 @@ offer only some of them, and a level can stop you changing. Out of the car the s
 | ← / → | as A / D | steer | slide sideways | bank | bank |
 | R / F | | recover | up / down | nose up / down | climb / dive |
 | Shift | run | full throttle | faster | afterburner (jet) | faster |
-| Space | jump | brake | up | air brake | air brake |
+| Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
+
+**Getting in and out.** On foot, walk up to a parked car, or to something you left, and press **G**
+(D-pad up). Any parked car can be taken, and it becomes your car. G again gets you out beside it,
+and it stays where you left it. You have to be nearly stopped, an aircraft has to have landed, and there
+has to be room to stand. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
+the prop plane and the jet have lights (**L**).
+
+Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
+[People and fighting](people.md#playing-hand-to-hand).
 
 On a gamepad the left stick moves or steers and the right one looks; RB runs, A jumps or brakes. The
 triggers are the throttle and the brake, or up and down for what hovers.
 
 **Gamepads** use the standard layout, including pads a browser reports in a non-standard way. Turn
-the pad on or off and set **Rumble** strength in Settings → Controls. Rumble responds to bumps,
+the pad on or off and set **Rumble** strength in the menu's Controls. Rumble responds to bumps,
 grass and your own collisions.
 
 **Phones and tablets** get a lighter build automatically (less terrain detail, smaller imagery,
@@ -137,6 +162,6 @@ Options go after the world, inside the hash, as `#<world>?key=value&flag`:
 
 ## If it runs slowly
 
-- **Settings → Display → Detail** sets how much geometry is drawn: start at Low and raise it.
+- **Graphics → Detail** in the Escape menu sets how much geometry is drawn: start at Low and raise it.
 - **Performance stats** (or F7) shows the frame rate, frame-time percentiles, draw calls and memory.
-- Layers you do not need (grass, trees, buildings) can be hidden in **Settings → Layers**.
+- Layers you do not need (grass, trees, buildings) can be hidden under **Layers**.

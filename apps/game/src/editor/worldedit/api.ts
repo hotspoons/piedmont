@@ -140,6 +140,8 @@ export interface Preview {
   primary: string | null
   warnings: string[]
   cache: 'hit' | 'miss'
+  /** the map servers did not answer, so the roads inside are unknown and not zero: why */
+  uncounted?: string
 }
 
 /** One Geofabrik extract a build's job will download (services/worldeditor/osmbuild.mjs). */
@@ -308,6 +310,24 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!r.ok) throw new Error((body as { error?: string })?.error ?? `${path}: HTTP ${r.status}`)
   return body as T
+}
+
+export interface McpAccess {
+  url: string
+  auth: {
+    required: boolean
+    source: 'env' | 'file' | 'minted' | 'none'
+    /** this browser has shown the token; without it `token` is null */
+    authorised: boolean
+    token: string | null
+    /** where an operator reads the token: a file on the service, or a variable's name */
+    where: string
+  }
+}
+export interface McpBridgeState {
+  attached: number
+  pages: { id: string; label: string; tools: number }[]
+  tools: string[]
 }
 
 export interface DeployStatus {
@@ -725,21 +745,13 @@ export const api = {
   agentMcp: () => call<{ servers: { name: string; command: string; args?: string[] }[]; url: string; why?: string }>('/api/agent/mcp'),
 
   /* ---- MCP: this editor as tools for an outside agent (agentmcp lane) ----
-   * `mcpConfig` is deliberately NOT gated by the token it returns — the page asking is the page
-   * that shows you the token, and needing the secret to read the secret is a locked door with the
-   * key inside. It is same-origin, behind whatever fronts the editor. */
-  mcpConfig: () =>
-    call<{
-      url: string
-      auth: { required: boolean; source: 'env' | 'file' | 'minted' | 'none'; token: string | null }
-      bridge: { attached: number; pages: { id: string; label: string; tools: number }[]; tools: string[] }
-    }>('/api/agent/mcp/config'),
-  /** An empty string mints a fresh one; anything else is an override. */
-  setMcpToken: (token: string) =>
-    call<{ url: string; auth: { required: boolean; source: 'env' | 'file' | 'minted' | 'none'; token: string | null } }>('/api/agent/mcp/config', {
-      method: 'POST',
-      body: JSON.stringify({ token }),
-    }),
+   * The token comes back only to a browser that was signed in with it; `auth.authorised` says so. */
+  mcpConfig: () => call<McpAccess & { bridge: McpBridgeState }>('/api/agent/mcp/config'),
+  /** Show the service the token once; it answers with a cookie this browser keeps. */
+  mcpSignIn: (token: string) => call<McpAccess>('/api/agent/mcp/session', { method: 'POST', body: JSON.stringify({ token }) }),
+  mcpSignOut: () => call<McpAccess>('/api/agent/mcp/session', { method: 'DELETE' }),
+  /** An empty string mints a fresh one; anything else is an override. Needs a signed-in browser. */
+  setMcpToken: (token: string) => call<McpAccess>('/api/agent/mcp/config', { method: 'POST', body: JSON.stringify({ token }) }),
   /** write-only: the personal access token goes up and nothing brings it back */
   setAgentCredential: (body: { base: string; token: string; user?: string }) =>
     call<{ set: boolean; base: string | null }>('/api/agent/credential', { method: 'PUT', body: JSON.stringify(body) }),

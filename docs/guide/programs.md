@@ -6,7 +6,7 @@ goal is, what scores, when you win or lose.
 
 Programs live in the editor, not in your repository: the **Program** mode lists them, edits them
 with type checking and completion against the real API, and saves them to the install's volume.
-A level runs a program when its `program` field names it (see [Stage: levels](editor.md#stage-levels)).
+A level runs a program when its `program` field names it (see [Levels](editor.md#levels)).
 
 ## The shape of a program
 
@@ -54,7 +54,7 @@ nothing gracefully when the answer is empty.
   then reports what it did, including whether it would show a finish screen.
 - **Save** (`⌘S` / `Ctrl+S`).
 - **In this world** lists everything the selected world holds that a program can name (traffic
-  zones, points, placements, stunts, races, the level's vehicles, sound slots, spawnable library
+  zones, points, people, placements, stunts, races, the level's vehicles, sound slots, spawnable library
   items), each with a snippet that type-checks as inserted.
 - Files can be organised in folders; a path like `lib/data.json` holds plain data.
 
@@ -72,6 +72,8 @@ nothing gracefully when the answer is empty.
 | placements | `api.placed(id)`, `api.placedWith(tag)`, `api.placements()` | Place → Place |
 | models | `api.models.spawn(asset, pose)`, `.move()`, `.show()`, `.remove()` | Assets → Catalog |
 | physics | `api.physics.explode()`, `.impulse()`, `.break()`, `.ray()`, `.profile()`, `.car()`, `.onImpact(fn)` | when physics is on |
+| people | `api.npcs.add(spec)`, `.find(id)`, `.list({...})`, `.tell(who, { does })`, `.say(who, text)`, `.on('out', fn)`: [People and fighting](people.md) | Place → People |
+| health and fighting | `api.health.get()`, `.hurt()`, `.heal()`, `.revive()`, `api.fight.rules({...})`, `api.me` | |
 | weapons | `api.arm(entity, weapon)`, `api.fire(entity, dir)`, `api.hurt(entity, amount)` | Assets → Weapons |
 | conditions | `api.time('18:30')`, `api.weather(...)`, `api.preset(id)`, `api.hide(...)`, `api.transport(mode)` | |
 | sound | `api.audio.play(slot, { at, gain })`, `.loop(slot)`, `.override(slot, clips)`, `.slots()` | the sound bank |
@@ -118,7 +120,7 @@ api.ui.developer(false)                     // no developer view from the menu
 api.ui.teleport(false)                      // the map's double-click does nothing
 api.ui.transport(false)                     // no getting out of the car
 api.ui.settings.hide('display', 'controls.reset', 'game.tuning')
-api.ui.hud.hide('gear')                     // speed, gear, heading, road, elevation, objectives, waypoint
+api.ui.hud.hide('gear')                     // speed, gear, heading, road, elevation, objectives, waypoint, health
 ```
 
 Setting ids are a fixed list; a misspelt one is an error in the editor, not a control that quietly
@@ -136,7 +138,7 @@ api.audio.override('crash.heavy', null)                       // back to the ban
 `api.audio.slots()` lists every slot with what it is for. Loops stop and overrides are undone when
 the program stops.
 
-## Scenarios without code
+## Rules without code
 
-For simple rules, a level's **scenario** (Stage → *Something to do*) may be enough: when a condition
-on the run's facts holds, show a message or take an action. Use a program when you need more.
+A level's JSON can also carry a `scenario` (a goal, events and scoring). The service checks one, and
+**the game does not play it yet**, so a level's goal comes from a program.

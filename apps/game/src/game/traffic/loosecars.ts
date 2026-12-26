@@ -38,6 +38,7 @@ const ALARM_S = 14
 /** past this the ground under a body may not be there: it is held still until somebody comes back */
 const HOLD_M = 150
 const DENTS = 4
+const UP = new THREE.Vector3()
 
 interface Loose {
   id: number
@@ -83,6 +84,8 @@ export class LooseCars {
   private dented = new Set<Loose>()
   /** places whose wreck has been towed: empty until the player has gone */
   private towed = new Set<ParkedSpot>()
+  /** places whose car somebody has driven away: empty for good */
+  private claimed = new Set<ParkedSpot>()
   private q = new THREE.Quaternion()
   private m = new THREE.Matrix4()
   private e = new THREE.Euler()
@@ -156,6 +159,41 @@ export class LooseCars {
     const hit: ParkedCar[] = []
     parkedWithin(m.x, m.z, v * go + 5, (c) => { if (meets(c, m.x, m.y, m.z, bx, m.y, bz, m.r + 0.25) !== null) hit.push(c) })
     for (const c of hit) { const l = this.arm(c); if (l) l.armedT = 0 }
+  }
+
+  /** the nearest parked, knocked or shoved car to somebody standing at `at`, no further than `reach` from its side */
+  near(at: V3, reach: number): { car: ParkedCar; d: number } | null {
+    let best: { car: ParkedCar; d: number } | null = null
+    const see = (car: ParkedCar, x: number, y: number, z: number, yaw: number) => {
+      const s = car.spec, d = fromBody({ x: at.x, y: at.y + 0.5, z: at.z }, { x, y, z, yaw, halfL: s.halfL, halfW: s.halfW, height: s.roofY })
+      if (d <= reach && (!best || d < best.d)) best = { car, d }
+    }
+    for (const l of this.list) if (l.mesh && UP.set(0, 1, 0).applyQuaternion(l.mesh.quaternion).y > 0.6) see(l.car, l.mesh.position.x, l.mesh.position.y, l.mesh.position.z, this.e.setFromQuaternion(l.mesh.quaternion, 'YZX').y)
+    parkedWithin(at.x, at.z, reach + 3.5, (c) => see(c, c.spot.x, c.spot.y, c.spot.z, c.spot.yaw))
+    return best
+  }
+
+  /**
+   * SOMEBODY DRIVES IT AWAY. It is out of the parked cars for good: no box, no body, no picture, and
+   * nobody is parked in its place again as long as this world stands. The model comes back with its
+   * dents, and where it stood.
+   */
+  claim(car: ParkedCar): { object: THREE.Object3D; at: V3; yaw: number } {
+    const l = this.list.find((x) => x.car === car)
+    let object = l?.mesh ?? null
+    const p: V3 = object ? object.position : car.spot, yaw = object ? this.e.setFromQuaternion(object.quaternion, 'YZX').y : car.spot.yaw
+    const at = { x: p.x, y: p.y, z: p.z }
+    if (l) { this.drop(l); this.dented.delete(l) } else this.physics.setPropSolid(car.mesh, car.slot, false)
+    if (object) object.removeFromParent()
+    else {
+      takeParked(car)
+      object = streetCarOf(car.kind, car.paint, car.spec).object.clone(true)
+    }
+    object.position.set(0, 0, 0)
+    object.quaternion.identity()
+    setBeside(car, false)
+    this.claimed.add(car.spot)
+    return { object, at, yaw }
   }
 
   /** a body in the place of the box; null where there is no ground to stand it on */
@@ -311,8 +349,9 @@ export class LooseCars {
   dispose(): void {
     this.off()
     for (const l of [...this.list]) if (l.mesh) this.putBack(l); else this.disarm(l)
-    for (const spot of this.towed) this.refill(spot)
+    for (const spot of [...this.towed, ...this.claimed]) this.refill(spot)
     this.towed.clear()
+    this.claimed.clear()
     this.group.removeFromParent()
   }
 }

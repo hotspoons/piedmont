@@ -173,7 +173,7 @@ float density( vec3 p, vec4 b, int look ) {
 	if ( bodyTall > 2500.0 || b.w > 0.0 ) {
 		vec2 vast = textureLod( tShape, q / ${(SHAPE_M * 3).toFixed(1)}, 0.0 ).rg;
 		n = mix( n, 1.0 - vast.r, 0.62 );
-		hangs = 1.0 - ( vast.g * 0.65 + rag * 0.35 );
+		hangs = 1.0 - smoothstep( 0.3, 0.7, vast.g * 0.5 + rag * 0.5 );
 	}
 	float m = 0.5, r = 0.5;
 	if ( look > 0 ) {
@@ -410,8 +410,8 @@ void main() {
 				if ( lb.x + lb.y + lb.w > 0.0 ) tau += density( l, lb, 0 ) * du;
 				u += du; du *= 2.0;
 			}
-			// a low sun comes the long way through a sheet, farther than those steps reach
-			if ( ( found & 1 ) == 1 && b.y > 0.0 ) tau += 0.5 * uSheet.w * uSheet.z * max( 0.0, uSheet.y - p.y - uLightDir.y * u ) / max( uLightDir.y, 0.05 );
+			// a low sun comes the long way through a sheet, farther than those steps reach (its thin rim has little there)
+			if ( ( found & 1 ) == 1 && b.y > 0.0 ) tau += 0.5 * uSheet.w * uSheet.z * smoothstep( 0.0, 500.0, b.y ) * max( 0.0, uSheet.y - p.y - uLightDir.y * u ) / max( uLightDir.y, 0.05 );
 			// and through what a tower has above that: in its middle only, its flanks are lit from the side
 			float core = smoothstep( 720.0, 1000.0, b.x );
 			float over = b.x > b.y && tall > 2500.0 ? 0.12 * core * uHeap.w * max( 0.0, tall * ( 1.0 - b.z ) - 900.0 ) : 0.0;
@@ -425,7 +425,8 @@ void main() {
 			// grey underneath, thin ones and rims bright)
 			// a scrap has nothing solid above it either, whatever the map says stands here: they came out darker than the sky
 			float solid = smoothstep( 0.0, 0.35, s / max( heaped ? uHeap.w : uSheet.w, 1e-5 ) );
-			float down = 1.0 / ( 1.0 + 0.2 * above * solid );
+			// (a deck in pieces is lit through its gaps, and beside them its middles look the darker)
+			float down = 1.0 / ( 1.0 + ( heaped ? 0.2 : mix( 0.2, 0.42, uBroken ) ) * above * solid );
 			// kilometres of storm overhead leave its base nearly black
 			float gloom = heaped ? mix( 1.0, 0.14 + 0.86 * up, smoothstep( 2000.0, 7000.0, tall ) * core ) : 1.0;
 			// its floor is no lid: shelves and rags of it hang lower than the rest, and the light from the sides finds the
@@ -535,14 +536,16 @@ void main() {
 	vec4 now = fresh ? texelFetch( tNew, min( cell, most ), 0 ) : textureLod( tNew, among / vec2( most + 1 ), 0.0 );
 	// What is about, to hold the last picture to. Looked up round this very point and not round the traced texel it
 	// falls in: that is the same for four of them, and while the weather turned, with all the picture held hard to
-	// it, the sky over the horizon broke up into squares
+	// it, the sky over the horizon broke up into squares. Its mean and how far it strays, the near ones counting most,
+	// and not its least and greatest: one odd texel moves those for all within reach of it, which is a square too
 	vec2 px = 1.0 / vec2( most + 1 ), mid = among * px;
-	vec4 lo = now, hi = now, mean = vec4( 0.0 );
+	vec4 mean = vec4( 0.0 ), square = vec4( 0.0 );
 	float far = 0.0, farW = 0.0;
 	for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) {
 		vec2 c = mid + vec2( float( i ), float( j ) ) * px;
 		vec4 v = textureLod( tNew, c, 0.0 );
-		lo = min( lo, v ); hi = max( hi, v ); mean += v / 9.0;
+		float w = ( i == 0 ? 0.5 : 0.25 ) * ( j == 0 ? 0.5 : 0.25 );
+		mean += v * w; square += v * v * w;
 		far += textureLod( tFar, c, 0.0 ).r * v.a; farW += v.a;
 	}
 	// nothing to build on, at a cut or where the frame's edge has just uncovered sky: soft before speckled
@@ -554,8 +557,8 @@ void main() {
 	vec4 clip = uBefore * vec4( p, 1.0 );
 	vec2 was = clip.xy / clip.w * 0.5 + 0.5;
 	if ( clip.w <= 0.0 || was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 ) return;
-	vec4 room = ( hi - lo ) * 0.35 + 0.004;
-	vec4 old = clamp( textureLod( tOld, was, 0.0 ), lo - room, hi + room );
+	vec4 room = sqrt( max( square - mean * mean, 0.0 ) ) * 1.6 + 0.004;
+	vec4 old = clamp( textureLod( tOld, was, 0.0 ), mean - room, mean + room );
 	gl_FragColor = mix( old, now, fresh ? 0.12 : 0.02 );
 }
 `

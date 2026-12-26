@@ -79,10 +79,12 @@ The Deploy panel, top to bottom:
    line is the URL.
 
 **Past deployments** at the top of the panel lists earlier deploys of worlds on this install:
-**Load** puts one back in the form, **Redeploy** replaces that copy with the current bake,
-**Open** visits it, and **Delete** removes its objects from R2.
+**Load** puts one back in the form, **Redeploy** publishes the current bake in place of that copy,
+**Open** visits it, and **Delete** removes its objects from R2. A redeploy never takes the site down:
+the new copy is uploaded beside the old one, the Worker moves to it, and only then is the old one
+deleted. If the upload fails, players keep the old copy.
 
-To change what a deployed game opens on, mark a level **launch into this** in the Stage mode and
+To change what a deployed game opens on, turn on **A published game opens here** for a level, in Levels, and
 redeploy.
 
 ## What is uploaded

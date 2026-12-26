@@ -8,11 +8,13 @@
 // the old one would pass any check of "the value was stored". So after saving through the UI this
 // asks /assetsvc/models where the mesh model now points — which is what a job would dial.
 //
-//   node probes/settings.mjs
+//   PIEDMONT_EDITOR=http://127.0.0.1:8791 PORT=8791 node probes/settings.mjs
 import { chromium } from 'playwright'
 
 const PORT = process.env.PORT ?? '5185'
-const SVC = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
+// it WRITES a setting, so it has to be told which editor: it never assumes the live one
+const SVC = process.env.PIEDMONT_EDITOR
+if (!SVC) { console.error('set PIEDMONT_EDITOR to a test editor, e.g. http://127.0.0.1:8791'); process.exit(2) }
 const fail = []
 const say = (k, v) => console.log(`${k.padEnd(30)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
 const TRY = 'http://recon-probe.example.svc'
@@ -37,7 +39,7 @@ await page.goto(`http://localhost:${PORT}/world.html`, { waitUntil: 'networkidle
 await page.waitForFunction(() => window.__we?.ready(), null, { timeout: 90000 })
 
 /* ---- 1 · both services' settings are in the panel, each saying where it came from ---- */
-await page.click('.topbar button[title="settings"]')
+await page.click('.topbar button[title="Settings"]')
 await page.waitForTimeout(600)
 await page.click('.dialog .tab:has-text("Services")')
 await page.waitForFunction(() => document.querySelectorAll('.dialog .setting-row').length > 8, null, { timeout: 30000 }).catch(() => {})

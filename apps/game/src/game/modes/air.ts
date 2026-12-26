@@ -23,7 +23,7 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
   if (flaps) {
     // it beats to go faster, to climb, and to stay up; otherwise it glides
     const want = c.fwd > 0 ? sp.stallMs * (c.boost ? 4 : 2.8) : sp.stallMs * 1.7
-    out.throttle = clamp(Math.max((want - v) * 0.22, stick > 0 ? 0.9 : 0, s.grounded ? (c.fwd > 0 || stick > 0 ? 1 : 0) : 0), 0, 1)
+    out.throttle = clamp(Math.max((want - v) * 0.22, stick > 0 ? clamp(0.4 + (sp.stallMs * 2.2 - v) * 0.2, 0.3, 0.9) : 0, s.grounded ? (c.fwd > 0 || stick > 0 ? 1 : 0) : 0), 0, 1)
     if (stick < 0) out.throttle = Math.min(out.throttle, 0.2)
     out.brake = c.fwd < 0 || c.jump
     if (out.brake && stick <= 0) out.throttle = 0
@@ -87,7 +87,7 @@ export function stepAir(m: AirSpec, body: Body, s: ModeState, c: Intent, dt: num
   const under: World = {
     groundAt: (x, z) => {
       const y = world.support(x, z, foot + 0.6), w = world.water(x, z)
-      return w && (y === null || y < w.y + 0.6) ? w.y : y
+      return w && (y === null || y < w.y) ? w.y : y
     },
   }
   // `at` is where its wheels or skids are; the model there keeps its own middle off the ground
@@ -99,7 +99,7 @@ export function stepAir(m: AirSpec, body: Body, s: ModeState, c: Intent, dt: num
   s.bump = travel(s, d, body, 0.25, world, false)
   if (s.bump > 6 && winged) { s.path = Math.max(s.path, 0.1); s.lever *= 0.6 }
   s.speed = Math.hypot(s.vel.x, s.vel.z) * (Math.sin(s.yaw) * s.vel.x - Math.cos(s.yaw) * s.vel.z < -0.5 ? -1 : 1)
-  s.effort += ((s.grounded && !stick.throttle ? 0.15 : Math.max(0.3, clamp(Math.abs(stick.throttle), 0, 1))) - s.effort) * ease(2, dt)
+  s.effort += ((s.grounded && !stick.throttle ? 0.15 : Math.max(sp.flight === 'flap' && c.nose + c.lift > 0 ? 0.85 : 0.3, clamp(Math.abs(stick.throttle), 0, 1))) - s.effort) * ease(2, dt)
   s.steer = stick.yaw * 0.4
   s.look.yaw = s.yaw
   s.wet = false
