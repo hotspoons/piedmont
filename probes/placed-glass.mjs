@@ -9,6 +9,7 @@
 //
 //   node probes/placed-glass.mjs [world-slug]
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
 const WORLD = process.argv[2] ?? 'arrowhead-farms'
@@ -35,7 +36,7 @@ const car = await fetch('http://localhost:8790/catalog')
 if (!car) { console.log('\nSKIP: the asset service has no finished vehicle to place'); await browser.close(); process.exit(0) }
 say('placing', car.id)
 const restore = async () => {
-  await fetch(`http://localhost:8780/api/catalog/${encodeURIComponent(car.id)}`, { method: 'DELETE' }).catch(() => {})
+  await fetch(`${EDITOR}/api/catalog/${encodeURIComponent(car.id)}`, { method: 'DELETE' }).catch(() => {})
   if (!doc) return
   await fetch(`http://localhost:${PORT}/sites/${WORLD}/placements.json`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc),
@@ -58,7 +59,7 @@ const entry = {
   height_m: 1.4,
   glb: `assetsvc/catalog/${encodeURIComponent(car.id)}/file/mesh.finished.glb`,
 }
-const listed = await fetch('http://localhost:8780/api/catalog', {
+const listed = await fetch(`${EDITOR}/api/catalog`, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ assets: [entry] }),
 }).then((r) => r.status).catch(() => 0)
 say('listed as placeable', listed)

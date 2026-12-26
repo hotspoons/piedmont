@@ -10,11 +10,10 @@
 //
 //   PIEDMONT_EDITOR=http://127.0.0.1:8791 PORT=8791 node probes/settings.mjs
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-// it WRITES a setting, so it has to be told which editor: it never assumes the live one
-const SVC = process.env.PIEDMONT_EDITOR
-if (!SVC) { console.error('set PIEDMONT_EDITOR to a test editor, e.g. http://127.0.0.1:8791'); process.exit(2) }
+const SVC = EDITOR
 const fail = []
 const say = (k, v) => console.log(`${k.padEnd(30)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
 const TRY = 'http://recon-probe.example.svc'

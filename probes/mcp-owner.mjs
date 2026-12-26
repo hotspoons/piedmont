@@ -15,9 +15,10 @@
 //   node probes/mcp-owner.mjs
 import { chromium } from 'playwright'
 import { editorToken, signIn } from './editor-token.mjs'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-const SVC = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
+const SVC = EDITOR
 const fail = []
 const say = (k, v) => console.log(`${k.padEnd(28)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
 

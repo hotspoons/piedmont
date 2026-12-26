@@ -20,6 +20,7 @@
 //
 //   node probes/editor-files.mjs
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
 const A = 'probe-tree/alpha.ts'
@@ -36,7 +37,7 @@ const say = (k, v) => console.log(`${k.padEnd(30)} ${typeof v === 'object' ? JSO
 
 // make the two files through the API, so the probe is about the editor and not about a dialog
 for (const id of [A, B]) {
-  const r = await fetch(`http://localhost:8780/api/programs/${id}`, {
+  const r = await fetch(`${EDITOR}/api/programs/${id}`, {
     method: 'PUT', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ source: `// ${id}\nexport default {}\n` }),
   })
@@ -109,7 +110,7 @@ say('after a reload', { kept: afterReload.value.includes(TYPED), open: afterRelo
 if (afterReload.open.length !== 2) fail.push(`${afterReload.open.length} tabs came back after a reload, not 2`)
 if (!afterReload.value.includes(TYPED)) fail.push('a page reload threw away what was typed — the draft is not being kept')
 
-const cleanOnDisk = !(await fetch(`http://localhost:8780/api/programs/${A}`).then((r) => r.json())).source.includes(TYPED)
+const cleanOnDisk = !(await fetch(`${EDITOR}/api/programs/${A}`).then((r) => r.json())).source.includes(TYPED)
 
 /* ---- 5 · the filesystem: make a folder, rename a file into it, delete it again ---- */
 //
@@ -117,7 +118,7 @@ const cleanOnDisk = !(await fetch(`http://localhost:8780/api/programs/${A}`).the
 // move and rename files and change extensions" — all of which are `rename(2)` and `mkdir`, and all
 // of which were impossible when an id was one slug with no slash and no extension in it.
 const api = async (path, init) => {
-  const r = await fetch(`http://localhost:8780/api/programs${path}`, init)
+  const r = await fetch(`${EDITOR}/api/programs${path}`, init)
   return { ok: r.ok, body: await r.json().catch(() => ({})) }
 }
 const listing = async () => (await api('')).body
@@ -152,7 +153,7 @@ say('saved copy still clean', cleanOnDisk)
 if (!cleanOnDisk) fail.push('an unsaved buffer reached the volume — the editor is saving as you type')
 
 if (errs.length) { say('page errors', errs.slice(0, 3)); fail.push(`${errs.length} page errors`) }
-for (const id of [A, B]) await fetch(`http://localhost:8780/api/programs/${id}`, { method: 'DELETE' })
+for (const id of [A, B]) await fetch(`${EDITOR}/api/programs/${id}`, { method: 'DELETE' })
 console.log(fail.length ? `\nFAIL:\n  ${fail.join('\n  ')}` : '\nPASS: folders, tabs, and nothing typed was lost')
 await browser.close()
 process.exit(fail.length ? 1 : 0)

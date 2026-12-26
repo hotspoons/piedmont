@@ -16,9 +16,10 @@
 //   node probes/blender.mjs
 import { editorToken } from './editor-token.mjs'
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-const SVC = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
+const SVC = EDITOR
 const fail = []
 const say = (k, v) => console.log(`${k.padEnd(26)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
 
