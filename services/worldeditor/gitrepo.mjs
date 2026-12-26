@@ -41,10 +41,19 @@ export const AUTHORED = [
   'sites/*/adjustments.json',
   'sites/*/structures.json',
   'sites/*/dead_ends.json',
+  'sites/*/zones.json',
+  'sites/*/courses.json',
+  'sites/*/stunts.json',
+  'sites/*/points.json',
+  'sites/*/fixtures.json',
+  'sites/*/surfaces.json',
 ]
 
+/** Keys and tokens kept on the volume. Committing one is publishing it. */
+export const SECRET = ['.git-credentials', '.git-ssh-key', '.gitcreds', '.logo-dev-key', '.platform-credential', 'agent/', 'settings.json']
+
 /** Never, under any setting: re-fetchable downloads and things with no meaning off this machine. */
-export const NEVER = ['cache/', 'runs/', '*.log', '.git-credentials', '.gitcreds', '.logo-dev-key', 'node_modules/', '.DS_Store']
+export const NEVER = ['cache/', 'runs/', '*.log', ...SECRET, 'node_modules/', '.DS_Store']
 
 /**
  * Extensions that go to LFS when they are present.
@@ -176,12 +185,7 @@ export function gitignore({ bakes = false } = {}) {
       '# LFS is here for — and expect the push to take a while.',
       'sites/**',
       '!sites/*/',
-      '!sites/*/tuning.json',
-      '!sites/*/presets.json',
-      '!sites/*/placements.json',
-      '!sites/*/adjustments.json',
-      '!sites/*/structures.json',
-      '!sites/*/dead_ends.json',
+      ...AUTHORED.filter((p) => p.startsWith('sites/')).map((p) => `!${p}`),
       'splats/**',
     )
   }
@@ -352,10 +356,27 @@ export class GitRepo {
     return { ...(await this.status()), scan: found }
   }
 
+  /**
+   * Bring an older repository's ignore file up to date, and stop tracking any key it already took.
+   *
+   * The ignore file is written once, at init, and a person may have added to it: lines this version
+   * knows and that one does not are added at the end, and nothing is taken out. A key that was
+   * committed before stays in the history; it has to be changed where it came from.
+   */
+  async #guard() {
+    const file = path.join(this.root, '.gitignore')
+    const text = await readFile(file, 'utf8').catch(() => '')
+    const have = new Set(text.split('\n').map((l) => l.trim()))
+    const want = gitignore({ bakes: !have.has('sites/**') }).split('\n').filter((l) => l && !l.startsWith('#') && !have.has(l))
+    if (want.length) await writeFile(file, `${text.replace(/\n*$/, '\n')}\n${want.join('\n')}\n`)
+    await this.git(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--', ...SECRET])
+  }
+
   /** Stage everything the ignore file allows and commit it. `null` when there was nothing to do. */
   async commit(message) {
     if (!this.isRepo) throw bad('this volume is not a repository yet')
     if (!message || !String(message).trim()) throw bad('give the commit a message')
+    await this.#guard()
     await this.git(['add', '-A'])
     const staged = (await this.git(['diff', '--cached', '--name-only'])).stdout.trim()
     if (!staged) return null
