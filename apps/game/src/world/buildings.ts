@@ -20,13 +20,13 @@ import { Budget, paced } from './budget'
 import { RoadIndex, type Footprint } from './dressing'
 import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, SHOP_SIGNS, STREAM_LOCAL } from '../tuning'
 import { injectFacadeProc, injectFacadeProcTextured } from '../visuals/facadeproc'
-import { buildMassing, reflectance, styleFor, type MassArrays, type MassInput, type MassPool } from './massing'
+import { buildMassing, reflectance, type MassArrays, type MassInput, type MassPool } from './massing'
 import { dressBuilding, porchLamps, type DressBuild, type Ground } from './dressingdraw'
 import type { FacadeRuntime } from './facadesrt'
 import { buildSignsSteps, planSigns } from './shopsigns'
 import { LogoQuads, type SiteLogos } from './logosigns'
 import type { Lamp } from '../visuals/lightgrid'
-import { mayBeShops, measuredHeight, planSitesSteps, type SiteFacts } from './buildingsites'
+import { factsOf, planSitesSteps, type SiteFacts, type SiteRule } from './buildingsites'
 import type { Dressed } from './beds'
 
 export interface BuildingStats {
@@ -274,7 +274,7 @@ function dressOffThread(list: { bd: Footprint; base: number; street: [number, nu
 async function massArrays(list: MassInput[], pool: MassPool | null, budget: Budget): Promise<MassArrays> {
   if (massWorkerFor()) {
     try {
-      const r = await massOffThread(list, pool)
+      const r = await budget.waiting(massOffThread(list, pool))
       buildTiming.workerMass++
       return r
     } catch (err) {
@@ -289,7 +289,7 @@ async function massArrays(list: MassInput[], pool: MassPool | null, budget: Budg
 async function dressArrays(list: { bd: Footprint; base: number; street: [number, number] | null }[], windowWalls: number, ground: Ground, budget: Budget): Promise<DressArrays> {
   if (massWorkerFor()) {
     try {
-      const r = await dressOffThread(list, windowWalls, ground)
+      const r = await budget.waiting(dressOffThread(list, windowWalls, ground))
       buildTiming.workerDress++
       return r
     } catch (err) {
@@ -308,21 +308,11 @@ async function dressArrays(list: { bd: Footprint; base: number; street: [number,
 
 export type Recolour = (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void
 
-/** the building's CLASS (facades.ts) and STYLE (buildingstyle.ts), read off its tags here, where they are; and the street, for a row of shops */
+/** `factsOf` (buildingsites.ts) with this page's classes, knobs and roads */
 export function siteFacts(list: NonNullable<Manifest['buildings']>, facades: FacadeRuntime | null, roads: RoadIndex | null): SiteFacts[] {
-  return list.map((bd) => {
-    const b = bd as unknown as SiteFacts, ring = b.ring ?? []
-    const fslot = facades ? facades.slotOf(bd) : -1
-    const style = FACADE_PROC > 0 && ring.length >= 3 ? styleFor(ring, measuredHeight(b), b.area_m2 ?? 0, b.tags, FACADE_PROC_MIN_H) : -1
-    const f: SiteFacts = { ring, holes: b.holes, height_m: b.height_m, height_src: b.height_src, area_m2: b.area_m2, rect: b.rect, roof: b.roof, tags: b.tags, fslot, style, glazed: fslot >= 0 && facades!.glazed(fslot) }
-    if (roads && ring.length >= 3 && mayBeShops(f)) {
-      let cx = 0, cy = 0
-      for (const p of ring) { cx += p[0] / ring.length; cy += p[1] / ring.length }
-      f.street = roads.nearest(cx, cy)
-    }
-    return f
-  })
+  return factsOf(list as unknown as SiteFacts[], siteRule(facades), roads ? (x, y) => roads.nearest(x, y) : null)
 }
+export const siteRule = (facades: FacadeRuntime | null): SiteRule => ({ classes: facades?.classes ?? null, slots: facades ? facades.slots : [], glazed: facades ? facades.plan.classes.map((c) => !!c.glass) : [], minH: FACADE_PROC > 0 ? FACADE_PROC_MIN_H : null })
 
 export const massPool = (facades: FacadeRuntime | null, pool: TexturePool | null): MassPool | null => facades
   ? { wallIds: [], roofIds: [], seed: 1, facades: { classes: facades.plan.classes } }
@@ -489,9 +479,9 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   if (SHOP_SIGNS > 0 && signed.length) {
     await budget.tick()
     const nearest = (x: number, y: number) => roads?.nearest(x, y) ?? null
-    const known = await opts.logos
+    const known = await budget.waiting(opts.logos)
     let plan = planSigns(signed, manifest.pois ?? [], nearest, known?.find)
-    const sheet = known && plan.some((s) => s.logo) ? await known.material() : null
+    const sheet = known && plan.some((s) => s.logo) ? await budget.waiting(known.material()) : null
     // the sheet did not come: these signs are lettered like the rest, and sized for it
     if (!sheet && plan.some((s) => s.logo)) plan = planSigns(signed, manifest.pois ?? [], nearest)
     const quads = sheet ? new LogoQuads(sheet) : null

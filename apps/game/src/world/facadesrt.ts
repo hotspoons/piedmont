@@ -38,6 +38,8 @@ export interface FacadeRuntime {
   plan: { layers: string[]; classes: PlanClass[] }
   /** the class slot of a footprint, or -1 */
   slotOf: (b: FootprintFacts) => number
+  /** class ids by slot */
+  slots: string[]
   /** glazed classes are not dressed: a curtain wall is its own windows */
   glazed: (slot: number) => boolean
   /** make a massing material draw the pools; resolves once the atlas is up (or failed) */
@@ -228,6 +230,7 @@ vec3 fLit = vec3(0.0);`)
   return {
     classes,
     plan,
+    slots: plan.classes.map((c) => c.id),
     slotOf: (b) => slot.get(classifyFootprint(b, classes)) ?? -1,
     glazed: (s) => !!plan.classes[s]?.glass,
     apply,

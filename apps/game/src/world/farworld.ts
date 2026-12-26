@@ -6,16 +6,21 @@
 // - WOODS in three levels of tile (farwoods.ts), out to six kilometres. A tile is a card for each tree. It
 //   goes out of the picture when the planter near the eye (props.ts) has every one of its cells, and comes
 //   back when the eye has left it: the trees are the same ones, so neither can be seen.
-// - HOUSES by the cell: the walls and roofs of buildings.ts without their doors, windows and signs, until the
-//   finished cell stands.
+// - CELLS: the walls and roofs of buildings.ts without their doors, windows and signs, until the finished cell
+//   stands; and the roads as plain ribbons (farroads.ts), each stretch until its own is finished.
+//
+// Only what is near is walked, whatever the size of the world: a tile or a cell is found by its place, and what is
+// left behind is let go here and in the worker.
 //
 // Nothing here takes more of a frame than the wrapping of a few buffers and their upload.
 import * as THREE from 'three'
 import type { Chooser } from '../flora/choose'
 import type { PlantImpostors } from '../flora/impostor'
 import { coneDistance, type TravelCone } from '../lod/travelcone'
-import type { FarHousesJob, FarJob, FarRule, FarStart, FarWoodsJob } from './far.worker'
+import type { FarCellJob, FarJob, FarTown, FarRule, FarStart, FarWoodsJob } from './far.worker'
 import { FAR_LEVELS, levelSize, reachOf, type WoodsTile } from './farwoods'
+import { roadsMaterial } from './farroadmat'
+import { unfinished, type Ribbon, type RoadLine } from './farroads'
 import { massMesh, type Recolour } from './buildings'
 import type { SiteFacts } from './buildingsites'
 import type { MassArrays, MassPool } from './massing'
@@ -32,10 +37,21 @@ export interface NearPlanter {
   undecided: (x0: number, y0: number, x1: number, y1: number, from: number) => number
 }
 
-export interface HouseCell { key: string; /** middle, world metres, and radius */ x: number; z: number; r: number; facts: () => SiteFacts[] | Promise<SiteFacts[]> }
+/** what the page itself knows of a cell; a streamed world's worker fetches the rest */
+export interface CellFacts { list: SiteFacts[]; lines: RoadLine[] }
+export interface Town {
+  how: Omit<FarTown, 'kind'>
+  /** the cells there are, by `x,y` */
+  has: (key: string) => boolean
+  facts: (key: string) => CellFacts
+  pool: () => MassPool | null
+  material: (m: MassArrays) => Promise<THREE.Material>
+  /** is the finished road drawn between these two shares of its length? */
+  finished: (id: string, f0: number, f1: number) => boolean
+}
 
 interface Tile { l: number; x: number; y: number; mesh: THREE.Mesh | null; state: 'asked' | 'made'; /** it has been made: what it was stands while it is made again */ stood: boolean; stale: boolean; near: boolean; from: number }
-interface House { cell: HouseCell; mesh: THREE.Mesh | null; recolour: Recolour | null; state: 'none' | 'asked' | 'made' | 'done'; failed: number }
+interface Cell { x: number; y: number; key: string; state: 'asked' | 'made'; mesh: THREE.Mesh | null; recolour: Recolour | null; roads: { mesh: THREE.Mesh; ribbon: Ribbon } | null }
 
 /** what the worker needs of the near trees' chooser: plain, and without the flora raster, which it is sent once */
 export function plainChooser(near: { chooser: () => Chooser }): Chooser {
@@ -49,7 +65,9 @@ const IN_FLIGHT = 4
 const RIM_M = 80
 /** a wood the planter had and must do again is lent back as cards only from here on, metres */
 const CARDS_FROM_M = 150
-/** how far the plain buildings reach, and how much further they are kept, metres */
+/** a cell that did not come is asked for this often, and then left */
+const TRIES = 3
+/** how far the plain buildings and roads reach, and how much further they are kept, metres */
 export const HOUSES_M = 3200
 const KEEP_M = 900
 
@@ -57,14 +75,21 @@ export class FarWorld {
   readonly group = new THREE.Group()
   readonly woodsGroup = new THREE.Group()
   readonly housesGroup = new THREE.Group()
+  readonly roadsGroup = new THREE.Group()
   private readonly worker: Worker
   private readonly pending = new Map<number, (d: Record<string, unknown>) => void>()
   private seq = 0
   private readonly tiles = new Map<string, Tile>()
-  private readonly houses = new Map<string, House>()
+  private town: Town | null = null
+  /** the cells asked for or here */
+  private readonly cells = new Map<string, Cell>()
+  private readonly failed = new Map<string, number>()
+  /** cells whose finished buildings stand */
+  private readonly done = new Set<string>()
+  private readonly roadCells = new Map<string, Set<Cell>>()
+  private readonly dirty = new Set<Cell>()
+  private roadMat: THREE.Material | null = null
   private woods: { mats: THREE.Material[]; quad: THREE.PlaneGeometry; receive: boolean; cellM: number; reach: number } | null = null
-  private pool: () => MassPool | null = () => null
-  private material: (m: MassArrays) => Promise<THREE.Material> = () => Promise.reject(new Error('no walls yet'))
   private readonly mats = new Map<boolean, Promise<THREE.Material>>()
   private paint: [Parameters<Recolour>[0], Parameters<Recolour>[1]] | null = null
   private wants: { rank: number; go: () => void }[] = []
@@ -72,14 +97,15 @@ export class FarWorld {
   private readonly at = new THREE.Vector3(Infinity, 0, 0)
   private lookedAt = 0
   private rule = ''
-  readonly stats = { woods: 0, houses: 0, woodsMs: 0, housesMs: 0, wrapMs: 0, wrapWorst: 0, cards: 0 }
+  readonly stats = { woods: 0, houses: 0, roads: 0, woodsMs: 0, housesMs: 0, wrapMs: 0, wrapWorst: 0, cards: 0 }
   broken = false
 
   constructor(start: FarStart) {
     this.group.name = 'far-world'
     this.woodsGroup.name = 'far-woods'
     this.housesGroup.name = 'far-houses'
-    this.group.add(this.woodsGroup, this.housesGroup)
+    this.roadsGroup.name = 'far-roads'
+    this.group.add(this.woodsGroup, this.housesGroup, this.roadsGroup)
     this.worker = new Worker(new URL('./far.worker.ts', import.meta.url), { type: 'module' })
     this.worker.onmessage = (ev: MessageEvent) => {
       const d = ev.data as { id: number }, done = this.pending.get(d.id)
@@ -155,24 +181,30 @@ export class FarWorld {
     this.at.x = Infinity
   }
 
-  settle(cells: HouseCell[], pool: () => MassPool | null, material: (m: MassArrays) => Promise<THREE.Material>): void {
-    this.pool = pool
-    this.material = material
-    for (const cell of cells) this.houses.set(cell.key, { cell, mesh: null, recolour: null, state: 'none', failed: 0 })
+  settle(town: Town): void {
+    this.town = town
+    this.roadMat = roadsMaterial(town.how.roads)
+    this.post({ kind: 'town', ...town.how })
     this.at.x = Infinity
   }
-  /** the finished cell stands: its plain one goes */
-  houseDone(key: string): void {
-    const h = this.houses.get(key)
-    if (!h) return
-    this.bare(h)
-    // finished before its plain one was asked for: the woods still have to hear where its walls are
-    if (h.state === 'none' && this.woods) void Promise.resolve(h.cell.facts()).then((list) => { this.againOver(list.flatMap((b) => b.ring)); this.post({ kind: 'keep', homes: list.map(({ ring }) => ({ ring })) }) }, () => {})
-    h.state = 'done'
+  /** `buildings:x,y` is finished: its plain ones go */
+  houseDone(unit: string): void {
+    const key = unit.slice(unit.indexOf(':') + 1), c = this.cells.get(key)
+    this.done.add(key)
+    if (c) this.bare(c)
+  }
+  /** a stretch of this road was finished, or taken away again; no id: any may have been */
+  roadChanged(id?: string): void { for (const c of id === undefined ? this.cells.values() : this.roadCells.get(id) ?? []) if (c.roads) this.dirty.add(c) }
+  private refreshRoads(c: Cell): void {
+    if (!c.roads || !this.town) return
+    const g = c.roads.mesh.geometry, n = unfinished(c.roads.ribbon, this.town.finished, g.index!.array as Uint32Array)
+    g.index!.needsUpdate = true
+    g.setDrawRange(0, n)
+    c.roads.mesh.visible = n > 0
   }
   recolour(walls: Parameters<Recolour>[0], roofs: Parameters<Recolour>[1]): void {
     this.paint = walls || roofs ? [walls, roofs] : null
-    for (const h of this.houses.values()) h.recolour?.(walls, roofs)
+    for (const c of this.cells.values()) c.recolour?.(walls, roofs)
   }
 
   /** 0 nothing, 1 the simple form: is this point's class here? */
@@ -183,7 +215,26 @@ export class FarWorld {
     const s = levelSize(FAR_LEVELS[l], this.woods.cellM), t = this.tiles.get(`${l}:${Math.floor(x / s)},${Math.floor(y / s)}`)
     return t?.stood && !t.near ? 1 : 0
   }
-  houseAt(key: string): number { const h = this.houses.get(key); return h?.state === 'made' ? 1 : 0 }
+  houseAt(unit: string): number { return this.cells.get(unit.slice(unit.indexOf(':') + 1))?.state === 'made' ? 1 : 0 }
+  /** do this point's roads stand, in their simple form at least? */
+  roadAt(x: number, y: number): boolean {
+    const s = this.town?.how.size
+    if (!s) return false
+    return this.cells.get(`${Math.floor(x / s)},${Math.floor(y / s)}`)?.state === 'made'
+  }
+  /** resolves when all within `m` metres of the eye stand, or after `ms` */
+  async standing(m: number, ms: number): Promise<boolean> {
+    const until = performance.now() + ms, [ex, ey] = this.eye
+    const missing = () => {
+      for (const [size, has] of [[this.town?.how.size ?? 0, (x: number, y: number) => !this.town!.has(`${x},${y}`) || this.cells.get(`${x},${y}`)?.state === 'made' || (this.failed.get(`${x},${y}`) ?? 0) >= TRIES], [this.woods ? levelSize(FAR_LEVELS[0], this.woods.cellM) : 0, (x: number, y: number) => !!this.tiles.get(`0:${x},${y}`)?.stood]] as const) {
+        if (!size) continue
+        for (let y = Math.floor((ey - m) / size); y <= Math.floor((ey + m) / size); y++) for (let x = Math.floor((ex - m) / size); x <= Math.floor((ex + m) / size); x++) if (!has(x, y)) return true
+      }
+      return false
+    }
+    while (!this.broken && missing()) { if (performance.now() > until) return false; await new Promise((r) => setTimeout(r, 30)) }
+    return true
+  }
 
   /** once a frame. Looks round four times a second; hands over one tile a frame */
   update(eye: THREE.Vector3, cone: TravelCone, near: NearPlanter | null): void {
@@ -197,6 +248,7 @@ export class FarWorld {
       this.look(ex, ey, cone)
       this.ask()
     }
+    if (this.dirty.size) for (const c of this.dirty) { this.dirty.delete(c); this.refreshRoads(c); break }
     if (near && this.woods) this.handOver(near)
   }
 
@@ -219,17 +271,23 @@ export class FarWorld {
       const L = FAR_LEVELS[t.l], s = levelSize(L, w.cellM)
       if (t.state === 'made' && reachOf(t.x, t.y, s, ex, ey)[0] > L.edge * w.reach + s * 1.5) { this.drop(t); this.tiles.delete(key) }
     }
-    for (const h of this.houses.values()) {
-      const dx = h.cell.x - ex, dy = -h.cell.z - ey, d = Math.hypot(dx, dy) - h.cell.r
-      if (h.state === 'made' && d > HOUSES_M + KEEP_M) { this.bare(h); h.state = 'none' }
-      if (h.state !== 'none' || h.failed > 2 || d > HOUSES_M) continue
-      // a little before the woods round them, which keep clear of their walls
-      wants.push({ rank: coneDistance(dx, dy, h.cell.r, c) - 300, go: () => { void this.askHouses(h) } })
+    const t = this.town
+    if (t) {
+      const s = t.how.size, r = Math.ceil(HOUSES_M / s), cx = Math.floor(ex / s), cy = Math.floor(ey / s)
+      for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) {
+        const key = `${x},${y}`
+        if (this.cells.has(key) || !t.has(key) || reachOf(x, y, s, ex, ey)[0] > HOUSES_M || (this.failed.get(key) ?? 0) >= TRIES) continue
+        // a little before the woods round them, which keep clear of their walls and roads
+        wants.push({ rank: coneDistance((x + 0.5) * s - ex, (y + 0.5) * s - ey, s * 0.71, c) - 300, go: () => { void this.askCell(key, x, y) } })
+      }
+      const gone: string[] = []
+      for (const q of this.cells.values()) if (q.state === 'made' && reachOf(q.x, q.y, s, ex, ey)[0] > HOUSES_M + KEEP_M) { this.letGo(q); gone.push(q.key) }
+      if (gone.length && t.how.vt) this.post({ kind: 'forget', keys: gone })
     }
     this.wants = wants.sort((a, b) => b.rank - a.rank)
   }
   private ask(): void { while (this.pending.size < IN_FLIGHT && this.wants.length) this.wants.pop()!.go() }
-  private send(m: FarWoodsJob | FarHousesJob, done: (d: Record<string, unknown>) => void): void { this.pending.set(m.id, done); this.post(m) }
+  private send(m: FarWoodsJob | FarCellJob, done: (d: Record<string, unknown>) => void): void { this.pending.set(m.id, done); this.post(m) }
 
   private askWoods(key: string, l: number, x: number, y: number): void {
     let t = this.tiles.get(key)
@@ -302,47 +360,72 @@ export class FarWorld {
     }
   }
 
-  private async askHouses(h: House): Promise<void> {
-    h.state = 'asked'
-    // the cell's place in the queue is held while its footprints come
-    const id = ++this.seq
-    this.pending.set(id, () => {})
-    let list: SiteFacts[]
-    try { list = await h.cell.facts() } catch { list = [] }
-    if (!list.length || (h.state as string) === 'done') { this.pending.delete(id); if ((h.state as string) !== 'done') h.state = 'made'; this.ask(); return }
-    this.againOver(list.flatMap((b) => b.ring))
-    this.send({ kind: 'houses', id, list, pool: this.pool() }, (d) => { void (async () => {
-      const mass = d.mass as MassArrays | undefined
-      if (!mass || h.state !== 'asked') { if (h.state === 'asked') { h.state = 'none'; h.failed++ } return }
-      let mat: THREE.Material
-      try {
+  private async askCell(key: string, x: number, y: number): Promise<void> {
+    const t = this.town!, s = t.how.size, q: Cell = { x, y, key, state: 'asked', mesh: null, recolour: null, roads: null }
+    this.cells.set(key, q)
+    const { list, lines } = t.facts(key)
+    // woods made before these houses and roads were known are made again
+    this.again(x * s, y * s, (x + 1) * s - 1, (y + 1) * s - 1)
+    this.send({ kind: 'cell', id: ++this.seq, x, y, list, lines, pool: t.pool(), houses: !this.done.has(key) }, (d) => { void (async () => {
+      const mass = d.mass as MassArrays | null, ribbon = d.roads as Ribbon | undefined
+      const lost = () => { this.failed.set(key, (this.failed.get(key) ?? 0) + 1); this.letGo(q) }
+      if (!ribbon) { lost(); return }
+      let mat: THREE.Material | null = null
+      if (mass?.idx.length) try {
         const layered = mass.lay.some((l) => l >= 0)
         let m = this.mats.get(layered)
-        if (!m) this.mats.set(layered, (m = this.material(mass)))
+        if (!m) this.mats.set(layered, (m = t.material(mass)))
         mat = await m
-      } catch { h.state = 'none'; h.failed++; return }
-      if ((h.state as string) === 'done') return
+      } catch { lost(); return }
       const t0 = performance.now()
-      if (mass.idx.length) {
-        const m = massMesh(mass, mat)
+      if (mat && !this.done.has(key)) {
+        const m = massMesh(mass!, mat)
         m.mesh.name = 'far-houses'
         m.mesh.receiveShadow = true
         m.mesh.matrixAutoUpdate = false
-        h.mesh = m.mesh
-        h.recolour = m.recolour
+        q.mesh = m.mesh
+        q.recolour = m.recolour
         if (this.paint) m.recolour(...this.paint)
         this.housesGroup.add(m.mesh)
       }
-      h.state = 'made'
+      if (ribbon.runs.length) {
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', new THREE.BufferAttribute(ribbon.pos, 3))
+        g.setAttribute('aRoad', new THREE.BufferAttribute(ribbon.road, 4))
+        g.setIndex(new THREE.BufferAttribute(new Uint32Array(ribbon.idx.length), 1))
+        g.computeBoundingSphere()
+        const mesh = new THREE.Mesh(g, this.roadMat!)
+        mesh.name = 'far-roads'
+        mesh.receiveShadow = true
+        mesh.matrixAutoUpdate = false
+        q.roads = { mesh, ribbon }
+        for (const r of ribbon.runs) { const had = this.roadCells.get(r.id); if (had) had.add(q); else this.roadCells.set(r.id, new Set([q])) }
+        this.refreshRoads(q)
+        this.roadsGroup.add(mesh)
+        this.stats.roads += ribbon.idx.length / 6
+      }
+      q.state = 'made'
       this.stats.houses++
       this.stats.housesMs += d.ms as number
       this.wrapped(t0)
     })() })
   }
-  private bare(h: House): void {
-    if (h.mesh) { this.housesGroup.remove(h.mesh); h.mesh.geometry.dispose() }
-    h.mesh = null
-    h.recolour = null
+  private letGo(q: Cell): void {
+    this.bare(q)
+    if (q.roads) {
+      this.roadsGroup.remove(q.roads.mesh)
+      q.roads.mesh.geometry.dispose()
+      for (const r of q.roads.ribbon.runs) { const had = this.roadCells.get(r.id); had?.delete(q); if (!had?.size) this.roadCells.delete(r.id) }
+      this.stats.roads -= q.roads.ribbon.idx.length / 6
+      q.roads = null
+    }
+    this.dirty.delete(q)
+    this.cells.delete(q.key)
   }
-  readout() { return { ...this.stats, tiles: this.tiles.size, near: [...this.tiles.values()].filter((t) => t.near).length, houses: [...this.houses.values()].filter((h) => h.mesh).length, waiting: this.wants.length, inFlight: this.pending.size } }
+  private bare(q: Cell): void {
+    if (q.mesh) { this.housesGroup.remove(q.mesh); q.mesh.geometry.dispose() }
+    q.mesh = null
+    q.recolour = null
+  }
+  readout() { return { ...this.stats, tiles: this.tiles.size, near: [...this.tiles.values()].filter((t) => t.near).length, cells: this.cells.size, waiting: this.wants.length, inFlight: this.pending.size } }
 }

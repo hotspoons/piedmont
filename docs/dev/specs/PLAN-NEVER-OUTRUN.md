@@ -115,15 +115,17 @@ too low: the probe then asked the canopy at the point rather than at its cell. T
   but not the far woods: the worker does not know their canopy.
 - The far cards cast no shadow. Nearer than `SHADOW_REACH` the careful planter's do, as before.
 - A tree may stand in a stunt fixture until the careful planter gets there.
-- In a tiled world the vector tiles of the plain buildings are parsed on the main thread.
 
 ## What comes next
 
 In this order, each held against the same runs:
 
-1. **Roads across country.** A plain ribbon for every road ahead, from the stations the grading field already holds,
-   until the graded one is there.
+1. **Roads across country.** Built, not yet measured: the worker lays a plain ribbon for every road of a cell
+   (`world/farroads.ts`), and each stretch goes when its finished road is drawn. Seen in WebGL on crofton-world only.
+   Still to do: the runs before and after, WebGPU, dc-core, and a map that streams vector tiles. The page also waits,
+   up to five seconds, for the far world within 700 m before the first frame; what that costs a load is not measured.
 2. **Long slices.** The finishing of a dense city block (up to 370 ms in one piece in DC): cut it up or move it.
+   Part of that figure was waiting for a worker, which a slice counted as work until `Budget.waiting`; measure it again.
 3. **The near planter** adopts the worker's trees and only checks them, giving back most of its 3 ms a frame.
 4. **Furniture** at speed: poles and signals as a simple form, or skipped beyond the distance they can be seen from.
 5. **Letting go.** Finished cells are never unloaded. With a plain form to fall back on they can be.
