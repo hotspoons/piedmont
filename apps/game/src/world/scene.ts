@@ -1,6 +1,7 @@
 // Build a three.js scene from a site manifest. World frame: X = east, Y = up (metres NAVD88),
 // Z = south — i.e. (x, y, z)_site -> (x, z, -y)_three, right-handed with Y up so nothing in
 // three's camera/controls code has to be told about Z-up.
+import { leaveOutOfWater } from '../visuals/unmirrored'
 import { NodeRoads, byPrecedence } from './junctionrank'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -3997,6 +3998,7 @@ if (uLodOn > 0.5) {
     // NOT a child of `trees`: the trees checkbox would turn off all ground cover with them. Its own group,
     // its own layer toggle.
     group.add(grass.mesh)
+    leaveOutOfWater([grass.mesh])
     grassRef = grass
     /** What may grow at a spot (flora/undergrowth.ts FloorMap): how much of it is grass, and how tall. */
     growthAt = (x, z) => {

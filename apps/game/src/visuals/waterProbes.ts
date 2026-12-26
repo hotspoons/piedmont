@@ -37,6 +37,7 @@
 import * as THREE from 'three'
 import * as T from '../tuning'
 import { renderCubeFace } from './cubeface'
+import { unmirrored } from './unmirrored'
 
 /**
  * The most bodies that can carry a probe; `aProbe` is baked against this and does not change. It
@@ -200,10 +201,8 @@ function ensureTargets(renderer: THREE.WebGLRenderer, count: number, res: number
 /** The next face of the body being captured. */
 function captureFace(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
   if (!cubeCam || !cubeRT) return
-  const wasVisible = waterGroup?.visible ?? false
-  if (waterGroup) waterGroup.visible = false
-  renderCubeFace(renderer, scene, cubeCam, cubeRT, nextFace++)
-  if (waterGroup) waterGroup.visible = wasVisible
+  const cube = cubeCam, to = cubeRT
+  unmirrored(waterGroup, () => renderCubeFace(renderer, scene, cube, to, nextFace++))
 }
 
 /** The cube is whole: converted in place into strip `i` of the atlas. */

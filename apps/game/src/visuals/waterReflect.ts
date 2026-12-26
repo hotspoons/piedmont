@@ -18,6 +18,7 @@
 // projected sample are adapted from three.js `examples/jsm/objects/Reflector.js` (MIT).
 import * as THREE from 'three'
 import * as T from '../tuning'
+import { unmirrored } from './unmirrored'
 import { waterProbeAtlas, waterProbeCount, waterProbeWeight } from './waterProbes'
 
 /** the colour of the reflected scene, this frame; bound into the water material */
@@ -123,6 +124,34 @@ function pickPlane(camera: THREE.Camera): number | null {
 }
 
 /**
+ * Make `plane` (view space, what is kept on its positive side) the near plane of a projection.
+ *
+ * Reflector.js knows one kind of depth, -w at the near plane and w at the far. The world is drawn with
+ * the REVERSED kind, w near and 0 far, and there its matrix threw away everything more than a metre from
+ * the mirror's eye: every pond reflected an empty picture (Rich, 2026-12-26: "Water doesn't seem to
+ * reflect the scene, only the sky"). Reversed, near is `w - z = 0`: so z = w - s * plane, with s such that
+ * the far plane still passes through the corner of the view farthest along the plane's normal.
+ */
+export function clipNear(P: THREE.Matrix4, plane: THREE.Vector4, far: number, reversed: boolean): void {
+  const e = P.elements
+  if (reversed) {
+    q.set(((Math.sign(plane.x) + e[8]) / e[0]) * far, ((Math.sign(plane.y) + e[9]) / e[5]) * far, -far, 1)
+    const s = far / plane.dot(q)
+    e[2] = -s * plane.x
+    e[6] = -s * plane.y
+    e[10] = -1 - s * plane.z
+    e[14] = -s * plane.w
+    return
+  }
+  q.set((Math.sign(plane.x) + e[8]) / e[0], (Math.sign(plane.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14])
+  const s = 2 / plane.dot(q)
+  e[2] = s * plane.x
+  e[6] = s * plane.y
+  e[10] = s * plane.z + 1
+  e[14] = s * plane.w
+}
+
+/**
  * Draw the reflected scene. Call once a frame, before the main render, with the same camera the
  * frame will be drawn from.
  */
@@ -178,6 +207,9 @@ export function renderWaterReflection(renderer: THREE.WebGLRenderer, scene: THRE
   virtualCamera.aspect = camera.aspect
   virtualCamera.zoom = camera.zoom
   virtualCamera.updateMatrixWorld()
+  // the depth the frame is drawn with: the renderer sets it on a camera's first render, and builds the matrix
+  // anew as it does, so the plane below would be lost for a frame
+  ;(virtualCamera as unknown as { _reversedDepth: boolean })._reversedDepth = camera.reversedDepth
   virtualCamera.updateProjectionMatrix()
 
   // oblique near plane: clip everything below the water line, or the seabed reflects into the sky
@@ -185,20 +217,10 @@ export function renderWaterReflection(renderer: THREE.WebGLRenderer, scene: THRE
   reflectorPlane.applyMatrix4(virtualCamera.matrixWorldInverse)
   clipPlane.set(reflectorPlane.normal.x, reflectorPlane.normal.y, reflectorPlane.normal.z, reflectorPlane.constant)
   const P = virtualCamera.projectionMatrix
-  q.x = (Math.sign(clipPlane.x) + P.elements[8]) / P.elements[0]
-  q.y = (Math.sign(clipPlane.y) + P.elements[9]) / P.elements[5]
-  q.z = -1
-  q.w = (1 + P.elements[10]) / P.elements[14]
-  clipPlane.multiplyScalar(2 / clipPlane.dot(q))
-  P.elements[2] = clipPlane.x
-  P.elements[6] = clipPlane.y
-  P.elements[10] = clipPlane.z + 1
-  P.elements[14] = clipPlane.w
+  clipNear(P, clipPlane, virtualCamera.far, virtualCamera.reversedDepth)
 
   waterReflectMatrix.value.copy(bias).multiply(P).multiply(virtualCamera.matrixWorldInverse)
 
-  const wasVisible = hide?.visible ?? false
-  if (hide) hide.visible = false
   const prevTarget = renderer.getRenderTarget()
   const prevXR = renderer.xr.enabled
   const prevShadow = renderer.shadowMap.autoUpdate
@@ -207,11 +229,10 @@ export function renderWaterReflection(renderer: THREE.WebGLRenderer, scene: THRE
   renderer.setRenderTarget(target)
   renderer.state.buffers.depth.setMask(true)
   if (renderer.autoClear === false) renderer.clear()
-  renderer.render(scene, virtualCamera)
+  unmirrored(hide, () => renderer.render(scene, virtualCamera))
   renderer.setRenderTarget(prevTarget)
   renderer.xr.enabled = prevXR
   renderer.shadowMap.autoUpdate = prevShadow
-  if (hide) hide.visible = wasVisible
 }
 
 /**
