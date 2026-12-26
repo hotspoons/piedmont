@@ -12,7 +12,7 @@
   "apps/game/src/game/world/zones.ts": "08425107115e1419",
   "apps/game/src/game/stunt/stunts.ts": "a8cff54afd675aba",
   "apps/game/src/game/traffic/trafficsets.ts": "e96f1d40aa42bd84",
-  "apps/game/src/game/vehicle/vehicles.ts": "6cd35b7361dd5edd",
+  "apps/game/src/game/vehicle/vehicles.ts": "191515d6bb66d829",
   "apps/game/src/game/session/objectives.ts": "03f5dd5ffec3612d",
   "apps/game/src/game/session/gamepolicy.ts": "381a04b696b0801f",
   "apps/game/src/editor/store/schema.ts": "89662b30d9144b8e",
