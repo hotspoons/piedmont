@@ -17,7 +17,8 @@ import { BY_ID, forestForm, SPECIES, type Species } from '../flora/catalog'
 import { MESH_SHADOW_BOX, type ImpostorSource } from '../flora/impostor'
 import { leafSheet, type LeafSheet } from '../flora/leafatlas'
 import { boxSees, bucketFor, BUCKETS, CARD, FADE_S, JITTER, lodUniforms, lodView, MESH, plantHash, publishLod, SHADOW_SWAP, shadowKeep, sphereSeen, stepFade, SWAP, swapDistance, tierFor, TIERS } from '../flora/lodmath'
-import { draw, heaviest, idFor, regionFor, type Mix } from '../flora/mix'
+import { chooseKind, STAND_N, STAND_R, standAmong, wideOf, yawOf, type Chooser } from '../flora/choose'
+import { heaviest, idFor, regionFor, type Mix } from '../flora/mix'
 import { writeRow } from '../flora/palette'
 import { leavesOn, SEASON_DAY, yearShift } from '../flora/phenology'
 import { showsCards, plantMaterials, plantUniforms, type PlantMaterials } from '../flora/plantmaterial'
@@ -59,11 +60,6 @@ interface Draw { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; fade: T
 
 /** what a caster wears in the picture, where it is never drawn: its own depth material does its work */
 const CASTER = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false })
-
-/** what an adjustment area's old leaf-kind words mean now */
-const OVERRIDE: Record<string, string[]> = { oak: ['white-oak', 'red-oak'], ash: ['red-maple', 'sweetgum'], aspen: ['tulip-poplar', 'aspen'], pine: ['loblolly-pine', 'virginia-pine', 'spruce'] }
-/** below this a hardwood species is a young tree, and half of them are understorey species instead */
-const SMALL_H = 8
 
 /** one tree that stands, or is about to stand, as a mesh */
 interface Cand {
@@ -165,6 +161,7 @@ export class NearTrees {
       this.variants.push(v)
       await b.tick()
     }
+    this.choice = null
     this.setDay(this.day)
     b.finish()
     return this
@@ -318,48 +315,22 @@ export class NearTrees {
     return n
   }
 
+  /** the kinds and mixes a tree is drawn from, as plain data: the far woods' worker is sent the same (farwoods.ts) */
+  chooser(): Chooser {
+    this.choice ??= { kinds: this.variants.map((v) => ({ id: v.id, habit: v.habit, height: v.plant.height })), region: { forest: this.region.forest, street: this.region.street, small: this.region.small }, table: this.flora?.table() ?? null, forced: T.TREE_SPECIES >= 0 }
+    return this.choice
+  }
+  private choice: Chooser | null = null
+
   private compute(t: TreeRecord): number {
-    const u = plantHash(t.x + 31.7, t.z - 12.3), u2 = plantHash(t.z + 5.1, t.x)
-    const stand = this.crowd(t.x, t.z, 14, 7) >= 7
-    const has = (id: string) => this.variants.some((v) => v.id === id)
-    let id: string | null = null
-    if (t.kind && has(t.kind)) id = t.kind
-    if (!id && t.species) id = draw((OVERRIDE[t.species] ?? []).map((k) => [k, 1] as [string, number]), u, has)
-    if (!id && T.TREE_SPECIES < 0 && t.h < SMALL_H && u2 < 0.6) id = draw(this.region.small, u, has)
-    if (!id && this.flora) {
-      const cls = this.flora.at(t.x, -t.z)
-      if (cls?.lifeform === 'Developed' && !stand && u2 < 0.6) id = draw(this.region.street, u, has)
-      if (!id) {
-        const live = this.flora.broadleafEvergreenAt(t.x, -t.z)
-        id = draw(this.flora.mixAt(t.x, -t.z).map((s) => [idFor(s.species, live), s.weight * heightAffinity(t.h, s.species.canopy_h_m)] as [string, number]), u, has)
-      }
-    }
-    id ??= draw(stand ? this.region.forest : this.region.street, u, has) ?? this.variants[Math.floor(u * this.variants.length)]?.id ?? null
-    const want = stand && !t.kind ? 'forest' : 'open'
-    let at = this.variants.findIndex((v) => v.id === id && v.habit === want)
-    if (at < 0) at = this.variants.findIndex((v) => v.id === id)
-    return Math.max(0, at)
+    return chooseKind(t, this.crowd(t.x, t.z, STAND_R, STAND_N) >= STAND_N, this.flora?.classAt(t.x, -t.z) ?? -1, this.chooser())
   }
 
   /** 0 in the open … 1 with crowns all round it. From the measured canopy, so mesh and card agree whenever they ask */
-  standOf(t: TreeRecord): number {
-    if (!this.canopy) return 0
-    let n = 0
-    for (let k = 0; k < 10; k++) {
-      const a = k * 0.628, r = k & 1 ? 9 : 15
-      if (this.canopy(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r) > 6) n++
-    }
-    const u = Math.min(1, Math.max(0, (n - 5) / 5))
-    return u * u * (3 - 2 * u)
-  }
+  standOf(t: TreeRecord): number { return this.canopy ? standAmong(this.canopy, t.x, t.z) : 0 }
 
   /** where a tree faces and how wide it is against its height: the mesh and the card ask the same question */
-  poseOf(t: TreeRecord, v: number): { yaw: number; wide: number } {
-    const a = plantHash(t.x - 7.7, t.z + 3.9), b = plantHash(t.z - 1.3, t.x + 9.1)
-    // a tree half its species' height is not half as wide
-    const young = Math.pow(Math.min(1.6, Math.max(0.3, t.h / this.variants[v].plant.height)), -0.3)
-    return { yaw: a * Math.PI * 2, wide: (0.86 + 0.28 * b) * Math.min(1.35, Math.max(0.85, young)) }
-  }
+  poseOf(t: TreeRecord, v: number): { yaw: number; wide: number } { return { yaw: yawOf(t.x, t.z), wide: wideOf(t.x, t.z, t.h, this.variants[v].plant.height) } }
 
   /** Look round again on the next update: trees arrived, left, or a knob moved. */
   invalidate() {
@@ -370,6 +341,7 @@ export class NearTrees {
     for (const v of this.variants) { v.plant.wood.dispose(); v.plant.leaves.dispose(); v.materials.sheet.map.dispose(); v.materials.sheet.aux.dispose(); for (const m of [v.materials.leaf, v.materials.wood, v.materials.leafDepth, v.materials.woodDepth]) m.dispose() }
     this.group.clear()
     this.variants.length = 0
+    this.choice = null
     this.cands.length = 0
     this.known.clear()
     this.chosen.fill(-1)
@@ -568,15 +540,4 @@ export class NearTrees {
 /** the F6 shape knobs, over the species' own numbers */
 function shaped(f: TreeForm): TreeForm {
   return { ...f, crown: f.crown * T.TREE_CROWN_SPREAD, limbs: Math.max(1, Math.round(f.limbs * T.TREE_BRANCH_COUNT)), gnarl: f.gnarl * T.TREE_GNARLINESS, trunk: f.trunk * T.TREE_TRUNK_RADIUS, cards: Math.round(f.cards * T.TREE_LEAF_COUNT) }
-}
-
-/**
- * How well a measured canopy height matches a species' measured height in this road band. Both are
- * lidar: "a 40 m stem in a redwood mix is a redwood and an 8 m one is a tanoak" is arithmetic over
- * two measurements. A species with no measured height scores 1 and is chosen on its weight alone.
- */
-function heightAffinity(h: number, hm: number | null | undefined): number {
-  if (!hm || hm <= 0) return 1
-  const d = (h - hm) / Math.max(4, hm * 0.7)
-  return Math.exp(-d * d)
 }

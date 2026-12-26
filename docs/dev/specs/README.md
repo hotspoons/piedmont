@@ -36,6 +36,7 @@ For how things work now, read the pages in [docs/dev](../README.md) and the code
 | [PLAN-TILED-NETWORK.md](PLAN-TILED-NETWORK.md) | the tiled network: area bakes cut to tile-sets with no global spine; spine bakes keep the spine as a selector |
 | [PLAN-OVERPASS-DRAWN.md](PLAN-OVERPASS-DRAWN.md) | adding a polygon drawn in the editor to an Overpass instance: the smallest-extract pick, and why it is a snapshot |
 | [PLAN-MONOLITHS.md](PLAN-MONOLITHS.md) | what the game still loads whole, measured, and the order to break it up |
+| [PLAN-NEVER-OUTRUN.md](PLAN-NEVER-OUTRUN.md) | the world ahead at any speed: how lateness is measured, the options with their numbers, the far worker |
 | [PLAN-GRADE-SEPARATION-RENDER.md](PLAN-GRADE-SEPARATION-RENDER.md) | grade-separated crossings: the DEM, the underside, the ground |
 | [PLAN-STREET-FURNITURE.md](PLAN-STREET-FURNITURE.md) | signs, kerbs, walks, trails and rail |
 | [PLAN-PHYSICS.md](PLAN-PHYSICS.md) | Rapier in the engine and how it is wired into the world |

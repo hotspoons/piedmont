@@ -52,6 +52,8 @@ Bakes without a flora block fall back to an OSM land-use rule in the viewer.
 | `flora/impostor.ts` | far trees: each species photographed at load from eight sides and several heights as shade, normal, depth and openness, then lit in the shader by the same sun, shadows and palette as the mesh |
 | `flora/undergrowth.ts`, `understorey.ts` | shrubs, ferns, saplings, tall grass, flowers and fallen leaves, by ground class, in tiles laid out ahead of the eye |
 | `world/trees.ts` | which trees are meshes now, and the draws for them |
+| `flora/lattice.ts`, `choose.ts` | where a tree stands and which it is, from the canopy: one rule for both planters |
+| `world/farwoods.ts`, `farworld.ts`, `keepout.ts` | the woods beyond the near planter, to 6 km, laid out in a worker: one card a tree to 1.5 km, then one for four, then one for sixteen |
 | `world/streettrees.ts` | street trees from the city survey and rows guessed where there is none, kept off the kerb |
 | `world/treebudget.ts` | adapts the near-tree radius live: the cost of a wood is canopy fill, so it bounds the number of modelled trees near the eye (`TREE_ADAPT_*`) |
 | `world/groundcover.ts` | eighteen ground classes (annual grassland, chaparral, conifer duff...), each a set of multipliers on the season palette, a blade style and a floor texture |
@@ -114,7 +116,9 @@ it was 16.6. Of that the grass is some 2.8, the near trees 2.3, all shadow drawi
 `flora/viewer.ts` shows single plants, for work on their shape.
 
 Trees are planted from canopy cells (a cell of 3 m or more on a lattice, never within a few metres
-of a pavement edge). Trunks collide (`PHYS_TREES`), queued nearest first so a replant does not
+of a pavement edge). Two planters do it by the same rule: the careful one (`world/props.ts`), which knows the
+roads and houses as they are drawn, to `TREE_FINE_M`, and the far one in a worker, which is told of them. A tile of the far
+one goes out of the picture when the careful one has decided all of its cells. Trunks collide (`PHYS_TREES`), queued nearest first so a replant does not
 build hundreds of colliders in one frame.
 
 **Where grass grows** is one rule in the ground's own shader (`swardSpot` in `flora/undergrowth.ts`): it

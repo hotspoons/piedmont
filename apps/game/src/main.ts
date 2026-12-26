@@ -1407,6 +1407,8 @@ async function loadSite(slug: string) {
   const focus = stanceCar && Number.isFinite(stanceCar[0]) && Number.isFinite(stanceCar[2])
     ? { x: stanceCar[0], z: stanceCar[2] }
     : startPt ? { x: startPt.at[0], z: -startPt.at[1] } : null
+  // `?knobs=FAR_WORLD:0,TREE_FINE_M:400`: tuning knobs for this page only, set before the world is built, for those that are read once
+  for (const kv of url.param('knobs')?.split(',') ?? []) { const [name, v] = kv.split(':'); if (!tuneUI.access.forPage(name, Number(v))) console.warn(`no such knob: ${kv}`) }
   site = await buildSite(manifest, status, LITE, renderer, scene.fog as THREE.FogExp2, season, style, focus ? { focus } : {})
   // Built AFTER the site and awaited, because it is bound to `site.groundAt` and because the first
   // thing it does is a 4.3 MB dynamic import. A failure here must not take the world with it: a
