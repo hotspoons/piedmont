@@ -61,7 +61,7 @@ export class Person {
       tube([[0, 0.47, 0, 0.055], [0.01, 0.58, 0, 0.05]], { colour: SKIN }),
     ])
     const helmet = look.helmet === undefined ? null : look.helmet
-    this.head = joint(this.spine, [0.01, 0.58, 0], helmet === null
+    this.head = joint(this.spine, [0.01, 0.55, 0], helmet === null
       ? [
           ball([0.015, 0.1, 0], 0.098, 0.125, 0.08, SKIN),
           ball([-0.012, 0.135, 0], 0.1, 0.105, 0.088, HAIR),
