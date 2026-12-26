@@ -1631,6 +1631,8 @@ async function loadSite(slug: string) {
      *
      * So the app exposes its own draw, and probes use it instead of reaching for the renderer.
      */
+    /** what the last frame's processor time went on, by section */
+    get framePerf() { return framePerf },
     drawFrame: (cam?: THREE.Camera) => {
       if (!composer) return renderer.render(scene, cam ?? camera)
       // a probe that points its own camera somewhere (the sky, a junction) has to point the

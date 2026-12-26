@@ -214,6 +214,7 @@ export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
     const move = T.CAR_PROBE_MOVE > 0 ? T.CAR_PROBE_MOVE : Infinity
     due = due || performance.now() - capturedAt >= refreshMs || origin.distanceTo(at) >= move
   }
+  set.tick(groundAt)
   if (nextFace < 0 || jumped) {
     if (!due) return
     // the camera stands where the car is now, for all six faces

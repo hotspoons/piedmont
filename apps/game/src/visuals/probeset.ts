@@ -17,12 +17,19 @@ const OUT = new Set(['terrain', 'terrain:tiles', 'horizon', 'grass', 'blades', '
 const SMALL = new Set(['furniture', 'parked-cars', 'streetkit', 'roadside', 'signals', 'stopbars', 'markers', 'spine', 'barriers', 'power', 'rocks', 'sidewalks', 'road'])
 
 const SHEET_N = 24
+/** rows of the sheet measured a frame: a height costs some 30 microseconds, a row most of a millisecond */
+const ROWS_A_FRAME = 1
 const sheetMaterial = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.085, 0.095, 0.05), roughness: 1, metalness: 0 })
 
 export class ProbeSet {
   readonly sheet: THREE.Mesh
   private hidden: THREE.Object3D[] = []
   private readonly at = new THREE.Vector3(Infinity, 0, 0)
+  /** the sheet being measured: where, how far out, its next row (-1: none), its corners so far */
+  private readonly next = new THREE.Vector3()
+  private reach = 0
+  private row = -1
+  private readonly pending = new Float32Array((SHEET_N + 1) ** 2 * 3)
   private readonly ball = new THREE.Sphere()
 
   constructor() {
@@ -38,7 +45,15 @@ export class ProbeSet {
   gather(root: THREE.Object3D, at: THREE.Vector3, near: number, far: number, groundAt: (x: number, z: number) => number | null): void {
     this.hidden.length = 0
     this.walk(root, at, near, false)
-    if (this.at.distanceTo(at) > far * 0.1) this.lay(at, far, groundAt)
+    // the ground goes on under the last capture's feet while the next is measured. Only a jump, with nothing
+    // to stand on, measures it all at once: thousands of heights in one frame was a hitch every 40 m driven
+    if (this.at.distanceTo(at) > far * 0.5) { this.begin(at, far); while (this.row >= 0) this.measure(groundAt) }
+    else if (this.row < 0 && this.at.distanceTo(at) > far * 0.1) this.begin(at, far)
+  }
+
+  /** A few rows of the ground under way, once a frame; free when there are none. */
+  tick(groundAt: (x: number, z: number) => number | null): void {
+    for (let k = 0; k < ROWS_A_FRAME && this.row >= 0; k++) this.measure(groundAt)
   }
 
   private walk(o: THREE.Object3D, at: THREE.Vector3, near: number, small: boolean): void {
@@ -58,16 +73,27 @@ export class ProbeSet {
     for (const c of o.children) this.walk(c, at, near, small)
   }
 
-  /** the coarse ground, a little under the real one so a road never sinks into it; finer toward the middle */
-  private lay(at: THREE.Vector3, far: number, groundAt: (x: number, z: number) => number | null): void {
+  private begin(at: THREE.Vector3, far: number): void {
+    this.next.copy(at)
+    this.reach = far
+    this.row = 0
+  }
+
+  /** the coarse ground, a little under the real one so a road never sinks into it; finer toward the middle. One row of it */
+  private measure(groundAt: (x: number, z: number) => number | null): void {
+    const n = SHEET_N + 1, at = this.next, far = this.reach, j = this.row
+    const v = (j / SHEET_N) * 2 - 1, z = at.z + Math.sign(v) * v * v * far
+    for (let i = 0; i < n; i++) {
+      const u = (i / SHEET_N) * 2 - 1, x = at.x + Math.sign(u) * u * u * far, k = (j * n + i) * 3
+      this.pending[k] = x
+      this.pending[k + 1] = (groundAt(x, z) ?? at.y - 1.5) - 0.35
+      this.pending[k + 2] = z
+    }
+    if (++this.row < n) return
+    this.row = -1
     this.at.copy(at)
     const p = this.sheet.geometry.attributes.position as THREE.BufferAttribute
-    const n = SHEET_N + 1
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const u = (i / SHEET_N) * 2 - 1, v = (j / SHEET_N) * 2 - 1
-      const x = at.x + Math.sign(u) * u * u * far, z = at.z + Math.sign(v) * v * v * far
-      p.setXYZ(j * n + i, x, (groundAt(x, z) ?? at.y - 1.5) - 0.35, z)
-    }
+    ;(p.array as Float32Array).set(this.pending)
     p.needsUpdate = true
     this.sheet.geometry.computeVertexNormals()
   }
