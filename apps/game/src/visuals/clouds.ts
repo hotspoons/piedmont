@@ -24,7 +24,7 @@ import * as THREE from 'three'
 import { FAR_PLANE_GLSL } from '@apex/engine/render/depth'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import { sceneSize } from './scenesize'
-import { drift, type Air, type CloudKind } from '../weather/state'
+import { windAt, type Air, type Cell, type CloudLayer } from '../weather/state'
 import { LOW_SUN, SHADE_HALF, cloudShade, cloudShadeUniforms } from './csm'
 import { DETAIL_M, DETAIL_N, FIELD_M, FIELD_N, SHAPE_M, SHAPE_N } from '../weather/noise'
 
@@ -69,6 +69,13 @@ precision highp sampler3D;
 uniform sampler3D tShape;
 uniform sampler3D tDetail;
 uniform sampler2D tField;
+#define FIELD ${FIELD_M.toFixed(1)}
+uniform sampler2D tStorm;    // the cells: how much tower, its top / 18 km, how much anvil, rain
+uniform vec4 uStormAt;     // xz of its middle, 1 / metres across, 1 when there are any
+uniform vec4 uStorm;       // lowest base and highest top
+uniform float uBroken;     // of the sheet: 0 even, 1 cells
+uniform vec4 uMid;         // as uHeap, a deck too thin to march
+uniform vec4 uMidAt;       // xz the air there has moved, broken
 uniform vec4 uHeap;        // base, top (m above uGround), cover, extinction (1/m)
 uniform vec4 uSheet;
 uniform float uGround;
@@ -77,31 +84,66 @@ uniform float uRise;       // metres the lumps have climbed through the cloud
 #define EARTH2 1.27e7
 #define REACH 65000.0
 
+// how tall the heap at the last body() stands, metres
+float bodyTall;
+
 // p.xz in the world, p.y metres above the ground. What stands here before the edges are cut, each 0 at
-// the rim and 1 in the core, over hundreds of metres: x the heap, y the sheet, z how far up the heap
-vec3 body( vec3 p ) {
+// the rim and 1 in the core, over hundreds of metres: x the heap or the tower, y the sheet, z how far up the
+// heap, w the anvil
+vec4 body( vec3 p ) {
 	vec2 a = p.xz - uWind;
-	vec2 f = textureLod( tField, a / ${FIELD_M.toFixed(1)}, 0.0 ).rg;
-	vec3 b = vec3( 0.0 );
-	if ( uHeap.z > 0.0 && p.y > uHeap.x && p.y < uHeap.y ) {
+	vec4 b = vec4( 0.0 );
+	bodyTall = 1000.0;
+	bool heaped = uHeap.z > 0.0 && p.y > uHeap.x && p.y < uHeap.y, sheeted = uSheet.z > 0.0 && p.y > uSheet.x && p.y < uSheet.y;
+	vec2 f = heaped || sheeted ? textureLod( tField, a / FIELD, 0.0 ).rg : vec2( 0.0 );
+	if ( heaped ) {
 		float k = ( f.x - 1.0 + uHeap.z ) / uHeap.z;
 		if ( k > 0.0 ) {
 			// the middle of a big one stands tallest, and it is several towers, each at its own height:
-			// the same map again, five times smaller
-			float tower = textureLod( tField, a * 5.0 / ${FIELD_M.toFixed(1)} + 0.37, 0.0 ).r;
-			float tall = ( uHeap.y - uHeap.x ) * mix( 0.14, 1.0, k ) * mix( 0.62, 1.0, tower );
-			float up = p.y - uHeap.x, z = up / tall;
+			// the same map again at half the size. (Any smaller and they are thinner than they are tall, and the
+			// cloud hangs in curtains)
+			float tower = textureLod( tField, a * 2.0 / FIELD + 0.37, 0.0 ).r;
+			bodyTall = ( uHeap.y - uHeap.x ) * mix( 0.14, 1.0, k ) * mix( 0.62, 1.0, tower );
+			float up = p.y - uHeap.x, z = up / bodyTall;
 			// near flat underneath, round on top
 			b.x = smoothstep( 0.0, 1.0, k ) * clamp( 1.0 - z * z, 0.0, 1.0 ) * smoothstep( -10.0, 140.0, up );
 			b.z = clamp( z, 0.0, 1.0 );
 		}
 	}
-	if ( uSheet.z > 0.0 && p.y > uSheet.x && p.y < uSheet.y ) {
-		// eight oktas leave no hole, even where the map is lowest
+	if ( sheeted ) {
+		// eight oktas leave no hole, even where the map is lowest. A broken one is cells a mile or so across,
+		// thick in the middle and thin or open between
+		float cell = uBroken > 0.0 ? textureLod( tField, a * 2.0 / FIELD + 0.13, 0.0 ).r : 0.5;
 		float k = ( f.y - 1.0 + uSheet.z ) / mix( 0.45, 0.25, uSheet.z ) + 0.6 * smoothstep( 0.9, 1.0, uSheet.z );
+		k = mix( k, ( f.y * 0.45 + cell * 0.55 - 0.8 + uSheet.z * 0.9 ) / 0.34, uBroken );
 		// its floor and its roof wander by a sixth of its depth
-		float z = ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x ) + ( f.x - 0.5 ) * 0.3;
+		float z = ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x ) + ( f.x - 0.5 ) * 0.3 + ( cell - 0.5 ) * 0.3 * uBroken;
 		b.y = clamp( k, 0.0, 1.0 ) * smoothstep( 0.0, 0.45, z ) * smoothstep( 1.0, 0.65, z );
+	}
+	if ( uStormAt.w > 0.5 && p.y > uStorm.x && p.y < uStorm.y ) {
+		// The map has plain ovals: their outline is pushed about, and differently at each height, or a storm's
+		// walls would stand like a building's. By smooth noise only; a push with detail finer than itself
+		// hangs in threads
+		vec3 q = vec3( a.x, p.y, a.y );
+		vec2 push = ( textureLod( tDetail, q / 24000.0 + 0.3, 0.0 ).gb - 0.5 ) * 4600.0;
+		q.y -= uRise;
+		push += ( textureLod( tDetail, q / 9600.0, 0.0 ).gb - 0.5 ) * 3000.0;
+		push += ( textureLod( tDetail, q / 3200.0, 0.0 ).gb - 0.5 ) * 1000.0;
+		vec4 s = textureLod( tStorm, ( p.xz + push - uStormAt.xy ) * uStormAt.z + 0.5, 0.0 );
+		float top = s.g * 18000.0;
+		if ( s.r > 0.004 ) {
+			// several turrets, the middle one highest; and it leans in as it climbs
+			float turret = textureLod( tField, a / FIELD + 0.61, 0.0 ).g;
+			float tall = max( ( top - uStorm.x ) * mix( 0.45, 1.0, smoothstep( 0.0, 0.6, s.r ) ) * mix( 0.82, 1.08, turret ), 300.0 );
+			float up = p.y - uStorm.x, z = up / tall;
+			float v = smoothstep( 0.0, 0.42, s.r - 0.1 * z ) * clamp( 1.0 - pow( z, 6.0 ), 0.0, 1.0 ) * smoothstep( -10.0, 140.0, up );
+			if ( v > b.x ) { b.x = v; b.z = clamp( z, 0.0, 1.0 ); bodyTall = tall; }
+		}
+		if ( s.b > 0.004 ) {
+			// air that can rise no farther runs out flat: thick over the tower, a thin sheet at its far end
+			float deep = 900.0 + 2000.0 * s.b, z = ( p.y - top + deep ) / deep;
+			b.w = smoothstep( 0.0, 0.5, s.b ) * smoothstep( 0.0, 0.5, z ) * smoothstep( 1.0, 0.8, z );
+		}
 	}
 	return b;
 }
@@ -109,12 +151,14 @@ vec3 body( vec3 p ) {
 // Light lost a metre. The noise does not cut a shape out of the body, it is taken FROM it, and what is
 // left is squared: a rim comes in over a hundred metres or two, from nothing, and the sky shows through it.
 // look 0 for the light's own steps, 1 with the small lumps, 2 with the smallest
-float density( vec3 p, vec3 b, int look ) {
+float density( vec3 p, vec4 b, int look ) {
 	vec3 q = vec3( p.x - uWind.x, p.y - uRise, p.z - uWind.y );
 	// high up it boils in lumps; low down and at the rim it is drawn out into rags
 	float lumpy = smoothstep( 0.05, 0.4, b.z );
 	if ( look > 0 ) q += ( textureLod( tDetail, q / ${(DETAIL_M * 4).toFixed(1)}, 0.0 ).gba * 2.0 - 1.0 ) * mix( 130.0, 60.0, lumpy );
 	float n = 1.0 - textureLod( tShape, q / ${SHAPE_M.toFixed(1)}, 0.0 ).r;
+	// a storm's lumps are the size of a whole fair-weather cloud
+	if ( bodyTall > 2500.0 || b.w > 0.0 ) n = mix( n, 1.0 - textureLod( tShape, q / ${(SHAPE_M * 3).toFixed(1)}, 0.0 ).r, 0.62 );
 	float m = 0.5;
 	if ( look > 0 ) {
 		m = textureLod( tDetail, q / ${DETAIL_M.toFixed(1)}, 0.0 ).r;
@@ -133,12 +177,34 @@ float density( vec3 p, vec3 b, int look ) {
 		float d = clamp( ( b.y - cut ) / max( 1.0 - cut, 0.15 ), 0.0, 1.0 );
 		s += uSheet.w * d;
 	}
+	if ( b.w > 0.0 ) {
+		// ice, drawn out by the wind up there: fibres, and no lumps
+		float cut = n * 0.4 + m * 0.18;
+		s += 0.007 * smoothstep( cut, cut + 0.75, b.w );
+	}
 	return s;
+}
+`
+
+/** the thin decks: how much of one there is at a place, 0 to 1 */
+const DECKS = /* glsl */ `
+// altocumulus in rows of small lumps, or an even altostratus
+float midDeck( vec2 at ) {
+	vec2 a = at - uMidAt.xy;
+	float f = textureLod( tField, a / FIELD + 0.29, 0.0 ).g;
+	float k = clamp( ( f - 1.0 + uMid.z ) / 0.3 + 0.8 * smoothstep( 0.85, 1.0, uMid.z ), 0.0, 1.0 );
+	if ( k <= 0.0 ) return 0.0;
+	float n = textureLod( tShape, vec3( a / 3000.0, 0.31 ).xzy, 0.0 ).r * 0.62 + textureLod( tShape, vec3( a.yx / 1200.0, 0.72 ).xzy, 0.0 ).r * 0.38;
+	return mix( k, smoothstep( 0.62 - 0.3 * k, 1.02 - 0.3 * k, n ) * smoothstep( 0.0, 0.5, k ), uMidAt.z );
 }
 `
 
 const TRACE = /* glsl */ `
 ${SHAPES}
+${DECKS}
+uniform vec4 uHigh;        // cirrus, as uMid
+uniform vec4 uHighAt;      // how far its streaks have moved, in their own map; broken
+uniform vec2 uHighWay;     // the way they run
 uniform vec3 uEye;
 #ifdef PANORAMA
 varying vec2 vUv;
@@ -173,8 +239,55 @@ vec3 skyAt( vec3 d ) {
 	return mix( painted, textureLod( uTable, ( at * vec2( 47.0, 31.0 ) + 0.5 ) / vec2( 48.0, 32.0 ), 0.0 ).rgb, uTableMix );
 }
 
+// one deck in front of whatever comes after it
+#define LAY( c, at, now ) if ( at < now ) { light += c.rgb * through; sumT += at * c.a * through; sumW += c.a * through; if ( start < 0.0 && c.a > 0.02 ) start = at; through *= 1.0 - c.a; at = 1e9; }
+
 // scattering toward the eye against that of a cloud that scatters evenly (1)
 float lobe( float c, float g ) { return ( 1.0 - g * g ) / pow( 1.0 + g * g - 2.0 * g * c, 1.5 ); }
+
+// streaks of falling ice, combed by the wind; or an even milk over the sky
+float highDeck( vec2 at ) {
+	vec2 a = vec2( dot( at, uHighWay ), dot( at, vec2( -uHighWay.y, uHighWay.x ) ) );
+	float patches = textureLod( tField, a / 97000.0 + 0.7, 0.0 ).g;
+	vec2 q = a / vec2( 60000.0, 21000.0 ) - uHighAt.xy;
+	q.y += 0.05 * textureLod( tField, q * vec2( 2.0, 1.0 ), 0.0 ).g;
+	float f = textureLod( tField, q, 0.0 ).g * 0.5 + textureLod( tField, q * vec2( 2.0, 5.0 ) + 0.4, 0.0 ).g * 0.32 + textureLod( tField, q * vec2( 6.0, 17.0 ) + 0.1, 0.0 ).g * 0.18;
+	float open = 1.0 - uHigh.z;
+	float streak = smoothstep( open * 0.75 + 0.12, open * 0.75 + 0.62, f * 0.75 + patches * 0.3 );
+	return mix( uHigh.z * ( 0.45 + 0.4 * f ), streak * smoothstep( 0.0, 0.1, uHigh.z ), uHighAt.z );
+}
+
+// how far along the ray it is at this height, or -1
+float crossing( float y0, float up, float h2, float h ) {
+	float c = y0 - h, q = up * up - 4.0 * h2 * c;
+	if ( q < 0.0 ) return -1.0;
+	return c < 0.0 ? -2.0 * c / max( up + sqrt( q ), 1e-7 ) : up < 0.0 ? 2.0 * c / ( -up + sqrt( q ) ) : -1.0;
+}
+
+// one thin deck, where the ray goes through it: its light, already dimmed, and what it hides; and how far off.
+// The stretch inside is measured from the eye, so an eye that climbs through it goes in and out softly
+vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, out float at ) {
+	at = 1e9;
+	float ta = crossing( y0, d.y, h2, k.x ), tb = crossing( y0, d.y, h2, k.y );
+	if ( y0 > k.x && y0 < k.y ) ta = 0.0;
+	if ( ta < 0.0 && tb < 0.0 ) return vec4( 0.0 );
+	if ( ta < 0.0 ) ta = tb + 3000.0;
+	if ( tb < 0.0 ) tb = ta + 3000.0;
+	float from = min( ta, tb ), len = min( abs( tb - ta ), ( k.y - k.x ) * 7.0 );
+	if ( from > REACH * 1.6 ) return vec4( 0.0 );
+	at = from + len * 0.5;
+	vec2 p = uEye.xz + d.xz * at;
+	float m = ice ? highDeck( p ) : midDeck( p );
+	if ( m <= 0.002 ) return vec4( 0.0 );
+	float deep = ( k.y - k.x ) * k.w, sunward = m;
+	if ( ! ice ) sunward = midDeck( p + uLightDir.xz * 260.0 );
+	float tau = k.w * len * m;
+	vec4 e = exp( - ( 0.35 * tau + 0.8 * deep * sunward / max( uLightDir.y, 0.15 ) ) * vec4( 1.0, 0.45, 0.2, 0.08 ) );
+	float hide = 1.0 - exp( -tau );
+	// the last of it before it would end goes out
+	hide *= 1.0 - smoothstep( REACH, REACH * 1.6, from );
+	return vec4( ( uSun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * hide, hide );
+}
 
 void main() {
 	gl_FragColor = vec4( 0.0 );
@@ -191,23 +304,30 @@ void main() {
 	float lo = 1e9, hi = -1e9;
 	if ( uHeap.z > 0.0 ) { lo = uHeap.x; hi = uHeap.y; }
 	if ( uSheet.z > 0.0 ) { lo = min( lo, uSheet.x ); hi = max( hi, uSheet.y ); }
-	if ( hi <= lo ) return;
+	float lowTop = hi;         // above it only storms stand
+	if ( uStormAt.w > 0.5 ) { lo = min( lo, uStorm.x ); hi = max( hi, uStorm.y ); }
+	bool marched = hi > lo;
 	// the earth falls away: height along the ray is y + d.y t + h2 t^2
 	float y0 = uEye.y - uGround, h2 = dot( d.xz, d.xz ) / EARTH2;
 	float t0 = 0.0, t1 = REACH;
-	{
+	if ( marched ) {
 		float c = y0 - hi, q = d.y * d.y - 4.0 * h2 * c;
 		if ( c < 0.0 ) t1 = min( t1, -2.0 * c / max( d.y + sqrt( q ), 1e-7 ) );
-		else { if ( q <= 0.0 || d.y >= 0.0 ) return; t0 = 2.0 * c / ( -d.y + sqrt( q ) ); }
+		else if ( q <= 0.0 || d.y >= 0.0 ) marched = false;
+		else { t0 = 2.0 * c / ( -d.y + sqrt( q ) ); }
 		c = y0 - lo; q = d.y * d.y - 4.0 * h2 * c;
 		if ( c < 0.0 ) t0 = -2.0 * c / max( d.y + sqrt( q ), 1e-7 );
 		else if ( d.y < 0.0 && q > 0.0 ) t1 = min( t1, 2.0 * c / ( -d.y + sqrt( q ) ) );
 	}
-	if ( t0 >= t1 || t0 > REACH ) return;
+	if ( t0 >= t1 || t0 > REACH ) marched = false;
+	if ( ! marched ) t0 = t1 = 0.0;
 
 	// each step a fixed share longer than the last, so that uSteps of them would end at t1: metres by the
 	// eye, hundreds of metres at the horizon. Longer through clear air, shorter in cloud
-	float grow = pow( ( t1 + 400.0 ) / ( t0 + 400.0 ), 1.0 / float( uSteps ) ) - 1.0;
+	// (measured to where the low cloud ends: a storm above it is all big shapes, and has its own stride)
+	float t2 = t1;
+	if ( uStormAt.w > 0.5 && lowTop > 0.0 && y0 < lowTop ) { t2 = crossing( y0, d.y, h2, lowTop ); t2 = clamp( t2 < 0.0 ? t1 : t2, min( t0 + 3000.0, t1 ), t1 ); }
+	float grow = pow( ( t2 + 400.0 ) / ( t0 + 400.0 ), 1.0 / float( uSteps ) ) - 1.0;
 	float dither = fract( ign( gl_FragCoord.xy ) + uFrame * 0.61803399 );
 	float t = t0 + ( t0 + 400.0 ) * grow * dither;
 
@@ -222,16 +342,34 @@ void main() {
 	turns.w = 0.2;
 	turns *= 0.5;
 	vec3 light = vec3( 0.0 );
+	// the thin decks are worked out once, and laid in when the march has come that far
+	float midT = 1e9, highT = 1e9;
+	vec4 mid = uMid.z > 0.0 ? deck( uMid, false, d, y0, h2, turns, midT ) : vec4( 0.0 );
+	vec4 high = uHigh.z > 0.0 ? deck( uHigh, true, d, y0, h2, turns, highT ) : vec4( 0.0 );
 	float through = 1.0, sumT = 0.0, sumW = 0.0, start = -1.0, tau = 0.0;
 	int found = 0;
-	int most = uSteps + uSteps / 2;
-	for ( int i = 0; i < 200; i ++ ) {
+	int most = uStormAt.w > 0.5 ? uSteps * 2 : uSteps + uSteps / 2;
+	float leapt = 0.0;
+	int creep = 0;
+	for ( int i = 0; i < 220; i ++ ) {
 		if ( i >= most || t >= t1 ) break;
+		LAY( mid, midT, t )
+		LAY( high, highT, t )
 		float dt = ( t + 400.0 ) * grow;
 		vec3 p = uEye + d * t;
 		p.y = y0 + d.y * t + h2 * t * t;
-		vec3 b = body( p );
-		if ( b.x + b.y <= 0.0 ) { t += dt * 1.8; continue; }
+		bool aloft = p.y > lowTop;
+		if ( aloft ) dt = max( dt, 160.0 + t * 0.011 );
+		vec4 b = body( p );
+		if ( b.x + b.y + b.w <= 0.0 ) {
+			if ( creep > 0 ) { creep --; t += dt * 0.5; continue; }
+			leapt = aloft ? dt * 1.9 : 0.0;
+			t += dt * 1.8;
+			continue;
+		}
+		// a long stride that ends in a storm may have gone past its edge
+		if ( leapt > 0.0 ) { t -= leapt * 0.7; leapt = 0.0; creep = 4; continue; }
+		float tall = bodyTall;
 		dt *= 0.6;
 		float s = density( p, b, t < 5000.0 ? 2 : t < 25000.0 ? 1 : 0 );
 		if ( s > 1e-5 ) {
@@ -243,21 +381,26 @@ void main() {
 			for ( int k = 0; k < 8; k ++ ) {
 				if ( k >= uLightSteps || ( found & 1 ) == 0 || tau > 14.0 ) break;
 				vec3 l = p + uLightDir * ( u + du * dither );
-				vec3 lb = body( l );
-				if ( lb.x + lb.y > 0.0 ) tau += density( l, lb, 0 ) * du;
+				vec4 lb = body( l );
+				if ( lb.x + lb.y + lb.w > 0.0 ) tau += density( l, lb, 0 ) * du;
 				u += du; du *= 2.0;
 			}
 			// a low sun comes the long way through a sheet, farther than those steps reach
 			if ( ( found & 1 ) == 1 && b.y > 0.0 ) tau += 0.5 * uSheet.w * uSheet.z * max( 0.0, uSheet.y - p.y - uLightDir.y * u ) / max( uLightDir.y, 0.05 );
-			vec4 e = exp( -tau * vec4( 1.0, 0.45, 0.2, 0.08 ) );
+			// and through what a tower has above that: in its middle only, its flanks are lit from the side
+			float core = smoothstep( 0.72, 1.0, b.x );
+			float over = b.x > b.y && tall > 2500.0 ? 0.12 * core * uHeap.w * max( 0.0, tall * ( 1.0 - b.z ) - 900.0 ) : 0.0;
+			vec4 e = exp( -( tau + over ) * vec4( 1.0, 0.45, 0.2, 0.08 ) );
 			// light has not yet come round from the sides at a thin edge facing it (Schneider's "powder")
 			float powder = 1.0 - 0.22 * exp( -tau * 2.0 - s * 90.0 ) * clamp( 0.5 - cosSun, 0.0, 1.0 );
-			bool heaped = b.x >= b.y;
-			float up = heaped ? b.z : ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x );
+			bool heaped = b.x + b.w >= b.y;
+			float up = heaped ? max( b.z, min( 1.0, b.w * 2.0 ) ) : ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x );
 			// the sky's light comes from above and the sides and dies away inward; the ground's from below
 			float inside = clamp( s / max( heaped ? uHeap.w : uSheet.w, 1e-5 ), 0.0, 1.0 );
+			// kilometres of storm overhead leave its base nearly black
+			float gloom = heaped ? mix( 1.0, 0.14 + 0.86 * up, smoothstep( 2000.0, 7000.0, tall ) * core ) : 1.0;
 			vec3 c = uSun * dot( turns, e ) * powder
-				+ uSky * mix( 0.45, 1.25, up ) * mix( 1.1, 0.5, inside )
+				+ uSky * mix( 0.45, 1.25, up ) * mix( 1.1, 0.5, inside ) * gloom
 				+ uBounce * ( 1.0 - up ) * 0.5;
 			float keep = exp( -s * dt );
 			float w = through * ( 1.0 - keep );
@@ -269,12 +412,16 @@ void main() {
 		}
 		t += dt;
 	}
+	LAY( mid, midT, 1e8 )
+	LAY( high, highT, 1e8 )
 	if ( sumW < 1e-4 ) return;
 	float mean = sumT / sumW;
 	float hide = 1.0 - through;
 	light *= hide / sumW;
 	// the last of it before the edge of what is drawn goes into the horizon
-	float air = 1.0 - exp( -mean / ( uAirKm * 1000.0 ) );
+	// (the haze lies low: a ray that climbs is soon out of it)
+	float climb = max( abs( d.y ) * mean / 3000.0, 0.01 );
+	float air = 1.0 - exp( -mean * ( 1.0 - exp( -climb ) ) / climb / ( uAirKm * 1000.0 ) );
 	air = max( air, smoothstep( REACH * 0.6, REACH * 0.95, mean ) );
 	light = mix( light, skyAt( d ) * hide, air );
 	gl_FragColor = vec4( light, hide );
@@ -290,6 +437,7 @@ void main() {
  */
 const SHADE = /* glsl */ `
 ${SHAPES}
+${DECKS}
 uniform vec3 uLightDir;
 uniform vec4 uShadeAt;     // xz of the middle, -, metres at half way out
 varying vec2 vUv;
@@ -301,16 +449,32 @@ void main() {
 	float lo = 1e9, hi = -1e9;
 	if ( uHeap.z > 0.0 ) { lo = uHeap.x; hi = uHeap.y; }
 	if ( uSheet.z > 0.0 ) { lo = min( lo, uSheet.x ); hi = max( hi, uSheet.y ); }
-	gl_FragColor = vec4( 1.0, 0.0, 0.0, 1.0 );
-	if ( hi <= lo ) return;
 	float tau = 0.0, high = 0.0, dy = ( hi - lo ) / 12.0;
+	if ( uMid.z > 0.0 ) {
+		float s = midDeck( at + l.xz / l.y * uMid.x ) * uMid.w * ( uMid.y - uMid.x );
+		tau += s; high += s * uMid.x;
+	}
 	for ( int i = 0; i < 12; i ++ ) {
+		if ( hi <= lo ) break;
 		float y = lo + ( float( i ) + 0.5 ) * dy;
 		vec3 p = vec3( at.x + l.x / l.y * y, y, at.y + l.z / l.y * y );
-		vec3 b = body( p );
+		vec4 b = body( p );
 		if ( b.x + b.y <= 0.0 ) continue;
 		float s = density( p, b, 0 ) * dy / l.y;
 		tau += s; high += s * y;
+	}
+	// the storms, over what they add above the low cloud
+	if ( uStormAt.w > 0.5 ) {
+		float from = max( hi, uStorm.x );
+		dy = ( uStorm.y - from ) / 8.0;
+		for ( int i = 0; i < 8; i ++ ) {
+			float y = from + ( float( i ) + 0.5 ) * dy;
+			vec3 p = vec3( at.x + l.x / l.y * y, y, at.y + l.z / l.y * y );
+			vec4 b = body( p );
+			if ( b.x + b.w <= 0.0 ) continue;
+			float s = density( p, b, 0 ) * dy / l.y;
+			tau += s; high += s * y;
+		}
 	}
 	// what cloud scatters it throws mostly onward: the light under a thin one is still the sun's
 	gl_FragColor = vec4( exp( -0.6 * tau ), high / max( tau, 1e-4 ) * 0.001, 0.0, 1.0 );
@@ -403,6 +567,8 @@ void main() {
 
 const target = (count: number) => new THREE.WebGLRenderTarget(4, 4, { count, type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
 const plain = (o: THREE.ShaderMaterialParameters) => new THREE.ShaderMaterial({ vertexShader: VERT, depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...o })
+/** the map of the storms: texels and metres a side */
+const STORM_N = 256, STORM_M = 160_000
 /** the panorama's size, and how many frames it takes to go round */
 const PANO_W = 256, PANO_H = 96, STRIPS = 8
 /** which texel of the two by two each of four frames brings: opposite corners first */
@@ -423,6 +589,15 @@ export class Clouds {
     tField: { value: null as THREE.DataTexture | null },
     uHeap: { value: new THREE.Vector4() },
     uSheet: { value: new THREE.Vector4() },
+    uBroken: { value: 0 },
+    uMid: { value: new THREE.Vector4() },
+    uMidAt: { value: new THREE.Vector4() },
+    uHigh: { value: new THREE.Vector4() },
+    uHighAt: { value: new THREE.Vector4() },
+    uHighWay: { value: new THREE.Vector2() },
+    tStorm: { value: null as THREE.DataTexture | null },
+    uStormAt: { value: new THREE.Vector4(0, 0, 1 / STORM_M, 0) },
+    uStorm: { value: new THREE.Vector4() },
     uGround: { value: 0 },
     uWind: { value: new THREE.Vector2() },
     uRise: { value: 0 },
@@ -464,6 +639,9 @@ export class Clouds {
   private strip = -1
   private readonly quad: FullScreenQuad
   private readonly speed = new THREE.Vector2()
+  private readonly midSpeed = new THREE.Vector2()
+  private readonly highSpeed = new THREE.Vector2()
+  private readonly storms = new Uint8Array(STORM_N * STORM_N * 4)
   private readonly shadeWind = new THREE.Vector2()
   private readonly lastEye = new THREE.Vector3()
   private readonly lastTurn = new THREE.Matrix4()
@@ -475,6 +653,10 @@ export class Clouds {
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, sky: SkyUniforms) {
     // the farthest-and-start pair is measured, not coloured: two channels
     this.traced.textures[1].format = THREE.RGFormat
+    const storms = new THREE.DataTexture(this.storms, STORM_N, STORM_N)
+    storms.minFilter = storms.magFilter = THREE.LinearFilter
+    storms.needsUpdate = true
+    this.u.tStorm.value = storms
     this.trace = plain({ name: 'cloud-trace', uniforms: { ...this.u, uTable: sky.uTable, uTableMix: sky.uTableMix, uZenith: sky.uZenith, uHorizon: sky.uHorizon, uSunDir: sky.uSunDir }, fragmentShader: TRACE })
     this.resolve = plain({ name: 'cloud-resolve', uniforms: this.u, fragmentShader: RESOLVE })
     this.shade = plain({ name: 'cloud-shade', uniforms: this.u, fragmentShader: SHADE })
@@ -536,18 +718,67 @@ export class Clouds {
     this.worker.onerror = (e) => { console.error('clouds: no noise', e.message); this.worker?.terminate() }
   }
 
-  /** the weather over the map */
-  setAir(air: Air) {
-    const put = (kind: CloudKind, v: THREE.Vector4) => {
-      const l = air.layers.find((x) => x.kind === kind && x.cover > 0.01)
-      if (l) v.set(l.base, Math.max(l.top, l.base + 50), Math.min(1, l.cover), l.extinction)
-      else v.set(0, 0, 0, 0)
+  /** the weather round the eye */
+  setAir(air: Air, cells: Cell[] = [], x = 0, z = 0) {
+    const u = this.u
+    const put = (l: CloudLayer, v: THREE.Vector4) => {
+      if (l.cover > 0.01) v.set(l.base, Math.max(l.top, l.base + 50), Math.min(1, l.cover), l.extinction)
+      else v.set(0, 0, 0, l.extinction)
     }
-    put('cumulus', this.u.uHeap.value)
-    put('stratus', this.u.uSheet.value)
-    this.lowest = Math.min(...air.layers.map((l) => l.base), Infinity)
-    const [x, z] = drift(air)
-    this.speed.set(x, z)
+    put(air.heaps, u.uHeap.value)
+    put(air.low, u.uSheet.value)
+    put(air.mid, u.uMid.value)
+    put(air.high, u.uHigh.value)
+    u.uBroken.value = air.low.broken
+    u.uMidAt.value.z = air.mid.broken
+    u.uHighAt.value.z = air.high.broken
+    this.lowest = Math.min(...[air.heaps, air.low, air.mid, air.high].filter((l) => l.cover > 0.01).map((l) => l.base), ...cells.map((c) => c.base), Infinity)
+    this.speed.set(...windAt(air, 1200))
+    this.midSpeed.set(...windAt(air, air.mid.base))
+    this.highSpeed.set(...windAt(air, air.high.base))
+    // streaks lie along their wind. They are not swung round while anyone can see them
+    if (u.uHighWay.value.lengthSq() < 0.5 || air.high.cover < 0.02) {
+      u.uHighWay.value.copy(this.highSpeed).normalize()
+      if (u.uHighWay.value.lengthSq() < 0.5) u.uHighWay.value.set(1, 0)
+    }
+    this.setCells(cells, x, z, windAt(air, 11_000))
+  }
+
+  /** the storms, on a map of their own: towers, and anvils blown out along the wind up there */
+  private setCells(cells: Cell[], x: number, z: number, wind: [number, number]) {
+    const u = this.u, at = u.uStormAt.value
+    const some = cells.filter((c) => c.tower > 0.004 || c.anvil > 0.004)
+    at.w = some.length ? 1 : 0
+    if (!some.length) return
+    const px = STORM_M / STORM_N, N = STORM_N, map = this.storms
+    at.x = Math.round(x / px) * px
+    at.y = Math.round(z / px) * px
+    let base = Infinity, top = 0
+    map.fill(0)
+    const speed = Math.hypot(wind[0], wind[1]) || 1, wx = wind[0] / speed, wz = wind[1] / speed
+    // one dome: 1 in the middle, 0 at the rim; heights are written a little past it, or the rim would sink
+    const dome = (cx: number, cz: number, along: number, across: number, much: number, high: number, to: 0 | 2) => {
+      const R = Math.ceil((Math.max(along, across) * 1.3) / px), ox = Math.round((cx - at.x) / px + N / 2 - 0.5), oz = Math.round((cz - at.y) / px + N / 2 - 0.5)
+      for (let j = Math.max(0, oz - R); j <= Math.min(N - 1, oz + R); j++) for (let i = Math.max(0, ox - R); i <= Math.min(N - 1, ox + R); i++) {
+        const dx = (i + 0.5 - N / 2) * px + at.x - cx, dz = (j + 0.5 - N / 2) * px + at.y - cz
+        const d = ((dx * wx + dz * wz) / along) ** 2 + ((dz * wx - dx * wz) / across) ** 2
+        if (d > 1.7) continue
+        const o = (j * N + i) * 4, v = Math.round(255 * much * Math.max(0, 1 - d))
+        if (v >= Math.max(map[o], map[o + 2])) map[o + 1] = high
+        if (v > map[o + to]) map[o + to] = v
+      }
+    }
+    for (const c of some) {
+      base = Math.min(base, c.base); top = Math.max(top, c.top)
+      const high = Math.min(255, Math.round((255 * c.top) / 18_000))
+      if (c.anvil > 0.004) {
+        const off = c.radius * 1.9 * c.anvil
+        dome(c.x + wx * off, c.z + wz * off, c.radius * (1.2 + 2.8 * c.anvil), c.radius * (1.1 + 1.5 * c.anvil), c.anvil, high, 2)
+      }
+      if (c.tower > 0.004) dome(c.x, c.z, c.radius * 1.15, c.radius, c.tower, high, 0)
+    }
+    u.uStorm.value.set(base, top + 100, 0, 0)
+    u.tStorm.value!.needsUpdate = true
   }
 
   setLight(l: CloudLight) {
@@ -566,7 +797,11 @@ export class Clouds {
     this.u.uMoved.value.addScaledVector(this.speed, dt)
     w.addScaledVector(this.speed, dt)
     w.set(w.x % FIELD_M, w.y % FIELD_M)
-    this.u.uRise.value = (this.u.uRise.value + dt * 0.8) % SHAPE_M
+    const m = this.u.uMidAt.value, h = this.u.uHighAt.value, way = this.u.uHighWay.value
+    m.x = (m.x + this.midSpeed.x * dt) % FIELD_M
+    m.y = (m.y + this.midSpeed.y * dt) % FIELD_M
+    h.x = (h.x + (this.highSpeed.dot(way) * dt) / 60_000) % 1
+    this.u.uRise.value = (this.u.uRise.value + dt * 0.8) % (SHAPE_M * 3)
     this.tellShade()
   }
 

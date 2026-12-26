@@ -17,6 +17,7 @@ import { icon } from '../../ui/icons'
 import { api, type Level } from './api'
 import { assetsvc, type AssetItem, type Build } from '../../assets/assetsvc'
 import { typeOf } from '../../assets/classes'
+import { WEATHERS, WEATHER_ALSO, type WeatherChoice } from '../../weather/system'
 // PROFILES only — `profiles.ts` is pure data with no imports of its own, so the world editor does
 // not drag Rapier into its bundle to offer five strings, and there is no second copy to drift.
 import { PROFILES } from '@apex/engine/physics/profiles'
@@ -36,7 +37,6 @@ export interface StageOpts {
   onDirty: (dirty: boolean) => void
 }
 
-const WEATHERS = ['clear', 'cloud', 'overcast', 'rain', 'storm', 'wet', 'snow']
 const SEASONS = ['spring', 'summer', 'autumn', 'winter']
 
 export class StagePanel {
@@ -365,7 +365,7 @@ export class StagePanel {
       }),
       select({
         label: 'weather',
-        value: d.defaults.weather ?? 'clear',
+        value: WEATHER_ALSO[d.defaults.weather ?? ''] ?? (d.defaults.weather as WeatherChoice) ?? 'clear',
         options: WEATHERS.map((w) => ({ value: w, label: w })),
         onChange: (v) => {
           d.defaults!.weather = v

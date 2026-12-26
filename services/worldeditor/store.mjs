@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { WEATHERS } from './vocab.mjs'
 
 /**
  * The files the editor may write beside a bake. Exactly the vite middleware's list.
@@ -186,6 +187,8 @@ export class Store {
     else delete doc.look
     if (Number.isFinite(L.water_level_m)) doc.values.WATER_LEVEL_M = L.water_level_m
     else delete doc.values.WATER_LEVEL_M
+    // the weather is a knob, like the water: a world that does not say leaves whatever was tuned there
+    if (WEATHERS.includes(L.weather)) doc.values.WEATHER = WEATHERS.indexOf(L.weather)
     await this.writeAtomic(file, Buffer.from(JSON.stringify(doc, null, 1)))
     return true
   }

@@ -119,7 +119,7 @@ export interface World {
   source?: string
   created?: string
   /** the look a published world opens with */
-  look?: { style?: string; season?: string; water_level_m?: number; relief?: number }
+  look?: { style?: string; season?: string; weather?: string; water_level_m?: number; relief?: number }
   /** role -> material id. An absent role uses the viewer's default. */
   surfaces?: Partial<Record<SurfaceRole, string>>
   baked?: { slug: string; fetched: string | null; frame: { kind?: string; epsg?: number; anchor?: { lon: number; lat: number } } | null; seconds: number | null; web: boolean } | null

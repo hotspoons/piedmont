@@ -23,10 +23,17 @@
 // it is where WEATHER_GRIP_SCALE bites hardest.
 import { setSettled } from './settled'
 import * as THREE from 'three'
+import { clamp, mix, smooth } from '../weather/relations'
+import { PRESETS } from '../weather/presets'
+import { windAt, type Air, type RainKind } from '../weather/state'
+import type { WeatherChoice } from '../weather/system'
 import * as T from '../tuning'
 
-export type Weather = 'clear' | 'rain' | 'sleet' | 'snow' | 'ice'
-export const WEATHERS: Weather[] = ['clear', 'rain', 'sleet', 'snow', 'ice']
+/** what falls: each has its own particles, and its own way with the ground */
+export type Falling = 'clear' | RainKind
+/** the choice; what it means is src/weather's to say */
+export type Weather = WeatherChoice
+export { WEATHERS, WEATHER_ALSO } from '../weather/system'
 
 export interface WeatherLook {
   /**
@@ -65,13 +72,16 @@ export interface WeatherLook {
   accum: number
   /** what a tyre keeps: car.ts reads WEATHER_GRIP_SCALE, which this sets */
   grip: number
+  /** how fast what lies goes and what is wet dries, against the knobs' rates (1) */
+  thaw?: number
+  dry?: number
   /** the settled layer's colour: snow is white, ice is a grey glaze */
   accumColour: THREE.Color
 }
 
 const c = (hex: number) => new THREE.Color(hex)
 
-export const WEATHER: Record<Weather, WeatherLook> = {
+export const WEATHER: Record<Falling, WeatherLook> = {
   clear: {
     density: 0, box: 60, fall: 0, drift: 0, length: 0, width: 0, colour: c(0xffffff), opacity: 0, flutter: 0,
     fogScale: 1, skyMix: 0, skyTint: c(0xffffff), wet: 0, accum: 0, grip: 1, accumColour: c(0xffffff),
@@ -146,6 +156,41 @@ export function accumUniforms(): Record<string, THREE.IUniform> {
   }
 }
 
+/** what each kind is drawn for, so that a preset comes out as the look above and a drizzle as less of it */
+const MEANT: Record<RainKind, { rain: number; wind: number }> = Object.fromEntries((['rain', 'sleet', 'snow', 'ice'] as const).map((k) => [k, { rain: PRESETS[k].rain, wind: Math.hypot(...windAt(PRESETS[k], 10)) }])) as never
+
+export function fallingOf(air: Air): Falling {
+  return air.rain > 0.08 ? air.rainKind : 'clear'
+}
+
+/**
+ * The look of a state: the kind's own particles and settling, as much of them as falls, slanting as it blows;
+ * haze by how far one can see; the sky as grey as the cloud makes it (`grey`, relations.ts `overcast`).
+ */
+export function lookOf(air: Air, grey: number): WeatherLook {
+  const kind = fallingOf(air), of = WEATHER[kind]
+  const clear = WEATHER.clear
+  const much = kind === 'clear' ? 0 : air.rain / MEANT[kind].rain, some = clamp(much * 1.6)
+  const blow = Math.hypot(...windAt(air, 10)) / (kind === 'clear' ? 5 : MEANT[kind].wind)
+  const tint = kind === 'clear' ? GREY : of.skyTint
+  return {
+    ...of,
+    density: of.density * clamp(much ** 0.7, 0, 2.2),
+    drift: of.drift * clamp(blow, 0.2, 3),
+    opacity: of.opacity * mix(0.6, 1, some),
+    fogScale: clamp(24_000 / air.visibility, 0.5, 12),
+    skyMix: grey,
+    skyTint: tint,
+    wet: of.wet * some,
+    accum: of.accum * clamp(much * 2.5),
+    grip: mix(clear.grip, of.grip, some),
+    // on frozen ground nothing thaws, and what is wet dries by the sun
+    thaw: clamp((air.temperature + 0.5) / 6, 0, 2),
+    dry: mix(0.35, 1.4, smooth(0, 26, air.temperature)) * mix(1.2, 0.6, grey),
+  }
+}
+const GREY = c(0x9aa1a8)
+
 /**
  * What is falling.
  *
@@ -159,7 +204,7 @@ export class Precipitation {
   private mat: THREE.ShaderMaterial
   private capacity: number
   private look: WeatherLook = WEATHER.clear
-  private weather: Weather = 'clear'
+  private weather: Falling = 'clear'
   /** the settled amount, ramped toward the weather's target so snow builds instead of appearing */
   private accum = 0
   private wet = 0
@@ -285,7 +330,7 @@ export class Precipitation {
     this.followers.push(u)
   }
 
-  get current(): Weather {
+  get current(): Falling {
     return this.weather
   }
 
@@ -338,8 +383,11 @@ export class Precipitation {
     for (const u of this.followers) (u.uAccumColour.value as THREE.Color).copy(look.accumColour)
   }
 
-  set(w: Weather) {
-    const next = WEATHER[w]
+  /**
+   * What falls, and how it looks at this moment. The same kind again only moves on (the state changes a little
+   * twice a second); another kind takes a few seconds to come.
+   */
+  set(w: Falling, next: WeatherLook = WEATHER[w]) {
     if (!this.seen) {
       this.seen = true
       this.weather = w
@@ -348,7 +396,7 @@ export class Precipitation {
       this.pushLook(next)
       return
     }
-    if (this.weather === w) return
+    if (this.weather === w) { this.toLook = next; return }
     this.fromLook = this.presented()
     this.weather = w
     this.toLook = next
@@ -393,14 +441,14 @@ export class Precipitation {
     // settle and thaw on a clock, so a change of weather is a change of scene and not a cut. The
     // build is slower than the melt on purpose: snow takes a while to lie and goes quickly.
     const target = this.look.accum * T.WEATHER_ACCUM
-    const rate = target > this.accum ? T.WEATHER_SETTLE_RATE : T.WEATHER_MELT_RATE
+    const rate = target > this.accum ? T.WEATHER_SETTLE_RATE : T.WEATHER_MELT_RATE * (this.look.thaw ?? 1)
     this.accum += Math.max(-rate * dt, Math.min(rate * dt, target - this.accum))
     // WET GOES ON FASTER THAN IT COMES OFF. A road soaks in a minute of rain and stays dark and
     // reflective for many minutes after it stops (Rich, 2026-09-26: "when it is raining and a
     // short period after … so the world looks wet when it is wet"). One rate for both was why the
     // world dried the instant the rain did.
     const wetTarget = this.look.wet
-    const wetRate = wetTarget > this.wet ? T.WEATHER_WET_RATE : T.WEATHER_DRY_RATE
+    const wetRate = wetTarget > this.wet ? T.WEATHER_WET_RATE : T.WEATHER_DRY_RATE * (this.look.dry ?? 1)
     this.wet += Math.max(-wetRate * dt, Math.min(wetRate * dt, wetTarget - this.wet))
     setSettled(shown.accumColour, this.accum)
     for (const u of this.followers) {

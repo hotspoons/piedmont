@@ -26,7 +26,7 @@ function keys(file, name) {
 }
 
 test('weather, season, transport, hideable, hud parts and point kinds match the app', () => {
-  assert.deepEqual(V.WEATHERS, list('visuals/weather.ts', 'WEATHERS'))
+  assert.deepEqual(V.WEATHERS, list('weather/system.ts', 'WEATHERS'))
   assert.deepEqual(V.SEASONS, list('visuals/season.ts', 'SEASONS'))
   assert.deepEqual(V.TRANSPORT, list('game/session/program.ts', 'TRANSPORT'))
   assert.deepEqual(V.POINT_KINDS, list('game/world/points.ts', 'POINT_KINDS'))

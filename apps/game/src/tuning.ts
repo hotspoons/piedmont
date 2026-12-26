@@ -72,7 +72,7 @@ export let CROP_WIND = 1
 export let CROP_GLOW = 0
 
 // --- weather ------------------------------------------------------------------------------------
-/** -1 = clear; 0 clear, 1 rain, 2 sleet, 3 snow, 4 ice (weather.ts) */
+/** 0 clear, 1 rain, 2 sleet, 3 snow, 4 ice, 5 cloudy, 6 overcast, 7 storm, 8 simulated (visuals/weather.ts WEATHERS) */
 export let WEATHER = 0
 /** the box of falling particles that follows the camera, × the weather's own size */
 export let WEATHER_BOX = 1
@@ -1160,8 +1160,6 @@ export let SKY_MILKYWAY_CONTRAST = 0.9
 export let SKY_MILKYWAY_BLUR = 0
 /** clouds with height, marched (visuals/clouds.ts). 0 is the flat deck painted on the dome */
 export let CLOUDS = 1
-/** which hand-written sky (weather/state.ts), until the weather providers are here: 0 fair cumulus, 1 stratus, 2 both */
-export let CLOUD_SKY = 0
 /** looks along a ray through cloud, and toward the sun from each */
 export let CLOUD_STEPS = 56
 export let CLOUD_LIGHT_STEPS = 5
@@ -2228,7 +2226,7 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         collapsed: false,
         keys: [
-          tune('WEATHER', () => WEATHER, (v) => (WEATHER = v), [0, 4], 1, '0 clear 1 rain 2 sleet 3 snow 4 ice'),
+          tune('WEATHER', () => WEATHER, (v) => (WEATHER = v), [0, 8], 1, '0 clear 1 rain 2 sleet 3 snow 4 ice 5 cloudy 6 overcast 7 storm 8 simulated from the climate of the place'),
           tune('WEATHER_RATE', () => WEATHER_RATE, (v) => (WEATHER_RATE = v), [0, 4], 0.05, 'how much is falling'),
           tune('WEATHER_OPACITY', () => WEATHER_OPACITY, (v) => (WEATHER_OPACITY = v), [0, 2], 0.05),
           tune('WEATHER_WIND', () => WEATHER_WIND, (v) => (WEATHER_WIND = v), [0, 4], 0.05, 'sideways drift ×'),
@@ -2317,7 +2315,6 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SKY_MILKYWAY_CONTRAST', () => SKY_MILKYWAY_CONTRAST, (v) => (SKY_MILKYWAY_CONTRAST = v), [0.3, 1.6], 0.05, 'contrast on the band\u2019s light, hue preserved. >1 pulls the mist off the dust lanes'),
           tune('SKY_MILKYWAY_BLUR', () => SKY_MILKYWAY_BLUR, (v) => (SKY_MILKYWAY_BLUR = v), [0, 1], 0.1, 'gaussian blur on the galaxy, in texels. 0 sharp; a fraction softens the grain, 1 is a glow'),
           tune('CLOUDS', () => CLOUDS, (v) => (CLOUDS = v), [0, 1], 1, 'clouds with height. 0 is the flat deck painted on the sky'),
-          tune('CLOUD_SKY', () => CLOUD_SKY, (v) => (CLOUD_SKY = v), [0, 2], 1, '0 fair cumulus, 1 stratus, 2 both'),
           tune('CLOUD_STEPS', () => CLOUD_STEPS, (v) => (CLOUD_STEPS = v), [16, 128], 4, 'looks along a ray through cloud'),
           tune('CLOUD_LIGHT_STEPS', () => CLOUD_LIGHT_STEPS, (v) => (CLOUD_LIGHT_STEPS = v), [2, 8], 1, 'looks toward the sun from each'),
           tune('CLOUD_SCALE', () => CLOUD_SCALE, (v) => (CLOUD_SCALE = v), [0.2, 0.5], 0.05, 'the clouds\u2019 picture against the frame\u2019s size'),

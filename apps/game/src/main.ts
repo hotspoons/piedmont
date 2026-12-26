@@ -5,7 +5,8 @@ import { installSettledChunks } from './visuals/settled'
 import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
 import { CloudVeilPass, Clouds } from './visuals/clouds'
-import { TRIAL_SKIES } from './weather/state'
+import { WeatherSystem } from './weather/system'
+import { loadClimate } from './world/climate'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
 import { setSceneLight, setSceneShadow } from './visuals/scenelight'
@@ -119,7 +120,7 @@ import { rasteriseEnvelope, splatMaskUniforms } from './visuals/splatmask'
 import { Attribution } from './world/attribution'
 import { loadSiteTuning } from './world/sitetuning'
 import { TREE_BUDGET } from './world/treebudget'
-import { WEATHER, WEATHERS, type Weather } from './visuals/weather'
+import { fallingOf, lookOf, WEATHER, WEATHER_ALSO, WEATHERS, type Weather } from './visuals/weather'
 import { ViewerUI, restoreTheme, perfWanted, setPerfWanted } from './ui/viewer'
 import { TuneUI } from './ui/tune'
 import { installShellKeys, toast, status, clearStatus } from './ui/shell'
@@ -275,6 +276,10 @@ scene.add(skyDome.mesh)
 /** clouds with height, drawn from the weather's state (visuals/clouds.ts) */
 const clouds = new Clouds(scene, camera, skyDome.u)
 let cloudVeil: CloudVeilPass | null = null
+/** the weather's state over the eye, from a preset or the simulation (src/weather) */
+const weather = new WeatherSystem()
+/** how grey and how hazy it was when the sky was last worked out */
+const weatherShown = { grey: 0, visibility: 1 }
 
 let site: Site | null = null
 /** the last TRAFFIC_DENSITY the tune surface saw, so a rebuild only happens when that knob moved */
@@ -1695,6 +1700,7 @@ async function loadSite(slug: string) {
       if (cam) for (const p of composer.passes) if (p instanceof RenderPass) p.camera = camera
     },
     clouds,
+    weather,
     THREE, // probes need Raycaster/Vector3 in the page, and there is no other handle on it
     // the world's clock: probes and the console drive time of day through this
     time: {
@@ -1802,6 +1808,11 @@ async function loadSite(slug: string) {
   // (`PHYS_CAR_SOURCE`, `PHYS_PROFILE`) would otherwise keep the old value until a reload. Still
   // AFTER the panels restored this browser's values so the committed file wins, and still undoing
   // whatever the previous site's file had set.
+  {
+    const at = manifest.frame?.anchor, place = { lat: at?.lat ?? 39, lon: at?.lon ?? -77 }
+    weather.setPlace(place)
+    void loadClimate(slug).then((climate) => { if (climate && site?.manifest.slug === slug) weather.setPlace({ ...place, climate }) })
+  }
   const tuned = await applySiteTuning(slug, siteTuneAccess)
   // the player's Display ▸ Detail outranks the world's own look file on the knobs it governs
   // (DC's tuning.json sets the hero lamp modes, for one); the panel's own overrides still win
@@ -3869,11 +3880,13 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   const tl = Math.max(0.05, luminance([tint.r, tint.g, tint.b]))
   const cloudy = [tint.r, tint.g, tint.b].map((c) => (c / tl) * grey)
   const mix = (a: number, b: number, t: number) => a + (b - a) * t
+  // where the clouds are drawn over it, the sky in their gaps is still blue; only a shut one is grey
+  const veiled = clouds.on ? overcast ** 2.5 : overcast
   const table = new Float32Array(m.table.length)
   for (let i = 0; i < table.length; i += 3) {
-    let r = mix(m.table[i] * gain[0], cloudy[0], overcast)
-    let g = mix(m.table[i + 1] * gain[1], cloudy[1], overcast)
-    let b = mix(m.table[i + 2] * gain[2], cloudy[2], overcast)
+    let r = mix(m.table[i] * gain[0], cloudy[0], veiled)
+    let g = mix(m.table[i + 1] * gain[1], cloudy[1], veiled)
+    let b = mix(m.table[i + 2] * gain[2], cloudy[2], veiled)
     if (T.SKY_DAY_SAT !== 1 || T.SKY_DAY_VAL !== 1) {
       const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
       r = Math.max(0, l + (r - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
@@ -3882,12 +3895,12 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
     }
     table[i] = r; table[i + 1] = g; table[i + 2] = b
   }
-  const rgb = (v: ArrayLike<number>, over: number) => new THREE.Color(mix(v[0] * gain[0], cloudy[0] * over, overcast), mix(v[1] * gain[1], cloudy[1] * over, overcast), mix(v[2] * gain[2], cloudy[2] * over, overcast))
+  const rgb = (v: ArrayLike<number>, over: number, grey = veiled) => new THREE.Color(mix(v[0] * gain[0], cloudy[0] * over, grey), mix(v[1] * gain[1], cloudy[1] * over, grey), mix(v[2] * gain[2], cloudy[2] * over, grey))
   const through = 1 - 0.94 * overcast
   /** the sun's irradiance, square on */
   const sunE = new THREE.Color(m.sun[0] * gain[0] * through, m.sun[1] * gain[1] * through, m.sun[2] * gain[2] * through)
   const sunTop = new THREE.Color(m.sun[0] * gain[0], m.sun[1] * gain[1], m.sun[2] * gain[2])
-  const skyE = rgb(m.sky, Math.PI)
+  const skyE = rgb(m.sky, Math.PI, overcast)
   // the light in the shade is not clear-sky blue alone: a third of the sky is lit cloud, and what
   // the sunlit ground and walls throw back is warm
   // (less of it when the sun is low: the walls it reaches are few, and the shade is the sky's)
@@ -3908,7 +3921,11 @@ function applySky(s: Season, env = true) {
   followDate()
   const look = styled(LOOK[s], style)
   const def = STYLE[style]
-  const w = site?.weatherLook() ?? WEATHER[weatherNow()]
+  weather.choose(weatherNow())
+  site?.setWeather(fallingOf(weather.air), lookOf(weather.air, weather.grey))
+  weatherShown.grey = weather.grey
+  weatherShown.visibility = weather.air.visibility
+  const w = site?.weatherLook() ?? WEATHER.clear
   const sunAt = sunNow()
   // day 1 → night 0, across civil twilight: the light changes fastest right at the horizon, which
   // is why the band is −6° to +4° and not something symmetric and tidy
@@ -3924,6 +3941,8 @@ function applySky(s: Season, env = true) {
   // sRGB. The numbers are chosen against what the screen shows, not against the arithmetic.
   /** a style that paints its own sky keeps the palettes below; the realistic day is computed */
   const painted = !!def.sky
+  // it keeps its painted clouds too
+  clouds.on = T.CLOUDS >= 0.5 && !painted
   const air = daylight(sunAt.el, w.skyMix, w.skyTint)
   const dayMix = painted ? 0 : day
   const NIGHT_SKY = nightSkyColor(new THREE.Color())
@@ -3975,8 +3994,6 @@ function applySky(s: Season, env = true) {
   ;(scene.fog as THREE.FogExp2).color.copy(horizonFog)
   const skySunColour = look.sun.colour.clone().lerp(SUNSET, Math.min(0.95, golden * 0.8 * T.SUNSET_BOLD))
   const skyHaze = Math.min(1, 0.35 + w.skyMix * 0.6)
-  // a painted style keeps its painted clouds
-  clouds.on = T.CLOUDS >= 0.5 && !painted
   // the far field fades into this same sky (visuals/aerialfog.ts)
   setAerialSky({
     zenith: zenith.clone().lerp(air.zenith, dayMix),
@@ -4009,7 +4026,7 @@ function applySky(s: Season, env = true) {
     // the dome's procedural stars are the FALLBACK: a hash has no Orion in it, so once the real
     // catalogue is loaded the dome draws none and `stars.ts` owns them
     stars: stars ? 0 : T.SKY_STARS,
-    cirrus: T.SKY_CIRRUS * (1 - w.skyMix * 0.6),
+    cirrus: clouds.on ? 0 : T.SKY_CIRRUS * (1 - w.skyMix * 0.6),
     cirrusAmt: T.SKY_CIRRUS_AMOUNT,
     cirrusWind: cloudWind(T.SKY_CIRRUS_HEADING, T.SKY_CIRRUS_SPEED, 0.001709, cirrusWind),
     clouds: clouds.on ? 0 : skyClouds(sunAt.el),
@@ -4073,7 +4090,7 @@ function applySky(s: Season, env = true) {
   if (clouds.on) {
     const night3 = NIGHT_SKY.clone().multiplyScalar(night)
     clouds.setLight({ dir: lastSunDir, sun: sun.color.clone().multiplyScalar((sun.intensity * inPi) / (cloudShadows() ? 1 : 1 - 0.94 * w.skyMix)), sky: air.zenith.clone().lerp(air.horizonAway, 0.45).multiplyScalar(day).add(night3), ground: air.ground.clone().multiplyScalar(day) })
-    clouds.setAir(TRIAL_SKIES[Math.min(TRIAL_SKIES.length - 1, Math.max(0, Math.round(T.CLOUD_SKY)))])
+    clouds.setAir(weather.air, weather.cells, camera.position.x, camera.position.z)
     clouds.ground = site?.groundAt(0, 0) ?? 0
   }
   baseAmbient = ambient.intensity
@@ -4092,7 +4109,6 @@ function applySky(s: Season, env = true) {
   )
   // the knob is the single source of truth for road-and-car: car.ts reads T.WEATHER_GRIP_SCALE
   tuneKey('WEATHER_GRIP_SCALE')?.set(w.grip)
-  site?.setWeather(weatherNow())
 }
 
 /** the L key's say over the headlights: null follows the night; 0/1 holds until the night changes */
@@ -4110,7 +4126,7 @@ function applyLights() {
 
 /** the weather the WEATHER knob selects */
 function weatherNow(): Weather {
-  return WEATHERS[Math.min(4, Math.max(0, Math.round(T.WEATHER)))]
+  return WEATHERS[Math.min(WEATHERS.length - 1, Math.max(0, Math.round(T.WEATHER)))]
 }
 /** a season picked by hand holds until the date is set again; otherwise what grows follows the clock's date */
 let seasonPinned = !!url.param('season')
@@ -4137,7 +4153,7 @@ function setStyle(s: Style) {
  * source of truth, and the tuning dialog and this select stay in step for free.
  */
 function setWeatherSelection(w: Weather) {
-  const i = WEATHERS.indexOf(w)
+  const i = WEATHERS.indexOf(WEATHER_ALSO[w] ?? w)
   if (i < 0) return
   tuneKey('WEATHER')?.set(i)
   onTuneChange()
@@ -4932,7 +4948,12 @@ function frame() {
    */
   const nowReal = performance.now()
   // the lamps are counted a frame after they light: a jump into the night had its town glow twenty seconds late
-  if (site?.weatherBlending() || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
+  if (weather.tick(worldClock.ms, real, camera.position.x, camera.position.z, nowReal / 1000)) {
+    site?.setWeather(fallingOf(weather.air), lookOf(weather.air, weather.grey))
+    clouds.setAir(weather.air, weather.cells, camera.position.x, camera.position.z)
+  }
+  const weatherMoved = Math.abs(weather.grey - weatherShown.grey) > 0.012 || Math.abs(Math.log(weather.air.visibility / weatherShown.visibility)) > 0.04
+  if (site?.weatherBlending() || weatherMoved || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
     lastSkyMs = worldClock.ms
     applySky(season, false)
   }

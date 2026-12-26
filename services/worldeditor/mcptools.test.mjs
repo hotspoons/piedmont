@@ -87,7 +87,7 @@ test('program_api hands back the declarations of @apex/program, and names the ot
 test('level_vocab is the engine’s own lists, engine sounds included', async () => {
   const { tool } = toolsFor(volume())
   const v = await tool('level_vocab').run({})
-  assert.deepEqual(v.level.weather, ['clear', 'rain', 'sleet', 'snow', 'ice'])
+  assert.deepEqual(v.level.weather, ['clear', 'rain', 'sleet', 'snow', 'ice', 'cloudy', 'overcast', 'storm', 'simulated'])
   assert.ok(v.level.profile.includes('stunts'))
   assert.ok(v.vehicle.audio_setup.some((s) => s.endsWith('07_gm_ls.mr')), 'the GM LS is on the list')
   assert.ok(v.program.hud_parts.includes('objectives'))

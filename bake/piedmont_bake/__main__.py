@@ -802,7 +802,7 @@ def main() -> None:
     ns = sub.add_parser("nightsky", help="measure the city light and the haze over a map and write web/nightsky.json (NASA, no key)")
     ns.add_argument("slug", nargs="?", default="all")
     ns.set_defaults(fn=cmd_nightsky)
-    rf = sub.add_parser("refresh", help="add the measured layers (night sky, the year of grass and trees) to maps already baked, without baking again")
+    rf = sub.add_parser("refresh", help="add the measured layers (night sky, the year of grass and trees, climate) to maps already baked, without baking again")
     rf.add_argument("slug", nargs="?", default="all")
     rf.set_defaults(fn=cmd_refresh)
     pub = sub.add_parser("publish", help="sync data/sites to an S3-compatible bucket (R2); env PIEDMONT_S3_* / AWS_*")

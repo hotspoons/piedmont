@@ -38,7 +38,7 @@ import { lookOn, seasonOn, siteLook, type Season } from '../visuals/season'
 import { GRASS_TYPES, GROUND_COVER, floorTexture, latLonOf, siteCover } from './groundcover'
 import { loadFlora, type Flora } from './flora'
 import { CROP_TYPES, buildCrops, buildCropsSteps, setCropLight, tickCrops, type CropType, type Field as CropField } from './crops'
-import { ACCUM_PARS, Precipitation, WEATHER, accumUniforms, type Weather, type WeatherLook } from '../visuals/weather'
+import { ACCUM_PARS, Precipitation, WEATHER, accumUniforms, type Falling, type WeatherLook } from '../visuals/weather'
 import { buildStrip, sinkUnderStrips } from './strip'
 import { splitSheet } from './sheettiles'
 import { blendRows, comparePrecedence, gradeRules, LEVEL_LO, MEET_REACH_M, precedenceOf, type Drape, type Precedence, type RoadRow } from './roadsurface'
@@ -230,11 +230,12 @@ export interface Site {
   /** crop rows built per field, by crop type (probes read this) */
   cropRows: Record<string, number>
   /** what is falling and what has settled */
-  setWeather: (w: Weather) => void
+  /** what falls, and its look when the weather's state says it (visuals/weather.ts `lookOf`) */
+  setWeather: (w: Falling, look?: WeatherLook) => void
   /** the weather the sky should show, including a taper that is still in progress */
   weatherLook: () => WeatherLook
   weatherBlending: () => boolean
-  weather: { current: Weather; settled: number; particles: number; wetness: number }
+  weather: { current: Falling; settled: number; particles: number; wetness: number }
   /** per-frame: move the near-field tree models and the grass ring to follow the eye; fwd/pitch shape the LOD footprint */
   /** `velocity` is the eye's ground velocity (m/s) when the caller knows it (the car's); else it is read off the eye's motion */
   updateNear: (eye: THREE.Vector3, time: number, fwd?: THREE.Vector3, pitch?: number, velocity?: THREE.Vector3) => void
@@ -5596,11 +5597,11 @@ if (uLodOn > 0.5) {
       return n
     },
     cropRows: crops?.counts ?? {},
-    setWeather: (w: Weather) => precip?.set(w),
+    setWeather: (w: Falling, look?: WeatherLook) => precip?.set(w, look),
     weatherLook: () => precip?.presented() ?? WEATHER[precip?.current ?? 'clear'],
     weatherBlending: () => precip?.blending ?? false,
     get weather() {
-      return { current: precip?.current ?? ('clear' as Weather), settled: precip?.settled ?? 0, particles: precip?.count ?? 0, wetness: precip?.wetness ?? 0 }
+      return { current: precip?.current ?? ('clear' as Falling), settled: precip?.settled ?? 0, particles: precip?.count ?? 0, wetness: precip?.wetness ?? 0 }
     },
     updateNear,
     nearPerf,

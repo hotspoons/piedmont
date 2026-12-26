@@ -1,4 +1,4 @@
-"""What a map takes from the world's own measurements rather than from its terrain: its nights, its seasons.
+"""What a map takes from the world's own measurements rather than from its terrain: its nights, its seasons, its weather.
 
     python -m piedmont_bake refresh <slug|all>      add them to maps already baked, without baking again
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 from importlib import import_module
 from pathlib import Path
 
-LAYERS = ("nightsky", "greenness")
+LAYERS = ("nightsky", "greenness", "climate")
 
 
 def add(web: Path, cache: Path) -> list[str]:
