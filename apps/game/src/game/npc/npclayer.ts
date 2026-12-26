@@ -14,6 +14,7 @@ import { standingRoom } from '../modes/place'
 import type { ModePlayer } from '../modes/player'
 import { modeRow } from '../modes/registry'
 import type { WorldPhysics } from '../world/physics'
+import { Powers, type Field } from '../powers/powers'
 import { Crowd, type Ground, type Mover, type NpcEvent } from './crowd'
 import { CrowdMesh } from './crowdmesh'
 import { Fists, type Hands } from './hands'
@@ -31,6 +32,8 @@ export interface PeopleHost {
   warm: (o: THREE.Object3D) => void
   /** the player was hit: how hard, 0…1 */
   jolt: (k: number) => void
+  /** what is in the way of a spell or a round, and what it does to what is not a person */
+  field: Field
 }
 
 /** where the player is this frame, however they are getting about */
@@ -70,12 +73,16 @@ export class PeopleLayer {
   need(): Crowd {
     if (this.crowd) return this.crowd
     this.crowd = new Crowd(this.h.actors, this.ground())
+    new Powers(this.crowd, this.h.field)
     this.mesh = new CrowdMesh(this.crowd.limits.max + 1)
     this.h.scene.add(this.mesh.group)
     this.mesh.warm(new THREE.Vector3())
     this.h.warm(this.mesh.group)
     return this.crowd
   }
+
+  /** the highest thing to stand on there: a roof before the ground */
+  top(x: number, y: number): number | null { return this.around.support(x, -y, 1e5) }
 
   private ground(): Ground {
     const { around } = this, row = modeRow('walk')
@@ -150,7 +157,9 @@ export class PeopleLayer {
   /** Before the player's feet are moved: the fight's share of what they do. */
   hands(dt: number, want: Intent, h: Hands, me: ModePlayer): void {
     const c = this.crowd
-    if (!c || !this.fighting) return
+    if (!c) return
+    want.quick = c.me.f.quick
+    if (!this.fighting) return
     const s = me.state
     const by = this.fists.step(c, want, h, s.look.yaw, s.yaw)
     if (by.face !== null) {

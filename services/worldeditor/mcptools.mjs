@@ -605,7 +605,7 @@ export function serverTools({ apiFetch, root, siteDoc }) {
         at: { type: 'array', description: '[x, y] site metres', items: { type: 'number' } }, lat: num(''), lon: num(''),
         road: str('a road id from site_roads'), at_m: num('metres along the road'), offset_m: num('metres to the right of the centreline'),
         yaw_deg: num('degrees anticlockwise from east'), z: num('height, for a roof or a deck; absent, the ground'), radius: num('how far a wanderer strays, a guard’s ground reaches, m'), sight: num('m'), skill: num('0…1'),
-        health: num(''), damage: num(''), speed: num('m/s flat out'), weapon: str('a melee weapon preset'), says: { type: 'array', description: 'lines, said in turn', items: { type: 'string' } },
+        health: num(''), damage: num(''), speed: num('m/s flat out'), weapon: str('a weapon preset, level_vocab pickups.weapon: a hand weapon changes their blows, any other they shoot'), spells: { type: 'array', description: 'spell ids, or spells of your own (level_vocab spells); with one that reaches, they keep their distance and cast' }, says: { type: 'array', description: 'lines, said in turn', items: { type: 'string' } },
         look: { type: 'object', description: '{ top, legs, skin, hair } as #rrggbb' }, count: num('1…60'), level: str('only in this level'), waits: bool('not there until the program asks'), remove: bool('take this id out'),
       },
       ['slug', 'id'],
@@ -624,13 +624,53 @@ export function serverTools({ apiFetch, root, siteDoc }) {
         if (a.count !== undefined && !(Number.isInteger(a.count) && a.count >= 1 && a.count <= 60)) throw new Error('count is 1 to 60')
         if (a.skill !== undefined && !(a.skill >= 0 && a.skill <= 1)) throw new Error('skill is 0 to 1')
         for (const c of Object.values(a.look ?? {})) if (!/^#[0-9a-f]{6}$/i.test(String(c))) throw new Error(`${JSON.stringify(c)} is not a colour like #3d6b8f`)
+        if (a.spells !== undefined) {
+          if (!Array.isArray(a.spells)) throw new Error('spells is a list')
+          for (const s of a.spells) checkSpell(s)
+        }
         const { at, yaw } = await placeOf(a)
         const person = { id: a.id, name: a.name ?? a.id, kind: a.kind ?? 'passer-by', at: [round(at[0]), round(at[1])], yaw_deg: round(Number(yaw) || 0) }
-        for (const k of ['does', 'temper', 'team', 'z', 'radius', 'sight', 'skill', 'health', 'damage', 'speed', 'weapon', 'says', 'look', 'count', 'level', 'waits']) if (a[k] !== undefined) person[k] = a[k]
+        for (const k of ['does', 'temper', 'team', 'z', 'radius', 'sight', 'skill', 'health', 'damage', 'speed', 'weapon', 'spells', 'says', 'look', 'count', 'level', 'waits']) if (a[k] !== undefined) person[k] = a[k]
         if (i >= 0) doc.people[i] = person
         else doc.people.push(person)
         await stamp(root, a.slug, doc)
         return { person, replaced: i >= 0, people: doc.people.length, wrote: await siteDoc.write(a.slug, 'people.json', doc) }
+      },
+    ),
+    T(
+      'pickup_add',
+      'Lay something down to be picked up (or replace it, by id): pickups.json, what the editor’s Pick-ups tab writes. `at` [x, y] in site metres, or `lat`/`lon`, or a `road` (from site_roads), `at_m` along it and `offset_m` to its right; with no `z` it lies on whatever is there, a roof before the ground. `gives` is health | breath | weapon | spell | token; `item` is which weapon or spell (level_vocab under `pickups`), or any word for a token. `again` seconds bring it back; `beam: true` puts a light over it that is seen from far off; `spell` changes the numbers of the spell given. `level` keeps it to one level, `waits: true` holds it back until the program calls api.pickups.place(id). `remove: true` takes the id out. A program hears api.pickups.on(\'taken\').',
+      {
+        slug: str(''), id: str('lowercase, digits, dashes'), name: str('said as it is taken'), gives: str(PICKUP_GIVES.join(' | ')), item: str('a weapon or spell id, or a word'), amount: num('health, breath or rounds'),
+        at: { type: 'array', description: '[x, y] site metres', items: { type: 'number' } }, lat: num(''), lon: num(''),
+        road: str('a road id from site_roads'), at_m: num('metres along the road'), offset_m: num('metres to the right of the centreline'), z: num('height, m'),
+        again: num('seconds until it is back; absent, taken once'), reach: num('m it is taken from; 1.4'), afoot: bool('only somebody on foot can take it'), beam: bool('a light over it'), colour: str('#rrggbb'),
+        spell: obj('numbers of the spell to change: { power, range, radius, force, cost, cool, lasts, name, colour }'), level: str('only in this level'), waits: bool('not there until the program asks'), remove: bool('take this id out'),
+      },
+      ['slug', 'id'],
+      async (a) => {
+        if (!/^[a-z0-9][a-z0-9_-]*$/.test(String(a.id))) throw new Error(`id ${JSON.stringify(a.id)} is lowercase letters, digits, dashes`)
+        const doc = (await siteDoc.read(a.slug, 'pickups.json')) ?? { version: 1, pickups: [] }
+        doc.version = 1
+        doc.pickups ??= []
+        const i = doc.pickups.findIndex((p) => p.id === a.id)
+        if (a.remove) {
+          if (i < 0) throw new Error(`nothing called ${a.id} in ${a.slug}`)
+          doc.pickups.splice(i, 1)
+          return { removed: a.id, pickups: doc.pickups.length, wrote: await siteDoc.write(a.slug, 'pickups.json', doc) }
+        }
+        if (!PICKUP_GIVES.includes(a.gives)) throw new Error(`gives is one of ${PICKUP_GIVES.join(', ')}`)
+        if (a.gives === 'weapon' && !a.item) throw new Error(`item says which weapon: ${WEAPONS.join(', ')}, or a build’s id`)
+        if (a.gives === 'spell') checkSpell(a.spell ? { base: a.item, ...a.spell, id: a.spell.id ?? a.item } : a.item)
+        for (const k of ['amount', 'again', 'reach']) if (a[k] !== undefined && !(Number.isFinite(a[k]) && a[k] >= 0)) throw new Error(`${k} is a number, 0 or more`)
+        if (a.colour !== undefined && !/^#[0-9a-f]{6}$/i.test(String(a.colour))) throw new Error(`${JSON.stringify(a.colour)} is not a colour like #ffd27a`)
+        const { at } = await placeOf(a)
+        const pickup = { id: a.id, gives: a.gives, at: [round(at[0]), round(at[1])] }
+        for (const k of ['name', 'item', 'amount', 'z', 'again', 'reach', 'afoot', 'beam', 'colour', 'spell', 'level', 'waits']) if (a[k] !== undefined) pickup[k] = a[k]
+        if (i >= 0) doc.pickups[i] = pickup
+        else doc.pickups.push(pickup)
+        await stamp(root, a.slug, doc)
+        return { pickup, replaced: i >= 0, pickups: doc.pickups.length, wrote: await siteDoc.write(a.slug, 'pickups.json', doc) }
       },
     ),
     T(
@@ -774,9 +814,16 @@ import path from 'node:path'
 import { siteProjector } from './geo.mjs'
 import { apiHash, declarations, modules } from './programs.mjs'
 import { programRefs } from './programrefs.mjs'
-import { NPC_DOES, NPC_KINDS, NPC_TEMPERS, POINT_KINDS, POINT_MODES, vocab } from './vocab.mjs'
+import { NPC_DOES, NPC_KINDS, NPC_TEMPERS, PICKUP_GIVES, POINT_KINDS, POINT_MODES, SPELLS, SPELL_DOES, WEAPONS, vocab } from './vocab.mjs'
 import { builtinFacades, checkPatch, facadeSources, resolveFacades } from './facades.mjs'
 
+/** a spell by id, or one of somebody's own that starts from something */
+const checkSpell = (s) => {
+  if (typeof s === 'string') { if (!SPELLS.includes(s)) throw new Error(`there is no spell ${JSON.stringify(s)}: ${SPELLS.join(', ')}, or an object with a base`); return }
+  if (!s || typeof s !== 'object' || !/^[a-z0-9][a-z0-9_-]*$/.test(String(s.id))) throw new Error('a spell of your own is { id, base, … }')
+  if (s.does !== undefined && !SPELL_DOES.includes(s.does)) throw new Error(`does is one of ${SPELL_DOES.join(', ')}`)
+  if (s.does === undefined && !SPELLS.includes(s.base) && !SPELLS.includes(s.id)) throw new Error(`base is one of ${SPELLS.join(', ')}`)
+}
 const round = (v) => Math.round(v * 10) / 10
 const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0))
 

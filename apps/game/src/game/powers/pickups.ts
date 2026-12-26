@@ -91,8 +91,8 @@ export class Pickups {
   private seq = 0
   t = 0
   /** what stands at a place, for one with no height of its own */
-  private readonly floor: (x: number, y: number, near: number | null) => number | null
-  constructor(floor: (x: number, y: number, near: number | null) => number | null) { this.floor = floor }
+  private readonly floor: (x: number, y: number) => number | null
+  constructor(floor: (x: number, y: number) => number | null) { this.floor = floor }
 
   add(p: PickupSpec): Pickup | null {
     if (!p || !finite(p.x) || !finite(p.y) || !(p.gives in PICKUP_GIVES) || this.list.length >= 400) return null
@@ -103,7 +103,7 @@ export class Pickups {
     const col = typeof p.colour === 'string' && /^#[0-9a-f]{6}$/i.test(p.colour) ? p.colour : COLOURS[p.gives]
     const made: Pickup = {
       n, id, name: typeof p.name === 'string' ? p.name : '', gives: p.gives, item, amount: finite(p.amount) ? Math.max(0, p.amount) : null,
-      x: p.x, y: p.y, z: finite(p.z) ? p.z : (this.floor(p.x, p.y, null) ?? 0), loose: !finite(p.z),
+      x: p.x, y: p.y, z: finite(p.z) ? p.z : (this.floor(p.x, p.y) ?? 0), loose: !finite(p.z),
       again: finite(p.again) && p.again > 0 ? p.again : null, backAt: 0, reach: finite(p.reach) ? Math.min(60, Math.max(0.2, p.reach)) : 1.4, afoot: p.afoot === true,
       spell: p.gives === 'spell' && p.spell ? ({ base: item || undefined, ...p.spell, id: p.spell.id ?? item } as SpellSpec) : null,
       colour: parseInt(col.slice(1), 16), beam: p.beam === true,
@@ -132,7 +132,7 @@ export class Pickups {
       const r = p.reach + who.girth
       if (Math.abs(who.x - p.x) > 90 || Math.abs(who.y - p.y) > 90) continue
       if (p.loose) {
-        const z = this.floor(p.x, p.y, who.z)
+        const z = this.floor(p.x, p.y)
         if (z !== null) p.z = z
       }
       if (p.afoot && !who.afoot) continue

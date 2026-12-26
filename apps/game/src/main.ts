@@ -43,6 +43,10 @@ import { ModePlayer } from './game/modes/player'
 import { PeopleLayer, type PlayerBody } from './game/npc/npclayer'
 import type { Mover as Passing } from './game/npc/crowd'
 import { loadPeople } from './game/npc/npcspecs'
+import type { Field } from './game/powers/powers'
+import { loadPickups } from './game/powers/pickups'
+import { placesOf } from './game/session/siteplaces'
+import { PowersLayer } from './game/powers/powerslayer'
 import { weaponPresetDoc } from './game/combat/weaponpresets'
 import { isMode, modeRow, nextMode, offeredModes, type ModeId } from './game/modes/registry'
 import type { From } from './game/modes/place'
@@ -132,7 +136,7 @@ import { LAYER_GROUPS, setTheme } from './ui/viewer'
 import { aaMode, setAAMode, type AAMode } from './visuals/render'
 import { STYLES } from './visuals/style'
 import { settleLook } from './game/session/looksettle'
-import { FIGHT_ACTIONS, GameSettings, MODE_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
+import { FIGHT_ACTIONS, GameSettings, MODE_ACTIONS, POWER_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
 import { GameInput } from './game/move/gameinput'
 import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
 import { GameHud } from './ui/gamehud'
@@ -805,6 +809,35 @@ let fly: FlyControls | null = null
  * these: it is the free camera a bake is looked at with, and nobody is there.
  */
 let me: ModePlayer | null = null
+/** what a spell or a round meets that is not a person (game/powers); site metres in, three's frame out */
+const field: Field = {
+  block: (x, y, z, dx, dy, dz, by) => {
+    const len = Math.hypot(dx, dy, dz)
+    if (len < 1e-4 || !site) return null
+    const mine = by === people.crowd?.me.e && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
+    const hit = physics?.sweepHit({ x, y: z, z: -y }, { x: dx / len, y: dz / len, z: -dy / len }, len, 0.08, mine) ?? null
+    let k = hit === null ? 1 : hit / len
+    // past the ground's own colliders, which are only near the player, the ground is still there
+    for (let i = 1, n = Math.min(12, Math.ceil(len / 12)); i <= n; i++) {
+      const at = i / n
+      if (at >= k) break
+      const g = site.groundAt(x + dx * at, -(y + dy * at))
+      if (g !== null && z + dz * at < g - 0.05) { k = at; break }
+    }
+    return k < 1 || hit !== null ? k : null
+  },
+  knock: (at, way, force, harm) => {
+    const p = { x: at.x, y: at.z, z: -at.y }, d = { x: way.x, y: way.z, z: -way.y }
+    if (looseCars()?.shoot(p, d, force * 260, 0.35, harm) || traffic?.shoot(p, d, force * 260, 0.35, harm)) return
+    physics?.explode(p, { radius: 0.8, impulse: 0.4 + force * 0.1, breakAt: 1 })
+  },
+  bang: (at, radius, force, harm) => { blastThings({ x: at.x, y: at.z, z: -at.y }, { radius, impulse: force, damage: harm }) },
+  shove: (at, way, range, radius, force) => {
+    // a ball of air from behind what is to be moved
+    const k = Math.max(2, radius * 0.6)
+    blastThings({ x: at.x + way.x * k, y: at.z + way.z * k, z: -(at.y + way.y * k) }, { radius: range * 0.8, impulse: force * 0.8, lift: 0.25, damage: 0.05 })
+  },
+}
 /** the people about on foot, and the player's own fists (game/npc) */
 const people = new PeopleLayer({
   scene, actors,
@@ -813,6 +846,14 @@ const people = new PeopleLayer({
   play: (slot, o) => { sfx.play(slot, { at: o.at, gain: o.gain, rate: o.rate, ref: 8 }) },
   warm: (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) },
   jolt: (k) => input.haptics.rumble(Math.min(1, k), k * 0.6, 140),
+  field,
+})
+/** spells, weapons in the hand and things lying about (game/powers) */
+const powers = new PowersLayer({
+  scene, people,
+  play: (slot, o) => { sfx.play(slot, { at: o.at, gain: o.gain, rate: o.rate, ref: 12 }) },
+  warm: (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) },
+  say: (text) => toast(text, 'info', 1200),
 })
 /** where the player is and how they got there, as the crowd wants to know it: site metres */
 function playerBody(): PlayerBody {
@@ -1368,6 +1409,7 @@ async function loadSite(slug: string) {
   // world's heightfield tiles at the old site's origin — which would be ground in the right place
   // and the wrong bake.
   stopProgram()
+  powers.dispose()
   people.dispose()
   traffic?.dispose()
   traffic = null
@@ -1639,6 +1681,7 @@ async function loadSite(slug: string) {
     },
     get me() { return me },
     get people() { return people },
+    get powers() { return powers },
     /** run a program from its JavaScript, with no service to build it: `piedmont.runProgram(js)` */
     runProgram: (js: string) => runProgram(js),
     get presets() { return presets },
@@ -1906,7 +1949,7 @@ async function loadSite(slug: string) {
     const id = await publishedLaunch()
     if (id) await openLevel(id)
   }
-  if (!level) people.open(await loadPeople(slug), null)
+  if (!level) { people.open(await loadPeople(slug), null); powers.open(await loadPickups(slug), null) }
   // a BARE world with the knob already on: the switch is a world setting, so bring traffic up
   // without waiting for the slider to move (a stage's own openLevel call has handled it above)
   if (!level && !traffic && anyTraffic() && site) {
@@ -2136,6 +2179,7 @@ async function openLevel(id: string) {
   if (lvl.start || lvl.mode || startOf(worldPoints, null)) goToStart(lvl.mode ?? null)
   // whoever the editor placed for this level, where the player can be found
   people.open(await loadPeople(site!.manifest.slug), lvl.id)
+  powers.open(await loadPickups(site!.manifest.slug), lvl.id)
   // and the program, last: it may read the traffic and the races, so both are in place first
   if (lvl.program) await startProgram(lvl.program)
   else { consoleProgram = ''; stopProgram() }
@@ -2409,17 +2453,21 @@ let lastPlayerCrashAt = 0
  * is how many bodies moved. The program's `api.physics.explode` and a landing missile both end here.
  */
 function boom(at: { x: number; y: number; z: number }, opts: { radius: number; impulse: number; lift?: number; breakAt?: number; damage?: number; weapon?: string }): number {
+  // two layers: the crack, heard to a street away, and the low roll that carries across the map
+  // a dent of 1 is about what flattens a person
+  people.crowd?.blast(at.x, -at.z, at.y, opts.radius, opts.impulse, 100 * (opts.damage ?? 0.6), people.crowd.me.e)
+  sfx.play('explosion', { at, ref: 35 })
+  sfx.play('explosion.far', { at, ref: 150, gain: 0.7 })
+  return blastThings(at, opts)
+}
+/** the same for whatever is not a person, and without the noise */
+function blastThings(at: { x: number; y: number; z: number }, opts: { radius: number; impulse: number; lift?: number; breakAt?: number; damage?: number; weapon?: string }): number {
   // the traffic first, and with no physics too: a car on rails can still swerve
   const how = { damage: opts.damage, weapon: opts.weapon }
   const cars = (traffic?.blast(at, opts.radius, opts.impulse, opts.lift, how) ?? 0) + (looseCars()?.blast(at, opts.radius, opts.impulse, opts.lift, how) ?? 0)
   // under the test rig the player's own body feels nothing: it fires every half second at the
   // car in front, and a blast under its own bonnet would end the drive it exists to repeat
   const exclude = rig.on && rig.shield && drive.car instanceof RapierCar ? drive.car.bodyHandle : undefined
-  // two layers: the crack, heard to a street away, and the low roll that carries across the map
-  // a dent of 1 is about what flattens a person
-  people.crowd?.blast(at.x, -at.z, at.y, opts.radius, opts.impulse, 100 * (opts.damage ?? 0.6), people.crowd.me.e)
-  sfx.play('explosion', { at, ref: 35 })
-  sfx.play('explosion.far', { at, ref: 150, gain: 0.7 })
   return cars + (physics ? physics.explode(at, { ...opts, exclude }) : 0)
 }
 
@@ -3085,8 +3133,16 @@ function programHost(): ProgramHost {
       allow: (on) => { people.allowed = on },
       rise: (s) => { people.rise = s },
       weapon: weaponPresetDoc,
-      reset: () => people.reset(),
+      reset: () => { people.reset(); powers.reset() },
     },
+    powers: {
+      pickups: () => powers.lying,
+      placed: () => powers.placed(),
+      place: (id) => powers.place(id),
+      listen: (fn) => powers.listen(fn),
+      taken: (fn) => powers.taken(fn),
+    },
+    ...(site ? { places: placesOf(site) } : {}),
     playerAt: siteAt,
     playerSpeed: () => (me?.id ? Math.hypot(me.vel.x, me.vel.y, me.vel.z) : Math.abs(drive.car?.speed ?? 0)),
     // a compass bearing: three's x is east and -z is north
@@ -4669,7 +4725,9 @@ function hotkey(action: Action, shift = false): boolean {
 }
 /** the pad buttons that are hotkeys; the frame loop polls these */
 const PAD_HOTKEYS: Action[] = ['drive', 'recover', 'lights', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext']
-const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS]
+const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS, ...POWER_ACTIONS]
+/** the keys of a fight are its keys while there is anybody to fight, or something in the hand to fire */
+const handsUp = () => people.fighting || powers.trigger
 
 // THE FIRST GESTURE STARTS THE SOUND. A level that puts the player in the car at load builds the
 // engine's AudioContext before any click or key, and the browser holds it suspended until one
@@ -4734,7 +4792,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return
   const action = input.actionOf(e.code, { driving: drive.on, scheme: me?.held ? me.row?.scheme : null })
   // the fighting keys are fighting keys while there is anybody to fight; otherwise they are nothing's
-  if (action && HELD_ACTIONS.includes(action) && !(FIGHT_ACTIONS.includes(action) && !people.fighting)) {
+  if (action && HELD_ACTIONS.includes(action) && !(FIGHT_ACTIONS.includes(action) && !handsUp()) && !(POWER_ACTIONS.includes(action) && !powers.armed)) {
     if (currentMode()) e.preventDefault()
     return
   }
@@ -4765,19 +4823,20 @@ addEventListener('keydown', (e) => {
  * left button strikes, the middle one swings hard and the right one is the guard, while there is
  * anybody to fight.
  */
-const mouseFists = { strike: false, heavy: false, guard: false }
+const mouseFists = { strike: false, heavy: false, guard: false, down: false }
 canvas.addEventListener('pointerdown', (e) => {
-  if (!people.fighting || e.pointerType !== 'mouse' || document.pointerLockElement !== canvas) return
-  if (e.button === 0) mouseFists.strike = true
+  if (!handsUp() || e.pointerType !== 'mouse' || document.pointerLockElement !== canvas) return
+  if (e.button === 0) mouseFists.strike = mouseFists.down = true
   else if (e.button === 1) { mouseFists.heavy = true; e.preventDefault() }
   else if (e.button === 2) mouseFists.guard = true
 })
-addEventListener('pointerup', (e) => { if (e.button === 2) mouseFists.guard = false })
-addEventListener('blur', () => { mouseFists.guard = false })
+addEventListener('pointerup', (e) => { if (e.button === 2) mouseFists.guard = false; else if (e.button === 0) mouseFists.down = false })
+addEventListener('blur', () => { mouseFists.guard = mouseFists.down = false })
 canvas.addEventListener('contextmenu', (e) => { if (document.pointerLockElement === canvas) e.preventDefault() })
 function fistsNow() {
   const h = {
-    strike: mouseFists.strike || input.tapped('strike'),
+    // with a weapon that shoots, the same key is its trigger
+    strike: !powers.trigger && (mouseFists.strike || input.tapped('strike')),
     heavy: mouseFists.heavy || input.tapped('heavy'),
     guard: mouseFists.guard || input.held('guard'),
     dodge: input.tapped('dodge'),
@@ -5022,7 +5081,7 @@ function frame() {
   else if (input.ui.pause) pause()
   if (!menu.open && !finishView.open) {
     // on foot, in a fight, a button that is a blow is not also the headlights
-    const fists = me?.held && me.row?.scheme === 'foot' && people.fighting ? new Set(FIGHT_ACTIONS.flatMap((a) => input.pad[a] ?? [])) : null
+    const fists = me?.held && me.row?.scheme === 'foot' && handsUp() ? new Set(FIGHT_ACTIONS.flatMap((a) => input.pad[a] ?? [])) : null
     for (const a of PAD_HOTKEYS) if (input.padHotkey(a) && !(fists && (input.pad[a] ?? []).some((b) => fists.has(b)))) hotkey(a)
   }
   // the frame's own clock, for the performance panel: `real` is the gap between frames, and the
@@ -5064,7 +5123,15 @@ function frame() {
   }
   if (!paused) tickLoose(real)
   fpMark('traffic')
-  if (people.crowd && !paused) people.step(real, playerBody(), camera.position, passing())
+  if (people.crowd && !paused) {
+    if (powers.armed && currentMode() && !menu.open && !finishView.open) {
+      const foot = !!me?.held && me.row?.scheme === 'foot'
+      powers.hands({ cast: input.tapped('cast'), nextSpell: input.tapped('nextSpell'), nextWeapon: input.tapped('nextWeapon'), fire: foot && powers.trigger && (mouseFists.down || input.held('strike')) }, camera, field)
+    }
+    const who = playerBody()
+    people.step(real, who, camera.position, passing())
+    powers.step(real, who)
+  }
   fpMark('people')
   if (game && !paused) {
     game.tick(real)
@@ -5541,7 +5608,8 @@ function frame() {
   // where the car is, for whoever is not in it (fly, walk, or a craft). The camera is settled by
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
   people.draw(paused ? 0 : dt, camera, me)
-  if (gameHud.visible) gameHud.setHealth(people.health)
+  powers.draw(paused ? 0 : dt, camera, !!me?.held && me.firstPerson)
+  if (gameHud.visible) { gameHud.setHealth(people.health); gameHud.setPowers(powers.hud()) }
   beacon.update(camera, !drive.on && drive.car && !(me?.held && me.pos.distanceTo(drive.car.pos) < 18) ? drive.car.pos : null, dt)
   // `auto` holds the frame rate: resolution first, and a lower level when that has run out
   if (site && isAuto()) {

@@ -22,6 +22,7 @@ const SITE = {
     { id: 'who-01', name: 'Wick', kind: 'passer-by', does: 'talk', at: [0, 0], yaw_deg: 0 },
     { id: 'gang', name: 'The gang', kind: 'thug', team: 'grey', does: 'fight', count: 4, waits: true, at: [9, 9], yaw_deg: 0 },
   ] },
+  'w/pickups.json': { version: 1, pickups: [{ id: 'pick-01', gives: 'health', at: [4, 4], again: 30 }, { id: 'pick-02', gives: 'spell', item: 'spark', at: [5, 5], waits: true }] },
   'w/stunts.json': { version: 1, fixtures: [{ id: 'sx-01', name: 'The loop', piece: 'loop', at: [0, 0], yaw_deg: 0 }] },
   'w/courses.json': { version: 1, courses: [{ id: 'r-01', name: 'The stage', kind: 'stage', gates: [] }] },
 }
@@ -57,7 +58,7 @@ const programOf = (snippets) =>
 test('lists every group a world has, in the editor\'s order, with counts', async () => {
   const r = await programRefs(fake(), { slug: 'w' })
   assert.deepEqual(r.groups.map((g) => [g.kind, g.count]), [
-    ['traffic', 1], ['point', 2], ['person', 2], ['placement', 1], ['stunt', 1], ['race', 1], ['build', 1], ['sound', r.groups.find((g) => g.kind === 'sound').count], ['library', 4],
+    ['traffic', 1], ['point', 2], ['person', 2], ['pickup', 2], ['placement', 1], ['stunt', 1], ['race', 1], ['build', 1], ['sound', r.groups.find((g) => g.kind === 'sound').count], ['library', 4],
   ])
   // the bank is the repo's own: every slot, each with what it is for
   const sound = r.groups.find((g) => g.kind === 'sound')
@@ -110,7 +111,7 @@ test('kinds and q narrow it; a bad slug or kind is refused with the words to fix
 
 test('no asset service is a world without a library, not an error', async () => {
   const r = await programRefs(fake({}), { slug: 'w' })
-  assert.deepEqual(r.groups.map((g) => g.kind), ['traffic', 'point', 'person', 'placement', 'stunt', 'race', 'sound'])
+  assert.deepEqual(r.groups.map((g) => g.kind), ['traffic', 'point', 'person', 'pickup', 'placement', 'stunt', 'race', 'sound'])
 })
 
 test('EVERY SNIPPET TYPECHECKS against the declarations a program is checked with', async () => {

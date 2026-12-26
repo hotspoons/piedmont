@@ -24,6 +24,7 @@ export type Action =
   | 'drive' | 'freefly' | 'walk' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
   | 'sprint' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
   | 'strike' | 'heavy' | 'guard' | 'dodge'
+  | 'cast' | 'nextSpell' | 'nextWeapon'
   | 'objPrev' | 'objNext'
   | 'pause' | 'confirm'
 export const ACTIONS: Action[] = [
@@ -31,6 +32,7 @@ export const ACTIONS: Action[] = [
   'drive', 'freefly', 'walk', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
   'sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
   'strike', 'heavy', 'guard', 'dodge',
+  'cast', 'nextSpell', 'nextWeapon',
   'objPrev', 'objNext',
   'pause', 'confirm',
 ]
@@ -60,10 +62,13 @@ export const ACTION_LABELS: Record<Action, string> = {
   noseDown: 'In the air: nose down / forward',
   rollLeft: 'In the air: bank or slide left',
   rollRight: 'In the air: bank or slide right',
-  strike: 'Fighting on foot: strike (or click)',
+  strike: 'Fighting on foot: strike, or fire what is in the hand (or click)',
   heavy: 'Fighting on foot: heavy blow (or middle click)',
   guard: 'Fighting on foot: guard, hold (or right click)',
   dodge: 'Fighting on foot: dodge',
+  cast: 'Cast the spell in hand',
+  nextSpell: 'Next spell',
+  nextWeapon: 'Next weapon carried',
   objPrev: 'Previous objective',
   objNext: 'Next objective',
   pause: 'Pause menu',
@@ -99,6 +104,10 @@ export const DEFAULT_KEYS: KeyBindings = {
   heavy: ['KeyK'],
   guard: ['KeyI'],
   dodge: ['KeyX'],
+  // on foot and in anything: the same hand does it
+  cast: ['KeyT'],
+  nextSpell: ['KeyZ'],
+  nextWeapon: ['KeyY'],
   // the objective list pages with Q / E on the keyboard; the D-pad on a pad (Rich, 2026-09-30)
   objPrev: ['KeyQ'],
   objNext: ['KeyE'],
@@ -109,6 +118,8 @@ export const DEFAULT_KEYS: KeyBindings = {
 export const MODE_ACTIONS: readonly Action[] = ['sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'strike', 'heavy', 'guard', 'dodge']
 /** fighting on foot (game/npc): they mean something only while there is anybody to fight */
 export const FIGHT_ACTIONS: readonly Action[] = ['strike', 'heavy', 'guard', 'dodge']
+/** magic and weapons (game/powers): on foot or in anything, while the player has some */
+export const POWER_ACTIONS: readonly Action[] = ['cast', 'nextSpell', 'nextWeapon']
 const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.includes(a))
 /**
  * Which of those each kind of mode listens to. While it does, they come before anything else on the
@@ -168,6 +179,9 @@ export const DEFAULT_PAD: PadBindings = {
   heavy: ['b3'],
   guard: ['b4'],
   dodge: ['b1'],
+  cast: ['b11'],
+  nextSpell: ['b13'],
+  nextWeapon: ['b12'],
   objPrev: ['b14'],
   objNext: ['b15'],
   pause: ['b9'],

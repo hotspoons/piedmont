@@ -40,6 +40,18 @@ body.paused .gamehud { opacity: 0.35; }
 .gh-health { width: 210px; height: 9px; border-radius: 5px; background: rgb(0 0 0 / 55%); box-shadow: 0 0 0 1px rgb(255 255 255 / 28%); overflow: hidden; }
 .gh-health-fill { height: 100%; width: 100%; background: var(--ok); transition: width 160ms ease-out, background 160ms; }
 .gh-health-fill.low { background: var(--danger); }
+.gh-powers { display: grid; gap: 5px; justify-items: start; margin-top: 5px; }
+.gh-powers[hidden], .gh-breath[hidden] { display: none; }
+.gh-breath .gh-health-fill { background: #7fb8ff; }
+.gh-spells { display: flex; flex-wrap: wrap; gap: 4px; max-width: 300px; }
+.gh-spell { position: relative; overflow: hidden; padding: 2px 8px; border-radius: 4px; font-size: var(--text-xs); background: rgb(0 0 0 / 50%); color: var(--ink-2); }
+.gh-spell.sel { color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 70%); }
+.gh-spell.dear { opacity: 0.45; }
+.gh-spell i { position: absolute; inset: auto auto 0 0; width: 0; height: 2px; background: #ffd27a; }
+.gh-weapon { font-size: var(--text-sm); }
+.gh-weapon:empty { display: none; }
+.reticle { position: fixed; left: 50%; top: 50%; width: 7px; height: 7px; margin: -4px; border-radius: 50%; border: 1.5px solid rgb(255 255 255 / 85%); box-shadow: 0 0 2px rgb(0 0 0 / 80%); pointer-events: none; z-index: 2; }
+.reticle[hidden] { display: none; }
 
 /* what somebody in the world says, over their head, and the edge of the screen when the player is hit */
 .npc-say {
