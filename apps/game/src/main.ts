@@ -77,6 +77,7 @@ import * as T from './tuning'
 import { setLodView } from './flora/lodmath'
 import { linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
 import { renderWaterReflection } from './visuals/waterReflect'
+import { streamMirror } from './visuals/streamMirror'
 import { tickWaterProbes } from './visuals/waterProbes'
 import { carProbeStats, tickCarProbe } from './visuals/carProbe'
 import { ProbeSet } from './visuals/probeset'
@@ -5254,6 +5255,7 @@ function frame() {
     bloomPass.radius = T.BLOOM_RADIUS
     bloomPass.threshold = T.BLOOM_THRESHOLD
   }
+  streamMirror.camera = ssrPass && !renderer.capabilities.logarithmicDepthBuffer ? camera : null
   if (ssrPass) {
     ssrPass.settings.scale = T.SSR_SCALE
     ssrPass.settings.steps = T.SSR_STEPS

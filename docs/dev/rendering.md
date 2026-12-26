@@ -219,3 +219,12 @@ is fixed to an hour, and there is none of it with the sun high, at night or unde
 - `visuals/puddles.ts` and `visuals/ssr.ts`: standing water after rain, or always with Display > Puddles all the time
   (`PUDDLES_ALWAYS`). What a ray finds takes the place of the sky in the pool. The mask's depth is metres AHEAD, positive,
   and the scene's background must not be drawn into it: either mistake loses every reflection and nothing says so.
+
+## Streams
+
+A lake has its own mirror plane or capture; a stream runs downhill for miles and has neither, so it takes its
+reflection from the screen-space pass (`visuals/ssr.ts`). The frame's alpha says so: glass and puddles write
+`1 + reflectance` and get the *difference* from the sky they were lit with; a stream writes `1 - reflectance`
+(`visuals/streamMirror.ts`, a second draw of the same ribbons that touches alpha only), draws itself with no sky,
+and gets the whole reflection. Drawn by any other camera, or with the pass off, it keeps its own sky.
+`world/channels.ts` knows where the streams run, and nothing is planted in them.
