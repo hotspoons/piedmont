@@ -19,7 +19,9 @@ import { GamepadSource } from '@apex/engine/input/GamepadSource'
 import { Haptics } from '@apex/engine/input/Haptics'
 import type { KeyBindings, PadBindings } from '@apex/engine/input/bindings'
 import { makeUiEdges, type UiEdges } from '@apex/engine/input/UiEdges'
-import type { Action } from '../session/gamesettings'
+import { MODE_ACTIONS, SCHEME_ACTIONS, type Action } from '../session/gamesettings'
+import { STILL, type Intent } from '../modes/motion'
+import type { Scheme } from '../modes/registry'
 
 /** the pedals, as `CarInput` wants them */
 export interface DriveRead {
@@ -177,9 +179,13 @@ export class GameInput {
   }
 
   /** the action a key code is bound to, if any — what the keydown switch asks */
-  actionOf(code: string, opts: { driving?: boolean } = {}): Action | null {
+  actionOf(code: string, opts: { driving?: boolean; scheme?: Scheme | null } = {}): Action | null {
     const hits: Action[] = []
-    for (const [a, codes] of Object.entries(this.keys)) if (codes.includes(code)) hits.push(a as Action)
+    const own = opts.scheme ? SCHEME_ACTIONS[opts.scheme] : []
+    for (const [a, codes] of Object.entries(this.keys)) if (codes.includes(code)) {
+      if (own.includes(a as Action)) return a as Action
+      if (!MODE_ACTIONS.includes(a as Action)) hits.push(a as Action)
+    }
     if (hits.length === 0) return null
     if (hits.length === 1) return hits[0]
     // a key bound to both fire and interface: fire from the seat, hide the chrome from the air
@@ -309,6 +315,42 @@ export class GameInput {
   }
 
   /**
+   * What the player is asking of the mode they are in (game/modes): the same actions as the car
+   * where they mean the same thing, and the mode's own keys first where one key is two things.
+   */
+  intent(scheme: Scheme): Intent {
+    if (this.suppressGameplay || scheme === 'car') return { ...STILL }
+    const own = SCHEME_ACTIONS[scheme]
+    const taken = new Set(own.flatMap((a) => this.keys[a] ?? []))
+    const key = (a: Action) => ((this.keys[a] ?? []).some((c) => (own.includes(a) || !taken.has(c)) && this.keyboard.isDown(c)) ? 1 : 0)
+    const axis = (plus: Action, minus: Action) => clamp1(key(plus) - key(minus) + this.padValue(plus) - this.padValue(minus))
+    const on = (a: Action) => own.includes(a) && (key(a) > 0 || this.padValue(a) > 0.5)
+    const gp = this.gamepad, pad = this.gamepadEnabled && gp.connected
+    // the stick's other axis has no binding of its own, like the right stick's look
+    const stickY = pad ? gp.value('a1-') - gp.value('a1+') : 0
+    const keys = key('throttle') - key('brake')
+    const pedals = this.padValue('throttle') - this.padValue('brake')
+    const out: Intent = { ...STILL, side: axis('steerRight', 'steerLeft'), boost: on('sprint'), jump: on('jump') }
+    if (own.includes('turnLeft')) out.turn = axis('turnRight', 'turnLeft')
+    if (scheme === 'foot') out.fwd = clamp1(keys + stickY)
+    else if (scheme === 'ground') out.fwd = clamp1(keys + pedals)
+    else {
+      const nose = axis('noseUp', 'noseDown')
+      out.strafe = axis('rollRight', 'rollLeft')
+      out.lift = axis('rise', 'sink')
+      if (scheme === 'rotor') {
+        out.fwd = clamp1(keys + stickY - nose)
+        out.lift = clamp1(out.lift + pedals)
+      } else {
+        out.fwd = clamp1(keys + pedals)
+        // a stick: forward is down
+        out.nose = clamp1(nose - stickY)
+      }
+    }
+    return out
+  }
+
+  /**
    * The pad in the air: left stick moves, right stick looks, the triggers climb and descend. The
    * keyboard's share of this is fly.ts's own, unchanged.
    */
@@ -341,3 +383,5 @@ export class GameInput {
     return this.gamepadEnabled && this.gamepad.connected
   }
 }
+
+const clamp1 = (v: number) => Math.max(-1, Math.min(1, v))

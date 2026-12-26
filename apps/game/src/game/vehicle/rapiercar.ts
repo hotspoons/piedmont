@@ -25,6 +25,7 @@
 
 import * as THREE from 'three'
 import { LAYER, groups } from '@apex/engine/physics/layers'
+import { rapier } from '@apex/engine/physics/rapier'
 import type { Vehicle } from '@apex/engine/physics/vehicle'
 import type { DriveProfile } from '@apex/engine/physics/profiles'
 import { Car, type CarEvent, type CarInput, type DrivableCar, type Surface } from './car'
@@ -136,6 +137,17 @@ export class RapierCar implements DrivableCar {
   /** The vehicle underneath, for the F6 panel and for a probe that wants the real state. */
   get state() {
     return this.vehicle.state
+  }
+
+  /** set it rolling along its nose at `v` m/s: the speed the player arrived with */
+  push(v: number): void {
+    this.vehicle.body.setLinvel({ x: this.forward.x * v, y: 0, z: this.forward.z * v }, true)
+  }
+
+  /** out of anybody's hands: solid, and going nowhere, whatever becomes of the ground under it */
+  park(on: boolean): void {
+    const { RigidBodyType } = rapier()
+    this.vehicle.body.setBodyType(on ? RigidBodyType.Fixed : RigidBodyType.Dynamic, !on)
   }
 
   place(x: number, z: number, yaw: number) {

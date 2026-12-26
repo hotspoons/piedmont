@@ -1,0 +1,278 @@
+// The player, in whichever mode: the state, the model that shows it and the camera that follows it.
+//
+// The car stays the car (game/vehicle, main.ts); this is everything else in registry.ts. Each frame
+// it takes the player's intent, moves the state on through motion.ts, poses the figure and puts the
+// camera where the row says. main.ts asks it the same things it asks the car: where, which way and
+// how fast, which is what aims the world's streaming (`vel`).
+import * as THREE from 'three'
+import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { axes } from '../move/transport'
+import type { WorldPhysics } from '../world/physics'
+import { PhysicsAround, type Ground } from './collide'
+import { FIGURES, type Figure } from './figures'
+import { STILL, clamp, ease, modeState, stepMode, wrap, type Intent, type ModeState } from './motion'
+import { placeMode, type From } from './place'
+import { modeRow, type ModeId, type ModeRow } from './registry'
+
+export interface PlayerHost {
+  camera: THREE.PerspectiveCamera
+  orbit: OrbitControls
+  canvas: HTMLElement
+  scene: THREE.Scene
+  physics: () => WorldPhysics | null
+  ground: () => (Ground & { insideBuilding: (x: number, z: number, pad?: number) => boolean }) | null
+}
+
+/** the near plane on foot: a wall is an arm away, not half a metre */
+const NEAR_ON_FOOT = 0.12
+const LENS = { radius: 0.22, height: 0.44, step: 0 }
+
+export class ModePlayer {
+  id: ModeId | null = null
+  state: ModeState = modeState({ x: 0, y: 0, z: 0 }, 0)
+  readonly around: PhysicsAround
+  /** m/s in three's frame */
+  readonly vel = new THREE.Vector3()
+  readonly pos = new THREE.Vector3()
+  private readonly h: PlayerHost
+  private readonly figures = new Map<string, Figure>()
+  private figure: Figure | null = null
+  /** which view each mode was last left in */
+  private readonly first = new Map<ModeId, boolean>()
+  /** the mouse's or the stick's turn of the view away from straight ahead, for everything but the walkers */
+  private view = { yaw: 0, pitch: 0 }
+  private camYaw = 0
+  private camPitch = 0
+  private camBack = 0
+  private snap = true
+  private dragging = false
+  private near = 0
+  private time = 0
+  /** the player has hold of the controls; false leaves the figure standing where it was left */
+  held = false
+
+  constructor(h: PlayerHost) {
+    this.h = h
+    this.around = new PhysicsAround(h.physics, h.ground)
+    const { canvas } = h
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!this.held) return
+      this.dragging = true
+      // on foot the mouse is the head: a click takes hold of it, Escape lets it go
+      if (this.row?.scheme === 'foot' && e.button === 0 && e.pointerType === 'mouse' && document.pointerLockElement !== canvas) {
+        const r = canvas.requestPointerLock() as unknown as Promise<void> | undefined
+        r?.catch?.(() => {})
+      }
+    })
+    for (const ev of ['pointerup', 'pointercancel', 'blur'] as const) addEventListener(ev, () => { this.dragging = false })
+    addEventListener('pointermove', (e) => {
+      if (this.held && (this.dragging || document.pointerLockElement === canvas)) this.lookBy(e.movementX * 0.0032, -e.movementY * 0.0032)
+    })
+  }
+
+  get row(): ModeRow | null { return this.id ? modeRow(this.id) : null }
+  get firstPerson(): boolean { return !!this.id && (this.first.get(this.id) ?? !!modeRow(this.id).camera.first) }
+
+  /** turn the view: the walker's head, or the camera round everything else */
+  lookBy(yaw: number, pitch: number): void {
+    if (this.row?.scheme === 'foot') {
+      this.state.look.yaw = wrap(this.state.look.yaw + yaw)
+      this.state.look.pitch = clamp(this.state.look.pitch + pitch, -1.35, 1.35)
+    } else {
+      this.view.yaw = wrap(this.view.yaw + yaw)
+      this.view.pitch = clamp(this.view.pitch + pitch, -1.1, 1.1)
+    }
+  }
+
+  /** put the player in a mode, as near to where they were as there is room */
+  enter(id: ModeId, from: From): void {
+    const row = modeRow(id)
+    this.shed()
+    this.id = id
+    const inside = (x: number, z: number) => this.h.ground()?.insideBuilding(x, z) ?? false
+    this.state = placeMode(row, from, this.around, inside)
+    const make = FIGURES[row.figure]
+    let f = this.figures.get(row.figure)
+    if (!f && make) { f = make(); f.root.name = `mode:${row.figure}`; this.figures.set(row.figure, f); this.h.scene.add(f.root) }
+    this.figure = f ?? null
+    if (f) f.root.visible = true
+    this.view = { yaw: 0, pitch: 0 }
+    this.take()
+    this.sync(0)
+  }
+
+  /** take hold again of what was left standing */
+  take(): void {
+    this.held = true
+    this.snap = true
+    this.figure?.inside(this.firstPerson)
+    this.lens()
+  }
+
+  /** let go of the controls: the figure stays, and the camera is somebody else's */
+  release(): void {
+    this.held = false
+    this.dragging = false
+    this.figure?.inside(false)
+    if (typeof document !== 'undefined' && document.pointerLockElement === this.h.canvas) document.exitPointerLock()
+    this.h.camera.up.set(0, 1, 0)
+    this.lens()
+  }
+
+  /** out of the mode altogether */
+  leave(): void {
+    this.release()
+    this.shed()
+    this.id = null
+  }
+
+  private shed(): void {
+    if (this.figure) this.figure.root.visible = false
+    this.figure = null
+    this.around.drop()
+  }
+
+  toggleView(): boolean {
+    if (!this.id) return false
+    this.first.set(this.id, !this.firstPerson)
+    this.view = { yaw: 0, pitch: 0 }
+    this.take()
+    return this.firstPerson
+  }
+
+  private lens(): void {
+    const c = this.h.camera
+    const want = this.held && this.firstPerson && this.row?.scheme === 'foot'
+    if (want && !this.near) { this.near = c.near; c.near = Math.min(c.near, NEAR_ON_FOOT); c.updateProjectionMatrix() }
+    else if (!want && this.near) { c.near = this.near; this.near = 0; c.updateProjectionMatrix() }
+  }
+
+  /** back onto its feet or its wheels, near where it is */
+  recover(): void {
+    if (!this.id) return
+    const { at, yaw } = this.state
+    this.enter(this.id, { at: { x: at.x - Math.sin(yaw) * 3, y: at.y + 1, z: at.z + Math.cos(yaw) * 3 }, yaw, vel: { x: 0, y: 0, z: 0 } })
+  }
+
+  update(dt: number, c: Intent, moving = true): void {
+    const row = this.row
+    if (!row || !this.held) return
+    this.time += dt
+    if (moving) {
+      stepMode(row, this.state, c, dt, this.around, this.firstPerson)
+      this.around.carry(this.state.at, row.body, row.mass > 150 ? 'vehicle' : 'character', Math.hypot(this.state.vel.x, this.state.vel.z))
+      // the view comes home once it is under way and nobody is holding it
+      if (!this.dragging && row.scheme !== 'foot' && Math.abs(this.state.speed) > 2) {
+        const k = Math.exp(-1.2 * dt)
+        this.view.yaw *= k
+        this.view.pitch *= k
+      }
+    }
+    this.sync(moving ? dt : 0)
+    this.look(row, dt)
+  }
+
+  /** the figure onto the state */
+  private sync(dt: number): void {
+    const s = this.state
+    this.pos.set(s.at.x, s.at.y, s.at.z)
+    this.vel.set(s.vel.x, s.vel.y, s.vel.z)
+    const f = this.figure
+    if (!f) return
+    const { fwd, right, up } = axes(s.yaw, s.pitch, s.roll)
+    f.root.matrixAutoUpdate = true
+    M.makeBasis(X.set(fwd.x, fwd.y, fwd.z), Y.set(up.x, up.y, up.z), Z.set(right.x, right.y, right.z))
+    f.root.quaternion.setFromRotationMatrix(M)
+    f.root.position.copy(this.pos)
+    // what flies turns about its middle; what rolls leans about its tyres
+    const mid = this.row?.motion?.model === 'air' ? this.row.body.height * 0.5 : 0
+    if (mid) f.root.position.add(X.set(0, mid, 0)).sub(Y.multiplyScalar(mid))
+    f.pose(s, dt, this.time)
+  }
+
+  private look(row: ModeRow, dt: number): void {
+    const { camera, orbit } = this.h
+    const s = this.state, cam = row.camera, foot = row.scheme === 'foot', first = this.firstPerson
+    const yaw = foot ? s.look.yaw : s.yaw + this.view.yaw
+    if (first) {
+      const { fwd, right, up } = axes(s.yaw, foot ? 0 : s.pitch, foot ? 0 : s.roll)
+      EYE.set(s.at.x, s.at.y, s.at.z)
+        .add(X.set(fwd.x, fwd.y, fwd.z).multiplyScalar(cam.eye[0]))
+        .add(Y.set(up.x, up.y, up.z).multiplyScalar(cam.eye[1]))
+      if (foot) {
+        // the head's own rise and fall, small enough not to be noticed until it is missing
+        if (s.grounded && s.speed > 0.3) EYE.y += Math.abs(Math.sin(s.phase * Math.PI * 2)) * 0.035 * s.effort
+        const cp = Math.cos(s.look.pitch)
+        AIM.set(Math.sin(yaw) * cp, Math.sin(s.look.pitch), -Math.cos(yaw) * cp)
+        UP.set(0, 1, 0)
+      } else {
+        // the rider's head stays nearer level than the machine
+        const roll = row.motion?.model === 'air' ? 1 : 0.55
+        UP.set(0, 1, 0).lerp(Y.set(up.x, up.y, up.z), roll).normalize()
+        AIM.set(fwd.x, fwd.y, fwd.z).applyAxisAngle(UP, -this.view.yaw).applyAxisAngle(X.set(right.x, right.y, right.z), this.view.pitch)
+      }
+      camera.position.copy(EYE)
+      camera.up.copy(UP)
+      orbit.target.copy(EYE).addScaledVector(AIM, 20)
+      camera.lookAt(orbit.target)
+      return
+    }
+    // behind: the camera comes round after the body rather than being bolted to it
+    const winged = row.scheme === 'wing' || row.scheme === 'flap'
+    const pitch = foot ? s.look.pitch : (winged ? s.path * 0.8 : 0) + this.view.pitch
+    const back = cam.back * (1 + clamp(Math.abs(s.speed) / 260, 0, 0.35))
+    if (this.snap) { this.camYaw = yaw; this.camPitch = pitch; this.camBack = back }
+    const k = foot || this.dragging ? 1 : ease(5.5, dt)
+    this.camYaw = wrap(this.camYaw + wrap(yaw - this.camYaw) * k)
+    this.camPitch += (pitch - this.camPitch) * k
+    const cp = Math.cos(this.camPitch)
+    AIM.set(Math.sin(this.camYaw) * cp, Math.sin(this.camPitch), -Math.cos(this.camYaw) * cp)
+    const look = X.set(s.at.x, s.at.y + cam.look, s.at.z)
+    EYE.copy(look).addScaledVector(AIM, -back)
+    EYE.y += cam.up
+    // nothing between the lens and the player: come in to where there is a clear view
+    Z.subVectors(EYE, look)
+    const hit = this.around.sweep({ x: look.x, y: look.y - LENS.radius, z: look.z }, Z, LENS, 0)
+    // starting in contact is standing in something's rough shape (a house's notch), not behind a wall
+    const clear = hit && hit.t > 0.01 ? Math.max(0.12, hit.t) : 1
+    const far = Z.length() * clear
+    // in at once, and out again gently
+    this.camBack = far < this.camBack || this.snap ? far : this.camBack + (far - this.camBack) * ease(4, dt)
+    EYE.copy(look).addScaledVector(Z.normalize(), this.camBack)
+    const g = this.h.ground()?.groundAt(EYE.x, EYE.z)
+    if (g !== null && g !== undefined && EYE.y < g + 0.3 && s.at.y > g - 1) EYE.y = g + 0.3
+    camera.position.copy(EYE)
+    camera.up.set(0, 1, 0)
+    orbit.target.copy(look).addScaledVector(AIM, foot ? 6 : 4)
+    camera.lookAt(orbit.target)
+    this.snap = false
+  }
+
+  /** what the readout and the dashboard say */
+  readout(): { name: string; speed: number; altitude: number; stalled: boolean; grounded: boolean } {
+    const s = this.state
+    const g = this.around.support(s.at.x, s.at.z, s.at.y + 0.5) ?? s.at.y
+    return { name: this.row?.name ?? '', speed: Math.hypot(s.vel.x, s.vel.y, s.vel.z), altitude: Math.max(0, s.at.y - g), stalled: s.stalled, grounded: s.grounded }
+  }
+
+  /** where the player is and what they were doing, for the next mode to take over */
+  from(): From {
+    return { at: { ...this.state.at }, yaw: this.row?.scheme === 'foot' ? this.state.look.yaw : this.state.yaw, vel: { ...this.state.vel } }
+  }
+
+  /** the world is being replaced */
+  dispose(): void {
+    this.leave()
+    for (const f of this.figures.values()) {
+      f.root.removeFromParent()
+      f.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
+    }
+    this.figures.clear()
+  }
+}
+
+export { STILL }
+
+const M = new THREE.Matrix4()
+const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3()
+const EYE = new THREE.Vector3(), AIM = new THREE.Vector3(), UP = new THREE.Vector3()

@@ -6,6 +6,7 @@
 // the defaults — never type numbers from a screenshot.
 //
 // Tabs are the top-level groups below; each tab's sections are the panel's sub-groups.
+import { MODES, MODE_IDS, modeKnob, type ModeId } from './game/modes/registry'
 import { tune, type TuneKey, type TuneSection } from '@apex/engine/app/TunePanel'
 import { PROFILES, type DriveProfile } from '@apex/engine/physics/profiles'
 import { OPEN_CONE, coneOutside, travelCone, type ConeKnobs, type TravelCone } from './lod/travelcone'
@@ -709,9 +710,12 @@ export let FLY_LIFT_FLOOR_M = 60
 export let FLY_ZOOM = 0.9
 /** Q/E yaw about the camera, radians per second. */
 export let FLY_LOOK = 1.2
-/** On foot (B): metres per second, and what Shift does to it. */
-export let WALK_SPEED = 3.2
-export let WALK_SPRINT_X = 2
+/**
+ * WAYS OF GETTING ABOUT, over what the world says: 1 always offered, -1 never, 0 the world's own
+ * choice (its tuning.json `look.modes`). One knob a row of game/modes/registry.ts.
+ */
+const MODE_SAYS: Partial<Record<ModeId, number>> = {}
+export const modeOverride = (id: ModeId): number => MODE_SAYS[id] ?? 0
 
 /** Gearbox. Ratios are first through sixth; a ratio of 0 takes that gear out of the box. */
 export let ENGINE_GEAR_1 = 3.9
@@ -3074,7 +3078,7 @@ export const TUNE_TABS: TuneTab[] = [
     name: 'view',
     sections: [
       {
-        title: 'flying and walking (the free camera)',
+        title: 'the free camera (V)',
         keys: [
           tune('FLY_SPEED', () => FLY_SPEED, (v) => (FLY_SPEED = v), [0.05, 3], 0.05, 'overall pace: m/s per metre of camera-to-target distance'),
           tune('FLY_SPEED_FLOOR_M', () => FLY_SPEED_FLOOR_M, (v) => (FLY_SPEED_FLOOR_M = v), [1, 200], 1, 'THE ONE FOR "too fast": speed near the ground stops scaling below this'),
@@ -3083,9 +3087,11 @@ export const TUNE_TABS: TuneTab[] = [
           tune('FLY_LIFT_FLOOR_M', () => FLY_LIFT_FLOOR_M, (v) => (FLY_LIFT_FLOOR_M = v), [1, 300], 1),
           tune('FLY_ZOOM', () => FLY_ZOOM, (v) => (FLY_ZOOM = v), [0.05, 4], 0.05, 'R/F dolly, exponential'),
           tune('FLY_LOOK', () => FLY_LOOK, (v) => (FLY_LOOK = v), [0.1, 5], 0.05, 'Q/E yaw, rad/s'),
-          tune('WALK_SPEED', () => WALK_SPEED, (v) => (WALK_SPEED = v), [0.5, 12], 0.1, 'on foot (B), m/s — 3.2 is a brisk walk'),
-          tune('WALK_SPRINT_X', () => WALK_SPRINT_X, (v) => (WALK_SPRINT_X = v), [1, 5], 0.1),
         ],
+      },
+      {
+        title: 'ways of getting about (Tab)',
+        keys: MODE_IDS.map((id) => tune(modeKnob(id), () => modeOverride(id), (v) => (MODE_SAYS[id] = v), [-1, 1], 1, `${MODES[id].name}: 0 as the world says, 1 always offered, -1 never`, { scope: 'world' })),
       },
       {
         title: 'chase',
