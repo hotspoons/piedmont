@@ -102,8 +102,8 @@ export function cornerOf(e: P2, t: P2, n: P2, dB: number, m: P2): Omit<Corner, '
   return { p, t, n, u, m, half: Math.acos(Math.max(-1, Math.min(1, -(t[0] * u[0] + t[1] * u[1])))) / 2 }
 }
 
-/** `at(s)` gives the centreline; `half` and `off` place the edges as the pavement's do. */
-export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }, s0: number, s1: number, half: number, off: number, o: KerbOpts, budget?: Budget): Promise<void> {
+/** `at(s)` gives the centreline; `half` (a function where a leg draws in) and `off` place the edges as the pavement's do. */
+export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }, s0: number, s1: number, half: number | ((s: number) => number), off: number, o: KerbOpts, budget?: Budget): Promise<void> {
   const n = Math.max(1, Math.round((s1 - s0) / KERB_STEP))
   const station = (s: number): Station => {
     const { pos, dir } = at(s)
@@ -136,8 +136,8 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
     }
   }
   for (const side of [-1, 1]) {
-    const edge = side * half + off
-    const outAt = (r: Station, out: number): P2 => [r.x + r.rx * (edge + side * out), r.z + r.rz * (edge + side * out)]
+    const halfAt = typeof half === 'number' ? () => half : half
+    const outAt = (r: Station, out: number): P2 => { const e = side * (halfAt(r.s) + out) + off; return [r.x + r.rx * e, r.z + r.rz * e] }
     const sayAt = (r: Station): KerbSay => {
       if (o.skip?.(r.s)) return 'none'
       const q = outAt(r, OUT), inn = outAt(r, -1)

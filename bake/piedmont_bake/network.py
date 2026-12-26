@@ -407,6 +407,8 @@ def dead_ends(chains: list[dict], frame: Frame, cache: Path, radius_m: float, si
             # here. Excluding every road in the network (the first fix) put a bulb on the joined end
             # of almost every street in the neighbourhood.
             own = {w["id"] for w in c["ways"]}
+            if c.get("circle") or c["line"].is_ring:
+                continue  # a ring starts where it ends: neither is an end
             if not osm_bulb and (node_routable.get(node, set()) - own):
                 continue
             p = c["line"].interpolate(s_at)
@@ -1245,6 +1247,8 @@ def _enu_cols(frame, pts, zs=None, nd: int = 2) -> list:
 
 #: two ways that meet end to end are one road through the node when they turn less than this there
 JOINT_TURN_DEG = 50.0
+#: how far a leg may turn from the road it splits off and still be the road going on
+FORK_TURN_DEG = 50.0
 #: how much of the neighbour the smoothing reads: four sigma of `_smooth_on_line` at 2 m a sample
 JOINT_REACH_M = 120.0
 
@@ -1255,15 +1259,8 @@ def _sib_coords(sib: dict) -> list:
     return [c for part in parts for c in part]
 
 
-def end_joints(sibs: list[dict]) -> dict[tuple[int, int], tuple[int, int]]:
-    """{(road, end): (road, end)}, end 0 or -1: which way carries on where another stops.
-
-    OSM ends a way wherever a tag changes, so a street is often two ways end to end. Each was
-    smoothed alone, pinned to the shared node and mirrored past it, and the street came out with a
-    corner there: the edge line of Crofton Parkway broke at Duke of Kent Drive. Two ends are joined
-    when each is the other's straightest continuation, they are the same class and both one-way or
-    both not (a divided road closing into one is a fork, not a joint), and a one-way runs on.
-    """
+def _way_ends(sibs: list[dict]) -> dict[tuple[float, float], list]:
+    """{node: [(road, end, the way it leaves the node)]} for every end that is the end of a street."""
     from shapely.geometry import LineString
 
     ends: dict[tuple[float, float], list] = {}
@@ -1280,6 +1277,41 @@ def end_joints(sibs: list[dict]) -> dict[tuple[int, int], tuple[int, int]]:
                 continue  # the ball of a court closes on its own stem: not the end of a street
             d = math.hypot(q.x - p[0], q.y - p[1]) or 1.0
             ends.setdefault((round(p[0], 1), round(p[1], 1)), []).append((i, e, (q.x - p[0]) / d, (q.y - p[1]) / d))
+    return ends
+
+
+def forks(sibs: list[dict]) -> dict[tuple[int, int], int]:
+    """{(leg, end): the wider road it splits off}: where one road's end goes on as two narrower ways.
+
+    The approach to a traffic circle, a road closing up from a divided one. Each leg starts on the
+    node at its own width, so the road's edge stepped in by a lane there, with no kerb across the
+    step and the verge's grass standing in it. The legs start as wide as the road they come from
+    (`fork_lanes`) and the viewer draws them in.
+    """
+    out: dict = {}
+    limit = -math.cos(math.radians(FORK_TURN_DEG))
+    for at in _way_ends(sibs).values():
+        for a in at:
+            wide = sibs[a[0]].get("lanes")
+            if not isinstance(wide, int):
+                continue
+            legs = [b for b in at if b[0] != a[0] and isinstance(sibs[b[0]].get("lanes"), int) and sibs[b[0]]["lanes"] < wide and a[2] * b[2] + a[3] * b[3] < limit]
+            if len(legs) >= 2:
+                # a boulevard that divides is not a road narrowing: its halves stand apart at once
+                out.update({b[:2]: a[0] for b in legs if wide - sibs[b[0]]["lanes"] <= 2})
+    return out
+
+
+def end_joints(sibs: list[dict]) -> dict[tuple[int, int], tuple[int, int]]:
+    """{(road, end): (road, end)}, end 0 or -1: which way carries on where another stops.
+
+    OSM ends a way wherever a tag changes, so a street is often two ways end to end. Each was
+    smoothed alone, pinned to the shared node and mirrored past it, and the street came out with a
+    corner there: the edge line of Crofton Parkway broke at Duke of Kent Drive. Two ends are joined
+    when each is the other's straightest continuation, they are the same class and both one-way or
+    both not (a divided road closing into one is a fork, not a joint), and a one-way runs on.
+    """
+    ends = _way_ends(sibs)
     one = [str(sib.get("oneway")) in ("yes", "1", "-1", "True") for sib in sibs]
     out: dict = {}
     limit = -math.cos(math.radians(JOINT_TURN_DEG))
@@ -1356,6 +1388,7 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
     out = []
     sibs = spine.get("siblings", [])
     joints = end_joints(sibs)
+    split = forks(sibs)
 
     def onward(end) -> list | None:
         """the neighbour's own 2 m samples from the shared node outward, the node left out"""
@@ -1467,6 +1500,9 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
         ends = [sibs[joints[(si, e)][0]].get("lanes") if (si, e) in joints else None for e in (0, -1)]
         if isinstance(b.get("lanes"), int) and any(isinstance(n, int) and n < b["lanes"] for n in ends):
             out[-1]["end_lanes"] = ends
+        # ... and where a wider one splits in two, each leg starts as wide as it was
+        if (si, 0) in split or (si, -1) in split:
+            out[-1]["fork_lanes"] = [sibs[split[(si, e)]].get("lanes") if (si, e) in split else None for e in (0, -1)]
     return out
 
 

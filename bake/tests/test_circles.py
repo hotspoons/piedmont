@@ -54,6 +54,17 @@ class Circles(unittest.TestCase):
         assert lawn[30, 30]
         assert not lawn[62, 40] and not lawn[5, 70]
 
+    def test_the_legs_a_road_splits_into_start_as_wide_as_it(self):
+        def road(lanes, *pts, oneway=None):
+            return {"highway": "tertiary", "lanes": lanes, "oneway": oneway, "geometry": {"type": "LineString", "coordinates": [list(map(float, p)) for p in pts]}}
+
+        main = road(2, (-200, 0), (0, 0))
+        out, back = road(1, (0, 0), (30, 9), oneway="yes"), road(1, (30, -9), (0, 0), oneway="yes")
+        assert network.forks([main, out, back]) == {(1, 0): 0, (2, -1): 0}
+        # one narrower way going on is a joint, and a side street is a side street
+        assert network.forks([main, out]) == {}
+        assert network.forks([main, out, road(1, (0, 0), (0, 40))]) == {}
+
 
 if __name__ == "__main__":
     unittest.main()

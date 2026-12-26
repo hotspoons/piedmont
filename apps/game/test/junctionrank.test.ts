@@ -37,6 +37,12 @@ describe('a road that runs on into a narrower one', () => {
     expect(at(485)).toBeGreaterThan(2)
     expect(at(485)).toBeLessThan(3)
     expect(laneEnds(2, [3, null], () => 500)(0)).toBe(2)
+    // a leg that splits off a wider road starts as wide as it, and is itself again a few car lengths on
+    const leg = laneEnds(1, null, () => 40, [2, null])
+    expect(leg(0)).toBe(2)
+    expect(leg(7)).toBeCloseTo(1.5, 5)
+    expect(leg(20)).toBe(1)
+    expect(leg(40)).toBe(1)
     expect(laneEnds(3, null, () => 500)(500)).toBe(3)
   })
 })

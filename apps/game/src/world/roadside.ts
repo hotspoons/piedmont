@@ -241,7 +241,8 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
 
   // --- timber poles, down one side of a suburban arterial, and their wires ---
   const poles: Spot[] = [], cans: Spot[] = []
-  const wired = !r.urban && ARTERIAL.has(r.highway ?? '') && r.highway !== 'trunk' && !env.city(mid.x, mid.z)
+  // a slip road, the leg of a traffic circle and the circle itself are strung by the road they belong to
+  const wired = r.len > 2 * POLE_GAP && !r.urban && ARTERIAL.has(r.highway ?? '') && r.highway !== 'trunk' && !env.city(mid.x, mid.z)
     && ![-400, -200, 0, 200, 400].some((d) => { const p = r.at(Math.min(r.len, Math.max(0, (s0 + s1) / 2 + d))).pos; return env.downtown?.(p.x, p.z) })
     && ![[250, 0], [-250, 0], [0, 250], [0, -250]].some(([a, b]) => env.downtown?.(mid.x + a, mid.z + b))
   if (wired) {

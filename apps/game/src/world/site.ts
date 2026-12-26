@@ -192,6 +192,8 @@ export interface Branch {
   circle?: boolean
   /** the lane count of the narrower way that carries this one on past its start / its end */
   end_lanes?: (number | null)[]
+  /** the lane count of the wider road this one splits off at its start / its end: it starts that wide */
+  fork_lanes?: (number | null)[]
 }
 
 export interface Manifest {

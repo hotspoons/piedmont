@@ -117,15 +117,19 @@ export function taperedLanes(lanesAt: (s: number) => number, length: number, tap
 /**
  * The lanes of a way that runs on into a narrower one (`end_lanes`: the neighbour's count at each end,
  * from the bake). The step from three lanes to two at the shared node was a notch in both edges of the
- * asphalt; the wider way now narrows to its neighbour over ROAD_TAPER_M.
+ * asphalt; the wider way now narrows to its neighbour over ROAD_TAPER_M. A leg that splits off a wider road
+ * (a traffic circle's approach) has the wider count at that end, and draws in over FORK_TAPER_M.
  */
-export function laneEnds(lanes: number, ends: (number | null)[] | null | undefined, length: () => number): (s: number) => number {
-  const a = ends?.[0] ?? lanes, b = ends?.[1] ?? lanes
-  if (a >= lanes && b >= lanes) return () => lanes
+export const FORK_TAPER_M = 14
+export function laneEnds(lanes: number, ends: (number | null)[] | null | undefined, length: () => number, forks?: (number | null)[] | null): (s: number) => number {
+  const less = (k: number) => Math.min(0, (ends?.[k] ?? lanes) - lanes), more = (k: number) => Math.max(0, (forks?.[k] ?? lanes) - lanes)
+  const [l0, l1, m0, m1] = [less(0), less(1), more(0), more(1)]
+  if (!l0 && !l1 && !m0 && !m1) return () => lanes
   return (s) => {
-    const over = Math.min(T.ROAD_TAPER_M, length() / 2) || 1
-    const from = (n: number, d: number) => (n < lanes ? n + (lanes - n) * Math.min(1, Math.max(0, d / over)) : lanes)
-    return Math.min(from(a, s), from(b, length() - s))
+    const len = length(), over = Math.min(T.ROAD_TAPER_M, len / 2) || 1, fork = Math.min(FORK_TAPER_M, len * 0.7) || 1
+    const line = (d: number) => 1 - Math.min(1, Math.max(0, d / over))
+    const ease = (d: number) => { const f = Math.min(1, Math.max(0, d / fork)); return 1 - f * f * (3 - 2 * f) }
+    return lanes + Math.min(l0 * line(s), l1 * line(len - s)) + Math.max(m0 * ease(s), m1 * ease(len - s))
   }
 }
 

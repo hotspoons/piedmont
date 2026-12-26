@@ -1801,7 +1801,7 @@ if (uLodOn > 0.5) {
      */
     const bi = branchAts.length
     branchRaw.push({ br, rawB, dirty: false, recurve: () => { cB = curveB(); cB.arcLengthDivisions = Math.max(100, rawB.length * 8); lenB = cB.getLength(); branchAts[bi].len = lenB } })
-    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, lanesAt: laneEnds(lanesB, kerbedB ? null : br.end_lanes, () => lenB), twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, kerbed: kerbedB, off: pavedOffset(twoWayB, kerbedB), bounds: [bx0, bz0, bx1, bz1], tight: !!br.circle || lenB < TIGHT_M, road: (skip = null) => roadMesh(stations(atB, lenB, br.circle || lenB < TIGHT_M ? 2 : 6), branchAts[bi].lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip, wearOf(br.id ?? br.name ?? `b${bi}`, br.highway)) })
+    branchAts.push({ at: atB, len: lenB, half: halfB, name: br.name ?? br.ref ?? 'branch', ref: br.ref ?? null, lanes: lanesB, lanesAt: laneEnds(lanesB, kerbedB ? null : br.end_lanes, () => lenB, br.fork_lanes), twoWay: twoWayB, highway: br.highway ?? null, urban: urbanB, kerbed: kerbedB, off: pavedOffset(twoWayB, kerbedB), bounds: [bx0, bz0, bx1, bz1], tight: !!br.circle || lenB < TIGHT_M, road: (skip = null) => roadMesh(stations(atB, lenB, br.circle || lenB < TIGHT_M ? 2 : 6), branchAts[bi].lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => twoWayB, paintOff, () => kerbedB, skip, wearOf(br.id ?? br.name ?? `b${bi}`, br.highway)) })
     return true
   }
   const branchTiles = manifest.vt?.branch ?? []
@@ -3224,7 +3224,7 @@ if (uLodOn > 0.5) {
       if (T.STREET_KERBS >= 0.5 && (isKerbed(b.highway) || b.urban)) {
         const pour = new Pour(1e6)
         const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
-        await kerbRun(pour, sweptAt(i), st[0].s, Math.min(b.len, st[st.length - 1].s), b.half, b.off, kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, branchWho0 + i, deck), budget)
+        await kerbRun(pour, sweptAt(i), st[0].s, Math.min(b.len, st[st.length - 1].s), (s) => branchHalf(i, s), b.off, kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, branchWho0 + i, deck), budget)
         pourKerbs(pour)
       }
       {
