@@ -244,7 +244,7 @@ is fixed to an hour, and there is none of it with the sun high, at night or unde
 
 A lake has its own mirror plane or capture; a stream runs downhill for miles and has neither, so it takes its
 reflection from the screen-space pass (`visuals/ssr.ts`). The frame's alpha says so: glass and puddles write
-`1 + reflectance` and get the *difference* from the sky they were lit with; a stream writes `1 - reflectance`
+`1 + reflectance` and get the *difference* from the sky they were lit with; a stream writes `1 - 64 x reflectance`, which a leaf's soft edge (0 to 1) cannot be mistaken for
 (`visuals/streamMirror.ts`, a second draw of the same ribbons that touches alpha only), draws itself with no sky,
 and gets the whole reflection. Drawn by any other camera, or with the pass off, it keeps its own sky.
 `world/channels.ts` knows where the streams run, and nothing is planted in them.
