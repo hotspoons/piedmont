@@ -172,9 +172,12 @@ export class PeopleLayer {
     if (by.vel) { s.vel.x = by.vel.x; s.vel.z = by.vel.z }
   }
 
+  /** the player's figure, when it was posed this frame: what they hold is drawn in its hand */
+  private mine: Person | null = null
   /** The player's figure, in a fight: laid over the pose of walking. */
   readonly overlay = (root: THREE.Object3D, p: Person, phase: number, speed: number): void => {
     const c = this.crowd
+    this.mine = p
     if (!c || !this.fighting) return
     const keen = c.list.some((n) => n.foe === c.me.e && n.gap < 9) || c.me.f.since < 3
     const shown = fightPose(c.me.f, c.rules, keen && speed < 3.2, phase, Math.min(1, speed / 1.2))
@@ -245,11 +248,13 @@ export class PeopleLayer {
       const o = Math.max(this.glow, out).toFixed(2)
       if (this.hurtGlow.style.opacity !== o) this.hurtGlow.style.opacity = o
     }
+    const mine = this.mine
+    this.mine = null
     if (!c || !this.mesh) return
     const s = me?.state
     // their own hands, when they are up: the figure itself is out of the way in first person
-    const up = s && me!.held && me!.firstPerson && me!.row?.scheme === 'foot' && this.fighting && (c.me.f.act !== 'ready' || c.me.f.since < 3 || c.list.some((n) => n.foe === c.me.e && n.gap < 6))
-    this.mesh.sync(c, camera, dt, FAR, up ? { soul: c.me, eye: camera.position, yaw: Math.PI / 2 - s!.look.yaw, pitch: s!.look.pitch, phase: s!.phase, amount: Math.min(1, s!.speed / 1.2) } : null)
+    const up = s && me!.held && me!.firstPerson && me!.row?.scheme === 'foot' && this.fighting && (c.me.f.act !== 'ready' || c.me.f.aim > 0 || c.me.f.holds !== null || c.me.f.since < 3 || c.list.some((n) => n.foe === c.me.e && n.gap < 6))
+    this.mesh.sync(c, camera, dt, FAR, up ? { soul: c.me, eye: camera.position, yaw: Math.PI / 2 - s!.look.yaw, pitch: s!.look.pitch, phase: s!.phase, amount: Math.min(1, s!.speed / 1.2) } : null, mine && !me?.firstPerson ? mine : null)
     this.speech(c, camera)
   }
 

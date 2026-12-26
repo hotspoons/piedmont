@@ -62,11 +62,13 @@ export default defineGame({
     const add = (id: SparkId, title: string, hint: string, at: Place | null) => { if (at) all.push({ id, title, hint, x: at.x, y: at.y, z: at.z, lit: false }) }
     const far = { near: start, min: 130, max: 380, apart: 110 }
     const clear = () => [...all]
+    // a map with only one flat roof has it at the other end of town: too far to be worth it
+    const reach = (p: Place | null) => (p && Math.hypot(p.x - start.x, p.y - start.y) < 450 ? p : null)
 
     let lane = places.find('road', { ...far, long: 500 })
     add('runner', 'The runner', 'It is off down the road at thirty. Take something with an engine.', lane)
 
-    const roof = places.find('roof', { ...far, up: 6, clear: clear() }) ?? null
+    const roof = reach(places.find('roof', { ...far, up: 6, clear: clear() }))
     const perch = roof ?? places.find('air', { ...far, up: 24, clear: clear() })
     add('percher', 'The percher', roof ? 'It is up on a roof. Fly there, or get above it.' : 'It is over the treetops. Something that hovers would do.', perch)
 
@@ -233,6 +235,7 @@ export default defineGame({
 
     const live = (id: SparkId) => all.find((s) => s.id === id && !s.lit)
     let turn = 0
+    let outBefore = 0
     let wind = 1
     let bolt = { dx: 0, dy: 0, until: 0 }
     let t = 0
@@ -244,13 +247,17 @@ export default defineGame({
 
       const p = api.player()
       if (shape) {
-        magic.spend(Math.min(magic.breath().now, (shape === 'winged' ? 7 : 5) * dt))
+        magic.spend(Math.min(magic.breath().now, (shape === 'winged' ? 4 : 3) * dt))
         if (magic.breath().now < 1 && nearGround()) { backToSelf(); api.say('Out of breath', 'warn') }
       }
 
       const r = live('runner')
       if (r && lane) {
         lane = places.along(lane, 13 * dt) ?? lane
+        // it does not leave town: too far out and going further, it turns round
+        const out = Math.hypot(lane.x - start.x, lane.y - start.y)
+        if (out > 340 && out > outBefore) lane = { ...lane, yaw_deg: lane.yaw_deg + 180 }
+        outBefore = out
         Object.assign(r, { x: lane.x, y: lane.y, z: lane.z })
         pickups.move('runner', lane)
       }

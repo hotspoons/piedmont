@@ -8,6 +8,7 @@
 // COST IS RATIONED, not hoped for. Each frame has so many thoughts and so many looks at the ground to
 // give out; whoever has waited longest for their distance is served first. Between looks a body
 // walks on what it last knew: the height it was coming to and the wall in front of it.
+import { heldOf } from './held'
 import { addComponent, addEntity, entityExists, hasComponent, removeComponent, removeEntity } from 'bitecs'
 import { Health, Hostile, Human, Transform, Velocity, Visual } from '../actors/actors'
 import type { ActorWorld } from '../actors/actorworld'
@@ -479,6 +480,7 @@ export class Crowd implements View {
     s.f.damage = melee ? Math.max(bare.damage, melee.damage) : bare.damage
     s.f.reach = melee ? Math.max(bare.reach, melee.range_m) : bare.reach
     s.f.every = melee ? Math.min(bare.every, 1 / melee.rate_per_s) : bare.every
+    s.f.holds = heldOf(doc)
     if (n) n.weapon = doc ? id : null
     else this.meWeapon = doc ? id : null
     return true

@@ -9,6 +9,8 @@
 // which is the opening. Every number is in `RULES`, and a game changes them through `api.fight.rules`.
 
 /** One kind of blow. Times in seconds, distances in metres. */
+import type { Held } from './held'
+
 export interface Move {
   /** the warning before it lands */
   wind: number
@@ -88,6 +90,9 @@ export interface Fighter {
   ward: number
   /** how many times as fast its legs go */
   quick: number
+  /** what is in its hand, to be seen, and how much longer it points or casts, s */
+  holds: Held | null
+  aim: number
   balance: number
   steady: number
   act: Act
@@ -118,7 +123,7 @@ export function fighter(o: { hp?: number; armour?: number; damage?: number; reac
   const hp = Math.max(1, o.hp ?? 100)
   const steady = Math.max(1, o.steady ?? 60)
   return {
-    hp, max: hp, armour: Math.min(1, Math.max(0, o.armour ?? 0)), damage: Math.max(0, o.damage ?? 10), reach: Math.max(0.2, o.reach ?? 1.2), every: Math.max(0, o.every ?? 0), ward: 0, quick: 1,
+    hp, max: hp, armour: Math.min(1, Math.max(0, o.armour ?? 0)), damage: Math.max(0, o.damage ?? 10), reach: Math.max(0.2, o.reach ?? 1.2), every: Math.max(0, o.every ?? 0), ward: 0, quick: 1, holds: null, aim: 0,
     balance: steady, steady, act: 'ready', t: 0, lasts: Infinity, chain: 0, thrown: false, next: null, wait: 0, dodgeWait: 0, since: 99, vx: 0, vy: 0, fell: 1, swing: 0,
   }
 }
@@ -189,6 +194,7 @@ export function tick(f: Fighter, dt: number, r: FightRules = RULES): Beat {
   f.t += dt
   f.since += dt
   f.wait = Math.max(0, f.wait - dt)
+  f.aim = Math.max(0, f.aim - dt)
   f.dodgeWait = Math.max(0, f.dodgeWait - dt)
   if (f.since > r.settle && f.act !== 'out') f.balance = Math.min(f.steady, f.balance + r.balance * dt)
   // what threw it dies away; a dodge holds its speed and then stops

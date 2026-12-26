@@ -185,7 +185,7 @@ export const DEFAULT_PAD: PadBindings = {
   dodge: ['b1'],
   cast: ['b11'],
   nextSpell: ['b13'],
-  nextWeapon: ['b12'],
+  nextWeapon: ['b10'],
   objPrev: ['b14'],
   objNext: ['b15'],
   pause: ['b9'],

@@ -326,6 +326,7 @@ export class Powers {
       h.spentAt = this.t
     }
     this.emit('cast', e, id)
+    by.f.aim = 0.45
     this.work(by, h, s, at, target)
     return 'ok'
   }
@@ -413,6 +414,7 @@ export class Powers {
     a.rounds--
     a.readyAt = this.t + 1 / d.rate_per_s
     this.emit('fired', e, a.id)
+    by.f.aim = 2
     const way = this.way(by, at), from = this.muzzle(by, way)
     // a wide pattern is several small ones, so how far off it is matters
     const n = d.kind === 'ballistic' && d.spread_deg >= 4 ? 7 : 1
@@ -580,6 +582,7 @@ export class Powers {
   private gather(s: Soul, h: Holder): void {
     const g = h.charge!
     if (floored(s.f) || s.f.act === 'stagger') { h.charge = null; h.restUntil = this.t + 0.8; return }
+    s.f.aim = Math.max(s.f.aim, 0.25)
     if (this.t < g.until) return
     h.charge = null
     const n = this.crowd.get(s.e), foe = this.crowd.soul(g.target), skill = n?.spec.skill ?? 0.5

@@ -7,7 +7,7 @@ import { NO_FIELD, Powers, type Field, type PowerEvent } from '../src/game/power
 import { PICKUP_GIVES_IDS, Pickups, validatePickups, type PickupsDoc } from '../src/game/powers/pickups'
 import { SPELLS, SPELL_DOES_IDS, resolveSpell, validateSpell } from '../src/game/powers/spells'
 import { GameRun, defineGame, type GameApi, type ProgramHost } from '../src/game/session/program'
-import { PLACE_KIND_IDS, TOWN } from '../src/game/session/places'
+import { PLACE_KIND_IDS, Places, TOWN } from '../src/game/session/places'
 
 const DT = 1 / 60
 const FLAT: Ground = { floor: () => 0, wall: () => null, open: () => true, room: (x, y, z) => ({ x, y, z }) }
@@ -287,6 +287,15 @@ describe('a program with all of it', () => {
 })
 
 describe('api.places', () => {
+  it('keeps its distance from the spot itself, however wide the road', () => {
+    const wide = { ...TOWN, roads: () => TOWN.roads().map((r) => ({ ...r, half: 14 })), edge: () => 3, shut: () => false }
+    for (let seed = 1; seed < 40; seed++) {
+      const { api } = new Places(wide, () => null, seed), a = api.find('roadside', { near: { x: 0, y: 0 } })!
+      const b = api.find('roadside', { near: a, min: 6, max: 40, clear: [a], apart: 6 })
+      if (b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(6)
+    }
+  })
+
   it('finds each kind where it says, the same for the same seed', async () => {
     const { api } = await run(() => {})
     const all = () => { api.places.seed(42); return PLACE_KIND_IDS.map((k) => api.places.find(k, { min: 50, max: 300 })) }

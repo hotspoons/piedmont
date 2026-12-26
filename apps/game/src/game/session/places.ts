@@ -193,7 +193,10 @@ export class Places {
       const p = at.r.at(at.s)
       if (kind === 'road') return this.onRoad(at.i, at.s)
       const side = this.rand() < 0.5 ? 1 : -1, off = at.r.half + 2.6
-      const x = p.x + p.dy * off * side, y = p.y - p.dx * off * side, z = this.h.ground(x, y)
+      const x = p.x + p.dy * off * side, y = p.y - p.dx * off * side
+      // beside a wide road is a good way from the middle of it: back on top of what it was to keep clear of, it may be
+      if (!fits(x, y)) continue
+      const z = this.h.ground(x, y)
       if (z === null || Math.abs(z - p.z) > 2 || this.h.edge(x, y) < 1.2 || this.h.shut(x, y, 1)) continue
       return { kind, x, y, z, yaw_deg: deg(-p.dy * side, p.dx * side), name: at.r.name, road: at.i, along: at.s }
     }

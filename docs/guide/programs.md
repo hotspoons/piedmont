@@ -74,7 +74,12 @@ nothing gracefully when the answer is empty.
 | physics | `api.physics.explode()`, `.impulse()`, `.break()`, `.ray()`, `.profile()`, `.car()`, `.onImpact(fn)` | when physics is on |
 | people | `api.npcs.add(spec)`, `.find(id)`, `.list({...})`, `.tell(who, { does })`, `.say(who, text)`, `.on('out', fn)`: [People and fighting](people.md) | Place → People |
 | health and fighting | `api.health.get()`, `.hurt()`, `.heal()`, `.revive()`, `api.fight.rules({...})`, `api.me` | |
-| weapons | `api.arm(entity, weapon)`, `api.fire(entity, dir)`, `api.hurt(entity, amount)` | Assets → Weapons |
+| magic | `api.magic.teach(spell)`, `.cast(id, at)`, `.breath()`, `.tune({...})`, `.on('cast', fn)`: [Magic, weapons and pick-ups](magic.md) | |
+| weapons in the hand | `api.weapons.give(id, rounds)`, `.hold(id)`, `.fire(at)`, `.held()` | Assets → Weapons |
+| pick-ups | `api.pickups.add(spec)`, `.move(id, to)`, `.place(id)`, `.on('taken', fn)` | Place → Pick-ups |
+| places by rule | `api.places.find('roof', { near, min, max })`, `.several()`, `.along()`, `.at(x, y)`, `.seed()` | the map |
+| ways of getting about | `api.modes.set(id, at)`, `.offer([...])`, `.keys(false)`, `.place(id, at)`, `.on('enter', fn)` | |
+| weapons on an actor | `api.arm(entity, weapon)`, `api.fire(entity, dir)`, `api.hurt(entity, amount)` | Assets → Weapons |
 | conditions | `api.time('18:30')`, `api.weather(...)`, `api.preset(id)`, `api.hide(...)`, `api.transport(mode)` | |
 | sound | `api.audio.play(slot, { at, gain })`, `.loop(slot)`, `.override(slot, clips)`, `.slots()` | the sound bank |
 | score and winnings | `api.score.currency('$')`, `.add(amount, label)`, `.set()`, `.get()`, `.lines()` | |

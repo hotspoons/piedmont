@@ -1620,6 +1620,8 @@ async function loadSite(slug: string) {
     },
     /** the parked cars somebody has hit */
     get loose() { return loose },
+    /** the vehicles left standing about */
+    get left() { return left.list },
     setDrive: (on: boolean) => setDrive(on),
     boom,
     scene,
