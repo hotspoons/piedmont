@@ -236,7 +236,8 @@ const programPanel = new ProgramPanel({
   host: pane('program'),
   reportHost: side('program'),
   list: () => api.programs(),
-  load: async (id) => (await api.program(id).catch(() => null))?.source ?? null,
+  // a failure is a failure, never an empty answer: see `openFile`
+  load: async (id) => (await api.program(id)).source,
   save: async (id, source) => { await api.saveProgram(id, source) },
   remove: async (id) => { await api.deleteProgram(id) },
   move: async (id, to) => { await api.moveProgram(id, to) },

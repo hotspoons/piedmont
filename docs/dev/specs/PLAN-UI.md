@@ -384,7 +384,7 @@ Read from the code at a940132, before the redesign. Paths are relative to apps/g
 | Tab close | program/programpanel.ts:603, 627 | none | none | Keeps the text as a browser draft but does not say so |
 | No file open: "Program", "Open a file, or make one." | program/programpanel.ts:593, 774 | none | none | The large main area itself is blank |
 | Editor loading | program/programpanel.ts:668-697 | GET /api/programs/:path | program_read | Monaco is a 2 MB download with no loading or failure state |
-| File that fails to load | program/programpanel.ts:659; main.ts:217 | GET /api/programs/:path | program_read | Any load error is turned into the starter template, shown as the file's saved content; Save then overwrites the real file |
+| File that fails to load | program/programpanel.ts:659; main.ts:217 | GET /api/programs/:path | program_read | *Fixed*: a file that cannot be read is not opened, so Save cannot write a template over it |
 | "restored what you had typed but not saved" | program/programpanel.ts:702 | none | none | No way to compare with, or go back to, the saved copy |
 | Check | program/programpanel.ts:492, 1004 | none (in browser) | program_check, code_check | No progress. Runs only at open, insert or on demand, though it looks live |
 | Dry run | program/programpanel.ts:493, 1011 | none (in browser) | none | No progress, no stop: an endless loop in a program freezes the page. For .md or .json it says "it does not compile" |
@@ -478,7 +478,7 @@ Read from the code at a940132, before the redesign. Paths are relative to apps/g
 | Whole screen: load error | deploy.ts:87 | GET /api/deploy/status | deploy_status | One line of text, no retry; no loading state before it |
 | Past deployments | deploy.ts:257-276 | GET /api/deploy/history | deploy_history | Placed above step 1. Deployments whose worlds were deleted are hidden, so they cannot be removed from R2 here. First 20 only. State never refreshes. History errors are swallowed |
 | Past: Load | deploy.ts:269, 230 | none | none | Overwrites the form without asking; "Load" does not say what |
-| Past: Redeploy | deploy.ts:270, 189 | POST /api/deploy/start (replacePrefix) | deploy_start | One ghost button, no confirm. It deletes that copy in R2 before uploading (services/worldeditor/deploy.mjs:627-634), so a live site is down meanwhile, and stays down if the upload fails |
+| Past: Redeploy | deploy.ts:270, 189 | POST /api/deploy/start (replacePrefix) | deploy_start | *Fixed*: it asks, uploads beside the live copy, moves the worker, then deletes the old copy |
 | Past: Open | deploy.ts:272 | none | none | - |
 | Past: Delete, with confirm | deploy.ts:273, 206-226 | DELETE /api/deploy/history/:id | deploy_delete | Good confirm. Says "Runs shows the log" but there is no Runs here; the row vanishes before it succeeds |
 | 1 Token: present | deploy.ts:283-284 | GET /api/deploy/status | deploy_status | - |
@@ -1281,8 +1281,8 @@ How to read the table:
 | GET | /api/training/gpus | 1525 | Free GPUs | WE/splats.ts:183 | splat_gpus | no | **Covered** |
 | POST | /api/training/preview | 1529 | The manifest a run would create; `as` | WE/splats.ts:159 | splat_manifest | no | **Partial**: same `options` fault as splat_start; `as` is missing; `capture` is required by the route but optional in the schema |
 | GET | /api/worlds | 1537 | Worlds with bake state and shard plan | WE/main.ts:274, :287, :1406 | world_list | no | **Covered** |
-| POST | /api/worlds | 1546 | Creates a world | WE/define.ts:704 | world_create | no | **Partial**: `spine` is not a field the route reads; it reads `primary`. Also missing: roads, refs, clip, cuts, kind, all_streets, region, note, look, surfaces. So no route world can be made |
-| POST | /api/worlds/preview | 1554 | Roads and size inside a boundary | WE/define.ts:186 | world_preview | network, cached | **Partial**: the schema says boundary is [[lat, lon]], the route reads [lon, lat] (line 1556), so a boundary lands in the wrong place |
+| POST | /api/worlds | 1546 | Creates a world | WE/define.ts:704 | world_create | no | **Covered**. `primary` (`spine` is still taken), and every other field, routes included |
+| POST | /api/worlds/preview | 1554 | Roads and size inside a boundary | WE/define.ts:186 | world_preview | network, cached | **Covered**. Points are latitude first and a swapped one is refused |
 | GET | /api/worlds/<slug> | 1576 | One world | none (wrapper WE/api.ts:580) | world_get | no | **Covered** |
 | PUT | /api/worlds/<slug> | 1580 | Merges into a world, creating it if new | WE/define.ts:697, agent/projection.ts:68 | world_save | overwrites | **Covered**. The tool says "replace"; the route merges |
 | DELETE | /api/worlds/<slug> | 1588 | Deletes the definition **and the whole bake** | WE/define.ts:632 | world_delete | destructive: hours of baking and all authored documents | **Covered**. No confirm, no dry run |

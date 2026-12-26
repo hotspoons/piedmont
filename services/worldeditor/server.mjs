@@ -1769,6 +1769,12 @@ async function forgetDeploy(id) {
   h.deploys = h.deploys.filter((d) => d.id !== id)
   await store.writeAtomic(DEPLOY_HISTORY(), Buffer.from(JSON.stringify(h, null, 1)))
 }
+/** records of copies that are gone: there is nothing left to open, or to delete */
+async function forgetDeploys(gone) {
+  const h = await readDeployHistory()
+  h.deploys = h.deploys.filter((d) => !gone(d))
+  await store.writeAtomic(DEPLOY_HISTORY(), Buffer.from(JSON.stringify(h, null, 1)))
+}
 async function amendDeploy(id, patch) {
   const h = await readDeployHistory()
   const at = h.deploys.findIndex((d) => d.id === id)
@@ -1860,7 +1866,10 @@ async function deployApi(req, res, seg, q) {
       if (!body.account || !body.bucket) return json(res, 400, { error: 'an account and a bucket are required' })
       cfTokens.use() // fail now, not in the log
       const name = deploy.workerName(body.worker?.name ?? `piedmont-${worlds[0]}`)
-      const prefix = body.prefix || deploy.defaultPrefix(worlds)
+      // settled before the run exists, so its record names the copy it really writes: a failed
+      // redeploy recorded under the LIVE prefix would offer to delete the live copy
+      const asked = { prefix: body.prefix || deploy.defaultPrefix(worlds), replacePrefix: body.replacePrefix || null }
+      const { prefix, replacePrefix } = body.dryRun ? asked : await deploy.choosePrefix({ cf: cfFor(), accountId: body.account, bucket: body.bucket, ...asked })
       const worker = { name, workersDev: body.worker?.workersDev !== false, hostname: body.worker?.hostname || null, zoneId: body.worker?.zoneId || null }
       const run = await runs.startTask({
         kind: 'deploy',
@@ -1870,10 +1879,11 @@ async function deployApi(req, res, seg, q) {
           const p = await deploy.plan({ store, worlds, assetsvc: assetsvcUrl(), transpile: programs.transpile, appDir: APP, sources: !!body.sources })
           const out = await deploy.run({
             cf: cfFor(), accountId: body.account, bucket: body.bucket, createBucket: body.createBucket !== false, prefix, plan: p,
-            worker, appDir: APP, prune: !!body.prune, replacePrefix: body.replacePrefix || null, dryRun: !!body.dryRun, log,
+            worker, appDir: APP, prune: !!body.prune, replacePrefix, dryRun: !!body.dryRun, log,
           })
           const detail = out.dryRun ? `dry run: ${out.objects} objects, ${(out.bytes / 2 ** 20).toFixed(1)} MiB` : out.urls.length ? out.urls.join(' ') : `r2://${body.bucket}/${prefix}`
           if (!out.dryRun) await amendDeploy(run.id, { state: 'done', urls: out.urls, objects: out.objects, bytes: out.bytes, finished: new Date().toISOString() }).catch(() => {})
+          if (out.replaced) await forgetDeploys((d) => d.prefix === out.replaced && d.bucket === body.bucket && d.id !== run.id).catch(() => {})
           return detail
         },
       })

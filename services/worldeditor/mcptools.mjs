@@ -31,6 +31,39 @@ const num = (description) => ({ type: 'number', description })
 const bool = (description) => ({ type: 'boolean', description })
 const obj = (description) => ({ type: 'object', description })
 
+/*
+ * POINTS ON THE EARTH, for the tools that take a shape. The routes and the stored documents use
+ * [lon, lat]; an agent writes a coordinate the way people say it, latitude first, and a pair of
+ * bare numbers cannot say which it is. So a point is best given as {lat, lon}, a pair is
+ * [lat, lon] as these tools have always documented, and one that cannot be that is refused rather
+ * than turned into a world in the wrong ocean.
+ */
+const POINTS = (what) => ({
+  type: 'array',
+  description: `${what}: {lat, lon} objects, or [lat, lon] pairs. Latitude first. (A stored world keeps [lon, lat]; do not copy its pairs here.)`,
+  items: { anyOf: [{ type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' } }, required: ['lat', 'lon'] }, { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }] },
+})
+const AREA = {
+  boundary: POINTS('the shape, at least three points'),
+  centre: { type: 'object', description: 'instead of a boundary, with radius_m', properties: { lat: { type: 'number' }, lon: { type: 'number' } }, required: ['lat', 'lon'], additionalProperties: false },
+  radius_m: num('metres from the centre to the edge'),
+}
+function pointOf(p, what) {
+  const lat = Number(Array.isArray(p) ? p[0] : p?.lat)
+  const lon = Number(Array.isArray(p) ? p[1] : p?.lon)
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error(`${what}: ${JSON.stringify(p)} is not a point; give {lat, lon} or [lat, lon]`)
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) throw new Error(`${what}: ${JSON.stringify(p)} has latitude ${lat}, which does not exist. Points are latitude first: did you give [lon, lat]?`)
+  return { lat, lon }
+}
+/** the shape as the routes read it */
+function areaOf(a) {
+  const out = {}
+  if (a.boundary) out.boundary = a.boundary.map((p, i) => pointOf(p, `boundary point ${i + 1}`))
+  if (a.centre) out.centre = pointOf(a.centre, 'centre')
+  if (a.clip) out.clip = a.clip.map((p, i) => pointOf(p, `clip point ${i + 1}`)).map((p) => [p.lon, p.lat])
+  return out
+}
+
 /**
  * Build the tool table.
  *
@@ -53,16 +86,25 @@ export function serverTools({ apiFetch, root, siteDoc }) {
     T(
       'world_preview',
       'What a boundary would contain before you commit to it: area, road length, how many tiles, whether it is too big to bake. Takes either a polygon or a centre and radius. Changes nothing.',
-      { boundary: { type: 'array', description: '[[lat, lon], …]', items: { type: 'array', items: { type: 'number' } } }, centre: obj('{lat, lon}'), radius_m: num('metres, with centre') },
+      { ...AREA },
       [],
-      (a) => post('/api/worlds/preview', a),
+      (a) => post('/api/worlds/preview', { ...a, ...areaOf(a) }),
     ),
     T(
       'world_create',
       'Make a world from a boundary. Returns the world and any warnings — a warning is not a refusal, and a world with warnings still bakes.',
-      { name: str('human name'), slug: str('optional; derived from the name otherwise'), boundary: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, centre: obj('{lat, lon}'), radius_m: num(''), spine: str('OSM ref or name of the main road') },
+      { name: str('human name'), slug: str('optional; derived from the name otherwise'), ...AREA, primary: str('the main road, by OSM ref or name, as world_preview suggests it. Required'), spine: str('the old name of `primary`'),
+        kind: { type: 'string', enum: ['network', 'route'], description: 'network (the default) is an area and its streets; route is one or more numbered roads and what is beside them' },
+        all_streets: bool('network: take every drivable street. default true; false takes only `roads`'),
+        roads: { type: 'array', items: { type: 'string' }, description: 'network with all_streets false: the roads to take, by name' },
+        refs: { type: 'array', items: { type: 'string' }, description: 'route: the road numbers, e.g. ["I 95", "US 1"]' },
+        clip: POINTS('route: keep only what is inside this shape'),
+        cuts: obj('route: { "<ref>": [[lon, lat], [lon, lat]] }, the two ends of the stretch of that road to keep'),
+        region: str('a label for the region'), note: str('free text kept with the world'),
+        look: obj('{ style, season, water_level_m, relief }, how the world is dressed'),
+        surfaces: obj('{ <role>: <material id> }, the ground materials this world overrides') },
       ['name'],
-      (a) => post('/api/worlds', a),
+      ({ spine, ...a }) => post('/api/worlds', { ...a, primary: a.primary ?? spine, ...areaOf(a) }),
     ),
     T('world_save', 'Replace a world definition. LIVE: everyone with the editor open sees it. Moving a boundary after a bake reports how far it moved, because the bake no longer matches.', { slug: str(''), world: obj('the whole world document') }, ['slug', 'world'], (a) => put(`/api/worlds/${a.slug}`, a.world)),
     T('world_delete', 'Delete a world: its definition and its bake. A bake that is still running is refused.', { slug: str('') }, ['slug'], (a) => del(`/api/worlds/${a.slug}`)),
