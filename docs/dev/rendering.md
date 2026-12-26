@@ -85,6 +85,8 @@ sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real 
   pool (house, apartments, commercial, tower...) by a hash of the building, so it is stable across
   loads and tiles. A class also says how its walls take the light (metalness, roughness) and
   whether a material's glass mask makes panes.
+  A cell not finished yet shows the same walls and roofs, made by the same functions in a worker, out to 3.2 km
+  (`world/farworld.ts`, `buildingsites.ts`); past `DRESS_REACH_M` a finished one shows only those too.
 - **Rooms behind the windows** (`visuals/windows.ts`): every dressing window pane is tagged with
   its corner uv, a stable id and its metres (`world/dressingdraw.ts`), and the fragment shader
   shoots the view ray through it into a parallax room — floor, ceiling, back wall, curtains — with

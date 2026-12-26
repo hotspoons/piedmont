@@ -16,6 +16,7 @@ import type { TreeRecord } from './trees'
 import type { Drape } from './roadsurface'
 import * as T from '../tuning'
 import { installRoadClip } from '../visuals/roadcover'
+import { cellHash, thinned, treeH, treeX, treeY } from '../flora/lattice'
 import { chainCompile, injectRelief, injectWetStreak } from '../visuals/shading'
 import { injectPuddles } from '../visuals/puddles'
 import { PAVE_CLASSES, pavementMaterial } from '../visuals/pavement'
@@ -736,6 +737,8 @@ export function treesFromCanopy(
     cellM?: number
     /** plant no further than this from the centre */
     radius?: number
+    /** the same, asked each time, when something else draws the trees beyond: metres drawn, and kept ready past that */
+    near?: () => { radius: number; spare: number } | null
     /** site (x, y) to plant around */
     centre?: [number, number]
     /**
@@ -751,7 +754,7 @@ export function treesFromCanopy(
       refuse: (x: number, y: number) => string | false
     }
   } = {},
-): { crowns: THREE.InstancedMesh; trunks: THREE.InstancedMesh; count: number; records: TreeRecord[]; refresh: (skip: Set<number>) => void; plant: (cx: number, cy: number) => number; pump: (budgetMs: number) => boolean; patch: () => TreePatch; forget: () => void; invalidateRegion: (x0: number, z0: number, x1: number, z1: number) => void; invalidateAll: () => void; recheck: (x0: number, y0: number, x1: number, y1: number) => void; cull: (x0: number, y0: number, x1: number, y1: number, pred: (x: number, y: number) => boolean) => number; diagnose: (x: number, y: number, r: number) => TreeDiagnosis; stats: () => { count: number; cellM: number; radius: number; centre: [number, number]; capped: boolean; spare: number; drawn: number; changed: number; evicted: number; pending: number; walked: number; movedMs: number; blocks: number; records: number; rechecks: number; staleFixed: number; culled: number; pump: { cells: number; measured: number; placed: number; measureMaxMs: number; nextMs: number; ms: number } } } {
+): { crowns: THREE.InstancedMesh; trunks: THREE.InstancedMesh; count: number; records: TreeRecord[]; refresh: (skip: Set<number>) => void; plant: (cx: number, cy: number) => number; pump: (budgetMs: number) => boolean; patch: () => TreePatch; forget: () => void; invalidateRegion: (x0: number, z0: number, x1: number, z1: number) => void; invalidateAll: () => void; recheck: (x0: number, y0: number, x1: number, y1: number) => void; cull: (x0: number, y0: number, x1: number, y1: number, pred: (x: number, y: number) => boolean) => number; diagnose: (x: number, y: number, r: number) => TreeDiagnosis; decided: (x: number, y: number) => boolean; undecided: (x0: number, y0: number, x1: number, y1: number, from: number) => number; stats: () => { count: number; cellM: number; radius: number; centre: [number, number]; capped: boolean; spare: number; drawn: number; changed: number; evicted: number; pending: number; walked: number; movedMs: number; blocks: number; records: number; rechecks: number; staleFixed: number; culled: number; pump: { cells: number; measured: number; placed: number; measureMaxMs: number; nextMs: number; ms: number } } } {
   const [w, h] = size
   const [xmin, , , ymax] = bbox
   const radius = opts.radius && opts.radius > 0 ? opts.radius : Infinity
@@ -775,13 +778,10 @@ export function treesFromCanopy(
   const m = new THREE.Matrix4()
   const q = new THREE.Quaternion()
   const col = new THREE.Color()
-  /** deterministic in the cell indices and a salt: the same cell always grows the same tree */
-  const hash = (i: number, j: number, salt: number) => {
-    let n = (i * 73856093) ^ (j * 19349663) ^ (salt * 83492791)
-    n = (n ^ (n >>> 13)) >>> 0
-    n = (Math.imul(n, 1274126177) ^ (n >>> 16)) >>> 0
-    return n / 4294967296
-  }
+  const hash = cellHash
+  /** how far out this planter's trees are drawn, and the ring past it that it keeps ready: less of both where the far woods stand beyond (farworld.ts) */
+  const ringM = () => opts.near?.()?.radius ?? T.TREE_PLANT_RADIUS_M
+  const spareRing = () => Math.max(0, opts.near?.()?.spare ?? T.TREE_SPARE_M)
   // the tree list: measured position and height, kept so the near-field LOD can pick from it.
   // A hole (x = NaN) is a freed slot waiting to be reused, so a tree that stays keeps its index.
   type Rec = TreeRecord & { rad: number; hue: number; ci: number; cj: number; spare: boolean }
@@ -942,12 +942,9 @@ export function treesFromCanopy(
       why = opts.mapped!.refuse(set.x, set.y) || 'tree'
       if (why === 'tree') rec = { x: set.x, z: -set.y, y: groundAt(set.x, set.y), h: set.h, rad: Math.min(7, Math.max(1.2, set.h * 0.28)), hue: 0.27, kind: set.kind, ci: i, cj: j, spare: false }
     } else if (hgt >= threshold()) {
-      if (T.TREE_DENSITY < 1 && hash(i, j, 9) > T.TREE_DENSITY) why = 'thinned'
+      if (thinned(i, j, T.TREE_DENSITY)) why = 'thinned'
       else {
-        const jitter = cellM * 0.45
-        const x = x0 + (hash(i, j, 1) - 0.5) * 2 * jitter
-        const y = y0 + (hash(i, j, 2) - 0.5) * 2 * jitter
-        const H = hgt * (0.9 + hash(i, j, 3) * 0.2) * T.TREE_HEIGHT_SCALE
+        const x = treeX(i, j, x0, cellM), y = treeY(i, j, y0, cellM), H = treeH(i, j, hgt, T.TREE_HEIGHT_SCALE)
         const rad = Math.min(7, Math.max(1.2, H * 0.28 * (0.8 + hash(i, j, 4) * 0.4)))
         const ex = opts.mapped?.near(x, y) ? 'mapped' : exclude(x, y)
         if (ex) why = typeof ex === 'string' ? ex : 'excluded'
@@ -1198,13 +1195,13 @@ export function treesFromCanopy(
   /** the draw radius and the ring trees are kept out to, from the live knobs */
   const rings = () => {
     const cellM = Math.max(1, T.TREE_CELL_M || opts.cellM || 6)
-    const drawR = T.TREE_PLANT_RADIUS_M > 0 ? T.TREE_PLANT_RADIUS_M : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
-    const contextR = drawR + (T.TREE_PATCH > 0.5 ? Math.max(0, T.TREE_SPARE_M) : 0)
+    const drawR = ringM() > 0 ? ringM() : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
+    const contextR = drawR + (T.TREE_PATCH > 0.5 ? spareRing() : 0)
     return { cellM, drawR, contextR }
   }
   const pump = (budgetMs: number): boolean => {
     if ((!scan && !hold && !redo.length) || !settled) return false
-    const drawR = T.TREE_PLANT_RADIUS_M > 0 ? T.TREE_PLANT_RADIUS_M : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
+    const drawR = ringM() > 0 ? ringM() : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
     const deadline = performance.now() + Math.max(0.25, budgetMs)
     // a call that only walked the recheck queue must not mark the disc settled: an
     // `invalidateRegion` may be waiting on the next plant to walk the whole disc again
@@ -1282,25 +1279,38 @@ export function treesFromCanopy(
     pumpStats.ms = performance.now() - pumpT0
     if (walking && !scan && !hold && settled) {
       settled = [centre[0], centre[1]]
-      const spareM = T.TREE_PATCH > 0.5 ? Math.max(0, T.TREE_SPARE_M) : 0
+      const spareM = T.TREE_PATCH > 0.5 ? spareRing() : 0
       const contextR = drawR + spareM
       settledR = contextR
       capped = false
     }
     // the trim runs on every call while there is one in progress, and starts when the cache is big
-    trimCache(centre[0], centre[1], (T.TREE_PLANT_RADIUS_M > 0 ? T.TREE_PLANT_RADIUS_M : drawR) + (T.TREE_PATCH > 0.5 ? Math.max(0, T.TREE_SPARE_M) : 0), Math.max(1, T.TREE_CELL_M || opts.cellM || 6))
+    trimCache(centre[0], centre[1], (ringM() > 0 ? ringM() : drawR) + (T.TREE_PATCH > 0.5 ? spareRing() : 0), Math.max(1, T.TREE_CELL_M || opts.cellM || 6))
     if (!changed.length) return false
     patchNote = { rebuilt: false, changed, removed: [], removedAt: [], shown: [], hidden: [] }
     lastChanged = changed.length
     lastEvicted = 0
     return true
   }
+  /** has the lattice cell at site (x, y) been decided: what grows there stands, or nothing does? For the lateness probe */
+  const decided = (x: number, y: number): boolean => {
+    const cellM = Math.max(1, T.TREE_CELL_M || opts.cellM || 6), i = Math.floor(x / cellM), j = Math.floor(y / cellM), key = `${i},${j}`
+    if (liveKeys.has(key)) return true
+    const hit = cellCache.get(key)
+    return hit && hit.why !== 'low' ? !hit.rec : !(sample((i + 0.5) * cellM, (j + 0.5) * cellM) >= threshold())
+  }
+  /** the first cell of a box (site metres), from cell `from` on, that is not decided; -1 when all are */
+  const undecided = (x0: number, y0: number, x1: number, y1: number, from: number): number => {
+    const cellM = Math.max(1, T.TREE_CELL_M || opts.cellM || 6), n = Math.round((x1 - x0) / cellM), m = Math.round((y1 - y0) / cellM)
+    for (let k = from; k < n * m; k++) if (!decided(x0 + ((k % n) + 0.5) * cellM, y0 + (Math.floor(k / n) + 0.5) * cellM)) return k
+    return -1
+  }
   const plant = (cx: number, cy: number): number => {
     centre = [cx, cy]
     const cellM = Math.max(1, T.TREE_CELL_M || opts.cellM || 6)
-    const drawR = T.TREE_PLANT_RADIUS_M > 0 ? T.TREE_PLANT_RADIUS_M : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
+    const drawR = ringM() > 0 ? ringM() : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
     const patch = T.TREE_PATCH > 0.5
-    const spareM = patch ? Math.max(0, T.TREE_SPARE_M) : 0
+    const spareM = patch ? spareRing() : 0
     const contextR = drawR + spareM
     const stamp = `${cellM}|${T.TREE_MIN_H}|${T.TREE_DENSITY}|${T.TREE_HEIGHT_SCALE}|${T.TREE_ROAD_CLEAR_M}`
     if (stamp !== cacheStamp) {
@@ -1569,7 +1579,7 @@ export function treesFromCanopy(
     }
     return out
   }
-  return { crowns, trunks, count: liveCount, records, refresh, plant, pump, patch: () => patchNote, forget, invalidateRegion, invalidateAll, recheck, cull, diagnose, stats: () => ({ count: liveCount, cellM: Math.max(1, T.TREE_CELL_M || opts.cellM || 6), radius: T.TREE_PLANT_RADIUS_M, centre, capped, spare: spareCount, drawn: liveCount - spareCount, changed: lastChanged, evicted: lastEvicted, pending: (scan ? scan.rows.length - scan.rowPos + (scan.phase === 0 ? scan.rows.length : 0) : 0) + (hold ? 1 : 0), walked: lastWalked, movedMs: +lastMovedMs.toFixed(2), blocks: blocks.size, records: records.length, rechecks, staleFixed, culled, pump: { ...pumpStats } }) }
+  return { crowns, trunks, count: liveCount, records, refresh, plant, pump, patch: () => patchNote, forget, invalidateRegion, invalidateAll, recheck, cull, diagnose, decided, undecided, stats: () => ({ count: liveCount, cellM: Math.max(1, T.TREE_CELL_M || opts.cellM || 6), radius: ringM(), centre, capped, spare: spareCount, drawn: liveCount - spareCount, changed: lastChanged, evicted: lastEvicted, pending: (scan ? scan.rows.length - scan.rowPos + (scan.phase === 0 ? scan.rows.length : 0) : 0) + (hold ? 1 : 0), walked: lastWalked, movedMs: +lastMovedMs.toFixed(2), blocks: blocks.size, records: records.length, rechecks, staleFixed, culled, pump: { ...pumpStats } }) }
 }
 
 /**

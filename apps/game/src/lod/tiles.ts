@@ -25,6 +25,7 @@
 // **One request per tile.** A tile is a `pack-1` blob — uint32 little-endian header length, a JSON
 // header `{rev, files: {name: [offset, length]}}`, then the payloads — so dem and chm come down
 // together instead of two round trips each.
+import { readPack } from './pack'
 import * as THREE from 'three'
 import type { Anchor } from '@apex/engine/geo/wgs84'
 import { RasterFrame } from '@apex/engine/geo/raster'
@@ -57,16 +58,7 @@ export interface Tile {
   hasNaip: boolean
 }
 
-/** `pack-1`: uint32 LE header length, header JSON, then the blobs at their offsets. */
-export function readPack(buf: ArrayBuffer): Map<string, Uint8Array> {
-  const view = new DataView(buf)
-  const headerLen = view.getUint32(0, true)
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, headerLen))) as { rev: number; files: Record<string, [number, number]> }
-  const body = 4 + headerLen
-  const out = new Map<string, Uint8Array>()
-  for (const [name, [off, len]] of Object.entries(header.files)) out.set(name, new Uint8Array(buf, body + off, len))
-  return out
-}
+export { readPack } from './pack'
 
 /** Decode bytes into an image. The object URL is revoked as soon as the bitmap is in hand. */
 function imageFrom(bytes: Uint8Array, mime: string): Promise<HTMLImageElement> {

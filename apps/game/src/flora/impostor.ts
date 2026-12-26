@@ -13,6 +13,7 @@
 // EVERY tree is always in this buffer. Which pixels it owns is decided in the shader from the same
 // stamp (lodmath.ts, stepFade) and the same per-pixel threshold as the mesh, inverted.
 import * as THREE from 'three'
+import { STAND_PACK } from './choose'
 import { injectLeafTranslucency } from '../visuals/leaves'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
 import { DITHER_GLSL, LOD_GLSL, noteShadowBox } from './lodmath'
@@ -25,7 +26,6 @@ export interface ImpostorSource { plant: Plant; materials: PlantMaterials; row: 
 
 const YAWS = 8
 /** how deep in a wood a tree stands rides in the fraction of its row number */
-const STAND_PACK = 0.9
 const ELEV = [0, 35, 70].map((d) => (d * Math.PI) / 180)
 export const MAX_VARIANTS = 32
 /** shadow boxes wider than this, metres, are cast into by cards alone */
@@ -156,9 +156,10 @@ export class PlantImpostors {
     this.casters.onAfterShadow = () => { this.casters.count = 0 }
   }
 
-  private vertex(shadow: boolean): string {
+  private vertex(shadow: boolean, far = false): string {
     return /* glsl */ `
       attribute vec4 aInst;
+      ${far ? 'attribute vec4 aAt; uniform vec2 uBand;' : ''}
       uniform vec4 uShape[${MAX_VARIANTS}];
       uniform float uImpLeaf[${MAX_VARIANTS}]; // the share of its leaves each kind has on
       uniform float uFarEdge;
@@ -174,15 +175,19 @@ export class PlantImpostors {
       ${LOD_GLSL}
       ${STAND_GLSL}
       vec3 impostorPoint(out float gone) {
-        vec3 org = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        float s = instanceMatrix[1].y;
+        vec3 org = (modelMatrix * ${far ? 'vec4(aAt.xyz, 1.0)' : 'instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)'}).xyz;
+        float s = ${far ? 'aAt.w' : 'instanceMatrix[1].y'};
         float h = plantHash(org.xz);
         float share = fadeShare(aInst.w);
         float row = floor(aInst.x);
         vec4 sh = uShape[int(row)];
         float d = distance(uLodEye.xz, org.xz);
         // at the edge of the planted world a tree shrinks away, each at its own distance
-        float edge = 1.0 - smoothstep(uFarEdge * (0.84 + 0.08 * h), uFarEdge * (0.92 + 0.08 * h), d);
+        vec2 ring0 = vec2(0.84 + 0.08 * h, 0.92 + 0.08 * h);
+        ${far
+          // the far woods: one level shrinks away over the same metres the next grows in, tree by tree
+          ? 'float edge = (1.0 - smoothstep(uBand.y * ring0.x, uBand.y * ring0.y, d)) * (uBand.x > 0.0 ? smoothstep(uBand.x * ring0.x, uBand.x * ring0.y, d) : 1.0);'
+          : 'float edge = 1.0 - smoothstep(uFarEdge * ring0.x, uFarEdge * ring0.y, d);'}
         gone = s < 1e-4 || edge <= 0.0 ? 1.0 : 0.0;
         ${shadow ? 'share *= 1.0 - uCardsFrom; if (share >= 0.999 || d > uShadowReach || edge < 0.5) gone = 1.0;' : 'if (share >= 0.999) gone = 1.0;'}
         // most of the buffer is not drawn in any one pass: leave before the trigonometry
@@ -209,18 +214,21 @@ export class PlantImpostors {
     `
   }
 
-  private material(): THREE.MeshLambertMaterial {
+  /** the same cards, for the far woods (world/farworld.ts): placed by `aAt`, drawn between the two ends of `band`, metres */
+  farMaterial(band: [from: number, to: number]): THREE.MeshLambertMaterial { return this.material(new THREE.Vector2(...band)) }
+
+  private material(band: THREE.Vector2 | null = null): THREE.MeshLambertMaterial {
     const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaTest: 0.5 })
     mat.alphaToCoverage = true
     injectLeafTranslucency(mat, 'leafThin', 'impSky')
     const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat)
     const splat = splatMaskUniforms()
-    mat.customProgramCacheKey = () => `${key()}|plant-impostor`
+    mat.customProgramCacheKey = () => `${key()}|plant-impostor${band ? '-far' : ''}`
     mat.onBeforeCompile = (s, r) => {
       prev?.call(mat, s, r)
-      Object.assign(s.uniforms, plantUniforms, this.own, splat, { uImpSun: { value: new THREE.Vector3(0, 1, 0) } })
+      Object.assign(s.uniforms, plantUniforms, this.own, splat, { uImpSun: { value: new THREE.Vector3(0, 1, 0) } }, band ? { uBand: { value: band } } : {})
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${this.vertex(false)}\nvarying vec3 vImpWorld;`)
+        .replace('#include <common>', `#include <common>\n${this.vertex(false, !!band)}\nvarying vec3 vImpWorld;`)
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
         .replace('#include <begin_vertex>', 'float gone; vec3 impWorld = impostorPoint(gone); vImpWorld = impWorld; vec3 transformed = position;')
         .replace('#include <project_vertex>', 'vec4 mvPosition = viewMatrix * vec4(impWorld, 1.0); gl_Position = gone > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mvPosition;')
