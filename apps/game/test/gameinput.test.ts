@@ -253,7 +253,7 @@ describe('the audio gains', () => {
 })
 
 describe('the pad layout', () => {
-  it('puts the pedals on the triggers, recover on Y, lights on X, the view on the left centre button, and leaves B free', () => {
+  it('puts the pedals on the triggers, recover on Y, lights on X, the view on the left centre button, and leaves B to the menus and the dodge', () => {
     expect(DEFAULT_PAD.throttle).toEqual(['b7'])
     expect(DEFAULT_PAD.brake).toEqual(['b6'])
     expect(DEFAULT_PAD.handbrake).toEqual(['b0'])
@@ -266,7 +266,9 @@ describe('the pad layout', () => {
     // flight is a level's decision, not a button; B is the menus' back and nothing in play
     for (const a of ['drive', 'freefly', 'walk'] as const) expect(DEFAULT_PAD[a]).toEqual([])
     const used = new Set(Object.values(DEFAULT_PAD).flat())
-    expect(used.has('b1')).toBe(false)
+    expect(used.has('b1')).toBe(true)
+    // but for the dodge, which is on foot and only while there is anybody to fight
+    expect(Object.entries(DEFAULT_PAD).filter(([, b]) => b.includes('b1')).map(([a]) => a)).toEqual(['dodge'])
     expect(DEFAULT_PAD.gun).toEqual(['b4'])
     expect(DEFAULT_PAD.fire).toEqual(['b5'])
   })

@@ -76,7 +76,9 @@ export class GameHud {
   private elevEl = el('div', 'gh-elev mono', '')
   private tagsEl = el('div', 'gh-tags')
   private craftEl = el('div', 'gh-craft', '')
-  private parts: Record<HudPart, boolean> = { speed: true, gear: true, heading: true, road: true, elevation: true, objectives: true, waypoint: true }
+  private healthEl = el('div', 'gh-health')
+  private healthFill = el('div', 'gh-health-fill')
+  private parts: Record<HudPart, boolean> = { speed: true, gear: true, heading: true, road: true, elevation: true, objectives: true, waypoint: true, health: true }
   private last: Record<string, string> = {}
   private noteTimers: number[] = []
   private watching: HTMLElement | null = null
@@ -91,7 +93,9 @@ export class GameHud {
     this.gearEl.append(this.gearNum, this.revBar)
     this.headingEl.append(this.headingPt, this.headingDeg)
     this.telemetry.append(this.craftEl, this.speedEl, this.gearEl, this.headingEl, this.roadEl, this.elevEl, this.tagsEl)
-    this.root.append(this.objective, this.waypointSlot, this.telemetry)
+    this.healthEl.append(this.healthFill)
+    this.healthEl.hidden = true
+    this.root.append(this.objective, this.waypointSlot, this.healthEl, this.telemetry)
     this.root.hidden = true
     this.objective.hidden = true
     this.telemetry.hidden = true
@@ -187,6 +191,18 @@ export class GameHud {
       this.last.tags = tags
       this.tagsEl.replaceChildren(...t.tags.map((s) => el('span', 'gh-tag', s)))
     }
+  }
+
+  /** the player's health, 0…1; null where there is no fighting */
+  setHealth(k: number | null): void {
+    const off = k === null || !this.parts.health
+    if (this.healthEl.hidden !== off) this.healthEl.hidden = off
+    if (k === null) return
+    const pct = `${Math.round(Math.max(0, Math.min(1, k)) * 100)}%`
+    if (this.last.health === pct) return
+    this.last.health = pct
+    this.healthFill.style.width = pct
+    this.healthFill.classList.toggle('low', k < 0.3)
   }
 
   /** the goal and the score; null clears the block */

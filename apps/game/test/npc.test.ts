@@ -153,7 +153,7 @@ describe('people', () => {
     const e = c.add({ x: 5, y: 6, team: 'hush', kind: 'thug' })
     c.step(DT)
     expect(Transform.x[e]).toBeCloseTo(5, 1)
-    expect(Health.hp[e]).toBe(160)
+    expect(Health.hp[e]).toBe(85)
     expect(hasComponent((c as unknown as { aw: ActorWorld }).aw.world, e, Hostile)).toBe(true)
     c.stance('hush', 'player', 'neutral')
     expect(hasComponent((c as unknown as { aw: ActorWorld }).aw.world, e, Hostile)).toBe(false)

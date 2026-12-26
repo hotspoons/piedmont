@@ -14,6 +14,8 @@ export interface Figure {
   pose(s: ModeState, dt: number, t: number): void
   /** the first-person view: what would be in front of the eye goes */
   inside(on: boolean): void
+  /** the person, where the figure is nothing but one: what a fight poses (game/npc) */
+  person?: Person
 }
 
 const TAU = Math.PI * 2
@@ -132,6 +134,7 @@ const person = (): Figure => {
   let mid = 0
   return {
     root: p.root,
+    person: p,
     pose(s, dt, t) {
       if (s.wet) return p.swim(t, s.speed)
       if (!s.grounded) return p.air(s.vel.y)

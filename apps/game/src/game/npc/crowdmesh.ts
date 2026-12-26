@@ -19,6 +19,9 @@ type Slot = 'top' | 'legs' | 'skin' | 'hair' | 'fixed'
 /** what the puppet is painted with, so its meshes can be cut up again: colours nothing else in it uses */
 const KEY = { top: 0x00ff00, legs: 0x0000ff }
 
+/** marks of blows on screen at once */
+const SPARKS = 24
+
 interface Batch {
   mesh: THREE.InstancedMesh
   slot: Slot
@@ -27,7 +30,7 @@ interface Batch {
   arm: boolean
 }
 
-const near = (r: number, g: number, b: number, c: THREE.Color) => Math.abs(r - c.r) + Math.abs(g - c.g) + Math.abs(b - c.b) < 0.02
+const near = (r: number, g: number, b: number, c: THREE.Color) => Math.abs(r - c.r) + Math.abs(g - c.g) + Math.abs(b - c.b) < 0.004
 
 export class CrowdMesh {
   readonly group = new THREE.Group()
@@ -35,8 +38,11 @@ export class CrowdMesh {
   private readonly batches: Batch[] = []
   private readonly bars: THREE.InstancedMesh
   private readonly cap: number
-  /** instances written this frame */
+  /** instances written this frame, and what writing them took, ms */
   drawn = 0
+  ms = 0
+  private time = 0
+  private readonly sparks: { x: number; y: number; z: number; size: number; hex: number; t: number; turn: number }[] = []
 
   constructor(cap: number) {
     this.cap = cap
@@ -72,12 +78,12 @@ export class CrowdMesh {
       }
     }
     const bar = new THREE.PlaneGeometry(1, 1)
-    this.bars = new THREE.InstancedMesh(bar, new THREE.MeshBasicMaterial({ toneMapped: false }), cap * 2)
+    this.bars = new THREE.InstancedMesh(bar, new THREE.MeshBasicMaterial({ toneMapped: false }), cap * 2 + SPARKS * 3)
     this.bars.name = 'people:bars'
     this.bars.frustumCulled = false
     this.bars.count = 0
     this.bars.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    this.bars.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 6).fill(1), 3)
+    this.bars.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array((cap * 2 + SPARKS * 3) * 3).fill(1), 3)
     this.bars.instanceColor.setUsage(THREE.DynamicDrawUsage)
     this.group.add(this.bars)
   }
@@ -91,7 +97,9 @@ export class CrowdMesh {
   }
 
   /** Once a frame, after the crowd has moved. `hands`: the player's own arms, seen from inside. */
-  sync(crowd: Crowd, camera: THREE.Camera, time: number, far: number, hands: { soul: Soul; eye: THREE.Vector3; yaw: number; pitch: number; phase: number; amount: number } | null): void {
+  sync(crowd: Crowd, camera: THREE.Camera, dt: number, far: number, hands: { soul: Soul; eye: THREE.Vector3; yaw: number; pitch: number; phase: number; amount: number } | null): void {
+    const t0 = performance.now()
+    const time = (this.time += dt)
     let n = 0, bars = 0
     const eye = camera.position
     F.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth)
@@ -124,8 +132,28 @@ export class CrowdMesh {
       b.mesh.count = n * b.parts.length
       this.flush(b.mesh)
     }
-    this.bars.count = bars
+    this.bars.count = this.flashes(camera, dt, bars)
     this.flush(this.bars)
+    this.ms = performance.now() - t0
+  }
+
+  /** a mark where a blow landed: a star that opens and is gone in a sixth of a second */
+  spark(x: number, y: number, z: number, size: number, hex: number): void {
+    if (this.sparks.length >= SPARKS) this.sparks.shift()
+    this.sparks.push({ x, y, z, size, hex, t: 0, turn: Math.random() * Math.PI })
+  }
+
+  private flashes(camera: THREE.Camera, dt: number, n: number): number {
+    for (let i = this.sparks.length - 1; i >= 0; i--) if ((this.sparks[i].t += dt) > 0.16) this.sparks.splice(i, 1)
+    for (const s of this.sparks) {
+      const k = s.t / 0.16, long = s.size * (0.5 + k * 1.1), wide = s.size * 0.2 * (1 - k)
+      for (let j = 0; j < 3; j++) {
+        Q.setFromAxisAngle(A.set(0, 0, 1), s.turn + (j * Math.PI) / 3).premultiply(camera.quaternion)
+        this.bars.setMatrixAt(n, M.compose(V.set(s.x, s.y, s.z), Q, A.set(long, Math.max(0.001, wide), 1)))
+        this.bars.setColorAt(n++, C.setHex(s.hex))
+      }
+    }
+    return n
   }
 
   /** only what was written goes to the card */
@@ -228,4 +256,4 @@ function cut(g: THREE.BufferGeometry): [Slot, THREE.BufferGeometry][] {
 }
 
 const M = new THREE.Matrix4(), NONE = new THREE.Matrix4().makeScale(0, 0, 0)
-const V = new THREE.Vector3(), A = new THREE.Vector3(), C = new THREE.Color(), F = new THREE.Frustum(), S = new THREE.Sphere()
+const Q = new THREE.Quaternion(), V = new THREE.Vector3(), A = new THREE.Vector3(), C = new THREE.Color(), F = new THREE.Frustum(), S = new THREE.Sphere()

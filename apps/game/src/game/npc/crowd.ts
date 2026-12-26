@@ -11,6 +11,7 @@
 import { addComponent, addEntity, entityExists, hasComponent, removeComponent, removeEntity } from 'bitecs'
 import { Health, Hostile, Human, Transform, Velocity, Visual } from '../actors/actors'
 import type { ActorWorld } from '../actors/actorworld'
+import { weaponPresetDoc } from '../combat/weaponpresets'
 import type { WeaponDoc } from '../combat/weapons'
 import { think, type Npc, type Soul, type Task, type View } from './brain'
 import { RULES, able, blow, fighter, floored, hurt, land, lower, order, reaches, revive, struck, tick, withRules, type Between, type FightRules, type FightTuning, type Landing } from './fight'
@@ -55,6 +56,9 @@ export const LIMITS: CrowdLimits = { max: 250, thoughts: 10, looks: 8, attackers
 /** m: within `near` everything runs in full, past `far` a body only drifts along */
 const NEAR = 55, FAR = 170
 const CELL = 2.5
+
+/** the player's own side of a fight */
+const ME = { hp: 140, armour: 0, damage: 16, reach: 1.15, steady: 85 }
 
 interface Body extends Npc {
   /** the floor where it stands and where it is going, and how far between it is */
@@ -101,6 +105,8 @@ export class Crowd implements View {
   private seed: number
   /** main-thread ms of the last tick, its thoughts and its looks */
   stats = { ms: 0, thoughts: 0, looks: 0, people: 0 }
+  /** where the camera is, when that is not where the player is: people near either are worked in full */
+  eye: { x: number; y: number } | null = null
 
   constructor(aw: ActorWorld, ground: Ground, seed = 1) {
     this.aw = aw
@@ -109,7 +115,7 @@ export class Crowd implements View {
     const e = addEntity(aw.world)
     addComponent(aw.world, e, Transform)
     addComponent(aw.world, e, Health)
-    this.me = { e, team: 'player', x: 0, y: 0, z: 0, yaw: 0, vx: 0, vy: 0, girth: 0.32, afoot: false, f: fighter({ hp: 140, armour: 0, damage: 14, reach: 1.15, steady: 85 }) }
+    this.me = { e, team: 'player', x: 0, y: 0, z: 0, yaw: 0, vx: 0, vy: 0, girth: 0.32, afoot: false, f: fighter(ME) }
     this.mirror(this.me)
   }
 
@@ -154,6 +160,7 @@ export class Crowd implements View {
     this.byId.set(id, n)
     this.mirror(n)
     this.markHostile(n)
+    if (typeof s.weapon === 'string' && s.weapon) this.arm(e, s.weapon, weaponPresetDoc(s.weapon))
     return e
   }
 
@@ -178,6 +185,18 @@ export class Crowd implements View {
     this.held.clear()
     this.rules = structuredClone(RULES)
     this.limits = { ...LIMITS }
+  }
+
+  /** the player as a run begins: whole, bare-handed and on their own side */
+  restore(): void {
+    this.me.team = 'player'
+    this.me.f.max = ME.hp
+    this.meBare = { damage: ME.damage, reach: ME.reach, every: 0 }
+    this.arm(this.me.e, null, null)
+    revive(this.me.f)
+    this.me.f.act = 'ready'
+    this.me.f.lasts = Infinity
+    this.mirror(this.me)
   }
 
   /** nobody left at all, the player's own entity too */
@@ -447,7 +466,7 @@ export class Crowd implements View {
     else this.meWeapon = doc ? id : null
     return true
   }
-  meBare = { damage: 14, reach: 1.15, every: 0 }
+  meBare = { damage: ME.damage, reach: ME.reach, every: 0 }
   meWeapon: string | null = null
 
   tune(set: FightTuning | null): FightRules {
@@ -472,7 +491,11 @@ export class Crowd implements View {
     this.index()
     let thoughts = this.limits.thoughts, looks = this.limits.looks
     const { me } = this
-    for (const n of this.list) n.gap = Math.hypot(n.x - me.x, n.y - me.y)
+    const { eye } = this
+    for (const n of this.list) {
+      n.gap = Math.hypot(n.x - me.x, n.y - me.y)
+      if (eye) n.gap = Math.min(n.gap, Math.hypot(n.x - eye.x, n.y - eye.y))
+    }
     // whoever is most overdue goes first, so nobody starves however many there are
     for (const n of this.due((x) => x.thinkAt, thoughts)) {
       if (thoughts-- <= 0) break

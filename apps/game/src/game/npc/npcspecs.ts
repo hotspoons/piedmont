@@ -111,6 +111,20 @@ export const EMPTY_PEOPLE: PeopleDoc = { version: 1, people: [] }
 
 /* ---- what a document comes to --------------------------------------------------------------- */
 
+/**
+ * What each kind can take and give with bare hands. The actor presets' own numbers are for people with
+ * guns, where a magazine is thirty rounds; at those a fist fight with one thug is a dozen blows.
+ */
+const HANDS: Record<NpcKind, { health: number; damage: number; armour: number }> = {
+  'passer-by': { health: 60, damage: 4, armour: 0 },
+  jogger: { health: 60, damage: 4, armour: 0 },
+  'player-character': { health: 140, damage: 14, armour: 0 },
+  sprinter: { health: 65, damage: 7, armour: 0 },
+  thug: { health: 85, damage: 9, armour: 0 },
+  guard: { health: 110, damage: 10, armour: 0.15 },
+  brute: { health: 230, damage: 18, armour: 0.2 },
+}
+
 /** a spec with every blank filled in: what the crowd runs on */
 export interface Resolved {
   name: string
@@ -156,6 +170,10 @@ const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'nu
 export function resolveNpc(s: Partial<NpcSpec>, rand: () => number = Math.random): Resolved {
   const kind = (NPC_KINDS as readonly string[]).includes(String(s.kind)) ? (s.kind as NpcKind) : 'passer-by'
   const actor = actorPresetDoc(kind)!
+  const hands = HANDS[kind]
+  actor.body.health = hands.health
+  actor.body.armour = hands.armour
+  actor.combat.damage = hands.damage
   if (s.health !== undefined) actor.body.health = num(s.health, 1, 60000, actor.body.health)
   if (s.damage !== undefined) actor.combat.damage = num(s.damage, 0, 10000, actor.combat.damage)
   if (s.speed !== undefined) {

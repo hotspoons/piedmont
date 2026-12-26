@@ -100,6 +100,9 @@ offer only some of them, and a level can stop you changing. Out of the car the s
 | Shift | run | full throttle | faster | afterburner (jet) | faster |
 | Space | jump | brake | up | air brake | air brake |
 
+Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
+[People and fighting](people.md#playing-hand-to-hand).
+
 On a gamepad the left stick moves or steers and the right one looks; RB runs, A jumps or brakes. The
 triggers are the throttle and the brake, or up and down for what hovers.
 

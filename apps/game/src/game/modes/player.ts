@@ -9,7 +9,7 @@ import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js
 import { axes } from '../move/transport'
 import type { WorldPhysics } from '../world/physics'
 import { PhysicsAround, type Ground } from './collide'
-import { FIGURES, type Figure } from './figures'
+import { FIGURES, type Figure, type Person } from './figures'
 import { STILL, clamp, ease, modeState, stepMode, wrap, type Intent, type ModeState } from './motion'
 import { placeMode, type From } from './place'
 import { modeRow, type ModeId, type ModeRow } from './registry'
@@ -50,6 +50,8 @@ export class ModePlayer {
   private time = 0
   /** the player has hold of the controls; false leaves the figure standing where it was left */
   held = false
+  /** whatever else the figure is doing besides walking: a fight (game/npc) poses it over its stride */
+  overlay: ((root: THREE.Object3D, person: Person, phase: number, speed: number) => void) | null = null
 
   constructor(h: PlayerHost) {
     this.h = h
@@ -188,6 +190,7 @@ export class ModePlayer {
     const mid = this.row?.motion?.model === 'air' ? this.row.body.height * 0.5 : 0
     if (mid) f.root.position.add(X.set(0, mid, 0)).sub(Y.multiplyScalar(mid))
     f.pose(s, dt, this.time)
+    if (f.person) this.overlay?.(f.root, f.person, s.phase, s.speed)
   }
 
   private look(row: ModeRow, dt: number): void {

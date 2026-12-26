@@ -33,15 +33,17 @@ import type { CourseDoc } from '../race/races'
 import type { StuntDoc } from '../stunt/stunts'
 import type { ZoneDoc } from './zones'
 import type { PointsDoc } from './points'
+import type { PeopleDoc } from '../npc/npcspecs'
 
-export type WorldThingKind = 'traffic' | 'point' | 'placement' | 'stunt' | 'race' | 'build' | 'sound' | 'library'
+export type WorldThingKind = 'traffic' | 'point' | 'person' | 'placement' | 'stunt' | 'race' | 'build' | 'sound' | 'library'
 
 /** The order the groups are drawn in: the world's own layers, then what a program brings to it. */
-export const KIND_ORDER: WorldThingKind[] = ['traffic', 'point', 'placement', 'stunt', 'race', 'build', 'sound', 'library']
+export const KIND_ORDER: WorldThingKind[] = ['traffic', 'point', 'person', 'placement', 'stunt', 'race', 'build', 'sound', 'library']
 
 export const KIND_LABEL: Record<WorldThingKind, string> = {
   traffic: 'Traffic zones',
   point: 'Points',
+  person: 'People',
   placement: 'Placed',
   stunt: 'Stunt fixtures',
   race: 'Races',
@@ -54,6 +56,7 @@ export const KIND_LABEL: Record<WorldThingKind, string> = {
 export const KIND_ABOUT: Record<WorldThingKind, string> = {
   traffic: "painted traffic zones (zones.json): an id is a trigger — on('enters', id) — and a density, api.traffic.set(id, …)",
   point: "named places (points.json): api.point(id) is where, in site metres; on('enters', id) is arriving there",
+  person: "people the editor stood in the world (people.json): api.npcs.find(id) is who, api.npcs.tell(id, { does: … }) gives them something to do, api.npcs.on('out', …) hears of them",
   placement: 'what the Place editor put down (placements.json): api.placed(id) is its entity, api.placedWith(tag) all with a tag',
   stunt: 'stunt fixtures (stunts.json): api.stunts.show(id, on), api.stunts.where(id)',
   race: 'race courses (courses.json): api.races.start(id), api.races.state()',
@@ -120,6 +123,7 @@ export interface WorldDocs {
   stunts?: StuntDoc | null
   courses?: CourseDoc | null
   points?: PointsDoc | null
+  people?: PeopleDoc | null
   sounds?: SoundSlotInfo[] | null
   library?: Spawnable[] | null
   builds?: LevelBuild[] | null
@@ -217,6 +221,22 @@ export function worldThings(docs: WorldDocs): WorldThing[] {
       desc: `${name} · ${p.kind}${home ? ' · home' : ''}`,
       detail: `Point ${p.id} "${name}", a ${p.kind}${p.mode ? ` (${p.mode})` : ''} at ${at} site metres, heading ${Math.round(p.yaw_deg ?? 0)}°${p.note ? `. Note: ${p.note}` : ''}. api.point('${p.id}') answers { x, y, z, yaw_deg } — a pose api.models.spawn takes as it is. api.on('enters', '${p.id}', …) fires within 15 m of it.`,
       insert: [`api.on('enters', ${q(p.id)}, () => {`, `  // arrived at ${say(name)}; api.point(${q(p.id)}) is where it is`, `  api.say(${q(name)})`, '})'].join('\n'),
+    })
+  }
+
+  for (const p of docs.people?.people ?? []) {
+    if (!p?.id) continue
+    const name = p.name || p.id, does = p.does ?? 'stand', side = p.team ?? 'neutral', many = (p.count ?? 1) > 1 ? `, ${p.count} of them` : ''
+    out.push({
+      id: p.id,
+      kind: 'person',
+      what: p.kind ?? 'passer-by',
+      tags: [does, side, p.waits ? 'waits' : null, p.level ? `in ${p.level}` : null].filter(Boolean) as string[],
+      desc: `${name} · ${does} · ${side}${many}`,
+      detail: `${name} (${p.id}), a ${p.kind ?? 'passer-by'} on the ${side} side who starts by: ${does}${many}. ${p.waits ? `Not there until api.npcs.place('${p.id}') brings them in. ` : ''}api.npcs.get('${p.id}') is how they are; api.npcs.tell('${p.id}', { does: 'follow' }) changes what they do; api.npcs.say('${p.id}', '…') puts words over their head; api.health.hurt(10, '${p.id}') and api.health.revive('${p.id}') do what they say.`,
+      insert: p.waits
+        ? [`api.after(5, () => {`, `  // ${say(name)}, five seconds in`, `  api.npcs.place(${q(p.id)})`, '})'].join('\n')
+        : [`api.npcs.on('out', (e) => {`, `  // ${say(name)} has been knocked out`, `  if (e.id === ${q(p.id)}) api.award(100)`, '})'].join('\n'),
     })
   }
 

@@ -294,6 +294,11 @@ export class GameInput {
     return !this.suppressGameplay && (this.keyDown(a) || this.padValue(a) > 0.5)
   }
 
+  /** the action went down this frame, key or pad */
+  tapped(a: Action): boolean {
+    return !this.suppressGameplay && (this.keyPressed(a) || this.padEdges.has(a))
+  }
+
   /** a pad button bound to this action went down this frame (keyboard hotkeys arrive by event) */
   padHotkey(a: Action): boolean {
     return !this.suppressGameplay && this.padEdges.has(a)
