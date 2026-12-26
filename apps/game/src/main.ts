@@ -4,7 +4,7 @@ import { installSettledChunks } from './visuals/settled'
 // game viewer: look at what bake baked, from above and from the driver's seat.
 import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
-import { gradeUniform, installFilmCurve, setGrade } from './visuals/filmcurve'
+import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
 import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
@@ -101,7 +101,7 @@ import * as url from './url'
 import { GpuChoice, type Drawer } from './gpu/choice'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { ToneOutputPass } from './visuals/localtone'
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -1122,6 +1122,8 @@ let ssrPass: SSRPass | null = null
 let giPass: GiPass | null = null
 /** the bloom (UnrealBloomPass), when BLOOM is on; the frame loop feeds it the knobs */
 let bloomPass: UnrealBloomPass | null = null
+/** the end of the chain (visuals/localtone.ts); the frame loop feeds it the knobs */
+let toneOut: ToneOutputPass | null = null
 /** the tone mapping the renderer was last set to, so a knob change is applied once */
 let toneMappingApplied = -1
 /**
@@ -1140,6 +1142,8 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   giPass = null
   bloomPass?.dispose()
   bloomPass = null
+  toneOut?.dispose()
+  toneOut = null
   const wantSSR = mirrorsStreet()
   const wantBloom = T.BLOOM > 0
   const wantGi = T.GI_SLICES > 0
@@ -1176,8 +1180,10 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
     c.addPass(bloomPass)
   }
   if (mode) c.addPass(mode === 'smaa' ? new SMAAPass() : new FXAAPass())
-  const out = new OutputPass()
+  const out = new ToneOutputPass()
+  toneOut = out
   ;(out as unknown as { uniforms: Record<string, unknown> }).uniforms.uGrade = gradeUniform
+  ;(out as unknown as { uniforms: Record<string, unknown> }).uniforms.uBalance = balanceUniform
   c.addPass(out)
   c.setSize(innerWidth, innerHeight)
   c.setPixelRatio(renderer.getPixelRatio())
@@ -3945,6 +3951,8 @@ function applySky(s: Season, env = true) {
     air: painted ? 0 : T.LOW_SUN_AIR * lowSun(sunAt.el) * (1 - w.skyMix),
   }, T.AERIAL_SUN_GLOW * (1 - w.skyMix))
   setGrade(painted ? 0 : T.LOW_SUN_GRADE * lowSun(sunAt.el) * (1 - w.skyMix))
+  // open ground under this sun and sky is the camera's grey; an evening keeps its gold, and a night its lamps
+  setBalance(air.sunE.clone().multiplyScalar(Math.max(0, sunAt.dir.y)).add(air.skyE), painted ? 0 : T.WHITE_BALANCE * day * (1 - 0.75 * lowSun(sunAt.el)))
   const inPi = 1 / Math.PI
   skyDome.set({
     table: air.table,
@@ -5301,6 +5309,9 @@ function frame() {
       toneMappingApplied = tm
     }
     renderer.toneMappingExposure = T.EXPOSURE * sunStop()
+    // by night the dark is the picture: it is not pressed further down, nor brought up to meet the lamps
+    setPunch(1 + (T.CONTRAST - 1) * (1 - 0.7 * skyNight), T.SATURATION, T.SKY_BLUE)
+    toneOut?.amount.set(T.LOCAL_LIGHT * (1 - skyNight), T.LOCAL_DETAIL, 0, 0)
   }
   if (site && (mirrorsStreet() !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null) || (T.GI_SLICES > 0) !== (giPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
   if (giPass) {

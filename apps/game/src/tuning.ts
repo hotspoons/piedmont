@@ -252,6 +252,16 @@ export let AERIAL_SUN_GLOW = 0.25
 export let LOW_SUN_GRADE = 1
 export let LOW_SUN_AIR = 1
 export let EXPOSURE = 1.35
+/** the film curve's look: contrast about middle grey, and saturation (visuals/filmcurve.ts) */
+export let CONTRAST = 1.4
+export let SATURATION = 1.2
+/** and how much more of it blue gets, as cameras do */
+export let SKY_BLUE = 0.1
+/** how much of the daylight's own colour the camera takes out, so a grey road is grey under a winter sun; little of it with the sun low, none at night */
+export let WHITE_BALANCE = 0.7
+/** a phone's picture (visuals/localtone.ts): how far bright and dark neighbourhoods are brought together, and how much stronger what is inside them gets. 0 and 0 is off */
+export let LOCAL_LIGHT = 0.2
+export let LOCAL_DETAIL = 0.4
 /** lens bloom in the post chain: strength (0 = no pass), its radius, and the luminance that starts to glow */
 export let BLOOM = 0.12
 export let BLOOM_RADIUS = 0.4
@@ -2587,6 +2597,12 @@ export const TUNE_TABS: TuneTab[] = [
           tune('LOW_SUN_GRADE', () => LOW_SUN_GRADE, (v) => (LOW_SUN_GRADE = v), [0, 1], 0.05, 'a low sun is graded: cool shade, warm light, a little more between them'),
           tune('LOW_SUN_AIR', () => LOW_SUN_AIR, (v) => (LOW_SUN_AIR = v), [0, 2], 0.05, 'a low sun lights the air in front of it: the end of the street swims in it'),
           tune('EXPOSURE', () => EXPOSURE, (v) => (EXPOSURE = v), [0.2, 4], 0.05, 'exposure before the tone curve'),
+          tune('CONTRAST', () => CONTRAST, (v) => (CONTRAST = v), [0.8, 1.8], 0.02, 'contrast of the film curve about middle grey'),
+          tune('SATURATION', () => SATURATION, (v) => (SATURATION = v), [0, 2], 0.02, 'colour of the film curve; 1 is plain AgX'),
+          tune('SKY_BLUE', () => SKY_BLUE, (v) => (SKY_BLUE = v), [0, 1], 0.02, 'more colour for blue than for the rest, as cameras do'),
+          tune('WHITE_BALANCE', () => WHITE_BALANCE, (v) => (WHITE_BALANCE = v), [0, 1], 0.05, 'the camera takes the colour out of the daylight: a grey road stays grey'),
+          tune('LOCAL_LIGHT', () => LOCAL_LIGHT, (v) => (LOCAL_LIGHT = v), [0, 0.8], 0.02, 'like a phone: sky and shade brought nearer to one another; 0 = off'),
+          tune('LOCAL_DETAIL', () => LOCAL_DETAIL, (v) => (LOCAL_DETAIL = v), [0, 1], 0.02, 'like a phone: more contrast inside each part of the picture; 0 = off'),
           tune('BLOOM', () => BLOOM, (v) => (BLOOM = v), [0, 2], 0.02, 'lens bloom strength; 0 removes the pass'),
           tune('BLOOM_RADIUS', () => BLOOM_RADIUS, (v) => (BLOOM_RADIUS = v), [0, 1], 0.05, 'how far the glow spreads'),
           tune('BLOOM_THRESHOLD', () => BLOOM_THRESHOLD, (v) => (BLOOM_THRESHOLD = v), [0, 3], 0.05, 'the brightness that starts to glow; lower blooms the whole frame'),
