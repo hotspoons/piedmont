@@ -9,6 +9,7 @@
 // People are adults, whatever the actor presets hold: a game somebody makes here has fighting in it.
 import { ACTOR_PRESETS, actorPresetDoc } from '../actors/actorpresets'
 import type { ActorDoc } from '../actors/actorspecs'
+import { validateSpell, spellPreset, type SpellSpec } from '../powers/spells'
 
 /** the actor presets a person can be */
 export const NPC_KINDS = ['passer-by', 'jogger', 'player-character', 'sprinter', 'thug', 'guard', 'brute'] as const
@@ -73,8 +74,10 @@ export interface NpcSpec {
   damage?: number
   /** m/s flat out */
   speed?: number
-  /** a weapon they carry, by its preset or build id; hand weapons change what their blows do */
+  /** a weapon they carry, by its preset or build id: a hand weapon changes their blows, any other they shoot */
   weapon?: string
+  /** spells they know, by id or as one of your own; with any that reaches, they keep their distance and cast */
+  spells?: (string | SpellSpec)[]
   /** what they say when somebody comes up to them, in turn */
   says?: string[]
   /** where a `go` goes */
@@ -233,6 +236,10 @@ export function validatePeople(doc: PeopleDoc): string[] {
     if (p?.temper !== undefined && !(p.temper in TEMPERS)) out.push(`${at}: temper ${JSON.stringify(p.temper)} is not one of ${Object.keys(TEMPERS).join(', ')}`)
     for (const [k, c] of Object.entries(p?.look ?? {})) if (colourOf(c as Colour) === null) out.push(`${at}: look.${k} ${JSON.stringify(c)} is not a colour like #3d6b8f`)
     if (p?.count !== undefined && !(Number.isInteger(p.count) && p.count >= 1 && p.count <= 60)) out.push(`${at}: count is 1 to 60`)
+    if (p?.spells !== undefined) {
+      if (!Array.isArray(p.spells)) out.push(`${at}: spells is a list`)
+      else for (const s of p.spells) if (typeof s === 'string') { if (!spellPreset(s)) out.push(`${at}: there is no spell ${JSON.stringify(s)}`) } else out.push(...validateSpell(s, `${at}: spell`))
+    }
     if (p?.skill !== undefined && !(p.skill >= 0 && p.skill <= 1)) out.push(`${at}: skill is 0 to 1`)
     for (const k of ['radius', 'sight', 'health', 'damage', 'speed'] as const) if (p?.[k] !== undefined && !(Number.isFinite(p[k]) && p[k]! >= 0)) out.push(`${at}: ${k} is a number, 0 or more`)
   }

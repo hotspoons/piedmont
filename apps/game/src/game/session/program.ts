@@ -30,6 +30,8 @@ import type { ActorWorld } from '../actors/actorworld'
 import { inside } from '../../world/polygon'
 import type { Freedom, HudPart, SettingId, UiMode } from './gamepolicy'
 import { RunPeople, type FightApi, type HealthApi, type NpcApi, type PeopleHost } from './peopleapi'
+import { Places, type PlacesApi, type PlacesHost } from './places'
+import { RunPowers, type MagicApi, type PickupsApi, type PowersHost, type WeaponsApi } from './powersapi'
 
 /* ---- what a program can ask the world to do ---------------------------------------------- */
 
@@ -145,6 +147,10 @@ export interface ProgramHost {
   objectives?: ObjectivesHost
   /** the people on foot and the player's fists. Absent: the run has people of its own, on a flat field */
   people?: PeopleHost
+  /** what lies about to be picked up, and word of every spell and shot. Absent: the run has its own */
+  powers?: PowersHost
+  /** the map by rule: roads, roofs, open ground. Absent: a small town on a flat field */
+  places?: PlacesHost
 }
 
 /** Where the player is and what they are doing, in site metres. */
@@ -779,6 +785,14 @@ export interface GameApi {
   readonly health: HealthApi
   /** the rules of hand-to-hand fighting, and whether there is any */
   readonly fight: FightApi
+  /** spells: teach them to the player or to anybody, cast them, hear them; `call` ones do whatever you say */
+  readonly magic: MagicApi
+  /** what is in the player's hand, or anybody's, and what is left in it */
+  readonly weapons: WeaponsApi
+  /** health, breath, weapons, spells and tokens lying about to be taken */
+  readonly pickups: PickupsApi
+  /** somewhere of a kind on whatever map this is: a road, a roof, rough ground, up in the air */
+  readonly places: PlacesApi
 
   /**
    * COMBAT: arm something, and make it fire.
@@ -797,7 +811,7 @@ export interface GameApi {
   arm(entity: number, weaponId: string): boolean
   /** what an entity is holding, or null */
   armed(entity: number): string | null
-  /** fire what it is holding. Returns what was hit, or null for a miss or an empty hand */
+  /** fire what it is holding. Returns what was hit, or null for a miss or an empty hand. What a person fires travels, so it answers null: `api.npcs.on('hurt')` says who it met */
   fire(entity: number, dir: Vec3): { entity: number | null; point: Vec3; damage: number } | null
   /** hurt something directly. Returns the health it has left */
   hurt(entity: number, amount: number): number
@@ -995,6 +1009,8 @@ export class GameRun {
   /** what to undo when the program stops: hit listeners, weapon overrides */
   private cleanups: (() => void)[] = []
   private readonly people: RunPeople
+  private readonly powers: RunPowers
+  private readonly places: Places
   private readonly resetWeapons = (): void => { this.host.physics?.weapons?.(null) }
   /** the slots this program overrode, put back when it stops */
   private readonly audioOverrides = new Set<string>()
@@ -1030,6 +1046,8 @@ export class GameRun {
     this.host = host
     this.def = def
     this.people = new RunPeople(host.people, host.actors, (fn) => this.guard(fn))
+    this.powers = new RunPowers(host.powers, this.people, (fn) => this.guard(fn))
+    this.places = new Places(host.places, () => host.playerAt(), host.places ? 1 + Math.floor(Math.random() * 1e6) : 1)
   }
 
   get api(): GameApi {
@@ -1130,10 +1148,14 @@ export class GameRun {
       npcs: P.npcs,
       health: P.health,
       fight: P.fight,
+      magic: this.powers.magic,
+      weapons: this.powers.weapons,
+      pickups: this.powers.pickups,
+      places: this.places.api,
 
       arm: (e, id) => (typeof id === 'string' && id ? (P.knows(e) ? P.arm(e, id) : H.combat?.arm?.(e, id) ?? false) : false),
       armed: (e) => (P.knows(e) ? P.armed(e) : H.combat?.armed?.(e) ?? null),
-      fire: (e, dir) => (H.combat?.fire && vec(dir) ? H.combat.fire(e, dir) : null),
+      fire: (e, dir) => (P.knows(e) && vec(dir) ? (P.shoot(e, dir), null) : H.combat?.fire && vec(dir) ? H.combat.fire(e, dir) : null),
       hurt: (e, amount) => (P.knows(e) && finite(amount) ? P.hurt(e, amount) : H.combat?.damage && finite(amount) ? H.combat.damage(e, amount) : 0),
 
       audio: {
@@ -1467,6 +1489,7 @@ export class GameRun {
     }
 
     this.people.tick(step, at)
+    this.powers.tick(step)
 
     // a copy, because a timer may add another and a repeating one is rescheduled in place
     for (const timer of [...this.timers]) {
@@ -1592,6 +1615,7 @@ export class GameRun {
     if (!this.outcome) this.finishWith({ outcome: 'abandoned' }, false)
     this.guard(() => this.def.teardown?.(this.api))
     for (const fn of this.cleanups.splice(0)) this.guard(fn)
+    this.powers.stop()
     this.people.stop()
     this.objectiveItems = []
     this.selectedObjective = null

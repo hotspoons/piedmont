@@ -1,0 +1,207 @@
+// `api.places`: somewhere of a kind, found by rule, so that a game plays on any map.
+//
+// Pure. The map is asked through `PlacesHost`, in site metres (x east, y north, z up). Chances come
+// from a seed, so the same seed on the same map is the same game. With no map behind it, a dry run has
+// a town of its own: streets every 120 m, a building in every block, flat ground.
+
+export const PLACE_KINDS = {
+  road: 'the middle of a lane, facing the way it runs',
+  roadside: 'dry ground just off the edge of a road, facing the road',
+  open: 'dry open ground, off the road and clear of buildings',
+  rough: 'open ground a long way from any road',
+  roof: 'on top of a building with a flat roof',
+  air: 'above the ground, `up` metres',
+} as const
+export type PlaceKind = keyof typeof PLACE_KINDS
+export const PLACE_KIND_IDS = Object.keys(PLACE_KINDS) as PlaceKind[]
+
+export interface Place {
+  kind: PlaceKind
+  x: number
+  y: number
+  /** the height of what is there: ground, roof, or for `air` the place itself */
+  z: number
+  /** degrees anticlockwise from east */
+  yaw_deg: number
+  /** the road's name, or '' */
+  name: string
+}
+
+export interface PlaceWish {
+  /** round here; absent, the player */
+  near?: { x: number; y: number }
+  /** m from there: no nearer and no further. 0 and 400 unless said; further is tried when there is nothing */
+  min?: number
+  max?: number
+  /** m from each of these */
+  clear?: { x: number; y: number }[]
+  apart?: number
+  /** for `roof`: at least this high above the ground, and no higher than `below` */
+  up?: number
+  below?: number
+  /** for `road`: only roads in a town (true) or out of one (false) */
+  urban?: boolean
+}
+
+/** THE MAP BY RULE. Nothing here needs a coordinate, so a game made with it plays wherever it is opened. */
+export interface PlacesApi {
+  /** the kinds there are, and what each is */
+  kinds(): { id: PlaceKind; note: string }[]
+  /** the seed chances come from; with a number, the one from now on. The same seed on the same map is the same places */
+  seed(n?: number): number
+  /** a number from 0 to 1, from the same seed: use it in place of Math.random and a run can be played again */
+  random(): number
+  /** somewhere of a kind, or null when the map has nothing like it within three times `max` */
+  find(kind: PlaceKind, wish?: PlaceWish): Place | null
+  /** several, `apart` (60 m) from each other; as many as there are */
+  several(kind: PlaceKind, n: number, wish?: PlaceWish): Place[]
+}
+
+export interface PlaceRoad { name: string; length: number; half: number; lanes: number; urban: boolean; at: (s: number) => { x: number; y: number; z: number; dx: number; dy: number } }
+export interface PlaceRoof { x: number; y: number; z: number; up: number; yaw_deg: number }
+
+export interface PlacesHost {
+  /** [west, south, east, north] of what can be played in */
+  bounds: () => [number, number, number, number]
+  roads: () => PlaceRoad[]
+  /** flat roofs big enough to stand on */
+  roofs: () => PlaceRoof[]
+  ground: (x: number, y: number) => number | null
+  /** m from the nearest road's edge, below nothing on it */
+  edge: (x: number, y: number) => number
+  /** in a building, or in water */
+  shut: (x: number, y: number, pad: number) => boolean
+}
+
+const BLOCK = 120
+/** the town a dry run has */
+export const TOWN: PlacesHost = {
+  bounds: () => [-960, -960, 960, 960],
+  roads: () => Array.from({ length: 34 }, (_, i) => {
+    const across = i % 2 === 0, off = (Math.floor(i / 2) - 8) * BLOCK
+    return { name: `${across ? 'East' : 'North'} ${Math.floor(i / 2) + 1}`, length: 1920, half: 4, lanes: 2, urban: true, at: (s) => (across ? { x: s - 960, y: off, z: 0, dx: 1, dy: 0 } : { x: off, y: s - 960, z: 0, dx: 0, dy: 1 }) }
+  }),
+  roofs: () => Array.from({ length: 256 }, (_, i) => ({ x: ((i % 16) - 7.5) * BLOCK, y: (Math.floor(i / 16) - 7.5) * BLOCK, z: 6 + (i % 5) * 6, up: 6 + (i % 5) * 6, yaw_deg: 0 })),
+  ground: () => 0,
+  edge: (x, y) => Math.min(Math.abs(x - Math.round(x / BLOCK) * BLOCK), Math.abs(y - Math.round(y / BLOCK) * BLOCK)) - 4,
+  shut: (x, y, pad) => Math.max(Math.abs(x - (Math.floor(x / BLOCK) + 0.5) * BLOCK), Math.abs(y - (Math.floor(y / BLOCK) + 0.5) * BLOCK)) < 12 + pad,
+}
+
+const fin = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
+const deg = (dx: number, dy: number) => (Math.atan2(dy, dx) * 180) / Math.PI
+
+interface Stop { r: PlaceRoad; s: number; x: number; y: number }
+
+export class Places {
+  readonly api: PlacesApi
+  private readonly h: PlacesHost
+  private s = 1
+  private now = 1
+  /** a point every so often along every road, made once: what "a road near here" looks through */
+  private stops: Stop[] | null = null
+
+  constructor(host: PlacesHost | undefined, at: () => { x: number; y: number } | null, seed: number) {
+    this.h = host ?? TOWN
+    this.reseed(seed)
+    this.api = {
+      kinds: () => PLACE_KIND_IDS.map((id) => ({ id, note: PLACE_KINDS[id] })),
+      seed: (n) => { if (fin(n)) this.reseed(n); return this.s },
+      random: () => this.rand(),
+      find: (kind, wish) => (kind in PLACE_KINDS ? this.find(kind, wish ?? {}, wish?.near ?? at() ?? { x: 0, y: 0 }) : null),
+      several: (kind, n, wish) => {
+        const out: Place[] = []
+        if (!(kind in PLACE_KINDS) || !fin(n)) return out
+        const w = { ...wish, apart: wish?.apart ?? 60, near: wish?.near ?? at() ?? { x: 0, y: 0 } }
+        for (let i = 0; i < Math.min(200, n); i++) {
+          const p = this.find(kind, { ...w, clear: [...(w.clear ?? []), ...out] }, w.near)
+          if (!p) break
+          out.push(p)
+        }
+        return out
+      },
+    }
+  }
+
+  private reseed(n: number): void { this.s = this.now = Math.abs(Math.floor(n)) >>> 0 || 1 }
+  private rand(): number {
+    this.now = (this.now + 0x6d2b79f5) >>> 0
+    let t = this.now
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+
+  private find(kind: PlaceKind, w: PlaceWish, near: { x: number; y: number }): Place | null {
+    if (!fin(near.x) || !fin(near.y)) return null
+    const min = fin(w.min) ? Math.max(0, w.min) : 0
+    let max = fin(w.max) ? Math.max(min + 5, w.max) : Math.max(400, min * 2)
+    const apart = fin(w.apart) ? w.apart : 40
+    const fits = (x: number, y: number) => {
+      const d = Math.hypot(x - near.x, y - near.y)
+      return d >= min && d <= max && !(w.clear ?? []).some((c) => Math.hypot(c.x - x, c.y - y) < apart)
+    }
+    // looking further beats having nothing: a small village has its one flat roof where it has it
+    for (const wider of [1, 1.7, 1.8]) {
+      max *= wider
+      const p = kind === 'road' || kind === 'roadside' ? this.byRoad(kind, w, fits) : kind === 'roof' ? this.roof(w, fits) : this.ground(kind, w, near, min, max, fits)
+      if (p) return p
+    }
+    return null
+  }
+
+  private any<T>(list: T[]): T | null { return list.length ? list[Math.floor(this.rand() * list.length)] : null }
+
+  private byRoad(kind: 'road' | 'roadside', w: PlaceWish, fits: (x: number, y: number) => boolean): Place | null {
+    this.stops ??= this.h.roads().flatMap((r) => {
+      const n = Math.max(1, Math.floor(r.length / 30))
+      return r.length < 25 ? [] : Array.from({ length: n }, (_, i) => { const s = ((i + 0.5) / n) * r.length, p = r.at(s); return { r, s, x: p.x, y: p.y } })
+    })
+    const [x0, y0, x1, y1] = this.h.bounds()
+    const list = this.stops.filter((p) => fits(p.x, p.y) && (w.urban === undefined || p.r.urban === w.urban) && p.x > x0 + 30 && p.x < x1 - 30 && p.y > y0 + 30 && p.y < y1 - 30)
+    for (let i = 0; i < 30; i++) {
+      const at = this.any(list)
+      if (!at) return null
+      const p = at.r.at(at.s)
+      if (kind === 'road') {
+        // the lane on the right of the way it runs
+        const off = at.r.lanes > 1 ? at.r.half * 0.5 : 0
+        return { kind, x: p.x + p.dy * off, y: p.y - p.dx * off, z: p.z, yaw_deg: deg(p.dx, p.dy), name: at.r.name }
+      }
+      const side = this.rand() < 0.5 ? 1 : -1, off = at.r.half + 2.6
+      const x = p.x + p.dy * off * side, y = p.y - p.dx * off * side, z = this.h.ground(x, y)
+      if (z === null || Math.abs(z - p.z) > 2 || this.h.edge(x, y) < 1.2 || this.h.shut(x, y, 1)) continue
+      return { kind, x, y, z, yaw_deg: deg(-p.dy * side, p.dx * side), name: at.r.name }
+    }
+    return null
+  }
+
+  private roof(w: PlaceWish, fits: (x: number, y: number) => boolean): Place | null {
+    const r = this.any(this.h.roofs().filter((b) => b.up >= (w.up ?? 5) && b.up <= (w.below ?? 60) && fits(b.x, b.y)))
+    return r && { kind: 'roof', x: r.x, y: r.y, z: r.z, yaw_deg: r.yaw_deg, name: '' }
+  }
+
+  private ground(kind: PlaceKind, w: PlaceWish, near: { x: number; y: number }, min: number, max: number, fits: (x: number, y: number) => boolean): Place | null {
+    const [x0, y0, x1, y1] = this.h.bounds()
+    let best: Place | null = null, far = -Infinity
+    for (let i = 0; i < 60; i++) {
+      const a = this.rand() * Math.PI * 2, r = Math.sqrt(min * min + this.rand() * (max * max - min * min))
+      const x = near.x + Math.cos(a) * r, y = near.y + Math.sin(a) * r
+      if (x < x0 + 20 || x > x1 - 20 || y < y0 + 20 || y > y1 - 20 || !fits(x, y)) continue
+      const z = this.h.ground(x, y)
+      if (z === null) continue
+      const p: Place = { kind, x, y, z, yaw_deg: this.rand() * 360, name: '' }
+      if (kind === 'air') return { ...p, z: z + (fin(w.up) ? w.up : 60) }
+      const edge = this.h.edge(x, y)
+      if (edge < 3 || this.h.shut(x, y, 3) || this.steep(x, y, z)) continue
+      if (kind === 'open') return p
+      // rough: far from a road, or as far as this map gets
+      if (edge >= 60) return p
+      if (edge > far) { far = edge; best = p }
+    }
+    return far >= 12 ? best : null
+  }
+
+  private steep(x: number, y: number, z: number): boolean {
+    return [[2, 0], [-2, 0], [0, 2], [0, -2]].some(([dx, dy]) => { const g = this.h.ground(x + dx, y + dy); return g === null || Math.abs(g - z) > 0.9 })
+  }
+}

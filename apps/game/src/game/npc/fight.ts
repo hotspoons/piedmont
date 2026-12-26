@@ -84,6 +84,10 @@ export interface Fighter {
   reach: number
   /** at least this long between one blow and the next, s */
   every: number
+  /** harm a shell round it still takes before any of it counts */
+  ward: number
+  /** how many times as fast its legs go */
+  quick: number
   balance: number
   steady: number
   act: Act
@@ -114,7 +118,7 @@ export function fighter(o: { hp?: number; armour?: number; damage?: number; reac
   const hp = Math.max(1, o.hp ?? 100)
   const steady = Math.max(1, o.steady ?? 60)
   return {
-    hp, max: hp, armour: Math.min(1, Math.max(0, o.armour ?? 0)), damage: Math.max(0, o.damage ?? 10), reach: Math.max(0.2, o.reach ?? 1.2), every: Math.max(0, o.every ?? 0),
+    hp, max: hp, armour: Math.min(1, Math.max(0, o.armour ?? 0)), damage: Math.max(0, o.damage ?? 10), reach: Math.max(0.2, o.reach ?? 1.2), every: Math.max(0, o.every ?? 0), ward: 0, quick: 1,
     balance: steady, steady, act: 'ready', t: 0, lasts: Infinity, chain: 0, thrown: false, next: null, wait: 0, dodgeWait: 0, since: 99, vx: 0, vy: 0, fell: 1, swing: 0,
   }
 }
@@ -275,6 +279,12 @@ export function land(by: Fighter, on: Fighter, m: Move, b: Between, r: FightRule
 /** Take health off, armour first. Never below nothing; `out` when that was the last of it. */
 export function hurt(f: Fighter, amount: number): { damage: number; out: boolean } {
   if (f.act === 'out' || !(amount > 0)) return { damage: 0, out: f.act === 'out' }
+  if (f.ward > 0) {
+    const kept = Math.min(f.ward, amount)
+    f.ward -= kept
+    amount -= kept
+    if (amount <= 0) return { damage: 0, out: false }
+  }
   const damage = Math.min(f.hp, amount * (1 - f.armour))
   f.hp -= damage
   if (f.hp > 0.001) return { damage, out: false }
@@ -293,6 +303,8 @@ export function struck(f: Fighter, amount: number, o: { topple: number; vx: numb
   f.vy = o.vy
   const dealt = hurt(f, amount)
   if (dealt.out) return { how: 'out', damage: dealt.damage }
+  // a shell takes the shove with the blow
+  if (f.ward > 0) { f.vx *= 0.3; f.vy *= 0.3; return { how: 'blocked', damage: 0 } }
   f.balance -= o.topple
   f.next = null
   if (f.balance <= 0) {
