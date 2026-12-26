@@ -1929,8 +1929,10 @@ export let PHYS_PROFILE = 2
 /**
  * WHICH PROFILE THE WORLD'S PLAYER CAR ACTUALLY DRIVES.
  *
- * 0 (default) = the physics preset `PHYS_PROFILE` names, as it always has. 1 = the vehicle
- * DOCUMENT the editor authored for the player: a level that names `player.vehicle` still wins, and
+ * 0 = the physics preset `PHYS_PROFILE` names. That was the default, so the hero car's own numbers were
+ * driven only where somebody had moved this knob, and every other world, and every new browser, got the
+ * 110 mph `street` car ("it always keeps getting set to kind of lame power figures", Rich, 2026-12-26).
+ * 1 (default) = the vehicle DOCUMENT the editor authored for the player: a level that names `player.vehicle` still wins, and
  * with no vehicle named the world falls back to the hero-car template (`HERO_HANDLING`). The
  * document is laid OVER the `PHYS_PROFILE` base, so the level still decides the game and the car
  * keeps its own engine, grip and aero — the same layering `spawnCar` uses for a level-named car.
@@ -1939,7 +1941,7 @@ export let PHYS_PROFILE = 2
  * car STARTS from. World scope: one world can drive the authored car while the next stays on the
  * shared preset.
  */
-export let PHYS_CAR_SOURCE = 0
+export let PHYS_CAR_SOURCE = 1
 /**
  * Which model drives the player's car: 0 the hand-written one (`car.ts`), 1 Rapier (`rapiercar.ts`).
  *

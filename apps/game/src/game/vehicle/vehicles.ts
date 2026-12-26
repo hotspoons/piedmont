@@ -255,10 +255,14 @@ export interface VehicleDoc {
  * Rich's own drive, pasted back from the F6 panel on 2026-10-05 — the F6 physics sliders are seeded
  * from these (`adoptPhysCar`), so this is the one place the hero car's numbers live. Everything not
  * named here keeps `street`.
+ *
+ * Engine, top speed and drag are Rich's ask of 2026-12-26: twice the power of the `street` car he had
+ * been given (110 mph, and it wallowed), "a 200 some MPH top speed, and a stiffer suspension". Measured
+ * on the flat (vehicles.test.ts): 0-60 in 2.2 s, 0-100 in 3.8, 223 mph. The springs are October's.
  */
 const HERO_HANDLING: Record<string, number> = {
-  powerPerKg: 31.7,
-  topSpeed: 180,
+  powerPerKg: 15,
+  topSpeed: 120, // where the drive fades out; the air stops it at 223 mph
   brakePerKg: 37,
   reverse: 0.6,
   gripFront: 2.76,
@@ -271,7 +275,7 @@ const HERO_HANDLING: Record<string, number> = {
   compression: 5.8,
   relaxation: 3.4,
   rollingPerKg: 0,
-  dragPerKg: 0.0001,
+  dragPerKg: 0.0004,
   downforcePerKg: 0.0009,
   fanPerKg: 8.5,
   antiRollPerKg: 10.5,
@@ -290,7 +294,7 @@ const HERO_HANDLING: Record<string, number> = {
  * mass and CG of an ordinary saloon.
  */
 export const VEHICLE_TEMPLATES: Record<string, VehicleDoc> = {
-  'hero-car': doc({ mass: 1420, wheelbase: 2.65, track: 1.55, cgHeight: 0.52, wheelRadius: 0.32, drive: 'rwd', length: 4.4, width: 1.9, height: 1.35 }, 'street', { power_kw: 205, redline_rpm: 7200, idle_rpm: 850, gears: [3.42, 2.05, 1.42, 1.0, 0.82, 0.68], final_drive: 3.7, brake_torque_nm: 2400, brake_bias: 0.62 }, 'engines/atg-video-2/03_2jz.mr', HERO_HANDLING),
+  'hero-car': doc({ mass: 1420, wheelbase: 2.65, track: 1.55, cgHeight: 0.52, wheelRadius: 0.32, drive: 'rwd', length: 4.4, width: 1.9, height: 1.35 }, 'street', { power_kw: 410, redline_rpm: 7200, idle_rpm: 850, gears: [3.42, 2.05, 1.42, 1.0, 0.82, 0.68], final_drive: 3.5, brake_torque_nm: 2400, brake_bias: 0.62 }, 'engines/atg-video-2/03_2jz.mr', HERO_HANDLING),
   traffic: doc({ mass: 1500, wheelbase: 2.7, track: 1.56, cgHeight: 0.58, wheelRadius: 0.33, drive: 'fwd', length: 4.5, width: 1.82, height: 1.48 }, 'street', { power_kw: 110, redline_rpm: 6200, idle_rpm: 750, gears: [3.55, 1.95, 1.3, 0.95, 0.74], final_drive: 4.05, brake_torque_nm: 1900, brake_bias: 0.65 }, 'engines/atg-video-1/05_honda_vtec.mr'),
   van: doc({ mass: 2300, rideHeight: 0.24, wheelbase: 3.2, track: 1.7, cgHeight: 0.85, wheelRadius: 0.36, drive: 'rwd', length: 5.5, width: 2.0, height: 2.4 }, 'street', { power_kw: 96, redline_rpm: 4600, idle_rpm: 700, gears: [4.2, 2.3, 1.45, 1.0, 0.8, 0.66], final_drive: 3.9, brake_torque_nm: 2600, brake_bias: 0.6 }, 'engines/atg-video-2/05_odd_fire_v6.mr'),
   truck: doc({ mass: 8000, rideHeight: 0.32, wheelbase: 4.8, track: 2.0, cgHeight: 1.25, wheelRadius: 0.52, drive: 'rwd', length: 9.0, width: 2.5, height: 3.4 }, 'street', { power_kw: 180, redline_rpm: 2600, idle_rpm: 600, gears: [7.2, 4.2, 2.6, 1.7, 1.0, 0.78], final_drive: 4.3, brake_torque_nm: 9000, brake_bias: 0.55 }, 'engines/atg-video-2/07_gm_ls.mr'),
