@@ -45,7 +45,7 @@ check('Route 3 rage validates', r.ok, true)
 if (!r.ok) console.log('      ', r.errors.join('\n       '))
 check('  and says only that the game does not play a scenario yet', r.warnings.length === 1 && /does not play a scenario/.test(r.warnings[0]), true)
 check('  a level with no scenario warns about nothing', validate({ ...rage, scenario: null }).warnings.length, 0)
-check('  a weather the game does not have is said', /not a weather the game has/.test(validate({ ...rage, scenario: null, defaults: { weather: 'storm' } }).warnings[0]), true)
+check('  a weather the game does not have is said', /not a weather the game has/.test(validate({ ...rage, scenario: null, defaults: { weather: 'hail' } }).warnings[0]), true)
 check('  null takes a field out of a saved level', 'order' in merged({ id: 'a', order: 3, name: 'x' }, { order: null }, 'a'), false)
 check('  and a field left out is kept', merged({ id: 'a', order: 3 }, { name: 'y' }, 'a').order, 3)
 
