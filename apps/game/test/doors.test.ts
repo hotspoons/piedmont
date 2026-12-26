@@ -159,8 +159,8 @@ describe('a building near the player', () => {
 })
 
 describe('going in', () => {
-  const goIn = async (id: ModeId, kind: string, from: number, secs: number) => {
-    const s = await scene(), d = s.it.doorsNear(0, 0).find((q) => q.door.kind === kind)!.door, row = modeRow(id)
+  const goIn = async (id: ModeId, kind: string, from: number, secs: number, stood = here) => {
+    const s = await scene(stood), d = s.it.doorsNear(0, 0).find((q) => q.door.kind === kind)!.door, row = modeRow(id)
     const around = new PhysicsAround(() => s.world, () => ({ groundAt: () => 0, physGroundAt: () => 0, waterAt: () => null, edgeDistance: () => 0 }) as never)
     const m = modeState({ x: d.at[0], y: 0, z: -d.at[1] + from }, 0)
     m.grounded = true
@@ -194,6 +194,13 @@ describe('going in', () => {
       s.phys.free()
     }
     expect(seen.size).toBe(3)
+  })
+  it('a shop with nothing drawn at its door gets a flight of steps where the ground is lower', async () => {
+    for (const [base, kind] of [[0.1, 'slide'], [0.35, 'slide'], [0.42, 'slide'], [1.3, 'hinge']] as const) {
+      const { m, d } = await goIn('walk-third', kind, 6, 6, { mass: { ...mass, height: 6, base, style: STYLE.retail }, street: [0, -30] })
+      expect(-m.at.z, `floor at ${base}`).toBeGreaterThan(d.at[1] + 1)
+      expect(m.at.y).toBeCloseTo(base, 1)
+    }
   })
   it('and is stopped by the wall at the far side of the room', async () => {
     const { m } = await goIn('walk-third', 'hinge', 5, 12)

@@ -270,7 +270,13 @@ export class Interiors {
     shell.receiveShadow = true
     shell.visible = false
     group.add(shell)
-    // the thresholds and the frames show with the door shut
+    // a door nobody drew shows its frame and its steps while it is shut
+    if (s.front.length) {
+      const front = shellMesh(s.front, this.mat)
+      front.name = 'interior:front'
+      front.castShadow = front.receiveShadow = true
+      group.add(front)
+    }
     this.root.add(group)
     group.updateMatrixWorld(true)
     e.up = { e, it, group, shell, doors, cuts, physics: null, bodies: [] }

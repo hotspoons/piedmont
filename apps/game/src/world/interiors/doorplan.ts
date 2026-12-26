@@ -140,8 +140,9 @@ function plainDoor(b: Stood, ground: GroundAt, blocked: (x: number, y: number) =
   const top = gable ? m.height * 0.7 : m.height
   const h = Math.min(2.03, top - 0.25)
   if (h < 1.5) return []
-  // big enough for a car, and low enough on its ground for one to get in
-  const car = shed && m.area >= 18 && m.area < 260 && top > 2.3
+  // big enough for a car, and not a shop or an office: those get steps up to a door for people (rooms.ts `stepsTo`)
+  const style = m.style ?? -1, works = style < 0 || style === STYLE.shed || style === STYLE.deck
+  const car = shed && works && m.area >= 18 && m.area < 260 && top > 2.3
   let best: { d: Door; cost: number } | null = null
   for (const [rank, { x: w }] of byFront(m.ring, b.street).entries()) {
     const wide = car && w.len >= 3.4 ? Math.min(2.7, w.len - 0.7) : 0.9

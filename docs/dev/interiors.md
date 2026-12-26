@@ -49,6 +49,7 @@ doors around one. It is plain data, the same on every load:
 | `rooms[]` | `use` (`home`, `garage`, `shop`, `lobby`, `hall`), `ring` (inside faces of the walls, counter-clockwise), `holes`, `floor` (at the door), `ceiling`; a garage has `rise`, so ask `floorAt(room, x, y)` |
 | `doors[]` | `kind`, `at`, `z` (threshold), `yaw` (out of the building, 0 is north), `w`, `h`, and `room`, the index of the room it opens on |
 | `windows[]` | `room`, `at`, `z`, `yaw`, `w`, `h` |
+| `steps[]` | solid boxes outside a door made by rule: `x`, `y`, half sizes `hx`, `hy`, `z0`, `z1`, `yaw` |
 
 **To furnish a room**, read its `Interior` when the building is opened up (`Interiors.open`), add meshes to
 that building's group and boxes to its `bodies`; both are taken away with it. Keep a clear way in from
@@ -59,6 +60,9 @@ each door.
 A house on a slope can have ground above its ground floor inside its own outline. Its room is then squared
 off behind the front door as far as the ground allows (`squareRoom`). When there is not 1.5 m of room, the door
 stays a picture on the wall.
+
+A door made by rule has a frame, and where the ground is more than a stride below it a landing and a flight
+of steps (`Interior.steps`). They show once the building is opened up, about 34 m away, door shut or not.
 
 ## Limits
 

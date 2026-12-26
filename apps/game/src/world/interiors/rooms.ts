@@ -53,6 +53,8 @@ export interface Interior {
   /** `room`: which one it opens on */
   doors: (Door & { room: number })[]
   windows: InteriorWindow[]
+  /** in front of the doors nobody drew: a landing and the steps up to it, where the ground is lower */
+  steps: Solid[]
 }
 
 const at = (d: { at: P2; yaw: number }, along: number, inward: number): P2 => {
@@ -147,7 +149,22 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
   }
   if (!doors.length) return null
   const windows = home ? homeWindows(b, rooms) : style >= 0 ? bayWindows(b, body, rooms) : []
-  return { id: `${Math.round(m.ring[0][0] * 10)},${Math.round(m.ring[0][1] * 10)}`, rooms, doors, windows }
+  return { id: `${Math.round(m.ring[0][0] * 10)},${Math.round(m.ring[0][1] * 10)}`, rooms, doors, windows, steps: doors.flatMap((d) => stepsTo(d, ground)) }
+}
+
+const RISER = 0.18, TREAD = 0.3
+/** a landing at the sill and a flight down to the ground, for a door made by rule that stands above it */
+function stepsTo(d: Door, ground: GroundAt): Solid[] {
+  const drop = (v: number, z: number) => { const p = at(d, 0, -v), g = ground(p[0], p[1]); return g === null ? null : z - g }
+  if (d.drawn || d.kind === 'lift' || (drop(0.6, d.z) ?? 0) < 0.2) return []
+  const out: Solid[] = [], yaw = Math.atan2(Math.sin(d.yaw), -Math.cos(d.yaw))
+  for (let v = 0, z = d.z - 0.015, deep = 0.7; out.length < 16; v += deep, z -= RISER, deep = TREAD) {
+    const h = drop(v + deep / 2, z)
+    if (h === null || h < 0.04) break
+    const p = at(d, 0, -(v + deep / 2))
+    out.push({ x: p[0], y: p[1], hx: d.w / 2 + 0.2, hy: deep / 2, z0: z - h - 0.4, z1: z, yaw })
+  }
+  return out
 }
 
 /** which room is a hand's breadth inside this wall, at this height */
@@ -222,10 +239,12 @@ export interface Shell {
   faces: Tri[]
   /** what is stood and driven on: floors, thresholds and ramps. Drawn as well */
   floors: Tri[]
+  /** what a door nobody drew has outside: its frame and its steps. Seen with the door shut too */
+  front: Tri[]
 }
 
 export function shellOf(it: Interior, ground: GroundAt): Shell {
-  const faces: Tri[] = [], floors: Tri[] = []
+  const faces: Tri[] = [], floors: Tri[] = [], front: Tri[] = []
   const boxes = it.doors.map((d) => doorBox(d, 0.1, WALL + 0.12))
   const garage = it.rooms.findIndex((r) => r.use === 'garage')
   for (const [k, r] of it.rooms.entries()) {
@@ -288,9 +307,17 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
       if (Math.min(...foot) > d.z - 0.5) face(floors, [p(-h, -0.05, d.z), p(h, -0.05, d.z), [...at(d, h, -1.1), foot[1]], [...at(d, -h, -1.1), foot[0]]], [0, 0, 1], SILL)
     }
     // a frame round one that nobody drew
-    if (!d.drawn) for (const [u0, u1, a, c] of [[-h - 0.1, -h, d.z, z1 + 0.1], [h, h + 0.1, d.z, z1 + 0.1], [-h, h, z1, z1 + 0.1]]) face(faces, [p(u0, -0.03, a), p(u1, -0.03, a), p(u1, -0.03, c), p(u0, -0.03, c)], [n[0], n[1], 0], TRIM)
+    if (!d.drawn) for (const [u0, u1, a, c] of [[-h - 0.1, -h, d.z, z1 + 0.1], [h, h + 0.1, d.z, z1 + 0.1], [-h, h, z1, z1 + 0.1]]) face(front, [p(u0, -0.03, a), p(u1, -0.03, a), p(u1, -0.03, c), p(u0, -0.03, c)], [n[0], n[1], 0], TRIM)
   }
-  return { faces, floors }
+  for (const s of it.steps) {
+    const c = Math.cos(s.yaw), n = Math.sin(s.yaw)
+    const p = (u: number, v: number, z: number): [number, number, number] => [s.x + c * u * s.hx - n * v * s.hy, s.y + n * u * s.hx + c * v * s.hy, z]
+    face(front, [p(-1, -1, s.z1), p(1, -1, s.z1), p(1, 1, s.z1), p(-1, 1, s.z1)], [0, 0, 1], SILL)
+    for (const [a, b, u, v] of [[[-1, -1], [1, -1], 0, -1], [[1, -1], [1, 1], 1, 0], [[1, 1], [-1, 1], 0, 1], [[-1, 1], [-1, -1], -1, 0]] as [P2, P2, number, number][]) {
+      face(front, [p(...a, s.z0), p(...b, s.z0), p(...b, s.z1), p(...a, s.z1)], [c * u - n * v, n * u + c * v, 0], SILL)
+    }
+  }
+  return { faces, floors, front }
 }
 
 /** a square room, its partitions and all the height there is, as a box to cut with */
@@ -355,6 +382,7 @@ export function solidsOf(b: Stood, it: Interior): Solid[] {
     const q: P2 = [(a[0] + c[0]) / 2 + ((c[1] - a[1]) / l) * (WALL + 0.15), (a[1] + c[1]) / 2 - ((c[0] - a[0]) / l) * (WALL + 0.15)]
     if (inRing(body, q[0], q[1])) out.push(beam(a, c, PARTITION, 1, r.floor - 0.3, over))
   }
+  out.push(...it.steps)
   // everything over the rooms, as solid as it was
   const long = body.map((a, i) => [a, body[(i + 1) % body.length]] as const).reduce((x, y) => (Math.hypot(y[1][0] - y[0][0], y[1][1] - y[0][1]) > Math.hypot(x[1][0] - x[0][0], x[1][1] - x[0][1]) ? y : x))
   const yaw = m.rect ? (m.rect.yaw_deg * Math.PI) / 180 : Math.atan2(long[1][1] - long[0][1], long[1][0] - long[0][0])
