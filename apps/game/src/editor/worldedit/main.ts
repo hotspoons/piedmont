@@ -142,6 +142,9 @@ if (aside) dockWidth(aside)
 const stagePanel = new StagePanel({
   host: side('stage'),
   bakedWorlds: () => worlds.filter((w) => w.baked).map((w) => w.slug),
+  worldName: (slug) => { const w = worlds.find((x) => x.slug === slug); return w ? worldName(w) : slug },
+  world: () => selected,
+  programs: () => setMode('program'),
   play: (level) => {
     // the viewer, on that world, with the level applied — `#world?level=id` (url.ts). `/index.html`
     // by name: in the pod `/` IS this page (the world editor), so `/#…` opened a second editor and

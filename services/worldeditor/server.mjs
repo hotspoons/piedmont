@@ -1293,7 +1293,7 @@ async function api(req, res, seg, q, url) {
     if (req.method === 'PUT') {
       const prev = await store.getLevel(id)
       if (!prev) return json(res, 404, { error: `no level ${id}` })
-      const body = levels.withDefaults({ ...prev, ...(await readJson(req)), id })
+      const body = levels.withDefaults(levels.merged(prev, await readJson(req), id))
       const v = levels.validate(body)
       if (v.errors.length) return json(res, 400, { error: 'this level does not validate', ...v, ok: false })
       return json(res, 200, { level: await store.putLevel(body), warnings: v.warnings })

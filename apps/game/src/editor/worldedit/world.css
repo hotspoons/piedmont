@@ -434,6 +434,9 @@ body.worldedit #se-actions {
   margin-top: var(--s1);
 }
 .group-body .panel-actions, .card .panel-actions { margin: 0; }
+/* Save stays in view at the bottom of a long form */
+.panel-save { position: sticky; bottom: calc(-1 * var(--s4)); z-index: 2; margin: 0 calc(-1 * var(--s4)) calc(-1 * var(--s4)); padding: var(--s3) var(--s4); background: var(--bg-1); border-top: 1px solid var(--line-1); }
+.plain-list { margin: var(--s1) 0 0; padding-left: 1.1em; display: grid; gap: 2px; }
 /* a choice of two or three takes the panel's width, in equal parts */
 .inspector-body .group-body > .segmented, .define-tool .segmented { display: flex; }
 .inspector-body .group-body > .segmented > .seg, .define-tool .seg { flex: 1; justify-content: center; }

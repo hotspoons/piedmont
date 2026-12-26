@@ -6,7 +6,7 @@ goal is, what scores, when you win or lose.
 
 Programs live in the editor, not in your repository: the **Program** mode lists them, edits them
 with type checking and completion against the real API, and saves them to the install's volume.
-A level runs a program when its `program` field names it (see [Stage: levels](editor.md#stage-levels)).
+A level runs a program when its `program` field names it (see [Levels](editor.md#levels)).
 
 ## The shape of a program
 
@@ -136,7 +136,7 @@ api.audio.override('crash.heavy', null)                       // back to the ban
 `api.audio.slots()` lists every slot with what it is for. Loops stop and overrides are undone when
 the program stops.
 
-## Scenarios without code
+## Rules without code
 
-For simple rules, a level's **scenario** (Stage → *Something to do*) may be enough: when a condition
-on the run's facts holds, show a message or take an action. Use a program when you need more.
+A level's JSON can also carry a `scenario` (a goal, events and scoring). The service checks one, and
+**the game does not play it yet**, so a level's goal comes from a program.

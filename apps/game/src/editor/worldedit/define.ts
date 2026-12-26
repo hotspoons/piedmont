@@ -315,7 +315,7 @@ export class DefinePanel {
       }))
     } else host.append(deleteGroup(this.o.worlds().find((w) => w.slug === this.editing) ?? { slug: this.editing }, (slug) => this.o.onDeleted(slug)))
 
-    const acts = el('div', 'panel-actions')
+    const acts = el('div', 'panel-actions panel-save')
     acts.append(
       button({
         label: this.editing ? 'Save changes' : 'Create world',

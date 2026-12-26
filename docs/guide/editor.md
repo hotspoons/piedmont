@@ -75,30 +75,29 @@ Some details per mode:
 
 ## Levels
 
-A **level** is a baked world dressed and given something to do. **New level**, then:
+A **level** is a baked world with a way to play it. **New level** starts one for the world you have
+chosen; the list opens one you have. The form follows what you decide:
 
-- **The level:** its id, the world it uses, the mode you start in (drive, fly or walk) and the
-  point it **starts at** (a point from the world's Points tab; the world's home if none).
-- **Where it sits in the game:** the **order** among the world's stages, whether it is the **home
-  stage**, whether a deployed game **launches into** it, and which level comes **after a win** and
-  **after a loss**.
-- **What you drive:** a vehicle from the library (or the built-in car) and its **handling**
-  profile: `stunts`, `taxi`, `street`, `rush` or `sim`.
-- **What it opens like:** time of day, weather and season.
-- **Running in it:** **Add traffic** adds a traffic simulation (rush-hour density, with a seed so
-  every run is the same).
-- **Something to do:** **Add a scenario** writes simple rules without code: when a condition holds
-  (for example `score >= 100`), show a message or take an action. The panel lists the conditions
-  and actions the server accepts, and refuses anything else with the reason.
+- **What it is:** its name, its world, whether you start by driving, flying or walking, and the point
+  you **start at** (from the world's Points in Place; the world's home if you choose none). The name
+  makes the level's address, which stays when you rename it later.
+- **What there is to do:** the **program** that sets the goal, keeps the score and decides when it is
+  won (see [Writing a game program](programs.md)). Without one, the level is a world to explore.
+- **What you drive:** a vehicle build or a model from the library, its **handling** profile, and
+  whether recovering the car mends its dents.
+- **How it opens:** time of day, weather, season, and a saved look if the world has any.
+- **Traffic:** whether there are cars, how much, which **traffic set** they come from (Assets →
+  Traffic), the most there may be, and a pattern number that makes the same traffic turn up each time.
+- **Where it comes in the game:** whether a published game opens here, whether this is the home level,
+  its place in the list, and which level comes **after a win** and **after a loss**.
+- **Only in this level:** things that stand here and not in the world itself, and captures to show.
 
-The panel validates as you type: errors block saving, warnings do not. **Play** opens the level in
-the game.
+The service checks the level as you work and says what is wrong at the top; it will not save a level
+that cannot open. **Play** opens the saved level in the game, **Duplicate** starts a new one from it,
+and **Delete this level** is at the end. Leaving with changes unsaved asks first.
 
-The panel carries the two settings that used to be JSON-only: the **program** (the TypeScript game
-logic, picked from what `programs/` holds — see [Writing a game program](programs.md)) and, on each
-**traffic** simulation, the **set** (which vehicles the traffic is made of; make one in Assets →
-Traffic). Both remain plain fields in the level's JSON (`levels/<id>.json`), so Shell mode and the
-MCP `level_save` tool are still there for scripting them:
+A level is plain JSON (`levels/<id>.json`), so Shell and the MCP `level_save` tool can write one too. A
+field set to `null` there is taken out:
 
 ```json
 {

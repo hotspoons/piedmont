@@ -30,7 +30,8 @@ line numbers refer to that commit. Rows marked "(inferred)" were not proved by r
 | Tokens and components | done |
 | Game: HUD, map, Escape menu, settings, tuning (F6), developer bar | done |
 | Editor: frame and World (Explore, Define, Bake) | done, the pattern for the rest |
-| Editor: Place, Stage, Assets, Program, Shell, Splats, Deploy, Settings | next; they wear the new components, their forms are not regrouped yet |
+| Editor: Levels | done |
+| Editor: Place, Assets, Program, Shell, Captures, Deploy, Settings | next; they wear the new components, their forms are not regrouped yet |
 | MCP: missing tools, confirm and dry run, coverage test | done: `services/worldeditor/mcproutes.mjs` is the list that counts, and the server refuses a route that is not in it |
 
 ### Closed with the World area
@@ -51,6 +52,17 @@ The inventories below are as found. These rows are fixed:
 - The editor starts with the basemap turned off.
 - Git never commits keys and tokens on the volume, and does commit zones, courses, stunts, points,
   fixtures and surfaces.
+
+### Closed with the Levels screen
+
+- A level can be deleted, duplicated and named. Leaving with changes unsaved asks.
+- Taking a value away (order, vehicle, start) reaches the file: the service merges, and `null` now removes.
+- Weather offers what the game has. Four of the seven words it offered did nothing.
+- Traffic has its amount, its cars, a cap, a pattern number and "nobody brakes".
+- Things placed only in this level, captures, a saved look and where a published game opens have controls.
+- The scenario form is gone, because the game does not play a scenario. One that is in a level is shown,
+  with a way to remove it, and the service warns about it.
+- The check no longer redraws the form under the cursor, and a failed read says so with Try again.
 
 ### The pattern for a screen
 
