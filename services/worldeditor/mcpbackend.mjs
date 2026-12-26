@@ -154,6 +154,11 @@ export function backendTools({ T, str, num, bool, obj, POINTS, pointOf, get, pos
     T('capture_upload_state', 'How many bytes of an upload have arrived: where to go on from after a dropped connection.', { upload: str('the upload id from capture_upload') }, ['upload'], (a) => get(`/api/uploads/${enc(a.upload)}`)),
     T('capture_upload_done', 'Close an upload that has every byte: the chapter joins its capture.', { capture: str('from capture_list'), upload: str('the upload id from capture_upload') }, ['capture', 'upload'], (a) => post(`/api/uploads/${enc(a.upload)}/done`, { capture: a.capture })),
     asks(
+      T('capture_delete', 'Delete a capture and every video in it.', { id: str('from capture_list') }, ['id'], (a) => del(`/api/captures/${enc(a.id)}`)),
+      (a) => `delete the capture "${a.id}" and all its footage. It cannot be brought back`,
+      { look: async (a) => (await get(`/api/captures/${enc(a.id)}`)).manifest },
+    ),
+    asks(
       T('capture_chapter_delete', 'Delete one chapter of footage.', { capture: str('from capture_list'), camera: str('as capture_get names it'), name: str('as capture_get names it') }, ['capture', 'camera', 'name'], (a) => del(`/api/captures/${enc(a.capture)}/chapters${query({ camera: a.camera, name: a.name })}`)),
       (a) => `delete the footage ${a.camera}/${a.name} from "${a.capture}". It cannot be brought back`,
       { look: async (a) => (await get(`/api/captures/${enc(a.capture)}`)).capture?.chapters?.filter((c) => c.camera === a.camera && c.name === a.name) ?? [] },

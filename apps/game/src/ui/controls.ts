@@ -31,6 +31,7 @@ export function group(title: string, opts: { collapsed?: boolean; note?: string;
   head.onclick = () => {
     const open = g.classList.toggle('collapsed')
     head.setAttribute('aria-expanded', String(!open))
+    g.dataset.set = open ? 'shut' : 'open' // by a person: a redraw keeps it
   }
   if (opts.collapsed) g.classList.add('collapsed')
   g.append(head, bodyEl)
@@ -428,7 +429,19 @@ export function textArea(o: {
 export function keepScroll(host: HTMLElement, rebuild: () => void): void {
   const box = scroller(host)
   const at = box?.scrollTop ?? 0
+  // a group somebody opened or closed stays so; a count in its title may have changed
+  const name = (g: HTMLElement) => (g.querySelector('.group-head')?.textContent ?? '').replace(/ \(.*\)$/, '')
+  const set = new Map([...host.querySelectorAll<HTMLElement>('.group[data-set]')].map((g) => [name(g), g.dataset.set!]))
   rebuild()
+  if (set.size) {
+    for (const g of host.querySelectorAll<HTMLElement>('.group')) {
+      const was = set.get(name(g))
+      if (!was) continue
+      g.dataset.set = was
+      g.classList.toggle('collapsed', was === 'shut')
+      g.querySelector('.group-head')?.setAttribute('aria-expanded', String(was === 'open'))
+    }
+  }
   if (!box || !at) return
   box.scrollTop = at
   requestAnimationFrame(() => { if (box.scrollTop !== at) box.scrollTop = at })

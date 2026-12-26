@@ -161,19 +161,30 @@ are not in the shell.
 
 ## Captures
 
-Turns 360° video of a place into gaussian-splat scenery that the game blends into the baked world
-where it was captured. Upload a capture, split it into chapters, and start a training run. Training
-needs GPUs and the gaussworks training image; on Docker only the single-host batch mode exists.
+Turns video of a real place into a scene that the game blends into the baked world where it was filmed.
+
+1. **New capture:** give it a name and the world it is in. The world's ground sets the scene at the
+   right height.
+2. **Footage:** name the camera, then choose the videos or drop them in. Large files go up in pieces. If
+   the connection drops, press **Try again**, or add the same file later: it carries on where it stopped.
+   Keep the tab open while it sends. File names may have letters, digits, dots and dashes, no spaces.
+3. **Make the scene:** **Start** runs it on the cluster's GPUs, for some hours. **Helpers** are extra
+   GPUs that share the work; 0 is a complete run on one. **What would run** shows the job without
+   starting it. The run goes on when you close the editor, and can be stopped here.
+
+Videos can be deleted one at a time, and **Delete this capture**, at the bottom, removes it with all its
+footage. It needs GPUs and the gaussworks training image; on Docker only the single-host batch mode exists.
 
 ## Settings
 
-- **Git and LFS:** the data volume as a git repository. By default it commits what people made
-  (worlds, levels, programs, presets, tuning and the asset library), not the bake output, which is
-  opt-in and goes through Git LFS. Set a remote and a credential (stored on the server, never shown
-  again), commit, push and pull.
-- **Agent:** connect an AI agent platform, and the MCP connection details for outside agents
-  ([MCP guide](mcp.md)).
 - **Appearance:** dark or light theme.
-- **Services:** what the editor can reach right now, and every service setting (asset service,
-  Overpass, place search, bake image, the Docker runner, splats, Blender). A value set here
-  overrides the environment.
+- **Services:** what works now (map data, bakes, the library, the bucket), and below it every service
+  setting. Each one says where its value came from: set here, the environment, or a default. A value set
+  here wins over the environment, and **Reset** goes back. A key is never shown again once it is saved.
+- **Git:** a history of what people made (worlds, levels, programs, looks and models), and a copy on a
+  server such as GitHub. Give it the address of an empty repository, then **Access** (a token, or an SSH
+  key), then **Commit** and **Push**. Baked worlds are left out unless you ask for them; large files go
+  through Git LFS.
+- **Agent:** connect an agent from your platform and work with it here, and the connection details for
+  outside agents ([MCP guide](mcp.md)). When an agent asks for permission, the question shows what it
+  would do, with a button for each answer.

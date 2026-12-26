@@ -7,7 +7,7 @@ For people making and shipping game worlds with piedmont. In the order you will 
    uses, in and outside the United States.
 3. [Playing a world](playing.md): game and developer views, the Escape menu, keys and gamepad.
 4. [The editor](editor.md): every mode of the world editor: Place, Levels, Assets, Program, Shell,
-   Splats and Settings.
+   Captures and Settings.
 5. [Writing a game program](programs.md): the TypeScript game API, winnings and the finish screen.
 6. [People and fighting](people.md): passers-by, friends and foes, in the editor and from a program.
 7. [Generating assets with AI](assets-ai.md): FLUX.2 and TRELLIS.2, self-hosted or hosted.

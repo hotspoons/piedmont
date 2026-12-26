@@ -64,6 +64,19 @@ The inventories below are as found. These rows are fixed:
   with a way to remove it, and the service warns about it.
 - The check no longer redraws the form under the cursor, and a failed read says so with Try again.
 
+### Closed with Captures, Deploy and Settings
+
+- Captures: a capture is named by a person, its world is chosen and not taken from the top of the list,
+  videos and whole captures can be deleted, an upload can be stopped and carried on, file names are
+  checked before anything is sent, progress is drawn without redrawing the form, and runs refresh.
+  A change to a capture during an upload could erase a chapter from its record; it cannot now.
+- Deploy: the site that is up comes first, with Update. The steps with numbers are gone. The token and the
+  query are one button. Deploy asks, and names the address. What is in the bucket is in the page.
+- Settings: what works now, in words. A refused value is marked on its field. Resetting one setting keeps
+  what is typed in the others. Git asks before a push and says how much goes, takes an SSH key as well as
+  a token, and a failed read says so. An agent's permission question has a button for each answer.
+- A group somebody opened or closed stays so when its panel is redrawn (`keepScroll`).
+
 ### The pattern for a screen
 
 A card at the top says what this is, what state it is in and the one next thing. Groups follow in the

@@ -23,6 +23,8 @@
   border: 1px solid var(--line-1);
   border-radius: var(--r2);
 }
+/* a list in a form that scrolls is as tall as its rows: no box to be squeezed, no empty space */
+.list:has(> .list-row) { min-height: 0; max-height: none; overflow: visible; }
 .item {
   display: flex; gap: var(--s2); align-items: baseline;
   padding: var(--s1) var(--s2);

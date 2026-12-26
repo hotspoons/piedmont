@@ -54,6 +54,7 @@ for (const want of ['trellis2 endpoint', 'flux2-dev endpoint', 'Image generator'
 if (shown.some((s) => !s.source)) fail.push('a setting does not say where its value came from')
 
 /* ---- 2 · set TRELLIS's endpoint through the UI and save ---- */
+await page.click('.dialog .group-head:has-text("TRELLIS")') // groups open closed
 const field = page.locator('.dialog .setting-row').filter({ hasText: 'trellis2 endpoint' }).locator('input')
 await field.fill(TRY)
 await field.dispatchEvent('change')

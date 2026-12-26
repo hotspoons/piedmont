@@ -42,8 +42,8 @@ token when it is shown; Cloudflare does not show it again.
 in the editor's environment:
 
 - A **typed** token is verified, then held only in the editor's memory: never written to disk,
-  never returned by the API, never logged. **Forget it** clears it, and **restarting the editor
-  forgets it**; the panel checks before every deploy.
+  never returned by the API, never logged. **Forget the token** clears it, and **restarting the
+  editor forgets it**; the panel checks before every deploy.
 - From the **environment** it survives restarts. On Docker, put it in `deploy/docker/.env`. On
   Kubernetes, create a Secret and name it in the world editor's values:
 
@@ -58,31 +58,28 @@ in the editor's environment:
 
 ## 3. Deploy
 
-The Deploy panel, top to bottom:
+The first time, top to bottom:
 
-1. **Cloudflare token**: paste it and **Use this token**, or it says "from the environment".
-2. **Worlds**: tick one or several baked worlds. They all go to one address.
-3. **Cloudflare**: **Query Cloudflare** lists your accounts, zones, buckets and workers.dev
-   subdomain. Pick the **Account**.
-4. **Where it goes**:
-   - **Worker name** (lower case, digits and dashes);
-   - **serve at `<name>.<subdomain>.workers.dev`** on or off;
-   - optionally a **Zone** and a **Hostname** in it (`play` for `play.example.com`); Cloudflare
-     writes the DNS record and issues the certificate;
-   - the **Bucket**, or **a new one…** (created on the first deploy);
-   - the **Prefix** under which every object of this deploy lives (default
-     `piedmont/<world>-<stamp>`);
-   - **delete older copies of these worlds from the bucket afterwards**.
-5. **Deploy**: **Plan (dry run)** first. It lists how many objects and bytes go up, by group (bake,
-   documents, levels, assets), which levels, models and builds are included, and every warning.
-   Then **Deploy**. The deploy is a run like a bake: it appears with a live log, and the log's last
-   line is the URL.
+1. **Cloudflare:** paste the token and press **Connect**. The panel reads your accounts, domains and
+   buckets. With more than one account, choose it here.
+2. **Worlds to put online:** one or several baked worlds. They all share one address.
+3. **Address:** the **Site name** (lower case, digits and dashes) gives the free address
+   `<name>.<subdomain>.workers.dev`. To use **Your own domain**, choose it and give the **Name in that
+   domain** (`play` for `play.example.com`); Cloudflare sets up the DNS record and the certificate.
+4. **Where the files are kept** (closed: the defaults are good): the **Bucket**, or a new one; the
+   **Folder** in it; **Delete older copies of these worlds**; **Send the map sources too**; and **What is
+   in the bucket**.
+5. **Check first** lists what would be sent and every warning, and sends nothing. **Deploy** asks once,
+   names the address, and starts. The deploy is a run like a bake, with a live log; the log's last line
+   is the address.
 
-**Past deployments** at the top of the panel lists earlier deploys of worlds on this install:
-**Load** puts one back in the form, **Redeploy** publishes the current bake in place of that copy,
-**Open** visits it, and **Delete** removes its objects from R2. A redeploy never takes the site down:
-the new copy is uploaded beside the old one, the Worker moves to it, and only then is the old one
-deleted. If the upload fails, players keep the old copy.
+After that, **the site is at the top of the panel**, with its address. **Update site** publishes the
+worlds as they are baked now, **Open** visits it, and the trash button takes it down. An update never
+takes the site down: the new copy is uploaded beside the old one, the Worker moves to it, and only then
+is the old one deleted. If the upload fails, players keep the old copy.
+
+**Earlier deploys** lists copies that no site uses, and deploys that failed. They take up space in the
+bucket until you delete them; **Use its settings again** puts one back in the form.
 
 To change what a deployed game opens on, turn on **A published game opens here** for a level, in Levels, and
 redeploy.
@@ -100,7 +97,7 @@ the paths the game fetches:
 - the catalog entries, finished models and vehicle, traffic and other builds the worlds use, found
   by following every id in those documents, plus any custom sounds those builds name.
 
-Not uploaded: the lidar, the source rasters (unless you tick *include bake sources*), and every
+Not uploaded: the lidar, the source rasters (unless you turn on *Send the map sources too*), and every
 model nothing in the worlds names. Objects over 32 MiB go up in parts through R2's S3 endpoint
 using credentials derived from the same token, so there is nothing extra to configure.
 
