@@ -5,7 +5,7 @@
 // the world is made of arrives through `Around`, so a test can hand it a wall and a kerb and the
 // game hands it the physics world (collide.ts).
 import type { CraftState, Vec3 } from '../move/transport'
-import type { Body, LegSpec, ModeRow, WheelSpec } from './registry'
+import type { AirSpec, Body, LegSpec, ModeRow, WheelSpec } from './registry'
 import { stepAir } from './air'
 
 export const G = 9.81
@@ -164,6 +164,8 @@ function stepLegs(m: LegSpec, body: Body, s: ModeState, c: Intent, dt: number, w
   const ask = Math.min(1, Math.hypot(c.fwd, c.side))
   const pace = (c.boost ? m.run : m.walk) * (s.wet ? 0.5 : 1)
   const way = s.look.yaw + Math.atan2(c.side, c.fwd)
+  // four legs come round after the rider's look; a person's body is where the head is
+  first &&= !m.base
   if (first) s.yaw = s.look.yaw
   else if (ask > 0.05) {
     // a big animal comes round in a bend, a person on the spot
@@ -187,13 +189,27 @@ function stepLegs(m: LegSpec, body: Body, s: ModeState, c: Intent, dt: number, w
   s.wet = stand(s, body, world, dt, was) > body.height * 0.45
   // a head that meets the lintel in a jump comes down
   if (!s.grounded && s.vel.y > 0 && world.sweep(was, { x: 0, y: s.vel.y * dt, z: 0 }, body, body.step)) { s.vel.y = 0; s.at.y = was.y }
-  if (s.grounded) s.climb = 0
+  let slope = 0
+  if (s.grounded) {
+    s.climb = 0
+    if (m.base && !s.wet) {
+      const hx = Math.sin(s.yaw) * m.base * 0.5, hz = -Math.cos(s.yaw) * m.base * 0.5, up = s.at.y + body.step
+      const a = world.support(s.at.x + hx, s.at.z + hz, up) ?? s.at.y, b = world.support(s.at.x - hx, s.at.z - hz, up) ?? s.at.y
+      slope = clamp(Math.atan2(a - b, m.base), -0.6, 0.6)
+    }
+  }
+  s.pitch += (slope - s.pitch) * ease(9, dt)
+  s.roll += (0 - s.roll) * ease(9, dt)
+  s.steer += (clamp(wrap(way - s.yaw) * (ask > 0.05 ? 1 : 0), -0.8, 0.8) - s.steer) * ease(6, dt)
   const v = Math.hypot(s.vel.x, s.vel.z)
   s.speed = v
   const run = clamp((v - m.walk) / Math.max(0.1, m.run - m.walk), 0, 1)
   s.effort = v < 0.05 ? 0 : 0.35 + 0.65 * run
   s.phase = (s.phase + (v / (m.stride[0] + (m.stride[1] - m.stride[0]) * run)) * dt) % 1
 }
+
+/** m of water that still can be driven through */
+const FORD = 0.45
 
 /** wheels: a bicycle model with a grip limit, on the ground under both axles */
 function stepWheels(m: WheelSpec, body: Body, s: ModeState, c: Intent, dt: number, world: Around): void {
@@ -237,6 +253,12 @@ function stepWheels(m: WheelSpec, body: Body, s: ModeState, c: Intent, dt: numbe
   s.bump = travel(s, { x: s.vel.x * dt, y: 0, z: s.vel.z * dt }, body, body.step, world, true)
   const wet = stand(s, body, world, dt, was)
   s.wet = wet > 0.35
+  // deep water is as far as wheels go: it can only be backed out of
+  if (wet > FORD && wet > (floorAt({ ...s, at: was }, body, world)?.wet ?? 0) + 1e-4) {
+    s.at.x = was.x; s.at.z = was.z; s.at.y = Math.min(s.at.y, was.y)
+    s.bump = Math.max(s.bump, Math.abs(v))
+    s.vel.x = s.vel.z = 0
+  }
   // the slope between the axles: the pitch, the push of the hill, and what a crest throws it with
   const hx = Math.sin(s.yaw) * m.base * 0.5, hz = -Math.cos(s.yaw) * m.base * 0.5
   if (s.grounded && !wet) {
@@ -256,6 +278,29 @@ function stepWheels(m: WheelSpec, body: Body, s: ModeState, c: Intent, dt: numbe
   s.look.yaw = s.yaw
 }
 
+/** what has feet and wings: on the ground it walks, a jump is the first beat, and it lands running */
+function stepWinged(m: AirSpec, legs: LegSpec, body: Body, s: ModeState, c: Intent, dt: number, world: Around): Intent {
+  // the jump key beats upward: nothing with feet has an air brake
+  const up = c.jump ? 1 : c.lift
+  if (!s.grounded) {
+    stepAir(m, body, s, { ...c, jump: false, lift: up }, dt, world)
+    return c
+  }
+  s.path = 0
+  if (up > 0 && !s.wet) {
+    const go = Math.max(s.speed, m.craft.stallMs * 0.7)
+    s.vel = { x: Math.sin(s.yaw) * go, y: legs.jump, z: -Math.cos(s.yaw) * go }
+    s.at.y += 0.12
+    s.grounded = false
+    s.path = m.climb * 0.6
+    s.phase = 0
+    return c
+  }
+  // it turns with the bank keys, and the keys for back only stop it
+  stepLegs(legs, body, s, { ...c, turn: clamp(c.turn + c.side + c.strafe, -1, 1), side: 0, fwd: Math.max(0, c.fwd), jump: false }, dt, world, false)
+  return c
+}
+
 const SUB = 1 / 60
 
 /** Move a mode on by `dt`. The one entry the game and the tests call. */
@@ -267,6 +312,7 @@ export function stepMode(row: ModeRow, s: ModeState, c: Intent, dt: number, worl
     s.bump = 0
     if (m?.model === 'legs') stepLegs(m, row.body, s, c, d, world, first)
     else if (m?.model === 'wheels') stepWheels(m, row.body, s, c, d, world)
+    else if (m?.model === 'air' && m.legs) c = stepWinged(m, m.legs, row.body, s, c, d, world)
     else if (m?.model === 'air') stepAir(m, row.body, s, c, d, world)
     bump = Math.max(bump, s.bump)
     // a press is one jump, not one a step

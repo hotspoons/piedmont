@@ -278,6 +278,8 @@ export class ModePlayer {
     // in at once, and out again gently
     this.camBack = far < this.camBack || this.snap ? far : this.camBack + (far - this.camBack) * ease(4, dt)
     EYE.copy(look).addScaledVector(Z.normalize(), this.camBack)
+    const w = this.h.ground()?.waterAt(EYE.x, EYE.z)
+    if (w && EYE.y < w.y + 0.35 && s.at.y > w.y - 2.5) EYE.y = w.y + 0.35
     const g = this.h.ground()?.groundAt(EYE.x, EYE.z)
     if (g !== null && g !== undefined && EYE.y < g + 0.3 && s.at.y > g - 1) EYE.y = g + 0.3
     camera.position.copy(EYE)

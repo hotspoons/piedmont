@@ -2654,7 +2654,7 @@ async function showFinish(r: FinishResult): Promise<void> {
   drive.input.handbrake = false
   ui.drawer.set(false)
   syncAudible()
-  const onFoot = me?.row?.scheme === 'foot'
+  const onFoot = !!me?.row?.boards
   let kind: FinishShow = r.show ?? defaultShow({ driving: drive.on && !!drive.car, onFoot, hasCar: !!drive.car || !!playerModel })
   const subject = await finishSubject(kind, r.model)
   // a car was asked for and there is none anywhere: the figure, rather than an empty stage
@@ -4418,7 +4418,7 @@ function applyLights() {
     modeLamps ??= new LampRig(at)
     if (modeLamps.root.parent !== on) { on.add(modeLamps.root); modeLamps.place(at) }
     drive.car?.setLights(0)
-    modeLamps.set(lightsLevel())
+    modeLamps.set(lightsLevel() * (at.power ?? 1))
   } else {
     modeLamps?.set(0)
     modeLamps?.root.removeFromParent()
@@ -4798,9 +4798,9 @@ function hotkey(action: Action, shift = false): boolean {
       return true
     case 'walk': {
       if (!policy.transport) return true
-      const at = currentMode(), afoot = !!at && modeRow(at).scheme === 'foot'
+      const at = currentMode(), afoot = !!at && !!modeRow(at).boards
       if (!afoot && at) beforeWalk = at
-      const to = afoot ? beforeWalk : modesOffered().find((id) => modeRow(id).scheme === 'foot')
+      const to = afoot ? beforeWalk : modesOffered().find((id) => modeRow(id).boards && modeRow(id).scheme === 'foot')
       if (to) setMode(to)
       else toast('this world is not for walking', 'info', 1200)
       return true

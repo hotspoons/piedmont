@@ -48,6 +48,8 @@ export interface LegSpec {
   jump: number
   /** ground covered by one full cycle of the legs at a walk and at a run, m */
   stride: [number, number]
+  /** four legs: m between the fore feet and the hind, so that it lies along the slope and turns as one */
+  base?: number
 }
 
 /** anything that rolls: a motorcycle, a trike, a skateboard */
@@ -87,6 +89,8 @@ export interface AirSpec {
   rise: number
   /** metres above the ground it is put at when it cannot simply stand there */
   height: number
+  /** it has feet as well: it walks where it lands, and jumps into the air */
+  legs?: LegSpec
 }
 
 /** how it is got into, and the room it takes up standing there with nobody on it */
@@ -98,7 +102,7 @@ export interface Board {
 }
 
 /** where the lamps sit on the model: forward, up, and to each side of the middle, m */
-export interface LampPlace { head: readonly [number, number, number]; tail: readonly [number, number, number] }
+export interface LampPlace { head: readonly [number, number, number]; tail: readonly [number, number, number]; /** against a car's, 0…1; 1 without it */ power?: number }
 
 export interface ModeRow {
   /** what the on-screen name, the menu and the panel call it */
@@ -125,6 +129,17 @@ export interface ModeRow {
 const person = { radius: 0.3, height: 1.8, step: 0.45 }
 const onFoot: LegSpec = { model: 'legs', walk: 2.2, run: 6.4, accel: 14, turn: 10, jump: 3.6, stride: [1.5, 2.9] }
 
+const beast = (o: { walk: number; run: number; accel: number; turn: number; jump: number; stride: [number, number]; base: number }): LegSpec => ({ model: 'legs', ...o })
+/** a red-tailed hawk, and a person who has been given an eagle's wings: they fly as the ornithopter does */
+const HAWK: CraftSpec = {
+  flight: 'flap', name: 'hawk', note: 'beats, glides and lands on its feet',
+  massKg: 1.2, thrustN: 32, rate: { pitch: 3, roll: 3.4, yaw: 1.6 }, drag: 0.013, lift: 1.05, stallMs: 5, damping: 3, clearance: 0.05, hovers: false,
+}
+const WINGED: CraftSpec = {
+  flight: 'flap', name: 'winged person', note: 'walks, runs, and flies',
+  massKg: 85, thrustN: 2300, rate: { pitch: 2.2, roll: 2.5, yaw: 1.2 }, drag: 0.8, lift: 38, stallMs: 7, damping: 2.6, clearance: 0.05, hovers: false,
+}
+
 /** in the order Tab goes through them */
 export const MODES = {
   drive: {
@@ -139,6 +154,47 @@ export const MODES = {
     camera: { back: 5, up: 1.5, look: 1.1, eye: [0.15, 1.5] },
     motion: { model: 'wheels', top: 62, cruise: 40, accel: 8.5, brake: 10, roll: 0.25, reverse: 2, base: 1.42, steer: 0.62, grip: 10.5, soft: 0.6, lean: 1, hop: 0, wheel: 0.31 },
   },
+  atv: {
+    name: 'ATV', note: 'four fat tyres: as happy in a field as on a road', scheme: 'ground', figure: 'atv', mass: 340,
+    board: { verb: 'Get on', size: [0.95, 0.55, 1] }, lamps: { head: [0.9, 0.63, 0.17], tail: [-0.96, 0.66, 0.2] },
+    body: { radius: 0.55, height: 1.65, step: 0.4 },
+    camera: { back: 5, up: 1.6, look: 1.1, eye: [-0.05, 1.55] },
+    motion: { model: 'wheels', top: 27, cruise: 18, accel: 6, brake: 9, roll: 0.5, reverse: 4, base: 1.2, steer: 0.6, grip: 8, soft: 0.92, lean: -0.12, hop: 0, wheel: 0.29 },
+  },
+  bicycle: {
+    name: 'Bicycle', note: 'leans, coasts down the hills and has to be pedalled up them', scheme: 'ground', figure: 'bicycle', mass: 90,
+    board: { verb: 'Get on', size: [0.85, 0.25, 1] }, lamps: { head: [0.45, 0.8, 0.02], tail: [-0.36, 0.8, 0.02], power: 0.4 },
+    body: { radius: 0.34, height: 1.75, step: 0.25 },
+    camera: { back: 4, up: 1.1, look: 1.2, eye: [0.15, 1.62] },
+    motion: { model: 'wheels', top: 12, cruise: 7.5, accel: 2.6, brake: 5.5, roll: 0.09, reverse: 1, base: 1.03, steer: 0.7, grip: 8, soft: 0.6, lean: 1, hop: 2.3, wheel: 0.34 },
+  },
+  tricycle: {
+    name: 'Tricycle', note: 'two wheels behind, a basket between them, and no hurry', scheme: 'ground', figure: 'tricycle', mass: 100,
+    board: { verb: 'Get on', size: [0.9, 0.36, 1] }, lamps: { head: [0.45, 0.72, 0.02], tail: [-0.82, 0.6, 0.02], power: 0.4 },
+    body: { radius: 0.4, height: 1.75, step: 0.2 },
+    camera: { back: 4, up: 1.1, look: 1.2, eye: [0.05, 1.6] },
+    motion: { model: 'wheels', top: 7.5, cruise: 5, accel: 1.8, brake: 4.5, roll: 0.14, reverse: 1, base: 1.16, steer: 0.7, grip: 4.5, soft: 0.6, lean: 0, hop: 0, wheel: 0.3 },
+  },
+  scooter: {
+    name: 'Kick scooter', note: 'one foot on, the other pushes', scheme: 'ground', figure: 'scooter', mass: 85,
+    board: { verb: 'Get on', size: [0.5, 0.25, 1] }, lamps: { head: [0.38, 0.92, 0.02], tail: [-0.5, 0.2, 0.02], power: 0.3 },
+    body: { radius: 0.32, height: 1.9, step: 0.15 },
+    camera: { back: 3.8, up: 1, look: 1.25, eye: [0.05, 1.72] },
+    motion: { model: 'wheels', top: 9, cruise: 5.5, accel: 2.4, brake: 5, roll: 0.16, reverse: 1, base: 0.85, steer: 0.6, grip: 6.5, soft: 0.25, lean: 0.8, hop: 2, wheel: 0.1 },
+  },
+  skateboard: {
+    name: 'Skateboard', note: 'push, carve and hop: a hill does the rest', scheme: 'ground', figure: 'skateboard', mass: 80,
+    board: { verb: 'Step on', size: [0.42, 0.12, 0.2] },
+    body: { radius: 0.32, height: 1.85, step: 0.16 },
+    camera: { back: 3.8, up: 1, look: 1.15, eye: [0.05, 1.62] },
+    motion: { model: 'wheels', top: 11, cruise: 5.5, accel: 2.4, brake: 4, roll: 0.1, reverse: 1, base: 0.9, steer: 0.5, grip: 6, soft: 0.15, lean: 0.75, hop: 3.3, wheel: 0.03 },
+  },
+  skates: {
+    name: 'Skates', note: 'long strokes, quick turns and a jump', scheme: 'ground', figure: 'skates', mass: 82, boards: true,
+    body: { radius: 0.32, height: 1.9, step: 0.18 },
+    camera: { back: 3.6, up: 0.9, look: 1.4, eye: [0.08, 1.72] },
+    motion: { model: 'wheels', top: 11.5, cruise: 6.5, accel: 3, brake: 5, roll: 0.12, reverse: 2, base: 0.6, steer: 0.5, grip: 7, soft: 0.2, lean: 0.85, hop: 3.4, wheel: 0.04 },
+  },
   walk: {
     name: 'On foot', note: 'first person', scheme: 'foot', figure: 'person', mass: 80, motion: onFoot, boards: true,
     body: person,
@@ -148,6 +204,37 @@ export const MODES = {
     name: 'On foot, third person', note: 'the same person, seen from behind', scheme: 'foot', figure: 'person', mass: 80, motion: onFoot, boards: true,
     body: person,
     camera: { back: 3.4, up: 0.7, look: 1.45, eye: [0.08, 1.66] },
+  },
+  horse: {
+    name: 'Horse', note: 'walk, trot, gallop, and over the fence', scheme: 'foot', figure: 'horse', mass: 560,
+    board: { verb: 'Mount', size: [1.15, 0.32, 1.7] },
+    body: { radius: 0.5, height: 2.4, step: 0.6 },
+    camera: { back: 6, up: 1.3, look: 1.9, eye: [0.25, 2.5] },
+    motion: beast({ walk: 3.4, run: 13.5, accel: 5.5, turn: 2.6, jump: 5.4, stride: [1.9, 5.6], base: 1.15 }),
+  },
+  deer: {
+    name: 'Deer', note: 'a whitetail buck: quick away, and nothing is too high', scheme: 'foot', figure: 'deer', mass: 90,
+    body: { radius: 0.32, height: 1.3, step: 0.5 },
+    camera: { back: 4.2, up: 0.9, look: 1, eye: [0.75, 1.45] },
+    motion: beast({ walk: 1.8, run: 14, accel: 9, turn: 4, jump: 6.3, stride: [1.3, 4.6], base: 0.78 }),
+  },
+  fox: {
+    name: 'Fox', note: 'small, quick, and gone through the hedge', scheme: 'foot', figure: 'fox', mass: 7,
+    body: { radius: 0.13, height: 0.45, step: 0.3 },
+    camera: { back: 2, up: 0.45, look: 0.38, eye: [0.33, 0.5] },
+    motion: beast({ walk: 1.3, run: 11, accel: 11, turn: 6, jump: 4.3, stride: [0.62, 2.1], base: 0.36 }),
+  },
+  bird: {
+    name: 'Hawk', note: 'beats up, glides down, and lands where it likes', scheme: 'flap', figure: 'bird', mass: 1.2,
+    body: { radius: 0.12, height: 0.34, step: 0.12 },
+    camera: { back: 2.1, up: 0.5, look: 0.25, eye: [0.22, 0.32] },
+    motion: { model: 'air', craft: HAWK, bank: 0.95, climb: 0.8, rise: 4, height: 12, legs: { model: 'legs', walk: 0.35, run: 1.1, accel: 6, turn: 5, jump: 3.2, stride: [0.16, 0.3] } },
+  },
+  winged: {
+    name: 'Winged person', note: 'walks like a person and flies like an eagle', scheme: 'flap', figure: 'winged', mass: 85,
+    body: { radius: 0.35, height: 1.8, step: 0.45 },
+    camera: { back: 5.6, up: 1.3, look: 1.2, eye: [0.35, 1.55] },
+    motion: { model: 'air', craft: WINGED, bank: 0.9, climb: 0.8, rise: 5, height: 15, legs: { ...onFoot, jump: 5.5 } },
   },
   ornithopter: {
     name: 'Ornithopter', note: 'flaps: lift arrives in beats and it sinks between them', scheme: 'flap', figure: 'ornithopter', mass: 100, board: { verb: 'Get on', size: [1.6, 0.8, 1.6] },

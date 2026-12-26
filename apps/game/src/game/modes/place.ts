@@ -55,12 +55,11 @@ export function placeMode(row: ModeRow, from: From, world: Around, inside: (x: n
   if (m?.model === 'air') {
     const wing = m.craft.flight === 'wing' || m.craft.flight === 'flap'
     const high = at.y - ground
-    const hovers = !wing
-    // what hovers can stand where you stood, if there is room for it there
-    const spot = hovers && high < 3 ? standingRoom(row, at, world, inside, 25) : null
+    // what hovers, or has feet, can stand where you stood, if there is room for it there
+    const spot = (!wing || m.legs) && high < 3 ? standingRoom(row, at, world, inside, 25) : null
     if (spot) { s.at = spot; s.grounded = true } else s.at.y = Math.max(at.y, ground + m.height)
     const stall = m.craft.stallMs
-    const v = wing ? Math.max(stall * 1.5, Math.min(pace, stall * 4)) : spot ? 0 : Math.min(pace, 30)
+    const v = wing && !spot ? Math.max(stall * 1.5, Math.min(pace, stall * 4)) : spot ? 0 : Math.min(pace, 30)
     s.vel = { x: Math.sin(yaw) * v, y: 0, z: -Math.cos(yaw) * v }
     s.speed = v
     return s

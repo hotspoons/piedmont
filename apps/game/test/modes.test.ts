@@ -183,6 +183,86 @@ describe('in the air, on a keyboard', () => {
   })
 })
 
+describe('every wheel and every foot', () => {
+  const rows = MODE_IDS.map((id) => [id, modeRow(id)] as const)
+  for (const [id, row] of rows) {
+    const m = row.motion
+    if (m?.model !== 'wheels' && m?.model !== 'legs') continue
+    it(`${id}: gets near its pace, turns right, climbs its kerb and stops at a wall`, () => {
+      const s = modeState(origin, 0)
+      s.grounded = true
+      run(id, s, { fwd: 1, boost: true }, 14, world())
+      const top = m.model === 'wheels' ? m.top : m.run
+      expect(s.speed, 'pace').toBeGreaterThan(top * 0.72)
+      expect(s.speed).toBeLessThan(top * 1.05)
+      run(id, s, { fwd: 1, side: 1 }, 1, world())
+      expect(Math.sin(s.yaw), 'turned').toBeGreaterThan(0.1)
+      // a kerb a foot across it and then a wall
+      const w = world({ boxes: [{ x: [-50, 50], z: [-60, -12], y: 0.14 }, { x: [-50, 50], z: [-60, -40], y: 5 }] }), t = modeState(origin, 0)
+      t.grounded = true
+      run(id, t, { fwd: 1, boost: true }, 16, w)
+      expect(t.at.z, 'over the kerb').toBeLessThan(-20)
+      expect(t.at.z, 'not in the wall').toBeGreaterThan(-40)
+      expect(finite(t)).toBe(true)
+    })
+  }
+  it('a horse lies along the hill it climbs, and jumps a fence', () => {
+    const s = modeState(origin, 0)
+    s.grounded = true
+    run('horse', s, { fwd: 1 }, 3, world({ ground: (_x, z) => -z * 0.2 }))
+    expect(s.pitch).toBeCloseTo(Math.atan(0.2), 1)
+    const fence = world({ boxes: [{ x: [-50, 50], z: [-60.2, -60], y: 1.15 }] }), t = modeState({ x: 0, y: 0, z: -40 }, 0)
+    t.grounded = true
+    for (let i = 0; i < 400; i++) stepMode(modeRow('horse'), t, { ...STILL, fwd: 1, boost: true, jump: t.at.z < -55 && t.at.z > -57 }, 1 / 60, fence)
+    expect(t.at.z).toBeLessThan(-62)
+  })
+  it('wheels stop at deep water and can be backed out of it', () => {
+    const w: Around = { ...world(), water: (_x, z) => (z < -10 ? { y: 0, depth: Math.min(3, (-10 - z) * 0.2) } : null), support: (_x, z) => (z < -10 ? -Math.min(3, (-10 - z) * 0.2) : 0) }
+    const s = modeState(origin, 0)
+    s.grounded = true
+    run('motorcycle', s, { fwd: 1 }, 6, w)
+    expect(s.at.z).toBeGreaterThan(-14)
+    expect(s.at.z).toBeLessThan(-10)
+    run('motorcycle', s, { fwd: -1 }, 8, w)
+    expect(s.at.z).toBeGreaterThan(-10)
+  })
+  it('a bicycle rolls down a hill nobody pedals on', () => {
+    const s = modeState(origin, 0)
+    s.grounded = true
+    run('bicycle', s, { fwd: 1 }, 1, world({ ground: (_x, z) => z * 0.08 }))
+    run('bicycle', s, {}, 6, world({ ground: (_x, z) => z * 0.08 }))
+    expect(s.speed).toBeGreaterThan(5)
+  })
+})
+
+describe('what has wings and feet', () => {
+  for (const id of ['bird', 'winged'] as const) {
+    it(`${id}: walks, takes off with a jump, climbs, glides, and lands on its feet`, () => {
+      const s = modeState(origin, 0), w = world()
+      s.grounded = true
+      run(id, s, { fwd: 1 }, 2, w)
+      expect(s.grounded).toBe(true)
+      expect(s.at.z).toBeLessThan(-0.4)
+      run(id, s, { fwd: 1, jump: true }, 4, w)
+      expect(s.grounded).toBe(false)
+      expect(s.at.y).toBeGreaterThan(4)
+      run(id, s, { fwd: 1 }, 5, w)
+      const h = s.at.y
+      run(id, s, { fwd: 1 }, 3, w)
+      expect(Math.abs(s.at.y - h), 'level').toBeLessThan(6)
+      run(id, s, { lift: -1 }, 25, w)
+      expect(s.grounded).toBe(true)
+      run(id, s, {}, 2, w)
+      expect(s.speed).toBeLessThan(0.2)
+      expect(Math.abs(s.pitch) + Math.abs(s.roll)).toBeLessThan(0.05)
+      const yaw = s.yaw
+      run(id, s, { side: 1 }, 1, w)
+      run(id, s, { side: 1, fwd: 1 }, 0.5, w)
+      expect(s.yaw - yaw, 'turns where it stands').toBeGreaterThan(0.4)
+    })
+  }
+})
+
 describe('where a mode is put', () => {
   const house = world({ boxes: [{ x: [-6, 6], z: [-6, 6], y: 7 }] })
   const inside = (x: number, z: number) => Math.abs(x) < 6 && Math.abs(z) < 6
@@ -201,6 +281,12 @@ describe('where a mode is put', () => {
       if (r.motion?.model !== 'air') throw new Error('not a wing')
       expect(s.at.y).toBeGreaterThanOrEqual(r.motion.height)
       expect(s.speed).toBeGreaterThan(r.motion.craft.stallMs * 1.3)
+    }
+  })
+  it('stands what has feet on them, and leaves it flying where you were flying', () => {
+    for (const id of ['bird', 'winged'] as const) {
+      expect(placeMode(modeRow(id), { at: { x: 50, y: 0, z: 0 }, yaw: 0, vel: origin }, house, inside).grounded).toBe(true)
+      expect(placeMode(modeRow(id), { at: { x: 50, y: 40, z: 0 }, yaw: 0, vel: origin }, house, inside).at.y).toBe(40)
     }
   })
   it('hands on the speed it can use', () => {
