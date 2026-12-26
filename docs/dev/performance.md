@@ -65,6 +65,10 @@ frame CPU went from p50 16.6 / p99 43 ms to p50 8.6 / p99 13 ms at 65 to 75 m/s.
    The frame now measures itself and scales their budgets toward `STREAM_TARGET_MS`.
 2. **Work sliced, never whole:** physics heightfield tiles ahead of the car, grass tiles a cell at a
    time, tree index updates incrementally, the tree cache trim bounded per pump.
+   The grading pump (`world/buildqueue.ts`) also takes the time a slow frame leaves idle, after the
+   frame and not in it, and at least 12 ms while a road is missing. A road that is due does not wait
+   for what is being built beside it: it gets in at the next yield. To check:
+   `piedmont.rig.start({ path, speed })` drives any line, `site.roadReady(x, z)` says whether the asphalt is drawn.
 3. **Direction of travel:** builders rank by a focus `STREAM_LEAD_S` seconds ahead; a unit covering
    the eye always first, one behind counted triple. Since 2026-10-29 that is **the travel cone**
    (`lod/travelcone.ts`, `CONE_*`): one footprint shaped by speed — the circle at rest, a 70° cone
