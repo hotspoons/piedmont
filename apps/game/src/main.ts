@@ -421,7 +421,7 @@ const tuneUI = new TuneUI({
 })
 // Display ▸ Detail ▸ auto: the level this machine starts at, and what holds its frame rate after that
 const pixels = new Governor()
-let autoDetail: Detail = (() => {
+const autoStart: Detail = (() => {
   const gl = renderer.getContext()
   const info = gl.getExtension('WEBGL_debug_renderer_info')
   return startingDetail({
@@ -430,6 +430,9 @@ let autoDetail: Detail = (() => {
     gpu: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? ''),
   })
 })()
+pixels.maxDrop = DETAILS.indexOf(autoStart)
+/** the level `auto` is at now: the starting one, less what the Governor has given up */
+let autoDetail: Detail = autoStart
 const isAuto = () => (settings.data.detail ?? 'auto') === 'auto'
 const detailNow = (): Detail => (isAuto() ? autoDetail : (settings.data.detail as Detail))
 // the saved Display ▸ Detail level, into the LOD knobs this browser has not overridden in the panel
@@ -555,6 +558,7 @@ const menu = new GameMenu({
       set: (v) => {
         settings.update((d) => (d.detail = v as Detail | 'auto'))
         pixels.reset()
+        autoDetail = autoStart
         // a chosen level resets every LOD knob it governs; the panel overrides again from here
         const n = applyDetail(tuneUI, detailNow(), true)
         toast(`detail: ${v}${n ? ` · ${n} LOD knob${n === 1 ? '' : 's'} reset` : ''}`, 'ok', 1600)
@@ -1120,10 +1124,12 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
 
 /** the RENDER_SCALE the canvas was last sized for; the frame loop resizes when the knob moves */
 let renderScaleApplied = 1
+let dprApplied = devicePixelRatio
 function resize() {
   const w = innerWidth, h = innerHeight
   // RENDER_SCALE (Display ▸ Detail): draw fewer pixels and let the canvas stretch them
   renderScaleApplied = T.RENDER_SCALE * pixels.scale
+  dprApplied = devicePixelRatio
   renderer.setPixelRatio(Math.min(2, devicePixelRatio) * Math.max(0.25, Math.min(1, renderScaleApplied)))
   renderer.setSize(w, h, false)
   composer?.setPixelRatio(renderer.getPixelRatio())
@@ -1147,7 +1153,8 @@ document.body.append(chromeBack)
 addEventListener('resize', resize)
 // the last quarter-second is worth keeping too: a reload can land between ticks
 addEventListener('pagehide', saveResume)
-addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveResume() })
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveResume(); else pixels.back() })
+addEventListener('focus', () => pixels.back())
 
 /*
  * GO QUIET WHEN NOBODY IS LOOKING OR THE GAME IS HELD (Rich, 2026-09-27: "it would be great if we
@@ -5206,14 +5213,14 @@ function frame() {
   // `auto` holds the frame rate: resolution first, and a lower level when that has run out
   if (site && isAuto()) {
     pixels.frame(real * 1000)
-    const at = DETAILS.indexOf(autoDetail)
-    if (pixels.wantsLower && at > 0) {
-      autoDetail = DETAILS[at - 1]
-      pixels.reset()
+    const want = DETAILS[pixels.maxDrop - pixels.drop]
+    if (want !== autoDetail) {
+      autoDetail = want
       applyDetail(tuneUI, autoDetail, false, true)
     }
-  } else if (pixels.scale !== 1) pixels.reset()
-  if (T.RENDER_SCALE * pixels.scale !== renderScaleApplied) resize()
+  } else if (pixels.scale !== 1 || pixels.drop) pixels.reset()
+  // the screen's own density too: a display that slept or changed need not send a `resize`
+  if (T.RENDER_SCALE * pixels.scale !== renderScaleApplied || devicePixelRatio !== dprApplied) resize()
   // THE LOOK: tone mapping and exposure are the renderer's (the composer's OutputPass applies the
   // same ones), read every frame so the F6 knobs are live; bloom and the puddle reflections are
   // passes, so a toggle rebuilds the chain and their knobs are read every frame
