@@ -96,7 +96,7 @@ frame CPU went from p50 16.6 / p99 43 ms to p50 8.6 / p99 13 ms at 65 to 75 m/s.
 
 9. **The far world, 2026-12-26** (`world/farworld.ts`, `far.worker.ts`): trees and buildings were made near the eye,
    on the main thread, and a car over 40 m/s got there first. A worker now lays out the woods to 6 km and plain
-   buildings to 3.2 km; what is near takes over in place. `probes/lateness.console.js` measures how far ahead
+   buildings to 3.2 km; what is near takes over in place. `probes/lateness.mjs` measures how far ahead
    each class stands at a given speed: run it after anything that builds. Numbers and options in
    [specs/PLAN-NEVER-OUTRUN.md](specs/PLAN-NEVER-OUTRUN.md). `?knobs=NAME:value,...` in the address sets tuning
    knobs for one page before the world is built, for a comparison of one that is read only then.

@@ -357,7 +357,7 @@ export interface Site {
   roadReady: (x: number, z: number) => boolean
   /**
    * How much of the world stands at a point, by class: 0 it is missing, 1 its simple form, 2 all of it.
-   * A class with nothing to show there is 2. For the lateness probe (probes/lateness.console.js).
+   * A class with nothing to show there is 2. For the lateness probe (probes/lateness.mjs).
    */
   presence: (x: number, z: number) => { road: number; building: number; tree: number; furniture: number }
   roadStream: () => {

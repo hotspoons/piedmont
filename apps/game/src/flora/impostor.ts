@@ -25,7 +25,6 @@ import { Uploads } from '../assets/uploads'
 export interface ImpostorSource { plant: Plant; materials: PlantMaterials; row: number }
 
 const YAWS = 8
-/** how deep in a wood a tree stands rides in the fraction of its row number */
 const ELEV = [0, 35, 70].map((d) => (d * Math.PI) / 180)
 export const MAX_VARIANTS = 32
 /** shadow boxes wider than this, metres, are cast into by cards alone */
