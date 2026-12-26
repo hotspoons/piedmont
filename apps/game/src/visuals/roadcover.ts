@@ -332,7 +332,8 @@ export class RoadCover {
   /** Draw every fine ground surface under `roots` into the ground cover (see `uGroundCover`). */
   refreshGround(roots: readonly THREE.Object3D[], eye: THREE.Vector3): void {
     let count = 0
-    for (const root of roots) root.traverseVisible((o) => { if (o instanceof THREE.Mesh && groundKind(o.name)) count++ })
+    // a root that says itself when it has something new nearby is not counted (`userData.turn`: the plain roads, whose cells come and go miles off)
+    for (const root of roots) { if (typeof root.userData.turn === 'number') count += root.userData.turn * 1e5; else root.traverseVisible((o) => { if (o instanceof THREE.Mesh && groundKind(o.name)) count++ }) }
     if (count === this.groundCount && Math.hypot(eye.x - this.groundX, eye.z - this.groundZ) < GROUND_STEP) return
     this.groundCount = count
     this.groundX = eye.x

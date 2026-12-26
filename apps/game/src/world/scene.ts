@@ -367,6 +367,8 @@ export interface Site {
    * A class with nothing to show there is 2. For the lateness probe (probes/lateness.mjs).
    */
   roadStands: (x: number, z: number) => number
+  /** all the road field says of a point, `who` left out of some of it; `whole` asks every cell (probes/roadfield.mjs) */
+  roadField: (x: number, z: number, who: number, whole: boolean) => number[]
   /** hears of every long slice of building, with where in the code it was */
   sliceWatch: typeof sliceWatch
   presence: (x: number, z: number) => { road: number; building: number; tree: number; furniture: number }
@@ -2239,6 +2241,7 @@ if (uLodOn > 0.5) {
   // the grass generator's road-distance answer, lifted out of the strip block for the Site's probes
   let grassRoadDistanceOut: (x: number, z: number) => number = () => Infinity
   /** is the asphalt of the road at this point drawn? False where no road has arrived yet. */
+  let roadFieldOut: (x: number, z: number, who: number, whole: boolean) => number[] = () => []
   let roadReadyOut: (x: number, z: number) => boolean = () => false
   let grassBlockedOut: (x: number, z: number) => boolean = () => false
   // a tiled world's lots come with its cells, so the grass has to hear about each as it lands
@@ -2536,6 +2539,8 @@ if (uLodOn > 0.5) {
       return rows
     }
     const SQUARE_M = 6
+    /** ask every cell, as a check on the bounds (probes/roadfield.mjs) */
+    let everyCell = false
     let lastBest: Rec | null = null, lastRoad: Rec | null = null, lastTurn = -1
     /** this station's road is no further from the point than this; Infinity where the walk would not have asked it */
     const atMost = (p: Rec | null, x: number, z: number, cx: number, cz: number, exclude: number, roadsOnly: boolean, grade: boolean, skipBranchDecks: boolean): number => {
@@ -2561,7 +2566,7 @@ if (uLodOn > 0.5) {
       let nearP: Rec | null = null
       for (const cell of cells) {
         const least = stGrid.atLeast(cell, x, z, T.EDGE_BAND_M) - 0.01
-        if (!cell.spine && least > SQUARE_M && least > Math.max(0, Math.min(most, best)) + MEET_REACH_M && least > Math.min(mostRoad, nearD)) continue
+        if (!everyCell && !cell.spine && least > SQUARE_M && least > Math.max(0, Math.min(most, best)) + MEET_REACH_M && least > Math.min(mostRoad, nearD)) continue
         for (const p of cell.list) {
           if (p.who === exclude || (roadsOnly && p.who < 0)) continue
           // THE LEVEL RULE (grade mode, the physics ground): an elevated carriageway is a deck, not
@@ -2680,6 +2685,16 @@ if (uLodOn > 0.5) {
           return { y, under }
         },
       }
+    }
+    roadFieldOut = (x, z, who, whole) => {
+      everyCell = whole
+      try {
+        const out: number[] = [], own = bareAt(x, -z), lies = drapeFor(who)
+        for (const [ex, roads, grade, decks] of [[-1, false, false, false], [-1, true, false, false], [-1, true, true, false], [-1, false, false, true], [who, false, false, false], [who, true, false, false]] as const) { const e = edgeDistance(x, z, ex, roads, grade, decks); out.push(e.d, e.who, e.y, e.s, e.gx, e.gz, e.near, e.spineLat, e.spineS) }
+        out.push(sharedAt(x, z, own))
+        if (lies) { const at = lies.at(x, z, own); out.push(at.y, at.under, lies.busy(x, z, 5) ? 1 : 0) }
+        return out
+      } finally { everyCell = false }
     }
     /**
      * EVERY carriageway whose pavement covers a point, lowest first — the raw vertical picture at a
@@ -5839,6 +5854,7 @@ if (uLodOn > 0.5) {
     }),
     roadReady: (x: number, z: number) => roadReadyOut(x, z),
     roadStands,
+    roadField: (x: number, z: number, who: number, whole: boolean) => roadFieldOut(x, z, who, whole),
     sliceWatch,
     presence,
     roadStream: () => {
