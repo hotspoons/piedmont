@@ -17,7 +17,7 @@ import type { Lamp } from '../../visuals/lightgrid'
 import { reflectance } from '../massing'
 import { carve, reaches, type CutBox, type Tri, type Vert } from './cut'
 import type { Door, GroundAt, Stood } from './doorplan'
-import { doorBox, lampSpots, planInterior, shellOf, SHELL_STRIDE, solidsOf, type Interior } from './rooms'
+import { doorBox, lampSpots, planInterior, shellOf, SHELL_STRIDE, solidsOf, type Interior, type RoomUse } from './rooms'
 
 type P2 = [number, number]
 
@@ -44,8 +44,12 @@ const CELL = 64
 const SEE = 70, NEAR = 34, FAR = 55
 /** buildings opened up at once */
 const MOST = 8
+/** plans remembered (some 6 kB each) before those far away are forgotten: they come out the same again */
+const PLANS = 600
 /** ms a frame for working out where doors are */
 const PLAN_MS = 1
+/** what falls on the floor under a lamp, in the light grid's units: a street lamp's pool is about 4 */
+const ROOM_LUX: Record<RoomUse, number> = { home: 0.7, garage: 0.4, hall: 0.5, shop: 1.2, lobby: 0.8 }
 /** sections to a door that lifts */
 const SECTIONS = 4
 
@@ -69,7 +73,7 @@ function shellMaterial(): THREE.MeshStandardMaterial {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uRoomLight;\nuniform vec3 uDayOutside;\nuniform float uWindowNight;\nvarying float vGlow;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        if (vGlow > 1.5) totalEmissiveRadiance += vec3(1.0, 0.93, 0.80) * mix(0.6, 2.2, uWindowNight);
+        if (vGlow > 1.5) totalEmissiveRadiance += vec3(1.0, 0.93, 0.80) * mix(0.6, 1.2, uWindowNight);
         else if (vGlow > 0.5) totalEmissiveRadiance += uDayOutside * mix(0.55, 0.02, uWindowNight);
         else totalEmissiveRadiance += diffuseColor.rgb * uRoomLight;`)
   }, 'interior-shell')
@@ -122,6 +126,7 @@ export class Interiors {
   on = true
   private readonly grid = new Map<string, Entry[]>()
   private readonly up = new Set<Entry>()
+  private readonly plans = new Set<Entry>()
   private readonly mat = shellMaterial()
   private readonly h: InteriorsHost
   private looked = { x: Infinity, z: Infinity, t: 0 }
@@ -187,7 +192,7 @@ export class Interiors {
    */
   update(dt: number, who: Visitor | null, things: readonly { x: number; z: number }[], physics: WorldPhysics | null, others: readonly Visitor[] = []): void {
     if (!this.on || !who) { if (this.up.size) this.reset(); return }
-    uniforms.uRoomLight.value = 0.10 + 0.14 * windowUniforms.uWindowNight.value
+    uniforms.uRoomLight.value = 0.10 - 0.05 * windowUniforms.uWindowNight.value
     const x = who.x, y = -who.z
     this.looked.t += dt
     if (this.looked.t > 0.5 || Math.hypot(this.looked.x - who.x, this.looked.z - who.z) > 4) {
@@ -195,6 +200,7 @@ export class Interiors {
       // a little ahead of somebody who is moving
       const ax = x + who.vx * 1.2, ay = y - who.vz * 1.2
       this.near = [...this.within(ax, ay, SEE)].map((e) => ({ e, d: apart(e, x, y) })).sort((a, b) => a.d - b.d)
+      if (this.plans.size > PLANS) for (const e of this.plans) if (!e.up && apart(e, x, y) > SEE * 2) { e.plan = undefined; this.plans.delete(e) }
     }
     // nearest first, and a little a frame: plan for a millisecond, or open one building up. A building at
     // hand does not wait for the plans of those across the street
@@ -244,6 +250,7 @@ export class Interiors {
     for (const p of m) { cx += p[0] / m.length; cy += p[1] / m.length }
     e.stood.street ??= e.stood.house?.street ?? this.h.street(cx, cy)
     this.stats.planned++
+    this.plans.add(e)
     return (e.plan = planInterior(e.stood, this.h.ground, this.h.inside))
   }
 
@@ -283,8 +290,9 @@ export class Interiors {
     this.up.add(e)
     this.solid(e.up, physics)
     this.h.lamps(`rooms:${it.id}`, it.rooms.flatMap((r) => {
-      const spots = lampSpots(r), k = r.ceiling - r.floor > 4 ? 26 : 9
-      return spots.slice(0, 24).map((p) => ({ x: p[0], y: r.ceiling - 0.25, z: -p[1], r: k, g: k * 0.86, b: k * 0.66, range: Math.max(7, (r.ceiling - r.floor) * 2.4) }))
+      // hung under the ceiling and shining down, so that the ceiling beside one is not burnt out
+      const z = Math.max(r.floor + 1.8, r.ceiling - 0.25), h = z - r.floor, k = Math.min(45, ROOM_LUX[r.use] * h * h)
+      return lampSpots(r).slice(0, 24).map((p) => ({ x: p[0], y: z, z: -p[1], r: k, g: k * 0.86, b: k * 0.66, range: Math.max(7, h * 2.6), dx: 0, dy: -1, dz: 0, cosInner: 0.8, cosOuter: 0.04 }))
     }))
   }
 
