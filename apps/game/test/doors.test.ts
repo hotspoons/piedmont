@@ -14,7 +14,7 @@ import { modeState } from '../src/game/modes/motion'
 import { Interiors, type Visitor } from '../src/world/interiors/interiors'
 import type { Stood } from '../src/world/interiors/doorplan'
 import { buildMassing, type MassInput } from '../src/world/massing'
-import { dressBuilding, type DressBuild } from '../src/world/dressingdraw'
+import { dressBuilding, planBuilding, type DressBuild } from '../src/world/dressingdraw'
 import { footprintBoxes, footprintKey } from '../src/game/world/footprintboxes'
 import type { WorldPhysics } from '../src/game/world/physics'
 
@@ -24,9 +24,16 @@ beforeAll(async () => { await loadRapier() })
 const ring: P2[] = [[-7, -4.5], [7, -4.5], [7, 4.5], [-7, 4.5]]
 const mass: MassInput = { ring, height: 6, area: 126, rect: { yaw_deg: 0, w: 14, d: 9 }, base: 0.4, foot: -0.6, style: -1 }
 const bd = { ring, height_m: 6, area_m2: 126, rect: mass.rect, grounds: [0, 0, 0, 0], garage: { wall: 0, t: 10.5, w: 2.9 }, kind: 'house' }
-const stood: Stood = { mass, house: { bd, base: 0.4, street: [0, -30] }, street: [0, -30] }
+const here: Stood = { mass, house: { bd, base: 0.4, street: [0, -30] }, street: [0, -30] }
 
-async function scene() {
+/** the same house somewhere else is another house: its porch, its steps and its bays go by where it stands */
+const moved = (dx: number, floor: number): Stood => {
+  const r = ring.map(([x, y]): P2 => [x + dx, y]), b = { ...bd, ring: r }
+  return { mass: { ...mass, ring: r, base: floor }, house: { bd: b, base: floor, street: [dx, -30] }, street: [dx, -30] }
+}
+
+async function scene(stood = here) {
+  const mass = stood.mass, ring = mass.ring, bd = stood.house!.bd, dx = ring[0][0] + 7
   const m = await buildMassing([mass], null)
   const cell = new THREE.Group()
   const geo = (o: Record<string, [ArrayLike<number>, number]>, idx: ArrayLike<number>) => {
@@ -38,7 +45,7 @@ async function scene() {
   const walls = new THREE.Mesh(geo({ position: [m.pos, 3], normal: [m.norm, 3], color: [m.col, 3], fwall: [m.fw, 4] }, m.idx), new THREE.MeshStandardMaterial())
   walls.name = 'buildings:massing'
   const d: DressBuild = { pos: [], col: [], pal: [], lay: [], idx: [], pane: [], paneSize: [] }
-  dressBuilding(d, bd, 0.4, [0, -30], () => 0, 4)
+  dressBuilding(d, bd, mass.base, stood.street, () => 0, 4)
   const trim = new THREE.Mesh(geo({ position: [d.pos, 3], color: [d.col, 3], pane: [d.pane, 4], paneSize: [d.paneSize, 2] }, d.idx), new THREE.MeshStandardMaterial())
   trim.geometry.computeVertexNormals()
   trim.name = 'buildings:dressing'
@@ -53,7 +60,7 @@ async function scene() {
     phys,
     hollow: (r: P2[], on: boolean) => { expect(footprintKey(r)).toBe(footprintKey(ring)); if (on) for (const c of box.splice(0)) phys.world.removeRigidBody(c.parent()!); else stand() },
   } as unknown as WorldPhysics
-  const it = new Interiors({ ground: () => 0, inside: (x, y) => Math.abs(x) < 7 && Math.abs(y) < 4.5, street: () => [0, -30], lamps: () => {} })
+  const it = new Interiors({ ground: () => 0, inside: (x, y) => Math.abs(x - dx) < 7 && Math.abs(y) < 4.5, street: () => stood.street, lamps: () => {} })
   it.addCell(cell, [stood])
   phys.step(1 / 60)
   return { it, phys, world, walls, trim }
@@ -144,6 +151,24 @@ describe('going in', () => {
     const { m, d } = await goIn('walk-third', 'hinge', 5, 4.5)
     expect(-m.at.z).toBeGreaterThan(d.at[1] + 1.5)
     expect(m.at.y).toBeCloseTo(0.4, 1)
+  })
+  it('whatever stands in front of the door: a porch, a step, a flight of stairs', async () => {
+    const seen = new Set<string>()
+    for (let k = 0; k < 15; k++) {
+      const house = moved(k * 41, [0.25, 0.4, 1.3][k % 3]), s = await scene(house), d = s.it.doorsNear(k * 41, 0)[0] && s.it.doorsNear(k * 41, 0).find((q) => q.door.kind === 'hinge')!.door
+      const around = new PhysicsAround(() => s.world, () => ({ groundAt: () => 0, physGroundAt: () => 0, waterAt: () => null, edgeDistance: () => 0 }) as never)
+      const m = modeState({ x: d.at[0], y: 0, z: -d.at[1] + 6 }, 0), row = modeRow('walk-third')
+      m.grounded = true
+      for (let t = 0; t < 6; t += 1 / 60) {
+        settle(s, at({ ...m.at }), 1 / 70)
+        stepMode(row, m, { ...STILL, fwd: 1 }, 1 / 60, around)
+      }
+      for (const q of planBuilding(house.house!.bd, house.mass.base, house.street, 1)) if (/porch-floor|step|stair/.test(q.part)) seen.add(q.part)
+      expect(-m.at.z, `house ${k}`).toBeGreaterThan(d.at[1] + 1)
+      expect(m.at.y).toBeCloseTo(d.z, 1)
+      s.phys.free()
+    }
+    expect(seen.size).toBe(3)
   })
   it('and is stopped by the wall at the far side of the room', async () => {
     const { m } = await goIn('walk-third', 'hinge', 5, 12)

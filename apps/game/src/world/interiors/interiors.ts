@@ -68,7 +68,7 @@ function shellMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <common>', '#include <common>\nuniform float uRoomLight;\nuniform vec3 uDayOutside;\nuniform float uWindowNight;\nvarying float vGlow;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if (vGlow > 1.5) totalEmissiveRadiance += vec3(1.0, 0.93, 0.80) * mix(0.6, 2.2, uWindowNight);
-        else if (vGlow > 0.5) totalEmissiveRadiance += uDayOutside * mix(1.0, 0.02, uWindowNight);
+        else if (vGlow > 0.5) totalEmissiveRadiance += uDayOutside * mix(0.55, 0.02, uWindowNight);
         else totalEmissiveRadiance += diffuseColor.rgb * uRoomLight;`)
   }, 'interior-shell')
   return mat
