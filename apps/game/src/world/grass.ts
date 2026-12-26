@@ -20,7 +20,7 @@ import { SWARD } from '../flora/understorey'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
 import type { SeasonLook } from '../visuals/season'
 import { GRASS_LOOK, type GrassType } from './groundcover'
-import { ACCUM_PARS, accumUniforms } from '../visuals/weather'
+import { ACCUM_PARS, BURY, BURY_PARS, accumUniforms } from '../visuals/weather'
 import * as T from '../tuning'
 import { ROAD_CLIP_PARS, roadClipUniforms } from '../visuals/roadcover'
 
@@ -180,8 +180,10 @@ export class Grass {
         #include <fog_pars_vertex>
         #include <logdepthbuf_pars_vertex>
         ${BLADE_VERT_PARS}
+        ${BURY_PARS}
         void main() {
           ${BLADE_VERT}
+          ${BURY}
           vec4 mvPosition = viewMatrix * vec4(world, 1.0);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
@@ -221,9 +223,14 @@ export class Grass {
           // is turned) goes over into what they do together, or the lawn is strewn with sparks
           float off = distance(cameraPosition, vWorld), many = smoothstep(6.0, 26.0, off), own = mix(vRand, 0.45, many * 0.8), t = mix(vT, 0.5, many * 0.75);
           vec3 c = swardColour(vWorld.xz, t, own, mix(fract(vRand * 7.13), 0.5, many * 0.8)) * (0.8 + 0.4 * own);
+          // a blade catches the settled layer at its TIP, not at its root, so the normal it is weighed by is
+          // faked upright near the top. It goes on before the light does: laid over the lit colour it was
+          // the same white in the sun, in the shade and at night
+          float snow = accumWeight(vec3(0.0, mix(0.1, 1.0, t), 0.0), vWorld);
+          c = applyWeather(c, vec3(0.0, mix(0.1, 1.0, t), 0.0), vWorld);
           // the sward shades itself: light has to come down through the blades above, and a low sun
           // through more of them; light that goes through a blade is not all lost to the next
-          float path = mix(vDeep, 0.45, many * 0.6) * mix(1.5, 0.75, vMown);
+          float path = mix(vDeep, 0.45, many * 0.6) * mix(1.5, 0.75, vMown) * (1.0 - 0.8 * snow);
           float sunDown = exp(-path * 0.9 / max(uSun.y, 0.22)), skyDown = exp(-path * 1.25);
           float vis = sunVisibility(vWorld, up);
           float ndl = dot(n, uSun), side = 0.32 * length(uSun.xz);
@@ -233,7 +240,7 @@ export class Grass {
           vec3 lit = c * sun * sunDown * (0.62 * front + 0.5 * max(uSun.y, 0.0));
           // THROUGH it. A blade is two sheets of cells and passes about as much light as it throws
           // back, yellower and purer than it went in; it glows when the sun is behind it
-          vec3 through = c * vec3(1.3, 1.22, 0.42);
+          vec3 through = c * vec3(1.3, 1.22, 0.42) * (1.0 - snow);
           float ahead = max(dot(v, -uSun), 0.0);
           lit += through * sun * mix(sunDown, 1.0, 0.4) * (1.05 * back + (1.3 * pow(ahead, 4.0) + 2.2 * pow(ahead, 20.0)) * (0.3 + 0.7 * t));
           // wax: a narrow glint, stronger at a glance along the blade
@@ -243,12 +250,9 @@ export class Grass {
           vec3 amb = sceneAmbient(normalize(mix(up, n, 0.35)));
           lit += (c + through * 0.18) * amb * skyDown;
           // it cannot give more light than it gets
-          lit = min(lit, (uSlSun + amb) * 0.6);
+          lit = min(lit, (uSlSun + amb) * mix(0.6, 1.0, snow));
           lit += c * skyDown * uLampGain * gridDiffuse(vWorld, up);
           vec3 outCol = lit + c * skyDown * lampDiffuse(vWorld, n, uLampGain);
-          // a blade catches the settled layer at its TIP, not at its root, so the normal it is
-          // weighed by is faked upright near the top — the real one points sideways all the way up
-          outCol = applyWeather(outCol, vec3(0.0, mix(0.1, 1.0, vT), 0.0), vWorld);
           gl_FragColor = vec4(outCol, 1.0);
           #include <fog_fragment>
           #include <colorspace_fragment>
@@ -282,8 +286,10 @@ export class Grass {
         #include <fog_pars_vertex>
         #include <logdepthbuf_pars_vertex>
         ${TUFT_VERT_PARS}
+        ${BURY_PARS}
         void main() {
           ${TUFT_VERT}
+          ${BURY}
           vec4 mvPosition = viewMatrix * vec4(world, 1.0);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
@@ -330,6 +336,7 @@ export class Grass {
           }
           // a mown card is a low even turf; keep it a touch darker like the strip's mown texture
           c *= shade * mix(1.0, 0.85, vMown);
+          c = applyWeather(c, vec3(0.0, mix(0.1, 1.0, vUv.y), 0.0), vCardWorld);
           vec3 outCol = c;
           // a card is a billboard with no honest normal; light it as the turf it represents,
           // which is flat, so the beam rakes across it the way it rakes across the verge
@@ -338,7 +345,6 @@ export class Grass {
           float shR = sunShadowMask();
           float selfSh = grassSelfShadow(vCardWorld, vAbove, vMown);
           outCol = outCol * (sceneDiffuse(vec3(0.0, 1.0, 0.0), shR * selfSh) + uLampGain * gridDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0))) + c * lampDiffuse(vCardWorld, vec3(0.0, 1.0, 0.0), uLampGain);
-          outCol = applyWeather(outCol, vec3(0.0, mix(0.1, 1.0, vUv.y), 0.0), vCardWorld);
           gl_FragColor = vec4(outCol, 1.0);
           #include <fog_fragment>
           #include <colorspace_fragment>

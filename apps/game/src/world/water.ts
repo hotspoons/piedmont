@@ -23,6 +23,7 @@
 //
 // KNOWN GAP: within 0.6 m of any pavement the road-band strip sits at road height, so water under a
 // bridge we are on is hidden by the strip deck until the strip learns to open over decks (main's).
+import { noSnow } from '../visuals/settled'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from '../tuning'
@@ -131,6 +132,7 @@ function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1, lin
   const mat = new THREE.MeshStandardMaterial({ color: look.colour, roughness: look.roughness, metalness: 0.05, transparent: true, opacity: Math.min(0.98, look.opacity * opacityMul), depthWrite: true, side: THREE.DoubleSide })
   mat.userData.water = { u, look } as { u: WaterWaveUniforms; look: WaterLook }
   mat.onBeforeCompile = (shader) => {
+    noSnow(shader)
     shader.uniforms.uTime = u.uTime
     shader.uniforms.uWind = u.uWind
     shader.uniforms.uWaveStrength = u.uWaveStrength

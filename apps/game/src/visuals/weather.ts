@@ -21,6 +21,7 @@
 //
 // Ice is the odd one: almost nothing falls, but the accumulation is a glaze rather than a mat, and
 // it is where WEATHER_GRIP_SCALE bites hardest.
+import { setSettled } from './settled'
 import * as THREE from 'three'
 import * as T from '../tuning'
 
@@ -90,7 +91,7 @@ export const WEATHER: Record<Weather, WeatherLook> = {
   snow: {
     density: 0.03, box: 105, fall: 1.3, drift: 1.6, length: 0.055, width: 0.055,
     colour: c(0xffffff), opacity: 0.95, flutter: 1,
-    fogScale: 4.5, skyMix: 0.88, skyTint: c(0xc6ccd2), wet: 0.2, accum: 1, grip: 0.5, accumColour: c(0xfbfdff),
+    fogScale: 4.5, skyMix: 0.88, skyTint: c(0xc6ccd2), wet: 0.2, accum: 1, grip: 0.5, accumColour: c(0xedf0f3),
   },
   ice: {
     // freezing rain: barely anything visible in the air, and everything on the ground
@@ -120,12 +121,21 @@ export const ACCUM_PARS = /* glsl */ `
     float slope = smoothstep(0.42 - 0.12 * uAccum, 0.9 - 0.35 * uAccum, up + (n - 0.5) * 0.14);
     return clamp(slope * uAccum, 0.0, 1.0);
   }
+  // for a built-in material, which gets what has settled with all the others (settled.ts): only the wet
+  vec3 applyWet(vec3 colour) { return colour * mix(1.0, 0.62, uWet); }
   vec3 applyWeather(vec3 colour, vec3 worldNormal, vec3 worldPos) {
     // wet first: water darkens what it soaks and then the settled layer covers it
     colour *= mix(1.0, 0.62, uWet);
     return mix(colour, uAccumColour, accumWeight(worldNormal, worldPos));
   }
 `
+
+/**
+ * What stands on the ground stands IN what has settled: it is lowered by this much, in a vertex shader
+ * with its place in `world`. Five centimetres leave a mown lawn its tips.
+ */
+export const BURY_PARS = 'uniform float uAccum;'
+export const BURY = 'world.y -= 0.05 * uAccum;'
 
 /** The uniforms `ACCUM_PARS` needs. One object, shared by every material that includes the chunk. */
 export function accumUniforms(): Record<string, THREE.IUniform> {
@@ -392,6 +402,7 @@ export class Precipitation {
     const wetTarget = this.look.wet
     const wetRate = wetTarget > this.wet ? T.WEATHER_WET_RATE : T.WEATHER_DRY_RATE
     this.wet += Math.max(-wetRate * dt, Math.min(wetRate * dt, wetTarget - this.wet))
+    setSettled(shown.accumColour, this.accum)
     for (const u of this.followers) {
       u.uAccum.value = this.accum
       u.uWet.value = this.wet

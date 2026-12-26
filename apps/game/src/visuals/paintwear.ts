@@ -1,9 +1,11 @@
 // What a few years of tyres do to a painted line: it is worn off the tops of the stones first, so an
 // old line is a net with the mat showing through rather than a paler line; it carries the road's
 // dirt; and it stands two or three millimetres proud, so its surface follows the stone only softly.
+import { noSnow } from './settled'
 import { PAVE_LIB_GLSL, PAVE_ORIGIN_GLSL, paveTextures } from './pavetex'
 
 export function injectPaintWear(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }): void {
+  noSnow(shader)
   const { agg, mac } = paveTextures()
   shader.uniforms.pvAgg = { value: agg }
   shader.uniforms.pvMac = { value: mac }

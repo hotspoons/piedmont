@@ -310,8 +310,8 @@ export async function buildStrip(
               ground = vec4(flag, 1.0);
             }
           }
-          // snow, ice and rain last, over whatever the ground turned out to be
-          ground = vec4(applyWeather(ground.rgb, normalize(vWorldN), vWorldXZ), 1.0);
+          // the wet last, over whatever the ground turned out to be
+          ground = vec4(applyWet(ground.rgb), 1.0);
           #ifdef USE_MAP
           diffuseColor *= ground;
           #else

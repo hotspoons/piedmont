@@ -10,6 +10,7 @@
 //
 // Every lamp is a drawn luminaire AND an entry in visuals/lightgrid.ts at the same point. The glass
 // glows with the windows' night level, the light with the grid's; both follow the same night.
+import { noSnow } from '../visuals/settled'
 import * as THREE from 'three'
 import { windowUniforms } from '../visuals/windows'
 import type { Lamp } from '../visuals/lightgrid'
@@ -184,6 +185,7 @@ export function glassMaterial(): THREE.MeshStandardMaterial {
   if (glassMat) return glassMat
   glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0, emissive: 0xffffff, emissiveIntensity: 9 })
   glassMat.onBeforeCompile = (s) => {
+    noSnow(s)
     s.uniforms.uWindowNight = windowUniforms.uWindowNight
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uWindowNight;')

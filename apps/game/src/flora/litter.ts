@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { LAMP_PARS, retro } from '../visuals/retro'
 import { ROAD_CLIP_PARS, roadClipUniforms } from '../visuals/roadcover'
 import { SCENE_LIGHT_PARS, sceneLightUniforms } from '../visuals/scenelight'
-import { ACCUM_PARS } from '../visuals/weather'
+import { ACCUM_PARS, BURY_PARS } from '../visuals/weather'
 import { leafSheet, type TwigSpec } from './leafatlas'
 import { PALETTE_GLSL, paletteTexture } from './palette'
 import { LITTER_REACH, LITTER_VERT, LITTER_VERT_PARS } from './sward'
@@ -32,8 +32,11 @@ export function litterMaterial(shared: Record<string, THREE.IUniform>, fog: bool
       #include <fog_pars_vertex>
       #include <logdepthbuf_pars_vertex>
       ${LITTER_VERT_PARS}
+      ${BURY_PARS}
       void main() {
         ${LITTER_VERT}
+        // a leaf is curled and stands a hand high at most: under it altogether
+        world.y -= 0.12 * uAccum;
         vec4 mvPosition = viewMatrix * vec4(world, 1.0);
         // the drawn ground is coarser than the measured one: nearer along its own line of sight a leaf
         // stays where it was on the screen, and out of the ground
@@ -73,13 +76,13 @@ export function litterMaterial(shared: Record<string, THREE.IUniform>, fog: bool
         float year = fract(vRand * 17.3), kind = fract(vRand * 91.7);
         vec3 c = plantColour(uRow, vRand, s.b, s.r, 0.0) * (0.62 + 0.75 * year);
         c *= mix(vec3(1.0), kind < 0.3 ? vec3(1.45, 0.72, 0.42) : kind < 0.62 ? vec3(1.4, 1.08, 0.5) : vec3(0.86, 0.84, 0.86), smoothstep(0.25, 0.9, year));
+        c = applyWeather(c, up, vWorld);
         float vis = sunVisibility(vWorld, up), ndl = dot(seen, uSlSunDir);
         float open = mix(0.45, 1.0, vAbove);
         vec3 sun = uSlSun * vis;
         vec3 lit = c * sun * (max(ndl, 0.0) * mix(0.7, 1.0, vAbove) + 0.6 * max(-ndl, 0.0) * x.b);
         lit += sun * pow(max(dot(seen, normalize(uSlSunDir + v)), 0.0), 22.0) * 0.05;
         lit += c * open * (sceneAmbient(seen) + uLampGain * gridDiffuse(vWorld, up) + lampDiffuse(vWorld, seen, uLampGain));
-        lit = applyWeather(lit, vec3(0.0, 1.0, 0.0), vWorld);
         gl_FragColor = vec4(lit, 1.0);
         #include <fog_fragment>
         #include <colorspace_fragment>

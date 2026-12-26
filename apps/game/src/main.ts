@@ -1,5 +1,6 @@
 import { GiPass, installGiChunks } from './visuals/ssgi'
 import { installLightGridChunks, lightGrid } from './visuals/lightgrid'
+import { installSettledChunks } from './visuals/settled'
 // game viewer: look at what bake baked, from above and from the driver's seat.
 import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
@@ -144,6 +145,19 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
  */
 addEventListener('hashchange', () => location.reload())
 
+/*
+ * WHEN THE PAGE IS LEFT, IT IS GONE. A browser keeps the last six pages of a tab alive for the Back
+ * button, worlds and all: 1.3 GB each, in ONE heap with the page on the screen. A few trips between the
+ * title page and the maps and it was past its limit, collecting garbage for 0.3 s out of every 0.7
+ * (measured 2026-12-26: 7.7 GB). A kept page that is sent a message is let go, so a new one says it is
+ * here; a page that is open in another tab hears it too, and takes no notice.
+ */
+{
+  const here = new BroadcastChannel('piedmont-page')
+  here.onmessage = () => {}
+  here.postMessage('here')
+}
+
 const canvas = $<HTMLCanvasElement>('#gl')
 // MSAA is a CONTEXT attribute, so it is decided here and nowhere else: it cannot be
 // toggled on a live renderer. See render.ts for why a capture makes it expensive and
@@ -177,6 +191,7 @@ installAerialFog()
 installCascadeChunks()
 installFilmCurve()
 installLightGridChunks()
+installSettledChunks()
 installGiChunks()
 installGlossChunk()
 // the player's settings, here because one of them says what the world is drawn with

@@ -23,6 +23,7 @@
 //
 // Albedos are linear and measured-ish: fresh asphalt 0.04–0.05, aged 0.10–0.12, concrete 0.28–0.32.
 // All neutral: a road's colour cast belongs to the light, never to the road.
+import { noSnow } from './settled'
 import * as THREE from 'three'
 import * as T from '../tuning'
 import { chainCompile, injectWetStreak } from './shading'
@@ -232,6 +233,7 @@ vec3 pvSurface() {
 export function injectPavement(mat: THREE.MeshStandardMaterial, a: PaveClass, b: PaveClass = a): void {
   const { agg, mac } = paveTextures()
   chainCompile(mat, (shader) => {
+    noSnow(shader)
     Object.assign(shader.uniforms, {
       pvAgg: { value: agg }, pvMac: { value: mac }, pvDetail: paveDetail, pvLane: laneW,
       pvClsA: { value: new THREE.Vector4(...a) }, pvClsB: { value: new THREE.Vector4(...b) },

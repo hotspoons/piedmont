@@ -14,6 +14,7 @@
 // camera, whose clip-space w is 1, so the log-depth write stores the same depth for every
 // fragment and the compare never fails. Casters use a depth material with that write removed,
 // so the map stays linear and the receivers' shadow coordinates match it.
+import { noSnow } from './settled'
 import * as THREE from 'three'
 import * as T from '../tuning'
 import { CAR_PROBE_LOOKUP, carProbeBlend, carProbeCube, carProbeDepth, carProbeLens, carProbeGain, carProbeOn, carProbeOrigin, carProbeReach, carProbeProxy } from './carProbe'
@@ -388,6 +389,7 @@ export function applyCarShine(root: THREE.Object3D, finish?: VehicleFinish) {
         // the probe goes on LAST: the cube is a mirror of the real surroundings, so it must replace
         // the coat's soft sun blob rather than sit under it, which is what makes a metal-finish car
         // read as an actual reflection instead of a matte highlight.
+        noSnow(shader)
         injectCarProbe(shader)
         injectCoat(shader, coatBag)
       }, 'car-gloss')

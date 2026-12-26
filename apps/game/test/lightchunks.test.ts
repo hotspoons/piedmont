@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { installCascadeChunks } from '../src/visuals/csm'
 import { installFilmCurve } from '../src/visuals/filmcurve'
 import { LightGrid, installLightGridChunks } from '../src/visuals/lightgrid'
+import { installSettledChunks } from '../src/visuals/settled'
 import { installGiChunks } from '../src/visuals/ssgi'
 
 describe('the edits to three\'s own lighting chunks', () => {
@@ -11,6 +12,7 @@ describe('the edits to three\'s own lighting chunks', () => {
     installFilmCurve()
     installLightGridChunks()
     installGiChunks()
+    installSettledChunks()
     const C = THREE.ShaderChunk as unknown as Record<string, string>
     expect(C.lights_fragment_begin).toContain('csmSun( directionalShadowMap[ i ]')
     expect(C.lights_fragment_begin).toContain('uLampGridAt.z')
@@ -19,7 +21,7 @@ describe('the edits to three\'s own lighting chunks', () => {
     expect(C.lights_fragment_maps).toContain('giAt( geometryPosition )')
     const std = THREE.UniformsUtils.clone(THREE.ShaderLib.standard.uniforms) as Record<string, { value: unknown }>
     const again = THREE.UniformsUtils.clone(THREE.ShaderLib.standard.uniforms) as Record<string, { value: unknown }>
-    for (const k of ['uCsmMat', 'uGiMap', 'uGiDepth', 'uGiMat', 'uLampGrid', 'uLampGridAt']) {
+    for (const k of ['uCsmMat', 'uGiMap', 'uGiDepth', 'uGiMat', 'uLampGrid', 'uLampGridAt', 'uSettled']) {
       expect(std[k].value, k).toBeTruthy()
       expect(std[k].value, `${k} must be shared, not cloned`).toBe(again[k].value)
     }
