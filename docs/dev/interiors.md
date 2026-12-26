@@ -46,7 +46,7 @@ doors around one. It is plain data, the same on every load:
 | Field | Meaning |
 |---|---|
 | `id` | from where the building stands |
-| `rooms[]` | `use` (`home`, `garage`, `shop`, `lobby`, `hall`), `ring` (inside faces of the walls, counter-clockwise), `holes`, `floor`, `ceiling` |
+| `rooms[]` | `use` (`home`, `garage`, `shop`, `lobby`, `hall`), `ring` (inside faces of the walls, counter-clockwise), `holes`, `floor` (at the door), `ceiling`; a garage has `rise`, so ask `floorAt(room, x, y)` |
 | `doors[]` | `kind`, `at`, `z` (threshold), `yaw` (out of the building, 0 is north), `w`, `h`, and `room`, the index of the room it opens on |
 | `windows[]` | `room`, `at`, `z`, `yaw`, `w`, `h` |
 

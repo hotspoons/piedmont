@@ -104,6 +104,14 @@ describe('the rooms behind them', () => {
     const ys = g.ring.map((p) => p[1])
     expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(5)
   })
+  it('ground that comes level with a garage door stays under its slab, all the way back', () => {
+    const b = house(), sill = planInterior(b, flat)!.rooms.find((r) => r.use === 'garage')!.floor
+    const it = planInterior(b, () => sill)!, g = it.rooms.find((r) => r.use === 'garage')!
+    const back = shellOf({ ...it, rooms: [g], doors: [], windows: [] }, flat).floors.flat().map((v) => v[1])
+    expect(Math.max(...back)).toBeGreaterThan(sill + 0.1)
+    expect(Math.max(...back)).toBeLessThan(sill + 0.2)
+    expect(Math.min(...back)).toBeGreaterThanOrEqual(sill)
+  })
   it('over the rooms it is as solid as it was', () => {
     const b = house(), s = solidsOf(b, planInterior(b, flat)!)
     expect(solidAt(s, 0, 0, 5)).toBe(true)
@@ -122,7 +130,7 @@ describe('the rooms behind them', () => {
       expect(area(carve(s.faces, [q]).taken[0])).toBeCloseTo(0, 5)
     }
     const floors = new Set(s.floors.flat().map((v) => +v[1].toFixed(2)))
-    for (const r of it.rooms) expect(floors.has(+r.floor.toFixed(2))).toBe(true)
+    for (const r of it.rooms) expect([...floors].some((z) => Math.abs(z - r.floor) < 0.011)).toBe(true)
   })
   it('the wall that is drawn is the wall the door is cut from', async () => {
     for (const b of [house(), styled(STYLE.retail), styled(STYLE.shed), styled(STYLE.classical, 30, 20, 16)]) {

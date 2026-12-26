@@ -44,6 +44,8 @@ const CELL = 64
 const SEE = 70, NEAR = 34, FAR = 55
 /** buildings opened up at once */
 const MOST = 8
+/** ms a frame for working out where doors are */
+const PLAN_MS = 1
 /** sections to a door that lifts */
 const SECTIONS = 4
 
@@ -193,13 +195,15 @@ export class Interiors {
       const ax = x + who.vx * 1.2, ay = y - who.vz * 1.2
       this.near = [...this.within(ax, ay, SEE)].map((e) => ({ e, d: apart(e, x, y) })).sort((a, b) => a.d - b.d)
     }
-    // one thing a frame: plan the next one that has not been, or open up the nearest that is not
+    // nearest first, and a little a frame: plan for a millisecond, or open one building up. A building at
+    // hand does not wait for the plans of those across the street
     const t0 = performance.now()
-    const next = this.near.find((q) => q.e.plan === undefined)
-    if (next) this.planOf(next.e)
-    else {
-      const want = this.near.filter((q) => q.e.plan && (q.d < NEAR || q.e.up)).slice(0, MOST)
-      const fresh = want.find((q) => !q.e.up)
+    const next = this.near.findIndex((q) => q.e.plan === undefined)
+    const want = this.near.filter((q) => q.e.plan && (q.d < NEAR || q.e.up)).slice(0, MOST)
+    const fresh = want.find((q) => !q.e.up)
+    if (next >= 0 && !(fresh && fresh.d <= this.near[next].d)) {
+      for (let i = next; i < this.near.length && performance.now() - t0 < PLAN_MS; i++) this.planOf(this.near[i].e)
+    } else {
       if (fresh) {
         this.open(fresh.e, physics)
         this.stats.ms = performance.now() - t0

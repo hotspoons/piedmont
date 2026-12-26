@@ -22,6 +22,8 @@ type RGB = [number, number, number]
 /** m: an outside wall, and a partition */
 export const WALL = 0.22
 const PARTITION = 0.1
+/** a garage's slab: it drains to the door, and it keeps clear of ground that comes level with the sill */
+const SLAB_RISE = 0.02
 
 /** what a room is for: `garage`; `hall`, a shed's or a warehouse's one space; `shop`; `lobby`, anything else's ground floor; `home` */
 export type RoomUse = 'garage' | 'hall' | 'shop' | 'lobby' | 'home'
@@ -31,8 +33,17 @@ export interface Room {
   /** the inside faces of its walls, counter-clockwise, and any courtyard or core it goes round */
   ring: P2[]
   holes: P2[][]
+  /** at its door; `floorAt` for the rest of it */
   floor: number
   ceiling: number
+  /** a garage's slab rises from its door, m a metre, as they are laid to drain */
+  rise?: { from: P2; yaw: number; per: number }
+}
+/** where its floor is under a point */
+export function floorAt(r: Room, x: number, y: number): number {
+  if (!r.rise) return r.floor
+  const { from, yaw, per } = r.rise
+  return r.floor + per * Math.max(0, (from[0] - x) * Math.sin(yaw) + (from[1] - y) * Math.cos(yaw))
 }
 export interface InteriorWindow { room: number; at: P2; z: number; yaw: number; w: number; h: number }
 export interface Interior {
@@ -64,7 +75,7 @@ function squareRoom(d: Door, inner: P2[], ground: GroundAt, side: number, deep: 
     const p = at(d, u, v)
     if (!inRing(inner, p[0], p[1]) || (taken && inRing(taken, p[0], p[1]))) return false
     const g = ground(p[0], p[1])
-    return g === null || g < d.z + 0.005
+    return g === null || g < d.z + 0.005 + (d.garage ? v * SLAB_RISE * 0.5 : 0)
   }
   const S = 0.5, v0 = WALL + 0.02, need = d.w / 2 + 0.12
   let D = 0
@@ -115,7 +126,7 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
     if (!ring) continue
     // a shed is all garage, and then this is the only room there is
     garage = ring
-    rooms.push({ use: 'garage', ring, holes: [], floor: d.z, ceiling: Math.max(d.z + d.h + 0.15, Math.min(d.z + d.h + 0.45, eaves - 0.05)) })
+    rooms.push({ use: 'garage', ring, holes: [], floor: d.z, ceiling: Math.max(d.z + d.h + 0.15, Math.min(d.z + d.h + 0.45, eaves - 0.05)), rise: { from: d.at, yaw: d.yaw, per: SLAB_RISE } })
     doors.push({ ...d, room: rooms.length - 1 })
   }
   const rest = planned.filter((d) => !d.garage)
@@ -230,7 +241,7 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
     const tri = Earcut.triangulate(pts.flat(), cuts, 2)
     for (let i = 0; i < tri.length; i += 3) {
       const t = [pts[tri[i]], pts[tri[i + 1]], pts[tri[i + 2]]]
-      face(under, t.map((p) => [p[0], p[1], r.floor]), [0, 0, 1], paint.floor)
+      face(under, t.map((p) => [p[0], p[1], floorAt(r, p[0], p[1])]), [0, 0, 1], paint.floor)
       face(mine, t.map((p) => [p[0], p[1], r.ceiling]), [0, 0, -1], paint.ceiling)
     }
     for (const w of it.windows) {
