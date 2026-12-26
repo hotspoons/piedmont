@@ -205,17 +205,20 @@ export function sphereSeen(x: number, y: number, z: number, r: number): boolean 
   return true
 }
 /** The two sun boxes meshes cast into, as last drawn: a caster outside a box costs its triangles for nothing. */
-const boxes = [0, 1].map(() => ({ e: new Float32Array(6), x: 0, y: 0, r: -1 }))
+const boxes = [0, 1].map(() => ({ e: new Float32Array(6), x: 0, y: 0, r: -1, eye: [0, 0, 0] }))
 export function noteShadowBox(k: 0 | 1, matrixWorld: ArrayLike<number>, half: number): void {
   const b = boxes[k], m = matrixWorld
   for (let i = 0; i < 3; i++) { b.e[i] = m[i]; b.e[3 + i] = m[4 + i] }
   b.x = m[12] * m[0] + m[13] * m[1] + m[14] * m[2]
   b.y = m[12] * m[4] + m[13] * m[5] + m[14] * m[6]
   b.r = half
+  b.eye[0] = lodView.x; b.eye[1] = lodView.y; b.eye[2] = lodView.z
 }
-/** can an upright plant (foot, height, crown radius) throw anything into box k? 3 m spare: the box is a frame old, and the eye moves */
+/** can an upright plant (foot, height, crown radius) throw anything into box k? The box is a frame or two
+ *  old and will be drawn where the eye is now: as much spare as the eye has gone since, twice, and some for a turn */
 export function boxSees(k: number, x: number, y: number, z: number, h: number, r: number): boolean {
-  const b = boxes[k], far = b.r + r + 3
+  const b = boxes[k]
+  const far = b.r * 1.08 + r + 3 + 2 * Math.hypot(lodView.x - b.eye[0], lodView.y - b.eye[1], lodView.z - b.eye[2])
   if (b.r < 0) return true
   for (let i = 0; i < 6; i += 3) {
     const foot = x * b.e[i] + y * b.e[i + 1] + z * b.e[i + 2] - (i ? b.y : b.x), top = foot + h * b.e[i + 1]
