@@ -41,6 +41,7 @@ export const AUTHORED = [
   'sites/*/adjustments.json',
   'sites/*/structures.json',
   'sites/*/dead_ends.json',
+  'sites/*/people.json',
 ]
 
 /** Never, under any setting: re-fetchable downloads and things with no meaning off this machine. */

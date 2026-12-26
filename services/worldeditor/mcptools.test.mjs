@@ -60,7 +60,7 @@ function toolsFor(root, extra = {}) {
 
 test('the new tools are offered, each with a description that says what it is', () => {
   const { tools } = toolsFor(volume())
-  for (const n of ['program_api', 'editor_version', 'level_vocab', 'site_project', 'address_search', 'point_add', 'asset_view']) {
+  for (const n of ['program_api', 'editor_version', 'level_vocab', 'site_project', 'address_search', 'point_add', 'person_add', 'asset_view']) {
     const t = tools.find((x) => x.name === n)
     assert.ok(t, n)
     assert.ok(t.description.length > 60, `${n} is described`)
@@ -137,6 +137,20 @@ test('point_add writes a point through the site document: by road and offset, by
   assert.deepEqual(docs.get('crofton/points.json').points[1].at, [1, 2])
   await assert.rejects(tool('point_add').run({ slug: 'crofton', id: 'x', kind: 'nowhere', at: [0, 0] }), /kind is one of/)
   await assert.rejects(tool('point_add').run({ slug: 'crofton', id: 'x', kind: 'spot' }), /say where/)
+})
+
+test('person_add stands somebody in the world, replaces them by id, takes them out, and refuses what is not a person', async () => {
+  const { tool, docs } = toolsFor(volume())
+  const r = await tool('person_add').run({ slug: 'crofton', id: 'wick', name: 'Wick', does: 'talk', says: ['Evening.'], road: 'spine', at_m: 50, offset_m: 5 })
+  assert.deepEqual(r.person, { id: 'wick', name: 'Wick', kind: 'passer-by', at: [50, -5], yaw_deg: 0, does: 'talk', says: ['Evening.'] })
+  await tool('person_add').run({ slug: 'crofton', id: 'gang', kind: 'thug', team: 'grey', count: 4, waits: true, at: [1, 2] })
+  assert.equal(docs.get('crofton/people.json').people.length, 2)
+  assert.deepEqual(docs.get('crofton/people.json').frame, { kind: 'enu', epsg: 32618, anchor: { ...ANCHOR, h: 0 } })
+  assert.equal((await tool('person_add').run({ slug: 'crofton', id: 'wick', at: [3, 4] })).replaced, true)
+  assert.equal((await tool('person_add').run({ slug: 'crofton', id: 'wick', remove: true })).people, 1)
+  await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x', kind: 'child', at: [0, 0] }), /kind is one of/)
+  await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x', look: { top: 'red' }, at: [0, 0] }), /not a colour/)
+  await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x' }), /say where/)
 })
 
 test('point_add and traffic_zone_add stamp the frame the bake serves, so the editor never has to guess', async () => {

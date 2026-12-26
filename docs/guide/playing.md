@@ -115,6 +115,9 @@ and it stays where you left it. You have to be nearly stopped, an aircraft has t
 has to be room to stand. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
 the prop plane and the jet have lights (**L**).
 
+Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
+[People and fighting](people.md#playing-hand-to-hand).
+
 **Going into buildings.** Doors open as you come to them and close behind you. Front and shop doors
 open for people, small animals and anything else that fits. Garage and loading doors open for a vehicle that
 drives up to them, so you can park inside. The rooms are empty.

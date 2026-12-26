@@ -17,6 +17,7 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [physics.md](physics.md) | Rapier in the shared engine, the five handling profiles, how the game binds it to a world |
 | [modes.md](modes.md) | the ways of getting about: the table, the motion models, adding one, getting in and out, the programs' API |
 | [interiors.md](interiors.md) | doors that open, the empty rooms behind them, and the description to furnish them from |
+| [people.md](people.md) | people on foot, hand-to-hand fighting, `api.npcs`, `people.json` |
 | [traffic-and-game.md](traffic-and-game.md) | the ECS, traffic (IDM, zones, sets), levels, programs, races and stunts, game mode, the finish screen, audio |
 | [bake.md](bake.md) | the bake's stages and data sources, sharded bakes, outside the US, the traps in public data |
 | [services.md](services.md) | the world editor, the asset service, Overpass, recon, and the Cloudflare deploy internals |

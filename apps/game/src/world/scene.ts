@@ -2642,6 +2642,8 @@ if (uLodOn > 0.5) {
     /** does another road start where `who` ends? Until that is known its end is round, as ever */
     let goesOn = (_who: number, _end: number) => true
     goesOnSet = (f) => { goesOn = f }
+    /** the surface the roads near a point share, whoever they are; `own` where there is none, and to tell the level by */
+    const sharedAt = (x: number, z: number, own: number): number => { edgeDistance(x, z); return blendRows(gatherRows(0), own, outranks) }
     /** how road `who`'s ribbon lies where others are near it: on the surface they share (props.roadMesh) */
     const drapeFor = (who: number): Drape | null => {
       if (!rules.blend) return null
@@ -3262,7 +3264,7 @@ if (uLodOn > 0.5) {
     const kerbOpts = (id: string, urban: boolean, who: number, skip?: (s: number) => boolean): KerbOpts => {
       const drape = drapeFor(who)
       return {
-      id, skip, surface: drape ? (x, z, own) => drape.at(x, z, own).y : undefined, height: urban ? 0.15 : T.KERB_H, lawn: !urban,
+      id, skip, surface: drape ? (x, z, own) => drape.at(x, z, own).y : undefined, meet: drape ? sharedAt : undefined, height: urban ? 0.15 : T.KERB_H, lawn: !urban,
       ground: (x, z) => gradedHeight(x, z),
       who, corner: urban ? 0 : T.KERB_CORNER_R, cover: cornerCover, climbs,
       kerbed: (w) => (w === 0 ? urbanSpine || isKerbed(manifest.spine.segments[0]?.tags?.highway) : !!branchAts[w - branchWho0]?.kerbed),
@@ -3338,7 +3340,19 @@ if (uLodOn > 0.5) {
         if (cars) roadside.add(cars)
       }
     }
-    const pourKerbs = (pour: Pour) => { for (const m of pour.meshes('road:kerb', bankMesh)) road.add(m) }
+    /** asphalt by the piece, a circle's or a corner's: UVs in METRES over the tile, like roadMesh */
+    const streetMesh = (geo: THREE.BufferGeometry, name: string, x = 0, z = 0): THREE.Mesh => {
+      const set = surfaceSets?.asphalt_aged, mpt = set?.metresPerTile ?? 1
+      const p = geo.getAttribute('position'), uv = new Float32Array(p.count * 2)
+      for (let i = 0; i < p.count; i++) { uv[i * 2] = (x + p.getX(i)) / mpt; uv[i * 2 + 1] = (z + p.getZ(i)) / mpt }
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+      const mesh = new THREE.Mesh(geo, set ? set.material : new THREE.MeshStandardMaterial({ color: 0x3b3b3d, roughness: 1 }))
+      mesh.name = name
+      mesh.receiveShadow = true
+      return mesh
+    }
+    const cornerMesh = (geo: THREE.BufferGeometry) => streetMesh(geo, 'road:corner')
+    const pourKerbs = (pour: Pour) => { for (const m of pour.meshes('road:kerb', bankMesh, cornerMesh)) road.add(m) }
     const chunkLegs = new Legs(manifest, (x, z, ex) => edgeDistance(x, z, ex, true))
     const linesOf = (id: string | null | undefined): ((x: number, z: number) => boolean) => {
       const own = id ? ((manifest.intersections?.list ?? []) as unknown as Junction[]).filter((X) => X.approaches.some((a) => a.road === id)) : []
@@ -3894,18 +3908,9 @@ if (uLodOn > 0.5) {
         bulbDrawn.set(key, objs)
         const geo = new THREE.CircleGeometry(b.half, 36)
         geo.rotateX(-Math.PI / 2)
-        // UVs in METRES over the tile, like roadMesh: CircleGeometry's own 0..1 UVs stretch one
-        // tile across the whole 18 m bulb, which is the blotchy over-scaled asphalt Rich saw.
-        const set = surfaceSets?.asphalt_aged
-        const mpt = set?.metresPerTile ?? 1
-        const uv = geo.getAttribute('uv') as THREE.BufferAttribute
-        const pos0 = geo.getAttribute('position') as THREE.BufferAttribute
-        for (let i = 0; i < uv.count; i++) uv.setXY(i, (b.x + pos0.getX(i)) / mpt, (b.z + pos0.getZ(i)) / mpt)
-        uv.needsUpdate = true
-        const mesh = new THREE.Mesh(geo, set ? set.material : new THREE.MeshStandardMaterial({ color: 0x3b3b3d, roughness: 1 }))
+        const mesh = streetMesh(geo, 'road:culdesac', b.x, b.z)
         const c = curves[b.who]
         mesh.position.set(b.x, c.at(Math.min(c.len, Math.max(0, b.s))).pos.y + 0.02, b.z)
-        mesh.name = 'road:culdesac'
         bulbGroup.add(mesh)
         objs.push(mesh)
         if (T.STREET_KERBS >= 0.5) {
@@ -3918,7 +3923,7 @@ if (uLodOn > 0.5) {
             const pour = new Pour(1e6)
             await kerbRing(pour, b.x, mesh.position.y - 0.02, b.z, b.half, kerbOpts(`bulb${b.who}`, false, b.who), budget)
             if (bulbDrawn.get(key) !== objs) return
-            for (const m of pour.meshes('road:kerb', bankMesh)) { bulbGroup.add(m); objs.push(m) }
+            for (const m of pour.meshes('road:kerb', bankMesh, cornerMesh)) { bulbGroup.add(m); objs.push(m) }
             // A street has a verge fitted to its edge; a circle has the bare terrain, which can stand a foot over the
             // kerb, and the sky showed in the step. A bank from the kerb's back up to it, open where a drive comes in.
             const back = new THREE.RingGeometry(b.half + 0.02, b.half + 0.2, 48)

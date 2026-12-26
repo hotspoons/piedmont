@@ -38,6 +38,7 @@ import { SiteSearch } from './game/move/search'
 /** 16-point compass, indexed by bearing/22.5 — N at 0, clockwise through E. */
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
 import { FlyControls } from './game/move/fly'
+import { Person } from './game/modes/figures'
 import { ModePlayer } from './game/modes/player'
 import type { ModeState } from './game/modes/motion'
 import { ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
@@ -47,6 +48,10 @@ import { driveStreetCar, isStreetCar, streetCarOf } from './game/traffic/streetc
 import type { Visitor } from './world/interiors/interiors'
 import { MODE_IDS, isMode, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
 import { keyLabel } from '@apex/engine/input/bindings'
+import { PeopleLayer, type PlayerBody } from './game/npc/npclayer'
+import type { Mover as Passing } from './game/npc/crowd'
+import { loadPeople } from './game/npc/npcspecs'
+import { weaponPresetDoc } from './game/combat/weaponpresets'
 import type { From } from './game/modes/place'
 import { ModeName, RidePrompt } from './ui/modename'
 import { MiniMap, siteProjector } from './game/move/minimap'
@@ -134,7 +139,7 @@ import { LAYER_GROUPS, setTheme } from './ui/viewer'
 import { aaMode, setAAMode, type AAMode } from './visuals/render'
 import { STYLES } from './visuals/style'
 import { settleLook } from './game/session/looksettle'
-import { GameSettings, MODE_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
+import { FIGHT_ACTIONS, GameSettings, MODE_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
 import { GameInput } from './game/move/gameinput'
 import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
 import { GameHud } from './ui/gamehud'
@@ -711,7 +716,9 @@ function restartLevel() {
   raceWorld?.session.reset()
   if (playerModel) repairObject(playerModel.object)
   goToStart(level?.mode ?? null)
+  people.reset()
   if (level?.program) void startProgram(level.program)
+  else if (consoleProgram) void runProgram(consoleProgram)
   else stopProgram()
   toast('restarted', 'info', 1200)
 }
@@ -805,6 +812,35 @@ let fly: FlyControls | null = null
  * these: it is the free camera a bake is looked at with, and nobody is there.
  */
 let me: ModePlayer | null = null
+/** the people about on foot, and the player's own fists (game/npc) */
+const people = new PeopleLayer({
+  scene, actors,
+  physics: () => physics,
+  site: () => site,
+  play: (slot, o) => { sfx.play(slot, { at: o.at, gain: o.gain, rate: o.rate, ref: 8 }) },
+  warm: (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) },
+  jolt: (k) => input.haptics.rumble(Math.min(1, k), k * 0.6, 140),
+})
+/** where the player is and how they got there, as the crowd wants to know it: site metres */
+function playerBody(): PlayerBody {
+  if (drive.on && drive.car) {
+    const c = drive.car, sp = c.speed
+    return { x: c.pos.x, y: -c.pos.z, z: c.pos.y, vx: c.forward.x * sp, vy: -c.forward.z * sp, yaw: Math.atan2(-c.forward.z, c.forward.x), afoot: false }
+  }
+  if (me?.id) return { x: me.pos.x, y: -me.pos.z, z: me.pos.y, vx: me.vel.x, vy: -me.vel.z, yaw: Math.PI / 2 - me.state.yaw, afoot: me.row?.scheme === 'foot' }
+  const p = drive.car?.pos ?? camera.position
+  return { x: p.x, y: -p.z, z: p.y, vx: 0, vy: 0, yaw: 0, afoot: false }
+}
+/** what might run somebody over: the player's car or bike, and the traffic near anybody */
+function passing(): Passing[] {
+  const out: Passing[] = []
+  const b = playerBody()
+  if (!b.afoot && (drive.on ? !!drive.car : !!me?.held && me.state.grounded)) out.push({ x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, r: drive.on ? 2.2 : (me?.row?.body.radius ?? 1), mine: true })
+  for (const c of traffic?.carsNear(camera.position.x, camera.position.z, 90, 30) ?? []) {
+    if (!c.loose && c.speed > 2.5) out.push({ x: c.x, y: -c.z, z: c.y, vx: Math.cos(c.yaw) * c.speed, vy: Math.sin(c.yaw) * c.speed, r: 2.2, mine: false })
+  }
+  return out
+}
 /** what the free camera's key goes back to, and what the on-foot key does */
 let lastMode: ModeId = 'drive'
 let beforeWalk: ModeId = 'drive'
@@ -1357,6 +1393,7 @@ async function loadSite(slug: string) {
   // world's heightfield tiles at the old site's origin — which would be ground in the right place
   // and the wrong bake.
   stopProgram()
+  people.dispose()
   traffic?.dispose()
   traffic = null
   loose?.dispose()
@@ -1628,6 +1665,9 @@ async function loadSite(slug: string) {
     get me() { return me },
     /** the ways of getting about, as a program has them (game/modes/api.ts) */
     modes: modesApi,
+    get people() { return people },
+    /** run a program from its JavaScript, with no service to build it: `piedmont.runProgram(js)` */
+    runProgram: (js: string) => runProgram(js),
     get presets() { return presets },
     preset: (target: string | Record<string, number>, opts?: { over?: number; ease?: 'linear' | 'in' | 'out' | 'inOut'; done?: () => void }) => {
       if (!presets) return null
@@ -1771,6 +1811,7 @@ async function loadSite(slug: string) {
   fillInfo(manifest)
   fly ??= new FlyControls(camera, orbit, canvas, (x, z) => site?.groundAt(x, z) ?? null)
   me ??= new ModePlayer({ camera, orbit, canvas, scene, physics: () => physics, ground: () => site })
+  me.overlay = people.overlay
 
   // the captured world, if this site has one attached (or ?splats=<world> named one). It is a
   // skin over the bake, never the ground: see docs/dev/specs/PLAN-SPLAT-ROUTES.md.
@@ -1892,6 +1933,7 @@ async function loadSite(slug: string) {
     const id = await publishedLaunch()
     if (id) await openLevel(id)
   }
+  if (!level) people.open(await loadPeople(slug), null)
   // a BARE world with the knob already on: the switch is a world setting, so bring traffic up
   // without waiting for the slider to move (a stage's own openLevel call has handled it above)
   if (!level && !traffic && anyTraffic() && site) {
@@ -2121,9 +2163,11 @@ async function openLevel(id: string) {
   // the level's start (its point, else the world's home) in its mode — the level's `mode` was
   // validated and stored and never applied; a point's own mode wins over it
   if (lvl.start || lvl.mode || startOf(worldPoints, null)) goToStart(lvl.mode ?? null)
+  // whoever the editor placed for this level, where the player can be found
+  people.open(await loadPeople(site!.manifest.slug), lvl.id)
   // and the program, last: it may read the traffic and the races, so both are in place first
   if (lvl.program) await startProgram(lvl.program)
-  else stopProgram()
+  else { consoleProgram = ''; stopProgram() }
 }
 
 /** the level in force, for the probe surface and for whatever runs simulations later */
@@ -2363,14 +2407,17 @@ function fireGun(dt: number): void {
         d.divideScalar(len)
         const mine = drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
         const toi = physics!.sweepHit(from, d, len, 0.12, mine)
-        return toi === null ? null : from.clone().addScaledVector(d, toi)
+        const who = people.crowd?.along(from.x, -from.z, from.y, d.x, -d.z, d.y, toi ?? len, 0.12)
+        return who ? from.clone().addScaledVector(d, who.t) : toi === null ? null : from.clone().addScaledVector(d, toi)
       },
       groundAt: (x, z) => site?.groundAt(x, z) ?? null,
       lowerAt: (x, z) => site?.physGroundAt(x, z) ?? null,
       // a round that lands on a car knocks it loose and shoves it; one on a soft prop breaks it
       onHit: ({ at, dir }) => {
         const w = weaponsNow()
-        if (looseCars()?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage)) {
+        const c = people.crowd, who = c?.along(at.x - dir.x * 0.4, -(at.z - dir.z * 0.4), at.y - dir.y * 0.4, dir.x, -dir.z, dir.y, 1.2, 0.2)
+        if (c && who) c.hurt(who.e, 100 * w.gunDamage, { by: c.me.e, how: 'gun', force: 2, from: { x: at.x - dir.x * 3, y: -(at.z - dir.z * 3) } })
+        else if (looseCars()?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage)) {
           sfx.play('gun.hit', { at })
         } else {
           physics?.explode(at, { radius: 0.8, impulse: 0.5, breakAt: 1 })
@@ -2404,6 +2451,8 @@ function boom(at: { x: number; y: number; z: number }, opts: { radius: number; i
   // car in front, and a blast under its own bonnet would end the drive it exists to repeat
   const exclude = rig.on && rig.shield && drive.car instanceof RapierCar ? drive.car.bodyHandle : undefined
   // two layers: the crack, heard to a street away, and the low roll that carries across the map
+  // a dent of 1 is about what flattens a person
+  people.crowd?.blast(at.x, -at.z, at.y, opts.radius, opts.impulse, 100 * (opts.damage ?? 0.6), people.crowd.me.e)
   sfx.play('explosion', { at, ref: 35 })
   sfx.play('explosion.far', { at, ref: 150, gain: 0.7 })
   return cars + (physics ? physics.explode(at, { ...opts, exclude }) : 0)
@@ -2447,7 +2496,9 @@ function ensureMissiles(): MissileLayer | null {
         const toi = physics!.sweepHit(from, d, len, 0.45, mine)
         // a parked car has a box only near the player, and a missile goes further than that
         const t = looseCars()?.along(from, to, 0.45) ?? null, far = t === null ? null : t * len
-        const first = toi === null ? far : far === null ? toi : Math.min(toi, far)
+        const who = people.crowd?.along(from.x, -from.z, from.y, d.x, -d.z, d.y, len, 0.45)?.t ?? Infinity
+        const solid = toi === null ? far : far === null ? toi : Math.min(toi, far)
+        const first = who < (solid ?? Infinity) ? who : solid
         return first === null ? null : from.clone().addScaledVector(d, first)
       },
       groundAt: (x, z) => site?.groundAt(x, z) ?? null,
@@ -2601,6 +2652,15 @@ async function startProgram(path: string): Promise<boolean> {
     toast(`program ${path}: could not build — ${String((e as Error).message ?? e)}`, 'warn', 8000)
     return false
   }
+  return runProgram(js, path)
+}
+/** the JavaScript the console handed over, so that Restart can run it again */
+let consoleProgram = ''
+/** run a program that is already JavaScript: what `startProgram` built, or what the console was handed */
+async function runProgram(js: string, path = 'console'): Promise<boolean> {
+  // over a finish screen, which holds the world still: that run is done with
+  if (finishView.open) { closeFinish(); resumeGame() }
+  stopProgram()
   let def
   try {
     def = await loadGameModule(js)
@@ -2615,6 +2675,7 @@ async function startProgram(path: string): Promise<boolean> {
     return false
   }
   game = run
+  consoleProgram = path === 'console' ? js : ''
   gameLine = ''
   showGame()
   return true
@@ -2690,10 +2751,19 @@ function exitFinishToMenu(): void {
   pause()
 }
 
+/** the player's own figure at ease, facing the way the turntable expects */
+let finishFigure: THREE.Object3D | null = null
+function playerFigure(): THREE.Object3D {
+  const p = new Person(), g = new THREE.Group()
+  p.set({})
+  p.root.rotation.y = -Math.PI / 2
+  return g.add(p.root)
+}
+
 /**
  * What stands on the turntable. A catalog model when the program named one; the car AS IT IS ON
  * SCREEN — the level's model, the build's paint, the run's dents — cloned with its geometry and
- * materials shared; null for the stand-in figure (or nothing at all for 'none').
+ * materials shared; the player's own figure; nothing at all for 'none'.
  */
 async function finishSubject(kind: FinishShow, model: string | null): Promise<THREE.Object3D | null> {
   if (kind === 'none') return null
@@ -2704,6 +2774,7 @@ async function finishSubject(kind: FinishShow, model: string | null): Promise<TH
     if (entry && m) return fitModel(m, entry, entry.height_m)
     toast(`finish screen: no model "${model}" in the library — showing the ${kind}`, 'warn', 5000)
   }
+  if (kind === 'character') return (finishFigure ??= playerFigure())
   if (kind !== 'car') return null
   const car = drive.car
   let copy: THREE.Object3D | null = null
@@ -3041,6 +3112,17 @@ function programHost(): ProgramHost {
         if (policy.unknown.length) toast(`program: no such setting: ${policy.unknown.join(', ')}`, 'warn', 6000)
       },
       hud: (part, on) => policy.setHud(part, on),
+    },
+    people: {
+      crowd: () => people.need(),
+      peek: () => people.crowd,
+      placed: () => people.placed(),
+      place: (id) => people.place(id),
+      listen: (fn) => people.listen(fn),
+      allow: (on) => { people.allowed = on },
+      rise: (s) => { people.rise = s },
+      weapon: weaponPresetDoc,
+      reset: () => people.reset(),
     },
     playerAt: siteAt,
     playerSpeed: () => (me?.id ? Math.hypot(me.vel.x, me.vel.y, me.vel.z) : Math.abs(drive.car?.speed ?? 0)),
@@ -4956,7 +5038,8 @@ addEventListener('keydown', (e) => {
   if (drive.on && e.ctrlKey && e.code === 'KeyW') e.preventDefault()
   if (e.repeat) return
   const action = input.actionOf(e.code, { driving: drive.on, scheme: me?.held ? me.row?.scheme : null })
-  if (action && HELD_ACTIONS.includes(action)) {
+  // the fighting keys are fighting keys while there is anybody to fight; otherwise they are nothing's
+  if (action && HELD_ACTIONS.includes(action) && !(FIGHT_ACTIONS.includes(action) && !people.fighting)) {
     if (currentMode()) e.preventDefault()
     return
   }
@@ -4981,6 +5064,32 @@ addEventListener('keydown', (e) => {
     }
   }
 })
+
+/*
+ * THE MOUSE AS TWO FISTS. On foot the first click takes hold of the view (player.ts); after that the
+ * left button strikes, the middle one swings hard and the right one is the guard, while there is
+ * anybody to fight.
+ */
+const mouseFists = { strike: false, heavy: false, guard: false }
+canvas.addEventListener('pointerdown', (e) => {
+  if (!people.fighting || e.pointerType !== 'mouse' || document.pointerLockElement !== canvas) return
+  if (e.button === 0) mouseFists.strike = true
+  else if (e.button === 1) { mouseFists.heavy = true; e.preventDefault() }
+  else if (e.button === 2) mouseFists.guard = true
+})
+addEventListener('pointerup', (e) => { if (e.button === 2) mouseFists.guard = false })
+addEventListener('blur', () => { mouseFists.guard = false })
+canvas.addEventListener('contextmenu', (e) => { if (document.pointerLockElement === canvas) e.preventDefault() })
+function fistsNow() {
+  const h = {
+    strike: mouseFists.strike || input.tapped('strike'),
+    heavy: mouseFists.heavy || input.tapped('heavy'),
+    guard: mouseFists.guard || input.held('guard'),
+    dodge: input.tapped('dodge'),
+  }
+  mouseFists.strike = mouseFists.heavy = false
+  return h
+}
 
 // drag to look around while driving; click a structure or crossing for its numbers
 canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; downAt = performance.now() })
@@ -5216,7 +5325,11 @@ function frame() {
   if (finishView.open) finishView.handle(input.ui)
   else if (menu.open) menu.handle(input.ui)
   else if (input.ui.pause) pause()
-  if (!menu.open && !finishView.open) for (const a of PAD_HOTKEYS) if (input.padHotkey(a)) hotkey(a)
+  if (!menu.open && !finishView.open) {
+    // on foot, in a fight, a button that is a blow is not also the headlights
+    const fists = me?.held && me.row?.scheme === 'foot' && people.fighting ? new Set(FIGHT_ACTIONS.flatMap((a) => input.pad[a] ?? [])) : null
+    for (const a of PAD_HOTKEYS) if (input.padHotkey(a) && !(fists && (input.pad[a] ?? []).some((b) => fists.has(b)))) hotkey(a)
+  }
   // the frame's own clock, for the performance panel: `real` is the gap between frames, and the
   // work we do inside this function is measured separately so the two can be compared
   const cpu0 = performance.now()
@@ -5249,12 +5362,15 @@ function frame() {
       const c = drive.car
       const sp = c.speed
       traffic.player = { x: c.pos.x, y: -c.pos.z, vx: c.forward.x * sp, vy: -c.forward.z * sp, length: 4.6 }
-    } else if (me?.id) traffic.player = me.state.grounded ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4) } : null
+    } else if (me?.id) traffic.player = me.state.grounded ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4), afoot: me.row?.scheme === 'foot' } : null
     else traffic.player = null
+    traffic.people = people.afoot(playerBody())
     traffic.tick(real, camera.position)
   }
   if (!paused) tickLoose(real)
   fpMark('traffic')
+  if (people.crowd && !paused) people.step(real, playerBody(), camera.position, passing())
+  fpMark('people')
   if (game && !paused) {
     game.tick(real)
     showGame()
@@ -5503,6 +5619,7 @@ function frame() {
     want.lift = THREE.MathUtils.clamp(want.lift + move.up, -1, 1)
     const look = input.look()
     if (look.active && !paused) me.lookBy(look.x * 2.6 * dt, -look.y * 1.9 * dt)
+    if (row.scheme === 'foot' && !paused) people.hands(dt, want, fistsNow(), me)
     me.update(dt, want, !paused)
     if (me.state.bump > 2 && !paused) input.haptics.rumble(Math.min(0.7, me.state.bump / 12), 0.3, 120)
     const r = me.readout()
@@ -5739,6 +5856,8 @@ function frame() {
   fpMark('waterProbes')
   // where the car is, for whoever is not in it (fly, walk, or a craft). The camera is settled by
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
+  people.draw(paused ? 0 : dt, camera, me)
+  if (gameHud.visible) gameHud.setHealth(people.health)
   beacon.update(camera, !drive.on && drive.car && !(me?.held && me.pos.distanceTo(drive.car.pos) < 18) ? drive.car.pos : null, dt)
   // `auto` holds the frame rate: resolution first, and a lower level when that has run out
   if (site && isAuto()) {
@@ -5944,6 +6063,8 @@ registerBridgeContext({
   applyFixtures: (doc: FixtureDoc) => applyFixtureDoc(doc),
   /** run a program by path, the way a level does — for a probe, and for trying one without a level */
   startProgram: (path: string) => startProgram(path),
+  /** run a program from its JavaScript, with no service to build it: for a preview */
+  runProgram: (js: string) => runProgram(js),
   /**
    * The world's races: the session, its courses and its markers.
    *
