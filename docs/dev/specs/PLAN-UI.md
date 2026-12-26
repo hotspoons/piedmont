@@ -31,7 +31,7 @@ line numbers refer to that commit. Rows marked "(inferred)" were not proved by r
 | Game: HUD, map, Escape menu, settings, tuning (F6), developer bar | done |
 | Editor: frame and World (Explore, Define, Bake) | done, the pattern for the rest |
 | Editor: Place, Stage, Assets, Program, Shell, Splats, Deploy, Settings | next; they wear the new components, their forms are not regrouped yet |
-| MCP: missing tools, confirm and dry run, coverage test | next |
+| MCP: missing tools, confirm and dry run, coverage test | done: `services/worldeditor/mcproutes.mjs` is the list that counts, and the server refuses a route that is not in it |
 
 ### Closed with the World area
 
@@ -1164,6 +1164,9 @@ Read from code only, nothing was run. Paths are relative to `apps/game/src/edito
 | Board: Download .wav | library/soundboard.ts:379 | none | none | - |
 
 ## World editor routes and the MCP tools that cover them
+
+**This is the state before the work.** What covers each route now is in
+`services/worldeditor/mcproutes.mjs`, which the server and the tests read.
 
 Read from code at commit a940132. Nothing was run.
 

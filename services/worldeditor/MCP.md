@@ -53,8 +53,8 @@ may read the API: `PIEDMONT_EDITOR_CORS` names exceptions, and `*` is ignored.
 ## Where the tools run, and why it matters
 
 ```
-  agent ──HTTP──> /api/agent/mcp ──┬── 57 tools run HERE, against this service's own /api
-                                   │   (mcptools.mjs) — they work with no browser open
+  agent ──HTTP──> /api/agent/mcp ──┬── most tools run HERE, against this service's own /api
+                                   │   (mcptools.mjs, mcpbackend.mjs) — they work with no browser open
                                    │
                                    └── 7 tools run in an attached EDITOR PAGE, over a websocket
                                        the page dials out on (mcpbridge.mjs + agent/bridge.ts)
@@ -81,6 +81,28 @@ When no page is attached those tools are **absent from `tools/list`** — advert
 must fail is worse than not having it — and calling one by name says *"no editor is attached, open
 the world editor"* rather than "no such tool", which would send an agent hunting for a typo.
 
+## Every route has a tool
+
+`mcproutes.mjs` lists every route under `/api` and `/assetsvc`, each with the tool that covers it or
+the reason there is none. **The server answers 404 for a route that is not in the table**, so a new
+route is declared there before it works. `mcproutes.test.mjs` runs every tool in the table and fails
+when one does not call its route, when a tool marked read-only changes something, or when one that
+destroys does so before it is confirmed.
+
+What has no tool: storing or forgetting a secret, signing a browser in, the raw bytes of a video, the
+tiles of the editor's map, the positions of people playing together, and the MCP connection itself.
+
+**Asking first.** A tool that deletes, publishes, stops a run or changes settings takes `confirm`.
+Without it nothing changes and the answer is `{ done: false, would, now, next }`: what it would do,
+what is there now, and how to go on. So the first call is also the dry run.
+
+**Arguments** are checked against the tool's `inputSchema` before it runs. A wrong one is named, with
+what was expected and what the tool does take.
+
+**Secrets** are never returned and never taken: `settings_set` refuses a key that is one.
+
+**Files** come from a public https url, or from `blender_outputs`; a tool call cannot carry bytes.
+
 ## The tools
 
 | prefix | what |
@@ -91,12 +113,20 @@ the world editor"* rather than "no such tool", which would send an agent hunting
 | `code_*` | typecheck, outline, hover, definition — *needs a page* |
 | `shell_*` | run commands over the documents — *needs a page* |
 | `catalog_*`, `model_list` | what is placeable |
-| `asset_*` | the generation catalog: describe, draw (2D), mesh (3D), choose a view, fork, job status, services, sync to S3 |
-| `material_*` | generate a texture set as a **draft**, inspect it, save or discard — a wrong texture must not replace a working one before anyone looks |
-| `run_*` | bake and publish, with logs and cancel. A bake is hours. `run_bake { refreshOsm }` re-asks Overpass instead of trusting the cache |
+| `asset_*` | the generation catalog: describe, draw (2D), mesh (3D), choose a view, fork, import a model or a sound, delete, jobs, services, sync to S3 |
+| `spec_*` | the recipes prepared for the library: list, read, draw candidates |
+| `actor_*`, `weapon_*`, `preset_*` | builds: list, get, save (merged), delete |
+| `settings_*`, `asset_settings_*` | what the editor and the asset service are set to, and changing it |
+| `git_*` | the volume as a repository: status, scan, init, commit, push, pull |
+| `deploy_*` | plan, start, list and delete Cloudflare deployments, and create a bucket |
+| `blender_*` | the live headless Blender: load, render, `blender_view` to look, export, rig, run Python |
+| `agent_platform`, `agent_list` | the connected agent platform and what runs on it |
+| `material_*` | generate a texture set as a **draft**, inspect it, **look** at it (`material_view`), save or discard; import a map, change the tile size, delete — a wrong texture must not replace a working one before anyone looks |
+| `run_*` | bake, refresh and publish, with logs, cancel, delete and clear. A bake is hours. `run_bake { refreshOsm }` re-asks Overpass instead of trusting the cache |
+| `osm_roads`, `osm_status`, `osm_servers`, `osm_region`, `osm_build`, `osm_cache_clean` | the roads in a box before there is a bake; which map server answers and how old its data is; add the data of a drawn area; forget empty answers |
 | `osm_coverage`, `osm_regions`, `osm_import` | which Overpass instance holds which Geofabrik regions and which one each world reads; the Geofabrik catalogue; add a region to a running instance, as a run (services/overpass/README.md) |
 | `splat_*` | gaussian training: plan, gpus, runs, start, delete, and the manifest a run *would* submit |
-| `capture_*` | the video a splat is trained from |
+| `capture_*` | the video a splat is trained from: create, start and finish an upload, delete a chapter |
 | `place_*` | search the earth, and the saved place index |
 | `editor_config`, `editor_ready`, `editor_version` | what is configured, what is answering, and WHICH BUILD — a program that typechecks against one editor can fail in another |
 | `program_api` | the program API's declarations (`@apex/program` and the other importable modules) — read before writing a program; nothing else says what `api` can do |

@@ -64,25 +64,37 @@ function areaOf(a) {
   return out
 }
 
+const enc = encodeURIComponent
+/** a program id is a path: its segments are encoded and its slashes are not */
+const progPath = (p) => String(p).split('/').map(enc).join('/')
+/** what a training run takes; the names training.mjs reads */
+const SPLAT = {
+  world: str('the world it is for'), workers: num('extra GPUs beside the leader. 0 is a complete run on one'), nodes: num('default 1'), gpusPerNode: num('default 1'),
+  config: str('which training recipe'), image: str('the trainer’s container image'), codeSha: str('refuse to run any other version of the trainer'), seamFailOver: num('metres two neighbouring pieces may disagree in height'),
+  outputSize: str('disk for the result, e.g. 500Gi'), options: obj('anything else the trainer takes'),
+}
+
 /**
  * Build the tool table.
  *
  * `apiFetch(method, path, body)` is the service calling itself — injected rather than imported so
  * this file has no opinion about ports, and so a test can hand it a fake.
  */
-export function serverTools({ apiFetch, root, siteDoc }) {
+export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
   const get = (p) => apiFetch('GET', p)
   const post = (p, b) => apiFetch('POST', p, b)
   const put = (p, b) => apiFetch('PUT', p, b)
   const del = (p) => apiFetch('DELETE', p)
 
-  return [
+  const tools = [
+    ...backendTools({ T, str, num, bool, obj, POINTS, pointOf, get, post, put, del, apiFetch, fetchBytes }),
+
     /* ---- worlds ------------------------------------------------------------------------------
      * A world is WHERE: a boundary on the earth, a spine road, and the levels set in it. Creating
      * one is cheap and reversible; baking one is neither, which is why they are different tools.
      */
     T('world_list', 'Every world this editor knows: slug, name, where it is, and whether it has been baked.', {}, [], () => get('/api/worlds')),
-    T('world_get', 'One world definition in full — boundary, spine, levels, bake state.', { slug: str('the world slug') }, ['slug'], (a) => get(`/api/worlds/${a.slug}`)),
+    T('world_get', 'One world definition in full — boundary, spine, levels, bake state.', { slug: str('the world slug') }, ['slug'], (a) => get(`/api/worlds/${enc(a.slug)}`)),
     T(
       'world_preview',
       'What a boundary would contain before you commit to it: area, road length, how many tiles, whether it is too big to bake. Takes either a polygon or a centre and radius. Changes nothing.',
@@ -106,8 +118,8 @@ export function serverTools({ apiFetch, root, siteDoc }) {
       ['name'],
       ({ spine, ...a }) => post('/api/worlds', { ...a, primary: a.primary ?? spine, ...areaOf(a) }),
     ),
-    T('world_save', 'Replace a world definition. LIVE: everyone with the editor open sees it. Moving a boundary after a bake reports how far it moved, because the bake no longer matches.', { slug: str(''), world: obj('the whole world document') }, ['slug', 'world'], (a) => put(`/api/worlds/${a.slug}`, a.world)),
-    T('world_delete', 'Delete a world: its definition and its bake. A bake that is still running is refused.', { slug: str('') }, ['slug'], (a) => del(`/api/worlds/${a.slug}`)),
+    T('world_save', 'Change a world definition: the fields you give are merged into it. This is the stored document, so its boundary and clip are [lon, lat] pairs, as world_get returns them. LIVE: everyone with the editor open sees it. Moving a boundary after a bake reports how far it moved, because the bake no longer matches.', { slug: str(''), world: obj('the fields to change') }, ['slug', 'world'], (a) => put(`/api/worlds/${enc(a.slug)}`, a.world)),
+    T('world_delete', 'Delete a world: its definition and its bake. A bake that is still running is refused.', { slug: str('') }, ['slug'], (a) => del(`/api/worlds/${enc(a.slug)}`)),
     T(
       'world_export',
       'A bundle of world definitions and the levels set in them. A few hundred bytes: where the world is, and what you do there. Not the rasters — that is site_export. No slugs means every world. levels false leaves the stages out.',
@@ -148,24 +160,24 @@ export function serverTools({ apiFetch, root, siteDoc }) {
 
     /* ---- levels: a stage set inside a world -------------------------------------------------- */
     T('level_list', 'Every level: id, the world it belongs to, and its scenario.', {}, [], () => get('/api/levels')),
-    T('level_get', 'One level document.', { id: str('') }, ['id'], (a) => get(`/api/levels/${a.id}`)),
+    T('level_get', 'One level document.', { id: str('') }, ['id'], (a) => get(`/api/levels/${enc(a.id)}`)),
     T(
       'level_validate',
-      'Check a level without saving. Returns EVERY problem rather than the first, plus the vocabulary of facts and actions a scenario may use — which is the fastest way to find out what a level is allowed to say.',
+      'Check a level without saving. Returns EVERY problem rather than the first, each with where it is. validate_level does the same and adds the facts and actions a scenario may use.',
       { level: obj('the whole level document') },
       ['level'],
       (a) => post('/api/levels/validate', a.level),
     ),
-    T('level_save', 'Create or replace a level. Validated first; an invalid level is refused with its problems rather than written. A level names its world, an optional player { vehicle: <vehicle build or catalog id>, profile }, an optional program (a path under programs/), simulations such as [{ kind: "traffic", set, density?, max?, seed?, blind? }] (blind drivers brake for nobody: a pile-up game), start (a point id from the world\'s points.json — where the level begins; absent: the world\'s home), recoverRepairs (does R straighten the hero car\'s dents; default true), defaults { time, weather, season }, placements and splats.', { id: str(''), level: obj('') }, ['id', 'level'], async (a) => {
+    T('level_save', 'Create a level, or change one: the fields you give are merged into it. Validated first; an invalid level is refused with its problems rather than written. A level names its world, an optional player { vehicle: <vehicle build or catalog id>, profile }, an optional program (a path under programs/), simulations such as [{ kind: "traffic", set, density?, max?, seed?, blind? }] (blind drivers brake for nobody: a pile-up game), start (a point id from the world\'s points.json — where the level begins; absent: the world\'s home), recoverRepairs (does R straighten the hero car\'s dents; default true), defaults { time, weather, season }, placements and splats.', { id: str(''), level: obj('') }, ['id', 'level'], async (a) => {
       // PUT replaces an existing level and 404s on a new one; a new one is a POST. One tool, either way.
       try {
-        return await put(`/api/levels/${a.id}`, a.level)
+        return await put(`/api/levels/${enc(a.id)}`, a.level)
       } catch (e) {
         if (e?.status !== 404) throw e
         return post('/api/levels', { ...a.level, id: a.id })
       }
     }),
-    T('level_delete', 'Delete a level.', { id: str('') }, ['id'], (a) => del(`/api/levels/${a.id}`)),
+    T('level_delete', 'Delete a level.', { id: str('') }, ['id'], (a) => del(`/api/levels/${enc(a.id)}`)),
 
     /* ---- programs: the TypeScript beside the levels -------------------------------------------
      * This is the "program tab" surface. A program id IS a path — `levels/rooftop/run` — so
@@ -181,11 +193,11 @@ export function serverTools({ apiFetch, root, siteDoc }) {
         dirs: (r.dirs ?? []).map((d) => ({ path: d, id: d })),
       }
     }),
-    T('program_read', 'One program’s source.', { path: str('the path under programs/, WITH its extension: e.g. levels/rooftop/run.ts') }, ['path'], (a) => get(`/api/programs/${a.path}`)),
-    T('program_write', 'Create or replace a program. LIVE: the editor reloads it. Writing is not compiling — use program_check to find out whether it is valid.', { path: str('the path under programs/, WITH its extension: e.g. levels/rooftop/run.ts'), source: str('the whole file') }, ['path', 'source'], (a) => put(`/api/programs/${a.path}`, { source: a.source })),
-    T('program_move', 'Rename or move a program or folder, in one operation.', { path: str('current path'), to: str('new path') }, ['path', 'to'], (a) => put(`/api/programs/${a.path}`, { move: a.to })),
-    T('program_mkdir', 'Make a folder.', { path: str('') }, ['path'], (a) => post(`/api/programs/${a.path}`, {})),
-    T('program_delete', 'Delete a program. Set recursive for a FOLDER and everything inside it — which is asked for explicitly so a mistyped file path can never become a recursive delete.', { path: str(''), recursive: bool('delete a folder and its contents') }, ['path'], (a) => del(`/api/programs/${a.path}${a.recursive ? '?dir=1' : ''}`)),
+    T('program_read', 'One program’s source.', { path: str('the path under programs/, WITH its extension: e.g. levels/rooftop/run.ts') }, ['path'], (a) => get(`/api/programs/${progPath(a.path)}`)),
+    T('program_write', 'Create or replace a program. LIVE: the editor reloads it. Writing is not compiling — use program_check to find out whether it is valid.', { path: str('the path under programs/, WITH its extension: e.g. levels/rooftop/run.ts'), source: str('the whole file') }, ['path', 'source'], (a) => put(`/api/programs/${progPath(a.path)}`, { source: a.source })),
+    T('program_move', 'Rename or move a program or folder, in one operation.', { path: str('current path'), to: str('new path') }, ['path', 'to'], (a) => put(`/api/programs/${progPath(a.path)}`, { move: a.to })),
+    T('program_mkdir', 'Make a folder.', { path: str('') }, ['path'], (a) => post(`/api/programs/${progPath(a.path)}`, {})),
+    T('program_delete', 'Delete a program. Set recursive for a FOLDER and everything inside it — which is asked for explicitly so a mistyped file path can never become a recursive delete.', { path: str(''), recursive: bool('delete a folder and its contents') }, ['path'], (a) => del(`/api/programs/${progPath(a.path)}${a.recursive ? '?dir=1' : ''}`)),
 
     /* ---- the asset catalog -------------------------------------------------------------------
      * Two different stores, and they are not the same thing. `catalog` is what this editor places:
@@ -199,11 +211,11 @@ export function serverTools({ apiFetch, root, siteDoc }) {
      */
     T('catalog_list', 'Everything placeable: models, their categories and where they came from.', {}, [], () => get('/api/catalog')),
     T('catalog_add', 'Add or update a catalog entry.', { entry: obj('the catalog item') }, ['entry'], (a) => post('/api/catalog', a.entry)),
-    T('catalog_delete', 'Remove a catalog entry. The underlying model file is left alone.', { id: str('') }, ['id'], (a) => del(`/api/catalog/${a.id}`)),
-    T('model_list', 'Every model file on the volume, with its size and format.', {}, [], () => get('/api/models')),
+    T('catalog_delete', 'Remove a catalog entry. The underlying model file is left alone.', { id: str('') }, ['id'], (a) => del(`/api/catalog/${enc(a.id)}`)),
+    T('model_list', 'Which generation services (image, mesh, material, splat) this editor is set up to use, and how it found each.', { live: bool('ask each one whether it answers') }, [], (a) => get(`/api/models${a.live ? '?live=1' : ''}`)),
 
     T('asset_list', 'The generation catalog: described props and how far along each is — described, drawn, meshed, ready.', {}, [], () => get('/assetsvc/catalog')),
-    T('asset_get', 'One generated asset: its prompt, its views, its mesh, and the provenance of every step.', { id: str('') }, ['id'], (a) => get(`/assetsvc/catalog/${a.id}`)),
+    T('asset_get', 'One generated asset: its prompt, its views, its mesh, and the provenance of every step.', { id: str('') }, ['id'], (a) => get(`/assetsvc/catalog/${enc(a.id)}`)),
     T(
       'asset_view',
       'LOOK at a generated asset: one of its drawn views, as an image — the chosen one unless `view` names another (a file name from asset_get). The only way to judge a drawing before meshing it, or to see which way a car’s nose came out. About a megabyte for a 1024² view.',
@@ -234,6 +246,9 @@ export function serverTools({ apiFetch, root, siteDoc }) {
         type: str('prop | vehicle | actor | weapon | fixture; derived from kind when absent'),
         size_m: obj('{ w, d, h } metres. A reconstruction has no scale of its own: without this a prop stands 2 m tall and a vehicle 1.5'),
         notes: str(''),
+        use: str('what it is for in the game'), world: str('the one world it belongs to; absent: shared by all'),
+        orient: obj('how the model is turned to face forward'), rig: obj('its bones and wheels'),
+        vehicle: obj('dynamics of its own'), actor: obj('movement and combat of its own'), weapon: obj('weapon numbers of its own'),
       },
       ['id'],
       (a) => post('/assetsvc/catalog', a),
@@ -241,18 +256,18 @@ export function serverTools({ apiFetch, root, siteDoc }) {
     T(
       'asset_draw',
       'Generate a 2D view from the asset’s prompt. Returns a JOB — poll asset_job. About ten seconds. Costs GPU time on a shared cluster.',
-      { id: str(''), seed: num(''), steps: num(''), size: str('e.g. 1024x1024') },
+      { id: str('from asset_list'), seed: num('the same seed draws the same picture'), steps: num('more is slower and finer'), size: str('e.g. 1024x1024'), prompt: str('instead of the asset’s own, for this drawing'), negative: str('what must not appear, for this drawing') },
       ['id'],
-      (a) => post(`/assetsvc/catalog/${a.id}/image`, { seed: a.seed, steps: a.steps, size: a.size }),
+      ({ id, ...a }) => post(`/assetsvc/catalog/${enc(id)}/image`, a),
     ),
     T(
       'asset_mesh',
       'Reconstruct a 3D mesh from the chosen view, and finish it for the game. Returns a JOB — poll asset_job. Minutes, one at a time, and it is the expensive one.',
-      { id: str(''), seed: num(''), finish: bool('run the simplify/unlit/Draco finisher; default true') },
+      { id: str('from asset_list'), seed: num('the same seed builds the same mesh'), finish: bool('run the simplify/unlit/Draco finisher; default true'), views: { type: 'array', items: { type: 'string' }, description: 'which drawings to build from, by file name; default the chosen one' } },
       ['id'],
-      (a) => post(`/assetsvc/catalog/${a.id}/mesh`, { seed: a.seed, finish: a.finish }),
+      ({ id, ...a }) => post(`/assetsvc/catalog/${enc(id)}/mesh`, a),
     ),
-    T('asset_job', 'How a generation job is going: queued, running with progress, done with numbers, or failed with why.', { job: str('') }, ['job'], (a) => get(`/assetsvc/jobs/${a.job}`)),
+    T('asset_job', 'How a generation job is going: queued, running with progress, done with numbers, or failed with why.', { job: str('') }, ['job'], (a) => get(`/assetsvc/jobs/${enc(a.job)}`)),
     /* ---- materials: a surface rather than a prop -------------------------------------------
      * A second kind of generated asset with a different shape. A prop is a mesh that belongs to
      * one item; a material is three maps — colour, normal, roughness — that several buildings
@@ -265,30 +280,32 @@ export function serverTools({ apiFetch, root, siteDoc }) {
     T(
       'material_generate',
       'Generate a texture set from a prompt. Produces a DRAFT — nothing live changes until material_save. Returns a JOB; poll asset_job.',
-      { id: str('lower-case, hyphens or underscores'), prompt: str('what the surface IS — "weathered red brick, running bond, mortar gone grey"'), seed: num('') },
+      { id: str('lower-case, hyphens or underscores'), prompt: str('what the surface IS — "weathered red brick, running bond, mortar gone grey"'), seed: num('the same seed draws the same texture'), metres_per_tile: num('how much wall or ground one tile covers. default 2'), size: str('e.g. 1024x1024') },
       ['id', 'prompt'],
-      (a) => post(`/assetsvc/materials/${a.id}/generate`, { prompt: a.prompt, seed: a.seed }),
+      ({ id, ...a }) => post(`/assetsvc/materials/${enc(id)}/generate`, a),
     ),
-    T('material_draft', 'The pending draft for a material, if there is one.', { id: str('') }, ['id'], (a) => get(`/assetsvc/materials/${a.id}/draft`)),
-    T('material_save', 'Commit the draft: the generated maps become the live material.', { id: str('') }, ['id'], (a) => post(`/assetsvc/materials/${a.id}/save`, {})),
-    T('material_discard', 'Throw the draft away and leave the live material alone.', { id: str('') }, ['id'], (a) => del(`/assetsvc/materials/${a.id}/draft`)),
+    T('material_draft', 'The pending draft for a material, if there is one.', { id: str('') }, ['id'], (a) => get(`/assetsvc/materials/${enc(a.id)}/draft`)),
+    T('material_save', 'Commit the draft: the generated maps become the live material.', { id: str('') }, ['id'], (a) => post(`/assetsvc/materials/${enc(a.id)}/save`, {})),
+    T('material_discard', 'Throw the draft away and leave the live material alone.', { id: str('') }, ['id'], (a) => del(`/assetsvc/materials/${enc(a.id)}/draft`)),
 
-    T('asset_choose', 'Pick which generated view is the one to mesh from.', { id: str(''), view: str('a file name from asset_get') }, ['id', 'view'], (a) => post(`/assetsvc/catalog/${a.id}/choose`, { view: a.view })),
-    T('asset_fork', 'Copy an asset and its spec under a new id — the way to try a variation without losing the one that works.', { id: str(''), to: str('the new id') }, ['id', 'to'], (a) => post(`/assetsvc/catalog/${a.id}/fork`, { to: a.to })),
+    T('asset_choose', 'Pick which generated view is the one to mesh from.', { id: str(''), view: str('a file name from asset_get') }, ['id', 'view'], (a) => post(`/assetsvc/catalog/${enc(a.id)}/choose`, { view: a.view })),
+    T('asset_fork', 'Copy an asset and its spec under a new id — the way to try a variation without losing the one that works.', { id: str('from asset_list'), to: str('the new id'), world: str('make it this world’s own copy') }, ['id', 'to'], (a) => post(`/assetsvc/catalog/${enc(a.id)}/fork`, { to: a.to, world: a.world })),
     T('asset_sync', 'Push the generated catalog to the bucket, or pull it back. Objects whose size already matches are skipped.', { direction: { type: 'string', enum: ['push', 'pull'], description: '' } }, ['direction'], (a) => post(`/assetsvc/sync/${a.direction}`, {})),
 
     T('asset_services', 'Which generation models this editor is configured for and which are actually answering right now. Read-only: the roster is a deployment decision.', {}, [], () => get('/assetsvc/models')),
 
     /* ---- bakes and publishes ------------------------------------------------------------------ */
-    T('run_list', 'Every bake and publish, newest first, with state and duration.', {}, [], () => get('/api/runs')),
-    T('run_get', 'One run.', { id: str('') }, ['id'], (a) => get(`/api/runs/${a.id}`)),
-    T('run_log', 'A run’s log.', { id: str('') }, ['id'], (a) => get(`/api/runs/${a.id}/log`)),
+    T('run_list', 'Bakes, publishes and every other long job, newest first, with state and duration.', { limit: num('how many. default 50') }, [], (a) => get(`/api/runs${a.limit ? `?limit=${a.limit}` : ''}`)),
+    T('run_get', 'One run.', { id: str('') }, ['id'], (a) => get(`/api/runs/${enc(a.id)}`)),
+    T('run_log', 'A run’s log. The answer carries the offset it ends at; give that back to read only what is new.', { id: str('from run_list'), offset: num('bytes already read. default 0') }, ['id'], (a) => get(`/api/runs/${enc(a.id)}/log${a.offset ? `?offset=${a.offset}` : ''}`)),
     T(
       'run_bake',
       'Bake a world: OSM, terrain, imagery, lidar, and a tile pyramid. LOD is the bake — there is no monolithic one. HOURS, and it occupies the runner. Check run_list before starting another. A world more than 10 km across is baked SHARDED (plan → ≤ 10 km blocks in parallel → finalize) by default; `sharded` forces it on or off for this bake. The log\'s first lines say which Overpass instance the world was routed to (osm_coverage explains why). refreshOsm re-asks Overpass instead of reusing cached answers — use it when a world was baked from the wrong instance, since the cache is keyed by query and not by who answered.',
-      { slug: str(''), sharded: bool('true forces a sharded bake, false a single Job; omit for the default (sharded above 10 km across)'), refreshOsm: bool('re-fetch every OSM query instead of reading the cache. default false') },
+      { slug: str(''), sharded: bool('true forces a sharded bake, false a single Job; omit for the default (sharded above 10 km across)'), refreshOsm: bool('re-fetch every OSM query instead of reading the cache. default false'),
+        maxShards: num('sharded: at most this many blocks'), maxSide: num('sharded: the side of a block, metres'),
+        skip: str('stages to leave out, separated by commas, e.g. "lidar"'), halfWidth: num('metres of ground kept each side of a route') },
       ['slug'],
-      (a) => post('/api/runs/bake', { slug: a.slug, ...(a.sharded === undefined ? {} : { sharded: !!a.sharded }), ...(a.refreshOsm ? { refreshOsm: true } : {}) }),
+      (a) => post('/api/runs/bake', a),
     ),
     /* ---- where the OSM comes from -------------------------------------------------------------
      * Each Overpass instance holds one or more Geofabrik regions, and a world is routed to the
@@ -323,15 +340,15 @@ export function serverTools({ apiFetch, root, siteDoc }) {
     ),
 
     T('run_refresh', 'Add the measured layers (night sky, when grass and trees are green) to a baked world, or `all`, without baking again.', { slug: str('') }, ['slug'], (a) => post('/api/runs/refresh', { slug: a.slug })),
-    T('run_publish', 'Publish a baked world to the bucket the viewer reads.', { slug: str('') }, ['slug'], (a) => post('/api/runs/publish', { slug: a.slug })),
-    T('run_cancel', 'Stop a running bake or publish.', { id: str('') }, ['id'], (a) => post(`/api/runs/${a.id}/cancel`, {})),
+    T('run_publish', 'Publish a baked world to the bucket the viewer reads, as a run.', { slug: str('a world, or `all`'), dryRun: bool('only list what would be uploaded'), prefix: str('where in the bucket') }, ['slug'], (a) => post('/api/runs/publish', a)),
+    T('run_cancel', 'Stop a running bake or publish.', { id: str('') }, ['id'], (a) => post(`/api/runs/${enc(a.id)}/cancel`, {})),
 
     /* ---- publishing a world to Cloudflare ------------------------------------------------------
      * The token is set in the editor and never comes back out. These tools ask whether one is
      * there, what a deploy would upload, and then start it. The progress is a run.
      */
     T('deploy_status', 'Whether a Cloudflare token is configured — never the token itself — which worlds are baked, and the default worker name. Call this before deploy_start.', {}, [], () => get('/api/deploy/status')),
-    T('deploy_cloudflare', 'The Cloudflare accounts, zones and buckets this token can see. Leave account empty to use the first one.', { account: str('account id; empty is the first') }, [], (a) => get(`/api/deploy/cloudflare${a.account ? `?account=${encodeURIComponent(a.account)}` : ''}`)),
+    T('deploy_cloudflare', 'The Cloudflare accounts, zones and buckets this token can see. Leave account empty to use the first one.', { account: str('account id; absent: the first') }, [], (a) => get(`/api/deploy/cloudflare${a.account ? `?account=${encodeURIComponent(a.account)}` : ''}`)),
     T(
       'deploy_plan',
       'What a deploy would upload, without uploading it. objects true includes every key; leave it off unless you need the list.',
@@ -364,20 +381,20 @@ export function serverTools({ apiFetch, root, siteDoc }) {
     T('splat_plan', 'What this cluster can actually run: which trainer, which GPUs, and whether the platform wrapper is available.', {}, [], () => get('/api/training/plan')),
     T('splat_gpus', 'The GPUs, and what is on them now.', {}, [], () => get('/api/training/gpus')),
     T('splat_runs', 'Every splat training run and its state.', {}, [], () => get('/api/training/runs')),
-    T('splat_run', 'One training run in detail.', { id: str('') }, ['id'], (a) => get(`/api/training/runs/${a.id}`)),
-    T('splat_start', 'Start a splat training run from a capture. Hours on a GPU.', { capture: str('capture id'), name: str(''), options: obj('trainer options') }, ['capture'], (a) => post('/api/training/runs', a)),
-    T('splat_delete', 'Delete a training run and its job.', { id: str('') }, ['id'], (a) => del(`/api/training/runs/${a.id}`)),
-    T('splat_manifest', 'The manifest a run WOULD submit, without submitting it. Use it to see what changes before spending a GPU-hour.', { capture: str(''), options: obj('') }, [], (a) => post('/api/training/preview', a)),
+    T('splat_run', 'One training run in detail.', { id: str('') }, ['id'], (a) => get(`/api/training/runs/${enc(a.id)}`)),
+    T('splat_start', 'Start a splat training run from a capture. Hours on a GPU: look at splat_manifest and splat_gpus first, or give dryRun.', { capture: str('from capture_list'), name: str('what to call the run'), ...SPLAT, via: str('the runner to use instead of the one splat_plan names'), dryRun: bool('build the job and submit nothing') }, ['capture'], ({ options, ...a }) => post('/api/training/runs', { ...options, ...a })),
+    T('splat_delete', 'Delete a training run and its job.', { id: str('') }, ['id'], (a) => del(`/api/training/runs/${enc(a.id)}`)),
+    T('splat_manifest', 'The manifest a run WOULD submit, without submitting it. Use it to see what changes before spending a GPU-hour.', { capture: str('from capture_list'), name: str('what to call the run'), ...SPLAT, as: str('the runner to write it for') }, ['capture'], ({ options, as, ...a }) => post(`/api/training/preview${as ? `?as=${enc(as)}` : ''}`, { ...options, ...a })),
 
     /* ---- captures: the video a splat is trained from ------------------------------------------- */
-    T('capture_get', 'One capture: its chapters, its frames, and what has been trained from it.', { id: str('') }, ['id'], (a) => get(`/api/captures/${a.id}`)),
-    T('capture_update', 'Edit a capture’s metadata.', { id: str(''), patch: obj('') }, ['id', 'patch'], (a) => apiFetch('PATCH', `/api/captures/${a.id}`, a.patch)),
+    T('capture_get', 'One capture: its chapters, its frames, and what has been trained from it.', { id: str('') }, ['id'], (a) => get(`/api/captures/${enc(a.id)}`)),
+    T('capture_update', 'Change the world, the note or the rig of a capture.', { id: str('from capture_list'), patch: { type: 'object', description: 'the fields to change', properties: { world: { type: 'string' }, note: { type: 'string' }, rig: { type: 'object' } }, additionalProperties: false } }, ['id', 'patch'], (a) => apiFetch('PATCH', `/api/captures/${enc(a.id)}`, a.patch)),
 
     /* ---- the map ------------------------------------------------------------------------------ */
-    T('place_search', 'Find somewhere on earth by name. The first step in making a world.', { q: str('') }, ['q'], (a) => get(`/api/osm/search?q=${encodeURIComponent(a.q)}`)),
+    T('place_search', 'Find somewhere on earth by name. The first step in making a world.', { q: str('a name or an address'), refresh: bool('ask again instead of using the cache') }, ['q'], (a) => get(`/api/osm/search?q=${enc(a.q)}${a.refresh ? '&refresh=1' : ''}`)),
     T('place_list', 'The saved place index — somewhere somebody marked as worth baking.', {}, [], () => get('/api/places')),
     T('place_add', 'Save a place to the index.', { place: obj('') }, ['place'], (a) => post('/api/places', a.place)),
-    T('place_delete', 'Remove a place from the index.', { id: str('') }, ['id'], (a) => del(`/api/places/${a.id}`)),
+    T('place_delete', 'Remove a place from the index.', { id: str('') }, ['id'], (a) => del(`/api/places/${enc(a.id)}`)),
 
     /* ---- which editor window you are talking to -------------------------------------------------
      * ONE WINDOW OWNS THE BROWSER TOOLS. `shell_exec`, `code_check` and the rest run inside an
@@ -751,7 +768,7 @@ export function serverTools({ apiFetch, root, siteDoc }) {
     ),
 
     /* ---- programs: built and checked without a browser ---------------------------------------- */
-    T('program_check', 'Typecheck a program against the level API’s declarations — the same check the editor’s Program pane runs, with no tab open. Returns every problem with its line. A program that passes here loads in the viewer.', { path: str('e.g. crofton/jam.ts') }, ['path'], (a) => get(`/api/programs/${a.path}?check=1`)),
+    T('program_check', 'Typecheck a program against the level API’s declarations — the same check the editor’s Program pane runs, with no tab open. Returns every problem with its line. A program that passes here loads in the viewer.', { path: str('e.g. crofton/jam.ts') }, ['path'], (a) => get(`/api/programs/${progPath(a.path)}?check=1`)),
     T(
       'program_refs',
       'Everything a level program can name in one world, grouped, with the code that uses each — the editor Program pane\'s "In this world" list. Groups: traffic (painted zones: a trigger and a density), point (named places: api.point(id) is where, in site metres), placement (api.placed(id), api.placedWith(tag)), stunt, race, build (the vehicle/actor/weapon builds this world\'s levels name, with their sound overrides), sound (every bank slot with what it is for: api.audio.play(slot)), library (every id api.models.spawn(id, pose) can put down: the kit, library assets with a model, builds). Each row has id, desc, detail and `snippet` — code that typechecks inside setup(api) as it stands, using this world\'s real ids (e.g. a library row: when the player enters the first zone, spawn the asset at the first point, remove it after a minute). Read this before writing a program for a world; program_check it after. `kinds` narrows the groups, `q` searches ids and descriptions, `limit` caps rows per group (default 100).',
@@ -759,18 +776,43 @@ export function serverTools({ apiFetch, root, siteDoc }) {
       ['slug'],
       (a) => programRefs({ get, siteDoc }, a),
     ),
-    T('program_build', 'Transpile a program to the JavaScript the viewer runs. Mostly for seeing that it builds; the viewer asks for this itself when a level names the program.', { path: str('') }, ['path'], async (a) => { const r = await get(`/api/programs/${a.path}?js=1`); return { id: r.id, bytes: r.js.length, errors: r.errors } }),
+    T('program_build', 'Transpile a program to the JavaScript the viewer runs. Mostly for seeing that it builds; the viewer asks for this itself when a level names the program.', { path: str('') }, ['path'], async (a) => { const r = await get(`/api/programs/${progPath(a.path)}?js=1`); return { id: r.id, bytes: r.js.length, errors: r.errors } }),
 
     /* ---- the editor itself --------------------------------------------------------------------- */
     T('editor_config', 'How this editor is configured: which services it can reach, which cluster, what is enabled. The first thing to call when something is refused and you want to know whether it is even turned on.', {}, [], () => get('/api/config')),
     T('editor_ready', 'Whether the editor’s dependencies are answering right now.', {}, [], () => get('/api/ready')),
   ]
+
+  /*
+   * THE ONES THAT ASK FIRST: they destroy, publish or overwrite, and an agent has no Cancel button.
+   * In one place so that the list can be read; the tools above say what they do and not how they ask.
+   */
+  const ASKS = {
+    world_delete: [(a) => `delete the world "${a.slug}": its definition, its bake and everything placed in it. Baking it again takes hours, and what was placed by hand is gone`, { look: (a) => get(`/api/worlds/${enc(a.slug)}`) }],
+    level_delete: [(a) => `delete the level "${a.id}"`, { look: (a) => get(`/api/levels/${enc(a.id)}`) }],
+    program_delete: [(a) => (a.recursive ? `delete the folder ${a.path} and every program in it` : `delete the program ${a.path}`), {
+      look: async (a) => ((await get('/api/programs')).programs ?? []).map((p) => p.id).filter((id) => id === a.path || (a.recursive && id.startsWith(`${a.path}/`))),
+    }],
+    catalog_delete: [(a) => `take "${a.id}" out of what a level may place; the model stays in the library`],
+    place_delete: [(a) => `delete the saved place "${a.id}"`, { look: (a) => get(`/api/places/${enc(a.id)}`) }],
+    vehicle_delete: [(a) => `delete the vehicle build "${a.id}"; levels and traffic sets that name it fall back to the default car`],
+    traffic_set_delete: [(a) => `delete the traffic set "${a.id}"; levels that name it have no traffic of their own`],
+    splat_delete: [(a) => `delete the training run "${a.id}" and stop its jobs. Hours of GPU time are lost if it has not finished`, { look: (a) => get(`/api/training/runs/${enc(a.id)}`) }],
+    run_cancel: [(a) => `stop run ${a.id}. What it has done so far may be of no use`, { look: (a) => get(`/api/runs/${enc(a.id)}`) }],
+    run_publish: [(a) => `publish "${a.slug}" to the bucket, over what players load now`, { when: (a) => !a.dryRun }],
+    deploy_start: [(a) => `publish ${(a.worlds ?? []).join(', ')} to the public internet as the Worker ${a.worker?.name ?? '(default name)'}${a.prune ? ', and delete older deployments of the same worlds' : ''}${a.replacePrefix ? `, and delete ${a.replacePrefix} once the new copy is live` : ''}. deploy_plan says what would be uploaded`, { when: (a) => !a.dryRun }],
+    deploy_delete: [(a) => `delete deployment ${a.id} from the bucket. If its Worker still serves it, that site stops working`, { look: async (a) => ((await get('/api/deploy/history')).deploys ?? []).find((d) => d.id === a.id) ?? 'no such deployment' }],
+    asset_sync: [(a) => (a.direction === 'pull' ? 'overwrite the library here with the bucket’s copy' : 'write the library here over the bucket’s copy')],
+  }
+  return tools.map((t) => (ASKS[t.name] ? asks(t, ...ASKS[t.name]) : t))
 }
 
 
 /* ---- road geometry, from the baked world's own manifest ------------------------------------------ */
 
 import { readFile } from 'node:fs/promises'
+import { asks } from './mcpargs.mjs'
+import { backendTools } from './mcpbackend.mjs'
 import path from 'node:path'
 import { siteProjector } from './geo.mjs'
 import { apiHash, declarations, modules } from './programs.mjs'

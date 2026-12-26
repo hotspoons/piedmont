@@ -253,7 +253,7 @@ test('a document written through MCP reads back the same through the file', asyn
   const { root } = volume()
   const { ctx } = ctxFor(root)
   ctx.store.putProgram = async (id, source) => {
-    writeFileSync(path.join(root, 'programs', `${id}.ts`), source)
+    writeFileSync(path.join(root, 'programs', id), source)
     return { id }
   }
   await callTool('write_document', { path: 'programs/rooftop.ts', content: 'export default 42\n' }, ctx)

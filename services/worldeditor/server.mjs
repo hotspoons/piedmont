@@ -38,6 +38,7 @@ import * as blender from './blender.mjs'
 import { GitRepo, scan as gitScan } from './gitrepo.mjs'
 import { Platform } from './platform.mjs'
 import { attachAgentRelay } from './agentws.mjs'
+import { declared } from './mcproutes.mjs'
 import { McpAuth, sameOrigin, tokenMatches } from './mcpauth.mjs'
 import { publicMcpUrl } from './publicurl.mjs'
 import { McpBridge, documentsChanged } from './mcpbridge.mjs'
@@ -529,8 +530,8 @@ const STARTED = new Date().toISOString()
 async function apiFetch(method, apiPath, body, opts = {}) {
   const r = await fetch(`http://127.0.0.1:${PORT}${apiPath}`, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: opts.bytes ? { 'Content-Type': 'application/octet-stream' } : body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: opts.bytes ?? (body === undefined ? undefined : JSON.stringify(body)),
   })
   // bytes, for a tool that hands an image back: an asset's drawn view
   if (opts.raw) {
@@ -595,6 +596,15 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET') {
       const file = store.publicFile(url.pathname)
       if (file && (await sendFile(req, res, file, { cache: /\/assets\/.*-[A-Za-z0-9_]{8}\./.test(url.pathname) ? 'public, max-age=31536000, immutable' : 'no-cache' }))) return
+    }
+
+    /*
+     * A ROUTE EXISTS WHEN mcproutes.mjs SAYS SO. That table names the MCP tool for each one, or why
+     * there is none, so asking it here is what keeps the tools complete: a route added below and not
+     * there answers 404, and says where to go.
+     */
+    if ((seg[0] === 'api' || seg[0] === 'assetsvc') && !declared(req.method, url.pathname)) {
+      return json(res, 404, { error: `no route for ${req.method} ${url.pathname}. (A new one is declared in mcproutes.mjs, with its MCP tool.)` })
     }
 
     if (seg[0] === 'assetsvc') return await proxyAssetsvc(req, res, seg.slice(1).join('/'))
@@ -1376,7 +1386,7 @@ async function api(req, res, seg, q, url) {
       if (seg[1] === 'mcp' && req.method === 'POST') {
         const verdict = mcpAuth.check(req, new URL(req.url, 'http://localhost'))
         if (!verdict.ok) return json(res, 401, { error: verdict.why })
-        const out = await mcp.handle(await readJson(req), { root: store.root, store, levels, apiFetch, bridge: mcpBridge })
+        const out = await mcp.handle(await readJson(req), { root: store.root, store, levels, apiFetch, fetchBytes: fetchArchive, bridge: mcpBridge })
         /*
          * A JSON-RPC notification has no reply, and 202 with an empty body is what says so.
          *
