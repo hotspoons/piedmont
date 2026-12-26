@@ -9,6 +9,10 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
+/* `hidden` means hidden, whatever `display` a class sets. Without this a rule written later wins, and
+   the panel behind the one you chose stays on the screen: every tuning tab did, until 2026-12-26. */
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   font-family: var(--font-body);

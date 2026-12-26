@@ -44,6 +44,13 @@ describe('the design tokens', () => {
   })
 })
 
+describe('hidden', () => {
+  // a class that sets display beats [hidden] when it is written later: the tuning tabs all showed at once
+  it('wins over any class, on every page', () => {
+    expect(readFileSync(join(SRC, 'ui/ui.css'), 'utf8')).toMatch(/^\[hidden\] \{ display: none !important; \}$/m)
+  })
+})
+
 describe('a knob in words', () => {
   it('reads as a name', () => {
     expect(knobName('TREE_NEAR_RADIUS')).toBe('Tree near radius')

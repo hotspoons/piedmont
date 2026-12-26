@@ -88,7 +88,7 @@ body.chrome-off .menubtn, body.finished .menubtn { display: none; }
 .gh-telemetry { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: end; gap: 0 var(--s3); font-variant-numeric: tabular-nums; }
 .gh-craft { grid-column: 1 / -1; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--hud-ink-2); }
 .gh-speed { display: flex; align-items: baseline; gap: 5px; }
-.gh-speed-num { min-width: 2ch; font-family: var(--font-body); font-size: var(--text-hud); font-weight: var(--weight-bold); line-height: 1; letter-spacing: -0.035em; }
+.gh-speed-num { font-family: var(--font-body); font-size: var(--text-hud); font-weight: var(--weight-bold); line-height: 1; letter-spacing: -0.035em; }
 .gh-speed-unit { font-size: var(--text-sm); color: var(--hud-ink-2); }
 .gh-gear { padding-bottom: 5px; }
 .gh-gear-num {
@@ -100,7 +100,7 @@ body.chrome-off .menubtn, body.finished .menubtn { display: none; }
 .gh-rev-fill { height: 100%; width: 100%; background: var(--hud-ink); transform: scaleX(0); transform-origin: left; transition: background var(--dur-1); }
 .gh-rev-fill.hot { background: var(--danger); }
 .gh-where { grid-column: 1 / -1; display: flex; align-items: baseline; font-size: var(--text-md); color: var(--hud-ink-2); white-space: nowrap; }
-.gh-where > :not(:empty) + :not(:empty)::before { content: ''; display: inline-block; width: 3px; height: 3px; margin: 0 var(--s2); border-radius: var(--r-full); background: currentColor; vertical-align: middle; opacity: 0.7; }
+.gh-where > :not(:empty, [hidden]) ~ :not(:empty, [hidden])::before { content: ''; display: inline-block; width: 3px; height: 3px; margin: 0 var(--s2); border-radius: var(--r-full); background: currentColor; vertical-align: middle; opacity: 0.7; }
 .gh-heading { display: flex; align-items: baseline; gap: 5px; }
 .gh-heading-pt { font-weight: var(--weight-bold); color: var(--hud-ink); }
 .gamehud .mono { font-family: var(--font-body); font-variant-numeric: tabular-nums; }
@@ -110,12 +110,27 @@ body.chrome-off .menubtn, body.finished .menubtn { display: none; }
 .gh-tag { font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--r-full); background: var(--hud-bg); box-shadow: inset 0 0 0 1px var(--hud-line); text-shadow: none; }
 .gh-tag::first-letter { text-transform: uppercase; }
 
-/* the phone: the pads own the bottom, so the widget goes up beside the menu button */
-@media (pointer: coarse) and (max-width: 950px) {
-  .gamehud { top: calc(var(--s4) + env(safe-area-inset-top)); bottom: auto !important; left: calc(72px + env(safe-area-inset-left)); max-width: 52vw; }
+/* a small screen: the bottom belongs to the pads and the map is at the top right (app.css), so the
+   widget goes up between the menu button and the map */
+@media (max-width: 700px), (max-height: 480px), (pointer: coarse) and (max-width: 950px) {
+  .gamehud { top: calc(var(--s4) + env(safe-area-inset-top)); bottom: auto !important; left: calc(72px + env(safe-area-inset-left)); max-width: calc(100vw - 72px - 130px - 2 * var(--s4)); gap: var(--s2); }
   .gamehud .gh-telemetry { order: -1; }
   .gh-speed-num { font-size: 32px; }
+  .gh-rev { width: 100%; max-width: 148px; }
+  .gh-where { flex-wrap: wrap; }
+  .gh-objective { padding: var(--s2) var(--s3); }
+  /* what is done is not worth the room here, and the arrow is already pointing at the chosen one */
+  .gh-item.done, .gamehud:has(.gh-item.sel) .waypoint-msg { display: none; }
 }
+/* a phone on its side has width and no height: the objective stands beside the readout */
+@media (max-height: 480px) and (min-width: 600px) {
+  .gamehud { grid-template-columns: auto minmax(0, 320px); gap: var(--s2) var(--s5); align-items: start; }
+  .gh-telemetry { grid-area: 1 / 1; }
+  .gh-waypoint { grid-area: 2 / 1; }
+  .gh-objective { grid-area: 1 / 2 / span 2; }
+}
+/* a big desktop screen is looked at from further away */
+@media (min-height: 1300px) and (min-width: 1800px) { .gamehud, .menubtn { zoom: 1.3; } .menu-box { zoom: 1.25; } }
 
 /* ---- the Escape menu (menuview.ts) ----------------------------------------------------------- */
 
@@ -197,7 +212,7 @@ body.chrome-off .menubtn, body.finished .menubtn { display: none; }
 .menu-row .none { font-size: var(--text-sm); color: var(--ink-3); }
 .menu kbd.pad { border-radius: var(--r-full); color: var(--accent); }
 
-.menu-cover { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(8 10 13 / 78%); border-radius: var(--r3); }
+.menu-cover { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; background: rgb(8 10 13 / 78%); }
 .menu-capture { display: grid; gap: var(--s3); justify-items: center; width: min(380px, 92%); padding: var(--s5); text-align: center; background: var(--bg-1); border: 1px solid var(--line-2); border-radius: var(--r3); box-shadow: var(--shadow-3); }
 .menu-capture p { margin: 0; }
 .menu-capture-ask { font-size: var(--text-lg); color: var(--accent); }
@@ -248,10 +263,10 @@ body.finished .drivepad, body.finished .movepad, body.finished .radpad { display
 .finish[hidden] { display: none; }
 .fin-panel {
   pointer-events: auto;
-  width: min(440px, 100%); max-height: 100%; overflow: auto;
+  width: min(max(440px, 36vmin), 100%); max-height: 100%; overflow: auto;
   display: grid; gap: var(--s3); align-content: start;
   padding: var(--s5) var(--s6);
-  font-size: clamp(13px, 2vmin, 17px);
+  font-size: clamp(13px, 2vmin, 22px);
   background: color-mix(in srgb, var(--bg-1) 84%, transparent);
   border: 1px solid var(--line-2); border-radius: var(--r3);
   box-shadow: var(--shadow-3);
@@ -307,9 +322,13 @@ body.finished .drivepad, body.finished .movepad, body.finished .radpad { display
 .fin-btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .fin-footer { font-size: 0.72em; color: var(--ink-3); }
 
+/* a very wide one: the panel stays near the car, not out at the edge */
+@media (min-aspect-ratio: 2/1) and (min-width: 1600px) { .finish { padding-right: 16vw; } }
+
 /* a tall screen: the turntable on top, the panel along the bottom */
 @media (max-aspect-ratio: 20/21) {
-  .finish { align-items: flex-end; justify-content: center; padding: var(--s4); }
+  /* the map's credits stay in sight under it: showing them is a condition of their licence */
+  .finish { align-items: flex-end; justify-content: center; padding: var(--s4) var(--s4) calc(32px + env(safe-area-inset-bottom)); }
   .fin-panel { width: 100%; max-width: 560px; max-height: 58vh; padding: var(--s4); }
   @keyframes fin-in { from { opacity: 0; transform: translateY(24px); } }
 }

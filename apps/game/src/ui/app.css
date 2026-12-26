@@ -187,6 +187,14 @@ body.chrome-off .drivepad { display: none; }
   gap: 0 var(--s5);
   align-content: start;
 }
+/* the presets: one block each, its name over what can be done with it */
+.preset-row { display: grid; gap: var(--s2); padding: var(--s3); background: var(--bg-2); border: 1px solid var(--line-1); border-radius: var(--r2); }
+.preset-row .note { margin: 0; }
+.preset-row .note.warn { color: var(--warn); }
+.preset-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
+.preset-name { font-weight: var(--weight-bold); overflow-wrap: anywhere; }
+.preset-count { font-size: var(--text-sm); color: var(--ink-3); white-space: nowrap; }
+.preset-acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .tune-results { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s2) var(--s4) var(--s4); gap: var(--s4) var(--s5); }
 .tune-results > .empty, .tune-results > .empty-state { grid-column: 1 / -1; }
 .tune-hit { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--s3); align-content: start; }
@@ -270,8 +278,8 @@ body.chrome-off .drivepad { display: none; }
 #minimap:hover .mm-grip { opacity: 1; }
 #minimap.expanded .mm-grip { display: none; }
 @media (hover: none) { #minimap .btn.ghost { opacity: 0.8; } #minimap .mm-grip { display: none; } }
-/* on a phone the right thumb is the throttle's: the map goes to the top */
-@media (pointer: coarse) and (max-width: 950px) {
+/* on a small screen the right thumb is the throttle's: the map goes to the top (game.css pairs with this) */
+@media (max-width: 700px), (max-height: 480px), (pointer: coarse) and (max-width: 950px) {
   #minimap:not(.expanded) { top: calc(var(--bar-h) + var(--s3)); bottom: auto; width: 130px !important; height: 130px !important; min-width: 0; min-height: 0; }
   body.game-mode #minimap:not(.expanded) { top: calc(var(--s3) + env(safe-area-inset-top)); }
 }

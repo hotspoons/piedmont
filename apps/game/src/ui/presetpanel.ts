@@ -14,7 +14,7 @@
 // through sleet-and-a-half, so the row names the knobs that will snap. An author finds that out
 // here, while authoring, instead of in a cutscene.
 import type { Preset, Presets } from '../game/session/presets'
-import { bodyOf, empty, group, readout, textField } from './controls'
+import { bodyOf, emptyState, group, readout, textField } from './controls'
 import { ask, button, confirm, el, toast } from './shell'
 
 export interface PresetPanelOpts {
@@ -39,32 +39,16 @@ export function buildPresetPanel(host: HTMLElement, o: PresetPanelOpts): void {
   const p = o.presets()
   const slug = o.slug()
   if (!p || !slug) {
-    host.append(empty('Open a world first — a preset belongs to one.'))
+    host.append(emptyState({ icon: 'camera', title: 'No world is open', text: 'A preset belongs to a world. Open one first.' }))
     return
   }
 
-  /* ---- the ground state ------------------------------------------------------------------- */
-  {
-    const g = group('ground state', {
-      actions: [button({
-        label: 'Return',
-        icon: 'arrow-uturn-left',
-        title: 'put every world knob back to where this world started',
-        onClick: () => { p.apply(p.ground); o.onChange(); toast('back to the ground state', 'ok') },
-      })],
-    })
-    const body = bodyOf(g)
-    body.append(el('p', 'note', 'The look this world loads with, before anything you change here.'))
-    body.append(readout('knobs', String(Object.keys(p.ground).length)))
-    host.append(g)
-  }
-
-  /* ---- the transition in flight ----------------------------------------------------------- */
+  /* ---- the change that is running ----------------------------------------------------------- */
   if (p.active) {
-    const g = group('transition', {
-      actions: [button({ label: 'Stop', icon: 'x-mark', title: 'leave the knobs where the tween has got to', onClick: () => { p.active?.cancel(); o.refresh() } })],
+    const g = group('Changing now', {
+      actions: [button({ label: 'Stop here', icon: 'x-mark', title: 'Leave the look where the change has got to', onClick: () => { p.active?.cancel(); o.refresh() } })],
     })
-    const line = readout('progress', '')
+    const line = readout('Progress', '')
     const value = line.querySelector<HTMLElement>('.field-value')!
     bodyOf(g).append(line)
     host.append(g)
@@ -74,61 +58,61 @@ export function buildPresetPanel(host: HTMLElement, o: PresetPanelOpts): void {
     const step = () => {
       const t = p.active
       if (!t || !line.isConnected) { if (line.isConnected) o.refresh(); return }
-      value.textContent = `${Math.round(t.t * 100)}% of ${t.over}s`
+      value.textContent = `${Math.round(t.t * 100)}% of ${t.over} s`
       requestAnimationFrame(step)
     }
     step()
   }
 
-  /* ---- how long a tween takes ------------------------------------------------------------- */
-  {
-    const g = group('tween', {})
-    const body = bodyOf(g)
+  /* ---- the library ------------------------------------------------------------------------ */
+  const list = p.list()
+  const lib = group(list.length ? `Saved looks (${list.length})` : 'Saved looks', { collapsed: false })
+  const body = bodyOf(lib)
+  body.append(el('p', 'note', 'A preset keeps every knob that belongs to this world: weather, light, season. A level or a program can call it up by its id.'))
+  if (!list.length) body.append(emptyState({ icon: 'camera', title: 'No presets yet', text: 'Set the look you want with the other tabs, then save it here.' }))
+  const rows = list.map((preset) => row(preset, p, o))
+  body.append(...rows.map((r) => r.el))
+  if (list.length) {
     body.append(textField({
-      label: 'seconds',
+      label: 'Fade over (seconds)',
       value: String(overSeconds),
       type: 'number',
       step: 1,
-      onChange: (v) => { const n = Number(v); if (Number.isFinite(n) && n >= 0) overSeconds = n },
+      note: 'How long Fade to takes, in real seconds.',
+      onChange: (v) => {
+        const n = Number(v)
+        if (v.trim() === '' || !Number.isFinite(n) || n < 0) return
+        overSeconds = n
+        for (const r of rows) r.over()
+      },
     }))
-    body.append(el('p', 'note', 'How long "Tween" takes, in real seconds.'))
-    host.append(g)
   }
-
-  /* ---- the library ------------------------------------------------------------------------ */
-  const list = p.list()
-  const lib = group(`library (${list.length})`, {
-    collapsed: false,
-    actions: [
-      button({ label: 'Snapshot', icon: 'camera', variant: 'primary', title: 'save what is on screen now as a new preset', onClick: () => void snapshot(p, o) }),
-      button({ label: 'Import', icon: 'arrow-up-tray', title: 'read a presets file', onClick: () => void o.importDoc().then(o.refresh) }),
-      button({ label: 'Export', icon: 'arrow-down-tray', title: 'download this library', onClick: () => o.exportDoc() }),
-    ],
-  })
-  const body = bodyOf(lib)
-  if (!list.length) {
-    body.append(empty('No presets yet. Set the look you want with the other tabs, then press Snapshot.'))
-  }
-  for (const preset of list) body.append(row(preset, p, o))
+  const tools = el('div', 'preset-acts')
+  tools.append(
+    button({ label: 'Save this look', icon: 'camera', variant: list.length ? 'default' : 'primary', title: 'Keep what is on screen now as a new preset', onClick: () => void snapshot(p, o) }),
+    button({ label: 'Import', icon: 'arrow-up-tray', variant: 'ghost', title: 'Read a presets file', onClick: () => void o.importDoc().then(o.refresh) }),
+    button({ label: 'Export', icon: 'arrow-down-tray', variant: 'ghost', title: 'Download these presets', onClick: () => o.exportDoc() }),
+  )
+  body.append(tools)
   host.append(lib)
 
-  /* ---- where it is written ---------------------------------------------------------------- */
-  {
-    const g = group('file', {
-      actions: [button({
-        label: 'Save',
-        icon: 'document-arrow-down',
-        variant: 'primary',
-        title: `write the library to this world’s presets.json`,
-        onClick: () => void o.save(),
-      })],
-    })
-    bodyOf(g).append(readout('path', `sites/${slug}/presets.json`, true))
-    host.append(g)
-  }
+  /* ---- keeping them, and going back -------------------------------------------------------- */
+  const keep = group('Keep them with the world', { collapsed: false })
+  bodyOf(keep).append(
+    el('p', 'note', 'Until you save, new and changed presets are only in this window.'),
+    button({ label: 'Save presets to this world', icon: 'document-arrow-down', variant: list.length ? 'primary' : 'default', title: `Writes sites/${slug}/presets.json`, onClick: () => void o.save() }),
+  )
+  host.append(keep)
+
+  const start = group('The look this world starts with', { collapsed: false })
+  bodyOf(start).append(
+    el('p', 'note', `Puts ${Object.keys(p.ground).length} knobs back to what they were when the world loaded.`),
+    button({ label: 'Go back to it', icon: 'arrow-uturn-left', onClick: () => { p.apply(p.ground); o.onChange(); toast('Back to the look this world starts with', 'ok') } }),
+  )
+  host.append(start)
 }
 
-function row(preset: Preset, p: Presets, o: PresetPanelOpts): HTMLElement {
+function row(preset: Preset, p: Presets, o: PresetPanelOpts): { el: HTMLElement; over: () => void } {
   const stepped = p.stepped(preset.id)
   const n = Object.keys(preset.values).length
   const r = el('div', 'preset-row')
@@ -141,7 +125,7 @@ function row(preset: Preset, p: Presets, o: PresetPanelOpts): HTMLElement {
   if (preset.note) r.append(el('p', 'note', preset.note))
   if (stepped.length) {
     // named, not hidden: a knob that snaps in a cutscene is something to know while authoring
-    r.append(el('p', 'note warn', `snaps rather than tweens: ${stepped.join(', ')}`))
+    r.append(el('p', 'note warn', `These change at once instead of fading: ${stepped.join(', ')}`))
   }
 
   const acts = el('div', 'preset-acts')
@@ -150,18 +134,19 @@ function row(preset: Preset, p: Presets, o: PresetPanelOpts): HTMLElement {
     icon: 'play',
     onClick: () => { p.apply(preset.id); o.onChange(); toast(`${preset.name || preset.id} applied`, 'ok') },
   }))
-  acts.append(button({
-    label: `Tween ${overSeconds}s`,
+  const fade = button({
+    label: `Fade to, ${overSeconds} s`,
     icon: 'clock',
     onClick: () => {
       p.apply(preset.id, { over: overSeconds, done: () => toast(`${preset.name || preset.id} arrived`, 'ok') })
       o.refresh()
     },
-  }))
+  })
+  acts.append(fade)
   acts.append(button({
     label: 'Update',
     icon: 'arrow-path',
-    title: 'replace this snapshot with what is on screen now',
+    title: 'Replace this preset with what is on screen now',
     onClick: () => {
       p.snapshot(preset.id, { name: preset.name, note: preset.note })
       toast(`${preset.name || preset.id} updated from the current look`, 'ok')
@@ -181,32 +166,32 @@ function row(preset: Preset, p: Presets, o: PresetPanelOpts): HTMLElement {
     onClick: () => void remove(preset, p, o),
   }))
   r.append(acts)
-  return r
+  return { el: r, over: () => { fade.querySelector('.btn-label')!.textContent = `Fade to, ${overSeconds} s`; fade.title = '' } }
 }
 
 async function snapshot(p: Presets, o: PresetPanelOpts) {
   const name = await ask({
-    title: 'Snapshot the current look',
-    label: 'name',
-    placeholder: 'dusk in the rain',
+    title: 'Save this look',
+    label: 'Name',
+    placeholder: 'Dusk in the rain',
     icon: 'camera',
-    validate: (v) => (v.trim() ? null : 'give it a name'),
+    validate: (v) => (v.trim() ? null : 'Give it a name'),
   })
   if (name === null) return
   const id = slugify(name)
   if (p.get(id) && !(await confirm({ title: 'Replace it?', message: `There is already a preset called "${id}". Replace what it holds with the current look?`, ok: 'Replace' }))) return
   const snap = p.snapshot(id, { name: name.trim() })
-  toast(`${name.trim()}: ${Object.keys(snap.values).length} world knobs captured`, 'ok')
+  toast(`${name.trim()}: ${Object.keys(snap.values).length} knobs kept`, 'ok')
   o.refresh()
 }
 
 async function rename(preset: Preset, p: Presets, o: PresetPanelOpts) {
   const name = await ask({
     title: 'Rename',
-    label: 'name',
+    label: 'Name',
     value: preset.name || preset.id,
     icon: 'pencil-square',
-    validate: (v) => (v.trim() ? null : 'give it a name'),
+    validate: (v) => (v.trim() ? null : 'Give it a name'),
   })
   if (name === null) return
   // the ID is what a level and a program refer to, so renaming leaves it alone: a level that
@@ -218,7 +203,7 @@ async function rename(preset: Preset, p: Presets, o: PresetPanelOpts) {
 async function remove(preset: Preset, p: Presets, o: PresetPanelOpts) {
   const ok = await confirm({
     title: `Delete ${preset.name || preset.id}?`,
-    message: 'Any level or program that names it will stop finding it. This does not change the file until you press Save.',
+    message: 'Any level or program that names it will stop finding it. The world’s file keeps it until you press Save presets to this world.',
     ok: 'Delete',
     danger: true,
   })

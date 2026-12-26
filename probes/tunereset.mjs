@@ -2,11 +2,13 @@
 //   PORT=5185 node probes/tunereset.mjs
 import { chromium } from 'playwright'
 const PORT = process.env.PORT ?? '5185'
+const PAGE = process.env.PAGE ?? '/' // '/index.html' on the world editor's service
+const SLUG = process.argv[2] ?? 'crofton-triangle'
 const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const p = await b.newPage({ viewport: { width: 1200, height: 800 } })
 p.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 200)))
 await p.route('**/@vite/client', (r) => r.abort())
-await p.goto(`http://localhost:${PORT}/#crofton-triangle?lite=1&fresh`, { waitUntil: 'domcontentloaded', timeout: 120000 })
+await p.goto(`http://localhost:${PORT}${PAGE}#${SLUG}?lite=1&fresh`, { waitUntil: 'domcontentloaded', timeout: 120000 })
 await p.waitForFunction(() => !!window.piedmont?.site, null, { timeout: 600000 })
 await p.waitForTimeout(2500)
 let fails = 0

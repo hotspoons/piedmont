@@ -96,7 +96,7 @@ ok('the cursor reaches Sound', await to('Sound'))
 await key('Enter')
 const audioRows = await labels()
 console.log('    sound', JSON.stringify(audioRows))
-for (const want of ['Mute', 'Master', 'Engine', 'Interface']) ok(`sound offers "${want}"`, audioRows.includes(want))
+for (const want of ['Mute', 'Master', 'Engine', 'Effects and menus']) ok(`sound offers "${want}"`, audioRows.includes(want))
 // Mute is the first row: Enter toggles it, and the setting and the engine follow
 const mutedBefore = await p.evaluate(() => window.piedmont.chrome.settings.data.audio.muted)
 for (let i = 0; i < 12 && (await selected()) !== 'Mute'; i++) await key('ArrowUp')
