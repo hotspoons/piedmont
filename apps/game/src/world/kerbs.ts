@@ -161,11 +161,11 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
   const [lo0, hi0] = o.reach ?? [s0, s1]
   // the piece's own stations, and a corner's length of the road either side of it
   const before = Math.floor(Math.min(CORNER_SIGHT, Math.max(0, s0 - lo0)) / KERB_STEP), after = Math.floor(Math.min(CORNER_SIGHT, Math.max(0, hi0 - s1)) / KERB_STEP)
-  const rows = [
-    ...Array.from({ length: before }, (_, i) => station(s0 - (before - i) * KERB_STEP)),
-    ...Array.from({ length: n + 1 }, (_, i) => station(s0 + ((s1 - s0) * i) / n)),
-    ...Array.from({ length: after }, (_, i) => station(s1 + (i + 1) * KERB_STEP)),
-  ]
+  const rows: Station[] = []
+  for (let i = -before; i <= n + after; i++) {
+    rows.push(station(i < 0 ? s0 + i * KERB_STEP : i > n ? s1 + (i - n) * KERB_STEP : s0 + ((s1 - s0) * i) / n))
+    if (budget && i % 8 === 0) await budget.tick()
+  }
   const last = rows.length - 1
   /** the kerb's section at an edge point, `m` pointing off the pavement; `slide` moves the pan's foot along (dx, dz) to meet its neighbour's */
   const lie = (x: number, z: number, own: number, on = o.surface) => {
@@ -242,7 +242,8 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
     // --- the stretches that have a kerb, and what ends each -------------------------------------
     interface Run { a: number; b: number; ca: Corner | null; cb: Corner | null; /** what is there instead of a corner */ ma?: Meet | null; mb?: Meet | null }
     const runs: Run[] = []
-    const says = rows.map(sayAt)
+    const says: KerbSay[] = []
+    for (const [i, r] of rows.entries()) { says.push(sayAt(r)); if (budget && i % 4 === 0) await budget.tick() }
     const bisect = (lo: number, hi: number, inLo: boolean) => {
       // THE RUN ENDS WHERE THE OTHER PAVEMENT BEGINS, not at the nearest metre and a half
       for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if ((sayAt(station(m)) !== 'none') === inLo) lo = m; else hi = m }
@@ -290,6 +291,7 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
       const a = run.ca ? sOfP(run.ca, run.a, -1) + la : run.a
       const b = run.cb ? sOfP(run.cb, run.b, 1) - lb : run.b
       if (b - a < 0.05) continue
+      if (budget) await budget.tick()
       const ta = run.ca && la ? bend(run.ca, la, station(a)) : null, tb = run.cb && lb ? bend(run.cb, lb, station(b)) : null
       // --- where it is dropped, from the nearest metre in to the place itself, and on round the corners
       const drops: [number, number][] = [...(ta?.drops ?? []).map(([u, v]): [number, number] => [a - v, a - u]), ...(tb?.drops ?? []).map(([u, v]): [number, number] => [b + u, b + v])]
@@ -302,10 +304,12 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
         drops.push([from, i + 1 < within.length ? flip(within[i].s, within[i + 1].s, true) : within[i].s])
       }
       const tall = (s: number) => kerbTall(s, drops, o.height)
+      if (budget) await budget.tick()
       if (ta && run.a >= s0 && run.a <= s1) turn(ta, (w) => tall(a - w))
       if (tb && run.b >= s0 && run.b <= s1) turn(tb, (w) => tall(b + w))
       if (run.ma?.kind === 'nose' && run.a >= s0 && run.a <= s1) tip(run.ma, station(run.a))
       if (run.mb?.kind === 'nose' && run.b >= s0 && run.b <= s1) tip(run.mb, station(run.b))
+      if (budget) await budget.tick()
       // this piece's share of it
       const from = Math.max(a, s0), to = Math.min(b, s1)
       if (to - from < 0.05) continue
