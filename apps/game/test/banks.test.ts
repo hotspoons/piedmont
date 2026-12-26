@@ -25,3 +25,15 @@ describe('bankGeometry', () => {
     expect(bankGeometry([slab()], () => 0.4, () => true)).toBeNull()
   })
 })
+
+it('leaves out the edges it is told run across', async () => {
+  const { bankGeometrySteps } = await import('../src/world/banks')
+  const { drain } = await import('../src/world/budget')
+  const THREE = await import('three')
+  const g = new THREE.PlaneGeometry(3, 10)
+  g.rotateX(-Math.PI / 2)
+  const p = g.getAttribute('position')
+  const count = (across?: (q: unknown, a: number, b: number) => boolean) => drain(bankGeometrySteps([g], () => 0.3, () => false, across))!.getIndex()!.count / 6
+  expect(count()).toBe(4)
+  expect(count((_, a, b) => Math.abs(p.getZ(a) - p.getZ(b)) < 0.02)).toBe(2)
+})

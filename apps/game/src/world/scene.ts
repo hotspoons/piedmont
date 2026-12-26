@@ -3635,7 +3635,7 @@ if (uLodOn > 0.5) {
       mesh.name = 'road:driveways'
       driveGroup.add(mesh)
       // only a STREET needs no bank against it: asked of the drives too, a drive's own flare at the kerb said
-      // "covered", and where the lawn stood over the mouth the sky showed in the cut
+      // "covered", and where the lawn stood over the mouth the sky showed in the cut. Along its sides only: never across it.
       const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz).d < -0.2 || lotCover.at(px, pz)), () => budget.tick()) // the field runs 0.4 m past a drive's own edge
       if (bank) driveGroup.add(bankMesh(bank))
     }
@@ -3716,7 +3716,7 @@ if (uLodOn > 0.5) {
       mesh.name = 'road:homes'
       mesh.receiveShadow = true
       driveGroup.add(mesh)
-      const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz, -1, true).d < -0.2 || lotCover.at(px, pz)), () => budget.tick())
+      const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz, -1, true).d < -0.2 || lotCover.at(px, pz), (g, a, b) => { const f = g.getAttribute('aFlag'); return Math.abs(f.getY(a) - f.getY(b)) < 0.02 }), () => budget.tick())
       if (bank) driveGroup.add(bankMesh(bank))
     }
     const layDrives = addDriveways

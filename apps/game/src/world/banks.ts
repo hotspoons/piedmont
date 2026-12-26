@@ -15,7 +15,7 @@ const OUT = 0.6, TUCK = 0.04, LAP = 0.12
  */
 /** Every slope in one call. */
 export const bankGeometry = (...a: Parameters<typeof bankGeometrySteps>): THREE.BufferGeometry | null => drain(bankGeometrySteps(...a))
-export function* bankGeometrySteps(surfaces: THREE.BufferGeometry[], groundAt: (x: number, z: number) => number | null, covered: (x: number, z: number) => boolean): Generator<void, THREE.BufferGeometry | null> {
+export function* bankGeometrySteps(surfaces: THREE.BufferGeometry[], groundAt: (x: number, z: number) => number | null, covered: (x: number, z: number) => boolean, /** an edge that wants none: the end of a drive */ across?: (g: THREE.BufferGeometry, a: number, b: number) => boolean): Generator<void, THREE.BufferGeometry | null> {
   const pos: number[] = [], uv: number[] = [], idx: number[] = []
   let done = 0
   for (const g of surfaces) {
@@ -33,6 +33,7 @@ export function* bankGeometrySteps(surfaces: THREE.BufferGeometry[], groundAt: (
       if (!r) continue
       if ((++done & 7) === 0) yield
       const [a, b, c] = r
+      if (across?.(g, a, b)) continue
       const ax = p.getX(a), az = p.getZ(a), bx = p.getX(b), bz = p.getZ(b), l = Math.hypot(bx - ax, bz - az)
       if (l < 1e-4) continue
       let nx = -(bz - az) / l, nz = (bx - ax) / l
