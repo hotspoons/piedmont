@@ -58,12 +58,12 @@ function value(cells: number, seed: number, x: number, y: number, z: number): nu
   return a + (face(z1) - a) * w
 }
 
-/** stretched to fill 0 to 1, as bytes */
+/** As bytes, all but the outer three in a hundred stretched over 0 to 1: the few extremes would leave the rest without contrast. */
 function bytes(v: Float32Array): Uint8Array {
-  let lo = Infinity, hi = -Infinity
-  for (const x of v) { if (x < lo) lo = x; if (x > hi) hi = x }
+  const some = Float32Array.from({ length: 4096 }, (_, i) => v[Math.floor(((i + 0.5) / 4096) * v.length)]).sort()
+  const lo = some[123], hi = some[3972]
   const out = new Uint8Array(v.length)
-  for (let i = 0; i < v.length; i++) out[i] = Math.round((255 * (v[i] - lo)) / (hi - lo || 1))
+  for (let i = 0; i < v.length; i++) out[i] = Math.min(255, Math.max(0, Math.round((255 * (v[i] - lo)) / (hi - lo || 1))))
   return out
 }
 
@@ -79,15 +79,32 @@ export function shapeNoise(n = SHAPE_N): Uint8Array {
   return bytes(v)
 }
 
-/** the small ones, for the edges */
+/**
+ * For the edges, four bytes a voxel: small lumps, and a direction to pull them in. The pull is the curl
+ * of a smooth noise, so it swirls and never bunches up: what torn cloud does as it dries out.
+ */
 export function detailNoise(n = DETAIL_N): Uint8Array {
   const a = points(3, 51), b = points(7, 67)
-  const v = new Float32Array(n ** 3)
+  const lumps = new Float32Array(n ** 3), pull = new Float32Array(n ** 3 * 3), out = new Uint8Array(n ** 3 * 4)
+  const e = 1 / n, at = (s: number, x: number, y: number, z: number) => value(4, s, x + 1, y + 1, z + 1)
   for (let z = 0, o = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++, o++) {
     const X = (x + 0.5) / n, Y = (y + 0.5) / n, Z = (z + 0.5) / n
-    v[o] = 0.65 * worley(a, 3, X, Y, Z) + 0.35 * worley(b, 7, X, Y, Z)
+    lumps[o] = 0.62 * worley(a, 3, X, Y, Z) + 0.38 * worley(b, 7, X, Y, Z)
+    const dx = (s: number) => at(s, X + e, Y, Z) - at(s, X - e, Y, Z)
+    const dy = (s: number) => at(s, X, Y + e, Z) - at(s, X, Y - e, Z)
+    const dz = (s: number) => at(s, X, Y, Z + e) - at(s, X, Y, Z - e)
+    pull[o * 3] = dy(83) - dz(82)
+    pull[o * 3 + 1] = dz(81) - dx(83)
+    pull[o * 3 + 2] = dx(82) - dy(81)
   }
-  return bytes(v)
+  const l = bytes(lumps)
+  let most = 1e-6
+  for (const v of pull) most = Math.max(most, Math.abs(v))
+  for (let o = 0; o < l.length; o++) {
+    out[o * 4] = l[o]
+    for (let c = 0; c < 3; c++) out[o * 4 + 1 + c] = Math.round(127.5 + (127.5 * pull[o * 3 + c]) / most)
+  }
+  return out
 }
 
 /**
@@ -123,8 +140,8 @@ export function cloudField(n = FIELD_N, metres = FIELD_M): Float32Array {
     const cx = hash(i, 1, 0, 7), cy = hash(i, 2, 0, 7)
     const crowd = value(7, 201, cx, cy, 0)
     if (hash(i, 3, 0, 7) > crowd * 1.5 - 0.2) continue
-    // radii from 190 m to 1300 m, falling off as a power of the size
-    const r = 200 * (1 - hash(i, 4, 0, 7) * 0.955) ** (-0.6)
+    // radii from 160 m to 1700 m, falling off as a power of the size
+    const r = 160 * (1 - hash(i, 4, 0, 7) * 0.98) ** (-0.6)
     const long = 1 + 0.5 * hash(i, 5, 0, 7), turn = Math.PI * hash(i, 6, 0, 7), c = Math.cos(turn), s = Math.sin(turn)
     const R = Math.ceil((r * long) / px), ox = Math.floor(cx * n), oy = Math.floor(cy * n)
     for (let j = -R; j <= R; j++) for (let k = -R; k <= R; k++) {

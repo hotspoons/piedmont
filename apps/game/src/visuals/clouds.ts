@@ -99,51 +99,63 @@ vec3 skyAt( vec3 d ) {
 	return mix( painted, textureLod( uTable, ( at * vec2( 47.0, 31.0 ) + 0.5 ) / vec2( 48.0, 32.0 ), 0.0 ).rgb, uTableMix );
 }
 
-// p.xz in the world, p.y metres above the ground. What stands here before the edges are cut:
-// x the heap's body, y the sheet's, z how far up the heap this is
+// p.xz in the world, p.y metres above the ground. What stands here before the edges are cut, each 0 at
+// the rim and 1 in the core, over hundreds of metres: x the heap, y the sheet, z how far up the heap
 vec3 body( vec3 p ) {
-	vec2 f = textureLod( tField, ( p.xz - uWind ) / ${FIELD_M.toFixed(1)}, 0.0 ).rg;
+	vec2 a = p.xz - uWind;
+	vec2 f = textureLod( tField, a / ${FIELD_M.toFixed(1)}, 0.0 ).rg;
 	vec3 b = vec3( 0.0 );
 	if ( uHeap.z > 0.0 && p.y > uHeap.x && p.y < uHeap.y ) {
-		// the middle of a big one stands tallest; its edge is thin and low. The base is one flat level
 		float k = ( f.x - 1.0 + uHeap.z ) / uHeap.z;
 		if ( k > 0.0 ) {
-			float tall = ( uHeap.y - uHeap.x ) * mix( 0.16, 1.0, k * sqrt( k ) );
-			float z = ( p.y - uHeap.x ) / tall;
-			b.x = min( k * 1.7, 1.0 ) * clamp( 1.0 - z * z, 0.0, 1.0 ) * smoothstep( 0.0, 60.0, p.y - uHeap.x );
-			b.z = z;
+			// the middle of a big one stands tallest, and it is several towers, each at its own height:
+			// the same map again, five times smaller
+			float tower = textureLod( tField, a * 5.0 / ${FIELD_M.toFixed(1)} + 0.37, 0.0 ).r;
+			float tall = ( uHeap.y - uHeap.x ) * mix( 0.14, 1.0, k ) * mix( 0.62, 1.0, tower );
+			float up = p.y - uHeap.x, z = up / tall;
+			// near flat underneath, round on top
+			b.x = smoothstep( 0.0, 1.0, k ) * clamp( 1.0 - z * z, 0.0, 1.0 ) * smoothstep( -10.0, 140.0, up );
+			b.z = clamp( z, 0.0, 1.0 );
 		}
 	}
 	if ( uSheet.z > 0.0 && p.y > uSheet.x && p.y < uSheet.y ) {
-		float k = ( f.y - 1.0 + uSheet.z ) / 0.3;
+		// eight oktas leave no hole, even where the map is lowest
+		float k = ( f.y - 1.0 + uSheet.z ) / mix( 0.45, 0.25, uSheet.z ) + 0.6 * smoothstep( 0.9, 1.0, uSheet.z );
 		// its floor and its roof wander by a sixth of its depth
 		float z = ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x ) + ( f.x - 0.5 ) * 0.3;
-		b.y = clamp( k, 0.0, 1.0 ) * smoothstep( 0.0, 0.35, z ) * smoothstep( 1.0, 0.7, z );
+		b.y = clamp( k, 0.0, 1.0 ) * smoothstep( 0.0, 0.45, z ) * smoothstep( 1.0, 0.65, z );
 	}
 	return b;
 }
 
-// light lost a metre. fine: with the small lumps
-float density( vec3 p, vec3 b, bool fine ) {
+// Light lost a metre. The noise does not cut a shape out of the body, it is taken FROM it, and what is
+// left is squared: a rim comes in over a hundred metres or two, from nothing, and the sky shows through it.
+// look 0 for the light's own steps, 1 with the small lumps, 2 with the smallest
+float density( vec3 p, vec3 b, int look ) {
 	vec3 q = vec3( p.x - uWind.x, p.y - uRise, p.z - uWind.y );
-	float n = textureLod( tShape, q / ${SHAPE_M.toFixed(1)}, 0.0 ).r;
-	float heap = 0.0, sheet = 0.0;
+	// high up it boils in lumps; low down and at the rim it is drawn out into rags
+	float lumpy = smoothstep( 0.05, 0.4, b.z );
+	if ( look > 0 ) q += ( textureLod( tDetail, q / ${(DETAIL_M * 4).toFixed(1)}, 0.0 ).gba * 2.0 - 1.0 ) * mix( 130.0, 60.0, lumpy );
+	float n = 1.0 - textureLod( tShape, q / ${SHAPE_M.toFixed(1)}, 0.0 ).r;
+	float m = 0.5;
+	if ( look > 0 ) {
+		m = textureLod( tDetail, q / ${DETAIL_M.toFixed(1)}, 0.0 ).r;
+		if ( look > 1 ) m = m * 0.66 + 0.34 * textureLod( tDetail, q * 4.0 / ${DETAIL_M.toFixed(1)}, 0.0 ).r;
+		m = mix( m, 1.0 - m, lumpy );
+	}
+	float s = 0.0;
 	if ( b.x > 0.0 ) {
-		float cut = mix( 0.75, 1.0, clamp( b.z * 2.0, 0.0, 1.0 ) ) * ( 1.0 - n );
-		heap = ( b.x - cut ) / ( 1.0 - cut );
+		float cut = n * mix( 0.86, 0.66, b.z ) + m * mix( 0.5, 0.42, b.z ) * ( 1.0 - b.x * 0.5 );
+		float d = clamp( ( b.x - cut ) / max( 1.0 - cut, 0.15 ), 0.0, 1.0 );
+		s += uHeap.w * d * d * ( 2.0 - d ) * mix( 0.6, 1.0, b.z );
 	}
 	if ( b.y > 0.0 ) {
-		float cut = 0.55 * ( 1.0 - n );
-		sheet = ( b.y - cut ) / ( 1.0 - cut );
+		// a sheet that covers everything is only thicker and thinner; one in pieces is torn
+		float cut = ( n * 0.6 + m * 0.2 * ( 1.0 - b.y * 0.6 ) ) * ( 1.0 - 0.7 * uSheet.z * uSheet.z );
+		float d = clamp( ( b.y - cut ) / max( 1.0 - cut, 0.15 ), 0.0, 1.0 );
+		s += uSheet.w * d;
 	}
-	if ( fine && ( heap > 0.0 || sheet > 0.0 ) ) {
-		// billows on top, wisps underneath: the same noise, turned over
-		float m = textureLod( tDetail, q / ${DETAIL_M.toFixed(1)}, 0.0 ).r;
-		float bite = mix( m, 1.0 - m, clamp( b.z * 4.0, 0.0, 1.0 ) );
-		heap -= bite * 0.4 * ( 1.0 - heap );
-		sheet -= bite * 0.12 * ( 1.0 - sheet );
-	}
-	return clamp( heap * 4.0, 0.0, 1.0 ) * uHeap.w + clamp( sheet * 2.0, 0.0, 1.0 ) * uSheet.w;
+	return s;
 }
 
 // scattering toward the eye against that of a cloud that scatters evenly (1)
@@ -179,14 +191,18 @@ void main() {
 	float t = t0 + ( t0 + 400.0 ) * grow * dither;
 
 	float cosSun = dot( d, uLightDir );
-	// the same light after one, a few and many turns inside the cloud: each time it goes deeper and
-	// forgets more of where it came from (Wrenninge). The first is the silver edge
-	vec3 turns = vec3(
-		mix( min( lobe( cosSun, 0.82 ), 14.0 ), lobe( cosSun, -0.2 ), 0.35 ) * 0.42,
-		mix( lobe( cosSun, 0.45 ), 1.0, 0.3 ) * 0.40,
-		0.34 );
+	// light turned once, and again and again inside the cloud: each time it goes deeper for the same loss
+	// and forgets more of where it came from (Wrenninge's octaves). Two lobes: water throws light on, and a
+	// little of it back
+	vec4 turns;
+	turns.x = mix( min( lobe( cosSun, 0.8 ), 12.0 ), lobe( cosSun, -0.3 ), 0.3 );
+	turns.y = mix( lobe( cosSun, 0.5 ), lobe( cosSun, -0.18 ), 0.3 ) * 0.55;
+	turns.z = mix( lobe( cosSun, 0.3 ), 1.0, 0.3 ) * 0.32;
+	turns.w = 0.2;
+	turns *= 0.5;
 	vec3 light = vec3( 0.0 );
-	float through = 1.0, sumT = 0.0, sumW = 0.0, start = -1.0;
+	float through = 1.0, sumT = 0.0, sumW = 0.0, start = -1.0, tau = 0.0;
+	int found = 0;
 	int most = uSteps + uSteps / 2;
 	for ( int i = 0; i < 200; i ++ ) {
 		if ( i >= most || t >= t1 ) break;
@@ -194,31 +210,39 @@ void main() {
 		vec3 p = uEye + d * t;
 		p.y = y0 + d.y * t + h2 * t * t;
 		vec3 b = body( p );
-		if ( b.x + b.y <= 0.0 ) { t += dt * 1.5; continue; }
+		if ( b.x + b.y <= 0.0 ) { t += dt * 1.8; continue; }
 		dt *= 0.6;
-		float s = density( p, b, t < 25000.0 );
+		float s = density( p, b, t < 5000.0 ? 2 : t < 25000.0 ? 1 : 0 );
 		if ( s > 1e-5 ) {
-			// how much cloud between here and the sun: near looks close together, the last far off
-			float tau = 0.0, u = 0.0, du = 35.0;
+			// how much cloud between here and the sun: near looks close together, the last far off. Each
+			// pixel looks at its own depths, or the few of them would show as steps. Every other sample: the
+			// one between is a few tens of metres on, in the same shade
+			if ( ( found ++ & 1 ) == 0 ) tau = 0.0;
+			float u = 0.0, du = 30.0;
 			for ( int k = 0; k < 8; k ++ ) {
-				if ( k >= uLightSteps ) break;
-				vec3 l = p + uLightDir * ( u + du * 0.5 );
+				if ( k >= uLightSteps || ( found & 1 ) == 0 || tau > 14.0 ) break;
+				vec3 l = p + uLightDir * ( u + du * dither );
 				vec3 lb = body( l );
-				if ( lb.x + lb.y > 0.0 ) tau += density( l, lb, false ) * du;
-				u += du; du *= 1.9;
+				if ( lb.x + lb.y > 0.0 ) tau += density( l, lb, 0 ) * du;
+				u += du; du *= 2.0;
 			}
-			vec3 e = exp( -tau * vec3( 1.0, 0.32, 0.075 ) );
-			// deep in, light has come round from the sides; at a thin edge it has not yet (the dark rim, "powder")
-			float powder = mix( 1.0, 1.0 - exp( -s * 120.0 - tau * 1.5 ), 0.5 * clamp( 0.6 - cosSun, 0.0, 1.0 ) );
-			float sheety = b.y > b.x ? ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x ) : clamp( ( p.y - uHeap.x ) / ( uHeap.y - uHeap.x ) * 2.0, 0.0, 1.0 );
-			vec3 c = uSun * dot( turns, e ) * powder + uSky * mix( 0.42, 1.05, sheety ) * mix( 1.0, 0.6, clamp( max( b.x, b.y ) * 1.4 - 0.25, 0.0, 1.0 ) ) + uBounce * ( 1.0 - sheety ) * 0.45;
+			vec4 e = exp( -tau * vec4( 1.0, 0.45, 0.2, 0.08 ) );
+			// light has not yet come round from the sides at a thin edge facing it (Schneider's "powder")
+			float powder = 1.0 - 0.22 * exp( -tau * 2.0 - s * 90.0 ) * clamp( 0.5 - cosSun, 0.0, 1.0 );
+			bool heaped = b.x >= b.y;
+			float up = heaped ? b.z : ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x );
+			// the sky's light comes from above and the sides and dies away inward; the ground's from below
+			float inside = clamp( s / max( heaped ? uHeap.w : uSheet.w, 1e-5 ), 0.0, 1.0 );
+			vec3 c = uSun * dot( turns, e ) * powder
+				+ uSky * mix( 0.45, 1.25, up ) * mix( 1.1, 0.5, inside )
+				+ uBounce * ( 1.0 - up ) * 0.5;
 			float keep = exp( -s * dt );
 			float w = through * ( 1.0 - keep );
 			light += c * w;
 			sumT += t * w; sumW += w;
 			if ( start < 0.0 ) start = t;
 			through *= keep;
-			if ( through < 0.01 ) { through = 0.0; break; }
+			if ( through < 0.025 ) { through = 0.0; break; }
 		}
 		t += dt;
 	}
@@ -255,15 +279,16 @@ void main() {
 	// where this texel lies among the trace's, which are off by the offset
 	vec2 among = ( gl_FragCoord.xy - uOffset - 0.5 ) * 0.5 + 0.5;
 	vec4 now = fresh ? texelFetch( tNew, min( cell, most ), 0 ) : textureLod( tNew, among / vec2( most + 1 ), 0.0 );
-	vec4 lo = now, hi = now;
+	vec4 lo = now, hi = now, mean = vec4( 0.0 );
 	float far = 0.0, farW = 0.0;
 	for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) {
 		ivec2 c = clamp( cell + ivec2( i, j ), ivec2( 0 ), most );
 		vec4 v = texelFetch( tNew, c, 0 );
-		lo = min( lo, v ); hi = max( hi, v );
+		lo = min( lo, v ); hi = max( hi, v ); mean += v / 9.0;
 		far += texelFetch( tFar, c, 0 ).r * v.a; farW += v.a;
 	}
-	gl_FragColor = now;
+	// nothing to build on, at a cut or where the frame's edge has just uncovered sky: soft before speckled
+	gl_FragColor = mean;
 	if ( uKeep < 0.5 ) return;
 	vec3 d = normalize( uTurn * vec3( ( uv * 2.0 - 1.0 ) * uLens, -1.0 ) );
 	vec3 p = uEye + d * ( farW > 1e-3 ? far / farW * 1000.0 : 20000.0 );
@@ -273,7 +298,7 @@ void main() {
 	if ( clip.w <= 0.0 || was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 ) return;
 	vec4 room = ( hi - lo ) * 0.35 + 0.004;
 	vec4 old = clamp( textureLod( tOld, was, 0.0 ), lo - room, hi + room );
-	gl_FragColor = mix( old, now, fresh ? 0.22 : 0.03 );
+	gl_FragColor = mix( old, now, fresh ? 0.12 : 0.02 );
 }
 `
 
@@ -312,7 +337,9 @@ void main() {
 	vec2 stands = textureLod( tFar, vUv, 0.0 ).rg * 1000.0;
 	// light dies away evenly from where the cloud starts, and does it over (mean - start)
 	float part = 1.0 - exp( -max( dist - stands.y, 0.0 ) / max( stands.x - stands.y, 5.0 ) );
-	gl_FragColor.rgb = base.rgb * ( 1.0 - cloud.a * part ) + cloud.rgb * part;
+	float clear = 1.0 - cloud.a * part;
+	// the mirrors come after this and go by the alpha (gloss.ts, streamMirror.ts): cloud hides them as well
+	gl_FragColor = vec4( base.rgb * clear + cloud.rgb * part, 1.0 + ( base.a - 1.0 ) * clear );
 }
 `
 
@@ -351,7 +378,7 @@ export class Clouds {
     uSun: { value: new THREE.Color(1, 1, 1) },
     uSky: { value: new THREE.Color(0.3, 0.3, 0.3) },
     uBounce: { value: new THREE.Color(0.1, 0.1, 0.1) },
-    uAirKm: { value: 38 },
+    uAirKm: { value: 26 },
     // the resolve's
     tNew: { value: null as THREE.Texture | null },
     tFar: { value: null as THREE.Texture | null },
@@ -411,17 +438,17 @@ export class Clouds {
     if (this.worker || this.ready) return
     this.worker = new Worker(new URL('../weather/noise.worker.ts', import.meta.url), { type: 'module' })
     this.worker.onmessage = (e: MessageEvent<{ field: Float32Array; detail: Uint8Array<ArrayBuffer>; shape: Uint8Array<ArrayBuffer> }>) => {
-      const block = (data: Uint8Array<ArrayBuffer>, n: number) => {
+      const block = (data: Uint8Array<ArrayBuffer>, n: number, format: THREE.PixelFormat) => {
         const t = new THREE.Data3DTexture(data, n, n, n)
-        t.format = THREE.RedFormat
+        t.format = format
         t.minFilter = t.magFilter = THREE.LinearFilter
         t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping
         t.unpackAlignment = 1
         t.needsUpdate = true
         return t
       }
-      this.u.tShape.value = block(e.data.shape, SHAPE_N)
-      this.u.tDetail.value = block(e.data.detail, DETAIL_N)
+      this.u.tShape.value = block(e.data.shape, SHAPE_N, THREE.RedFormat)
+      this.u.tDetail.value = block(e.data.detail, DETAIL_N, THREE.RGBAFormat)
       const field = new THREE.DataTexture(Uint16Array.from(e.data.field, THREE.DataUtils.toHalfFloat), FIELD_N, FIELD_N, THREE.RGFormat, THREE.HalfFloatType)
       field.minFilter = field.magFilter = THREE.LinearFilter
       field.wrapS = field.wrapT = THREE.RepeatWrapping

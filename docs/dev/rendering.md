@@ -63,8 +63,14 @@ look = style(weather(siteLook(season)))
   never touches (walls, roofs, water, paint) and how much of the air photo survives.
 
 The sky (`visuals/sky.ts`) is a camera-following dome drawn first without depth: gradient, haze,
-sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real star catalogue
+sun disc, and a flat deck of cumulus for `CLOUDS 0` and the painted styles. At night `visuals/celestial.ts` turns the real star catalogue
 (`pipelines/sky`) and the Milky Way for the observer's place and time.
+
+**Clouds** (`visuals/clouds.ts`) are marched from the weather's state (`src/weather/`), at a quarter of the frame
+and built up over frames, then laid over the dome inside the scene, after what is solid. Linear, in the dome's
+units, with no tone mapping of their own. Among them, `CloudVeilPass` hides the ground. Only the player's camera
+sees them: mirrors, probes and the environment map do not yet. The design, the data sources and what is left:
+[specs/WEATHER.md](specs/WEATHER.md).
 
 ## Materials worth knowing
 

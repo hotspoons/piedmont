@@ -27,7 +27,7 @@ describe('the clouds’ noise', () => {
   it('tiles, and one wind offset wraps all three', () => {
     const n = 32, s = shapeNoise(n), d = detailNoise(n), f = cloudField(128)
     expect(seam((i, j) => s[(5 * n + j) * n + i], n)).toBeLessThan(2)
-    expect(seam((i, j) => d[(5 * n + j) * n + i], n)).toBeLessThan(2)
+    expect(seam((i, j) => d[((5 * n + j) * n + i) * 4], n)).toBeLessThan(2)
     expect(seam((i, j) => f[(j * 128 + i) * 2], 128)).toBeLessThan(2)
     expect(FIELD_M % SHAPE_M).toBe(0)
     expect(SHAPE_M % DETAIL_M).toBe(0)

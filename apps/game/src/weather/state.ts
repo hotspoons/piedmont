@@ -14,7 +14,7 @@ export interface CloudLayer {
   base: number
   /** the tallest of it, metres above the ground */
   top: number
-  /** light lost a metre inside it, 1/m: 0.02 a thin stratus, 0.06 a hard cumulus */
+  /** light lost a metre inside it, 1/m: 0.02 a thin stratus, 0.04 the heart of a cumulus */
   extinction: number
 }
 
@@ -52,16 +52,16 @@ const grey = { temperature: 12, dewPoint: 10 }
 export const TRIAL_SKIES: Air[] = [
   {
     ...fair, pressure: 1018, windSpeed: 7, windFrom: 270,
-    layers: [{ kind: 'cumulus', cover: 0.34, base: condensationHeight(fair.temperature, fair.dewPoint), top: 2500, extinction: 0.05 }],
+    layers: [{ kind: 'cumulus', cover: 0.34, base: condensationHeight(fair.temperature, fair.dewPoint), top: 2500, extinction: 0.034 }],
   },
   {
     ...grey, pressure: 1009, windSpeed: 6, windFrom: 80,
-    layers: [{ kind: 'stratus', cover: 0.97, base: condensationHeight(grey.temperature, grey.dewPoint) + 150, top: 850, extinction: 0.025 }],
+    layers: [{ kind: 'stratus', cover: 1, base: condensationHeight(grey.temperature, grey.dewPoint) + 150, top: 850, extinction: 0.025 }],
   },
   {
     ...fair, pressure: 1014, windSpeed: 7, windFrom: 230,
     layers: [
-      { kind: 'cumulus', cover: 0.3, base: condensationHeight(fair.temperature, fair.dewPoint), top: 2300, extinction: 0.05 },
+      { kind: 'cumulus', cover: 0.3, base: condensationHeight(fair.temperature, fair.dewPoint), top: 2300, extinction: 0.034 },
       { kind: 'stratus', cover: 0.45, base: 2700, top: 3000, extinction: 0.02 },
     ],
   },
