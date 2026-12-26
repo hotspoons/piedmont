@@ -22,6 +22,7 @@
 // There is not one texture in it, so it costs a phone no memory. What it needs per vertex:
 //   fwall  = metres along the wall, the wall's width, the building's height, its base height
 //   fstyle = kind (-1: none), the building's seed, ground floor height, storey height
+import { glassF0, glassUniforms, markGloss } from './gloss'
 import { PANE_FRAME_VERT, ROOM_GLSL, windowUniforms } from './windows'
 
 export const facadeProcUniforms = {
@@ -436,6 +437,7 @@ export function injectFacadeProc(shader: Shader) {
   shader.uniforms.uWindowLitShare = windowUniforms.uWindowLitShare
   shader.uniforms.uWindowGain = windowUniforms.uWindowGain
   shader.uniforms.uWindowRooms = windowUniforms.uWindowRooms
+  shader.uniforms.uGlassF0 = glassUniforms.uGlassF0
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`)
@@ -447,6 +449,8 @@ export function injectFacadeProc(shader: Shader) {
     .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${FRAG_METAL}`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FRAG_NORMAL}`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${FRAG_EMIT}`)
+    .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${glassF0('fpGlass')}`)
+  markGloss(shader, 'fpGlass')
 }
 
 /** The same over walls that already wear a photographed material: no drawn bricks on top of real ones. */

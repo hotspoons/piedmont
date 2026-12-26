@@ -148,6 +148,8 @@ export interface GameSettingsData {
   detail: Detail | 'auto'
   /** Display ▸ Puddles: standing water in the streets in any weather, not only while they dry */
   puddles?: boolean
+  /** the street in every window, pool and door (visuals/ssr.ts), or the sky alone; auto goes by the detail level */
+  reflections?: 'auto' | 'full' | 'simple'
 }
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
@@ -179,6 +181,7 @@ export const DEFAULT_SETTINGS: GameSettingsData = {
   mapHeading: false,
   detail: 'auto',
   puddles: false,
+  reflections: 'auto',
 }
 
 export class GameSettings extends SettingsStore<GameSettingsData> {

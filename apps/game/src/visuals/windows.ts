@@ -16,6 +16,8 @@
 //     mask rather than geometry: a grid of lit cells over the glass at night, no parallax
 // Nothing here is WebGPU: GLSL hooked into MeshStandardMaterial through the chunk includes.
 
+import { glassF0, glassUniforms, markGloss } from './gloss'
+
 /** shared: 0 by day, 1 at night (main.ts applySky), the lit share and the gain the knobs set */
 export const windowUniforms = {
   uWindowNight: { value: 0 },
@@ -40,6 +42,7 @@ uniform float uWindowNight;
 uniform float uWindowLitShare;
 uniform float uWindowGain;
 uniform float uWindowRooms;
+uniform float uGlassF0;
 float winHash(float n) { return fract(sin(n * 12.9898 + 78.233) * 43758.5453); }
 float winHash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 #endif
@@ -304,6 +307,7 @@ export function injectWindowRooms(shader: { vertexShader: string; fragmentShader
   shader.uniforms.uWindowLitShare = windowUniforms.uWindowLitShare
   shader.uniforms.uWindowGain = windowUniforms.uWindowGain
   shader.uniforms.uWindowRooms = windowUniforms.uWindowRooms
+  shader.uniforms.uGlassF0 = glassUniforms.uGlassF0
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`)
@@ -313,6 +317,8 @@ export function injectWindowRooms(shader: { vertexShader: string; fragmentShader
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${FRAG_ROUGH}`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nif (winKind > 2) normal = normalize(normal + vPaneT * joN.x + vPaneB * joN.y);`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${FRAG_EMIT}`)
+    .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${glassF0('winIsPane')}`)
+  markGloss(shader, 'winIsPane')
 }
 
 /**
@@ -333,5 +339,5 @@ vec3 facadeWindowLight(vec2 uvMetres, float glass, float seed) {
 }
 `
 export function facadeLitUniforms(): Record<string, { value: unknown }> {
-  return { uWindowNight: windowUniforms.uWindowNight, uWindowLitShare: windowUniforms.uWindowLitShare, uWindowGain: windowUniforms.uWindowGain, uWindowRooms: windowUniforms.uWindowRooms }
+  return { uWindowNight: windowUniforms.uWindowNight, uWindowLitShare: windowUniforms.uWindowLitShare, uWindowGain: windowUniforms.uWindowGain, uWindowRooms: windowUniforms.uWindowRooms, uGlassF0: glassUniforms.uGlassF0 }
 }

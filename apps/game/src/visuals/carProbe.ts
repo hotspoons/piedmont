@@ -19,6 +19,7 @@
 // near world is clipped by `CAR_PROBE_FAR` and the default — like every knob here — is off.
 import * as THREE from 'three'
 import * as T from '../tuning'
+import type { ProbeSet } from './probeset'
 
 /** the cube the car shaders sample; null until the first capture (three binds its own empty cube) */
 export const carProbeCube = { value: null as THREE.Texture | null }
@@ -33,19 +34,43 @@ export const carProbeReach = { value: 60 }
 /** where the live probe was captured, world space; the shader fades against it */
 export const carProbeOrigin = { value: new THREE.Vector3() }
 
+/** how far off the street is taken to stand (m), for a lookup from somewhere else than the capture */
+export const carProbeProxy = { value: 25 }
+/**
+ * A cube says what is seen in a direction from ONE point. For a surface standing elsewhere, the thing
+ * its ray meets is taken to be `proxy` metres on, and the cube is asked about that point. It is what
+ * makes a facade slide along the paint between two captures, and what puts the street in the right
+ * place in a window that is not at the car.
+ */
+export const CAR_PROBE_LOOKUP = /* glsl */ `
+vec3 probeDir(vec3 at, vec3 ray, vec3 origin, float proxy) {
+  vec3 off = at - origin;
+  return ray * (proxy + length(off)) + off;
+}
+`
+
 let cubeRT: THREE.WebGLCubeRenderTarget | null = null
+/** the one being drawn while `cubeRT` is being looked at: a refresh is spread over frames, and nobody sees half of one */
+let backRT: THREE.WebGLCubeRenderTarget | null = null
 let cubeCam: THREE.CubeCamera | null = null
 /** what the current cube was built for, so a knob change rebuilds */
 let built = { res: 0, far: 0 }
+/** where `cubeRT` was taken, and where the one under way is being */
 const origin = new THREE.Vector3()
 let capturedAt = 0
 let primed = false
+/** ticks since the last face */
+let rest = 0
 /** the face a spread refresh renders next, 0…5; -1 when no refresh is in progress */
 let nextFace = -1
+/** what the captures cost, for a probe of the frame: draw calls and triangles of the last face, faces drawn so far */
+export const carProbeStats = { calls: 0, triangles: 0, faces: 0, ms: 0 }
 
 function disposeTargets() {
   cubeRT?.dispose()
   cubeRT = null
+  backRT?.dispose()
+  backRT = null
   cubeCam = null
   carProbeCube.value = null
   carProbeOn.value = 0
@@ -58,53 +83,36 @@ function ensureTargets(renderer: THREE.WebGLRenderer, res: number, far: number) 
   if (cubeRT && built.res === res && built.far === far) return
   disposeTargets()
   const face = Math.max(8, Math.min(Math.round(res), renderer.capabilities.maxTextureSize))
-  cubeRT = new THREE.WebGLCubeRenderTarget(face, {
-    type: THREE.HalfFloatType,
-    depthBuffer: true,
-    minFilter: THREE.LinearFilter,
-    magFilter: THREE.LinearFilter,
-    generateMipmaps: false,
-  })
-  cubeRT.texture.colorSpace = THREE.NoColorSpace
+  const make = () => {
+    const t = new THREE.WebGLCubeRenderTarget(face, {
+      type: THREE.HalfFloatType,
+      depthBuffer: true,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      generateMipmaps: false,
+    })
+    t.texture.colorSpace = THREE.NoColorSpace
+    return t
+  }
+  cubeRT = make()
+  backRT = make()
   cubeCam = new THREE.CubeCamera(0.5, Math.max(20, far), cubeRT)
   built = { res, far }
 }
 
-/** Six scene renders from the car, into the cube the paint samples. */
-function capture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: THREE.Object3D | null, at: THREE.Vector3, lift: number) {
-  if (!cubeCam || !cubeRT) return
-  const wasVisible = hide?.visible ?? false
-  if (hide) hide.visible = false
-  // shadows do not change between the six faces, and neither is the frame in XR
-  const prevShadow = renderer.shadowMap.autoUpdate
-  const prevXR = renderer.xr.enabled
-  renderer.shadowMap.autoUpdate = false
-  renderer.xr.enabled = false
-
-  cubeCam.position.set(at.x, at.y + lift, at.z)
-  cubeCam.updateMatrixWorld(true)
-  cubeCam.update(renderer, scene)
-
-  renderer.shadowMap.autoUpdate = prevShadow
-  renderer.xr.enabled = prevXR
-  if (hide) hide.visible = wasVisible
-
-  carProbeCube.value = cubeRT.texture
-  origin.copy(cubeCam.position)
-  carProbeOrigin.value.copy(origin)
-  capturedAt = performance.now()
-  primed = true
-}
-
 /**
- * Render faces `from`…`to - 1` of the cube from where the cube camera already stands — what
+ * Render faces `from`…`to - 1` of the back cube from where the cube camera already stands — what
  * `CubeCamera.update` does for all six, one face at a time (three 0.185: the target and face, the
- * mip level, XR off, the reversed-depth clear). The car and the shadow map are held as in `capture`.
+ * mip level, XR off, the reversed-depth clear). `hide` is the car itself; `set` is what else a
+ * reflection does without (probeset.ts).
  */
-function captureFaces(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: THREE.Object3D | null, from: number, to: number) {
-  if (!cubeCam || !cubeRT) return
+function captureFaces(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: THREE.Object3D | null, set: ProbeSet, from: number, to: number) {
+  if (!cubeCam || !backRT) return
+  const t0 = performance.now()
   const wasVisible = hide?.visible ?? false
   if (hide) hide.visible = false
+  set.enter()
+  // shadows do not change between the six faces, and neither is the frame in XR
   const prevShadow = renderer.shadowMap.autoUpdate
   const prevXR = renderer.xr.enabled
   renderer.shadowMap.autoUpdate = false
@@ -119,25 +127,50 @@ function captureFaces(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: T
   const reversed = renderer.state.buffers.depth.getReversed()
   const cams = cubeCam.children as THREE.Camera[]
   for (let i = from; i < Math.min(6, to); i++) {
-    renderer.setRenderTarget(cubeRT, i, cubeCam.activeMipmapLevel)
+    const calls = renderer.info.render.calls, tris = renderer.info.render.triangles
+    renderer.setRenderTarget(backRT, i, cubeCam.activeMipmapLevel)
     if (reversed && renderer.autoClear === false) renderer.clearDepth()
     renderer.render(scene, cams[i])
+    carProbeStats.calls = renderer.info.render.calls - (renderer.info.autoReset ? 0 : calls)
+    carProbeStats.triangles = renderer.info.render.triangles - (renderer.info.autoReset ? 0 : tris)
+    carProbeStats.faces++
   }
   renderer.setRenderTarget(target, face, mip)
   renderer.shadowMap.autoUpdate = prevShadow
   renderer.xr.enabled = prevXR
+  set.leave()
   if (hide) hide.visible = wasVisible
-  cubeRT.texture.needsPMREMUpdate = true
+  carProbeStats.ms = performance.now() - t0
+}
+
+/** the back cube is whole: it is the one the world looks at now */
+function show() {
+  if (!cubeCam || !backRT) return
+  const done = backRT
+  backRT = cubeRT
+  cubeRT = done
+  carProbeCube.value = done.texture
+  carProbeOrigin.value.copy(cubeCam.position)
+  carProbeOn.value = 1
+  capturedAt = performance.now()
+  primed = true
+  nextFace = -1
 }
 
 /**
  * Capture or refresh the car probe at most once a frame. Call before the main render with the car's
  * world position and the car object to keep out of its own reflection. Free while `CAR_PROBES` is 0.
+ *
+ * SPREAD THE REFRESH. A capture is six scene renders — 48 ms in one frame on the DC Beltway, every
+ * CAR_PROBE_REFRESH, the rhythmic spike in Rich's frame graph (2026-10-08). So a refresh renders
+ * CAR_PROBE_SPREAD faces a frame from one fixed point, into a cube nobody is looking at yet, and is
+ * shown when it is whole. Only the FIRST capture and a teleport are done at once.
  */
-export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D | null) {
+export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D | null, set: ProbeSet, root: THREE.Object3D, groundAt: (x: number, z: number) => number | null, refresh = T.CAR_PROBE_REFRESH) {
   const mode = Math.round(T.CAR_PROBES)
   carProbeBlend.value = Math.max(0, Math.min(1, T.CAR_PROBE_BLEND))
   carProbeReach.value = Math.max(1, T.CAR_PROBE_REACH)
+  carProbeProxy.value = Math.max(1, T.CAR_PROBE_PROXY)
   if (mode <= 0) {
     carProbeOn.value = 0
     if (cubeRT) disposeTargets()
@@ -145,41 +178,29 @@ export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   }
   const far = Math.max(20, T.CAR_PROBE_FAR)
   ensureTargets(renderer, Math.max(8, Math.round(T.CAR_PROBE_RES)), far)
-  carProbeOn.value = 1
   // A teleport — a level rebuild, a respawn — must re-anchor whatever mode we are in, or every car
   // would reflect a place it is no longer at. Distance from the last capture is that signal.
-  let due = !primed || origin.distanceTo(at) > far
+  const jumped = !primed || origin.distanceTo(at) > far
+  let due = jumped
   if (mode === 1) {
-    const refreshMs = T.CAR_PROBE_REFRESH > 0 ? T.CAR_PROBE_REFRESH * 1000 : Infinity
+    const refreshMs = refresh > 0 ? refresh * 1000 : Infinity
     const move = T.CAR_PROBE_MOVE > 0 ? T.CAR_PROBE_MOVE : Infinity
     due = due || performance.now() - capturedAt >= refreshMs || origin.distanceTo(at) >= move
   }
-  /*
-   * SPREAD THE REFRESH. A capture is six scene renders — 48 ms in one frame on the DC Beltway, every
-   * CAR_PROBE_REFRESH, the rhythmic spike in Rich's frame graph (2026-10-08). A timed or moved
-   * refresh now renders CAR_PROBE_SPREAD faces a frame from one fixed point, so the cube is redone
-   * over six frames at ~8 ms each. The FIRST capture and a teleport are still whole, so the paint
-   * never shows a cube from somewhere else.
-   */
-  const perFrame = Math.max(1, Math.min(6, Math.round(T.CAR_PROBE_SPREAD)))
-  if (nextFace >= 0 && primed && origin.distanceTo(at) <= far) {
-    captureFaces(renderer, scene, hide, nextFace, nextFace + perFrame)
-    nextFace += perFrame
-    if (nextFace >= 6) { nextFace = -1; capturedAt = performance.now() }
-    return
+  if (nextFace < 0 || jumped) {
+    if (!due) return
+    // the camera stands where the car is now, for all six faces
+    origin.set(at.x, at.y + T.CAR_PROBE_LIFT, at.z)
+    cubeCam!.position.copy(origin)
+    cubeCam!.updateMatrixWorld(true)
+    nextFace = 0
+    set.gather(root, origin, T.CAR_PROBE_NEAR, far, groundAt)
   }
-  if (!due) return
-  if (!primed || origin.distanceTo(at) > far || perFrame >= 6) {
-    nextFace = -1
-    capture(renderer, scene, hide, at, T.CAR_PROBE_LIFT)
-    return
-  }
-  // begin a spread refresh: the camera stands where the car is now for all six faces
-  cubeCam!.position.set(at.x, at.y + T.CAR_PROBE_LIFT, at.z)
-  cubeCam!.updateMatrixWorld(true)
-  origin.copy(cubeCam!.position)
-  carProbeOrigin.value.copy(origin)
-  captureFaces(renderer, scene, hide, 0, perFrame)
-  nextFace = perFrame >= 6 ? -1 : perFrame
-  if (nextFace < 0) capturedAt = performance.now()
+  // a face is a few milliseconds of GPU: every other frame, unless there is nothing to show yet
+  if (!jumped && ++rest < Math.round(T.CAR_PROBE_EVERY)) return
+  rest = 0
+  const perFrame = jumped ? 6 : Math.max(1, Math.min(6, Math.round(T.CAR_PROBE_SPREAD)))
+  captureFaces(renderer, scene, hide, set, nextFace, nextFace + perFrame)
+  nextFace += perFrame
+  if (nextFace >= 6) show()
 }

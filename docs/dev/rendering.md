@@ -94,14 +94,26 @@ sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real 
   car is solid. Moving traffic goes round them (`game/traffic/drivers.ts`), and one that is rammed, shot or blown up becomes a car (`game/traffic/loosecars.ts`).
 - **The ground underfoot** (`nearGround` in `world/scene.ts`): within ~200 m the air photo only says
   what the ground is; the turf texture says what it looks like.
-- **Puddles and their reflections** (`visuals/puddles.ts`, `visuals/ssr.ts`): a procedural
-  field of standing water in every pavement material — `PUDDLES` is the dry-day amount, the
-  weather raises it — mirror-smooth inside a pool with the water's Fresnel on metalness, so the
-  sky dome reflects at a grazing angle. The screen-space pass then marches the frame's depth from
-  every reflective pavement pixel (a half-res mask of the pavement alone, layer 5) and adds what
-  it hits: the cars, lamps and buildings standing in the pools. It lives in the composer after
-  the `RenderPass`, so the composer is built whenever `SSR` is on, multisampled under MSAA; under
-  the log-depth fallback it stands down (it reads depth through `perspectiveDepthToViewZ`).
+- **Puddles** (`visuals/puddles.ts`): a procedural field of standing water in every pavement
+  material. `PUDDLES` is the dry-day amount, Display ▸ "Puddles all the time" raises it, and so does
+  the weather. Mirror-smooth inside a pool, with the water's Fresnel on metalness.
+- **Reflections** (`visuals/gloss.ts`, `visuals/ssr.ts`, `visuals/carProbe.ts`, `visuals/probeset.ts`;
+  the idea is mrdoob's slop-newyork, MIT). Display ▸ Reflections: `full`, `simple` (the sky alone), or
+  `auto`, which is full on Detail high and ultra.
+  - *Which pixels.* A flat glossy material opts in with `markGloss(shader, mask)` and writes
+    1 + its reflectance into the frame's alpha. No second drawing of the scene, no extra attachment.
+    Windows, procedural and photographed facades and the pavement do; curved things do not, because
+    the pass takes the normal from the depth.
+  - *What they show.* A half-resolution march through the depth finds what is on screen. What is not
+    comes from the live cube at the car, looked up from where the surface stands
+    (`CAR_PROBE_LOOKUP`), out to `SSR_PROBE_REACH`. The pass writes the difference from the sky the
+    material was lit with, so nothing is counted twice; that sky is taken without
+    `environmentIntensity`, which is more light than the sky has.
+  - *The cube.* Drawn a face every `CAR_PROBE_EVERY` frames into a spare, and shown when whole.
+    `ProbeSet` leaves out what a reflection cannot show: the ground (a coarse sheet stands in), the
+    horizon, the grass, the street kit, and parked cars past `CAR_PROBE_NEAR`. 3.8 million triangles a
+    face became about one. Car paint samples the same cube with the same lookup.
+  - Under the log-depth fallback the pass stands down.
 - **Trees and grass:** see [flora.md](flora.md).
 - **Splats** (`visuals/splats.ts`): a gaussworks capture placed where it was shot and streamed by
   locality, with a seam that hands over between splat and bake.

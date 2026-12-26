@@ -16,7 +16,7 @@
 // so the map stays linear and the receivers' shadow coordinates match it.
 import * as THREE from 'three'
 import * as T from '../tuning'
-import { carProbeBlend, carProbeCube, carProbeGain, carProbeOn, carProbeOrigin, carProbeReach } from './carProbe'
+import { CAR_PROBE_LOOKUP, carProbeBlend, carProbeCube, carProbeGain, carProbeOn, carProbeOrigin, carProbeReach, carProbeProxy } from './carProbe'
 import type { VehicleFinish } from '../game/vehicle/vehicles'
 
 /** shared so a knob moves every material that compiled with it, without a rebuild */
@@ -242,7 +242,8 @@ const CAR_PROBE = /* glsl */ `
     float cpBase = mix(0.04, 1.0, clamp(metalness, 0.0, 1.0));
     float cpFres = cpBase + (1.0 - cpBase) * pow(1.0 - cpNdv, 5.0);
     vec3 cpW = transformDirectionByInverseViewMatrix(reflect(-cpV, cpN), viewMatrix);
-    vec3 cpCol = textureCube(uCarProbe, cpW).rgb;
+    // from where this bit of paint IS, not where the cube was taken: between captures the street still slides
+    vec3 cpCol = textureCube(uCarProbe, probeDir(vCarWorld, cpW, uCarProbeOrigin, uCarProbeProxy)).rgb;
     float cpFade = 1.0 - smoothstep(uCarProbeReach * 0.5, uCarProbeReach, distance(vCarWorld, uCarProbeOrigin));
     gl_FragColor.rgb = mix(gl_FragColor.rgb, cpCol, clamp(uCarProbeBlend * cpFres * cpFade * uCarProbeGain, 0.0, 1.0));
   }
@@ -258,10 +259,11 @@ export function injectCarProbe(shader: { vertexShader: string; fragmentShader: s
   shader.uniforms.uCarProbeGain = carProbeGain
   shader.uniforms.uCarProbeReach = carProbeReach
   shader.uniforms.uCarProbeOrigin = carProbeOrigin
+  shader.uniforms.uCarProbeProxy = carProbeProxy
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vCarWorld;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCarWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;')
-  const decl = 'uniform samplerCube uCarProbe;\nuniform float uCarProbeOn;\nuniform float uCarProbeBlend;\nuniform float uCarProbeGain;\nuniform float uCarProbeReach;\nuniform vec3 uCarProbeOrigin;\nvarying vec3 vCarWorld;\n'
+  const decl = 'uniform samplerCube uCarProbe;\nuniform float uCarProbeOn;\nuniform float uCarProbeBlend;\nuniform float uCarProbeGain;\nuniform float uCarProbeReach;\nuniform vec3 uCarProbeOrigin;\nuniform float uCarProbeProxy;\nvarying vec3 vCarWorld;\n' + CAR_PROBE_LOOKUP
   shader.fragmentShader = shader.fragmentShader.includes('#include <common>')
     ? shader.fragmentShader.replace('#include <common>', `#include <common>\n${decl}`)
     : decl + shader.fragmentShader

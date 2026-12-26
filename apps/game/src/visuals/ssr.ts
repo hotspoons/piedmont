@@ -1,36 +1,33 @@
-// Screen-space reflections for the wet road: what the puddles mirror.
+// Reflections of the street in everything flat that shines: windows, shopfronts, towers, puddles.
 //
-// The environment map gives a pool the sky. What makes slop-newyork's streets read (mrdoob,
-// js/main.js: a half-resolution SSRNode over an MRT G-buffer) is that the pools also mirror the
-// cars, the lamps and the buildings standing in them, and that is a screen-space pass: for every
-// pixel of pavement that can reflect, a ray is walked from the pavement, off its normal, through
-// the depth buffer of the frame just drawn, and whatever it hits is what the pool shows.
+// The environment map gives every one of them the sky, and the sky alone, whatever is standing in
+// front of them. slop-newyork (mrdoob, MIT, js/main.js) is where this comes from: its materials say
+// how much of a mirror each pixel is, and one screen-space pass walks a ray off it through the depth
+// buffer and shows what it meets. Here the materials say it in the frame's alpha (gloss.ts), so there
+// is no second drawing of the scene and no extra attachment.
 //
-// THREE PASSES, after the scene is drawn and before anti-aliasing (main.ts, the composer):
-//   1. the mask: the pavement meshes alone (layer SSR_LAYER, the scene's override material), at
-//      half resolution, writing how reflective each pixel is (puddles.ts: the same field the road
-//      shader darkens by), the roughness under the water and the view-space depth
-//   2. the march: a full-screen pass at the same half resolution, reading the frame's colour and
-//      depth, off a level surface (standing water is), so no normal buffer is drawn. A hit is
-//      refined by bisection
-//   3. the composite: the reflection added to the frame where the mask says so, faded by the
-//      roughness, and only where the mask's depth agrees with the frame's (a car standing on the
-//      road is drawn over the road, not reflected through)
+// WHAT IS NOT ON SCREEN. A ray that leaves the frame has nothing to hit, and in a street that is most
+// of them: the window beside the car looks back at the car, the pool at its nose looks up at a
+// cornice above the frame. slop-newyork shows nothing there. This falls back to the live cube the
+// car's paint uses (carProbe.ts), looked up from where the surface stands rather than from where the
+// cube was taken, and past its reach to the sky the material already had.
 //
-// WebGL2, GLSL, three's classic materials — nothing here needs WebGPU. The depth is the reversed
-// float buffer the renderer already keeps (engine/render/depth.ts); `perspectiveDepthToViewZ`
-// linearises either convention, and the logarithmic fallback is the one depth this pass cannot
-// read, so it stands down there.
+//   1. march       half resolution: the normal from the depth, the ray, a bisected hit. It writes the
+//                  DIFFERENCE between what the surface should mirror and the sky it was lit with
+//   2. composite   full resolution: that difference times the pixel's own reflectance, on top of the
+//                  frame. A window's bars, the edge of a pool and a car in front are all as sharp as
+//                  the frame, because the reflectance is the frame's
+//
+// WebGL2, GLSL, three's classic materials. The depth is the reversed float buffer the renderer already
+// keeps (engine/render/depth.ts); `perspectiveDepthToViewZ` linearises either convention, and the
+// logarithmic fallback is the one depth this cannot read, so it stands down there.
 
 import * as THREE from 'three'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
-import { puddleMaskMaterial } from './puddles'
-
-/** the layer the pavement meshes are on, so the mask pass draws them and nothing else */
-export const SSR_LAYER = 5
+import { CAR_PROBE_LOOKUP, carProbeCube, carProbeOn, carProbeOrigin, carProbeProxy } from './carProbe'
 
 export interface SSRSettings {
-  /** 0 … 1 of the frame's resolution the passes run at */
+  /** 0 … 1 of the frame's resolution the march runs at */
   scale: number
   /** coarse march steps */
   steps: number
@@ -40,58 +37,93 @@ export interface SSRSettings {
   thickness: number
   /** multiplier on the reflection */
   intensity: number
+  /** metres from the cube's centre at which a surface stops believing it */
+  probeReach: number
 }
 
-const MARCH_FRAG = /* glsl */ `
+const LENS = /* glsl */ `
 #include <packing>
+precision highp sampler2D;
 uniform sampler2D tColor;
-uniform sampler2D tDepth;
-uniform sampler2D tMask;
-uniform vec3 uUp;          // straight up, in view space
-uniform vec2 uProj;        // projectionMatrix[0][0], [1][1]
+uniform highp sampler2D tDepth;
 uniform float uNear;
 uniform float uFar;
-uniform vec2 uResolution;  // of this pass
+varying vec2 vUv;
+float viewZAt(vec2 uv) { return perspectiveDepthToViewZ(texture2D(tDepth, uv).x, uNear, uFar); }
+`
+
+const MARCH_FRAG = /* glsl */ `
+${LENS}
+#include <cube_uv_reflection_fragment>
+${CAR_PROBE_LOOKUP}
+uniform vec3 uUp;          // straight up, in view space
+uniform vec2 uProj;        // projectionMatrix[0][0], [1][1]
+uniform vec2 uPixel;       // one of the frame's pixels
+uniform mat4 uCamWorld;
 uniform float uMaxDist;
 uniform float uThickness;
 uniform int uSteps;
 uniform float uTime;
-varying vec2 vUv;
+uniform sampler2D tSky;
+uniform float uSkyGain;
+uniform samplerCube tProbe;
+uniform float uProbeOn;
+uniform float uProbeReach;
+uniform float uProbeProxy;
+uniform vec3 uProbeOrigin;
 
-float viewZAt(vec2 uv) {
-  return perspectiveDepthToViewZ(texture2D(tDepth, uv).x, uNear, uFar);
-}
-vec3 viewPosAt(vec2 uv, float z) {
+vec3 viewPosAt(vec2 uv) {
+  float z = viewZAt(uv);
   vec2 ndc = uv * 2.0 - 1.0;
   return vec3(ndc.x * -z / uProj.x, ndc.y * -z / uProj.y, z);
 }
-vec2 project(vec3 p) {
-  return vec2(uProj.x * p.x / -p.z, uProj.y * p.y / -p.z) * 0.5 + 0.5;
-}
+vec2 project(vec3 p) { return vec2(uProj.x * p.x / -p.z, uProj.y * p.y / -p.z) * 0.5 + 0.5; }
 // interleaved gradient noise: a per-pixel offset into the first step, so the march's banding is
-// a dither rather than a staircase, and the half-res blur in the composite takes it out
+// a dither rather than a staircase, and the blur in the composite takes it out
 float ign(vec2 px) { return fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y)); }
 
 void main() {
-  vec4 mask = texture2D(tMask, vUv);
-  if (mask.r <= 0.002) { gl_FragColor = vec4(0.0); return; }
-  float z0 = viewZAt(vUv);
-  if (z0 > -0.1 || z0 < -uFar * 0.9) { gl_FragColor = vec4(0.0); return; }
-  vec3 p0 = viewPosAt(vUv, z0);
-  // water lies level, whatever the road under it does; the depth's own slope is noise at this scale, and a
-  // ray thrown off it finds the pool it came from
-  vec3 n = uUp;
+  // alpha here is "there is a reflection in this texel", for the composite to weigh by
+  gl_FragColor = vec4(0.0);
+  if (texture2D(tColor, vUv).a < 1.002) return;
+  vec3 p0 = viewPosAt(vUv);
+  if (p0.z > -0.1 || -p0.z > uFar * 0.9) return;
+  // the flat it lies on, from the nearer neighbour each way so an edge does not bend it
+  vec2 dx = vec2(uPixel.x, 0.0), dy = vec2(0.0, uPixel.y);
+  vec3 r1 = viewPosAt(vUv + dx) - p0, l1 = p0 - viewPosAt(vUv - dx);
+  vec3 u1 = viewPosAt(vUv + dy) - p0, d1 = p0 - viewPosAt(vUv - dy);
+  vec3 n = normalize(cross(abs(r1.z) < abs(l1.z) ? r1 : l1, abs(u1.z) < abs(d1.z) ? u1 : d1));
   vec3 v = normalize(p0);
+  if (dot(n, v) > 0.0) n = -n;
+  // water lies level whatever the road under it does, and a wall stands plumb: what is left of the
+  // depth's rounding would otherwise shimmer in both
+  float rise = dot(n, uUp);
+  bool level = rise > 0.85;
+  if (level) n = uUp;
+  else if (abs(rise) < 0.12) n = normalize(n - uUp * rise);
   vec3 r = reflect(v, n);
-  // a ray that comes back toward the camera (the pavement seen from well above) has nothing in
-  // the frame to hit
-  float facing = dot(r, -v);
-  if (facing > 0.98) { gl_FragColor = vec4(0.0); return; }
-  // short steps by the pool, long ones down the street: the k-th ends at (k/N)^2 of the way
+  p0 += n * (0.02 - 0.001 * p0.z);
+
+  // THE SKY it was lit with, and what stands there as far as the cube knows
+  vec3 wr = normalize((uCamWorld * vec4(r, 0.0)).xyz);
+  vec3 wp = (uCamWorld * vec4(p0, 1.0)).xyz;
+  vec3 sky = vec3(0.0);
+  #ifdef ENVMAP_TYPE_CUBE_UV
+    sky = textureCubeUV(tSky, wr, 0.0).rgb;
+  #endif
+  vec3 around = sky;
+  // the scene is lit with more sky than there is, and a mirror must not show the surplus: a far pool came
+  // out whiter than the horizon it was reflecting
+  vec3 lit = sky * uSkyGain;
+  if (uProbeOn > 0.5) {
+    float known = 1.0 - smoothstep(uProbeReach * 0.5, uProbeReach, distance(wp, uProbeOrigin));
+    if (known > 0.0) around = mix(sky, textureCube(tProbe, probeDir(wp, wr, uProbeOrigin, uProbeProxy)).rgb, known);
+  }
+
+  // short steps by the surface, long ones down the street: the k-th ends at (k/N)^2 of the way
   float stepN = float(uSteps);
-  float jitter = ign(gl_FragCoord.xy + fract(uTime) * 61.0);
-  float first = 0.25 + 0.75 * jitter;
-  // clear of the road it leaves before it looks for anything
+  float first = 0.25 + 0.75 * ign(gl_FragCoord.xy + fract(uTime) * 61.0);
+  // clear of the surface it leaves before it looks for anything
   float t = 0.25 + uMaxDist * first * first / (stepN * stepN);
   float tPrev = 0.0;
   vec2 hitUv = vec2(-1.0);
@@ -100,25 +132,23 @@ void main() {
   // where the ray went in behind something and has not come out: a wall it cannot be shown to touch
   vec2 lostUv = vec2(-1.0);
   float lostT = 0.0;
-  for (int i = 0; i < 64; i++) {
+  // a ray that comes straight back at the eye has nothing in the frame to meet
+  if (dot(r, -v) < 0.97) for (int i = 0; i < 64; i++) {
     if (i >= uSteps) break;
     vec3 p = p0 + r * t;
     if (p.z > -uNear) break;
     vec2 uv = project(p);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
-    float sz = viewZAt(uv);
-    float dz = sz - p.z; // > 0: the ray is behind what the frame shows here
+    float dz = viewZAt(uv) - p.z; // > 0: the ray is behind what the frame shows here
     if (dz > 0.02 && dz < uThickness + t * 0.03 + (t - tPrev) * 0.5) {
       // bisect between the last miss and this hit
       float a = tPrev, b = t;
       for (int k = 0; k < 5; k++) {
         float m = 0.5 * (a + b);
         vec3 pm = p0 + r * m;
-        float dm = viewZAt(project(pm)) - pm.z;
-        if (dm > 0.0) b = m; else a = m;
+        if (viewZAt(project(pm)) - pm.z > 0.0) b = m; else a = m;
       }
-      vec3 ph = p0 + r * b;
-      hitUv = project(ph);
+      hitUv = project(p0 + r * b);
       hitT = b;
       hit = true;
       break;
@@ -129,62 +159,49 @@ void main() {
     float kth = (float(i) + 1.0 + first) / stepN;
     t = 0.25 + uMaxDist * kth * kth;
   }
-  // it is behind it still, so that is what stands there; without it the sky would shine through the wall
-  if (!hit && lostUv.x >= 0.0) { hit = true; hitUv = lostUv; hitT = lostT; }
-  if (!hit) { gl_FragColor = vec4(0.0); return; }
-  // fade at the screen's edge (the reflection would run off the frame) and with distance along the ray
-  vec2 edge = smoothstep(vec2(0.0), vec2(0.08), hitUv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - hitUv);
-  float fade = edge.x * edge.y * (1.0 - smoothstep(0.6, 1.0, hitT / uMaxDist));
-  vec3 c = texture2D(tColor, hitUv).rgb;
-  gl_FragColor = vec4(c * fade, fade);
+  // in a pool it is behind that wall still, so the wall is what stands there. Off a window it is as
+  // likely the car in the foreground, a street away from the ray, and the cube knows better
+  if (!hit && level && lostUv.x >= 0.0) { hit = true; hitUv = lostUv; hitT = lostT; }
+  vec3 seen = around;
+  if (hit) {
+    // fade at the screen's edge, where the next frame's ray runs off it, and with the ray's length
+    vec2 edge = smoothstep(vec2(0.0), vec2(0.08), hitUv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - hitUv);
+    float sure = edge.x * edge.y * (1.0 - smoothstep(0.6, 1.0, hitT / uMaxDist));
+    seen = mix(around, min(texture2D(tColor, hitUv).rgb, vec3(24.0)), sure);
+  }
+  vec3 change = seen - lit;
+  if (any(isnan(change)) || any(isinf(change))) return;
+  gl_FragColor = vec4(change, 1.0);
 }
 `
 
 const COMPOSITE_FRAG = /* glsl */ `
-#include <packing>
-uniform sampler2D tColor;
-uniform sampler2D tDepth;
+${LENS}
 uniform sampler2D tSSR;
-uniform sampler2D tMask;
 uniform vec2 uSSRResolution;
-uniform float uNear;
-uniform float uFar;
 uniform float uIntensity;
-varying vec2 vUv;
 
 void main() {
   vec4 base = texture2D(tColor, vUv);
-  vec4 mask = texture2D(tMask, vUv);
-  if (mask.r <= 0.002) { gl_FragColor = base; return; }
-  // the mask was drawn from the pavement alone: where the frame shows something nearer (a car, a
-  // kerb, a tree) the pavement is behind it and must not reflect through
-  float sceneZ = -perspectiveDepthToViewZ(texture2D(tDepth, vUv).x, uNear, uFar);
-  if (abs(mask.b - sceneZ) > 0.015 * sceneZ + 0.25) { gl_FragColor = base; return; }
-  // the reflection, blurred a little by the roughness under the water (a 3x3 tap at half res)
-  float rough = clamp(mask.g, 0.0, 1.0);
-  float spread = mix(0.5, 2.0, smoothstep(0.08, 0.5, rough));
-  vec2 px = spread / uSSRResolution;
-  vec4 s = vec4(0.0);
-  s += texture2D(tSSR, vUv) * 4.0;
-  s += texture2D(tSSR, vUv + vec2(px.x, 0.0)) * 2.0;
-  s += texture2D(tSSR, vUv - vec2(px.x, 0.0)) * 2.0;
-  s += texture2D(tSSR, vUv + vec2(0.0, px.y)) * 2.0;
-  s += texture2D(tSSR, vUv - vec2(0.0, px.y)) * 2.0;
-  s += texture2D(tSSR, vUv + px);
-  s += texture2D(tSSR, vUv - px);
-  s += texture2D(tSSR, vUv + vec2(px.x, -px.y));
-  s += texture2D(tSSR, vUv - vec2(px.x, -px.y));
-  s /= 16.0;
-  // matte stretches reflect nothing; the gloss under a pool reflects it all
-  float roughFade = 1.0 - smoothstep(0.55, 0.75, rough);
-  // what the ray found stands IN FRONT of the sky the material has already put in the pool: it takes the
-  // sky's place, it is not added to it. (s is weighted by its hits, so s.rgb / s.a is their colour)
-  vec3 found = s.rgb / max(s.a, 1e-4);
-  float seen = clamp(s.a * roughFade, 0.0, 1.0);
-  // toward a low sun that sky is many times brighter than any wall, and a tenth of it left behind would
-  // still be all there is to see: it goes faster than the wall comes
-  float gone = 1.0 - min(1.0, mask.r / 0.85);
-  gl_FragColor = vec4(base.rgb * (1.0 - seen * (1.0 - gone * gone)) + found * uIntensity * mask.r * seen, base.a);
+  float mirror = clamp(base.a - 1.0, 0.0, 1.0);
+  gl_FragColor = vec4(base.rgb, min(base.a, 1.0));
+  if (mirror <= 0.002) return;
+  // the half-resolution texels round this pixel, those on the same surface only
+  float z = viewZAt(vUv);
+  vec4 sum = vec4(0.0);
+  vec2 px = 1.0 / uSSRResolution;
+  vec2 mid = (floor(vUv * uSSRResolution) + 0.5) * px;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 uv = mid + vec2(float(x), float(y)) * px;
+    vec2 off = (uv - vUv) * uSSRResolution;
+    float e = (viewZAt(uv) - z) / (0.02 * -z + 0.1);
+    vec4 s = texture2D(tSSR, uv);
+    sum += vec4(s.rgb, 1.0) * s.a * exp(-dot(off, off) * 0.9 - e * e);
+  }
+  if (sum.a < 1e-3) return;
+  vec3 c = base.rgb + sum.rgb / sum.a * mirror * uIntensity;
+  // the sky being taken back out was dimmed by whatever shades the surface: never below what is under it
+  gl_FragColor.rgb = max(c, base.rgb * (1.0 - mirror) * 0.6);
 }
 `
 
@@ -193,55 +210,54 @@ varying vec2 vUv;
 void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
 `
 
+/** three samples a samplerCube bound to null as its own empty cube; the march must not count on it */
+const lens = () => ({ tColor: { value: null as THREE.Texture | null }, tDepth: { value: null as THREE.Texture | null }, uNear: { value: 0.5 }, uFar: { value: 1000 } })
+
 /**
- * The pass. Sits in the composer after the scene's RenderPass: reads the frame (colour and the
- * depth texture of the composer's target) and writes the frame with the reflections added.
+ * The pass. Sits in the composer after the scene's RenderPass: reads the frame (colour, the
+ * reflectance in its alpha, the depth texture of the composer's target) and writes it with the
+ * reflections in it and the alpha back to 1.
  */
 export class SSRPass extends Pass {
-  private readonly scene: THREE.Scene
   private readonly getCamera: () => THREE.PerspectiveCamera
-  private readonly maskCamera = new THREE.PerspectiveCamera()
-  private readonly maskMaterial = puddleMaskMaterial()
-  private readonly maskTarget: THREE.WebGLRenderTarget
-  private readonly ssrTarget: THREE.WebGLRenderTarget
+  private readonly scene: THREE.Scene
+  private readonly target: THREE.WebGLRenderTarget
   private readonly march: THREE.ShaderMaterial
   private readonly composite: THREE.ShaderMaterial
   private readonly quad: FullScreenQuad
   private width = 1
   private height = 1
-  settings: SSRSettings = { scale: 0.5, steps: 24, maxDistance: 40, thickness: 0.6, intensity: 1 }
-  /** what the last frame cost to set up, for the perf readout (the GPU time is the profiler's) */
-  stats = { masked: 0 }
+  private skyHeight = 0
+  settings: SSRSettings = { scale: 0.5, steps: 24, maxDistance: 90, thickness: 0.6, intensity: 1, probeReach: 120 }
 
   constructor(scene: THREE.Scene, getCamera: () => THREE.PerspectiveCamera) {
     super()
     this.scene = scene
     this.getCamera = getCamera
-    this.maskCamera.layers.set(SSR_LAYER)
-    this.maskTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
-    this.ssrTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+    this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
     this.march = new THREE.ShaderMaterial({
       name: 'ssr-march',
       uniforms: {
-        tColor: { value: null }, tDepth: { value: null }, tMask: { value: this.maskTarget.texture },
-        uUp: { value: new THREE.Vector3(0, 1, 0) }, uProj: { value: new THREE.Vector2(1, 1) }, uNear: { value: 0.5 }, uFar: { value: 1000 },
-        uResolution: { value: new THREE.Vector2(1, 1) }, uMaxDist: { value: 40 }, uThickness: { value: 0.6 }, uSteps: { value: 24 }, uTime: { value: 0 },
+        ...lens(),
+        uUp: { value: new THREE.Vector3(0, 1, 0) }, uProj: { value: new THREE.Vector2(1, 1) }, uPixel: { value: new THREE.Vector2(1, 1) }, uCamWorld: { value: new THREE.Matrix4() },
+        uMaxDist: { value: 40 }, uThickness: { value: 0.6 }, uSteps: { value: 24 }, uTime: { value: 0 },
+        tSky: { value: null }, uSkyGain: { value: 1 },
+        tProbe: carProbeCube, uProbeOn: carProbeOn, uProbeOrigin: carProbeOrigin, uProbeProxy: carProbeProxy, uProbeReach: { value: 120 },
       },
       vertexShader: VERT,
       fragmentShader: MARCH_FRAG,
       depthTest: false,
       depthWrite: false,
+      blending: THREE.NoBlending,
     })
     this.composite = new THREE.ShaderMaterial({
       name: 'ssr-composite',
-      uniforms: {
-        tColor: { value: null }, tDepth: { value: null }, tSSR: { value: this.ssrTarget.texture }, tMask: { value: this.maskTarget.texture },
-        uSSRResolution: { value: new THREE.Vector2(1, 1) }, uNear: { value: 0.5 }, uFar: { value: 1000 }, uIntensity: { value: 1 },
-      },
+      uniforms: { ...lens(), tSSR: { value: this.target.texture }, uSSRResolution: { value: new THREE.Vector2(1, 1) }, uIntensity: { value: 1 } },
       vertexShader: VERT,
       fragmentShader: COMPOSITE_FRAG,
       depthTest: false,
       depthWrite: false,
+      blending: THREE.NoBlending,
     })
     this.quad = new FullScreenQuad(this.march)
     this.needsSwap = true
@@ -250,81 +266,65 @@ export class SSRPass extends Pass {
   setSize(width: number, height: number) {
     this.width = Math.max(1, width)
     this.height = Math.max(1, height)
-    this.resizeTargets()
   }
 
-  private resizeTargets() {
-    const s = Math.min(1, Math.max(0.2, this.settings.scale))
-    const w = Math.max(1, Math.round(this.width * s))
-    const h = Math.max(1, Math.round(this.height * s))
-    if (this.maskTarget.width !== w || this.maskTarget.height !== h) {
-      this.maskTarget.setSize(w, h)
-      this.ssrTarget.setSize(w, h)
-    }
+  /** the sky's prefiltered map is an atlas whose layout goes by its height (three, `generateCubeUVSize`) */
+  private bindSky(env: THREE.Texture | null) {
+    const h = env?.mapping === THREE.CubeUVReflectionMapping ? (env.image as { height: number }).height : 0
+    this.march.uniforms.tSky.value = h ? env : null
+    this.march.uniforms.uSkyGain.value = this.scene.environmentIntensity
+    if (h === this.skyHeight) return
+    this.skyHeight = h
+    const mip = Math.log2(h) - 2
+    this.march.defines = h
+      ? { ENVMAP_TYPE_CUBE_UV: '', CUBEUV_TEXEL_WIDTH: 1 / (3 * Math.max(2 ** mip, 7 * 16)), CUBEUV_TEXEL_HEIGHT: 1 / h, CUBEUV_MAX_MIP: `${mip.toFixed(1)}` }
+      : {}
+    this.march.needsUpdate = true
   }
 
   render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
     const depth = readBuffer.depthTexture
-    // the pass has to read the frame's depth: without one (a composer built for another reason)
-    // or under a logarithmic buffer (which stores log depth, not what packing.glsl linearises)
-    // the frame goes through untouched
-    if (!this.enabled || !depth || renderer.capabilities.logarithmicDepthBuffer) {
+    if (!depth || renderer.capabilities.logarithmicDepthBuffer) {
       this.needsSwap = false
       return
     }
     this.needsSwap = true
-    this.resizeTargets()
+    const s = this.settings
+    const scale = Math.min(1, Math.max(0.2, s.scale))
+    const w = Math.max(1, Math.round(this.width * scale)), h = Math.max(1, Math.round(this.height * scale))
+    if (this.target.width !== w || this.target.height !== h) this.target.setSize(w, h)
     const camera = this.getCamera()
     const prevTarget = renderer.getRenderTarget()
-    const prevShadow = renderer.shadowMap.autoUpdate
-    const prevOverride = this.scene.overrideMaterial
     const prevAutoClear = renderer.autoClear
+    renderer.autoClear = false
 
-    // 1. the mask: the pavement alone, through the scene's override material
-    this.maskCamera.copy(camera)
-    this.maskCamera.layers.set(SSR_LAYER)
-    renderer.shadowMap.autoUpdate = false
-    this.scene.overrideMaterial = this.maskMaterial
-    // the sky's colour behind the road is not a mask: everything that is not pavement reflects nothing
-    const prevBackground = this.scene.background
-    this.scene.background = null
-    renderer.setRenderTarget(this.maskTarget)
-    renderer.setClearColor(0x000000, 0)
-    renderer.autoClear = true
-    renderer.clear()
-    renderer.render(this.scene, this.maskCamera)
-    this.scene.overrideMaterial = prevOverride
-    this.scene.background = prevBackground
-    renderer.shadowMap.autoUpdate = prevShadow
-
-    // 2. the march
-    const s = this.settings
+    this.bindSky(this.scene.environment)
     const mu = this.march.uniforms
     mu.tColor.value = readBuffer.texture
     mu.tDepth.value = depth
-    ;(mu.uProj.value as THREE.Vector2).set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5])
-    ;(mu.uUp.value as THREE.Vector3).set(0, 1, 0).transformDirection(camera.matrixWorldInverse)
     mu.uNear.value = camera.near
     mu.uFar.value = camera.far
-    ;(mu.uResolution.value as THREE.Vector2).set(this.maskTarget.width, this.maskTarget.height)
+    mu.uProj.value.set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5])
+    mu.uUp.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse)
+    mu.uPixel.value.set(1 / readBuffer.width, 1 / readBuffer.height)
+    mu.uCamWorld.value.copy(camera.matrixWorld)
     mu.uMaxDist.value = s.maxDistance
     mu.uThickness.value = s.thickness
     mu.uSteps.value = Math.max(4, Math.min(64, Math.round(s.steps)))
     mu.uTime.value = performance.now() / 1000
-    renderer.setRenderTarget(this.ssrTarget)
+    mu.uProbeReach.value = Math.max(1, s.probeReach)
+    renderer.setRenderTarget(this.target)
     this.quad.material = this.march
     this.quad.render(renderer)
 
-    // 3. the composite, into the frame
     const cu = this.composite.uniforms
     cu.tColor.value = readBuffer.texture
     cu.tDepth.value = depth
-    ;(cu.uSSRResolution.value as THREE.Vector2).set(this.ssrTarget.width, this.ssrTarget.height)
     cu.uNear.value = camera.near
     cu.uFar.value = camera.far
+    cu.uSSRResolution.value.set(w, h)
     cu.uIntensity.value = s.intensity
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer)
-    if (this.clear) renderer.clear()
     this.quad.material = this.composite
     this.quad.render(renderer)
 
@@ -333,16 +333,9 @@ export class SSRPass extends Pass {
   }
 
   dispose() {
-    this.maskTarget.dispose()
-    this.ssrTarget.dispose()
-    this.maskMaterial.dispose()
+    this.target.dispose()
     this.march.dispose()
     this.composite.dispose()
     this.quad.dispose()
   }
-}
-
-/** Put a pavement mesh (or a group of them) on the mask layer, so the pools in it reflect. */
-export function reflectsInPuddles(o: THREE.Object3D) {
-  o.traverse((c) => { if ((c as THREE.Mesh).isMesh) c.layers.enable(SSR_LAYER) })
 }

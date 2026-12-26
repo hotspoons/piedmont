@@ -7,7 +7,7 @@
 // at once. Inside a pool the asphalt is mirror-smooth (roughness 0.08) and the water's Fresnel
 // rides on METALNESS, so the environment map (the sky dome) reflects in it at a grazing angle and
 // the pool only darkens from above; the screen-space pass (ssr.ts) then draws the cars, the
-// buildings and the lamps into the same pools, using the same masks (`PUDDLE_MASK_GLSL`).
+// buildings and the lamps into the same pools.
 //
 // Two dials: PUDDLES is the standing water on a dry day (Rich: "reflective puddles always, not
 // just when it rains"), and the weather's wetness (weather.ts) raises it while it rains and for a
@@ -18,7 +18,7 @@
 // position would do the same today (the site group sits at the origin), but a floating origin
 // would slide the pools along the road; the facade atlas has the same rule (facadesrt.ts).
 
-import * as THREE from 'three'
+import { markGloss } from './gloss'
 
 /** shared by every road material: one write moves the whole world's water */
 export const puddleUniforms = {
@@ -74,7 +74,8 @@ float puddleReflectivity(vec3 m, float fres) { return clamp(fres * 1.6, 0.0, 0.8
 float puddleRoughness(float dry, vec3 m) {
   float filmed = mix(dry, 0.68, m.z * 0.7);
   float wet = mix(filmed, 0.4, m.x * 0.85);
-  return mix(wet, 0.08, m.y);
+  // smooth before it is deep: a half-rough rim kept the sky's own bright blur and drew a pale line round every pool
+  return mix(wet, 0.08, smoothstep(0.0, 0.3, m.y));
 }
 `
 
@@ -134,6 +135,8 @@ export function injectPuddles(shader: { vertexShader: string; fragmentShader: st
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${FRAG_ROUGH}`)
     .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${FRAG_METAL}`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${FRAG_NORMAL}`)
+  // what the frame's reflections (ssr.ts) may put here: how much is in the reflectance already (metalness)
+  markGloss(shader, 'step(0.004, pudM.x + pudM.y)')
 }
 
 /** The knobs, applied each frame by main.ts (PUDDLES, PUDDLE_SCALE) and the weather (wet). */
@@ -141,40 +144,4 @@ export function setPuddles(base: number, scale: number, wet: number) {
   puddleUniforms.uPuddle.value = Math.min(1, Math.max(0, base))
   puddleUniforms.uPuddleScale.value = Math.max(0.05, scale)
   puddleUniforms.uPuddleWet.value = Math.min(1, Math.max(0, wet))
-}
-
-/**
- * The reflectivity pass's material (ssr.ts): the same field and masks, written out as
- * (reflectivity, roughness, view-space z, 1) for every pixel of pavement.
- */
-export function puddleMaskMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    name: 'puddle-mask',
-    uniforms: { uPuddle: puddleUniforms.uPuddle, uPuddleWet: puddleUniforms.uPuddleWet, uPuddleScale: puddleUniforms.uPuddleScale },
-    side: THREE.DoubleSide,
-    vertexShader: /* glsl */ `
-      varying vec3 vPudPos;
-      varying vec3 vViewPosition;
-      void main() {
-        vPudPos = position;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vViewPosition = -mv.xyz;
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      varying vec3 vPudPos;
-      varying vec3 vViewPosition;
-      ${PUDDLE_MASK_GLSL}
-      void main() {
-        vec3 m = puddleMasks(puddleField(vPudPos.xz));
-        vec3 upV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-        float fres = puddleFresnel(dot(normalize(vViewPosition), upV));
-        float refl = puddleReflectivity(m, fres);
-        float rough = puddleRoughness(0.92, m);
-        // metres ahead, as the composite (ssr.ts) has the frame: with the sign turned it threw every reflection away
-        gl_FragColor = vec4(refl, rough, vViewPosition.z, 1.0);
-      }
-    `,
-  })
 }

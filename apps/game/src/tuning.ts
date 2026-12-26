@@ -121,6 +121,10 @@ export let SSR_DIST = 90
 export let SSR_THICK = 0.6
 /** multiplier on the reflection's brightness */
 export let SSR_GAIN = 1
+/** metres from the car's reflection cube at which windows and pools stop using it for what is off the screen */
+export let SSR_PROBE_REACH = 120
+/** how much window glass sends back face on (a single surface is 0.04; coated double glazing about a tenth) */
+export let GLASS_MIRROR = 0.12
 export let WEATHER_SETTLE_RATE = 0.012
 export let WEATHER_MELT_RATE = 0.06
 /**
@@ -1243,13 +1247,23 @@ export let CAR_PROBE_REACH = 60
 export let CAR_PROBE_RES = 512
 /** a probe renders only the world this far away (m) — the trees and bank that show, not the county */
 export let CAR_PROBE_FAR = 400
+/** small things (parked cars, lamps, street furniture) are in the probe only this near (m) */
+export let CAR_PROBE_NEAR = 60
 /** how far above the car's origin the probe camera sits (m): a little up keeps the road out of it */
 export let CAR_PROBE_LIFT = 0.9
+/** how far off the street is taken to stand (m) when paint or a window looks the probe up from elsewhere than it was taken */
+export let CAR_PROBE_PROXY = 25
 /** live mode: seconds between re-captures; 0 never re-captures on time (movement still does) */
-/** seconds between cube captures; 0.3 was a whole scene render on a third of all frames at Ultra (2026-10-09) */
-export let CAR_PROBE_REFRESH = 1
+/**
+ * seconds between cube captures. 0.3 was a whole scene render on a third of all frames at Ultra
+ * (2026-10-09), and it went to 1; a face now draws the street and not the ground, the horizon and
+ * every parked car (visuals/probeset.ts), so it runs all the time: a face every CAR_PROBE_EVERY frames
+ */
+export let CAR_PROBE_REFRESH = 0.05
 /** cube faces a refresh renders per frame: 1 spreads it over six frames (~8 ms each), 6 is the whole cube at once (one 48 ms spike) */
 export let CAR_PROBE_SPREAD = 1
+/** frames from one face of a refresh to the next */
+export let CAR_PROBE_EVERY = 2
 /** live mode: metres the car may move before the probe is re-captured; 0 disables the movement gate */
 export let CAR_PROBE_MOVE = 60
 /**
@@ -2191,6 +2205,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SSR_STEPS', () => SSR_STEPS, (v) => (SSR_STEPS = Math.round(v)), [8, 64], 1, 'march steps per ray; more finds thin things further away, and costs'),
           tune('SSR_DIST', () => SSR_DIST, (v) => (SSR_DIST = v), [5, 150], 1, 'how far a reflected ray travels (m)'),
           tune('SSR_THICK', () => SSR_THICK, (v) => (SSR_THICK = v), [0.1, 3], 0.05, 'how far behind a surface a ray may land and still hit (m)'),
+          tune('SSR_PROBE_REACH', () => SSR_PROBE_REACH, (v) => (SSR_PROBE_REACH = v), [0, 400], 5, 'how far from the car windows and pools show the live capture for what is off the screen (m)'),
+          tune('GLASS_MIRROR', () => GLASS_MIRROR, (v) => (GLASS_MIRROR = v), [0.02, 0.6], 0.01, 'how much of the street a window sends back face on; it is always a mirror at a slant'),
           tune('SSR_GAIN', () => SSR_GAIN, (v) => (SSR_GAIN = v), [0, 3], 0.05, 'brightness of the reflection'),
           tune('WET_DARKEN', () => WET_DARKEN, (v) => (WET_DARKEN = v), [0, 0.9], 0.05, 'how much water darkens what it soaks'),
           tune('WET_REFLECT', () => WET_REFLECT, (v) => (WET_REFLECT = v), [0, 4], 0.1, 'how hard a wet surface reflects the sky'),
@@ -2321,8 +2337,11 @@ export const TUNE_TABS: TuneTab[] = [
           tune('CAR_PROBE_REACH', () => CAR_PROBE_REACH, (v) => (CAR_PROBE_REACH = v), [0, 400], 5, 'OTHER cars farther than this from the capture point keep the sky reflection (m): the hero car rides on the probe'),
           tune('CAR_PROBE_RES', () => CAR_PROBE_RES, (v) => (CAR_PROBE_RES = v), [16, 2048], 8, 'probe cube face px. Higher is sharper and costs capture time + memory'),
           tune('CAR_PROBE_FAR', () => CAR_PROBE_FAR, (v) => (CAR_PROBE_FAR = v), [50, 3000], 25, 'how far a probe renders the world (m): the trees and bank that show, not the whole county'),
+          tune('CAR_PROBE_NEAR', () => CAR_PROBE_NEAR, (v) => (CAR_PROBE_NEAR = v), [10, 400], 5, 'parked cars, lamps and street furniture farther than this are left out of the capture (m)'),
+          tune('CAR_PROBE_PROXY', () => CAR_PROBE_PROXY, (v) => (CAR_PROBE_PROXY = v), [5, 200], 1, 'how far away the reflected street is taken to be (m): lower slides faster over the paint'),
           tune('CAR_PROBE_LIFT', () => CAR_PROBE_LIFT, (v) => (CAR_PROBE_LIFT = v), [0, 5], 0.1, 'probe camera height above the car origin (m)'),
           tune('CAR_PROBE_REFRESH', () => CAR_PROBE_REFRESH, (v) => (CAR_PROBE_REFRESH = v), [0, 30], 0.1, 'live mode: seconds between re-captures; 0 re-captures on movement only'),
+          tune('CAR_PROBE_EVERY', () => CAR_PROBE_EVERY, (v) => (CAR_PROBE_EVERY = v), [1, 6], 1, 'frames from one cube face to the next: 1 is freshest, more is cheaper'),
           tune('CAR_PROBE_SPREAD', () => CAR_PROBE_SPREAD, (v) => (CAR_PROBE_SPREAD = v), [1, 6], 1, 'cube faces a probe refresh renders per frame: 1 spreads it, 6 is the old one-frame spike'),
           tune('CAR_PROBE_MOVE', () => CAR_PROBE_MOVE, (v) => (CAR_PROBE_MOVE = v), [0, 200], 1, 'live mode: metres the car may move before a re-capture; 0 disables the movement gate'),
         ],

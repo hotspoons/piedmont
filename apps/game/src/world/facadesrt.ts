@@ -20,6 +20,7 @@
 // placed models (src/glazing.ts), which have something behind the glass.
 
 import * as THREE from 'three'
+import { markGloss } from '../visuals/gloss'
 import { FACADE_LIT_GLSL, facadeLitUniforms } from '../visuals/windows'
 import { BUILTIN_FACADES, LAYER_STRIDE, MAX_CLASSES, MAX_LAYERS, classifyFootprint, facadePlan, resolveFacades, type FacadeClass, type FacadePatch, type FootprintFacts, type PlanClass, type WorldBuildings } from './facades'
 
@@ -219,6 +220,7 @@ vec3 fLit = vec3(0.0);`)
   if (fRough >= 0.0) { roughnessFactor = fRough; metalnessFactor = fMetal; }`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   totalEmissiveRadiance += fLit;`)
+      markGloss(shader, 'step(0.0, fRough)')
     }
     mat.needsUpdate = true
   }

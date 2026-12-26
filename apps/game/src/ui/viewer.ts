@@ -545,6 +545,13 @@ export class ViewerUI {
       const slug = this.manifest?.slug ?? ''
       const r = group('Rendering')
       const now = readout('Now', AA_LABEL[resolvedAA(slug)])
+      if (this.o.settings) bodyOf(r).append(select<'auto' | 'full' | 'simple'>({
+        label: 'Reflections',
+        value: this.o.settings.data.reflections ?? 'auto',
+        options: [{ value: 'auto', label: 'Auto' }, { value: 'full', label: 'Full' }, { value: 'simple', label: 'Simple' }],
+        note: 'full: cars and buildings in windows, puddles and paint. simple: the sky alone, for a slower machine',
+        onChange: (v) => this.o.settings!.update((d) => (d.reflections = v)),
+      }))
       bodyOf(r).append(
         select<AAMode>({
           label: 'Anti-aliasing',

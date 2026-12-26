@@ -78,7 +78,8 @@ import { setLodView } from './flora/lodmath'
 import { linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
 import { renderWaterReflection } from './visuals/waterReflect'
 import { tickWaterProbes } from './visuals/waterProbes'
-import { tickCarProbe } from './visuals/carProbe'
+import { carProbeStats, tickCarProbe } from './visuals/carProbe'
+import { ProbeSet } from './visuals/probeset'
 import { TUNE_TABS } from './tuning'
 import { applySiteTuning, clearSiteTuning, saveSiteTuning } from './world/sitetuning'
 import { Presets, resolve, worldKnobs } from './game/session/presets'
@@ -99,7 +100,8 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { SSRPass, reflectsInPuddles } from './visuals/ssr'
+import { SSRPass } from './visuals/ssr'
+import { glassUniforms, installGlossChunk } from './visuals/gloss'
 import { setPuddles } from './visuals/puddles'
 import { setWindowKnobs, setWindowNight } from './visuals/windows'
 import { installAerialFog, setAerialFog, setAerialSky } from './visuals/aerialfog'
@@ -172,6 +174,7 @@ installCascadeChunks()
 installFilmCurve()
 installLightGridChunks()
 installGiChunks()
+installGlossChunk()
 const { renderer } = createRenderer({
   canvas,
   antialias,
@@ -421,6 +424,9 @@ const tuneUI = new TuneUI({
 })
 // Display ▸ Detail ▸ auto: the level this machine starts at, and what holds its frame rate after that
 const pixels = new Governor()
+/** what the live reflection capture draws */
+const probeSet = new ProbeSet()
+scene.add(probeSet.sheet)
 const autoStart: Detail = (() => {
   const gl = renderer.getContext()
   const info = gl.getExtension('WEBGL_debug_renderer_info')
@@ -434,6 +440,8 @@ pixels.maxDrop = DETAILS.indexOf(autoStart)
 /** the level `auto` is at now: the starting one, less what the Governor has given up */
 let autoDetail: Detail = autoStart
 const isAuto = () => (settings.data.detail ?? 'auto') === 'auto'
+/** Display ▸ Reflections: the street in everything that shines, or the sky alone */
+const mirrorsStreet = () => T.SSR > 0 && ((settings.data.reflections ?? 'auto') === 'auto' ? DETAILS.indexOf(detailNow()) >= 2 : settings.data.reflections === 'full')
 const detailNow = (): Detail => (isAuto() ? autoDetail : (settings.data.detail as Detail))
 // the saved Display ▸ Detail level, into the LOD knobs this browser has not overridden in the panel
 applyDetail(tuneUI, detailNow(), false)
@@ -550,6 +558,11 @@ const menu = new GameMenu({
       set: (v) => chooseTrees(v as 'realistic' | 'cards' | 'lollipop'),
     },
     weather: { options: WEATHERS.map((v) => ({ value: v, label: v })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
+    reflections: {
+      options: [{ value: 'auto', label: 'auto' }, { value: 'full', label: 'full' }, { value: 'simple', label: 'simple' }],
+      get: () => settings.data.reflections ?? 'auto',
+      set: (v) => { settings.update((d) => (d.reflections = v as 'auto' | 'full' | 'simple')) },
+    },
     puddles: { get: () => !!settings.data.puddles, set: (v) => { settings.update((d) => (d.puddles = v)) } },
     perf: { get: () => perfHud.open, set: (v) => { perfHud.show(v); setPerfWanted(v) } },
     detail: {
@@ -1054,7 +1067,7 @@ if (perfWanted()) perfHud.show(true)
  * +8 on every channel.
  */
 let composer: EffectComposer | null = null
-/** the puddle reflections (visuals/ssr.ts), when the chain has them; the frame loop feeds it the knobs */
+/** the reflections (visuals/ssr.ts), when the chain has them; the frame loop feeds it the knobs */
 let ssrPass: SSRPass | null = null
 /** bounced light and occlusion (visuals/ssgi.ts), when GI_SLICES is not 0 */
 let giPass: GiPass | null = null
@@ -1063,7 +1076,7 @@ let bloomPass: UnrealBloomPass | null = null
 /** the tone mapping the renderer was last set to, so a knob change is applied once */
 let toneMappingApplied = -1
 /**
- * The post chain: RenderPass -> the puddle reflections (SSR, when on) -> the AA pass (when post
+ * The post chain: RenderPass -> the reflections (SSR, when on) -> the AA pass (when post
  * AA is the mode) -> OutputPass. The reflections need the composer even under MSAA, where there
  * was none before: the target is then multisampled (`samples`) and three resolves its colour and
  * its float depth, which is what the pass marches through. Under the logarithmic depth fallback
@@ -1078,7 +1091,7 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   giPass = null
   bloomPass?.dispose()
   bloomPass = null
-  const wantSSR = T.SSR > 0
+  const wantSSR = mirrorsStreet()
   const wantBloom = T.BLOOM > 0
   const wantGi = T.GI_SLICES > 0
   if (!mode && !wantSSR && !wantBloom && !wantGi) return
@@ -1621,8 +1634,9 @@ async function loadSite(slug: string) {
     rig,
     /** the post chain, or null when neither post AA nor the puddle reflections are on */
     get composer() { return composer },
-    /** the puddle reflections pass (visuals/ssr.ts), or null while SSR is off or the depth is logarithmic */
+    /** the reflections pass (visuals/ssr.ts), or null while they are simple or the depth is logarithmic */
     get ssr() { return ssrPass },
+    probe: carProbeStats,
     tune: {
       tabs: TUNE_TABS,
       names: () => TUNE_TABS.flatMap((t) => t.sections.flatMap((sec) => sec.keys.map((k) => k.name))),
@@ -4657,8 +4671,6 @@ const carVel = new THREE.Vector3()
  */
 let puddleLevel = 0
 let puddleAt = NaN
-/** frames since boot, for the odd job that runs every so many (the puddle mask layer sweep) */
-let puddleMaskTick = 0
 // The camera's ears. Reused rather than allocated, because this is every frame.
 const earDir = new THREE.Vector3()
 const earUp = new THREE.Vector3()
@@ -5106,8 +5118,6 @@ function frame() {
     setFacadeProc(T.FACADE_PROC)
     // the haze layer is measured from the ground under the eye
     setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, camera.position.z) ?? camera.position.y)
-    // pavement streamed in since last time joins the reflection mask (a layer bit per mesh)
-    if ((++puddleMaskTick & 31) === 0) reflectsInPuddles(site.layers.road)
     // THE SKY TURNS. One matrix for nine thousand stars, rebuilt each frame from the clock — so
     // time acceleration moves the stars exactly as it moves the sun, because it is the same
     // rotation of the same Earth (celestial.ts).
@@ -5204,7 +5214,7 @@ function frame() {
   const finishing = finishView.open && !finishView.capturePending
   // the car's own reflection probe: one cube render at the car, at most once a frame, and none
   // unless CAR_PROBES > 0. The car is hidden from its own capture.
-  if (!finishing) tickCarProbe(renderer, scene, drive.on && drive.car ? drive.car.pos : camera.position, drive.car?.mesh ?? null)
+  if (!finishing && site) tickCarProbe(renderer, scene, drive.on && drive.car ? drive.car.pos : camera.position, drive.car?.mesh ?? null, probeSet, site.group, site.groundAt, mirrorsStreet() ? T.CAR_PROBE_REFRESH : Math.max(1, T.CAR_PROBE_REFRESH))
   // per-body reflection probes, at most one capture a frame and none unless WATER_PROBES > 0
   if (!finishing) tickWaterProbes(renderer, scene, camera)
   // where the car is, for whoever is not in it (fly, walk, or a craft). The camera is settled by
@@ -5232,7 +5242,7 @@ function frame() {
     }
     renderer.toneMappingExposure = T.EXPOSURE * sunStop()
   }
-  if (site && ((T.SSR > 0) !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null) || (T.GI_SLICES > 0) !== (giPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
+  if (site && (mirrorsStreet() !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null) || (T.GI_SLICES > 0) !== (giPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
   if (giPass) {
     giPass.settings.slices = T.GI_SLICES
     giPass.settings.steps = T.GI_STEPS
@@ -5250,6 +5260,8 @@ function frame() {
     ssrPass.settings.maxDistance = T.SSR_DIST
     ssrPass.settings.thickness = T.SSR_THICK
     ssrPass.settings.intensity = T.SSR_GAIN
+    ssrPass.settings.probeReach = T.SSR_PROBE_REACH
+    glassUniforms.uGlassF0.value = T.GLASS_MIRROR
   }
   // program models that asked to fade near the camera (the money flying at the car)
   fadeProgramModels()
