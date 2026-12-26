@@ -51,6 +51,9 @@ const uniforms = {
   uLampGridAt: { value: grid },
 }
 
+/** half a lamp's radius, metres (Karis 2013, a sphere light's widened lobe: r / 2d) */
+const LENS = '0.06'
+
 const PARS = /* glsl */ `
 uniform highp sampler2D uLampGrid;
 uniform vec4 uLampGridAt;
@@ -83,7 +86,16 @@ if ( uLampGridAt.z > 0.5 ) {
 				directLight.color = lampC.rgb * lampF;
 				directLight.direction = ( viewMatrix * vec4( lampL, 0.0 ) ).xyz;
 				directLight.visible = true;
+				#ifdef STANDARD
+				// a lamp is a hand's breadth across, not a point: a point mirrored in wet tarmac is brighter than
+				// any lens, and the road behind a car went white. The lobe is widened by the lamp's own angle
+				float lampRough = material.roughness;
+				material.roughness = sqrt( min( 1.0, lampRough * lampRough + ${LENS} * inversesqrt( max( lampR2, 0.01 ) ) ) );
+				#endif
 				RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+				#ifdef STANDARD
+				material.roughness = lampRough;
+				#endif
 			}
 		}
 	}
