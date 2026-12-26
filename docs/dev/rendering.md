@@ -142,8 +142,17 @@ sun disc and procedural cumulus. At night `visuals/celestial.ts` turns the real 
 ## The camera and the air
 
 - **Tone mapping** (`TONEMAP`, `EXPOSURE`): the film curve by default (`visuals/filmcurve.ts`: AgX
-  with contrast and saturation put back). The composer's `OutputPass` applies it when the chain is
-  on. **Bloom** (`BLOOM`, `BLOOM_RADIUS`, `BLOOM_THRESHOLD`) is an `UnrealBloomPass` in the chain.
+  with contrast and saturation put back: `CONTRAST`, `SATURATION`, `SKY_BLUE`). The end of the composer's
+  chain applies it when the chain is on.
+- **White balance** (`WHITE_BALANCE`, `setBalance`): the colour of the light on open ground (sun and sky from the
+  air's own model) is mostly taken out, as a camera does, or every grey road is brown in winter. A low sun keeps
+  three quarters of its gold; at night there is none.
+- **Local tone** (`visuals/localtone.ts`, `LOCAL_LIGHT`, `LOCAL_DETAIL`): what a phone does to a photo. Bright
+  and dark neighbourhoods are brought together, and what is inside each gets more contrast. A guided filter on a map
+  256 texels wide finds the neighbourhoods, so roofs wear no halo; the last pass reads it before the curve. It
+  needs the chain: without one (lowest detail) the curve alone is left. Judged against phone photos of the real
+  junction of MD 450 and MD 3.
+- **Bloom** (`BLOOM`, `BLOOM_RADIUS`, `BLOOM_THRESHOLD`) is an `UnrealBloomPass` in the chain.
 - **The air** (`visuals/atmosphere.ts`): single and multiple scattering computed per sun elevation
   gives the sky table, the sun's colour and the sky's irradiance together, so they cannot disagree.
   `daylight()` in main.ts scales the sum to the renderer's units: sunlit white is a radiance of ~1.

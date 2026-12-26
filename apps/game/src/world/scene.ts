@@ -26,7 +26,7 @@ import { NearTrees, type TreeRecord } from './trees'
 import { PlantImpostors } from '../flora/impostor'
 import { plantUniforms } from '../flora/plantmaterial'
 import { swardMean } from '../flora/turf'
-import { SEASON_DAY, yearShift } from '../flora/phenology'
+import { SEASON_DAY } from '../flora/phenology'
 import { flagMaterial } from '../visuals/flags'
 import { Beds } from './beds'
 import { Drives, DRIVE, type MadeDrive } from './drives'
@@ -50,6 +50,7 @@ import { buildPlacements, loadCatalog, loadPlacements } from './placements'
 import { lightGrid } from '../visuals/lightgrid'
 import { SiteLogos } from './logosigns'
 import { loadNightSky } from './nightsky'
+import { grassShift, loadGreenness, localDay, placeYear } from '../flora/greenness'
 import { buildBuildings, buildRoadIndex, buildTiming, type TexturePool } from './buildings'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
@@ -688,6 +689,10 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   // falls back to what it did then.
   const flora: Flora | null = await loadFlora(manifest).catch(() => null)
   const cover = siteCover(manifest, flora)
+  // when it is green here, measured; and how this place's year runs beside the one the palettes were drawn for
+  const greenness = await loadGreenness(manifest.slug)
+  if (greenness) manifest.greenness = greenness
+  const year = placeYear(greenness, latLonOf(manifest)?.lat ?? null)
   let currentStyle: Style = initialStyle
   // the site's own palette for the season, then the style over it — see style.ts
   const overrides = await loadStructureOverrides(manifest.slug)
@@ -2234,7 +2239,9 @@ if (uLodOn > 0.5) {
   let currentSeason: Season = initialSeason
   /** the day of the year everything that grows is dressed for */
   let currentDay = SEASON_DAY[initialSeason]
-  const lookNow = () => styled(lookOn(currentDay, (s) => siteLook(s, flora)), currentStyle)
+  /** how the grass differs from home's today, where it was measured (flora/greenness.ts) */
+  const grassMoved = () => grassShift(greenness, year.turn, currentDay)
+  const lookNow = () => styled(lookOn(currentDay, (s) => siteLook(s, flora, grassMoved())), currentStyle)
   let setDay: (day: number, force?: boolean) => void = (d) => { currentDay = d; currentSeason = seasonOn(d) }
   let grassRef: Grass | null = null
   let growthAt: Growth = () => [1, 0]
@@ -4052,7 +4059,7 @@ if (uLodOn > 0.5) {
     group.add(trees)
     // near field: real (procedural) tree models around the eye
     status('growing…')
-    const near = await detail('growing: tree variants', () => new NearTrees(t.records, lite, flora, latLonOf(manifest), mapped.points.length || manifest.vt?.cells?.length ? [...mapped.kinds(), ...URBAN.map(([id]) => id)] : []).grow())
+    const near = await detail('growing: tree variants', () => new NearTrees(t.records, lite, flora, latLonOf(manifest), mapped.points.length || manifest.vt?.cells?.length ? [...mapped.kinds(), ...URBAN.map(([id]) => id)] : [], year).grow())
     nearRef = near
     near.canopy = (x, z) => canopyOf(x, -z)
     treeRecords = t.records
@@ -4129,7 +4136,7 @@ if (uLodOn > 0.5) {
     const sward = (l: ReturnType<typeof lookNow>) => swardMean(forestFloorMap.uniforms.uSward.value, l.grass)
     forestFloorMap.uniforms.uPhotoTint.value.copy(lookNow().ground)
     sward(lookNow())
-    under.setDay(lookNow(), currentDay, yearShift(latLonOf(manifest)?.lat ?? null, flora?.block.climate?.tmax_c?.[9] ?? null))
+    under.setDay(lookNow(), currentDay, near.shift)
     group.add(under.group)
     underRef = under
     plantsRef = () => ({ near, under, cards: impRef, uniforms: plantUniforms })
@@ -5605,7 +5612,7 @@ if (uLodOn > 0.5) {
     surfaces: () => surfacesDoc,
     facades: () => facades,
     setSeason,
-    setDay: (day) => setDay(day),
+    setDay: (day) => setDay(localDay(day, year.turn)),
     foliage: () => nearRef?.foliage() ?? 1,
     groundAt: groundAtWorld,
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },

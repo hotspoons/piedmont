@@ -284,6 +284,20 @@ export class RunsPanel {
             // the site editor's own hash, `#slug[:mode]` (editor/main.ts) — it never read `?site=`
             onClick: () => window.open(`/editor.html#${encodeURIComponent(world.slug)}`, '_blank'),
           }),
+          button({
+            label: 'Update climate and sky',
+            icon: 'arrow-path',
+            title: 'measure when the grass and trees here are green and how dark the nights are; no re-bake',
+            onClick: async () => {
+              try {
+                const { run } = await api.refresh(world.slug)
+                await this.refresh()
+                void this.o.logs.open(run.id)
+              } catch (e) {
+                toast((e as Error).message, 'danger', 8000)
+              }
+            },
+          }),
         )
       }
       sb.append(acts)

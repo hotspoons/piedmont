@@ -105,6 +105,23 @@ python -m piedmont_bake logos all             # writes web/logos.{json,webp,ktx2
 
 In the game, `apps/game/src/world/logosigns.ts` draws them. Without the files every sign is lettered.
 
+## Climate and sky
+
+Two small files come from orbit, not from the terrain: `web/nightsky.json` (city light, haze) and
+`web/greenness.json` (the year of the grass and of the trees). `measured.py` lists them; every bake ends with that
+list, and a map baked before a layer existed gets it without a bake:
+
+```
+python -m piedmont_bake refresh <slug|all>
+```
+
+The same is "Update climate and sky" in the world editor's Bake tab, `POST /api/runs/refresh`, and `run_refresh` over
+MCP. A new layer of this kind is a module with `bake(web, cache)` and its name in `LAYERS`.
+
+Greenness is MODIS NDVI (MOD13Q1: 250 m, 16 days, the whole world), unmixed by what ESA WorldCover says stands in each
+pixel, over an 18 km window and five years. Microsoft's Planetary Computer cuts the window out, without an account.
+It takes under a minute a place and is kept in `$PIEDMONT_DATA/cache/greenness/`.
+
 ## Data sources and their traps
 
 These cost real time. Each is written up at the code that handles it and in

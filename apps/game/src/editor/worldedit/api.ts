@@ -153,7 +153,7 @@ export interface OsmSource {
 
 export interface Run {
   id: string
-  kind: 'bake' | 'publish' | 'deploy' | 'osm-import' | 'osm-build'
+  kind: 'bake' | 'refresh' | 'publish' | 'deploy' | 'osm-import' | 'osm-build'
   slug: string
   label: string
   runner: 'kubernetes' | 'local'
@@ -665,6 +665,7 @@ export const api = {
   runs: () => call<{ runs: Run[]; runner: string }>('/api/runs'),
   run: (id: string) => call<{ run: Run }>(`/api/runs/${id}`),
   bake: (slug: string, opts: { skip?: string; sharded?: boolean; maxShards?: number; maxSide?: number } = {}) => call<{ run: Run }>('/api/runs/bake', { method: 'POST', body: JSON.stringify({ slug, ...opts }) }),
+  refresh: (slug: string) => call<{ run: Run }>('/api/runs/refresh', { method: 'POST', body: JSON.stringify({ slug }) }),
   publish: (slug: string, opts: { dryRun?: boolean } = {}) => call<{ run: Run }>('/api/runs/publish', { method: 'POST', body: JSON.stringify({ slug, ...opts }) }),
 
   /* ---- deploy: a world (or several) to Cloudflare — R2 for the data, a Worker for the app ----

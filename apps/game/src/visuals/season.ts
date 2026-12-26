@@ -167,14 +167,20 @@ export function curingOf(ppt: number[], tmax: number[] | undefined, month: numbe
  * The shift moves the grass dryness, pulls the grass colour toward straw, and lifts the litter and
  * imagery tints with it, because a cured hillside bleaches everything on it, not only the blades.
  */
-export function siteLook(season: Season, flora: { block: { climate?: { ppt_mm: number[]; tmax_c: number[] } } } | null): SeasonLook {
+export function siteLook(season: Season, flora: { block: { climate?: { ppt_mm: number[]; tmax_c: number[] } } } | null, moved: number | null = null): SeasonLook {
   const base = LOOK[season]
+  if (moved !== null) return moveLook(base, moved)
   const clim = flora?.block?.climate
   if (!clim?.ppt_mm?.length) return base
   const month = SEASON_MONTH[season]
   const delta = curingOf(clim.ppt_mm, clim.tmax_c, month) - curingOf(PALETTE_CLIMATE.ppt_mm, PALETTE_CLIMATE.tmax_c, month)
-  if (Math.abs(delta) < 0.02) return base
-  const k = Math.max(-1, Math.min(1, delta))
+  return Math.abs(delta) < 0.02 ? base : moveLook(base, delta)
+}
+
+/** A look, moved toward dead grass (`by` up to 1) or toward green (down to −1). */
+export function moveLook(base: SeasonLook, by: number): SeasonLook {
+  if (!by) return base
+  const k = Math.max(-1, Math.min(1, by))
   // the colour a cured sward goes: standing wild oat over its own thatch, not soil
   const STRAW_BASE = c(0xa8965f)
   const STRAW_TIP = c(0xd8c68c)
@@ -188,7 +194,8 @@ export function siteLook(season: Season, flora: { block: { climate?: { ppt_mm: n
       tip: mixTo(base.grass.tip, STRAW_TIP, cure * 0.85).lerp(LOOK.spring.grass.tip, green * 0.8),
       height: base.grass.height * (1 + cure * 0.25 - green * 0.1),
       dry: Math.max(0, Math.min(1, base.grass.dry + k)),
-      fade: Math.max(0, Math.min(0.95, base.grass.fade + k * 0.6)),
+      // what is green has not gone dormant; what a drought killed is gold all through, not tan in patches
+      fade: base.grass.fade * (1 - green) * (1 - cure * 0.7),
     },
     litter: { tint: mixTo(base.litter.tint, STRAW_TIP, cure * 0.45), spread: base.litter.spread },
     ground: mixTo(base.ground, c(0xfff0d2), cure * 0.5).lerp(c(0xeef7e0), green * 0.5),

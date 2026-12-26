@@ -112,12 +112,12 @@ export class NearTrees {
   /** kinds the surveyed trees need, beyond the region's */
   private readonly asked: string[]
 
-  constructor(trees: TreeRecord[], lite: boolean, flora: Flora | null = null, at: { lat: number; lon: number } | null = null, asked: string[] = []) {
+  constructor(trees: TreeRecord[], lite: boolean, flora: Flora | null = null, at: { lat: number; lon: number } | null = null, asked: string[] = [], seen: Parameters<typeof yearShift>[2] = null) {
     this.asked = asked
     this.trees = trees
     this.flora = flora
     this.region = regionFor(at)
-    this.shift = yearShift(at?.lat ?? null, flora?.block.climate?.tmax_c?.[9] ?? null)
+    this.shift = yearShift(at?.lat ?? null, flora?.block.climate?.tmax_c?.[9] ?? null, seen)
     this.sheetSize = lite ? 512 : 1024
     this.group.name = 'near-trees'
     this.chosen = new Int16Array(trees.length).fill(-1)

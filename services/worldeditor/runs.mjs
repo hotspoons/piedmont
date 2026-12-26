@@ -196,6 +196,13 @@ export class Runs {
     return this.cfg.coverage ? `${root}/overpass/coverage.json` : null
   }
 
+  /** Add the measured layers (night sky, the year of the grass and the trees) to a baked world, without a bake. */
+  async refresh(slug) {
+    // the bake is what it adds to, and a map can have one without a definition
+    if (slug !== 'all' && !(await this.store.bakedSlugs()).has(slug)) throw Object.assign(new Error(`${slug} has no bake yet`), { status: 404 })
+    return this.#start({ kind: 'refresh', slug, args: ['refresh', slug], label: `climate and sky ${slug}` })
+  }
+
   /** Mirror a baked world into the bucket. Needs the credentials Secret; see the chart. */
   publish(slug, opts = {}) {
     const args = ['publish', slug]
