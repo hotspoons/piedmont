@@ -135,8 +135,12 @@ export class PlantImpostors {
     // after the ground, the houses and the near trees, which hide most of a wood's cards
     this.mesh.renderOrder = 4
     this.mesh.name = 'impostors'
-    // The near boxes take the trees that are meshes from the meshes. In the far ones a texel is a
-    // quarter of a metre or more and a tree is its outline: there the card casts for every tree
+    // The near boxes take the trees that are meshes from the meshes, and every other tree from its card.
+    // In the far ones a texel is a quarter of a metre or more and a tree is its outline: there the card
+    // casts for every tree. NO BOX LEAVES THE CARDS OUT: a mesh stops casting some 50 m from the eye and
+    // a low sun throws a tree's shadow further than that, so the nearest box (32 m wide) lost the shadow
+    // of every such tree as one drove up to it (Rich, 2026-12-26: "tree shadows disappear as you get
+    // close"; a quarter of the picture in places, at 16:30 in October)
     const cg = new THREE.PlaneGeometry(2, 2)
     cg.setAttribute('aInst', new THREE.InstancedBufferAttribute(new Float32Array(1024 * 4), 4))
     this.casters = new THREE.InstancedMesh(cg, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false }), 1024)
@@ -149,7 +153,7 @@ export class PlantImpostors {
     this.casters.onBeforeShadow = (_r, _o, _c, cam, _g, mat) => {
       const o = cam as THREE.OrthographicCamera, wide = o.right - o.left
       if (wide <= MESH_SHADOW_BOX) noteShadowBox(wide < 60 ? 0 : 1, o.matrixWorld.elements, wide / 2)
-      this.casters.count = wide < 60 ? 0 : this.castN
+      this.casters.count = this.castN
       this.cardsFrom.value = wide > MESH_SHADOW_BOX ? 1 : 0
       ;(mat as THREE.ShaderMaterial).uniformsNeedUpdate = true
     }

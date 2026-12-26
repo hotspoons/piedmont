@@ -17,39 +17,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import requests
 
+from . import net
 from .geo import Frame
 from . import rastercache
 
 SERVICE = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
 RES = 30.0
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 
 
-def _get_with_retry(url: str, params: dict, timeout: int, tries: int = 9):
-    """USGS's ArcGIS image services answer 502/503/504 under load. Back off — PATIENTLY.
-
-    They usually recover in seconds, but on 2026-10-10 the NAIP ImageServer answered 504 for about
-    four minutes, and the old five tries (two minutes in all) killed one shard of a 25-shard
-    dc-metro bake and with it the run. Nine tries backing off 10, 20, 40, then 60 s gives an outage
-    about seven minutes to pass before this gives up.
-    """
-    import time
-
-    last = None
-    for attempt in range(tries):
-        try:
-            r = session.get(url, params=params, timeout=timeout)
-            if r.status_code < 500:
-                return r
-            last = RuntimeError(f"HTTP {r.status_code}")
-        except Exception as exc:
-            last = exc
-        if attempt + 1 < tries:
-            time.sleep(min(60, 10 * 2**attempt))
-    raise RuntimeError(f"{url}: {last}")
+def _get_with_retry(url: str, params: dict, timeout: int, tries: int = net.TRIES):
+    return net.ask(session, "get", url, tries=tries, params=params, timeout=timeout)
 
 
 def fetch_horizon(frame: Frame, out: Path, cache: Path, radius_m: float = 30000.0) -> dict:

@@ -52,7 +52,7 @@ OVERPASS = _OURS + [
     "https://overpass.kumi.systems/api/interpreter",
     "https://lz4.overpass-api.de/api/interpreter",
 ]
-UA = "piedmont (github.com/hotspoons; road-band extraction for a driving game)"
+UA = "map-bake/1.0"
 DRIVABLE = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link"
 
 session = requests.Session()

@@ -1,7 +1,7 @@
 // The rules the seamless hand-over rests on, and that the buffers behind them always hold enough.
 import { describe, expect, it } from 'vitest'
 import { BY_ID } from '../src/flora/catalog'
-import { boxSees, bucketFor, BUCKETS, CARD, EDGE, FADE_S, fadeShare, HYSTERESIS, keepAt, MESH, noteShadowBox, plantHash, SHADE, shadowKeep, stepFade, SWAP, tierFor, TIERS, WOOD } from '../src/flora/lodmath'
+import { boxSees, bucketFor, BUCKETS, CARD, EDGE, FADE_S, fadeShare, HYSTERESIS, keepAt, lodView, MESH, noteShadowBox, plantHash, SHADE, shadowKeep, stepFade, SWAP, tierFor, TIERS, WOOD } from '../src/flora/lodmath'
 import { growPlant, SHRUB_DETAIL } from '../src/flora/treegen'
 
 describe('bark', () => {
@@ -70,6 +70,15 @@ describe('plant detail', () => {
     expect(boxSees(0, 0, 0, 40, 25, 4)).toBe(true)
     expect(boxSees(0, 0, 0, 40, 1, 1)).toBe(false)
     expect(boxSees(0, 60, 0, 0, 25, 4)).toBe(false)
+  })
+  it('is still found when the eye has moved on since the box was drawn', () => {
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], was = lodView.x
+    noteShadowBox(0, identity, 16)
+    expect(boxSees(0, 26, 0, 0, 10, 2)).toBe(false)
+    // 5 m a frame is 150 m/s at 30 frames: the box is about to be drawn that much further on
+    lodView.x = was + 5
+    expect(boxSees(0, 26, 0, 0, 10, 2)).toBe(true)
+    lodView.x = was
   })
 })
 

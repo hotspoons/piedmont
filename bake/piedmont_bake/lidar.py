@@ -36,13 +36,13 @@ import laspy
 import numpy as np
 import rasterio
 import rasterio.enums
-import requests
 import shapely
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from scipy import ndimage
 from shapely.geometry import LineString, Polygon
 
+from . import net
 from . import write_atomic
 from .geo import Frame, snap_bbox
 
@@ -68,8 +68,7 @@ DIP_MIN = 1.5
 DIP_MAX_LEN = 120.0
 
 CLASS_NAMES = {0: "never", 1: "unassigned", 2: "ground", 3: "veg_low", 4: "veg_med", 5: "veg_high", 6: "building", 7: "noise", 9: "water", 10: "rail", 11: "road", 13: "wire_guard", 14: "wire_conductor", 15: "tower", 16: "wire_connector", 17: "bridge_deck", 18: "noise_high", 20: "ignored_ground", 21: "snow", 22: "temporal_exclusion"}
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 
 
 def _get_json(url: str, cache: Path) -> dict:
@@ -87,7 +86,7 @@ def _get_json(url: str, cache: Path) -> dict:
             return json.loads(cache.read_text())
         except (ValueError, OSError):
             print(f"  lidar   cached {cache.name} does not parse; fetching it again", flush=True)
-    r = session.get(url, timeout=120)
+    r = net.ask(session, "get", url, json_body=True, timeout=120)
     r.raise_for_status()
     doc = r.json()
     write_atomic(cache, r.content)
@@ -288,9 +287,7 @@ def tnm_pick(frame: Frame, bbox, clip: Polygon | None = None, road_band: Polygon
     from . import lidar_sources as ls
 
     w, s, e, n = frame.bbox_wgs(*(snap_bbox(road_band.bounds) if road_band is not None and not road_band.is_empty else bbox))
-    r = session.get(TNM, params={"datasets": "Lidar Point Cloud (LPC)", "bbox": f"{w},{s},{e},{n}", "outputFormat": "JSON", "max": 800}, timeout=120)
-    r.raise_for_status()
-    items = r.json().get("items", [])
+    items = net.ask_json(session, "get", TNM, params={"datasets": "Lidar Point Cloud (LPC)", "bbox": f"{w},{s},{e},{n}", "outputFormat": "JSON", "max": 800}, timeout=120).get("items", [])
     if not items:
         raise RuntimeError("no lidar at all for this road band (EPT or TNM)")
     by_proj: dict[str, list[dict]] = {}
