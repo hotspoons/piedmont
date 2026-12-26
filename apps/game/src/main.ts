@@ -102,6 +102,7 @@ import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { SSRPass } from './visuals/ssr'
+import { openGpu } from './gpu/open'
 import { glassUniforms, installGlossChunk } from './visuals/gloss'
 import { setPuddles } from './visuals/puddles'
 import { setWindowKnobs, setWindowNight } from './visuals/windows'
@@ -176,8 +177,11 @@ installFilmCurve()
 installLightGridChunks()
 installGiChunks()
 installGlossChunk()
+// WebGPU under the same renderer (gpu/gl.ts): `#world?gpu`. Where there is none, or it will not start, WebGL as ever
+const gpu = url.param('gpu') !== null ? await openGpu(canvas, { alpha: false, antialias, depth: true, stencil: false }) : null
 const { renderer } = createRenderer({
   canvas,
+  ...(gpu ? { context: gpu as unknown as WebGL2RenderingContext, clipControl: () => true } : {}),
   antialias,
   // #world?depth=log (or reversed, standard) for an A/B; anything else is auto
   depthMode: depthRequestFromURL(url.query()) ?? 'auto',
