@@ -3361,8 +3361,10 @@ function bringCar(from: From): void {
   if (!car || !site) return
   let { x, z } = from.at
   let yaw = from.yaw - Math.PI / 2
-  const edge = site.edgeInfo(x, z)
-  if (edge.who >= 0 && edge.d > 0 && edge.d < 60) {
+  // the way to the road is only roughly the gradient from far off, so it is asked again on the way
+  for (let i = 0; i < 5; i++) {
+    const edge = site.edgeInfo(x, z, undefined, true)
+    if (edge.who < 0 || edge.d < -1.2 || edge.d > 60) break
     x -= edge.gx * (edge.d + 1.8)
     z -= edge.gz * (edge.d + 1.8)
     const along = Math.atan2(edge.gx, -edge.gz)
@@ -5419,7 +5421,7 @@ function frame() {
   fpMark('waterProbes')
   // where the car is, for whoever is not in it (fly, walk, or a craft). The camera is settled by
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
-  beacon.update(camera, !drive.on && drive.car ? drive.car.pos : null, dt)
+  beacon.update(camera, !drive.on && drive.car && !(me?.held && me.pos.distanceTo(drive.car.pos) < 18) ? drive.car.pos : null, dt)
   // `auto` holds the frame rate: resolution first, and a lower level when that has run out
   if (site && isAuto()) {
     pixels.frame(real * 1000)

@@ -57,7 +57,7 @@ export class Person {
     const top = look.top ?? SHIRT, legs = look.legs ?? JEANS
     this.hips = joint(this.root, [0, Person.HIP, 0], [tube([[0, -0.1, 0, 0.1, 0.08], [0, -0.03, 0, 0.165, 0.115], [0, 0.08, 0, 0.16, 0.11], [0, 0.14, 0, 0.14, 0.1]], { colour: legs })])
     this.spine = joint(this.hips, [0, 0.1, 0], [
-      tube([[0, 0, 0, 0.14, 0.1], [0, 0.12, 0, 0.15, 0.1], [0.015, 0.3, 0, 0.18, 0.12], [0.01, 0.4, 0, 0.185, 0.11], [0, 0.46, 0, 0.14, 0.085], [0, 0.5, 0, 0.06, 0.06]], { colour: top, sides: 14 }),
+      tube([[0, 0, 0, 0.14, 0.1], [0, 0.12, 0, 0.15, 0.1], [0.015, 0.3, 0, 0.172, 0.118], [0.01, 0.39, 0, 0.178, 0.105], [0, 0.45, 0, 0.14, 0.08], [0, 0.485, 0, 0.085, 0.066], [0, 0.505, 0, 0.055, 0.055]], { colour: top, sides: 14 }),
       tube([[0, 0.47, 0, 0.055], [0.01, 0.58, 0, 0.05]], { colour: SKIN }),
     ])
     const helmet = look.helmet === undefined ? null : look.helmet
@@ -66,6 +66,8 @@ export class Person {
           ball([0.015, 0.1, 0], 0.098, 0.125, 0.08, SKIN),
           ball([-0.012, 0.135, 0], 0.1, 0.105, 0.088, HAIR),
           ball([0.11, 0.085, 0], 0.018, 0.024, 0.015, SKIN),
+          ...[-1, 1].flatMap((z) => [ball([0.098, 0.115, z * 0.033], 0.01, 0.009, 0.013, 0x15110f), ball([0.012, 0.09, z * 0.082], 0.02, 0.03, 0.01, SKIN)]),
+          ball([0.1, 0.035, 0], 0.01, 0.006, 0.024, 0x8a5446),
         ]
       : [ball([0.005, 0.105, 0], 0.142, 0.145, 0.125, helmet), tube([[0.085, 0.1, 0, 0.1, 0.055], [0.15, 0.1, 0, 0.06, 0.035]], { colour: 0x0b0d10 }), ball([0.06, 0.02, 0], 0.09, 0.06, 0.09, helmet)])
     for (const z of [-1, 1]) {
@@ -73,7 +75,7 @@ export class Person {
       const k = joint(t, [0, -0.43, 0], [limb([0, 0.03, 0], [0, -0.41, 0], 0.056, 0.038, legs)])
       const f = joint(k, [0, -0.41, 0], [tube([[-0.07, -0.02, 0, 0.028, 0.03], [-0.04, -0.02, 0, 0.042, 0.042], [0.06, -0.03, 0, 0.046, 0.032], [0.15, -0.038, 0, 0.04, 0.022], [0.19, -0.042, 0, 0.018, 0.012]], { colour: SHOE })])
       this.thigh.push(t); this.shin.push(k); this.foot.push(f)
-      const a = joint(this.spine, [0, 0.41, z * 0.2], [limb([0, 0.03, 0], [0, -0.29, 0], 0.052, 0.04, top)])
+      const a = joint(this.spine, [0, 0.4, z * 0.182], [ball([0, 0, 0], 0.06, 0.062, 0.056, top), tube([[0, 0.02, 0, 0.05], [0, -0.1, 0, 0.052], [0, -0.2, 0, 0.049], [0, look.helmet === undefined ? -0.2 : -0.29, 0, 0.044]], { colour: top }), limb([0, -0.15, 0], [0, -0.3, 0], 0.042, 0.037, look.helmet === undefined ? SKIN : top)])
       const e = joint(a, [0, -0.28, 0], [limb([0, 0.02, 0], [0, -0.24, 0], 0.04, 0.03, look.helmet === undefined ? SKIN : top), ball([0.005, -0.29, 0], 0.035, 0.055, 0.025, look.helmet === undefined ? SKIN : 0x1a1a1c)])
       this.arm.push(a); this.fore.push(e)
     }
@@ -301,22 +303,24 @@ const jet = (): Figure => {
       wing([-1.3, 2.05, z * 0.9], z * 4.2, 5.6, 1.4, 0.13, 2.4, -0.05, grey, pale),
       wing([-5.6, 2.05, z * 0.8], z * 2.3, 2.3, 0.9, 0.07, 1.3, 0, grey, pale),
       tube([[-4.4, 2.4, z * 0.95, 1.25, 0.07], [-5.6, 3.7, z * 1.3, 0.75, 0.05], [-6.1, 4.35, z * 1.48, 0.4, 0.035]], { colour: grey, up: [0, 0, 1] }),
-      limb([-1.6, 1.6, z * 1.0], [-1.6, 0.4, z * 1.35], 0.08, 0.06, pale),
     ]),
-    limb([4.6, 1.6, 0], [4.7, 0.35, 0], 0.07, 0.05, pale),
   ])
-  const gear = joint(root, [0, 0, 0], [])
-  for (const at of [[4.7, 0.3, 0], [-1.6, 0.38, -1.4], [-1.6, 0.38, 1.4]] as [number, number, number][]) joint(gear, at, [wheel(at[1], 0.2)])
+  const gear = joint(root, [0, 1.6, 0], [limb([4.6, 0, 0], [4.7, -1.25, 0], 0.07, 0.05, pale), ...[-1, 1].map((z) => limb([-1.6, 0, z * 1.0], [-1.6, -1.2, z * 1.35], 0.08, 0.06, pale))])
+  for (const at of [[4.7, 0.3, 0], [-1.6, 0.38, -1.4], [-1.6, 0.38, 1.4]] as [number, number, number][]) joint(gear, [at[0], at[1] - 1.6, at[2]], [wheel(at[1], 0.2)])
   const canopy = joint(root, [0, 0, 0], [tube([[5.4, 2.42, 0, 0.12, 0.06], [4.8, 2.58, 0, 0.34, 0.24], [3.9, 2.72, 0, 0.42, 0.36], [2.9, 2.72, 0, 0.38, 0.28], [1.9, 2.68, 0, 0.12, 0.08]], { colour: 0x1a1408, sides: 16 })], glassOf)
   const flames = [-0.6, 0.6].map((z) => {
     const g = joint(root, [-7.2, 2.05, z])
     g.add(new THREE.Mesh(new THREE.ConeGeometry(0.3, 3.2, 14, 1, true).rotateZ(Math.PI / 2).translate(-1.6, 0, 0), flame()))
     return g
   })
-  let hot = 0
+  let hot = 0, down = 1
   return {
     root,
     pose(s, dt, t) {
+      // the wheels go up behind it as it leaves the ground
+      down = s.grounded ? 1 : Math.max(0, down - dt * 0.6)
+      gear.scale.y = Math.max(0.01, down)
+      gear.visible = down > 0
       hot += ((s.effort > 0.95 || s.speed > 190 ? 1 : 0.12 + s.lever * 0.2) - hot) * Math.min(1, dt * 3)
       for (const f of flames) f.scale.set(hot * (0.9 + 0.1 * Math.sin(t * 60)), 0.5 + hot * 0.5, 0.5 + hot * 0.5)
     },

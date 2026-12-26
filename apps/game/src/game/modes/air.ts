@@ -33,7 +33,7 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
     out.throttle = s.lever
     out.brake = c.jump || (s.grounded && c.fwd < 0)
     // the stick moves the path and letting go holds it; near level it finds level
-    if (stick) s.path = clamp(s.path + stick * 0.9 * dt, -1.1, m.climb)
+    if (stick) s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb)
     else if (Math.abs(s.path) < 0.12) s.path *= Math.exp(-2 * dt)
     // no speed, no climb: the nose goes down before the wing lets go
     const spare = (v - sp.stallMs * 1.08) / (sp.stallMs * 0.25)

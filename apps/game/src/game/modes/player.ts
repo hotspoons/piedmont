@@ -233,7 +233,8 @@ export class ModePlayer {
     // nothing between the lens and the player: come in to where there is a clear view
     Z.subVectors(EYE, look)
     const hit = this.around.sweep({ x: look.x, y: look.y - LENS.radius, z: look.z }, Z, LENS, 0)
-    const clear = hit ? Math.max(0.12, hit.t) : 1
+    // starting in contact is standing in something's rough shape (a house's notch), not behind a wall
+    const clear = hit && hit.t > 0.01 ? Math.max(0.12, hit.t) : 1
     const far = Z.length() * clear
     // in at once, and out again gently
     this.camBack = far < this.camBack || this.snap ? far : this.camBack + (far - this.camBack) * ease(4, dt)

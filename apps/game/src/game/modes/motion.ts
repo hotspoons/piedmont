@@ -75,7 +75,7 @@ export interface ModeState extends CraftState {
 export function modeState(at: Vec3, yaw: number): ModeState {
   return {
     at: { ...at }, vel: { x: 0, y: 0, z: 0 }, yaw, pitch: 0, roll: 0, phase: 0, stalled: false, grounded: false,
-    speed: 0, slide: 0, look: { yaw, pitch: 0 }, steer: 0, effort: 0, lever: 0.6, path: 0, wet: false, bump: 0, climb: 0,
+    speed: 0, slide: 0, look: { yaw, pitch: 0 }, steer: 0, effort: 0, lever: 0.75, path: 0, wet: false, bump: 0, climb: 0,
   }
 }
 

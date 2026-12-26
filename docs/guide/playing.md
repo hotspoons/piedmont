@@ -31,7 +31,7 @@ the menu:
 
 - **Resume**, **Restart** (back to the start point, the level from the beginning), **Abandon the
   race** while one is on.
-- **Drive / Leave the car**, **Physics** (the world's default, on or off; applies when the world
+- **Getting about** (the car, on foot, a motorcycle, an aircraft, the free camera), **Physics** (the world's default, on or off; applies when the world
   next loads), **Mute**, **Full screen**.
 - **Levels**: the world's other stages, when it has more than one.
 - **Settings**: Display (season, style, relief, trees, weather, detail, anti-aliasing, performance
@@ -60,17 +60,17 @@ Controls** (tap a key to set it, hold it to add a second).
 | Brake / reverse | S, ↓ | left trigger |
 | Steer | A / D, ← / → | left stick |
 | Handbrake | Left Shift | A |
-| Recover the car (put it back on the road) | R | Y |
+| Recover the car (put it back on the road), or get unstuck | R | Y |
 | Headlights | L | X |
-| Chase / cockpit view | C | View (left centre button) |
+| From behind / first person | C | View (left centre button) |
 | Fire a missile | Left Ctrl | RB |
 | Machine gun (hold) | Space | LB |
 | Full-screen map | N | left stick click |
 | Previous / next objective | Q / E | D-pad ◀ / ▶ |
 | Hide the interface | M | |
-| Get in / out of the car | Tab | |
-| Next craft (Shift: previous) | V | |
-| On foot / fly | B | |
+| Next way of getting about (Shift+Tab: the one before) | Tab | |
+| Free camera / back to where you were | V | |
+| On foot / back | B | |
 | Pause menu | Escape | Start |
 
 The right stick looks around the car. The gamepad's B button is "back" in menus and is left free
@@ -81,8 +81,27 @@ car on the nearest road at that spot, facing along it (a level can turn this off
 map is off until you turn on **Expand the map** in Settings → Controls; **Map follows heading**
 keeps ahead at the top.
 
-**Out of the car** you fly a free camera over the world. A level decides which ways of getting
-about are allowed; some levels put you on foot or in an aircraft instead.
+## Ways of getting about
+
+**Tab** goes to the next way of getting about and **Shift+Tab** to the one before; the name shows on
+screen for a moment. You keep your place, your heading and as much of your speed as the new one can
+use. **V** leaves your body where it is and flies a free camera; V again goes back to it. A world may
+offer only some of them, and a level can stop you changing. Out of the car the same keys mean:
+
+| | On foot | Motorcycle | Helicopter, drone, UFO | Plane, jet | Ornithopter |
+|---|---|---|---|---|---|
+| W / S | walk | throttle / brake, then back | forward / back | more / less throttle | beat faster / slow down |
+| A / D | sidestep in first person, turn in third | steer | turn | bank | bank |
+| Mouse (click first), right stick | look | look round | look round | look round | look round |
+| Q / E | turn | | turn | rudder | rudder |
+| ↑ / ↓ | walk | throttle / brake | forward / back | nose down / up | nose down / up |
+| ← / → | as A / D | steer | slide sideways | bank | bank |
+| R / F | | recover | up / down | nose up / down | climb / dive |
+| Shift | run | full throttle | faster | afterburner (jet) | faster |
+| Space | jump | brake | up | air brake | air brake |
+
+On a gamepad the left stick moves or steers and the right one looks; RB runs, A jumps or brakes. The
+triggers are the throttle and the brake, or up and down for what hovers.
 
 **Gamepads** use the standard layout, including pads a browser reports in a non-standard way. Turn
 the pad on or off and set **Rumble** strength in Settings → Controls. Rumble responds to bumps,
