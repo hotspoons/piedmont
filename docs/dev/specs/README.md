@@ -28,6 +28,7 @@ For how things work now, read the pages in [docs/dev](../README.md) and the code
 | Doc | About |
 |---|---|
 | [PLAN-PORTABLE-ENGINE.md](PLAN-PORTABLE-ENGINE.md) | one simulation, many targets: a wasm game loop with a host/guest API, a native host, and more dynamics than driving |
+| [PLAN-UI.md](PLAN-UI.md) | the interface redesigned: every control, its route and its MCP tool, and what is wrong with it |
 | [PLAN-WORLD-SCALE.md](PLAN-WORLD-SCALE.md) | the map from a road band to a world of any size; points at the three below |
 | [PLAN-OPEN-WORLD.md](PLAN-OPEN-WORLD.md) | from a road band to a world: trees and ground not tied to roads |
 | [PLAN-STREAMING-WORLD.md](PLAN-STREAMING-WORLD.md) | from a compiled site to a streamed world |
@@ -48,6 +49,7 @@ For how things work now, read the pages in [docs/dev](../README.md) and the code
 | [PLAN-RIGGING.md](PLAN-RIGGING.md) | rigging vehicles and characters with Blender |
 | [PLAN-MCP-PORT.md](PLAN-MCP-PORT.md) | porting the arcade's `agent/mcp-fixes` into piedmont: which of its ten findings still reproduce, and how to port the survivors |
 | [PLAN-AUTH.md](PLAN-AUTH.md) | accounts, roles and per-user worlds in the world editor (not started) |
+| [PLAN-PROOF-GAME.md](PLAN-PROOF-GAME.md) | the proof-of-concept game: what it is, and the engine features it needs |
 | [PLAN-CITY-LOOK.md](PLAN-CITY-LOOK.md) | what piedmont takes from mrdoob's slop-newyork: the travel cone, puddles with screen-space reflections, rooms behind the windows (landed 2026-10-29, unmeasured), and the order for cascades, far buildings, aerial fog, tone mapping |
 | [PLAN-CITY-SWARM.md](PLAN-CITY-SWARM.md) | the city by a swarm (2026-12-07): where the DC look stands against slop-newyork's current head, what OSM already gives us, eleven workstreams with file ownership in three waves. Live status: [HANDOFF-CITY-SWARM.md](HANDOFF-CITY-SWARM.md) |
 

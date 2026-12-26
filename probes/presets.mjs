@@ -20,8 +20,8 @@ const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable
 const page = await browser.newPage({ viewport: { width: 1200, height: 700 } })
 const errs = []
 page.on('pageerror', (e) => errs.push(e.message))
-await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 })
-await page.waitForFunction(() => !!window.piedmont?.presets, null, { timeout: 60000 })
+await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 })
+await page.waitForFunction(() => !!window.piedmont?.presets, null, { timeout: 300000 })
 
 const fail = []
 const say = (label, v) => console.log(`${label.padEnd(34)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
@@ -45,8 +45,8 @@ const ground = await page.evaluate(() => {
   return { before, live: a.tune.get('WEATHER_RATE') }
 })
 say('WEATHER_RATE moved to', ground.live)
-await page.reload({ waitUntil: 'networkidle' })
-await page.waitForFunction(() => !!window.piedmont?.presets, null, { timeout: 60000 })
+await page.reload({ waitUntil: 'domcontentloaded', timeout: 120000 })
+await page.waitForFunction(() => !!window.piedmont?.presets, null, { timeout: 300000 })
 const after = await page.evaluate(() => ({
   live: window.piedmont.tune.get('WEATHER_RATE'),
   ground: window.piedmont.presets.ground.WEATHER_RATE,
@@ -121,7 +121,7 @@ if (Math.abs(home.rate - after.ground) > 1e-9) fail.push(`going home left WEATHE
 const tab = await page.evaluate(() => {
   const a = window.piedmont
   a.tuneDialog.open?.()
-  const btn = [...document.querySelectorAll('.tab')].find((b) => b.textContent?.trim() === 'presets')
+  const btn = [...document.querySelectorAll('.tab')].find((b) => /^presets/i.test(b.textContent?.trim() ?? ''))
   if (!btn) return { found: false }
   btn.click()
   const panel = [...document.querySelectorAll('.tab-panel')].find((p) => !p.hidden)

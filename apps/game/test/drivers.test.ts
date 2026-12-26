@@ -1,6 +1,6 @@
 // The traffic must keep moving, on any junction, and nobody may drive through anybody.
 import { describe, expect, it } from 'vitest'
-import { type Car, Drivers } from '../src/game/traffic/drivers'
+import { type Car, Drivers, type StepOpts } from '../src/game/traffic/drivers'
 import { type NetJunction, type NetRoad, Network } from '../src/game/traffic/network'
 import { rng } from '../src/game/traffic/traffic'
 
@@ -38,10 +38,10 @@ const hit = (a: Car, b: Car): boolean => {
     return Math.abs(dx * x + dy * y) < r(a) + r(b)
   })
 }
-const run = (d: Drivers, seconds: number, each?: (t: number) => void) => {
+const run = (d: Drivers, seconds: number, each?: (t: number) => void, o: StepOpts = {}) => {
   let hits = 0
   for (let t = 0; t < seconds * 30; t++) {
-    d.step(1 / 30)
+    d.step(1 / 30, o)
     each?.(t / 30)
     if (t % 6 === 0) for (let i = 0; i < d.cars.length; i++) for (let j = i + 1; j < d.cars.length; j++) if (!d.cars[i].out && !d.cars[j].out && hit(d.cars[i], d.cars[j])) hits++
   }
@@ -117,6 +117,57 @@ describe('the drivers', () => {
     run(d, 30)
     expect(b.v).toBeLessThan(0.1)
     expect(a.s - b.s - 4.6).toBeGreaterThan(0.8)
+  })
+  describe('and somebody on foot', () => {
+    const road = (lanes = 2, half = 6) => new Network([line('a', 0, [0, 0], [600, 0], { lanes, half } as Partial<NetRoad>)], [])
+    // lane 0 of the first road runs to the east, 1.8 m south of its middle
+    const nearest = (d: Drivers, c: Car, w: { x: number; y: number; vx: number; vy: number }, seconds: number) => {
+      let gap = Infinity
+      run(d, seconds, () => {
+        w.x += w.vx / 30; w.y += w.vy / 30
+        const dx = w.x - c.x, dy = w.y - c.y, a = Math.abs(dx * Math.cos(c.yaw) + dy * Math.sin(c.yaw)) - c.half, b = Math.abs(dy * Math.cos(c.yaw) - dx * Math.sin(c.yaw)) - 0.96
+        gap = Math.min(gap, Math.max(a, b))
+      }, { people: [w] })
+      return gap
+    }
+    it('stops short of them, and goes round when nobody is coming', () => {
+      const d = new Drivers(road(), rng(3)), c = d.add(2.3)
+      d.place(c, 0, 0, 0, 100, 12)
+      const w = { x: 160, y: -1.8, vx: 0, vy: 0 }
+      expect(nearest(d, c, w, 7)).toBeGreaterThan(0.3)
+      expect(c.x).toBeLessThan(158)
+      expect(nearest(d, c, w, 25)).toBeGreaterThan(0.2)
+      expect(c.x).toBeGreaterThan(170)
+      run(d, 5)
+      expect(Math.abs(c.dodge)).toBeLessThan(0.1)
+    })
+    it('waits while somebody is coming the other way', () => {
+      const d = new Drivers(road(), rng(3)), c = d.add(2.3), o = d.add(2.3)
+      d.place(c, 0, 0, 0, 100, 12); d.place(o, 0, 1, 0, 430, 0); o.held = true
+      const w = { x: 160, y: -1.8, vx: 0, vy: 0 }
+      nearest(d, c, w, 25)
+      expect(c.x).toBeLessThan(158)
+    })
+    it('leans round one at the kerb without stopping', () => {
+      const d = new Drivers(road(), rng(3)), c = d.add(2.3)
+      d.place(c, 0, 0, 0, 100, 12)
+      let slow = 99
+      const w = { x: 180, y: -3.0, vx: 0, vy: 0 }
+      run(d, 14, () => { slow = Math.min(slow, c.v); if (Math.abs(c.x - w.x) < 2.3) expect(c.y - 0.96 - w.y).toBeGreaterThan(0.3) }, { people: [w] })
+      expect(slow).toBeGreaterThan(2.5)
+      expect(c.x).toBeGreaterThan(200)
+    })
+    it('sees one stepping out', () => {
+      const d = new Drivers(road(), rng(3)), c = d.add(2.3)
+      d.place(c, 0, 0, 0, 100, 12)
+      expect(nearest(d, c, { x: 145, y: -7, vx: 0, vy: 1.4 }, 15)).toBeGreaterThan(0.2)
+    })
+    it('pays no heed to those on the pavement', () => {
+      const d = new Drivers(road(), rng(3)), c = d.add(2.3), e = new Drivers(road(), rng(3)), f = e.add(2.3)
+      d.place(c, 0, 0, 0, 100, 12); e.place(f, 0, 0, 0, 100, 12)
+      run(d, 10, undefined, { people: [{ x: 160, y: -5.5, vx: 0, vy: 0 }] }); run(e, 10)
+      expect(Math.abs(c.s - f.s)).toBeLessThan(1)
+    })
   })
   it('turns round at a dead end', () => {
     const d = new Drivers(new Network([line('a', 0, [0, 0], [200, 0])], []), rng(3)), c = d.add(2.3)

@@ -937,7 +937,7 @@ export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z:
  * The clear sub-spans of a segment, for the walk clip.
  *
  * `clear(t)` is sampled at `n + 1` points across [0, 1]. Each maximal run of clear samples becomes
- * one span, running from the first clear sample to the first non-clear one, so a segment that leaves
+ * one span, from edge to edge, so a segment that leaves
  * clear ground, crosses a 12 m road and returns gives two spans whose total length is the segment
  * minus the road. `onRoad` counts the on-road samples for the stat. Pure, and the whole reason it is
  * a function: clipping per VERTEX drew a span whose middle crossed a road.
@@ -946,17 +946,38 @@ export function clearSpans(n: number, clear: (t: number) => boolean): { spans: [
   const spans: [number, number][] = []
   let onRoad = 0
   let start: number | null = null
+  // the edge itself, not the sample past it: at 1.5 m apart a walk ended a step out in the street, or began a step late
+  const edge = (yes: number, no: number) => { for (let k = 0; k < 6; k++) { const m = (yes + no) / 2; if (clear(m)) yes = m; else no = m } return yes }
   for (let s = 0; s <= n; s++) {
     const t = s / n
     if (clear(t)) {
-      if (start === null) start = t
+      if (start === null) start = s ? edge(t, (s - 1) / n) : 0
     } else {
-      if (start !== null) { spans.push([start, t]); start = null }
+      if (start !== null) { spans.push([start, edge((s - 1) / n, t)]); start = null }
       onRoad++
     }
   }
   if (start !== null) spans.push([start, 1])
   return { spans, onRoad }
+}
+
+/**
+ * How much further than the kerb-side edge the back edge of a walk goes on before it meets the street too, metres;
+ * negative where it met it sooner. `clear(u)` asks at `u` metres on. 0 when it does not meet it within `most`: the walk
+ * runs along that street more than up to it, and is cut square.
+ */
+export function squint(clear: (u: number) => boolean, step: number, most: number, back: number): number {
+  const on = clear(0), end = on ? most : Math.min(most, back)
+  let last = 0
+  for (let u = step; u <= end + 1e-9; u += step) {
+    if (clear(on ? u : -u) !== on) {
+      let lo = last, hi = u
+      for (let k = 0; k < 4; k++) { const m = (lo + hi) / 2; if (clear(on ? m : -m) === on) lo = m; else hi = m }
+      return on ? lo : -hi
+    }
+    last = u
+  }
+  return 0
 }
 
 /**
@@ -1334,9 +1355,9 @@ export async function buildSidewalks(
       // the removal the length of the road actually crossed, not the length of the station spacing.
       if (i > 0 && ring) {
         const prev = ring
-        const clearAt = (t: number) => {
-          const kx = prev[0][0] + (here[0][0] - prev[0][0]) * t
-          const kz = prev[0][2] + (here[0][2] - prev[0][2]) * t
+        const clearFor = (k: number, t: number) => {
+          const kx = prev[k][0] + (here[k][0] - prev[k][0]) * t
+          const kz = prev[k][2] + (here[k][2] - prev[k][2]) * t
           const e = roadInfo(kx, kz)
           // crossing a street, even the one it belongs to, is crossing a street
           if (T.STREET_KERBS >= 0.5) return e.d >= (e.who === own && lines(e, dx / l, dz / l) ? -0.3 : 0.18)
@@ -1345,18 +1366,30 @@ export async function buildSidewalks(
         const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
         const lerpRing = (t: number) => prev.map((v, k) => [v[0] + (here[k][0] - v[0]) * t, v[1] + (here[k][1] - v[1]) * t, v[2] + (here[k][2] - v[2]) * t, v[3], v[4], v[5], v[6], v[7], v[8] + (here[k][8] - v[8]) * t, v[9]])
         const n = Math.max(1, Math.ceil(seg / T.SIDEWALK_CLIP_M))
-        const { spans, onRoad } = clearSpans(n, clearAt)
+        const { spans, onRoad } = clearSpans(n, (t) => clearFor(0, t))
         counts.overRoad += onRoad
         // a walk that doubles back on itself in one step ends in a fold, not at a street
         const folded = (prev[2][0] - prev[0][0]) * (here[2][0] - here[0][0]) + (prev[2][2] - prev[0][2]) * (here[2][2] - here[0][2]) < 0.4 * w * w
+        const cut = T.STREET_KERBS >= 0.5 && !folded
         for (const [t0, t1] of spans) {
-          concrete.sweep(lerpRing(t0), lerpRing(t1), w)
-          // cut short by ANOTHER road: the walk comes down to the street here, with a dome pad
-          if (T.STREET_KERBS >= 0.5) for (const [t, back] of [[t0, 1], [t1, -1]] as const) {
-            if (t <= 0 || t >= 1 || folded) continue
-            const L = Math.min(0.61, (t1 - t0) * seg)
-            const a0 = lerpRing(t), a1 = lerpRing(t + (back * L) / seg)
-            concrete.pad([a0[1], a0[2], a1[2], a1[1]], w, L, kind === FLAG.brick || kind === FLAG.city ? FLAG.domesRed : FLAG.domes)
+          // CUT SHORT BY ANOTHER ROAD it is cut along that road's kerb, not square: a walk that came to the
+          // street at an angle stopped with one corner at the kerb and grass in front of the other
+          const at = (t: number, out: 1 | -1) => {
+            const ring = lerpRing(t)
+            if (!cut || t <= 0 || t >= 1) return ring
+            const f = squint((u) => clearFor(2, t + (out * u) / seg), T.SIDEWALK_CLIP_M, 2.2 * w, (t1 - t0) * seg)
+            for (const k of [0, 2]) ring[2][k] += ((here[2][k] - prev[2][k]) * out * f) / seg
+            return ring
+          }
+          const r0 = at(t0, -1), r1 = at(t1, 1)
+          concrete.sweep(r0, r1, w)
+          // and comes down to the street there, with a dome pad
+          if (cut) for (const [t, r, back] of [[t0, r0, 1], [t1, r1, -1]] as const) {
+            if (t <= 0 || t >= 1) continue
+            const L = Math.min(0.61, (t1 - t0) * seg), ux = ((here[1][0] - prev[1][0]) * back * L) / seg, uz = ((here[1][2] - prev[1][2]) * back * L) / seg
+            const uy = ((here[1][1] - prev[1][1]) * back * L) / seg
+            const on = (p: number[]) => [p[0] + ux, p[1] + uy, p[2] + uz]
+            concrete.pad([r[1], r[2], on(r[2]), on(r[1])], w, L, kind === FLAG.brick || kind === FLAG.city ? FLAG.domesRed : FLAG.domes)
             counts.ramps++
           }
           counts.metres += seg * (t1 - t0)

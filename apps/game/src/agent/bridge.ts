@@ -217,12 +217,8 @@ export class AgentBridge {
     const u = new URL('/api/agent/bridge', base)
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'
     u.searchParams.set('label', this.o.label ?? 'editor')
-    /*
-     * The token goes in the query, and only here. A browser's WebSocket constructor takes a URL and
-     * a subprotocol — there is no way to set an Authorization header on it — so this is the one
-     * case the service's query fallback exists for. It is a same-origin request to our own service,
-     * so the exposure is our own access log rather than a chain of proxies.
-     */
+    // the editor's page is known by its cookie; the query is for a page on another host, since a
+    // browser's WebSocket cannot carry an Authorization header
     const t = this.o.token?.()
     if (t) u.searchParams.set('access_token', t)
     return u.toString()
@@ -259,10 +255,13 @@ export class AgentBridge {
     ws.onmessage = (ev) => void this.onCall(ev)
 
     ws.onclose = (ev) => {
+      // a socket this page already let go of: `stop()` then `start()` has a new one by now, and
+      // retrying for the old one attached the same window twice
+      if (this.ws !== ws) return
       this.ws = null
       // 1008 is the service refusing us — a wrong token. Retrying that forever is a hot loop
       // against a door that will not open, and it hides the reason behind "reconnecting".
-      if (ev.code === 1008 || ev.code === 4401) return this.emit({ state: 'refused', detail: 'the service refused this page’s token — check the Agent tab' })
+      if (ev.code === 1008 || ev.code === 4401) return this.emit({ state: 'refused', detail: 'the token was replaced; sign this browser in again under Settings, Agent' })
       this.scheduleRetry(ev.reason || `closed (${ev.code})`)
     }
 
@@ -323,8 +322,9 @@ export class AgentBridge {
 
   stop(): void {
     this.stopped = true
-    this.ws?.close()
+    const ws = this.ws
     this.ws = null
+    ws?.close()
     this.emit({ state: 'off' })
   }
 

@@ -7,13 +7,18 @@
 import { icon, type IconName } from './icons'
 import { el } from './shell'
 
+/** notes are written as phrases in many places and read as sentences on screen */
+export const sentence = (s: string) => (/^[a-z]+(?![a-zA-Z0-9]*[_/A-Z0-9])/.test(s) ? s.charAt(0).toUpperCase() + s.slice(1) : s)
+
 /** A titled group of fields inside a panel. Collapsible when there are a lot of them. */
 export function group(title: string, opts: { collapsed?: boolean; note?: string; actions?: HTMLElement[] } = {}): HTMLElement {
   const g = el('section', 'group')
   const head = el('button', 'group-head')
+  head.type = 'button'
+  head.setAttribute('aria-expanded', String(!opts.collapsed))
   head.append(icon('chevron-down', 14), el('span', '', title))
   const bodyEl = el('div', 'group-body')
-  if (opts.note) bodyEl.append(el('p', 'group-note', opts.note))
+  if (opts.note) bodyEl.append(el('p', 'group-note', sentence(opts.note)))
   // A group's own buttons (reset this section, say) sit at the right of its heading — NOT inside
   // the heading, which is itself a button: a button inside a button is invalid, and the click
   // would toggle the group as well as doing whatever it was for.
@@ -57,6 +62,8 @@ export function slider(o: {
   note?: string
   unit?: string
   onInput: (v: number) => void
+  /** the value is 0 to 1 and is read as a percentage */
+  percent?: boolean
   /** show a reset button that puts this one knob back to `neutral` */
   resettable?: boolean
   /**
@@ -70,14 +77,15 @@ export function slider(o: {
    */
   onSync?: (set: (v: number) => void) => void
 }): HTMLElement {
-  const wrap = el('label', 'field slider')
+  const wrap = el('div', 'field slider')
   const neutral = o.neutral ?? o.value
-  wrap.title = o.note ? `${o.note}. Double-click the label for neutral (${neutral}).` : `Double-click the label for neutral (${neutral}).`
+  const k = o.percent ? 100 : 1
+  const unit = o.percent ? '%' : o.unit
+  const decimals = o.percent ? 0 : o.step < 0.01 ? 3 : o.step < 0.1 ? 2 : o.step < 1 ? 1 : 0
 
   const head = el('div', 'field-head')
   const name = el('span', 'field-label', o.label)
-  const out = el('output', 'field-value')
-  head.append(name, out)
+  name.title = `${o.note ? `${o.note}. ` : ''}Double-click for ${neutral}.`
 
   const range = el('input', 'range')
   range.type = 'range'
@@ -85,39 +93,68 @@ export function slider(o: {
   range.max = String(o.max)
   range.step = String(o.step)
   range.value = String(o.value)
+  range.setAttribute('aria-label', o.label)
 
-  const decimals = o.step < 0.01 ? 3 : o.step < 0.1 ? 2 : o.step < 1 ? 1 : 0
+  // the value is a box you can type in: a drag finds the neighbourhood, a number says it exactly
+  const num = el('input', 'field-num')
+  num.type = 'text'
+  num.inputMode = 'decimal'
+  num.spellcheck = false
+  num.setAttribute('aria-label', `${o.label}, value${unit ? ` in ${unit}` : ''}`)
+
+  let now = o.value
   const show = (v: number) => {
-    out.textContent = v.toFixed(decimals) + (o.unit ? ` ${o.unit}` : '')
+    now = v
+    if (document.activeElement !== num) num.value = (v * k).toFixed(decimals)
+    range.style.setProperty('--fill', `${Math.min(100, Math.max(0, ((v - o.min) / (o.max - o.min || 1)) * 100))}%`)
+    range.setAttribute('aria-valuetext', `${(v * k).toFixed(decimals)}${unit ? ` ${unit}` : ''}`)
     wrap.classList.toggle('off-neutral', Math.abs(v - neutral) > o.step / 2)
   }
   show(o.value)
+  const put = (v: number) => {
+    range.value = String(v)
+    show(v)
+    o.onInput(v)
+  }
   range.oninput = () => {
     const v = Number(range.value)
     show(v)
     o.onInput(v)
   }
-  const toNeutral = () => {
-    range.value = String(neutral)
-    show(neutral)
-    o.onInput(neutral)
+  const typed = () => {
+    const v = Number(num.value.replace(',', '.')) / k
+    // left as it was shown is left alone: the box rounds, and a visit must not
+    if (num.value.trim() && num.value !== (now * k).toFixed(decimals) && Number.isFinite(v)) put(Math.min(o.max, Math.max(o.min, v)))
+    num.value = (now * k).toFixed(decimals)
   }
+  num.onfocus = () => num.select()
+  num.onblur = typed
+  num.onkeydown = (e) => {
+    e.stopPropagation()
+    if (e.key === 'Enter') { typed(); num.select() }
+    else if (e.key === 'Escape') { num.value = (now * k).toFixed(decimals); num.blur() }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      const by = (e.key === 'ArrowUp' ? 1 : -1) * o.step * (e.shiftKey ? 10 : 1)
+      put(Math.min(o.max, Math.max(o.min, now + by)))
+      num.value = (now * k).toFixed(decimals)
+    }
+  }
+  const toNeutral = () => put(neutral)
   name.ondblclick = toNeutral
-  // Double-clicking the label has always done this, but a keyboard-free affordance nobody can see
-  // is not an affordance (Rich, 2026-09-26: "reset buttons on individual items"). The button shows
-  // only when the knob is off neutral, so a panel of two hundred sliders still reads as a list.
+  head.append(name)
+  // only when the knob is off neutral, so a panel of two hundred sliders still reads as a list
   if (o.resettable) {
     const reset = el('button', 'field-reset')
     reset.type = 'button'
-    reset.title = `back to ${neutral}`
+    reset.title = `Back to ${neutral}`
+    reset.setAttribute('aria-label', `${o.label}: back to ${neutral}`)
     reset.append(icon('arrow-uturn-left', 12))
-    reset.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      toNeutral()
-    })
+    reset.onclick = toNeutral
     head.append(reset)
   }
+  head.append(num)
+  if (unit) head.append(el('span', 'field-unit', unit))
   o.onSync?.((v) => {
     // the readout shows the REAL value; the range itself can only sit on the step grid
     range.value = String(v)
@@ -130,14 +167,18 @@ export function slider(o: {
 /** A switch. Used for every layer and every boolean setting. */
 export function toggle(o: { label: string; value: boolean; note?: string; onChange: (v: boolean) => void }): HTMLElement {
   const wrap = el('label', 'field switch')
-  if (o.note) wrap.title = o.note
   const input = el('input')
   input.type = 'checkbox'
+  input.setAttribute('role', 'switch')
   input.checked = o.value
   input.onchange = () => o.onChange(input.checked)
   const track = el('span', 'switch-track')
   track.append(el('span', 'switch-thumb'))
-  wrap.append(input, track, el('span', 'field-label', o.label))
+  // the note is on the page, not in a tooltip a finger can never open
+  const text = el('span', 'field-text')
+  text.append(el('span', 'field-label', o.label))
+  if (o.note) text.append(el('span', 'field-note', sentence(o.note)))
+  wrap.append(input, track, text)
   return wrap
 }
 
@@ -171,8 +212,10 @@ export function select<T extends string>(o: {
   onChange: (v: T) => void
   /** a line under it, for what the recipe said about this choice */
   note?: string
+  /** the label above and the box full width, for a form rather than a settings row */
+  stack?: boolean
 }): HTMLElement {
-  const wrap = el('label', 'field select')
+  const wrap = el('label', `field select${o.stack ? ' stack' : ''}`)
   if (o.label) wrap.append(el('span', 'field-label', o.label))
   const s = el('select')
   for (const opt of o.options) {
@@ -188,7 +231,7 @@ export function select<T extends string>(o: {
   // the note goes UNDER, which means the field stops being one flex row
   if (o.note) {
     wrap.classList.add('with-note')
-    wrap.append(el('span', 'field-note', o.note))
+    wrap.append(el('span', 'field-note', sentence(o.note)))
   }
   return wrap
 }
@@ -198,25 +241,36 @@ export function segmented<T extends string>(o: {
   value: T
   options: { value: T; label: string; icon?: IconName; key?: string }[]
   onChange: (v: T) => void
+  /** what is being chosen, for a screen reader */
+  label?: string
 }): HTMLElement {
   const wrap = el('div', 'segmented')
-  wrap.setAttribute('role', 'tablist')
+  wrap.setAttribute('role', 'radiogroup')
+  if (o.label) wrap.setAttribute('aria-label', o.label)
   const buttons = new Map<T, HTMLButtonElement>()
+  const mark = (v: T) => {
+    for (const [k, n] of buttons) {
+      n.classList.toggle('on', k === v)
+      n.setAttribute('aria-checked', String(k === v))
+    }
+  }
   for (const opt of o.options) {
     const b = el('button', 'seg')
+    b.type = 'button'
+    b.setAttribute('role', 'radio')
     // the value, so a caller can set the control from outside without matching on label text
     b.dataset.value = opt.value
     if (opt.icon) b.append(icon(opt.icon, 16))
     b.append(el('span', '', opt.label))
     if (opt.key) b.title = `${opt.label} (${opt.key})`
     b.onclick = () => {
-      for (const [k, n] of buttons) n.classList.toggle('on', k === opt.value)
+      mark(opt.value)
       o.onChange(opt.value)
     }
     buttons.set(opt.value, b)
     wrap.append(b)
   }
-  buttons.get(o.value)?.classList.add('on')
+  mark(o.value)
   return wrap
 }
 
@@ -260,8 +314,10 @@ export function textField(o: {
    * this pair for the same reason; this is the same shape, not a new idea.
    */
   onInput?: (v: string) => void
+  /** the label above and the box full width, for a form rather than a settings row */
+  stack?: boolean
 }): HTMLElement {
-  const wrap = el('label', 'field text')
+  const wrap = el('label', `field text${o.stack ? ' stack' : ''}`)
   wrap.append(el('span', 'field-label', o.label))
   // A numeric field wants to be narrow and aligned; a text one wants the room. The first cut gave
   // both the 9ch that suits a number, and an asset's subject line truncated to "a rural".
@@ -312,7 +368,7 @@ export function textField(o: {
   } else wrap.append(i)
   if (o.note) {
     wrap.classList.add('with-note')
-    wrap.append(el('span', 'field-note', o.note))
+    wrap.append(el('span', 'field-note', sentence(o.note)))
   }
   return wrap
 }
@@ -351,7 +407,7 @@ export function textArea(o: {
   // the editor's own shortcuts must not fire while somebody is typing into this
   t.onkeydown = (e) => e.stopPropagation()
   wrap.append(t)
-  if (o.note) wrap.append(el('span', 'field-note', o.note))
+  if (o.note) wrap.append(el('span', 'field-note', sentence(o.note)))
   requestAnimationFrame(grow)
   return wrap
 }
@@ -385,6 +441,48 @@ function scroller(from: HTMLElement): HTMLElement | null {
     if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight) return n
   }
   return null
+}
+
+/** A small coloured word: the state of a thing in a list. The word carries it; the colour helps. */
+export function badge(text: string, kind: '' | 'ok' | 'warn' | 'danger' | 'accent' = ''): HTMLElement {
+  return el('span', `badge${kind ? ` ${kind}` : ''}`, text)
+}
+
+/** Something to know before going on, in the page and not in a toast. */
+export function callout(message: string | HTMLElement, kind: 'info' | 'ok' | 'warn' | 'danger' = 'info', ...actions: HTMLElement[]): HTMLElement {
+  const n = el('div', `callout ${kind}`)
+  if (kind === 'danger') n.setAttribute('role', 'alert')
+  const body = el('div')
+  body.append(message)
+  n.append(icon(kind === 'ok' ? 'check-circle' : kind === 'info' ? 'information-circle' : 'exclamation-triangle', 16), body, ...actions)
+  return n
+}
+
+/** How far a job is, 0 to 1, or null for "running, length unknown". */
+export function progress(at: number | null, label = 'Progress'): HTMLElement & { set: (v: number | null) => void } {
+  const n = el('div', 'progress') as unknown as HTMLElement & { set: (v: number | null) => void }
+  const fill = el('i')
+  n.setAttribute('role', 'progressbar')
+  n.setAttribute('aria-label', label)
+  n.append(fill)
+  n.set = (v) => {
+    n.classList.toggle('unknown', v === null)
+    fill.style.transform = v === null ? '' : `scaleX(${Math.min(1, Math.max(0, v))})`
+    if (v === null) n.removeAttribute('aria-valuenow')
+    else n.setAttribute('aria-valuenow', String(Math.round(v * 100)))
+  }
+  n.set(at)
+  return n
+}
+
+/** Nothing here yet, why, and the way out of it. */
+export function emptyState(o: { icon?: IconName; title: string; text?: string; actions?: HTMLElement[] }): HTMLElement {
+  const n = el('div', 'empty-state')
+  if (o.icon) n.append(icon(o.icon, 24))
+  n.append(el('h3', '', o.title))
+  if (o.text) n.append(el('p', '', o.text))
+  if (o.actions?.length) n.append(...o.actions)
+  return n
 }
 
 /** An empty-state line, so a panel with nothing in it still says something. */

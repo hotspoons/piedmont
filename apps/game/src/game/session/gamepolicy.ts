@@ -56,6 +56,7 @@ export const SETTING_CONTROLS = {
   'display.style': 'the style (realistic, fantasy, …)',
   'display.relief': 'terrain exaggeration',
   'display.trees': 'which trees to draw',
+  'display.time': 'the time of day in the Escape menu',
   'display.weather': 'the weather selector',
   'display.perf': 'the performance stats panel toggle',
   'display.aa': 'anti-aliasing',
@@ -102,6 +103,7 @@ export const HUD_PARTS = {
   elevation: 'height above the datum',
   objectives: 'the goal, the score and the last few messages',
   waypoint: 'the arrow to the next waypoint',
+  health: 'the player’s health, where there is any fighting',
 } as const
 export type HudPart = keyof typeof HUD_PARTS
 
@@ -115,7 +117,7 @@ export class GamePolicy {
   teleport = true
   /** Tab, V, B and the Fly button: the player may change how they get about */
   transport = true
-  readonly hud: Record<HudPart, boolean> = { speed: true, gear: true, heading: true, road: true, elevation: true, objectives: true, waypoint: true }
+  readonly hud: Record<HudPart, boolean> = { speed: true, gear: true, heading: true, road: true, elevation: true, objectives: true, waypoint: true, health: true }
   private readonly hidden = new Set<SettingId>()
   /** ids a program named that are not on the list — surfaced, never silently ignored */
   readonly unknown: string[] = []

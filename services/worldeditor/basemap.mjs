@@ -68,12 +68,12 @@ export class Basemap {
       this.memo.set(name, doc)
       return doc
     }
-    if (!this.enabled) return { features: [], source: null, note: 'basemap fetching is off' }
+    if (!this.enabled) return { [name === 'cities' ? 'cities' : 'features']: [], source: null, note: 'basemap fetching is off' }
     const failedAt = this.failed.get(name)
     // Don't re-try a failing fetch on every pan; an hour is long enough that a person who fixed
     // the network will not wait for it, because `?refresh=1` exists.
     if (failedAt && Date.now() - failedAt < 3600000) {
-      return { features: [], source: null, note: `the ${name} fetch failed recently; retry with ?refresh=1` }
+      return { [name === 'cities' ? 'cities' : 'features']: [], source: null, note: `the ${name} fetch failed recently; retry with ?refresh=1` }
     }
     return this.fetch(name)
   }

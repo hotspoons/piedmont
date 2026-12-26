@@ -12,12 +12,14 @@
 //   PORT=5185 node probes/tunelayout.mjs
 import { chromium } from 'playwright'
 const PORT = process.env.PORT ?? '5185'
+const PAGE = process.env.PAGE ?? '/' // '/index.html' on the world editor's service
+const SLUG = process.argv[2] ?? 'crofton-triangle'
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 // a NARROW window: the side dock is where the tab strip ran out of room
 const page = await browser.newPage({ viewport: { width: 520, height: 780 } })
 page.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 200)))
 await page.route('**/@vite/client', (r) => r.abort())
-await page.goto(`http://localhost:${PORT}/#crofton-triangle?lite=1`, { waitUntil: 'domcontentloaded', timeout: 120000 })
+await page.goto(`http://localhost:${PORT}${PAGE}#${SLUG}?lite=1`, { waitUntil: 'domcontentloaded', timeout: 120000 })
 await page.waitForFunction(() => !!window.piedmont?.tune, null, { timeout: 600000 })
 
 // the knob table, independent of the DOM

@@ -41,7 +41,9 @@ const NAMES = [
   // hand once, and the next regeneration silently dropped them — the list here is the source)
   'folder', 'folder-plus', 'document-text', 'document-plus',
   // the viewer's game mode: the Audio tab, mute, the pause menu
-  'speaker-wave', 'speaker-x-mark', 'pause',
+  'speaker-wave', 'speaker-x-mark', 'pause', 'question-mark-circle', 'computer-desktop',
+  // the shared components: toasts, callouts, the command palette, filters
+  'check-circle', 'funnel', 'ellipsis-horizontal', 'command-line', 'home', 'document-duplicate',
 ]
 
 /*

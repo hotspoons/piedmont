@@ -106,9 +106,9 @@ export class McpBridge {
    *
    * `auth` is the same McpAuth the MCP endpoint uses: a page that may register tools can make the
    * service execute code on its behalf, so it is exactly as privileged as an MCP client and is
-   * gated the same way. A browser cannot set an Authorization header on a WebSocket, so the token
-   * rides in the query here — which is the case the query fallback in mcpauth exists for, and the
-   * reason the editor's own page fetches it from `/api/agent/mcp/config` first.
+   * gated the same way. A browser cannot set an Authorization header on a WebSocket, so the
+   * editor's own page is known by the cookie it was signed in with (see mcpauth.mjs), and anything
+   * else may put the token in the query.
    */
   attach(server, { path: route = '/api/agent/bridge', auth = null } = {}) {
     const wss = new WebSocketServer({ noServer: true })
@@ -123,7 +123,7 @@ export class McpBridge {
       if (url.pathname !== route) return // another upgrade handler may want it
 
       if (auth?.required) {
-        const verdict = auth.check(req, url)
+        const verdict = auth.checkPage(req, url)
         if (!verdict.ok) {
           // A 401 on the upgrade, not a silent destroy: a page that is refused must be able to say
           // why in its own status line rather than showing "disconnected" forever.
@@ -206,6 +206,11 @@ export class McpBridge {
       if (this.owner === page) this.#setOwner([...this.pages][0] ?? null, 'the owner went away')
     })
     ws.on('error', () => {})
+  }
+
+  /** The token was replaced: a window attached with the old one has no more right to stay than an agent. */
+  dropAll() {
+    for (const page of [...this.pages]) page.ws.close(4401, 'the token was replaced')
   }
 
   /** Tell one page where it stands: whether it owns the connection, and who does if not. */

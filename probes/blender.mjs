@@ -14,6 +14,7 @@
 // so the skip says so and exits 0 only after reporting which claims went untested.
 //
 //   node probes/blender.mjs
+import { editorToken } from './editor-token.mjs'
 import { chromium } from 'playwright'
 
 const PORT = process.env.PORT ?? '5185'
@@ -142,11 +143,11 @@ else {
 }
 
 /* ---- 4 · the same operations over MCP ---- */
-const cfg = await fetch(`${SVC}/api/agent/mcp/config`).then((r) => r.json()).catch(() => null)
-if (cfg?.auth?.token) {
+const token = editorToken()
+if (token) {
   const list = await fetch(`${SVC}/api/agent/mcp`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', Authorization: `Bearer ${cfg.auth.token}` },
+    headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
   }).then((r) => r.json())
   const names = (list.result?.tools ?? []).map((t) => t.name).filter((n) => n.startsWith('blender_'))

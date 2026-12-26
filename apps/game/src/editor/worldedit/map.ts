@@ -1379,8 +1379,9 @@ export class MapView {
     const x = 14
     const y = this.h - 18
     g.save()
-    g.strokeStyle = 'rgba(230,236,242,0.75)'
-    g.fillStyle = 'rgba(230,236,242,0.85)'
+    const ink = getComputedStyle(this.canvas).getPropertyValue('--ink-2').trim() || '#b3bcc7'
+    g.strokeStyle = ink
+    g.fillStyle = ink
     g.lineWidth = 1.5
     g.beginPath()
     g.moveTo(x, y - 5)

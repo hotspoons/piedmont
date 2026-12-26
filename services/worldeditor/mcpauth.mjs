@@ -13,10 +13,19 @@
 // and the service is reachable off-localhost, because the failure modes are not symmetric: a
 // needless token costs a copy-paste, a missing one costs the cluster.
 //
-// WHY IT IS NOT A PASSWORD. Nobody types it. It is generated, shown once in the Agent tab beside
-// a copy button, and pasted into a config file — so it is 256 bits of urlsafe base64 rather than
-// something memorable, and there is no recovery flow because regenerating is cheaper than one.
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+// WHY IT IS NOT A PASSWORD. Nobody types it. It is generated and pasted into a config file — so it
+// is 256 bits of urlsafe base64 rather than something memorable, and there is no recovery flow
+// because regenerating is cheaper than one.
+//
+// WHO MAY SEE IT. Only somebody who already has it. This service has no accounts, so the editor's
+// own page is a stranger until a person signs that browser in, once, by pasting the token
+// (`POST /api/agent/mcp/session`). They read it where only an operator can: the file on the volume,
+// or the Secret behind PIEDMONT_EDITOR_MCP_TOKEN. Handing the page a cookie for free would not do,
+// because anybody can ask for the page.
+//
+// THE COOKIE IS DERIVED FROM THE TOKEN, not the token itself and not a stored session: nothing to
+// keep on the volume, it survives a restart, and replacing the token signs every browser out.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile, writeFile, mkdir, chmod } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -60,6 +69,30 @@ export function bearerOf(req, url) {
   const q = url?.searchParams?.get('access_token')
   return q ? String(q) : null
 }
+
+/** The first value of a header that proxies may have chained with commas. */
+const first = (v) => String((Array.isArray(v) ? v[0] : v) ?? '').split(',')[0].trim()
+
+/**
+ * Did this request come from the editor's own page (or from something that is not a browser)?
+ *
+ * Asked only of requests that lean on the COOKIE, which a browser attaches by itself. SameSite
+ * keeps other sites out; this keeps out a neighbour on the same site: another port of localhost,
+ * another name under the same domain. `Sec-Fetch-Site` is the browser's own word and no proxy
+ * rewrites it, but it is only sent over https and to localhost, so the Origin is the fallback.
+ */
+export function sameOrigin(req, env = {}) {
+  const site = req.headers?.['sec-fetch-site']
+  if (site) return site === 'same-origin' || site === 'none'
+  const origin = req.headers?.origin
+  if (!origin) return true
+  const host = (u) => { try { return new URL(u).host } catch { return null } }
+  const from = host(origin)
+  return !!from && [first(req.headers['x-forwarded-host']), first(req.headers.host), host(env.PIEDMONT_EDITOR_PUBLIC_URL)].includes(from)
+}
+
+/** An override shorter than this could be guessed, and it guards the shell. */
+export const MIN_TOKEN = 16
 
 export class McpAuth {
   /**
@@ -117,7 +150,8 @@ export class McpAuth {
 
   /** Replace the token — the Agent tab's "regenerate", and the override an operator pastes in. */
   async set(token) {
-    const next = (token ?? '').trim() || mintToken()
+    const next = String(token ?? '').trim() || mintToken()
+    if (next.length < MIN_TOKEN) throw Object.assign(new Error(`that token is too short to be safe: use at least ${MIN_TOKEN} characters`), { status: 400 })
     if (this.source === 'env') {
       const e = new Error('the token comes from PIEDMONT_EDITOR_MCP_TOKEN; change it there, not here')
       e.status = 409
@@ -139,13 +173,57 @@ export class McpAuth {
   check(req, url) {
     if (!this.required) return { ok: true, why: 'auth is off' }
     const given = bearerOf(req, url)
-    if (!given) return { ok: false, why: 'no bearer token — add an Authorization header, or the headers block from the Agent tab' }
-    if (!tokenMatches(given, this.token)) return { ok: false, why: 'that token is not this editor’s; copy it again from the Agent tab' }
+    if (!given) return { ok: false, why: 'no bearer token — add an Authorization header, or the headers block from Settings, Agent' }
+    if (!tokenMatches(given, this.token)) return { ok: false, why: 'that token is not this editor’s; copy it again from Settings, Agent' }
     return { ok: true }
   }
 
-  /** What the Agent tab shows. The token is included because the tab is where you copy it from. */
-  describe() {
-    return { required: this.required, source: this.source, token: this.token }
+  /* ---- the browser that was signed in ---- */
+
+  #session() {
+    return createHmac('sha256', String(this.token)).update('piedmont editor browser session v1').digest('base64url')
+  }
+
+  /** Named for this editor: cookies are shared by every port of a host, and two editors may run on one. */
+  #cookieName() {
+    return `piedmont_editor_${createHash('sha256').update(this.#session()).digest('hex').slice(0, 8)}`
+  }
+
+  /** The Set-Cookie for a browser that proved it has the token; `on: false` signs it out. */
+  cookie(req, { on = true } = {}) {
+    const secure = first(req.headers?.['x-forwarded-proto']) === 'https' || !!req.socket?.encrypted
+    return `${this.#cookieName()}=${on ? this.#session() : ''}; Path=/api/agent; HttpOnly; SameSite=Strict; Max-Age=${on ? 31536000 : 0}${secure ? '; Secure' : ''}`
+  }
+
+  /**
+   * Has this caller shown the token, itself or through a signed-in browser?
+   *
+   * NOT the same question as `check`, which is about whether tools may be used and says yes to
+   * everybody when the token is switched off. The token is still a secret then.
+   */
+  authorised(req, url) {
+    if (!this.token) return false
+    if (tokenMatches(bearerOf(req, url), this.token)) return true
+    const name = this.#cookieName()
+    const held = String(req.headers?.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1)
+    return tokenMatches(held, this.#session()) && sameOrigin(req, this.env)
+  }
+
+  /** The bridge socket: an agent's bearer, or a signed-in editor page. */
+  checkPage(req, url) {
+    if (!this.required || this.authorised(req, url)) return { ok: true }
+    return { ok: false, why: 'this browser is not signed in to agent access' }
+  }
+
+  /** What Settings, Agent shows. The token itself only for a caller who already has it. */
+  describe(authorised = false) {
+    return {
+      required: this.required,
+      source: this.source,
+      authorised,
+      token: authorised ? this.token : null,
+      // where the operator reads it: a place, never the value
+      where: this.source === 'env' ? 'PIEDMONT_EDITOR_MCP_TOKEN' : this.file,
+    }
   }
 }
