@@ -45,6 +45,7 @@ import { vehicleExtension } from '../library/vehicles'
 import { trafficExtension } from '../library/trafficsets'
 import { levelBuilds, worldThings, type LevelBuild, type PlacementDoc, type SoundSlotInfo } from '../../game/world/worldthings'
 import type { PointsDoc } from '../../game/world/points'
+import type { PeopleDoc } from '../../game/npc/npcspecs'
 import { loadSpawnCatalog } from '../../assets/catalogmerge'
 import { assetsvc, type Build } from '../../assets/assetsvc'
 import type { ZoneDoc } from '../../game/world/zones'
@@ -242,17 +243,18 @@ const programPanel = new ProgramPanel({
      * library, not an empty list.
      */
     const world = selected
-    const [placements, zones, stunts, courses, points, sounds, library, builds] = await Promise.all([
+    const [placements, zones, stunts, courses, points, people, sounds, library, builds] = await Promise.all([
       siteDoc<PlacementDoc>(world, 'placements.json'),
       siteDoc<ZoneDoc>(world, 'zones.json'),
       siteDoc<StuntDoc>(world, 'stunts.json'),
       siteDoc<CourseDoc>(world, 'courses.json'),
       siteDoc<PointsDoc>(world, 'points.json'),
+      siteDoc<PeopleDoc>(world, 'people.json'),
       bankSlots(),
       loadSpawnCatalog().catch(() => []),
       worldBuilds(world),
     ])
-    return { world, items: worldThings({ placements, zones, stunts, courses, points, sounds, library, builds }) }
+    return { world, items: worldThings({ placements, zones, stunts, courses, points, people, sounds, library, builds }) }
   },
   makeDir: async (id) => { await api.makeProgramDir(id) },
   removeDir: async (id) => { await api.deleteProgramDir(id) },

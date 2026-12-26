@@ -19,9 +19,9 @@ import { icon } from '../../ui/icons'
 import { bodyOf, group, layerToggle, segmented, select } from '../../ui/controls'
 import type { IndexEntry } from '../../world/site'
 
-export type Mode = 'areas' | 'place' | 'structures' | 'traffic' | 'stunts' | 'points' | 'world'
+export type Mode = 'areas' | 'place' | 'structures' | 'traffic' | 'stunts' | 'points' | 'people' | 'world'
 
-const MODES: { value: Mode; label: string; icon: 'pencil-square' | 'map-pin' | 'sparkles' | 'rectangle-group' | 'map' | 'bolt' | 'flag' | 'adjustments-horizontal'; key: string }[] = [
+const MODES: { value: Mode; label: string; icon: 'pencil-square' | 'map-pin' | 'sparkles' | 'rectangle-group' | 'map' | 'bolt' | 'flag' | 'user' | 'adjustments-horizontal'; key: string }[] = [
   { value: 'areas', label: 'Areas', icon: 'pencil-square', key: '1' },
   { value: 'place', label: 'Place', icon: 'map-pin', key: '2' },
   // Grow is a tab inside Place now (src/editor/place.ts `growTab`): it writes placements
@@ -35,6 +35,8 @@ const MODES: { value: Mode; label: string; icon: 'pencil-square' | 'map-pin' | '
   // Points (src/editor/pointmode.ts): where a world opens, where a level starts and ends, named,
   // driving, walking or flying. The race courses (src/editor/coursemode.ts) are its third tab.
   { value: 'points', label: 'Points', icon: 'flag', key: '6' },
+  // People (src/editor/author/peoplemode.ts): who stands about, whose side they are on, what they do
+  { value: 'people', label: 'People', icon: 'user', key: '8' },
   // The world's own settings — the road cross-section, the surfaces it is drawn with. It was a
   // floating "road" button that overlaid every mode; Rich: "maybe this needs to be world settings".
   { value: 'world', label: 'World', icon: 'adjustments-horizontal', key: '7' },
@@ -77,7 +79,7 @@ const KEYS: Record<Mode | 'general', [string, string][]> = {
     ['C', 'centre on the selection'],
     ['V', 'preview — saves everything and rebuilds'],
     ['Ctrl S', 'save this mode’s file'],
-    ['1 … 7', 'switch mode'],
+    ['1 … 8', 'switch mode'],
   ],
   areas: [
     ['N', 'draw a new area'],
@@ -104,6 +106,12 @@ const KEYS: Record<Mode | 'general', [string, string][]> = {
     ['N', 'then click the road twice — start, then end'],
     ['drag', 'move an end sphere'],
     ['Z X', 'turn a bridge'],
+    ['Del', 'remove'],
+  ],
+  people: [
+    ['drag / click', 'stand somebody there; the list says what they do'],
+    ['drag', 'the ball over their head moves them'],
+    ['Z X', 'turn them'],
     ['Del', 'remove'],
   ],
   points: [

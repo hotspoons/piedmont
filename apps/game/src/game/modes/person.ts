@@ -11,6 +11,8 @@ export interface Figure {
   inside(on: boolean): void
   /** somebody is on it; only for what can be left standing with nobody there */
   rider?(on: boolean): void
+  /** the person, where the figure is nothing but one: what a fight poses (game/npc) */
+  person?: Person
 }
 
 /** the rider of a figure: seen when there is one and the eye is not theirs */

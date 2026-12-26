@@ -115,6 +115,9 @@ and it stays where you left it. You have to be nearly stopped, an aircraft has t
 has to be room to stand. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
 the prop plane and the jet have lights (**L**).
 
+Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
+[People and fighting](people.md#playing-hand-to-hand).
+
 On a gamepad the left stick moves or steers and the right one looks; RB runs, A jumps or brakes. The
 triggers are the throttle and the brake, or up and down for what hovers.
 

@@ -11,13 +11,14 @@ import { HELMET, JACKET, Person, TAU, lerp, seat, type Figure } from './person'
 import { ROLLERS } from './rollers'
 import { ball, blurOf, block, glassOf, joint, limb, merge, tube, wheel, wing, type Ring } from './shapes'
 
-export type { Figure }
+export { Person, type Figure, type PersonLook, type Pose } from './person'
 
 const person = (): Figure => {
   const p = new Person()
   let mid = 0
   return {
     root: p.root,
+    person: p,
     pose(s, dt, t) {
       if (s.wet) return p.swim(t, s.speed)
       if (!s.grounded) return p.air(s.vel.y)

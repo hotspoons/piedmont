@@ -38,6 +38,24 @@ const obj = (description) => ({ type: 'object', description })
  * this file has no opinion about ports, and so a test can hand it a fake.
  */
 export function serverTools({ apiFetch, root, siteDoc }) {
+  /** where a thing goes: metres, lat/lon, or along a road and off to its right, which gives the heading too */
+  const placeOf = async (a) => {
+    let at
+    let yaw = a.yaw_deg
+    if (a.road) {
+      const r = await findRoad(root, a.slug, a.road)
+      const { p, d } = alongRoad(r.coords, a.at_m ?? 0)
+      const off = Number(a.offset_m) || 0
+      at = [p.x + d.y * off, p.y - d.x * off]
+      yaw ??= (Math.atan2(d.y, d.x) * 180) / Math.PI
+    } else if (Array.isArray(a.at) && a.at.length >= 2) {
+      at = [Number(a.at[0]), Number(a.at[1])]
+    } else if (a.lat !== undefined && a.lon !== undefined) {
+      at = siteProjector(await frameOf(root, a.slug))(Number(a.lon), Number(a.lat))
+    } else throw new Error('say where: at [x, y], lat/lon, or a road and at_m')
+    if (!at.every(Number.isFinite)) throw new Error('that position is not a number')
+    return { at, yaw }
+  }
   const get = (p) => apiFetch('GET', p)
   const post = (p, b) => apiFetch('POST', p, b)
   const put = (p, b) => apiFetch('PUT', p, b)
@@ -580,6 +598,42 @@ export function serverTools({ apiFetch, root, siteDoc }) {
       },
     ),
     T(
+      'person_add',
+      'Stand somebody in a world (or replace them, by id): people.json, what the editor’s People tab writes. `at` [x, y] in site metres, or `lat`/`lon`, or a `road` (from site_roads), `at_m` along it and `offset_m` to its right. `kind`, `does` and `temper` are in level_vocab under `people`. `team` is player, neutral, or any word: that side is every other side’s foe. `count` makes a group of them, `level` keeps them to one level, and `waits: true` holds them back until the program calls api.npcs.place(id). `remove: true` takes the id out. A program finds them with api.npcs.find(id).',
+      {
+        slug: str(''), id: str('lowercase, digits, dashes'), name: str(''), kind: str(NPC_KINDS.join(' | ')), does: str(NPC_DOES.join(' | ')), temper: str(NPC_TEMPERS.join(' | ')), team: str('player | neutral | any word'),
+        at: { type: 'array', description: '[x, y] site metres', items: { type: 'number' } }, lat: num(''), lon: num(''),
+        road: str('a road id from site_roads'), at_m: num('metres along the road'), offset_m: num('metres to the right of the centreline'),
+        yaw_deg: num('degrees anticlockwise from east'), z: num('height, for a roof or a deck; absent, the ground'), radius: num('how far a wanderer strays, a guard’s ground reaches, m'), sight: num('m'), skill: num('0…1'),
+        health: num(''), damage: num(''), speed: num('m/s flat out'), weapon: str('a melee weapon preset'), says: { type: 'array', description: 'lines, said in turn', items: { type: 'string' } },
+        look: { type: 'object', description: '{ top, legs, skin, hair } as #rrggbb' }, count: num('1…60'), level: str('only in this level'), waits: bool('not there until the program asks'), remove: bool('take this id out'),
+      },
+      ['slug', 'id'],
+      async (a) => {
+        if (!/^[a-z0-9][a-z0-9_-]*$/.test(String(a.id))) throw new Error(`id ${JSON.stringify(a.id)} is lowercase letters, digits, dashes`)
+        const doc = (await siteDoc.read(a.slug, 'people.json')) ?? { version: 1, people: [] }
+        doc.version = 1
+        doc.people ??= []
+        const i = doc.people.findIndex((p) => p.id === a.id)
+        if (a.remove) {
+          if (i < 0) throw new Error(`nobody called ${a.id} in ${a.slug}`)
+          doc.people.splice(i, 1)
+          return { removed: a.id, people: doc.people.length, wrote: await siteDoc.write(a.slug, 'people.json', doc) }
+        }
+        for (const [k, list] of [['kind', NPC_KINDS], ['does', NPC_DOES], ['temper', NPC_TEMPERS]]) if (a[k] !== undefined && !list.includes(a[k])) throw new Error(`${k} is one of ${list.join(', ')}`)
+        if (a.count !== undefined && !(Number.isInteger(a.count) && a.count >= 1 && a.count <= 60)) throw new Error('count is 1 to 60')
+        if (a.skill !== undefined && !(a.skill >= 0 && a.skill <= 1)) throw new Error('skill is 0 to 1')
+        for (const c of Object.values(a.look ?? {})) if (!/^#[0-9a-f]{6}$/i.test(String(c))) throw new Error(`${JSON.stringify(c)} is not a colour like #3d6b8f`)
+        const { at, yaw } = await placeOf(a)
+        const person = { id: a.id, name: a.name ?? a.id, kind: a.kind ?? 'passer-by', at: [round(at[0]), round(at[1])], yaw_deg: round(Number(yaw) || 0) }
+        for (const k of ['does', 'temper', 'team', 'z', 'radius', 'sight', 'skill', 'health', 'damage', 'speed', 'weapon', 'says', 'look', 'count', 'level', 'waits']) if (a[k] !== undefined) person[k] = a[k]
+        if (i >= 0) doc.people[i] = person
+        else doc.people.push(person)
+        await stamp(root, a.slug, doc)
+        return { person, replaced: i >= 0, people: doc.people.length, wrote: await siteDoc.write(a.slug, 'people.json', doc) }
+      },
+    ),
+    T(
       'point_add',
       'Add (or replace, by id) a named point in a world’s points.json: where a level starts or finishes, where the world opens. Give `at` [x, y] in site metres, or `lat`/`lon`, or a `road` (from site_roads) and `at_m` along it — the road gives the heading too, and `offset_m` moves the point to the right of the centreline (the shoulder of a two-lane road is about 5). `kind` is home | start | finish | checkpoint | spot; `mode` drive | walk | fly; `home: true` makes it the point the world opens at. A level names one in `start`.',
       {
@@ -593,20 +647,7 @@ export function serverTools({ apiFetch, root, siteDoc }) {
         if (!/^[a-z0-9][a-z0-9_-]*$/.test(String(a.id))) throw new Error(`id ${JSON.stringify(a.id)} is lowercase letters, digits, dashes`)
         if (!POINT_KINDS.includes(a.kind)) throw new Error(`kind is one of ${POINT_KINDS.join(', ')}`)
         if (a.mode !== undefined && !POINT_MODES.includes(a.mode)) throw new Error(`mode is one of ${POINT_MODES.join(', ')}`)
-        let at
-        let yaw = a.yaw_deg
-        if (a.road) {
-          const r = await findRoad(root, a.slug, a.road)
-          const { p, d } = alongRoad(r.coords, a.at_m ?? 0)
-          const off = Number(a.offset_m) || 0
-          at = [p.x + d.y * off, p.y - d.x * off]
-          yaw ??= (Math.atan2(d.y, d.x) * 180) / Math.PI
-        } else if (Array.isArray(a.at) && a.at.length >= 2) {
-          at = [Number(a.at[0]), Number(a.at[1])]
-        } else if (a.lat !== undefined && a.lon !== undefined) {
-          at = siteProjector(await frameOf(root, a.slug))(Number(a.lon), Number(a.lat))
-        } else throw new Error('say where: at [x, y], lat/lon, or a road and at_m')
-        if (!at.every(Number.isFinite)) throw new Error('that position is not a number')
+        const { at, yaw } = await placeOf(a)
         const doc = (await siteDoc.read(a.slug, 'points.json')) ?? { version: 1, points: [] }
         doc.version = 1
         doc.points ??= []
@@ -733,7 +774,7 @@ import path from 'node:path'
 import { siteProjector } from './geo.mjs'
 import { apiHash, declarations, modules } from './programs.mjs'
 import { programRefs } from './programrefs.mjs'
-import { POINT_KINDS, POINT_MODES, vocab } from './vocab.mjs'
+import { NPC_DOES, NPC_KINDS, NPC_TEMPERS, POINT_KINDS, POINT_MODES, vocab } from './vocab.mjs'
 import { builtinFacades, checkPatch, facadeSources, resolveFacades } from './facades.mjs'
 
 const round = (v) => Math.round(v * 10) / 10
