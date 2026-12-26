@@ -28,8 +28,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from '../tuning'
 import { chainCompile, injectRelief, noteShiny } from '../visuals/shading'
 import { configureWaterReflection, injectWaterReflect, registerWaterReflectBodies } from '../visuals/waterReflect'
+import { injectStreamSky, streamMirror, streamMirrorMaterial } from '../visuals/streamMirror'
 import { MAX_WATER_PROBES, registerWaterProbes, type WaterProbeBody } from '../visuals/waterProbes'
-import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, refreshLook, waterTints, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
+import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, streamLook, refreshLook, waterTints, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
 
 export interface WaterFall { i0: number; i1: number; drop_m: number; length_m: number; grade: number; kind: 'falls' | 'rapids' }
 export interface WaterLine {
@@ -108,7 +109,7 @@ export function waterWind(): THREE.Vector2 {
   return new THREE.Vector2(Math.cos(a), Math.sin(a))
 }
 
-function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1): THREE.MeshStandardMaterial {
+function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1, line = false): THREE.MeshStandardMaterial {
   const u: WaterWaveUniforms = {
     uTime: shared.uTime,
     uWind: shared.uWind,
@@ -189,10 +190,13 @@ function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1): TH
   // (visuals/waterReflect.ts): one mirrored scene render, which is exactly the cost WATER_FANCY 0
   // is meant to avoid. The old water keeps the environment map alone (noteShiny above): it mirrors
   // the sky, not the trees.
+  const ownSky = { value: 1 }
   chainCompile(mat, (shader) => {
     if (T.WATER_FANCY >= 0.5) injectWaterReflect(shader)
+    if (line && T.WATER_FANCY >= 0.5) injectStreamSky(shader, ownSky)
     injectRelief(shader)
-  }, 'reflect-relief-shade')
+  }, line ? 'stream-relief-shade' : 'reflect-relief-shade')
+  if (line) mat.onBeforeRender = (_r, _s, camera) => { ownSky.value = camera === streamMirror.camera ? 0 : 1 }
   return mat
 }
 
@@ -350,11 +354,12 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   // every water material, so the tick can refresh its uniforms from the live knobs. `own` pins a
   // body that named its look; the rest follow the default, so the WATER_LOOK dial and setLook are
   // live for them without a rebuild.
-  interface Tracked { u: WaterWaveUniforms; look: WaterLook; name: string; own: boolean; mat: THREE.MeshStandardMaterial; styleColoured: boolean }
+  interface Tracked { u: WaterWaveUniforms; look: WaterLook; name: string; own: boolean; mat: THREE.MeshStandardMaterial; styleColoured: boolean; line: boolean }
   const waveMats: Tracked[] = []
-  const makeMat = (look: WaterLook, name: string, own: boolean, opacityMul = 1) => {
-    const mat = waterMaterial(uniforms, look, opacityMul)
-    waveMats.push({ u: (mat.userData.water as { u: WaterWaveUniforms }).u, look, name, own, mat, styleColoured: false })
+  const makeMat = (named: WaterLook, name: string, own: boolean, opacityMul = 1, line = false) => {
+    const look = line ? streamLook(named) : named
+    const mat = waterMaterial(uniforms, look, opacityMul, line)
+    waveMats.push({ u: (mat.userData.water as { u: WaterWaveUniforms }).u, look, name, own, mat, styleColoured: false, line })
     return mat
   }
 
@@ -454,7 +459,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   writeWaterAttr(sea.geometry, () => [60, seaWind.x, seaWind.y])
   setProbeIndex(sea.geometry, -1)
   const seaMat = sea.material as THREE.MeshStandardMaterial
-  waveMats.push({ u: (seaMat.userData.water as { u: WaterWaveUniforms }).u, look: defaultLook, name: defaultLookName, own: false, mat: seaMat, styleColoured: false })
+  waveMats.push({ u: (seaMat.userData.water as { u: WaterWaveUniforms }).u, look: defaultLook, name: defaultLookName, own: false, mat: seaMat, styleColoured: false, line: false })
   const placeSea = (eye?: THREE.Vector3, fwd?: THREE.Vector3) => {
     // The sea sits a hand's width above the DEM it lies on. Over open water a coastal site's DEM is
     // flat — there is no bathymetry to fetch — and it lands within a few centimetres of sea level,
@@ -485,7 +490,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       const want = wm.own ? wm.name : dflt
       if (want !== wm.name) {
         wm.name = want
-        wm.look = lookOf(want)
+        wm.look = wm.line ? streamLook(lookOf(want)) : lookOf(want)
         applyLookColours(wm.u, wm.look)
         if (!wm.styleColoured) wm.mat.color.setHex(wm.look.colour)
       }
@@ -551,7 +556,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   // stream re-merged every stream seen on the drive: 16 ms on the frame, growing with the miles
   // (2026-10-08). The materials stay one per look (`lookMats`): a cell adds a mesh, not a program.
   const buckets = new Map<string, Bucket>()
-  const lookMats = new Map<string, { lines?: THREE.MeshStandardMaterial; areas?: THREE.MeshStandardMaterial }>()
+  const lookMats = new Map<string, { lines?: THREE.MeshStandardMaterial; mirror?: THREE.ShaderMaterial; areas?: THREE.MeshStandardMaterial }>()
   const bucketFor = (name: string | undefined, cell: string): Bucket => {
     const key = name && WATER_LOOK_NAMES.includes(name) ? name : defaultLookName
     const mapKey = `${key}|${cell}`
@@ -701,13 +706,24 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       if (!lm) { lm = {}; lookMats.set(b.key, lm) }
       if (b.lineSources.length) {
         if (!lm.lines) {
-          lm.lines = makeMat(b.look, b.key, b.own)
+          lm.lines = makeMat(b.look, b.key, b.own, 1, true)
           lm.lines.name = `water:streams:${b.key}`
           streamMats.push(lm.lines)
           // a style chosen before this body arrived dresses it now (makeMat just tracked it)
           if (lastStyle) { waveMats[waveMats.length - 1].styleColoured = true; dress(lm.lines, lastStyle.stream, Math.min(0.98, T.WATER_OPACITY + lastStyle.opacityBias)) }
         }
         b.lineMesh = rebuild(b.lineSources, lm.lines, b.lineMesh, lm.lines.name)
+        // the same ribbons again, telling the reflection pass how much of a mirror they are
+        lm.mirror ??= streamMirrorMaterial(lm.lines, (lm.lines.userData.water as { u: WaterWaveUniforms }).u)
+        let mirror = b.lineMesh.children[0] as THREE.Mesh | undefined
+        if (!mirror) {
+          mirror = new THREE.Mesh(b.lineMesh.geometry, lm.mirror)
+          mirror.name = 'water:mirror'
+          mirror.frustumCulled = false
+          mirror.renderOrder = 1
+          b.lineMesh.add(mirror)
+        }
+        mirror.geometry = b.lineMesh.geometry
       }
       if (b.areaSources.length) {
         if (!lm.areas) {

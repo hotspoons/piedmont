@@ -56,6 +56,7 @@ import { buildStreetKit } from './streetkit'
 import { hash01 } from '../visuals/pavement'
 import { signalClock } from './signalclock'
 import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBarsSteps, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
+import { Channels } from './channels'
 import { buildParkingSteps, parkingCover } from './parking'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { buildTreePitsSteps } from './treepits'
@@ -2142,6 +2143,8 @@ if (uLodOn > 0.5) {
   let grassBlockedOut: (x: number, z: number) => boolean = () => false
   // a tiled world's lots come with its cells, so the grass has to hear about each as it lands
   const lotCover = parkingCover(manifest)
+  const channels = new Channels()
+  channels.add(manifest.water?.lines)
   let zoneAtOut: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null = () => null
   let roadAtOut: (x: number, z: number) => { name: string | null; ref: string | null; highway: string | null; d: number } | null = () => null
   let edgeInfoOut: (x: number, z: number, exclude?: number, roadsOnly?: boolean) => { d: number; who: number; y: number; s: number; gx: number; gz: number } = () => ({ d: Infinity, who: -1, y: 0, s: 0, gx: 0, gz: 0 })
@@ -3839,6 +3842,7 @@ if (uLodOn > 0.5) {
       if (T.TREE_BUILDING_CLEAR_M >= 0 && footprints.inside(x, y, T.TREE_BUILDING_CLEAR_M)) return 'building'
       // the canopy over a car park is its islands' trees, and those are planted on the islands (parking.ts)
       if (lotCover.at(x, -y)) return 'lot'
+      if (channels.at(x, -y, 0.8)) return 'water'
       // nothing grows through a stunt fixture
       if (clearPolys.length && clearedAt(x, y)) return 'fixture'
       if (!adjustments.active) return false
@@ -3979,7 +3983,7 @@ if (uLodOn > 0.5) {
     const under = new Undergrowth({
       ground: groundNear,
       canopy: canopyAt,
-      road: (x, z) => { if ((clearPolys.length && clearedAt(x, -z)) || footprints.inside(x, -z, 0.7)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
+      road: (x, z) => { if ((clearPolys.length && clearedAt(x, -z)) || footprints.inside(x, -z, 0.7) || channels.at(x, z, 0.8)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
       zone: zoneAtWorld,
       cover: (x, y) => flora?.at(x, y)?.ground ?? null,
       beds: (x0, z0, x1, z1) => beds.within(x0, z0, x1, z1),
@@ -4176,7 +4180,7 @@ if (uLodOn > 0.5) {
       // the slots go out with the next plant's patch, which drops them from the grids too
       if (n) replantDue = true
     }
-    cullLots = (box) => { if (t.cull(...box, (x, y) => lotCover.at(x, -y) && !mapped.near(x, y, 0.01))) replantDue = true }
+    cullLots = (box) => { if (t.cull(...box, (x, y) => (lotCover.at(x, -y) || channels.at(x, -y, 0.8)) && !mapped.near(x, y, 0.01))) replantDue = true }
     canopyArrived = (box) => t.recheck(box[0], box[1], box[2], box[3])
     treeDiagnoseRef = (x, y, r) => t.diagnose(x, y, r)
     replantAt = replantTrees
@@ -4713,7 +4717,14 @@ if (uLodOn > 0.5) {
     await budget?.tick()
     // channels too; `_load_tiled` wrote `water` as `{lines, areas}` and `relieveCell` lifted them
     const w = files.water as Manifest['water'] | undefined
-    if (w) { if (waterStream) waterStream.add(w); else pendingWater.push(w) }
+    if (w) {
+      if (waterStream) waterStream.add(w); else pendingWater.push(w)
+      const run = channels.add(w.lines)
+      if (run) {
+        cullLots([run[0], -run[3], run[2], -run[1]])
+        paved(...run)
+      }
+    }
     // land use: feed the zoning index now and queue this cell's farmland for the crop builder. Keep
     // `manifest.landuse` a running view of what is loaded, as with buildings, for the editor.
     const lu = files.landuse as NonNullable<Manifest['landuse']> | undefined

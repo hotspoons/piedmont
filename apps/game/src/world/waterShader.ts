@@ -98,6 +98,16 @@ export function lookOf(name: string | undefined): WaterLook {
 }
 
 /**
+ * The look on a stream. The foam and the pale shallows are bands of so many metres of depth, set for a
+ * lake; a creek is half a metre deep in the middle, so all of it was shallows and foam from bank to
+ * bank. Here they are the outer third of the way down, however deep the look says it is.
+ */
+export function streamLook(look: WaterLook): WaterLook {
+  // and there is no wind on it to speak of: the long regular swells of open water read as corduroy
+  return { ...look, foamBand: Math.min(look.foamBand, look.crown * 0.6), roughness: Math.min(look.roughness, 0.14), wave: look.wave * 0.35 }
+}
+
+/**
  * Vertex-side declarations: one attribute in, two varyings out.
  *
  * `vWaterPos` is world position (the waves are world-anchored, so they do not
@@ -186,6 +196,13 @@ vec2 waterFlow() {
   vec2 f = vWater.yz;
   return dot(f, f) < 1e-6 ? uWind : normalize(f);
 }
+// A stream is a ribbon of one width, and where its bank does not rise over it the cut edge showed: a
+// straight white line across the grass. It thins out over the last of its depth, and wanders as a bank
+// does. Ponds and the sea carry one depth throughout and keep their outline.
+float waterEdge() {
+  float wander = wshNoise(vWaterPos.xz * 0.9) * 0.6 + wshNoise(vWaterPos.xz * 3.1) * 0.4;
+  return smoothstep(0.02, 0.09, vWater.x - 0.10 * wander);
+}
 `
 
 /**
@@ -231,6 +248,8 @@ export const WATER_FRAG_COLOR = /* glsl */ `
   // and fade the foam out with range, for the same aliasing reason as the waves
   foam *= 1.0 - smoothstep(140.0 * uWaveFade, 420.0 * uWaveFade, length(vViewPosition));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.96, 0.96), foam);
+  diffuseColor.a *= waterEdge();
+  if (diffuseColor.a < 0.01) discard;
 }
 `
 

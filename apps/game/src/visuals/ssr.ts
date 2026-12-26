@@ -87,7 +87,10 @@ float ign(vec2 px) { return fract(52.9829189 * fract(0.06711056 * px.x + 0.00583
 void main() {
   // alpha here is "there is a reflection in this texel", for the composite to weigh by
   gl_FragColor = vec4(0.0);
-  if (texture2D(tColor, vUv).a < 1.002) return;
+  float mark = texture2D(tColor, vUv).a;
+  // under 1 it is a stream (streamMirror.ts), drawn with no sky of its own: what it is given is the whole reflection
+  bool stream = mark < 0.998;
+  if (abs(mark - 1.0) < 0.002) return;
   vec3 p0 = viewPosAt(vUv);
   if (p0.z > -0.1 || -p0.z > uFar * 0.9) return;
   // the flat it lies on, from the nearer neighbour each way so an edge does not bend it
@@ -101,7 +104,15 @@ void main() {
   // depth's rounding would otherwise shimmer in both
   float rise = dot(n, uUp);
   bool level = rise > 0.85;
-  if (level) n = uUp;
+  if (stream) {
+    // never quite still: the picture in it breaks and stretches as the surface tilts
+    level = true;
+    vec2 at = (uCamWorld * vec4(p0, 1.0)).xz;
+    float t = mod(uTime, 600.0);
+    vec2 tilt = sin(at.yx * 1.7 + t * 1.3) * 0.5 + sin(at * 3.9 + at.yx * 2.3 - t * 2.1) * 0.3 + sin(at.yx * 8.3 - at * 3.1 + t * 3.2) * 0.2;
+    tilt *= 0.022 * (1.0 - smoothstep(30.0, 150.0, -p0.z));
+    n = normalize(uUp + (vec4(tilt.x, 0.0, tilt.y, 0.0) * uCamWorld).xyz);
+  } else if (level) n = uUp;
   else if (abs(rise) < 0.12) n = normalize(n - uUp * rise);
   vec3 r = reflect(v, n);
   p0 += n * (0.02 - 0.001 * p0.z);
@@ -171,7 +182,7 @@ void main() {
     float sure = edge.x * edge.y * (1.0 - smoothstep(0.6, 1.0, hitT / uMaxDist));
     seen = mix(around, min(texture2D(tColor, hitUv).rgb, vec3(24.0)), sure);
   }
-  vec3 change = seen - lit;
+  vec3 change = stream ? seen : seen - lit;
   if (any(isnan(change)) || any(isinf(change))) return;
   gl_FragColor = vec4(change, 1.0);
 }
@@ -185,7 +196,7 @@ uniform float uIntensity;
 
 void main() {
   vec4 base = texture2D(tColor, vUv);
-  float mirror = clamp(base.a - 1.0, 0.0, 1.0);
+  float mirror = min(abs(base.a - 1.0), 1.0);
   gl_FragColor = vec4(base.rgb, min(base.a, 1.0));
   if (mirror <= 0.002) return;
   // the half-resolution texels round this pixel, those on the same surface only
