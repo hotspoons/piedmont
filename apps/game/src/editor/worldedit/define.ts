@@ -14,6 +14,7 @@ import { importBakeGroup } from './transfer'
 import { assetsvc } from '../../assets/assetsvc'
 import { type SurfaceRole } from './api'
 import { slugFromName } from './slug'
+import { MODE_IDS, modeRow } from '../../game/modes/registry'
 
 /**
  * Which surface role a material's category fills.
@@ -546,6 +547,31 @@ export class DefinePanel {
       )
     }
     host.append(lookG)
+
+    /* the ways of getting about it offers: a switch a row of the game's own table */
+    const aboutG = group('Getting about', {
+      collapsed: !look.modes,
+      note: 'What Tab goes through in this world. With everything off, the car is left.',
+    })
+    bodyOf(aboutG).append(
+      ...MODE_IDS.map((id) =>
+        toggle({
+          label: modeRow(id).name,
+          value: look.modes?.[id] !== false,
+          note: modeRow(id).note,
+          onChange: (on) => {
+            // only what is turned off is written, so a mode added to the game later is offered here too
+            const modes = { ...look.modes }
+            if (on) delete modes[id]
+            else modes[id] = false
+            if (Object.keys(modes).length) look.modes = modes
+            else delete look.modes
+            this.o.onDirty(true)
+          },
+        }),
+      ),
+    )
+    host.append(aboutG)
 
     /*
      * WHICH TEXTURES THIS WORLD USES.

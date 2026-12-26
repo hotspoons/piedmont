@@ -164,7 +164,7 @@ export class Store {
   }
 
   /**
-   * A world's `look` (style, season, water level) is carried to the viewer by the site's own
+   * A world's `look` (style, season, water level, the ways of getting about it offers) is carried to the viewer by the site's own
    * `tuning.json` — the file the viewer already fetches per site — so a published world opens as
    * its author meant it, with no new request and nothing for the bake to know. Written when the
    * world is saved (a site that exists gets it at once) and again when a bake finishes (the bake
@@ -178,10 +178,12 @@ export class Store {
     const doc = (await this.readJson(file)) ?? { version: 1, values: {} }
     if (typeof doc.values !== 'object' || doc.values === null) doc.values = {}
     const L = world.look ?? {}
-    const look = {}
+    // what the definition does not carry (a hand-written opening `time`) stays as it is
+    const { style: _s, season: _n, relief: _r, modes: _m, ...look } = doc.look ?? {}
     if (L.style) look.style = L.style
     if (L.season) look.season = L.season
     if (Number.isFinite(L.relief) && L.relief !== 1) look.relief = L.relief
+    if (L.modes && Object.keys(L.modes).length) look.modes = L.modes
     if (Object.keys(look).length) doc.look = look
     else delete doc.look
     if (Number.isFinite(L.water_level_m)) doc.values.WATER_LEVEL_M = L.water_level_m

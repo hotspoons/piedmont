@@ -52,7 +52,10 @@ only where the water covers the ground. Use it rather than `waterAt(...).depth`.
 
 ## Which modes a world offers
 
-A world's `tuning.json` may turn modes off; what it does not mention is offered:
+A world's `tuning.json` may turn modes off; what it does not mention is offered.
+The world editor's **Getting about** group writes this: the definition's `look.modes` is checked in
+`services/worldeditor/worlds.mjs` and copied into the site by `Store.applyLook` on every save, so a
+hand-written `modes` is replaced the next time that world is saved.
 
 ```json
 { "version": 1, "values": {}, "look": { "modes": { "jet": false, "ufo": false } } }

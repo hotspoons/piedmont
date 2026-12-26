@@ -64,6 +64,10 @@ below), and the editor states the area and the grid it will become.
 level**. A player can still change season and style, and a link can override them with `?season=`
 and `?style=`.
 
+**Getting about** (collapsed) lists every way of moving through a world, from the car to the UFO, with
+a switch for each. What you turn off is left out when a player presses Tab. Everything is on to begin
+with, and the car is always left if you turn everything off.
+
 **Surfaces** (collapsed) lets you pick a texture from the library for a road or ground role. Leave
 a role on its default unless this world needs something else.
 
