@@ -82,6 +82,16 @@ Our own code in `vendor/arcade/packages/enginesim` — the C API in `native/`, t
 gearbox, the bench — is Apache-2.0 like the rest of this repository. We do not
 modify upstream's sources: the build fetches them and links against them.
 
+### The shader translator
+
+Under WebGPU the game's GLSL is turned into WGSL in the browser by `public/gpu/glsl2wgsl.wasm`
+(`tools/glsl2wgsl`, our own code), which has compiled into it:
+
+| Inside the wasm | Licence |
+|---|---|
+| [naga](https://github.com/gfx-rs/wgpu), the wgpu project's shader translator | MIT or Apache-2.0 |
+| [pp-rs](https://github.com/Kangz/glslpp-rs), the GLSL preprocessor naga uses | BSD-3-Clause; its text ships beside the binary |
+
 ### Water
 
 The game's water shader is our own code, but three of its ideas are ported from

@@ -26,6 +26,26 @@ materials, and the traps that cost the most time.
   context attribute: `auto`, `msaa`, `fxaa`, `smaa` or `off`, stored per browser, `?aa=0|1` for one
   load.
 
+## WebGPU
+
+Display > Renderer chooses between WebGL (the default) and WebGPU; `#<world>?gpu` and `?gpu=off` say so
+for one page. It is the same renderer either way: `src/gpu/gl.ts` answers the WebGL 2 calls three makes
+with one WebGPU device, and `tools/glsl2wgsl` (naga, as wasm; `just gpu-wasm`) translates the finished
+shaders. So a material or a pass is written once, in GLSL. The three rules that make it work (ROWS,
+ORDER, PASSES) are at the top of `gl.ts`. `gpu/choice.ts` puts a tab back on WebGL when a start never
+reached its first frame or the device was lost.
+
+- **What it is worth** (M-series Mac, 1587 x 1245, detail high, 2026-12-26): the graphics chip takes the
+  same time, 19 ms in a wood by a stream on both. The page's own share of a frame falls from about 7 ms
+  to 4. The gain to come is what WebGL cannot do: compute, storage buffers, indirect draws, on
+  `gl.device`, reading the same textures and buffers.
+- **Measuring it.** Hold the game's own loop, or it draws between the frames being timed; never leave the
+  chip idle between samples, or it slows its clock; pin Detail, which otherwise changes the resolution;
+  and alternate the two. Measurements that did none of this were out by a factor of two, both ways.
+- **A canvas is blank once shown.** Copy the frame with `gl.present()` in the same task, or
+  `await gl.snapshot()`. `?gpu=blind` draws without a canvas, for a headless browser.
+- `gl.errors` lists what the device refused; it should be empty.
+
 ## The look pipeline
 
 One object, a `SeasonLook`, is what the trees, grass, strips, terrain, horizon, water and sky read:
