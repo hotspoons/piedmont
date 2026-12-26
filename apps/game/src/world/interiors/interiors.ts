@@ -181,10 +181,11 @@ export class Interiors {
   }
 
   /**
-   * Once a frame. `who` comes to the doors; `things` stand about (cars left in a garage), and no door
-   * shuts on one.
+   * Once a frame. `who` comes to the doors, and the buildings opened up are the ones near them; `things`
+   * stand about (cars left in a garage), and no door shuts on one; `others` go through what is open and
+   * have doors opened for them, but no building is opened up on their account.
    */
-  update(dt: number, who: Visitor | null, things: readonly { x: number; z: number }[], physics: WorldPhysics | null): void {
+  update(dt: number, who: Visitor | null, things: readonly { x: number; z: number }[], physics: WorldPhysics | null, others: readonly Visitor[] = []): void {
     if (!this.on || !who) { if (this.up.size) this.reset(); return }
     uniforms.uRoomLight.value = 0.10 + 0.14 * windowUniforms.uWindowNight.value
     const x = who.x, y = -who.z
@@ -220,7 +221,7 @@ export class Interiors {
       const inside = x > e.x0 && x < e.x1 && y > e.y0 && y < e.y1
       let any = inside
       for (const d of o.doors) {
-        this.move(o, d, dt, who, things)
+        this.move(o, d, dt, who, things, others)
         any ||= d.t > 0
       }
       o.shell.visible = any
@@ -359,14 +360,16 @@ export class Interiors {
 
   // ---- opening and shutting -----------------------------------------------------------------------
 
-  private move(o: Opened, d: Hung, dt: number, who: Visitor, things: readonly { x: number; z: number }[]): void {
+  private move(o: Opened, d: Hung, dt: number, who: Visitor, things: readonly { x: number; z: number }[], others: readonly Visitor[]): void {
     const door = d.door
-    const want = wants(door, who, o.it.rooms[d.room]?.ring ?? null)
+    const room = o.it.rooms[d.room]?.ring ?? null
+    // somebody who stands talking on the step does not hold the door open
+    const want = wants(door, who, room) || others.some((q) => Math.hypot(q.vx, q.vz) > 0.3 && wants(door, q, room))
     if (want) d.hold = 1.2
     else {
       d.hold -= dt
       // nothing is shut on whatever stands in the way
-      if (d.t > 0 && things.some((q) => { const [u, v] = facing(door, q.x, -q.z); return Math.abs(u) < door.w / 2 + 0.8 && Math.abs(v) < 2.6 })) d.hold = 0.4
+      if (d.t > 0 && [things, others].flat().some((q) => { const [u, v] = facing(door, q.x, -q.z); return Math.abs(u) < door.w / 2 + 0.8 && Math.abs(v) < 2.6 })) d.hold = 0.4
     }
     const to = d.hold > 0 ? 1 : 0, was = d.t
     const rate = door.kind === 'lift' ? 0.62 : door.kind === 'slide' ? 1.5 : 1.9

@@ -122,6 +122,18 @@ describe('a building near the player', () => {
     s.phys.free()
   })
 
+  it('opens for somebody else on foot, not for one who only stands there, and opens nothing up for them', async () => {
+    const s = await scene(), front = s.it.doorsNear(0, 0).find((d) => d.door.kind === 'hinge')!.door
+    const them = at({ x: front.at[0], y: front.z, z: -front.at[1] + 1.8, vz: -1.2 }), me = at({ z: 25 })
+    const run = (who: Visitor, others: Visitor[]) => { for (let t = 0; t < 4; t += 1 / 60) s.it.update(1 / 60, who, [], s.world, others); return s.it.doorsNear(0, 0).find((d) => d.door === front)!.open }
+    expect(run(me, [{ ...them, vz: 0 }])).toBe(0)
+    expect(run(me, [them])).toBe(1)
+    expect(run(me, [])).toBe(0)
+    expect(run(at({ z: 300 }), [them])).toBe(0)
+    expect(s.it.stats.open).toBe(0)
+    s.phys.free()
+  })
+
   it('does not shut on a car that stands in the way', async () => {
     const s = await scene(), g = s.it.doorsNear(0, 0).find((d) => d.door.kind === 'lift')!.door, car = { x: g.at[0], z: -g.at[1] + 0.5 }
     settle(s, at({ ...car, half: 0.95, height: 1.4, vehicle: true }), 3)

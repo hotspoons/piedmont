@@ -64,6 +64,7 @@ stays a picture on the wall.
 
 - The ground floor only: no stairs, and no way through from the garage to the house.
 - From inside, windows are lit panels. You cannot see out through them.
-- Only the player opens doors; traffic and other people do not.
+- Buildings open up near the player only. There, people on foot (`docs/dev/people.md`) have doors opened for
+  them too and can follow you in; traffic does not, and nobody sets out for a door on purpose.
 
 `DOORS` in the tuning panel turns it all off.

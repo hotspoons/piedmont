@@ -3567,6 +3567,12 @@ function standingAbout(): { x: number; z: number }[] {
   if (me?.id && drive.car) out.push(drive.car.pos)
   return out
 }
+/** the people about who are close enough to come to a door that can open */
+function peopleAtDoors(): Visitor[] {
+  const at = playerBody(), out: Visitor[] = []
+  for (const n of people.crowd?.list ?? []) if (Math.hypot(n.x - at.x, n.y - at.y) < 60) out.push({ x: n.x, y: n.z, z: -n.y, vx: n.vx, vz: -n.vy, half: 0.3, height: 1.8, vehicle: false })
+  return out
+}
 function dropCars(): void { for (const o of [...garage]) dropCar(o) }
 
 /** a car off the street that somebody can drive: its own body and paint on its own wheels */
@@ -5407,7 +5413,7 @@ function frame() {
     }
     physics.update(me?.id ? me.pos : c?.pos ?? camera.position, real, lead)
   }
-  if (site && !paused) { site.interiors.on = T.DOORS > 0.5; site.interiors.update(Math.min(dt, 0.1), atTheDoor(), standingAbout(), physics) }
+  if (site && !paused) { site.interiors.on = T.DOORS > 0.5; site.interiors.update(Math.min(dt, 0.1), atTheDoor(), standingAbout(), physics, peopleAtDoors()) }
   fpMark('physics')
   // the dents the steps just made, to the GPU — a couple of meshes a frame, the rest wait a frame
   flushDents()
