@@ -1082,6 +1082,12 @@ export let UNDERGROWTH_MS = 1.5
 export let WINTER_TREES = 1
 export let TREE_PLANT_RADIUS_M = 1400
 export let TREE_REPLANT_M = 350
+/** 1 = beyond TREE_FINE_M the woods, and until a cell is finished its buildings, come from a worker (world/farworld.ts); 0 = everything is built near the eye. Reload to apply */
+export let FAR_WORLD = 1
+/** with the far woods on, how far out the careful planter works, metres; a tree is a mesh to some 200 and casts to SHADOW_REACH */
+export let TREE_FINE_M = 650
+/** with the far world on, how far off a block's windows, trim and signs are still drawn, metres to its middle: a window is under a pixel there */
+export let DRESS_REACH_M = 1500
 /**
  * Milliseconds of crescent fill per frame. New trees are past the draw radius, so this can stay
  * small; the hitch it removes is the one that used to measure the whole ring in one frame.
@@ -2553,6 +2559,9 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TREE_BUILDING_CLEAR_M', () => TREE_BUILDING_CLEAR_M, (v) => (TREE_BUILDING_CLEAR_M = v), [-1, 10], 0.5, 'metres a trunk stays out of a building footprint; negative lets trees stand inside buildings again'),
           tune('TREE_PLANT_RADIUS_M', () => TREE_PLANT_RADIUS_M, (v) => (TREE_PLANT_RADIUS_M = v), [200, 3000], 50, 'how far around the eye cards are drawn'),
           tune('TREE_REPLANT_M', () => TREE_REPLANT_M, (v) => (TREE_REPLANT_M = v), [50, 1200], 25, 'replant once the eye is this far from where it last planted'),
+          tune('FAR_WORLD', () => FAR_WORLD, (v) => (FAR_WORLD = v), [0, 1], 1, '1 = woods to the horizon and plain buildings far ahead, made in a worker; 0 = only what is planted round the eye. Reload to apply'),
+          tune('TREE_FINE_M', () => TREE_FINE_M, (v) => (TREE_FINE_M = v), [450, 1400], 50, 'with the far woods on, how far out each tree is checked against the roads and houses as drawn (m)'),
+          tune('DRESS_REACH_M', () => DRESS_REACH_M, (v) => (DRESS_REACH_M = v), [600, 4000], 100, 'with the far world on, how far off the windows, trim and signs of a block are drawn (m)'),
           tune('TREE_PLANT_BUDGET_MS', () => TREE_PLANT_BUDGET_MS, (v) => (TREE_PLANT_BUDGET_MS = v), [0.5, 12], 0.5, 'ms per frame spent measuring trees that just entered the ring'),
           tune('TREE_PATCH', () => TREE_PATCH, (v) => (TREE_PATCH = v), [0, 1], 1, '1 = upload only the trees that entered or left; 0 = rewrite every card'),
           tune('TREE_SPARE_M', () => TREE_SPARE_M, (v) => (TREE_SPARE_M = v), [0, 2000], 50, 'metres past the plant radius kept on the GPU but not drawn. 0 = off. Farther than this, the slot is freed'),

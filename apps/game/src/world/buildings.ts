@@ -20,15 +20,13 @@ import { Budget, paced } from './budget'
 import { RoadIndex, type Footprint } from './dressing'
 import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, SHOP_SIGNS, STREAM_LOCAL } from '../tuning'
 import { injectFacadeProc, injectFacadeProcTextured } from '../visuals/facadeproc'
-import { buildMassing, hash2, reflectance, styleFor, type MassArrays, type MassInput, type MassPool } from './massing'
+import { buildMassing, reflectance, styleFor, type MassArrays, type MassInput, type MassPool } from './massing'
 import { dressBuilding, porchLamps, type DressBuild, type Ground } from './dressingdraw'
 import type { FacadeRuntime } from './facadesrt'
-import { buildSignsSteps, planSigns, type SignBuilding } from './shopsigns'
+import { buildSignsSteps, planSigns } from './shopsigns'
 import { LogoQuads, type SiteLogos } from './logosigns'
 import type { Lamp } from '../visuals/lightgrid'
-import { footing } from './footing'
-import { ccw, frontFrame, frontGround, isStrip, isVillage, MOST_FALL, planVillage, inFrame, walkRing, wallGrounds } from './stripmall'
-import { STYLE } from './buildingstyle'
+import { mayBeShops, measuredHeight, planSitesSteps, type SiteFacts } from './buildingsites'
 import type { Dressed } from './beds'
 
 export interface BuildingStats {
@@ -308,7 +306,95 @@ async function dressArrays(list: { bd: Footprint; base: number; street: [number,
   return { pos: Float32Array.from(dg.pos), col: Float32Array.from(dg.col), idx: Uint32Array.from(dg.idx), pane: Float32Array.from(dg.pane), paneSize: Float32Array.from(dg.paneSize), dressed }
 }
 
-export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget; logos?: Promise<SiteLogos | null> } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; /** what the houses were dressed from, for their gardens (beds.ts) */ houses: Dressed[]; /** the covered walks in front of its shops, as rings: nothing grows there */ walks: [number, number][][]; recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }> {
+export type Recolour = (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void
+
+/** the building's CLASS (facades.ts) and STYLE (buildingstyle.ts), read off its tags here, where they are; and the street, for a row of shops */
+export function siteFacts(list: NonNullable<Manifest['buildings']>, facades: FacadeRuntime | null, roads: RoadIndex | null): SiteFacts[] {
+  return list.map((bd) => {
+    const b = bd as unknown as SiteFacts, ring = b.ring ?? []
+    const fslot = facades ? facades.slotOf(bd) : -1
+    const style = FACADE_PROC > 0 && ring.length >= 3 ? styleFor(ring, measuredHeight(b), b.area_m2 ?? 0, b.tags, FACADE_PROC_MIN_H) : -1
+    const f: SiteFacts = { ring, holes: b.holes, height_m: b.height_m, height_src: b.height_src, area_m2: b.area_m2, rect: b.rect, roof: b.roof, tags: b.tags, fslot, style, glazed: fslot >= 0 && facades!.glazed(fslot) }
+    if (roads && ring.length >= 3 && mayBeShops(f)) {
+      let cx = 0, cy = 0
+      for (const p of ring) { cx += p[0] / ring.length; cy += p[1] / ring.length }
+      f.street = roads.nearest(cx, cy)
+    }
+    return f
+  })
+}
+
+export const massPool = (facades: FacadeRuntime | null, pool: TexturePool | null): MassPool | null => facades
+  ? { wallIds: [], roofIds: [], seed: 1, facades: { classes: facades.plan.classes } }
+  : pool
+    ? { wallIds: pool.walls.map((w) => w.id), roofIds: pool.roofs.map((w) => w.id), seed: pool.seed }
+    : null
+
+/** the walls' material: a photograph where the library has one, and the bays, storeys and insides over it */
+export async function massMaterial(mass: MassArrays, facades: FacadeRuntime | null, pool: TexturePool | null): Promise<THREE.MeshStandardMaterial> {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
+  const plain = mat.onBeforeCompile
+  const layered = mass.lay.some((l) => l >= 0), n = mass.pos.length / 3
+  if (facades && layered) await facades.apply(mat)
+  else if (pool && layered) await texturePoolMaterial(mat, pool)
+  // the bays, storeys and insides, over whatever the wall already is: a photographed brick when
+  // the library gave one (its hook is on the material by now), drawn brick when it did not
+  if (mass.fw?.length === n * 4 && mass.fs?.length === n * 4 && mass.fg?.length === n * 2) {
+    if (mat.onBeforeCompile !== plain) chainCompile(mat, injectFacadeProcTextured, 'facade-proc3-tex')
+    else chainCompile(mat, injectFacadeProc, 'facade-proc3')
+  }
+  return mat
+}
+
+/** the worker's arrays as a mesh, and how to paint it over */
+export function massMesh(mass: MassArrays, mat: THREE.Material): { mesh: THREE.Mesh; recolour: Recolour } {
+  const geo = new THREE.BufferGeometry(), n = mass.pos.length / 3
+  geo.setAttribute('position', new THREE.BufferAttribute(mass.pos, 3))
+  const colAttr = new THREE.BufferAttribute(mass.col, 3)
+  geo.setAttribute('color', colAttr)
+  geo.setAttribute('layer', new THREE.BufferAttribute(mass.lay, 1))
+  // the worker already computed the faces' normals — the massing shares no vertices, so each
+  // vertex's normal is its face normal, and there is no computeVertexNormals pass here
+  geo.setAttribute('normal', new THREE.BufferAttribute(mass.norm, 3))
+  // each wall's metres, for the procedural facade (zeros on roofs and on an older worker's arrays)
+  if (mass.fw?.length === n * 4) geo.setAttribute('fwall', new THREE.BufferAttribute(mass.fw, 4))
+  if (mass.fs?.length === n * 4) geo.setAttribute('fstyle', new THREE.BufferAttribute(mass.fs, 4))
+  if (mass.fg?.length === n * 2) geo.setAttribute('fground', new THREE.BufferAttribute(mass.fg, 2))
+  geo.setIndex(new THREE.BufferAttribute(mass.idx, 1))
+  const mesh = new THREE.Mesh(geo, mat)
+  mesh.name = 'buildings:massing'
+  // a style swaps the palettes: every vertex remembers which entry it drew, so this is one
+  // pass over the colour attribute and no geometry — and a textured vertex is left alone.
+  // NULL palettes RESTORE the colours the massing built with (W4a: a colour per building within
+  // its kind, massing.ts `wallFor`); the realistic style passes null, so it no longer paints
+  // every block the same seven sidings on load. They are copied the first time something paints over them.
+  const { pal, lay } = mass
+  let asBuilt: Float32Array | null = null
+  const recolour: Recolour = (walls, roofs) => {
+    if (!walls && !roofs && !asBuilt) return
+    const arr = colAttr.array as Float32Array
+    asBuilt ??= arr.slice()
+    for (let i = 0; i < pal.length; i++) {
+      if (lay[i] >= 0 || pal[i] < 0) continue // a photographed face, or a foundation
+      const k = pal[i]
+      const list = k >= 100 ? roofs : walls
+      if (!list) {
+        arr[i * 3] = asBuilt[i * 3]
+        arr[i * 3 + 1] = asBuilt[i * 3 + 1]
+        arr[i * 3 + 2] = asBuilt[i * 3 + 2]
+        continue
+      }
+      const e = k >= 100 ? list[(k - 100) % list.length] : list[k % list.length]
+      arr[i * 3] = reflectance(e[0])
+      arr[i * 3 + 1] = reflectance(e[1])
+      arr[i * 3 + 2] = reflectance(e[2])
+    }
+    colAttr.needsUpdate = true
+  }
+  return { mesh, recolour }
+}
+
+export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget; logos?: Promise<SiteLogos | null> } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; /** what the houses were dressed from, for their gardens (beds.ts) */ houses: Dressed[]; /** the covered walks in front of its shops, as rings: nothing grows there */ walks: [number, number][][]; recolour: Recolour }> {
   const group = new THREE.Group()
   group.name = 'buildings'
   const list = manifest.buildings ?? []
@@ -328,85 +414,23 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   // beyond) is the one main-thread sampler, and it is sampled once per ring vertex; the massing
   // is a pure function of these numbers, so it runs in the worker and only the merged arrays
   // come back.
-  const sites: MassInput[] = []
-  const signed: SignBuilding[] = []
-  const walks: [number, number][][] = []
-  const dressList: { bd: Footprint; base: number; street: [number, number] | null }[] = []
-  const G = (x: number, y: number) => groundAt(x, -y)
-  const corners = new Map<string, number>()
-  const cornerKey = (x: number, y: number) => `${Math.floor(x / 2)},${Math.floor(y / 2)}`
-  for (const [i, bd] of list.entries()) for (const [x, y] of (bd.ring ?? []) as [number, number][]) corners.set(cornerKey(x, y), corners.has(cornerKey(x, y)) && corners.get(cornerKey(x, y)) !== i ? -1 : i)
-  /**
-   * A row of shops with a front to a street, as the strip it is (stripmall.ts): one floor over the highest
-   * ground along its shopfronts, whatever the hill behind does. False: it is not one, or its hill is too much for one.
-   */
-  const shopRow = (ring0: [number, number][], yaw: number, height: number, area: number, style: number, tags: Record<string, string> | undefined, fslot: number, heightSrc: string | undefined, roof?: 'flat' | 'pitched' | 'front'): boolean => {
-    const ring = ccw(ring0), key = ring[0]
-    let cx = 0, cy = 0
-    for (const p of ring) { cx += p[0] / ring.length; cy += p[1] / ring.length }
-    const street = roads?.nearest(cx, cy) ?? null
-    const f = frontFrame(ring, yaw, street)
-    // a corner shared with a neighbour is a party wall: a city's row, and not one that stands behind a car park
-    const attached = ring.some(([x, y]) => corners.get(cornerKey(x, y)) === -1)
-    if (!isStrip(ring, f, { area, height, tags, attached })) return false
-    const seed = hash2(key[0], key[1])
-    if (isVillage(seed, tags, roof)) {
-      const plan = planVillage(ring, f, height, G, seed)
-      if (plan) {
-        sites.push({ ring, height, heightSrc, area, base: plan.walk, foot: plan.foot, style, key, village: plan })
-        walks.push(walkRing(plan))
-        const b = plan.block
-        signed.push({ ring: [inFrame(f, 0, 0), inFrame(f, 0, -f.D), inFrame(f, f.L, -f.D), inFrame(f, f.L, 0)], ground: b.soffit - 3, height: 6, style, key, strip: true, fascia: { z: b.eave - 0.6, letter: 0.46 }, tags })
-        return true
-      }
-    }
-    const edge = frontGround(f, G, [0.6]), stand = footing(ring, G, height, false)
-    if (!edge || !stand || edge.hi - edge.lo > MOST_FALL) return false
-    const base = edge.hi + 0.1, h = Math.max(3, stand.base + stand.height - base)
-    sites.push({ ring, height: h, heightSrc, area, rect: null, base, foot: Math.min(stand.foot, base - 0.6), fslot, style, key, rises: wallGrounds(ring, G) })
-    signed.push({ ring, ground: base, height: h, style, key, strip: true, tags })
-    return true
-  }
   const tGround0 = performance.now()
-  for (const bd of list) {
+  for (const bd of list) if ((bd.ring?.length ?? 0) >= 3 && (bd.height_src === 'lidar' || bd.height_src === 'osm')) fromLidar++
+  const facts = siteFacts(list, opts.facades ?? null, roads)
+  const { sites, signed, walks, dress: homes } = await paced(planSitesSteps(facts, (x, y) => groundAt(x, -y)), () => budget.tick())
+  const dressList: { bd: Footprint; base: number; street: [number, number] | null }[] = []
+  if (dress) for (const h of homes) {
+    const bd = list[h.i], ring = bd.ring as [number, number][]
+    let cx = 0, cy = 0
+    for (const p of ring) { cx += p[0]; cy += p[1] }
+    // the street facing, from the road index — the only other main-thread input the dressing
+    // needs besides the ground, so it is resolved here and sent with the building
+    dressList.push({ bd: { ...(bd as Footprint), height_m: h.height, grounds: h.grounds }, base: h.base, street: (bd as { street?: [number, number] | null }).street ?? roads?.nearest(cx / ring.length, cy / ring.length) ?? null })
     await budget.tick()
-    const ring = (bd.ring ?? []) as [number, number][]
-    if (ring.length < 3) continue
-    const measured = Math.max(2.4, bd.height_m ?? 6) // an unmeasured one was given a height when it arrived (househeight.ts)
-    if (bd.height_src === 'lidar' || bd.height_src === 'osm') fromLidar++
-
-    // the building's CLASS (facades.ts): read off its tags here, where they are, so the worker
-    // gets a number rather than every footprint's tag dictionary
-    const fslot = opts.facades ? opts.facades.slotOf(bd) : -1
-    // its STYLE: the kind of building it is, for everything that is not a house (buildingstyle.ts)
-    const style = FACADE_PROC > 0 ? styleFor(ring, measured, bd.area_m2 ?? 0, (bd as { tags?: Record<string, string> }).tags, FACADE_PROC_MIN_H) : -1
-    const tags = (bd as { tags?: Record<string, string> }).tags
-    if (style === STYLE.retail && bd.rect && measured < 14 && !(bd as { holes?: unknown[] }).holes?.length) {
-      if (shopRow(ring, bd.rect.yaw_deg, measured, bd.area_m2 ?? 0, style, tags, fslot, bd.height_src, (bd as { roof?: 'flat' | 'pitched' | 'front' }).roof)) continue
-    }
-    // the floor clears the highest ground at its walls, and stands on a foundation from there down
-    const stand = footing(ring, (x, y) => groundAt(x, -y), measured, style < 0)
-    if (!stand) continue
-    const { base, foot, height: h, grounds } = stand
-    if (style >= 0) signed.push({ ring, ground: base, height: h, style, levels: Number((bd as { tags?: Record<string, string> }).tags?.['building:levels']) || undefined, tags: (bd as { tags?: Record<string, string> }).tags })
-    sites.push({ ring, holes: (bd as { holes?: [number, number][][] }).holes, height: h, heightSrc: bd.height_src, area: bd.area_m2 ?? 0, rect: bd.rect ?? null, base, foot, fslot, style, rises: style >= 0 ? wallGrounds(ccw(ring), G) : undefined, levels: Number((bd as { tags?: Record<string, string> }).tags?.['building:levels']) || undefined })
-    // a curtain wall is its own windows: dressing one draws a grid of house windows over the glass;
-    // a styled building's windows are the procedural facade's (visuals/facadeproc.ts), not the kit's
-    if (dress && style < 0 && !(fslot >= 0 && opts.facades!.glazed(fslot))) {
-      let cx = 0, cy = 0
-      for (const p of ring) { cx += p[0]; cy += p[1] }
-      // the street facing, from the road index — the only other main-thread input the dressing
-      // needs besides the ground, so it is resolved here and sent with the building
-      dressList.push({ bd: { ...(bd as Footprint), height_m: h, grounds }, base, street: (bd as { street?: [number, number] | null }).street ?? roads?.nearest(cx / ring.length, cy / ring.length) ?? null })
-    }
   }
   buildTiming.massMs += performance.now() - tGround0
 
-  const pool: MassPool | null = opts.facades
-    ? { wallIds: [], roofIds: [], seed: 1, facades: { classes: opts.facades.plan.classes } }
-    : opts.pool
-      ? { wallIds: opts.pool.walls.map((w) => w.id), roofIds: opts.pool.roofs.map((w) => w.id), seed: opts.pool.seed }
-      : null
+  const pool = massPool(opts.facades ?? null, opts.pool ?? null)
   const mass = await massArrays(sites, pool, budget)
 
   // PASS 2 — the dressing. The worker plans and draws it; only the driveway slabs need the
@@ -428,66 +452,14 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   }
   buildTiming.dressMs += performance.now() - tDress0
 
-  let recolour = (_w: [number, number, number][] | null, _r: [number, number, number][] | null) => {}
+  let recolour: Recolour = () => {}
   const tn = performance.now()
   if (mass.idx.length) {
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(mass.pos, 3))
-    const colAttr = new THREE.BufferAttribute(mass.col, 3)
-    geo.setAttribute('color', colAttr)
-    geo.setAttribute('layer', new THREE.BufferAttribute(mass.lay, 1))
-    // the worker already computed the faces' normals — the massing shares no vertices, so each
-    // vertex's normal is its face normal, and there is no computeVertexNormals pass here
-    geo.setAttribute('normal', new THREE.BufferAttribute(mass.norm, 3))
-    // each wall's metres, for the procedural facade (zeros on roofs and on an older worker's arrays)
-    if (mass.fw && mass.fw.length === mass.pos.length / 3 * 4) geo.setAttribute('fwall', new THREE.BufferAttribute(mass.fw, 4))
-    if (mass.fs && mass.fs.length === mass.pos.length / 3 * 4) geo.setAttribute('fstyle', new THREE.BufferAttribute(mass.fs, 4))
-    if (mass.fg && mass.fg.length === mass.pos.length / 3 * 2) geo.setAttribute('fground', new THREE.BufferAttribute(mass.fg, 2))
-    geo.setIndex(new THREE.BufferAttribute(mass.idx, 1))
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
-    const plain = mat.onBeforeCompile
     await budget.tick()
-    const layered = mass.lay.some((l) => l >= 0)
-    if (opts.facades && layered) await opts.facades.apply(mat)
-    else if (opts.pool && layered) await texturePoolMaterial(mat, opts.pool)
-    // the bays, storeys and insides, over whatever the wall already is: a photographed brick when
-    // the library gave one (its hook is on the material by now), drawn brick when it did not
-    if (geo.getAttribute('fwall') && geo.getAttribute('fstyle') && geo.getAttribute('fground')) {
-      if (mat.onBeforeCompile !== plain) chainCompile(mat, injectFacadeProcTextured, 'facade-proc3-tex')
-      else chainCompile(mat, injectFacadeProc, 'facade-proc3')
-    }
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.name = 'buildings:massing'
-    group.add(mesh)
-    // a style swaps the palettes: every vertex remembers which entry it drew, so this is one
-    // pass over the colour attribute and no geometry — and a textured vertex is left alone.
-    // NULL palettes RESTORE the colours the massing built with (W4a: a colour per building within
-    // its kind, massing.ts `wallFor`); the realistic style passes null, so it no longer paints
-    // every block the same seven sidings on load.
-    const pal = mass.pal
-    const lay = mass.lay
+    const m = massMesh(mass, await massMaterial(mass, opts.facades ?? null, opts.pool ?? null))
+    recolour = m.recolour
+    group.add(m.mesh)
     await budget.tick()
-    const asBuilt = (colAttr.array as Float32Array).slice()
-    await budget.tick()
-    recolour = (walls, roofs) => {
-      const arr = colAttr.array as Float32Array
-      for (let i = 0; i < pal.length; i++) {
-        if (lay[i] >= 0 || pal[i] < 0) continue // a photographed face, or a foundation
-        const k = pal[i]
-        const list = k >= 100 ? roofs : walls
-        if (!list) {
-          arr[i * 3] = asBuilt[i * 3]
-          arr[i * 3 + 1] = asBuilt[i * 3 + 1]
-          arr[i * 3 + 2] = asBuilt[i * 3 + 2]
-          continue
-        }
-        const e = k >= 100 ? list[(k - 100) % list.length] : list[k % list.length]
-        arr[i * 3] = reflectance(e[0])
-        arr[i * 3 + 1] = reflectance(e[1])
-        arr[i * 3 + 2] = reflectance(e[2])
-      }
-      colAttr.needsUpdate = true
-    }
   }
   if (dressIdx && dressIdx.length && dressPos && dressCol) {
     const geo = new THREE.BufferGeometry()
