@@ -72,6 +72,7 @@ export function creditsFor(m: Manifest): Credit[] {
         : { label: 'Imagery: USDA NAIP', href: 'https://naip-usdaonline.hub.arcgis.com/' },
     )
   }
+  if (m.logos) out.push({ label: 'Logos provided by Logo.dev; each is its owner’s trademark', href: 'https://logo.dev' })
   if (flora?.evt) out.push({ label: 'Vegetation: LANDFIRE EVT (USGS/USFS)', href: 'https://landfire.gov/' })
   return out
 }

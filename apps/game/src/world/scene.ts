@@ -45,6 +45,7 @@ import { Budget, paced } from './budget'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
 import { lightGrid } from '../visuals/lightgrid'
+import { SiteLogos } from './logosigns'
 import { buildBuildings, buildRoadIndex, buildTiming, type TexturePool } from './buildings'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
 import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets/surfacesdoc'
@@ -618,6 +619,9 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   const group = new THREE.Group()
   const L = manifest.layers
   if (!L.dem) throw new Error('site has no DEM layer')
+  // the known brands' own logos, when the bake wrote any (logosigns.ts); nothing waits for them but the signs
+  const logos = T.SHOP_SIGNS > 0 ? SiteLogos.load(manifest.slug, renderer) : undefined
+  void logos?.then((l) => { if (l) manifest.logos = true })
 
   // BUILD PROFILE. A network site of 427 branches takes over two minutes to build and the browser
   // is frozen for all of it, so the first question is always which phase. `status()` already marks
@@ -4742,7 +4746,7 @@ if (uLodOn > 0.5) {
       if (box) cullTrees(box)
       // a garage door is hung where the driveway comes to the house, so the driveways are settled first
       if (box && T.DRIVEWAYS >= 0.5) await settleWorld((box[0] + box[2]) / 2, -(box[1] + box[3]) / 2, Math.hypot(box[2] - box[0], box[3] - box[1]) / 2, budget)
-      const b = await buildBuildings({ ...manifest, buildings: list }, groundAtWorld, T.STREAM_BUDGET_MS, { roads, pool: poolOf(surfacesDoc), facades, budget })
+      const b = await buildBuildings({ ...manifest, buildings: list }, groundAtWorld, T.STREAM_BUDGET_MS, { roads, pool: poolOf(surfacesDoc), facades, budget, logos })
       b.group.userData.enuX = cx
       b.group.userData.enuY = cy
       buildingsGroup.add(b.group)

@@ -38,6 +38,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import write_atomic
+
 HERE = Path(__file__).resolve().parent.parent
 
 
@@ -88,6 +90,31 @@ def encode(src: Path, exe: Path | None = None, force: bool = False) -> tuple[str
         out.unlink(missing_ok=True)
         return ("fail", 0, 0)
     return ("ok", src.stat().st_size, out.stat().st_size)
+
+
+def encode_rgba(img, out: Path) -> bool:
+    """A Pillow RGBA image as UASTC with mipmaps: hard edges and flat colour, which ETC1S smears.
+
+    Bottom-up like every other twin. False, and no file, when there is no encoder or it fails.
+    """
+    import tempfile
+
+    exe = encoder()
+    out.unlink(missing_ok=True)
+    if exe is None:
+        return False
+    with tempfile.TemporaryDirectory() as t:
+        src, made = Path(t) / "in.png", Path(t) / "out.ktx2"
+        img.save(src)
+        r = subprocess.run(
+            [str(exe), "create", "--format", "R8G8B8A8_SRGB", "--encode", "uastc", "--zstd", "18",
+             "--generate-mipmap", "--assign-tf", "srgb", "--convert-texcoord-origin", "bottom-left", str(src), str(made)],
+            capture_output=True, env=_env(exe),
+        )
+        if r.returncode != 0:
+            return False
+        write_atomic(out, made.read_bytes())
+    return True
 
 
 def encode_dir(d: Path, pattern: str = "*.jpg", force: bool = False, workers: int = 0) -> dict:
