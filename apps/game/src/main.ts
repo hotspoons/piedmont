@@ -1811,7 +1811,7 @@ async function loadSite(slug: string) {
   {
     const at = manifest.frame?.anchor, place = { lat: at?.lat ?? 39, lon: at?.lon ?? -77 }
     weather.setPlace(place)
-    void loadClimate(slug).then((climate) => { if (climate && site?.manifest.slug === slug) weather.setPlace({ ...place, climate }) })
+    void loadClimate(slug).then((climate) => { if (climate && site?.manifest.slug === slug) { site.manifest.climate = climate; weather.setPlace({ ...place, climate }) } })
   }
   const tuned = await applySiteTuning(slug, siteTuneAccess)
   // the player's Display ▸ Detail outranks the world's own look file on the knobs it governs

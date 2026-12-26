@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { cloudField, DETAIL_M, detailNoise, FIELD_M, ranked, SHAPE_M, shapeNoise } from '../src/weather/noise'
-import { condensationHeight, drift, TRIAL_SKIES } from '../src/weather/state'
 
 /** how the step across the seam compares with the steps inside: about the same, if it tiles */
 function seam(at: (i: number, j: number) => number, n: number): number {
@@ -31,19 +30,5 @@ describe('the clouds’ noise', () => {
     expect(seam((i, j) => f[(j * 128 + i) * 2], 128)).toBeLessThan(2)
     expect(FIELD_M % SHAPE_M).toBe(0)
     expect(SHAPE_M % DETAIL_M).toBe(0)
-  })
-})
-
-describe('the air', () => {
-  it('forms cloud lower the damper it is', () => {
-    expect(condensationHeight(27, 18)).toBe(1125)
-    expect(condensationHeight(12, 12)).toBe(0)
-    expect(condensationHeight(10, 11)).toBe(0)
-  })
-  it('carries cloud away from where the wind blows from', () => {
-    const [x, z] = drift({ ...TRIAL_SKIES[0], windFrom: 270, windSpeed: 7 }) // a west wind: eastward
-    expect(x).toBeCloseTo(7)
-    expect(z).toBeCloseTo(0)
-    expect(drift({ ...TRIAL_SKIES[0], windFrom: 0, windSpeed: 5 })[1]).toBeCloseTo(5) // from the north: south is +z
   })
 })

@@ -97,7 +97,7 @@ export class Simulated implements WeatherProvider {
 
     // the day: coldest at dawn, warmest at three; a grey one hardly moves
     const range = Math.max(2, M(c.hi) - M(c.lo)) * (1.15 - 0.75 * low)
-    const day = hour < 6 ? -0.62 - 0.38 * Math.sin(((hour + 2) / 8) * Math.PI * 0.5) : hour < 15 ? -Math.cos(((hour - 6) / 9) * Math.PI) : Math.cos(((hour - 15) / 15) * Math.PI) * 0.81 + 0.19
+    const day = hour >= 6 && hour < 15 ? -Math.cos(((hour - 6) / 9) * Math.PI) : Math.cos(((hour < 6 ? hour + 9 : hour - 15) / 15) * Math.PI)
     const temperature = M(c.t) + warm * mix(1.25, 0.6, summer) + (range / 2) * day
     const dewPoint = Math.min(temperature - 0.2, M(c.dew) + damp * mix(1.3, 0.55, summer) + 0.4 * day)
     const rh = humidity(temperature, dewPoint)
@@ -177,13 +177,13 @@ export class Simulated implements WeatherProvider {
     // heat alone sends up a few; a front sends up a line of them
     const h = (at / 60) - (x * FRONT_X + z * FRONT_Z) / FRONT_SPEED / 3600
     const front = Math.max(...this.fronts(h).map((f) => f.strong * bump(f.since, -2, 2.6)))
-    const chance = smooth(150, 1900, air.cape) * (0.085 + 0.85 * front * smooth(18, 38, Math.abs(this.lat))) * clamp(monthly(this.climate.rain, new Date(ms(at)).getUTCMonth() + 0.5) / 3, 0.15, 1.6)
+    const chance = smooth(150, 1900, air.cape) * (0.075 + 0.4 * front * smooth(18, 38, Math.abs(this.lat))) * clamp(monthly(this.climate.rain, new Date(ms(at)).getUTCMonth() + 0.5) / 3, 0.15, 1.6)
     if (r(4) > chance) return null
     const up = lift(air.temperature, air.dewPoint, 6.6, tropopause(this.lat, 0.8))
     const strong = smooth(200, 2300, air.cape), size = 0.6 + 0.6 * r(5)
     const [vx, vz] = windAt(air, 4500)
     const top = Math.max(air.heaps.base + 2500, Math.min(up.top, tropopause(this.lat, 0.8)) * mix(0.55, 1, clamp(strong * 0.8 + 0.4 * r(6))))
-    return { at, x, z, vx: vx * 0.85, vz: vz * 0.85, life: mix(55, 110, strong * r(7)), radius: mix(2200, 5600, strong) * size, base: air.heaps.base, top, rain: mix(10, 70, strong) * size, flashes: 6 * strong * size }
+    return { at, x, z, vx: vx * 0.85, vz: vz * 0.85, life: mix(55, 110, strong * r(7)), radius: mix(2200, 5600, strong) * size, base: air.heaps.base, top, rain: mix(12, 95, strong) * size, flashes: 6 * strong * size }
   }
 }
 const ms = (minutes: number) => minutes * 60_000

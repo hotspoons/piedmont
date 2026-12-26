@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { Store } from './store.mjs'
+import { validate } from './worlds.mjs'
 
 async function volume() {
   const root = await mkdtemp(path.join(tmpdir(), 'world-delete-'))
@@ -41,6 +42,23 @@ test('removeWorld refuses a slug that would walk out of the volume', async () =>
   try {
     await assert.rejects(store.removeWorld('../secrets'), /not a usable slug/)
     await assert.rejects(store.removeWorld(''), /not a usable slug/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a world’s own weather becomes the knob in its tuning.json, and an unset one leaves the knob alone', async () => {
+  const { root, store } = await volume()
+  try {
+    const world = { slug: 'grey-town', lat: 39, lon: -76.6, radius_m: 800, look: { weather: 'simulated' } }
+    const file = path.join(store.sites, 'grey-town', 'tuning.json')
+    await store.writeAtomic(file, Buffer.from(JSON.stringify({ version: 1, values: { FOG: 0.3 } })))
+    await store.putWorld(world)
+    assert.deepEqual((await store.readJson(file)).values, { FOG: 0.3, WEATHER: 8 })
+    await store.putWorld({ ...world, look: { season: 'autumn' } })
+    assert.equal((await store.readJson(file)).values.WEATHER, 8)
+    assert.ok(validate(world).ok)
+    assert.match(validate({ ...world, look: { weather: 'frogs' } }).errors.join(), /look\.weather/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

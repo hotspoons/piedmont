@@ -72,6 +72,7 @@ export function creditsFor(m: Manifest): Credit[] {
         : { label: 'Imagery: USDA NAIP', href: 'https://naip-usdaonline.hub.arcgis.com/' },
     )
   }
+  if (m.climate) out.push({ label: 'Climate behind the simulated weather: NASA POWER', href: 'https://power.larc.nasa.gov/' })
   if (m.nightSky) out.push({ label: 'City light and haze over the night sky: NASA Black Marble (GIBS) and NASA POWER', href: 'https://earthdata.nasa.gov/gibs' })
   if (m.greenness) {
     out.push({ label: 'The year of the grass and the trees: NASA MODIS MOD13Q1 (LP DAAC)', href: 'https://lpdaac.usgs.gov/products/mod13q1v061/' })

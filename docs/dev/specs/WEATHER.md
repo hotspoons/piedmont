@@ -1,8 +1,8 @@
 # Weather: one state, two sources, clouds with height
 
-**Status, 2026-12-26:** milestone 1. Cumulus and stratus are marched on screen from hand-written states
-(`TRIAL_SKIES`). The providers, the other cloud kinds, the effects on the ground and the controls are not
-built. Each section says which.
+**Status, 2026-12-26:** built: the state, the simulation, eight named weathers, clouds of every kind on the list,
+their shadows and their part in the light. Not built: real weather, the effects still to follow the state (step 5)
+and the controls beside the clock. Each section says which.
 
 Rich asked for a regional weather system like GTA 6's: many kinds of cloud with height that can be flown
 through, storms seen coming, and real weather for the map, now, in the past or forecast. No map gets
@@ -10,19 +10,21 @@ anything of its own: everything here follows from a latitude, a longitude and a 
 
 ## The state (`apps/game/src/weather/`, no three.js)
 
-Built now: `state.ts` with `Air` (temperature, dew point, pressure, the wind that carries the cloud) and its
-`CloudLayer`s (kind, cover, base, top, extinction). Planned, one interface for both providers:
+`state.ts`: `Air` (temperature, dew point, pressure, wind by height, rain and its kind, visibility, CAPE) with four
+decks that are always there, so one hour can turn into the next: `heaps` (cumulus), `low` (stratus, stratocumulus),
+`mid` (altocumulus, altostratus), `high` (cirrus, cirrostratus). A deck has cover, base, top, extinction and `broken`,
+0 an even sheet to 1 separate pieces. `Cell` is one shower or storm. One interface for every provider, answered at
+once from what it holds:
 
 ```
 interface WeatherProvider {
-  prepare(place, time): Promise<void>      // may fetch; never awaited by a frame
-  at(x, z, time): Air                      // always answers, from what it holds
-  cells(time): RainCell[]                  // where it rains, how hard, how tall, how old
+  at(x, z, ms): Air          // over a point of the scene, without the cells
+  cells(x, z, ms): Cell[]    // every cell within 80 km of it
 }
 ```
 
-`Air` grows wind by height, rain rate and kind, visibility, CAPE and lightning rate. Hours are interpolated;
-cloud cover and rain are advected by the wind between them and not cross-faded, so a shower crosses the map.
+`system.ts` asks the chosen provider twice a second at the eye, puts the rain of a cell overhead into the air, and
+turns one choice into the next over seven seconds.
 
 What a layer is follows from the air, by known relations, never from a table per map:
 
@@ -35,17 +37,24 @@ What a layer is follows from the air, by known relations, never from a table per
 | rain rate, temperature at the ground and at 850 hPa | rain, sleet, snow or ice |
 | visibility and humidity | haze and fog |
 
-**Simulated** (not built): seeded. Monthly normals for the place give the mean and the spread of temperature,
-humidity, wind and pressure; fronts cross on the steering wind; convective cells are born where there is
-CAPE, grow, rain out and die within the hour on a region several times the map. The normals are to be a small
-bake step in the manner of `nightsky.py` (NASA POWER, which that already reads), so it works offline.
+**Simulated** (`simulated.ts`): seeded by the place, and a function of place and time alone, so the clock may jump.
+Fronts cross about every four days (weaker in summer, none in the tropics) with their pressure, wind shift, cloud and
+rain in the usual order; a day warms, cools and sends up cumulus; cells are born on a lattice where lifted air has
+energy, mostly along fronts and in the afternoon, then grow, rain, spread an anvil and go within two hours, moving
+with the wind at 4.5 km. The climate is `web/climate.json`, a layer of the bake (`climate.py`, NASA POWER, twelve
+means over 25 years; `refresh` adds it to a finished map). A map without one gets a guess from its latitude.
+Against Maryland's own numbers: temperature within 3 degrees, rain within a factor of two, storms in July and none in
+January, snow in January (`test/weather.test.ts` holds all of it). It is plausible weather, not a forecast.
 
 **Real** (not built): model fields from Open-Meteo, rain placed by radar. Any failure, or no network, leaves
 the simulation running, started from the last real air there was.
 
-**The five old choices** (`clear`, `rain`, `sleet`, `snow`, `ice`) become named states behind the same
-`WEATHER` knob, so levels, missions and `tuning.json` keep working. Today they work as before, and the cloud
-does not follow them yet.
+**The choices** are one list, `WEATHERS`, counted by the `WEATHER` knob: `clear`, `rain`, `sleet`, `snow`, `ice` keep
+their old numbers, then `cloudy`, `overcast`, `storm` and `simulated`. All but the last are states written by hand
+(`presets.ts`). So levels, missions, `tuning.json`, the weather select and the tuning panel all carry the simulation
+without knowing about it, and real weather will be two more names. A world's own weather is `look.weather` in its
+definition (Look, in the world editor), written into its `tuning.json` as the knob; the tuning panel wins over it.
+`lookOf` (`visuals/weather.ts`) turns a state into what falls, how it settles, the grip and the haze.
 
 ## Sources, asked on 2026-12-26
 
@@ -77,12 +86,23 @@ made from a `data:` URL: its origin is opaque, the header reads `Origin: null`, 
 in Chrome against Open-Meteo: 200. The sources still see the player's network address, as any site does, so
 real weather is off until somebody chooses it.
 
-## Drawing it (`apps/game/src/visuals/clouds.ts`; built for cumulus and stratus)
+## Drawing it (`apps/game/src/visuals/clouds.ts`)
 
 - **Shapes** (`weather/noise.ts`, made in a worker once a page): a 48 km map of where cloud stands, ranked so
   that its top 34 % is 34 % of it; a 128-cubed block of lumps that is taken away from that; a 32-cubed one for
   the edges with a swirl to pull them by. All tile, and one wind offset carries them. Because the noise eats
-  into the body, the sky is somewhat less covered than the state says; to be calibrated with the providers.
+  into the body, the sky is somewhat less covered than the state says; not calibrated yet.
+- **Storms** come from the provider's cells, drawn twice a second on a map of their own (160 km, 256 texels): how much
+  tower, its top, how much anvil. The outline is pushed about by smooth 3D noise, differently at each height; the
+  middle is black underneath because of the kilometres above it, and the flanks are lit from the side.
+- **Altocumulus and cirrus** are too thin to march: each is worked out once a ray, where it crosses, and laid in when
+  the march has come that far. The length inside is measured from the eye, so flying through one has no edge.
+- **Shade**: a 320-square map of how much sun comes through, on the ground round the eye, fine near it and reaching the
+  horizon. `csmSun` (`csm.ts`) reads it, so everything that knows a tree's shadow knows a cloud's. It costs each lit
+  material a texture unit: **the ground now uses 15 of 16**. While it is there the sun lamp is the sun above the
+  cloud; the sky's own light goes grey by `overcast` (`relations.ts`).
+- **Mirrors, probes and the environment map** see a panorama of 256 x 96, an eighth of it renewed a frame, laid over
+  the dome (`sky.ts` `uAround`).
 - **Edges.** What the noise leaves is squared, so a rim comes in from nothing over a hundred metres or two and
   the sky shows through it.
 - **Light.** Four octaves of scattering, each deeper and less directed; a forward and a backward lobe; the
@@ -105,20 +125,20 @@ WebGL, Rich's Mac, another page open on the same chip:
 | medium | 44, 4, 0.4 | 0.9 ms | | |
 | low | 32, 3, 0.3 | 0.6 ms | | |
 
-The veil's cost aloft is not in these. WebGPU draws the same picture with an empty `gl.errors`; its timestamps
-cannot split these passes, because the chip runs them over one another.
+That was with cumulus and stratus alone. Measured again with everything in, at 1269 x 613 on High with other pages busy
+on the same chip (which runs slower for a small picture, so these do not compare with the table): clear 1.5 ms,
+overcast 0.7, under a storm 1.6, a storm 24 km off 1.5. **Not measured since at 2000 x 1200, nor the veil's cost aloft.**
+WebGPU draws the same pictures with an empty `gl.errors`.
 
 ## What is left, in order
 
-1. **Cloud light on the world**: a shadow map of the layers, read by the sun's own shadow lookup (`csm.ts`),
-   and the sun and sky dimmed by the cover overhead. Until then the ground is sunny under a stratus deck. With it,
-   a small panorama of the clouds for mirrors, probes and the environment map, which see none now.
-2. **The state and the simulated provider**, and the five old choices as states.
-3. **The other kinds**: congestus and cumulonimbus with anvil, stratocumulus, altocumulus, cirrus. The renderer
-   takes one heap and one sheet today and needs a cell map from the provider for storms.
-4. **The real provider**: Open-Meteo, then radar cells.
-5. **Effects**: haze, rain and snow by the wind, wet and drying roads, sway, lightning and thunder, rain shafts.
-6. **Controls** beside the clock and in the editor, saved; credits in `world/attribution.ts`.
+1. **The real provider**: Open-Meteo, then radar cells. One adapter a source, so that one can be replaced. Off until
+   the player turns it on, and the setting says that the source sees their network address. Open-Meteo's free service
+   is for non-commercial use only; that goes in `CREDITS.md` with it.
+2. **Effects**: rain slanting along the real wind (its strength follows now, its direction does not), sway, lightning
+   and thunder, rain shafts under distant storms.
+3. **Controls** beside the clock, saved.
 
-Known faults: distant cloud shows its steps as faint bands to an eye among the clouds; the tops of small
-clouds can look drawn upward.
+Known faults: falling rain shows in front of the cloud when flying inside a raining storm, and stops at the horizon
+line; distant cloud shows faint bands to an eye among the clouds; the first frames of a page show no cloud until its
+noise is made; the simulation's cloud cover has been held to the climate's rain and temperature, not to its cloud.

@@ -68,9 +68,10 @@ sun disc, and a flat deck of cumulus for `CLOUDS 0` and the painted styles. At n
 
 **Clouds** (`visuals/clouds.ts`) are marched from the weather's state (`src/weather/`), at a quarter of the frame
 and built up over frames, then laid over the dome inside the scene, after what is solid. Linear, in the dome's
-units, with no tone mapping of their own. Among them, `CloudVeilPass` hides the ground. Only the player's camera
-sees them: mirrors, probes and the environment map do not yet. The design, the data sources and what is left:
-[specs/WEATHER.md](specs/WEATHER.md).
+units, with no tone mapping of their own. Among them, `CloudVeilPass` hides the ground. Their shade reaches every
+lit surface through `csmSun`, for one texture unit each: the ground now uses 15 of the 16, so a new sampler there has
+to replace one. Mirrors, probes and the environment map see a small panorama of them on the dome. The state, the
+simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.md).
 
 ## Materials worth knowing
 

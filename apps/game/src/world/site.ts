@@ -366,6 +366,8 @@ export interface Manifest {
    *  index of the building it sits in. Streams per cell like the footprints. */
   /** the city light and haze over the map, when it was measured (nightsky.ts); not in the bake's file */
   nightSky?: import('../visuals/skyglow').NightSkyDoc
+  /** its ordinary year, when it was measured (climate.ts); not in the bake's file */
+  climate?: import('../weather/climate').Climate
   /** when its grass and trees are green, when it was measured (flora/greenness.ts); not in the bake's file */
   greenness?: import('../flora/greenness').GreennessDoc
   /** set when the map came with brand logos (logosigns.ts), for the credits; not in the bake's file */
