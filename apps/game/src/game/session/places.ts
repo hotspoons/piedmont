@@ -25,6 +25,9 @@ export interface Place {
   yaw_deg: number
   /** the road's name, or '' */
   name: string
+  /** for `road` and `roadside`: which road, and how far along it, m. `along` goes on from there */
+  road?: number
+  along?: number
 }
 
 export interface PlaceWish {
@@ -41,6 +44,8 @@ export interface PlaceWish {
   below?: number
   /** for `road`: only roads in a town (true) or out of one (false) */
   urban?: boolean
+  /** for `road`: at least this long, m; the longest there are when none is */
+  long?: number
 }
 
 /** THE MAP BY RULE. Nothing here needs a coordinate, so a game made with it plays wherever it is opened. */
@@ -55,6 +60,10 @@ export interface PlacesApi {
   find(kind: PlaceKind, wish?: PlaceWish): Place | null
   /** several, `apart` (60 m) from each other; as many as there are */
   several(kind: PlaceKind, n: number, wish?: PlaceWish): Place[]
+  /** so many metres further along the same road, in its lane, turning back at either end; null for a place on no road */
+  along(from: Place, metres: number): Place | null
+  /** what is there: the height of the ground, metres from the nearest road's edge (below nothing on one), and whether a building or water is in the way */
+  at(x: number, y: number): { z: number; edge: number; shut: boolean } | null
 }
 
 export interface PlaceRoad { name: string; length: number; half: number; lanes: number; urban: boolean; at: (s: number) => { x: number; y: number; z: number; dx: number; dy: number } }
@@ -90,7 +99,7 @@ export const TOWN: PlacesHost = {
 const fin = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 const deg = (dx: number, dy: number) => (Math.atan2(dy, dx) * 180) / Math.PI
 
-interface Stop { r: PlaceRoad; s: number; x: number; y: number }
+interface Stop { r: PlaceRoad; i: number; s: number; x: number; y: number }
 
 export class Places {
   readonly api: PlacesApi
@@ -119,7 +128,26 @@ export class Places {
         }
         return out
       },
+      along: (from, metres) => {
+        const r = from && fin(from.road) && fin(from.along) && fin(metres) ? this.roads()[from.road] : null
+        if (!r) return null
+        // there and back is one lap: past the end is the way back, in the other lane
+        const lap = r.length * 2, back0 = Math.cos(((from.yaw_deg - deg(r.at(from.along!).dx, r.at(from.along!).dy)) * Math.PI) / 180) < 0
+        const at = ((((back0 ? lap - from.along! : from.along!) + metres) % lap) + lap) % lap
+        return this.onRoad(from.road!, at > r.length ? lap - at : at, at > r.length)
+      },
+      at: (x, y) => {
+        const z = fin(x) && fin(y) ? this.h.ground(x, y) : null
+        return z === null ? null : { z, edge: this.h.edge(x, y), shut: this.h.shut(x, y, 0.5) }
+      },
     }
+  }
+
+  private list: PlaceRoad[] | null = null
+  private roads(): PlaceRoad[] { return (this.list ??= this.h.roads()) }
+  private onRoad(i: number, s: number, back = false): Place {
+    const r = this.roads()[i], p = r.at(s), way = back ? -1 : 1, off = r.lanes > 1 ? r.half * 0.5 * way : 0
+    return { kind: 'road', x: p.x + p.dy * off, y: p.y - p.dx * off, z: p.z, yaw_deg: deg(p.dx * way, p.dy * way), name: r.name, road: i, along: s }
   }
 
   private reseed(n: number): void { this.s = this.now = Math.abs(Math.floor(n)) >>> 0 || 1 }
@@ -152,25 +180,22 @@ export class Places {
   private any<T>(list: T[]): T | null { return list.length ? list[Math.floor(this.rand() * list.length)] : null }
 
   private byRoad(kind: 'road' | 'roadside', w: PlaceWish, fits: (x: number, y: number) => boolean): Place | null {
-    this.stops ??= this.h.roads().flatMap((r) => {
+    this.stops ??= this.roads().flatMap((r, i) => {
       const n = Math.max(1, Math.floor(r.length / 30))
-      return r.length < 25 ? [] : Array.from({ length: n }, (_, i) => { const s = ((i + 0.5) / n) * r.length, p = r.at(s); return { r, s, x: p.x, y: p.y } })
+      return r.length < 25 ? [] : Array.from({ length: n }, (_, k) => { const s = ((k + 0.5) / n) * r.length, p = r.at(s); return { r, i, s, x: p.x, y: p.y } })
     })
     const [x0, y0, x1, y1] = this.h.bounds()
-    const list = this.stops.filter((p) => fits(p.x, p.y) && (w.urban === undefined || p.r.urban === w.urban) && p.x > x0 + 30 && p.x < x1 - 30 && p.y > y0 + 30 && p.y < y1 - 30)
+    let list = this.stops.filter((p) => fits(p.x, p.y) && (w.urban === undefined || p.r.urban === w.urban) && p.x > x0 + 30 && p.x < x1 - 30 && p.y > y0 + 30 && p.y < y1 - 30)
+    if (fin(w.long)) { const least = Math.min(w.long, list.reduce((m, p) => Math.max(m, p.r.length), 0)); list = list.filter((p) => p.r.length >= least) }
     for (let i = 0; i < 30; i++) {
       const at = this.any(list)
       if (!at) return null
       const p = at.r.at(at.s)
-      if (kind === 'road') {
-        // the lane on the right of the way it runs
-        const off = at.r.lanes > 1 ? at.r.half * 0.5 : 0
-        return { kind, x: p.x + p.dy * off, y: p.y - p.dx * off, z: p.z, yaw_deg: deg(p.dx, p.dy), name: at.r.name }
-      }
+      if (kind === 'road') return this.onRoad(at.i, at.s)
       const side = this.rand() < 0.5 ? 1 : -1, off = at.r.half + 2.6
       const x = p.x + p.dy * off * side, y = p.y - p.dx * off * side, z = this.h.ground(x, y)
       if (z === null || Math.abs(z - p.z) > 2 || this.h.edge(x, y) < 1.2 || this.h.shut(x, y, 1)) continue
-      return { kind, x, y, z, yaw_deg: deg(-p.dy * side, p.dx * side), name: at.r.name }
+      return { kind, x, y, z, yaw_deg: deg(-p.dy * side, p.dx * side), name: at.r.name, road: at.i, along: at.s }
     }
     return null
   }

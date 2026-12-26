@@ -890,6 +890,9 @@ const modeName = new ModeName()
 document.body.append(modeName.root)
 /** a program's list, in place of the world's, while it runs */
 let programModes: readonly ModeId[] | null = null
+/** a program may leave the player only what they can walk up to and get into: no Tab, V, B or menu */
+let modeKeys = true
+const mayPick = () => policy.transport && modeKeys
 const modeEvents = new ModeEvents()
 /** motorcycles, aircraft and animals somebody has got off (game/modes/rides.ts) */
 const left = new LeftVehicles(() => physics)
@@ -2732,6 +2735,7 @@ function stopProgram() {
   // a program's restrictions end with it: the developer view, the map, the settings all come back
   policy.reset()
   programModes = null
+  modeKeys = true
   gameHud.setObjective(null)
   gameHud.setObjectives([], null)
   clearProgramModels()
@@ -3776,6 +3780,7 @@ const modesApi: ModesApi = {
   },
   offer: (ids) => { programModes = ids },
   lock: (on) => policy.allow('transport', !on),
+  keys: (on) => { modeKeys = on; if (on) policy.show('game.transport'); else policy.hide('game.transport') },
   enter: () => { rideAt = 0; tickRide(); if (!ride) return false; const r = ride; ride = null; r.board(); return true },
   exit: () => getOut(),
   place: placeVehicle,
@@ -4925,19 +4930,19 @@ function hotkey(action: Action, shift = false): boolean {
   switch (action) {
     case 'drive':
       // Rich: the transport switch is "disablable" by the program, and on by default
-      if (!policy.transport) { toast('this level keeps you where you are', 'info', 1200); return true }
+      if (!mayPick()) { toast('this level keeps you where you are', 'info', 1200); return true }
       {
         const on = modesOffered(), at = currentMode()
         setMode(at ? nextMode(on, at, shift) : on.includes(lastMode) ? lastMode : on[0])
       }
       return true
     case 'freefly':
-      if (!policy.transport) { toast('this level keeps you where you are', 'info', 1200); return true }
+      if (!mayPick()) { toast('this level keeps you where you are', 'info', 1200); return true }
       if (currentMode()) setMode(null)
       else backToBody()
       return true
     case 'walk': {
-      if (!policy.transport) return true
+      if (!mayPick()) return true
       const at = currentMode(), afoot = !!at && !!modeRow(at).boards
       if (!afoot && at) beforeWalk = at
       const to = afoot ? beforeWalk : modesOffered().find((id) => modeRow(id).boards && modeRow(id).scheme === 'foot')

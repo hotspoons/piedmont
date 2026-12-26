@@ -305,6 +305,23 @@ describe('api.places', () => {
     expect(roof!.z).toBeGreaterThan(5)
     expect(air!.z).toBe(60)
   })
+  it('goes along a road in its lane, back in the other, and says what is anywhere', async () => {
+    const { api } = await run(() => {})
+    const a = api.places.find('road', { long: 1000 })!
+    let p = a, far = 0
+    for (let i = 0; i < 200; i++) {
+      const q = api.places.along(p, 25)!
+      far = Math.max(far, Math.hypot(q.x - p.x, q.y - p.y))
+      expect(TOWN.edge(q.x, q.y)).toBeLessThan(0)
+      p = q
+    }
+    expect(far).toBeLessThan(26)
+    // 1920 m and back again is where it began
+    const round = api.places.along(a, 3840)!
+    expect(Math.hypot(round.x - a.x, round.y - a.y)).toBeLessThan(0.01)
+    expect(api.places.along({ ...a, road: undefined }, 5)).toBeNull()
+    expect(api.places.at(60, 60)).toEqual({ z: 0, edge: 56, shut: true })
+  })
   it('keeps several apart, and looks further before giving up', async () => {
     const { api } = await run(() => {})
     const s = api.places.several('roof', 6, { max: 400, apart: 100 })

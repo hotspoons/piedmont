@@ -32,6 +32,11 @@ export interface ModesApi {
   offer(ids: readonly ModeId[] | null): void
   /** true: the player may not change how they get about, nor get in or out */
   lock(on: boolean): void
+  /**
+   * false: Tab, V, B and the menu no longer change the way of getting about, so that what the player
+   * rides is what they find; getting in and out still works. `lock` stops that too
+   */
+  keys(on: boolean): void
   /** into the nearest thing within reach, as the key does */
   enter(): boolean
   /** out of what the player is in, as the key does */
@@ -65,13 +70,14 @@ export function programModes(m: ModesApi | undefined, cleanups: (() => void)[], 
   const place = (at: ModePlace | undefined) => (at && Number.isFinite(at.x) && Number.isFinite(at.y) ? at : undefined)
   const known = (id: unknown): id is ModeId => typeof id === 'string' && isMode(id)
   let held = false
-  const hold = () => { if (!held) { held = true; cleanups.push(() => { m?.offer(null); m?.lock(false) }) } }
+  const hold = () => { if (!held) { held = true; cleanups.push(() => { m?.offer(null); m?.lock(false); m?.keys(true) }) } }
   return {
     current: () => m?.current() ?? null,
     offered: () => m?.offered() ?? [],
     set: (id, at) => (id === null || known(id) ? m?.set(id, place(at)) ?? false : false),
     offer: (ids) => { hold(); m?.offer(Array.isArray(ids) ? ids.filter(known) : null) },
     lock: (on) => { hold(); m?.lock(!!on) },
+    keys: (on) => { hold(); m?.keys(!!on) },
     enter: () => m?.enter() ?? false,
     exit: () => m?.exit() ?? false,
     place: (id, at) => {

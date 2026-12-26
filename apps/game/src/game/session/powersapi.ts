@@ -126,6 +126,8 @@ export interface PickupsApi {
   get(id: string): PickupState | null
   list(): PickupState[]
   remove(id: string): boolean
+  /** somewhere else, this frame: one that runs away, or drifts. With no z it stays at the height it is told by the ground */
+  move(id: string, to: { x: number; y: number; z?: number | null }): boolean
   clear(): void
   on(event: 'taken', fn: (e: PickupTaken) => void): void
 }
@@ -218,6 +220,15 @@ export class RunPowers {
       get: (id) => { const p = lying().find(id); return p && seen(p) },
       list: () => lying().list.map(seen),
       remove: (id) => (people.crowd(), lying().remove(id)),
+      move: (id, to) => {
+        const p = lying().find(id)
+        if (!p || !to || !finite(to.x) || !finite(to.y)) return false
+        p.x = to.x
+        p.y = to.y
+        p.loose = !finite(to.z)
+        if (finite(to.z)) p.z = to.z
+        return true
+      },
       clear: () => { people.crowd(); lying().clear() },
       on: (event, fn) => {
         if (event !== 'taken' || typeof fn !== 'function') return
