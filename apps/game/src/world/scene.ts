@@ -3030,6 +3030,7 @@ if (uLodOn > 0.5) {
      * asphalt and kerb left a wedge of grass between them. Both ends now lie on the line that halves
      * the bend. The partner is the straightest one about as wide, and each has to be the other's.
      */
+     * Where a road FORKS (a traffic circle's approach) both legs start on the last line of the road they leave.
     const endCells = new Map<string, [number, number][]>()
     let endsSeen = 0
     const endOf = (i: number, end: number) => {
@@ -3060,9 +3061,13 @@ if (uLodOn > 0.5) {
       const key = `${i}:${end}`
       const had = joints.get(key)
       if (had !== undefined) return had
-      const p = partnerOf(i, end), back = p && partnerOf(p[0], p[1])
+      const forks = !!branchRaw[i].br.fork_lanes?.[end]
+      const p = partnerOf(i, end, forks ? Infinity : 1.5), back = p && partnerOf(p[0], p[1])
       let dir: THREE.Vector3 | null = null
-      if (p && back && back[0] === i && back[1] === end) {
+      if (p && forks) {
+        const q = endOf(p[0], p[1]), k = end ? -1 : 1
+        if (!branchRaw[p[0]].br.fork_lanes?.[p[1]]) dir = new THREE.Vector3(q.ox * k, 0, q.oz * k).normalize()
+      } else if (p && back && back[0] === i && back[1] === end) {
         const me = endOf(i, end), q = endOf(p[0], p[1]), k = end ? 1 : -1
         dir = new THREE.Vector3((me.ox - q.ox) * k, 0, (me.oz - q.oz) * k).normalize()
       }
