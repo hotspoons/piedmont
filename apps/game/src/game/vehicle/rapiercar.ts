@@ -60,7 +60,7 @@ export class RapierCar implements DrivableCar {
   /** what `place` should put the car back on, for `recover` */
   private lastInput: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false }
 
-  constructor(vehicle: Vehicle, surface: Surface, model?: THREE.Object3D | null) {
+  constructor(vehicle: Vehicle, surface: Surface, model?: THREE.Object3D | null, ownLamps = false) {
     this.vehicle = vehicle
     this.surface = surface
     // The body. Given the same surface so nothing in it is holding a null, but never ticked — see
@@ -69,7 +69,7 @@ export class RapierCar implements DrivableCar {
     this.mesh = this.body.mesh
     // A level's chosen car, when the library could produce one. Without it this is the procedural
     // wedge, which is what every level written before today gets and is a perfectly good car.
-    if (model) this.body.setBodyMesh(model)
+    if (model) this.body.setBodyMesh(model, ownLamps)
     this.sync()
   }
 
@@ -149,6 +149,16 @@ export class RapierCar implements DrivableCar {
     const { RigidBodyType } = rapier()
     this.vehicle.body.setBodyType(on ? RigidBodyType.Fixed : RigidBodyType.Dynamic, !on)
   }
+
+  /** on its wheels at exactly this height: on the deck of a car park, not on the ground below it */
+  stand(x: number, y: number, z: number, yaw: number): void {
+    this.vehicle.place(x, y + this.vehicle.contactDrop + 0.03, z, yaw)
+    this.event = 'none'
+    this.sync()
+  }
+
+  /** what its lamps throw, to be put where this body has them */
+  get lights() { return this.body.lights }
 
   place(x: number, z: number, yaw: number) {
     const g = this.surface.heightAt(x, z) ?? 0

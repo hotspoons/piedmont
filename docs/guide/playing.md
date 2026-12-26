@@ -31,8 +31,8 @@ the menu:
 
 - **Resume**, **Restart** (back to the start point, the level from the beginning), **Abandon the
   race** while one is on.
-- **Getting about** (the car, on foot, a motorcycle, an aircraft, the free camera), **Physics** (the world's default, on or off; applies when the world
-  next loads), **Mute**, **Full screen**.
+- **Getting about** (the car, on foot, on wheels, an animal, an aircraft, the free camera), **Physics**
+  (the world's default, on or off; applies when the world next loads), **Mute**, **Full screen**.
 - **Levels**: the world's other stages, when it has more than one.
 - **Settings**: Display (season, style, relief, trees, weather, detail, anti-aliasing, performance
   stats, units, theme), Layers (show or hide each part of the world), Audio (master, engine and
@@ -71,6 +71,7 @@ Controls** (tap a key to set it, hold it to add a second).
 | Next way of getting about (Shift+Tab: the one before) | Tab | |
 | Free camera / back to where you were | V | |
 | On foot / back | B | |
+| Get in, on or out | G | D-pad ▲ |
 | Pause menu | Escape | Start |
 
 The right stick looks around the car. The gamepad's B button is "back" in menus and is left free
@@ -86,9 +87,17 @@ keeps ahead at the top.
 **Tab** goes to the next way of getting about and **Shift+Tab** to the one before; the name shows on
 screen for a moment. You keep your place, your heading and as much of your speed as the new one can
 use. **V** leaves your body where it is and flies a free camera; V again goes back to it. A world may
-offer only some of them, and a level can stop you changing. Out of the car the same keys mean:
+offer only some of them, and a level can stop you changing.
 
-| | On foot | Motorcycle | Helicopter, drone, UFO | Plane, jet | Ornithopter |
+- **On wheels**: car, motorcycle, ATV, bicycle, tricycle, kick scooter, skateboard, skates. They
+  stop at deep water; back out of it.
+- **On legs**: on foot (first or third person), horse, deer, fox. They swim.
+- **In the air**: hawk, winged person, ornithopter, helicopter, prop plane, jet, drone, UFO. The hawk
+  and the winged person also walk: Space takes off, and they land on their feet.
+
+Out of the car the same keys mean:
+
+| | On legs | On wheels | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
 |---|---|---|---|---|---|
 | W / S | walk | throttle / brake, then back | forward / back | more / less throttle | beat faster / slow down |
 | A / D | sidestep in first person, turn in third | steer | turn | bank | bank |
@@ -98,7 +107,13 @@ offer only some of them, and a level can stop you changing. Out of the car the s
 | ← / → | as A / D | steer | slide sideways | bank | bank |
 | R / F | | recover | up / down | nose up / down | climb / dive |
 | Shift | run | full throttle | faster | afterburner (jet) | faster |
-| Space | jump | brake | up | air brake | air brake |
+| Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
+
+**Getting in and out.** On foot, walk up to a parked car, or to something you left, and press **G**
+(D-pad up). Any parked car can be taken, and it becomes your car. G again gets you out beside it,
+and it stays where you left it. You have to be nearly stopped, an aircraft has to have landed, and there
+has to be room to stand. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
+the prop plane and the jet have lights (**L**).
 
 On a gamepad the left stick moves or steers and the right one looks; RB runs, A jumps or brakes. The
 triggers are the throttle and the brake, or up and down for what hovers.

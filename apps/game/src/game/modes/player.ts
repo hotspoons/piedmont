@@ -12,6 +12,7 @@ import { PhysicsAround, type Ground } from './collide'
 import { FIGURES, type Figure } from './figures'
 import { STILL, clamp, ease, modeState, stepMode, wrap, type Intent, type ModeState } from './motion'
 import { placeMode, type From } from './place'
+import type { Left } from './rides'
 import { modeRow, type ModeId, type ModeRow } from './registry'
 
 export interface PlayerHost {
@@ -85,12 +86,18 @@ export class ModePlayer {
   }
 
   /** put the player in a mode, as near to where they were as there is room */
-  enter(id: ModeId, from: From): void {
+  /** `left`: the very one that was standing there, as it stands */
+  enter(id: ModeId, from: From, left?: Left): void {
     const row = modeRow(id)
     this.shed()
     this.id = id
+    if (left) {
+      const had = this.figures.get(row.figure)
+      if (had) this.scrap(had)
+      this.figures.set(row.figure, left.figure)
+    }
     const inside = (x: number, z: number) => this.h.ground()?.insideBuilding(x, z) ?? false
-    this.state = placeMode(row, from, this.around, inside)
+    this.state = left ? { ...left.state, look: { yaw: left.state.yaw, pitch: 0 } } : placeMode(row, from, this.around, inside)
     const make = FIGURES[row.figure]
     let f = this.figures.get(row.figure)
     if (!f && make) { f = make(); f.root.name = `mode:${row.figure}`; this.figures.set(row.figure, f); this.h.scene.add(f.root) }
@@ -124,6 +131,37 @@ export class ModePlayer {
     this.release()
     this.shed()
     this.id = null
+  }
+
+  /** off it: it stays where it is, and is no longer the player's; null for what is not a vehicle */
+  getOff(): Left | null {
+    if (!this.id || !this.figure || !this.row?.board) return null
+    const out: Left = { id: this.id, state: this.state, figure: this.figure }
+    this.figures.delete(this.row.figure)
+    this.figure = null
+    this.leave()
+    return out
+  }
+
+  /** another of these, standing there with nobody on it */
+  spare(id: ModeId, at: Left['state']['at'], yaw: number): Left {
+    const row = modeRow(id), figure = FIGURES[row.figure]()
+    figure.root.name = `mode:${row.figure}`
+    this.h.scene.add(figure.root)
+    const state = modeState(at, yaw)
+    this.put(row, state, figure, 0)
+    return { id, state, figure }
+  }
+
+  /** the model of the mode the player is in */
+  get model(): THREE.Object3D | null { return this.figure?.root ?? null }
+
+  /** a figure onto its state */
+  pose(l: Left, dt: number): void { this.put(modeRow(l.id), l.state, l.figure, dt) }
+
+  private scrap(f: Figure): void {
+    f.root.removeFromParent()
+    f.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
   }
 
   private shed(): void {
@@ -177,15 +215,16 @@ export class ModePlayer {
     const s = this.state
     this.pos.set(s.at.x, s.at.y, s.at.z)
     this.vel.set(s.vel.x, s.vel.y, s.vel.z)
-    const f = this.figure
-    if (!f) return
+    if (this.figure && this.row) this.put(this.row, s, this.figure, dt)
+  }
+  private put(row: ModeRow, s: ModeState, f: Figure, dt: number): void {
     const { fwd, right, up } = axes(s.yaw, s.pitch, s.roll)
     f.root.matrixAutoUpdate = true
     M.makeBasis(X.set(fwd.x, fwd.y, fwd.z), Y.set(up.x, up.y, up.z), Z.set(right.x, right.y, right.z))
     f.root.quaternion.setFromRotationMatrix(M)
-    f.root.position.copy(this.pos)
+    f.root.position.set(s.at.x, s.at.y, s.at.z)
     // what flies turns about its middle; what rolls leans about its tyres
-    const mid = this.row?.motion?.model === 'air' ? this.row.body.height * 0.5 : 0
+    const mid = row.motion?.model === 'air' ? row.body.height * 0.5 : 0
     if (mid) f.root.position.add(X.set(0, mid, 0)).sub(Y.multiplyScalar(mid))
     f.pose(s, dt, this.time)
   }
@@ -239,6 +278,8 @@ export class ModePlayer {
     // in at once, and out again gently
     this.camBack = far < this.camBack || this.snap ? far : this.camBack + (far - this.camBack) * ease(4, dt)
     EYE.copy(look).addScaledVector(Z.normalize(), this.camBack)
+    const w = this.h.ground()?.waterAt(EYE.x, EYE.z)
+    if (w && EYE.y < w.y + 0.35 && s.at.y > w.y - 2.5) EYE.y = w.y + 0.35
     const g = this.h.ground()?.groundAt(EYE.x, EYE.z)
     if (g !== null && g !== undefined && EYE.y < g + 0.3 && s.at.y > g - 1) EYE.y = g + 0.3
     camera.position.copy(EYE)
@@ -263,10 +304,7 @@ export class ModePlayer {
   /** the world is being replaced */
   dispose(): void {
     this.leave()
-    for (const f of this.figures.values()) {
-      f.root.removeFromParent()
-      f.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
-    }
+    for (const f of this.figures.values()) this.scrap(f)
     this.figures.clear()
   }
 }

@@ -21,13 +21,13 @@ import type { Scheme } from '../modes/registry'
  */
 export type Action =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'handbrake'
-  | 'drive' | 'freefly' | 'walk' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
+  | 'drive' | 'freefly' | 'walk' | 'enter' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
   | 'sprint' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
   | 'objPrev' | 'objNext'
   | 'pause' | 'confirm'
 export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
-  'drive', 'freefly', 'walk', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
+  'drive', 'freefly', 'walk', 'enter', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
   'sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
   'objPrev', 'objNext',
   'pause', 'confirm',
@@ -41,6 +41,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   drive: 'Next way of getting about (Shift: previous)',
   freefly: 'Fly free of the body / back to it',
   walk: 'On foot / back',
+  enter: 'Get in, on or out',
   recover: 'Recover the car, or get unstuck',
   lights: 'Headlights',
   camera: 'First person / from behind',
@@ -72,6 +73,7 @@ export const DEFAULT_KEYS: KeyBindings = {
   drive: ['Tab'],
   freefly: ['KeyV'],
   walk: ['KeyB'],
+  enter: ['KeyG'],
   recover: ['KeyR'],
   lights: ['KeyL'],
   camera: ['KeyC'],
@@ -119,6 +121,7 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
  *   left stick     steer                         X   headlights       RB  missile   LB  machine gun
  *   right stick    look round the car (main.ts)  LS  the map, once Expand the map is on
  *                                                 Start  pause
+ *   D-pad ▲        get in, on or out
  *   D-pad ◀ ▶      the objective list            View (the left centre button)  chase / cockpit
  *
  * B is the menus' "back" and is left free in play. Changing how you get about is NOT on the pad by
@@ -135,6 +138,7 @@ export const DEFAULT_PAD: PadBindings = {
   drive: [],
   freefly: [],
   walk: [],
+  enter: ['b12'],
   recover: ['b3'],
   lights: ['b2'],
   camera: ['b8'],
@@ -205,7 +209,7 @@ export interface GameSettingsData {
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
 /** bump when a NEW default key arrives: saved key lists gain it (a player's own stay) */
-const KEYS_VERSION = 5
+const KEYS_VERSION = 6
 /**
  * Bump when the default pad LAYOUT changes: the saved pad is replaced by the new defaults.
  *

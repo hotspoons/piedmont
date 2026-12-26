@@ -10,7 +10,7 @@ import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { parkedNear, tickParkedCars } from './world/parkedcars'
+import { carKind, parkedNear, tickParkedCars, type ParkedCar } from './world/parkedcars'
 import { buildSite, describe, type Site } from './world/scene'
 import { buildPhysics, type WorldPhysics } from './game/world/physics'
 import { fetchStuntDoc, makeStuntWorld, type StuntWorld } from './game/stunt/stuntworld'
@@ -39,9 +39,15 @@ import { SiteSearch } from './game/move/search'
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
 import { FlyControls } from './game/move/fly'
 import { ModePlayer } from './game/modes/player'
-import { isMode, modeRow, nextMode, offeredModes, type ModeId } from './game/modes/registry'
+import type { ModeState } from './game/modes/motion'
+import { ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
+import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, type Box, type Ride, type RideSource } from './game/modes/rides'
+import { LampRig } from './game/vehicle/lamprig'
+import { driveStreetCar, isStreetCar, streetCarOf } from './game/traffic/streetcar'
+import { MODE_IDS, isMode, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
+import { keyLabel } from '@apex/engine/input/bindings'
 import type { From } from './game/modes/place'
-import { ModeName } from './ui/modename'
+import { ModeName, RidePrompt } from './ui/modename'
 import { MiniMap, siteProjector } from './game/move/minimap'
 import { Sky } from './visuals/sky'
 import { skyView } from './visuals/skyglow'
@@ -805,6 +811,20 @@ let beforeWalk: ModeId = 'drive'
 let worldModes: Record<string, boolean> | null = null
 const modeName = new ModeName()
 document.body.append(modeName.root)
+/** a program's list, in place of the world's, while it runs */
+let programModes: readonly ModeId[] | null = null
+const modeEvents = new ModeEvents()
+/** motorcycles, aircraft and animals somebody has got off (game/modes/rides.ts) */
+const left = new LeftVehicles(() => physics)
+const ridePrompt = new RidePrompt(() => { hotkey('enter') })
+document.body.append(ridePrompt.root)
+/** what the G key would do now */
+let ride: Ride | null = null
+let rideAt = 0
+/** the headlights of whatever is not the car, on whatever that is */
+let modeLamps: LampRig | null = null
+/** the camera's last place as the player got in or out, so that the view goes over instead of jumping */
+const seatChange = { t: 1, p: new THREE.Vector3(), q: new THREE.Quaternion() }
 /** seconds an empty car is given to come to rest before it is parked for good */
 let coasting = 0
 /*
@@ -1318,6 +1338,8 @@ async function loadSite(slug: string) {
   // whoever is out of the car has a body in there too
   me?.leave()
   lastMode = 'drive'
+  left.clear()
+  dropCars()
   // THE CAR GOES BEFORE THE WORLD IT IS IN. A `RapierCar` holds rigid bodies that belong to the
   // physics world, so freeing the world first and the car second hands wasm-freed handles to
   // `vehicle.free()` — the order here is the whole of what stops that.
@@ -1601,6 +1623,8 @@ async function loadSite(slug: string) {
       return { mode: currentMode(), offered: modesOffered(), ...(me?.id ? me.readout() : {}) }
     },
     get me() { return me },
+    /** the ways of getting about, as a program has them (game/modes/api.ts) */
+    modes: modesApi,
     get presets() { return presets },
     preset: (target: string | Record<string, number>, opts?: { over?: number; ease?: 'linear' | 'in' | 'out' | 'inOut'; done?: () => void }) => {
       if (!presets) return null
@@ -2079,6 +2103,8 @@ async function openLevel(id: string) {
    * the level said. Throw it away; the next Tab (or the program's `transport('drive')`) makes the
    * level's car, on the level's physics.
    */
+  left.clear()
+  dropCars()
   if (drive.car) {
     const wasDriving = drive.on
     if (wasDriving) setDrive(false)
@@ -2200,7 +2226,13 @@ function tickLoose(dt: number): void {
   if (me?.held && me.row && me.row.mass > 150) movers.push({ x: me.pos.x, y: me.pos.y + 0.6, z: me.pos.z, vx: me.vel.x, vz: me.vel.z, r: me.row.body.radius })
   traffic?.movers((x, y, z, vx, vz) => movers.push({ x, y: y + 0.6, z, vx, vz, r: 1.6 }))
   l.tick(dt, camera.position, movers, lightsLevel())
-  if (traffic) { const s: { x: number; y: number }[] = []; l.each((x, z) => s.push({ x, y: -z })); traffic.strays = s }
+  if (traffic) { const s: { x: number; y: number }[] = []; l.each((x, z) => s.push({ x, y: -z }))
+    // what somebody got out of in the middle of the road is in the way as well
+    for (const v of left.list) s.push({ x: v.box.at.x, y: -v.box.at.z })
+    for (const o of garage) s.push({ x: o.car.pos.x, y: -o.car.pos.z })
+    if (!drive.on && drive.car) s.push({ x: drive.car.pos.x, y: -drive.car.pos.z })
+    traffic.strays = s
+  }
 }
 /** what the player fires (M), and the bang where it lands */
 let missiles: MissileLayer | null = null
@@ -2590,6 +2622,7 @@ function stopProgram() {
   programWaypoint = null
   // a program's restrictions end with it: the developer view, the map, the settings all come back
   policy.reset()
+  programModes = null
   gameHud.setObjective(null)
   gameHud.setObjectives([], null)
   clearProgramModels()
@@ -2623,7 +2656,7 @@ async function showFinish(r: FinishResult): Promise<void> {
   drive.input.handbrake = false
   ui.drawer.set(false)
   syncAudible()
-  const onFoot = me?.row?.scheme === 'foot'
+  const onFoot = !!me?.row?.boards
   let kind: FinishShow = r.show ?? defaultShow({ driving: drive.on && !!drive.car, onFoot, hasCar: !!drive.car || !!playerModel })
   const subject = await finishSubject(kind, r.model)
   // a car was asked for and there is none anywhere: the figure, rather than an empty stage
@@ -2974,6 +3007,7 @@ function programHost(): ProgramHost {
         case 'buildings': if (site?.layers.buildings) { site.layers.buildings.userData.layerOn = !hidden; site.layers.buildings.visible = !hidden } break
       }
     },
+    modes: modesApi,
     transport: (mode) => {
       // the level's word, whatever the world offers the player
       if (mode === 'fly') setMode(null, undefined, false)
@@ -3296,7 +3330,7 @@ function fillInfo(m: Manifest) {
 function currentMode(): ModeId | null {
   return drive.on ? 'drive' : me?.held ? me.id : null
 }
-const modesOffered = (): ModeId[] => offeredModes(worldModes, T.modeOverride)
+const modesOffered = (): ModeId[] => (programModes?.length ? MODE_IDS.filter((id) => programModes!.includes(id)) : offeredModes(worldModes, T.modeOverride))
 /** where the player is: the car, the body they are in, or the free camera */
 function playerPos(): THREE.Vector3 {
   return drive.on && drive.car ? drive.car.pos : me?.held ? me.pos : camera.position
@@ -3317,6 +3351,14 @@ function whereFrom(): From {
  * camera, so whatever had it lets go first.
  */
 function setMode(id: ModeId | null, from: From = whereFrom(), tell = true): void {
+  if (!site || !me) return
+  const was = currentMode()
+  changeMode(id, from, tell)
+  const now = currentMode()
+  if (now !== was) modeEvents.tell('change', { mode: now, was, ...sitePos() })
+}
+const sitePos = () => { const p = playerPos(); return { x: p.x, y: -p.z } }
+function changeMode(id: ModeId | null, from: From, tell: boolean): void {
   if (!site || !me) return
   if (id === null) { freeCamera(); if (tell) modeName.show('Free camera', 'nobody is here: V goes back'); return }
   if (id === 'drive') {
@@ -3339,6 +3381,7 @@ function embody(): void {
   orbit.enabled = false
   if (me?.id) lastMode = me.id
   ui.setMode(me?.row?.name ?? null, false)
+  applyLights()
   showOverlays()
 }
 function freeCamera(): void {
@@ -3378,6 +3421,230 @@ function bringCar(from: From): void {
   else car.speed = v
   drive.snapCam = true
 }
+/* ---- in and out (game/modes/rides.ts) --------------------------------------------------------- */
+
+/** a car of the player's: what drives, what it looks like, and what is bolted to it */
+interface OwnCar { car: DrivableCar; vehicle: VehicleDoc | null; model: CarModel | null; base: string | undefined; mounted: Mounted | null }
+/** the ones that are not being driven, standing where they were left */
+const garage: OwnCar[] = []
+/** more of them than this and the furthest goes, once it is out of sight */
+const GARAGE = 6
+const thisCar = (): OwnCar | null => (drive.car ? { car: drive.car, vehicle: playerVehicle, model: playerModel, base: playerSpawnBase, mounted } : null)
+
+/** the player's car is this one from now on; the one before stays where it stands */
+function useCar(o: OwnCar): void {
+  const old = thisCar()
+  if (old && old.car !== o.car) {
+    old.car.setCockpit(false)
+    old.car.setLights(0)
+    if (old.car instanceof RapierCar) old.car.park(true)
+    garage.push(old)
+  }
+  if (garage.includes(o)) garage.splice(garage.indexOf(o), 1)
+  coasting = 0
+  squeal?.stop()
+  squeal = null
+  drive.car = o.car
+  playerVehicle = o.vehicle
+  playerModel = o.model
+  playerSpawnBase = o.base
+  mounted = o.mounted
+  T.setCarModel(o.car instanceof RapierCar ? 'physics' : 'arcade')
+  if (o.car instanceof RapierCar) { T.adoptPhysCar(playerSourceProfile()); lastCarSource = T.PHYS_CAR_SOURCE }
+  tuneUI.invalidateTab('car')
+  applyPhysicsCarTune()
+  watchPlayerImpacts()
+  drive.snapCam = true
+  if (garage.length <= GARAGE) return
+  const p = playerPos(), far = [...garage].sort((a, b) => b.car.pos.distanceToSquared(p) - a.car.pos.distanceToSquared(p))[0]
+  if (far.car.pos.distanceTo(p) > 250) dropCar(far)
+}
+function dropCar(o: OwnCar): void {
+  if (garage.includes(o)) garage.splice(garage.indexOf(o), 1)
+  scene.remove(o.car.mesh)
+  ;(o.car as { free?: () => void }).free?.()
+}
+function dropCars(): void { for (const o of [...garage]) dropCar(o) }
+
+/** a car off the street that somebody can drive: its own body and paint on its own wheels */
+function streetCarAt(kind: number, paint: number, spec: ParkedCar['spec'], object: THREE.Object3D, at: { x: number; y: number; z: number }, yaw: number): OwnCar | null {
+  if (!physics || !site) return null
+  const doc = structuredClone(streetCarOf(kind, paint, spec).doc)
+  doc.spec = { ...doc.spec, wheelbase: spec.axleF - spec.axleR, wheelRadius: spec.wheelR, track: spec.halfW * 1.7 }
+  const surface = { heightAt: site.groundAt, edgeDistance: site.edgeDistance, treesNear: site.treesNear }
+  const car = new RapierCar(physics.spawnCar({ x: at.x, z: at.z, yaw }, undefined, doc), surface, object, true)
+  car.stand(at.x, at.y, at.z, yaw)
+  car.lights.place({ head: [spec.halfL - 0.12, 0.7, spec.halfW * 0.6], tail: [-spec.halfL + 0.05, 0.75, spec.halfW * 0.6] })
+  scene.add(car.mesh)
+  return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: spec.halfL * 2, y: spec.roofY, z: spec.halfW * 2 }, scale: 1, glazed: 0 }, base: undefined, mounted: null }
+}
+/** their wheels turn and their lamps are lit: a car from the street does that for itself */
+function tickStreetCars(dt: number): void {
+  const time = performance.now() / 1000
+  const one = (car: DrivableCar, object: THREE.Object3D | undefined, driven: boolean) => {
+    if (!object || !isStreetCar(object)) return
+    driveStreetCar(object, {
+      dist2: camera.position.distanceToSquared(car.mesh.position), speed: driven ? car.speed : 0, dt, braking: driven && (drive.input.brake > 0.05 || drive.input.handbrake),
+      signal: 0, hazards: false, night: driven ? lightsLevel() : 0, time, loose: false,
+    })
+  }
+  if (drive.car) one(drive.car, playerModel?.object, drive.on)
+  for (const o of garage) one(o.car, o.model?.object, false)
+}
+
+const carBox = (car: DrivableCar, doc: VehicleDoc | null): Box => {
+  const s = (doc ?? defaultVehicle('hero-car')).spec, p = car.mesh.position
+  return { at: { x: p.x, y: p.y, z: p.z }, yaw: car.yaw + Math.PI / 2, halfL: (s.length ?? 4.5) / 2, halfW: (s.width ?? 1.9) / 2, height: s.height ?? 1.5 }
+}
+const bodyBox = (id: ModeId, s: ModeState): Box => {
+  const [halfL, halfW, height] = modeRow(id).board!.size
+  return { at: { ...s.at }, yaw: s.yaw, halfL, halfW, height }
+}
+/** in it: the mode changes, the view goes over, and whoever wants to know is told */
+function boarded(id: ModeId, go: () => void, parked = false): void {
+  const was = currentMode()
+  keepView()
+  go()
+  if (currentMode() !== id) return
+  modeName.show(modeRow(id).name)
+  modeEvents.tell('enter', { mode: id, was, vehicle: id, parked, ...sitePos() })
+  modeEvents.tell('change', { mode: id, was, vehicle: id, parked, ...sitePos() })
+}
+function keepView(): void { seatChange.t = 0; seatChange.p.copy(camera.position); seatChange.q.copy(camera.quaternion) }
+
+/**
+ * WHAT THERE IS TO GET INTO, nearest first. One source a kind.
+ *
+ * MOVING TRAFFIC GOES HERE: a source that finds a stopped car near `at`, whose `board` takes it out of
+ * the traffic (its driver with it), hands its kind, paint and pose to `streetCarAt`, and calls `useCar`.
+ */
+const rideSources: RideSource[] = [
+  // the player's own, and those driven before
+  (at, reach) => {
+    let best: Ride | null = null
+    const mine = thisCar()
+    for (const o of mine ? [mine, ...garage] : garage) {
+      const d = apart(at, carBox(o.car, o.vehicle))
+      if (d <= reach && (!best || d < best.d)) best = { d, verb: modeRow('drive').board!.verb, name: 'the car', board: () => boarded('drive', () => { if (o.car !== drive.car) useCar(o); setDrive(true) }) }
+    }
+    return best
+  },
+  // what somebody got off
+  (at, reach) => {
+    const n = left.near(at)
+    if (!n || n.d > reach || !modesOffered().includes(n.left.id)) return null
+    const row = modeRow(n.left.id)
+    return { d: n.d, verb: row.board!.verb, name: `the ${row.name.toLowerCase()}`, board: () => boarded(n.left.id, () => { const l = left.take(n.left); me!.enter(l.id, me!.from(), l); embody() }) }
+  },
+  // parked at the kerb or in a lot, or knocked out of there
+  (at, reach) => {
+    const n = looseCars()?.near(at, reach)
+    if (!n) return null
+    return { d: n.d, verb: modeRow('drive').board!.verb, name: 'this car', board: () => boarded('drive', () => {
+      const c = n.car, got = looseCars()!.claim(c), o = streetCarAt(c.kind, c.paint, c.spec, got.object, got.at, -got.yaw)
+      if (o) { useCar(o); setDrive(true) }
+    }, true) }
+  },
+]
+
+/** out of whatever this is, onto your feet beside it; false when that is not to be */
+function getOut(): boolean {
+  if (!site || !me) return false
+  const no = (why: string) => { toast(why, 'info', 1400); return false }
+  const feet = modesOffered().filter((id) => modeRow(id).boards)
+  const foot = feet.includes(lastFoot) ? lastFoot : feet[0]
+  const car = drive.on ? drive.car : null, id = car ? 'drive' : me.held ? me.id : null
+  if (!id || !modeRow(id).board) return false
+  if (!foot) return no('this world is not for walking')
+  const box = car ? carBox(car, playerVehicle) : bodyBox(id, me.state)
+  if (!car && !me.state.grounded) return no('land first')
+  if (Math.abs(car ? car.speed : me.state.speed) > STEP_OFF) return no('stop first')
+  me.around.ignore = car instanceof RapierCar ? car.colliderHandle : null
+  const spot = besideRoom(modeRow(foot), box, me.around, (x, z) => site!.insideBuilding(x, z))
+  me.around.ignore = null
+  if (!spot) return no('no room to get out here')
+  keepView()
+  if (car) setDrive(false)
+  else { const l = me.getOff(); if (l) left.add(l) }
+  me.enter(foot, { at: spot, yaw: box.yaw, vel: { x: 0, y: 0, z: 0 }, exact: true })
+  embody()
+  modeName.show(modeRow(foot).name)
+  modeEvents.tell('exit', { mode: foot, was: id, vehicle: id, ...sitePos() })
+  modeEvents.tell('change', { mode: foot, was: id, vehicle: id, ...sitePos() })
+  return true
+}
+/** the way of walking last used */
+let lastFoot: ModeId = 'walk-third'
+modeEvents.on('change', (e) => { if (e.mode && modeRow(e.mode).boards) lastFoot = e.mode })
+
+/** what is within reach, five times a second, and what the key would do about it */
+function tickRide(): void {
+  const now = performance.now()
+  if (now - rideAt < 200) return
+  rideAt = now
+  const id = currentMode(), row = id ? modeRow(id) : null
+  const free = policy.transport && !paused && !!me
+  ride = free && row?.boards && me!.held ? nearestRide(modesOffered().includes('drive') ? rideSources : rideSources.slice(1, 2), me!.state.at) : null
+  const key = keyLabel((settings.data.keys.enter ?? [])[0] ?? '')
+  // the way out is said only to a hand that has no key for it
+  const out = free && !ride && row?.board && coarse.matches && Math.abs(drive.on ? drive.car?.speed ?? 0 : me!.state.speed) < 1
+  ridePrompt.show(ride ? { key: coarse.matches ? '' : key, text: `${ride.verb}: ${ride.name}` } : out ? { key: '', text: 'Get out' } : null)
+}
+const coarse = matchMedia('(pointer: coarse)')
+/** the G key: into what is nearest, or out of what you are in */
+function inOrOut(): boolean {
+  if (!policy.transport) { toast('this level keeps you where you are', 'info', 1200); return true }
+  rideAt = 0
+  tickRide()
+  if (ride) { const r = ride; ride = null; ridePrompt.show(null); r.board(); return true }
+  if (drive.on || me?.row?.board) getOut()
+  else if (me?.held && me.row?.boards) toast('nothing here to get into', 'info', 1000)
+  return true
+}
+
+/** a vehicle put down for the player to find: its number, or 0 */
+function placeVehicle(id: ModeId, at: ModePlace): number {
+  const row = modeRow(id)
+  if (!site || !me || !row.board) return 0
+  const x = at.x, z = -at.y, y = site.groundAt(x, z)
+  if (y === null) return 0
+  const yaw = Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180
+  if (id === 'drive') {
+    const { kind, paint, spec } = carKind(Math.random(), Math.random())
+    const o = streetCarAt(kind, paint, spec, streetCarOf(kind, paint, spec).object.clone(true), { x, y, z }, yaw - Math.PI / 2)
+    if (!o) return 0
+    ;(o.car as RapierCar).park(true)
+    garage.push(o)
+    placed.set(++placedCount, () => { if (garage.includes(o)) dropCar(o) })
+    return placedCount
+  }
+  const s = left.add(me.spare(id, { x, y, z }, yaw))
+  placed.set(++placedCount, () => { if (left.list.includes(s)) left.remove(s) })
+  return placedCount
+}
+let placedCount = 0
+const placed = new Map<number, () => void>()
+
+/** the stable surface (game/modes/api.ts) */
+const modesApi: ModesApi = {
+  current: () => currentMode(),
+  offered: () => modesOffered(),
+  set: (id, at) => {
+    if (!site || !me) return false
+    const from = at ? { at: { x: at.x, y: (site.groundAt(at.x, -at.y) ?? 0) + 0.5, z: -at.y }, yaw: Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180, vel: { x: 0, y: 0, z: 0 } } : undefined
+    setMode(id, from, false)
+    if (id === 'drive' && at) drive.car?.place(at.x, -at.y, (-(at.yaw_deg ?? 0) * Math.PI) / 180)
+    return currentMode() === id
+  },
+  offer: (ids) => { programModes = ids },
+  lock: (on) => policy.allow('transport', !on),
+  enter: () => { rideAt = 0; tickRide(); if (!ride) return false; const r = ride; ride = null; r.board(); return true },
+  exit: () => getOut(),
+  place: placeVehicle,
+  remove: (n) => { placed.get(n)?.(); placed.delete(n) },
+  on: (kind, fn) => modeEvents.on(kind, fn),
+}
+
 /** the centreline and the photo ring are for looking at a map: on the ground they read as paint */
 function showOverlays(): void {
   if (!site) return
@@ -3504,6 +3771,7 @@ function setDrive(on: boolean) {
   }
   // leaving the seat: the body shell comes back, or the car is a dashboard floating in a field
   if (!on) drive.car?.setCockpit(false)
+  applyLights()
   showOverlays()
 }
 
@@ -4142,12 +4410,26 @@ let lightsOverride: { on: 0 | 1; wasNight: boolean } | null = null
 function lightsLevel(): number {
   if (lightsOverride && (skyNight > 0.5) !== lightsOverride.wasNight) lightsOverride = null
   if (lightsOverride) return lightsOverride.on
-  return skyNight * (drive.on ? 1 : 0.6)
+  return skyNight * (drive.on || (me?.held && me.row?.lamps) ? 1 : 0.6)
 }
 function applyLights() {
   traffic?.setNight(lightsLevel())
-  drive.car?.setLights(lightsLevel())
+  // one set of beams is lit at a time (lamprig.ts): the machine's while somebody is on it, else the car's
+  const at: LampPlace | undefined = me?.id ? me.row?.lamps : undefined, on = me?.model
+  if (at && on) {
+    modeLamps ??= new LampRig(at)
+    if (modeLamps.root.parent !== on) { on.add(modeLamps.root); modeLamps.place(at) }
+    drive.car?.setLights(0)
+    modeLamps.set(lightsLevel() * (at.power ?? 1))
+  } else {
+    modeLamps?.set(0)
+    modeLamps?.root.removeFromParent()
+    drive.car?.setLights(lightsLevel())
+  }
 }
+/** whichever set of lamps is the player's just now */
+const litLamps = (): Pick<LampRig, 'lamps' | 'streaks' | 'floodLamps'> & { level: number } | null =>
+  modeLamps?.root.parent ? modeLamps : drive.car ? { lamps: () => drive.car!.lamps(), streaks: () => drive.car!.streaks(), floodLamps: () => drive.car!.floodLamps(), level: drive.car.lampLevel } : null
 
 /** the weather the WEATHER knob selects */
 function weatherNow(): Weather {
@@ -4518,13 +4800,15 @@ function hotkey(action: Action, shift = false): boolean {
       return true
     case 'walk': {
       if (!policy.transport) return true
-      const at = currentMode(), afoot = !!at && modeRow(at).scheme === 'foot'
+      const at = currentMode(), afoot = !!at && !!modeRow(at).boards
       if (!afoot && at) beforeWalk = at
-      const to = afoot ? beforeWalk : modesOffered().find((id) => modeRow(id).scheme === 'foot')
+      const to = afoot ? beforeWalk : modesOffered().find((id) => modeRow(id).boards && modeRow(id).scheme === 'foot')
       if (to) setMode(to)
       else toast('this world is not for walking', 'info', 1200)
       return true
     }
+    case 'enter':
+      return inOrOut()
     case 'camera':
       if (me?.held) { me.toggleView(); return true }
       if (!drive.on) return false
@@ -4552,7 +4836,7 @@ function hotkey(action: Action, shift = false): boolean {
     // L: the lights, on or off, over the automatic ones — which take over again at the next dusk
     // or dawn. Rich: "keep automatic lights at night, but add a key shortcut, L".
     case 'lights': {
-      if (!drive.car) return false
+      if (!litLamps()) return false
       const lit = lightsLevel() > 0.05
       lightsOverride = { on: lit ? 0 : 1, wasNight: skyNight > 0.5 }
       applyLights()
@@ -4586,7 +4870,7 @@ function hotkey(action: Action, shift = false): boolean {
   }
 }
 /** the pad buttons that are hotkeys; the frame loop polls these */
-const PAD_HOTKEYS: Action[] = ['drive', 'recover', 'lights', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext']
+const PAD_HOTKEYS: Action[] = ['enter', 'drive', 'recover', 'lights', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext']
 const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS]
 
 // THE FIRST GESTURE STARTS THE SOUND. A level that puts the player in the car at load builds the
@@ -5224,6 +5508,17 @@ function frame() {
     ui.setPos('')
     if (gameHud.visible) gameHud.setTelemetry(null)
   }
+  if (seatChange.t < 1) {
+    // from where the view was to where the seat, or the pavement, has it
+    seatChange.t = Math.min(1, seatChange.t + real / 0.55)
+    const k = 1 - THREE.MathUtils.smootherstep(seatChange.t, 0, 1)
+    if (seatChange.p.distanceTo(camera.position) < 40) { camera.position.lerp(seatChange.p, k); camera.quaternion.slerp(seatChange.q, k) }
+  }
+  if (site && me) {
+    left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d))
+    tickStreetCars(paused ? 0 : dt)
+    tickRide()
+  }
   /*
    * WHERE THE ENGINE IS, from wherever the camera ended up.
    *
@@ -5344,7 +5639,7 @@ function frame() {
     // usable <envelope>.json attaches fine and rasterises to nothing, and dissolving the built world
     // against an empty seam is how the site went dark (Rich, 2026-09-27).
     splatMask.uSplatFade.value = splatFadeOverride ?? (splatCover && splatCover.covered > 0 ? T.SPLAT_WORLD_FADE : 0)
-    const lamps = drive.car?.lamps()
+    const lit = litLamps(), lamps = lit?.lamps()
     retro.setLamps(lamps?.each ?? [], lamps?.on ?? 0)
     retro.tick()
     /*
@@ -5359,9 +5654,8 @@ function frame() {
     lightGrid.level = skyNight
     missiles?.light(lightGrid)
     {
-      const car = drive.car
-      const level = car?.lampLevel ?? 0
-      if (car && level > 0.02) {
+      const level = lit?.level ?? 0
+      if (lit && level > 0.02) {
         const headFake = Math.round(T.HERO_HEADLIGHTS_MODE) === 2 && T.HEADLIGHT > 0.001
         const tailFake = Math.round(T.HERO_TAILLIGHTS_MODE) === 2 && T.TAILLIGHT > 0.001
         if (headFake || tailFake) {
@@ -5370,7 +5664,7 @@ function frame() {
           // the headlight cone is the beam's own, widened like the retro cone; the tail keeps its
           // own wide angle so TAILLIGHT_ANGLE still means what it says in fake mode
           const headAngle = Math.min(1.45, T.HEADLIGHT_ANGLE * T.RETRO_SPREAD)
-          for (const l of car.floodLamps()) {
+          for (const l of lit.floodLamps()) {
             if (l.tail) {
               if (tailFake) flood.add(l.pos, l.dir, tail, tail * 0.06, tail * 0.03, T.TAILLIGHT_RANGE, T.TAILLIGHT_ANGLE)
             } else if (headFake) {
@@ -5386,7 +5680,7 @@ function frame() {
     // wet tarmac mirrors the lamps that are on: a vertical streak from each one down to the camera
     const wetMarks: WetMark[] = []
     if ((site?.weather.wetness ?? 0) > 0.02) {
-      for (const s of drive.car?.streaks() ?? []) {
+      for (const s of lit?.streaks() ?? []) {
         const gain = s.tail ? T.TAILLIGHT / 0.025 : T.HEADLIGHT / 2.7
         if (gain < 0.02) continue
         const p = s.pos
@@ -5474,7 +5768,7 @@ function frame() {
   // program models that asked to fade near the camera (the money flying at the car)
   fadeProgramModels()
   // the player's car at its detail (LOD_HERO_RATIO): applied when the knob or the car changes
-  if (drive.car && (heroDetail.mesh !== drive.car.mesh || heroDetail.ratio !== T.LOD_HERO_RATIO)) {
+  if (drive.car && !isStreetCar(playerModel?.object ?? drive.car.mesh) && (heroDetail.mesh !== drive.car.mesh || heroDetail.ratio !== T.LOD_HERO_RATIO)) {
     heroDetail.mesh = drive.car.mesh
     heroDetail.ratio = T.LOD_HERO_RATIO
     setDetail(drive.car.mesh, T.LOD_HERO_RATIO)
