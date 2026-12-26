@@ -120,7 +120,8 @@ vec4 body( vec3 p ) {
 		float z = ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x ) + ( f.x - 0.5 ) * 0.3 + ( cell - 0.5 ) * 0.3 * uBroken;
 		b.y = clamp( k, 0.0, 1.0 ) * smoothstep( 0.0, 0.45, z ) * smoothstep( 1.0, 0.65, z );
 	}
-	if ( uStormAt.w > 0.5 && p.y > uStorm.x && p.y < uStorm.y ) {
+	// (a height is written for as far round a cell as its outline can be pushed: none, and nothing stands near)
+	if ( uStormAt.w > 0.5 && p.y > uStorm.x && p.y < uStorm.y && textureLod( tStorm, ( p.xz - uStormAt.xy ) * uStormAt.z + 0.5, 0.0 ).g > 0.02 ) {
 		// The map has plain ovals: their outline is pushed about, and differently at each height, or a storm's
 		// walls would stand like a building's. By smooth noise only; a push with detail finer than itself
 		// hangs in threads
@@ -756,15 +757,16 @@ export class Clouds {
     let base = Infinity, top = 0
     map.fill(0)
     const speed = Math.hypot(wind[0], wind[1]) || 1, wx = wind[0] / speed, wz = wind[1] / speed
-    // one dome: 1 in the middle, 0 at the rim; heights are written a little past it, or the rim would sink
+    // one dome: 1 in the middle, 0 at the rim. Its height is written PUSH past that, or the rim would sink
+    const PUSH = 5000
     const dome = (cx: number, cz: number, along: number, across: number, much: number, high: number, to: 0 | 2) => {
-      const R = Math.ceil((Math.max(along, across) * 1.3) / px), ox = Math.round((cx - at.x) / px + N / 2 - 0.5), oz = Math.round((cz - at.y) / px + N / 2 - 0.5)
+      const R = Math.ceil((Math.max(along, across) + PUSH) / px), ox = Math.round((cx - at.x) / px + N / 2 - 0.5), oz = Math.round((cz - at.y) / px + N / 2 - 0.5)
       for (let j = Math.max(0, oz - R); j <= Math.min(N - 1, oz + R); j++) for (let i = Math.max(0, ox - R); i <= Math.min(N - 1, ox + R); i++) {
         const dx = (i + 0.5 - N / 2) * px + at.x - cx, dz = (j + 0.5 - N / 2) * px + at.y - cz
-        const d = ((dx * wx + dz * wz) / along) ** 2 + ((dz * wx - dx * wz) / across) ** 2
-        if (d > 1.7) continue
-        const o = (j * N + i) * 4, v = Math.round(255 * much * Math.max(0, 1 - d))
-        if (v >= Math.max(map[o], map[o + 2])) map[o + 1] = high
+        const u = dx * wx + dz * wz, w = dz * wx - dx * wz
+        if ((u / (along + PUSH)) ** 2 + (w / (across + PUSH)) ** 2 > 1) continue
+        const o = (j * N + i) * 4, v = Math.round(255 * much * Math.max(0, 1 - (u / along) ** 2 - (w / across) ** 2))
+        if (!map[o + 1] || v > Math.max(map[o], map[o + 2])) map[o + 1] = high
         if (v > map[o + to]) map[o + to] = v
       }
     }
@@ -827,7 +829,8 @@ export class Clouds {
 
   /** is the eye high enough for cloud to stand between it and the ground? */
   aloft(camera: THREE.Camera): boolean {
-    return this.mesh.visible && camera.position.y - this.ground > this.lowest - 100
+    // (not whether the mesh is showing: a probe or a mirror has just drawn the scene without it)
+    return this.on && this.ready && camera.position.y - this.ground > this.lowest - 100
   }
 
   private draw(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
