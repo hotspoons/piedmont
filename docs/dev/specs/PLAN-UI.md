@@ -77,6 +77,40 @@ The inventories below are as found. These rows are fixed:
   a token, and a failed read says so. An agent's permission question has a button for each answer.
 - A group somebody opened or closed stays so when its panel is redrawn (`keepScroll`).
 
+### Closed with Place
+
+- One undo and redo for every tool, back past a save, so Remove needs no question.
+- A tool whose file cannot be read is shut and says why. It used to open empty, and Save wrote the empty one.
+- One file that will not save no longer stops the others, and the message names what was saved.
+- Everything can be placed by a click as well as a drag, and has a compass heading and typed coordinates.
+- The list stays when something is chosen; its settings open under its own row. Long lists are searched.
+- The road's width and the textures (Look) are saved over what the file says at that moment, entry by
+  entry, so the Tuning panel and Assets do not lose what they wrote meanwhile.
+- Areas can be drawn again and reset; stunts, people and objects copied; an object given another model;
+  gates named, made optional and put in order.
+- The move and turn handles keep their size at every distance.
+- Still open: "Only in level" for a person is a typed id, not a list.
+
+### What a level's scenario would take
+
+A level can hold a `scenario` (a goal, events, scoring). The service checks it and nothing plays it, so its
+form is gone. No level on the live volume has one. A level already names a `program`, which can do all of
+it, so the way forward is to let a program take settings, and not to build a second rule engine:
+
+1. **A level gives its program values.** A `programSettings` object in the level (service `levels.mjs`: the
+   key, its size, plain values only), handed to the program as `game.settings` (`game/session/program.ts`
+   and the program types).
+2. **A program says what it can be given.** An exported `settings` list: name, label, kind, usual value,
+   limits. `program_check` reads it, and the Levels form draws the fields from it.
+3. **Programs that ship with the game** cover what a scenario could say: reach a place in time, score so
+   much, wreck so many, keep a jam from growing. They sit beside `apps/game/programs/scuffle.ts`, read only,
+   with "Make my own copy".
+4. **Moving an old one over:** `goal` becomes the first of those with its time and target; `events` and
+   `scoring` become its settings. The service does it when asked, and leaves `scenario` until it is saved.
+5. **Then** `scenario` leaves `LEVEL_KEYS`, with `FACTS` and `ACTIONS`, and the MCP words for it.
+
+Steps 1 and 2 are useful without the rest.
+
 ### The pattern for a screen
 
 A card at the top says what this is, what state it is in and the one next thing. Groups follow in the

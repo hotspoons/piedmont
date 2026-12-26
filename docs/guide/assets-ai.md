@@ -32,7 +32,7 @@ In **Assets → Catalog**:
    it full size; **Mesh this** on the view you want.
 4. **3 · Meshed**: the reconstruction appears in a 3D viewer (spin, wireframe, **Pop out**). Meshing
    takes a minute or two; jobs run one at a time, so a queue shows its position.
-5. Tick **placeable in worlds** to put it in Place mode's palette.
+5. Tick **placeable in worlds** to offer it in Place, under Objects.
 
 **Import a model** adds a `.glb` you already have, with no AI involved.
 

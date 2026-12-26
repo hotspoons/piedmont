@@ -36,7 +36,7 @@ try {
     return { tabs, homeId, home, flyId, yawRoad: Math.round((Math.atan2(-st.dir.z, st.dir.x) * 180) / Math.PI), docHome: c.points.doc.home, msg }
   })
   console.log(JSON.stringify(ed))
-  check(ed.tabs.some((t) => /^Kinds/.test(t)) && ed.tabs.some((t) => /^Points/.test(t)) && ed.tabs.some((t) => /^Courses/.test(t)), `the Points tab has Kinds, Points and Courses (${ed.tabs.join(' | ')})`)
+  check(ed.tabs.some((t) => /^Add/.test(t)) && ed.tabs.some((t) => /^Points/.test(t)) && ed.tabs.some((t) => /^Races/.test(t)), `the Points tab has Add, Points and Races (${ed.tabs.join(' | ')})`)
   check(ed.home && ed.home.kind === 'home' && Math.abs(ed.home.yaw_deg - ed.yawRoad) <= 1, `a home placed on the road takes the road's heading (${ed.home?.yaw_deg}° vs road ${ed.yawRoad}°)`)
   check(ed.docHome === ed.homeId, `the first home is the world's home (${ed.docHome})`)
   const saved = JSON.parse(readFileSync(FILE, 'utf8'))

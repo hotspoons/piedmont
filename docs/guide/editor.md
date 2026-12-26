@@ -6,7 +6,7 @@ side, in the order you use them, and each has a number key:
 | Key | Screen | What it is for |
 |---|---|---|
 | 1 | **World** | find a place, draw it, bake it ([Creating worlds](worlds.md)) |
-| 2 | **Place** | dress a baked world: corrections, props, traffic, stunts, points, races, textures |
+| 2 | **Place** | dress a baked world: corrections, objects, bridges, traffic, stunts, points, races, people, textures |
 | 3 | **Levels** | levels: a world with a car, conditions, traffic and something to do |
 | 4 | **Assets** | the library of models, materials, vehicles, actors, weapons, sounds and building textures |
 | 5 | **Program** | a level's game logic in TypeScript ([Writing a game program](programs.md)) |
@@ -28,51 +28,52 @@ committed to git from Settings (below).
 
 ## Place: dressing a world
 
-Place mode is a 3D view of the baked world from above, with its own eight modes along the left
-rail. The same tool is available on its own page at `/editor.html#<world>`.
+Place is a 3D view of the baked world from above, with eight tools at the top of the side panel. The
+same thing is on its own page at `/editor.html#<world>`.
 
-| Key | Place mode | What you make | Saved as |
+| Key | Tool | What you make | Saved as |
 |---|---|---|---|
-| 1 | **Areas** | polygons that correct the bake: tree height and density, grass, ground height, road surface, tree species, road markings, crops | `adjustments.json` |
-| 2 | **Place** | props from the library, placed, rotated and scaled; the **Grow** tab generates them from the bake's buildings and points of interest | `placements.json` |
-| 3 | **Structures** | intervals along the road: a bridge over it, a stretch to flatten, a detection to ignore | `structures.json` |
-| 4 | **Traffic** | traffic zones: a polygon painted with a density, from free-flowing green to jammed maroon | `zones.json` |
-| 5 | **Stunts** | loops, corkscrews, banked turns and jumps stood on the road, linked back to it at both ends | `stunts.json` |
-| 6 | **Points** | named places: the world's **home**, level **start** and **finish**, **checkpoints**, **spots**; the **Courses** tab lays out race gates | `points.json`, `courses.json` |
-| 7 | **World** | the world's textures: road surface by class, mown and rough grass, a pool of building walls and roofs | `surfaces.json` |
+| 1 | **Areas** | an outline, and what to change inside it: trees, grass, ground, fields, road | `adjustments.json` |
+| 2 | **Objects** | models from the library, put down one by one; **Grow** fills in the world's buildings | `placements.json` |
+| 3 | **Bridges** | a stretch of the road: a bridge over it, a smoothed bump, or a bridge the map has wrong | `structures.json` |
+| 4 | **Traffic** | an outline, and how busy the roads in it are | `zones.json` |
+| 5 | **Stunts** | loops, corkscrews, banked turns and jumps, joined to the road at both ends | `stunts.json` |
+| 6 | **Points** | named places: **home**, **start**, **finish**, **checkpoint**, **spot**; and **Races** | `points.json`, `courses.json` |
+| 7 | **Look** | the whole world's road, grass and building textures, and how wide its roads are | `surfaces.json`, `tuning.json` |
 | 8 | **People** | who stands about, whose side they are on and what they do ([People and fighting](people.md)) | `people.json` |
 
-Every mode's things stay visible in every other mode; the active mode's are drawn bolder and win
-a click. Clicking the same spot again picks the next thing under it.
+Each tool has an **Add** tab, with what you can put down, and a tab that lists what is there. Drag a thing
+from Add onto the ground, or click it and then the ground. Click a thing in the world, or its row, to open
+its settings under the row. Everything stays in view whichever tool is open; the open tool's things are
+bolder and win a click, and clicking the same spot again takes the next thing under it.
 
-**Save** with `Ctrl+S`. **Preview** (`V`) saves, rebuilds the world and shows it from the driver's
-seat in a window: W/S/A/D drive, Space handbrake, Tab fly, Esc close.
+**Undo** is `Ctrl+Z` and **redo** is `Ctrl+Shift+Z`, across every tool, so removing a thing asks nothing.
+**Save** (`Ctrl+S`) saves every tool at once; a dot marks the tools with changes. **Preview** (`V`) saves,
+rebuilds the world and lets you drive it in a window: W/S/A/D drive, Space handbrake, Tab fly, Esc close.
 
-**Moving around:** drag to grab the ground, the wheel zooms toward the cursor, right-drag zooms
-about a point, middle-drag or Shift+drag orbits. W/A/S/D or the arrows slide, Q/E turn, R/F rise
-and drop, `T` frames the whole world, `C` flies to the selection, Home points north.
+**Moving around:** drag to slide the ground, the wheel zooms toward the pointer, right-drag zooms,
+middle-drag or Shift+drag turns and tilts. W/A/S/D or the arrows slide, Q/E turn, R/F go up and down, `T`
+shows the whole world, `C` goes to what is selected, Home puts north up. The button with four squares
+beside Undo chooses what is shown and lists the keys.
 
-Some details per mode:
+Headings are a compass: 0 is north, 90 is east. `Z` and `X` turn what is selected, `Del` removes it, and
+`Esc` puts down what is in hand.
 
-- **Areas:** `N` starts a polygon; click to add points; click the first point or press Enter to
-  close. Every setting in an area defaults to "as baked"; set only what is wrong. Where areas
-  overlap, the smaller one wins.
-- **Place:** pick a library item in the palette, then click the ground. Drag to move, `Q`/`E` or
-  Shift+wheel to rotate, `[` and `]` to scale, Delete to remove. Only items marked *placeable in
-  worlds* in Assets appear in the palette.
-- **Grow:** `G` fills the world with placements chosen from the bake's buildings, land use and
-  points of interest. Anything you touch afterwards is locked, and anything you delete stays
-  deleted the next time you grow.
-- **Structures:** `N`, then click the road twice (start and end). A bridge uses a library model of
-  category `bridge`, spans the road at the clearance you set, and stands on abutments.
-- **Traffic zones** set density from 0 (empty) to 1 (stationary); a zone can also have a maximum
-  (the level rolls between the two each time it loads), how many drivers obey red lights, and a
-  speed factor. Zones do nothing until a level runs traffic (Levels, below).
-- **Points:** pick a kind, then click the ground; the point takes the heading of the nearest road.
-  Each point says how you are there: driving, walking or flying.
-- **Courses:** click the road to drop a gate across it at the road's width; gates show which way
-  they are crossed, and a button turns one round. A course is a **circuit** (laps) or a **stage**
-  (point to point). Driving into its start ring in the game starts the race.
+- **Areas:** **Draw an outline** (`N`), click the corners, then click the first one or press Enter; or
+  start with a square. Every setting begins as the bake measured it, so set only what is wrong. Where areas
+  overlap, the smaller one wins. **Draw again** gives an area a new outline and keeps its settings.
+- **Objects:** the handles move, turn and size a model (`G` changes which), and `[` and `]` size it too. Only
+  items marked *placeable in worlds* in Assets are offered.
+- **Grow** puts a model where each of the map's buildings stands, the closest in size, and can fill empty
+  roadsides. What you touch afterwards is yours, and what you delete stays deleted, the next time you grow.
+- **Bridges:** choose what to make, then click the road where it starts and where it ends. A bridge uses a
+  library model of category `bridge` at the clearance you set.
+- **Traffic** goes from empty to standing still. A zone can also vary each time the level loads, and say how
+  many drivers obey red lights and how fast they go. Zones do nothing until a level has traffic.
+- **Points** take the heading of the nearest road, and say how you arrive: driving, walking or flying.
+- **Races:** a **stage** goes from a start to a finish, a **circuit** goes round. Click the road to lay a gate
+  square across it; its arrow is the way that counts, and **Turn round** swaps it. Driving into the entry
+  ring in the game starts the race.
 
 ## Levels
 
@@ -115,7 +116,7 @@ The Assets mode fills the screen with the library, in tabs:
 
 | Tab | What it holds |
 |---|---|
-| **Catalog** | every model: generate one with AI (*describe, draw, pick a view, mesh*), or **Import a model** (a `.glb`). Set its class, size and orientation, and tick **placeable in worlds** to put it in Place mode's palette |
+| **Catalog** | every model: generate one with AI (*describe, draw, pick a view, mesh*), or **Import a model** (a `.glb`). Set its class, size and orientation, and tick **placeable in worlds** to offer it in Place, under Objects |
 | **Materials** | tileable textures (albedo, normal, roughness) at a real-world scale, generated or uploaded; new ones arrive as a draft you accept or discard |
 | **Service** | which AI models the asset service can reach, and syncing the catalog to a bucket |
 | **Blender** | a headless Blender the editor runs for rigging: every render and export it made |
