@@ -47,6 +47,7 @@ junctions) baked into a pyramid.
 | geology, cuts, rock, water | `geology.py`, `cuts.py`, `rock.py`, `water.py` | Macrostrat units; cut faces from DTM transects with rock type; exposed rock; waterways snapped to the lidar's low line, falls and rapids |
 | junctions, sidewalks, buildings | `intersections.py`, `walkways.py`, `buildings.py` | junction control and signal phases ([roads.md](roads.md)); sidewalk zones; footprints with measured heights and points of interest |
 | surface | `surface.py` | pavement class every 20 m from lidar intensity, imagery brightness and OSM |
+| brand logos | `logos.py` | the known brands’ own logos for their signs, as `web/logos.*` ([below](#brand-logos)) |
 | export | `export.py`, `network_tiles.py`, `pyramid.py`, `grade.py`, `ktx2.py` | the `web/` tree: manifest, vector tiles, the LOD pyramid with graded ground and KTX2 twins ([terrain.md](terrain.md)), `sites/index.json` |
 
 `manifest.json` beside the site records what was fetched, from where, when and how long.
@@ -78,6 +79,31 @@ The world editor shards automatically above a 5 km half-width, in blocks of at m
 `"sharded": false|true` overrides. Sharding needs a Job runner (Kubernetes or Docker), and shards
 spread across nodes with topology spread constraints. A large block peaked near 139 GiB of memory
 on the reference cluster, which is what the default bake resources are sized for.
+
+## Brand logos
+
+A chain's shop wears the chain's logo; everyone else keeps their name in type. `export` does it at
+its end when `$LOGO_DEV_SECRET_KEY` (a logo.dev `sk_` key) is set, and from the cache alone when it is
+not. It cannot fail a bake. For maps already baked:
+
+```bash
+python -m piedmont_bake logos all --dry-run   # brands, and what they would cost; asks logo.dev nothing
+python -m piedmont_bake logos all             # writes web/logos.{json,webp,ktx2} and touches nothing else
+```
+
+- **Which domain.** `brand:website`, the official website Wikidata gives for `brand:wikidata`, or a
+  website named after the shop. A bare name is never looked up, and a page on a parent's site
+  (Courtyard on marriott.com) is refused: text is better than the wrong logo.
+- **What it costs.** A brandmark is 3 credits, a square logo 2 (asked for only when there is no
+  brandmark), at 1 cent a credit. The cache, `$PIEDMONT_DATA/cache/logos/`, is shared by every map:
+  a hit is kept for good, a miss for 180 days. One request at a time, at most
+  `PIEDMONT_LOGO_MAX_REQUESTS` a run (default 100; `--max`), and any refusal ends the run's asking.
+- **Who counts.** Chains whose sign the game would draw. `PIEDMONT_LOGO_SCOPE=all` (`--scope all`)
+  adds shops known only by their own website; in a city that is several times as many.
+- **Terms.** Files to keep must come from logo.dev's REST API, never copied from its image CDN. The
+  marks stay their owners' trademarks, used to say whose shop it is.
+
+In the game, `apps/game/src/world/logosigns.ts` draws them. Without the files every sign is lettered.
 
 ## Data sources and their traps
 
