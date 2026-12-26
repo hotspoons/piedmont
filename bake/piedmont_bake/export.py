@@ -2426,6 +2426,13 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # 2.3 MB of pure whitespace. Most of that is recovered by gzip, but not the R2 storage or the
     # string the parser has to walk.
     (web / "manifest.json").write_text(json.dumps(out, separators=(",", ":")))
+    # the known brands' own logos for their signs (logos.py): cached for every map, and optional
+    try:
+        from . import logos
+
+        logos.bake(site_dir, web, logos.client(site_dir.parent.parent / "cache"))
+    except Exception as exc:
+        print(f"  logos   SKIPPED: {exc.__class__.__name__}", flush=True)
     # GPU-compressed twins for every baked jpg. The overview NAIP alone is 4076x3762 and decodes
     # to ~82 MB of RGBA+mips; as ETC1S it is ~10 MB, and that is a saving the viewer gets TODAY,
     # before any streaming. Additive — the jpg stays and a client that cannot transcode uses it.

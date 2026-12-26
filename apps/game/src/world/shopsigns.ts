@@ -7,12 +7,14 @@
 // window at night; an office or a museum gets its name in plain letters over the door.
 //
 // Where each goes is pure geometry (`planSigns`, tested). Drawing is one mesh and one single-channel
-// texture per building cell. Set in ordinary type: these are names, not anyone's logo.
+// texture per building cell. Set in ordinary type, unless the bake found the brand's own logo
+// (logosigns.ts): then the board carries that, and the lettering is left out.
 import * as THREE from 'three'
 import type { Lamp } from '../visuals/lightgrid'
 import { windowUniforms } from '../visuals/windows'
 import { STYLE, storeysFor } from './buildingstyle'
 import { buildingKey } from './facades'
+import { logoSize, type LogoFace, type LogoFinder, type LogoQuads } from './logosigns'
 
 export interface SignBuilding {
   ring: [number, number][]
@@ -44,6 +46,8 @@ export interface Sign {
   channel?: boolean
   /** that band, drawn with the first sign on each wall: its middle along the wall from this sign, and its length */
   raceway?: { along: number; len: number; seed: number }
+  /** the brand's own logo, in place of the lettering */
+  logo?: LogoFace
 }
 
 const TRADES = /^(shop=|tourism=(hotel|hostel|museum|gallery)|amenity=(restaurant|cafe|fast_food|bar|pub|bank|pharmacy|ice_cream|cinema|theatre|clinic|dentist|doctors|post_office|library|nightclub|veterinary|childcare))/
@@ -66,7 +70,7 @@ export function signText(name: string): string | null {
 }
 
 /** Which names go where on one cell's buildings. `street` answers the nearest road point to a point. */
-export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x: number, y: number) => [number, number] | null): Sign[] {
+export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x: number, y: number) => [number, number] | null, logoOf?: LogoFinder | null): Sign[] {
   const out: Sign[] = []
   const left = pois.filter((p) => p.name && (TRADES.test(p.kind) || OFFICES.test(p.kind)))
   for (const b of buildings) {
@@ -97,7 +101,7 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
     })
     // one storey of shops behind a car park: the whole front carries one band, and every unit has its letters on it
     const strip = b.style === STYLE.retail && b.height < 9 && Math.abs(area) / 2 > 450
-    const place = (text: string, px: number, py: number, trade: boolean): boolean => {
+    const place = (text: string, px: number, py: number, trade: boolean, logo?: LogoFace | null): boolean => {
       let best = -1, score = Infinity
       walls.forEach((w, i) => {
         if (w.len < 3.4 || w.d > (strip ? 160 : 60)) return
@@ -109,7 +113,7 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
       if (best < 0) return false
       const w = walls[best]
       const letter = trade ? 0.42 : 0.5
-      const want = Math.min(w.len - 1.2, Math.max(2.2, text.length * letter * 0.62 + 0.8))
+      const want = Math.min(w.len - 1.2, Math.max(2.2, logo ? logoSize(logo.aspect, LOGO_H)[0] + 0.6 : text.length * letter * 0.62 + 0.8))
       const at = Math.min(w.len - want / 2 - 0.5, Math.max(want / 2 + 0.5, (px - w.a[0]) * w.ex + (py - w.a[1]) * w.ey))
       // along the wall from where it wanted to be, to the first gap that takes it
       for (let k = 0; k < 14; k++) {
@@ -118,7 +122,7 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
         if (w.taken.some(([p, q]) => s + want / 2 + 0.5 > p && s - want / 2 - 0.5 < q)) continue
         w.taken.push([s - want / 2, s + want / 2])
         const seed = frac(Math.sin(buildingKey(r) % 9973 + s * 12.9898) * 43758.5453)
-        out.push({ text, board: trade, x: w.a[0] + w.ex * s, y: w.a[1] + w.ey * s, z: b.ground + band, nx: w.ey, ny: -w.ex, room: want, letter, awning: trade && seed > 0.62, blade: trade && frac(seed * 7) > 0.6, seed })
+        out.push({ text, board: trade, x: w.a[0] + w.ex * s, y: w.a[1] + w.ey * s, z: b.ground + band, nx: w.ey, ny: -w.ex, room: want, letter, awning: trade && seed > 0.62, blade: trade && frac(seed * 7) > 0.6, seed, ...(logo ? { logo } : {}) })
         return true
       }
       return false
@@ -133,12 +137,12 @@ export function planSigns(buildings: SignBuilding[], pois: SignPoi[], street: (x
       if (!trade && said.size) continue
       const text = signText(p.name!)
       if (!text || said.has(text) || trades > 10) continue
-      if (place(text, p.x, p.y, trade)) { said.add(text); if (trade) trades++ }
+      if (place(text, p.x, p.y, trade, logoOf?.(p.name!, p.x, p.y, p.x, p.y))) { said.add(text); if (trade) trades++ }
     }
     const own = b.tags?.name ? signText(b.tags.name) : null
     if (own && !said.has(own)) {
       const cx = r.reduce((s, p) => s + p[0], 0) / r.length, cy = r.reduce((s, p) => s + p[1], 0) / r.length
-      place(own, cx, cy, !!b.tags?.shop || TRADES.test(`amenity=${b.tags?.amenity ?? ''}`))
+      place(own, cx, cy, !!b.tags?.shop || TRADES.test(`amenity=${b.tags?.amenity ?? ''}`), logoOf?.(b.tags!.name, x0, y0, x1, y1))
     }
     if (strip) {
       const key = buildingKey(r) % 9973
@@ -178,9 +182,11 @@ const BANDS: { wall: [number, number, number]; inks: [number, number, number][] 
 const FACES = ['600 PX "Helvetica Neue", Arial, sans-serif', '700 PX Futura, "Avenir Next", "Century Gothic", sans-serif', '600 PX Georgia, "Times New Roman", serif', '700 PX "Gill Sans", "Trebuchet MS", sans-serif', '700 PX "Avenir Next Condensed", "Arial Narrow", Arial, sans-serif']
 const SHEET = 2048
 const LINE = 56
+/** the tallest a logo stands on a board, metres; on a strip mall's band it has a little more */
+const LOGO_H = 0.72
 
 /** The signs of one cell as one mesh, and the light their windows throw on the pavement. */
-export function* buildSignsSteps(signs: Sign[]): Generator<void, { mesh: THREE.Mesh | null; lamps: Lamp[]; drawn: number }> {
+export function* buildSignsSteps(signs: Sign[], logos?: LogoQuads | null): Generator<void, { mesh: THREE.Mesh | null; lamps: Lamp[]; drawn: number }> {
   const lamps: Lamp[] = []
   if (!signs.length || typeof document === 'undefined') return { mesh: null, lamps, drawn: 0 }
   const cv = document.createElement('canvas')
@@ -190,6 +196,7 @@ export function* buildSignsSteps(signs: Sign[]): Generator<void, { mesh: THREE.M
   let x = 8, row = 0
   const slots: { s: Sign; x: number; row: number; w: number }[] = []
   for (const s of signs) {
+    if (s.logo) { slots.push({ s, x: 0, row: 0, w: 0 }); continue }
     g.font = font(s)
     const w = Math.min(SHEET - 16, Math.ceil(g.measureText(s.text).width) + 10)
     if (x + w > SHEET - 8) { x = 8; row++ }
@@ -205,6 +212,7 @@ export function* buildSignsSteps(signs: Sign[]): Generator<void, { mesh: THREE.M
   // the last line of the sheet is solid: what boards, awnings and brackets are cut from
   g.fillRect(0, H - 24, SHEET, 24)
   for (const q of slots) {
+    if (q.s.logo) continue
     g.font = font(q.s)
     g.fillText(q.s.text, q.x + 5, q.row * LINE + LINE * 0.52, q.w - 10)
   }
@@ -246,7 +254,7 @@ export function* buildSignsSteps(signs: Sign[]): Generator<void, { mesh: THREE.M
     let h = s.letter / 0.72, w = (h * q.w) / LINE
     const fit = Math.min(1, (s.room - 0.3) / w)
     w *= fit; h *= fit
-    const board = BOARDS[Math.floor(frac(s.seed * 29) * BOARDS.length)]
+    let board = s.logo?.back ?? BOARDS[Math.floor(frac(s.seed * 29) * BOARDS.length)]
     const dark = board[0] < 0.3
     let ink: V = dark ? (frac(s.seed * 31) > 0.7 ? [0.72, 0.50, 0.16] : [0.78, 0.76, 0.70]) : [0.02, 0.02, 0.022]
     if (s.raceway) {
@@ -274,7 +282,34 @@ export function* buildSignsSteps(signs: Sign[]): Generator<void, { mesh: THREE.M
       quad([at(-hw, 0, -0.35), at(-hw, d, -0.35), at(-hw, d, 0.35), at(-hw, 0, 0.35)], [-ax, -ay, 0], board, solid, 0)
     } else ink = frac(s.seed * 31) > 0.5 ? [0.025, 0.022, 0.018] : [0.30, 0.20, 0.08]
     const o = s.channel ? 0.27 : s.board ? 0.12 : 0.06
-    quad([at(-w / 2, o, -h / 2), at(w / 2, o, -h / 2), at(w / 2, o, h / 2), at(-w / 2, o, h / 2)], flat, ink, t, s.channel ? 2.2 : s.board ? 1 : 0.35)
+    if (s.logo && logos) {
+      const f = s.logo
+      let glow = s.channel ? 2.2 : 1.2
+      const [lw, lh] = logoSize(f.aspect, s.channel ? 0.84 : LOGO_H, s.room - 0.3)
+      let out = o
+      const panel = (hw: number, hh: number, from: number, to: number) => {
+        quad([at(-hw, to, -hh), at(hw, to, -hh), at(hw, to, hh), at(-hw, to, hh)], flat, board, solid, 0)
+        quad([at(-hw, from, hh), at(-hw, to, hh), at(hw, to, hh), at(hw, from, hh)], [0, 0, 1], board, solid, 0)
+        quad([at(-hw, from, -hh), at(hw, from, -hh), at(hw, to, -hh), at(-hw, to, -hh)], [0, 0, -1], board, solid, 0)
+        quad([at(hw, to, -hh), at(hw, from, -hh), at(hw, from, hh), at(hw, to, hh)], [ax, ay, 0], board, solid, 0)
+        quad([at(-hw, from, -hh), at(-hw, to, -hh), at(-hw, to, hh), at(-hw, from, hh)], [-ax, -ay, 0], board, solid, 0)
+      }
+      if (s.channel) {
+        // fixed to the band as it is when it reads there, in a cabinet of its own when it does not
+        const wall = BANDS[Math.floor((tone.get(`${s.nx.toFixed(3)},${s.z.toFixed(2)}`) ?? 0) * BANDS.length)].wall
+        if (wall[1] > 0.4 ? f.light : f.dark) board = wall
+        else { panel(lw / 2 + 0.1, Math.min(0.5, lh / 2 + 0.08), 0.22, 0.34); out = 0.36 }
+      } else if (!s.board) {
+        // on a wall of any colour: a plate, no bigger than it needs to be
+        panel(lw / 2 + 0.12, lh / 2 + 0.1, 0, 0.05)
+        out = 0.065
+        glow = 0.35
+      } else {
+        // a mark taller than the lettering's board has one that takes it
+        if (lh > 0.6) panel(s.room / 2, lh / 2 + 0.06, 0, 0.1)
+      }
+      logos.add([at(-lw / 2, out, -lh / 2), at(lw / 2, out, -lh / 2), at(lw / 2, out, lh / 2), at(-lw / 2, out, lh / 2)], flat, board, f, glow)
+    } else quad([at(-w / 2, o, -h / 2), at(w / 2, o, -h / 2), at(w / 2, o, h / 2), at(-w / 2, o, h / 2)], flat, ink, t, s.channel ? 2.2 : s.board ? 1 : 0.35)
     if (s.awning) {
       const hw = s.room / 2 + 0.1, top = -0.42, foot = -1.05, out = 1.15
       const c: V = dark ? [board[0] * 2.2 + 0.02, board[1] * 2.2 + 0.02, board[2] * 2.2 + 0.02] : [0.13, 0.02, 0.018]
@@ -298,7 +333,10 @@ export function* buildSignsSteps(signs: Sign[]): Generator<void, { mesh: THREE.M
         const [p, r] = side > 0 ? [d1, d0] : [d0, d1]
         quad([at(off, p, y0), at(off, r, y0), at(off, r, y1), at(off, p, y1)], n, board, solid, 0)
         const m = (d0 + d1) / 2, k = side > 0 ? bw / 2 : -bw / 2, yc = (y0 + y1) / 2
-        quad([at(off + side * 0.012, m + k, yc - bh / 2), at(off + side * 0.012, m - k, yc - bh / 2), at(off + side * 0.012, m - k, yc + bh / 2), at(off + side * 0.012, m + k, yc + bh / 2)], n, ink, t, 0.8)
+        if (s.logo && logos) {
+          const [lw, lh] = logoSize(s.logo.aspect, 0.4, bw), e = side * (lw / 2), d = off + side * 0.012
+          logos.add([at(d, m + e, yc - lh / 2), at(d, m - e, yc - lh / 2), at(d, m - e, yc + lh / 2), at(d, m + e, yc + lh / 2)], n, board, s.logo, 0.8)
+        } else quad([at(off + side * 0.012, m + k, yc - bh / 2), at(off + side * 0.012, m - k, yc - bh / 2), at(off + side * 0.012, m - k, yc + bh / 2), at(off + side * 0.012, m + k, yc + bh / 2)], n, ink, t, 0.8)
       }
     }
     if (s.board || s.channel) {
