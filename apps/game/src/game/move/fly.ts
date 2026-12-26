@@ -25,13 +25,6 @@ export class FlyControls {
   private lastGround = 0
   private groundSeen = false
   enabled = true
-  /**
-   * ON FOOT: the same keys and the same look, but the eye is pinned WALK_EYE above the ground
-   * and moves at walking pace (Shift jogs); the dolly and lift keys do nothing. For the games
-   * (walking up to a shop front), and for looking at a kerb the way a person does.
-   */
-  walk = false
-  static WALK_EYE = 1.7
   private camera: THREE.PerspectiveCamera
   private orbit: OrbitControls
   private groundAt: (x: number, z: number) => number | null
@@ -96,23 +89,6 @@ export class FlyControls {
     this.orbit.target.copy(this.camera.position).add(off)
   }
 
-  /** put the eye on the ground where the camera is, keeping the look direction */
-  setWalk(on: boolean) {
-    this.walk = on
-    // the walk branch owns the ground; do not let a stale height follow us back into the air
-    this.groundSeen = false
-    if (!on) return
-    const cam = this.camera, ctl = this.orbit
-    const off = ctl.target.clone().sub(cam.position)
-    const gy = this.groundAt(cam.position.x, cam.position.z)
-    if (gy !== null) cam.position.y = gy + FlyControls.WALK_EYE
-    // look level-ish from a standing height: keep the heading, flatten most of the pitch
-    const len = Math.max(8, off.length())
-    off.y = Math.max(-0.35, Math.min(0.2, off.y / len)) * len
-    off.setLength(len)
-    ctl.target.copy(cam.position).add(off)
-  }
-
   update(dt: number) {
     if (!this.enabled) return
     const k = this.keys
@@ -122,24 +98,6 @@ export class FlyControls {
     const strafe = Number(k.has('KeyD') || k.has('ArrowRight')) - Number(k.has('KeyA') || k.has('ArrowLeft'))
     const yaw = Number(k.has('KeyQ')) - Number(k.has('KeyE'))
     const cam = this.camera, ctl = this.orbit
-    if (this.walk) {
-      if (yaw) this.lookBy(yaw * (sprint ? 2.1 : 1.2) * d, 0)
-      const off = ctl.target.clone().sub(cam.position)
-      const heading = Math.atan2(off.x, off.z)
-      const step = T.WALK_SPEED * (sprint ? T.WALK_SPRINT_X : 1) * d
-      const mx = (Math.sin(heading) * fwd + Math.cos(heading) * strafe) * step
-      const mz = (Math.cos(heading) * fwd - Math.sin(heading) * strafe) * step
-      cam.position.x += mx
-      cam.position.z += mz
-      const gy = this.groundAt(cam.position.x, cam.position.z)
-      if (gy !== null) {
-        // ease onto steps and kerbs rather than snapping, but never sink below the eye height
-        const want = gy + FlyControls.WALK_EYE
-        cam.position.y += (want - cam.position.y) * (1 - Math.exp(-12 * d))
-      }
-      ctl.target.copy(cam.position).add(off)
-      return
-    }
     /*
      * R AND F RAISE AND LOWER. Rich, 2026-09-29: *"Can we make R and F keys raise and lower the
      * camera instead of zoom the camera in fly mode from the game"*. They were zoom, and zoom is

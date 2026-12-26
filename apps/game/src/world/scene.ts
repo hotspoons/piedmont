@@ -280,6 +280,10 @@ export interface Site {
    * two agree exactly.
    */
   physGroundAt: (x: number, z: number) => number | null
+  /** the water at world x, z: where its surface stands and how deep it gets; null on dry land */
+  waterAt: (x: number, z: number) => { y: number; depth: number } | null
+  /** is world x, z inside a building's footprint, or within `pad` metres of one */
+  insideBuilding: (x: number, z: number, pad?: number) => boolean
   /**
    * The elevated carriageways near a point as drivable trimesh ribbons in the SITE frame (x east,
    * y north, z up), keyed by carriageway — the deck colliders for `physGroundAt`'s omitted levels.
@@ -5614,6 +5618,8 @@ if (uLodOn > 0.5) {
     groundAt: groundAtWorld,
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
+    waterAt: (x, z) => water.at(x, -z),
+    insideBuilding: (x, z, pad = 0) => footprints.inside(x, -z, pad),
     decksNear: (x, z, r) => decksNearOut(x, z, r),
     climbsNear: (x, z, r) => climbs.near(x, z, r),
     climbVersion: () => climbs.version,

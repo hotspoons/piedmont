@@ -234,3 +234,19 @@ body.finished .drivepad, body.finished .movepad, body.finished #fsbtn { display:
   .fin-panel { width: 100%; max-width: 560px; max-height: 58vh; padding: var(--s4); }
   @keyframes fin-in { from { opacity: 0; transform: translateY(24px); } }
 }
+
+/* ---- the way of getting about, named as it changes (modename.ts) ----------------------------- */
+.modename {
+  position: fixed; left: 50%; top: 18%; transform: translateX(-50%); z-index: var(--z-panel);
+  display: grid; justify-items: center; gap: 2px; pointer-events: none; white-space: nowrap;
+  color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / 85%), 0 0 10px rgb(0 0 0 / 60%);
+  opacity: 0; transition: opacity 320ms ease;
+}
+.modename.on { opacity: 1; transition-duration: 90ms; }
+.modename-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; gap: var(--s4); }
+.modename-name { font: 700 var(--text-xl) var(--font-body); letter-spacing: 0.04em; }
+.modename-side { font-size: var(--text-sm); opacity: 0.6; }
+.modename-side:first-child { text-align: right; }
+.modename-note { font-size: var(--text-sm); opacity: 0.8; }
+body.chrome-off .modename, body.paused .modename { display: none; }
+@media (max-width: 640px) { .modename-side { display: none; } .modename-row { display: block; } }
