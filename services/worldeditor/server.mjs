@@ -1604,9 +1604,7 @@ async function api(req, res, seg, q) {
   }
   if (seg[0] === 'runs' && seg[1] === 'refresh' && req.method === 'POST') {
     const body = await readJson(req)
-    const slug = body.slug ?? 'all'
-    if (slug !== 'all' && !(await store.getWorld(slug))) return json(res, 404, { error: `no world ${slug}` })
-    return json(res, 202, { run: await runs.refresh(slug) })
+    return json(res, 202, { run: await runs.refresh(body.slug ?? 'all') })
   }
   if (seg[0] === 'runs' && seg[1] === 'publish' && req.method === 'POST') {
     const body = await readJson(req)

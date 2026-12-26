@@ -197,7 +197,9 @@ export class Runs {
   }
 
   /** Add the measured layers (night sky, the year of the grass and the trees) to a baked world, without a bake. */
-  refresh(slug) {
+  async refresh(slug) {
+    // the bake is what it adds to, and a map can have one without a definition
+    if (slug !== 'all' && !(await this.store.bakedSlugs()).has(slug)) throw Object.assign(new Error(`${slug} has no bake yet`), { status: 404 })
     return this.#start({ kind: 'refresh', slug, args: ['refresh', slug], label: `climate and sky ${slug}` })
   }
 
