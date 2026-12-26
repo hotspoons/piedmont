@@ -22,7 +22,12 @@
 // done lazily: only when the eye comes within `WATER_PROBE_REACH` of a body's shore, at most one
 // body a frame, and clipped to `WATER_PROBE_FAR` so only the near world is drawn. A capture is
 // cached and re-taken every `WATER_PROBE_REFRESH` seconds while near, so the reflection follows the
-// light. With the knob at 0 — the default — this module builds nothing and renders nothing.
+// light. With the knob at 0 this module builds nothing and renders nothing.
+//
+// SPREAD, as the car's is (carProbe.ts). All six faces in one frame, every WATER_PROBE_REFRESH, was a
+// hitch of 30 to 40 ms every two seconds of any drive within reach of a pond (2026-12-26). So a
+// capture draws a face at a time into the cube, and its strip changes only when all six are there. A
+// lake that has its capture is not retaken while it is out of the picture.
 //
 // WHICH bodies are live is decided by the EYE, not by a build-time ranking. `WATER_PROBES` is a
 // budget of how many strips may hold a capture at once; each frame the NEAREST eligible body is
@@ -31,6 +36,7 @@
 // many bodies the bake happened to rank first".
 import * as THREE from 'three'
 import * as T from '../tuning'
+import { renderCubeFace } from './cubeface'
 
 /**
  * The most bodies that can carry a probe; `aProbe` is baked against this and does not change. It
@@ -82,6 +88,12 @@ let lift = 1
 const ready = new Set<number>()
 /** when each strip was last captured, ms */
 const capturedAt = new Map<number, number>()
+/** the body being captured and its next face; -1 when none is */
+let taking = -1
+let nextFace = 0
+/** frames since the last face, and how many go by from one to the next */
+let rest = 0
+const EVERY = 3
 
 // the cube → equirect pass: a full-screen quad, one strip of the atlas per call
 const convertScene = new THREE.Scene()
@@ -124,6 +136,7 @@ export function registerWaterProbes(list: WaterProbeBody[], group: THREE.Object3
   waterGroup = group
   ready.clear()
   capturedAt.clear()
+  taking = -1
 }
 
 function disposeTargets() {
@@ -136,6 +149,7 @@ function disposeTargets() {
   waterProbeCount.value = 0
   ready.clear()
   capturedAt.clear()
+  taking = -1
   built = { res: 0, count: 0, far: 0 }
 }
 
@@ -183,23 +197,18 @@ function ensureTargets(renderer: THREE.WebGLRenderer, count: number, res: number
   built = { res, count, far }
 }
 
-/** Six scene renders from the body, converted in place into its strip of the atlas. */
-function captureProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i: number) {
-  if (!atlas || !cubeCam || !cubeRT) return
-  const b = bodies[i]
-  if (!b) return
+/** The next face of the body being captured. */
+function captureFace(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
+  if (!cubeCam || !cubeRT) return
   const wasVisible = waterGroup?.visible ?? false
   if (waterGroup) waterGroup.visible = false
-  // shadows do not change between the six faces, and neither is the frame in XR
-  const prevShadow = renderer.shadowMap.autoUpdate
-  const prevXR = renderer.xr.enabled
-  renderer.shadowMap.autoUpdate = false
-  renderer.xr.enabled = false
+  renderCubeFace(renderer, scene, cubeCam, cubeRT, nextFace++)
+  if (waterGroup) waterGroup.visible = wasVisible
+}
 
-  cubeCam.position.set(b.x, b.y + lift, b.z)
-  cubeCam.updateMatrixWorld(true)
-  cubeCam.update(renderer, scene)
-
+/** The cube is whole: converted in place into strip `i` of the atlas. */
+function convert(renderer: THREE.WebGLRenderer, i: number) {
+  if (!atlas || !cubeRT) return
   convertMat.uniforms.uCube.value = cubeRT.texture
   const prevTarget = renderer.getRenderTarget()
   const prevAuto = renderer.autoClear
@@ -216,16 +225,16 @@ function captureProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i: numb
   renderer.autoClear = prevAuto
   renderer.setRenderTarget(prevTarget)
 
-  renderer.shadowMap.autoUpdate = prevShadow
-  renderer.xr.enabled = prevXR
-  if (waterGroup) waterGroup.visible = wasVisible
-
   ready.add(i)
   capturedAt.set(i, performance.now())
 }
 
+/** how far the eye is from a body's shore */
+const shore = (b: WaterProbeBody, camera: THREE.Camera) => Math.hypot(b.x - camera.position.x, b.z - camera.position.z) - b.radius
+const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere()
+
 /**
- * Capture or refresh at most one probe this frame. Call once a frame, before the main render, with
+ * Capture or refresh at most one FACE of one probe this frame. Call once a frame, before the main render, with
  * the frame's camera. A no-op — and free — while `WATER_PROBES` is 0 or the fancy water is off.
  */
 export function tickWaterProbes(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
@@ -244,28 +253,51 @@ export function tickWaterProbes(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   lift = T.WATER_PROBE_LIFT
   const budget = Math.max(1, Math.min(depth, Math.round(T.WATER_PROBES)))
 
+  if (++rest < EVERY) return
+  if (taking < 0) {
+    taking = choose(camera, depth, budget)
+    if (taking < 0) return
+    const b = bodies[taking]
+    cubeCam!.position.set(b.x, b.y + lift, b.z)
+    cubeCam!.updateMatrixWorld(true)
+    nextFace = 0
+  }
+  rest = 0
+  captureFace(renderer, scene)
+  if (nextFace < 6) return
+  const i = taking
+  taking = -1
+  // the eye may have driven on meanwhile, and the live ones be the nearer now
+  if (ready.has(i) || ready.size < budget || evictFartherThan(renderer, camera, shore(bodies[i], camera))) convert(renderer, i)
+}
+
+/** The nearest body that wants a capture and may have one; -1 when there is none. */
+function choose(camera: THREE.Camera, depth: number, budget: number): number {
   const now = performance.now()
   const refreshMs = T.WATER_PROBE_REFRESH > 0 ? T.WATER_PROBE_REFRESH * 1000 : Infinity
-  const reach = T.WATER_PROBE_REACH
+  frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth)
   let pick = -1
   let best = Infinity
   for (let i = 0; i < depth; i++) {
     const b = bodies[i]
     if (!b) continue
-    const d = Math.hypot(b.x - camera.position.x, b.z - camera.position.z) - b.radius
-    if (d > reach) continue
-    const stale = !ready.has(i) || now - (capturedAt.get(i) ?? -Infinity) > refreshMs
-    if (stale && d < best) {
-      best = d
-      pick = i
+    const d = shore(b, camera)
+    if (d > T.WATER_PROBE_REACH || d >= best) continue
+    if (ready.has(i)) {
+      if (now - (capturedAt.get(i) ?? -Infinity) <= refreshMs) continue
+      ball.center.set(b.x, b.y, b.z)
+      ball.radius = b.radius * 1.5
+      if (!frustum.intersectsSphere(ball)) continue
     }
+    best = d
+    pick = i
   }
-  if (pick < 0) return
+  if (pick < 0 || ready.has(pick) || ready.size < budget) return pick
   // a new body may only take a strip if the budget is free, or if a live body is FARTHER than the
   // one we want. Displacing only farther bodies is what stops two nearby lakes from trading the
   // strip every frame; the nearest budget's worth simply stays put.
-  if (!ready.has(pick) && ready.size >= budget && !evictFartherThan(renderer, camera, best)) return
-  captureProbe(renderer, scene, pick)
+  for (const i of ready) if (shore(bodies[i], camera) > best) return pick
+  return -1
 }
 
 /** Free the strip of the farthest live body whose SHORE is farther than `d`, if any. True if freed. */
@@ -275,7 +307,7 @@ function evictFartherThan(renderer: THREE.WebGLRenderer, camera: THREE.Camera, d
   for (const i of ready) {
     const b = bodies[i]
     if (!b) continue
-    const dist = Math.hypot(b.x - camera.position.x, b.z - camera.position.z) - b.radius
+    const dist = shore(b, camera)
     if (dist > victimD) {
       victimD = dist
       victim = i

@@ -20,6 +20,7 @@
 import * as THREE from 'three'
 import * as T from '../tuning'
 import type { ProbeSet } from './probeset'
+import { renderCubeFace } from './cubeface'
 
 /** the cube the car shaders sample; null until the first capture (three binds its own empty cube) */
 export const carProbeCube = { value: null as THREE.Texture | null }
@@ -125,10 +126,8 @@ function ensureTargets(renderer: THREE.WebGLRenderer, res: number, far: number) 
 }
 
 /**
- * Render faces `from`…`to - 1` of the back cube from where the cube camera already stands — what
- * `CubeCamera.update` does for all six, one face at a time (three 0.185: the target and face, the
- * mip level, XR off, the reversed-depth clear). `hide` is the car itself; `set` is what else a
- * reflection does without (probeset.ts).
+ * Render faces `from`…`to - 1` of the back cube from where the cube camera already stands. `hide` is
+ * the car itself; `set` is what else a reflection does without (probeset.ts).
  */
 function captureFaces(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: THREE.Object3D | null, set: ProbeSet, from: number, to: number) {
   if (!cubeCam || !backRT) return
@@ -136,33 +135,14 @@ function captureFaces(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: T
   const wasVisible = hide?.visible ?? false
   if (hide) hide.visible = false
   set.enter()
-  // shadows do not change between the six faces, and neither is the frame in XR
-  const prevShadow = renderer.shadowMap.autoUpdate
-  const prevXR = renderer.xr.enabled
-  renderer.shadowMap.autoUpdate = false
-  renderer.xr.enabled = false
-  if (cubeCam.coordinateSystem !== renderer.coordinateSystem) {
-    cubeCam.coordinateSystem = renderer.coordinateSystem
-    cubeCam.updateCoordinateSystem()
-  }
-  const target = renderer.getRenderTarget()
-  const face = renderer.getActiveCubeFace()
-  const mip = renderer.getActiveMipmapLevel()
-  const reversed = renderer.state.buffers.depth.getReversed()
-  reversedDepth = reversed
-  const cams = cubeCam.children as THREE.Camera[]
+  reversedDepth = renderer.state.buffers.depth.getReversed()
   for (let i = from; i < Math.min(6, to); i++) {
     const calls = renderer.info.render.calls, tris = renderer.info.render.triangles
-    renderer.setRenderTarget(backRT, i, cubeCam.activeMipmapLevel)
-    if (reversed && renderer.autoClear === false) renderer.clearDepth()
-    renderer.render(scene, cams[i])
+    renderCubeFace(renderer, scene, cubeCam, backRT, i)
     carProbeStats.calls = renderer.info.render.calls - (renderer.info.autoReset ? 0 : calls)
     carProbeStats.triangles = renderer.info.render.triangles - (renderer.info.autoReset ? 0 : tris)
     carProbeStats.faces++
   }
-  renderer.setRenderTarget(target, face, mip)
-  renderer.shadowMap.autoUpdate = prevShadow
-  renderer.xr.enabled = prevXR
   set.leave()
   if (hide) hide.visible = wasVisible
   carProbeStats.ms = performance.now() - t0
