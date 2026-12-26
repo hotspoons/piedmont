@@ -7,7 +7,7 @@
 export const PLACE_KINDS = {
   road: 'the middle of a lane, facing the way it runs',
   roadside: 'dry ground just off the edge of a road, facing the road',
-  open: 'dry open ground, off the road and clear of buildings',
+  open: 'dry open ground, off the road and clear of buildings, with a way out to a road',
   rough: 'open ground a long way from any road',
   roof: 'on top of a building with a flat roof',
   air: 'above the ground, `up` metres',
@@ -42,6 +42,8 @@ export interface PlaceWish {
   /** for `roof`: at least this high above the ground, and no higher than `below` */
   up?: number
   below?: number
+  /** for `open` and `rough`: m clear of buildings and water all round. 3 unless said; an aircraft wants more */
+  room?: number
   /** for `road`: only roads in a town (true) or out of one (false) */
   urban?: boolean
   /** for `road`: at least this long, m; the longest there are when none is */
@@ -210,6 +212,7 @@ export class Places {
 
   private ground(kind: PlaceKind, w: PlaceWish, near: { x: number; y: number }, min: number, max: number, fits: (x: number, y: number) => boolean): Place | null {
     const [x0, y0, x1, y1] = this.h.bounds()
+    const room = fin(w.room) ? Math.min(40, Math.max(0, w.room)) : 3
     let best: Place | null = null, far = -Infinity
     for (let i = 0; i < 60; i++) {
       const a = this.rand() * Math.PI * 2, r = Math.sqrt(min * min + this.rand() * (max * max - min * min))
@@ -220,13 +223,28 @@ export class Places {
       const p: Place = { kind, x, y, z, yaw_deg: this.rand() * 360, name: '' }
       if (kind === 'air') return { ...p, z: z + (fin(w.up) ? w.up : 60) }
       const edge = this.h.edge(x, y)
-      if (edge < 3 || this.h.shut(x, y, 3) || this.steep(x, y, z)) continue
-      if (kind === 'open') return p
+      if (edge < 3 || this.h.shut(x, y, room) || this.steep(x, y, z)) continue
+      if (kind === 'open') { if (this.wayOut(x, y)) return p; continue }
       // rough: far from a road, or as far as this map gets
       if (edge >= 60) return p
       if (edge > far) { far = edge; best = p }
     }
     return far >= 12 ? best : null
+  }
+
+  /** a yard with walls all round is open ground nobody can get to: go downhill to the road, and see if a wall stops it */
+  private wayOut(x: number, y: number): boolean {
+    let edge = this.h.edge(x, y)
+    for (let i = 0; i < 40 && edge > 1; i++) {
+      let to: { x: number; y: number } | null = null
+      for (let k = 0; k < 12; k++) {
+        const a = (k * Math.PI) / 6, nx = x + Math.cos(a) * 5, ny = y + Math.sin(a) * 5, e = this.h.edge(nx, ny)
+        if (e < edge && !this.h.shut(nx, ny, 0.6) && !this.h.shut((x + nx) / 2, (y + ny) / 2, 0.6)) { edge = e; to = { x: nx, y: ny } }
+      }
+      if (!to) return false
+      x = to.x; y = to.y
+    }
+    return true
   }
 
   private steep(x: number, y: number, z: number): boolean {

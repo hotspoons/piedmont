@@ -287,6 +287,18 @@ describe('a program with all of it', () => {
 })
 
 describe('api.places', () => {
+  it('takes no yard with walls all round for open ground', () => {
+    // one road along y = 0, and a yard 30 m across at (0, 60) with a building round it
+    const yard = (x: number, y: number) => Math.max(Math.abs(x), Math.abs(y - 60))
+    const host = { ...TOWN, bounds: () => [-200, -200, 200, 200] as [number, number, number, number], roads: () => [], edge: (_x: number, y: number) => Math.abs(y) - 4, shut: (x: number, y: number, pad: number) => yard(x, y) > 15 - pad && yard(x, y) < 25 + pad }
+    const { api } = new Places(host, () => null, 5)
+    expect(api.find('open', { near: { x: 0, y: 60 }, max: 13 })).not.toBeNull()
+    for (let i = 0; i < 60; i++) {
+      const p = api.find('open', { near: { x: 0, y: 60 }, max: 60, room: 2 })!
+      expect(yard(p.x, p.y)).toBeGreaterThan(25)
+    }
+  })
+
   it('keeps its distance from the spot itself, however wide the road', () => {
     const wide = { ...TOWN, roads: () => TOWN.roads().map((r) => ({ ...r, half: 14 })), edge: () => 3, shut: () => false }
     for (let seed = 1; seed < 40; seed++) {

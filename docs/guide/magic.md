@@ -117,7 +117,7 @@ if (start) api.modes.set('walk-third', start)
 |---|---|
 | `road` | the middle of a lane, facing the way it runs |
 | `roadside` | dry ground just off a road, facing the road |
-| `open` | dry open ground, clear of roads and buildings |
+| `open` | dry open ground, clear of roads and buildings, with a way out to a road; `room` metres clear all round (3) |
 | `rough` | open ground a long way from any road |
 | `roof` | a flat roof big enough to stand on |
 | `air` | above the ground, `up` metres |

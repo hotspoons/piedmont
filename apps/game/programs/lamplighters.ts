@@ -47,7 +47,8 @@ export default defineGame({
 
     /** a vehicle where there is room for it, so far from a place */
     const leave = (id: 'motorcycle' | 'drive' | 'atv' | 'horse' | 'helicopter' | 'ornithopter' | 'bicycle', near: { x: number; y: number }, min: number, max: number, kind: PlaceKind = 'open') => {
-      const at = places.find(kind, { near, min, max, clear: parked, apart: 6 })
+      const flies = id === 'helicopter' || id === 'ornithopter'
+      const at = places.find(kind, { near, min, max, clear: parked, apart: flies ? 14 : 6, room: flies ? 9 : 4 })
       if (!at) return
       parked.push(at)
       modes.place(id, at)
