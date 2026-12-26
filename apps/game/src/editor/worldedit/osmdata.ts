@@ -548,7 +548,7 @@ class OsmData {
 }
 
 function chip(kind: 'ok' | 'warn' | 'danger' | 'info', text: string): HTMLElement {
-  const c = el('span', `state-chip ${kind}`)
+  const c = el('span', `badge ${kind}`)
   c.append(el('span', '', text))
   return c
 }

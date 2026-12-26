@@ -3,12 +3,77 @@
  * toasts — comes from src/ui/, unchanged, because this is the same product as the viewer and the
  * editor and used to be the thing that made them look like three.
  *
- * Only two shapes are new here: a full-bleed map canvas under the bar, and the log tail.
+ * What is here is the frame (the rail, the pane beside it, the side panel) and the shapes only this
+ * page has.
+ *
+ *   --we-bar-h   the bar's real height, measured by main.ts
+ *   --we-rail-w  the rail down the left; nothing at phone width, where it is a strip under the bar
+ *   --we-top     where everything under the bar starts
+ *   --we-main-w  what is left between the rail and the side panel
  */
 
 body.worldedit {
   overflow: hidden;
+  --we-rail-w: 76px;
+  --we-side-w: var(--inspector-w, min(372px, 92vw));
+  --we-top: var(--we-bar-h, var(--bar-h));
+  --we-main-w: calc(100vw - var(--we-side-w) - var(--we-rail-w));
+  --we-main-h: calc(100vh - var(--we-top));
 }
+body.worldedit .inspector { width: var(--we-side-w); top: var(--we-top); }
+
+/* ---- the rail: every screen, in the order you use them --------------------------------------- */
+
+.we-rail {
+  position: fixed; left: 0; top: var(--we-top); bottom: 0; z-index: var(--z-panel);
+  width: var(--we-rail-w);
+  display: flex; flex-direction: column; gap: var(--s0);
+  padding: var(--s2) 6px;
+  overflow-y: auto; scrollbar-width: none;
+  background: var(--bg-1);
+  border-right: 1px solid var(--line-1);
+}
+.we-rail .seg {
+  position: relative;
+  display: grid; justify-items: center; gap: var(--s1);
+  flex: none; min-height: 52px; padding: var(--s2) 0 6px;
+  border-radius: var(--r2);
+  font-size: var(--text-xs); font-weight: var(--weight-medium);
+  color: var(--ink-3); background: none; box-shadow: none;
+}
+.we-rail .seg:hover { color: var(--ink-1); background: var(--bg-3); }
+.we-rail .seg.on { color: var(--ink-1); background: var(--accent-dim); box-shadow: none; }
+.we-rail .seg.on .icon { color: var(--accent); }
+.we-rail-gap { flex: none; height: 1px; margin: var(--s2) var(--s3); background: var(--line-1); }
+
+/* ---- the bar: which world, and how to get anywhere ------------------------------------------- */
+
+.worldedit .topbar-site { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.worldedit .site-button { min-width: 0; max-width: 340px; }
+.cmd-button {
+  display: flex; align-items: center; gap: var(--s2);
+  width: 240px; height: var(--control-h); padding: 0 6px 0 var(--s2);
+  font: inherit; font-size: var(--text-sm); text-align: left; color: var(--ink-3);
+  background: var(--bg-0); border: 1px solid var(--line-2); border-radius: var(--r2); cursor: pointer;
+}
+.cmd-button > span { flex: 1; white-space: nowrap; overflow: hidden; }
+.cmd-button:hover { border-color: var(--line-3); color: var(--ink-1); }
+.worldedit .dirty.on { padding: 3px var(--s2); border-radius: var(--r-full); background: var(--warn-dim); }
+
+/* ---- on the map: find a place, zoom ---------------------------------------------------------- */
+
+.map-tools {
+  position: fixed; z-index: var(--z-hud);
+  left: calc(var(--we-rail-w) + var(--s3)); top: calc(var(--we-top) + var(--s3));
+  width: calc(var(--we-main-w) - 2 * var(--s3));
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3);
+  pointer-events: none;
+}
+.map-tools[hidden] { display: none; }
+.map-tools > * { pointer-events: auto; }
+.map-tools .search { flex: 0 1 320px; min-width: 0; }
+.map-tools .search-field, .map-zoom { background: var(--bg-1); border: 1px solid var(--line-2); border-radius: var(--r2); box-shadow: var(--shadow-2); }
+.map-zoom { display: grid; padding: 2px; }
 
 /* The map fills everything under the bar and left of the inspector. The inspector's width is the
    editor's own `min(340px, 92vw)`, so the two pages' panels line up if you flip between them in
@@ -27,10 +92,10 @@ body.worldedit {
      search field and a two-line world button and comes out at 63. Trusting the token left the top
      13 px of the map under the bar, which looks like nothing at all until you try to click a road
      there. The token is the fallback, so the page is never broken before the measurement lands. */
-  top: var(--we-bar-h, var(--bar-h));
-  left: 0;
-  width: calc(100vw - var(--inspector-w, min(340px, 92vw)));
-  height: calc(100vh - var(--we-bar-h, var(--bar-h)));
+  top: var(--we-top);
+  left: var(--we-rail-w);
+  width: var(--we-main-w);
+  height: var(--we-main-h);
   display: block;
   background: var(--bg-0);
   cursor: crosshair;
@@ -46,10 +111,10 @@ body.worldedit {
    with giving it the room. */
 #code {
   position: fixed;
-  top: var(--we-bar-h, var(--bar-h));
-  left: 0;
-  width: calc(100vw - var(--inspector-w, min(340px, 92vw)));
-  height: calc(100vh - var(--we-bar-h, var(--bar-h)));
+  top: var(--we-top);
+  left: var(--we-rail-w);
+  width: var(--we-main-w);
+  height: var(--we-main-h);
   display: grid;
   /* the bar, then the editor taking whatever is left. `minmax(0, 1fr)` and not `1fr`: Monaco
      measures its own host, and a grid row that sizes to its content gives it a height of zero and
@@ -66,10 +131,10 @@ body.worldedit {
    nothing in the world panel that helps while you are working on a texture. */
 #assets {
   position: fixed;
-  top: var(--we-bar-h, var(--bar-h));
-  left: 0;
-  width: 100vw;
-  height: calc(100vh - var(--we-bar-h, var(--bar-h)));
+  top: var(--we-top);
+  left: var(--we-rail-w);
+  width: calc(100vw - var(--we-rail-w));
+  height: var(--we-main-h);
   padding: var(--s4);
   background: var(--bg-0);
   /* THE WHOLE HEIGHT, ALL THE WAY DOWN.
@@ -272,10 +337,10 @@ body.worldedit {
    editor.css positions #gl for a page that is only the editor, and here it is one pane of two. */
 body.worldedit #gl {
   position: fixed;
-  top: var(--we-bar-h, var(--bar-h));
-  left: 0;
-  width: calc(100vw - var(--inspector-w, min(340px, 92vw)));
-  height: calc(100vh - var(--we-bar-h, var(--bar-h)));
+  top: var(--we-top);
+  left: var(--we-rail-w);
+  width: var(--we-main-w);
+  height: var(--we-main-h);
   display: block;
   touch-action: none;
 }
@@ -290,201 +355,73 @@ body.worldedit #se-actions {
   border-top: 1px solid var(--line-1);
 }
 
-body.worldedit .inspector {
-  top: var(--we-bar-h, var(--bar-h));
-}
-
 .map-readout {
+  white-space: nowrap;
   position: fixed;
-  left: var(--s3);
+  left: calc(var(--we-rail-w) + var(--we-main-w) - var(--s3));
+  transform: translateX(-100%);
   bottom: var(--s3);
   z-index: var(--z-hud);
   padding: var(--s1) var(--s2);
   border-radius: var(--r1);
-  background: var(--hud-bg);
-  border: 1px solid var(--hud-line);
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
   font-family: var(--num);
   font-size: var(--text-xs);
   color: var(--ink-2);
   pointer-events: none;
-  backdrop-filter: blur(6px);
 }
+.map-readout:empty { display: none; }
 
 /* ---- search ------------------------------------------------------------------------------- */
 
-.search {
-  position: relative;
-}
-.search-field {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  padding: 0 var(--s2);
-  background: var(--bg-2);
-  border: 1px solid var(--line-1);
-  border-radius: var(--r2);
-}
-.search-field .icon {
-  color: var(--ink-3);
-  flex: none;
-}
+.search { position: relative; }
+.search-field { display: flex; align-items: center; gap: var(--s2); height: 36px; padding: 0 var(--s2) 0 10px; }
+.search-field .icon { color: var(--ink-3); flex: none; }
 .search-field input {
-  background: none;
-  border: 0;
-  outline: none;
-  color: var(--ink-1);
-  font: inherit;
-  font-size: var(--text-sm);
-  padding: var(--s2) 0;
-  width: 22ch;
+  flex: 1; min-width: 0; padding: 0;
+  background: none; border: 0; outline: none; box-shadow: none;
+  color: var(--ink-1); font: inherit; font-size: var(--text-md);
 }
-.search-field:focus-within {
-  border-color: var(--accent-line);
-}
+.search-field:focus-within { border-color: var(--accent); box-shadow: var(--ring); }
+.search-field:focus-within kbd { visibility: hidden; }
 .search-results {
-  position: absolute;
-  min-width: 34ch;
-  top: calc(100% + var(--s1));
-  left: 0;
-  min-width: 28ch;
-  max-height: 44vh;
-  overflow-y: auto;
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--r2);
-  box-shadow: var(--shadow-2);
-  z-index: var(--z-panel);
+  position: absolute; top: calc(100% + var(--s1)); left: 0; right: 0; z-index: var(--z-panel);
+  max-height: 44vh; overflow-y: auto; padding: var(--s1);
+  background: var(--bg-1); border: 1px solid var(--line-2); border-radius: var(--r2); box-shadow: var(--shadow-2);
 }
-.search-results:empty {
-  display: none;
-}
-.search-row-wrap {
-  display: flex;
-  align-items: center;
-  gap: var(--s1);
-  padding-right: var(--s1);
-}
-.search-row-wrap .btn { flex: none; }
+.search-results:empty { display: none; }
 .search-text { display: grid; min-width: 0; }
-.search-where {
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.search-where { font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s3);
-  width: 100%;
-  min-width: 0;
-  padding: var(--s2) var(--s3);
-  background: none;
-  border: 0;
-  color: var(--ink-1);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
+  width: 100%; min-width: 0; padding: 6px var(--s2);
+  background: none; border: 0; border-radius: var(--r1);
+  color: var(--ink-1); font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer;
 }
-.search-row:hover {
-  background: var(--bg-2);
-}
-.search-kind,
-.search-empty {
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-}
-.search-empty {
-  padding: var(--s2) var(--s3);
-  margin: 0;
-}
+.search-row:hover, .search-row:focus-visible { background: var(--bg-3); }
+.search-kind, .search-empty { font-size: var(--text-sm); color: var(--ink-3); }
+.search-empty { padding: var(--s2); margin: 0; }
 
 /* ---- the world picker --------------------------------------------------------------------- */
 
-.site-text {
-  display: grid;
-  min-width: 0;
-}
 .world-menu {
-  position: fixed;
-  z-index: var(--z-modal);
-  max-height: 60vh;
-  overflow-y: auto;
-  min-width: 30ch;
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--r2);
-  box-shadow: var(--shadow-3);
-  padding: var(--s1);
+  position: fixed; z-index: var(--z-menu);
+  width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 640px);
+  display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2);
+  background: var(--bg-1); border: 1px solid var(--line-2); border-radius: var(--r3); box-shadow: var(--shadow-3);
 }
-.world-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  width: 100%;
-  padding: var(--s2);
-  border: 0;
-  border-radius: var(--r1);
-  background: none;
-  color: var(--ink-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-.world-row:hover {
-  background: var(--bg-2);
-  color: var(--ink-1);
-}
-.world-row.on {
-  background: var(--accent-dim);
-  color: var(--ink-1);
-}
-.world-row .icon {
-  color: var(--ink-3);
-  flex: none;
-}
-/* Import and export sit below the worlds, with a line between: they act on the LIST rather than
-   being one of its entries, and on a fresh install the list above this line is empty. */
-.world-sep {
-  height: 1px;
-  margin: var(--s1) calc(var(--s2) * -1 + var(--s2));
-  background: var(--line-1);
-}
-.world-row.transfer .world-slug {
-  color: var(--ink-2);
-  font-weight: 400;
-}
-.world-slug {
-  flex: 1;
-  font-weight: 500;
-}
-.world-meta {
-  font-family: var(--num);
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-}
+.world-menu .search-field { flex: none; background: var(--bg-0); border: 1px solid var(--line-2); border-radius: var(--r2); }
+.world-list { min-height: 0; overflow-y: auto; display: grid; gap: 1px; }
+.world-row { min-height: 44px; }
+.world-foot { flex: none; display: grid; gap: 1px; padding-top: var(--s2); border-top: 1px solid var(--line-1); }
 
 /* ---- panels ------------------------------------------------------------------------------- */
 
-.panel-hint {
-  display: flex;
-  gap: var(--s2);
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: var(--leading);
-  color: var(--ink-3);
-}
-.panel-hint .icon {
-  flex: none;
-  margin-top: 1px;
-}
-.panel-hint.warn {
-  color: var(--warn);
-}
+.panel-hint { margin: 0; font-size: var(--text-sm); line-height: var(--leading); color: var(--ink-3); }
+.panel-hint:has(> .icon) { display: flex; gap: var(--s2); }
+.panel-hint .icon { flex: none; margin-top: 2px; }
+.panel-hint.warn { color: var(--warn); }
 /* A readout whose VALUE is the warning — "fell back to a public mirror" — rather than a hint
    about one. It sits in the same column as the numbers, so it must not shout louder than them. */
 .readout .field-value.warn {
@@ -496,114 +433,74 @@ body.worldedit .inspector {
   gap: var(--s2);
   margin-top: var(--s1);
 }
-/* The Bake panel's shard row: a readout above the block control, stacked like the group body. */
-.run-shard {
-  display: grid;
-  gap: var(--s3);
-}
-.explore {
-  display: grid;
-  gap: var(--s3);
-}
-.road-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-  padding: var(--s1) 0;
-  border-bottom: 1px solid var(--line-1);
-}
-.road-name {
-  font-size: var(--text-sm);
-  color: var(--ink-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.group-body .panel-actions, .card .panel-actions { margin: 0; }
+/* a choice of two or three takes the panel's width, in equal parts */
+.inspector-body .group-body > .segmented, .define-tool .segmented { display: flex; }
+.inspector-body .group-body > .segmented > .seg, .define-tool .seg { flex: 1; justify-content: center; }
+.run-shard, .define-slot, .define-measuring { display: grid; gap: var(--s3); }
+.define-slot:empty { display: none; }
+/* a slot holds one group; the group's own rule under it is the divider */
+.define-slot > .group { border-bottom: 1px solid var(--line-1); }
+.define-tool { display: grid; gap: 6px; }
+.define-tool .field-label { color: var(--ink-2); }
+.inspector-body > .group, .inspector-body > .define-slot { margin: 0; }
+.inspector-body:has(> .define-slot), .inspector-body:has(> .world-card) { gap: 0; }
+.inspector-body > .world-card { margin-bottom: var(--s3); }
+.inspector-body > .callout { margin-bottom: var(--s3); }
+
+/* the numbers a choice is made on, side by side */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 1px; overflow: hidden; background: var(--line-1); border: 1px solid var(--line-1); border-radius: var(--r2); }
+.stat { display: grid; gap: 2px; padding: var(--s2) 10px; background: var(--bg-2); }
+.stat b { font-size: var(--text-md); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; color: var(--ink-1); }
+.stat span { font-size: var(--text-xs); color: var(--ink-3); }
+
+.world-card { gap: var(--s3); }
+.world-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.world-card .card-title { font-size: var(--text-lg); font-weight: var(--weight-bold); }
+.world-card .card-note { margin: 0; line-height: var(--leading); }
+
+.explore-new { display: grid; gap: var(--s2); justify-items: start; padding: var(--s3) 0 var(--s4); border-bottom: 1px solid var(--line-1); }
+.explore { display: grid; gap: var(--s2); padding-top: var(--s4); }
+.explore-new h3, .explore h3 { font-size: var(--text-md); }
+.explore .callout details { margin-top: var(--s1); font-size: var(--text-sm); color: var(--ink-2); }
+.explore .callout summary { cursor: pointer; }
+.explore .callout details p { margin: var(--s1) 0 0; font-size: var(--text-xs); }
+.layer-list { margin: 0; padding: 0; list-style: none; }
+.layer-list li { display: flex; align-items: center; gap: var(--s2); min-height: 28px; font-size: var(--text-md); color: var(--ink-1); }
+.layer-list li.off { color: var(--ink-3); }
+.layer-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--bg-4); }
+.layer-dot.on { background: var(--ok); }
+.layer-state { font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.road-list { display: grid; }
+.road-row { display: flex; align-items: center; gap: 2px; min-height: 40px; border-bottom: 1px solid var(--line-1); }
+.road-row:last-child { border-bottom: 0; }
+.road-row .btn { flex: none; }
+.road-name { font-size: var(--text-md); color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the settings form brings a heading of its own; the section already has one */
+.signs .settings-section .group-head { display: none; }
 
 /* ---- runs --------------------------------------------------------------------------------- */
 
-.state-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s1);
-  flex: none;
-  padding: 1px var(--s2) 1px var(--s1);
-  border-radius: var(--r-full);
-  font-size: var(--text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  background: var(--bg-2);
-  color: var(--ink-2);
-}
-.state-chip.ok {
-  background: var(--ok-dim);
-  color: var(--ok);
-}
-.state-chip.warn {
-  background: var(--warn-dim);
-  color: var(--warn);
-}
-.state-chip.danger {
-  background: var(--danger-dim);
-  color: var(--danger);
-}
-.run-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s1);
-  width: 100%;
-  padding: 0 var(--s1);
-  border-radius: var(--r1);
-}
-.run-row:hover {
-  background: var(--bg-2);
-}
-.run-open {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  flex: 1;
-  min-width: 0;
-  padding: var(--s2) 0;
-  border: 0;
-  background: none;
-  color: var(--ink-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-.run-row .icon-only {
-  flex: none;
-}
-.run-title {
-  flex: 1;
-  color: var(--ink-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.run-meta {
-  font-family: var(--num);
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-  flex: none;
-}
-.run-body {
-  display: grid;
-  grid-template-rows: auto 1fr;
-  gap: var(--s2);
-  height: min(70vh, 640px);
-}
-.run-head {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-}
+.run-live { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-md); }
+.run-list { display: grid; margin: 0 calc(-1 * var(--s2)); }
+.run-row { display: flex; align-items: center; gap: 2px; }
+.run-row .list-row { flex: 1; min-width: 0; min-height: 46px; }
+.run-title { flex: 1; min-width: 0; color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-meta { font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.run-body { padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); flex: 0 1 min(64vh, 640px); }
+.run-body .progress { flex: none; }
+.run-body .progress[hidden] { display: none; }
+.run-head { display: flex; align-items: center; gap: var(--s2); }
+.upload-live { display: grid; gap: var(--s2); }
+.upload-live[hidden] { display: none; }
+.server-list { display: grid; }
 /* A log is read left to right and must not reflow: wrapping a table of USGS URLs and byte counts
    makes it unreadable. It scrolls in both directions instead. */
 .run-log {
+  flex: 1;
+  min-height: 0;
   margin: 0;
   overflow: auto;
   padding: var(--s3);
@@ -637,22 +534,31 @@ body.worldedit .inspector {
 
 /* ---- small screens ------------------------------------------------------------------------ */
 
-@media (max-width: 860px) {
-  #map {
-    width: 100vw;
-    height: calc(54vh - var(--we-bar-h, var(--bar-h)));
+/* The same 900 px the shared `.inspector` docks to the bottom at: two different numbers left a band
+   of widths with the panel in one place and the map laid out for the other. */
+@media (max-width: 900px) {
+  body.worldedit {
+    --we-rail-w: 0px;
+    --we-side-w: 0px;
+    --we-top: calc(var(--we-bar-h, var(--bar-h)) + 44px);
+    --we-main-w: 100vw;
+    --we-main-h: calc(54dvh - var(--we-top));
   }
-  body.worldedit .inspector {
-    top: auto;
-    inset: auto 0 0 0;
-    width: auto;
-    height: 46vh;
-    border-left: 0;
-    border-top: 1px solid var(--line-1);
+  body.worldedit[data-mode='assets'] { --we-main-h: calc(100dvh - var(--we-top)); }
+  body.worldedit .inspector { inset: auto 0 0 0; width: auto; height: 46dvh; border-left: 0; border-top: 1px solid var(--line-1); }
+  .we-rail {
+    top: var(--we-bar-h, var(--bar-h)); bottom: auto; right: 0; width: auto; height: 44px;
+    flex-direction: row; align-items: center; padding: 0 var(--s2);
+    overflow: auto hidden; border-right: 0; border-bottom: 1px solid var(--line-1);
   }
-  .search-field input {
-    width: 12ch;
-  }
+  .we-rail .seg { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; font-size: var(--text-sm); }
+  .we-rail .seg .icon { width: 16px; height: 16px; }
+  .we-rail-gap { width: 1px; height: 20px; margin: 0 var(--s1); }
+}
+@media (max-width: 620px) {
+  .cmd-button { width: var(--control-h); padding: 0; justify-content: center; }
+  .cmd-button > span, .cmd-button kbd, .worldedit .dirty, .worldedit .drive span, .map-tools kbd { display: none; }
+  .map-readout { display: none; }
 }
 
 /* ---- candidates: pick from pictures ---------------------------------------------------------- */
@@ -780,8 +686,8 @@ canvas.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .osm-key {
   display: inline-flex; align-items: center; gap: var(--s1);
   padding: 2px var(--s2);
-  background: var(--hud-bg); color: var(--ink-1);
-  border: 1px solid var(--hud-line); border-radius: var(--r-full);
+  background: var(--bg-1); color: var(--ink-1);
+  border: 1px solid var(--line-2); border-radius: var(--r-full);
   font: inherit; font-size: var(--text-xs); cursor: pointer;
 }
 .osm-key.off { opacity: 0.45; }

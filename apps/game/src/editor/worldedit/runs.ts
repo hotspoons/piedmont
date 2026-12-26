@@ -11,19 +11,43 @@
 // The poll also survives a reload and a pod restart: the log is a file on the volume, so the tail
 // picks up from byte 0 of whatever is there.
 import { Dialog, button, confirm, el, toast } from '../../ui/shell'
-import { bodyOf, empty, group, readout, select } from '../../ui/controls'
-import { icon } from '../../ui/icons'
+import { badge, bodyOf, callout, emptyState, group, progress, readout, select } from '../../ui/controls'
 import { buildSettingsGroup } from './settingspanel'
 import { api, type Run, type World } from './api'
 import { downloadBakeGroup } from './transfer'
 import { format as gameHash } from '../../url'
+import { worldBadge, worldName, worldSize } from './frame'
 
-const STATE_KIND: Record<Run['state'], 'info' | 'ok' | 'warn' | 'danger'> = {
-  starting: 'info',
-  queued: 'info',
-  running: 'warn',
-  done: 'ok',
-  failed: 'danger',
+const STATE: Record<Run['state'], { word: string; kind: '' | 'ok' | 'warn' | 'danger' | 'accent' }> = {
+  starting: { word: 'Starting', kind: 'accent' },
+  queued: { word: 'Waiting', kind: 'accent' },
+  running: { word: 'Running', kind: 'accent' },
+  done: { word: 'Done', kind: 'ok' },
+  failed: { word: 'Failed', kind: 'danger' },
+}
+const chip = (state: Run['state']) => badge(STATE[state].word, STATE[state].kind)
+const over = (r: Run) => r.state === 'done' || r.state === 'failed'
+
+/** What a run is doing, in words. The label the service gives is a command's name. */
+function runTitle(r: Run, worlds: World[]): string {
+  const w = worlds.find((x) => x.slug === r.slug)
+  const name = w ? worldName(w) : r.slug
+  if (r.kind === 'bake') return `Bake ${name}`
+  if (r.kind === 'refresh') return `Update climate and sky, ${name}`
+  if (r.kind === 'publish') return r.slug && r.slug !== 'all' ? `Upload ${name}` : 'Upload all worlds'
+  return r.label.charAt(0).toUpperCase() + r.label.slice(1)
+}
+
+/** Stopping a run throws away what it has done so far, so it asks. */
+async function stopRun(r: Run): Promise<boolean> {
+  if (!(await confirm({ title: 'Stop this run?', message: `${r.label} has been going for ${when(r).replace(' so far', '')}. What it has not finished is lost.`, ok: 'Stop it', danger: true, icon: 'stop' }))) return false
+  try {
+    await api.cancel(r.id)
+    return true
+  } catch (e) {
+    toast(`Not stopped: ${(e as Error).message}`, 'danger', 8000)
+    return false
+  }
 }
 
 /** A live tail of one run's log, in a dialog. One at a time; opening another replaces it. */
@@ -31,14 +55,18 @@ export class LogView {
   dialog: Dialog
   private pre = el('pre', 'run-log')
   private head = el('div', 'run-head')
+  private bar = progress(null, 'Running')
+  private shown = ''
   private offset = 0
   private timer = 0
   private id: string | null = null
   private stick = true
 
   constructor() {
-    this.dialog = new Dialog({ title: 'Run', icon: 'queue-list', size: 'lg', onClose: () => this.stop() })
-    this.dialog.body.append(this.head, this.pre)
+    this.dialog = new Dialog({ title: 'Log', icon: 'queue-list', size: 'lg', onClose: () => this.stop() })
+    this.pre.tabIndex = 0
+    this.pre.setAttribute('aria-label', 'Log')
+    this.dialog.body.append(this.head, this.bar, this.pre)
     this.dialog.body.classList.add('run-body')
     // "follow the tail unless the reader has scrolled up" — the one behaviour every log viewer
     // needs and the one that is always missing.
@@ -53,6 +81,7 @@ export class LogView {
     this.offset = 0
     this.stick = true
     this.pre.textContent = ''
+    this.shown = ''
     this.dialog.open()
     await this.tick()
   }
@@ -83,24 +112,20 @@ export class LogView {
         this.pre.append(document.createTextNode(chunk.text))
         if (this.stick) this.pre.scrollTop = this.pre.scrollHeight
       }
-      this.head.replaceChildren(
-        chip(run.state),
-        el('span', 'run-title', run.label),
-        liveMeta(run),
-      )
-      this.dialog.footer(
-        run.state === 'done' || run.state === 'failed'
-          ? button({ label: 'Close', onClick: () => this.dialog.close() })
-          : button({
-              label: 'Cancel this run',
-              icon: 'stop',
-              variant: 'danger',
-              onClick: async () => {
-                await api.cancel(id).catch((e) => toast((e as Error).message, 'danger'))
-              },
-            }),
-      )
-      if (run.state === 'done' || run.state === 'failed') {
+      // only when the state moves: this runs every two seconds, and a button rebuilt under the
+      // pointer is a button that does not press
+      if (this.shown !== run.state) {
+        this.shown = run.state
+        this.head.replaceChildren(chip(run.state), el('span', 'run-title', run.label), liveMeta(run))
+        this.bar.hidden = over(run)
+        this.dialog.footer(
+          button({ label: 'Copy the log', icon: 'document-duplicate', variant: 'ghost', onClick: () => void navigator.clipboard.writeText(this.pre.textContent ?? '').then(() => toast('Copied', 'ok'), () => toast('The browser would not copy it', 'warn')) }),
+          over(run)
+            ? button({ label: 'Close', onClick: () => this.dialog.close() })
+            : button({ label: 'Stop this run', icon: 'stop', variant: 'danger', onClick: () => void stopRun(run) }),
+        )
+      }
+      if (over(run)) {
         // one last read, so the final lines written between the two calls above are not lost
         const last = await api.log(id, this.offset)
         if (last.text) this.pre.append(document.createTextNode(last.text))
@@ -109,7 +134,7 @@ export class LogView {
         return
       }
     } catch (e) {
-      this.pre.append(document.createTextNode(`\n[tail] ${(e as Error).message}\n`))
+      this.pre.append(document.createTextNode(`\n(the log could not be read: ${(e as Error).message}; trying again)\n`))
     }
     if (this.id) this.timer = window.setTimeout(() => void this.tick(), 2000)
   }
@@ -124,6 +149,10 @@ export interface RunsOpts {
   onFinished: () => void
   /** re-read the world list, after an uploaded archive brought a new baked world with it */
   refreshWorlds: () => Promise<void>
+  /** open the baked world in the Place screen */
+  onPlace: () => void
+  /** go and draw this world's area */
+  onDefine: () => void
 }
 
 /**
@@ -134,15 +163,18 @@ export interface RunsOpts {
  * row leaves the DOM, so a closed panel is not running a clock.
  */
 function liveMeta(run: Run): HTMLElement {
-  const where = `${run.runner}${run.job ? ` \u00b7 ${run.job}` : ''}${run.pod ? ` \u00b7 ${run.pod}` : ''}`
   const meta = el('span', 'run-meta')
-  meta.title = startedAt(run)
-  const tick = () => {
-    if (!meta.isConnected) { clearInterval(timer); return }
-    meta.textContent = `${where} \u00b7 ${when(run)}`
-  }
-  const timer = setInterval(tick, 1000)
-  tick()
+  meta.title = [startedAt(run), `on ${run.runner === 'local' ? 'this server' : 'the cluster'}`, run.job, run.pod].filter(Boolean).join(', ')
+  const say = () => { meta.textContent = when(run) }
+  say()
+  if (over(run)) return meta
+  // not on the page yet on the first turn: it stops once it has been there and gone
+  let seen = false
+  const timer = setInterval(() => {
+    if (meta.isConnected) seen = true
+    else if (seen) return clearInterval(timer)
+    say()
+  }, 1000)
   return meta
 }
 
@@ -156,6 +188,12 @@ export class RunsPanel {
 
   private o: RunsOpts
   private runs: Run[] = []
+  /** the run list could not be read: said on the panel, since "nothing has run" would be a guess */
+  private down: string | null = null
+  /** what the panel was last drawn from; an unchanged answer does not redraw it under the pointer */
+  private drawn = ''
+  /** off screen, a poll that was already in flight must not draw over whatever replaced this */
+  private on = false
   private live = new Set<string>()
   private timer = 0
   /** 0 = automatic (the runner's own plan), 1 = one Job, N = at most N blocks. */
@@ -169,16 +207,19 @@ export class RunsPanel {
 
   /** Poll the run list while this panel is on screen. A timer, for the same reason as the tail. */
   start() {
+    this.on = true
     void this.refresh()
     clearTimeout(this.timer)
     const loop = async () => {
       await this.refresh()
-      this.timer = window.setTimeout(loop, this.runs.some((r) => r.state === 'running' || r.state === 'queued') ? 4000 : 15000)
+      if (!this.on) return
+      this.timer = window.setTimeout(loop, this.runs.some((r) => !over(r)) ? 4000 : 15000)
     }
     this.timer = window.setTimeout(loop, 4000)
   }
 
   stop() {
+    this.on = false
     clearTimeout(this.timer)
     this.timer = 0
   }
@@ -186,8 +227,9 @@ export class RunsPanel {
   async refresh() {
     try {
       this.runs = (await api.runs()).runs
-    } catch {
-      /* the panel still renders; a backend that is down shows as an empty run list */
+      this.down = null
+    } catch (e) {
+      this.down = (e as Error).message
     }
     // A run that was live and is not any more changed something on the volume: a bake wrote a
     // site, a publish wrote the bucket's index. Tell the page so "baked" stops lying.
@@ -196,209 +238,198 @@ export class RunsPanel {
     for (const id of this.live) if (!nowLive.has(id)) finished = true
     this.live = nowLive
     if (finished) this.o.onFinished()
-    this.render()
+    if (this.on && this.drawn !== this.state()) this.render()
+  }
+
+  private state(): string {
+    const w = this.o.worlds().find((x) => x.slug === this.o.selected())
+    return JSON.stringify([this.runs.map((r) => [r.id, r.state]), this.down, w, this.bucket, this.blocks])
   }
 
   render() {
+    this.on = true
+    this.drawn = this.state()
     const host = this.o.host
-    host.replaceChildren()
+    // the sections a person opened stay open across a redraw
+    const open = new Set([...host.querySelectorAll('.group:not(.collapsed) > .group-head')].map((n) => n.textContent))
+    const scroll = host.scrollTop
     const slug = this.o.selected()
     const world = this.o.worlds().find((w) => w.slug === slug) ?? null
+    const parts: HTMLElement[] = []
+    if (this.down) parts.push(callout(`The list of runs could not be read. ${this.down}`, 'danger', button({ label: 'Try again', small: true, onClick: () => void this.refresh() })))
 
-    const where = group('Where it runs')
-    bodyOf(where).append(
-      readout('runner', this.runner),
-      this.runner === 'local'
-        ? note('Runs as a subprocess here.')
-        : note('Runs as a Kubernetes Job on the shared volume.'),
-    )
-    host.append(where)
-
-    const sel = group(world ? `Bake “${world.slug}”` : 'Bake')
-    const sb = bodyOf(sel)
-    if (!world) sb.append(empty('No world selected'))
-    else {
-      /*
-       * A WORLD FOUND FROM A BAKE HAS NO DEFINITION. The store materialises one for every bake it
-       * finds on the volume, so it has a slug and a bake and need not have a centre, a radius or a
-       * road list at all — `define.ts` says so about `radius_m` in as many words, and this panel
-       * called `.toFixed` on it anyway. Selecting an imported world in the Bake tab threw and took
-       * the whole panel with it, which is now much easier to reach: the editor comes back to the
-       * tab you were last in.
-       */
-      const num = (v: number | undefined, f: (n: number) => string) => (Number.isFinite(v) ? f(v as number) : '—')
-      // the shard choice belongs to a world, not to the panel: pick another and start back at automatic
-      if (this.blocksFor !== world.slug) { this.blocksFor = world.slug; this.blocks = 0 }
-      sb.append(
-        readout('centre', Number.isFinite(world.lat) && Number.isFinite(world.lon)
-          ? `${world.lat.toFixed(5)}, ${world.lon.toFixed(5)}`
-          : 'not defined — this world came from a bake'),
-        readout('radius', num(world.radius_m, (n) => `${n.toLocaleString()} m`)),
-        readout('roads', world.all_streets ? 'every drivable street' : `${world.roads?.length ?? 0} named`),
-        readout('primary', world.primary ?? '—'),
-        readout('baked', world.baked ? `${world.baked.fetched ?? 'yes'}${world.baked.seconds ? ` · ${world.baked.seconds} s` : ''}` : 'never'),
-      )
-      // `frame.kind` is the ONLY thing that says which metres a bake holds, and the absence of it
-      // is not evidence of either — it means this bake predates the stamp, which is exactly the
-      // case worth saying out loud rather than assuming into "enu".
-      const frame = world.baked?.frame
-      if (frame) {
-        sb.append(readout('frame', frame.kind ?? 'unstamped'))
-        if (frame.anchor && Number.isFinite(frame.anchor.lat)) sb.append(readout('anchor', `${frame.anchor.lat.toFixed(5)}, ${frame.anchor.lon.toFixed(5)}`))
-        if (frame.kind && frame.kind !== 'enu') {
-          sb.append(warn('Old UTM-relative frame — re-bake before authoring against it.'))
-        } else if (!frame.kind) {
-          sb.append(warn('No frame stamp — re-bake.'))
-        }
-      }
-      // sharding only bites on a runner that submits Jobs; a local subprocess ignores it
-      if (this.runner !== 'local' && this.shard.sideM > 0) sb.append(this.shardRow(world))
-      const acts = el('div', 'panel-actions')
-      acts.append(
-        button({
-          label: world.baked ? 'Re-bake' : 'Bake',
-          icon: 'play',
-          variant: 'primary',
-          onClick: async () => {
-            try {
-              const { run } = await api.bake(world.slug, this.bakeOpts(world))
-              toast(`${run.label} started`, 'ok')
-              await this.refresh()
-              void this.o.logs.open(run.id)
-            } catch (e) {
-              toast((e as Error).message, 'danger', 8000)
-            }
-          },
-        }),
-      )
-      if (world.baked) {
-        acts.append(
-          button({
-            label: 'Open in the viewer',
-            icon: 'globe-alt',
-            onClick: () => window.open(`/index.html${gameHash({ slug: world.slug })}`, '_blank'),
-          }),
-          button({
-            label: 'Open in the editor',
-            icon: 'pencil-square',
-            // the site editor's own hash, `#slug[:mode]` (editor/main.ts) — it never read `?site=`
-            onClick: () => window.open(`/editor.html#${encodeURIComponent(world.slug)}`, '_blank'),
-          }),
-          button({
-            label: 'Update climate and sky',
-            icon: 'arrow-path',
-            title: 'measure when the grass and trees here are green and how dark the nights are; no re-bake',
-            onClick: async () => {
-              try {
-                const { run } = await api.refresh(world.slug)
-                await this.refresh()
-                void this.o.logs.open(run.id)
-              } catch (e) {
-                toast((e as Error).message, 'danger', 8000)
-              }
-            },
-          }),
-        )
-      }
-      sb.append(acts)
-      if (world.baked) sb.append(note('Re-baking is quicker: the sources are cached.'))
-    }
-    host.append(sel)
-    // kept as it is between renders: this panel redraws every few seconds, and a half-typed key would go with it
-    if (!this.logos) { this.logos = el('div', 'settings-section'); buildSettingsGroup(this.logos, 'logos') }
-    host.append(this.logos)
-
-    /* publish */
-    const pub = group('Publish')
-    const pb = bodyOf(pub)
-    if (!this.bucket) {
-      pb.append(
-        empty('No bucket configured'),
-        note('Set a bucket to publish baked worlds.'),
-      )
+    if (!world) {
+      parts.push(emptyState({ icon: 'map', title: 'No world chosen', text: 'Choose one in the bar above, or draw a new one.', actions: [button({ label: 'Draw a new world', icon: 'plus', variant: 'primary', onClick: () => this.o.onDefine() })] }))
     } else {
-      pb.append(readout('bucket', `${this.bucket.bucket}/${this.bucket.prefix}`), readout('endpoint', this.bucket.endpoint))
+      parts.push(this.bakeCard(world), ...this.bakeWarnings(world), this.details(world))
+      if (world.baked) parts.push(downloadBakeGroup({ selected: () => world.slug, worlds: () => this.o.worlds(), reload: () => this.o.refreshWorlds() }), this.publishGroup(world))
+    }
+    // kept as it is between renders: a half-typed key would go with it
+    if (!this.logos) { this.logos = el('div', 'settings-section'); buildSettingsGroup(this.logos, 'logos') }
+    const signs = group('Shop signs', { collapsed: true, note: 'Real logos on shops, for worlds baked from now on.' })
+    signs.classList.add('signs')
+    bodyOf(signs).append(this.logos)
+    parts.push(signs, this.history())
+
+    host.replaceChildren(...parts)
+    for (const h of host.querySelectorAll<HTMLElement>('.group.collapsed > .group-head')) if (open.has(h.textContent)) h.click()
+    host.scrollTop = scroll
+  }
+
+  /** The world, what state it is in, and the one thing to do next. */
+  private bakeCard(world: World): HTMLElement {
+    const card = el('div', 'card world-card')
+    const head = el('div', 'world-card-head')
+    head.append(el('span', 'card-title', worldName(world)), worldBadge(world))
+    const mine = this.runs.filter((r) => r.slug === world.slug && (r.kind === 'bake' || r.kind === 'refresh'))
+    const live = mine.find((r) => !over(r))
+    const last = mine[0]
+    card.append(head)
+
+    if (live) {
+      const line = el('div', 'run-live')
+      line.append(chip(live.state), el('span', 'list-main', live.kind === 'bake' ? 'Baking' : 'Updating climate and sky'), liveMeta(live))
+      card.append(line, progress(null, 'Baking'), el('p', 'card-note', 'It runs on the server. You can close this page and come back.'))
       const acts = el('div', 'panel-actions')
       acts.append(
-        button({
-          label: world?.baked ? `Publish ${world.slug}` : 'Publish everything baked',
-          icon: 'cloud-arrow-up',
-          variant: 'primary',
-          onClick: async () => {
-            try {
-              const { run } = await api.publish(world?.baked ? world.slug : 'all')
-              toast(`${run.label} started`, 'ok')
-              await this.refresh()
-              void this.o.logs.open(run.id)
-            } catch (e) {
-              toast((e as Error).message, 'danger', 8000)
-            }
-          },
-        }),
-        button({
-          label: 'Dry run',
-          icon: 'beaker',
-          title: 'list what would be uploaded without uploading it',
-          onClick: async () => {
-            try {
-              const { run } = await api.publish(world?.baked ? world.slug : 'all', { dryRun: true })
-              void this.o.logs.open(run.id)
-            } catch (e) {
-              toast((e as Error).message, 'danger', 8000)
-            }
-          },
-        }),
+        button({ label: 'Watch the log', icon: 'queue-list', onClick: () => void this.o.logs.open(live.id) }),
+        button({ label: 'Stop', icon: 'stop', variant: 'ghost', onClick: () => void stopRun(live).then((ok) => { if (ok) void this.refresh() }) }),
       )
-      pb.append(acts)
-      pb.append(note('Unchanged files are skipped.'))
+      card.append(acts)
+      return card
     }
-    host.append(pub)
 
-    /* Download only. IMPORTING a baked world is part of making one, so it lives on the world
-       form beside "draw an area" rather than here under a heading called "move" — which is what
-       it was, and read as a third thing you might do to a world you already had. */
-    host.append(downloadBakeGroup({
-      selected: () => world?.slug ?? null,
-      worlds: () => this.o.worlds(),
-      reload: () => this.o.refreshWorlds(),
+    const b = world.baked
+    card.append(el('p', 'card-note', b
+      ? `Baked ${b.fetched ? day(b.fetched) : 'at an unknown date'}${b.seconds ? `, in ${elapsed(b.seconds)}` : ''}. ${world.source === 'bake-only' ? 'It came here already baked, without its area, so it cannot be baked again.' : 'Bake it again after you change its area. The second time is quicker, because the source data is kept.'}`
+      : 'Baking collects the terrain, imagery and roads inside the area and builds the world from them. A small one takes minutes, a big one hours.'))
+    if (last?.state === 'failed') {
+      card.append(callout(`The last ${last.kind === 'bake' ? 'bake' : 'update'} failed after ${when(last)}.`, 'danger', button({ label: 'See why', small: true, onClick: () => void this.o.logs.open(last.id) })))
+    }
+    const acts = el('div', 'panel-actions')
+    if (b) {
+      acts.append(
+        button({ label: 'Drive it', icon: 'play', variant: 'primary', onClick: () => window.open(`/index.html${gameHash({ slug: world.slug })}`, '_blank') }),
+        button({ label: 'Edit what is in it', icon: 'cube', onClick: () => this.o.onPlace() }),
+      )
+    }
+    // it came as a bake and nothing else: there is no area on file to bake
+    if (world.source !== 'bake-only') acts.append(button({
+      label: b ? 'Bake again' : 'Bake this world',
+      icon: b ? 'arrow-path' : 'play',
+      variant: b ? 'default' : 'primary',
+      onClick: () => void this.begin(() => api.bake(world.slug, this.bakeOpts(world))),
     }))
-
-    /* history */
-    const hist = group('Runs')
-    const hb = bodyOf(hist)
-    const finished = this.runs.filter((r) => r.state === 'done' || r.state === 'failed')
-    if (finished.length) {
-      const acts = el('div', 'panel-actions')
+    if (b) {
       acts.append(button({
-        label: 'Clear history',
-        icon: 'trash',
+        label: 'Update climate and sky',
+        icon: 'sun',
         variant: 'ghost',
-        title: 'remove every finished run. one that is still going stays',
-        onClick: () => void this.clearHistory(),
+        title: 'Measure again when the grass and trees are green and how dark the nights are. No bake needed.',
+        onClick: () => void this.begin(() => api.refresh(world.slug)),
       }))
-      hb.append(acts)
     }
-    if (!this.runs.length) hb.append(empty('Nothing has run yet'))
+    card.append(acts)
+    return card
+  }
+
+  /** Start a run and show its log. */
+  private async begin(start: () => Promise<{ run: Run }>) {
+    try {
+      const { run } = await start()
+      await this.refresh()
+      void this.o.logs.open(run.id)
+    } catch (e) {
+      toast(`Not started: ${(e as Error).message}`, 'danger', 10000)
+    }
+  }
+
+  /**
+   * `frame.kind` is the ONLY thing that says which metres a bake holds, and the absence of it is
+   * not evidence of either: it means this bake predates the stamp, which is worth saying out loud.
+   */
+  private bakeWarnings(world: World): HTMLElement[] {
+    const frame = world.baked?.frame
+    if (!frame || frame.kind === 'enu') return []
+    return [callout(frame.kind
+      ? 'This bake uses an old way of measuring. Bake it again before you place anything in it.'
+      : 'This bake is too old to say how it was measured. Bake it again before you place anything in it.', 'warn')]
+  }
+
+  /*
+   * A WORLD FOUND FROM A BAKE HAS NO DEFINITION. The store makes one up for every bake it finds on
+   * the volume, so it has a slug and a bake and need not have a centre, a radius or a road list.
+   */
+  private details(world: World): HTMLElement {
+    const g = group('Details', { collapsed: true })
+    const b = bodyOf(g)
+    const placed = Number.isFinite(world.lat) && Number.isFinite(world.lon)
+    const n = world.roads?.length || world.refs?.length || 0
+    b.append(
+      readout('Size', worldSize(world) || 'Unknown', false),
+      readout('Centre', placed ? `${world.lat.toFixed(5)}, ${world.lon.toFixed(5)}` : 'Unknown'),
+      readout('Roads', world.all_streets ? 'Every street' : n ? `${n} chosen` : 'Unknown', false),
+      readout('Main road', world.primary ?? 'None', false),
+      readout('Runs on', this.runner === 'local' ? 'This server' : 'The cluster', false),
+    )
+    const anchor = world.baked?.frame?.anchor
+    if (anchor && Number.isFinite(anchor.lat)) b.append(readout('Measured from', `${anchor.lat.toFixed(5)}, ${anchor.lon.toFixed(5)}`))
+    // sharding only bites on a runner that submits Jobs; a local subprocess ignores it
+    if (this.blocksFor !== world.slug) { this.blocksFor = world.slug; this.blocks = 0 }
+    if (this.runner !== 'local' && this.shard.sideM > 0) b.append(this.shardRow(world))
+    return g
+  }
+
+  private publishGroup(world: World): HTMLElement {
+    const g = group('Upload to storage', { collapsed: true, note: 'Copies the baked files to a storage bucket. To put a playable game on the web, use Deploy.' })
+    const b = bodyOf(g)
+    if (!this.bucket) {
+      b.append(callout('No bucket is set up. Add one in Settings, under Services.', 'info'))
+      return g
+    }
+    const to = `${this.bucket.bucket}/${this.bucket.prefix}`
+    b.append(readout('Bucket', to), readout('Server', this.bucket.endpoint))
+    const acts = el('div', 'panel-actions')
+    acts.append(
+      button({
+        label: 'Upload',
+        icon: 'cloud-arrow-up',
+        onClick: async () => {
+          if (!(await confirm({ title: `Upload ${worldName(world)}?`, message: `Its files go to ${to}. Anyone who can read that bucket can read them. Files that have not changed are skipped.`, ok: 'Upload', icon: 'cloud-arrow-up' }))) return
+          void this.begin(() => api.publish(world.slug))
+        },
+      }),
+      button({ label: 'List what would go', variant: 'ghost', onClick: () => void this.begin(() => api.publish(world.slug, { dryRun: true })) }),
+    )
+    b.append(acts)
+    return g
+  }
+
+  private history(): HTMLElement {
+    const clear = button({ label: 'Clear', variant: 'ghost', small: true, title: 'Remove every finished run from this list', onClick: () => void this.clearHistory() })
+    const g = group('Recent runs', { actions: this.runs.some(over) ? [clear] : [] })
+    const b = bodyOf(g)
+    if (!this.runs.length) b.append(el('p', 'panel-hint', this.down ? 'Unknown' : 'Nothing has run yet.'))
+    const rows = el('div', 'run-list')
     for (const r of this.runs.slice(0, 20)) {
       const row = el('div', 'run-row')
-      const open = el('button', 'run-open')
+      const open = el('button', 'list-row')
       open.type = 'button'
-      const meta = el('span', 'run-meta', when(r))
-      meta.title = startedAt(r)
-      open.append(chip(r.state), el('span', 'run-title', r.label), meta)
+      open.title = 'Open its log'
+      const main = el('span', 'list-main')
+      const sub = el('span', 'list-sub')
+      if (over(r)) sub.textContent = `${ago(r.started)} · took ${when(r)}`
+      else sub.append(liveMeta(r))
+      sub.title = startedAt(r)
+      main.append(el('span', 'list-title', runTitle(r, this.o.worlds())), sub)
+      open.append(main, chip(r.state))
       open.onclick = () => void this.o.logs.open(r.id)
       row.append(open)
-      if (r.state === 'done' || r.state === 'failed') {
-        row.append(button({
-          icon: 'x-mark',
-          variant: 'ghost',
-          title: 'Remove from history',
-          onClick: () => void this.drop(r),
-        }))
-      }
-      hb.append(row)
+      if (over(r)) row.append(button({ icon: 'x-mark', variant: 'ghost', small: true, title: 'Remove from this list', onClick: () => void this.drop(r) }))
+      rows.append(row)
     }
-    host.append(hist)
+    b.append(rows)
+    return g
   }
 
   /**
@@ -417,29 +448,29 @@ export class RunsPanel {
     const km = plan ? Math.max(1, Math.round(plan.sideM / 1000)) : 0
     const what =
       this.blocks === 1
-        ? 'one Job (you chose)'
+        ? 'One piece (your choice)'
         : this.blocks >= 2
-          ? `up to ${this.blocks} blocks (you chose)`
+          ? `Up to ${this.blocks} pieces (your choice)`
           : auto && plan
-            ? `automatic — ${plan.count} block${plan.count === 1 ? '' : 's'} of ≤ ${km} km`
-            : 'one Job — below the shard threshold'
+            ? `${plan.count} piece${plan.count === 1 ? '' : 's'}, up to ${km} km each`
+            : 'One piece'
     const wrap = el('div', 'run-shard')
-    wrap.append(readout('sharding', what))
+    wrap.append(readout('Baked in', what, false))
     wrap.append(
       select({
-        label: 'blocks',
+        label: 'Split into',
         value: String(this.blocks),
         options: [
           { value: '0', label: auto && plan ? `Automatic (${plan.count})` : 'Automatic' },
-          { value: '1', label: 'One Job' },
+          { value: '1', label: 'One piece' },
           { value: '4', label: '4' },
           { value: '9', label: '9' },
           { value: '16', label: '16' },
           { value: '36', label: '36' },
         ],
         note: auto
-          ? 'fewer, bigger blocks use more memory per Job; more, smaller blocks fan out wider'
-          : 'small enough for one Job unless you ask for blocks',
+          ? 'Fewer pieces need more memory each. More pieces bake side by side.'
+          : 'Small enough to bake in one go.',
         onChange: (v) => { this.blocks = Number(v); this.render() },
       }),
     )
@@ -467,12 +498,12 @@ export class RunsPanel {
   }
 
   private async clearHistory() {
-    const live = this.runs.filter((r) => r.state !== 'done' && r.state !== 'failed').length
+    const live = this.runs.filter((r) => !over(r)).length
     const ok = await confirm({
-      title: 'Clear run history',
+      title: 'Clear the list of runs?',
       message: live
-        ? `Remove every finished run from this history? ${live} still running will stay.`
-        : 'Remove every finished run from this history?',
+        ? `Every finished run and its log is removed. ${live} still going will stay.`
+        : 'Every finished run and its log is removed. The worlds stay.',
       ok: 'Clear',
       danger: true,
       icon: 'trash',
@@ -488,12 +519,6 @@ export class RunsPanel {
       toast((e as Error).message, 'danger', 6000)
     }
   }
-}
-
-function chip(state: Run['state']): HTMLElement {
-  const s = el('span', `state-chip ${STATE_KIND[state]}`)
-  s.append(icon(state === 'running' ? 'bolt' : state === 'done' ? 'check' : state === 'failed' ? 'exclamation-triangle' : 'clock', 13), el('span', '', state))
-  return s
 }
 
 /**
@@ -529,14 +554,18 @@ function startedAt(r: Run): string {
   return `started ${d.toLocaleTimeString()} on ${d.toLocaleDateString()}`
 }
 
-function note(text: string): HTMLElement {
-  const p = el('p', 'panel-hint')
-  p.append(icon('information-circle', 14), el('span', '', text))
-  return p
+/** "today", "yesterday", or the date. */
+function day(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000)
+  return days === 0 ? 'today' : days === 1 ? 'yesterday' : `on ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`
 }
 
-function warn(text: string): HTMLElement {
-  const p = el('p', 'panel-hint warn')
-  p.append(icon('exclamation-triangle', 14), el('span', '', text))
-  return p
+function ago(iso: string): string {
+  const s = (Date.now() - Date.parse(iso)) / 1000
+  if (s < 90) return 'just now'
+  if (s < 3600) return `${Math.round(s / 60)} min ago`
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`
+  return day(iso).replace(/^on /, '')
 }

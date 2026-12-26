@@ -140,6 +140,8 @@ export interface Preview {
   primary: string | null
   warnings: string[]
   cache: 'hit' | 'miss'
+  /** the map servers did not answer, so the roads inside are unknown and not zero: why */
+  uncounted?: string
 }
 
 /** One Geofabrik extract a build's job will download (services/worldeditor/osmbuild.mjs). */

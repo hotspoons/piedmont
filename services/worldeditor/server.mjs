@@ -956,12 +956,14 @@ async function api(req, res, seg, q) {
     if (req.method === 'POST') {
       const body = await readJson(req)
       if (!Number.isFinite(body.lat) || !Number.isFinite(body.lon)) return json(res, 400, { error: 'lat and lon are required' })
+      if (body.id !== undefined && !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(String(body.id))) return json(res, 400, { error: 'an id is letters, digits, - and _' })
       const id = body.id ?? `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
       return json(res, 201, { place: await store.putPlace({ ...body, id }) })
     }
   }
   if (seg[0] === 'places' && seg.length === 2) {
     const id = seg[1]
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id)) return json(res, 400, { error: 'an id is letters, digits, - and _' })
     if (req.method === 'GET') {
       const p = await store.getPlace(id)
       return p ? json(res, 200, { place: p }) : json(res, 404, { error: `no place ${id}` })
@@ -1567,9 +1569,11 @@ async function api(req, res, seg, q) {
       ],
       0,
     )
-    const { ways, cache } = await overpass.drivable(bbox)
+    // Map servers that do not answer cost the road count and nothing else: the area is still an
+    // area, and a person must be able to save the shape they just drew.
+    const { ways, cache, failed } = await overpass.drivable(bbox).catch((e) => ({ ways: [], cache: 'miss', failed: String(e?.message ?? e) }))
     const selection = worlds.selectWays(ways, { centre: circle, radius_m: circle.radius_m, boundary: ring })
-    return json(res, 200, { circle, bbox, selection, primary: worlds.suggestPrimary(selection), cache, warnings: v.warnings })
+    return json(res, 200, { circle, bbox, selection, primary: worlds.suggestPrimary(selection), cache, warnings: v.warnings, ...(failed ? { uncounted: failed } : {}) })
   }
   if (seg[0] === 'worlds' && seg.length === 2) {
     const slug = seg[1]

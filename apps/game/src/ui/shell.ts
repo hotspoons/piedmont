@@ -945,6 +945,35 @@ export function contextMenu(at: { x: number; y: number }, items: (MenuItem | 'se
   addEventListener('wheel', close, true)
 }
 
+/** Close whatever menu or panel is hanging open. */
+export const closePopover = () => openMenu?.()
+
+/**
+ * Hang a panel under a button: placed on screen, closed by a click elsewhere or a resize. Returns
+ * the function that closes it. What is in it, and its keys, are the caller's.
+ */
+export function placePopover(root: HTMLElement, anchor: HTMLElement): () => void {
+  openMenu?.()
+  const close = () => {
+    openMenu = null
+    removeEventListener('pointerdown', away, true)
+    removeEventListener('resize', close)
+    anchor.setAttribute('aria-expanded', 'false')
+    root.remove()
+  }
+  // a press on the button is the button's own: it closes the panel it opened
+  const away = (e: PointerEvent) => { if (!root.contains(e.target as Node) && !anchor.contains(e.target as Node)) close() }
+  const r = anchor.getBoundingClientRect()
+  root.style.left = `${Math.max(8, r.left)}px`
+  root.style.top = `${r.bottom + 6}px`
+  document.body.append(root)
+  anchor.setAttribute('aria-expanded', 'true')
+  openMenu = () => { close(); anchor.focus?.() }
+  addEventListener('pointerdown', away, true)
+  addEventListener('resize', close)
+  return close
+}
+
 /* ------------------------------------------------------------------------------------------- */
 
 export interface Command {

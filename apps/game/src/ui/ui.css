@@ -221,6 +221,8 @@ body.game-mode .dialog.dock-left, body.game-mode .dialog.dock-right { top: 0; }
 .dialog-head > .icon { color: var(--ink-3); margin-right: var(--s1); }
 
 .dialog-body { flex: 1; overflow-y: auto; min-height: 0; }
+/* a body of loose parts; tabs and panes bring their own padding */
+.dialog-body.pad { display: grid; gap: var(--s3); align-content: start; padding: var(--s4); }
 .dialog-body > .field, .dialog-body > .dialog-message { margin: var(--s4); }
 .dialog-body > .field-error { margin: calc(var(--s3) * -1) var(--s4) var(--s4); }
 .dialog-foot {
@@ -450,6 +452,8 @@ input.range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--bg
 .readout { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s4); min-height: 26px; padding: 3px 0; }
 /* the label keeps its word; the value takes what is left and wraps inside it */
 .readout > .field-label { flex: 0 0 auto; white-space: nowrap; color: var(--ink-3); }
+/* words are set as words; only a value marked mono is a number to read in a column */
+.readout > .field-value:not(.mono) { font-family: var(--font-body); }
 .readout > .field-value { flex: 1 1 auto; min-width: 0; text-align: right; overflow-wrap: break-word; }
 
 /* ---- cards, lists, states ------------------------------------------------------------------ */

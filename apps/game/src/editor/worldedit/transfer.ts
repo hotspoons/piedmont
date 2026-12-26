@@ -21,8 +21,9 @@
 // page had ever called them, which is a feature that exists only for whoever reads the source.
 
 import { api, type World } from './api'
-import { bodyOf, empty, group, readout, toggle } from '../../ui/controls'
+import { bodyOf, empty, group, progress, toggle } from '../../ui/controls'
 import { button, confirm, el, toast } from '../../ui/shell'
+import { icon } from '../../ui/icons'
 
 /** Ask for a file without keeping an `<input>` in the DOM for the rest of the session. */
 function pickFile(accept: string): Promise<File | null> {
@@ -56,8 +57,8 @@ function importSummary(r: { imported: string[]; levels: string[]; skipped: { slu
   const bits: string[] = []
   if (r.imported.length) bits.push(`${r.imported.length} world${r.imported.length === 1 ? '' : 's'}`)
   if (r.levels.length) bits.push(`${r.levels.length} level${r.levels.length === 1 ? '' : 's'}`)
-  if (!bits.length) return r.skipped.length ? `nothing imported — ${r.skipped[0].why}` : 'nothing in that file'
-  return `imported ${bits.join(' and ')}${r.skipped.length ? `, skipped ${r.skipped.length}` : ''}`
+  if (!bits.length) return r.skipped.length ? `Nothing imported: ${r.skipped[0].why}` : 'There is nothing to import in that file'
+  return `Imported ${bits.join(' and ')}${r.skipped.length ? `, skipped ${r.skipped.length}` : ''}`
 }
 
 export interface TransferOpts {
@@ -77,15 +78,18 @@ export interface TransferOpts {
  */
 export function worldMenuTransfer(o: TransferOpts, close: () => void): HTMLElement[] {
   const rows: HTMLElement[] = []
-  const row = (label: string, note: string, onClick: () => void) => {
-    const b = el('button', 'world-row transfer')
-    b.append(el('span', 'world-slug', label), el('span', 'world-meta', note))
+  const row = (label: string, note: string, onClick: () => void, pic: 'arrow-up-tray' | 'arrow-down-tray' = 'arrow-down-tray') => {
+    const b = el('button', 'list-row transfer')
+    b.type = 'button'
+    const main = el('span', 'list-main')
+    main.append(el('span', 'list-title', label), el('span', 'list-sub', note))
+    b.append(icon(pic, 16), main)
     b.onclick = () => { close(); onClick() }
     rows.push(b)
     return b
   }
 
-  row('Import a world…', 'a .piedmont.json bundle', async () => {
+  row('Import a world file…', 'A .piedmont.json file: the area and its levels, not the bake', async () => {
     const file = await pickFile('.json,application/json')
     if (!file) return
     let bundle: unknown
@@ -94,7 +98,7 @@ export function worldMenuTransfer(o: TransferOpts, close: () => void): HTMLEleme
     } catch (e) {
       // A person will hand this a zip sooner or later, because both things are called "a world".
       toast(file.name.endsWith('.zip')
-        ? 'that is a baked world — upload it under Bake, not here'
+        ? 'That is a baked world. Choose New world, then "Bring in a baked world".'
         : `${file.name} is not JSON: ${(e as Error).message}`, 'warn', 6000)
       return
     }
@@ -114,16 +118,16 @@ export function worldMenuTransfer(o: TransferOpts, close: () => void): HTMLEleme
       toast(importSummary(r), r.imported.length || r.levels.length ? 'ok' : 'warn', 6000)
       await o.reload()
     } catch (e) {
-      toast(`import failed: ${(e as Error).message}`, 'danger', 8000)
+      toast(`Import failed: ${(e as Error).message}`, 'danger', 8000)
     }
-  })
+  }, 'arrow-up-tray')
 
   const slug = o.selected()
   if (slug) {
-    row(`Export ${slug}`, 'definition and its levels', () => download(api.exportWorldsUrl([slug])))
+    row(`Export ${slug}`, 'Its area and its levels, as one file', () => download(api.exportWorldsUrl([slug])))
   }
   const n = o.worlds().length
-  if (n > 1) row('Export everything', `${n} worlds`, () => download(api.exportWorldsUrl()))
+  if (n > 1) row('Export all worlds', `${n} worlds in one file`, () => download(api.exportWorldsUrl()))
   return rows
 }
 
@@ -136,7 +140,7 @@ export function worldMenuTransfer(o: TransferOpts, close: () => void): HTMLEleme
  * the previous form as an import step, not move, this is confusing").
  */
 export function downloadBakeGroup(o: TransferOpts): HTMLElement {
-  const g = group('Download')
+  const g = group('Download', { collapsed: true, note: 'The baked world as a .zip, to keep or to open in another editor.' })
   const body = bodyOf(g)
   const slug = o.selected()
   const world = o.worlds().find((w) => w.slug === slug)
@@ -148,9 +152,9 @@ export function downloadBakeGroup(o: TransferOpts): HTMLElement {
 
   let webOnly = true
   body.append(toggle({
-    label: 'viewer files only',
+    label: 'Only what the game needs',
     value: webOnly,
-    note: 'Without the source rasters. Much smaller.',
+    note: 'Leaves out the source terrain and imagery. Much smaller.',
     onChange: (v) => { webOnly = v },
   }))
   const bar = el('div', 'panel-actions')
@@ -170,21 +174,29 @@ export function downloadBakeGroup(o: TransferOpts): HTMLElement {
  * and asking would let the two disagree.
  */
 export function importBakeGroup(o: TransferOpts): HTMLElement {
-  const g = group('Or import one', { note: 'A baked world as a .zip — no bake needed.' })
+  const g = group('Bring in a baked world', { collapsed: true, note: 'A .zip from another editor. There is nothing to draw and nothing to bake.' })
   const body = bodyOf(g)
-  const progress = readout('upload', 'idle')
-  const setProgress = (t: string) => { progress.querySelector('.field-value')!.textContent = t }
+  const line = el('p', 'panel-hint')
+  const bar2 = progress(null, 'Upload')
+  const live = el('div', 'upload-live')
+  live.hidden = true
+  live.append(bar2, line)
   const mb = (n: number) => `${(n / 2 ** 20).toFixed(1)} MiB`
+  const setProgress = (sent: number, total: number) => {
+    live.hidden = false
+    bar2.set(total ? sent / total : null)
+    line.textContent = sent >= total ? 'Uploaded. Unpacking on the server…' : `${mb(sent)} of ${mb(total)}`
+  }
 
   const send = async (file: File, replace: boolean) => {
-    const r = await api.importSite(file, replace, (sent, total) => setProgress(`${mb(sent)} of ${mb(total)}`))
+    const r = await api.importSite(file, replace, setProgress)
     toast(`${r.site}: ${r.files} files, ${mb(r.bytes)}`, 'ok', 6000)
     await o.reload()
   }
 
   const bar = el('div', 'panel-actions')
   bar.append(button({
-    label: 'Import a baked world…',
+    label: 'Choose a .zip…',
     icon: 'arrow-up-tray',
     onClick: async () => {
       const file = await pickFile('.zip,application/zip')
@@ -204,10 +216,10 @@ export function importBakeGroup(o: TransferOpts): HTMLElement {
           toast(`Import failed: ${message}`, 'danger', 9000)
         }
       } finally {
-        setProgress('idle')
+        live.hidden = true
       }
     },
   }))
-  body.append(bar, progress)
+  body.append(bar, live)
   return g
 }

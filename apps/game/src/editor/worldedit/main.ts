@@ -15,13 +15,14 @@
 import { fixturesExtension } from '../library/fixtures'
 import { buildingsExtension } from '../library/buildingclasses'
 import { loadFixtures, saveFixtures } from '../../game/world/fixtures'
-import { Dialog, Drawer, Tabs, button, el, installShellKeys, status, clearStatus, toast, typing } from '../../ui/shell'
-import { empty, segmented, select } from '../../ui/controls'
+import { Dialog, Tabs, button, commandPalette, confirm, dialogOpen, el, installShellKeys, toast, typing, type Command } from '../../ui/shell'
+import { badge, bodyOf, callout, emptyState, group, progress, readout, select } from '../../ui/controls'
 import { icon, type IconName } from '../../ui/icons'
 import { AssetCatalog } from '../library/assets'
 import { api, type Config, type Way, type World } from './api'
 import { MapView, type LonLat } from './map'
-import { DefinePanel, zoomFor } from './define'
+import { DefinePanel, deleteGroup, zoomFor } from './define'
+import { SCREENS, buildRail, openWorldPicker, worldBadge, worldName, worldSize, type Mode } from './frame'
 import { LogView, RunsPanel } from './runs'
 import { StagePanel } from './stage'
 import { ProgramPanel } from '../program/programpanel'
@@ -77,8 +78,8 @@ import { format as gameHash } from '../../url'
 // the settings panel"). It never was a place you build a world; it is a client of this editor, and
 // it lives in Settings → Agent now, where its connection and MCP settings already pointed. A
 // `?mode=agent` link opens that tab.
-const MODES = ['world', 'place', 'stage', 'assets', 'program', 'shell', 'splats', 'deploy'] as const
-type Mode = (typeof MODES)[number]
+// WHICH ONES, and in what order, is `SCREENS` in frame.ts: the rail, the number keys and this agree.
+const MODES: readonly Mode[] = SCREENS.map((s) => s.mode)
 
 /** The stages of making a world, in the order you do them. */
 const STEPS = ['explore', 'define', 'bake'] as const
@@ -105,6 +106,27 @@ async function siteEditorFor(slug: string): Promise<SiteEditor> {
 
 const canvas = document.getElementById('map') as HTMLCanvasElement
 const inspector = document.getElementById('panel') as HTMLElement
+/**
+ * A side panel for each screen that has one. They used to share `#panel`, so an upload finishing on
+ * Captures or a check finishing on Program drew itself over whichever form was open by then.
+ */
+const sides = new Map<Mode, HTMLElement>([['world', inspector], ['place', inspector]])
+function side(m: Mode): HTMLElement {
+  let n = sides.get(m)
+  if (!n) {
+    n = el('div', 'inspector-body')
+    n.dataset.side = m
+    n.hidden = true
+    inspector.after(n)
+    sides.set(m, n)
+  }
+  return n
+}
+function showSide(m: Mode) {
+  const shown = side(m)
+  for (const n of new Set(sides.values())) n.hidden = n !== shown
+}
+
 // the panel is draggable by its left edge and remembers the width (ui/dockwidth.ts); the map
 // sizes itself from the same custom property, so there is nothing to keep in step
 const aside = inspector.closest('aside') as HTMLElement | null
@@ -118,7 +140,7 @@ if (aside) dockWidth(aside)
  * should not offer it either.
  */
 const stagePanel = new StagePanel({
-  host: inspector,
+  host: side('stage'),
   bakedWorlds: () => worlds.filter((w) => w.baked).map((w) => w.slug),
   play: (level) => {
     // the viewer, on that world, with the level applied — `#world?level=id` (url.ts). `/index.html`
@@ -130,7 +152,7 @@ const stagePanel = new StagePanel({
 })
 
 /** Footage in, a captured world out: uploads, then the training run (splats.ts). */
-const splatsPanel = new SplatsPanel({ host: inspector, worlds: () => worlds.filter((w) => w.baked).map((w) => w.slug) })
+const splatsPanel = new SplatsPanel({ host: side('splats'), worlds: () => worlds.filter((w) => w.baked).map((w) => w.slug) })
 const readoutEl = document.getElementById('readout') as HTMLElement
 
 let config: Config | null = null
@@ -212,7 +234,7 @@ async function worldBuilds(world: string): Promise<LevelBuild[]> {
 
 const programPanel = new ProgramPanel({
   host: pane('program'),
-  reportHost: inspector,
+  reportHost: side('program'),
   list: () => api.programs(),
   load: async (id) => (await api.program(id).catch(() => null))?.source ?? null,
   save: async (id, source) => { await api.saveProgram(id, source) },
@@ -268,7 +290,7 @@ const programPanel = new ProgramPanel({
  */
 const shellPanel = new ShellPanel({
   host: pane('shell'),
-  sidebarHost: inspector,
+  sidebarHost: side('shell'),
   docs: async () => {
     const [w, l, p] = await Promise.all([
       api.worlds().then((r) => r.worlds).catch(() => []),
@@ -348,7 +370,7 @@ const bridge = new AgentBridge({
   onDocuments: (docs) => {
     void shellPanel.refresh(docs)
     if (docs.some((d) => d.startsWith('programs/')) && mode === 'program') void programPanel.render()
-    if (docs.some((d) => d.startsWith('worlds/'))) { void refreshWorlds(); renderPanel() }
+    if (docs.some((d) => d.startsWith('worlds/'))) void refreshWorlds().then(worldsMoved)
     if (docs.some((d) => d.startsWith('levels/'))) void stagePanel.load()
   },
   token: () => mcpToken,
@@ -442,7 +464,10 @@ const map = new MapView({
  */
 let planReq: AbortController | null = null
 let loading = 0
+/** why the map could not load what belongs on screen, in the service's words */
 let roadsOff: string | null = null
+/** too far out for any layer: not a fault, but worth saying */
+let farOut = false
 /** What the last tile fetch did, for the Explore panel to report. */
 let lastRoads: { count: number; cache: string; upstream: string | null; layer: string } | null = null
 /** Tiles already held or in flight, so a re-plan after a small pan asks for nothing new. */
@@ -482,15 +507,18 @@ function pruneTiles(bbox: Box) {
 
 /** The basemap: fetched once, then local for ever. Borders and world cities. */
 let basemapDone = false
+let basemapNote: string | null = null
 async function ensureBasemap() {
   if (basemapDone) return
   basemapDone = true
   const [borders, cities] = await Promise.allSettled([api.borders(), api.cities()])
   if (borders.status === 'fulfilled') {
-    map.borders = borders.value.features
-    if (!borders.value.features.length && borders.value.note) toast(borders.value.note, 'warn', 6000)
+    map.borders = borders.value.features ?? []
+    // said in the panel, where it can be read again, and only where outlines would be the picture
+    basemapNote = map.borders.length ? null : (borders.value.note ?? null)
   }
-  if (cities.status === 'fulfilled') map.worldCities = cities.value.cities
+  // a service with the basemap turned off answers with a note and no list
+  if (cities.status === 'fulfilled') map.worldCities = cities.value.cities ?? []
   map.draw()
 }
 
@@ -510,7 +538,8 @@ async function loadLayers(bbox: Box, zoom: number) {
     }
     return
   }
-  roadsOff = plan.length ? null : 'nothing to fetch at this zoom — the country outlines and world cities are the whole picture out here'
+  roadsOff = null
+  farOut = !plan.length
   // Always, even when the plan is empty: at world zoom nothing loads, and without this the panel
   // kept whatever numbers it had when the last tile landed — it read "zoom 15" over Europe.
   if (at('explore')) renderExplore()
@@ -618,7 +647,7 @@ async function loadRoads(bbox: Box, zoom: number) {
 
 const logs = new LogView()
 /** a world (or several) to Cloudflare: R2 for the data, a Worker for the app (deploy.ts) */
-const deployPanel = new DeployPanel({ host: inspector, logs })
+const deployPanel = new DeployPanel({ host: side('deploy'), logs })
 /**
  * THE ASSET LIBRARY IS A TAB, not a dialog over the map.
  *
@@ -665,9 +694,10 @@ const define = new DefinePanel({
   onSaved: async (w) => {
     selected = w.slug
     await refreshWorlds()
+    setMode('world')
     setStep('bake')
   },
-  onDirty: (d) => setDirty(d, 'boundary'),
+  onDirty: (d) => setDirty(d, 'area'),
   worlds: () => worlds,
   selected: () => selected,
   onImported: async () => {
@@ -675,20 +705,51 @@ const define = new DefinePanel({
     renderWorldSelect()
     renderPanel()
   },
-  onDeleted: async (slug) => {
-    if (selected === slug) selected = null
-    define.fresh()
-    await refreshWorlds()
-    renderWorldSelect()
-    renderPanel()
-  },
+  onDeleted: worldDeleted,
 })
 
-/** One unsaved mark for the whole bar, naming what is unsaved — two panels can both be editing. */
+/** One unsaved mark for the whole bar, naming what is unsaved: two panels can both be editing. */
+const unsaved = new Set<string>()
 function setDirty(d: boolean, what = 'changes') {
-  dirty = d
-  dirtyEl.classList.toggle('on', d)
-  dirtyEl.textContent = d ? `unsaved ${what}` : ''
+  if (d) unsaved.add(what)
+  else unsaved.delete(what)
+  dirty = unsaved.size > 0
+  dirtyEl.classList.toggle('on', dirty)
+  dirtyEl.textContent = dirty ? `Unsaved ${[...unsaved].join(' and ')}` : ''
+}
+
+/** Ask before a drawn area is thrown away. True when there is nothing to lose, or they said so. */
+async function leaveArea(): Promise<boolean> {
+  if (!unsaved.has('area')) return true
+  const yes = await confirm({
+    title: 'Leave without saving?',
+    message: 'The area on the map has changes that are not saved. They will be lost.',
+    ok: 'Leave without saving',
+    danger: true,
+  })
+  if (yes) setDirty(false, 'area')
+  return yes
+}
+
+async function worldDeleted(slug: string) {
+  if (selected === slug) selected = null
+  define.clear()
+  await refreshWorlds()
+  rememberNav()
+  renderSteps()
+  renderPanel()
+}
+
+/** The world list changed behind this page. A form with edits in it is left alone. */
+function worldsMoved() {
+  renderSteps()
+  if (at('define') && unsaved.has('area')) return
+  if (at('define')) {
+    const w = worlds.find((x) => x.slug === selected)
+    if (w && w.source !== 'bake-only') define.load(w)
+    return
+  }
+  if (mode === 'world') renderPanel()
 }
 
 const runsPanel = new RunsPanel({
@@ -696,76 +757,121 @@ const runsPanel = new RunsPanel({
   logs,
   worlds: () => worlds,
   selected: () => selected,
-  onFinished: () => void refreshWorlds(),
+  onFinished: () => void refreshWorlds().then(renderSteps),
   refreshWorlds,
+  onPlace: () => setMode('place'),
+  onDefine: () => void newWorld(),
 })
 
 /* ---- chrome -------------------------------------------------------------------------------- */
 
 const bar = el('header', 'topbar')
-const drawer = new Drawer('world editor', 'OSM in, a baked world out')
+const rail = buildRail((m) => setMode(m))
 const dirtyEl = el('span', 'dirty')
+dirtyEl.setAttribute('role', 'status')
 const worldSel = el('div', 'topbar-site')
+const mapTools = el('div', 'map-tools')
 const searchBox = el('div', 'search')
 const searchInput = el('input', 'input wide')
 const searchResults = el('div', 'search-results')
 
+/*
+ * THE BAR IS WHICH WORLD, AND HOW TO GET ANYWHERE. The screens are the rail on the left
+ * (frame.ts); what is true of this installation is the Settings button. Finding a place is a thing
+ * you do to the map, so its box is on the map.
+ */
 function buildBar() {
+  const find = el('button', 'cmd-button')
+  find.type = 'button'
+  find.title = 'Go to any screen, world or action'
+  find.append(icon('magnifying-glass', 15), el('span', '', 'Search or jump to…'), el('kbd', '', /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'))
+  find.onclick = openPalette
   bar.append(
-    button({ icon: 'bars-3', variant: 'ghost', title: 'menu', onClick: () => drawer.toggle() }),
     worldSel,
-    segmented<Mode>({
-      value: mode,
-      /*
-       * THE ORDER IS THE PIPELINE, left to right: make a world, dress it, turn it into a level,
-       * and the library of things all three draw on. Then the three surfaces that are about
-       * writing rather than building, and the capture rig at the end.
-       */
-      options: [
-        { value: 'world', label: 'World', icon: 'map', key: '1' },
-        { value: 'place', label: 'Place', icon: 'pencil-square', key: '2' },
-        { value: 'stage', label: 'Stage', icon: 'flag', key: '3' },
-        { value: 'assets', label: 'Assets', icon: 'cube', key: '4' },
-        { value: 'program', label: 'Program', icon: 'beaker', key: '5' },
-        { value: 'shell', label: 'Shell', icon: 'server-stack', key: '6' },
-        { value: 'splats', label: 'Splats', icon: 'camera', key: '7' },
-        { value: 'deploy', label: 'Deploy', icon: 'cloud-arrow-up', key: '8' },
-      ],
-      onChange: (m) => setMode(m),
-    }),
-    searchBox,
     el('div', 'topbar-spacer'),
     dirtyEl,
-    // NO ASSET BUTTONS HERE. "Assets" existed three times — this pair of icons, the mode below,
-    // and two more items in the drawer, two of which opened a DIFFERENT dialog from the mode
-    // (Rich, 2026-09-27: "this whole thing needs a once over for UX, it is a mess"). The rule
-    // now: the bar is the pipeline, the drawer is the app, and nothing appears in both.
-    //
-    // "What this is pointed at" used to be an icon here that fired a nine-second toast. It is a
-    // readout in Settings → Services now, where it can be read twice.
-    button({ icon: 'cog-6-tooth', title: 'settings', variant: 'ghost', onClick: () => openSettings() }),
+    find,
+    button({ icon: 'cog-6-tooth', title: 'Settings', variant: 'ghost', onClick: () => openSettings() }),
   )
-  document.body.append(bar)
+  document.body.append(bar, rail.root)
   measureBar()
 
   searchInput.type = 'search'
-  searchInput.placeholder = 'a place, or “lat, lon”'
-  searchInput.setAttribute('aria-label', 'find a place')
+  searchInput.placeholder = 'Find a place, or type “lat, lon”'
+  searchInput.setAttribute('aria-label', 'Find a place on the map')
   const wrap = el('label', 'search-field')
-  wrap.append(icon('magnifying-glass', 15), searchInput)
+  wrap.append(icon('map-pin', 15), searchInput, el('kbd', '', '/'))
   searchBox.append(wrap, searchResults)
+  const zoom = (by: number) => map.flyTo(map.centre, Math.max(2, Math.min(19, map.zoom + by)))
+  const buttons = el('div', 'map-zoom')
+  buttons.append(
+    button({ icon: 'plus', title: 'Zoom in', variant: 'ghost', onClick: () => zoom(1) }),
+    button({ icon: 'minus', title: 'Zoom out', variant: 'ghost', onClick: () => zoom(-1) }),
+    button({
+      icon: 'viewfinder-circle',
+      title: 'Show the whole world area',
+      variant: 'ghost',
+      onClick: () => {
+        const w = worlds.find((x) => x.slug === selected)
+        if (w && Number.isFinite(w.lat)) map.flyTo({ lat: w.lat, lon: w.lon }, zoomFor(w.radius_m))
+        else toast('Choose a world first')
+      },
+    }),
+  )
+  mapTools.append(searchBox, buttons)
+  document.body.append(mapTools)
+
   let t = 0
   searchInput.addEventListener('input', () => {
     clearTimeout(t)
     t = window.setTimeout(() => void search(searchInput.value), 300)
   })
-  searchInput.addEventListener('keydown', (e) => {
+  // the arrow keys walk the results, and Enter takes the first
+  mapTools.addEventListener('keydown', (e) => {
+    const rows = [...searchResults.querySelectorAll<HTMLElement>('.search-row')]
     if (e.key === 'Escape') {
       searchResults.replaceChildren()
       searchInput.blur()
+    } else if (e.key === 'Enter' && e.target === searchInput) {
+      rows[0]?.click()
+    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length) {
+      e.preventDefault()
+      const stops = [searchInput, ...rows]
+      stops[(stops.indexOf(document.activeElement as HTMLInputElement) + (e.key === 'ArrowDown' ? 1 : -1) + stops.length) % stops.length].focus()
     }
   })
+  addEventListener('pointerdown', (e) => { if (!searchBox.contains(e.target as Node)) searchResults.replaceChildren() })
 }
+
+/** Every screen, every world and the things you can do from here, for the command palette. */
+function commands(): Command[] {
+  const w = worlds.find((x) => x.slug === selected)
+  const out: Command[] = SCREENS.map((s, i) => ({ label: s.label, group: 'Go to', hint: s.hint, icon: s.icon, key: String(i + 1), run: () => setMode(s.mode) }))
+  const step = (s: Step) => () => { setMode('world'); setStep(s) }
+  out.push(
+    { label: 'New world', group: 'World', hint: 'Draw an area on the map', icon: 'plus', key: 'N', run: () => void newWorld() },
+    { label: 'Explore the map', group: 'World', icon: 'map', run: step('explore') },
+  )
+  if (w) {
+    out.push(
+      { label: `Change the area of ${worldName(w)}`, group: 'World', hint: 'Define', icon: 'pencil-square', run: step('define') },
+      { label: `${w.baked ? 'Bake, download or upload' : 'Bake'} ${worldName(w)}`, group: 'World', hint: 'Bake, runs and logs', icon: 'play', run: step('bake') },
+    )
+    if (w.baked) out.push({ label: `Drive ${worldName(w)}`, group: 'World', hint: 'Open it in the game', icon: 'play', run: () => { location.href = `/index.html${gameHash({ slug: w.slug })}` } })
+  }
+  out.push(
+    { label: 'Map data', group: 'World', hint: 'OpenStreetMap coverage: which regions are held, and adding one', icon: 'globe-alt', run: () => openOsmData(logs) },
+    { label: 'Check the map servers', group: 'World', hint: 'Overpass status', icon: 'server-stack', run: () => void showOverpass() },
+    { label: 'Git and large files', group: 'Settings', icon: 'cloud-arrow-up', run: () => openSettings('git') },
+    { label: 'Agent and MCP', group: 'Settings', hint: 'Connect a coding agent to this editor', icon: 'sparkles', run: () => openSettings('agent') },
+    { label: 'Appearance', group: 'Settings', hint: 'Light or dark', icon: 'eye', run: () => openSettings('look') },
+    { label: 'Services', group: 'Settings', hint: 'Map servers, storage, keys', icon: 'server-stack', run: () => openSettings('services') },
+    { label: document.documentElement.dataset.theme === 'light' ? 'Use the dark theme' : 'Use the light theme', group: 'Settings', icon: 'sun', run: () => setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light') },
+  )
+  for (const x of worlds) out.push({ label: worldName(x), group: 'Open a world', hint: `${x.slug} · ${x.baked ? 'baked' : 'not baked'}`, icon: 'map-pin', run: () => void chooseWorld(x.slug) })
+  return out
+}
+const openPalette = () => commandPalette(commands)
 
 /**
  * Publish the bar's REAL height as `--we-bar-h`, and keep it published.
@@ -807,12 +913,13 @@ async function search(q: string) {
       return
     }
   }
-  searchResults.append(el('p', 'search-empty', 'searching…'))
+  searchResults.append(el('p', 'search-empty', 'Searching…'))
   try {
-    const { places, cache } = await api.search(text)
+    const { places } = await api.search(text)
+    if (searchInput.value.trim() !== text) return // an answer to letters that have since changed
     searchResults.replaceChildren()
     if (!places.length) {
-      searchResults.append(el('p', 'search-empty', 'nothing found'))
+      searchResults.append(el('p', 'search-empty', 'No place by that name. You can type a position as “lat, lon”.'))
       return
     }
     for (const p of places.slice(0, 10)) {
@@ -827,9 +934,8 @@ async function search(q: string) {
       }
       searchResults.append(b)
     }
-    if (cache === 'hit') searchResults.append(el('p', 'search-empty', 'from the cache'))
   } catch (e) {
-    searchResults.replaceChildren(el('p', 'search-empty', (e as Error).message))
+    searchResults.replaceChildren(el('p', 'search-empty', `The search did not work: ${(e as Error).message}`))
   }
 }
 
@@ -853,40 +959,6 @@ function frame(p: { lat: number; lon: number; bbox: { south: number; west: numbe
   map.flyTo({ lat: (p.bbox.north + p.bbox.south) / 2, lon: (p.bbox.east + p.bbox.west) / 2 }, zoom)
 }
 
-/*
- * THE DRAWER IS THE APPLICATION; THE BAR IS THE WORK.
- *
- * Rich, 2026-09-29: "the hamburger menu and main menu need a rethink for what goes where. 'drive
- * it' won't make any sense from that menu, new world is already in that explore tab, and we need a
- * settings tab."
- *
- * Both of those were the same mistake — a menu of everything rather than a menu of one kind of
- * thing. Two rules now, and they decide every row:
- *
- *   the BAR is where you work: eight surfaces, and the one you are on is the one you see.
- *   the DRAWER is what is true of this installation: settings, and what it is pointed at.
- *
- * So `New world` is gone, because it is the Define stage and the Explore stage both offer it, and
- * a third door to the same room is just somewhere else to look for it. `Drive it` is gone from
- * here because it is not a property of the installation — it is an action on ONE world, which is
- * why it now sits next to that world in the picker, where it can be disabled when the world is
- * not baked. It could never be disabled here; it just took you to an empty viewer.
- */
-function buildDrawer() {
-  const nav = drawer.section('')
-  drawer.item(nav, {
-    id: 'settings',
-    label: 'Settings',
-    icon: 'cog-6-tooth',
-    hint: 'git and LFS, the agent, appearance, and what this is pointed at',
-    onClick: () => openSettings(),
-  })
-  // Rich, 2026-10-10: "a dialogue spawned from the settings menu, where we can see OSM coverage
-  // and select and download more source OSM data" (osmdata.ts). Its door is in Explore now, beside
-  // `New world here` — it is about the ground on screen, not about this installation — and it stays
-  // under Settings → Services for when you are already there.
-}
-
 /**
  * Settings: everything that is true of this installation rather than of a world.
  *
@@ -898,7 +970,6 @@ let settingsDialog: Dialog | null = null
 let settingsTabs: Tabs | null = null
 let gitPanel: GitPanel | null = null
 function openSettings(tab?: 'git' | 'agent' | 'look' | 'services') {
-  drawer.set(false)
   if (!settingsDialog) {
     settingsDialog = new Dialog({ title: 'Settings', icon: 'cog-6-tooth', size: 'lg', movable: true })
     settingsTabs = new Tabs([
@@ -923,7 +994,7 @@ function openSettings(tab?: 'git' | 'agent' | 'look' | 'services') {
             const reach = el('div', 'settings-reach')
             const form = el('div', 'settings-form')
             const osm = el('div', 'panel-actions')
-            osm.append(button({ label: 'OSM data…', icon: 'globe-alt', title: 'coverage of each Overpass instance, and adding a region', onClick: () => openOsmData(logs) }))
+            osm.append(button({ label: 'Map data…', icon: 'globe-alt', title: 'Which regions each map server holds, and adding one', onClick: () => openOsmData(logs) }))
             h.append(reach, osm, form)
             void buildReach(reach)
             buildSettings(form)
@@ -962,53 +1033,59 @@ function buildAppearance(host: HTMLElement) {
         { value: 'dark', label: 'Dark' },
         { value: 'light', label: 'Light' },
       ],
-      onChange: (v) => {
-        document.documentElement.dataset.theme = v
-        try {
-          localStorage.setItem('piedmont.theme', v)
-        } catch {
-          /* a private window has no storage; the theme still applies for this session */
-        }
-        map.draw()
-      },
+      onChange: setTheme,
     }),
   )
 }
 
+function setTheme(v: 'dark' | 'light') {
+  document.documentElement.dataset.theme = v
+  try {
+    localStorage.setItem('piedmont.theme', v)
+  } catch {
+    /* a private window has no storage; the theme still applies for this session */
+  }
+  map.draw()
+}
 
-
-/** The world picker, and what it says about each one. */
+/** Which world this page is about, what state it is in, and the way into the game. */
 function renderWorldSelect() {
-  worldSel.replaceChildren()
-  const b = el('button', 'site-button')
   const w = worlds.find((x) => x.slug === selected)
-  b.append(icon('map-pin', 15))
-  const t = el('span', 'site-text')
-  t.append(el('span', 'site-name', w?.slug ?? 'no world'))
-  // `radius_m` IS OPTIONAL HERE. A world the store materialised from a bake it found on the
-  // volume has a slug and a bake and need not have a definition at all, so this threw the moment
-  // one of those was picked — and the picker is the first thing anyone touches.
-  t.append(el('span', 'site-meta', w
-    ? `${Number.isFinite(w.radius_m) ? `${w.radius_m.toLocaleString()} m · ` : ''}${w.baked ? 'baked' : 'not baked'}`
-    : `${worlds.length} defined`))
-  b.append(t, icon('chevron-down', 14))
-  b.onclick = () => openWorldMenu(b)
-  worldSel.append(b)
-  /*
-   * DRIVE IT, beside the world it drives.
-   *
-   * It was in the hamburger, where it could not be disabled and so happily sent you to an empty
-   * viewer (Rich, 2026-09-29: "'drive it' won't make any sense from that menu"). It is an action
-   * on ONE world, and here it knows which world and whether that world has anything to stand on.
-   * It navigates in place, carrying the slug, so the browser's own back button returns you here.
-   */
-  worldSel.append(button({
-    icon: 'globe-alt',
-    variant: 'ghost',
-    title: w?.baked ? `drive ${w.slug}` : w ? `${w.slug} is not baked yet` : 'no world selected',
+  const b = el('button', 'site-button')
+  b.type = 'button'
+  b.setAttribute('aria-haspopup', 'dialog')
+  b.setAttribute('aria-expanded', 'false')
+  b.title = 'Choose a world'
+  b.append(icon('map-pin', 16), el('span', 'site-name', w ? worldName(w) : selected === null && at('define') ? 'New world' : 'Choose a world'))
+  if (w) b.append(worldBadge(w))
+  b.append(icon('chevron-down', 14))
+  b.onclick = () => openWorldPicker(b, {
+    worlds,
+    selected,
+    onPick: (slug) => void chooseWorld(slug),
+    onNew: () => void newWorld(),
+    extra: (close) => worldMenuTransfer({
+      selected: () => selected,
+      worlds: () => worlds,
+      reload: async () => { await refreshWorlds(); worldsMoved() },
+    }, close),
+  })
+  // It opens in place, carrying the world, so the browser's own back button returns you here.
+  const drive = button({
+    label: 'Drive',
+    icon: 'play',
+    title: w?.baked ? `Drive ${worldName(w)} in the game` : w ? 'Bake it first' : 'Choose a world first',
     disabled: !w?.baked,
     onClick: () => { if (w?.baked) location.href = `/index.html${gameHash({ slug: w.slug })}` },
-  }))
+  })
+  drive.classList.add('drive')
+  worldSel.replaceChildren(b, drive)
+}
+
+/** A person choosing a world: the same as `selectWorld`, once unsaved edits are dealt with. */
+async function chooseWorld(slug: string) {
+  if (slug !== selected && !(await leaveArea())) return
+  selectWorld(slug)
 }
 
 /**
@@ -1025,48 +1102,16 @@ function selectWorld(slug: string) {
   selected = slug
   rememberNav()
   renderWorldSelect()
+  renderSteps()
   if (Number.isFinite(w.lat)) {
     map.flyTo({ lat: w.lat, lon: w.lon }, zoomFor(w.radius_m))
-    map.extent = { centre: { lat: w.lat, lon: w.lon }, radius_m: w.radius_m }
-  } else {
-    map.extent = null
-  }
+    // the form follows the picker, or its Save would write the last world's shape over this one's
+    if (define.showing() !== slug) define.open(w)
+  } else define.clear()
+  map.mode = at('define') ? define.mapMode() : 'pan'
+  drawOthers()
   map.draw()
   renderPanel()
-}
-
-function openWorldMenu(anchor: HTMLElement) {
-  const menu = el('div', 'world-menu')
-  const list = [...worlds].sort((a, b) => Number(!!b.baked) - Number(!!a.baked) || a.slug.localeCompare(b.slug))
-  for (const w of list) {
-    const row = el('button', `world-row${w.slug === selected ? ' on' : ''}`)
-    row.append(icon(w.baked ? 'check' : 'clock', 13), el('span', 'world-slug', w.slug), el('span', 'world-meta', `${w.radius_m?.toLocaleString() ?? '?'} m`))
-    row.onclick = () => {
-      menu.remove()
-      selectWorld(w.slug)
-    }
-    menu.append(row)
-  }
-  /*
-   * IMPORT LIVES HERE, at the bottom of the picker, because of what this menu looks like on a
-   * fresh install: empty. The image ships with no worlds now (Rich, 2026-09-27) and an empty menu
-   * with no way out of it is a dead end — so the way IN is on the thing everyone clicks first.
-   */
-  menu.append(el('div', 'world-sep'), ...worldMenuTransfer({
-    selected: () => selected,
-    worlds: () => worlds,
-    reload: async () => { await refreshWorlds(); renderWorldSelect(); renderPanel() },
-  }, () => menu.remove()))
-  const r = anchor.getBoundingClientRect()
-  menu.style.left = `${r.left}px`
-  menu.style.top = `${r.bottom + 6}px`
-  document.body.append(menu)
-  setTimeout(() => addEventListener('pointerdown', function off(e) {
-    if (!menu.contains(e.target as Node)) {
-      menu.remove()
-      removeEventListener('pointerdown', off)
-    }
-  }), 0)
 }
 
 /* ---- modes --------------------------------------------------------------------------------- */
@@ -1080,15 +1125,17 @@ function setMode(m: Mode) {
   if (mode === 'place' && m !== 'place') siteEditor?.setActive(false)
   mode = m
   rememberNav()
-  for (const b of bar.querySelectorAll<HTMLButtonElement>('.seg')) b.classList.toggle('on', b.dataset.value === m)
+  rail.set(m)
+  document.body.dataset.mode = m
   showSiteEditor(m === 'place')
   // one pane, three things that want it: the map, the Place scene, and the code surface the
   // Program and Shell modes share
   showCode(m === 'program' || m === 'shell')
   showAssets(m === 'assets')
-  // Define puts the map in draw mode; the panel switches it to `pick` itself when the world is a
-  // named-roads one, because then clicking is choosing a road rather than dropping a vertex.
-  map.mode = m === 'world' && step === 'define' ? 'draw' : 'pan'
+  mapTools.hidden = m !== 'world'
+  // Define says what a click does: draw a shape, or choose a road
+  map.mode = at('define') ? define.mapMode() : 'pan'
+  renderWorldSelect()
   renderSteps()
   renderPanel()
 }
@@ -1105,7 +1152,8 @@ function setStep(s: Step) {
   if (step === 'bake' && s !== 'bake') runsPanel.stop()
   step = s
   rememberNav()
-  map.mode = s === 'define' ? 'draw' : 'pan'
+  map.mode = at('define') ? define.mapMode() : 'pan'
+  renderWorldSelect()
   renderSteps()
   renderPanel()
 }
@@ -1123,16 +1171,16 @@ function setStep(s: Step) {
    wizards; the state is information, not a gate. */
 
 const STEP_LABEL: Record<Step, { label: string; icon: IconName; hint: string }> = {
-  explore: { label: 'Explore', icon: 'map', hint: 'find somewhere' },
-  define: { label: 'Define', icon: 'pencil-square', hint: 'draw its boundary' },
-  bake: { label: 'Bake', icon: 'play', hint: 'turn it into a world' },
+  explore: { label: 'Explore', icon: 'map', hint: 'Look around the map' },
+  define: { label: 'Define', icon: 'pencil-square', hint: 'Draw its area and name it' },
+  bake: { label: 'Bake', icon: 'play', hint: 'Build it, watch it, move it' },
 }
 
 /** Done, for the world in the picker. Unknowable without one, which is itself worth showing. */
 function stepDone(s: Step): boolean {
   const w = worlds.find((x) => x.slug === selected)
   if (!w) return false
-  if (s === 'define') return !!w.boundary?.length || w.source === 'bake-only'
+  if (s === 'define') return !!w.boundary?.length || Number.isFinite(w.radius_m) || w.source === 'bake-only'
   if (s === 'bake') return !!w.baked
   return false
 }
@@ -1144,9 +1192,13 @@ function renderSteps() {
   if (mode !== 'world') return
   host.replaceChildren()
   const strip = el('div', 'tab-strip steps')
+  strip.setAttribute('role', 'tablist')
+  strip.setAttribute('aria-label', 'Steps to make a world')
   for (const s of STEPS) {
     const b = el('button', `tab${step === s ? ' on' : ''}${stepDone(s) ? ' done' : ''}`)
+    b.type = 'button'
     b.setAttribute('role', 'tab')
+    b.dataset.step = s
     b.setAttribute('aria-selected', String(step === s))
     b.append(icon(stepDone(s) ? 'check' : STEP_LABEL[s].icon, 16), el('span', '', STEP_LABEL[s].label))
     b.title = STEP_LABEL[s].hint
@@ -1196,10 +1248,12 @@ function showCode(on: boolean) {
   // mode that was never showing it
   if (mapCanvas && (on || mode !== 'place')) mapCanvas.hidden = on
   const title = document.getElementById('panel-title')
-  if (title && on) title.textContent = mode === 'shell' ? 'Shell' : 'Program'
+  if (title && on) title.textContent = screenTitle()
   const readout = document.getElementById('readout')
   if (readout) readout.hidden = on || readout.hidden
 }
+
+const screenTitle = () => SCREENS.find((s) => s.mode === mode)?.label ?? 'World'
 
 /** Swap the 3D scene and its chrome in and out. The map keeps its own canvas either way. */
 function showSiteEditor(on: boolean) {
@@ -1211,10 +1265,10 @@ function showSiteEditor(on: boolean) {
     const n = document.getElementById(id)
     if (n) n.hidden = !on
   }
-  const panel = document.getElementById('panel')
-  if (panel) panel.hidden = on
+  showSide(mode)
+  if (on) inspector.hidden = true
   const title = document.getElementById('panel-title')
-  if (title) title.textContent = on ? 'Place' : 'World'
+  if (title) title.textContent = screenTitle()
   const readout = document.getElementById('readout')
   if (readout) readout.hidden = on
 }
@@ -1225,9 +1279,12 @@ function renderPanel() {
     const w = worlds.find((x) => x.slug === selected)
     if (!w?.baked) {
       showSiteEditor(false)
-      inspector.replaceChildren()
-      inspector.append(empty(selected ? `${selected} is not baked yet.` : 'No world selected.'))
-      if (selected) inspector.append(empty('Bake it first — Place edits what the bake produced.'))
+      inspector.replaceChildren(emptyState({
+        icon: 'cube',
+        title: w ? `${worldName(w)} is not baked yet` : 'No world chosen',
+        text: w ? 'You can place things in a world once it has been baked.' : 'Choose a baked world in the bar above.',
+        actions: w ? [button({ label: 'Go to Bake', icon: 'play', variant: 'primary', onClick: () => { setMode('world'); setStep('bake') } })] : [],
+      }))
       return
     }
     void siteEditorFor(w.slug)
@@ -1242,7 +1299,7 @@ function renderPanel() {
       })
       .catch((e) => {
         showSiteEditor(false)
-        toast(`place editor: ${(e as Error).message}`, 'danger', 8000)
+        toast(`The Place screen could not open: ${(e as Error).message}`, 'danger', 8000)
       })
     return
   }
@@ -1263,11 +1320,16 @@ function renderPanel() {
   } else if (mode === 'deploy') {
     void deployPanel.load()
   } else if (at('define')) {
-    // the texture library, for the per-world surface picker. Fire and forget: it re-renders when
-    // it lands, and the form works without it.
-    void define.loadSurfaces().then(() => { if (at('define')) define.render() })
+    void define.loadSurfaces()
     const w = worlds.find((x) => x.slug === selected)
-    if (w && w.source !== 'bake-only' && !define.preview) define.load(w)
+    if (w?.source === 'bake-only') renderBakeOnly(w)
+    // the form follows the picker: only edits to THIS world are carried between the steps
+    else if (w && (define.showing() !== w.slug || !define.preview)) {
+      // edits in hand are kept; anything else is what is on file
+      if (define.showing() === w.slug && unsaved.has('area')) define.render()
+      else define.load(w)
+    }
+    else if (!w && define.showing()) define.fresh()
     else define.render()
   } else if (at('bake')) {
     runsPanel.render()
@@ -1277,148 +1339,193 @@ function renderPanel() {
   }
 }
 
-/**
- * Explore: what is on screen, where it came from, and — when there is nothing — why.
- *
- * The "why" is the part that matters. An empty map used to look identical whether the view was too
- * wide to query, the request had failed, or Overpass was down, and there was nowhere to look but
- * the network tab. Each of those now says which it is, in the panel, in words.
- */
-function renderExplore() {
-  inspector.replaceChildren()
-  const wrap = el('div', 'explore')
-  const intro = el('p', 'panel-hint')
-  intro.append(
-    icon('information-circle', 14),
-    el(
-      'span',
-      '',
-      'Country outlines and world cities are loaded once and kept. Towns arrive at zoom 6, motorways at 7, and every drivable street — the ways the bake will chain — at 11. Zoom in to go deeper.',
-    ),
+/** A world that arrived already baked has no drawn area, so there is nothing here to edit. */
+function renderBakeOnly(w: World) {
+  map.mode = 'pan'
+  inspector.replaceChildren(
+    emptyState({
+      icon: 'map',
+      title: `${worldName(w)} came already baked`,
+      text: 'Its area was not brought along, so it cannot be changed or baked again here. Everything else works.',
+      actions: [
+        button({ label: 'Edit what is in it', icon: 'cube', variant: 'primary', onClick: () => setMode('place') }),
+        button({ label: 'Draw a new world', icon: 'plus', onClick: () => void newWorld() }),
+      ],
+    }),
+    deleteGroup(w, worldDeleted),
   )
-  wrap.append(intro)
+}
 
+/**
+ * Explore: the world you have chosen, a way to start another, and what the map is showing.
+ *
+ * An empty map has several causes: too far out, still loading, a map server that is down, or
+ * nothing there. Each says which it is, in words. The exact numbers are under Details, closed.
+ */
+let mapSlot: HTMLElement | null = null
+let exploreKey = ''
+function renderExplore() {
+  const w = worlds.find((x) => x.slug === selected)
+  const key = JSON.stringify([w, worlds.length])
+  // tiles land many times a second: only the part about the map is redrawn for them
+  if (mapSlot?.isConnected && key === exploreKey) { drawMapState(mapSlot); return }
+  exploreKey = key
+  const parts: HTMLElement[] = []
+  if (w) {
+    const card = el('div', 'card world-card')
+    const head = el('div', 'world-card-head')
+    head.append(el('span', 'card-title', worldName(w)), worldBadge(w))
+    card.append(head)
+    const facts = [worldSize(w), w.note].filter(Boolean).join('. ')
+    if (facts) card.append(el('p', 'card-note', facts))
+    const acts = el('div', 'panel-actions')
+    if (w.baked) acts.append(button({ label: 'Edit what is in it', icon: 'cube', variant: 'primary', onClick: () => setMode('place') }), button({ label: 'Make a level', icon: 'flag', onClick: () => setMode('stage') }))
+    else acts.append(button({ label: 'Go to Bake', icon: 'play', variant: 'primary', onClick: () => setStep('bake') }))
+    if (w.source !== 'bake-only') acts.append(button({ label: 'Change its area', variant: 'ghost', onClick: () => setStep('define') }))
+    card.append(acts)
+    parts.push(card)
+  }
+  const start = el('div', 'explore-new')
+  start.append(
+    el('h3', '', w ? 'Make another world' : 'Make a world'),
+    el('p', 'panel-hint', 'Move the map to a place you like, then draw the area you want.'),
+    button({ label: 'New world here', icon: 'plus', variant: w ? 'default' : 'primary', onClick: () => void newWorld() }),
+  )
+  mapSlot = el('div', 'explore')
+  parts.push(start, mapSlot)
+  inspector.replaceChildren(...parts)
+  drawMapState(mapSlot)
+}
+
+/** What each layer of the map is, in the order they appear as you zoom in. */
+const LAYER_WORDS: Record<string, string> = { coast: 'Coastline', places: 'Towns', major: 'Main roads', roads: 'Every street' }
+let mapDetails = false
+function drawMapState(host: HTMLElement) {
+  const parts: HTMLElement[] = [el('h3', '', 'What the map shows')]
   if (roadsOff) {
-    const p = el('p', 'panel-hint warn')
-    p.append(icon('exclamation-triangle', 14), el('span', '', roadsOff))
-    wrap.append(p)
-  }
+    const why = el('div')
+    const more = el('details')
+    more.append(el('summary', '', 'What the servers said'), el('p', 'mono', roadsOff))
+    why.append(el('span', '', 'The map servers did not answer, so roads may be missing.'), more)
+    parts.push(callout(why, 'danger', button({ label: 'Try again', small: true, onClick: reloadRoads })))
+  } else if (farOut) parts.push(el('p', 'panel-hint', basemapNote ? `There are no country outlines to show (${basemapNote}). Zoom in for towns, then roads.` : 'Only countries and big cities from this far out. Zoom in for towns, then roads.'))
 
-  const mpp = map.metresPerPixel
-  const b = map.bbox()
-  const kmW = (b.east - b.west) * 111.1 * Math.cos((map.centre.lat * Math.PI) / 180)
-  const kmH = (b.north - b.south) * 111.1
-  const km = (v: number) => (v > 999 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0))
-  const rows: [string, string][] = [
-    ['Zoom', map.zoom.toFixed(1)],
-    ['Scale', mpp > 1000 ? `${(mpp / 1000).toFixed(1)} km/px` : `${mpp.toFixed(1)} m/px`],
-    ['View', `${km(kmW)} x ${km(kmH)} km`],
-  ]
-
-  // WHAT IS ON SCREEN, layer by layer — and ONLY the layers that are actually being drawn.
-  // "The map is empty" has several very different causes (too far out for this layer, nothing
-  // fetched yet, the fetch failed, there is genuinely nothing there) and this is where they stop
-  // looking the same. Tiles outside their zoom band are still held — so coming back is instant —
-  // but listing them would say "28 720 roads" over the Atlantic.
-  const held = new Map<string, number>()
-  // what the map DRAWS for each layer (map.itemsOf: this zoom's variant), not every tile it holds
-  for (const layer of new Set([...map.tiles.values()].map((t) => t.layer))) if (map.inBand(layer)) held.set(layer, map.itemsOf(layer).length)
-  rows.push(['borders', map.borders.length ? `${map.borders.length} countries` : 'not loaded'])
-  if (!held.has('places')) rows.push(['cities', `${map.worldCities.length} world (basemap)`])
+  // Only the layers that belong at this zoom: tiles held from another zoom are not on screen.
+  const list = el('ul', 'layer-list')
   for (const l of config?.layers ?? []) {
-    const n = held.get(l.id)
-    if (n != null) rows.push([l.id, `${n.toLocaleString()} items`])
-    else if (map.zoom >= l.minZoom && map.zoom < l.maxZoom) rows.push([l.id, loading ? 'loading…' : 'none here'])
+    const here = map.zoom >= l.minZoom && map.zoom < l.maxZoom
+    const n = map.inBand(l.id) ? map.itemsOf(l.id).length : 0
+    const row = el('li')
+    row.append(
+      el('span', `layer-dot${here && n ? ' on' : ''}`),
+      el('span', 'list-main', LAYER_WORDS[l.id] ?? l.label),
+      el('span', 'layer-state', here ? (n ? n.toLocaleString() : loading ? 'Loading…' : roadsOff ? 'Missing' : 'None here') : map.zoom < l.minZoom ? 'Zoom in' : 'Zoom out'),
+    )
+    if (!here) row.classList.add('off')
+    list.append(row)
   }
-  if (loading) rows.push(['', `${loading} tile${loading === 1 ? '' : 's'} in flight`])
-  if (lastRoads) {
-    // WHERE THE DATA CAME FROM. Rich's first question was "does it fall back to the public
-    // Overpass" and the honest place to answer it is beside the map itself.
-    rows.push(['last tile', `${lastRoads.layer} · ${lastRoads.cache === 'hit' ? 'cache' : (lastRoads.upstream ?? 'overpass')}`])
-  }
-  rows.push(['Worlds defined', `${worlds.length}`], ['Baked', `${worlds.filter((w) => w.baked).length}`])
-  for (const [k, v] of rows) {
-    const row = el('div', 'readout')
-    row.append(el('span', 'field-label', k), el('span', `field-value mono${k === '' ? ' warn' : ''}`, v))
-    wrap.append(row)
-  }
+  if (list.childElementCount) parts.push(list)
+  if (loading) parts.push(progress(null, 'Loading the map'))
 
+  const g = group('Details', { collapsed: !mapDetails })
+  g.querySelector('.group-head')?.addEventListener('click', () => { mapDetails = !g.classList.contains('collapsed') })
+  const b = map.bbox()
+  const w = (b.east - b.west) * 111.1 * Math.cos((map.centre.lat * Math.PI) / 180)
+  const h = (b.north - b.south) * 111.1
+  const km = (v: number) => (v > 100 ? Math.round(v).toLocaleString() : v.toFixed(1))
+  bodyOf(g).append(readout('On screen', `${km(w)} × ${km(h)} km`), readout('Zoom', map.zoom.toFixed(1)))
+  // WHERE THE DATA CAME FROM: "does it fall back to the public Overpass" is answered beside the map
+  if (lastRoads) bodyOf(g).append(readout('Last loaded from', lastRoads.cache === 'hit' ? 'This editor (kept)' : (lastRoads.upstream ?? 'Overpass'), false))
   const acts = el('div', 'panel-actions')
   acts.append(
-    button({ label: 'New world here', icon: 'plus', variant: 'primary', onClick: () => newWorld() }),
-    button({
-      label: 'Reload roads',
-      icon: 'arrow-path',
-      title: 'drop what is held and ask again for this view',
-      onClick: () => {
-        map.tiles.clear()
-        tileState.clear()
-        map.ways = []
-        void loadRoads(map.bbox(), map.zoom)
-      },
-    }),
-    button({ label: 'Overpass status', icon: 'server-stack', onClick: () => void showOverpass() }),
-    button({
-      label: 'OSM data',
-      icon: 'globe-alt',
-      variant: 'primary',
-      title: 'coverage of each Overpass instance, adding a region, and building a drawn area',
-      onClick: () => openOsmData(logs),
-    }),
+    button({ label: 'Reload the map', icon: 'arrow-path', small: true, onClick: reloadRoads }),
+    button({ label: 'Check the servers', icon: 'server-stack', small: true, onClick: () => void showOverpass() }),
+    button({ label: 'Map data…', icon: 'globe-alt', small: true, title: 'Which regions are held, and adding one', onClick: () => openOsmData(logs) }),
   )
-  wrap.append(acts)
-  inspector.append(wrap)
+  bodyOf(g).append(acts)
+  parts.push(g)
+  host.replaceChildren(...parts)
+}
+
+/** Drop what is held and ask again for this view. */
+function reloadRoads() {
+  map.tiles.clear()
+  tileState.clear()
+  map.ways = []
+  void loadRoads(map.bbox(), map.zoom)
 }
 
 /**
- * Every upstream, in the order they are tried, and what each just answered.
- *
- * This is the answer to "is it using ours, or did it fall back?" without opening a terminal.
+ * Every map server, in the order they are tried, and what each just answered: is it using ours,
+ * or did it fall back?
  */
 async function showOverpass() {
-  status('probing every Overpass upstream…')
+  const d = new Dialog({ title: 'Map servers', icon: 'server-stack' })
+  d.body.classList.add('pad')
+  d.body.append(el('p', 'panel-hint', 'Roads and towns come from the first of these that answers.'), progress(null, 'Asking each server'))
+  d.open()
   try {
     const s = await api.overpassStatus()
-    const lines = s.upstreams.map((u) => `${u.ok ? '  up  ' : ' DOWN '} ${u.host.padEnd(44)} ${u.ok ? `${u.ms} ms` : (u.detail ?? '').slice(0, 60)}`)
-    const using = s.using ? `using ${s.using}${s.using !== new URL(s.ours ?? 'http://x').host ? '  (FELL BACK — ours is not answering)' : '  (ours)'}` : 'nothing is answering'
-    console.log(`overpass\n${using}\n${lines.join('\n')}`)
-    toast(using, s.using ? (s.using === new URL(s.ours ?? 'http://x').host ? 'ok' : 'warn') : 'danger', 8000)
+    const ours = s.ours ? new URL(s.ours).host : null
+    const rows = el('div', 'server-list')
+    for (const u of s.upstreams) {
+      const row = el('div', 'list-row')
+      const main = el('span', 'list-main')
+      main.append(el('span', 'list-title', u.host), el('span', 'list-sub', u.ok ? `Answered in ${u.ms} ms` : (u.detail ?? 'No answer')))
+      row.append(main)
+      if (u.host === ours) row.append(badge('Yours'))
+      row.append(u.host === s.using ? badge('In use', 'ok') : badge(u.ok ? 'Ready' : 'Down', u.ok ? '' : 'danger'))
+      rows.append(row)
+    }
+    const say = !s.using
+      ? callout('None of them is answering. Roads that were loaded before still show; new places will be empty.', 'danger')
+      : ours && s.using !== ours ? callout('Your own server is not answering, so a public one is being used. Bakes may be slower.', 'warn') : callout('Your own server is answering.', 'ok')
+    d.body.replaceChildren(ours || !s.using ? say : el('p', 'panel-hint', 'Roads and towns come from the first of these that answers.'), rows)
   } catch (e) {
-    toast((e as Error).message, 'danger', 6000)
-  } finally {
-    clearStatus()
+    d.body.replaceChildren(callout(`The check did not work: ${(e as Error).message}`, 'danger'))
   }
+  d.footer(button({ label: 'Close', onClick: () => d.close() }))
 }
 
-function newWorld() {
+async function newWorld() {
+  if (!(await leaveArea())) return
   selected = null
-  renderWorldSelect()
+  drawOthers()
+  if (mode !== 'world') setMode('world')
   define.fresh()
-  setMode('world')
   setStep('define')
-  toast('click on the map to drop boundary points; click the first one again to close the ring', 'info', 6000)
 }
-
 
 /* ---- boot ---------------------------------------------------------------------------------- */
 
 async function refreshWorlds() {
   worlds = (await api.worlds()).worlds
-  map.others = worlds
-    .filter((w) => Number.isFinite(w.lat) && Number.isFinite(w.radius_m))
-    .map((w) => ({ slug: w.slug, centre: { lat: w.lat, lon: w.lon }, radius_m: w.radius_m, baked: !!w.baked }))
+  drawOthers()
   map.draw()
   renderWorldSelect()
+}
+
+/** Every world but the one in hand, faintly on the map. That one is drawn as itself. */
+function drawOthers() {
+  map.others = worlds
+    .filter((w) => w.slug !== selected && Number.isFinite(w.lat) && Number.isFinite(w.radius_m))
+    .map((w) => ({ slug: w.slug, centre: { lat: w.lat, lon: w.lon }, radius_m: w.radius_m, baked: !!w.baked }))
 }
 
 async function boot() {
   document.documentElement.dataset.theme = localStorage.getItem('piedmont.theme') ?? 'dark'
   buildBar()
-  buildDrawer()
-  installShellKeys(() => drawer)
+  installShellKeys(() => null)
 
   addEventListener('keydown', (e) => {
-    if (typing(e)) return
+    // Ctrl or Cmd+K works from a text field too, but not over a dialog. Monaco keeps its own.
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !(e.target as HTMLElement).closest?.('.monaco-editor') && !dialogOpen()) {
+      e.preventDefault()
+      openPalette()
+      return
+    }
+    // a key pressed over a dialog is for the dialog, and one with Ctrl held is the browser's
+    if (typing(e) || dialogOpen() || e.ctrlKey || e.metaKey || e.altKey) return
     // the number keys are the top bar, in the order it is drawn; the steps are not on keys,
     // because a wizard you bounce between with the mouse does not need eight shortcuts
     const nth = '123456789'.indexOf(e.key)
@@ -1431,7 +1538,7 @@ async function boot() {
      * the Define stage, which looked like the draw tool doing nothing. The site editor is a whole
      * application inside this one; while it is showing, its shortcuts win.
      */
-    else if (e.key.toLowerCase() === 'n' && mode !== 'place') newWorld()
+    else if (e.key.toLowerCase() === 'n' && mode !== 'place') void newWorld()
     else if (e.key === 'Enter' && at('define')) map.closeRing()
     else if ((e.key === 'Backspace' || e.key === 'Delete') && at('define') && map.select === 'polygon') {
       e.preventDefault()
@@ -1456,9 +1563,9 @@ async function boot() {
     runsPanel.bucket = config.bucket
     runsPanel.runner = config.runs.runner
     runsPanel.shard = config.runs.shard ?? { aboveM: 0, sideM: 0, maxShards: 0 }
-    if (config.adoptedRuns.length) toast(`picked ${config.adoptedRuns.length} run(s) back up after a restart`, 'info', 5000)
+    if (config.adoptedRuns.length) toast(`The server restarted. ${config.adoptedRuns.length === 1 ? 'A run is' : `${config.adoptedRuns.length} runs are`} still going.`, 'info', 5000)
   } catch (e) {
-    toast(`the world editor service is not answering: ${(e as Error).message}`, 'danger', 0)
+    toast(`The editor's server is not answering: ${(e as Error).message}`, 'danger', 0)
   }
   await refreshWorlds().catch(() => {})
 
@@ -1471,11 +1578,13 @@ async function boot() {
     modes: [...MODES], steps: [...STEPS], worlds: worlds.map((w) => w.slug),
   })
   const start = worlds.find((w) => w.slug === want.world) ?? worlds.find((w) => w.baked)
+  selected = start?.slug ?? null
   if (start && Number.isFinite(start.lat)) {
-    selected = start.slug
+    define.open(start)
     // Only if nobody has moved the map while the world list was loading — see `MapView.moved`.
     if (!map.moved) map.flyTo({ lat: start.lat, lon: start.lon }, zoomFor(start.radius_m), { user: false })
   }
+  drawOthers()
   renderWorldSelect()
   step = (want.step as Step) ?? 'explore'
   setMode((want.mode as Mode) ?? 'world')
