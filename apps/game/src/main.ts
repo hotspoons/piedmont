@@ -179,6 +179,7 @@ installGiChunks()
 installGlossChunk()
 // WebGPU under the same renderer (gpu/gl.ts): `#world?gpu`. Where there is none, or it will not start, WebGL as ever
 const gpu = url.param('gpu') !== null ? await openGpu(canvas, { alpha: false, antialias, depth: true, stencil: false }) : null
+if (gpu && url.param('gpu') === 'blind') gpu.blind = true
 const { renderer } = createRenderer({
   canvas,
   ...(gpu ? { context: gpu as unknown as WebGL2RenderingContext, clipControl: () => true } : {}),

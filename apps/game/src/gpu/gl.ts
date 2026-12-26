@@ -39,6 +39,8 @@ export class GpuGL {
   readonly work = { draws: 0, passes: 0, flushes: 0, pipelines: 0, groups: 0 }
   readonly errors: string[] = []
   readonly isGpu = true
+  /** draw everything and show nothing: a headless browser has no surface to put it on, and `snapshot` needs none */
+  blind = false
   drawingBufferColorSpace = 'srgb'
   unpackColorSpace = 'srgb'
   private readonly quads: Quads
@@ -109,6 +111,7 @@ export class GpuGL {
     this.blocks = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: { type: 'uniform', hasDynamicOffset: true } }] })
     this.constant = device.createBuffer({ size: 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
     device.queue.writeBuffer(this.constant, 0, new Float32Array([0, 0, 0, 1]))
+    void device.lost.then((i) => { this.lost = true; this.complain(`device lost (${i.reason}): ${i.message}`) })
     device.addEventListener('uncapturederror', (e) => this.complain((e as GPUUncapturedErrorEvent).error.message))
   }
   private complain(m: string) {
@@ -143,13 +146,29 @@ export class GpuGL {
   present(): void {
     this.endPass()
     const c = this.canvasFb.color[0]
-    if (this.canvasDirty && c?.tex.gpu && this.canvas.width && this.canvas.height) {
+    if (!this.blind && this.canvasDirty && c?.tex.gpu && this.canvas.width && this.canvas.height) {
       this.canvasDirty = false
       let from = c
       if (this.canvasSamples > 1) { from = { tex: this.canvasResolve!, level: 0, layer: 0 }; this.resolveColour(c, from) }
       this.quads.blit(this.encoder(), from.tex.sampled('2d'), this.ctx.getCurrentTexture().createView(), this.shown, false, true)
     }
     this.flush()
+  }
+  /** the last frame, as a picture: a WebGPU canvas is blank to whoever copies it after it has been shown */
+  async snapshot(): Promise<ImageData> {
+    this.present()
+    const c = this.sizeCanvas().color[0]!, many = this.canvasSamples > 1, t = many ? this.canvasResolve! : c.tex
+    if (many) this.resolveColour(c, { tex: t, level: 0, layer: 0 })
+    const { w, h } = t, row = Math.ceil((w * 4) / 256) * 256
+    const staging = this.device.createBuffer({ size: row * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
+    this.encoder().copyTextureToBuffer({ texture: t.gpu! }, { buffer: staging, bytesPerRow: row }, [w, h, 1])
+    this.flush()
+    await staging.mapAsync(GPUMapMode.READ)
+    const m = new Uint8Array(staging.getMappedRange()), out = new ImageData(w, h)
+    for (let y = 0; y < h; y++) out.data.set(m.subarray((h - 1 - y) * row, (h - 1 - y) * row + w * 4), y * w * 4)
+    for (let i = 3; i < out.data.length; i += 4) out.data[i] = 255
+    staging.destroy()
+    return out
   }
   private get canvasSamples() { return this.attrs.antialias ? 4 : 1 }
   private canvasResolve: GTexture | null = null
@@ -685,7 +704,6 @@ export class GpuGL {
       const get = (o: number) => (A === Uint8Array ? v.getUint8(o) : A === Int8Array ? v.getInt8(o) : A === Uint16Array ? v.getUint16(o, true) : A === Int16Array ? v.getInt16(o, true) : A === Uint32Array ? v.getUint32(o, true) : A === Int32Array ? v.getInt32(o, true) : v.getFloat32(o, true))
       for (let i = 0; i < n; i++) for (let j = 0; j < a.size; j++) { const x = get(a.offset + i * stride + j * el); if (a.integer) ints[i * a.size + j] = x; else out[i * a.size + j] = a.norm ? Math.max(-1, x / top) : x }
     }
-    had?.gpu.destroy()
     const gpu = this.device.createBuffer({ size: out.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
     this.device.queue.writeBuffer(gpu, 0, out)
     this.converted.set(k, { gpu, version: b.version })
@@ -881,7 +899,8 @@ export class GpuGL {
 
   // =================================================================== questions
   getError() { return 0 }
-  isContextLost() { return false }
+  private lost = false
+  isContextLost() { return this.lost }
   getContextAttributes() { return this.attrs }
   getShaderPrecisionFormat() { return { rangeMin: 127, rangeMax: 127, precision: 23 } }
   getSupportedExtensions() { return ['EXT_clip_control', 'EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'OES_texture_float_linear', 'EXT_texture_filter_anisotropic', 'WEBGL_debug_renderer_info'].concat(this.has('texture-compression-bc') ? ['WEBGL_compressed_texture_s3tc', 'WEBGL_compressed_texture_s3tc_srgb', 'EXT_texture_compression_bptc', 'EXT_texture_compression_rgtc'] : [], this.has('texture-compression-astc') ? ['WEBGL_compressed_texture_astc'] : [], this.has('texture-compression-etc2') ? ['WEBGL_compressed_texture_etc'] : []) }
