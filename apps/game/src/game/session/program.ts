@@ -53,21 +53,13 @@ export type Hideable = keyof typeof HIDEABLE
  *
  * Rich's library of interaction types: "definitely need a first person and third person character
  * mode... also basic helic/omnic/ornith-opter and jet and plane and UFO flying dynamics too so we
- * have a library of interaction types." `transport.ts` implements them; this names them.
+ * have a library of interaction types." `game/modes/registry.ts` is the list, and a test holds this
+ * one to it; `fly` is the free camera, which is nobody's body.
  */
 export const TRANSPORT = [
-  'drive', 'walk', 'walk-third', 'fly', 'helicopter', 'omnicopter', 'ornithopter', 'plane', 'jet', 'ufo',
+  'fly', 'drive', 'motorcycle', 'walk', 'walk-third', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
 ] as const
 export type Transport = (typeof TRANSPORT)[number]
-
-/**
- * The ones `transport.ts` flies, as opposed to the ones the viewer already had.
- *
- * `drive` is the car and `fly` is the free camera; the rest are craft
- * with physics. Kept here so a program's `api.transport(...)` and the viewer's switch agree about
- * which is which — a name in one list and not the other is a transport that silently does nothing.
- */
-export const CRAFT_TRANSPORT = ['walk', 'walk-third', 'helicopter', 'omnicopter', 'ornithopter', 'plane', 'jet', 'ufo'] as const
 
 /** What the program layer needs from the app. Everything renderer-shaped lives behind this. */
 export interface ProgramHost {

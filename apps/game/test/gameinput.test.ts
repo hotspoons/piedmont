@@ -105,6 +105,18 @@ describe('GameInput', () => {
     expect(inp.actionOf('KeyR')).toBeNull()
   })
 
+  it('gives a key to the mode that uses it, and to nobody when none does', () => {
+    const inp = new GameInput(structuredClone(DEFAULT_KEYS), structuredClone(DEFAULT_PAD))
+    expect(inp.actionOf('KeyQ')).toBe('objPrev')
+    expect(inp.actionOf('KeyQ', { scheme: 'foot' })).toBe('turnLeft')
+    expect(inp.actionOf('KeyR', { scheme: 'ground' })).toBe('recover')
+    expect(inp.actionOf('KeyR', { scheme: 'rotor' })).toBe('rise')
+    expect(inp.actionOf('KeyV')).toBe('freefly')
+    // the climb key means nothing at the wheel, so rebinding it apart leaves it nobody's
+    inp.keys.rise = ['KeyZ']
+    expect(inp.actionOf('KeyZ', { driving: true })).toBeNull()
+  })
+
   it('turns Start into pause and a pad button into a hotkey edge, once per press', () => {
     const inp = new GameInput(structuredClone(DEFAULT_KEYS), structuredClone(DEFAULT_PAD))
     padsAre([fakePad({ 9: 1, 3: 1 })]) // Start, and Y = recover
@@ -252,7 +264,7 @@ describe('the pad layout', () => {
     expect(DEFAULT_PAD.objPrev).toEqual(['b14'])
     expect(DEFAULT_PAD.objNext).toEqual(['b15'])
     // flight is a level's decision, not a button; B is the menus' back and nothing in play
-    for (const a of ['drive', 'craft', 'walk'] as const) expect(DEFAULT_PAD[a]).toEqual([])
+    for (const a of ['drive', 'freefly', 'walk'] as const) expect(DEFAULT_PAD[a]).toEqual([])
     const used = new Set(Object.values(DEFAULT_PAD).flat())
     expect(used.has('b1')).toBe(false)
     expect(DEFAULT_PAD.gun).toEqual(['b4'])

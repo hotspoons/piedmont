@@ -147,6 +147,8 @@ export interface WorldPhysics {
    * editor can drag one about without leaving invisible walls behind it.
    */
   setStuntSurface(id: string, positions: Float32Array, indices: Uint32Array): void
+  /** the one body moved by hand that breaks what it touches, as a car does: the player out of the car. Null for none */
+  setRammer(collider: number | null): void
   /** Take one away — the fixture was deleted. */
   clearStuntSurface(id: string): void
   /** How many fixtures currently have a collider, for a readout and for a probe. */
@@ -574,13 +576,14 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
    * with the momentum a thing of the breakable's mass would take from it — enough to fly, not
    * enough to slow a car — and from then on it is solid and loose.
    */
+  let rammer: number | null = null
   phys.onTouch((a, b, started) => {
     if (!started) return
     for (const [c, other] of [[a, b], [b, a]] as const) {
       const s = soft.get(c.handle)
       if (!s) continue
       const ob = other.parent()
-      if (!ob || !ob.isDynamic()) continue
+      if (!ob || (!ob.isDynamic() && other.handle !== rammer)) continue
       soft.delete(c.handle)
       const v = ob.linvel()
       const speed = Math.hypot(v.x, v.y, v.z)
@@ -843,6 +846,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
 
     breakables,
     onBreak: (fn) => breakables.onBreak(fn),
+    setRammer(h) { rammer = h },
 
     setPropSolid(mesh, instance, on) {
       const i = (props ?? []).findIndex((p) => p.mesh === mesh && p.instance === instance)

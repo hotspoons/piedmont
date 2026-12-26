@@ -82,7 +82,7 @@ export const SETTING_CONTROLS = {
   'game.developer': 'the developer view toggle',
   'game.restart': 'restart from the start point',
   'game.levels': 'the level select: the world’s other stages',
-  'game.transport': 'the drive / fly switch in the menu',
+  'game.transport': 'the getting-about choice in the menu',
   'game.physics': 'the physics world: the world’s default, or on, or off',
 } as const
 export type SettingControl = keyof typeof SETTING_CONTROLS

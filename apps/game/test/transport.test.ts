@@ -10,7 +10,7 @@
 // it fall out of the sky below its stall speed, does a bank turn it, does it stop when you let go.
 import { describe, expect, it } from 'vitest'
 import {
-  CRAFT, CRAFT_KINDS, G, NEUTRAL, angleOfAttack, axes, cameraFor, startState, step,
+  CRAFT, CRAFT_KINDS, G, NEUTRAL, angleOfAttack, axes, startState, step,
   type CraftKind, type CraftState, type Controls, type World,
 } from '../src/game/move/transport'
 
@@ -63,36 +63,6 @@ describe('axes', () => {
     expect(banked.fwd.x).toBeCloseTo(level.fwd.x, 6)
     expect(banked.fwd.z).toBeCloseTo(level.fwd.z, 6)
     expect(banked.up.y).toBeLessThan(level.up.y)
-  })
-})
-
-describe('on foot', () => {
-  it('walks at a walk and sprints at a run', () => {
-    const w = fly('walk', startState({ x: 0, y: 1.7, z: 0 }), ctl({ throttle: 1 }), 2, flat)
-    expect(speed(w)).toBeCloseTo(1.45, 2)
-    const r = fly('walk', startState({ x: 0, y: 1.7, z: 0 }), ctl({ throttle: 1, boost: true }), 2, flat)
-    expect(speed(r)).toBeCloseTo(5.4, 2)
-  })
-
-  it('stops the moment you stop asking, because a person is not a vehicle', () => {
-    let s = fly('walk', startState({ x: 0, y: 1.7, z: 0 }), ctl({ throttle: 1, boost: true }), 3, flat)
-    expect(speed(s)).toBeGreaterThan(5)
-    s = step('walk', s, ctl(), 0.02, flat)
-    expect(Math.hypot(s.vel.x, s.vel.z)).toBe(0)
-  })
-
-  it('keeps the eye at head height over the ground', () => {
-    const hill: World = { groundAt: (x) => x / 20 }
-    const s = fly('walk', startState({ x: 0, y: 1.7, z: 0 }, Math.PI / 2), ctl({ throttle: 1, boost: true }), 6, hill)
-    expect(s.at.x).toBeGreaterThan(20)
-    expect(s.at.y - s.at.x / 20).toBeCloseTo(CRAFT.walk.clearance, 1)
-    expect(s.grounded).toBe(true)
-  })
-
-  it('does not pitch or roll, whatever the stick says', () => {
-    const s = fly('walk', startState({ x: 0, y: 1.7, z: 0 }), ctl({ pitch: 1, roll: 1 }), 2, flat)
-    expect(s.pitch).toBe(0)
-    expect(s.roll).toBe(0)
   })
 })
 
@@ -205,7 +175,7 @@ describe('starting a craft', () => {
   })
 
   it('gives the hovering craft nothing, because they do not need it', () => {
-    for (const kind of ['helicopter', 'omnicopter', 'ufo', 'walk'] as const) {
+    for (const kind of ['helicopter', 'omnicopter', 'ufo'] as const) {
       expect(speed(startState({ x: 0, y: 900, z: 0 }, 0, { airborne: true, kind })), kind).toBe(0)
     }
   })
@@ -357,17 +327,6 @@ describe('every craft', () => {
   })
 })
 
-describe('the program layer and the library agree', () => {
-  it('names the same craft in both places', async () => {
-    // `api.transport('helicopter')` in a program and `setCraft('helicopter')` in the viewer must
-    // mean the same thing; a name in one list and not the other is a transport that silently does
-    // nothing, and the program would be right to expect it to work
-    const { CRAFT_TRANSPORT, TRANSPORT } = await import('../src/game/session/program')
-    expect([...CRAFT_TRANSPORT].sort()).toEqual([...CRAFT_KINDS].sort())
-    for (const k of CRAFT_TRANSPORT) expect(TRANSPORT, k).toContain(k)
-  })
-})
-
 describe('angleOfAttack', () => {
   it('is zero flying straight along the nose', () => {
     const { fwd, up } = axes(0, 0, 0)
@@ -387,32 +346,5 @@ describe('angleOfAttack', () => {
   it('is zero standing still, where there is no airflow to be at an angle to', () => {
     const { fwd, up } = axes(0, 0.3, 0)
     expect(angleOfAttack({ x: 0, y: 0, z: 0 }, fwd, up)).toBe(0)
-  })
-})
-
-describe('cameraFor', () => {
-  it('puts the first-person eye AT the character and looks along the nose', () => {
-    const s = startState({ x: 10, y: 1.7, z: 5 }, Math.PI / 2)
-    const c = cameraFor('walk', s)
-    expect(c.eye).toEqual(s.at)
-    expect(c.look.x).toBeGreaterThan(s.at.x)
-  })
-
-  it('puts every other camera behind and above', () => {
-    for (const kind of CRAFT_KINDS) {
-      if (kind === 'walk') continue
-      const s = startState({ x: 0, y: 100, z: 0 })
-      const c = cameraFor(kind, s)
-      expect(c.eye.y, kind).toBeGreaterThan(s.at.y)
-      // behind, which with yaw 0 facing -z means +z
-      expect(c.eye.z, kind).toBeGreaterThan(s.at.z)
-    }
-  })
-
-  it('frames a jet from further away than a drone', () => {
-    const s = startState({ x: 0, y: 100, z: 0 })
-    const d = (k: CraftKind) => Math.hypot(cameraFor(k, s).eye.x - s.at.x, cameraFor(k, s).eye.z - s.at.z)
-    expect(d('jet')).toBeGreaterThan(d('omnicopter'))
-    expect(d('walk-third')).toBeLessThan(d('helicopter'))
   })
 })

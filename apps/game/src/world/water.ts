@@ -25,6 +25,7 @@
 // bridge we are on is hidden by the strip deck until the strip learns to open over decks (main's).
 import { noSnow } from '../visuals/settled'
 import * as THREE from 'three'
+import { WaterIndex } from './waterindex'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from '../tuning'
 import { chainCompile, injectRelief, noteShiny } from '../visuals/shading'
@@ -331,6 +332,8 @@ export interface WaterResult {
   add: (water: WaterLayer | null | undefined) => void
   /** merge any geometry added since the last flush into the per-look meshes */
   flush: () => void
+  /** the water at site x, y: its surface and how deep it gets, or null on dry land */
+  at: (x: number, y: number) => { y: number; depth: number } | null
 }
 
 /**
@@ -622,7 +625,9 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   }
 
   let nLines = 0, nFalls = 0, nAreas = 0, length = 0
+  const index = new WaterIndex()
   const add = (layer: WaterLayer | null | undefined) => {
+    index.add(layer)
     if (!layer) return
     // the cell this layer came from, by its first coordinate (site metres): one layer, one cell
     const first = layer.lines?.find((l) => l.pts.length)?.pts[0] ?? layer.areas?.find((a) => a.ring.length)?.ring[0]
@@ -754,6 +759,12 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   }
 
   return {
+    at: (x, y) => {
+      const w = index.at(x, y)
+      if (w || !sea.visible) return w
+      const g = groundAt(x, -y)
+      return g !== null && g < T.WATER_LEVEL_M - 0.1 ? { y: T.WATER_LEVEL_M + SEA_DRAW_LIFT, depth: 3 } : null
+    },
     group,
     tick: advance,
     get lines() { return nLines },

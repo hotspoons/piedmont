@@ -132,7 +132,7 @@ function frameReadouts(m: Manifest): HTMLElement[] {
 /** Keyboard reference, shown in Settings → Controls instead of as six lines of footer text. */
 const KEYS: { group: string; rows: [string, string][] }[] = [
   {
-    group: 'Fly',
+    group: 'Free camera (V)',
     rows: [
       ['W A S D', 'move'],
       ['Q E', 'turn'],
@@ -150,6 +150,7 @@ const KEYS: { group: string; rows: [string, string][] }[] = [
       ['P', 'to the photo'],
       ['H', 'top down'],
       ['X', 'copy a link to this exact view'],
+      ['Shift Tab', 'the way of getting about before this one'],
       ['Shift R', 'the car back to the start'],
       ['F6', 'tuning'],
       ['F7', 'performance stats'],
@@ -855,10 +856,11 @@ export class ViewerUI {
     this.settingsTabs.invalidate('layers')
   }
 
-  setDriveMode(on: boolean) {
-    this.driveBtn.replaceChildren(icon(on ? 'globe-alt' : 'play', 16), el('span', 'btn-label', on ? 'Fly' : 'Drive'))
-    this.driveBtn.title = on ? 'leave the car (Tab)' : 'get in the car (Tab)'
-    document.body.classList.toggle('driving', on)
+  /** the way of getting about, by name; null in the free camera */
+  setMode(name: string | null, driving: boolean) {
+    this.driveBtn.replaceChildren(icon(name ? 'play' : 'globe-alt', 16), el('span', 'btn-label', name ?? 'Free camera'))
+    this.driveBtn.title = name ? 'the next way of getting about (Tab; Shift+Tab goes back)' : 'back into the world (Tab)'
+    document.body.classList.toggle('driving', driving)
   }
 
   setPos(text: string) {

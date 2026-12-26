@@ -12,6 +12,7 @@
 import { SettingsStore } from '@apex/engine/app/SettingsStore'
 import { mergeMissingKeys, type KeyBindings, type PadBindings } from '@apex/engine/input/bindings'
 import type { UiMode } from './gamepolicy'
+import type { Scheme } from '../modes/registry'
 
 /**
  * The rebindable actions. Everything the viewer's keydown handler used to switch on by key code,
@@ -20,12 +21,14 @@ import type { UiMode } from './gamepolicy'
  */
 export type Action =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'handbrake'
-  | 'drive' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'craft' | 'walk' | 'interface'
+  | 'drive' | 'freefly' | 'walk' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
+  | 'sprint' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
   | 'objPrev' | 'objNext'
   | 'pause' | 'confirm'
 export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
-  'drive', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'craft', 'walk', 'interface',
+  'drive', 'freefly', 'walk', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
+  'sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
   'objPrev', 'objNext',
   'pause', 'confirm',
 ]
@@ -35,16 +38,26 @@ export const ACTION_LABELS: Record<Action, string> = {
   steerLeft: 'Steer left',
   steerRight: 'Steer right',
   handbrake: 'Handbrake',
-  drive: 'Get in / out of the car',
-  recover: 'Recover the car',
+  drive: 'Next way of getting about (Shift: previous)',
+  freefly: 'Fly free of the body / back to it',
+  walk: 'On foot / back',
+  recover: 'Recover the car, or get unstuck',
   lights: 'Headlights',
-  camera: 'Chase / cockpit view',
+  camera: 'First person / from behind',
   map: 'Map: full screen',
   fire: 'Fire a missile',
   gun: 'Machine gun (hold)',
-  craft: 'Next craft (Shift: previous)',
-  walk: 'On foot / fly',
   interface: 'Hide the interface',
+  sprint: 'Out of the car: run, open it up, afterburner',
+  jump: 'Out of the car: jump, brake, air brake',
+  turnLeft: 'On foot, in the air: turn left',
+  turnRight: 'On foot, in the air: turn right',
+  rise: 'In the air: up',
+  sink: 'In the air: down',
+  noseUp: 'In the air: nose up / back',
+  noseDown: 'In the air: nose down / forward',
+  rollLeft: 'In the air: bank or slide left',
+  rollRight: 'In the air: bank or slide right',
   objPrev: 'Previous objective',
   objNext: 'Next objective',
   pause: 'Pause menu',
@@ -57,20 +70,46 @@ export const DEFAULT_KEYS: KeyBindings = {
   steerRight: ['KeyD', 'ArrowRight'],
   handbrake: ['ShiftLeft'],
   drive: ['Tab'],
+  freefly: ['KeyV'],
+  walk: ['KeyB'],
   recover: ['KeyR'],
   lights: ['KeyL'],
   camera: ['KeyC'],
   map: ['KeyN'],
   fire: ['ControlLeft'],
   gun: ['Space'],
-  craft: ['KeyV'],
-  walk: ['KeyB'],
   interface: ['KeyM'],
+  sprint: ['ShiftLeft'],
+  jump: ['Space'],
+  turnLeft: ['KeyQ'],
+  turnRight: ['KeyE'],
+  rise: ['KeyR'],
+  sink: ['KeyF'],
+  noseUp: ['ArrowDown'],
+  noseDown: ['ArrowUp'],
+  rollLeft: ['ArrowLeft'],
+  rollRight: ['ArrowRight'],
   // the objective list pages with Q / E on the keyboard; the D-pad on a pad (Rich, 2026-09-30)
   objPrev: ['KeyQ'],
   objNext: ['KeyE'],
   pause: ['Escape'],
   confirm: ['Enter'],
+}
+/** the controls that mean something only out of the car: in it their keys are the car's */
+export const MODE_ACTIONS: readonly Action[] = ['sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight']
+const AIR: readonly Action[] = MODE_ACTIONS
+/**
+ * Which of those each kind of mode listens to. While it does, they come before anything else on the
+ * same key: Q turns a walker and pages the objectives for a driver, and the arrows are a pilot's
+ * stick and a driver's pedals.
+ */
+export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
+  car: [],
+  foot: ['sprint', 'jump', 'turnLeft', 'turnRight'],
+  ground: ['sprint', 'jump'],
+  rotor: AIR,
+  wing: AIR,
+  flap: AIR,
 }
 /**
  * Standard-mapping pad, laid out the way a driving game is (Rich, 2026-09-30, with an Xbox-style
@@ -82,10 +121,10 @@ export const DEFAULT_KEYS: KeyBindings = {
  *                                                 Start  pause
  *   D-pad ◀ ▶      the objective list            View (the left centre button)  chase / cockpit
  *
- * B is the menus' "back" and is left free in play. Getting in and out of the car, the craft and
- * walking are NOT on the pad: a flight mode is a level's decision, not a button (Rich: "flight
- * modes should not be a button at all, this should be an internal game mechanic"). The keyboard
- * keeps Tab, V and B for the developer.
+ * B is the menus' "back" and is left free in play. Changing how you get about is NOT on the pad by
+ * default (Rich: "flight modes should not be a button at all"); it can be bound, and the Escape menu
+ * has the list. Out of the car the sticks move and look, RB runs, A jumps, and in the air the
+ * triggers are up and down for what hovers and the throttle for what has wings.
  */
 export const DEFAULT_PAD: PadBindings = {
   throttle: ['b7'],
@@ -94,15 +133,25 @@ export const DEFAULT_PAD: PadBindings = {
   steerRight: ['a0+'],
   handbrake: ['b0'],
   drive: [],
+  freefly: [],
+  walk: [],
   recover: ['b3'],
   lights: ['b2'],
   camera: ['b8'],
   map: ['b10'],
   fire: ['b5'],
   gun: ['b4'],
-  craft: [],
-  walk: [],
   interface: [],
+  sprint: ['b5'],
+  jump: ['b0'],
+  turnLeft: [],
+  turnRight: [],
+  rise: [],
+  sink: [],
+  noseUp: [],
+  noseDown: [],
+  rollLeft: [],
+  rollRight: [],
   objPrev: ['b14'],
   objNext: ['b15'],
   pause: ['b9'],
@@ -156,7 +205,7 @@ export interface GameSettingsData {
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
 /** bump when a NEW default key arrives: saved key lists gain it (a player's own stay) */
-const KEYS_VERSION = 4
+const KEYS_VERSION = 5
 /**
  * Bump when the default pad LAYOUT changes: the saved pad is replaced by the new defaults.
  *
@@ -194,6 +243,9 @@ export class GameSettings extends SettingsStore<GameSettingsData> {
     super(key, DEFAULT_SETTINGS)
     let dirty = false
     if (savedKeysV < KEYS_VERSION) {
+      // v5: V went through the aircraft, and now leaves the body to fly free; Tab goes through everything
+      delete (this.data.keys as Record<string, string[]>).craft
+      delete (this.data.pad as Record<string, string[]>).craft
       mergeMissingKeys(this.data.keys, DEFAULT_KEYS)
       // v4 moves the missile to Ctrl, the gun to Space, and the handbrake to Shift — but only
       // where the saved binding is still the old default. A key the player chose stays.

@@ -26,7 +26,7 @@ export interface SiteTuning {
   version: 1
   values: Record<string, number>
   /** what the world's author chose it to open with; the URL's ?style / ?season win over it */
-  look?: { style?: string; season?: string; relief?: number; /** when it opens, "17:40" or by the sun ("sunset-45m"), until somebody has moved the clock */ time?: string }
+  look?: { style?: string; season?: string; relief?: number; /** when it opens, "17:40" or by the sun ("sunset-45m"), until somebody has moved the clock */ time?: string; /** ways of getting about this world does not offer: `{ jet: false }` (game/modes/registry.ts) */ modes?: Record<string, boolean> }
 }
 
 export interface TuneAccess {

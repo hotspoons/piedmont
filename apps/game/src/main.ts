@@ -38,8 +38,10 @@ import { SiteSearch } from './game/move/search'
 /** 16-point compass, indexed by bearing/22.5 — N at 0, clockwise through E. */
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
 import { FlyControls } from './game/move/fly'
-import { TransportControls } from './game/move/transportcam'
-import { CRAFT, CRAFT_KINDS, type CraftKind } from './game/move/transport'
+import { ModePlayer } from './game/modes/player'
+import { isMode, modeRow, nextMode, offeredModes, type ModeId } from './game/modes/registry'
+import type { From } from './game/modes/place'
+import { ModeName } from './ui/modename'
 import { MiniMap, siteProjector } from './game/move/minimap'
 import { Sky } from './visuals/sky'
 import { skyView } from './visuals/skyglow'
@@ -125,7 +127,7 @@ import { LAYER_GROUPS, setTheme } from './ui/viewer'
 import { aaMode, setAAMode, type AAMode } from './visuals/render'
 import { STYLES } from './visuals/style'
 import { settleLook } from './game/session/looksettle'
-import { GameSettings, engineGain, sfxGain, type Action } from './game/session/gamesettings'
+import { GameSettings, MODE_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
 import { GameInput } from './game/move/gameinput'
 import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
 import { GameHud } from './ui/gamehud'
@@ -578,8 +580,9 @@ const menu = new GameMenu({
   },
   tuning: () => { resumeGame(); tuneUI.toggle() },
   transport: {
-    driving: () => drive.on,
-    setDriving: (on) => { if (on) { setCraft(null); setDrive(true) } else setDrive(false) },
+    list: () => [...modesOffered().map((id) => ({ value: id as string, label: modeRow(id).name })), { value: 'fly', label: 'Free camera' }],
+    get: () => currentMode() ?? 'fly',
+    set: (id) => setMode(isMode(id) ? id : null),
   },
   race: {
     active: () => { const ph = raceWorld?.state.phase; return ph === 'armed' || ph === 'countdown' || ph === 'running' },
@@ -674,6 +677,7 @@ function pause() {
   paused = true
   input.suppressGameplay = true
   input.menuOpened()
+  if (document.pointerLockElement) document.exitPointerLock()
   document.body.classList.add('paused')
   drive.input.throttle = drive.input.brake = drive.input.steer = 0
   drive.input.handbrake = false
@@ -790,14 +794,19 @@ let playerEngine = 0
 let fly: FlyControls | null = null
 
 /**
- * The transport library: a helicopter, a plane, a jet, a UFO, a character in third person.
- *
- * Separate from `fly`, which is the free camera you look at a bake with and is not a vehicle. This
- * one is a craft with physics, and a program says which (`api.transport('helicopter')`). Null
- * until something asks for one — every session that never leaves the free camera pays nothing.
+ * THE PLAYER, OUT OF THE CAR: on foot, on two wheels, in the air (game/modes). `fly` is not one of
+ * these: it is the free camera a bake is looked at with, and nobody is there.
  */
-let transport: TransportControls | null = null
-let craft: CraftKind | null = null
+let me: ModePlayer | null = null
+/** what the free camera's key goes back to, and what the on-foot key does */
+let lastMode: ModeId = 'drive'
+let beforeWalk: ModeId = 'drive'
+/** what this world's definition says about each mode (tuning.json `look.modes`) */
+let worldModes: Record<string, boolean> | null = null
+const modeName = new ModeName()
+document.body.append(modeName.root)
+/** seconds an empty car is given to come to rest before it is parked for good */
+let coasting = 0
 /*
  * THE TWO BUILT-IN GAMES ARE GONE, and the hunt's bones are in `objectives.ts`.
  *
@@ -1306,6 +1315,9 @@ async function loadSite(slug: string) {
     })
     site = null
   }
+  // whoever is out of the car has a body in there too
+  me?.leave()
+  lastMode = 'drive'
   // THE CAR GOES BEFORE THE WORLD IT IS IN. A `RapierCar` holds rigid bodies that belong to the
   // physics world, so freeing the world first and the car second hands wasm-freed handles to
   // `vehicle.free()` — the order here is the whole of what stops that.
@@ -1581,18 +1593,12 @@ async function loadSite(slug: string) {
      * `presets` is the library itself — list, snapshot, put, remove, export — and `preset` is the
      * one call a story tells it to make.
      */
-    /**
-     * The transport library: `__apex.craft('helicopter')`, or null for the free camera.
-     *
-     * The same call the program layer's `api.transport(...)` makes, so what a level does and what
-     * a probe does go through one path — two ways into a mode is how they end up disagreeing about
-     * whether the free camera is enabled.
-     */
-    craft: (kind: CraftKind | null) => {
-      setCraft(kind)
-      return transport?.readout() ?? null
+    /** get about some other way: `piedmont.mode('helicopter')`, null for the free camera; with nothing, what it is */
+    mode: (id?: ModeId | null) => {
+      if (id !== undefined) setMode(id)
+      return { mode: currentMode(), offered: modesOffered(), ...(me?.id ? me.readout() : {}) }
     },
-    get transport() { return transport },
+    get me() { return me },
     get presets() { return presets },
     preset: (target: string | Record<string, number>, opts?: { over?: number; ease?: 'linear' | 'in' | 'out' | 'inOut'; done?: () => void }) => {
       if (!presets) return null
@@ -1735,7 +1741,7 @@ async function loadSite(slug: string) {
   applyLayers()
   fillInfo(manifest)
   fly ??= new FlyControls(camera, orbit, canvas, (x, z) => site?.groundAt(x, z) ?? null)
-  transport ??= new TransportControls(camera, orbit, canvas, (x, z) => site?.groundAt(x, z) ?? null)
+  me ??= new ModePlayer({ camera, orbit, canvas, scene, physics: () => physics, ground: () => site })
 
   // the captured world, if this site has one attached (or ?splats=<world> named one). It is a
   // skin over the bake, never the ground: see docs/dev/specs/PLAN-SPLAT-ROUTES.md.
@@ -1795,6 +1801,7 @@ async function loadSite(slug: string) {
   // AFTER the panels restored this browser's values so the committed file wins, and still undoing
   // whatever the previous site's file had set.
   const tuned = await applySiteTuning(slug, siteTuneAccess)
+  worldModes = tuned.look?.modes ?? null
   // the player's Display ▸ Detail outranks the world's own look file on the knobs it governs
   // (DC's tuning.json sets the hero lamp modes, for one); the panel's own overrides still win
   applyDetail(tuneUI, detailNow(), false, true)
@@ -2187,6 +2194,8 @@ function tickLoose(dt: number): void {
     const p = drive.car.pos, v = physics.phys.world.getRigidBody(drive.car.bodyHandle)?.linvel()
     if (v) movers.push({ x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, r: 1 })
   }
+  // a motorcycle wakes a parked car as a car does; a walker does not move one
+  if (me?.held && me.row && me.row.mass > 150) movers.push({ x: me.pos.x, y: me.pos.y + 0.6, z: me.pos.z, vx: me.vel.x, vz: me.vel.z, r: me.row.body.radius })
   traffic?.movers((x, y, z, vx, vz) => movers.push({ x, y: y + 0.6, z, vx, vz, r: 1.6 }))
   l.tick(dt, camera.position, movers, lightsLevel())
   if (traffic) { const s: { x: number; y: number }[] = []; l.each((x, z) => s.push({ x, y: -z })); traffic.strays = s }
@@ -2612,7 +2621,7 @@ async function showFinish(r: FinishResult): Promise<void> {
   drive.input.handbrake = false
   ui.drawer.set(false)
   syncAudible()
-  const onFoot = !drive.on && !!fly?.walk
+  const onFoot = me?.row?.scheme === 'foot'
   let kind: FinishShow = r.show ?? defaultShow({ driving: drive.on && !!drive.car, onFoot, hasCar: !!drive.car || !!playerModel })
   const subject = await finishSubject(kind, r.model)
   // a car was asked for and there is none anywhere: the figure, rather than an empty stage
@@ -2832,7 +2841,7 @@ function fadeProgramModels(): void {
    * floor starts REWARD_FADE_PAST_CAR metres beyond the car — anything at the car or between you and
    * it is a ghost — and the fade runs from there out to the fade distance.
    */
-  const carCam = drive.on && drive.car ? fadeEye.distanceTo(drive.car.pos) : 0
+  const carCam = currentMode() ? fadeEye.distanceTo(playerPos()) : 0
   for (const m of programModels.values()) {
     const asked = m.pose.nearFade ?? 0
     if (!m.fade || !(asked > 0)) continue
@@ -2943,8 +2952,9 @@ function clearProgramModels(): void {
 
 function programHost(): ProgramHost {
   const siteAt = (): { x: number; y: number; z: number } | null => {
-    if (drive.car) return { x: drive.car.pos.x, y: -drive.car.pos.z, z: drive.car.pos.y }
-    return { x: camera.position.x, y: -camera.position.z, z: camera.position.y }
+    // in the free camera the player is still wherever the body was left
+    const p = drive.on ? playerPos() : me?.id ? me.pos : drive.car ? drive.car.pos : camera.position
+    return { x: p.x, y: -p.z, z: p.y }
   }
   return {
     actors,
@@ -2963,10 +2973,9 @@ function programHost(): ProgramHost {
       }
     },
     transport: (mode) => {
-      if (mode === 'drive') { setCraft(null); setDrive(true); return }
-      if (mode === 'walk' || mode === 'walk-third') { setCraft(null); setDrive(false); setWalk(true); return }
-      if (mode === 'fly') { setDrive(false); setCraft(null); setWalk(false); return }
-      if ((CRAFT_KINDS as string[]).includes(mode)) setCraft(mode as CraftKind)
+      // the level's word, whatever the world offers the player
+      if (mode === 'fly') setMode(null, undefined, false)
+      else if (mode !== currentMode()) setMode(mode)
     },
     preset: (id, opts) => {
       if (!presets) return
@@ -2995,9 +3004,10 @@ function programHost(): ProgramHost {
       hud: (part, on) => policy.setHud(part, on),
     },
     playerAt: siteAt,
-    playerSpeed: () => Math.abs(drive.car?.speed ?? 0),
+    playerSpeed: () => (me?.id ? Math.hypot(me.vel.x, me.vel.y, me.vel.z) : Math.abs(drive.car?.speed ?? 0)),
     // a compass bearing: three's x is east and -z is north
     playerHeading: () => {
+      if (me?.id) return ((me.from().yaw * 180) / Math.PI + 360) % 360
       const f = drive.car ? drive.car.forward : camera.getWorldDirection(new THREE.Vector3())
       return ((Math.atan2(f.x, -f.z) * 180) / Math.PI + 360) % 360
     },
@@ -3066,7 +3076,7 @@ function programHost(): ProgramHost {
       },
       trafficAt: (x, y) => traffic?.zones.densityAt(x, y) ?? 0,
       trafficCars: (near, radius, max) => {
-        const me = near ?? (() => { const p = drive.on && drive.car ? drive.car.pos : camera.position; return { x: p.x, y: -p.z } })()
+        const me = near ?? (() => { const p = playerPos(); return { x: p.x, y: -p.z } })()
         return (traffic?.carsNear(me.x, -me.y, radius, max) ?? []).map((c) => ({
           entity: c.e, x: c.x, y: -c.z, z: c.y,
           // the site's yaw is anticlockwise from east; a compass bearing is clockwise from north
@@ -3076,7 +3086,7 @@ function programHost(): ProgramHost {
       },
       trafficHit: (entity, h) => {
         if (!traffic) return null
-        const p = drive.on && drive.car ? drive.car.pos : camera.position
+        const p = playerPos()
         const from = h.from ? { x: h.from.x, y: h.from.z ?? p.y, z: -h.from.y } : { x: p.x, y: p.y, z: p.z }
         return traffic.hitEntity(entity, {
           force: h.force, lift: h.lift, damage: h.damage, weapon: 'program',
@@ -3157,13 +3167,13 @@ function goToStart(how?: string | null) {
     drive.car?.place(pose.x, pose.z, pose.yaw)
     return
   }
-  if (drive.on) setDrive(false)
+  freeCamera()
   const y = pt ? pointHeight(pt) + (pt.lift_m || typeof pt.z === 'number' ? 0 : 1.8) : (site.groundAt(pose.x, pose.z) ?? 0) + 30
   const look = new THREE.Vector3(Math.cos(pose.yaw), 0, Math.sin(pose.yaw))
   camera.position.set(pose.x, y, pose.z)
   orbit.target.copy(camera.position).add(look.multiplyScalar(40))
   orbit.update()
-  if (mode === 'walk' && (CRAFT_KINDS as string[]).includes('walk')) setCraft('walk' as CraftKind)
+  if (mode !== 'fly' && isMode(mode)) setMode(mode)
 }
 
 /** (Re)build the races from courses.json with the fixtures' gate and marker settings and models. */
@@ -3256,8 +3266,8 @@ function applyLayers() {
   if (site.layers.blades) site.layers.blades.visible = on('blades')
   if (site.layers.rocks) site.layers.rocks.visible = on('rocks')
   if (site.layers.water) site.layers.water.visible = on('water')
-  site.layers.spine.visible = on('spine') && !drive.on
-  site.layers.markers.visible = on('markers') && !drive.on
+  site.layers.spine.visible = on('spine') && currentMode() === null
+  site.layers.markers.visible = on('markers') && currentMode() === null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3280,47 +3290,105 @@ function fillInfo(m: Manifest) {
 }
 // ---------------------------------------------------------------------------------------------
 // cameras
-/**
- * Get into, or out of, one of the craft in the transport library.
- *
- * `null` puts you back in the free camera. It takes over from driving and from the free camera
- * rather than sitting beside them, because they all move the same one camera and two things
- * writing it is a camera that vibrates.
- */
-function setCraft(kind: CraftKind | null) {
-  if (!transport) return
-  if (kind) {
-    if (drive.on) setDrive(false)
-    transport.take(kind)
-    transport.enabled = true
-    if (fly) fly.enabled = false
-    orbit.enabled = false
-    toast(`${CRAFT[kind].name}: ${CRAFT[kind].note}`, 'info', 5000)
-  } else {
-    transport.enabled = false
-    if (fly) fly.enabled = !drive.on
-    orbit.enabled = !drive.on
-    if (craft) toast('back to the free camera', 'info', 1500)
+/** the mode the player is in, or null in the free camera */
+function currentMode(): ModeId | null {
+  return drive.on ? 'drive' : me?.held ? me.id : null
+}
+const modesOffered = (): ModeId[] => offeredModes(worldModes, T.modeOverride)
+/** where the player is: the car, the body they are in, or the free camera */
+function playerPos(): THREE.Vector3 {
+  return drive.on && drive.car ? drive.car.pos : me?.held ? me.pos : camera.position
+}
+/** where a mode starts from: the last one's place, heading and speed, or the free camera's */
+function whereFrom(): From {
+  if (drive.on && drive.car) {
+    const { pos, forward: f, speed, yaw } = drive.car
+    return { at: { x: pos.x, y: pos.y, z: pos.z }, yaw: yaw + Math.PI / 2, vel: { x: f.x * speed, y: f.y * speed, z: f.z * speed } }
   }
-  craft = kind
+  if (me?.held) return me.from()
+  const d = camera.getWorldDirection(new THREE.Vector3()), p = camera.position
+  return { at: { x: p.x, y: p.y, z: p.z }, yaw: Math.atan2(d.x, -d.z), vel: { x: 0, y: 0, z: 0 } }
 }
-
-/** V cycles through the library, which is how you find out what is in it. */
-function cycleCraft(back = false) {
-  // 'walk' is left out: the free camera already has a first-person walk on B, and two first-person
-  // walkers on two keys is the kind of duplication the editor's once-over was about
-  const kinds: CraftKind[] = CRAFT_KINDS.filter((k) => k !== 'walk')
-  const i = craft ? kinds.indexOf(craft) : -1
-  const next = back ? i - 1 : i + 1
-  setCraft(next < 0 || next >= kinds.length ? null : kinds[next])
+/**
+ * CHANGE HOW THE PLAYER GETS ABOUT: Tab, the menu, a program and the console all come through here.
+ * `null` is the free camera, which leaves the body where it is. Only one thing at a time moves the
+ * camera, so whatever had it lets go first.
+ */
+function setMode(id: ModeId | null, from: From = whereFrom(), tell = true): void {
+  if (!site || !me) return
+  if (id === null) { freeCamera(); if (tell) modeName.show('Free camera', 'nobody is here: V goes back'); return }
+  if (id === 'drive') {
+    setDrive(true)
+    // the seat, when it is a step away; else the car comes to the player
+    if (drive.car && Math.hypot(drive.car.pos.x - from.at.x, drive.car.pos.z - from.at.z) > 8) bringCar(from)
+  } else {
+    if (drive.on) setDrive(false)
+    me.enter(id, from)
+    embody()
+  }
+  if (tell) {
+    const on = modesOffered(), row = modeRow(id)
+    modeName.show(row.name, row.note, on.length > 1 ? modeRow(nextMode(on, id, true)).name : '', on.length > 1 ? modeRow(nextMode(on, id)).name : '')
+  }
 }
-
-function setWalk(on: boolean) {
-  if (!fly) return
-  fly.setWalk(on)
-  if (on) toast('on foot (B to fly again)', 'info', 1500)
+/** the figure has the controls and the camera */
+function embody(): void {
+  if (fly) fly.enabled = false
+  orbit.enabled = false
+  if (me?.id) lastMode = me.id
+  ui.setMode(me?.row?.name ?? null, false)
+  showOverlays()
+}
+function freeCamera(): void {
+  if (drive.on) setDrive(false)
+  else if (me?.held) {
+    me.release()
+    if (fly) fly.enabled = true
+    orbit.enabled = true
+  }
+  // look where the last mode looked, from where it looked
+  orbit.target.copy(camera.position).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 25)
+  ui.setMode(null, false)
+  showOverlays()
+}
+/** out of the free camera and into the body where it was left */
+function backToBody(): void {
+  if (me?.id) { me.take(); embody() } else setMode('drive', drive.car ? { ...whereFrom(), at: drive.car.pos } : undefined)
+}
+/** the car to where the player is: on the road when there is one near, along it, with the speed they had */
+function bringCar(from: From): void {
+  const car = drive.car
+  if (!car || !site) return
+  let { x, z } = from.at
+  let yaw = from.yaw - Math.PI / 2
+  // the way to the road is only roughly the gradient from far off, so it is asked again on the way
+  for (let i = 0; i < 5; i++) {
+    const edge = site.edgeInfo(x, z, undefined, true)
+    if (edge.who < 0 || edge.d < -1.2 || edge.d > 60) break
+    x -= edge.gx * (edge.d + 1.8)
+    z -= edge.gz * (edge.d + 1.8)
+    const along = Math.atan2(edge.gx, -edge.gz)
+    yaw = Math.cos(along - yaw) >= 0 ? along : along + Math.PI
+  }
+  car.place(x, z, yaw)
+  const v = Math.max(0, Math.min(45, Math.cos(yaw) * from.vel.x + Math.sin(yaw) * from.vel.z))
+  if (car instanceof RapierCar) car.push(v)
+  else car.speed = v
+  drive.snapCam = true
+}
+/** the centreline and the photo ring are for looking at a map: on the ground they read as paint */
+function showOverlays(): void {
+  if (!site) return
+  const free = currentMode() === null
+  site.layers.spine.visible = free && ui.layers().spine
+  site.layers.markers.visible = free && ui.layers().markers
 }
 function setDrive(on: boolean) {
+  if (on) { me?.leave(); lastMode = 'drive' }
+  // an empty car comes to rest and is then a parked one: it must not roll off, nor drop through
+  // the world when the ground under it is put away
+  if (drive.car instanceof RapierCar) drive.car.park(false)
+  coasting = on ? 0 : 6
   drive.on = on
   // the chase camera may have rolled with the car; everything else expects the horizon
   chaseUp.set(0, 1, 0)
@@ -3338,9 +3406,8 @@ function setDrive(on: boolean) {
     // decode what this car is about to need, before the first shot rather than 30 ms after it
     sfx.warm(['gun.fire', 'gun.hit', 'gun.hit.ground', 'missile.launch', 'explosion', 'explosion.far', 'crash.light', 'crash.medium', 'crash.heavy', 'crash.glass', 'tire.squeal.loop'], [playerVehicle?.sounds])
   }
-  if (on && fly?.walk) fly.setWalk(false)
   orbit.enabled = !on
-  ui.setDriveMode(on)
+  ui.setMode(on ? modeRow('drive').name : null, on)
   if (fly) fly.enabled = !on
   if (on && site) {
     if (!drive.car) {
@@ -3435,20 +3502,15 @@ function setDrive(on: boolean) {
   }
   // leaving the seat: the body shell comes back, or the car is a dashboard floating in a field
   if (!on) drive.car?.setCockpit(false)
-  // the analysis overlays (centreline, photo ring) are for the map view; from the seat they read
-  // as paint on the road, so they step aside while driving
-  if (site) {
-    site.layers.spine.visible = !on && ui.layers().spine
-    site.layers.markers.visible = !on && ui.layers().markers
-  }
+  showOverlays()
 }
 
-/** P was pressed from the driver's seat: the next P goes back to the car rather than to the photo again */
-let photoFromCar = false
+/** P was pressed from the seat or the saddle: the next P goes back there rather than to the photo again */
+let photoFromBody = false
 
 function toPhoto() {
   if (!site) return
-  setDrive(false)
+  freeCamera()
   const p = site.spineAt(site.manifest.spine.photo_s)
   const back = p.dir.clone().multiplyScalar(-140)
   camera.position.copy(p.pos).add(back).add(new THREE.Vector3(0, 60, 0))
@@ -3458,7 +3520,7 @@ function toPhoto() {
 
 function toTop() {
   if (!site) return
-  setDrive(false)
+  freeCamera()
   const mid = site.spineAt(site.manifest.spine.length_m / 2)
   camera.position.copy(mid.pos).add(new THREE.Vector3(0, 4500, 1))
   orbit.target.copy(mid.pos)
@@ -3467,7 +3529,7 @@ function toTop() {
 
 function goToStructure(st: Structure) {
   if (!site) return
-  setDrive(false)
+  freeCamera()
   const p = site.spineAt(st.s_start - 60)
   camera.position.copy(p.pos).add(new THREE.Vector3(0, 12, 0)).add(p.dir.clone().multiplyScalar(-20))
   orbit.target.copy(site.spineAt((st.s_start + st.s_end) / 2).pos).add(new THREE.Vector3(0, st.kind === 'bridge' ? 0 : (st.clearance_m ?? 6), 0))
@@ -3507,7 +3569,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#radpad button')) 
     continue
   }
   const set = (on: boolean) => {
-    if (act === 'gas') { if (on && !drive.on) setDrive(true); drive.input.throttle = on ? 1 : 0 }
+    if (act === 'gas') { if (on && !currentMode()) setDrive(true); drive.input.throttle = on ? 1 : 0 }
     else if (act === 'brake') drive.input.brake = on ? 1 : 0
     else if (act === 'gun') radHold.gun = on
   }
@@ -3519,13 +3581,13 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#drivepad button')
   // + and − are hold-to-throttle / hold-to-brake while driving
   if (b.dataset.act === 'faster' || b.dataset.act === 'slower') {
     const key = b.dataset.act === 'faster' ? 'throttle' : 'brake'
-    b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!drive.on) setDrive(true); drive.input[key] = 1 })
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!currentMode()) setDrive(true); drive.input[key] = 1 })
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => { drive.input[key] = 0 })
   }
   b.onclick = () => {
     switch (b.dataset.act) {
       case 'drive': hotkey('drive'); break
-      case 'faster': if (!drive.on) setDrive(true); break
+      case 'faster': if (!currentMode()) setDrive(true); break
       case 'slower': break
       case 'photo': toPhoto(); break
     }
@@ -3550,8 +3612,8 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#movepad button'))
   const set = (on: boolean) => {
     const v = on ? 1 : 0
     switch (b.dataset.move) {
-      case 'fwd': move.fwd = v; drive.input.throttle = drive.on ? v : 0; break
-      case 'back': move.fwd = -v; drive.input.brake = drive.on ? v : 0; break
+      case 'fwd': move.fwd = v; drive.input.throttle = currentMode() ? v : 0; break
+      case 'back': move.fwd = -v; drive.input.brake = currentMode() ? v : 0; break
       case 'left': move.side = -v; drive.steerKey = on ? -1 : 0; break
       case 'right': move.side = v; drive.steerKey = on ? 1 : 0; break
       case 'up': move.up = v; break
@@ -3563,7 +3625,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#movepad button'))
 }
 function applyMove(dt: number) {
   const mf = move.fwd + padMove.fwd, ms = move.side + padMove.side, mu = move.up + padMove.up
-  if (drive.on || (!mf && !ms && !mu)) return
+  if (currentMode() || (!mf && !ms && !mu)) return
   const dist = camera.position.distanceTo(orbit.target)
   const speed = Math.max(4, dist * 0.6) * dt
   const fwd = new THREE.Vector3()
@@ -4246,6 +4308,8 @@ interface Stance {
   mode: 'fly' | 'drive'
   cam?: { p: number[]; t: number[] }
   car?: { p: number[]; yaw: number; speed: number; look: number[] }
+  /** out of the car: which way of getting about, where its feet or wheels are, its heading, and the view's height */
+  on?: { id: string; p: number[]; yaw: number; pitch: number }
   layers: Record<string, boolean>
   lite: boolean
   /** the world's clock, ms: a shared frame is also its light. A reload's resume point leaves it out */
@@ -4259,7 +4323,10 @@ function captureStance(): Stance | null {
   if (relief().k !== 1) st.relief = relief().k
   const r3 = (v: THREE.Vector3) => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]
   if (drive.on && drive.car) st.car = { p: r3(drive.car.pos), yaw: +drive.car.yaw.toFixed(4), speed: +drive.car.speed.toFixed(2), look: [+drive.yaw.toFixed(3), +drive.pitch.toFixed(3)] }
-  else st.cam = { p: r3(camera.position), t: r3(orbit.target) }
+  else {
+    st.cam = { p: r3(camera.position), t: r3(orbit.target) }
+    if (me?.held && me.id) st.on = { id: me.id, p: r3(me.pos), yaw: +me.from().yaw.toFixed(4), pitch: +me.state.look.pitch.toFixed(3) }
+  }
   return st
 }
 /**
@@ -4332,8 +4399,12 @@ function applyStance(st: Stance) {
       const back = drive.car.forward.set(Math.cos(st.car.yaw), 0, Math.sin(st.car.yaw)).clone().applyAxisAngle(up, drive.yaw).multiplyScalar(-7.5)
       camera.position.copy(drive.car.pos).add(back).add(new THREE.Vector3(0, 2.6, 0))
     }
+  } else if (st.on && isMode(st.on.id) && me) {
+    const [x, y, z] = st.on.p
+    setMode(st.on.id, { at: { x, y, z }, yaw: st.on.yaw, vel: { x: 0, y: 0, z: 0 } }, false)
+    me.state.look.pitch = st.on.pitch
   } else if (st.cam) {
-    setDrive(false)
+    freeCamera()
     camera.position.set(st.cam.p[0], st.cam.p[1], st.cam.p[2])
     orbit.target.set(st.cam.t[0], st.cam.t[1], st.cam.t[2])
     orbit.update()
@@ -4433,18 +4504,27 @@ function hotkey(action: Action, shift = false): boolean {
     case 'drive':
       // Rich: the transport switch is "disablable" by the program, and on by default
       if (!policy.transport) { toast('this level keeps you where you are', 'info', 1200); return true }
-      setCraft(null)
-      setDrive(!drive.on)
+      {
+        const on = modesOffered(), at = currentMode()
+        setMode(at ? nextMode(on, at, shift) : on.includes(lastMode) ? lastMode : on[0])
+      }
       return true
-    case 'craft':
+    case 'freefly':
+      if (!policy.transport) { toast('this level keeps you where you are', 'info', 1200); return true }
+      if (currentMode()) setMode(null)
+      else backToBody()
+      return true
+    case 'walk': {
       if (!policy.transport) return true
-      cycleCraft(shift)
+      const at = currentMode(), afoot = !!at && modeRow(at).scheme === 'foot'
+      if (!afoot && at) beforeWalk = at
+      const to = afoot ? beforeWalk : modesOffered().find((id) => modeRow(id).scheme === 'foot')
+      if (to) setMode(to)
+      else toast('this world is not for walking', 'info', 1200)
       return true
-    case 'walk':
-      if (drive.on || !fly || !policy.transport) return false
-      setWalk(!fly.walk)
-      return true
+    }
     case 'camera':
+      if (me?.held) { me.toggleView(); return true }
       if (!drive.on) return false
       drive.cockpit = !drive.cockpit
       drive.car?.setCockpit(drive.cockpit)
@@ -4480,6 +4560,7 @@ function hotkey(action: Action, shift = false): boolean {
     // R backs you out the way you came (stuntin's recover); Shift+R is the old teleport to the
     // photo station, kept for getting back to the start of the road band
     case 'recover':
+      if (me?.held) { me.recover(); return true }
       if (!(drive.on && site && drive.car)) return false
       if (shift) { const p = startPose(); drive.car.place(p.x, p.z, p.yaw) }
       else {
@@ -4503,8 +4584,8 @@ function hotkey(action: Action, shift = false): boolean {
   }
 }
 /** the pad buttons that are hotkeys; the frame loop polls these */
-const PAD_HOTKEYS: Action[] = ['drive', 'recover', 'lights', 'camera', 'map', 'fire', 'craft', 'walk', 'interface', 'objPrev', 'objNext']
-const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun']
+const PAD_HOTKEYS: Action[] = ['drive', 'recover', 'lights', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext']
+const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS]
 
 // THE FIRST GESTURE STARTS THE SOUND. A level that puts the player in the car at load builds the
 // engine's AudioContext before any click or key, and the browser holds it suspended until one
@@ -4516,7 +4597,7 @@ addEventListener('keydown', (e) => {
   const inField = tgt.tagName === 'SELECT' || tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA'
   // focus management: while driving, a slider or select that still has focus must not eat the
   // arrow keys (Rich: "arrow keys move around inside the frame while you are driving")
-  if (inField && drive.on && (e.code.startsWith('Arrow') || ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Tab'].includes(e.code))) {
+  if (inField && currentMode() && (e.code.startsWith('Arrow') || ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Tab'].includes(e.code))) {
     tgt.blur()
     e.preventDefault()
   } else if (inField && !(tgt.tagName === 'INPUT' && (tgt as HTMLInputElement).type === 'range' && e.code === 'Tab')) return
@@ -4567,9 +4648,9 @@ addEventListener('keydown', (e) => {
   // Ctrl+W closes the tab. While driving, Ctrl is the missile and W is still the throttle.
   if (drive.on && e.ctrlKey && e.code === 'KeyW') e.preventDefault()
   if (e.repeat) return
-  const action = input.actionOf(e.code, { driving: drive.on })
+  const action = input.actionOf(e.code, { driving: drive.on, scheme: me?.held ? me.row?.scheme : null })
   if (action && HELD_ACTIONS.includes(action)) {
-    if (drive.on) e.preventDefault()
+    if (currentMode()) e.preventDefault()
     return
   }
   if (action && hotkey(action, e.shiftKey)) { e.preventDefault(); return }
@@ -4578,11 +4659,11 @@ addEventListener('keydown', (e) => {
     // P leaves the car for the photo view — and, since the game kept the glitch (Rich, 2026-10-08,
     // "I kind of love that"), P again puts you back in the car, where you left it
     case 'KeyP':
-      if (!drive.on && photoFromCar && drive.car) { photoFromCar = false; setDrive(true) }
-      else { photoFromCar = drive.on && !!drive.car; toPhoto() }
+      if (!currentMode() && photoFromBody) { photoFromBody = false; if (me?.id) backToBody(); else setDrive(true) }
+      else { photoFromBody = currentMode() !== null; toPhoto() }
       break
     case 'KeyH': toTop(); break
-    case 'KeyC': if (!drive.on) void copyStance(); break
+    case 'KeyC': if (!currentMode()) void copyStance(); break
     case 'KeyX': void copyStance(); break
     case 'F7': {
       e.preventDefault()
@@ -4600,6 +4681,8 @@ canvas.addEventListener('pointerup', (e) => {
   const wasDrag = Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY) > 6
   dragging = false
   if (performance.now() - downAt >= 250 || wasDrag || !site) return
+  // out of the car a click takes hold of the view (player.ts)
+  if (me?.held) return
   // in the air, a left click is "drive here"; a click on a structure still reads it out
   if (!drive.on && e.button === 0 && !pick(e)) driveHere(e)
   else pick(e)
@@ -4670,7 +4753,13 @@ function teleportTo(sx: number, sy: number): boolean {
   if (!site) return false
   const x = sx, z = -sy
   if (site.groundAt(x, z) === null) { toast('off the edge of the world', 'warn', 1800); return false }
-  if (!drive.on) { setCraft(null); setDrive(true) }
+  if (me?.held && me.id) {
+    // whatever you are in goes there, at its own height
+    setMode(me.id, { at: { x, y: (site.groundAt(x, z) ?? 0) + 1, z }, yaw: me.from().yaw, vel: { x: 0, y: 0, z: 0 } }, false)
+    if (minimap?.expanded) minimap.setExpanded(false)
+    return true
+  }
+  if (!drive.on) setDrive(true)
   if (!drive.car) return false
   const edge = site.edgeInfo(x, z)
   let px = x, pz = z, yaw = drive.car.yaw
@@ -4714,6 +4803,11 @@ function gotoHit(h: { label: string; x: number; z: number; kind: string }) {
     drive.yaw = 0
     drive.pitch = 0
     toast(`${h.label} — on the road`, 'ok', 2200)
+    return
+  }
+  if (me?.held && me.id) {
+    setMode(me.id, { at: { x: h.x, y: g + 1, z: h.z }, yaw: me.from().yaw, vel: { x: 0, y: 0, z: 0 } }, false)
+    toast(h.label, 'ok', 2200)
     return
   }
   // in the air: stand off and look down at it, far enough to see the thing and its surroundings
@@ -4848,7 +4942,8 @@ function frame() {
       const c = drive.car
       const sp = c.speed
       traffic.player = { x: c.pos.x, y: -c.pos.z, vx: c.forward.x * sp, vy: -c.forward.z * sp, length: 4.6 }
-    } else traffic.player = null
+    } else if (me?.id) traffic.player = me.state.grounded ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4) } : null
+    else traffic.player = null
     traffic.tick(real, camera.position)
   }
   if (!paused) tickLoose(real)
@@ -4861,8 +4956,8 @@ function frame() {
   updateObjective()
   fpMark('game')
   // the waypoint arrow, from wherever the player is and whichever way they face
-  if (site && drive.on && drive.car) {
-    const at = { x: drive.car.pos.x, y: -drive.car.pos.z }
+  if (site && currentMode()) {
+    const here = playerPos(), at = { x: here.x, y: -here.z }
     const want = programWaypoint ?? raceWaypoint(at)
     const now = waypointHud.current
     if (want?.x !== now?.x || want?.y !== now?.y || want?.text !== now?.text) waypointHud.set(want)
@@ -4879,8 +4974,15 @@ function frame() {
     // the tiles ahead first: the car's own velocity, STREAM_LEAD_S of travel out
     const c = drive.car
     const leadS = Math.min(2, T.STREAM_LEAD_S)
-    const lead = c && drive.on ? { x: c.pos.x + c.forward.x * c.speed * leadS, z: c.pos.z + c.forward.z * c.speed * leadS } : undefined
-    physics.update(c?.pos ?? camera.position, real, lead)
+    const lead = me?.held ? { x: me.pos.x + me.vel.x * leadS, z: me.pos.z + me.vel.z * leadS }
+      : c && drive.on ? { x: c.pos.x + c.forward.x * c.speed * leadS, z: c.pos.z + c.forward.z * c.speed * leadS } : undefined
+    // nobody at the wheel: it rolls to a stop, and then it is parked
+    if (!drive.on && coasting > 0 && c instanceof RapierCar) {
+      coasting -= dt
+      c.tick(dt, { throttle: 0, brake: 0, steer: 0, handbrake: true })
+      if (coasting <= 0 || (coasting < 5 && Math.abs(c.speed) < 0.15)) { coasting = 0; c.park(true) }
+    }
+    physics.update(me?.id ? me.pos : c?.pos ?? camera.position, real, lead)
   }
   fpMark('physics')
   // the dents the steps just made, to the GPU — a couple of meshes a frame, the rest wait a frame
@@ -5084,19 +5186,27 @@ function frame() {
       })
     }
 
-  } else if (craft && transport) {
-    if (!paused) transport.update(dt)
-    const r = transport.readout()
-    ui.setPos(`${r.craft} · ${(r.speed * 2.237).toFixed(0)} mph · ${r.altitude.toFixed(0)} m${r.stalled ? ' · STALLED' : ''}${r.grounded ? ' · on the ground' : ''}`)
+  } else if (site && me?.held && me.row) {
+    const row = me.row
+    const want = input.intent(row.scheme)
+    // the phone's pads are the same hands
+    want.fwd = THREE.MathUtils.clamp(want.fwd + drive.input.throttle - drive.input.brake, -1, 1)
+    want.side = THREE.MathUtils.clamp(want.side + drive.steerKey, -1, 1)
+    want.lift = THREE.MathUtils.clamp(want.lift + move.up, -1, 1)
+    const look = input.look()
+    if (look.active && !paused) me.lookBy(look.x * 2.6 * dt, -look.y * 1.9 * dt)
+    me.update(dt, want, !paused)
+    if (me.state.bump > 2 && !paused) input.haptics.rumble(Math.min(0.7, me.state.bump / 12), 0.3, 120)
+    const r = me.readout()
+    const air = row.motion?.model === 'air' && !r.grounded
+    const on = air || T.HUD_ROAD_NAME <= 0 ? null : site.roadAt(me.pos.x, me.pos.z)
+    const road = on ? (on.name ?? on.ref ?? null) : null
+    ui.setPos(`${r.name} · ${(r.speed * 2.237).toFixed(0)} mph${air ? ` · ${r.altitude.toFixed(0)} m up` : ''}${r.stalled ? ' · STALLED' : ''}${road ? ` · ${road}` : ''}`)
     if (gameHud.visible) {
-      const look = camera.getWorldDirection(viewDir)
-      const tags: string[] = []
-      if (r.stalled) tags.push('stalled')
-      if (r.grounded) tags.push('on the ground')
       gameHud.setTelemetry({
         speed: r.speed, units: settings.data.units, gear: null, rpm: null, redline: null,
-        heading: (Math.atan2(look.x, -look.z) * (180 / Math.PI) + 360) % 360,
-        road: null, elevation: r.altitude, tags, craft: r.craft,
+        heading: ((me.from().yaw * 180) / Math.PI + 720) % 360,
+        road, elevation: me.pos.y, tags: r.stalled ? ['stalled'] : [], craft: r.name,
       })
     }
   } else {
@@ -5149,7 +5259,7 @@ function frame() {
      * THE PLAYER'S POSITION IN SITE METRES. `drive.car.pos` and the camera are both three vectors —
      * x east, y up, z SOUTH — and every course is authored with y north. One conversion, here.
      */
-    const p = drive.on && drive.car ? drive.car.pos : camera.position
+    const p = playerPos()
     const out = raceWorld.tick({ x: p.x, y: -p.z }, dt)
     if (out.banner && out.banner !== lastRaceBanner) {
       lastRaceBanner = out.banner
@@ -5159,7 +5269,7 @@ function frame() {
   }
   if (site) {
     // the canopy overhead changes as you drive; the light under it follows, smoothed
-    const eye = drive.on && drive.car ? drive.car.pos : camera.position
+    const eye = playerPos()
     const want = canopyTransmittance(eye)
     canopyShade += (want - canopyShade) * Math.min(1, dt * 3)
     applyCanopyShade()
@@ -5173,7 +5283,7 @@ function frame() {
     const pitch = Math.max(0, -Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1))) // 0 level, +down
     // the car's own velocity when driving: the streamers' travel cone (lod/travelcone.ts) is
     // aimed down the road at the car's speed, not at the camera swinging round it
-    const vel = drive.on && drive.car ? carVel.copy(drive.car.forward).multiplyScalar(drive.car.speed) : undefined
+    const vel = drive.on && drive.car ? carVel.copy(drive.car.forward).multiplyScalar(drive.car.speed) : me?.held ? me.vel : undefined
     // what the plants' level of detail is measured in: pixels a metre, in the view about to be drawn.
     // A sharper screen than 1.25 does not buy trees; it would cost four times as many of them
     camera.updateMatrixWorld()
@@ -5291,6 +5401,7 @@ function frame() {
     // the inset map follows the car when driving, the camera when flying; site frame is x east, y north = -z
     syncMap()
     if (drive.on && drive.car) minimap?.draw({ x: drive.car.pos.x, y: -drive.car.pos.z, yaw: Math.atan2(-drive.car.forward.z, drive.car.forward.x) })
+    else if (me?.held) minimap?.draw({ x: me.pos.x, y: -me.pos.z, yaw: Math.PI / 2 - me.from().yaw })
     else minimap?.draw({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x) })
   }
   fpMark('map')
@@ -5303,14 +5414,14 @@ function frame() {
   const finishing = finishView.open && !finishView.capturePending
   // the car's own reflection probe: one cube render at the car, at most once a frame, and none
   // unless CAR_PROBES > 0. The car is hidden from its own capture.
-  if (!finishing && site) tickCarProbe(renderer, scene, drive.on && drive.car ? drive.car.pos : camera.position, drive.car?.mesh ?? null, probeSet, site.group, site.groundAt, mirrorsStreet() ? T.CAR_PROBE_REFRESH : Math.max(1, T.CAR_PROBE_REFRESH))
+  if (!finishing && site) tickCarProbe(renderer, scene, playerPos(), drive.car?.mesh ?? null, probeSet, site.group, site.groundAt, mirrorsStreet() ? T.CAR_PROBE_REFRESH : Math.max(1, T.CAR_PROBE_REFRESH))
   fpMark('carProbe')
   // per-body reflection probes, at most one capture a frame and none unless WATER_PROBES > 0
   if (!finishing) tickWaterProbes(renderer, scene, camera)
   fpMark('waterProbes')
   // where the car is, for whoever is not in it (fly, walk, or a craft). The camera is settled by
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
-  beacon.update(camera, !drive.on && drive.car ? drive.car.pos : null, dt)
+  beacon.update(camera, !drive.on && drive.car && !(me?.held && me.pos.distanceTo(drive.car.pos) < 18) ? drive.car.pos : null, dt)
   // `auto` holds the frame rate: resolution first, and a lower level when that has run out
   if (site && isAuto()) {
     pixels.frame(real * 1000)
@@ -5654,6 +5765,7 @@ registerBridgeContext({
           geometries: renderer.info.memory.geometries,
           textures: renderer.info.memory.textures,
           drive: drive.on,
+          mode: currentMode(),
         })
       }
       requestAnimationFrame(tick)

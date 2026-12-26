@@ -1,0 +1,71 @@
+// Is there water here, how high does it stand and how deep is it? The same lines and areas water.ts
+// draws, indexed for a question a frame. SITE FRAME, x east, y north.
+//
+// Depth is a guess from size, since nobody measured it: a stream is an eighth as deep as it is wide,
+// and a pond is over your head a few metres from its edge.
+import type { WaterLayer } from './water'
+import * as T from '../tuning'
+
+const CELL = 64
+
+type Item = { ring: [number, number][]; z: number } | { a: [number, number, number]; b: [number, number, number]; half: number }
+
+export class WaterIndex {
+  private readonly grid = new Map<string, Item[]>()
+  private readonly seen = new Set<string>()
+
+  private put(it: Item, x0: number, y0: number, x1: number, y1: number): void {
+    for (let j = Math.floor(y0 / CELL); j <= Math.floor(y1 / CELL); j++) for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) {
+      const k = `${i},${j}`, at = this.grid.get(k)
+      if (at) at.push(it)
+      else this.grid.set(k, [it])
+    }
+  }
+
+  add(w: WaterLayer | null | undefined): void {
+    for (const a of w?.areas ?? []) {
+      if (!a.ring || a.ring.length < 3 || this.seen.has(`a${a.id}:${a.ring[0]}`)) continue
+      this.seen.add(`a${a.id}:${a.ring[0]}`)
+      const xs = a.ring.map((q) => q[0]), ys = a.ring.map((q) => q[1])
+      this.put({ ring: a.ring, z: a.z }, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys))
+    }
+    for (const l of w?.lines ?? []) {
+      if (l.culvert || !l.pts || this.seen.has(`l${l.id}:${l.pts[0]}`)) continue
+      this.seen.add(`l${l.id}:${l.pts[0]}`)
+      const half = Math.max(0.3, l.width_m / 2)
+      for (let i = 0; i + 1 < l.pts.length; i++) {
+        const a = l.pts[i], b = l.pts[i + 1]
+        this.put({ a, b, half }, Math.min(a[0], b[0]) - half, Math.min(a[1], b[1]) - half, Math.max(a[0], b[0]) + half, Math.max(a[1], b[1]) + half)
+      }
+    }
+  }
+
+  at(x: number, y: number): { y: number; depth: number } | null {
+    let best: { y: number; depth: number } | null = null
+    for (const it of this.grid.get(`${Math.floor(x / CELL)},${Math.floor(y / CELL)}`) ?? []) {
+      if ('ring' in it) {
+        // how far inside, by the nearest bank
+        let inside = false, d = Infinity
+        for (let i = 0, j = it.ring.length - 1; i < it.ring.length; j = i++) {
+          const [ax, ay] = it.ring[j], [bx, by] = it.ring[i]
+          if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside
+          d = Math.min(d, toSegment(x, y, ax, ay, bx, by).d)
+        }
+        if (inside) { const depth = Math.min(3, d * 0.5); if (!best || depth > best.depth) best = { y: it.z + T.WATER_DEPTH * 0.5, depth } }
+      } else {
+        const q = toSegment(x, y, it.a[0], it.a[1], it.b[0], it.b[1])
+        if (q.d < it.half) {
+          const depth = Math.min(2.5, it.half * 0.25) * (1 - (q.d / it.half) ** 2)
+          if (!best || depth > best.depth) best = { y: it.a[2] + (it.b[2] - it.a[2]) * q.t + T.WATER_DEPTH, depth }
+        }
+      }
+    }
+    return best
+  }
+}
+
+function toSegment(x: number, y: number, ax: number, ay: number, bx: number, by: number): { d: number; t: number } {
+  const dx = bx - ax, dy = by - ay
+  const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
+  return { d: Math.hypot(x - ax - dx * t, y - ay - dy * t), t }
+}
