@@ -67,16 +67,23 @@ function bytes(v: Float32Array): Uint8Array {
   return out
 }
 
-/** the big lumps: three sizes of cell, joined up by a smooth noise so they do not read as cells */
+/**
+ * Two bytes a voxel. The big lumps: three sizes of cell, joined up by a smooth noise so they do not read as
+ * cells. And rags: smooth noise on five scales, with nothing round in it. Tops are made of the first;
+ * undersides and torn edges of the second, or they hang in balloons.
+ */
 export function shapeNoise(n = SHAPE_N): Uint8Array {
   const a = points(7, 11), b = points(15, 23), c = points(31, 37)
-  const v = new Float32Array(n ** 3)
+  const v = new Float32Array(n ** 3), rags = new Float32Array(n ** 3)
   for (let z = 0, o = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++, o++) {
     const X = (x + 0.5) / n, Y = (y + 0.5) / n, Z = (z + 0.5) / n
     const lumps = 0.5 * worley(a, 7, X, Y, Z) + 0.3 * worley(b, 15, X, Y, Z) + 0.2 * worley(c, 31, X, Y, Z)
     v[o] = lumps + 0.2 * value(4, 5, X, Y, Z) + 0.12 * value(9, 7, X, Y, Z)
+    rags[o] = 0.4 * value(5, 41, X, Y, Z) + 0.26 * value(10, 42, X, Y, Z) + 0.17 * value(20, 43, X, Y, Z) + 0.1 * value(39, 44, X, Y, Z) + 0.07 * value(63, 45, X, Y, Z)
   }
-  return bytes(v)
+  const l = bytes(v), t = bytes(rags), out = new Uint8Array(n ** 3 * 2)
+  for (let o = 0; o < l.length; o++) { out[o * 2] = l[o]; out[o * 2 + 1] = t[o] }
+  return out
 }
 
 /**
@@ -121,38 +128,59 @@ export function ranked(v: Float32Array): Float32Array {
 }
 
 /**
- * Where cloud stands, two numbers a texel: heaps (cumulus) and sheets (stratus), both ranked.
+ * Where cloud stands, four numbers a texel: how far inside a heap (cumulus) it is, metres; the sheets (stratus),
+ * ranked; how tall a heap stands here, metres; and the cells of a broken deck, ranked. The metres are what lets
+ * the noise eat the same bite out of every side. `levels` says how far inside one must be for a given cover.
  *
- * Heaps are domes of many sizes, few large and many small as they are counted from satellites, gathered
+ * A heap is a family: a few to thirty domes thrown together, the tallest in the middle, on one patch of rising
+ * air. Families come in all sizes, few large and many small as they are counted from satellites, gathered
  * into groups by a slow noise, because a fair sky is crowded here and empty there.
  */
-export function cloudField(n = FIELD_N, metres = FIELD_M): Float32Array {
-  const heap = new Float32Array(n * n), sheet = new Float32Array(n * n)
+export function cloudField(n = FIELD_N, metres = FIELD_M): { field: Float32Array; levels: Float32Array } {
+  const heap = new Float32Array(n * n), sheet = new Float32Array(n * n), tall = new Float32Array(n * n), cells = new Float32Array(n * n)
+  const big = points(19, 131), small = points(47, 137)
   for (let y = 0, o = 0; y < n; y++) for (let x = 0; x < n; x++, o++) {
     const X = (x + 0.5) / n, Y = (y + 0.5) / n
     let s = 0, a = 0.5
     for (let k = 0, c = 6; k < 5; k++, c *= 2, a *= 0.55) s += a * value(c, 101 + k, X, Y, 0)
     sheet[o] = s
-    heap[o] = 0.05 * s
+    heap[o] = -900 + 300 * s
+    // the cells of a broken deck, a mile or two across, bent out of round, smaller ones among them
+    const bx = X + 0.03 * (value(17, 141, X, Y, 0) - 0.5) + 0.012 * (value(53, 142, X, Y, 0) - 0.5), by = Y + 0.03 * (value(17, 143, X, Y, 0) - 0.5) + 0.012 * (value(53, 144, X, Y, 0) - 0.5)
+    const wx = bx - Math.floor(bx), wy = by - Math.floor(by)
+    cells[o] = 0.42 * worley(big, 19, wx, wy, 0.4) + 0.26 * worley(small, 47, wx, wy, 0.4) + 0.25 * s
   }
-  const px = metres / n, count = Math.round((metres / 1000) ** 2 * 2.6)
+  const px = metres / n, count = Math.round((metres / 1000) ** 2 * 0.62)
   for (let i = 0; i < count; i++) {
-    const cx = hash(i, 1, 0, 7), cy = hash(i, 2, 0, 7)
-    const crowd = value(7, 201, cx, cy, 0)
-    if (hash(i, 3, 0, 7) > crowd * 1.5 - 0.2) continue
-    // radii from 160 m to 1700 m, falling off as a power of the size
-    const r = 160 * (1 - hash(i, 4, 0, 7) * 0.98) ** (-0.6)
-    const long = 1 + 0.5 * hash(i, 5, 0, 7), turn = Math.PI * hash(i, 6, 0, 7), c = Math.cos(turn), s = Math.sin(turn)
-    const R = Math.ceil((r * long) / px), ox = Math.floor(cx * n), oy = Math.floor(cy * n)
-    for (let j = -R; j <= R; j++) for (let k = -R; k <= R; k++) {
-      const u = ((k * c + j * s) * px) / (r * long), w = ((j * c - k * s) * px) / r
-      const d = u * u + w * w
-      if (d >= 1) continue
-      const o = ((oy + j + n) % n) * n + ((ox + k + n) % n)
-      heap[o] += (1 - d) * (1 - d) * Math.sqrt(r / 1000)
+    const h = (k: number) => hash(i, k, 0, 7)
+    const cx = h(1), cy = h(2)
+    const crowd = 0.6 * value(5, 201, cx, cy, 0) + 0.4 * value(13, 203, cx, cy, 0)
+    if (h(3) > (crowd - 0.3) * 3.2) continue
+    // 200 m to 1.6 km from the middle of a family to its edge, falling off as a power of the size
+    const R = 200 * (1 - h(4) * 0.965) ** -0.62
+    const long = 1 + 1.1 * h(5), turn = Math.PI * h(6), c = Math.cos(turn), s = Math.sin(turn)
+    const vigour = 0.55 + 0.75 * h(7)
+    const kids = Math.min(34, 2 + Math.round(2.4 * (R / 200) ** 1.35))
+    for (let j = 0; j < kids; j++) {
+      const g = (k: number) => hash(i, j, k, 9)
+      const off = Math.sqrt(g(1)) * 0.95, way = 2 * Math.PI * g(2)
+      const u0 = Math.cos(way) * off * R * long, w0 = Math.sin(way) * off * R
+      const r = R * (0.24 + 0.4 * g(3) ** 1.5) * (1.15 - 0.55 * off)
+      // no taller than it is wide, all told: a small one is a flat scrap, a big one a hill with turrets
+      const top = Math.min(1500, (r + R * 0.4 * (1 - off * off)) * vigour * (0.7 + 0.6 * g(4)))
+      const kx = cx * n + (u0 * c - w0 * s) / px, ky = cy * n + (u0 * s + w0 * c) / px, K = Math.ceil((r + 500) / px)
+      const ox = Math.floor(kx), oy = Math.floor(ky)
+      for (let b = -K; b <= K; b++) for (let a = -K; a <= K; a++) {
+        const d = (Math.hypot(ox + a + 0.5 - kx, oy + b + 0.5 - ky) * px) / r
+        const o = ((oy + b + 4 * n) % n) * n + ((ox + a + 4 * n) % n)
+        heap[o] = Math.max(heap[o], r * (1 - d))
+        if (d < 1) tall[o] = Math.max(tall[o], top * Math.sqrt(1 - d * d))
+      }
     }
   }
-  const h = ranked(heap), f = ranked(sheet), out = new Float32Array(n * n * 2)
-  for (let i = 0; i < h.length; i++) { out[i * 2] = h[i]; out[i * 2 + 1] = f[i] }
-  return out
+  const f = ranked(sheet), k = ranked(cells), field = new Float32Array(n * n * 4)
+  for (let i = 0; i < f.length; i++) { field[i * 4] = heap[i]; field[i * 4 + 1] = f[i]; field[i * 4 + 2] = tall[i]; field[i * 4 + 3] = k[i] }
+  const order = heap.sort()
+  const levels = Float32Array.from({ length: 65 }, (_, i) => order[Math.min(order.length - 1, Math.floor((1 - i / 64) * order.length))])
+  return { field, levels }
 }

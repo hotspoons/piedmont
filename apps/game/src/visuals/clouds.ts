@@ -80,45 +80,51 @@ uniform vec4 uHeap;        // base, top (m above uGround), cover, extinction (1/
 uniform vec4 uSheet;
 uniform float uGround;
 uniform vec2 uWind;        // metres the air has moved
+uniform float uHeapLine;   // how far inside, on the map, a heap's rim is at this cover, metres
+uniform vec2 uLean;        // metres downwind a heap's top has gone, a metre up
 uniform float uRise;       // metres the lumps have climbed through the cloud
 #define EARTH2 1.27e7
 #define REACH 65000.0
 
-// how tall the heap at the last body() stands, metres
-float bodyTall;
+// of what the last body() found: how tall it stands, how far up it the place is, and how much of it is above, metres
+float bodyTall, bodyUp, bodyOver, sheetTall;
+// an edge is no sharper than this, metres: the march would step over it, now here now there
+float blunt = 0.0;
 
-// p.xz in the world, p.y metres above the ground. What stands here before the edges are cut, each 0 at
-// the rim and 1 in the core, over hundreds of metres: x the heap or the tower, y the sheet, z how far up the
-// heap, w the anvil
+// p.xz in the world, p.y metres above the ground. What stands here before the edges are cut: x how many
+// metres inside the heap or the tower, y inside the sheet, z how far up it, 0 to 1, w the anvil, 0 to 1. The floor is not in it: density() cuts that last, straight across
 vec4 body( vec3 p ) {
 	vec2 a = p.xz - uWind;
 	vec4 b = vec4( 0.0 );
-	bodyTall = 1000.0;
+	bodyTall = sheetTall = 1000.0; bodyUp = 1000.0; bodyOver = 0.0;
 	bool heaped = uHeap.z > 0.0 && p.y > uHeap.x && p.y < uHeap.y, sheeted = uSheet.z > 0.0 && p.y > uSheet.x && p.y < uSheet.y;
-	vec2 f = heaped || sheeted ? textureLod( tField, a / FIELD, 0.0 ).rg : vec2( 0.0 );
+	// Outlines on the map are round: pushed about by smooth noise they are not, and a side bulges and
+	// leans in as it climbs instead of standing like a post
+	vec2 bent = heaped || sheeted ? ( textureLod( tDetail, vec3( a.x, p.y, a.y ) / 4800.0 + 0.2, 0.0 ).gb - 0.5 ) * 700.0 : vec2( 0.0 );
 	if ( heaped ) {
-		float k = ( f.x - 1.0 + uHeap.z ) / uHeap.z;
-		if ( k > 0.0 ) {
-			// the middle of a big one stands tallest, and it is several towers, each at its own height:
-			// the same map again at half the size. (Any smaller and they are thinner than they are tall, and the
-			// cloud hangs in curtains)
-			float tower = textureLod( tField, a * 2.0 / FIELD + 0.37, 0.0 ).r;
-			bodyTall = ( uHeap.y - uHeap.x ) * mix( 0.14, 1.0, k ) * mix( 0.62, 1.0, tower );
-			float up = p.y - uHeap.x, z = up / bodyTall;
-			// near flat underneath, round on top
-			b.x = smoothstep( 0.0, 1.0, k ) * clamp( 1.0 - z * z, 0.0, 1.0 ) * smoothstep( -10.0, 140.0, up );
-			b.z = clamp( z, 0.0, 1.0 );
+		float up = p.y - uHeap.x;
+		vec4 f = textureLod( tField, ( a + bent - uLean * up ) / FIELD, 0.0 );
+		float in_ = f.x - uHeapLine;
+		if ( in_ > 0.0 ) {
+			bodyTall = clamp( f.z, 80.0, uHeap.y - uHeap.x );
+			b.x = max( min( in_, ( bodyTall - up ) * 0.8 ), 0.0 );
+			b.z = clamp( up / bodyTall, 0.0, 1.0 );
+			bodyUp = up; bodyOver = max( bodyTall - up, 0.0 ) * uHeap.w * min( 1.0, in_ / 250.0 );
 		}
 	}
 	if ( sheeted ) {
 		// eight oktas leave no hole, even where the map is lowest. A broken one is cells a mile or so across,
-		// thick in the middle and thin or open between
-		float cell = uBroken > 0.0 ? textureLod( tField, a * 2.0 / FIELD + 0.13, 0.0 ).r : 0.5;
-		float k = ( f.y - 1.0 + uSheet.z ) / mix( 0.45, 0.25, uSheet.z ) + 0.6 * smoothstep( 0.9, 1.0, uSheet.z );
-		k = mix( k, ( f.y * 0.45 + cell * 0.55 - 0.8 + uSheet.z * 0.9 ) / 0.34, uBroken );
-		// its floor and its roof wander by a sixth of its depth
-		float z = ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x ) + ( f.x - 0.5 ) * 0.3 + ( cell - 0.5 ) * 0.3 * uBroken;
-		b.y = clamp( k, 0.0, 1.0 ) * smoothstep( 0.0, 0.45, z ) * smoothstep( 1.0, 0.65, z );
+		// thick in the middle and thin or open between; all of them on one floor
+		float up = p.y - uSheet.x, deep = uSheet.y - uSheet.x;
+		vec4 f = textureLod( tField, ( a + bent * uBroken ) / FIELD + 0.13, 0.0 );
+		float even = ( f.y - 1.0 + uSheet.z ) / mix( 0.45, 0.25, uSheet.z ) + 0.6 * smoothstep( 0.9, 1.0, uSheet.z );
+		float k = clamp( mix( even, ( f.w - 1.0 + uSheet.z ) / 0.5, uBroken ), 0.0, 1.0 );
+		if ( k > 0.0 ) {
+			float tall = deep * mix( 0.62 + 0.38 * f.y, 0.25 + 0.75 * k, uBroken ), z = up / tall;
+			sheetTall = tall;
+			b.y = max( min( k * 900.0 + 500.0 * ( 1.0 - uBroken ), ( tall - up ) * 0.8 ), 0.0 );
+			if ( b.y > b.x ) { b.z = clamp( z, 0.0, 1.0 ); bodyUp = up; bodyOver = max( tall - up, 0.0 ) * uSheet.w * k; }
+		}
 	}
 	// (a height is written for as far round a cell as its outline can be pushed: none, and nothing stands near)
 	if ( uStormAt.w > 0.5 && p.y > uStorm.x && p.y < uStorm.y && textureLod( tStorm, ( p.xz - uStormAt.xy ) * uStormAt.z + 0.5, 0.0 ).g > 0.02 ) {
@@ -137,8 +143,8 @@ vec4 body( vec3 p ) {
 			float turret = textureLod( tField, a / FIELD + 0.61, 0.0 ).g;
 			float tall = max( ( top - uStorm.x ) * mix( 0.45, 1.0, smoothstep( 0.0, 0.6, s.r ) ) * mix( 0.82, 1.08, turret ), 300.0 );
 			float up = p.y - uStorm.x, z = up / tall;
-			float v = smoothstep( 0.0, 0.42, s.r - 0.1 * z ) * clamp( 1.0 - pow( z, 6.0 ), 0.0, 1.0 ) * smoothstep( -10.0, 140.0, up );
-			if ( v > b.x ) { b.x = v; b.z = clamp( z, 0.0, 1.0 ); bodyTall = tall; }
+			float v = smoothstep( 0.0, 0.42, s.r - 0.1 * z ) * clamp( 1.0 - pow( z, 6.0 ), 0.0, 1.0 );
+			if ( v * 1000.0 > b.x ) { b.x = v * 1000.0; b.z = clamp( z, 0.0, 1.0 ); bodyTall = tall; bodyUp = up; bodyOver = max( tall - up, 0.0 ) * uHeap.w * v; }
 		}
 		if ( s.b > 0.004 ) {
 			// air that can rise no farther runs out flat: thick over the tower, a thin sheet at its far end
@@ -149,34 +155,41 @@ vec4 body( vec3 p ) {
 	return b;
 }
 
-// Light lost a metre. The noise does not cut a shape out of the body, it is taken FROM it, and what is
-// left is squared: a rim comes in over a hundred metres or two, from nothing, and the sky shows through it.
+// Light lost a metre. The noise does not cut a shape out of the body, it is taken FROM it: lumps upon lumps
+// on top, sharp against the sky; rags at the rim and underneath, coming in from nothing.
 // look 0 for the light's own steps, 1 with the small lumps, 2 with the smallest
 float density( vec3 p, vec4 b, int look ) {
 	vec3 q = vec3( p.x - uWind.x, p.y - uRise, p.z - uWind.y );
-	// high up it boils in lumps; low down and at the rim it is drawn out into rags
-	float lumpy = smoothstep( 0.05, 0.4, b.z );
-	if ( look > 0 ) q += ( textureLod( tDetail, q / ${(DETAIL_M * 4).toFixed(1)}, 0.0 ).gba * 2.0 - 1.0 ) * mix( 130.0, 60.0, lumpy );
-	float n = 1.0 - textureLod( tShape, q / ${SHAPE_M.toFixed(1)}, 0.0 ).r;
+	// high up it boils in lumps; low down it is drawn out into rags
+	float lumpy = smoothstep( 0.08, 0.45, b.z );
+	if ( look > 0 ) q += ( textureLod( tDetail, q / ${(DETAIL_M * 2).toFixed(1)}, 0.0 ).gba * 2.0 - 1.0 ) * mix( 90.0, 22.0, lumpy );
+	vec2 big = textureLod( tShape, q / ${SHAPE_M.toFixed(1)}, 0.0 ).rg;
+	float n = 1.0 - big.r, rag = big.g;
 	// a storm's lumps are the size of a whole fair-weather cloud
 	if ( bodyTall > 2500.0 || b.w > 0.0 ) n = mix( n, 1.0 - textureLod( tShape, q / ${(SHAPE_M * 3).toFixed(1)}, 0.0 ).r, 0.62 );
-	float m = 0.5;
+	float m = 0.5, r = 0.5;
 	if ( look > 0 ) {
-		m = textureLod( tDetail, q / ${DETAIL_M.toFixed(1)}, 0.0 ).r;
-		if ( look > 1 ) m = m * 0.66 + 0.34 * textureLod( tDetail, q * 4.0 / ${DETAIL_M.toFixed(1)}, 0.0 ).r;
-		m = mix( m, 1.0 - m, lumpy );
+		m = 1.0 - textureLod( tDetail, q / ${DETAIL_M.toFixed(1)}, 0.0 ).r;
+		r = textureLod( tShape, q.zxy * 5.0 / ${SHAPE_M.toFixed(1)}, 0.0 ).g;
+		if ( look > 1 ) {
+			m = m * 0.64 + 0.36 * ( 1.0 - textureLod( tDetail, q * 4.0 / ${DETAIL_M.toFixed(1)}, 0.0 ).r );
+			r = r * 0.7 + 0.3 * textureLod( tShape, q.yzx * 23.0 / ${SHAPE_M.toFixed(1)}, 0.0 ).g;
+		}
 	}
+	float torn = rag * 0.62 + r * 0.38, lumps = n * 0.7 + m * 0.3;
+	// the height where the damp in rising air turns to drops is the same for all of them: one floor, a
+	// few tens of metres of rags under it
 	float s = 0.0;
 	if ( b.x > 0.0 ) {
-		float cut = n * mix( 0.86, 0.66, b.z ) + m * mix( 0.5, 0.42, b.z ) * ( 1.0 - b.x * 0.5 );
-		float d = clamp( ( b.x - cut ) / max( 1.0 - cut, 0.15 ), 0.0, 1.0 );
-		s += uHeap.w * d * d * ( 2.0 - d ) * mix( 0.6, 1.0, b.z );
+		// (never so big a bite that it goes through: what is thin would be gone, and leave the thick standing as posts)
+		float bite = bodyTall > 2500.0 ? 700.0 : min( 300.0, 60.0 + bodyTall * 0.55 );
+		float in_ = b.x - bite * max( mix( torn, lumps, lumpy ) - 0.12, 0.0 );
+		s += uHeap.w * smoothstep( 0.0, max( mix( 130.0, 45.0, lumpy ), blunt ), in_ ) * smoothstep( 0.0, 1.0, ( bodyUp - 110.0 * torn * torn ) / 60.0 ) * mix( 0.25 + 1.1 * torn, 1.0, lumpy );
 	}
 	if ( b.y > 0.0 ) {
 		// a sheet that covers everything is only thicker and thinner; one in pieces is torn
-		float cut = ( n * 0.6 + m * 0.2 * ( 1.0 - b.y * 0.6 ) ) * ( 1.0 - 0.7 * uSheet.z * uSheet.z );
-		float d = clamp( ( b.y - cut ) / max( 1.0 - cut, 0.15 ), 0.0, 1.0 );
-		s += uSheet.w * d;
+		float in_ = b.y - min( mix( 150.0, 330.0, uBroken ), sheetTall * 0.7 ) * max( mix( torn, lumps, lumpy * 0.7 ) - 0.12, 0.0 );
+		s += uSheet.w * smoothstep( 0.0, max( mix( 160.0, 90.0, uBroken ), blunt ), in_ ) * smoothstep( 0.0, 1.0, ( bodyUp - 130.0 * torn * torn ) / mix( 150.0, 70.0, uBroken ) ) * mix( 0.25 + 1.1 * torn, 1.0, lumpy );
 	}
 	if ( b.w > 0.0 ) {
 		// ice, drawn out by the wind up there: fibres, and no lumps
@@ -249,12 +262,14 @@ float lobe( float c, float g ) { return ( 1.0 - g * g ) / pow( 1.0 + g * g - 2.0
 // streaks of falling ice, combed by the wind; or an even milk over the sky
 float highDeck( vec2 at ) {
 	vec2 a = vec2( dot( at, uHighWay ), dot( at, vec2( -uHighWay.y, uHighWay.x ) ) );
-	float patches = textureLod( tField, a / 97000.0 + 0.7, 0.0 ).g;
-	vec2 q = a / vec2( 60000.0, 21000.0 ) - uHighAt.xy;
-	q.y += 0.05 * textureLod( tField, q * vec2( 2.0, 1.0 ), 0.0 ).g;
-	float f = textureLod( tField, q, 0.0 ).g * 0.5 + textureLod( tField, q * vec2( 2.0, 5.0 ) + 0.4, 0.0 ).g * 0.32 + textureLod( tField, q * vec2( 6.0, 17.0 ) + 0.1, 0.0 ).g * 0.18;
+	// where there is any: patches some tens of kilometres long, that come and go softly
+	float patches = textureLod( tField, a / vec2( 160000.0, 90000.0 ) + 0.7, 0.0 ).g;
+	vec2 q = a / vec2( 76000.0, 17000.0 ) - uHighAt.xy;
+	// falling ice trails off to one side where the wind is less: the fibres bend
+	q.y += 0.11 * textureLod( tField, q * vec2( 1.0, 0.5 ), 0.0 ).g;
+	float f = textureLod( tField, q, 0.0 ).g * 0.4 + textureLod( tField, q * vec2( 2.0, 4.0 ) + 0.4, 0.0 ).g * 0.25 + textureLod( tField, q * vec2( 5.0, 13.0 ) + 0.1, 0.0 ).g * 0.2 + textureLod( tField, q * vec2( 11.0, 37.0 ) + 0.6, 0.0 ).g * 0.15;
 	float open = 1.0 - uHigh.z;
-	float streak = smoothstep( open * 0.75 + 0.12, open * 0.75 + 0.62, f * 0.75 + patches * 0.3 );
+	float streak = smoothstep( open * 0.8, open * 0.8 + 0.5, patches ) * 0.8 * smoothstep( 0.42, 1.1, f + 0.25 * patches );
 	return mix( uHigh.z * ( 0.45 + 0.4 * f ), streak * smoothstep( 0.0, 0.1, uHigh.z ), uHighAt.z );
 }
 
@@ -370,9 +385,10 @@ void main() {
 		}
 		// a long stride that ends in a storm may have gone past its edge
 		if ( leapt > 0.0 ) { t -= leapt * 0.7; leapt = 0.0; creep = 4; continue; }
-		float tall = bodyTall;
+		float tall = bodyTall, above = bodyOver;
 		dt *= 0.6;
-		float s = density( p, b, t < 5000.0 ? 2 : t < 25000.0 ? 1 : 0 );
+		blunt = dt * 0.8;
+		float s = density( p, b, t < 3500.0 ? 2 : t < 20000.0 ? 1 : 0 );
 		if ( s > 1e-5 ) {
 			// how much cloud between here and the sun: near looks close together, the last far off. Each
 			// pixel looks at its own depths, or the few of them would show as steps. Every other sample: the
@@ -389,19 +405,21 @@ void main() {
 			// a low sun comes the long way through a sheet, farther than those steps reach
 			if ( ( found & 1 ) == 1 && b.y > 0.0 ) tau += 0.5 * uSheet.w * uSheet.z * max( 0.0, uSheet.y - p.y - uLightDir.y * u ) / max( uLightDir.y, 0.05 );
 			// and through what a tower has above that: in its middle only, its flanks are lit from the side
-			float core = smoothstep( 0.72, 1.0, b.x );
+			float core = smoothstep( 720.0, 1000.0, b.x );
 			float over = b.x > b.y && tall > 2500.0 ? 0.12 * core * uHeap.w * max( 0.0, tall * ( 1.0 - b.z ) - 900.0 ) : 0.0;
 			vec4 e = exp( -( tau + over ) * vec4( 1.0, 0.45, 0.2, 0.08 ) );
 			// light has not yet come round from the sides at a thin edge facing it (Schneider's "powder")
 			float powder = 1.0 - 0.22 * exp( -tau * 2.0 - s * 90.0 ) * clamp( 0.5 - cosSun, 0.0, 1.0 );
 			bool heaped = b.x + b.w >= b.y;
-			float up = heaped ? max( b.z, min( 1.0, b.w * 2.0 ) ) : ( p.y - uSheet.x ) / ( uSheet.y - uSheet.x );
+			float up = max( b.z, min( 1.0, b.w * 2.0 ) );
 			// the sky's light comes from above and the sides and dies away inward; the ground's from below
-			float inside = clamp( s / max( heaped ? uHeap.w : uSheet.w, 1e-5 ), 0.0, 1.0 );
+			// (what comes down through a cloud goes as one over its depth, not as its exponent: so thick ones are
+			// grey underneath, thin ones and rims bright)
+			float down = 1.0 / ( 1.0 + 0.2 * above );
 			// kilometres of storm overhead leave its base nearly black
 			float gloom = heaped ? mix( 1.0, 0.14 + 0.86 * up, smoothstep( 2000.0, 7000.0, tall ) * core ) : 1.0;
 			vec3 c = uSun * dot( turns, e ) * powder
-				+ uSky * mix( 0.45, 1.25, up ) * mix( 1.1, 0.5, inside ) * gloom
+				+ ( uSky * ( 0.2 + 0.85 * down ) + uSun * max( uLightDir.y, 0.0 ) * 0.2 * down ) * gloom
 				+ uBounce * ( 1.0 - up ) * 0.5;
 			float keep = exp( -s * dt );
 			float w = through * ( 1.0 - keep );
@@ -601,6 +619,8 @@ export class Clouds {
     uStorm: { value: new THREE.Vector4() },
     uGround: { value: 0 },
     uWind: { value: new THREE.Vector2() },
+    uHeapLine: { value: 0 },
+    uLean: { value: new THREE.Vector2() },
     uRise: { value: 0 },
     uEye: { value: new THREE.Vector3() },
     uTurn: { value: new THREE.Matrix3() },
@@ -649,6 +669,8 @@ export class Clouds {
   private frame = 0
   private clock = -1
   private lowest = Infinity
+  /** how far inside a heap the map must say, for a cover of so many sixty-fourths */
+  private levels: Float32Array = new Float32Array(65)
   private worker: Worker | null = null
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, sky: SkyUniforms) {
@@ -695,7 +717,7 @@ export class Clouds {
   private start() {
     if (this.worker || this.ready) return
     this.worker = new Worker(new URL('../weather/noise.worker.ts', import.meta.url), { type: 'module' })
-    this.worker.onmessage = (e: MessageEvent<{ field: Float32Array; detail: Uint8Array<ArrayBuffer>; shape: Uint8Array<ArrayBuffer> }>) => {
+    this.worker.onmessage = (e: MessageEvent<{ field: Float32Array; levels: Float32Array; detail: Uint8Array<ArrayBuffer>; shape: Uint8Array<ArrayBuffer> }>) => {
       const block = (data: Uint8Array<ArrayBuffer>, n: number, format: THREE.PixelFormat) => {
         const t = new THREE.Data3DTexture(data, n, n, n)
         t.format = format
@@ -705,18 +727,26 @@ export class Clouds {
         t.needsUpdate = true
         return t
       }
-      this.u.tShape.value = block(e.data.shape, SHAPE_N, THREE.RedFormat)
+      this.u.tShape.value = block(e.data.shape, SHAPE_N, THREE.RGFormat)
       this.u.tDetail.value = block(e.data.detail, DETAIL_N, THREE.RGBAFormat)
-      const field = new THREE.DataTexture(Uint16Array.from(e.data.field, THREE.DataUtils.toHalfFloat), FIELD_N, FIELD_N, THREE.RGFormat, THREE.HalfFloatType)
+      const field = new THREE.DataTexture(Uint16Array.from(e.data.field, THREE.DataUtils.toHalfFloat), FIELD_N, FIELD_N, THREE.RGBAFormat, THREE.HalfFloatType)
       field.minFilter = field.magFilter = THREE.LinearFilter
       field.wrapS = field.wrapT = THREE.RepeatWrapping
       field.needsUpdate = true
       this.u.tField.value = field
+      this.levels = e.data.levels
+      this.line()
       this.ready = true
       this.worker?.terminate()
       this.worker = null
     }
     this.worker.onerror = (e) => { console.error('clouds: no noise', e.message); this.worker?.terminate() }
+  }
+
+  /** the map's rim for this much cover */
+  private line() {
+    const i = this.u.uHeap.value.z * 64, a = Math.min(63, Math.floor(i))
+    this.u.uHeapLine.value = this.levels[a] + (this.levels[a + 1] - this.levels[a]) * (i - a)
   }
 
   /** the weather round the eye */
@@ -727,6 +757,7 @@ export class Clouds {
       else v.set(0, 0, 0, l.extinction)
     }
     put(air.heaps, u.uHeap.value)
+    this.line()
     put(air.low, u.uSheet.value)
     put(air.mid, u.uMid.value)
     put(air.high, u.uHigh.value)
@@ -735,6 +766,9 @@ export class Clouds {
     u.uHighAt.value.z = air.high.broken
     this.lowest = Math.min(...[air.heaps, air.low, air.mid, air.high].filter((l) => l.cover > 0.01).map((l) => l.base), ...cells.map((c) => c.base), Infinity)
     this.speed.set(...windAt(air, 1200))
+    // it leans the way the wind quickens: its top was at the floor some minutes ago, and climbed at 3 m/s
+    const over = windAt(air, air.heaps.base + 1200), under = windAt(air, air.heaps.base)
+    u.uLean.value.set(over[0] - under[0], over[1] - under[1]).multiplyScalar(1 / 3).clampLength(0, 0.55)
     this.midSpeed.set(...windAt(air, air.mid.base))
     this.highSpeed.set(...windAt(air, air.high.base))
     // streaks lie along their wind. They are not swung round while anyone can see them

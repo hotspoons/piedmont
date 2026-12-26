@@ -13,21 +13,31 @@ function seam(at: (i: number, j: number) => number, n: number): number {
 
 describe('the clouds’ noise', () => {
   it('covers exactly the share of the sky it is asked for', () => {
-    const n = 64, f = cloudField(n)
-    for (const cover of [0.125, 0.5, 0.875]) for (const c of [0, 1]) {
-      let over = 0
-      for (let i = 0; i < n * n; i++) if (f[i * 2 + c] > 1 - cover) over++
-      expect(over / (n * n)).toBeCloseTo(cover, 2)
+    const n = 64, { field: f, levels } = cloudField(n)
+    for (const cover of [0.125, 0.5, 0.875]) {
+      let sheets = 0, heaps = 0
+      for (let i = 0; i < n * n; i++) {
+        if (f[i * 4 + 1] > 1 - cover) sheets++
+        if (f[i * 4] > levels[cover * 64]) heaps++
+      }
+      expect(sheets / (n * n)).toBeCloseTo(cover, 2)
+      expect(heaps / (n * n)).toBeCloseTo(cover, 2)
     }
+  })
+  it('has height only where a heap stands', () => {
+    const { field } = cloudField(128)
+    let top = 0
+    for (let i = 0; i < field.length; i += 4) { top = Math.max(top, field[i + 2]); if (field[i] <= -400) expect(field[i + 2]).toBe(0) }
+    expect(top).toBeGreaterThan(900)
   })
   it('ranks without changing the order', () => {
     expect([...ranked(new Float32Array([5, -1, 2, 9]))]).toEqual([0.625, 0.125, 0.375, 0.875])
   })
   it('tiles, and one wind offset wraps all three', () => {
-    const n = 32, s = shapeNoise(n), d = detailNoise(n), f = cloudField(128)
-    expect(seam((i, j) => s[(5 * n + j) * n + i], n)).toBeLessThan(2)
+    const n = 32, s = shapeNoise(n), d = detailNoise(n), f = cloudField(128).field
+    expect(seam((i, j) => s[((5 * n + j) * n + i) * 2], n)).toBeLessThan(2)
     expect(seam((i, j) => d[((5 * n + j) * n + i) * 4], n)).toBeLessThan(2)
-    expect(seam((i, j) => f[(j * 128 + i) * 2], 128)).toBeLessThan(2)
+    expect(seam((i, j) => f[(j * 128 + i) * 4], 128)).toBeLessThan(2)
     expect(FIELD_M % SHAPE_M).toBe(0)
     expect(SHAPE_M % DETAIL_M).toBe(0)
   })
