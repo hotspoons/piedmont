@@ -93,6 +93,8 @@ const SKY_CREDITS: Credit[] = [
     label: 'Milky Way: NASA/Goddard SVS (Ernie Wright) · Gaia DR2: ESA/Gaia/DPAC',
     href: 'https://svs.gsfc.nasa.gov/4851/',
   },
+  // asked for only when somebody chooses real weather; credited either way, like the sky
+  { label: 'Real weather: US National Weather Service, and reports and radar from the Iowa Environmental Mesonet, Iowa State University', href: 'https://mesonet.agron.iastate.edu/' },
 ]
 
 /**

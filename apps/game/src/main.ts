@@ -5,7 +5,7 @@ import { installSettledChunks } from './visuals/settled'
 import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
 import { CloudVeilPass, Clouds } from './visuals/clouds'
-import { WeatherSystem } from './weather/system'
+import { WeatherSystem, weatherLabel } from './weather/system'
 import { loadClimate } from './world/climate'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
@@ -496,7 +496,7 @@ const tuneUI = new TuneUI({
       timeControls({
         read: () => {
           const p = worldClock.parts(siteZone())
-          return { date: p.date, time: p.time, offsetMs: worldClock.offsetMs, rate: T.TIME_RATE }
+          return { date: p.date, time: p.time, offsetMs: worldClock.offsetMs, rate: T.TIME_RATE, weather: weather.source }
         },
         setLocal: setWorldTime,
         home: followRealClock,
@@ -653,7 +653,7 @@ const menu = new GameMenu({
       get: () => (T.TREE_SIMPLE > 0 ? 'cards' : T.TREE_LOLLIPOP > 0 ? 'lollipop' : 'realistic'),
       set: (v) => chooseTrees(v as 'realistic' | 'cards' | 'lollipop'),
     },
-    weather: { options: WEATHERS.map((v) => ({ value: v, label: v })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
+    weather: { options: WEATHERS.map((v) => ({ value: v, label: weatherLabel(v) })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
     reflections: {
       options: [{ value: 'auto', label: 'auto' }, { value: 'full', label: 'full' }, { value: 'simple', label: 'simple' }],
       get: () => settings.data.reflections ?? 'auto',

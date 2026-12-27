@@ -11,6 +11,10 @@ import { mixAir, type Air, type Cell, type WeatherProvider } from './state'
 export type WeatherChoice = PresetName | 'simulated' | 'real'
 /** in the order the WEATHER knob counts them: saved worlds and levels hold the number, so new ones go last */
 export const WEATHERS: WeatherChoice[] = ['clear', 'rain', 'sleet', 'snow', 'ice', 'cloudy', 'overcast', 'storm', 'simulated', 'real']
+/** what one says to choose it by, for every picker */
+export const weatherLabel = (w: WeatherChoice): string => (w === 'real' ? 'Real (US stations and forecast)' : w[0].toUpperCase() + w.slice(1))
+/** the same on every picker: real weather asks somebody else's servers */
+export const REAL_NOTE = 'Real asks the US National Weather Service and the Iowa Environmental Mesonet for the clock’s date and time, past or a week ahead. Their servers see your network address. Elsewhere it is simulated'
 /** names other places have used for these */
 export const WEATHER_ALSO: Record<string, WeatherChoice> = { cloud: 'cloudy', wet: 'overcast' }
 

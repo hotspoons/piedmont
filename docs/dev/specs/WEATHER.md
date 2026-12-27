@@ -1,8 +1,8 @@
 # Weather: one state, two sources, clouds with height
 
 **Status, 2026-12-26:** built: the state, the simulation, eight named weathers, clouds of every kind on the list,
-their shadows and their part in the light. Not built: real weather, the effects still to follow the state (step 5)
-and the controls beside the clock. Each section says which.
+their shadows and their part in the light, and real weather in the United States (2026-12-27). Not built: the effects still
+to follow the state. Each section says which.
 
 Rich asked for a regional weather system like GTA 6's: many kinds of cloud with height that can be flown
 through, storms seen coming, and real weather for the map, now, in the past or forecast. No map gets
@@ -46,13 +46,27 @@ means over 25 years; `refresh` adds it to a finished map). A map without one get
 Against Maryland's own numbers: temperature within 3 degrees, rain within a factor of two, storms in July and none in
 January, snow in January (`test/weather.test.ts` holds all of it). It is plausible weather, not a forecast.
 
-**Real** (not built): model fields from Open-Meteo, rain placed by radar. Any failure, or no network, leaves
-the simulation running, started from the last real air there was.
+**Real** (`real.ts`, chosen as `real`): the weather at the world clock's own date and time, whatever that is.
+
+- *Until now*: reports of the nearest airport stations (`reports.ts` reads METAR as the Iowa Environmental Mesonet's archive
+  writes it), a day at a time, eight stations in one question; the nearest that kept watching the sky is used. Two reports
+  are blended over the time between them. Cloud decks, visibility, wind, what falls and thunder are the station's; the
+  winds aloft, thin cloud above 3,700 m (which the machines do not see) and CAPE are the simulation's.
+- *Storms*: `radar.ts` reads the NEXRAD composite's colours back into echo strength and stands a tower on each strong core, moved
+  along with the wind until the next picture. Without a picture, thunder at a station is one storm crossing.
+- *The week ahead*: the National Weather Service's grid. A chance of rain is not rain; its amount is spread over its hours.
+- Nothing waits. Before the first answer, abroad, without a network and beyond the forecast it is the simulation, and an
+  answer is turned to over seven seconds. The archive turns away quick callers: one question at a time, five seconds
+  apart, only the latest wish kept, and a refusal is not repeated for half a minute, then two, then eight.
+- `WeatherSystem.source` says where it comes from; the clock's own line shows it.
+- Everything asked goes through `quiet.ts` (see Privacy). `test/realweather.test.ts` holds the reading and the asking.
+
+Open-Meteo is **not used**: free for non-commercial use only. It would add the rest of the world, pressure levels and CAPE.
 
 **The choices** are one list, `WEATHERS`, counted by the `WEATHER` knob: `clear`, `rain`, `sleet`, `snow`, `ice` keep
-their old numbers, then `cloudy`, `overcast`, `storm` and `simulated`. All but the last are states written by hand
+their old numbers, then `cloudy`, `overcast`, `storm`, `simulated` and `real`. All but the last two are states written by hand
 (`presets.ts`). So levels, missions, `tuning.json`, the weather select and the tuning panel all carry the simulation
-without knowing about it, and real weather will be two more names. A world's own weather is `look.weather` in its
+without knowing about it. A world's own weather is `look.weather` in its
 definition (Look, in the world editor), written into its `tuning.json` as the knob; the tuning panel wins over it.
 `lookOf` (`visuals/weather.ts`) turns a state into what falls, how it settles, the grip and the haze.
 
@@ -73,12 +87,6 @@ origin; every one marked yes sent `Access-Control-Allow-Origin: *`. None needs a
 | NOAA GFS and MRMS buckets | GRIB2, whole countries, 1.7 MB and up a field | yes | public domain. Too heavy and GRIB2: for a bake, not a page |
 | NOAA HRRR bucket | as above | by `curl` only | as above |
 | aviationweather.gov | METAR | **no**: no CORS header | through the editor service if it is ever wanted; NWS has the same stations |
-
-**Order.** Model fields: Open-Meteo, then the simulation. Rain: IEM in the United States, RainViewer elsewhere
-and only for now, then cells placed by the model's rain rate. NWS observations nudge the first hour in the US.
-
-**Open-Meteo is free for non-commercial use only.** A deployment that sells anything has to pay for it, host
-it (AGPL), or go without. So the real provider has a switch, and the design holds with the simulation alone.
 
 **Privacy.** Coordinates rounded to 0.05 degrees, and a time. But a page's `fetch` also sends its own address
 in `Origin`, and a deployment's address may hold a person's name. The provider therefore fetches from a worker
@@ -156,12 +164,10 @@ WebGPU drew the same pictures with an empty `gl.errors` before that; not looked 
 
 ## What is left, in order
 
-1. **The real provider**: Open-Meteo, then radar cells. One adapter a source, so that one can be replaced. Off until
-   the player turns it on, and the setting says that the source sees their network address. Open-Meteo's free service
-   is for non-commercial use only; that goes in `CREDITS.md` with it.
+1. **Real weather outside the United States**: airport reports exist worldwide in the same archive, but nothing here finds the
+   nearest one abroad; a forecast there needs Open-Meteo, paid or hosted.
 2. **Effects**: rain slanting along the real wind (its strength follows now, its direction does not), sway, lightning
    and thunder, rain shafts under distant storms.
-3. **Controls** beside the clock, saved.
 
 **Against photographs** (Wikimedia Commons, looked at only), beside ours in the software renderer with the sun at the
 photograph's height, worked out from its place and time:

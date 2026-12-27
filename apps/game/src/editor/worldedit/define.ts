@@ -13,7 +13,7 @@ import { importBakeGroup } from './transfer'
 import { assetsvc } from '../../assets/assetsvc'
 import { type SurfaceRole } from './api'
 import { slugFromName } from './slug'
-import { WEATHERS, type WeatherChoice } from '../../weather/system'
+import { weatherLabel, WEATHERS, type WeatherChoice } from '../../weather/system'
 import { MODE_IDS, modeRow } from '../../game/modes/registry'
 import { worldName } from './frame'
 
@@ -652,8 +652,8 @@ export class DefinePanel {
       select<WeatherChoice | 'own'>({
         label: 'Weather',
         value: (look.weather as WeatherChoice) ?? 'own',
-        note: 'Simulated makes it up from the climate of the place: fronts, showers and storms, by the clock',
-        options: [{ value: 'own', label: 'Not set' }, ...WEATHERS.map((w) => ({ value: w, label: w[0].toUpperCase() + w.slice(1) }))],
+        note: 'Simulated makes it up from the climate of the place: fronts, showers and storms, by the clock. Real is what US weather stations, radar and the forecast say for that time; each visitor’s browser asks for it',
+        options: [{ value: 'own', label: 'Not set' }, ...WEATHERS.map((w) => ({ value: w, label: weatherLabel(w) }))],
         onChange: (v) => {
           if (v === 'own') delete look.weather
           else look.weather = v

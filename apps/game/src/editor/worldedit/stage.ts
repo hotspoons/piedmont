@@ -18,7 +18,7 @@ import { icon } from '../../ui/icons'
 import { api, type Level } from './api'
 import { assetsvc, type AssetItem, type Build } from '../../assets/assetsvc'
 import { typeOf } from '../../assets/classes'
-import { WEATHERS, WEATHER_ALSO } from '../../weather/system'
+import { weatherLabel, WEATHERS, WEATHER_ALSO } from '../../weather/system'
 import { loadCatalog } from '../../world/placements'
 import { loadPoints, type Point } from '../../game/world/points'
 import { TRAFFIC_LEVELS } from '../../game/world/zones'
@@ -443,7 +443,7 @@ export class StagePanel {
       select({
         label: 'Weather',
         value: WEATHER_ALSO[look.weather ?? ''] ?? look.weather ?? 'clear',
-        options: withPresent(WEATHERS.map((w) => ({ value: w, label: w[0].toUpperCase() + w.slice(1) })), WEATHER_ALSO[look.weather ?? ''] ?? look.weather, 'the game does not have this'),
+        options: withPresent(WEATHERS.map((w) => ({ value: w, label: weatherLabel(w) })), WEATHER_ALSO[look.weather ?? ''] ?? look.weather, 'the game does not have this'),
         onChange: (v) => { look.weather = v; this.changed() },
       }),
       select({

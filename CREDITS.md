@@ -127,6 +127,13 @@ NASA's Black Marble night radiance (VIIRS), through NASA's Global Imagery Browse
 of its Earth Science Data and Information System, and from the aerosol climatology of the NASA Langley
 Research Center POWER Project. The fall-off with distance follows Duriscoe et al. 2018 (JQSRT 214, 133-145).
 
+## Real weather
+
+When a player or a world chooses real weather, the browser asks two services for it: the US National Weather Service
+([api.weather.gov](https://www.weather.gov/disclaimer), public domain) for the forecast, and the
+[Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/) of Iowa State University for airport reports and the NEXRAD
+radar composite, past and present. Neither endorses this project.
+
 ## Brand logos
 
 A map baked with a [Logo.dev](https://logo.dev) key shows known chains' own logos on their shops

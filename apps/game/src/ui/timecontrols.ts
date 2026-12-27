@@ -18,8 +18,8 @@
 import { el } from './shell'
 
 export interface TimeControlsOpts {
-  /** the simulated time as local parts in the site's zone, and the offset from real time */
-  read: () => { date: string; time: string; offsetMs: number; rate: number }
+  /** the simulated time as local parts in the site's zone, the offset from real time, and where real weather for it comes from */
+  read: () => { date: string; time: string; offsetMs: number; rate: number; weather?: string }
   /** set the simulated time from wall-clock parts */
   setLocal: (date: string, time: string) => void
   /** back to the real here and now */
@@ -131,7 +131,7 @@ export function timeControls(o: TimeControlsOpts): { el: HTMLElement; stop: () =
       fill()
       scrubRead.textContent = timeFromMinutes(Number(d))
     }
-    off.textContent = s.rate === 1 ? offsetLabel(s.offsetMs) : `${offsetLabel(s.offsetMs)} · ${s.rate}× `
+    off.textContent = [offsetLabel(s.offsetMs), s.rate === 1 ? '' : `${s.rate}×`, s.weather ? `weather: ${s.weather}` : ''].filter(Boolean).join(' · ')
   }
   date.addEventListener('blur', () => refresh(true))
   time.addEventListener('blur', () => refresh(true))

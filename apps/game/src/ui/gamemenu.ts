@@ -7,6 +7,7 @@
 // EVERY SECTION AND EVERY ROW ASKS THE POLICY FIRST. `policy.allows('display.theme')` is the one
 // question, and the developer dialog asks it too, so a program that hides the theme picker hides
 // it in both views with one call.
+import { REAL_NOTE } from '../weather/system'
 import type { MenuItem } from '@apex/engine/app/Menus'
 import { BindingCapture, applyBinding } from '@apex/engine/app/BindingCapture'
 import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
@@ -231,7 +232,7 @@ export class GameMenu {
       items.push(flag('Follow the real clock', { get: () => t.real(), set: (v) => (v ? t.now() : t.set(t.get())) }, 'The date and time it is at this place now'))
     }
     if (p.allows('display.season')) items.push(choice('Season', d.season))
-    if (p.allows('display.weather')) items.push(choice('Weather', d.weather), flag('Puddles all the time', d.puddles, 'Standing water in the streets in any weather, not only after rain'))
+    if (p.allows('display.weather')) items.push(choice('Weather', d.weather, REAL_NOTE), flag('Puddles all the time', d.puddles, 'Standing water in the streets in any weather, not only after rain'))
     return items
   }
 

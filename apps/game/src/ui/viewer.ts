@@ -31,6 +31,7 @@ const clampReliefParam = () => {
   return Number.isFinite(k) && k > 0 ? Math.min(10, Math.max(0.25, k)) : 1
 }
 import { WEATHERS, type Weather } from '../visuals/weather'
+import { REAL_NOTE, weatherLabel } from '../weather/system'
 import { param } from '../url'
 
 /**
@@ -513,7 +514,8 @@ export class ViewerUI {
       ...only('display.weather', () => select<Weather>({
         label: 'Weather',
         value: this.o.now?.().weather ?? WEATHERS[0],
-        options: WEATHERS.map((w) => ({ value: w, label: w[0].toUpperCase() + w.slice(1) })),
+        note: REAL_NOTE,
+        options: WEATHERS.map((w) => ({ value: w, label: weatherLabel(w) })),
         onChange: (v) => this.o.onWeather(v),
       })),
       ...(this.o.settings ? only('display.weather', () => toggle({
