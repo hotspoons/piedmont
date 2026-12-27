@@ -290,6 +290,8 @@ float winGrime = 0.0;
     float jpx = length(fwidth(jm)), close_ = 1.0 - smoothstep(0.01, 0.06, jpx);
     // a door's paint goes in chips, a porch's in sheets
     float a = upNoise(jm * (winKind > 1 ? vec2(9.0, 13.0) : vec2(2.6, 3.4)) + vPane.z), b = mix(0.5, upNoise(jm * vec2(21.0, 38.0) + vPane.z), close_);
+    // one size of cloud on a box a yard wide is one round blot: run it down the face as well
+    if (winKind < 2) a = a * 0.4 + 0.6 * upNoise(jm * vec2(8.3, 1.3) + vPane.z + 5.0);
     float lum = dot(winWood, vec3(0.3, 0.6, 0.1));
     winWood = mix(winWood, vec3(lum) * 0.98, 0.35 * worn) * mix(vec3(1.0), vec3(0.8, 0.775, 0.7), damp) * (1.0 - 0.38 * damp * smoothstep(0.35, 0.75, a));
     float gone_ = smoothstep(0.88 - 0.28 * worn, 0.96 - 0.26 * worn, a * 0.42 + b * 0.58);

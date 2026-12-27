@@ -12,7 +12,7 @@
 //   kind STONE   concrete and poles of wood: the same without the rust
 //   kind CAR     dust, road film from the sills up; `aRise` says how far up the car a vertex is
 import * as THREE from 'three'
-import { amountsAt, type UpkeepAmounts, type UpkeepEffect } from '../world/upkeep'
+import { amountsAt, EFFECTS, type UpkeepAmounts, type UpkeepEffect } from '../world/upkeep'
 
 /** texels a side of the map of the ground round the eye (FloorMap) */
 export const PLACE_MAP_N = 256
@@ -21,9 +21,10 @@ export const placeMap = new THREE.DataTexture(new Uint8Array(PLACE_MAP_N * PLACE
 placeMap.minFilter = placeMap.magFilter = THREE.LinearFilter
 placeMap.clone = () => placeMap as never // one texture for every program (see ssgi.ts)
 placeMap.needsUpdate = true
-/** world x, z of its corner; 1 / side in metres; 1 once there is anything in it */
+/** world x, z of its corner; 1 / side in metres; 1 once there is anything in it and any effect to read it for */
 const placeBox = new Float32Array([0, 0, 1, 0])
-export const setPlaceBox = (x: number, z: number, perM: number, on: number) => placeBox.set([x, z, perM, on])
+let placed = 0, asked = 0
+export const setPlaceBox = (x: number, z: number, perM: number, on: number) => { placed = on; placeBox.set([x, z, perM, on * asked]) }
 
 // typed arrays: three clones a material's uniforms, and these by reference (visuals/aerialfog.ts)
 const A = new Float32Array(4), B = new Float32Array(4), C = new Float32Array(4), D = new Float32Array(4)
@@ -41,7 +42,7 @@ export function setBloom(dandelion: number, clover: number): void { D[2] = Math.
 export function setUpkeepAmounts(a: UpkeepAmounts): boolean {
   let moved = false
   for (const [k, [to, i]] of Object.entries(SLOT) as [UpkeepEffect, [Float32Array, number]][]) if (Math.abs(to[i] - a[k]) > 1e-6) { to[i] = a[k]; moved = true }
-  if (moved) { upkeepNow = { ...a }; upkeepVersion++ }
+  if (moved) { upkeepNow = { ...a }; upkeepVersion++; asked = EFFECTS.some((k) => k !== 'spread' && a[k] > 0) ? 1 : 0; placeBox[3] = placed * asked }
   return moved
 }
 /** day of the year to what flowers on it, for Maryland; `shift` moves the spring */
@@ -105,7 +106,11 @@ const VERT = /* glsl */ `
 	vRise = aRise;
 	#else
 	vec2 upUv = ( vFogWorld.xz - uUpBox.xy ) * uUpBox.z, upE = min( upUv, 1.0 - upUv );
-	vUpkeep = mix( 0.5, texture2D( uUpMap, upUv ).a, uUpBox.w < 0.5 ? 0.0 : smoothstep( 0.0, 0.08, min( upE.x, upE.y ) ) );
+	// most vertices are past the map's edge, and in a tidy place none need it: a read apiece was a fifth of the frame
+	// in the software renderer
+	float upIn = uUpBox.w < 0.5 ? 0.0 : min( upE.x, upE.y );
+	vUpkeep = 0.5;
+	if ( upIn > 0.0 ) vUpkeep = mix( 0.5, texture2D( uUpMap, upUv ).a, smoothstep( 0.0, 0.08, upIn ) );
 	#endif
 #endif
 `
@@ -140,8 +145,8 @@ void upThing( inout vec3 c, inout float rough, inout float metal, vec3 w, vec3 n
 	#if UPKEEP == 3
 	float a = upAmt( uUpB.z, u ), r = 0.0;
 	#else
-	// what is no metal at all is a board or a plastic lid with a screw in it
-	float a = upAmt( uUpC.w, u ), r = upAmt( uUpC.z, u ) * mix( 0.55, 1.0, step( 0.05, metal ) );
+	// what is no metal at all is an aluminium face, a board or a plastic lid: it gets dirty and it does not rust
+	float a = upAmt( uUpC.w, u ), r = upAmt( uUpC.z, u ) * mix( 0.12, 1.0, step( 0.05, metal ) );
 	#endif
 	if ( a + r <= 0.0 ) return;
 	vec3 fw = fwidth( w );

@@ -327,7 +327,7 @@ export async function buildStrip(
                   // gum, trodden black
                   vec2 g = w * 3.3, id = floor(g);
                   float r = length((fract(g) - 0.5 - 0.6 * (vec2(upHash(id + 7.0), upHash(id + 9.0)) - 0.5)) / 3.3);
-                  flag = mix(flag, vec3(0.05, 0.048, 0.046), 0.8 * step(upHash(id + 31.0), (0.1 + 0.35 * spill) * min(1.0, spill * 3.0)) * (1.0 - smoothstep(0.014, 0.018 + px, r)));
+                  flag = mix(flag, vec3(0.05, 0.048, 0.046), 0.8 * step(upHash(id + 31.0), (0.1 + 0.35 * spill) * min(1.0, spill * 3.0)) * (1.0 - smoothstep(0.009, 0.013 + 0.5 * px, r)) * (1.0 - smoothstep(0.008, 0.035, px)));
                 }
                 // sand and leaf crumbs lie where feet do not carry them off, along the joints first
                 float jm = min(min(inFlag.x, 1.0 - inFlag.x), min(inFlag.y, 1.0 - inFlag.y)) * 1.524, by = 1.0 - smoothstep(0.02, 0.22, jm);
