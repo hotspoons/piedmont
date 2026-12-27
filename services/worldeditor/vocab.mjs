@@ -18,7 +18,7 @@ const ENGINES = path.resolve(HERE, '../../vendor/arcade/packages/enginesim/wasm/
 /** the sampled effects bank, written by pipelines/sounds/build.py; its slots are what a document's `sounds` may name */
 const SOUND_BANK = path.resolve(HERE, '../../apps/game/public/sounds/bank.json')
 
-export const WEATHERS = ['clear', 'rain', 'sleet', 'snow', 'ice', 'cloudy', 'overcast', 'storm', 'simulated']
+export const WEATHERS = ['clear', 'rain', 'sleet', 'snow', 'ice', 'cloudy', 'overcast', 'storm', 'simulated', 'real']
 export const SEASONS = ['winter', 'spring', 'summer', 'autumn']
 /** people on foot (npcspecs.ts): what kind of person, what they do, and what being hit makes them do */
 export const NPC_KINDS = ['passer-by', 'jogger', 'player-character', 'sprinter', 'thug', 'guard', 'brute']

@@ -2,13 +2,15 @@
 // to the clouds, the rain and the light.
 import { mix, overcast, rainUnder, sight, smooth } from './relations'
 import { preset, PRESETS, type PresetName } from './presets'
+import { quietly } from './quiet'
+import { pixels, Real, type RealOptions } from './real'
 import { Simulated, type Place } from './simulated'
 import { mixAir, type Air, type Cell, type WeatherProvider } from './state'
 
-/** a preset, or the simulation */
-export type WeatherChoice = PresetName | 'simulated'
+/** a preset, the simulation, or what the weather services say for the world clock's date and time */
+export type WeatherChoice = PresetName | 'simulated' | 'real'
 /** in the order the WEATHER knob counts them: saved worlds and levels hold the number, so new ones go last */
-export const WEATHERS: WeatherChoice[] = ['clear', 'rain', 'sleet', 'snow', 'ice', 'cloudy', 'overcast', 'storm', 'simulated']
+export const WEATHERS: WeatherChoice[] = ['clear', 'rain', 'sleet', 'snow', 'ice', 'cloudy', 'overcast', 'storm', 'simulated', 'real']
 /** names other places have used for these */
 export const WEATHER_ALSO: Record<string, WeatherChoice> = { cloud: 'cloudy', wet: 'overcast' }
 
@@ -29,16 +31,33 @@ export class WeatherSystem {
   private last = -Infinity
   private started = false
 
+  /** how real weather is fetched; a test brings its own */
+  private readonly net: Pick<RealOptions, 'ask' | 'pixels' | 'wait'>
+  constructor(net: Pick<RealOptions, 'ask' | 'pixels' | 'wait'> = { ask: quietly, pixels }) { this.net = net }
+
+  /** where real weather comes from at this moment (a station, the forecast, or why it is simulated); empty for the others */
+  get source(): string {
+    return this.provider instanceof Real ? this.provider.status : ''
+  }
+
+  private make(choice: WeatherChoice): WeatherProvider {
+    if (choice === 'simulated') return new Simulated(this.place)
+    if (choice !== 'real') return preset(choice)
+    const real: Real = new Real(this.place, { ...this.net, changed: () => { if (this.provider === real) this.turnTo(real) } })
+    return real
+  }
+
   /** the map: its seed and its climate */
   setPlace(place: Place): void {
     this.place = place
-    if (this.choice === 'simulated') this.turnTo(new Simulated(place))
+    if (this.provider instanceof Real && this.provider.settle(place)) return
+    if (this.choice === 'simulated' || this.choice === 'real') this.turnTo(this.make(this.choice))
   }
 
   choose(choice: WeatherChoice): void {
     if (choice === this.choice) return
     this.choice = choice
-    this.turnTo(choice === 'simulated' ? new Simulated(this.place) : preset(choice))
+    this.turnTo(this.make(choice))
   }
 
   private turnTo(provider: WeatherProvider): void {

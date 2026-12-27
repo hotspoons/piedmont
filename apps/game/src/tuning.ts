@@ -73,7 +73,7 @@ export let CROP_WIND = 1
 export let CROP_GLOW = 0
 
 // --- weather ------------------------------------------------------------------------------------
-/** 0 clear, 1 rain, 2 sleet, 3 snow, 4 ice, 5 cloudy, 6 overcast, 7 storm, 8 simulated (visuals/weather.ts WEATHERS) */
+/** 0 clear, 1 rain, 2 sleet, 3 snow, 4 ice, 5 cloudy, 6 overcast, 7 storm, 8 simulated, 9 real (visuals/weather.ts WEATHERS) */
 export let WEATHER = 0
 /** the box of falling particles that follows the camera, × the weather's own size */
 export let WEATHER_BOX = 1
@@ -2238,7 +2238,7 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         collapsed: false,
         keys: [
-          tune('WEATHER', () => WEATHER, (v) => (WEATHER = v), [0, 8], 1, '0 clear 1 rain 2 sleet 3 snow 4 ice 5 cloudy 6 overcast 7 storm 8 simulated from the climate of the place'),
+          tune('WEATHER', () => WEATHER, (v) => (WEATHER = v), [0, 9], 1, '0 clear 1 rain 2 sleet 3 snow 4 ice 5 cloudy 6 overcast 7 storm 8 simulated from the climate of the place 9 real: weather stations, radar and the National Weather Service forecast for the world clock (US; asks their servers)'),
           tune('WEATHER_RATE', () => WEATHER_RATE, (v) => (WEATHER_RATE = v), [0, 4], 0.05, 'how much is falling'),
           tune('WEATHER_OPACITY', () => WEATHER_OPACITY, (v) => (WEATHER_OPACITY = v), [0, 2], 0.05),
           tune('WEATHER_WIND', () => WEATHER_WIND, (v) => (WEATHER_WIND = v), [0, 4], 0.05, 'sideways drift ×'),
