@@ -1,0 +1,36 @@
+{
+  "vehicle": 1,
+  "id": "pickup",
+  "name": "Pickup",
+  "note": "Tall, rear drive, light over the back axle. Steps out on a wet roundabout.",
+  "class": "truck",
+  "order": 400,
+  "suits": ["commercial-vehicle", "hero-car"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 2240,
+  "size": { "length": 5.9, "width": 2.03, "height": 1.95 },
+  "movement": {
+    "model": "car",
+    "wheelbase": 3.65,
+    "track": 1.72,
+    "cgHeight": 0.72,
+    "wheelRadius": 0.38,
+    "drive": "rwd",
+    "rideHeight": 0.24,
+    "steer_deg": 32,
+    "engine": {
+      "power_kw": 291,
+      "torque_nm": 610,
+      "redline_rpm": 5800,
+      "idle_rpm": 650,
+      "gears": [4.7, 2.99, 2.15, 1.77, 1.45, 1, 0.85, 0.69],
+      "final_drive": 3.55,
+      "brake_torque_nm": 3600,
+      "brake_bias": 0.6
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+  "model": { "loft": "suv" }
+}

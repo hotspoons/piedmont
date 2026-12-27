@@ -1,7 +1,7 @@
 // The ways of getting about: the table, the order Tab takes, and that each mode moves through a
 // world of walls, kerbs, slopes and water the way it should.
 import { describe, expect, it } from 'vitest'
-import { MODES, MODE_IDS, modeKnob, modeRow, nextMode, offeredModes, type ModeId } from '../src/game/modes/registry'
+import { MODE_IDS, modeKnob, modeRow, nextMode, offeredModes, type ModeId } from '../src/game/modes/registry'
 import { STILL, modeState, stepMode, waterOver, type Around, type Intent, type ModeState } from '../src/game/modes/motion'
 import { placeMode } from '../src/game/modes/place'
 import { FIGURES } from '../src/game/modes/figures'
@@ -53,7 +53,7 @@ describe('the table', () => {
     expect([...TRANSPORT].sort()).toEqual(['fly', ...MODE_IDS].sort())
   })
   it('has names that tell them apart', () => {
-    expect(new Set(MODE_IDS.map((id) => MODES[id].name)).size).toBe(MODE_IDS.length)
+    expect(new Set(MODE_IDS.map((id) => modeRow(id).name)).size).toBe(MODE_IDS.length)
     expect(modeKnob('walk-third')).toBe('MODE_WALK_THIRD')
   })
 })

@@ -65,11 +65,14 @@ export class VehicleRegistry {
   private readonly before = new Map<string, Vehicle>()
   private readonly models = new Map<string, { info: MovementInfo; owner: string }>()
   private readonly fns = new Set<() => void>()
+  /** the carts for names nobody has defined */
+  private readonly missing = new Map<string, Vehicle>()
   private sorted: Vehicle[] | null = null
 
   private changed(): void {
     for (const [id, v] of this.made) this.before.set(id, v)
     this.made.clear()
+    this.missing.clear()
     this.sorted = null
     for (const fn of [...this.fns]) try { fn() } catch (e) { console.warn('vehicles:', e) }
   }
@@ -169,10 +172,12 @@ export class VehicleRegistry {
   }
   /** the vehicle of that name, or the cart in its place: for a level or a save that names one that is gone */
   use(id: string): Vehicle {
-    const v = this.get(id)
+    const v = this.get(id) ?? this.missing.get(id)
     if (v) return v
     const n = nearest(id, [...this.held.keys()])
-    return this.stand({ raw: cart(id, said(id) || 'Unknown'), layer: 'program', owner: '' }, [`There is no vehicle called "${id}".${n ? ` Did you mean ${n}?` : ''}`])
+    const cartFor = this.stand({ raw: cart(id, said(id) || 'Unknown'), layer: 'program', owner: '' }, [`There is no vehicle called "${id}".${n ? ` Did you mean ${n}?` : ''}`])
+    this.missing.set(id, cartFor)
+    return cartFor
   }
   /** all that can be driven, in their order; `abstract` ones, which are only there to be extended, on request */
   list(abstract = false): Vehicle[] {

@@ -1,0 +1,13 @@
+{
+  "vehicle": 1,
+  "id": "drive",
+  "name": "Car",
+  "// drive": "The car you came with. A level or the library may put another in its place; this is what you get when none does.",
+  "note": "the car",
+  "extends": "hero-car",
+  "order": 10,
+  "mass": 1400,
+  "size": { "height": 1.4 },
+  "camera": { "back": 7.5, "up": 2.6, "look": 1, "eye": [0, 1.2] },
+  "body": { "radius": 1, "height": 1.5, "step": 0.25 }
+}

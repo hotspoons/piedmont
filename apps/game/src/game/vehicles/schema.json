@@ -172,6 +172,7 @@
       "fields": { "dents": { "type": "flag", "default": true, "says": "Its body dents. For the car model." } }
     },
 
+    "suits": { "type": "list", "group": "found", "of": { "type": "text", "max": 40 }, "max": 12, "example": ["traffic"], "says": "The library's kinds of model it goes well with: hero-car, traffic, emergency, commercial-vehicle, motorcycle. The editor offers it first for those." },
     "places": {
       "type": "object", "group": "found", "says": "Where the world puts it by itself. Never inherited: a copy of a boat does not double the boats.",
       "fields": {

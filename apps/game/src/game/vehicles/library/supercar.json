@@ -1,0 +1,35 @@
+{
+  "vehicle": 1,
+  "id": "supercar",
+  "name": "Supercar",
+  "note": "All-wheel drive, enormous power, glued down. The one that makes a straight feel short.",
+  "order": 360,
+  "suits": ["hero-car"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 1480,
+  "size": { "length": 4.5, "width": 1.99, "height": 1.16 },
+  "movement": {
+    "model": "car",
+    "wheelbase": 2.65,
+    "track": 1.68,
+    "cgHeight": 0.44,
+    "wheelRadius": 0.35,
+    "drive": "awd",
+    "rideHeight": 0.1,
+    "steer_deg": 32,
+    "engine": {
+      "power_kw": 449,
+      "torque_nm": 700,
+      "redline_rpm": 8500,
+      "idle_rpm": 950,
+      "gears": [3.13, 2.05, 1.52, 1.18, 0.94, 0.76, 0.62],
+      "final_drive": 3.08,
+      "brake_torque_nm": 4200,
+      "brake_bias": 0.6
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": { "engine": "engines/atg-video-2/10_lfa_v10.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+  "model": { "loft": "coupe" }
+}

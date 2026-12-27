@@ -1,0 +1,34 @@
+{
+  "vehicle": 1,
+  "id": "plain-bus",
+  "name": "Bus",
+  "note": "a starting point for others",
+  "abstract": true,
+  "class": "truck",
+  "order": 904,
+  "tab": false,
+  "icon": "m-car",
+  "mass": 12000,
+  "size": { "length": 12, "width": 2.55, "height": 3.2 },
+  "movement": {
+    "model": "car",
+    "rideHeight": 0.3,
+    "wheelbase": 5.9,
+    "track": 2.1,
+    "cgHeight": 1.4,
+    "wheelRadius": 0.55,
+    "drive": "rwd",
+    "steer_deg": 34,
+    "engine": {
+      "power_kw": 210,
+      "redline_rpm": 2400,
+      "idle_rpm": 600,
+      "gears": [6.7, 3.8, 2.3, 1.5, 1],
+      "final_drive": 4.6,
+      "brake_torque_nm": 13000,
+      "brake_bias": 0.5
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 }
+}

@@ -1,0 +1,35 @@
+{
+  "vehicle": 1,
+  "id": "muscle",
+  "name": "Muscle car",
+  "note": "Heavy, rear drive, enormous torque and not enough tyre. Lights them up in three gears.",
+  "order": 350,
+  "suits": ["hero-car"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 1740,
+  "size": { "length": 4.9, "width": 1.92, "height": 1.38 },
+  "movement": {
+    "model": "car",
+    "wheelbase": 2.9,
+    "track": 1.62,
+    "cgHeight": 0.54,
+    "wheelRadius": 0.34,
+    "drive": "rwd",
+    "rideHeight": 0.14,
+    "steer_deg": 32,
+    "engine": {
+      "power_kw": 336,
+      "torque_nm": 630,
+      "redline_rpm": 6200,
+      "idle_rpm": 700,
+      "gears": [2.97, 2.07, 1.43, 1, 0.71, 0.57],
+      "final_drive": 3.73,
+      "brake_torque_nm": 3000,
+      "brake_bias": 0.62
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+  "model": { "loft": "coupe" }
+}

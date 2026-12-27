@@ -1,0 +1,34 @@
+{
+  "vehicle": 1,
+  "id": "sports-saloon",
+  "name": "Sports saloon",
+  "note": "The default fast car. Rear drive, six speeds, balanced.",
+  "order": 340,
+  "suits": ["hero-car", "traffic"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 1520,
+  "size": { "length": 4.62, "width": 1.85, "height": 1.42 },
+  "movement": {
+    "model": "car",
+    "wheelbase": 2.76,
+    "track": 1.58,
+    "cgHeight": 0.52,
+    "wheelRadius": 0.33,
+    "drive": "rwd",
+    "rideHeight": 0.14,
+    "steer_deg": 34,
+    "engine": {
+      "power_kw": 210,
+      "redline_rpm": 7000,
+      "idle_rpm": 800,
+      "gears": [4.17, 2.34, 1.52, 1.14, 0.87, 0.69],
+      "final_drive": 3.46,
+      "brake_torque_nm": 2600,
+      "brake_bias": 0.63
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": { "engine": "engines/atg-video-2/03_2jz.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+  "model": { "loft": "sedan" }
+}

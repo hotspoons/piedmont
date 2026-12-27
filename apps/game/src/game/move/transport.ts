@@ -108,66 +108,6 @@ export interface CraftSpec {
 /** how much of its drag is left at a height, m. The lift is left alone: the hands in air.ts reckon with it */
 export const airAt = (spec: CraftSpec, y: number): number => (spec.thins ? Math.max(spec.thins.least, Math.min(1, Math.exp(-y / spec.thins.scale))) : 1)
 
-/**
- * The library.
- *
- * The numbers are the real ones where a real one exists — a Robinson R22 is 620 kg and about
- * 7.5 kN of rotor thrust, an F-16 is 12 000 kg — because a helicopter that weighs
- * 1 and thrusts 2 flies like nothing, and there is no way to tell whether it is right.
- *
- * The jet's thrust is NOT the real one (76 kN dry): on that it took most of a minute to reach its top
- * speed and felt slow (Rich, 2026-12-27). Thrust and drag went up together, which leaves the top speed to
- * their ratio, 290 m/s and 367 on the burner, and gets there in a third of the time.
- */
-export const CRAFT = {
-  helicopter: {
-    flight: 'rotor',
-    name: 'helicopter',
-    note: 'collective lifts, cyclic tilts the rotor, pedals yaw — it goes where it is pointed',
-    massKg: 620, thrustN: 9000, rate: { pitch: 1.1, roll: 1.6, yaw: 1.5 }, drag: 1.3, lift: 0,
-    stallMs: 0, damping: 1.8, clearance: 0.6, hovers: true,
-  },
-  omnicopter: {
-    flight: 'omni',
-    name: 'omnicopter',
-    note: 'thrusts in any direction without tilting — a drone that cheats',
-    massKg: 4, thrustN: 120, rate: { pitch: 2.4, roll: 3.0, yaw: 2.6 }, drag: 0.6, lift: 0,
-    stallMs: 0, damping: 6, clearance: 0.3, hovers: true,
-  },
-  ornithopter: {
-    flight: 'flap',
-    name: 'ornithopter',
-    note: 'flaps: lift arrives in beats and it sinks between them',
-    massKg: 100, thrustN: 2600, rate: { pitch: 1.6, roll: 1.8, yaw: 0.9 }, drag: 1.1, lift: 34,
-    stallMs: 7, damping: 2.2, clearance: 0.5, hovers: false,
-  },
-  plane: {
-    flight: 'wing',
-    name: 'light aircraft',
-    note: 'wings: it needs speed to fly and stalls without it',
-    massKg: 1100, thrustN: 6200, rate: { pitch: 1.1, roll: 2.0, yaw: 0.7 }, drag: 1.6, lift: 46,
-    stallMs: 26, damping: 1.1, clearance: 1.2, hovers: false,
-  },
-  jet: {
-    flight: 'wing',
-    name: 'jet',
-    note: 'the same wings, an enormous engine, and an afterburner',
-    massKg: 12000, thrustN: 180000, rate: { pitch: 1.5, roll: 3.4, yaw: 0.8 }, drag: 2.14, lift: 300,
-    stallMs: 62, damping: 1.0, clearance: 1.5, hovers: false, thins: { scale: 9000, least: 0.6 },
-  },
-  ufo: {
-    flight: 'ufo',
-    name: 'UFO',
-    note: 'no inertia, no gravity, no roll — it simply is where you put it',
-    massKg: 1, thrustN: 1, rate: { pitch: 0, roll: 0, yaw: 2.0 }, drag: 0, lift: 0,
-    stallMs: 0, damping: 20, clearance: 0.5, hovers: true,
-  },
-} as const satisfies Record<string, CraftSpec>
-
-export type CraftKind = keyof typeof CRAFT
-
-export const CRAFT_KINDS = Object.keys(CRAFT) as CraftKind[]
-
 /* ---- the maths ----------------------------------------------------------------------------- */
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -218,18 +158,15 @@ export function turned(yaw: number, pitch: number, roll: number, up: number, ove
  * first frame and the only thing it can do is hit the ground. 1.3× the stall speed is what an
  * approach is flown at, and it means "you took off from somewhere" rather than "you appeared".
  */
-export function startState(at: Vec3, yaw = 0, { airborne = false, kind }: { airborne?: boolean; kind?: CraftKind } = {}): CraftState {
+export function startState(at: Vec3, yaw = 0, { airborne = false, stallMs = 0 }: { airborne?: boolean; stallMs?: number } = {}): CraftState {
   const vel = { x: 0, y: 0, z: 0 }
-  if (airborne && kind && CRAFT[kind].stallMs > 0) {
-    const v = CRAFT[kind].stallMs * 1.3
+  if (airborne && stallMs > 0) {
+    const v = stallMs * 1.3
     vel.x = Math.sin(yaw) * v
     vel.z = -Math.cos(yaw) * v
   }
   return { at: { ...at }, vel, yaw, pitch: 0, roll: 0, phase: 0, stalled: false, grounded: false }
 }
-
-/** Advance one of the library's craft by `dt` seconds. */
-export const step = (kind: CraftKind, s: CraftState, c: Controls, dt: number, world: World): CraftState => fly(CRAFT[kind], s, c, dt, world)
 
 /**
  * Advance a craft by `dt` seconds.

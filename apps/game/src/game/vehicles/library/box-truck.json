@@ -1,0 +1,35 @@
+{
+  "vehicle": 1,
+  "id": "box-truck",
+  "name": "Box truck",
+  "note": "Eight tonnes, eight gears and a long stopping distance. Not a car.",
+  "class": "truck",
+  "order": 420,
+  "suits": ["commercial-vehicle"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 8200,
+  "size": { "length": 9, "width": 2.5, "height": 3.4 },
+  "movement": {
+    "model": "car",
+    "wheelbase": 4.8,
+    "track": 2,
+    "cgHeight": 1.25,
+    "wheelRadius": 0.52,
+    "drive": "rwd",
+    "rideHeight": 0.32,
+    "steer_deg": 40,
+    "engine": {
+      "power_kw": 180,
+      "torque_nm": 900,
+      "redline_rpm": 2600,
+      "idle_rpm": 600,
+      "gears": [7.2, 4.2, 2.6, 1.7, 1.24, 1, 0.86, 0.78],
+      "final_drive": 4.3,
+      "brake_torque_nm": 9000,
+      "brake_bias": 0.55
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 }
+}

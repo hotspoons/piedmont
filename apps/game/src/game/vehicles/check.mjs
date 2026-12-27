@@ -186,7 +186,7 @@ function sense(d, out) {
     if (fast < m.stallMs * 1.3) w(`It is too slow to fly: its engine takes it to about ${Math.round(fast)} m/s and it falls under ${m.stallMs}. More movement.thrustN, or less drag.`)
     else if (carries > fast * 0.95) w(`Its wings cannot carry it: ${d.mass} kg would need ${Math.round(carries)} m/s. More movement.lift, or less mass.`)
   }
-  if (d.body && d.body.height < d.body.radius * 2) w(`body.height (${d.body.height}) is less than twice body.radius (${d.body.radius}): it is taken as ${d.body.radius * 2}.`)
+  if (m.model !== 'car' && d.body && d.body.height < d.body.radius * 2) w(`body.height (${d.body.height}) is less than twice body.radius (${d.body.radius}): it is taken as ${d.body.radius * 2}.`)
   if (d.places?.moored > 0 && m.model !== 'boat') w('places.moored is for boats: this one is not put at the shores.')
   if (d.places?.traffic > 0 && m.model !== 'car') w('places.traffic is for the car model: this one is not put in the traffic.')
 }

@@ -10,9 +10,10 @@
 // it fall out of the sky below its stall speed, does a bank turn it, does it stop when you let go.
 import { describe, expect, it } from 'vitest'
 import {
-  CRAFT, CRAFT_KINDS, G, NEUTRAL, angleOfAttack, axes, startState, step,
-  type CraftKind, type CraftState, type Controls, type World,
+  G, NEUTRAL, angleOfAttack, axes,
+  type CraftState, type Controls, type World,
 } from '../src/game/move/transport'
+import { CRAFT, CRAFT_KINDS, startState, step, type CraftKind } from './crafts'
 
 /** Flat ground at y = 0, everywhere. */
 const flat: World = { groundAt: () => 0 }

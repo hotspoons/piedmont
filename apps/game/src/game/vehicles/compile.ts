@@ -12,10 +12,6 @@ export interface OtherSpec { model: string; [name: string]: unknown }
 export interface VehicleRow extends ModeRow {
   /** what it goes on or in: a program's movement model has one too, so nothing need ask for a model by name */
   medium: MovementInfo['medium']
-  /** a jet's noise, Hz */
-  roar?: { body: number; burner: number }
-  /** the guns of something that flies */
-  guns?: { at: [number, number, number][]; cone: number; hung?: boolean }
   /** its picture (ui/gamepics.ts), when the usual one does not suit */
   icon?: string
   /** the instruments it shows; absent, all it has */
@@ -52,7 +48,7 @@ export function rowOf(d: WholeVehicle, info: MovementInfo): VehicleRow {
     name: d.name,
     note: d.note,
     scheme: d.controls as Scheme,
-    body: { radius, height: Math.max(radius * 2, b.height ?? 1.5), step: b.step ?? 0.25 },
+    body: { radius, height: Math.max(car ? 0 : radius * 2, b.height ?? 1.5), step: b.step ?? 0.25 },
     camera: some({ back: c.back ?? 7.5, up: c.up ?? 2.6, look: c.look ?? 1, eye: c.eye ?? [0, 1.2], first: c.first || undefined }),
     motion: motionOf(d, info),
     medium: info.medium,
@@ -61,8 +57,8 @@ export function rowOf(d: WholeVehicle, info: MovementInfo): VehicleRow {
     board: d.enter ? { verb: d.enter, size: [s.length / 2, s.width / 2, s.height] } : undefined,
     boards: d.person || undefined,
     lamps: l?.head && l.tail ? some({ head: l.head, tail: l.tail, power: l.power, noRed: l.noRed }) : undefined,
-    roar: d.sounds?.roar as VehicleRow['roar'],
-    guns: d.guns && (some({ at: d.guns.at, cone: d.guns.cone ?? 0.2, hung: d.guns.hung }) as VehicleRow['guns']),
+    roar: d.sounds?.roar as ModeRow['roar'],
+    guns: d.guns && (some({ at: d.guns.at, cone: d.guns.cone ?? 0.2, hung: d.guns.hung }) as ModeRow['guns']),
     icon: d.icon,
     hud: d.hud,
   })

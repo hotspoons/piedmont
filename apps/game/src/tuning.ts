@@ -6,7 +6,7 @@
 // the defaults — never type numbers from a screenshot.
 //
 // Tabs are the top-level groups below; each tab's sections are the panel's sub-groups.
-import { MODES, MODE_IDS, modeKnob, type ModeId } from './game/modes/registry'
+import { modeRow, MODE_IDS, modeKnob, type ModeId } from './game/modes/registry'
 import { tune, type TuneKey, type TuneSection } from '@apex/engine/app/TunePanel'
 import { PROFILES, type DriveProfile } from '@apex/engine/physics/profiles'
 import { OPEN_CONE, coneOutside, travelCone, type ConeKnobs, type TravelCone } from './lod/travelcone'
@@ -3141,7 +3141,7 @@ export const TUNE_TABS: TuneTab[] = [
       },
       {
         title: 'ways of getting about (Tab)',
-        keys: MODE_IDS.map((id) => tune(modeKnob(id), () => modeOverride(id), (v) => (MODE_SAYS[id] = v), [-1, 1], 1, `${MODES[id].name}: 0 as the world says, 1 always offered, -1 never`, { scope: 'world' })),
+        keys: MODE_IDS.map((id) => tune(modeKnob(id), () => modeOverride(id), (v) => (MODE_SAYS[id] = v), [-1, 1], 1, `${modeRow(id).name}: 0 as the world says, 1 always offered, -1 never`, { scope: 'world' })),
       },
       {
         title: 'chase',
