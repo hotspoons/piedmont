@@ -61,7 +61,16 @@ function onWaves(world: Around, m: BoatSpec, s: ModeState, planing = 0): { up: n
   // the sheet of water is drawn flat and only shaded as waves: much higher and a hull stands on it instead of in it,
   // much lower and the sheet shows inside, over the floor. On the plane it is lifted clear of that, and may leap
   const most = m.draft * (0.35 + 0.45 * planing), up = (bow + stern + right + left) / 4
-  return { up: most * Math.tanh(up / most), pitch: Math.atan2(bow - stern, l * 2), roll: Math.atan2(left - right, b * 2) }
+  // nor may it tilt until its bottom's edge comes out of that flat sheet, or the water in over its side
+  const tip = m.draft * (0.4 + 0.8 * planing), within = (a: number, max: number) => max * Math.tanh(a / max)
+  return { up: within(up, most), pitch: within(Math.atan2(bow - stern, l * 2), tip / (m.length / 2)), roll: within(Math.atan2(left - right, b * 2), tip / (m.beam / 2)) }
+}
+
+/** how much higher than `up` over the water it has to lie, tilted so, for none of it to stand over the floor of an open boat */
+export function dry(m: BoatSpec, up: number, pitch: number, roll: number): number {
+  if (!m.floor) return 0
+  const [high, along, across] = m.floor
+  return Math.max(0, along * Math.abs(Math.sin(pitch)) + across * Math.abs(Math.sin(roll)) + 0.04 - high - up)
 }
 
 /** nobody at the helm: it lies where it was left and rides the waves */
@@ -71,9 +80,10 @@ export function lieAfloat(row: ModeRow, s: ModeState, dt: number, world: Around)
   const w = afloat(world, s.at.x, s.at.z)
   if (!w) return
   const on = onWaves(world, m, s), k = ease(3.5, dt)
-  s.at.y += (w.y + on.up - s.at.y) * k
   s.pitch += (on.pitch * 0.8 - s.pitch) * k
   s.roll += (on.roll * 0.8 - s.roll) * k
+  s.at.y += (w.y + on.up - s.at.y) * k
+  s.at.y += dry(m, s.at.y - w.y, s.pitch, s.roll)
 }
 
 export function stepBoat(m: BoatSpec, body: Body, s: ModeState, c: Intent, dt: number, world: Around): void {
@@ -176,7 +186,7 @@ export function stepBoat(m: BoatSpec, body: Body, s: ModeState, c: Intent, dt: n
     s.vel.y = 0; s.grounded = true
     s.pitch *= 1 - ease(5, dt); s.roll *= 1 - ease(5, dt)
   } else {
-    const on = onWaves(world, m, s, planing), level = now.y + on.up + m.lift * planing
+    const on = onWaves(world, m, s, planing), lies = on.up + m.lift * planing, level = now.y + lies + dry(m, lies, s.pitch, s.roll)
     if (Math.abs(level - s.at.y) > 1.5 && s.grounded) { s.at.y = level; s.vel.y = 0 }
     s.vel.y += clamp((level - s.at.y) * 70 - s.vel.y * 9, -G, 50) * dt
     s.at.y += s.vel.y * dt

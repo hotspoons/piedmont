@@ -1,7 +1,8 @@
 // What a person floats on: jet ski, motor boat, rowing boat, kayak.
 //
 // Like figures.ts: numbers in, joints out, x forward. The origin is on the water: what is below 0 lies in it. The
-// drawn water is a flat sheet, so every floor somebody sits over is above it, and the inside never fills.
+// drawn water is a flat sheet, so every open boat's floor is above it (registry.ts `floor`), and the hull hangs down under
+// that as deep as a loaded one does, its bottom's edge well under all along: any less and it stands ON the water.
 import * as THREE from 'three'
 import { clamp } from './motion'
 import { Person, TAU, lerp, seat, type Figure } from './person'
@@ -26,9 +27,9 @@ interface Line { x: number; beam: number; keel: number; chine: [out: number, up:
 const jetski = (): Figure => {
   const root = new THREE.Group(), body = 0xf2f3f1, hot = 0xe2521d, deep = 0x15202b
   const line: Line[] = [
-    { x: -1.5, beam: 0.5, keel: -0.2, chine: [0.44, -0.06], edge: 0.26 }, { x: -0.9, beam: 0.56, keel: -0.23, chine: [0.49, -0.06], edge: 0.29 },
-    { x: -0.1, beam: 0.58, keel: -0.24, chine: [0.5, -0.04], edge: 0.33 }, { x: 0.6, beam: 0.52, keel: -0.2, chine: [0.42, 0.02], edge: 0.41 },
-    { x: 1.1, beam: 0.36, keel: -0.08, chine: [0.27, 0.14], edge: 0.5 }, { x: 1.45, beam: 0.15, keel: 0.14, chine: [0.1, 0.3], edge: 0.56 }, { x: 1.6, beam: 0.02, keel: 0.4, chine: [0.015, 0.46], edge: 0.57 },
+    { x: -1.5, beam: 0.5, keel: -0.26, chine: [0.44, -0.13], edge: 0.26 }, { x: -0.9, beam: 0.56, keel: -0.3, chine: [0.49, -0.14], edge: 0.29 },
+    { x: -0.1, beam: 0.58, keel: -0.31, chine: [0.5, -0.12], edge: 0.33 }, { x: 0.6, beam: 0.52, keel: -0.26, chine: [0.42, -0.05], edge: 0.41 },
+    { x: 1.1, beam: 0.36, keel: -0.13, chine: [0.27, 0.09], edge: 0.5 }, { x: 1.45, beam: 0.15, keel: 0.14, chine: [0.1, 0.3], edge: 0.56 }, { x: 1.6, beam: 0.02, keel: 0.4, chine: [0.015, 0.46], edge: 0.57 },
   ]
   // the hull, a rubber rail, a shoulder, the footwell and its floor
   const frames: Frame[] = line.map((l) => {
@@ -81,9 +82,9 @@ const jetski = (): Figure => {
 const motorboat = (): Figure => {
   const root = new THREE.Group(), white = 0xf1f0ea, navy = 0x17324d, teak = 0x9a7046, hide = 0xe6dcc6, red = 0x7b1f1b
   const line: Line[] = [
-    { x: -2.75, beam: 1.0, keel: -0.3, chine: [0.9, -0.12], edge: 0.72 }, { x: -1.6, beam: 1.06, keel: -0.34, chine: [0.94, -0.12], edge: 0.74 },
-    { x: -0.2, beam: 1.07, keel: -0.34, chine: [0.92, -0.08], edge: 0.79 }, { x: 0.9, beam: 1.0, keel: -0.3, chine: [0.78, 0.02], edge: 0.86 },
-    { x: 1.8, beam: 0.75, keel: -0.16, chine: [0.5, 0.2], edge: 0.93 }, { x: 2.45, beam: 0.4, keel: 0.12, chine: [0.22, 0.42], edge: 0.98 }, { x: 2.85, beam: 0.05, keel: 0.62, chine: [0.03, 0.76], edge: 1.0 },
+    { x: -2.75, beam: 1.0, keel: -0.42, chine: [0.9, -0.25], edge: 0.72 }, { x: -1.6, beam: 1.06, keel: -0.46, chine: [0.94, -0.26], edge: 0.74 },
+    { x: -0.2, beam: 1.07, keel: -0.46, chine: [0.92, -0.23], edge: 0.79 }, { x: 0.9, beam: 1.0, keel: -0.42, chine: [0.78, -0.14], edge: 0.86 },
+    { x: 1.8, beam: 0.75, keel: -0.28, chine: [0.5, 0.06], edge: 0.93 }, { x: 2.45, beam: 0.4, keel: 0.02, chine: [0.22, 0.34], edge: 0.98 }, { x: 2.85, beam: 0.05, keel: 0.62, chine: [0.03, 0.76], edge: 1.0 },
   ]
   // an open cockpit up to the screen, and forward of it a deck
   const FLOOR = 0.2, BREAK = 0.95
@@ -170,10 +171,10 @@ const paneOf = () => (see ??= new THREE.MeshStandardMaterial({ color: 0x9fc4cf, 
 const rowboat = (): Figure => {
   const root = new THREE.Group(), paint = 0x2f6b5e, strake = 0x3a7f70, rail = 0xa8794a, inner = 0xb98d5c, floor = 0x8a6238
   const line: Line[] = [
-    { x: -1.8, beam: 0.42, keel: -0.06, chine: [0.33, 0.03], edge: 0.52 }, { x: -1.2, beam: 0.56, keel: -0.13, chine: [0.45, -0.05], edge: 0.47 }, { x: -0.3, beam: 0.67, keel: -0.16, chine: [0.54, -0.08], edge: 0.44 },
-    { x: 0.6, beam: 0.63, keel: -0.14, chine: [0.48, -0.05], edge: 0.47 }, { x: 1.3, beam: 0.42, keel: -0.06, chine: [0.27, 0.06], edge: 0.55 }, { x: 1.72, beam: 0.17, keel: 0.08, chine: [0.08, 0.24], edge: 0.63 }, { x: 1.88, beam: 0.02, keel: 0.36, chine: [0.012, 0.45], edge: 0.67 },
+    { x: -1.8, beam: 0.42, keel: -0.16, chine: [0.33, -0.09], edge: 0.52 }, { x: -1.2, beam: 0.56, keel: -0.22, chine: [0.45, -0.14], edge: 0.47 }, { x: -0.3, beam: 0.67, keel: -0.24, chine: [0.54, -0.16], edge: 0.44 },
+    { x: 0.6, beam: 0.63, keel: -0.22, chine: [0.48, -0.14], edge: 0.47 }, { x: 1.3, beam: 0.42, keel: -0.15, chine: [0.27, -0.05], edge: 0.55 }, { x: 1.72, beam: 0.17, keel: -0.02, chine: [0.08, 0.13], edge: 0.63 }, { x: 1.88, beam: 0.02, keel: 0.36, chine: [0.012, 0.45], edge: 0.67 },
   ]
-  const FLOOR = 0.09
+  const FLOOR = 0.1
   // three strakes a side, each a finger proud of the one below it
   const frames: Frame[] = line.map((l) => {
     const side = (k: number, off: number): [number, number] => [lerp(l.chine[0], l.beam, k ** 0.8) + off * clamp(l.beam / 0.3, 0, 1), lerp(l.chine[1], l.edge, k)]
@@ -184,7 +185,7 @@ const rowboat = (): Figure => {
     hull(frames, [paint, paint, strake, strake, paint, paint, rail, rail, rail, inner, inner, floor], 8),
     // thwarts, ribs, a keel, the bow's little deck
     block(0.24, 0.028, 1.2, [0.12, 0.31, 0], rail), block(0.24, 0.028, 0.98, [-1.18, 0.31, 0], rail), block(0.2, 0.028, 0.72, [1.1, 0.34, 0], rail),
-    ...[[-0.9, 0.86], [-0.5, 0.94], [-0.1, 0.98], [0.5, 0.88], [0.85, 0.7]].map(([x, w]) => block(0.03, 0.02, w, [x, FLOOR + 0.01, 0], floor)), limb([-1.8, -0.02, 0], [-1.82, 0.5, 0], 0.02, 0.02, rail), block(0.05, 0.06, 0.3, [-0.62, FLOOR + 0.03, 0], rail),
+    ...[[-0.9, 0.86], [-0.5, 0.94], [-0.1, 0.98], [0.5, 0.88], [0.85, 0.7]].map(([x, w]) => block(0.03, 0.02, w, [x, FLOOR + 0.01, 0], floor)), limb([-1.8, -0.14, 0], [-1.82, 0.5, 0], 0.02, 0.02, rail), block(0.05, 0.06, 0.3, [-0.62, FLOOR + 0.03, 0], rail),
     ...[-1, 1].flatMap((z) => [limb([-0.3, 0.44, z * 0.68], [-0.3, 0.52, z * 0.68], 0.014, 0.012, steel), limb([-0.33, 0.53, z * 0.68], [-0.27, 0.53, z * 0.68], 0.012, 0.012, steel)]),
     // a rope in the bow
     ...[0, 1, 2].map((i) => tube(Array.from({ length: 9 }, (_, k) => { const a = (k / 8) * TAU; return [1.36 + Math.cos(a) * (0.1 - i * 0.02), 0.25 + i * 0.022, Math.sin(a) * (0.1 - i * 0.02), 0.013] as [number, number, number, number] }), { colour: 0xcfc3a4, sides: 6 })),
@@ -231,8 +232,8 @@ const rowboat = (): Figure => {
 const kayak = (): Figure => {
   const root = new THREE.Group(), top = 0xe8a013, low = 0xf0ede2, seam = 0x1c1d1f
   const line: Line[] = [
-    { x: -1.82, beam: 0.012, keel: 0.1, chine: [0.008, 0.15], edge: 0.29 }, { x: -1.5, beam: 0.13, keel: -0.03, chine: [0.09, 0.05], edge: 0.215 }, { x: -0.8, beam: 0.31, keel: -0.1, chine: [0.23, -0.04], edge: 0.165 },
-    { x: 0, beam: 0.36, keel: -0.115, chine: [0.27, -0.05], edge: 0.16 }, { x: 0.8, beam: 0.29, keel: -0.1, chine: [0.21, -0.035], edge: 0.175 }, { x: 1.5, beam: 0.115, keel: -0.02, chine: [0.07, 0.07], edge: 0.25 }, { x: 1.82, beam: 0.012, keel: 0.13, chine: [0.008, 0.2], edge: 0.34 },
+    { x: -1.82, beam: 0.012, keel: 0.1, chine: [0.008, 0.15], edge: 0.29 }, { x: -1.5, beam: 0.13, keel: -0.07, chine: [0.09, 0.0], edge: 0.215 }, { x: -0.8, beam: 0.31, keel: -0.14, chine: [0.23, -0.085], edge: 0.165 },
+    { x: 0, beam: 0.36, keel: -0.155, chine: [0.27, -0.095], edge: 0.16 }, { x: 0.8, beam: 0.29, keel: -0.14, chine: [0.21, -0.08], edge: 0.175 }, { x: 1.5, beam: 0.115, keel: -0.06, chine: [0.07, 0.025], edge: 0.25 }, { x: 1.82, beam: 0.012, keel: 0.13, chine: [0.008, 0.2], edge: 0.34 },
   ]
   const crown = (x: number) => 0.05 + 0.075 * Math.exp(-(((x - 0.5) / 0.6) ** 2))
   const frames: Frame[] = line.map((l) => { const k = crown(l.x) * clamp(l.beam / 0.25, 0, 1); return { x: l.x, at: [[0, l.keel], [l.chine[0], l.chine[1]], [l.beam, l.edge - 0.02], [l.beam + 0.006, l.edge - 0.008], [l.beam, l.edge + 0.004], [l.beam * 0.62, l.edge + k * 0.75], [0, l.edge + k]] } })

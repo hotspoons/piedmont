@@ -100,6 +100,9 @@ export interface BoatSpec {
   length: number
   beam: number
   draft: number
+  /** an open boat's floor: how high over the waterline, and how far it runs from the middle, fore and aft and to a side, m.
+   *  The drawn water is one flat sheet, so a hull that tilts is held up as far as keeps it out of there */
+  floor?: [up: number, along: number, across: number]
   /** m/s with the sprint key and without, and backwards */
   top: number
   cruise: number
@@ -236,28 +239,28 @@ export const MODES = {
     board: { verb: 'Get on', size: [1.5, 0.55, 0.85] },
     body: { radius: 0.6, height: 1.7, step: 0.3 },
     camera: { back: 6, up: 1.7, look: 0.95, eye: [0, 1.45] },
-    motion: { model: 'boat', length: 3.1, beam: 1.15, draft: 0.24, top: 29, cruise: 18, reverse: 3, accel: 8, brake: 7, drag: 0.22, keel: 2.1, turn: 1.75, grip: 11, helm: 0.5, lean: 0.62, plane: 6.5, lift: 0.14, bow: 0.17, hum: 74 },
+    motion: { model: 'boat', length: 3.1, beam: 1.15, draft: 0.31, top: 29, cruise: 18, reverse: 3, accel: 8, brake: 7, drag: 0.22, keel: 2.1, turn: 1.75, grip: 11, helm: 0.5, lean: 0.62, plane: 6.5, lift: 0.2, bow: 0.17, hum: 74 },
   },
   motorboat: {
     name: 'Motor boat', note: 'an outboard: the bow comes up, and then she planes', scheme: 'boat', figure: 'motorboat', mass: 1300,
     board: { verb: 'Get in', size: [2.8, 1.08, 1.05] }, lamps: { head: [2.55, 0.78, 0.2], tail: [-2.75, 0.75, 0.5], power: 0.45, noRed: true },
     body: { radius: 1.05, height: 2.15, step: 0.3 },
     camera: { back: 10, up: 3, look: 1.2, eye: [-0.05, 1.62] },
-    motion: { model: 'boat', length: 5.7, beam: 2.15, draft: 0.34, top: 21, cruise: 13, reverse: 3, accel: 3.6, brake: 3.4, drag: 0.16, keel: 1.5, turn: 0.95, grip: 6, helm: 0.55, lean: 0.4, plane: 7, lift: 0.17, bow: 0.13, hum: 46 },
+    motion: { model: 'boat', length: 5.7, beam: 2.15, draft: 0.46, floor: [0.2, 2.6, 0.9], top: 21, cruise: 13, reverse: 3, accel: 3.6, brake: 3.4, drag: 0.16, keel: 1.5, turn: 0.95, grip: 6, helm: 0.55, lean: 0.4, plane: 7, lift: 0.24, bow: 0.13, hum: 46 },
   },
   rowboat: {
     name: 'Rowing boat', note: 'two oars and your back to where you go', scheme: 'boat', figure: 'rowboat', mass: 190,
     board: { verb: 'Get in', size: [1.85, 0.68, 0.5] },
     body: { radius: 0.66, height: 1.35, step: 0.3 },
     camera: { back: 6, up: 1.9, look: 0.7, eye: [0.05, 1.05] },
-    motion: { model: 'boat', length: 3.7, beam: 1.35, draft: 0.16, top: 3, cruise: 2, reverse: 1.3, accel: 1.3, brake: 1.6, drag: 0.28, keel: 1.8, turn: 0.75, grip: 4, helm: 0.6, lean: 0, plane: 6, lift: 0, bow: 0.05, strokes: 0.5, oars: true },
+    motion: { model: 'boat', length: 3.7, beam: 1.35, draft: 0.24, floor: [0.1, 1.6, 0.5], top: 3, cruise: 2, reverse: 1.3, accel: 1.3, brake: 1.6, drag: 0.28, keel: 1.8, turn: 0.75, grip: 4, helm: 0.6, lean: 0, plane: 6, lift: 0, bow: 0.05, strokes: 0.5, oars: true },
   },
   kayak: {
     name: 'Kayak', note: 'a paddle, and quiet; it floats in a hand of water', scheme: 'boat', figure: 'kayak', mass: 110,
     board: { verb: 'Get in', size: [1.7, 0.36, 0.35] },
     body: { radius: 0.36, height: 1.15, step: 0.3 },
     camera: { back: 4.8, up: 1.4, look: 0.65, eye: [0.05, 0.92] },
-    motion: { model: 'boat', length: 3.6, beam: 0.74, draft: 0.11, top: 3.6, cruise: 2.3, reverse: 1.4, accel: 1.7, brake: 2, drag: 0.24, keel: 2.2, turn: 1.15, grip: 4, helm: 0.6, lean: 0.35, plane: 6, lift: 0, bow: 0.05, strokes: 0.72 },
+    motion: { model: 'boat', length: 3.6, beam: 0.74, draft: 0.15, top: 3.6, cruise: 2.3, reverse: 1.4, accel: 1.7, brake: 2, drag: 0.24, keel: 2.2, turn: 1.15, grip: 4, helm: 0.6, lean: 0.35, plane: 6, lift: 0, bow: 0.05, strokes: 0.72 },
   },
   walk: {
     name: 'On foot', note: 'first person', scheme: 'foot', figure: 'person', mass: 80, motion: onFoot, boards: true,
