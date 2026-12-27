@@ -133,6 +133,16 @@ real weather is off until somebody chooses it.
 - **`CloudVeilPass`** draws the cloud between a flying eye and the ground. It runs only up there.
 - The veil needs a depth it can read, so the logarithmic fallback has none. Painted styles keep their own sky.
 
+**Rain and snow** lean along the wind there is (`visuals/weather.ts`): how far they have come is added up each frame, so a
+wind that turns does not throw them aside.
+
+**Lightning** (`weather/lightning.ts` when and where, `visuals/lightning.ts` what is seen and heard) comes from the cells' own
+flash rate. Three in ten go to the ground with a bolt. The cloud lights up round the stroke in the march itself, the
+ground through the ambient lamp, and thunder is made up sample by sample: it comes at 340 m a second, a crack close
+by, a long dull roll from afar, nothing past 18 km. Never two flashes within 0.7 s, whatever the storm (`REST`: more than
+three a second can bring on a seizure), none at all where the system asks for reduced motion, and never within 250 m of
+the player. `LIGHTNING` is its knob.
+
 **Cost.** The cloud passes alone, 40 at a time and waiting for the chip, 2226 x 1078 (2.4 million pixels),
 WebGL, Rich's Mac, another page open on the same chip:
 
@@ -166,8 +176,7 @@ WebGPU drew the same pictures with an empty `gl.errors` before that; not looked 
 
 1. **Real weather outside the United States**: airport reports exist worldwide in the same archive, but nothing here finds the
    nearest one abroad; a forecast there needs Open-Meteo, paid or hosted.
-2. **Effects**: rain slanting along the real wind (its strength follows now, its direction does not), sway, lightning
-   and thunder, rain shafts under distant storms.
+2. **Effects**: trees swaying by the real wind, rain shafts under distant storms, hail.
 
 **Against photographs** (Wikimedia Commons, looked at only), beside ours in the software renderer with the sun at the
 photograph's height, worked out from its place and time:
