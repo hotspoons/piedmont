@@ -6,7 +6,7 @@
 // render-free test would otherwise catch.
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { buildWater, type WaterArea, type WaterLayer, type WaterLine } from '../src/world/water'
+import { buildWater, streamLevel, type WaterArea, type WaterLayer, type WaterLine } from '../src/world/water'
 
 function line(id: string, fall = false): WaterLine {
   return {
@@ -101,5 +101,14 @@ describe('still water on a round earth', () => {
     const tide = buildWater(null, () => -0.06)
     expect(tide.at(0, 0)?.y).toBeCloseTo(0.35)
     expect(w.at(600, -12_600)!.y).toBeCloseTo(-sea + 0.35, 1)
+  })
+})
+
+describe('a stream under a road', () => {
+  it('follows ground graded a little over it, and goes under a bridge deck instead of climbing to it', () => {
+    expect(streamLevel(-0.6, null)).toBe(-0.6)
+    expect(streamLevel(-0.6, -2)).toBe(-0.6)
+    expect(streamLevel(-0.6, 0.4)).toBeCloseTo(0.1)
+    expect(streamLevel(-0.6, 26.9)).toBe(-0.6)
   })
 })
