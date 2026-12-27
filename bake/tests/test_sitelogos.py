@@ -190,6 +190,13 @@ def test_somebody_elses_logo_is_not_taken():
     assert best(sisters)["url"].endswith("/2.png")
 
 
+def test_products_and_blanks_are_not_the_shops_logo():
+    many = "".join(f'<header><img class="logo" src="/acme-{x}-logo.png"></header>' for x in ("watch", "phone", "home"))
+    blank = '<script type="application/ld+json">{"logo":"https://cdn.example.org/no-image-large.gif"}</script>'
+    for page in (many, blank):
+        assert [c["why"] for c in S.candidates(page, "https://acmepizza.com/", "Acme Pizza", "acmepizza.com")] == ["favicon"]
+
+
 def test_schema_org_inline_svg_and_lazy_pictures():
     ld = '<script type="application/ld+json">{"@graph":[{"@type":"Organization","name":"Acme Pizza","logo":{"@type":"ImageObject","url":"/ld.png"}}]}</script><script type="application/ld+json">{oops</script>'
     assert best(ld)["url"] == "https://www.acmepizza.com/ld.png"

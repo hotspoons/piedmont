@@ -681,13 +681,16 @@ def drawn(by: dict[str, list[dict]], cl: Client) -> dict[str, tuple]:
     """domain -> (what is known of its logo, the picture ready for the sheet)."""
     recs = {d: cl.pick(d, _brand(ps)[0]) for d, ps in by.items() if not cl.choices.off(d)}
     # the same picture on two brands' sites is their host's, or their web designer's
-    seen = Counter(r["sha256"] for r in recs.values() if r and r["source"] == "website")
+    seen: dict[str, set[str]] = {}
+    for d, r in recs.items():
+        if r and r["source"] == "website":
+            seen.setdefault(r["sha256"], set()).add("".join(_tokens(_brand(by[d])[1])))
     out = {}
     for d, rec in recs.items():
         im = cl.choices.picture(d)
         if im is not None:
             rec = {"source": "hand"}
-        elif rec is None or (rec["source"] == "website" and seen[rec["sha256"]] > 1):
+        elif rec is None or (rec["source"] == "website" and len(seen[rec["sha256"]]) > 1):
             continue
         else:
             root = cl.store.root if rec["source"] == "logo.dev" else cl.finder.shelves[rec["source"]].root

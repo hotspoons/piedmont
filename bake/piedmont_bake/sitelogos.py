@@ -46,10 +46,11 @@ WORKERS = 8
 _LOGO = re.compile(r"logo|brand-?mark|word-?mark|navbar-?brand|site-?brand|site-?title", re.I)
 _OTHER = re.compile(
     r"sponsor|partner|client|payment|visa\b|mastercard|amex|paypal|apple-?pay|app-?store|google-?play|play-?store|award|badge|seal\b|trust|\bbbb\b|certif|accredit|"
-    r"facebook|instagram|twitter|linkedin|youtube|tiktok|pinterest|yelp|tripadvisor|affiliat|\bpress\b|featured|flag|cookie|onetrust|loader|loading|spinner|placeholder|"
+    r"facebook|instagram|twitter|linkedin|youtube|tiktok|pinterest|yelp|tripadvisor|affiliat|\bpress\b|featured|flag|cookie|onetrust|loader|loading|spinner|placeholder|\bhero|\bpromo|"
     r"search|cart|account|menu|close|arrow|chevron|hamburger|equal-?housing|fdic|ncua|holiday|christmas|anniversary|years",
     re.I,
 )
+_BLANK = re.compile(r"no-?_?(image|logo|photo)|placeholder|default-?_?(image|logo)|blank\.", re.I)
 _HEAD = re.compile(r"(^|[\s_-])(header|masthead|navbar|topbar|top-bar|site-header|globalnav|nav)([\s_-]|$)", re.I)
 _FOOT = re.compile(r"footer", re.I)
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
@@ -211,7 +212,7 @@ def candidates(page: str, url: str, brand: str, domain: str) -> list[dict]:
     out: list[dict] = []
 
     def add(src: str | None, score: float, why: str, **more):
-        if src and src.strip() and score > 0:
+        if src and src.strip() and score > 0 and (src.startswith("data:") or not _BLANK.search(src.rsplit("/", 1)[-1])):
             src = src.strip()
             try:
                 out.append({"url": src if src.startswith("data:") else urljoin(base, src), "score": score, "why": why, **more})
@@ -259,7 +260,7 @@ def candidates(page: str, url: str, brand: str, domain: str) -> list[dict]:
         s, why = placed(e, f"{a.get('class', '')} {a.get('id', '')} {alt} {file}", alt)
         if a.get("itemprop") == "logo":
             s, why = max(s, 64), "itemprop logo"
-        add(src, s - min(8, order * 0.4), f"img: {why}", head=e["head"])
+        add(src, s - min(8, order * 0.4), f"img: {why}", loose=not home(e["href"]) and a.get("itemprop") != "logo")
     whole = {i: e["text"] for i, e in enumerate(r.svgs) if e["text"]}
     for order, e in enumerate(r.svgs[:300]):
         if not e["text"]:
@@ -312,6 +313,10 @@ def candidates(page: str, url: str, brand: str, domain: str) -> list[dict]:
         elif what == "msapplication-tileimage":
             add(src, 40, "tile", icon=True)
     add(urljoin(url, "/favicon.ico"), 30, "favicon", icon=True)
+    # several "logos" in the header that lead nowhere are products or sister brands, not the shop's own
+    loose = [c for c in out if c.get("loose")]
+    if len({re.sub(r"[^a-z]", "", c["url"].rsplit("/", 1)[-1].lower())[:24] for c in loose}) > 2:
+        out = [c for c in out if not c.get("loose")]
     # the same picture may be said twice: the better evidence stands, and a second voice counts a little
     best: dict[str, dict] = {}
     for c in sorted(out, key=lambda c: -c["score"]):
