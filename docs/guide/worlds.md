@@ -178,8 +178,8 @@ Next: [play it](playing.md), or [dress it and make a level](editor.md).
 
 ## Logos on shop signs
 
-A chain's shops wear the chain's own logo when the map says whose they are. A bake looks for it on the brand's own
-website, then on Wikimedia Commons, then at logo.dev if you have given it a key; without a logo the sign is lettered.
+A chain's shops wear the chain's own logo when the map says whose they are. A bake looks for it on Wikimedia
+Commons, then on the brand's own website, then at logo.dev if you have given it a key; without a logo the sign is lettered.
 **Shop signs** in the Bake tab lists the logos of a baked world and where each came from. There you can switch one off or
 put your own picture in its place, for every world, and **Update shop logos** redraws the signs without a bake.
 The logos stay their owners' trademarks; the game's credits say where they came from.

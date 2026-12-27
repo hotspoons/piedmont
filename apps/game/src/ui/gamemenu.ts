@@ -151,37 +151,37 @@ export class GameMenu {
   private sections(): MenuSection[] {
     const h = this.h
     const p = h.policy
-    const out: MenuSection[] = [{ id: 'resume', label: 'Resume', icon: 'play', run: () => h.resume() }]
+    const out: MenuSection[] = [{ id: 'resume', label: 'Resume', icon: 'g-resume', run: () => h.resume() }]
     if (h.race.active()) {
       out.push({
-        id: 'abandon', label: 'Abandon the race', icon: 'flag', danger: true,
+        id: 'abandon', label: 'Abandon the race', icon: 'g-stop', danger: true,
         note: 'The race ends here without a time. Drive back into the ring to start it again.',
         items: () => [{ kind: 'action', label: 'Abandon it', danger: true, onSelect: () => { h.race.abandon(); h.resume() } }],
       })
     }
     if (p.allows('game.restart')) {
       out.push({
-        id: 'restart', label: 'Restart', icon: 'arrow-path',
+        id: 'restart', label: 'Restart', icon: 'g-restart',
         note: 'Back to the start point with the car repaired. The score, the objectives and any race begin again.',
         items: () => [{ kind: 'action', label: 'Restart now', onSelect: () => h.restart() }],
       })
     }
     const stages = h.levels?.list() ?? []
     if (stages.length > 1 && p.allows('game.levels')) {
-      out.push({ id: 'levels', label: 'Levels', icon: 'queue-list', value: () => String(stages.length), items: () => this.levels() })
+      out.push({ id: 'levels', label: 'Levels', icon: 'g-levels', value: () => String(stages.length), items: () => this.levels() })
     }
     if (h.games?.list().length && p.allows('game.levels')) {
-      out.push({ id: 'games', label: 'Games', icon: 'sparkles', note: 'These play on any map.', items: () => this.games() })
+      out.push({ id: 'games', label: 'Games', icon: 'g-games', note: 'These play on any map.', items: () => this.games() })
     }
     // a section with nothing left in it is not offered
     const settings: (MenuSection & { items: () => MenuItem[] })[] = [
-      { id: 'play', label: 'Playing', icon: 'map-pin', items: () => this.playing() },
-      { id: 'sky', label: 'Time and weather', icon: 'sun', items: () => this.sky() },
-      { id: 'graphics', label: 'Graphics', icon: 'photo', items: () => this.graphics() },
-      { id: 'layers', label: 'Layers', icon: 'squares-2x2', items: () => this.layers() },
-      { id: 'audio', label: 'Sound', icon: 'speaker-wave', value: () => (h.settings.data.audio.muted ? 'muted' : ''), items: () => this.audio() },
-      { id: 'controls', label: 'Controls', icon: 'question-mark-circle', items: () => this.controls() },
-      { id: 'screen', label: 'Screen', icon: 'computer-desktop', items: () => this.screen() },
+      { id: 'play', label: 'Playing', icon: 'g-playing', items: () => this.playing() },
+      { id: 'sky', label: 'Time and weather', icon: 'g-sky', items: () => this.sky() },
+      { id: 'graphics', label: 'Graphics', icon: 'g-graphics', items: () => this.graphics() },
+      { id: 'layers', label: 'Layers', icon: 'g-layers', items: () => this.layers() },
+      { id: 'audio', label: 'Sound', icon: h.settings.data.audio.muted ? 'g-muted' : 'g-sound', value: () => (h.settings.data.audio.muted ? 'muted' : ''), items: () => this.audio() },
+      { id: 'controls', label: 'Controls', icon: 'g-controls', items: () => this.controls() },
+      { id: 'screen', label: 'Screen', icon: 'g-screen', items: () => this.screen() },
     ]
     let gap = true
     for (const s of settings) {
@@ -189,7 +189,7 @@ export class GameMenu {
       out.push({ ...s, gap })
       gap = false
     }
-    if (p.allows('game.tuning')) out.push({ id: 'tuning', label: 'Tuning panel', icon: 'adjustments-horizontal', gap: true, value: () => 'F6', run: () => h.tuning() })
+    if (p.allows('game.tuning')) out.push({ id: 'tuning', label: 'Tuning panel', icon: 'g-tuning', gap: true, value: () => 'F6', run: () => h.tuning() })
     return out
   }
 
@@ -228,8 +228,9 @@ export class GameMenu {
     }
     if (p.allows('controls.map')) {
       items.push(
-        flag('Map turns with you', { get: () => s().mapHeading, set: (v) => { h.settings.update((d) => (d.mapHeading = v)); h.applyBindings() } }, 'Ahead is up. Off keeps north at the top'),
-        flag('Full-screen map', { get: () => s().mapExpand, set: (v) => { h.settings.update((d) => (d.mapExpand = v)); h.applyBindings() } }, 'N or a click of the left stick opens it. Esc closes it'),
+        flag('Map turns with you', { get: () => !s().mapNorth, set: (v) => { h.settings.update((d) => (d.mapNorth = !v)); h.applyBindings() } }, 'Ahead is up. Off keeps north at the top'),
+        flag('Map leans back', { get: () => !s().mapFlat, set: (v) => { h.settings.update((d) => (d.mapFlat = !v)); h.applyBindings() } }, 'You see further ahead. Off looks straight down'),
+        choice('Map size', { options: [{ value: 'small', label: 'small' }, { value: 'medium', label: 'medium' }, { value: 'large', label: 'large' }], get: () => s().mapSize, set: (v) => { h.settings.update((d) => (d.mapSize = v as 'small' | 'medium' | 'large')); h.applyBindings() } }),
       )
     }
     return items
@@ -391,7 +392,8 @@ export class GameMenu {
 
 /** a slug as words: crofton-world is Crofton world */
 export function placeName(slug: string): string {
-  return cap(slug.replace(/[-_]+/g, ' ').trim())
+  // DC, and the state at the end of a name: Annapolis MD
+  return cap(slug.replace(/[-_]+/g, ' ').trim().replace(/^dc\b|(?<= )[a-z]{2}$/g, (w) => w.toUpperCase()))
 }
 
 /** minutes since midnight as a time of day */

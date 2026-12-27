@@ -453,7 +453,7 @@ Around it, `main.ts` owns the UI: site picker, layer toggles, seasons (`?season=
 (`tuning.ts` — every `export let` is a live knob; Rich drives, copies the panel's JSON, the default
 is edited), fly camera (`fly.ts`, the trailworks scheme), drive mode (`car.ts`, the stuntin ground
 regime + lateral grip, tree collision, grass drag, chase and cockpit cameras), the inset
-`minimap.ts` (NAIP under OSM roads by class), stance URLs (X copies a URL that reproduces the
+map (`game/map/`, drawn from the bake's vectors), stance URLs (X copies a URL that reproduces the
 view; `probes/stance.mjs` renders it headlessly), and the phone layout (`?lite`).
 
 The **editor** (`/editor.html`, `src/editor/`, the editor agent's) builds the same `buildSite`

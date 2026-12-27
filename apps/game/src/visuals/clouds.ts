@@ -244,6 +244,7 @@ uniform int uSteps;
 uniform int uLightSteps;
 uniform vec3 uLightDir;
 uniform vec3 uSun;
+uniform float uUnder;      // the share of the sun that comes through the highest deck, to whatever hangs below it
 uniform vec3 uSky;
 uniform vec3 uBounce;
 uniform float uAirKm;      // distance that takes 63 % of a cloud's own light
@@ -303,16 +304,18 @@ float iceAt( vec3 p, float z, float dt ) {
 
 // Altocumulus from among it: heaps on one floor, the higher the more of it there is, or an even grey layer
 float midAt( vec3 p, float z, float dt ) {
+	// (its outline is pushed about, differently at each height, or its sides stand like a wall's)
+	p.xz += ( textureLod( tDetail, vec3( p.x - uMidAt.x, p.y, p.z - uMidAt.y ) / 2600.0, 0.0 ).gb - 0.5 ) * 900.0 * uMidAt.z;
 	float much = midDeck( p.xz );
 	if ( much < 0.003 ) return 0.0;
 	// an even one is no slab either: its floor and its top wander
-	vec2 wave = textureLod( tField, ( p.xz - uMidAt.xy ) / 34000.0 + 0.53, 0.0 ).gy - 0.5;
+	vec2 wave = textureLod( tField, ( p.xz - uMidAt.xy ) / 34000.0 + 0.53, 0.0 ).ga - 0.5;
 	z = ( z - 0.12 * ( wave.x + 0.5 ) ) / ( 0.88 - 0.3 * ( wave.y + 0.5 ) );
 	float n = textureLod( tShape, vec3( p.x - uMidAt.x, p.y * 1.6, p.z - uMidAt.y ) / 1500.0, 0.0 ).r;
 	float top = mix( 1.0, 0.3 + 0.7 * smoothstep( 0.0, 0.7, much ), uMidAt.z ) - 0.3 * n * uMidAt.z;
 	float body = smoothstep( 0.0, 0.14, z + 0.06 * n ) * smoothstep( top, top * 0.6, z );
 	// (a long step sees the mean of the lumps, or it is grain)
-	return body * 1.5 * mix( much, smoothstep( 0.1, 0.5, much + 0.35 * ( 0.5 - n ) ) * ( 0.4 + 0.6 * much ), uMidAt.z * ( 1.0 - smoothstep( 500.0, 1500.0, dt ) ) );
+	return body * 1.5 * mix( much, smoothstep( 0.1, 0.5, much + 0.5 * ( 0.5 - n ) - 0.35 * z ) * ( 0.4 + 0.6 * much ), uMidAt.z * ( 1.0 - smoothstep( 500.0, 1500.0, dt ) ) );
 }
 
 // how far along the ray it is at this height, or -1
@@ -338,6 +341,7 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, float dithe
 	// near by it is no sheet: it is looked through in steps, further apart the further off
 	// (looked up at one point from inside, a deck is the same all the way up and down: pillars, from the sky to the ground)
 	float close = ice ? 1.0 - smoothstep( 2500.0, 7000.0, from ) : 1.0 - smoothstep( 700.0, 2200.0, from );
+	vec3 sun = uSun * ( ice ? 1.0 : uUnder );
 	vec4 among = vec4( 0.0 );
 	float where = 0.0;
 	if ( close > 0.0 ) {
@@ -351,7 +355,7 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, float dithe
 			// the sun comes through what hangs above
 			vec4 e = exp( - ( 0.35 * s * dt + 0.8 * s * ( 1.0 - z ) * ( k.y - k.x ) / max( uLightDir.y, 0.15 ) ) * vec4( 1.0, 0.45, 0.2, 0.08 ) );
 			float w = thru * ( 1.0 - exp( -s * dt ) );
-			among += vec4( ( uSun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * w, w );
+			among += vec4( ( sun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * w, w );
 			where += t * w;
 			thru *= exp( -s * dt );
 		}
@@ -368,7 +372,7 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, float dithe
 	// the last of it before it would end goes out
 	hide *= 1.0 - smoothstep( REACH, REACH * 1.6, from );
 	if ( among.a > 0.0 ) at = mix( at, where, close );
-	return mix( vec4( ( uSun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * hide, hide ), among, close );
+	return mix( vec4( ( sun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * hide, hide ), among, close );
 }
 
 // The rain under the storms, seen from outside: grey columns from the cloud's floor to the ground, thick and thin
@@ -531,8 +535,8 @@ void main() {
 			// its floor is no lid: shelves and rags of it hang lower than the rest, and the light from the sides finds the
 			// hollows between them last
 			float shelf = tall > 2500.0 ? mix( 1.0, mix( 0.4, 1.25, hung ), 1.0 - smoothstep( 0.05, 0.2, b.z ) ) : 1.0;
-			vec3 c = uSun * dot( turns, e ) * powder
-				+ ( uSky * ( 0.2 + 0.85 * down ) + uSun * max( uLightDir.y, 0.0 ) * 0.2 * down ) * gloom * shelf
+			vec3 c = uSun * uUnder * dot( turns, e ) * powder
+				+ ( uSky * ( 0.2 + 0.85 * down ) + uSun * uUnder * max( uLightDir.y, 0.0 ) * 0.2 * down ) * gloom * shelf
 				+ uBounce * ( 1.0 - up ) * 0.5 * shelf;
 			// lightning, spread out by the cloud it is in: bright within a kilometre, a glimmer at five
 			if ( uFlash.w > 0.0 ) { vec3 q = ( p - uFlash.xyz ) * 0.001; c += vec3( 0.72, 0.8, 1.0 ) * uFlash.w * 7.0 / ( 1.0 + 1.3 * dot( q, q ) ) * exp( -0.12 * length( q ) ); }
@@ -755,6 +759,7 @@ export class Clouds {
     uLightSteps: { value: 5 },
     uLightDir: { value: new THREE.Vector3(0, 1, 0) },
     uSun: { value: new THREE.Color(1, 1, 1) },
+    uUnder: { value: 1 },
     uSky: { value: new THREE.Color(0.3, 0.3, 0.3) },
     uBounce: { value: new THREE.Color(0.1, 0.1, 0.1) },
     uAirKm: { value: 26 },
@@ -887,6 +892,9 @@ export class Clouds {
     u.uBroken.value = air.low.broken
     u.uMidAt.value.z = air.mid.broken
     u.uHighAt.value.z = air.high.broken
+    // a whole deck up there hides the sun from the ones below: they are grey against it, not lit
+    const veil = air.high
+    u.uUnder.value = 1 - veil.cover * (1 - Math.exp(-0.25 * veil.extinction * (veil.top - veil.base) * (1 - 0.7 * veil.broken)))
     this.lowest = Math.min(...[air.heaps, air.low, air.mid, air.high].filter((l) => l.cover > 0.01).map((l) => l.base), ...cells.map((c) => c.base), Infinity)
     this.speed.set(...windAt(air, 1200))
     // it leans the way the wind quickens: its top was at the floor some minutes ago, and climbed at 3 m/s

@@ -152,6 +152,8 @@ export class PeopleLayer {
 
   /** the fighting keys mean something: there is somebody here, or the program said so */
   get fighting(): boolean { return this.allowed ?? (this.trouble || !!this.crowd?.list.some((n) => n.gap < 5)) }
+  /** somebody means the player harm now, or did a moment ago. `fighting` is only that they could: a program allows it for a whole game */
+  get danger(): boolean { const c = this.crowd; return !!c && (c.me.f.since < 8 || c.list.some((n) => n.foe === c.me.e && n.gap < 40)) }
   /** there is more here than people going about their day: somebody who was put here, or a fight */
   private get trouble(): boolean { const c = this.crowd; return !!c && (c.me.f.since < 12 || c.me.f.hp < c.me.f.max || c.list.some((n) => !n.extra || n.foe === c.me.e)) }
   /** the player's health, 0…1; null when nothing here could change it */

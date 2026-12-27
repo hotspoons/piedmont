@@ -14,7 +14,7 @@
 // the minimap draws with, so a search result and the blue dot on the map cannot disagree about
 // where a thing is.
 
-import { siteProjector } from './minimap'
+import { siteProjector } from './siteproj'
 import type { Manifest } from '../../world/site'
 
 export interface Hit {

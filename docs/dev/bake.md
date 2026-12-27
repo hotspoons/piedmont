@@ -117,7 +117,7 @@ python -m piedmont_bake logos all                # and then logo.dev, when it ha
 - **Which domain.** `brand:website`, the official website Wikidata gives for `brand:wikidata`, or a
   website named after the shop. A bare name is never looked up, and a page on a parent's site
   (Courtyard on marriott.com) is refused: text is better than the wrong logo.
-- **Who is asked.** `PIEDMONT_LOGO_SOURCES` (`--sources`), in order; the default is `website,commons,logo.dev`
+- **Who is asked.** `PIEDMONT_LOGO_SOURCES` (`--sources`), in order; the default is `commons,website,logo.dev`
   and `none` is lettering only. A brand with a logo on file from any of them is not asked for again.
 - **The brand's website** (`sitelogos.py`). The front page is read, not run. A header picture that links home,
   schema.org `logo`, the phone icons, an `og:image` that is called a logo and the favicon are scored in that order, and the best few

@@ -1,5 +1,5 @@
 // Which coarse vector level a map draws, and the cells that cover a view. Pure — no THREE, no DOM —
-// so the editor's map (editor/view/maproads.ts), the game's minimap (game/move/minimap.ts) and any
+// so the editor's map (editor/view/maproads.ts), the game's map (game/map/mapcore.ts) and any
 // worker can share one policy. Moved out of `maproads.ts`, which re-exports it.
 
 /** metres per CSS pixel at or below which each tier is drawn (tier 1 is "z14": ≤ 10 m a pixel) */
@@ -56,37 +56,5 @@ export function cellsCovering(cell_m: number, x0: number, y0: number, x1: number
     for (let iy = Math.floor(y0 / cell); iy <= Math.floor(y1 / cell); iy++) out.push({ x: ix, y: iy })
   }
   return out
-}
-
-/**
- * The level a small map streams, capped so a wide view never asks for a wall of cells.
- *
- * `chooseVectorLevel` answers the EDITOR's question — the coarsest level that still shows a road's
- * shape, ~2 cells across — which is right for a fixed ~1000 px view with a handover to `vt/0`. A
- * minimap zooms over a far wider range on a view that can fill the screen, so that rule would ask for
- * `vt/0` at 10 km across: hundreds of 1 km cells. Here the level is the FINEST whose cell keeps the
- * view under `maxAcross` cells across, and `null` means `vt/0`. Never fetches more than `maxAcross²`.
- *
- * `size_m` is `vt/0`'s cell (`manifest.vt.size_m`); `mpp` is metres a pixel and `viewPx` the view's
- * long side, so `mpp · viewPx` is the ground span.
- */
-export function chooseMapLevel(
-  levels: Record<string, { cell_m: number }> | undefined,
-  size_m: number,
-  mpp: number,
-  viewPx: number,
-  maxAcross = 8,
-): { z: string | null; cell_m: number } {
-  const want = (mpp * viewPx) / Math.max(1, maxAcross)
-  const fine = size_m > 0 ? size_m : 1000
-  const coarse = Object.keys(levels ?? {})
-    .map((z) => ({ z, cell: levels?.[z]?.cell_m ?? 0 }))
-    .filter((l) => l.cell > 0)
-  // `vt/0` when its own cell already keeps the view under the cap, or when there are no coarse levels
-  if (fine >= want || !coarse.length) return { z: null, cell_m: fine }
-  // the finest coarse level at or above the wanted cell; if none is that coarse, the coarsest there is
-  const fits = coarse.filter((l) => l.cell >= want).sort((a, b) => a.cell - b.cell)[0]
-  const pick = fits ?? coarse.sort((a, b) => b.cell - a.cell)[0]
-  return { z: pick.z, cell_m: pick.cell }
 }
 

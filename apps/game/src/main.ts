@@ -69,7 +69,10 @@ import { Moorings } from './game/modes/moorings'
 import { Wake } from './game/modes/wake'
 import { neverMirrored } from './visuals/unmirrored'
 import { ModeName, RidePrompt } from './ui/modename'
-import { MiniMap, siteProjector } from './game/move/minimap'
+import { GameMap } from './game/map/gamemap'
+import { jobMarks } from './game/map/jobmarks'
+import type { MapMark } from './game/map/mapink'
+import { siteProjector } from './game/move/siteproj'
 import { Sky } from './visuals/sky'
 import { skyView } from './visuals/skyglow'
 import { SkyByHeight, skyMoved, starsByDay } from './visuals/altitude'
@@ -90,11 +93,10 @@ import { setWakeLock, wakeLockState } from './game/session/wakelock'
 import { easeIdle } from './world/buildqueue'
 import { frameIdle, setFrameIdle, setStreamScale, streamScale } from './world/streamscale'
 import { sliceStats } from './world/budget'
-import { WaypointHud, type Waypoint } from './ui/waypoint'
 import { MissileLayer } from './game/combat/missiles'
 import { GunLayer, builtinMissile, mountWeapons, type Mounted } from './game/combat/weaponfx'
 import { dentObject, flushDents, repairObject } from './game/vehicle/dents'
-import { GameRun, type GameDef, type FinishResult, type FinishShow, type ModelHost, type ModelPose, type ProgramHost, type TrafficHitInfo, type WeaponTuning } from './game/session/program'
+import { GameRun, type GameDef, type FinishResult, type FinishShow, type ModelHost, type ModelPose, type ObjectiveItem, type ProgramHost, type TrafficHitInfo, type WeaponTuning } from './game/session/program'
 import { loadSpawnCatalog } from './assets/catalogmerge'
 import { loadZones } from './editor/store/zonestore'
 import type { ZoneDoc } from './game/world/zones'
@@ -161,7 +163,8 @@ import { settleLook } from './game/session/looksettle'
 import { FIGHT_ACTIONS, GameSettings, MODE_ACTIONS, POWER_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
 import { GameInput } from './game/move/gameinput'
 import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
-import { GameHud } from './ui/gamehud'
+import { GameHud, type Waypoint } from './ui/gamehud'
+import { markIcon, modeIcon } from './ui/gamepics'
 import { GameMenu, clock as clockText, placeName } from './ui/gamemenu'
 import { UiSound } from './ui/uisound'
 import { Sfx } from './game/audio/sfx'
@@ -336,7 +339,7 @@ let stuntWorld: StuntWorld | null = null
 let raceWorld: RaceWorld | null = null
 /** the last race banner shown, so the same line is not re-posted every frame */
 let lastRaceBanner: string | null = null
-let minimap: MiniMap | null = null
+let minimap: GameMap | null = null
 /**
  * The real sky, once loaded: 9,096 catalogue stars as one Points object turned by one matrix.
  *
@@ -793,7 +796,6 @@ function applyUiMode() {
   if (menu.open) menu.refresh()
   gameHud.show(m === 'game')
   gameHud.setParts(policy.hud)
-  waypointHud.dock(m === 'game' ? gameHud.waypointSlot : null)
   if (m === 'game') ui.drawer.set(false)
 }
 /** the player chose, in the menu or the dialog: remembered in this browser */
@@ -817,9 +819,28 @@ function applyBindings() {
   input.pad = settings.data.pad
   input.gamepadEnabled = settings.data.gamepad
   input.haptics.strength = settings.data.haptics
-  minimap?.setExpansionEnabled(!!settings.data.mapExpand)
-  minimap?.setHeadingUp(!!settings.data.mapHeading)
+  mapOptions()
   if (menu.open) menu.refresh()
+}
+/** the map as the player and the knobs have it (game/map/gamemap.ts) */
+function mapOptions() {
+  const d = settings.data
+  minimap?.setOptions({ headingUp: !d.mapNorth, tilted: !d.mapFlat && T.MAP_LEAN > 0, size: d.mapSize, lean: T.MAP_LEAN, zoom: T.MAP_ZOOM, units: d.units })
+}
+/** the whole map: the game stands still under it as it does under the menu */
+function openMap(on: boolean) {
+  if (!minimap || minimap.open === on || (on && (paused || finishView.open))) return
+  paused = on
+  input.suppressGameplay = on
+  document.body.classList.toggle('map-open', on)
+  if (on) {
+    if (document.pointerLockElement) document.exitPointerLock()
+    drive.input.throttle = drive.input.brake = drive.input.steer = 0
+    drive.input.handbrake = false
+    ui.drawer.set(false)
+  } else input.swallowFrames = 2
+  minimap.setOpen(on)
+  syncAudible()
 }
 /** Display → Relief, from the dialog or the menu: the world reloads at the new exaggeration */
 function chooseRelief(k: number) {
@@ -1569,6 +1590,7 @@ async function loadSite(slug: string) {
   physics?.free()
   physics = null
   stuntDoc = null
+  openMap(false)
   minimap?.dispose()
   minimap = null
   status(`Loading ${placeName(slug)}`)
@@ -1841,10 +1863,9 @@ async function loadSite(slug: string) {
       if (!t) onTuneChange()
       return t ? { over: t.over, stepped: presets.stepped(target) } : { over: 0, stepped: presets.stepped(target) }
     },
-    /** how far the minimap's photograph is from its linework, at the bake's own control points */
-    minimapRegistration: () => minimap?.registration() ?? null,
-    /** where the minimap's road linework comes from (vector cells, not the whole network) */
-    minimapVectors: () => minimap?.vectorStats() ?? null,
+    /** the map (game/map/gamemap.ts): open it, zoom it, mark a place, and what it costs (`map.stats()`) */
+    get map() { return minimap },
+    openMap: (on = true) => openMap(on),
     /** the address index, for probes: `search('1053 route 3')` */
     search: (q: string) => (searchIndex.ready ? searchIndex.find(q) : null),
     searchCounts: () => ({ ready: searchIndex.ready, ...searchIndex.counts }),
@@ -2028,11 +2049,11 @@ async function loadSite(slug: string) {
     }
   }
   attribution.set(manifest)
-  minimap = new MiniMap(document.body, manifest)
+  minimap = new GameMap(document.body, manifest, placeName(manifest.slug))
   minimap.onTeleport = (x, y) => teleportTo(x, y)
   minimap.teleportAllowed = () => policy.teleport
-  minimap.setExpansionEnabled(!!settings.data.mapExpand)
-  minimap.setHeadingUp(!!settings.data.mapHeading)
+  minimap.onWant = (on) => openMap(on)
+  mapOptions()
   // Per-site knob overrides FIRST — before the car is built, because a knob read at spawn
   // (`PHYS_CAR_SOURCE`, `PHYS_PROFILE`) would otherwise keep the old value until a reload. Still
   // AFTER the panels restored this browser's values so the committed file wins, and still undoing
@@ -2743,9 +2764,6 @@ function watchPlayerImpacts(): void {
 let game: GameRun | null = null
 let gameLine = ''
 let hudHidden = false
-/** the arrow in the corner: a program's waypoint wins, else the race supplies one */
-const waypointHud = new WaypointHud()
-document.body.append(waypointHud.root)
 // the beacon that finds the car while you are flying: an arrow over it in view, a tick toward it
 // off the edge of the screen (beacon.ts)
 const beacon = new AvatarBeacon()
@@ -2881,6 +2899,8 @@ function stopProgram() {
   modeKeys = true
   gameHud.setObjective(null)
   gameHud.setObjectives([], null)
+  mapJobs.items = []
+  mapJobs.selected = null
   clearProgramModels()
   if (!game) return
   try { game.stop() } catch (e) { console.warn('program stop:', e) }
@@ -2997,7 +3017,6 @@ function scoreText(g: GameRun): string {
  * the race in progress. `setObjective` writes the DOM only when something changed.
  */
 function updateObjective() {
-  if (!gameHud.visible) return
   const st = raceWorld?.state
   const race = st && (st.phase === 'countdown' || st.phase === 'running')
     ? `${st.course?.name ?? 'race'} · ${st.time.toFixed(1)} s${st.laps > 1 ? ` · lap ${st.lap}/${st.laps}` : ''}`
@@ -3036,25 +3055,25 @@ function showGame() {
  */
 const zoneMarks = new ZoneMarks()
 scene.add(zoneMarks.group)
+/** what the map shows, and where it finds a way to: the race's gate, or what the program sends the player to */
 function syncMap(): void {
   if (!minimap) return
-  minimap.setHeadingUp(!!settings.data.mapHeading)
-  const marks = zoneMarks.list()
-  const targets = marks.map((m) => ({ x: m.x, y: m.y, kind: m.kind }))
+  const marks: MapMark[] = []
   let goal: { x: number; y: number } | null = null
   const gate = raceWorld ? nextGate(raceWorld.state) : null
   if (gate) {
-    const x = (gate.a[0] + gate.b[0]) / 2
-    const y = (gate.a[1] + gate.b[1]) / 2
-    targets.push({ x, y, kind: gate.role === 'finish' ? 'finish' : gate.role === 'start' ? 'start' : 'checkpoint' })
-    goal = { x, y }
-  }
-  if (!goal) {
-    const g = marks.find((m) => m.id === 'goal') ?? marks.find((m) => m.kind === 'dropoff' || m.kind === 'pickup' || m.kind === 'finish')
-    if (g) goal = { x: g.x, y: g.y }
-  }
-  minimap.setTargets(targets, goal)
+    goal = { x: (gate.a[0] + gate.b[0]) / 2, y: (gate.a[1] + gate.b[1]) / 2 }
+    marks.push({ id: 'gate', ...goal, kind: 'race', icon: 'p-flag', label: gate.name, pin: true })
+  } else if (raceWorld) for (const m of raceWorld.markers) marks.push({ id: `race:${m.course.id}`, x: m.x, y: m.y, kind: 'race', icon: 'p-flag', label: m.course.name })
+  if (!goal && programWaypoint) goal = { x: programWaypoint.x, y: programWaypoint.y }
+  marks.push(...jobMarks({ marks: zoneMarks.list(), items: mapJobs.items, selected: mapJobs.selected, goal, text: programWaypoint?.text, icon: markIcon }))
+  // standing at it, the player's own arrow says enough
+  if (!drive.on && drive.car && playerPos().distanceTo(drive.car.pos) > 15 && site?.groundAt(drive.car.pos.x, drive.car.pos.z) !== null) marks.push({ id: 'car', x: drive.car.pos.x, y: -drive.car.pos.z, kind: 'yours', icon: 'm-car', label: 'Your car' })
+  minimap.setMarks(marks)
+  minimap.setGoal(goal)
 }
+/** the program's list as it last gave it, for the map */
+const mapJobs: { items: ObjectiveItem[]; selected: string | null } = { items: [], selected: null }
 
 function showWorldPoints(): void {
   for (const id of zoneMarks.list().map((m) => m.id)) if (id.startsWith('point:')) zoneMarks.remove(id)
@@ -3284,7 +3303,7 @@ function programHost(): ProgramHost {
       const t = presets.apply(id, opts)
       if (!t) onTuneChange()
     },
-    say: (text, kind) => { toast(text, kind ?? 'info', 4000); if (gameHud.visible) gameHud.note(text, kind ?? 'info') },
+    say: (text, kind) => { toast(text, kind ?? 'info', 4000); gameHud.note(text, kind ?? 'info') },
     waypoint: (at, text) => {
       programWaypoint = at ? { x: at.x, y: at.y, text } : null
       if (!at) zoneMarks.remove('goal')
@@ -3338,6 +3357,8 @@ function programHost(): ProgramHost {
     points: () => worldPoints.points.map((p) => ({ id: p.id, name: p.name, kind: p.kind, x: p.at[0], y: p.at[1], z: site ? pointHeight(p) : null, yaw_deg: p.yaw_deg, ...(p.note ? { note: p.note } : {}) })),
     objectives: { show: (items, selected) => {
       gameHud.setObjectives(items, selected)
+      mapJobs.items = items
+      mapJobs.selected = selected
       for (const id of zoneMarks.list().map((m) => m.id)) if (id.startsWith('obj:')) zoneMarks.remove(id)
       for (const item of items) if (item.at && !item.done) zoneMarks.set(`obj:${item.id}`, item.at, 'dropoff', site?.groundAt(item.at.x, -item.at.y) ?? 0)
     } },
@@ -3653,7 +3674,7 @@ function modesHere(at: From['at']): ModeId[] {
 function changeMode(id: ModeId | null, from: From, tell: boolean): void {
   if (!site || !me) return
   if (id && !hasRoom(id, from.at)) { toast(`no water near here for a ${modeRow(id).name.toLowerCase()}`, 'info', 1800); return }
-  if (id === null) { freeCamera(); if (tell) modeName.show('Free camera', 'nobody is here: V goes back'); return }
+  if (id === null) { freeCamera(); if (tell) modeName.show('Free camera', 'nobody is here: V goes back', '', '', modeIcon(null)); return }
   if (id === 'drive') {
     setDrive(true)
     // the seat, when it is a step away; else the car comes to the player
@@ -3665,7 +3686,7 @@ function changeMode(id: ModeId | null, from: From, tell: boolean): void {
   }
   if (tell) {
     const on = modesHere(from.at), row = modeRow(id)
-    modeName.show(row.name, row.note, on.length > 1 ? modeRow(nextMode(on, id, true)).name : '', on.length > 1 ? modeRow(nextMode(on, id)).name : '')
+    modeName.show(row.name, row.note, on.length > 1 ? modeRow(nextMode(on, id, true)).name : '', on.length > 1 ? modeRow(nextMode(on, id)).name : '', modeIcon(id, row))
   }
 }
 /** the figure has the controls and the camera */
@@ -3869,7 +3890,7 @@ function boarded(id: ModeId, go: () => void, how: () => Pick<ModeEvent, 'parked'
   keepView()
   go()
   if (currentMode() !== id) return
-  modeName.show(modeRow(id).name)
+  modeName.show(modeRow(id).name, '', '', '', modeIcon(id, modeRow(id)))
   modeEvents.tell('enter', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
   modeEvents.tell('change', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
 }
@@ -3955,7 +3976,7 @@ function getOut(): boolean {
   else { const l = me.getOff(); if (l) left.add(l) }
   me.enter(foot, { at: spot, yaw: box.yaw, vel: { x: 0, y: 0, z: 0 }, exact: true })
   embody()
-  modeName.show(modeRow(foot).name)
+  modeName.show(modeRow(foot).name, '', '', '', modeIcon(foot, modeRow(foot)))
   modeEvents.tell('exit', { mode: foot, was: id, vehicle: id, ...sitePos() })
   modeEvents.tell('change', { mode: foot, was: id, vehicle: id, ...sitePos() })
   return true
@@ -5273,8 +5294,17 @@ function hotkey(action: Action, shift = false): boolean {
       drive.snapCam = true
       return true
     case 'map':
-      if (!settings.data.mapExpand) return true
-      minimap?.setExpanded(!minimap.expanded)
+      openMap(!minimap?.open)
+      return true
+    case 'mapIn':
+    case 'mapOut':
+      minimap?.zoom(action === 'mapIn' ? 1 : -1)
+      return true
+    case 'mapReset':
+      minimap?.reset()
+      return true
+    case 'objList':
+      gameHud.toggleList()
       return true
     case 'fire':
       return fireMissile()
@@ -5318,8 +5348,21 @@ function hotkey(action: Action, shift = false): boolean {
       return false
   }
 }
+/*
+ * The menu button is for a mouse or a finger. While a key is down or the pad is in use it goes; it comes back
+ * when the mouse is moved with no key held, or the screen is touched.
+ */
+let handsNow = false
+function handsOn(on?: boolean) {
+  const gp = input.gamepad
+  if (on === undefined && !input.keyboard.down.size && !(input.padConnected && (gp.lastPressed !== '' || ['a0+', 'a0-', 'a1+', 'a1-', 'a2+', 'a2-', 'b6', 'b7'].some((a) => gp.value(a) > 0.35)))) return
+  const now = on ?? true
+  if (now !== handsNow) document.body.classList.toggle('hands-on', (handsNow = now))
+}
+addEventListener('pointermove', (e) => { if (handsNow && (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) && !input.keyboard.down.size && !document.pointerLockElement) handsOn(false) }, { passive: true })
+addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') handsOn(false) }, { passive: true })
 /** the pad buttons that are hotkeys; the frame loop polls these */
-const PAD_HOTKEYS: Action[] = ['enter', 'drive', 'recover', 'lights', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext']
+const PAD_HOTKEYS: Action[] = ['enter', 'drive', 'recover', 'lights', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext', 'objList', 'mapIn', 'mapOut', 'mapReset']
 const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS, ...POWER_ACTIONS]
 /** the keys of a fight are its keys while there is anybody to fight, or something in the hand to fire */
 const handsUp = () => people.fighting || powers.trigger
@@ -5343,7 +5386,7 @@ addEventListener('keydown', (e) => {
    * open and stopped the event; what reaches here is an Escape with nothing else to close.
    *
    *   the menu is up      back out one screen, or resume from the root
-   *   the map is up       the map's own handler shrinks it
+   *   the map is up       it shuts, and the game goes on
    *   game view           the pause menu (a race in progress gets "Abandon the race" in it)
    *   developer view      LEAVE THE RACE first (Rich, 2026-09-29: "the ability to exit the race"),
    *                       then the results are cleared, then the menu
@@ -5356,7 +5399,7 @@ addEventListener('keydown', (e) => {
   }
   if (e.code === 'Escape') {
     if (menu.open) { e.preventDefault(); menu.escape(); return }
-    if (minimap?.expanded) return
+    if (minimap?.open) { e.preventDefault(); openMap(false); return }
     if (effectiveUiMode() === 'dev' && raceWorld) {
       const phase = raceWorld.state.phase
       if (phase === 'armed' || phase === 'countdown' || phase === 'running') {
@@ -5379,6 +5422,12 @@ addEventListener('keydown', (e) => {
   if (menu.open) {
     // the menu reads its keys by polling (gameinput.ts); the page must not scroll under it
     if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Enter' || e.code === 'Tab') e.preventDefault()
+    return
+  }
+  if (minimap?.open) {
+    // the map reads its keys by polling as well; the one that opened it shuts it
+    if (e.code.startsWith('Arrow') || ['Space', 'Enter', 'Tab', 'PageUp', 'PageDown', 'Home', 'Backspace'].includes(e.code)) e.preventDefault()
+    if (!e.repeat && settings.data.keys.map?.includes(e.code)) openMap(false)
     return
   }
   if (e.code === 'F6') { e.preventDefault(); tuneUI.toggle(); return }
@@ -5521,7 +5570,7 @@ function teleportTo(sx: number, sy: number): boolean {
   if (me?.held && me.id) {
     // whatever you are in goes there, at its own height
     setMode(me.id, { at: { x, y: (site.groundAt(x, z) ?? 0) + 1, z }, yaw: me.from().yaw, vel: { x: 0, y: 0, z: 0 } }, false)
-    if (minimap?.expanded) minimap.setExpanded(false)
+    openMap(false)
     return true
   }
   if (!drive.on) setDrive(true)
@@ -5537,7 +5586,7 @@ function teleportTo(sx: number, sy: number): boolean {
   drive.car.place(px, pz, yaw)
   drive.yaw = 0
   drive.pitch = 0
-  if (minimap?.expanded) minimap.setExpanded(false)
+  openMap(false)
   toast(Number.isFinite(edge.d) && edge.d < 30 ? 'Moved to the road' : 'Moved here', 'ok', 1600)
   return true
 }
@@ -5673,8 +5722,13 @@ function frame() {
   input.poll(dt)
   if (finishView.open) finishView.handle(input.ui)
   else if (menu.open) menu.handle(input.ui)
-  else if (input.ui.pause) pause()
-  if (!menu.open && !finishView.open) {
+  else if (minimap?.open) {
+    minimap.handle(input, dt)
+    // the pad button that opened it shuts it
+    if (minimap.open && (settings.data.pad.map ?? []).some((b) => input.gamepadEnabled && input.gamepad.pressed(b))) openMap(false)
+  } else if (input.ui.pause) pause()
+  handsOn()
+  if (!menu.open && !finishView.open && !minimap?.open) {
     // on foot, in a fight, a button that is a blow is not also the headlights
     const fists = me?.held && me.row?.scheme === 'foot' && handsUp() ? new Set(FIGHT_ACTIONS.flatMap((a) => input.pad[a] ?? [])) : null
     for (const a of PAD_HOTKEYS) if (input.padHotkey(a) && !(fists && (input.pad[a] ?? []).some((b) => fists.has(b)))) hotkey(a)
@@ -5741,17 +5795,19 @@ function frame() {
   // the waypoint arrow, from wherever the player is and whichever way they face
   if (site && currentMode()) {
     const here = playerPos(), at = { x: here.x, y: -here.z }
-    const want = programWaypoint ?? raceWaypoint(at)
-    const now = waypointHud.current
-    if (want?.x !== now?.x || want?.y !== now?.y || want?.text !== now?.text) waypointHud.set(want)
+    const mine = minimap?.waypoint
+    const want: Waypoint | null = mine ? { ...mine, text: 'The place you marked' } : (programWaypoint ?? raceWaypoint(at))
+    const now = gameHud.current
+    if (want?.x !== now?.x || want?.y !== now?.y || want?.text !== now?.text) gameHud.setWaypoint(want)
     // from the camera's heading, not the car's: twist the camera round the car and the arrow turns with it
     if (want) {
       const look = camera.getWorldDirection(new THREE.Vector3())
-      waypointHud.update(at.x, at.y, Math.atan2(-look.z, look.x))
+      gameHud.point(at.x, at.y, Math.atan2(-look.z, look.x), minimap?.nav?.left ?? null, settings.data.units)
     }
-  } else if (waypointHud.current) {
-    waypointHud.set(null)
+  } else if (gameHud.current) {
+    gameHud.setWaypoint(null)
   }
+  gameHud.tick()
   fpMark('waypoint')
   if (physics && !paused) {
     // the tiles ahead first: the car's own velocity, STREAM_LEAD_S of travel out
@@ -5974,8 +6030,11 @@ function frame() {
         heading: brg,
         road,
         elevation: gy ?? car.pos.y,
+        air: false,
+        afoot: false,
         tags,
-        craft: null,
+        icon: modeIcon('drive', { scheme: 'car' }),
+        craft: 'Car',
       })
     }
 
@@ -6000,7 +6059,7 @@ function frame() {
       gameHud.setTelemetry({
         speed: r.speed, units: settings.data.units, gear: null, rpm: null, redline: null,
         heading: ((me.from().yaw * 180) / Math.PI + 720) % 360,
-        road, elevation: me.pos.y, tags: r.stalled ? ['stalled'] : [], craft: r.name,
+        road, elevation: me.pos.y, air, afoot: row.scheme === 'foot', tags: r.stalled ? ['stalled'] : [], icon: modeIcon(me.id, row), craft: r.name,
       })
     }
   } else {
@@ -6216,9 +6275,12 @@ function frame() {
     setWetStreak(site?.weather.wetness ?? 0, wetMarks, camera)
     // the inset map follows the car when driving, the camera when flying; site frame is x east, y north = -z
     syncMap()
-    if (drive.on && drive.car) minimap?.draw({ x: drive.car.pos.x, y: -drive.car.pos.z, yaw: Math.atan2(-drive.car.forward.z, drive.car.forward.x) })
-    else if (me?.held) minimap?.draw({ x: me.pos.x, y: -me.pos.z, yaw: Math.PI / 2 - me.from().yaw })
-    else minimap?.draw({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x) })
+    if (minimap) {
+      if (minimap.options.lean !== T.MAP_LEAN || minimap.options.zoom !== T.MAP_ZOOM) mapOptions()
+      if (drive.on && drive.car) minimap.update({ x: drive.car.pos.x, y: -drive.car.pos.z, yaw: Math.atan2(-drive.car.forward.z, drive.car.forward.x), speed: Math.abs(drive.car.speed), up: 0, road: true }, dt)
+      else if (me?.held) minimap.update({ x: me.pos.x, y: -me.pos.z, yaw: Math.PI / 2 - me.from().yaw, speed: Math.hypot(me.vel.x, me.vel.z), up: me.state.grounded ? 0 : Math.max(0, me.readout().altitude), road: me.row?.scheme === 'ground' || me.row?.scheme === 'foot' }, dt)
+      else minimap.update({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x), speed: 0, up: Math.max(0, camera.position.y - (site?.groundAt(camera.position.x, camera.position.z) ?? 0)), road: false }, dt)
+    }
   }
   fpMark('map')
   tickShading()
@@ -6246,7 +6308,7 @@ function frame() {
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
   people.draw(paused ? 0 : dt, camera, me)
   powers.draw(paused ? 0 : dt, camera, !!me?.held && me.firstPerson)
-  if (gameHud.visible) { gameHud.setHealth(people.health); gameHud.setPowers(powers.hud()) }
+  if (gameHud.visible) { const fight = people.danger; gameHud.setHealth(people.health, fight); gameHud.setPowers(powers.hud(), fight) }
   beacon.update(camera, !drive.on && drive.car && !(me?.held && me.pos.distanceTo(drive.car.pos) < 18) ? drive.car.pos : null, dt)
   // `auto` holds the frame rate: resolution first, and a lower level when that has run out
   if (site && isAuto()) {
@@ -6307,6 +6369,8 @@ function frame() {
   // mirrored scene render for the water, before the frame itself; a no-op when WATER_REFLECT is 0
   if (finishing) {
     finishView.render(renderer, real)
+  } else if (minimap?.open) {
+    // the map covers the screen and the world stands still under it: it keeps its last picture
   } else if (perfHud.open) {
     // Time each pass as it is submitted. `poll` first collects whatever the GPU finished since last
     // frame. The profiler skips a pass whose previous query has not landed, so it never stalls here.

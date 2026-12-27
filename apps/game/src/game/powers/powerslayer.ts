@@ -27,8 +27,8 @@ export interface PowerKeys { cast: boolean; fire: boolean; nextSpell: boolean; n
 export interface PowerHud {
   /** 0…1; null with no spell to spend it on */
   breath: number | null
-  spells: { name: string; cooling: number; picked: boolean; dear: boolean }[]
-  weapon: { name: string; rounds: string } | null
+  spells: { id: string; does: string; name: string; cooling: number; picked: boolean; dear: boolean }[]
+  weapon: { id: string; kind: string; name: string; rounds: string } | null
 }
 
 export class PowersLayer {
@@ -166,8 +166,8 @@ export class PowersLayer {
     const a = h.arms[h.held]
     return {
       breath: h.spells.length ? h.breath / h.max : null,
-      spells: h.spells.map((s, i) => ({ name: s.name, cooling: p.cooling(h.e, s.id), picked: i === h.picked, dear: h.breath < s.cost })),
-      weapon: a ? { name: this.nameOf(a.id), rounds: a.doc.kind === 'melee' || a.doc.magazine <= 0 ? '' : a.reloadAt ? 'reloading' : `${a.rounds} / ${a.spare}` } : null,
+      spells: h.spells.map((s, i) => ({ id: s.id, does: s.does, name: s.name, cooling: p.cooling(h.e, s.id), picked: i === h.picked, dear: h.breath < s.cost })),
+      weapon: a ? { id: a.id, kind: a.doc.kind, name: this.nameOf(a.id), rounds: a.doc.kind === 'melee' || a.doc.magazine <= 0 ? '' : a.reloadAt ? 'reloading' : `${a.rounds} / ${a.spare}` } : null,
     }
   }
 

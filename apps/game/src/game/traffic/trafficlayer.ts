@@ -35,7 +35,7 @@ import type { TrafficBody } from '../world/physics'
 import { Doomed, OnRoad, Transform, Vehicle } from '../actors/actors'
 import { Driver as DriverC, makeDriver, rng, SpeedLimit } from './traffic'
 import { type Car, Drivers, type Walker } from './drivers'
-import { lanesEach, type NetJunction, Network } from './network'
+import { lanesEach, limitFor, type NetJunction, Network } from './network'
 import { driveStreetCar, isStreetCar, streetCar } from './streetcar'
 import { lanesPerDirection, planTraffic, type RoadChain, type TrafficSlot } from './trafficplan'
 import { TRAFFIC_LEVELS, Zones, type Zone, type ZoneDoc } from '../world/zones'
@@ -252,22 +252,6 @@ function openLanes(c: { lanes: number; twoWay: boolean; half: number; urban: boo
   const open = Math.max(1, Math.min(each, Math.floor(wide / T.LANE_WIDTH + 0.2)))
   // (an odd lane stays the middle one: laneAcross)
   return open === each ? c.lanes : c.twoWay ? open * 2 + (c.lanes >= 3 ? c.lanes % 2 : 0) : open
-}
-
-export function limitFor(highway: string | null): number {
-  switch (highway) {
-    case 'motorway': return 29
-    case 'motorway_link': return 20
-    case 'trunk': return 25
-    case 'trunk_link': return 18
-    case 'primary': return 20
-    case 'secondary': return 18
-    case 'tertiary': return 15.6
-    case 'residential': return 11
-    case 'living_street':
-    case 'service': return 8
-    default: return 13.4
-  }
 }
 
 /**
