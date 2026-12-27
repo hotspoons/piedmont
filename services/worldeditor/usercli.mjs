@@ -11,6 +11,7 @@
 // Whoever can write the volume already owns the editor, so this asks for nothing. It works with the
 // service running or stopped. A password is never an argument: those are in the shell's history and in
 // the process list. Without a terminal it is read from standard input, one line.
+import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -58,6 +59,11 @@ async function password(username) {
 const tell = (p) => { if (make) console.log(`password: ${p}\nIt is not shown again.`) }
 
 try {
+  // a mistyped folder would be made, given a user, and leave the editor's own as it was
+  const there = await stat(data).catch(() => null)
+  if (!there?.isDirectory()) throw new Error(`There is no data directory at ${data}. Say where the editor keeps its data with --data.`)
+  // root would leave files that the editor's own user cannot read, and then nobody could sign in
+  if (process.getuid?.() === 0 && there.uid !== 0) throw new Error(`${data} belongs to another user. Run this as that user (uid ${there.uid}), or the editor cannot read what it writes.`)
   const users = await new Users(data).init()
   const who = () => {
     const u = users.byName(name)

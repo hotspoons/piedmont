@@ -102,6 +102,7 @@ test('the command makes the first administrator, takes the password from its inp
   assert.ok(await passwordMatches(password, users.byName('mapper').password))
   assert.equal((await cli(['add', 'weak'], 'short\n')).code, 1)
   assert.match((await cli(['remove', 'rich'])).err, /last administrator/)
+  assert.match((await cli(['list', '--data', path.join(d, 'nowhere')])).err, /no data directory/)
 })
 
 /* ---- the rules ---- */
