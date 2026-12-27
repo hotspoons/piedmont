@@ -876,7 +876,7 @@ export class Clouds {
       this.worker.onerror = (e) => { console.error('clouds: no noise', e.message); this.worker?.terminate() }
     }
     if (!rust) typescript()
-    else void rust.then((core) => (core ? core.noise(SHAPE_N, DETAIL_N, FIELD_N, FIELD_M).then((data) => { made({ data: data as Parameters<typeof made>[0]['data'] }) }) : typescript()))
+    else void rust.then((core) => (core ? core.noise(SHAPE_N, DETAIL_N, FIELD_N, FIELD_M).then((data) => { made({ data: data as Parameters<typeof made>[0]['data'] }) }).catch(typescript) : typescript()))
   }
 
   /** the map's rim for this much cover */

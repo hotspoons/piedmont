@@ -2,7 +2,8 @@
 // address says `rust` (docs/dev/specs/PLAN-RUST-ENGINE.md).
 //
 // Results are looked at where they lie, in the wasm's memory. Two things make such a view stale: freeing
-// what it shows, and the memory growing, which gives the page a new buffer. So take one, use it, take it again.
+// what it shows, and the memory growing, which gives the page a new buffer. So take one, use it, take it again; and call first
+// and look at `memory.buffer` after: `new Uint8Array(memory.buffer, make())` has the old one when `make` grows it.
 
 /** what three.js or a decoder gets of a map tile: views, good until `free` */
 export interface CoreTile {
@@ -149,7 +150,8 @@ export class RustCore {
     if (shapeN) {
       const job = x.pm_shape_new(shapeN)
       x.pm_shape_slab(job, way, 0, shapeN)
-      shape = new Uint8Array(memory.buffer, x.pm_shape_finish(job), shapeN ** 3 * 2).slice()
+      const at = x.pm_shape_finish(job)
+      shape = new Uint8Array(memory.buffer, at, shapeN ** 3 * 2).slice()
       x.pm_shape_free(job)
     }
     const d = x.pm_detail(detailN), f = x.pm_field(fieldN, metres), b = memory.buffer
@@ -176,7 +178,7 @@ export class RustCore {
         return this.x.pm_traffic_op(t, code, this.numbers(a))
       },
       /** sixteen floats a car, for an InstancedMesh */
-      matrices: () => new Float32Array(this.memory.buffer, this.x.pm_traffic_matrices(t), cars * 16),
+      matrices: () => { const at = this.x.pm_traffic_matrices(t); return new Float32Array(this.memory.buffer, at, cars * 16) },
       free: () => { this.x.pm_traffic_free(t) },
     }
   }

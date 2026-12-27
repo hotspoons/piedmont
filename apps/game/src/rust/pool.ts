@@ -81,7 +81,8 @@ export class CorePool {
   async noise(shapeN: number, detailN: number, fieldN: number, metres: number, way = 2) {
     if (!this.shared) return this.ask<ReturnType<RustCore['noise']>>({ noise: [shapeN, detailN, fieldN, metres] })
     const { x, memory } = this.core, rest = this.ask<ReturnType<RustCore['noise']>>({ noise: [0, detailN, fieldN, metres] }), shape = await this.shape(shapeN, way), out = await rest
-    out.shape = new Uint8Array(memory.buffer, x.pm_shape_finish(shape), shapeN ** 3 * 2).slice()
+    const at = x.pm_shape_finish(shape)
+    out.shape = new Uint8Array(memory.buffer, at, shapeN ** 3 * 2).slice()
     x.pm_shape_free(shape)
     return out
   }
