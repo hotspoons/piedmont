@@ -226,12 +226,13 @@ export class FarWorld {
     return this.cells.get(`${Math.floor(x / s)},${Math.floor(y / s)}`)?.state === 'made'
   }
   /** resolves when all within `m` metres of the eye stand, or after `ms` */
+  // (a circle, as they are asked for: a corner of the square round it is never made, and was waited for to the end)
   async standing(m: number, ms: number): Promise<boolean> {
     const until = performance.now() + ms, [ex, ey] = this.eye
     const missing = () => {
-      for (const [size, has] of [[this.town?.how.size ?? 0, (x: number, y: number) => !this.town!.has(`${x},${y}`) || this.cells.get(`${x},${y}`)?.state === 'made' || (this.failed.get(`${x},${y}`) ?? 0) >= TRIES], [this.woods ? levelSize(FAR_LEVELS[0], this.woods.cellM) : 0, (x: number, y: number) => !!this.tiles.get(`0:${x},${y}`)?.stood]] as const) {
+      for (const [size, r, has] of [[this.town?.how.size ?? 0, Math.min(m, HOUSES_M), (x: number, y: number) => !this.town!.has(`${x},${y}`) || this.cells.get(`${x},${y}`)?.state === 'made' || (this.failed.get(`${x},${y}`) ?? 0) >= TRIES], [this.woods ? levelSize(FAR_LEVELS[0], this.woods.cellM) : 0, Math.min(m, FAR_LEVELS[0].edge * (this.woods?.reach ?? 1)), (x: number, y: number) => !!this.tiles.get(`0:${x},${y}`)?.stood]] as const) {
         if (!size) continue
-        for (let y = Math.floor((ey - m) / size); y <= Math.floor((ey + m) / size); y++) for (let x = Math.floor((ex - m) / size); x <= Math.floor((ex + m) / size); x++) if (!has(x, y)) return true
+        for (let y = Math.floor((ey - m) / size); y <= Math.floor((ey + m) / size); y++) for (let x = Math.floor((ex - m) / size); x <= Math.floor((ex + m) / size); x++) if (reachOf(x, y, size, ex, ey)[0] <= r && !has(x, y)) return true
       }
       return false
     }

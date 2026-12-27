@@ -170,6 +170,9 @@ export interface NearPerf {
   total: number
 }
 
+/** ms of work at a time while the loading screen is up: the bar still moves, and there is no frame to protect */
+const LOAD_SLICE_MS = 45
+
 export interface Site {
   manifest: Manifest
   group: THREE.Group
@@ -5410,7 +5413,7 @@ if (uLodOn > 0.5) {
     const home = local && focus
       ? { x0: Math.floor((focus.x - HOME_M) / size), x1: Math.floor((focus.x + HOME_M) / size), y0: Math.floor((-focus.z - HOME_M) / size), y1: Math.floor((-focus.z + HOME_M) / size) }
       : { x0: tiledCells[0].x, x1: tiledCells[0].x, y0: tiledCells[0].y, y1: tiledCells[0].y }
-    const homeStreetBudget = new Budget(T.STREAM_BUDGET_MS)
+    const homeStreetBudget = new Budget(() => LOAD_SLICE_MS)
     for (let cx = home.x0; cx <= home.x1; cx++) for (let cy = home.y0; cy <= home.y1; cy++) {
       const files = await loadVectorTile(manifest.slug, dir, cx, cy)
       await hydrateCell(`${cx},${cy}`, files, homeStreetBudget)
@@ -5426,7 +5429,7 @@ if (uLodOn > 0.5) {
       } })
     }
   } else {
-    await addStreet(local ? streetSlice(true) : manifest, local ? crossingNodes.filter((n) => inDisc(n.x, n.y)) : crossingNodes, new Budget(T.STREAM_BUDGET_MS))
+    await addStreet(local ? streetSlice(true) : manifest, local ? crossingNodes.filter((n) => inDisc(n.x, n.y)) : crossingNodes, new Budget(() => LOAD_SLICE_MS))
     if (local && focus) {
       for (const [k] of buckets) {
         const [cx, cy] = k.split(',').map(Number)

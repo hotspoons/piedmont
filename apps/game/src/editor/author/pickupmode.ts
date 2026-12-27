@@ -240,7 +240,7 @@ export class PickupMode {
   private kindsTab(root: HTMLElement) {
     root.append(el('p', 'panel-hint', 'Things to be taken by going there, on foot or in anything. Drag one onto the ground, or click it and then the ground.'))
     const pal = el('div', 'palette one')
-    for (const k of PICKUP_GIVES_IDS) pal.append(dragChip({ mode: 'pickups', id: k, label: LABEL[k], note: PICKUP_GIVES[k], on: this.arming === k, onClick: () => this.arm(this.arming === k ? null : k) }))
+    for (const k of PICKUP_GIVES_IDS) pal.append(dragChip({ mode: 'pickups', id: k, label: LABEL[k], note: WHAT[k], on: this.arming === k, onClick: () => this.arm(this.arming === k ? null : k) }))
     root.append(pal)
   }
 
@@ -257,11 +257,11 @@ export class PickupMode {
 
     det.append(
       nameField(p.name ?? '', (v) => { if (v.trim()) p.name = v.trim(); else delete p.name; this.dirty = true; this.onChange(false) }),
-      select<PickupGives>({ label: 'Gives', value: p.gives, options: PICKUP_GIVES_IDS.map((k) => ({ value: k, label: LABEL[k] })), note: PICKUP_GIVES[p.gives], onChange: (v) => { delete p.item; delete p.spell; delete p.amount; if (FIRST[v].item) p.item = FIRST[v].item; put('gives', v, true) } }),
+      select<PickupGives>({ label: 'Gives', value: p.gives, options: PICKUP_GIVES_IDS.map((k) => ({ value: k, label: LABEL[k] })), note: WHAT[p.gives], onChange: (v) => { delete p.item; delete p.spell; delete p.amount; if (FIRST[v].item) p.item = FIRST[v].item; put('gives', v, true) } }),
     )
     if (p.gives === 'weapon') {
       const own = p.item && !WEAPON_PRESETS.some((w) => w.id === p.item) ? [{ value: p.item, label: p.item }] : []
-      det.append(select({ label: 'Which', value: p.item ?? '', options: [...WEAPON_PRESETS.map((w) => ({ value: w.id, label: w.name })), ...own], note: WEAPON_PRESETS.find((w) => w.id === p.item)?.note, onChange: (v) => put('item', v, true) }), num('amount', 'Rounds with it', 'two magazines', 1))
+      det.append(select({ label: 'Which', value: p.item ?? '', options: [...WEAPON_PRESETS.map((w) => ({ value: w.id, label: w.name })), ...own], note: WEAPON_PRESETS.find((w) => w.id === p.item)?.note, onChange: (v) => put('item', v, true) }), num('amount', 'Rounds with it', 'usual', 1, 'Usually two magazines.'))
     } else if (p.gives === 'spell') {
       const base = resolveSpell(p.item ?? 'spark')
       det.append(select({ label: 'Which', value: p.item ?? 'spark', options: SPELLS.map((s) => ({ value: s.id as string, label: s.name })), note: base?.note, onChange: (v) => { delete p.spell; put('item', v, true) } }))
@@ -278,7 +278,7 @@ export class PickupMode {
       }
     } else if (p.gives === 'token') det.append(textField({ label: 'Word for the program', value: p.item ?? '', note: 'A program hears it as the token is taken.', onChange: (v) => put('item', v.trim()) }))
     else det.append(num('amount', 'How much', p.gives === 'health' ? '50' : '60', 5))
-    det.append(num('again', 'Back after (s)', 'taken once', 5))
+    det.append(num('again', 'Back after (s)', 'never', 5, 'Blank: it can be taken once.'))
 
     const how = group('How it is found', { collapsed: !p.reach && !p.afoot && !p.beam && !p.colour })
     const row = el('div', 'field')
@@ -305,13 +305,17 @@ export class PickupMode {
         numberField({ label: 'East (m)', value: p.at[0], step: 0.5, onSet: (v) => { p.at[0] = v!; this.changed(false) } }),
         numberField({ label: 'North (m)', value: p.at[1], step: 0.5, onSet: (v) => { p.at[1] = v!; this.changed(false) } }),
       ),
-      numberField({ label: 'Height above sea level (m)', value: p.z, step: 0.5, blank: 'what is there', onSet: (v) => put('z', v) }),
+      numberField({ label: 'Height above sea level (m)', value: p.z, step: 0.5, blank: 'ground', onSet: (v) => put('z', v) }),
     )
     det.append(how, when, where, el('p', 'panel-hint', `A program finds it as ${p.id}.`), thingActions({ what: 'pick-up', onCopy: () => this.copy(p.id), onRemove: () => this.remove(p.id) }))
     return det
   }
 }
 
+const WHAT: Record<PickupGives, string> = {
+  health: 'Gives health back.', breath: 'Gives back the breath that spells use.', weapon: 'A weapon for the hand, or rounds for one already held.',
+  spell: 'Teaches a spell for the rest of the game.', token: 'Gives nothing itself: a program counts it.',
+}
 const THING: Record<PickupGives, string> = { health: 'health', breath: 'breath', weapon: 'a weapon', spell: 'a spell', token: 'a token' }
 const tenth = (v: number) => Math.round(v * 10) / 10
 const named = (p: PlacedPickup) => p.name || (p.item ? p.item.replace(/^./, (c) => c.toUpperCase()) : LABEL[p.gives])
