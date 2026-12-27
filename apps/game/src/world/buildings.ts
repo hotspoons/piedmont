@@ -13,6 +13,7 @@
 // One merged geometry with vertex colours: a thousand footprints is one draw call.
 import * as THREE from 'three'
 import { chainCompile } from '../visuals/shading'
+import { rained } from '../visuals/settled'
 import { injectWindowRooms } from '../visuals/windows'
 import type { Manifest } from './site'
 import { refreshNormals } from './strip'
@@ -323,7 +324,7 @@ export const massPool = (facades: FacadeRuntime | null, pool: TexturePool | null
 
 /** the walls' material: a photograph where the library has one, and the bays, storeys and insides over it */
 export async function massMaterial(mass: MassArrays, facades: FacadeRuntime | null, pool: TexturePool | null): Promise<THREE.MeshStandardMaterial> {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
+  const mat = rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }))
   const plain = mat.onBeforeCompile
   const layered = mass.lay.some((l) => l >= 0), n = mass.pos.length / 3
   if (facades && layered) await facades.apply(mat)
@@ -471,7 +472,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     await budget.tick()
     // FrontSide, unlike the massing: every part here is a closed box or a pane with a wall behind
     // it, and double-siding them doubles the overdraw on the densest geometry in the scene
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 })
+    const mat = rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 }))
     // every pane a room, lit at night (visuals/windows.ts); one program for every cell
     if (geo.getAttribute('pane')) chainCompile(mat, injectWindowRooms, 'window-rooms')
     const mesh = new THREE.Mesh(geo, mat)

@@ -22,7 +22,7 @@
 // Ice is the odd one: almost nothing falls, but the accumulation is a glaze rather than a mat, and
 // it is where WEATHER_GRIP_SCALE bites hardest.
 import { DRY_PARS, dryUniforms } from './dry'
-import { setSettled } from './settled'
+import { setRained, setSettled } from './settled'
 import * as THREE from 'three'
 import { clamp, mix, smooth } from '../weather/relations'
 import { PRESETS } from '../weather/presets'
@@ -475,6 +475,7 @@ export class Precipitation {
     const wetRate = wetTarget > this.wet ? T.WEATHER_WET_RATE : T.WEATHER_DRY_RATE * (this.look.dry ?? 1)
     this.wet += Math.max(-wetRate * dt, Math.min(wetRate * dt, wetTarget - this.wet))
     setSettled(shown.accumColour, this.accum)
+    setRained(this.wet, T.WET_DARKEN, T.WET_ROUGHNESS)
     for (const u of this.followers) {
       u.uAccum.value = this.accum
       u.uWet.value = this.wet

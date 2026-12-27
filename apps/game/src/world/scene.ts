@@ -2351,7 +2351,7 @@ if (uLodOn > 0.5) {
   let impRef: PlantImpostors | null = null
   /** every physical material that can be wet, with what it looks like dry */
   const wettable = new Map<THREE.MeshStandardMaterial, { roughness: number; metalness: number; env: number; colour: THREE.Color }>()
-  let wetNow = 0
+  let wetNow = 0, wetLook = 0
   const canBeWet = (o: THREE.Object3D) => {
     o.traverse((c) => {
       const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[] | undefined
@@ -5765,8 +5765,10 @@ if (uLodOn > 0.5) {
     },
     setWet: (wet: number) => {
       const w = Math.min(1, Math.max(0, wet))
-      if (Math.abs(w - wetNow) < 0.005) return
-      registerWet() // a road rebuilt by a knob change brings new materials with it
+      // a road rebuilt by a knob change brings new materials with it, and so does every cell that comes while it rains
+      const now = performance.now(), had = wettable.size
+      if (Math.abs(w - wetNow) >= 0.005 || (w > 0 && now > wetLook)) { wetLook = now + 1500; registerWet() }
+      if (Math.abs(w - wetNow) < 0.005 && wettable.size === had) return
       wetNow = w
       for (const [m, base] of wettable) {
         // What drinks the water (`soaks`: turf and soil all of it, concrete most) darkens and has little film on
