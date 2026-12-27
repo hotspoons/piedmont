@@ -1854,6 +1854,7 @@ async function loadSite(slug: string) {
     },
     clouds,
     weather,
+    lightning,
     THREE, // probes need Raycaster/Vector3 in the page, and there is no other handle on it
     // the world's clock: probes and the console drive time of day through this
     time: {
