@@ -71,7 +71,9 @@ Escape menu (tap a key to set it, hold it to add a second).
 | Reset the vehicle (put it back on the road), or get unstuck | R | hold Y |
 | From behind / first person | C | View (left centre button) |
 | Pause menu | Escape | Start |
-| Full-screen map | N | left stick click; on foot, left trigger |
+| The whole map (holds the game still) | N | left stick click; on foot or as an animal, left trigger |
+| Small map: closer / further out / its own zoom again | = / − / 0 | can be bound |
+| Open or fold the list of objectives | O | can be bound |
 | Hide the interface | M | |
 | Next way of getting about (Shift+Tab: the one before) | Tab | |
 | Free camera / back to where you were | V | |
@@ -93,6 +95,7 @@ beside anything you can get into, it is the door. With nothing to get into and p
 | Look round the car | drag the mouse | right stick |
 | With weapons aboard: missile, machine gun (hold) | Left Ctrl, Space | RB, LB |
 | Without: hold a gun out of the window, fire it | hold Left Ctrl or the right mouse button; Space or click | hold RB; LB |
+| Previous / next objective | Q / E | D-pad ◀ / ▶, unless the game uses them |
 
 **A gun out of the window.** A car from the street has no weapons of its own, so the driver uses what is in
 their hand. Hold RB and the arm comes out; the right stick aims; LB fires. On a motorcycle or a bicycle it is the
@@ -105,10 +108,34 @@ and ▼ is the next spell. Outside a game it does nothing.
 
 The gamepad's B button is "back" in menus and is left free on the road.
 
-**The map.** The inset map shows where you are and the next waypoint. Double-click it to drop the
-car on the nearest road at that spot, facing along it (a level can turn this off). The full-screen
-map is off until you turn on **Expand the map** in the menu's Controls; **Map follows heading**
-keeps ahead at the top.
+**The small map** leans back, so most of it is the way ahead, and it draws back as you go faster or
+higher. The wheel over it zooms; so do = and −, and 0 puts it back. On a road the way to the next
+objective is the thick yellow line, with the distance to the next turn in the corner of the map.
+Things out of its sight are held at its edge. **Playing** in the Escape menu has its size, whether it
+turns with you and whether it leans.
+
+**The whole map** opens with N, a click of the left stick (on foot the left trigger, since the click there is running), or a click on the small one. The game stands
+still while it is up.
+
+| On the whole map | Mouse or touch | Keyboard | Gamepad |
+|---|---|---|---|
+| Move | drag | W A S D, arrows | left stick |
+| Zoom | wheel, pinch | + / − | triggers |
+| Turn | right drag, twist | Q / E | right stick |
+| Lean | right drag | R / F | right stick |
+| Mark a place, or take the mark off | click | Enter (at the ring in the middle) | A |
+| Back to you, north up | button | 0 | Y |
+| Close | the cross | Escape, N | B |
+
+A mark of your own is where the way leads until you get there or remove it. **Move there** on its card
+puts you on the nearest road to it; a level can turn that off. A dashed line is a stretch no road was
+found for.
+
+**On screen** there is little on purpose. The strip over the map is the job in hand: which way, what, how
+far. It opens into the whole list for a few seconds when something changes, and with O or a click. Health
+and breath show on the map's edge while they are not full, or in a fight. The street's name shows when it
+changes; height and heading show in the air. The menu button goes while you use the keys or a gamepad, and
+comes back when you move the mouse.
 
 ## Ways of getting about
 

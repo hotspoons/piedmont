@@ -140,7 +140,7 @@ stays.
 The engine binds nothing to the D-pad: it is the game's.
 
 ```ts
-api.ui.on('up', openShop, { key: 'KeyO' })     // D-pad up, or O on a keyboard
+api.ui.on('up', openShop, { key: 'KeyU' })     // D-pad up, or U on a keyboard
 
 function openShop() {
   const rows = () => [

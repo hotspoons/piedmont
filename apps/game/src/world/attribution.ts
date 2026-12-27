@@ -102,6 +102,7 @@ const SKY_CREDITS: Credit[] = [
   },
   // asked for only when somebody chooses real weather; credited either way, like the sky
   { label: 'Real weather: US National Weather Service, and reports and radar from the Iowa Environmental Mesonet, Iowa State University', href: 'https://mesonet.agron.iastate.edu/' },
+  { label: 'Game pictures: game-icons.net, by Lorc, Delapouite and contributors', href: 'https://game-icons.net/', licence: 'CC BY 3.0' },
 ]
 
 /**

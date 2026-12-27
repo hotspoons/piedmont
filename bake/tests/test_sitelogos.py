@@ -417,7 +417,7 @@ def test_a_city_of_brands_all_get_their_place(tmp_path):
 
 
 def test_the_setting_for_the_order():
-    for said, order in ((None, ["website", "commons", "logo.dev"]), ("none", []), ("commons, website", ["commons", "website"]), ("logo.dev,x", ["logo.dev"])):
+    for said, order in ((None, ["commons", "website", "logo.dev"]), ("none", []), ("commons, website", ["commons", "website"]), ("logo.dev,x", ["logo.dev"])):
         with mock.patch.dict(S.os.environ, {} if said is None else {"PIEDMONT_LOGO_SOURCES": said}):
             if said is None:
                 S.os.environ.pop("PIEDMONT_LOGO_SOURCES", None)

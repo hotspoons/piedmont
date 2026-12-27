@@ -1454,6 +1454,10 @@ export let WET_SPREAD = 1.25
 export let HUD_ROAD_NAME = 1
 /** ground elevation and compass heading alongside the speed and surface */
 export let HUD_TELEMETRY = 1
+/** the small map's lean, degrees from straight down: more sees further ahead and less to the sides */
+export let MAP_LEAN = 54
+/** the small map's own zoom at a standstill, px a metre; it draws back with speed and height by itself */
+export let MAP_ZOOM = 1
 /**
  * Keep the screen on while this page is visible (the Screen Wake Lock API). For a soak: the test
  * rig driving for an hour, a probe sampling the frame — all of it ends the moment the display
@@ -3164,6 +3168,8 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('HUD_ROAD_NAME', () => HUD_ROAD_NAME, (v) => (HUD_ROAD_NAME = v), [0, 1], 1, 'show the name of the road you are on while driving'),
           tune('HUD_TELEMETRY', () => HUD_TELEMETRY, (v) => (HUD_TELEMETRY = v), [0, 1], 1, 'show ground elevation and compass heading while driving'),
+          tune('MAP_LEAN', () => MAP_LEAN, (v) => (MAP_LEAN = v), [0, 62], 1, 'the small map leans back this many degrees: more sees further ahead'),
+          tune('MAP_ZOOM', () => MAP_ZOOM, (v) => (MAP_ZOOM = v), [0.3, 3], 0.05, 'the small map at a standstill, pixels a metre. It draws back with speed by itself'),
         ],
       },
       {

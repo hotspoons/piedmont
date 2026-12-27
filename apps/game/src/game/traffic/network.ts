@@ -103,6 +103,23 @@ export function laneAcross(r: Pick<NetRoad, 'lanes' | 'twoWay'>, lane: number, w
   return (lane + 0.5 + (r.lanes >= 3 && r.lanes % 2 === 1 ? 0.5 : 0)) * width
 }
 
+/** how fast a road of its class is driven, m/s */
+export function limitFor(highway: string | null): number {
+  switch (highway) {
+    case 'motorway': return 29
+    case 'motorway_link': return 20
+    case 'trunk': return 25
+    case 'trunk_link': return 18
+    case 'primary': return 20
+    case 'secondary': return 18
+    case 'tertiary': return 15.6
+    case 'residential': return 11
+    case 'living_street':
+    case 'service': return 8
+    default: return 13.4
+  }
+}
+
 export type Light = 'green' | 'amber' | 'red'
 
 export class Network {

@@ -1,11 +1,14 @@
 // The way of getting about, named for a moment when it changes: what it is, and what Tab and Shift+Tab
 // would give next. It fades by itself and never takes a click.
+import type { GameIconName } from './gameicons'
+import { icon } from './icons'
 import { button, el } from './shell'
 
 const SHOWN_MS = 1900
 
 export class ModeName {
   readonly root = el('div', 'modename')
+  private readonly pic = el('span', 'modename-pic')
   private readonly before = el('span', 'modename-side')
   private readonly name = el('span', 'modename-name')
   private readonly after = el('span', 'modename-side')
@@ -15,11 +18,12 @@ export class ModeName {
   constructor() {
     const row = el('div', 'modename-row')
     row.append(this.before, this.name, this.after)
-    this.root.append(row, this.note)
+    this.root.append(this.pic, row, this.note)
     this.root.setAttribute('role', 'status')
   }
 
-  show(name: string, note = '', before = '', after = ''): void {
+  show(name: string, note = '', before = '', after = '', pic?: GameIconName): void {
+    this.pic.replaceChildren(...(pic ? [icon(pic, 40)] : []))
     this.name.textContent = name
     this.note.textContent = note
     this.before.textContent = before

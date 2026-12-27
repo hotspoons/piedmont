@@ -30,7 +30,7 @@
   --text-lg: 15px;    /* panel titles */
   --text-xl: 19px;    /* page titles */
   --text-2xl: 26px;   /* a menu's own title */
-  --text-hud: 46px;   /* the speed */
+  --text-hud: 36px;   /* the speed */
   --leading: 1.5;
   --leading-tight: 1.25;
   --weight: 400;
@@ -81,7 +81,7 @@
 /* ---- the dark palette, and everything that is drawn on the scene (--on-scene) ---------------- */
 
 :root,
-.gamehud, .modename, .waypoint, .avatar-beacon, .perf-hud, .light-hud, #minimap, #attribution,
+.gamehud, .modename, .avatar-beacon, .perf-hud, .light-hud, #minimap, #attribution,
 .drivepad, .movepad, .radpad, .scene-actions, .menu, .finish {
   /* neutral graphite, so the greens and browns of the world read as colours */
   --bg-0: #0e1013;            /* the page behind everything, wells */
@@ -99,23 +99,24 @@
   --ink-2: #b3bcc7;           /* labels */
   --ink-3: #8d97a4;           /* hints, units */
 
-  --accent: #6aa9ff;
-  --accent-hover: #84b8ff;
-  --accent-ink: #0a1220;      /* text ON the accent */
-  --accent-dim: rgb(106 169 255 / 14%);
-  --accent-line: rgb(106 169 255 / 45%);
+  /* the one bright colour: the route on the map, the thing Enter will do, what is on */
+  --accent: #ffc533;
+  --accent-hover: #ffd361;
+  --accent-ink: #1a1405;      /* text ON the accent */
+  --accent-dim: rgb(255 197 51 / 13%);
+  --accent-line: rgb(255 197 51 / 48%);
 
   --ok: #5cc48d;
   --ok-dim: rgb(92 196 141 / 14%);
-  --warn: #e3b04f;
-  --warn-dim: rgb(227 176 79 / 14%);
+  --warn: #f2995c;            /* orange, to be told from the accent */
+  --warn-dim: rgb(242 153 92 / 14%);
   --danger: #f0786f;
   --danger-dim: rgb(240 120 111 / 14%);
 
   --shadow-1: 0 1px 2px rgb(0 0 0 / 32%);
   --shadow-2: 0 8px 24px rgb(0 0 0 / 36%);
   --shadow-3: 0 24px 64px rgb(0 0 0 / 50%);
-  --ring: 0 0 0 3px rgb(106 169 255 / 30%);
+  --ring: 0 0 0 3px rgb(255 197 51 / 32%);
 
   --bar-bg: rgb(17 19 23 / 88%);
 
@@ -131,7 +132,8 @@
   --hud-ink: #ffffff;
   --hud-ink-2: rgb(255 255 255 / 80%);
   --hud-track: rgb(255 255 255 / 22%);
-  --hud-shadow: 0 1px 2px rgb(0 0 0 / 80%), 0 0 10px rgb(0 0 0 / 50%);
+  --map-mark: #ff6f91;        /* the player's own mark (game/map/mapink.ts) */
+  --hud-shadow: 0 0 1px rgb(0 0 0 / 90%), 0 1px 3px rgb(0 0 0 / 85%), 0 0 12px rgb(0 0 0 / 60%);
 }
 
 :root[data-theme='light'] {
@@ -150,23 +152,24 @@
   --ink-2: #434c57;
   --ink-3: #5e6874;
 
-  --accent: #1f63c9;
-  --accent-hover: #1955b0;
+  /* a yellow cannot be read on white: the same hue, burnt */
+  --accent: #865300;
+  --accent-hover: #6d4300;
   --accent-ink: #ffffff;
-  --accent-dim: rgb(31 99 201 / 9%);
-  --accent-line: rgb(31 99 201 / 42%);
+  --accent-dim: rgb(200 130 0 / 13%);
+  --accent-line: rgb(160 100 0 / 45%);
 
   --ok: #1d7446;
   --ok-dim: rgb(29 116 70 / 10%);
-  --warn: #8a5a00;
-  --warn-dim: rgb(168 112 10 / 12%);
+  --warn: #a83c08;
+  --warn-dim: rgb(190 72 12 / 11%);
   --danger: #b93327;
   --danger-dim: rgb(185 51 39 / 9%);
 
   --shadow-1: 0 1px 2px rgb(16 24 32 / 8%);
   --shadow-2: 0 8px 24px rgb(16 24 32 / 12%);
   --shadow-3: 0 24px 64px rgb(16 24 32 / 20%);
-  --ring: 0 0 0 3px rgb(31 99 201 / 24%);
+  --ring: 0 0 0 3px rgb(170 108 0 / 28%);
 
   --bar-bg: rgb(255 255 255 / 92%);
 

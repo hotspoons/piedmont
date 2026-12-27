@@ -26,7 +26,8 @@ export type Action =
   | 'yawLeft' | 'yawRight' | 'stunt' | 'airFire' | 'airLights'
   | 'strike' | 'heavy' | 'guard' | 'dodge'
   | 'cast' | 'nextSpell' | 'nextWeapon'
-  | 'objPrev' | 'objNext'
+  | 'objPrev' | 'objNext' | 'objList'
+  | 'mapIn' | 'mapOut' | 'mapReset'
   | 'pause' | 'confirm'
 export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
@@ -35,7 +36,8 @@ export const ACTIONS: Action[] = [
   'yawLeft', 'yawRight', 'stunt', 'airFire', 'airLights',
   'strike', 'heavy', 'guard', 'dodge',
   'cast', 'nextSpell', 'nextWeapon',
-  'objPrev', 'objNext',
+  'objPrev', 'objNext', 'objList',
+  'mapIn', 'mapOut', 'mapReset',
   'pause', 'confirm',
 ]
 export const ACTION_LABELS: Record<Action, string> = {
@@ -51,13 +53,13 @@ export const ACTION_LABELS: Record<Action, string> = {
   recover: 'Reset the vehicle, or get unstuck (hold, where it shares a button)',
   lights: 'Headlights',
   camera: 'First person / from behind',
-  map: 'Map: full screen',
+  map: 'The whole map (holds the game still)',
   fire: 'Driving: missile; with no weapons aboard, gun out of the window (hold)',
   gun: 'Driving: machine gun, or shoot out of the window (hold)',
   interface: 'Hide the interface',
   sprint: 'Hold: run; out of the car, full throttle and the afterburner',
   run: 'On foot and as an animal: running on, and off again',
-  footMap: 'On foot and as an animal: the map, full screen',
+  footMap: 'On foot and as an animal: the whole map',
   jump: 'Out of the car: jump, brake, air brake',
   turnLeft: 'On foot: turn left',
   turnRight: 'On foot: turn right',
@@ -81,6 +83,10 @@ export const ACTION_LABELS: Record<Action, string> = {
   nextWeapon: 'Next weapon carried',
   objPrev: 'Previous objective',
   objNext: 'Next objective',
+  objList: 'Objectives: open or fold the list',
+  mapIn: 'Small map: closer',
+  mapOut: 'Small map: further out',
+  mapReset: 'Small map: back to its own zoom',
   pause: 'Pause menu',
   confirm: 'Confirm',
 }
@@ -131,6 +137,10 @@ export const DEFAULT_KEYS: KeyBindings = {
   // the objective list pages with Q / E on the keyboard; the D-pad on a pad (Rich, 2026-09-30)
   objPrev: ['KeyQ'],
   objNext: ['KeyE'],
+  objList: ['KeyO'],
+  mapIn: ['Equal', 'NumpadAdd'],
+  mapOut: ['Minus', 'NumpadSubtract'],
+  mapReset: ['Digit0', 'Numpad0'],
   pause: ['Escape'],
   confirm: ['Enter'],
 }
@@ -163,7 +173,7 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
  *
  *   RT / LT        accelerate / brake            A   handbrake        Y   get in or out; held: reset
  *   left stick     steer                         X   headlights       RB  missile   LB  machine gun
- *   right stick    look round the car (main.ts)  LS  the map, once Expand the map is on
+ *   right stick    look round the car (main.ts)  LS  the whole map
  *                                                 Start  pause
  *   D-pad          the game's own (api.ui)       View (the left centre button)  chase / cockpit
  *
@@ -222,6 +232,10 @@ export const DEFAULT_PAD: PadBindings = {
   // the D-pad is the game's; a game with a list has ◀ and ▶ page it unless it binds them (program.ts)
   objPrev: [],
   objNext: [],
+  objList: [],
+  mapIn: [],
+  mapOut: [],
+  mapReset: [],
   pause: ['b9'],
   confirm: ['b0'],
 }
@@ -252,13 +266,11 @@ export interface GameSettingsData {
   units: 'mph' | 'kmh'
   /** the physics world in the plain viewer: the world's own default, or forced on or off */
   physics: 'world' | 'on' | 'off'
-  /**
-   * Left stick click and N grow the map to the whole screen. Off until asked: a click of the
-   * stick used to take the road away with no control a driver looks for.
-   */
-  mapExpand: boolean
-  /** the map turns so the direction of driving is up */
-  mapHeading: boolean
+  /** the small map keeps north at the top; otherwise ahead is up */
+  mapNorth: boolean
+  /** the map seen from straight above; otherwise it leans back */
+  mapFlat: boolean
+  mapSize: 'small' | 'medium' | 'large'
   /** the interface the player chose in the Escape menu; null = the deployment's default */
   ui: UiMode | null
   /** Display ▸ Detail: how much geometry traffic, the car and props draw with (game/session/detail.ts) */
@@ -308,8 +320,9 @@ export const DEFAULT_SETTINGS: GameSettingsData = {
   units: 'mph',
   physics: 'world',
   ui: null,
-  mapExpand: false,
-  mapHeading: false,
+  mapNorth: false,
+  mapFlat: false,
+  mapSize: 'medium',
   detail: 'auto',
   puddles: false,
   reflections: 'auto',
