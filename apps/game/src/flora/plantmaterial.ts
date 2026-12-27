@@ -53,6 +53,8 @@ export const STAND_LIGHT_GLSL = /* glsl */ `
 export const LEAFED_GLSL = /* glsl */ `
   // 1 a card in leaf, 0 a bare twig; and how much of a summer's shade the crown still gives itself
   float leafed(float own, float share) { return share > 0.999 || own < share ? 1.0 : 0.0; }
+  // what still hangs when the others are down is dry, and lets a fifth of the light through
+  float leafSap(float share) { return 0.2 + 0.8 * smoothstep(0.0, 0.5, share); }
   float openSky(float sky, float share) { return mix(1.0, sky, 0.22 + 0.78 * share); }
 `
 
@@ -121,6 +123,8 @@ const LEAF_FRAG_PARS = /* glsl */ `
   uniform float uRow;
   uniform float uPlantOcc;
   uniform float uPlantTurn;
+  uniform float uPlantShare;
+  ${LEAFED_GLSL}
   varying vec2 vPUv;
   varying vec4 vPlant;
   varying float vLeafed;
@@ -213,7 +217,7 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
         diffuseColor.a = sheet.a;
         float turn = leafTurn(sheet.g, vPlant.y, vPlant.x) + (vPlant.w - 0.62) * uPlantTurn;
         diffuseColor.rgb = plantColour(uRow, turn, sheet.b, sheet.r, 0.0);
-        leafThin = plantAux.b;
+        leafThin = plantAux.b * leafSap(uPlantShare);
         vec2 texels = fwidth(vPUv) * vec2(textureSize(uSheetAux, 0));
         if (vLeafed < 0.5) {
           // nearer than its texels are fine a twig has an edge; further off it has a share of the pixel
