@@ -16,12 +16,14 @@ import { PALETTE_GLSL, paletteTexture } from './palette'
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }
 
 /** Shared by reference by every plant program. */
+/** how far plants move in the usual breeze */
+export const PLANT_WIND = 0.35
 export const plantUniforms = {
   ...lodUniforms,
   uPal: { value: paletteTexture as THREE.Texture },
   uPlantTime: { value: 0 },
   /** 0 calm … 1 a stiff breeze */
-  uPlantWind: { value: 0.35 },
+  uPlantWind: { value: PLANT_WIND },
   uPlantWindDir: { value: new THREE.Vector2(0.85, 0.53) },
   /** how strongly the baked crown occlusion counts */
   uPlantOcc: { value: 1 },

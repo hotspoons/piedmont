@@ -19,6 +19,7 @@
 // wet green; in September it is 2.4 m of dry standing stalk with a tassel; by November it is
 // stubble and the field is mostly bare soil. That is in CROPS below, per crop per season, and it
 // is the whole reason a crop is a type rather than a texture.
+import { breeze } from '../visuals/breeze'
 import * as THREE from 'three'
 import type { Season } from '../visuals/season'
 import { drain } from './budget'
@@ -462,7 +463,7 @@ export function tickCrops(group: THREE.Group, time: number) {
     const m = (ch as THREE.Mesh).material as THREE.ShaderMaterial
     if (m?.uniforms?.uTime) {
       m.uniforms.uTime.value = time
-      m.uniforms.uWind.value = T.CROP_WIND
+      m.uniforms.uWind.value = T.CROP_WIND * breeze.much
       m.uniforms.uGlow.value = T.CROP_GLOW
       m.uniforms.uLampGain.value = T.HEADLIGHT_BOUNCE
     }

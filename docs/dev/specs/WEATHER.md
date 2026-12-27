@@ -136,6 +136,9 @@ real weather is off until somebody chooses it.
 **Rain and snow** lean along the wind there is (`visuals/weather.ts`): how far they have come is added up each frame, so a
 wind that turns does not throw them aside.
 
+**Trees, grass and crops** move with the same wind (`visuals/breeze.ts`): as their knobs set them on a clear day, 2.4 times that
+at most, turning over most of a minute. Water still has a wind of its own (`WATER_WIND_DEG`).
+
 **Lightning** (`weather/lightning.ts` when and where, `visuals/lightning.ts` what is seen and heard) comes from the cells' own
 flash rate. Three in ten go to the ground with a bolt. The cloud lights up round the stroke in the march itself, the
 ground through the ambient lamp, and thunder is made up sample by sample: it comes at 340 m a second, a crack close
@@ -176,7 +179,7 @@ WebGPU drew the same pictures with an empty `gl.errors` before that; not looked 
 
 1. **Real weather outside the United States**: airport reports exist worldwide in the same archive, but nothing here finds the
    nearest one abroad; a forecast there needs Open-Meteo, paid or hosted.
-2. **Effects**: trees swaying by the real wind, rain shafts under distant storms, hail.
+2. **Effects**: rain shafts under distant storms, hail.
 
 **Against photographs** (Wikimedia Commons, looked at only), beside ours in the software renderer with the sun at the
 photograph's height, worked out from its place and time:

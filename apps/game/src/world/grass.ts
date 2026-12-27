@@ -5,6 +5,7 @@
 // There is no queue and nothing is measured on the way: what a frame costs the processor is the list of
 // patches in view. Where grass grows, how thick and how tall is the ground's own shader's to say
 // (flora/undergrowth.ts `swardSpot`), and what it looks like is the season's. This file lights it.
+import { breeze } from '../visuals/breeze'
 import * as THREE from 'three'
 import { LAMPS, LAMP_PARS, retro } from '../visuals/retro'
 import { SCENE_LIGHT_PARS, sceneLightUniforms } from '../visuals/scenelight'
@@ -431,7 +432,7 @@ export class Grass {
     this.litterMat.uniforms.uLampGain.value = T.HEADLIGHT_BOUNCE
     for (const m of [this.bladeMat, this.cardMat]) {
       m.uniforms.uTime.value = t
-      m.uniforms.uWind.value = T.GRASS_WIND
+      m.uniforms.uWind.value = T.GRASS_WIND * breeze.much
       m.uniforms.uLampGain.value = T.HEADLIGHT_BOUNCE
     }
     const u = this.cardMat.uniforms

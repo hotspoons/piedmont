@@ -12,6 +12,7 @@
 // NOTHING HERE SWITCHES A TREE. flora/lodmath.ts gives each tree a continuous share of leaf cards,
 // worked out in the shader. Mesh or card is decided here, once per crossing: the tree gets a stamp,
 // the mesh and the card both read it, and they change hands over FADE_S seconds.
+import { breeze } from '../visuals/breeze'
 import * as THREE from 'three'
 import { BY_ID, forestForm, SPECIES, type Species } from '../flora/catalog'
 import { MESH_SHADOW_BOX, type ImpostorSource } from '../flora/impostor'
@@ -21,7 +22,7 @@ import { chooseKind, STAND_N, STAND_R, standAmong, wideOf, yawOf, type Chooser }
 import { heaviest, idFor, regionFor, type Mix } from '../flora/mix'
 import { writeRow } from '../flora/palette'
 import { leavesOn, SEASON_DAY, yearShift } from '../flora/phenology'
-import { showsCards, plantMaterials, plantUniforms, type PlantMaterials } from '../flora/plantmaterial'
+import { PLANT_WIND, showsCards, plantMaterials, plantUniforms, type PlantMaterials } from '../flora/plantmaterial'
 import { growPlant, type Plant, type TreeForm } from '../flora/treegen'
 import { Budget } from './budget'
 import type { Flora } from './flora'
@@ -420,6 +421,8 @@ export class NearTrees {
     lodView.quality = this.quality
     publishLod()
     plantUniforms.uPlantTime.value = now / 1000
+    plantUniforms.uPlantWind.value = PLANT_WIND * breeze.much
+    plantUniforms.uPlantWindDir.value.set(breeze.x, breeze.z)
     // a frame that hangs must not swallow a hand-over
     lodUniforms.uFadeNow.value += Math.min(0.05, dt)
     if (none) { this.release(); this.horizon = 0; this.last.set(Infinity, Infinity, Infinity); return false }

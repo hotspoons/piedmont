@@ -7,6 +7,7 @@ import { SunCascades, installCascadeChunks } from './visuals/csm'
 import { CloudVeilPass, Clouds } from './visuals/clouds'
 import { WeatherSystem, weatherLabel } from './weather/system'
 import { LightningShow } from './visuals/lightning'
+import { tickBreeze } from './visuals/breeze'
 import { loadClimate } from './world/climate'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
@@ -5597,6 +5598,7 @@ function frame() {
     clouds.setAir(weather.air, weather.cells, camera.position.x, camera.position.z)
   }
   if (!paused) {
+    tickBreeze(weather.air, real)
     lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx, much: T.LIGHTNING, soft: calm.matches })
   }
   const weatherMoved = Math.abs(weather.grey - weatherShown.grey) > 0.012 || Math.abs(Math.log(weather.air.visibility / weatherShown.visibility)) > 0.04
