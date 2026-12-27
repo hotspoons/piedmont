@@ -351,3 +351,25 @@ describe('api.places', () => {
     expect(api.places.find('roof', { near: { x: 0, y: 0 }, max: 40 })).not.toBeNull()
   })
 })
+
+describe('a gun lent to a driver', () => {
+  const pistol = weaponPresetDoc('pistol')!
+  it('does not run out, leaves from the hand, and goes back', () => {
+    const { p, me, go, events } = world()
+    expect(p.lend(me, 'pistol', pistol)).toBe(true)
+    let first: { x: number; y: number } | null = null
+    go(20, () => { if (p.fire(me, { x: 50, y: 0, z: 1 }, 0, { x: 0.5, y: 1.2, z: 1.1 }) === 'ok') first ??= { ...p.shots.at(-1)! } })
+    expect(events.filter((e) => e.kind === 'fired').length).toBeGreaterThan(30)
+    expect(first).toMatchObject({ y: 1.2 })
+    p.putBack(me)
+    expect(p.gun(me)).toBeNull()
+    expect(p.of(me).arms).toHaveLength(0)
+  })
+  it('is theirs to keep once a game gives them the same one, with the rounds it gave', () => {
+    const { p, me } = world()
+    p.lend(me, 'pistol', pistol)
+    p.give(me, 'pistol', pistol, 12)
+    p.putBack(me)
+    expect(p.gun(me)).toMatchObject({ id: 'pistol', spare: 12 })
+  })
+})

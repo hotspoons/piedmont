@@ -5555,8 +5555,8 @@ canvas.addEventListener('pointerup', (e) => {
   const wasDrag = Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY) > 6
   dragging = false
   if (performance.now() - downAt >= 250 || wasDrag || !site) return
-  // out of the car a click takes hold of the view (player.ts)
-  if (me?.held) return
+  // out of the car a click takes hold of the view (player.ts); with a gun held out it was a shot
+  if (me?.held || armNow.out) return
   // in the air, a left click is "drive here"; a click on a structure still reads it out
   if (!drive.on && e.button === 0 && !pick(e)) driveHere(e)
   else pick(e)

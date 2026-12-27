@@ -225,3 +225,15 @@ describe('a narrow street with cars parked on it', () => {
     expect({ hits, touched }).toEqual({ hits: 0, touched: 0 })
   })
 })
+
+describe('shots', () => {
+  it('make a driver hurry, for a while', () => {
+    const d = fill(cross('two_way_stop'), 1), c = d.cars[0]
+    run(d, 12)
+    const usual = c.v
+    c.hurry = d.now + 6
+    let most = 0
+    run(d, 6, () => { most = Math.max(most, c.v) })
+    expect(most).toBeGreaterThan(usual * 1.2)
+  })
+})
