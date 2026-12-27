@@ -22,6 +22,7 @@ import { weatherLabel, WEATHERS, WEATHER_ALSO } from '../../weather/system'
 import { loadCatalog } from '../../world/placements'
 import { loadPoints, type Point } from '../../game/world/points'
 import { TRAFFIC_LEVELS } from '../../game/world/zones'
+import { GAMES, builtinPath } from '../../game/session/builtin'
 import { slugFromName } from './slug'
 // PROFILES only — `profiles.ts` is pure data with no imports of its own, so the world editor does
 // not drag Rapier into its bundle to offer five strings, and there is no second copy to drift.
@@ -344,7 +345,7 @@ export class StagePanel {
         label: 'Program',
         value: d.program ?? '',
         stack: true,
-        options: withPresent([{ value: '', label: 'None: free play' }, ...this.programs.map((p) => ({ value: p, label: p }))], d.program),
+        options: withPresent([{ value: '', label: 'None: free play' }, ...GAMES.map((g) => ({ value: builtinPath(g.id), label: `${g.title}, a ready-made game` })), ...this.programs.map((p) => ({ value: p, label: p }))], d.program),
         onChange: (v) => { if (v) d.program = v; else delete d.program; this.changed() },
       }),
       code,

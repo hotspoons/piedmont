@@ -198,7 +198,8 @@ export default defineConfig({
   // `addSurface` the moment physics built: pressing *drive* failed with
   // "Cannot read properties of undefined (reading 'FIX_INTERNAL_EDGES_TWO_SIDED')". Only the
   // engine's physics loader imports it at runtime, and it resolves from the engine's own copy.
-  resolve: { dedupe: ['three', 'postprocessing'] },
+  // `@apex/program` is what a program imports: the games built into the page (src/game/session/builtin.ts) are programs
+  resolve: { dedupe: ['three', 'postprocessing'], alias: { '@apex/program': resolve(here, 'src/game/session/program.ts') } },
   server: {
     // Keep in sync with the justfile (game viewer = 5185). PIEDMONT_PORT lets a second dev
     // server run this same app on another port — the world-editor lane runs it on 5212 against a

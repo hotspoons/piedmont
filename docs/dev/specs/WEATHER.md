@@ -117,6 +117,9 @@ real weather is off until somebody chooses it.
   cloud; the sky's own light goes grey by `overcast` (`relations.ts`).
 - **Mirrors, probes and the environment map** see a panorama of 256 x 96, an eighth of it renewed a frame, laid over
   the dome (`sky.ts` `uAround`).
+- **Rain under a storm** (`shafts` in `clouds.ts`) is seen from outside as grey columns from the cloud's floor to the
+  ground, in bundles a kilometre or so across that trail downwind. How much falls is the fourth channel of the storm
+  map. 16 steps from 1.5 km out, and none at all while no storm rains; nearer than that the drops and the haze show it.
 - **A storm's floor** hangs in shelves up to 420 m deep, the hollows between them darker.
 - **Edges** come in over 45 m on top and 130 m underneath, and never faster than the march steps.
 - **Light.** Four octaves of scattering, each deeper and less directed; a forward and a backward lobe; the sky's light
@@ -179,7 +182,7 @@ WebGPU drew the same pictures with an empty `gl.errors` before that; not looked 
 
 1. **Real weather outside the United States**: airport reports exist worldwide in the same archive, but nothing here finds the
    nearest one abroad; a forecast there needs Open-Meteo, paid or hosted.
-2. **Effects**: rain shafts under distant storms, hail.
+2. **Effects**: hail.
 
 **Against photographs** (Wikimedia Commons, looked at only), beside ours in the software renderer with the sun at the
 photograph's height, worked out from its place and time:

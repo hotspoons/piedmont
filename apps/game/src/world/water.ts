@@ -33,7 +33,7 @@ import { chainCompile, injectRelief, noteShiny } from '../visuals/shading'
 import { configureWaterReflection, injectWaterReflect, registerWaterReflectBodies } from '../visuals/waterReflect'
 import { injectStreamSky, streamMirror, streamMirrorMaterial } from '../visuals/streamMirror'
 import { MAX_WATER_PROBES, registerWaterProbes, type WaterProbeBody } from '../visuals/waterProbes'
-import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, streamLook, refreshLook, waterTints, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
+import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, streamLook, refreshLook, waterTints, waveSize, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
 
 export interface WaterFall { i0: number; i1: number; drop_m: number; length_m: number; grade: number; kind: 'falls' | 'rapids' }
 export interface WaterLine {
@@ -709,7 +709,8 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       geo.deleteAttribute('normal')
       geo.computeVertexNormals()
       const depth = Math.max(0.3, b.look.pondDepth * T.WATER_CROWN)
-      writeWaterAttr(geo, () => [depth, areaWind.x, areaWind.y])
+      const size = waveSize(ar.area_m2, ar.ring)
+      writeWaterAttr(geo, () => [depth, areaWind.x * size, areaWind.y * size])
       b.areaSources.push(geo)
       b.dirty = true
       placeProbe(ar, geo, `${b.key}|${b.cell}`)

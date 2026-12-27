@@ -115,6 +115,9 @@ counts. The finish screen offers **Next stage** (when the level names one for th
 **Restart** and **Exit to menu**. `api.finish({ screen: false })`, or
 `defineGame({ finishScreen: false, ... })`, leaves the screen to you.
 
+`title`, `about` and `anywhere` are for the games that come with the engine: see
+[`apps/game/programs/README.md`](../../apps/game/programs/README.md).
+
 ## Taking things away from the player
 
 Everything is allowed by default, and every restriction ends when the program stops:

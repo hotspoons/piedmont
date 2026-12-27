@@ -146,7 +146,7 @@ Where a level gives you magic or weapons, T casts, Z picks the next spell and Y 
 
 ## Lamplighters
 
-A game that plays on any map. Five sparks are loose in the town and it is getting dark. Bring them all
+A game that plays on any map: **Escape → Games → Lamplighters**, or `#<world>?game=lamplighters` in the address. Five sparks are loose in the town and it is getting dark. Bring them all
 back, then put down the Warden, who wants the lamps out.
 
 Each spark is somewhere a different way of getting about is good for:
@@ -169,7 +169,7 @@ Each spark is somewhere a different way of getting about is good for:
 - A lamp gives 500 and 40 seconds of daylight. Doing it a way you have not used yet gives 300 more. Knock-outs give
   50, the Warden 800, and what daylight is left counts too.
 
-To add it to a world, see [A whole game](magic.md#a-whole-game).
+To make it the goal of a level, see [A whole game](magic.md#a-whole-game).
 
 ## Levels, races and the finish screen
 
@@ -188,6 +188,7 @@ Options go after the world, inside the hash, as `#<world>?key=value&flag`:
 | Option | Effect |
 |---|---|
 | `level=<id>` | open on a level |
+| `game=<id>` | play a ready-made game on this world: `lamplighters`, `scuffle` |
 | `season=winter`, `spring`, `summer`, `autumn` | the season |
 | `style=realistic`, `fantasy` | the visual style |
 | `ui=game`, `ui=dev` | the interface (above) |

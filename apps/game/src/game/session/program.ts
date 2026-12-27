@@ -976,6 +976,12 @@ export interface GameDef {
    * only when the program itself said `finish({ outcome: 'abandoned' })`.
    */
   finishScreen?: boolean
+  /** what the game is called where games are chosen */
+  title?: string
+  /** a sentence under its name */
+  about?: string
+  /** it names no place and needs nothing set up, so it can be played on any world */
+  anywhere?: boolean
 }
 
 /** What `programs/<id>.ts` default-exports. A function only so the shape is checkable. */

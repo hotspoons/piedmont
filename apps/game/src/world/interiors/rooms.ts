@@ -15,14 +15,14 @@ import { inRing } from '../footprintmask'
 import { offsetRing, reflectance, sound, type MassInput } from '../massing'
 import { ccw, clipRing, WALK_IN } from '../stripmall'
 import { carve, type CutBox, type Tri, type Vert } from './cut'
+import { DOORWAY, PARTITION, partition, pieces, type Split } from './partitions'
 import { HOME_STAIR, placeStair, PUBLIC_STAIR, ramp, runFor, stairFaces, stairSolids, wellOf, type Stair } from './stairs'
 import { groundBays, planDoors, seedOf, type Door, type GroundAt, type P2, type Stood } from './doorplan'
 
 type RGB = [number, number, number]
 
-/** m: an outside wall, and a partition */
+/** m: an outside wall */
 export const WALL = 0.22
-const PARTITION = 0.1
 /** a garage's slab: it drains to the door, and it keeps clear of ground that comes level with the sill */
 const SLAB_RISE = 0.02
 
@@ -41,6 +41,8 @@ export interface Room {
   ceiling: number
   /** a garage's slab rises from its door, m a metre, as they are laid to drain */
   rise?: { from: P2; yaw: number; per: number }
+  /** the thin walls it is divided by, and the outline and use of what is between them (partitions.ts) */
+  split?: Split
   /** what its floor is laid with and what colours it is, chosen by where the building stands */
   finish: Finish
 }
@@ -199,6 +201,7 @@ function upstairs(b: Stood, rooms: Room[], k: number, holes: P2[][], doors: Inte
   const spot = placeStair(low.ring, [...holes, ...rooms.filter((r) => r !== low).map((r) => grown(r.ring, PARTITION + 0.02))], doors.filter((d) => d.room === k), panes, size.w, run)
   if (!spot) return []
   low.ceiling = Math.min(low.ceiling, up[0] - BETWEEN)
+  if (home) for (const [i, r] of next.entries()) r.split = partition(r.ring, panes.filter((w) => w.room === rooms.length + i), { ...spot, w: size.w, run }) ?? undefined
   const first = rooms.length
   rooms.push(...next)
   return up.map((z, i) => ({ ...spot, from: i ? first + i - 1 : k, to: first + i, w: size.w, run, z0: zs[i], z1: z, above: i + 1 < up.length, below: i > 0 }))
@@ -337,6 +340,11 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
       face(under, t.map((p) => [p[0], p[1], floorAt(r, p[0], p[1])]), [0, 0, 1], paint.floor, -FLOORS[r.finish.floor])
       face(over, t.map((p) => [p[0], p[1], r.ceiling]), [0, 0, -1], paint.ceiling)
     }
+    // a bathroom is tiled, over whatever the rest of the storey has
+    for (const q of r.split?.parts ?? []) if (q.kind === 'bath') {
+      const t = Earcut.triangulate(q.ring.flat(), undefined, 2)
+      for (let i = 0; i < t.length; i += 3) face(under, [q.ring[t[i]], q.ring[t[i + 1]], q.ring[t[i + 2]]].map((v) => [v[0], v[1], r.floor + 0.008]), [0, 0, 1], TILES[0], -FLOORS.tile)
+    }
     for (const w of it.windows) {
       if (w.room !== k) continue
       const n = normalOf(w.yaw), quad = (g: number, inward: number, colour: RGB, glow: number) => {
@@ -346,6 +354,21 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
       }
       quad(0.07, WALL + 0.012, TRIM, 0)
       quad(0, WALL + 0.02, [0.80, 0.84, 0.88], GLOW.day)
+    }
+    // the thin walls that divide it, both sides of them, and the trim round their doorways
+    for (const w of r.split?.walls ?? []) for (const q of pieces(w)) {
+      const l = Math.hypot(q.b[0] - q.a[0], q.b[1] - q.a[1]), ux = (q.b[0] - q.a[0]) / l, uy = (q.b[1] - q.a[1]) / l
+      const p = (t: number, o: number, z: number): [number, number, number] => [q.a[0] + ux * t - uy * o, q.a[1] + uy * t + ux * o, z]
+      const g = PARTITION / 2, z0 = q.over ? r.floor + DOORWAY.h : r.floor
+      const slab = (t0: number, t1: number, a: number, c: number, o: number, colour: RGB) => { for (const s of [-1, 1]) face(mine, [p(t0, s * o, a), p(t1, s * o, a), p(t1, s * o, c), p(t0, s * o, c)], [-uy * s, ux * s, 0], colour) }
+      slab(0, l, z0, r.ceiling, g, paint.wall)
+      if (!q.over) { slab(0, l, r.floor, r.floor + 0.11, g + 0.014, TRIM); continue }
+      const o = g + 0.02, W = 0.07, top = z0 + W
+      face(mine, [p(0, -o, z0), p(l, -o, z0), p(l, o, z0), p(0, o, z0)], [0, 0, -1], TRIM)
+      for (const [t, s] of [[0, 1], [l, -1]]) face(mine, [p(t, -o, r.floor), p(t, o, r.floor), p(t, o, z0), p(t, -o, z0)], [ux * s, uy * s, 0], TRIM)
+      slab(-W, 0, r.floor, top, o, TRIM)
+      slab(l, l + W, r.floor, top, o, TRIM)
+      slab(0, l, z0, top, o, TRIM)
     }
     // the lamps: panels in the ceiling, on a grid
     const lamp = r.use === 'home' || r.use === 'upstairs'
@@ -416,8 +439,17 @@ function prism(r: Room): CutBox {
   return { x: (a[0] + c[0]) / 2, y: 0, z: -(a[1] + c[1]) / 2, nx: (b[1] - a[1]) / l, nz: (b[0] - a[0]) / l, hw: l / 2, hh: 1e5, hd: w / 2 }
 }
 
-/** where the lamps hang in a room */
+/** where the lamps hang in a room: in one that is divided, some in every part */
 export function lampSpots(r: Room): P2[] {
+  if (!r.split) return lampsIn(r)
+  return r.split.parts.flatMap(({ ring }) => {
+    const spots = lampsIn({ ring, holes: r.holes })
+    if (spots.length) return spots
+    const c: P2 = [ring.reduce((s, p) => s + p[0], 0) / ring.length, ring.reduce((s, p) => s + p[1], 0) / ring.length]
+    return inRing(ring, c[0], c[1]) ? [c] : []
+  })
+}
+function lampsIn(r: Pick<Room, 'ring' | 'holes'>): P2[] {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
   for (const [x, y] of r.ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
   const gap = Math.max(4.5, Math.sqrt(((x1 - x0) * (y1 - y0)) / 40)), out: P2[] = []
@@ -471,6 +503,7 @@ export function solidsOf(b: Stood, it: Interior): Solid[] {
     const q: P2 = [(a[0] + c[0]) / 2 + ((c[1] - a[1]) / l) * (WALL + 0.15), (a[1] + c[1]) / 2 - ((c[0] - a[0]) / l) * (WALL + 0.15)]
     if (inRing(body, q[0], q[1])) out.push(beam(a, c, PARTITION, 1, r.floor - 0.3, first))
   }
+  for (const r of it.rooms) for (const w of r.split?.walls ?? []) for (const q of pieces(w)) out.push({ ...beam(q.a, q.b, PARTITION, 0, q.over ? r.floor + DOORWAY.h : r.floor, r.ceiling) })
   for (const s of it.stairs) out.push(...stairSolids(s))
   out.push(...it.steps)
   // everything over the rooms, as solid as it was

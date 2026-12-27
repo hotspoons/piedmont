@@ -20,6 +20,12 @@ in it, for when you know what you want rather than what happens to be there.
 
 Copy it, rename it, cut what you do not need.
 
+## Games that come with the engine
+
+A program here with `anywhere: true`, a `title` and an `about` is built into the page
+(`src/game/session/builtin.ts`) and offered under **Games** in the Escape menu on every world, with no editor behind
+it. `#<world>?game=<id>` opens one, and a level names one as `builtin/<id>.ts`.
+
 ## The rule worth keeping
 
 **Nothing may assume the map has anything.** A program is written once and dropped onto a dozen

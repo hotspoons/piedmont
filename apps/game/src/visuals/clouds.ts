@@ -72,7 +72,7 @@ uniform sampler2D tField;
 #define FIELD ${FIELD_M.toFixed(1)}
 uniform sampler2D tStorm;    // the cells: how much tower, its top / 18 km, how much anvil, rain
 uniform vec4 uStormAt;     // xz of its middle, 1 / metres across, 1 when there are any
-uniform vec4 uStorm;       // lowest base and highest top
+uniform vec4 uStorm;       // lowest base and highest top, 1 when any of them rains
 uniform vec4 uFlash;       // lightning: where, metres above uGround, and how bright
 uniform float uBroken;     // of the sheet: 0 even, 1 cells
 uniform vec4 uMid;         // as uHeap, a deck too thin to march
@@ -314,6 +314,43 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, out float a
 	return vec4( ( uSun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * hide, hide );
 }
 
+// The rain under the storms, seen from outside: grey columns from the cloud's floor to the ground, thick and thin
+// side by side. What falls about the eye itself is the drops' and the haze's to show, so it begins a way off.
+vec4 shafts( vec3 d, float y0, float h2, float dither, out float at ) {
+	at = 1e9;
+	if ( uStormAt.w < 0.5 || uStorm.z < 0.5 ) return vec4( 0.0 );
+	float r0 = 1500.0, r1 = REACH, floor_ = crossing( y0, d.y, h2, uStorm.x ), ground = crossing( y0, d.y, h2, 0.0 );
+	if ( y0 < uStorm.x ) { if ( floor_ > 0.0 ) r1 = min( r1, floor_ ); }
+	else if ( floor_ > 0.0 ) r0 = max( r0, floor_ );
+	else return vec4( 0.0 );
+	if ( y0 > 0.0 && ground > 0.0 ) r1 = min( r1, ground );
+	if ( r1 <= r0 ) return vec4( 0.0 );
+	float grow = pow( r1 / r0, 1.0 / 16.0 ), t = r0, tau = 0.0, far = 0.0, thick = 0.0;
+	vec3 glow = vec3( 0.0 );
+	for ( int i = 0; i < 16; i ++ ) {
+		float dt = t * ( grow - 1.0 ), m = t + dt * dither;
+		vec2 p = uEye.xz + d.xz * m;
+		float a = textureLod( tStorm, ( p - uStormAt.xy ) * uStormAt.z + 0.5, 0.0 ).a;
+		if ( a > 0.004 ) {
+			float y = y0 + d.y * m + h2 * m * m;
+			// it falls in bundles a kilometre or so across, and trails a little downwind of them
+			float bundle = textureLod( tField, ( p - uWind + uLean * ( uStorm.x - y ) * 0.6 ) / 21000.0, 0.0 ).g;
+			float s = 0.0052 * a * ( 0.25 + 1.5 * smoothstep( 0.25, 0.75, bundle ) ) * smoothstep( 1500.0, 4500.0, m ) * dt;
+			float w = exp( -tau ) * ( 1.0 - exp( -s ) );
+			tau += s; far += m * w; thick += a * w;
+			if ( uFlash.w > 0.0 ) { vec3 q = ( vec3( p.x, y, p.y ) - uFlash.xyz ) * 0.001; glow += w * vec3( 0.72, 0.8, 1.0 ) * uFlash.w * 2.0 / ( 1.0 + 1.3 * dot( q, q ) ); }
+		}
+		t += dt;
+	}
+	float hide = 1.0 - exp( -tau );
+	if ( hide < 0.004 ) return vec4( 0.0 );
+	at = far / hide;
+	// day comes to it from the side only: the more falls, the more cloud stands over it
+	vec3 c = uSky * mix( 0.62, 0.3, thick / hide ) + uBounce * 0.12 + uSun * max( uLightDir.y, 0.0 ) * 0.03;
+	float keep = 1.0 - smoothstep( REACH * 0.7, REACH, at );
+	return vec4( ( c * hide + glow ) * keep, hide * keep );
+}
+
 void main() {
 	gl_FragColor = vec4( 0.0 );
 	#ifdef PANORAMA
@@ -368,7 +405,8 @@ void main() {
 	turns *= 0.5;
 	vec3 light = vec3( 0.0 );
 	// the thin decks are worked out once, and laid in when the march has come that far
-	float midT = 1e9, highT = 1e9;
+	float midT = 1e9, highT = 1e9, rainT = 1e9;
+	vec4 rain = shafts( d, y0, h2, dither, rainT );
 	vec4 mid = uMid.z > 0.0 ? deck( uMid, false, d, y0, h2, turns, midT ) : vec4( 0.0 );
 	vec4 high = uHigh.z > 0.0 ? deck( uHigh, true, d, y0, h2, turns, highT ) : vec4( 0.0 );
 	float through = 1.0, sumT = 0.0, sumW = 0.0, start = -1.0, tau = 0.0;
@@ -378,6 +416,7 @@ void main() {
 	int creep = 0;
 	for ( int i = 0; i < 220; i ++ ) {
 		if ( i >= most || t >= t1 ) break;
+		LAY( rain, rainT, t )
 		LAY( mid, midT, t )
 		LAY( high, highT, t )
 		float dt = ( t + 400.0 ) * grow;
@@ -448,6 +487,7 @@ void main() {
 		}
 		t += dt;
 	}
+	LAY( rain, rainT, 1e8 )
 	LAY( mid, midT, 1e8 )
 	LAY( high, highT, 1e8 )
 	if ( sumW < 1e-4 ) return;
@@ -812,7 +852,7 @@ export class Clouds {
     const px = STORM_M / STORM_N, N = STORM_N, map = this.storms
     at.x = Math.round(x / px) * px
     at.y = Math.round(z / px) * px
-    let base = Infinity, top = 0
+    let base = Infinity, top = 0, wet = 0
     map.fill(0)
     const speed = Math.hypot(wind[0], wind[1]) || 1, wx = wind[0] / speed, wz = wind[1] / speed
     // one dome: 1 in the middle, 0 at the rim. Its height is written PUSH past that, or the rim would sink
@@ -836,8 +876,14 @@ export class Clouds {
         dome(c.x + wx * off, c.z + wz * off, c.radius * (1.2 + 2.8 * c.anvil), c.radius * (1.1 + 1.5 * c.anvil), c.anvil, high, 2)
       }
       if (c.tower > 0.004) dome(c.x, c.z, c.radius * 1.15, c.radius, c.tower, high, 0)
+      // its rain, under the middle of it: how much light it takes grows slower than how much falls
+      const much = Math.min(1, (c.rain / 120) ** 0.63), R = (c.radius * 0.9) / px, ox = (c.x - at.x) / px + N / 2 - 0.5, oz = (c.z - at.y) / px + N / 2 - 0.5
+      if (much > 0.01) for (let j = Math.max(0, Math.ceil(oz - R)); j <= Math.min(N - 1, oz + R); j++) for (let i = Math.max(0, Math.ceil(ox - R)); i <= Math.min(N - 1, ox + R); i++) {
+        const o = (j * N + i) * 4 + 3, v = Math.round(255 * much * Math.min(1, 1.8 * (1 - ((i - ox) ** 2 + (j - oz) ** 2) / R ** 2)))
+        if (v > map[o]) { map[o] = v; wet = 1 }
+      }
     }
-    u.uStorm.value.set(base, top + 100, 0, 0)
+    u.uStorm.value.set(base, top + 100, wet, 0)
     u.tStorm.value!.needsUpdate = true
   }
 

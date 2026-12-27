@@ -75,6 +75,8 @@ export interface GameMenuHost {
    * there is somewhere else to go. Absent, or one stage: no Levels row.
    */
   levels?: { list(): { id: string; name: string }[]; current(): string | null; open(id: string): void }
+  /** the games that can be played on whatever world this is; `open(null)` leaves the one being played */
+  games?: { list(): { id: string; title: string; about: string }[]; current(): string | null; open(id: string | null): void }
 }
 
 /** the fixed keys, which cannot be rebound */
@@ -168,6 +170,9 @@ export class GameMenu {
     if (stages.length > 1 && p.allows('game.levels')) {
       out.push({ id: 'levels', label: 'Levels', icon: 'queue-list', value: () => String(stages.length), items: () => this.levels() })
     }
+    if (h.games?.list().length && p.allows('game.levels')) {
+      out.push({ id: 'games', label: 'Games', icon: 'sparkles', note: 'These play on any map.', items: () => this.games() })
+    }
     // a section with nothing left in it is not offered
     const settings: (MenuSection & { items: () => MenuItem[] })[] = [
       { id: 'play', label: 'Playing', icon: 'map-pin', items: () => this.playing() },
@@ -193,6 +198,14 @@ export class GameMenu {
     const L = this.h.levels!
     const cur = L.current()
     return L.list().map((l) => ({ kind: 'action' as const, label: l.name, hint: l.id === cur ? 'Playing now. Choose it to start from the top.' : undefined, onSelect: () => L.open(l.id) }))
+  }
+
+  private games(): MenuItem[] {
+    const G = this.h.games!
+    const cur = G.current()
+    const out: MenuItem[] = G.list().map((g) => ({ kind: 'action' as const, label: g.title, hint: g.id === cur ? `${g.about} Playing now: choose it to start again.` : g.about, onSelect: () => G.open(g.id) }))
+    if (cur) out.push({ kind: 'action', label: 'Leave the game', onSelect: () => G.open(null) })
+    return out
   }
 
   private playing(): MenuItem[] {

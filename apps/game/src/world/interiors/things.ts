@@ -104,6 +104,16 @@ export const MAKE = {
     for (const u of [-w / 4, w / 4]) b.chair(u, -0.1, 'v-', s).chair(u, d + 0.1, 'v+', s)
     return b.box(-0.1, 0.1, d / 2 - 0.1, d / 2 + 0.1, h, h + 0.09, pick(GOODS, r(4)))
   },
+  bath: ({ w, d, h }) => new Bits().box(-w / 2, w / 2, 0, d, 0, h - 0.04, shade(WHITE, 0.96)).box(-w / 2, w / 2, 0, 0.07, h - 0.04, h, WHITE).box(-w / 2, w / 2, d - 0.07, d, h - 0.04, h, WHITE)
+    .box(-w / 2, -w / 2 + 0.09, 0.07, d - 0.07, h - 0.04, h, WHITE).box(w / 2 - 0.09, w / 2, 0.07, d - 0.07, h - 0.04, h, WHITE).box(-w / 2 + 0.09, w / 2 - 0.09, 0.07, d - 0.07, h - 0.04, h - 0.035, shade(WHITE, 0.72))
+    .box(-w / 2 + 0.03, -w / 2 + 0.07, d / 2 - 0.02, d / 2 + 0.02, h, h + 0.12, CHROME).box(-w / 2 + 0.03, -w / 2 + 0.17, d / 2 - 0.015, d / 2 + 0.015, h + 0.1, h + 0.13, CHROME),
+  toilet: ({ w, d, h }) => new Bits().box(-w / 2, w / 2, 0, 0.17, 0.38, h, WHITE).box(-w / 2 - 0.01, w / 2 + 0.01, 0, 0.18, h, h + 0.02, shade(WHITE, 0.95)).box(-0.1, 0.1, 0.05, d - 0.18, 0, 0.3, shade(WHITE, 0.94))
+    .box(-w / 2 + 0.02, w / 2 - 0.02, 0.14, d, 0.28, 0.4, WHITE).box(-w / 2 + 0.01, w / 2 - 0.01, 0.16, d, 0.4, 0.43, shade(WHITE, 0.9)).box(-0.03, 0.03, 0.17, 0.18, h - 0.1, h - 0.07, CHROME),
+  washstand: ({ w, d, r }) => {
+    const c = pick(WOODS, r(1))
+    return new Bits().box(-w / 2 + 0.02, w / 2 - 0.02, 0, d - 0.03, 0.08, 0.78, c).box(-w / 2, w / 2, 0, d, 0.78, 0.84, WHITE).box(-0.2, 0.2, 0.1, d - 0.08, 0.84, 0.845, shade(WHITE, 0.72)).box(-0.015, 0.015, 0.05, 0.08, 0.84, 1, CHROME).box(-0.012, 0.012, 0.05, 0.18, 0.98, 1, CHROME)
+      .box(-0.006, 0.006, d - 0.035, d - 0.025, 0.12, 0.74, shade(c, 0.6)).box(-w / 2 + 0.05, w / 2 - 0.05, 0, 0.03, 1.1, 1.85, shade(STEEL, 0.9)).box(-w / 2 + 0.07, w / 2 - 0.07, 0.03, 0.032, 1.12, 1.83, [0.7, 0.75, 0.78])
+  },
   bed: ({ w, d, h, r }) => {
     const c = pick(WOODS, r(1)), k = pick(CLOTHS, r(2))
     return new Bits().box(-w / 2 - 0.04, w / 2 + 0.04, 0, 0.06, 0, h, c).box(-w / 2, w / 2, 0.06, d, 0.12, 0.3, c).legs(w, 0.1, d, 0.12, 0.07, c).box(-w / 2 + 0.02, w / 2 - 0.02, 0.07, d - 0.02, 0.3, 0.5, LINEN)

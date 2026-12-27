@@ -24,7 +24,7 @@
 // substantial portions of the Software.
 import * as THREE from 'three'
 
-/** attribute carrying (water depth in m, flow direction x, flow direction z), world frame */
+/** attribute carrying (water depth in m, flow direction x, flow direction z), world frame; as long as its waves are big (`waveSize`) */
 export const WATER_ATTR = 'aWater'
 
 /**
@@ -107,6 +107,20 @@ export function streamLook(look: WaterLook): WaterLook {
   return { ...look, foamBand: Math.min(look.foamBand, look.crown * 0.6), roughness: Math.min(look.roughness, 0.14), wave: look.wave * 0.35 }
 }
 
+/** the least of the open water's waves any water has: ripples a hand to a stride long, on a pool */
+const RIPPLE = 0.12
+/**
+ * How big the waves are on a body of water, 0.12 to 1 of the open water's. Wind raises them by how far it has blown
+ * over water (JONSWAP: at 8 m/s they are 0.2 m long after 25 m, 2 m after a kilometre and 10 m after ten), and that is
+ * about its width, taken as four areas over the outline: a river is as wide as it is, however long.
+ */
+export function waveSize(area_m2: number, ring: readonly (readonly number[])[]): number {
+  let round = 0
+  for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; round += Math.hypot(a[0] - b[0], a[1] - b[1]) }
+  const fetch = (4 * area_m2) / Math.max(1, round)
+  return Math.min(1, Math.max(RIPPLE, (0.02 * fetch ** 0.68) / 10.5))
+}
+
 /**
  * Vertex-side declarations: one attribute in, two varyings out.
  *
@@ -165,17 +179,19 @@ float wshFbm(vec2 p) {
 //   dP/dx = (-D.x * w*A*cos v,  -Q*w*A*sin v,  -D.y * w*A*cos v),  v = w*dot(p,D) - c*t, w = 2pi/(L*len)
 // and the surface normal is that sum against +Y. Four bands, the long ones
 // aligned with the flow and the short ones fanned across it.
-vec3 waterGerstnerNormal(vec2 p, vec2 flow, float t) {
+vec3 waterGerstnerNormal(vec2 p, vec2 flow, float t, float size) {
   vec3 n = vec3(0.0, 1.0, 0.0);
   #define WATER_BAND(D, A, L, Q, S) { \
-    float w_ = 6.2831853 / ((L) * uWaveLen); \
-    float v_ = w_ * dot(p, (D)) - sqrt(9.81 * w_) * t + wshNoise(p * (S) + (L)) * 6.2831853; \
+    float w_ = 6.2831853 / ((L) * uWaveLen * size); \
+    float v_ = w_ * dot(p, (D)) - sqrt(9.81 * w_) * t + wshNoise(p * (S) / size + (L)) * 6.2831853; \
     float c_ = cos(v_), s_ = sin(v_); \
-    float wa_ = w_ * (A) * uWaveAmp; \
+    float wa_ = w_ * (A) * size * tilt; \
     n.x -= (D).x * wa_ * c_; \
     n.z -= (D).y * wa_ * c_; \
     n.y -= (Q) * uWaveSteep * wa_ * s_; \
   }
+  // a short fetch makes them flatter as well as shorter
+  float tilt = uWaveAmp * pow(size, 0.4);
   vec2 d0 = flow;
   vec2 d1 = normalize(vec2(d0.x * 0.88 - d0.y * 0.47, d0.x * 0.47 + d0.y * 0.88));
   vec2 d2 = normalize(vec2(d0.x * 0.88 + d0.y * 0.47, -d0.x * 0.47 + d0.y * 0.88));
@@ -196,6 +212,10 @@ vec2 waterFlow() {
   vec2 f = vWater.yz;
   return dot(f, f) < 1e-6 ? uWind : normalize(f);
 }
+float waterSize() {
+  float s = length(vWater.yz);
+  return s < 1e-3 ? 1.0 : clamp(s, ${RIPPLE.toFixed(2)}, 1.0);
+}
 // A stream is a ribbon of one width, and where its bank does not rise over it the cut edge showed: a
 // straight white line across the grass. It thins out over the last of its depth, and wanders as a bank
 // does. Ponds and the sea carry one depth throughout and keep their outline.
@@ -211,13 +231,15 @@ float waterEdge() {
  */
 export const WATER_FRAG_NORMAL = /* glsl */ `
 {
-  vec3 wn = waterGerstnerNormal(vWaterPos.xz, waterFlow(), uTime);
+  vec3 wn = waterGerstnerNormal(vWaterPos.xz, waterFlow(), uTime, waterSize());
   vec3 wnView = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
   // fade the wave tilt with range: an analytic normal has no mip, so a distant surface would
   // shimmer. Keep a third of the tilt far out, and start the fade beyond a quarter kilometre — an
   // ocean is rippled all the way to the horizon, and fading it to a flat sheen by ~300 m (the first
   // cut) left a hard edge where the fade floored and exposed whatever seam was underneath.
-  float wfade = mix(0.35, 1.0, 1.0 - smoothstep(300.0 * uWaveFade, 2600.0 * uWaveFade, length(vViewPosition)));
+  // Short waves are gone sooner.
+  float wfar = uWaveFade * waterSize();
+  float wfade = mix(0.35, 1.0, 1.0 - smoothstep(300.0 * wfar, 2600.0 * wfar, length(vViewPosition)));
   normal = normalize(mix(normal, wnView, uWaveStrength * wfade));
 }
 `

@@ -6,6 +6,7 @@
 // render-free test would otherwise catch.
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
+import { waveSize } from '../src/world/waterShader'
 import { buildWater, streamLevel, type WaterArea, type WaterLayer, type WaterLine } from '../src/world/water'
 
 function line(id: string, fall = false): WaterLine {
@@ -110,5 +111,20 @@ describe('a stream under a road', () => {
     expect(streamLevel(-0.6, -2)).toBe(-0.6)
     expect(streamLevel(-0.6, 0.4)).toBeCloseTo(0.1)
     expect(streamLevel(-0.6, 26.9)).toBe(-0.6)
+  })
+})
+
+describe('how big the waves are', () => {
+  const box = (w: number, h: number) => waveSize(w * h, [[0, 0], [w, 0], [w, h], [0, h]])
+  it('goes by how far the wind runs over the water', () => {
+    expect(box(25, 25)).toBeCloseTo(0.12)
+    expect(box(3000, 3000)).toBeGreaterThan(2 * box(300, 300))
+    expect(box(40000, 40000)).toBe(1)
+  })
+  it('takes a river by its width', () => { expect(box(200, 20000)).toBeCloseTo(box(400, 400), 1) })
+  it('is written into each body, and the direction is kept', () => {
+    const w = buildWater(cell([], [area('pond')]), () => 0)
+    const a = (w.group.children.find((c) => c.name.startsWith('water:areas')) as THREE.Mesh).geometry.getAttribute('aWater')
+    expect(Math.hypot(a.getY(0), a.getZ(0))).toBeCloseTo(0.12)
   })
 })

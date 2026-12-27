@@ -87,13 +87,14 @@ import { WaypointHud, type Waypoint } from './ui/waypoint'
 import { MissileLayer } from './game/combat/missiles'
 import { GunLayer, builtinMissile, mountWeapons, type Mounted } from './game/combat/weaponfx'
 import { dentObject, flushDents, repairObject } from './game/vehicle/dents'
-import { GameRun, type FinishResult, type FinishShow, type ModelHost, type ModelPose, type ProgramHost, type TrafficHitInfo, type WeaponTuning } from './game/session/program'
+import { GameRun, type GameDef, type FinishResult, type FinishShow, type ModelHost, type ModelPose, type ProgramHost, type TrafficHitInfo, type WeaponTuning } from './game/session/program'
 import { loadSpawnCatalog } from './assets/catalogmerge'
 import { loadZones } from './editor/store/zonestore'
 import type { ZoneDoc } from './game/world/zones'
 import { defaultShow, formatAmount } from './game/session/finish'
 import { FinishView, type FinishButton } from './ui/finishscreen'
 import { loadGameModule } from './game/session/programload'
+import { GAMES, builtinGame, isBuiltin } from './game/session/builtin'
 import { composerTarget, createRenderer, depthRequestFromURL } from '@apex/engine/render/depth'
 import { PROFILES, profile as driveProfile, type DriveProfile } from '@apex/engine/physics/profiles'
 import { buildPlacements, fitModel, loadAssetModel, loadCatalog, type CatalogEntry } from './world/placements'
@@ -618,7 +619,7 @@ const menu = new GameMenu({
   policy,
   input,
   sounds,
-  where: () => ({ world: placeName(site?.manifest.slug ?? ''), level: level ? stageList.find((l) => l.id === level?.id)?.name || placeName(level.id) : null }),
+  where: () => ({ world: placeName(site?.manifest.slug ?? ''), level: level ? stageList.find((l) => l.id === level?.id)?.name || placeName(level.id) : builtinGame(url.param('game') ?? '')?.title ?? null }),
   time: {
     get: () => { const [h, m] = worldClock.parts(siteZone()).time.split(':').map(Number); return h * 60 + m },
     set: (min) => setWorldTime(worldClock.parts(siteZone()).date, clockText(min)),
@@ -714,6 +715,12 @@ const menu = new GameMenu({
     current: () => level?.id ?? null,
     open: (id) => goToStage(id),
   },
+  games: {
+    list: () => GAMES,
+    current: () => (level ? null : url.param('game')),
+    // leaving one is a fresh page, like leaving a level: it has moved the clock, the player and the vehicles
+    open: (id) => { if (!id || level) url.navigate({ set: { level: null, game: id } }); else { resumeGame(); void openGame(id) } },
+  },
 })
 /** the finish screen: the car on a turntable, the winnings, the way on (ui/finishscreen.ts) */
 const finishView = new FinishView({ sounds })
@@ -764,7 +771,7 @@ function restartLevel() {
   goToStart(level?.mode ?? null)
   people.reset()
   if (level?.program) void startProgram(level.program)
-  else if (consoleProgram) void runProgram(consoleProgram)
+  else if (rerun) void rerun()
   else stopProgram()
   toast('Restarted', 'info', 1200)
 }
@@ -2042,6 +2049,9 @@ async function loadSite(slug: string) {
   }
   // after the level, so "now" wins over the level's saved clock and a pinned time wins over both
   applyClockPin()
+  // last of all, because a game keeps its own hours
+  const wantGame = url.param('game')
+  if (wantGame && !level) await openGame(wantGame)
   void refreshStages()
 }
 
@@ -2267,7 +2277,7 @@ async function openLevel(id: string) {
   powers.open(await loadPickups(site!.manifest.slug), lvl.id)
   // and the program, last: it may read the traffic and the races, so both are in place first
   if (lvl.program) await startProgram(lvl.program)
-  else { consoleProgram = ''; stopProgram() }
+  else { rerun = null; stopProgram() }
 }
 
 /** the level in force, for the probe surface and for whatever runs simulations later */
@@ -2737,6 +2747,12 @@ function raceWaypoint(at: { x: number; y: number }): Waypoint | null {
  */
 async function startProgram(path: string): Promise<boolean> {
   stopProgram()
+  if (isBuiltin(path)) {
+    const g = builtinGame(path)
+    if (g) return runDef(g.def, path)
+    toast(`program ${path}: no game of that name comes with the engine`, 'warn', 8000)
+    return false
+  }
   // the catalog a program may spawn from, fresh: the library grows while the editor is open. The
   // SPAWN catalog, not the placement one — every asset with a model and every build by its id,
   // which is the list the editor's Program pane offers beside the code (catalogmerge.ts)
@@ -2758,8 +2774,17 @@ async function startProgram(path: string): Promise<boolean> {
   }
   return runProgram(js, path)
 }
-/** the JavaScript the console handed over, so that Restart can run it again */
-let consoleProgram = ''
+/** a game that comes with the engine, on the world as it is */
+async function openGame(id: string): Promise<boolean> {
+  const g = builtinGame(id)
+  if (!g) { toast(`there is no game called ${id}`, 'warn', 6000); return false }
+  url.write({ set: { game: g.id } })
+  const ok = await runDef(g.def, g.id)
+  if (ok) rerun = () => openGame(g.id)
+  return ok
+}
+/** runs a program again that no level names: the console's, or a game opened from the menu */
+let rerun: (() => Promise<boolean>) | null = null
 /** run a program that is already JavaScript: what `startProgram` built, or what the console was handed */
 async function runProgram(js: string, path = 'console'): Promise<boolean> {
   // over a finish screen, which holds the world still: that run is done with
@@ -2772,6 +2797,13 @@ async function runProgram(js: string, path = 'console'): Promise<boolean> {
     toast(`program ${path}: ${String((e as Error).message ?? e)}`, 'warn', 8000)
     return false
   }
+  const ok = await runDef(def, path)
+  if (ok && path === 'console') rerun = () => runProgram(js)
+  return ok
+}
+async function runDef(def: GameDef, path: string): Promise<boolean> {
+  if (finishView.open) { closeFinish(); resumeGame() }
+  stopProgram()
   const run = new GameRun(programHost(), def)
   const ok = await run.start()
   if (!ok) {
@@ -2779,7 +2811,7 @@ async function runProgram(js: string, path = 'console'): Promise<boolean> {
     return false
   }
   game = run
-  consoleProgram = path === 'console' ? js : ''
+  rerun = null
   gameLine = ''
   showGame()
   return true

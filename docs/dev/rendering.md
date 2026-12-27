@@ -85,7 +85,8 @@ simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.
   (`visuals/carProbe.ts`) so it reflects the trees around it.
 - **Retroreflection** (`visuals/retro.ts`): signs and paint light up in the headlight cone at night.
 - **Water** (`world/water.ts`): ribbons along the lidar's low line and flat ponds; the normal is a
-  summed Gerstner wave field over world position and time, with foam over falls and rapids, one
+  summed Gerstner wave field over world position and time, as big as the wind can raise on a body that wide
+  (`waveSize`: ripples on a pool, short waves on a lake), with foam over falls and rapids, one
   mesh per material. `visuals/waterReflect.ts` renders a planar mirror for large bodies.
 - **Buildings** (`world/buildings.ts`, `world/facades.ts`): OSM footprints extruded to the lidar
   height as merged massing; each building draws one wall and one roof material from its class's

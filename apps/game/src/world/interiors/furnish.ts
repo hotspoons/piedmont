@@ -8,6 +8,7 @@
 //
 // Pure: no THREE, no DOM. Site metres; a thing's `yaw` is the way it faces, 0 north, growing to the east.
 import type { P2 } from './doorplan'
+import { DOORWAY, type PartKind } from './partitions'
 import { LANDING, onStair } from './stairs'
 import type { Interior, Room } from './rooms'
 import type { ThingKind } from './things'
@@ -89,9 +90,10 @@ class Floor {
   private readonly seed: number
   private readonly most: number
 
-  constructor(it: Interior, k: number, seed: number, most: number) {
+  /** `part`: only this much of a room that is divided */
+  constructor(it: Interior, k: number, seed: number, most: number, part?: P2[]) {
     this.it = it; this.k = k; this.seed = seed; this.most = most
-    const r = (this.room = it.rooms[k])
+    const r = (this.room = part ? { ...it.rooms[k], ring: part } : it.rooms[k])
     // the garage stands in a corner of the house's own outline
     this.not = [...r.holes, ...it.rooms.filter((q, i) => i !== k && q.level === r.level && q.ring.length === 4 && inRing(r.ring, (q.ring[0][0] + q.ring[2][0]) / 2, (q.ring[0][1] + q.ring[2][1]) / 2)).map((q) => q.ring)]
     let area = 0
@@ -104,8 +106,22 @@ class Floor {
     this.along = this.walls.reduce((p, q) => (q.len > p.len ? q : p)).yaw
     const mine = it.doors.filter((d) => d.room === k)
     const flights = it.stairs.filter((s) => s.from === k || s.to === k), up = flights.find((s) => s.to === k)
-    // upstairs you come in at the head of the stairs
-    this.door = mine[0]?.at ?? (up ? onStair(up, 0, up.run) : r.ring[0])
+    // the doorways in its thin walls, and room to walk through them on both sides
+    const ways: P2[] = []
+    for (const w of r.split?.walls ?? []) for (const t of w.doors) {
+      const l = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]), ux = (w.b[0] - w.a[0]) / l, uy = (w.b[1] - w.a[1]) / l, at: P2 = [w.a[0] + ux * t, w.a[1] + uy * t]
+      if ([-0.3, 0.3].some((o) => inRing(r.ring, at[0] - uy * o, at[1] + ux * o))) ways.push(at)
+      const yaw = Math.atan2(-uy, ux)
+      this.keep.push(boxAt({ at: [at[0] - Math.sin(yaw), at[1] - Math.cos(yaw)], yaw }, DOORWAY.w + 0.1, 2))
+    }
+    // and the open ends of a passage
+    for (const p of r.split?.parts ?? []) if (p.kind === 'passage') p.ring.forEach((a, i) => {
+      const c = p.ring[(i + 1) % p.ring.length], l = Math.hypot(c[0] - a[0], c[1] - a[1]), yaw = Math.atan2(-(c[1] - a[1]), c[0] - a[0])
+      if (l > 0.7 && l < 1.8) this.keep.push(boxAt({ at: [(a[0] + c[0]) / 2 - Math.sin(yaw) * 1.1, (a[1] + c[1]) / 2 - Math.cos(yaw) * 1.1], yaw }, l, 2.2))
+    })
+    // upstairs you come in at the head of the stairs, and into one of its rooms by its doorway
+    const head = up && onStair(up, 0, up.run + 0.4)
+    this.door = mine[0]?.at ?? (head && (!part || inRing(part, head[0], head[1])) ? head : ways[0] ?? r.ring[0])
     // the flight, the well, and the way round them
     for (const s of flights) this.keep.push(boxAt({ at: onStair(s, s.open * 0.4, -LANDING), yaw: s.yaw }, s.w + 0.8, s.run + 2 * LANDING))
     // nobody puts a sofa in a doorway: the leaf swings there, and people have to get past it
@@ -125,10 +141,30 @@ class Floor {
       const u = (i / nu - 0.5) * 2 * (b.hw + side - 0.02), v = (j / nv - 0.5) * 2 * (b.hd - 0.02) + (side && j === nv ? side : 0) - (side && j === 0 ? side : 0)
       if (!inside(b.x + b.ax * u - b.ay * v, b.y + b.ay * u + b.ax * v)) return false
     }
+    // a corner of the walls that sticks out into it, between the points asked about
+    if (this.room.ring.some(([x, y]) => { const dx = x - b.x, dy = y - b.y; return Math.abs(dx * b.ax + dy * b.ay) < b.hw - 0.02 && Math.abs(dy * b.ax - dx * b.ay) < b.hd - 0.02 })) return false
     if (this.keep.some((t) => meet(b, t))) return false
     const wide = boxAt(s, q.w, q.d + (q.front ?? 0), side || 0.03), z0 = q.up ?? 0
     // a picture hangs over a chest and not behind a bookcase
     return !this.taken.some((t) => (z0 ? t.z1! > z0 - 0.05 : t.z0! < q.h) && meet(wide, t))
+  }
+
+  /** can somebody come in at the door and get about, past all of it? */
+  roomy(): boolean {
+    const G = 0.15, R = 0.28, ring = this.room.ring, xs = ring.map((v) => v[0]), ys = ring.map((v) => v[1]), x0 = Math.min(...xs), y0 = Math.min(...ys)
+    const nx = Math.ceil((Math.max(...xs) - x0) / G), ny = Math.ceil((Math.max(...ys) - y0) / G), free = new Uint8Array(nx * ny), line: number[] = []
+    const solid = this.taken.filter((_, i) => this.things[i].solid)
+    let all = 0
+    for (let c = 0; c < free.length; c++) {
+      const x = x0 + ((c % nx) + 0.5) * G, y = y0 + (Math.floor(c / nx) + 0.5) * G
+      if (!inRing(ring, x, y) || ring.some((a, i) => { const b = ring[(i + 1) % ring.length], ux = b[0] - a[0], uy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * ux + (y - a[1]) * uy) / (ux * ux + uy * uy || 1))); return Math.hypot(x - a[0] - ux * t, y - a[1] - uy * t) < R })) continue
+      all++
+      if (solid.some((b) => { const dx = x - b.x, dy = y - b.y; return Math.hypot(Math.max(0, Math.abs(dx * b.ax + dy * b.ay) - b.hw), Math.max(0, Math.abs(dy * b.ax - dx * b.ay) - b.hd)) < R })) continue
+      free[c] = 1
+      if (Math.hypot(x - this.door[0], y - this.door[1]) < 0.7) { free[c] = 2; line.push(c) }
+    }
+    for (let k = 0; k < line.length; k++) { const c = line[k], i = c % nx; for (const [d, ok] of [[-1, i > 0], [1, i < nx - 1], [-nx, true], [nx, true]] as const) if (ok && free[c + d] === 1) { free[c + d] = 2; line.push(c + d) } }
+    return line.length > Math.min(all * 0.5, 1.6 / (G * G))
   }
 
   put(what: ThingKind, s: Spot, q: Ask): Thing | null {
@@ -351,11 +387,61 @@ function upstairs(f: Floor, r: (k: number) => number): void {
   if (r(3) < 0.6) f.wall('floorlamp', { w: 0.38, d: 0.38, h: 1.6 })
 }
 
-/** Everything in a building's rooms. `kinds`: what the map says is in it, as `shop=bakery`. `most` to the ground floor, and 60 to each over it. */
+/** one part of a storey that is divided; `n`: how many bedrooms came before it; `tight`: the usual bed left no room to walk */
+function partOf(f: Floor, kind: PartKind, n: number, tight: boolean, r: (k: number) => number): void {
+  const beside = (t: Thing) => (p: P2) => 2 * Math.hypot(p[0] - t.at[0], p[1] - t.at[1])
+  if (kind === 'bath') {
+    f.wall('bath', { w: 1.65, d: 0.72, h: 0.56, cost: away(f) })
+    f.wall('toilet', { w: 0.38, d: 0.68, h: 0.8, front: 0.4 })
+    f.wall('washstand', { w: 0.75, d: 0.46, h: 1.85, front: 0.5, cost: near(f, 0.8) })
+    return
+  }
+  if (kind === 'passage') { f.wall('picture', { w: 0.6, d: 0.03, h: 0.45, up: 1.35, solid: false }); return }
+  if (kind === 'landing') {
+    f.wall('chest', { w: 0.9, d: 0.35, h: 0.8, front: 0.7 })
+    f.wall('plant', { w: 0.4, d: 0.4, h: 1.2 })
+    for (let i = 0; i < 2; i++) f.wall('picture', { w: 0.5 + r(4 + i) * 0.4, d: 0.03, h: 0.45, up: 1.35, solid: false })
+    return
+  }
+  if (f.area < 6) { f.wall('chest', { w: 0.9, d: 0.45, h: 0.8, front: 0.6, cost: away(f) }); return }
+  // the best room has the big bed; a small one has a desk where somebody does their homework
+  const q = (w: number): Ask => ({ w, d: 2.05, h: 0.95, front: 0.6, cost: away(f) })
+  const bed = (tight ? f.wall('bed', q(0.9)) : null) ?? (n === 0 && f.area > 11 ? f.wall('bed', q(1.7)) : null) ?? (r(1) < 0.4 ? f.wall('bed', q(1.4)) : null) ?? f.wall('bed', q(1.0))
+  if (!bed) { f.wall('bookcase', { w: 0.95, d: 0.32, h: 1.8, front: 0.6 }); f.wall('armchair', { w: 0.85, d: 0.85, h: 0.85 }); return }
+  // a bed and somewhere to walk is all there is room for
+  if (f.area < 9) { f.wall('picture', { w: 0.6, d: 0.03, h: 0.45, up: 1.35, solid: false }); return }
+  f.wall('wardrobe', { w: f.area > 14 ? 1.5 : 1.0, d: 0.6, h: 1.95, front: 0.7 })
+  f.wall('chest', { w: 1.0, d: 0.45, h: 0.8, front: 0.6, cost: beside(bed) })
+  if (f.area > 9 && r(2) < 0.7) f.wall('bookcase', { w: 0.95, d: 0.32, h: 1.8, front: 0.6 })
+  if (f.area > 16) f.wall('armchair', { w: 0.85, d: 0.85, h: 0.85 })
+  if (f.area > 12) f.here('rug', { at: [bed.at[0] + Math.sin(bed.yaw) * 2.15, bed.at[1] + Math.cos(bed.yaw) * 2.15], yaw: bed.yaw }, { w: 1.6, d: 0.9, h: 0.012, solid: false })
+  if (r(3) < 0.6) f.wall('floorlamp', { w: 0.38, d: 0.38, h: 1.6, cost: beside(bed) })
+  for (let i = 0; i < 2; i++) f.wall('picture', { w: 0.45 + r(5 + i) * 0.4, d: 0.03, h: 0.45, up: 1.35, solid: false })
+}
+
+/** Everything in a building's rooms. `kinds`: what the map says is in it, as `shop=bakery`. `most` to the ground floor, 60 to each over it, 24 to each part of one that is divided. */
 export function furnish(it: Interior, seed: number, o: { kinds?: readonly string[]; storeys?: number; most?: number } = {}): Thing[] {
   const out: Thing[] = []
   for (const [k, room] of it.rooms.entries()) {
-    const s = roll(seed, k + 1) * 1000, f = new Floor(it, k, s, room.level ? 60 : (o.most ?? 150) - out.length), r = (n: number) => roll(s, n)
+    const s = roll(seed, k + 1) * 1000
+    if (room.split) {
+      // the biggest bedroom first: it is the one with the big bed
+      const size = (g: P2[]) => Math.abs(g.reduce((sum, a, i) => { const c = g[(i + 1) % g.length]; return sum + a[0] * c[1] - c[0] * a[1] }, 0))
+      let beds = 0
+      for (const [i, p] of [...room.split.parts].sort((a, c) => size(c.ring) - size(a.ring)).entries()) {
+        const n = p.kind === 'bedroom' ? beds++ : 0
+        // with less in it until there is room to walk: what was asked for first stays longest
+        for (const most of [24, 4, 2, 1, 0]) {
+          const f = new Floor(it, k, s + i * 13.7, most, p.ring)
+          partOf(f, p.kind, n, most < 3, (q) => roll(s + i * 13.7, q))
+          if (most && !f.roomy()) continue
+          out.push(...f.things)
+          break
+        }
+      }
+      continue
+    }
+    const f = new Floor(it, k, s, room.level ? 60 : (o.most ?? 150) - out.length), r = (n: number) => roll(s, n)
     if (room.use === 'home') home(f, r, room.level > 0 || ((o.storeys ?? 1) < 2 && !it.stairs.length))
     else if (room.use === 'upstairs') upstairs(f, r)
     else if (room.use === 'office') office(f, r)

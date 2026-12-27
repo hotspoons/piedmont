@@ -49,7 +49,7 @@ doors around one. It is plain data, the same on every load:
 | Field | Meaning |
 |---|---|
 | `id` | from where the building stands |
-| `rooms[]` | `use` (`home`, `garage`, `shop`, `lobby`, `hall`, and over them `upstairs`, `office`), `level` (0 has the doors), `ring` (inside faces of the walls, counter-clockwise), `holes`, `floor` (at the door), `ceiling`; a garage has `rise`, so ask `floorAt(room, x, y)`; `finish`, what the floor is laid with and the colours |
+| `rooms[]` | `use` (`home`, `garage`, `shop`, `lobby`, `hall`, and over them `upstairs`, `office`), `level` (0 has the doors), `ring` (inside faces of the walls, counter-clockwise), `holes`, `floor` (at the door), `ceiling`; a garage has `rise`, so ask `floorAt(room, x, y)`; `split`, an upstairs of a house divided up: thin `walls` with their doorways, and `parts` (`landing`, `passage`, `bedroom`, `bath`); `finish`, what the floor is laid with and the colours |
 | `doors[]` | `kind`, `at`, `z` (threshold), `yaw` (out of the building, 0 is north), `w`, `h`, and `room`, the index of the room it opens on |
 | `windows[]` | `room`, `at`, `z`, `yaw`, `w`, `h` |
 | `stairs[]` | a flight from room `from` to room `to`: its foot `at`, `yaw` up it, `w`, `run`, `z0`, `z1`, `open` (the side with the rail) |
@@ -62,13 +62,29 @@ each door.
 ## Upstairs
 
 A house has the floors its windows show; any other building has the storeys of its facade, four at most
-with the ground floor. Each is one room as wide as the building. One flight a storey stands against a
+with the ground floor. A house's are divided into rooms (below); any other building's are one room each. One flight a storey stands against a
 wall, the same place on every floor, so each floor has one well. `placeStair` picks the wall: clear of the
 doors, off the windows, with a way round.
 
 There are no floors above when no flight fits, when the ground floor is a room squared off in a hillside,
 or in sheds, parking decks and shopping villages. Only the lamps of the storey the player is on are lit,
 because light goes through floors here.
+
+### Bedrooms and baths
+
+`partition` (`partitions.ts`) divides a storey of a house. The strip along the stairs' wall is the landing. Bedrooms
+lie side by side across it, each with a doorway; a deep house has a passage between two rows of them. One end of the
+strip is the bathroom. Walls are 0.1 m thick and never end in a window: a wall with no clear place is left out.
+
+A wing behind the stairs' wall is bedrooms of its own. Where no end of the landing is spare, the smallest bedroom is
+the bathroom.
+
+A house can have any outline, so the plan is walked before it is used (`reached`). A part nobody can get to is given a
+doorway where there is floor on both sides of its wall, from the landing or a passage if it can be; a nook is closed
+up. If some part is still out of reach, the storey stays one open room. Furniture is walked too (`Floor.roomy`): a
+room somebody could not get about in is furnished again with less.
+
+`test/partitions.test.ts` does both walks over tidy houses and fifteen real outlines, wings and notches and all.
 
 ## Hills
 
@@ -99,7 +115,8 @@ To add a piece, add a row to `MAKE` in `things.ts` and ask for it in a rule in `
 
 ## Limits
 
-- The ground floor only: no stairs, and no way through from the garage to the house.
+- The ground floor of a house is one room, and there is no way through from the garage to it.
+- Doorways inside a house have no doors.
 - From inside, windows are lit panels. You cannot see out through them.
 - Buildings open up near the player only. There, people on foot (`docs/dev/people.md`) have doors opened for
   them too and can follow you in; traffic does not, and nobody sets out for a door on purpose.

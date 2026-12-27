@@ -131,5 +131,6 @@ if (start) api.modes.set('walk-third', start)
 
 [`lamplighters.ts`](../../apps/game/programs/lamplighters.ts) uses all of this, with
 [`api.modes`](../dev/modes.md#the-public-surface) for the vehicles and animals. See
-[how to play it](playing.md#lamplighters). To put it in your world, make a new file in the **Program**
-pane, paste it in, and choose it as the program of a level.
+[how to play it](playing.md#lamplighters). It is built into the engine: choose
+**Lamplighters, a ready-made game** as the program of a level. To change it, make a new file in the **Program** pane and
+paste it in.

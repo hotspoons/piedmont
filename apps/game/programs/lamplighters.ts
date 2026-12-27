@@ -31,6 +31,9 @@ const LESSONS = [
 const WAY: Record<string, string> = { drive: 'by car', walk: 'on foot', 'walk-third': 'on foot', bird: 'as a hawk', winged: 'on wings', deer: 'as a stag', atv: 'by ATV', horse: 'on horseback' }
 
 export default defineGame({
+  title: 'Lamplighters',
+  about: 'Five sparks are loose in the town and it is getting dark. Ride, fly, run and fight to bring them home.',
+  anywhere: true,
   setup(api: GameApi) {
     const { places, pickups, magic, npcs, modes } = api
     api.ui.mode('game')

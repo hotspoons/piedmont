@@ -12,6 +12,9 @@ const WAVES = [
 ] as const
 
 export default defineGame({
+  title: 'Scuffle',
+  about: 'Three waves of trouble, a friend at your shoulder and your fists.',
+  anywhere: true,
   setup(api: GameApi) {
     api.transport('walk-third')
     api.ui.mode('game')
