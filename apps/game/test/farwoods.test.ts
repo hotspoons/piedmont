@@ -121,6 +121,16 @@ describe('where no tree stands', () => {
     k.addRoads(Float32Array.from(road(0, 4)), true)
     expect(k.at(0, 28)).toBe(false)
   })
+  it('is in a pond, and a surveyed tree does not stand there either', () => {
+    const k = new KeepOut()
+    k.addWater([], [{ id: 'p', ring: [[0, 0], [100, 0], [100, 100], [0, 100]] }])
+    expect(k.at(50, 50)).toBe(true)
+    expect(k.wet(50, 50)).toBe(true)
+    expect(k.at(50, 0.4)).toBe(false) // its feet in the shallows
+    const t = woodsTile(0, 0, FAR_LEVELS[0], { ...env, wet: (x) => x > 100 && x < 130 })
+    expect(t.n).toBeGreaterThan(0)
+    for (let i = 0; i < t.n; i++) expect(t.at[i * 4] > 100 && t.at[i * 4] < 130).toBe(false)
+  })
   it('leaves the far woods out of it', () => {
     const t = woodsTile(0, 0, FAR_LEVELS[0], { ...env, keptOut: (x) => x > 100 && x < 130 })
     for (let i = 0; i < t.n; i++) expect(t.at[i * 4] > 100 && t.at[i * 4] < 130).toBe(false)

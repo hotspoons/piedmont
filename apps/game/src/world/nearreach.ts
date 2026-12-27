@@ -22,6 +22,12 @@ export function furnitureReach(name: string): number {
 /** is it drawn at `d` metres, given that it was (or was not) until now? */
 export const within = (d: number, reach: number, was: boolean): boolean => d < (was ? reach * SLACK : reach)
 
+/** does the finer ground cover all of this box (site metres)? Asked at a grid of points, edges and corners included */
+export function coveredWhole(x0: number, y0: number, x1: number, y1: number, covers: (x: number, y: number) => boolean, n = 6): boolean {
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) if (!covers(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * j) / n)) return false
+  return true
+}
+
 const box = new THREE.Box3(), ball = new THREE.Sphere()
 
 /** middle and size on the ground, once: what is built here does not move. Null: nothing in it yet */

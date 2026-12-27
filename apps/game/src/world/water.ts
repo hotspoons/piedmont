@@ -26,7 +26,8 @@
 import { breeze } from '../visuals/breeze'
 import { noSnow } from '../visuals/settled'
 import * as THREE from 'three'
-import { WaterIndex, type WaterHere, type Waves } from './waterindex'
+import { earthFall, SEA_DRAW_LIFT, SEA_SHORE, seaLine } from './channels'
+import { BIG_M2, lakeFall, WaterIndex, type WaterHere, type Waves } from './waterindex'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from '../tuning'
 import { chainCompile, injectRelief, noteShiny } from '../visuals/shading'
@@ -52,20 +53,6 @@ export interface WaterLine {
 }
 export interface WaterArea { id: string; kind: string; name: string | null; area_m2: number; /** ENU UP (metres) of the surface */ z: number; ring: [number, number][]; look?: string }
 export interface WaterLayer { lines: WaterLine[]; areas: WaterArea[]; summary?: Record<string, unknown> }
-
-/**
- * How far above `WATER_LEVEL_M` the sea plane is drawn, in metres. A draw bias to beat z-fighting
- * with the flat-at-zero coastal DEM; see `placeSea`.
- */
-const SEA_DRAW_LIFT = 0.35
-/** the earth's mean radius, m */
-const EARTH_M = 6_371_000
-/**
- * How far still water lies under the level of the map's middle, `x`, `z` metres from it: 2 m at 5 km, 12 m at the
- * edge of a 25 km one. The ground and the roads are in a frame that touches the earth at its anchor and so fall away
- * with it (site.ts); water drawn flat stood 12 m deep over the parks along the Potomac.
- */
-export const earthFall = (x: number, z: number): number => -(x * x + z * z) / (2 * EARTH_M)
 
 const GLSL_NOISE = /* glsl */ `
   float wh21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -265,9 +252,10 @@ function seaPlane(uniforms: WaterShared, look: WaterLook): THREE.Mesh {
   // Tessellated, NOT one quad. A single 60 km triangle spends its precision on interpolation: the
   // shared diagonal of the two triangles showed through as a hard edge with ripples on one side and
   // flat water on the other, because world position and view distance are interpolated across an
-  // enormous triangle. 64 segments makes the longest edge under a kilometre, which the varyings
-  // carry exactly — and gives a mesh fine enough to displace for real swell later.
-  const geo = new THREE.PlaneGeometry(1, 1, 64, 64)
+  // enormous triangle. 128 segments makes the longest edge under half a kilometre, which the varyings
+  // carry exactly, cuts the curve of the earth by a centimetre at most (a boat floats at the water's true
+  // height, and stood 3 cm over a sheet of 64) — and gives a mesh fine enough to displace for real swell later.
+  const geo = new THREE.PlaneGeometry(1, 1, 128, 128)
   geo.rotateX(-Math.PI / 2)
   const mat = waterMaterial(uniforms, look, 1.18)
   const mesh = new THREE.Mesh(geo, mat)
@@ -357,6 +345,8 @@ export interface WaterResult {
   flush: () => void
   /** the water at site x, y: its surface and how deep it gets, or null on dry land */
   at: (x: number, y: number) => WaterHere | null
+  /** the sea is drawn, for where the eye is */
+  readonly seaShown: boolean
   /** m the waves stand above that surface at site x, y now, as they are drawn; 0 where there is none */
   wave: (x: number, y: number) => number
 }
@@ -437,7 +427,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   let seaFz = 0
   const seaVisible = (eye?: THREE.Vector3, fwd?: THREE.Vector3) => {
     // a survey lays open water flat at about the tide it was flown at: the Severn at Annapolis is at -0.06 m
-    const line = T.WATER_LEVEL_M + SEA_DRAW_LIFT - 0.1
+    const line = seaLine(T.WATER_LEVEL_M)
     if (!eye || T.WATER_SEA_CONE_M <= 0) {
       // no eye (the editor, the demo) or the cone switched off: the site-wide floor, as before
       const floor = lowestGround ? lowestGround() : sampledFloor
@@ -495,6 +485,19 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   setProbeIndex(sea.geometry, -1)
   const seaMat = sea.material as THREE.MeshStandardMaterial
   waveMats.push({ u: (seaMat.userData.water as { u: WaterWaveUniforms }).u, look: defaultLook, name: defaultLookName, own: false, mat: seaMat, styleColoured: false, line: false })
+  const index = new WaterIndex(round ? fall : null)
+  const at = (x: number, y: number): WaterHere | null => {
+    const w = index.at(x, y)
+    if (!w && !sea.visible) return null
+    const g = groundAt(x, -y)
+    // the ground under a bridge is the bridge, for everything that drives; what floats goes by the earth below
+    const decked = (top: number) => { if (g === null || g < top + DECK_UP) return false; const e = bareAt(x, -y); return e !== null && e < top && e < g - DECK_UP }
+    if (w) return decked(w.y) ? { ...w, under: true } : w
+    const top = T.WATER_LEVEL_M + fall(x, y) + SEA_DRAW_LIFT
+    return g !== null && g < top - SEA_SHORE ? { y: top, depth: 3 } : decked(top - SEA_SHORE) ? { y: top, depth: 3, under: true } : null
+  }
+  /** how high the flat water at world (x, z) stands, for the mirror: the sea, a pond, a river, not a stream, which runs downhill */
+  const flatAt = (x: number, z: number): number | null => { const w = at(x, -z); return w && !('waves' in w && (w as { waves: Waves }).waves.flow) ? w.y : null }
   const placeSea = (eye?: THREE.Vector3, fwd?: THREE.Vector3) => {
     // The sea sits a hand's width above the DEM it lies on. Over open water a coastal site's DEM is
     // flat — there is no bathymetry to fetch — and it lands within a few centimetres of sea level,
@@ -510,7 +513,6 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     const span = T.WATER_LEVEL_SPAN * 2
     if (sea.scale.x !== span) {
       sea.scale.set(span, 1, span)
-      // a segment is under a kilometre, so it cuts the curve by 2 cm at most
       const p = sea.geometry.getAttribute('position')
       for (let i = 0; i < p.count; i++) p.setY(i, fall(p.getX(i) * span, p.getZ(i) * span))
       p.needsUpdate = true
@@ -519,7 +521,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     // WATER_FANCY 0 stands the mirror down entirely: the old material never samples it, so an
     // extra scene render would be pure waste — this is the cost the switch exists to remove. A
     // buried sea has no plane to mirror either, so it stands down with the mesh.
-    configureWaterReflection(T.WATER_FANCY >= 0.5 && shown ? T.WATER_LEVEL_M + SEA_DRAW_LIFT + (eye ? fall(eye.x, eye.z) : 0) : null, group)
+    configureWaterReflection(T.WATER_FANCY >= 0.5 && shown ? T.WATER_LEVEL_M + SEA_DRAW_LIFT + (eye ? fall(eye.x, eye.z) : 0) : null, group, flatAt)
   }
   placeSea()
   let lastFancy = T.WATER_FANCY >= 0.5
@@ -662,7 +664,6 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   }
 
   let nLines = 0, nFalls = 0, nAreas = 0, length = 0
-  const index = new WaterIndex()
   const add = (layer: WaterLayer | null | undefined) => {
     index.add(layer)
     if (!layer) return
@@ -705,11 +706,9 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       // shape (x, y_site) → world (x, level, −y_site): rotate −90° about X puts local +Y on world −Z
       geo.rotateX(-Math.PI / 2)
       geo.translate(0, ar.z + T.WATER_DEPTH * 0.5, 0)
-      if (round && ar.area_m2 > 1e6) {
-        // the bake gives a body one height, at its middle: a lake kilometres long falls away to both ends
-        const mx = ar.ring.reduce((q, v) => q + v[0], 0) / ar.ring.length, my = ar.ring.reduce((q, v) => q + v[1], 0) / ar.ring.length
-        const p = geo.getAttribute('position')
-        for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + fall(p.getX(i), p.getZ(i)) - fall(mx, my))
+      if (round && ar.area_m2 > BIG_M2) {
+        const p = geo.getAttribute('position'), lower = lakeFall(ar.ring, fall)
+        for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + lower(p.getX(i), -p.getZ(i)))
       }
       geo.deleteAttribute('normal')
       geo.computeVertexNormals()
@@ -803,16 +802,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   }
 
   return {
-    at: (x, y) => {
-      const w = index.at(x, y)
-      if (!w && !sea.visible) return null
-      const g = groundAt(x, -y)
-      // the ground under a bridge is the bridge, for everything that drives; what floats goes by the earth below
-      const decked = (top: number) => { if (g === null || g < top + DECK_UP) return false; const e = bareAt(x, -y); return e !== null && e < top && e < g - DECK_UP }
-      if (w) return decked(w.y) ? { ...w, under: true } : w
-      const top = T.WATER_LEVEL_M + fall(x, y) + SEA_DRAW_LIFT
-      return g !== null && g < top - 0.1 ? { y: top, depth: 3 } : decked(top - 0.1) ? { y: top, depth: 3, under: true } : null
-    },
+    at,
     wave: (x, y) => {
       if (T.WATER_FANCY < 0.5) return 0
       const w: Waves = index.at(x, y)?.waves ?? { size: 1 }
@@ -825,6 +815,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     },
     group,
     tick: advance,
+    get seaShown() { return sea.visible },
     get lines() { return nLines },
     get areas() { return nAreas },
     get falls() { return nFalls },

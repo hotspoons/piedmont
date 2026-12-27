@@ -310,4 +310,9 @@ reflection from the screen-space pass (`visuals/ssr.ts`). The frame's alpha says
 `1 + reflectance` and get the *difference* from the sky they were lit with; a stream writes `1 - 64 x reflectance`, which a leaf's soft edge (0 to 1) cannot be mistaken for
 (`visuals/streamMirror.ts`, a second draw of the same ribbons that touches alpha only), draws itself with no sky,
 and gets the whole reflection. Drawn by any other camera, or with the pass off, it keeps its own sky.
-`world/channels.ts` knows where the streams run, and nothing is planted in them.
+`world/channels.ts` knows where all water is, and nothing is planted in it (flora.md).
+
+The planar mirror (`visuals/waterReflect.ts`) has one plane a frame. It is that of the water under the eye, or the first
+ahead of it in the way it looks (`waterAhead`); then the nearest pond in reach; then the sea. Water at another height
+than the plane does not sample it (`uReflectLevel`): the picture would be of somewhere else. The levels `high` and
+`ultra` draw it; at `medium` and `low` water shows the sky only.
