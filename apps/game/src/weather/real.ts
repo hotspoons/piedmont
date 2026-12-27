@@ -4,7 +4,7 @@
 // after it, the forecast of the US National Weather Service, a week ahead. Between reports, before the first answer,
 // without a network, abroad and beyond the forecast it is the simulation: nothing here ever waits. The services see the
 // player's network address, so nothing is asked until this weather is chosen.
-import { airOf, readGrid, readStations, type Report } from './reports'
+import { airOf, looksHigh, readGrid, readStations, skyFrom, type Report } from './reports'
 import { join, readEcho, tilesFor, towers } from './radar'
 import { Simulated, REGION, type Place } from './simulated'
 import { mixAir, windAt, type Air, type Cell, type WeatherProvider } from './state'
@@ -15,6 +15,8 @@ const POINTS = 'https://api.weather.gov/points', ARCHIVE = 'https://mesonet.agro
 const FIELDS = 'tmpf,dwpf,drct,sknt,mslp,vsby,skyc1,skyc2,skyc3,skyc4,skyl1,skyl2,skyl3,skyl4,wxcodes'
 /** the archive answers one question at a time and turns away whoever asks quickly */
 const GAP = 5000
+/** metres: farther off than this, another station's sky is another sky */
+const SAME_SKY = 70_000
 /** a report stands for this long when none follows it */
 const STALE = 2.5 * HOUR
 /** radar pictures: how old one may be, and the first year they are kept */
@@ -37,6 +39,7 @@ export class Real implements WeatherProvider {
   status = 'asking'
   private about: Simulated
   private stations: string[] | null = null
+  private readonly off = new Map<string, number>()
   private grid = ''
   private readonly days = new Map<number, { asked: number; station: string; list: Report[] }>()
   private forecast: { asked: number; list: Report[] } | null = null
@@ -162,7 +165,7 @@ export class Real implements WeatherProvider {
     const s = await this.o.ask(observationStations, 'text')
     if (s.status !== 200) return false
     this.grid = forecastGridData
-    const ids = (JSON.parse(s.body) as { features: { properties: { stationIdentifier: string } }[] }).features.map((f) => f.properties.stationIdentifier)
+    const ids = (JSON.parse(s.body) as { features: { properties: { stationIdentifier: string; distance?: { value?: number } } }[] }).features.map((f) => { this.off.set(f.properties.stationIdentifier.replace(/^K(?=...$)/, ''), f.properties.distance?.value ?? 0); return f.properties.stationIdentifier })
     // the archive drops the K of the lower states; five and more letters are private stations, not airports
     this.stations = ids.filter((id) => /^[A-Z][A-Z0-9]{3}$/.test(id)).slice(0, 8).map((id) => (id[0] === 'K' ? id.slice(1) : id))
     return this.stations.length > 0
@@ -180,7 +183,10 @@ export class Real implements WeatherProvider {
     const station = this.stations!.find((s) => { const n = looked(all.get(s) ?? []).length; return n > 0 && n >= Math.min(20, most * 0.6) })
     if (!station) return false
     this.days.delete(day)
-    this.days.set(day, { asked, station, list: looked(all.get(station)!) })
+    const list = looked(all.get(station)!)
+    // and the nearest where somebody looks up, for what is above a machine's reach
+    const seer = looksHigh(list) ? undefined : this.stations!.find((s) => s !== station && (this.off.get(s) ?? 0) < SAME_SKY && looksHigh(all.get(s) ?? []))
+    this.days.set(day, { asked, station: seer ? `${station}, the high cloud from ${seer}` : station, list: seer ? skyFrom(list, all.get(seer)!) : list })
     if (this.days.size > 40) this.days.delete(this.days.keys().next().value!)
     return true
   }
