@@ -140,13 +140,19 @@ export class RustCore {
     }
   }
 
-  /** the clouds' noise as `noise.worker.ts` posts it; `way` as in noise.rs: 0 the port, 2 lanes of doubles, 4 lanes of floats */
+  /** the clouds' noise as `noise.worker.ts` posts it, without the block when `shapeN` is 0; `way` as in noise.rs: 0 the port, 2 lanes of doubles, 4 lanes of floats */
   noise(shapeN: number, detailN: number, fieldN: number, metres: number, way = 2) {
-    const job = this.x.pm_shape_new(shapeN)
-    this.x.pm_shape_slab(job, way, 0, shapeN)
-    const s = this.x.pm_shape_finish(job), d = this.x.pm_detail(detailN), f = this.x.pm_field(fieldN, metres), b = this.memory.buffer, dn = detailN ** 3 * 4, fn = fieldN ** 2 * 4
-    const out = { shape: new Uint8Array(b, s, shapeN ** 3 * 2).slice(), detail: new Uint8Array(b, d, dn).slice(), field: new Float32Array(b, f, fn).slice(), levels: new Float32Array(b, f + fn * 4, 65).slice() }
-    this.x.pm_shape_free(job); this.x.pm_free(d, dn); this.x.pm_free(f, (fn + 65) * 4)
+    const { x, memory } = this, dn = detailN ** 3 * 4, fn = fieldN ** 2 * 4
+    let shape = new Uint8Array(0)
+    if (shapeN) {
+      const job = x.pm_shape_new(shapeN)
+      x.pm_shape_slab(job, way, 0, shapeN)
+      shape = new Uint8Array(memory.buffer, x.pm_shape_finish(job), shapeN ** 3 * 2).slice()
+      x.pm_shape_free(job)
+    }
+    const d = x.pm_detail(detailN), f = x.pm_field(fieldN, metres), b = memory.buffer
+    const out = { shape, detail: new Uint8Array(b, d, dn).slice(), field: new Float32Array(b, f, fn).slice(), levels: new Float32Array(b, f + fn * 4, 65).slice() }
+    x.pm_free(d, dn); x.pm_free(f, (fn + 65) * 4)
     return out
   }
 

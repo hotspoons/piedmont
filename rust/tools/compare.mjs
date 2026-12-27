@@ -1,12 +1,12 @@
 // node rust/tools/compare.mjs <site>/web : TypeScript against wasm on a real map, on every fine tile and its roads.
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { twin } from './bundle.mjs'
-import { Core } from './core.mjs'
+import { load } from './core.mjs'
 
 const web = process.argv[2], real = { sin: Math.sin, cos: Math.cos, atan2: Math.atan2, pow: Math.pow }
-const core = await Core.load('simd'), m = JSON.parse(readFileSync(join(web, 'manifest.json'), 'utf8')), V = await twin()
+const core = await load('simd'), m = JSON.parse(readFileSync(join(web, 'manifest.json'), 'utf8')), V = await twin()
 const own = { sin: core.x.pm_sin, cos: core.x.pm_cos, atan2: core.x.pm_atan2, pow: core.x.pm_pow }
 // (the bundle takes hold of Math.pow as it loads)
 Object.assign(Math, own)
@@ -27,9 +27,9 @@ if (m.layers.pyramid) {
     Object.assign(Math, real)
     const eq = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
     for (const lanes of [0, 1]) {
-      const t = core.tile(pack, { anchor, level: [e.z, e.x, e.y], dem: e.dem, bare: e.bare, maxVerts: 14000, lanes })
-      if (!lanes) { decoded += eq(t.dem, h); same[0] += ['pos', 'uv', 'idx', 'norm'].every((k) => eq(ts[k], t[k])) }
-      else { for (let i = 0; i < ts.pos.length; i++) { const d = Math.abs(ts.pos[i] - t.pos[i]); if (d > most) most = d; same[1] += d === 0; floats++; const q = Math.abs(ts.norm[i] - t.norm[i]); if (q > mostNorm) mostNorm = q } }
+      const t = core.tile(pack, { anchor, level: [e.z, e.x, e.y], dem: e.dem, bare: e.bare, maxVerts: 14000, lanes: !!lanes })
+      if (!lanes) { decoded += eq(t.dem, h); same[0] += ['pos', 'uv', 'idx', 'norm'].every((k) => eq(ts[k], t.grid[k])) }
+      else { for (let i = 0; i < ts.pos.length; i++) { const d = Math.abs(ts.pos[i] - t.grid.pos[i]); if (d > most) most = d; same[1] += d === 0; floats++; const q = Math.abs(ts.norm[i] - t.grid.norm[i]); if (q > mostNorm) mostNorm = q } }
       t.free()
     }
     tiles++
@@ -38,14 +38,20 @@ if (m.layers.pyramid) {
 }
 
 // ---- traffic
+/** x, y, yaw and v of every car, out of the core's memory */
+const stateOf = (t, n) => {
+  const l = JSON.parse(t.layout), [b, at] = t.cars(), f = new Float64Array(b), o = new Float64Array(n * 4)
+  for (let i = 0; i < n; i++) ['x', 'y', 'yaw', 'v'].forEach((k, j) => { o[i * 4 + j] = f[(at + i * l.size + l[k]) >> 3] })
+  return o
+}
 const text = T.networkOf(m)
 for (const n of [200, 2000]) {
   Object.assign(Math, own)
   const run = T.traffic(text, 7, n, false), rs = core.traffic(text, 7, n)
   let k = 0, last = 0, bad = -1
   for (; k < 3000 && bad < 0; k++) {
-    run.step(); rs.step(1 / 30)
-    const s = rs.state()
+    run.step(); rs.op(0, 1 / 30, 1)
+    const s = stateOf(rs, n)
     for (let i = 0; i < run.cars.length; i++) { const c = run.cars[i]; if (c.x !== s[i * 4] || c.y !== s[i * 4 + 1] || c.yaw !== s[i * 4 + 2] || c.v !== s[i * 4 + 3]) { bad = k; break } }
     last = run.cars.filter((c) => !c.out && c.v > 1).length
   }
@@ -56,8 +62,8 @@ for (const n of [200, 2000]) {
   const a = V.traffic(text, 7, n, false), b = core.traffic(text, 7, n)
   let first = -1, metre = -1, far = 0
   for (let q = 0; q < 3000; q++) {
-    a.step(); b.step(1 / 30)
-    const s = b.state()
+    a.step(); b.op(0, 1 / 30, 1)
+    const s = stateOf(b, n)
     far = 0
     for (let i = 0; i < a.cars.length; i++) { const d = Math.hypot(a.cars[i].x - s[i * 4], a.cars[i].y - s[i * 4 + 1]); if (d > 0 && first < 0) first = q; if (d > 1) { if (metre < 0) metre = q; far++ } }
   }
