@@ -5,7 +5,9 @@
 // added there is here too. What is being written sits in the registry as the page's own draft, in front of whatever has
 // that name, which is what gives it its messages, its worked-out numbers and its picture. The game's own types can be
 // opened and copied; saving goes to the world or to the library.
+import type * as THREE from 'three'
 import { assetsvc } from '../../assets/assetsvc'
+import { modeState } from '../../game/modes/motion'
 import { SCHEMA, packVehicles, unpackVehicles } from '../../game/vehicles/check.mjs'
 import { carBody } from '../../game/vehicles/cars'
 import type { VehicleDef } from '../../game/vehicles/def'
@@ -35,6 +37,14 @@ const show = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 export interface VehicleTypesOpts { /** the world in hand, whose own vehicles can be written */ world: () => string | null }
+
+/** one of the game's own figures, as it is with somebody on it and nothing moving */
+function atRest(id: string): { root: THREE.Object3D; ready: Promise<void> } {
+  const f = figureFor(id), s = modeState({ x: 0, y: 0, z: 0 }, 0)
+  s.grounded = true
+  for (let i = 0; i < 20; i++) f.pose(s, 0.1, i / 10)
+  return { root: f.root, ready: Promise.resolve() }
+}
 
 function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; left: () => void } {
   const bar = el('div', 'bld-bar'), body = el('div', 'bld-scroll')
@@ -289,7 +299,7 @@ function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; lef
       i.click()
     }
     function picture(): void {
-      const v = VEHICLES.use(draft!.id), n = ++drawnFor, car = v.doc ? carBody(v) : null, drawn = car?.object ? { root: car.object, ready: car.ready } : v.row.figure && v.row.figure === v.def.model?.figure ? { root: figureFor(v.id).root, ready: Promise.resolve() } : drawVehicle(v)
+      const v = VEHICLES.use(draft!.id), n = ++drawnFor, car = v.doc ? carBody(v) : null, drawn = car?.object ? { root: car.object, ready: car.ready } : v.row.figure && v.row.figure === v.def.model?.figure ? atRest(v.id) : drawVehicle(v)
       void drawn.ready.then(() => { if (n === drawnFor) { view?.show(drawn.root); report() } })
     }
     changed(false)
