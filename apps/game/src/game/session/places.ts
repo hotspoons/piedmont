@@ -11,6 +11,7 @@ export const PLACE_KINDS = {
   rough: 'open ground a long way from any road',
   roof: 'on top of a building with a flat roof',
   air: 'above the ground, `up` metres',
+  water: 'open water a boat can lie and turn in, near a bank, facing away from it',
 } as const
 export type PlaceKind = keyof typeof PLACE_KINDS
 export const PLACE_KIND_IDS = Object.keys(PLACE_KINDS) as PlaceKind[]
@@ -19,7 +20,7 @@ export interface Place {
   kind: PlaceKind
   x: number
   y: number
-  /** the height of what is there: ground, roof, or for `air` the place itself */
+  /** the height of what is there: ground, roof, the water's surface, or for `air` the place itself */
   z: number
   /** degrees anticlockwise from east */
   yaw_deg: number
@@ -42,7 +43,7 @@ export interface PlaceWish {
   /** for `roof`: at least this high above the ground, and no higher than `below` */
   up?: number
   below?: number
-  /** for `open` and `rough`: m clear of buildings and water all round. 3 unless said; an aircraft wants more */
+  /** for `open` and `rough`: m clear of buildings and water all round. 3 unless said; an aircraft wants more. For `water`: m of water all round, 8 unless said */
   room?: number
   /** for `road`: only roads in a town (true) or out of one (false) */
   urban?: boolean
@@ -80,11 +81,15 @@ export interface PlacesHost {
   ground: (x: number, y: number) => number | null
   /** m from the nearest road's edge, below nothing on it */
   edge: (x: number, y: number) => number
+  /** the water's surface and how deep it is; null on dry land. Absent: there is none on this map */
+  water?: (x: number, y: number) => { z: number; depth: number } | null
   /** in a building, or in water */
   shut: (x: number, y: number, pad: number) => boolean
 }
 
 const BLOCK = 120
+/** the dry run's harbour: the blocks at the east end are water, with the streets on causeways between them */
+const harbour = (x: number, y: number): boolean => x > BLOCK * 5 && Math.max(Math.abs(x - (Math.floor(x / BLOCK) + 0.5) * BLOCK), Math.abs(y - (Math.floor(y / BLOCK) + 0.5) * BLOCK)) < 52
 /** the town a dry run has */
 export const TOWN: PlacesHost = {
   bounds: () => [-960, -960, 960, 960],
@@ -92,10 +97,11 @@ export const TOWN: PlacesHost = {
     const across = i % 2 === 0, off = (Math.floor(i / 2) - 8) * BLOCK
     return { name: `${across ? 'East' : 'North'} ${Math.floor(i / 2) + 1}`, length: 1920, half: 4, lanes: 2, urban: true, at: (s) => (across ? { x: s - 960, y: off, z: 0, dx: 1, dy: 0 } : { x: off, y: s - 960, z: 0, dx: 0, dy: 1 }) }
   }),
-  roofs: () => Array.from({ length: 256 }, (_, i) => ({ x: ((i % 16) - 7.5) * BLOCK, y: (Math.floor(i / 16) - 7.5) * BLOCK, z: 6 + (i % 5) * 6, up: 6 + (i % 5) * 6, yaw_deg: 0 })),
+  roofs: () => Array.from({ length: 256 }, (_, i) => ({ x: ((i % 16) - 7.5) * BLOCK, y: (Math.floor(i / 16) - 7.5) * BLOCK, z: 6 + (i % 5) * 6, up: 6 + (i % 5) * 6, yaw_deg: 0 })).filter((r) => !harbour(r.x, r.y)),
+  water: (x, y) => (harbour(x, y) ? { z: 0, depth: 3 } : null),
   ground: () => 0,
   edge: (x, y) => Math.min(Math.abs(x - Math.round(x / BLOCK) * BLOCK), Math.abs(y - Math.round(y / BLOCK) * BLOCK)) - 4,
-  shut: (x, y, pad) => Math.max(Math.abs(x - (Math.floor(x / BLOCK) + 0.5) * BLOCK), Math.abs(y - (Math.floor(y / BLOCK) + 0.5) * BLOCK)) < 12 + pad,
+  shut: (x, y, pad) => harbour(x, y) || Math.max(Math.abs(x - (Math.floor(x / BLOCK) + 0.5) * BLOCK), Math.abs(y - (Math.floor(y / BLOCK) + 0.5) * BLOCK)) < 12 + pad,
 }
 
 const fin = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
@@ -173,7 +179,7 @@ export class Places {
     // looking further beats having nothing: a small village has its one flat roof where it has it
     for (const wider of [1, 1.7, 1.8]) {
       max *= wider
-      const p = kind === 'road' || kind === 'roadside' ? this.byRoad(kind, w, fits) : kind === 'roof' ? this.roof(w, fits) : this.ground(kind, w, near, min, max, fits)
+      const p = kind === 'road' || kind === 'roadside' ? this.byRoad(kind, w, fits) : kind === 'roof' ? this.roof(w, fits) : kind === 'water' ? this.afloat(w, near, min, max, fits) : this.ground(kind, w, near, min, max, fits)
       if (p) return p
     }
     return null
@@ -230,6 +236,28 @@ export class Places {
       if (edge > far) { far = edge; best = p }
     }
     return far >= 12 ? best : null
+  }
+
+  /** open water with a bank within a short swim, the shallows behind the stern */
+  private afloat(w: PlaceWish, near: { x: number; y: number }, min: number, max: number, fits: (x: number, y: number) => boolean): Place | null {
+    const at = this.h.water
+    if (!at) return null
+    const [x0, y0, x1, y1] = this.h.bounds(), room = fin(w.room) ? Math.min(40, Math.max(2, w.room)) : 8
+    // water is a small part of most maps, so it is looked for more often than ground is
+    for (let i = 0; i < 500; i++) {
+      const a = this.rand() * Math.PI * 2, r = Math.sqrt(min * min + this.rand() * (max * max - min * min))
+      const x = near.x + Math.cos(a) * r, y = near.y + Math.sin(a) * r
+      if (x < x0 + 5 || x > x1 - 5 || y < y0 + 5 || y > y1 - 5 || !fits(x, y)) continue
+      const here = at(x, y)
+      if (!here || here.depth < 0.6) continue
+      const round = Array.from({ length: 12 }, (_, k) => (k * Math.PI) / 6)
+      if (!round.every((q) => (at(x + Math.cos(q) * room, y + Math.sin(q) * room)?.depth ?? 0) > 0.35)) continue
+      let bank: number | null = null
+      for (let d = room + 4; d <= room + 60 && bank === null; d += 6) bank = round.find((q) => !at(x + Math.cos(q) * d, y + Math.sin(q) * d)) ?? null
+      if (bank === null) continue
+      return { kind: 'water', x, y, z: here.z, yaw_deg: deg(-Math.cos(bank), -Math.sin(bank)), name: '' }
+    }
+    return null
   }
 
   /** a yard with walls all round is open ground nobody can get to: go downhill to the road, and see if a wall stops it */

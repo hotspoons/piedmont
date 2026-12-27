@@ -75,6 +75,42 @@ export function tube(rings: Ring[], skin: Skin): THREE.BufferGeometry {
   return finish(g, skin)
 }
 
+/** a hull's cross-section at x: points from the keel out and up, over the edge and down inside, as [out, up] */
+export interface Frame { x: number; at: [out: number, up: number][] }
+/**
+ * A hull: a skin over frames from stern to bow, the same on both sides, with a hard edge along every line of points
+ * (a chine, a gunwale) and smooth between them. Strip `i`, between points i and i+1, has `colours[i]`. `rim` is the
+ * point the sides end at: below it the stern is closed on the outside, above it on the inside.
+ */
+export function hull(frames: Frame[], colours: number[], rim: number): THREE.BufferGeometry {
+  const out: THREE.BufferGeometry[] = []
+  const skin = (pos: number[], idx: number[], colour: number) => {
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    g.setIndex(idx)
+    g.computeVertexNormals()
+    out.push(finish(g, { colour }))
+  }
+  for (const side of [1, -1]) for (let j = 0; j + 1 < frames[0].at.length; j++) {
+    const pos: number[] = [], idx: number[] = []
+    for (const f of frames) for (const [o, u] of [f.at[j], f.at[j + 1]]) pos.push(f.x, u, o * side)
+    for (let i = 0; i + 1 < frames.length; i++) {
+      const a = i * 2, b = a + 2, c = a + 1, d = a + 3
+      if (side > 0) idx.push(a, b, c, c, b, d)
+      else idx.push(a, c, b, c, d, b)
+    }
+    skin(pos, idx, colours[j])
+  }
+  const last = frames[0].at.length - 1
+  // the transom, seen from behind and from in the boat
+  for (const [f, from, to, back] of [[frames[0], 0, rim, true], [frames[0], rim, last, false]] as const) for (let j = from; j < to; j++) {
+    const [o0, u0] = f.at[j], [o1, u1] = f.at[j + 1], x = f.x + (back ? 0 : 0.005)
+    const up = u1 > u0
+    skin([x, u0, -o0, x, u0, o0, x, u1, -o1, x, u1, o1], (up === back) ? [0, 2, 1, 1, 2, 3] : [0, 1, 2, 1, 3, 2], colours[j])
+  }
+  return merge(out)
+}
+
 /** a limb: round, from here to there */
 export const limb = (a: [number, number, number], b: [number, number, number], ra: number, rb: number, colour: number, sides = 8): THREE.BufferGeometry =>
   tube([[...a, ra * 0.55], [a[0] + (b[0] - a[0]) * 0.08, a[1] + (b[1] - a[1]) * 0.08, a[2] + (b[2] - a[2]) * 0.08, ra], [a[0] + (b[0] - a[0]) * 0.92, a[1] + (b[1] - a[1]) * 0.92, a[2] + (b[2] - a[2]) * 0.92, rb], [...b, rb * 0.55]], { colour, sides })
@@ -132,6 +168,9 @@ export function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 let paint: THREE.MeshStandardMaterial | null = null
 let glass: THREE.MeshStandardMaterial | null = null
 let blur: THREE.MeshStandardMaterial | null = null
+let gel: THREE.MeshStandardMaterial | null = null
+/** the shine of a boat's hull */
+export const gelOf = () => (gel ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.02 }))
 /** one material for every model, the colours being in the vertices */
 export const paintOf = () => (paint ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04 }))
 export const glassOf = () => (glass ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: 0.4 }))

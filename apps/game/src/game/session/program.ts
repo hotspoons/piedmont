@@ -61,7 +61,7 @@ export type Hideable = keyof typeof HIDEABLE
  * one to it; `fly` is the free camera, which is nobody's body.
  */
 export const TRANSPORT = [
-  'fly', 'drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'skates', 'walk', 'walk-third',
+  'fly', 'drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'skates', 'jetski', 'motorboat', 'rowboat', 'kayak', 'walk', 'walk-third',
   'horse', 'deer', 'fox', 'bird', 'winged', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
 ] as const
 export type Transport = (typeof TRANSPORT)[number]

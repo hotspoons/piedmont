@@ -132,6 +132,7 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
   car: [],
   foot: ['sprint', 'jump', 'turnLeft', 'turnRight', ...FIGHT_ACTIONS],
   ground: ['sprint', 'jump'],
+  boat: ['sprint', 'jump'],
   rotor: AIR,
   wing: AIR,
   flap: AIR,

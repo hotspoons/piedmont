@@ -16,7 +16,8 @@ export interface Ground {
   groundAt: (x: number, z: number) => number | null
   physGroundAt: (x: number, z: number) => number | null
   edgeDistance: (x: number, z: number) => number
-  waterAt: (x: number, z: number) => { y: number; depth: number } | null
+  waterAt: (x: number, z: number) => { y: number; depth: number; under?: boolean } | null
+  waveAt?: (x: number, z: number) => number
 }
 
 const DOWN = { x: 0, y: -1, z: 0 }
@@ -88,9 +89,11 @@ export class PhysicsAround implements Around {
     return Number.isFinite(d) ? Math.max(0, Math.min(1, d - 0.4)) : 1
   }
 
-  water(x: number, z: number): { y: number; depth: number } | null {
+  water(x: number, z: number): { y: number; depth: number; under?: boolean } | null {
     return this.ground()?.waterAt(x, z) ?? null
   }
+  // an arrow: boat.ts takes it off and calls it by itself
+  readonly wave = (x: number, z: number): number => this.ground()?.waveAt?.(x, z) ?? 0
 
   /**
    * The body the rest of the world meets: a kinematic capsule carried along with the player, so a

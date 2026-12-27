@@ -338,7 +338,7 @@ export class GameInput {
     const out: Intent = { ...STILL, side: axis('steerRight', 'steerLeft'), boost: on('sprint'), jump: on('jump') }
     if (own.includes('turnLeft')) out.turn = axis('turnRight', 'turnLeft')
     if (scheme === 'foot') out.fwd = clamp1(keys + stickY)
-    else if (scheme === 'ground') out.fwd = clamp1(keys + pedals)
+    else if (scheme === 'ground' || scheme === 'boat') out.fwd = clamp1(keys + pedals)
     else {
       const nose = axis('noseUp', 'noseDown')
       out.strafe = axis('rollRight', 'rollLeft')

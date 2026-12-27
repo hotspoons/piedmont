@@ -6,6 +6,7 @@
 // sat down.
 import * as THREE from 'three'
 import { ANIMALS } from './animals'
+import { BOATS } from './boats'
 import { clamp } from './motion'
 import { HELMET, JACKET, Person, TAU, lerp, seat, type Figure } from './person'
 import { ROLLERS } from './rollers'
@@ -274,4 +275,4 @@ const ufo = (): Figure => {
   return { root, pose: (_s, dt) => { lamps.rotation.y += dt * 1.4 }, inside: (on) => { hull.visible = dome.visible = lamps.visible = !on } }
 }
 
-export const FIGURES: Record<string, () => Figure> = { person, motorcycle, helicopter, plane, jet, ornithopter, drone, ufo, ...ROLLERS, ...ANIMALS }
+export const FIGURES: Record<string, () => Figure> = { person, motorcycle, helicopter, plane, jet, ornithopter, drone, ufo, ...ROLLERS, ...BOATS, ...ANIMALS }
