@@ -1,0 +1,417 @@
+{
+  "version": 1,
+  "groups": {
+    "who": "What it is",
+    "size": "Size and weight",
+    "movement": "How it moves",
+    "seen": "What it looks like",
+    "seat": "Getting in, the view and the controls",
+    "heard": "Sounds",
+    "arms": "Weapons and damage",
+    "found": "Where it is found"
+  },
+  "fields": {
+    "vehicle": { "type": "integer", "group": "who", "min": 1, "max": 1, "required": true, "example": 1, "says": "The version of this format. Always 1 for now." },
+    "id": { "type": "id", "group": "who", "required": true, "example": "my-buggy", "says": "Its name in code and files: small letters, digits and dashes. No two vehicles of a world may share one." },
+    "extends": { "type": "id", "group": "who", "example": "atv", "says": "Another vehicle to start from. Everything you do not say yourself is taken from it, except its id, name, note, place in the order and where it is found." },
+    "name": { "type": "text", "group": "who", "max": 60, "required": true, "example": "My buggy", "says": "What people see." },
+    "note": { "type": "text", "group": "who", "max": 160, "default": "", "example": "light, loud and hard to turn over", "says": "One line about it, shown as you get in and in lists." },
+    "class": { "type": "choice", "group": "who", "options": ["car", "truck", "bike", "board", "boat", "plane", "helicopter", "craft", "person", "animal"], "says": "What sort of thing it is, for sorting lists. Without it, the movement model's usual one." },
+    "order": { "type": "number", "group": "who", "min": -10000, "max": 10000, "default": 1000, "says": "Its place in lists and in Tab's round: small numbers come first." },
+    "tab": { "type": "flag", "group": "who", "default": true, "says": "Tab goes through it. When false it is still in the menu and can be put into the world." },
+    "abstract": { "type": "flag", "group": "who", "default": false, "says": "Only there for others to extend; it cannot be driven itself." },
+    "by": { "type": "text", "group": "who", "max": 120, "says": "Who made it." },
+    "licence": { "type": "text", "group": "who", "max": 120, "says": "What others may do with it, for a vehicle you share." },
+
+    "mass": { "type": "number", "group": "size", "unit": "kg", "min": 0.05, "max": 500000, "example": 420, "says": "What it weighs, with its driver. Heavy things push light ones away." },
+    "size": {
+      "type": "object", "group": "size", "says": "How big it is. The model is fitted to the length, and this box is what is solid when it stands empty.",
+      "fields": {
+        "length": { "type": "number", "unit": "m", "min": 0.1, "max": 80, "says": "Nose to tail." },
+        "width": { "type": "number", "unit": "m", "min": 0.05, "max": 40, "says": "Side to side." },
+        "height": { "type": "number", "unit": "m", "min": 0.05, "max": 30, "says": "Ground to roof." }
+      }
+    },
+    "body": {
+      "type": "object", "group": "size", "says": "The upright capsule that meets walls and kerbs while it is ridden (not for the car model, which has a real body). Left out, it is worked out from the size.",
+      "fields": {
+        "radius": { "type": "number", "unit": "m", "min": 0.05, "max": 20, "says": "Half its thickness." },
+        "height": { "type": "number", "unit": "m", "min": 0.05, "max": 40, "says": "Its height, at least twice the radius." },
+        "step": { "type": "number", "unit": "m", "min": 0, "max": 3, "says": "How high a kerb it climbs without stopping." }
+      }
+    },
+
+    "movement": { "type": "movement", "group": "movement", "required": true, "says": "The movement model, by name, and its numbers. Every model has defaults for all of them." },
+
+    "model": {
+      "type": "object", "group": "seen", "says": "What is drawn. Give one of `figure`, `loft`, `parts` or `gltf`. With none, a plain body with wheels is made from the size.",
+      "oneOf": ["figure", "loft", "parts", "gltf"],
+      "fields": {
+        "figure": { "type": "text", "max": 40, "example": "motorcycle", "says": "One of the engine's own moving models, by name: motorcycle, atv, bicycle, tricycle, scooter, skateboard, skates, jetski, motorboat, rowboat, kayak, helicopter, plane, jet, ornithopter, drone, ufo, horse, deer, fox, bird, winged, person." },
+        "loft": { "type": "choice", "options": ["coupe", "sedan", "suv", "hero"], "says": "One of the street's car bodies, in your paint. For the car model." },
+        "parts": { "type": "parts", "max": 400, "says": "A model made of simple shapes, written here. See Drawing one from shapes." },
+        "gltf": { "type": "text", "max": 6000000, "example": "asset:my-buggy", "says": "A glTF model: `asset:<id>` for one in the asset library, or the .glb file itself as a `data:` address, which the editor writes when you drop a file in. Never a web address." },
+        "turn": { "type": "number", "unit": "°", "min": -360, "max": 360, "says": "Turns a glTF model about its upright axis, for one whose nose does not point along +x." },
+        "nodes": {
+          "type": "object", "says": "Which nodes of a glTF model are what. Left out, they are found by their usual names. What is not there is told to you and stands still; the vehicle drives all the same.",
+          "fields": {
+            "wheels": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 24, "says": "Every wheel. They roll." },
+            "steered": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 24, "says": "The wheels, forks or rudders that turn with the steering." },
+            "steering": { "type": "text", "max": 80, "says": "The steering wheel or the bars." },
+            "rotors": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 24, "says": "What spins about its own upright axis with the engine." },
+            "props": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 24, "says": "What spins about the length axis with the engine." },
+            "glass": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 24, "says": "Windows, by node or by material." },
+            "paint": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 24, "says": "What takes the paint, by node or by material." },
+            "seat": { "type": "text", "max": 80, "says": "Where the driver sits: an empty node at the hips." },
+            "lamps": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 24, "says": "Empty nodes at the headlamps." },
+            "tails": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 24, "says": "Empty nodes at the tail lamps." }
+          }
+        },
+        "mesh": { "type": "choice", "options": ["finished", "raw"], "says": "Which file of a library asset is drawn: the finished one, or the raw one with many more triangles." }
+      }
+    },
+    "paints": { "type": "list", "group": "seen", "of": { "type": "colour" }, "max": 32, "example": ["#c0392b", "#f4f4f0"], "says": "The colours it comes in. The first is the one you get; those standing about the world take any of them." },
+    "finish": {
+      "type": "object", "group": "seen", "says": "What the paint is made of.",
+      "fields": {
+        "roughness": { "type": "number", "min": 0, "max": 1, "says": "0 is a mirror, 1 is flat." },
+        "metalness": { "type": "number", "min": 0, "max": 1, "says": "0 is plastic, 1 is chrome." },
+        "reflect": { "type": "number", "min": 0, "max": 10, "says": "How strongly the surroundings show in it." },
+        "shine": { "type": "number", "min": 0, "max": 10, "says": "How strong the clear coat is." },
+        "chrome": { "type": "flag", "says": "Polished metal all over." }
+      }
+    },
+    "icon": { "type": "text", "group": "seen", "max": 40, "example": "m-atv", "says": "Its picture in the dashboard and in lists, one of the game's own: m-car, m-atv, m-motorcycle, m-bicycle, m-tricycle, m-scooter, m-skateboard, m-skates, m-motorboat, m-sail, m-canoe, m-helicopter, m-drone, m-plane, m-jet, m-ornithopter, m-ufo, m-horse, m-deer, m-fox, m-bird, m-winged, m-walk. Without it, the picture that suits how it moves." },
+    "lamps": {
+      "type": "object", "group": "seen", "says": "Its lights. Places are metres forward, up, and out to each side from the middle on the ground. Without this it has none, but a car always has.",
+      "fields": {
+        "head": { "type": "vector", "length": 3, "unit": "m", "says": "The headlamps." },
+        "tail": { "type": "vector", "length": 3, "unit": "m", "says": "The tail lamps." },
+        "power": { "type": "number", "min": 0, "max": 4, "says": "How bright, against a car's 1." },
+        "noRed": { "type": "flag", "says": "No red light behind: a boat has none." },
+        "headCount": { "type": "integer", "min": 0, "max": 6, "says": "How many across the front, for the car model." },
+        "tailCount": { "type": "integer", "min": 0, "max": 6, "says": "How many across the back, for the car model." }
+      }
+    },
+
+    "enter": { "type": "text", "group": "seat", "max": 24, "example": "Get in", "says": "What the prompt says to somebody beside it: Get in, Get on, Mount. Without it nobody can get out of it or into it: it is the player's own body." },
+    "person": { "type": "flag", "group": "seat", "default": false, "says": "It is somebody on foot, who can get into the others." },
+    "seats": {
+      "type": "list", "group": "seat", "max": 80, "says": "Where people sit. The first is the driver's: with a model of your own, the engine draws the driver there.",
+      "of": {
+        "type": "object",
+        "fields": {
+          "at": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "The seat itself, under the hips: forward, up, right." },
+          "pose": { "type": "choice", "options": ["sit", "astride", "stand", "hidden"], "default": "sit", "says": "How they are on it. Hidden draws nobody, for a closed cabin." }
+        }
+      }
+    },
+    "camera": {
+      "type": "object", "group": "seat", "says": "The view. Left out, it is worked out from the size.",
+      "fields": {
+        "back": { "type": "number", "unit": "m", "min": 0.3, "max": 200, "says": "How far behind." },
+        "up": { "type": "number", "unit": "m", "min": -10, "max": 80, "says": "How far above what it looks at." },
+        "look": { "type": "number", "unit": "m", "min": -5, "max": 40, "says": "The height it looks at." },
+        "eye": { "type": "vector", "length": 2, "unit": "m", "says": "The eye for the view from inside: forward and up." },
+        "first": { "type": "flag", "says": "Opens in the view from inside." }
+      }
+    },
+    "controls": { "type": "choice", "group": "seat", "options": ["car", "ground", "foot", "boat", "rotor", "wing", "flap"], "says": "Which set of keys drives it. Without it, the usual one for how it moves." },
+    "hud": { "type": "list", "group": "seat", "of": { "type": "choice", "options": ["speed", "gear", "rpm", "heading", "road", "elevation"] }, "max": 6, "says": "Which instruments the dashboard shows. Without it, all that it has." },
+
+    "sounds": {
+      "type": "object", "group": "heard", "says": "What it sounds like.",
+      "fields": {
+        "engine": { "type": "text", "max": 120, "example": "engines/atg-video-1/05_honda_vtec.mr", "says": "The engine, one of the simulator's. For the car model; the editor has the list." },
+        "gain": { "type": "number", "min": 0, "max": 4, "says": "How loud the engine is." },
+        "lowpass_hz": { "type": "number", "unit": "Hz", "min": 100, "max": 22000, "says": "What is cut off above: lower is duller." },
+        "cabin_mix": { "type": "number", "min": 0, "max": 1, "says": "How much of it is heard inside." },
+        "hum": { "type": "number", "unit": "Hz", "min": 5, "max": 400, "says": "The note of a boat's engine at idle. Without it a boat is quiet." },
+        "roar": {
+          "type": "object", "says": "A jet's noise.",
+          "fields": {
+            "body": { "type": "number", "unit": "Hz", "min": 20, "max": 8000, "says": "The pitch of the roar." },
+            "burner": { "type": "number", "unit": "Hz", "min": 5, "max": 2000, "says": "The pitch of the crackle on the burner." }
+          }
+        },
+        "slots": { "type": "clips", "says": "Its own crashes, squeals and guns in place of the usual ones, by the name of the sound." },
+        "horn": { "type": "text", "max": 200, "unused": true, "says": "The clip of its horn. Kept with the vehicle; the game has no horn to sound yet." }
+      }
+    },
+
+    "mounts": {
+      "type": "list", "group": "arms", "max": 16, "says": "Weapons bolted to a car, each at a named place.",
+      "of": {
+        "type": "object",
+        "fields": {
+          "weapon": { "type": "text", "max": 64, "required": true, "says": "A weapon of the library, by id." },
+          "at": { "type": "choice", "options": ["nose", "bonnet", "roof", "boot", "tail", "left", "right", "underbody"], "required": true, "says": "Where it is." },
+          "yaw_deg": { "type": "number", "unit": "°", "min": -180, "max": 180, "says": "Which way it points, clockwise from straight ahead." }
+        }
+      }
+    },
+    "turret": {
+      "type": "object", "group": "arms", "says": "How far a car's mounted weapons turn after the view.",
+      "fields": {
+        "gun_yaw_deg": { "type": "number", "unit": "°", "min": 0, "max": 180, "says": "Guns, across." },
+        "gun_pitch_deg": { "type": "number", "unit": "°", "min": 0, "max": 180, "says": "Guns, up and down." },
+        "missile_yaw_deg": { "type": "number", "unit": "°", "min": 0, "max": 180, "says": "Missiles, across." },
+        "missile_pitch_deg": { "type": "number", "unit": "°", "min": 0, "max": 180, "says": "Missiles, up and down." }
+      }
+    },
+    "guns": {
+      "type": "object", "group": "arms", "says": "The guns of something that flies.",
+      "fields": {
+        "at": { "type": "list", "of": { "type": "vector", "length": 3, "unit": "m" }, "max": 16, "required": true, "says": "The muzzles: forward, up, right." },
+        "cone": { "type": "number", "unit": "rad", "min": 0, "max": 3.2, "default": 0.2, "says": "How far off the nose they follow the view." },
+        "hung": { "type": "flag", "says": "They hang outside and are drawn." }
+      }
+    },
+    "damage": {
+      "type": "object", "group": "arms", "says": "What a crash does to it.",
+      "fields": { "dents": { "type": "flag", "default": true, "says": "Its body dents. For the car model." } }
+    },
+
+    "places": {
+      "type": "object", "group": "found", "says": "Where the world puts it by itself. Never inherited: a copy of a boat does not double the boats.",
+      "fields": {
+        "traffic": { "type": "number", "min": 0, "max": 1000, "default": 0, "says": "Its share of the traffic, where the everyday cars together are 100. For the car model." },
+        "parked": { "type": "number", "min": 0, "max": 1000, "default": 0, "says": "Its share of the cars parked at the kerb and in lots, where the everyday cars together are 100. For what goes on the ground." },
+        "moored": { "type": "number", "min": 0, "max": 1000, "default": 0, "says": "Its share of the boats at the shores. The built-in boats together are 7." }
+      }
+    }
+  },
+  "notInherited": ["vehicle", "id", "name", "note", "order", "tab", "abstract", "by", "licence", "places"],
+  "models": {
+    "car": {
+      "says": "Four wheels on springs with a real body in the physics world: it slides, jumps, rolls over and dents. For cars, vans, trucks and buses.",
+      "medium": "ground", "class": "car", "controls": "car",
+      "defaults": { "mass": 1500, "size": { "length": 4.5, "width": 1.82, "height": 1.48 }, "enter": "Get in", "sounds": { "engine": "engines/atg-video-1/05_honda_vtec.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 } },
+      "fields": {
+        "drive": { "type": "choice", "options": ["rwd", "fwd", "awd"], "default": "fwd", "says": "Which wheels the engine turns: rear, front or all." },
+        "wheelbase": { "type": "number", "unit": "m", "min": 0.3, "max": 12, "says": "Front axle to rear axle. Left out: six tenths of the length." },
+        "track": { "type": "number", "unit": "m", "min": 0.1, "max": 4, "says": "Left wheel to right wheel. Left out: 86 % of the width." },
+        "wheelRadius": { "type": "number", "unit": "m", "min": 0.05, "max": 1.5, "default": 0.33, "says": "Half the height of a wheel with its tyre." },
+        "cgHeight": { "type": "number", "unit": "m", "min": 0.05, "max": 4, "says": "How high the weight sits above the road. High and narrow falls over. Left out: 39 % of the height." },
+        "rideHeight": { "type": "number", "unit": "m", "min": 0, "max": 2, "says": "The gap under the body. Left out: 0.16." },
+        "weightFront": { "type": "number", "min": 0.2, "max": 0.8, "says": "The share of the weight on the front wheels. Left out: a half." },
+        "tyreFront_mm": { "type": "number", "unit": "mm", "min": 40, "max": 800, "says": "Width of the front tyres. Wider holds better. Left out: 225." },
+        "tyreRear_mm": { "type": "number", "unit": "mm", "min": 40, "max": 800, "says": "Width of the rear tyres." },
+        "steer_deg": { "type": "number", "unit": "°", "min": 1, "max": 80, "default": 34, "says": "How far the front wheels turn." },
+        "nose": { "type": "choice", "options": ["auto", "keep", "flip"], "says": "Which end of a glTF model is the front, when the guess is wrong." },
+        "engine": {
+          "type": "object", "says": "The engine and the gearbox, as a spec sheet gives them.",
+          "fields": {
+            "power_kw": { "type": "number", "unit": "kW", "min": 0.1, "max": 20000, "default": 110, "says": "Power. A horsepower is 0.75 kW." },
+            "torque_nm": { "type": "number", "unit": "N·m", "min": 1, "max": 100000, "says": "Torque. Left out, it is worked out from the power." },
+            "redline_rpm": { "type": "number", "unit": "rpm", "min": 200, "max": 30000, "default": 6200, "says": "The most it turns." },
+            "idle_rpm": { "type": "number", "unit": "rpm", "min": 50, "max": 10000, "default": 750, "says": "How it turns standing." },
+            "gears": { "type": "list", "of": { "type": "number", "min": 0.05, "max": 40 }, "min": 1, "max": 16, "default": [3.55, 1.95, 1.3, 0.95, 0.74], "says": "The gears, first to top, each smaller than the one before." },
+            "final_drive": { "type": "number", "min": 1.5, "max": 12, "default": 4.05, "says": "The gear at the axle. Bigger pulls harder and tops out sooner." },
+            "brake_torque_nm": { "type": "number", "unit": "N·m", "min": 1, "max": 400000, "default": 1900, "says": "How hard it brakes." },
+            "brake_bias": { "type": "number", "min": 0, "max": 1, "default": 0.65, "says": "The share of the braking at the front." }
+          }
+        },
+        "handling": {
+          "type": "object", "says": "How the game makes it feel.",
+          "fields": {
+            "base": { "type": "choice", "options": ["street", "stunts", "taxi", "rush", "sim"], "default": "street", "says": "The handling to start from." },
+            "blendWith": { "type": "choice", "options": ["street", "stunts", "taxi", "rush", "sim"], "says": "A second one to mix in." },
+            "blend": { "type": "number", "min": 0, "max": 1, "says": "How much of the second." },
+            "overrides": { "type": "numbers", "keys": "handling", "default": {}, "says": "Single numbers of the handling: grip, springs (suspensionStiffness, suspensionTravel, suspensionRest), roll bars, drag, downforce and the rest." }
+          }
+        }
+      }
+    },
+    "wheels": {
+      "says": "Anything light that rolls: motorcycles, bicycles, three-wheelers, boards. It leans, coasts and hops, and cannot fall over.",
+      "medium": "ground", "class": "bike", "controls": "ground",
+      "defaults": { "mass": 250, "size": { "length": 2, "width": 0.7, "height": 1.1 }, "enter": "Get on" },
+      "fields": {
+        "top": { "type": "number", "unit": "m/s", "min": 0.1, "max": 150, "default": 27, "says": "Top speed with the sprint key held. 10 m/s is 36 km/h or 22 mph." },
+        "cruise": { "type": "number", "unit": "m/s", "min": 0.1, "max": 150, "default": 18, "says": "Top speed without it." },
+        "accel": { "type": "number", "unit": "m/s²", "min": 0.05, "max": 60, "default": 6, "says": "How hard it pulls away." },
+        "brake": { "type": "number", "unit": "m/s²", "min": 0.05, "max": 60, "default": 9, "says": "How hard it brakes." },
+        "roll": { "type": "number", "unit": "m/s²", "min": 0, "max": 10, "default": 0.3, "says": "What rolling takes away. Low coasts for ever." },
+        "reverse": { "type": "number", "unit": "m/s", "min": 0, "max": 50, "default": 2, "says": "How fast it goes backwards." },
+        "base": { "type": "number", "unit": "m", "min": 0.05, "max": 12, "says": "Front axle to rear axle. Long turns wide. Left out: two thirds of the length." },
+        "steer": { "type": "number", "unit": "rad", "min": 0.01, "max": 1.4, "default": 0.6, "says": "How far the front turns. 0.6 is 34°." },
+        "grip": { "type": "number", "unit": "m/s²", "min": 0.1, "max": 60, "default": 8.5, "says": "What the tyres hold in a bend." },
+        "soft": { "type": "number", "min": 0, "max": 1, "default": 0.6, "says": "What is left of it off the road. 1 does not care." },
+        "lean": { "type": "number", "min": -1, "max": 1, "default": 1, "says": "1 leans into a bend like a motorcycle, 0 stays flat, less than 0 rolls out of it." },
+        "hop": { "type": "number", "unit": "m/s", "min": 0, "max": 30, "default": 0, "says": "How hard it jumps. 0 cannot, and the key is a brake." },
+        "wheel": { "type": "number", "unit": "m", "min": 0.01, "max": 3, "default": 0.31, "says": "The radius of a wheel." }
+      }
+    },
+    "legs": {
+      "says": "Walks, runs, jumps and swims, on two legs or four.",
+      "medium": "ground", "class": "animal", "controls": "foot",
+      "defaults": { "mass": 80, "size": { "length": 0.6, "width": 0.6, "height": 1.8 } },
+      "fields": {
+        "walk": { "type": "number", "unit": "m/s", "min": 0.05, "max": 60, "default": 2.2, "says": "An easy pace." },
+        "run": { "type": "number", "unit": "m/s", "min": 0.05, "max": 120, "default": 6.4, "says": "Flat out." },
+        "accel": { "type": "number", "unit": "m/s²", "min": 0.1, "max": 200, "default": 14, "says": "Getting up to speed and stopping." },
+        "turn": { "type": "number", "unit": "rad/s", "min": 0.1, "max": 40, "default": 10, "says": "How fast it comes round." },
+        "jump": { "type": "number", "unit": "m/s", "min": 0, "max": 60, "default": 3.6, "says": "How hard it jumps." },
+        "stride": { "type": "vector", "length": 2, "unit": "m", "default": [1.5, 2.9], "says": "The ground one full stride covers, walking and running." },
+        "base": { "type": "number", "unit": "m", "min": 0.05, "max": 10, "says": "Four legs: between the fore feet and the hind. Left out, two legs." }
+      }
+    },
+    "boat": {
+      "says": "Floats on the drawn water and rides its waves. Engine, paddle or oars.",
+      "medium": "water", "class": "boat", "controls": "boat",
+      "defaults": { "mass": 600, "size": { "length": 4, "width": 1.6, "height": 1 }, "enter": "Get in" },
+      "fields": {
+        "length": { "type": "number", "unit": "m", "min": 0.3, "max": 80, "says": "Of the hull in the water. Left out: the size's." },
+        "beam": { "type": "number", "unit": "m", "min": 0.1, "max": 30, "says": "Its width. Left out: the size's." },
+        "draft": { "type": "number", "unit": "m", "min": 0.02, "max": 5, "default": 0.25, "says": "How deep it lies. It runs aground in less." },
+        "top": { "type": "number", "unit": "m/s", "min": 0.1, "max": 100, "default": 18, "says": "Top speed with the sprint key held." },
+        "cruise": { "type": "number", "unit": "m/s", "min": 0.1, "max": 100, "default": 11, "says": "Top speed without it." },
+        "reverse": { "type": "number", "unit": "m/s", "min": 0, "max": 30, "default": 3, "says": "Backwards." },
+        "accel": { "type": "number", "unit": "m/s²", "min": 0.05, "max": 60, "default": 4, "says": "How hard it is pushed." },
+        "brake": { "type": "number", "unit": "m/s²", "min": 0.05, "max": 60, "default": 3.5, "says": "Against the way it goes." },
+        "drag": { "type": "number", "unit": "1/s", "min": 0, "max": 5, "default": 0.18, "says": "What the water takes with the throttle shut." },
+        "keel": { "type": "number", "unit": "1/s", "min": 0, "max": 20, "default": 1.7, "says": "How fast the keel stops it sliding sideways. Low slides." },
+        "turn": { "type": "number", "unit": "rad/s", "min": 0.01, "max": 10, "default": 1.1, "says": "How fast it comes round." },
+        "grip": { "type": "number", "unit": "m/s²", "min": 0.1, "max": 60, "default": 6, "says": "How hard a turn it stands." },
+        "helm": { "type": "number", "unit": "rad", "min": 0.05, "max": 1.5, "default": 0.55, "says": "How far the wheel or the bars go over." },
+        "lean": { "type": "number", "min": 0, "max": 1, "default": 0.4, "says": "1 leans into a turn, 0 stays flat." },
+        "plane": { "type": "number", "unit": "m/s", "min": 0.5, "max": 60, "default": 7, "says": "The speed it gets up on top of the water at." },
+        "lift": { "type": "number", "unit": "m", "min": 0, "max": 3, "default": 0.15, "says": "How far that lifts it. 0 never does." },
+        "bow": { "type": "number", "unit": "rad", "min": 0, "max": 1, "default": 0.12, "says": "How high the bow comes on the way." },
+        "strokes": { "type": "number", "unit": "1/s", "min": 0.05, "max": 5, "says": "Paddled: strokes a second. Left out, it has an engine." },
+        "oars": { "type": "flag", "says": "Both oars pull together." }
+      }
+    },
+    "wing": {
+      "says": "An aeroplane: it needs speed to fly, stalls without it, and turns by banking.",
+      "medium": "air", "class": "plane", "controls": "wing", "flight": "wing",
+      "defaults": { "mass": 1100, "size": { "length": 5.2, "width": 2.4, "height": 1.9 }, "enter": "Get in" },
+      "fields": {
+        "thrustN": { "type": "number", "unit": "N", "min": 0.1, "max": 5000000, "default": 6200, "says": "The push of the engine. Six newtons a kilogram climbs well." },
+        "rate": { "$": "rate", "default": { "pitch": 1.1, "roll": 2, "yaw": 0.7 } },
+        "drag": { "type": "number", "min": 0, "max": 1000, "default": 1.6, "says": "What the air holds back: newtons at 1 m/s. The top speed is √(thrust ÷ drag)." },
+        "lift": { "type": "number", "min": 0, "max": 100000, "default": 46, "says": "What the wings carry. Twice as heavy wants twice as much." },
+        "stallMs": { "type": "number", "unit": "m/s", "min": 0, "max": 300, "default": 26, "says": "Slower than this it falls." },
+        "damping": { "$": "damping", "default": 1.1 },
+        "clearance": { "$": "clearance", "default": 1.2 },
+        "bank": { "type": "number", "unit": "rad", "min": 0, "max": 1.5, "default": 1, "says": "How far it leans in a turn." },
+        "climb": { "type": "number", "unit": "rad", "min": 0, "max": 1.5, "default": 0.45, "says": "How steeply it climbs." },
+        "height": { "$": "height", "default": 90 },
+        "start": { "type": "number", "unit": "m/s", "min": 0, "max": 1000, "says": "Its speed when you are given it in the air. Left out: half as much again as it stalls at." },
+        "spool": { "type": "number", "unit": "1/s", "min": 0.01, "max": 20, "says": "How fast the throttle goes from shut to open. Left out: 0.45." },
+        "turnG": { "type": "number", "unit": "g", "min": 1, "max": 30, "says": "How hard it turns with the stick right over." },
+        "stunts": {
+          "type": "object", "says": "It rolls right round and loops. Left out, it does not.",
+          "fields": {
+            "roll": { "type": "number", "unit": "rad/s", "min": 0.1, "max": 20, "default": 2.6, "required": true, "says": "How fast it rolls." },
+            "pitch": { "type": "number", "unit": "rad/s", "min": 0.1, "max": 20, "default": 1.7, "required": true, "says": "How fast the nose comes round." },
+            "pull": { "type": "number", "min": 0.1, "max": 20, "default": 3, "required": true, "says": "Times the lift it has while it does." }
+          }
+        },
+        "thins": {
+          "type": "object", "says": "The air holds it back less the higher it is.",
+          "fields": {
+            "scale": { "type": "number", "unit": "m", "min": 100, "max": 100000, "default": 9000, "required": true, "says": "The height at which about a third is left." },
+            "least": { "type": "number", "min": 0.01, "max": 1, "default": 0.6, "required": true, "says": "The least there ever is." }
+          }
+        },
+        "rise": { "$": "rise", "default": 0 }
+      }
+    },
+    "flap": {
+      "says": "Flapping wings: lift comes in beats and it glides between them.",
+      "medium": "air", "class": "craft", "controls": "flap", "flight": "flap",
+      "defaults": { "mass": 100, "size": { "length": 3.2, "width": 1.6, "height": 1.6 }, "enter": "Get on" },
+      "fields": {
+        "thrustN": { "type": "number", "unit": "N", "min": 0.1, "max": 5000000, "default": 2600, "says": "The push of a beat. Twenty-six newtons a kilogram is a strong bird." },
+        "rate": { "$": "rate", "default": { "pitch": 1.6, "roll": 1.8, "yaw": 0.9 } },
+        "drag": { "type": "number", "min": 0, "max": 1000, "default": 1.1, "says": "What the air holds back: newtons at 1 m/s." },
+        "lift": { "type": "number", "min": 0, "max": 100000, "default": 34, "says": "What the wings carry." },
+        "stallMs": { "type": "number", "unit": "m/s", "min": 0, "max": 300, "default": 7, "says": "Slower than this it falls." },
+        "damping": { "$": "damping", "default": 2.2 },
+        "clearance": { "$": "clearance", "default": 0.5 },
+        "bank": { "type": "number", "unit": "rad", "min": 0, "max": 1.5, "default": 0.8, "says": "How far it leans in a turn." },
+        "climb": { "type": "number", "unit": "rad", "min": 0, "max": 1.5, "default": 0.7, "says": "How steeply it climbs." },
+        "rise": { "$": "rise", "default": 5 },
+        "height": { "$": "height", "default": 25 },
+        "legs": { "type": "legs", "says": "It has feet as well: the numbers of the `legs` model. It walks where it lands and jumps into the air." }
+      }
+    },
+    "rotor": {
+      "says": "A helicopter: it hovers, and goes where it is tilted.",
+      "medium": "air", "class": "helicopter", "controls": "rotor", "flight": "rotor", "hovers": true,
+      "defaults": { "mass": 620, "size": { "length": 3.8, "width": 2.1, "height": 2.3 }, "enter": "Get in" },
+      "fields": {
+        "thrustN": { "type": "number", "unit": "N", "min": 0.1, "max": 5000000, "default": 9000, "says": "The most the rotor lifts. It must be more than 9.81 times the mass; half as much again flies well." },
+        "rate": { "$": "rate", "default": { "pitch": 1.1, "roll": 1.6, "yaw": 1.5 } },
+        "drag": { "type": "number", "min": 0, "max": 1000, "default": 1.3, "says": "What the air holds back: newtons at 1 m/s." },
+        "damping": { "$": "damping", "default": 1.8 },
+        "clearance": { "$": "clearance", "default": 0.6 },
+        "bank": { "type": "number", "unit": "rad", "min": 0, "max": 1.5, "default": 0.45, "says": "How far it tilts to go somewhere." },
+        "climb": { "type": "number", "unit": "rad", "min": 0, "max": 1.5, "default": 0.5, "says": "How steeply it climbs." },
+        "rise": { "$": "rise", "default": 9 },
+        "height": { "$": "height", "default": 12 }
+      }
+    },
+    "hover": {
+      "says": "Holds itself up and pushes any way it likes without tilting: a drone.",
+      "medium": "air", "class": "craft", "controls": "rotor", "flight": "omni", "hovers": true,
+      "defaults": { "mass": 300, "size": { "length": 2.4, "width": 1.6, "height": 1 }, "enter": "Get on" },
+      "fields": {
+        "thrustN": { "type": "number", "unit": "N", "min": 0.1, "max": 5000000, "default": 6000, "says": "Its push. It must be well over 12.3 times the mass, or it cannot hold itself up." },
+        "rate": { "$": "rate", "default": { "pitch": 2.4, "roll": 3, "yaw": 2.6 } },
+        "drag": { "type": "number", "min": 0, "max": 1000, "default": 3, "says": "What the air holds back: newtons at 1 m/s." },
+        "damping": { "$": "damping", "default": 6 },
+        "clearance": { "$": "clearance", "default": 0.3 },
+        "bank": { "type": "number", "unit": "rad", "min": 0, "max": 1.5, "default": 0.35, "says": "How far it tilts." },
+        "climb": { "type": "number", "unit": "rad", "min": 0, "max": 1.5, "default": 0.5, "says": "How steeply it climbs." },
+        "rise": { "$": "rise", "default": 7 },
+        "height": { "$": "height", "default": 4 }
+      }
+    },
+    "saucer": {
+      "says": "No weight and no wind: it simply is where you put it.",
+      "medium": "air", "class": "craft", "controls": "rotor", "flight": "ufo", "hovers": true,
+      "defaults": { "mass": 5000, "size": { "length": 5.2, "width": 5.2, "height": 2.4 }, "enter": "Get in" },
+      "fields": {
+        "yaw": { "type": "number", "unit": "rad/s", "min": 0, "max": 20, "default": 2, "says": "How fast it turns on the spot." },
+        "damping": { "$": "damping", "default": 20 },
+        "clearance": { "$": "clearance", "default": 0.5 },
+        "rise": { "$": "rise", "default": 27 },
+        "height": { "$": "height", "default": 15 }
+      }
+    }
+  },
+  "shared": {
+    "rate": {
+      "type": "object", "unit": "rad/s", "says": "How fast the stick turns it.",
+      "fields": {
+        "pitch": { "type": "number", "unit": "rad/s", "min": 0, "max": 20, "says": "Nose up and down." },
+        "roll": { "type": "number", "unit": "rad/s", "min": 0, "max": 20, "says": "Leaning over." },
+        "yaw": { "type": "number", "unit": "rad/s", "min": 0, "max": 20, "says": "Turning." }
+      }
+    },
+    "damping": { "type": "number", "unit": "1/s", "min": 0, "max": 50, "says": "How fast it comes level when you let go." },
+    "clearance": { "type": "number", "unit": "m", "min": 0, "max": 10, "says": "From the ground to the middle of the machine as it stands." },
+    "rise": { "type": "number", "unit": "m/s", "min": 0, "max": 200, "says": "Straight up and down." },
+    "height": { "type": "number", "unit": "m", "min": 0, "max": 3000, "says": "How high it is put where there is no room to stand." }
+  },
+  "parts": {
+    "says": "Every part has a `shape` and a `colour`. Places are metres: forward, up, right, from the middle on the ground (a boat's from the waterline).",
+    "fields": {
+      "shape": { "type": "choice", "options": ["block", "ball", "tube", "limb", "wing", "wheel"], "required": true, "says": "What it is." },
+      "colour": { "type": "colourOrPaint", "default": "paint", "says": "A colour like #c0392b, or `paint` for the vehicle's paint." },
+      "glass": { "type": "flag", "says": "It is a window." },
+      "does": { "type": "choice", "options": ["roll", "steer", "steer-roll", "rotor", "prop"], "says": "How it moves: roll with the ground, turn with the steering, both, or spin with the engine about the upright or the length axis. It turns about its `at`." }
+    },
+    "shapes": {
+      "block": { "at": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "Its middle." }, "size": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "Length, height, width." }, "turn": { "type": "vector", "length": 3, "unit": "°", "says": "Turned about the length, the upright and the cross axis." } },
+      "ball": { "at": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "Its middle." }, "size": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "Length, height, width." } },
+      "tube": { "at": { "type": "vector", "length": 3, "unit": "m", "says": "What `rings` are measured from, and what it turns about. Left out: the vehicle's own middle." }, "rings": { "type": "list", "of": { "type": "vector", "length": [4, 5], "unit": "m" }, "min": 2, "max": 64, "required": true, "says": "A skin over ovals along a line, each forward, up, right, half width and half height." }, "sides": { "type": "integer", "min": 3, "max": 48, "says": "How round it is." } },
+      "limb": { "from": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "One end." }, "to": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "The other." }, "radius": { "type": "number", "unit": "m", "min": 0.001, "max": 10, "required": true, "says": "Half its thickness." }, "taper": { "type": "number", "unit": "m", "min": 0.001, "max": 10, "says": "Half its thickness at the other end." } },
+      "wing": { "at": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "The root." }, "span": { "type": "number", "unit": "m", "min": -60, "max": 60, "required": true, "says": "How far it goes to the right; less than 0 goes left." }, "chord": { "type": "vector", "length": 2, "unit": "m", "required": true, "says": "Its depth at the root and at the tip." }, "thick": { "type": "number", "unit": "m", "min": 0.005, "max": 5, "default": 0.06, "says": "Half its thickness." }, "sweep": { "type": "number", "unit": "m", "min": -60, "max": 60, "default": 0, "says": "How far the tip lies back." }, "rise": { "type": "number", "unit": "m", "min": -30, "max": 30, "default": 0, "says": "How much higher the tip is." } },
+      "wheel": { "at": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "The middle of the axle." }, "radius": { "type": "number", "unit": "m", "min": 0.01, "max": 5, "required": true, "says": "With its tyre." }, "width": { "type": "number", "unit": "m", "min": 0.005, "max": 3, "required": true, "says": "Of the tyre." }, "spokes": { "type": "integer", "min": 0, "max": 40, "says": "Left out: a plain disc." } }
+    }
+  }
+}
