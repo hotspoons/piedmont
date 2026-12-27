@@ -15,9 +15,9 @@
 // person needs to see which ones the moment it happens rather than find out later.
 import { Shell, type ExecResult, type ShellFile } from '../../agent/shell'
 import { ROOT, type DocSources } from '../../agent/projection'
-import { bodyOf, group, readout } from '../../ui/controls'
+import { bodyOf, callout, group, readout } from '../../ui/controls'
 import { FileTree } from '../program/filetree'
-import { button, el } from '../../ui/shell'
+import { button, confirm, el } from '../../ui/shell'
 
 export interface ShellPanelOpts {
   host: HTMLElement
@@ -38,6 +38,8 @@ export class ShellPanel {
   private input: HTMLInputElement | null = null
   private history: string[] = []
   private at = 0
+  /** the command that has not answered yet */
+  private running: string | null = null
   private saved: { path: string; what: string; ok: boolean; error?: string }[] = []
   private files: ShellFile[] = []
   private tree: FileTree | null = null
@@ -56,14 +58,18 @@ export class ShellPanel {
     bar.append(el('span', 'panel-title', 'Shell'))
     const acts = el('div', 'panel-bar-actions')
     acts.append(
-      button({ label: 'Reproject', icon: 'arrow-path', title: 'read the documents again and restart the shell', onClick: () => void this.reboot() }),
-      button({ label: 'Clear', icon: 'x-mark', variant: 'ghost', onClick: () => { if (this.out) this.out.textContent = '' } }),
+      button({ label: 'Start again', icon: 'arrow-path', title: 'stop what runs, read the documents again and start afresh', onClick: () => void this.reboot() }),
+      button({ label: 'Clear the screen', icon: 'trash', variant: 'ghost', onClick: () => { if (this.out) this.out.textContent = '' } }),
     )
     bar.append(acts)
-    host.append(bar)
+    // the one thing to know before typing, and it was in a closed group at the side
+    const top = el('div') // one row of the pane's grid
+    top.append(bar, callout('A file written under worlds/, levels/, programs/ or sites/ is saved at once, and there is no undo. out/ is yours to write in.', 'warn'))
+    host.append(top)
 
     const term = el('div', 'term')
-    this.out = el('pre', 'term-out')
+    // kept when the tab is left: what a command said is what one comes back for
+    this.out ??= Object.assign(el('pre', 'term-out'), { ariaLive: 'polite' })
     const line = el('div', 'term-line')
     line.append(el('span', 'term-prompt', PROMPT))
     this.input = el('input', 'term-input')
@@ -71,6 +77,7 @@ export class ShellPanel {
     this.input.autocapitalize = 'off'
     this.input.autocomplete = 'off'
     this.input.placeholder = 'ls worlds/'
+    this.input.setAttribute('aria-label', 'Command')
     this.input.onkeydown = (e) => this.onKey(e)
     line.append(this.input)
     term.append(this.out, line)
@@ -85,6 +92,7 @@ export class ShellPanel {
     if (!this.out) return
     const span = el('span', cls, text)
     this.out.append(span)
+    while (this.out.childElementCount > 2000) this.out.firstElementChild!.remove()
     this.out.scrollTop = this.out.scrollHeight
   }
 
@@ -133,6 +141,9 @@ export class ShellPanel {
   }
 
   private async reboot(): Promise<void> {
+    const mine = this.files.filter((f) => f.path.startsWith(`${ROOT}/out/`)).length
+    if ((mine || this.running) && !(await confirm({ title: 'Start the shell again?', message: [this.running ? `“${this.running}” is stopped.` : '', mine ? `${mine} file${mine === 1 ? '' : 's'} in out/ are lost.` : ''].filter(Boolean).join(' '), ok: 'Start again', danger: true }))) return
+    this.running = null
     this.shell?.stop()
     this.shell = null
     this.saved = []
@@ -176,7 +187,19 @@ export class ShellPanel {
     this.write(`${here} ${PROMPT}${cmd}\n`, 'term-echo')
     if (!cmd.trim()) return
     if (!shell) { this.write('the shell is not running\n', 'term-bad'); return }
-    const r: ExecResult = await shell.exec(cmd)
+    this.running = cmd
+    this.input?.setAttribute('placeholder', 'Running. “Start again” stops it.')
+    let r: ExecResult
+    try {
+      r = await shell.exec(cmd)
+    } catch (e) {
+      this.write(`${(e as Error).message}\n`, 'term-bad')
+      return
+    } finally {
+      if (this.running === cmd) this.running = null
+      this.input?.setAttribute('placeholder', 'ls worlds/')
+    }
+    if (shell !== this.shell) return // started again meanwhile
     if (r.stdout) this.write(r.stdout)
     if (r.stderr) this.write(r.stderr, 'term-bad')
     if (r.exitCode) this.write(`exit ${r.exitCode}\n`, 'term-dim')

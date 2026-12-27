@@ -113,6 +113,19 @@ const knobs = (): WaterKnobs => ({
   sky: T.WATER_SKY_REFLECT,
 })
 
+/** metres: how far under the ground a stream may lie, and the most the ground is allowed to lift it */
+const STREAM_UNDER = 0.3, STREAM_LIFT = 1.5
+/**
+ * Where a stream's surface is drawn: its baked level, lifted to just under ground that was graded a little higher.
+ * Ground far above the water is a road crossing it, on a bridge or a fill, and the stream goes UNDER that: lifted
+ * to it, the creek below the Severn bridge climbed 27 m to the deck and hung there as a green curtain.
+ */
+export function streamLevel(surface: number, ground: number | null): number {
+  if (ground === null) return surface
+  const lift = ground - STREAM_UNDER - surface
+  return lift > 0 && lift <= STREAM_LIFT ? surface + lift : surface
+}
+
 /** wind direction in the world XZ plane, from the compass-style knob */
 export function waterWind(): THREE.Vector2 {
   const a = (T.WATER_WIND_DEG * Math.PI) / 180
@@ -657,9 +670,9 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       const pts = ln.pts.map(([x, y, z]) => {
         const wz = -y
         const g = groundAt(x, wz)
-        // the channel bottom plus the water's depth; never more than 0.3 m under the graded ground
+        // the channel bottom plus the water's depth
         const surf = z + T.WATER_DEPTH
-        return new THREE.Vector3(x, g === null ? surf : Math.max(surf, g - 0.3), wz)
+        return new THREE.Vector3(x, streamLevel(surf, g), wz)
       })
       const w = Math.max(0.6, ln.width_m) * T.WATER_WIDTH_SCALE
       const lineGeo = ribbon(pts, () => w, undefined, undefined, b.look.crown * T.WATER_CROWN)

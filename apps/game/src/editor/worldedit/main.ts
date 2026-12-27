@@ -251,6 +251,7 @@ const programPanel = new ProgramPanel({
   save: async (id, source) => { await api.saveProgram(id, source) },
   remove: async (id) => { await api.deleteProgram(id) },
   move: async (id, to) => { await api.moveProgram(id, to) },
+  usedBy: async (id) => (await api.levels()).levels.filter((l) => l.program === id).map((l) => l.name || l.id),
   /*
    * WHAT IS IN THE WORLD, for the list beside the code.
    *

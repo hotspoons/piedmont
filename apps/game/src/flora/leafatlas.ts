@@ -14,7 +14,7 @@
 // cannot disagree about colour.
 import * as THREE from 'three'
 import { traceLeaf, type LeafShape } from './leafshapes'
-import { bareMips, coverage, foliageMips } from './mips'
+import { coverage, foliageMips } from './mips'
 
 export interface TwigSpec {
   kind: 'broad' | 'needles' | 'scales' | 'fan' | 'pinnate' | 'plant'
@@ -182,7 +182,70 @@ export function shoot(x: number, y: number, a: number, len: number, curl: number
   return out
 }
 
-function broad(p: Painter, s: TwigSpec, rnd: () => number, bare?: Painter) {
+/** One line of a bare twig, metres on its card; `rank` 0 the stem, 1 a side shoot, 2 every other one, 3 a spur. */
+interface Stroke { pts: [number, number][]; w: number; rank: number }
+
+/** What the leaves hid: the shoots, and the short spurs on them. */
+function bareTwig(C: number, shoots: { pts: [number, number][]; w: number }[], r: () => number): Stroke[] {
+  const out: Stroke[] = []
+  shoots.forEach((t, i) => {
+    out.push({ ...t, rank: i === 0 ? 0 : i % 2 ? 1 : 2 })
+    const n = t.pts.length - 1, spurs = i === 0 ? 5 : 4
+    for (let k = 0; k < spurs; k++) {
+      const j = Math.min(n - 1, 1 + Math.floor(((k + r()) / spurs) * (n - 1))), [x, y] = t.pts[j], dir = Math.atan2(t.pts[j + 1][0] - x, t.pts[j + 1][1] - y), sd = k % 2 ? 1 : -1
+      out.push({ pts: shoot(x, y, dir + sd * (0.55 + 0.4 * r()), C * (0.09 + 0.12 * r()), -sd * 0.4, r, 4), w: 0.0018, rank: 3 })
+    }
+  })
+  return out
+}
+
+/** Trees whose leaves are fronds (hickory, ash, locust) have few and stout shoots under them. */
+function stoutTwig(C: number, r: () => number): Stroke[] {
+  const main = shoot(0, 0, (r() - 0.5) * 0.25, C * 0.7, (r() - 0.5) * 0.6, r)
+  const shoots = [{ pts: main, w: 0.006 }]
+  for (let k = 0; k < 5; k++) { const at = main[2 + k], side = k % 2 ? 1 : -1; shoots.push({ pts: shoot(at[0], at[1], side * (0.95 - k * 0.08 + r() * 0.2), C * (0.4 - k * 0.04), -side * 0.5, r, 6), w: 0.0036 }) }
+  return bareTwig(C, shoots, r)
+}
+
+/**
+ * The bare twigs in the alpha of every level of the sheet, each level DRAWN AT ITS OWN SIZE. A line two pixels
+ * wide does not survive being shrunk: scaled to keep its area it came out as dots, and a winter crown thirty
+ * metres off was a scatter of specks about four thick limbs. A line is never thinner than a pixel here, and as
+ * the level gets smaller the finest go first.
+ */
+function drawBare(twigs: Stroke[][], card: number, chain: { data: Uint8Array; width: number }[]) {
+  const c = document.createElement('canvas')
+  for (const { data, width: size } of chain) {
+    const half = size / 2, px = half / card
+    c.width = c.height = Math.max(1, size)
+    const g = c.getContext('2d', { willReadFrequently: true })!
+    g.lineCap = g.lineJoin = 'round'
+    const upTo = half >= 200 ? 3 : half >= 40 ? 2 : half >= 14 ? 1 : 0
+    twigs.forEach((twig, k) => {
+      const x0 = (k % 2) * half, y0 = k < 2 ? half : 0, edge = Math.min(3, half * 0.05)
+      g.save()
+      g.beginPath()
+      g.rect(x0 + edge, y0 + edge, half - 2 * edge, half - edge)
+      g.clip()
+      for (const t of twig) {
+        if (t.rank > upTo) continue
+        const n = t.pts.length - 1
+        for (let i = 0; i < n; i++) {
+          g.lineWidth = Math.max(1.35, t.w * (1 - (0.55 * i) / n) * px)
+          g.beginPath()
+          g.moveTo(x0 + half / 2 + t.pts[i][0] * px, y0 + half - t.pts[i][1] * px)
+          g.lineTo(x0 + half / 2 + t.pts[i + 1][0] * px, y0 + half - t.pts[i + 1][1] * px)
+          g.stroke()
+        }
+      }
+      g.restore()
+    })
+    const drawn = rows(g, size)
+    for (let i = 3; i < drawn.length; i += 4) data[i] = drawn[i]
+  }
+}
+
+function broad(p: Painter, s: TwigSpec, rnd: () => number, bare?: Stroke[]) {
   const C = s.card
   const main = shoot(0, 0, (rnd() - 0.5) * 0.25, C * 0.74, (rnd() - 0.5) * 0.7, rnd)
   const shoots: { pts: [number, number][]; w: number }[] = [{ pts: main, w: 0.0045 }]
@@ -193,18 +256,8 @@ function broad(p: Painter, s: TwigSpec, rnd: () => number, bare?: Painter) {
     shoots.push({ pts: shoot(at[0], at[1], side * (1.15 - k * 0.07 + rnd() * 0.3), C * (0.44 - k * 0.028), -side * 0.55, rnd, 6), w: 0.0028 })
   }
   for (const t of shoots) p.line(t.pts, t.w, t.w * 0.5, 0.42, rnd(), WOOD)
-  if (bare) {
-    // a winter twig: the shoots, and the short spurs that the leaves hid. Its own dice, so the leaves stay as they were
-    const r = rng(Math.round(C * 1000) + s.count)
-    for (const t of shoots) {
-      bare.line(t.pts, t.w, t.w * 0.45, 0.5, 0.5, WOOD)
-      const n = t.pts.length - 1, spurs = t === shoots[0] ? 5 : 4
-      for (let k = 0; k < spurs; k++) {
-        const j = Math.min(n - 1, 1 + Math.floor(((k + r()) / spurs) * (n - 1))), [x, y] = t.pts[j], dir = Math.atan2(t.pts[j + 1][0] - x, t.pts[j + 1][1] - y), sd = k % 2 ? 1 : -1
-        bare.line(shoot(x, y, dir + sd * (0.55 + 0.4 * r()), C * (0.09 + 0.12 * r()), -sd * 0.4, r, 4), 0.0018, 0.001, 0.5, 0.5, WOOD)
-      }
-    }
-  }
+  // its own dice, so the leaves stay as they were
+  if (bare) bare.push(...bareTwig(C, shoots, rng(Math.round(C * 1000) + s.count)))
   type L = { x: number; y: number; a: number; len: number; turn: number; z: number }
   const leaves: L[] = []
   const spread = ((s.spread ?? 55) * Math.PI) / 180
@@ -368,20 +421,22 @@ export function leafSheet(s: TwigSpec, size = 1024, seed = 1): LeafSheet {
     return g
   }
   const p = new Painter(make(), make())
-  const w = s.kind === 'broad' ? make() : null, twigs = w && new Painter(w, w)
+  const twigs: Stroke[][] | null = s.kind === 'broad' || s.kind === 'pinnate' ? [[], [], [], []] : null
   const half = size / 2
   for (let k = 0; k < 4; k++) {
     const rnd = rng(seed * 7919 + k * 104729)
     p.cell((k % 2) * half, k < 2 ? half : 0, half, s.card)
-    twigs?.cell((k % 2) * half, k < 2 ? half : 0, half, s.card)
-    if (s.kind === 'broad') broad(p, s, rnd, twigs ?? undefined)
+    if (s.kind === 'broad') broad(p, s, rnd, twigs?.[k])
     else if (s.kind === 'needles') needles(p, s, rnd)
     else if (s.kind === 'scales') scales(p, s, rnd)
     else if (s.kind === 'fan') fan(p, s, rnd)
-    else if (s.kind === 'pinnate') pinnate(p, s, rnd)
+    else if (s.kind === 'pinnate') {
+      pinnate(p, s, rnd)
+      twigs![k].push(...stoutTwig(s.card, rng(Math.round(s.card * 1000) + k * 31)))
+    }
     else s.paint?.[k]?.(p, rnd)
   }
   const { main, aux } = foliageMips(rows(p.main, size), rows(p.aux, size), size)
-  if (w) bareMips(rows(w, size), aux)
-  return { map: texture(main), aux: texture(aux), size, bare: !!w, cover: coverage(main[0].data, 128) }
+  if (twigs) drawBare(twigs, s.card, aux)
+  return { map: texture(main), aux: texture(aux), size, bare: !!twigs, cover: coverage(main[0].data, 128) }
 }

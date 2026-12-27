@@ -33,7 +33,7 @@ line numbers refer to that commit. Rows marked "(inferred)" were not proved by r
 | Editor: Levels | done |
 | Editor: Place, Captures, Deploy, Settings | done |
 | Editor: Assets | the faults that lost work are fixed and its tabs are in groups; the forms for vehicles, actors and weapons are not regrouped yet |
-| Editor: Program, Shell | next; they wear the new components, their forms are not regrouped yet |
+| Editor: Program, Shell | the faults that lost work or hid a failure are fixed |
 | MCP: missing tools, confirm and dry run, coverage test | done: `services/worldeditor/mcproutes.mjs` is the list that counts, and the server refuses a route that is not in it |
 
 ### Closed with the World area
@@ -108,6 +108,18 @@ The inventories below are as found. These rows are fixed:
   list ask first. "Mesh again" is off when there is no drawing, and not "Pop out" in its place.
 - Tags and notes can be edited and searched. A filter that matches nothing says so.
 - The list, the drawings and the item's page have their styles back; `test/librarystyles.test.ts` holds that.
+
+### Closed with Program and Shell
+
+- A file an agent or another window changed is shown as it is now. With edits of your own in it, it says so,
+  and Save asks before it writes over theirs.
+- A list, a new file or a delete that fails says why. A list that cannot be read is not "No files yet".
+- Deleting or moving a program names the levels that run it.
+- "No type errors" comes after the check and not before, and not for files that are never checked.
+- The code follows the Light theme. The empty pane says what a program is for and starts one.
+- Shell: what the commands said stays when the screen is left, a command that runs says so and how to stop it,
+  "Start again" asks when it would lose files, and the warning that writing saves at once is in view.
+- Still open: a dry run of a program that never ends stops the page.
 
 ### What a level's scenario would take
 

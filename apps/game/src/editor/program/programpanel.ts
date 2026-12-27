@@ -24,7 +24,7 @@ import { GameRun, type FinishResult, type GameDef, type ProgramHost, type Transp
 import { formatAmount } from '../../game/session/finish'
 import { rewriteImports } from '../../game/session/programload'
 import { ActorWorld } from '../../game/actors/actorworld'
-import { bodyOf, group, readout } from '../../ui/controls'
+import { bodyOf, callout, emptyState, group, readout } from '../../ui/controls'
 import { FileTree } from './filetree'
 import { ask, button, confirm, el, toast } from '../../ui/shell'
 
@@ -226,6 +226,8 @@ export interface ProgramPanelOpts {
   /** rename or move one — a file or a folder; the tree offers it only when a caller can do it */
   move?: (id: string, to: string) => Promise<void>
   makeDir?: (id: string) => Promise<void>
+  /** the levels that run this file, by name: moving or deleting it leaves them without a program */
+  usedBy?: (id: string) => Promise<string[]>
   removeDir?: (id: string) => Promise<void>
   /** redraw, after the list changed */
   refresh: () => void
@@ -460,6 +462,10 @@ interface Open {
   host: HTMLElement
   /** the source as the service has it, so "dirty" is a comparison and not a flag that drifts */
   saved: string
+  /** when the volume says it was last written, as of `saved` */
+  modified: string | null
+  /** the same file changed elsewhere while this one had edits of its own; said once a change */
+  clash?: string
 }
 
 export class ProgramPanel {
@@ -476,6 +482,9 @@ export class ProgramPanel {
   private tabsRow = el('div', 'code-tabs')
   private stack = el('div', 'code-stack')
   private restored = false
+  /** why the list of files could not be read, when it could not: an empty list is something else */
+  private unread: string | null = null
+  private checked = false
 
   constructor(o: ProgramPanelOpts) {
     this.o = o
@@ -489,11 +498,12 @@ export class ProgramPanel {
     const bar = el('div', 'panel-bar')
     bar.append(this.tabsRow)
     const actions = el('div', 'panel-bar-actions')
-    actions.append(
+    this.needFile = [
       button({ label: 'Check', icon: 'check', title: 'typecheck it, against the real API declarations', onClick: () => void this.check() }),
       button({ label: 'Dry run', icon: 'beaker', title: 'compile it, load it and play five seconds of it against a stub world', onClick: () => void this.dry() }),
-      button({ label: 'Save', icon: 'document-arrow-down', variant: 'primary', key: '⌘S', onClick: () => void this.save() }),
-    )
+      button({ label: 'Save', icon: 'document-arrow-down', variant: 'primary', key: /Mac|iP(hone|ad)/.test(navigator.platform) ? '⌘S' : 'Ctrl S', onClick: () => void this.save() }),
+    ]
+    actions.append(...this.needFile)
     bar.append(actions)
     root.append(bar, this.stack)
     this.root = root
@@ -531,8 +541,14 @@ export class ProgramPanel {
 
   /** What is on the volume. One call, because folders and files come back together. */
   private async reload(): Promise<void> {
-    const r = await this.o.list().catch(() => null)
-    if (!r) return
+    let r: Awaited<ReturnType<ProgramPanelOpts['list']>>
+    try {
+      r = await this.o.list()
+      this.unread = null
+    } catch (e) {
+      this.unread = (e as Error).message
+      return
+    }
     // defaulted, because a service that predates folders answers without `dirs` — and an
     // undefined here is a TypeError inside path validation, which reads as "rename is broken"
     const before = this.files
@@ -541,6 +557,30 @@ export class ProgramPanel {
     // a file that is gone must stop resolving; otherwise `import './old'` keeps typechecking
     for (const f of before) if (!this.files.some((n) => n.id === f.id)) void forget(`programs/${f.id}`)
     void this.teachService()
+    await this.follow()
+  }
+
+  /**
+   * An open file that something else wrote (an agent, another window) is shown as it is now. With edits
+   * of your own in it nothing is touched: it says so, and Save asks before it writes over theirs.
+   */
+  private async follow(): Promise<void> {
+    for (const [path, o] of this.open) {
+      const at = this.files.find((f) => f.id === path)?.modified ?? null
+      if (!at || at === o.modified) continue
+      const text = await this.o.load(path).catch(() => null)
+      if (text === null) continue
+      if (text === o.saved || text === o.editor.value()) { o.saved = text; o.modified = at; continue }
+      if (this.isDirty(o)) {
+        if (o.clash !== at) toast(`${path} was changed elsewhere while you have unsaved edits in it.`, 'warn', 8000)
+        o.clash = at
+        continue
+      }
+      o.saved = text
+      o.modified = at
+      o.editor.setValue(text)
+      if (path === this.active) toast(`${path} was changed elsewhere; this is the new text.`, 'info', 5000)
+    }
   }
 
   /**
@@ -588,8 +628,20 @@ export class ProgramPanel {
 
   /* ---- tabs ---------------------------------------------------------------------------------- */
 
+  /** what the wide pane says while no file is in it */
+  private nothing: HTMLElement | null = null
+  private needFile: HTMLButtonElement[] = []
+
   private drawTabs(): void {
     this.tabsRow.replaceChildren()
+    for (const b of this.needFile) b.disabled = !this.open.size
+    this.nothing ??= emptyState({
+      icon: 'document-plus', title: 'No file is open',
+      text: 'A program gives a level its goals and events. Choose one on the right, or start one: a new file opens with a small working example.',
+      actions: [button({ label: 'New file', icon: 'document-plus', variant: 'primary', onClick: () => void this.create('') })],
+    })
+    if (this.open.size) this.nothing.remove()
+    else this.stack.append(this.nothing)
     if (!this.open.size) {
       this.tabsRow.append(el('span', 'panel-title', 'Program'))
       return
@@ -620,6 +672,7 @@ export class ProgramPanel {
     this.rememberTabs()
     this.exposeForProbes()
     this.diagnostics = []
+    this.checked = false
     this.last = null
     this.drawReport()
     void this.check()
@@ -705,7 +758,7 @@ export class ProgramPanel {
       editor.insertBlock(text, editor.positionAt(e.clientX, e.clientY) ?? undefined)
       void this.check()
     }, true)
-    const o: Open = { path, editor, host, saved }
+    const o: Open = { path, editor, host, saved, modified: this.files.find((f) => f.id === path)?.modified ?? null }
     this.open.set(path, o)
     await editor.whenReady()
     if (focus) this.show(path)
@@ -778,7 +831,8 @@ export class ProgramPanel {
       ],
     })
     this.tree.render()
-    bodyOf(g).append(this.tree.root)
+    if (this.unread) bodyOf(g).append(callout(`The files could not be read: ${this.unread}`, 'danger', button({ label: 'Try again', icon: 'arrow-path', onClick: () => void this.reload().then(() => this.drawReport()) })))
+    if (!this.unread || this.files.length) bodyOf(g).append(this.tree.root)
     r.append(g)
 
     this.drawInstances(r)
@@ -799,7 +853,8 @@ export class ProgramPanel {
       }
       r.append(d)
     } else {
-      r.append(el('p', 'note ok', 'No type errors.'))
+      const code = CODE.includes(extOf(this.active ?? ''))
+      r.append(el('p', `note${code && this.checked ? ' ok' : ''}`, !code ? 'This sort of file is not checked.' : this.checked ? 'No type errors.' : 'Checking…'))
     }
 
     if (this.last) {
@@ -1018,13 +1073,17 @@ export class ProgramPanel {
     const ed = this.editor()
     if (!ed) return
     this.diagnostics = await ed.check()
+    if (ed !== this.editor()) return // another file was chosen meanwhile: these are not its problems
+    this.checked = true
     this.drawReport()
   }
 
   private async dry(): Promise<void> {
     const ed = this.editor()
     if (!ed) return
+    if (!/\.(tsx?|m?js)$/.test(this.active ?? '')) return void toast(`${this.active} is not a program: there is nothing to run in it`, 'info')
     this.diagnostics = await ed.check()
+    this.checked = true
     const fatal = this.diagnostics.filter((d) => d.severity === 'error')
     const js = await ed.emit()
     if (!js) {
@@ -1046,8 +1105,16 @@ export class ProgramPanel {
     if (!path || !o) return
     try {
       const text = o.editor.value()
+      const there = await this.o.load(path).catch(() => null)
+      if (there !== null && there !== o.saved && there !== text && !(await confirm({
+        title: `Write over ${path}?`,
+        message: 'It was changed elsewhere after you opened it, by an agent or in another window. Saving puts your text in its place.',
+        ok: 'Write mine', danger: true,
+      }))) return
       await this.o.save(path, text)
       o.saved = text
+      o.modified = null // the next listing has the new date
+      o.clash = undefined
       try { localStorage.removeItem(DRAFT(path)) } catch { /* private window */ }
       toast(`saved ${path}`, 'ok')
       await this.reload()
@@ -1080,10 +1147,14 @@ export class ProgramPanel {
     })
     if (name === null) return
     const id = withExt(name)
-    await this.o.save(id, id.endsWith('.ts') ? TEMPLATE : '')
-    await this.reload()
-    await this.openFile(id)
-    this.o.refresh()
+    try {
+      await this.o.save(id, id.endsWith('.ts') ? TEMPLATE : '')
+      await this.reload()
+      await this.openFile(id)
+      this.o.refresh()
+    } catch (e) {
+      toast(`${id} was not made: ${(e as Error).message}`, 'danger')
+    }
   }
 
   /** The one rule, asked once: is this a path this store will take, and is it free? */
@@ -1119,7 +1190,9 @@ export class ProgramPanel {
       await this.reload()
       await this.openFile(id2)
       this.o.refresh()
-      toast(`moved to ${id2}`, 'ok')
+      const levels = await this.levelsWith(id)
+      if (levels.length) toast(`Moved to ${id2}. ${levels.join(', ')} still ${levels.length === 1 ? 'names' : 'name'} ${id}: choose the program again under Levels.`, 'warn', 10000)
+      else toast(`moved to ${id2}`, 'ok')
     } catch (e) {
       toast(`move failed: ${(e as Error).message}`, 'danger')
     }
@@ -1212,9 +1285,19 @@ export class ProgramPanel {
     }
   }
 
+  /** the levels that run a file; none when that cannot be told, as deleting must not wait for it */
+  private levelsWith(id: string): Promise<string[]> {
+    return this.o.usedBy?.(id).catch(() => []) ?? Promise.resolve([])
+  }
+
   private async del(id: string): Promise<void> {
-    if (!(await confirm({ title: `Delete ${id}?`, message: 'Any level that names it will stop finding it.', ok: 'Delete', danger: true }))) return
-    await this.o.remove(id)
+    const levels = await this.levelsWith(id)
+    if (!(await confirm({ title: `Delete ${id}?`, message: levels.length ? `${levels.join(', ')} ${levels.length === 1 ? 'runs' : 'run'} it and will be left without a program.` : 'No level runs it. This cannot be undone.', ok: 'Delete', danger: true }))) return
+    try {
+      await this.o.remove(id)
+    } catch (e) {
+      return void toast(`${id} was not deleted: ${(e as Error).message}`, 'danger')
+    }
     try { localStorage.removeItem(DRAFT(id)) } catch { /* private window */ }
     if (this.open.has(id)) this.closeTab(id)
     await this.reload()
