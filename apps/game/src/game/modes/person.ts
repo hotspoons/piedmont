@@ -60,11 +60,13 @@ export class Person {
   get feet(): readonly THREE.Group[] { return this.foot }
   private readonly arm: THREE.Group[] = []
   private readonly fore: THREE.Group[] = []
+  /** the forearms, for what is held: left, right. A hand is `FORE` down one */
+  get hands(): readonly THREE.Group[] { return this.fore }
   static readonly HIP = 0.92
   private static readonly THIGH = 0.43
   private static readonly SHIN = 0.45
   private static readonly ARM = 0.28
-  private static readonly FORE = 0.29
+  static readonly FORE = 0.29
 
   constructor(look: PersonLook = {}) {
     const top = look.top ?? SHIRT, legs = look.legs ?? JEANS

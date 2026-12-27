@@ -28,6 +28,7 @@ import { LogoQuads, type SiteLogos } from './logosigns'
 import type { Lamp } from '../visuals/lightgrid'
 import { factsOf, planSitesSteps, type SiteFacts, type SiteRule } from './buildingsites'
 import type { Dressed } from './beds'
+import type { Stood } from './interiors/doorplan'
 
 export interface BuildingStats {
   count: number
@@ -384,7 +385,7 @@ export function massMesh(mass: MassArrays, mat: THREE.Material): { mesh: THREE.M
   return { mesh, recolour }
 }
 
-export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget; logos?: Promise<SiteLogos | null> } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; /** what the houses were dressed from, for their gardens (beds.ts) */ houses: Dressed[]; /** the covered walks in front of its shops, as rings: nothing grows there */ walks: [number, number][][]; recolour: Recolour }> {
+export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z: number) => number | null, sliceMs = 8, opts: { roads?: RoadIndex | null; dress?: boolean; pool?: TexturePool | null; facades?: FacadeRuntime | null; budget?: Budget; logos?: Promise<SiteLogos | null> } = {}): Promise<{ group: THREE.Group; stats: BuildingStats; /** what the houses were dressed from, for their gardens (beds.ts) */ houses: Dressed[]; /** what stands here, for the doors (interiors/interiors.ts) */ stood: Stood[]; /** the covered walks in front of its shops, as rings: nothing grows there */ walks: [number, number][][]; recolour: Recolour }> {
   const group = new THREE.Group()
   group.name = 'buildings'
   const list = manifest.buildings ?? []
@@ -419,6 +420,9 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     await budget.tick()
   }
   buildTiming.massMs += performance.now() - tGround0
+
+  const house = new Map(dressList.map((d) => [d.bd.ring, d]))
+  const stood: Stood[] = sites.map((mass) => ({ mass, house: house.get(mass.ring), street: null }))
 
   const pool = massPool(opts.facades ?? null, opts.pool ?? null)
   const mass = await massArrays(sites, pool, budget)
@@ -496,7 +500,7 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
   await budget.tick()
   if (dressPos && dressPane) lamps = lamps.concat(porchLamps(dressPos, dressPane))
   buildTiming.normMs += performance.now() - tn
-  return { group, stats: { count: list.length, gabled: mass.gabled, fromLidar, dressed, signs, lamps }, houses: dressList, walks, recolour }
+  return { group, stats: { count: list.length, gabled: mass.gabled, fromLidar, dressed, signs, lamps }, houses: dressList, stood, walks, recolour }
 }
 
 /**

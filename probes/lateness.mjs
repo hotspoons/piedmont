@@ -57,51 +57,51 @@ window.lateness = async ({ speed = 60, line = false, up = 2, metres = 3000, seco
   const rows = [], gaps = [], long = [], missed = {}
   const watch = typeof PerformanceObserver === 'function' ? new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(Math.round(e.duration)) }) : null
   try { watch?.observe({ entryTypes: ['longtask'] }) } catch { /* not in this browser */ }
+  // THE SAME WORK EVERY TIME, and never in a frame: it looks the whole way ahead whether or not something is missing, two
+  // milliseconds after each frame. Stopping at the first gap, it cost most when nothing was missing, and the better build looked slower.
+  let looking = null, looked = 0, lastLook = 0
+  function* look(s) {
+    const row = { s: Math.round(s) }
+    for (const c of CLASSES) for (const level of [1, 2]) row[c + level] = Math.min(far, total - s)
+    const lacks = (k, d) => { if (d < row[k]) row[k] = d }
+    for (let d = 0; d <= far && s + d <= total; d += 25) {
+      const p = at(s + d)
+      // roads: every point of one beside this stretch, and the ones within 300 m
+      for (const near of roadPts) for (const [x, z] of near[Math.round((s + d) / 25)] ?? []) { const have = S.roadStands(x, z); if (have < 1) lacks('road1', d); if (have < 2) lacks('road2', d); yield }
+      for (const side of SIDES.tree) {
+        const have = S.presence(p.x - p.dz * side, p.z + p.dx * side)
+        for (const c of CLASSES) if (SIDES[c].includes(side)) for (const level of [1, 2]) if (have[c] < level) lacks(c + level, d)
+        yield
+      }
+    }
+    for (const k in row) if (k !== 's' && row[k] < 200 && row[k] < total - s) missed[k] = (missed[k] ?? 0) + Math.round(Math.max(s - lastLook, speed * 0.25))
+    lastLook = s
+    rows.push(row)
+  }
   // what the long steps were: a slice of building by where it began and ended, a frame by its sections
   const slices = [], frames = []
+  let script = 0
   if (S.sliceWatch) S.sliceWatch.on = (ms, from, to) => { if (ms >= 16 && slices.length < 4000) slices.push([Math.round(ms), from, to]) }
   const t0 = performance.now()
-  let last = t0, next = t0, s = 0, probe = 0
+  let last = t0, next = t0, s = 0
   while (s < end && last - t0 < seconds * 1000) {
     await new Promise((r) => requestAnimationFrame(r))
     const now = performance.now()
-    gaps.push(now - last - probe)
+    gaps.push(now - last)
     const F = (window.apex ?? P).framePerf, N = S.nearPerf
-    if (F && frames.length < 4000) { const own = Object.entries(F).filter(([k]) => k !== 'offFrame').reduce((a, [, v]) => a + v, 0); if (own > 16) frames.push({ ms: Math.round(own), s: Math.round(s), ...Object.fromEntries([...Object.entries(F), ...Object.entries(N ?? {}).map(([k, v]) => ['w.' + k, v])].filter(([, v]) => v >= 4).map(([k, v]) => [k, Math.round(v)])) }) }
-    const was = s
+    if (F) { const own = Object.entries(F).filter(([k]) => k !== 'offFrame').reduce((a, [, v]) => a + v, 0); script += own; if (own > 16 && frames.length < 4000) frames.push({ ms: Math.round(own), s: Math.round(s), ...Object.fromEntries([...Object.entries(F), ...Object.entries(N ?? {}).map(([k, v]) => ['w.' + k, v])].filter(([, v]) => v >= 4).map(([k, v]) => [k, Math.round(v)])) }) }
     s = Math.min(end, ((now - t0) / 1000) * speed)
     last = now
-    probe = 0
     put(s)
     // a class with something missing in the next 200 m counts the metres to the next look as missed
-    if (now >= next) {
-      next = now + 250
-      const row = { s: Math.round(s) }
-      for (const c of CLASSES) for (const level of [1, 2]) row[c + level] = Math.min(far, total - s)
-      const open = new Set(Object.keys(row).filter((k) => k !== 's'))
-      for (let d = 0; d <= far && s + d <= total && open.size; d += 25) {
-        const p = at(s + d)
-        // roads: every point of one beside this stretch, and the ones within 300 m for the count
-        for (const near of roadPts) for (const [x, z] of near[Math.round((s + d) / 25)] ?? []) {
-          if (!open.has('road1') && !open.has('road2')) break
-          const have = S.roadStands(x, z)
-          for (const level of [1, 2]) if (open.has('road' + level) && have < level) { row['road' + level] = d; open.delete('road' + level) }
-        }
-        for (const side of SIDES.tree) {
-          const have = S.presence(p.x - p.dz * side, p.z + p.dx * side)
-          for (const c of CLASSES) if (SIDES[c].includes(side)) for (const level of [1, 2]) if (open.has(c + level) && have[c] < level) { row[c + level] = d; open.delete(c + level) }
-        }
-      }
-      for (const k in row) if (k !== 's' && row[k] < 200 && row[k] < total - s) missed[k] = (missed[k] ?? 0) + Math.round(Math.max(s - was, speed * 0.25))
-      rows.push(row)
-      probe = performance.now() - now
-    }
+    if (!looking && now >= next && s < end) { next = now + 250; looking = look(s) }
+    if (looking) { const g = looking; setTimeout(() => { const t = performance.now(); while (performance.now() - t < 2) if (g.next().done) { if (looking === g) looking = null; break } looked += performance.now() - t }, 0) }
   }
   watch?.disconnect()
   if (S.sliceWatch) S.sliceWatch.on = null
-  window.latenessSteps = { slices, frames, long }
+  window.latenessSteps = { slices, frames, long, count: gaps.length, script, looked }
   const pick = (v, q) => [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.floor(v.length * q))]
-  const out = { speed, metres: Math.round(s), line, up, ahead: {}, missed, frame: { p50: +pick(gaps, 0.5).toFixed(1), p95: +pick(gaps, 0.95).toFixed(1), p99: +pick(gaps, 0.99).toFixed(1), worst: Math.round(Math.max(...gaps)) }, longTasks: { n: long.length, worst: Math.max(0, ...long), over100: long.filter((x) => x > 100).length }, slices: S.graded().long }
+  const out = { /** ms of script a frame, all frames */ script: +(script / gaps.length).toFixed(2), speed, metres: Math.round(s), line, up, ahead: {}, missed, frame: { p50: +pick(gaps, 0.5).toFixed(1), p95: +pick(gaps, 0.95).toFixed(1), p99: +pick(gaps, 0.99).toFixed(1), worst: Math.round(Math.max(...gaps)) }, longTasks: { n: long.length, worst: Math.max(0, ...long), over100: long.filter((x) => x > 100).length }, slices: S.graded().long }
   // the end of the road is not a thing missing: only rows with road left to see count
   const seen = rows.filter((r) => total - r.s > 200)
   for (const k in rows[0]) if (k !== 's') out.ahead[k] = [Math.round(pick(seen.map((r) => r[k]), 0.1)), Math.round(pick(seen.map((r) => r[k]), 0.5))]

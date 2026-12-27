@@ -32,7 +32,7 @@ import * as THREE from 'three'
 import { estimateMass, type Material } from '@apex/engine/physics/massprops'
 import type { Manifest } from '../../world/site'
 import type { Site } from '../../world/scene'
-import { footprintBoxes } from './footprintboxes'
+import { footprintBoxes, footprintKey } from './footprintboxes'
 
 /** One thing that can be hit, in world metres. */
 export interface PropRecord {
@@ -60,6 +60,8 @@ export interface PropRecord {
   instance?: number
   /** not solid here now: a parked car that has become a body of its own (game/traffic/loosecars.ts) */
   off?: boolean
+  /** a building's box: which building (footprintboxes.ts `footprintKey`) */
+  of?: string
 }
 
 /**
@@ -370,7 +372,7 @@ function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) =>
     // `rect.yaw_deg` is a MATH angle counter-clockwise from east naming the footprint's long axis in
     // site coordinates. A rotation about world +Y by that same angle takes local +X to
     // (cos a, 0, −sin a), the long axis carried into the world frame, so it passes straight through.
-    const a = ((b.rect?.yaw_deg ?? 0) * Math.PI) / 180
+    const a = ((b.rect?.yaw_deg ?? 0) * Math.PI) / 180, key = footprintKey(ring)
     for (const q of footprintBoxes(ring as [number, number][], a, (b as { holes?: [number, number][][] }).holes)) {
       if (out.length >= room) break
       out.push({
@@ -379,6 +381,7 @@ function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) =>
         qx: 0, qy: Math.sin(a / 2), qz: 0, qw: Math.cos(a / 2),
         mass: 4 * q.hx * q.hy * h * 350 * 0.05,
         kind: 'building',
+        of: key,
         breakAt: 0,
       })
     }

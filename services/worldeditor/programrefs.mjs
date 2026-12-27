@@ -79,7 +79,7 @@ export function spawnables({ kit, items, builds }, typeOf) {
   return out
 }
 
-const KINDS = ['traffic', 'point', 'person', 'placement', 'stunt', 'race', 'build', 'sound', 'library']
+const KINDS = ['traffic', 'point', 'person', 'pickup', 'placement', 'stunt', 'race', 'build', 'sound', 'library']
 
 /**
  * The answer to `program_refs`: the groups, in the editor's order, each with its rows.
@@ -94,13 +94,14 @@ export async function programRefs({ get, siteDoc }, a) {
   const want = Array.isArray(a.kinds) && a.kinds.length ? new Set(a.kinds) : null
   for (const k of want ?? []) if (!KINDS.includes(k)) throw new Error(`kind ${JSON.stringify(k)} is not one of ${KINDS.join(', ')}`)
 
-  const [placements, zones, stunts, courses, points, people, bank, kit, items, levels, ...colls] = await Promise.all([
+  const [placements, zones, stunts, courses, points, people, pickups, bank, kit, items, levels, ...colls] = await Promise.all([
     doc(siteDoc, slug, 'placements.json'),
     doc(siteDoc, slug, 'zones.json'),
     doc(siteDoc, slug, 'stunts.json'),
     doc(siteDoc, slug, 'courses.json'),
     doc(siteDoc, slug, 'points.json'),
     doc(siteDoc, slug, 'people.json'),
+    doc(siteDoc, slug, 'pickups.json'),
     soundSlots(),
     maybe(async () => (await get('/api/catalog'))?.assets, []),
     maybe(async () => (await get('/assetsvc/catalog'))?.items, []),
@@ -110,7 +111,7 @@ export async function programRefs({ get, siteDoc }, a) {
   const builds = [['vehicle', colls[0]], ['actor', colls[1]], ['weapon', colls[2]]].flatMap(([kind, list]) => (list ?? []).map((build) => ({ kind, build })))
 
   const things = worldThings({
-    placements, zones, stunts, courses, points, people,
+    placements, zones, stunts, courses, points, people, pickups,
     sounds: bank.map((s) => ({ slot: s.slot, desc: s.desc, loop: s.loop, clips: s.clips.length })),
     library: spawnables({ kit, items, builds }, typeOf),
     builds: levelBuilds(levels, slug, builds),

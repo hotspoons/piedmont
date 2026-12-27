@@ -7,6 +7,7 @@
 import * as THREE from 'three'
 import { SignArt, signMaterial, signMetal } from '../visuals/signface'
 import { hash01 } from '../visuals/pavement'
+import { drain } from './budget'
 import type { RoadsideEnv, RoadsideRoad } from './roadside'
 import { routeRefs, signName, speedLimit } from './streetfacts'
 import * as S from './signs'
@@ -58,7 +59,9 @@ const CARDINAL = ['NORTH', 'EAST', 'SOUTH', 'WEST']
 /** which way a route is signed: the compass quarter the traffic is running to */
 export const cardinal = (dx: number, dz: number): string => CARDINAL[Math.round(((Math.atan2(dx, -dz) / (Math.PI / 2)) + 4)) % 4]
 
-export function buildRoadSigns(r: SignedRoad, env: RoadsideEnv, s0: number, s1: number, taken: { near: (x: number, z: number, r: number) => boolean; add: (x: number, z: number) => void }): { group: THREE.Group; count: number } {
+export const buildRoadSigns = (...a: Parameters<typeof buildRoadSignsSteps>): { group: THREE.Group; count: number } => drain(buildRoadSignsSteps(...a))
+/** the same, giving way between one post and the next */
+export function* buildRoadSignsSteps(r: SignedRoad, env: RoadsideEnv, s0: number, s1: number, taken: { near: (x: number, z: number, r: number) => boolean; add: (x: number, z: number) => void }): Generator<void, { group: THREE.Group; count: number }> {
   const group = new THREE.Group()
   group.name = 'roadsigns'
   const art = new SignArt()
@@ -67,6 +70,7 @@ export function buildRoadSigns(r: SignedRoad, env: RoadsideEnv, s0: number, s1: 
   let count = 0
   for (const p of planSigns(r)) {
     if (p.s < s0 || p.s >= s1) continue
+    yield
     for (const ds of [0, 4, -4, 8, -8, 13, -13]) {
       const t = p.s + ds
       if (t < 2 || t > r.len - 2 || env.skip?.(t)) continue
@@ -110,6 +114,7 @@ export function buildRoadSigns(r: SignedRoad, env: RoadsideEnv, s0: number, s1: 
     }
   }
   if (art.empty) return { group, count }
+  yield
   const face = new THREE.Mesh(art.faceGeometry(), signMaterial())
   face.name = 'roadsigns:face'
   const plates = new THREE.Mesh(art.metalGeometry(), signMetal())

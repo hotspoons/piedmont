@@ -15,21 +15,28 @@ import { DEFAULTS, generate, type Params } from './autogen'
 import { isGenerated, type Placement } from '../store/schema'
 import type { PlaceMode } from './place'
 import type { Site } from '../../world/scene'
-import { confirm } from '../../ui/shell'
-import { el, slider } from './ui'
+import { confirm, toast } from '../../ui/shell'
+import { callout, readout } from '../../ui/controls'
+import { bodyOf, button, el, group, slider, toggle } from './ui'
 
-const KNOBS: [keyof Params, string, number, number, number, string][] = [
-  ['max_lat_m', 'road band ±m', 40, 300, 10, 'ignore footprints further than this from the centreline; the bake only reaches 300 m'],
-  ['keepout_real_m', 'keep-out m (real)', 0, 20, 0.5, 'how close a MEASURED footprint may come to a pavement edge. Small on purpose: a house is metres from its own driveway, and the bake says the building is there'],
-  ['keepout_m', 'keep-out m (invented)', 0, 40, 1, 'how close INVENTED frontage may come. Larger, because it is a guess rather than a measurement'],
-  ['min_area_m2', 'min m²', 10, 300, 5, 'below this a footprint is map noise, not a building — the first decile is 13 m²'],
-  ['max_items', 'max items', 100, 15000, 100, 'ceiling on generated items. The editor draws one object per placement, and crofton-crownsville has 12,287 footprints inside its road band'],
-  ['scale_min', 'fit min ×', 0.3, 1, 0.05, 'how far DOWN a catalog asset may be scaled to match a footprint before it is the wrong object'],
-  ['scale_max', 'fit max ×', 1, 3, 0.05, 'how far UP a catalog asset may be scaled before it is the wrong object'],
-  ['invent_spacing_m', 'invent every m', 30, 200, 5, 'mean frontage gap when inventing; jittered per site'],
-  ['invent_near_m', 'full mix within m', 100, 1200, 50, 'within this of an INTERCHANGE (motorway link, trunk, primary, secondary) every slot is taken and the mix is commercial'],
-  ['invent_rural_chance', 'rural density', 0, 1, 0.05, 'how often a slot near a minor road junction is taken. A farm track is not a strip; 56 farmhouses down a forested interstate is what happens at 1'],
-  ['invent_falloff_m', 'nothing past m', 400, 3000, 100, 'beyond this from any junction, nothing is invented'],
+type Knob = { key: keyof Params; label: string; min: number; max: number; step: number; unit?: string; percent?: boolean; note: string }
+
+/** What decides which measured buildings are used, and how a model is fitted to one. */
+const FROM_MAP: Knob[] = [
+  { key: 'max_lat_m', label: 'How far from the road', min: 40, max: 300, step: 10, unit: 'm', note: 'Buildings further than this are left out. The map holds none beyond 300 m' },
+  { key: 'keepout_real_m', label: 'Clear of the road by', min: 0, max: 20, step: 0.5, unit: 'm', note: 'How close a building may come to the edge of a road' },
+  { key: 'min_area_m2', label: 'Smallest building', min: 10, max: 300, step: 5, unit: 'm²', note: 'Anything smaller is usually a mistake in the map' },
+  { key: 'scale_min', label: 'Shrink a model to', min: 0.3, max: 1, step: 0.05, percent: true, note: 'A model that would have to be smaller than this is not used' },
+  { key: 'scale_max', label: 'Stretch a model to', min: 1, max: 3, step: 0.05, percent: true, note: 'A model that would have to be bigger than this is not used' },
+  { key: 'max_items', label: 'At most', min: 100, max: 15000, step: 100, note: 'Thousands of objects make this screen slow' },
+]
+/** And for the made-up ones, along roads where the map has nothing. */
+const MADE_UP: Knob[] = [
+  { key: 'invent_spacing_m', label: 'One every', min: 30, max: 200, step: 5, unit: 'm', note: 'On average, along each side' },
+  { key: 'keepout_m', label: 'Clear of the road by', min: 0, max: 40, step: 1, unit: 'm', note: 'More than for real buildings, because these are guesses' },
+  { key: 'invent_near_m', label: 'Shops within', min: 100, max: 1200, step: 50, unit: 'm', note: 'Of a big junction: every place is taken, mostly by shops' },
+  { key: 'invent_rural_chance', label: 'Away from big junctions', min: 0, max: 1, step: 0.05, percent: true, note: 'How many of the places near a small junction are taken' },
+  { key: 'invent_falloff_m', label: 'None beyond', min: 400, max: 3000, step: 100, unit: 'm', note: 'From any junction' },
 ]
 
 export class GrowMode {
@@ -58,7 +65,21 @@ export class GrowMode {
     return this.place.doc.autogen.deleted
   }
 
+  private running = false
+
   async run(site: Site, catalog: CatalogEntry[]) {
+    if (this.running) return
+    this.running = true
+    this.onChange()
+    // the button says so before a few seconds of work begin
+    await new Promise((r) => setTimeout(r, 30))
+    try { await this.grow(site, catalog) } catch (e) { toast(`Grow stopped: ${(e as Error).message}`, 'danger') } finally {
+      this.running = false
+      this.onChange()
+    }
+  }
+
+  private async grow(site: Site, catalog: CatalogEntry[]) {
     const doc = this.place.doc
     const kept = doc.items.filter((p) => !isGenerated(p) || p.locked)
     const keptIds = new Set(kept.map((p) => p.id))
@@ -75,7 +96,6 @@ export class GrowMode {
     this.last = { placed: fresh.length, skipped: r.skipped, byCategory: r.byCategory }
     this.place.dirty = true
     await this.place.respawn()
-    this.onChange()
   }
 
   /** Throw away every generated item, locks and tombstones included: a clean slate. */
@@ -97,135 +117,112 @@ export class GrowMode {
 
   panel(root: HTMLElement, site: Site | null, catalog: CatalogEntry[], go: (pts: [number, number][]) => void) {
     root.replaceChildren()
-    const buildings = ((site?.manifest as unknown as { buildings?: unknown[] })?.buildings ?? []).length
-    const pois = ((site?.manifest as unknown as { pois?: unknown[] })?.pois ?? []).length
-    const landuse = ((site?.manifest as unknown as { landuse?: unknown[] })?.landuse ?? []).length
-
-    root.append(el('h2', '', 'what the bake measured'))
-    if (!buildings) {
-      root.append(el('p', 'dim', 'This site has no `buildings` in its manifest — re-export it (`python -m piedmont_bake export <slug>`) and reload.'))
-      return
-    }
-    root.append(el('p', 'dim', `${buildings} footprints · ${landuse} land-use polygons · ${pois} points of interest`))
-
-    const tools = el('div', 'row')
-    const gen = el('button', 'primary')
-    gen.textContent = 'generate (G)'
-    gen.onclick = () => site && void this.run(site, catalog)
-    const clr = el('button', 'danger')
-    clr.textContent = 'clear generated'
-    clr.onclick = () => void confirm({
-      title: 'Clear generated items',
-      message: 'Every generated item goes, including the ones you locked.',
-      ok: 'Clear',
-      danger: true,
-    }).then((yes) => { if (yes) void this.clear() })
-    tools.append(gen, clr)
-    root.append(tools)
-
-    /*
-     * WHICH ASSETS. The catalog used to be a hand-typed list of boxes; now it is the library, and
-     * a grown town should be made of the models you meant, not everything that happens to be
-     * filed as a building. Nothing ticked means everything is fair game.
-     */
-    const allow = new Set(this.params.allow ?? [])
-    const which = el('details', 'grow-which')
-    which.open = allow.size > 0
-    which.append(el('summary', '', `which assets (${allow.size ? `${allow.size} chosen` : 'any'})`))
-    const chips = el('div', 'palette')
-    for (const e of [...catalog].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name))) {
-      const b = el('button', `chip${allow.has(e.id) ? ' on' : ''}`)
-      b.append(el('span', 'nm', e.name), el('span', 'mono', `${e.category}${e.library ? '' : ' · kit'}`))
-      b.onclick = () => {
-        if (allow.has(e.id)) allow.delete(e.id)
-        else allow.add(e.id)
-        this.params.allow = [...allow]
-        this.place.doc.autogen = { params: { ...(this.place.doc.autogen?.params ?? {}), ...this.params } as unknown as Record<string, number | boolean | string[]>, deleted: this.deleted }
-        this.place.dirty = true
-        this.onChange(true)
-      }
-      chips.append(b)
-    }
-    if (!catalog.length) chips.append(el('p', 'dim', 'nothing placeable: add a model to the library, or ship one in the kit'))
-    which.append(chips)
-    root.append(which)
-
+    const m = site?.manifest as unknown as { buildings?: unknown[] } | undefined
+    const buildings = (m?.buildings ?? []).length
     const c = this.counts()
-    const tally = el('div', 'tally')
-    tally.append(
-      el('span', '', `${c.gen} generated`),
-      el('span', c.locked ? 'hot' : '', `${c.locked} locked`),
-      el('span', '', `${c.hand} by hand`),
-      el('span', c.deleted ? 'hot' : '', `${c.deleted} deleted`),
-    )
-    root.append(tally)
-    if (c.deleted) {
-      const undo = el('button')
-      undo.textContent = `restore ${c.deleted} deleted`
-      undo.onclick = () => {
-        this.deleted.length = 0
-        this.place.dirty = true
-        this.onChange()
-      }
-      const unlock = el('button')
-      unlock.textContent = 'unlock all'
-      unlock.onclick = () => {
-        for (const p of this.place.doc.items) if (isGenerated(p)) delete p.locked
-        this.place.dirty = true
-        this.onChange()
-      }
-      const row = el('div', 'row')
-      row.append(undo, unlock)
-      root.append(row)
+
+    const card = el('section', 'card world-card')
+    const head = el('div', 'world-card-head')
+    head.append(el('h3', '', 'Fill in the buildings'))
+    card.append(head)
+    card.append(el('p', 'panel-hint', buildings
+      ? `The map has ${buildings.toLocaleString()} buildings here. Grow puts a model from the library where each one stands, the closest in size.`
+      : 'The map has no buildings here, so there is nothing to grow from. You can still fill the empty roadsides below.'))
+    if (c.gen) {
+      const by: [string, string][] = [['Grown', c.gen.toLocaleString()], ['Kept as you left them', String(c.locked)], ['Placed by hand', String(c.hand)], ['Removed by you', String(c.deleted)]]
+      for (const [k, v] of by) if (v !== '0') card.append(readout(k, v, false))
+      card.append(el('p', 'panel-hint', 'Growing again replaces the rest. It never touches what you placed, changed or removed.'))
     }
+    const acts = el('div', 'panel-actions')
+    acts.append(button({ label: this.running ? 'Growing…' : c.gen ? 'Grow again' : 'Grow', icon: 'sparkles', variant: 'primary', key: 'G', disabled: !site || this.running || !catalog.length || (!buildings && !this.params.invent), onClick: () => { if (site) void this.run(site, catalog) } }))
+    if (c.gen) {
+      acts.append(button({ label: 'Clear', icon: 'trash', variant: 'danger', title: 'Remove everything Grow made', onClick: () => void confirm({ title: 'Remove everything Grow made?', message: `${c.gen.toLocaleString()} objects go${c.locked ? `, with the ${c.locked} you changed` : ''}. What you placed by hand stays. You can undo this.`, ok: 'Remove them', danger: true }).then((yes) => { if (yes) void this.clear() }) }))
+    }
+    card.append(acts)
+    if (!catalog.length) card.append(callout('The library holds no models yet, so there is nothing to grow with. Make or import one in Assets.', 'warn'))
+    root.append(card)
 
     if (this.last) {
-      root.append(el('h2', '', `last run — ${this.last.placed} placed`))
+      const g = group(`Last time: ${this.last.placed.toLocaleString()} placed`)
       const by = el('div', 'list')
       for (const [k, v] of Object.entries(this.last.byCategory).sort((a, b) => b[1] - a[1])) {
-        const row = el('div', 'item')
-        row.append(el('span', 'nm', k), el('span', 'mono', String(v)))
+        const row = el('button', 'list-row')
+        row.type = 'button'
+        row.title = 'Show them'
+        row.append(el('span', 'list-main', plain(k)), el('span', 'mono', String(v)))
         row.onclick = () => this.frame(k, go)
         by.append(row)
       }
-      root.append(by)
+      bodyOf(g).append(by)
+      root.append(g)
       const skipped = Object.entries(this.last.skipped).sort((a, b) => b[1] - a[1])
       if (skipped.length) {
-        // The honest column: it matters WHY a footprint did not become a building, because
-        // "no catalog asset fits" is a job for the catalog and "on or beside the pavement" is not.
-        root.append(el('h2', '', 'not placed'))
-        const sk = el('div', 'list')
-        for (const [k, v] of skipped) {
-          const row = el('div', 'item')
-          row.append(el('span', 'nm dim', k), el('span', 'mono', String(v)))
-          sk.append(row)
-        }
+        // it matters WHY a building was left out: "no model fits" is a job for the library, and "on
+        // or beside the road" is not
+        const sk = group(`Left out (${skipped.reduce((n, [, v]) => n + v, 0).toLocaleString()})`, { collapsed: true })
+        for (const [k, v] of skipped) bodyOf(sk).append(readout(plain(k), String(v)))
         root.append(sk)
       }
     }
 
-    root.append(el('h2', '', 'rules'))
-    const inv = el('label', 'field')
-    const cb = document.createElement('input')
-    cb.type = 'checkbox'
-    cb.checked = this.params.invent
-    cb.onchange = () => { this.params.invent = cb.checked; this.onChange() }
-    inv.append(el('span', '', 'invent frontage'), cb)
-    inv.title = 'AUTOGEN.md R5: where the road band is bare, seed buildings along both verges — commercial near a junction, rural away from one. Off by default: it makes up a town that is not there.'
-    root.append(inv)
-    for (const [key, label, min, max, step, note] of KNOBS) {
-      if (key.startsWith('invent') && !this.params.invent) continue
-      root.append(slider(label, this.params[key] as number, min, max, step, DEFAULTS[key] as number, note, (v) => {
-        ;(this.params as unknown as Record<string, number>)[key] = v
-      }))
+    /*
+     * WHICH MODELS. A grown town should be made of the ones you meant, not everything that happens
+     * to be filed as a building. Nothing ticked means everything is fair game.
+     */
+    const allow = new Set(this.params.allow ?? [])
+    const which = group(`Models to use (${allow.size || 'any'})`, { collapsed: !allow.size, note: 'Choose none to let it use any that fits.' })
+    const chips = el('div', 'palette')
+    for (const e of [...catalog].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name))) {
+      const b = el('button', `chip${allow.has(e.id) ? ' on' : ''}`)
+      b.type = 'button'
+      b.dataset.id = e.id
+      b.setAttribute('aria-pressed', String(allow.has(e.id)))
+      b.append(el('span', 'nm', e.name), el('span', 'chip-note', plain(e.category)))
+      b.onclick = () => {
+        if (allow.has(e.id)) allow.delete(e.id)
+        else allow.add(e.id)
+        this.params.allow = [...allow]
+        this.keep()
+        this.onChange(true)
+      }
+      chips.append(b)
     }
-    const seed = el('div', 'row')
-    const reseed = el('button')
-    reseed.textContent = `reseed (${this.params.seed})`
-    reseed.onclick = () => { this.params.seed = Math.floor(Math.random() * 9999); this.onChange() }
-    reseed.title = 'Only the invented frontage is random; footprints from the bake are the same every run.'
-    seed.append(reseed)
-    root.append(seed)
+    bodyOf(which).append(chips)
+    root.append(which)
+
+    const knobs = (into: HTMLElement, list: Knob[]) => {
+      for (const k of list) {
+        into.append(slider(k.label, this.params[k.key] as number, k.min, k.max, k.step, DEFAULTS[k.key] as number, k.note, (v) => {
+          ;(this.params as unknown as Record<string, number>)[k.key] = v
+          this.keep()
+          this.onChange(false)
+        }, { unit: k.unit, percent: k.percent }))
+      }
+    }
+    const rules = group('Which buildings', { collapsed: true })
+    knobs(bodyOf(rules), FROM_MAP)
+    root.append(rules)
+
+    const made = group('Fill empty roadsides', { collapsed: !this.params.invent && buildings > 0 })
+    bodyOf(made).append(toggle({ label: 'Make up buildings where the map has none', note: 'Shops near big junctions, farms further out. They are not really there.', value: this.params.invent, onChange: (on) => { this.params.invent = on; this.keep(); this.onChange() } }))
+    if (this.params.invent) {
+      knobs(bodyOf(made), MADE_UP)
+      bodyOf(made).append(button({ label: 'Try another arrangement', icon: 'arrow-path', small: true, title: 'Only the made-up ones move; the real ones are the same every time', onClick: () => { this.params.seed = Math.floor(Math.random() * 9999); this.keep(); if (site && c.gen) void this.run(site, catalog); else this.onChange() } }))
+    }
+    root.append(made)
+
+    if (c.deleted || c.locked) {
+      const back = group('Start over with some', { collapsed: true })
+      if (c.deleted) bodyOf(back).append(button({ label: `Let ${c.deleted} removed one${c.deleted === 1 ? '' : 's'} grow back`, icon: 'arrow-uturn-left', small: true, onClick: () => { this.deleted.length = 0; this.place.dirty = true; this.onChange() } }))
+      if (c.locked) bodyOf(back).append(button({ label: `Stop keeping ${c.locked} changed one${c.locked === 1 ? '' : 's'}`, icon: 'arrow-path', small: true, onClick: () => { for (const p of this.place.doc.items) if (isGenerated(p)) delete p.locked; this.place.dirty = true; this.onChange() } }))
+      root.append(back)
+    }
+  }
+
+  /** The choices ride in the placements file, so they are there next time. */
+  private keep() {
+    this.place.doc.autogen = { ...this.place.doc.autogen, params: { ...(this.place.doc.autogen?.params ?? {}), ...this.params } as unknown as Record<string, number | boolean | string[]>, deleted: this.deleted }
+    this.place.dirty = true
   }
 
   /** Frame everything of one category, so a click on "big_box 4" shows you the four. */
@@ -242,5 +239,7 @@ export class GrowMode {
     return false
   }
 }
+
+const plain = (k: string) => { const t = k.replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1) }
 
 export type { Placement }

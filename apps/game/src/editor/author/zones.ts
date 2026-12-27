@@ -25,10 +25,13 @@ import { frameOf, nextId } from '../store/schema'
 import { frameNotice, guardFrame } from '../store/frameguard'
 import type { FrameVerdict } from '../store/framecheck'
 import type { Site } from '../../world/scene'
-import { dragChip, el, paneTabs, roadStrip, slider } from './ui'
+import { button, doing, dragChip, el, nameField, nothingYet, paneTabs, roadStrip, slider, thingActions, thingList, toggle } from './ui'
+import { sizeOf } from './areas'
+import { callout } from '../../ui/controls'
+import { toast } from '../../ui/shell'
 import { labelAt } from '../view/labels'
 import {
-  describeTraffic, TRAFFIC_LEVELS, trafficColour, validateZones,
+  describeTraffic, levelOf, TRAFFIC_LEVELS, trafficColour, validateZones,
   type TrafficZone, type Zone, type ZoneDoc,
 } from '../../game/world/zones'
 import { loadZones, saveZones } from '../store/zonestore'
@@ -54,6 +57,10 @@ export class ZoneMode {
   private meshes = new Map<string, { fill: THREE.Mesh; outline: Line2 }>()
   private handles = new THREE.Group()
   private draw: [number, number][] | null = null
+  /** the zone whose outline is being drawn again, rather than a new one */
+  private redrawing: string | null = null
+  /** a level in hand (its id), waiting for the click that says which road */
+  armed: string | null = null
   private drawGroup = new THREE.Group()
   private grabbed = -1
   private onChange: (structural?: boolean) => void
@@ -68,12 +75,20 @@ export class ZoneMode {
     this.slug = slug
     this.h = h
     this.site = site
-    this.doc = await loadZones(slug)
-    // measured against the roads, not guessed from a missing stamp (store/framecheck.ts)
-    this.frame = site ? guardFrame(this.doc, site, { polygons: this.doc.zones.map((z) => ({ id: z.id, ring: z.polygon })), points: [] }, 'zones') : null
-    this.dirty = false
+    this.doc = { version: 1, zones: [] } // never the last world's, whatever happens to the read
     this.selected = null
-    this.draw = null
+    this.restore(await loadZones(slug))
+    this.dirty = false
+  }
+
+  /** Show this document instead: what was read, or a step undone. */
+  restore(doc: ZoneDoc) {
+    this.doc = doc
+    // measured against the roads, not guessed from a missing stamp (store/framecheck.ts)
+    this.frame = this.site ? guardFrame(doc, this.site, { polygons: doc.zones.map((z) => ({ id: z.id, ring: z.polygon })), points: [] }, 'zones') : null
+    if (!doc.zones.some((z) => z.id === this.selected)) this.selected = null
+    this.draw = this.redrawing = this.armed = null
+    this.refreshDraw()
     this.rebuild()
   }
 
@@ -172,30 +187,61 @@ export class ZoneMode {
 
   // --- editing ----------------------------------------------------------------------------------
 
-  startDraw() {
-    this.draw = []
+  /** Draw a new outline, or the outline of a zone that is there again. */
+  startDraw(again: string | null = null) {
+    const level = this.armed
     this.select(null)
+    this.armed = level
+    this.draw = []
+    this.redrawing = again
     this.refreshDraw()
     this.onChange()
   }
 
   cancelDraw() {
-    this.draw = null
+    const again = this.redrawing
+    this.draw = this.redrawing = this.armed = null
+    this.refreshDraw()
+    if (again) this.select(again)
+    else this.onChange()
+  }
+
+  /** Take back the last corner. */
+  private unpoint() {
+    this.draw?.pop()
     this.refreshDraw()
     this.onChange()
   }
 
   closeDraw() {
     if (!this.draw || this.draw.length < MIN_VERTS) return this.cancelDraw()
-    const id = nextId('z', this.doc.zones.map((z) => z.id))
-    const zone: Zone = { id, name: 'new zone', kind: 'traffic', polygon: this.draw, traffic: { ...DEFAULT_TRAFFIC, ...(this.drawLevel !== null ? { density: this.drawLevel } : {}) } }
-    this.drawLevel = null
-    this.doc.zones.push(zone)
-    this.draw = null
-    this.dirty = true
+    const polygon = this.draw
+    const old = this.doc.zones.find((z) => z.id === this.redrawing)
+    const level = TRAFFIC_LEVELS.find((l) => l.id === this.armed)
+    this.draw = this.redrawing = this.armed = null
     this.refreshDraw()
+    if (old) {
+      old.polygon = polygon
+      this.dirty = true
+      this.remesh(old.id)
+      return this.select(old.id)
+    }
+    this.add(polygon, level?.density ?? DEFAULT_TRAFFIC.density)
+  }
+
+  private add(polygon: [number, number][], density: number) {
+    const id = nextId('z', this.doc.zones.map((z) => z.id))
+    const zone: Zone = { id, name: `${levelOf(density).label} traffic`, kind: 'traffic', polygon, traffic: { ...DEFAULT_TRAFFIC, density } }
+    this.doc.zones.push(zone)
+    this.dirty = true
     this.addMesh(zone)
     this.select(id)
+  }
+
+  /** Take a level in hand; the next click on a road paints a strip of it. */
+  arm(level: string | null) {
+    this.armed = level
+    this.onChange()
   }
 
   select(id: string | null) {
@@ -256,10 +302,14 @@ export class ZoneMode {
   }
 
   get busy(): boolean {
-    return !!this.draw
+    return !!this.draw || !!this.armed
   }
 
   click(pt: { x: number; y: number } | null) {
+    if (this.armed && !this.draw) {
+      if (pt && !this.dropAt(pt, this.armed)) toast('No road close enough there. Click on or beside a road.', 'warn')
+      return
+    }
     if (this.draw) {
       if (!pt) return
       const first = this.draw[0]
@@ -300,9 +350,17 @@ export class ZoneMode {
   }
 
   key(e: KeyboardEvent): boolean {
-    if (e.key === 'Escape' && this.draw) { this.cancelDraw(); return true }
-    if (e.key === 'Enter' && this.draw) { this.closeDraw(); return true }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { this.remove(this.selected); return true }
+    const del = e.key === 'Delete' || e.key === 'Backspace'
+    if (this.draw) {
+      if (e.key === 'Escape') this.cancelDraw()
+      else if (e.key === 'Enter') this.closeDraw()
+      else if (del) this.unpoint()
+      else return false
+      return true
+    }
+    if (e.key === 'Escape' && this.armed) { this.arm(null); return true }
+    if (e.key === 'Escape' && this.selected) { this.select(null); return true }
+    if (del && this.selected) { this.remove(this.selected); return true }
     return false
   }
 
@@ -310,181 +368,157 @@ export class ZoneMode {
     if (this.site) this.doc.frame = frameOf(this.site.manifest)
     const report = validateZones(this.doc)
     if (report.errors.length) throw new Error(report.errors[0])
-    const bytes = await saveZones(this.slug, this.doc)
+    await saveZones(this.slug, this.doc)
     this.dirty = false
     this.onChange()
-    return `saved ${this.doc.zones.length} zones (${bytes} bytes) to ${this.slug}/zones.json`
+    return `${this.doc.zones.length} traffic zone${this.doc.zones.length === 1 ? '' : 's'}`
   }
 
   // --- the panel --------------------------------------------------------------------------------
 
   panel(root: HTMLElement, go: (z: Zone) => void) {
     root.replaceChildren()
-    paneTabs(root, [{ id: 'levels', label: 'Levels' }, { id: 'placed', label: `Zones (${this.doc.zones.length})` }], this.panelTab, (id) => {
+    const notice = frameNotice(this.frame, () => this.moveIntoFrame())
+    if (notice) root.append(notice)
+    if (this.draw) {
+      const n = this.draw.length
+      root.append(doing(n < MIN_VERTS ? `Click the ground around the road to mark the corners. ${n} so far, 3 needed.` : `${n} corners. Click the first one again to finish.`,
+        button({ label: 'Finish', variant: 'primary', key: 'Enter', small: true, disabled: n < MIN_VERTS, onClick: () => this.closeDraw() }),
+        button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.cancelDraw() })))
+    } else if (this.armed) root.append(doing(`Click a road to make a stretch of it ${TRAFFIC_LEVELS.find((l) => l.id === this.armed)?.label.toLowerCase()}.`, button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.arm(null) })))
+    paneTabs(root, [{ id: 'levels', label: 'Add' }, { id: 'placed', label: `Zones (${this.doc.zones.length})` }], this.panelTab, (id) => {
       this.panelTab = id as 'levels' | 'placed'
       this.onChange()
     })
-    if (this.panelTab === 'levels') {
-      this.levelsTab(root)
-      return
-    }
-    this.placedTab(root, go)
+    if (this.panelTab === 'levels') this.levelsTab(root)
+    else this.placedTab(root, go)
   }
 
   panelTab: 'levels' | 'placed' = 'levels'
-  /** the level the next drawn zone gets, from the chip that was clicked */
-  private drawLevel: number | null = null
 
   /**
-   * A traffic level dropped on a road: a zone hugging that road for two hundred metres either
-   * way, at that level. Rich: *"just painting a strip of road like google maps."*
+   * A traffic level put on a road: a zone hugging that road for two hundred metres either way, at
+   * that level. Rich: *"just painting a strip of road like google maps."*
    */
   dropAt(pt: { x: number; y: number }, levelId: string): boolean {
     const level = TRAFFIC_LEVELS.find((l) => l.id === levelId)
     if (!level || !this.site) return false
     const polygon = roadStrip(this.site.chains(), pt, 200)
     if (!polygon) return false
-    const id = nextId('z', this.doc.zones.map((z) => z.id))
-    const zone: Zone = { id, name: `${level.label} traffic`, kind: 'traffic', polygon, traffic: { ...DEFAULT_TRAFFIC, density: level.density } }
-    this.doc.zones.push(zone)
-    this.dirty = true
-    this.addMesh(zone)
-    this.select(id)
+    this.armed = null
+    this.add(polygon, level.density)
     return true
   }
 
   private levelsTab(root: HTMLElement) {
-    root.append(el('p', 'dim', this.draw
-      ? `drawing… ${this.draw.length} pts — Enter closes it, Esc cancels`
-      : 'drag a level onto a road for a strip of it, or pick one and draw the zone by hand (N)'))
-    const palette = el('div', 'palette')
+    root.append(el('p', 'panel-hint', 'A world has no traffic until you put some on its roads. Drag a level onto a road, or click it and then the road: it covers 200 m each way.'))
+    const palette = el('div', 'palette one')
     for (const l of TRAFFIC_LEVELS) {
-      const chip = dragChip({
-        mode: 'traffic', id: l.id, label: l.label, note: l.note, on: this.drawLevel === l.density && !!this.draw,
-        onClick: () => { this.drawLevel = l.density; this.startDraw() },
-      })
-      chip.style.borderLeft = `4px solid ${l.colour}`
-      palette.append(chip)
+      palette.append(dragChip({ mode: 'traffic', id: l.id, label: l.label, note: l.note, colour: l.colour, on: this.armed === l.id, onClick: () => this.arm(this.armed === l.id ? null : l.id) }))
     }
-    root.append(palette)
-    const tools = el('div', 'row')
-    const drawBtn = el('button')
-    drawBtn.textContent = this.draw ? `drawing… ${this.draw.length} pts (Enter close, Esc cancel)` : 'draw a zone (N)'
-    drawBtn.onclick = () => (this.draw ? this.closeDraw() : this.startDraw())
-    tools.append(drawBtn)
-    root.append(tools)
+    root.append(palette, button({ label: 'Draw an outline', icon: 'pencil-square', key: 'N', title: 'For a junction, or many roads at once', disabled: !!this.draw, onClick: () => this.startDraw() }))
   }
 
   private placedTab(root: HTMLElement, go: (z: Zone) => void) {
-    const notice = frameNotice('zones.json', this.frame, () => this.moveIntoFrame())
-    if (notice) root.append(notice)
-    const list = el('div', 'list')
-    for (const z of this.doc.zones) {
-      const row = el('div', `item${z.id === this.selected ? ' sel' : ''}`)
-      const swatch = el('span', 'tag')
-      swatch.style.background = trafficColour(z.traffic?.density ?? 0)
-      swatch.style.color = 'transparent'
-      swatch.textContent = '__'
-      row.append(swatch, el('span', 'nm', z.name), el('span', 'mono', `${(areaOf(z.polygon) / 1e4).toFixed(2)} ha`))
-      row.onclick = () => this.select(z.id)
-      row.ondblclick = () => go(z)
-      list.append(row)
-    }
     if (!this.doc.zones.length) {
-      list.append(el('p', 'dim', 'No traffic anywhere. Draw a zone over a stretch of road and give it a level — a world with no zones has no traffic at all, which is deliberate: traffic is something a level places.'))
+      return void root.append(nothingYet({ icon: 'map', title: 'No traffic yet', text: 'Every road in this world is empty until a zone says otherwise.', add: 'Add traffic', onAdd: () => { this.panelTab = 'levels'; this.onChange() } }))
     }
-    root.append(list)
+    root.append(thingList({
+      items: this.doc.zones.map((z) => ({ id: z.id, name: z.name, sub: `${levelsOf(z.traffic ?? DEFAULT_TRAFFIC)} · ${sizeOf(z)}`, colour: trafficColour(z.traffic?.density ?? 0) })),
+      selected: this.selected,
+      noun: 'zones',
+      onPick: (id) => this.select(id),
+      onGo: (id) => { const z = this.doc.zones.find((x) => x.id === id); if (z) go(z) },
+      detail: (id) => this.detail(this.doc.zones.find((x) => x.id === id)!),
+    }))
+  }
 
-    const z = this.doc.zones.find((x) => x.id === this.selected)
-    if (!z) return
+  private detail(z: Zone): HTMLElement {
     const t = (z.traffic ??= { ...DEFAULT_TRAFFIC })
-
     const det = el('div', 'detail')
-    det.append(el('h2', '', `${z.id} · ${z.polygon.length} vertices`))
-
-    const name = document.createElement('input')
-    name.type = 'text'
-    name.value = z.name
-    name.oninput = () => {
-      z.name = name.value
-      this.dirty = true
-      for (const row of list.querySelectorAll('.item.sel .nm')) row.textContent = name.value
-      this.onChange(false)
-    }
-    det.append(name)
+    det.append(nameField(z.name, (v) => { z.name = v; this.dirty = true; this.onChange(false) }))
+    if (!this.onARoad(z)) det.append(callout('No road runs through this zone, so it does nothing. Drag its corners over a road, or draw it again.', 'warn'))
 
     /*
      * THE SCALE, AS FIVE SWATCHES. Clear through jammed, in the colours everybody already reads.
      * Clicking one sets the density; the polygon on the map changes colour under the cursor,
      * which is the fastest possible answer to "what does this do".
      */
-    det.append(el('h3', '', 'How busy'))
-    det.append(this.swatches(t.density, (d) => {
+    det.append(this.swatches(t.densityMax === undefined ? 'How busy' : 'At its quietest', t.density, (d) => {
       t.density = d
       if (t.densityMax !== undefined && t.densityMax < d) t.densityMax = d
       this.dirty = true
       this.refreshColours()
       this.onChange()
     }))
-
-    /*
-     * THE SWING. Off by default, because "always jammed up" is the simpler thing to author and the
-     * one most zones want; on, a second row of swatches picks the ceiling and the level rolls
-     * between the two when it loads.
-     */
-    const swingRow = el('div', 'row')
-    const swing = document.createElement('input')
-    swing.type = 'checkbox'
-    swing.checked = t.densityMax !== undefined
-    swing.onchange = () => {
-      if (swing.checked) t.densityMax = Math.min(1, Math.max(t.density, t.density + 0.3))
-      else delete t.densityMax
-      this.dirty = true
-      this.onChange()
-    }
-    const swingLabel = el('label', '', ' varies — roll between two levels each time the level loads')
-    swingLabel.prepend(swing)
-    swingRow.append(swingLabel)
-    det.append(swingRow)
-
+    // THE SWING. Off by default: "always jammed" is simpler to author, and what most zones want.
     if (t.densityMax !== undefined) {
-      det.append(el('h3', '', 'At its worst'))
-      det.append(this.swatches(t.densityMax, (d) => {
+      det.append(this.swatches('At its busiest', t.densityMax, (d) => {
         t.densityMax = Math.max(t.density, d)
         this.dirty = true
         this.onChange()
       }))
     }
-
-    det.append(slider('drivers who stop for a red', t.obeyRate ?? 0.97, 0, 1, 0.01, 0.97,
-      'the one that makes a junction feel unsafe rather than mechanical', (v) => {
-        t.obeyRate = v
+    det.append(toggle({
+      label: 'Different every time', note: 'Somewhere between two levels, chosen when the world starts.', value: t.densityMax !== undefined,
+      onChange: (on) => {
+        if (on) t.densityMax = Math.min(1, t.density + 0.3)
+        else delete t.densityMax
         this.dirty = true
-        this.onChange(false)
-      }))
-    det.append(slider('speed, × the limit', t.speedFactor ?? 1, 0.4, 1.6, 0.01, 1,
-      'a road nobody obeys, or a crawl', (v) => {
-        t.speedFactor = v
-        this.dirty = true
-        this.onChange(false)
-      }))
+        this.onChange()
+      },
+    }))
+    const said = el('p', 'panel-hint')
+    const say = () => { said.textContent = describeTraffic(t) }
+    const set = (fn: () => void) => { fn(); this.dirty = true; say(); this.onChange(false) }
+    det.append(
+      slider('Drivers who stop at red', t.obeyRate ?? 0.97, 0, 1, 0.01, 0.97, 'Lower makes every junction a risk', (v) => set(() => { t.obeyRate = v }), { percent: true }),
+      slider('Speed, of the limit', t.speedFactor ?? 1, 0.4, 1.6, 0.01, 1, 'Above 100% nobody keeps to the limit', (v) => set(() => { t.speedFactor = v }), { percent: true }),
+      said,
+      thingActions({ what: 'zone', onRemove: () => this.remove(z.id) },
+        button({ label: 'Draw again', icon: 'pencil-square', small: true, title: 'Draw its outline again, keeping how busy it is', onClick: () => this.startDraw(z.id) })),
+    )
+    say()
+    return det
+  }
 
-    // WHAT IT WILL ACTUALLY DO, in a sentence, including the number of cars per kilometre.
-    det.append(el('p', 'dim', describeTraffic(t)))
-    root.append(det)
+  /** Does any road run through it? A zone beside the road saves perfectly and does nothing. */
+  private onARoad(z: Zone): boolean {
+    const chains = this.site?.chains() ?? []
+    // a whole city's roads are too many to walk for a hint
+    if (!chains.length || chains.reduce((n, c) => n + c.length_m, 0) > 1_000_000) return true
+    const xs = z.polygon.map((p) => p[0]), ys = z.polygon.map((p) => p[1])
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
+    const step = Math.max(2, Math.min(20, Math.min(x1 - x0, y1 - y0) / 3))
+    for (const c of chains) {
+      for (let s = 0; s <= c.length_m; s += step) {
+        const p = c.at(s).pos
+        if (p.x >= x0 && p.x <= x1 && -p.z >= y0 && -p.z <= y1 && inside(z.polygon, p.x, -p.z)) return true
+      }
+    }
+    return false
   }
 
   /** The five-level colour scale as clickable swatches. */
-  private swatches(value: number, pick: (density: number) => void): HTMLElement {
-    const row = el('div', 'row swatches')
+  private swatches(label: string, value: number, pick: (density: number) => void): HTMLElement {
+    const wrap = el('div', 'field stack')
+    wrap.append(el('span', 'field-label', label))
+    const row = el('div', 'swatches')
+    row.setAttribute('role', 'group')
+    row.setAttribute('aria-label', label)
     for (const level of TRAFFIC_LEVELS) {
-      const b = el('button', Math.abs(level.density - value) < 1e-6 ? 'swatch on' : 'swatch')
-      b.style.background = level.colour
-      b.title = `${level.label} — ${level.note}`
-      b.textContent = level.label
+      const on = levelOf(value).id === level.id
+      const b = el('button', on ? 'swatch on' : 'swatch', level.label)
+      b.type = 'button'
+      b.setAttribute('aria-pressed', String(on))
+      b.style.setProperty('--key', level.colour)
+      b.title = level.note
       b.onclick = () => pick(level.density)
       row.append(b)
     }
-    return row
+    wrap.append(row)
+    return wrap
   }
 }
+
+const levelsOf = (t: TrafficZone) => (t.densityMax !== undefined && levelOf(t.densityMax).id !== levelOf(t.density).id ? `${levelOf(t.density).label} to ${levelOf(t.densityMax).label.toLowerCase()}` : levelOf(t.density).label)

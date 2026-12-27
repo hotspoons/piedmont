@@ -310,7 +310,7 @@ export function offsetRing(r: [number, number][], d: number): [number, number][]
 }
 
 /** Does the inset ring still go the same way round as the one it came from, edge by edge? */
-function sound(r: [number, number][], q: [number, number][]): boolean {
+export function sound(r: [number, number][], q: [number, number][]): boolean {
   for (let i = 0; i < r.length; i++) {
     const j = (i + 1) % r.length
     if ((r[j][0] - r[i][0]) * (q[j][0] - q[i][0]) + (r[j][1] - r[i][1]) * (q[j][1] - q[i][1]) <= 0) return false

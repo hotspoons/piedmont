@@ -35,6 +35,9 @@ nothing gracefully.
 | stunts | `api.stunts.ids()`, `.show(id, on)`, `.visible(id)`, `.where(id)` | the Stunts mode — `stunts.json` |
 | placements | `api.placed(id)`, `api.placedWith(tag)`, `api.placements()` | the Place mode — `placements.json` |
 | people | `api.npcs.add/find/list/tell/say/place/on`, `api.health`, `api.fight` | the People mode — `people.json`; `scuffle.ts` is the example |
+| magic, weapons, pick-ups | `api.magic`, `api.weapons`, `api.pickups` | the Pick-ups mode — `pickups.json`; `lamplighters.ts` is the example |
+| places by rule | `api.places.find/several/along/at` | the map: a game with no coordinates in it |
+| ways of getting about | `api.modes` | docs/dev/modes.md |
 | physics | `api.physics.explode/impulse/break/ray/profile` | the Rapier world, when one is running |
 | sound | `api.audio.play(slot, { at, gain })`, `.loop(slot)`, `.override(slot, clips)`, `.slots()` | the sound bank — `public/sounds`, docs/dev/specs/SOUNDS.md |
 | winnings | `api.score.currency('$')`, `.add(amount, label)`, `.set(amount, label?)`, `.get()`, `.lines()` | the run's score, which the HUD and the finish screen show |

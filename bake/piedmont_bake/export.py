@@ -486,12 +486,18 @@ def _stub_roads(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]
     if not gj_p.exists() or ours is None:
         return []
     import rasterio
+    import shapely
     from shapely.geometry import LineString, box
     from shapely.ops import transform as shp_transform
+
+    # ours a segment at a time: a way is measured against the few it comes near, not against the whole of ours
+    pieces = np.array([shapely.linestrings(np.array(g.coords)[[k, k + 1], :2]) for g in ours.geoms for k in range(len(g.coords) - 1)])
+    tree = shapely.STRtree(pieces)
 
     DRIVABLE = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "track"}
     LANES = {"motorway": 4, "trunk": 4, "primary": 2, "secondary": 2, "tertiary": 2, "unclassified": 2, "residential": 2, "living_street": 1, "track": 1}
     STUB_M = 60.0
+    JOINS_M = 12.0
     site_box = box(*bbox)
     dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
@@ -510,11 +516,14 @@ def _stub_roads(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]
             if part.is_empty or part.geom_type != "LineString" or part.length < 6:
                 continue
             # where does this way meet ours? sample it and find the closest approach
+            near = tree.query(part, predicate="dwithin", distance=JOINS_M)
+            if not len(near):
+                continue
             n = max(2, int(part.length // 5))
             ss = np.linspace(0.0, part.length, n)
-            ds = np.array([ours.distance(part.interpolate(float(v))) for v in ss])
+            ds = shapely.distance(shapely.multilinestrings(pieces[near]), shapely.line_interpolate_point(part, ss))
             i = int(np.argmin(ds))
-            if ds[i] > 12.0:
+            if ds[i] > JOINS_M:
                 continue  # not a junction with us: some other road passing through the box
             # …and not a road we already draw. A way that RUNS ALONG one of ours (most of its
             # length within 6 m) is the same road, named or not; stub only what branches off.
@@ -875,20 +884,22 @@ def _signals(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
         if site_box.contains(Point(x, y)):
             school_pts.append((x, y))
 
+    # every segment once, projected once: a county has hundreds of schools and half a million segments
+    where = [(f, i) for f in drivable for i in range(len(f["geometry"]["coordinates"]) - 1)] if school_pts else []
+    if where:
+        P = [np.array(frame.from_wgs(*np.array([c[:2] for c in f["geometry"]["coordinates"]], dtype=float).T)).T for f in drivable]
+        A, B = np.concatenate([q[:-1] for q in P]), np.concatenate([q[1:] for q in P])
+        D = B - A
+        L2 = (D ** 2).sum(1)
+        L2[L2 == 0] = 1.0
+
     def nearest_seg(x: float, y: float):
-        best = None
-        for f in drivable:
-            cs = f["geometry"]["coordinates"]
-            for i in range(len(cs) - 1):
-                ax, ay = frame.from_wgs(cs[i][0], cs[i][1])
-                bx, by = frame.from_wgs(cs[i + 1][0], cs[i + 1][1])
-                dx, dy = bx - ax, by - ay
-                l2 = dx * dx + dy * dy or 1.0
-                t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / l2))
-                d2 = (ax + t * dx - x) ** 2 + (ay + t * dy - y) ** 2
-                if best is None or d2 < best[0]:
-                    best = (d2, f, i, t)
-        return best
+        if not where:
+            return None
+        t = np.clip(((x - A[:, 0]) * D[:, 0] + (y - A[:, 1]) * D[:, 1]) / L2, 0.0, 1.0)
+        d2 = (A[:, 0] + t * D[:, 0] - x) ** 2 + (A[:, 1] + t * D[:, 1] - y) ** 2
+        k = int(np.argmin(d2))
+        return (float(d2[k]), *where[k], float(t[k]))
 
     for x, y in school_pts:
         near = nearest_seg(x, y)

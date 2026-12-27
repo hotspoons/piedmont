@@ -62,7 +62,7 @@ export const DRESS: Record<string, Draw> = {
   'gutter-half-round-run': { kind: 'strip', colour: [0.86, 0.86, 0.83], anchor: 'below' },
   'downpipe-round': { kind: 'box', colour: [0.86, 0.86, 0.83], depth: 0.09 }, // flush: 4 quads
   'driveway-concrete-apron': { kind: 'slab', colour: [0.63, 0.62, 0.60] },
-  'porch-step-concrete': { kind: 'box', colour: [0.72, 0.70, 0.68] },
+  'porch-step-concrete': { kind: 'box', colour: [0.72, 0.70, 0.68], anchor: 'below' },
   'meter-box-utility': { kind: 'panel', colour: [0.76, 0.76, 0.73] },
   'ac-condenser-unit': { kind: 'box', colour: [0.60, 0.62, 0.61] },
   'roof-vent-ridge': { kind: 'strip', colour: [0.30, 0.29, 0.28], anchor: 'centre' },

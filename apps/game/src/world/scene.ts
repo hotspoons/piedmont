@@ -46,13 +46,14 @@ import { chunkStations } from './branchchunks'
 import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
 import { Budget, sliceWatch, paced } from './budget'
-import { StationGrid } from './stationgrid'
+import { CELL_M, ROUND, StationGrid } from './stationgrid'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
 import { lightGrid } from '../visuals/lightgrid'
 import { SiteLogos } from './logosigns'
 import { loadNightSky } from './nightsky'
 import { grassShift, loadGreenness, localDay, placeYear } from '../flora/greenness'
+import { Interiors } from './interiors/interiors'
 import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteRule, streetLines, type TexturePool } from './buildings'
 import { stationEdge, type Station } from './keepout'
 import { branchKey, branchLanes, branchLine, branchTwoWay, branchWidthLanes, type RoadLine, type RoadRule } from './farroads'
@@ -75,13 +76,13 @@ import { MOUTH_AT, clipBy, mouthRise, wingAt } from './mouth'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { Climbs, type ClimbPart } from './climb'
 import { buildTreePitsSteps } from './treepits'
-import { buildRoadside, type RoadsideEnv } from './roadside'
-import { railRuns } from './guardrail'
+import { buildRoadsideSteps, type RoadsideEnv } from './roadside'
+import { railRunsSteps } from './guardrail'
 import { loadStreetFacts } from './streetfacts'
-import { buildRoadSigns, type SignedRoad } from './roadsigns'
+import { buildRoadSignsSteps, type SignedRoad } from './roadsigns'
 import { signFont } from '../visuals/signface'
 import { guessedHeight } from './househeight'
-import { buildParkedCars, kerbSpots, type KerbEnv } from './parkedcars'
+import { buildParkedCars, kerbSpotsSteps, type KerbEnv } from './parkedcars'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { fillRows, stepBack, StreetTrees, URBAN } from './streettrees'
@@ -169,11 +170,18 @@ export interface NearPerf {
   total: number
 }
 
+/** ms of work at a time while the loading screen is up: the bar still moves, and there is no frame to protect */
+const LOAD_SLICE_MS = 45
+
 export interface Site {
   manifest: Manifest
   group: THREE.Group
   layers: { imagery?: THREE.Mesh; trees?: THREE.Group; grass?: THREE.Group; crops?: THREE.Group; road: THREE.Group; horizon?: THREE.Mesh; structures: THREE.Group; spine: THREE.Group; markers: THREE.Group; placements: THREE.Group; buildings: THREE.Group; power: THREE.Group; furniture: THREE.Group; parking: THREE.Group; barriers: THREE.Group; sidewalks: THREE.Group; rocks: THREE.Group; water: THREE.Group; signals: THREE.Group; stopbars: THREE.Group; blades: THREE.Group }
   /** how many footprints were massed, and how many had a real measured height */
+  /** the buildings near the player with their doors that open, and what is behind them */
+  interiors: Interiors
+  /** for probes (probes/groundcover.mjs) */
+  roadCover: RoadCover | null
   buildingStats: { count: number; gabled: number; fromLidar: number; dressed: number }
   adjustments: Adjustments
   treeCount: number
@@ -368,6 +376,8 @@ export interface Site {
    * A class with nothing to show there is 2. For the lateness probe (probes/lateness.mjs).
    */
   roadStands: (x: number, z: number) => number
+  /** all the road field says of a point, `who` left out of some of it; `whole` asks every cell (probes/roadfield.mjs) */
+  roadField: (x: number, z: number, who: number, whole: boolean) => number[]
   /** hears of every long slice of building, with where in the code it was */
   sliceWatch: typeof sliceWatch
   presence: (x: number, z: number) => { road: number; building: number; tree: number; furniture: number }
@@ -1830,6 +1840,7 @@ if (uLodOn > 0.5) {
       const u = Math.min(1, Math.max(0, s / lenB))
       return { pos: cB.getPointAt(u), dir: cB.getTangentAt(u) }
     }
+    atB.y = (s: number) => cB.getPointAt(Math.min(1, Math.max(0, s / lenB))).y
     const lanesB = branchWidthLanes(br), twoWayB = branchTwoWay(br)
     // a city street is kerbed whatever its class: Pennsylvania Avenue is a primary with a gutter,
     // not a highway with a shoulder and an edge line (streetsection.ts, URBAN_STREETS)
@@ -2239,6 +2250,7 @@ if (uLodOn > 0.5) {
   // the grass generator's road-distance answer, lifted out of the strip block for the Site's probes
   let grassRoadDistanceOut: (x: number, z: number) => number = () => Infinity
   /** is the asphalt of the road at this point drawn? False where no road has arrived yet. */
+  let roadFieldOut: (x: number, z: number, who: number, whole: boolean) => number[] = () => []
   let roadReadyOut: (x: number, z: number) => boolean = () => false
   let grassBlockedOut: (x: number, z: number) => boolean = () => false
   // a tiled world's lots come with its cells, so the grass has to hear about each as it lands
@@ -2357,13 +2369,15 @@ if (uLodOn > 0.5) {
     // distance to the nearest PAVEMENT EDGE of any carriageway (negative = on the pavement):
     // stations every 5 m from the spine and every sibling, hashed on a 20 m grid with each
     // station carrying its own half width. Grass, verges and tree exclusion all ask this.
-    const stCell = 20
+    const stCell = CELL_M
     const stGrid = new StationGrid<{ x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; band?: number }>()
     // every station of a carriageway, in order — the deck builder walks one whole road to find its
     // elevated runs, and the hashed grid cannot answer that without a full scan
     const stationsByWho: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean }[][] = []
     // one height function per carriageway: the SAME spline the road mesh is drawn from
     const curves: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number }[] = [{ at: spineAt, len: curveLen }, ...sibAts.map((s) => ({ at: s.at, len: s.len })), ...branchAts.map((b) => ({ at: b.at, len: b.len }))]
+    /** its height alone: the way it points costs as much again, and is not wanted where this is asked most */
+    const heightOf = (c: { at: ((s: number) => { pos: THREE.Vector3 }) & { y?: (s: number) => number } }, s: number) => c.at.y?.(s) ?? c.at(s).pos.y
     const branchWho0 = 1 + sibAts.length // `who` of the first branch in the station grid
     const branchHalf = (i: number, s: number) => { const b = branchAts[i]; return b.half - ((b.lanes - b.lanesAt(s)) * T.LANE_WIDTH) / 2 }
     const halfOf = (who: number, s: number) => (who === 0 ? pavedHalfAt(s) : who < branchWho0 ? pavedWidth(2) / 2 : branchHalf(who - branchWho0, s))
@@ -2474,6 +2488,7 @@ if (uLodOn > 0.5) {
         if (arr && arr.indexOf(b) >= 0) arr.splice(arr.indexOf(b), 1)
       }
       bulbStations.length = 0
+      stGrid.touched()
       if (T.CULDESAC_RADIUS <= 0) return
       for (const e of deadEnds) {
         // a guess is asked again each time, because the street it meets may have arrived since
@@ -2516,7 +2531,7 @@ if (uLodOn > 0.5) {
     const roadHeightAt = (p: Rec, along: number): number => {
       if (p.who < 0) return (p.y ?? 0) + (p.dy ?? 0) * Math.min(T.EDGE_BAND_M, Math.max(-T.EDGE_BAND_M, along))
       const c = curves[p.who]
-      return c.at(Math.min(c.len, Math.max(0, p.s + along))).pos.y
+      return heightOf(c, Math.min(c.len, Math.max(0, p.s + along)))
     }
     const rows: RoadRow[] = []
     /**
@@ -2532,6 +2547,17 @@ if (uLodOn > 0.5) {
       for (let i = 0; i < nCand; i++) { const c = cand[i]; if (c.d < lim) rows.push({ who: c.who, d: c.d, y: roadHeightAt(c.p, c.along), drawn: isDrawn(c.p, c.along) }) }
       return rows
     }
+    const SQUARE_M = 6
+    /** ask every cell, as a check on the bounds (probes/roadfield.mjs) */
+    let everyCell = false
+    let lastBest: Rec | null = null, lastRoad: Rec | null = null, lastTurn = -1
+    /** this station's road is no further from the point than this; Infinity where the walk would not have asked it */
+    const atMost = (p: Rec | null, x: number, z: number, cx: number, cz: number, exclude: number, roadsOnly: boolean, grade: boolean, skipBranchDecks: boolean): number => {
+      if (!p || lastTurn !== stGrid.turn || p.who === exclude || (roadsOnly && p.who < 0) || (grade && p.elev) || (skipBranchDecks && p.elev && p.who >= branchWho0)) return Infinity
+      if (Math.abs(Math.floor(p.x / stCell) - cx) > ROUND || Math.abs(Math.floor(p.z / stCell) - cz) > ROUND) return Infinity
+      const ux = x - p.x, uz = z - p.z, along = ux * p.dx + uz * p.dz, lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
+      return Math.max((inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half, Math.hypot(Math.max(0, lat - p.half), along))
+    }
     const edgeDistance = (x: number, z: number, exclude = -1, roadsOnly = false, grade = false, skipBranchDecks = false): EdgeInfo => {
       const cx = Math.floor(x / stCell), cz = Math.floor(z / stCell)
       let best = Infinity, who = -1, bp: (typeof stGrid extends Map<string, (infer R)[]> ? R : never) | null = null
@@ -2541,8 +2567,16 @@ if (uLodOn > 0.5) {
       let bLat = false, bux = 0, buz = 0
       nCand = 0
       let nearD = Infinity, near = -1, spineLat = Infinity, spineS = -1
-      for (const arr of stGrid.round(cx, cz)) {
-        for (const p of arr) {
+      // The last answer's roads bound this one: a cell whose every edge is further than that can say nothing. (MEET_REACH_M: the
+      // others a height is shared with. SQUARE_M: nearer than it a road's end is measured another way.)
+      const cells = stGrid.round(cx, cz)
+      const most = atMost(lastBest, x, z, cx, cz, exclude, roadsOnly, grade, skipBranchDecks)
+      const mostRoad = lastBest && lastBest.who >= 0 ? most : atMost(lastRoad, x, z, cx, cz, exclude, roadsOnly, grade, skipBranchDecks)
+      let nearP: Rec | null = null
+      for (const cell of cells) {
+        const least = stGrid.atLeast(cell, x, z, T.EDGE_BAND_M) - 0.01
+        if (!everyCell && !cell.spine && least > SQUARE_M && least > Math.max(0, Math.min(most, best)) + MEET_REACH_M && least > Math.min(mostRoad, nearD)) continue
+        for (const p of cell.list) {
           if (p.who === exclude || (roadsOnly && p.who < 0)) continue
           // THE LEVEL RULE (grade mode, the physics ground): an elevated carriageway is a deck, not
           // the earth, so it is not a candidate at all. The point under an overpass then grades to
@@ -2592,7 +2626,7 @@ if (uLodOn > 0.5) {
             if (past > 0.05 && d < 6 && !goesOn(p.who, s < 0 ? 0 : 1)) d = Math.hypot(Math.max(0, lat - p.half), past)
           }
           // whose strip draws the ground here (buildStrip's mineAt): the nearest carriageway's
-          if (p.who >= 0 && d < nearD) { nearD = d; near = p.who }
+          if (p.who >= 0 && d < nearD) { nearD = d; near = p.who; nearP = p }
           if (p.who === 0 && Math.abs(along) <= T.EDGE_BAND_M) { const l = Math.abs(uz * p.dx - ux * p.dz); if (l < spineLat) { spineLat = l; spineS = p.s + along } }
           if (round < best + MEET_REACH_M || round < MEET_REACH_M) {
             let c = 0
@@ -2603,6 +2637,9 @@ if (uLodOn > 0.5) {
           if (d < best) { best = d; who = p.who; bp = p; bLat = inBand(p, along); bux = ux; buz = uz }
         }
       }
+      lastTurn = stGrid.turn
+      lastBest = bp
+      lastRoad = nearP
       if (!bp) return { d: best, who, y: 0, s: 0, gx: 0, gz: 0, near, spineLat, spineS }
       // a driveway (who < 0) is not a carriageway and has no spline: it carries its own height
       const grad = (): [number, number] => {
@@ -2623,7 +2660,7 @@ if (uLodOn > 0.5) {
       const along = (x - bp.x) * bp.dx + (z - bp.z) * bp.dz
       const c = curves[bp.who]
       const sOn = Math.min(c.len, Math.max(0, bp.s + along))
-      let y = c.at(sOn).pos.y // the spline IS the road surface
+      let y = heightOf(c, sOn) // the spline IS the road surface
       // ... and where another road is close enough to share it, the one surface the two agree on
       if (rules.blend && nCand > 1) y = blendRows(gatherRows(best), y, outranks)
       const [gx, gz] = grad()
@@ -2658,6 +2695,16 @@ if (uLodOn > 0.5) {
         },
       }
     }
+    roadFieldOut = (x, z, who, whole) => {
+      everyCell = whole
+      try {
+        const out: number[] = [], own = bareAt(x, -z), lies = drapeFor(who)
+        for (const [ex, roads, grade, decks] of [[-1, false, false, false], [-1, true, false, false], [-1, true, true, false], [-1, false, false, true], [who, false, false, false], [who, true, false, false]] as const) { const e = edgeDistance(x, z, ex, roads, grade, decks); out.push(e.d, e.who, e.y, e.s, e.gx, e.gz, e.near, e.spineLat, e.spineS) }
+        out.push(sharedAt(x, z, own))
+        if (lies) { const at = lies.at(x, z, own); out.push(at.y, at.under, lies.busy(x, z, 5) ? 1 : 0) }
+        return out
+      } finally { everyCell = false }
+    }
     /**
      * EVERY carriageway whose pavement covers a point, lowest first — the raw vertical picture at a
      * crossing, for QA and probes. `edgeInfo` returns only the winner, which is exactly the fact a
@@ -2666,7 +2713,7 @@ if (uLodOn > 0.5) {
     const edgeLevelsAt = (x: number, z: number): { who: number; y: number; d: number }[] => {
       const cx = Math.floor(x / stCell), cz = Math.floor(z / stCell)
       const byWho = new Map<number, { who: number; y: number; d: number }>()
-      for (const arr of stGrid.round(cx, cz)) {
+      for (const { list: arr } of stGrid.round(cx, cz)) {
         for (const p of arr) {
           if (p.who < 0 || p.y === undefined) continue
           const ux = x - p.x, uz = z - p.z
@@ -3329,18 +3376,20 @@ if (uLodOn > 0.5) {
     const vergeOf = (b: { urban: boolean; half: number }) => (b.urban ? Math.max(T.BRANCH_VERGE, b.half + 10) : T.BRANCH_VERGE)
     const lineRoadside = async (key: string, r: SignedRoad, s0: number, s1: number, budget: Budget, skip?: (s: number) => boolean) => {
       if (T.ROADSIDE < 0.5) return
-      const side = buildRoadside(r, roadsideEnv(skip), s0, s1)
+      // a stretch's posts, signs and cars held the frame for 50 ms in one go; each now gives way as it is worked out
+      const tick = () => budget.tick()
+      const side = await paced(buildRoadsideSteps(r, roadsideEnv(skip), s0, s1), tick)
       if (side.group.children.length) roadside.add(side.group)
       lightGrid.setGroup(`street-lamps:${key}`, side.lamps)
       await budget.tick()
-      const signs = buildRoadSigns(r, roadsideEnv(skip), s0, s1, signSet)
+      const signs = await paced(buildRoadSignsSteps(r, roadsideEnv(skip), s0, s1, signSet), tick)
       if (signs.count) roadside.add(signs.group)
       await budget.tick()
-      const env = roadsideEnv(skip), rails = railRuns(r, { ...env, railNear: railSet.near }, s0, s1)
+      const env = roadsideEnv(skip), rails = await paced(railRunsSteps(r, { ...env, railNear: railSet.near }, s0, s1), tick)
       if (rails.length) roadside.add(buildBarriers({ barriers: rails } as unknown as Manifest, env.ground).group)
       await budget.tick()
       if (T.PARKED_CARS > 0) {
-        const cars = buildParkedCars(kerbSpots(r, roadsideEnv(skip), s0, s1, T.PARKED_CARS))
+        const cars = buildParkedCars(await paced(kerbSpotsSteps(r, roadsideEnv(skip), s0, s1, T.PARKED_CARS), tick))
         if (cars) roadside.add(cars)
       }
     }
@@ -3616,6 +3665,7 @@ if (uLodOn > 0.5) {
         if (arr && i >= 0) arr.splice(i, 1)
       }
       driveStations.length = 0
+      stGrid.touched()
       for (const u of driveUnits) { u.done = true; const i = gradeUnits.indexOf(u); if (i >= 0) gradeUnits.splice(i, 1) }
       driveUnits.length = 0
     }
@@ -3984,6 +4034,7 @@ if (uLodOn > 0.5) {
     // async because the branch strips are budgeted: a knob change on a 427-branch network used to
     // freeze the tab for as long as the first build did
     const rebuildRoad = async () => {
+      stGrid.touched()
       for (const arr of stGrid.values()) for (const r of arr) { if (bulbStations.includes(r as St)) continue; r.half = halfOf(r.who, r.s); r.off = r.who === 0 ? pavedOffsetAt(r.s) : r.who >= branchWho0 ? branchAts[r.who - branchWho0].off : 0 }
       placeBulbs()
       makeBulbs()
@@ -4878,6 +4929,9 @@ if (uLodOn > 0.5) {
   // of the file and the probes expect; its stats accumulate as cells arrive.
   const buildingsGroup = new THREE.Group()
   buildingsGroup.name = 'buildings'
+  // the ones near the player can be walked into (interiors/interiors.ts)
+  const interiors = new Interiors({ ground: (x, y) => { const g = groundAtWorld(x, -y), d = rimGround(x, -y); return g === null || d === null ? g ?? d : Math.max(g, d) }, inside: (x, y) => footprints.inside(x, y), street: (x, y) => roads.nearest(x, y), pois: () => manifest.pois ?? [], lamps: (k, l) => lightGrid.setGroup(k, l) })
+  group.add(interiors.root)
   const builtParts: { recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => void }[] = []
   let palette: { walls: [number, number, number][] | null; roofs: [number, number, number][] | null } | null = null
   const built = {
@@ -4885,6 +4939,7 @@ if (uLodOn > 0.5) {
     stats: { count: 0, gabled: 0, fromLidar: 0, dressed: 0, signs: 0, lamps: [] },
     recolour: (walls: [number, number, number][] | null, roofs: [number, number, number][] | null) => {
       palette = walls || roofs ? { walls, roofs } : null // null palettes: as built, nothing to re-apply to a new cell
+      interiors.reset()
       for (const p of builtParts) p.recolour(walls, roofs)
       far?.recolour(walls, roofs)
     },
@@ -5006,6 +5061,7 @@ if (uLodOn > 0.5) {
       b.group.userData.enuX = cx
       b.group.userData.enuY = cy
       buildingsGroup.add(b.group)
+      interiors.addCell(b.group, b.stood)
       // a covered walk is ground nothing grows on, like the shops behind it
       const paved = footprints.add(b.walks.map((ring) => ({ ring })))
       if (paved) { cullTrees(paved); underRef?.invalidateWithin(...paved) }
@@ -5362,7 +5418,7 @@ if (uLodOn > 0.5) {
     const home = local && focus
       ? { x0: Math.floor((focus.x - HOME_M) / size), x1: Math.floor((focus.x + HOME_M) / size), y0: Math.floor((-focus.z - HOME_M) / size), y1: Math.floor((-focus.z + HOME_M) / size) }
       : { x0: tiledCells[0].x, x1: tiledCells[0].x, y0: tiledCells[0].y, y1: tiledCells[0].y }
-    const homeStreetBudget = new Budget(T.STREAM_BUDGET_MS)
+    const homeStreetBudget = new Budget(() => LOAD_SLICE_MS)
     for (let cx = home.x0; cx <= home.x1; cx++) for (let cy = home.y0; cy <= home.y1; cy++) {
       const files = await loadVectorTile(manifest.slug, dir, cx, cy)
       await hydrateCell(`${cx},${cy}`, files, homeStreetBudget)
@@ -5378,7 +5434,7 @@ if (uLodOn > 0.5) {
       } })
     }
   } else {
-    await addStreet(local ? streetSlice(true) : manifest, local ? crossingNodes.filter((n) => inDisc(n.x, n.y)) : crossingNodes, new Budget(T.STREAM_BUDGET_MS))
+    await addStreet(local ? streetSlice(true) : manifest, local ? crossingNodes.filter((n) => inDisc(n.x, n.y)) : crossingNodes, new Budget(() => LOAD_SLICE_MS))
     if (local && focus) {
       for (const [k] of buckets) {
         const [cx, cy] = k.split(',').map(Number)
@@ -5659,6 +5715,9 @@ if (uLodOn > 0.5) {
     group,
     layers: { imagery: terrain, trees, grass: grassRef?.mesh, crops: crops?.group, road, horizon, structures, spine, markers, placements: placementsGroup, buildings: built.group, power: power.group, furniture: furniture.group, parking: parking.group, barriers: barriers.group, sidewalks: sidewalks.group, rocks: rocks.group, water: water.group, signals: signals.group, stopbars: stopbars.group, blades: blades.group },
     buildingStats: built.stats,
+    interiors,
+    /** for probes (probes/groundcover.mjs) */
+    roadCover,
     adjustments,
     treeCount,
     treePlanting: () => ({ ...treePlantingRef() }),
@@ -5750,7 +5809,8 @@ if (uLodOn > 0.5) {
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     waterAt: (x, z) => water.at(x, -z),
-    insideBuilding: (x, z, pad = 0) => footprints.inside(x, -z, pad),
+    // a room that can be stood in is not the inside of a solid building
+    insideBuilding: (x, z, pad = 0) => footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z)),
     decksNear: (x, z, r) => decksNearOut(x, z, r),
     climbsNear: (x, z, r) => climbs.near(x, z, r),
     climbVersion: () => climbs.version,
@@ -5817,6 +5877,7 @@ if (uLodOn > 0.5) {
     }),
     roadReady: (x: number, z: number) => roadReadyOut(x, z),
     roadStands,
+    roadField: (x: number, z: number, who: number, whole: boolean) => roadFieldOut(x, z, who, whole),
     sliceWatch,
     presence,
     roadStream: () => {

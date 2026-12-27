@@ -7,6 +7,8 @@ import { Crowd, type Ground } from '../src/game/npc/crowd'
 import { CrowdMesh } from '../src/game/npc/crowdmesh'
 import { RULES, fighter, order, struck, tick, type Fighter } from '../src/game/npc/fight'
 import { Fists, IDLE, aimed } from '../src/game/npc/hands'
+import { heldOf } from '../src/game/npc/held'
+import { WEAPON_PRESETS } from '../src/game/combat/weaponpresets'
 import { fightPose } from '../src/game/npc/poses'
 import { GameRun, defineGame, type GameApi, type ProgramHost } from '../src/game/session/program'
 import scuffle from '../programs/scuffle'
@@ -220,6 +222,18 @@ describe('how it looks', () => {
       }
     }
     expect(fightPose(fighter(), RULES, false)).toBeNull()
+  })
+
+  it('says what a weapon looks like from its numbers, and points it when it is used', () => {
+    const f = fighter()
+    expect(WEAPON_PRESETS.map((w) => [w.id, heldOf(w.doc)]).filter(([id]) => ['pistol', 'rifle', 'shotgun', 'rocket', 'grenade', 'crowbar'].includes(id!))).toEqual([['pistol', 'short'], ['rifle', 'long'], ['shotgun', 'long'], ['rocket', 'tube'], ['grenade', 'lump'], ['crowbar', 'club']])
+    expect(heldOf(null)).toBeNull()
+    f.holds = 'short'
+    expect(fightPose(f, RULES, false)).toBeNull()
+    f.aim = 0.5
+    expect(fightPose(f, RULES, false)!.pose.armR![0]).toBeGreaterThan(1.3)
+    for (let i = 0; i < 40; i++) tick(f, 0.02)
+    expect(fightPose(f, RULES, false)).toBeNull()
   })
 
   it('draws a hundred people with the draws of one, each colour where it belongs', () => {

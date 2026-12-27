@@ -1183,11 +1183,11 @@ async function api(req, res, seg, q, url) {
     return c ? json(res, 200, { capture: c, manifest: await captures.manifest(seg[1]) }) : json(res, 404, { error: `no capture ${seg[1]}` })
   }
   if (seg[0] === 'captures' && seg.length === 2 && req.method === 'PATCH') {
-    const c = await captures.get(seg[1])
-    if (!c) return json(res, 404, { error: `no capture ${seg[1]}` })
-    const b = await readJson(req)
     // the world it belongs to, the rig it was shot on, a note: the chapters are not editable here
-    return json(res, 200, { capture: await captures.put({ ...c, ...(b.world !== undefined ? { world: b.world } : {}), ...(b.note !== undefined ? { note: b.note } : {}), ...(b.rig !== undefined ? { rig: b.rig } : {}) }) })
+    return json(res, 200, { capture: await captures.update(seg[1], await readJson(req)) })
+  }
+  if (seg[0] === 'captures' && seg.length === 2 && req.method === 'DELETE') {
+    return json(res, 200, { deleted: await captures.remove(seg[1]) })
   }
   if (seg[0] === 'captures' && seg[2] === 'chapters' && req.method === 'POST') {
     return json(res, 200, await captures.beginChapter(seg[1], await readJson(req)))

@@ -14,6 +14,7 @@ import { assetsvc } from '../../assets/assetsvc'
 import { type SurfaceRole } from './api'
 import { slugFromName } from './slug'
 import { WEATHERS, type WeatherChoice } from '../../weather/system'
+import { MODE_IDS, modeRow } from '../../game/modes/registry'
 import { worldName } from './frame'
 
 /**
@@ -302,7 +303,7 @@ export class DefinePanel {
   /** The whole form. Measuring only redraws the two parts it changes, so typing is never cut off. */
   render() {
     const host = this.o.host
-    host.replaceChildren(this.areaSlot, this.nameGroup(), this.roadsSlot, this.lookGroup(), this.surfaceSlot)
+    host.replaceChildren(this.areaSlot, this.nameGroup(), this.roadsSlot, this.lookGroup(), this.aboutGroup(), this.surfaceSlot)
     this.renderMeasured()
     this.renderSurfaces()
 
@@ -698,6 +699,27 @@ export class DefinePanel {
       },
     }), water)
     drawWater()
+    return g
+  }
+
+  /** the ways of getting about it offers: a switch a row of the game's own table (game/modes/registry.ts) */
+  private aboutGroup(): HTMLElement {
+    const look = (this.draft.look ??= {})
+    const g = group('Getting about', { collapsed: !look.modes, note: 'What a player can change to in this world. With everything off, the car is left.' })
+    bodyOf(g).append(...MODE_IDS.map((id) => toggle({
+      label: modeRow(id).name,
+      value: look.modes?.[id] !== false,
+      note: modeRow(id).note,
+      onChange: (on) => {
+        // only what is turned off is written, so a mode added to the game later is offered here too
+        const modes = { ...look.modes }
+        if (on) delete modes[id]
+        else modes[id] = false
+        if (Object.keys(modes).length) look.modes = modes
+        else delete look.modes
+        this.changed()
+      },
+    })))
     return g
   }
 

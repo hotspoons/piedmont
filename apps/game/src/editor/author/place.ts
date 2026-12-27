@@ -9,10 +9,12 @@
 // so a re-bake with a better DEM moves the diner with the hillside instead of burying it.
 import * as THREE from 'three'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
+import { fitHandles } from './handles'
 import { instanceOf, loadCatalog, tintOf, type Catalog, type CatalogEntry } from './catalog'
 import { frameOf, isGenerated, loadPlacements, nextId, savePlacements, type Placement, type Placements } from '../store/schema'
 import { yawFacingRoad } from './roadband'
-import { el, paneTabs } from './ui'
+import { button, doing, el, emptyState, nothingYet, numberField, pair, paneTabs, select, textField, thingActions, thingList, toggle } from './ui'
+import { callout, segmented } from '../../ui/controls'
 import { frameNotice, guardFrame } from '../store/frameguard'
 import type { FrameVerdict } from '../store/framecheck'
 import { MeshView } from '../library/meshview'
@@ -89,15 +91,36 @@ export class PlaceMode {
     this.slug = slug
     this.site = site
     this.ground = ground
-    if (!this.catalog.assets.length) this.catalog = await loadCatalog()
-    this.doc = await loadPlacements(slug)
-    this.frame = guardFrame(this.doc, site, { polygons: [], points: this.doc.items.map((p) => ({ id: p.id, at: [p.x, p.y] as [number, number] })) }, 'placements')
-    this.dirty = false
+    this.doc = { version: 1, items: [] } // never the last world's, whatever happens to the read
     this.selected = null
     for (const o of this.objects.values()) this.group.remove(o)
     this.objects.clear()
-    await Promise.all(this.doc.items.map((p) => this.spawn(p)))
+    if (!this.catalog.assets.length) this.catalog = await loadCatalog()
+    await this.restore(await loadPlacements(slug))
+    this.dirty = false
+  }
+
+  /**
+   * Show this document instead: what was read, or a step undone. Only what differs is touched — a
+   * grown town is ten thousand objects, and undoing one of them must not reload the rest.
+   */
+  async restore(doc: Placements) {
+    this.doc = doc
+    this.armed = null
+    if (this.site) this.frame = guardFrame(doc, this.site, { polygons: [], points: doc.items.map((p) => ({ id: p.id, at: [p.x, p.y] as [number, number] })) }, 'placements')
+    const want = new Map(doc.items.map((p) => [p.id, p]))
+    for (const [id, o] of this.objects) {
+      if (want.get(id)?.asset === o.userData.asset) continue
+      this.group.remove(o)
+      this.objects.delete(id)
+    }
+    await Promise.all(doc.items.map((p) => {
+      const o = this.objects.get(p.id)
+      return o ? this.place(o, p) : this.spawn(p)
+    }))
+    if (this.selected && !want.has(this.selected)) this.selected = null
     this.markSelected()
+    this.attachGizmo()
   }
 
   /**
@@ -174,6 +197,7 @@ export class PlaceMode {
     if (!e) {
       const proxy = this.proxy(p)
       proxy.userData.placeId = p.id
+      proxy.userData.asset = p.asset
       proxy.traverse((c) => (c.userData.placeId = p.id))
       this.place(proxy, p)
       this.objects.set(p.id, proxy)
@@ -181,7 +205,9 @@ export class PlaceMode {
       return
     }
     const o = await instanceOf(e)
+    if (!this.doc.items.includes(p) || this.objects.has(p.id)) return // removed, or put back, while its model loaded
     o.userData.placeId = p.id
+    o.userData.asset = p.asset
     o.traverse((c) => (c.userData.placeId = p.id))
     // a placed model is the world, not a mark — an unlit one must not fade in other modes (view/emphasis.ts)
     o.userData.emphasisKeep = true
@@ -194,8 +220,9 @@ export class PlaceMode {
     const p = this.doc.items.find((x) => x.id === this.selected)
     const e = p && this.entry(p.asset)
     this.ring.visible = this.nose.visible = !!p
-    if (!p || !e) return
-    const r = (Math.max(e.footprint_m[0], e.footprint_m[1]) / 2 + 3) * p.scale
+    if (!p) return
+    const [w, d] = e?.footprint_m ?? [2, 2] // a missing model stands as a two-metre box
+    const r = (Math.max(w, d) / 2 + 3) * p.scale
     this.ring.scale.setScalar(r)
     this.ring.position.set(p.x, this.zOf(p) + 0.6, -p.y)
     const yaw = (p.yaw_deg * Math.PI) / 180
@@ -215,6 +242,7 @@ export class PlaceMode {
   }
 
   select(id: string | null) {
+    if (id) this.panelTab = 'placed'
     this.selected = id
     this.markSelected()
     this.attachGizmo()
@@ -298,6 +326,10 @@ export class PlaceMode {
     this.attachGizmo()
   }
 
+  private gizmoHalf = 2
+  /** Once a frame, so the handles fit the thing at any distance. */
+  fitHandles(): void { fitHandles(this.gizmo, this.gizmoHalf) }
+
   /** Which handles, if any, are on screen. */
   private attachGizmo(): void {
     const g = this.gizmo
@@ -310,7 +342,8 @@ export class PlaceMode {
     // cannot see is a rotate ring you cannot drag.
     const e = this.entry(this.doc.items.find((x) => x.id === this.selected)?.asset ?? '')
     const span = e ? Math.max(e.footprint_m[0], e.footprint_m[1], e.height_m) : 4
-    g.setSize(Math.max(0.6, Math.min(3, 12 / Math.max(2, span))))
+    this.gizmoHalf = span / 2
+    this.fitHandles()
     // ROTATION IS YAW ONLY. A building tilted off the vertical is never what somebody meant, and
     // the document has one angle in it — pitch and roll would be edits with nowhere to be saved.
     // …and SCALE IS UNIFORM: any handle you pull scales the whole thing (readGizmo), because a
@@ -611,78 +644,49 @@ export class PlaceMode {
 
   flyToSelected(fly: (pts: [number, number][]) => void) {
     const p = this.doc.items.find((x) => x.id === this.selected)
-    const e = p && this.entry(p.asset)
-    if (!p || !e) return
-    const r = (Math.max(...e.footprint_m) * p.scale) / 2 + 20
+    if (!p) return
+    const e = this.entry(p.asset)
+    const r = (Math.max(...(e?.footprint_m ?? [2, 2])) * p.scale) / 2 + 20
     fly([[p.x - r, p.y - r], [p.x + r, p.y + r]])
   }
 
   async save(): Promise<string> {
     // stamp the frame we authored in, so the next frame change is loud rather than silent
     if (this.site) this.doc.frame = frameOf(this.site.manifest)
-    const bytes = await savePlacements(this.slug, this.doc)
+    await savePlacements(this.slug, this.doc)
     this.dirty = false
     this.onChange()
-    return `saved ${this.doc.items.length} placements (${bytes} bytes) to ${this.slug}/placements.json`
+    return `${this.doc.items.length} object${this.doc.items.length === 1 ? '' : 's'}`
   }
 
   // --- panel ---------------------------------------------------------------------------------------
   /** what the palette is showing a preview of */
   private picked: string | null = null
   private palFind = ''
+  private palCat = ''
   private palView: MeshView | null = null
 
   panel(root: HTMLElement, fly: (pts: [number, number][]) => void) {
     root.replaceChildren()
-
+    const notice = frameNotice(this.frame, () => void this.moveIntoFrame())
+    if (notice) root.append(notice)
+    if (this.armed) root.append(doing(`Double-click the ground to put ${this.entry(this.armed)?.name ?? 'it'} there.`, button({ label: 'Done', key: 'Esc', small: true, onClick: () => this.arm(null) })))
     /*
-     * SAY WHEN A PLACEMENT'S MODEL IS NOT HERE.
-     *
-     * It is drawn as an orange wireframe box and is fully editable, but the box is not the asset and
-     * nothing else on this screen would say so. The usual cause in development is the frozen
-     * placeable catalog — `/assets/catalog.json` is a static file under `public/` unless the dev
-     * server proxies it — so an asset ticked as placeable in the library is one the editor has
-     * never heard of.
+     * Things you can add, things you have added, and Grow — a way of adding many at once (Rich,
+     * 2026-09-30: "put grow under the place menu as a tab"). Choosing a model and adjusting one that
+     * is placed are separate jobs, and each gets the whole panel (Rich, 2026-09-28).
      */
-    const missing = this.missingAssets()
-    if (missing.length) {
-      const warn = el('div', 'framewarn')
-      warn.append(el('strong', '', `${missing.length} placement${missing.length === 1 ? '' : 's'} with no model in this catalog`))
-      warn.append(el('span', '', missing.slice(0, 6).map((m) => m.asset).join(', ') + (missing.length > 6 ? '…' : '')))
-      warn.append(el('span', 'dim', 'They are drawn as orange boxes and can still be moved, turned and deleted. Check that the asset service is reachable and that the catalog is not the frozen one under public/.'))
-      root.append(warn)
-    }
-
-    /*
-     * TWO TABS, because they are two activities.
-     *
-     * Rich, 2026-09-28: "the assset listing and palette should be two tabs, the form jumps all
-     * around in its current iteration." It was one column — a preview, a search, forty chips,
-     * then the placed list, then the detail of whatever was selected — so choosing an asset moved
-     * the list, and selecting something in the world moved everything under it. Picking what to
-     * place and adjusting what you have placed are separate jobs; each gets the panel.
-     */
-    // THE SAME TABS THE ASSET LIBRARY USES. Rich, 2026-09-28: "Tabs from assets should be used in
-    // the place things editor tabs, not what ever this is." `tab-strip` / `tab` are what `Tabs`
-    // in ui/shell.ts emits, so these are the same control by class rather than by resemblance.
-    // Grow lives here as a tab (Rich, 2026-09-30: "put grow under the place menu as a tab"): it
-    // writes placements, so it is a way of placing, not a mode of its own
-    paneTabs(root, [{ id: 'assets', label: 'Assets' }, { id: 'placed', label: `Placed (${this.doc.items.length})` }, ...(this.growTab ? [{ id: 'grow', label: 'Grow' }] : [])], this.panelTab, (id) => {
+    paneTabs(root, [{ id: 'assets', label: 'Add' }, { id: 'placed', label: `Placed (${this.doc.items.length.toLocaleString()})` }, ...(this.growTab ? [{ id: 'grow', label: 'Grow' }] : [])], this.panelTab, (id) => {
       this.panelTab = id as 'assets' | 'placed' | 'grow'
       this.onChange()
     })
-    // THE WARNING IS NOT THE FIRST THING. It was appended here, above the tab content, which put
-    // it back on top of the preview the moment a world actually had a frame mismatch — so the
-    // panel read exactly as it did before (Rich, 2026-09-28: "it should show a little preview at
-    // the top instead of the awful placements.json warning") on every world where the warning was
-    // true, which is the only case anybody sees it. Each tab now places it under its own heading.
+    if (this.panelTab !== 'assets') this.palView?.stop()
     if (this.panelTab === 'assets') this.assetsTab(root)
     else if (this.panelTab === 'grow' && this.growTab) {
       const g = el('div', 'grow-tab')
       root.append(g)
       this.growTab(g)
-    }
-    else this.placedTab(root, fly)
+    } else this.placedTab(root, fly)
   }
 
   /** which part of the panel is showing */
@@ -692,17 +696,10 @@ export class PlaceMode {
   }
 
   private assetsTab(root: HTMLElement) {
-
     /*
-     * THE PREVIEW GOES AT THE TOP, where the warning used to be.
-     *
-     * Rich, 2026-09-28: "if you click something it should show a little preview at the top
-     * instead of the awful placements.json warning, and you should be able to click and drag
-     * either the preview or from the palette directly to the world preview."
-     *
-     * The warning is still here — a document authored in another frame really does put things in
-     * the wrong place — but it is one line under the thing you are actually doing, with the
-     * explanation on it rather than in front of it.
+     * THE PREVIEW GOES AT THE TOP and stays there while the list scrolls (Rich, 2026-09-28: "if you
+     * click something it should show a little preview at the top … and you should be able to click
+     * and drag either the preview or from the palette directly to the world").
      */
     const picked = this.picked ? this.entry(this.picked) : null
     if (picked) {
@@ -718,26 +715,14 @@ export class PlaceMode {
         view.start()
         box.append(view.root)
       } else {
-        box.append(el('p', 'dim', 'No model — it places as a box of the right size.'))
+        box.append(el('p', 'panel-hint', 'It has no model yet, so it stands as a plain box of the right size.'))
       }
       const cap = el('div', 'palette-caption')
-      cap.append(
-        el('span', 'nm', picked.name),
-        el('span', 'mono', `${picked.footprint_m[0]}×${picked.footprint_m[1]} m · ${picked.height_m} m`),
-      )
-      // CLOSABLE, because a preview you cannot dismiss is a preview that has taken a third of the
-      // panel for good (Rich, 2026-09-28: "the preview should be fixed and closable, then the
-      // palette should scroll").
-      const shut = el('button', 'palette-close')
-      shut.textContent = '×'
-      shut.title = 'close the preview'
-      shut.onclick = (e) => {
-        e.stopPropagation()
-        this.picked = null
-        this.palView?.stop()
-        this.onChange()
-      }
-      cap.append(shut)
+      const words = el('div', 'list-main')
+      words.append(el('span', 'nm', picked.name), el('span', 'list-sub', sizeOfAsset(picked)))
+      const shut = button({ icon: 'x-mark', variant: 'ghost', small: true, title: 'Close the preview', onClick: () => { this.picked = null; this.palView?.stop(); this.onChange() } })
+      shut.classList.add('palette-close')
+      cap.append(words, shut)
       box.append(cap)
       // the preview drags too, which is the nearest thing to hand once you are looking at it
       box.draggable = true
@@ -745,168 +730,148 @@ export class PlaceMode {
         e.dataTransfer?.setData('text/apex-asset', picked.id)
         if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy'
       }
-      box.title = `${picked.id} — drag it onto the world, or click the ground`
       root.append(box)
+    } else root.append(el('p', 'panel-hint', 'Drag a model onto the ground, or choose one and double-click where it goes. It turns to face the nearest road.'))
+
+    const all = this.catalog.assets
+    if (!all.length) {
+      return void root.append(emptyState({ icon: 'cube', title: 'No models to place', text: 'Make or import one in Assets, and it appears here.' }))
     }
-    // under the preview, not in front of it — still unmissable, since nothing else in this editor
-    // gets a banner, but no longer standing between you and the thing you came here to do
-    const notice = frameNotice('placements.json', this.frame, () => void this.moveIntoFrame())
-    if (notice) root.append(notice)
-
-    root.append(el('h2', '', this.armed ? 'double-click the ground to place it' : 'drag one in, or pick it and double-click the ground'))
-
     const pal = el('div', 'palette')
-    if (this.catalog.assets.length > 12) {
-      const find = el('div', 'palette-find')
-      const i = el('input') as HTMLInputElement
-      i.type = 'search'
-      i.placeholder = `find one of ${this.catalog.assets.length}`
-      i.value = this.palFind
-      // ONLY THE CHIPS ARE REDRAWN. Rebuilding the panel on every keystroke — which is what
-      // `onChange` does — destroys this input as you type into it: the first letter lands, the
-      // box is replaced, and the rest go nowhere.
-      i.oninput = () => { this.palFind = i.value; fillPalette() }
-      find.append(i)
+    if (all.length > 12) {
+      // ONLY THE CHIPS ARE REDRAWN as you type: rebuilding the panel would destroy this box
+      const find = textField({ label: `Search ${all.length} models`, value: this.palFind, stack: true, onChange: () => {}, onInput: (v) => { this.palFind = v; fill() } })
+      find.classList.add('palette-find')
+      const cats = [...new Set(all.map((a) => a.category))].sort()
       root.append(find)
-    }
+      if (cats.length > 1) root.append(select({ label: 'Kind', value: cats.includes(this.palCat) ? this.palCat : '', options: [{ value: '', label: 'Every kind' }, ...cats.map((c) => ({ value: c, label: words(c) }))], onChange: (v) => { this.palCat = v; fill() } }))
+      else this.palCat = ''
+    } else this.palFind = this.palCat = ''
 
-    const fillPalette = () => {
-    pal.replaceChildren()
-    const q = this.palFind.trim().toLowerCase()
-    const shown = this.catalog.assets.filter((a) => !q || `${a.id} ${a.name} ${a.category}`.toLowerCase().includes(q))
-    for (const a of shown) {
-      const b = el('button', `chip${this.armed === a.id ? ' on' : ''}${this.picked === a.id ? ' picked' : ''}`)
-      b.style.borderLeft = `4px solid #${new THREE.Color(tintOf(a.category)).getHexString()}`
-      b.append(el('span', 'nm', a.name), el('span', 'mono', `${a.footprint_m[0]}×${a.footprint_m[1]} m${a.glb ? '' : ' · box'}`))
-      // DRAG FROM THE PALETTE ITSELF. The canvas reads `text/apex-asset` on drop — the same
-      // protocol the asset library used, so there is one way in rather than two.
-      b.draggable = true
-      b.ondragstart = (e) => {
-        e.dataTransfer?.setData('text/apex-asset', a.id)
-        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy'
-        this.picked = a.id
+    const fill = () => {
+      pal.replaceChildren()
+      const q = this.palFind.trim().toLowerCase()
+      const shown = all.filter((a) => (!this.palCat || a.category === this.palCat) && (!q || `${a.id} ${a.name} ${a.category}`.toLowerCase().includes(q)))
+      for (const a of shown) {
+        const b = el('button', `chip keyed${this.armed === a.id ? ' on' : ''}${this.picked === a.id ? ' picked' : ''}`)
+        b.type = 'button'
+        b.dataset.id = a.id
+        b.setAttribute('aria-pressed', String(this.armed === a.id))
+        b.style.setProperty('--key', `#${new THREE.Color(tintOf(a.category)).getHexString()}`)
+        b.append(el('span', 'nm', a.name), el('span', 'chip-note', sizeOfAsset(a)))
+        // DRAG FROM THE PALETTE ITSELF. The canvas reads `text/apex-asset` on drop — the same
+        // protocol the asset library used, so there is one way in rather than two.
+        b.draggable = true
+        b.ondragstart = (e) => {
+          e.dataTransfer?.setData('text/apex-asset', a.id)
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy'
+          this.picked = a.id
+        }
+        b.onclick = () => {
+          this.picked = a.id
+          this.arm(a.id)
+        }
+        pal.append(b)
       }
-      b.title = `${a.id} — drag it onto the world, or click to arm it`
-      b.onclick = () => {
-        this.picked = a.id
-        this.arm(a.id)
-      }
-      pal.append(b)
+      if (!shown.length) pal.append(el('p', 'empty', q ? `Nothing matches “${this.palFind.trim()}”.` : 'Nothing of this kind.'))
     }
-    if (!shown.length) pal.append(el('p', 'dim', this.catalog.assets.length ? `Nothing matching “${this.palFind.trim()}”.` : 'No catalog. Expected public/assets/catalog.json.'))
-    }
-    fillPalette()
+    fill()
     root.append(pal)
   }
 
   private placedTab(root: HTMLElement, fly: (pts: [number, number][]) => void) {
-    // here it IS the first thing: every row below it is a coordinate the warning says is displaced
-    const notice = frameNotice('placements.json', this.frame, () => void this.moveIntoFrame())
-    if (notice) root.append(notice)
-    const list = el('div', 'list')
-    for (const p of this.doc.items) {
-      const e = this.entry(p.asset)
-      const row = el('div', `item${p.id === this.selected ? ' sel' : ''}`)
-      row.append(el('span', 'tag', p.id), el('span', 'nm', e?.name ?? p.asset), el('span', 'mono', `${p.yaw_deg}° ×${p.scale}`))
-      row.onclick = () => this.select(p.id)
-      row.ondblclick = () => {
-        this.select(p.id)
-        this.flyToSelected(fly)
-      }
-      list.append(row)
+    const missing = this.missingAssets()
+    if (missing.length) {
+      const names = [...new Set(missing.map((m) => m.asset))]
+      root.append(callout(`${missing.length} of these ${missing.length === 1 ? 'has a model' : 'have models'} that the library does not hold: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ' and more' : ''}. They stand as orange boxes; you can still move or remove them, or give them another model.`, 'warn'))
     }
-    if (!this.doc.items.length) list.append(el('p', 'dim', 'Nothing placed yet.'))
-    root.append(list)
+    if (!this.doc.items.length) {
+      return void root.append(nothingYet({ icon: 'map-pin', title: 'Nothing placed yet', text: 'Buildings, signs, trees: anything in the library can stand in this world.', add: 'Add an object', onAdd: () => { this.panelTab = 'assets'; this.onChange() } }))
+    }
+    root.append(thingList({
+      items: this.doc.items.map((p) => {
+        const e = this.entry(p.asset)
+        return {
+          id: p.id, name: e?.name ?? p.asset,
+          sub: `${e ? words(e.category) : 'Missing model'}${p.scale === 1 ? '' : ` · ${Math.round(p.scale * 100)}%`}${isGenerated(p) ? (p.locked ? ' · grown, kept' : ' · grown') : ''}`,
+          colour: `#${new THREE.Color(e ? tintOf(e.category) : 0xff8a2b).getHexString()}`,
+        }
+      }),
+      selected: this.selected,
+      noun: 'objects',
+      onPick: (id) => this.select(id),
+      onGo: (id) => { this.select(id); this.flyToSelected(fly) },
+      detail: (id) => this.detail(this.doc.items.find((x) => x.id === id)!),
+    }))
+  }
 
-    const p = this.doc.items.find((x) => x.id === this.selected)
-    if (!p) return
+  private detail(p: Placement): HTMLElement {
     const det = el('div', 'detail')
-    det.append(el('h2', '', `${p.id} · ${this.entry(p.asset)?.name ?? p.asset}`))
+    const set = (fn: (q: Placement) => void, structural = false) => { this.mutate(fn); this.onChange(structural) }
     /*
-     * THE HANDLES, AND WHICH ONES.
-     *
-     * Dragging and Q/E have always worked and nothing on screen said so. Two buttons that say
-     * which handles are showing is the whole fix — the numbers below stay, because a person
-     * placing a row of posts wants to type 12 rather than nudge towards it.
+     * THE HANDLES, AND WHICH ONES. Dragging has always worked and nothing on screen said so. The
+     * numbers below stay, because a person placing a row of posts wants to type 12 rather than
+     * nudge towards it.
      */
-    const handles = el('div', 'row')
-    for (const [mode, label] of [['translate', 'move'], ['rotate', 'turn'], ['scale', 'size']] as const) {
-      const btn = el('button', this.gizmoModeNow === mode ? 'on' : '')
-      btn.textContent = `${label} (G)`
-      btn.onclick = () => this.setGizmoMode(mode)
-      handles.append(btn)
+    const e = this.entry(p.asset)
+    det.append(
+      segmented<'translate' | 'rotate' | 'scale'>({ label: 'What the handles do', value: this.gizmoModeNow, options: [{ value: 'translate', label: 'Move', key: 'G' }, { value: 'rotate', label: 'Turn', key: 'G' }, { value: 'scale', label: 'Size', key: 'G' }], onChange: (m) => this.setGizmoMode(m) }),
+      el('p', 'panel-hint', 'Drag the handles in the world. Hold Shift for small steps.'),
+      select({
+        label: 'Model', value: p.asset,
+        options: [...(e ? [] : [{ value: p.asset, label: `${p.asset} (missing)` }]), ...this.catalog.assets.map((a) => ({ value: a.id, label: a.name }))],
+        onChange: (v) => void this.swap(p, v),
+      }),
+      pair(
+        numberField({ label: 'East (m)', value: p.x, step: 0.5, onSet: (v) => set((q) => { q.x = v! }) }),
+        numberField({ label: 'North (m)', value: p.y, step: 0.5, onSet: (v) => set((q) => { q.y = v! }) }),
+      ),
+      pair(
+        numberField({ label: 'Faces (°)', value: p.yaw_deg, step: 5, onSet: (v) => set((q) => { q.yaw_deg = ((v! % 360) + 360) % 360 }) }),
+        numberField({ label: 'Size (%)', value: p.scale * 100, step: 5, min: 10, max: 1000, onSet: (v) => set((q) => { q.scale = v! / 100 }) }),
+      ),
+      toggle({
+        label: 'Stands on the ground', value: p.snap === 'ground',
+        onChange: (on) => set((q) => { q.z = on ? null : Math.round(this.ground(q.x, q.y) * 100) / 100; q.snap = on ? 'ground' : 'free' }, true),
+      }),
+    )
+    if (p.z !== null) det.append(numberField({ label: 'Height above sea level (m)', value: p.z, step: 0.25, note: `The ground is at ${this.ground(p.x, p.y).toFixed(1)} m here.`, onSet: (v) => set((q) => { q.z = v! }) }))
+    det.append(
+      textField({ label: 'Tags', value: p.tags.join(', '), placeholder: 'farm, landmark', note: 'For a program to find it by. Separate them with commas.', onChange: (v) => set((q) => { q.tags = v.split(',').map((t) => t.trim()).filter(Boolean) }) }),
+    )
+    if (isGenerated(p)) {
+      det.append(toggle({ label: 'Keep it as it is', note: 'Grow made this one. Kept, growing again leaves it alone; changing anything keeps it.', value: !!p.locked, onChange: (on) => { if (on) p.locked = true; else delete p.locked; this.dirty = true; this.onChange() } }))
     }
-    handles.append(el('span', 'dim', 'drag the handles; hold shift for fine'))
-    det.append(handles)
-    det.append(this.num('x (m east)', p.x, 0.5, (v) => this.mutate((q) => (q.x = v))))
-    det.append(this.num('y (m north)', p.y, 0.5, (v) => this.mutate((q) => (q.y = v))))
-    det.append(this.num('yaw°  (Z/X, shift+wheel)', p.yaw_deg, 1, (v) => this.mutate((q) => (q.yaw_deg = v))))
-    det.append(this.num('scale  ([ / ])', p.scale, 0.05, (v) => this.mutate((q) => (q.scale = v))))
+    det.append(thingActions({ what: 'object', onCopy: () => void this.duplicate(p), onRemove: () => this.remove(p.id) }))
+    return det
+  }
 
-    const snap = el('label', 'field')
-    const cb = document.createElement('input')
-    cb.type = 'checkbox'
-    cb.checked = p.snap === 'ground'
-    cb.onchange = () => this.mutate((q) => {
-      q.snap = cb.checked ? 'ground' : 'free'
-      q.z = cb.checked ? null : this.ground(q.x, q.y)
-      this.onChange()
-    })
-    snap.append(el('span', '', 'snap to ground'), cb)
-    det.append(snap)
-    if (p.z !== null) det.append(this.num('z (m)', p.z, 0.25, (v) => this.mutate((q) => (q.z = v))))
-
-    const tags = el('label', 'field')
-    const ti = document.createElement('input')
-    ti.type = 'text'
-    ti.value = p.tags.join(', ')
-    ti.oninput = () => {
-      p.tags = ti.value.split(',').map((t) => t.trim()).filter(Boolean)
-      if (isGenerated(p)) p.locked = true
-      this.dirty = true
-      this.onChange(false)
-    }
-    tags.append(el('span', '', 'tags'), ti)
-    det.append(tags)
-
-    const acts = el('div', 'row')
-    const go = el('button')
-    go.textContent = 'fly to (F)'
-    go.onclick = () => this.flyToSelected(fly)
-    const dup = el('button')
-    dup.textContent = 'duplicate'
-    dup.onclick = () => void this.duplicate(p)
-    const del = el('button', 'danger')
-    del.textContent = 'delete (Del)'
-    del.onclick = () => this.remove(p.id)
-    acts.append(go, dup, del)
-    det.append(acts)
-    root.append(det)
+  /** The same place and heading, another model. */
+  private async swap(p: Placement, asset: string) {
+    if (!this.entry(asset) || asset === p.asset) return
+    p.asset = asset
+    if (isGenerated(p)) p.locked = true
+    this.dirty = true
+    const old = this.objects.get(p.id)
+    if (old) this.group.remove(old)
+    this.objects.delete(p.id)
+    await this.spawn(p)
+    this.markSelected()
+    this.attachGizmo()
+    this.onChange()
   }
 
   private async duplicate(p: Placement) {
-    const copy: Placement = { ...p, id: nextId('p', this.doc.items.map((i) => i.id)), x: p.x + 30, tags: [...p.tags] }
+    const e = this.entry(p.asset)
+    const step = Math.round(Math.max(2, (e?.footprint_m[0] ?? 2) * p.scale + 2))
+    const copy: Placement = { ...p, id: nextId('p', this.doc.items.map((i) => i.id)), x: p.x + step, tags: [...p.tags] }
+    delete copy.locked // the copy is placed by hand, whoever made the first
     this.doc.items.push(copy)
     this.dirty = true
     await this.spawn(copy)
     this.select(copy.id)
   }
-
-  private num(label: string, value: number, step: number, set: (v: number) => void) {
-    const wrap = el('label', 'field')
-    wrap.append(el('span', '', label))
-    const i = document.createElement('input')
-    i.type = 'number'
-    i.step = String(step)
-    i.value = String(value)
-    i.onchange = () => {
-      const v = Number(i.value)
-      if (Number.isFinite(v)) {
-        set(v)
-        this.onChange()
-      }
-    }
-    wrap.append(i)
-    return wrap
-  }
 }
+
+const words = (s: string) => { const t = s.replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1) }
+const sizeOfAsset = (a: CatalogEntry) => `${a.footprint_m[0]} × ${a.footprint_m[1]} m, ${a.height_m} m tall${a.glb ? '' : ', no model'}`

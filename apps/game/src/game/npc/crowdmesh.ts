@@ -13,11 +13,25 @@ import { Person, type Pose } from '../modes/figures'
 import type { Body, Crowd } from './crowd'
 import type { Soul } from './brain'
 import { floored } from './fight'
+import { HELD, type Held } from './held'
 import { fightPose } from './poses'
 
 type Slot = 'top' | 'legs' | 'skin' | 'hair' | 'fixed'
 /** what the puppet is painted with, so its meshes can be cut up again: colours nothing else in it uses */
 const KEY = { top: 0x00ff00, legs: 0x0000ff }
+
+/**
+ * What is held, in the forearm's own frame: the hand is at y = -FORE, away from the elbow is -y, and with
+ * the arm raised in front +x is up. A barrel lies along the arm; a club stands across it.
+ */
+const slab = (long: number, high: number, wide: number, x: number, y: number) => new THREE.BoxGeometry(high, long, wide).translate(x, -Person.FORE + y, 0)
+const HOLD: Record<Held, () => THREE.BufferGeometry> = {
+  short: () => mergeGeometries([slab(0.19, 0.035, 0.03, 0.045, -0.07), slab(0.04, 0.12, 0.028, -0.02, 0)]),
+  long: () => mergeGeometries([slab(0.46, 0.055, 0.045, 0.04, -0.12), slab(0.34, 0.022, 0.022, 0.05, -0.5), slab(0.2, 0.09, 0.035, 0.015, 0.2), slab(0.05, 0.15, 0.03, -0.055, -0.14), slab(0.04, 0.1, 0.03, -0.03, 0)]),
+  tube: () => mergeGeometries([new THREE.CylinderGeometry(0.055, 0.055, 1, 12).translate(0.1, -Person.FORE - 0.1, 0), new THREE.CylinderGeometry(0.05, 0.085, 0.16, 12).translate(0.1, -Person.FORE + 0.46, 0), slab(0.04, 0.12, 0.03, 0, 0)]),
+  club: () => mergeGeometries([new THREE.CylinderGeometry(0.014, 0.014, 0.62, 8).rotateZ(-Math.PI / 2 - 0.25).translate(0.2, -Person.FORE - 0.05, 0), new THREE.CylinderGeometry(0.014, 0.014, 0.12, 8).rotateZ(0.5).translate(0.5, -Person.FORE - 0.17, 0)]),
+  lump: () => new THREE.SphereGeometry(0.045, 10, 8).translate(0.03, -Person.FORE - 0.02, 0),
+}
 
 /** marks of blows on screen at once */
 const SPARKS = 24
@@ -41,6 +55,8 @@ export class CrowdMesh {
   /** instances written this frame, and what writing them took, ms */
   drawn = 0
   ms = 0
+  /** what is in people's hands: a batch for each shape */
+  private readonly held: Record<Held, THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>>
   private time = 0
   private readonly sparks: { x: number; y: number; z: number; size: number; hex: number; t: number; turn: number }[] = []
 
@@ -77,6 +93,17 @@ export class CrowdMesh {
         this.group.add(mesh)
       }
     }
+    const steel = new THREE.MeshStandardMaterial({ name: 'people:held', color: 0x33363b, roughness: 0.45, metalness: 0.55 })
+    this.held = Object.fromEntries(HELD.map((k) => {
+      const mesh = new THREE.InstancedMesh(HOLD[k](), steel, cap)
+      mesh.name = `people:${k}`
+      mesh.castShadow = true
+      mesh.frustumCulled = false
+      mesh.count = 0
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      this.group.add(mesh)
+      return [k, mesh]
+    })) as unknown as typeof this.held
     const bar = new THREE.PlaneGeometry(1, 1)
     this.bars = new THREE.InstancedMesh(bar, new THREE.MeshBasicMaterial({ toneMapped: false }), cap * 2 + SPARKS * 3)
     this.bars.name = 'people:bars'
@@ -88,19 +115,21 @@ export class CrowdMesh {
     this.group.add(this.bars)
   }
 
-  get draws(): number { return this.batches.length + 1 }
+  get draws(): number { return this.batches.length + 1 + HELD.length }
 
   /** one of everything, out of sight under the world, so its shaders are made before anybody needs them */
   warm(at: THREE.Vector3): void {
     M.makeTranslation(at.x, at.y - 500, at.z)
-    for (const m of [...this.batches.map((b) => b.mesh), this.bars]) { m.count = 1; m.setMatrixAt(0, M); m.instanceMatrix.needsUpdate = true }
+    for (const m of [...this.batches.map((b) => b.mesh), ...HELD.map((k) => this.held[k]), this.bars]) { m.visible = true; m.count = 1; m.setMatrixAt(0, M); m.instanceMatrix.needsUpdate = true }
   }
 
   /** Once a frame, after the crowd has moved. `hands`: the player's own arms, seen from inside. */
-  sync(crowd: Crowd, camera: THREE.Camera, dt: number, far: number, hands: { soul: Soul; eye: THREE.Vector3; yaw: number; pitch: number; phase: number; amount: number } | null): void {
+  sync(crowd: Crowd, camera: THREE.Camera, dt: number, far: number, hands: { soul: Soul; eye: THREE.Vector3; yaw: number; pitch: number; phase: number; amount: number } | null, mine: Person | null = null): void {
     const t0 = performance.now()
     const time = (this.time += dt)
     let n = 0, bars = 0
+    for (const k of HELD) this.held[k].count = 0
+    if (mine && crowd.me.f.holds && mine.root.visible) { mine.hands[1].updateWorldMatrix(true, false); this.grip(crowd.me.f.holds, mine) }
     const eye = camera.position
     F.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth)
     for (const b of crowd.list) {
@@ -113,6 +142,7 @@ export class CrowdMesh {
       if (!F.intersectsSphere(S)) continue
       this.pose(b, crowd, time)
       this.write(n++, b, false)
+      if (b.f.holds) this.grip(b.f.holds, this.puppet)
       bars = this.bar(b, crowd, camera, d, bars)
     }
     if (hands && n < this.cap) {
@@ -126,12 +156,14 @@ export class CrowdMesh {
       root.scale.setScalar(1)
       root.updateMatrixWorld(true)
       this.write(n++, null, true)
+      if (soul.f.holds) this.grip(soul.f.holds, this.puppet)
     }
     this.drawn = n
     for (const b of this.batches) {
       b.mesh.count = n * b.parts.length
       this.flush(b.mesh)
     }
+    for (const k of HELD) this.flush(this.held[k])
     this.bars.count = this.flashes(camera, dt, bars)
     this.flush(this.bars)
     this.ms = performance.now() - t0
@@ -156,11 +188,17 @@ export class CrowdMesh {
     return n
   }
 
+  private grip(k: Held, p: Person): void {
+    const m = this.held[k]
+    if (m.count < this.cap) m.setMatrixAt(m.count++, p.hands[1].matrixWorld)
+  }
+
   /** only what was written goes to the card */
   private flush(m: THREE.InstancedMesh): void {
     m.visible = m.count > 0
     if (!m.count) return
-    for (const [a, size] of [[m.instanceMatrix, 16], [m.instanceColor!, 3]] as const) {
+    for (const [a, size] of [[m.instanceMatrix, 16], [m.instanceColor, 3]] as const) {
+      if (!a) continue
       a.clearUpdateRanges()
       a.addUpdateRange(0, m.count * size)
       a.needsUpdate = true
@@ -218,6 +256,8 @@ export class CrowdMesh {
     this.group.removeFromParent()
     for (const b of this.batches) { b.mesh.geometry.dispose(); b.mesh.dispose() }
     ;(this.batches[0]?.mesh.material as THREE.Material | undefined)?.dispose()
+    for (const k of HELD) { this.held[k].geometry.dispose(); this.held[k].dispose() }
+    this.held.short.material.dispose()
     this.bars.geometry.dispose()
     ;(this.bars.material as THREE.Material).dispose()
     this.bars.dispose()

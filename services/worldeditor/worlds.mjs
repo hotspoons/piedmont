@@ -144,6 +144,12 @@ export function validate(world, sharding = {}) {
       if (L.weather != null && !WEATHERS.includes(L.weather)) errors.push(`look.weather must be one of ${WEATHERS.join(', ')}`)
       if (L.relief != null && !(Number.isFinite(L.relief) && L.relief >= 0.25 && L.relief <= 10)) errors.push('look.relief must be a number between 0.25 and 10 (terrain exaggeration, 1 = as measured)')
       if (L.water_level_m != null && !(Number.isFinite(L.water_level_m) && L.water_level_m >= -100 && L.water_level_m <= 1000)) errors.push('look.water_level_m must be a number between -100 and 1000 (metres NAVD88 / above the ellipsoid)')
+      // the ids are the game's own table (apps/game/src/game/modes/registry.ts) and are not repeated
+      // here: one the game does not know turns nothing off
+      if (L.modes != null) {
+        if (typeof L.modes !== 'object' || Array.isArray(L.modes)) errors.push('look.modes must be an object of mode id -> true or false')
+        else for (const [id, on] of Object.entries(L.modes)) if (!/^[a-z][a-z0-9-]{0,31}$/.test(id) || typeof on !== 'boolean') errors.push(`look.modes: "${id}" must be a mode id set to true or false`)
+      }
     }
   }
   return { ok: errors.length === 0, errors, warnings }
@@ -214,6 +220,8 @@ export function fromDraw({ slug, name, boundary, centre, radius_m, primary, road
     if (look.weather) L.weather = look.weather
     if (Number.isFinite(look.water_level_m)) L.water_level_m = Number(look.water_level_m)
     if (Number.isFinite(look.relief) && Number(look.relief) !== 1) L.relief = Number(look.relief)
+    // kept as they came, so that `validate` refuses a bad one; an empty choice is no choice
+    if (look.modes != null && !(typeof look.modes === 'object' && !Object.keys(look.modes).length)) L.modes = look.modes
     if (Object.keys(L).length) world.look = L
   }
   // only the roles that were actually chosen: an empty object would say "this world overrides

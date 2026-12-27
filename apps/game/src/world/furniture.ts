@@ -1271,7 +1271,7 @@ export async function buildSidewalks(
     const said = walkKind(r.surface)
     const kind = said === FLAG.walk && cityAt(mid.x, mid.z) ? FLAG.city : said
     for (let i = 0; i < pts.length; i++) {
-      if (i % 4 === 3) await yieldFn?.()
+      await yieldFn?.()
       const a = pts[Math.max(0, i - 1)]
       const d = pts[Math.min(pts.length - 1, i + 1)]
       const dx = d.x - a.x

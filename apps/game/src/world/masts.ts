@@ -182,10 +182,18 @@ function materials() {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uWindowNight;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= uWindowNight;')
   }
   lamp.customProgramCacheKey = () => 'mast-lamp'
+  // a line is a pixel wide however far it is, and seven kilometres off that is a rope ten metres thick: six of them each
+  // way stood on the horizon as a pyramid. It thins with the distance instead.
+  const guy = new THREE.LineBasicMaterial({ color: 0x3c4043, transparent: true, opacity: 0.35, depthWrite: false })
+  guy.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vAway;').replace('#include <fog_vertex>', '#include <fog_vertex>\nvAway = -mvPosition.z;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAway;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= clamp(250.0 / max(vAway, 1.0), 0.0, 1.0);')
+  }
+  guy.customProgramCacheKey = () => 'mast-guy'
   mats = {
     steel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 }),
     net: new THREE.MeshStandardMaterial({ color: 0x8b8f90, roughness: 0.8, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }),
-    guy: new THREE.LineBasicMaterial({ color: 0x3c4043, transparent: true, opacity: 0.35, depthWrite: false }),
+    guy,
     lamp,
   }
   return mats

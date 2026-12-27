@@ -34,6 +34,9 @@ export class ZoneMarks {
   }
 
   set(id: string, at: { x: number; y: number }, kind: string, z: number): void {
+    // one that only moves is moved
+    const was = this.byId.get(id)
+    if (was?.userData.kind === kind) { was.position.set(at.x, z, -at.y); return }
     this.remove(id)
     const colour = COLOUR[kind] ?? COLOUR.spot
     const g = new THREE.Group()

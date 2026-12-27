@@ -8,6 +8,7 @@
 // COST IS RATIONED, not hoped for. Each frame has so many thoughts and so many looks at the ground to
 // give out; whoever has waited longest for their distance is served first. Between looks a body
 // walks on what it last knew: the height it was coming to and the wall in front of it.
+import { heldOf } from './held'
 import { addComponent, addEntity, entityExists, hasComponent, removeComponent, removeEntity } from 'bitecs'
 import { Health, Hostile, Human, Transform, Velocity, Visual } from '../actors/actors'
 import type { ActorWorld } from '../actors/actorworld'
@@ -16,6 +17,7 @@ import type { WeaponDoc } from '../combat/weapons'
 import { think, type Npc, type Soul, type Task, type View } from './brain'
 import { RULES, able, blow, fighter, floored, hurt, land, lower, order, reaches, revive, struck, tick, withRules, type Between, type FightRules, type FightTuning, type Landing } from './fight'
 import { resolveNpc, steadyOf, type NpcSpec } from './npcspecs'
+import type { Powers } from '../powers/powers'
 
 export interface Ground {
   /** the highest thing to stand on at x, y that is no higher than z; null where nothing is known */
@@ -103,6 +105,8 @@ export class Crowd implements View {
   private readonly grid = new Map<number, Body[]>()
   /** the hit-stop: both fighters hold for a few hundredths, so a blow looks as if it met something */
   private readonly held = new Map<number, number>()
+  /** spells and weapons, when anything here has them (game/powers); it sets this itself */
+  powers: Powers | null = null
   private seq = 0
   private seed: number
   /** main-thread ms of the last tick, its thoughts and its looks */
@@ -162,7 +166,8 @@ export class Crowd implements View {
     this.byId.set(id, n)
     this.mirror(n)
     this.markHostile(n)
-    if (typeof s.weapon === 'string' && s.weapon) this.arm(e, s.weapon, weaponPresetDoc(s.weapon))
+    if (typeof s.weapon === 'string' && s.weapon) this.equip(e, s.weapon, weaponPresetDoc(s.weapon))
+    if (Array.isArray(s.spells)) for (const x of s.spells) this.powers?.teach(e, x)
     return e
   }
 
@@ -175,6 +180,7 @@ export class Crowd implements View {
     this.list.splice(this.list.indexOf(n), 1)
     this.turns.delete(e)
     this.held.delete(e)
+    this.powers?.lose(e)
     if (entityExists(this.aw.world, e)) removeEntity(this.aw.world, e)
     return true
   }
@@ -185,6 +191,7 @@ export class Crowd implements View {
     this.stances.clear()
     this.turns.clear()
     this.held.clear()
+    this.powers?.clear()
     this.rules = structuredClone(RULES)
     this.limits = { ...LIMITS }
   }
@@ -413,11 +420,11 @@ export class Crowd implements View {
   }
 
   /** Everybody within reach of a blast: thrown, and hurt by how near they were. Answers how many. */
-  blast(x: number, y: number, z: number, radius: number, power: number, damage: number, by = 0, how = 'blast'): number {
+  blast(x: number, y: number, z: number, radius: number, power: number, damage: number, by = 0, how = 'blast', fair?: (s: Soul) => boolean): number {
     let n = 0
     const at = (s: Soul) => {
       const d = Math.hypot(s.x - x, s.y - y, (s.z + 0.9 - z) * 0.7)
-      if (d >= radius || s.f.act === 'out') return
+      if (d >= radius || s.f.act === 'out' || (fair && !fair(s))) return
       const k = 1 - d / radius, a = Math.atan2(s.y - y, s.x - x), v = power * (0.35 + 0.65 * k)
       this.after(s, by, how, struck(s.f, damage * k, { topple: 200 * k + 20, vx: Math.cos(a) * v, vy: Math.sin(a) * v, faced: this.facedBy(s, x, y), big: true }, this.rules))
       this.toss(s, v * 0.5)
@@ -434,25 +441,34 @@ export class Crowd implements View {
     if (b && up > 0.5) { b.vz = Math.min(9, up); b.aloft = true }
   }
 
-  /** The first person along a line, for a round or a bolt: who, and how far along, m. */
-  along(x: number, y: number, z: number, dx: number, dy: number, dz: number, far: number, pad = 0.1, skip = 0): { e: number; t: number } | null {
+  /** The first person along a line, for a round or a bolt: who, and how far along, m. With `fair`, the player is one of them, in whatever they ride. */
+  along(x: number, y: number, z: number, dx: number, dy: number, dz: number, far: number, pad = 0.1, fair?: (s: Soul) => boolean): { e: number; t: number } | null {
     const len = Math.hypot(dx, dy, dz)
     if (!(len > 0)) return null
     const ux = dx / len, uy = dy / len, uz = dz / len
     let best: { e: number; t: number } | null = null
-    for (const n of this.list) {
-      if (n.e === skip || n.f.act === 'out') continue
+    const see = (n: Soul, tall: number, low: number, wide: number) => {
+      if (n.f.act === 'out' || (fair && !fair(n))) return
       const t = Math.max(0, Math.min(far, (n.x - x) * ux + (n.y - y) * uy))
       const flat = Math.hypot(ux, uy)
       const at = flat > 1e-3 ? Math.min(far, t / (flat * flat)) : 0
       const px = x + ux * at, py = y + uy * at, pz = z + uz * at
-      const tall = floored(n.f) ? 0.5 : n.spec.actor.body.height
-      if (Math.hypot(px - n.x, py - n.y) < n.girth + pad && pz > n.z - pad && pz < n.z + tall + pad && (!best || at < best.t)) best = { e: n.e, t: at }
+      if (Math.hypot(px - n.x, py - n.y) < wide + pad && pz > n.z - low - pad && pz < n.z + tall + pad && (!best || at < best.t)) best = { e: n.e, t: at }
     }
+    for (const n of this.list) see(n, floored(n.f) ? 0.5 : n.spec.actor.body.height, 0, n.girth)
+    if (fair) see(this.me, this.me.afoot ? 1.75 : 1.8, this.me.afoot ? 0 : 0.6, this.me.afoot ? this.me.girth : 1.5)
     return best
   }
 
   /* ---- the hand they fight with ---------------------------------------------------------------- */
+
+  /** a weapon to carry and use, rounds and all; with no powers here, only what it does to the blows */
+  equip(e: number, id: string, doc: WeaponDoc | null): boolean {
+    return doc && this.powers ? this.powers.give(e, id, doc) : this.arm(e, id, doc)
+  }
+
+  /** what somebody with a gun or a spell makes of a foe */
+  ranged(n: Npc, foe: Soul, d: number) { return this.powers?.ranged(n, foe, d) ?? null }
 
   /** A weapon for the hand: what it does to the blows. Null: bare hands again. */
   arm(e: number, id: string | null, doc: WeaponDoc | null): boolean {
@@ -464,6 +480,7 @@ export class Crowd implements View {
     s.f.damage = melee ? Math.max(bare.damage, melee.damage) : bare.damage
     s.f.reach = melee ? Math.max(bare.reach, melee.range_m) : bare.reach
     s.f.every = melee ? Math.min(bare.every, 1 / melee.rate_per_s) : bare.every
+    s.f.holds = heldOf(doc)
     if (n) n.weapon = doc ? id : null
     else this.meWeapon = doc ? id : null
     return true
@@ -603,7 +620,7 @@ export class Crowd implements View {
     const walks = f.act === 'ready' || f.act === 'block'
     if (n.goal && walks) {
       const gx = n.goal.x - n.x, gy = n.goal.y - n.y, d = Math.hypot(gx, gy)
-      const pace = Math.min(n.pace, d / 0.35) * (f.act === 'block' ? 0.4 : 1)
+      const pace = Math.min(n.pace * f.quick, d / 0.35) * (f.act === 'block' ? 0.4 : 1)
       if (d > 0.05) { wx = (gx / d) * pace; wy = (gy / d) * pace }
     } else if ((f.act === 'light' || f.act === 'heavy') && !f.thrown) {
       const l = this.rules[f.act].lunge, foe = n.foe ? this.soul(n.foe) : null

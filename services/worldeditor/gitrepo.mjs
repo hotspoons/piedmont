@@ -48,6 +48,7 @@ export const AUTHORED = [
   'sites/*/fixtures.json',
   'sites/*/surfaces.json',
   'sites/*/people.json',
+  'sites/*/pickups.json',
 ]
 
 /** Keys and tokens kept on the volume. Committing one is publishing it. */
@@ -306,6 +307,7 @@ export class GitRepo {
       await writeFile(this.keyFile, '', { mode: 0o600 })
       await chmod(this.keyFile, 0o600)
       await writeFile(this.keyFile, secret.endsWith('\n') ? secret : `${secret}\n`, { mode: 0o600 })
+      await rm(this.credFile, { force: true }) // one kind at a time, or the panel names the wrong one
       return { set: true, kind: 'ssh-key' }
     }
     if (!host || !/^[\w.-]+(:\d+)?$/.test(host)) throw bad('give it a host, like github.com')
@@ -317,6 +319,7 @@ export class GitRepo {
     await writeFile(this.credFile, '', { mode: 0o600 })
     await chmod(this.credFile, 0o600)
     await writeFile(this.credFile, `https://${encodeURIComponent(username)}:${encodeURIComponent(secret)}@${host}\n`, { mode: 0o600 })
+    await rm(this.keyFile, { force: true })
     return { set: true, kind: 'https-token', host, username }
   }
 

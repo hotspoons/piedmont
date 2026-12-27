@@ -32,6 +32,14 @@ WAY_NEAR_M = 60.0
 ROOM_M = 13.0
 ROOM_SHARE = 0.45
 MAX_SLOPE = 0.09
+#: a world is read in blocks this wide, each with so much of its surroundings: no rule here looks further, and no lot
+#: but the very widest is longer. Both are whole numbers of 0.6 m photo pixels, counted from the photo's own corner, so a
+#: block reads the very pixels the whole would. A site up to `WHOLE_M` is one block
+BLOCK_M = 4200
+MARGIN_M = 900
+WHOLE_M = 6000
+#: where this share of the ground is roof the town is paved: see `_lots_in`
+DOWNTOWN = 0.15
 
 HOUSES = {"house", "detached", "terrace", "semidetached_house", "residential", "shed", "garage", "garages", "outbuilding", "bungalow", "cabin", "farm", "farm_auxiliary", "barn", "carport", "static_caravan", "hut", "roof"}
 #: grey, flat and open, and not for cars
@@ -205,22 +213,17 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
     gj = site_dir / "osm.geojson"
     if photo is None or not gj.exists():
         return []
-    from rasterio.enums import Resampling
-    from rasterio.features import rasterize, shapes
-    from rasterio.transform import from_origin
-    from scipy.ndimage import distance_transform_edt as edt
-    from scipy.ndimage import label, uniform_filter
+    from shapely import STRtree, box, to_wkb
     from shapely.geometry import shape
     from shapely.ops import transform as shp_transform
 
+    from . import pool
+
     x0, y0 = math.floor(bbox[0]), math.floor(bbox[1])
     x1, y1 = math.ceil(bbox[2]), math.ceil(bbox[3])
-    box = (x0, y0, x1, y1)
-    tr = from_origin(x0, y1, CELL, CELL)
-
     shops: list = []
     seeds, ways, off = [], [], [p.buffer(1.5) for p in mapped]
-    roofs, homes = [], []
+    roofs = []
     for f in json.loads(gj.read_text())["features"]:
         p, t = f["properties"], f["geometry"]["type"]
         hw = p.get("highway")
@@ -255,9 +258,8 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
         if b:
             roofs.append(g)
             if b in HOUSES or (b == "yes" and g.area < 650):
-                homes.append(g)
-            else:
-                seeds.append(g)
+                continue
+            seeds.append(g)
         elif p.get("leisure") in NOT_LEISURE or p.get("landuse") in NOT_LANDUSE or p.get("natural") in ("water", "wetland", "beach", "sand") or p.get("water") or p.get("aeroway") or p.get("sport"):
             off.append(g)
         elif p.get("landuse") in VENUE_LANDUSE or p.get("amenity") in VENUE_AMENITY or p.get("shop"):
@@ -265,6 +267,36 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
             if p.get("landuse") in ("retail", "commercial") or p.get("shop") or p.get("amenity") in ("fuel", "fast_food", "restaurant", "bank", "car_wash", "pharmacy"):
                 shops.append(g)
 
+    layers = {"seeds": seeds, "ways": ways, "off": off, "roofs": roofs, "shops": shops}
+    if x1 - x0 <= WHOLE_M and y1 - y0 <= WHOLE_M:
+        cores = [(x0, y0, x1, y1)]
+    else:
+        cores = [(x, max(y - BLOCK_M, y0), min(x + BLOCK_M, x1), y) for y in range(y1, y0, -BLOCK_M) for x in range(x0, x1, BLOCK_M)]
+    trees = {k: STRtree(v) for k, v in layers.items()}
+    chunks = []
+    for core in cores:
+        seen = (max(x0, core[0] - MARGIN_M), max(y0, core[1] - MARGIN_M), min(x1, core[2] + MARGIN_M), min(y1, core[3] + MARGIN_M))
+        chunks.append((str(site_dir), photo.name, seen, core, {k: [to_wkb(v[i]) for i in sorted(trees[k].query(box(*seen)))] for k, v in layers.items()}))
+    return [lot for got in pool.map_chunks(_lots_in, chunks, "lots") for lot in got]
+
+
+def _lots_in(chunk) -> list[dict]:
+    """The lots of one block. Every block sees a strip of its neighbours, and a lot belongs to the block its first cell
+    lies in, so one on the line between two is read whole and once."""
+    from rasterio.enums import Resampling
+    from rasterio.features import rasterize, shapes
+    from rasterio.transform import from_origin
+    from scipy.ndimage import distance_transform_edt as edt
+    from scipy.ndimage import label, uniform_filter
+    from shapely import from_wkb
+    from shapely.geometry import shape
+
+    site_dir, photo, box, core, layers = chunk
+    site_dir = Path(site_dir)
+    photo = site_dir / photo
+    seeds, ways, off, roofs, shops = ([from_wkb(g) for g in layers[k]] for k in ("seeds", "ways", "off", "roofs", "shops"))
+    x0, y0, x1, y1 = box
+    tr = from_origin(x0, y1, CELL, CELL)
     shp = (int(round((y1 - y0) / CELL)), int(round((x1 - x0) / CELL)))
 
     def burn(gs, grow=0.0):
@@ -272,8 +304,13 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
         return rasterize(gs, out_shape=shp, transform=tr, fill=0, dtype=np.uint8).astype(bool) if gs else np.zeros(shp, bool)
 
     # DOWNTOWN IS PAVED. Where a sixth of the ground is roof, grey flat ground is a plaza, a forecourt or a
-    # roof garden: tried on dc-core, most of what came back was one of those.
-    if sum(g.area for g in roofs) > 0.15 * shp[0] * shp[1] * CELL * CELL:
+    # roof garden: tried on dc-core, most of what came back was one of those. Asked of each block of a world, whose
+    # suburbs would otherwise answer for its downtown.
+    def mine(g):
+        c = g.centroid
+        return core[0] <= c.x < core[2] and core[1] <= c.y < core[3]
+
+    if sum(g.area for g in roofs if mine(g)) > DOWNTOWN * (core[2] - core[0]) * (core[3] - core[1]):
         return []
     rgb = _read(photo, box, Resampling.average)[:3]
     grey = grey_ground(rgb)
@@ -332,7 +369,14 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
     keep = np.zeros(n + 1, bool)
     # wet soil is as grey as asphalt and darker; with no way into it, it has to be bright enough to be one
     light = np.bincount(lab.ravel(), weights=bright.ravel(), minlength=n + 1) / np.maximum(size, 1)
+    # the cell each patch begins at: the same one in every block that sees all of it
+    first = np.zeros(n + 1, np.int64)
+    flat = lab.ravel()
+    at = np.flatnonzero(flat)
+    first[flat[at[::-1]]] = at[::-1]
     for i in range(1, n + 1):
+        if not (core[0] <= x0 + (first[i] % shp[1]) * CELL < core[2] and core[1] < y1 - (first[i] // shp[1]) * CELL <= core[3]):
+            continue
         keep[i] = size[i] * CELL * CELL >= MIN_M2 and room[i] > ROOM_SHARE * size[i] and ((seed_d[i] < NEAR_M and (way[i] > 12 or light[i] > 78)) or (way[i] > 12 and seed_d[i] < WAY_NEAR_M))
     out = []
     pick = keep[lab]

@@ -7,6 +7,7 @@
 // Three levels a group, swapped by the group's distance (`tickParkedCars`). The middle one carries the name the physics catalogue reads (worldbodies.ts), so a parked car is as
 // solid as it looks.
 import * as THREE from 'three'
+import { drain } from './budget'
 import { COUPE, SEDAN, SUV, buildCar, buildWheel, type CarPart, type CarSpec } from './carloft'
 
 /** world metres; `yaw` turns the nose (+x) about up, as three does */
@@ -340,7 +341,9 @@ const BAY = 6.4
  * there is one car every few houses. Nobody parks near a corner, across a drive, on a road too
  * narrow to pass, or where the map says no.
  */
-export function kerbSpots(r: KerbRoad, env: KerbEnv, s0: number, s1: number, share = 1): ParkedSpot[] {
+export const kerbSpots = (...a: Parameters<typeof kerbSpotsSteps>): ParkedSpot[] => drain(kerbSpotsSteps(...a))
+/** the same, giving way every few bays */
+export function* kerbSpotsSteps(r: KerbRoad, env: KerbEnv, s0: number, s1: number, share = 1): Generator<void, ParkedSpot[]> {
   const hw = r.highway ?? ''
   const local = /^(residential|living_street|unclassified)$/.test(hw)
   if (!r.kerbed || !(local || (r.urban && /^(tertiary|secondary|primary)$/.test(hw)))) return []
@@ -356,6 +359,7 @@ export function kerbSpots(r: KerbRoad, env: KerbEnv, s0: number, s1: number, sha
   const mine = h & 1 ? 1 : -1, sole = no.includes(mine < 0 ? 'left' : 'right') ? -mine : mine
   for (let n = Math.ceil(s0 / BAY); n * BAY < s1; n++) {
     const s = n * BAY
+    if (n % 4 === 3) yield
     if (s < 12 || s > r.len - 12 || env.skip?.(s) || r.junctions.some((j) => Math.abs(j - s) < 15)) continue
     for (const side of [-1, 1]) {
       if (no.includes(side < 0 ? 'left' : 'right')) continue

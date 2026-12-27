@@ -21,9 +21,11 @@ import * as THREE from 'three'
 import { handleMesh, type HeightAt } from '../view/drape'
 import { nextId } from '../store/schema'
 import type { Site } from '../../world/scene'
-import { dragChip, el, paneTabs, slider } from './ui'
+import { bodyOf, button, css, doing, dragChip, el, group, nameField, nothingYet, numberField, pair, slider, textField, thingActions, thingList, toggle } from './ui'
+import { callout, segmented, textArea } from '../../ui/controls'
+import { toast } from '../../ui/shell'
 import {
-  clock, DEFAULT_ENTRY_R, describeCourse, finishGate, gateForward, gateWidth, midpoint,
+  DEFAULT_ENTRY_R, finishGate, gateForward, gateWidth, midpoint,
   orderedGates, startGate, validateCourse,
   type Course, type CourseDoc, type Gate, type GateRole,
 } from '../../game/race/races'
@@ -69,12 +71,23 @@ export class CourseMode {
     this.slug = slug
     this.h = h
     this.site = site
-    this.doc = await loadCourses(slug)
+    this.doc = { version: 1, courses: [] } // never the last world's, whatever happens to the read
+    this.selected = this.selectedGate = null
+    this.restore(await loadCourses(slug))
     this.dirty = false
-    this.selected = this.doc.courses[0]?.id ?? null
-    this.selectedGate = null
+  }
+
+  /** Show this document instead: what was read, or a step undone. */
+  restore(doc: CourseDoc) {
+    this.doc = doc
+    if (!this.course) this.selected = doc.courses[0]?.id ?? null
+    if (!this.course?.gates.some((g) => g.id === this.selectedGate)) this.selectedGate = null
     this.arming = null
     this.rebuild()
+  }
+
+  get busy(): boolean {
+    return this.arming !== null
   }
 
   get course(): Course | null {
@@ -198,7 +211,7 @@ export class CourseMode {
     const id = nextId(kind === 'circuit' ? 'ci' : 'st', this.doc.courses.map((c) => c.id))
     this.doc.courses.push({
       id,
-      name: kind === 'circuit' ? 'new circuit' : 'new stage',
+      name: `${kind === 'circuit' ? 'Circuit' : 'Stage'} ${this.doc.courses.filter((c) => c.kind === kind).length + 1}`,
       kind,
       laps: kind === 'circuit' ? 3 : undefined,
       penalty_s: 10,
@@ -241,6 +254,7 @@ export class CourseMode {
      * the centreline would make that impossible to author.
      */
     if (this.arming === 'entry') {
+      this.selectedGate = null
       c.entry = { x: Math.round(pt.x * 10) / 10, y: Math.round(pt.y * 10) / 10, r: c.entry?.r || DEFAULT_ENTRY_R }
       this.dirty = true
       this.arming = null
@@ -249,7 +263,10 @@ export class CourseMode {
       return null
     }
     const near = this.nearestOnAnyChain(pt.x, pt.y)
-    if (!near) return null
+    if (!near || near.dist > 80) {
+      toast('No road close enough there. A gate goes across a road.', 'warn')
+      return null
+    }
 
     const dirX = near.dir.x
     const dirY = -near.dir.z
@@ -266,7 +283,7 @@ export class CourseMode {
       : undefined
     const gate: Gate = {
       id,
-      name: role,
+      name: `${ROLE[role]}${order ? ` ${order}` : ''}`,
       role,
       a: [near.pos.x + lx * half, -near.pos.z + ly * half],
       b: [near.pos.x - lx * half, -near.pos.z - ly * half],
@@ -393,37 +410,56 @@ export class CourseMode {
 
   key(e: KeyboardEvent): boolean {
     if (e.key === 'Escape' && this.arming) { this.arm(null); return true }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selectedGate) {
-      this.removeGate(this.selectedGate)
-      return true
-    }
+    if (!this.selectedGate) return false
+    if (e.key === 'Escape') { this.selectGate(null); return true }
+    if (e.key === 'Delete' || e.key === 'Backspace') { this.removeGate(this.selectedGate); return true }
     return false
   }
 
   async save(): Promise<string> {
-    const bytes = await saveCourses(this.slug, this.doc)
+    await saveCourses(this.slug, this.doc)
     this.dirty = false
     this.onChange()
-    return `saved ${this.doc.courses.length} course${this.doc.courses.length === 1 ? '' : 's'} (${bytes} bytes) to ${this.slug}/courses.json`
+    return `${this.doc.courses.length} race${this.doc.courses.length === 1 ? '' : 's'}`
   }
 
   /* ---- the panel --------------------------------------------------------------------------------- */
 
   panel(root: HTMLElement, go: (g: Gate) => void) {
     root.replaceChildren()
-    paneTabs(root, [{ id: 'gates', label: 'Gates' }, { id: 'placed', label: `Races (${this.doc.courses.length})` }], this.panelTab, (id) => {
-      this.panelTab = id as 'gates' | 'placed'
-      this.onChange()
-    })
-    if (this.panelTab === 'gates') {
-      this.gatesTab(root)
+    const c = this.course
+    if (this.arming) {
+      root.append(doing(!c ? 'Make a race first.' : this.arming === 'entry' ? `Click the ground where you drive in to start ${c.name}.` : `Click the road to put the ${ROLE[this.arming].toLowerCase()} of ${c.name} across it.`,
+        button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.arm(null) })))
+    }
+    const add = (kind: 'circuit' | 'stage') => button({ label: kind === 'circuit' ? 'New circuit' : 'New stage', icon: 'plus', small: true, title: kind === 'circuit' ? 'Laps of one line, with splits between' : 'From a start to a finish, through checkpoints', onClick: () => this.newCourse(kind) })
+    if (!this.doc.courses.length) {
+      const none = nothingYet({ icon: 'flag', title: 'No races yet', text: 'A stage runs from a start to a finish through checkpoints. A circuit is laps of one line.', add: 'New stage', onAdd: () => this.newCourse('stage') })
+      none.append(add('circuit'))
+      root.append(none)
       return
     }
-    this.placedTab(root, go)
+    const bar = el('div', 'panel-actions')
+    bar.append(add('stage'), add('circuit'))
+    root.append(bar)
+    root.append(thingList({
+      items: this.doc.courses.map((q) => {
+        const wrong = validateCourse(q).errors.length
+        return { id: q.id, name: q.name, sub: this.about(q), bad: wrong ? 'Not finished: it cannot be raced yet' : null, colour: css(COLOUR.startfinish) }
+      }),
+      selected: this.selected,
+      noun: 'races',
+      onPick: (id) => { this.selected = id; this.selectedGate = null; this.rebuild(); this.onChange() },
+      onGo: (id) => { const q = this.doc.courses.find((x) => x.id === id); const g = q && (startGate(q) ?? q.gates[0]); if (g) go(g); else toast('This race has no gates yet, so there is nowhere to go.') },
+      detail: (id) => this.detail(this.doc.courses.find((x) => x.id === id)!, go),
+    }))
   }
 
-  /** which of the panel's two tabs is up */
-  panelTab: 'gates' | 'placed' = 'gates'
+  private about(c: Course): string {
+    const n = orderedGates(c).length
+    return c.kind === 'circuit' ? `Circuit · ${c.laps ?? 1} lap${(c.laps ?? 1) === 1 ? '' : 's'} · ${n} split${n === 1 ? '' : 's'}` : `Stage · ${n} checkpoint${n === 1 ? '' : 's'}`
+  }
+
 
   /**
    * A gate kind dragged from the palette onto the road: laid square across it there, in the race
@@ -431,13 +467,11 @@ export class CourseMode {
    */
   dropAt(pt: { x: number; y: number }, role: string): boolean {
     if (!this.course) this.newCourse(role === 'startfinish' || role === 'split' ? 'circuit' : 'stage')
-    const was = this.arming
     this.arming = role as GateRole | 'entry'
     const id = this.placeAt(pt)
-    this.arming = id ? null : was
-    if (id) this.panelTab = 'placed'
+    this.arming = null
     this.onChange()
-    return !!id
+    return !!id || role === 'entry'
   }
 
   /** A gate's span, or an entry ring, for the editor's hover ring. */
@@ -497,151 +531,113 @@ export class CourseMode {
     if (!c) return
     this.selected = c.id
     this.selectedGate = entry ? null : id
-    this.panelTab = 'placed'
     this.rebuild()
     this.onChange()
   }
 
-  private gatesTab(root: HTMLElement) {
-    const add = el('div', 'row')
-    const circuit = el('button')
-    circuit.textContent = 'new circuit'
-    circuit.title = 'one start/finish line you cross N times, with splits in between'
-    circuit.onclick = () => { this.newCourse('circuit'); this.panelTab = 'placed'; this.onChange() }
-    const stage = el('button')
-    stage.textContent = 'new stage'
-    stage.title = 'a start, a finish, and checkpoints in order — a missed one is a penalty'
-    stage.onclick = () => { this.newCourse('stage'); this.panelTab = 'placed'; this.onChange() }
-    add.append(circuit, stage)
-    root.append(add)
-    const c = this.course
-    root.append(el('p', 'dim', c
-      ? (this.arming
-        ? this.arming === 'entry' ? 'click anywhere to put the entry ring there' : `click the road to place the ${this.arming} in ${c.name}`
-        : `drag a gate onto the road, or pick one and click — it goes in ${c.name}, laid square across the road`)
-      : 'drag a gate onto the road to start a race with it, or make one first'))
-    const palette = el('div', 'palette')
-    const kinds: { id: GateRole | 'entry'; label: string; note: string }[] = [
-      { id: 'entry', label: 'entry ring', note: 'drive in to commit' },
-      { id: 'start', label: 'start', note: 'stage: the clock starts' },
-      { id: 'checkpoint', label: 'checkpoint', note: 'stage: in order, or a penalty' },
-      { id: 'finish', label: 'finish', note: 'stage: the clock stops' },
-      { id: 'startfinish', label: 'start/finish', note: 'circuit: the lap line' },
-      { id: 'split', label: 'split', note: 'circuit: a timing line' },
-    ]
-    for (const k of kinds) {
-      palette.append(dragChip({
-        mode: 'races', id: k.id, label: k.label, note: k.note, on: this.arming === k.id,
-        onClick: () => this.arm(this.arming === k.id ? null : k.id),
-      }))
-    }
-    root.append(palette)
-  }
-
-  private placedTab(root: HTMLElement, go: (g: Gate) => void) {
-    const list = el('div', 'list')
-    for (const c of this.doc.courses) {
-      const row = el('div', `item${c.id === this.selected ? ' sel' : ''}`)
-      row.append(el('span', 'tag', c.kind), el('span', 'nm', c.name), el('span', 'mono', `${c.gates.length}`))
-      row.onclick = () => { this.selected = c.id; this.selectedGate = null; this.rebuild(); this.onChange() }
-      list.append(row)
-    }
-    if (!this.doc.courses.length) list.append(el('p', 'dim', 'No races yet. A circuit is laps of one line; a stage runs start to finish through checkpoints.'))
-    root.append(list)
-
-    const c = this.course
-    if (!c) return
+  private detail(c: Course, go: (g: Gate) => void): HTMLElement {
     const det = el('div', 'detail')
-    det.append(el('h2', '', `${c.id} · ${describeCourse(c)}`))
+    const set = (fn: () => void, structural = false) => { fn(); this.dirty = true; this.rebuild(); this.onChange(structural) }
+    det.append(nameField(c.name, (v) => { c.name = v; this.dirty = true; this.onChange(false) }))
 
-    const name = document.createElement('input')
-    name.type = 'text'
-    name.value = c.name
-    name.oninput = () => {
-      c.name = name.value
-      this.dirty = true
-      for (const row of list.querySelectorAll('.item.sel .nm')) row.textContent = name.value
-      this.onChange(false)
-    }
-    det.append(name)
-
-    const tools = el('div', 'row')
-    const del = el('button', 'danger')
-    del.textContent = 'remove race'
-    del.onclick = () => this.removeCourse(c.id)
-    tools.append(del)
-    det.append(tools)
-
-    /* ---- the gate palette ----------------------------------------------------------------------- */
-    det.append(el('p', 'dim', `gates come from the Gates tab: drag one onto the road, or pick one and click`))
-    if (c.entry) {
-      det.append(slider('entry radius m', c.entry.r || DEFAULT_ENTRY_R, 5, 60, 1, DEFAULT_ENTRY_R,
-        'how close you have to drive to commit', (v) => {
-          c.entry!.r = Math.round(v)
-          this.dirty = true
-          this.rebuild()
-          this.onChange(false)
-        }))
-    } else {
-      det.append(el('div', 'dim', 'without an entry marker this race can only be started from code'))
+    const report = validateCourse(c)
+    const words = [...report.errors, ...report.warnings]
+    if (words.length) {
+      const text = el('div')
+      for (const w of words) text.append(el('p', '', `${w.charAt(0).toUpperCase()}${w.slice(1)}.`))
+      det.append(callout(text, 'warn'))
     }
 
-    if (c.kind === 'circuit') {
-      det.append(slider('laps', c.laps ?? 3, 1, 50, 1, 3, 'how many times round', (v) => {
-        c.laps = Math.round(v)
-        this.dirty = true
-        this.onChange(false)
-      }))
+    // the gates this kind of race takes, to drag onto the road
+    const palette = el('div', 'palette')
+    const roles: (GateRole | 'entry')[] = c.kind === 'circuit' ? ['startfinish', 'split', 'entry'] : ['start', 'checkpoint', 'finish', 'entry']
+    for (const id of roles) {
+      const only = id === 'entry' ? !!c.entry : id !== 'checkpoint' && id !== 'split' && c.gates.some((g) => g.role === id)
+      palette.append(dragChip({ mode: 'races', id, label: ROLE[id], note: only ? 'Placed' : ABOUT[id], colour: css(id === 'entry' ? ENTRY : COLOUR[id]), on: this.arming === id, onClick: () => this.arm(this.arming === id ? null : id) }))
     }
-    det.append(slider('penalty s', c.penalty_s ?? 10, 0, 60, 1, 10, 'seconds added for a checkpoint you missed', (v) => {
-      c.penalty_s = Math.round(v)
-      this.dirty = true
-      this.onChange(false)
-    }))
-
-    /* ---- the gates ------------------------------------------------------------------------------ */
-    const gates = el('div', 'list')
+    const gates = group(`Gates (${c.gates.length})`, { note: 'Drag one onto the road, or click it and then the road. It is laid square across.' })
+    bodyOf(gates).append(palette)
     const ordered = [startGate(c), ...orderedGates(c), finishGate(c)].filter((g, i, a) => g && a.indexOf(g) === i) as Gate[]
-    for (const g of ordered) {
-      const row = el('div', `item${g.id === this.selectedGate ? ' sel' : ''}`)
-      row.append(el('span', 'tag', g.role), el('span', 'nm', g.name), el('span', 'mono', `${gateWidth(g).toFixed(0)} m`))
-      row.onclick = () => this.selectGate(g.id)
-      row.ondblclick = () => go(g)
-      gates.append(row)
+    // a gate of the other kind of race has no place in the order, and must still be reachable to remove
+    const all = [...ordered, ...c.gates.filter((g) => !ordered.includes(g))]
+    const list = el('div', 'list')
+    for (const g of all) {
+      const on = g.id === this.selectedGate
+      const row = el('div', `list-row${on ? ' on' : ''}`)
+      const main = el('button', 'list-main')
+      main.type = 'button'
+      main.dataset.gate = g.id
+      main.setAttribute('aria-expanded', String(on))
+      main.append(el('span', 'nm', g.name || ROLE[g.role]), el('span', 'list-sub', `${ROLE[g.role]} · ${gateWidth(g).toFixed(0)} m wide${g.optional ? ' · may be missed' : ''}`))
+      main.onclick = () => this.selectGate(on ? null : g.id)
+      const dot = el('i', 'thing-dot')
+      dot.style.background = css(COLOUR[g.role])
+      row.append(dot, main)
+      if (g.role === 'checkpoint' || g.role === 'split') {
+        const seq = orderedGates(c), at = seq.indexOf(g)
+        row.append(
+          button({ icon: 'chevron-up', variant: 'ghost', small: true, title: 'Earlier', disabled: at <= 0, onClick: () => this.shift(c, g, -1) }),
+          button({ icon: 'chevron-down', variant: 'ghost', small: true, title: 'Later', disabled: at === seq.length - 1, onClick: () => this.shift(c, g, 1) }),
+        )
+      }
+      row.append(button({ icon: 'viewfinder-circle', variant: 'ghost', small: true, title: `Go to ${g.name || ROLE[g.role]}`, onClick: () => go(g) }))
+      list.append(row)
+      if (on) list.append(this.gateDetail(g))
     }
-    if (ordered.length) det.append(el('h3', '', 'Gates, in order'))
+    if (all.length) bodyOf(gates).append(list)
     det.append(gates)
 
-    const g = c.gates.find((x) => x.id === this.selectedGate)
-    if (g) {
-      const gt = el('div', 'row')
-      const flip = el('button')
-      flip.textContent = 'turn it round'
-      flip.title = 'swap the posts: the arrow is which way counts'
-      flip.onclick = () => this.flipGate(g.id)
-      const rm = el('button', 'danger')
-      rm.textContent = 'remove gate'
-      rm.onclick = () => this.removeGate(g.id)
-      gt.append(flip, rm)
-      det.append(gt)
-      if (g.role === 'checkpoint' || g.role === 'split') {
-        det.append(slider('order', g.order ?? 0, 0, 40, 1, 0, 'the sequence they must be taken in', (v) => {
-          g.order = Math.round(v)
-          this.dirty = true
-          this.rebuild()
-          this.onChange(false)
-        }))
-      }
-    }
+    const rules = group('Rules')
+    bodyOf(rules).append(segmented<'circuit' | 'stage'>({ label: 'Kind of race', value: c.kind, options: [{ value: 'stage', label: 'Stage' }, { value: 'circuit', label: 'Circuit' }], onChange: (v) => set(() => { c.kind = v; if (v === 'circuit') c.laps ??= 3 }, true) }))
+    if (c.kind === 'circuit') bodyOf(rules).append(numberField({ label: 'Laps', value: c.laps ?? 3, step: 1, min: 1, max: 99, onSet: (v) => set(() => { c.laps = Math.round(v!) }) }))
+    bodyOf(rules).append(slider('For a missed gate', c.penalty_s ?? 10, 0, 60, 1, 10, 'Added to the time', (v) => { c.penalty_s = Math.round(v); this.dirty = true; this.onChange(false) }, { unit: 's' }))
+    det.append(rules)
 
-    /*
-     * WHAT IS WRONG WITH IT. The one worth the space is a circuit with no split: start and finish
-     * are the same line, so without something to take in between, reversing over it counts as laps.
-     */
-    const report = validateCourse(c)
-    for (const e of report.errors) det.append(el('div', 'field-error', e))
-    for (const w of report.warnings) det.append(el('div', 'dim', w))
-    if (report.ok) det.append(el('p', 'dim', `ready — ${describeCourse(c)}, ${clock(0)} on the clock`))
-    root.append(det)
+    const start = group('How it starts', { collapsed: !!c.entry && !c.intro && !c.outro })
+    if (c.entry) {
+      bodyOf(start).append(
+        slider('Ring to drive into', c.entry.r || DEFAULT_ENTRY_R, 5, 60, 1, DEFAULT_ENTRY_R, 'How close you must come', (v) => { c.entry!.r = Math.round(v); this.dirty = true; this.rebuild(); this.onChange(false) }, { unit: 'm' }),
+        button({ label: 'Remove the ring', icon: 'trash', small: true, onClick: () => set(() => { delete c.entry }, true) }),
+      )
+    } else bodyOf(start).append(callout('It has no entry ring, so only a level or a program can start it. Put a ring on the ground to let anybody drive in.', 'info', button({ label: 'Add a ring', small: true, onClick: () => this.arm('entry') })))
+    bodyOf(start).append(
+      textArea({ label: 'Said before it starts', value: c.intro ?? '', rows: 2, onChange: (v) => set(() => { if (v.trim()) c.intro = v.trim(); else delete c.intro }) }),
+      textArea({ label: 'Said at the end', value: c.outro ?? '', rows: 2, onChange: (v) => set(() => { if (v.trim()) c.outro = v.trim(); else delete c.outro }) }),
+    )
+    det.append(start)
+
+    det.append(thingActions({ what: 'race', onRemove: () => this.removeCourse(c.id) }))
+    return det
+  }
+
+  /** Move a gate one place along the order they are taken in, and number them all afresh. */
+  private shift(c: Course, g: Gate, by: number) {
+    const seq = orderedGates(c)
+    const i = seq.indexOf(g), j = i + by
+    if (i < 0 || j < 0 || j >= seq.length) return
+    ;[seq[i], seq[j]] = [seq[j], seq[i]]
+    seq.forEach((x, n) => { x.order = n + 1 })
+    this.dirty = true
+    this.rebuild()
+    this.onChange()
+  }
+
+  private gateDetail(g: Gate): HTMLElement {
+    const det = el('div', 'detail inner')
+    const set = (fn: () => void, structural = false) => { fn(); this.dirty = true; this.rebuild(); this.onChange(structural) }
+    const post = (end: 'a' | 'b', label: string) => pair(
+      numberField({ label: `${label}, east (m)`, value: g[end][0], step: 0.5, onSet: (v) => set(() => { g[end][0] = v! }) }),
+      numberField({ label: `${label}, north (m)`, value: g[end][1], step: 0.5, onSet: (v) => set(() => { g[end][1] = v! }) }),
+    )
+    det.append(textField({ label: 'Name', value: g.name, onChange: (v) => set(() => { g.name = v.trim() }, true) }))
+    if (g.role === 'checkpoint') det.append(toggle({ label: 'May be missed', note: 'No time is added for driving past it.', value: !!g.optional, onChange: (on) => set(() => { if (on) g.optional = true; else delete g.optional }, true) }))
+    const posts = group('Position', { collapsed: true, note: 'Or drag the two balls at its ends.' })
+    bodyOf(posts).append(post('a', 'Left post'), post('b', 'Right post'))
+    det.append(posts, thingActions({ what: 'gate', onRemove: () => this.removeGate(g.id) },
+      button({ label: 'Turn round', icon: 'arrow-path', small: true, title: 'The arrow is the way that counts', onClick: () => this.flipGate(g.id) })))
+    return det
   }
 }
+
+const ROLE: Record<GateRole | 'entry', string> = { start: 'Start', finish: 'Finish', startfinish: 'Start and finish', checkpoint: 'Checkpoint', split: 'Split', entry: 'Entry ring' }
+const ABOUT: Record<GateRole | 'entry', string> = { start: 'The clock starts', finish: 'The clock stops', startfinish: 'The lap line', checkpoint: 'In order, or time is added', split: 'A time on the way round', entry: 'Drive in to begin' }

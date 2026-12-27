@@ -47,6 +47,7 @@ import { trafficExtension } from '../library/trafficsets'
 import { levelBuilds, worldThings, type LevelBuild, type PlacementDoc, type SoundSlotInfo } from '../../game/world/worldthings'
 import type { PointsDoc } from '../../game/world/points'
 import type { PeopleDoc } from '../../game/npc/npcspecs'
+import type { PickupsDoc } from '../../game/powers/pickups'
 import { loadSpawnCatalog } from '../../assets/catalogmerge'
 import { assetsvc, type Build } from '../../assets/assetsvc'
 import type { ZoneDoc } from '../../game/world/zones'
@@ -156,7 +157,12 @@ const stagePanel = new StagePanel({
 })
 
 /** Footage in, a captured world out: uploads, then the training run (splats.ts). */
-const splatsPanel = new SplatsPanel({ host: side('splats'), worlds: () => worlds.filter((w) => w.baked).map((w) => w.slug) })
+const splatsPanel = new SplatsPanel({
+  host: side('splats'),
+  worlds: () => worlds.filter((w) => w.baked).map((w) => w.slug),
+  worldName: (slug) => { const w = worlds.find((x) => x.slug === slug); return w ? worldName(w) : slug },
+  world: () => selected,
+})
 const readoutEl = document.getElementById('readout') as HTMLElement
 
 let config: Config | null = null
@@ -269,18 +275,19 @@ const programPanel = new ProgramPanel({
      * library, not an empty list.
      */
     const world = selected
-    const [placements, zones, stunts, courses, points, people, sounds, library, builds] = await Promise.all([
+    const [placements, zones, stunts, courses, points, people, pickups, sounds, library, builds] = await Promise.all([
       siteDoc<PlacementDoc>(world, 'placements.json'),
       siteDoc<ZoneDoc>(world, 'zones.json'),
       siteDoc<StuntDoc>(world, 'stunts.json'),
       siteDoc<CourseDoc>(world, 'courses.json'),
       siteDoc<PointsDoc>(world, 'points.json'),
       siteDoc<PeopleDoc>(world, 'people.json'),
+      siteDoc<PickupsDoc>(world, 'pickups.json'),
       bankSlots(),
       loadSpawnCatalog().catch(() => []),
       worldBuilds(world),
     ])
-    return { world, items: worldThings({ placements, zones, stunts, courses, points, people, sounds, library, builds }) }
+    return { world, items: worldThings({ placements, zones, stunts, courses, points, people, pickups, sounds, library, builds }) }
   },
   makeDir: async (id) => { await api.makeProgramDir(id) },
   removeDir: async (id) => { await api.deleteProgramDir(id) },
@@ -650,7 +657,7 @@ async function loadRoads(bbox: Box, zoom: number) {
 
 const logs = new LogView()
 /** a world (or several) to Cloudflare: R2 for the data, a Worker for the app (deploy.ts) */
-const deployPanel = new DeployPanel({ host: side('deploy'), logs })
+const deployPanel = new DeployPanel({ host: side('deploy'), logs, world: () => selected })
 /**
  * THE ASSET LIBRARY IS A TAB, not a dialog over the map.
  *
@@ -976,33 +983,31 @@ function openSettings(tab?: 'git' | 'agent' | 'look' | 'services') {
   if (!settingsDialog) {
     settingsDialog = new Dialog({ title: 'Settings', icon: 'cog-6-tooth', size: 'lg', movable: true })
     settingsTabs = new Tabs([
+        { id: 'look', label: 'Appearance', icon: 'eye', build: (h) => buildAppearance(h) },
+        {
+          id: 'services',
+          label: 'Services',
+          icon: 'server-stack',
+          // EDITABLE, not a readout: every external service is settable here as well as from the
+          // environment, with each value saying where it came from (settingspanel.ts)
+          build: (h) => {
+            const reach = el('div', 'settings-reach')
+            const form = el('div', 'settings-form')
+            h.append(reach, form)
+            void buildReach(reach, () => openOsmData(logs))
+            buildSettings(form)
+          },
+        },
         {
           id: 'git',
-          label: 'Git and LFS',
-          icon: 'cloud-arrow-up',
+          label: 'Git',
+          icon: 'document-duplicate',
           build: (h) => {
             gitPanel = new GitPanel({ host: h, refresh: () => void gitPanel?.load() })
             void gitPanel.load()
           },
         },
         { id: 'agent', label: 'Agent', icon: 'sparkles', build: (h) => buildAgentSettings(h) },
-        { id: 'look', label: 'Appearance', icon: 'eye', build: (h) => buildAppearance(h) },
-        {
-          id: 'services',
-          label: 'Services',
-          icon: 'server-stack',
-          // EDITABLE now, not a readout: every external service is settable here as well as from
-          // the environment, with each value saying where it came from (settingspanel.ts)
-          build: (h) => {
-            const reach = el('div', 'settings-reach')
-            const form = el('div', 'settings-form')
-            const osm = el('div', 'panel-actions')
-            osm.append(button({ label: 'Map data…', icon: 'globe-alt', title: 'Which regions each map server holds, and adding one', onClick: () => openOsmData(logs) }))
-            h.append(reach, osm, form)
-            void buildReach(reach)
-            buildSettings(form)
-          },
-        },
       ])
     settingsDialog.body.append(settingsTabs.root)
   }

@@ -6,6 +6,7 @@
 // away beside it more steeply than one in three for more than a couple of metres. So the ground is asked.
 //
 // Mapped rail comes first: near one of those nothing is added.
+import { drain } from './budget'
 import type { RoadsideEnv, RoadsideRoad } from './roadside'
 
 const FAST = /^(motorway|trunk|primary|secondary)/
@@ -23,7 +24,9 @@ export interface RailEnv extends Pick<RoadsideEnv, 'ground' | 'edge' | 'city' | 
 export interface RailRun { kind: 'guard_rail'; height_m: number; coords: [number, number, number][] }
 
 /** The rails of one stretch of road, s0 … s1, as the bake writes a barrier: site x, y (north), height. */
-export function railRuns(r: Pick<RoadsideRoad, 'at' | 'len' | 'half' | 'off' | 'highway' | 'urban'>, env: RailEnv, s0: number, s1: number): RailRun[] {
+export const railRuns = (...a: Parameters<typeof railRunsSteps>): RailRun[] => drain(railRunsSteps(...a))
+/** the same, giving way every few looks at the ground */
+export function* railRunsSteps(r: Pick<RoadsideRoad, 'at' | 'len' | 'half' | 'off' | 'highway' | 'urban'>, env: RailEnv, s0: number, s1: number): Generator<void, RailRun[]> {
   const hw = r.highway ?? ''
   if (r.urban || /service|track|living_street|path|residential/.test(hw)) return []
   const deep = FAST.test(hw) ? DEEP : DEEP_SLOW
@@ -36,6 +39,7 @@ export function railRuns(r: Pick<RoadsideRoad, 'at' | 'len' | 'half' | 'off' | '
     if (n < 2) continue
     const pts: [number, number, number][] = [], open: boolean[] = [], want: boolean[] = []
     for (let i = i0; i <= i1; i++) {
+      if ((i - i0) % 4 === 3) yield
       const s = i * STEP, q = r.at(s), l = Math.hypot(q.dir.x, q.dir.z) || 1, px = -q.dir.z / l, pz = q.dir.x / l
       const at = (d: number): [number, number] => { const c = r.off(s) + side * (r.half(s) + d); return [q.pos.x + px * c, q.pos.z + pz * c] }
       const [x, z] = at(SET), y = env.ground(x, z)

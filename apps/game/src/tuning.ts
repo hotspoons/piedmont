@@ -1830,6 +1830,8 @@ export let URBAN_STREETS = 1
  */
 export let BUILDING_DRESSING = 1
 export let DRESS_WINDOW_WALLS = 4
+/** 1: doors open for whoever comes to them, and the buildings near the player can be gone into (world/interiors) */
+export let DOORS = 1
 /**
  * ROOMS BEHIND THE WINDOWS (visuals/windows.ts, after slop-newyork): each dressing pane is the
  * mouth of a parallax room, and a share of the rooms are lit at night. 1 draws the rooms; 0 keeps
@@ -2742,6 +2744,7 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         keys: [
           tune('BUILDING_DRESSING', () => BUILDING_DRESSING, (v) => (BUILDING_DRESSING = v), [0, 1], 1, 'windows, doors, gutters and trim on the generated massing'),
+          tune('DOORS', () => DOORS, (v) => (DOORS = Math.round(v)), [0, 1], 1, 'doors and garages open as you come to them, and buildings can be gone into'),
           tune('PARKED_CARS', () => PARKED_CARS, (v) => (PARKED_CARS = v), [0, 1.5], 0.1, 'how many cars stand at the kerb and in the lots'),
           tune('DRESS_WINDOW_WALLS', () => DRESS_WINDOW_WALLS, (v) => (DRESS_WINDOW_WALLS = v), [1, 4], 1, 'how many elevations get glass: the street\u2019s first, then the longest'),
           tune('WINDOW_ROOMS', () => WINDOW_ROOMS, (v) => (WINDOW_ROOMS = Math.round(v)), [0, 1], 1, 'a parallax room behind every dressing window (floor, ceiling, back wall, curtains). 0 = flat panes'),

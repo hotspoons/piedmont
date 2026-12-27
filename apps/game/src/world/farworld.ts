@@ -70,6 +70,8 @@ const TRIES = 3
 /** how far the plain buildings and roads reach, and how much further they are kept, metres */
 export const HOUSES_M = 3200
 const KEEP_M = 900
+/** how far the ground cover mask goes, and a little, metres */
+const MASK_M = 1400
 
 export class FarWorld {
   readonly group = new THREE.Group()
@@ -105,6 +107,7 @@ export class FarWorld {
     this.woodsGroup.name = 'far-woods'
     this.housesGroup.name = 'far-houses'
     this.roadsGroup.name = 'far-roads'
+    this.roadsGroup.userData.turn = 0
     this.group.add(this.woodsGroup, this.housesGroup, this.roadsGroup)
     this.worker = new Worker(new URL('./far.worker.ts', import.meta.url), { type: 'module' })
     this.worker.onmessage = (ev: MessageEvent) => {
@@ -223,12 +226,13 @@ export class FarWorld {
     return this.cells.get(`${Math.floor(x / s)},${Math.floor(y / s)}`)?.state === 'made'
   }
   /** resolves when all within `m` metres of the eye stand, or after `ms` */
+  // (a circle, as they are asked for: a corner of the square round it is never made, and was waited for to the end)
   async standing(m: number, ms: number): Promise<boolean> {
     const until = performance.now() + ms, [ex, ey] = this.eye
     const missing = () => {
-      for (const [size, has] of [[this.town?.how.size ?? 0, (x: number, y: number) => !this.town!.has(`${x},${y}`) || this.cells.get(`${x},${y}`)?.state === 'made' || (this.failed.get(`${x},${y}`) ?? 0) >= TRIES], [this.woods ? levelSize(FAR_LEVELS[0], this.woods.cellM) : 0, (x: number, y: number) => !!this.tiles.get(`0:${x},${y}`)?.stood]] as const) {
+      for (const [size, r, has] of [[this.town?.how.size ?? 0, Math.min(m, HOUSES_M), (x: number, y: number) => !this.town!.has(`${x},${y}`) || this.cells.get(`${x},${y}`)?.state === 'made' || (this.failed.get(`${x},${y}`) ?? 0) >= TRIES], [this.woods ? levelSize(FAR_LEVELS[0], this.woods.cellM) : 0, Math.min(m, FAR_LEVELS[0].edge * (this.woods?.reach ?? 1)), (x: number, y: number) => !!this.tiles.get(`0:${x},${y}`)?.stood]] as const) {
         if (!size) continue
-        for (let y = Math.floor((ey - m) / size); y <= Math.floor((ey + m) / size); y++) for (let x = Math.floor((ex - m) / size); x <= Math.floor((ex + m) / size); x++) if (!has(x, y)) return true
+        for (let y = Math.floor((ey - m) / size); y <= Math.floor((ey + m) / size); y++) for (let x = Math.floor((ex - m) / size); x <= Math.floor((ex + m) / size); x++) if (reachOf(x, y, size, ex, ey)[0] <= r && !has(x, y)) return true
       }
       return false
     }
@@ -402,6 +406,8 @@ export class FarWorld {
         for (const r of ribbon.runs) { const had = this.roadCells.get(r.id); if (had) had.add(q); else this.roadCells.set(r.id, new Set([q])) }
         this.refreshRoads(q)
         this.roadsGroup.add(mesh)
+        // the ground makes way for it (visuals/roadcover.ts): at once if it came late, else as the eye comes on
+        if (reachOf(x, y, s, ...this.eye)[0] < MASK_M) this.roadsGroup.userData.turn++
         this.stats.roads += ribbon.idx.length / 6
       }
       q.state = 'made'

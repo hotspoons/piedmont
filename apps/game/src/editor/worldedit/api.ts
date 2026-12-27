@@ -119,7 +119,7 @@ export interface World {
   source?: string
   created?: string
   /** the look a published world opens with */
-  look?: { style?: string; season?: string; weather?: string; water_level_m?: number; relief?: number }
+  look?: { style?: string; season?: string; weather?: string; water_level_m?: number; relief?: number; /** ways of getting about: `false` turns one off, absent is offered (game/modes/registry.ts) */ modes?: Record<string, boolean> }
   /** role -> material id. An absent role uses the viewer's default. */
   surfaces?: Partial<Record<SurfaceRole, string>>
   baked?: { slug: string; fetched: string | null; frame: { kind?: string; epsg?: number; anchor?: { lon: number; lat: number } } | null; seconds: number | null; web: boolean } | null
@@ -775,6 +775,9 @@ export const api = {
   createCapture: (body: { id: string; world?: string | null; rig?: string | null; note?: string }) =>
     call<{ capture: Capture }>('/api/captures', { method: 'POST', body: JSON.stringify(body) }),
   patchCapture: (id: string, body: Partial<Capture>) => call<{ capture: Capture }>(`/api/captures/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteCapture: (id: string) => call<{ deleted: { id: string; bytes: number } }>(`/api/captures/${id}`, { method: 'DELETE' }),
+  deleteChapter: (id: string, camera: string, name: string) =>
+    call<{ removed: unknown }>(`/api/captures/${id}/chapters?camera=${encodeURIComponent(camera)}&name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
   beginChapter: (id: string, body: { camera: string; name: string; bytes: number }) =>
     call<{ upload: string; offset: number; bytes: number }>(`/api/captures/${id}/chapters`, { method: 'POST', body: JSON.stringify(body) }),
   uploadState: (upload: string) => call<{ upload: string; offset: number; exists: boolean }>(`/api/uploads/${upload}`),

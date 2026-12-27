@@ -383,9 +383,15 @@ export class FloorMap {
     }
     // the eye was put down somewhere else: all of it, now
     const lost = box.w === 0 || Math.hypot(eye.x - box.x - side / 2, eye.z - box.y - side / 2) > side * 0.35
-    const until = lost ? N : Math.min(N, this.row + 8)
+    const until = lost ? N : Math.min(N, this.row + 8), stop = performance.now() + 2
     for (; this.row < until; this.row++) {
       const z = this.z0 + (this.row + 0.5) * M, v = z / S - 0.5, j = Math.floor(v), fv = v - j
+      // what grows there is asked first, and the row left for the next frame when that takes long: new ground at speed
+      // is all unknown, and eight rows of it were 40 ms
+      if (!lost) {
+        const a0 = Math.floor((this.x0 + 0.5 * M) / S - 0.5), a1 = Math.floor((this.x0 + (N - 0.5) * M) / S - 0.5) + 1
+        for (let b = j; b <= j + 1; b++) for (let a = a0; a <= a1; a++) { this.grows(a, b, growth); if (a % 4 === 0 && performance.now() > stop) return }
+      }
       for (let i = 0; i < N; i++) {
         const x = this.x0 + (i + 0.5) * M, u = x / S - 0.5, a = Math.floor(u), fu = u - a, o = (this.row * N + i) * 4
         const p = this.grows(a, j, growth), q = this.grows(a + 1, j, growth), r = this.grows(a, j + 1, growth), s = this.grows(a + 1, j + 1, growth)

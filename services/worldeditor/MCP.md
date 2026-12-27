@@ -126,7 +126,7 @@ what was expected and what the tool does take.
 | `osm_roads`, `osm_status`, `osm_servers`, `osm_region`, `osm_build`, `osm_cache_clean` | the roads in a box before there is a bake; which map server answers and how old its data is; add the data of a drawn area; forget empty answers |
 | `osm_coverage`, `osm_regions`, `osm_import` | which Overpass instance holds which Geofabrik regions and which one each world reads; the Geofabrik catalogue; add a region to a running instance, as a run (services/overpass/README.md) |
 | `splat_*` | gaussian training: plan, gpus, runs, start, delete, and the manifest a run *would* submit |
-| `capture_*` | the video a splat is trained from: create, start and finish an upload, delete a chapter |
+| `capture_*` | the video a splat is trained from: create, start and finish an upload, delete a chapter or the whole capture |
 | `place_*` | search the earth, and the saved place index |
 | `editor_config`, `editor_ready`, `editor_version` | what is configured, what is answering, and WHICH BUILD — a program that typechecks against one editor can fail in another |
 | `program_api` | the program API's declarations (`@apex/program` and the other importable modules) — read before writing a program; nothing else says what `api` can do |
@@ -135,6 +135,7 @@ what was expected and what the tool does take.
 | `site_roads`, `site_road_polygon`, `site_road_gate` | the roads of a bake in site metres; a zone polygon along one; a race gate across one |
 | `site_project`, `address_search`, `point_add` | lat/lon → site metres through the bake's own frame; the bake's OSM addresses, places and roads by name; a named point (start, finish, home) into points.json — by metres, by lat/lon, or along a road |
 | `person_add` | somebody on foot into people.json: what kind, whose side, what they do |
+| `pickup_add` | something to find into pickups.json: health, breath, a weapon, a spell or a token |
 | `traffic_zone_add`, `course_save`, `vehicle_*`, `traffic_set_*` | zones, races, vehicle builds and traffic sets: the level's moving parts |
 | `asset_view` | **look** at a generated view, as an image — the only way to judge a drawing before meshing it |
 | `list/read/write_document`, `validate_level` | the original four, unchanged |

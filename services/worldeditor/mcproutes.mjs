@@ -99,6 +99,7 @@ export const ROUTES = [
   ['POST', '/api/captures', { tool: 'capture_create', args: { id: 'x' } }],
   ['GET', '/api/captures/:id', { tool: 'capture_get', args: { id: 'x' } }],
   ['PATCH', '/api/captures/:id', { tool: 'capture_update', args: { id: 'x', patch: { note: 'n' } } }],
+  ['DELETE', '/api/captures/:id', { tool: 'capture_delete', args: { id: 'x' } }],
   ['POST', '/api/captures/:id/chapters', { tool: 'capture_upload', args: { capture: 'x', camera: 'front', name: 'a.mp4', bytes: 5 } }],
   ['DELETE', '/api/captures/:id/chapters', { tool: 'capture_chapter_delete', args: { capture: 'x', camera: 'front', name: 'a.mp4' } }],
   ['GET', '/api/uploads/limits', { tool: 'capture_upload', args: { capture: 'x', camera: 'front', name: 'a.mp4', bytes: 5 } }],

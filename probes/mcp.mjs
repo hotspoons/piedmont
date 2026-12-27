@@ -12,9 +12,10 @@
 //   node probes/mcp.mjs
 import { chromium } from 'playwright'
 import { editorToken, signIn } from './editor-token.mjs'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-const SVC = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
+const SVC = EDITOR
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] })
 const page = await browser.newPage({ viewport: { width: 1500, height: 950 } })
 const errs = []

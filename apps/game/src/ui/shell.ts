@@ -1108,7 +1108,8 @@ export function installTooltips() {
   const show = (n: HTMLElement) => {
     if (n === owner) return
     hide()
-    if (!n.title) return
+    // a button that already says it needs no bubble that says it again
+    if (!n.title || n.title === n.textContent?.trim()) return
     owner = n
     text = n.title
     n.removeAttribute('title')

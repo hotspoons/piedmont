@@ -63,6 +63,10 @@ once the world is saved. A description is optional.
 height** (1 is as measured) and, optionally, a fixed **Water height**. A player can still change
 season and style, and a link can override them with `?season=` and `?style=`.
 
+**Getting about** (collapsed) lists every way of moving through a world, from the car to the UFO, with
+a switch for each. What you turn off is left out when a player presses Tab. Everything is on to begin
+with, and the car is always left if you turn everything off.
+
 **Ground and road textures** lets you pick a texture from the library for a road or ground role. Leave
 them alone unless this world needs something else.
 

@@ -16,9 +16,10 @@
 //
 //   node probes/program-world.mjs [world-slug]
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-const API = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
+const API = EDITOR
 const WORLD = process.argv[2] ?? 'arrowhead-farms-network'
 const FILE = 'zzprobe-template'
 

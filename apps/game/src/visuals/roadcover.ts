@@ -25,6 +25,8 @@ const GROUND_STEP = 24
 const FAR_HALF = 1280
 const FAR_TEX = 1024
 const FAR_STEP = 96
+/** how long something that has gone may stay in the cover while the eye stands still, ms */
+const GONE_MS = 400
 
 /**
  * Shared by every clipped material. One write here updates the trees, the grass and the terrain
@@ -243,6 +245,12 @@ function restoreClear(r: THREE.WebGLRenderer, color: THREE.Color, alpha: number)
   r.setClearColor(OTHER, alpha > 0.5 ? 0.25 : 0.75)
   r.setClearColor(color, alpha)
 }
+const NONE: THREE.Object3D[] = []
+/** what kind of ground a mesh is, asked of its name once: a walk over every street does it each frame */
+const kinds = new WeakMap<THREE.Object3D, number>()
+const groundOf = (o: THREE.Object3D): number => { let k = kinds.get(o); if (k === undefined) kinds.set(o, (k = o instanceof THREE.Mesh ? groundKind(o.name) : 0)); return k }
+const eachGround = (root: THREE.Object3D, f: (m: THREE.Mesh) => void): void => root.traverseVisible((o) => { if (groundOf(o)) f(o as THREE.Mesh) })
+const under = (o: THREE.Object3D, root: THREE.Object3D): boolean => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === root) return true; return false }
 const OTHER = new THREE.Color(0.123, 0.456, 0.789)
 
 /**
@@ -299,12 +307,9 @@ export class RoadCover {
     `,
     fragmentShader: `varying float vY;\nvoid main() { gl_FragColor = vec4(vY, ${kind === 2 ? 'vY' : '9999.0'}, 0.0, 1.0); }`,
   }))
-  private groundX = Number.NaN
-  private groundZ = Number.NaN
-  private groundCount = -1
-  private farX = Number.NaN
-  private farZ = Number.NaN
-  private farCount = -1
+  /** where the eye was when each half was last drawn whole */
+  private groundAt = new THREE.Vector3(NaN, NaN, NaN)
+  private farAt = new THREE.Vector3(NaN, NaN, NaN)
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer
@@ -329,52 +334,81 @@ export class RoadCover {
     roadClipUniforms.uGroundCover.value = this.ground.texture
   }
 
-  /** Draw every fine ground surface under `roots` into the ground cover (see `uGroundCover`). */
-  refreshGround(roots: readonly THREE.Object3D[], eye: THREE.Vector3): void {
-    let count = 0
-    for (const root of roots) root.traverseVisible((o) => { if (o instanceof THREE.Mesh && groundKind(o.name)) count++ })
-    if (count === this.groundCount && Math.hypot(eye.x - this.groundX, eye.z - this.groundZ) < GROUND_STEP) return
-    this.groundCount = count
-    this.groundX = eye.x
-    this.groundZ = eye.z
-    const rect = roadClipUniforms.uGroundRect.value
-    if (!count) { rect.w = 0; roadClipUniforms.uGroundFar.value.w = 0; return }
-    // the height both halves are told from: it moves only when the far one is drawn again
-    const far = count !== this.farCount || !(Math.hypot(eye.x - this.farX, eye.z - this.farZ) < FAR_STEP) || Math.abs(eye.y - roadClipUniforms.uGroundRef.value) > 40
-    const hidden: THREE.Object3D[] = []
-    const swapped: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = []
-    for (const root of roots) root.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return
-      const kind = groundKind(o.name)
-      if (!kind) { if (o.visible) { hidden.push(o); o.visible = false } return }
-      swapped.push({ mesh: o, material: o.material })
-      o.material = this.groundMats[kind - 1]
-    })
-    if (far) {
-      this.farCount = count
-      this.farX = eye.x
-      this.farZ = eye.z
-      roadClipUniforms.uGroundRef.value = Math.round(eye.y)
+  /** the surfaces in the ground cover, by the root they came from; and the turn each root had then (`userData.turn`) */
+  private inGround = new Map<THREE.Object3D, { turn: number; meshes: Set<THREE.Mesh> }>()
+  /** when something in the cover was last found gone, ms; 0 for never */
+  private goneAt = 0
+  /** draws a list of meshes that stay where they are in the scene: its children are borrowed, never adopted */
+  private holder = new THREE.Group()
+
+  /**
+   * Keep every fine ground surface under `roots` in the ground cover (see `uGroundCover`).
+   *
+   * The cover holds the LOWEST of what is there, so a surface that has just arrived is drawn over what is
+   * in it already, alone. All of it is drawn again only once the eye has moved, or a moment after
+   * something has gone: drawing a kilometre of streets again for every one that arrived was 3 ms of every frame at
+   * speed.
+   */
+  refreshGround(roots: readonly THREE.Object3D[], eye: THREE.Vector3, now = performance.now()): void {
+    const fresh: THREE.Mesh[] = []
+    for (const root of roots) {
+      const turn = root.userData.turn as number | undefined, had = this.inGround.get(root)
+      // a root that says itself when it has something new nearby is not walked until it does (the plain roads, whose cells come and go miles off)
+      if (had && turn !== undefined && turn === had.turn) continue
+      let known = 0
+      eachGround(root, (m) => { if (had?.meshes.has(m)) known++; else fresh.push(m) })
+      if (had && known < had.meshes.size) this.goneAt ||= now
+      if (had && turn !== undefined) had.turn = turn
+      if (!had) this.inGround.set(root, { turn: turn ?? 0, meshes: new Set() })
     }
-    this.groundCam.position.set(eye.x, eye.y + 1500, eye.z)
-    // up is SOUTH, so v grows with world z and a fragment looks itself up with no flip. That mirrors
-    // nothing: u then grows west, so the camera's own left and right are swapped to put east back.
-    this.groundCam.up.set(0, 0, 1)
-    this.groundCam.lookAt(eye.x, eye.y, eye.z)
-    this.groundCam.updateMatrixWorld()
-    const r = this.renderer
-    const prevTarget = r.getRenderTarget()
-    const prevAlpha = r.getClearAlpha()
-    const prevColor = new THREE.Color()
-    r.getClearColor(prevColor)
-    const prevAuto = r.autoClear
-    const prevShadow = r.shadowMap.autoUpdate
-    const gl = r.getContext()
+    for (const root of this.inGround.keys()) if (!roots.includes(root)) { this.inGround.delete(root); this.goneAt ||= now }
+    const moved = !(Math.hypot(eye.x - this.groundAt.x, eye.z - this.groundAt.z) < GROUND_STEP)
+    const far = !(Math.hypot(eye.x - this.farAt.x, eye.z - this.farAt.z) < FAR_STEP) || Math.abs(eye.y - roadClipUniforms.uGroundRef.value) > 40
+    const again = moved || far || (this.goneAt > 0 && now - this.goneAt > GONE_MS)
+    if (!again && !fresh.length) return
+    const rect = roadClipUniforms.uGroundRect.value, wide = roadClipUniforms.uGroundFar.value
+    if (!again) {
+      for (const [root, had] of this.inGround) for (const m of fresh) if (under(m, root)) had.meshes.add(m)
+      this.drawGround(fresh, [[FAR_HALF, TEX, FAR_TEX, this.farAt], [GROUND_HALF, 0, TEX, this.groundAt]], false)
+      rect.w = wide.w = 1
+      return
+    }
+    const all: THREE.Mesh[] = []
+    for (const [root, had] of this.inGround) { had.meshes.clear(); eachGround(root, (m) => { had.meshes.add(m); all.push(m) }) }
+    // the height both halves are told from moves only when the far one is drawn again
+    const both = far || (this.goneAt > 0 && !moved)
+    this.groundAt.copy(eye)
+    if (both) { this.farAt.copy(eye); this.goneAt = 0; roadClipUniforms.uGroundRef.value = Math.round(eye.y) }
+    this.drawGround(all, both ? [[FAR_HALF, TEX, FAR_TEX, this.farAt], [GROUND_HALF, 0, TEX, this.groundAt]] : [[GROUND_HALF, 0, TEX, this.groundAt]], true)
+    // what has only just come is not in the far half yet, and that one is not being drawn again
+    if (!both && fresh.length) this.drawGround(fresh, [[FAR_HALF, TEX, FAR_TEX, this.farAt]], false)
+    rect.set(eye.x - GROUND_HALF, eye.z - GROUND_HALF, 1 / (2 * GROUND_HALF), all.length ? 1 : 0)
+    if (both) wide.set(eye.x - FAR_HALF, eye.z - FAR_HALF, 1 / (2 * FAR_HALF), 1)
+    if (!all.length) wide.w = 0
+  }
+
+  /** `meshes` into the halves named (half-width, where in the texture, how many texels, the middle), emptied first or not */
+  private drawGround(meshes: THREE.Mesh[], halves: [half: number, y: number, size: number, at: THREE.Vector3][], empty: boolean): void {
+    const r = this.renderer, c = this.groundCam, t = this.ground, gl = r.getContext()
+    const materials = meshes.map((m) => m.material), kids = meshes.map((m) => m.children)
+    const prevTarget = r.getRenderTarget(), prevAlpha = r.getClearAlpha(), prevColor = r.getClearColor(new THREE.Color())
+    const prevAuto = r.autoClear, prevShadow = r.shadowMap.autoUpdate
     try {
+      for (const m of meshes) {
+        m.updateWorldMatrix(true, false)
+        m.material = this.groundMats[groundOf(m) - 1]
+        m.children = NONE
+      }
+      this.holder.children = meshes
       r.shadowMap.autoUpdate = false
       r.autoClear = false
-      const draw = (half: number, y: number, size: number) => {
-        const c = this.groundCam, t = this.ground
+      for (const [half, y, size, at] of halves) {
+        c.position.set(at.x, at.y + 1500, at.z)
+        // up is SOUTH, so v grows with world z and a fragment looks itself up with no flip. That mirrors
+        // nothing: u then grows west, so the camera's own left and right are swapped to put east back.
+        c.up.set(0, 0, 1)
+        c.lookAt(at.x, at.y, at.z)
+        c.updateMatrixWorld()
         c.left = c.top = half
         c.right = c.bottom = -half
         c.updateProjectionMatrix()
@@ -382,23 +416,19 @@ export class RoadCover {
         t.scissor.set(0, y, size, size)
         t.scissorTest = true
         r.setRenderTarget(t)
-        gl.clearColor(9999, 9999, 0, 1)
-        gl.clear(gl.COLOR_BUFFER_BIT)
-        for (const root of roots) r.render(root, c)
+        if (empty) {
+          gl.clearColor(9999, 9999, 0, 1)
+          gl.clear(gl.COLOR_BUFFER_BIT)
+        }
+        r.render(this.holder, c)
       }
-      if (far) {
-        draw(FAR_HALF, TEX, FAR_TEX)
-        roadClipUniforms.uGroundFar.value.set(eye.x - FAR_HALF, eye.z - FAR_HALF, 1 / (2 * FAR_HALF), 1)
-      }
-      draw(GROUND_HALF, 0, TEX)
-      rect.set(eye.x - GROUND_HALF, eye.z - GROUND_HALF, 1 / (2 * GROUND_HALF), 1)
     } finally {
+      this.holder.children = []
+      meshes.forEach((m, i) => { m.material = materials[i]; m.children = kids[i] })
       r.setRenderTarget(prevTarget)
       restoreClear(r, prevColor, prevAlpha)
       r.autoClear = prevAuto
       r.shadowMap.autoUpdate = prevShadow
-      for (const s of swapped) s.mesh.material = s.material
-      for (const o of hidden) o.visible = true
     }
   }
 

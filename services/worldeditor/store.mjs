@@ -45,7 +45,7 @@ const PROGRAM_EXT = new Set(['.ts', '.tsx', '.js', '.mjs', '.json', '.md', '.txt
 
 // zones, courses and stunts are what a game is made of and presets are its looks; all four are
 // written by the editor's own modes and by the MCP tools, beside the five that came first
-export const AUTHORED = ['adjustments', 'placements', 'structures', 'dead_ends', 'tuning', 'presets', 'zones', 'courses', 'stunts', 'fixtures', 'surfaces', 'points', 'people']
+export const AUTHORED = ['adjustments', 'placements', 'structures', 'dead_ends', 'tuning', 'presets', 'zones', 'courses', 'stunts', 'fixtures', 'surfaces', 'points', 'people', 'pickups']
 const AUTHORED_RE = new RegExp(`^[a-z0-9-]+/(${AUTHORED.join('|')})\\.json$`)
 
 /**
@@ -165,7 +165,7 @@ export class Store {
   }
 
   /**
-   * A world's `look` (style, season, water level) is carried to the viewer by the site's own
+   * A world's `look` (style, season, water level, the ways of getting about it offers) is carried to the viewer by the site's own
    * `tuning.json` — the file the viewer already fetches per site — so a published world opens as
    * its author meant it, with no new request and nothing for the bake to know. Written when the
    * world is saved (a site that exists gets it at once) and again when a bake finishes (the bake
@@ -179,10 +179,12 @@ export class Store {
     const doc = (await this.readJson(file)) ?? { version: 1, values: {} }
     if (typeof doc.values !== 'object' || doc.values === null) doc.values = {}
     const L = world.look ?? {}
-    const look = {}
+    // what the definition does not carry (a hand-written opening `time`) stays as it is
+    const { style: _s, season: _n, relief: _r, modes: _m, ...look } = doc.look ?? {}
     if (L.style) look.style = L.style
     if (L.season) look.season = L.season
     if (Number.isFinite(L.relief) && L.relief !== 1) look.relief = L.relief
+    if (L.modes && Object.keys(L.modes).length) look.modes = L.modes
     if (Object.keys(look).length) doc.look = look
     else delete doc.look
     if (Number.isFinite(L.water_level_m)) doc.values.WATER_LEVEL_M = L.water_level_m

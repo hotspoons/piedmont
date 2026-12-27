@@ -24,6 +24,11 @@ export const SEASONS = ['winter', 'spring', 'summer', 'autumn']
 export const NPC_KINDS = ['passer-by', 'jogger', 'player-character', 'sprinter', 'thug', 'guard', 'brute']
 export const NPC_DOES = ['stand', 'wander', 'follow', 'guard', 'chase', 'fight', 'flee', 'talk', 'go']
 export const NPC_TEMPERS = ['timid', 'steady', 'fierce']
+/** magic, weapons and pick-ups (game/powers): what a spell does, the ones to start from, what a pick-up gives, the weapons a hand can hold */
+export const SPELL_DOES = ['bolt', 'burst', 'push', 'pull', 'shield', 'haste', 'mend', 'call']
+export const SPELLS = ['spark', 'flare', 'nova', 'gust', 'tether', 'ward', 'haste', 'mend']
+export const PICKUP_GIVES = ['health', 'breath', 'weapon', 'spell', 'token']
+export const WEAPONS = ['pistol', 'revolver', 'smg', 'rifle', 'battle-rifle', 'shotgun', 'sniper', 'minigun', 'rocket', 'grenade', 'crowbar', 'laser']
 export const POINT_KINDS = ['home', 'start', 'finish', 'checkpoint', 'spot']
 export const POINT_MODES = ['drive', 'walk', 'fly']
 export const HIDEABLE = ['street-names', 'minimap', 'hud', 'traffic', 'signals', 'buildings']
@@ -91,6 +96,8 @@ export async function vocab() {
     },
     points: { kind: POINT_KINDS, mode: POINT_MODES },
     people: { kind: NPC_KINDS, does: NPC_DOES, temper: NPC_TEMPERS, team: "'player', 'neutral', or any word: a side that is every other side's foe unless api.npcs.stance says otherwise" },
+    pickups: { gives: PICKUP_GIVES, weapon: WEAPONS, spell: SPELLS },
+    spells: { ids: SPELLS, does: SPELL_DOES, note: 'a person’s `spells` and a pick-up’s `spell` take an id, or an object: { id, base, name, does, power, range, radius, speed, drop, homing, force, lasts, cost, cool, colour }; `base` is one of these ids to start from' },
     vehicle: { kinds: VEHICLE_KINDS, drive: DRIVES, audio_setup: engines.map((e) => e.setup), engines },
     sounds: {
       note: 'a vehicle or actor document may carry `sounds: { <slot>: [clips] }`; a clip is a bank clip below, `slot:<other slot>`, `asset:<id>/<file>` (PUT /assetsvc/catalog/<id>/sound/<file>) or a URL. An empty list is silence. Programs: api.audio.play(slot, { at, gain, rate }), api.audio.override(slot, clips)',

@@ -345,15 +345,20 @@ body.worldedit #gl {
   touch-action: none;
 }
 body.worldedit #gl[hidden] { display: none; }
-/* The rail the site editor mounts into sits above the panels, not inside them. */
-body.worldedit #se-rail {
-  padding: var(--s2);
-  border-bottom: 1px solid var(--line-1);
-}
-body.worldedit #se-actions {
-  padding: var(--s2);
-  border-top: 1px solid var(--line-1);
-}
+/* The nine tools sit above the panel, not inside what scrolls: five across, a name under each. */
+body.worldedit #se-rail { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line-1); }
+body.worldedit #se-rail .mode-host { display: block; }
+body.worldedit #se-rail .segmented { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: none; box-shadow: none; padding: 0; }
+body.worldedit #se-rail .seg { position: relative; flex-direction: column; gap: 2px; min-height: 44px; padding: 5px 2px 4px; font-size: var(--text-xs); }
+body.worldedit #se-rail .seg:hover { background: var(--bg-2); }
+body.worldedit #se-rail .seg.on { background: var(--accent-dim); color: var(--accent); box-shadow: none; }
+body.worldedit #se-rail .seg kbd { display: none; }
+/* it holds changes that are not saved */
+.seg.changed::after { content: ''; position: absolute; top: 5px; right: calc(50% - 16px); width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+/* undo, redo and what is shown on the left; the two that finish the job on the right */
+body.worldedit #se-actions { flex-wrap: nowrap; align-items: center; gap: var(--s1); margin: 0; padding: var(--s2) var(--s3); border-top: 1px solid var(--line-1); }
+body.worldedit #se-actions .dirty { margin-left: auto; }
+body.worldedit #se-actions .btn:not(.icon-only) { margin-left: var(--s1); }
 
 .map-readout {
   white-space: nowrap;
@@ -483,6 +488,11 @@ body.worldedit #se-actions {
 
 /* the settings form brings a heading of its own; the section already has one */
 .signs .settings-section .group-head { display: none; }
+.setting-row { display: grid; gap: 6px; }
+.setting-row + .setting-row { padding-top: var(--s3); border-top: 1px solid var(--line-1); }
+.setting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); min-height: 24px; font-size: var(--text-xs); color: var(--ink-3); }
+.setting-meta code { overflow-wrap: anywhere; }
+.setting-source.source-ui { color: var(--accent); }
 
 /* ---- runs --------------------------------------------------------------------------------- */
 
@@ -498,6 +508,9 @@ body.worldedit #se-actions {
 .run-head { display: flex; align-items: center; gap: var(--s2); }
 .upload-live { display: grid; gap: var(--s2); }
 .upload-live[hidden] { display: none; }
+.drop-zone { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s3); border: 1px dashed var(--line-3); border-radius: var(--r2); }
+.drop-zone .panel-hint { flex: 1; min-width: 160px; }
+.drop-zone.over { border-color: var(--accent); background: var(--accent-dim); }
 .server-list { display: grid; }
 /* A log is read left to right and must not reflow: wrapping a table of USGS URLs and byte counts
    makes it unreadable. It scrolls in both directions instead. */
@@ -636,9 +649,6 @@ canvas.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .tab-strip.steps .tab.done.on { color: var(--accent); }
 
 /* ---- the Deploy panel's past deployments ------------------------------------------------- */
-.deploy-row { display: grid; gap: 2px; padding: var(--s1) 0; border-bottom: 1px solid var(--line-2); }
-.deploy-row-main { font-size: var(--text-sm); color: var(--ink-1); }
-.deploy-row-note { font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
 
 /* Settings → Agent: the terminal beside its sidebar (the picker, the session, the MCP section).
    The same `.term` and `.panel-bar` rules as the Shell mode, scoped above to `.agent-pane` as well
@@ -665,6 +675,7 @@ canvas.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
   min-width: 0;
   overflow-y: auto;
 }
+.agent-side .note { margin: 0; font-size: var(--text-sm); line-height: var(--leading); color: var(--ink-3); }
 @media (max-width: 760px) {
   .agent-settings { grid-template-columns: minmax(0, 1fr); }
 }
