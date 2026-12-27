@@ -134,6 +134,9 @@ class Floor {
     return t
   }
 
+  /** just there, if there is room */
+  here(what: ThingKind, s: Spot, q: Ask): Thing | null { return this.free(s, q, 0) ? this.put(what, s, q) : null }
+
   /** back to a wall: the best place on any of them */
   wall(what: ThingKind, q: Ask): Thing | null {
     let best: Spot | null = null, least = Infinity
@@ -206,18 +209,23 @@ const SHELF: Ask = { w: 1.2, d: 0.42, h: 1.9, front: 0.8 }
 const near = (f: Floor, m: number) => (p: P2) => Math.abs(f.from(p) - m)
 const away = (f: Floor) => (p: P2) => -f.from(p) * 0.6
 
+/** somewhere to sit: a sofa on a rug, a low table, and a telly it looks at */
+function sitting(f: Floor, size: number, cost: (p: P2) => number): Thing | null {
+  const sofa = f.wall('sofa', { w: 1.9 + 0.3 * Math.round(size), d: 0.92, h: 0.82, front: 1.7, cost })
+  if (!sofa) return null
+  const fx = Math.sin(sofa.yaw), fy = Math.cos(sofa.yaw), out = (v: number): Spot => ({ at: [sofa.at[0] + fx * v, sofa.at[1] + fy * v], yaw: sofa.yaw })
+  // (the garage may stand there, behind its wall)
+  if (f.here('lowtable', out(1.35), { w: 1.05, d: 0.55, h: 0.42 })) f.put('rug', out(0.7), { w: sofa.w + 0.5, d: 1.7, h: 0.012, solid: false })
+  // it is looked at from the sofa
+  f.wall('telly', { w: 1.4, d: 0.4, h: 1.15, front: 0.6, cost: (p) => { const dx = p[0] - sofa.at[0], dy = p[1] - sofa.at[1], v = dx * fx + dy * fy; return Math.abs(-dx * fy + dy * fx) * 1.5 + (v < 2 ? 20 : v * 0.3) } })
+  return sofa
+}
+
 function home(f: Floor, r: (k: number) => number, single: boolean): void {
   if (f.area < 7) { f.wall('chest', { w: 0.9, d: 0.45, h: 0.8 }); return }
   const kitchen = f.wall('kitchen', { w: Math.min(3.6, Math.max(1.8, Math.sqrt(f.area) * 0.45)), d: 0.64, h: 0.92, front: 0.9, cost: away(f) })
   if (kitchen) f.wall('fridge', { w: 0.8, d: 0.7, h: 1.8, front: 0.7, cost: (p) => 3 * Math.hypot(p[0] - kitchen.at[0], p[1] - kitchen.at[1]) })
-  const sofa = f.wall('sofa', { w: 1.9 + 0.3 * Math.round(r(1)), d: 0.92, h: 0.82, front: 1.7, cost: near(f, 4) })
-  if (sofa) {
-    const fx = Math.sin(sofa.yaw), fy = Math.cos(sofa.yaw), out = (v: number): Spot => ({ at: [sofa.at[0] + fx * v, sofa.at[1] + fy * v], yaw: sofa.yaw })
-    f.put('rug', out(0.7), { w: sofa.w + 0.5, d: 1.7, h: 0.012, solid: false })
-    f.put('lowtable', out(1.35), { w: 1.05, d: 0.55, h: 0.42 })
-    // it is looked at from the sofa
-    f.wall('telly', { w: 1.4, d: 0.4, h: 1.15, front: 0.6, cost: (p) => { const dx = p[0] - sofa.at[0], dy = p[1] - sofa.at[1], v = dx * fx + dy * fy; return Math.abs(-dx * fy + dy * fx) * 1.5 + (v < 2 ? 20 : v * 0.3) } })
-  }
+  sitting(f, r(1), near(f, 4))
   const by = kitchen?.at
   f.open('dining', { w: 1.5, d: 0.9, h: 0.75, cost: by ? (p) => Math.abs(Math.hypot(p[0] - by[0], p[1] - by[1]) - 2.4) : away(f) }, 0.95)
   if (single && f.area > 45) {
@@ -230,6 +238,17 @@ function home(f: Floor, r: (k: number) => number, single: boolean): void {
   f.wall('plant', { w: 0.45, d: 0.45, h: 1.3 })
   if (r(2) < 0.6) f.wall('floorlamp', { w: 0.38, d: 0.38, h: 1.6 })
   for (let i = 0; i < 2 + Math.floor(r(3) * 3); i++) f.wall('picture', { w: 0.5 + r(4 + i) * 0.5, d: 0.03, h: 0.5, up: 1.35, solid: false })
+  // the ground floor of a big house is one room here, so what would be its other rooms stands about in it,
+  // each group as far as it can be from what is there already
+  for (let i = 0, more = Math.min(6, Math.floor((f.area - 60) / 32)); i < more; i++) {
+    const v = r(20 + i), has = f.things.filter((t) => t.solid).map((t) => t.at), cost = (p: P2) => -1.2 * Math.min(8, ...has.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1])))
+    if (i % 3 === 0) sitting(f, v, cost)
+    else if (i % 3 === 1) f.open('dining', { w: 1.8, d: 1, h: 0.75, cost }, 0.95)
+    else f.open('armchair', { w: 0.85, d: 0.85, h: 0.85, cost }, 0.6)
+    f.wall(v < 0.5 ? 'bookcase' : 'chest', v < 0.5 ? { w: 0.95, d: 0.32, h: 1.95, front: 0.7, cost } : { w: 1.1, d: 0.45, h: 0.8, front: 0.6, cost })
+    f.wall(v < 0.3 || v > 0.8 ? 'plant' : 'floorlamp', { w: 0.42, d: 0.42, h: 1.5, cost })
+    f.wall('picture', { w: 0.6 + v * 0.5, d: 0.03, h: 0.5, up: 1.35, cost, solid: false })
+  }
 }
 
 function garage(f: Floor, r: (k: number) => number): void {

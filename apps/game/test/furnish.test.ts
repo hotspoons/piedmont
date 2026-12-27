@@ -48,7 +48,7 @@ function reached(it: Interior, things: Thing[]): number {
 }
 
 const places: [string, Stood, string[]][] = [
-  ['house', house(), []], ['small house', house(10, 7), []],
+  ['house', house(), []], ['small house', house(10, 7), []], ['big house', house(26, 16), []],
   ['shop nobody named', styled(STYLE.retail, 18, 12), []], ['grocery', styled(STYLE.retail, 30, 24), ['shop=supermarket']],
   ['clothes', styled(STYLE.retail, 16, 12), ['shop=clothes']], ['cafe', styled(STYLE.retail, 14, 10), ['amenity=cafe']], ['pub', styled(STYLE.retail, 14, 12), ['amenity=pub']],
   ['hairdresser', styled(STYLE.retail, 12, 10), ['shop=hairdresser']], ['bank', styled(STYLE.classical, 24, 16), ['amenity=bank']], ['bakery', styled(STYLE.retail, 9, 9), ['shop=bakery']],
@@ -85,6 +85,15 @@ describe('a furnished building', () => {
     for (const w of ['sofa', 'kitchen', 'dining', 'telly']) expect(whats.has(w as ThingKind), w).toBe(true)
     const d = it.doors.find((q) => q.garage)!
     for (let s = 1; s < 30; s++) for (const t of furnish(it, s)) if (t.solid) for (let v = 0.4; v < 4.9; v += 0.3) for (const u of [-1, 0, 1]) expect(covers(t, d.at[0] - Math.cos(d.yaw) * u - Math.sin(d.yaw) * v, d.at[1] + Math.sin(d.yaw) * u - Math.cos(d.yaw) * v), t.what).toBe(false)
+  })
+  it('a bigger house has more in it, and no great bare floor', () => {
+    const n = [house(12, 8), house(18, 12), house(26, 16)].map((b) => { const it = planInterior(b, flat)!; return furnish(it, 5).filter((t) => t.solid).length })
+    expect(n[1]).toBeGreaterThan(n[0])
+    expect(n[2]).toBeGreaterThan(n[1] + 6)
+    const it2 = planInterior(house(26, 16), flat)!, r = it2.rooms.find((q) => q.use === 'home')!, things = furnish(it2, 5).filter((t) => t.solid)
+    let far = 0
+    for (let x = -12; x <= 12; x++) for (let y = -7; y <= 7; y++) if (inRing(r.ring, x, y)) far = Math.max(far, Math.min(...things.map((t) => Math.hypot(t.at[0] - x, t.at[1] - y))))
+    expect(far).toBeLessThan(8)
   })
   it('the trade is the map’s, never made up', () => {
     expect([[], ['highway=bus_stop'], ['shop=bakery'], ['tourism=hotel', 'amenity=pub'], ['shop=books'], ['office=lawyer']].map(tradeOf)).toEqual(['plain', 'plain', 'food', 'bar', 'goods', 'desk'])
