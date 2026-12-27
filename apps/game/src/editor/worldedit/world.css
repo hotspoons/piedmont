@@ -771,4 +771,5 @@ canvas.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
 
 /* the logos on a world's shop signs (logospanel.ts) */
 .logo-list { display: grid; gap: 2px; max-height: 420px; overflow-y: auto; }
+.logo-list .list-sub { white-space: normal; }
 .logo-face { flex: none; width: 92px; height: 36px; display: grid; place-items: center; border-radius: var(--r1); overflow: hidden; }
