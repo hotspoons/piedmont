@@ -433,7 +433,9 @@ void main() {
 	if ( uStormAt.w > 0.5 && lowTop > 0.0 && y0 < lowTop ) { t2 = crossing( y0, d.y, h2, lowTop ); t2 = clamp( t2 < 0.0 ? t1 : t2, min( t0 + 3000.0, t1 ), t1 ); }
 	float grow = pow( ( t2 + 400.0 ) / ( t0 + 400.0 ), 1.0 / float( uSteps ) ) - 1.0;
 	float dither = fract( ign( gl_FragCoord.xy ) + uFrame * 0.61803399 );
-	float t = t0 + ( t0 + 400.0 ) * grow * dither;
+	// (over the whole of a stride through clear air, 1.8 below: over less, some depths are never looked at, and
+	// the rounded side of a cumulus comes out ruled with fine level lines)
+	float t = t0 + ( t0 + 400.0 ) * grow * 1.8 * dither;
 
 	float cosSun = dot( d, uLightDir );
 	// light turned once, and again and again inside the cloud: each time it goes deeper for the same loss
