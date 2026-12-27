@@ -81,6 +81,8 @@ export interface View {
   turn(n: Npc, target: Soul): boolean
   /** a good place to stroll to near here */
   stroll(n: Npc, radius: number): { x: number; y: number } | null
+  /** what somebody with something to throw makes of a foe this far off; null: fists */
+  ranged(n: Npc, foe: Soul, d: number): 'nearer' | 'back' | 'hold' | null
   tell(kind: 'caught' | 'arrived' | 'talk' | 'spotted', n: Npc, other: Soul | null, text?: string): void
 }
 
@@ -218,6 +220,10 @@ function battle(n: Npc, foe: Soul, v: View): void {
   const { move } = n.spec.actor, f = n.f
   if (n.foe !== foe.e) { n.foe = foe.e; v.tell('spotted', n, foe) }
   const d = dist(foe, n), arm = f.reach + n.girth + foe.girth
+  const far = v.ranged(n, foe, d)
+  if (far === 'hold') return still(n, foe)
+  if (far === 'nearer') return to(n, foe.x, foe.y, move.run_ms, foe)
+  if (far === 'back') return to(n, n.x + ((n.x - foe.x) / d) * 6, n.y + ((n.y - foe.y) / d) * 6, move.run_ms * 0.7, foe)
   // in a car or in the air there is nobody to hit: keep up, and keep off the bumper
   if (!foe.afoot) return d > 9 ? to(n, foe.x, foe.y, move.run_ms, foe) : still(n, foe)
 

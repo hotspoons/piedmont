@@ -19,7 +19,7 @@ import { icon } from '../../ui/icons'
 import { bodyOf, group, layerToggle, segmented, select } from '../../ui/controls'
 import type { IndexEntry } from '../../world/site'
 
-export type Mode = 'areas' | 'place' | 'structures' | 'traffic' | 'stunts' | 'points' | 'people' | 'world'
+export type Mode = 'areas' | 'place' | 'structures' | 'traffic' | 'stunts' | 'points' | 'people' | 'pickups' | 'world'
 
 const MODES: { value: Mode; label: string; icon: 'pencil-square' | 'map-pin' | 'sparkles' | 'rectangle-group' | 'map' | 'bolt' | 'flag' | 'user' | 'adjustments-horizontal'; key: string }[] = [
   { value: 'areas', label: 'Areas', icon: 'pencil-square', key: '1' },
@@ -37,6 +37,8 @@ const MODES: { value: Mode; label: string; icon: 'pencil-square' | 'map-pin' | '
   { value: 'points', label: 'Points', icon: 'flag', key: '6' },
   // People (src/editor/author/peoplemode.ts): who stands about, whose side they are on, what they do
   { value: 'people', label: 'People', icon: 'user', key: '8' },
+  // Pick-ups (src/editor/author/pickupmode.ts): health, breath, weapons, spells and tokens lying about
+  { value: 'pickups', label: 'Pick-ups', icon: 'sparkles', key: '9' },
   // The world's own settings — the road cross-section, the surfaces it is drawn with. It was a
   // floating "road" button that overlaid every mode; Rich: "maybe this needs to be world settings".
   { value: 'world', label: 'World', icon: 'adjustments-horizontal', key: '7' },
@@ -79,7 +81,7 @@ const KEYS: Record<Mode | 'general', [string, string][]> = {
     ['C', 'centre on the selection'],
     ['V', 'preview — saves everything and rebuilds'],
     ['Ctrl S', 'save this mode’s file'],
-    ['1 … 8', 'switch mode'],
+    ['1 … 9', 'switch mode'],
   ],
   areas: [
     ['N', 'draw a new area'],
@@ -112,6 +114,11 @@ const KEYS: Record<Mode | 'general', [string, string][]> = {
     ['drag / click', 'stand somebody there; the list says what they do'],
     ['drag', 'the ball over their head moves them'],
     ['Z X', 'turn them'],
+    ['Del', 'remove'],
+  ],
+  pickups: [
+    ['drag / click', 'lay one there; the list says what it gives'],
+    ['drag', 'the gem moves it'],
     ['Del', 'remove'],
   ],
   points: [

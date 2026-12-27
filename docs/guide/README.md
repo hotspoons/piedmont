@@ -10,9 +10,11 @@ For people making and shipping game worlds with piedmont. In the order you will 
    Splats and Settings.
 5. [Writing a game program](programs.md): the TypeScript game API, winnings and the finish screen.
 6. [People and fighting](people.md): passers-by, friends and foes, in the editor and from a program.
-7. [Generating assets with AI](assets-ai.md): FLUX.2 and TRELLIS.2, self-hosted or hosted.
-8. [Driving the editor with an AI agent](mcp.md): the MCP endpoint and its tools.
-9. [Deploying to Cloudflare](cloudflare.md): the account, the token, and the Deploy mode.
+7. [Magic, weapons and pick-ups](magic.md): spells, things to shoot with, things to find, and
+   games that play on any map.
+8. [Generating assets with AI](assets-ai.md): FLUX.2 and TRELLIS.2, self-hosted or hosted.
+9. [Driving the editor with an AI agent](mcp.md): the MCP endpoint and its tools.
+10. [Deploying to Cloudflare](cloudflare.md): the account, the token, and the Deploy mode.
 
 Operator references for the installs are in [docs/deploy](../deploy/README.md). For working on
 piedmont itself, see [DEVELOPING.md](../../DEVELOPING.md).

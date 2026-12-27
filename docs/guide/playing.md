@@ -140,6 +140,36 @@ grass and your own collisions.
 fewer nearby trees), an on-screen move pad and driving buttons. Add `?lite` to the address to get
 the light build on a desktop.
 
+Where a level gives you magic or weapons, T casts, Z picks the next spell and Y the next weapon: see
+[Magic, weapons and pick-ups](magic.md#playing).
+
+## Lamplighters
+
+A game that plays on any map. Five sparks are loose in the town and it is getting dark. Bring them all
+back, then put down the Warden, who wants the lamps out.
+
+Each spark is somewhere a different way of getting about is good for:
+
+| Spark | Where | Good for it |
+|---|---|---|
+| the runner | going down a road at 30 mph | anything with an engine |
+| the percher | on a roof, or over the treetops | the helicopter, wings |
+| the drifter | circling high up | the helicopter, wings, the ornithopter |
+| the shy one | in rough ground, and runs when you come near | the stag, the horse, the ATV |
+| the one they hold | among four of the Hush, who like things quiet | your fists and your magic, on foot |
+
+- Vehicles and a horse stand about near the start, and more near the sparks. **G** gets in and out. The
+  helicopter has to land first.
+- You start with two spells. **Spark** hits. **Stag** makes you a stag until you cast it again or run
+  out of breath. Each lamp teaches you another: Wings, Gust, Ward, Nova.
+- **Q** and **E** change which spark the marker points at, except in what uses them to turn.
+- You win with five lamps and the Warden down. You lose when the daylight runs out, or when you are knocked
+  out three times.
+- A lamp gives 500 and 40 seconds of daylight. Doing it a way you have not used yet gives 300 more. Knock-outs give
+  50, the Warden 800, and what daylight is left counts too.
+
+To add it to a world, see [A whole game](magic.md#a-whole-game).
+
 ## Levels, races and the finish screen
 
 A **level** is a world with something to do: a car to drive, a time of day, traffic, objectives,

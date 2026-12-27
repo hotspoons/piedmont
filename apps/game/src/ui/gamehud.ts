@@ -9,6 +9,7 @@
 //
 // It has no idea what a race or a program is: `main.ts` hands it an objective and a telemetry
 // record and it draws them. `HudPart` from gamepolicy.ts is what a program switches off.
+import type { PowerHud } from '../game/powers/powerslayer'
 import type { HudPart } from '../game/session/gamepolicy'
 import type { ObjectiveItem } from '../game/session/program'
 import { el } from './shell'
@@ -76,6 +77,11 @@ export class GameHud {
   private craftEl = el('div', 'gh-craft', '')
   private healthEl = el('div', 'gh-health')
   private healthFill = el('div', 'gh-health-fill')
+  private powersEl = el('div', 'gh-powers')
+  private breathEl = el('div', 'gh-health gh-breath')
+  private breathFill = el('div', 'gh-health-fill')
+  private spellsEl = el('div', 'gh-spells')
+  private weaponEl = el('div', 'gh-weapon mono')
   private parts: Record<HudPart, boolean> = { speed: true, gear: true, heading: true, road: true, elevation: true, objectives: true, waypoint: true, health: true }
   private last: Record<string, string> = {}
   private noteTimers: number[] = []
@@ -97,7 +103,10 @@ export class GameHud {
     this.telemetry.setAttribute('aria-hidden', 'true')
     this.healthEl.append(this.healthFill)
     this.healthEl.hidden = true
-    this.root.append(this.objective, this.waypointSlot, this.healthEl, this.telemetry)
+    this.breathEl.append(this.breathFill)
+    this.powersEl.append(this.breathEl, this.spellsEl, this.weaponEl)
+    this.powersEl.hidden = true
+    this.root.append(this.objective, this.waypointSlot, this.healthEl, this.powersEl, this.telemetry)
     this.root.hidden = true
     this.objective.hidden = true
     this.telemetry.hidden = true
@@ -210,6 +219,20 @@ export class GameHud {
     this.last.health = pct
     this.healthFill.style.width = pct
     this.healthFill.classList.toggle('low', k < 0.3)
+  }
+
+  /** spells and what is in the hand; null when the player has neither */
+  setPowers(p: PowerHud | null): void {
+    const off = !p || !this.parts.health
+    if (this.powersEl.hidden !== off) this.powersEl.hidden = off
+    if (!p || off) return
+    const put = (key: string, text: string, to: () => void) => { if (this.last[key] !== text) { this.last[key] = text; to() } }
+    put('breath', p.breath === null ? '' : `${Math.round(p.breath * 100)}%`, () => { this.breathEl.hidden = p.breath === null; this.breathFill.style.width = this.last.breath })
+    put('weapon', p.weapon ? `${p.weapon.name}  ${p.weapon.rounds}` : '', () => { this.weaponEl.textContent = this.last.weapon })
+    put('spells', p.spells.map((s) => `${s.name}|${s.picked}|${s.dear}`).join(), () => {
+      this.spellsEl.replaceChildren(...p.spells.map((s) => { const e = el('span', `gh-spell${s.picked ? ' sel' : ''}${s.dear ? ' dear' : ''}`, s.name); e.append(el('i')); return e }))
+    })
+    p.spells.forEach((s, i) => put(`cool${i}`, s.cooling > 0 ? `${Math.round(s.cooling * 20) * 5}%` : '0%', () => { const bar = this.spellsEl.children[i]?.querySelector('i'); if (bar) bar.style.width = this.last[`cool${i}`] }))
   }
 
   /** the goal and the score; null clears the block */

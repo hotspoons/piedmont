@@ -12,6 +12,7 @@ import {
   type Does, type NpcKind, type NpcLook, type PeopleDoc, type PlacedNpc, type Temper,
 } from '../../game/npc/npcspecs'
 import { WEAPON_PRESETS } from '../../game/combat/weaponpresets'
+import { SPELL_IDS } from '../../game/powers/spells'
 import type { FrameVerdict } from '../store/framecheck'
 import { frameNotice, guardFrame } from '../store/frameguard'
 import { frameOf, nextId } from '../store/schema'
@@ -318,7 +319,11 @@ export class PeopleMode {
     num('health', p.health, r.actor.body.health, 10, maybe('health'))
     num('damage', p.damage, r.actor.combat.damage, 1, maybe('damage'))
     num('top speed (m/s)', p.speed, r.actor.move.run_ms, 0.5, maybe('speed'))
-    pick('in the hand', p.weapon ?? '', [['', 'nothing'], ...WEAPON_PRESETS.filter((w) => w.doc.kind === 'melee').map((w) => [w.id, w.name, w.note] as const)] as const, (v: string) => { if (v) p.weapon = v; else delete p.weapon })
+    pick('in the hand', p.weapon ?? '', [['', 'nothing'], ...WEAPON_PRESETS.filter((w) => w.doc.attach !== 'mount').map((w) => [w.id, w.name, w.note] as const)] as const, (v: string) => { if (v) p.weapon = v; else delete p.weapon })
+    text('spells', (p.spells ?? []).map((s) => (typeof s === 'string' ? s : s.id)).join(', '), SPELL_IDS.join(', '), (v) => {
+      const l = v.split(/[\s,]+/).filter(Boolean).map((id) => (p.spells ?? []).find((s) => typeof s !== 'string' && s.id === id) ?? id)
+      if (l.length) p.spells = l; else delete p.spells
+    })
     const says = el('textarea', 'input wide') as HTMLTextAreaElement
     says.rows = 3
     says.placeholder = 'one line each; said in turn to whoever comes close, when what they do is talk'

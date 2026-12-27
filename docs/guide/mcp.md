@@ -56,7 +56,7 @@ editor can do has a tool, except entering a secret (a key, a token), which a per
 | `level_*`, `level_vocab`, `validate_level` | read, validate and save levels; the vocabulary a level and a program may use (weathers, profiles, HUD parts, setting ids, sound slots...) |
 | `program_*`, `program_api`, `program_refs` | read and write programs; the full API declarations; everything a program can name in one world |
 | `site_roads`, `site_road_polygon`, `site_road_gate`, `site_project`, `address_search` | the roads of a baked world in its own metres, a zone polygon along a road, a race gate across one, lat/lon to world metres, finding a road or address by name |
-| `point_add`, `person_add`, `traffic_zone_add`, `course_save` | points, people, traffic zones and races |
+| `point_add`, `person_add`, `pickup_add`, `traffic_zone_add`, `course_save` | points, people, pick-ups, traffic zones and races |
 | `vehicle_*`, `actor_*`, `weapon_*`, `preset_*`, `traffic_set_*` | builds, and the traffic sets made from them |
 | `catalog_*`, `model_list` | what can be placed |
 | `asset_*`, `material_*` | AI generation: describe, draw, **view** a drawing (as an image), choose, mesh; bring in a model, a sound or a texture from a url; textures as drafts to look at, save or discard |

@@ -96,6 +96,7 @@ the site's frame: x east, y north, `yaw_deg` counter-clockwise from east.
 | `offered()` | what Tab goes through |
 | `set(id, at?)` | change to a mode, here or at a place; null is the free camera. Works for modes that are not offered |
 | `offer(ids)` | offer only these; null gives the world's list back |
+| `keys(on)` | false: Tab, V, B and the menu do not change the mode; G still gets in and out |
 | `lock(on)` | the player may not change mode, nor get in or out |
 | `enter()`, `exit()` | what the G key does; false when it could not |
 | `place(id, at)` | leave a vehicle standing there; returns its number, 0 when it cannot |

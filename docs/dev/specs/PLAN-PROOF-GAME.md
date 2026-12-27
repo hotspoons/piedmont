@@ -1,7 +1,7 @@
 # The proof-of-concept game: Lamplighters
 
-**Status:** milestone 1 (this page, people and hand-to-hand fighting) built; weapons in the hand,
-magic, pick-ups, placing by rule and the game itself come next.
+**Status:** built. `apps/game/programs/lamplighters.ts` is the game, on public calls only. How to play it:
+[the guide](../../guide/playing.md#lamplighters). What differs from this plan is at the end.
 
 Rich: "assemble a fun game with all of the new vehicles, maybe add some NPCs (can be same dummy model
 with different colors) and some fighting modes and we'll probably need weapons and of course with the
@@ -69,3 +69,14 @@ Nobody dies: people are knocked out, sit up and leave. No children, no real peop
 - **Dry runs step it.** The crowd and the fight have no THREE and no DOM; the same code runs in a test.
 
 How it works: [the people page](../people.md). How to use it: [building with people](../../guide/people.md).
+
+## What was built differently
+
+- **The runner is a light on its own**, going down the road, and not a car somebody drives. Getting into moving traffic, or
+  boxing a car in, is not in the engine yet.
+- **The magic is Spark, Stag, Wings, Gust, Ward and Nova.** The two shapes make ways of getting about part of the
+  magic: a stag or a pair of wings for as long as the breath lasts. Haste, tether, flare and mend are in the engine for other games.
+- **The Warden comes to you**, wherever you are, rather than to the first lamp.
+- **The hours are the sun's.** It starts 100 minutes before sunset, on any map and in any season, and the sun goes with
+  the daylight left.
+- Fights won without being hit are not scored.

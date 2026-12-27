@@ -25,6 +25,8 @@ export interface Intent {
   /** nose up / down */
   nose: number
   boost: boolean
+  /** on foot, how many times as fast as their legs would: a spell's doing (game/powers) */
+  quick?: number
   /** jump, hop, air brake */
   jump: boolean
 }
@@ -173,7 +175,7 @@ function stepLegs(m: LegSpec, body: Body, s: ModeState, c: Intent, dt: number, w
   // the look comes round with the turn keys, and drifts behind somebody walking off to one side
   s.look.yaw = wrap(s.look.yaw + (c.turn * 2.2 + (first ? 0 : c.side * 0.55)) * dt)
   const ask = Math.min(1, Math.hypot(c.fwd, c.side))
-  const pace = (c.boost ? m.run : m.walk) * (s.wet ? 0.5 : 1)
+  const pace = (c.boost ? m.run : m.walk) * (s.wet ? 0.5 : 1) * (c.quick ?? 1)
   const way = s.look.yaw + Math.atan2(c.side, c.fwd)
   // four legs come round after the rider's look; a person's body is where the head is
   first &&= !m.base

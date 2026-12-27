@@ -9,6 +9,7 @@ import type { ActorWorld } from '../actors/actorworld'
 import { weaponPresetDoc } from '../combat/weaponpresets'
 import type { WeaponDoc } from '../combat/weapons'
 import { Crowd, type Ground, type NpcEvent, type NpcEventKind } from '../npc/crowd'
+import { Powers } from '../powers/powers'
 import type { Act, FightRules, FightTuning } from '../npc/fight'
 import { NPC_KINDS, kindNote, type Does, type NpcKind, type NpcSpec, type PlacedNpc } from '../npc/npcspecs'
 
@@ -176,7 +177,8 @@ export class RunPeople {
       add: (spec) => {
         if (!spec || typeof spec !== 'object' || !finite(spec.x) || !finite(spec.y)) return null
         const e = crowd().add(spec)
-        if (e && typeof spec.weapon === 'string' && spec.weapon) this.arm(e, spec.weapon)
+        // a build of the library's own, which the crowd does not know by name
+        if (e && typeof spec.weapon === 'string' && spec.weapon && !weaponPresetDoc(spec.weapon)) this.arm(e, spec.weapon)
         return e || null
       },
       placed: () => structuredClone(host?.placed() ?? []),
@@ -245,11 +247,17 @@ export class RunPeople {
   private peek(): Crowd | null { return this.host ? this.host.peek() : this.own }
 
   /** the crowd, for something that may change it: from here on there is something to undo */
-  private crowd(): Crowd {
+  crowd(): Crowd {
     this.touched = true
     if (this.host) return this.host.crowd()
-    return (this.own ??= new Crowd(this.actors, FLAT))
+    if (!this.own) { this.own = new Crowd(this.actors, FLAT); new Powers(this.own) }
+    return this.own
   }
+  /** the dry run's own crowd, once there is one */
+  get dry(): Crowd | null { return this.own }
+
+  /** a weapon by build or preset id */
+  weaponDoc(id: string): WeaponDoc | null { return this.host?.weapon?.(id) ?? weaponPresetDoc(id) }
 
   private hear(): void {
     if (!this.host || this.off) return
@@ -261,7 +269,7 @@ export class RunPeople {
     for (const fn of this.fns.get(e.kind) ?? []) this.guard(() => fn({ ...e }))
   }
 
-  private entity(who: Who | undefined): number | null {
+  entity(who: Who | undefined): number | null {
     if (who === undefined || who === 'player') return this.crowd().me.e
     const c = this.peek()
     if (typeof who === 'string') return c?.find(who)?.e ?? null
@@ -283,8 +291,14 @@ export class RunPeople {
   knows(e: number): boolean { return !!this.peek()?.soul(e) }
 
   arm(e: number, id: string): boolean {
-    const doc = this.host?.weapon?.(id) ?? weaponPresetDoc(id)
-    return doc ? this.crowd().arm(e, id, doc) : false
+    const doc = this.weaponDoc(id)
+    return doc ? this.crowd().equip(e, id, doc) : false
+  }
+
+  /** a shot that way, of what they hold */
+  shoot(e: number, dir: { x: number; y: number; z: number }): void {
+    const c = this.crowd(), s = c.soul(e)
+    if (s) c.powers?.fire(e, { x: s.x + dir.x * 50, y: s.y + dir.y * 50, z: s.z + 1.35 + dir.z * 50 })
   }
 
   armed(e: number): string | null {

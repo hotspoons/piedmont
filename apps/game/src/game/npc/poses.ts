@@ -5,6 +5,7 @@
 // thrown and home again, and the time in the act says how far between them it is.
 import type { Pose } from '../modes/figures'
 import type { Fighter, FightRules } from './fight'
+import { points } from './held'
 
 type Full = Required<Omit<Pose, 'head'>> & { head: number }
 const full = (p: Pose): Full => ({ hips: 0, lean: 0, legL: [0, 0], legR: [0, 0], armL: [0, 0.1], armR: [0, 0.1], out: 0.08, astride: 0.02, twist: 0, head: 0, ...p })
@@ -38,6 +39,10 @@ const SMASH: [Pose, Pose] = [
 const GUARD: Pose = { ...STANCE, armL: [1.45, 2.05], armR: [1.35, 2.15], out: -0.05, lean: 0.2, hips: -0.1, head: -0.15 }
 const DUCK: Pose = { hips: -0.3, lean: 0.55, legL: [0.95, 1.5], legR: [-0.1, 1.25], armL: [0.7, 1.7], armR: [0.5, 1.8], out: 0.3, astride: 0.25, twist: 0.2 }
 const REEL: Pose = { hips: -0.04, lean: -0.38, legL: [0.42, 0.35], legR: [-0.35, 0.55], armL: [0.55, 0.7], armR: [-0.25, 0.9], out: 0.5, twist: -0.35, head: 0.3 }
+/** a hand held out: something thrown from it, a short gun in it; and a long one held in both */
+const CAST: Pose = { ...STANCE, armR: [1.62, 0.06], armL: [0.55, 1.2], twist: 0.3, lean: 0.16 }
+const POINT: Pose = { ...STANCE, armR: [1.5, 0.05], armL: [1.32, 0.42], out: -0.12, twist: 0.08, lean: 0.06 }
+const LEVEL: Pose = { ...STANCE, armR: [0.5, 1.05], armL: [1.12, 0.45], out: -0.02, twist: 0.5, lean: 0.08 }
 const LIE: Pose = { legL: [0.12, 0.25], legR: [-0.04, 0.1], armL: [0.35, 0.4], armR: [-0.1, 0.35], out: 0.75, astride: 0.18, lean: -0.02 }
 const KNEEL: Pose = { hips: -0.42, lean: 0.5, legL: [1.5, 1.9], legR: [0.05, 1.75], armL: [0.9, 0.5], armR: [0.6, 0.7], out: 0.25 }
 
@@ -63,7 +68,11 @@ export interface Shown {
 export function fightPose(f: Fighter, r: FightRules, keen: boolean, phase = 0, amount = 0): Shown | null {
   const stance = amount > 0.05 ? blend(STANCE, { ...STANCE, ...step(phase, 1) }, Math.min(1, amount)) : STANCE
   switch (f.act) {
-    case 'ready': return keen ? { pose: stance, over: 0 } : null
+    case 'ready': {
+      const gun = points(f.holds), up = gun ? (f.holds === 'short' ? POINT : LEVEL) : CAST
+      if (gun ? keen || f.aim > 0 : f.aim > 0) return { pose: amount > 0.05 ? { ...up, ...step(phase, Math.min(1, amount)) } : up, over: 0 }
+      return keen ? { pose: stance, over: 0 } : null
+    }
     case 'light':
     case 'heavy': {
       const m = r[f.act], [back, out] = f.act === 'heavy' ? SMASH : [JAB, CROSS, KICK][f.chain % 3]

@@ -98,10 +98,10 @@ describe('GameInput', () => {
     expect(inp.actionOf('Space', { driving: true })).toBe('gun')
     expect(inp.actionOf('KeyM', { driving: true })).toBe('interface')
     expect(inp.actionOf('KeyM', { driving: false })).toBe('interface')
-    expect(inp.actionOf('KeyZ')).toBeNull()
+    expect(inp.actionOf('KeyU')).toBeNull()
     // a rebind is a change to the table, nothing else
-    inp.keys.recover = ['KeyZ']
-    expect(inp.actionOf('KeyZ')).toBe('recover')
+    inp.keys.recover = ['KeyU']
+    expect(inp.actionOf('KeyU')).toBe('recover')
     expect(inp.actionOf('KeyR')).toBeNull()
   })
 
@@ -113,8 +113,8 @@ describe('GameInput', () => {
     expect(inp.actionOf('KeyR', { scheme: 'rotor' })).toBe('rise')
     expect(inp.actionOf('KeyV')).toBe('freefly')
     // the climb key means nothing at the wheel, so rebinding it apart leaves it nobody's
-    inp.keys.rise = ['KeyZ']
-    expect(inp.actionOf('KeyZ', { driving: true })).toBeNull()
+    inp.keys.rise = ['KeyU']
+    expect(inp.actionOf('KeyU', { driving: true })).toBeNull()
   })
 
   it('turns Start into pause and a pad button into a hotkey edge, once per press', () => {

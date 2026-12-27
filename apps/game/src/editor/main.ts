@@ -144,6 +144,7 @@ const races = new CourseMode((structural) => refresh(structural))
 const points = new PointMode((structural) => refresh(structural))
 /** who stands about in the world, and what they do (game/npc/npcspecs.ts) */
 const people = new PeopleMode((structural) => refresh(structural))
+const pickups = new PickupMode((structural) => refresh(structural))
 points.coursesTab = (root) => races.panel(root, (g) => flyTo([g.a, g.b]))
 /** the Courses tab of Points is showing: pointer and keys go to the race gates */
 const inCourses = () => mode === 'points' && points.panelTab === 'courses'
@@ -158,6 +159,7 @@ import { StuntMode } from './author/stuntmode'
 import { CourseMode } from './author/coursemode'
 import { PointMode } from './author/pointmode'
 import { PeopleMode } from './author/peoplemode'
+import { PickupMode } from './author/pickupmode'
 import { Zones } from '../game/world/zones'
 import { fixtureFootprint } from '../game/stunt/stunts'
 // every mode's things in every mode, the active one bolder (Rich, 2026-10-10) — see view/emphasis.ts
@@ -214,6 +216,7 @@ scene.add(stunts.group)
 scene.add(markOverlay(races.group))
 scene.add(markOverlay(points.group))
 scene.add(markOverlay(people.group))
+scene.add(markOverlay(pickups.group))
 // road cross-section preview: its own floating panel and its own overlay group, so it survives the
 // panel rebuilds in refresh() and touches nothing else here (road-and-car agent)
 const roadWidth = new RoadWidth(scene)
@@ -316,6 +319,7 @@ async function loadSite(slug: string, quality: 'edit' | 'preview' = 'edit'): Pro
   await races.load(slug, ground, site)
   await points.load(slug, ground, site)
   await people.load(slug, ground, site)
+  await pickups.load(slug, ground, site)
   roadWidth.setSite(site)
   roads.attach(site)
   footprints.attach(site)
@@ -362,6 +366,7 @@ async function loadSite(slug: string, quality: 'edit' | 'preview' = 'edit'): Pro
   ;(window as unknown as { piedmont: { races: unknown } }).piedmont.races = races
   ;(window as unknown as { piedmont: { points: unknown } }).piedmont.points = points
   ;(window as unknown as { piedmont: { people: unknown } }).piedmont.people = people
+  ;(window as unknown as { piedmont: { pickups: unknown } }).piedmont.pickups = pickups
   ;(window as unknown as { piedmont: { layers: unknown } }).piedmont.layers = {
     /** what a click at a ground point would choose, in order — the active mode's first */
     hitsAt: (pt: { x: number; y: number }) => rankHits(hitsAt(pt), mode),
@@ -408,6 +413,7 @@ function applyLayers() {
   races.group.visible = true
   points.group.visible = true
   people.group.visible = true
+  pickups.group.visible = true
   roads.roadsOn = on('roads')
   roads.labelsOn = on('labels')
   footprints.on = on('buildings')
@@ -536,6 +542,7 @@ function dropThing(m: Mode, id: string, clientX: number, clientY: number): boole
   if (m === 'stunts') ok = stunts.dropAt(pt, id)
   else if (m === 'points') ok = inCourses() ? races.dropAt(pt, id) : points.dropAt(pt, id) || races.dropAt(pt, id)
   else if (m === 'people') ok = people.dropAt(pt, id)
+  else if (m === 'pickups') ok = pickups.dropAt(pt, id)
   else if (m === 'traffic') ok = traffic.dropAt(pt, id)
   else if (m === 'areas') ok = areas.dropAt(pt, id)
   else if (m === 'structures') ok = structs.dropAt(pt, id)
@@ -570,6 +577,11 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (mode === 'people') {
     grabbing = people.grab(r)
+    orbit.enabled = !grabbing
+    return
+  }
+  if (mode === 'pickups') {
+    grabbing = pickups.grab(r)
     orbit.enabled = !grabbing
     return
   }
@@ -608,6 +620,7 @@ canvas.addEventListener('pointermove', (e) => {
   else if (mode === 'stunts') stunts.dragTo(pt)
   else if (mode === 'points') (inCourses() ? races : points).dragTo(pt)
   else if (mode === 'people') people.dragTo(pt)
+  else if (mode === 'pickups') pickups.dragTo(pt)
   else place.dragTo(pt)
 })
 addEventListener('pointerup', (e) => {
@@ -629,6 +642,7 @@ addEventListener('pointerup', (e) => {
     else if (mode === 'stunts') stunts.drop()
     else if (mode === 'points') (inCourses() ? races : points).drop()
     else if (mode === 'people') people.drop()
+    else if (mode === 'pickups') pickups.drop()
     else place.drop()
     down = null
     return
@@ -690,7 +704,7 @@ addEventListener('keydown', (e) => {
     }
     if (e.key.toLowerCase() === 'n') return structs.startPick()
     if (e.key.toLowerCase() === 'c') return structs.flyToSelected(flyTo) // C centres; F is the camera's drop
-  } else if (mode === 'points' ? (inCourses() ? races.key(e) : points.key(e)) : mode === 'people' ? people.key(e) : mode === 'stunts' ? stunts.key(e) : mode === 'traffic' ? traffic.key(e) : mode === 'areas' ? areas.key(e) : place.key(e)) {
+  } else if (mode === 'points' ? (inCourses() ? races.key(e) : points.key(e)) : mode === 'people' ? people.key(e) : mode === 'pickups' ? pickups.key(e) : mode === 'stunts' ? stunts.key(e) : mode === 'traffic' ? traffic.key(e) : mode === 'areas' ? areas.key(e) : place.key(e)) {
     e.preventDefault()
     refresh()
     return
@@ -724,6 +738,7 @@ addEventListener('keydown', (e) => {
     case '6': setMode('points'); break
     case '7': setMode('world'); break
     case '8': setMode('people'); break
+    case '9': setMode('pickups'); break
   }
 })
 
@@ -853,7 +868,7 @@ function typingInAField(): boolean {
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')
 }
 
-const unsaved = () => areas.dirty || place.dirty || structs.dirty || traffic.dirty || stunts.dirty || races.dirty || points.dirty || people.dirty
+const unsaved = () => areas.dirty || place.dirty || structs.dirty || traffic.dirty || stunts.dirty || races.dirty || points.dirty || people.dirty || pickups.dirty
 
 // The loaded site was built from the files as they were on disk at load time. Anything saved
 // since means the scene in front of you is behind the JSON — which matters only for the preview,
@@ -870,6 +885,7 @@ async function saveBoth(): Promise<string> {
   if (races.dirty) out.push(await races.save())
   if (points.dirty) out.push(await points.save())
   if (people.dirty) out.push(await people.save())
+  if (pickups.dirty) out.push(await pickups.save())
   if (out.length) sitePredatesEdits = true
   // our own writes are not "changed on disk"
   if (out.length) await watch.prime(docPaths())
@@ -913,6 +929,7 @@ function give(m: Mode, pt: { x: number; y: number } | null) {
   else if (m === 'structures') structs.click(pt)
   else if (m === 'points') (inCourses() ? races : points).click(pt)
   else if (m === 'people') people.click(pt)
+  else if (m === 'pickups') pickups.click(pt)
   else if (m === 'place') place.click(pt)
 }
 
@@ -924,6 +941,7 @@ function modeBusy(): boolean {
         : mode === 'structures' ? structs.busy
           : mode === 'points' ? (inCourses() ? false : points.busy)
             : mode === 'people' ? people.busy
+            : mode === 'pickups' ? pickups.busy
               : mode === 'place' ? place.busy
                 : false
 }
@@ -936,6 +954,7 @@ function hitsAt(pt: { x: number; y: number }): PickHit[] {
     if (h && g.visible) out.push({ mode: m, id: h.id, size: h.size })
   }
   add('people', people.group, people.pick(pt))
+  add('pickups', pickups.group, pickups.pick(pt))
   add('points', points.group, points.pick(pt))
   add('points', races.group, races.pick(pt))
   add('stunts', stunts.group, stunts.pick(pt))
@@ -951,6 +970,7 @@ function selectHit(h: PickHit) {
   if (h.mode !== mode) setMode(h.mode)
   if (h.mode === 'stunts') stunts.select(h.id)
   else if (h.mode === 'people') people.select(h.id)
+  else if (h.mode === 'pickups') pickups.select(h.id)
   else if (h.mode === 'traffic') traffic.select(h.id)
   else if (h.mode === 'areas') areas.select(h.id)
   else if (h.mode === 'structures') structs.select(h.id)
@@ -989,6 +1009,7 @@ function emphasiseLayers() {
   applyEmphasis(stunts.group, e('stunts'))
   applyEmphasis(points.group, e('points'))
   applyEmphasis(people.group, e('people'))
+  applyEmphasis(pickups.group, e('pickups'))
   applyEmphasis(races.group, e('points'))
   place.setPassive(mode !== 'place')
   stunts.setPassive(mode !== 'stunts')
@@ -998,6 +1019,7 @@ function emphasiseLayers() {
         : mode === 'stunts' ? stunts.labels()
           : mode === 'points' ? [...points.labels(), ...races.labels()]
             : mode === 'people' ? people.labels()
+            : mode === 'pickups' ? pickups.labels()
               : []
   labels.set(src.map((l): LabelItem => ({ key: `${mode}:${l.id}`, text: l.text, at: l.at })), groundH)
   // the hover ring was drawn from the thing as it was: a selection, a mode switch or a reload may
@@ -1030,6 +1052,7 @@ function setHover(h: PickHit | null) {
       : h.mode === 'stunts' ? stunts.outline(h.id)
         : h.mode === 'structures' ? structs.outline(h.id)
           : h.mode === 'people' ? people.outline(h.id)
+          : h.mode === 'pickups' ? pickups.outline(h.id)
           : h.mode === 'place' ? place.outline(h.id)
             : points.outline(h.id) ?? races.outline(h.id)
   if (!ring || ring.length < 2) return
@@ -1074,6 +1097,7 @@ function docs(): { path: string; file: string; mode: { dirty: boolean }; reload:
     { path: at('courses.json'), file: 'courses.json', mode: races, reload: () => races.load(slug, groundH, s), reselect: () => {} },
     { path: at('points.json'), file: 'points.json', mode: points, reload: () => points.load(slug, groundH, s), reselect: keep(() => points.selected, (v) => { if (v && points.doc.points.some((p) => p.id === v)) points.select(v) }) },
     { path: at('people.json'), file: 'people.json', mode: people, reload: () => people.load(slug, groundH, s), reselect: keep(() => people.selected, (v) => { if (v && people.doc.people.some((p) => p.id === v)) people.select(v) }) },
+    { path: at('pickups.json'), file: 'pickups.json', mode: pickups, reload: () => pickups.load(slug, groundH, s), reselect: keep(() => pickups.selected, (v) => { if (v && pickups.doc.pickups.some((p) => p.id === v)) pickups.select(v) }) },
   ]
 }
 /** ONE LOOK AT A TIME: a look asked for while another is in flight waits for it and then looks
@@ -1181,6 +1205,7 @@ function refresh(structural = true) {
     else if (mode === 'stunts') stunts.panel(ui.inspector, (f) => flyTo(fixtureFootprint(f)))
     else if (mode === 'points') points.panel(ui.inspector, (p) => flyTo([p.at, [p.at[0] + 1, p.at[1] + 1]]))
     else if (mode === 'people') people.panel(ui.inspector, (p) => flyTo([p.at, [p.at[0] + 1, p.at[1] + 1]]))
+    else if (mode === 'pickups') pickups.panel(ui.inspector, (p) => flyTo([p.at, [p.at[0] + 1, p.at[1] + 1]]))
     else place.panel(ui.inspector, flyTo)
     /*
      * AND THE SELECTED ROW IS BROUGHT INTO VIEW. A panel that lists forty placements and selects
@@ -1189,7 +1214,7 @@ function refresh(structural = true) {
      */
     ui.inspector.querySelector('.item.sel, .row.sel, .sel')?.scrollIntoView({ block: 'nearest' })
   }
-  const what = mode === 'areas' ? 'areas' : mode === 'structures' ? 'structures' : mode === 'traffic' ? 'traffic' : mode === 'stunts' ? 'stunts' : mode === 'points' ? (inCourses() ? 'races' : 'points') : mode === 'people' ? 'people' : 'place'
+  const what = mode === 'areas' ? 'areas' : mode === 'structures' ? 'structures' : mode === 'traffic' ? 'traffic' : mode === 'stunts' ? 'stunts' : mode === 'points' ? (inCourses() ? 'races' : 'points') : mode === 'people' ? 'people' : mode === 'pickups' ? 'pick-ups' : 'place'
   ui.setDirty(CAN_SAVE && unsaved(), `Save ${what}`)
   emphasiseLayers()
 }
@@ -1231,6 +1256,7 @@ async function doSave() {
         : mode === 'stunts' ? await stunts.save()
         : mode === 'points' ? (inCourses() ? await races.save() : await points.save())
         : mode === 'people' ? await people.save()
+        : mode === 'pickups' ? await pickups.save()
         : await place.save())
     }
     sitePredatesEdits = true

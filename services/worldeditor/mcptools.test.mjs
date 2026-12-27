@@ -60,7 +60,7 @@ function toolsFor(root, extra = {}) {
 
 test('the new tools are offered, each with a description that says what it is', () => {
   const { tools } = toolsFor(volume())
-  for (const n of ['program_api', 'editor_version', 'level_vocab', 'site_project', 'address_search', 'point_add', 'person_add', 'asset_view']) {
+  for (const n of ['program_api', 'editor_version', 'level_vocab', 'site_project', 'address_search', 'point_add', 'person_add', 'pickup_add', 'asset_view']) {
     const t = tools.find((x) => x.name === n)
     assert.ok(t, n)
     assert.ok(t.description.length > 60, `${n} is described`)
@@ -151,6 +151,20 @@ test('person_add stands somebody in the world, replaces them by id, takes them o
   await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x', kind: 'child', at: [0, 0] }), /kind is one of/)
   await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x', look: { top: 'red' }, at: [0, 0] }), /not a colour/)
   await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x' }), /say where/)
+})
+
+test('pickup_add lays things down, replaces them by id, takes them away, and refuses what is not one', async () => {
+  const { tool, docs } = toolsFor(volume())
+  const add = (a) => tool('pickup_add').run({ slug: 'crofton', ...a })
+  assert.deepEqual((await add({ id: 'med', gives: 'health', road: 'spine', at_m: 50, offset_m: 5, again: 30 })).pickup, { id: 'med', gives: 'health', at: [50, -5], again: 30 })
+  await add({ id: 'zap', gives: 'spell', item: 'spark', spell: { power: 50 }, at: [1, 2], waits: true })
+  assert.equal(docs.get('crofton/pickups.json').pickups.length, 2)
+  assert.equal((await add({ id: 'med', gives: 'breath', at: [3, 4] })).replaced, true)
+  assert.equal((await add({ id: 'med', remove: true })).pickups, 1)
+  await assert.rejects(add({ id: 'x', gives: 'gold', at: [0, 0] }), /gives is one of/)
+  await assert.rejects(add({ id: 'x', gives: 'spell', item: 'zap', at: [0, 0] }), /no spell/)
+  await assert.rejects(add({ id: 'x', gives: 'weapon', at: [0, 0] }), /which weapon/)
+  await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x', spells: ['zap'], at: [0, 0] }), /no spell/)
 })
 
 test('point_add and traffic_zone_add stamp the frame the bake serves, so the editor never has to guess', async () => {

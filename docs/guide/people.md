@@ -41,7 +41,8 @@ knocks them down.
 | skill | 0 to 1: how often they guard, dodge and pick their moment |
 | how many | a group, stood round the spot |
 | health, damage, top speed | blank is what the kind has |
-| in the hand | a weapon that changes their blows |
+| in the hand | a weapon: it changes their blows, or they shoot with it |
+| spells | what they cast in a fight ([the list](magic.md#spells-from-a-program)) |
 | says | one line each, said in turn to whoever comes close, when they *talk* |
 | shirt, trousers, skin, hair | a colour, or *any* |
 | only in level, waits for the program | when they are there |
@@ -94,4 +95,4 @@ fight can be tested without a world.
 [`apps/game/programs/scuffle.ts`](../../apps/game/programs/scuffle.ts) is a whole small game: somebody to
 talk to and three waves of trouble, on any map.
 
-Not there yet: shooting or throwing from the hand, magic, and things to pick up.
+Spells, things to shoot with and things to pick up: [Magic, weapons and pick-ups](magic.md).

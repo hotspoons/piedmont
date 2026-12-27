@@ -50,6 +50,8 @@ const ROOTS = [
   'game/session/objectives.ts',
   // people and fighting: `NpcSpec`, `NpcEvent`, `FightRules` and what `api.npcs` answers with
   'game/session/peopleapi.ts', 'game/npc/npcspecs.ts', 'game/npc/crowd.ts', 'game/npc/fight.ts',
+  // spells, weapons in the hand, things to pick up, and the map by rule
+  'game/session/powersapi.ts', 'game/session/places.ts', 'game/powers/spells.ts', 'game/powers/pickups.ts', 'game/powers/powers.ts',
 ]
 
 /** `@apex/program`, not `@apex/game/program`: the folder is an implementation detail. */

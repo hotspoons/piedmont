@@ -34,16 +34,18 @@ import type { StuntDoc } from '../stunt/stunts'
 import type { ZoneDoc } from './zones'
 import type { PointsDoc } from './points'
 import type { PeopleDoc } from '../npc/npcspecs'
+import type { PickupsDoc } from '../powers/pickups'
 
-export type WorldThingKind = 'traffic' | 'point' | 'person' | 'placement' | 'stunt' | 'race' | 'build' | 'sound' | 'library'
+export type WorldThingKind = 'traffic' | 'point' | 'person' | 'pickup' | 'placement' | 'stunt' | 'race' | 'build' | 'sound' | 'library'
 
 /** The order the groups are drawn in: the world's own layers, then what a program brings to it. */
-export const KIND_ORDER: WorldThingKind[] = ['traffic', 'point', 'person', 'placement', 'stunt', 'race', 'build', 'sound', 'library']
+export const KIND_ORDER: WorldThingKind[] = ['traffic', 'point', 'person', 'pickup', 'placement', 'stunt', 'race', 'build', 'sound', 'library']
 
 export const KIND_LABEL: Record<WorldThingKind, string> = {
   traffic: 'Traffic zones',
   point: 'Points',
   person: 'People',
+  pickup: 'Pick-ups',
   placement: 'Placed',
   stunt: 'Stunt fixtures',
   race: 'Races',
@@ -57,6 +59,7 @@ export const KIND_ABOUT: Record<WorldThingKind, string> = {
   traffic: "painted traffic zones (zones.json): an id is a trigger — on('enters', id) — and a density, api.traffic.set(id, …)",
   point: "named places (points.json): api.point(id) is where, in site metres; on('enters', id) is arriving there",
   person: "people the editor stood in the world (people.json): api.npcs.find(id) is who, api.npcs.tell(id, { does: … }) gives them something to do, api.npcs.on('out', …) hears of them",
+  pickup: "things lying about to be taken (pickups.json): api.pickups.on('taken', (e) => e.id) is the player taking one, api.pickups.get(id).there whether it is still there",
   placement: 'what the Place editor put down (placements.json): api.placed(id) is its entity, api.placedWith(tag) all with a tag',
   stunt: 'stunt fixtures (stunts.json): api.stunts.show(id, on), api.stunts.where(id)',
   race: 'race courses (courses.json): api.races.start(id), api.races.state()',
@@ -124,6 +127,7 @@ export interface WorldDocs {
   courses?: CourseDoc | null
   points?: PointsDoc | null
   people?: PeopleDoc | null
+  pickups?: PickupsDoc | null
   sounds?: SoundSlotInfo[] | null
   library?: Spawnable[] | null
   builds?: LevelBuild[] | null
@@ -237,6 +241,22 @@ export function worldThings(docs: WorldDocs): WorldThing[] {
       insert: p.waits
         ? [`api.after(5, () => {`, `  // ${say(name)}, five seconds in`, `  api.npcs.place(${q(p.id)})`, '})'].join('\n')
         : [`api.npcs.on('out', (e) => {`, `  // ${say(name)} has been knocked out`, `  if (e.id === ${q(p.id)}) api.award(100)`, '})'].join('\n'),
+    })
+  }
+
+  for (const p of docs.pickups?.pickups ?? []) {
+    if (!p?.id) continue
+    const what = [p.gives, p.item].filter(Boolean).join(' '), name = p.name || what
+    out.push({
+      id: p.id,
+      kind: 'pickup',
+      what: p.gives,
+      tags: [p.item, p.afoot ? 'on foot' : null, p.waits ? 'waits' : null, p.level ? `in ${p.level}` : null].filter(Boolean) as string[],
+      desc: `${name} · ${what}${p.again ? `, back after ${p.again} s` : ''}`,
+      detail: `${name} (${p.id}) gives ${what}. ${p.waits ? `Not there until api.pickups.place('${p.id}') lays it down. ` : ''}${p.again ? `Back ${p.again} s after it is taken. ` : 'Taken once. '}api.pickups.get('${p.id}') is where it is and whether it is there; api.pickups.remove('${p.id}') takes it away.`,
+      insert: p.waits
+        ? [`api.after(5, () => {`, `  // ${say(name)}, five seconds in`, `  api.pickups.place(${q(p.id)})`, '})'].join('\n')
+        : [`api.pickups.on('taken', (e) => {`, `  // ${say(name)} has been taken`, `  if (e.id === ${q(p.id)}) api.award(100)`, '})'].join('\n'),
     })
   }
 
