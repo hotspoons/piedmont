@@ -31,7 +31,7 @@ const NAMES = {
   's-spark': 'bolt-spell-cast', 's-flare': 'fire-spell-cast', 's-nova': 'explosion-rays', 's-gust': 'whirlwind', 's-tether': 'hook', 's-ward': 'magic-shield',
   's-haste': 'sprint', 's-mend': 'healing', 's-stag': 'stag-head', 's-other': 'rolling-energy',
   // what is in the hand
-  'w-fist': 'fist', 'w-pistol': 'pistol-gun', 'w-smg': 'uzi', 'w-rifle': 'mp5', 'w-shotgun': 'shotgun', 'w-crossbow': 'crossbow', 'w-bat': 'baseball-bat',
+  'w-fist': 'fist', 'w-pistol': 'pistol-gun', 'w-smg': 'uzi', 'w-rifle': 'mp5', 'w-shotgun': 'sawed-off-shotgun', 'w-crossbow': 'crossbow', 'w-bat': 'baseball-bat',
   'w-sword': 'broadsword', 'w-axe': 'battle-axe', 'w-rocket': 'rocket',
   // on the map
   'p-pin': 'position-marker', 'p-flag': 'checkered-flag', 'p-box': 'cardboard-box', 'p-crate': 'wooden-crate', 'p-home': 'house', 'p-lantern': 'lantern-flame', 'p-crown': 'crown',
