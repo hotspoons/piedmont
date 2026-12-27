@@ -252,9 +252,10 @@ function seaPlane(uniforms: WaterShared, look: WaterLook): THREE.Mesh {
   // Tessellated, NOT one quad. A single 60 km triangle spends its precision on interpolation: the
   // shared diagonal of the two triangles showed through as a hard edge with ripples on one side and
   // flat water on the other, because world position and view distance are interpolated across an
-  // enormous triangle. 64 segments makes the longest edge under a kilometre, which the varyings
-  // carry exactly — and gives a mesh fine enough to displace for real swell later.
-  const geo = new THREE.PlaneGeometry(1, 1, 64, 64)
+  // enormous triangle. 128 segments makes the longest edge under half a kilometre, which the varyings
+  // carry exactly, cuts the curve of the earth by a centimetre at most (a boat floats at the water's true
+  // height, and stood 3 cm over a sheet of 64) — and gives a mesh fine enough to displace for real swell later.
+  const geo = new THREE.PlaneGeometry(1, 1, 128, 128)
   geo.rotateX(-Math.PI / 2)
   const mat = waterMaterial(uniforms, look, 1.18)
   const mesh = new THREE.Mesh(geo, mat)
@@ -512,7 +513,6 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     const span = T.WATER_LEVEL_SPAN * 2
     if (sea.scale.x !== span) {
       sea.scale.set(span, 1, span)
-      // a segment is under a kilometre, so it cuts the curve by 2 cm at most
       const p = sea.geometry.getAttribute('position')
       for (let i = 0; i < p.count; i++) p.setY(i, fall(p.getX(i) * span, p.getZ(i) * span))
       p.needsUpdate = true

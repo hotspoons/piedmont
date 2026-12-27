@@ -102,7 +102,7 @@ describe('afloat', () => {
       const f = FIGURES[modeRow(id).figure](), v = new Vector3(), under = new Set<number>()
       f.root.updateMatrixWorld(true)
       let deep = 0
-      const skin = (f.root.children[0] as Group).children[0] as Mesh, p = (skin.geometry as BufferGeometry).attributes.position
+      const skin = ((f.root.children[0] as Group).children[0] as Group).children[0] as Mesh, p = (skin.geometry as BufferGeometry).attributes.position
       for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(skin.matrixWorld); deep = Math.min(deep, v.y); if (v.y < -0.06 && Math.abs(v.z) > m.beam * 0.2) under.add(Math.round(v.x * 4)) }
       expect(-deep).toBeCloseTo(m.draft, 1)
       expect((Math.max(...under) - Math.min(...under)) / 4).toBeGreaterThan(m.length * 0.38)
