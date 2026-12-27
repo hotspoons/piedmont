@@ -42,7 +42,7 @@
   "apps/game/src/game/move/transport.ts": "3672c4f9577e4580",
   "apps/game/src/game/move/gameinput.ts": "dea8ff857342d9b1",
   "apps/game/src/world/site.ts": "838f5e8ee4eb7286",
-  "apps/game/src/game/modes/motion.ts": "ef9cdf32463b9f62",
+  "apps/game/src/game/modes/motion.ts": "8e7f0ea8e6537034",
   "apps/game/src/game/session/gamesettings.ts": "58ec70dca43e6344",
   "apps/game/src/game/session/detail.ts": "b87c2fecffe9be4c"
  },

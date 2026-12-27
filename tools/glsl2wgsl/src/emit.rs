@@ -99,7 +99,9 @@ pub fn translate(vs: &str, fs: &str, points: bool) -> Result<String, String> {
         if used.contains("isinf(") { s += "bool gpu_isinf(float x) { return (floatBitsToUint(x) & 0x7fffffffu) == 0x7f800000u; }\nbvec3 gpu_isinf(vec3 v) { return bvec3(gpu_isinf(v.x), gpu_isinf(v.y), gpu_isinf(v.z)); }\nbvec4 gpu_isinf(vec4 v) { return bvec4(gpu_isinf(v.x), gpu_isinf(v.y), gpu_isinf(v.z), gpu_isinf(v.w)); }\n" }
         for (n, fields) in &structs {
             if block_structs.contains(n) || (own.iter().any(|x| x.0 == *n) && (used.contains(n) || used.contains(&format!("{n}(")) || body.contains(n))) {
-                let _ = writeln!(s, "struct {n} {{ {} }};", fields.iter().map(|v| decl(v) + ";").collect::<Vec<_>>().join(" "));
+                // std140 rounds a struct up to 16 bytes, naga's WGSL does not: an array of them was read from the wrong place after its first
+                let pad = if block_structs.contains(n) { let mut at = 0; for f in fields { if let Ok((z, _)) = place(f, &mut at, &structs) { at += z } } (at.next_multiple_of(16) - at) / 4 } else { 0 };
+                let _ = writeln!(s, "struct {n} {{ {}{} }};", fields.iter().map(|v| decl(v) + ";").collect::<Vec<_>>().join(" "), (0..pad).map(|k| format!(" float gpu_pad{k};")).collect::<String>());
             }
         }
         let _ = writeln!(s, "layout(std140, set = 0, binding = 0) uniform GpuBlock {{\n{block}}};");
@@ -199,4 +201,15 @@ pub unsafe extern "C" fn gpu_translate(v: *const u8, vn: usize, f: *const u8, fl
     out.extend_from_slice(r.as_bytes());
     out.shrink_to_fit();
     let p = out.as_mut_ptr(); std::mem::forget(out); p
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn structs_in_an_array_keep_std140s_stride() {
+        let v = "#version 300 es\nvoid main() { gl_Position = vec4(0.0); }";
+        let f = "#version 300 es\nprecision highp float;\nstruct S { float a; float b; float c; float d; vec2 e; };\nuniform S s[2];\nout vec4 o;\nvoid main() { o = vec4(s[0].a, s[1].a, s[1].e); }";
+        let j = super::translate(v, f, false).unwrap();
+        assert!(j.contains("gpu_pad1") && !j.contains("gpu_pad2"), "{j}");
+    }
 }

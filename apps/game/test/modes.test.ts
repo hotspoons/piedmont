@@ -317,3 +317,21 @@ describe('where a mode is put', () => {
     expect(s.at).toEqual({ x: 50, y: 0, z: 0 })
   })
 })
+
+describe('ground that arrives late', () => {
+  it('takes up with it whoever was set down on the coarse one', () => {
+    for (const id of ['walk', 'bicycle', 'horse'] as ModeId[]) {
+      let h = 0
+      const w = world({ ground: () => h }), s = placeMode(modeRow(id), { at: { ...origin }, yaw: 0, vel: origin }, w, () => false)
+      run(id, s, {}, 0.5, w)
+      h = 7.8
+      run(id, s, {}, 0.5, w)
+      expect(s.at.y, id).toBeCloseTo(7.8, 1)
+    }
+  })
+  it('a wall of earth is still a wall', () => {
+    const w = world({ ground: (_x, z) => (z < -3 ? 5 : 0) }), s = placeMode(modeRow('walk'), { at: { ...origin }, yaw: 0, vel: origin }, w, () => false)
+    run('walk', s, { fwd: 1 }, 4, w)
+    expect(s.at.y).toBeLessThan(1)
+  })
+})
