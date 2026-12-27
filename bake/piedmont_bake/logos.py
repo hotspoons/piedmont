@@ -503,7 +503,9 @@ LIGHT, DARK = (0.50, 0.49, 0.45), (0.012, 0.014, 0.016)
 #: what of a logo's own colour the sign reflects (white paint, not a lamp); logosigns.ts has the same
 ALBEDO = 0.62
 CELL_W, CELL_H, GUTTER = 384, 96, 8
-ATLAS_W, ATLAS_H = 2048, 2048
+ATLAS_W, ATLAS_H = 2048, 4096
+#: a map with more brands than the sheet holds gets them all a little smaller, and not some of them
+TALL = (CELL_H, 80, 64, 48)
 
 
 def _linear(c):
@@ -640,6 +642,17 @@ def prepare(im) -> dict | None:
     return {"px": px, "light": light, "dark": dark, "box": not clear, "back": [round(float(v), 4) for v in back]}
 
 
+def _shrunk(px, k: float):
+    import numpy as np
+    from PIL import Image
+
+    h, w = px.shape[:2]
+    size = max(4, round(w * k)), max(4, round(h * k))
+    # colour and cover apart: the colour already runs on under the clear part
+    rgb = np.asarray(Image.fromarray(px[..., :3].copy(), "RGB").resize(size, Image.LANCZOS))
+    return np.dstack([rgb, np.asarray(Image.fromarray(px[..., 3].copy(), "L").resize(size, Image.LANCZOS))])
+
+
 def pack(cells: list[dict]):
     """Shelves of logos on one RGBA sheet. Returns (sheet, [x, y, w, h] per cell or None if it did not fit)."""
     import numpy as np
@@ -712,7 +725,15 @@ def write(web: Path, by: dict[str, list[dict]], cl: Client) -> int:
         for f in FILES:
             (web / f).unlink(missing_ok=True)
         return 0
-    sheet, at = pack(cells)
+    for tall in TALL:
+        if tall < CELL_H:
+            cells = [{**c, "px": _shrunk(c["px"], tall / CELL_H)} for _, c in got.values()]
+        sheet, at = pack(cells)
+        if all(at):
+            break
+    while not all(at):  # past a few hundred brands the rarest go back to lettering
+        cells = cells[: len(cells) * 9 // 10]
+        sheet, at = pack(cells)
     img = Image.fromarray(sheet, "RGBA")
     buf = io.BytesIO()
     img.save(buf, "WEBP", quality=92, method=6, exact=True)
@@ -805,7 +826,7 @@ def bake(site_dir: Path, web: Path, cl: Client, scope: str | None = None, only: 
         got += had is None and rec is not None and rec["status"] == "ok"
     n = write(web, by, cl)
     print(f"  logos   {len(by)} brands: {n} with a logo; logo.dev: {cl.made - before[0]} requests, {cl.credits - before[1]} credits"
-          f"{f' ({got} new, the most allowed a map)' if most is not None and got >= most else ''}{f', {cl.balance} left' if cl.balance else ''}{f' (stopped: {cl.stopped})' if cl.stopped else ''}", flush=True)
+          f"{f' ({got} new, the most allowed a map)' if most is not None and got >= most else ''}{f', {cl.balance} left' if cl.balance else ''}{f' (stopped: {cl.stopped})' if cl.stopped and (cl.key or not free) else ''}", flush=True)
     return n
 
 

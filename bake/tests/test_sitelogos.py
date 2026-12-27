@@ -372,6 +372,19 @@ def test_what_logo_dev_was_paid_for_is_used_and_not_asked_again(world):
     assert not any("bobs" in u for u in web.log)
 
 
+def test_a_city_of_brands_all_get_their_place(tmp_path):
+    names = [f"b{i}.com" for i in range(1000)]
+    by = {d: [{"at": (0, 0), "name": d, "brand": d, "tags": {}}] for d in names}
+    one = L.prepare(L.cut_out(mark((400, 100))))
+    with mock.patch.object(L, "drawn", lambda by, cl: {d: ({"source": "website"}, one) for d in by}), mock.patch.object(L.ktx2, "encode_rgba", lambda *a: False), mock.patch.object(Image.Image, "save", lambda self, f, *a, **k: f.write(b"x")):
+        kept = L.write(tmp_path, dict(list(by.items())[:500]), None)
+        assert kept == 500
+        assert 500 < L.write(tmp_path, by, None) < 1000
+    doc = json.loads((tmp_path / "logos.json").read_text())
+    assert [x["id"] for x in doc["logos"]] == names[: len(doc["logos"])]
+    assert doc["size"][0] == L.ATLAS_W and doc["size"][1] <= L.ATLAS_H and doc["logos"][0]["at"][3] < L.CELL_H
+
+
 def test_the_setting_for_the_order():
     for said, order in ((None, ["website", "commons", "logo.dev"]), ("none", []), ("commons, website", ["commons", "website"]), ("logo.dev,x", ["logo.dev"])):
         with mock.patch.dict(S.os.environ, {} if said is None else {"PIEDMONT_LOGO_SOURCES": said}):
