@@ -38,10 +38,10 @@ const manifest = await page.evaluate(async (w) => (await fetch(`/sites/${w}/web/
 if (manifest === 404) { console.log(`\nSKIP: ${WORLD} has no baked site to place anything in`); await browser.close(); process.exit(0) }
 await page.waitForFunction(() => !!window.piedmont?.place, null, { timeout: 120000 })
 await page.waitForTimeout(2500)
-await page.evaluate(() => [...document.querySelectorAll('#se-rail button')].find((b) => /^place$/i.test(b.textContent.trim()))?.click())
+await page.evaluate(() => document.querySelector('#se-rail [data-value="place"]')?.click())
 await page.waitForTimeout(900)
-// the panel has two tabs now: picking what to place, and adjusting what is placed
-await page.evaluate(() => [...document.querySelectorAll('#se-inspector .place-tab')].find((b) => /Assets/.test(b.textContent))?.click())
+// Add is the tab with the models in it
+await page.evaluate(() => [...document.querySelectorAll('#se-inspector .tab')].find((b) => /^Add/.test(b.textContent.trim()))?.click())
 await page.waitForTimeout(500)
 
 /* ---- the palette, and a search for a long one ---- */

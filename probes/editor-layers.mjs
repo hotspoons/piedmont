@@ -22,6 +22,8 @@ const p = await b.newPage({ viewport: { width: 1400, height: 900 } })
 const errors = []
 p.on('pageerror', (e) => { errors.push(e.message); console.log('PAGEERROR', e.message.slice(0, 300)) })
 let bad = 0
+// the words on the notice's button (store/frameguard.ts)
+const MOVE = 'Line them up'
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) bad++ }
 const t0 = Date.now()
 
@@ -90,7 +92,7 @@ const ranked = await p.evaluate((pt) => window.piedmont.layers.hitsAt({ x: pt[0]
 console.log('under the pointer, in order', JSON.stringify(ranked))
 const jumped = await p.evaluate((pt) => {
   window.piedmont.click({ x: pt[0], y: pt[1] })
-  return { mode: window.piedmont.mode(), selected: window.piedmont.traffic.selected, row: document.querySelector('#inspector .item.sel .nm, .item.sel .nm')?.textContent ?? null }
+  return { mode: window.piedmont.mode(), selected: window.piedmont.traffic.selected, row: document.querySelector('.thing.sel .nm')?.textContent ?? null }
 }, at0)
 console.log('clicked', JSON.stringify(jumped))
 check(jumped.mode === 'traffic', `clicking a zone from Structures switches to Traffic (${jumped.mode})`)
@@ -148,7 +150,7 @@ console.log('off-frame copy', JSON.stringify({ reloaded, ...off }))
 // the editor's own eight-second look may have got there first; what matters is what it now holds
 check(off.first[0] === offDoc.zones[0].polygon[0][0] && off.first[1] === offDoc.zones[0].polygon[0][1], `a zones.json changed on disk is reloaded into the editor (${reloaded.join(', ') || 'by the timer'})`)
 check(off.state === 'old' && !!off.text, `the off-frame copy is caught: ${off.text}`)
-check(off.button === 'Move them into this frame', 'with a one-click move')
+check(off.button === MOVE, 'with a one-click move')
 await p.screenshot({ path: `${OUT}/layers-${SLUG}-offframe.png` })
 await p.unroute(`**/sites/${SLUG}/zones.json`)
 const moved = await p.evaluate(() => {

@@ -24,10 +24,10 @@ await p.goto(`${EDITOR}#${SLUG}`, { waitUntil: 'domcontentloaded', timeout: 1200
 await p.waitForFunction(() => !!window.piedmont?.site, null, { timeout: 180000 })
 await p.waitForTimeout(6000)
 
-await p.keyboard.press('6')
+await p.keyboard.press('5')
 await p.waitForTimeout(1500)
 check(await p.evaluate(() => !!window.piedmont.stunts), 'the stunts mode is mounted')
-check(await p.evaluate(() => [...document.querySelectorAll('.chip')].some((c) => c.textContent === 'Loop')), 'the palette offers a Loop')
+check(await p.evaluate(() => [...document.querySelectorAll('.chip')].some((c) => c.dataset.id === 'loop')), 'the palette offers a Loop')
 
 // arm the loop and click a point ON the road, the way a person does
 const placed = await p.evaluate(() => {
@@ -257,12 +257,12 @@ await p.evaluate(() => {
  */
 const buttons = await p.evaluate(() =>
   [...document.querySelectorAll('.inspector-body button')].map((b) => b.textContent.trim()))
-check(buttons.includes('remove'), `there is a way to remove one (${buttons.join(', ')})`)
-check(buttons.includes('turn it round'), 'and a one-click fix for a backwards fixture')
+check(buttons.includes('Remove'), `there is a way to remove one (${buttons.join(', ')})`)
+check(buttons.includes('Turn round'), 'and a one-click fix for a backwards fixture')
 
 const turned = await p.evaluate(() => {
   const before = window.piedmont.stunts.doc.fixtures[0].yaw_deg
-  ;[...document.querySelectorAll('.inspector-body button')].find((b) => b.textContent.trim() === 'turn it round').click()
+  ;[...document.querySelectorAll('.inspector-body button')].find((b) => b.textContent.trim() === 'Turn round').click()
   return { before, after: window.piedmont.stunts.doc.fixtures[0].yaw_deg }
 })
 // normalise the turn into 0…360 and compare with 180. The first version subtracted 180 twice and
@@ -277,7 +277,7 @@ const savedBackwards = await p.evaluate(() => window.piedmont.stunts.save().then
 check(savedBackwards === 'ok', `a fixture facing the wrong way still saves (${savedBackwards})`)
 
 const removed = await p.evaluate(() => {
-  ;[...document.querySelectorAll('.inspector-body button')].find((b) => b.textContent.trim() === 'remove')?.click()
+  ;[...document.querySelectorAll('.inspector-body button')].find((b) => b.textContent.trim() === 'Remove')?.click()
   // THE FIXTURE'S OWN MESHES, not everything in the group: the gizmo's helper lives there too and
   // counting it reports a removed fixture as still in the world
   let meshes = 0

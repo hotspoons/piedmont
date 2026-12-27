@@ -47,8 +47,8 @@ const panel = () => p.evaluate(() => {
     hash: location.hash,
     tabs: [...body.querySelectorAll('.tab-strip .tab')].map((t) => t.textContent + (t.classList.contains('on') ? '*' : '')),
     tabLooksLikeTab: (() => { const t = body.querySelector('.tab-strip .tab'); if (!t) return false; const c = getComputedStyle(t); return c.borderTopWidth === '0px' && c.backgroundColor === 'rgba(0, 0, 0, 0)' })(),
-    listH: list ? list.getBoundingClientRect().height : null, items: list ? list.querySelectorAll('.item').length : 0,
-    sel: body.querySelector('.item.sel')?.textContent ?? null, detail: !!body.querySelector('.detail'),
+    listH: list ? list.getBoundingClientRect().height : null, items: list ? list.querySelectorAll('.thing').length : 0,
+    sel: body.querySelector('.thing.sel')?.textContent ?? null, detail: !!body.querySelector('.detail'),
     chips: body.querySelectorAll('.palette .chip[draggable=true]').length,
   }
 })
@@ -58,7 +58,7 @@ const panel = () => p.evaluate(() => {
 for (const [key, m] of [['1', 'areas'], ['3', 'structures'], ['4', 'traffic'], ['5', 'stunts'], ['6', 'points'], ['2', 'place']]) {
   await p.keyboard.press(key); await p.waitForTimeout(400)
   const s = await panel()
-  // Place has a Grow tab; Points has Kinds, Points and the race Courses
+  // Objects has a Grow tab; Points has Races
   const want = m === 'place' || m === 'points' ? 3 : 2
   check(s.tabs.length === want && s.chips > 0, `${m}: ${want === 3 ? 'three' : 'two'} tabs (${s.tabs.join(' | ')}) and ${s.chips} draggable chips`)
   if (m === 'stunts') check(s.tabLooksLikeTab, 'the tabs are styled as the shell’s tabs, not as grey buttons')
@@ -79,7 +79,7 @@ for (const [m, id, along] of drops) {
   }, m)
   const modeOf = m === 'races' ? 'points' : m
   check(s.hash.endsWith(`:${modeOf}`) && n >= 1, `dropping a ${id} from the ${m} palette placed it (${n} in the document, editor in ${s.hash.split(':')[1]})`)
-  check(s.tabs.some((t, i) => i > 0 && t.endsWith('*') && !/^(Kinds|Courses)/.test(t)) && s.listH > 40 && s.items >= 1, `…and the panel shows the placed tab with the list still there (${s.listH | 0} px, ${s.items} rows, ${s.sel ? 'one selected' : 'none selected'})`)
+  check(s.tabs.some((t, i) => i > 0 && t.endsWith('*') && !/^(Add|Races)/.test(t)) && s.listH > 40 && s.items >= 1, `…and the panel shows the placed tab with the list still there (${s.listH | 0} px, ${s.items} rows, ${s.sel ? 'one selected' : 'none selected'})`)
 }
 // the traffic strip hugs the road: the zone reads on the centreline it was dropped on
 const strip = await p.evaluate(() => {
@@ -114,7 +114,7 @@ const gatePx = await p.evaluate(() => {
 await p.mouse.click(gatePx.x, gatePx.y); await p.waitForTimeout(500)
 const afterGate = await panel()
 const gateSel = await p.evaluate(() => window.piedmont.races.selectedGate)
-check(afterGate.hash.endsWith(':points') && gateSel === gatePx.id && afterGate.tabs.find((t) => /^Races/.test(t))?.endsWith('*'), `clicking a gate from place mode opens the Courses tab of Points on it (${afterGate.hash.split(':')[1]}, gate ${gateSel}, tabs ${afterGate.tabs.join(' | ')})`)
+check(afterGate.hash.endsWith(':points') && gateSel === gatePx.id && afterGate.tabs.find((t) => /^Races/.test(t))?.endsWith('*'), `clicking a gate from place mode opens the Races tab of Points on it (${afterGate.hash.split(':')[1]}, gate ${gateSel}, tabs ${afterGate.tabs.join(' | ')})`)
 // and with a piece ARMED, a click is a placement, never a selection of something else
 await p.keyboard.press('5'); await p.waitForTimeout(300)
 await p.evaluate(() => window.piedmont.stunts.arm('hump'))

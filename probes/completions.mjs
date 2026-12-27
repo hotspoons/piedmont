@@ -19,9 +19,10 @@
 //
 //   node probes/completions.mjs
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-const API = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
+const API = EDITOR
 const LIB = 'zzprobe/helpers.ts'
 const MAIN = 'zzprobe-main.ts'
 

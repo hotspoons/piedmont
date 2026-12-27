@@ -13,6 +13,24 @@ references are to that tree and will drift.
 
 ---
 
+### What has changed since the survey (2026-12)
+
+Read this first; it makes phases 1 and 2 smaller.
+
+- **Every route is listed in one place.** `mcproutes.mjs` names each route of both services with its MCP
+  tool, or why it has none, and the server answers 404 to a route that is not in it. A test holds the list
+  against the code. The role each route needs (section 6, `authz.mjs`) is one more column there, and the
+  "new route without an entry" test already exists.
+- **Tools go through the routes.** Every tool that changes something calls its route over loopback, and
+  destructive ones need `confirm`. So a check on the route covers the tool, once `apiFetch` carries who is
+  asking (3.4).
+- **Closed:** the MCP token is not given out without itself, no other origin is let in by default, git
+  leaves out every credential file, and a place id cannot leave its folder.
+- **Still open, and the reason for this plan:** the rest of the API has no login. Whoever reaches the
+  service can change, bake, publish and delete. Until phase 1 it must sit behind something that does ask.
+- **The interface is ready for it:** Settings has pages, so Users, Tokens and Audit are new pages there,
+  and the top bar has room for the user menu beside the gear.
+
 ## 1. Where we start from
 
 **There is no user anywhere.** The editor (`services/worldeditor/server.mjs`) is one Node process

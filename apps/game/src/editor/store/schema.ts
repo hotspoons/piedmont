@@ -155,9 +155,9 @@ export interface Structures {
 }
 
 export const STRUCTURE_KINDS: { kind: StructureKind; label: string; note: string }[] = [
-  { kind: 'bridge_over', label: 'bridge over', note: 'a catalog bridge spans the road at the middle of the interval; the interval length is the bridge depth along the road' },
-  { kind: 'flatten', label: 'flatten', note: 'the road grade between the two ends becomes a straight line — for lidar noise under a bridge or a junk-classified flight' },
-  { kind: 'suppress', label: 'suppress', note: 'structures the profile detected inside the interval are ignored — for a canopy or a gantry that read as a bridge' },
+  { kind: 'bridge_over', label: 'Bridge over the road', note: 'A bridge you drive under.' },
+  { kind: 'flatten', label: 'Smooth the road', note: 'One even slope between two points, where the measured road has a bump that is not there.' },
+  { kind: 'suppress', label: 'Remove a false bridge', note: 'Where a tree or a sign was taken for a bridge.' },
 ]
 
 export const NEUTRAL: Adjust = {
@@ -187,41 +187,46 @@ export const SPECIES = ['oak', 'ash', 'aspen', 'pine']
  * The dropdown vocabularies, and who consumes each one. A `null` selection always means "as the
  * bake inferred it", which is why every one of these is optional rather than defaulted.
  */
-export const PICKERS: { key: keyof Adjust; label: string; options: string[]; note: string }[] = [
-  { key: 'surface_class', label: 'surface', options: SURFACE_CLASSES, note: 'overrides the measured pavement class — freshly paved is asphalt_new' },
-  { key: 'markings', label: 'markings', options: ['none', 'class', 'full'], note: 'how much paint: none, the centre line only, or centre + edge + lane lines. Site default is the ROAD_MARKINGS knob' },
-  { key: 'centre_line', label: 'centre line', options: ['dashed', 'solid', 'solid_left', 'solid_right'], note: 'where overtaking is allowed. No baked site has an OSM `overtaking` tag, so this cannot come from the data' },
-  { key: 'species', label: 'species', options: SPECIES, note: 'which tree the near field grows here' },
-  { key: 'cover', label: 'ground cover', options: ['crop', 'pasture', 'orchard', 'scrub', 'bare'], note: 'what grows inside the polygon where it is not roadside verge' },
-  { key: 'crop', label: 'crop', options: ['corn', 'soy', 'wheat', 'hay', 'fallow'], note: 'only read when ground cover is crop' },
+export const PICKERS: { key: keyof Adjust; group: AdjustGroup; label: string; options: { value: string; label: string }[]; note: string }[] = [
+  { key: 'species', group: 'trees', label: 'Kind of tree', options: SPECIES.map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) })), note: 'The trees close to you. As measured picks them by height.' },
+  { key: 'cover', group: 'ground', label: 'What grows here', options: [{ value: 'crop', label: 'A crop, in rows' }, { value: 'pasture', label: 'Pasture' }, { value: 'orchard', label: 'Orchard' }, { value: 'scrub', label: 'Scrub' }, { value: 'bare', label: 'Bare ground' }], note: 'Away from the mown edge of the road.' },
+  { key: 'crop', group: 'ground', label: 'Crop', options: [{ value: 'corn', label: 'Corn' }, { value: 'soy', label: 'Soy' }, { value: 'wheat', label: 'Wheat' }, { value: 'hay', label: 'Hay' }, { value: 'fallow', label: 'Fallow, nothing sown' }], note: '' },
+  { key: 'surface_class', group: 'road', label: 'Road surface', options: [{ value: 'asphalt_new', label: 'New asphalt' }, { value: 'asphalt_aged', label: 'Old asphalt' }, { value: 'asphalt_patched', label: 'Patched asphalt' }, { value: 'chipseal', label: 'Chip seal' }, { value: 'concrete', label: 'Concrete' }, { value: 'shoulder_gravel', label: 'Gravel' }], note: 'For the road where it crosses this area.' },
+  { key: 'markings', group: 'road', label: 'Painted lines', options: [{ value: 'none', label: 'No lines' }, { value: 'class', label: 'Centre line only' }, { value: 'full', label: 'Centre, edges and lanes' }], note: '' },
+  { key: 'centre_line', group: 'road', label: 'Centre line', options: [{ value: 'dashed', label: 'Dashed: overtake either way' }, { value: 'solid', label: 'Solid: no overtaking' }, { value: 'solid_left', label: 'Solid on the left' }, { value: 'solid_right', label: 'Solid on the right' }], note: '' },
 ]
 
 /** Shown only when `cover === 'crop'`: the rows themselves. */
 export const CROP_FIELDS: { key: keyof Adjust; label: string; step: number; note: string }[] = [
-  { key: 'row_heading_deg', label: 'row heading°', step: 1, note: 'compass bearing the rows run along; defaults to the road at this polygon when you pick a crop' },
-  { key: 'row_spacing_m', label: 'row spacing m', step: 0.02, note: 'gap between rows; 0.76 m is a US corn row' },
+  { key: 'row_heading_deg', label: 'Rows run towards (°)', step: 1, note: '0 is north, 90 is east. Picking a crop sets it along the road.' },
+  { key: 'row_spacing_m', label: 'Between rows (m)', step: 0.02, note: '0.76 m is a row of corn in the US.' },
 ]
+
+export type AdjustGroup = 'trees' | 'grass' | 'ground' | 'road'
 
 export interface SliderDef {
   key: keyof Adjust
+  group: AdjustGroup
   label: string
   min: number
   max: number
   step: number
-  /** What the viewer actually does with it — shown on hover, because two of these have limits. */
+  unit?: string
+  percent?: boolean
+  /** What the game does with it, on hover: two of these have limits. */
   note: string
 }
 
 /** One slider each, in panel order. */
 export const SLIDERS: SliderDef[] = [
-  { key: 'canopy_scale', label: 'canopy ×', min: 0.2, max: 3, step: 0.05, note: 'multiplies the measured canopy height; the tree list is rebuilt from it' },
-  { key: 'canopy_offset_m', label: 'canopy +m', min: -10, max: 20, step: 0.5, note: 'added to the measured canopy height, after the scale' },
   // Thinning only. The viewer picks trees out of canopy cells, so there is nothing to add trees
   // from above 1 — a density of 2 would need cells the lidar never measured.
-  { key: 'tree_density', label: 'trees ×', min: 0, max: 1, step: 0.05, note: 'thins the trees by a stable position hash. Thinning only: above 1 there are no canopy cells to grow from' },
-  { key: 'grass_height', label: 'grass height ×', min: 0, max: 3, step: 0.05, note: 'scales the blade height in the grass ring' },
-  { key: 'grass_density', label: 'grass density ×', min: 0, max: 3, step: 0.05, note: 'scales how many blades the grass ring puts down' },
-  { key: 'ground_offset_m', label: 'ground +m', min: -10, max: 10, step: 0.25, note: 'raises or lowers the road-band strip off the pavement; it fades in from the pavement edge so the road itself never moves' },
+  { key: 'tree_density', group: 'trees', label: 'How many trees', min: 0, max: 1, step: 0.05, percent: true, note: 'Takes trees away. 100% is every tree that was measured, and there are no more than that' },
+  { key: 'canopy_scale', group: 'trees', label: 'Tree height', min: 0.2, max: 3, step: 0.05, unit: '×', note: 'Times the height that was measured' },
+  { key: 'canopy_offset_m', group: 'trees', label: 'Taller by', min: -10, max: 20, step: 0.5, unit: 'm', note: 'Added after the height above' },
+  { key: 'grass_density', group: 'grass', label: 'How thick', min: 0, max: 3, step: 0.05, unit: '×', note: 'How many blades of grass' },
+  { key: 'grass_height', group: 'grass', label: 'How tall', min: 0, max: 3, step: 0.05, unit: '×', note: 'How long the blades are' },
+  { key: 'ground_offset_m', group: 'ground', label: 'Raise the ground', min: -10, max: 10, step: 0.25, unit: 'm', note: 'Beside the road. It fades in from the edge, so the road itself never moves' },
 ]
 
 // `location` guarded: the pure parts of this module (the frame check) are unit-tested under node
@@ -229,7 +234,7 @@ const base = param('data') ?? ''
 /** Saving writes through the dev middleware; a remote ?data= bucket is read-only. */
 export const CAN_SAVE = base === ''
 
-async function load<T>(path: string, empty: T): Promise<T> {
+export async function loadDoc<T>(path: string, empty: T): Promise<T> {
   const r = await fetch(`${base}${path}`, { cache: 'no-cache' })
   if (r.status === 404) return empty // never authored yet — that is not an error
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`)
@@ -259,14 +264,14 @@ async function save(path: string, body: unknown): Promise<number> {
  * The viewer reads `adjust` as a Partial and does not care either way.
  */
 export async function loadAdjustments(slug: string): Promise<Adjustments> {
-  const doc = await load<Adjustments>(`/sites/${slug}/adjustments.json`, { version: 1, areas: [] })
+  const doc = await loadDoc<Adjustments>(`/sites/${slug}/adjustments.json`, { version: 1, areas: [] })
   for (const a of doc.areas) a.adjust = { ...NEUTRAL, ...a.adjust }
   return doc
 }
 export const saveAdjustments = (slug: string, doc: Adjustments) => save(`/sites/${slug}/adjustments.json`, doc)
-export const loadPlacements = (slug: string) => load<Placements>(`/sites/${slug}/placements.json`, { version: 1, items: [] })
+export const loadPlacements = (slug: string) => loadDoc<Placements>(`/sites/${slug}/placements.json`, { version: 1, items: [] })
 export const savePlacements = (slug: string, doc: Placements) => save(`/sites/${slug}/placements.json`, doc)
-export const loadStructures = (slug: string) => load<Structures>(`/sites/${slug}/structures.json`, { version: 1, items: [] })
+export const loadStructures = (slug: string) => loadDoc<Structures>(`/sites/${slug}/structures.json`, { version: 1, items: [] })
 export const saveStructures = (slug: string, doc: Structures) => save(`/sites/${slug}/structures.json`, doc)
 
 /** Lowest free `a-NN` / `p-NN` / `st-NN`, so hand-drawn ids never collide with the generated ones. */

@@ -126,7 +126,7 @@ what was expected and what the tool does take.
 | `osm_roads`, `osm_status`, `osm_servers`, `osm_region`, `osm_build`, `osm_cache_clean` | the roads in a box before there is a bake; which map server answers and how old its data is; add the data of a drawn area; forget empty answers |
 | `osm_coverage`, `osm_regions`, `osm_import` | which Overpass instance holds which Geofabrik regions and which one each world reads; the Geofabrik catalogue; add a region to a running instance, as a run (services/overpass/README.md) |
 | `splat_*` | gaussian training: plan, gpus, runs, start, delete, and the manifest a run *would* submit |
-| `capture_*` | the video a splat is trained from: create, start and finish an upload, delete a chapter |
+| `capture_*` | the video a splat is trained from: create, start and finish an upload, delete a chapter or the whole capture |
 | `place_*` | search the earth, and the saved place index |
 | `editor_config`, `editor_ready`, `editor_version` | what is configured, what is answering, and WHICH BUILD — a program that typechecks against one editor can fail in another |
 | `program_api` | the program API's declarations (`@apex/program` and the other importable modules) — read before writing a program; nothing else says what `api` can do |

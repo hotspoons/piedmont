@@ -7,13 +7,13 @@
 import * as THREE from 'three'
 import type { Site } from '../../world/scene'
 import { WEAPON_PRESETS } from '../../game/combat/weaponpresets'
-import { PICKUP_GIVES, PICKUP_GIVES_IDS, loadPickups, savePickups, validatePickups, type PickupGives, type PickupsDoc, type PlacedPickup } from '../../game/powers/pickups'
+import { PICKUP_GIVES, PICKUP_GIVES_IDS, savePickups, validatePickups, type PickupGives, type PickupsDoc, type PlacedPickup } from '../../game/powers/pickups'
 import { SPELLS, resolveSpell, type Spell } from '../../game/powers/spells'
 import type { FrameVerdict } from '../store/framecheck'
 import { frameNotice, guardFrame } from '../store/frameguard'
-import { frameOf, nextId } from '../store/schema'
+import { frameOf, loadDoc, nextId } from '../store/schema'
 import { circle } from './pointmode'
-import { dragChip, el, paneTabs } from './ui'
+import { bodyOf, button, css, doing, dragChip, el, group, nameField, nothingYet, numberField, pair, paneTabs, select, textField, thingActions, thingList, toggle } from './ui'
 
 type HeightAt = (x: number, y: number) => number
 
@@ -23,8 +23,8 @@ const COLOUR: Record<PickupGives, number> = { health: 0xff6f61, breath: 0x7fb8ff
 const FIRST: Record<PickupGives, Partial<PlacedPickup>> = { health: { again: 30 }, breath: { again: 20 }, weapon: { item: 'crowbar' }, spell: { item: 'spark' }, token: { beam: true } }
 /** the numbers of a spell worth changing in one world */
 const KNOBS: { id: keyof Spell; label: string; step: number }[] = [
-  { id: 'power', label: 'harm, or how much', step: 1 }, { id: 'range', label: 'reach (m)', step: 1 }, { id: 'radius', label: 'width (m)', step: 0.5 }, { id: 'force', label: 'shove (m/s)', step: 1 },
-  { id: 'cost', label: 'breath it takes', step: 1 }, { id: 'cool', label: 'seconds between', step: 0.1 }, { id: 'lasts', label: 'lasts (s)', step: 1 },
+  { id: 'power', label: 'Harm, or how much', step: 1 }, { id: 'range', label: 'Reach (m)', step: 1 }, { id: 'radius', label: 'Width (m)', step: 0.5 }, { id: 'force', label: 'Shove (m/s)', step: 1 },
+  { id: 'cost', label: 'Breath it takes', step: 1 }, { id: 'cool', label: 'Seconds between', step: 0.1 }, { id: 'lasts', label: 'Lasts (s)', step: 1 },
 ]
 
 export class PickupMode {
@@ -53,10 +53,19 @@ export class PickupMode {
     this.slug = slug
     this.h = h
     this.site = site
-    this.doc = await loadPickups(slug)
-    this.frame = site ? guardFrame(this.doc, site, { polygons: [], points: this.doc.pickups.map((p) => ({ id: p.id, at: p.at })) }, 'pickups') : null
-    this.dirty = false
+    this.doc = { version: 1, pickups: [] } // never the last world's, whatever happens to the read
     this.selected = null
+    // not the game's own loader, which reads a broken file as an empty one: saving that would lose it
+    const doc = await loadDoc<PickupsDoc>(`/sites/${slug}/pickups.json`, { version: 1, pickups: [] })
+    this.restore({ ...doc, version: 1, pickups: Array.isArray(doc.pickups) ? doc.pickups : [] })
+    this.dirty = false
+  }
+
+  /** Show this document instead: what was read, or a step undone. */
+  restore(doc: PickupsDoc) {
+    this.doc = doc
+    this.frame = this.site ? guardFrame(doc, this.site, { polygons: [], points: doc.pickups.map((p) => ({ id: p.id, at: p.at })) }, 'pickups') : null
+    if (!doc.pickups.some((p) => p.id === this.selected)) this.selected = null
     this.arming = null
     this.rebuild()
   }
@@ -174,6 +183,7 @@ export class PickupMode {
   key(e: KeyboardEvent): boolean {
     if (e.key === 'Escape' && this.arming) { this.arm(null); return true }
     const p = this.by(this.selected)
+    if (p && e.key === 'Escape') { this.select(null); return true }
     if (!p || (e.key !== 'Delete' && e.key !== 'Backspace')) return false
     this.remove(p.id)
     return true
@@ -197,128 +207,111 @@ export class PickupMode {
   async save(): Promise<string> {
     const problems = validatePickups(this.doc)
     if (problems.length) throw new Error(problems.join('; '))
-    const bytes = await savePickups(this.slug, this.doc)
+    await savePickups(this.slug, this.doc)
     this.dirty = false
     this.onChange()
     const n = this.doc.pickups.length
-    return `saved ${n} pick-up${n === 1 ? '' : 's'} (${bytes} bytes) to ${this.slug}/pickups.json`
+    return `${n} pick-up${n === 1 ? '' : 's'}`
   }
 
   panel(root: HTMLElement, go: (p: PlacedPickup) => void) {
     root.replaceChildren()
-    paneTabs(root, [{ id: 'kinds', label: 'Kinds' }, { id: 'list', label: `Placed (${this.doc.pickups.length})` }], this.panelTab, (id) => {
+    const notice = frameNotice(this.frame, () => this.moveIntoFrame())
+    if (notice) root.append(notice)
+    if (this.arming) root.append(doing(`Click the ground to lay ${THING[this.arming]} there.`, button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.arm(null) })))
+    paneTabs(root, [{ id: 'kinds', label: 'Add' }, { id: 'list', label: `Pick-ups (${this.doc.pickups.length})` }], this.panelTab, (id) => {
       this.panelTab = id as 'kinds' | 'list'
       this.onChange(true)
     })
-    if (this.panelTab === 'kinds') {
-      root.append(el('h2', '', this.arming ? `click the ground to lay a ${LABEL[this.arming].toLowerCase()} there` : 'drag one in, or pick it and click the ground'))
-      const pal = el('div', 'palette')
-      for (const k of PICKUP_GIVES_IDS) pal.append(dragChip({ mode: 'pickups', id: k, label: LABEL[k], note: PICKUP_GIVES[k], on: this.arming === k, onClick: () => this.arm(this.arming === k ? null : k) }))
-      root.append(pal, el('p', 'dim', "Taken by going there, on foot or in anything. A program hears of it: api.pickups.on('taken', …)."))
-      return
+    if (this.panelTab === 'kinds') return this.kindsTab(root)
+    if (!this.doc.pickups.length) {
+      return void root.append(nothingYet({ icon: 'sparkles', title: 'Nothing to pick up yet', text: 'Health, a weapon, a spell, or a token a program counts.', add: 'Add one', onAdd: () => { this.panelTab = 'kinds'; this.onChange() } }))
     }
-    const notice = frameNotice('pickups.json', this.frame, () => this.moveIntoFrame())
-    if (notice) root.append(notice)
-    if (!this.doc.pickups.length) { root.append(el('p', 'dim', 'nothing placed yet')); return }
-    const list = el('div', 'list')
-    for (const p of this.doc.pickups) {
-      const row = el('div', `list-row${this.selected === p.id ? ' on' : ''}`)
-      const btn = el('button', 'list-main')
-      btn.append(el('span', 'nm', named(p)), el('span', 'mono', `${p.id} · ${p.gives}${p.item ? ` · ${p.item}` : ''}`))
-      btn.onclick = () => { this.select(p.id); go(p) }
-      row.append(btn)
-      list.append(row)
-      if (this.selected === p.id) list.append(this.detail(p))
-    }
-    root.append(list)
+    root.append(thingList({
+      items: this.doc.pickups.map((p) => ({ id: p.id, name: named(p), sub: `${LABEL[p.gives]}${p.again ? ` · back after ${p.again} s` : ' · taken once'}`, colour: p.colour ?? css(COLOUR[p.gives]) })),
+      selected: this.selected,
+      noun: 'pick-ups',
+      onPick: (id) => this.select(id),
+      onGo: (id) => { const p = this.by(id); if (p) go(p) },
+      detail: (id) => this.detail(this.by(id)!),
+    }))
+  }
+
+  private kindsTab(root: HTMLElement) {
+    root.append(el('p', 'panel-hint', 'Things to be taken by going there, on foot or in anything. Drag one onto the ground, or click it and then the ground.'))
+    const pal = el('div', 'palette one')
+    for (const k of PICKUP_GIVES_IDS) pal.append(dragChip({ mode: 'pickups', id: k, label: LABEL[k], note: PICKUP_GIVES[k], on: this.arming === k, onClick: () => this.arm(this.arming === k ? null : k) }))
+    root.append(pal)
   }
 
   private detail(p: PlacedPickup): HTMLElement {
     const det = el('div', 'detail')
-    const field = (label: string, input: HTMLElement) => { const w = el('label', 'field text'); w.append(el('span', 'field-label', label), input); det.append(w) }
-    const text = (label: string, value: string, hint: string, set: (v: string) => void) => {
-      const i = el('input', 'input wide') as HTMLInputElement
-      i.value = value
-      i.placeholder = hint
-      i.onchange = () => { set(i.value.trim()); this.changed() }
-      field(label, i)
+    // one place for "absent means the usual": a blank box or a switch put back removes the key
+    const put = <K extends keyof PlacedPickup>(k: K, v: PlacedPickup[K] | null | undefined, structural = false) => {
+      if (v === null || v === undefined || v === '') delete p[k]
+      else p[k] = v
+      this.changed(structural)
     }
-    const pick = <T extends string>(label: string, value: T, options: readonly (readonly [T, string, string?])[], set: (v: T) => void) => {
-      const s = el('select', 'input') as HTMLSelectElement
-      for (const [v, name, note] of options) s.append(Object.assign(document.createElement('option'), { value: v, textContent: name, title: note ?? '' }))
-      s.value = value
-      s.onchange = () => { set(s.value as T); this.changed() }
-      field(label, s)
-    }
-    /** blank is what it is unless somebody says; the placeholder says what that is */
-    const num = (label: string, value: number | null | undefined, hint: string | number, step: number, set: (v: number | null) => void) => {
-      const i = el('input', 'input') as HTMLInputElement
-      i.type = 'number'
-      i.step = String(step)
-      i.placeholder = String(hint)
-      i.value = value === null || value === undefined ? '' : String(value)
-      i.onchange = () => { const v = i.value.trim() === '' ? null : Number(i.value); set(v !== null && Number.isFinite(v) ? v : null); this.changed() }
-      field(label, i)
-    }
-    const tick = (label: string, k: 'afoot' | 'beam' | 'waits') => {
-      const i = el('input', '') as HTMLInputElement
-      i.type = 'checkbox'
-      i.checked = !!p[k]
-      i.onchange = () => { if (i.checked) p[k] = true; else delete p[k]; this.changed() }
-      field(label, i)
-    }
-    const maybe = (k: 'amount' | 'again' | 'reach' | 'z') => (v: number | null) => { if (v === null) delete p[k]; else p[k] = v }
+    const num = (k: 'amount' | 'again' | 'reach', label: string, blank: string, step: number, note?: string) =>
+      numberField({ label, value: p[k], step, min: 0, blank, note, onSet: (v) => put(k, v) })
 
-    text('name', p.name ?? '', 'said as it is taken', (v) => { if (v) p.name = v; else delete p.name })
-    pick('gives', p.gives, PICKUP_GIVES_IDS.map((k) => [k, LABEL[k], PICKUP_GIVES[k]] as const), (v) => { p.gives = v; delete p.item; delete p.spell; delete p.amount; if (FIRST[v].item) p.item = FIRST[v].item })
-    det.append(el('p', 'dim', PICKUP_GIVES[p.gives]))
+    det.append(
+      nameField(p.name ?? '', (v) => { if (v.trim()) p.name = v.trim(); else delete p.name; this.dirty = true; this.onChange(false) }),
+      select<PickupGives>({ label: 'Gives', value: p.gives, options: PICKUP_GIVES_IDS.map((k) => ({ value: k, label: LABEL[k] })), note: PICKUP_GIVES[p.gives], onChange: (v) => { delete p.item; delete p.spell; delete p.amount; if (FIRST[v].item) p.item = FIRST[v].item; put('gives', v, true) } }),
+    )
     if (p.gives === 'weapon') {
-      const own = p.item && !WEAPON_PRESETS.some((w) => w.id === p.item) ? [[p.item, p.item] as const] : []
-      pick('which', p.item ?? '', [...WEAPON_PRESETS.map((w) => [w.id, w.name, w.note] as const), ...own], (v) => { p.item = v })
-      num('rounds with it', p.amount, 'two magazines', 1, maybe('amount'))
+      const own = p.item && !WEAPON_PRESETS.some((w) => w.id === p.item) ? [{ value: p.item, label: p.item }] : []
+      det.append(select({ label: 'Which', value: p.item ?? '', options: [...WEAPON_PRESETS.map((w) => ({ value: w.id, label: w.name })), ...own], note: WEAPON_PRESETS.find((w) => w.id === p.item)?.note, onChange: (v) => put('item', v, true) }), num('amount', 'Rounds with it', 'two magazines', 1))
     } else if (p.gives === 'spell') {
-      pick('which', p.item ?? 'spark', SPELLS.map((s) => [s.id, s.name, s.note] as const), (v) => { p.item = v; if (p.spell) delete p.spell })
       const base = resolveSpell(p.item ?? 'spark')
+      det.append(select({ label: 'Which', value: p.item ?? 'spark', options: SPELLS.map((s) => ({ value: s.id as string, label: s.name })), note: base?.note, onChange: (v) => { delete p.spell; put('item', v, true) } }))
       if (base) {
-        det.append(el('p', 'dim', `${base.note}. Change a number and this world has its own.`))
+        const numbers = group('Its numbers in this world', { collapsed: !p.spell })
         for (const k of KNOBS) {
           if (!base[k.id]) continue
-          num(k.label, p.spell?.[k.id] as number | undefined, base[k.id], k.step, (v) => {
-            const own = { ...p.spell } as Record<string, unknown>
-            if (v === null) delete own[k.id]; else own[k.id] = v
-            if (Object.keys(own).length) p.spell = own; else delete p.spell
-          })
+          bodyOf(numbers).append(numberField({
+            label: k.label, value: p.spell?.[k.id] as number | undefined, step: k.step, min: 0, blank: `${base[k.id]}`,
+            onSet: (v) => { const own = { ...p.spell } as Record<string, unknown>; if (v === null) delete own[k.id]; else own[k.id] = v; put('spell', Object.keys(own).length ? own : null) },
+          }))
         }
+        det.append(numbers)
       }
-    } else if (p.gives === 'token') text('word for the program', p.item ?? '', 'e.item', (v) => { if (v) p.item = v; else delete p.item })
-    else num('how much', p.amount, p.gives === 'health' ? 50 : 60, 5, maybe('amount'))
-    num('back after (s)', p.again, 'taken once', 5, maybe('again'))
-    num('taken from (m)', p.reach, 1.4, 0.2, maybe('reach'))
-    tick('only on foot', 'afoot')
-    tick('a light over it, seen from far off', 'beam')
-    const wrap = el('span', 'row'), c = el('input', 'input') as HTMLInputElement
-    c.type = 'color'
-    c.value = p.colour ?? `#${COLOUR[p.gives].toString(16).padStart(6, '0')}`
-    c.onchange = () => { p.colour = c.value; this.changed() }
-    const any = el('button', p.colour ? '' : 'on', 'its own')
-    any.onclick = (e) => { e.preventDefault(); delete p.colour; this.changed() }
-    wrap.append(c, any)
-    field('colour', wrap)
-    text('only in level', p.level ?? '', 'every level', (v) => { if (v) p.level = v; else delete p.level })
-    tick('waits for the program', 'waits')
-    num('x (m east)', p.at[0], '', 0.5, (v) => { p.at[0] = v ?? p.at[0] })
-    num('y (m north)', p.at[1], '', 0.5, (v) => { p.at[1] = v ?? p.at[1] })
-    num('height (m)', p.z, 'what is there', 0.5, maybe('z'))
-    const acts = el('div', 'row')
-    const twin = el('button', '', 'another like this')
-    twin.onclick = () => this.copy(p.id)
-    const del = el('button', 'danger', 'remove')
-    del.onclick = () => this.remove(p.id)
-    acts.append(twin, del)
-    det.append(acts)
+    } else if (p.gives === 'token') det.append(textField({ label: 'Word for the program', value: p.item ?? '', note: 'A program hears it as the token is taken.', onChange: (v) => put('item', v.trim()) }))
+    else det.append(num('amount', 'How much', p.gives === 'health' ? '50' : '60', 5))
+    det.append(num('again', 'Back after (s)', 'taken once', 5))
+
+    const how = group('How it is found', { collapsed: !p.reach && !p.afoot && !p.beam && !p.colour })
+    const row = el('div', 'field')
+    const input = el('input', 'colour-input')
+    input.type = 'color'
+    input.setAttribute('aria-label', 'Colour')
+    input.value = p.colour ?? css(COLOUR[p.gives])
+    input.onchange = () => put('colour', input.value, true)
+    row.append(el('span', 'field-label', 'Colour'), input, button({ label: 'Its own', small: true, disabled: !p.colour, onClick: () => put('colour', null, true) }))
+    bodyOf(how).append(
+      num('reach', 'Taken from (m)', '1.4', 0.2),
+      toggle({ label: 'Only on foot', value: !!p.afoot, onChange: (on) => put('afoot', on || null) }),
+      toggle({ label: 'A light over it', note: 'Seen from far off.', value: !!p.beam, onChange: (on) => put('beam', on || null) }),
+      row,
+    )
+    const when = group('When', { collapsed: !p.level && !p.waits })
+    bodyOf(when).append(
+      textField({ label: 'Only in level', value: p.level ?? '', placeholder: 'every level', note: 'The id of a level, as Levels shows it.', onChange: (v) => put('level', v.trim()) }),
+      toggle({ label: 'Wait for a program', note: 'It is not there until a program calls for it.', value: !!p.waits, onChange: (on) => put('waits', on || null) }),
+    )
+    const where = group('Position', { collapsed: true })
+    bodyOf(where).append(
+      pair(
+        numberField({ label: 'East (m)', value: p.at[0], step: 0.5, onSet: (v) => { p.at[0] = v!; this.changed(false) } }),
+        numberField({ label: 'North (m)', value: p.at[1], step: 0.5, onSet: (v) => { p.at[1] = v!; this.changed(false) } }),
+      ),
+      numberField({ label: 'Height above sea level (m)', value: p.z, step: 0.5, blank: 'what is there', onSet: (v) => put('z', v) }),
+    )
+    det.append(how, when, where, el('p', 'panel-hint', `A program finds it as ${p.id}.`), thingActions({ what: 'pick-up', onCopy: () => this.copy(p.id), onRemove: () => this.remove(p.id) }))
     return det
   }
 }
 
+const THING: Record<PickupGives, string> = { health: 'health', breath: 'breath', weapon: 'a weapon', spell: 'a spell', token: 'a token' }
 const tenth = (v: number) => Math.round(v * 10) / 10
 const named = (p: PlacedPickup) => p.name || (p.item ? p.item.replace(/^./, (c) => c.toUpperCase()) : LABEL[p.gives])

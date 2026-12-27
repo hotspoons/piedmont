@@ -22,7 +22,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 await p.goto(`http://127.0.0.1:5185/editor.html#${SLUG}`, { waitUntil: 'domcontentloaded', timeout: 120000 })
 await p.waitForFunction(() => !!window.piedmont?.site, null, { timeout: 240000 })
 await p.waitForTimeout(7000)
-await p.keyboard.press('7')
+await p.keyboard.press('6')
 await p.waitForTimeout(1200)
 check(await p.evaluate(() => !!window.piedmont.races), 'the races mode is mounted')
 

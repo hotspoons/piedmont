@@ -6,7 +6,7 @@ side, in the order you use them, and each has a number key:
 | Key | Screen | What it is for |
 |---|---|---|
 | 1 | **World** | find a place, draw it, bake it ([Creating worlds](worlds.md)) |
-| 2 | **Place** | dress a baked world: corrections, props, traffic, stunts, points, races, textures |
+| 2 | **Place** | dress a baked world: corrections, objects, bridges, traffic, stunts, points, races, people, textures |
 | 3 | **Levels** | levels: a world with a car, conditions, traffic and something to do |
 | 4 | **Assets** | the library of models, materials, vehicles, actors, weapons, sounds and building textures |
 | 5 | **Program** | a level's game logic in TypeScript ([Writing a game program](programs.md)) |
@@ -28,52 +28,53 @@ committed to git from Settings (below).
 
 ## Place: dressing a world
 
-Place mode is a 3D view of the baked world from above, with its own nine modes along the left
-rail. The same tool is available on its own page at `/editor.html#<world>`.
+Place is a 3D view of the baked world from above, with nine tools at the top of the side panel. The
+same thing is on its own page at `/editor.html#<world>`.
 
-| Key | Place mode | What you make | Saved as |
+| Key | Tool | What you make | Saved as |
 |---|---|---|---|
-| 1 | **Areas** | polygons that correct the bake: tree height and density, grass, ground height, road surface, tree species, road markings, crops | `adjustments.json` |
-| 2 | **Place** | props from the library, placed, rotated and scaled; the **Grow** tab generates them from the bake's buildings and points of interest | `placements.json` |
-| 3 | **Structures** | intervals along the road: a bridge over it, a stretch to flatten, a detection to ignore | `structures.json` |
-| 4 | **Traffic** | traffic zones: a polygon painted with a density, from free-flowing green to jammed maroon | `zones.json` |
-| 5 | **Stunts** | loops, corkscrews, banked turns and jumps stood on the road, linked back to it at both ends | `stunts.json` |
-| 6 | **Points** | named places: the world's **home**, level **start** and **finish**, **checkpoints**, **spots**; the **Courses** tab lays out race gates | `points.json`, `courses.json` |
-| 7 | **World** | the world's textures: road surface by class, mown and rough grass, a pool of building walls and roofs | `surfaces.json` |
+| 1 | **Areas** | an outline, and what to change inside it: trees, grass, ground, fields, road | `adjustments.json` |
+| 2 | **Objects** | models from the library, put down one by one; **Grow** fills in the world's buildings | `placements.json` |
+| 3 | **Bridges** | a stretch of the road: a bridge over it, a smoothed bump, or a bridge the map has wrong | `structures.json` |
+| 4 | **Traffic** | an outline, and how busy the roads in it are | `zones.json` |
+| 5 | **Stunts** | loops, corkscrews, banked turns and jumps, joined to the road at both ends | `stunts.json` |
+| 6 | **Points** | named places: **home**, **start**, **finish**, **checkpoint**, **spot**; and **Races** | `points.json`, `courses.json` |
+| 7 | **Look** | the whole world's road, grass and building textures, and how wide its roads are | `surfaces.json`, `tuning.json` |
 | 8 | **People** | who stands about, whose side they are on and what they do ([People and fighting](people.md)) | `people.json` |
 | 9 | **Pick-ups** | health, breath, weapons, spells and tokens lying about ([Magic, weapons and pick-ups](magic.md)) | `pickups.json` |
 
-Every mode's things stay visible in every other mode; the active mode's are drawn bolder and win
-a click. Clicking the same spot again picks the next thing under it.
+Each tool has an **Add** tab, with what you can put down, and a tab that lists what is there. Drag a thing
+from Add onto the ground, or click it and then the ground. Click a thing in the world, or its row, to open
+its settings under the row. Everything stays in view whichever tool is open; the open tool's things are
+bolder and win a click, and clicking the same spot again takes the next thing under it.
 
-**Save** with `Ctrl+S`. **Preview** (`V`) saves, rebuilds the world and shows it from the driver's
-seat in a window: W/S/A/D drive, Space handbrake, Tab fly, Esc close.
+**Undo** is `Ctrl+Z` and **redo** is `Ctrl+Shift+Z`, across every tool, so removing a thing asks nothing.
+**Save** (`Ctrl+S`) saves every tool at once; a dot marks the tools with changes. **Preview** (`V`) saves,
+rebuilds the world and lets you drive it in a window: W/S/A/D drive, Space handbrake, Tab fly, Esc close.
 
-**Moving around:** drag to grab the ground, the wheel zooms toward the cursor, right-drag zooms
-about a point, middle-drag or Shift+drag orbits. W/A/S/D or the arrows slide, Q/E turn, R/F rise
-and drop, `T` frames the whole world, `C` flies to the selection, Home points north.
+**Moving around:** drag to slide the ground, the wheel zooms toward the pointer, right-drag zooms,
+middle-drag or Shift+drag turns and tilts. W/A/S/D or the arrows slide, Q/E turn, R/F go up and down, `T`
+shows the whole world, `C` goes to what is selected, Home puts north up. The button with four squares
+beside Undo chooses what is shown and lists the keys.
 
-Some details per mode:
+Headings are a compass: 0 is north, 90 is east. `Z` and `X` turn what is selected, `Del` removes it, and
+`Esc` puts down what is in hand.
 
-- **Areas:** `N` starts a polygon; click to add points; click the first point or press Enter to
-  close. Every setting in an area defaults to "as baked"; set only what is wrong. Where areas
-  overlap, the smaller one wins.
-- **Place:** pick a library item in the palette, then click the ground. Drag to move, `Q`/`E` or
-  Shift+wheel to rotate, `[` and `]` to scale, Delete to remove. Only items marked *placeable in
-  worlds* in Assets appear in the palette.
-- **Grow:** `G` fills the world with placements chosen from the bake's buildings, land use and
-  points of interest. Anything you touch afterwards is locked, and anything you delete stays
-  deleted the next time you grow.
-- **Structures:** `N`, then click the road twice (start and end). A bridge uses a library model of
-  category `bridge`, spans the road at the clearance you set, and stands on abutments.
-- **Traffic zones** set density from 0 (empty) to 1 (stationary); a zone can also have a maximum
-  (the level rolls between the two each time it loads), how many drivers obey red lights, and a
-  speed factor. Zones do nothing until a level runs traffic (Levels, below).
-- **Points:** pick a kind, then click the ground; the point takes the heading of the nearest road.
-  Each point says how you are there: driving, walking or flying.
-- **Courses:** click the road to drop a gate across it at the road's width; gates show which way
-  they are crossed, and a button turns one round. A course is a **circuit** (laps) or a **stage**
-  (point to point). Driving into its start ring in the game starts the race.
+- **Areas:** **Draw an outline** (`N`), click the corners, then click the first one or press Enter; or
+  start with a square. Every setting begins as the bake measured it, so set only what is wrong. Where areas
+  overlap, the smaller one wins. **Draw again** gives an area a new outline and keeps its settings.
+- **Objects:** the handles move, turn and size a model (`G` changes which), and `[` and `]` size it too. Only
+  items marked *placeable in worlds* in Assets are offered.
+- **Grow** puts a model where each of the map's buildings stands, the closest in size, and can fill empty
+  roadsides. What you touch afterwards is yours, and what you delete stays deleted, the next time you grow.
+- **Bridges:** choose what to make, then click the road where it starts and where it ends. A bridge uses a
+  library model of category `bridge` at the clearance you set.
+- **Traffic** goes from empty to standing still. A zone can also vary each time the level loads, and say how
+  many drivers obey red lights and how fast they go. Zones do nothing until a level has traffic.
+- **Points** take the heading of the nearest road, and say how you arrive: driving, walking or flying.
+- **Races:** a **stage** goes from a start to a finish, a **circuit** goes round. Click the road to lay a gate
+  square across it; its arrow is the way that counts, and **Turn round** swaps it. Driving into the entry
+  ring in the game starts the race.
 
 ## Levels
 
@@ -116,7 +117,7 @@ The Assets mode fills the screen with the library, in tabs:
 
 | Tab | What it holds |
 |---|---|
-| **Catalog** | every model: generate one with AI (*describe, draw, pick a view, mesh*), or **Import a model** (a `.glb`). Set its class, size and orientation, and tick **placeable in worlds** to put it in Place mode's palette |
+| **Catalog** | every model: generate one with AI (*describe, draw, pick a view, mesh*), or **Import a model** (a `.glb`). Set its class, size and orientation, and tick **placeable in worlds** to offer it in Place, under Objects |
 | **Materials** | tileable textures (albedo, normal, roughness) at a real-world scale, generated or uploaded; new ones arrive as a draft you accept or discard |
 | **Service** | which AI models the asset service can reach, and syncing the catalog to a bucket |
 | **Blender** | a headless Blender the editor runs for rigging: every render and export it made |
@@ -162,19 +163,30 @@ are not in the shell.
 
 ## Captures
 
-Turns 360° video of a place into gaussian-splat scenery that the game blends into the baked world
-where it was captured. Upload a capture, split it into chapters, and start a training run. Training
-needs GPUs and the gaussworks training image; on Docker only the single-host batch mode exists.
+Turns video of a real place into a scene that the game blends into the baked world where it was filmed.
+
+1. **New capture:** give it a name and the world it is in. The world's ground sets the scene at the
+   right height.
+2. **Footage:** name the camera, then choose the videos or drop them in. Large files go up in pieces. If
+   the connection drops, press **Try again**, or add the same file later: it carries on where it stopped.
+   Keep the tab open while it sends. File names may have letters, digits, dots and dashes, no spaces.
+3. **Make the scene:** **Start** runs it on the cluster's GPUs, for some hours. **Helpers** are extra
+   GPUs that share the work; 0 is a complete run on one. **What would run** shows the job without
+   starting it. The run goes on when you close the editor, and can be stopped here.
+
+Videos can be deleted one at a time, and **Delete this capture**, at the bottom, removes it with all its
+footage. It needs GPUs and the gaussworks training image; on Docker only the single-host batch mode exists.
 
 ## Settings
 
-- **Git and LFS:** the data volume as a git repository. By default it commits what people made
-  (worlds, levels, programs, presets, tuning and the asset library), not the bake output, which is
-  opt-in and goes through Git LFS. Set a remote and a credential (stored on the server, never shown
-  again), commit, push and pull.
-- **Agent:** connect an AI agent platform, and the MCP connection details for outside agents
-  ([MCP guide](mcp.md)).
 - **Appearance:** dark or light theme.
-- **Services:** what the editor can reach right now, and every service setting (asset service,
-  Overpass, place search, bake image, the Docker runner, splats, Blender). A value set here
-  overrides the environment.
+- **Services:** what works now (map data, bakes, the library, the bucket), and below it every service
+  setting. Each one says where its value came from: set here, the environment, or a default. A value set
+  here wins over the environment, and **Reset** goes back. A key is never shown again once it is saved.
+- **Git:** a history of what people made (worlds, levels, programs, looks and models), and a copy on a
+  server such as GitHub. Give it the address of an empty repository, then **Access** (a token, or an SSH
+  key), then **Commit** and **Push**. Baked worlds are left out unless you ask for them; large files go
+  through Git LFS.
+- **Agent:** connect an agent from your platform and work with it here, and the connection details for
+  outside agents ([MCP guide](mcp.md)). When an agent asks for permission, the question shows what it
+  would do, with a button for each answer.

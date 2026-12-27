@@ -157,7 +157,12 @@ const stagePanel = new StagePanel({
 })
 
 /** Footage in, a captured world out: uploads, then the training run (splats.ts). */
-const splatsPanel = new SplatsPanel({ host: side('splats'), worlds: () => worlds.filter((w) => w.baked).map((w) => w.slug) })
+const splatsPanel = new SplatsPanel({
+  host: side('splats'),
+  worlds: () => worlds.filter((w) => w.baked).map((w) => w.slug),
+  worldName: (slug) => { const w = worlds.find((x) => x.slug === slug); return w ? worldName(w) : slug },
+  world: () => selected,
+})
 const readoutEl = document.getElementById('readout') as HTMLElement
 
 let config: Config | null = null
@@ -652,7 +657,7 @@ async function loadRoads(bbox: Box, zoom: number) {
 
 const logs = new LogView()
 /** a world (or several) to Cloudflare: R2 for the data, a Worker for the app (deploy.ts) */
-const deployPanel = new DeployPanel({ host: side('deploy'), logs })
+const deployPanel = new DeployPanel({ host: side('deploy'), logs, world: () => selected })
 /**
  * THE ASSET LIBRARY IS A TAB, not a dialog over the map.
  *
@@ -978,33 +983,31 @@ function openSettings(tab?: 'git' | 'agent' | 'look' | 'services') {
   if (!settingsDialog) {
     settingsDialog = new Dialog({ title: 'Settings', icon: 'cog-6-tooth', size: 'lg', movable: true })
     settingsTabs = new Tabs([
+        { id: 'look', label: 'Appearance', icon: 'eye', build: (h) => buildAppearance(h) },
+        {
+          id: 'services',
+          label: 'Services',
+          icon: 'server-stack',
+          // EDITABLE, not a readout: every external service is settable here as well as from the
+          // environment, with each value saying where it came from (settingspanel.ts)
+          build: (h) => {
+            const reach = el('div', 'settings-reach')
+            const form = el('div', 'settings-form')
+            h.append(reach, form)
+            void buildReach(reach, () => openOsmData(logs))
+            buildSettings(form)
+          },
+        },
         {
           id: 'git',
-          label: 'Git and LFS',
-          icon: 'cloud-arrow-up',
+          label: 'Git',
+          icon: 'document-duplicate',
           build: (h) => {
             gitPanel = new GitPanel({ host: h, refresh: () => void gitPanel?.load() })
             void gitPanel.load()
           },
         },
         { id: 'agent', label: 'Agent', icon: 'sparkles', build: (h) => buildAgentSettings(h) },
-        { id: 'look', label: 'Appearance', icon: 'eye', build: (h) => buildAppearance(h) },
-        {
-          id: 'services',
-          label: 'Services',
-          icon: 'server-stack',
-          // EDITABLE now, not a readout: every external service is settable here as well as from
-          // the environment, with each value saying where it came from (settingspanel.ts)
-          build: (h) => {
-            const reach = el('div', 'settings-reach')
-            const form = el('div', 'settings-form')
-            const osm = el('div', 'panel-actions')
-            osm.append(button({ label: 'Map data…', icon: 'globe-alt', title: 'Which regions each map server holds, and adding one', onClick: () => openOsmData(logs) }))
-            h.append(reach, osm, form)
-            void buildReach(reach)
-            buildSettings(form)
-          },
-        },
       ])
     settingsDialog.body.append(settingsTabs.root)
   }

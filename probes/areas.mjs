@@ -35,7 +35,7 @@ await Promise.all([
 const manifest = await page.evaluate(async (w) => (await fetch(`/sites/${w}/web/manifest.json`)).status, WORLD)
 if (manifest === 404) { console.log(`\nSKIP: ${WORLD} has no baked site`); await browser.close(); process.exit(0) }
 await page.waitForFunction(() => !!window.piedmont?.areas, null, { timeout: 120000 })
-await page.evaluate(() => [...document.querySelectorAll('#se-rail button')].find((b) => /^areas$/i.test(b.textContent.trim()))?.click())
+await page.evaluate(() => document.querySelector('#se-rail [data-value="areas"]')?.click())
 await page.waitForTimeout(1200)
 
 // THE CANVAS IS NOT THE WINDOW, which is the entire point of this probe.
@@ -48,7 +48,7 @@ if (box.w >= 1500 && box.h >= 950) fail.push('the canvas fills the window here â
 // and "new area" to the site editor, and both listen on `window` â€” pressing it started a polygon
 // and threw you out of Place in the same keystroke. That is fixed, and asserted below, but a probe
 // should drive the control a person can see.
-await page.evaluate(() => [...document.querySelectorAll('#se-inspector button')].find((b) => /draw|new area/i.test(b.textContent))?.click())
+await page.evaluate(() => [...document.querySelectorAll('#se-inspector button')].find((b) => /draw an outline/i.test(b.textContent))?.click())
 await page.waitForTimeout(700)
 const drawing = await page.evaluate(() => window.piedmont?.areas?.drawing)
 say('drawing?', drawing)

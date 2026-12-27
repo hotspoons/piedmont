@@ -250,6 +250,27 @@ export class Captures {
     return ch
   }
 
+  /** Its world, rig and note. Under the lock, or a chapter that begins meanwhile is written over. */
+  update(captureId, patch) {
+    return this.#withLock(captureId, async () => {
+      const capture = await this.get(captureId)
+      if (!capture) throw Object.assign(new Error(`no capture ${captureId}`), { status: 404 })
+      for (const k of ['world', 'note', 'rig']) if (patch[k] !== undefined) capture[k] = patch[k]
+      return this.put(capture)
+    })
+  }
+
+  /** The capture, its footage, and whatever half-sent files it still has. */
+  remove(captureId) {
+    return this.#withLock(captureId, async () => {
+      const capture = await this.get(captureId)
+      if (!capture) throw Object.assign(new Error(`no capture ${captureId}`), { status: 404 })
+      for (const c of capture.chapters) await rm(path.join(this.uploads, `${c.upload}.part`), { force: true })
+      await rm(this.dir(captureId), { recursive: true, force: true })
+      return { id: captureId, chapters: capture.chapters.length, bytes: capture.chapters.reduce((n, c) => n + (c.complete ? c.bytes : 0), 0) }
+    })
+  }
+
   /** What the job needs to know: the footage on disk, per camera, in name order. */
   async manifest(captureId) {
     const capture = await this.get(captureId)

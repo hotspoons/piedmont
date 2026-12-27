@@ -2,7 +2,8 @@
 // the one banner it is still allowed to show. The measuring itself is framecheck.ts (pure).
 
 import type { Site } from '../../world/scene'
-import { el } from '../../ui/shell'
+import { button, el } from '../../ui/shell'
+import { callout } from '../../ui/controls'
 import { checkFrame, RoadIndex, stationsOf, type BakeFrame, type FrameVerdict, type Shapes } from './framecheck'
 import { frameOf, type FrameStamp } from './schema'
 
@@ -46,16 +47,13 @@ export function guardFrame(doc: { frame?: FrameStamp }, site: Site, shapes: Shap
  * does the move, and `other`, a stamp naming a different anchor, which the editor cannot repair.
  * An unstamped file the roads cannot judge says nothing: that is not evidence of anything.
  */
-export function frameNotice(file: string, v: FrameVerdict | null, move: (() => void) | null): HTMLElement | null {
+export function frameNotice(v: FrameVerdict | null, move: (() => void) | null): HTMLElement | null {
   if (!v || (v.state !== 'old' && v.state !== 'other')) return null
-  const b = el('div', 'framewarn')
-  b.append(el('strong', '', v.state === 'old' ? `${file} sits off the road in this frame` : `${file} was written in a different frame`))
-  b.append(el('span', '', v.message))
-  if (v.state === 'old' && move) {
-    const btn = el('button', 'primary', 'Move them into this frame') as HTMLButtonElement
-    btn.title = 'turns every coordinate in the file by the bake’s recorded UTM→ENU fit; save to keep it'
-    btn.onclick = move
-    b.append(btn)
-  }
-  return b
+  const text = el('div')
+  text.append(el('strong', '', v.state === 'old' ? 'These are not lined up with the roads. ' : 'These were placed for another map. '),
+    v.state === 'old' ? 'They were placed on an older version of this map. They can be turned to fit it; undo puts them back.' : 'This world was baked around a different spot since, so they cannot be moved for you. Remove them, or place them again.')
+  text.title = v.message
+  const n = callout(text, 'warn', ...(v.state === 'old' && move ? [button({ label: 'Line them up', small: true, onClick: move })] : []))
+  n.classList.add('framewarn')
+  return n
 }

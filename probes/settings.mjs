@@ -10,11 +10,10 @@
 //
 //   PIEDMONT_EDITOR=http://127.0.0.1:8791 PORT=8791 node probes/settings.mjs
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-// it WRITES a setting, so it has to be told which editor: it never assumes the live one
-const SVC = process.env.PIEDMONT_EDITOR
-if (!SVC) { console.error('set PIEDMONT_EDITOR to a test editor, e.g. http://127.0.0.1:8791'); process.exit(2) }
+const SVC = EDITOR
 const fail = []
 const say = (k, v) => console.log(`${k.padEnd(30)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
 const TRY = 'http://recon-probe.example.svc'
@@ -55,6 +54,7 @@ for (const want of ['trellis2 endpoint', 'flux2-dev endpoint', 'Image generator'
 if (shown.some((s) => !s.source)) fail.push('a setting does not say where its value came from')
 
 /* ---- 2 · set TRELLIS's endpoint through the UI and save ---- */
+await page.click('.dialog .group-head:has-text("TRELLIS")') // groups open closed
 const field = page.locator('.dialog .setting-row').filter({ hasText: 'trellis2 endpoint' }).locator('input')
 await field.fill(TRY)
 await field.dispatchEvent('change')
