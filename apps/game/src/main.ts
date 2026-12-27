@@ -1732,6 +1732,9 @@ async function loadSite(slug: string) {
     get loose() { return loose },
     /** the vehicles left standing about */
     get left() { return left.list },
+    /** the boats lying at the shores, and the foam behind the one under way */
+    moorings,
+    wake,
     setDrive: (on: boolean) => setDrive(on),
     boom,
     scene,
