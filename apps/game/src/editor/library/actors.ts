@@ -25,6 +25,8 @@ import { CLASSES_BY_TYPE } from '../../assets/classes'
 import type { AssetDetailCtx } from './assets'
 import { buildTab, type BuildPreset, type BuildSpec } from './buildscreen'
 import { soundsGroup } from './soundpicker'
+import { Fields, glanceCard, numberField, redrawer, showReport } from './formkit'
+import { actorGlance, MPH } from './formglance'
 import { bodyOf, group, readout, select, setGroupError, slider, textField, toggle } from '../../ui/controls'
 import { button, el, type Tab } from '../../ui/shell'
 
@@ -58,124 +60,107 @@ export interface ActorFormOpts {
  */
 export function actorForm(host: HTMLElement, getDoc: () => ActorDoc, opts: ActorFormOpts): () => void {
   /** built weapons, for the picker and for validation. Undefined until the fetch lands */
-  let weaponIds: string[] | undefined
+  let weapons: { value: string; label: string }[] | undefined
+  let unread = false
   void assetsvc.builds<Build<unknown>>('weapons')
-    .then((ws) => { weaponIds = ws.map((w) => w.id); render() })
-    .catch(() => { /* no service: the picker falls back to a text field and validation skips */ })
+    .then((ws) => { weapons = ws.map((w) => ({ value: w.id, label: w.name || w.id })); redraw() })
+    .catch(() => { unread = true; redraw() }) // no service: the picker falls back to a text field and validation skips
+  const redraw = redrawer(host, render)
 
   function render() {
     const doc = getDoc()
     host.replaceChildren()
-    const report = validateActor(doc, { weapons: weaponIds, rigRoles: opts.rigRoles })
-    opts.onReport?.(report.errors.length)
+    const fields = new Fields()
+    const glance = glanceCard()
+    glance.set(actorGlance(doc))
+    const problems = el('div')
+    host.append(glance.el, problems)
 
-    if (report.errors.length || report.warnings.length) {
-      const box = el('div', 'panel-note')
-      for (const e of report.errors) box.append(el('div', 'field-error', e))
-      for (const w of report.warnings) box.append(el('div', 'field-note', w))
-      host.append(box)
+    /** stage and rebuild: for anything that changes what the form SHOWS */
+    const stage = () => { opts.onChange(doc, false); redraw() }
+    /** stage WITHOUT rebuilding: a slider's control has to survive its own drag */
+    const live = () => { opts.onChange(doc, true); glance.set(actorGlance(doc)) }
+    const num = (into: HTMLElement, path: string, label: string, value: number, step: number, set: (v: number) => void, note?: string) => {
+      into.append(fields.add(path, label, numberField({ label, value, step, note, set: (v) => { set(v); stage() } })))
     }
+    const mph = (v: number) => `${(v * MPH).toFixed(v * MPH < 10 ? 1 : 0)} mph`
+    const { move, body, combat } = doc
 
-    /** stage and rebuild — for anything that changes what the form SHOWS */
-    const stage = () => { opts.onChange(doc, false); render() }
-    /** stage WITHOUT rebuilding — a slider's control has to survive its own drag */
-    const live = () => opts.onChange(doc, true)
+    const going = group('Moving')
+    const mb = bodyOf(going)
+    num(mb, 'move.walk_ms', 'Walking (m/s)', move.walk_ms, 0.1, (v) => (move.walk_ms = v), mph(move.walk_ms))
+    num(mb, 'move.run_ms', 'Running (m/s)', move.run_ms, 0.1, (v) => (move.run_ms = v), mph(move.run_ms))
+    num(mb, 'move.jump_ms', 'Jump (m/s)', move.jump_ms, 0.1, (v) => (move.jump_ms = v), move.jump_ms > 0 ? `${jumpHeight(doc).toFixed(2)} m high, ${jumpDistance(doc).toFixed(1)} m far` : 'it cannot jump')
+    num(mb, 'move.turn_deg_s', 'Turning (° a second)', move.turn_deg_s, 10, (v) => (move.turn_deg_s = v), move.turn_deg_s > 0 ? `once round in ${(360 / move.turn_deg_s).toFixed(1)} s` : 'it cannot turn')
+    host.append(going)
 
-    const num = (into: HTMLElement, label: string, value: number, step: number, set: (v: number) => void, note?: string) => {
-      into.append(textField({
-        label, value: String(value), type: 'number', step, note,
-        onChange: (v) => { const n = Number(v); if (Number.isFinite(n)) { set(n); stage() } },
-      }))
-    }
+    const more = group('Climbing and flying', { collapsed: !(move.climb_ms > 0 || move.fly_ms > 0) })
+    const cb = bodyOf(more)
+    num(cb, 'move.climb_ms', 'Climbing (m/s)', move.climb_ms, 0.1, (v) => (move.climb_ms = v), '0 cannot climb')
+    num(cb, 'move.fly_ms', 'Flying (m/s)', move.fly_ms, 0.5, (v) => (move.fly_ms = v), move.fly_ms > 0 ? mph(move.fly_ms) : '0 cannot fly')
+    host.append(more)
 
-    /* ---- moving ---------------------------------------------------------------------------- */
-    const move = group('Moving', { note: 'metres per second, like everything else in this app' })
-    const mb = bodyOf(move)
-    num(mb, 'Walk (m/s)', doc.move.walk_ms, 0.1, (v) => (doc.move.walk_ms = v))
-    num(mb, 'Run (m/s)', doc.move.run_ms, 0.1, (v) => (doc.move.run_ms = v))
-    num(mb, 'Climb (m/s)', doc.move.climb_ms, 0.1, (v) => (doc.move.climb_ms = v), '0 = cannot climb')
-    num(mb, 'Fly (m/s)', doc.move.fly_ms, 0.5, (v) => (doc.move.fly_ms = v), '0 = cannot fly')
-    num(mb, 'Jump (m/s up)', doc.move.jump_ms, 0.1, (v) => (doc.move.jump_ms = v))
-    num(mb, 'Turn (°/s)', doc.move.turn_deg_s, 10, (v) => (doc.move.turn_deg_s = v))
-    // THE NUMBERS SOMEBODY IS ACTUALLY DESIGNING AGAINST. A jump velocity tells nobody whether a
-    // ledge can be reached; a jump height does.
-    mb.append(readout('Jump height', `${jumpHeight(doc).toFixed(2)} m`))
-    mb.append(readout('Jump distance from a run', `${jumpDistance(doc).toFixed(2)} m`))
-    host.append(move)
-
-    /* ---- the body -------------------------------------------------------------------------- */
-    const bod = group('Body', {})
+    const bod = group('Body')
     const bb = bodyOf(bod)
-    num(bb, 'Health', doc.body.health, 10, (v) => (doc.body.health = v), 'the ECS stores this in a Uint16, so 65535 is the ceiling')
-    num(bb, 'Mass (kg)', doc.body.mass, 1, (v) => (doc.body.mass = v), 'what a car throws, and what the ragdoll weighs')
-    num(bb, 'Height (m)', doc.body.height, 0.05, (v) => (doc.body.height = v), 'the ragdoll is proportioned from this')
-    bb.append(slider({
-      label: 'Armour', value: doc.body.armour, min: 0, max: 1, step: 0.01,
-      note: 'the share of every hit that never lands — a fraction refused, not a subtraction',
-      onInput: (v) => { doc.body.armour = v; live() },
-    }))
-    bb.append(toggle({
-      label: 'Ragdolls when it dies', value: doc.body.ragdoll,
-      onChange: (v) => { doc.body.ragdoll = v; stage() },
-    }))
+    num(bb, 'body.height', 'Height (m)', body.height, 0.05, (v) => (body.height = v))
+    num(bb, 'body.mass', 'Weight (kg)', body.mass, 1, (v) => (body.mass = v), 'how far a car throws it')
+    num(bb, 'body.health', 'Health', body.health, 10, (v) => (body.health = v), 'an ordinary person has 100. The most is 65535')
+    bb.append(fields.add('body.armour', 'Armour', slider({
+      label: 'Armour', value: body.armour, min: 0, max: 1, step: 0.01, percent: true, explain: true,
+      note: 'the share of every hit it does not feel',
+      onInput: (v) => { body.armour = v; live() },
+    })))
+    bb.append(toggle({ label: 'Falls limp when knocked out', value: body.ragdoll, onChange: (v) => { body.ragdoll = v; stage() } }))
     host.append(bod)
 
-    /* ---- combat ---------------------------------------------------------------------------- */
-    const fight = group('Combat', {})
+    const fight = group('Fighting', { note: 'with bare hands, claws or teeth. A weapon it carries has numbers of its own' })
     const fb = bodyOf(fight)
-    num(fb, 'Damage per hit', doc.combat.damage, 1, (v) => (doc.combat.damage = v), 'unarmed')
-    num(fb, 'Seconds between hits', doc.combat.attack_s, 0.05, (v) => (doc.combat.attack_s = v))
-    num(fb, 'Reach (m)', doc.combat.reach_m, 0.1, (v) => (doc.combat.reach_m = v))
-    fb.append(readout('Damage per second', dps(doc).toFixed(1)))
-    // A fight, in the terms somebody balancing one thinks in: how long does this take against an
-    // ordinary person, and against another of these.
-    fb.append(readout('To drop a pedestrian', ratio(hitsToKill(doc, defaultActor('pedestrian')))))
-    fb.append(readout('To drop another of these', ratio(hitsToKill(doc, doc))))
+    num(fb, 'combat.damage', 'Damage of a hit', combat.damage, 1, (v) => (combat.damage = v), '0 does not fight')
+    num(fb, 'combat.attack_s', 'Time between hits (s)', combat.attack_s, 0.05, (v) => (combat.attack_s = v))
+    num(fb, 'combat.reach_m', 'Reach (m)', combat.reach_m, 0.1, (v) => (combat.reach_m = v))
+    // a fight in the terms somebody balancing one thinks in; against a person is on the card
+    const own = hitsToKill(doc, doc)
+    fb.append(readout('To knock out another of these', Number.isFinite(own.hits) ? `${own.hits} hit${own.hits === 1 ? '' : 's'}, ${own.seconds.toFixed(1)} s` : 'never', false))
     host.append(fight)
 
-    /* ---- weapons --------------------------------------------------------------------------- */
-    const arms = group('Weapons', {
-      note: weaponIds === undefined ? 'no asset service, so these are not checked'
-        : weaponIds.length ? `${weaponIds.length} built weapon${weaponIds.length === 1 ? '' : 's'} to choose from`
-        : 'none built yet — the Weapons tab is where one is made',
+    const arms = group('Weapons it carries', {
+      note: unread ? 'the list of weapons could not be read, so type the id of one' : weapons === undefined ? 'reading the weapons…'
+        : weapons.length ? undefined : 'there are no weapons yet. Make one on the Weapons tab first',
     })
     const ab = bodyOf(arms)
-    for (const [i, id] of doc.combat.weapons.entries()) {
-      const row = el('div', 'panel-actions')
-      if (weaponIds?.length) {
-        row.append(select({
-          value: id,
-          options: [...new Set([id, ...weaponIds])].map((w) => ({ value: w, label: w })),
-          onChange: (v) => { doc.combat.weapons[i] = v; stage() },
-        }))
-      } else {
-        row.append(textField({ label: `Weapon ${i + 1}`, value: id, onChange: (v) => { doc.combat.weapons[i] = v.trim(); stage() } }))
-      }
-      row.append(button({ label: 'Remove', variant: 'ghost', onClick: () => { doc.combat.weapons.splice(i, 1); stage() } }))
-      ab.append(row)
+    for (const [i, id] of combat.weapons.entries()) {
+      const line = el('div', 'bld-arm')
+      const label = `Weapon ${i + 1}`
+      line.append(weapons?.length
+        ? select({
+            label, value: id,
+            options: [...(weapons.some((w) => w.value === id) ? [] : [{ value: id, label: id ? `${id} (not here any more)` : 'Choose one' }]), ...weapons],
+            onChange: (v) => { combat.weapons[i] = v; stage() },
+          })
+        : textField({ label, value: id, onChange: (v) => { combat.weapons[i] = v.trim(); stage() } }))
+      line.append(button({ icon: 'trash', variant: 'ghost', title: `Remove ${label.toLowerCase()}`, onClick: () => { combat.weapons.splice(i, 1); stage() } }))
+      ab.append(line)
     }
-    ab.append(button({
-      label: 'Carry a weapon', icon: 'plus',
-      // PULL FROM WHAT EXISTS, never invent. An empty string is a picker somebody has to fill in,
-      // which the validator reports; a made-up id is a weapon that silently does nothing.
-      onClick: () => { doc.combat.weapons.push(weaponIds?.[0] ?? ''); stage() },
-    }))
-    if (doc.combat.weapons.length && !opts.rigRoles?.length) {
-      ab.append(el('div', 'field-note', 'nothing here knows this model’s rig, so no bone is claimed for the weapon to hang off'))
-    }
+    // PULL FROM WHAT EXISTS, never invent: an empty one is reported, a made-up id silently does nothing
+    const foot = el('div', 'panel-actions')
+    foot.append(button({ label: 'Carry a weapon', icon: 'plus', onClick: () => { combat.weapons.push(weapons?.[0]?.value ?? ''); stage() } }))
+    ab.append(foot)
+    fields.add('combat.weapons', 'Weapons it carries', arms)
     host.append(arms)
 
-    // the sampled sounds: the thud when a car meets it, by slot. Only the slots an actor has a say in
-    host.append(soundsGroup({ get: () => doc.sounds, set: (o) => { if (o) doc.sounds = o; else delete doc.sounds; stage() }, assetId: opts.assetId ?? null, slots: ['crash.soft', 'crash.light', 'gun.hit', 'gun.fire', 'explosion'] }))
+    // only the slots an actor has a say in: the thud when a car meets it, and its weapon's
+    host.append(soundsGroup({
+      title: 'Sounds', note: 'everybody shares the usual sounds. Choose others for this one here',
+      get: () => doc.sounds, set: (o) => { if (o) doc.sounds = o; else delete doc.sounds; stage() }, assetId: opts.assetId ?? null, slots: ['crash.soft', 'crash.light', 'gun.hit', 'gun.fire', 'explosion'],
+    }))
+
+    const report = validateActor(doc, { weapons: weapons?.map((w) => w.value), rigRoles: opts.rigRoles })
+    opts.onReport?.(report.errors.length)
+    showReport(problems, report, fields, () => {})
   }
 
   render()
   return render
-}
-
-function ratio(r: { hits: number; seconds: number }): string {
-  if (!Number.isFinite(r.hits)) return 'never — the armour refuses everything'
-  return `${r.hits} hit${r.hits === 1 ? '' : 's'} · ${r.seconds.toFixed(1)} s`
 }
 
 /* ================================================================================================

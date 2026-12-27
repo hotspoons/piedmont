@@ -147,6 +147,28 @@ export function validateWeapon(w: WeaponDoc | null | undefined, opts: { rigRoles
   return { ok: errors.length === 0, errors, warnings }
 }
 
+/* ---- the kinds, and what each has no use for ----------------------------------------------------- */
+
+type Shot = 'magazine' | 'reload_s' | 'muzzle_ms' | 'spread_deg'
+export const WITHOUT: Record<WeaponKind, readonly Shot[]> = {
+  ballistic: [], melee: ['magazine', 'reload_s', 'muzzle_ms', 'spread_deg'], thrown: ['spread_deg'], beam: ['muzzle_ms', 'spread_deg'],
+}
+
+/**
+ * Turn a weapon into another kind. What the new kind cannot have goes to nothing, so choosing "melee"
+ * for a pistol is not three errors to clear by hand; `kept` remembers it for the way back.
+ */
+export function changeKind(w: WeaponDoc, to: WeaponKind, kept: Map<WeaponKind, Partial<WeaponDoc>> = new Map()): void {
+  if (w.kind === to) return
+  const pick = (d: WeaponDoc) => ({ magazine: d.magazine, reload_s: d.reload_s, muzzle_ms: d.muzzle_ms, spread_deg: d.spread_deg, range_m: d.range_m })
+  kept.set(w.kind, pick(w))
+  // a first visit starts where the usual weapon of that kind does: a pistol's 60 m is no reach for a club
+  const usual = Object.values(WEAPON_TEMPLATES).find((t) => t.kind === to)
+  Object.assign(w, kept.get(to) ?? (usual ? pick(usual) : {}))
+  w.kind = to
+  for (const k of WITHOUT[to]) w[k] = 0
+}
+
 /* ---- the arithmetic somebody balances against -------------------------------------------------- */
 
 /** Damage per second while the trigger is held and the magazine lasts. */

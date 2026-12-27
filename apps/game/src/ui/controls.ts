@@ -65,6 +65,8 @@ export function slider(o: {
   onInput: (v: number) => void
   /** the value is 0 to 1 and is read as a percentage */
   percent?: boolean
+  /** the note stands under the slider, for a form; a panel of two hundred keeps it on the label's hint */
+  explain?: boolean
   /** show a reset button that puts this one knob back to `neutral` */
   resettable?: boolean
   /**
@@ -162,6 +164,7 @@ export function slider(o: {
     show(v)
   })
   wrap.append(head, range)
+  if (o.explain && o.note) wrap.append(el('span', 'field-note', sentence(o.note)))
   return wrap
 }
 

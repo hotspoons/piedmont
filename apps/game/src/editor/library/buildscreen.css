@@ -357,3 +357,36 @@
 .bcl-none { margin: 0; font-size: var(--text-xs); }
 .bcl-surface { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
 .bcl-from { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-xs); }
+
+/* ---- what the numbers add up to: over the form, so a change is seen as a result ---------------- */
+.bld-glance {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 1px;
+  margin: var(--s3) 0; overflow: hidden;
+  position: sticky; top: 0; z-index: 2; /* the results stay in sight while a number further down is changed */
+  background: var(--line-1); border: 1px solid var(--line-1); border-radius: var(--r2);
+}
+.bld-glance-cell { display: flex; flex-direction: column; gap: 1px; padding: var(--s2) var(--s3); background: var(--bg-1); min-width: 0; }
+.bld-glance-label { font-size: var(--text-xs); color: var(--ink-3); }
+.bld-glance-value { font-size: var(--text-lg); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+.bld-glance-note { font-size: var(--text-xs); color: var(--ink-3); }
+
+/* a problem in the list above the form is a way to the field it is about */
+.bld-report { margin-top: var(--s3); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); }
+.bld-report-line { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-3); }
+.bld-report-line:hover { text-decoration-color: currentColor; }
+.bld-report-line.field-error { color: var(--danger); }
+.bld-report-line.field-note { color: var(--ink-2); }
+
+.bld-find { margin-bottom: var(--s2); }
+.bld-arm { display: flex; align-items: center; gap: var(--s2); }
+.bld-arm .field { flex: 1 1 auto; min-width: 0; margin: 0; }
+
+/* every box of a form ends on the same line, with room for the number in it */
+.bld-screen .field.text:has(> .input:not(.wide)),
+.bld-screen .field.text.with-note:has(> .input:not(.wide)) { display: grid; grid-template-columns: minmax(0, 1fr) 12ch; align-items: center; }
+.bld-screen .field.text > .input:not(.wide) { width: 100%; min-width: 0; }
+.bld-screen .field.select:has(> .field-label) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12ch, 24ch); align-items: center; }
+.bld-screen .field.select > .select-box, .bld-screen .field.select > .select-box > select { width: 100%; }
+.bld-screen .field > .field-note { grid-column: 1 / -1; }
+.bld-screen .group-body > .callout { grid-column: 1 / -1; }
+.bld-bar .field.select:has(> .field-label) { display: flex; }

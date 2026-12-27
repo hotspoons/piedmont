@@ -10,8 +10,8 @@
 // shown beside the fields they come from, and the raw spec is what you edit.
 import { type AssetItem, type RigBinding } from '../../assets/assetsvc'
 import {
-  burstDps, defaultWeapon, describeWeapon, dropAt, flightTime, magazineSeconds, shotsToKill,
-  spreadRadiusAt, sustainedDps, validateWeapon, WEAPON_CLASS, WEAPON_KINDS, WEAPON_TEMPLATE_IDS,
+  changeKind, defaultWeapon, describeWeapon, sustainedDps, validateWeapon, WEAPON_CLASS, WEAPON_KINDS,
+  WEAPON_TEMPLATE_IDS, WITHOUT,
   type WeaponDoc, type WeaponKind,
 } from '../../game/combat/weapons'
 import { weaponPresetDoc, weaponPresetsFor } from '../../game/combat/weaponpresets'
@@ -19,7 +19,9 @@ import { CLASSES_BY_TYPE } from '../../assets/classes'
 import type { AssetDetailCtx } from './assets'
 import { buildTab, type BuildPreset, type BuildSpec } from './buildscreen'
 import { clipField } from './soundpicker'
-import { bodyOf, group, readout, select, setGroupError, slider, textField } from '../../ui/controls'
+import { Fields, glanceCard, numberField, redrawer, showReport } from './formkit'
+import { weaponGlance } from './formglance'
+import { bodyOf, group, select, setGroupError, slider } from '../../ui/controls'
 import { el, type Tab } from '../../ui/shell'
 
 export function isWeapon(kind: string): boolean {
@@ -43,87 +45,78 @@ export interface WeaponFormOpts {
  */
 export function weaponForm(host: HTMLElement, getDoc: () => WeaponDoc, opts: WeaponFormOpts): () => void {
   const roles = opts.rigRoles ?? []
+  /** what the last gun had, so a look at another kind does not empty it */
+  const kept = new Map<WeaponKind, Partial<WeaponDoc>>()
+  const redraw = redrawer(host, render)
 
   function render() {
     const doc = getDoc()
     host.replaceChildren()
-    const body = host
+    const fields = new Fields()
+    const glance = glanceCard()
+    glance.set(weaponGlance(doc))
+    const problems = el('div')
+    host.append(glance.el, problems)
+
+    const stage = () => { opts.onChange(doc, false); redraw() }
+    const live = () => { opts.onChange(doc, true); glance.set(weaponGlance(doc)) }
+    const num = (into: HTMLElement, path: string, label: string, value: number, step: number, set: (v: number) => void, note?: string) => {
+      into.append(fields.add(path, label, numberField({ label, value, step, note, set: (v) => { set(v); stage() } })))
+    }
+    const kind = doc.kind
+    /** what this kind does not have is not asked for; a number left in it stays in sight to be taken out */
+    const has = (k: 'magazine' | 'reload_s' | 'muzzle_ms' | 'spread_deg') => doc[k] > 0 || !WITHOUT[kind].includes(k)
+
+    const what = group('What it is')
+    const wb = bodyOf(what)
+    wb.append(fields.add('kind', 'Kind', select({
+      label: 'Kind', value: kind,
+      options: WEAPON_KINDS.map((k) => ({ value: k, label: KIND_WORDS[k] })),
+      onChange: (v) => { changeKind(doc, v as WeaponKind, kept); stage() },
+    })))
+    num(wb, 'damage', 'Damage of a hit', doc.damage, 1, (v) => (doc.damage = v), 'an ordinary person has 100 health')
+    num(wb, 'rate_per_s', kind === 'melee' ? 'Swings a second' : kind === 'thrown' ? 'Throws a second' : 'Shots a second', doc.rate_per_s, 0.1, (v) => (doc.rate_per_s = v))
+    if (has('magazine')) num(wb, 'magazine', kind === 'thrown' ? 'Carried at a time' : 'Shots in a load', doc.magazine, 1, (v) => (doc.magazine = v), '0 never runs out')
+    if (has('reload_s') && (doc.magazine > 0 || doc.reload_s > 0)) num(wb, 'reload_s', 'Time to reload (s)', doc.reload_s, 0.1, (v) => (doc.reload_s = v))
+    host.append(what)
+
+    const shot = group(kind === 'melee' ? 'The swing' : kind === 'thrown' ? 'The throw' : 'The shot')
+    const sb = bodyOf(shot)
+    num(sb, 'range_m', kind === 'melee' ? 'Reach (m)' : 'Range (m)', doc.range_m, kind === 'melee' ? 0.1 : 1, (v) => (doc.range_m = v), kind === 'melee' ? undefined : 'farther than this it does nothing')
+    if (has('muzzle_ms')) num(sb, 'muzzle_ms', kind === 'thrown' ? 'Speed of the throw (m/s)' : 'Speed of the shot (m/s)', doc.muzzle_ms, kind === 'thrown' ? 1 : 10, (v) => (doc.muzzle_ms = v), '0 hits at once, without flying there')
+    if (has('spread_deg')) num(sb, 'spread_deg', 'Spread (°)', doc.spread_deg, 0.1, (v) => (doc.spread_deg = v), 'how far off the aim a shot can go. 0 is exact')
+    num(sb, 'impulse', 'Push on what it hits (N·s)', doc.impulse, 10, (v) => (doc.impulse = v), 'a shove from a person is about 100, a small car at walking pace 1500')
+    sb.append(fields.add('recoil', 'Kick', slider({ label: 'Kick', value: doc.recoil, min: 0, max: 1, step: 0.01, percent: true, explain: true, note: 'how much it throws the aim up', onInput: (v) => { doc.recoil = v; live() } })))
+    host.append(shot)
+
+    // its sounds: a bank clip, a URL or an upload, heard before it is saved (soundpicker.ts)
+    const sounds = group('Sounds')
+    const ab = bodyOf(sounds)
+    ab.append(clipField({ label: kind === 'melee' ? 'Swing' : kind === 'thrown' ? 'Throw' : 'Shot', value: doc.audio.fire, assetId: opts.assetId ?? null, slot: 'gun.fire', onChange: (v) => { doc.audio.fire = v; stage() } }))
+    if (doc.magazine > 0 || doc.audio.reload) ab.append(clipField({ label: 'Reload', value: doc.audio.reload, assetId: opts.assetId ?? null, slot: 'crash.light', onChange: (v) => { doc.audio.reload = v; stage() } }))
+    host.append(sounds)
+
+    const hold = group('How it is held', { collapsed: true })
+    const hb = bodyOf(hold)
+    const choices = [...new Set([doc.attach, ...(roles.length ? roles : ['hand_r', 'hand_l'])])].filter(Boolean)
+    hb.append(fields.add('attach', 'Held in', select({
+      label: 'Held in', value: doc.attach,
+      options: choices.map((r) => ({ value: r, label: HAND_WORDS[r] ?? r })),
+      onChange: (v) => { doc.attach = v; stage() },
+    })))
+    host.append(hold)
+
     const report = validateWeapon(doc, { rigRoles: roles.length ? roles : undefined })
     opts.onReport?.(report.errors.length)
-    if (report.errors.length || report.warnings.length) {
-      const box = el('div', 'panel-note')
-      for (const e of report.errors) box.append(el('div', 'field-error', e))
-      for (const w of report.warnings) box.append(el('div', 'field-note', w))
-      body.append(box)
-    }
-    const stage = () => { opts.onChange(doc, false); render() }
-    const live = () => opts.onChange(doc, true)
-
-    const num = (into: HTMLElement, label: string, value: number, step: number, set: (v: number) => void, note?: string) => {
-      into.append(textField({
-        label, value: String(value), type: 'number', step, note,
-        onChange: (v) => { const n = Number(v); if (Number.isFinite(n)) { set(n); stage() } },
-      }))
-    }
-
-    const what = group('What it is', {})
-    const wb = bodyOf(what)
-    wb.append(select({
-      label: 'Kind',
-      value: doc.kind,
-      options: WEAPON_KINDS.map((k) => ({ value: k, label: k })),
-      note: 'melee has no magazine and no muzzle velocity; a beam has no spread',
-      onChange: (v) => { doc.kind = v as WeaponKind; stage() },
-    }))
-    num(wb, 'Damage per hit', doc.damage, 1, (v) => (doc.damage = v))
-    num(wb, 'Rate (per second)', doc.rate_per_s, 0.1, (v) => (doc.rate_per_s = v))
-    num(wb, 'Magazine', doc.magazine, 1, (v) => (doc.magazine = v), '0 = never reloads')
-    num(wb, 'Reload (s)', doc.reload_s, 0.1, (v) => (doc.reload_s = v))
-    body.append(what)
-
-    const shot = group('The shot', {})
-    const sb = bodyOf(shot)
-    num(sb, 'Muzzle speed (m/s)', doc.muzzle_ms, 10, (v) => (doc.muzzle_ms = v), '0 = HITSCAN: instant, no travel, no drop')
-    num(sb, 'Range (m)', doc.range_m, 1, (v) => (doc.range_m = v))
-    num(sb, 'Spread (° half-angle)', doc.spread_deg, 0.1, (v) => (doc.spread_deg = v))
-    sb.append(slider({ label: 'Recoil', value: doc.recoil, min: 0, max: 1, step: 0.01, onInput: (v) => { doc.recoil = v; live() } }))
-    num(sb, 'Impulse on hit (N·s)', doc.impulse, 10, (v) => (doc.impulse = v), 'what it does to the physics world — this is the seam with the engine')
-    // The derived half: what the numbers above actually mean at the range this weapon works at.
-    sb.append(readout('Cone at maximum range', `${(spreadRadiusAt(doc, doc.range_m) * 2).toFixed(2)} m across`))
-    sb.append(readout('Time to maximum range', doc.muzzle_ms > 0 ? `${flightTime(doc, doc.range_m).toFixed(2)} s` : 'instant (hitscan)'))
-    sb.append(readout('Drop at maximum range', doc.muzzle_ms > 0 ? `${dropAt(doc, doc.range_m).toFixed(2)} m` : 'none (hitscan)'))
-    body.append(shot)
-
-    const bal = group('What it does to somebody', { note: 'against an ordinary 100 hp person with no armour' })
-    const bb = bodyOf(bal)
-    bb.append(readout('Damage per second (held)', burstDps(doc).toFixed(1)))
-    bb.append(readout('Damage per second (with reloads)', sustainedDps(doc).toFixed(1)))
-    bb.append(readout('A magazine lasts', Number.isFinite(magazineSeconds(doc)) ? `${magazineSeconds(doc).toFixed(1)} s` : 'for ever'))
-    const k = shotsToKill(doc, 100)
-    bb.append(readout('To drop a person', Number.isFinite(k.hits) ? `${k.hits} hit${k.hits === 1 ? '' : 's'} · ${k.seconds.toFixed(2)} s` : 'never'))
-    body.append(bal)
-
-    const hold = group('How it is held', {})
-    const hb = bodyOf(hold)
-    if (roles.length) {
-      hb.append(select({
-        label: 'Attaches to', value: doc.attach,
-        options: [...new Set([doc.attach, ...roles])].map((r) => ({ value: r, label: r })),
-        onChange: (v) => { doc.attach = v; stage() },
-      }))
-    } else {
-      hb.append(textField({ label: 'Attaches to', value: doc.attach, note: 'a bone role on whoever carries it — this asset has no rig bound, so it is not checked', onChange: (v) => { doc.attach = v.trim(); stage() } }))
-    }
-    // its sounds: a bank clip, a URL or an upload, heard before it is saved (soundpicker.ts)
-    hb.append(clipField({ label: 'Fire sound', value: doc.audio.fire, assetId: opts.assetId ?? null, slot: 'gun.fire', onChange: (v) => { doc.audio.fire = v; stage() } }))
-    hb.append(clipField({ label: 'Reload sound', value: doc.audio.reload, assetId: opts.assetId ?? null, slot: 'crash.light', onChange: (v) => { doc.audio.reload = v; stage() } }))
-    body.append(hold)
-
+    showReport(problems, report, fields, () => {})
   }
 
   render()
   return render
 }
+
+const KIND_WORDS: Record<WeaponKind, string> = { ballistic: 'Gun', melee: 'Swung by hand', thrown: 'Thrown', beam: 'Beam' }
+const HAND_WORDS: Record<string, string> = { hand_r: 'Right hand', hand_l: 'Left hand' }
 
 /* ---- the detail pane: the same form, staged through the pane's own draft --------------------- */
 

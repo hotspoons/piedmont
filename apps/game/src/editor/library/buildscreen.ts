@@ -75,6 +75,8 @@ interface Draft<Doc> {
   preset: string | null
   notes: string
   doc: Doc
+  /** the id was typed by hand, so the name no longer sets it */
+  idTyped?: boolean
   /** an existing build being edited, rather than one being made */
   existing: boolean
 }
@@ -411,7 +413,8 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): () =>
     const head = el('div', 'bld-head')
     head.append(shot(item, spec.icon))
     const hm = el('div', 'bld-head-meta')
-    hm.append(el('div', 'bld-name', draft!.name || draft!.id))
+    const title = el('div', 'bld-name', draft!.name || draft!.id || `New ${spec.noun}`)
+    hm.append(title)
     hm.append(el('div', 'bld-sub', draft!.asset
       ? (item ? `${item.subject || item.id} · ${item.kind}` : `${draft!.asset} — not in this library`)
       : 'no model yet'))
@@ -452,25 +455,44 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): () =>
     scroll.append(head)
 
     /* The name and the id live here now, which is the only place they were ever settled. */
-    const meta = group('Details', { collapsed: draft!.existing })
+    const meta = group('Name', { collapsed: draft!.existing })
+    meta.classList.add('bld-details')
     const mb = bodyOf(meta)
-    mb.append(liveField({ label: 'Name', value: draft!.name, onInput: (v: string) => { draft!.name = v } }))
-    if (!draft!.existing) {
-      mb.append(liveField({ label: 'Id', value: draft!.id, note: 'lowercase, dashes', onInput: (v: string) => { draft!.id = slugify(v) } }))
+    // the id follows the name until somebody types one of their own
+    const idField = draft!.existing ? null : liveField({ label: 'Id', value: draft!.id, note: 'what a level calls it. Made from the name; it cannot be changed after the first save', onInput: (v: string) => { draft!.id = slugify(v); draft!.idTyped = draft!.id !== '' } })
+    mb.append(liveField({
+      label: 'Name', value: draft!.name, placeholder: `what this ${spec.noun} is called`,
+      onInput: (v: string) => {
+        draft!.name = v
+        title.textContent = v || draft!.id || `New ${spec.noun}`
+        if (!idField || draft!.idTyped) return
+        draft!.id = slugify(v)
+        idField.querySelector('input')!.value = draft!.id
+      },
+    }))
+    if (idField) {
+      mb.append(idField)
     } else {
       mb.append(readout('Id', draft!.id, true))
     }
-    mb.append(textArea({ label: 'Notes', value: draft!.notes, rows: 3, onChange: (v) => { draft!.notes = v } }))
     scroll.append(meta)
 
     const form = el('div')
     scroll.append(form)
     spec.form(form, () => draft!.doc, (d) => { draft!.doc = d }, item ?? null)
+
+    const notes = group('Notes', { collapsed: !draft!.notes, note: 'for you and whoever edits this next' })
+    bodyOf(notes).append(textArea({ label: 'Notes', value: draft!.notes, rows: 3, onChange: (v) => { draft!.notes = v } }))
+    scroll.append(notes)
   }
 
   async function save() {
     const d = draft!
-    if (!d.id) { toast(`${an(spec.noun).replace(/^./, (c) => c.toUpperCase())} needs an id — it is what a level says when it names this`, 'warn'); return }
+    if (!d.id) {
+      toast(`Give the ${spec.noun} a name first`, 'warn')
+      scroll.querySelector<HTMLInputElement>('.bld-details input')?.focus()
+      return
+    }
     if (!d.existing && builds.some((b) => b.id === d.id)) { toast(`There is already ${an(spec.noun)} called ${d.id}`, 'warn'); return }
     const errors = spec.errors(d.doc)
     if (errors.length) { toast(errors[0], 'danger'); return }

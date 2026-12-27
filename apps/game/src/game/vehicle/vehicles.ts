@@ -857,6 +857,32 @@ function computeVmax(p: DriveProfile, front: number): number {
   return Number.isFinite(vmax) ? vmax : 0
 }
 
+/**
+ * Seconds from a standstill to `speed` m/s, or null when it never gets there.
+ *
+ * The same forces as `computeVmax`, stepped: the engine tapering toward `topSpeed`, never past what the
+ * driven tyres hold, less drag. An estimate with the same things left out (weight transfer, the road's
+ * own grip), so a form can say what a change to the power or the weight did.
+ */
+export function estimateSprint(v: VehicleDoc, speed: number): number | null {
+  if (!(v.spec.mass > 0) || !(v.spec.wheelRadius > 0)) return null
+  const p = toDriveProfile(v)
+  const front = frontShare(v.spec)
+  const share = p.drive === 'fwd' ? front : p.drive === 'awd' ? 1 : 1 - front
+  const grip = p.drive === 'fwd' ? p.gripFront : p.drive === 'awd' ? p.gripFront * front + p.gripRear * (1 - front) : p.gripRear
+  if (!(p.topSpeed > 0)) return null
+  const dt = 0.02
+  let at = 0
+  for (let t = 0; t < 120; t += dt) {
+    if (at >= speed) return t
+    const engine = p.powerPerKg * Math.max(0.15, 1 - (at / p.topSpeed) ** 2)
+    const held = grip * share * (9.81 + (p.downforcePerKg ?? 0) * at * at)
+    at += (Math.min(engine, held) - (p.dragPerKg ?? 0) * at * at) * dt
+    if (!(at > 0)) return null
+  }
+  return null
+}
+
 /* ---- decisions the form makes, extracted so they can be tested without a browser --------------- */
 
 /**

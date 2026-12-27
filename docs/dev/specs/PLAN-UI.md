@@ -32,7 +32,7 @@ line numbers refer to that commit. Rows marked "(inferred)" were not proved by r
 | Editor: frame and World (Explore, Define, Bake) | done, the pattern for the rest |
 | Editor: Levels | done |
 | Editor: Place, Captures, Deploy, Settings | done |
-| Editor: Assets | the faults that lost work are fixed and its tabs are in groups; the forms for vehicles, actors and weapons are not regrouped yet |
+| Editor: Assets | the faults that lost work are fixed and its tabs are in groups; the forms for vehicles, actors and weapons are regrouped |
 | Editor: Program, Shell | the faults that lost work or hid a failure are fixed |
 | MCP: missing tools, confirm and dry run, coverage test | done: `services/worldeditor/mcproutes.mjs` is the list that counts, and the server refuses a route that is not in it |
 
@@ -92,6 +92,22 @@ The inventories below are as found. These rows are fixed:
   gates named, made optional and put in order.
 - The move and turn handles keep their size at every distance.
 - Still open: "Only in level" for a person is a typed id, not a list.
+
+### Closed with the vehicle, actor and weapon forms
+
+- A card over each form says what its numbers add up to (top speed, 0 to 60, hits to knock somebody out) and
+  follows a drag. It stays in sight while a field further down is changed. `library/formglance.ts`.
+- The vehicle form goes in the order a car is made in: Looks, Handling, Engine, Sounds, Weapons, Fine tuning.
+  The engine's own numbers have names and a line on what more of each does (`library/handlingwords.ts`); a new
+  one shows under "Not named yet" and a test fails until it is named.
+- A number set by hand in Fine tuning wins over the power, weight or gearing it usually comes from. The form
+  now says so where those are, with a button that gives it back.
+- A problem stands on its field, in the words on the screen, and a line over the form goes to it, also on
+  another tab (`library/formkit.ts`, `Fields` and `showReport`).
+- Tab after a number went nowhere and a button pressed straight after typing did nothing: the form redrew
+  itself in between. It waits for the pointer now and gives the focus back (`redrawer`).
+- The id follows the name until somebody types one. Saving with no name goes to the name.
+- Another kind of weapon takes out what it cannot have and brings it back on the way back.
 
 ### Closed with Assets, first part
 
