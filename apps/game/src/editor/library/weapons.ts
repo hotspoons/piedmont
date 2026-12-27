@@ -17,7 +17,7 @@ import {
 import { weaponPresetDoc, weaponPresetsFor } from '../../game/combat/weaponpresets'
 import { CLASSES_BY_TYPE } from '../../assets/classes'
 import type { AssetDetailCtx } from './assets'
-import { buildScreen, type BuildPreset, type BuildSpec } from './buildscreen'
+import { buildTab, type BuildPreset, type BuildSpec } from './buildscreen'
 import { clipField } from './soundpicker'
 import { bodyOf, group, readout, select, setGroupError, slider, textField } from '../../ui/controls'
 import { el, type Tab } from '../../ui/shell'
@@ -191,7 +191,7 @@ export const WEAPON_BUILD: BuildSpec<WeaponDoc> = {
 /** The extension object to hand `AssetCatalog`. */
 export function weaponExtension(): { tabs: Tab[]; detail: (item: AssetItem, host: HTMLElement, ctx: AssetDetailCtx) => void } {
   return {
-    tabs: [{ id: 'weapons', label: 'Weapons', icon: 'bolt', build: (host) => buildScreen(host, WEAPON_BUILD) }],
+    tabs: [buildTab({ id: 'weapons', label: 'Weapons', icon: 'bolt' }, WEAPON_BUILD)],
     detail: weaponDetail,
   }
 }

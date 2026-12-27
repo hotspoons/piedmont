@@ -14,7 +14,7 @@
 // reloading, or the pod restarting loses a scroll position and nothing else.
 import { fixturesExtension } from '../library/fixtures'
 import { buildingsExtension } from '../library/buildingclasses'
-import { loadFixtures, saveFixtures } from '../../game/world/fixtures'
+import { readFixtures, saveFixtures } from '../../game/world/fixtures'
 import { Dialog, Tabs, button, commandPalette, confirm, dialogOpen, el, installShellKeys, toast, typing, type Command } from '../../ui/shell'
 import { badge, bodyOf, callout, emptyState, group, progress, readout, select } from '../../ui/controls'
 import { icon, type IconName } from '../../ui/icons'
@@ -677,7 +677,7 @@ const assets = new AssetCatalog({
     // what the selected world wears for its signs, signals, poles, gates and markers (src/fixtures.ts)
     fixturesExtension({
       slug: () => selected,
-      current: () => (selected ? loadFixtures(selected) : Promise.resolve({ version: 1 as const, choices: {} })),
+      current: () => (selected ? readFixtures(selected) : Promise.resolve({ version: 1 as const, choices: {} })),
       save: async (doc) => { if (!selected) throw new Error('no world selected'); await saveFixtures(selected, doc) },
     }),
     // the sound bank, slot by slot, with a Listen on everything (src/editor/library/sounds.ts)
@@ -692,7 +692,7 @@ const assets = new AssetCatalog({
    * here and not inside the library: the viewer has a library too and no catalog to add to.
    */
   placeable: {
-    listed: async () => new Set((await api.catalog()).assets.map((a) => a.id)),
+    listed: async () => new Map((await api.catalog()).assets.map((a) => [a.id, a])),
     add: async (entry) => { await api.mergeCatalog([entry]) },
     remove: async (id) => { await api.unlistAsset(id) },
   },

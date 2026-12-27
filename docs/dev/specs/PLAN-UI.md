@@ -31,7 +31,9 @@ line numbers refer to that commit. Rows marked "(inferred)" were not proved by r
 | Game: HUD, map, Escape menu, settings, tuning (F6), developer bar | done |
 | Editor: frame and World (Explore, Define, Bake) | done, the pattern for the rest |
 | Editor: Levels | done |
-| Editor: Place, Assets, Program, Shell, Captures, Deploy, Settings | next; they wear the new components, their forms are not regrouped yet |
+| Editor: Place, Captures, Deploy, Settings | done |
+| Editor: Assets | the faults that lost work are fixed and its tabs are in groups; the forms for vehicles, actors and weapons are not regrouped yet |
+| Editor: Program, Shell | next; they wear the new components, their forms are not regrouped yet |
 | MCP: missing tools, confirm and dry run, coverage test | done: `services/worldeditor/mcproutes.mjs` is the list that counts, and the server refuses a route that is not in it |
 
 ### Closed with the World area
@@ -90,6 +92,22 @@ The inventories below are as found. These rows are fixed:
   gates named, made optional and put in order.
 - The move and turn handles keep their size at every distance.
 - Still open: "Only in level" for a person is a typed id, not a list.
+
+### Closed with Assets, first part
+
+- A drawing or a mesh that finishes, or coming back to the screen, no longer throws away a half-filled
+  vehicle, actor, weapon, traffic set, texture or fixtures form. Leaving a changed form asks.
+- `surfaces.json` and `fixtures.json` that cannot be read are an error with Try again. They were taken for
+  empty, and the next save erased the world's roads, grass or fixtures. Fixtures are only saved to the
+  world they were read from.
+- Something on the placeable list opens with its own numbers. It opened with 8 x 6 x 5 m, "house", and
+  changing one field wrote all of them.
+- Materials has a preview of its own, so the Catalog keeps its model. A texture can be deleted, a drawing
+  that waits to be accepted is found again after a reload, and an id in use is refused.
+- Replacing a model, meshing again, copying to and from the bucket, and taking a thing off the placeable
+  list ask first. "Mesh again" is off when there is no drawing, and not "Pop out" in its place.
+- Tags and notes can be edited and searched. A filter that matches nothing says so.
+- The list, the drawings and the item's page have their styles back; `test/librarystyles.test.ts` holds that.
 
 ### What a level's scenario would take
 

@@ -23,7 +23,7 @@ import {
 import { actorPresetDoc, actorPresetsFor } from '../../game/actors/actorpresets'
 import { CLASSES_BY_TYPE } from '../../assets/classes'
 import type { AssetDetailCtx } from './assets'
-import { buildScreen, type BuildPreset, type BuildSpec } from './buildscreen'
+import { buildTab, type BuildPreset, type BuildSpec } from './buildscreen'
 import { soundsGroup } from './soundpicker'
 import { bodyOf, group, readout, select, setGroupError, slider, textField, toggle } from '../../ui/controls'
 import { button, el, type Tab } from '../../ui/shell'
@@ -253,7 +253,7 @@ export const ACTOR_BUILD: BuildSpec<ActorDoc> = {
 /** The extension object to hand `AssetCatalog`. */
 export function actorExtension(): { tabs: Tab[]; detail: (item: AssetItem, host: HTMLElement, ctx: AssetDetailCtx) => void } {
   return {
-    tabs: [{ id: 'actors', label: 'Actors', icon: 'flag', build: (host) => buildScreen(host, ACTOR_BUILD) }],
+    tabs: [buildTab({ id: 'actors', label: 'Actors', icon: 'flag' }, ACTOR_BUILD)],
     detail: actorDetail,
   }
 }

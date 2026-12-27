@@ -23,8 +23,8 @@
 // file; a fourth kind would be a fourth spec and no change here.
 import { assetsvc, type AssetItem, type Build, type BuildKind } from '../../assets/assetsvc'
 import { typeOf, type AssetType } from '../../assets/classes'
-import { bodyOf, empty, group, readout, select, textArea, textField } from '../../ui/controls'
-import { ask, button, confirm, el, toast } from '../../ui/shell'
+import { bodyOf, callout, empty, group, readout, select, textArea, textField } from '../../ui/controls'
+import { ask, button, confirm, el, toast, type Tab } from '../../ui/shell'
 import { icon, type IconName } from '../../ui/icons'
 import './buildscreen.css'
 
@@ -170,7 +170,13 @@ function steps(current: Step): HTMLElement {
  * and the library dialog and the world editor's side pane give it that height in different ways. A
  * screen that owns its own column works in both instead of depending on where it was dropped.
  */
-export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void {
+export function buildTab<Doc>(tab: { id: string; label: string; icon: IconName }, spec: BuildSpec<Doc>): Tab {
+  let again: (() => void) | null = null
+  return { ...tab, build: (host) => { again = buildScreen(host, spec) }, shown: () => again?.() }
+}
+
+/** Returns what reads the library again: the list is redrawn, a form being filled in is left alone. */
+export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): () => void {
   host.classList.add('bld-screen')
 
   let builds: Build<Doc>[] = []
@@ -192,7 +198,13 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
   const scroll = el('div', 'bld-scroll')
   host.append(bar, scroll)
 
-  const reload = async () => {
+  /** what the form was when it was opened, to tell whether leaving it loses anything */
+  let opened = ''
+  const now = () => JSON.stringify(draft && [draft.name, draft.asset, draft.notes, draft.doc])
+  /** a promise nobody looked at was a button that did nothing */
+  const failed = (what: string) => (e: unknown) => toast(`${what}: ${e instanceof Error ? e.message : String(e)}`, 'danger', 6000)
+
+  const reload = async (quiet = false) => {
     try {
       const [b, a, pre] = await Promise.all([
         assetsvc.builds<Build<Doc>>(spec.kind),
@@ -207,7 +219,7 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
       loadError = e instanceof Error ? e.message : String(e)
     }
     loaded = true
-    draw()
+    if (!quiet || step === 'list') draw()
   }
 
   /** A preset's name, whether it ships in the code or somebody saved it here. */
@@ -348,7 +360,7 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
       for (const p of saved) {
         mine.append(card(p.id, p.name, p.notes || 'saved on this box', p.doc, () => void confirm({
           title: `Delete the ${p.name} preset?`, message: `${spec.noun}s built from it keep their numbers.`, ok: 'Delete', danger: true, icon: 'trash',
-        }).then(async (yes) => { if (!yes) return; await assetsvc.deleteBuild('presets', p.id); toast('Preset deleted', 'ok'); await reload() })))
+        }).then(async (yes) => { if (!yes) return; await assetsvc.deleteBuild('presets', p.id); toast('Preset deleted', 'ok'); await reload() }).catch(failed('The preset was not deleted'))))
       }
       scroll.append(mine)
     }
@@ -364,7 +376,12 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
   /* ---- step 3 and the editor: the whole thing ----------------------------------------------- */
 
   function drawForm() {
-    bar.append(button({ label: 'Cancel', icon: 'arrow-left', variant: 'ghost', onClick: () => { draft = null; step = 'list'; draw() } }))
+    bar.append(button({ label: 'Cancel', icon: 'arrow-left', variant: 'ghost', onClick: () => void (async () => {
+      if (now() !== opened && !(await confirm({ title: 'Leave without saving?', message: `The changes to ${draft!.name || `this ${spec.noun}`} are lost.`, ok: 'Leave', danger: true }))) return
+      draft = null
+      step = 'list'
+      draw()
+    })() }))
     bar.append(el('div', 'bld-spacer'))
     if (draft!.existing) {
       bar.append(button({
@@ -381,7 +398,7 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
           draft = null
           step = 'list'
           await reload()
-        }),
+        }).catch(failed('It was not deleted')),
       }))
     }
     bar.append(button({ label: 'Save', icon: 'check', variant: 'primary', onClick: () => void save() }))
@@ -414,15 +431,21 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
         if (!name) return
         const id = slugify(name)
         if (!id) { toast('That name has nothing to make an id from', 'warn'); return }
+        if (saved.some((x) => x.id === id) && !(await confirm({ title: `Replace the ${name} preset?`, message: 'There is one with that name already.', ok: 'Replace', danger: true }))) return
         await assetsvc.saveBuild('presets', id, { name, for: spec.assetType, asset: null, notes: '', doc: draft!.doc })
         toast(`Saved the ${name} preset`, 'ok')
         await reload()
-      }),
+      }).catch(failed('The preset was not saved')),
     }))
     acts.append(button({
       label: 'Start from a template', icon: 'arrow-path', variant: 'ghost',
       title: 'the class default, with no preset',
-      onClick: () => { draft!.doc = spec.defaultDoc(kindOfAsset(assets, draft!.asset)); draft!.preset = null; draw() },
+      onClick: () => void (async () => {
+        if (now() !== opened && !(await confirm({ title: 'Start from the template?', message: 'Every number in this form goes back to the usual one for its class.', ok: 'Start again', danger: true }))) return
+        draft!.doc = spec.defaultDoc(kindOfAsset(assets, draft!.asset))
+        draft!.preset = null
+        draw()
+      })(),
     }))
     hm.append(acts)
     head.append(hm)
@@ -468,6 +491,7 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
 
   function startNew() {
     draft = { id: '', name: '', asset: null, preset: null, notes: '', doc: spec.defaultDoc(null), existing: false }
+    opened = now()
     search = ''
     classFilter = ''
     step = 'model'
@@ -501,7 +525,7 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
     function drawBody() {
       scroll.replaceChildren()
       if (!loaded) { scroll.append(empty('Loading…')); return }
-      if (loadError) { scroll.append(empty(`The asset service did not answer: ${loadError}`)); return }
+      if (loadError) { scroll.append(callout(`The library did not answer: ${loadError}`, 'danger', button({ label: 'Try again', icon: 'arrow-path', onClick: () => void reload() }))); return }
       if (!builds.length) {
         const box = el('div', 'bld-empty')
         box.append(icon(spec.icon, 40))
@@ -514,6 +538,7 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
       const q = search.toLowerCase().trim()
       const shown = builds.filter((b) => !q || `${b.id} ${b.name}`.toLowerCase().includes(q))
       scroll.append(el('div', 'bld-count', `${shown.length} of ${builds.length}`))
+      if (!shown.length) { scroll.append(empty(`Nothing matches “${search.trim()}”.`)); return }
       const grid = el('div', 'bld-grid')
       for (const b of shown) {
         grid.append(builtCard(b, assets.find((a) => a.id === b.asset), () => {
@@ -521,6 +546,7 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
             id: b.id, name: b.name, asset: b.asset, preset: b.preset ?? null,
             notes: b.notes ?? '', doc: structuredClone(b.doc), existing: true,
           }
+          opened = now()
           step = 'form'
           draw()
         }))
@@ -541,4 +567,5 @@ export function buildScreen<Doc>(host: HTMLElement, spec: BuildSpec<Doc>): void 
 
   draw()
   void reload()
+  return () => void reload(true)
 }

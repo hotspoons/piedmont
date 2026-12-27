@@ -57,8 +57,14 @@ export interface Tab {
   id: string
   label: string
   icon?: IconName
+  /** a heading in the strip above this tab and those after it, for a set with many */
+  section?: string
   /** built once, the first time the tab is shown — some of these are hundreds of fields */
   build: (host: HTMLElement) => void
+  /** shown again after it was built: what is in it may have changed elsewhere */
+  shown?: () => void
+  /** another tab was chosen: stop what draws or plays */
+  left?: () => void
 }
 
 /**
@@ -81,8 +87,18 @@ export class Tabs {
   constructor(tabs: Tab[], onChange?: (id: string) => void) {
     this.tabs = tabs
     this.strip.setAttribute('role', 'tablist')
+    let into: HTMLElement = this.strip
     for (const t of tabs) {
+      if (t.section) {
+        // a heading and its tabs go to the next line together
+        into = el('div', 'tab-group')
+        into.setAttribute('role', 'presentation')
+        into.append(el('span', 'tab-section', t.section))
+        this.strip.append(into)
+      }
       const b = el('button', 'tab')
+      b.type = 'button'
+      b.dataset.tab = t.id
       b.setAttribute('role', 'tab')
       if (t.icon) b.append(icon(t.icon, 16))
       b.append(el('span', '', t.label))
@@ -91,7 +107,7 @@ export class Tabs {
         onChange?.(t.id)
       }
       this.buttons.set(t.id, b)
-      this.strip.append(b)
+      into.append(b)
       const panel = el('div', 'tab-panel')
       panel.setAttribute('role', 'tabpanel')
       panel.setAttribute('aria-label', t.label)
@@ -101,7 +117,7 @@ export class Tabs {
     }
     // one stop in the tab order, arrows inside it: a strip of eleven is otherwise eleven presses
     this.strip.addEventListener('keydown', (e) => {
-      const by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+      const by = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
       if (!by && e.key !== 'Home' && e.key !== 'End') return
       e.preventDefault()
       e.stopPropagation()
@@ -120,10 +136,11 @@ export class Tabs {
     const tab = this.tabs.find((t) => t.id === id)
     if (!tab) return
     const panel = this.panels.get(id)!
+    if (this.current && this.current !== id) this.tabs.find((t) => t.id === this.current)?.left?.()
     if (!this.built.has(id)) {
       tab.build(panel)
       this.built.add(id)
-    }
+    } else if (this.current !== id) tab.shown?.()
     for (const [k, p] of this.panels) p.hidden = k !== id
     for (const [k, b] of this.buttons) {
       b.classList.toggle('on', k === id)
@@ -131,6 +148,9 @@ export class Tabs {
       b.tabIndex = k === id ? 0 : -1
     }
     this.current = id
+    // a strip too long for its box scrolls: the chosen one is kept in it
+    const on = this.buttons.get(id)!
+    if (this.strip.scrollWidth > this.strip.clientWidth) on.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 
   /** a small number on a tab; none for zero */
@@ -141,6 +161,11 @@ export class Tabs {
     if (!n) { c?.remove(); return }
     if (!c) b.append((c = el('span', 'count')))
     if (c.textContent !== String(n)) c.textContent = String(n)
+  }
+
+  /** What is on screen may have changed elsewhere: the same as leaving the tab and coming back. */
+  again() {
+    this.tabs.find((t) => t.id === this.current)?.shown?.()
   }
 
   /** Throw away a built panel so it is rebuilt next time it is shown (site changed, say). */

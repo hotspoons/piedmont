@@ -1,6 +1,6 @@
 // A world's textures lay over the defaults and never replace them with nothing.
-import { describe, expect, it } from 'vitest'
-import { pickFromPool, resolveSurfaceSets } from '../src/assets/surfacesdoc'
+import { afterEach, describe, expect, it } from 'vitest'
+import { pickFromPool, readSurfacesDoc, resolveSurfaceSets } from '../src/assets/surfacesdoc'
 
 describe('resolveSurfaceSets', () => {
   const sets = { asphalt_aged: 'A', concrete: 'C', chipseal: 'S', grass_mown: 'M', grass_rough: 'R' }
@@ -30,5 +30,23 @@ describe('pickFromPool', () => {
     expect(pickFromPool(pool, 12345, 1) === pickFromPool(pool, 12345, 2) && pickFromPool(pool, 777, 1) === pickFromPool(pool, 777, 2)).toBe(false)
     expect(pickFromPool([], 1, 1)).toBeNull()
     expect(pickFromPool(undefined, 1, 1)).toBeNull()
+  })
+})
+
+describe('a file a screen will write back', () => {
+  const answer = (status: number, body: string) => { globalThis.fetch = (async () => new Response(body, { status })) as typeof fetch }
+  const was = globalThis.fetch
+  afterEach(() => { globalThis.fetch = was })
+  it('is empty when it is not there', async () => {
+    answer(404, 'no')
+    expect(await readSurfacesDoc('x', '')).toEqual({ version: 1 })
+    answer(200, '<!doctype html><title>the page</title>')
+    expect(await readSurfacesDoc('x', '')).toEqual({ version: 1 })
+  })
+  it('is an error when it cannot be read, and never an empty one to save over it', async () => {
+    answer(502, 'bad gateway')
+    await expect(readSurfacesDoc('x', '')).rejects.toThrow(/could not be read/)
+    answer(200, '{"version":1,"road":')
+    await expect(readSurfacesDoc('x', '')).rejects.toThrow(/not readable/)
   })
 })

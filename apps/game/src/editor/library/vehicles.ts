@@ -40,7 +40,7 @@ import { bodyOf, group, readout, select, slider, textField, toggle } from '../..
 import { button, el, type Tab } from '../../ui/shell'
 import { icon } from '../../ui/icons'
 import { CLASSES_BY_TYPE } from '../../assets/classes'
-import { buildScreen, type BuildPreset, type BuildSpec } from './buildscreen'
+import { buildTab, type BuildPreset, type BuildSpec } from './buildscreen'
 
 export type VehicleCtx = AssetDetailCtx
 
@@ -80,9 +80,10 @@ export function dynamicsForm(host: HTMLElement, getDoc: () => VehicleDoc, opts: 
    * normal state (asset generation is off by default) and must not take the form down with it.
    */
   let weaponIds: string[] | undefined
+  let weaponsUnread = false
   void assetsvc.builds<Build<unknown>>('weapons')
     .then((ws) => { weaponIds = ws.map((w) => w.id); render() })
-    .catch(() => { /* no service: the mount falls back to a text field */ })
+    .catch(() => { weaponsUnread = true; render() }) // no service: the mount is a text field, and the note says so
 
   /*
    * WHICH SECTION IS OPEN, remembered across rebuilds.
@@ -503,7 +504,7 @@ export function dynamicsForm(host: HTMLElement, getDoc: () => VehicleDoc, opts: 
     /* ---- mounted weapons -------------------------------------------------------------------- */
     const arms = group(`Weapons${doc.mounts?.length ? ` — ${doc.mounts.length}` : ''}`, {
       collapsed: !doc.mounts?.length,
-      note: weaponIds === undefined ? 'reading the armoury…'
+      note: weaponsUnread ? 'the list of weapons could not be read; type an id' : weaponIds === undefined ? 'reading the armoury…'
         : weaponIds.length ? `${weaponIds.length} built weapon${weaponIds.length === 1 ? '' : 's'} to choose from`
         : 'none built yet — the Weapons tab is where one is made',
     })
@@ -633,7 +634,7 @@ export function vehicleDetail(item: AssetItem, host: HTMLElement, ctx: VehicleCt
 /* ================================================================================================
  * THE FLEET
  *
- * All the workflow is `buildScreen` — see the essay at the top of `ui/buildscreen.ts` for why a
+ * All the workflow is `buildTab` — see the essay at the top of `ui/buildscreen.ts` for why a
  * vehicle is not a catalog row. What is left here is what makes a vehicle a vehicle.
  * ============================================================================================= */
 
@@ -664,7 +665,7 @@ export const VEHICLE_BUILD: BuildSpec<VehicleDoc> = {
 /** What the asset library mounts: the fleet tab, and the dynamics section on a vehicle's detail pane. */
 export function vehicleExtension(): { tabs: Tab[]; detail: (item: AssetItem, host: HTMLElement, ctx: VehicleCtx) => void } {
   return {
-    tabs: [{ id: 'vehicles', label: 'Vehicles', icon: 'cube', build: (host) => buildScreen(host, VEHICLE_BUILD) }],
+    tabs: [buildTab({ id: 'vehicles', label: 'Vehicles', icon: 'cube' }, VEHICLE_BUILD)],
     detail: vehicleDetail,
   }
 }

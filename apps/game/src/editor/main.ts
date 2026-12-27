@@ -10,7 +10,7 @@
 import { fixturesExtension } from './library/fixtures'
 import { buildingsExtension } from './library/buildingclasses'
 import { createRenderer } from '@apex/engine/render/depth'
-import { loadFixtures, saveFixtures } from '../game/world/fixtures'
+import { readFixtures, saveFixtures } from '../game/world/fixtures'
 import { DROP_TYPE } from './author/ui'
 import * as THREE from 'three'
 import { MapNav } from './view/nav'
@@ -233,7 +233,7 @@ const assets = new AssetCatalog({
     vehicleExtension(), actorExtension(), weaponExtension(), trafficExtension(), soundsExtension(),
     fixturesExtension({
       slug: () => site?.manifest.slug ?? null,
-      current: () => (site ? loadFixtures(site.manifest.slug) : Promise.resolve({ version: 1 as const, choices: {} })),
+      current: () => (site ? readFixtures(site.manifest.slug) : Promise.resolve({ version: 1 as const, choices: {} })),
       save: async (doc) => { if (!site) throw new Error('no site open'); await saveFixtures(site.manifest.slug, doc) },
     }),
     // building classes' pools (buildingclasses.ts); a save hands the scene the new surfaces.json so
