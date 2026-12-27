@@ -493,7 +493,7 @@ export const FLOOR_PARS = /* glsl */ `
       // far off a pixel is many patches and the gaps between: their mean, or a lawn breaks into tan dashes
       vec2 fp = fwidth(wp.xz);
       float thin_ = upAmt(uUpA.x, swPlace);
-      swEarth = mix(swardBare(wp.xz), 0.22 * thin_ * thin_, 0.85 * smoothstep(0.12, 0.6, max(fp.x, fp.y))) * lawn * (1.0 - 0.7 * under) * (1.0 - gone_);
+      swEarth = mix(swardBare(wp.xz), 0.22 * thin_ * thin_, uGroundPass > 0.5 ? 0.0 : 0.85 * smoothstep(0.12, 0.6, max(fp.x, fp.y))) * lawn * (1.0 - 0.7 * under) * (1.0 - gone_);
       cover *= 1.0 - 0.96 * swEarth;
       float mow = upAmt(uUpA.y, swPlace), low = 1.0 - smoothstep(0.14, 0.34, tall);
       float tuft = swardNoise(wp.xz * 0.75 + 60.0) * 0.55 + swardNoise(wp.xz * 3.4) * 0.45;
