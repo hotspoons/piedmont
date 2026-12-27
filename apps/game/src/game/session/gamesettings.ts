@@ -22,7 +22,7 @@ import type { Scheme } from '../modes/registry'
 export type Action =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'handbrake'
   | 'drive' | 'freefly' | 'walk' | 'enter' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
-  | 'sprint' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
+  | 'sprint' | 'run' | 'footMap' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
   | 'yawLeft' | 'yawRight' | 'stunt' | 'airFire' | 'airLights'
   | 'strike' | 'heavy' | 'guard' | 'dodge'
   | 'cast' | 'nextSpell' | 'nextWeapon'
@@ -31,7 +31,7 @@ export type Action =
 export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
   'drive', 'freefly', 'walk', 'enter', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
-  'sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
+  'sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
   'yawLeft', 'yawRight', 'stunt', 'airFire', 'airLights',
   'strike', 'heavy', 'guard', 'dodge',
   'cast', 'nextSpell', 'nextWeapon',
@@ -55,7 +55,9 @@ export const ACTION_LABELS: Record<Action, string> = {
   fire: 'Driving: missile; with no weapons aboard, gun out of the window (hold)',
   gun: 'Driving: machine gun, or shoot out of the window (hold)',
   interface: 'Hide the interface',
-  sprint: 'On foot: run. On the keyboard also full throttle and the afterburner',
+  sprint: 'Hold: run; out of the car, full throttle and the afterburner',
+  run: 'On foot and as an animal: running on, and off again',
+  footMap: 'On foot and as an animal: the map, full screen',
   jump: 'Out of the car: jump, brake, air brake',
   turnLeft: 'On foot: turn left',
   turnRight: 'On foot: turn right',
@@ -100,6 +102,9 @@ export const DEFAULT_KEYS: KeyBindings = {
   gun: ['Space'],
   interface: ['KeyM'],
   sprint: ['ShiftLeft'],
+  // on the keyboard running is held; a key given to this switches it, as the pad's click does
+  run: [],
+  footMap: [],
   jump: ['Space'],
   turnLeft: ['KeyQ'],
   turnRight: ['KeyE'],
@@ -130,12 +135,14 @@ export const DEFAULT_KEYS: KeyBindings = {
   confirm: ['Enter'],
 }
 /** the controls that mean something only out of the car: in it their keys are the car's */
-export const MODE_ACTIONS: readonly Action[] = ['sprint', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'stunt', 'airFire', 'airLights', 'strike', 'heavy', 'guard', 'dodge']
+export const MODE_ACTIONS: readonly Action[] = ['sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'stunt', 'airFire', 'airLights', 'strike', 'heavy', 'guard', 'dodge']
 /** fighting on foot (game/npc): they mean something only while there is anybody to fight */
 export const FIGHT_ACTIONS: readonly Action[] = ['strike', 'heavy', 'guard', 'dodge']
 /** magic and weapons (game/powers): on foot or in anything, while the player has some */
 export const POWER_ACTIONS: readonly Action[] = ['cast', 'nextSpell', 'nextWeapon']
-const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.includes(a) && a !== 'turnLeft' && a !== 'turnRight' && a !== 'stunt')
+/** whatever is on its own feet: a person, an animal, and what has wings while it stands (`ModePlayer.afoot`) */
+export const WALK_ACTIONS: readonly Action[] = ['run', 'footMap']
+const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.includes(a) && !WALK_ACTIONS.includes(a) && a !== 'turnLeft' && a !== 'turnRight' && a !== 'stunt')
 /**
  * Which of those each kind of mode listens to. While it does, they come before anything else on the
  * same key: Q turns a walker and pages the objectives for a driver, and the arrows are a pilot's
@@ -144,7 +151,7 @@ const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.include
  */
 export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
   car: [],
-  foot: ['sprint', 'jump', 'turnLeft', 'turnRight', ...FIGHT_ACTIONS],
+  foot: ['sprint', ...WALK_ACTIONS, 'jump', 'turnLeft', 'turnRight', ...FIGHT_ACTIONS],
   ground: ['sprint', 'jump'],
   rotor: AIR,
   wing: [...AIR, 'stunt'],
@@ -166,7 +173,8 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
  *
  * B is the menus' "back" and is left free on the road. Changing how you get about is NOT on the pad by
  * default (Rich: "flight modes should not be a button at all"); it can be bound, and the Escape menu
- * has the list. Out of the car the sticks move and look, RB runs, A jumps, and in the air the
+ * has the list. On foot and as an animal the sticks move and look, a click of the left one switches running
+ * on and off (Rich, 2026-12-27, as GTA 6 has it), RB is the next weapon, LT the map, A jumps. In the air the
  * triggers are up and down for what hovers and the throttle for what has wings.
  */
 export const DEFAULT_PAD: PadBindings = {
@@ -186,7 +194,9 @@ export const DEFAULT_PAD: PadBindings = {
   fire: ['b5'],
   gun: ['b4'],
   interface: [],
-  sprint: ['b5'],
+  sprint: [],
+  run: ['b10'],
+  footMap: ['b6'],
   jump: ['b0'],
   turnLeft: [],
   turnRight: [],
@@ -207,7 +217,8 @@ export const DEFAULT_PAD: PadBindings = {
   dodge: ['b1'],
   cast: ['b11'],
   nextSpell: [],
-  nextWeapon: ['b10'],
+  // on foot; in a vehicle that button is the vehicle's
+  nextWeapon: ['b5'],
   // the D-pad is the game's; a game with a list has ◀ and ▶ page it unless it binds them (program.ts)
   objPrev: [],
   objNext: [],
@@ -274,16 +285,16 @@ const KEYS_VERSION = 7
  *
  * From 3 on only what is still the old default moves (`movePad`): a button the player chose stays.
  */
-const PAD_VERSION = 4
-/** what version 3 had where version 4 has something else */
-const PAD_3: PadBindings = { enter: ['b12'], nextSpell: ['b13'], objPrev: ['b14'], objNext: ['b15'] }
+const PAD_VERSION = 5
+/** what versions 3 and 4 had where this one has something else */
+const PAD_WAS: PadBindings = { enter: ['b12'], nextSpell: ['b13'], objPrev: ['b14'], objNext: ['b15'], sprint: ['b5'], nextWeapon: ['b10'] }
 
 const same = (a: string[] | undefined, b: string[]) => !!a && a.length === b.length && a.every((k, i) => k === b[i])
 
 export function movePad(pad: PadBindings): void {
   // Y may be something of theirs by now: then the door stays where they are used to it
   const theirs = Object.entries(pad).some(([a, b]) => a !== 'enter' && a !== 'recover' && a !== 'heavy' && b.includes('b3'))
-  for (const [a, was] of Object.entries(PAD_3)) if (same(pad[a], was) && !(a === 'enter' && theirs)) pad[a] = [...DEFAULT_PAD[a]]
+  for (const [a, was] of Object.entries(PAD_WAS)) if (same(pad[a], was) && !(a === 'enter' && theirs)) pad[a] = [...DEFAULT_PAD[a]]
 }
 
 export const DEFAULT_SETTINGS: GameSettingsData = {

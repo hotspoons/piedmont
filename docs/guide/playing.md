@@ -71,7 +71,7 @@ Escape menu (tap a key to set it, hold it to add a second).
 | Reset the vehicle (put it back on the road), or get unstuck | R | hold Y |
 | From behind / first person | C | View (left centre button) |
 | Pause menu | Escape | Start |
-| Full-screen map | N | left stick click |
+| Full-screen map | N | left stick click; on foot, left trigger |
 | Hide the interface | M | |
 | Next way of getting about (Shift+Tab: the one before) | Tab | |
 | Free camera / back to where you were | V | |
@@ -145,12 +145,16 @@ and on a gamepad:
 |---|---|---|---|---|---|
 | Left stick | walk | steer | tilt: forward, back, sideways | bank and pitch | bank and pitch |
 | Right stick | look | look round | look round | look round | look round |
-| LB / RB | – / run | gun: fire / hold out | turn left / right | rudder | rudder |
-| Triggers | | brake / throttle | down / up | right: more throttle, to the floor for the afterburner; left: less, then the brake | right: beat faster; left: slow down |
+| LB / RB | guard / next weapon | gun: fire / hold out | turn left / right | rudder | rudder |
+| Triggers | left: map | brake / throttle | down / up | right: more throttle, to the floor for the afterburner; left: less, then the brake | right: beat faster; left: slow down |
 | A | jump | brake, hop | faster | air brake | air brake, beat upward |
 | X | strike, fire | headlights | fire (helicopter) | fire | |
 | B | | | lights | lights | lights |
-| Left stick click | | map | map | roll or loop (below) | |
+| Left stick click | run: on, off | map | map | roll or loop (below) | |
+
+**Running on a gamepad.** On foot and as an animal, click the left stick in while you move and you run; click it again and
+you walk. Let the stick go and running is over, so you set off again at a walk. The triggers and the shoulder buttons do not run.
+The hawk and the winged person do the same while they are on their feet. On the keyboard you run while you hold Shift.
 
 **Rolls and loops.** The plane and the jet turn right over.
 

@@ -5398,6 +5398,8 @@ function hotkey(action: Action, shift = false): boolean {
       return true
     case 'airLights':
       return hotkey('lights')
+    case 'footMap':
+      return hotkey('map')
     case 'pause':
       pause()
       return true
@@ -5412,7 +5414,7 @@ function hotkey(action: Action, shift = false): boolean {
   }
 }
 /** the pad buttons that are hotkeys; the frame loop polls these */
-const PAD_HOTKEYS: Action[] = ['drive', 'lights', 'airLights', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext']
+const PAD_HOTKEYS: Action[] = ['drive', 'lights', 'airLights', 'camera', 'map', 'footMap', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext']
 const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS, ...POWER_ACTIONS]
 /** the keys of a fight are its keys while there is anybody to fight, or something in the hand to fire */
 const handsUp = () => people.fighting || powers.trigger
@@ -5786,8 +5788,8 @@ function frame() {
   else if (input.ui.pause) pause()
   if (!menu.open && !finishView.open) {
     // a button that is a blow in a fight, or a helicopter's pedal, is not also the headlights or the missile
-    const scheme = me?.held ? me.row?.scheme ?? null : null, own = input.ownPad(scheme, handsUp())
-    for (const a of PAD_HOTKEYS) if (a === 'airLights' ? !!scheme && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
+    const scheme = me?.held ? me.row?.scheme ?? null : null, afoot = !!me?.held && me.afoot, own = input.ownPad(scheme, handsUp(), afoot)
+    for (const a of PAD_HOTKEYS) if (a === 'footMap' ? afoot && input.padHotkey(a) : a === 'airLights' ? !!scheme && !afoot && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
     tickDoor(real)
     // the D-pad is the game's (api.ui.on); under it, what a game has whose program bound nothing
     if (game && !paused) for (const b of input.game()) if (!game.menus.press(b) && b === 'down' && powers.armed && !menu.open) powers.hands({ cast: false, nextSpell: true, nextWeapon: false, fire: false }, camera, field)
@@ -5838,8 +5840,9 @@ function frame() {
   if (people.crowd && !paused) {
     if (powers.armed && currentMode() && !menu.open && !finishView.open) {
       const foot = !!me?.held && me.row?.scheme === 'foot'
-      // the click that rolls a plane does not also change what is in the pilot's hand
-      const own = input.ownPad(me?.held ? me.row?.scheme : null, handsUp())
+      // a vehicle's shoulder buttons are its own, and so is the click that rolls a plane: they do not also change what is in the hand
+      const own = new Set(input.ownPad(me?.held ? me.row?.scheme : null, handsUp(), !!me?.held && me.afoot))
+      if (!foot) for (const a of ['fire', 'gun'] as const) for (const b of input.pad[a] ?? []) own.add(b)
       powers.hands({ cast: input.tapped('cast', own), nextSpell: input.tapped('nextSpell', own), nextWeapon: input.tapped('nextWeapon', own), fire: foot && powers.trigger && (mouseFists.down || input.held('strike')) }, camera, field)
     }
     const who = playerBody()
@@ -6120,7 +6123,7 @@ function frame() {
 
   } else if (site && me?.held && me.row) {
     const row = me.row
-    const want = input.intent(row.scheme)
+    const want = input.intent(row.scheme, me.afoot)
     // the phone's pads are the same hands
     want.fwd = THREE.MathUtils.clamp(want.fwd + drive.input.throttle - drive.input.brake, -1, 1)
     want.side = THREE.MathUtils.clamp(want.side + drive.steerKey, -1, 1)

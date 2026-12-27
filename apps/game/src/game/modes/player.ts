@@ -159,6 +159,9 @@ export class ModePlayer {
     return { id, state, figure }
   }
 
+  /** on its own feet: a person, an animal, and a bird that has landed */
+  get afoot(): boolean { const r = this.row; return !!r && (r.scheme === 'foot' || (r.motion?.model === 'air' && !!r.motion.legs && this.state.grounded)) }
+
   /** the model of the mode the player is in */
   get model(): THREE.Object3D | null { return this.figure?.root ?? null }
 

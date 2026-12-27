@@ -19,7 +19,7 @@ import { GamepadSource } from '@apex/engine/input/GamepadSource'
 import { Haptics } from '@apex/engine/input/Haptics'
 import type { KeyBindings, PadBindings } from '@apex/engine/input/bindings'
 import { makeUiEdges, type UiEdges } from '@apex/engine/input/UiEdges'
-import { FIGHT_ACTIONS, MODE_ACTIONS, SCHEME_ACTIONS, type Action } from '../session/gamesettings'
+import { FIGHT_ACTIONS, MODE_ACTIONS, SCHEME_ACTIONS, WALK_ACTIONS, type Action } from '../session/gamesettings'
 import { STILL, type Intent } from '../modes/motion'
 import type { Scheme } from '../modes/registry'
 
@@ -131,6 +131,9 @@ export function typing(target: EventTarget | null): boolean {
   return false
 }
 
+/** s the stick is at rest before running is over */
+const REST_S = 0.2
+
 export class GameInput {
   readonly keyboard = new KeyTracker()
   readonly gamepad = new GamepadSource()
@@ -209,6 +212,22 @@ export class GameInput {
   /** a key code or a pad binding, whoever it belongs to */
   isDown(code: string): boolean { return /^[ab]\d/.test(code) ? this.gamepadEnabled && this.gamepad.down(code) : this.keyboard.isDown(code) }
   wentDown(code: string): boolean { return !this.swallowed && (/^[ab]\d/.test(code) ? this.gamepadEnabled && this.gamepad.pressed(code) : this.keyboard.wasPressed(code)) }
+
+  /**
+   * RUNNING, for what is on its own feet: a press of `run` switches it on and the next one off. It ends
+   * by itself once the stick has been at rest for a moment, which is long enough to turn about in and too
+   * short to set off again at a run, and as soon as the player is in something else (`intent`, `drive`).
+   */
+  running = false
+  private rested = 0
+  private pollRun(dt: number): void {
+    if (!this.suppressGameplay && (this.keyPressed('run') || this.padPressed('run'))) { this.running = !this.running; this.rested = 0 }
+    const gp = this.gamepad, pad = this.gamepadEnabled && gp.connected
+    const going = (['throttle', 'brake', 'steerLeft', 'steerRight'] as const).some((a) => this.keyDown(a)) || this.padValue('steerLeft') > 0.1 || this.padValue('steerRight') > 0.1
+      || (pad && Math.max(gp.value('a1-'), gp.value('a1+')) > 0.1)
+    this.rested = going ? 0 : this.rested + dt
+    if (this.rested > REST_S) this.running = false
+  }
 
   private readonly gameNow = new Set<GameButton>()
   private gameHeld: GameButton | null = null
@@ -349,6 +368,7 @@ export class GameInput {
       this.swallowed = true
     }
     this.pollGame(dt)
+    this.pollRun(dt)
     this.keyboard.endFrame()
   }
 
@@ -368,8 +388,8 @@ export class GameInput {
   }
 
   /** the pad buttons a scheme has for its own actions; the blows only while there is anybody to hit */
-  ownPad(scheme: Scheme | null | undefined, fighting: boolean): ReadonlySet<string> {
-    const own = scheme ? SCHEME_ACTIONS[scheme] : []
+  ownPad(scheme: Scheme | null | undefined, fighting: boolean, afoot = scheme === 'foot'): ReadonlySet<string> {
+    const own = scheme ? [...SCHEME_ACTIONS[scheme], ...(afoot ? WALK_ACTIONS : [])] : []
     return new Set(own.filter((a) => fighting || !FIGHT_ACTIONS.includes(a)).flatMap((a) => this.pad[a] ?? []))
   }
 
@@ -382,6 +402,7 @@ export class GameInput {
 
   /** the pedals this frame: keys or pad, whichever is further */
   drive(): DriveRead {
+    this.running = false
     if (this.suppressGameplay) return { steer: 0, throttle: 0, brake: 0, handbrake: false }
     let steer = 0
     if (this.keyDown('steerLeft')) steer -= 1
@@ -398,8 +419,10 @@ export class GameInput {
   /**
    * What the player is asking of the mode they are in (game/modes): the same actions as the car
    * where they mean the same thing, and the mode's own keys first where one key is two things.
+   * `afoot`: it is on its own feet, whatever else it can do (`ModePlayer.afoot`).
    */
-  intent(scheme: Scheme): Intent {
+  intent(scheme: Scheme, afoot = scheme === 'foot'): Intent {
+    if (!afoot) this.running = false
     if (this.suppressGameplay || scheme === 'car') return { ...STILL }
     const own = SCHEME_ACTIONS[scheme]
     const taken = new Set(own.flatMap((a) => this.keys[a] ?? []))
@@ -418,7 +441,7 @@ export class GameInput {
       // the shoulders are the pedals here, so the pad's haste is elsewhere: A for what hovers (the trigger is
       // already up), the trigger to the floor for what has wings
       const floored = this.padValue('throttle') > 0.92
-      out.boost = key('sprint') > 0 || (scheme === 'rotor' ? this.padValue('jump') > 0.5 : floored)
+      out.boost = on('sprint') || (scheme === 'rotor' ? this.padValue('jump') > 0.5 : !afoot && floored)
       if (scheme === 'rotor') out.jump = key('jump') > 0
       out.stunt = on('stunt')
     }
@@ -426,7 +449,7 @@ export class GameInput {
     else if (scheme === 'ground') {
       out.fwd = clamp1(keys + pedals)
       // the trigger to the floor is all it has: the shoulder button holds a gun and is never a second throttle
-      out.boost = key('sprint') > 0 || this.padValue('throttle') > 0.92
+      out.boost ||= this.padValue('throttle') > 0.92
     }
     else {
       const nose = axis('noseUp', 'noseDown')
@@ -439,11 +462,13 @@ export class GameInput {
         out.strafe = clamp1(out.strafe + this.padValue('steerRight') - this.padValue('steerLeft'))
         out.lift = clamp1(out.lift + pedals)
       } else {
-        out.fwd = clamp1(keys + pedals)
+        // standing, the stick walks it
+        out.fwd = clamp1(keys + pedals + (afoot ? stickY : 0))
         // a stick: forward is down
         out.nose = clamp1(nose - stickY)
       }
     }
+    if (afoot && this.running) out.boost = true
     return out
   }
 

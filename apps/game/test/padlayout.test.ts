@@ -135,13 +135,14 @@ describe('the pad by scheme', () => {
     const inp = make()
     pad({ 5: 1 }); inp.poll(F)
     expect(inp.intent('ground')).toMatchObject({ fwd: 0, boost: false })
-    expect(inp.intent('foot').boost).toBe(true)
   })
   it('does not change the weapon with the click that rolls', () => {
     const inp = make()
     pad(); inp.poll(F); pad({ 10: 1 }); inp.poll(F)
+    expect(inp.tapped('nextWeapon')).toBe(false)
+    pad(); inp.poll(F); pad({ 5: 1 }); inp.poll(F)
     expect(inp.tapped('nextWeapon', inp.ownPad('wing', false))).toBe(false)
-    expect(inp.tapped('nextWeapon', inp.ownPad('foot', false))).toBe(true)
+    expect(inp.tapped('nextWeapon', inp.ownPad('foot', true))).toBe(true)
   })
   it('rolls and loops from the keyboard: A, D or an arrow with X, R or the down arrow with X', () => {
     for (const [k, want] of [['KeyA', { side: -1 }], ['KeyD', { side: 1 }], ['ArrowLeft', { strafe: -1 }], ['ArrowRight', { strafe: 1 }], ['KeyR', { lift: 1 }], ['ArrowDown', { nose: 1 }]] as const) {
@@ -167,8 +168,64 @@ describe('the pad by scheme', () => {
   })
 })
 
+describe('running on the pad, on foot and as an animal', () => {
+  const feet = (Object.keys(MODES) as ModeId[]).filter((id) => modeRow(id).scheme === 'foot')
+  /** a pad with its stick already believed, and so many seconds of it held one way */
+  const at = () => {
+    const inp = make()
+    for (const y of [0, 1, -1, 0]) { pad({}, { 1: y }); inp.poll(F) }
+    const hold = (b: Record<number, number>, y: number, secs = F) => { for (let t = 0; t < secs; t += F) { pad(b, { 1: y }); inp.poll(F) } }
+    return { inp, hold, boost: (id: ModeId = 'walk-third') => inp.intent(modeRow(id).scheme).boost }
+  }
+  it('is one click on and one click off, for a person and every animal', () => {
+    for (const id of ['walk', 'walk-third', 'horse', 'deer', 'fox'] as const) expect(feet).toContain(id)
+    for (const id of feet) {
+      const { hold, boost } = at()
+      hold({}, -1, 0.5); expect(boost(id), id).toBe(false)
+      // held down it is still one click, and it lasts after it is let go
+      hold({ 10: 1 }, -1, 0.5); expect(boost(id), id).toBe(true)
+      hold({}, -1, 3); expect(boost(id), id).toBe(true)
+      hold({ 10: 1 }, -1); hold({}, -1); expect(boost(id), id).toBe(false)
+    }
+  })
+  it('ends when the stick comes to rest, and not on the way through the middle', () => {
+    const { hold, boost } = at()
+    hold({}, -1); hold({ 10: 1 }, -1); hold({}, -1)
+    hold({}, 0, 0.08); hold({}, 1, 0.2); expect(boost()).toBe(true)
+    hold({}, 0, 0.4); hold({}, -1, 1); expect(boost()).toBe(false)
+    // nor does a click with the stick at rest wait for later
+    hold({}, 0, 0.5); hold({ 10: 1 }, 0); hold({}, 0, 0.5); hold({}, -1, 0.5); expect(boost()).toBe(false)
+  })
+  it('is neither the triggers nor the shoulders', () => {
+    const { hold, boost } = at()
+    for (const b of [4, 5, 6, 7]) { hold({ [b]: 1 }, -1, 0.3); expect(boost(), `b${b}`).toBe(false) }
+    for (const a of ['run', 'sprint'] as const) for (const b of ['b4', 'b5', 'b6', 'b7']) expect(DEFAULT_PAD[a]).not.toContain(b)
+  })
+  it('does not come along into a vehicle and out again', () => {
+    const { inp, hold, boost } = at()
+    hold({}, -1); hold({ 10: 1 }, -1); hold({}, -1)
+    inp.drive(); expect(boost()).toBe(false)
+    hold({ 10: 1 }, -1); hold({}, -1); expect(inp.intent('ground').boost).toBe(false); expect(boost()).toBe(false)
+  })
+  it('is the hawk’s too while it stands: the stick walks it, and in the air the click is the map again', () => {
+    const { inp, hold } = at()
+    hold({}, -1); hold({ 10: 1 }, -1)
+    expect(inp.intent('flap', true)).toMatchObject({ fwd: 1, boost: true })
+    expect(inp.padHotkey('map', inp.ownPad('flap', false, true))).toBe(false)
+    expect(inp.padHotkey('map', inp.ownPad('flap', false, false))).toBe(true)
+    expect(inp.intent('flap', false)).toMatchObject({ fwd: 0, boost: false })
+  })
+  it('leaves the keyboard holding Shift', () => {
+    const inp = make()
+    inp.keyboard.press('KeyW'); inp.keyboard.press('ShiftLeft'); inp.poll(F)
+    expect(inp.intent('foot')).toMatchObject({ fwd: 1, boost: true })
+    inp.keyboard.release('ShiftLeft'); inp.poll(F)
+    expect(inp.intent('foot').boost).toBe(false)
+  })
+})
+
 describe('a saved layout', () => {
-  const v3 = () => ({ ...structuredClone(DEFAULT_PAD), enter: ['b12'], nextSpell: ['b13'], objPrev: ['b14'], objNext: ['b15'] })
+  const v3 = () => ({ ...structuredClone(DEFAULT_PAD), enter: ['b12'], nextSpell: ['b13'], objPrev: ['b14'], objNext: ['b15'], sprint: ['b5'], nextWeapon: ['b10'] })
   it('moves from the old defaults', () => {
     const p = v3(); movePad(p)
     expect(p).toEqual(DEFAULT_PAD)

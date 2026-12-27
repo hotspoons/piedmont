@@ -230,7 +230,7 @@ export class GameMenu {
     if (p.allows('controls.map')) {
       items.push(
         flag('Map turns with you', { get: () => s().mapHeading, set: (v) => { h.settings.update((d) => (d.mapHeading = v)); h.applyBindings() } }, 'Ahead is up. Off keeps north at the top'),
-        flag('Full-screen map', { get: () => s().mapExpand, set: (v) => { h.settings.update((d) => (d.mapExpand = v)); h.applyBindings() } }, 'N or a click of the left stick opens it. Esc closes it'),
+        flag('Full-screen map', { get: () => s().mapExpand, set: (v) => { h.settings.update((d) => (d.mapExpand = v)); h.applyBindings() } }, 'N opens it; on a pad a click of the left stick in a vehicle, the left trigger on foot. Esc closes it'),
       )
     }
     return items
