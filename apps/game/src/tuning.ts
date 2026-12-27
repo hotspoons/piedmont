@@ -74,7 +74,7 @@ export let CROP_GLOW = 0
 
 // --- weather ------------------------------------------------------------------------------------
 /** how well the place is kept: 0 tidy, 0.35 lived-in, 0.65 worn, 1 neglected, and any mix between (world/upkeep.ts) */
-export let UPKEEP = 0
+export let UPKEEP = 0.35
 /** weeds standing along walls, fences, rails and lots, and litter lying about, ×: the detail level's share of them */
 export let UPKEEP_WEEDS = 1
 export let UPKEEP_LITTER = 1

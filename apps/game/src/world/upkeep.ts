@@ -81,7 +81,7 @@ export function resolveUpkeep(c: unknown): UpkeepNow | null {
 }
 
 /** what a world opens with when neither it nor the player says anything */
-export const UPKEEP_DEFAULT = 'idyllic'
+export const UPKEEP_DEFAULT = 'lived-in'
 
 /**
  * What was asked for last, by the world, a level, a program or the player, beside the one knob (tuning.ts UPKEEP)

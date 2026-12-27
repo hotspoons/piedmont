@@ -147,7 +147,7 @@ simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.
     horizon, the grass, the street kit, and parked cars past `CAR_PROBE_NEAR`. 3.8 million triangles a
     face became about one. Car paint samples the same cube with the same lookup.
   - Under the log-depth fallback the pass stands down.
-- **Upkeep** (`world/upkeep.ts`, `visuals/upkeep.ts`): one scale, `UPKEEP` 0 (tidy, the default) to 1, that
+- **Upkeep** (`world/upkeep.ts`, `visuals/upkeep.ts`): one scale, `UPKEEP` 0 (tidy) to 1, 0.35 (lived-in) by default, that
   the ground, the pavement, walls, roofs, glass, metal and cars all read. See [below](#upkeep).
 - **Trees and grass:** see [flora.md](flora.md).
 - **Splats** (`visuals/splats.ts`): a gaussworks capture placed where it was shot and streamed by
