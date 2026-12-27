@@ -58,7 +58,7 @@ import { Interiors } from './interiors/interiors'
 import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteRule, streetLines, type TexturePool } from './buildings'
 import { BANK_M, stationEdge, type Station } from './keepout'
 import { branchKey, branchLanes, branchLine, branchTwoWay, branchWidthLanes, type RoadLine, type RoadRule } from './farroads'
-import { NearReach, furnitureReach, within } from './nearreach'
+import { NearReach, coveredWhole, furnitureReach, within } from './nearreach'
 import { FarWorld, plainChooser, type NearPlanter } from './farworld'
 import type { SiteFacts } from './buildingsites'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
@@ -5573,6 +5573,7 @@ if (uLodOn > 0.5) {
   {
     const inner = updateNear
     let canopyLevel = -2
+    let overviewTurn = 0
     // the per-road / per-block visibility pass below is 1.1 ms a frame over the DC Beltway's
     // children (2026-10-08); it only has an answer to change when the level under the eye does,
     // the eye has moved a way, or tiles have had time to land — so that is when it runs
@@ -5723,9 +5724,22 @@ if (uLodOn > 0.5) {
           if (lodCursor.roads >= roads.length && lodCursor.houses >= houses.length) lodCursor.active = false
         }
       }
-      // The overview mesh is the ground before a tile covers the camera. Once one does, drawing
-      // both shades the same neighbourhood twice, which is most of the fill rate.
-      overview.visible = !(pyrSet && pyrSet.covers(eye.x, -eye.z))
+      // The overview is the ground until tiles cover it. Drawing both shades the same neighbourhood twice,
+      // which is most of the fill rate; hiding it whole once the eye was covered left a hole wherever the
+      // bake has no tiles, and past the Beltway houses stood in the sky's colour (2026-12-27). So each
+      // piece of it is asked by itself, a few a frame.
+      const pieces = overview.children
+      if (!pyrSet) overview.visible = true
+      else if (!pieces.length) overview.visible = !pyrSet.covers(eye.x, -eye.z)
+      else {
+        overview.visible = true
+        for (let n = 0; n < Math.min(4, pieces.length); n++) {
+          const m = pieces[overviewTurn++ % pieces.length] as THREE.Mesh
+          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox()
+          const b = m.geometry.boundingBox!, held = pyrSet
+          m.visible = !coveredWhole(b.min.x, -b.max.z, b.max.x, -b.min.z, (x, y) => held.covers(x, y))
+        }
+      }
       // Crop rows are full detail, and a county of them is in the frustum from anywhere in it.
       // Past this the photograph already shows the field.
       if (crops) {

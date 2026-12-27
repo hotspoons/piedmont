@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { NearReach, furnitureReach, within } from '../src/world/nearreach'
+import { NearReach, coveredWhole, furnitureReach, within } from '../src/world/nearreach'
 
 const at = (x: number, name = 'furniture:sign:post') => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1))
@@ -45,5 +45,9 @@ describe('what is built close up is drawn close up', () => {
   })
   it('sees lamps from further than signs', () => {
     expect(furnitureReach('furniture:lamp:lantern:lens')).toBeGreaterThan(furnitureReach('furniture:sign:post'))
+  })
+  it('knows a piece of coarse ground that the tiles only partly cover', () => {
+    expect(coveredWhole(0, 0, 100, 100, () => true)).toBe(true)
+    expect(coveredWhole(0, 0, 100, 100, (x) => x < 99)).toBe(false)
   })
 })
