@@ -56,7 +56,7 @@ import { loadNightSky } from './nightsky'
 import { grassShift, loadGreenness, localDay, placeYear } from '../flora/greenness'
 import { Interiors } from './interiors/interiors'
 import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteRule, streetLines, type TexturePool } from './buildings'
-import { stationEdge, type Station } from './keepout'
+import { BANK_M, stationEdge, type Station } from './keepout'
 import { branchKey, branchLanes, branchLine, branchTwoWay, branchWidthLanes, type RoadLine, type RoadRule } from './farroads'
 import { NearReach, furnitureReach, within } from './nearreach'
 import { FarWorld, plainChooser, type NearPlanter } from './farworld'
@@ -73,7 +73,7 @@ import { buildStreetKit } from './streetkit'
 import { hash01 } from '../visuals/pavement'
 import { signalClock } from './signalclock'
 import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBarsSteps, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
-import { Channels } from './channels'
+import { Channels, seaOver, type SeaRule } from './channels'
 import { buildParkingSteps, isPaved, parkingCover } from './parking'
 import { MOUTH_AT, clipBy, mouthRise, wingAt } from './mouth'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
@@ -2193,7 +2193,7 @@ if (uLodOn > 0.5) {
   let laidAfresh = false
   let laying = T.FAR_WORLD > 0
   const lay = (p: Station) => { if (laying) laid.push(p.x, p.z, p.dx, p.dz, p.half, p.off, p.band ?? T.EDGE_BAND_M) }
-  const farGround = (lots: Manifest['parking'], lines: NonNullable<Manifest['water']>['lines'] | undefined) => { if (farWoods && !manifest.vt?.cells?.length) far?.addGround((lots ?? []).filter((l) => l.ring?.length >= 3 && isPaved(l.kind)), lines ?? []) }
+  const farGround = (lots: Manifest['parking'], water: Manifest['water'] | undefined) => { if (farWoods && !manifest.vt?.cells?.length) far?.addGround((lots ?? []).filter((l) => l.ring?.length >= 3 && isPaved(l.kind)), water?.lines ?? [], water?.areas ?? []) }
   let farUpdate: (eye: THREE.Vector3, cone: TravelCone) => void = () => {}
   const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= T.STREAM_BUILD_M) n++; return n }
   // THE PUMP IS A MACROTASK LOOP, NOT A FRAME HOOK. Building on requestAnimationFrame would tie
@@ -2275,7 +2275,11 @@ if (uLodOn > 0.5) {
   // a tiled world's lots come with its cells, so the grass has to hear about each as it lands
   const lotCover = parkingCover(manifest)
   const channels = new Channels()
-  channels.add(manifest.water?.lines)
+  channels.add(manifest.water?.lines, manifest.water?.areas)
+  const seaRule = (): SeaRule => ({ level: T.WATER_LEVEL_M, round: manifest.frame.kind === 'enu' })
+  let seaShown = () => false
+  /** is world (x, z) in water, a step in from the bank? Nothing is planted there: no tree, no tuft, no blade, no leaf */
+  const inWater = (x: number, z: number) => channels.at(x, z, BANK_M) || seaOver(heightAt(x, -z), x, z, seaRule(), seaShown())
   let zoneAtOut: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null = () => null
   let roadAtOut: (x: number, z: number) => { name: string | null; ref: string | null; highway: string | null; d: number } | null = () => null
   let edgeInfoOut: (x: number, z: number, exclude?: number, roadsOnly?: boolean) => { d: number; who: number; y: number; s: number; gx: number; gz: number } = () => ({ d: Infinity, who: -1, y: 0, s: 0, gx: 0, gz: 0 })
@@ -4131,7 +4135,7 @@ if (uLodOn > 0.5) {
       if (T.TREE_BUILDING_CLEAR_M >= 0 && footprints.inside(x, y, T.TREE_BUILDING_CLEAR_M)) return 'building'
       // the canopy over a car park is its islands' trees, and those are planted on the islands (parking.ts)
       if (lotCover.at(x, -y)) return 'lot'
-      if (channels.at(x, -y, 0.8)) return 'water'
+      if (inWater(x, -y)) return 'water'
       // nothing grows through a stunt fixture
       if (clearPolys.length && clearedAt(x, y)) return 'fixture'
       if (!adjustments.active) return false
@@ -4151,7 +4155,7 @@ if (uLodOn > 0.5) {
         at: (i, j, cellM, canopy) => mapped.at(i, j, cellM, canopy),
         near: (x, y) => mapped.near(x, y),
         // the survey outranks the canopy rules, but not asphalt that is really there, a driveway's either
-        refuse: (x, y) => (edgeDistance(x, -y).d < 0.3 ? 'road' : footprints.inside(x, y, 0) ? 'building' : clearPolys.length && clearedAt(x, y) ? 'fixture' : false),
+        refuse: (x, y) => (edgeDistance(x, -y).d < 0.3 ? 'road' : footprints.inside(x, y, 0) ? 'building' : clearPolys.length && clearedAt(x, y) ? 'fixture' : inWater(x, -y) ? 'water' : false),
       },
     })
     invalidateTrees = (x0, z0, x1, z1) => { t.invalidateRegion(x0, z0, x1, z1); far?.reopened(Math.min(x0, x1), -Math.max(z0, z1), Math.max(x0, x1), -Math.min(z0, z1)); replantDue = true }
@@ -4266,7 +4270,7 @@ if (uLodOn > 0.5) {
     grassRef = grass
     /** What may grow at a spot (flora/undergrowth.ts FloorMap): how much of it is grass, and how tall. */
     growthAt = (x, z) => {
-      if (clearPolys.length && clearedAt(x, -z)) return [0, 0]
+      if ((clearPolys.length && clearedAt(x, -z)) || inWater(x, z)) return [0, 0]
       const zone = zoneAtWorld(x, z)
       if (zone === 'paved') return [0, 0]
       // the editor's local corrections: a crop is its own mesh
@@ -4278,7 +4282,7 @@ if (uLodOn > 0.5) {
     const under = new Undergrowth({
       ground: groundNear,
       canopy: canopyAt,
-      road: (x, z) => { if ((clearPolys.length && clearedAt(x, -z)) || footprints.inside(x, -z, 0.7) || channels.at(x, z, 0.8)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
+      road: (x, z) => { if ((clearPolys.length && clearedAt(x, -z)) || footprints.inside(x, -z, 0.7) || inWater(x, z)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
       zone: zoneAtWorld,
       cover: (x, y) => flora?.at(x, y)?.ground ?? null,
       beds: (x0, z0, x1, z1) => beds.within(x0, z0, x1, z1),
@@ -4477,7 +4481,7 @@ if (uLodOn > 0.5) {
       // the slots go out with the next plant's patch, which drops them from the grids too
       if (n) replantDue = true
     }
-    cullLots = (box) => { if (t.cull(...box, (x, y) => (lotCover.at(x, -y) || channels.at(x, -y, 0.8)) && !mapped.near(x, y, 0.01))) replantDue = true }
+    cullLots = (box) => { if (t.cull(...box, (x, y) => channels.at(x, -y, BANK_M) || (lotCover.at(x, -y) && !mapped.near(x, y, 0.01)))) replantDue = true }
     canopyArrived = (box) => t.recheck(box[0], box[1], box[2], box[3])
     treeDecided = (x, z) => t.decided(x, -z)
     treeDiagnoseRef = (x, y, r) => t.diagnose(x, y, r)
@@ -4541,12 +4545,12 @@ if (uLodOn > 0.5) {
           if (farWoods) {
             far.plant(imp, lite ? 0.5 : 1)
             far.addMapped(mapped.points, null)
-            farGround(manifest.parking, manifest.water?.lines)
+            farGround(manifest.parking, manifest.water)
           }
           let n = 0
           const planter: NearPlanter = { centre: [0, 0], radius: 0, undecided: t.undecided }
           farUpdate = (eye, cone) => {
-            if (farWoods && n++ % 30 === 0) far!.setRule({ cellM: Math.max(1, T.TREE_CELL_M || 6), minH: Math.max(0.2, T.TREE_MIN_H), density: T.TREE_DENSITY, heightScale: T.TREE_HEIGHT_SCALE }, plainChooser(near), [T.TREE_ROAD_CLEAR_M, T.TREE_BUILDING_CLEAR_M])
+            if (farWoods && n++ % 30 === 0) far!.setRule({ cellM: Math.max(1, T.TREE_CELL_M || 6), minH: Math.max(0.2, T.TREE_MIN_H), density: T.TREE_DENSITY, heightScale: T.TREE_HEIGHT_SCALE }, plainChooser(near), [T.TREE_ROAD_CLEAR_M, T.TREE_BUILDING_CLEAR_M], seaRule())
             if (laid.length && farWoods) { far!.addRoads(laid, laidAfresh); laid = []; laidAfresh = false }
             const s = t.stats()
             planter.centre = s.centre
@@ -5059,11 +5063,13 @@ if (uLodOn > 0.5) {
     const w = files.water as Manifest['water'] | undefined
     if (w) {
       if (waterStream) waterStream.add(w); else pendingWater.push(w)
-      const run = channels.add(w.lines)
-      farGround(undefined, w.lines)
+      const run = channels.add(w.lines, w.areas)
+      farGround(undefined, w)
       if (run) {
         cullLots([run[0], -run[3], run[2], -run[1]])
         paved(...run)
+        // the picture of what grows, too, if the water reaches into it
+        if (Math.max(run[0] - gradeEye.x, gradeEye.x - run[2], run[1] - gradeEye.z, gradeEye.z - run[3]) < 500) forestFloorMap.again()
       }
     }
     // land use: feed the zoning index now and queue this cell's farmland for the crop builder. Keep
@@ -5543,6 +5549,7 @@ if (uLodOn > 0.5) {
     covers: (o) => !/^(strip|bank|road:markings|parking:paint|buildings:dressing)/.test(o.name),
   }
   waterStream = water
+  seaShown = () => water.seaShown
   for (const w of pendingWater) water.add(w)
   pendingWater.length = 0
   /**

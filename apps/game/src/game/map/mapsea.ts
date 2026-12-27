@@ -1,6 +1,6 @@
 // The sea and every tidal river on the map, from the heights a map already has.
 //
-// The bake's `water` holds streams and ponds; tidal water is in no list (world/waterline.ts). So the map traces
+// The bake's `water` holds streams and ponds; tidal water is in no list (world/channels.ts). So the map traces
 // the waterline in the ground's own heights: the terrain pyramid the world streams, at the level that suits the
 // picture, so it is as good on a small map as across a city from far out. Each tile says how low its ground goes,
 // and one that stays above the sea is never asked for: an inland map costs nothing. A map without a pyramid has
@@ -9,7 +9,7 @@ import { latticeFor, tileMetres } from '@apex/engine/geo/pyramid'
 import { RasterFrame } from '@apex/engine/geo/raster'
 import { Anchor } from '@apex/engine/geo/wgs84'
 import { readPack } from '../../lod/pack'
-import { seaLine } from '../../world/waterline'
+import { seaLine } from '../../world/channels'
 import { type Cell, FILL_KINDS, type Mesh } from './mapcells'
 
 type Box = [number, number, number, number]

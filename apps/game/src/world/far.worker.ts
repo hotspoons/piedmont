@@ -10,7 +10,8 @@ import { RoadIndex } from './dressing'
 import { guessedHeight } from './househeight'
 import { reliefManifest, setRelief } from '../visuals/relief'
 import type { Manifest } from './site'
-import type { WaterLine } from './water'
+import { seaOver, type SeaRule } from './channels'
+import type { WaterArea, WaterLine } from './water'
 import { StreetTrees, type TreePoint } from './streettrees'
 import { readPack } from '../lod/pack'
 import { factsOf, planSites, type SiteFacts, type SiteRule } from './buildingsites'
@@ -28,9 +29,9 @@ export interface FarStart {
   chooser: Chooser
   flora: FloraTable | null
 }
-export interface FarRule { kind: 'rule'; rule: LatticeRule; chooser: Chooser; /** metres a trunk stays off the pavement and off a wall */ clear: [road: number, wall: number] }
+export interface FarRule { kind: 'rule'; rule: LatticeRule; chooser: Chooser; /** metres a trunk stays off the pavement and off a wall */ clear: [road: number, wall: number]; sea: SeaRule }
 /** where nothing grows, as it is laid: road stations (keepout.ts STATION_N), footprints, car parks, streams */
-export interface FarKeep { kind: 'keep'; roads?: Float32Array; fresh?: boolean; homes?: { ring: [number, number][] }[]; lots?: { ring: [number, number][] }[]; water?: WaterLine[] }
+export interface FarKeep { kind: 'keep'; roads?: Float32Array; fresh?: boolean; homes?: { ring: [number, number][] }[]; lots?: { ring: [number, number][] }[]; water?: WaterLine[]; areas?: Pick<WaterArea, 'id' | 'ring'>[] }
 export interface FarTrees { kind: 'mapped'; list: TreePoint[] }
 export interface FarWoodsJob { kind: 'woods'; id: number; level: number; x: number; y: number }
 /** how this world's cells are read: their size, and where they are fetched from if the world is streamed (`<vt>/<x>_<y>.json`) */
@@ -48,6 +49,7 @@ const keep = new KeepOut()
 let town: FarTown | null = null
 let streets: RoadIndex | null = null
 let cellKeep: CellKeep | null = null
+let sea: SeaRule = { level: 0, round: false }
 /** cells on their way: a wood that asks about ground they lie on waits for them */
 const coming = new Map<string, Promise<void>>()
 
@@ -69,7 +71,7 @@ async function readCell(x: number, y: number, t: FarTown): Promise<{ list: SiteF
   k.addRoads(Float32Array.from(st))
   k.addHomes(homes)
   k.addLots((m.parking ?? []).filter((l) => l.ring?.length >= 3 && !/^(multi-storey|underground|rooftop)$/.test(l.kind)))
-  k.addWater(m.water?.lines ?? [])
+  k.addWater(m.water?.lines ?? [], m.water?.areas ?? [])
   cellKeep?.set(x, y, k)
   return { list: factsOf(homes, t.sites, (a, b) => near.nearest(a, b)), lines }
 }
@@ -101,20 +103,20 @@ function start(m: FarStart): void {
     }
     return { dem: out, demSize: [d.w, d.h], chm: can, chmSize: size }
   })
-  env = { rule: { cellM: 6, minH: 3, density: 1, heightScale: 1 }, chooser: m.chooser, classAt: classSampler(m.flora, m.land.anchor), mapped, keptOut: (x, y) => keep.at(x, y) || !!cellKeep?.at(x, y), land }
+  env = { rule: { cellM: 6, minH: 3, density: 1, heightScale: 1 }, chooser: m.chooser, classAt: classSampler(m.flora, m.land.anchor), mapped, keptOut: (x, y) => keep.at(x, y) || !!cellKeep?.at(x, y), wet: (x, y) => keep.wet(x, y) || !!cellKeep?.wet(x, y) || seaOver(land!.heightAt(x, y), x, -y, sea), land }
 }
 
 self.onmessage = async (ev: MessageEvent<FarJob>) => {
   const job = ev.data
   if (job.kind === 'start') { start(job); return }
-  if (job.kind === 'rule') { if (env) { env.rule = job.rule; env.chooser = job.chooser } [keep.roadM, keep.wallM] = job.clear; if (cellKeep) [cellKeep.roadM, cellKeep.wallM] = job.clear; return }
+  if (job.kind === 'rule') { if (env) { env.rule = job.rule; env.chooser = job.chooser } sea = job.sea; [keep.roadM, keep.wallM] = job.clear; if (cellKeep) [cellKeep.roadM, cellKeep.wallM] = job.clear; return }
   if (job.kind === 'town') { town = job; streets = job.streets ? new RoadIndex(job.streets) : null; if (job.vt) { cellKeep = new CellKeep(job.size); cellKeep.roadM = keep.roadM; cellKeep.wallM = keep.wallM } return }
   if (job.kind === 'forget') { for (const k of job.keys) cellKeep?.forget(k); return }
   if (job.kind === 'keep') {
     if (job.roads) keep.addRoads(job.roads, job.fresh)
     if (job.homes) keep.addHomes(job.homes)
     if (job.lots) keep.addLots(job.lots)
-    if (job.water) keep.addWater(job.water)
+    if (job.water || job.areas) keep.addWater(job.water ?? [], job.areas)
     return
   }
   if (job.kind === 'mapped') { mapped.add(job.list); return }

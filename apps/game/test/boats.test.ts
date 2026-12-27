@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { MODE_IDS, modeRow, type BoatSpec, type ModeId } from '../src/game/modes/registry'
 import { STILL, modeState, stepMode, type Around, type Intent, type ModeState } from '../src/game/modes/motion'
-import { lieAfloat } from '../src/game/modes/boat'
+import { dry, lieAfloat } from '../src/game/modes/boat'
 import { placeMode, waterRoom } from '../src/game/modes/place'
 import { STEP_OFF, apart, overSide, type Box } from '../src/game/modes/rides'
 import { berths, Moorings } from '../src/game/modes/moorings'
@@ -10,6 +10,7 @@ import { dipSound, engineLoop, rushLoop } from '../src/game/modes/boatsound'
 import { Wake } from '../src/game/modes/wake'
 import { FIGURES } from '../src/game/modes/figures'
 import { WATER_FRAG_PARS, WAVE_BANDS, waveHeight } from '../src/world/waterShader'
+import { type BufferGeometry, type Group, type Mesh, Vector3 } from 'three'
 import { validatePoints } from '../src/game/world/points'
 
 const BOATS = MODE_IDS.filter((id) => modeRow(id).motion?.model === 'boat')
@@ -89,11 +90,22 @@ describe('afloat', () => {
     })
     it(`${id}: rides the waves and stays in the sheet that is drawn`, () => {
       const wave = (x: number, z: number) => 0.5 * Math.sin(x * 0.5 + z * 0.4), w = lake({ wave }), s = start()
-      let up = 0, tilt = 0
-      for (let t = 0; t < 20; t += 1 / 60) { s.at.x += 1 / 60; lieAfloat(modeRow(id), s, 1 / 60, w); up = Math.max(up, Math.abs(s.at.y)); tilt = Math.max(tilt, Math.abs(s.roll)) }
+      let up = 0, tilt = 0, low = 9
+      for (let t = 0; t < 20; t += 1 / 60) { s.at.x += 1 / 60; lieAfloat(modeRow(id), s, 1 / 60, w); up = Math.max(up, Math.abs(s.at.y)); tilt = Math.max(tilt, Math.abs(s.roll)); if (m.floor) low = Math.min(low, m.floor[0] + s.at.y - m.floor[1] * Math.abs(Math.sin(s.pitch)) - m.floor[2] * Math.abs(Math.sin(s.roll))) }
       expect(up).toBeGreaterThan(m.draft * 0.25)
       expect(up).toBeLessThan(m.draft * 0.4)
       expect(tilt).toBeGreaterThan(0.02)
+      // no water over the floor of an open boat, at its lowest corner
+      expect(low).toBeGreaterThan(0)
+    })
+    it(`${id}: hangs in the water as deep as it says, its bottom's edge under along the most of it`, () => {
+      const f = FIGURES[modeRow(id).figure](), v = new Vector3(), under = new Set<number>()
+      f.root.updateMatrixWorld(true)
+      let deep = 0
+      const skin = ((f.root.children[0] as Group).children[0] as Group).children[0] as Mesh, p = (skin.geometry as BufferGeometry).attributes.position
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(skin.matrixWorld); deep = Math.min(deep, v.y); if (v.y < -0.06 && Math.abs(v.z) > m.beam * 0.2) under.add(Math.round(v.x * 4)) }
+      expect(-deep).toBeCloseTo(m.draft, 1)
+      expect((Math.max(...under) - Math.min(...under)) / 4).toBeGreaterThan(m.length * 0.38)
     })
     it(`${id}: goes aground on a shore, is not driven up it, and comes off again`, () => {
       // a beach to the north
@@ -137,6 +149,20 @@ describe('afloat', () => {
       expect(high).toBeLessThan(0.6)
     })
   }
+  it('an open boat climbing its own wave, or thrown into a turn, takes none of it in', () => {
+    for (const id of BOATS) {
+      const m = spec(id)
+      if (!m.floor) continue
+      const [up, along, across] = m.floor, s = start(), w = lake()
+      let low = 9
+      const look = (q: ModeState) => { low = Math.min(low, up + q.at.y - along * Math.abs(Math.sin(q.pitch)) - across * Math.abs(Math.sin(q.roll))) }
+      run(id, s, { fwd: 1, boost: true }, 12, w, look)
+      run(id, s, { fwd: 1, side: 1, boost: true }, 4, w, look)
+      run(id, s, { fwd: -1 }, 6, w, look)
+      expect(low, id).toBeGreaterThan(-0.01)
+      expect(dry(m, 0, 0, 0)).toBe(0)
+    }
+  })
   it('the bow comes up as she climbs on to the plane, and is lower on it', () => {
     const w = lake(), s = start()
     let most = 0

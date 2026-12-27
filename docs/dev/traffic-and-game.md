@@ -142,7 +142,7 @@ teleport) and `piedmont.finish` expose all of this.
 - `piedmont.map.stats()` gives the page's own milliseconds a frame and what the worker last said: squares,
   triangles, draw calls, milliseconds a picture.
 - The sea and every tidal river are in no list of the bake. The map traces them in the ground's heights
-  (`mapsea.ts`) by the rule the game draws the sea by (`world/waterline.ts`), so they follow `WATER_LEVEL_M`, on
+  (`mapsea.ts`) by the rule the game draws the sea by (`world/channels.ts`), so they follow `WATER_LEVEL_M`, on
   every map and from any distance. A tile whose ground stays above the sea is never fetched.
 - Coarse tiles carry the main roads, the water lines and the open water that shows at their scale. A tiled world
   baked before the open water was in them has no ponds or inland lakes from far out until

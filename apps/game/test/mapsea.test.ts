@@ -5,7 +5,7 @@ import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 import type { Cell, Mesh } from '../src/game/map/mapcells'
 import { type Decode, type Heights, MapSea, type SeaManifest, wetMesh } from '../src/game/map/mapsea'
-import { seaLine } from '../src/world/waterline'
+import { seaLine } from '../src/world/channels'
 
 const grid = (w: number, h: number, f: (c: number, r: number) => number): Heights => ({ w, h, z: Float32Array.from({ length: w * h }, (_, i) => f(i % w, Math.floor(i / w))) })
 const inside = (m: Mesh, x: number, y: number): boolean => {
