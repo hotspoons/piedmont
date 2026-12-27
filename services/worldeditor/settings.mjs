@@ -59,6 +59,13 @@ export const SCHEMA = [
     label: 'Place search (Nominatim)',
   },
 
+  /* ---- who sees what without signing in (published.mjs) ---- */
+  {
+    key: 'public.worlds', group: 'public', kind: 'string', env: 'PIEDMONT_EDITOR_PUBLIC_WORLDS', def: '',
+    label: 'Worlds anybody may play',
+    note: 'Names as they are in the address, with commas between; * is every baked world. People who are not signed in can then play them here, and read what a deploy would publish: the baked map, its levels, the models they use. Empty: nobody can.',
+  },
+
   /* ---- the bake ---- */
   {
     key: 'bake.image', group: 'bake', kind: 'string', env: 'PIEDMONT_EDITOR_BAKE_IMAGE', def: 'ghcr.io/hotspoons/piedmont-bake:latest',

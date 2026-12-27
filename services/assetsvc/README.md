@@ -23,7 +23,8 @@ ASSETSVC_URL_FLUX2_DEV=http://127.0.0.1:18090 \
 ASSETSVC_URL_TRELLIS2=http://127.0.0.1:8500 \
   node services/assetsvc/server.mjs --port 8770 --data ext/assetsvc
 
-curl -s localhost:8770/models | jq            # what is configured, and what actually answers
+export ASSETSVC_KEY=$(cat ext/assetsvc/service-key)     # made at the first start; see Configuration
+curl -s -H "Authorization: Bearer $ASSETSVC_KEY" localhost:8770/models | jq   # what is configured, and what answers
 node services/assetsvc/smoke.mjs                 # the whole loop, end to end, with numbers
 ```
 
@@ -125,7 +126,9 @@ Environment only, so the same code runs in the chart and on a laptop.
 | `ASSETSVC_MODELS` | path to models.json (`--models`) |
 | `ASSETSVC_IMAGE_MODEL` `ASSETSVC_MESH_MODEL` | which entry is the default |
 | `ASSETSVC_URL_<ID>` | override one model's URL — `flux2-dev` → `ASSETSVC_URL_FLUX2_DEV` |
-| `ASSETSVC_CORS` | allowed origin. `*` by default, which is for development |
+| `ASSETSVC_KEY` `_KEY_FILE` | what every call but `GET /health` sends, as `Authorization: Bearer …` (`key.mjs`). With neither, a key is made at the first start and kept in `<data>/service-key`. The world editor is given the same one (`PIEDMONT_EDITOR_ASSETSVC_KEY`, `_KEY_FILE`) |
+| `ASSETSVC_AUTH` | `off` asks for no key, on a developer's own machine: refused unless `--host` is loopback |
+| `ASSETSVC_CORS` | another origin that may call this from a browser. None by default; `*` is ignored |
 | `ASSETSVC_S3_BUCKET` `_ENDPOINT` `_REGION` `_PREFIX` | the bucket. R2 endpoint is `https://<account>.r2.cloudflarestorage.com` |
 | `AWS_ACCESS_KEY_ID` `AWS_SECRET_ACCESS_KEY` | its token |
 

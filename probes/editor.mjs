@@ -2,9 +2,10 @@
 //
 // These probes write programs, settings, catalog entries and tokens. They used to fall back to port
 // 8780, which on a machine that serves the live editor is the live editor: on 2026-12-26 a probe run
-// without its variable reached it. So there is no fallback. Start one of your own and name it:
+// without its variable reached it. So there is no fallback. Start one of your own, on this machine only and
+// with signing in switched off (a probe has no password), and name it:
 //
-//   node services/worldeditor/server.mjs --port 8791 --host 127.0.0.1 --data /tmp/probe-data
+//   PIEDMONT_EDITOR_AUTH=off node services/worldeditor/server.mjs --port 8791 --host 127.0.0.1 --data /tmp/probe-data
 //   PIEDMONT_EDITOR=http://127.0.0.1:8791 node probes/<name>.mjs
 const named = process.env.PIEDMONT_EDITOR
 if (!named) {

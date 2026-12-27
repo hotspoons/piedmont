@@ -337,8 +337,10 @@ export interface McpAccess {
   auth: {
     required: boolean
     source: 'env' | 'file' | 'minted' | 'none'
-    /** this browser has shown the token; without it `token` is null */
+    /** an administrator, or a browser that has shown the token; otherwise `token` is null */
     authorised: boolean
+    /** the token was pasted into this browser, so it can be forgotten again */
+    pasted?: boolean
     token: string | null
     /** where an operator reads the token: a file on the service, or a variable's name */
     where: string

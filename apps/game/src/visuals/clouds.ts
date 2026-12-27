@@ -287,7 +287,7 @@ float highDeck( vec2 at ) {
 // The same ice from among it: how much hangs at a point, z its height in the layer. Seen from below a streak is a
 // line; inside it is a curtain of falling crystals, its head somewhere in the layer and its foot trailing
 // downwind, thin between the threads. On the whole it hides what highDeck says it does.
-float iceAt( vec3 p, float z ) {
+float iceAt( vec3 p, float z, float dt ) {
 	float deep = uHigh.y - uHigh.x;
 	vec2 at = p.xz - uHighWay * ( z - 0.5 ) * deep * 1.8;
 	float much = highDeck( at );
@@ -295,8 +295,10 @@ float iceAt( vec3 p, float z ) {
 	float head = textureLod( tField, at / 21000.0 + 0.37, 0.0 ).g;
 	float up = z + ( head - 0.5 ) * 0.9, body = smoothstep( 0.0, 0.45, up ) * smoothstep( 1.0, 0.72, up ) * smoothstep( 0.0, 0.2, z ) * smoothstep( 1.0, 0.8, z );
 	vec3 q = vec3( dot( at, uHighWay ), p.y, dot( at, vec2( -uHighWay.y, uHighWay.x ) ) );
-	float thread = textureLod( tShape, q / vec3( 14000.0, 5200.0, 2600.0 ), 0.0 ).g * 0.6 + textureLod( tShape, q.zyx / vec3( 700.0, 2100.0, 4200.0 ) + 0.3, 0.0 ).g * 0.4;
-	return much * body * mix( 1.5, 3.4 * smoothstep( 0.34, 0.72, thread ), uHighAt.z );
+	// threads some hundreds of metres apart, and finer ones in them; they lean over as they fall
+	float thread = textureLod( tShape, q / vec3( 16000.0, 7000.0, 2300.0 ), 0.0 ).g * 0.55 + textureLod( tShape, q.zyx / vec3( 900.0, 3400.0, 7000.0 ) + 0.3, 0.0 ).g * 0.45;
+	// (a step longer than a thread is wide sees many of them: their mean, or it is grain)
+	return much * body * mix( 1.5, mix( 5.0 * smoothstep( 0.46, 0.74, thread ), 1.6, smoothstep( 350.0, 1300.0, dt ) ), uHighAt.z );
 }
 
 // how far along the ray it is at this height, or -1
@@ -324,12 +326,12 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, float dithe
 	vec4 among = vec4( 0.0 );
 	float where = 0.0;
 	if ( close > 0.0 ) {
-		float span = min( max( ta, tb ) - from, 26000.0 ), t = 0.0, thru = 1.0;
-		for ( int i = 0; i < 14; i ++ ) {
-			float a = float( i ) / 14.0, b = float( i + 1 ) / 14.0, t1 = span * b * b, dt = t1 - span * a * a;
+		float span = min( max( ta, tb ) - from, 16000.0 ), t = 0.0, thru = 1.0;
+		for ( int i = 0; i < 20; i ++ ) {
+			float a = float( i ) / 20.0, b = float( i + 1 ) / 20.0, t1 = span * b * b, dt = t1 - span * a * a;
 			t = from + t1 - dt * ( 1.0 - dither );
 			vec3 q = vec3( uEye.x + d.x * t, y0 + d.y * t + h2 * t * t, uEye.z + d.z * t );
-			float z = ( q.y - k.x ) / ( k.y - k.x ), s = iceAt( q, z ) * k.w;
+			float z = ( q.y - k.x ) / ( k.y - k.x ), s = iceAt( q, z, dt ) * k.w;
 			if ( s <= 0.0 ) continue;
 			// the sun comes through what hangs above
 			vec4 e = exp( - ( 0.35 * s * dt + 0.8 * s * ( 1.0 - z ) * ( k.y - k.x ) / max( uLightDir.y, 0.15 ) ) * vec4( 1.0, 0.45, 0.2, 0.08 ) );

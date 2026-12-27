@@ -16,7 +16,7 @@ the splat runs. Two of those need a browser tab open; the rest do not.
 }
 ```
 
-Settings, Agent prints that block with the real URL and token in it, once that browser is signed in.
+Settings, Agent prints that block for an administrator, with the real URL and token in it.
 Copy it; do not retype it.
 
 ## The token
@@ -29,24 +29,25 @@ one, so both ask first.
 | | |
 |---|---|
 | `PIEDMONT_EDITOR_MCP_TOKEN` | set it from a Secret and the file is never written. The tab then shows it read-only, because changing it belongs where it is set |
-| `PIEDMONT_EDITOR_MCP_AUTH` | `off` to disable, anything else to force it on |
-| default | **on**, unless `PIEDMONT_EDITOR_HOST` is plainly localhost |
+| `PIEDMONT_EDITOR_MCP_AUTH` | `off` to disable. Ignored while signing in is on, because the endpoint would then be the way round it |
+| default | **on**; with signing in switched off, on unless `PIEDMONT_EDITOR_HOST` is plainly localhost |
 
 The default is on because the failure modes are not symmetric: a needless token costs a
 copy-paste, and a missing one costs whatever the cluster can reach.
 
-**Nobody is given the token who does not have it already.** The service has no accounts, so the
-editor's own page is a stranger too: a person signs each browser in once, by pasting the token.
+**An administrator is shown the token, and nobody else who does not have it already.** As a bearer it opens the
+whole API with an administrator's rights, except the routes marked `person` in `mcproutes.mjs`: users, stored
+credentials, and the token itself. A tool's own calls to the service carry who the session is for.
 
 | Route | Who |
 |---|---|
-| `GET /api/agent/mcp/config` | anybody gets the URL, whether a token is asked for, where it is kept and who is attached. `auth.token` is `null` unless the caller sent the bearer token or comes from a signed-in browser |
-| `POST /api/agent/mcp/session` `{ token }` | exchanges the token for a cookie: `HttpOnly`, `SameSite=Strict`, derived from the token, so a new token signs every browser out. `DELETE` signs out |
-| `POST /api/agent/mcp/config` `{ token }` | replaces the token. Needs the present one, by bearer or cookie |
-| `POST /api/agent/mcp/claim`, the bridge socket | the same |
+| `GET /api/agent/mcp/config` | anybody signed in gets the URL, where the token is kept and who is attached. `auth.token` is `null` unless the caller is an administrator or has shown the token |
+| `POST /api/agent/mcp/session` `{ token }` | for a user who is no administrator: exchanges the token for a cookie that lends this window to agents. `HttpOnly`, `SameSite=Strict`, derived from the token, so a new token ends it. `DELETE` forgets it |
+| `POST /api/agent/mcp/config` `{ token }` | replaces the token. An administrator in a browser, never an agent |
+| `POST /api/agent/mcp/claim`, the bridge socket | an administrator's window, or one that has shown the token |
 | `POST /api/agent/mcp` | the bearer token only |
 
-The cookie counts only when the request comes from the editor's own origin. Behind a proxy that
+A cookie counts for a change or a socket only when the request comes from the editor's own origin. Behind a proxy that
 rewrites `Host`, have it send `X-Forwarded-Host`, or set `PIEDMONT_EDITOR_PUBLIC_URL`. No other site
 may read the API: `PIEDMONT_EDITOR_CORS` names exceptions, and `*` is ignored.
 
@@ -159,8 +160,8 @@ rather than sitting until the 120s timeout and reporting *"did not answer"* — 
 
 ```bash
 node services/worldeditor/server.mjs --port 8780
-curl -s localhost:8780/api/agent/mcp/config | jq        # the url, where the token is kept, who is attached
-node --test services/worldeditor/mcpbridge.test.mjs        # the socket, including its failures
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8780/api/agent/mcp/config | jq    # the url, who is attached
+node --test services/worldeditor/{mcpbridge,auth-server}.test.mjs   # the socket, and who may open it
 ```
 
 The bridge tests assert the three things that must *fail*: a wrong token does not open the socket,

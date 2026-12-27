@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { TOOLS, annotate } from './mcp.mjs'
 import { asks, problems, refusal } from './mcpargs.mjs'
-import { FILES, ROUTES, declared } from './mcproutes.mjs'
+import { WHO } from './access.mjs'
+import { FILES, ROUTES, SOCKETS, declared, ruleFor } from './mcproutes.mjs'
 import { serverTools } from './mcptools.mjs'
 
 const SETTINGS = [{ key: 'plain', kind: 'text', value: 'old', source: 'default' }, { key: 'hidden', kind: 'secret', set: true }]
@@ -64,7 +65,17 @@ test('a route that is not in the table is not there, so a new one cannot be adde
   assert.equal(declared('POST', '/api/levels/validate'), '/api/levels/validate')
   assert.equal(declared('GET', '/api/programs/a/b/c.ts'), '/api/programs/*')
   const server = readFileSync(new URL('./server.mjs', import.meta.url), 'utf8')
-  assert.match(server, /declared\(req\.method, url\.pathname\)/, 'the server asks before it answers')
+  assert.match(server, /ruleFor\(req\.method, url\.pathname\)/, 'the server asks before it answers')
+})
+
+test('every route, file and socket says who may take it', () => {
+  for (const [method, path, , who] of [...ROUTES, ...FILES, ...SOCKETS]) assert.ok(Object.hasOwn(WHO, who ?? ''), `${method} ${path} says ${who}`)
+  // what a stranger may do at all, spelled out: a word changed by accident is a door left open
+  const open = [...ROUTES, ...FILES, ...SOCKETS].filter(([, , , who]) => who === 'anyone').map(([m, p]) => `${m} ${p}`)
+  assert.deepEqual(open.sort(), ['GET /*', 'GET /api/auth', 'GET /api/auth/:provider/callback', 'GET /api/auth/:provider/start', 'GET /api/health', 'POST /api/auth/login', 'POST /api/auth/logout', 'POST /api/auth/setup'])
+  for (const [method, path, , who] of [...ROUTES, ...FILES]) if (who === 'player') assert.equal(method, 'GET', `${path} lets a stranger do more than read`)
+  assert.equal(ruleFor('GET', '/api/agent/bridge'), null, 'a socket is not a page')
+  assert.equal(ruleFor('GET', '/api/worlds', { upgrade: true }), null, 'nor a page a socket')
 })
 
 test('a tool that says it only reads calls nothing that changes anything', async () => {

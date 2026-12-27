@@ -6066,6 +6066,7 @@ function frame() {
     setWindowKnobs(T.WINDOW_LIT_SHARE, T.WINDOW_LIGHTS, T.WINDOW_ROOMS)
     setFacadeProc(T.FACADE_PROC)
     // the haze layer is measured from the ground under the eye
+    skyDome.u.uEye.value.set(camera.position.x, eyeKm() * 1000, camera.position.z, (scene.fog as THREE.FogExp2).density * T.FOG_HEIGHT_M)
     setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, camera.position.z) ?? camera.position.y)
     // THE SKY TURNS. One matrix for nine thousand stars, rebuilt each frame from the clock — so
     // time acceleration moves the stars exactly as it moves the sun, because it is the same

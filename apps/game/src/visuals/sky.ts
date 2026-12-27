@@ -105,6 +105,7 @@ const FRAG = /* glsl */ `
   uniform sampler2D uTable;
   uniform float uDip;        // how far the horizon has sunk below level, radians (altitude.ts)
   uniform float uAir;        // the share of the air still above the eye
+  uniform vec4 uEye;         // where the eye is, metres, y over the ground; w how thick the haze is, straight down
   uniform float uSpace;      // how much of the night shows by day, so high up
   uniform float uTableMix;
   uniform vec3 uCloudSun;
@@ -190,6 +191,24 @@ const FRAG = /* glsl */ `
     return acc * amount * 1.6;
   }
 
+  /**
+   * The land past the edge of the map, for an eye high enough to see over it: the ground's mean colour in patches of
+   * wood and field, under the same haze as the map's own (aerialfog.ts), which closes toward the horizon.
+   */
+  vec3 landBelow(vec3 d, vec3 haze) {
+    float h2 = dot(d.xz, d.xz) / 12742000.0, q = d.y * d.y - 4.0 * h2 * uEye.y;
+    if (d.y >= 0.0 || q <= 0.0) return haze;
+    float t = 2.0 * uEye.y / (-d.y + sqrt(q));
+    vec2 p = uEye.xz + d.xz * t;
+    float wide = t / 60000.0;   // what is too fine for so far off goes out before it can shimmer
+    float woods = fbm(p / 14000.0), fields = mix(vnoise(p / 1700.0) * 0.6 + vnoise(p / 610.0 + 7.3) * 0.4, 0.5, smoothstep(0.4, 1.6, wide));
+    float k = smoothstep(0.34, 0.62, woods + (fields - 0.5) * 0.5);
+    vec3 land = uGround * mix(vec3(0.5, 0.72, 0.66), vec3(0.98, 1.02, 0.9), k) * (0.8 + 0.4 * fields);
+    // the ray comes down at this slope where it lands, flatter than it left
+    float down = max(-d.y - 2.0 * h2 * t, 0.004);
+    return mix(haze, land, exp(-uEye.w / down));
+  }
+
   void main() {
     vec3 d = normalize(vDir);
     float up = clamp(d.y, -0.05, 1.0);
@@ -205,6 +224,7 @@ const FRAG = /* glsl */ `
     sky = mix(sky, uAtten, band * uAttenAmt);
     sky *= mix(1.0, uAir, smoothstep(-uDip, 0.35, d.y));
     if (uTableMix > 0.001) sky = mix(sky, tableSky(d), uTableMix);
+    if (uEye.y > 200.0 && d.y < 0.0) sky = mix(sky, landBelow(d, sky), smoothstep(200.0, 900.0, uEye.y));
 
     // STARS FIRST, under everything else: they are the background at night, so the sun's halo, the
     // moon and the clouds all draw over them. Clouds hide stars, which is most of what a cloudy
@@ -320,6 +340,7 @@ export class Sky {
     uDip: { value: 0 },
     uAir: { value: 1 },
     uSpace: { value: 0 },
+    uEye: { value: new THREE.Vector4() },
     uCloudSun: { value: new THREE.Color(1, 1, 1) },
     uCloudSky: { value: new THREE.Color(0.3, 0.3, 0.3) },
     uGround: { value: new THREE.Color(0.1, 0.1, 0.08) },
