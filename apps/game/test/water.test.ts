@@ -79,3 +79,27 @@ describe('streamed water', () => {
     expect(countNamed(streamed, 'water:areas:')).toBe(1)
   })
 })
+
+describe('still water on a round earth', () => {
+  const at = (w: { group: THREE.Group }, x: number, z: number) => {
+    const sea = w.group.getObjectByName('water:level') as THREE.Mesh, p = sea.geometry.getAttribute('position'), v = new THREE.Vector3()
+    sea.updateMatrixWorld()
+    let best = Infinity, y = 0
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(sea.matrixWorld); const d = Math.hypot(v.x - x, v.z - z); if (d < best) { best = d; y = v.y } }
+    return y
+  }
+  it('falls away with the ground on a map whose frame does, and is flat on one whose frame is', () => {
+    const round = buildWater(null, () => null, undefined, true), flat = buildWater(null, () => null)
+    expect(at(round, 0, 0) - at(round, 12_187, 3_750)).toBeCloseTo((12_187.5 ** 2 + 3750 ** 2) / 12_742_000, 1)
+    expect(at(flat, 0, 0)).toBe(at(flat, 12_187, 3_750))
+  })
+  it('a river’s bank twelve kilometres out is dry, and its bed is not', () => {
+    // as at the Woodrow Wilson Bridge: a park 1 m above the river, 12.5 m under the level of the map's middle
+    const sea = 12_600 ** 2 / 12_742_000
+    const w = buildWater(null, (x, z) => -(x * x + z * z) / 12_742_000 + (x > 500 ? -0.8 : 1), undefined, true)
+    expect(w.at(0, -12_600)).toBeNull()
+    const tide = buildWater(null, () => -0.06)
+    expect(tide.at(0, 0)?.y).toBeCloseTo(0.35)
+    expect(w.at(600, -12_600)!.y).toBeCloseTo(-sea + 0.35, 1)
+  })
+})

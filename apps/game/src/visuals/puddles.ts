@@ -4,10 +4,12 @@
 // streets have pools in them on a dry day and the pools mirror the city. The field is three
 // octaves of value noise over the road's own metres: water collects in the field's high spots
 // first, so as the wetness rises the pools appear, grow and merge instead of fading in everywhere
-// at once. Inside a pool the asphalt is mirror-smooth (roughness 0.08) and the water's Fresnel
-// rides on METALNESS, so the environment map (the sky dome) reflects in it at a grazing angle and
-// the pool only darkens from above; the screen-space pass (ssr.ts) then draws the cars, the
-// buildings and the lamps into the same pools.
+// at once. Inside a pool the asphalt is mirror-smooth (roughness 0.08) and that is all: the lighting's
+// own Fresnel then sends back a few hundredths of the sky from above and a quarter of it from a car's
+// seat eight metres off, over the wet asphalt that shows through; the screen-space pass (ssr.ts) draws
+// the cars, the buildings and the lamps into the same pools. The Fresnel used to ride on METALNESS as
+// well, with the albedo lifted to white under it: the sky came back nearly twice, and a pool in the
+// rain was whiter than the clouds over it.
 //
 // Two dials: PUDDLES is the standing water on a dry day (Rich: "reflective puddles always, not
 // just when it rains"), and the weather's wetness (weather.ts) raises it while it rains and for a
@@ -66,10 +68,6 @@ vec3 puddleMasks(float field) {
   float film = smoothstep(0.2, 0.8, w);
   return vec3(damp, puddle, film);
 }
-// water's Fresnel (F0 = 0.02) for a view that is upDot of the way to straight down
-float puddleFresnel(float upDot) { return pow(1.0 - clamp(upDot, 0.0, 1.0), 5.0) * 0.98 + 0.02; }
-// what the screen-space pass may reflect here: the pool fully, a damp stain a little, the film barely
-float puddleReflectivity(vec3 m, float fres) { return clamp(fres * 1.6, 0.0, 0.85) * max(m.y, max(m.x * 0.35, m.z * 0.15)); }
 // the roughness of the surface under the water
 float puddleRoughness(float dry, vec3 m) {
   float filmed = mix(dry, 0.68, m.z * 0.7);
@@ -92,23 +90,15 @@ ${PUDDLE_MASK_GLSL}
 // after <color_fragment>: the masks, and the water darkening the surface it soaks
 const FRAG_COLOUR = /* glsl */ `
 vec3 pudM = puddleMasks(puddleField(vPudPos.xz));
-vec3 pudUpV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-float pudFres = puddleFresnel(dot(normalize(vViewPosition), pudUpV));
 diffuseColor.rgb *= mix(mix(1.0, 0.72, pudM.x), 0.6, pudM.y) * mix(1.0, 0.8, pudM.z);
 `
 // after <roughnessmap_fragment>
 const FRAG_ROUGH = /* glsl */ `
 roughnessFactor = puddleRoughness(roughnessFactor, pudM);
 `
-// after <metalnessmap_fragment>: the water's Fresnel rides on metalness; inside a pool at a grazing
-// angle the reflection is near total, so the specular colour (which three takes from the albedo
-// once metal) is lifted toward white there
+// after <metalnessmap_fragment>: water is no metal, whatever the wet film made of the road (scene.ts `setWet`)
 const FRAG_METAL = /* glsl */ `
-{
-  float pudRefl = puddleReflectivity(pudM, pudFres);
-  metalnessFactor = max(metalnessFactor, pudRefl);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85), pudM.y * pudFres * 0.9);
-}
+metalnessFactor *= 1.0 - pudM.y;
 `
 // after <emissivemap_fragment> (the last chunk before the lights read `normal`): mirror-smooth
 // inside a pool, so the sky and the screen-space reflection stay crisp
@@ -135,7 +125,7 @@ export function injectPuddles(shader: { vertexShader: string; fragmentShader: st
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${FRAG_ROUGH}`)
     .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${FRAG_METAL}`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${FRAG_NORMAL}`)
-  // what the frame's reflections (ssr.ts) may put here: how much is in the reflectance already (metalness)
+  // what the frame's reflections (ssr.ts) may put here: how much is the lighting's own reflectance (gloss.ts)
   markGloss(shader, 'step(0.004, pudM.x + pudM.y)')
 }
 

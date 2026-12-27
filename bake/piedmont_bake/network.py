@@ -1386,7 +1386,18 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
     by_pos = _br  # a branches.json written before chains carried ids: its order is the sibling order
 
     out = []
+    from .bridges import of_site, with_records
+
+    spans = of_site(site_dir, frame)
     sibs = spine.get("siblings", [])
+    # how high the roads are where they meet, from those that are on the ground there: a road can end on a bridge
+    ground_at: dict = {}
+    for si, sib in enumerate(sibs) if spans.ways else []:
+        q = (by_id.get(sib.get("id")) or (by_pos[si] if not by_id and si < len(by_pos) else None) or {}).get("profile")
+        c = _sib_coords(sib)
+        if q and q.get("s") and len(c) > 1:
+            for (x, y), zz in spans.grounded_ends(LineString([v[:2] for v in c]), q["s"], [np.nan if v is None else v for v in q["road_z"]]):
+                ground_at.setdefault((round(x, 1), round(y, 1)), []).append(zz)
     joints = end_joints(sibs)
     split = forks(sibs)
 
@@ -1447,9 +1458,10 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
             s_d = sorted({*s_d, *([2.0] if (si, 0) in joints else []), *([ln2.length - 2.0] if (si, -1) in joints else [])})
             s_d = [v for k, v in enumerate(s_d) if k in (0, len(s_d) - 1) or v == 2.0 or v == ln2.length - 2.0 or min(v - s_d[k - 1], s_d[k + 1] - v) > 0.5]
         pts = np.array([ln2.interpolate(v).coords[0] for v in s_d])
-        prof = b.get("profile")
+        prof, decks = b.get("profile"), []
         if prof and prof.get("s"):
-            pz = np.asarray(prof["road_z"], dtype=float)
+            pz, decks = spans.lift(ln, prof["s"], np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float),
+                                   [float(np.median(g)) if (g := ground_at.get((round(c[0], 1), round(c[1], 1)))) else None for c in (ln.coords[0], ln.coords[-1])])
             good = np.isfinite(pz)
             zs = np.interp(track.to_raw(s_d), np.asarray(prof["s"], dtype=float)[good], pz[good]) if good.any() else np.zeros(len(s_d))
         else:
@@ -1478,7 +1490,7 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
                 z = float(np.interp(j["s"], s_d_a, spine_zb))
             js.append({**j, "z": None if z is None or not np.isfinite(z) else round(z, 2)})
         structs = []
-        for st0 in (b.get("structures") or []):
+        for st0 in with_records(b.get("structures"), decks):
             st = track.record(st0)
             smid = 0.5 * (float(st.get("s_start", 0.0)) + float(st.get("s_end", st.get("s_start", 0.0))))
             for k in ("deck_z_min", "deck_z_max"):
