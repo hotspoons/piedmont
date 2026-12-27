@@ -82,6 +82,8 @@ export let WEATHER_RATE = 1
 export let WEATHER_OPACITY = 1
 /** sideways drift × this; the same gust direction the grass leans with */
 export let WEATHER_WIND = 1
+/** how bright lightning is, ×; 0 is none, and no thunder. Never more than one flash in 0.7 s */
+export let LIGHTNING = 1
 /** how much settles, × the weather's own figure */
 export let WEATHER_ACCUM = 1
 /** how fast the settled layer builds and melts, per second */
@@ -2242,6 +2244,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('WEATHER_RATE', () => WEATHER_RATE, (v) => (WEATHER_RATE = v), [0, 4], 0.05, 'how much is falling'),
           tune('WEATHER_OPACITY', () => WEATHER_OPACITY, (v) => (WEATHER_OPACITY = v), [0, 2], 0.05),
           tune('WEATHER_WIND', () => WEATHER_WIND, (v) => (WEATHER_WIND = v), [0, 4], 0.05, 'sideways drift ×'),
+          tune('LIGHTNING', () => LIGHTNING, (v) => (LIGHTNING = v), [0, 2], 0.05, 'lightning ×, 0 is none and no thunder. Off by itself, all but the thunder, where the system asks for reduced motion'),
           tune('WEATHER_BOX', () => WEATHER_BOX, (v) => (WEATHER_BOX = v), [0.3, 3], 0.05, 'the camera-following box ×'),
           tune('WEATHER_ACCUM', () => WEATHER_ACCUM, (v) => (WEATHER_ACCUM = v), [0, 1], 0.02, 'how much settles'),
           tune('WEATHER_SETTLE_RATE', () => WEATHER_SETTLE_RATE, (v) => (WEATHER_SETTLE_RATE = v), [0.005, 1], 0.005, 'settled per second'),

@@ -153,6 +153,16 @@ export class Sfx {
     return true
   }
 
+  /** A sound made here, sample by sample, rather than recorded: thunder, which is never twice the same. */
+  sound(make: (rate: number) => Float32Array<ArrayBuffer>, o: PlayOpts = {}): boolean {
+    const ctx = this.ctx
+    if (!ctx || !this.bus || this.muted) return false
+    const data = make(ctx.sampleRate), buf = ctx.createBuffer(1, data.length, ctx.sampleRate)
+    buf.copyToChannel(data, 0)
+    this.start(buf, o)
+    return true
+  }
+
   /** Decode a slot's clips ahead of time — called once the bank is known, for the slots a car fires. */
   warm(slots: string[], scopes: (SoundOverrides | null | undefined)[] = []): void {
     const bank = this.bank

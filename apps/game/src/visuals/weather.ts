@@ -53,6 +53,8 @@ export interface WeatherLook {
   fall: number
   /** metres per second sideways, before the gust field */
   drift: number
+  /** and which way: a unit vector, x east and z south */
+  way?: [x: number, z: number]
   /** metres: the long axis of a particle */
   length: number
   /** metres: the short axis */
@@ -171,12 +173,13 @@ export function lookOf(air: Air, grey: number): WeatherLook {
   const kind = fallingOf(air), of = WEATHER[kind]
   const clear = WEATHER.clear
   const much = kind === 'clear' ? 0 : air.rain / MEANT[kind].rain, some = clamp(much * 1.6)
-  const blow = Math.hypot(...windAt(air, 10)) / (kind === 'clear' ? 5 : MEANT[kind].wind)
+  const wind = windAt(air, 10), blow = Math.hypot(...wind) / (kind === 'clear' ? 5 : MEANT[kind].wind)
   const tint = kind === 'clear' ? GREY : of.skyTint
   return {
     ...of,
     density: of.density * clamp(much ** 0.7, 0, 2.2),
     drift: of.drift * clamp(blow, 0.2, 3),
+    way: Math.hypot(...wind) > 0.05 ? [wind[0] / Math.hypot(...wind), wind[1] / Math.hypot(...wind)] : undefined,
     opacity: of.opacity * mix(0.6, 1, some),
     fogScale: clamp(24_000 / air.visibility, 0.5, 12),
     skyMix: grey,
@@ -235,8 +238,8 @@ export class Precipitation {
         uTime: { value: 0 },
         uCam: { value: new THREE.Vector3() },
         uBox: { value: new THREE.Vector3(120, 60, 120) },
-        uFall: { value: 0 },
-        uDrift: { value: 0 },
+        uVel: { value: new THREE.Vector3(0, -1, 0) },
+        uGone: { value: new THREE.Vector3() },
         uFlutter: { value: 0 },
         uSize: { value: new THREE.Vector2(0.01, 0.4) },
         uGrow: { value: 0.012 },
@@ -248,8 +251,8 @@ export class Precipitation {
         uniform float uTime;
         uniform vec3 uCam;
         uniform vec3 uBox;
-        uniform float uFall;
-        uniform float uDrift;
+        uniform vec3 uVel;    // metres a second, the wind's and the fall's
+        uniform vec3 uGone;   // how far they have come at that, wrapped to the box
         uniform float uFlutter;
         uniform vec2 uSize;   // (width, length)
         uniform float uGrow;  // how fast a particle is widened with distance
@@ -271,11 +274,10 @@ export class Precipitation {
             0.0,
             cos(uTime * 1.3 + aSeed.w * 17.7) * uFlutter * 0.6
           );
-          vec3 drift = vec3(0.8, 0.0, 0.5) * uDrift * uTime;
-          vec3 raw = aSeed.xyz * uBox + drift + wander - vec3(0.0, uFall * uTime, 0.0);
+          vec3 raw = aSeed.xyz * uBox + uGone + wander;
           vec3 world = origin + mod(raw - origin, uBox);
           // the quad: a streak hangs along its own velocity, so rain leans with the wind
-          vec3 vel = normalize(vec3(0.8, 0.0, 0.5) * uDrift - vec3(0.0, uFall, 0.0) + vec3(1e-4));
+          vec3 vel = normalize(uVel + vec3(1e-4));
           vec3 toCam = normalize(cameraPosition - world);
           vec3 side = normalize(cross(vel, toCam));
           // keep a distant particle from falling under a pixel: widen it with distance, which is
@@ -378,7 +380,6 @@ export class Precipitation {
     const m = this.mat.uniforms
     ;(m.uColour.value as THREE.Color).copy(look.colour)
     m.uSize.value.set(look.width, look.length)
-    m.uFall.value = look.fall
     m.uFlutter.value = look.flutter
     for (const u of this.followers) (u.uAccumColour.value as THREE.Color).copy(look.accumColour)
   }
@@ -420,6 +421,7 @@ export class Precipitation {
   }
 
   private prevT = -1
+  private readonly way = new THREE.Vector2(0.85, 0.53)
 
   /** `time` is the scene clock; dt comes from it, so the caller needs nothing it does not have */
   tick(eye: THREE.Vector3, time: number) {
@@ -432,7 +434,15 @@ export class Precipitation {
     m.uTime.value = time
     const shown = this.presented()
     this.pushLook(shown)
-    m.uDrift.value = shown.drift * T.WEATHER_WIND
+    // The way they have come is added up, not worked out from the clock: a wind that changes would throw it all aside.
+    // The wind's own direction, turned to over some seconds
+    const way = shown.way ?? [0.85, 0.53], turn = 1 - Math.exp(-dt / 2.5)
+    this.way.x += (way[0] - this.way.x) * turn
+    this.way.y += (way[1] - this.way.y) * turn
+    const vel = m.uVel.value as THREE.Vector3, gone = m.uGone.value as THREE.Vector3, blow = shown.drift * T.WEATHER_WIND
+    vel.set(this.way.x * blow, -shown.fall, this.way.y * blow)
+    gone.addScaledVector(vel, dt)
+    gone.set(gone.x % box.x, gone.y % box.y, gone.z % box.z)
     ;(m.uCam.value as THREE.Vector3).copy(eye)
     m.uOpacity.value = shown.opacity * T.WEATHER_OPACITY
     const want = Math.min(this.capacity, Math.round(shown.density * T.WEATHER_RATE * box.x * box.y * box.z))

@@ -73,6 +73,7 @@ uniform sampler2D tField;
 uniform sampler2D tStorm;    // the cells: how much tower, its top / 18 km, how much anvil, rain
 uniform vec4 uStormAt;     // xz of its middle, 1 / metres across, 1 when there are any
 uniform vec4 uStorm;       // lowest base and highest top
+uniform vec4 uFlash;       // lightning: where, metres above uGround, and how bright
 uniform float uBroken;     // of the sheet: 0 even, 1 cells
 uniform vec4 uMid;         // as uHeap, a deck too thin to march
 uniform vec4 uMidAt;       // xz the air there has moved, broken
@@ -435,6 +436,8 @@ void main() {
 			vec3 c = uSun * dot( turns, e ) * powder
 				+ ( uSky * ( 0.2 + 0.85 * down ) + uSun * max( uLightDir.y, 0.0 ) * 0.2 * down ) * gloom * shelf
 				+ uBounce * ( 1.0 - up ) * 0.5 * shelf;
+			// lightning, spread out by the cloud it is in: bright within a kilometre, a glimmer at five
+			if ( uFlash.w > 0.0 ) { vec3 q = ( p - uFlash.xyz ) * 0.001; c += vec3( 0.72, 0.8, 1.0 ) * uFlash.w * 7.0 / ( 1.0 + 1.3 * dot( q, q ) ) * exp( -0.12 * length( q ) ); }
 			float keep = exp( -s * dt );
 			float w = through * ( 1.0 - keep );
 			light += c * w;
@@ -637,6 +640,7 @@ export class Clouds {
     tStorm: { value: null as THREE.DataTexture | null },
     uStormAt: { value: new THREE.Vector4(0, 0, 1 / STORM_M, 0) },
     uStorm: { value: new THREE.Vector4() },
+    uFlash: { value: new THREE.Vector4() },
     uGround: { value: 0 },
     uWind: { value: new THREE.Vector2() },
     uHeapLine: { value: 0 },
@@ -836,6 +840,9 @@ export class Clouds {
     u.uStorm.value.set(base, top + 100, 0, 0)
     u.tStorm.value!.needsUpdate = true
   }
+
+  /** lightning at a place, metres above the ground: the cloud about it lights up from inside */
+  flash(x: number, height: number, z: number, bright: number) { this.u.uFlash.value.set(x, height, z, bright) }
 
   setLight(l: CloudLight) {
     this.u.uLightDir.value.copy(l.dir)

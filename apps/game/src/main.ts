@@ -6,6 +6,7 @@ import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
 import { CloudVeilPass, Clouds } from './visuals/clouds'
 import { WeatherSystem, weatherLabel } from './weather/system'
+import { LightningShow } from './visuals/lightning'
 import { loadClimate } from './world/climate'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
@@ -295,6 +296,10 @@ const skyDome = new Sky()
 scene.add(skyDome.mesh)
 /** clouds with height, drawn from the weather's state (visuals/clouds.ts) */
 const clouds = new Clouds(scene, camera, skyDome.u)
+/** lightning and thunder from the weather's cells (visuals/lightning.ts) */
+const lightning = new LightningShow()
+scene.add(lightning.mesh)
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
 let cloudVeil: CloudVeilPass | null = null
 /** the weather's state over the eye, from a preset or the simulation (src/weather) */
 const weather = new WeatherSystem()
@@ -4222,14 +4227,10 @@ function canopyTransmittance(eye: THREE.Vector3): number {
   }
   return 1 - (cover / n) * foliageFraction() * T.CANOPY_SHADE
 }
-function applyCanopyShade(immediate = false) {
+function applyCanopyShade() {
   const g = Math.max(0.05, T.AMBIENT_GAIN)
-  if (immediate) {
-    ambient.intensity = baseAmbient * canopyShade * g
-    scene.environmentIntensity = baseEnv * canopyShade * g
-    return
-  }
-  ambient.intensity = baseAmbient * canopyShade * g
+  // (lightning is over before the sky is worked out again: it goes straight on the lamp)
+  ambient.intensity = (baseAmbient + lightning.light) * canopyShade * g
   scene.environmentIntensity = baseEnv * canopyShade * g
 }
 
@@ -4630,7 +4631,7 @@ function applySky(s: Season, env = true) {
   }
   baseAmbient = ambient.intensity
   baseEnv = T.SKY_LIGHT * (day + night * (floor * 1.2 + 1.5 * moonlight))
-  applyCanopyShade(true)
+  applyCanopyShade()
   if (env) skyEnvironment()
   else envDue = true
   // headlights follow the night, not the clock: they come on as the sun goes and off as it returns
@@ -5593,6 +5594,9 @@ function frame() {
   if (weather.tick(worldClock.ms, real, camera.position.x, camera.position.z, nowReal / 1000)) {
     site?.setWeather(fallingOf(weather.air), lookOf(weather.air, weather.grey))
     clouds.setAir(weather.air, weather.cells, camera.position.x, camera.position.z)
+  }
+  if (!paused) {
+    lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx, much: T.LIGHTNING, soft: calm.matches })
   }
   const weatherMoved = Math.abs(weather.grey - weatherShown.grey) > 0.012 || Math.abs(Math.log(weather.air.visibility / weatherShown.visibility)) > 0.04
   if (site?.weatherBlending() || weatherMoved || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
