@@ -324,7 +324,8 @@ export class Precipitation {
           if (a < 0.01) discard;
           // It has no light of its own: the sky's, from all round, some of the sun's, and that of the lamps it falls past.
           // A drop is a lens and shows the bright side of the sky, a flake is a white thing
-          vec3 lit = 0.5 * uSlSky + 0.5 * uSlSide + 0.3 * uSlSun * cloudSun(vAt) + gridDiffuse(vAt, vec3(0.0, 1.0, 0.0));
+          // and lamplight goes on through a drop, little of it back to whoever is behind the lamp
+          vec3 lit = 0.5 * uSlSky + 0.5 * uSlSide + 0.3 * uSlSun * cloudSun(vAt) + mix(0.2, 0.75, vRound) * gridDiffuse(vAt, vec3(0.0, 1.0, 0.0));
           gl_FragColor = vec4(uColour * lit * mix(1.5, 1.15, vRound), a);
           #include <fog_fragment>
         }

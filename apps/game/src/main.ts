@@ -3853,7 +3853,7 @@ const modesApi: ModesApi = {
   offered: () => modesOffered(),
   set: (id, at) => {
     if (!site || !me) return false
-    const from = at ? { at: { x: at.x, y: (site.groundAt(at.x, -at.y) ?? 0) + 0.5, z: -at.y }, yaw: Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180, vel: { x: 0, y: 0, z: 0 } } : undefined
+    const from = at ? { at: { x: at.x, y: Math.max(site.groundAt(at.x, -at.y) ?? 0, site.interiors.floorAt(at.x, at.y) ?? -Infinity) + 0.5, z: -at.y }, yaw: Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180, vel: { x: 0, y: 0, z: 0 } } : undefined
     setMode(id, from, false)
     if (id === 'drive' && at) drive.car?.place(at.x, -at.y, (-(at.yaw_deg ?? 0) * Math.PI) / 180)
     return currentMode() === id

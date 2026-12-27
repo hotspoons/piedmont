@@ -22,7 +22,7 @@ import { carve, reaches, type CutBox, type Tri, type Vert } from './cut'
 import type { Door, GroundAt, Stood } from './doorplan'
 import { furnish, type Thing } from './furnish'
 import { partsOf } from './things'
-import { bodyRing, doorBox, flooded, lampSpots, planInterior, shellOf, SHELL_GLOW, solidsOf, type Interior, type RoomUse } from './rooms'
+import { bodyRing, doorBox, floorAt, flooded, lampSpots, planInterior, shellOf, SHELL_GLOW, solidsOf, type Interior, type RoomUse } from './rooms'
 
 type P2 = [number, number]
 
@@ -235,6 +235,12 @@ export class Interiors {
       if (it?.rooms.some((r) => insideRing(r.ring, x, y))) return it
     }
     return null
+  }
+
+  /** the ground floor under a point, m, where somebody could stand on one: over the ground a house is raised on. Site metres */
+  floorAt(x: number, y: number): number | null {
+    const r = this.roomAt(x, y) ? this.at(x, y)?.rooms.find((q) => !q.level && insideRing(q.ring, x, y)) : undefined
+    return r ? floorAt(r, x, y) : null
   }
 
   /** is there a room to stand in here now: one whose building is opened up. Site metres */
