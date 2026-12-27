@@ -83,6 +83,12 @@ vec3 localTone( vec3 c ) {
 	return c * exp2( clamp( ( - 2.47 - round ) * uTone.x + ( s - round ) * uTone.y, - 1.5, 1.5 ) );
 }`)
       .replace(read, `${read}\ngl_FragColor.rgb = localTone( gl_FragColor.rgb );`)
+      // A screen has 256 steps, and a soft sky or the side of a cloud is wider than that: its steps showed as
+      // bands. A step's worth of noise, two looks at it so that it is as fine in the light as in the dark
+      .replace(/\}\s*$/, /* glsl */ `
+\tvec2 grain = fract( 52.9829189 * fract( vec2( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ), dot( gl_FragCoord.yx + 47.0, vec2( 0.06711056, 0.00583715 ) ) ) ) );
+\tgl_FragColor.rgb += ( grain.x + grain.y - 1.0 ) / 255.0;
+}`)
   }
 
   render(renderer: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget, dt: number, mask: boolean) {

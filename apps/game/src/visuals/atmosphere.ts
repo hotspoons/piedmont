@@ -33,6 +33,11 @@ const MIE_G = 0.78
 const OZONE: RGB = [0.65e-3, 1.881e-3, 0.085e-3]
 const EYE = 0.1 // km above sea level
 
+/** the share of the air that is above a height, 1 at sea level */
+export const airAbove = (km: number): number => Math.exp(-Math.max(0, km) / RAYLEIGH_H)
+/** how far below level the horizon lies from a height, radians; 0 near the ground */
+export const dipAt = (km: number): number => (km <= EYE ? 0 : Math.acos(RG / (RG + km)) - Math.acos(RG / (RG + EYE)))
+
 export const SKY_W = 48
 export const SKY_H = 32
 
@@ -118,7 +123,7 @@ function airFor(mie: number): Air {
 }
 
 export interface SkyModel {
-  /** SKY_W x SKY_H RGB radiance; x = azimuth from the sun 0..pi, y = sqrt(elevation / 90 deg) */
+  /** SKY_W x SKY_H RGB radiance; x = azimuth from the sun 0..pi, y = sqrt of the way from the horizon (`dipAt`) to overhead */
   table: Float32Array
   /** the sun's irradiance on a surface facing it, after the air */
   sun: RGB
@@ -132,24 +137,25 @@ export interface SkyModel {
 
 /**
  * The sky for a sun elevation (degrees) and an amount of haze (1 = clean air, 2 to 4 = a humid
- * mid-Atlantic summer).
+ * mid-Atlantic summer), from `eye` km up. The sun and the sky's light are the ground's in any case.
  */
-export function computeSky(sunElevationDeg: number, mie: number, albedo = 0.15): SkyModel {
+export function computeSky(sunElevationDeg: number, mie: number, albedo = 0.15, eye = EYE): SkyModel {
   const air = airFor(mie)
   const el = (sunElevationDeg * Math.PI) / 180
   const sy = Math.sin(el), sx = Math.cos(el)
   const table = new Float32Array(SKY_W * SKY_H * 3)
-  const r0 = RG + EYE
+  const r0 = RG + eye, dip = dipAt(eye)
   const T: RGB = [0, 0, 0]
   const sunT: RGB = [0, 0, 0]
   air.transmittance(EYE, sy, sunT)
   // the disc is half a degree across, so it sets over a few minutes, not at once
   const up = Math.min(1, Math.max(0, (sunElevationDeg + 0.85) / 0.6))
   const sun: RGB = [sunT[0] * up, sunT[1] * up, sunT[2] * up]
-  const N = 24
+  // from high up the thick of the air is not at the eye but far off along the horizon
+  const high = Math.min(1, Math.max(0, (eye - EYE) / 10)), N = 24 + Math.round(16 * high), near = 2.4 - 1.2 * high
   const g = MIE_G
   for (let j = 0; j < SKY_H; j++) {
-    const elv = ((j / (SKY_H - 1)) ** 2) * (Math.PI / 2)
+    const elv = ((j / (SKY_H - 1)) ** 2) * (Math.PI / 2 + dip) - dip
     const vy = Math.sin(elv), vh = Math.cos(elv)
     const len = toSphere(r0, vy, RT)
     for (let i = 0; i < SKY_W; i++) {
@@ -162,7 +168,7 @@ export function computeSky(sunElevationDeg: number, mie: number, albedo = 0.15):
       let lr = 0, lg = 0, lb = 0
       let t0 = 0
       for (let k = 0; k < N; k++) {
-        const t1 = len * ((k + 1) / N) ** 2.4
+        const t1 = len * ((k + 1) / N) ** near
         const t = (t0 + t1) / 2
         const dt = t1 - t0
         t0 = t1
