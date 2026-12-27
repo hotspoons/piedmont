@@ -65,6 +65,8 @@ const ROAD_MS = 5000
 const BARS_MS = 3500
 const HAND_MS = 4000
 const NOTE_MS = 30000
+/** letters of an objective's detail that fit beside its title */
+const SHORT = 14
 
 /** how far, for a person: "350 ft", "1.2 mi", "110 m", "1.9 km" */
 export function farText(m: number, units: 'mph' | 'kmh'): string {
@@ -244,7 +246,9 @@ export class GameHud {
       if (this.items.length > 1 || (pick && pick.title !== title) || pick?.detail) for (const i of this.items) {
         const row = el('div', `gh-item${i.id === this.selected ? ' sel' : ''}${i.done ? ' done' : ''}`)
         row.append(el('span', 'gh-item-title', i.title))
-        if (i.detail) row.append(el('span', 'gh-item-detail', i.detail))
+        // a word or two stands beside it ("83 m up"); a hint only under the one in hand, or the list is a page
+        const long = (i.detail?.length ?? 0) > SHORT
+        if (i.detail && (!long || i === pick)) row.append(el('span', long ? 'gh-item-hint' : 'gh-item-detail', i.detail))
         rows.push(row)
       }
       line('gh-score', score)
