@@ -178,6 +178,9 @@ export interface PlantMaterials {
   bark: { map: THREE.DataTexture; aux: THREE.DataTexture }
 }
 
+/** a winter crown has more twigs than the dozen a card draws: seen as a share of the sky, each stands for this many */
+const TWIGS = '1.5'
+
 /** is there anything on its cards today: leaves, or the twigs they fell from */
 export const showsCards = (m: PlantMaterials) => m.own.uBare.value > 0.5 || m.own.uPlantShare.value > 0.02
 
@@ -215,7 +218,7 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
         if (vLeafed < 0.5) {
           // nearer than its texels are fine a twig has an edge; further off it has a share of the pixel
           float small = max(texels.x, texels.y), soft = 0.5 * clamp(small, 0.05, 1.0);
-          diffuseColor.a = mix(smoothstep(0.5 - soft, 0.5 + soft, plantAux.a), plantAux.a, smoothstep(0.7, 1.5, small));
+          diffuseColor.a = mix(smoothstep(0.5 - soft, 0.5 + soft, plantAux.a), min(1.0, plantAux.a * ${TWIGS}), smoothstep(0.7, 1.5, small));
           diffuseColor.rgb = plantColour(uRow, 0.0, 0.0, 0.12 + 0.34 * vPlant.y, 0.0);
           leafThin = 0.0;
           plantAux = vec4(0.5, 0.5, 0.0, 1.0);
@@ -264,7 +267,7 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
       vertex(s, isLeaf, true)
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform sampler2D uSheet; uniform sampler2D uSheetAux;\nvarying vec2 vPUv;\nvarying vec4 vPlant;\nvarying float vLeafed;\n' + DITHER_GLSL)
-        .replace('#include <map_fragment>', `if (vPlant.z < 0.999 && plantDither(gl_FragCoord.xy) >= vPlant.z) discard;\n${isLeaf ? 'if (vLeafed > 0.5 ? texture2D(uSheet, vPUv).a < 0.5 : texture2D(uSheetAux, vPUv).a <= plantDither(gl_FragCoord.xy)) discard;' : ''}`)
+        .replace('#include <map_fragment>', `if (vPlant.z < 0.999 && plantDither(gl_FragCoord.xy) >= vPlant.z) discard;\n${isLeaf ? 'if (vLeafed > 0.5 ? texture2D(uSheet, vPUv).a < 0.5 : texture2D(uSheetAux, vPUv).a * ${TWIGS} <= plantDither(gl_FragCoord.xy)) discard;' : ''}`)
     }
     m.customProgramCacheKey = () => (isLeaf ? 'plant-leaf-depth' : 'plant-wood-depth')
     return m
@@ -308,7 +311,7 @@ export function plantGBuffer(m: PlantMaterials, isLeaf: boolean): THREE.ShaderMa
       ${DITHER_GLSL}
       void main() {
         vec4 s = texture(uSheet, vPUv), a = texture(uSheetAux, vPUv);
-        ${isLeaf ? 'if (vLeafed > 0.5 ? s.a < 0.5 : a.a <= plantDither(gl_FragCoord.xy)) discard;' : ''}
+        ${isLeaf ? 'if (vLeafed > 0.5 ? s.a < 0.5 : a.a * ${TWIGS} <= plantDither(gl_FragCoord.xy)) discard;' : ''}
         vec3 n = normalize(vN);
         float d = clamp((vViewPosition.z - uDepth.x) / uDepth.y, 0.0, 1.0);
         ${isLeaf

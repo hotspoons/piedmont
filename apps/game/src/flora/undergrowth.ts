@@ -16,7 +16,7 @@ import { MESH_SHADOW_BOX } from './impostor'
 import { leafSheet } from './leafatlas'
 import { BUCKETS, bucketFor, JITTER, lodView, SHADOW_LOD, sphereSeen } from './lodmath'
 import { rampFor, writeRow } from './palette'
-import { leavesOn, LIKE, mixRamp } from './phenology'
+import { leavesOn, LIKE, litterFresh, mixRamp } from './phenology'
 import { showsCards, plantMaterials, type PlantMaterials } from './plantmaterial'
 import { growPlant, SHRUB_DETAIL, type Plant } from './treegen'
 import { growTuft, SMALL, type Small } from './understorey'
@@ -26,6 +26,8 @@ const TILE = 16
 /** palette rows above the trees' */
 const FIRST_ROW = 40
 /** what fallen leaves are coloured by */
+/** the share of fallen leaves still in their colours today (litter.ts) */
+export const litterFreshU = { value: 0.3 }
 export const LITTER_ROW = FIRST_ROW + SMALL.findIndex((s) => s.id === 'fallen-leaves')
 
 export interface Site {
@@ -138,6 +140,7 @@ export class Undergrowth {
   }
 
   setDay(look: SeasonLook, day: number, shift: { autumn: number; spring: number }) {
+    litterFreshU.value = litterFresh(day, shift)
     const late = day + shift.autumn, step = (a: number, b: number) => Math.min(1, Math.max(0, (late - a) / (b - a)))
     const frost = day < 90 ? 1 - Math.max(0, day - 75) / 15 : step(318, 340)
     for (const k of this.kinds) {

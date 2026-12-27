@@ -7,7 +7,7 @@ import { ACCUM_PARS, BURY_PARS } from '../visuals/weather'
 import { leafSheet, type TwigSpec } from './leafatlas'
 import { PALETTE_GLSL, paletteTexture } from './palette'
 import { LITTER_REACH, LITTER_VERT, LITTER_VERT_PARS } from './sward'
-import { LITTER_ROW } from './undergrowth'
+import { LITTER_ROW, litterFreshU } from './undergrowth'
 
 /** one leaf to a cell, a decimetre long */
 const LOOSE: TwigSpec = {
@@ -24,7 +24,7 @@ export function litterMaterial(shared: Record<string, THREE.IUniform>, fog: bool
     uniforms: {
       ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
       ...roadClipUniforms, ...retro.uniforms, ...sceneLightUniforms, ...shared,
-      uRadius: { value: LITTER_REACH }, uLampGain: { value: 1 }, uRow: { value: LITTER_ROW },
+      uRadius: { value: LITTER_REACH }, uLampGain: { value: 1 }, uRow: { value: LITTER_ROW }, uFresh: litterFreshU,
       uSheet: { value: sheet.map }, uSheetAux: { value: sheet.aux }, uPal: { value: paletteTexture },
     },
     vertexShader: /* glsl */ `
@@ -50,6 +50,7 @@ export function litterMaterial(shared: Record<string, THREE.IUniform>, fog: bool
       uniform sampler2D uSheet;
       uniform sampler2D uSheetAux;
       uniform float uRow;
+      uniform float uFresh;
       uniform float uLampGain;
       varying vec2 vPUv;
       varying float vRand;
@@ -75,7 +76,9 @@ export function litterMaterial(shared: Record<string, THREE.IUniform>, fog: bool
         // this year's bright ones among last year's brown
         float year = fract(vRand * 17.3), kind = fract(vRand * 91.7);
         vec3 c = plantColour(uRow, vRand, s.b, s.r, 0.0) * (0.62 + 0.75 * year);
-        c *= mix(vec3(1.0), kind < 0.3 ? vec3(1.45, 0.72, 0.42) : kind < 0.62 ? vec3(1.4, 1.08, 0.5) : vec3(0.86, 0.84, 0.86), smoothstep(0.25, 0.9, year));
+        c *= mix(vec3(1.0), kind < 0.3 ? vec3(1.45, 0.72, 0.42) : kind < 0.62 ? vec3(1.4, 1.08, 0.5) : vec3(0.86, 0.84, 0.86), smoothstep(0.25, 0.9, year) * uFresh);
+        // what has lain through frost and rain has lost its yellow, and goes grey
+        c = mix(vec3(dot(c, vec3(0.3, 0.5, 0.2))) * vec3(0.9, 0.78, 0.64), c, 0.35 + 0.65 * uFresh);
         c = applyWeather(c, up, vWorld);
         float vis = sunVisibility(vWorld, up), ndl = dot(seen, uSlSunDir);
         float open = mix(0.45, 1.0, vAbove);
