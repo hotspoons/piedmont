@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 import { DIST } from './bundle.mjs'
 
-const [port = '8795', game = ''] = process.argv.slice(2), DATA = process.env.PIEDMONT_DATA ?? 'data'
+const [port = '18795', game = ''] = process.argv.slice(2), DATA = process.env.PIEDMONT_DATA ?? 'data'
 const type = { '.js': 'text/javascript', '.ts': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.html': 'text/html', '.png': 'image/png' }
 createServer(async (q, r) => {
   let path = decodeURIComponent(new URL(q.url, 'http://x').pathname)

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { DIST } from './bundle.mjs'
 
-const [site, parts = 'ntc'] = process.argv.slice(2), at = (p) => fileURLToPath(new URL(p, import.meta.url)), out = join(DIST, 'bench'), port = process.env.PORT ?? '8795'
+const [site, parts = 'ntc'] = process.argv.slice(2), at = (p) => fileURLToPath(new URL(p, import.meta.url)), out = join(DIST, 'bench'), port = process.env.PORT ?? '18795'
 mkdirSync(out, { recursive: true })
 await build({
   entryPoints: { bench: at('../bench/bench.ts'), 'io.worker': at('../../apps/game/src/rust/io.worker.ts'), 'tiledecode.worker': at('../../apps/game/src/lod/tiledecode.worker.ts') },
@@ -16,6 +16,7 @@ await build({
 })
 writeFileSync(join(out, 'index.html'), '<!doctype html><meta charset="utf-8"><title>bench</title><script type="module" src="bench.js"></script>')
 const server = spawn(process.execPath, [at('serve.mjs'), port], { stdio: 'inherit' })
+server.on('exit', (code) => { if (code) process.exit(code) })
 const { chromium } = createRequire(at('../../package.json'))('playwright'), b = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {})
 try {
   await new Promise((r) => setTimeout(r, 500))
