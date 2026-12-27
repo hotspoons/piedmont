@@ -21,7 +21,7 @@
 // Configuration is environment; see models.example.json and README.md.
 
 import http from 'node:http'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -151,7 +151,7 @@ const SOUND_FORMATS = ['.ogg', '.mp3', '.wav', '.m4a', '.webm', '.flac']
 
 const MODEL_FORMATS = {
   '.glb': { loadable: true, note: 'what the game loads' },
-  '.gltf': { loadable: true, note: 'glTF, unpacked — its .bin and textures must come too' },
+  '.gltf': { loadable: false, note: 'glTF, unpacked: its .bin and textures are separate files; export it as one .glb' },
   '.fbx': { loadable: false, note: 'common from Maya and Blender exports; convert to glb' },
   '.obj': { loadable: false, note: 'geometry only, no materials or rig' },
   '.dae': { loadable: false, note: 'COLLADA' },
@@ -209,6 +209,14 @@ function startMesh(id, opts) {
       finished = await finish(id).catch((e) => ({ error: String(e.message ?? e) }))
     }
     return { mesh: 'mesh.glb', bytes: out.glb.length, seconds: out.seconds, model: model.id, meta: out.meta, finished }
+  })
+}
+
+/** Optimise an imported model, in the same lane as the reconstructions. */
+function startFinish(id) {
+  return jobs.start('mesh', `optimise ${id}`, async (report) => {
+    report({ state: 'finishing' })
+    return { finished: await finish(id) }
   })
 }
 
@@ -436,7 +444,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, {
             error: `${ext || 'no extension'} is not a model format this holds`,
             accepted: Object.keys(MODEL_FORMATS),
-            note: '.glb and .gltf load directly; the rest are stored and need converting before a level can place them',
+            note: 'a .glb loads directly; the rest are stored and need converting before a level can place them',
           })
         }
         const buf = await body(req, 512 * 2 ** 20)
@@ -447,7 +455,16 @@ const server = http.createServer(async (req, res) => {
         }
         const dest = ext === '.glb' ? 'mesh.glb' : `source${ext}`
         await catalog.writeFileFor(id, dest, buf, { step: 'import', format: ext, originalName: name, bytes: buf.length })
-        return json(res, 200, { id, stored: dest, format: ext, bytes: buf.length, loadable: MODEL_FORMATS[ext].loadable })
+        if (dest !== 'mesh.glb') return json(res, 200, { id, stored: dest, format: ext, bytes: buf.length, loadable: false })
+        /*
+         * THE OPTIMISED COPY WAS OF THE OLD MODEL, and it is the one a level loads: importing over a
+         * finished item changed the raw mesh and left the game drawing what was there before. So it
+         * goes, and the new model is optimised the way a generated one is. Until that is done, and if
+         * it cannot be, the model as it was imported is used.
+         */
+        await Promise.all(['mesh.finished.glb', 'mesh.glass.glb'].map((f) => rm(path.join(catalog.dir(id), f), { force: true })))
+        const job = url.searchParams.get('finish') === '0' ? null : startFinish(id)
+        return json(res, 200, { id, stored: dest, format: ext, bytes: buf.length, loadable: true, ...(job ? { job: job.job } : {}) })
       }
 
       /*

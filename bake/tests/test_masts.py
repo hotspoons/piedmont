@@ -101,3 +101,31 @@ def test_the_cleaned_canopy_is_made_once_and_by_two_at_once(tmp_path):
     was = outs[0].stat().st_mtime_ns
     assert masts.trees(tmp_path).stat().st_mtime_ns == was
     assert [p.name for p in (tmp_path / "lidar").glob("trees*")] == ["trees.tif"]
+
+
+def test_no_trees_on_a_bridge(tmp_path):
+    """A deck the survey did not label is 27 m of "canopy" along the middle of the river."""
+    import json
+
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from piedmont_bake import masts
+    from piedmont_bake.geo import Frame
+
+    epsg, x0, y1 = 32618, 350000.0, 4316000.0
+    frame = Frame(epsg, (x0, y1))
+    line = [list(frame.to_wgs(x0 + x, y1 - 128.0)) for x in (0.0, 256.0)]
+    (tmp_path / "lidar").mkdir()
+    (tmp_path / "site.json").write_text(json.dumps({"slug": "t", "frame": {"epsg": epsg, "origin": [x0, y1]}}))
+    (tmp_path / "osm.geojson").write_text(json.dumps({"features": [{"properties": {"highway": "motorway", "lanes": "3", "bridge": "yes"}, "geometry": {"type": "LineString", "coordinates": line}}]}))
+    c = np.zeros((256, 256), np.float32)
+    c[118:138] = 27.0  # the deck
+    c[:80] = 20.0  # a wood on the bank
+    with rasterio.open(tmp_path / "lidar" / "chm.tif", "w", driver="GTiff", dtype="float32", count=1, width=256, height=256, crs=f"EPSG:{epsg}",
+                       transform=from_origin(x0, y1, 1, 1)) as f:
+        f.write(c, 1)
+    with rasterio.open(masts.trees(tmp_path)) as f:
+        z = f.read(1)
+    assert z[118:138, 2:-2].max() == 0
+    assert z[:78].min() > 19

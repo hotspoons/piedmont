@@ -262,6 +262,10 @@ body.game-mode .dialog.dock-left, body.game-mode .dialog.dock-right { top: 0; }
   border-radius: 2px 2px 0 0; background: transparent;
 }
 .tab:hover { color: var(--ink-1); }
+/* a strip with many tabs: a heading, and the tabs that belong under it, kept on one line */
+.tab-group { display: inline-flex; align-items: center; gap: 0 2px; flex-wrap: wrap; }
+.tab-group:not(:last-child) { margin-right: var(--s4); }
+.tab-section { padding-right: var(--s1); font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; }
 .tab.on { color: var(--ink-1); }
 .tab.on::after { background: var(--accent); }
 .tab .count { font-size: var(--text-xs); color: var(--accent); }

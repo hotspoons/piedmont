@@ -2,13 +2,13 @@
 //
 // Rich, 2026-09-29: *"Need to be able to select vehicles to comprise traffic too."*
 //
-// The fourth build screen and the least code of the four, because `buildScreen` already does the
+// The fourth build screen and the least code of the four, because `buildTab` already does the
 // work — this supplies what a traffic set IS and nothing else. A set has no model of its own, which
 // is why "no model for now" is the normal path here rather than an escape hatch: the models are the
 // vehicles in the mix.
 import { assetsvc, type Build } from '../../assets/assetsvc'
 import { CLASSES_BY_TYPE } from '../../assets/classes'
-import { buildScreen, type BuildPreset, type BuildSpec } from './buildscreen'
+import { buildTab, type BuildPreset, type BuildSpec } from './buildscreen'
 import { bodyOf, group, readout, select, slider, textField } from '../../ui/controls'
 import { button, el, type Tab } from '../../ui/shell'
 import {
@@ -27,9 +27,10 @@ import type { VehicleDoc } from '../../game/vehicle/vehicles'
 export function trafficSetForm(host: HTMLElement, getDoc: () => TrafficSetDoc, onChange: (doc: TrafficSetDoc) => void): () => void {
   /** the vehicle builds that exist, for the picker and for validation */
   let vehicles: string[] | undefined
+  let unread = false
   void assetsvc.builds<Build<VehicleDoc>>('vehicles')
     .then((vs) => { vehicles = vs.map((v) => v.id); render() })
-    .catch(() => { /* no service: the picker falls back to a text field */ })
+    .catch(() => { unread = true; render() }) // no service: a text field, and the note says so
 
   function render() {
     const doc = getDoc()
@@ -45,7 +46,7 @@ export function trafficSetForm(host: HTMLElement, getDoc: () => TrafficSetDoc, o
     const live = () => onChange(doc)
 
     const mix = group(`The mix — ${(doc.mix ?? []).length} vehicle${(doc.mix ?? []).length === 1 ? '' : 's'}`, {
-      note: vehicles === undefined ? 'reading the fleet…'
+      note: unread ? 'the list of vehicles could not be read; type an id' : vehicles === undefined ? 'reading the fleet…'
         : vehicles.length ? `${vehicles.length} built vehicle${vehicles.length === 1 ? '' : 's'} to choose from`
         : 'none built yet — the Vehicles tab is where one is made',
     })
@@ -131,5 +132,5 @@ export const TRAFFIC_BUILD: BuildSpec<TrafficSetDoc> = {
 
 /** The tab to hand `AssetCatalog`. */
 export function trafficExtension(): { tabs: Tab[] } {
-  return { tabs: [{ id: 'traffic', label: 'Traffic', icon: 'queue-list', build: (host) => buildScreen(host, TRAFFIC_BUILD) }] }
+  return { tabs: [buildTab({ id: 'traffic', label: 'Traffic', icon: 'queue-list' }, TRAFFIC_BUILD)] }
 }

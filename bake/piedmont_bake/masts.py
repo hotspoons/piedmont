@@ -34,7 +34,7 @@ CLEAR_M = {"mast": 9.0, "pylon": 7.0}
 PHONE_M = 45.0
 # Written into `trees.tif`; raise it when a rule here changes, and every site's is made again. (Not this file's
 # date: an edit during an export made every worker think its canopy out of date, all at once.)
-RULES = "1"
+RULES = "2"
 
 
 def stand_height(c: np.ndarray, res: float, reach: float = 40.0) -> np.ndarray:
@@ -197,12 +197,13 @@ def mapped(site_dir: Path, frame, bbox) -> list[dict]:
 
 
 def trees(site_dir: Path) -> Path:
-    """The site's lidar canopy with only trees in it: `lidar/trees.tif`, written when it is out of date.
+    """The site's lidar canopy with only trees in it, no masts and no bridges: `lidar/trees.tif`, written when it is out of date.
 
     Everything that hands canopy to the viewer (the tiles, the pyramid, the overview, a small site's
     one image) reads this and not `chm`, so a tower is taken out once. Without a lidar canopy it is
     a path that does not exist, as `chm`'s would be.
     """
+    from . import bridges
     from .geo import Frame
 
     d = site_dir / "lidar"
@@ -223,10 +224,18 @@ def trees(site_dir: Path) -> Path:
 
     site = json.loads((site_dir / "site.json").read_text())
     b = ds.bounds
+    from rasterio.features import geometry_mask
+    from rasterio.transform import from_origin
+    from shapely import STRtree
+    from shapely.geometry import box
+
+    over: list = []  # bridges: a deck the survey did not label stands over the river like a wood
     things = []  # what the map names; a site with no map still loses its spikes
     if "frame" in site and (site_dir / "osm.geojson").exists():
         frame = Frame(site["frame"]["epsg"], tuple(site["frame"]["origin"]))
         things = [(x, y, k) for x, y, k, _ in features(site_dir, frame, (b.left, b.bottom, b.right, b.top))]
+        over = bridges.decks(site_dir, frame)
+    tree = STRtree(over)
     res, n, pad = float(ds.res[0]), 1024, 48
     prof = {"driver": "GTiff", "dtype": "float32", "count": 1, "width": ds.width, "height": ds.height, "crs": ds.crs, "transform": ds.transform,
             "tiled": True, "blockxsize": 512, "blockysize": 512, "compress": "deflate", "predictor": 3, "BIGTIFF": "IF_SAFER"}
@@ -242,11 +251,16 @@ def trees(site_dir: Path) -> Path:
                 c, m = despike(c, res)
                 cut += int(m[pad:pad + h, pad:pad + w].sum())
                 clear(c, ds.transform.c + (q - pad) * res, ds.transform.f - (r - pad) * res, res, things)
+                x0, y1 = ds.transform.c + q * res, ds.transform.f - r * res
+                under = [over[i] for i in tree.query(box(x0, y1 - h * res, x0 + w * res, y1), predicate="intersects")]
+                if under:
+                    on = geometry_mask(under, (h, w), from_origin(x0, y1, res, res), all_touched=True, invert=True)
+                    c[pad:pad + h, pad:pad + w][on] = 0.0
                 dst.write(c[pad:pad + h, pad:pad + w], 1, window=Window(q, r, w, h))
         dst.build_overviews([2, 4, 8, 16], rasterio.enums.Resampling.average)
     ds.close()
     tmp.replace(out)
-    print(f"  canopy  {len(things)} masts and pylons cleared, {cut:,} cells of other spikes cut", flush=True)
+    print(f"  canopy  {len(things)} masts and pylons and {len(over)} bridges cleared, {cut:,} cells of other spikes cut", flush=True)
     return out
 
 

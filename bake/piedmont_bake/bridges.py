@@ -37,6 +37,49 @@ LEAD_M = 40.0
 SAME_M = 0.6
 
 
+#: past the paving: the parapet, and the metre or two a raster smears an edge over
+EDGE_M = 2.5
+
+
+def _num(v, d):
+    try:
+        return float(str(v).split(";")[0].split()[0])
+    except (ValueError, IndexError):
+        return d
+
+
+def half_width(t: dict) -> float:
+    """From a bridge's line to the edge of its deck, metres, by its tags."""
+    if t.get("railway"):
+        return 2.5 * max(1.0, _num(t.get("tracks"), 1.0))
+    if t["highway"] in ("footway", "path", "cycleway", "pedestrian", "steps", "bridleway", "track"):
+        return max(1.5, _num(t.get("width"), 3.0) / 2)
+    big = t["highway"].split("_")[0] in ("motorway", "trunk")
+    lanes = _num(t.get("lanes"), 1.0 if t["highway"].endswith("_link") else 3.0 if big else 2.0)
+    return max(_num(t.get("width"), 0.0), lanes * 3.6) / 2 + (3.0 if big else 1.5)
+
+
+def decks(site_dir: Path, frame) -> list:
+    """The ground every mapped bridge covers, whoever crosses it: nothing grows there, however high the survey found it to be."""
+    from shapely.geometry import LineString, Polygon
+
+    out, p = [], Path(site_dir) / "osm.geojson"
+    for f in json.loads(p.read_text())["features"] if p.exists() else []:
+        t, g = f["properties"], f["geometry"]
+        area = t.get("man_made") == "bridge"
+        if not area and not (t.get("bridge") and t["bridge"] not in NOT_A_DECK and (t.get("highway") or t.get("railway"))):
+            continue
+        c = g["coordinates"][0] if g["type"] == "Polygon" else g["coordinates"] if g["type"] == "LineString" else []
+        if len(c) < 2:
+            continue
+        pts = np.column_stack(frame.from_wgs(*np.asarray(c, float)[:, :2].T))
+        if g["type"] == "Polygon" or (area and len(c) > 3 and c[0] == c[-1]):
+            out.append(Polygon(pts).buffer(EDGE_M))
+        elif not area:
+            out.append(LineString(pts).buffer(half_width(t) + EDGE_M, cap_style="flat"))
+    return [q for q in out if not q.is_empty]
+
+
 def _local_line(s0, s, z, w, sigma):
     """A straight line fitted about each of `s0` to (s, z), weighted by a bell of `sigma` metres."""
     out = np.empty(len(s0))

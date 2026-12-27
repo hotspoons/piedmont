@@ -8,6 +8,7 @@
 // which image model draws the view and which reconstructor meshes it is the service's business and
 // is shown, read-only, under Service so that a person can see what they are about to spend a
 // GPU-minute on.
+import './library.css'
 import { Dialog, Tabs, ask, button, confirm, el, lightbox, toast, type Tab } from '../../ui/shell'
 import { icon } from '../../ui/icons'
 import { bodyOf, empty, group, readout, segmented, select, textArea, textField, toggle } from '../../ui/controls'
@@ -161,6 +162,22 @@ const STATE_LABEL: Record<AssetItem['state'], string> = {
   finished: 'ready',
 }
 
+/** What the placeable list holds for one thing. */
+export interface Placed { category: string; glb?: string; footprint_m: [number, number]; height_m: number; fit?: string }
+
+/** The tabs in the order of the work, under a heading each: eleven in a row were a list to read through. */
+const SECTIONS: [string, string[]][] = [
+  ['Things', ['catalog', 'materials', 'sounds']],
+  ['How they behave', ['vehicles', 'actors', 'weapons', 'traffic']],
+  ['This world', ['fixtures', 'buildings']],
+  ['Running it', ['service', 'blender']],
+]
+function inSections(tabs: Tab[]): Tab[] {
+  const out: Tab[] = []
+  for (const [section, ids] of SECTIONS) ids.map((id) => tabs.find((t) => t.id === id)).filter((t): t is Tab => !!t).forEach((t, i) => out.push(i ? t : { ...t, section }))
+  return [...out, ...tabs.filter((t) => !SECTIONS.some(([, ids]) => ids.includes(t.id)))]
+}
+
 export interface AssetCatalogOpts {
   /**
    * Where it lives. A HOST means it fills that element and there is no dialog at all.
@@ -198,7 +215,7 @@ export interface AssetCatalogOpts {
   extensions?: AssetExtension[]
   placeable?: {
     /** which ids are in the list right now */
-    listed: () => Promise<Set<string>>
+    listed: () => Promise<Map<string, Placed>>
     add: (entry: { id: string; name: string; category: string; glb: string; footprint_m: [number, number]; height_m: number; fit: string }) => Promise<void>
     remove: (id: string) => Promise<void>
   }
@@ -305,6 +322,11 @@ export class AssetCatalog {
   /* ---- the materials half ------------------------------------------------------------------- */
   private materials: Material[] = []
   private matHost: HTMLElement | null = null
+  private matView: MeshView | null = null
+  /** whose waiting drawing has been asked after: it outlives the page, and only the page remembered it */
+  private matAsked = new Set<string>()
+  /** items with a drawing or a mesh under way */
+  private running = new Set<string>()
   private material: string | null = null
   private matFind = ''
   /** which view of the material is on the stage — the sample wall, or one map flat */
@@ -330,8 +352,8 @@ export class AssetCatalog {
   constructor(o: AssetCatalogOpts = {}) {
     this.o = o
     const tabs: Tab[] = [
-      { id: 'catalog', label: 'Catalog', icon: 'cube', build: (h) => this.buildCatalog(h) },
-      { id: 'materials', label: 'Materials', icon: 'swatch', build: (h) => void this.buildMaterials(h) },
+      { id: 'catalog', label: 'Catalog', icon: 'cube', build: (h) => this.buildCatalog(h), shown: () => this.mesh3d?.start(), left: () => this.mesh3d?.stop() },
+      { id: 'materials', label: 'Materials', icon: 'swatch', build: (h) => void this.buildMaterials(h), shown: () => this.matView?.start(), left: () => this.matView?.stop() },
       { id: 'service', label: 'Service', icon: 'beaker', build: (h) => void this.buildService(h) },
       // BLENDER, because rigging is how an asset stops being a surface and starts being a thing
       // the game can drive. It shows every render and export — whether this pane made it, an MCP
@@ -339,7 +361,7 @@ export class AssetCatalog {
       this.blender.tab,
       ...(o.extensions?.flatMap((e) => e.tabs ?? []) ?? []),
     ]
-    this.tabs = new Tabs(tabs)
+    this.tabs = new Tabs(inSections(tabs))
     if (o.host) {
       o.host.replaceChildren(this.tabs.root)
       o.host.classList.add('asset-body', 'asset-pane')
@@ -354,7 +376,7 @@ export class AssetCatalog {
       // A BOOLEAN when there is nothing to ask: the promise path costs a dialog round trip and is
       // the interesting case, so the common one should not go anywhere near it.
       beforeClose: () => (this.dirty ? this.mayLeave('close the catalog') : true),
-      onClose: () => { this.mesh3d?.dispose(); this.mesh3d = null; this.mesh3dKey = null },
+      onClose: () => { this.mesh3d?.dispose(); this.mesh3d = null; this.mesh3dKey = null; this.matView?.dispose(); this.matView = null; this.tabs.invalidate('materials') },
     })
     this.dialog.body.append(this.tabs.root)
     this.dialog.body.classList.add('asset-body')
@@ -376,7 +398,15 @@ export class AssetCatalog {
   /** Leaving the tab: the previews stop drawing but keep what they loaded. */
   stop() {
     this.mesh3d?.stop()
+    this.matView?.stop()
     this.blender.stop()
+  }
+
+  /** what may be written over what is there, asked in one place */
+  private async mayDropMaterial(): Promise<boolean> {
+    const p = this.pendingMaterial
+    if (!Object.keys(this.matDraft).length && !(p && (p.name || p.prompt))) return true
+    return confirm({ title: 'Leave without saving?', message: `The changes to ${p ? p.name || 'the new texture' : this.materials.find((m) => m.id === this.material)?.name ?? this.material} are lost.`, ok: 'Leave', danger: true })
   }
 
   private get dirty(): boolean {
@@ -412,7 +442,16 @@ export class AssetCatalog {
     this.kit = builtinEntries(await loadPlaceableDoc(), ids).map((e) => ({
       ...EMPTY_ITEM, id: e.id, subject: e.name || e.id, kind: e.category, state: 'finished' as const, builtin: e,
     }))
-    this.tabs.invalidate()
+    /*
+     * ONLY WHAT READS THE CATALOG IS DRAWN AGAIN. Every tab was, whenever a drawing or a mesh finished
+     * in the background and each time the library was opened, and a half-filled vehicle, weapon or
+     * texture went with it. The other tabs read their own lists again when they are shown.
+     */
+    if (this.dirty && this.detailHost.contains(document.activeElement)) this.renderList()
+    else this.tabs.invalidate('catalog')
+    this.tabs.invalidate('service')
+    if (!Object.keys(this.matDraft).length && !this.pendingMaterial && !this.matBusy) this.tabs.invalidate('materials')
+    this.tabs.again()
   }
 
   /** Everything the Catalog tab lists: the library, then the built-ins it does not shadow. */
@@ -443,7 +482,9 @@ export class AssetCatalog {
     const wrap = el('div', 'asset-tab')
     const bar = el('div', 'asset-pane-bar')
     bar.append(
-      button({ label: 'New item', icon: 'plus', variant: 'primary', onClick: () => this.create() }),
+      ...(this.reachable
+        ? [button({ label: 'New item', icon: 'plus', variant: 'primary', onClick: () => void this.mayLeave('describe a new one').then((yes) => { if (yes) this.create() }) })]
+        : [el('span', 'dim', 'The library is not answering: only what ships with the game is shown.')]),
       button({ label: 'Refresh', icon: 'arrow-path', variant: 'ghost', onClick: () => void this.refresh() }),
     )
     const split = el('div', 'asset-split')
@@ -473,6 +514,7 @@ export class AssetCatalog {
     wrap.append(el('p', '', 'Asset generation is off.'))
     wrap.append(readout('endpoint', assetsvc.url, true), readout('status', 'not answering'))
     wrap.append(el('p', 'dim', 'Everything else in the editor works without it.'))
+    wrap.append(button({ label: 'Try again', icon: 'arrow-path', onClick: () => void this.refresh() }))
     return wrap
   }
 
@@ -495,15 +537,12 @@ export class AssetCatalog {
       if (this.atype && typeOf(it) !== this.atype) continue
       counts.set(it.kind || 'prop', (counts.get(it.kind || 'prop') ?? 0) + 1)
     }
-    const row = el('div', 'class-tabs')
-    const add = (value: string, label: string, n: number) => {
-      const b = el('button', `class-tab${this.klass === value ? ' on' : ''}`)
-      b.append(el('span', '', label), el('span', 'class-tab-n', String(n)))
-      b.onclick = () => { this.klass = value; this.redrawList() }
-      row.append(b)
-    }
-    add('', 'all', [...counts.values()].reduce((a, b) => a + b, 0))
-    for (const k of [...counts.keys()].sort()) add(k, k.replace(/-/g, ' '), counts.get(k)!)
+    // a list to choose from: as chips, sixteen classes took half the column before the first item
+    const row = select<string>({
+      label: 'Sort', value: this.klass,
+      options: [{ value: '', label: `Every sort (${[...counts.values()].reduce((a, b) => a + b, 0)})` }, ...[...counts.keys()].sort().map((k) => ({ value: k, label: `${k.replace(/[-_]/g, ' ')} (${counts.get(k)})` }))],
+      onChange: (v) => { this.klass = v; this.redrawList() },
+    })
     return row
   }
 
@@ -618,7 +657,7 @@ export class AssetCatalog {
     if (this.klass && (it.kind || 'prop') !== this.klass) return false
     const q = this.find.trim().toLowerCase()
     if (!q) return true
-    return `${it.id} ${it.subject ?? ''} ${it.kind ?? ''}`.toLowerCase().includes(q)
+    return `${it.id} ${it.subject ?? ''} ${it.kind ?? ''} ${(it.tags ?? []).join(' ')}`.toLowerCase().includes(q)
   }
 
   private renderList() {
@@ -642,6 +681,7 @@ export class AssetCatalog {
         const img = el('img')
         img.src = assetsvc.fileUrl(it.id, `views/${it.chosen}`)
         img.loading = 'lazy'
+        img.alt = ''
         thumb.append(img)
       } else {
         thumb.append(icon('photo', 18))
@@ -669,8 +709,10 @@ export class AssetCatalog {
     }
     rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     for (const r of rows) this.listHost.append(r.node)
-    if (rows.length <= (this.pending ? 1 : 0) && this.find.trim()) {
-      this.listHost.append(empty(`Nothing matching “${this.find.trim()}”.`))
+    if (rows.length <= (this.pending ? 1 : 0)) {
+      const box = empty(this.find.trim() ? `Nothing here matches “${this.find.trim()}”.` : 'Nothing of this sort here.')
+      box.append(button({ label: 'Show everything', variant: 'ghost', onClick: () => { this.find = ''; this.klass = ''; this.atype = ''; this.scope = 'all'; this.redrawList() } }))
+      this.listHost.append(box)
     }
   }
 
@@ -787,15 +829,16 @@ export class AssetCatalog {
         },
       }),
       sizeRow(),
-      promptField('Prompt', this.draft.prompt ?? it.prompt, (v) => edit('prompt', v)),
-      promptField('Avoid', this.draft.negative ?? it.negative, (v) => edit('negative', v)),
+      live('Prompt', this.draft.prompt ?? it.prompt, 'What to draw.', (v) => edit('prompt', v)),
+      live('Avoid', this.draft.negative ?? it.negative, 'What must not be in it.', (v) => edit('negative', v)),
+      textField({ label: 'Tags', value: (this.draft.tags ?? it.tags ?? []).join(', '), note: 'words to find it by, with commas between them', onChange: (v) => edit('tags', v.split(',').map((x) => x.trim()).filter(Boolean)) }),
+      textArea({ label: 'Notes', value: this.draft.notes ?? it.notes ?? '', rows: 2, onChange: (v) => edit('notes', v) }),
     )
     this.saveBar = el('div', 'panel-actions asset-save')
     this.saveBar.append(
       button({ label: 'Save changes', icon: 'document-arrow-down', variant: 'primary', onClick: () => void this.commit() }),
       button({ label: 'Discard', icon: 'arrow-uturn-left', variant: 'ghost', onClick: () => { this.draft = {}; this.renderDetail() } }),
     )
-    specBody.append(this.saveBar)
     this.showSaveBar()
     steps.append(spec)
 
@@ -810,6 +853,7 @@ export class AssetCatalog {
         const img = el('img')
         img.src = assetsvc.fileUrl(it.id, `views/${v}`)
         img.loading = 'lazy'
+        img.alt = `drawing ${v} of ${it.subject || it.id}`
         a.append(img)
         /*
          * CLICK OPENS IT; the choice is made from inside.
@@ -1004,7 +1048,7 @@ export class AssetCatalog {
       const useGroup = group('Used for', { collapsed: true, note: 'which mesh each role loads' })
       const ub = bodyOf(useGroup)
       for (const role of USE_ROLES) {
-        const current = it.use?.[role] ?? defaultVariantFor(it.kind, role)
+        const current = (this.draft.use ?? it.use)?.[role] ?? defaultVariantFor(it.kind, role)
         ub.append(select<MeshVariant>({
           label: role,
           value: have.includes(current) ? current : have[0],
@@ -1042,18 +1086,15 @@ export class AssetCatalog {
       this.mesh3dKey = null
       meshBody.append(empty(it.views.length ? 'Not meshed yet.' : 'Draw a view first.'))
     }
-    meshBody.append(
-      rowOf(
-        button({
-          label: it.mesh ? 'Mesh again' : 'Mesh in 3D',
-          icon: 'cube',
-          variant: it.views.length && !it.mesh ? 'primary' : 'default',
-          onClick: () => void this.mesh(it.id),
-        }),
-        el('span', 'dim', 'TRELLIS — a minute or more, one at a time'),
-      ),
-    )
-    if (!it.views.length) meshBody.querySelector<HTMLButtonElement>('.btn')!.disabled = true
+    const making = this.running.has(it.id)
+    const meshIt = button({
+      label: it.mesh ? 'Mesh again' : 'Mesh in 3D',
+      icon: 'cube',
+      variant: it.views.length && !it.mesh ? 'primary' : 'default',
+      onClick: () => void this.mesh(it.id),
+    })
+    meshIt.disabled = !it.views.length || making
+    meshBody.append(rowOf(meshIt, el('span', 'dim', !it.views.length ? 'Needs a drawing to work from.' : making ? 'Something is being made for this one already.' : 'A minute or more, one at a time.')))
     steps.append(meshed)
 
     this.detailHost.append(steps)
@@ -1092,7 +1133,8 @@ export class AssetCatalog {
 
     const danger = rowOf(button({ label: 'Delete item', icon: 'trash', variant: 'danger', onClick: () => void this.remove(it.id) }))
     danger.classList.add('asset-danger')
-    this.detailHost.append(danger)
+    // last, and it stays in view: it was in the first group, off the screen while a car's numbers were edited
+    this.detailHost.append(danger, this.saveBar)
   }
 
   /**
@@ -1328,8 +1370,9 @@ export class AssetCatalog {
     const left = el('div', 'material-side')
     const stage = el('div', 'material-stage')
     const current = this.materials.find((m) => m.id === this.material) ?? null
-    this.mesh3d ??= new MeshView({ spin: false, remember: 'materials' })
-    const view = this.mesh3d
+    // ITS OWN VIEWER. It took the Catalog's, and the model there was gone, or wore this texture, on the way back
+    this.matView ??= new MeshView({ spin: false, remember: 'materials' })
+    const view = this.matView
     ;(window as unknown as { __meshview?: MeshView }).__meshview = view
     stage.append(view.root)
     const caption = el('div', 'material-caption')
@@ -1358,9 +1401,17 @@ export class AssetCatalog {
     const acts = el('div', 'panel-actions')
     acts.append(
       button({ label: 'Pop out', icon: 'arrows-pointing-out', title: 'the same view, big', onClick: () => view.popOut(current?.name ?? 'Material') }),
-      button({ label: 'New texture', icon: 'plus', variant: 'primary', onClick: () => this.newMaterial() }),
+      button({ label: 'New texture', icon: 'plus', variant: 'primary', onClick: () => void this.newMaterial() }),
     )
     left.append(stage, modes, acts)
+    if (current && !this.matAsked.has(current.id)) {
+      this.matAsked.add(current.id)
+      void assetsvc.materialDraft(current.id).then((r) => {
+        if (!r.draft || this.matDrafts.has(current.id)) return
+        this.matDrafts.add(current.id)
+        if (this.material === current.id && !Object.keys(this.matDraft).length) this.renderMaterials()
+      }).catch(() => { /* asked again after a reload */ })
+    }
     this.showMaterial(current, caption)
 
     /* right: the library, and the one selected in detail */
@@ -1387,7 +1438,8 @@ export class AssetCatalog {
         const text = el('div', 'material-text')
         text.append(el('span', 'material-name', m.name), el('span', 'material-sub', `${m.metres_per_tile} m tile`))
         row.append(swatch, text)
-        row.onclick = () => {
+        row.onclick = async () => {
+          if (m.id === this.material || !(await this.mayDropMaterial())) return
           this.material = m.id
           this.pendingMaterial = null
           this.matDraft = {}
@@ -1420,7 +1472,7 @@ export class AssetCatalog {
 
   /** Put the current material (or its draft) on the stage, in whichever mode is chosen. */
   private showMaterial(m: Material | null, caption: HTMLElement): void {
-    const view = this.mesh3d
+    const view = this.matView
     if (!view) return
     if (!m) { view.clear(); caption.textContent = this.pendingMaterial ? 'nothing drawn yet' : 'nothing selected'; return }
     // a draft is shown INSTEAD of the live maps, and said so, because otherwise "regenerate" looks
@@ -1501,7 +1553,7 @@ export class AssetCatalog {
       value: String(val('metres_per_tile') ?? 2),
       type: 'number',
       step: 0.1,
-      note: 'the whole game: how much wall one tile covers',
+      note: 'how much wall or ground one tile of the picture covers',
       onChange: (v) => set('metres_per_tile', Number(v) as Material['metres_per_tile']),
     }))
     b.append(textArea({
@@ -1529,7 +1581,7 @@ export class AssetCatalog {
           variant: 'primary',
           onClick: () => void this.generateMaterial(p!.id, true),
         }),
-        button({ label: 'Cancel', variant: 'ghost', onClick: () => { this.pendingMaterial = null; this.renderMaterials() } }),
+        button({ label: 'Cancel', variant: 'ghost', onClick: () => void this.mayDropMaterial().then((yes) => { if (yes) { this.pendingMaterial = null; this.renderMaterials() } }) }),
         button({ label: 'Upload instead', icon: 'arrow-up-tray', variant: 'ghost', onClick: () => this.uploadMaterial(p!.id) }),
       )
     } else {
@@ -1545,9 +1597,11 @@ export class AssetCatalog {
           button({ label: 'Discard it', icon: 'arrow-uturn-left', variant: 'ghost', onClick: () => void this.discardMaterialDraft(m!.id) }),
         )
       } else if (Object.keys(draft).length) {
-        acts.append(button({ label: 'Save changes', icon: 'document-arrow-down', variant: 'primary', onClick: () => void this.saveMaterialRecord(m!.id) }))
+        acts.append(button({ label: 'Save changes', icon: 'document-arrow-down', variant: 'primary', onClick: () => void this.saveMaterialRecord(m!.id) }),
+          button({ label: 'Undo changes', icon: 'arrow-uturn-left', variant: 'ghost', onClick: () => { this.matDraft = {}; this.renderMaterials() } }))
       }
-      acts.append(button({ label: 'Upload maps', icon: 'arrow-up-tray', variant: 'ghost', onClick: () => this.uploadMaterial(m!.id) }))
+      acts.append(button({ label: 'Upload maps', icon: 'arrow-up-tray', variant: 'ghost', onClick: () => this.uploadMaterial(m!.id) }),
+        button({ label: 'Delete', icon: 'trash', variant: 'ghost', onClick: () => void this.deleteMaterial(m!) }))
     }
     b.append(acts)
     if (this.matDrafts.has(m?.id ?? '')) {
@@ -1556,7 +1610,8 @@ export class AssetCatalog {
     return g
   }
 
-  private newMaterial(): void {
+  private async newMaterial(): Promise<void> {
+    if (!(await this.mayDropMaterial())) return
     this.pendingMaterial = { id: '', name: '', category: 'wall_house', metres_per_tile: 2, prompt: '', idTouched: false }
     this.material = null
     this.matDraft = {}
@@ -1577,6 +1632,9 @@ export class AssetCatalog {
       ? { name: p!.name || id, category: p!.category, metres_per_tile: p!.metres_per_tile, prompt: p!.prompt, seed: p!.seed }
       : { ...m!, ...this.matDraft }
     if (!id) return void toast('give it a name first', 'warn')
+    if (this.matBusy) return void toast(`${this.matBusy} is still being drawn`, 'info')
+    if (creating && m) return void toast(`there is a texture called ${id} already; choose another name`, 'warn')
+    if (!(Number(spec.metres_per_tile) > 0)) return void toast('say how many metres one tile covers', 'warn')
     if (!String(spec.prompt ?? '').trim()) return void toast('say what the texture is — the prompt is what draws it', 'warn')
     this.matBusy = id
     this.renderMaterials()
@@ -1622,7 +1680,24 @@ export class AssetCatalog {
     this.renderMaterials()
   }
 
+  private async deleteMaterial(m: Material): Promise<void> {
+    const yes = await confirm({ title: `Delete ${m.name}?`, message: 'Its pictures and its prompt go. Roads, ground and buildings that use it go back to what they usually wear.', ok: 'Delete', danger: true, icon: 'trash' })
+    if (!yes) return
+    try {
+      await assetsvc.deleteMaterial(m.id)
+      this.matDraft = {}
+      this.matDrafts.delete(m.id)
+      this.materials = (await assetsvc.materials()).materials
+      this.material = this.materials[0]?.id ?? null
+      toast(`${m.name} deleted`, 'ok')
+    } catch (e) {
+      toast(`It was not deleted: ${(e as Error).message}`, 'danger')
+    }
+    this.renderMaterials()
+  }
+
   private async saveMaterialRecord(id: string): Promise<void> {
+    if (this.matDraft.metres_per_tile !== undefined && !(Number(this.matDraft.metres_per_tile) > 0)) return void toast('say how many metres one tile covers', 'warn')
     try {
       await assetsvc.putMaterial(id, this.matDraft)
       this.matDraft = {}
@@ -1998,6 +2073,8 @@ export class AssetCatalog {
     input.onchange = async () => {
       const file = input.files?.[0]
       if (!file) return
+      if (this.items.find((x) => x.id === id)?.mesh && /\.glb$/i.test(file.name)
+        && !(await confirm({ title: `Replace the model of ${id}?`, message: `${file.name} takes the place of the one it has, everywhere it is used.`, ok: 'Replace', danger: true }))) return
       try {
         toast(`importing ${file.name}…`, 'info', 0)
         const r = await assetsvc.importModel(id, file)
@@ -2048,10 +2125,16 @@ export class AssetCatalog {
   private placeableGroup(into: HTMLElement, it: AssetItem, have: MeshVariant[]): void {
     const P = this.o.placeable
     if (!P) return
-    const listed = this.placed.has(it.id)
-    const draft = (this.placeDraft[it.id] ??= {
+    const entry = this.placed.get(it.id)
+    const listed = !!entry
+    const size = it.size_m
+    // WHAT IS THERE ALREADY, first: from fixed numbers, changing one field of a listed thing wrote 8 × 6 × 5 m over the rest
+    const draft = (this.placeDraft[it.id] ??= entry ? {
+      category: entry.category, w: entry.footprint_m[0], d: entry.footprint_m[1], h: entry.height_m, fit: entry.fit ?? 'height',
+      variant: have.find((v) => entry.glb?.endsWith(`/${MESH_FILE[v]}`)) ?? have[0],
+    } : {
       category: it.kind === 'hero-car' || it.kind === 'traffic' ? 'sign' : 'house',
-      w: 8, d: 6, h: 5, fit: 'height',
+      w: size?.w ?? 8, d: size?.d ?? 6, h: size?.h ?? 5, fit: 'height',
       // the role this CLASS is usually used as decides the default mesh: a hero car gets the one
       // with real glazing, a bollard does not need it and fifty of them would cost a pass each
       variant: (() => {
@@ -2066,7 +2149,10 @@ export class AssetCatalog {
     b.append(toggle({
       label: 'placeable in worlds',
       value: listed,
-      onChange: (on) => void this.setPlaceable(it, on, draft),
+      onChange: (on) => void (async () => {
+        if (!on && !(await confirm({ title: `Take ${it.subject || it.id} off the list?`, message: 'Nobody can place a new one, and where one stands already it is not drawn until it is listed again.', ok: 'Take it off', danger: true }))) return void this.renderDetail()
+        await this.setPlaceable(it, on, draft)
+      })(),
     }))
     if (listed || this.placeDraftOpen.has(it.id)) {
       b.append(
@@ -2096,24 +2182,26 @@ export class AssetCatalog {
   private placeDraft: Record<string, { category: string; w: number; d: number; h: number; fit: string; variant: MeshVariant }> = {}
   private placeDraftOpen = new Set<string>()
   /** which ids the world's placeable list holds, as of the last refresh */
-  private placed = new Set<string>()
+  private placed = new Map<string, Placed>()
 
   private async setPlaceable(it: AssetItem, on: boolean, draft: { category: string; w: number; d: number; h: number; fit: string; variant: MeshVariant }): Promise<void> {
     const P = this.o.placeable
     if (!P) return
     try {
       if (on) {
-        await P.add({
+        const entry = {
           id: it.id,
           name: it.subject || it.id,
           category: draft.category,
           // served by assetsvc through this origin's proxy, so a level needs no second host
           glb: `assetsvc/catalog/${encodeURIComponent(it.id)}/file/${MESH_FILE[draft.variant]}`,
-          footprint_m: [draft.w, draft.d],
+          footprint_m: [draft.w, draft.d] as [number, number],
           height_m: draft.h,
           fit: draft.fit,
-        })
-        this.placed.add(it.id)
+        }
+        if (!(draft.w > 0 && draft.d > 0 && draft.h > 0)) throw new Error('its length, width and height have to be more than zero')
+        await P.add(entry)
+        this.placed.set(it.id, entry)
         this.placeDraftOpen.add(it.id)
       } else {
         await P.remove(it.id)
@@ -2168,7 +2256,7 @@ export class AssetCatalog {
     const negative = mine.negative ?? it?.negative ?? ''
     if (!prompt.trim()) return void toast('say what to draw: the prompt is empty', 'warn')
     const unsaved = mine.prompt !== undefined || mine.negative !== undefined
-    await this.run(() => assetsvc.image(id, { prompt, negative, ...(seed === undefined ? {} : { seed }) }), `drawing ${id}${unsaved ? ' (with the unsaved prompt)' : ''}`)
+    await this.run(id, () => assetsvc.image(id, { prompt, negative, ...(seed === undefined ? {} : { seed }) }), `drawing ${id}${unsaved ? ' (with the unsaved prompt)' : ''}`)
   }
 
   private async choose(id: string, view: string) {
@@ -2204,28 +2292,45 @@ export class AssetCatalog {
   }
 
   private async mesh(id: string) {
-    await this.run(() => assetsvc.mesh(id), `meshing ${id}`)
+    if (this.items.find((x) => x.id === id)?.mesh
+      && !(await confirm({ title: `Mesh ${id} again?`, message: 'The new model takes the place of the one it has, everywhere it is used.', ok: 'Mesh it', danger: true }))) return
+    await this.run(id, () => assetsvc.mesh(id), `meshing ${id}`)
   }
 
   /** Start a job, follow it, and say what happened. One path for both kinds. */
-  private async run(start: () => Promise<AssetJob>, what: string) {
+  private async run(id: string, start: () => Promise<AssetJob>, what: string) {
+    if (this.running.has(id)) return toast(`${id} is being worked on already`, 'info')
     let job: AssetJob
+    this.running.add(id)
     try {
       job = await start()
     } catch (e) {
+      this.running.delete(id)
       return toast(`${what}: ${(e as Error).message}`, 'danger')
     }
     toast(`${what}…`, 'info', 0)
-    const done = await assetsvc.wait(job.job, (j) => {
-      const where = j.state === 'queued' ? `queued, ${j.ahead} ahead` : (j.progress?.state ?? j.state)
-      toast(`${what} — ${where}`, 'info', 0)
-    })
+    let done: AssetJob
+    try {
+      done = await assetsvc.wait(job.job, (j) => {
+        const where = j.state === 'queued' ? `queued, ${j.ahead} ahead` : (j.progress?.state ?? j.state)
+        toast(`${what} — ${where}`, 'info', 0)
+      })
+    } catch (e) {
+      return toast(`${what}: the library stopped answering (${(e as Error).message}). It may still finish; Refresh shows it.`, 'warn', 8000)
+    } finally {
+      this.running.delete(id)
+    }
     if (done.state === 'failed') toast(`${what} failed: ${done.detail}`, 'danger', 8000)
     else toast(`${what} done`, 'ok')
     await this.refresh()
   }
 
   private async sync(dir: 'push' | 'pull') {
+    const yes = await confirm(dir === 'push'
+      ? { title: 'Copy the library to the bucket?', message: 'Files in the bucket that differ are replaced.', ok: 'Copy to the bucket' }
+      : { title: 'Copy the bucket into the library?', message: 'Files here that differ from the bucket are replaced.', ok: 'Replace them', danger: true })
+    if (!yes) return
+    toast(dir === 'push' ? 'Copying to the bucket…' : 'Copying from the bucket…', 'info', 0)
     try {
       const r = dir === 'push' ? await assetsvc.push() : await assetsvc.pull()
       const moved = dir === 'push' ? (r as { pushed: string[] }).pushed : (r as { pulled: string[] }).pulled
@@ -2245,23 +2350,11 @@ function rowOf(...nodes: HTMLElement[]): HTMLElement {
   return r
 }
 
-/**
- * A prompt is a paragraph, not a line — it gets a textarea.
- *
- * IT COMMITS AS YOU TYPE, not on blur. Committing shows the Save bar, and on blur that happened in
- * the middle of the click on Draw: the button moved down under the pointer between mousedown and
- * mouseup and the click never landed. Draw looked broken; really it had moved out from under the pointer.
- */
-function promptField(label: string, value: string, onChange: (v: string) => void): HTMLElement {
-  const wrap = el('label', 'field prompt')
-  wrap.append(el('span', 'field-label', label))
-  const t = el('textarea', 'input prompt-input')
-  t.value = value
-  t.rows = 4
-  t.spellcheck = false
-  t.oninput = () => onChange(t.value)
-  wrap.append(t)
-  return wrap
+/** As it is typed: written on leaving the box, the Save bar appeared under a click on Draw and moved the button away. */
+function live(label: string, value: string, note: string, onInput: (v: string) => void): HTMLElement {
+  const f = textArea({ label, value, rows: 3, note, onChange: onInput })
+  f.querySelector('textarea')!.addEventListener('input', (e) => onInput((e.target as HTMLTextAreaElement).value))
+  return f
 }
 
 /** Where the drawer entry and the keyboard shortcut land. */
