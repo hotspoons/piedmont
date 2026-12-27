@@ -392,7 +392,8 @@ export class GameMenu {
 
 /** a slug as words: crofton-world is Crofton world */
 export function placeName(slug: string): string {
-  return cap(slug.replace(/[-_]+/g, ' ').trim())
+  // DC, and the state at the end of a name: Annapolis MD
+  return cap(slug.replace(/[-_]+/g, ' ').trim().replace(/^dc\b|(?<= )[a-z]{2}$/g, (w) => w.toUpperCase()))
 }
 
 /** minutes since midnight as a time of day */
