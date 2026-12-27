@@ -17,11 +17,10 @@
 // is 256 bits of urlsafe base64 rather than something memorable, and there is no recovery flow
 // because regenerating is cheaper than one.
 //
-// WHO MAY SEE IT. Only somebody who already has it. This service has no accounts, so the editor's
-// own page is a stranger until a person signs that browser in, once, by pasting the token
-// (`POST /api/agent/mcp/session`). They read it where only an operator can: the file on the volume,
-// or the Secret behind PIEDMONT_EDITOR_MCP_TOKEN. Handing the page a cookie for free would not do,
-// because anybody can ask for the page.
+// WHO MAY SEE IT. An administrator who is signed in (auth.mjs), and somebody who already has it. The
+// token does whatever an administrator may, so a plain user is not shown it. Their window can still be
+// lent to agents: they paste the token once (`POST /api/agent/mcp/session`), which gives that browser a
+// cookie for the bridge.
 //
 // THE COOKIE IS DERIVED FROM THE TOKEN, not the token itself and not a stored session: nothing to
 // keep on the volume, it survives a restart, and replacing the token signs every browser out.

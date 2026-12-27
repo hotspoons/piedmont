@@ -301,3 +301,43 @@ test('AUTHORED does not name the cache or the bake rasters', () => {
     assert.ok(p !== 'sites/', p)
   }
 })
+
+test('a pull brings the work, and never users, keys or links', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const p = await import('node:path')
+  const at = mkdtempSync(p.join(tmpdir(), 'we-pull-'))
+  const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, stdio: 'pipe' }).toString()
+  git(at, 'init', '-q', '--bare', '-b', 'main', 'remote.git')
+  git(at, 'clone', '-q', 'remote.git', 'other')
+  const other = p.join(at, 'other')
+  const push = (name) => { git(other, 'add', '-A', '-f'); git(other, 'commit', '-qm', name); git(other, 'push', '-q', 'origin', 'HEAD:main') }
+  mkdirSync(p.join(other, 'worlds'))
+  writeFileSync(p.join(other, 'worlds', 'a.json'), '1')
+  push('one')
+  git(at, 'clone', '-q', 'remote.git', 'mine')
+  const mine = p.join(at, 'mine')
+  mkdirSync(p.join(mine, 'auth'))
+  writeFileSync(p.join(mine, 'auth', '.gitignore'), '*\n')
+  writeFileSync(p.join(mine, 'auth', 'users.json'), 'ours')
+  const repo = new GitRepo(mine)
+
+  writeFileSync(p.join(other, 'worlds', 'a.json'), '2')
+  push('two')
+  await repo.pull()
+  assert.equal(readFileSync(p.join(mine, 'worlds', 'a.json'), 'utf8'), '2')
+
+  const refused = async (make, undo, why) => {
+    make()
+    push('no')
+    await assert.rejects(repo.pull(), why)
+    assert.equal(readFileSync(p.join(mine, 'auth', 'users.json'), 'utf8'), 'ours')
+    undo()
+    push('undone')
+  }
+  await refused(() => { mkdirSync(p.join(other, 'auth')); writeFileSync(p.join(other, 'auth', 'users.json'), 'theirs') }, () => rmSync(p.join(other, 'auth'), { recursive: true }), /only this editor/)
+  await refused(() => writeFileSync(p.join(other, 'auth'), 'a file where the folder is'), () => rmSync(p.join(other, 'auth')), /only this editor/)
+  await refused(() => symlinkSync('../auth', p.join(other, 'worlds', 'x')), () => rmSync(p.join(other, 'worlds', 'x')), /links/)
+  assert.ok(!existsSync(p.join(mine, 'worlds', 'x')))
+})

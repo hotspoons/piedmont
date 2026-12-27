@@ -24,6 +24,8 @@ export const CITY_LIP_RUN = 0.3
 const RIM_OVER = 0.05, RIM_RISE_MAX = 5
 
 export interface Edge {
+  /** whose edge it is: 0 up a road, below 0 a drive or a lot */
+  who?: number
   d: number // signed distance to the nearest pavement edge (negative on the pavement)
   y: number // road surface height at that station
   /** the nearest carriageway (a driveway is not one), -1 when there is none */
@@ -124,6 +126,8 @@ export async function buildStrip(
   const pos = new Float32Array(nS * nL * 3)
   const uv = new Float32Array(nS * nL * 2)
   const edge = new Float32Array(nS * nL)
+  /** the same for the look of the ground: a road has bare dirt along it, a house's drive has lawn */
+  const roadside = new Float32Array(nS * nL)
   const paved = new Float32Array(nS * nL)
   /** the un-lifted ground before it dips under the asphalt */
   const flat = new Float32Array(nS * nL)
@@ -188,6 +192,7 @@ export async function buildStrip(
       uv[k * 2] = (x - bx0) / (bx1 - bx0)
       uv[k * 2 + 1] = (-z - by0) / (by1 - by0)
       edge[k] = e.d
+      roadside[k] = (e.who ?? 0) < 0 ? Math.max(e.d, 2) : e.d
       paved[k] = pavedAt ? pavedAt(x, z) : 0
       k++
       // a wide row is itself the hitch: one station of a primary strip is ~80 edgeDistance probes
@@ -248,7 +253,7 @@ export async function buildStrip(
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  geo.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1))
+  geo.setAttribute('aEdge', new THREE.BufferAttribute(roadside, 1))
   geo.setAttribute('aPaved', new THREE.BufferAttribute(paved, 1))
   geo.setIndex(new THREE.BufferAttribute(idx, 1))
   geo.computeVertexNormals()

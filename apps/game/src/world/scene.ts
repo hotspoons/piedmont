@@ -672,7 +672,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   if (!L.dem) throw new Error('site has no DEM layer')
   // the known brands' own logos, when the bake wrote any (logosigns.ts); nothing waits for them but the signs
   const logos = T.SHOP_SIGNS > 0 ? SiteLogos.load(manifest.slug, renderer) : undefined
-  void logos?.then((l) => { if (l) manifest.logos = true })
+  void logos?.then((l) => { if (l) manifest.logos = l.credits })
   // how dark its nights are (skyglow.ts); a map that was never measured is a dark place
   void loadNightSky(manifest.slug).then((d) => { if (d) manifest.nightSky = d })
 
@@ -982,7 +982,12 @@ if (uLodOn > 0.5) {
   /** the slope from a drive's or a lot's edge to the ground beside it (banks.ts): ground, on no level */
   let bankMat: THREE.MeshStandardMaterial | null = null
   const bankMesh = (geo: THREE.BufferGeometry) => {
-    const m = new THREE.Mesh(geo, (bankMat ??= Object.assign(terrainMaterial(null, true, 98), { userData: { soaks: 1 } })))
+    if (!bankMat) {
+      bankMat = terrainMaterial(null, true, 98)
+      // (added to what the ground says of itself: without its `sward` the slope was painted turf with no blade on it)
+      bankMat.userData.soaks = 1
+    }
+    const m = new THREE.Mesh(geo, bankMat)
     m.name = 'bank'
     m.receiveShadow = true
     return m
@@ -3973,7 +3978,7 @@ if (uLodOn > 0.5) {
       mesh.name = 'road:homes'
       mesh.receiveShadow = true
       driveGroup.add(mesh)
-      const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz, -1, true).d < KERB_BACK_M || lotCover.at(px, pz), (g, a, b) => { const f = g.getAttribute('aFlag'); return Math.abs(f.getY(a) - f.getY(b)) < 0.02 }), () => budget.tick())
+      const bank = await paced(bankGeometrySteps([geo], besideAt, (px, pz) => edgeDistance(px, pz, -1, true).d < KERB_BACK_M || lotCover.at(px, pz) || walkCovers.some((f) => f(px, pz)), (g, a, b) => { const f = g.getAttribute('aFlag'); return Math.abs(f.getY(a) - f.getY(b)) < 0.02 }), () => budget.tick())
       if (bank) driveGroup.add(bankMesh(bank))
     }
     const layDrives = addDriveways

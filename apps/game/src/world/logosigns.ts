@@ -36,9 +36,24 @@ export interface LogoDoc {
   file: string
   ktx2?: string
   size: [number, number]
-  logos: { id: string; at: [number, number, number, number]; box: boolean; light: boolean; dark: boolean; back: RGB }[]
+  /** `from` and what follows it are absent on a sheet made before 2026-12-27, when all came from logo.dev */
+  logos: { id: string; name?: string; from?: string; page?: string; licence?: string; author?: string; at: [number, number, number, number]; box: boolean; light: boolean; dark: boolean; back: RGB }[]
   /** ENU x, y, the place's name, and its logo */
   places: [number, number, string, number][]
+}
+
+/** Where a map's logos came from, for the credits. */
+export interface LogoCredits {
+  sources: string[]
+  commons: { name: string; page: string; licence: string; author: string }[]
+}
+
+export function logoCredits(doc: Pick<LogoDoc, 'logos'>): LogoCredits {
+  const web = (u?: string) => (u && /^https:\/\//.test(u) ? u : 'https://commons.wikimedia.org/')
+  return {
+    sources: [...new Set(doc.logos.map((l) => l.from ?? 'logo.dev'))],
+    commons: doc.logos.filter((l) => l.from === 'commons').map((l) => ({ name: l.name ?? l.id, page: web(l.page), licence: l.licence ?? '', author: l.author ?? '' })),
+  }
 }
 
 /** The logo of a place by name and position: within `reach` metres of a point, or in a box. */
@@ -130,11 +145,12 @@ function logoMaterial(map: THREE.Texture): THREE.MeshStandardMaterial {
 export class SiteLogos {
   private sheet: Promise<THREE.Material | null> | null = null
   readonly find: LogoFinder
+  readonly credits: LogoCredits
   private readonly base: string
   private readonly doc: LogoDoc
   private readonly renderer?: THREE.WebGLRenderer
   private constructor(base: string, doc: LogoDoc, renderer?: THREE.WebGLRenderer) {
-    this.base = base; this.doc = doc; this.renderer = renderer; this.find = logoFinder(doc)
+    this.base = base; this.doc = doc; this.renderer = renderer; this.find = logoFinder(doc); this.credits = logoCredits(doc)
   }
 
   /** null when the map has none, which is not an error */

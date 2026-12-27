@@ -103,7 +103,7 @@ A key in `PIEDMONT_IMAGE_MODEL_KEY` / `PIEDMONT_MESH_MODEL_KEY` is sent as a bea
 **Assets → Service** shows which models are configured and which answer. From a shell:
 
 ```bash
-curl -s <editor>/assetsvc/models
+curl -s -H "Authorization: Bearer $TOKEN" <editor>/assetsvc/models     # the MCP token, from Settings, Agent
 ```
 
 The editor proxies the asset service at `/assetsvc/`, so the browser and agents never need to

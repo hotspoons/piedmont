@@ -10,7 +10,7 @@ import { LightningShow } from './visuals/lightning'
 import { tickBreeze } from './visuals/breeze'
 import { loadClimate } from './world/climate'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
-import { computeSky, luminance, SKY_H, SKY_W, type SkyModel } from './visuals/atmosphere'
+import { airAbove, computeSky, dipAt, luminance, SKY_H, SKY_W, type SkyModel } from './visuals/atmosphere'
 import { overcast, shutOff } from './weather/relations'
 import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
@@ -71,6 +71,7 @@ import type { MapMark } from './game/map/mapink'
 import { siteProjector } from './game/move/siteproj'
 import { Sky } from './visuals/sky'
 import { skyView } from './visuals/skyglow'
+import { SkyByHeight, skyMoved, starsByDay } from './visuals/altitude'
 import { Stars } from './visuals/stars'
 import { MilkyWay } from './visuals/milkyway'
 import { applyLevel, loadLevel, type LevelPlacement } from './game/world/level'
@@ -4519,6 +4520,11 @@ function airNow(el: number, mie: number): SkyModel {
   if (!air || Math.abs(air.el - el) > (el < 12 ? 0.08 : 0.25) || Math.abs(air.mie - mie) > 0.04) air = { model: computeSky(el, mie), el, mie }
   return air.model
 }
+/** the same sky from where the eye is, once that is a way up (visuals/altitude.ts) */
+const skyAloft = new SkyByHeight()
+/** the eye's height above the ground at the map's middle, km, and the one the sky on screen was made for */
+const eyeKm = () => Math.max(0, camera.position.y - (site?.groundAt(0, 0) ?? 0)) / 1000
+let skyKm = 0
 /** how much of the light on level ground goes back up: grass, asphalt and roofs, on average */
 const BOUNCE = [0.13, 0.125, 0.085]
 
@@ -4535,7 +4541,9 @@ const BOUNCE = [0.13, 0.125, 0.085]
 const lowSun = (el: number): number => (1 - THREE.MathUtils.smoothstep(el, 8, 26)) * THREE.MathUtils.smoothstep(el, -3, 2)
 function daylight(el: number, overcast: number, tint: THREE.Color) {
   // (`sunE` is what reaches the ground on the whole; `sunTop` what there is above the cloud)
-  const m = airNow(el, 3.6 + 1.6 * overcast)
+  const mie = 3.6 + 1.6 * overcast, m = airNow(el, mie)
+  // the light is the ground's, whoever looks at it; what the dome shows is the sky from here
+  const seen = skyAloft.at(skyKm, m, el, mie)
   const sinEl = Math.max(0, Math.sin((el * Math.PI) / 180))
   const total = [0, 1, 2].map((c) => m.sun[c] * sinEl + m.sky[c])
   // A wall that faces a low sun gets ten times what the ground does, and it was set white-hot by an exposure
@@ -4559,13 +4567,13 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   // (and the rim of the sky shuts first: `shutOff`)
   const veil = (up: number) => (clouds.on ? shutOff(overcast, up) : overcast)
   const veiled = veil(90), rim = veil(0)
-  const table = new Float32Array(m.table.length)
+  const table = new Float32Array(seen.table.length)
   let shut = 0, dark = 1
   for (let i = 0; i < table.length; i += 3) {
     if (i % (SKY_W * 3) === 0) { const up = (i / (SKY_W * 3) / (SKY_H - 1)) ** 2 * 90; shut = veil(up); dark = dim(up) }
-    let r = mix(m.table[i] * gain[0], cloudy[0] * dark, shut)
-    let g = mix(m.table[i + 1] * gain[1], cloudy[1] * dark, shut)
-    let b = mix(m.table[i + 2] * gain[2], cloudy[2] * dark, shut)
+    let r = mix(seen.table[i] * gain[0], cloudy[0] * dark, shut)
+    let g = mix(seen.table[i + 1] * gain[1], cloudy[1] * dark, shut)
+    let b = mix(seen.table[i + 2] * gain[2], cloudy[2] * dark, shut)
     if (T.SKY_DAY_SAT !== 1 || T.SKY_DAY_VAL !== 1) {
       const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
       r = Math.max(0, l + (r - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
@@ -4594,7 +4602,7 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   // it: a cloud sees the whole of the sky, which is blue then, and its shaded side is blue-grey, not brown
   const dome = rgb(m.zenith, 1).lerp(rgb(m.horizonAway, 1), 0.45), whole = rgb(m.sky, Math.PI)
   dome.lerp(whole.multiplyScalar(luminance([dome.r, dome.g, dome.b]) / Math.max(1e-5, luminance([whole.r, whole.g, whole.b]))), low)
-  return { table, sunE, sunTop, skyE, dome, ground, zenith: rgb(m.zenith, 1), horizonSun: rgb(m.horizonSun, dim(0), rim), horizonAway: rgb(m.horizonAway, dim(0), rim) }
+  return { table, sunE, sunTop, skyE, dome, ground, zenith: rgb(seen.zenith, 1), horizonSun: rgb(seen.horizonSun, dim(0), rim), horizonAway: rgb(seen.horizonAway, dim(0), rim) }
 }
 
 /** do the clouds shade the ground themselves? Without a sun shadow the lamp is dimmed for all of it, as before */
@@ -4618,6 +4626,7 @@ function applySky(s: Season, env = true) {
   weatherShown.visibility = weather.air.visibility
   const under = site?.weatherLook() ?? WEATHER.clear
   skyOpen = openAbove()
+  skyKm = eyeKm()
   // over the cloud it is a clear day
   const w = skyOpen > 0 ? { ...under, skyMix: under.skyMix * (1 - skyOpen) } : under
   const sunAt = sunNow()
@@ -4706,6 +4715,9 @@ function applySky(s: Season, env = true) {
   const inPi = 1 / Math.PI
   skyDome.set({
     table: air.table,
+    dip: dipAt(skyKm),
+    air: airAbove(skyKm),
+    space: painted ? 0 : starsByDay(skyKm),
     tableMix: dayMix,
     cloudSun: air.sunE.clone().multiplyScalar(inPi),
     cloudSky: air.skyE.clone().multiplyScalar(inPi),
@@ -5796,7 +5808,7 @@ function frame() {
     lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx, much: T.LIGHTNING, soft: calm.matches })
   }
   const weatherMoved = Math.abs(weather.grey - weatherShown.grey) > 0.012 || Math.abs(Math.log(weather.air.visibility / weatherShown.visibility)) > 0.04
-  if (site?.weatherBlending() || weatherMoved || Math.abs(openAbove() - skyOpen) > 0.03 || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
+  if (site?.weatherBlending() || weatherMoved || Math.abs(openAbove() - skyOpen) > 0.03 || skyMoved(skyKm, eyeKm()) || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
     lastSkyMs = worldClock.ms
     applySky(season, false)
   }
@@ -6113,6 +6125,7 @@ function frame() {
     setWindowKnobs(T.WINDOW_LIT_SHARE, T.WINDOW_LIGHTS, T.WINDOW_ROOMS)
     setFacadeProc(T.FACADE_PROC)
     // the haze layer is measured from the ground under the eye
+    skyDome.u.uEye.value.set(camera.position.x, eyeKm() * 1000, camera.position.z, (scene.fog as THREE.FogExp2).density * T.FOG_HEIGHT_M)
     setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, camera.position.z) ?? camera.position.y)
     // THE SKY TURNS. One matrix for nine thousand stars, rebuilt each frame from the clock — so
     // time acceleration moves the stars exactly as it moves the sun, because it is the same
@@ -6120,16 +6133,19 @@ function frame() {
     if (stars) {
       const a = site.manifest.frame?.anchor
       stars.setTransform(celestialToWorld(a?.lat ?? 39, a?.lon ?? -76.7, julianDate(worldClock.ms)))
-      const view = skyView(site.manifest.nightSky, worldClock.ms, T.SKY_BORTLE, T.SKY_GLOW_STARS, T.SKY_GLOW_MILKYWAY)
-      stars.setLook(skyNight, T.SKY_STARS * view.stars, skyCover, view.limit)
+      const view = skyView(site.manifest.nightSky, worldClock.ms, T.SKY_BORTLE, T.SKY_GLOW_STARS, T.SKY_GLOW_MILKYWAY, airAbove(skyKm))
+      // from high enough the night's sky is there by day, and no cloud is over it
+      const up = STYLE[style].sky ? 0 : starsByDay(skyKm), dark = Math.max(skyNight, up), cover = skyCover * (1 - up)
+      stars.setLook(dark, T.SKY_STARS * view.stars, cover, view.limit, dipAt(skyKm), airAbove(skyKm))
       stars.tick(clock.elapsedTime, sceneSize.height, T.STAR_PIXELS, T.STAR_SIZE, T.STAR_MAG_LIMIT)
       // the galaxy takes the same rotation: it is the same sky, and any second copy of that
       // arithmetic is a copy that can disagree with the first one
       galaxy?.setTransform(stars.points.matrix)
       galaxy?.setLook({
-        night: skyNight,
+        night: dark,
         gain: T.SKY_MILKYWAY * view.milkyWay,
-        cover: skyCover,
+        cover,
+        dip: dipAt(skyKm),
         sharp: T.SKY_MILKYWAY_SHARP,
         contrast: T.SKY_MILKYWAY_CONTRAST,
         blur: T.SKY_MILKYWAY_BLUR,

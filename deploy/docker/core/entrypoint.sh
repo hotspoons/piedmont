@@ -84,6 +84,14 @@ if [ -n "${PUBLISH_S3_ACCESS_KEY_ID:-}" ] && [ -n "${PUBLISH_S3_SECRET_ACCESS_KE
   log "publish credentials written to secrets/$secret_name.env"
 fi
 
+# What the asset service asks of the editor: one key, made on the first start and given to both. Beside the
+# data and not in it, so no bake container has it.
+asset_key_file="$ROOT/secrets/assetsvc-key"
+if [ -z "${ASSETSVC_KEY:-}" ]; then
+  if [ ! -s "$asset_key_file" ]; then ( umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$asset_key_file" ); fi
+  ASSETSVC_KEY=$(cat "$asset_key_file")
+fi
+
 # ---- 4. dockerd ----------------------------------------------------------------------------------
 mkdir -p /run/piedmont /var/log/piedmont
 read -ra extra <<< "${PIEDMONT_DOCKERD_ARGS:-}"
@@ -113,10 +121,12 @@ chown "$APP_UID" /run/piedmont/docker-config.json
 chmod 600 /run/piedmont/docker-config.json
 
 # ---- 6. env files --------------------------------------------------------------------------------
+umask 077
 # Only what is set. `env` prints one line per variable; values here are single-line by contract.
 keep() { env | grep -E "$1" | grep -Ev '^[A-Za-z_][A-Za-z0-9_]*=$' || true; }
 {
   keep '^(PIEDMONT_EDITOR_|BLENDER_|CLOUDFLARE_API_TOKEN=|MODEL_SERVICE_)'
+  echo "PIEDMONT_EDITOR_ASSETSVC_KEY=$ASSETSVC_KEY"
   [ -n "${PIEDMONT_IMAGE_MODEL_URL:-}" ] && echo "MODEL_URL_IMAGE=$PIEDMONT_IMAGE_MODEL_URL"
   [ -n "${PIEDMONT_MESH_MODEL_URL:-}" ] && echo "MODEL_URL_MESH=$PIEDMONT_MESH_MODEL_URL"
   [ -n "${PIEDMONT_TEXT_MODEL_URL:-}" ] && echo "MODEL_URL_TEXT=$PIEDMONT_TEXT_MODEL_URL"
@@ -124,6 +134,7 @@ keep() { env | grep -E "$1" | grep -Ev '^[A-Za-z_][A-Za-z0-9_]*=$' || true; }
 } | grep -Ev '^(PIEDMONT_EDITOR_RUNNER|PIEDMONT_EDITOR_DATA|PIEDMONT_EDITOR_DOCKER_ROOT|PIEDMONT_EDITOR_DOCKER_NETWORK|PIEDMONT_EDITOR_DOCKER_AUTH|PIEDMONT_EDITOR_ASSETSVC|PIEDMONT_EDITOR_CLAIM|PIEDMONT_EDITOR_S3_SECRET)=' > /run/piedmont/worldeditor.env || true
 {
   keep '^ASSETSVC_(CORS|S3_BUCKET|S3_ENDPOINT|S3_REGION|S3_PREFIX|IMAGE_MODEL|MESH_MODEL)='
+  echo "ASSETSVC_KEY=$ASSETSVC_KEY"
   [ -n "${ASSETSVC_S3_ACCESS_KEY_ID:-}" ] && echo "AWS_ACCESS_KEY_ID=$ASSETSVC_S3_ACCESS_KEY_ID"
   [ -n "${ASSETSVC_S3_SECRET_ACCESS_KEY:-}" ] && echo "AWS_SECRET_ACCESS_KEY=$ASSETSVC_S3_SECRET_ACCESS_KEY"
   [ -n "${PIEDMONT_IMAGE_MODEL_URL:-}" ] && echo "ASSETSVC_URL_FLUX2_DEV=$PIEDMONT_IMAGE_MODEL_URL"
@@ -133,6 +144,7 @@ keep() { env | grep -E "$1" | grep -Ev '^[A-Za-z_][A-Za-z0-9_]*=$' || true; }
   true
 } > /run/piedmont/assetsvc.env
 chmod 600 /run/piedmont/worldeditor.env /run/piedmont/assetsvc.env
+umask 022
 [ -n "${PIEDMONT_IMAGE_MODEL_URL:-}" ] || log "no image model (PIEDMONT_IMAGE_MODEL_URL): asset drawing is off"
 [ -n "${PIEDMONT_MESH_MODEL_URL:-}" ] || log "no mesh model (PIEDMONT_MESH_MODEL_URL): asset meshing is off"
 

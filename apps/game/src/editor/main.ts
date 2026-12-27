@@ -35,6 +35,10 @@ import { emptyState, keepScroll } from '../ui/controls'
 import { History, type Step } from './store/history'
 import { WorldMode } from './author/worldmode'
 import { restoreTheme } from '../ui/viewer'
+import './account/account.css'
+import { watchSession } from './account/signin'
+
+watchSession()
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
 

@@ -203,6 +203,12 @@ export class Runs {
     return this.#start({ kind: 'refresh', slug, args: ['refresh', slug], label: `climate and sky ${slug}` })
   }
 
+  /** Look for the logos a baked world lacks and draw its sheet of them again, without a bake. */
+  async logos(slug) {
+    if (slug !== 'all' && !(await this.store.bakedSlugs()).has(slug)) throw Object.assign(new Error(`${slug} has no bake yet`), { status: 404 })
+    return this.#start({ kind: 'logos', slug, args: ['logos', slug], label: `shop logos ${slug}` })
+  }
+
   /** Mirror a baked world into the bucket. Needs the credentials Secret; see the chart. */
   publish(slug, opts = {}) {
     const args = ['publish', slug]
@@ -517,6 +523,7 @@ export class Runs {
     // The key never goes into a Job's spec, which anybody who may list Jobs can read: a typed one is read
     // off the volume the Job mounts, the deployment's own comes from the Secret it named.
     const logos = this.cfg.logos?.()
+    if (logos?.sources) env.push({ name: 'PIEDMONT_LOGO_SOURCES', value: logos.sources }, { name: 'PIEDMONT_LOGO_SITES_MAX', value: String(logos.sites) })
     if (logos?.key) env.push({ name: 'PIEDMONT_LOGO_MAX', value: String(logos.max) })
     if (logos?.key && logos.typed) env.push({ name: 'LOGO_DEV_SECRET_KEY_FILE', value: '/data/.logo-dev-key' })
     const secrets = [this.cfg.secretName, logos?.key && !logos.typed ? this.cfg.logoSecret : ''].filter(Boolean)
@@ -935,6 +942,7 @@ export class Runs {
     const logos = this.cfg.logos?.()
     // no key in the editor is no key for the bake, whatever this process was started with
     delete env.LOGO_DEV_SECRET_KEY
+    if (logos?.sources) Object.assign(env, { PIEDMONT_LOGO_SOURCES: logos.sources, PIEDMONT_LOGO_SITES_MAX: String(logos.sites) })
     if (logos?.key) Object.assign(env, { LOGO_DEV_SECRET_KEY: logos.key, PIEDMONT_LOGO_MAX: String(logos.max) })
     if (run.sharded) return this.#localPhases(run, env, sink)
     const child = spawn(this.cfg.python, ['-m', 'piedmont_bake', ...run.args], { cwd: this.cfg.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
