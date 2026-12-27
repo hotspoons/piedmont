@@ -3994,6 +3994,9 @@ function bePlayersCar(id: ModeId, from: From): boolean {
   const drove = drive.on
   if (drove) setDrive(false)
   if (near) { useCar(near); return true }
+  // the new one takes the place of the one they sat in, and two cars do not fit in one place
+  const sat = drive.car && Math.hypot(drive.car.pos.x - from.at.x, drive.car.pos.z - from.at.z) < 6 ? drive.car : null
+  const gone = () => { const o = garage.find((g) => g.car === sat); if (o) dropCar(o) }
   if (id === 'drive') {
     // the one they came with is built when it is first driven (setDrive)
     standCarDown()
@@ -4003,11 +4006,13 @@ function bePlayersCar(id: ModeId, from: From): boolean {
     mounted = null
     playerVehicle = levelCar.vehicle
     playerModel = levelCar.model
+    gone()
     return true
   }
   const o = definedCar(id, from.at, from.yaw - Math.PI / 2)
   if (!o) { toast(`${modeRow(id).name} needs the physics, and this world has none`, 'warn', 2500); if (drove) setDrive(true); return false }
   useCar(o)
+  gone()
   if (o.vehicle?.mounts?.length) { bare.delete(o.car); void armCar(o.car) }
   return true
 }
