@@ -258,7 +258,7 @@ export class Auth {
   /** End what has run out, or was ended by the command beside this service. */
   sweep() {
     try { for (const k of [...this.sessions.keys()]) this.#live(k) } catch (e) {
-      this.log(`sign-in: ${e.message}`)
+      this.log(`sign-in: ${e.message} ${e.detail ?? ''}`)
       for (const all of this.held.values()) for (const s of all) s.destroy()
     }
     for (const [k, f] of this.flows) if (this.now() > f.until) this.flows.delete(k)
@@ -389,7 +389,7 @@ export class Auth {
       return send(404, { error: 'There is no such way to sign in.' })
     } catch (e) {
       const status = e.status ?? (e instanceof SyntaxError ? 400 : 500)
-      if (status >= 500) this.log(`sign-in: ${req.method} /api/${seg[0]}: ${e.message}`)
+      if (status >= 500) this.log(`sign-in: ${req.method} /api/${seg[0]}: ${e.message} ${e.detail ?? ''}`)
       if (e.wait) res.setHeader('Retry-After', String(e.wait))
       if (status === 413) res.setHeader('Connection', 'close')
       return send(status, { error: status === 500 ? 'Something went wrong in the editor. Its log says what.' : e.message })

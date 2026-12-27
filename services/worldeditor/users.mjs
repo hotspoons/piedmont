@@ -95,7 +95,8 @@ export class Users {
       return this.doc
     } catch (e) {
       this.mark = null
-      throw bad(`the list of users cannot be read (${e.code ?? e.message}), so nobody can be let in: ${this.file}`, 503)
+      // where it is and what is wrong with it is for the log, not for whoever is asking
+      throw Object.assign(bad('The list of users cannot be read, so nobody can be let in. The editor’s log says why.', 503), { detail: `${this.file}: ${e.code ?? e.message}` })
     }
   }
 

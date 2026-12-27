@@ -82,7 +82,7 @@ test('a list of users that cannot be read lets nobody in, and is never taken for
   await writeFile(users.file, '{ "users": ')
   assert.throws(() => users.empty, { status: 503 })
   assert.throws(() => users.byName('a'), { status: 503 })
-  await assert.rejects(new Users(d).init())
+  await assert.rejects(new Users(d).init(), (e) => e.detail.includes(users.file) && !e.message.includes(d))
 })
 
 test('the command makes the first administrator, takes the password from its input, and never prints it', async () => {
