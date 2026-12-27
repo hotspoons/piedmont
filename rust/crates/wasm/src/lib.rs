@@ -6,7 +6,8 @@
 //!
 //! An address given back is good until its `_free`. Growing the memory makes every JavaScript view of it stale
 //! (not the bytes): take a view, use it, and take it again next time.
-use piedmont_core::{drivers::{Drivers, StepOpts}, geo, jsmath, net::Network, noise::{self, Way}, pack, terrain};
+use core::sync::atomic::{AtomicPtr, Ordering};
+use piedmont_core::{bind, drivers::StepOpts, geo, hooks::{take_back, Batch, Host, Phase}, jsmath, net::Network, noise::{self, Way}, pack, terrain, traffic::{Kind, Traffic}};
 use wide::{f32x4, f64x2};
 
 #[no_mangle]
@@ -118,52 +119,87 @@ fn tile(bytes: &[u8], a: &[f64]) -> Option<TileOut> {
 #[no_mangle]
 pub unsafe extern "C" fn pm_tile_free(t: *mut TileOut) { let mut t = unsafe { Box::from_raw(t) }; t.keep = None; }
 
-// ---- traffic
+// ---- traffic, and what comes between
 
-pub struct Traffic { d: Drivers, state: Vec<f64>, mats: Vec<f32> }
+#[link(wasm_import_module = "host")]
+extern "C" {
+    /// `Host::hook`: the batch is `words` doubles at `batch`; there is room for as many at `answer`. The page writes a
+    /// module's copy there and calls `pm_take_back`.
+    fn hook(sub: u32, phase: u32, batch: *mut f64, words: usize, answer: *mut f64) -> u32;
+    /// `Host::each`: `n` cars' numbers at `which`, and at `part` what was decided for each
+    fn each(kind: u32, which: *const u32, part: *mut f64, n: usize, dt: f64) -> u32;
+}
+struct Page { wants: u32, answer: Vec<f64>, dt: f64 }
+/// the batch a page is being asked about, for `pm_take_back`
+static BATCH: AtomicPtr<Batch> = AtomicPtr::new(core::ptr::null_mut());
+impl Host for Page {
+    fn wants(&self, _: u32, phase: Phase) -> bool { self.wants >> phase as u32 & 1 != 0 }
+    fn hook(&mut self, sub: u32, phase: Phase, batch: &mut Batch) -> bool {
+        self.answer.resize(batch.words.len(), 0.0);
+        let (at, words) = (batch.words.as_mut_ptr(), batch.words.len());
+        BATCH.store(batch, Ordering::Relaxed);
+        unsafe { hook(sub, phase as u32, at, words, self.answer.as_mut_ptr()) != 0 }
+    }
+    fn each(&mut self, _: u32, kind: u32, which: &[u32], out: &mut [f64]) -> bool { unsafe { each(kind, which.as_ptr(), out.as_mut_ptr(), which.len(), self.dt) != 0 } }
+}
+/// takes the columns a module may change out of its answer; 0, and nothing is changed, if they are not all numbers
+/// # Safety
+/// called from inside `host.hook` only, with the address that was given
+#[no_mangle]
+pub unsafe extern "C" fn pm_take_back(sub: u32, phase: u32, answer: *const f64) -> u32 {
+    let batch = unsafe { &mut *BATCH.load(Ordering::Relaxed) };
+    let theirs = unsafe { core::slice::from_raw_parts(answer, batch.words.len()) };
+    u32::from(take_back(sub, Phase::ALL[phase as usize], theirs, batch))
+}
+
+pub struct Road { t: Traffic, page: Page, mats: Vec<f32> }
 /// the network as text (`Network::read`), `n` cars scattered over it. Null when it cannot be read.
 /// # Safety
 /// `text` is `len` bytes
 #[no_mangle]
-pub unsafe extern "C" fn pm_traffic_new(text: *const u8, len: usize, seed: u32, n: usize) -> *mut Traffic {
+pub unsafe extern "C" fn pm_traffic_new(text: *const u8, len: usize, seed: u32, n: usize) -> *mut Road {
     let text = unsafe { core::slice::from_raw_parts(text, len) };
     let Some(net) = core::str::from_utf8(text).ok().and_then(|t| Network::read(t).ok()) else { return core::ptr::null_mut() };
-    let mut d = Drivers::new(net, jsmath::Rng::new(seed));
-    d.scatter(n);
-    Box::into_raw(Box::new(Traffic { d, state: vec![], mats: vec![] }))
+    Box::into_raw(Box::new(Road { t: Traffic::new(net, seed, n), page: Page { wants: 0, answer: vec![], dt: 0.0 }, mats: vec![] }))
 }
+/// `Op` in rust/script/core.ts, and 5: which phases anybody wants, a bit each. `a` is eight doubles.
 /// # Safety
 /// `t` is from `pm_traffic_new`
 #[no_mangle]
-pub unsafe extern "C" fn pm_traffic_step(t: *mut Traffic, dt: f64, times: usize) {
-    let t = unsafe { &mut *t };
-    for _ in 0..times { t.d.step(dt, &StepOpts::default()) }
+pub unsafe extern "C" fn pm_traffic_op(t: *mut Road, code: u32, a: *const f64) -> f64 {
+    let (r, a) = unsafe { (&mut *t, core::slice::from_raw_parts(a, 8)) };
+    let v = |i: usize| Some(a[i]).filter(|v| v.is_finite());
+    match code {
+        0 => { r.page.dt = a[0]; for _ in 0..a[1] as usize { r.t.step(a[0], &StepOpts::default(), &mut r.page) } 0.0 }
+        1 => f64::from(r.t.add_kind(Kind { keen: v(0), a: v(1), b: v(2), t: v(3), s0: v(4), half: v(5), pace: v(6), scripted: a[7] != 0.0 })),
+        2 => f64::from(u8::from(r.t.set_kind(a[0] as usize, a[1] as u32))),
+        5 => { r.page.wants = a[0] as u32; 0.0 }
+        _ => f64::NAN,
+    }
 }
-/// four doubles a car: x, y, yaw, speed
+/// the cars themselves, laid out as `pm_layout` says
 /// # Safety
 /// `t` is from `pm_traffic_new`
 #[no_mangle]
-pub unsafe extern "C" fn pm_traffic_state(t: *mut Traffic) -> *const f64 {
-    let t = unsafe { &mut *t };
-    t.state.clear();
-    t.state.extend(t.d.cars.iter().flat_map(|c| [c.x, c.y, c.yaw, c.v]));
-    t.state.as_ptr()
-}
+pub unsafe extern "C" fn pm_traffic_cars(t: *const Road) -> *const u8 { unsafe { (*t).t.d.cars.as_ptr().cast() } }
+/// `bind::layout` of a car, and a 0 after it
+#[no_mangle]
+pub extern "C" fn pm_layout() -> *const u8 { Box::leak((bind::layout(&bind::CAR) + "\0").into_boxed_str()).as_ptr() }
 /// a matrix a car, columns first, in three's axes: what an InstancedMesh reads. A car that is out has size 0.
 /// # Safety
 /// `t` is from `pm_traffic_new`
 #[no_mangle]
-pub unsafe extern "C" fn pm_traffic_matrices(t: *mut Traffic) -> *const f32 {
-    let t = unsafe { &mut *t };
-    t.mats.clear();
-    for c in &t.d.cars {
+pub unsafe extern "C" fn pm_traffic_matrices(t: *mut Road) -> *const f32 {
+    let r = unsafe { &mut *t };
+    r.mats.clear();
+    for c in &r.t.d.cars {
         let k = if c.out { 0.0 } else { 1.0 };
         let (s, o) = (jsmath::sin(c.yaw) * k, jsmath::cos(c.yaw) * k);
-        t.mats.extend([o, 0.0, -s, 0.0, 0.0, k, 0.0, 0.0, s, 0.0, o, 0.0, c.x, 0.0, -c.y, 1.0].map(|v| v as f32));
+        r.mats.extend([o, 0.0, -s, 0.0, 0.0, k, 0.0, 0.0, s, 0.0, o, 0.0, c.x, 0.0, -c.y, 1.0].map(|v| v as f32));
     }
-    t.mats.as_ptr()
+    r.mats.as_ptr()
 }
 /// # Safety
 /// `t` is from `pm_traffic_new`
 #[no_mangle]
-pub unsafe extern "C" fn pm_traffic_free(t: *mut Traffic) { drop(unsafe { Box::from_raw(t) }) }
+pub unsafe extern "C" fn pm_traffic_free(t: *mut Road) { drop(unsafe { Box::from_raw(t) }) }

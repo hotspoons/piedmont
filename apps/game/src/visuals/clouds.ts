@@ -23,6 +23,7 @@
 import * as THREE from 'three'
 import { FAR_PLANE_GLSL } from '@apex/engine/render/depth'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
+import { rust } from '../rust/flag'
 import { sceneSize } from './scenesize'
 import { windAt, type Air, type Cell, type CloudLayer } from '../weather/state'
 import { LOW_SUN, SHADE_HALF, cloudShade, cloudShadeUniforms } from './csm'
@@ -800,6 +801,7 @@ export class Clouds {
   /** how far inside a heap the map must say, for a cover of so many sixty-fourths */
   private levels: Float32Array = new Float32Array(65)
   private worker: Worker | null = null
+  private asked = false
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, sky: SkyUniforms) {
     // the farthest-and-start pair is measured, not coloured: two channels
@@ -843,9 +845,9 @@ export class Clouds {
 
   /** the noise is made the first time there is a cloud to draw */
   private start() {
-    if (this.worker || this.ready) return
-    this.worker = new Worker(new URL('../weather/noise.worker.ts', import.meta.url), { type: 'module' })
-    this.worker.onmessage = (e: MessageEvent<{ field: Float32Array; levels: Float32Array; detail: Uint8Array<ArrayBuffer>; shape: Uint8Array<ArrayBuffer> }>) => {
+    if (this.asked) return
+    this.asked = true
+    const made = (e: { data: { field: Float32Array; levels: Float32Array; detail: Uint8Array<ArrayBuffer>; shape: Uint8Array<ArrayBuffer> } }) => {
       const block = (data: Uint8Array<ArrayBuffer>, n: number, format: THREE.PixelFormat) => {
         const t = new THREE.Data3DTexture(data, n, n, n)
         t.format = format
@@ -868,7 +870,13 @@ export class Clouds {
       this.worker?.terminate()
       this.worker = null
     }
-    this.worker.onerror = (e) => { console.error('clouds: no noise', e.message); this.worker?.terminate() }
+    const typescript = () => {
+      this.worker = new Worker(new URL('../weather/noise.worker.ts', import.meta.url), { type: 'module' })
+      this.worker.onmessage = made
+      this.worker.onerror = (e) => { console.error('clouds: no noise', e.message); this.worker?.terminate() }
+    }
+    if (!rust) typescript()
+    else void rust.then((core) => (core ? core.noise(SHAPE_N, DETAIL_N, FIELD_N, FIELD_M).then((data) => { made({ data: data as Parameters<typeof made>[0]['data'] }) }) : typescript()))
   }
 
   /** the map's rim for this much cover */

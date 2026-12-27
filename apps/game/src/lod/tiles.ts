@@ -25,6 +25,7 @@
 // **One request per tile.** A tile is a `pack-1` blob — uint32 little-endian header length, a JSON
 // header `{rev, files: {name: [offset, length]}}`, then the payloads — so dem and chm come down
 // together instead of two round trips each.
+import { rust } from '../rust/flag'
 import { readPack } from './pack'
 import * as THREE from 'three'
 import type { Anchor } from '@apex/engine/geo/wgs84'
@@ -741,7 +742,14 @@ export async function loadPyrTile(
   maxVerts = 14_000,
 ): Promise<PyrTile | null> {
   if (e.empty || !e.dem) return null
-  const res = await fetch(`${DATA_BASE}${base}${index.dir}/${e.z}/${e.x}_${e.y}.pack`, { cache: 'no-cache', signal })
+  const url = `${DATA_BASE}${base}${index.dir}/${e.z}/${e.x}_${e.y}.pack`
+  const core = await rust
+  // (it knows nothing of exaggerated relief)
+  if (core && relief().k === 1) {
+    const t = await core.tile(new URL(url, location.href).href, { anchor: [anchor.lon, anchor.lat, anchor.h], level: [e.z, e.x, e.y], dem: e.dem, bare: e.bare, maxVerts })
+    return pyrTileFrom(e, anchor, t.wire, t.tile)
+  }
+  const res = await fetch(url, { cache: 'no-cache', signal })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const buf = await res.arrayBuffer()
   const files = readPack(buf)
