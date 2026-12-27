@@ -17,6 +17,7 @@ import type { Lamp } from '../visuals/lightgrid'
 import type { StreetFact } from './streetfacts'
 import { kitShape } from './streetkit'
 import { hash01 } from '../visuals/pavement'
+import { drain } from './budget'
 
 type LampKind = 'globe' | 'cobra' | 'lantern' | 'arm'
 export interface RoadsideRoad {
@@ -202,7 +203,9 @@ interface Spot { x: number; y: number; z: number; ry: number; s: number }
 export interface Roadside { group: THREE.Group; lamps: Lamp[]; counts: { lamps: number; poles: number; boxes: number } }
 
 /** Everything due along [s0, s1) of a road. */
-export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1: number): Roadside {
+export const buildRoadside = (...a: Parameters<typeof buildRoadsideSteps>): Roadside => drain(buildRoadsideSteps(...a))
+/** the same, giving way between one post, rack or few metres of verge and the next */
+export function* buildRoadsideSteps(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1: number): Generator<void, Roadside> {
   const group = new THREE.Group()
   group.name = 'roadside'
   const lamps: Lamp[] = []
@@ -232,8 +235,8 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
     lamps.push({ x: p.x + Math.cos(p.ry) * h.x, y: p.y + h.y, z: p.z - Math.sin(p.ry) * h.x, ...h.lamp })
     return true
   }
-  const each = (gap: number, phase: number, f: (s: number, n: number) => void) => {
-    for (let n = Math.ceil((s0 - phase) / gap); n * gap + phase < s1; n++) f(n * gap + phase, n)
+  const each = function* (gap: number, phase: number, f: (s: number, n: number) => void): Generator<void, void> {
+    for (let n = Math.ceil((s0 - phase) / gap); n * gap + phase < s1; n++) { f(n * gap + phase, n); yield }
   }
   const mid = r.at(Math.min(r.len, Math.max(0, (s0 + s1) / 2))).pos
   const town = r.urban || r.fact?.lit === true || env.town(mid.x, mid.z)
@@ -254,7 +257,7 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
       return p && !env.poleNear(p.x, p.z, 12) ? p : null
     }
     const wire: number[] = []
-    each(POLE_GAP, 12, (_s, n) => {
+    yield* each(POLE_GAP, 12, (_s, n) => {
       const p = place(n)
       if (!p) return
       poles.push(p)
@@ -290,9 +293,10 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
       // a street that ends here has its corner behind it; one that runs through, a little way on
       const at = s > r.len - 14 ? s - 12 : s + 12
       light('lantern', stand(at, hash01(`${r.id}:${Math.round(s)}`) < 0.5 ? -1 : 1, 0.75, 0.5), 32)
+      yield
     }
   } else if (plan && !(wired && poles.length)) {
-    each(plan.gap, plan.gap * (0.3 + 0.4 * seed), (s, n) => light(plan.kind, stand(s, n % 2 ? 1 : -1, back, 0.45), plan.gap * 0.55))
+    yield* each(plan.gap, plan.gap * (0.3 + 0.4 * seed), (s, n) => light(plan.kind, stand(s, n % 2 ? 1 : -1, back, 0.45), plan.gap * 0.55))
   }
 
   // --- what a downtown kerb collects: a bin near each corner, hydrants, racks, newspaper boxes ---
@@ -307,7 +311,7 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
       if (shape === 'hydrant') env.addHydrant?.(p.x, p.z)
       ;(kit.get(shape) ?? kit.set(shape, []).get(shape)!).push({ ...p, ry: p.ry - Math.PI / 2 })
     }
-    each(38, 9 + 20 * seed, (s, n) => {
+    yield* each(38, 9 + 20 * seed, (s, n) => {
       const h = hash01(`${r.id}:kit:${n}`), side = n % 2 ? 1 : -1
       if (h < 0.34) put('bin', s, side, 14)
       else if (h < 0.52) put('hydrant', s, side, 60)
@@ -321,7 +325,8 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
   if (town && !r.urban && LOCAL.has(r.highway ?? '')) {
     for (const side of [-1, 1]) {
       let from = -1
-      for (let s = Math.max(1, s0 - 9); s < Math.min(r.len - 1, s1); s++) {
+      for (let s = Math.max(1, s0 - 9), k = 0; s < Math.min(r.len - 1, s1); s++) {
+        if (k++ % 8 === 7) yield
         const { pos, dir } = r.at(s)
         const l = Math.hypot(dir.x, dir.z) || 1, o = r.off(s) + side * (r.half(s) + 2)
         const paved = env.edge(pos.x - (dir.z / l) * o, pos.z + (dir.x / l) * o) < 0
@@ -352,6 +357,7 @@ export function buildRoadside(r: RoadsideRoad, env: RoadsideEnv, s0: number, s1:
     group.add(im)
   }
   for (const kind of Object.keys(spots) as LampKind[]) {
+    yield
     const h = lampShapes()[kind]
     // an arm on a timber pole is no obstacle of its own; the pole under it is
     many(h.solid, solidMaterial(), spots[kind]!, kind === 'arm' ? 'roadside:arm:face' : `furniture:lamp:${kind}`, true)

@@ -76,13 +76,13 @@ import { MOUTH_AT, clipBy, mouthRise, wingAt } from './mouth'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
 import { Climbs, type ClimbPart } from './climb'
 import { buildTreePitsSteps } from './treepits'
-import { buildRoadside, type RoadsideEnv } from './roadside'
-import { railRuns } from './guardrail'
+import { buildRoadsideSteps, type RoadsideEnv } from './roadside'
+import { railRunsSteps } from './guardrail'
 import { loadStreetFacts } from './streetfacts'
-import { buildRoadSigns, type SignedRoad } from './roadsigns'
+import { buildRoadSignsSteps, type SignedRoad } from './roadsigns'
 import { signFont } from '../visuals/signface'
 import { guessedHeight } from './househeight'
-import { buildParkedCars, kerbSpots, type KerbEnv } from './parkedcars'
+import { buildParkedCars, kerbSpotsSteps, type KerbEnv } from './parkedcars'
 import { Pour } from './pour'
 import { buildBridges, flattenSpine, loadStructureOverrides, suppressed } from './structures'
 import { fillRows, stepBack, StreetTrees, URBAN } from './streettrees'
@@ -180,6 +180,8 @@ export interface Site {
   /** how many footprints were massed, and how many had a real measured height */
   /** the buildings near the player with their doors that open, and what is behind them */
   interiors: Interiors
+  /** for probes (probes/groundcover.mjs) */
+  roadCover: RoadCover | null
   buildingStats: { count: number; gabled: number; fromLidar: number; dressed: number }
   adjustments: Adjustments
   treeCount: number
@@ -3373,18 +3375,20 @@ if (uLodOn > 0.5) {
     const vergeOf = (b: { urban: boolean; half: number }) => (b.urban ? Math.max(T.BRANCH_VERGE, b.half + 10) : T.BRANCH_VERGE)
     const lineRoadside = async (key: string, r: SignedRoad, s0: number, s1: number, budget: Budget, skip?: (s: number) => boolean) => {
       if (T.ROADSIDE < 0.5) return
-      const side = buildRoadside(r, roadsideEnv(skip), s0, s1)
+      // a stretch's posts, signs and cars held the frame for 50 ms in one go; each now gives way as it is worked out
+      const tick = () => budget.tick()
+      const side = await paced(buildRoadsideSteps(r, roadsideEnv(skip), s0, s1), tick)
       if (side.group.children.length) roadside.add(side.group)
       lightGrid.setGroup(`street-lamps:${key}`, side.lamps)
       await budget.tick()
-      const signs = buildRoadSigns(r, roadsideEnv(skip), s0, s1, signSet)
+      const signs = await paced(buildRoadSignsSteps(r, roadsideEnv(skip), s0, s1, signSet), tick)
       if (signs.count) roadside.add(signs.group)
       await budget.tick()
-      const env = roadsideEnv(skip), rails = railRuns(r, { ...env, railNear: railSet.near }, s0, s1)
+      const env = roadsideEnv(skip), rails = await paced(railRunsSteps(r, { ...env, railNear: railSet.near }, s0, s1), tick)
       if (rails.length) roadside.add(buildBarriers({ barriers: rails } as unknown as Manifest, env.ground).group)
       await budget.tick()
       if (T.PARKED_CARS > 0) {
-        const cars = buildParkedCars(kerbSpots(r, roadsideEnv(skip), s0, s1, T.PARKED_CARS))
+        const cars = buildParkedCars(await paced(kerbSpotsSteps(r, roadsideEnv(skip), s0, s1, T.PARKED_CARS), tick))
         if (cars) roadside.add(cars)
       }
     }
@@ -5711,6 +5715,8 @@ if (uLodOn > 0.5) {
     layers: { imagery: terrain, trees, grass: grassRef?.mesh, crops: crops?.group, road, horizon, structures, spine, markers, placements: placementsGroup, buildings: built.group, power: power.group, furniture: furniture.group, parking: parking.group, barriers: barriers.group, sidewalks: sidewalks.group, rocks: rocks.group, water: water.group, signals: signals.group, stopbars: stopbars.group, blades: blades.group },
     buildingStats: built.stats,
     interiors,
+    /** for probes (probes/groundcover.mjs) */
+    roadCover,
     adjustments,
     treeCount,
     treePlanting: () => ({ ...treePlantingRef() }),
