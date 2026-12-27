@@ -57,6 +57,14 @@ export interface WaterLayer { lines: WaterLine[]; areas: WaterArea[]; summary?: 
  * with the flat-at-zero coastal DEM; see `placeSea`.
  */
 const SEA_DRAW_LIFT = 0.35
+/** the earth's mean radius, m */
+const EARTH_M = 6_371_000
+/**
+ * How far still water lies under the level of the map's middle, `x`, `z` metres from it: 2 m at 5 km, 12 m at the
+ * edge of a 25 km one. The ground and the roads are in a frame that touches the earth at its anchor and so fall away
+ * with it (site.ts); water drawn flat stood 12 m deep over the parks along the Potomac.
+ */
+export const earthFall = (x: number, z: number): number => -(x * x + z * z) / (2 * EARTH_M)
 
 const GLSL_NOISE = /* glsl */ `
   float wh21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -343,7 +351,8 @@ export interface WaterResult {
  * network), so the sea plane can be hidden — and its mirror stood down — when the water line cannot
  * reach any held ground. See scene.ts `lowestGround`.
  */
-export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: number, z: number) => number | null, lowestGround?: () => number): WaterResult {
+export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: number, z: number) => number | null, lowestGround?: () => number, /** the map's frame follows the round earth (`frame.kind` 'enu') */ round = false): WaterResult {
+  const fall = round ? earthFall : () => 0
   const group = new THREE.Group()
   group.name = 'water'
   const uniforms: WaterShared = {
@@ -430,7 +439,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       const g = groundAt(x, z)
       if (g === null) return
       seen++
-      if (g < line) hits++
+      if (g < line + fall(x, z)) hits++
     }
     // the surrounding area: the eye and a ring
     probe(eye.x, eye.z)
@@ -477,12 +486,19 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     const shown = seaVisible(eye, fwd)
     sea.visible = shown
     sea.position.set(0, T.WATER_LEVEL_M + SEA_DRAW_LIFT, 0)
-    sea.scale.set(T.WATER_LEVEL_SPAN * 2, 1, T.WATER_LEVEL_SPAN * 2)
+    const span = T.WATER_LEVEL_SPAN * 2
+    if (sea.scale.x !== span) {
+      sea.scale.set(span, 1, span)
+      // a segment is under a kilometre, so it cuts the curve by 2 cm at most
+      const p = sea.geometry.getAttribute('position')
+      for (let i = 0; i < p.count; i++) p.setY(i, fall(p.getX(i) * span, p.getZ(i) * span))
+      p.needsUpdate = true
+    }
     // tell the planar reflection where the mirror plane is, and what to leave out of its own view.
     // WATER_FANCY 0 stands the mirror down entirely: the old material never samples it, so an
     // extra scene render would be pure waste — this is the cost the switch exists to remove. A
     // buried sea has no plane to mirror either, so it stands down with the mesh.
-    configureWaterReflection(T.WATER_FANCY >= 0.5 && shown ? T.WATER_LEVEL_M + SEA_DRAW_LIFT : null, group)
+    configureWaterReflection(T.WATER_FANCY >= 0.5 && shown ? T.WATER_LEVEL_M + SEA_DRAW_LIFT + (eye ? fall(eye.x, eye.z) : 0) : null, group)
   }
   placeSea()
   let lastFancy = T.WATER_FANCY >= 0.5
@@ -668,6 +684,12 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       // shape (x, y_site) → world (x, level, −y_site): rotate −90° about X puts local +Y on world −Z
       geo.rotateX(-Math.PI / 2)
       geo.translate(0, ar.z + T.WATER_DEPTH * 0.5, 0)
+      if (round && ar.area_m2 > 1e6) {
+        // the bake gives a body one height, at its middle: a lake kilometres long falls away to both ends
+        const mx = ar.ring.reduce((q, v) => q + v[0], 0) / ar.ring.length, my = ar.ring.reduce((q, v) => q + v[1], 0) / ar.ring.length
+        const p = geo.getAttribute('position')
+        for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + fall(p.getX(i), p.getZ(i)) - fall(mx, my))
+      }
       geo.deleteAttribute('normal')
       geo.computeVertexNormals()
       const depth = Math.max(0.3, b.look.pondDepth * T.WATER_CROWN)
@@ -763,7 +785,8 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       const w = index.at(x, y)
       if (w || !sea.visible) return w
       const g = groundAt(x, -y)
-      return g !== null && g < T.WATER_LEVEL_M - 0.1 ? { y: T.WATER_LEVEL_M + SEA_DRAW_LIFT, depth: 3 } : null
+      const level = T.WATER_LEVEL_M + fall(x, y)
+      return g !== null && g < level - 0.1 ? { y: level + SEA_DRAW_LIFT, depth: 3 } : null
     },
     group,
     tick: advance,
