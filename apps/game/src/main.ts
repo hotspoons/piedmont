@@ -161,7 +161,7 @@ import { SpeedFeel } from './game/move/speedfeel'
 import { modeHint } from './ui/modehints'
 import { FIGHT_ACTIONS, GameSettings, SCHEME_ACTIONS, MODE_ACTIONS, POWER_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
 import { GameInput, MENU_CONTROLS } from './game/move/gameinput'
-import { chaseLook, upLimit, LOWEST } from './game/move/chaselook'
+import { chaseLook, tiltUp, upLimit, LOWEST } from './game/move/chaselook'
 import { ArmOut, sidearm, type WorldArms } from './game/powers/armout'
 import { heldOf } from './game/npc/held'
 import { DoorButton, doorOrBlow, inFight } from './game/move/doorbutton'
@@ -6144,7 +6144,7 @@ function frame() {
       // the aim: the road ahead, or the car itself as the stick turns the view off the nose
       const onCar = Math.min(1, Math.abs(drive.stickYaw) / 0.35)
       const target = car.pos.clone().add(car.forward.clone().multiplyScalar(T.CHASE_LOOK_AHEAD * (1 - onCar))).add(chaseUp.clone().multiplyScalar(1.0))
-      if (tilt > 0) target.addScaledVector(chaseUp, Math.tan(tilt) * target.distanceTo(camera.position))
+      if (tilt > 0) tiltUp(camera.position, target, chaseUp, tilt)
       if (aim > 0) { const far = target.distanceTo(camera.position); target.lerp(camera.position.clone().addScaledVector(sight, far), aim) }
       camera.lookAt(target)
     }

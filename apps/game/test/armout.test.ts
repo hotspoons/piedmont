@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { FIGURES } from '../src/game/modes/figures'
 import { modeState } from '../src/game/modes/motion'
-import { LOWEST, chaseLook } from '../src/game/move/chaselook'
+import { LOWEST, chaseLook, tiltUp } from '../src/game/move/chaselook'
 import { ArmOut, sidearm } from '../src/game/powers/armout'
 
 describe('what a driver has in hand', () => {
@@ -75,5 +75,14 @@ describe('looking up from behind the car', () => {
     }
     expect(was.tilt).toBeCloseTo(limit)
     expect(chaseLook(0, 2.6, limit)).toEqual({ height: 2.6, tilt: 0 })
+  })
+  it('stops at the limit from below something that is already a little up', () => {
+    const eye = new THREE.Vector3(0, 0.6, 0), up = new THREE.Vector3(0, 1, 0)
+    for (const tilt of [0.2, limit]) {
+      const at = new THREE.Vector3(3, 1, 7), flat = Math.hypot(3, 7), was = Math.atan2(0.4, flat)
+      tiltUp(eye, at, up, tilt, limit)
+      expect(Math.atan2(at.y - 0.6, Math.hypot(at.x, at.z))).toBeCloseTo(Math.min(limit, was + tilt), 6)
+      expect(Math.atan2(at.x, at.z)).toBeCloseTo(Math.atan2(3, 7), 6)
+    }
   })
 })
