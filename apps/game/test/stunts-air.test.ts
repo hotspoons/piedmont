@@ -28,6 +28,8 @@ function run(id: ModeId, s: ModeState, c: (t: number, s: ModeState) => Partial<I
   }
   return { rolled, looped, most, low }
 }
+// right round, to within the few degrees a wing flies nose up by
+const ROUND = Math.PI * 2 * 0.97
 const SPEED = { plane: 50, jet: 150 } as const
 
 describe('stunts', () => {
@@ -59,12 +61,29 @@ describe('stunts', () => {
 
     it(`${id}: loops`, () => {
       const s = start(id, SPEED[id]), r = run(id, s, (t) => ({ nose: t < 1 || s.stunt ? 1 : 0, stunt: t < 0.2, fwd: 1 }), id === 'jet' ? 14 : 9)
-      expect(r.looped).toBeGreaterThan(Math.PI * 2)
+      expect(r.looped).toBeGreaterThan(ROUND)
+      expect(r.most).toBeGreaterThan(3)
       run(id, s, () => ({}), 7)
       expect(Math.abs(s.roll)).toBeLessThan(0.15)
       expect(s.at.y).toBeGreaterThan(150)
     })
   }
+
+  it('loops again and again while the stick is held back', () => {
+    for (const id of ['plane', 'jet'] as const) {
+      const r = run(id, start(id, SPEED[id], 600), (t) => ({ nose: 1, stunt: t < 0.2 }), id === 'jet' ? 60 : 40)
+      expect(r.looped, id).toBeGreaterThan(ROUND * 3)
+      expect(600 - r.low, id).toBeLessThan(60)
+    }
+  })
+
+  it('loops from hardly more than a stall by gathering speed first, and does not fall out of it', () => {
+    for (const [id, v] of [['plane', 30], ['plane', 35], ['jet', 72], ['jet', 90]] as const) {
+      const s = start(id, v, 600), r = run(id, s, (t) => ({ nose: 1, stunt: t < 0.2 }), id === 'jet' ? 24 : 14)
+      expect(r.looped, `${id} ${v}`).toBeGreaterThan(ROUND)
+      expect(600 - r.low, `${id} ${v}`).toBeLessThan(40)
+    }
+  })
 
   it('is only for what opts in', () => {
     for (const id of ['ornithopter', 'bird', 'winged'] as const) {

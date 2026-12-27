@@ -158,7 +158,7 @@ and on a gamepad:
 - **Loop**, gamepad: pull the left stick right back and click it in. Keyboard: hold R or ↓ and tap X.
 
 Once begun it goes on, round and round, for as long as you hold the stick or the key over; the click or the X need not be held.
-Let go anywhere and it comes level the short way round. Loop with speed and height in hand. Without the click the stick
+Let go anywhere and it comes level the short way round. Too slow for a loop, it holds level and gathers speed first. Without the click the stick
 only banks, however hard you turn, and the plane levels itself as before.
 
 **The view from behind** looks up as far as 45° and never goes under the road or the car. `CAM_UP_DEG` in the tuning

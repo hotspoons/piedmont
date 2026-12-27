@@ -14,6 +14,8 @@ const BEAT_LIFT = 1.4 / Math.PI
 
 /** the angle of attack a stunt pulls to at full stick: short of the stall */
 const PULL = 0.34
+/** times its stalling speed that a wing wants before it is pulled up into a loop */
+const LOOP_SPEED = 1.6
 
 /**
  * STUNTS. Held over, an ordinary stick only banks: nobody rolls by turning hard. Asked for (`Intent.stunt`)
@@ -21,7 +23,7 @@ const PULL = 0.34
  * come level by the short way round before the ordinary hands take over. Null: nothing of the kind is on.
  */
 function stunt(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls['aero'] | null {
-  const k = m.stunts
+  const k = m.stunts, sp = m.craft
   if (!k || s.grounded) { s.stunt = null; return null }
   const over = clamp(c.side + c.strafe, -1, 1), nose = clamp(c.nose + c.lift, -1, 1), stick = Math.max(Math.abs(over), Math.abs(nose))
   if (c.stunt && stick > 0.5) s.stunt = { yaw: s.stunt?.yaw ?? s.yaw, out: false }
@@ -32,15 +34,20 @@ function stunt(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls['aero'
   if (s.stunt.out && Math.abs(s.roll) < Math.min(m.bank, 0.5)) { s.stunt = null; s.path = 0; return null }
   // what holds it up as it goes round: twice its weight while the wings lie flat, either way up, for nothing on edge
   let want = (G * up.y * (s.stunt.out ? 1.5 : 1.9)) / lift
-  let roll = over * k.roll
+  let roll = over * k.roll, pull = 0
   if (s.stunt.out) {
     // near the vertical there is no level to roll to yet: the nose comes down first
     roll = Math.abs(s.pitch) > 1.35 ? 0 : clamp(-s.roll * 4, -k.roll, k.roll)
     s.path = 0
-  } else if (Math.abs(nose) > 0.3) want = nose * PULL
+  } else if (Math.abs(nose) > 0.3) {
+    // too slow to get over the top, it holds level with the throttle open until it is not, rather than hang there and fall
+    const waits = nose > 0 && v < sp.stallMs * LOOP_SPEED && up.y > 0.7 && s.vel.y < v * 0.2
+    if (waits) want = (G - s.vel.y * 1.5) / lift
+    else { want = nose * PULL; pull = nose * 0.5 }
+  }
   const now = angleOfAttack(s.vel, fwd, up)
   s.lever = Math.min(1, s.lever + dt)
-  return { roll, pitch: clamp((clamp(want, -PULL, PULL) - now) * 7 + (Math.abs(nose) > 0.3 && !s.stunt.out ? nose * 0.5 : 0), -k.pitch, k.pitch), pull: k.pull }
+  return { roll, pitch: clamp((clamp(want, -PULL, PULL) - now) * 7 + pull, -k.pitch, k.pitch), pull: k.pull }
 }
 
 function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
