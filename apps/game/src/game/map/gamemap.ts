@@ -17,7 +17,7 @@ import { DATA_BASE, type Manifest } from '../../world/site'
 import type { FromMap, MapNav, ToMap } from './mapcore'
 import { LINES, PLACE_WORDS, type PlaceIcon } from './mapcells'
 import type { MapMark } from './mapink'
-import { followScale, hold, type MapView, turn, unproject } from './mapview'
+import { followScale, hold, type MapView, roam, turn, unproject } from './mapview'
 
 export type MapSize = 'small' | 'medium' | 'large'
 const SIZES: Record<MapSize, [number, number]> = { small: [230, 144], medium: [292, 180], large: [372, 230] }
@@ -300,10 +300,10 @@ export class GameMap {
   }
   private keepIn() {
     const [x0, y0, x1, y1] = this.bbox, w = this.want
-    w.x = Math.max(x0, Math.min(x1, w.x))
-    w.y = Math.max(y0, Math.min(y1, w.y))
     w.pitch = Math.max(0, Math.min(MOST_LEAN, w.pitch))
     w.scale = this.clampScale(w.scale)
+    w.x = roam(x0, x1, this.view.w / w.scale, w.x)
+    w.y = roam(y0, y1, this.view.h / w.scale, w.y)
   }
 
   /** every frame while it is open: the keys and the pad. The mouse and fingers come by event */

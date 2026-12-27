@@ -3027,7 +3027,8 @@ function syncMap(): void {
   } else if (raceWorld) for (const m of raceWorld.markers) marks.push({ id: `race:${m.course.id}`, x: m.x, y: m.y, kind: 'race', icon: 'p-flag', label: m.course.name })
   if (!goal && programWaypoint) goal = { x: programWaypoint.x, y: programWaypoint.y }
   marks.push(...jobMarks({ marks: zoneMarks.list(), items: mapJobs.items, selected: mapJobs.selected, goal, text: programWaypoint?.text, icon: markIcon }))
-  if (!drive.on && drive.car && site?.groundAt(drive.car.pos.x, drive.car.pos.z) !== null) marks.push({ id: 'car', x: drive.car.pos.x, y: -drive.car.pos.z, kind: 'yours', icon: 'm-car', label: 'Your car' })
+  // standing at it, the player's own arrow says enough
+  if (!drive.on && drive.car && playerPos().distanceTo(drive.car.pos) > 15 && site?.groundAt(drive.car.pos.x, drive.car.pos.z) !== null) marks.push({ id: 'car', x: drive.car.pos.x, y: -drive.car.pos.z, kind: 'yours', icon: 'm-car', label: 'Your car' })
   minimap.setMarks(marks)
   minimap.setGoal(goal)
 }

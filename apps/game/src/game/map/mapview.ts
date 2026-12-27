@@ -90,6 +90,15 @@ export function hold(v: MapView, was: { x: number; y: number }, sx: number, sy: 
   v.y += was.y - now.y
 }
 
+/**
+ * Where the focus may be along one side of the map, `from`…`to`, when `seen` metres of it are in sight: anywhere
+ * while that is a small part of it, and nearer the middle the more there is, so that all of it fills the picture.
+ */
+export function roam(from: number, to: number, seen: number, at: number): number {
+  const half = (to - from) / 2, inset = half * Math.max(0, Math.min(1, (seen / (2 * half) - 0.4) / 0.6))
+  return Math.max(from + inset, Math.min(to - inset, at))
+}
+
 /** the short way round from one heading to another */
 export const turn = (from: number, to: number): number => Math.atan2(Math.sin(to - from), Math.cos(to - from))
 

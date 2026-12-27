@@ -1,13 +1,18 @@
 // The game's map: its camera both ways, what it draws from the bake, and the way it finds by road.
 import { describe, expect, it } from 'vitest'
 import { buildCell, cellBox, cutCells, FILL_KINDS, LINE_FLOATS, type MapPart, type MapRoad, placeOf, PLACE_WORDS, shortStreet, simplify, spineRoad } from '../src/game/map/mapcells'
-import { followScale, footprint, hold, type MapView, matrix, project, toEdge, unproject } from '../src/game/map/mapview'
+import { followScale, footprint, hold, type MapView, matrix, project, roam, toEdge, unproject } from '../src/game/map/mapview'
 import { Follow, RoadMap } from '../src/game/map/route'
 import { GAME_ICONS } from '../src/ui/gameicons'
 
 const view = (o: Partial<MapView> = {}): MapView => ({ x: 1200, y: -340, yaw: 0.7, pitch: 0.9, scale: 0.8, ax: 0.5, ay: 0.8, w: 292, h: 180, ...o })
 
 describe('the map camera', () => {
+  it('lets the eye go to the very edge close to, and brings the whole map to the middle far off', () => {
+    expect(roam(-100, 100, 20, 400)).toBe(100)
+    expect(roam(-100, 100, 200, 90)).toBe(0)
+    expect(roam(-100, 100, 140, -100)).toBeCloseTo(-50)
+  })
   it('finds the ground under a point of the picture again', () => {
     for (const pitch of [0, 0.5, 1.05]) for (const [sx, sy] of [[10, 170], [146, 90], [280, 60]]) {
       const v = view({ pitch }), g = unproject(v, sx, sy), s = project(v, g.x, g.y)
