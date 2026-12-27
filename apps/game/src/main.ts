@@ -184,6 +184,7 @@ const canvas = $<HTMLCanvasElement>('#gl')
 // toggled on a live renderer. See render.ts for why a capture makes it expensive and
 // why turning it off makes the grass sparkle.
 const antialias = antialiasFor(bootSlug())
+plantUniforms.uPlantSamples.value = antialias ? 4 : 1
 /*
  * THE DEPTH BUFFER DECIDES WHETHER EARLY-Z EXISTS. three's logarithmic depth buffer writes
  * gl_FragDepth in every fragment shader, and a shader that writes depth cannot be depth-tested
@@ -1301,7 +1302,6 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   if (!target && wantBloom) target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType })
   if (!target && !mode) return // log depth and no post AA: nothing the chain can do
   if (target && antialias) target.samples = 4
-  plantUniforms.uPlantSamples.value = antialias ? 4 : 1
   const c = new EffectComposer(renderer, target)
   c.addPass(new RenderPass(scene, camera))
   // first: it reads the frame as the materials drew it, before anything is laid over it
