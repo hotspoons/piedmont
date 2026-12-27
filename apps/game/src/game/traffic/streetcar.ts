@@ -19,7 +19,7 @@ const lamp = (r: number, g: number, b: number, k: number) => {
 const HEAD = lamp(1, 0.93, 0.78, 5), RUNNING = lamp(1, 0.02, 0.01, 0.7), BRAKE = lamp(1, 0.012, 0.006, 2.6), AMBER = lamp(1, 0.3, 0.01, 2.6)
 
 interface Rig { body: THREE.Mesh; front: THREE.Mesh; rear: THREE.Mesh; shade: THREE.Mesh; head: THREE.Mesh; tail: THREE.Mesh; left: THREE.Mesh; right: THREE.Mesh }
-interface Kind { levels: THREE.BufferGeometry[]; wheelR: number }
+interface Kind { levels: THREE.BufferGeometry[]; wheelR: number; spec: CarSpec }
 const kinds = new Map<string, Kind>()
 const made = new Map<string, { object: THREE.Object3D; doc: VehicleDoc }>()
 
@@ -34,7 +34,7 @@ export function streetCarOf(kind: number, paint: number, spec: CarSpec): { objec
   let m = made.get(key)
   if (m) return m
   const levels = LEVELS.map(([d], i) => carGeometry(kind, d, paint, i >= ROLLING))
-  kinds.set(key, { levels, wheelR: spec.wheelR })
+  kinds.set(key, { levels, wheelR: spec.wheelR, spec })
   const object = new THREE.Group()
   object.userData.streetCar = key
   const mat = carMaterial()
@@ -65,6 +65,13 @@ export function streetCarOf(kind: number, paint: number, spec: CarSpec): { objec
 
 const rigs = new WeakMap<THREE.Object3D, Rig>()
 export const isStreetCar = (o: THREE.Object3D): boolean => !!o.userData.streetCar
+/** which everyday car a model is: its kind, paint and measures; null for any other model */
+export function streetCarKey(o: THREE.Object3D): { kind: number; paint: number; spec: CarSpec } | null {
+  const key = o.userData.streetCar as string | undefined, k = key ? kinds.get(key) : undefined
+  if (!key || !k) return null
+  const [kind, paint] = key.split('|').map(Number)
+  return { kind, paint, spec: k.spec }
+}
 
 export interface Doing { dist2: number; speed: number; dt: number; braking: boolean; signal: -1 | 0 | 1; hazards: boolean; night: number; time: number; loose: boolean }
 

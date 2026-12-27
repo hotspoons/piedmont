@@ -73,8 +73,11 @@ standing (`LeftVehicles`). A new kind is a new source.
 
 - A parked car is claimed for good (`LooseCars.claim`): it leaves the parked set and its place stays
   empty until the world is rebuilt. It becomes an `OwnCar` with its own model and paint.
-- **Moving traffic** cannot be entered yet. The comment "MOVING TRAFFIC GOES HERE" marks the place: find a
-  stopped car, take it out of the traffic, hand its kind, paint and pose to `streetCarAt`, call `useCar`.
+- A car in the **traffic** can be taken while it goes no faster than 2 m/s (`TrafficLayer.within`), and
+  drivers stop for somebody on foot in their way. `TrafficLayer.claim` hands over the car itself with its
+  dents, and keeps its place among the drivers for another that comes on to the road out of sight. Whoever
+  drove it gets out on the driver's side and runs (`turnedOut` in `main.ts`): an ordinary person of the
+  crowd, gone when far away. The `enter` event says `traffic: 'driven'`, or `'empty'` for a wreck.
 - `besideRoom` finds where a person stands on getting out: beside, behind or in front, with a clear
   sweep from the seat, at the same level, never in deep water or indoors. With no room it says so and
   the player stays in. Above 3 m/s, or in the air, it refuses.

@@ -117,7 +117,8 @@ Out of the car the same keys mean:
 | Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
 
 **Getting in and out.** On foot, walk up to a parked car, or to something you left, and press **G**
-(D-pad up). Any parked car can be taken, and it becomes your car. G again gets you out beside it,
+(D-pad up). Any parked car can be taken, and so can a car in the traffic once it has stopped:
+step in front of it, or wait for the lights. Its driver gets out and runs. The car becomes yours. G again gets you out beside it,
 and it stays where you left it. You have to be nearly stopped, an aircraft has to have landed, and there
 has to be room to stand. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
 the prop plane and the jet have lights (**L**).

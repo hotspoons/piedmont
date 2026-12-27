@@ -46,10 +46,10 @@ import { FlyControls } from './game/move/fly'
 import { Person } from './game/modes/figures'
 import { ModePlayer } from './game/modes/player'
 import type { ModeState } from './game/modes/motion'
-import { ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
+import { type ModeEvent, ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
 import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, type Box, type Ride, type RideSource } from './game/modes/rides'
 import { LampRig } from './game/vehicle/lamprig'
-import { driveStreetCar, isStreetCar, streetCarOf } from './game/traffic/streetcar'
+import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/traffic/streetcar'
 import type { Visitor } from './world/interiors/interiors'
 import { MODE_IDS, isMode, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
 import { keyLabel } from '@apex/engine/input/bindings'
@@ -3732,6 +3732,51 @@ function streetCarAt(kind: number, paint: number, spec: ParkedCar['spec'], objec
   scene.add(car.mesh)
   return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: spec.halfL * 2, y: spec.roofY, z: spec.halfW * 2 }, scale: 1, glazed: 0 }, base: undefined, mounted: null }
 }
+/** the same for a build a level has on its roads: the model as it drove there, on the build's own numbers */
+function builtCarAt(from: VehicleDoc, object: THREE.Object3D, at: { x: number; y: number; z: number }, yaw: number): OwnCar | null {
+  if (!physics || !site) return null
+  const doc = structuredClone(from), s = doc.spec
+  const surface = { heightAt: site.groundAt, edgeDistance: site.edgeDistance, treesNear: site.treesNear }
+  const car = new RapierCar(physics.spawnCar({ x: at.x, z: at.z, yaw }, undefined, doc), surface, object, true)
+  car.stand(at.x, at.y, at.z, yaw)
+  scene.add(car.mesh)
+  return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: s.length ?? 4.5, y: s.height ?? 1.5, z: s.width ?? 1.9 }, scale: 1, glazed: 0 }, base: undefined, mounted: null }
+}
+/** out of the traffic with a car, and out of the car with whoever drove it. How it was; null when it is gone */
+function takeFromTraffic(e: number): 'driven' | 'empty' | null {
+  const got = traffic?.claim(e)
+  if (!got) return null
+  const key = streetCarKey(got.object)
+  const o = key ? streetCarAt(key.kind, key.paint, key.spec, got.object, got.at, -got.yaw) : builtCarAt(got.doc, got.object, got.at, -got.yaw)
+  if (!o) return null
+  useCar(o)
+  setDrive(true)
+  if (got.driven) turnedOut(got, (got.doc.spec.width ?? 1.8) / 2 + 0.7)
+  return got.driven ? 'driven' : 'empty'
+}
+/** what people say who have just lost their car */
+const LOST = ['Hey! That’s my car!', 'What are you doing?!', 'Take it, just take it!', 'Somebody call the police!', 'My groceries are in there!', 'I just washed that!', 'Not again!']
+/** those who were turned out of their cars, until they are out of the way */
+const turned: { e: number; until: number }[] = []
+function turnedOut(car: { at: { x: number; y: number; z: number }; yaw: number }, beside: number): void {
+  const c = people.need()
+  // out by the driver's door, on the left
+  const x = car.at.x - Math.sin(car.yaw) * beside, y = -car.at.z + Math.cos(car.yaw) * beside
+  const e = c.add({ x, y, z: car.at.y, yaw_deg: (car.yaw * 180) / Math.PI + 90, team: 'neutral', does: 'flee', who: 'player', temper: 'timid', sight: 45 })
+  if (!e) return
+  c.speak(e, LOST[Math.floor(Math.random() * LOST.length)], 4)
+  turned.push({ e, until: performance.now() + 120_000 })
+}
+/** they are gone once they are far off, or have been about long enough and nobody is near */
+function tickTurned(): void {
+  for (let i = turned.length - 1; i >= 0; i--) {
+    const t = turned[i], n = people.crowd?.get(t.e)
+    const d = n ? Math.hypot(n.x - camera.position.x, n.y + camera.position.z) : Infinity
+    if (n && d < 90 && (d < 35 || performance.now() < t.until)) continue
+    if (n) people.crowd!.remove(t.e)
+    turned.splice(i, 1)
+  }
+}
 /** their wheels turn and their lamps are lit: a car from the street does that for itself */
 function tickStreetCars(dt: number): void {
   const time = performance.now() / 1000
@@ -3755,22 +3800,19 @@ const bodyBox = (id: ModeId, s: ModeState): Box => {
   return { at: { ...s.at }, yaw: s.yaw, halfL, halfW, height }
 }
 /** in it: the mode changes, the view goes over, and whoever wants to know is told */
-function boarded(id: ModeId, go: () => void, parked = false): void {
+function boarded(id: ModeId, go: () => void, how: () => Pick<ModeEvent, 'parked' | 'traffic'> = () => ({})): void {
   const was = currentMode()
   keepView()
   go()
   if (currentMode() !== id) return
   modeName.show(modeRow(id).name)
-  modeEvents.tell('enter', { mode: id, was, vehicle: id, parked, ...sitePos() })
-  modeEvents.tell('change', { mode: id, was, vehicle: id, parked, ...sitePos() })
+  modeEvents.tell('enter', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
+  modeEvents.tell('change', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
 }
 function keepView(): void { seatChange.t = 0; seatChange.p.copy(camera.position); seatChange.q.copy(camera.quaternion) }
 
 /**
  * WHAT THERE IS TO GET INTO, nearest first. One source a kind.
- *
- * MOVING TRAFFIC GOES HERE: a source that finds a stopped car near `at`, whose `board` takes it out of
- * the traffic (its driver with it), hands its kind, paint and pose to `streetCarAt`, and calls `useCar`.
  */
 const rideSources: RideSource[] = [
   // the player's own, and those driven before
@@ -3797,7 +3839,16 @@ const rideSources: RideSource[] = [
     return { d: n.d, verb: modeRow('drive').board!.verb, name: 'this car', board: () => boarded('drive', () => {
       const c = n.car, got = looseCars()!.claim(c), o = streetCarAt(c.kind, c.paint, c.spec, got.object, got.at, -got.yaw)
       if (o) { useCar(o); setDrive(true) }
-    }, true) }
+    }, () => ({ parked: true })) }
+  },
+  // in the traffic, while it stands or crawls: at a light, in a jam, stopped for whoever is in its way
+  (at, reach) => {
+    const n = traffic?.within(at, reach)
+    if (!n) return null
+    return { d: n.d, verb: modeRow('drive').board!.verb, name: 'this car', board: () => {
+      let was: ReturnType<typeof takeFromTraffic> = null
+      boarded('drive', () => { was = takeFromTraffic(n.e) }, () => ({ traffic: was ?? undefined }))
+    } }
   },
 ]
 
@@ -5551,6 +5602,7 @@ function frame() {
   }
   if (!paused) tickLoose(real)
   fpMark('traffic')
+  if (turned.length) tickTurned()
   if (people.crowd && !paused) {
     if (powers.armed && currentMode() && !menu.open && !finishView.open) {
       const foot = !!me?.held && me.row?.scheme === 'foot'

@@ -15,6 +15,8 @@ export interface ModeEvent {
   vehicle?: ModeId
   /** a car that was standing parked until now */
   parked?: boolean
+  /** a car taken out of the traffic, and whether there was somebody at the wheel */
+  traffic?: 'driven' | 'empty'
   x: number
   y: number
 }

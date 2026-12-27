@@ -77,9 +77,18 @@ export interface TrafficSpec {
 const OFF_ROAD = 0xffff
 
 /** Where a car is on screen and in the solver, for one entity. */
+/** a car going no faster than this can be got into, m/s */
+const TAKE_MS = 2
+const UP = new THREE.Vector3(), EULER = new THREE.Euler()
+/** which way a mesh faces about the vertical, however it leans */
+const headingOf = (o: THREE.Object3D): number => EULER.setFromQuaternion(o.quaternion, 'YZX').y
+
 interface Shown {
   e: number
   mesh: THREE.Object3D
+  /** what the mesh is a copy of, and the build it is */
+  model: THREE.Object3D
+  doc: VehicleDoc
   body: TrafficBody | null
   /** who drives it (drivers.ts), and where on the road it is */
   car: Car
@@ -586,7 +595,7 @@ export class TrafficLayer {
     this.group.add(mesh)
     const half = { x: (m.doc.spec.length ?? 4.4) / 2, y: (m.doc.spec.height ?? 1.4) / 2, z: (m.doc.spec.width ?? 1.8) / 2 }
     const body = this.physics ? this.physics.spawnKinematic(half) : null
-    const shown: Shown = { e, mesh, body, car, massKg: m.doc.spec.mass ?? 1500, wrecked: false, hidden: false, chain: slot?.chain ?? 0, limit: 13.4, obey, lamps: trafficLamps(mesh, m.doc), swerve: 0, swerveV: 0, heat: 0, heatAt: 0, sounds: m.doc.sounds }
+    const shown: Shown = { e, mesh, model: m.object, doc: m.doc, body, car, massKg: m.doc.spec.mass ?? 1500, wrecked: false, hidden: false, chain: slot?.chain ?? 0, limit: 13.4, obey, lamps: trafficLamps(mesh, m.doc), swerve: 0, swerveV: 0, heat: 0, heatAt: 0, sounds: m.doc.sounds }
     if (body) this.byCollider.set(body.colliderHandle, shown)
     if (!slot && !this.putBack(shown)) shown.hidden = true
     shown.limit = SpeedLimit.v[e] = this.roads[car.road]?.limit_ms ?? 13.4
@@ -734,6 +743,75 @@ export class TrafficLayer {
   }
 
   /**
+   * A CAR SOMEBODY ON FOOT CAN GET INTO: standing or nearly, on its wheels, within `reach` metres of its
+   * side; the nearest of them. `at` is in the world frame.
+   */
+  within(at: { x: number; y: number; z: number }, reach: number): { e: number; d: number } | null {
+    let best: { e: number; d: number } | null = null
+    for (const s of this.shown) {
+      if (s.hidden || !s.mesh.parent || !s.mesh.visible) continue
+      const p = s.mesh.position, halfL = Vehicle.lengthM[s.e] / 2, halfW = Vehicle.widthM[s.e] / 2
+      if (Math.hypot(p.x - at.x, p.z - at.z) > reach + halfL + halfW) continue
+      const d = fromBody({ x: at.x, y: at.y + 0.5, z: at.z }, { x: p.x, y: p.y, z: p.z, yaw: headingOf(s.mesh), halfL, halfW, height: s.doc.spec.height ?? 1.4 })
+      if (d > reach || (best && d >= best.d)) continue
+      const v = s.body && this.loose(s) ? s.body.state() : null
+      if ((v ? Math.hypot(v.vx, v.vy, v.vz) : Math.abs(Vehicle.speed[s.e])) > TAKE_MS || UP.set(0, 1, 0).applyQuaternion(s.mesh.quaternion).y < 0.6) continue
+      best = { e: s.e, d }
+    }
+    return best
+  }
+  private loose(s: Shown): boolean { return s.wrecked || (s.shuntT ?? -1) >= 0 }
+
+  /**
+   * SOMEBODY DRIVES IT AWAY: the car itself, with its paint and its dents, is no longer the traffic's. Its
+   * place among the drivers is kept for another of the same kind, which comes on to the road somewhere out
+   * of sight as a recycled wreck does. `driven`: there was somebody at the wheel.
+   */
+  claim(e: number): { object: THREE.Object3D; doc: VehicleDoc; at: { x: number; y: number; z: number }; yaw: number; driven: boolean } | null {
+    const s = this.shown.find((x) => x.e === e)
+    if (!s || s.hidden) return null
+    const object = s.mesh, p = object.position
+    const out = { object, doc: s.doc, at: { x: p.x, y: p.y, z: p.z }, yaw: headingOf(object), driven: !s.wrecked }
+    if (!isStreetCar(object)) setDetail(object, 1)
+    this.dentedCars.delete(s)
+    s.lamps.removeFromParent()
+    object.removeFromParent()
+    object.position.set(0, 0, 0)
+    object.quaternion.identity()
+    // the next one, whole
+    s.mesh = s.model.clone(true)
+    s.mesh.name = object.name
+    s.mesh.visible = false
+    s.lamps = trafficLamps(s.mesh, s.doc)
+    s.lodWant = undefined
+    if (this.loose(s)) {
+      if (s.wrecked) { this.wrecked--; this.wrecks.splice(this.wrecks.indexOf(s), 1) }
+      s.wrecked = s.hazards = false
+      s.shuntT = -1
+      s.body?.rest()
+      makeDriver(this.actors.world, e, this.rand, { obeyRate: s.obey })
+      SpeedLimit.v[e] = s.limit
+      setPhysical(this.actors, e, 'kinematic')
+      OnRoad.chain[e] = s.chain
+    }
+    // out of the solver now, not next frame: the car that takes its place stands in the same box
+    s.body?.enable(false)
+    this.offRoad(s)
+    return out
+  }
+  /** off the road, until there is a place for it out of sight */
+  private offRoad(s: Shown): void {
+    s.car.held = false
+    s.car.out = true
+    s.car.v = 0
+    OnRoad.s[s.e] = 0
+    Vehicle.speed[s.e] = 0
+    s.hidden = true
+    s.mesh.visible = false
+    s.swerve = s.swerveV = s.heat = 0
+  }
+
+  /**
    * A wreck becomes a car again: straightened, back on rails, driven, and hidden until the road
    * has a place for it out of the player's sight. The pile-up can go on for ever this way and
    * the solver and the renderer only ever carry `TRAFFIC_WRECKS_MAX` of it.
@@ -752,13 +830,7 @@ export class TrafficLayer {
     SpeedLimit.v[e] = s.limit
     setPhysical(this.actors, e, 'kinematic')
     OnRoad.chain[e] = s.chain
-    OnRoad.s[e] = 0
-    Vehicle.speed[e] = 0
-    s.car.held = false
-    s.car.out = true
-    s.hidden = true
-    s.mesh.visible = false
-    s.swerve = s.swerveV = s.heat = 0
+    this.offRoad(s)
   }
 
   /**
