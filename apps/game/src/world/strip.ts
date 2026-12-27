@@ -192,7 +192,7 @@ export async function buildStrip(
       uv[k * 2] = (x - bx0) / (bx1 - bx0)
       uv[k * 2 + 1] = (-z - by0) / (by1 - by0)
       edge[k] = e.d
-      roadside[k] = (e.who ?? 0) < 0 && e.d > 0 ? Math.max(e.d, 2) : e.d
+      roadside[k] = (e.who ?? 0) < 0 ? Math.max(e.d, 2) : e.d
       paved[k] = pavedAt ? pavedAt(x, z) : 0
       k++
       // a wide row is itself the hitch: one station of a primary strip is ~80 edgeDistance probes
