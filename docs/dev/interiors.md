@@ -59,6 +59,13 @@ doors around one. It is plain data, the same on every load:
 that building's group and boxes to its `bodies`; both are taken away with it. Keep a clear way in from
 each door.
 
+## From the garage into the house
+
+`intoHouse` (`rooms.ts`) puts a doorway in a wall between the garage and the house, as far from the garage door as it
+can be, clear of the stairs and the front door, with steps up to it in the garage where the house's floor is higher.
+It is in `Interior.ways`: `from`, `to`, `at`, `yaw`, `z`, `w`, `h`, `steps`. There is none where the floors are more
+than a metre apart.
+
 ## Upstairs
 
 A house has the floors its windows show; any other building has the storeys of its facade, four at most
@@ -115,7 +122,7 @@ To add a piece, add a row to `MAKE` in `things.ts` and ask for it in a rule in `
 
 ## Limits
 
-- The ground floor of a house is one room, and there is no way through from the garage to it.
+- The ground floor of a house is one room beside its garage.
 - Doorways inside a house have no doors.
 - From inside, windows are lit panels. You cannot see out through them.
 - Buildings open up near the player only. There, people on foot (`docs/dev/people.md`) have doors opened for

@@ -124,6 +124,8 @@ class Floor {
     this.door = mine[0]?.at ?? (head && (!part || inRing(part, head[0], head[1])) ? head : ways[0] ?? r.ring[0])
     // the flight, the well, and the way round them
     for (const s of flights) this.keep.push(boxAt({ at: onStair(s, s.open * 0.4, -LANDING), yaw: s.yaw }, s.w + 0.8, s.run + 2 * LANDING))
+    // the way between the garage and the house, on this side of it, and its steps
+    for (const q of it.ways) if (q.from === k || q.to === k) this.keep.push(boxAt({ at: q.at, yaw: q.from === k ? q.yaw + Math.PI : q.yaw }, q.w + 0.2, 1.3 + q.steps.length * 0.3))
     // nobody puts a sofa in a doorway: the leaf swings there, and people have to get past it
     // and a garage is for the car first
     for (const d of mine) this.keep.push(d.kind === 'lift' ? boxAt({ at: d.at, yaw: d.yaw + Math.PI }, d.garage ? 2.4 : d.w + 0.5, 5.2) : boxAt({ at: d.at, yaw: d.yaw + Math.PI }, d.w + 0.5, 2))

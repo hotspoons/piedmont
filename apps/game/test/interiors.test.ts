@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { carve, type CutBox, type Tri } from '../src/world/interiors/cut'
 import { planDoors, type Stood } from '../src/world/interiors/doorplan'
-import { doorBox, planInterior, shellOf, solidsOf, type Solid } from '../src/world/interiors/rooms'
+import { doorBox, floorAt, planInterior, shellOf, solidsOf, type Solid } from '../src/world/interiors/rooms'
 import { wants, type Visitor } from '../src/world/interiors/interiors'
 import { buildMassing, type MassInput } from '../src/world/massing'
 import { STYLE } from '../src/world/buildingstyle'
@@ -98,6 +98,39 @@ describe('the rooms behind them', () => {
       expect(solidAt(solid, ...beside, d.z + 1)).toBe(true)
     }
   })
+  it('from the garage somebody walks into the house, up its steps and through the wall', () => {
+    // level with the drive, and a floor most of a metre over it
+    for (const base of [0.1, 0.4, 0.75]) for (const g of [{ wall: 0, t: 10.5, w: 2.9 }, { wall: 0, t: 3, w: 2.9 }]) {
+      const b = house({ base }, g), it = planInterior(b, flat)!, q = it.ways[0], solid = solidsOf(b, it), named = `${base} ${g.t}`
+      expect(it.ways, named).toHaveLength(1)
+      expect([it.rooms[q.from].use, it.rooms[q.to].use]).toEqual(['garage', 'home'])
+      expect(it.rooms[q.from].ceiling).toBeGreaterThan(q.z + q.h)
+      const s = Math.sin(q.yaw), c = Math.cos(q.yaw), at = (v: number, u = 0): P2 => [q.at[0] + s * v + c * u, q.at[1] + c * v - s * u]
+      // a person's width at chest and head height, from the garage's floor to the house's
+      for (let v = -1.2; v < 1.1; v += 0.05) for (const u of [-0.3, 0, 0.3]) for (const z of [0.9, 1.7]) expect(solidAt(solid, ...at(v, u), q.z + z), `${named} ${v.toFixed(2)}`).toBe(false)
+      for (const u of [-0.55, 0.55]) expect(solidAt(solid, ...at(0.05, u), q.z + 1)).toBe(true)
+      expect(solidAt(solid, ...at(0.05), q.z + q.h + 0.1)).toBe(true)
+      // no step on the way is more than a foot can take, and each is as high as it is drawn
+      const slab = it.rooms[q.from]
+      let floor = floorAt(slab, ...at(-2))
+      for (let v = -2; v < 0.6; v += 0.02) {
+        const z = v > 0 ? q.z : Math.max(floorAt(slab, ...at(v)), ...q.steps.filter((t) => solidAt([t], ...at(v), t.z1 - 0.01)).map((t) => t.z1))
+        expect(z - floor, `${named} ${v.toFixed(2)}`).toBeLessThan(0.21)
+        floor = z
+      }
+      // and nothing is drawn across it
+      const { faces } = shellOf(it, flat)
+      for (const t of faces) {
+        const [x, y, z] = [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3), dx = x - q.at[0], dy = -z - q.at[1]
+        const along = dx * s + dy * c, side = Math.abs(dx * c - dy * s)
+        expect(along > 0.02 && along < 0.08 && side < q.w / 2 - 0.05 && y > q.z + 0.05 && y < q.z + q.h - 0.05).toBe(false)
+      }
+    }
+  })
+  it('there is none where the floors are a storey apart, or nobody has a garage', () => {
+    expect(planInterior(house({ base: 1.6 }), flat)?.ways).toEqual([])
+    expect(planInterior(house({}, null), flat)!.ways).toEqual([])
+  })
   it('a garage holds a car, at the level of the drive', () => {
     const it = planInterior(house(), flat)!, g = it.rooms.find((r) => r.use === 'garage')!
     expect(g.floor).toBeLessThan(0.1)
@@ -107,7 +140,7 @@ describe('the rooms behind them', () => {
   it('ground that comes level with a garage door stays under its slab, all the way back', () => {
     const b = house(), sill = planInterior(b, flat)!.rooms.find((r) => r.use === 'garage')!.floor
     const it = planInterior(b, () => sill)!, g = it.rooms.find((r) => r.use === 'garage')!
-    const back = shellOf({ ...it, rooms: [g], doors: [], windows: [] }, flat).floors.flat().map((v) => v[1])
+    const back = shellOf({ ...it, rooms: [g], doors: [], windows: [], ways: [] }, flat).floors.flat().map((v) => v[1])
     expect(Math.max(...back)).toBeGreaterThan(sill + 0.1)
     expect(Math.max(...back)).toBeLessThan(sill + 0.2)
     expect(Math.min(...back)).toBeGreaterThanOrEqual(sill)
