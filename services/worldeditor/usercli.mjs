@@ -27,7 +27,7 @@ const [what, name, role] = args
 
 /** Ask without showing what is typed. */
 function ask(question) {
-  if (!process.stdin.isTTY) return new Promise((done) => { const rl = createInterface({ input: process.stdin }); rl.once('line', (l) => { rl.close(); done(l) }); rl.once('close', () => done('')) })
+  if (!process.stdin.isTTY) return new Promise((done) => { const rl = createInterface({ input: process.stdin }); rl.once('line', (l) => { done(l); rl.close() }); rl.once('close', () => done('')) })
   return new Promise((done) => {
     process.stdout.write(question)
     let typed = ''

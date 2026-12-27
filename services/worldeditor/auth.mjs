@@ -308,7 +308,10 @@ export class Auth {
     const tooLong = typeof password !== 'string' || password.length > 256
     const u = await this.turns.run(() => this.local.check({ username, password: tooLong ? '' : password }))
     // the address, and never the name that was typed: people type their password there
-    if (!u) return this.log(`sign-in: a wrong user name or password from ${from}`)
+    if (!u) {
+      this.log(`sign-in: a wrong user name or password from ${from}`)
+      return null
+    }
     this.tries.good(both, true)
     for (const [key] of asked.slice(1)) this.tries.good(key)
     return u

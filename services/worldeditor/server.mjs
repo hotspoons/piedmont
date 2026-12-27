@@ -725,7 +725,7 @@ const server = http.createServer(async (req, res) => {
 
     return json(res, 404, { error: `no route for ${req.method} ${url.pathname}` })
   } catch (e) {
-    const status = e?.status ?? (e?.code === 'ENOENT' ? 404 : 500)
+    const status = e?.status ?? (e?.code === 'ENOENT' ? 404 : e instanceof URIError ? 400 : 500)
     if (status >= 500) console.error(`${req.method} ${url.pathname}:`, e)
     return json(res, status, { error: String(e?.message ?? e) })
   }
