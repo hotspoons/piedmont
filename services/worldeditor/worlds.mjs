@@ -21,7 +21,7 @@
 // crofton-crownsville's eighteen hand-chosen roads were picked against the square's reach.
 
 import { circleFor, haversineM, lengthM, pointInRing, slugify } from './geo.mjs'
-import { WEATHERS } from './vocab.mjs'
+import { WEATHERS, upkeepWrong } from './vocab.mjs'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/
 
@@ -142,6 +142,7 @@ export function validate(world, sharding = {}) {
       if (L.style != null && !STYLES.includes(L.style)) errors.push(`look.style must be one of ${STYLES.join(', ')}`)
       if (L.season != null && !SEASONS.includes(L.season)) errors.push(`look.season must be one of ${SEASONS.join(', ')}`)
       if (L.weather != null && !WEATHERS.includes(L.weather)) errors.push(`look.weather must be one of ${WEATHERS.join(', ')}`)
+      if (L.upkeep != null && upkeepWrong(L.upkeep)) errors.push(`look.upkeep ${upkeepWrong(L.upkeep)}`)
       if (L.relief != null && !(Number.isFinite(L.relief) && L.relief >= 0.25 && L.relief <= 10)) errors.push('look.relief must be a number between 0.25 and 10 (terrain exaggeration, 1 = as measured)')
       if (L.water_level_m != null && !(Number.isFinite(L.water_level_m) && L.water_level_m >= -100 && L.water_level_m <= 1000)) errors.push('look.water_level_m must be a number between -100 and 1000 (metres NAVD88 / above the ellipsoid)')
       // the ids are the game's own table (apps/game/src/game/modes/registry.ts) and are not repeated
@@ -218,6 +219,7 @@ export function fromDraw({ slug, name, boundary, centre, radius_m, primary, road
     if (look.style) L.style = look.style
     if (look.season) L.season = look.season
     if (look.weather) L.weather = look.weather
+    if (look.upkeep != null && look.upkeep !== '') L.upkeep = look.upkeep
     if (Number.isFinite(look.water_level_m)) L.water_level_m = Number(look.water_level_m)
     if (Number.isFinite(look.relief) && Number(look.relief) !== 1) L.relief = Number(look.relief)
     // kept as they came, so that `validate` refuses a bad one; an empty choice is no choice

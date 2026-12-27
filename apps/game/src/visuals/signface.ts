@@ -11,6 +11,7 @@
 // The art's own frame is the READER's: u to the reader's right, v up, metres, depth toward the
 // reader. The plate faces −Z before the yaw is applied, as every head and kit piece here does.
 import * as THREE from 'three'
+import { upkeep } from './upkeep'
 import fontUrl from '../assets/fonts/overpass.ttf?url'
 import { makeRetroreflective, retro } from './retro'
 import { chainCompile } from './shading'
@@ -241,7 +242,7 @@ let faceMat: THREE.MeshStandardMaterial | null = null
 /** prismatic sheeting: a painted plate by day, the brightest thing in your headlights by night */
 export function signMaterial(): THREE.MeshStandardMaterial {
   if (faceMat) return faceMat
-  faceMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0 })
+  faceMat = upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0 }), 'thing')
   faceMat.name = 'signs'
   makeRetroreflective(faceMat, retro.uniforms, 1)
   retro.add(faceMat, 'sign')
@@ -268,5 +269,5 @@ export function signMaterial(): THREE.MeshStandardMaterial {
 let metalMat: THREE.MeshStandardMaterial | null = null
 /** galvanised steel and mill aluminium */
 export function signMetal(): THREE.MeshStandardMaterial {
-  return (metalMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35 }))
+  return (metalMat ??= upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35 }), 'thing'))
 }

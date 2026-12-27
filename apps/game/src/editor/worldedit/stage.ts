@@ -19,6 +19,7 @@ import { api, type Level } from './api'
 import { assetsvc, type AssetItem, type Build } from '../../assets/assetsvc'
 import { typeOf } from '../../assets/classes'
 import { weatherLabel, WEATHERS, WEATHER_ALSO } from '../../weather/system'
+import { UPKEEP } from '../../world/upkeep'
 import { loadCatalog } from '../../world/placements'
 import { loadPoints, type Point } from '../../game/world/points'
 import { TRAFFIC_LEVELS } from '../../game/world/zones'
@@ -452,6 +453,13 @@ export class StagePanel {
         value: look.season ?? 'summer',
         options: withPresent(SEASONS.map(([value, label]) => ({ value, label })), look.season, 'the game does not have this'),
         onChange: (v) => { look.season = v; this.changed() },
+      }),
+      select<string>({
+        label: 'Upkeep',
+        value: typeof look.upkeep === 'string' ? look.upkeep : look.upkeep === undefined ? '' : 'table',
+        note: 'How well the place is kept while this level is played',
+        options: withPresent([{ value: '', label: 'As the world has it' }, ...UPKEEP.map((v) => ({ value: v.id, label: v.label })), ...(look.upkeep !== undefined && typeof look.upkeep !== 'string' ? [{ value: 'table', label: 'Its own amounts' }] : [])], typeof look.upkeep === 'string' ? look.upkeep : undefined, 'the game does not have this'),
+        onChange: (v) => { if (v === 'table') return; if (v) look.upkeep = v; else delete look.upkeep; this.changed() },
       }),
     )
     if (typeof lv.preset === 'object' && lv.preset) b.append(callout(`It also sets ${Object.keys(lv.preset).length} tuning knobs of its own, written by an agent or in Shell.`, 'info'))

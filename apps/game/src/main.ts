@@ -1,6 +1,8 @@
 import { GiPass, installGiChunks } from './visuals/ssgi'
 import { installLightGridChunks, lightGrid } from './visuals/lightgrid'
 import { installSettledChunks } from './visuals/settled'
+import { installUpkeepChunks, setUpkeepAmounts } from './visuals/upkeep'
+import { UPKEEP, UPKEEP_DEFAULT, UpkeepAsk, resolveUpkeep } from './world/upkeep'
 // game viewer: look at what bake baked, from above and from the driver's seat.
 import { tickPavement } from './visuals/pavement'
 import { SunCascades, installCascadeChunks } from './visuals/csm'
@@ -231,6 +233,7 @@ installCascadeChunks()
 installFilmCurve()
 installLightGridChunks()
 installSettledChunks()
+installUpkeepChunks()
 installGiChunks()
 installGlossChunk()
 // the player's settings, here because one of them says what the world is drawn with
@@ -596,6 +599,8 @@ const ui = new ViewerUI({
   onTrees: (t) => chooseTrees(t),
   onRelief: (k) => chooseRelief(k),
   onWeather: (w) => setWeatherSelection(w),
+  onUpkeep: (v) => chooseUpkeep(v),
+  upkeep: () => upkeepChoice(),
   onLayers: () => applyLayers(),
   onDrive: () => hotkey('drive'),
   onPhoto: () => toPhoto(),
@@ -675,6 +680,7 @@ const menu = new GameMenu({
       set: (v) => chooseTrees(v as 'realistic' | 'cards' | 'lollipop'),
     },
     weather: { options: WEATHERS.map((v) => ({ value: v, label: weatherLabel(v) })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
+    upkeep: { get options() { return upkeepChoice().options }, get: () => upkeepChoice().value, set: (v) => chooseUpkeep(v) },
     reflections: {
       options: [{ value: 'auto', label: 'auto' }, { value: 'full', label: 'full' }, { value: 'simple', label: 'simple' }],
       get: () => settings.data.reflections ?? 'auto',
@@ -2063,6 +2069,9 @@ async function loadSite(slug: string) {
     weather.setPlace(place)
     void loadClimate(slug).then((climate) => { if (climate && site?.manifest.slug === slug) { site.manifest.climate = climate; weather.setPlace({ ...place, climate }) } })
   }
+  // the last world's upkeep is not this one's; a knob moved in the panel stays moved, as every knob does
+  const upkeepHeld = siteTuneAccess.touched?.().has('UPKEEP') ?? false
+  if (!upkeepHeld) tuneKey('UPKEEP')?.set(resolveUpkeep(UPKEEP_DEFAULT)!.level)
   const tuned = await applySiteTuning(slug, siteTuneAccess)
   worldModes = tuned.look?.modes ?? null
   // the player's Display ▸ Detail outranks the world's own look file on the knobs it governs
@@ -2085,6 +2094,11 @@ async function loadSite(slug: string) {
   // or shared view's style gives way to the world's, as before.
   if (tuned.look?.style && !urlQ.get('style') && isStyle(tuned.look.style) && tuned.look.style !== style) setStyle(tuned.look.style)
   if (tuned.look?.season && !urlQ.get('season') && SEASONS.includes(tuned.look.season as Season) && tuned.look.season !== season) setSeason(tuned.look.season as Season)
+  // how well it is kept: the world's own word, then the player's (Display > Upkeep), then the link's; a level's comes after
+  worldUpkeep = resolveUpkeep(tuned.look?.upkeep) ? tuned.look!.upkeep : T.UPKEEP
+  const mineUpkeep = settings.data.upkeep ?? 'world'
+  if (!upkeepHeld) setUpkeep(mineUpkeep === 'world' ? worldUpkeep : mineUpkeep, false)
+  if (urlQ.get('upkeep')) setUpkeep(Number.isFinite(Number(urlQ.get('upkeep'))) ? Number(urlQ.get('upkeep')) : urlQ.get('upkeep'), false)
   // when it opens; a shared view keeps its own hour, a level's comes after this, and so does the player's own
   if (tuned.look?.time && !(st && st.site === slug)) { setClock(undefined, tuned.look.time); applySky(season, false) }
   if (tuned.applied || tuned.unknown.length || tuned.kept.length) {
@@ -2265,6 +2279,7 @@ async function openLevel(id: string) {
       applySky(season, false)
     },
     setWeather: (w) => setWeatherSelection(w as Weather),
+    setUpkeep: (u) => setUpkeep(u, false),
     applyPreset: (p) => {
       if (!presets) return null
       if (typeof p === 'string' && !presets.get(p)) return null
@@ -3364,6 +3379,7 @@ function programHost(): ProgramHost {
     } },
     setTime: (when) => { setClock(undefined, when); applySky(season, false) },
     setWeather: (w) => setWeatherSelection(w as Weather),
+    upkeep: (u) => { if (u !== undefined) setUpkeep(u, false); const n = upkeepAsk.at(T.UPKEEP); return { id: n.id, level: n.level } },
     // THE PROGRAM SPEAKS SITE METRES here as well: x east, y north, z up → three's x, z = -y, y = z
     audio: {
       play: (slot, o) => sfx.play(slot, { gain: o?.gain, rate: o?.rate, at: o?.at ? { x: o.at.x, y: o.at.z, z: -o.at.y } : undefined }),
@@ -4936,6 +4952,27 @@ function setWeatherSelection(w: Weather) {
   onTuneChange()
   toast(w, 'info', 1200)
 }
+/** what is asked of the upkeep (world/upkeep.ts), and what the world by itself would ask */
+const upkeepAsk = new UpkeepAsk()
+let worldUpkeep: unknown = UPKEEP_DEFAULT
+/** by name, by number or by a table of its own; false where that means nothing */
+function setUpkeep(c: unknown, say = true): boolean {
+  const u = upkeepAsk.ask(c)
+  if (!u) return false
+  tuneKey('UPKEEP')?.set(u.level)
+  onTuneChange()
+  if (say) toast(u.label, 'info', 1200)
+  return true
+}
+/** the player's: kept for every world until they say "as the world has it" */
+function chooseUpkeep(v: string) {
+  settings.update((d) => (d.upkeep = v))
+  setUpkeep(v === 'world' ? worldUpkeep : v)
+}
+const upkeepChoice = () => ({
+  value: settings.data.upkeep ?? 'world',
+  options: [{ value: 'world', label: `As the world has it (${resolveUpkeep(worldUpkeep)?.label ?? ''})` }, ...UPKEEP.map((v) => ({ value: v.id, label: v.label }))],
+})
 /** the F6 season knob (tuning.ts SEASON, -1 = leave the selector alone) */
 function applySeasonKnob() {
   if (T.SEASON < 0) return
@@ -6171,6 +6208,8 @@ function frame() {
     }
     // the world looks wet while it is wet: the weather ramps it, the surfaces follow
     site.setWet(site.weather.wetness)
+    // and how well it is kept: the shaders read the amounts, and what is planted by them is planted again when they move
+    setUpkeepAmounts(upkeepAsk.at(T.UPKEEP).amounts)
     // and the standing water in the pavement (puddles.ts): PUDDLES is the dry-day floor, the rain
     // fills the pools at the film's rate and they drain at PUDDLE_DRY_RATE, long after the film
     {

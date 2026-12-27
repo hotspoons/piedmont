@@ -10,6 +10,7 @@
 // texture per building cell. Set in ordinary type, unless the bake found the brand's own logo
 // (logosigns.ts): then the board carries that, and the lettering is left out.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import type { Lamp } from '../visuals/lightgrid'
 import { windowUniforms } from '../visuals/windows'
 import { STYLE, storeysFor } from './buildingstyle'
@@ -359,7 +360,7 @@ export function* buildSignsSteps(signs: Sign[], logos?: LogoQuads | null): Gener
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
   geo.setAttribute('glow', new THREE.Float32BufferAttribute(glow, 1))
   geo.setIndex(idx)
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, side: THREE.DoubleSide, alphaMap: tex, alphaTest: 0.5 })
+  const mat = upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, side: THREE.DoubleSide, alphaMap: tex, alphaTest: 0.5 }), 'thing')
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uWindowNight = windowUniforms.uWindowNight
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float glow;\nvarying float vGlow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;')

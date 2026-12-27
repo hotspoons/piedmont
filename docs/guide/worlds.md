@@ -63,6 +63,14 @@ once the world is saved. A description is optional.
 height** (1 is as measured) and, optionally, a fixed **Water height**. A player can still change
 season and style, and a link can override them with `?season=` and `?style=`.
 
+**Upkeep** is how well the place is kept: *Idyllic* (every lawn mown, every wall clean), *Lived-in*, *Worn* or
+*Neglected*. You set the level; the map does the rest. Yards differ from lot to lot, industry and shops are rougher
+than homes, and the edge of a busy road is rougher than a side street. A player can choose another, and
+`?upkeep=worn` in a link does too. An agent or a hand-written definition can give `look.upkeep` a number from 0 to 1,
+or amounts of its own: `{ "label": "Dry town", "like": "worn", "amounts": { "litter": 0, "rust": 0.8 } }`. The
+effects are `lawn`, `mowing`, `weeds`, `joints`, `grit`, `litter`, `stains`, `walls`, `paint`, `roofs`, `rust`,
+`things`, `glass`, `cars` and `spread` (how far one lot differs from the next).
+
 **Getting about** (collapsed) lists every way of moving through a world, from the car to the UFO, with
 a switch for each. What you turn off is left out when a player presses Tab. Everything is on to begin
 with, and the car is always left if you turn everything off.

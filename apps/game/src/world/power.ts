@@ -13,6 +13,7 @@
 // Where a line has no supports mapped (OSM often has the way and not the towers) the line's own
 // vertices are the supports: a wire bends where a pole is.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import type { Manifest } from './site'
 import * as T from '../tuning'
 
@@ -217,8 +218,8 @@ export function buildPower(manifest: Manifest, groundAt: (x: number, z: number) 
   })
 
   // --- the supports, a mesh for each kind in each cell ----------------------------------------
-  const wood = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.115, 0.082, 0.056), roughness: 0.95 })
-  const steel = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.3, 0.305, 0.3), roughness: 0.65, metalness: 0.2 })
+  const wood = upkeep(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.115, 0.082, 0.056), roughness: 0.95 }), 'stone')
+  const steel = upkeep(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.3, 0.305, 0.3), roughness: 0.65, metalness: 0.2 }), 'thing')
   const GEO: Record<SupportKind, () => THREE.BufferGeometry> = { pole: poleGeometry, tower: towerGeometry, portal: portalGeometry }
   const cellOf = (x: number, z: number) => `${Math.floor(x / CELL_M)},${Math.floor(z / CELL_M)}`
   for (const kind of ['pole', 'tower', 'portal'] as SupportKind[]) {

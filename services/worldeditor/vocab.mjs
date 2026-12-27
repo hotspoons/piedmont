@@ -19,6 +19,23 @@ const ENGINES = path.resolve(HERE, '../../vendor/arcade/packages/enginesim/wasm/
 const SOUND_BANK = path.resolve(HERE, '../../apps/game/public/sounds/bank.json')
 
 export const WEATHERS = ['clear', 'rain', 'sleet', 'snow', 'ice', 'cloudy', 'overcast', 'storm', 'simulated', 'real']
+/** how well a place is kept (world/upkeep.ts): the variants, and what a table of one's own may set, 0 to 1 each */
+export const UPKEEPS = ['idyllic', 'lived-in', 'worn', 'neglected']
+export const UPKEEP_EFFECTS = ['lawn', 'mowing', 'weeds', 'joints', 'grit', 'litter', 'stains', 'walls', 'paint', 'roofs', 'rust', 'things', 'glass', 'cars', 'spread']
+/** what is wrong with an upkeep, or null */
+export function upkeepWrong(u) {
+  if (typeof u === 'string') return UPKEEPS.includes(u) ? null : `must be one of ${UPKEEPS.join(', ')}, a number from 0 to 1, or { like, amounts }`
+  if (typeof u === 'number') return u >= 0 && u <= 1 ? null : 'as a number goes from 0 (tidy) to 1 (neglected)'
+  if (!u || typeof u !== 'object' || Array.isArray(u)) return `must be one of ${UPKEEPS.join(', ')}, a number from 0 to 1, or { like, amounts }`
+  if (u.like !== undefined && (typeof u.like === 'object' || upkeepWrong(u.like))) return `like must be one of ${UPKEEPS.join(', ')}, or a number from 0 to 1`
+  if (u.label !== undefined && typeof u.label !== 'string') return 'label must be a name'
+  if (u.amounts !== undefined && (!u.amounts || typeof u.amounts !== 'object' || Array.isArray(u.amounts))) return 'amounts must be an object of effect -> 0 to 1'
+  for (const [k, v] of Object.entries(u.amounts ?? {})) {
+    if (!UPKEEP_EFFECTS.includes(k)) return `amounts.${k} is not an effect: ${UPKEEP_EFFECTS.join(', ')}`
+    if (!(Number.isFinite(v) && v >= 0 && v <= 1)) return `amounts.${k} must be a number from 0 to 1`
+  }
+  return null
+}
 export const SEASONS = ['winter', 'spring', 'summer', 'autumn']
 /** people on foot (npcspecs.ts): what kind of person, what they do, and what being hit makes them do */
 export const NPC_KINDS = ['passer-by', 'jogger', 'player-character', 'sprinter', 'thug', 'guard', 'brute']
@@ -42,7 +59,7 @@ export const HUD_PARTS = ['speed', 'gear', 'heading', 'road', 'elevation', 'obje
 export const FREEDOMS = ['developer', 'teleport', 'transport']
 export const SETTING_TABS = ['display', 'layers', 'audio', 'controls', 'site', 'game']
 export const SETTING_CONTROLS = [
-  'display.season', 'display.style', 'display.relief', 'display.trees', 'display.time', 'display.weather', 'display.perf', 'display.aa', 'display.detail', 'display.theme', 'display.interface', 'display.units',
+  'display.season', 'display.style', 'display.relief', 'display.trees', 'display.time', 'display.weather', 'display.upkeep', 'display.perf', 'display.aa', 'display.detail', 'display.theme', 'display.interface', 'display.units',
   'layers.imagery', 'layers.horizon', 'layers.canopy', 'layers.trees', 'layers.splats', 'layers.grass', 'layers.rocks', 'layers.water',
   'layers.road', 'layers.structures', 'layers.barriers', 'layers.sidewalks', 'layers.parking',
   'layers.buildings', 'layers.power', 'layers.furniture', 'layers.signals', 'layers.stopbars', 'layers.blades',
@@ -91,6 +108,7 @@ export async function vocab() {
       keys: 'see level_validate — a key outside its list is warned about',
       weather: WEATHERS,
       season: SEASONS,
+      upkeep: { variants: UPKEEPS, effects: UPKEEP_EFFECTS, note: 'defaults.upkeep of a level, look.upkeep of a world and api.upkeep() of a program take a variant, a number from 0 (tidy) to 1 (neglected), or { label, like, amounts }' },
       mode: MODES,
       profile: PROFILES,
       time: 'HH:MM, local to the site',

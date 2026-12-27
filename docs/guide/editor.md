@@ -89,7 +89,7 @@ chosen; the list opens one you have. The form follows what you decide:
   won (see [Writing a game program](programs.md)). Without one, the level is a world to explore.
 - **What you drive:** a vehicle build or a model from the library, its **handling** profile, and
   whether recovering the car mends its dents.
-- **How it opens:** time of day, weather, season, and a saved look if the world has any.
+- **How it opens:** time of day, weather, season, upkeep, and a saved look if the world has any.
 - **Traffic:** whether there are cars, how much, which **traffic set** they come from (Assets →
   Traffic), the most there may be, and a pattern number that makes the same traffic turn up each time.
 - **Where it comes in the game:** whether a published game opens here, whether this is the home level,

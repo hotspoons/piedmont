@@ -81,7 +81,7 @@ nothing gracefully when the answer is empty.
 | places by rule | `api.places.find('roof', { near, min, max })`, `.several()`, `.along()`, `.at(x, y)`, `.seed()` | the map |
 | ways of getting about | `api.modes.set(id, at)`, `.offer([...])`, `.keys(false)`, `.place(id, at)`, `.on('enter', fn)` | |
 | weapons on an actor | `api.arm(entity, weapon)`, `api.fire(entity, dir)`, `api.hurt(entity, amount)` | Assets → Weapons |
-| conditions | `api.time('18:30')` or by the sun, `api.time('sunset-45m')`, `api.weather(...)`, `api.preset(id)`, `api.hide(...)`, `api.transport(mode)` | |
+| conditions | `api.time('18:30')` or by the sun, `api.time('sunset-45m')`, `api.weather(...)`, `api.upkeep('worn')` (how well the place is kept; a number from 0 to 1 or a table too), `api.preset(id)`, `api.hide(...)`, `api.transport(mode)` | |
 | sound | `api.audio.play(slot, { at, gain })`, `.loop(slot)`, `.override(slot, clips)`, `.slots()` | the sound bank |
 | score and winnings | `api.score.currency('$')`, `.add(amount, label)`, `.set()`, `.get()`, `.lines()` | |
 | the end | `api.win(text)`, `api.lose(text)`, `api.finish({...})`, `api.on('finish', fn)` | |

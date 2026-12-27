@@ -14,6 +14,7 @@ import { assetsvc } from '../../assets/assetsvc'
 import { type SurfaceRole } from './api'
 import { slugFromName } from './slug'
 import { weatherLabel, WEATHERS, type WeatherChoice } from '../../weather/system'
+import { UPKEEP } from '../../world/upkeep'
 import { MODE_IDS, modeRow } from '../../game/modes/registry'
 import { worldName } from './frame'
 
@@ -657,6 +658,19 @@ export class DefinePanel {
         onChange: (v) => {
           if (v === 'own') delete look.weather
           else look.weather = v
+          this.changed()
+        },
+      }),
+      select<string>({
+        label: 'Upkeep',
+        // a number or a table of its own was written by hand or by an agent: it is kept until something else is picked
+        value: typeof look.upkeep === 'string' ? look.upkeep : look.upkeep === undefined ? 'own' : 'table',
+        note: 'How well the place is kept: lawns, weeds, walls, roofs, signs and cars. It varies from lot to lot by itself. A player can choose another in the game',
+        options: [{ value: 'own', label: 'Not set' }, ...UPKEEP.map((v) => ({ value: v.id, label: `${v.label}: ${v.note[0].toLowerCase()}${v.note.slice(1)}` })), ...(look.upkeep !== undefined && typeof look.upkeep !== 'string' ? [{ value: 'table', label: 'Its own amounts' }] : [])],
+        onChange: (v) => {
+          if (v === 'table') return
+          if (v === 'own') delete look.upkeep
+          else look.upkeep = v
           this.changed()
         },
       }),

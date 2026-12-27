@@ -4,6 +4,10 @@
 import { leaveOutOfWater } from '../visuals/unmirrored'
 import { NodeRoads, byPrecedence } from './junctionrank'
 import * as THREE from 'three'
+import { bloomOn, setBloom, upkeep, upkeepNow, upkeepVersion } from '../visuals/upkeep'
+import { localAmount, placeOf, UpkeepField } from './upkeep'
+import { Strays } from './strays'
+import { Litter } from './litter'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { inside } from './polygon'
 import { VegCover } from '../lod/vegmask'
@@ -184,6 +188,8 @@ export interface Site {
   interiors: Interiors
   /** where people walk: every cell's sidewalks, crossings and paths, as the cells are built */
   walks: WalkNet
+  /** litter lying about now, lines weeds may follow, and lots known (world/upkeep.ts) */
+  upkeepStats: () => { litter: number; runs: number; lots: number }
   /** for probes (probes/groundcover.mjs) */
   roadCover: RoadCover | null
   buildingStats: { count: number; gabled: number; fromLidar: number; dressed: number }
@@ -2312,6 +2318,11 @@ if (uLodOn > 0.5) {
   let floorSeen = 0
   let underRef: Undergrowth | null = null
   const beds = new Beds(KIT)
+  // how well each place is kept (world/upkeep.ts): the lots, and the lines along which nobody mows
+  const upField = new UpkeepField(), strays = new Strays()
+  let strayAgain: (box: [number, number, number, number] | null) => void = () => {}
+  let upkeepMoved: () => void = () => {}
+  let litterRef: Litter | null = null
   /** pavement was laid in this box after the ground round the eye was planted: plant it again. Far
    *  from the eye nothing is planted yet, and near it only the tiles in the box are made again. */
   const COVER_REACH_M = 200
@@ -3042,7 +3053,7 @@ if (uLodOn > 0.5) {
      * car drives is still the road ribbon; this is only what makes it a bridge to the road below
      * (case 2, docs/dev/specs/PLAN-GRADE-SEPARATION-RENDER.md). Rich, 2026-10-06.
      */
-    const branchBridgeMat = new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 })
+    const branchBridgeMat = upkeep(new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 }), 'stone')
     const bridgeYaw = (d: THREE.Vector3) => Math.atan2(d.x, d.z)
     /** one group of concrete per branch, so a junction-warped rebuild replaces it instead of doubling */
     const branchBridgeFor: (THREE.Group | null)[] = []
@@ -4260,14 +4271,21 @@ if (uLodOn > 0.5) {
     leaveOutOfWater([grass.mesh])
     grassRef = grass
     /** What may grow at a spot (flora/undergrowth.ts FloorMap): how much of it is grass, and how tall. */
+    // how the land is kept there, by its use and the road beside it
+    const keptBy = (x: number, z: number) => {
+      const e = edgeDistance(x, z, -1, true)
+      return placeOf({ use: luIndex.useAt(x, -z), road: e.who === 0 ? segAt(e.s)?.tags?.highway : e.who >= branchWho0 ? branchAts[e.who - branchWho0]?.highway : null, d: e.d })
+    }
+    const keptAt = (x: number, z: number, base: number) => upField.at(x, z, base)
     growthAt = (x, z) => {
-      if (clearPolys.length && clearedAt(x, -z)) return [0, 0]
+      const kept = keptBy(x, z)
+      if (clearPolys.length && clearedAt(x, -z)) return [0, 0, kept]
       const zone = zoneAtWorld(x, z)
-      if (zone === 'paved') return [0, 0]
+      if (zone === 'paved') return [0, 0, kept]
       // the editor's local corrections: a crop is its own mesh
       const a = adjustments.active ? adjustments.at(x, -z, grassAdj) : null
       const share = a ? (a.cover === 'crop' ? 0 : Math.min(1, a.grass_density)) : 1, high = a && a.cover !== 'crop' ? a.grass_height : 1
-      return [share, zone === 'kept' ? 0 : Math.min(1, (zone === 'rural' ? 1 : 0.75) * high)]
+      return [share, zone === 'kept' ? 0 : Math.min(1, (zone === 'rural' ? 1 : 0.75) * high), kept]
     }
 
     const under = new Undergrowth({
@@ -4277,11 +4295,35 @@ if (uLodOn > 0.5) {
       zone: zoneAtWorld,
       cover: (x, y) => flora?.at(x, y)?.ground ?? null,
       beds: (x0, z0, x1, z1) => beds.within(x0, z0, x1, z1),
+      strays: (x0, z0, x1, z1) => (upkeepNow.joints <= 0 || T.UPKEEP_WEEDS <= 0 ? [] : strays.within(x0, z0, x1, z1,
+        (x, z) => localAmount(upkeepNow.joints, keptAt(x, z, keptBy(x, z)), upkeepNow.spread),
+        (x, z) => edgeDistance(x, z).d > 0.12 && !(clearPolys.length && clearedAt(x, -z)) && !footprints.inside(x, -z, 0.02) && !channels.at(x, z, 0.4), T.UPKEEP_WEEDS)),
     }, lite)
+    strayAgain = (box) => { if (box && upkeepNow.joints > 0) under.invalidateWithin(...box) }
+    const litter = new Litter({
+      amount: (x, z) => localAmount(upkeepNow.litter, keptAt(x, z, keptBy(x, z)), upkeepNow.spread),
+      keeps: (x, z) => {
+        const d = edgeDistance(x, z).d
+        // the wheels blow it out of the lanes and the kerb stops it
+        if (d < -0.75 || footprints.inside(x, -z, 0.05) || channels.at(x, z, 0.4) || (clearPolys.length && clearedAt(x, -z))) return 0
+        return d < 1.1 ? 1 : lotCover.at(x, z) ? 0.3 : grassBlockedOut(x, z) ? 0.35 : d < 4 ? 0.2 : 0.05
+      },
+      height: (x, z) => {
+        const e = edgeDistance(x, z)
+        if (e.d < 0.05) return e.y
+        const g = groundNear(x, -z)
+        return grassBlockedOut(x, z) && !lotCover.at(x, z) ? g + (e.d < T.SIDEWALK_KERB_MAX_FROM_ROAD ? T.SIDEWALK_KERB_H : T.SIDEWALK_SLAB) : g
+      },
+    })
+    group.add(litter.group)
+    litterRef = litter
+    let upkeepWas = upkeepVersion, weedsWere = T.UPKEEP_WEEDS
+    upkeepMoved = () => { upkeepWas = upkeepVersion; litter.invalidate(); under.invalidate(); grass.maps.invalidate() }
     const sward = (l: ReturnType<typeof lookNow>) => swardMean(forestFloorMap.uniforms.uSward.value, l.grass)
     forestFloorMap.uniforms.uPhotoTint.value.copy(lookNow().ground)
     sward(lookNow())
     under.setDay(lookNow(), currentDay, near.shift)
+    setBloom(...bloomOn(currentDay, near.shift.spring))
     group.add(under.group)
     underRef = under
     plantsRef = () => ({ near, under, cards: impRef, uniforms: plantUniforms })
@@ -4685,8 +4727,10 @@ if (uLodOn > 0.5) {
         nearPerf.treesShadow = n1 - nc
         under.density = T.UNDERGROWTH
         under.group.visible = T.UNDERGROWTH > 0
+        if (upkeepWas !== upkeepVersion || T.UPKEEP_WEEDS !== weedsWere || T.UPKEEP_LITTER !== litter.density) { weedsWere = T.UPKEEP_WEEDS; litter.density = T.UPKEEP_LITTER; upkeepMoved() }
         if (T.UNDERGROWTH > 0) under.update(eye, scaledMs(T.UNDERGROWTH_MS))
-        forestFloorMap.update(eye, canopyAt, growthAt)
+        forestFloorMap.update(eye, canopyAt, growthAt, keptAt)
+        litter.update(eye, upkeepNow.litter > 0)
         if (forestFloorMap.version !== floorSeen) { floorSeen = forestFloorMap.version; grass.maps.invalidate() }
         grass.update(eye, renderer)
         grass.tick(time)
@@ -4777,6 +4821,7 @@ if (uLodOn > 0.5) {
       const lk = lookNow()
       const stale = near.setDay(day)
       under.setDay(lk, day, near.shift)
+      setBloom(...bloomOn(day, near.shift.spring))
       forestFloorMap.uniforms.uPhotoTint.value.copy(lk.ground)
       sward(lk)
       grass.setLook(lk)
@@ -4809,7 +4854,7 @@ if (uLodOn > 0.5) {
   const yaw = (d: THREE.Vector3) => Math.atan2(d.x, d.z)
   const markers = new THREE.Group()
   markers.name = 'markers'
-  const concrete = new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 })
+  const concrete = upkeep(new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 }), 'stone')
   for (const st of manifest.structures) {
     const mid = spineAt((st.s_start + st.s_end) / 2)
     let mesh: THREE.Mesh
@@ -5094,6 +5139,8 @@ if (uLodOn > 0.5) {
       // the footprints first: a tree planted here before the tile arrived is standing in a lobby
       const box = footprints.add(list)
       if (box) cullTrees(box)
+      if (upField.add(list)) forestFloorMap.redraw()
+      if (box) { for (const bd of list) if (bd.ring?.length > 2) strays.add(bd.ring, 'wall', true); strayAgain([box[0] - 1, -box[3] - 1, box[2] + 1, -box[1] + 1]) }
       // a garage door is hung where the driveway comes to the house, so the driveways are settled first
       if (box && T.DRIVEWAYS >= 0.5) await settleWorld((box[0] + box[2]) / 2, -(box[1] + box[3]) / 2, Math.hypot(box[2] - box[0], box[3] - box[1]) / 2, budget)
       const b = await buildBuildings({ ...manifest, buildings: list }, groundAtWorld, T.STREAM_BUDGET_MS, { roads, pool: poolOf(surfacesDoc), facades, budget, logos })
@@ -5338,6 +5385,9 @@ if (uLodOn > 0.5) {
     // the planted islands' trees, with the surveyed ones: the lot itself grows none
     if (parkingG.lamps.length) lightGrid.setGroup(`street-lamps:lot:${parkingG.lamps[0].x},${parkingG.lamps[0].z}`, parkingG.lamps)
     if (parkingG.trees.length) mapTrees?.(parkingG.trees)
+    for (const b of m.barriers ?? []) if (b.kind !== 'hedge') strayAgain(strays.add(b.coords, b.kind === 'guard_rail' ? 'rail' : 'fence'))
+    for (const p of m.parking ?? []) strayAgain(strays.add(p.ring, 'lot', true))
+    for (const p of [...(m.signals?.signs ?? []), ...(m.signals?.masts ?? []), ...(m.power?.supports ?? []), ...(m.street ?? []).filter((q) => q.kind === 'hydrant')]) strayAgain(strays.addPole(p.x, p.y))
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true); return e.d < -0.4 && Math.abs(e.y - y) < 2 }))
     const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
@@ -5776,6 +5826,8 @@ if (uLodOn > 0.5) {
     barrierCounts: barriers.counts,
     sidewalkCounts: sidewalks.counts,
     walks,
+    /** how the place is kept, for the probes and the tests: litter lying about, lines weeds may follow, lots known */
+    upkeepStats: () => ({ litter: litterRef?.drawn ?? 0, runs: strays.runs, lots: upField.count }),
     signalCounts: signals.counts,
     stopBarCounts: stopbars.counts,
     bladeCounts: blades.counts,

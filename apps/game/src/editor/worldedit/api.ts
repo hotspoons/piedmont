@@ -7,6 +7,7 @@
 // Kubernetes API URL and no GPU service URL anywhere in the bundle. If you find yourself wanting
 // to add one, the backend is missing an endpoint.
 
+import type { UpkeepChoice } from '../../world/upkeep'
 import type { GitScan, GitStatus } from './gittypes'
 
 export interface Way {
@@ -119,7 +120,7 @@ export interface World {
   source?: string
   created?: string
   /** the look a published world opens with */
-  look?: { style?: string; season?: string; weather?: string; water_level_m?: number; relief?: number; /** ways of getting about: `false` turns one off, absent is offered (game/modes/registry.ts) */ modes?: Record<string, boolean> }
+  look?: { style?: string; season?: string; weather?: string; /** how well it is kept (world/upkeep.ts) */ upkeep?: UpkeepChoice; water_level_m?: number; relief?: number; /** ways of getting about: `false` turns one off, absent is offered (game/modes/registry.ts) */ modes?: Record<string, boolean> }
   /** role -> material id. An absent role uses the viewer's default. */
   surfaces?: Partial<Record<SurfaceRole, string>>
   baked?: { slug: string; fetched: string | null; frame: { kind?: string; epsg?: number; anchor?: { lon: number; lat: number } } | null; seconds: number | null; web: boolean } | null
@@ -425,7 +426,7 @@ export interface Level {
   id: string
   world: string
   name?: string | null
-  defaults?: { time?: string; weather?: string; season?: string }
+  defaults?: { time?: string; weather?: string; season?: string; upkeep?: UpkeepChoice }
   mode?: string
   /** a program under `programs/` (e.g. `crofton/jam.ts`), built and run when the level opens. The
    *  runtime's `world/level.ts` has always carried this; the editor only learned it here. */

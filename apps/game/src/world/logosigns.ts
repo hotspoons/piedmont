@@ -9,6 +9,7 @@
 // wherever the logo is clear: no sorting, no cut-out edge, and no box round it, at any distance. All the
 // logos of a cell are one mesh, and all cells share one material.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import { loadBakedTexture } from '../assets/textures'
 import { windowUniforms } from '../visuals/windows'
 import { DATA_BASE } from './site'
@@ -126,7 +127,7 @@ export class LogoQuads {
 const ALBEDO = 0.62
 
 function logoMaterial(map: THREE.Texture): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.5, metalness: 0, side: THREE.DoubleSide })
+  const mat = upkeep(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.5, metalness: 0, side: THREE.DoubleSide }), 'thing')
   mat.name = 'logos'
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uWindowNight = windowUniforms.uWindowNight

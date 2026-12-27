@@ -56,6 +56,7 @@ export interface GameMenuHost {
     relief: Choice
     trees: Choice
     weather: Choice
+    upkeep: Choice
     puddles: Flag
     reflections: Choice
     renderer?: Choice
@@ -262,7 +263,8 @@ export class GameMenu {
     }
     if (p.allows('display.aa')) items.push(choice('Smooth edges', d.aa, 'MSAA reloads the page'))
     if (p.allows('display.detail') && d.renderer) items.push(choice('Renderer', d.renderer, 'WebGPU is new and lighter on the processor. It goes back to WebGL by itself if it fails. Reloads the page'))
-    if (['display.style', 'display.relief', 'display.trees'].some((id) => p.allows(id))) sec('Look')
+    if (['display.style', 'display.relief', 'display.trees', 'display.upkeep'].some((id) => p.allows(id))) sec('Look')
+    if (p.allows('display.upkeep')) items.push(choice('Upkeep', d.upkeep, 'How well the place is kept: lawns, weeds, walls, roofs, signs and cars'))
     if (p.allows('display.trees')) items.push(choice('Trees', d.trees))
     if (p.allows('display.style')) items.push(choice('Style', d.style))
     if (p.allows('display.relief')) items.push(choice('Hills', d.relief, 'How steep the ground is drawn. The world loads again'))

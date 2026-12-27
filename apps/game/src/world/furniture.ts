@@ -25,6 +25,7 @@
 // -(yaw_deg · π / 180)` (placements.ts), and under that a model's −Z is what ends up pointing
 // along the bearing.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import { signName, wrongWay } from './streetfacts'
 import { SignArt, signMaterial, signMetal } from '../visuals/signface'
 import * as S from './signs'
@@ -375,7 +376,7 @@ export async function buildFurniture(
   const data = manifest.signals
   if (!data) return { group, counts, placed }
 
-  const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.25 })
+  const metal = upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.25 }), 'thing')
 
   /**
    * Walk a post sideways off the carriageway.
@@ -838,7 +839,8 @@ export function buildBarriers(
   for (const [kind, b] of byKind) {
     const spec = PROFILE[kind] ?? PROFILE.fence
     if (!b.chunks.isEmpty) {
-      b.chunks.addTo(group, `barrier:${kind}`, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: kind === 'hedge' ? 0.95 : 0.6, metalness: kind === 'guard_rail' ? 0.4 : 0, side: THREE.DoubleSide }))
+      const railMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: kind === 'hedge' ? 0.95 : 0.6, metalness: kind === 'guard_rail' ? 0.4 : 0, side: THREE.DoubleSide })
+      b.chunks.addTo(group, `barrier:${kind}`, kind === 'hedge' ? railMat : upkeep(railMat, /wall/.test(kind) ? 'stone' : 'thing'))
     }
     if (b.posts.length) {
       // the posts are chunked as well: 13 870 fence posts in one InstancedMesh is one draw call
@@ -851,7 +853,7 @@ export function buildBarriers(
         arr.push(p)
         byCell.set(k, arr)
       }
-      const postMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0.3 })
+      const postMat = upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0.3 }), 'thing')
       let ci = 0
       for (const arr of byCell.values()) {
         const g = new THREE.BoxGeometry(spec.postW, 1, spec.postW * 0.6)

@@ -18,6 +18,7 @@
 import { globeLamp } from './roadside'
 import type { Lamp } from '../visuals/lightgrid'
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Manifest } from './site'
 import { windowUniforms } from '../visuals/windows'
@@ -182,7 +183,7 @@ export const kitShape = (name: string): THREE.BufferGeometry => shapes().solid[n
 let solidMat: THREE.MeshStandardMaterial | null = null
 let glowMat: THREE.MeshStandardMaterial | null = null
 function materials() {
-  if (!solidMat) solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.15 })
+  if (!solidMat) solidMat = upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.15 }), 'thing')
   if (!glowMat) {
     glowMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: new THREE.Color(0xffd79a), emissiveIntensity: 2.4 })
     // lit by the windows' night level: dark by day, a warm globe at night

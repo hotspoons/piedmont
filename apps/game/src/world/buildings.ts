@@ -15,6 +15,7 @@ import * as THREE from 'three'
 import { chainCompile } from '../visuals/shading'
 import { rained } from '../visuals/settled'
 import { injectWindowRooms } from '../visuals/windows'
+import { upkeep } from '../visuals/upkeep'
 import type { Manifest } from './site'
 import { refreshNormals } from './strip'
 import { Budget, paced } from './budget'
@@ -324,7 +325,7 @@ export const massPool = (facades: FacadeRuntime | null, pool: TexturePool | null
 
 /** the walls' material: a photograph where the library has one, and the bays, storeys and insides over it */
 export async function massMaterial(mass: MassArrays, facades: FacadeRuntime | null, pool: TexturePool | null): Promise<THREE.MeshStandardMaterial> {
-  const mat = rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }))
+  const mat = upkeep(rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide })), 'own')
   const plain = mat.onBeforeCompile
   const layered = mass.lay.some((l) => l >= 0), n = mass.pos.length / 3
   if (facades && layered) await facades.apply(mat)
@@ -332,8 +333,8 @@ export async function massMaterial(mass: MassArrays, facades: FacadeRuntime | nu
   // the bays, storeys and insides, over whatever the wall already is: a photographed brick when
   // the library gave one (its hook is on the material by now), drawn brick when it did not
   if (mass.fw?.length === n * 4 && mass.fs?.length === n * 4 && mass.fg?.length === n * 2) {
-    if (mat.onBeforeCompile !== plain) chainCompile(mat, injectFacadeProcTextured, 'facade-proc3-tex')
-    else chainCompile(mat, injectFacadeProc, 'facade-proc3')
+    if (mat.onBeforeCompile !== plain) chainCompile(mat, injectFacadeProcTextured, 'facade-proc4-tex')
+    else chainCompile(mat, injectFacadeProc, 'facade-proc4')
   }
   return mat
 }
@@ -472,9 +473,9 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     await budget.tick()
     // FrontSide, unlike the massing: every part here is a closed box or a pane with a wall behind
     // it, and double-siding them doubles the overdraw on the densest geometry in the scene
-    const mat = rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 }))
+    const mat = upkeep(rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 })), 'own')
     // every pane a room, lit at night (visuals/windows.ts); one program for every cell
-    if (geo.getAttribute('pane')) chainCompile(mat, injectWindowRooms, 'window-rooms')
+    if (geo.getAttribute('pane')) chainCompile(mat, injectWindowRooms, 'window-rooms2')
     const mesh = new THREE.Mesh(geo, mat)
     mesh.name = 'buildings:dressing'
     group.add(mesh)

@@ -24,6 +24,7 @@
 // game can be stepped in a test — which is the only way "did the win condition ever fire" is a
 // question with an answer. Everything that touches the renderer arrives through `ProgramHost`,
 // which the app implements and a test fakes.
+import type { UpkeepChoice } from '../../world/upkeep'
 import { addComponent, addEntity, type World } from 'bitecs'
 import { Transform, Visual } from '../actors/actors'
 import type { ActorWorld } from '../actors/actorworld'
@@ -98,6 +99,8 @@ export interface ProgramHost {
   setTime?: (when: string) => void
   /** the weather selection, by name */
   setWeather?: (what: string) => void
+  /** how well the place is kept: sets it when given one, and says what it is */
+  upkeep?: (what?: UpkeepChoice) => { id: string; level: number }
 
   /*
    * WHAT THE WORLD HAS IN IT, and how to move it.
@@ -636,6 +639,12 @@ export interface GameApi {
   /** the hour, by the clock of the place ("17:40") or by its sun ("sunset-45m", "sunrise+30m"), which is right on any map in any season */
   time(when: string): void
   weather(what: string): void
+  /**
+   * How well the place is kept, from 'idyllic' through 'lived-in' and 'worn' to 'neglected': `api.upkeep('worn')`, a
+   * number from 0 (tidy) to 1, or a table of its own, `api.upkeep({ like: 'worn', amounts: { litter: 0 } })`.
+   * Answers what it is now; with nothing in the brackets it only answers.
+   */
+  upkeep(what?: UpkeepChoice): { id: string; level: number }
 
   /**
    * The interface. Everything here defaults to ON and to the player's own choice; a program
@@ -1082,6 +1091,7 @@ export class GameRun {
       say: (t, k) => { this.messages.push({ text: t, kind: k ?? 'info', at: this.t }); H.say(t, k) },
       time: (when) => H.setTime?.(when),
       weather: (w) => H.setWeather?.(w),
+      upkeep: (u) => H.upkeep?.(u) ?? { id: 'idyllic', level: 0 },
 
       ui: {
         mode: (m) => { if (m === 'game' || m === 'dev') H.ui?.mode?.(m) },

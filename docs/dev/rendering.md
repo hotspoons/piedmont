@@ -147,6 +147,8 @@ simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.
     horizon, the grass, the street kit, and parked cars past `CAR_PROBE_NEAR`. 3.8 million triangles a
     face became about one. Car paint samples the same cube with the same lookup.
   - Under the log-depth fallback the pass stands down.
+- **Upkeep** (`world/upkeep.ts`, `visuals/upkeep.ts`): one scale, `UPKEEP` 0 (tidy, the default) to 1, that
+  the ground, the pavement, walls, roofs, glass, metal and cars all read. See [below](#upkeep).
 - **Trees and grass:** see [flora.md](flora.md).
 - **Splats** (`visuals/splats.ts`): a gaussworks capture placed where it was shot and streamed by
   locality, with a seam that hands over between splat and bake.
@@ -254,6 +256,37 @@ differences from the code defaults are stored); a level can apply a named preset
   [specs/SPIKE-water-gerstner.md](specs/SPIKE-water-gerstner.md),
   [specs/PLAN-GRADE-SEPARATION-RENDER.md](specs/PLAN-GRADE-SEPARATION-RENDER.md),
   [specs/PLAN-SPLAT-ROUTES.md](specs/PLAN-SPLAT-ROUTES.md).
+
+## Upkeep
+
+How well a place is kept is three things, each in one spot.
+
+- **The variant** is a table of amounts, one an effect, 0 to 1: `UPKEEP` in `world/upkeep.ts` has Idyllic (0),
+  Lived-in (0.35), Worn (0.65) and Neglected (1). A number between two is a mix of them, and a world, a level or a
+  program may bring a table of its own, `{ label, like: 'worn', amounts: { litter: 0 } }`.
+- **The place** is 0 to 1 for each spot, 0.5 the average: `placeOf` (land use, the nearest road's class and how far
+  off it is), the lot (`UpkeepField`: a number out of a hat for each building, leaned on by its age, use and size) and
+  slow noise. It is the alpha of the `FloorMap` (3 m a texel, 768 m round the eye), so it costs no texture. Standard
+  materials read it once a vertex (`vUpkeep`); the ground reads it with the rest of that map.
+- **The effects** put the two together with `localAmount`, `upAmt` in GLSL. An amount of 0 is off everywhere, and
+  every branch is skipped on a uniform, so Idyllic is the picture and nearly the cost it was.
+
+A material joins with `upkeep(material, kind)`: `own` (its shader does the work: pavement, walks, walls, joinery),
+`thing` (film, streaks, bleaching, rust), `stone` (the same without rust) or `car` (dust, and road film from the
+sills up; `aRise` on the geometry says how far up a vertex is). It is laid on in three's own chunks before the
+settled layer, so snow falls on the dirt and the wet darkens it. `installUpkeepChunks` therefore comes after
+`installSettledChunks`.
+
+| where | what |
+| --- | --- |
+| `flora/turf.ts`, `flora/undergrowth.ts` | thin and bare lawn, mowing, clover, crabgrass, dandelions (`bloomOn` the day), the dirt edge |
+| `visuals/pavement.ts`, `visuals/flags.ts` | grit and leaves at the kerb, oil where cars stand, tyre marks, mildew, what grows in joints |
+| `visuals/facadeproc.ts`, `visuals/windows.ts` | streaks, algae on the north side, splash, chalked and peeling paint, roof streaks and moss, dirty glass |
+| `world/strays.ts` | weeds standing along walls, fences, guard rails, poles and lots: more plants for the undergrowth's own instancing |
+| `world/litter.ts` | cups, cans, bottles, bags and paper within 46 m: one draw call, at most 420 of them |
+
+`UPKEEP_WEEDS` and `UPKEEP_LITTER` are the detail level's share of the last two. The knob is the live value, as
+`WEATHER` is; `UpkeepAsk` holds a table somebody brought for as long as the knob stands where it put it.
 
 ## The low sun, and water in the street
 

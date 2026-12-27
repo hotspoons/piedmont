@@ -20,7 +20,7 @@
 // so a condition that mentions something the engine does not measure is refused at save time
 // rather than silently never firing at 2 a.m.
 
-import { SEASONS, WEATHERS } from './vocab.mjs'
+import { SEASONS, WEATHERS, upkeepWrong } from './vocab.mjs'
 
 /** Everything a scenario may test. Add here when the engine can genuinely measure it. */
 export const FACTS = {
@@ -186,6 +186,7 @@ export function validate(level) {
 
   // the vocabulary the game has: another word is kept, and the sky stays as it was
   if (d.weather !== undefined && !WEATHERS.includes(d.weather)) warnings.push(`defaults.weather "${d.weather}" is not a weather the game has: ${WEATHERS.join(', ')}`)
+  if (d.upkeep !== undefined && upkeepWrong(d.upkeep)) warnings.push(`defaults.upkeep ${upkeepWrong(d.upkeep)}`)
   if (d.season !== undefined && !SEASONS.includes(d.season)) warnings.push(`defaults.season "${d.season}" is not a season the game has: ${SEASONS.join(', ')}`)
 
   const sc = level.scenario

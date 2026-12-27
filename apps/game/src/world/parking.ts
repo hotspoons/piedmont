@@ -10,6 +10,7 @@
 // through the lot. This draws them: the asphalt, the paint a couple of centimetres above it, and the
 // kerbed islands and wheel stops that stand on it.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import { BoundsIndex } from './strip'
 import type { Manifest } from './site'
 import { hash01, pavementMaterial } from '../visuals/pavement'
@@ -62,7 +63,7 @@ const stallPaint = () => {
 }
 
 let islandMat: THREE.MeshStandardMaterial | null = null
-const islandMaterial = () => (islandMat ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }), { userData: { soaks: 1 } }))
+const islandMaterial = () => (islandMat ??= Object.assign(upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }), 'stone'), { userData: { soaks: 1 } }))
 
 const WHITE = [0.5, 0.5, 0.48], BLUE = [0.02, 0.09, 0.3]
 const CONCRETE = [0.42, 0.41, 0.38], MULCH = [0.085, 0.055, 0.035]

@@ -39,7 +39,8 @@ on opens beside them (on a phone, in place of them):
 - **Time and weather**: the time of day, the season and the weather. The season goes by the date unless
   you pick one, and says which date that is. An hour you set is kept for next time; a date you set
   is kept until you close the tab.
-- **Graphics**: detail, reflections, smooth edges, style, hill height and trees.
+- **Graphics**: detail, reflections, smooth edges, style, hill height and trees, and **Upkeep**: how well
+  every place is kept, from *Idyllic* through *Lived-in* and *Worn* to *Neglected*, or as each world has it.
 - **Layers**: show or hide each part of the world.
 - **Sound**: mute, and the volume of everything, the engine and the interface.
 - **Controls**: the keys and buttons (below).
@@ -231,6 +232,7 @@ Options go after the world, inside the hash, as `#<world>?key=value&flag`:
 | `level=<id>` | open on a level |
 | `game=<id>` | play a ready-made game on this world: `lamplighters`, `scuffle` |
 | `season=winter`, `spring`, `summer`, `autumn` | the season |
+| `upkeep=idyllic`, `lived-in`, `worn`, `neglected`, or `0` to `1` | how well the place is kept |
 | `style=realistic`, `fantasy` | the visual style |
 | `ui=game`, `ui=dev` | the interface (above) |
 | `phys=0`, `phys=1` | physics off or on for this load |

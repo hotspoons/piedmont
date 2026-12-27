@@ -8,6 +8,7 @@
 // Everything is in the viewer's world frame (X east, Y up, Z south) and sized in metres, so
 // swapping a stand-in for a generated glb later is a one-line change per prop kind.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import type { Budget } from './budget'
 import { paintMaterial, retro } from '../visuals/retro'
 import { HEX_GLSL } from '../visuals/hextile'
@@ -1596,7 +1597,7 @@ export function overpassMesh(mid: Station, deckZ: number, deckLen: number, roadW
   const g = new THREE.Group()
   const side = mid.dir.clone().cross(UP)
   const span = roadWidth + 12 // deck reaches past both shoulders to where the piers stand
-  const concrete = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 })
+  const concrete = upkeep(new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 }), 'stone')
   // A little lift so the underside is readable in its own shadow: a concrete soffit lit only by the
   // sky's ground colour came out as a black lid (Rich, 2026-10-06).
   const soffitMat = new THREE.MeshStandardMaterial({ color: 0x9a978f, roughness: 0.95, emissive: 0x4a4844 })

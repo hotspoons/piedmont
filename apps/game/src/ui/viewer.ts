@@ -185,6 +185,9 @@ export interface ViewerUIOpts {
   onTrees: (t: TreeStyle) => void
   onRelief: (k: number) => void
   onWeather: (w: Weather) => void
+  onUpkeep?: (v: string) => void
+  /** the ways this world can be kept, and the one the player chose */
+  upkeep?: () => { value: string; options: { value: string; label: string }[] }
   onLayers: (layers: Record<string, boolean>) => void
   onDrive: () => void
   onPhoto: () => void
@@ -518,6 +521,13 @@ export class ViewerUI {
         options: WEATHERS.map((w) => ({ value: w, label: weatherLabel(w) })),
         onChange: (v) => this.o.onWeather(v),
       })),
+      ...(this.o.upkeep ? only('display.upkeep', () => select<string>({
+        label: 'Upkeep',
+        value: this.o.upkeep!().value,
+        note: 'how well the place is kept: lawns, weeds, walls, roofs, signs and cars',
+        options: this.o.upkeep!().options,
+        onChange: (v) => this.o.onUpkeep?.(v),
+      })) : []),
       ...(this.o.settings ? only('display.weather', () => toggle({
         label: 'Puddles all the time',
         value: !!this.o.settings!.data.puddles,

@@ -131,7 +131,7 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
         clip: POINTS('route: keep only what is inside this shape'),
         cuts: obj('route: { "<ref>": [[lon, lat], [lon, lat]] }, the two ends of the stretch of that road to keep'),
         region: str('a label for the region'), note: str('free text kept with the world'),
-        look: obj('{ style, season, water_level_m, relief }, how the world is dressed'),
+        look: obj('{ style, season, weather, upkeep, water_level_m, relief }, how the world is dressed. upkeep: idyllic, lived-in, worn or neglected, a number from 0 to 1, or { label, like, amounts } (level_vocab lists the effects)'),
         surfaces: obj('{ <role>: <material id> }, the ground materials this world overrides') },
       ['name'],
       ({ spine, ...a }) => post('/api/worlds', { ...a, primary: a.primary ?? spine, ...areaOf(a) }),

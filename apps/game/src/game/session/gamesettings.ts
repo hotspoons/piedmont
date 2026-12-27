@@ -244,6 +244,8 @@ export interface GameSettingsData {
   detail: Detail | 'auto'
   /** Display ▸ Puddles: standing water in the streets in any weather, not only while they dry */
   puddles?: boolean
+  /** how well places are kept: a variant's id, or 'world' for what each world says itself (world/upkeep.ts) */
+  upkeep?: string
   /** the street in every window, pool and door (visuals/ssr.ts), or the sky alone; auto goes by the detail level */
   reflections?: 'auto' | 'full' | 'simple'
   /** Display ▸ Renderer: WebGL unless the player asks for WebGPU (gpu/choice.ts) */

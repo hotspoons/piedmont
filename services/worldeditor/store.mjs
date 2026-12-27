@@ -180,11 +180,12 @@ export class Store {
     if (typeof doc.values !== 'object' || doc.values === null) doc.values = {}
     const L = world.look ?? {}
     // what the definition does not carry (a hand-written opening `time`) stays as it is
-    const { style: _s, season: _n, relief: _r, modes: _m, ...look } = doc.look ?? {}
+    const { style: _s, season: _n, relief: _r, modes: _m, upkeep: _u, ...look } = doc.look ?? {}
     if (L.style) look.style = L.style
     if (L.season) look.season = L.season
     if (Number.isFinite(L.relief) && L.relief !== 1) look.relief = L.relief
     if (L.modes && Object.keys(L.modes).length) look.modes = L.modes
+    if (L.upkeep != null) look.upkeep = L.upkeep
     if (Object.keys(look).length) doc.look = look
     else delete doc.look
     if (Number.isFinite(L.water_level_m)) doc.values.WATER_LEVEL_M = L.water_level_m

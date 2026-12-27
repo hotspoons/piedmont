@@ -11,6 +11,7 @@
 // A phone mast carries sector panels in threes near its top and stands in a fenced compound with its
 // cabinets on gravel. Whole for the site and not by street cell: it is seen from kilometres off.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Manifest } from './site'
 import { windowUniforms } from '../visuals/windows'
@@ -191,7 +192,7 @@ function materials() {
   }
   guy.customProgramCacheKey = () => 'mast-guy'
   mats = {
-    steel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 }),
+    steel: upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 }), 'thing'),
     net: new THREE.MeshStandardMaterial({ color: 0x8b8f90, roughness: 0.8, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }),
     guy,
     lamp,

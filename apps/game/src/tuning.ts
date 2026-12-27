@@ -73,6 +73,11 @@ export let CROP_WIND = 1
 export let CROP_GLOW = 0
 
 // --- weather ------------------------------------------------------------------------------------
+/** how well the place is kept: 0 tidy, 0.35 lived-in, 0.65 worn, 1 neglected, and any mix between (world/upkeep.ts) */
+export let UPKEEP = 0
+/** weeds standing along walls, fences, rails and lots, and litter lying about, ×: the detail level's share of them */
+export let UPKEEP_WEEDS = 1
+export let UPKEEP_LITTER = 1
 /** 0 clear, 1 rain, 2 sleet, 3 snow, 4 ice, 5 cloudy, 6 overcast, 7 storm, 8 simulated, 9 real (visuals/weather.ts WEATHERS) */
 export let WEATHER = 0
 /** the box of falling particles that follows the camera, × the weather's own size */
@@ -2242,6 +2247,16 @@ export const TUNE_TABS: TuneTab[] = [
           tune('STUNT_AHEAD_S', () => STUNT_AHEAD_S, (v) => (STUNT_AHEAD_S = v), [0, 1.5], 0.05, 'how far along the lane the car reads the surface, in seconds of travel \u2014 a loop runs flat for forty metres before it stands up, so this has to be long enough to see past that'),
           tune('STUNT_HOLD_M', () => STUNT_HOLD_M, (v) => (STUNT_HOLD_M = v), [1, 30], 1, 'full assist within this far of the lane (m)'),
           tune('STUNT_RELEASE_M', () => STUNT_RELEASE_M, (v) => (STUNT_RELEASE_M = v), [2, 60], 1, 'no assist at all beyond this (m) \u2014 the fade between the two is what stops it snatching'),
+        ],
+      },
+      {
+        title: 'upkeep',
+        scope: 'world',
+        collapsed: false,
+        keys: [
+          tune('UPKEEP', () => UPKEEP, (v) => (UPKEEP = v), [0, 1], 0.01, 'how well the place is kept: 0 Idyllic, 0.35 Lived-in, 0.65 Worn, 1 Neglected, and any mix between. Yards, weeds, grit, stains, walls, roofs, rust, glass and cars all read it'),
+          tune('UPKEEP_WEEDS', () => UPKEEP_WEEDS, (v) => (UPKEEP_WEEDS = v), [0, 2], 0.05, 'standing weeds along walls, fences, guard rails, poles and lots ×'),
+          tune('UPKEEP_LITTER', () => UPKEEP_LITTER, (v) => (UPKEEP_LITTER = v), [0, 2], 0.05, 'cups, cans, bags and paper ×'),
         ],
       },
       {
