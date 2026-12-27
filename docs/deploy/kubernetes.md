@@ -63,6 +63,8 @@ service names, so moving the stack is changing the one `namespace:` line.
 | `ingress.enabled`, `ingress.hosts`, `ingress.tls` | the chart's example host is the reference deployment's; use your own. Turn on the Ingress **or** `httpRoute`, never both |
 | `data.storageClass` | empty uses the cluster default, which must provide **ReadWriteMany** (a bake Job writes while the editor serves) |
 | `overpassUrl`, `overpassRegions` | your Overpass instances and the Geofabrik regions each holds (for example `overpass=us/maryland`). The public mirrors are always appended. The chart's default URL is the reference deployment's |
+| `auth.publicWorlds` | the worlds people may play without signing in; empty is none ([Signing in](../guide/running.md#signing-in)) |
+| `auth.trustProxy` | how many proxies in front add to `X-Forwarded-For`. Empty is right for this chart's own ingress or gateway |
 | `assetsvcUrl` | the asset service; `http://assetsvc` in the same namespace |
 | `bake.image`, `bake.resources` | the bake image and each bake Job's requests and limits |
 | `cloudflare.secretName` | a Secret with `CLOUDFLARE_API_TOKEN`, so the Deploy mode's token survives restarts |
@@ -79,6 +81,12 @@ the chart sets. Its full list of environment variables is in
 Nothing in `deploy/` contains a credential. Create Secrets in the namespace and name them in values:
 
 ```bash
+# signing in: the first administrator, and the key between the editor and the asset service. Both charts
+# read this Secret (auth.secretName). Without it nobody can sign in until somebody opens the setup link in
+# the editor's log, and the asset pages say the asset service refuses the editor.
+kubectl -n piedmont create secret generic piedmont-auth \
+  --from-literal=ADMIN_PASSWORD=<at least 12 characters> --from-literal=ASSETSVC_KEY="$(openssl rand -hex 32)"
+
 # the Deploy mode's Cloudflare token
 kubectl -n piedmont create secret generic cloudflare --from-literal=CLOUDFLARE_API_TOKEN=<token>
 

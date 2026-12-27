@@ -181,12 +181,14 @@ footage. It needs GPUs and the gaussworks training image; on Docker only the sin
 
 - **Appearance:** dark or light theme.
 - **Services:** what works now (map data, bakes, the library, the bucket), and below it every service
-  setting. Each one says where its value came from: set here, the environment, or a default. A value set
+  setting, with the worlds anybody may play without signing in. Each one says where its value came from: set here, the environment, or a default. A value set
   here wins over the environment, and **Reset** goes back. A key is never shown again once it is saved.
 - **Git:** a history of what people made (worlds, levels, programs, looks and models), and a copy on a
   server such as GitHub. Give it the address of an empty repository, then **Access** (a token, or an SSH
   key), then **Commit** and **Push**. Baked worlds are left out unless you ask for them; large files go
   through Git LFS.
+- **Account:** who you are signed in as, a new password, and **Sign out** (also behind the person at the top right).
+- **Users:** for administrators: who may use this editor, and what they may do ([Signing in](running.md#signing-in)).
 - **Agent:** connect an agent from your platform and work with it here, and the connection details for
   outside agents ([MCP guide](mcp.md)). When an agent asks for permission, the question shows what it
   would do, with a button for each answer.

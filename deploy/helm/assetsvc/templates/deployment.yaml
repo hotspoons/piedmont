@@ -39,6 +39,8 @@ spec:
               value: /data
             - name: ASSETSVC_PORT
               value: "8770"
+            - name: ASSETSVC_KEY
+              valueFrom: { secretKeyRef: { name: {{ dig "secretName" "" (.Values.auth | default dict) | default "piedmont-auth" | quote }}, key: ASSETSVC_KEY, optional: true } }
             - name: ASSETSVC_CORS
               value: {{ .Values.corsOrigin | quote }}
             {{- if .Values.s3.bucket }}

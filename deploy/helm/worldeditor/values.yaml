@@ -152,6 +152,23 @@ serviceAccount:
   create: true
   name: ""
 
+# SIGNING IN. Nobody reads or changes anything in the editor without it. The Secret is optional and holds
+# two keys, both used only when they are there:
+#   kubectl create secret generic piedmont-auth \
+#     --from-literal=ADMIN_PASSWORD=... --from-literal=ASSETSVC_KEY="$(openssl rand -hex 32)"
+# ADMIN_PASSWORD makes the first administrator, on a volume with no users, and is ignored ever after.
+# Without it the pod's log shows a setup link that works once. ASSETSVC_KEY is what the asset service asks
+# of this one: both charts read the same Secret.
+auth:
+  secretName: piedmont-auth
+  adminUser: admin
+  # how many proxies in front add to X-Forwarded-For, so that wrong passwords are counted by the real
+  # address. Empty: 1 when this chart makes the way in (ingress, httpRoute or gateway), else 0.
+  trustProxy: ""
+  # worlds people may play without signing in: slugs separated by commas, `*` for every baked one.
+  # Also in the editor, Settings, Services.
+  publicWorlds: ""
+
 corsOrigin: ""    # other origins that may call the service, separated by commas; "*" is ignored
 
 service:

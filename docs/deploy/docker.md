@@ -352,8 +352,8 @@ PIEDMONT_MESH_MODEL_KEY=<the same key>
   are the same as in the cluster. The host needs outbound HTTPS.
 - **R2 / Cloudflare deploy:** external as before (`PIEDMONT_EDITOR_S3_*`, `CLOUDFLARE_API_TOKEN`), or
   MinIO for a bucket on the box.
-- **TLS, DNS, auth in front of the editor:** yours. The editor's MCP endpoint has its own token,
-  minted on first start.
+- **TLS and DNS in front of the editor:** yours. The editor asks for a user name and a password by itself
+  ([Signing in](../guide/running.md#signing-in)), and its MCP endpoint for a token, minted on first start.
 - **qwen:** a URL if you have one.
 - **The Patapsco agent platform** (`platform.mjs`, `agentws.mjs`): unchanged. Its URL and token are
   entered in the editor.
@@ -377,25 +377,29 @@ docker compose logs -f core             # dockerd, the stack, and every service'
 # what is running inside the core
 docker compose exec core docker compose -p piedmont ps
 curl -s localhost:8780/api/health
-curl -s localhost:8780/api/ready | jq '{runner, jobs, overpass: .overpass.ok}'
+# the first administrator: open this once in a browser
+docker compose logs core | grep setup
+# and the token a script signs in with
+AUTH="Authorization: Bearer $(docker compose exec core jq -r .token /srv/piedmont/data/agent/mcp-token.json)"
+curl -s -H "$AUTH" localhost:8780/api/ready | jq '{runner, jobs, overpass: .overpass.ok}'
 #   runner must be "docker", jobs.available true
 
 # a small world: 600 m half-width around Crofton, MD (inside the Maryland extract)
-curl -s -X POST localhost:8780/api/worlds -H 'Content-Type: application/json' \
+curl -s -H "$AUTH" -X POST localhost:8780/api/worlds -H 'Content-Type: application/json' \
   -d '{"name":"docker-smoke","centre":{"lat":39.004,"lon":-76.683},"radius_m":600,"primary":"Crofton Parkway","all_streets":true}'
-RUN=$(curl -s -X POST localhost:8780/api/runs/bake -H 'Content-Type: application/json' \
+RUN=$(curl -s -H "$AUTH" -X POST localhost:8780/api/runs/bake -H 'Content-Type: application/json' \
   -d '{"slug":"docker-smoke","sharded":false}' | jq -r .run.id)
 echo "$RUN"
 
 # watch it: the run, its container, its log
-curl -s localhost:8780/api/runs/$RUN | jq '.run | {state, runner, job, pod, detail}'
+curl -s -H "$AUTH" localhost:8780/api/runs/$RUN | jq '.run | {state, runner, job, pod, detail}'
 docker compose exec core docker ps --filter label=worldeditor.docker/managed=true
-curl -s "localhost:8780/api/runs/$RUN/log?offset=0" | jq -r .text | tail -30
+curl -s -H "$AUTH" "localhost:8780/api/runs/$RUN/log?offset=0" | jq -r .text | tail -30
 #   done when state is "done"; the world is then at ${PIEDMONT_HOST_DIR}/data/sites/docker-smoke/
 ls data/data/sites/docker-smoke/        # with the default PIEDMONT_HOST_DIR=./data
 
 # the sharded path, on the same small world (plan -> shards -> finalize, maxParallel at a time)
-curl -s -X POST localhost:8780/api/runs/bake -H 'Content-Type: application/json' \
+curl -s -H "$AUTH" -X POST localhost:8780/api/runs/bake -H 'Content-Type: application/json' \
   -d '{"slug":"docker-smoke","sharded":true}' | jq -r .run.id
 
 # open the editor: http://<host>:8780/world.html   (the viewer: http://<host>:8780/#docker-smoke)
@@ -445,7 +449,7 @@ Everything that matters is in `PIEDMONT_HOST_DIR`. In order of how much it would
 
 | Path | What | Back up |
 |---|---|---|
-| `data/worlds/`, `data/sites/*/{adjustments,placements,structures,dead_ends,tuning}.json`, `data/settings.json`, `data/agent/`, `data/levels/`, `data/programs/` | what people authored | **always**: small, and irreplaceable |
+| `data/worlds/`, `data/sites/*/{adjustments,placements,structures,dead_ends,tuning}.json`, `data/settings.json`, `data/agent/`, `data/auth/` (who may sign in), `secrets/`, `data/levels/`, `data/programs/` | what people authored | **always**: small, and irreplaceable |
 | `volumes/assetsvc-data/` | generated assets (GPU-minutes each) | yes |
 | `data/sites/*/` (everything else) | baked worlds | yes, or re-bake (hours each, and it costs other people's bandwidth) |
 | `data/captures/` | uploaded splat footage | yes |

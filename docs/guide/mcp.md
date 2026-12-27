@@ -26,16 +26,17 @@ Put it in your agent's MCP configuration (for Claude Code, a project's `.mcp.jso
 out of version control, since it holds the token). Copy it rather than retyping it.
 
 **The token** is created on first start and kept on the editor's volume, in `agent/mcp-token.json`.
-The editor shows it only to a browser that already has it: the first time you open Settings → Agent
-in a browser, paste the token there and press **Sign in**. After that the panel can copy it, and
-agents can use that browser's editor window. **Save this token** replaces it with your own and
-**Make a new token** with a random one; both ask first, because every agent and every other browser
-using the old token is cut off at once. Two settings control it:
+An administrator sees it in Settings → Agent and can copy it, and agents can use an administrator's editor
+window. Anybody else can lend their window to agents by pasting the token there once. The token may do
+what an administrator may, except manage users, credentials and the token itself, so treat it like a password.
+**Save this token** replaces it with your own and
+**Make a new token** with a random one; both ask first, because every agent using the old token is
+cut off at once. Two settings control it:
 
 | Setting | Effect |
 |---|---|
 | `PIEDMONT_EDITOR_MCP_TOKEN` | fix the token from the environment (for example from a Kubernetes Secret); the panel then shows it read-only |
-| `PIEDMONT_EDITOR_MCP_AUTH` | `off` disables the token; anything else forces it on. By default it is on unless the editor's host is localhost |
+| `PIEDMONT_EDITOR_MCP_AUTH` | `off` disables the token, only while signing in is switched off too ([Running it](running.md#alone-on-your-own-machine)); otherwise the token is always asked for |
 
 If agents reach the editor by a different address than your browser does, set
 `PIEDMONT_EDITOR_PUBLIC_URL` so the configuration shows the right URL.
