@@ -89,6 +89,11 @@ export interface AirSpec {
   rise: number
   /** metres above the ground it is put at when it cannot simply stand there */
   height: number
+  /**
+   * It rolls right round and loops: how fast it rolls and how fast its nose comes round, rad/s, and times
+   * the lift its wings have while it does. Absent, it never goes past `bank` and `climb`.
+   */
+  stunts?: { roll: number; pitch: number; pull: number }
   /** it has feet as well: it walks where it lands, and jumps into the air */
   legs?: LegSpec
 }
@@ -254,14 +259,14 @@ export const MODES = {
     board: { verb: 'Get in', size: [2.6, 1.2, 1.9] }, lamps: { head: [2.2, 0.95, 0.4], tail: [-4.9, 1.7, 0.1] },
     body: { radius: 1, height: 2.2, step: 0.3 },
     camera: { back: 15, up: 3.6, look: 1.2, eye: [0.2, 1.75] },
-    motion: { model: 'air', craft: CRAFT.plane, bank: 1, climb: 0.45, rise: 0, height: 90 },
+    motion: { model: 'air', craft: CRAFT.plane, bank: 1, climb: 0.45, rise: 0, height: 90, stunts: { roll: 2.6, pitch: 1.7, pull: 3 } },
   },
   jet: {
     name: 'Jet', note: 'the same wings and an enormous engine', scheme: 'wing', figure: 'jet', mass: 12000,
     board: { verb: 'Get in', size: [7, 2, 2.6] }, lamps: { head: [4.6, 1.1, 0.25], tail: [-7.2, 2.4, 1.2] },
     body: { radius: 1.3, height: 3, step: 0.3 },
     camera: { back: 26, up: 5, look: 1.8, eye: [3.6, 2.5] },
-    motion: { model: 'air', craft: CRAFT.jet, bank: 1.25, climb: 1.1, rise: 0, height: 220 },
+    motion: { model: 'air', craft: CRAFT.jet, bank: 1.25, climb: 1.1, rise: 0, height: 220, stunts: { roll: 3.6, pitch: 1.6, pull: 1.4 } },
   },
   omnicopter: {
     name: 'Drone', note: 'pushes any way it likes without tilting', scheme: 'rotor', figure: 'drone', mass: 4,

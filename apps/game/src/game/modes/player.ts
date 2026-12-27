@@ -239,7 +239,8 @@ export class ModePlayer {
   private look(row: ModeRow, dt: number): void {
     const { camera, orbit } = this.h
     const s = this.state, cam = row.camera, foot = row.scheme === 'foot', first = this.firstPerson
-    const yaw = foot ? s.look.yaw : s.yaw + this.view.yaw
+    // through a roll or a loop the view keeps the way it was going: a nose that comes over the top points back
+    const yaw = foot ? s.look.yaw : (s.stunt?.yaw ?? s.yaw) + this.view.yaw
     if (first) {
       const { fwd, right, up } = axes(s.yaw, foot ? 0 : s.pitch, foot ? 0 : s.roll)
       EYE.set(s.at.x, s.at.y, s.at.z)
@@ -254,7 +255,9 @@ export class ModePlayer {
       } else {
         // the rider's head stays nearer level than the machine
         const roll = row.motion?.model === 'air' ? 1 : 0.55
-        UP.set(0, 1, 0).lerp(Y.set(up.x, up.y, up.z), roll).normalize()
+        // bolted to what flies, right round with it. A part share of an up that points down is no way up at all
+        if (roll === 1 || up.y < 0) UP.set(up.x, up.y, up.z)
+        else UP.set(0, 1, 0).lerp(Y.set(up.x, up.y, up.z), roll).normalize()
         AIM.set(fwd.x, fwd.y, fwd.z).applyAxisAngle(UP, -this.view.yaw).applyAxisAngle(X.set(right.x, right.y, right.z), this.view.pitch)
       }
       camera.position.copy(EYE)
@@ -265,7 +268,7 @@ export class ModePlayer {
     }
     // behind: the camera comes round after the body rather than being bolted to it
     const winged = row.scheme === 'wing' || row.scheme === 'flap'
-    const pitch = foot ? s.look.pitch : (winged ? s.path * 0.8 : 0) + this.view.pitch
+    const pitch = foot ? s.look.pitch : (winged && !s.stunt ? s.path * 0.8 : 0) + this.view.pitch
     const back = cam.back * (1 + clamp(Math.abs(s.speed) / 260, 0, 0.35))
     if (this.snap) { this.camYaw = yaw; this.camPitch = pitch; this.camBack = back }
     const k = foot || this.dragging ? 1 : ease(5.5, dt)

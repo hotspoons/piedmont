@@ -40,6 +40,14 @@ export interface Controls {
   boost: boolean
   /** brake, air brake, or crouch */
   brake: boolean
+  /** sideways without tilting, right positive: for the drone */
+  slide?: number
+  /**
+   * Stunt flying: the nose and the wings turned about the craft's OWN axes at these rates, rad/s (nose up
+   * and right wing down positive), right round and past the vertical. `pull` is times the lift it has.
+   * With this there is no turning by bank and no levelling: the hands on the stick do all of it.
+   */
+  aero?: { pitch: number; roll: number; pull: number }
 }
 
 export const NEUTRAL: Controls = { pitch: 0, roll: 0, yaw: 0, throttle: 0, lift: 0, boost: false, brake: false }
@@ -180,6 +188,19 @@ export function axes(yaw: number, pitch: number, roll: number): { fwd: Vec3; rig
   return { fwd, right, up }
 }
 
+/** An attitude turned about its own right wing and then its own nose, rad: up through the vertical and over. */
+export function turned(yaw: number, pitch: number, roll: number, up: number, over: number): { yaw: number; pitch: number; roll: number } {
+  const a = axes(yaw, pitch, roll), cp = Math.cos(up), sp = Math.sin(up), cr = Math.cos(over), sr = Math.sin(over)
+  const mix = (p: Vec3, k: number, q: Vec3, l: number): Vec3 => ({ x: p.x * k + q.x * l, y: p.y * k + q.y * l, z: p.z * k + q.z * l })
+  const f = mix(a.fwd, cp, a.up, sp), u0 = mix(a.up, cp, a.fwd, -sp)
+  const r = mix(a.right, cr, u0, -sr), u = mix(u0, cr, a.right, sr)
+  const h = Math.hypot(f.x, f.z)
+  // straight up or down there is no heading of its own: it keeps the one it had
+  const y = h > 1e-5 ? Math.atan2(f.x, -f.z) : yaw
+  const c = Math.cos(y), s = Math.sin(y)
+  return { yaw: y, pitch: Math.asin(clamp(f.y, -1, 1)), roll: Math.atan2(-r.y, h > 1e-5 ? u.y : (r.x * c + r.z * s)) }
+}
+
 /**
  * A craft at rest, here, facing this way.
  *
@@ -220,6 +241,8 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     next.yaw += c.yaw * spec.rate.yaw * d
     next.pitch = 0
     next.roll = 0
+  } else if (c.aero) {
+    Object.assign(next, turned(next.yaw, next.pitch, next.roll, c.aero.pitch * d, c.aero.roll * d))
   } else {
     next.pitch = clamp(next.pitch - c.pitch * spec.rate.pitch * d, -1.45, 1.45)
     next.roll += c.roll * spec.rate.roll * d
@@ -232,9 +255,10 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
       const v = Math.max(1, len(next.vel))
       next.yaw += ((g * Math.tan(clamp(next.roll, -1.3, 1.3))) / v) * d
       // the rudder is TRIM. At 0.3 of the yaw rate it out-turned the bank over eight seconds,
-      // which makes an aeroplane a car that can climb.
+      // which makes an aeroplane a car that can climb. At 0.1 nobody could tell it was there
+      // (Rich, 2026-12-27, asking for rudders).
       // On its wheels it steers, and has no bank to turn with.
-      next.yaw += c.yaw * spec.rate.yaw * d * (s.grounded ? Math.min(1, v / 4) : 0.1)
+      next.yaw += c.yaw * spec.rate.yaw * d * (s.grounded ? Math.min(1, v / 4) : 0.17)
     } else {
       next.yaw += c.yaw * spec.rate.yaw * d
     }
@@ -244,7 +268,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     if (!c.pitch && spec.hovers) next.pitch *= Math.exp(-spec.damping * 0.35 * d)
   }
 
-  const { fwd, up } = axes(next.yaw, next.pitch, next.roll)
+  const { fwd, right, up } = axes(next.yaw, next.pitch, next.roll)
   const acc = { x: 0, y: 0, z: 0 }
   const push = (v: Vec3, n: number) => { acc.x += v.x * n; acc.y += v.y * n; acc.z += v.z * n }
 
@@ -278,6 +302,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
       // except this one, which is the point of it: it thrusts sideways and up without tilting
       push(fwd, (c.throttle * spec.thrustN * 0.6) / spec.massKg)
       acc.y += (c.lift * spec.thrustN * 0.8) / spec.massKg
+      push(right, ((c.slide ?? 0) * spec.thrustN * 0.6) / spec.massKg)
     }
   } else if (kind === 'flap') {
     // FLAPPING. Thrust and lift arrive in beats, and between them it falls — which is the whole
@@ -297,6 +322,8 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     // below the stall speed. That is the one thing that makes a plane a plane: you cannot climb by
     // pointing up, you climb by having enough speed to.
     push(fwd, (throttle * spec.thrustN) / spec.massKg)
+    // the fuselage in the wind: a nose held off to one side by the rudder brings the path round after it
+    if (c.yaw && !c.aero && !s.grounded) push(right, -(next.vel.x * right.x + next.vel.y * right.y + next.vel.z * right.z) * 0.9)
     const alpha = angleOfAttack(next.vel, fwd, up)
     // STALLED IS NOT ONLY SLOW. A wing has stopped working when it is past its critical angle, or
     // when the air is arriving from behind it, however fast that air is going — which is what a
@@ -305,7 +332,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     // normally with no lift, which is the same state described two contradictory ways.
     const critical = Math.abs(alpha) >= 0.415 || (v > 1 && next.vel.x * fwd.x + next.vel.y * fwd.y + next.vel.z * fwd.z <= 0)
     if (v >= spec.stallMs && !critical) {
-      push(up, (spec.lift * v * v * alpha) / spec.massKg)
+      push(up, (spec.lift * (c.aero?.pull ?? 1) * v * v * alpha) / spec.massKg)
     } else {
       next.stalled = true
       // a stalled wing still makes a little, which is what lets you fly out of one by dropping
