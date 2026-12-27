@@ -124,6 +124,7 @@ python -m piedmont_bake logos all                # and then logo.dev, when it ha
   are fetched and looked at. Photographs, specks, payment marks and sister brands are refused, and so is
   one picture found on two brands' sites. A site that turns programs away or draws itself by script is a miss.
 - **Wikimedia Commons.** The file Wikidata calls the brand's logo (P154), with its licence and author.
+  One whose own name says it is a photograph, a street sign or a mark of long ago is passed over.
   Wikimedia allows a client without a contact address very few requests, so a run waits when told to and
   goes on another time.
 - **Manners and safety** (`webfetch.py`, `svgraster.py`). robots.txt, one request at a time to a host, short timeouts, size limits. Only
@@ -132,6 +133,7 @@ python -m piedmont_bake logos all                # and then logo.dev, when it ha
   and drawn by `resvg-py` in a process with limits; without that package SVGs are passed over.
 - **The background** (`logos.cut_out`). Even white, pale grey or black goes, from the border and out of the
   holes of letters, with a soft edge. A coloured tile and the white inside a badge stay: they are the mark.
+  A cut-out stands on the light or the dark board, whichever more of its width reads on.
 - **By hand.** `$PIEDMONT_DATA/logos/choices.json` switches a brand off or names a picture of your own beside
   it, for every map. The editor writes it (`services/worldeditor/logos.mjs`).
 - **The cache**, `$PIEDMONT_DATA/cache/logos/`, is shared by every map: a hit is kept for good, a miss for 180 days, a
