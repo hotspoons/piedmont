@@ -55,6 +55,8 @@ export interface Car {
   T: number
   s0: number
   obeys: boolean
+  /** until when it wants to be gone from here: somebody is shooting */
+  hurry: number
   /** no place on the road: it waits to be put somewhere */
   out: boolean
   /** not driven just now (hit, or a wreck): others see it and it stays */
@@ -79,6 +81,8 @@ const BERTH = SIDE + 0.45
 const ELBOW = 1.1, PATIENT = 7
 /** sideways pull drivers accept in a bend, m/s² */
 const A_LAT = 2.6
+/** over what they usually do, for a driver who hears shots */
+const HURRY = 1.6
 /** the hardest a car can brake */
 const B_MAX = 8
 
@@ -115,7 +119,7 @@ export class Drivers {
     const r = this.rand
     const c: Car = {
       id: this.cars.length, road: 0, dir: 0, lane: 0, s: 0, v: 0, half, off: 0, dodge: 0, lean: 0, give: null, waited: 0, beside: 0, next: null, move: null, curve: null, cs: 0, go: false, committed: false, stood: false, wait: 0, braking: false, signal: 0,
-      keen: 0.86 + r() * 0.3, a: 1.5 + r() * 0.9, b: 2.4 + r() * 1.1, T: 1 + r() * 0.7, s0: 1.7 + r() * 1.1, obeys,
+      keen: 0.86 + r() * 0.3, a: 1.5 + r() * 0.9, b: 2.4 + r() * 1.1, T: 1 + r() * 0.7, s0: 1.7 + r() * 1.1, obeys, hurry: 0,
       out: true, held: false, gap: Infinity, leader: -1, x: 0, y: 0, yaw: 0,
     }
     this.cars.push(c)
@@ -321,7 +325,7 @@ export class Drivers {
     for (const o of this.lanes.get(key(c.road, (1 - c.dir) as Dir, 0)) ?? []) if (o.s < mine + 8 && o.c.v + o.c.a > 0) to = Math.min(to, Math.max(0, mine - o.s))
     return to
   }
-  private limit(c: Car) { return this.net.roads[c.road].limit_ms * c.keen }
+  private limit(c: Car) { return this.net.roads[c.road].limit_ms * c.keen * (c.hurry > this.now ? HURRY : 1) }
 
   /** who gives way to whom: 0 has the right of way, 1 turns across it, 2 has a sign or a red to go by; -1 may not go at all */
   private rank(c: Car, d: number): number {

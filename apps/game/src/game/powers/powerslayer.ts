@@ -8,7 +8,7 @@ import { weaponPresetDoc } from '../combat/weaponpresets'
 import type { PeopleLayer, PlayerBody } from '../npc/npclayer'
 import { takenOf, type PickupTaken } from '../session/powersapi'
 import { EMPTY_PICKUPS, Pickups, pickupOf, type PickupsDoc } from './pickups'
-import type { Field, Point, PowerEvent, Powers } from './powers'
+import type { Arm, Field, Point, PowerEvent, Powers } from './powers'
 import { PowersMesh } from './powersmesh'
 
 export interface PowersLayerHost {
@@ -110,6 +110,31 @@ export class PowersLayer {
     if (k.fire && p.gun(me.e)) p.fire(me.e, at.at, at.target)
   }
 
+  /** what a driver has to shoot with: what is in the hand, else another gun they carry, else what they may be lent. Null: nothing */
+  driversGun(lend: string | null): Arm | null {
+    let p = this.powers
+    const doc = lend ? weaponPresetDoc(lend) : null
+    if (!p && doc) p = this.h.people.need().powers as Powers | null
+    if (!p) return null
+    const e = p.crowd.me.e, now = p.gun(e)
+    if (now) return now
+    const own = p.peek(e)?.arms.find((a) => a.doc.kind !== 'melee')
+    if (own) p.hold(e, own.id)
+    else if (doc && lend) p.lend(e, lend, doc)
+    return p.gun(e)
+  }
+  /** out of the driver's seat: what was lent goes back */
+  putBack(): void { const p = this.powers; p?.putBack(p.crowd.me.e) }
+  /** where a gun pointed by the view is pointed; three's frame */
+  viewAim(eye: THREE.Camera, field: Field): { at: Point; target: number } | null { return this.powers ? this.aim(this.powers, eye, field) : null }
+  /** the trigger of a gun held out of something, from its own muzzle: true for a round fired */
+  fireFrom(hand: THREE.Vector3, eye: THREE.Camera, field: Field): boolean {
+    const p = this.powers
+    if (!p) return false
+    const to = this.aim(p, eye, field)
+    return p.fire(p.crowd.me.e, to.at, to.target, { x: hand.x, y: -hand.z, z: hand.y }) === 'ok'
+  }
+
   /** Where the middle of the picture meets the world, and the foe nearest to it. */
   private aim(p: Powers, eye: THREE.Camera, field: Field): { at: Point; target: number } {
     const { me } = p.crowd, d = eye.getWorldDirection(V), way = { x: d.x, y: -d.z, z: d.y }, from = { x: eye.position.x, y: -eye.position.z, z: eye.position.y }
@@ -167,14 +192,15 @@ export class PowersLayer {
     return {
       breath: h.spells.length ? h.breath / h.max : null,
       spells: h.spells.map((s, i) => ({ name: s.name, cooling: p.cooling(h.e, s.id), picked: i === h.picked, dear: h.breath < s.cost })),
-      weapon: a ? { name: this.nameOf(a.id), rounds: a.doc.kind === 'melee' || a.doc.magazine <= 0 ? '' : a.reloadAt ? 'reloading' : `${a.rounds} / ${a.spare}` } : null,
+      weapon: a ? { name: this.nameOf(a.id), rounds: a.doc.kind === 'melee' || a.doc.magazine <= 0 ? '' : a.reloadAt ? 'reloading' : a.spare === Infinity ? `${a.rounds}` : `${a.rounds} / ${a.spare}` } : null,
     }
   }
 
-  draw(dt: number, camera: THREE.Camera, inside: boolean): void {
+  /** `sight`: is there anything to aim just now; null: whenever there is something in the hand */
+  draw(dt: number, camera: THREE.Camera, inside: boolean, sight: boolean | null = null): void {
     const p = this.powers
     this.time += dt
-    if (this.reticle) { const off = !this.armed || p!.crowd.me.f.act === 'out'; if (this.reticle.hidden !== off) this.reticle.hidden = off }
+    if (this.reticle) { const off = !(sight ?? this.armed) || p?.crowd.me.f.act === 'out'; if (this.reticle.hidden !== off) this.reticle.hidden = off }
     const some = this.lying.list.length > 0 || this.armed || !!p?.shots.length || !!p?.crowd.list.some((n) => p.peek(n.e))
     if (!some && !this.mesh) return
     this.draws().sync(p, this.lying.list, camera.position, p?.crowd.me ?? null, inside, this.time)

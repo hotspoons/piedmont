@@ -89,7 +89,7 @@ function cycle(o: CycleSpec): Figure {
         handL: from(p, o.bars[0] + s.steer * o.bars[2] * 0.7, o.bars[1]), handR: from(p, o.bars[0] - s.steer * o.bars[2] * 0.7, o.bars[1]),
       })
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 const bicycle = () => cycle({ colour: 0x1f5e73, three: false, saddle: [-0.2, 0.93], bars: [0.42, 1.0, 0.18], stock: [0.36, 0.84], base: [-0.45, 0.58], r: 0.34, lean: 0.62 })
@@ -126,7 +126,7 @@ const atv = (): Figure => {
         footL: from(p, 0.02, 0.35), footR: from(p, 0.02, 0.35), handL: from(p, 0.25 + s.steer * 0.3, 1.02), handR: from(p, 0.25 - s.steer * 0.3, 1.02),
       })
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 
@@ -169,7 +169,7 @@ const scooter = (): Figure => {
         handL: from(p, 0.33 + s.steer * 0.15, 1.02), handR: from(p, 0.33 - s.steer * 0.15, 1.02),
       })
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 
@@ -208,7 +208,7 @@ const skateboard = (): Figure => {
         p.set({ hips: -(1 - Math.cos(Math.acos(clamp(k, 0.3, 1)))) * 0.86 - 0.02, astride: 0.24, legL: [Math.acos(clamp(k, 0.3, 1)), 2 * Math.acos(clamp(k, 0.3, 1))], legR: [Math.acos(clamp(k, 0.3, 1)), 2 * Math.acos(clamp(k, 0.3, 1))], lean: crouch * 1.1, out: 0.75 + crouch, armL: [0.15, 0.35], armR: [0.05, 0.4], twist: -0.3 })
       }
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 
@@ -240,7 +240,7 @@ const skates = (): Figure => {
       p.splay(l.out, r.out)
       p.root.rotation.x = Math.sin(a) * 0.07 * on
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 

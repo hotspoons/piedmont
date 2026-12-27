@@ -13,13 +13,15 @@ export interface Figure {
   rider?(on: boolean): void
   /** the person, where the figure is nothing but one: what a fight poses (game/npc) */
   person?: Person
+  /** whoever is on it, for a gun in their hand (powers/armout.ts) */
+  aboard?: Person
 }
 
 /** the rider of a figure: seen when there is one and the eye is not theirs */
-export const seat = (o: THREE.Object3D) => {
+export const seat = (o: THREE.Object3D, aboard?: Person) => {
   let on = true, eye = false
   const show = () => { o.visible = on && !eye }
-  return { inside: (v: boolean) => { eye = v; show() }, rider: (v: boolean) => { on = v; show() } }
+  return { aboard, inside: (v: boolean) => { eye = v; show() }, rider: (v: boolean) => { on = v; show() } }
 }
 
 export const TAU = Math.PI * 2
@@ -135,6 +137,19 @@ export class Person {
     this.set({ ...p, legL: foot(on.footL) ?? p.legL, legR: foot(on.footR) ?? p.legR, armL: hand(on.handL ?? on.hands) ?? p.armL, armR: hand(on.handR ?? on.hands) ?? p.armR })
   }
 
+  /** An arm straight out along a way in the world, thumb up, by `k` from the pose it is in: over a pose already set. */
+  point(side: 0 | 1, way: THREE.Vector3, k: number): void {
+    this.spine.updateWorldMatrix(true, false)
+    this.spine.getWorldQuaternion(SPINE)
+    const y = way.clone().negate(), x = new THREE.Vector3(0, 1, 0).applyQuaternion(SPINE)
+    x.addScaledVector(way, -x.dot(way))
+    if (x.lengthSq() < 1e-4) x.set(1, 0, 0).addScaledVector(way, -way.x)
+    x.normalize()
+    AIMED.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, new THREE.Vector3().crossVectors(x, y))).premultiply(SPINE.invert())
+    this.arm[side].quaternion.slerp(AIMED, k)
+    this.fore[side].quaternion.slerp(STRAIGHT, k)
+  }
+
   /** walking and running: `phase` 0…1 through a stride, `run` 0…1 */
   walk(phase: number, amount: number, run: number, t: number): void {
     const a = phase * TAU, swing = lerp(0.42, 0.85, run) * amount
@@ -163,6 +178,8 @@ export class Person {
     this.set({ legL: [0.3 + Math.sin(a) * 0.4, 0.6], legR: [0.3 - Math.sin(a) * 0.4, 0.6], armL: [1.3 + Math.sin(a) * 0.4, 0.5], armR: [1.3 - Math.sin(a) * 0.4, 0.5], out: 0.7, lean: 0.25 })
   }
 }
+
+const SPINE = new THREE.Quaternion(), AIMED = new THREE.Quaternion(), STRAIGHT = new THREE.Quaternion()
 
 /** two bones hung at the origin, reaching for x, y: the swing of the first and the bend between them. `knee` 1 bends forward, -1 back */
 function two(x: number, y: number, a: number, b: number, knee: 1 | -1): [number, number] {

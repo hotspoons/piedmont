@@ -129,7 +129,11 @@ export interface ModeRow {
   boards?: boolean
   /** it drives at night: where its lamps are (game/vehicle/lamprig.ts) */
   lamps?: LampPlace
+  /** its own guns, where a world has them (sitetuning.ts `look.arms`) */
+  guns?: Guns
 }
+/** the muzzles on the model, forward, up and right, m; how far off the nose they swing after the view, rad; and are they hung outside to be seen */
+export interface Guns { at: readonly (readonly [number, number, number])[]; cone: number; hung?: boolean }
 
 const person = { radius: 0.3, height: 1.8, step: 0.45 }
 const onFoot: LegSpec = { model: 'legs', walk: 2.2, run: 6.4, accel: 14, turn: 10, jump: 3.6, stride: [1.5, 2.9] }
@@ -250,6 +254,7 @@ export const MODES = {
   helicopter: {
     name: 'Helicopter', note: 'hovers; it goes where it is tilted', scheme: 'rotor', figure: 'helicopter', mass: 620,
     board: { verb: 'Get in', size: [1.9, 1.05, 2.3] }, lamps: { head: [1.7, 0.75, 0.2], tail: [-5.4, 2, 0.05] },
+    guns: { at: [[1.75, 0.42, 0.95], [1.75, 0.42, -0.95]], cone: 1.1, hung: true },
     body: { radius: 1.1, height: 2.6, step: 0.3 },
     camera: { back: 13, up: 3.6, look: 1.4, eye: [1.1, 1.45] },
     motion: { model: 'air', craft: CRAFT.helicopter, bank: 0.45, climb: 0.5, rise: 9, height: 12 },
@@ -257,6 +262,7 @@ export const MODES = {
   plane: {
     name: 'Prop plane', note: 'wings: it needs speed to fly, and stalls without it', scheme: 'wing', figure: 'plane', mass: 1100,
     board: { verb: 'Get in', size: [2.6, 1.2, 1.9] }, lamps: { head: [2.2, 0.95, 0.4], tail: [-4.9, 1.7, 0.1] },
+    guns: { at: [[2.6, 1.3, 1.6], [2.6, 1.3, -1.6]], cone: 0.2 },
     body: { radius: 1, height: 2.2, step: 0.3 },
     camera: { back: 15, up: 3.6, look: 1.2, eye: [0.2, 1.75] },
     motion: { model: 'air', craft: CRAFT.plane, bank: 1, climb: 0.45, rise: 0, height: 90, stunts: { roll: 2.6, pitch: 1.7, pull: 3 } },
@@ -264,6 +270,7 @@ export const MODES = {
   jet: {
     name: 'Jet', note: 'the same wings and an enormous engine', scheme: 'wing', figure: 'jet', mass: 12000,
     board: { verb: 'Get in', size: [7, 2, 2.6] }, lamps: { head: [4.6, 1.1, 0.25], tail: [-7.2, 2.4, 1.2] },
+    guns: { at: [[6.2, 1.2, 0.7]], cone: 0.2 },
     body: { radius: 1.3, height: 3, step: 0.3 },
     camera: { back: 26, up: 5, look: 1.8, eye: [3.6, 2.5] },
     motion: { model: 'air', craft: CRAFT.jet, bank: 1.25, climb: 1.1, rise: 0, height: 220, stunts: { roll: 3.6, pitch: 1.6, pull: 1.4 } },

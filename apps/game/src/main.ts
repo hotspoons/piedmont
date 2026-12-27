@@ -53,7 +53,7 @@ import { LampRig } from './game/vehicle/lamprig'
 import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/traffic/streetcar'
 import type { Visitor } from './world/interiors/interiors'
 import { MODE_IDS, isMode, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
-import { keyLabel } from '@apex/engine/input/bindings'
+import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
 import { Passersby } from './game/npc/passersby'
 import { PeopleLayer, type PlayerBody } from './game/npc/npclayer'
 import type { Mover as Passing } from './game/npc/crowd'
@@ -64,7 +64,8 @@ import { placesOf } from './game/session/siteplaces'
 import { PowersLayer } from './game/powers/powerslayer'
 import { weaponPresetDoc } from './game/combat/weaponpresets'
 import type { From } from './game/modes/place'
-import { ModeName, RidePrompt } from './ui/modename'
+import { HoldSign, ModeName, RidePrompt } from './ui/modename'
+import { ProgramMenuView } from './ui/programmenuview'
 import { MiniMap, siteProjector } from './game/move/minimap'
 import { Sky } from './visuals/sky'
 import { skyView } from './visuals/skyglow'
@@ -87,7 +88,7 @@ import { frameIdle, setFrameIdle, setStreamScale, streamScale } from './world/st
 import { sliceStats } from './world/budget'
 import { WaypointHud, type Waypoint } from './ui/waypoint'
 import { MissileLayer } from './game/combat/missiles'
-import { GunLayer, builtinMissile, mountWeapons, type Mounted } from './game/combat/weaponfx'
+import { GunLayer, builtinGun as aircraftGun, builtinMissile, mountWeapons, type Mounted } from './game/combat/weaponfx'
 import { dentObject, flushDents, repairObject } from './game/vehicle/dents'
 import { GameRun, type GameDef, type FinishResult, type FinishShow, type ModelHost, type ModelPose, type ProgramHost, type TrafficHitInfo, type WeaponTuning } from './game/session/program'
 import { loadSpawnCatalog } from './assets/catalogmerge'
@@ -152,8 +153,12 @@ import { LAYER_GROUPS, setTheme } from './ui/viewer'
 import { aaMode, setAAMode, type AAMode } from './visuals/render'
 import { STYLES } from './visuals/style'
 import { settleLook } from './game/session/looksettle'
-import { FIGHT_ACTIONS, GameSettings, MODE_ACTIONS, POWER_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
-import { GameInput } from './game/move/gameinput'
+import { FIGHT_ACTIONS, GameSettings, SCHEME_ACTIONS, MODE_ACTIONS, POWER_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
+import { GameInput, MENU_CONTROLS } from './game/move/gameinput'
+import { chaseLook, upLimit, LOWEST } from './game/move/chaselook'
+import { ArmOut, sidearm, type WorldArms } from './game/powers/armout'
+import { heldOf } from './game/npc/held'
+import { DoorButton, doorOrBlow, inFight } from './game/move/doorbutton'
 import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
 import { GameHud } from './ui/gamehud'
 import { GameMenu, clock as clockText, placeName } from './ui/gamemenu'
@@ -957,6 +962,10 @@ let lastMode: ModeId = 'drive'
 let beforeWalk: ModeId = 'drive'
 /** what this world's definition says about each mode (tuning.json `look.modes`) */
 let worldModes: Record<string, boolean> | null = null
+/** and about guns (`look.arms`): what a driver has with nothing in hand, and whether aircraft shoot */
+let worldArms: WorldArms | null = null
+/** a running game's word over that */
+let gameArms: { hand?: string | null; aircraft?: boolean } = {}
 const modeName = new ModeName()
 document.body.append(modeName.root)
 /** a program's list, in place of the world's, while it runs */
@@ -969,6 +978,12 @@ const modeEvents = new ModeEvents()
 const left = new LeftVehicles(() => physics)
 const ridePrompt = new RidePrompt(() => { hotkey('enter') })
 document.body.append(ridePrompt.root)
+/** the pad's button that is the door pressed and the reset held (move/doorbutton.ts) */
+const door = new DoorButton()
+const holdSign = new HoldSign()
+/** a game's own menu (api.ui.menu) */
+const programMenu = new ProgramMenuView((i) => game?.menus.choose(i), () => (input.onPad ? { pick: 'A', back: 'B' } : { pick: 'Enter', back: 'Esc' }))
+document.body.append(holdSign.root, programMenu.root)
 /** what the G key would do now */
 let ride: Ride | null = null
 let rideAt = 0
@@ -2000,6 +2015,7 @@ async function loadSite(slug: string) {
   }
   const tuned = await applySiteTuning(slug, siteTuneAccess)
   worldModes = tuned.look?.modes ?? null
+  worldArms = tuned.look?.arms ?? null
   // the player's Display ▸ Detail outranks the world's own look file on the knobs it governs
   // (DC's tuning.json sets the hero lamp modes, for one); the panel's own overrides still win
   applyDetail(tuneUI, detailNow(), false, true)
@@ -2527,9 +2543,9 @@ function aimTurrets(dt: number): void {
   }
 }
 
-/** Hold the trigger: the gun fires at its rate from alternating muzzles, along the nose. */
-function fireGun(dt: number): void {
-  if (!drive.on || !drive.car || !physics || !site) return
+/** the layer every mounted machine gun fires through, a car's or a helicopter's */
+function gunLayer(): GunLayer | null {
+  if (!physics || !site) return null
   if (!gun) {
     gun = new GunLayer({
       hitTest: (from, to) => {
@@ -2537,7 +2553,7 @@ function fireGun(dt: number): void {
         const len = d.length()
         if (len < 1e-4) return null
         d.divideScalar(len)
-        const mine = drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
+        const mine = drive.on && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
         const toi = physics!.sweepHit(from, d, len, 0.12, mine)
         const who = people.crowd?.along(from.x, -from.z, from.y, d.x, -d.z, d.y, toi ?? len, 0.12)
         return who ? from.clone().addScaledVector(d, who.t) : toi === null ? null : from.clone().addScaledVector(d, toi)
@@ -2559,13 +2575,121 @@ function fireGun(dt: number): void {
         }
       },
       // the report is the player's own: unplaced, at the gain the knob says, in this car's voice
-      onFire: () => sfx.play('gun.fire', { gain: T.SFX_GUN_GAIN, scopes: [playerWeaponSounds, playerVehicle?.sounds] }),
+      onFire: () => { sfx.play('gun.fire', { gain: T.SFX_GUN_GAIN, scopes: [playerWeaponSounds, playerVehicle?.sounds] }); gunfire() },
     })
     scene.add(gun.group)
   }
+  return gun
+}
+/** Hold the trigger: the gun fires at its rate from alternating muzzles, along the nose. */
+function fireGun(dt: number): void {
+  const gun = drive.on && drive.car ? gunLayer() : null
+  if (!gun || !drive.car) return
   const muzzles = muzzlesNow()
   const from = muzzles.length ? muzzles : [drive.car.pos.clone().add(drive.car.forward.clone().multiplyScalar(2.2)).add(new THREE.Vector3(0, 0.6, 0))]
   gun.fire(from, playerAim(drive.car, 'gun'), dt)
+}
+/*
+ * A GUN HELD OUT, where a vehicle has none of its own (game/powers/armout.ts): RB, Ctrl or the right mouse
+ * button holds it out of the driver's window or in a rider's left hand and turns the look into the aim;
+ * LB, Space, J or a click fires it. What is in the hand is what fires; with nothing there, what the
+ * program, the panel or the world lends a driver, which is nothing unless one of them says so.
+ */
+const armOut = new ArmOut()
+scene.add(armOut.group)
+/** cars off the street, and builds with nothing mounted: the driver's own gun is all there is */
+const bare = new WeakSet<DrivableCar>()
+const mouseAim = { on: false, fire: false }
+/** `state`: held out now; `on`: there was a vehicle for it last frame; `said`: when it was said that there is none */
+const armNow = { out: false, seat: false, said: 0, sight: 0 }
+const inBare = () => drive.on && !!drive.car && bare.has(drive.car)
+/** what this vehicle has to hold a gun out of: a car's window, somebody's own hand, or nothing */
+function gunSeat(): 'car' | 'rider' | null {
+  if (drive.on) return inBare() ? 'car' : null
+  if (!me?.held || !me.row || me.row.scheme === 'foot') return null
+  return (me.row.scheme === 'ground' || me.row.scheme === 'flap') && me.row.name !== modeRow('bird').name && me.id !== 'winged' && !(me.row.guns && airGuns()) ? 'rider' : null
+}
+const airGuns = () => gameArms.aircraft ?? worldArms?.aircraft !== false
+/** once a frame, before the look is read: is it out, and is there anything to hold */
+function tickArm(dt: number): void {
+  const seat = gunSeat()
+  if (!seat) {
+    if (armNow.seat) { powers.putBack(); mouseAim.on = mouseAim.fire = false }
+    armNow.seat = armNow.out = input.aiming = false
+    if (me) me.aiming = false
+    armOut.drop()
+    return
+  }
+  armNow.seat = true
+  const scheme = drive.on ? 'car' : me!.row!.scheme
+  const held = (a: Action) => (seat === 'car' ? input.held(a) : input.heldBeside(a, scheme))
+  const air = scheme === 'flap', shoot = air ? input.held('airFire') : held('gun') || radHold.gun
+  let out = !paused && !menu.open && (shoot || mouseAim.on || (!air && held('fire')))
+  if (out && !powers.driversGun(sidearm(gameArms.hand, T.DRIVER_GUN, worldArms))) {
+    out = false
+    if (performance.now() - armNow.said > 6000) { armNow.said = performance.now(); toast('No gun to hand', 'info', 1200) }
+  }
+  armNow.out = input.aiming = out
+  if (me) me.aiming = out && seat === 'rider'
+  if (!paused) armOut.step(dt, out)
+}
+/** after the camera is where it is: the arm along the view, and the shot */
+function placeArm(): void {
+  const seat = gunSeat(), crowd = people.crowd
+  if (!seat || !crowd || armOut.k <= 0) return
+  const arm = crowd.powers?.gun(crowd.me.e) as { doc: Parameters<typeof heldOf>[0] } | null | undefined, held = heldOf(arm?.doc ?? null)
+  const at = powers.viewAim(camera, field)
+  if (!held || !at) return
+  const way = new THREE.Vector3(at.at.x, at.at.z, -at.at.y)
+  if (seat === 'car' && drive.car && !drive.cockpit) {
+    const s = (playerVehicle ?? defaultVehicle('hero-car')).spec, h = s.height ?? 1.5, half = (s.width ?? 1.9) / 2
+    const from = drive.car.mesh.localToWorld(new THREE.Vector3(0.1, h * 0.8, -half))
+    armOut.car(drive.car.mesh, { x: (s.length ?? 4.5) * 0.03, sill: h * 0.64, roof: h, half }, way.sub(from), held)
+  } else if (seat === 'rider' && me?.aboard) armOut.rider(me.aboard, way.sub(me.pos).add(new THREE.Vector3(0, -1.3, 0)), held)
+  else armOut.eye(camera, way.sub(camera.position), held)
+  const trigger = !paused && !menu.open && armNow.out && armOut.k > 0.85
+    && (mouseAim.fire || radHold.gun || (seat === 'car' ? input.held('gun') || input.held('strike') : me!.row!.scheme === 'flap' ? input.held('airFire') : input.heldBeside('gun', me!.row!.scheme) || input.heldBeside('strike', me!.row!.scheme)))
+  if (trigger && powers.fireFrom(armOut.muzzle, camera, field)) {
+    armOut.fired((arm!.doc as { recoil?: number }).recoil ?? 0.3)
+    input.haptics.rumble(0.25, 0.5, 70)
+    gunfire()
+  }
+}
+/** the guns of a helicopter or a plane, while the trigger is held: where the view looks, as far as they swing */
+function fireAirGuns(dt: number): void {
+  const g = me?.held ? me.row?.guns : undefined, on = me?.model, layer = g && on && airGuns() ? gunLayer() : null
+  if (!g || !on || !layer || !me) return
+  armNow.sight = performance.now() + 1500
+  on.updateWorldMatrix(true, false)
+  const from = g.at.map(([x, y, z]) => on.localToWorld(new THREE.Vector3(x, y, z)))
+  const nose = me.nose(), eye = camera.getWorldDirection(new THREE.Vector3())
+  const d = Math.max(60, 1), to = camera.position.clone().addScaledVector(eye, d + camera.position.distanceTo(me.pos)).sub(from[0]).normalize()
+  const off = nose.angleTo(to)
+  if (off > g.cone) to.copy(nose.clone().multiplyScalar(Math.sin(off - g.cone)).addScaledVector(to, Math.sin(g.cone)).normalize())
+  layer.fire(from, to, dt)
+}
+/** the guns that hang outside, on what the player is in, where this world has them */
+function showAirGuns(): void {
+  const on = me?.model, g = me?.row?.guns
+  if (!on || !g?.hung) return
+  let hung = on.getObjectByName('air guns')
+  if (!hung && airGuns()) {
+    hung = new THREE.Group()
+    hung.name = 'air guns'
+    for (const [x, y, z] of g.at) { const m = aircraftGun(); m.position.set(x - 0.85, y - 0.12, z); hung.add(m) }
+    on.add(hung)
+  }
+  if (hung) hung.visible = airGuns()
+}
+/** shots by the player: whoever is on foot runs from them and whoever drives gets out of there */
+let shotHeard = 0
+function gunfire(): void {
+  const now = performance.now(), c = people.crowd
+  if (now - shotHeard < 400) return
+  shotHeard = now
+  const at = playerPos()
+  if (c) passersby.alarm(at.x, -at.z, c.me.e, 38, c)
+  traffic?.startle(at, 45)
 }
 let offPlayerImpact: (() => void) | null = null
 let lastPlayerCrashAt = 0
@@ -2855,6 +2979,7 @@ function stopProgram() {
   // a program's restrictions end with it: the developer view, the map, the settings all come back
   policy.reset()
   programModes = null
+  gameArms = {}
   modeKeys = true
   gameHud.setObjective(null)
   gameHud.setObjectives([], null)
@@ -3281,6 +3406,7 @@ function programHost(): ProgramHost {
         if (policy.unknown.length) toast(`program: no such setting: ${policy.unknown.join(', ')}`, 'warn', 6000)
       },
       hud: (part, on) => policy.setHud(part, on),
+      menu: (v) => { input.claim('menu', v ? MENU_CONTROLS : null); programMenu.show(v) },
     },
     people: {
       crowd: () => people.need(),
@@ -3298,6 +3424,8 @@ function programHost(): ProgramHost {
       placed: () => powers.placed(),
       place: (id) => powers.place(id),
       listen: (fn) => powers.listen(fn),
+      sidearm: (id) => { const ok = !id || sidearm(id, 0, null) !== null; if (ok) { gameArms.hand = id; powers.putBack() } return ok },
+      aircraft: (on) => { gameArms.aircraft = on },
       taken: (fn) => powers.taken(fn),
     },
     ...(site ? { places: placesOf(site) } : {}),
@@ -3762,6 +3890,7 @@ function streetCarAt(kind: number, paint: number, spec: ParkedCar['spec'], objec
   car.stand(at.x, at.y, at.z, yaw)
   car.lights.place({ head: [spec.halfL - 0.12, 0.7, spec.halfW * 0.6], tail: [-spec.halfL + 0.05, 0.75, spec.halfW * 0.6] })
   scene.add(car.mesh)
+  bare.add(car)
   return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: spec.halfL * 2, y: spec.roofY, z: spec.halfW * 2 }, scale: 1, glazed: 0 }, base: undefined, mounted: null }
 }
 /** the same for a build a level has on its roads: the model as it drove there, on the build's own numbers */
@@ -3772,6 +3901,7 @@ function builtCarAt(from: VehicleDoc, object: THREE.Object3D, at: { x: number; y
   const car = new RapierCar(physics.spawnCar({ x: at.x, z: at.z, yaw }, undefined, doc), surface, object, true)
   car.stand(at.x, at.y, at.z, yaw)
   scene.add(car.mesh)
+  bare.add(car)
   return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: s.length ?? 4.5, y: s.height ?? 1.5, z: s.width ?? 1.9 }, scale: 1, glazed: 0 }, base: undefined, mounted: null }
 }
 /** out of the traffic with a car, and out of the car with whoever drove it. How it was; null when it is gone */
@@ -3941,12 +4071,35 @@ function tickRide(): void {
   const id = currentMode(), row = id ? modeRow(id) : null
   const free = policy.transport && !paused && !!me
   ride = free && row?.boards && me!.held ? nearestRide([...(modesOffered().includes('drive') ? rideSources : rideSources.slice(1, 2)), liftSource], me!.state.at) : null
-  const key = keyLabel((settings.data.keys.enter ?? [])[0] ?? '')
+  // on the pad the button may be the blow just now, and then it is not the door
+  const blow = input.onPad && blowOrDoor() === 'blow'
+  const key = input.onPad ? padBindingLabel((settings.data.pad.enter ?? [])[0] ?? '') : keyLabel((settings.data.keys.enter ?? [])[0] ?? '')
   // the way out is said only to a hand that has no key for it
   const out = free && !ride && row?.board && coarse.matches && Math.abs(drive.on ? drive.car?.speed ?? 0 : me!.state.speed) < 1
-  ridePrompt.show(ride ? { key: coarse.matches ? '' : key, text: `${ride.verb}: ${ride.name}` } : out ? { key: '', text: 'Get out' } : null)
+  ridePrompt.show(ride && !blow ? { key: coarse.matches ? '' : key, text: `${ride.verb}: ${ride.name}` } : out ? { key: '', text: 'Get out' } : null)
 }
 const coarse = matchMedia('(pointer: coarse)')
+/** what the shared pad button is just now, on foot (move/doorbutton.ts); anywhere else it is the door */
+function blowOrDoor(): 'door' | 'blow' {
+  const c = people.crowd
+  if (!c || !me?.held || me.row?.scheme !== 'foot' || !(settings.data.pad.heavy ?? []).some((b) => (settings.data.pad.enter ?? []).includes(b))) return 'door'
+  const near = c.list.map((n) => ({ gap: n.gap, foe: n.foe === c.me.e || n.grudge === c.me.e, out: n.f.act === 'out' }))
+  return doorOrBlow({ fight: people.allowed !== false && inFight(near, c.me.f.since), door: !!ride, hands: people.fighting })
+}
+/** the pad's way in and out and its reset, which are one button unless the player has parted them */
+function tickDoor(dt: number): void {
+  const enter = settings.data.pad.enter ?? [], reset = settings.data.pad.recover ?? []
+  for (const b of new Set([...enter, ...reset])) {
+    if (!input.wentDown(b) || input.claimed(b)) continue
+    if (enter.includes(b)) { rideAt = 0; tickRide() }
+    if (enter.includes(b) && blowOrDoor() === 'blow') continue
+    if (enter.includes(b) && reset.includes(b)) { door.press(b); input.claim('door', [b]) } else hotkey(enter.includes(b) ? 'enter' : 'recover')
+  }
+  const what = door.button ? door.step(dt, input.isDown(door.button)) : null
+  if (!door.button) input.claim('door', null)
+  if (what) hotkey(what === 'press' ? 'enter' : 'recover')
+  holdSign.show(door.progress, me?.held && me.row?.boards ? 'Hold: set free' : 'Hold: reset')
+}
 /** the G key: into what is nearest, or out of what you are in */
 function inOrOut(): boolean {
   if (!policy.transport) { toast('This level keeps you where you are', 'info', 1200); return true }
@@ -5230,6 +5383,8 @@ function hotkey(action: Action, shift = false): boolean {
       minimap?.setExpanded(!minimap.expanded)
       return true
     case 'fire':
+      // held, it is the driver's own gun (tickArm)
+      if (inBare()) return true
       return fireMissile()
     case 'interface':
       if (drive.on) return false
@@ -5258,6 +5413,8 @@ function hotkey(action: Action, shift = false): boolean {
         if (recoverRepairs() && playerModel && repairObject(playerModel.object)) toast('Repaired', 'info', 900)
       }
       return true
+    case 'airLights':
+      return hotkey('lights')
     case 'pause':
       pause()
       return true
@@ -5272,7 +5429,7 @@ function hotkey(action: Action, shift = false): boolean {
   }
 }
 /** the pad buttons that are hotkeys; the frame loop polls these */
-const PAD_HOTKEYS: Action[] = ['enter', 'drive', 'recover', 'lights', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext']
+const PAD_HOTKEYS: Action[] = ['drive', 'lights', 'airLights', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext']
 const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS, ...POWER_ACTIONS]
 /** the keys of a fight are its keys while there is anybody to fight, or something in the hand to fire */
 const handsUp = () => people.fighting || powers.trigger
@@ -5307,6 +5464,7 @@ addEventListener('keydown', (e) => {
     if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Enter' || e.code === 'Tab') e.preventDefault()
     return
   }
+  if (e.code === 'Escape' && !menu.open && game?.menus.open) { e.preventDefault(); game.menus.press('back'); return }
   if (e.code === 'Escape') {
     if (menu.open) { e.preventDefault(); menu.escape(); return }
     if (minimap?.expanded) return
@@ -5345,6 +5503,9 @@ addEventListener('keydown', (e) => {
     return
   }
   if (action && hotkey(action, e.shiftKey)) { e.preventDefault(); return }
+  // a menu of the game's has these to itself, and a key a program named is its own where the player has bound nothing
+  if (input.claimed(e.code)) { e.preventDefault(); return }
+  if (!action && game?.menus.key(e.code)) { e.preventDefault(); return }
   // the developer's own keys, not rebindable
   switch (e.code) {
     // P leaves the car for the photo view — and, since the game kept the glitch (Rich, 2026-10-08,
@@ -5380,7 +5541,19 @@ canvas.addEventListener('pointerdown', (e) => {
 })
 addEventListener('pointerup', (e) => { if (e.button === 2) mouseFists.guard = false; else if (e.button === 0) mouseFists.down = false })
 addEventListener('blur', () => { mouseFists.guard = mouseFists.down = false })
-canvas.addEventListener('contextmenu', (e) => { if (document.pointerLockElement === canvas) e.preventDefault() })
+canvas.addEventListener('contextmenu', (e) => { if (document.pointerLockElement === canvas || gunSeat()) e.preventDefault() })
+// in a vehicle with no weapons of its own the right button holds the gun out and the left one fires it
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse' || !gunSeat()) return
+  if (e.button === 2) mouseAim.on = true
+  else if (e.button === 0 && armNow.out) mouseAim.fire = true
+})
+// (a second button pressed or let go while one is down arrives as a move)
+for (const ev of ['pointermove', 'pointerup', 'blur'] as const) addEventListener(ev, (e) => {
+  const b = ev === 'blur' ? 0 : (e as PointerEvent).buttons
+  if (!(b & 2)) mouseAim.on = false
+  mouseAim.fire = (b & 1) !== 0 && (mouseAim.fire || mouseAim.on)
+})
 function fistsNow() {
   const h = {
     // with a weapon that shoots, the same key is its trigger
@@ -5408,7 +5581,8 @@ canvas.addEventListener('pointerup', (e) => {
 // let go outside the canvas, or with the window gone: it is still let go
 for (const ev of ['pointerup', 'pointercancel', 'blur'] as const) addEventListener(ev, () => { dragging = false })
 canvas.addEventListener('pointermove', (e) => {
-  if (!dragging || !drive.on) return
+  if (!drive.on || (!dragging && !(armNow.out && e.pointerType === 'mouse'))) return
+  if (!dragging) { lastX = e.clientX - e.movementX; lastY = e.clientY - e.movementY }
   drive.yaw -= (e.clientX - lastX) * 0.004
   drive.pitch = Math.max(-0.8, Math.min(0.8, drive.pitch - (e.clientY - lastY) * 0.003))
   lastX = e.clientX; lastY = e.clientY
@@ -5628,10 +5802,13 @@ function frame() {
   else if (menu.open) menu.handle(input.ui)
   else if (input.ui.pause) pause()
   if (!menu.open && !finishView.open) {
-    // on foot, in a fight, a button that is a blow is not also the headlights
-    const fists = me?.held && me.row?.scheme === 'foot' && handsUp() ? new Set(FIGHT_ACTIONS.flatMap((a) => input.pad[a] ?? [])) : null
-    for (const a of PAD_HOTKEYS) if (input.padHotkey(a) && !(fists && (input.pad[a] ?? []).some((b) => fists.has(b)))) hotkey(a)
-  }
+    // a button that is a blow in a fight, or a helicopter's pedal, is not also the headlights or the missile
+    const scheme = me?.held ? me.row?.scheme ?? null : null, own = input.ownPad(scheme, handsUp())
+    for (const a of PAD_HOTKEYS) if (a === 'airLights' ? !!scheme && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
+    tickDoor(real)
+    // the D-pad is the game's (api.ui.on); under it, what a game has whose program bound nothing
+    if (game && !paused) for (const b of input.game()) if (!game.menus.press(b) && b === 'down' && powers.armed && !menu.open) powers.hands({ cast: false, nextSpell: true, nextWeapon: false, fire: false }, camera, field)
+  } else { door.drop(); input.claim('door', null); holdSign.show(0, '') }
   // the frame's own clock, for the performance panel: `real` is the gap between frames, and the
   // work we do inside this function is measured separately so the two can be compared
   const cpu0 = performance.now()
@@ -5652,7 +5829,9 @@ function frame() {
    */
   if (missiles && !paused) missiles.tick(dt)
   if (rig.on && !paused && drive.on) rig.tickFire(dt)
-  if (!paused && !menu.open && drive.on && (input.held('gun') || radHold.gun)) fireGun(dt)
+  tickArm(dt)
+  if (!paused && !menu.open && drive.on && !inBare() && (input.held('gun') || radHold.gun)) fireGun(dt)
+  if (!paused && !menu.open && !drive.on && me?.held && me.row?.guns) { showAirGuns(); if (input.held('airFire')) fireAirGuns(dt) }
   if (gun && !paused) gun.tick(dt)
   fpMark('weapons')
   // the traffic steps before the physics, so its bodies are where the cars are when the player hits one
@@ -5848,8 +6027,14 @@ function frame() {
      */
     if (!paused) {
       const look = input.look()
-      const wantYaw = look.active ? -look.x * Math.PI * 0.85 : 0
-      const wantPitch = look.active ? look.y * 0.6 : 0
+      // a gun out of the window: the look is the aim, and stays where it is put
+      if (armNow.out) {
+        drive.yaw += drive.stickYaw - (look.active ? look.x * 2.3 * dt : 0)
+        drive.pitch = THREE.MathUtils.clamp(drive.pitch + drive.stickPitch + (look.active ? look.y * 1.5 * dt : 0), -upLimit(), 0.5)
+        drive.stickYaw = drive.stickPitch = 0
+      }
+      const wantYaw = look.active && !armNow.out ? -look.x * Math.PI * 0.85 : 0
+      const wantPitch = look.active && !armNow.out ? look.y * (look.y < 0 && !drive.cockpit ? upLimit() : 0.6) : 0
       const k = 1 - Math.exp(-(look.active ? 14 : 6) * dt)
       drive.stickYaw += (wantYaw - drive.stickYaw) * k
       drive.stickPitch += (wantPitch - drive.stickPitch) * k
@@ -5857,7 +6042,7 @@ function frame() {
       if (Math.abs(drive.stickPitch) < 1e-3) drive.stickPitch = 0
     }
     // and the mouse's own look comes home once the car has driven on (looksettle.ts)
-    if (!paused) settleLook(drive, dt, car.speed, dragging, T.LOOK_RETURN_M, T.LOOK_RETURN_RATE)
+    if (!paused) settleLook(drive, dt, car.speed, dragging || armNow.out, T.LOOK_RETURN_M, T.LOOK_RETURN_RATE)
     const lookYaw = drive.yaw + drive.stickYaw
     const lookPitch = Math.max(-0.8, Math.min(0.8, drive.pitch + drive.stickPitch))
     // chase camera: behind and above, looking over the bonnet; drag adds a look-around yaw
@@ -5876,15 +6061,31 @@ function frame() {
       camera.lookAt(eye.clone().add(ahead.multiplyScalar(30)).add(headUp.multiplyScalar(-Math.tan(lookPitch) * 30 + T.COCKPIT_LOOK_UP)))
     } else {
       const back = car.forward.clone().applyAxisAngle(chaseUp, lookYaw).multiplyScalar(-T.CHASE_BACK)
-      const want = car.pos.clone().add(back).add(chaseUp.clone().multiplyScalar(T.CHASE_UP + Math.tan(lookPitch) * 4))
+      const { height, tilt } = chaseLook(lookPitch, T.CHASE_UP)
+      const want = car.pos.clone().add(back).add(chaseUp.clone().multiplyScalar(height))
       // the ground clamp is for a camera under the road, which only means something while up is up
       const gy = chaseUp.y > 0.5 ? site.groundAt(want.x, want.z) : null
       if (gy !== null && want.y < gy + 1.2) want.y = gy + 1.2
-      camera.position.lerp(want, drive.snapCam ? 1 : 1 - Math.exp(-T.CHASE_LAG * dt))
+      // a gun out of the window: in close over the roof, looking where it points
+      const aim = THREE.MathUtils.smoothstep(armOut.k, 0, 1), sight = car.forward.clone().applyAxisAngle(chaseUp, lookYaw)
+      if (aim > 0) {
+        const p = -THREE.MathUtils.clamp(lookPitch, -upLimit(), 0.5)
+        sight.multiplyScalar(Math.cos(p)).addScaledVector(chaseUp, Math.sin(p))
+        want.lerp(car.pos.clone().addScaledVector(sight, -4.6).addScaledVector(chaseUp, (playerVehicle?.spec.height ?? 1.5) + 0.75).addScaledVector(car.right, -0.35), aim)
+      }
+      camera.position.lerp(want, drive.snapCam ? 1 : 1 - Math.exp(-(T.CHASE_LAG + aim * 12) * dt))
+      // however it got there: never under the road, and never under the car
+      const over = camera.position.clone().sub(car.pos).dot(chaseUp), under = Math.min(LOWEST, T.CHASE_UP) - over
+      if (under > 0) camera.position.addScaledVector(chaseUp, under)
+      const floor = chaseUp.y > 0.5 ? site.groundAt(camera.position.x, camera.position.z) : null
+      if (floor !== null && camera.position.y < floor + 0.6) camera.position.y = floor + 0.6
       drive.snapCam = false
       // the aim: the road ahead, or the car itself as the stick turns the view off the nose
       const onCar = Math.min(1, Math.abs(drive.stickYaw) / 0.35)
-      camera.lookAt(car.pos.clone().add(car.forward.clone().multiplyScalar(T.CHASE_LOOK_AHEAD * (1 - onCar))).add(chaseUp.clone().multiplyScalar(1.0)))
+      const target = car.pos.clone().add(car.forward.clone().multiplyScalar(T.CHASE_LOOK_AHEAD * (1 - onCar))).add(chaseUp.clone().multiplyScalar(1.0))
+      if (tilt > 0) target.addScaledVector(chaseUp, Math.tan(tilt) * target.distanceTo(camera.position))
+      if (aim > 0) { const far = target.distanceTo(camera.position); target.lerp(camera.position.clone().addScaledVector(sight, far), aim) }
+      camera.lookAt(target)
     }
     if (car.event === 'bump') { input.haptics.rumble(0.45, 0.3, 120) }
     // the pad buzzes on the grass, quietly, the way the wheel would
@@ -5969,6 +6170,7 @@ function frame() {
     ui.setPos('')
     if (gameHud.visible) gameHud.setTelemetry(null)
   }
+  placeArm()
   if (seatChange.t < 1) {
     // from where the view was to where the seat, or the pavement, has it
     seatChange.t = Math.min(1, seatChange.t + real / 0.55)
@@ -6186,7 +6388,8 @@ function frame() {
   // where the car is, for whoever is not in it (fly, walk, or a craft). The camera is settled by
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
   people.draw(paused ? 0 : dt, camera, me)
-  powers.draw(paused ? 0 : dt, camera, !!me?.held && me.firstPerson)
+  // in a vehicle the sight is there while something is being aimed
+  powers.draw(paused ? 0 : dt, camera, !!me?.held && me.firstPerson, drive.on || (me?.held && me.row?.scheme !== 'foot') ? armOut.k > 0.6 || performance.now() < armNow.sight : null)
   if (gameHud.visible) { gameHud.setHealth(people.health); gameHud.setPowers(powers.hud()) }
   beacon.update(camera, !drive.on && drive.car && !(me?.held && me.pos.distanceTo(drive.car.pos) < 18) ? drive.car.pos : null, dt)
   // `auto` holds the frame rate: resolution first, and a lower level when that has run out

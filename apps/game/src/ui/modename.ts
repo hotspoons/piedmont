@@ -51,3 +51,22 @@ export class RidePrompt {
     this.root.append(b)
   }
 }
+
+/** that a hold is being counted, and what it will do: a bar that fills, just over where the prompt is */
+export class HoldSign {
+  readonly root = el('div', 'holdsign')
+  private readonly fill = el('i')
+  private readonly text = el('span')
+  constructor() {
+    const bar = el('div', 'holdsign-bar')
+    bar.append(this.fill)
+    this.root.append(this.text, bar)
+    this.root.hidden = true
+  }
+  show(k: number, text: string): void {
+    this.root.hidden = k <= 0
+    if (k <= 0) return
+    if (this.text.textContent !== text) this.text.textContent = text
+    this.fill.style.transform = `scaleX(${k.toFixed(3)})`
+  }
+}

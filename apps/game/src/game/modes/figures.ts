@@ -76,7 +76,7 @@ const motorcycle = (): Figure => {
         armL: [0.98 + s.steer * 0.25, 0.42], armR: [0.98 - s.steer * 0.25, 0.42], out: 0.28, head: 0.12,
       })
     },
-    ...seat(rider.root),
+    ...seat(rider.root, rider),
   }
 }
 
@@ -246,7 +246,7 @@ const ornithopter = (): Figure => {
       tail.rotation.z = -s.pitch * 0.4
       tail.rotation.x = s.roll * 0.5
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 

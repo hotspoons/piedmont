@@ -40,6 +40,8 @@ export interface Arm {
   /** in it, and beside it. Infinity: it has no magazine */
   rounds: number
   spare: number
+  /** a driver's for as long as they are at the wheel (armout.ts): `putBack` takes it away */
+  lent?: boolean
   readyAt: number
   /** run seconds the reload ends; 0: not reloading */
   reloadAt: number
@@ -119,6 +121,8 @@ const BREATH = 100, REGEN = 9
 const CHEST = 1.35
 const SHOTS = 160, FX = 60
 
+const toward = (a: Point, b: Point): Point => { const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z, d = Math.hypot(x, y, z) || 1; return { x: x / d, y: y / d, z: z / d } }
+
 export class Powers {
   readonly crowd: Crowd
   field: Field
@@ -189,10 +193,17 @@ export class Powers {
     if (!this.crowd.soul(e)) return false
     const h = this.of(e), clip = doc.magazine > 0 ? doc.magazine : Infinity
     let i = h.arms.findIndex((a) => a.id === id)
-    if (i >= 0) h.arms[i].spare += rounds ?? doc.magazine * 2
+    if (i >= 0) { const a = h.arms[i]; a.spare = (a.lent ? 0 : a.spare) + (rounds ?? doc.magazine * 2); a.lent = false }
     else i = h.arms.push({ id, doc, rounds: clip, spare: clip === Infinity ? 0 : (rounds ?? doc.magazine * 2), readyAt: 0, reloadAt: 0 }) - 1
     return this.hold(e, h.arms[i].id)
   }
+  /** something to shoot with for somebody who has nothing, that does not run out; `putBack` ends it */
+  lend(e: number, id: string, doc: WeaponDoc): boolean {
+    if (!this.give(e, id, doc, Infinity)) return false
+    this.of(e).arms.find((a) => a.id === id)!.lent = true
+    return true
+  }
+  putBack(e: number): void { for (const a of this.peek(e)?.arms.filter((x) => x.lent) ?? []) this.drop(e, a.id) }
   /** what is in the hand; null is nothing */
   hold(e: number, id: string | null): boolean {
     const h = this.of(e), i = id === null ? -1 : h.arms.findIndex((a) => a.id === id)
@@ -398,8 +409,8 @@ export class Powers {
 
   /* ---- shooting --------------------------------------------------------------------------------- */
 
-  /** The trigger, while it is held: a shot when one is due. */
-  fire(e: number, at: Point | null = null, target = 0): CastAnswer {
+  /** The trigger, while it is held: a shot when one is due. `hand`: where the muzzle is, when that is somewhere of its own */
+  fire(e: number, at: Point | null = null, target = 0, hand: Point | null = null): CastAnswer {
     const by = this.crowd.soul(e), a = this.gun(e)
     if (!by || !a) return 'unknown'
     if (floored(by.f) || by.f.act === 'stagger') return 'busy'
@@ -415,7 +426,7 @@ export class Powers {
     a.readyAt = this.t + 1 / d.rate_per_s
     this.emit('fired', e, a.id)
     by.f.aim = 2
-    const way = this.way(by, at), from = this.muzzle(by, way)
+    const way = hand && at ? toward(hand, at) : this.way(by, at), from = hand ?? this.muzzle(by, way)
     // a wide pattern is several small ones, so how far off it is matters
     const n = d.kind === 'ballistic' && d.spread_deg >= 4 ? 7 : 1
     for (let i = 0; i < n; i++) this.shoot(by, a, scatter(way, (d.spread_deg * Math.PI) / 180, () => this.crowd.rand()), from, target, n)
