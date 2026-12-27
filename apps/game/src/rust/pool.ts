@@ -6,6 +6,9 @@ import { type CoreTile, RustCore, type TileJob } from './wasm'
 type Job = ToThread extends infer T ? (T extends { id: number } ? Omit<T, 'id'> : never) : never
 export type TileArrays = Omit<CoreTile, 'free'>
 
+/** of the gigabyte the build with threads may grow to (rust/tools/build-wasm.sh) */
+const LIVE_MAX = 600 << 20
+
 export class CorePool {
   readonly shared: boolean
   readonly core: RustCore
@@ -13,8 +16,13 @@ export class CorePool {
   private threads: { w: Worker; busy: number }[] = []
   private waiting = new Map<number, { ok(v: unknown): void; fail(e: Error): void }>()
   private seq = 0
-  /** a tile's memory goes back when nobody holds any of its arrays any more */
-  private held = new FinalizationRegistry<{ left: number; free(): void }>((t) => { if (--t.left === 0) { t.free(); this.tally.freed++ } })
+  /** bytes of tiles given out and not back yet */
+  private live = 0
+  /**
+   * For whoever does not say when he is done with a tile: its memory goes back when none of its arrays is held any more. That is
+   * safe and may be long after, since the collector does not know how much hangs on so small an object.
+   */
+  private held = new FinalizationRegistry<{ left: number; free(): void }>((t) => { if (--t.left === 0) t.free() })
 
   private constructor(core: RustCore, shared: boolean) { this.core = core; this.shared = shared }
 
@@ -51,14 +59,22 @@ export class CorePool {
     return new Promise<T>((ok, fail) => { this.waiting.set(id, { ok: ok as (v: unknown) => void, fail }); t.w.postMessage({ id, ...job }) })
   }
 
-  /** fetched, decoded and meshed off this thread */
-  async tile(url: string, job: TileJob): Promise<{ wire: number; ms: number; tile: TileArrays }> {
+  /**
+   * Fetched, decoded and meshed off this thread. Null: too much is out already, and the caller has to do without. After `free`
+   * nobody may look at the arrays again; without it they last as long as they are held.
+   */
+  async tile(url: string, job: TileJob): Promise<{ wire: number; ms: number; tile: TileArrays; free(): void } | null> {
+    if (this.live > LIVE_MAX) return null
     const r = await this.ask<{ wire: number; ms: number; at?: number; tile?: TileArrays }>({ tile: url, job })
     this.tally.tiles++; this.tally.ms += r.ms; this.tally.wire += r.wire
-    if (r.tile) return { wire: r.wire, ms: r.ms, tile: r.tile }
-    const { free, ...tile } = this.core.tileAt(r.at!), g = tile.grid, all = [tile.dem, tile.bare, tile.chm, g.pos, g.uv, g.idx, g.norm].filter((a) => a !== null), t = { left: all.length, free }
+    if (r.tile) return { wire: r.wire, ms: r.ms, tile: r.tile, free() {} }
+    const { free: back, ...tile } = this.core.tileAt(r.at!), g = tile.grid, all = [tile.dem, tile.bare, tile.chm, g.pos, g.uv, g.idx, g.norm].filter((a) => a !== null), size = all.reduce((n, a) => n + a.byteLength, 0)
+    let out = true
+    const free = () => { if (!out) return; out = false; back(); this.live -= size; this.tally.freed++ }
+    const t = { left: all.length, free }
+    this.live += size
     for (const a of all) this.held.register(a, t)
-    return { wire: r.wire, ms: r.ms, tile }
+    return { wire: r.wire, ms: r.ms, tile, free }
   }
 
   /** the clouds' noise: the block in slabs over the threads, the rest here on the first of them */

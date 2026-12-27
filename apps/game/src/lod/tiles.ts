@@ -746,8 +746,8 @@ export async function loadPyrTile(
   const core = await rust
   // (it knows nothing of exaggerated relief)
   if (core && relief().k === 1) {
-    const t = await core.tile(new URL(url, location.href).href, { anchor: [anchor.lon, anchor.lat, anchor.h], level: [e.z, e.x, e.y], dem: e.dem, bare: e.bare, maxVerts })
-    return pyrTileFrom(e, anchor, t.wire, t.tile)
+    const t = await core.tile(new URL(url, location.href).href, { anchor: [anchor.lon, anchor.lat, anchor.h], level: [e.z, e.x, e.y], dem: e.dem, bare: e.bare, maxVerts, wall: true })
+    if (t) return pyrTileFrom(e, anchor, t.wire, t.tile)
   }
   const res = await fetch(url, { cache: 'no-cache', signal })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)

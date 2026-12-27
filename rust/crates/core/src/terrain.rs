@@ -174,3 +174,26 @@ fn normals_lanes<L: Lanes<E = f32>>(p: &[Vec<f32>; 3], cols: usize, rows: usize,
     }
     out
 }
+
+/// the grid's edge, round once and closed: `rimOf` in lod/sheetcover.ts
+fn rim(cols: usize, rows: usize) -> Vec<usize> {
+    let last = rows - 1;
+    (0..cols - 1).chain((0..last).map(|r| r * cols + cols - 1)).chain((1..cols).rev().map(|c| last * cols + c)).chain((1..rows).rev().map(|r| r * cols)).chain([0]).collect()
+}
+/// Hangs a wall from the grid's edge, `RimWall` in lod/sheetcover.ts: the rim's vertices twice more, the second lot to be let down
+/// by the page to whatever the neighbour's ground is, and both faces of the strip between.
+pub fn wall(g: &mut Grid) {
+    let (rim, n) = (rim(g.cols, g.rows), g.cols * g.rows);
+    let m = rim.len();
+    for (a, size) in [(&mut g.pos, 3), (&mut g.norm, 3), (&mut g.uv, 2)] {
+        a.reserve_exact(2 * m * size);
+        for _ in 0..2 { for &r in &rim { a.extend_from_within(r * size..(r + 1) * size) } }
+    }
+    g.idx.reserve_exact((m - 1) * 12);
+    for k in 0..m - 1 {
+        let a = (n + k) as u32;
+        let (b, c) = (a + 1, a + m as u32);
+        let d = b + m as u32;
+        g.idx.extend([a, c, b, b, c, d, a, b, c, b, d, c]);
+    }
+}

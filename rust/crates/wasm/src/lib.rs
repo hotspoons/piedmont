@@ -90,7 +90,7 @@ pub struct TileOut {
     keep: Option<(terrain::Raster, Option<terrain::Raster>, Option<terrain::Raster>, terrain::Grid)>,
 }
 /// One `.pack` to heights and a mesh. `a` is thirteen numbers: anchor lon, lat, h; tile z, x, y; dem zmin, zscale;
-/// bare zmin, zscale (scale 0: none wanted); canopy scale; the most vertices; and 1 for lanes, 0 for the port.
+/// bare zmin, zscale (scale 0: none wanted); canopy scale; the most vertices; and 1 for lanes, 0 for the port, with 2 more for a wall round the rim.
 /// Null when the pack cannot be read.
 /// # Safety
 /// `pack` is `len` bytes and `a` thirteen doubles
@@ -105,11 +105,13 @@ fn tile(bytes: &[u8], a: &[f64]) -> Option<TileOut> {
     let chm = pack::file(bytes, "chm.png").and_then(|b| terrain::scalar(b, a[10]).ok());
     let at = geo::TileFrame { bounds: geo::tile_bounds(a[3] as u32, a[4] as u32, a[5] as u32), anchor: geo::Anchor::new(a[0], a[1], a[2]) };
     let stride = terrain::stride_for(dem.w, dem.h, a[11] as usize);
-    let g = if a[12] != 0.0 { terrain::grid_lanes::<f64x2, f32x4>(&dem, &at, stride) } else { terrain::grid(&dem, &at, stride) };
+    let how = a[12] as u32;
+    let mut g = if how & 1 != 0 { terrain::grid_lanes::<f64x2, f32x4>(&dem, &at, stride) } else { terrain::grid(&dem, &at, stride) };
+    if how & 2 != 0 { terrain::wall(&mut g) }
     let of = |r: &Option<terrain::Raster>| r.as_ref().map_or((0, 0, core::ptr::null()), |r| (r.w as u32, r.h as u32, r.data.as_ptr()));
     let ((bw, bh, bp), (cw, ch, cp)) = (of(&bare), of(&chm));
     Some(TileOut {
-        w: dem.w as u32, h: dem.h as u32, bare_w: bw, bare_h: bh, chm_w: cw, chm_h: ch, cols: g.cols as u32, rows: g.rows as u32, verts: (g.cols * g.rows) as u32, indices: g.idx.len() as u32,
+        w: dem.w as u32, h: dem.h as u32, bare_w: bw, bare_h: bh, chm_w: cw, chm_h: ch, cols: g.cols as u32, rows: g.rows as u32, verts: (g.pos.len() / 3) as u32, indices: g.idx.len() as u32,
         dem: dem.data.as_ptr(), bare: bp, chm: cp, pos: g.pos.as_ptr(), uv: g.uv.as_ptr(), idx: g.idx.as_ptr(), norm: g.norm.as_ptr(),
         keep: Some((dem, bare, chm, g)),
     })

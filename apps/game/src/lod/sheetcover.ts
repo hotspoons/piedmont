@@ -120,6 +120,19 @@ export class RimWall {
     this.rim = rimOf(cols, rows)
     const n = cols * rows, m = this.rim.length
     this.base = n
+    // the Rust core hangs it itself (rust/crates/core/src/terrain.rs)
+    if (geo.getAttribute('position').count === n) this.hang(n, m)
+    const uv = geo.getAttribute('uv') as THREE.BufferAttribute
+    this.ask = new Float32Array(m * 2)
+    for (let k = 0; k < m; k++) {
+      const u = uv.getX(this.rim[k]), v = 1 - uv.getY(this.rim[k])
+      this.ask[k * 2] = u
+      this.ask[k * 2 + 1] = v
+    }
+  }
+
+  private hang(n: number, m: number) {
+    const geo = this.geo
     const grow = (name: string, size: number) => {
       const a = geo.getAttribute(name) as THREE.BufferAttribute | undefined
       if (!a) return
@@ -138,13 +151,6 @@ export class RimWall {
       for (const i of [a, c, b, b, c, d, a, b, c, b, d, c]) idx[q++] = i
     }
     geo.setIndex(new THREE.BufferAttribute(idx, 1))
-    const uv = geo.getAttribute('uv') as THREE.BufferAttribute
-    this.ask = new Float32Array(m * 2)
-    for (let k = 0; k < m; k++) {
-      const u = uv.getX(this.rim[k]), v = 1 - uv.getY(this.rim[k])
-      this.ask[k * 2] = u
-      this.ask[k * 2 + 1] = v
-    }
   }
 
   /** `beside(u, v)` is the height of the surface that meets this edge there, or null to hang `drop` m */

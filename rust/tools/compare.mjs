@@ -16,7 +16,7 @@ Object.assign(Math, real)
 // ---- tiles: the pack as the worker reads it (sharp for the browser's PNG reader), and as pm_tile does
 if (m.layers.pyramid) {
   const p = m.layers.pyramid, a = m.frame.anchor, anchor = [a.lon, a.lat, a.h]
-  let tiles = 0, decoded = 0, most = 0, mostNorm = 0, same = [0, 0], floats = 0
+  let tiles = 0, walls = 0, decoded = 0, most = 0, mostNorm = 0, same = [0, 0], floats = 0
   for (const e of p.list.filter((e) => e.z === p.zmax && e.dem)) {
     const pack = readFileSync(join(web, p.dir, `${e.z}/${e.x}_${e.y}.pack`)), files = T.readPack(pack.buffer.slice(pack.byteOffset, pack.byteOffset + pack.length))
     const { data, info } = await sharp(files.get('dem.png')).raw().toBuffer({ resolveWithObject: true })
@@ -26,6 +26,7 @@ if (m.layers.pyramid) {
     const ts = T.gridOf(h, [info.width, info.height], [e.z, e.x, e.y], T.gridStrideFor([info.width, info.height], 14000), anchor)
     Object.assign(Math, real)
     const eq = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
+    { const w = core.tile(pack, { anchor, level: [e.z, e.x, e.y], dem: e.dem, bare: e.bare, maxVerts: 14000, lanes: false, wall: true }), tw = T.walled(ts); walls += ['pos', 'uv', 'idx', 'norm'].every((k) => eq(tw[k], w.grid[k])); w.free(); }
     for (const lanes of [0, 1]) {
       const t = core.tile(pack, { anchor, level: [e.z, e.x, e.y], dem: e.dem, bare: e.bare, maxVerts: 14000, lanes: !!lanes })
       if (!lanes) { decoded += eq(t.dem, h); same[0] += ['pos', 'uv', 'idx', 'norm'].every((k) => eq(ts[k], t.grid[k])) }
@@ -34,7 +35,7 @@ if (m.layers.pyramid) {
     }
     tiles++
   }
-  console.log(`tiles: ${tiles}. The same heights ${decoded}, the same mesh from the port ${same[0]}. In lanes: ${((100 * same[1]) / floats).toFixed(2)}% of the positions the same float, the furthest ${(most * 1000).toFixed(3)} mm off, normals ${mostNorm.toExponential(1)}`)
+  console.log(`tiles: ${tiles}. The same heights ${decoded}, the same mesh from the port ${same[0]}, with its wall ${walls}. In lanes: ${((100 * same[1]) / floats).toFixed(2)}% of the positions the same float, the furthest ${(most * 1000).toFixed(3)} mm off, normals ${mostNorm.toExponential(1)}`)
 }
 
 // ---- traffic

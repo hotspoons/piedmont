@@ -5,6 +5,8 @@ import { RasterFrame } from '@apex/engine/geo/raster'
 import { type Car, Drivers, type StepOpts } from '../../apps/game/src/game/traffic/drivers'
 import { type Dir, lanesEach, type NetJunction, type NetRoad, Network } from '../../apps/game/src/game/traffic/network'
 import { rng } from '../../apps/game/src/game/traffic/traffic'
+import { BufferAttribute, BufferGeometry } from 'three'
+import { RimWall } from '../../apps/game/src/lod/sheetcover'
 import { gridArrays, gridStrideFor } from '../../apps/game/src/lod/gridarrays'
 import { readPack } from '../../apps/game/src/lod/pack'
 import { cloudField, detailNoise, FIELD_M, shapeNoise } from '../../apps/game/src/weather/noise'
@@ -130,4 +132,11 @@ export function networkOf(m: { spine: { coords: number[][] }; branches: { id: st
     if (j.control === 'signals') for (const p of j.phases ?? []) out.push(`P 20 4 2 ${p.arms.join(',')}`)
   }
   return out.join('\n') + '\n'
+}
+
+/** a grid's arrays with the wall the game hangs round it */
+export function walled(g: ReturnType<typeof gridArrays>) {
+  const geo = new BufferGeometry().setAttribute('position', new BufferAttribute(g.pos, 3)).setAttribute('normal', new BufferAttribute(g.norm, 3)).setAttribute('uv', new BufferAttribute(g.uv, 2)).setIndex(new BufferAttribute(g.idx, 1))
+  new RimWall(geo, g.cols, g.rows)
+  return { pos: geo.getAttribute('position').array, norm: geo.getAttribute('normal').array, uv: geo.getAttribute('uv').array, idx: geo.getIndex()!.array }
 }

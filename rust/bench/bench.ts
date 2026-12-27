@@ -4,6 +4,7 @@ import { CoreModules, RustCore } from '../../apps/game/src/rust/wasm'
 import setup from '../script/learners'
 import { start } from '../script/core'
 import { cost, digest, pace } from '../script/play'
+import { shapeRows } from './rows'
 import { cloudField, detailNoise, FIELD_M, gridOf, gridStrideFor, networkOf, readPack, shapeNoise, traffic } from '../tools/twin'
 
 type Entry = { z: number; x: number; y: number; dem?: { zmin: number; zscale: number }; bare?: { zmin: number; zscale: number } }
@@ -41,6 +42,7 @@ export async function run(site: string, parts: string) {
   if (has('n')) {
     say('-- clouds: the block of noise, 128 cubed, ms')
     await time('TypeScript', 5, () => shapeNoise())
+    await time('TypeScript, by rows', 5, () => shapeRows())
     const shape = (c: RustCore, way: number) => () => { const j = c.x.pm_shape_new(128); c.x.pm_shape_slab(j, way, 0, 128); c.x.pm_shape_finish(j); c.x.pm_shape_free(j) }
     await time('wasm, line by line', 5, shape(plain, 0))
     await time('wasm, by rows', 5, shape(plain, 1))
@@ -52,7 +54,7 @@ export async function run(site: string, parts: string) {
     await time('TypeScript', 5, () => { detailNoise(); cloudField() })
     for (const [n, c] of [['wasm', plain], ['wasm + SIMD', simd]] as const) await time(n, 5, () => { c.x.pm_free(c.x.pm_detail(32), 32 ** 3 * 4); c.x.pm_free(c.x.pm_field(512, FIELD_M), (512 * 512 * 4 + 65) * 4) })
     const ts = shapeNoise()
-    say(`the same bytes: wasm ${same(ts, plain.noise(128, 32, 512, FIELD_M, 0).shape)}, SIMD ${same(ts, simd.noise(128, 32, 512, FIELD_M).shape)}, threads ${pool ? same(ts, (await pool.noise(128, 32, 512, FIELD_M)).shape) : '-'}`)
+    say(`the same bytes: TypeScript by rows ${same(ts, shapeRows())}, wasm ${same(ts, plain.noise(128, 32, 512, FIELD_M, 0).shape)}, SIMD ${same(ts, simd.noise(128, 32, 512, FIELD_M).shape)}, threads ${pool ? same(ts, (await pool.noise(128, 32, 512, FIELD_M)).shape) : '-'}`)
   }
 
   if (has('t')) {
@@ -68,7 +70,7 @@ export async function run(site: string, parts: string) {
     await time('   copying one tile out', 50, () => { t.dem.slice(); t.bare?.slice(); t.chm?.slice(); t.grid.pos.slice(); t.grid.uv.slice(); t.grid.idx.slice(); t.grid.norm.slice() }, 3)
     t.free()
     say(`-- all ${list.length} tiles, fetched, decoded and meshed off the page's thread, ms for all`)
-    const all = (q: CorePool) => async () => { await Promise.all(list.map((e) => q.tile(url(e), job(e)))) }
+    const all = (q: CorePool) => async () => { await Promise.all(list.map(async (e) => { const t = await q.tile(url(e), job(e)); if (!t) throw new Error('the core is full'); t.free() })) }
     const game = new Worker('/tiledecode.worker.js', { type: 'module' }), back = new Map<number, () => void>()
     game.onmessage = (ev) => { back.get(ev.data.id)?.(); if (ev.data.error) say(`the game's worker: ${ev.data.error}`) }
     let id = 0
@@ -78,7 +80,7 @@ export async function run(site: string, parts: string) {
     })), 0)
     await time('wasm + SIMD, one worker, copied and given', 5, all(await CorePool.start('/wasm/', 1, false)), 0)
     if (pool) for (const n of [1, 4, 8]) await time(`wasm + SIMD, ${n} threads, shared memory`, 5, all(await CorePool.start('/wasm/', n)), 0)
-    if (pool) { const r: TileArrays = (await pool.tile(url(some[0]), job(some[0]))).tile, q = simd.tile(packs[0], job(some[0])); say(`the thread's tile is the same: ${same(r.grid.pos, q.grid.pos) && same(r.dem, q.dem)}, and in shared memory: ${r.grid.pos.buffer === pool.core.memory.buffer}`) }
+    if (pool) { const r: TileArrays = (await pool.tile(url(some[0]), job(some[0])))!.tile, q = simd.tile(packs[0], job(some[0])); say(`the thread's tile is the same: ${same(r.grid.pos, q.grid.pos) && same(r.dem, q.dem)}, and in shared memory: ${r.grid.pos.buffer === pool.core.memory.buffer}`) }
   }
 
   if (has('c')) {

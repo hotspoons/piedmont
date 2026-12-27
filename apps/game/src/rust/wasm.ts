@@ -22,6 +22,8 @@ export interface TileJob {
   maxVerts: number
   /** false: the line-by-line port and not the lanes */
   lanes?: boolean
+  /** with the wall round its rim that `RimWall` (lod/sheetcover.ts) would add */
+  wall?: boolean
 }
 export interface ThreadRoom { stack: number; tls: number }
 type Fn = (...a: number[]) => number
@@ -123,7 +125,7 @@ export class RustCore {
 
   /** the address of a tile, for `tileAt` here or on another thread; the pack's `len` bytes are at `p` and are freed */
   tileOf(p: number, len: number, j: TileJob): number {
-    const t = this.x.pm_tile(p, len, this.numbers([...j.anchor, ...j.level, j.dem.zmin, j.dem.zscale, j.bare?.zmin ?? 0, j.bare?.zscale ?? 0, 0.25, j.maxVerts, j.lanes === false ? 0 : 1]))
+    const t = this.x.pm_tile(p, len, this.numbers([...j.anchor, ...j.level, j.dem.zmin, j.dem.zscale, j.bare?.zmin ?? 0, j.bare?.zscale ?? 0, 0.25, j.maxVerts, (j.lanes === false ? 0 : 1) + (j.wall ? 2 : 0)]))
     this.x.pm_free(p, len)
     if (!t) throw new Error('the core could not read this tile')
     return t

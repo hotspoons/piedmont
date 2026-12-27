@@ -406,7 +406,7 @@ export class PyramidStream {
         // rows and columns of the grid: the uv's first run is one row
         let cols = 1
         while (cols < uv.count && uv.getY(cols) === uv.getY(0)) cols++
-        const rows = uv.count / cols
+        const rows = tile.grid?.rows ?? uv.count / cols
         const wall = new RimWall(geo, cols, rows)
         const lattice: Lattice = { pos: (geo.getAttribute('position') as THREE.BufferAttribute).array, uv: (geo.getAttribute('uv') as THREE.BufferAttribute).array, cols, rows }
         const mesh = new THREE.Mesh(geo, mat)
