@@ -38,7 +38,7 @@
   "apps/game/src/game/audio/roar.ts": "4076d3a21e70feb4",
   "apps/game/src/game/move/transport.ts": "c245df6eb4140c72",
   "apps/game/src/game/session/gamesettings.ts": "58ec70dca43e6344",
-  "apps/game/src/game/modes/motion.ts": "9f98b20fc8b2a4ec",
+  "apps/game/src/game/modes/motion.ts": "f06a2ce88a7f03e6",
   "apps/game/src/game/session/detail.ts": "b87c2fecffe9be4c"
  },
  "libs": {
