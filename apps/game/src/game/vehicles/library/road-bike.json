@@ -10,6 +10,7 @@
   "icon": "m-motorcycle",
   "mass": 190,
   "size": { "length": 2.15, "width": 0.75, "height": 1.15 },
+  "paints": ["#2f5f9e", "#26292d"],
   "movement": {
     "model": "car",
     "wheelbase": 1.4,

@@ -174,8 +174,8 @@ export class ModePlayer {
   }
 
   /** another of these, standing there with nobody on it */
-  spare(id: ModeId, at: Left['state']['at'], yaw: number): Left {
-    const row = modeRow(id), figure = figureFor(id)
+  spare(id: ModeId, at: Left['state']['at'], yaw: number, paint = 0): Left {
+    const row = modeRow(id), figure = figureFor(id, paint)
     figure.root.name = `mode:${row.figure}`
     this.h.scene.add(figure.root)
     const state = modeState(at, yaw)

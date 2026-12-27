@@ -24,6 +24,7 @@
 
 import { VEHICLES } from '../vehicles/library'
 import { carBody } from '../vehicles/cars'
+import type { Vehicle as DefinedVehicle } from '../vehicles/registry'
 import * as THREE from 'three'
 import { addComponent } from 'bitecs'
 import { ActorWorld, setPhysical, spawnVehicle } from '../actors/actorworld'
@@ -274,6 +275,8 @@ const BLAST_DENT_MIN = 0.1
 
 /** what a definition's `places.traffic` is measured against: all the street's own cars together */
 const EVERYDAY = 100
+/** as many colours of one type as are made for the street */
+const PAINTS = 6
 
 export class TrafficLayer {
   readonly group = new THREE.Group()
@@ -283,7 +286,7 @@ export class TrafficLayer {
   private physics: WorldPhysics | null
   private roads: Road[] = []
   private shown: Shown[] = []
-  private models = new Map<string, { object: THREE.Object3D; doc: VehicleDoc }>()
+  private models = new Map<string, { object: THREE.Object3D; doc: VehicleDoc; /** in its other colours */ others?: THREE.Object3D[] }>()
   /**
    * Called with each car model as it is loaded, before any car wears it: the app compiles its
    * shaders in the background (`renderer.compileAsync`). Left to the first draw, a model's
@@ -403,14 +406,20 @@ export class TrafficLayer {
     for (const v of VEHICLES.list()) {
       const share = v.def.places.traffic ?? 0
       if (!v.doc || share <= 0) continue
-      const body = carBody(v)
-      await body.ready
-      if (!body.object) continue
-      this.models.set(v.id, { object: body.object, doc: body.doc })
-      this.warm?.(body.object)
+      if (!await this.typeModel(v)) continue
       next.push({ id: v.id, share })
     }
     this.types = next
+  }
+  /** the body of one, in as many of its colours as a street wants */
+  private async typeModel(v: DefinedVehicle): Promise<boolean> {
+    const all = Array.from({ length: Math.max(1, Math.min(PAINTS, v.def.paints?.length ?? 1)) }, (_, n) => carBody(v, n))
+    await Promise.all(all.map((b) => b.ready))
+    const [first, ...others] = all.flatMap((b) => b.object ?? [])
+    if (!first) return false
+    this.models.set(v.id, { object: first, doc: all[0].doc, others })
+    this.warm?.(first)
+    return true
   }
   private typeFor(rand: () => number): string | null {
     if (!this.types.length) return null
@@ -456,10 +465,7 @@ export class TrafficLayer {
     for (const m of set.mix) {
       const b = builds.get(m.vehicle)
       if (!b && VEHICLES.has(m.vehicle) && VEHICLES.use(m.vehicle).doc) {
-        const body = carBody(VEHICLES.use(m.vehicle))
-        await body.ready
-        if (body.object) this.models.set(m.vehicle, { object: body.object, doc: body.doc })
-        else this.problems.push(`"${m.vehicle}" has no body that can be put in the traffic`)
+        if (!await this.typeModel(VEHICLES.use(m.vehicle))) this.problems.push(`"${m.vehicle}" has no body that can be put in the traffic`)
         continue
       }
       if (!b) { this.problems.push(`traffic set names "${m.vehicle}", which is not a vehicle build`); continue }
@@ -600,7 +606,8 @@ export class TrafficLayer {
     const { usable, rand } = this, d = this.drivers!
     const which = usable.mix.length ? (pick(usable, rand) ?? usable.mix[0].vehicle) : (this.typeFor(rand) ?? '__default')
     const own = which === '__default' ? streetCar(rand) : null
-    const m = own ?? this.models.get(which)!
+    const known = own ? null : this.models.get(which)!, coat = known?.others?.length ? Math.floor(rand() * (known.others.length + 1)) : 0
+    const m = own ?? (coat ? { ...known!, object: known!.others![coat - 1] } : known!)
     const obey = usable.mix.find((x) => x.vehicle === which)?.obeyRate ?? this.obey
     const car = d.add((m.doc.spec.length ?? 4.4) / 2, rand() < obey)
     car.keen *= this.speedFactor

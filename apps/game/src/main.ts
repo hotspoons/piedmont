@@ -1026,7 +1026,7 @@ const moorings = new Moorings({
   decked: (x, z) => !!site?.waterAt(x, z)?.under,
   road: (x, z) => site?.edgeInfo(x, z, undefined, true).d ?? Infinity,
   room: (id, x, z) => (me ? waterRoom(modeRow(id), { x, z }, me.around, 9) : null),
-  put: (id, at, yaw) => (me ? left.add(me.spare(id, at, yaw), true) : null),
+  put: (id, at, yaw) => (me ? left.add(me.spare(id, at, yaw, Math.floor(at.x * 7 + at.z * 13)), true) : null),
   has: (b) => left.list.includes(b as (typeof left.list)[number]),
   remove: (b) => left.remove(b as (typeof left.list)[number]),
 })
@@ -1066,18 +1066,19 @@ function tickKerbed(p: { x: number; z: number }): void {
   })
   const got = next as { car: ParkedCar; id: ModeId } | null
   if (!got) return
-  const { spot } = got.car
+  // any of its colours, and the same one whenever somebody comes by
+  const { spot } = got.car, coat = Math.floor(spot.seed * 9973)
   takeParked(got.car)
   setBeside(got.car, true)
   if (isCar(got.id)) {
-    const o = definedCar(got.id, spot, -spot.yaw)
+    const o = definedCar(got.id, spot, -spot.yaw, coat)
     if (!o) return
     ;(o.car as RapierCar).stand(spot.x, spot.y, spot.z, -spot.yaw)
     ;(o.car as RapierCar).park(true)
     garage.push(o)
     kerbed.push({ spot, remove: () => { if (garage.includes(o)) dropCar(o) } })
   } else {
-    const s = left.add(me.spare(got.id, spot, Math.PI / 2 - spot.yaw), true)
+    const s = left.add(me.spare(got.id, spot, Math.PI / 2 - spot.yaw, coat), true)
     kerbed.push({ spot, remove: () => { if (left.list.includes(s)) left.remove(s) } })
   }
 }
@@ -4013,13 +4014,15 @@ function bePlayersCar(id: ModeId, from: From): boolean {
   if (!o) { toast(`${modeRow(id).name} needs the physics, and this world has none`, 'warn', 2500); if (drove) setDrive(true); return false }
   useCar(o)
   gone()
+  // one that came from nowhere, not out of another's place, comes by the road as the level's own does
+  if (!sat) bringCar(from)
   if (o.vehicle?.mounts?.length) { bare.delete(o.car); void armCar(o.car) }
   return true
 }
 /** a car as a definition has it (docs/guide/vehicles.md), standing here */
-function definedCar(id: ModeId, at: { x: number; z: number }, yaw: number): OwnCar | null {
+function definedCar(id: ModeId, at: { x: number; z: number }, yaw: number, paint = 0): OwnCar | null {
   if (!physics || !site) return null
-  const v = VEHICLES.use(id), { doc, object, ownLamps, lamps, move } = carBody(v)
+  const v = VEHICLES.use(id), { doc, object, ownLamps, lamps, move } = carBody(v, paint)
   const surface = { heightAt: site.groundAt, edgeDistance: site.edgeDistance, treesNear: site.treesNear }
   // the vehicle's own handling: only the car the level gives the player goes by the level's
   const car = new RapierCar(physics.spawnCar({ x: at.x, z: at.z, yaw }, doc.profile.base, doc), surface, object, ownLamps)
@@ -4131,7 +4134,7 @@ function takeFromTraffic(e: number): 'driven' | 'empty' | null {
   const got = traffic?.claim(e)
   if (!got) return null
   const key = streetCarKey(got.object), type = got.object.userData.vehicle as string | undefined
-  const typed = type && VEHICLES.has(type) ? definedCar(type, got.at, -got.yaw) : null
+  const typed = type && VEHICLES.has(type) ? definedCar(type, got.at, -got.yaw, got.object.userData.paint as number | undefined) : null
   if (typed) (typed.car as RapierCar).stand(got.at.x, got.at.y, got.at.z, -got.yaw)
   const o = typed ?? (key ? streetCarAt(key.kind, key.paint, key.spec, got.object, got.at, -got.yaw) : builtCarAt(got.doc, got.object, got.at, -got.yaw))
   if (!o) return null

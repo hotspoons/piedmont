@@ -9,6 +9,7 @@
   "icon": "m-car",
   "mass": 960,
   "size": { "length": 3.9, "width": 1.6, "height": 1.22 },
+  "paints": ["#1f4d3a", "#b23a2e", "#e9e4d4"],
   "movement": {
     "model": "car",
     "wheelbase": 2.3,

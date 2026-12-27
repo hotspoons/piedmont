@@ -257,6 +257,12 @@ export function drawVehicle(v: Vehicle): Drawn & { ready: Promise<void> } {
   return { root, move: (s, dt) => now.move(s, dt), ready }
 }
 
+/** the same vehicle in another of its colours: `n` is any whole number, 0 the one it has by itself */
+export function inPaint(v: Vehicle, n: number): Vehicle {
+  const p = v.def.paints ?? [], k = p.length ? Math.abs(Math.trunc(n)) % p.length : 0
+  return k ? { ...v, def: { ...v.def, paints: [p[k], ...p.filter((_, i) => i !== k)] } } : v
+}
+
 /** somebody in the first seat, as they sit on it */
 function driver(d: WholeVehicle, found?: V3): Person | null {
   const s = d.seats?.[0] ?? (found && { at: found, pose: 'sit' as const })
@@ -270,8 +276,8 @@ function driver(d: WholeVehicle, found?: V3): Person | null {
 }
 
 /** what a way of getting about is drawn as, new each time (modes/player.ts) */
-export function figureFor(id: string): Figure {
-  const v = VEHICLES.use(id), name = v.def.model?.figure
+export function figureFor(id: string, paint = 0): Figure {
+  const v = inPaint(VEHICLES.use(id), paint), name = v.def.model?.figure
   if (name && v.row.figure === name) {
     if (Object.hasOwn(FIGURES, name)) return FIGURES[name]()
     say(id, `There is no figure called "${name}". A plain body stands in.`)

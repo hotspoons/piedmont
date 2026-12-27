@@ -9,7 +9,7 @@ import { modeIds, modeRow } from '../src/game/modes/registry'
 import { programVehicles, type VehiclesApi } from '../src/game/vehicles/api'
 import { carBody } from '../src/game/vehicles/cars'
 import type { VehicleDef } from '../src/game/vehicles/def'
-import { drawVehicle, figureFor, findSlots, fitGltf, looksOf } from '../src/game/vehicles/figure'
+import { drawVehicle, figureFor, findSlots, fitGltf, inPaint, looksOf } from '../src/game/vehicles/figure'
 import { lookAtGlb } from '../src/game/vehicles/glb'
 import { Ridden, setHooks, dropHooks } from '../src/game/vehicles/hooks'
 import { VEHICLES } from '../src/game/vehicles/library'
@@ -52,6 +52,13 @@ describe('how it is drawn', () => {
       expect(s.length(), v.id).toBeGreaterThan(0.3)
       if (v.doc) { expect(s.x, `${v.id} length`).toBeGreaterThan(l * 0.85); expect(s.x, `${v.id} length`).toBeLessThan(l * 1.2) }
     }
+  })
+  it('in any of its colours, and always the same one for the same number', () => {
+    const taken = [0, 1, 2, 3, -1].map((n) => inPaint(VEHICLES.use('kei'), n).def.paints![0])
+    expect(taken).toEqual(['#8fc7c0', '#f0ede2', '#d98ba0', '#8fc7c0', '#f0ede2'])
+    expect(VEHICLES.use('kei').def.paints![0]).toBe('#8fc7c0')
+    expect(inPaint(VEHICLES.use('taxi'), 5).def.paints).toEqual(['#e9b61e'])
+    expect(carBody(VEHICLES.use('kei'), 1).object!.userData).toMatchObject({ vehicle: 'kei', paint: 1 })
   })
   it('one that says nothing of its looks still gets a body on whatever it moves', () => {
     for (const model of Object.keys(VEHICLES.movements()).filter((m) => m !== 'legs')) {
