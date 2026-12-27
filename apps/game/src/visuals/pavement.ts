@@ -255,6 +255,9 @@ vec3 pvSurface() {
       col = mix(col, vec3(0.018), tar * 0.88);
       pvRough = mix(pvRough, 0.72, tar);
       relief *= 1.0 - 0.7 * tar;
+    }
+    // at every level of detail: a phone's parking lot is dirty too
+    if (px < 0.6) {
       if (spill > 0.0 && lot > 0.5) {
         // CARS STAND HERE. Each bay has its own drip where an engine stood, a few of them black; and somebody has
         // turned too fast
