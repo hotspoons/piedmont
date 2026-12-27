@@ -1,0 +1,176 @@
+//! A map tile's bytes to heights and a mesh: `lod/tiledecode.worker.ts` and `lod/gridarrays.ts`.
+//!
+//! `grid` is the TypeScript line by line. `grid_lanes` makes the same mesh with the geodesy taken apart: along a row
+//! only the longitude changes and down a column only the latitude, so the sines are per row and per column, not
+//! per vertex, and what is left goes in lanes. The tests hold it to a millimetre of the port.
+use crate::geo::{TileFrame, DEG, WGS84_A, WGS84_E2};
+use crate::jsmath::{cos, sin};
+use crate::lanes::Lanes;
+
+pub struct Raster { pub w: usize, pub h: usize, pub data: Vec<f32> }
+
+/// a PNG's pixels turned into numbers: `of` is given the first two channels (a grey one twice)
+fn png_to(bytes: &[u8], of: impl Fn(u8, u8) -> f32) -> Result<Raster, String> {
+    let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
+    d.set_transformations(png::Transformations::normalize_to_color8());
+    let mut r = d.read_info().map_err(|e| e.to_string())?;
+    let mut px = vec![0; r.output_buffer_size().ok_or("png: too big")?];
+    let i = r.next_frame(&mut px).map_err(|e| e.to_string())?;
+    let n = i.color_type.samples();
+    let g = usize::from(n > 2);
+    let data = px[..i.buffer_size()].chunks_exact(n).map(|p| of(p[0], p[g])).collect();
+    Ok(Raster { w: i.width as usize, h: i.height as usize, data })
+}
+/// heights: the red channel is the high byte, green the low one
+pub fn heights(bytes: &[u8], zmin: f64, zscale: f64) -> Result<Raster, String> {
+    png_to(bytes, |r, g| (zmin + f64::from((u32::from(r) << 8) | u32::from(g)) * zscale) as f32)
+}
+/// one channel, scaled
+pub fn scalar(bytes: &[u8], scale: f64) -> Result<Raster, String> {
+    png_to(bytes, |r, _| (f64::from(r) * scale) as f32)
+}
+
+#[derive(Default)]
+pub struct Grid { pub pos: Vec<f32>, pub uv: Vec<f32>, pub idx: Vec<u32>, pub norm: Vec<f32>, pub cols: usize, pub rows: usize }
+
+pub fn stride_for(w: usize, h: usize, most: usize) -> usize {
+    (((w * h) as f64 / most as f64).sqrt().ceil() as usize).max(1)
+}
+
+/// which pixels a mesh takes along one side, and where they stand, 0 to 1
+fn ticks(n: usize, stride: usize) -> Vec<(usize, f64)> {
+    let count = (n - 1).div_ceil(stride) + 1;
+    (0..count).map(|i| {
+        let p = if i == count - 1 { n - 1 } else { (i * stride).min(n - 1) };
+        (p, if i == 0 { 0.0 } else if i == count - 1 { 1.0 } else { (p as f64 + 0.5) / n as f64 })
+    }).collect()
+}
+fn triangles(cols: usize, rows: usize) -> Vec<u32> {
+    let mut idx = Vec::with_capacity((cols - 1) * (rows - 1) * 6);
+    for r in 0..rows - 1 { for c in 0..cols - 1 {
+        let a = (r * cols + c) as u32;
+        let (b, d) = (a + 1, a + cols as u32);
+        idx.extend([a, d, b, b, d, d + 1]);
+    } }
+    idx
+}
+
+pub fn grid(f: &Raster, at: &TileFrame, stride: usize) -> Grid {
+    let (us, vs) = (ticks(f.w, stride), ticks(f.h, stride));
+    let (cols, rows) = (us.len(), vs.len());
+    let (mut pos, mut uv) = (Vec::with_capacity(cols * rows * 3), Vec::with_capacity(cols * rows * 2));
+    for &(y, v) in &vs { for &(x, u) in &us {
+        let [e, n, up] = at.to_enu(u, v, f64::from(f.data[y * f.w + x]));
+        pos.extend([e as f32, up as f32, -n as f32]);
+        uv.extend([u as f32, (1.0 - v) as f32]);
+    } }
+    let idx = triangles(cols, rows);
+    let norm = normals(&pos, &idx);
+    Grid { pos, uv, idx, norm, cols, rows }
+}
+
+/// every triangle's normal added to its corners, then made one long
+pub fn normals(pos: &[f32], idx: &[u32]) -> Vec<f32> {
+    let mut out = vec![0f32; pos.len()];
+    let p = |i: usize| f64::from(pos[i]);
+    for t in idx.chunks_exact(3) {
+        let [a, b, c] = [t[0] as usize * 3, t[1] as usize * 3, t[2] as usize * 3];
+        let (abx, aby, abz) = (p(b) - p(a), p(b + 1) - p(a + 1), p(b + 2) - p(a + 2));
+        let (acx, acy, acz) = (p(c) - p(a), p(c + 1) - p(a + 1), p(c + 2) - p(a + 2));
+        let n = [aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx];
+        for v in [a, b, c] { for i in 0..3 { out[v + i] = (f64::from(out[v + i]) + n[i]) as f32 } }
+    }
+    for v in out.chunks_exact_mut(3) {
+        let [x, y, z] = [f64::from(v[0]), f64::from(v[1]), f64::from(v[2])];
+        let l = (x * x + y * y + z * z).sqrt();
+        let l = if l == 0.0 { 1.0 } else { l };
+        v.copy_from_slice(&[(x / l) as f32, (y / l) as f32, (z / l) as f32]);
+    }
+    out
+}
+
+/// `D` does the geodesy in doubles, `F` the normals in floats: `<f64, f32>` for one at a time, `<f64x2, f32x4>` for lanes
+pub fn grid_lanes<D: Lanes<E = f64>, F: Lanes<E = f32>>(f: &Raster, at: &TileFrame, stride: usize) -> Grid {
+    let (us, vs) = (ticks(f.w, stride), ticks(f.h, stride));
+    let (cols, rows) = (us.len(), vs.len());
+    let wide = cols + 4;
+    let [w, s, e, n] = at.bounds;
+    let (mut co, mut si) = (vec![0.0; wide], vec![0.0; wide]);
+    for (c, &(_, u)) in us.iter().enumerate() { let lo = (w * (1.0 - u) + e * u) * DEG; co[c] = cos(lo); si[c] = sin(lo) }
+    let a = &at.anchor;
+    // x, y and z apart, a few to spare at the end of every row
+    let mut soa = [vec![0f32; wide * rows], vec![0f32; wide * rows], vec![0f32; wide * rows]];
+    let (mut h, mut out) = (vec![0.0; wide], [0.0; 4]);
+    let mut uv = Vec::with_capacity(cols * rows * 2);
+    for (r, &(y, v)) in vs.iter().enumerate() {
+        for (h, &(x, _)) in h.iter_mut().zip(&us) { *h = f64::from(f.data[y * f.w + x]) }
+        let la = (s * v + n * (1.0 - v)) * DEG;
+        let (sl, cl) = (sin(la), cos(la));
+        let nn = WGS84_A / (1.0 - WGS84_E2 * sl * sl).sqrt();
+        let (nv, clv, slv, low) = (D::splat(nn), D::splat(cl), D::splat(sl), D::splat(nn * (1.0 - WGS84_E2)));
+        let (x0, y0, z0) = (D::splat(a.ecef[0]), D::splat(a.ecef[1]), D::splat(a.ecef[2]));
+        // three's axes: east, up, south
+        let axes = [a.e, a.u, a.n.map(|v| -v)].map(|b| b.map(D::splat));
+        let mut c = 0;
+        while c < cols {
+            let up = D::load(&h[c..]);
+            let far = (nv + up) * clv;
+            let (dx, dy, dz) = (far * D::load(&co[c..]) - x0, far * D::load(&si[c..]) - y0, (low + up) * slv - z0);
+            for (axis, to) in axes.iter().zip(&mut soa) {
+                (axis[0] * dx + axis[1] * dy + axis[2] * dz).store(&mut out);
+                for i in 0..D::N { to[r * wide + c + i] = out[i] as f32 }
+            }
+            c += D::N;
+        }
+        uv.extend(us.iter().flat_map(|&(_, u)| [u as f32, (1.0 - v) as f32]));
+    }
+    let norm = normals_lanes::<F>(&soa, cols, rows, wide);
+    let mut pos = Vec::with_capacity(cols * rows * 3);
+    for r in 0..rows { let k = r * wide; pos.extend(soa[0][k..k + cols].iter().zip(&soa[1][k..k + cols]).zip(&soa[2][k..k + cols]).flat_map(|((x, y), z)| [*x, *y, *z])) }
+    Grid { pos, uv, idx: triangles(cols, rows), norm, cols, rows }
+}
+
+fn normals_lanes<L: Lanes<E = f32>>(p: &[Vec<f32>; 3], cols: usize, rows: usize, wide: usize) -> Vec<f32> {
+    let line = || [vec![0f32; wide + 4], vec![0f32; wide + 4], vec![0f32; wide + 4]];
+    let cross = |a: [L; 3], b: [L; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    // a quad's first triangle, its second, and both: for the row of quads above a row of vertices, and the one below.
+    // They start one place in, so that the quad left of the first vertex is there, and nothing
+    let (mut above, mut below) = ([line(), line(), line()], [line(), line(), line()]);
+    let mut out = Vec::with_capacity(cols * rows * 3);
+    let (mut nx, mut ny, mut nz) = (vec![0f32; wide], vec![0f32; wide], vec![0f32; wide]);
+    for r in 0..rows {
+        core::mem::swap(&mut above, &mut below);
+        for l in below.iter_mut().flatten() { l.fill(0.0) }
+        if r + 1 < rows {
+            let (k, m) = (r * wide, (r + 1) * wide);
+            let mut c = 0;
+            while c < cols - 1 {
+                let get = |o: usize| [L::load(&p[0][o + c..]), L::load(&p[1][o + c..]), L::load(&p[2][o + c..])];
+                let sub = |a: [L; 3], b: [L; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                let (a, b, d, e) = (get(k), get(k + 1), get(m), get(m + 1));
+                let (one, two) = (cross(sub(d, a), sub(b, a)), cross(sub(d, b), sub(e, b)));
+                for i in 0..3 {
+                    one[i].store(&mut below[0][i][c + 1..]);
+                    two[i].store(&mut below[1][i][c + 1..]);
+                    (one[i] + two[i]).store(&mut below[2][i][c + 1..]);
+                }
+                c += L::N;
+            }
+            // what ran past the last quad is no quad
+            for l in below.iter_mut().flatten() { l[cols..].fill(0.0) }
+        }
+        let mut c = 0;
+        while c < cols {
+            let v: [L; 3] = core::array::from_fn(|i| L::load(&below[0][i][c + 1..]) + L::load(&below[2][i][c..]) + L::load(&above[2][i][c + 1..]) + L::load(&above[1][i][c..]));
+            for (v, to) in v.iter().zip([&mut nx, &mut ny, &mut nz]) { v.store(&mut to[c..]) }
+            c += L::N;
+        }
+        for c in 0..cols {
+            let (x, y, z) = (nx[c], ny[c], nz[c]);
+            let l = (x * x + y * y + z * z).sqrt();
+            let k = if l == 0.0 { 1.0 } else { 1.0 / l };
+            out.extend([x * k, y * k, z * k]);
+        }
+    }
+    out
+}

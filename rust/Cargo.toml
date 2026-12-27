@@ -1,0 +1,17 @@
+# The engine in Rust: a proof of concept (docs/dev/specs/PLAN-RUST-ENGINE.md). Nothing in the web build needs it.
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/wasm", "crates/native"]
+default-members = ["crates/core", "crates/native"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
