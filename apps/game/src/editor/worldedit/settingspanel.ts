@@ -26,6 +26,7 @@ const SOURCE: Record<SettingRow['source'], string> = {
 /** In the order a person meets them. `why` is what the group is for, in one line. */
 const GROUPS: Record<string, { title: string; why?: string }> = {
   services: { title: 'Map data, search and the library' },
+  public: { title: 'Open to everybody', why: 'What people who are not signed in may play.' },
   bake: { title: 'Bakes' },
   docker: { title: 'Bakes on one machine', why: 'Used when the editor runs its bakes in Docker.' },
   logos: { title: 'Brand logos on shop signs' },

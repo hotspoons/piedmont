@@ -29,7 +29,7 @@ const PORT = 8000 + Math.floor(Math.random() * 900)
 const DATA = mkdtempSync(path.join(tmpdir(), 'we-mcp-'))
 
 const child = spawn(process.execPath, [path.join(HERE, 'server.mjs')], {
-  env: { ...process.env, PIEDMONT_EDITOR_DATA: DATA, PIEDMONT_EDITOR_PORT: String(PORT), PIEDMONT_EDITOR_RUNNER: 'local' },
+  env: { ...process.env, PIEDMONT_EDITOR_DATA: DATA, PIEDMONT_EDITOR_PORT: String(PORT), PIEDMONT_EDITOR_RUNNER: 'local', PIEDMONT_EDITOR_ADMIN_PASSWORD: 'correct horse battery' },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 let stderr = ''
@@ -94,14 +94,29 @@ test('a notification with no token is still refused, and does not take the servi
 /* ---- who may see the token, and who may replace it ---- */
 
 const cfgUrl = `${base}/api/agent/mcp/config`
-const signIn = (tok, headers = {}) => fetch(`${base}/api/agent/mcp/session`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ token: tok }) })
+/** the person at the browser: a plain user, who is not shown the token, or the administrator */
+let people = null
+async function person(who) {
+  people ??= (async () => {
+    const login = async (username, password) => cookieOf(await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, password }) }))
+    const admin = await login('admin', 'correct horse battery')
+    await fetch(`${base}/api/users`, { method: 'POST', headers: { cookie: admin, 'content-type': 'application/json' }, body: JSON.stringify({ username: 'mapper', password: 'staple battery horse' }) })
+    return { admin, mapper: await login('mapper', 'staple battery horse') }
+  })()
+  return (await people)[who]
+}
+const signIn = async (tok, headers = {}) => fetch(`${base}/api/agent/mcp/session`, { method: 'POST', headers: { cookie: await person('mapper'), 'content-type': 'application/json', ...headers }, body: JSON.stringify({ token: tok }) })
 const cookieOf = (r) => (r.headers.get('set-cookie') ?? '').split(';')[0]
 
 test('a stranger never gets the token, by any route that knows it', async () => {
   assert.ok(await up())
   const tok = token()
   for (const headers of [{}, { Authorization: 'Bearer aat_wrong' }, { cookie: 'piedmont_editor_00000000=guess' }, { origin: base }, { 'sec-fetch-site': 'same-origin' }]) {
-    const r = await fetch(cfgUrl, { headers })
+    const out = await fetch(cfgUrl, { headers })
+    assert.equal(out.status, 401)
+    assert.ok(!(await out.text()).includes(tok))
+    // somebody who is signed in and is no administrator learns that there is one, and not what it is
+    const r = await fetch(cfgUrl, { headers: { ...headers, cookie: `${await person('mapper')}; ${headers.cookie ?? ''}` } })
     const text = await r.text()
     assert.equal(r.status, 200)
     assert.ok(!text.includes(tok), `the token went to a caller with ${JSON.stringify(headers)}`)
@@ -112,7 +127,7 @@ test('a stranger never gets the token, by any route that knows it', async () => 
   }
   // and asking for the page earns nothing: no cookie is given out for free
   for (const p of ['/', '/world.html', '/api/agent/mcp/config']) assert.equal((await fetch(base + p)).headers.get('set-cookie'), null)
-  const { url, servers } = await fetch(`${base}/api/agent/mcp`).then((r) => r.json())
+  const { url, servers } = await fetch(`${base}/api/agent/mcp`, { headers: { cookie: await person('mapper') } }).then((r) => r.json())
   assert.ok(!JSON.stringify({ url, servers }).includes(tok))
 })
 
@@ -141,7 +156,7 @@ test('a browser is signed in with the token, and only from the editor’s own pa
   assert.match(set, /HttpOnly/)
   assert.match(set, /SameSite=Strict/)
   assert.ok(!set.includes(tok), 'the cookie is not the token')
-  const cookie = cookieOf(ok)
+  const cookie = `${await person('mapper')}; ${cookieOf(ok)}`
 
   const mine = await fetch(cfgUrl, { headers: { cookie } }).then((r) => r.json())
   assert.equal(mine.auth.token, tok)
@@ -163,30 +178,36 @@ test('the bridge socket takes a signed-in page and refuses the rest', async () =
     ws.on('open', () => { ws.close(); done('open') })
     ws.on('error', (e) => done(String(e.message)))
   })
-  const cookie = cookieOf(await signIn(token()))
+  const mapper = await person('mapper')
+  const cookie = `${mapper}; ${cookieOf(await signIn(token()))}`
   assert.match(await dial({}), /401/)
-  assert.match(await dial({ cookie, origin: 'https://elsewhere.example' }), /401/)
+  assert.match(await dial({ cookie: mapper, origin: base }), /401/, 'a user’s window is lent to agents only with the token')
+  assert.match(await dial({ cookie, origin: 'https://elsewhere.example' }), /403/)
+  assert.equal(await dial({ cookie: await person('admin'), origin: base }), 'open', 'an administrator’s needs nothing more')
   assert.equal(await dial({ cookie, origin: base }), 'open')
 })
 
 test('replacing the token signs in the browser that did it and signs out the others', async () => {
-  const cookie = cookieOf(await signIn(token()))
+  const mapper = await person('mapper')
+  const cookie = `${mapper}; ${cookieOf(await signIn(token()))}`
+  const admin = await person('admin')
   const old = token()
   const { WebSocket } = await import('ws')
   const held = new WebSocket(`${base.replace('http', 'ws')}/api/agent/bridge`, { headers: { cookie } })
   await new Promise((go) => held.on('open', go))
   const dropped = new Promise((go) => held.on('close', go))
   const post = (c, tok) => fetch(cfgUrl, { method: 'POST', headers: { cookie: c, 'content-type': 'application/json' }, body: JSON.stringify({ token: tok }) })
-  assert.equal((await post(cookie, 'short')).status, 400, 'a token that could be guessed is refused')
-  const r = await post(cookie, '')
+  assert.equal((await post(cookie, '')).status, 403, 'a user cannot replace it, even one who has it')
+  assert.equal((await post(admin, 'short')).status, 400, 'a token that could be guessed is refused')
+  const r = await post(admin, '')
   assert.equal(r.status, 200)
   const next = (await r.json()).auth.token
   assert.equal(await dropped, 4401, 'a window attached with the old token is let go')
   assert.notEqual(next, old)
   assert.equal(token(), next)
   assert.equal((await fetch(cfgUrl, { headers: { cookie } }).then((x) => x.json())).auth.token, null)
-  assert.equal((await fetch(cfgUrl, { headers: { cookie: cookieOf(r) } }).then((x) => x.json())).auth.token, next)
-  const out = await fetch(`${base}/api/agent/mcp/session`, { method: 'DELETE' })
+  assert.equal((await fetch(cfgUrl, { headers: { cookie: `${mapper}; ${cookieOf(r)}` } }).then((x) => x.json())).auth.token, next)
+  const out = await fetch(`${base}/api/agent/mcp/session`, { method: 'DELETE', headers: { cookie: mapper } })
   assert.match(out.headers.get('set-cookie'), /Max-Age=0/)
   assert.ok(!stderr.includes(next) && !stdout.includes(next) && !stdout.includes(old), 'nor is it in the log')
 })

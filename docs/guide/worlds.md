@@ -153,19 +153,22 @@ Overpass again instead of using the cache.
 
 ## Over the API
 
-Everything above is also an HTTP API on the world editor (and MCP tools, see [mcp.md](mcp.md)):
+Everything above is also an HTTP API on the world editor (and MCP tools, see [mcp.md](mcp.md)). A script signs in
+with the MCP token:
 
 ```bash
+AUTH="Authorization: Bearer $TOKEN"     # from Settings, Agent
+
 # define a world from a bundle
-curl -X POST -H 'content-type: application/json' localhost:8780/api/worlds/import \
+curl -X POST -H "$AUTH" -H 'content-type: application/json' localhost:8780/api/worlds/import \
   -d '{"kind":"piedmont-worlds","worlds":[{"slug":"my-world","lat":39.02,"lon":-76.68,"radius_m":900}]}'
 
 # bake it; the reply carries the run id
-curl -X POST -H 'content-type: application/json' localhost:8780/api/runs/bake -d '{"slug":"my-world"}'
+curl -X POST -H "$AUTH" -H 'content-type: application/json' localhost:8780/api/runs/bake -d '{"slug":"my-world"}'
 
 # follow it
-curl localhost:8780/api/runs/<run-id>
-curl 'localhost:8780/api/runs/<run-id>/log?offset=0'
+curl -H "$AUTH" localhost:8780/api/runs/<run-id>
+curl -H "$AUTH" 'localhost:8780/api/runs/<run-id>/log?offset=0'
 ```
 
 The bake request also takes `"sharded": true|false` to force or skip sharding, and

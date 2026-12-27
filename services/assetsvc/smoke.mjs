@@ -12,6 +12,7 @@
 // exercises the adapter, the catalog, the job queue and the file route. `--keep` leaves the item
 // behind so you can look at it in the editor.
 import { Buffer } from 'node:buffer'
+import { readFileSync } from 'node:fs'
 
 const argv = process.argv.slice(2)
 const flag = (n, d) => {
@@ -21,6 +22,9 @@ const flag = (n, d) => {
 const has = (n) => argv.includes(`--${n}`)
 
 const URL_BASE = (flag('url', process.env.ASSETSVC ?? 'http://localhost:8770')).replace(/\/$/, '')
+// the key the service asks for: ASSETSVC_KEY, or ASSETSVC_KEY_FILE=<its data>/service-key
+const KEY = process.env.ASSETSVC_KEY ?? (process.env.ASSETSVC_KEY_FILE ? readFileSync(process.env.ASSETSVC_KEY_FILE, 'utf8').trim() : '')
+const WITH = { headers: KEY ? { Authorization: `Bearer ${KEY}` } : {} }
 const ID = flag('id', 'smoke-test-cone')
 
 let failures = 0
@@ -33,7 +37,7 @@ const bad = (label, detail = '') => {
 async function call(path, init) {
   const res = await fetch(`${URL_BASE}${path}`, {
     ...init,
-    headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
+    headers: { ...WITH.headers, ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
   })
   const text = await res.text()
   let body = {}
@@ -101,7 +105,7 @@ const img = await waitFor(imgJob.job, 'image')
 process.stdout.write('\r')
 ok('image', `${img.result.seconds.toFixed(1)}s via ${img.result.model}`)
 
-const png = await fetch(`${URL_BASE}/catalog/${ID}/file/${img.result.file}`)
+const png = await fetch(`${URL_BASE}/catalog/${ID}/file/${img.result.file}`, WITH)
 const pngBuf = Buffer.from(await png.arrayBuffer())
 // A PNG that is served but is not a PNG is the failure a status code hides.
 if (pngBuf.length > 1000 && pngBuf.slice(1, 4).toString() === 'PNG') ok('view served', `${(pngBuf.length / 1e6).toFixed(1)} MB`)
@@ -121,7 +125,7 @@ if (!has('no-mesh')) {
 
   // Read the glb back rather than trusting the byte count: this is where a broken finisher shows.
   const which = r.finished?.error ? 'mesh.glb' : 'mesh.finished.glb'
-  const glbRes = await fetch(`${URL_BASE}/catalog/${ID}/file/${which}`)
+  const glbRes = await fetch(`${URL_BASE}/catalog/${ID}/file/${which}`, WITH)
   const glb = Buffer.from(await glbRes.arrayBuffer())
   if (glb.readUInt32LE(0) !== 0x46546c67) bad('glb served', `bad magic in ${which}`)
   else {

@@ -104,13 +104,11 @@ export class McpBridge {
   /**
    * Mount on the existing HTTP server.
    *
-   * `auth` is the same McpAuth the MCP endpoint uses: a page that may register tools can make the
-   * service execute code on its behalf, so it is exactly as privileged as an MCP client and is
-   * gated the same way. A browser cannot set an Authorization header on a WebSocket, so the
-   * editor's own page is known by the cookie it was signed in with (see mcpauth.mjs), and anything
-   * else may put the token in the query.
+   * WHO MAY DIAL IN IS ASKED BEFORE THIS (server.mjs, the row 'window' in mcproutes.mjs): a page that
+   * may register tools can make the service execute code on its behalf, so it is exactly as
+   * privileged as an MCP client.
    */
-  attach(server, { path: route = '/api/agent/bridge', auth = null } = {}) {
+  attach(server, { path: route = '/api/agent/bridge' } = {}) {
     const wss = new WebSocketServer({ noServer: true })
 
     server.on('upgrade', (req, socket, head) => {
@@ -121,16 +119,6 @@ export class McpBridge {
         return socket.destroy()
       }
       if (url.pathname !== route) return // another upgrade handler may want it
-
-      if (auth?.required) {
-        const verdict = auth.checkPage(req, url)
-        if (!verdict.ok) {
-          // A 401 on the upgrade, not a silent destroy: a page that is refused must be able to say
-          // why in its own status line rather than showing "disconnected" forever.
-          socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
-          return socket.destroy()
-        }
-      }
 
       wss.handleUpgrade(req, socket, head, (ws) => this.#register(ws, url))
     })

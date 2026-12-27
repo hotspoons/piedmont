@@ -147,6 +147,14 @@ bake-prune slug="all" *args:
 worldeditor-svc:
     PIEDMONT_EDITOR_PYTHON="{{ py }}" node services/worldeditor/server.mjs --port 8780 --data "${PIEDMONT_DATA:-data}"
 
+# the same for a developer alone on this machine: no signing in, and nobody else can reach it
+worldeditor-svc-open:
+    PIEDMONT_EDITOR_AUTH=off PIEDMONT_EDITOR_PYTHON="{{ py }}" node services/worldeditor/server.mjs --port 8780 --host 127.0.0.1 --data "${PIEDMONT_DATA:-data}"
+
+# who may use the world editor: `just worldeditor-user add rich --admin`, list, password, role, disable, remove
+worldeditor-user *args:
+    node services/worldeditor/usercli.mjs {{ args }} --data "${PIEDMONT_DATA:-data}"
+
 # the world editor page, on :5212 -> http://localhost:5212/world.html
 worldeditor-app:
     PIEDMONT_PORT=5212 PIEDMONT_EDITOR=http://localhost:8780 npm run dev -w apps/game
@@ -163,7 +171,7 @@ worldeditor-app:
 remote url="https://piedmont.richard-siomporas.basedweights.com" port="5186":
     PIEDMONT_EDITOR_REMOTE={{ url }} PIEDMONT_PORT={{ port }} APEX_BRIDGE="${APEX_BRIDGE}" npm run dev -w apps/game
 
-# the world editor's probe; `just worldeditor-probe prove` runs the negatives (each check fed something
+# the world editor's probe (with `just worldeditor-svc-open` running); `just worldeditor-probe prove` runs the negatives (each check fed something
 # that must break it, which is the only reason to believe the rest)
 worldeditor-probe mode="":
     #!/usr/bin/env bash

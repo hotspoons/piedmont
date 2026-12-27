@@ -9,11 +9,11 @@
 // than three fields to assemble by hand. A configuration screen that makes you build the config is
 // only half a configuration screen.
 //
-// THE TOKEN IS SHOWN ONLY TO A BROWSER THAT ALREADY HAD IT. The service has no accounts, so this
-// page is a stranger until somebody pastes the token here once; the service then remembers the
-// browser (services/worldeditor/mcpauth.mjs). After that it can be read again, because its whole
-// purpose is to be copied into a file, and a token you cannot read is one you must replace, and
-// cut every agent off, each time you add a client.
+// THE TOKEN IS SHOWN TO AN ADMINISTRATOR, because it does whatever an administrator may. A plain user can
+// still lend their window to agents, by pasting a token they were given; the service then remembers the
+// browser (services/worldeditor/mcpauth.mjs). It can be read again and again, because its whole purpose is
+// to be copied into a file, and a token you cannot read is one you must replace, and cut every agent off,
+// each time you add a client.
 import { api, type McpAccess, type McpBridgeState } from '../worldedit/api'
 import type { AgentBridge, BridgeStatus } from '../../agent/bridge'
 import { bodyOf, callout, focusField, group, readout, setFieldError, textField } from '../../ui/controls'
@@ -180,9 +180,7 @@ export class McpPanel {
   /** This browser has not shown the token yet: say where it is, and take it. */
   private drawSignIn(b: HTMLElement, cfg: McpConfig): void {
     const env = cfg.auth.source === 'env'
-    b.append(callout(cfg.auth.required
-      ? 'This browser is not signed in to agent access. Until it is, agents cannot use this window, and the token stays hidden.'
-      : 'Sign this browser in to see or replace the token.'))
+    b.append(callout('Agents cannot use this window yet. An administrator’s window needs nothing more; for yours, ask an administrator for the token and paste it here.'))
     let typed = ''
     const go = async () => {
       const token = typed.trim()
@@ -191,7 +189,7 @@ export class McpPanel {
         const r = await api.mcpSignIn(token)
         this.cfg = { ...cfg, ...r }
         this.draw()
-        toast('This browser is signed in', 'ok')
+        toast('Agents can use this window now', 'ok')
         this.redial()
       } catch (e) {
         setFieldError(field, (e as Error).message)
@@ -201,8 +199,8 @@ export class McpPanel {
     const field = textField({ label: 'Token', value: '', secret: true, stack: true, onInput: (v) => { typed = v; setFieldError(field, null) }, onChange: (v) => { typed = v } })
     field.querySelector('input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void go() } })
     const where = el('p', 'note')
-    where.append(env ? 'It is the value given to the service as ' : 'On the machine that runs the service it is in ', el('code', '', cfg.auth.where), '. You do this once in each browser.')
-    b.append(field, where, button({ label: 'Sign in', icon: 'check', variant: 'primary', onClick: () => void go() }))
+    where.append(env ? 'It is the value given to the service as ' : 'An administrator finds it on this page, or on the machine that runs the service in ', el('code', '', cfg.auth.where), '. You do this once in each browser.')
+    b.append(field, where, button({ label: 'Let agents use this window', icon: 'check', variant: 'primary', onClick: () => void go() }))
   }
 
   /** The token, and the finished block to paste. Hidden on screen until asked: people share screens. */
@@ -239,7 +237,7 @@ export class McpPanel {
         button({ label: 'Make a new token', icon: 'arrow-path', variant: 'danger', title: 'Replace the token with a new random one', onClick: () => void this.replace('', token) }),
       )
     }
-    acts.append(button({ label: 'Sign out', title: 'Forget the token in this browser', onClick: () => void this.signOut() }))
+    if (cfg.auth.pasted) acts.append(button({ label: 'Forget the token', title: 'Forget the token in this browser', onClick: () => void this.signOut() }))
     b.append(acts)
   }
 
