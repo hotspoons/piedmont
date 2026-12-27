@@ -61,28 +61,47 @@ and Start pauses.
 These are the defaults. Every one can be rebound, keyboard and gamepad separately, in **Controls** in the
 Escape menu (tap a key to set it, hold it to add a second).
 
+**In everything**
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Get in, on or out | G | Y |
+| Reset the vehicle (put it back on the road), or get unstuck | R | hold Y |
+| From behind / first person | C | View (left centre button) |
+| Pause menu | Escape | Start |
+| Full-screen map | N | left stick click |
+| Hide the interface | M | |
+| Next way of getting about (Shift+Tab: the one before) | Tab | |
+| Free camera / back to where you were | V | |
+| On foot / back | B | |
+
+Y answers when you let it go; held, a small bar fills and then the vehicle is reset. On foot Y is also
+the heavy blow. With somebody after you at arm's length it is the blow, even beside a car. Otherwise,
+beside anything you can get into, it is the door. With nothing to get into and people about it is the blow.
+
+**Driving a car**
+
 | Action | Keyboard | Gamepad |
 |---|---|---|
 | Accelerate | W, ↑ | right trigger |
 | Brake / reverse | S, ↓ | left trigger |
 | Steer | A / D, ← / → | left stick |
 | Handbrake | Left Shift | A |
-| Recover the car (put it back on the road), or get unstuck | R | Y |
 | Headlights | L | X |
-| From behind / first person | C | View (left centre button) |
-| Fire a missile | Left Ctrl | RB |
-| Machine gun (hold) | Space | LB |
-| Full-screen map | N | left stick click |
-| Previous / next objective | Q / E | D-pad ◀ / ▶ |
-| Hide the interface | M | |
-| Next way of getting about (Shift+Tab: the one before) | Tab | |
-| Free camera / back to where you were | V | |
-| On foot / back | B | |
-| Get in, on or out | G | D-pad ▲ |
-| Pause menu | Escape | Start |
+| Look round the car | drag the mouse | right stick |
+| With weapons aboard: missile, machine gun (hold) | Left Ctrl, Space | RB, LB |
+| Without: hold a gun out of the window, fire it | hold Left Ctrl or the right mouse button; Space or click | hold RB; LB |
 
-The right stick looks around the car. The gamepad's B button is "back" in menus and is left free
-while driving.
+**A gun out of the window.** A car from the street has no weapons of its own, so the driver uses what is in
+their hand. Hold RB and the arm comes out; the right stick aims; LB fires. On a motorcycle or a bicycle it is the
+rider's left hand. (On a bicycle and boards Space is the hop, so J or a click fires.) With no gun on you there is
+nothing to hold out, unless the world or the game gives drivers one. People run from shots and drivers hurry off.
+
+**The D-pad** belongs to the game you are playing, which says what it does. In a game's own menu it moves, A
+chooses and B leaves. Where a game has a list of objectives and says nothing else, ◀ and ▶ go through it (Q / E),
+and ▼ is the next spell. Outside a game it does nothing.
+
+The gamepad's B button is "back" in menus and is left free on the road.
 
 **The map.** The inset map shows where you are and the next waypoint. Double-click it to drop the
 car on the nearest road at that spot, facing along it (a level can turn this off). The full-screen
@@ -108,16 +127,39 @@ Out of the car the same keys mean:
 |---|---|---|---|---|---|
 | W / S | walk | throttle / brake, then back | forward / back | more / less throttle | beat faster / slow down |
 | A / D | sidestep in first person, turn in third | steer | turn | bank | bank |
-| Mouse (click first), right stick | look | look round | look round | look round | look round |
+| Mouse (click first) | look | look round | look round | look round | look round |
 | Q / E | turn | | turn | rudder | rudder |
 | ↑ / ↓ | walk | throttle / brake | forward / back | nose down / up | nose down / up |
 | ← / → | as A / D | steer | slide sideways | bank | bank |
-| R / F | | recover | up / down | nose up / down | climb / dive |
+| R / F | | reset | up / down | nose up / down | climb / dive |
 | Shift | run | full throttle | faster | afterburner (jet) | faster |
 | Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
+| X | | | | roll or loop (below) | |
+| Left Ctrl | | gun out | fire (helicopter) | fire | |
+
+and on a gamepad:
+
+| | On legs | On wheels | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
+|---|---|---|---|---|---|
+| Left stick | walk | steer | tilt: forward, back, sideways | bank and pitch | bank and pitch |
+| Right stick | look | look round | look round | look round | look round |
+| LB / RB | – / run | gun: fire / hold out | turn left / right | rudder | rudder |
+| Triggers | | brake / throttle | down / up | throttle, to the floor for the afterburner | throttle |
+| A | jump | brake, hop | faster | air brake | air brake, beat upward |
+| X | strike, fire | headlights | fire (helicopter) | fire | |
+| B | | | lights | lights | lights |
+| Left stick click | | map | map | roll or loop (below) | |
+
+**Rolls and loops.** The plane and the jet turn right over. On a gamepad hold the left stick over to a side and
+hold the stick's click: it rolls for as long as you hold both. On the keyboard hold A or D and X. With the stick pulled back
+(R or ↓) and the click or X it loops. Let go anywhere and it comes level the short way round. Without the
+click the stick only banks, and the plane levels itself as before.
+
+**The view from behind** looks up as far as 45° and never goes under the road or the car. `CAM_UP_DEG` in the tuning
+panel changes it. The first person looks up freely.
 
 **Getting in and out.** On foot, walk up to a parked car, or to something you left, and press **G**
-(D-pad up). Any parked car can be taken, and so can a car in the traffic once it has stopped:
+(Y on a gamepad). Any parked car can be taken, and so can a car in the traffic once it has stopped:
 step in front of it, or wait for the lights. Its driver gets out and runs. The car becomes yours. G again gets you out beside it,
 and it stays where you left it. You have to be nearly stopped, an aircraft has to have landed, and there
 has to be room to stand. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
@@ -135,9 +177,6 @@ open for people, small animals and anything else that fits. Garage and loading d
 drives up to them, so you can park inside. Houses, garages, offices and shops are furnished; a shop
 goes by what the map says trades there.
 A tall building has a lift in its lobby: **G** at its doors takes you up to the roof, and down again.
-
-On a gamepad the left stick moves or steers and the right one looks; RB runs, A jumps or brakes. The
-triggers are the throttle and the brake, or up and down for what hovers.
 
 **Gamepads** use the standard layout, including pads a browser reports in a non-standard way. Turn
 the pad on or off and set **Rumble** strength in the menu's Controls. Rumble responds to bumps,

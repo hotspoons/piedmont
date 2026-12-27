@@ -168,6 +168,8 @@ body.chrome-off .drivepad { display: none; }
 .keys { gap: 0; }
 .key-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s1) 0; }
 .key-keys { display: flex; gap: var(--s1); flex: none; }
+.key-group { margin-top: var(--s3); font-size: var(--text-sm); font-weight: var(--weight-bold); color: var(--ink-1); }
+.key-note { padding: var(--s1) 0; font-size: var(--text-xs); line-height: 1.4; color: var(--ink-3); }
 .key-what { font-size: var(--text-sm); color: var(--ink-2); text-align: right; }
 
 /* ---- the tuning panel (tune.ts) ------------------------------------------------------------

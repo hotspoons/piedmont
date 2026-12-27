@@ -108,8 +108,31 @@ the site's frame: x east, y north, `yaw_deg` counter-clockwise from east.
 
 What a program offers, locks, places and listens for is undone when it stops.
 
+## Controls
+
+`SCHEME_ACTIONS` in `game/session/gamesettings.ts` says which actions each `scheme` owns. Where a scheme's
+own action shares a key or a pad button with a common one, the scheme's wins (`GameInput.ownPad`). A new
+scheme is a row there, a branch of `GameInput.intent`, and a group in `ui/bindinggroups.ts` for the controls page.
+
+- **Y** is `enter` and `recover` on one button: `DoorButton` in `game/move/doorbutton.ts` answers a press
+  on release and a hold after 0.7 s. `doorOrBlow` decides on foot, once, as it goes down.
+  Bound to two buttons each acts at once.
+- **`GameInput.claim(who, codes)`** gives buttons to one thing: no action hears them until it is over, and
+  a button still down then stays nobody's until it is let go. A program's menu and the door use it.
+- **A changed default** reaches a saved pad only where the player had the old default (`movePad`,
+  `PAD_VERSION`).
+
+**Rolls and loops**: `motion.stunts` on an air row, absent for what does not. `stunt()` in `modes/air.ts` flies them
+while `Intent.stunt` is held with the stick over, and brings it level the short way afterwards.
+
+**Guns**: `guns` on a row gives an aircraft its muzzles, and `cone` how far they follow the view. A vehicle
+without any has the driver's own gun (`game/powers/armout.ts`, [powers](powers.md)). The seats it can be
+held out of are in `gunSeat` in `main.ts`.
+
+**The view from behind** goes through `chaseLook` and `upLimit` in `game/move/chaselook.ts`.
+
 ## Known limits
 
-- A street car has no visible weapons but still fires from its bonnet.
+- On a horse a gun is fired from the hand with X, and no arm is shown.
 - A reload puts you back in the world's default car.
 - Only the car has engine sounds.

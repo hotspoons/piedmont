@@ -1,8 +1,9 @@
 // Keys and pad → pedals, hotkeys and menu edges, played without a browser: the key tracker is
 // pressed directly and the gamepad is a stub of `navigator.getGamepads`.
 import { afterEach, describe, expect, it } from 'vitest'
+import { BINDING_GROUPS } from '../src/ui/bindinggroups'
 import { GameInput, KeyTracker, typing } from '../src/game/move/gameinput'
-import { DEFAULT_KEYS, DEFAULT_PAD, DEFAULT_SETTINGS, engineGain, sfxGain } from '../src/game/session/gamesettings'
+import { ACTIONS, DEFAULT_KEYS, DEFAULT_PAD, DEFAULT_SETTINGS, engineGain, sfxGain } from '../src/game/session/gamesettings'
 
 /** a standard-mapping pad with one button and one axis set */
 function fakePad(buttons: Record<number, number> = {}, axes: Record<number, number> = {}) {
@@ -291,5 +292,12 @@ describe('the pad layout', () => {
     input.suppressGameplay = true
     input.poll(1 / 60)
     expect(input.look().active).toBe(false)
+  })
+})
+
+describe('the controls page', () => {
+  it('has every action on it, once', () => {
+    const shown = BINDING_GROUPS.flatMap((g) => g.actions)
+    expect([...shown].sort()).toEqual([...ACTIONS].sort())
   })
 })
