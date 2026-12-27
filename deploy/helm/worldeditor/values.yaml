@@ -133,7 +133,8 @@ publish:
   secretName: piedmont-r2
 
 # Brand logos on shop signs (logo.dev). Name a Secret holding LOGO_DEV_SECRET_KEY, or leave it empty and
-# type a key into the editor's Bake tab. Without a key no logo is ever downloaded.
+# type a key into the editor's Bake tab. Without a key logos come only from
+# the brands' own websites and Wikimedia Commons.
 logos:
   secretName: ""
 

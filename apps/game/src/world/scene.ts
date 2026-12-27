@@ -674,7 +674,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   if (!L.dem) throw new Error('site has no DEM layer')
   // the known brands' own logos, when the bake wrote any (logosigns.ts); nothing waits for them but the signs
   const logos = T.SHOP_SIGNS > 0 ? SiteLogos.load(manifest.slug, renderer) : undefined
-  void logos?.then((l) => { if (l) manifest.logos = true })
+  void logos?.then((l) => { if (l) manifest.logos = l.credits })
   // how dark its nights are (skyglow.ts); a map that was never measured is a dark place
   void loadNightSky(manifest.slug).then((d) => { if (d) manifest.nightSky = d })
 

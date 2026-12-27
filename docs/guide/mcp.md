@@ -52,6 +52,7 @@ editor can do has a tool, except entering a secret (a key, a token), which a per
 
 | Tools | What for |
 |---|---|
+| `logo_list`, `logo_set`, `run_logos` | see where a world's shop logos came from, switch one off or replace it, look for the missing ones |
 | `world_*`, `run_bake`, `run_*` | list, preview, create, save, export and import worlds; bake, follow the log, cancel, publish, clear old runs |
 | `osm_*` | the roads in an area before it is baked, which map server covers what, adding a region or a drawn area |
 | `level_*`, `level_vocab`, `validate_level` | read, validate and save levels; the vocabulary a level and a program may use (weathers, profiles, HUD parts, setting ids, sound slots...) |

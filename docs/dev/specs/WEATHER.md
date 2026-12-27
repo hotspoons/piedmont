@@ -49,7 +49,9 @@ January, snow in January (`test/weather.test.ts` holds all of it). It is plausib
 **Real** (`real.ts`, chosen as `real`): the weather at the world clock's own date and time, whatever that is.
 
 - *Until now*: reports of the nearest airport stations (`reports.ts` reads METAR as the Iowa Environmental Mesonet's archive
-  writes it), a day at a time, eight stations in one question; the nearest that kept watching the sky is used. Two reports
+  writes it), a day at a time, eight stations in one question; the nearest that kept watching the sky is used. Many of
+  them are machines that see no higher than 3,700 m: what is above 2,000 m then comes from the nearest station within
+  70 km where somebody looks up (`skyFrom`), or a day shut by high cloud reads as a fair one. Two reports
   are blended over the time between them. Cloud decks, visibility, wind, what falls and thunder are the station's; the
   winds aloft, thin cloud above 3,700 m (which the machines do not see) and CAPE are the simulation's.
 - *Storms*: `radar.ts` reads the NEXRAD composite's colours back into echo strength and stands a tower on each strong core, moved

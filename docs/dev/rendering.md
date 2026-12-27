@@ -171,7 +171,9 @@ simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.
 - **From high up** (`visuals/altitude.ts`): the dome shows the same air's sky from the eye's own height, worked out at a
   few heights and mixed between. It goes to indigo and black, the day stays along a horizon that sinks (`dipAt`, row 0 of
   the table), and stars, Milky Way and moon show by day from about 50,000 ft (`starsByDay`). The light on the ground stays
-  the ground's. Near its layer cirrus is marched as hanging threads (`iceAt` in `clouds.ts`); from afar it is one sheet.
+  the ground's. Near its layer cirrus is marched as hanging threads (`iceAt` in `clouds.ts`), and altocumulus
+  as lumps (`midAt`); from afar each is one sheet. A sheet looked up at one point must never be drawn from inside: every
+  cloud of it becomes a pillar.
 - **No bands** (`localtone.ts`): the last pass adds one step of noise before the picture is cut to 8 bits.
 - **Aerial perspective** (`visuals/aerialfog.ts`, `AERIAL_FOG`, `FOG_HEIGHT_M`): three's fog
   chunks are replaced globally at start-up, with their uniforms added to every `ShaderLib` entry

@@ -358,6 +358,9 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
     ),
 
     T('run_refresh', 'Add the measured layers (night sky, when grass and trees are green) to a baked world, or `all`, without baking again.', { slug: str('') }, ['slug'], (a) => post('/api/runs/refresh', { slug: a.slug })),
+    T('run_logos', 'Look for the shop logos a baked world lacks (on the brands\' own websites and Wikimedia Commons, then logo.dev if it is set up) and draw its signs\' sheet again, without a bake.', { slug: str('a world, or `all`') }, ['slug'], (a) => post('/api/runs/logos', { slug: a.slug })),
+    T('logo_list', 'The logos on a world\'s shop signs: each brand, by its domain, with where its logo came from and its licence, and the choices made by hand.', { world: str('') }, ['world'], (a) => get(`/api/logos/${enc(a.world)}`)),
+    T('logo_set', 'Switch a brand\'s logo off (its shops are lettered), put your own picture in its place, or, with neither, go back to the one the bake finds. It holds for every world, and shows after run_logos.', { brand: str('the brand\'s domain, from logo_list'), off: bool('no logo for this brand'), picture: str('a PNG, JPEG, WebP or SVG, in base64') }, ['brand'], (a) => put(`/api/logos/${enc(a.brand)}`, { off: a.off, picture: a.picture })),
     T('run_publish', 'Publish a baked world to the bucket the viewer reads, as a run.', { slug: str('a world, or `all`'), dryRun: bool('only list what would be uploaded'), prefix: str('where in the bucket') }, ['slug'], (a) => post('/api/runs/publish', a)),
     T('run_cancel', 'Stop a running bake or publish.', { id: str('') }, ['id'], (a) => post(`/api/runs/${enc(a.id)}/cancel`, {})),
 

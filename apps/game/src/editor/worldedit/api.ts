@@ -153,9 +153,29 @@ export interface OsmSource {
   bytes: number | null
 }
 
+/** One brand's logo on a world's signs (services/worldeditor/logos.mjs). */
+export interface ShopLogo {
+  /** the brand's domain */
+  id: string
+  name: string
+  from: 'website' | 'commons' | 'logo.dev' | 'hand'
+  page: string | null
+  licence: string | null
+  author: string | null
+  /** left, top, width, height on the sheet */
+  at?: [number, number, number, number]
+  back?: [number, number, number]
+  signs: number
+}
+export interface ShopLogos {
+  sheet: { file: string; size: [number, number]; rev: string } | null
+  brands: ShopLogo[]
+  choices: Record<string, { off?: boolean; file?: string }>
+}
+
 export interface Run {
   id: string
-  kind: 'bake' | 'refresh' | 'publish' | 'deploy' | 'osm-import' | 'osm-build'
+  kind: 'bake' | 'refresh' | 'logos' | 'publish' | 'deploy' | 'osm-import' | 'osm-build'
   slug: string
   label: string
   runner: 'kubernetes' | 'local'
@@ -688,6 +708,10 @@ export const api = {
   run: (id: string) => call<{ run: Run }>(`/api/runs/${id}`),
   bake: (slug: string, opts: { skip?: string; sharded?: boolean; maxShards?: number; maxSide?: number } = {}) => call<{ run: Run }>('/api/runs/bake', { method: 'POST', body: JSON.stringify({ slug, ...opts }) }),
   refresh: (slug: string) => call<{ run: Run }>('/api/runs/refresh', { method: 'POST', body: JSON.stringify({ slug }) }),
+  updateLogos: (slug: string) => call<{ run: Run }>('/api/runs/logos', { method: 'POST', body: JSON.stringify({ slug }) }),
+  logos: (slug: string) => call<ShopLogos>(`/api/logos/${encodeURIComponent(slug)}`),
+  /** switch a brand's logo off, put a picture in its place, or neither to go back */
+  setLogo: (domain: string, body: { off?: boolean; picture?: string }) => call<{ id: string }>(`/api/logos/${encodeURIComponent(domain)}`, { method: 'PUT', body: JSON.stringify(body) }),
   publish: (slug: string, opts: { dryRun?: boolean } = {}) => call<{ run: Run }>('/api/runs/publish', { method: 'POST', body: JSON.stringify({ slug, ...opts }) }),
 
   /* ---- deploy: a world (or several) to Cloudflare — R2 for the data, a Worker for the app ----

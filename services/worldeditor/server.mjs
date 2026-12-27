@@ -35,6 +35,7 @@ import { zipRead, zipWrite } from './zip.mjs'
 import { Captures } from './captures.mjs'
 import { ModelResolver } from './models.mjs'
 import * as levels from './levels.mjs'
+import { Logos } from './logos.mjs'
 import * as blender from './blender.mjs'
 import { GitRepo, scan as gitScan } from './gitrepo.mjs'
 import { Platform } from './platform.mjs'
@@ -88,6 +89,7 @@ const APP = path.resolve(arg('app', env.PIEDMONT_EDITOR_APP ?? path.join(REPO, '
  * `env` so a change in the editor's Settings takes effect without a restart.
  */
 const settings = await new Settings(DATA, env).load()
+const logos = new Logos(DATA)
 /*
  * WHO MAY IN. Every request, file and socket goes through `decide()` with the caller this finds; see
  * access.mjs for the rules and auth.mjs for the sessions. A service that cannot tell who is asking does
@@ -288,7 +290,7 @@ const runs = new Runs(store, k8s, {
   maxShards: Number(env.PIEDMONT_EDITOR_MAX_SHARDS ?? 36),
   resources: JSON.parse(env.PIEDMONT_EDITOR_BAKE_RESOURCES ?? '{"requests":{"cpu":"8","memory":"32Gi"},"limits":{"cpu":"64","memory":"384Gi"}}'),
   // brand logos: read at every bake, so a key typed into Settings works for the next one
-  logos: () => ({ key: settings.get('logos.key'), max: settings.value('logos.max'), typed: settings.source('logos.key') === 'ui' }),
+  logos: () => ({ sources: settings.get('logos.sources'), sites: settings.value('logos.sites'), key: settings.get('logos.key'), max: settings.value('logos.max'), typed: settings.source('logos.key') === 'ui' }),
   logoSecret: env.PIEDMONT_EDITOR_LOGO_SECRET ?? '',
   python: env.PIEDMONT_EDITOR_PYTHON ?? path.join(REPO, 'bake/.venv/bin/python'),
   cwd: env.PIEDMONT_EDITOR_BAKE_DIR ?? path.join(REPO, 'bake'),
@@ -1748,6 +1750,13 @@ async function api(req, res, seg, q, url, caller) {
     const body = await readJson(req)
     return json(res, 202, { run: await runs.refresh(body.slug ?? 'all') })
   }
+  if (seg[0] === 'runs' && seg[1] === 'logos' && req.method === 'POST') {
+    const body = await readJson(req)
+    return json(res, 202, { run: await runs.logos(body.slug ?? 'all') })
+  }
+  /* ---- the logos on shop signs: what a world has, and what somebody chose ---- */
+  if (seg[0] === 'logos' && seg.length === 2 && req.method === 'GET') return json(res, 200, await logos.list(seg[1]))
+  if (seg[0] === 'logos' && seg.length === 2 && req.method === 'PUT') return json(res, 200, await logos.set(seg[1], await readJson(req)))
   if (seg[0] === 'runs' && seg[1] === 'publish' && req.method === 'POST') {
     const body = await readJson(req)
     return json(res, 202, { run: await runs.publish(body.slug ?? 'all', body) })

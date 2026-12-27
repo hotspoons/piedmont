@@ -126,6 +126,40 @@ export function readGrid(json: string): Report[] {
   return out
 }
 
+/** machines at airports look no higher than 12,000 feet (3,658 m) */
+const MACHINE = 3700
+/** does this station name cloud a machine cannot see? Then somebody looks */
+export const looksHigh = (list: Report[]): boolean => list.some((r) => r.decks?.some((d) => d.base > MACHINE))
+
+/**
+ * One station's reports with the sky somebody saw from another. The nearest field is often a machine, which calls a sky
+ * shut by high cloud a fair one (Annapolis, 2026-12-27: "scattered", under what Baltimore, a kilometre farther off, had
+ * as overcast). What hangs low is the near one's to say, it differs from field to field; what is higher lies over both.
+ */
+export function skyFrom(near: Report[], seer: Report[]): Report[] {
+  const LOW = 2000
+  return near.map((r) => {
+    let s: Report | null = null
+    for (const q of seer) if (q.decks && Math.abs(q.ms - r.ms) < 75 * 60_000 && (!s || Math.abs(q.ms - r.ms) < Math.abs(s.ms - r.ms))) s = q
+    const over = s?.decks?.filter((d) => d.base >= LOW)
+    return over?.length ? { ...r, decks: [...(r.decks ?? []).filter((d) => d.base < LOW), ...over] } : r
+  })
+}
+
+/**
+ * How deep a deck is, metres: a station says where cloud begins and never where it ends. So it is what such a deck
+ * mostly is: deeper the more of the sky it has and the damper the air, filled up by steady rain, thin where it stands in
+ * pieces; drifting by a quarter over some hours, the same for everybody at the same time. It ends short of the next
+ * deck a station names, for that one was seen as another.
+ */
+export function depthOf(d: Deck, ms: number, rh: number, wet: number, next = Infinity): number {
+  const damp = smooth(0.45, 0.95, rh), whole = smooth(0.6, 1, d.cover), hours = ms / 3_600_000
+  const drift = 1 + 0.16 * Math.sin(hours * 0.9 + d.base * 0.004) + 0.1 * Math.sin(hours * 2.3 + d.base * 0.011)
+  const usual = d.base > 6000 ? mix(500, 1500, whole) : d.base > 2300 ? mix(280, 520, d.cover) + whole * mix(500, 1500, damp) : mix(260, 420, d.cover) + 260 * damp * whole
+  const rained = d.base > 6000 ? 0 : d.base > 2300 ? 1800 : 1500, deep = Math.max(usual * drift, rained * smooth(0.1, 1.5, wet))
+  return Math.max(150, wet > 0.3 ? deep : Math.min(deep, next - d.base - 150))
+}
+
 /** The report as air. `about` is the simulation at the same place and time: the winds aloft and whatever nobody measured. */
 export function airOf(r: Report, about: Air): Air {
   const temperature = r.temperature ?? about.temperature, dewPoint = Math.min(temperature, r.dewPoint ?? temperature - (about.temperature - about.dewPoint))
@@ -137,14 +171,21 @@ export function airOf(r: Report, about: Air): Air {
   if (r.decks) {
     heaps = none(heaps); low = none(low); mid = none(mid)
     // a machine at an airport sees no higher than 3,700 m: thin cloud above that is a guess, and stays a faint one
-    high = r.decks.some((d) => d.base > 3700) ? none(high) : { ...high, cover: high.cover * 0.5 }
+    high = looksHigh([r]) ? none(high) : { ...high, cover: high.cover * 0.5 }
+    const depth = (d: Deck, base = d.base) => depthOf({ cover: d.cover, base }, r.ms, rh, r.showers ? 0 : rain, r.decks!.reduce((a, q) => (q.base > base + 300 ? Math.min(a, q.base) : a), Infinity))
+    // Several decks in the middle are two at most, a kilometre or more apart: the upper is the one that shuts the
+    // sky (a station counts what is below in with it), and goes where the ice would, as thick as it is
+    const middle = r.decks.filter((d) => d.base > 2300 && d.base <= 6000), upper = middle.reduce<Deck | null>((a, d) => (!a || d.cover >= a.cover ? d : a), null)
+    const under = upper && middle.some((d) => d.base < upper.base - 1000)
+    if (under) high = { cover: upper.cover, base: upper.base, top: upper.base + depth(upper), extinction: 0.004, broken: upper.cover > 0.9 ? 0.1 : 0.6 }
     for (const d of r.decks) {
+      if (under && d.base >= upper.base - 1000 && d.base <= 6000) continue
       const base = Number.isFinite(d.base) ? d.base : heapBase
-      if (base > 6000) { if (d.cover > high.cover) high = { cover: d.cover, base, top: base + 900, extinction: 0.0009, broken: d.cover > 0.9 ? 0.25 : 1 } }
-      else if (base > 2300) { if (d.cover > mid.cover) mid = { cover: d.cover, base, top: base + (rain > 0.3 ? 1500 : 380), extinction: 0.008, broken: d.cover > 0.9 ? 0.1 : 1 } }
+      if (base > 6000) { if (d.cover > high.cover + (under ? 0.1 : 0)) high = { cover: d.cover, base, top: base + depth(d, base), extinction: 0.0009, broken: d.cover > 0.9 ? 0.25 : 1 } }
+      else if (base > 2300) { if (d.cover > mid.cover) mid = { cover: d.cover, base, top: base + depth(d, base), extinction: 0.008, broken: d.cover > 0.9 ? 0.1 : 1 } }
       // separate cloud, about where air off this ground would turn to cloud, is cumulus
       else if (d.cover < 0.6 && about.heaps.cover > 0.02 && Math.abs(base - heapBase) < 700) { if (d.cover > heaps.cover) heaps = { cover: d.cover, base, top: base + 450 + 1700 * smooth(50, 1500, cape), extinction: 0.034, broken: 1 } }
-      else if (d.cover > low.cover) low = { cover: d.cover, base: Math.max(60, base), top: Math.max(60, base) + mix(380, 1500, smooth(0.1, 1.5, r.showers ? 0 : rain)), extinction: 0.028, broken: d.cover > 0.9 ? 0.12 : 1 }
+      else if (d.cover > low.cover) low = { cover: d.cover, base: Math.max(60, base), top: Math.max(60, base) + depth(d, Math.max(60, base)), extinction: 0.028, broken: d.cover > 0.9 ? 0.12 : 1 }
     }
   }
   const clear = sight(rh, rain, kind)

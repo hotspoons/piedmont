@@ -81,13 +81,24 @@ export const SCHEMA = [
 
   /* ---- brand logos on the shop signs (bake/piedmont_bake/logos.py) ---- */
   {
+    key: 'logos.sources', group: 'logos', kind: 'enum', env: 'PIEDMONT_LOGO_SOURCES', def: 'website,commons,logo.dev',
+    options: ['website,commons,logo.dev', 'commons,website,logo.dev', 'website,commons', 'logo.dev', 'none'],
+    label: 'Where logos come from',
+    note: 'The first place that has a logo gives it. Brands’ own websites and Wikimedia Commons are free. logo.dev is paid for and needs a key.',
+  },
+  {
+    key: 'logos.sites', group: 'logos', kind: 'int', env: 'PIEDMONT_LOGO_SITES_MAX', def: '600',
+    label: 'Most brands to look for on the web per bake',
+    note: 'On their own websites and Commons, the most common first. An answer is kept for every map, so the next bake goes on from there.',
+  },
+  {
     key: 'logos.key', group: 'logos', kind: 'secret', env: 'LOGO_DEV_SECRET_KEY', def: '', file: '.logo-dev-key',
     label: 'logo.dev API key',
-    note: 'A secret key (sk_…) from logo.dev. Without one, bakes download no logos and signs keep their lettering. It stays on this server: it is never shown again.',
+    note: 'A secret key (sk_…) from logo.dev. Without one, nothing is asked of logo.dev. It stays on this server: it is never shown again.',
   },
   {
     key: 'logos.max', group: 'logos', kind: 'int', env: 'PIEDMONT_LOGO_MAX', def: '50',
-    label: 'Most logos to download per map',
+    label: 'Most logos to buy per map',
     note: 'New ones only, the most common brands first; what any map has downloaded before is free. A logo costs 3 to 5 logo.dev credits.',
   },
 

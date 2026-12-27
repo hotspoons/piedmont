@@ -301,6 +301,20 @@ float iceAt( vec3 p, float z, float dt ) {
 	return much * body * mix( 1.5, mix( 5.0 * smoothstep( 0.46, 0.74, thread ), 1.6, smoothstep( 350.0, 1300.0, dt ) ), uHighAt.z );
 }
 
+// Altocumulus from among it: heaps on one floor, the higher the more of it there is, or an even grey layer
+float midAt( vec3 p, float z, float dt ) {
+	float much = midDeck( p.xz );
+	if ( much < 0.003 ) return 0.0;
+	// an even one is no slab either: its floor and its top wander
+	vec2 wave = textureLod( tField, ( p.xz - uMidAt.xy ) / 34000.0 + 0.53, 0.0 ).gy - 0.5;
+	z = ( z - 0.12 * ( wave.x + 0.5 ) ) / ( 0.88 - 0.3 * ( wave.y + 0.5 ) );
+	float n = textureLod( tShape, vec3( p.x - uMidAt.x, p.y * 1.6, p.z - uMidAt.y ) / 1500.0, 0.0 ).r;
+	float top = mix( 1.0, 0.3 + 0.7 * smoothstep( 0.0, 0.7, much ), uMidAt.z ) - 0.3 * n * uMidAt.z;
+	float body = smoothstep( 0.0, 0.14, z + 0.06 * n ) * smoothstep( top, top * 0.6, z );
+	// (a long step sees the mean of the lumps, or it is grain)
+	return body * 1.5 * mix( much, smoothstep( 0.1, 0.5, much + 0.35 * ( 0.5 - n ) ) * ( 0.4 + 0.6 * much ), uMidAt.z * ( 1.0 - smoothstep( 500.0, 1500.0, dt ) ) );
+}
+
 // how far along the ray it is at this height, or -1
 float crossing( float y0, float up, float h2, float h ) {
 	float c = y0 - h, q = up * up - 4.0 * h2 * c;
@@ -322,7 +336,8 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, float dithe
 	at = from + len * 0.5;
 	vec2 p = uEye.xz + d.xz * at;
 	// near by it is no sheet: it is looked through in steps, further apart the further off
-	float close = ice ? 1.0 - smoothstep( 2500.0, 7000.0, from ) : 0.0;
+	// (looked up at one point from inside, a deck is the same all the way up and down: pillars, from the sky to the ground)
+	float close = ice ? 1.0 - smoothstep( 2500.0, 7000.0, from ) : 1.0 - smoothstep( 700.0, 2200.0, from );
 	vec4 among = vec4( 0.0 );
 	float where = 0.0;
 	if ( close > 0.0 ) {
@@ -331,7 +346,7 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, float dithe
 			float a = float( i ) / 20.0, b = float( i + 1 ) / 20.0, t1 = span * b * b, dt = t1 - span * a * a;
 			t = from + t1 - dt * ( 1.0 - dither );
 			vec3 q = vec3( uEye.x + d.x * t, y0 + d.y * t + h2 * t * t, uEye.z + d.z * t );
-			float z = ( q.y - k.x ) / ( k.y - k.x ), s = iceAt( q, z, dt ) * k.w;
+			float z = ( q.y - k.x ) / ( k.y - k.x ), s = ( ice ? iceAt( q, z, dt ) : midAt( q, z, dt ) ) * k.w;
 			if ( s <= 0.0 ) continue;
 			// the sun comes through what hangs above
 			vec4 e = exp( - ( 0.35 * s * dt + 0.8 * s * ( 1.0 - z ) * ( k.y - k.x ) / max( uLightDir.y, 0.15 ) ) * vec4( 1.0, 0.45, 0.2, 0.08 ) );
@@ -433,7 +448,9 @@ void main() {
 	if ( uStormAt.w > 0.5 && lowTop > 0.0 && y0 < lowTop ) { t2 = crossing( y0, d.y, h2, lowTop ); t2 = clamp( t2 < 0.0 ? t1 : t2, min( t0 + 3000.0, t1 ), t1 ); }
 	float grow = pow( ( t2 + 400.0 ) / ( t0 + 400.0 ), 1.0 / float( uSteps ) ) - 1.0;
 	float dither = fract( ign( gl_FragCoord.xy ) + uFrame * 0.61803399 );
-	float t = t0 + ( t0 + 400.0 ) * grow * dither;
+	// (over the whole of a stride through clear air, 1.8 below: over less, some depths are never looked at, and
+	// the rounded side of a cumulus comes out ruled with fine level lines)
+	float t = t0 + ( t0 + 400.0 ) * grow * 1.8 * dither;
 
 	float cosSun = dot( d, uLightDir );
 	// light turned once, and again and again inside the cloud: each time it goes deeper for the same loss

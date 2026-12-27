@@ -7,3 +7,4 @@ requests
 Pillow
 laspy[lazrs]
 boto3
+resvg-py
