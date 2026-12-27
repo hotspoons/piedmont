@@ -65,7 +65,8 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
   } else {
     s.lever = clamp(s.lever + c.fwd * 0.45 * dt, 0, 1)
     out.throttle = s.lever
-    out.brake = c.jump || (s.grounded && c.fwd < 0)
+    // the throttle all the way back and still held back is the brake: one trigger, less and less and then stop
+    out.brake = c.jump || (c.fwd < 0 && (s.grounded || s.lever <= 0))
     // the stick moves the path and letting go holds it; near level it finds level
     if (stick) s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb)
     else if (Math.abs(s.path) < 0.12) s.path *= Math.exp(-2 * dt)

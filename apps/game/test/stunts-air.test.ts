@@ -1,5 +1,7 @@
 // Rolls, loops, the rudder and the pedals: the hands of air.ts on the flight models, as a player holds them.
-import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ModePlayer } from '../src/game/modes/player'
 import { STILL, modeState, stepMode, wrap, type Around, type Intent, type ModeState } from '../src/game/modes/motion'
 import { modeRow, type ModeId } from '../src/game/modes/registry'
 import { axes, turned } from '../src/game/move/transport'
@@ -78,6 +80,48 @@ describe('stunts', () => {
     expect(a.yaw).toBeCloseTo(0.4, 4); expect(a.pitch).toBeCloseTo(0.2, 4); expect(a.roll).toBeCloseTo(-0.6, 4)
     expect(turned(0, 0, 0, 0, 0.5).roll).toBeCloseTo(0.5, 6)
     expect(turned(0, 0, 0, 0.5, 0).pitch).toBeCloseTo(0.5, 6)
+  })
+})
+
+describe('the view from behind, upside down', () => {
+  const g = globalThis as { addEventListener?: unknown }, had = g.addEventListener
+  beforeAll(() => { g.addEventListener = () => {} })
+  afterAll(() => { g.addEventListener = had })
+  for (const id of ['plane', 'jet'] as const) for (const [what, ask] of [['roll', { side: 1 }], ['roll left', { side: -1 }], ['loop', { nose: 1, fwd: 1 }]] as const) it(`${id}, ${what}: stays behind, the right way up, and never jumps`, () => {
+    const camera = new THREE.PerspectiveCamera(), orbit = { target: new THREE.Vector3() }
+    const p = new ModePlayer({ camera, orbit: orbit as never, canvas: { addEventListener() {} } as never, scene: new THREE.Scene(), physics: () => null, ground: () => ({ groundAt: () => 0, waterAt: () => null, insideBuilding: () => false }) as never })
+    p.enter(id, { at: { x: 0, y: 400, z: 0 }, yaw: 0, vel: { x: 0, y: 0, z: -SPEED[id] } })
+    p.state.at.y = 400
+    const from = new THREE.Vector3(), to = new THREE.Vector3(), up = new THREE.Vector3(), q = new THREE.Quaternion()
+    let inverted = false
+    for (let i = 0; i < 60 * 14; i++) {
+      const t = i / 60, held = t > 1 && t < 9
+      q.copy(camera.quaternion)
+      p.update(1 / 60, { ...STILL, ...(held ? { ...ask, stunt: t < 1.2 } : {}) })
+      camera.updateMatrixWorld()
+      inverted ||= axes(p.state.yaw, p.state.pitch, p.state.roll).up.y < -0.9
+      // a level horizon, and the craft before the lens
+      expect(up.set(0, 1, 0).applyQuaternion(camera.quaternion).y, `${t}`).toBeGreaterThan(0.6)
+      camera.getWorldDirection(to)
+      expect(from.copy(p.pos).sub(camera.position).normalize().dot(to), `${t}`).toBeGreaterThan(0.85)
+      expect(from.copy(p.pos).sub(camera.position).length(), `${t}`).toBeLessThan(modeRow(id).camera.back * 1.6)
+      if (i) expect(q.angleTo(camera.quaternion), `${t}`).toBeLessThan(0.3)
+    }
+    expect(inverted).toBe(true)
+  })
+})
+
+describe('the left trigger in the air', () => {
+  it('takes the throttle off, and is then the brake', () => {
+    for (const id of ['plane', 'jet'] as const) {
+      const held = start(id, SPEED[id] * 1.3, 900), off = start(id, SPEED[id] * 1.3, 900)
+      off.lever = 0
+      run(id, held, () => ({ fwd: -1 }), 6)
+      expect(held.lever, id).toBe(0)
+      held.vel = { x: 0, y: 0, z: -SPEED[id] * 1.3 }; held.pitch = off.pitch
+      run(id, held, () => ({ fwd: -1 }), 3); run(id, off, () => ({}), 3)
+      expect(Math.hypot(held.vel.x, held.vel.y, held.vel.z), id).toBeLessThan(Math.hypot(off.vel.x, off.vel.y, off.vel.z) - 1)
+    }
   })
 })
 

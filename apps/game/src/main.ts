@@ -2598,7 +2598,7 @@ function tickArm(dt: number): void {
   const seat = gunSeat()
   if (!seat) {
     if (armNow.seat) { powers.putBack(); mouseAim.on = mouseAim.fire = false }
-    armNow.seat = armNow.out = input.aiming = false
+    armNow.seat = armNow.out = false
     if (me) me.aiming = false
     armOut.drop()
     return
@@ -2612,7 +2612,7 @@ function tickArm(dt: number): void {
     out = false
     if (performance.now() - armNow.said > 6000) { armNow.said = performance.now(); toast('No gun to hand', 'info', 1200) }
   }
-  armNow.out = input.aiming = out
+  armNow.out = out
   if (me) me.aiming = out && seat === 'rider'
   if (!paused) armOut.step(dt, out)
 }
@@ -5838,7 +5838,9 @@ function frame() {
   if (people.crowd && !paused) {
     if (powers.armed && currentMode() && !menu.open && !finishView.open) {
       const foot = !!me?.held && me.row?.scheme === 'foot'
-      powers.hands({ cast: input.tapped('cast'), nextSpell: input.tapped('nextSpell'), nextWeapon: input.tapped('nextWeapon'), fire: foot && powers.trigger && (mouseFists.down || input.held('strike')) }, camera, field)
+      // the click that rolls a plane does not also change what is in the pilot's hand
+      const own = input.ownPad(me?.held ? me.row?.scheme : null, handsUp())
+      powers.hands({ cast: input.tapped('cast', own), nextSpell: input.tapped('nextSpell', own), nextWeapon: input.tapped('nextWeapon', own), fire: foot && powers.trigger && (mouseFists.down || input.held('strike')) }, camera, field)
     }
     const who = playerBody()
     people.step(real, who, camera.position, passing())

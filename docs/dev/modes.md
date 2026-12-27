@@ -123,7 +123,9 @@ scheme is a row there, a branch of `GameInput.intent`, and a group in `ui/bindin
   `PAD_VERSION`).
 
 **Rolls and loops**: `motion.stunts` on an air row, absent for what does not. `stunt()` in `modes/air.ts` flies them
-while `Intent.stunt` is held with the stick over, and brings it level the short way afterwards.
+once `Intent.stunt` comes with the stick over, until the stick is let go (the button need not be held), and then brings it
+level the short way. The throttle in the air is `Intent.fwd` alone and the pad's shoulders are `Intent.turn` alone:
+`padlayout.test.ts` goes through every flying mode for it.
 
 **Guns**: `guns` on a row gives an aircraft its muzzles, and `cone` how far they follow the view. A vehicle
 without any has the driver's own gun (`game/powers/armout.ts`, [powers](powers.md)). The seats it can be

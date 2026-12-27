@@ -146,16 +146,20 @@ and on a gamepad:
 | Left stick | walk | steer | tilt: forward, back, sideways | bank and pitch | bank and pitch |
 | Right stick | look | look round | look round | look round | look round |
 | LB / RB | – / run | gun: fire / hold out | turn left / right | rudder | rudder |
-| Triggers | | brake / throttle | down / up | throttle, to the floor for the afterburner | throttle |
+| Triggers | | brake / throttle | down / up | right: more throttle, to the floor for the afterburner; left: less, then the brake | right: beat faster; left: slow down |
 | A | jump | brake, hop | faster | air brake | air brake, beat upward |
 | X | strike, fire | headlights | fire (helicopter) | fire | |
 | B | | | lights | lights | lights |
 | Left stick click | | map | map | roll or loop (below) | |
 
-**Rolls and loops.** The plane and the jet turn right over. On a gamepad hold the left stick over to a side and
-hold the stick's click: it rolls for as long as you hold both. On the keyboard hold A or D and X. With the stick pulled back
-(R or ↓) and the click or X it loops. Let go anywhere and it comes level the short way round. Without the
-click the stick only banks, and the plane levels itself as before.
+**Rolls and loops.** The plane and the jet turn right over.
+
+- **Roll**, gamepad: hold the left stick hard over to a side and click it in. Keyboard: hold A or D (or ← / →) and tap X.
+- **Loop**, gamepad: pull the left stick right back and click it in. Keyboard: hold R or ↓ and tap X.
+
+Once begun it goes on, round and round, for as long as you hold the stick or the key over; the click or the X need not be held.
+Let go anywhere and it comes level the short way round. Loop with speed and height in hand. Without the click the stick
+only banks, however hard you turn, and the plane levels itself as before.
 
 **The view from behind** looks up as far as 45° and never goes under the road or the car. `CAM_UP_DEG` in the tuning
 panel changes it. The first person looks up freely.

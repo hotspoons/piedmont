@@ -150,8 +150,6 @@ export class GameInput {
   private swallowed = false
   /** the last thing touched was the pad: signs on screen name its buttons */
   onPad = false
-  /** the driver holds a gun out with this frame's shoulder buttons: they are not the throttle's */
-  aiming = false
   /**
    * Keys that were already down when the menu opened. W is the throttle and also "menu up", so
    * pausing with the pedal floored had the cursor jump to the bottom of the menu before the
@@ -359,9 +357,9 @@ export class GameInput {
     return !this.suppressGameplay && (this.keyDown(a) || this.padValue(a) > 0.5)
   }
 
-  /** the action went down this frame, key or pad */
-  tapped(a: Action): boolean {
-    return !this.suppressGameplay && (this.keyPressed(a) || this.padPressed(a))
+  /** the action went down this frame, key or pad; `but` are pad buttons spoken for */
+  tapped(a: Action, but?: ReadonlySet<string>): boolean {
+    return !this.suppressGameplay && (this.keyPressed(a) || this.padPressed(a, but))
   }
 
   /** a pad button bound to this action went down this frame (keyboard hotkeys arrive by event); `but` are spoken for */
@@ -427,9 +425,8 @@ export class GameInput {
     if (scheme === 'foot') out.fwd = clamp1(keys + stickY)
     else if (scheme === 'ground') {
       out.fwd = clamp1(keys + pedals)
-      // the trigger to the floor is all it has, so the shoulder button can hold a gun
-      if (this.aiming) out.boost = key('sprint') > 0
-      if (this.padValue('throttle') > 0.92) out.boost = true
+      // the trigger to the floor is all it has: the shoulder button holds a gun and is never a second throttle
+      out.boost = key('sprint') > 0 || this.padValue('throttle') > 0.92
     }
     else {
       const nose = axis('noseUp', 'noseDown')

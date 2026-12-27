@@ -39,8 +39,8 @@ export const ACTIONS: Action[] = [
   'pause', 'confirm',
 ]
 export const ACTION_LABELS: Record<Action, string> = {
-  throttle: 'Accelerate',
-  brake: 'Brake / reverse',
+  throttle: 'Accelerate; in a plane, more throttle',
+  brake: 'Brake / reverse; in a plane, less throttle, then the brake',
   steerLeft: 'Steer left',
   steerRight: 'Steer right',
   handbrake: 'Handbrake',
@@ -55,7 +55,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   fire: 'Driving: missile; with no weapons aboard, gun out of the window (hold)',
   gun: 'Driving: machine gun, or shoot out of the window (hold)',
   interface: 'Hide the interface',
-  sprint: 'Out of the car: run, open it up, afterburner',
+  sprint: 'On foot: run. On the keyboard also full throttle and the afterburner',
   jump: 'Out of the car: jump, brake, air brake',
   turnLeft: 'On foot: turn left',
   turnRight: 'On foot: turn right',

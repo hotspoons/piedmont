@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { DoorButton, HOLD_S, doorOrBlow, inFight } from '../src/game/move/doorbutton'
 import { GameInput, MENU_CONTROLS } from '../src/game/move/gameinput'
+import { MODES, modeRow, type ModeId } from '../src/game/modes/registry'
 import { DEFAULT_KEYS, DEFAULT_PAD, movePad } from '../src/game/session/gamesettings'
 
 const nav = globalThis.navigator as { getGamepads?: () => unknown[] }
@@ -111,6 +112,45 @@ describe('the pad by scheme', () => {
     // on foot X is a blow only while there is anybody to hit
     expect(inp.padHotkey('lights', inp.ownPad('foot', true))).toBe(false)
     expect(inp.padHotkey('lights', inp.ownPad('foot', false))).toBe(true)
+  })
+  it('has the throttle on the triggers alone and the shoulders on the turn alone, in everything that flies', () => {
+    for (const a of ['throttle', 'brake'] as const) for (const b of ['yawLeft', 'yawRight', 'gun', 'fire'] as const)
+      expect(DEFAULT_PAD[a].filter((k) => DEFAULT_PAD[b].includes(k)), `${a} ${b}`).toEqual([])
+    const flying = (Object.keys(MODES) as ModeId[]).filter((id) => modeRow(id).motion?.model === 'air')
+    for (const id of ['plane', 'jet', 'helicopter', 'ornithopter', 'ufo', 'omnicopter'] as const) expect(flying).toContain(id)
+    for (const id of flying) {
+      const scheme = modeRow(id).scheme, inp = make()
+      const read = (b: Record<number, number>) => { pad(); inp.poll(F); pad(b); inp.poll(F); return inp.intent(scheme) }
+      const still = read({})
+      // either shoulder, or both: a turn and nothing else
+      expect(read({ 4: 1 }), id).toEqual({ ...still, turn: -1 })
+      expect(read({ 5: 1 }), id).toEqual({ ...still, turn: 1 })
+      expect(read({ 4: 1, 5: 1 }), id).toEqual(still)
+      const more = read({ 7: 0.8 }), less = read({ 6: 0.8 }), what = scheme === 'rotor' ? 'lift' : 'fwd'
+      expect(more[what], id).toBeGreaterThan(0.5); expect(less[what], id).toBeLessThan(-0.5)
+      expect(more.turn, id).toBe(0); expect(less.turn, id).toBe(0)
+    }
+  })
+  it('has no second throttle on the shoulder of a motorcycle either, gun or no gun', () => {
+    const inp = make()
+    pad({ 5: 1 }); inp.poll(F)
+    expect(inp.intent('ground')).toMatchObject({ fwd: 0, boost: false })
+    expect(inp.intent('foot').boost).toBe(true)
+  })
+  it('does not change the weapon with the click that rolls', () => {
+    const inp = make()
+    pad(); inp.poll(F); pad({ 10: 1 }); inp.poll(F)
+    expect(inp.tapped('nextWeapon', inp.ownPad('wing', false))).toBe(false)
+    expect(inp.tapped('nextWeapon', inp.ownPad('foot', false))).toBe(true)
+  })
+  it('rolls and loops from the keyboard: A, D or an arrow with X, R or the down arrow with X', () => {
+    for (const [k, want] of [['KeyA', { side: -1 }], ['KeyD', { side: 1 }], ['ArrowLeft', { strafe: -1 }], ['ArrowRight', { strafe: 1 }], ['KeyR', { lift: 1 }], ['ArrowDown', { nose: 1 }]] as const) {
+      const inp = make()
+      inp.keyboard.press(k); inp.poll(F)
+      expect(inp.intent('wing'), k).toMatchObject({ ...want, stunt: false })
+      inp.keyboard.press('KeyX'); inp.poll(F)
+      expect(inp.intent('wing'), k).toMatchObject({ ...want, stunt: true, fwd: 0 })
+    }
   })
   it('makes the stick a helicopter’s cyclic, both ways', () => {
     const inp = make()
