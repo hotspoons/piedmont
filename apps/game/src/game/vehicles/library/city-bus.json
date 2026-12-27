@@ -35,7 +35,11 @@
   "paints": ["#2f6f8f"],
   "model": {
     "parts": [
-      { "shape": "block", "at": [0, 0.82, 0], "size": [11.9, 0.76, 2.55] },
+      { "//": "the skirt, in three pieces: the wheels stand between them", "shape": "block", "at": [0, 0.78, 0], "size": [4.5, 0.68, 2.55] },
+      { "shape": "block", "at": [4.8, 0.78, 0], "size": [2.3, 0.68, 2.55] },
+      { "shape": "block", "at": [-4.8, 0.78, 0], "size": [2.3, 0.68, 2.55] },
+      { "shape": "block", "at": [0, 1.16, 0], "size": [11.9, 0.1, 2.55] },
+      { "shape": "block", "at": [0, 0.8, 0], "size": [11.6, 0.5, 1.5], "colour": "#22262b" },
       { "shape": "block", "at": [0, 2.88, 0], "size": [11.9, 0.6, 2.5] },
       { "shape": "block", "at": [0, 1.9, 0], "size": [11.7, 1.4, 2.36], "colour": "#d8dcdf" },
       { "shape": "block", "at": [-4.95, 1.92, -1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
