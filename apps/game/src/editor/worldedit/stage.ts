@@ -12,6 +12,8 @@
 // THE CHECK IS THE SERVER'S, the same call an agent makes, so there is no second copy of the rules.
 // Its answer lands in its own slot: the form is not redrawn under the cursor for it.
 
+import { VEHICLES } from '../../game/vehicles/library'
+import { isBuild, openLibraryVehicles } from '../../game/vehicles/store'
 import { button, confirm, el, toast } from '../../ui/shell'
 import { badge, bodyOf, callout, emptyState, focusField, group, keepScroll, segmented, select, setFieldError, textArea, textField, toggle } from '../../ui/controls'
 import { icon } from '../../ui/icons'
@@ -106,6 +108,7 @@ export class StagePanel {
       assetsvc.builds<Build<unknown>>('traffic').catch(() => []),
       loadCatalog().then((c) => [...c.values()].map((a) => ({ id: a.id, name: a.name }))).catch(() => []),
     ])
+    await openLibraryVehicles()
     this.builds = builds
     this.vehicles = items
     this.programs = programs
@@ -385,7 +388,7 @@ export class StagePanel {
   private carGroup(d: Level): HTMLElement {
     const g = group('What you drive')
     const b = bodyOf(g)
-    const built = new Set(this.builds.map((v) => v.id))
+    const built = new Set(this.builds.map((v) => v.id)), types = VEHICLES.list().filter((v) => v.id !== 'drive' && !built.has(v.id) && !isBuild(v.id))
     b.append(select({
       label: 'Vehicle',
       value: d.player?.vehicle ?? '',
@@ -393,7 +396,9 @@ export class StagePanel {
       options: withPresent([
         { value: '', label: 'The usual car' },
         ...this.builds.map((v) => ({ value: v.id, label: v.name || v.id })),
-        ...this.vehicles.filter((v) => !built.has(v.id)).map((v) => ({ value: v.id, label: `${v.id} (model only)` })),
+        // the vehicle types of the game, of the library and of this world (game/vehicles)
+        ...types.map((v) => ({ value: v.id, label: v.def.name })),
+        ...this.vehicles.filter((v) => !built.has(v.id) && !VEHICLES.has(v.id)).map((v) => ({ value: v.id, label: `${v.id} (model only)` })),
       ], d.player?.vehicle),
       onChange: (v) => {
         if (!v) delete d.player
@@ -402,7 +407,7 @@ export class StagePanel {
         this.render()
       },
     }))
-    if (d.player?.vehicle) {
+    if (d.player?.vehicle && !types.some((v) => v.id === d.player!.vehicle)) {
       const id = d.player.vehicle
       if (!built.has(id) && !this.vehicles.find((v) => v.id === id)?.vehicle) {
         b.append(callout('This model has no handling of its own, so it drives like the usual car. Make a build of it under Assets, Vehicles.', 'info'))

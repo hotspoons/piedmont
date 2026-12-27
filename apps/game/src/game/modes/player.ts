@@ -4,6 +4,7 @@
 // it takes the player's intent, moves the state on through motion.ts, poses the figure and puts the
 // camera where the row says. main.ts asks it the same things it asks the car: where, which way and
 // how fast, which is what aims the world's streaming (`vel`).
+import { VEHICLES } from '../vehicles/registry'
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { upLimit } from '../move/chaselook'
@@ -42,6 +43,8 @@ export class ModePlayer {
   readonly pos = new THREE.Vector3()
   private readonly h: PlayerHost
   private readonly figures = new Map<string, Figure>()
+  /** what each of them was drawn from, to see when that has changed */
+  private readonly drawnFrom = new Map<string, unknown>()
   private figure: Figure | null = null
   /** the vehicle and what its hooks do to it */
   private ridden: Ridden | null = null
@@ -110,13 +113,28 @@ export class ModePlayer {
     const inside = (x: number, z: number) => this.h.ground()?.insideBuilding(x, z) ?? false
     this.state = left ? { ...left.state, look: { yaw: left.state.yaw, pitch: 0 } } : placeMode(row, from, this.around, inside)
     let f = this.figures.get(row.figure)
-    if (!f) { f = figureFor(id); f.root.name = `mode:${row.figure}`; this.figures.set(row.figure, f); this.h.scene.add(f.root) }
+    if (!f) { f = figureFor(id); f.root.name = `mode:${row.figure}`; this.figures.set(row.figure, f); this.drawnFrom.set(row.figure, VEHICLES.use(id).def); this.h.scene.add(f.root) }
     this.figure = f
     f.root.visible = true
     this.ridden = new Ridden(id, this.state, STILL, this.around)
     this.view = { yaw: 0, pitch: 0 }
     this.take()
     this.sync(0)
+  }
+
+  /** a definition has changed: what was drawn from the old one goes, and the player gets the new one where they are */
+  refresh(): void {
+    const mine = this.row?.figure
+    for (const [key, f] of [...this.figures]) {
+      const id = key.startsWith('def:') ? key.slice(4) : null
+      if (!id || this.drawnFrom.get(key) === VEHICLES.get(id)?.def) continue
+      if (key === mine && this.id && this.held) {
+        const s = this.state, at: From = { at: { ...s.at }, yaw: s.yaw, vel: { ...s.vel } }
+        this.figures.delete(key)
+        this.enter(this.id, at)
+        this.scrap(f)
+      } else if (key !== mine) { this.scrap(f); this.figures.delete(key) }
+    }
   }
 
   /** take hold again of what was left standing */

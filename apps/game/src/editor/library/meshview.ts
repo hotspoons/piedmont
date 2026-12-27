@@ -621,6 +621,14 @@ export class MeshView {
    * Centre it, sit it on the grid, frame it, and count it — the half of loading that is the same
    * whatever the file was.
    */
+  /** something already made, in place of a file */
+  show(root: THREE.Object3D): void {
+    this.clear()
+    this.say('')
+    void this.#place(root, 'gltf')
+    this.start()
+  }
+
   async #place(root: THREE.Object3D, format: 'gltf' | 'stl' | 'obj' | 'ply'): Promise<void> {
     if (this.disposed) return
     this.placed = root

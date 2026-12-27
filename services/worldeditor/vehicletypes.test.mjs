@@ -41,8 +41,7 @@ test('one is written, listed, read whole and deleted, in a world and in the libr
 test('a wrong one is refused in words, and nothing is written', async () => {
   const s = service()
   await assert.rejects(() => s.run('vehicle_type_save', { slug: 'here', def: { ...CART, movement: { top: 'fast' } } }), /movement\.top/)
-  // a word nobody knows is told and does no harm
-  assert.match((await s.run('vehicle_type_validate', { def: { ...CART, movement: { tpo: 9 } } })).warnings.join(), /tpo.*top/)
+  assert.match((await s.run('vehicle_type_validate', { def: { ...CART, movement: { tpo: 9 } } })).errors.join(), /tpo.*top/)
   await assert.rejects(() => s.run('vehicle_type_save', { def: { ...CART, extends: 'atw' } }), /atv/)
   assert.equal(s.docs.size + s.lib.size, 0)
   assert.equal((await s.run('vehicle_type_validate', { def: CART })).ok, true)

@@ -180,7 +180,7 @@ export async function drawGltf(v: Vehicle): Promise<Drawn> {
   return fitGltf(v.id, scene, d, seen)
 }
 export function fitGltf(id: string, scene: THREE.Object3D, d: WholeVehicle, names: { nodes: string[]; materials: string[] }): Drawn {
-  const m = d.model!, root = new THREE.Group(), turned = new THREE.Group(), moving = new Moving()
+  const m = d.model ?? {}, root = new THREE.Group(), turned = new THREE.Group(), moving = new Moving()
   turned.add(scene)
   turned.rotation.y = -((m.turn ?? 0) * Math.PI) / 180
   root.add(turned)

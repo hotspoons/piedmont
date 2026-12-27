@@ -32,8 +32,11 @@ export function carBody(v: Vehicle, paint = v.def.paints?.[0]): CarBody {
   if (loft) {
     // one of the street's bodies, stretched to the size this one says it has
     const { kind, spec } = carKind(LOFT[loft], 0), s = streetCarOf(kind, parseInt((paint ?? DEFAULT_PAINT).slice(1), 16), spec)
-    const object = s.object.clone(true), inner = object
-    inner.scale.set(l / (spec.halfL * 2), d.size.height / spec.roofY, w / (spec.halfW * 2))
+    const object = s.object.clone(true), x = l / (spec.halfL * 2), y = d.size.height / spec.roofY, z = w / (spec.halfW * 2)
+    // piece by piece: a wheel that is stretched is no longer round
+    const round = (doc.spec.wheelRadius ?? spec.wheelR * y) / spec.wheelR
+    for (const o of object.children) if (/:(front|rear)$/.test(o.name)) { o.scale.set(round, round, z); o.position.set(o.position.x * x, spec.wheelR * round, 0) } else o.scale.set(x, y, z)
+    object.userData.vehicle = v.id
     return { ...base, object, ownLamps: true, lamps }
   }
   const drawn = drawVehicle(v)

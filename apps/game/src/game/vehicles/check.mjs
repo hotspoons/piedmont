@@ -210,7 +210,11 @@ export function checkVehicle(def, ctx = {}) {
   if (out.errors.length) return out
   const r = resolveVehicle(def, ctx)
   if (r.error) out.errors.push(r.error)
-  else sense(r.def, out)
+  else {
+    // its numbers belong to a model it inherits, which is only known now
+    if (child && plain(def.movement) && def.movement.model === undefined) group(def.movement, movementFields(r.def.movement.model, ctx) ?? {}, 'movement', out, ctx, false)
+    if (!out.errors.length) sense(r.def, out)
+  }
   out.ok = !out.errors.length
   return out
 }

@@ -31,6 +31,9 @@ export async function openWorldVehicles(slug: string): Promise<string[]> {
 interface TypeBuild { id: string; name?: string; doc?: VehicleDef }
 interface CarBuild { id: string; name?: string; asset: string | null; doc?: VehicleDoc }
 let library: Promise<string[]> | null = null
+const fromBuilds = new Set<string>()
+/** is this a car of the library's Vehicles screen, whose model and handling a level loads by themselves? */
+export const isBuild = (id: string): boolean => fromBuilds.has(id) && VEHICLES.get(id)?.layer === 'library'
 /**
  * The library's: the vehicle types kept there, and the cars built there before there were types, brought in as if
  * they were. Once a page, unless `again`. Without a library there are none, and that is not a fault.
@@ -42,6 +45,8 @@ export function openLibraryVehicles(again = false): Promise<string[]> {
     VEHICLES.remove('library')
     const own = types.flatMap((t) => (t.doc ? [{ ...t.doc, id: t.id }] : [])), names = new Set([...own.map((t) => t.id), ...VEHICLES.list(true).filter((v) => v.layer === 'builtin').map((v) => v.id)])
     const built = cars.filter((c) => c.doc && /^[a-z][a-z0-9-]{0,47}$/.test(c.id) && !names.has(c.id)).map((c) => ({ ...defOfDoc(c.id, c.name || c.id, c.doc!, c.asset), tab: false }))
+    fromBuilds.clear()
+    for (const b of built) fromBuilds.add((b as VehicleDef).id)
     return faults(own.length || built.length ? VEHICLES.defineAll([...own, ...built], 'library') : [])
   })())
 }

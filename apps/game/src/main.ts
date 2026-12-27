@@ -69,7 +69,8 @@ import { Moorings, mooredKinds } from './game/modes/moorings'
 import { VEHICLES } from './game/vehicles/library'
 import { carBody, type CarBody } from './game/vehicles/cars'
 import { Ridden, hooksOf } from './game/vehicles/hooks'
-import { openLibraryVehicles, openWorldVehicles } from './game/vehicles/store'
+import { isBuild, openLibraryVehicles, openWorldVehicles } from './game/vehicles/store'
+import { openTryout } from './game/vehicles/tryout'
 import { Wake } from './game/modes/wake'
 import { neverMirrored } from './visuals/unmirrored'
 import { HoldSign, ModeName, RidePrompt } from './ui/modename'
@@ -1080,10 +1081,29 @@ function tickKerbed(p: { x: number; z: number }): void {
     kerbed.push({ spot, remove: () => { if (left.list.includes(s)) left.remove(s) } })
   }
 }
+/** a definition has come, gone or changed: what is being ridden follows, at the next look round */
+let vehiclesStale = false
+VEHICLES.onChange(() => { vehiclesStale = true })
+const madeFrom = new WeakMap<DrivableCar, unknown>()
+function freshVehicles(): void {
+  vehiclesStale = false
+  me?.refresh()
+  const car = drive.car, from = car && madeFrom.get(car)
+  if (!car || !from || from === VEHICLES.use(carId).def) return
+  const { x, y, z } = car.pos, yaw = car.yaw, was = drive.on, o = definedCar(carId, { x, z }, yaw)
+  if (!o) return
+  if (was) setDrive(false)
+  useCar(o)
+  const old = garage.find((g) => g.car === car)
+  if (old) dropCar(old)
+  ;(o.car as RapierCar).stand(x, y, z, yaw)
+  if (was) setDrive(true)
+}
 function tickPlaced(): void {
   const now = performance.now()
   if (!site || now - toPlaceAt < 500) return
   toPlaceAt = now
+  if (vehiclesStale) freshVehicles()
   toPlace ??= worldPoints.points.filter((p) => p.kind === 'vehicle' && isMode(p.vehicle ?? '') && !!modeRow(p.vehicle as ModeId).board)
   const p = playerPos()
   tickKerbed(p)
@@ -1701,6 +1721,7 @@ async function loadSite(slug: string) {
     // the vehicles this world and the library bring, before anything asks for one
     Promise.all([openWorldVehicles(slug), openLibraryVehicles()]).then((x) => x.flat()),
   ])
+  const tryout = openTryout()
   for (const line of vehicleFaults) { console.warn(`vehicles: ${line}`); devNote(`vehicle ${line}`) }
   worldPoints = pointsDoc
   const startPt = startOf(worldPoints, earlyLevel?.start)
@@ -1748,7 +1769,7 @@ async function loadSite(slug: string) {
     // `?phys=` first, then the player's own choice (Escape menu → Physics), then what the world
     // needs, then the world's PHYS_ENABLED knob (its tuning.json) — Rich, 2026-09-30: a world may
     // default physics on for the plain viewer, and the menu may overrule it
-    enabled: physParam != null ? Number(physParam) > 0 : settings.data.physics === 'on' ? true : settings.data.physics === 'off' ? false : stuntsNeedPhysics || trafficNeedsPhysics || undefined,
+    enabled: physParam != null ? Number(physParam) > 0 : settings.data.physics === 'on' ? true : settings.data.physics === 'off' ? false : stuntsNeedPhysics || trafficNeedsPhysics || (!!tryout && isCar(tryout)) || undefined,
   }).catch((e) => {
     console.warn('physics: not started —', e)
     return null
@@ -2214,6 +2235,7 @@ async function loadSite(slug: string) {
   // last of all, because a game keeps its own hours
   const wantGame = url.param('game')
   if (wantGame && !level) await openGame(wantGame)
+  if (tryout) setMode(tryout)
   void refreshStages()
 }
 
@@ -2299,7 +2321,7 @@ async function openLevel(id: string) {
   playerVehicle = null
   playerModel = null
   // a level may name any vehicle there is; it is given to the player at the start, below
-  const named = lvl.player?.vehicle && VEHICLES.has(lvl.player.vehicle) && VEHICLES.get(lvl.player.vehicle)!.layer !== 'library' ? lvl.player.vehicle : null
+  const named = lvl.player?.vehicle && VEHICLES.has(lvl.player.vehicle) && !isBuild(lvl.player.vehicle) ? lvl.player.vehicle : null
   if (lvl.player?.vehicle && !named) {
     /*
      * A BUILD FIRST, THEN A CATALOG ITEM. `player.vehicle` may name a vehicle build — a model plus
@@ -3995,6 +4017,7 @@ function definedCar(id: ModeId, at: { x: number; z: number }, yaw: number): OwnC
   // the vehicle's own handling: only the car the level gives the player goes by the level's
   const car = new RapierCar(physics.spawnCar({ x: at.x, z: at.z, yaw }, doc.profile.base, doc), surface, object, ownLamps)
   car.place(at.x, at.z, yaw)
+  madeFrom.set(car, v.def)
   if (lamps) car.lights.place(lamps)
   scene.add(car.mesh)
   bare.add(car)
