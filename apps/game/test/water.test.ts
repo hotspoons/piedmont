@@ -98,6 +98,8 @@ describe('still water on a round earth', () => {
     const sea = 12_600 ** 2 / 12_742_000
     const w = buildWater(null, (x, z) => -(x * x + z * z) / 12_742_000 + (x > 500 ? -0.8 : 1), undefined, true)
     expect(w.at(0, -12_600)).toBeNull()
+    const tide = buildWater(null, () => -0.06)
+    expect(tide.at(0, 0)?.y).toBeCloseTo(0.35)
     expect(w.at(600, -12_600)!.y).toBeCloseTo(-sea + 0.35, 1)
   })
 })

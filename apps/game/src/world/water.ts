@@ -416,7 +416,8 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   let seaFx = 0
   let seaFz = 0
   const seaVisible = (eye?: THREE.Vector3, fwd?: THREE.Vector3) => {
-    const line = T.WATER_LEVEL_M + SEA_DRAW_LIFT - 0.5
+    // a survey lays open water flat at about the tide it was flown at: the Severn at Annapolis is at -0.06 m
+    const line = T.WATER_LEVEL_M + SEA_DRAW_LIFT - 0.1
     if (!eye || T.WATER_SEA_CONE_M <= 0) {
       // no eye (the editor, the demo) or the cone switched off: the site-wide floor, as before
       const floor = lowestGround ? lowestGround() : sampledFloor
@@ -786,7 +787,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       if (w || !sea.visible) return w
       const g = groundAt(x, -y)
       const level = T.WATER_LEVEL_M + fall(x, y)
-      return g !== null && g < level - 0.1 ? { y: level + SEA_DRAW_LIFT, depth: 3 } : null
+      return g !== null && g < level + SEA_DRAW_LIFT - 0.1 ? { y: level + SEA_DRAW_LIFT, depth: 3 } : null
     },
     group,
     tick: advance,

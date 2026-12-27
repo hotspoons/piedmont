@@ -45,7 +45,7 @@ import { blendRows, comparePrecedence, gradeRules, LEVEL_LO, MEET_REACH_M, prece
 import { chunkStations } from './branchchunks'
 import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
-import { piersOf } from './bridgework'
+import { pierParts, piersOf } from './bridgework'
 import { Budget, sliceWatch, paced } from './budget'
 import { CELL_M, ROUND, StationGrid } from './stationgrid'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
@@ -3026,9 +3026,10 @@ if (uLodOn > 0.5) {
       if (!list || list.length < 2) return
       const up = new THREE.Vector3(0, 1, 0)
       const parts: THREE.BufferGeometry[] = []
-      const m4 = new THREE.Matrix4()
-      const place = (geo: THREE.BufferGeometry, x: number, y: number, z: number, ry: number) => {
+      const m4 = new THREE.Matrix4(), tilt = new THREE.Matrix4()
+      const place = (geo: THREE.BufferGeometry, x: number, y: number, z: number, ry: number, rx = 0) => {
         m4.makeRotationY(ry)
+        if (rx) m4.multiply(tilt.makeRotationX(rx))
         m4.setPosition(x, y, z)
         geo.applyMatrix4(m4)
         parts.push(geo)
@@ -3085,7 +3086,7 @@ if (uLodOn > 0.5) {
       // valley there is no other road to tell by, and those are decks as much as the rest.
       const known = (branchRaw[i].br.structures ?? []).filter((q) => q.kind === 'bridge')
       const baked = (s: number) => known.some((q) => s >= q.s_start - 3 && s <= q.s_end + 3)
-      type Seg = { dx: number; dz: number; seg: number; l: number; w: number; cx: number; cy: number; cz: number; sx: number; sz: number; ry: number; s: number; over: boolean; ok: boolean }
+      type Seg = { dx: number; dz: number; seg: number; l: number; w: number; cx: number; cy: number; cz: number; sx: number; sz: number; ry: number; rx: number; s: number; over: boolean; ok: boolean }
       const segs: Seg[] = []
       for (let k = 0; k + 1 < list.length; k++) {
         const A = list[k], B = list[k + 1]
@@ -3108,7 +3109,7 @@ if (uLodOn > 0.5) {
         const status = deckStatus(cx, cy, cz, w, half, dx / seg, dz / seg, seg / 2)
         segs.push({
           dx, dz, seg, l, w, cx, cy, cz,
-          sx: side.x, sz: side.z, ry: bridgeYaw(dir),
+          sx: side.x, sz: side.z, ry: bridgeYaw(dir), rx: -Math.asin(Math.max(-1, Math.min(1, dir.y))),
           s: A.s, over: status === 1, ok: status === 1 || (status === 0 && baked(A.s)),
         })
       }
@@ -3120,15 +3121,15 @@ if (uLodOn > 0.5) {
       }
       for (const s of segs) {
         if (!s?.ok) continue
-        const { l, w, cx, cy, cz, sx, sz, ry } = s
-        place(new THREE.BoxGeometry(2 * (w - 0.3), 0.5, l), cx, cy - 1.35, cz, ry)
+        const { l, w, cx, cy, cz, sx, sz, ry, rx } = s
+        place(new THREE.BoxGeometry(2 * (w - 0.3), 0.5, l), cx, cy - 1.35, cz, ry, rx)
         for (const sgn of [-1, 1]) {
-          place(new THREE.BoxGeometry(0.4, 1.0, l), cx + sx * sgn * w, cy + 0.5, cz + sz * sgn * w, ry)
-          place(new THREE.BoxGeometry(0.8, 1.6, l), cx + sx * sgn * (w - 0.3), cy - 0.9, cz + sz * sgn * (w - 0.3), ry)
+          place(new THREE.BoxGeometry(0.4, 1.0, l), cx + sx * sgn * w, cy + 0.5, cz + sz * sgn * w, ry, rx)
+          place(new THREE.BoxGeometry(0.8, 1.6, l), cx + sx * sgn * (w - 0.3), cy - 0.9, cz + sz * sgn * (w - 0.3), ry, rx)
         }
       }
       for (const p of piersOf(segs.filter((s) => s?.ok).map((s) => ({ ...s, dx: s.dx / s.seg, dz: s.dz / s.seg })), (x, z) => bareAt(x, -z))) {
-        place(new THREE.BoxGeometry(p.wide, p.top - p.foot, p.thick), p.x, (p.top + p.foot) / 2, p.z, bridgeYaw(new THREE.Vector3(p.dx, 0, p.dz)))
+        for (const q of pierParts(p)) place(new THREE.BoxGeometry(q.w, q.h, q.d), p.x - p.dz * q.across, q.y, p.z + p.dx * q.across, bridgeYaw(new THREE.Vector3(p.dx, 0, p.dz)))
       }
       if (!parts.length) return
       // ONE MESH. A long elevated run emits thousands of boxes; as separate meshes that is thousands

@@ -6,6 +6,17 @@
 export interface DeckPiece { cx: number; cy: number; cz: number; dx: number; dz: number; l: number; w: number; s: number; /** a road or a railway passes under it here */ over: boolean }
 export interface Pier { x: number; z: number; dx: number; dz: number; /** along the road, and across it */ thick: number; wide: number; foot: number; top: number }
 
+/** a box of a pier: where its middle is across the road and how high, and its size across, up and along */
+export interface PierPart { across: number; y: number; w: number; h: number; d: number }
+
+/** a pier as it is built: columns under a cross-beam, one column under a deck too narrow for two */
+export function pierParts(p: Pier): PierPart[] {
+  const cap = Math.min(1.7, (p.top - p.foot) * 0.3), n = p.wide < 6 ? 1 : Math.max(2, Math.round(p.wide / 7) + 1), col = Math.min(p.thick * 1.15, p.wide / n)
+  const reach = p.wide / 2 - col / 2 - 0.5, out: PierPart[] = [{ across: 0, y: p.top - cap / 2, w: p.wide, h: cap, d: p.thick }]
+  for (let k = 0; k < n; k++) out.push({ across: n === 1 ? 0 : -reach + (2 * reach * k) / (n - 1), y: (p.top - cap + p.foot) / 2, w: col, h: p.top - cap - p.foot, d: p.thick * 0.9 })
+  return out
+}
+
 /** how far under the road the slab ends, m */
 export const SOFFIT_M = 1.6
 /** a lower deck than this has its ends to stand on, m from soffit to earth */
