@@ -2,7 +2,10 @@
 import { describe, expect, it } from 'vitest'
 import { STYLE } from '../src/world/buildingstyle'
 import * as THREE from 'three'
-import { LogoQuads, logoFinder, logoSize, type LogoDoc } from '../src/world/logosigns'
+import { creditsFor } from '../src/world/attribution'
+import { logoAbout, logoRows } from '../src/editor/worldedit/logospanel'
+import type { Manifest } from '../src/world/site'
+import { LogoQuads, logoCredits, logoFinder, logoSize, type LogoDoc } from '../src/world/logosigns'
 import { planSigns, signText, type SignBuilding } from '../src/world/shopsigns'
 
 const block: SignBuilding = { ring: [[0, 0], [30, 0], [30, 20], [0, 20]], ground: 5, height: 20, style: STYLE.masonry, tags: { building: 'yes' } }
@@ -101,5 +104,25 @@ describe('logos', () => {
     expect([g.attributes.uv.getX(0), g.attributes.uv.getY(0)]).toEqual([Math.fround(0.05), Math.fround(0.6)])
     expect([g.attributes.uv.getX(2), g.attributes.uv.getY(2)]).toEqual([Math.fround(0.45), Math.fround(0.8)])
     expect(g.attributes.normal.getZ(0)).toBe(1)
+  })
+})
+
+describe('where logos came from', () => {
+  const l = (id: string, more = {}) => ({ id, at: [0, 0, 9, 9] as [number, number, number, number], box: false, light: true, dark: false, back: [0, 0, 0] as [number, number, number], ...more })
+  const said = (logos: ReturnType<typeof l>[]) => creditsFor({ logos: logoCredits({ logos }) } as unknown as Manifest).map((c) => `${c.label}${c.licence ? ` · ${c.licence}` : ''}${c.required ? ' !' : ''}`)
+  it('credits the sources a map used, and names the author where a licence asks for it', () => {
+    expect(said([l('a.com')])).toEqual([expect.stringMatching(/Logo\.dev/)])
+    const page = 'https://commons.wikimedia.org/wiki/File:B.svg'
+    const got = said([l('a.com', { from: 'website' }), l('b.com', { name: 'Bee', from: 'commons', page, licence: 'CC BY-SA 4.0', author: 'Ann' }), l('c.com', { from: 'commons', page, licence: 'Public domain' })])
+    expect(got).toEqual([expect.stringMatching(/websites and Wikimedia Commons/), 'Bee logo: Ann · CC BY-SA 4.0 !'])
+  })
+  it('never links to what is not a web address', () => {
+    expect(logoCredits({ logos: [l('b.com', { from: 'commons', page: 'javascript:alert(1)' })] }).commons[0].page).toBe('https://commons.wikimedia.org/')
+  })
+  it('lists the most common brand first, and one that is switched off still', () => {
+    const b = (id: string, signs: number) => ({ id, name: id, from: 'website' as const, page: null, licence: null, author: null, signs })
+    expect(logoRows({ sheet: null, brands: [b('a.com', 1), b('b.com', 5)], choices: { 'z.com': { off: true } } }).map((r) => r.id)).toEqual(['b.com', 'a.com', 'z.com'])
+    expect(logoAbout(b('a.com', 1))).toBe('1 shop, from its own website')
+    expect(logoAbout(b('a.com', 3), { off: true })).toBe('3 shops, switched off')
   })
 })
