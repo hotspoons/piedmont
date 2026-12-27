@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { guessClimate, monthly, monthlyBearing, readClimate, type Climate } from '../src/weather/climate'
-import { PRESETS } from '../src/weather/presets'
-import { condensationHeight, humidity, lift, overcast, rainKind, rainUnder, sight, tropopause } from '../src/weather/relations'
+import { PRESETS, preset } from '../src/weather/presets'
+import { condensationHeight, humidity, lift, overcast, rainKind, rainUnder, shutOff, sight, tropopause } from '../src/weather/relations'
 import { Simulated } from '../src/weather/simulated'
 import { cloudNames, mixAir, windAt } from '../src/weather/state'
 import { WeatherSystem, WEATHERS } from '../src/weather/system'
@@ -126,6 +126,17 @@ describe('the simulation', () => {
       most = Math.max(most, ...was.map((c) => c.top))
     }
     expect(most).toBeGreaterThan(5000)
+  })
+})
+
+describe('the sky behind the clouds', () => {
+  it('has no bright edge on a shut day, and all of itself on a clear one', () => {
+    for (const k of ['overcast', 'storm', 'rain', 'snow'] as const) expect(shutOff(overcast(PRESETS[k], preset(k).cells(0)), 0), k).toBeGreaterThan(0.97)
+    for (const up of [0, 5, 90]) expect(shutOff(overcast(PRESETS.clear), up)).toBe(0)
+    // on a day of broken cloud it closes toward the rim, and never opens
+    let last = 1
+    for (let up = 0; up <= 90; up += 3) { const s = shutOff(0.56, up); expect(s).toBeLessThanOrEqual(last); last = s }
+    expect(shutOff(0.56, 0)).toBeGreaterThan(2 * shutOff(0.56, 90))
   })
 })
 

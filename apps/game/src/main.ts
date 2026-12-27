@@ -10,7 +10,8 @@ import { LightningShow } from './visuals/lightning'
 import { tickBreeze } from './visuals/breeze'
 import { loadClimate } from './world/climate'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
-import { computeSky, luminance, type SkyModel } from './visuals/atmosphere'
+import { computeSky, luminance, SKY_H, SKY_W, type SkyModel } from './visuals/atmosphere'
+import { shutOff } from './weather/relations'
 import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
@@ -4540,12 +4541,16 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   const cloudy = [tint.r, tint.g, tint.b].map((c) => (c / tl) * grey)
   const mix = (a: number, b: number, t: number) => a + (b - a) * t
   // where the clouds are drawn over it, the sky in their gaps is still blue; only a shut one is grey
-  const veiled = clouds.on ? overcast ** 2.5 : overcast
+  // (and the rim of the sky shuts first: `shutOff`)
+  const veil = (up: number) => (clouds.on ? shutOff(overcast, up) : overcast)
+  const veiled = veil(90), rim = veil(0)
   const table = new Float32Array(m.table.length)
+  let shut = 0
   for (let i = 0; i < table.length; i += 3) {
-    let r = mix(m.table[i] * gain[0], cloudy[0], veiled)
-    let g = mix(m.table[i + 1] * gain[1], cloudy[1], veiled)
-    let b = mix(m.table[i + 2] * gain[2], cloudy[2], veiled)
+    if (i % (SKY_W * 3) === 0) shut = veil((i / (SKY_W * 3) / (SKY_H - 1)) ** 2 * 90)
+    let r = mix(m.table[i] * gain[0], cloudy[0], shut)
+    let g = mix(m.table[i + 1] * gain[1], cloudy[1], shut)
+    let b = mix(m.table[i + 2] * gain[2], cloudy[2], shut)
     if (T.SKY_DAY_SAT !== 1 || T.SKY_DAY_VAL !== 1) {
       const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
       r = Math.max(0, l + (r - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
@@ -4574,7 +4579,7 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   // it: a cloud sees the whole of the sky, which is blue then, and its shaded side is blue-grey, not brown
   const dome = rgb(m.zenith, 1).lerp(rgb(m.horizonAway, 1), 0.45), whole = rgb(m.sky, Math.PI)
   dome.lerp(whole.multiplyScalar(luminance([dome.r, dome.g, dome.b]) / Math.max(1e-5, luminance([whole.r, whole.g, whole.b]))), low)
-  return { table, sunE, sunTop, skyE, dome, ground, zenith: rgb(m.zenith, 1), horizonSun: rgb(m.horizonSun, 1), horizonAway: rgb(m.horizonAway, 1) }
+  return { table, sunE, sunTop, skyE, dome, ground, zenith: rgb(m.zenith, 1), horizonSun: rgb(m.horizonSun, 1, rim), horizonAway: rgb(m.horizonAway, 1, rim) }
 }
 
 /** do the clouds shade the ground themselves? Without a sun shadow the lamp is dimmed for all of it, as before */

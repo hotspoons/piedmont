@@ -72,6 +72,16 @@ export function rainUnder(cells: Cell[], x: number, z: number): number {
 }
 
 /**
+ * How much of the clear sky is shut off on a day so grey, looking `up` degrees over the horizon. Straight up there
+ * is a gap here and there; along the horizon one looks under miles of cloud, and through every gap at the side of
+ * the next. So the rim closes first, and a shut day has no bright edge.
+ */
+export function shutOff(grey: number, up: number): number {
+  const over = grey ** 2.5
+  return over + (Math.max(over, smooth(0.25, 0.85, grey)) - over) * Math.exp(-Math.max(0, up) / 9)
+}
+
+/**
  * How much of a grey day it is, 0 to 1: the share of the sky's own light that comes through cloud. A third of
  * the sky in heaps is a fine day; it is the sheets that shut it.
  */
