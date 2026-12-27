@@ -2,7 +2,7 @@
 // and nothing is lost round it, that every building gets a door somebody can use, and that what is
 // solid leaves the doorway free.
 import { describe, expect, it } from 'vitest'
-import { carve, type CutBox, type Tri } from '../src/world/interiors/cut'
+import { carve, sew, type CutBox, type Tri } from '../src/world/interiors/cut'
 import { planDoors, type Stood } from '../src/world/interiors/doorplan'
 import { doorBox, floorAt, planInterior, shellOf, solidsOf, type Solid } from '../src/world/interiors/rooms'
 import { wants, type Visitor } from '../src/world/interiors/interiors'
@@ -47,6 +47,17 @@ describe('cutting a doorway', () => {
     const { rest, taken } = carve(wall, [{ ...box, x: -3 }, { ...box, x: 3 }])
     expect(taken.map(area).map((a) => +a.toFixed(4))).toEqual([2, 2])
     expect(area(rest)).toBeCloseTo(26, 5)
+  })
+  it('leaves no corner halfway along another edge, which light would come through', () => {
+    const stray = (l: Tri[]) => l.flat().filter((p) => l.some((t) => t.some((a, i) => {
+      const b = t[(i + 1) % 3], u = [0, 1, 2].map((k) => b[k] - a[k]), d = [0, 1, 2].map((k) => p[k] - a[k]), l2 = u[0] ** 2 + u[1] ** 2 + u[2] ** 2, s = (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / l2
+      return s > 1e-3 && s < 1 - 1e-3 && Math.hypot(...d.map((q, k) => q - u[k] * s)) < 1e-4
+    }))).length
+    const { rest } = carve(wall, [{ ...box, x: -3 }, { ...box, x: 3 }]), sewn = sew(rest)
+    expect(stray(rest)).toBeGreaterThan(0)
+    expect(stray(sewn)).toBe(0)
+    expect(area(sewn)).toBeCloseTo(area(rest), 6)
+    for (const t of sewn) for (const v of t) expect(v[3]).toBeCloseTo(v[0], 6)
   })
   it('leaves a wall alone that it does not touch', () => expect(carve(wall, [{ ...box, z: 5 }]).rest).toHaveLength(2))
   it('keeps the way a triangle faces', () => {

@@ -18,7 +18,7 @@ import { noSnow } from '../../visuals/settled'
 import { windowUniforms } from '../../visuals/windows'
 import type { Lamp } from '../../visuals/lightgrid'
 import { reflectance } from '../massing'
-import { carve, reaches, type CutBox, type Tri, type Vert } from './cut'
+import { carve, sew, reaches, type CutBox, type Tri, type Vert } from './cut'
 import type { Door, GroundAt, Stood } from './doorplan'
 import { furnish, type Thing } from './furnish'
 import { partsOf } from './things'
@@ -461,6 +461,10 @@ export class Interiors {
       for (const { name, size } of layout) { const a = g.getAttribute(name).array; for (let k = 0; k < size; k++) v.push(a[i * size + k]) }
       return v
     }
+    /** the edges of what is cut, by where they are: whoever shares one is sewn to it */
+    const edges = new Set<string>(), beside: number[] = []
+    const edge = (i: number, j: number) => { const k = (n: number) => `${Math.round(px(n, 0) * 1e3)},${Math.round(px(n, 1) * 1e3)},${Math.round(px(n, 2) * 1e3)}`, p = k(i), q = k(j); return p < q ? `${p}|${q}` : `${q}|${p}` }
+    const take = (t: number) => { const [a, b, c] = [ix[t], ix[t + 1], ix[t + 2]]; at.push(t); was.push(a, b, c); tris.push([vert(a), vert(b), vert(c)]) }
     for (let t = 0; t < ix.length; t += 3) {
       const a = ix[t], b = ix[t + 1], c = ix[t + 2], ax = pos[a * 3], bx = pos[b * 3], cx = pos[c * 3]
       if ((ax < x0 && bx < x0 && cx < x0) || (ax > x1 && bx > x1 && cx > x1)) continue
@@ -470,13 +474,15 @@ export class Interiors {
       if (!walls && !(pane && (pane[a * 4 + 3] === 3 || pane[a * 4 + 3] === 4))) continue
       // of the massing, only the wall it is in: not the walk in front of it, nor a neighbour's roof
       const hit = boxes.some((q) => (!walls || !norm || Math.abs(norm[a * 3] * q.nx + norm[a * 3 + 2] * q.nz) > 0.9) && reaches(q, px, a, b, c))
-      if (!hit) continue
-      at.push(t); was.push(a, b, c)
-      tris.push([vert(a), vert(b), vert(c)])
+      if (!hit) { if (walls) beside.push(t); continue }
+      take(t)
+      if (walls) edges.add(edge(a, b)).add(edge(b, c)).add(edge(c, a))
     }
+    for (const t of beside) if (edges.has(edge(ix[t], ix[t + 1])) || edges.has(edge(ix[t + 1], ix[t + 2])) || edges.has(edge(ix[t + 2], ix[t]))) take(t)
     for (const t of at) { ix[t] = ix[t + 1] = ix[t + 2] = 0; index.addUpdateRange(t, 3) }
     if (at.length) { index.needsUpdate = true; cuts.push({ index, at, was }) }
-    return { src, layout, ...carve(tris, boxes) }
+    const { rest, taken } = carve(tris, boxes)
+    return { src, layout, rest: walls ? sew(rest) : rest, taken }
   }
 
   /** the leaf, or its halves or sections: the front of it is what was cut out, over a plain slab */

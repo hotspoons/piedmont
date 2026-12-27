@@ -72,6 +72,32 @@ export function carve(tris: readonly Tri[], boxes: readonly CutBox[]): { rest: T
   return { rest, taken }
 }
 
+/**
+ * A corner halfway along a neighbour's edge leaves a crack that the light comes through in specks. Wherever one of
+ * these triangles has a corner on the edge of another, that other gets a corner there too, at the very same place.
+ */
+export function sew(tris: readonly Tri[]): Tri[] {
+  const points = new Map<string, Vert>()
+  for (const t of tris) for (const v of t) points.set(`${Math.round(v[0] * 1e4)},${Math.round(v[1] * 1e4)},${Math.round(v[2] * 1e4)}`, v)
+  const all = [...points.values()], out: Tri[] = [], todo = [...tris]
+  next: for (let t = todo.pop(); t; t = todo.pop()) {
+    for (let i = 0; i < 3; i++) {
+      const a = t[i], b = t[(i + 1) % 3], c = t[(i + 2) % 3], ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], l2 = ux * ux + uy * uy + uz * uz
+      const near = 1e-3 / Math.sqrt(l2 || 1)
+      for (const p of all) {
+        const dx = p[0] - a[0], dy = p[1] - a[1], dz = p[2] - a[2], s = (dx * ux + dy * uy + dz * uz) / l2
+        if (!(s > near && s < 1 - near) || Math.hypot(dx - ux * s, dy - uy * s, dz - uz * s) > 3e-4) continue
+        const m = mix(a, b, s)
+        m[0] = p[0]; m[1] = p[1]; m[2] = p[2]
+        todo.push([a, m, c], [m, b, c])
+        continue next
+      }
+    }
+    out.push(t)
+  }
+  return out
+}
+
 /** does a triangle reach into the box at all: a quick no for the thousands that are nowhere near */
 export function reaches(b: CutBox, px: (i: number, k: number) => number, i0: number, i1: number, i2: number): boolean {
   for (const [nx, ny, nz, d] of sides(b)) {
