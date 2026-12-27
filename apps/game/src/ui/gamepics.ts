@@ -6,8 +6,8 @@ import { GAME_ICONS, type GameIconName } from './gameicons'
 
 const has = (n: string): n is GameIconName => n in GAME_ICONS
 
-const MODES: Record<string, GameIconName> = { hawk: 'm-bird', 'walk-third': 'm-walk', boat: 'm-motorboat', speedboat: 'm-motorboat', sailboat: 'm-sail', kayak: 'm-canoe', rowboat: 'm-canoe', fly: 'm-camera' }
-const SCHEMES: Record<string, GameIconName> = { car: 'm-car', ground: 'm-scooter', foot: 'm-walk', rotor: 'm-helicopter', wing: 'm-plane', flap: 'm-bird' }
+const MODES: Record<string, GameIconName> = { hawk: 'm-bird', jetski: 'm-motorboat', 'walk-third': 'm-walk', boat: 'm-motorboat', speedboat: 'm-motorboat', sailboat: 'm-sail', kayak: 'm-canoe', rowboat: 'm-canoe', fly: 'm-camera' }
+const SCHEMES: Record<string, GameIconName> = { car: 'm-car', ground: 'm-scooter', foot: 'm-walk', rotor: 'm-helicopter', wing: 'm-plane', flap: 'm-bird', boat: 'm-motorboat' }
 /** a way of getting about: by its id, the figure it is drawn as, or how it is steered */
 export function modeIcon(id: string | null, o: { figure?: string; scheme?: string } = {}): GameIconName {
   for (const k of [id ?? 'fly', o.figure ?? '']) {

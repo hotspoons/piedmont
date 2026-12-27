@@ -15,6 +15,7 @@ describe('the pictures of the game', () => {
     for (const w of WEAPON_PRESETS) expect(GAME_ICONS).toHaveProperty(weaponIcon(w.id, w.doc.kind))
     expect(modeIcon('drive', MODES.drive)).toBe('m-car')
     expect(modeIcon('bird', MODES.bird)).toBe('m-bird')
+    expect(modeIcon('jetski', MODES.jetski)).toBe('m-motorboat')
   })
   it('one nobody has heard of goes by its kind', () => {
     expect(modeIcon('speedboat')).toBe('m-motorboat')

@@ -12,6 +12,8 @@ const CELL = 110, STEP = 10
 export const NEAR = 420, FAR = 620
 /** m from the water's edge to a road, at most */
 const ROAD = 75
+/** m of water there has to be off the bank, straight out or slanting along it: a creek has it and a pond in a park has not */
+const OPEN = 60
 /** ms before a square with nothing in it is asked again: its water may not have been loaded */
 const AGAIN = 15_000
 
@@ -61,6 +63,8 @@ export function berths(i: number, j: number, s: Pick<Shore, 'wet' | 'road' | 'de
       // out from the bank, and lying along it
       const bx = ex + (wx / l) * 2.6, bz = ez + (wz / l) * 2.6
       if (s.decked?.(bx, bz)) continue
+      const out0 = Math.atan2(wz, wx), open = [0, -1.05, 1.05].some((t) => { for (let m = 12; m <= OPEN; m += 12) if (!s.wet(bx + Math.cos(out0 + t) * m, bz + Math.sin(out0 + t) * m)) return false; return true })
+      if (!open) continue
       out.push({ x: bx, z: bz, yaw: Math.atan2(wx, -wz) + Math.PI / 2 })
     }
   }
