@@ -4,7 +4,9 @@
 use crate::jsmath::{atan2, cos, pow, sign, sin, Rng};
 use crate::net::{Light, Move, Network, Turn};
 
+/// What a script sees of it is listed in bind.rs. `repr(C)`, so that each field has a place a script can be told.
 #[derive(Clone, Debug)]
+#[repr(C)]
 pub struct Car {
     pub road: usize, pub dir: usize, pub lane: i32,
     pub s: f64, pub v: f64, pub half: f64,
@@ -18,6 +20,8 @@ pub struct Car {
     pub out: bool, pub held: bool,
     pub gap: f64, pub leader: i32,
     pub x: f64, pub y: f64, pub yaw: f64,
+    /// how fast it goes for what is allowed, 1 for the driver's own habit; and what sort of driver (traffic.rs)
+    pub pace: f64, pub kind: u32,
 }
 #[derive(Clone, Copy, Debug)]
 struct Seen { c: usize, s: f64 }
@@ -56,6 +60,8 @@ pub struct Drivers {
     /// who is in each junction; after them the turning places at the roads' ends
     boxes: Vec<Vec<usize>>, full: Vec<usize>,
     met: Vec<(f64, f64, f64)>,
+    /// who was driven in this step, and what each decided, m/s²
+    pub live: Vec<u32>, pub acc: Vec<f64>,
 }
 fn key(road: usize, dir: usize, lane: i32) -> usize { (road * 2 + dir) * LANES + lane as usize }
 
@@ -63,7 +69,7 @@ impl Drivers {
     pub fn new(net: Network, rand: Rng) -> Self {
         Drivers {
             lanes: vec![vec![]; net.roads.len() * 2 * LANES], used: vec![], boxes: vec![vec![]; net.nodes.len() + net.roads.len() * 2], full: vec![],
-            parked: vec![vec![]; net.roads.len()], cars: vec![], now: 0.0, clock: None, met: vec![], net, rand,
+            parked: vec![vec![]; net.roads.len()], cars: vec![], now: 0.0, clock: None, met: vec![], live: vec![], acc: vec![], net, rand,
         }
     }
     pub fn add(&mut self, half: f64, obeys: bool) -> usize {
@@ -71,7 +77,7 @@ impl Drivers {
         let (keen, a, b, t, s0) = (0.86 + r.next() * 0.3, 1.5 + r.next() * 0.9, 2.4 + r.next() * 1.1, 1.0 + r.next() * 0.7, 1.7 + r.next() * 1.1);
         self.cars.push(Car {
             road: 0, dir: 0, lane: 0, s: 0.0, v: 0.0, half, off: 0.0, dodge: 0.0, lean: 0.0, give: None, waited: 0.0, beside: 0.0, next: None, mv: None, curve: None, cs: 0.0,
-            go: false, committed: false, stood: false, wait: 0.0, braking: false, signal: 0, keen, a, b, t, s0, obeys, out: true, held: false, gap: INF, leader: -1, x: 0.0, y: 0.0, yaw: 0.0,
+            go: false, committed: false, stood: false, wait: 0.0, braking: false, signal: 0, keen, a, b, t, s0, obeys, out: true, held: false, gap: INF, leader: -1, x: 0.0, y: 0.0, yaw: 0.0, pace: 1.0, kind: 0,
         });
         self.cars.len() - 1
     }
@@ -79,7 +85,7 @@ impl Drivers {
         let r = &self.net.roads[road];
         let c = &mut self.cars[i];
         c.road = road; c.dir = dir; c.lane = lane.min(r.lanes_each() - 1); c.s = s;
-        c.v = v.unwrap_or(r.limit * c.keen * 0.8);
+        c.v = v.unwrap_or(r.limit * c.keen * 0.8 * c.pace);
         c.off = 0.0; c.dodge = 0.0; c.give = None; c.waited = 0.0; c.beside = 0.0; c.curve = None; c.cs = 0.0; c.out = false; c.wait = 0.0; c.held = false;
         self.cars[i].dodge = self.room(i);
         self.plan(i);
@@ -300,7 +306,7 @@ impl Drivers {
         for o in &self.lanes[key(c.road, 1 - c.dir, 0)] { if o.s < mine + 8.0 && self.cars[o.c].v + self.cars[o.c].a > 0.0 { to = to.min((mine - o.s).max(0.0)) } }
         to
     }
-    fn limit(&self, c: &Car) -> f64 { self.net.roads[c.road].limit * c.keen }
+    fn limit(&self, c: &Car) -> f64 { self.net.roads[c.road].limit * c.keen * c.pace }
 
     /// 0 has the right of way, 1 turns across it, 2 has a sign or a red to go by; -1 may not go at all
     fn rank(&self, i: usize, d: f64) -> i32 {
@@ -518,11 +524,40 @@ impl Drivers {
     }
 
     pub fn step(&mut self, dt: f64, o: &StepOpts) {
+        self.look(dt, o);
+        self.decide(dt, o);
+        self.apply(dt);
+    }
+    /// the first third of a step: who is where, and who is to be driven (`live`)
+    pub fn look(&mut self, dt: f64, o: &StepOpts) {
         self.now += dt;
         self.see();
-        let live: Vec<usize> = (0..self.cars.len()).filter(|&i| { let c = &self.cars[i]; !c.out && !c.held && o.in_range.is_none_or(|f| f(c.x, c.y)) }).collect();
-        let acc: Vec<f64> = live.iter().map(|&i| { self.change(i); self.think(i, dt, o) }).collect();
-        for (&i, &acc) in live.iter().zip(&acc) {
+        self.live.clear();
+        for (i, c) in self.cars.iter().enumerate() { if !c.out && !c.held && o.in_range.is_none_or(|f| f(c.x, c.y)) { self.live.push(i as u32) } }
+    }
+    /// the second: what each of them does (`acc`)
+    pub fn decide(&mut self, dt: f64, o: &StepOpts) {
+        self.acc.clear();
+        for k in 0..self.live.len() {
+            let i = self.live[k] as usize;
+            self.change(i);
+            let a = self.think(i, dt, o);
+            self.acc.push(a);
+        }
+    }
+    /// metres to whoever is ahead in its lane and how fast they go, and metres to its stop line and the light there
+    pub fn ahead_of(&self, i: usize) -> [f64; 4] {
+        let c = &self.cars[i];
+        let lead = if c.curve.is_some() { None } else { self.leader(key(c.road, c.dir, c.lane), c.s, i) };
+        let (gap, v) = lead.map_or((1e9, 0.0), |o| (o.s - self.cars[o.c].half - c.s - c.half, self.cars[o.c].v));
+        let line = if c.curve.is_some() { None } else { c.next };
+        let (line, light) = line.map_or((1e9, 0.0), |a| (self.net.arms[a].line - c.s - c.half, match self.net.light(a, self.clock.unwrap_or(self.now)) { Light::Green => 0.0, Light::Amber => 1.0, Light::Red => 2.0 }));
+        [gap, v, line, light]
+    }
+    /// the last: they do it
+    pub fn apply(&mut self, dt: f64) {
+        for k in 0..self.live.len() {
+            let (i, acc) = (self.live[k] as usize, self.acc[k]);
             let c = &mut self.cars[i];
             let a = c.a.min(acc).max(-B_MAX);
             let was = c.v;
