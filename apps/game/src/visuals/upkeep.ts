@@ -106,8 +106,7 @@ const VERT = /* glsl */ `
 	vRise = aRise;
 	#else
 	vec2 upUv = ( vFogWorld.xz - uUpBox.xy ) * uUpBox.z, upE = min( upUv, 1.0 - upUv );
-	// most vertices are past the map's edge, and in a tidy place none need it: a read apiece was a fifth of the frame
-	// in the software renderer
+	// most vertices are past the map's edge, and in a tidy place none need it
 	float upIn = uUpBox.w < 0.5 ? 0.0 : min( upE.x, upE.y );
 	vUpkeep = 0.5;
 	if ( upIn > 0.0 ) vUpkeep = mix( 0.5, texture2D( uUpMap, upUv ).a, smoothstep( 0.0, 0.08, upIn ) );
