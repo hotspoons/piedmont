@@ -16,7 +16,7 @@ import * as THREE from 'three'
 import { STAND_PACK } from './choose'
 import { injectLeafTranslucency } from '../visuals/leaves'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
-import { DITHER_GLSL, LOD_GLSL, noteShadowBox } from './lodmath'
+import { DITHER_GLSL, LOD_GLSL, noteShadowBox, PART_COVER_GLSL } from './lodmath'
 import { PALETTE_GLSL } from './palette'
 import { showsCards, plantGBuffer, plantUniforms, STAND_GLSL, STAND_LIGHT_GLSL, type PlantMaterials } from './plantmaterial'
 import type { Plant } from './treegen'
@@ -247,8 +247,10 @@ export class PlantImpostors {
           vec3 impNormal; float impSky; float impDepth; float impShade;
           ${PALETTE_GLSL}
           ${DITHER_GLSL}
+          ${PART_COVER_GLSL}
           ${SPLAT_MASK_PARS}
           ${VIEW_GLSL}
+          float impBare = 0.0;
           void impSample(float ring, float yaw, float w, vec2 q, float lod, inout vec4 m, inout vec4 a, inout vec3 n) {
             if (w < 0.004) return;
             float k = mod(yaw, ${YAWS.toFixed(1)});
@@ -308,7 +310,9 @@ export class PlantImpostors {
             // sixteen, and most pixels of a card are the empty ones that stop after the first
             vec2 pick = fract(plantDither(gl_FragCoord.yx + 17.0) + vec2(vImp.y, vImp.y * 7.31));
             float r1 = vView.y + step(pick.x, vView.z), y1 = y0 + step(pick.y, yf);
-            if (textureLod(uImpMain, cellUv(vImp.x, r1, mod(y1, ${YAWS.toFixed(1)}), vq), lod).a * (uImpMatch.w + 0.22 * min(lod, 5.0)) < 0.3) discard;
+            vec4 first = textureLod(uImpMain, cellUv(vImp.x, r1, mod(y1, ${YAWS.toFixed(1)}), vq), lod);
+            // little there and most of it leaf: nothing. Little there and wood: bare twigs
+            if (first.a * (uImpMatch.w + 0.22 * min(lod, 5.0)) < 0.3 && (first.a < 0.02 || first.b > 0.4 * first.a)) discard;
             impSample(r1, y1, 1.0, vq, lod, m, a, n);
           } else {
             impSample(vView.y, y0, (1.0 - yf) * (1.0 - vView.z), vq, lod, m, a, n);
@@ -320,7 +324,10 @@ export class PlantImpostors {
           // and a stem narrower than a texel must not fall under it, or a trunk comes and goes up its length
           float leafy = m.b / max(m.a, 1e-3);
           diffuseColor.a = clamp(m.a * mix(1.0 + 0.45 * min(lod, 4.0), uImpMatch.w + 0.22 * min(lod, 5.0), leafy), 0.0, 1.0);
-          if (diffuseColor.a < 0.3) discard;
+          // bare twigs have a share of the pixel and no threshold; a stem that fills its texels stays whole
+          impBare = 1.0 - step(0.4, leafy);
+          if (impBare > 0.5) diffuseColor.a = max(m.a, smoothstep(0.42, 0.62, m.a));
+          else if (diffuseColor.a < 0.3) discard;
           float inv = 1.0 / max(m.a, 1e-3);
           vec3 f = clamp(m.rgb * inv, 0.0, 1.0);
           a *= inv;
@@ -333,6 +340,11 @@ export class PlantImpostors {
           impShade = f.r;
           impDepth = (a.b * 2.0 - 1.0) * vImp.w * uShape[int(vImp.x + 0.5)].w;
         `)
+        .replace('#include <alphatest_fragment>', `
+          if (impBare > 0.5) { diffuseColor.a = partCover(diffuseColor.a, gl_FragCoord.xy); if (diffuseColor.a <= 0.0) discard; }
+          else {
+          #include <alphatest_fragment>
+          }`)
         .replace('#include <normal_fragment_begin>', 'vec3 normal = impNormal; vec3 nonPerturbedNormal = impNormal; float faceDirection = 1.0;')
         .replace('#include <normal_fragment_maps>', '')
         // the crown has depth for the cascades to shade: a leaf at the back is not at the quad

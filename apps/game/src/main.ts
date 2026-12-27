@@ -110,6 +110,7 @@ import { loadPresets, savePresets } from './game/session/presetstore'
 import { DATA_BASE, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
 import { LOOK, SEASONS, type Season } from './visuals/season'
 import { plantDay } from './flora/phenology'
+import { plantUniforms } from './flora/plantmaterial'
 import { STYLE, styled, isStyle, type Style } from './visuals/style'
 import { setRelief, relief, clampRelief, spineDatum, reliefManifest } from './visuals/relief'
 import { WorldClock, sunMoment, sunPosition, sunVector } from './visuals/sun'
@@ -1300,6 +1301,7 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   if (!target && wantBloom) target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType })
   if (!target && !mode) return // log depth and no post AA: nothing the chain can do
   if (target && antialias) target.samples = 4
+  plantUniforms.uPlantSamples.value = antialias ? 4 : 1
   const c = new EffectComposer(renderer, target)
   c.addPass(new RenderPass(scene, camera))
   // first: it reads the frame as the materials drew it, before anything is laid over it

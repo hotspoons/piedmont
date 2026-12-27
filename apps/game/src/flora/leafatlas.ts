@@ -14,7 +14,7 @@
 // cannot disagree about colour.
 import * as THREE from 'three'
 import { traceLeaf, type LeafShape } from './leafshapes'
-import { coverage, foliageMips } from './mips'
+import { bareMips, coverage, foliageMips } from './mips'
 
 export interface TwigSpec {
   kind: 'broad' | 'needles' | 'scales' | 'fan' | 'pinnate' | 'plant'
@@ -182,18 +182,18 @@ export function shoot(x: number, y: number, a: number, len: number, curl: number
   return out
 }
 
-/** One line of a bare twig, metres on its card; `rank` 0 the stem, 1 a side shoot, 2 every other one, 3 a spur. */
-interface Stroke { pts: [number, number][]; w: number; rank: number }
+/** one line of a bare twig, metres on its card */
+interface Stroke { pts: [number, number][]; w: number }
 
 /** What the leaves hid: the shoots, and the short spurs on them. */
 function bareTwig(C: number, shoots: { pts: [number, number][]; w: number }[], r: () => number): Stroke[] {
   const out: Stroke[] = []
   shoots.forEach((t, i) => {
-    out.push({ ...t, rank: i === 0 ? 0 : i % 2 ? 1 : 2 })
+    out.push(t)
     const n = t.pts.length - 1, spurs = i === 0 ? 5 : 4
     for (let k = 0; k < spurs; k++) {
       const j = Math.min(n - 1, 1 + Math.floor(((k + r()) / spurs) * (n - 1))), [x, y] = t.pts[j], dir = Math.atan2(t.pts[j + 1][0] - x, t.pts[j + 1][1] - y), sd = k % 2 ? 1 : -1
-      out.push({ pts: shoot(x, y, dir + sd * (0.55 + 0.4 * r()), C * (0.09 + 0.12 * r()), -sd * 0.4, r, 4), w: 0.0018, rank: 3 })
+      out.push({ pts: shoot(x, y, dir + sd * (0.55 + 0.4 * r()), C * (0.09 + 0.12 * r()), -sd * 0.4, r, 4), w: 0.0018 })
     }
   })
   return out
@@ -207,42 +207,31 @@ function stoutTwig(C: number, r: () => number): Stroke[] {
   return bareTwig(C, shoots, r)
 }
 
-/**
- * The bare twigs in the alpha of every level of the sheet, each level DRAWN AT ITS OWN SIZE. A line two pixels
- * wide does not survive being shrunk: scaled to keep its area it came out as dots, and a winter crown thirty
- * metres off was a scatter of specks about four thick limbs. A line is never thinner than a pixel here, and as
- * the level gets smaller the finest go first.
- */
-function drawBare(twigs: Stroke[][], card: number, chain: { data: Uint8Array; width: number }[]) {
-  const c = document.createElement('canvas')
-  for (const { data, width: size } of chain) {
-    const half = size / 2, px = half / card
-    c.width = c.height = Math.max(1, size)
-    const g = c.getContext('2d', { willReadFrequently: true })!
-    g.lineCap = g.lineJoin = 'round'
-    const upTo = half >= 200 ? 3 : half >= 40 ? 2 : half >= 14 ? 1 : 0
-    twigs.forEach((twig, k) => {
-      const x0 = (k % 2) * half, y0 = k < 2 ? half : 0, edge = Math.min(3, half * 0.05)
-      g.save()
-      g.beginPath()
-      g.rect(x0 + edge, y0 + edge, half - 2 * edge, half - edge)
-      g.clip()
-      for (const t of twig) {
-        if (t.rank > upTo) continue
-        const n = t.pts.length - 1
-        for (let i = 0; i < n; i++) {
-          g.lineWidth = Math.max(1.35, t.w * (1 - (0.55 * i) / n) * px)
-          g.beginPath()
-          g.moveTo(x0 + half / 2 + t.pts[i][0] * px, y0 + half - t.pts[i][1] * px)
-          g.lineTo(x0 + half / 2 + t.pts[i + 1][0] * px, y0 + half - t.pts[i + 1][1] * px)
-          g.stroke()
-        }
+/** The bare twigs, drawn once at full size into the aux alpha; `bareMips` makes the smaller ones. */
+function drawBare(twigs: Stroke[][], card: number, size: number): Uint8Array {
+  const c = document.createElement('canvas'), half = size / 2, px = half / card, edge = 3
+  c.width = c.height = size
+  const g = c.getContext('2d', { willReadFrequently: true })!
+  g.lineCap = g.lineJoin = 'round'
+  twigs.forEach((twig, k) => {
+    const x0 = (k % 2) * half, y0 = k < 2 ? half : 0
+    g.save()
+    g.beginPath()
+    g.rect(x0 + edge, y0 + edge, half - 2 * edge, half - edge)
+    g.clip()
+    for (const t of twig) {
+      const n = t.pts.length - 1
+      for (let i = 0; i < n; i++) {
+        g.lineWidth = Math.max(1.35, t.w * (1 - (0.55 * i) / n) * px)
+        g.beginPath()
+        g.moveTo(x0 + half / 2 + t.pts[i][0] * px, y0 + half - t.pts[i][1] * px)
+        g.lineTo(x0 + half / 2 + t.pts[i + 1][0] * px, y0 + half - t.pts[i + 1][1] * px)
+        g.stroke()
       }
-      g.restore()
-    })
-    const drawn = rows(g, size)
-    for (let i = 3; i < drawn.length; i += 4) data[i] = drawn[i]
-  }
+    }
+    g.restore()
+  })
+  return rows(g, size)
 }
 
 function broad(p: Painter, s: TwigSpec, rnd: () => number, bare?: Stroke[]) {
@@ -437,6 +426,6 @@ export function leafSheet(s: TwigSpec, size = 1024, seed = 1): LeafSheet {
     else s.paint?.[k]?.(p, rnd)
   }
   const { main, aux } = foliageMips(rows(p.main, size), rows(p.aux, size), size)
-  if (twigs) drawBare(twigs, s.card, aux)
+  if (twigs) bareMips(drawBare(twigs, s.card, size), aux)
   return { map: texture(main), aux: texture(aux), size, bare: !!twigs, cover: coverage(main[0].data, 128) }
 }
