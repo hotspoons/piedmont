@@ -1,0 +1,28 @@
+/* The sign-in page, and Settings, Account and Users. Every size and colour is a token (ui/tokens.css). */
+
+.login { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: var(--s4); box-sizing: border-box; background: var(--bg-0); color: var(--ink-1); font: var(--weight) var(--text-md)/var(--leading) var(--font-body); }
+.login main { width: min(360px, 100%); display: grid; gap: var(--s4); }
+.login-brand { margin: 0; text-align: center; color: var(--ink-2); font-size: var(--text-md); font-weight: var(--weight-medium); }
+.login-card { display: grid; gap: var(--s4); padding: var(--s5); background: var(--bg-1); border: 1px solid var(--line-1); border-radius: var(--r3); box-shadow: var(--shadow-2); }
+.login-title { margin: 0; font-size: var(--text-xl); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
+.login-text { margin: 0; color: var(--ink-2); }
+.login-code { padding: var(--s2) var(--s3); background: var(--bg-0); border-radius: var(--r1); font: var(--text-sm)/var(--leading) var(--font-mono); overflow-wrap: anywhere; }
+
+.account-form { display: grid; gap: var(--s3); justify-items: stretch; }
+.account-form > .btn { justify-self: start; }
+.account-out { align-self: flex-start; justify-self: start; }
+.login .account-form > .btn, .login .account-others > .btn { justify-self: stretch; justify-content: center; height: var(--control-lg); }
+.login .account-form .input { height: var(--control-lg); }
+.account-ways, .account-others { display: grid; gap: var(--s3); }
+.account-or { text-align: center; color: var(--ink-3); font-size: var(--text-sm); }
+.dialog-body > .account-ways { padding: var(--s4); }
+.dialog-body > .account-once { margin: var(--s4); }
+.dialog-body > .callout:has(+ .account-ways), .dialog-body > .callout:has(+ .account-once) { margin: var(--s4) var(--s4) 0; }
+
+.account-list { display: grid; margin: var(--s3) 0; border-top: 1px solid var(--line-1); }
+.account-row { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--line-1); }
+.account-row .field { padding: 0; }
+.account-name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); }
+.account-name strong { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.account-seen { flex-basis: 100%; color: var(--ink-3); font-size: var(--text-xs); }
+.account-once { display: block; padding: var(--s3); text-align: center; background: var(--bg-0); border-radius: var(--r2); font: var(--weight-medium) var(--text-lg)/var(--leading) var(--font-mono); user-select: all; overflow-wrap: anywhere; }

@@ -50,6 +50,7 @@ export interface CloudLight {
 export interface SkyUniforms {
   uTable: THREE.IUniform
   uTableMix: THREE.IUniform
+  uDip: THREE.IUniform
   uZenith: THREE.IUniform
   uHorizon: THREE.IUniform
   uSunDir: THREE.IUniform
@@ -248,6 +249,7 @@ uniform vec3 uBounce;
 uniform float uAirKm;      // distance that takes 63 % of a cloud's own light
 uniform sampler2D uTable;
 uniform float uTableMix;
+uniform float uDip;
 uniform vec3 uZenith;
 uniform vec3 uHorizon;
 uniform vec3 uSunDir;
@@ -258,7 +260,7 @@ vec3 skyAt( vec3 d ) {
 	float up = clamp( d.y, 0.0, 1.0 );
 	vec3 painted = mix( uHorizon, uZenith, sqrt( up ) );
 	vec2 a = normalize( d.xz + vec2( 1e-6, 0.0 ) ), s = normalize( uSunDir.xz + vec2( 1e-6, 0.0 ) );
-	vec2 at = vec2( acos( clamp( dot( a, s ), -1.0, 1.0 ) ) / PI, sqrt( asin( up ) / ( 0.5 * PI ) ) );
+	vec2 at = vec2( acos( clamp( dot( a, s ), -1.0, 1.0 ) ) / PI, sqrt( min( max( asin( clamp( d.y, -1.0, 1.0 ) ) + uDip, 0.0 ) / ( 0.5 * PI + uDip ), 1.0 ) ) );
 	return mix( painted, textureLod( uTable, ( at * vec2( 47.0, 31.0 ) + 0.5 ) / vec2( 48.0, 32.0 ), 0.0 ).rgb, uTableMix );
 }
 
@@ -282,6 +284,23 @@ float highDeck( vec2 at ) {
 	return mix( uHigh.z * ( 0.45 + 0.4 * f ), streak * smoothstep( 0.0, 0.1, uHigh.z ), uHighAt.z );
 }
 
+// The same ice from among it: how much hangs at a point, z its height in the layer. Seen from below a streak is a
+// line; inside it is a curtain of falling crystals, its head somewhere in the layer and its foot trailing
+// downwind, thin between the threads. On the whole it hides what highDeck says it does.
+float iceAt( vec3 p, float z, float dt ) {
+	float deep = uHigh.y - uHigh.x;
+	vec2 at = p.xz - uHighWay * ( z - 0.5 ) * deep * 1.8;
+	float much = highDeck( at );
+	if ( much < 0.003 ) return 0.0;
+	float head = textureLod( tField, at / 21000.0 + 0.37, 0.0 ).g;
+	float up = z + ( head - 0.5 ) * 0.9, body = smoothstep( 0.0, 0.45, up ) * smoothstep( 1.0, 0.72, up ) * smoothstep( 0.0, 0.2, z ) * smoothstep( 1.0, 0.8, z );
+	vec3 q = vec3( dot( at, uHighWay ), p.y, dot( at, vec2( -uHighWay.y, uHighWay.x ) ) );
+	// threads some hundreds of metres apart, and finer ones in them; they lean over as they fall
+	float thread = textureLod( tShape, q / vec3( 16000.0, 7000.0, 2300.0 ), 0.0 ).g * 0.55 + textureLod( tShape, q.zyx / vec3( 900.0, 3400.0, 7000.0 ) + 0.3, 0.0 ).g * 0.45;
+	// (a step longer than a thread is wide sees many of them: their mean, or it is grain)
+	return much * body * mix( 1.5, mix( 5.0 * smoothstep( 0.46, 0.74, thread ), 1.6, smoothstep( 350.0, 1300.0, dt ) ), uHighAt.z );
+}
+
 // how far along the ray it is at this height, or -1
 float crossing( float y0, float up, float h2, float h ) {
 	float c = y0 - h, q = up * up - 4.0 * h2 * c;
@@ -291,7 +310,7 @@ float crossing( float y0, float up, float h2, float h ) {
 
 // one thin deck, where the ray goes through it: its light, already dimmed, and what it hides; and how far off.
 // The stretch inside is measured from the eye, so an eye that climbs through it goes in and out softly
-vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, out float at ) {
+vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, float dither, out float at ) {
 	at = 1e9;
 	float ta = crossing( y0, d.y, h2, k.x ), tb = crossing( y0, d.y, h2, k.y );
 	if ( y0 > k.x && y0 < k.y ) ta = 0.0;
@@ -302,8 +321,30 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, out float a
 	if ( from > REACH * 1.6 ) return vec4( 0.0 );
 	at = from + len * 0.5;
 	vec2 p = uEye.xz + d.xz * at;
+	// near by it is no sheet: it is looked through in steps, further apart the further off
+	float close = ice ? 1.0 - smoothstep( 2500.0, 7000.0, from ) : 0.0;
+	vec4 among = vec4( 0.0 );
+	float where = 0.0;
+	if ( close > 0.0 ) {
+		float span = min( max( ta, tb ) - from, 16000.0 ), t = 0.0, thru = 1.0;
+		for ( int i = 0; i < 20; i ++ ) {
+			float a = float( i ) / 20.0, b = float( i + 1 ) / 20.0, t1 = span * b * b, dt = t1 - span * a * a;
+			t = from + t1 - dt * ( 1.0 - dither );
+			vec3 q = vec3( uEye.x + d.x * t, y0 + d.y * t + h2 * t * t, uEye.z + d.z * t );
+			float z = ( q.y - k.x ) / ( k.y - k.x ), s = iceAt( q, z, dt ) * k.w;
+			if ( s <= 0.0 ) continue;
+			// the sun comes through what hangs above
+			vec4 e = exp( - ( 0.35 * s * dt + 0.8 * s * ( 1.0 - z ) * ( k.y - k.x ) / max( uLightDir.y, 0.15 ) ) * vec4( 1.0, 0.45, 0.2, 0.08 ) );
+			float w = thru * ( 1.0 - exp( -s * dt ) );
+			among += vec4( ( uSun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * w, w );
+			where += t * w;
+			thru *= exp( -s * dt );
+		}
+		if ( among.a > 0.0 ) where /= among.a;
+		if ( close >= 1.0 ) { at = among.a > 0.0 ? where : 1e9; return among; }
+	}
 	float m = ice ? highDeck( p ) : midDeck( p );
-	if ( m <= 0.002 ) return vec4( 0.0 );
+	if ( m <= 0.002 ) { if ( among.a > 0.0 ) at = where; return among * close; }
 	float deep = ( k.y - k.x ) * k.w, sunward = m;
 	if ( ! ice ) sunward = midDeck( p + uLightDir.xz * 260.0 );
 	float tau = k.w * len * m;
@@ -311,7 +352,8 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, out float a
 	float hide = 1.0 - exp( -tau );
 	// the last of it before it would end goes out
 	hide *= 1.0 - smoothstep( REACH, REACH * 1.6, from );
-	return vec4( ( uSun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * hide, hide );
+	if ( among.a > 0.0 ) at = mix( at, where, close );
+	return mix( vec4( ( uSun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * hide, hide ), among, close );
 }
 
 // The rain under the storms, seen from outside: grey columns from the cloud's floor to the ground, thick and thin
@@ -407,8 +449,8 @@ void main() {
 	// the thin decks are worked out once, and laid in when the march has come that far
 	float midT = 1e9, highT = 1e9, rainT = 1e9;
 	vec4 rain = shafts( d, y0, h2, dither, rainT );
-	vec4 mid = uMid.z > 0.0 ? deck( uMid, false, d, y0, h2, turns, midT ) : vec4( 0.0 );
-	vec4 high = uHigh.z > 0.0 ? deck( uHigh, true, d, y0, h2, turns, highT ) : vec4( 0.0 );
+	vec4 mid = uMid.z > 0.0 ? deck( uMid, false, d, y0, h2, turns, dither, midT ) : vec4( 0.0 );
+	vec4 high = uHigh.z > 0.0 ? deck( uHigh, true, d, y0, h2, turns, dither, highT ) : vec4( 0.0 );
 	float through = 1.0, sumT = 0.0, sumW = 0.0, start = -1.0, tau = 0.0;
 	int found = 0;
 	int most = uStormAt.w > 0.5 ? uSteps * 2 : uSteps + uSteps / 2;
@@ -744,7 +786,7 @@ export class Clouds {
     storms.minFilter = storms.magFilter = THREE.LinearFilter
     storms.needsUpdate = true
     this.u.tStorm.value = storms
-    this.trace = plain({ name: 'cloud-trace', uniforms: { ...this.u, uTable: sky.uTable, uTableMix: sky.uTableMix, uZenith: sky.uZenith, uHorizon: sky.uHorizon, uSunDir: sky.uSunDir }, fragmentShader: TRACE })
+    this.trace = plain({ name: 'cloud-trace', uniforms: { ...this.u, uTable: sky.uTable, uTableMix: sky.uTableMix, uDip: sky.uDip, uZenith: sky.uZenith, uHorizon: sky.uHorizon, uSunDir: sky.uSunDir }, fragmentShader: TRACE })
     this.resolve = plain({ name: 'cloud-resolve', uniforms: this.u, fragmentShader: RESOLVE })
     this.shade = plain({ name: 'cloud-shade', uniforms: this.u, fragmentShader: SHADE })
     // the same trace with its own, fewer steps

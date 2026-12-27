@@ -12,10 +12,13 @@
 // WHERE THE DATA LIVES. Nothing in this page holds state that matters. Worlds, runs, logs, the
 // authored files and the placement catalog are all on the service's volume, so closing the tab,
 // reloading, or the pod restarting loses a scroll position and nothing else.
+import '../account/account.css'
+import { buildAccount, buildUsers } from '../account/people'
+import { signOut, watchSession, whoAmI, type Who } from '../account/signin'
 import { fixturesExtension } from '../library/fixtures'
 import { buildingsExtension } from '../library/buildingclasses'
 import { readFixtures, saveFixtures } from '../../game/world/fixtures'
-import { Dialog, Tabs, button, commandPalette, confirm, dialogOpen, el, installShellKeys, toast, typing, type Command } from '../../ui/shell'
+import { Dialog, Tabs, button, commandPalette, confirm, contextMenu, dialogOpen, el, installShellKeys, toast, typing, type Command } from '../../ui/shell'
 import { badge, bodyOf, callout, emptyState, group, progress, readout, select } from '../../ui/controls'
 import { icon, type IconName } from '../../ui/icons'
 import { AssetCatalog } from '../library/assets'
@@ -803,6 +806,7 @@ function buildBar() {
     dirtyEl,
     find,
     button({ icon: 'cog-6-tooth', title: 'Settings', variant: 'ghost', onClick: () => openSettings() }),
+    meButton,
   )
   document.body.append(bar, rail.root)
   measureBar()
@@ -854,6 +858,29 @@ function buildBar() {
   addEventListener('pointerdown', (e) => { if (!searchBox.contains(e.target as Node)) searchResults.replaceChildren() })
 }
 
+/** Who is signed in. Null until the service has said, and in a build with no service behind it. */
+let who: Who | null = null
+const meButton = button({
+  icon: 'user',
+  title: 'Your account',
+  variant: 'ghost',
+  onClick: () => {
+    const at = meButton.getBoundingClientRect()
+    contextMenu({ x: at.right, y: at.bottom + 4 }, [
+      { label: `${who?.user?.username}: account and password`, icon: 'user', onPick: () => openSettings('account') },
+      'separator',
+      { label: 'Sign out', icon: 'lock-closed', onPick: () => void signOut().catch((e: Error) => toast(e.message, 'warn', 6000)) },
+    ])
+  },
+})
+meButton.hidden = true
+watchSession()
+const knowMe = whoAmI().then((w) => {
+  who = w
+  meButton.hidden = !w.user || w.off
+  if (w.user) meButton.title = `Signed in as ${w.user.username}`
+}, () => {})
+
 /** Every screen, every world and the things you can do from here, for the command palette. */
 function commands(): Command[] {
   const w = worlds.find((x) => x.slug === selected)
@@ -877,6 +904,8 @@ function commands(): Command[] {
     { label: 'Agent and MCP', group: 'Settings', hint: 'Connect a coding agent to this editor', icon: 'sparkles', run: () => openSettings('agent') },
     { label: 'Appearance', group: 'Settings', hint: 'Light or dark', icon: 'eye', run: () => openSettings('look') },
     { label: 'Services', group: 'Settings', hint: 'Map servers, storage, keys', icon: 'server-stack', run: () => openSettings('services') },
+    { label: 'Your account', group: 'Settings', hint: 'Password, sign out', icon: 'user', run: () => openSettings('account') },
+    ...(runsUsers() ? [{ label: 'Users', group: 'Settings', hint: 'Who may use this editor', icon: 'user' as const, run: () => openSettings('users') }] : []),
     { label: document.documentElement.dataset.theme === 'light' ? 'Use the dark theme' : 'Use the light theme', group: 'Settings', icon: 'sun', run: () => setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light') },
   )
   for (const x of worlds) out.push({ label: worldName(x), group: 'Open a world', hint: `${x.slug} · ${x.baked ? 'baked' : 'not baked'}`, icon: 'map-pin', run: () => void chooseWorld(x.slug) })
@@ -980,7 +1009,9 @@ function frame(p: { lat: number; lon: number; bbox: { south: number; west: numbe
 let settingsDialog: Dialog | null = null
 let settingsTabs: Tabs | null = null
 let gitPanel: GitPanel | null = null
-function openSettings(tab?: 'git' | 'agent' | 'look' | 'services') {
+/** the pages of Settings that are an administrator's; the service refuses the rest either way */
+const runsUsers = () => who?.user?.role === 'admin' && !who.off
+function openSettings(tab?: 'git' | 'agent' | 'look' | 'services' | 'account' | 'users') {
   if (!settingsDialog) {
     settingsDialog = new Dialog({ title: 'Settings', icon: 'cog-6-tooth', size: 'lg', movable: true })
     settingsTabs = new Tabs([
@@ -999,15 +1030,17 @@ function openSettings(tab?: 'git' | 'agent' | 'look' | 'services') {
             buildSettings(form)
           },
         },
-        {
+        { id: 'account', label: 'Account', icon: 'user', build: (h) => buildAccount(h) },
+        ...(runsUsers() ? [{ id: 'users', label: 'Users', icon: 'user' as const, build: (h: HTMLElement) => buildUsers(h, who?.user?.id ?? null) }] : []),
+        ...(who?.user?.role === 'user' ? [] : [{
           id: 'git',
           label: 'Git',
-          icon: 'document-duplicate',
-          build: (h) => {
+          icon: 'document-duplicate' as const,
+          build: (h: HTMLElement) => {
             gitPanel = new GitPanel({ host: h, refresh: () => void gitPanel?.load() })
             void gitPanel.load()
           },
-        },
+        }]),
         { id: 'agent', label: 'Agent', icon: 'sparkles', build: (h) => buildAgentSettings(h) },
       ])
     settingsDialog.body.append(settingsTabs.root)
@@ -1566,6 +1599,7 @@ async function boot() {
     e.returnValue = ''
   })
 
+  await knowMe // Settings has other pages for an administrator
   try {
     config = await api.config()
     for (const l of config.layers ?? []) map.bands.set(l.id, { minZoom: l.minZoom, maxZoom: l.maxZoom })

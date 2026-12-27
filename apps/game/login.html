@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="referrer" content="same-origin" />
+    <title>Sign in · Piedmont</title>
+    <link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/fonts/fonts.css" />
+    <link rel="stylesheet" href="/src/ui/tokens.css" />
+    <link rel="stylesheet" href="/src/ui/ui.css" />
+    <link rel="stylesheet" href="/src/editor/account/account.css" />
+  </head>
+  <!-- Served to anybody, by a policy that allows nothing from elsewhere and no inline script
+       (services/worldeditor/server.mjs). It says nothing about what is behind it. -->
+  <body class="login">
+    <main>
+      <p class="login-brand">Piedmont world editor</p>
+      <section id="card" class="login-card" aria-live="polite"></section>
+    </main>
+    <script type="module" src="/src/editor/account/login.ts"></script>
+  </body>
+</html>

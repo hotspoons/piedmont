@@ -52,7 +52,7 @@ export const AUTHORED = [
 ]
 
 /** Keys and tokens kept on the volume. Committing one is publishing it. */
-export const SECRET = ['.git-credentials', '.git-ssh-key', '.gitcreds', '.logo-dev-key', '.platform-credential', 'agent/', 'settings.json']
+export const SECRET = ['.git-credentials', '.git-ssh-key', '.gitcreds', '.logo-dev-key', '.platform-credential', 'agent/', 'settings.json', '/auth/', 'service-key']
 
 /** Never, under any setting: re-fetchable downloads and things with no meaning off this machine. */
 export const NEVER = ['cache/', 'runs/', '*.log', ...SECRET, 'node_modules/', '.DS_Store']
@@ -373,7 +373,7 @@ export class GitRepo {
     const have = new Set(text.split('\n').map((l) => l.trim()))
     const want = gitignore({ bakes: !have.has('sites/**') }).split('\n').filter((l) => l && !l.startsWith('#') && !have.has(l))
     if (want.length) await writeFile(file, `${text.replace(/\n*$/, '\n')}\n${want.join('\n')}\n`)
-    await this.git(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--', ...SECRET])
+    await this.git(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--', ...SECRET.map((p) => p.replace(/^\//, ''))])
   }
 
   /** Stage everything the ignore file allows and commit it. `null` when there was nothing to do. */
@@ -414,7 +414,20 @@ export class GitRepo {
 
   async pull() {
     if (!this.isRepo) throw bad('this volume is not a repository yet')
-    const { stdout, stderr } = await this.git(['pull', '--ff-only'], { timeoutMs: 30 * 60_000 })
+    await this.git(['fetch'], { timeoutMs: 30 * 60_000 })
+    // git writes over an ignored file without a word, so whoever can push there could send this editor
+    // a list of users of their own (or something else in the folder's place, hence no slash at the end)
+    const sent = (await this.git(['ls-tree', '-r', '--name-only', '@{u}', '--', ...SECRET.map((p) => p.replace(/^\/|\/$/g, ''))])).stdout.trim()
+    // and a link to that folder, or out of the volume, would be served as if it were a file of a world
+    const links = async (ref) => (await this.git(['ls-tree', '-r', ref])).stdout.split('\n').filter((l) => l.startsWith('120000 '))
+    const linked = await links('@{u}')
+    if (linked.length) {
+      const mine = new Set(await links('HEAD').catch(() => []))
+      const strange = linked.filter((l) => !mine.has(l)).map((l) => l.split('\t')[1])
+      if (strange.length) throw bad(`the remote holds links to other files, which this editor does not follow, so nothing was pulled: ${strange.slice(0, 5).join(', ')}`, 409)
+    }
+    if (sent) throw bad(`the remote holds files that only this editor may write, so nothing was pulled: ${sent.split('\n').slice(0, 5).join(', ')}`, 409)
+    const { stdout, stderr } = await this.git(['merge', '--ff-only', '@{u}'], { timeoutMs: 30 * 60_000 })
     return { output: `${stdout}${stderr}`.trim().slice(0, 4000) }
   }
 }
