@@ -88,6 +88,8 @@ const N = 14
 export const LANE_W = 3.6
 /** how near two lines through a junction may pass and still both be driven at once */
 const CLEAR = 2.7
+/** m: a crossing this near the middle of a junction with signals goes by them */
+const SIGNAL_REACH = 32
 
 export const lanesEach = (r: Pick<NetRoad, 'lanes' | 'twoWay'>): number => {
   const n = Number.isFinite(r.lanes) && r.lanes > 0 ? r.lanes : 2
@@ -113,6 +115,7 @@ export class Network {
   private curveMemo = new Map<string, Curve>()
   private curves: Curve[] = []
   private crossMemo = new Map<number, number>()
+  private walkMemo = new Map<string, Arm[]>()
 
   constructor(roads: NetRoad[], junctions: NetJunction[], width = LANE_W) {
     this.roads = roads
@@ -315,6 +318,29 @@ export class Network {
       if (t < 0) return 'red'
     }
     return 'red'
+  }
+
+  /**
+   * May somebody on foot set out from a to b, `need` seconds away, by the signals: false while anything that
+   * drives across that line has green or soon will. Undefined where no signals say so.
+   */
+  walk(ax: number, ay: number, bx: number, by: number, now: number, need: number): boolean | undefined {
+    const key = `${Math.round(ax)},${Math.round(ay)},${Math.round(bx)},${Math.round(by)}`
+    let arms = this.walkMemo.get(key)
+    if (!arms) {
+      const x = (ax + bx) / 2, y = (ay + by) / 2, l = Math.hypot(bx - ax, by - ay) || 1, p = { x: 0, y: 0, dx: 0, dy: 0 }
+      let node: Node | null = null, near = SIGNAL_REACH
+      for (const n of this.nodes) { const d = n.signals && n.cycle ? Math.hypot(n.x - x, n.y - y) : Infinity; if (d < near) { near = d; node = n } }
+      // whoever leaves by the leg being crossed came in by the one across from it: so every arm that runs that way
+      arms = (node?.arms ?? []).filter((a) => {
+        if (!Number.isFinite(a.line)) return false
+        this.point(a.road, a.dir, a.line, 0, p)
+        return Math.abs(p.dx * (bx - ax) + p.dy * (by - ay)) / l < 0.6
+      })
+      this.walkMemo.set(key, arms)
+    }
+    if (!arms.length) return undefined
+    return arms.every((a) => this.light(a, now) === 'red' && this.light(a, now + need) !== 'green')
   }
 }
 

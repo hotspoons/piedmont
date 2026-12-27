@@ -927,6 +927,7 @@ function tickPassersby(dt: number): void {
     foul: Math.min(1, weather.air.rain / 5 + Math.max(0, -weather.air.temperature - 2) / 25),
     seen: (x, y) => { WHERE.center.set(x, (site?.groundAt(x, -y) ?? b.z) + 1, -y); return FRUSTUM.intersectsSphere(WHERE) },
     traffic: (x, y) => (traffic?.carsNear(x, -y, 24, 6) ?? []).some((c) => c.speed > 2 && (x - c.x) * Math.cos(c.yaw) + (y + c.z) * Math.sin(c.yaw) > -2),
+    signal: (ax, ay, bx, by) => traffic?.mayWalk(ax, ay, bx, by, Math.min(9, Math.hypot(bx - ax, by - ay) / 1.4)),
     shops: (x, y) => { let n = 0; for (const q of site?.manifest.pois ?? []) if (Math.abs(q.x - x) < 120 && Math.abs(q.y - y) < 120) n++; return n },
   })
 }

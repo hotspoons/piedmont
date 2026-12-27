@@ -51,6 +51,11 @@ describe('everyday people', () => {
     expect(quiet).toBeGreaterThan(0)
     expect(busy).toBeGreaterThan(0)
   })
+  it('do as the signals say, whether or not a car is coming', () => {
+    const crossed = (signal: boolean) => { const { c, go } = live(); let out = 0; go(60, world({ signal: () => signal, traffic: () => signal }), () => { out += c.list.filter((n) => Math.abs(n.y) < 3).length }); return out }
+    expect(crossed(false)).toBe(0)
+    expect(crossed(true)).toBeGreaterThan(0)
+  })
   it('are fewer at night and in the rain, and gone when a program wants the place', () => {
     expect(outAt(3)).toBeLessThan(0.1)
     expect(outAt(12)).toBe(1)

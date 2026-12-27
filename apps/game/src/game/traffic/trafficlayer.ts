@@ -742,6 +742,11 @@ export class TrafficLayer {
     return best
   }
 
+  /** may somebody on foot cross from a to b (site metres), by the signals? undefined where there are none */
+  mayWalk(ax: number, ay: number, bx: number, by: number, need: number): boolean | undefined {
+    return this.drivers?.net.walk(ax, ay, bx, by, signalClock.now, need)
+  }
+
   /**
    * A CAR SOMEBODY ON FOOT CAN GET INTO: standing or nearly, on its wheels, within `reach` metres of its
    * side; the nearest of them. `at` is in the world frame.

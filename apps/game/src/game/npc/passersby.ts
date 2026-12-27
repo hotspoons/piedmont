@@ -9,9 +9,11 @@ import type { WalkAt, WalkNet } from '../../world/walks'
 import type { Crowd, NpcEvent } from './crowd'
 
 /** m: they are out to `OUT`, gone past `GONE`, and never come from nowhere nearer than `CLOSE` in plain sight */
-const OUT = 110, GONE = 145, CLOSE = 80
+const OUT = 95, GONE = 135, CLOSE = 80
 /** s somebody waits at a crossing for a gap; then they step out, and the drivers stop */
 const WAIT = 9
+/** s at most for a signal, whatever it says: nobody stands there for ever */
+const SIGNAL_WAIT = 150
 /** m: a blow or a shot is noticed from here, and s they keep running */
 const ALARM = 22, SCARED = 9
 
@@ -29,6 +31,8 @@ export interface PassersbyWorld {
   seen: (x: number, y: number) => boolean
   /** is a car coming to where they would cross */
   traffic: (x: number, y: number) => boolean
+  /** what the signals say to somebody crossing from a to b; undefined where there are none */
+  signal?: (ax: number, ay: number, bx: number, by: number) => boolean | undefined
   /** shops and such within a street or two */
   shops: (x: number, y: number) => number
 }
@@ -58,7 +62,8 @@ export class Passersby {
 
   /** time passes; true when it is time for a `tick`, a few times a second */
   due(dt: number): boolean {
-    this.t += dt
+    // as the crowd's own clock goes, which runs slow when frames are few
+    this.t += Math.min(0.05, dt)
     if (this.t < this.stepAt) return false
     this.stepAt = this.t + 0.15
     return true
@@ -89,7 +94,10 @@ export class Passersby {
   }
 
   private spawn(net: WalkNet, c: Crowd, w: PassersbyWorld): void {
-    const at = this.spots[Math.floor(this.rand() * this.spots.length) % this.spots.length]
+    const pick = () => this.spots[Math.floor(this.rand() * this.spots.length) % this.spots.length]
+    const off = (s: WalkAt) => { const [x, y] = net.at(s); return Math.hypot(x - w.x, y - w.y) }
+    // the nearer of two: a street is as full as it looks from where one stands, and there is far more of it far away
+    const one = pick(), two = pick(), at = off(one) < off(two) ? one : two
     if (net.walks[at.walk].crossing) return
     const [x, y] = net.at(at), d = Math.hypot(x - w.x, y - w.y)
     if (d < (this.fresh ? 9 : 40) || (!this.fresh && d < CLOSE && w.seen(x, y))) return
@@ -143,8 +151,9 @@ export class Passersby {
     if (n.grudge || n.foe || n.f.act === 'down' || n.f.act === 'out') { o.since = this.t; o.best = Infinity; return true }
     const [x, y] = net.spot(o.at, o.dir, o.side), left = Math.hypot(n.x - x, n.y - y)
     if (o.waits) {
-      // at the kerb, until there is a gap
-      if (this.t < o.waits && w.traffic((n.x + x) / 2, (n.y + y) / 2)) { o.since = this.t; return true }
+      // at the kerb, until the signals say so, or there is a gap
+      const lit = w.signal?.(n.x, n.y, x, y)
+      if (lit === undefined ? this.t < o.waits && w.traffic((n.x + x) / 2, (n.y + y) / 2) : !lit && this.t < o.waits - WAIT + SIGNAL_WAIT) { o.since = this.t; return true }
       o.waits = 0
       this.send(net, c, o)
       return true

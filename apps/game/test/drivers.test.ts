@@ -64,6 +64,19 @@ describe('the network', () => {
     expect(net.nodes.length).toBe(1)
     expect(net.moves(net.nodes[0].arms.find((x) => x.road === 0)!)[0].turn).toBe('S')
   })
+  it('lets people cross a street while its cars have red, and has nothing to say away from signals', () => {
+    const net = cross('signals')
+    // over the street that runs west to east, by the junction: its cars have green for 20 s, then the others 15 s
+    const at = (t: number) => net.walk(9, -6, 9, 6, t - net.nodes[0].offset, 7)
+    expect([1, 19, 22].map(at)).toEqual([false, false, false])
+    expect([27, 38].map(at)).toEqual([true, true])
+    // too late to get over before they go again
+    expect(at(46)).toBe(false)
+    // over the other street it is the other way round
+    expect(net.walk(-6, 9, 6, 9, 5 - net.nodes[0].offset, 7)).toBe(true)
+    expect(net.walk(90, -6, 90, 6, 5, 7)).toBeUndefined()
+    expect(cross('all_way_stop').walk(9, -6, 9, 6, 5, 7)).toBeUndefined()
+  })
   it('shows green to one street at a time', () => {
     const net = cross('signals'), [a, , b] = net.nodes[0].arms
     let ga = 0, gb = 0

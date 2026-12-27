@@ -63,7 +63,8 @@ seen; after that they come and go out of sight.
 
 They walk on `site.walks` (`world/walks.ts`), a net of every sidewalk, crossing and path the map has. Each cell adds its own
 as it is built. A walk goes on into any other with a point within 2.2 m, so nothing has to be joined up in the data. At a
-crossing they wait for a gap, nine seconds at most, and then the drivers stop for them. A map with no walks has nobody.
+crossing with signals they go when everything that drives across it has red for long enough
+(`Network.walk`); at any other they wait for a gap, nine seconds at most, and then the drivers stop for them. A map with no walks has nobody.
 
 They are ordinary bodies in the crowd with `extra` set: the health bar and the fighting keys stay away for them until you are
 within reach of one, or a fight has begun. Whoever is near a blow or a shot runs, and goes back to the nearest walk
