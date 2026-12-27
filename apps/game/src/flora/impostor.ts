@@ -18,7 +18,7 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
 import { DITHER_GLSL, LOD_GLSL, noteShadowBox, PART_COVER_GLSL } from './lodmath'
 import { PALETTE_GLSL } from './palette'
-import { showsCards, plantGBuffer, plantUniforms, STAND_GLSL, STAND_LIGHT_GLSL, type PlantMaterials } from './plantmaterial'
+import { LEAFED_GLSL, showsCards, plantGBuffer, plantUniforms, STAND_GLSL, STAND_LIGHT_GLSL, type PlantMaterials } from './plantmaterial'
 import type { Plant } from './treegen'
 import { Uploads } from '../assets/uploads'
 
@@ -239,7 +239,8 @@ export class PlantImpostors {
       s.fragmentShader = s.fragmentShader
         .replace('#include <lights_lambert_pars_fragment>', /* glsl */ `#include <lights_lambert_pars_fragment>
           uniform sampler2D uImpMain; uniform sampler2D uImpAux; uniform float uRows; uniform float uCellPx;
-          uniform vec4 uShape[${MAX_VARIANTS}];
+          uniform vec4 uShape[${MAX_VARIANTS}]; uniform float uImpLeaf[${MAX_VARIANTS}];
+          ${LEAFED_GLSL}
           uniform float uPlantOcc; uniform float uPlantTurn; uniform vec4 uImpMatch; uniform float uImpThin;
           varying vec2 vQuad; varying vec4 vImp; varying vec4 vView; varying vec3 vImpUp; varying vec3 vImpFwd; varying vec3 vImpWorld; varying vec2 vStand;
           ${STAND_LIGHT_GLSL}
@@ -334,7 +335,7 @@ export class PlantImpostors {
           f.r *= 1.0 + 0.5 * shard;
           float turn = f.g + (vImp.y - 0.62) * uPlantTurn;
           diffuseColor.rgb = mix(plantColour(vImp.x, 0.0, 0.0, f.r, f.g), plantColour(vImp.x, turn, 1.0, f.r, 0.0), f.b);
-          leafThin = f.b * uImpThin;
+          leafThin = f.b * uImpThin * leafSap(uImpLeaf[int(vImp.x + 0.5)]);
           impNormal = normalize((viewMatrix * vec4(n + vec3(0.0, 1e-4, 0.0), 0.0)).xyz);
           impSky = a.a;
           impShade = f.r;
