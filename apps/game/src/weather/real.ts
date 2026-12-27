@@ -198,11 +198,12 @@ export class Real implements WeatherProvider {
     const where = tilesFor(this.lat, this.lon, REGION), stamp = new Date(at).toISOString().replace(/\D/g, '').slice(0, 12), tiles: (Uint8Array | null)[] = []
     for (const path of where.paths) {
       const t = await this.o.ask(`${RADAR}${stamp}/${path}.png`, 'bytes')
-      if (t.status !== 200) return false
-      const px = await this.o.pixels(t.body)
+      // turned away: the rest would be too. A tile that is lost is a hole, and half the picture is better than none
+      if (t.status === 429) return false
+      const px = t.status === 200 ? await this.o.pixels(t.body) : null
       tiles.push(px ? readEcho(px) : null)
     }
-    if (tiles.every((t) => !t)) return false
+    if (tiles.filter(Boolean).length * 2 < tiles.length) return false
     this.scan = { ms: at, cells: towers(join(tiles, where, this.place.lat, this.place.lon), REGION, base) }
     return true
   }
