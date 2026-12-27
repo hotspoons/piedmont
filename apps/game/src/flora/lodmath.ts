@@ -182,6 +182,17 @@ export const LOD_GLSL = /* glsl */ `
 export const DITHER_GLSL = /* glsl */ `
   float plantDither(vec2 px) { return fract(52.9829189 * fract(dot(floor(px), vec2(0.06711056, 0.00583715)))); }
 `
+/**
+ * A pixel partly covered: `part` of it, as the four samples of an anti-aliased pixel can say it, the remainder by the
+ * dither. Without samples it is the dither alone. For alpha to coverage, past the alpha test.
+ */
+export const PART_COVER_GLSL = /* glsl */ `
+  uniform float uPlantSamples;
+  float partCover(float part, vec2 px) {
+    float d = plantDither(px);
+    return uPlantSamples > 1.5 ? floor(clamp(part, 0.0, 1.0) * uPlantSamples + d) / uPlantSamples : step(d + 0.002, part);
+  }
+`
 
 /** What the game is looking through this frame. One call a frame, before anything is chosen. */
 export const lodView = { x: 0, y: 0, z: 0, px: 1000, quality: 1, planes: new Float32Array(24), ready: false }

@@ -89,3 +89,21 @@ export function foliageMips(main: Uint8Array, aux: Uint8Array, size: number, ref
   }
   return { main: outM, aux: outA }
 }
+
+/**
+ * The bare twigs into the alpha of a chain: how much of each texel they cover, an honest average and nothing more.
+ * No threshold can draw them small. A line thinner than a pixel is either lost, or fattened until a winter crown
+ * is a thicket of blots; kept as a share, the pixel takes that share of it (`partCover`).
+ */
+export function bareMips(drawn: Uint8Array, chain: Level[]): void {
+  let from: Float32Array = Float32Array.from({ length: drawn.length / 4 }, (_, i) => drawn[i * 4 + 3]), s = chain[0].width
+  for (const { data, width } of chain) {
+    if (width < s) {
+      const next = new Float32Array(width * width)
+      for (let y = 0; y < width; y++) for (let x = 0; x < width; x++) next[y * width + x] = (from[2 * y * s + 2 * x] + from[2 * y * s + 2 * x + 1] + from[(2 * y + 1) * s + 2 * x] + from[(2 * y + 1) * s + 2 * x + 1]) / 4
+      from = next
+      s = width
+    }
+    for (let i = 0; i < from.length; i++) data[i * 4 + 3] = Math.round(from[i])
+  }
+}

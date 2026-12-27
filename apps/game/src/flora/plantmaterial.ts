@@ -10,7 +10,7 @@ import { injectLeafTranslucency } from '../visuals/leaves'
 import type { BarkKind } from './bark'
 import { barkSheet } from './bark'
 import type { LeafSheet } from './leafatlas'
-import { SHADOW_AREA, SHADOW_LOD, DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning } from './lodmath'
+import { SHADOW_AREA, SHADOW_LOD, DITHER_GLSL, LOD_GLSL, lodUniforms, type LodTuning, PART_COVER_GLSL } from './lodmath'
 import { PALETTE_GLSL, paletteTexture } from './palette'
 
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }
@@ -27,6 +27,8 @@ export const plantUniforms = {
   uPlantOcc: { value: 1 },
   /** share of the leaves still on deciduous trees is per material; this is the instance spread of turning */
   uPlantTurn: { value: 0.7 },
+  /** samples a pixel of the picture has: what a twig thinner than a pixel can be shared out over */
+  uPlantSamples: { value: 1 },
 }
 
 /** Under a closed canopy little sky is left, and it has come through leaves. One rule for the mesh and the card. */
@@ -128,6 +130,7 @@ const LEAF_FRAG_PARS = /* glsl */ `
   vec4 plantAux;
   ${PALETTE_GLSL}
   ${DITHER_GLSL}
+  ${PART_COVER_GLSL}
   // where on the ramp a leaf sits, before the tree's own offset: its own number, the twig's, and the sun it gets
   float leafTurn(float own, float twig, float sky) { return 0.5 * own + 0.25 * twig + 0.25 * sky; }
   vec3 plantNormal(vec3 n, vec2 t, float k) {
@@ -208,13 +211,21 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
         float turn = leafTurn(sheet.g, vPlant.y, vPlant.x) + (vPlant.w - 0.62) * uPlantTurn;
         diffuseColor.rgb = plantColour(uRow, turn, sheet.b, sheet.r, 0.0);
         leafThin = plantAux.b;
+        vec2 texels = fwidth(vPUv) * vec2(textureSize(uSheetAux, 0));
         if (vLeafed < 0.5) {
-          diffuseColor.a = plantAux.a;
+          // nearer than its texels are fine a twig has an edge; further off it has a share of the pixel
+          float small = max(texels.x, texels.y), soft = 0.5 * clamp(small, 0.05, 1.0);
+          diffuseColor.a = mix(smoothstep(0.5 - soft, 0.5 + soft, plantAux.a), plantAux.a, smoothstep(0.7, 1.5, small));
           diffuseColor.rgb = plantColour(uRow, 0.0, 0.0, 0.12 + 0.34 * vPlant.y, 0.0);
           leafThin = 0.0;
           plantAux = vec4(0.5, 0.5, 0.0, 1.0);
         }
       `)
+      .replace('#include <alphatest_fragment>', `
+        if (vLeafed < 0.5) { diffuseColor.a = partCover(diffuseColor.a, gl_FragCoord.xy); if (diffuseColor.a <= 0.0) discard; }
+        else {
+        #include <alphatest_fragment>
+        }`)
       // the normal is the crown's: it does not flip with the card, or every crown is salt and pepper
       .replace('#include <normal_fragment_maps>', 'normal = plantNormal(normalize(vNormal), plantAux.rg * 2.0 - 1.0, 0.75);')
       .replace('#include <aomap_fragment>', OCCLUDE)
@@ -253,7 +264,7 @@ export function plantMaterials(sheet: LeafSheet, bark: BarkKind, row: number, he
       vertex(s, isLeaf, true)
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform sampler2D uSheet; uniform sampler2D uSheetAux;\nvarying vec2 vPUv;\nvarying vec4 vPlant;\nvarying float vLeafed;\n' + DITHER_GLSL)
-        .replace('#include <map_fragment>', `if (vPlant.z < 0.999 && plantDither(gl_FragCoord.xy) >= vPlant.z) discard;\n${isLeaf ? 'if ((vLeafed > 0.5 ? texture2D(uSheet, vPUv).a : texture2D(uSheetAux, vPUv).a) < 0.5) discard;' : ''}`)
+        .replace('#include <map_fragment>', `if (vPlant.z < 0.999 && plantDither(gl_FragCoord.xy) >= vPlant.z) discard;\n${isLeaf ? 'if (vLeafed > 0.5 ? texture2D(uSheet, vPUv).a < 0.5 : texture2D(uSheetAux, vPUv).a <= plantDither(gl_FragCoord.xy)) discard;' : ''}`)
     }
     m.customProgramCacheKey = () => (isLeaf ? 'plant-leaf-depth' : 'plant-wood-depth')
     return m
@@ -294,9 +305,10 @@ export function plantGBuffer(m: PlantMaterials, isLeaf: boolean): THREE.ShaderMa
       layout(location = 1) out vec4 oAux;
       uniform sampler2D uSheet; uniform sampler2D uSheetAux; uniform vec2 uDepth;
       in float vLeafed; in vec2 vPUv; in vec4 vPlant; in vec3 vN; in vec3 vViewPosition;
+      ${DITHER_GLSL}
       void main() {
         vec4 s = texture(uSheet, vPUv), a = texture(uSheetAux, vPUv);
-        ${isLeaf ? 'if ((vLeafed > 0.5 ? s.a : a.a) < 0.5) discard;' : ''}
+        ${isLeaf ? 'if (vLeafed > 0.5 ? s.a < 0.5 : a.a <= plantDither(gl_FragCoord.xy)) discard;' : ''}
         vec3 n = normalize(vN);
         float d = clamp((vViewPosition.z - uDepth.x) / uDepth.y, 0.0, 1.0);
         ${isLeaf
