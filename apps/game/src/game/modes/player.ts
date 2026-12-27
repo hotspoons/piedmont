@@ -114,6 +114,7 @@ export class ModePlayer {
   take(): void {
     this.held = true
     this.snap = true
+    this.close = false
     this.figure?.inside(this.firstPerson)
     this.lens()
   }
@@ -232,6 +233,9 @@ export class ModePlayer {
     if (f.person) this.overlay?.(f.root, f.person, s.phase, s.speed)
   }
 
+  /** is the camera so close behind that the figure is not drawn */
+  private close = false
+
   private look(row: ModeRow, dt: number): void {
     const { camera, orbit } = this.h
     const s = this.state, cam = row.camera, foot = row.scheme === 'foot', first = this.firstPerson
@@ -281,6 +285,9 @@ export class ModePlayer {
     // in at once, and out again gently
     this.camBack = far < this.camBack || this.snap ? far : this.camBack + (far - this.camBack) * ease(4, dt)
     EYE.copy(look).addScaledVector(Z.normalize(), this.camBack)
+    // with a wall at their back the lens would be in their shoulders: then it looks past them
+    const close = this.camBack < (this.close ? 1.15 : 0.95)
+    if (close !== this.close) { this.close = close; this.figure?.inside(close) }
     const w = this.h.ground()?.waterAt(EYE.x, EYE.z)
     if (w && EYE.y < w.y + 0.35 && s.at.y > w.y - 2.5) EYE.y = w.y + 0.35
     const g = this.h.ground()?.groundAt(EYE.x, EYE.z)

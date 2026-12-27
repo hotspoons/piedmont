@@ -254,7 +254,7 @@ export class Interiors {
     for (const e of this.up) {
       const it = e.plan!, l = it.lift
       if (!l) continue
-      const far = (p: P2) => Math.hypot(p[0] - x, p[1] - y), step = (d: { at: P2; yaw: number }): P2 => [d.at[0] + Math.sin(d.yaw) * 0.8, d.at[1] + Math.cos(d.yaw) * 0.8]
+      const far = (p: P2) => Math.hypot(p[0] - x, p[1] - y), step = (d: { at: P2; yaw: number }): P2 => [d.at[0] + Math.sin(d.yaw) * 1.3, d.at[1] + Math.cos(d.yaw) * 1.3]
       const floors = it.rooms.filter((r) => r.holes.includes(l.core)), low = floors.find((r) => !r.level)
       if (Math.abs(z - l.roof.z) < 1 && far(l.roof.at) <= reach && low) return { d: far(l.roof.at), up: false, to: { at: step(l), yaw: l.yaw, z: low.floor } }
       if (far(l.at) <= reach && floors.some((r) => Math.abs(z - r.floor) < 1)) return { d: far(l.at), up: true, to: { at: step(l.roof), yaw: l.roof.yaw, z: l.roof.z } }
