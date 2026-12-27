@@ -4395,12 +4395,16 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   const m = airNow(el, 3.6 + 1.6 * overcast)
   const sinEl = Math.max(0, Math.sin((el * Math.PI) / 180))
   const total = [0, 1, 2].map((c) => m.sun[c] * sinEl + m.sky[c])
-  const lum = Math.max(1e-5, luminance(total))
+  // A wall that faces a low sun gets ten times what the ground does, and it was set white-hot by an exposure
+  // that only looked at the ground: a camera sees both
+  const wall = 0.15 * THREE.MathUtils.smoothstep(el, 0, 6) * (1 - THREE.MathUtils.smoothstep(el, 14, 34)) * (1 - overcast)
+  const lum = Math.max(1e-5, luminance(total) + wall * luminance(m.sun))
   // the camera's white balance: most of the way to neutral at midday, none at sunset
   const wbAmt = 0.6 * THREE.MathUtils.smoothstep(el, 3, 28)
   const level = Math.min(1.08, Math.pow(lum / 0.5, 0.34)) * (1 - 0.3 * overcast)
   const k = (level * Math.PI) / lum
-  const gain = total.map((t) => k * Math.pow(lum / Math.max(1e-5, t), wbAmt))
+  const grey0 = Math.max(1e-5, luminance(total))
+  const gain = total.map((t) => k * Math.pow(grey0 / Math.max(1e-5, t), wbAmt))
   const grey = (level * 0.8) as number
   const tl = Math.max(0.05, luminance([tint.r, tint.g, tint.b]))
   const cloudy = [tint.r, tint.g, tint.b].map((c) => (c / tl) * grey)
