@@ -416,8 +416,16 @@ export class GitRepo {
     if (!this.isRepo) throw bad('this volume is not a repository yet')
     await this.git(['fetch'], { timeoutMs: 30 * 60_000 })
     // git writes over an ignored file without a word, so whoever can push there could send this editor
-    // a list of users of their own
-    const sent = (await this.git(['ls-tree', '-r', '--name-only', '@{u}', '--', ...SECRET.map((p) => p.replace(/^\//, ''))])).stdout.trim()
+    // a list of users of their own (or something else in the folder's place, hence no slash at the end)
+    const sent = (await this.git(['ls-tree', '-r', '--name-only', '@{u}', '--', ...SECRET.map((p) => p.replace(/^\/|\/$/g, ''))])).stdout.trim()
+    // and a link to that folder, or out of the volume, would be served as if it were a file of a world
+    const links = async (ref) => (await this.git(['ls-tree', '-r', ref])).stdout.split('\n').filter((l) => l.startsWith('120000 '))
+    const linked = await links('@{u}')
+    if (linked.length) {
+      const mine = new Set(await links('HEAD').catch(() => []))
+      const strange = linked.filter((l) => !mine.has(l)).map((l) => l.split('\t')[1])
+      if (strange.length) throw bad(`the remote holds links to other files, which this editor does not follow, so nothing was pulled: ${strange.slice(0, 5).join(', ')}`, 409)
+    }
     if (sent) throw bad(`the remote holds files that only this editor may write, so nothing was pulled: ${sent.split('\n').slice(0, 5).join(', ')}`, 409)
     const { stdout, stderr } = await this.git(['merge', '--ff-only', '@{u}'], { timeoutMs: 30 * 60_000 })
     return { output: `${stdout}${stderr}`.trim().slice(0, 4000) }

@@ -380,7 +380,7 @@ curl -s localhost:8780/api/health
 # the first administrator: open this once in a browser
 docker compose logs core | grep setup
 # and the token a script signs in with
-AUTH="Authorization: Bearer $(docker compose exec core jq -r .token /srv/piedmont/data/agent/mcp-token.json)"
+AUTH="Authorization: Bearer $(docker compose exec core sed -n 's/.*"token": "\([^"]*\)".*/\1/p' /srv/piedmont/data/agent/mcp-token.json)"
 curl -s -H "$AUTH" localhost:8780/api/ready | jq '{runner, jobs, overpass: .overpass.ok}'
 #   runner must be "docker", jobs.available true
 

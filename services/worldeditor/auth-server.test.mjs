@@ -171,11 +171,10 @@ test('a socket and a stream that were open close when the session ends', async (
   const gone = new Promise((go) => ws.on('close', go))
   const stream = await new Promise((go) => http.get(`${base}/api/rooms/test-room/events?peer=p1&name=a`, { headers: { cookie } }, go))
   const over = new Promise((go) => { stream.on('close', go); stream.on('error', () => {}); stream.resume() })
-  const isStream = /event-stream/.test(stream.headers['content-type'] ?? '')
+  assert.match(stream.headers['content-type'], /event-stream/)
   assert.equal((await send('POST', '/api/auth/logout', {}, cookie)).status, 200)
   await gone
-  if (isStream) await over
-  else stream.destroy()
+  await over
   assert.equal((await get('/api/worlds', cookie)).status, 401)
   assert.equal((await get('/api/worlds', admin)).status, 200, 'the other browser is still signed in')
 })
