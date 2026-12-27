@@ -8,7 +8,7 @@ import { defineGame, type GameApi } from '@apex/program'
 import type { Place, PlaceKind } from '@apex/places'
 
 /** seconds of daylight to begin with, and what a lamp gives back */
-const DAYLIGHT = 330
+const DAYLIGHT = 420
 const LAMP_LIGHT = 40
 /** minutes before sunset that it starts: all of them have gone when the light has */
 const DUSK = 100
@@ -72,7 +72,7 @@ export default defineGame({
     const reach = (p: Place | null) => (p && Math.hypot(p.x - start.x, p.y - start.y) < 450 ? p : null)
 
     let lane = places.find('road', { ...far, long: 500 })
-    add('runner', 'The runner', 'It is off down the road at thirty. Take something with an engine.', lane)
+    add('runner', 'The runner', 'It is off down the road at thirty. Take something with an engine, and stay on it: it tires.', lane)
 
     const roof = reach(places.find('roof', { ...far, up: 6, clear: clear() }))
     const perch = roof ?? places.find('air', { ...far, up: 24, clear: clear() })
@@ -243,6 +243,8 @@ export default defineGame({
     let turn = 0
     let outBefore = 0
     let wind = 1
+    /** how much the runner has left: it tires with somebody on its heels */
+    let legs = 1
     let bolt = { dx: 0, dy: 0, until: 0 }
     let t = 0
     api.each((dt) => {
@@ -259,7 +261,9 @@ export default defineGame({
 
       const r = live('runner')
       if (r && lane) {
-        lane = places.along(lane, 13 * dt) ?? lane
+        const chased = !!p && Math.hypot(lane.x - p.x, lane.y - p.y) < 70
+        legs = Math.min(1, Math.max(0, legs + (chased ? -dt / 14 : dt / 30)))
+        lane = places.along(lane, (5 + 8 * legs) * dt) ?? lane
         // it does not leave town: too far out and going further, it turns round
         const out = Math.hypot(lane.x - start.x, lane.y - start.y)
         if (out > 340 && out > outBefore) lane = { ...lane, yaw_deg: lane.yaw_deg + 180 }
@@ -279,10 +283,10 @@ export default defineGame({
         const dx = s.x - p.x, dy = s.y - p.y, near = Math.hypot(dx, dy)
         if (near < 24 && wind > 0.35) bolt = { dx: dx / Math.max(1, near), dy: dy / Math.max(1, near), until: t + 0.5 }
         if (t < bolt.until && wind > 0) {
-          wind -= dt / 9
+          wind -= dt / 7
           // away, and round whatever is in the way
           for (const off of [0, 35, -35, 80, -80, 130, -130]) {
-            const a = Math.atan2(bolt.dy, bolt.dx) + (off * Math.PI) / 180, x = s.x + Math.cos(a) * 9.5 * dt, y = s.y + Math.sin(a) * 9.5 * dt, on = places.at(x + Math.cos(a) * 2, y + Math.sin(a) * 2)
+            const a = Math.atan2(bolt.dy, bolt.dx) + (off * Math.PI) / 180, x = s.x + Math.cos(a) * 8.5 * dt, y = s.y + Math.sin(a) * 8.5 * dt, on = places.at(x + Math.cos(a) * 2, y + Math.sin(a) * 2)
             if (!on || on.shut) continue
             Object.assign(s, { x, y, z: on.z })
             pickups.move('shy', { x, y })

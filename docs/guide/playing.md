@@ -159,7 +159,7 @@ Each spark is somewhere a different way of getting about is good for:
 
 | Spark | Where | Good for it |
 |---|---|---|
-| the runner | going down a road at 30 mph | anything with an engine |
+| the runner | going down a road at 30 mph; it tires while you are close behind | anything with an engine |
 | the percher | on a roof, or over the treetops | the helicopter, wings |
 | the drifter | circling high up | the helicopter, wings, the ornithopter |
 | the shy one | in rough ground, and runs when you come near | the stag, the horse, the ATV |
