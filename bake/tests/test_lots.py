@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -52,6 +53,25 @@ class Lots(unittest.TestCase):
         self.assertAlmostEqual(got[0]["poly"].area, 80 * 55, delta=350)
         # squared: the outline is the rectangle, not its pixels
         self.assertLessEqual(len(got[0]["poly"].exterior.coords), 7)
+
+    def test_in_blocks_as_in_one_piece(self):
+        # a lot across the corner where four blocks meet, and one well inside a block: each once, and whole
+        patches = [((165, 160, 245, 235), ASPHALT), ((20, 20, 90, 80), ASPHALT)]
+        features = [({"building": "retail"}, "Polygon", box(170, 240, 240, 262)), ({"building": "retail"}, "Polygon", box(25, 85, 85, 105))]
+        whole = self.find(patches, features)
+        with mock.patch.multiple(lots, BLOCK_M=200, MARGIN_M=100, WHOLE_M=300):
+            parts = self.find(patches, features)
+        key = lambda x: x["poly"].wkt  # noqa: E731
+        self.assertEqual(len(whole), 2)
+        self.assertEqual(sorted(map(key, whole)), sorted(map(key, parts)))
+
+    def test_a_town_of_roofs_does_not_silence_its_suburb(self):
+        roofs = [({"building": "office"}, "Polygon", box(x, y, x + 40, y + 40)) for x in range(205, 400, 50) for y in range(205, 400, 50)]
+        shop = ({"building": "retail"}, "Polygon", box(25, 85, 85, 105))
+        patches = [((20, 20, 90, 80), ASPHALT), ((200, 200, 400, 400), ASPHALT)]
+        self.assertEqual(self.find(patches, [*roofs, shop]), [])
+        with mock.patch.multiple(lots, BLOCK_M=200, MARGIN_M=20, WHOLE_M=300):
+            self.assertEqual(len(self.find(patches, [*roofs, shop])), 1)
 
     def test_not_soil_not_a_house_drive_not_a_street(self):
         self.assertEqual(self.find([((90, 140, 170, 195), SOIL)], [self.SHOP]), [])

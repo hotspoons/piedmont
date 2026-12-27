@@ -80,6 +80,28 @@ The world editor shards automatically above a 5 km half-width, in blocks of at m
 spread across nodes with topology spread constraints. A large block peaked near 139 GiB of memory
 on the reference cluster, which is what the default bake resources are sized for.
 
+### How long: the Capital Beltway
+
+Everything inside I-495 (34.6 × 26.8 km, 21,391 roads, 455,940 buildings, 975 km² of lidar), measured on
+2026-12-26 on one 72-core machine with 474 GB of memory, two or three blocks at a time:
+
+| Step | Time | |
+|---|---|---|
+| plan | 1 min | |
+| 20 shards | 2 h 29 min | 5 to 40 min each, 15 to 51 GB of memory at most |
+| finalize | 2 h 17 min | in one process but for tiles, photographs and pyramid |
+
+The finished `web/` is 3.1 GB. Three steps of that finalize looked at the whole world for each thing in it, and have
+been changed since. The same steps on the same data, run by themselves:
+
+| Step | Then | Now | |
+|---|---|---|---|
+| `parking` (car parks seen, not mapped) | 28 min 44 s | 2 min 42 s | read in blocks, side by side (`lots.py`) |
+| `signals` | 12 min 28 s | 25 s | each road segment projected once, not once a school |
+| `stubs` | 10 min 15 s | 29 s | a road is measured against the pieces it comes near |
+
+What is left in one process: `grade` 16 min, `pads` 10 min, `buildings` 7 min 30 s.
+
 ## Brand logos
 
 A chain's shop wears the chain's logo; everyone else keeps their name in type. `export` does it at
