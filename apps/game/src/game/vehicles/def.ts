@@ -280,7 +280,7 @@ export interface WheelsMovement {
   model: 'wheels'
   /** Top speed with the sprint key held. 10 m/s is 36 km/h or 22 mph. (m/s) */
   top?: number
-  /** Top speed without it. (m/s) */
+  /** As fast as it goes without it. Left out: two thirds of the top. (m/s) */
   cruise?: number
   /** How hard it pulls away. (m/s²) */
   accel?: number
@@ -336,7 +336,7 @@ export interface BoatMovement {
   draft?: number
   /** Top speed with the sprint key held. (m/s) */
   top?: number
-  /** Top speed without it. (m/s) */
+  /** As fast as it goes without it. Left out: six tenths of the top. (m/s) */
   cruise?: number
   /** Backwards. (m/s) */
   reverse?: number

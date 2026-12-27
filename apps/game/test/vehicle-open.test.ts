@@ -1,4 +1,5 @@
 // A stranger's vehicle, everywhere the game's own go: how it is drawn, what its hooks may do, what a program brings.
+import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -144,5 +145,20 @@ describe('what a program brings', () => {
     expect(p.notes[0]).toMatch(/movement\.top/)
     expect(p.api.get('odd')!.movement.model).toBe('wheels')
     p.end()
+  })
+})
+
+describe('a vehicle by somebody who had only the guide', () => {
+  // data/fan-cart.vehicle.json as it was written, at the first attempt and with nothing but docs/guide/vehicles.md
+  it('is right, has a body, and drives', () => {
+    const r = VEHICLES.defineAll(readFileSync(new URL('./data/fan-cart.vehicle.json', import.meta.url), 'utf8'), 'world', 'test')
+    expect(r).toEqual([{ ok: true, id: 'fan-cart', errors: [], warnings: [] }])
+    const v = VEHICLES.use('fan-cart')
+    expect(size(drawVehicle(v).root).x).toBeCloseTo(v.def.size.length, 1)
+    const s = modeState({ x: 0, y: 0, z: 0 }, 0), world = { support: () => 0, sweep: () => null, soft: () => 0, water: () => null }
+    for (let i = 0; i < 600; i++) stepMode(v.row, s, { ...STILL, fwd: 1, boost: true }, 1 / 60, world, false)
+    expect(s.speed).toBeGreaterThan(18)
+    expect(s.at.z).toBeLessThan(-100)
+    VEHICLES.remove('world')
   })
 })

@@ -59,7 +59,7 @@ export default defineGame({
 It is there while the program runs.
 
 **In a file.** A world's vehicles are in `sites/<world>/vehicles.json`, as
-`{ "kind": "piedmont-vehicles", "version": 1, "vehicles": [ ... ] }`. An exported file looks the same. **From an AI
+`{ "kind": "piedmont-vehicles", "version": 1, "vehicles": [ ... ] }`. An exported file (`<id>.vehicle.json`) looks the same, and **Import** takes it. **From an AI
 agent**, `vehicle_type_list`, `_get`, `_validate`, `_save` and `_delete` do it over [MCP](mcp.md).
 
 Units are metres, kilograms, seconds and metres per second (1 m/s is 3.6 km/h or 2.24 mph). Places on a vehicle are
@@ -84,6 +84,12 @@ start with the model alone and change one number at a time.
 | `saucer` | things nobody can explain | `movement.yaw`, `rise` |
 
 Changing the model of a vehicle you extend drops the other one's movement numbers, since they mean nothing here.
+
+`car` is the one that slides: its tyres let go and it comes round. On `wheels` a low `grip` makes it run wide instead of
+turning (the ATV has 8, a tricycle 4.5), and `soft` is how much of its grip and speed it keeps on grass and sand.
+
+**Cruise and top.** On `wheels` and `boat`, `cruise` is as fast as the forward key goes and `top` is with the sprint key
+held (left Shift; on a gamepad, the trigger all the way down). Leave `cruise` out and it follows `top`.
 
 What flies has to be able to carry itself: a `rotor` needs a `thrustN` of about 12 for every kilogram, and a `hover`
 about 15. If yours cannot get off the ground, the editor says so, with the number it would take.
@@ -115,7 +121,21 @@ Give `model` one of four things. Without any, a plain body is made from `size`.
 
 What has no `colour` takes the first of `paints`. `does` makes a part move: `roll`, `steer`, `steer-roll`, `rotor`
 (spins about the upright) or `prop` (spins about the length). Parts that do the same about the same `at` turn as one.
-The first of `seats` puts a rider at the hips.
+The first of `seats` puts a rider with the hips there: the top of the cushion.
+
+Some things that are easy to get wrong:
+
+- Shapes stay where and as big as you write them; only a glTF model is fitted to `size`. Make the drawing about as long
+  as `size.length`, and put the middle between the axles at 0.
+- A part that moves turns about its own `at`. Steering turns it about the upright through that place. To hang something
+  beside it, as a fork beside a wheel, use a `tube` with the `at` of the wheel: its `rings` are measured from there. A
+  `limb` or a `tube` without `at` turns about the middle of the vehicle.
+- A `tube`'s ovals stand across the line that goes through them, whichever way it runs, and its ends are closed. With
+  four numbers the oval is round.
+- There is no ring: make one of short `limb`s.
+- A `block`'s `turn` is in degrees about the length, the upright and the cross axis, done in that order.
+- `lamps` are the light that is cast, and are not seen themselves, so draw a small shape there too. One place does for both
+  sides: the other is its mirror image.
 
 ### A model of your own
 
@@ -163,12 +183,16 @@ api.vehicles.define(quad, {
 
 - `v.keys` is what the player asks for, from -1 to 1: `fwd`, `side`, `lift`, `boost`, `jump` and so on.
 - `v.state` is where it is and how it moves: `at` and `vel` with x east, y up and z **south**, `yaw` with 0 north,
-  `speed`, `grounded`. Change it and the vehicle is there. For the `car` model it is a copy to read; use `push`.
-- `v.push(x, y, z)` adds to its speed, in m/s. It works for every model.
-- `v.own` is yours to keep things in while somebody is in it.
+  `speed`, `grounded`; angles are radians, and yaw grows to the east. Change it and the vehicle is there. For the `car` model it is a copy to read; use `push`.
+  `boost` is the sprint key and `jump` the hop key (Space); both are true or false.
+- `v.push(x, y, z)` adds that many m/s to its speed, east, up and south. For a steady push multiply by `dt`; forward is
+  `(Math.sin(v.state.yaw), 0, -Math.cos(v.state.yaw))`. It works for every model, in `before` and in `after`. Past `top` the
+  extra speed fades by itself.
+- `v.own` is yours to keep things in while somebody is in it. What should outlast that goes in a variable of the program.
+- `gauges` are up to six short texts beside the speed, whatever `hud` says.
 - `step` takes the place of the movement model for one step; return `false` to leave that step to the model. Not for `car`.
 
-`api.vehicles.hook('atv', { ... })` gives hooks to a vehicle that is there already. A hook that throws stops the
+`api.vehicles.hook('atv', { ... })` gives hooks to a vehicle that is there already, one of the world's own too. A hook that throws stops the
 program and says so, as anything else in a program does.
 
 A whole **movement model** of your own has a name, the numbers it takes, and a step:
@@ -187,7 +211,8 @@ neighbours `sweep`, `water` and `soft` say what is in the way and what is underf
 
 ## When something is wrong
 
-The editor shows what is wrong as you type, and `define` answers with the same words: `{ ok, errors, warnings }`.
+The editor shows what is wrong as you type, and `define` answers with the same words: `{ ok, errors, warnings }`,
+the last two lists of sentences, which are in the console as well.
 An error says which field, what is in it and what should be: *There is no field "tpo" in movement. Did you mean top?*
 
 A vehicle that cannot be used, or that a level names and nobody has, never stops a world. A small cart with magenta and
@@ -389,7 +414,7 @@ Anything light that rolls: motorcycles, bicycles, three-wheelers, boards. It lea
 | Field | What goes in | Without it | What it does |
 |---|---|---|---|
 | `movement.top` | number, m/s, 0.1 to 150 | `27` | Top speed with the sprint key held. 10 m/s is 36 km/h or 22 mph. |
-| `movement.cruise` | number, m/s, 0.1 to 150 | `18` | Top speed without it. |
+| `movement.cruise` | number, m/s, 0.1 to 150 |  | As fast as it goes without it. Left out: two thirds of the top. |
 | `movement.accel` | number, m/s², 0.05 to 60 | `6` | How hard it pulls away. |
 | `movement.brake` | number, m/s², 0.05 to 60 | `9` | How hard it brakes. |
 | `movement.roll` | number, m/s², 0 to 10 | `0.3` | What rolling takes away. Low coasts for ever. |
@@ -426,7 +451,7 @@ Floats on the drawn water and rides its waves. Engine, paddle or oars.
 | `movement.beam` | number, m, 0.1 to 30 |  | Its width. Left out: the size's. |
 | `movement.draft` | number, m, 0.02 to 5 | `0.25` | How deep it lies. It runs aground in less. |
 | `movement.top` | number, m/s, 0.1 to 100 | `18` | Top speed with the sprint key held. |
-| `movement.cruise` | number, m/s, 0.1 to 100 | `11` | Top speed without it. |
+| `movement.cruise` | number, m/s, 0.1 to 100 |  | As fast as it goes without it. Left out: six tenths of the top. |
 | `movement.reverse` | number, m/s, 0 to 30 | `3` | Backwards. |
 | `movement.accel` | number, m/s², 0.05 to 60 | `4` | How hard it is pushed. |
 | `movement.brake` | number, m/s², 0.05 to 60 | `3.5` | Against the way it goes. |

@@ -295,8 +295,8 @@ function work(d, M, sized) {
     }
     return
   }
-  if (m.model === 'wheels') mine(m, 'base', s.length * 0.66)
-  if (m.model === 'boat') { mine(m, 'length', s.length * 0.98); mine(m, 'beam', s.width) }
+  if (m.model === 'wheels') { mine(m, 'base', s.length * 0.66); mine(m, 'cruise', (m.top * 2) / 3) }
+  if (m.model === 'boat') { mine(m, 'cruise', m.top * 0.61); mine(m, 'length', s.length * 0.98); mine(m, 'beam', s.width) }
   if (d.body !== null) {
     const b = (d.body ??= {})
     mine(b, 'radius', clamp(Math.min(s.width, s.length) / 2, 0.05, 20))

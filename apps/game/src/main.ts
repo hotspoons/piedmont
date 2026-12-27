@@ -1945,6 +1945,8 @@ async function loadSite(slug: string) {
     get me() { return me },
     /** the ways of getting about, as a program has them (game/modes/api.ts) */
     modes: modesApi,
+    /** every vehicle there is: `piedmont.vehicles.define({ ... })` brings one, `.list()` shows them (game/vehicles) */
+    vehicles: VEHICLES,
     get people() { return people },
     get powers() { return powers },
     /** run a program from its JavaScript, with no service to build it: `piedmont.runProgram(js)` */

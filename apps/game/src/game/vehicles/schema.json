@@ -230,7 +230,7 @@
       "defaults": { "mass": 250, "size": { "length": 2, "width": 0.7, "height": 1.1 }, "enter": "Get on" },
       "fields": {
         "top": { "type": "number", "unit": "m/s", "min": 0.1, "max": 150, "default": 27, "says": "Top speed with the sprint key held. 10 m/s is 36 km/h or 22 mph." },
-        "cruise": { "type": "number", "unit": "m/s", "min": 0.1, "max": 150, "default": 18, "says": "Top speed without it." },
+        "cruise": { "type": "number", "unit": "m/s", "min": 0.1, "max": 150, "says": "As fast as it goes without it. Left out: two thirds of the top." },
         "accel": { "type": "number", "unit": "m/s²", "min": 0.05, "max": 60, "default": 6, "says": "How hard it pulls away." },
         "brake": { "type": "number", "unit": "m/s²", "min": 0.05, "max": 60, "default": 9, "says": "How hard it brakes." },
         "roll": { "type": "number", "unit": "m/s²", "min": 0, "max": 10, "default": 0.3, "says": "What rolling takes away. Low coasts for ever." },
@@ -267,7 +267,7 @@
         "beam": { "type": "number", "unit": "m", "min": 0.1, "max": 30, "says": "Its width. Left out: the size's." },
         "draft": { "type": "number", "unit": "m", "min": 0.02, "max": 5, "default": 0.25, "says": "How deep it lies. It runs aground in less." },
         "top": { "type": "number", "unit": "m/s", "min": 0.1, "max": 100, "default": 18, "says": "Top speed with the sprint key held." },
-        "cruise": { "type": "number", "unit": "m/s", "min": 0.1, "max": 100, "default": 11, "says": "Top speed without it." },
+        "cruise": { "type": "number", "unit": "m/s", "min": 0.1, "max": 100, "says": "As fast as it goes without it. Left out: six tenths of the top." },
         "reverse": { "type": "number", "unit": "m/s", "min": 0, "max": 30, "default": 3, "says": "Backwards." },
         "accel": { "type": "number", "unit": "m/s²", "min": 0.05, "max": 60, "default": 4, "says": "How hard it is pushed." },
         "brake": { "type": "number", "unit": "m/s²", "min": 0.05, "max": 60, "default": 3.5, "says": "Against the way it goes." },
