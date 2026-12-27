@@ -2823,11 +2823,19 @@ async function runProgram(js: string, path = 'console'): Promise<boolean> {
   if (ok && path === 'console') rerun = () => runProgram(js)
   return ok
 }
+/** counts the games asked for, so that a slow one does not start over the next */
+let starting = 0
 async function runDef(def: GameDef, path: string): Promise<boolean> {
   if (finishView.open) { closeFinish(); resumeGame() }
   stopProgram()
   // the people in it are its own
   passersby.clear(people.crowd)
+  // it deals its places in `setup`, so the houses about must be known by then: a car was left in somebody's bedroom.
+  // (a map server that does not answer is no reason not to play)
+  const here = playerBody(), mine = ++starting
+  await Promise.race([site?.outlines(here.x, here.y, 700), new Promise((r) => setTimeout(r, 8000))])
+  // another was asked for meanwhile
+  if (mine !== starting) return false
   const run = new GameRun(programHost(), def)
   const ok = await run.start()
   if (!ok) {
@@ -4538,19 +4546,22 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   const gain = total.map((t) => k * Math.pow(grey0 / Math.max(1e-5, t), wbAmt))
   const grey = (level * 0.8) as number
   const tl = Math.max(0.05, luminance([tint.r, tint.g, tint.b]))
-  const cloudy = [tint.r, tint.g, tint.b].map((c) => (c / tl) * grey)
+  // light through cloud is nearly white: a third of the tint, or everything far off in a storm goes blue
+  const cloudy = [tint.r, tint.g, tint.b].map((c) => (0.35 * (c / tl) + 0.65) * grey)
+  /** a shut sky is brightest overhead, where the cloud is looked through the short way */
+  const dim = (up: number) => 1 - 0.2 * Math.exp(-up / 9)
   const mix = (a: number, b: number, t: number) => a + (b - a) * t
   // where the clouds are drawn over it, the sky in their gaps is still blue; only a shut one is grey
   // (and the rim of the sky shuts first: `shutOff`)
   const veil = (up: number) => (clouds.on ? shutOff(overcast, up) : overcast)
   const veiled = veil(90), rim = veil(0)
   const table = new Float32Array(m.table.length)
-  let shut = 0
+  let shut = 0, dark = 1
   for (let i = 0; i < table.length; i += 3) {
-    if (i % (SKY_W * 3) === 0) shut = veil((i / (SKY_W * 3) / (SKY_H - 1)) ** 2 * 90)
-    let r = mix(m.table[i] * gain[0], cloudy[0], shut)
-    let g = mix(m.table[i + 1] * gain[1], cloudy[1], shut)
-    let b = mix(m.table[i + 2] * gain[2], cloudy[2], shut)
+    if (i % (SKY_W * 3) === 0) { const up = (i / (SKY_W * 3) / (SKY_H - 1)) ** 2 * 90; shut = veil(up); dark = dim(up) }
+    let r = mix(m.table[i] * gain[0], cloudy[0] * dark, shut)
+    let g = mix(m.table[i + 1] * gain[1], cloudy[1] * dark, shut)
+    let b = mix(m.table[i + 2] * gain[2], cloudy[2] * dark, shut)
     if (T.SKY_DAY_SAT !== 1 || T.SKY_DAY_VAL !== 1) {
       const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
       r = Math.max(0, l + (r - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
@@ -4579,7 +4590,7 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
   // it: a cloud sees the whole of the sky, which is blue then, and its shaded side is blue-grey, not brown
   const dome = rgb(m.zenith, 1).lerp(rgb(m.horizonAway, 1), 0.45), whole = rgb(m.sky, Math.PI)
   dome.lerp(whole.multiplyScalar(luminance([dome.r, dome.g, dome.b]) / Math.max(1e-5, luminance([whole.r, whole.g, whole.b]))), low)
-  return { table, sunE, sunTop, skyE, dome, ground, zenith: rgb(m.zenith, 1), horizonSun: rgb(m.horizonSun, 1, rim), horizonAway: rgb(m.horizonAway, 1, rim) }
+  return { table, sunE, sunTop, skyE, dome, ground, zenith: rgb(m.zenith, 1), horizonSun: rgb(m.horizonSun, dim(0), rim), horizonAway: rgb(m.horizonAway, dim(0), rim) }
 }
 
 /** do the clouds shade the ground themselves? Without a sun shadow the lamp is dimmed for all of it, as before */

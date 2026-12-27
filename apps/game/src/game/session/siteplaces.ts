@@ -16,13 +16,13 @@ export function placesOf(site: Site): PlacesHost {
     // buildings stream in with some worlds, so they are looked at again each time
     roofs: () => {
       const out: PlaceRoof[] = []
-      for (const b of site.manifest.buildings ?? []) {
+      for (const b of new Set([...(site.manifest.buildings ?? []), ...site.outlined])) {
         if (b.roof !== 'flat' || !((b.area_m2 ?? 0) > ROOF_M2) || !b.ring?.length) continue
         let x = 0, y = 0
         for (const p of b.ring) { x += p[0]; y += p[1] }
         x /= b.ring.length; y /= b.ring.length
         // an L's middle is in its yard
-        if (!site.insideBuilding(x, -y)) continue
+        if (!site.insideBuilding(x, -y, 0.01)) continue
         const g = site.groundAt(x, -y), up = Math.max(2.5, b.height_m ?? 6)
         if (g !== null) out.push({ x, y, z: g + up, up, yaw_deg: b.rect?.yaw_deg ?? 0 })
       }

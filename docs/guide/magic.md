@@ -125,6 +125,8 @@ if (start) api.modes.set('walk-third', start)
 - Every answer can be `null`: a map may have no flat roofs. Have something else ready.
 - `find` looks as far as three times `max` before it gives up. If that is too far, check the distance.
 - `along(place, metres)` goes on down the same road; `at(x, y)` says what is there.
+- The buildings within 700 m of the player are known before `setup` runs, loaded or not, so an `open` place is
+  never inside one.
 - The same seed deals the same places. `api.places.seed(7)` sets it; `api.places.random()` draws from it.
 
 ## A whole game

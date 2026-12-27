@@ -303,6 +303,13 @@ export interface Site {
   /** is world x, z inside a building's footprint, or within `pad` metres of one */
   insideBuilding: (x: number, z: number, pad?: number) => boolean
   /**
+   * Knows the outline of every building within `r` metres of site x, y once it is done, built or not: buildings
+   * stream in, and until one has, `insideBuilding` with a pad would call its ground open.
+   */
+  outlines: (x: number, y: number, r: number) => Promise<void>
+  /** the buildings `outlines` has asked for */
+  outlined: NonNullable<Manifest['buildings']>
+  /**
    * The elevated carriageways near a point as drivable trimesh ribbons in the SITE frame (x east,
    * y north, z up), keyed by carriageway — the deck colliders for `physGroundAt`'s omitted levels.
    */
@@ -2333,6 +2340,21 @@ if (uLodOn > 0.5) {
   let replantDue = false
   /** where the buildings stand, as their tiles stream in — no tree grows inside one */
   const footprints = new FootprintMask()
+  // those asked for ahead of their cells. Apart from `footprints`, whose `add` tells the cell what was new to it
+  const early = new FootprintMask(), outlined: NonNullable<Manifest['buildings']> = [], askedFor = new Set<string>()
+  const outlines = async (x: number, y: number, r: number): Promise<void> => {
+    const vt = manifest.vt?.buildings?.length ? manifest.vt : null
+    const learn = (key: string, list: NonNullable<Manifest['buildings']>) => {
+      if (askedFor.has(key)) return
+      askedFor.add(key)
+      for (const b of list) { b.height_m = guessedHeight(b); outlined.push(b) }
+      early.add(list)
+    }
+    if (!vt) { learn('all', manifest.buildings ?? []); return }
+    const size = vt.size_m || 1000
+    await Promise.all(vt.buildings!.filter((t) => Math.hypot(x - Math.max(t.x * size, Math.min((t.x + 1) * size, x)), y - Math.max(t.y * size, Math.min((t.y + 1) * size, y))) <= r)
+      .map(async (t) => { const f = await loadVectorTile(manifest.slug, vt.dir, t.x, t.y); if (f.buildings) learn(`${t.x},${t.y}`, f.buildings as NonNullable<Manifest['buildings']>) }))
+  }
   /** a footprint tile arrived: free the trees already standing in it (set once the trees exist) */
   let cullTrees: (box: [number, number, number, number]) => void = () => {}
   /** the same for a car park */
@@ -5829,7 +5851,9 @@ if (uLodOn > 0.5) {
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     waterAt: (x, z) => water.at(x, -z),
     // a room that can be stood in is not the inside of a solid building
-    insideBuilding: (x, z, pad = 0) => footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z)),
+    insideBuilding: (x, z, pad = 0) => (footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z))) || (pad > 0 && early.inside(x, -z, pad)),
+    outlines,
+    outlined,
     decksNear: (x, z, r) => decksNearOut(x, z, r),
     climbsNear: (x, z, r) => climbs.near(x, z, r),
     climbVersion: () => climbs.version,
