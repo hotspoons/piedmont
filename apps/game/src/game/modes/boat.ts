@@ -52,14 +52,15 @@ function aground(world: Around, m: BoatSpec, x: number, z: number, yaw: number):
 }
 
 /** the waves under the hull: how high its middle rides, and how they tilt it, rad. Long hulls lie across short waves */
-function onWaves(world: Around, m: BoatSpec, s: ModeState): { up: number; pitch: number; roll: number } {
+function onWaves(world: Around, m: BoatSpec, s: ModeState, planing = 0): { up: number; pitch: number; roll: number } {
   const wave = world.wave
   if (!wave) return { up: 0, pitch: 0, roll: 0 }
   const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw), l = m.length * 0.38, b = m.beam * 0.42
   const bow = wave(s.at.x + fx * l, s.at.z + fz * l), stern = wave(s.at.x - fx * l, s.at.z - fz * l)
   const right = wave(s.at.x - fz * b, s.at.z + fx * b), left = wave(s.at.x + fz * b, s.at.z - fx * b)
-  // the sheet of water is drawn flat and only shaded as waves, so a hull may not leave it by more than it draws
-  const most = m.draft * 0.8, up = (bow + stern + right + left) / 4
+  // the sheet of water is drawn flat and only shaded as waves: much higher and a hull stands on it instead of in it,
+  // much lower and the sheet shows inside, over the floor. On the plane it is lifted clear of that, and may leap
+  const most = m.draft * (0.35 + 0.45 * planing), up = (bow + stern + right + left) / 4
   return { up: most * Math.tanh(up / most), pitch: Math.atan2(bow - stern, l * 2), roll: Math.atan2(left - right, b * 2) }
 }
 
@@ -175,7 +176,7 @@ export function stepBoat(m: BoatSpec, body: Body, s: ModeState, c: Intent, dt: n
     s.vel.y = 0; s.grounded = true
     s.pitch *= 1 - ease(5, dt); s.roll *= 1 - ease(5, dt)
   } else {
-    const on = onWaves(world, m, s), level = now.y + on.up + m.lift * planing
+    const on = onWaves(world, m, s, planing), level = now.y + on.up + m.lift * planing
     if (Math.abs(level - s.at.y) > 1.5 && s.grounded) { s.at.y = level; s.vel.y = 0 }
     s.vel.y += clamp((level - s.at.y) * 70 - s.vel.y * 9, -G, 50) * dt
     s.at.y += s.vel.y * dt

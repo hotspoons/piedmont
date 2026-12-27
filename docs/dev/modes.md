@@ -59,8 +59,8 @@ only where the water covers the ground. Use it rather than `waterAt(...).depth`.
 meets a pier, and what finds the bottom.
 
 - **Height** is a spring on the water with gravity as the most that pulls it down, so a jet ski leaves a crest by
-  itself. The drawn sheet is flat and only shaded as waves, so the heave is held to 0.8 of the draft: more would show
-  daylight under the keel. The tilt is the waves' own slope over the hull's length and beam.
+  itself. The drawn sheet is flat and only shaded as waves, so the heave is held to a third of the draft: more would
+  stand a hull on the water, or show the sheet inside it. On the plane it may be 0.8. The tilt is the waves' own slope over the hull's length and beam.
 - **Steering** turns the bow, and the keel (`keel`) takes away the way it still has sideways: that is the slide.
   `plane` is the speed it gets up at, `lift` how far, `bow` how high the bow comes first.
 - **`strokes`** makes it a paddle: thrust comes with `phase`, which also moves the oars and the arms. One cycle is one

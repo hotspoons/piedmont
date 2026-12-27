@@ -87,12 +87,12 @@ describe('afloat', () => {
       expect(b.speed).toBeLessThan(-0.3)
       expect(b.speed).toBeGreaterThanOrEqual(-m.reverse - 0.01)
     })
-    it(`${id}: rides the waves without leaving the sheet that is drawn by more than its own draft`, () => {
+    it(`${id}: rides the waves and stays in the sheet that is drawn`, () => {
       const wave = (x: number, z: number) => 0.5 * Math.sin(x * 0.5 + z * 0.4), w = lake({ wave }), s = start()
       let up = 0, tilt = 0
       for (let t = 0; t < 20; t += 1 / 60) { s.at.x += 1 / 60; lieAfloat(modeRow(id), s, 1 / 60, w); up = Math.max(up, Math.abs(s.at.y)); tilt = Math.max(tilt, Math.abs(s.roll)) }
-      expect(up).toBeGreaterThan(m.draft * 0.3)
-      expect(up).toBeLessThan(m.draft)
+      expect(up).toBeGreaterThan(m.draft * 0.25)
+      expect(up).toBeLessThan(m.draft * 0.4)
       expect(tilt).toBeGreaterThan(0.02)
     })
     it(`${id}: goes aground on a shore, is not driven up it, and comes off again`, () => {
