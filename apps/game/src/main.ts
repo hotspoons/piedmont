@@ -5658,11 +5658,12 @@ function frame() {
     }
     const who = playerBody()
     people.step(real, who, camera.position, passing())
-    powers.step(real, who)
+    powers.step(dt, who)
   }
   fpMark('people')
   if (game && !paused) {
-    game.tick(real)
+    // never more than a tenth of a second at once: a hitch, or a while in another tab, is not time that was played
+    game.tick(dt)
     showGame()
     if (game.error) { toast(`program: ${game.error}`, 'warn', 8000); game = null }
   }

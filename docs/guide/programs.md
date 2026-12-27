@@ -34,7 +34,8 @@ export default defineGame({
 ```
 
 `setup` runs once when the level starts (and again on **Restart**). `update(dt, api)`, if you
-provide it, runs every frame; `api.each(fn)` in `setup` does the same and usually reads better.
+provide it, runs every frame; `api.each(fn)` in `setup` does the same and usually reads better. A game's clock
+counts a tenth of a second a frame at most, so a hitch or a while in another tab costs the player nothing.
 Positions are metres in the world's own frame: `x` east, `y` north, `z` up.
 
 **New file** in the Program pane creates a program from a working starter. The repository also has
