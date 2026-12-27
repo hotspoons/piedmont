@@ -267,6 +267,7 @@ export class GameMap {
   setOpen(on: boolean): void {
     if (on === this.full) return
     this.full = on
+    this.eased = false
     // the last picture was drawn for the other size: nothing until the next one is there
     this.el.classList.add('turning')
     this.over.hidden = !on
@@ -308,13 +309,16 @@ export class GameMap {
   }
 
   /** every frame while it is open: the keys and the pad. The mouse and fingers come by event */
+  private eased = false
   handle(input: GameInput, dt: number): void {
     const kb = input.keyboard, gp = input.gamepad, pad = input.padConnected, w = this.want
     const key = (...codes: string[]) => (codes.some((c) => kb.isDown(c)) ? 1 : 0), axis = (a: string) => (pad ? gp.value(a) : 0)
     let x = key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft') + axis('a0+') - axis('a0-')
     let y = key('KeyW', 'ArrowUp') - key('KeyS', 'ArrowDown') + axis('a1-') - axis('a1+')
     const spin = key('KeyE') - key('KeyQ') + axis('a2+') - axis('a2-'), lean = key('KeyF') - key('KeyR') + axis('a3+') - axis('a3-')
-    const zoom = key('Equal', 'NumpadAdd', 'PageUp') - key('Minus', 'NumpadSubtract', 'PageDown') + axis('b7') - axis('b6')
+    const zoom = key('Equal', 'NumpadAdd', 'PageUp') - key('Minus', 'NumpadSubtract', 'PageDown') + (this.eased ? axis('b7') - axis('b6') : 0)
+    // a trigger that opened it does not zoom until it has been let go
+    this.eased ||= axis('b7') < 0.1 && axis('b6') < 0.1
     if (pad && (gp.lastPressed || Math.abs(axis('a0+') - axis('a0-')) + Math.abs(axis('a1+') - axis('a1-')) > 0.3)) this.hands = 'pad'
     else if (kb.anyEdge) this.hands = 'keys'
     const l = Math.hypot(x, y)

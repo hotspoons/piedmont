@@ -197,7 +197,7 @@ const horse = (): Figure => {
         footL: [0.14, 0.13], footR: [0.14, 0.13], hands: [0.42 + hard * 0.12, 1.12 - hard * 0.02],
       })
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 

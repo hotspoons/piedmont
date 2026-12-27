@@ -1621,6 +1621,14 @@ export let COCKPIT_ROLL = 0.6
 export let CHASE_BACK = 7.5
 export let CHASE_UP = 2.6
 export let CHASE_LOOK_AHEAD = 6
+/** degrees the view widens by at a jet's speed; from 45 m/s up, in whatever goes that fast. 0: it never does */
+export let SPEED_FOV = 16
+/** times the usual tremble low and fast, or on the burner. 0: none. A system set to reduced motion has neither */
+export let SPEED_SHAKE = 1
+/** degrees a view from behind, in a car, on foot or on anything else, may look up; the first person looks where it likes */
+export let CAM_UP_DEG = 45
+/** what a driver holds out of the window with no gun of their own: 0 as the world or the game says, -1 nothing, 1 a pistol, 2 a rifle, 3 a shotgun */
+export let DRIVER_GUN = 0
 export let CHASE_LAG = 8
 /** a look round the car with the mouse comes back behind it after this many metres (0: it stays), this fast (1/s) */
 export let LOOK_RETURN_M = 12
@@ -3128,6 +3136,10 @@ export const TUNE_TABS: TuneTab[] = [
         ],
       },
       {
+        title: 'the driver’s gun',
+        keys: [tune('DRIVER_GUN', () => DRIVER_GUN, (v) => (DRIVER_GUN = v), [-1, 3], 1, 'held out of the window with RB, fired with LB, where a vehicle has no weapons and the player none: 0 as the world or game says, -1 nothing, 1 pistol, 2 rifle, 3 shotgun', { lerp: 'step' })],
+      },
+      {
         title: 'ways of getting about (Tab)',
         keys: MODE_IDS.map((id) => tune(modeKnob(id), () => modeOverride(id), (v) => (MODE_SAYS[id] = v), [-1, 1], 1, `${MODES[id].name}: 0 as the world says, 1 always offered, -1 never`, { scope: 'world' })),
       },
@@ -3136,6 +3148,9 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('CHASE_BACK', () => CHASE_BACK, (v) => (CHASE_BACK = v), [2, 30], 0.5),
           tune('CHASE_UP', () => CHASE_UP, (v) => (CHASE_UP = v), [0.5, 15], 0.1),
+          tune('CAM_UP_DEG', () => CAM_UP_DEG, (v) => (CAM_UP_DEG = v), [0, 80], 1, 'how far up a view from behind may look, degrees: car, on foot, everything'),
+          tune('SPEED_FOV', () => SPEED_FOV, (v) => (SPEED_FOV = v), [0, 40], 1, 'degrees the view widens by at speed: from 45 m/s (100 mph) up, all of it at a jet’s pace on the burner; 0 = never'),
+          tune('SPEED_SHAKE', () => SPEED_SHAKE, (v) => (SPEED_SHAKE = v), [0, 4], 0.1, 'how much the view trembles low and fast, or on the burner; 0 = not at all'),
           tune('CHASE_LOOK_AHEAD', () => CHASE_LOOK_AHEAD, (v) => (CHASE_LOOK_AHEAD = v), [0, 40], 0.5),
           tune('LOOK_RETURN_M', () => LOOK_RETURN_M, (v) => (LOOK_RETURN_M = v), [0, 100], 1, 'metres driven after a mouse look is let go before the view swings back behind the car; 0 = it stays'),
           tune('LOOK_RETURN_RATE', () => LOOK_RETURN_RATE, (v) => (LOOK_RETURN_RATE = v), [0.5, 10], 0.1, 'how fast it swings back'),

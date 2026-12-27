@@ -76,7 +76,7 @@ nothing gracefully when the answer is empty.
 | people | `api.npcs.add(spec)`, `.find(id)`, `.list({...})`, `.tell(who, { does })`, `.say(who, text)`, `.on('out', fn)`: [People and fighting](people.md) | Place → People |
 | health and fighting | `api.health.get()`, `.hurt()`, `.heal()`, `.revive()`, `api.fight.rules({...})`, `api.me` | |
 | magic | `api.magic.teach(spell)`, `.cast(id, at)`, `.breath()`, `.tune({...})`, `.on('cast', fn)`: [Magic, weapons and pick-ups](magic.md) | |
-| weapons in the hand | `api.weapons.give(id, rounds)`, `.hold(id)`, `.fire(at)`, `.held()` | Assets → Weapons |
+| weapons in the hand | `api.weapons.give(id, rounds)`, `.hold(id)`, `.fire(at)`, `.held()`, `.sidearm(id)` | Assets → Weapons |
 | pick-ups | `api.pickups.add(spec)`, `.move(id, to)`, `.place(id)`, `.on('taken', fn)` | Place → Pick-ups |
 | places by rule | `api.places.find('roof', { near, min, max })`, `.several()`, `.along()`, `.at(x, y)`, `.seed()` | the map |
 | ways of getting about | `api.modes.set(id, at)`, `.offer([...])`, `.keys(false)`, `.place(id, at)`, `.on('enter', fn)` | |
@@ -85,7 +85,7 @@ nothing gracefully when the answer is empty.
 | sound | `api.audio.play(slot, { at, gain })`, `.loop(slot)`, `.override(slot, clips)`, `.slots()` | the sound bank |
 | score and winnings | `api.score.currency('$')`, `.add(amount, label)`, `.set()`, `.get()`, `.lines()` | |
 | the end | `api.win(text)`, `api.lose(text)`, `api.finish({...})`, `api.on('finish', fn)` | |
-| the interface | `api.ui.mode('game')`, `api.ui.developer(false)`, `api.ui.teleport(false)`, `api.ui.transport(false)`, `api.ui.settings.hide(...)`, `api.ui.hud.hide(...)` | |
+| the interface | `api.ui.mode('game')`, `api.ui.developer(false)`, `api.ui.teleport(false)`, `api.ui.transport(false)`, `api.ui.settings.hide(...)`, `api.ui.hud.hide(...)`, `api.ui.menu({...})`, `api.ui.on('up', fn)`: [below](#the-d-pad-and-a-menu-of-your-own) | |
 | everything else | `api.world`, `api.actors` | the game's entity system |
 
 The Program pane's completion and hover carry the full declarations, with a description of every
@@ -134,6 +134,40 @@ api.ui.hud.hide('gear')                     // speed, gear, heading, road, eleva
 
 Setting ids are a fixed list; a misspelt one is an error in the editor, not a control that quietly
 stays.
+
+## The D-pad and a menu of your own
+
+The engine binds nothing to the D-pad: it is the game's.
+
+```ts
+api.ui.on('up', openShop, { key: 'KeyU' })     // D-pad up, or U on a keyboard
+
+function openShop() {
+  const rows = () => [
+    { id: 'medkit', label: 'Medkit', detail: '$20', off: api.score.get() < 20 },
+    { id: 'rounds', label: 'Pistol, 30 rounds', detail: '$35', off: api.score.get() < 35 },
+  ]
+  const shop = api.ui.menu({
+    title: 'Shop',
+    items: rows(),
+    stay: true,                                 // open until the player leaves
+    pick: (id) => {
+      if (id === 'medkit') { api.score.add(-20, 'Shop'); api.health.heal(50) }
+      if (id === 'rounds') { api.score.add(-35, 'Shop'); api.weapons.give('pistol', 30) }
+      shop.items(rows())
+    },
+    closed: () => api.say('Mind how you go.'),
+  })
+}
+```
+
+- While a menu is open the D-pad, A and B (the arrow keys, Enter, Backspace and Escape) are the menu's
+  and do nothing else. Everything else still drives, and the world goes on.
+- A menu opened from `pick` lies over the first, and B comes back to it. Without `stay` a choice closes it.
+- `api.ui.on` takes `up`, `down`, `left` or `right`, works while no menu is open, and returns what stops it. A
+  key the player has bound to something keeps what it does.
+- Left and right page the objective list, and down picks the next spell, in a game that binds nothing to them.
+- `skeleton.ts` has a small one to start from.
 
 ## Sounds in a program
 

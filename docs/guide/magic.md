@@ -12,14 +12,16 @@ spells, what is in your hand.
 | | Keyboard | Gamepad |
 |---|---|---|
 | Cast the picked spell | T | right stick click |
-| Next spell | Z | D-pad down |
-| Next weapon, then bare hands | Y | left stick click |
+| Next spell | Z | D-pad down, unless the game uses it for something else |
+| Next weapon, then bare hands | Y | RB, on foot |
 | Use what is in your hand | J, or the left mouse button | X |
 
 - Spells and shots go where the ring in the middle of the view points. A spell that bends goes to the foe
   nearest to it.
 - A spell takes **breath**, which comes back when you stop casting.
 - You can cast from a car, a horse or the air.
+- In a car with no weapons of its own, or on a motorcycle, what is in your hand goes out of the window: see
+  [Playing a world](playing.md#controls).
 - Somebody who is about to cast or shoot glows, or takes aim, for half a second first. Move.
 
 ## Placing pick-ups
@@ -89,6 +91,18 @@ api.weapons.on('fired', (e) => { if (e.id === 'player') shots++ })
 `give`, `drop`, `hold`, `held`, `carried`, `fire`, `reload`, `list`. The ids are the ones in
 Assets → Weapons, your own builds included. A `beam`, a gun, a thrown grenade and a crowbar all go in the
 hand; `api.fight.allow(false)` stops fists and weapons together.
+
+**The driver's gun.** Somebody at the wheel with no gun has nothing to hold out of the window. A game may lend
+them one, which is theirs only while they are in the vehicle and does not run out:
+
+```ts
+api.weapons.sidearm('pistol')    // null: nothing, whatever the world says
+api.weapons.aircraft(false)      // no guns on the helicopter, the plane and the jet
+```
+
+A world says the same for itself: **Getting about → A driver's gun** in the world editor, or `look.arms` in its
+`tuning.json` (`{ "hand": "pistol" }`; `{ "aircraft": false }`). A world that says nothing lends nothing. The
+`DRIVER_GUN` knob in the tuning panel is for trying it.
 
 ## Pick-ups from a program
 

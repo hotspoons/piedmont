@@ -5,12 +5,57 @@
 // back. So the player asks for a RESULT (this bank, this climb, this way) and this works the stick
 // to get it, the way fly-by-wire does. The physics underneath is unchanged, so a slow wing still
 // stalls and a helicopter still has to tilt to go anywhere.
-import { NEUTRAL, fly, type Controls, type World } from '../move/transport'
+import { NEUTRAL, angleOfAttack, axes, fly, type Controls, type World } from '../move/transport'
 import { G, clamp, ease, travel, wrap, type Around, type Intent, type ModeState } from './motion'
 import type { AirSpec, Body } from './registry'
 
 /** the pulse of a flapping wing averaged over a beat (transport.ts pushes 1.4 × thrust up, half the time) */
 const BEAT_LIFT = 1.4 / Math.PI
+
+/** the angle of attack a stunt pulls to at full stick: short of the stall */
+const PULL = 0.34
+/** times its stalling speed that a wing wants before it is pulled up into a loop */
+const LOOP_SPEED = 1.6
+
+/**
+ * STUNTS. Held over, an ordinary stick only banks: nobody rolls by turning hard. Asked for (`Intent.stunt`)
+ * the stick is the ailerons and the elevator themselves, and stays so until it is let go; then the wings
+ * come level by the short way round before the ordinary hands take over. Null: nothing of the kind is on.
+ */
+function stunt(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls['aero'] | null {
+  const k = m.stunts, sp = m.craft
+  if (!k || s.grounded) { s.stunt = null; return null }
+  const over = clamp(c.side + c.strafe, -1, 1), nose = clamp(c.nose + c.lift, -1, 1), stick = Math.max(Math.abs(over), Math.abs(nose))
+  if (c.stunt && stick > 0.5) s.stunt = { yaw: s.stunt?.yaw ?? s.yaw, out: false }
+  else if (s.stunt && !s.stunt.out && stick < 0.3) s.stunt.out = true
+  if (!s.stunt) return null
+  const v = Math.max(8, Math.hypot(s.vel.x, s.vel.y, s.vel.z)), { fwd, up } = axes(s.yaw, s.pitch, s.roll)
+  const lift = (m.craft.lift * k.pull * v * v) / m.craft.massKg
+  if (s.stunt.out && Math.abs(s.roll) < Math.min(m.bank, 0.5)) { s.stunt = null; s.path = 0; return null }
+  // what holds it up as it goes round: twice its weight while the wings lie flat, either way up, for nothing on edge
+  let want = (G * up.y * (s.stunt.out ? 1.5 : 1.9)) / lift
+  let roll = over * k.roll, pull = 0
+  if (s.stunt.out) {
+    // near the vertical there is no level to roll to yet: the nose comes down first
+    roll = Math.abs(s.pitch) > 1.35 ? 0 : clamp(-s.roll * 4, -k.roll, k.roll)
+    s.path = 0
+  } else if (Math.abs(nose) > 0.3) {
+    // too slow to get over the top, it holds level with the throttle open until it is not, rather than hang there and fall
+    const waits = nose > 0 && v < sp.stallMs * LOOP_SPEED && up.y > 0.7 && s.vel.y < v * 0.2
+    if (waits) want = (G - s.vel.y * 1.5) / lift
+    else { want = nose * PULL; pull = nose * 0.5 }
+  }
+  const now = angleOfAttack(s.vel, fwd, up)
+  s.lever = Math.min(1, s.lever + dt)
+  return { roll, pitch: clamp((clamp(want, -PULL, PULL) - now) * 7 + pull, -k.pitch, k.pitch), pull: k.pull }
+}
+
+/** how far it leans with the stick right over: `bank`, or as far as `turnG` takes at a speed whose wings will carry it */
+export function fullBank(m: AirSpec, v: number): number {
+  if (!m.turnG) return m.bank
+  const can = (m.craft.lift * v * v * 0.24) / (m.craft.massKg * G)
+  return Math.max(Math.min(m.bank, 1), Math.acos(1 / Math.max(1.0001, Math.min(m.turnG, can))))
+}
 
 function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
   const sp = m.craft
@@ -19,6 +64,9 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
   const level = Math.hypot(s.vel.x, s.vel.z)
   const stick = clamp(c.nose + c.lift, -1, 1)
   const out: Controls = { ...NEUTRAL, yaw: c.turn + (s.grounded ? c.side : 0), boost: c.boost && !flaps }
+
+  const aero = stunt(m, s, c, dt)
+  if (aero) return { ...out, yaw: 0, throttle: s.lever, aero }
 
   if (flaps) {
     // it beats to go faster, to climb, and to stay up; otherwise it glides
@@ -29,9 +77,10 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
     if (out.brake && stick <= 0) out.throttle = 0
     s.path += (stick * m.climb - s.path) * ease(3, dt)
   } else {
-    s.lever = clamp(s.lever + c.fwd * 0.45 * dt, 0, 1)
+    s.lever = clamp(s.lever + c.fwd * (m.spool ?? 0.45) * dt, 0, 1)
     out.throttle = s.lever
-    out.brake = c.jump || (s.grounded && c.fwd < 0)
+    // the throttle all the way back and still held back is the brake: one trigger, less and less and then stop
+    out.brake = c.jump || (c.fwd < 0 && (s.grounded || s.lever <= 0))
     // the stick moves the path and letting go holds it; near level it finds level
     if (stick) s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb)
     else if (Math.abs(s.path) < 0.12) s.path *= Math.exp(-2 * dt)
@@ -40,13 +89,14 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
     if (!s.grounded) s.path = Math.min(s.path, clamp(spare, -0.25, 1) * 1.2)
   }
 
-  const bank = (s.grounded ? 0 : clamp(c.side + c.strafe, -1, 1) * m.bank) - s.roll
+  // by the short way round, whichever way up it is
+  const bank = wrap((s.grounded ? 0 : clamp(c.side + c.strafe, -1, 1) * fullBank(m, v)) - s.roll)
   out.roll = Math.abs(bank) < 0.004 ? 0 : clamp((bank * 4) / sp.rate.roll, -1, 1)
 
   // the wing has to carry the weight across the bank and bend the path to the one asked for
   const now = Math.atan2(s.vel.y, Math.max(0.5, level))
   const beat = flaps ? (out.throttle * sp.thrustN * BEAT_LIFT) / sp.massKg : 0
-  const n = (G * Math.cos(now) - beat) / Math.max(0.3, Math.cos(s.roll)) + 1.6 * (s.path - now) * v
+  const n = (G * Math.cos(now) - beat) / Math.max(m.turnG ? 1 / (m.turnG * 1.15) : 0.3, Math.cos(s.roll)) + 1.6 * (s.path - now) * v
   const alpha = clamp((n * sp.massKg) / (sp.lift * Math.max(4, v * v)), -0.3, 0.37)
   const nose = v < sp.stallMs ? (flaps ? 0.25 : Math.min(0, now)) : now + alpha
   out.pitch = s.grounded && s.path <= 0.02 ? 0 : clamp((-(nose - s.pitch) * 7) / sp.rate.pitch, -1, 1)
@@ -65,10 +115,13 @@ function rotor(m: AirSpec, s: ModeState, c: Intent): Controls {
   if (sp.flight === 'omni') {
     out.throttle = clamp(c.fwd, 0, 1) * (c.boost ? 1 : 0.6)
     out.lift = ((up - (out.throttle * sp.thrustN) / sp.massKg) * sp.massKg) / (sp.thrustN * 0.8)
-    out.brake = c.fwd < 0
+    out.slide = c.strafe * (c.boost ? 1 : 0.6)
+    out.brake = c.fwd < 0 && !c.strafe
     return out
   }
   const lean = c.boost ? 0.6 : m.bank
+  // tilted over with way on it comes round into the turn; standing, it only slides
+  out.yaw = clamp(out.yaw + c.strafe * clamp(along * 0.02, 0, 0.5), -1, 1)
   // with the stick let go it tilts against the way it is drifting and stops itself
   const pitch = c.fwd ? -c.fwd * lean : clamp(along * 0.035, -0.32, 0.32)
   const roll = c.strafe ? c.strafe * lean : clamp(-across * 0.05 + out.yaw * Math.min(0.3, Math.abs(along) * 0.012), -0.35, 0.35)
@@ -101,6 +154,7 @@ export function stepAir(m: AirSpec, body: Body, s: ModeState, c: Intent, dt: num
   s.speed = Math.hypot(s.vel.x, s.vel.z) * (Math.sin(s.yaw) * s.vel.x - Math.cos(s.yaw) * s.vel.z < -0.5 ? -1 : 1)
   s.effort += ((s.grounded && !stick.throttle ? 0.15 : Math.max(sp.flight === 'flap' && c.nose + c.lift > 0 ? 0.85 : 0.3, clamp(Math.abs(stick.throttle), 0, 1))) - s.effort) * ease(2, dt)
   s.steer = stick.yaw * 0.4
+  s.lit = !!stick.boost && s.lever > 0.4
   s.look.yaw = s.yaw
   s.wet = false
 }

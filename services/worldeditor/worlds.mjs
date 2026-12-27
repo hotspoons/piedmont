@@ -150,6 +150,13 @@ export function validate(world, sharding = {}) {
         if (typeof L.modes !== 'object' || Array.isArray(L.modes)) errors.push('look.modes must be an object of mode id -> true or false')
         else for (const [id, on] of Object.entries(L.modes)) if (!/^[a-z][a-z0-9-]{0,31}$/.test(id) || typeof on !== 'boolean') errors.push(`look.modes: "${id}" must be a mode id set to true or false`)
       }
+      // what a driver with nothing in hand has to shoot with, and whether aircraft shoot (game/powers/armout.ts)
+      if (L.arms != null) {
+        const { hand, aircraft, ...rest } = typeof L.arms === 'object' && !Array.isArray(L.arms) ? L.arms : { bad: 1 }
+        if (Object.keys(rest).length) errors.push('look.arms must be { hand, aircraft } and nothing else')
+        if (hand != null && !SIDEARMS.includes(hand)) errors.push(`look.arms.hand must be one of ${SIDEARMS.join(', ')}`)
+        if (aircraft != null && typeof aircraft !== 'boolean') errors.push('look.arms.aircraft must be true or false')
+      }
     }
   }
   return { ok: errors.length === 0, errors, warnings }
@@ -161,6 +168,9 @@ export function validate(world, sharding = {}) {
  * override any of them and need not mention any: the list is the vocabulary, not a requirement.
  */
 export const SURFACE_ROLES = ['road', 'shoulder', 'sidewalk', 'paving', 'ground_cover', 'verge']
+
+/** what a world may put in the hand of a driver who carries nothing (apps/game/src/game/powers/armout.ts) */
+export const SIDEARMS = ['pistol', 'rifle', 'shotgun']
 
 /** the palettes the viewer has (apps/game/src/style.ts) and the four seasons */
 export const STYLES = ['realistic', 'fantasy']
@@ -222,6 +232,7 @@ export function fromDraw({ slug, name, boundary, centre, radius_m, primary, road
     if (Number.isFinite(look.relief) && Number(look.relief) !== 1) L.relief = Number(look.relief)
     // kept as they came, so that `validate` refuses a bad one; an empty choice is no choice
     if (look.modes != null && !(typeof look.modes === 'object' && !Object.keys(look.modes).length)) L.modes = look.modes
+    if (look.arms != null && !(typeof look.arms === 'object' && !Object.keys(look.arms).length)) L.arms = look.arms
     if (Object.keys(L).length) world.look = L
   }
   // only the roles that were actually chosen: an empty object would say "this world overrides

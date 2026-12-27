@@ -21,6 +21,7 @@
 
 import * as T from '../../tuning'
 import { squealMix, SoundBank, type BankManifest, type ResolvedClip, type SoundOverrides } from './soundbank'
+import { RoarVoice, type Roar } from './roar'
 
 const MAX_VOICES = 28
 
@@ -263,6 +264,15 @@ export class Sfx {
         voices = null
       },
     }
+  }
+
+  private roaring: RoarVoice | null = null
+  /** the engine of the jet the player is in, once a frame; null when there is none */
+  roar(r: Roar | null, power = 0, boost = false): void {
+    if (!r) { this.roaring?.stop(); this.roaring = null; return }
+    if (!this.ctx || !this.bus) return
+    this.roaring ??= new RoarVoice(this.ctx, this.bus)
+    this.roaring.set(r, power, boost)
   }
 
   /** the tab is hidden or unfocused, or the game is paused */
