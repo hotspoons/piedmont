@@ -25,7 +25,7 @@ import { massMesh, type Recolour } from './buildings'
 import type { SiteFacts } from './buildingsites'
 import type { MassArrays, MassPool } from './massing'
 import type { TreePoint } from './streettrees'
-import type { WaterLine } from './water'
+import type { WaterArea, WaterLine } from './water'
 import { STATION_N } from './keepout'
 
 /** the planter near the eye, as far as this file needs to know it */
@@ -129,13 +129,13 @@ export class FarWorld {
     for (const m of this.woods.mats) this.woodsGroup.add(this.cards(m, { at: new Float32Array(4), inst: new Float32Array(4), n: 1, lo: 0, hi: 0 }, 0, 0, 1e6))
   }
   /** the planting knobs, or the kinds of tree, are these now: every tile that was made by others is made again */
-  setRule(rule: FarRule['rule'], chooser: FarRule['chooser'], clear: FarRule['clear']): void {
-    const key = JSON.stringify([rule, chooser.kinds, chooser.forced, clear])
+  setRule(rule: FarRule['rule'], chooser: FarRule['chooser'], clear: FarRule['clear'], sea: FarRule['sea']): void {
+    const key = JSON.stringify([rule, chooser.kinds, chooser.forced, clear, sea])
     if (key === this.rule || !this.woods) return
     this.rule = key
     if (rule.cellM !== this.woods.cellM) { for (const t of this.tiles.values()) this.drop(t); this.tiles.clear() }
     this.woods.cellM = rule.cellM
-    this.post({ kind: 'rule', rule, chooser, clear })
+    this.post({ kind: 'rule', rule, chooser, clear, sea })
     for (const t of this.tiles.values()) t.stale = true
     this.at.x = Infinity
   }
@@ -158,11 +158,11 @@ export class FarWorld {
     const roads = Float32Array.from(d)
     this.worker.postMessage({ kind: 'keep', roads, fresh } satisfies FarJob, [roads.buffer])
   }
-  /** car parks and streams arrived */
-  addGround(lots: { ring: [number, number][] }[], water: WaterLine[]): void {
-    if (!lots.length && !water.length) return
-    for (const pts of [...lots.map((l) => l.ring), ...water.map((w) => w.pts)]) this.againOver(pts)
-    this.post({ kind: 'keep', lots: lots.map(({ ring }) => ({ ring })), water })
+  /** car parks and water arrived */
+  addGround(lots: { ring: [number, number][] }[], water: WaterLine[], areas: Pick<WaterArea, 'id' | 'ring'>[]): void {
+    if (!lots.length && !water.length && !areas.length) return
+    for (const pts of [...lots.map((l) => l.ring), ...water.map((w) => w.pts), ...areas.map((a) => a.ring)]) this.againOver(pts)
+    this.post({ kind: 'keep', lots: lots.map(({ ring }) => ({ ring })), water, areas: areas.map(({ id, ring }) => ({ id, ring })) })
   }
   private againOver(pts: readonly (readonly number[])[]): void {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity

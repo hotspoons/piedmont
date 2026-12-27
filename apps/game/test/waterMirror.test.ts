@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { clipNear } from '../src/visuals/waterReflect'
+import { clipNear, waterAhead } from '../src/visuals/waterReflect'
 
 describe('the mirror under a lake', () => {
   // an eye 4 m under the water, looking a little up: what is above the water is drawn, what is under it is not
@@ -18,5 +18,19 @@ describe('the mirror under a lake', () => {
     // on one line of sight, nearer is still nearer
     const a = depth(0, 2, -40), b = depth(0, 8, -80)
     expect(reversed ? a > b : a < b).toBe(true)
+  })
+})
+
+describe('which water the mirror is for', () => {
+  // a creek at 0.31 with a pool at 0.5 on the bank to the north, past z = -40, and land at the bank between
+  const at = (_: number, z: number) => (z > -30 ? 0.31 : z < -40 ? 0.5 : null)
+  it('is the one the eye is over, whatever lies near', () => expect(waterAhead(at, { x: 0, y: 1.6, z: 0 }, 0, -1)).toBe(0.31))
+  it('is the first ahead from the bank', () => {
+    expect(waterAhead(at, { x: 0, y: 2, z: -36 }, 0, -1)).toBe(0.5)
+    expect(waterAhead(at, { x: 0, y: 2, z: -36 }, 0, 1)).toBe(0.31)
+  })
+  it('is none when there is none ahead, or it stands over the eye', () => {
+    expect(waterAhead(() => null, { x: 0, y: 2, z: 0 }, 0, 0)).toBeNull()
+    expect(waterAhead(() => 5, { x: 0, y: 2, z: 0 }, 0, 1)).toBeNull()
   })
 })
