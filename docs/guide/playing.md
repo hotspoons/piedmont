@@ -127,7 +127,8 @@ Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
 
 **Going into buildings.** Doors open as you come to them and close behind you. Front and shop doors
 open for people, small animals and anything else that fits. Garage and loading doors open for a vehicle that
-drives up to them, so you can park inside. The rooms are empty.
+drives up to them, so you can park inside. Houses, garages, offices and shops are furnished; a shop
+goes by what the map says trades there.
 
 On a gamepad the left stick moves or steers and the right one looks; RB runs, A jumps or brakes. The
 triggers are the throttle and the brake, or up and down for what hovers.

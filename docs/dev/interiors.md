@@ -8,6 +8,8 @@ they are made and where furniture would start from. The code is in `apps/game/sr
 | `doorplan.ts` | which doors a building has. Pure |
 | `rooms.ts` | its rooms as data (`Interior`), then as faces (`shellOf`) and as solid boxes (`solidsOf`). Pure |
 | `cut.ts` | cutting a box out of triangles. Pure |
+| `furnish.ts` | what a room gets and where it stands: rules by use and trade. Pure |
+| `things.ts` | each piece of furniture as a few boxes (`MAKE`). Pure |
 | `interiors.ts` | `Interiors`: opening buildings up near the player, the moving leaves, the physics |
 
 ## Near the player only
@@ -46,7 +48,7 @@ doors around one. It is plain data, the same on every load:
 | Field | Meaning |
 |---|---|
 | `id` | from where the building stands |
-| `rooms[]` | `use` (`home`, `garage`, `shop`, `lobby`, `hall`), `ring` (inside faces of the walls, counter-clockwise), `holes`, `floor` (at the door), `ceiling`; a garage has `rise`, so ask `floorAt(room, x, y)` |
+| `rooms[]` | `use` (`home`, `garage`, `shop`, `lobby`, `hall`), `ring` (inside faces of the walls, counter-clockwise), `holes`, `floor` (at the door), `ceiling`; a garage has `rise`, so ask `floorAt(room, x, y)`; `finish`, what the floor is laid with and the colours |
 | `doors[]` | `kind`, `at`, `z` (threshold), `yaw` (out of the building, 0 is north), `w`, `h`, and `room`, the index of the room it opens on |
 | `windows[]` | `room`, `at`, `z`, `yaw`, `w`, `h` |
 | `steps[]` | solid boxes outside a door made by rule: `x`, `y`, half sizes `hx`, `hy`, `z0`, `z1`, `yaw` |
@@ -64,6 +66,23 @@ stays a picture on the wall.
 
 A door made by rule has a frame, and where the ground is more than a stride below it a landing and a flight
 of steps (`Interior.steps`). They show once the building is opened up, about 34 m away, door shut or not.
+
+## Furniture
+
+`furnish(interior, seed, { kinds, storeys })` answers a list of things: what, where, how big, which way it
+faces. The seed comes from where the building stands, so it is the same on every load.
+
+- What a room gets follows its `use`. A shop goes by its trade (`tradeOf`), read from the map's own places
+  inside the outline (`shop=bakery`, `amenity=pub`). Where the map names nobody, it gets a counter and plain
+  shelves: a trade is never made up.
+- `Floor` finds the places: against a wall (`wall`), out in the room (`open`), or in rows (`rows`). Nothing
+  stands in a doorway, in front of a window it is taller than, on something else, or in a garage's middle.
+- A building's furniture is one mesh in the shell's own material, so one draw call, and only while a door is
+  open or somebody is inside. It is built the frame after the building is opened up, 150 things at most.
+- To walk into, each solid thing is one box.
+
+To add a piece, add a row to `MAKE` in `things.ts` and ask for it in a rule in `furnish.ts`.
+`test/furnish.test.ts` checks every kind of room, and that most of the floor can still be walked to.
 
 ## Limits
 

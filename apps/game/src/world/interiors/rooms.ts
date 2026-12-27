@@ -12,7 +12,7 @@ import { STYLE, storeysFor } from '../buildingstyle'
 import { normalOf, onWall, walls } from '../dressing'
 import { planBuilding } from '../dressingdraw'
 import { inRing } from '../footprintmask'
-import { offsetRing, reflectance, sound } from '../massing'
+import { offsetRing, reflectance, sound, type MassInput } from '../massing'
 import { ccw, clipRing, WALK_IN } from '../stripmall'
 import { carve, type CutBox, type Tri, type Vert } from './cut'
 import { groundBays, planDoors, seedOf, type Door, type GroundAt, type P2, type Stood } from './doorplan'
@@ -38,7 +38,13 @@ export interface Room {
   ceiling: number
   /** a garage's slab rises from its door, m a metre, as they are laid to drain */
   rise?: { from: P2; yaw: number; per: number }
+  /** what its floor is laid with and what colours it is, chosen by where the building stands */
+  finish: Finish
 }
+export interface Finish { floor: FloorKind; floorColour: RGB; wall: RGB }
+/** the numbers are what the shell's shader knows them by (interiors.ts) */
+export const FLOORS = { planks: 1, tile: 2, carpet: 3, concrete: 4 } as const
+export type FloorKind = keyof typeof FLOORS
 /** where its floor is under a point */
 export function floorAt(r: Room, x: number, y: number): number {
   if (!r.rise) return r.floor
@@ -131,7 +137,7 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
     if (!ring) continue
     // a shed is all garage, and then this is the only room there is
     garage = ring
-    rooms.push({ use: 'garage', ring, holes: [], floor: d.z, ceiling: Math.max(d.z + d.h + 0.15, Math.min(d.z + d.h + 0.45, eaves - 0.05)), rise: { from: d.at, yaw: d.yaw, per: SLAB_RISE } })
+    rooms.push({ use: 'garage', ring, holes: [], floor: d.z, ceiling: Math.max(d.z + d.h + 0.15, Math.min(d.z + d.h + 0.45, eaves - 0.05)), rise: { from: d.at, yaw: d.yaw, per: SLAB_RISE }, finish: finishOf('garage', m) })
     doors.push({ ...d, room: rooms.length - 1 })
   }
   const rest = planned.filter((d) => !d.garage)
@@ -145,7 +151,7 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
     let ring: P2[] | null = whole ? inset : null
     if (!ring || buried(ring, floor, ground)) ring = squareRoom(rest[0], inner, ground, 6, 12, garage && grown(garage, PARTITION + 0.05))
     if (ring) {
-      rooms.push({ use, ring, holes: ring === inset ? holes : [], floor, ceiling })
+      rooms.push({ use, ring, holes: ring === inset ? holes : [], floor, ceiling, finish: finishOf(use, m) })
       const k = rooms.length - 1
       for (const d of rest) if (ring === inset || d === rest[0]) doors.push({ ...d, room: k })
     }
@@ -208,18 +214,31 @@ function bayWindows(b: Stood, body: P2[], rooms: Room[]): InteriorWindow[] {
 
 // ---- faces ---------------------------------------------------------------------------------------
 
-const PAINT: Record<RoomUse, { wall: RGB; floor: RGB; ceiling: RGB }> = {
-  home: { wall: [0.84, 0.81, 0.75], floor: [0.56, 0.42, 0.29], ceiling: [0.92, 0.91, 0.88] },
-  garage: { wall: [0.78, 0.77, 0.74], floor: [0.55, 0.54, 0.52], ceiling: [0.84, 0.83, 0.80] },
-  hall: { wall: [0.64, 0.64, 0.62], floor: [0.53, 0.52, 0.50], ceiling: [0.58, 0.58, 0.57] },
-  shop: { wall: [0.88, 0.87, 0.84], floor: [0.70, 0.68, 0.64], ceiling: [0.90, 0.90, 0.88] },
-  lobby: { wall: [0.80, 0.78, 0.73], floor: [0.60, 0.57, 0.52], ceiling: [0.89, 0.88, 0.86] },
+const WOOD: RGB[] = [[0.56, 0.42, 0.29], [0.44, 0.30, 0.20], [0.68, 0.55, 0.40], [0.36, 0.26, 0.20]], TILES: RGB[] = [[0.72, 0.70, 0.66], [0.60, 0.57, 0.52], [0.48, 0.47, 0.46], [0.80, 0.78, 0.74]], PILE: RGB[] = [[0.55, 0.52, 0.47], [0.42, 0.44, 0.47], [0.60, 0.55, 0.46], [0.36, 0.40, 0.38]], SLAB: RGB[] = [[0.55, 0.54, 0.52], [0.50, 0.49, 0.47]]
+const FLOOR_COLOURS: Record<FloorKind, RGB[]> = { planks: WOOD, tile: TILES, carpet: PILE, concrete: SLAB }
+const PAINT: Record<RoomUse, { walls: RGB[]; ceiling: RGB; floors: FloorKind[] }> = {
+  home: { walls: [[0.84, 0.81, 0.75], [0.80, 0.80, 0.77], [0.74, 0.78, 0.76], [0.85, 0.79, 0.68], [0.72, 0.75, 0.80], [0.88, 0.87, 0.84]], ceiling: [0.92, 0.91, 0.88], floors: ['planks', 'planks', 'carpet'] },
+  garage: { walls: [[0.72, 0.71, 0.68], [0.66, 0.65, 0.62]], ceiling: [0.78, 0.77, 0.74], floors: ['concrete'] },
+  hall: { walls: [[0.64, 0.64, 0.62], [0.58, 0.60, 0.60]], ceiling: [0.58, 0.58, 0.57], floors: ['concrete'] },
+  shop: { walls: [[0.88, 0.87, 0.84], [0.80, 0.80, 0.78], [0.84, 0.78, 0.68], [0.70, 0.76, 0.76]], ceiling: [0.90, 0.90, 0.88], floors: ['tile', 'tile', 'planks', 'concrete'] },
+  lobby: { walls: [[0.80, 0.78, 0.73], [0.76, 0.77, 0.78], [0.84, 0.82, 0.78]], ceiling: [0.89, 0.88, 0.86], floors: ['tile', 'carpet'] },
+}
+function finishOf(use: RoomUse, m: MassInput): Finish {
+  const [x, y] = m.ring[0], of = <T>(l: readonly T[], k: number): T => { const s = Math.sin(x * 12.9898 + y * 78.233 + k * 37.719) * 43758.5453; return l[Math.floor((s - Math.floor(s)) * l.length)] }
+  const floor = of(PAINT[use].floors, 1)
+  return { floor, floorColour: of(FLOOR_COLOURS[floor], 2), wall: of(PAINT[use].walls, 3) }
+}
+/** the way a room runs, along its longest wall: floors are laid and lamps hung by it */
+export function runOf(ring: P2[]): P2 {
+  let best: P2 = [1, 0], most = 0
+  ring.forEach((a, i) => { const c = ring[(i + 1) % ring.length], l = Math.hypot(c[0] - a[0], c[1] - a[1]); if (l > most) { most = l; best = [(c[0] - a[0]) / l, (c[1] - a[1]) / l] } })
+  return best
 }
 const TRIM: RGB = [0.90, 0.90, 0.87], SILL: RGB = [0.50, 0.48, 0.45]
 /** what a face gives off: nothing, the day outside a window, a lamp's own light */
 export const GLOW = { none: 0, day: 1, lamp: 2 } as const
-/** a shell's vertex: position (world), colour, glow */
-export const SHELL_STRIDE = 7
+/** a shell's vertex: position (world), colour, glow; and where a floor is laid, metres along and across it. A floor's glow is less its kind */
+export const SHELL_GLOW = 6
 
 /** a flat polygon as triangles, facing `n` (site) */
 function face(out: Tri[], v: [number, number, number][], n: [number, number, number], colour: RGB, glow = 0): void {
@@ -251,19 +270,21 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
   const boxes = it.doors.map((d) => doorBox(d, 0.1, WALL + 0.12))
   const garage = it.rooms.findIndex((r) => r.use === 'garage')
   for (const [k, r] of it.rooms.entries()) {
-    const paint = PAINT[r.use], mine: Tri[] = [], under: Tri[] = []
+    const paint = { wall: r.finish.wall, floor: r.finish.floorColour, ceiling: PAINT[r.use].ceiling }, run = runOf(r.ring), mine: Tri[] = [], under: Tri[] = []
     for (const [i, ring] of [r.ring, ...r.holes].entries()) for (let j = 0; j < ring.length; j++) {
       const a = ring[j], c = ring[(j + 1) % ring.length], l = Math.hypot(c[0] - a[0], c[1] - a[1])
       if (l < 0.02) continue
       const s = i ? 1 : -1, n: [number, number, number] = [(s * (c[1] - a[1])) / l, (-s * (c[0] - a[0])) / l, 0]
       face(mine, [[a[0], a[1], r.floor], [c[0], c[1], r.floor], [c[0], c[1], r.ceiling], [a[0], a[1], r.ceiling]], n, paint.wall)
+      // a skirting board
+      if (r.use === 'home' || r.use === 'lobby') { const o = 0.014, z = r.floor + 0.11; face(mine, [[a[0] + n[0] * o, a[1] + n[1] * o, r.floor], [c[0] + n[0] * o, c[1] + n[1] * o, r.floor], [c[0] + n[0] * o, c[1] + n[1] * o, z], [a[0] + n[0] * o, a[1] + n[1] * o, z]], n, TRIM) }
     }
     const all = [r.ring, ...r.holes], pts = all.flat(), cuts: number[] = []
     for (let i = 1, n = all[0].length; i < all.length; n += all[i].length, i++) cuts.push(n)
     const tri = Earcut.triangulate(pts.flat(), cuts, 2)
     for (let i = 0; i < tri.length; i += 3) {
       const t = [pts[tri[i]], pts[tri[i + 1]], pts[tri[i + 2]]]
-      face(under, t.map((p) => [p[0], p[1], floorAt(r, p[0], p[1])]), [0, 0, 1], paint.floor)
+      face(under, t.map((p) => [p[0], p[1], floorAt(r, p[0], p[1])]), [0, 0, 1], paint.floor, -FLOORS[r.finish.floor])
       face(mine, t.map((p) => [p[0], p[1], r.ceiling]), [0, 0, -1], paint.ceiling)
     }
     for (const w of it.windows) {
@@ -278,9 +299,14 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
     }
     // the lamps: panels in the ceiling, on a grid
     for (const p of lampSpots(r)) {
-      const s = r.use === 'home' || r.use === 'garage' ? 0.2 : 0.45
-      face(mine, [[p[0] - s, p[1] - s, r.ceiling - 0.012], [p[0] + s, p[1] - s, r.ceiling - 0.012], [p[0] + s, p[1] + s, r.ceiling - 0.012], [p[0] - s, p[1] + s, r.ceiling - 0.012]], [0, 0, -1], [0.95, 0.94, 0.90], GLOW.lamp)
+      // a round-looking shade in a house, a tube in a garage, panels over a shop
+      const [a, c] = r.use === 'home' ? [0.21, 0.21] : r.use === 'garage' || r.use === 'hall' ? [0.62, 0.07] : [0.6, 0.3], down = r.use === 'home' ? 0.12 : 0.05
+      const at = (u: number, v: number, z: number): [number, number, number] => [p[0] + run[0] * u - run[1] * v, p[1] + run[1] * u + run[0] * v, r.ceiling - z]
+      face(mine, [at(-a, -c, down), at(a, -c, down), at(a, c, down), at(-a, c, down)], [0, 0, -1], [0.95, 0.94, 0.90], GLOW.lamp)
+      const rim = r.use === 'home' ? GLOW.lamp : GLOW.none
+      for (const [u, v, u1, v1, nu, nv] of [[-a, -c, a, -c, 0, -1], [a, -c, a, c, 1, 0], [a, c, -a, c, 0, 1], [-a, c, -a, -c, -1, 0]]) face(mine, [at(u, v, 0), at(u1, v1, 0), at(u1, v1, down), at(u, v, down)], [run[0] * nu - run[1] * nv, run[1] * nu + run[0] * nv, 0], TRIM, rim)
     }
+    for (const t of under) for (const v of t) v.push(v[0] * run[0] - v[2] * run[1], -v[0] * run[1] - v[2] * run[0])
     const holes = boxes.filter((_, i) => it.doors[i].room === k)
     // the garage stands in the corner of the house: what of the house is inside it is cut away
     if (garage >= 0 && garage !== k) holes.push(prism(it.rooms[garage]))

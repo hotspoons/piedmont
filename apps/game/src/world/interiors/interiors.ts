@@ -17,7 +17,9 @@ import type { Lamp } from '../../visuals/lightgrid'
 import { reflectance } from '../massing'
 import { carve, reaches, type CutBox, type Tri, type Vert } from './cut'
 import type { Door, GroundAt, Stood } from './doorplan'
-import { doorBox, flooded, lampSpots, planInterior, shellOf, SHELL_STRIDE, solidsOf, type Interior, type RoomUse } from './rooms'
+import { furnish, type Thing } from './furnish'
+import { partsOf } from './things'
+import { doorBox, flooded, lampSpots, planInterior, shellOf, SHELL_GLOW, solidsOf, type Interior, type RoomUse } from './rooms'
 
 type P2 = [number, number]
 
@@ -36,6 +38,8 @@ export interface InteriorsHost {
   /** is a point inside some building's outline (site metres) */
   inside: (x: number, y: number) => boolean
   street: (x: number, y: number) => P2 | null
+  /** the map's places, `kind` as in `shop=bakery`: who is inside an outline decides how a shop is furnished */
+  pois?: () => readonly { x: number; y: number; kind: string }[]
   lamps: (key: string, lamps: Lamp[] | null) => void
 }
 
@@ -57,9 +61,32 @@ interface Entry { stood: Stood; cell: THREE.Group; x0: number; y0: number; x1: n
 interface Leaf { mesh: THREE.Object3D; /** 0 hinge, −1/1 the half it is, or the section's middle over the threshold */ part: number }
 interface Hung { door: Door; room: number; leaves: Leaf[]; /** 0 shut … 1 open */ t: number; hold: number; collider: ReturnType<typeof addStatic> | null }
 interface Cut { index: THREE.BufferAttribute; at: number[]; was: number[] }
-interface Opened { e: Entry; it: Interior; group: THREE.Group; shell: THREE.Mesh; doors: Hung[]; cuts: Cut[]; physics: WorldPhysics | null; bodies: ReturnType<typeof addStatic>[] }
+interface Opened { e: Entry; it: Interior; group: THREE.Group; shell: THREE.Mesh; doors: Hung[]; cuts: Cut[]; physics: WorldPhysics | null; bodies: ReturnType<typeof addStatic>[]; /** what stands in it; absent until it has been furnished */ things?: Thing[]; furniture?: THREE.Mesh }
 
 const uniforms = { uRoomLight: { value: 0.1 }, uDayOutside: { value: new THREE.Color(0.9, 1.0, 1.1) } }
+
+/** what a floor is laid with, as a shade over its colour. It fades to plain where a board is less than a pixel or two */
+const FLOOR = `
+float roomHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float roomNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(roomHash(i), roomHash(i + vec2(1.0, 0.0)), f.x), mix(roomHash(i + vec2(0.0, 1.0)), roomHash(i + 1.0), f.x), f.y); }
+/** 1 on a line at every whole number, as wide as half on each side, and never thinner than a pixel without fading */
+float roomLine(float x, float wide) { float w = fwidth(x) + 1e-5, d = abs(fract(x + 0.5) - 0.5); return (1.0 - smoothstep(wide, wide + w, d)) * clamp(wide * 3.0 / w, 0.0, 1.0); }
+vec3 roomFloor(float kind, vec2 p) {
+  float px = max(fwidth(p.x), fwidth(p.y));
+  if (kind < 1.5) {
+    float row = floor(p.y / 0.125), u = p.x / 1.35 + roomHash(vec2(row, 3.0));
+    float tone = roomHash(vec2(row, floor(u))), grain = roomNoise(vec2(p.x * 3.0 + tone * 40.0, p.y * 90.0));
+    float near = 1.0 - smoothstep(0.03, 0.12, px);
+    return vec3(1.0 + near * ((tone - 0.5) * 0.34 + (grain - 0.5) * 0.16)) * (1.0 - 0.5 * near * max(roomLine(p.y / 0.125, 0.012), roomLine(u, 0.0015)));
+  }
+  if (kind < 2.5) {
+    vec2 q = p / 0.45;
+    float near = 1.0 - smoothstep(0.1, 0.4, px);
+    return vec3(1.0 + near * (roomHash(floor(q)) - 0.5) * 0.10) * (1.0 - 0.28 * max(roomLine(q.x, 0.008), roomLine(q.y, 0.008)));
+  }
+  if (kind < 3.5) return vec3(1.0 + (1.0 - smoothstep(0.004, 0.02, px)) * (roomNoise(p * 160.0) - 0.5) * 0.4 + (roomNoise(p * 1.7) - 0.5) * 0.08);
+  return vec3(0.92 + 0.16 * roomNoise(p * 0.9) + 0.06 * (roomNoise(p * 7.0) - 0.5)) * (1.0 - 0.35 * max(roomLine(p.x / 3.0, 0.0015), roomLine(p.y / 3.0, 0.0015)));
+}`
 
 /** plain paint, with a little light of its own: nothing in here has the sky to light it */
 function shellMaterial(): THREE.MeshStandardMaterial {
@@ -68,10 +95,11 @@ function shellMaterial(): THREE.MeshStandardMaterial {
     shader.uniforms.uRoomLight = uniforms.uRoomLight
     shader.uniforms.uDayOutside = uniforms.uDayOutside
     shader.uniforms.uWindowNight = windowUniforms.uWindowNight
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float glow;\nvarying float vGlow;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;')
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float glow;\nattribute vec2 laid;\nvarying float vGlow;\nvarying vec2 vLaid;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;\nvLaid = laid;')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uRoomLight;\nuniform vec3 uDayOutside;\nuniform float uWindowNight;\nvarying float vGlow;')
+      .replace('#include <common>', '#include <common>\nuniform float uRoomLight;\nuniform vec3 uDayOutside;\nuniform float uWindowNight;\nvarying float vGlow;\nvarying vec2 vLaid;' + FLOOR)
+      .replace('#include <color_fragment>', '#include <color_fragment>\nif (vGlow < -0.5) diffuseColor.rgb *= roomFloor(-vGlow, vLaid);')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if (vGlow > 1.5) totalEmissiveRadiance += vec3(1.0, 0.93, 0.80) * mix(0.6, 1.2, uWindowNight);
         else if (vGlow > 0.5) totalEmissiveRadiance += uDayOutside * mix(0.55, 0.02, uWindowNight);
@@ -81,15 +109,55 @@ function shellMaterial(): THREE.MeshStandardMaterial {
 }
 
 function shellMesh(tris: readonly Tri[], mat: THREE.Material): THREE.Mesh {
-  const n = tris.length * 3, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), glow = new Float32Array(n)
+  const n = tris.length * 3, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), glow = new Float32Array(n), laid = new Float32Array(n * 2)
   let i = 0
-  for (const t of tris) for (const v of t) { pos.set(v.slice(0, 3), i * 3); col.set(v.slice(3, 6), i * 3); glow[i++] = v[SHELL_STRIDE - 1] }
+  for (const t of tris) for (const v of t) { pos.set(v.slice(0, 3), i * 3); col.set(v.slice(3, 6), i * 3); laid[i * 2] = v[SHELL_GLOW + 1] ?? 0; laid[i * 2 + 1] = v[SHELL_GLOW + 2] ?? 0; glow[i++] = v[SHELL_GLOW] }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   g.setAttribute('color', new THREE.BufferAttribute(col, 3))
   g.setAttribute('glow', new THREE.BufferAttribute(glow, 1))
+  g.setAttribute('laid', new THREE.BufferAttribute(laid, 2))
   g.computeVertexNormals()
   return new THREE.Mesh(g, mat)
+}
+
+/** all the furniture of a building as one mesh, in the shell's own paint: one draw */
+export function thingsMesh(things: readonly Thing[], mat: THREE.Material): THREE.Mesh {
+  const all = things.map((t) => partsOf(t.what, t.w, t.d, t.h, t.seed)), n = all.reduce((s, p) => s + p.length, 0) * 30
+  const pos = new Float32Array(n * 3), norm = new Float32Array(n * 3), col = new Float32Array(n * 3)
+  let i = 0
+  for (const [k, t] of things.entries()) {
+    const fx = Math.sin(t.yaw), fy = Math.cos(t.yaw)
+    for (const p of all[k]) {
+      const c = p.colour.map(reflectance)
+      const quad = (q: [number, number, number][], nu: number, nv: number, nz: number) => {
+        for (const j of [0, 1, 2, 0, 2, 3]) {
+          const [u, v, z] = q[j]
+          pos[i] = t.at[0] + fy * u + fx * v; pos[i + 1] = t.z + z; pos[i + 2] = -(t.at[1] - fx * u + fy * v)
+          norm[i] = fy * nu + fx * nv; norm[i + 1] = nz; norm[i + 2] = -(-fx * nu + fy * nv)
+          col[i] = c[0]; col[i + 1] = c[1]; col[i + 2] = c[2]
+          i += 3
+        }
+      }
+      const { u0, u1, v0, v1, z0, z1 } = p
+      // seen from outside each is anticlockwise; the underside is never seen
+      quad([[u0, v1, z1], [u1, v1, z1], [u1, v0, z1], [u0, v0, z1]].map((q) => q as [number, number, number]).reverse(), 0, 0, 1)
+      quad([[u0, v1, z0], [u0, v1, z1], [u1, v1, z1], [u1, v1, z0]], 0, 1, 0)
+      quad([[u1, v0, z0], [u1, v0, z1], [u0, v0, z1], [u0, v0, z0]], 0, -1, 0)
+      quad([[u1, v1, z0], [u1, v1, z1], [u1, v0, z1], [u1, v0, z0]], 1, 0, 0)
+      quad([[u0, v0, z0], [u0, v0, z1], [u0, v1, z1], [u0, v1, z0]], -1, 0, 0)
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(norm, 3))
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  g.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(n), 1))
+  g.setAttribute('laid', new THREE.BufferAttribute(new Float32Array(n * 2), 2))
+  const m = new THREE.Mesh(g, mat)
+  m.name = 'interior:things'
+  m.receiveShadow = true
+  return m
 }
 
 /** a mesh out of cut triangles, drawn with what the mesh they came from is drawn with */
@@ -215,6 +283,9 @@ export class Interiors {
         this.open(fresh.e, physics)
         this.stats.ms = performance.now() - t0
         this.stats.worst = Math.max(this.stats.worst, this.stats.ms)
+      } else {
+        const bare = want.find((q) => !q.e.up!.things)
+        if (bare) this.furnish(bare.e.up!)
       }
       const keep = new Set(want.map((q) => q.e))
       // a building with something standing in it stays open: shut, its solid boxes would be round a car
@@ -231,6 +302,7 @@ export class Interiors {
         any ||= d.t > 0
       }
       o.shell.visible = any
+      if (o.furniture) o.furniture.visible = any
     }
     this.stats.open = this.up.size
   }
@@ -295,6 +367,26 @@ export class Interiors {
       const z = Math.max(r.floor + 1.8, r.ceiling - 0.25), h = z - r.floor, k = Math.min(45, ROOM_LUX[r.use] * h * h)
       return lampSpots(r).slice(0, 24).map((p) => ({ x: p[0], y: z, z: -p[1], r: k, g: k * 0.86, b: k * 0.66, range: Math.max(7, h * 2.6), dx: 0, dy: -1, dz: 0, cosInner: 0.8, cosOuter: 0.04 }))
     }))
+  }
+
+  private furnish(o: Opened): void {
+    const m = o.e.stood.mass, p = m.ring[0], seed = Math.abs(p[0] * 0.731 + p[1] * 1.377) % 1000
+    o.things = furnish(o.it, seed, { kinds: this.h.pois?.().filter((q) => insideRing(m.ring, q.x, q.y)).map((q) => q.kind), storeys: m.height > 5.2 ? 2 : 1 })
+    if (o.things.length) {
+      o.furniture = thingsMesh(o.things, this.mat)
+      o.furniture.visible = o.shell.visible
+      o.group.add(o.furniture)
+      o.furniture.updateMatrixWorld(true)
+    }
+    if (o.physics) this.stand(o, o.physics)
+  }
+
+  /** what the furniture is to walk into: a box each */
+  private stand(o: Opened, physics: WorldPhysics): void {
+    for (const t of o.things ?? []) if (t.solid) {
+      const s = Math.sin(t.yaw), c = Math.cos(t.yaw)
+      o.bodies.push(addStatic(physics.phys, { kind: 'box', x: t.at[0] + (s * t.d) / 2, y: t.z + t.h / 2, z: -(t.at[1] + (c * t.d) / 2), size: [t.w / 2, t.h / 2, t.d / 2], yaw: Math.atan2(s, -c), layer: 'structure', events: true }))
+    }
   }
 
   private close(e: Entry): void {
@@ -436,6 +528,7 @@ export class Interiors {
     const v = shellOf(o.it, this.h.ground).floors.flat()
     const floor = addSurface(physics.phys, Float32Array.from(v.flatMap((q) => [q[0], -q[2], q[1]])), Uint32Array.from(v.keys()), { layer: 'track', flags: 0 })
     if (floor) o.bodies.push(floor)
+    this.stand(o, physics)
     for (const d of o.doors) {
       const b = doorBox(d.door, 0.02, 0.05)
       d.collider = addStatic(physics.phys, { kind: 'box', x: b.x, y: b.y, z: b.z, size: [b.hw, b.hh, 0.05], yaw: Math.atan2(b.nx, b.nz), layer: 'structure', events: true })
