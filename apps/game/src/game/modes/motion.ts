@@ -160,6 +160,14 @@ function stand(s: ModeState, body: Body, world: Around, dt: number, was: Vec3): 
   // out of the water it is the surface that counts, not how deep the feet were
   const out = s.wet && f.y <= (world.water(was.x, was.z)?.y ?? -Infinity) + HAUL
   if (s.grounded && rise > body.step && rise > run * 1.3 && !out) {
+    // unless it is the ground that came up: somebody set down by a jump stands on the coarse ground until the
+    // fine tiles land, and those can lie metres higher. They were left under the world for good (2026-12-27)
+    const here = world.support(was.x, was.z, was.y + body.step)
+    if (here !== null && here > was.y + body.step) {
+      s.at.x = was.x; s.at.z = was.z; s.at.y = here
+      s.climb = 0
+      return 0
+    }
     // too high to step onto and too steep to climb: as good as a wall
     s.at.x = was.x; s.at.z = was.z; s.at.y = was.y
     s.bump = Math.max(s.bump, Math.hypot(s.vel.x, s.vel.z))

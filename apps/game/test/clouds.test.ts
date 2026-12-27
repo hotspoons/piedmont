@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
 import { cloudField, DETAIL_M, detailNoise, FIELD_M, ranked, SHAPE_M, shapeNoise } from '../src/weather/noise'
 
 /** how the step across the seam compares with the steps inside: about the same, if it tiles */
@@ -40,5 +41,11 @@ describe('the clouds’ noise', () => {
     expect(seam((i, j) => f[(j * 128 + i) * 4], 128)).toBeLessThan(2)
     expect(FIELD_M % SHAPE_M).toBe(0)
     expect(SHAPE_M % DETAIL_M).toBe(0)
+  })
+})
+
+describe('the shape noise', () => {
+  it('is the same bytes, however it is worked out', () => {
+    expect(createHash('sha256').update(shapeNoise(32)).digest('hex')).toBe('ed2bd25c75b9e65e438f98dfd3baeb121a035759714f93069de25902f12c23f4')
   })
 })
