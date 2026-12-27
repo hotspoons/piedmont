@@ -4181,12 +4181,13 @@ const bodyBox = (id: ModeId, s: ModeState): Box => {
   const [halfL, halfW, height] = modeRow(id).board!.size
   return { at: { ...s.at }, yaw: s.yaw, halfL, halfW, height }
 }
-/** in it: the mode changes, the view goes over, and whoever wants to know is told */
-function boarded(id: ModeId, go: () => void, how: () => Pick<ModeEvent, 'parked' | 'traffic'> = () => ({})): void {
+/** in it: the mode changes, the view goes over, and whoever wants to know is told. `want` null: any car will do */
+function boarded(want: ModeId | null, go: () => void, how: () => Pick<ModeEvent, 'parked' | 'traffic'> = () => ({})): void {
   const was = currentMode()
   keepView()
   go()
-  if (currentMode() !== id) return
+  const id = currentMode()
+  if (!id || (want ? id !== want : !drive.on)) return
   modeName.show(modeRow(id).name, modeHint(modeRow(id), { onPad: input.onPad, keys: settings.data.keys, pad: settings.data.pad }), '', '', modeIcon(id, modeRow(id)))
   modeEvents.tell('enter', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
   modeEvents.tell('change', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
@@ -4248,7 +4249,7 @@ const rideSources: RideSource[] = [
     if (!n) return null
     return { d: n.d, verb: modeRow('drive').board!.verb, name: 'this car', board: () => {
       let was: ReturnType<typeof takeFromTraffic> = null
-      boarded('drive', () => { was = takeFromTraffic(n.e) }, () => ({ traffic: was ?? undefined }))
+      boarded(null, () => { was = takeFromTraffic(n.e) }, () => ({ traffic: was ?? undefined }))
     } }
   },
 ]
