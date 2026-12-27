@@ -57,6 +57,7 @@ const FRAG = /* glsl */ `
   uniform float uSharp;
   uniform float uContrast;
   uniform float uBlur;
+  uniform float uDip;
   varying vec3 vDir;
   varying float vAlt;
 
@@ -65,7 +66,7 @@ const FRAG = /* glsl */ `
 
   void main() {
     // below the horizon there is no sky, and the last half degree fades rather than cuts
-    float horizon = smoothstep(-0.02, 0.07, vAlt);
+    float horizon = smoothstep(-0.02, 0.07, vAlt + uDip);
     if (horizon <= 0.0) discard;
     vec3 d = normalize(vDir);
     // the ingest's own projection: x = (RA + 180) / 360, y = (90 - Dec) / 180
@@ -119,6 +120,8 @@ const FRAG = /* glsl */ `
 `
 
 export interface MilkyWayLook {
+  /** how far below level the horizon has sunk, radians (altitude.ts) */
+  dip?: number
   night: number
   gain: number
   cover: number
@@ -138,6 +141,7 @@ export class MilkyWay {
     uSharp: { value: 1.2 },
     uContrast: { value: 0.95 },
     uBlur: { value: 0 },
+    uDip: { value: 0 },
   }
 
   private constructor(map: THREE.Texture) {
@@ -211,6 +215,7 @@ export class MilkyWay {
     this.u.uSharp.value = look.sharp
     this.u.uContrast.value = look.contrast
     this.u.uBlur.value = look.blur
+    this.u.uDip.value = look.dip ?? 0
   }
 
   dispose() {
