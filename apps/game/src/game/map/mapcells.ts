@@ -31,7 +31,7 @@ export interface MapPart {
 /** `min`: never thinner, CSS px. `from`: the scale (px a metre) at which it begins to show, and is all there at twice that */
 export interface LineStyle { colour: string; min: number; from: number }
 export const LINES = {
-  stream: { colour: '#28536b', min: 1, from: 0.02 },
+  stream: { colour: '#234a61', min: 1, from: 0.02 },
   trail: { colour: '#4a5148', min: 0.8, from: 0.35 },
   rail: { colour: '#6d6474', min: 1.2, from: 0.02 },
   service: { colour: '#4b5157', min: 0.9, from: 0.3 },
