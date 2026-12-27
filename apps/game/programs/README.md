@@ -43,6 +43,7 @@ nothing gracefully.
 | people | `api.npcs.add/find/list/tell/say/place/on`, `api.health`, `api.fight` | the People mode — `people.json`; `scuffle.ts` is the example |
 | magic, weapons, pick-ups | `api.magic`, `api.weapons`, `api.pickups` | the Pick-ups mode — `pickups.json`; `lamplighters.ts` is the example |
 | places by rule | `api.places.find/several/along/at` | the map: a game with no coordinates in it |
+| vehicles of your own | `api.vehicles.define(def, hooks)`, `.hook`, `.movement`, `.ride`, `.list` | docs/guide/vehicles.md; `springer.ts` is the example |
 | ways of getting about | `api.modes` | docs/dev/modes.md |
 | the D-pad, and menus | `api.ui.on('up', fn, { key })`, `api.ui.menu({ title, items, pick })` | the game's own: the engine binds nothing there; `skeleton.ts` has one |
 | physics | `api.physics.explode/impulse/break/ray/profile` | the Rapier world, when one is running |

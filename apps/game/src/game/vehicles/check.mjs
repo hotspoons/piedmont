@@ -290,8 +290,8 @@ function work(d, M, sized) {
       mine(c, 'back', 3 + s.length * 1.02)
       mine(c, 'up', 1.15 + s.height)
       mine(c, 'look', s.height * 0.62)
-      // the driver of a truck or a bus sits at the very front of it
-      c.eye ??= [r3(d.class === 'truck' || d.class === 'bus' ? s.length / 2 - 1.1 : d.class === 'van' ? s.length / 2 - 1.8 : -s.length * 0.02), r3(d.class === 'bus' ? 1.9 : s.height * 0.8)]
+      // the driver of a truck sits at the very front of it
+      c.eye ??= [r3(d.class === 'truck' ? s.length / 2 - 1.2 : -s.length * 0.02), r3(Math.min(d.class === 'truck' ? 2.1 : 9, s.height * 0.8))]
     }
     return
   }

@@ -31,5 +31,39 @@
     },
     "handling": { "base": "street" }
   },
-  "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 }
+  "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+  "paints": ["#2f6f8f"],
+  "model": {
+    "parts": [
+      { "shape": "block", "at": [0, 0.82, 0], "size": [11.9, 0.76, 2.55] },
+      { "shape": "block", "at": [0, 2.88, 0], "size": [11.9, 0.6, 2.5] },
+      { "shape": "block", "at": [0, 1.9, 0], "size": [11.7, 1.4, 2.36], "colour": "#d8dcdf" },
+      { "shape": "block", "at": [-4.95, 1.92, -1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [-3.4, 1.92, -1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [-1.85, 1.92, -1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [-0.3, 1.92, -1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [1.25, 1.92, -1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [2.8, 1.92, -1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [4.35, 1.92, -1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [-4.95, 1.92, 1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [-3.4, 1.92, 1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [-1.85, 1.92, 1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [-0.3, 1.92, 1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [1.25, 1.92, 1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [2.8, 1.92, 1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [4.35, 1.92, 1.2], "size": [1.4, 1.1, 0.05], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [5.94, 1.85, 0], "size": [0.06, 1.5, 2.3], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [-5.94, 2.05, 0], "size": [0.05, 0.8, 2.0], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [5.97, 2.95, 0], "size": [0.05, 0.3, 1.5], "colour": "#f0b429" },
+      { "shape": "block", "at": [5.98, 0.75, -0.95], "size": [0.05, 0.18, 0.3], "colour": "#e6eaec" },
+      { "shape": "block", "at": [-5.98, 0.95, -0.95], "size": [0.05, 0.35, 0.16], "colour": "#8f120d" },
+      { "shape": "block", "at": [5.98, 0.75, 0.95], "size": [0.05, 0.18, 0.3], "colour": "#e6eaec" },
+      { "shape": "block", "at": [-5.98, 0.95, 0.95], "size": [0.05, 0.35, 0.16], "colour": "#8f120d" },
+      { "shape": "wheel", "at": [2.95, 0.55, -1.05], "radius": 0.55, "width": 0.32, "does": "steer-roll" },
+      { "shape": "wheel", "at": [2.95, 0.55, 1.05], "radius": 0.55, "width": 0.32, "does": "steer-roll" },
+      { "shape": "wheel", "at": [-2.95, 0.55, -1.05], "radius": 0.55, "width": 0.32, "does": "roll" },
+      { "shape": "wheel", "at": [-2.95, 0.55, 1.05], "radius": 0.55, "width": 0.32, "does": "roll" }
+    ]
+  },
+  "lamps": { "head": [6, 0.75, 0.95], "tail": [-6, 0.95, 0.95] }
 }

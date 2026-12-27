@@ -1,5 +1,12 @@
 // The door every vehicle comes in by: what a definition may say, what is said back, and which of two is used.
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import springer from '../programs/springer'
+import { STILL, modeState } from '../src/game/modes/motion'
+import { programVehicles } from '../src/game/vehicles/api'
+import { Ridden } from '../src/game/vehicles/hooks'
+import { VEHICLES } from '../src/game/vehicles/library'
 import { checkVehicle, checkVehicles, nearest, packVehicles, resolveVehicle } from '../src/game/vehicles/check.mjs'
 import type { VehicleDef } from '../src/game/vehicles/def'
 import { VehicleRegistry } from '../src/game/vehicles/registry'
@@ -105,5 +112,37 @@ describe('the registry', () => {
     r.define({ vehicle: 1, id: 'plain', name: 'Plain', movement: { model: 'car' } })
     expect(r.get('plain')!.doc).toMatchObject({ spec: { mass: 1500, drive: 'fwd', wheelbase: 2.7 }, engine: { power_kw: 110 } })
     expect(r.get('plain')!.row.motion).toBeNull()
+  })
+})
+
+describe('the guide', () => {
+  const page = readFileSync(new URL('../../../docs/guide/vehicles.md', import.meta.url), 'utf8')
+  it('has examples that are right', () => {
+    const whole = [...page.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]).filter((s) => s.startsWith('{')).map((s) => JSON.parse(s) as VehicleDef)
+    expect(whole.length).toBeGreaterThan(1)
+    for (const d of whole) expect(VEHICLES.check(d), d.id).toMatchObject({ ok: true, errors: [], warnings: [] })
+    const drawn = /"paints"[\s\S]*?```/.exec(page)![0].replace('```', '')
+    expect(VEHICLES.check({ ...buggy(), ...JSON.parse(`{${drawn}}`) })).toMatchObject({ ok: true, errors: [], warnings: [] })
+  })
+  it('and the types say what the table says', () => {
+    expect(spawnSync('node', ['scripts/gen-vehicle-format.mjs', '--check'], { cwd: new URL('../../..', import.meta.url) }).status).toBe(0)
+  })
+})
+
+describe('springer.ts, the example with hooks', () => {
+  it('winds up by driving and hops when it is asked to', () => {
+    const cleanups: (() => void)[] = [], modes = { set: () => true } as never
+    const api = { vehicles: programVehicles(() => modes, cleanups, (f) => f()), say: () => {}, goal: () => {} }
+    ;(springer as { setup: (a: never) => void }).setup(api as never)
+    const s = modeState({ x: 0, y: 0, z: 0 }, 0), r = new Ridden('springer', s, STILL, null)
+    s.grounded = true
+    r.before(s, { ...STILL, jump: true }, 0.1)
+    expect(s.vel.y).toBeCloseTo(9)
+    expect(r.gauges()[0].value).toBe('0%')
+    s.speed = 30
+    r.before(s, { ...STILL }, 1)
+    expect(r.gauges()[0].value).toBe('50%')
+    cleanups.forEach((f) => f())
+    expect(VEHICLES.has('springer')).toBe(false)
   })
 })
