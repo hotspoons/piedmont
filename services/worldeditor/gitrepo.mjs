@@ -35,6 +35,7 @@ export const AUTHORED = [
   'programs/',
   'places/',
   'assets/',
+  'logos/',
   'sites/*/tuning.json',
   'sites/*/presets.json',
   'sites/*/placements.json',

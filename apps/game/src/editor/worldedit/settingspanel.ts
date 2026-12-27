@@ -28,13 +28,20 @@ const GROUPS: Record<string, { title: string; why?: string }> = {
   services: { title: 'Map data, search and the library' },
   bake: { title: 'Bakes' },
   docker: { title: 'Bakes on one machine', why: 'Used when the editor runs its bakes in Docker.' },
-  logos: { title: 'Brand logos on shop signs' },
+  logos: { title: 'Where shop logos come from' },
   image: { title: 'Image generator' },
   mesh: { title: 'Model maker (TRELLIS)', why: 'Turns a picture into a 3D model.' },
   splat: { title: 'Making scenes from video' },
   blender: { title: 'Blender', why: 'Rigs and edits models.' },
 }
 const RUNNER: Record<string, string> = { auto: 'Choose for me', training: 'TrainingDeployment', jobset: 'JobSet', batch: 'Plain Jobs' }
+const LOGOS: Record<string, string> = {
+  'website,commons,logo.dev': 'Websites, Commons, then logo.dev',
+  'commons,website,logo.dev': 'Commons, websites, then logo.dev',
+  'website,commons': 'Websites and Commons only',
+  'logo.dev': 'logo.dev only',
+  none: 'No logos',
+}
 /** what a refusal is about: both services start the sentence with the setting's label */
 export const refusedRow = (rows: Pick<SettingRow, 'key' | 'label'>[], message: string): string | null =>
   [...rows].sort((a, b) => b.label.length - a.label.length).find((r) => message.includes(r.label) || message.includes(r.key))?.key ?? null
@@ -140,7 +147,7 @@ function row(
 
   let control: HTMLElement
   if (r.kind === 'enum' && r.options?.length) {
-    control = select({ label: r.label, value: now, stack: true, note: r.note ?? undefined, options: r.options.map((o) => ({ value: o, label: r.key === 'splat.runner' ? (RUNNER[o] ?? o) : o })), onChange: set })
+    control = select({ label: r.label, value: now, stack: true, note: r.note ?? undefined, options: r.options.map((o) => ({ value: o, label: (r.key === 'splat.runner' ? RUNNER[o] : r.key === 'logos.sources' ? LOGOS[o] : null) ?? o })), onChange: set })
   } else if (r.kind === 'bool') {
     control = toggle({ label: r.label, value: now === 'true', note: r.note ?? undefined, onChange: (v) => set(String(v)) })
   } else {

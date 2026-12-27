@@ -768,3 +768,7 @@ canvas.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
   .osm-data { grid-template-columns: minmax(0, 1fr); grid-template-rows: 46vh auto; height: auto; }
   .osm-map { border-right: 0; border-bottom: 1px solid var(--line-1); }
 }
+
+/* the logos on a world's shop signs (logospanel.ts) */
+.logo-list { display: grid; gap: 2px; max-height: 420px; overflow-y: auto; }
+.logo-face { flex: none; width: 92px; height: 36px; display: grid; place-items: center; border-radius: var(--r1); overflow: hidden; }
