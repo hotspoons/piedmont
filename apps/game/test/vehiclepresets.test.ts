@@ -3,6 +3,7 @@
 // A preset library where every row validates but they all behave the same is a library of one
 // preset with twelve names — so the assertions here are as much about SPREAD as about correctness.
 
+import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { KINDS } from '../src/assets/classes'
 import { VEHICLE_TEMPLATES, describeVehicle, effectiveTopSpeed, toDriveProfile, toVehicleSpec, validateVehicle, gearedTopSpeed } from '../src/game/vehicle/vehicles'
@@ -160,5 +161,15 @@ describe('every preset names an engine this build actually has', () => {
     }
     // the check can fail: a name of the old shape is not in the catalog
     expect(have.has('inline-4-turbo')).toBe(false)
+  })
+})
+
+describe('the templates an agent is handed', () => {
+  // services/worldeditor/vehicle-templates.json; VEHICLES_WRITE=1 writes it again
+  const file = new URL('../../../services/worldeditor/vehicle-templates.json', import.meta.url)
+  it('are the engine’s', () => {
+    const now = { _note: 'The starting points of a vehicle build, written from the vehicle definitions by apps/game/test/vehiclepresets.test.ts with VEHICLES_WRITE=1.', ...Object.fromEntries(Object.keys(VEHICLE_TEMPLATES).map((k) => [k, JSON.parse(JSON.stringify(VEHICLE_TEMPLATES[k as keyof typeof VEHICLE_TEMPLATES]))])) }
+    if (process.env.VEHICLES_WRITE) writeFileSync(file, `${JSON.stringify(now, null, 1)}\n`)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(now)
   })
 })

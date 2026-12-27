@@ -11,6 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MODES, PROFILES } from './levels.mjs'
 import { builtinFacades } from './facades.mjs'
+import { BOARDED, TAB } from './vehicletypes.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 /** the engine-sound catalog, committed with the wasm it belongs to */
@@ -32,12 +33,10 @@ export const WEAPONS = ['pistol', 'revolver', 'smg', 'rifle', 'battle-rifle', 's
 export const POINT_KINDS = ['home', 'start', 'finish', 'checkpoint', 'spot', 'vehicle']
 export const POINT_MODES = ['drive', 'walk', 'fly']
 export const HIDEABLE = ['street-names', 'minimap', 'hud', 'traffic', 'signals', 'buildings']
-export const TRANSPORT = [
-  'fly', 'drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'skates', 'jetski', 'motorboat', 'rowboat', 'kayak', 'walk', 'walk-third',
-  'horse', 'deer', 'fox', 'bird', 'winged', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
-]
+/** read from the game's vehicle definitions (vehicletypes.mjs); a world and the library may have more */
+export const TRANSPORT = ['fly', ...TAB]
 /** the ways of getting about that stand somewhere and can be got into: a point of the kind `vehicle` names one */
-export const VEHICLES = ['drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'jetski', 'motorboat', 'rowboat', 'kayak', 'horse', 'ornithopter', 'helicopter', 'plane', 'jet', 'ufo']
+export const VEHICLES = BOARDED
 export const HUD_PARTS = ['speed', 'gear', 'heading', 'road', 'elevation', 'objectives', 'waypoint', 'health']
 export const FREEDOMS = ['developer', 'teleport', 'transport']
 export const SETTING_TABS = ['display', 'layers', 'audio', 'controls', 'site', 'game']
@@ -56,7 +55,7 @@ export const DRIVES = ['fwd', 'rwd', 'awd']
 /** the building classes a footprint is drawn as (src/world/facades.ts FACADE_CLASS_IDS) */
 export const BUILDING_CLASSES = ['house', 'townhouse', 'apartments', 'commercial', 'skyscraper', 'industrial', 'civic', 'farm', 'shed']
 /** the vehicle template kinds vehicle_template takes */
-export const VEHICLE_KINDS = ['hero-car', 'traffic', 'van', 'truck', 'bus']
+export const VEHICLE_KINDS = ['hero-car', 'traffic', 'van', 'truck', 'bus', 'motorcycle']
 
 /** every engine-sound setup a build's `audio.setup` may name, with its group and name */
 export async function engineSounds() {
