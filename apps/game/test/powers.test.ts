@@ -314,11 +314,14 @@ describe('api.places', () => {
     const a = all()
     expect(all()).toEqual(a)
     for (const p of a) {
-      if (p!.kind === 'rough') continue
+      if (p?.kind === 'rough' || p?.kind === 'water') continue
       expect(p, 'found').not.toBeNull()
       expect(Math.hypot(p!.x, p!.y)).toBeGreaterThanOrEqual(45)
       expect(Math.hypot(p!.x, p!.y)).toBeLessThanOrEqual(305)
     }
+    // the harbour is at the edge of the town
+    const w = api.places.find('water', { min: 50, max: 2000 })
+    expect(w!.x).toBeGreaterThan(550)
     const [road, side, open, , roof, air] = a
     expect(TOWN.edge(road!.x, road!.y)).toBeLessThan(0)
     expect(TOWN.edge(side!.x, side!.y)).toBeGreaterThan(1)

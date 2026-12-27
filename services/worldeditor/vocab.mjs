@@ -29,13 +29,15 @@ export const SPELL_DOES = ['bolt', 'burst', 'push', 'pull', 'shield', 'haste', '
 export const SPELLS = ['spark', 'flare', 'nova', 'gust', 'tether', 'ward', 'haste', 'mend']
 export const PICKUP_GIVES = ['health', 'breath', 'weapon', 'spell', 'token']
 export const WEAPONS = ['pistol', 'revolver', 'smg', 'rifle', 'battle-rifle', 'shotgun', 'sniper', 'minigun', 'rocket', 'grenade', 'crowbar', 'laser']
-export const POINT_KINDS = ['home', 'start', 'finish', 'checkpoint', 'spot']
+export const POINT_KINDS = ['home', 'start', 'finish', 'checkpoint', 'spot', 'vehicle']
 export const POINT_MODES = ['drive', 'walk', 'fly']
 export const HIDEABLE = ['street-names', 'minimap', 'hud', 'traffic', 'signals', 'buildings']
 export const TRANSPORT = [
   'fly', 'drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'skates', 'jetski', 'motorboat', 'rowboat', 'kayak', 'walk', 'walk-third',
   'horse', 'deer', 'fox', 'bird', 'winged', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
 ]
+/** the ways of getting about that stand somewhere and can be got into: a point of the kind `vehicle` names one */
+export const VEHICLES = ['drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'jetski', 'motorboat', 'rowboat', 'kayak', 'horse', 'ornithopter', 'helicopter', 'plane', 'jet', 'ufo']
 export const HUD_PARTS = ['speed', 'gear', 'heading', 'road', 'elevation', 'objectives', 'waypoint', 'health']
 export const FREEDOMS = ['developer', 'teleport', 'transport']
 export const SETTING_TABS = ['display', 'layers', 'audio', 'controls', 'site', 'game']
@@ -94,7 +96,7 @@ export async function vocab() {
       time: 'HH:MM, local to the site',
       physics: 'not a key: a level with a traffic simulation runs physics, and its player drives the physics car',
     },
-    points: { kind: POINT_KINDS, mode: POINT_MODES },
+    points: { kind: POINT_KINDS, mode: POINT_MODES, vehicle: VEHICLES },
     people: { kind: NPC_KINDS, does: NPC_DOES, temper: NPC_TEMPERS, team: "'player', 'neutral', or any word: a side that is every other side's foe unless api.npcs.stance says otherwise" },
     pickups: { gives: PICKUP_GIVES, weapon: WEAPONS, spell: SPELLS },
     spells: { ids: SPELLS, does: SPELL_DOES, note: 'a person’s `spells` and a pick-up’s `spell` take an id, or an object: { id, base, name, does, power, range, radius, speed, drop, homing, force, lasts, cost, cool, colour }; `base` is one of these ids to start from' },

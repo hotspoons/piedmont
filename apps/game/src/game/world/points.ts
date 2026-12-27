@@ -15,8 +15,9 @@
 
 import type { FrameStamp } from '../../editor/store/schema'
 import { param } from '../../url'
+import { isMode, modeRow } from '../modes/registry'
 
-export const POINT_KINDS = ['home', 'start', 'finish', 'checkpoint', 'spot'] as const
+export const POINT_KINDS = ['home', 'start', 'finish', 'checkpoint', 'spot', 'vehicle'] as const
 export type PointKind = (typeof POINT_KINDS)[number]
 export const POINT_MODES = ['drive', 'walk', 'fly'] as const
 export type PointMode = (typeof POINT_MODES)[number]
@@ -35,6 +36,8 @@ export interface Point {
   z?: number | null
   /** degrees anticlockwise from east, the way the road's `yaw_deg` is written everywhere else */
   yaw_deg: number
+  /** for the kind `vehicle`: what stands here for anybody to get into, a way of getting about by its id (game/modes/registry.ts) */
+  vehicle?: string
   /** what the level shows on arrival, for a finish or a checkpoint */
   note?: string
 }
@@ -101,6 +104,7 @@ export function validatePoints(doc: PointsDoc): string[] {
     if (p.mode !== undefined && !(POINT_MODES as readonly string[]).includes(p.mode)) out.push(`${at}: mode ${JSON.stringify(p.mode)} is not one of ${POINT_MODES.join(', ')}`)
     if (!Array.isArray(p.at) || p.at.length !== 2 || !p.at.every((v) => Number.isFinite(v))) out.push(`${at}: at is [x, y] metres`)
     if (!Number.isFinite(p.yaw_deg)) out.push(`${at}: yaw_deg is a number`)
+    if (p.kind === 'vehicle' && !(p.vehicle && isMode(p.vehicle) && modeRow(p.vehicle).board)) out.push(`${at}: vehicle ${JSON.stringify(p.vehicle ?? null)} is not something to get into`)
     if (p.lift_m !== undefined && !(Number.isFinite(p.lift_m) && p.lift_m >= 0)) out.push(`${at}: lift_m is metres above the ground`)
   }
   if (doc.home && !ids.has(doc.home)) out.push(`home names ${doc.home}, which is not a point`)

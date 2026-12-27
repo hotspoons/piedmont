@@ -58,6 +58,12 @@ export interface LoopHandle {
   readonly level: number
 }
 
+/** a loop made here, sample by sample: how loud, how fast, where */
+export interface SynthLoop {
+  set(level: number, rate: number, at?: { x: number; y: number; z: number }): void
+  stop(): void
+}
+
 export class Sfx {
   bank: SoundBank | null = null
   private ctx: AudioContext | null = null
@@ -161,6 +167,33 @@ export class Sfx {
     buf.copyToChannel(data, 0)
     this.start(buf, o)
     return true
+  }
+
+  /** `sound`, going round until it is stopped. `make` gives whole turns of it, whose end meets its beginning */
+  synth(make: (rate: number) => Float32Array<ArrayBuffer>, ref = T.SFX_REF_M): SynthLoop {
+    let v: { src: AudioBufferSourceNode; gain: GainNode; panner: PannerNode } | null = null, stopped = false
+    return {
+      set: (level, rate, at) => {
+        const ctx = this.ctx, bus = this.bus
+        if (!ctx || !bus || stopped || (!v && level <= 0)) return
+        if (!v) {
+          const data = make(ctx.sampleRate), buf = ctx.createBuffer(1, data.length, ctx.sampleRate)
+          buf.copyToChannel(data, 0)
+          v = { src: ctx.createBufferSource(), gain: ctx.createGain(), panner: this.panner(ctx, ref) }
+          v.src.buffer = buf; v.src.loop = true; v.gain.gain.value = 0
+          v.src.connect(v.gain); v.gain.connect(v.panner); v.panner.connect(bus); v.src.start()
+        }
+        v.gain.gain.setTargetAtTime(Math.min(1, Math.max(0, level)), ctx.currentTime, 0.06)
+        v.src.playbackRate.setTargetAtTime(Math.max(0.05, rate), ctx.currentTime, 0.05)
+        if (at) place(v.panner, at, ctx.currentTime)
+      },
+      stop: () => {
+        stopped = true
+        if (!v) return
+        v.src.stop(); v.src.disconnect(); v.gain.disconnect(); v.panner.disconnect()
+        v = null
+      },
+    }
   }
 
   /** Decode a slot's clips ahead of time — called once the bank is known, for the slots a car fires. */

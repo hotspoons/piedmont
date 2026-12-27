@@ -1687,6 +1687,8 @@ export let FURNITURE_BOOM_SNAP_M = 45
 export let PARKING_STALL_W = 2.6
 /** cars standing at the kerb and in the lots (world/parkedcars.ts): 1 is a weekday, 0 is none. Reload to repark. */
 export let PARKED_CARS = 1
+/** boats lying at the shores that have a road near them (game/modes/moorings.ts): 1 is a few, 0 is none */
+export let MOORED_BOATS = 1
 export let PARKING_STALL_D = 5.4
 /** the drive aisle between two facing rows, for lots with no aisle mapped (m) */
 export let PARKING_AISLE_W = 6.5
@@ -2754,6 +2756,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('BUILDING_DRESSING', () => BUILDING_DRESSING, (v) => (BUILDING_DRESSING = v), [0, 1], 1, 'windows, doors, gutters and trim on the generated massing'),
           tune('DOORS', () => DOORS, (v) => (DOORS = Math.round(v)), [0, 1], 1, 'doors and garages open as you come to them, and buildings can be gone into'),
           tune('PARKED_CARS', () => PARKED_CARS, (v) => (PARKED_CARS = v), [0, 1.5], 0.1, 'how many cars stand at the kerb and in the lots'),
+          tune('MOORED_BOATS', () => MOORED_BOATS, (v) => (MOORED_BOATS = v), [0, 3], 0.1, 'how many boats lie at the shores for anybody to take, where a road comes near the water'),
           tune('DRESS_WINDOW_WALLS', () => DRESS_WINDOW_WALLS, (v) => (DRESS_WINDOW_WALLS = v), [1, 4], 1, 'how many elevations get glass: the street\u2019s first, then the longest'),
           tune('WINDOW_ROOMS', () => WINDOW_ROOMS, (v) => (WINDOW_ROOMS = Math.round(v)), [0, 1], 1, 'a parallax room behind every dressing window (floor, ceiling, back wall, curtains). 0 = flat panes'),
           tune('FACADE_PROC', () => FACADE_PROC, (v) => (FACADE_PROC = Math.round(v)), [0, 1], 1, 'procedural facades on the tall buildings: bays, storeys, storefronts, cornices and rooms, over the wall’s own colour or brick'),

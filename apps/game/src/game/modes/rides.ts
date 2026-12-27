@@ -90,7 +90,8 @@ export function overSide(row: ModeRow, b: Box, world: Around, inside: (x: number
       const x = b.at.x + f.x * along + r.x * across, z = b.at.z + f.z * along + r.z * across
       if (inside(x, z)) continue
       const w = afloat(world, x, z), y = world.support(x, z, line + QUAY)
-      const dry = !w && y !== null && y >= line - QUAY && y <= line + QUAY
+      // a pier stands over water, and it is the pier that is stepped on to
+      const dry = y !== null && y >= line - QUAY && y <= line + QUAY && (!w || y > w.y + 0.02)
       if (!dry && !w) continue
       const at = { x, y: dry ? y! : w!.y - Math.min(w!.depth, row.body.height * 0.72), z }
       if (!dry && swim) continue

@@ -48,7 +48,7 @@ import { Person } from './game/modes/figures'
 import { ModePlayer } from './game/modes/player'
 import type { ModeState } from './game/modes/motion'
 import { type ModeEvent, ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
-import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, type Box, type Ride, type RideSource } from './game/modes/rides'
+import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, overSide, type Box, type Ride, type RideSource } from './game/modes/rides'
 import { LampRig } from './game/vehicle/lamprig'
 import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/traffic/streetcar'
 import type { Visitor } from './world/interiors/interiors'
@@ -63,7 +63,11 @@ import { loadPickups } from './game/powers/pickups'
 import { placesOf } from './game/session/siteplaces'
 import { PowersLayer } from './game/powers/powerslayer'
 import { weaponPresetDoc } from './game/combat/weaponpresets'
-import type { From } from './game/modes/place'
+import { waterRoom, type From } from './game/modes/place'
+import { BoatSound } from './game/modes/boatsound'
+import { Moorings } from './game/modes/moorings'
+import { Wake } from './game/modes/wake'
+import { neverMirrored } from './visuals/unmirrored'
 import { ModeName, RidePrompt } from './ui/modename'
 import { MiniMap, siteProjector } from './game/move/minimap'
 import { Sky } from './visuals/sky'
@@ -967,6 +971,37 @@ const mayPick = () => policy.transport && modeKeys
 const modeEvents = new ModeEvents()
 /** motorcycles, aircraft and animals somebody has got off (game/modes/rides.ts) */
 const left = new LeftVehicles(() => physics)
+/** the foam behind a boat, and what it throws up */
+const wake = new Wake()
+scene.add(wake.group)
+neverMirrored.add(wake.group)
+const boatSound = new BoatSound(sfx)
+/** the boats lying at this world's shores */
+const moorings = new Moorings({
+  wet: (x, z) => { const w = site?.waterAt(x, z); return !!w && !w.under },
+  road: (x, z) => site?.edgeInfo(x, z, undefined, true).d ?? Infinity,
+  room: (id, x, z) => (me ? waterRoom(modeRow(id), { x, z }, me.around, 9) : null),
+  put: (id, at, yaw) => (me ? left.add(me.spare(id, at, yaw), true) : null),
+  has: (b) => left.list.includes(b as (typeof left.list)[number]),
+  remove: (b) => left.remove(b as (typeof left.list)[number]),
+})
+/** the vehicles the world's author put about (points of the kind `vehicle`), until somebody comes near enough to see them */
+let toPlace: Point[] | null = null
+let toPlaceAt = 0
+/** everything left standing about goes, and the world's own are put out again */
+function clearLeft(): void { left.clear(); moorings.clear(); toPlace = null }
+function tickPlaced(): void {
+  const now = performance.now()
+  if (!site || now - toPlaceAt < 500) return
+  toPlaceAt = now
+  toPlace ??= worldPoints.points.filter((p) => p.kind === 'vehicle' && isMode(p.vehicle ?? '') && !!modeRow(p.vehicle as ModeId).board)
+  const p = playerPos(), on = modesOffered()
+  toPlace = toPlace.filter((q) => {
+    if (Math.hypot(q.at[0] - p.x, -q.at[1] - p.z) > 400) return true
+    // the ground or the water there may not have been loaded yet: then it is tried again
+    return !on.includes(q.vehicle as ModeId) || !placeVehicle(q.vehicle as ModeId, { x: q.at[0], y: q.at[1], yaw_deg: q.yaw_deg }, true)
+  })
+}
 const ridePrompt = new RidePrompt(() => { hotkey('enter') })
 document.body.append(ridePrompt.root)
 /** what the G key would do now */
@@ -1493,7 +1528,7 @@ async function loadSite(slug: string) {
   // whoever is out of the car has a body in there too
   me?.leave()
   lastMode = 'drive'
-  left.clear()
+  clearLeft()
   dropCars()
   // THE CAR GOES BEFORE THE WORLD IT IS IN. A `RapierCar` holds rigid bodies that belong to the
   // physics world, so freeing the world first and the car second hands wasm-freed handles to
@@ -2279,7 +2314,7 @@ async function openLevel(id: string) {
    * the level said. Throw it away; the next Tab (or the program's `transport('drive')`) makes the
    * level's car, on the level's physics.
    */
-  left.clear()
+  clearLeft()
   dropCars()
   if (drive.car) {
     const wasDriving = drive.on
@@ -3037,7 +3072,7 @@ function showWorldPoints(): void {
   for (const id of zoneMarks.list().map((m) => m.id)) if (id.startsWith('point:')) zoneMarks.remove(id)
   if (!site) return
   for (const p of worldPoints.points) {
-    if (p.kind === 'spot') continue
+    if (p.kind === 'spot' || p.kind === 'vehicle') continue
     const z = site.groundAt(p.at[0], -p.at[1]) ?? 0
     zoneMarks.set(`point:${p.id}`, { x: p.at[0], y: p.at[1] }, p.kind, z + (p.lift_m ?? 0))
   }
@@ -3620,8 +3655,16 @@ function setMode(id: ModeId | null, from: From = whereFrom(), tell = true): void
   if (now !== was) modeEvents.tell('change', { mode: now, was, ...sitePos() })
 }
 const sitePos = () => { const p = playerPos(); return { x: p.x, y: -p.z } }
+/** can this be got about in from here: a boat wants water, everything else will do anywhere */
+const hasRoom = (id: ModeId, at: From['at']): boolean => modeRow(id).motion?.model !== 'boat' || (!!me && !!waterRoom(modeRow(id), at, me.around))
+/** what Tab goes round: a world on dry land has its boats in the menu and not under the thumb */
+function modesHere(at: From['at']): ModeId[] {
+  let water: boolean | null = null
+  return modesOffered().filter((id) => modeRow(id).motion?.model !== 'boat' || (water ??= hasRoom('kayak', at)))
+}
 function changeMode(id: ModeId | null, from: From, tell: boolean): void {
   if (!site || !me) return
+  if (id && !hasRoom(id, from.at)) { toast(`no water near here for a ${modeRow(id).name.toLowerCase()}`, 'info', 1800); return }
   if (id === null) { freeCamera(); if (tell) modeName.show('Free camera', 'nobody is here: V goes back'); return }
   if (id === 'drive') {
     setDrive(true)
@@ -3633,7 +3676,7 @@ function changeMode(id: ModeId | null, from: From, tell: boolean): void {
     embody()
   }
   if (tell) {
-    const on = modesOffered(), row = modeRow(id)
+    const on = modesHere(from.at), row = modeRow(id)
     modeName.show(row.name, row.note, on.length > 1 ? modeRow(nextMode(on, id, true)).name : '', on.length > 1 ? modeRow(nextMode(on, id)).name : '')
   }
 }
@@ -3916,7 +3959,7 @@ function getOut(): boolean {
   if (!car && !me.state.grounded) return no('land first')
   if (Math.abs(car ? car.speed : me.state.speed) > STEP_OFF) return no('stop first')
   me.around.ignore = car instanceof RapierCar ? car.colliderHandle : null
-  const spot = besideRoom(modeRow(foot), box, me.around, (x, z) => site!.insideBuilding(x, z))
+  const spot = (modeRow(id).motion?.model === 'boat' ? overSide : besideRoom)(modeRow(foot), box, me.around, (x, z) => site!.insideBuilding(x, z))
   me.around.ignore = null
   if (!spot) return no('no room to get out here')
   keepView()
@@ -3947,6 +3990,8 @@ function tickRide(): void {
   ridePrompt.show(ride ? { key: coarse.matches ? '' : key, text: `${ride.verb}: ${ride.name}` } : out ? { key: '', text: 'Get out' } : null)
 }
 const coarse = matchMedia('(pointer: coarse)')
+/** what lies at a shore, the commoner the oftener */
+const MOORED: readonly ModeId[] = ['motorboat', 'motorboat', 'motorboat', 'rowboat', 'rowboat', 'kayak', 'jetski']
 /** the G key: into what is nearest, or out of what you are in */
 function inOrOut(): boolean {
   if (!policy.transport) { toast('This level keeps you where you are', 'info', 1200); return true }
@@ -3959,7 +4004,7 @@ function inOrOut(): boolean {
 }
 
 /** a vehicle put down for the player to find: its number, or 0 */
-function placeVehicle(id: ModeId, at: ModePlace): number {
+function placeVehicle(id: ModeId, at: ModePlace, keep = false): number {
   const row = modeRow(id)
   if (!site || !me || !row.board) return 0
   const x = at.x, z = -at.y, y = site.groundAt(x, z)
@@ -3974,7 +4019,10 @@ function placeVehicle(id: ModeId, at: ModePlace): number {
     placed.set(++placedCount, () => { if (garage.includes(o)) dropCar(o) })
     return placedCount
   }
-  const s = left.add(me.spare(id, { x, y, z }, yaw))
+  // a boat goes on the water that is nearest
+  const spot = row.motion?.model === 'boat' ? waterRoom(row, { x, z }, me.around, 60) : { x, y, z }
+  if (!spot) return 0
+  const s = left.add(me.spare(id, spot, yaw), keep)
   placed.set(++placedCount, () => { if (left.list.includes(s)) left.remove(s) })
   return placedCount
 }
@@ -5191,7 +5239,7 @@ function hotkey(action: Action, shift = false): boolean {
       // Rich: the transport switch is "disablable" by the program, and on by default
       if (!mayPick()) { toast('This level keeps you where you are', 'info', 1200); return true }
       {
-        const on = modesOffered(), at = currentMode()
+        const on = modesHere(playerPos()), at = currentMode()
         setMode(at ? nextMode(on, at, shift) : on.includes(lastMode) ? lastMode : on[0])
       }
       return true
@@ -5664,7 +5712,7 @@ function frame() {
       const c = drive.car
       const sp = c.speed
       traffic.player = { x: c.pos.x, y: -c.pos.z, vx: c.forward.x * sp, vy: -c.forward.z * sp, length: 4.6 }
-    } else if (me?.id) traffic.player = me.state.grounded ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4), afoot: me.row?.scheme === 'foot' } : null
+    } else if (me?.id) traffic.player = me.state.grounded && me.row?.motion?.model !== 'boat' ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4), afoot: me.row?.scheme === 'foot' } : null
     else traffic.player = null
     traffic.people = people.afoot(playerBody())
     traffic.tick(real, camera.position)
@@ -5976,7 +6024,15 @@ function frame() {
     if (seatChange.p.distanceTo(camera.position) < 40) { camera.position.lerp(seatChange.p, k); camera.quaternion.slerp(seatChange.q, k) }
   }
   if (site && me) {
-    left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d))
+    left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d), me.around)
+    const hull = me.held ? me.row?.motion : null, boat = hull?.model === 'boat' ? { s: me.state, m: hull, line: site.waterAt(me.pos.x, me.pos.z)?.y ?? me.pos.y } : null
+    wake.tick(paused ? 0 : dt, boat)
+    boatSound.tick(dt, paused ? null : boat)
+    if (!paused) {
+      const p = playerPos(), on = modesOffered()
+      moorings.tick(p, T.MOORED_BOATS, MOORED.filter((id) => on.includes(id)), performance.now())
+      tickPlaced()
+    }
     tickStreetCars(paused ? 0 : dt)
     tickRide()
   }

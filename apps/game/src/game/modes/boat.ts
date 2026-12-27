@@ -111,10 +111,26 @@ export function stepBoat(m: BoatSpec, body: Body, s: ModeState, c: Intent, dt: n
   s.vel.z = fz * v + fx * across
 
   const end = ends(m, body)
-  // swinging round, the bow and the stern must not go into what is beside them
-  if (s.yaw !== yaw0 && end > 0.1) for (const o of [end, -end]) {
-    const from = { x: was.x + Math.sin(yaw0) * o, y: was.y, z: was.z - Math.cos(yaw0) * o }
-    if (world.sweep(from, { x: was.x + fx * o - from.x, y: 0, z: was.z + fz * o - from.z }, body, body.step)) { s.yaw = yaw0; fx = Math.sin(yaw0); fz = -Math.cos(yaw0); break }
+  // swinging round, the bow and the stern must not go into what is beside them: they push the hull off it instead,
+  // so that a boat lying along a pier can be steered away from it
+  if (s.yaw !== yaw0 && end > 0.1) {
+    const meets = () => {
+      for (const o of [end, -end]) {
+        const from = { x: s.at.x + Math.sin(yaw0) * o, y: was.y, z: s.at.z - Math.cos(yaw0) * o }, d = { x: s.at.x + fx * o - from.x, y: 0, z: s.at.z + fz * o - from.z }
+        const h = world.sweep(from, d, body, body.step)
+        if (h) return { h, far: Math.hypot(d.x, d.z) }
+      }
+      return null
+    }
+    let m0 = meets()
+    if (m0) {
+      const n = Math.hypot(m0.h.nx, m0.h.nz) || 1, off = m0.far + 0.015
+      const still = { ...s.vel }
+      travel(s, { x: (m0.h.nx / n) * off, y: 0, z: (m0.h.nz / n) * off }, body, body.step, hull(world, yaw0, end), true)
+      s.vel = still
+      m0 = meets()
+    }
+    if (m0) { s.yaw = yaw0; fx = Math.sin(yaw0); fz = -Math.cos(yaw0) }
   }
   s.bump = travel(s, { x: s.vel.x * dt, y: 0, z: s.vel.z * dt }, body, body.step, hull(world, s.yaw, end), true)
 
