@@ -113,6 +113,9 @@ export interface BoatSpec {
   length: number
   beam: number
   draft: number
+  /** an open boat's floor: how high over the waterline, and how far it runs from the middle, fore and aft and to a side, m.
+   *  The drawn water is one flat sheet, so a hull that tilts is held up as far as keeps it out of there */
+  floor?: [up: number, along: number, across: number]
   /** m/s with the sprint key and without, and backwards */
   top: number
   cruise: number

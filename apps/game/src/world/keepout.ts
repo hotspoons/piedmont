@@ -1,11 +1,11 @@
-// WHERE NO TREE STANDS: on a road, in a building, on a car park, in a stream. What the planter near the eye asks of the
+// WHERE NO TREE STANDS: on a road, in a building, on a car park, in water. What the planter near the eye asks of the
 // roads as they are drawn (scene.ts), the far worker asks of this copy, sent to it as they are laid: a wood
 // first seen a mile off must not have a tree in the carriageway when the car gets there before the planter.
 //
 // Pure: no THREE, no tuning, no DOM.
 import { Channels } from './channels'
 import { FootprintMask } from './footprintmask'
-import type { WaterLine } from './water'
+import type { WaterArea, WaterLine } from './water'
 
 /** a road's edge is kept as stations every few metres; outside `band` metres along it one is a disc (0: always) */
 export interface Station { x: number; z: number; dx: number; dz: number; half: number; off: number; band?: number }
@@ -14,6 +14,8 @@ export function stationEdge(p: Station, x: number, z: number, band: number): num
   const ux = x - p.x, uz = z - p.z, along = ux * p.dx + uz * p.dz, b = p.band ?? band
   return (b !== 0 && Math.abs(along) <= b ? Math.abs(uz * p.dx - ux * p.dz - p.off) : Math.hypot(ux, uz)) - p.half
 }
+/** metres in from the bank that still count as land: what stands there has its feet in the shallows */
+export const BANK_M = 0.8
 /** numbers to a station in a message: x, z, dx, dz, half, off, band */
 export const STATION_N = 7
 
@@ -41,12 +43,15 @@ export class KeepOut {
   }
   addHomes(list: readonly { ring?: [number, number][] | null }[]): void { this.homes.add(list) }
   addLots(list: readonly { ring?: [number, number][] | null }[]): void { this.lots.add(list) }
-  addWater(lines: readonly WaterLine[]): void { this.water.add(lines) }
+  addWater(lines: readonly WaterLine[], areas: readonly Pick<WaterArea, 'id' | 'ring'>[] = []): void { this.water.add(lines, areas) }
+
+  /** is site (x, y) in a stream, a pond or a river? */
+  wet(x: number, y: number): boolean { return this.water.at(x, -y, BANK_M) }
 
   /** may nothing grow at site (x east, y north)? */
   at(x: number, y: number): boolean {
     if (this.wallM >= 0 && this.homes.inside(x, y, this.wallM)) return true
-    if (this.lots.inside(x, y, 0.5) || this.water.at(x, -y, 0.8)) return true
+    if (this.lots.inside(x, y, 0.5) || this.wet(x, y)) return true
     const z = -y, n = Math.ceil((this.widest + this.roadM) / CELL), cx = Math.floor(x / CELL), cz = Math.floor(z / CELL)
     for (let a = -n; a <= n; a++) for (let b = -n; b <= n; b++) {
       const arr = this.roads.get(`${cx + a},${cz + b}`)
@@ -65,7 +70,9 @@ export class CellKeep {
   constructor(size: number) { this.size = size }
   set(x: number, y: number, k: KeepOut): void { this.cells.set(`${x},${y}`, k) }
   forget(key: string): void { this.cells.delete(key) }
-  at(x: number, y: number): boolean {
+  at(x: number, y: number): boolean { return this.any(x, y, (k) => k.at(x, y)) }
+  wet(x: number, y: number): boolean { return this.any(x, y, (k) => k.wet(x, y)) }
+  private any(x: number, y: number, ask: (k: KeepOut) => boolean): boolean {
     const s = this.size, cx = Math.floor(x / s), cy = Math.floor(y / s), u = x - cx * s, v = y - cy * s
     // a building is in the cell of its first corner, and may stand over the line
     const x0 = u < REACH_M ? -1 : 0, x1 = u > s - REACH_M ? 1 : 0, y0 = v < REACH_M ? -1 : 0, y1 = v > s - REACH_M ? 1 : 0
@@ -74,7 +81,7 @@ export class CellKeep {
       if (!k) continue
       k.roadM = this.roadM
       k.wallM = this.wallM
-      if (k.at(x, y)) return true
+      if (ask(k)) return true
     }
     return false
   }

@@ -266,6 +266,7 @@
         "length": { "type": "number", "unit": "m", "min": 0.3, "max": 80, "says": "Of the hull in the water. Left out: the size's." },
         "beam": { "type": "number", "unit": "m", "min": 0.1, "max": 30, "says": "Its width. Left out: the size's." },
         "draft": { "type": "number", "unit": "m", "min": 0.02, "max": 5, "default": 0.25, "says": "How deep it lies. It runs aground in less." },
+        "floor": { "type": "vector", "length": 3, "unit": "m", "says": "An open boat's floor: how high over the waterline, how far it runs from the middle fore and aft, and to each side. It is held up so far that no water stands on it. Left out, it is closed." },
         "top": { "type": "number", "unit": "m/s", "min": 0.1, "max": 100, "default": 18, "says": "Top speed with the sprint key held." },
         "cruise": { "type": "number", "unit": "m/s", "min": 0.1, "max": 100, "says": "As fast as it goes without it. Left out: six tenths of the top." },
         "reverse": { "type": "number", "unit": "m/s", "min": 0, "max": 30, "default": 3, "says": "Backwards." },

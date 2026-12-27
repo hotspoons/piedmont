@@ -450,6 +450,7 @@ Floats on the drawn water and rides its waves. Engine, paddle or oars.
 | `movement.length` | number, m, 0.3 to 80 |  | Of the hull in the water. Left out: the size's. |
 | `movement.beam` | number, m, 0.1 to 30 |  | Its width. Left out: the size's. |
 | `movement.draft` | number, m, 0.02 to 5 | `0.25` | How deep it lies. It runs aground in less. |
+| `movement.floor` | 3 numbers, m |  | An open boat's floor: how high over the waterline, how far it runs from the middle fore and aft, and to each side. It is held up so far that no water stands on it. Left out, it is closed. |
 | `movement.top` | number, m/s, 0.1 to 100 | `18` | Top speed with the sprint key held. |
 | `movement.cruise` | number, m/s, 0.1 to 100 |  | As fast as it goes without it. Left out: six tenths of the top. |
 | `movement.reverse` | number, m/s, 0 to 30 | `3` | Backwards. |

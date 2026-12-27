@@ -334,6 +334,8 @@ export interface BoatMovement {
   beam?: number
   /** How deep it lies. It runs aground in less. (m) */
   draft?: number
+  /** An open boat's floor: how high over the waterline, how far it runs from the middle fore and aft, and to each side. It is held up so far that no water stands on it. Left out, it is closed. (m) */
+  floor?: [number, number, number]
   /** Top speed with the sprint key held. (m/s) */
   top?: number
   /** As fast as it goes without it. Left out: six tenths of the top. (m/s) */

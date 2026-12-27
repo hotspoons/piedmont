@@ -49,7 +49,12 @@ meets a pier, and what finds the bottom.
 
 - **Height** is a spring on the water with gravity as the most that pulls it down, so a jet ski leaves a crest by
   itself. The drawn sheet is flat and only shaded as waves, so the heave is held to a third of the draft: more would
-  stand a hull on the water, or show the sheet inside it. On the plane it may be 0.8. The tilt is the waves' own slope over the hull's length and beam.
+  stand a hull on the water. On the plane it may be 0.8. The tilt is the waves' own slope over the hull's length and
+  beam, held so that the bottom's edge stays under.
+- **Draught.** `draft` is how deep the keel hangs under the origin, as deep as a loaded hull does: rowing boat 0.25 m
+  (its flat bottom 0.17), kayak 0.15, jet ski 0.31, motor boat 0.45. `SINK` in `boats.ts` lets each figure down so far. A test measures the figures against it.
+- **`floor`** is an open boat's floor: how high over the waterline, how long and how wide. `dry` holds a tilted hull up
+  as far as keeps the sheet from showing over it.
 - **Steering** turns the bow, and the keel (`keel`) takes away the way it still has sideways: that is the slide.
   `plane` is the speed it gets up at, `lift` how far, `bow` how high the bow comes first.
 - **`strokes`** makes it a paddle: thrust comes with `phase`, which also moves the oars and the arms. One cycle is one

@@ -837,7 +837,7 @@ function applyBindings() {
 /** the map as the player and the knobs have it (game/map/gamemap.ts) */
 function mapOptions() {
   const d = settings.data
-  minimap?.setOptions({ headingUp: !d.mapNorth, tilted: !d.mapFlat && T.MAP_LEAN > 0, size: d.mapSize, lean: T.MAP_LEAN, zoom: T.MAP_ZOOM, units: d.units })
+  minimap?.setOptions({ headingUp: !d.mapNorth, tilted: !d.mapFlat && T.MAP_LEAN > 0, size: d.mapSize, lean: T.MAP_LEAN, zoom: T.MAP_ZOOM, sea: T.WATER_LEVEL_M, units: d.units })
 }
 /** the whole map: the game stands still under it as it does under the menu */
 function openMap(on: boolean) {
@@ -6683,7 +6683,7 @@ function frame() {
     // the inset map follows the car when driving, the camera when flying; site frame is x east, y north = -z
     syncMap()
     if (minimap) {
-      if (minimap.options.lean !== T.MAP_LEAN || minimap.options.zoom !== T.MAP_ZOOM) mapOptions()
+      if (minimap.options.lean !== T.MAP_LEAN || minimap.options.zoom !== T.MAP_ZOOM || minimap.options.sea !== T.WATER_LEVEL_M) mapOptions()
       if (drive.on && drive.car) minimap.update({ x: drive.car.pos.x, y: -drive.car.pos.z, yaw: Math.atan2(-drive.car.forward.z, drive.car.forward.x), speed: Math.abs(drive.car.speed), up: 0, road: true }, dt)
       else if (me?.held) minimap.update({ x: me.pos.x, y: -me.pos.z, yaw: Math.PI / 2 - me.from().yaw, speed: Math.hypot(me.vel.x, me.vel.z), up: me.state.grounded ? 0 : Math.max(0, me.readout().altitude), road: me.row?.scheme === 'ground' || me.row?.scheme === 'foot' }, dt)
       else minimap.update({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x), speed: 0, up: Math.max(0, camera.position.y - (site?.groundAt(camera.position.x, camera.position.z) ?? 0)), road: false }, dt)

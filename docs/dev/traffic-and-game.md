@@ -129,6 +129,7 @@ teleport) and `piedmont.finish` expose all of this.
 | `gamemap.ts` | the page's end: the camera, pointer, keys and pad, and the few elements over the picture. It sends the worker one small message when something moved |
 | `mapview.ts` | the tilted camera, both ways: ground to picture and back, and the WebGL matrix. Pure |
 | `mapcells.ts` | a square of the bake as triangles, names and places. A square is a `vt/0` tile, a coarse `vt/<z>` tile, or a square kilometre cut from a map that comes whole. Pure |
+| `mapsea.ts` | the sea and tidal rivers, traced in the heights of the terrain pyramid (or of the one height picture of a map without) |
 | `route.ts` | the way by road over the traffic's `Network`, with the junctions made whole (`joined`: one-way exits and slip roads the bake lists no arm for). Pure |
 | `mapcore.ts`, `map.worker.ts` | the worker: which squares, fetching, the route, and a picture when something changed |
 | `mapgl.ts`, `mapink.ts` | the drawing: WebGL2 for ground, roads, bridges and blocks; 2D for names, places, marks and the player |
@@ -140,8 +141,12 @@ teleport) and `piedmont.finish` expose all of this.
   `p-` (`lantern`, `crown`, `crate`, `home`...).
 - `piedmont.map.stats()` gives the page's own milliseconds a frame and what the worker last said: squares,
   triangles, draw calls, milliseconds a picture.
-- Coarse tiles carry only the main roads and water lines, so from far out on a tiled world there are no lakes,
-  parks or wide rivers. That is what the bake writes, not what the map leaves out.
+- The sea and every tidal river are in no list of the bake. The map traces them in the ground's heights
+  (`mapsea.ts`) by the rule the game draws the sea by (`world/channels.ts`), so they follow `WATER_LEVEL_M`, on
+  every map and from any distance. A tile whose ground stays above the sea is never fetched.
+- Coarse tiles carry the main roads, the water lines and the open water that shows at their scale. A tiled world
+  baked before the open water was in them has no ponds or inland lakes from far out until
+  `python -m piedmont_bake vectors <slug>` writes its coarse tiles again.
 
 The HUD (`ui/gamehud.ts`) stands about the map: `--map-x`, `--map-y`, `--map-w` and `--map-h` say where the map
 is, and the job in hand, the bars and the speed are placed from them. `ui/gamepics.ts` finds the picture for a
