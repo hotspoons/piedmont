@@ -90,7 +90,8 @@ export class PowersMesh {
         C.set(s.colour)
         if (s.round) {
           // a streak as long as a sixtieth of a second's flight
-          const l = Math.min(9, Math.hypot(s.vx, s.vy, s.vz) / 60)
+          const l = Math.min(9, s.gone, Math.hypot(s.vx, s.vy, s.vz) / 60)
+          if (l <= 0) continue
           V.set(-s.vx, -s.vz, s.vy).normalize()
           M.compose(W.set(s.x, s.z, -s.y), Q.setFromUnitVectors(X, V), S.set(l, 0.025, 0.025))
           this.put(this.beam, 1.2)

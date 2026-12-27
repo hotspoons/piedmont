@@ -127,6 +127,14 @@ describe('shooting', () => {
     expect(events.some((e) => e.kind === 'reload')).toBe(true)
     expect(events.some((e) => e.kind === 'refused' && e.why === 'empty')).toBe(true)
   })
+  it('knows how far a round has flown, so its streak never starts behind the gun', () => {
+    const { p, me, go } = world()
+    p.give(me, 'pistol', weaponPresetDoc('pistol')!, 1)
+    expect(p.fire(me, { x: 60, y: 0, z: 1.4 }, 0, { x: 0, y: 0, z: 1.4 })).toBe('ok')
+    expect(p.shots[0].gone).toBe(0)
+    go(1 / 60)
+    expect(p.shots[0].gone).toBeCloseTo(Math.hypot(p.shots[0].x, p.shots[0].y, p.shots[0].z - 1.4), 3)
+  })
   it('a fast round does not pass through anybody, and a beam arrives at once', () => {
     const { c, p, me, go } = world()
     const e = dummy(c, 30)

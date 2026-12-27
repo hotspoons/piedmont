@@ -88,6 +88,8 @@ export interface Shot {
   colour: string
   /** a spell's glow, or a round's streak */
   round: boolean
+  /** m flown so far: the streak behind it is no longer than that, or it would come out of the back of the gun */
+  gone: number
 }
 
 /** something to be seen for a moment */
@@ -402,9 +404,9 @@ export class Powers {
     }
   }
 
-  private launch(s: Omit<Shot, 'n'>): void {
+  private launch(s: Omit<Shot, 'n' | 'gone'>): void {
     if (this.shots.length >= SHOTS) this.shots.shift()
-    this.shots.push({ n: ++this.seq, ...s })
+    this.shots.push({ n: ++this.seq, gone: 0, ...s })
   }
 
   /* ---- shooting --------------------------------------------------------------------------------- */
@@ -525,7 +527,7 @@ export class Powers {
     const who = c.along(s.x, s.y, s.z, dx, dy, dz, far * (wall ?? 1), s.thick, (x) => (by ? this.fair(by, x) : x.e !== s.by))
     const k = who ? who.t / far : (wall ?? 1)
     const from = { x: s.x - dx, y: s.y - dy }
-    s.x += dx * k; s.y += dy * k; s.z += dz * k
+    s.x += dx * k; s.y += dy * k; s.z += dz * k; s.gone += Math.hypot(dx, dy, dz) * k
     if (!who && wall === null && !over) return true
     if (s.burst > 0) {
       this.emit('burst', s.by, s.how, '', s)
