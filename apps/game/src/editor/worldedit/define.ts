@@ -5,6 +5,7 @@
 //   2. HOW MUCH — ways and kilometres of centreline inside it.
 //   3. WHICH ROAD IS THE SPINE — `primary` is not decoration: it becomes the spine, and the
 //      profile, the structures and every branch's `s_on_primary` are measured along it.
+import { VEHICLES } from '../../game/vehicles/library'
 import { button, confirm, el, toast } from '../../ui/shell'
 import { bodyOf, callout, emptyState, focusField, group, progress, segmented, select, setFieldError, setGroupError, slider, textField, toggle }
   from '../../ui/controls'
@@ -15,7 +16,7 @@ import { type SurfaceRole } from './api'
 import { slugFromName } from './slug'
 import { weatherLabel, WEATHERS, type WeatherChoice } from '../../weather/system'
 import { UPKEEP } from '../../world/upkeep'
-import { MODE_IDS, modeRow } from '../../game/modes/registry'
+import { modeIds, modeRow } from '../../game/modes/registry'
 import { SIDEARMS } from '../../game/powers/armout'
 import { worldName } from './frame'
 
@@ -717,11 +718,11 @@ export class DefinePanel {
     return g
   }
 
-  /** the ways of getting about it offers: a switch a row of the game's own table (game/modes/registry.ts) */
+  /** the ways of getting about it offers: a switch a row of the game's own table (game/vehicles) */
   private aboutGroup(): HTMLElement {
     const look = (this.draft.look ??= {})
     const g = group('Getting about', { collapsed: !look.modes, note: 'What a player can change to in this world. With everything off, the car is left.' })
-    bodyOf(g).append(...MODE_IDS.map((id) => toggle({
+    bodyOf(g).append(...modeIds().filter((id) => VEHICLES.use(id).def.tab).map((id) => toggle({
       label: modeRow(id).name,
       value: look.modes?.[id] !== false,
       note: modeRow(id).note,

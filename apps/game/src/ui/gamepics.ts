@@ -9,7 +9,8 @@ const has = (n: string): n is GameIconName => n in GAME_ICONS
 const MODES: Record<string, GameIconName> = { hawk: 'm-bird', jetski: 'm-motorboat', 'walk-third': 'm-walk', boat: 'm-motorboat', speedboat: 'm-motorboat', sailboat: 'm-sail', kayak: 'm-canoe', rowboat: 'm-canoe', fly: 'm-camera' }
 const SCHEMES: Record<string, GameIconName> = { car: 'm-car', ground: 'm-scooter', foot: 'm-walk', rotor: 'm-helicopter', wing: 'm-plane', flap: 'm-bird', boat: 'm-motorboat' }
 /** a way of getting about: by its id, the figure it is drawn as, or how it is steered */
-export function modeIcon(id: string | null, o: { figure?: string; scheme?: string } = {}): GameIconName {
+export function modeIcon(id: string | null, o: { figure?: string; scheme?: string; icon?: string } = {}): GameIconName {
+  if (o.icon && has(o.icon)) return o.icon
   for (const k of [id ?? 'fly', o.figure ?? '']) {
     if (MODES[k]) return MODES[k]
     if (k && has(`m-${k}`)) return `m-${k}` as GameIconName

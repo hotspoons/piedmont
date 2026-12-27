@@ -1,0 +1,52 @@
+{
+  "//": "AN EXAMPLE TO COPY: a plain car. A name that begins with // is a comment, and the game does not read it.",
+  "//more": "The whole format is in docs/guide/vehicles.md. Almost everything here could be left out: a car of this size and power drives on six lines.",
+
+  "vehicle": 1,
+  "id": "sports-saloon",
+  "name": "Sports saloon",
+  "note": "The default fast car. Rear drive, six speeds, balanced.",
+
+  "//order": "Where it stands in lists. With tab false it is in the menu, and Tab passes it by.",
+  "order": 340,
+  "suits": ["hero-car", "traffic"],
+  "tab": false,
+  "icon": "m-car",
+
+  "//mass": "Kilograms with the driver in it, and metres from bumper to bumper.",
+  "mass": 1520,
+  "size": { "length": 4.62, "width": 1.85, "height": 1.42 },
+
+  "//paints": "The first is the colour you get. Those standing about the world and in the traffic take any of them.",
+  "paints": ["#34507a", "#a9aeb2", "#22262a"],
+  "//movement": "How it moves: the car model has springs, tyres and an engine with gears. Every number has a usual value; these are the ones that make it this car.",
+  "movement": {
+    "model": "car",
+    "//wheelbase": "Front axle to rear, and wheel to wheel across: long is calm, wide holds the corner.",
+    "wheelbase": 2.76,
+    "track": 1.58,
+    "//cgHeight": "How high its weight sits. Raise it and it rolls over where it slid before.",
+    "cgHeight": 0.52,
+    "wheelRadius": 0.33,
+    "//drive": "rwd pushes from behind and lets the tail out; fwd pulls and runs wide; awd grips.",
+    "drive": "rwd",
+    "rideHeight": 0.14,
+    "steer_deg": 34,
+    "engine": {
+      "power_kw": 210,
+      "redline_rpm": 7000,
+      "idle_rpm": 800,
+      "//gears": "Each a smaller number than the one before. More final_drive: quicker away and a lower top speed.",
+      "gears": [4.17, 2.34, 1.52, 1.14, 0.87, 0.69],
+      "final_drive": 3.46,
+      "brake_torque_nm": 2600,
+      "brake_bias": 0.63
+    },
+    "//handling": "How forgiving it is: street, taxi, rush, stunts or sim.",
+    "handling": { "base": "street" }
+  },
+  "sounds": { "engine": "engines/atg-video-2/03_2jz.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+
+  "//model": "One of the street's bodies, stretched to the size above. Your own goes here as parts or as gltf.",
+  "model": { "loft": "sedan" }
+}

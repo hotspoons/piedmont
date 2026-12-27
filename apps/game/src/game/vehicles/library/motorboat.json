@@ -1,0 +1,50 @@
+{
+  "//": "AN EXAMPLE TO COPY: something that floats. Its zero is the waterline, not the ground.",
+
+  "vehicle": 1,
+  "id": "motorboat",
+  "name": "Motor boat",
+  "note": "an outboard: the bow comes up, and then she planes",
+
+  "//places": "Boats lie at the shores by themselves: of every seven, three are these. A copy of this one does not lie there until it says so itself.",
+  "places": { "moored": 3 },
+  "order": 100,
+  "icon": "m-motorboat",
+  "mass": 1300,
+  "size": { "length": 5.6, "width": 2.16, "height": 1.05 },
+
+  "//body": "What meets the rocks and the jetty: an upright capsule.",
+  "body": { "radius": 1.05, "height": 2.15, "step": 0.3 },
+  "enter": "Get in",
+  "camera": { "back": 10, "up": 3, "look": 1.2, "eye": [-0.05, 1.51] },
+  "movement": {
+    "model": "boat",
+    "length": 5.7,
+    "beam": 2.15,
+    "//draft": "How deep it sits. It needs a little more water than that under it.",
+    "draft": 0.45,
+    "//floor": "An open boat has a floor, and no water may stand on it: how high it is over the waterline, and how far it reaches fore and aft and to each side.",
+    "floor": [0.14, 2.6, 0.9],
+    "//top": "Metres per second: 21 is about 76 km/h. cruise is without the sprint key.",
+    "top": 21,
+    "cruise": 13,
+    "reverse": 3,
+    "accel": 3.6,
+    "brake": 3.4,
+    "drag": 0.16,
+    "keel": 1.5,
+    "turn": 0.95,
+    "grip": 6,
+    "helm": 0.55,
+    "lean": 0.4,
+    "//plane": "From this speed on it lifts by lift and rides on the water, and the bow comes down again.",
+    "plane": 7,
+    "lift": 0.24,
+    "bow": 0.13
+  },
+  "model": { "figure": "motorboat" },
+  "lamps": { "head": [2.55, 0.67, 0.2], "tail": [-2.75, 0.64, 0.5], "power": 0.45, "noRed": true },
+
+  "//sounds": "The note of its engine at idle, in Hz. Leave it out and it is a boat with oars.",
+  "sounds": { "hum": 46 }
+}

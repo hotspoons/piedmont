@@ -1,11 +1,11 @@
 # Ways of getting about
 
-The car, on foot, a bicycle, a horse, a helicopter: each is a **mode**, and a mode is a row of one
-table. How a player uses them is in [the guide](../guide/playing.md#ways-of-getting-about).
+The car, on foot, a bicycle, a horse, a helicopter: each is a **mode**, and a mode is a row
+made from a vehicle definition. How a player uses them is in [the guide](../guide/playing.md#ways-of-getting-about).
 
 | File (`apps/game/src/game/modes/`) | What it holds |
 |---|---|
-| `registry.ts` | the table, `offeredModes`, `nextMode` |
+| `registry.ts` | the rows, `offeredModes`, `nextMode` |
 | `motion.ts`, `air.ts`, `boat.ts` | the four motion models: legs, wheels, air, boat. Pure functions of state, keys and world |
 | `collide.ts` | the world a mode meets: sweeps against Rapier, the floor, water, soft ground |
 | `place.ts` | where a mode is put when you change to it |
@@ -16,27 +16,16 @@ table. How a player uses them is in [the guide](../guide/playing.md#ways-of-gett
 | `moorings.ts` | the boats lying at a world's shores |
 | `api.ts` | the public surface |
 
-The car (`drive`) is a row with `motion: null`: its physics stay in `game/vehicle`.
+A car (`drive`, and every vehicle on the `car` model) is a row with `motion: null`: its physics stay in `game/vehicle`.
 
 ## Adding a mode
 
-1. Add a row to `MODES`. Its place in the table is its place in Tab's order. Pick a motion model and
-   fill in its numbers; `scheme` picks the keys.
-2. Add its builder to `FIGURES` in `figures.ts`, or name one that is there. Model frame: +x forward,
-   y up, +z right, the origin on the ground (a boat's on the waterline).
-3. Add the name to `TRANSPORT` in `game/session/program.ts` and in `services/worldeditor/vocab.mjs`,
-   in the same order. A test holds the three lists together.
-4. Run `node scripts/gen-program-types.mjs`.
+A mode is a vehicle definition: a file in `game/vehicles/library/`, or anybody's in a world, the library or a program
+([vehicles](vehicles.md), and [the guide](../guide/vehicles.md) for what is in one). `modeRow(id)` is the row made from it.
+The menu, the tuning knob (`MODE_<NAME>`), the on-screen name, collisions, placement and the programs' API follow.
 
-The menu, the tuning knob (`MODE_<NAME>`), the on-screen name, collisions, placement and the
-programs' API follow from the row. Optional fields:
-
-| Field | Meaning |
-|---|---|
-| `board` | it can be left standing and got into again: the prompt's verb, and the solid box it leaves |
-| `boards` | this is a person, who can get into things |
-| `lamps` | it drives at night: where the lamps sit, and their `power` against a car's |
-| `motion.legs` (air) | it has feet: it walks where it lands and jumps into the air |
+A new moving model of the engine's own is a builder in `FIGURES` (`figures.ts`). Model frame: +x forward, y up, +z right,
+the origin on the ground (a boat's on the waterline).
 
 ## The motion models
 

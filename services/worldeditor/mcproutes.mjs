@@ -207,9 +207,9 @@ export const ROUTES = [
   ['PUT', '/assetsvc/catalog/:id/model/*', { tool: 'asset_import', args: { id: 'x', url: 'https://example.com/a.glb' } }, 'user'],
   ['PUT', '/assetsvc/catalog/:id/sound/*', { tool: 'asset_sound_import', args: { id: 'x', url: 'https://example.com/a.ogg', name: 'a.ogg' } }, 'user'],
   ['GET', '/assetsvc/catalog/:id/file/*', { tool: 'asset_view', args: { id: 'x', view: 'a.png' } }, 'player'],
-  ...[['vehicles', 'vehicle'], ['actors', 'actor'], ['weapons', 'weapon'], ['presets', 'preset'], ['traffic', 'traffic_set', { doc: { mix: [{ vehicle: 'v', weight: 1 }] } }]].flatMap(([kind, tool, more]) => [
+  ...[['vehicles', 'vehicle'], ['vehicletypes', 'vehicle_type', { def: { vehicle: 1, id: 'x', name: 'X', extends: 'atv' } }], ['actors', 'actor'], ['weapons', 'weapon'], ['presets', 'preset'], ['traffic', 'traffic_set', { doc: { mix: [{ vehicle: 'v', weight: 1 }] } }]].flatMap(([kind, tool, more]) => [
     ['GET', `/assetsvc/${kind}`, { tool: `${tool}_list`, args: {} }, 'player'],
-    ['PUT', `/assetsvc/${kind}/:id`, { tool: `${tool}_save`, args: { id: 'x', ...more } }, 'user'],
+    ['PUT', `/assetsvc/${kind}/:id`, { tool: `${tool}_save`, args: more?.def ? more : { id: 'x', ...more } }, 'user'],
     ['DELETE', `/assetsvc/${kind}/:id`, { tool: `${tool}_delete`, args: { id: 'x' } }, 'user'],
   ]),
   ['GET', '/assetsvc/facades', { tool: 'building_class_list', args: {} }, 'player'],

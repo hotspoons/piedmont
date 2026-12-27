@@ -146,6 +146,9 @@ void upThing( inout vec3 c, inout float rough, inout float metal, vec3 w, vec3 n
 	if ( a + r <= 0.0 ) return;
 	vec3 fw = fwidth( w );
 	float px = max( fw.x, max( fw.y, fw.z ) ), seen = 1.0 - smoothstep( 0.04, 0.22, px );
+	// the face as it is cut: a box whose corners share their normals has a round one, and the streaks ran in circles
+	vec3 cut = cross( dFdx( w ), dFdy( w ) );
+	n = dot( cut, cut ) > 1e-14 ? normalize( cut ) * ( dot( cut, n ) < 0.0 ? - 1.0 : 1.0 ) : n;
 	// along the face, and up it
 	vec2 q = vec2( w.x * n.z - w.z * n.x, w.y );
 	if ( abs( n.y ) > 0.7 ) q = w.xz;

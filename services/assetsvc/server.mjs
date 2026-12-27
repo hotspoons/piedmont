@@ -64,7 +64,7 @@ const arg = (name, dflt) => {
  * why it rides this route rather than having one of its own. A world's own choices are not here:
  * they are the world's `surfaces.json`.
  */
-const BUILD_KINDS = ['vehicles', 'actors', 'weapons', 'presets', 'traffic', 'facades']
+const BUILD_KINDS = ['vehicles', 'vehicletypes', 'actors', 'weapons', 'presets', 'traffic', 'facades']
 
 const PORT = Number(arg('port', process.env.ASSETSVC_PORT ?? 8770))
 const HOST = arg('host', process.env.ASSETSVC_HOST ?? '0.0.0.0')

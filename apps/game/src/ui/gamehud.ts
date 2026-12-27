@@ -43,6 +43,8 @@ export interface Telemetry {
   /** the picture of what is being driven, ridden or flown, and its name */
   icon: GameIconName
   craft: string
+  /** the instruments this vehicle has (its definition's `hud`); absent: all there are. `rpm` only shows when it is asked for */
+  only?: readonly string[]
 }
 
 export interface Objective {
@@ -276,7 +278,8 @@ export class GameHud {
   setTelemetry(t: Telemetry | null): void {
     this.hide(this.read, !t || !this.on)
     if (!t || !this.on) return
-    const now = performance.now(), p = this.parts
+    const now = performance.now(), p = t.only ? { ...this.parts } : this.parts
+    if (t.only) for (const k of ['speed', 'gear', 'heading', 'road', 'elevation'] as const) p[k] &&= t.only.includes(k)
     this.hide(this.speed, t.afoot || !p.speed)
     this.write('speed', this.speedNum, String(Math.round(Math.abs(t.speed) * (t.units === 'kmh' ? 3.6 : 2.237))))
     this.write('unit', this.speedUnit, t.units === 'kmh' ? 'km/h' : 'mph')
@@ -298,8 +301,8 @@ export class GameHud {
     } else if (p.road && t.road && this.up('road', now)) where = t.road
     if (where) this.write('where', this.where, where)
     this.hide(this.where, !where)
-    const tags = t.tags.join('|')
-    if (this.changed('tags', tags, true)) this.tags.replaceChildren(...t.tags.map((s) => el('span', 'gh-tag', s)))
+    const said = t.rpm !== null && t.only?.includes('rpm') ? [...t.tags, `${Math.round(t.rpm / 100) * 100} rpm`] : t.tags, tags = said.join('|')
+    if (this.changed('tags', tags, true)) this.tags.replaceChildren(...said.map((s) => el('span', 'gh-tag', s)))
   }
 
   // ---- health, and what is in the hand -------------------------------------------------------

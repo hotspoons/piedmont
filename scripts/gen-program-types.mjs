@@ -48,6 +48,8 @@ const ROOTS = [
    * built now, so its types have to be reachable from the editor or it may as well not exist.
    */
   'game/session/objectives.ts',
+  // vehicles: `VehicleDef`, the hooks, and a movement model of your own
+  'game/vehicles/api.ts',
   // people and fighting: `NpcSpec`, `NpcEvent`, `FightRules` and what `api.npcs` answers with
   'game/session/peopleapi.ts', 'game/npc/npcspecs.ts', 'game/npc/crowd.ts', 'game/npc/fight.ts',
   // spells, weapons in the hand, things to pick up, and the map by rule

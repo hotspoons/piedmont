@@ -39,7 +39,7 @@ export const WORKER_SOURCE = path.join(HERE, 'deploy', 'worker.mjs')
 /** the bucket-level ledger of every deploy made with this tool, so a prune knows what exists */
 export const LEDGER_KEY = 'piedmont/deployments.json'
 
-export const BUILD_KINDS = ['vehicles', 'actors', 'weapons', 'presets', 'traffic']
+export const BUILD_KINDS = ['vehicles', 'vehicletypes', 'actors', 'weapons', 'presets', 'traffic']
 
 const TYPES = {
   '.json': 'application/json',

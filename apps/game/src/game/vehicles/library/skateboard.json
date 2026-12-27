@@ -1,0 +1,31 @@
+{
+  "vehicle": 1,
+  "id": "skateboard",
+  "name": "Skateboard",
+  "note": "push, carve and hop: a hill does the rest",
+  "class": "board",
+  "order": 70,
+  "icon": "m-skateboard",
+  "mass": 80,
+  "size": { "length": 0.84, "width": 0.24, "height": 0.2 },
+  "body": { "radius": 0.32, "height": 1.85, "step": 0.16 },
+  "enter": "Step on",
+  "camera": { "back": 3.8, "up": 1, "look": 1.15, "eye": [0.05, 1.62] },
+  "movement": {
+    "model": "wheels",
+    "top": 11,
+    "cruise": 5.5,
+    "accel": 2.4,
+    "brake": 4,
+    "roll": 0.1,
+    "reverse": 1,
+    "base": 0.9,
+    "steer": 0.5,
+    "grip": 6,
+    "soft": 0.15,
+    "lean": 0.75,
+    "hop": 3.3,
+    "wheel": 0.03
+  },
+  "model": { "figure": "skateboard" }
+}

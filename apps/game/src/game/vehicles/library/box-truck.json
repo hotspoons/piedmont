@@ -1,0 +1,63 @@
+{
+  "//": "AN EXAMPLE TO COPY: a lorry, drawn from simple shapes that are written down here. Nothing else is needed for it.",
+
+  "vehicle": 1,
+  "id": "box-truck",
+  "name": "Box truck",
+  "note": "Eight tonnes, eight gears and a long stopping distance. Not a car.",
+  "class": "truck",
+  "order": 420,
+  "suits": ["commercial-vehicle"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 8200,
+  "size": { "length": 9, "width": 2.5, "height": 3.4 },
+  "movement": {
+    "model": "car",
+    "wheelbase": 4.8,
+    "track": 2,
+    "//cgHeight": "Well over a metre up on wheels two metres apart: slow down for the corner.",
+    "cgHeight": 1.25,
+    "wheelRadius": 0.52,
+    "drive": "rwd",
+    "rideHeight": 0.32,
+    "steer_deg": 40,
+    "engine": {
+      "power_kw": 180,
+      "torque_nm": 900,
+      "redline_rpm": 2600,
+      "idle_rpm": 600,
+      "//gears": "A lorry's engine is strong and slow, so it needs many gears close together.",
+      "gears": [7.2, 4.2, 2.6, 1.7, 1.24, 1, 0.86, 0.78],
+      "final_drive": 4.3,
+      "brake_torque_nm": 9000,
+      "brake_bias": 0.55
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+
+  "//model": "Places are [forward, up, right] in metres from the middle, on the ground. A block's size is [length, height, width]. What has no colour takes the paint.",
+  "paints": ["#c9ced2"],
+  "model": {
+    "parts": [
+      { "//": "the frame", "shape": "block", "at": [-0.1, 0.72, 0], "size": [8.6, 0.24, 0.9], "colour": "#22262b" },
+      { "//": "the box it carries things in", "shape": "block", "at": [-1.15, 2.13, 0], "size": [6.7, 2.54, 2.5] },
+      { "//": "the cab", "shape": "block", "at": [3.45, 1.62, 0], "size": [2.05, 2.0, 2.3], "colour": "#2f5d8a" },
+      { "shape": "block", "at": [4.47, 2.02, 0], "size": [0.05, 0.8, 2.0], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [3.75, 2.02, -1.15], "size": [0.95, 0.7, 0.03], "colour": "#22262b", "glass": true },
+      { "shape": "block", "at": [3.75, 2.02, 1.15], "size": [0.95, 0.7, 0.03], "colour": "#22262b", "glass": true },
+      { "//": "bumpers and lamps", "shape": "block", "at": [4.45, 0.62, 0], "size": [0.16, 0.3, 2.36], "colour": "#22262b" },
+      { "shape": "block", "at": [-4.45, 0.62, 0], "size": [0.1, 0.18, 2.3], "colour": "#22262b" },
+      { "shape": "block", "at": [4.49, 0.98, -0.86], "size": [0.05, 0.18, 0.3], "colour": "#e6eaec" },
+      { "shape": "block", "at": [4.49, 0.98, 0.86], "size": [0.05, 0.18, 0.3], "colour": "#e6eaec" },
+      { "shape": "block", "at": [-4.51, 0.78, -1.0], "size": [0.04, 0.14, 0.3], "colour": "#8f120d" },
+      { "shape": "block", "at": [-4.51, 0.78, 1.0], "size": [0.04, 0.14, 0.3], "colour": "#8f120d" },
+      { "//": "the front wheels steer and roll, the back ones only roll", "shape": "wheel", "at": [2.4, 0.52, -1.02], "radius": 0.52, "width": 0.3, "does": "steer-roll" },
+      { "shape": "wheel", "at": [2.4, 0.52, 1.02], "radius": 0.52, "width": 0.3, "does": "steer-roll" },
+      { "shape": "wheel", "at": [-2.4, 0.52, -0.96], "radius": 0.52, "width": 0.5, "does": "roll" },
+      { "shape": "wheel", "at": [-2.4, 0.52, 0.96], "radius": 0.52, "width": 0.5, "does": "roll" }
+    ]
+  },
+  "lamps": { "head": [4.5, 0.98, 0.86], "tail": [-4.52, 0.78, 1.0] }
+}

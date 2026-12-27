@@ -48,9 +48,9 @@ export function standingRoom(row: ModeRow, from: Vec3, world: Around, inside: (x
 
 /** the nearest water a boat of this kind can lie in and turn round in, clear of everything; null when there is none within `reach` */
 export function waterRoom(row: ModeRow, from: { x: number; z: number }, world: Around, reach = 300): Vec3 | null {
-  const m = row.motion
-  if (m?.model !== 'boat') return null
-  const need = m.draft + 0.15, r0 = m.length / 2 + 0.4
+  if (row.medium !== 'water') return null
+  const m = row.motion, long = row.board?.size[0] ?? row.body.radius
+  const need = (m?.model === 'boat' ? m.draft : 0.25) + 0.15, r0 = (m?.model === 'boat' ? m.length / 2 : long) + 0.4
   for (let r = 0; r <= reach; r += r < 20 ? 2 : r < 100 ? 6 : 15) {
     const n = r === 0 ? 1 : Math.min(32, Math.max(8, Math.round(r)))
     for (let i = 0; i < n; i++) {
@@ -72,10 +72,10 @@ export function placeMode(row: ModeRow, from: From, world: Around, inside: (x: n
   const pace = Math.max(0, Math.sin(yaw) * from.vel.x - Math.cos(yaw) * from.vel.z)
   const m = row.motion
   const s = modeState({ x: at.x, y: ground, z: at.z }, yaw)
-  if (m?.model === 'boat') {
+  if (row.medium === 'water') {
     s.at = waterRoom(row, at, world) ?? standingRoom(row, at, world, inside) ?? s.at
     s.grounded = true
-    s.speed = Math.min(pace, m.cruise)
+    s.speed = Math.min(pace, m?.model === 'boat' ? m.cruise : 10)
     s.vel = { x: Math.sin(yaw) * s.speed, y: 0, z: -Math.cos(yaw) * s.speed }
     return s
   }

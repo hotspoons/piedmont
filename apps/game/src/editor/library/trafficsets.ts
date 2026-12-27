@@ -6,6 +6,8 @@
 // work — this supplies what a traffic set IS and nothing else. A set has no model of its own, which
 // is why "no model for now" is the normal path here rather than an escape hatch: the models are the
 // vehicles in the mix.
+import { VEHICLES } from '../../game/vehicles/library'
+import { openLibraryVehicles } from '../../game/vehicles/store'
 import { assetsvc, type Build } from '../../assets/assetsvc'
 import { CLASSES_BY_TYPE } from '../../assets/classes'
 import { buildTab, type BuildPreset, type BuildSpec } from './buildscreen'
@@ -29,7 +31,12 @@ export function trafficSetForm(host: HTMLElement, getDoc: () => TrafficSetDoc, o
   let vehicles: string[] | undefined
   let unread = false
   void assetsvc.builds<Build<VehicleDoc>>('vehicles')
-    .then((vs) => { vehicles = vs.map((v) => v.id); render() })
+    .then(async (vs) => {
+      await openLibraryVehicles()
+      // and the vehicle types on the car model, the game's own taxi and city bus among them
+      vehicles = [...new Set([...vs.map((v) => v.id), ...VEHICLES.list().filter((v) => v.doc && v.id !== 'drive').map((v) => v.id)])]
+      render()
+    })
     .catch(() => { unread = true; render() }) // no service: a text field, and the note says so
 
   function render() {

@@ -11,7 +11,7 @@ import { loadDoc, nextId, frameOf } from '../store/schema'
 import { frameNotice, guardFrame } from '../store/frameguard'
 import type { FrameVerdict } from '../store/framecheck'
 import { savePoints, validatePoints, POINT_KINDS, POINT_MODES, type Point, type PointKind, type PointMode as PointHow, type PointsDoc } from '../../game/world/points'
-import { MODE_IDS, modeRow } from '../../game/modes/registry'
+import { modeIds, modeRow } from '../../game/modes/registry'
 
 type HeightAt = (x: number, y: number) => number
 
@@ -26,7 +26,8 @@ const ABOUT: Record<PointKind, string> = {
   vehicle: 'Something to get into: a car, a horse, a boat',
 }
 /** what can be got into, by name */
-const RIDES = MODE_IDS.filter((id) => modeRow(id).board).map((id) => ({ value: id as string, label: modeRow(id).name }))
+/** what there is to get into, a world's own among them: asked each time, since those come and go */
+const rides = () => modeIds().filter((id) => modeRow(id).board).map((id) => ({ value: id as string, label: modeRow(id).name }))
 const HOW: Record<PointHow, string> = { drive: 'Driving', walk: 'On foot', fly: 'Flying' }
 
 export class PointMode {
@@ -305,7 +306,7 @@ export class PointMode {
       return void root.append(nothingYet({ icon: 'flag', title: 'No points yet', text: 'A home says where the world opens. A start and a finish make a level.', add: 'Add a point', onAdd: () => { this.panelTab = 'kinds'; this.onChange() } }))
     }
     root.append(thingList({
-      items: this.doc.points.map((p) => ({ id: p.id, name: p.name, sub: `${this.doc.home === p.id ? 'The world opens here' : p.kind === 'vehicle' ? RIDES.find((r) => r.value === p.vehicle)?.label ?? LABEL.vehicle : LABEL[p.kind]}${p.mode ? ` · ${HOW[p.mode].toLowerCase()}` : ''}`, colour: css(COLOUR[p.kind]) })),
+      items: this.doc.points.map((p) => ({ id: p.id, name: p.name, sub: `${this.doc.home === p.id ? 'The world opens here' : p.kind === 'vehicle' ? rides().find((r) => r.value === p.vehicle)?.label ?? LABEL.vehicle : LABEL[p.kind]}${p.mode ? ` · ${HOW[p.mode].toLowerCase()}` : ''}`, colour: css(COLOUR[p.kind]) })),
       selected: this.selected,
       noun: 'points',
       onPick: (id) => this.select(id),
@@ -320,7 +321,7 @@ export class PointMode {
     det.append(
       nameField(p.name, (v) => { p.name = v.trim() || p.id; this.dirty = true; this.onChange(false) }),
       select<PointKind>({ label: 'What it is', value: p.kind, options: POINT_KINDS.map((k) => ({ value: k, label: LABEL[k] })), note: ABOUT[p.kind], onChange: (v) => set(() => { p.kind = v; if (v === 'vehicle') p.vehicle ??= 'drive'; else delete p.vehicle }, true) }),
-      ...(p.kind === 'vehicle' ? [select<string>({ label: 'What stands here', value: p.vehicle ?? 'drive', options: RIDES, note: 'A boat goes on the nearest water.', onChange: (v) => set(() => { p.vehicle = v }, true) })] : []),
+      ...(p.kind === 'vehicle' ? [select<string>({ label: 'What stands here', value: p.vehicle ?? 'drive', options: rides(), note: 'A boat goes on the nearest water.', onChange: (v) => set(() => { p.vehicle = v }, true) })] : []),
       toggle({ label: 'The world opens here', note: 'When no level says where to start.', value: this.doc.home === p.id, onChange: (on) => set(() => { this.doc.home = on ? p.id : null }, true) }),
       select<PointHow | ''>({ label: 'You arrive', value: p.mode ?? '', options: [{ value: '', label: 'As the level says' }, ...POINT_MODES.map((m) => ({ value: m, label: HOW[m] }))], onChange: (v) => set(() => { if (v) p.mode = v; else delete p.mode }) }),
       textField({ label: 'What it says', value: p.note ?? '', placeholder: 'Nothing', note: 'Shown to the player on arrival.', onChange: (v) => set(() => { if (v.trim()) p.note = v.trim(); else delete p.note }) }),

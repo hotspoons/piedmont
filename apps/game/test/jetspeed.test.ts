@@ -7,7 +7,8 @@ import { STILL, stepMode, wrap, type Around, type Intent, type ModeState } from 
 import { placeMode } from '../src/game/modes/place'
 import { modeRow, type AirSpec, type ModeId } from '../src/game/modes/registry'
 import { SpeedFeel } from '../src/game/move/speedfeel'
-import { CRAFT, airAt } from '../src/game/move/transport'
+import { airAt } from '../src/game/move/transport'
+import { CRAFT } from './crafts'
 import { DEFAULT_KEYS, DEFAULT_PAD } from '../src/game/session/gamesettings'
 import { modeHint } from '../src/ui/modehints'
 

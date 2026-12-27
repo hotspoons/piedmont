@@ -208,6 +208,8 @@ import type { Mode } from './chrome/editor'
 import { actorExtension } from './library/actors'
 import { weaponExtension } from './library/weapons'
 import { vehicleExtension } from './library/vehicles'
+import { openLibraryVehicles, openWorldVehicles } from '../game/vehicles/store'
+import { vehicleTypesExtension } from './library/vehicletypes'
 import { trafficExtension } from './library/trafficsets'
 import { soundsExtension } from './library/sounds'
 import { ZoneMode } from './author/zones'
@@ -234,7 +236,7 @@ let mode: Mode = (hashMode === 'races' ? 'points' : hashMode === 'grow' ? 'place
 restoreTheme()
 const assets = new AssetCatalog({
   extensions: [
-    vehicleExtension(), actorExtension(), weaponExtension(), trafficExtension(), soundsExtension(),
+    vehicleTypesExtension({ world: () => site?.manifest.slug ?? null }), vehicleExtension(), actorExtension(), weaponExtension(), trafficExtension(), soundsExtension(),
     fixturesExtension({
       slug: () => site?.manifest.slug ?? null,
       current: () => (site ? readFixtures(site.manifest.slug) : Promise.resolve({ version: 1 as const, choices: {} })),
@@ -323,6 +325,9 @@ function dropSite(s: Site) {
 
 /** Returns the slug on screen afterwards: the one asked for, or the old one if the load was refused. */
 async function loadSite(slug: string, quality: 'edit' | 'preview' = 'edit'): Promise<string | null> {
+  // what the pickers offer for a vehicle point: the library's and this world's
+  void openLibraryVehicles()
+  void openWorldVehicles(slug)
   if (unsaved() && !(await confirm({
     title: 'Leave without saving?',
     message: `You have changes that are not saved: ${andList(unsavedTools().map((k) => TOOLS[k].what))}. Opening another world loses them.`,

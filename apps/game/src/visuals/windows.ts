@@ -292,8 +292,8 @@ float winGrime = 0.0;
     float a = upNoise(jm * (winKind > 1 ? vec2(9.0, 13.0) : vec2(2.6, 3.4)) + vPane.z), b = mix(0.5, upNoise(jm * vec2(21.0, 38.0) + vPane.z), close_);
     float lum = dot(winWood, vec3(0.3, 0.6, 0.1));
     winWood = mix(winWood, vec3(lum) * 0.98, 0.35 * worn) * mix(vec3(1.0), vec3(0.8, 0.775, 0.7), damp) * (1.0 - 0.38 * damp * smoothstep(0.35, 0.75, a));
-    float gone_ = smoothstep(0.88 - 0.3 * worn, 0.92 - 0.28 * worn, a * 0.55 + b * 0.45);
-    winWood = mix(winWood, vec3(0.19, 0.17, 0.14) * (0.7 + 0.6 * b), gone_ * worn * 0.85);
+    float gone_ = smoothstep(0.88 - 0.28 * worn, 0.96 - 0.26 * worn, a * 0.42 + b * 0.58);
+    winWood = mix(winWood, vec3(0.27, 0.245, 0.205) * (0.7 + 0.6 * b), gone_ * worn * 0.8);
     if (winKind == 0) diffuseColor.rgb = winWood;
   }
 }

@@ -22,6 +22,9 @@
 // x east, y up, z south, which is why every sync line has a `-y` in it. One conversion per line,
 // written out, because a second helper for "site to three" is a sign error waiting to happen.
 
+import { VEHICLES } from '../vehicles/library'
+import { carBody } from '../vehicles/cars'
+import type { Vehicle as DefinedVehicle } from '../vehicles/registry'
 import * as THREE from 'three'
 import { addComponent } from 'bitecs'
 import { ActorWorld, setPhysical, spawnVehicle } from '../actors/actorworld'
@@ -270,6 +273,11 @@ const BLAST_DENTS = 4
 /** a dent shallower than this share of the weapon's damage is not worth a geometry clone */
 const BLAST_DENT_MIN = 0.1
 
+/** what a definition's `places.traffic` is measured against: all the street's own cars together */
+const EVERYDAY = 100
+/** as many colours of one type as are made for the street */
+const PAINTS = 6
+
 export class TrafficLayer {
   readonly group = new THREE.Group()
   readonly zones = new Zones()
@@ -278,7 +286,7 @@ export class TrafficLayer {
   private physics: WorldPhysics | null
   private roads: Road[] = []
   private shown: Shown[] = []
-  private models = new Map<string, { object: THREE.Object3D; doc: VehicleDoc }>()
+  private models = new Map<string, { object: THREE.Object3D; doc: VehicleDoc; /** in its other colours */ others?: THREE.Object3D[] }>()
   /**
    * Called with each car model as it is loaded, before any car wears it: the app compiles its
    * shaders in the background (`renderer.compileAsync`). Left to the first draw, a model's
@@ -391,6 +399,36 @@ export class TrafficLayer {
    * naming a vehicle with no build is that vehicle skipped (reported), a model that will not load
    * is a car drawn as a box (reported). A level that says "traffic" gets traffic.
    */
+  /** the vehicles whose definition puts them on the road (`places.traffic`), beside a hundred of the street's own cars */
+  private types: { id: string; share: number }[] = []
+  private async prepareTypes(): Promise<void> {
+    const next: { id: string; share: number }[] = []
+    for (const v of VEHICLES.list()) {
+      const share = v.def.places.traffic ?? 0
+      if (!v.doc || share <= 0) continue
+      if (!await this.typeModel(v)) continue
+      next.push({ id: v.id, share })
+    }
+    this.types = next
+  }
+  /** the body of one, in as many of its colours as a street wants */
+  private async typeModel(v: DefinedVehicle): Promise<boolean> {
+    const all = Array.from({ length: Math.max(1, Math.min(PAINTS, v.def.paints?.length ?? 1)) }, (_, n) => carBody(v, n))
+    await Promise.all(all.map((b) => b.ready))
+    const [first, ...others] = all.flatMap((b) => b.object ?? [])
+    if (!first) return false
+    this.models.set(v.id, { object: first, doc: all[0].doc, others })
+    this.warm?.(first)
+    return true
+  }
+  private typeFor(rand: () => number): string | null {
+    if (!this.types.length) return null
+    let r = rand() * (EVERYDAY + this.types.reduce((n, t) => n + t.share, 0)) - EVERYDAY
+    if (r < 0) return null
+    for (const t of this.types) if ((r -= t.share) < 0) return t.id
+    return null
+  }
+
   async load(slug: string, spec: TrafficSpec, at?: { x: number; z: number }): Promise<number> {
     const rand = rng((spec.seed ?? 1) * 2654435761 + 7)
     this.rand = rand
@@ -426,6 +464,10 @@ export class TrafficLayer {
     }
     for (const m of set.mix) {
       const b = builds.get(m.vehicle)
+      if (!b && VEHICLES.has(m.vehicle) && VEHICLES.use(m.vehicle).doc) {
+        if (!await this.typeModel(VEHICLES.use(m.vehicle))) this.problems.push(`"${m.vehicle}" has no body that can be put in the traffic`)
+        continue
+      }
       if (!b) { this.problems.push(`traffic set names "${m.vehicle}", which is not a vehicle build`); continue }
       const doc = b.doc ?? defaultVehicle('traffic')
       const model = b.asset ? await loadCarModel(b.asset, doc.spec, doc.mesh, doc.finish).catch(() => null) : null
@@ -433,6 +475,7 @@ export class TrafficLayer {
       if (model) this.warm?.(model.object)
       if (!model) this.problems.push(`"${m.vehicle}" has no usable model — drawn as a box`)
     }
+    await this.prepareTypes()
     const usable = { mix: set.mix.filter((m) => this.models.has(m.vehicle)), obeyRate: set.obeyRate, speedFactor: set.speedFactor }
 
     // the roads, in the planner's frame, and how they meet
@@ -561,9 +604,10 @@ export class TrafficLayer {
   /** one car: at its slot, or, without one, wherever there is room for it */
   private spawnOne(slot: TrafficSlot | null): void {
     const { usable, rand } = this, d = this.drivers!
-    const which = usable.mix.length ? (pick(usable, rand) ?? usable.mix[0].vehicle) : '__default'
+    const which = usable.mix.length ? (pick(usable, rand) ?? usable.mix[0].vehicle) : (this.typeFor(rand) ?? '__default')
     const own = which === '__default' ? streetCar(rand) : null
-    const m = own ?? this.models.get(which)!
+    const known = own ? null : this.models.get(which)!, coat = known?.others?.length ? Math.floor(rand() * (known.others.length + 1)) : 0
+    const m = own ?? (coat ? { ...known!, object: known!.others![coat - 1] } : known!)
     const obey = usable.mix.find((x) => x.vehicle === which)?.obeyRate ?? this.obey
     const car = d.add((m.doc.spec.length ?? 4.4) / 2, rand() < obey)
     car.keen *= this.speedFactor
