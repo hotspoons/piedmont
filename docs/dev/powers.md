@@ -60,6 +60,8 @@ made-up town, so a dry run of a program that uses places still has somewhere to 
 A roof counts when it is flat and over 90 m², and its height is the building's `height_m` over the ground at its
 middle: on a slope it can be off by the slope.
 
+`water` asks the host for the surface and its depth, with room to turn and a bank in reach; bridges over it do not count.
+
 ## In a test
 
 `test/powers.test.ts` covers the rules. `test/lamplighters.test.ts` plays the whole game dry: to a win, to
