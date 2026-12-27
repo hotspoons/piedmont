@@ -32,7 +32,7 @@
   "apps/game/src/game/audio/soundbank.ts": "253f6b72214df68b",
   "apps/game/src/game/vehicles/types.ts": "ffb655739fe6c07f",
   "apps/game/src/game/vehicles/def.ts": "0046b9cd1b6c2adf",
-  "apps/game/src/game/vehicles/hooks.ts": "95019820349052ff",
+  "apps/game/src/game/vehicles/hooks.ts": "b732d9a1f04093ac",
   "apps/game/src/game/vehicles/registry.ts": "2a036110575c2828",
   "apps/game/src/game/combat/weapons.ts": "b3e437ff6d49c3bb",
   "apps/game/src/game/actors/actorspecs.ts": "7693d9860245e851",

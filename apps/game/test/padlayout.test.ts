@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { DoorButton, HOLD_S, doorOrBlow, inFight } from '../src/game/move/doorbutton'
 import { GameInput, MENU_CONTROLS } from '../src/game/move/gameinput'
-import { MODES, modeRow, type ModeId } from '../src/game/modes/registry'
+import { modeIds, modeRow, type ModeId } from '../src/game/modes/registry'
 import { DEFAULT_KEYS, DEFAULT_PAD, movePad } from '../src/game/session/gamesettings'
 
 const nav = globalThis.navigator as { getGamepads?: () => unknown[] }
@@ -116,7 +116,7 @@ describe('the pad by scheme', () => {
   it('has the throttle on the triggers alone and the shoulders on the turn alone, in everything that flies', () => {
     for (const a of ['throttle', 'brake'] as const) for (const b of ['yawLeft', 'yawRight', 'gun', 'fire'] as const)
       expect(DEFAULT_PAD[a].filter((k) => DEFAULT_PAD[b].includes(k)), `${a} ${b}`).toEqual([])
-    const flying = (Object.keys(MODES) as ModeId[]).filter((id) => modeRow(id).motion?.model === 'air')
+    const flying = modeIds().filter((id) => modeRow(id).motion?.model === 'air')
     for (const id of ['plane', 'jet', 'helicopter', 'ornithopter', 'ufo', 'omnicopter'] as const) expect(flying).toContain(id)
     for (const id of flying) {
       const scheme = modeRow(id).scheme, inp = make()
@@ -170,7 +170,7 @@ describe('the pad by scheme', () => {
 })
 
 describe('running on the pad, on foot and as an animal', () => {
-  const feet = (Object.keys(MODES) as ModeId[]).filter((id) => modeRow(id).scheme === 'foot')
+  const feet = modeIds().filter((id) => modeRow(id).scheme === 'foot')
   /** a pad with its stick already believed, and so many seconds of it held one way */
   const at = () => {
     const inp = make()

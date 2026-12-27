@@ -5,6 +5,7 @@
 // squares; what each square has comes from its own number, so the same boats lie in the same places every time.
 // One square is looked at a frame, and the boats of those far behind are taken away.
 import type { Standing } from './rides'
+import { VEHICLES, type Vehicle } from '../vehicles/registry'
 import type { ModeId } from './registry'
 
 const CELL = 110, STEP = 10
@@ -16,6 +17,14 @@ const ROAD = 75
 const OPEN = 60
 /** ms before a square with nothing in it is asked again: its water may not have been loaded */
 const AGAIN = 15_000
+
+const moored = (v: Vehicle) => v.def.places.moored ?? 0
+/** what lies at a shore, the commoner the oftener: by `places.moored`, of what may be ridden here */
+export function mooredKinds(may: (id: ModeId) => boolean): ModeId[] {
+  return VEHICLES.list().filter((v) => v.row.medium === 'water' && moored(v) > 0 && may(v.id))
+    .sort((a, b) => moored(b) - moored(a) || b.def.order - a.def.order)
+    .flatMap((v) => Array<ModeId>(Math.min(20, Math.ceil(moored(v)))).fill(v.id))
+}
 
 export interface Shore {
   /** is there water here, with or without a bridge over it: the edge of a bridge is no shore */
@@ -79,13 +88,13 @@ export class Moorings {
   get count(): number { let n = 0; for (const c of this.cells.values()) n += c.boats.length; return n }
 
   /** once a frame. `many` is the knob; `kinds` what the world lets anybody ride */
-  tick(at: { x: number; z: number }, many: number, kinds: readonly ModeId[], now: number): void {
+  tick(at: { x: number; z: number }, many: number, kinds: () => readonly ModeId[], now: number): void {
     const far = (c: { x: number; z: number }) => Math.hypot((c.x + 0.5) * CELL - at.x, (c.z + 0.5) * CELL - at.z)
     for (const [k, c] of this.cells) if (far(c) > FAR || many <= 0) {
       for (const b of c.boats) if (this.shore.has(b)) this.shore.remove(b)
       this.cells.delete(k)
     }
-    if (many <= 0 || !kinds.length) return
+    if (many <= 0) return
     let next: { x: number; z: number; d: number } | null = null
     const r = Math.ceil(NEAR / CELL), ci = Math.floor(at.x / CELL), cj = Math.floor(at.z / CELL)
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
@@ -93,7 +102,8 @@ export class Moorings {
       if (d > NEAR || (was && (was.found || now - was.asked < AGAIN)) || (next && next.d <= d)) continue
       next = { x, z, d }
     }
-    if (next) this.fill(next.x, next.z, many, kinds, now)
+    const lie = next ? kinds() : []
+    if (next && lie.length) this.fill(next.x, next.z, many, lie, now)
   }
 
   private fill(x: number, z: number, many: number, kinds: readonly ModeId[], now: number): void {

@@ -16,7 +16,7 @@ import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { carKind, parkedNear, tickParkedCars, type ParkedCar } from './world/parkedcars'
+import { carKind, parkedNear, parkedWithin, returnParked, setBeside, takeParked, tickParkedCars, type ParkedCar, type ParkedSpot } from './world/parkedcars'
 import { buildSite, describe, type Site } from './world/scene'
 import { buildPhysics, type WorldPhysics } from './game/world/physics'
 import { fetchStuntDoc, makeStuntWorld, type StuntWorld } from './game/stunt/stuntworld'
@@ -46,13 +46,13 @@ const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', '
 import { FlyControls } from './game/move/fly'
 import { Person } from './game/modes/figures'
 import { ModePlayer } from './game/modes/player'
-import type { ModeState } from './game/modes/motion'
+import { STILL, modeState, type ModeState } from './game/modes/motion'
 import { type ModeEvent, ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
 import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, overSide, type Box, type Ride, type RideSource } from './game/modes/rides'
 import { LampRig } from './game/vehicle/lamprig'
 import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/traffic/streetcar'
 import type { Visitor } from './world/interiors/interiors'
-import { MODE_IDS, isMode, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
+import { isMode, modeIds, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
 import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
 import { Passersby } from './game/npc/passersby'
 import { PeopleLayer, type PlayerBody } from './game/npc/npclayer'
@@ -65,7 +65,11 @@ import { PowersLayer } from './game/powers/powerslayer'
 import { weaponPresetDoc } from './game/combat/weaponpresets'
 import { waterRoom, type From } from './game/modes/place'
 import { BoatSound } from './game/modes/boatsound'
-import { Moorings } from './game/modes/moorings'
+import { Moorings, mooredKinds } from './game/modes/moorings'
+import { VEHICLES } from './game/vehicles/library'
+import { carBody, type CarBody } from './game/vehicles/cars'
+import { Ridden, hooksOf } from './game/vehicles/hooks'
+import { openLibraryVehicles, openWorldVehicles } from './game/vehicles/store'
 import { Wake } from './game/modes/wake'
 import { neverMirrored } from './visuals/unmirrored'
 import { HoldSign, ModeName, RidePrompt } from './ui/modename'
@@ -655,7 +659,7 @@ const menu = new GameMenu({
   },
   tuning: () => { resumeGame(); tuneUI.toggle() },
   transport: {
-    list: () => [...modesOffered().map((id) => ({ value: id as string, label: modeRow(id).name })), { value: 'fly', label: 'Free camera' }],
+    list: () => [...modeIds().filter((id) => mayRide(id) && !(worldModes?.[id] === undefined && !modesOffered().includes(id) && VEHICLES.get(id)?.def.tab)).map((id) => ({ value: id as string, label: modeRow(id).name })), { value: 'fly', label: 'Free camera' }],
     get: () => currentMode() ?? 'fly',
     set: (id) => setMode(isMode(id) ? id : null),
   },
@@ -1029,17 +1033,64 @@ const moorings = new Moorings({
 let toPlace: Point[] | null = null
 let toPlaceAt = 0
 /** everything left standing about goes, and the world's own are put out again */
-function clearLeft(): void { left.clear(); moorings.clear(); toPlace = null }
+function clearLeft(): void { left.clear(); moorings.clear(); toPlace = null; for (const k of kerbed.splice(0)) { k.remove(); returnParked(k.spot) } }
+
+/** the parked cars whose place a vehicle has that asks to be parked (`places.parked`), and those looked at already */
+const kerbed: { spot: ParkedSpot; remove: () => void }[] = []
+/**
+ * Among the parked cars, whose bodies are drawn in one go and cannot be any other, a place is given over to a real
+ * vehicle as the player comes near it. Which places those are comes from the place's own number, so they stay the same.
+ */
+function tickKerbed(p: { x: number; z: number }): void {
+  for (let i = kerbed.length - 1; i >= 0; i--) {
+    const k = kerbed[i]
+    if (Math.hypot(k.spot.x - p.x, k.spot.z - p.z) < 260) continue
+    k.remove()
+    returnParked(k.spot)
+    kerbed.splice(i, 1)
+  }
+  const kinds = VEHICLES.list().filter((v) => (v.def.places.parked ?? 0) > 0 && v.row.medium === 'ground' && v.row.board && mayRide(v.id))
+  if (!kinds.length || !me || !site || kerbed.length >= 24) return
+  const sum = kinds.reduce((n, v) => n + (v.def.places.parked ?? 0), 0)
+  let next: { car: ParkedCar; id: ModeId; d: number } | null = null
+  parkedWithin(p.x, p.z, 130, (car) => {
+    const s = car.spot, d = Math.hypot(s.x - p.x, s.z - p.z), n = s.seed * 97.31
+    // not under the player's eyes
+    if (d < 25 || (next && next.d <= d)) return
+    let r = (n - Math.floor(n)) * (100 + sum) - 100
+    if (r < 0) return
+    const v = kinds.find((k) => (r -= k.def.places.parked ?? 0) < 0)
+    // on the ground, not on a deck of a car park; and no longer than the car whose place it is, but for a little
+    if (v && v.def.size.length < car.spec.halfL * 2 + 1 && Math.abs((site!.groundAt(s.x, s.z) ?? Infinity) - s.y) < 0.5) next = { car, id: v.id, d }
+  })
+  const got = next as { car: ParkedCar; id: ModeId } | null
+  if (!got) return
+  const { spot } = got.car
+  takeParked(got.car)
+  setBeside(got.car, true)
+  if (isCar(got.id)) {
+    const o = definedCar(got.id, spot, -spot.yaw)
+    if (!o) return
+    ;(o.car as RapierCar).stand(spot.x, spot.y, spot.z, -spot.yaw)
+    ;(o.car as RapierCar).park(true)
+    garage.push(o)
+    kerbed.push({ spot, remove: () => { if (garage.includes(o)) dropCar(o) } })
+  } else {
+    const s = left.add(me.spare(got.id, spot, Math.PI / 2 - spot.yaw), true)
+    kerbed.push({ spot, remove: () => { if (left.list.includes(s)) left.remove(s) } })
+  }
+}
 function tickPlaced(): void {
   const now = performance.now()
   if (!site || now - toPlaceAt < 500) return
   toPlaceAt = now
   toPlace ??= worldPoints.points.filter((p) => p.kind === 'vehicle' && isMode(p.vehicle ?? '') && !!modeRow(p.vehicle as ModeId).board)
-  const p = playerPos(), on = modesOffered()
+  const p = playerPos()
+  tickKerbed(p)
   toPlace = toPlace.filter((q) => {
     if (Math.hypot(q.at[0] - p.x, -q.at[1] - p.z) > 400) return true
     // the ground or the water there may not have been loaded yet: then it is tried again
-    return !on.includes(q.vehicle as ModeId) || !placeVehicle(q.vehicle as ModeId, { x: q.at[0], y: q.at[1], yaw_deg: q.yaw_deg }, true)
+    return !mayRide(q.vehicle as ModeId) || !placeVehicle(q.vehicle as ModeId, { x: q.at[0], y: q.at[1], yaw_deg: q.yaw_deg }, true)
   })
 }
 const ridePrompt = new RidePrompt(() => { hotkey('enter') })
@@ -1573,7 +1624,8 @@ async function loadSite(slug: string) {
   }
   // whoever is out of the car has a body in there too
   me?.leave()
-  lastMode = 'drive'
+  lastMode = carId = 'drive'
+  carMove = undefined
   clearLeft()
   dropCars()
   // THE CAR GOES BEFORE THE WORLD IT IS IN. A `RapierCar` holds rigid bodies that belong to the
@@ -1643,10 +1695,13 @@ async function loadSite(slug: string) {
   // The start is known before the site is built, so the first kilometre is around the level's
   // point (else the world's home) and not around the bake's photo station.
   const levelIdEarly = url.param('level') ?? await publishedLaunch()
-  const [pointsDoc, earlyLevel] = await Promise.all([
+  const [pointsDoc, earlyLevel, vehicleFaults] = await Promise.all([
     loadPoints(slug),
     levelIdEarly ? loadLevel(levelIdEarly).catch(() => null) : Promise.resolve(null),
+    // the vehicles this world and the library bring, before anything asks for one
+    Promise.all([openWorldVehicles(slug), openLibraryVehicles()]).then((x) => x.flat()),
   ])
+  for (const line of vehicleFaults) { console.warn(`vehicles: ${line}`); devNote(`vehicle ${line}`) }
   worldPoints = pointsDoc
   const startPt = startOf(worldPoints, earlyLevel?.start)
   // A STANCE IN THE URL IS WHERE THE CAR WILL BE PUT, so the first kilometre is built around it,
@@ -2243,7 +2298,9 @@ async function openLevel(id: string) {
   }
   playerVehicle = null
   playerModel = null
-  if (lvl.player?.vehicle) {
+  // a level may name any vehicle there is; it is given to the player at the start, below
+  const named = lvl.player?.vehicle && VEHICLES.has(lvl.player.vehicle) && VEHICLES.get(lvl.player.vehicle)!.layer !== 'library' ? lvl.player.vehicle : null
+  if (lvl.player?.vehicle && !named) {
     /*
      * A BUILD FIRST, THEN A CATALOG ITEM. `player.vehicle` may name a vehicle build — a model plus
      * the dynamics somebody tuned for it, which is what the vehicles screen and the `vehicle_save`
@@ -2278,6 +2335,7 @@ async function openLevel(id: string) {
     if (playerModel) devNote(`car: ${lvl.player.vehicle} (${playerModel.variant}, ×${playerModel.scale.toFixed(2)}, ${playerModel.glazed} glazed)`)
     else toast(`${lvl.player.vehicle} has no usable model — driving the default body`, 'warn', 5000)
   }
+  levelCar = { vehicle: playerVehicle, model: playerModel }
   const report = await applyLevel(lvl, {
     world: site?.manifest.slug ?? '',
     setTimeLocal: (date, time) => {
@@ -2351,6 +2409,10 @@ async function openLevel(id: string) {
     scene.remove(drive.car.mesh)
     ;(drive.car as { free?: () => void }).free?.()
     drive.car = null
+    carId = 'drive'
+    carMove = undefined
+    playerVehicle = levelCar.vehicle
+    playerModel = levelCar.model
     squeal?.stop()
     squeal = null
     if (wasDriving) setDrive(true)
@@ -2358,6 +2420,7 @@ async function openLevel(id: string) {
   // the level's start (its point, else the world's home) in its mode — the level's `mode` was
   // validated and stored and never applied; a point's own mode wins over it
   if (lvl.start || lvl.mode || startOf(worldPoints, null)) goToStart(lvl.mode ?? null)
+  if (named) setMode(named, whereFrom(), false)
   // whoever the editor placed for this level, where the player can be found
   people.open(await loadPeople(site!.manifest.slug), lvl.id)
   powers.open(await loadPickups(site!.manifest.slug), lvl.id)
@@ -3766,9 +3829,13 @@ function fillInfo(m: Manifest) {
 // cameras
 /** the mode the player is in, or null in the free camera */
 function currentMode(): ModeId | null {
-  return drive.on ? 'drive' : me?.held ? me.id : null
+  return drive.on ? carId : me?.held ? me.id : null
 }
-const modesOffered = (): ModeId[] => (programModes?.length ? MODE_IDS.filter((id) => programModes!.includes(id)) : offeredModes(worldModes, T.modeOverride))
+const modesOffered = (): ModeId[] => (programModes?.length ? modeIds().filter((id) => programModes!.includes(id)) : offeredModes(worldModes, T.modeOverride))
+/** may the player get into this where it stands, or pick it in the menu? Also what is not in Tab's round */
+const mayRide = (id: ModeId): boolean => (programModes?.length ? programModes.includes(id) : T.modeOverride(id) ? T.modeOverride(id) > 0 : worldModes?.[id] !== false)
+/** on the car model, with a body in the physics; everything else is the figure's (game/modes/player.ts) */
+const isCar = (id: ModeId): boolean => modeRow(id).motion === null
 /** where the player is: the car, the body they are in, or the free camera */
 function playerPos(): THREE.Vector3 {
   return drive.on && drive.car ? drive.car.pos : me?.held ? me.pos : camera.position
@@ -3797,17 +3864,18 @@ function setMode(id: ModeId | null, from: From = whereFrom(), tell = true): void
 }
 const sitePos = () => { const p = playerPos(); return { x: p.x, y: -p.z } }
 /** can this be got about in from here: a boat wants water, everything else will do anywhere */
-const hasRoom = (id: ModeId, at: From['at']): boolean => modeRow(id).motion?.model !== 'boat' || (!!me && !!waterRoom(modeRow(id), at, me.around))
+const hasRoom = (id: ModeId, at: From['at']): boolean => modeRow(id).medium !== 'water' || (!!me && !!waterRoom(modeRow(id), at, me.around))
 /** what Tab goes round: a world on dry land has its boats in the menu and not under the thumb */
 function modesHere(at: From['at']): ModeId[] {
   let water: boolean | null = null
-  return modesOffered().filter((id) => modeRow(id).motion?.model !== 'boat' || (water ??= hasRoom('kayak', at)))
+  return modesOffered().filter((id) => modeRow(id).medium !== 'water' || (water ??= hasRoom('kayak', at)))
 }
 function changeMode(id: ModeId | null, from: From, tell: boolean): void {
   if (!site || !me) return
   if (id && !hasRoom(id, from.at)) { toast(`no water near here for a ${modeRow(id).name.toLowerCase()}`, 'info', 1800); return }
   if (id === null) { freeCamera(); if (tell) modeName.show('Free camera', 'nobody is here: V goes back', '', '', modeIcon(null)); return }
-  if (id === 'drive') {
+  if (isCar(id)) {
+    if (!bePlayersCar(id, from)) return
     setDrive(true)
     // the seat, when it is a step away; else the car comes to the player
     if (drive.car && Math.hypot(drive.car.pos.x - from.at.x, drive.car.pos.z - from.at.z) > 8) bringCar(from)
@@ -3845,7 +3913,7 @@ function freeCamera(): void {
 }
 /** out of the free camera and into the body where it was left */
 function backToBody(): void {
-  if (me?.id) { me.take(); embody() } else setMode('drive', drive.car ? { ...whereFrom(), at: drive.car.pos } : undefined)
+  if (me?.id) { me.take(); embody() } else setMode(carId, drive.car ? { ...whereFrom(), at: drive.car.pos } : undefined)
 }
 /** the car to where the player is: on the road when there is one near, along it, with the speed they had */
 function bringCar(from: From): void {
@@ -3871,22 +3939,71 @@ function bringCar(from: From): void {
 /* ---- in and out (game/modes/rides.ts) --------------------------------------------------------- */
 
 /** a car of the player's: what drives, what it looks like, and what is bolted to it */
-interface OwnCar { car: DrivableCar; vehicle: VehicleDoc | null; model: CarModel | null; base: string | undefined; mounted: Mounted | null }
+interface OwnCar { car: DrivableCar; vehicle: VehicleDoc | null; model: CarModel | null; base: string | undefined; mounted: Mounted | null; /** which vehicle it is (game/vehicles); `drive` is the car the player came with, or one off the street */ id: ModeId; /** what turns its wheels, where the model does not */ move?: CarBody['move'] }
+/** which vehicle the car being driven is, what turns its wheels, and how far it has rolled */
+let carId: ModeId = 'drive'
+let carMove: CarBody['move']
+let carRolled = 0
+/** the car and what its hooks do to it (game/vehicles/hooks.ts), while somebody drives it */
+let carRidden: Ridden | null = null
+/** the car the level gave the player, for when they come back to it from another */
+let levelCar: { vehicle: VehicleDoc | null; model: CarModel | null } = { vehicle: null, model: null }
 /** the ones that are not being driven, standing where they were left */
 const garage: OwnCar[] = []
 /** more of them than this and the furthest goes, once it is out of sight */
 const GARAGE = 6
-const thisCar = (): OwnCar | null => (drive.car ? { car: drive.car, vehicle: playerVehicle, model: playerModel, base: playerSpawnBase, mounted } : null)
+const thisCar = (): OwnCar | null => (drive.car ? { car: drive.car, vehicle: playerVehicle, model: playerModel, base: playerSpawnBase, mounted, id: carId, move: carMove } : null)
 
+/** the player's car stays where it stands, and is one of those standing about */
+function standCarDown(): void {
+  const old = thisCar()
+  if (!old) return
+  old.car.setCockpit(false)
+  old.car.setLights(0)
+  if (old.car instanceof RapierCar) old.car.park(true)
+  garage.push(old)
+}
+/** is the player's car this vehicle now, taken from those standing about or built? */
+function bePlayersCar(id: ModeId, from: From): boolean {
+  if (drive.car && carId === id) return true
+  const near = garage.filter((o) => o.id === id).sort((a, b) => Math.hypot(a.car.pos.x - from.at.x, a.car.pos.z - from.at.z) - Math.hypot(b.car.pos.x - from.at.x, b.car.pos.z - from.at.z))[0]
+  const drove = drive.on
+  if (drove) setDrive(false)
+  if (near) { useCar(near); return true }
+  if (id === 'drive') {
+    // the one they came with is built when it is first driven (setDrive)
+    standCarDown()
+    drive.car = null
+    carId = 'drive'
+    carMove = undefined
+    mounted = null
+    playerVehicle = levelCar.vehicle
+    playerModel = levelCar.model
+    return true
+  }
+  const o = definedCar(id, from.at, from.yaw - Math.PI / 2)
+  if (!o) { toast(`${modeRow(id).name} needs the physics, and this world has none`, 'warn', 2500); if (drove) setDrive(true); return false }
+  useCar(o)
+  if (o.vehicle?.mounts?.length) { bare.delete(o.car); void armCar(o.car) }
+  return true
+}
+/** a car as a definition has it (docs/guide/vehicles.md), standing here */
+function definedCar(id: ModeId, at: { x: number; z: number }, yaw: number): OwnCar | null {
+  if (!physics || !site) return null
+  const v = VEHICLES.use(id), { doc, object, ownLamps, lamps, move } = carBody(v)
+  const surface = { heightAt: site.groundAt, edgeDistance: site.edgeDistance, treesNear: site.treesNear }
+  // the vehicle's own handling: only the car the level gives the player goes by the level's
+  const car = new RapierCar(physics.spawnCar({ x: at.x, z: at.z, yaw }, doc.profile.base, doc), surface, object, ownLamps)
+  car.place(at.x, at.z, yaw)
+  if (lamps) car.lights.place(lamps)
+  scene.add(car.mesh)
+  bare.add(car)
+  const s = v.def.size
+  return { car, vehicle: doc, model: object && { object, variant: 'finished', rawSize: { x: s.length, y: s.height, z: s.width }, scale: 1, glazed: 0 }, base: doc.profile.base, mounted: null, id, move }
+}
 /** the player's car is this one from now on; the one before stays where it stands */
 function useCar(o: OwnCar): void {
-  const old = thisCar()
-  if (old && old.car !== o.car) {
-    old.car.setCockpit(false)
-    old.car.setLights(0)
-    if (old.car instanceof RapierCar) old.car.park(true)
-    garage.push(old)
-  }
+  if (drive.car && drive.car !== o.car) standCarDown()
   if (garage.includes(o)) garage.splice(garage.indexOf(o), 1)
   coasting = 0
   squeal?.stop()
@@ -3896,6 +4013,9 @@ function useCar(o: OwnCar): void {
   playerModel = o.model
   playerSpawnBase = o.base
   mounted = o.mounted
+  carId = o.id
+  carMove = o.move
+  carRolled = 0
   T.setCarModel(o.car instanceof RapierCar ? 'physics' : 'arcade')
   if (o.car instanceof RapierCar) { T.adoptPhysCar(playerSourceProfile()); lastCarSource = T.PHYS_CAR_SOURCE }
   tuneUI.invalidateTab('car')
@@ -3915,12 +4035,12 @@ function dropCar(o: OwnCar): void {
 const comer: Visitor = { x: 0, y: 0, z: 0, vx: 0, vz: 0, half: 0, height: 0, vehicle: false }
 function atTheDoor(): Visitor | null {
   const row = me?.id ? me.row : null, car = drive.car
-  if (row && me && me.id !== 'drive') {
+  if (row && me) {
     const p = me.pos, v = me.vel
-    return Object.assign(comer, { x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, half: row.body.radius, height: row.body.height, vehicle: row.motion?.model === 'wheels' })
+    return Object.assign(comer, { x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, half: row.body.radius, height: row.body.height, vehicle: row.medium === 'ground' && row.scheme !== 'foot' })
   }
   if (!car) return null
-  return Object.assign(comer, { x: car.pos.x, y: car.pos.y, z: car.pos.z, vx: car.forward.x * car.speed, vz: car.forward.z * car.speed, half: modeRow('drive').board!.size[1], height: modeRow('drive').board!.size[2], vehicle: true })
+  return Object.assign(comer, { x: car.pos.x, y: car.pos.y, z: car.pos.z, vx: car.forward.x * car.speed, vz: car.forward.z * car.speed, half: modeRow(carId).board!.size[1], height: modeRow(carId).board!.size[2], vehicle: true })
 }
 /** what has been left about, that no door may shut on */
 function standingAbout(): { x: number; z: number }[] {
@@ -3948,7 +4068,7 @@ function streetCarAt(kind: number, paint: number, spec: ParkedCar['spec'], objec
   car.lights.place({ head: [spec.halfL - 0.12, 0.7, spec.halfW * 0.6], tail: [-spec.halfL + 0.05, 0.75, spec.halfW * 0.6] })
   scene.add(car.mesh)
   bare.add(car)
-  return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: spec.halfL * 2, y: spec.roofY, z: spec.halfW * 2 }, scale: 1, glazed: 0 }, base: undefined, mounted: null }
+  return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: spec.halfL * 2, y: spec.roofY, z: spec.halfW * 2 }, scale: 1, glazed: 0 }, base: undefined, mounted: null, id: 'drive' }
 }
 /** the same for a build a level has on its roads: the model as it drove there, on the build's own numbers */
 function builtCarAt(from: VehicleDoc, object: THREE.Object3D, at: { x: number; y: number; z: number }, yaw: number): OwnCar | null {
@@ -3959,14 +4079,31 @@ function builtCarAt(from: VehicleDoc, object: THREE.Object3D, at: { x: number; y
   car.stand(at.x, at.y, at.z, yaw)
   scene.add(car.mesh)
   bare.add(car)
-  return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: s.length ?? 4.5, y: s.height ?? 1.5, z: s.width ?? 1.9 }, scale: 1, glazed: 0 }, base: undefined, mounted: null }
+  return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: s.length ?? 4.5, y: s.height ?? 1.5, z: s.width ?? 1.9 }, scale: 1, glazed: 0 }, base: undefined, mounted: null, id: 'drive' }
+}
+/** what a car's hooks are shown, and what they make of the keys and of the car (game/vehicles/hooks.ts) */
+function carHooks(car: DrivableCar, dt: number): void {
+  if (!carRidden && !hooksOf(carId)) return
+  const i = drive.input, p = car.mesh.position, up = new THREE.Vector3(0, 1, 0).applyQuaternion(car.mesh.quaternion)
+  const v = car instanceof RapierCar ? car.velocity : { x: car.forward.x * car.speed, y: 0, z: car.forward.z * car.speed }
+  const s = modeState({ x: p.x, y: p.y, z: p.z }, car.yaw + Math.PI / 2)
+  Object.assign(s, { vel: { ...v }, speed: car.speed, slide: car.slide, steer: i.steer * 0.45, effort: i.throttle, phase: carRolled, pitch: Math.asin(THREE.MathUtils.clamp(car.forward.y, -1, 1)), roll: Math.atan2(-car.right.y, up.y) })
+  s.grounded = !(car instanceof RapierCar) || car.state.grounded > 0
+  const asked = { ...STILL, fwd: i.throttle - i.brake, side: i.steer, jump: i.handbrake }
+  carRidden ??= new Ridden(carId, s, asked, null, (x, y, z) => { if (drive.car instanceof RapierCar) drive.car.shove(x, y, z) })
+  const c = carRidden.before(s, asked, dt), n = (k: number, lo: number, was: number) => (Number.isFinite(k) ? THREE.MathUtils.clamp(k, lo, 1) : was)
+  if (c.fwd !== asked.fwd) { i.throttle = Math.max(0, n(c.fwd, -1, asked.fwd)); i.brake = Math.max(0, -n(c.fwd, -1, asked.fwd)) }
+  i.steer = n(c.side, -1, asked.side)
+  i.handbrake = !!c.jump
 }
 /** out of the traffic with a car, and out of the car with whoever drove it. How it was; null when it is gone */
 function takeFromTraffic(e: number): 'driven' | 'empty' | null {
   const got = traffic?.claim(e)
   if (!got) return null
-  const key = streetCarKey(got.object)
-  const o = key ? streetCarAt(key.kind, key.paint, key.spec, got.object, got.at, -got.yaw) : builtCarAt(got.doc, got.object, got.at, -got.yaw)
+  const key = streetCarKey(got.object), type = got.object.userData.vehicle as string | undefined
+  const typed = type && VEHICLES.has(type) ? definedCar(type, got.at, -got.yaw) : null
+  if (typed) (typed.car as RapierCar).stand(got.at.x, got.at.y, got.at.z, -got.yaw)
+  const o = typed ?? (key ? streetCarAt(key.kind, key.paint, key.spec, got.object, got.at, -got.yaw) : builtCarAt(got.doc, got.object, got.at, -got.yaw))
   if (!o) return null
   useCar(o)
   setDrive(true)
@@ -4058,15 +4195,16 @@ const rideSources: RideSource[] = [
     let best: Ride | null = null
     const mine = thisCar()
     for (const o of mine ? [mine, ...garage] : garage) {
+      if (!mayRide(o.id)) continue
       const d = apart(at, carBox(o.car, o.vehicle))
-      if (d <= reach && (!best || d < best.d)) best = { d, verb: modeRow('drive').board!.verb, name: 'the car', board: () => boarded('drive', () => { if (o.car !== drive.car) useCar(o); setDrive(true) }) }
+      if (d <= reach && (!best || d < best.d)) best = { d, verb: modeRow(o.id).board?.verb ?? 'Get in', name: o.id === 'drive' ? 'the car' : `the ${modeRow(o.id).name.toLowerCase()}`, board: () => boarded(o.id, () => { if (o.car !== drive.car) useCar(o); setDrive(true) }) }
     }
     return best
   },
   // what somebody got off
   (at, reach) => {
     const n = left.near(at)
-    if (!n || n.d > reach || !modesOffered().includes(n.left.id)) return null
+    if (!n || n.d > reach || !mayRide(n.left.id)) return null
     const row = modeRow(n.left.id)
     return { d: n.d, verb: row.board!.verb, name: `the ${row.name.toLowerCase()}`, board: () => boarded(n.left.id, () => { const l = left.take(n.left); me!.enter(l.id, me!.from(), l); embody() }) }
   },
@@ -4096,14 +4234,14 @@ function getOut(): boolean {
   const no = (why: string) => { toast(why, 'info', 1400); return false }
   const feet = modesOffered().filter((id) => modeRow(id).boards)
   const foot = feet.includes(lastFoot) ? lastFoot : feet[0]
-  const car = drive.on ? drive.car : null, id = car ? 'drive' : me.held ? me.id : null
+  const car = drive.on ? drive.car : null, id = car ? carId : me.held ? me.id : null
   if (!id || !modeRow(id).board) return false
   if (!foot) return no('this world is not for walking')
   const box = car ? carBox(car, playerVehicle) : bodyBox(id, me.state)
   if (!car && !me.state.grounded) return no('land first')
   if (Math.abs(car ? car.speed : me.state.speed) > STEP_OFF) return no('stop first')
   me.around.ignore = car instanceof RapierCar ? car.colliderHandle : null
-  const spot = (modeRow(id).motion?.model === 'boat' ? overSide : besideRoom)(modeRow(foot), box, me.around, (x, z) => site!.insideBuilding(x, z))
+  const spot = (modeRow(id).medium === 'water' ? overSide : besideRoom)(modeRow(foot), box, me.around, (x, z) => site!.insideBuilding(x, z))
   me.around.ignore = null
   if (!spot) return no('no room to get out here')
   keepView()
@@ -4127,7 +4265,7 @@ function tickRide(): void {
   rideAt = now
   const id = currentMode(), row = id ? modeRow(id) : null
   const free = policy.transport && !paused && !!me
-  ride = free && row?.boards && me!.held ? nearestRide([...(modesOffered().includes('drive') ? rideSources : rideSources.slice(1, 2)), liftSource], me!.state.at) : null
+  ride = free && row?.boards && me!.held ? nearestRide([...(modesOffered().includes('drive') ? rideSources : rideSources.slice(0, 2)), liftSource], me!.state.at) : null
   // on the pad the button may be the blow just now, and then it is not the door
   const blow = input.onPad && blowOrDoor() === 'blow'
   const key = input.onPad ? padBindingLabel((settings.data.pad.enter ?? [])[0] ?? '') : keyLabel((settings.data.keys.enter ?? [])[0] ?? '')
@@ -4157,8 +4295,6 @@ function tickDoor(dt: number): void {
   if (what) hotkey(what === 'press' ? 'enter' : 'recover')
   holdSign.show(door.progress, me?.held && me.row?.boards ? 'Hold: set free' : 'Hold: reset')
 }
-/** what lies at a shore, the commoner the oftener */
-const MOORED: readonly ModeId[] = ['motorboat', 'motorboat', 'motorboat', 'rowboat', 'rowboat', 'kayak', 'jetski']
 /** the G key: into what is nearest, or out of what you are in */
 function inOrOut(): boolean {
   if (!policy.transport) { toast('This level keeps you where you are', 'info', 1200); return true }
@@ -4186,8 +4322,16 @@ function placeVehicle(id: ModeId, at: ModePlace, keep = false): number {
     placed.set(++placedCount, () => { if (garage.includes(o)) dropCar(o) })
     return placedCount
   }
+  if (isCar(id)) {
+    const o = definedCar(id, { x, z }, yaw - Math.PI / 2)
+    if (!o) return 0
+    ;(o.car as RapierCar).park(true)
+    garage.push(o)
+    placed.set(++placedCount, () => { if (garage.includes(o)) dropCar(o) })
+    return placedCount
+  }
   // a boat goes on the water that is nearest
-  const spot = row.motion?.model === 'boat' ? waterRoom(row, { x, z }, me.around, 60) : { x, y, z }
+  const spot = row.medium === 'water' ? waterRoom(row, { x, z }, me.around, 60) : { x, y, z }
   if (!spot) return 0
   const s = left.add(me.spare(id, spot, yaw), keep)
   placed.set(++placedCount, () => { if (left.list.includes(s)) left.remove(s) })
@@ -4204,7 +4348,7 @@ const modesApi: ModesApi = {
     if (!site || !me) return false
     const from = at ? { at: { x: at.x, y: Math.max(site.groundAt(at.x, -at.y) ?? 0, site.interiors.floorAt(at.x, at.y) ?? -Infinity) + 0.5, z: -at.y }, yaw: Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180, vel: { x: 0, y: 0, z: 0 } } : undefined
     setMode(id, from, false)
-    if (id === 'drive' && at) drive.car?.place(at.x, -at.y, (-(at.yaw_deg ?? 0) * Math.PI) / 180)
+    if (id && isCar(id) && at) drive.car?.place(at.x, -at.y, (-(at.yaw_deg ?? 0) * Math.PI) / 180)
     return currentMode() === id
   },
   offer: (ids) => { programModes = ids },
@@ -4225,7 +4369,9 @@ function showOverlays(): void {
   site.layers.markers.visible = free && ui.layers().markers
 }
 function setDrive(on: boolean) {
-  if (on) { me?.leave(); lastMode = 'drive' }
+  if (on) { me?.leave(); lastMode = carId }
+  carRidden?.leave()
+  carRidden = null
   // an empty car comes to rest and is then a parked one: it must not roll off, nor drop through
   // the world when the ground under it is put away
   if (drive.car instanceof RapierCar) drive.car.park(false)
@@ -4248,7 +4394,7 @@ function setDrive(on: boolean) {
     sfx.warm(['gun.fire', 'gun.hit', 'gun.hit.ground', 'missile.launch', 'explosion', 'explosion.far', 'crash.light', 'crash.medium', 'crash.heavy', 'crash.glass', 'tire.squeal.loop'], [playerVehicle?.sounds])
   }
   orbit.enabled = !on
-  ui.setMode(on ? modeRow('drive').name : null, on)
+  ui.setMode(on ? modeRow(carId).name : null, on)
   if (fly) fly.enabled = !on
   if (on && site) {
     if (!drive.car) {
@@ -5219,7 +5365,7 @@ interface Stance {
   relief?: number
   mode: 'fly' | 'drive'
   cam?: { p: number[]; t: number[] }
-  car?: { p: number[]; yaw: number; speed: number; look: number[] }
+  car?: { /** which vehicle, when it is not the player's own */ id?: string; p: number[]; yaw: number; speed: number; look: number[] }
   /** out of the car: which way of getting about, where its feet or wheels are, its heading, and the view's height */
   on?: { id: string; p: number[]; yaw: number; pitch: number }
   layers: Record<string, boolean>
@@ -5234,7 +5380,7 @@ function captureStance(): Stance | null {
   const st: Stance = { v: 1, site: site.manifest.slug, season, style, mode: drive.on ? 'drive' : 'fly', layers, lite: LITE }
   if (relief().k !== 1) st.relief = relief().k
   const r3 = (v: THREE.Vector3) => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]
-  if (drive.on && drive.car) st.car = { p: r3(drive.car.pos), yaw: +drive.car.yaw.toFixed(4), speed: +drive.car.speed.toFixed(2), look: [+drive.yaw.toFixed(3), +drive.pitch.toFixed(3)] }
+  if (drive.on && drive.car) st.car = { ...(carId === 'drive' ? {} : { id: carId }), p: r3(drive.car.pos), yaw: +drive.car.yaw.toFixed(4), speed: +drive.car.speed.toFixed(2), look: [+drive.yaw.toFixed(3), +drive.pitch.toFixed(3)] }
   else {
     st.cam = { p: r3(camera.position), t: r3(orbit.target) }
     if (me?.held && me.id) st.on = { id: me.id, p: r3(me.pos), yaw: +me.from().yaw.toFixed(4), pitch: +me.state.look.pitch.toFixed(3) }
@@ -5293,6 +5439,8 @@ function applyStance(st: Stance) {
   applyLayers()
   if (st.style && isStyle(st.style) && st.style !== style) setStyle(st.style)
   if (st.mode === 'drive' && st.car) {
+    // a vehicle that is gone since then is the car the player came with
+    if (st.car.id && VEHICLES.has(st.car.id) && isCar(st.car.id)) setMode(st.car.id, { at: { x: st.car.p[0], y: st.car.p[1], z: st.car.p[2] }, yaw: st.car.yaw + Math.PI / 2, vel: { x: 0, y: 0, z: 0 } }, false)
     setDrive(true)
     if (drive.car) {
       /*
@@ -5951,7 +6099,7 @@ function frame() {
       const c = drive.car
       const sp = c.speed
       traffic.player = { x: c.pos.x, y: -c.pos.z, vx: c.forward.x * sp, vy: -c.forward.z * sp, length: 4.6 }
-    } else if (me?.id) traffic.player = me.state.grounded && me.row?.motion?.model !== 'boat' ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4), afoot: me.row?.scheme === 'foot' } : null
+    } else if (me?.id) traffic.player = me.state.grounded && me.row?.medium !== 'water' ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4), afoot: me.row?.scheme === 'foot' } : null
     else traffic.player = null
     traffic.people = people.afoot(playerBody())
     traffic.tick(real, camera.position)
@@ -6076,7 +6224,9 @@ function frame() {
     // the mounts follow the camera's look-around, within their limits
     if (!paused) aimTurrets(dt)
     // fixed-step sim at 120 Hz like stuntin, so speed does not depend on the frame rate
+    if (!paused) carHooks(car, dt)
     if (!paused) for (let acc = dt; acc > 0; acc -= 1 / 120) car.tick(Math.min(acc, 1 / 120), drive.input)
+    if (!paused) { carRidden?.after(dt); carRolled += car.speed * dt; carMove?.({ phase: carRolled, steer: drive.input.steer * 0.45, effort: drive.input.throttle }, dt) }
     /*
      * ON A STUNT FIXTURE, THE TRACK DECIDES WHICH WAY IS DOWN.
      *
@@ -6159,6 +6309,7 @@ function frame() {
     const lookYaw = drive.yaw + drive.stickYaw
     const lookPitch = Math.max(-0.8, Math.min(0.8, drive.pitch + drive.stickPitch))
     // chase camera: behind and above, looking over the bonnet; drag adds a look-around yaw
+    const own = carId === 'drive' ? null : modeRow(carId).camera, far = { back: own ? own.back / 7.5 : 1, up: own ? own.up / 2.6 : 1 }
     if (drive.cockpit) {
       // cockpit: eye at the driver's head, looking down the nose (stuntin's C view); drive.yaw/pitch look around.
       // NO EARLY RETURN HERE. It used to `return` out of frame(), which skipped everything below —
@@ -6168,13 +6319,14 @@ function frame() {
       // the head sits in the car, so it is the car's up — COCKPIT_ROLL of it — that lifts it off the seat
       const headUp = up.clone().lerp(carUp, T.COCKPIT_ROLL).normalize()
       const eye = car.pos.clone().add(headUp.clone().multiplyScalar(T.COCKPIT_EYE_UP)).add(car.forward.clone().multiplyScalar(T.COCKPIT_EYE_FWD))
+      if (own) eye.copy(car.mesh.position).addScaledVector(headUp, own.eye[1]).addScaledVector(car.forward, own.eye[0])
       camera.position.copy(eye)
       camera.up.copy(headUp)
       const ahead = car.forward.clone().applyAxisAngle(headUp, lookYaw)
       camera.lookAt(eye.clone().add(ahead.multiplyScalar(30)).add(headUp.multiplyScalar(-Math.tan(lookPitch) * 30 + T.COCKPIT_LOOK_UP)))
     } else {
-      const back = car.forward.clone().applyAxisAngle(chaseUp, lookYaw).multiplyScalar(-T.CHASE_BACK)
-      const { height, tilt } = chaseLook(lookPitch, T.CHASE_UP)
+      const back = car.forward.clone().applyAxisAngle(chaseUp, lookYaw).multiplyScalar(-T.CHASE_BACK * far.back)
+      const { height, tilt } = chaseLook(lookPitch, T.CHASE_UP * far.up)
       const want = car.pos.clone().add(back).add(chaseUp.clone().multiplyScalar(height))
       // the ground clamp is for a camera under the road, which only means something while up is up
       const gy = chaseUp.y > 0.5 ? site.groundAt(want.x, want.z) : null
@@ -6197,7 +6349,7 @@ function frame() {
       const onCar = Math.min(1, Math.abs(drive.stickYaw) / 0.35)
       const target = car.pos.clone().add(car.forward.clone().multiplyScalar(T.CHASE_LOOK_AHEAD * (1 - onCar))).add(chaseUp.clone().multiplyScalar(1.0))
       if (tilt > 0) tiltUp(camera.position, target, chaseUp, tilt)
-      if (aim > 0) { const far = target.distanceTo(camera.position); target.lerp(camera.position.clone().addScaledVector(sight, far), aim) }
+      if (aim > 0) { const m = target.distanceTo(camera.position); target.lerp(camera.position.clone().addScaledVector(sight, m), aim) }
       camera.lookAt(target)
     }
     if (car.event === 'bump') { input.haptics.rumble(0.45, 0.3, 120) }
@@ -6232,6 +6384,7 @@ function frame() {
       const tags: string[] = []
       if (car.onGrass) tags.push('grass')
       if (Math.abs(car.slide) > 1) tags.push('sliding')
+      for (const g of carRidden?.gauges() ?? []) tags.push(`${g.label} ${g.value}`)
       gameHud.setTelemetry({
         speed: car.speed,
         units: settings.data.units,
@@ -6244,8 +6397,9 @@ function frame() {
         air: false,
         afoot: false,
         tags,
-        icon: modeIcon('drive', { scheme: 'car' }),
-        craft: 'Car',
+        icon: modeIcon(carId, modeRow(carId)),
+        craft: modeRow(carId).name,
+        only: modeRow(carId).hud,
       })
     }
 
@@ -6262,7 +6416,7 @@ function frame() {
     me.update(dt, want, !paused)
     if (me.state.bump > 2 && !paused) input.haptics.rumble(Math.min(0.7, me.state.bump / 12), 0.3, 120)
     const r = me.readout()
-    const air = row.motion?.model === 'air' && !r.grounded
+    const air = row.medium === 'air' && !r.grounded
     const on = air || T.HUD_ROAD_NAME <= 0 ? null : site.roadAt(me.pos.x, me.pos.z)
     const road = on ? (on.name ?? on.ref ?? null) : null
     ui.setPos(`${r.name} · ${(r.speed * 2.237).toFixed(0)} mph${air ? ` · ${r.altitude.toFixed(0)} m up` : ''}${r.stalled ? ' · STALLED' : ''}${road ? ` · ${road}` : ''}`)
@@ -6270,7 +6424,7 @@ function frame() {
       gameHud.setTelemetry({
         speed: r.speed, units: settings.data.units, gear: null, rpm: null, redline: null,
         heading: ((me.from().yaw * 180) / Math.PI + 720) % 360,
-        road, elevation: me.pos.y, air, afoot: row.scheme === 'foot', tags: [...(r.stalled ? ['stalled'] : []), ...(me.state.lit && me.row.roar ? ['afterburner'] : [])], icon: modeIcon(me.id, row), craft: r.name,
+        road, elevation: me.pos.y, air, afoot: row.scheme === 'foot', tags: [...(r.stalled ? ['stalled'] : []), ...(me.state.lit && me.row.roar ? ['afterburner'] : []), ...me.gauges().map((g) => `${g.label} ${g.value}`)], icon: modeIcon(me.id, row), craft: r.name, only: row.hud,
       })
     }
   } else {
@@ -6309,8 +6463,8 @@ function frame() {
     wake.tick(paused ? 0 : dt, boat)
     boatSound.tick(dt, paused ? null : boat)
     if (!paused) {
-      const p = playerPos(), on = modesOffered()
-      moorings.tick(p, T.MOORED_BOATS, MOORED.filter((id) => on.includes(id)), performance.now())
+      const p = playerPos()
+      moorings.tick(p, T.MOORED_BOATS, () => mooredKinds(mayRide), performance.now())
       tickPlaced()
     }
     tickStreetCars(paused ? 0 : dt)

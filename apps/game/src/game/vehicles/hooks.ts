@@ -109,11 +109,14 @@ function sound(s: ModeState): boolean {
   return false
 }
 
+const kept = new WeakMap<ModeState, Record<string, unknown>>()
 /** the step of a movement model that is not the engine's; false when no program has brought it */
 export function stepOther(row: ModeRow, s: ModeState, c: Intent, dt: number, world: Around): boolean {
   const spec = row.motion as unknown as Record<string, unknown> & { model: string }, m = STEPS.get(spec.model)
   if (!m) return false
-  const v: VehicleNow = { id: '', state: s, keys: c, around: world, time: 0, own: {}, push: (x, y, z) => { s.vel.x += x; s.vel.y += y; s.vel.z += z } }
+  let own = kept.get(s)
+  if (!own) kept.set(s, (own = {}))
+  const v: VehicleNow = { id: '', state: s, keys: c, around: world, time: 0, own, push: (x, y, z) => { s.vel.x += x; s.vel.y += y; s.vel.z += z } }
   let ok = false
   m.guard(() => { m.step(v, spec, dt); ok = true })
   if (!ok) STEPS.delete(spec.model)

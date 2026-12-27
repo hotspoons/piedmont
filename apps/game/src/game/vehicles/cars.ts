@@ -1,0 +1,42 @@
+// A vehicle on the car model as something to drive, park or put in the traffic: its document, its body and its lamps.
+import * as THREE from 'three'
+import type { LampPlace } from '../modes/registry'
+import { streetCarOf } from '../traffic/streetcar'
+import { carKind } from '../../world/parkedcars'
+import type { VehicleDoc } from '../vehicle/vehicles'
+import { DEFAULT_PAINT, drawVehicle, type Moved } from './figure'
+import type { Vehicle } from './registry'
+
+export interface CarBody {
+  doc: VehicleDoc
+  /** the body, or null: the car the engine draws when there is no other */
+  object: THREE.Object3D | null
+  /** it has lamps of its own drawn on it, and does not want the engine's */
+  ownLamps: boolean
+  lamps: LampPlace | null
+  /** turns its wheels, once a frame; absent for what turns them itself */
+  move?: (s: Moved, dt: number) => void
+  ready: Promise<void>
+}
+
+/** where in KINDS each of the street's bodies is (world/parkedcars.ts), as the share that finds it */
+const LOFT = { sedan: 0.2, suv: 0.7, coupe: 0.97 } as const
+
+export function carBody(v: Vehicle, paint = v.def.paints?.[0]): CarBody {
+  const doc = structuredClone(v.doc!), d = v.def, m = d.model, { length: l, width: w } = d.size
+  const base = { doc, ready: Promise.resolve() }
+  const own = d.lamps?.head && d.lamps.tail ? { head: d.lamps.head, tail: d.lamps.tail, noRed: d.lamps.noRed } : null
+  const lamps = own ?? { head: [l / 2 - 0.12, 0.45 + d.size.height * 0.17, w * 0.33] as const, tail: [-l / 2 + 0.05, 0.5 + d.size.height * 0.17, w * 0.33] as const }
+  const loft = m?.loft ?? (m?.parts || m?.gltf || d.class !== 'car' ? null : 'sedan')
+  if (loft === 'hero') return { ...base, object: null, ownLamps: false, lamps: own }
+  if (loft) {
+    // one of the street's bodies, stretched to the size this one says it has
+    const { kind, spec } = carKind(LOFT[loft], 0), s = streetCarOf(kind, parseInt((paint ?? DEFAULT_PAINT).slice(1), 16), spec)
+    const object = s.object.clone(true), inner = object
+    inner.scale.set(l / (spec.halfL * 2), d.size.height / spec.roofY, w / (spec.halfW * 2))
+    return { ...base, object, ownLamps: true, lamps }
+  }
+  const drawn = drawVehicle(v)
+  drawn.root.userData.vehicle = v.id
+  return { ...base, object: drawn.root, ownLamps: true, lamps, move: (s, dt) => drawn.move(s, dt), ready: drawn.ready }
+}
