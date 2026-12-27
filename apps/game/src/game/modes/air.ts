@@ -50,6 +50,13 @@ function stunt(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls['aero'
   return { roll, pitch: clamp((clamp(want, -PULL, PULL) - now) * 7 + pull, -k.pitch, k.pitch), pull: k.pull }
 }
 
+/** how far it leans with the stick right over: `bank`, or as far as `turnG` takes at a speed whose wings will carry it */
+export function fullBank(m: AirSpec, v: number): number {
+  if (!m.turnG) return m.bank
+  const can = (m.craft.lift * v * v * 0.24) / (m.craft.massKg * G)
+  return Math.max(Math.min(m.bank, 1), Math.acos(1 / Math.max(1.0001, Math.min(m.turnG, can))))
+}
+
 function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
   const sp = m.craft
   const flaps = sp.flight === 'flap'
@@ -70,7 +77,7 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
     if (out.brake && stick <= 0) out.throttle = 0
     s.path += (stick * m.climb - s.path) * ease(3, dt)
   } else {
-    s.lever = clamp(s.lever + c.fwd * 0.45 * dt, 0, 1)
+    s.lever = clamp(s.lever + c.fwd * (m.spool ?? 0.45) * dt, 0, 1)
     out.throttle = s.lever
     // the throttle all the way back and still held back is the brake: one trigger, less and less and then stop
     out.brake = c.jump || (c.fwd < 0 && (s.grounded || s.lever <= 0))
@@ -83,13 +90,13 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
   }
 
   // by the short way round, whichever way up it is
-  const bank = wrap((s.grounded ? 0 : clamp(c.side + c.strafe, -1, 1) * m.bank) - s.roll)
+  const bank = wrap((s.grounded ? 0 : clamp(c.side + c.strafe, -1, 1) * fullBank(m, v)) - s.roll)
   out.roll = Math.abs(bank) < 0.004 ? 0 : clamp((bank * 4) / sp.rate.roll, -1, 1)
 
   // the wing has to carry the weight across the bank and bend the path to the one asked for
   const now = Math.atan2(s.vel.y, Math.max(0.5, level))
   const beat = flaps ? (out.throttle * sp.thrustN * BEAT_LIFT) / sp.massKg : 0
-  const n = (G * Math.cos(now) - beat) / Math.max(0.3, Math.cos(s.roll)) + 1.6 * (s.path - now) * v
+  const n = (G * Math.cos(now) - beat) / Math.max(m.turnG ? 1 / (m.turnG * 1.15) : 0.3, Math.cos(s.roll)) + 1.6 * (s.path - now) * v
   const alpha = clamp((n * sp.massKg) / (sp.lift * Math.max(4, v * v)), -0.3, 0.37)
   const nose = v < sp.stallMs ? (flaps ? 0.25 : Math.min(0, now)) : now + alpha
   out.pitch = s.grounded && s.path <= 0.02 ? 0 : clamp((-(nose - s.pitch) * 7) / sp.rate.pitch, -1, 1)
@@ -147,6 +154,7 @@ export function stepAir(m: AirSpec, body: Body, s: ModeState, c: Intent, dt: num
   s.speed = Math.hypot(s.vel.x, s.vel.z) * (Math.sin(s.yaw) * s.vel.x - Math.cos(s.yaw) * s.vel.z < -0.5 ? -1 : 1)
   s.effort += ((s.grounded && !stick.throttle ? 0.15 : Math.max(sp.flight === 'flap' && c.nose + c.lift > 0 ? 0.85 : 0.3, clamp(Math.abs(stick.throttle), 0, 1))) - s.effort) * ease(2, dt)
   s.steer = stick.yaw * 0.4
+  s.lit = !!stick.boost && s.lever > 0.4
   s.look.yaw = s.yaw
   s.wet = false
 }

@@ -155,6 +155,8 @@ import { LAYER_GROUPS, setTheme } from './ui/viewer'
 import { aaMode, setAAMode, type AAMode } from './visuals/render'
 import { STYLES } from './visuals/style'
 import { settleLook } from './game/session/looksettle'
+import { SpeedFeel } from './game/move/speedfeel'
+import { modeHint } from './ui/modehints'
 import { FIGHT_ACTIONS, GameSettings, SCHEME_ACTIONS, MODE_ACTIONS, POWER_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
 import { GameInput, MENU_CONTROLS } from './game/move/gameinput'
 import { chaseLook, upLimit, LOWEST } from './game/move/chaselook'
@@ -876,6 +878,8 @@ let fly: FlyControls | null = null
  * these: it is the free camera a bake is looked at with, and nobody is there.
  */
 let me: ModePlayer | null = null
+/** what speed does to the view, in whatever the player is in */
+const feel = new SpeedFeel()
 /** what a spell or a round meets that is not a person (game/powers); site metres in, three's frame out */
 const field: Field = {
   block: (x, y, z, dx, dy, dz, by) => {
@@ -1953,7 +1957,7 @@ async function loadSite(slug: string) {
   applyLayers()
   fillInfo(manifest)
   fly ??= new FlyControls(camera, orbit, canvas, (x, z) => site?.groundAt(x, z) ?? null)
-  me ??= new ModePlayer({ camera, orbit, canvas, scene, physics: () => physics, ground: () => site })
+  me ??= new ModePlayer({ behind: () => feel.back, camera, orbit, canvas, scene, physics: () => physics, ground: () => site })
   me.overlay = people.overlay
 
   // the captured world, if this site has one attached (or ?splats=<world> named one). It is a
@@ -3746,7 +3750,8 @@ function changeMode(id: ModeId | null, from: From, tell: boolean): void {
   }
   if (tell) {
     const on = modesOffered(), row = modeRow(id)
-    modeName.show(row.name, row.note, on.length > 1 ? modeRow(nextMode(on, id, true)).name : '', on.length > 1 ? modeRow(nextMode(on, id)).name : '')
+    const hint = modeHint(row, { onPad: input.onPad, keys: settings.data.keys, pad: settings.data.pad })
+    modeName.show(row.name, hint || row.note, on.length > 1 ? modeRow(nextMode(on, id, true)).name : '', on.length > 1 ? modeRow(nextMode(on, id)).name : '')
   }
 }
 /** the figure has the controls and the camera */
@@ -3952,7 +3957,7 @@ function boarded(id: ModeId, go: () => void, how: () => Pick<ModeEvent, 'parked'
   keepView()
   go()
   if (currentMode() !== id) return
-  modeName.show(modeRow(id).name)
+  modeName.show(modeRow(id).name, modeHint(modeRow(id), { onPad: input.onPad, keys: settings.data.keys, pad: settings.data.pad }))
   modeEvents.tell('enter', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
   modeEvents.tell('change', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
 }
@@ -6154,7 +6159,7 @@ function frame() {
       gameHud.setTelemetry({
         speed: r.speed, units: settings.data.units, gear: null, rpm: null, redline: null,
         heading: ((me.from().yaw * 180) / Math.PI + 720) % 360,
-        road, elevation: me.pos.y, tags: r.stalled ? ['stalled'] : [], craft: r.name,
+        road, elevation: me.pos.y, tags: [...(r.stalled ? ['stalled'] : []), ...(me.state.lit && me.row.roar ? ['afterburner'] : [])], craft: r.name,
       })
     }
   } else {
@@ -6176,6 +6181,16 @@ function frame() {
     seatChange.t = Math.min(1, seatChange.t + real / 0.55)
     const k = 1 - THREE.MathUtils.smootherstep(seatChange.t, 0, 1)
     if (seatChange.p.distanceTo(camera.position) < 40) { camera.position.lerp(seatChange.p, k); camera.quaternion.slerp(seatChange.q, k) }
+  }
+  {
+    // speed: the view, and a jet's own noise. Before the ears are placed and after the camera is
+    const on = me?.held && me.row ? me : null, car = drive.on ? drive.car : null, still = paused || menu.open
+    const at = on ? on.pos : car?.pos, v = on ? on.vel.length() : car ? Math.abs(car.speed) : 0
+    const floor = at && v > 60 ? site?.groundAt(at.x, at.z) ?? at.y : at?.y ?? 0
+    if (!paused) feel.step(dt, at ? { speed: v, boost: !!on?.state.lit, height: at.y - floor } : null, calm.matches)
+    feel.apply(camera, still)
+    const roar = on?.row?.roar ?? null
+    sfx.roar(paused ? null : roar, on?.state.lever ?? 0, !!on?.state.lit)
   }
   if (site && me) {
     left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d))

@@ -26,7 +26,7 @@ export class ModeName {
     this.after.textContent = after
     this.root.classList.add('on')
     clearTimeout(this.timer)
-    this.timer = window.setTimeout(() => this.root.classList.remove('on'), SHOWN_MS)
+    this.timer = window.setTimeout(() => this.root.classList.remove('on'), SHOWN_MS + note.length * 35)
   }
 }
 

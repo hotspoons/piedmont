@@ -122,6 +122,11 @@ scheme is a row there, a branch of `GameInput.intent`, and a group in `ui/bindin
 - **A changed default** reaches a saved pad only where the player had the old default (`movePad`,
   `PAD_VERSION`).
 
+**Speed**: an air row's `start` (m/s when handed over in the air), `spool` (the lever's rate) and `turnG` (how hard it turns at full
+stick, as far as its wings carry it), and a craft's `thins` (drag that falls with height). `move/speedfeel.ts` is what speed does to the view,
+for a car or a craft alike, from 45 m/s. `roar` on a row gives it a jet's noise (`audio/roar.ts`); `state.lit` is the burner.
+`ui/modehints.ts` is the line shown when the player gets in.
+
 **Rolls and loops**: `motion.stunts` on an air row, absent for what does not. `stunt()` in `modes/air.ts` flies them
 once `Intent.stunt` comes with the stick over, until the stick is let go (the button need not be held), and then brings it
 level the short way. The throttle in the air is `Intent.fwd` alone and the pad's shoulders are `Intent.turn` alone:

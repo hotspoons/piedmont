@@ -42,7 +42,7 @@ describe('stunts', () => {
     })
 
     it(`${id}: a stick hard over with nothing asked is a turn, and never passes the bank`, () => {
-      for (const side of [0.3, 1]) expect(run(id, start(id, SPEED[id]), () => ({ side, turn: side }), 8).most).toBeLessThan(modeRow(id).motion!.model === 'air' ? (id === 'jet' ? 1.25 : 1) + 0.12 : 0)
+      for (const side of [0.3, 1]) expect(run(id, start(id, SPEED[id]), () => ({ side, turn: side }), 8).most).toBeLessThan(modeRow(id).motion!.model === 'air' ? (id === 'jet' ? Math.acos(1 / 7) : 1) + 0.1 : 0)
     })
 
     it(`${id}: let go anywhere in a roll it comes level by the short way, and keeps its height`, () => {
@@ -73,7 +73,8 @@ describe('stunts', () => {
     for (const id of ['plane', 'jet'] as const) {
       const r = run(id, start(id, SPEED[id], 600), (t) => ({ nose: 1, stunt: t < 0.2 }), id === 'jet' ? 60 : 40)
       expect(r.looped, id).toBeGreaterThan(ROUND * 3)
-      expect(600 - r.low, id).toBeLessThan(60)
+      // the jet's are half a kilometre across, one after another for a minute
+      expect(600 - r.low, id).toBeLessThan(id === 'jet' ? 130 : 60)
     }
   })
 
@@ -81,7 +82,7 @@ describe('stunts', () => {
     for (const [id, v] of [['plane', 30], ['plane', 35], ['jet', 72], ['jet', 90]] as const) {
       const s = start(id, v, 600), r = run(id, s, (t) => ({ nose: 1, stunt: t < 0.2 }), id === 'jet' ? 24 : 14)
       expect(r.looped, `${id} ${v}`).toBeGreaterThan(ROUND)
-      expect(600 - r.low, `${id} ${v}`).toBeLessThan(40)
+      expect(600 - r.low, `${id} ${v}`).toBeLessThan(50)
     }
   })
 

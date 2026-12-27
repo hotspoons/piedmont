@@ -9,6 +9,7 @@
 //
 // Pure data, no THREE and no DOM: the program API, the tuning panel, the editor and the tests all
 // read this table.
+import type { Roar } from '../audio/roar'
 import { CRAFT, type CraftSpec } from '../move/transport'
 
 /** which keys a mode listens to (gamesettings.ts `SCHEME_ACTIONS`) and how they are meant */
@@ -94,6 +95,12 @@ export interface AirSpec {
    * the lift its wings have while it does. Absent, it never goes past `bank` and `climb`.
    */
   stunts?: { roll: number; pitch: number; pull: number }
+  /** m/s it is given when it is handed over in the air; else half as much again as it stalls at */
+  start?: number
+  /** how fast the lever goes from shut to open, per second; 0.45 without */
+  spool?: number
+  /** how many g it pulls in a turn with the stick right over, where its wings can: it banks as far as that takes, past `bank` */
+  turnG?: number
   /** it has feet as well: it walks where it lands, and jumps into the air */
   legs?: LegSpec
 }
@@ -129,6 +136,8 @@ export interface ModeRow {
   boards?: boolean
   /** it drives at night: where its lamps are (game/vehicle/lamprig.ts) */
   lamps?: LampPlace
+  /** the noise it makes, where that is a jet's (audio/roar.ts) */
+  roar?: Roar
   /** its own guns, where a world has them (sitetuning.ts `look.arms`) */
   guns?: Guns
 }
@@ -270,10 +279,10 @@ export const MODES = {
   jet: {
     name: 'Jet', note: 'the same wings and an enormous engine', scheme: 'wing', figure: 'jet', mass: 12000,
     board: { verb: 'Get in', size: [7, 2, 2.6] }, lamps: { head: [4.6, 1.1, 0.25], tail: [-7.2, 2.4, 1.2] },
-    guns: { at: [[6.2, 1.2, 0.7]], cone: 0.2 },
+    guns: { at: [[6.2, 1.2, 0.7]], cone: 0.2 }, roar: { body: 900, burner: 75 },
     body: { radius: 1.3, height: 3, step: 0.3 },
     camera: { back: 26, up: 5, look: 1.8, eye: [3.6, 2.5] },
-    motion: { model: 'air', craft: CRAFT.jet, bank: 1.25, climb: 1.1, rise: 0, height: 220, stunts: { roll: 3.6, pitch: 1.6, pull: 1.4 } },
+    motion: { model: 'air', craft: CRAFT.jet, bank: 1.25, climb: 1.1, rise: 0, height: 220, start: 170, spool: 0.9, turnG: 7, stunts: { roll: 3.6, pitch: 1.6, pull: 1.4 } },
   },
   omnicopter: {
     name: 'Drone', note: 'pushes any way it likes without tilting', scheme: 'rotor', figure: 'drone', mass: 4,

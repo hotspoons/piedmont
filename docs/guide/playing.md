@@ -152,6 +152,12 @@ and on a gamepad:
 | B | | | lights | lights | lights |
 | Left stick click | run: on, off | map | map | roll or loop (below) | |
 
+**The jet.** Hold the right trigger all the way down (Shift on the keyboard) for the afterburner: a long flame, a deeper roar,
+and about 820 mph near the ground against 650 without it. Higher up the air is thinner and it goes faster still, past 1000 mph at 20,000 feet. A lighter pull only opens the
+throttle, which stays where you leave it. The left trigger closes it and is then the brake. With the stick right over it
+banks almost on its edge and pulls hard round; slow down for a tighter turn. In anything fast the view widens and the camera
+drops back as you accelerate: `SPEED_FOV` and `SPEED_SHAKE` in the tuning panel turn that down, and a system set to reduced motion has none of it.
+
 **Running on a gamepad.** On foot and as an animal, click the left stick in while you move and you run; click it again and
 you walk. Let the stick go and running is over, so you set off again at a walk. The triggers and the shoulder buttons do not run.
 The hawk and the winged person do the same while they are on their feet. On the keyboard you run while you hold Shift.

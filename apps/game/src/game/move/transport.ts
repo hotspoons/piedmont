@@ -101,14 +101,23 @@ export interface CraftSpec {
   clearance: number
   /** true for anything that can hold a hover */
   hovers: boolean
+  /** the air it is slowed by thins with height: m for it to fall to 1/e, and the least of it there ever is. Absent: the same all the way up */
+  thins?: { scale: number; least: number }
 }
+
+/** how much of its drag is left at a height, m. The lift is left alone: the hands in air.ts reckon with it */
+export const airAt = (spec: CraftSpec, y: number): number => (spec.thins ? Math.max(spec.thins.least, Math.min(1, Math.exp(-y / spec.thins.scale))) : 1)
 
 /**
  * The library.
  *
  * The numbers are the real ones where a real one exists — a Robinson R22 is 620 kg and about
- * 7.5 kN of rotor thrust, an F-16 is 12 000 kg and 76 kN dry — because a helicopter that weighs
+ * 7.5 kN of rotor thrust, an F-16 is 12 000 kg — because a helicopter that weighs
  * 1 and thrusts 2 flies like nothing, and there is no way to tell whether it is right.
+ *
+ * The jet's thrust is NOT the real one (76 kN dry): on that it took most of a minute to reach its top
+ * speed and felt slow (Rich, 2026-12-27). Thrust and drag went up together, which leaves the top speed to
+ * their ratio, 290 m/s and 367 on the burner, and gets there in a third of the time.
  */
 export const CRAFT = {
   helicopter: {
@@ -143,8 +152,8 @@ export const CRAFT = {
     flight: 'wing',
     name: 'jet',
     note: 'the same wings, an enormous engine, and an afterburner',
-    massKg: 12000, thrustN: 76000, rate: { pitch: 1.5, roll: 3.4, yaw: 0.8 }, drag: 1.5, lift: 300,
-    stallMs: 62, damping: 1.0, clearance: 1.5, hovers: false,
+    massKg: 12000, thrustN: 180000, rate: { pitch: 1.5, roll: 3.4, yaw: 0.8 }, drag: 2.14, lift: 300,
+    stallMs: 62, damping: 1.0, clearance: 1.5, hovers: false, thins: { scale: 9000, least: 0.6 },
   },
   ufo: {
     flight: 'ufo',
@@ -253,7 +262,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
       // the lift vector when it is banked. Rate = g·tan(bank)/v, which is why a fast aircraft
       // turns lazily and a slow one can pivot.
       const v = Math.max(1, len(next.vel))
-      next.yaw += ((g * Math.tan(clamp(next.roll, -1.3, 1.3))) / v) * d
+      next.yaw += ((g * Math.tan(clamp(next.roll, -1.45, 1.45))) / v) * d
       // the rudder is TRIM. At 0.3 of the yaw rate it out-turned the bank over eight seconds,
       // which makes an aeroplane a car that can climb. At 0.1 nobody could tell it was there
       // (Rich, 2026-12-27, asking for rudders).
@@ -344,7 +353,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
   acc.y -= g
   // drag opposes motion and grows with the square of it; the air brake is more area
   if (v > 0.01) {
-    const dragA = ((spec.drag * (c.brake ? 4 : 1)) * v * v) / spec.massKg
+    const dragA = ((spec.drag * airAt(spec, s.at.y) * (c.brake ? 4 : 1)) * v * v) / spec.massKg
     acc.x -= (next.vel.x / v) * dragA
     acc.y -= (next.vel.y / v) * dragA
     acc.z -= (next.vel.z / v) * dragA

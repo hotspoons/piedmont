@@ -70,6 +70,8 @@ export interface ModeState extends CraftState {
   path: number
   /** a wing in a stunt, or coming out of one the right way up; `yaw` is the way it was going */
   stunt: { yaw: number; out: boolean } | null
+  /** the burner is lit */
+  lit: boolean
   /** in water to the waist or deeper */
   wet: boolean
   /** how hard it met something this step, m/s; 0 when it did not */
@@ -81,7 +83,7 @@ export interface ModeState extends CraftState {
 export function modeState(at: Vec3, yaw: number): ModeState {
   return {
     at: { ...at }, vel: { x: 0, y: 0, z: 0 }, yaw, pitch: 0, roll: 0, phase: 0, stalled: false, grounded: false,
-    speed: 0, slide: 0, look: { yaw, pitch: 0 }, steer: 0, effort: 0, lever: 0.75, path: 0, stunt: null, wet: false, bump: 0, climb: 0,
+    speed: 0, slide: 0, look: { yaw, pitch: 0 }, steer: 0, effort: 0, lever: 0.75, path: 0, stunt: null, lit: false, wet: false, bump: 0, climb: 0,
   }
 }
 

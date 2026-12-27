@@ -22,6 +22,8 @@ export interface PlayerHost {
   canvas: HTMLElement
   scene: THREE.Scene
   physics: () => WorldPhysics | null
+  /** how much further back the camera hangs just now: a hard push leaves it behind (move/speedfeel.ts) */
+  behind?: () => number
   ground: () => (Ground & { insideBuilding: (x: number, z: number, pad?: number) => boolean }) | null
 }
 
@@ -281,7 +283,7 @@ export class ModePlayer {
     // behind: the camera comes round after the body rather than being bolted to it
     const winged = row.scheme === 'wing' || row.scheme === 'flap'
     const pitch = foot ? Math.min(s.look.pitch, upLimit()) : (winged && !s.stunt ? s.path * 0.8 : 0) + this.view.pitch
-    const back = cam.back * (1 + clamp(Math.abs(s.speed) / 260, 0, 0.35)) * (this.aiming && !foot ? 0.72 : 1)
+    const back = cam.back * (1 + clamp(Math.abs(s.speed) / 260, 0, 0.35)) * (this.aiming && !foot ? 0.72 : 1) * (this.h.behind?.() ?? 1)
     if (this.snap) { this.camYaw = yaw; this.camPitch = pitch; this.camBack = back }
     const k = foot || this.dragging ? 1 : ease(this.aiming ? 14 : 5.5, dt)
     this.camYaw = wrap(this.camYaw + wrap(yaw - this.camYaw) * k)
