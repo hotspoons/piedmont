@@ -137,6 +137,8 @@ vec3 fpWorn(vec3 c, vec2 m, float top, float id, vec2 fw, float paint) {
   float w = upAmt(uUpB.w, UP_HERE), p = upAmt(uUpC.x, UP_HERE) * paint;
   if (w + p <= 0.0) return c;
   vec3 n = normalize((vec4(vPaneN, 0.0) * viewMatrix).xyz);
+  // over the ground outside, where the wall knows it: its foot may be a metre under
+  float lift = vFGround.x > -5000.0 ? vFWallY - vFGround.x : m.y;
   float px = max(fw.x, fw.y), near = 1.0 - smoothstep(0.03, 0.2, px), lum = dot(c, vec3(0.3, 0.6, 0.1));
   float cloud = fpNoise(m * vec2(0.55, 0.8) + id * 37.0), fine = mix(0.5, fpNoise(m * vec2(5.0, 9.0) + id * 11.0), near);
   if (p > 0.0) {
@@ -153,11 +155,11 @@ vec3 fpWorn(vec3 c, vec2 m, float top, float id, vec2 fw, float paint) {
     float high = top > 0.5 ? 1.0 - smoothstep(0.0, 2.4 + 2.0 * cloud, top - m.y) : 0.35;
     c *= 1.0 - w * (0.1 * cloud + 0.46 * smoothstep(0.44, 0.84, run) * (0.3 + 0.7 * high));
     // green on the side the sun never dries, from the ground up
-    float shade_ = 1.0 - smoothstep(-0.75, 0.2, n.z), low = 1.0 - smoothstep(0.3, 3.2, m.y);
+    float shade_ = 1.0 - smoothstep(-0.75, 0.2, n.z), low = 1.0 - smoothstep(0.3, 3.2, lift);
     float algae = smoothstep(0.74 - 0.42 * w, 1.02 - 0.34 * w, cloud * 0.6 + fine * 0.22 + 0.3 * low) * shade_ * w;
     c = mix(c, c * vec3(0.52, 0.62, 0.4) + vec3(0.002, 0.006, 0.0), algae * 0.85);
     // and earth, splashed up a hand or two by every shower
-    float splash = 1.0 - smoothstep(0.04, 0.16 + 0.5 * w * (0.4 + 0.6 * fine) * (0.5 + cloud), m.y);
+    float splash = 1.0 - smoothstep(0.04, 0.16 + 0.5 * w * (0.4 + 0.6 * fine) * (0.5 + cloud), lift);
     c = mix(c, vec3(0.108, 0.084, 0.058) * (0.7 + 0.6 * fine), splash * w * 0.62);
   }
   return c;
@@ -213,9 +215,11 @@ if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
     float damp = upAmt(uUpB.w, UP_HERE);
     if (damp > 0.0) {
       // splashed from below, and white where salt has come out of it
-      float n1 = fpNoise(m * vec2(0.8, 2.2) + vFStyle.y * 9.0);
-      c = mix(c, c * vec3(0.5, 0.5, 0.4), damp * smoothstep(0.42, 0.8, n1) * 0.8);
-      c = mix(c, vec3(0.108, 0.084, 0.058), damp * 0.6 * (1.0 - smoothstep(0.02, 0.1 + 0.4 * n1 * damp, m.y)));
+      float n1 = fpNoise(m * vec2(0.8, 2.2) + vFStyle.y * 9.0) * 0.6 + fpNoise(m * vec2(4.0, 7.0)) * 0.4;
+      float up_ = vFGround.x > -5000.0 ? vFWallY - vFGround.x : m.y;
+      c *= mix(vec3(1.0), vec3(0.7, 0.68, 0.6), damp);
+      c = mix(c, c * vec3(0.42, 0.42, 0.33), damp * smoothstep(0.34, 0.66, n1) * 0.8);
+      c = mix(c, vec3(0.108, 0.084, 0.058), damp * 0.75 * (1.0 - smoothstep(0.03, 0.16 + 0.5 * n1 * damp, up_)));
     }
     // the wall above stands a finger proud and shades the top of it
     c *= 1.0 - 0.45 * fpIn(vFWall.z - m.y, 0.05, fw.y);

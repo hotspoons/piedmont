@@ -288,9 +288,10 @@ float winGrime = 0.0;
   if (worn + damp > 0.0 && winKind < 6) {
     vec2 jm = winKind > 1 ? vPane.xy * vPaneSize : vec2(vFogWorld.x + vFogWorld.z, vFogWorld.y);
     float jpx = length(fwidth(jm)), close_ = 1.0 - smoothstep(0.01, 0.06, jpx);
-    float a = upNoise(jm * vec2(2.6, 3.4) + vPane.z), b = mix(0.5, upNoise(jm * vec2(21.0, 38.0) + vPane.z), close_);
+    // a door's paint goes in chips, a porch's in sheets
+    float a = upNoise(jm * (winKind > 1 ? vec2(9.0, 13.0) : vec2(2.6, 3.4)) + vPane.z), b = mix(0.5, upNoise(jm * vec2(21.0, 38.0) + vPane.z), close_);
     float lum = dot(winWood, vec3(0.3, 0.6, 0.1));
-    winWood = mix(winWood, vec3(lum) * 0.98, 0.35 * worn) * (1.0 - 0.3 * damp * smoothstep(0.35, 0.8, a));
+    winWood = mix(winWood, vec3(lum) * 0.98, 0.35 * worn) * mix(vec3(1.0), vec3(0.8, 0.775, 0.7), damp) * (1.0 - 0.38 * damp * smoothstep(0.35, 0.75, a));
     float gone_ = smoothstep(0.88 - 0.3 * worn, 0.92 - 0.28 * worn, a * 0.55 + b * 0.45);
     winWood = mix(winWood, vec3(0.19, 0.17, 0.14) * (0.7 + 0.6 * b), gone_ * worn * 0.85);
     if (winKind == 0) diffuseColor.rgb = winWood;

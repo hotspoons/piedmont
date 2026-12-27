@@ -46,9 +46,10 @@ vec3 fgWorn(vec3 col, float kind, vec2 uv, float px, vec4 m1, vec4 m2, float joi
   float n = m1.g * 0.62 + m2.r * 0.38;
   if (pale) {
     // mildew: concrete goes grey-black in clouds, and streaked where the water runs off it
-    float bloom = smoothstep(0.66 - 0.36 * spill, 1.0 - 0.26 * spill, n);
-    col = mix(col, col * vec3(0.44, 0.43, 0.38), bloom * (0.25 + 0.6 * spill));
-    col *= 1.0 - 0.14 * spill;
+    float bloom = smoothstep(0.58 - 0.3 * spill, 0.86 - 0.26 * spill, n);
+    col = mix(col, col * vec3(0.42, 0.41, 0.355), bloom * (0.3 + 0.6 * spill));
+    // no two slabs were poured the same year, and none of them is white any more
+    col *= mix(vec3(1.0), vec3(0.74, 0.72, 0.66), spill) * (1.0 + 0.22 * spill * (m2.a - 0.5));
   }
   if (drive && spill > 0.0) {
     // where the engine stands, two metres apart up the drive, off the middle
@@ -68,16 +69,16 @@ vec3 fgWorn(vec3 col, float kind, vec2 uv, float px, vec4 m1, vec4 m2, float joi
   if (grit > 0.0) {
     // the gutter pan is the low side of a kerb: 1 there, 0 on its top
     float pan = kind == 1.0 ? 1.0 : 0.0;
-    float lie = smoothstep(0.82 - 0.36 * grit - 0.2 * pan, 1.05 - 0.3 * grit - 0.2 * pan, m2.g * 0.6 + m1.r * 0.4 + 0.2 * joint);
+    float lie = smoothstep(0.76 - 0.34 * grit - 0.24 * pan, 0.96 - 0.28 * grit - 0.2 * pan, m2.g * 0.6 + m1.r * 0.4 + 0.2 * joint);
     vec3 dirt = mix(vec3(0.17, 0.142, 0.104), vec3(0.082, 0.056, 0.034), smoothstep(0.45, 0.7, m2.r)) * (0.75 + 0.5 * texture2D(pvMac, vFgW * 1.5).a);
-    col = mix(col, dirt, lie * grit * (0.45 + 0.4 * pan));
+    col = mix(col, dirt, lie * min(1.0, grit * 1.3) * (0.45 + 0.4 * pan));
     fgRough = mix(fgRough, 1.0, lie * grit);
   }
   if (sprout > 0.0) {
     // grass and moss in the joints, and in from the edge, thick in one place and nothing in the next
-    float where_ = smoothstep(0.74 - 0.5 * sprout, 0.98 - 0.42 * sprout, m2.g * 0.45 + m1.g * 0.4 + m1.r * 0.15);
+    float where_ = smoothstep(0.68 - 0.34 * sprout, 0.8 - 0.28 * sprout, m2.g * 0.45 + m1.g * 0.25 + 0.3 * texture2D(pvMac, vFgW * 0.62 + 0.4).r);
     float blade = texture2D(pvMac, vFgW * 2.3).a;
-    float on = joint * where_ * smoothstep(0.1, 0.45, blade + sprout * 0.35);
+    float on = joint * where_ * smoothstep(0.32, 0.6, blade + sprout * 0.24);
     col = mix(col, mix(vec3(0.034, 0.06, 0.015), vec3(0.105, 0.125, 0.04), blade) * (0.8 + 0.4 * m2.r), on * 0.92);
     fgRough = mix(fgRough, 1.0, on);
     fgTilt *= 1.0 - 0.6 * on;
@@ -273,6 +274,6 @@ export function flagMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <metalnessmap_fragment>', 'roughnessFactor *= fgRough;\n#include <metalnessmap_fragment>')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + (viewMatrix * vec4(fgTilt.x, 0.0, fgTilt.y, 0.0)).xyz);')
     injectWetStreak(s)
-  }, 'flags3')
+  }, 'flags4')
   return mat
 }
