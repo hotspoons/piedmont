@@ -123,6 +123,7 @@ import { plantUniforms } from './flora/plantmaterial'
 import { STYLE, styled, isStyle, type Style } from './visuals/style'
 import { setRelief, relief, clampRelief, spineDatum, reliefManifest } from './visuals/relief'
 import { WorldClock, sunMoment, sunPosition, sunVector } from './visuals/sun'
+import { readClockPin, saveClockPin, shortDate } from './visuals/clockpin'
 import { SplatField, attachmentsFor } from './visuals/splats'
 import { antialiasFor, bootSlug, noteCaptureAttached, postAAFor } from './visuals/render'
 import * as url from './url'
@@ -451,15 +452,17 @@ function devNote(message: string): void {
 function setWorldTime(date: string, time: string): void {
   worldClock.setLocal(siteZone(), date, time)
   seasonPinned = false
-  saveClockPin({ follow: 'set', date, time })
+  saveClockPin({ follow: 'set', date, time }, realDate(), localStorage, sessionStorage)
   applySky(season, false)
 }
 /** the clock back to the date and time it really is there */
 function followRealClock(): void {
   worldClock.home()
-  saveClockPin({ follow: 'now' })
+  saveClockPin({ follow: 'now' }, realDate(), localStorage, sessionStorage)
   applySky(season, false)
 }
+/** the date it really is at the place */
+const realDate = (): string => new WorldClock().parts(siteZone()).date
 
 // The interface. Built before anything else touches a tunable, because TuneUI's constructor
 // restores this browser's saved knobs and everything downstream reads them as its starting value.
@@ -649,7 +652,8 @@ const menu = new GameMenu({
   },
   display: {
     season: {
-      options: [{ value: 'date', label: 'by the date' }, ...SEASONS.map((v) => ({ value: v, label: v }))],
+      // the date it goes by is said, so a clock somebody moved can be seen to have been moved
+      get options() { return [{ value: 'date', label: `by the date (${shortDate(worldClock.parts(siteZone()).date)}${T.WINTER_TREES > 0 ? '' : ', no winter'})` }, ...SEASONS.map((v) => ({ value: v as string, label: v as string }))] },
       get: () => (seasonPinned ? season : 'date'),
       set: (v) => { if (v === 'date') seasonByDate(); else setSeason(v as Season) },
     },
@@ -2097,27 +2101,6 @@ async function loadSite(slug: string) {
   void refreshStages()
 }
 
-/**
- * The clock the tuner last asked for, kept across a reload.
- *
- * A level carries its own time and reapplies it on every load, which is why picking "now" only
- * lasted until the next refresh. "now" stores a follow flag and the next load goes back to the
- * wall clock. Setting a date or dragging the slider stores that instant instead, and the level's
- * time only applies when nothing has been chosen yet.
- */
-const CLOCK_KEY = 'piedmont-clock'
-type ClockPin = { follow: 'now' } | { follow: 'set'; date: string; time: string }
-function saveClockPin(pin: ClockPin) {
-  try { localStorage.setItem(CLOCK_KEY, JSON.stringify(pin)) } catch { /* private window */ }
-}
-function readClockPin(): ClockPin | null {
-  try {
-    const j = JSON.parse(localStorage.getItem(CLOCK_KEY) ?? 'null') as ClockPin | null
-    if (j?.follow === 'now') return j
-    if (j?.follow === 'set' && j.date && j.time) return j
-  } catch { /* corrupt or blocked */ }
-  return null
-}
 /** a time of day as a world or a level writes it: by the clock of the place ("17:40"), or by its sun ("sunset-45m") */
 function setClock(date: string | undefined, time: string | undefined): void {
   if (date) worldClock.setLocal(siteZone(), date, undefined)
@@ -2126,10 +2109,10 @@ function setClock(date: string | undefined, time: string | undefined): void {
   else if (time) worldClock.setLocal(siteZone(), undefined, time)
 }
 function applyClockPin() {
-  const pin = readClockPin()
+  const pin = readClockPin(localStorage, sessionStorage)
   if (!pin || !site) return
   if (pin.follow === 'now') worldClock.home()
-  else worldClock.setLocal(siteZone(), pin.date, pin.time)
+  else worldClock.setLocal(siteZone(), pin.date ?? realDate(), pin.time)
   applySky(season, false)
 }
 
