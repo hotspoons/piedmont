@@ -69,7 +69,7 @@ const PLATFORM_HTTP = `http://localhost:${platform.address().port}`
 const PORT = 8792
 const service = spawn('node', ['services/worldeditor/server.mjs'], {
   cwd: path.resolve(import.meta.dirname, '..'),
-  env: { ...process.env, PIEDMONT_EDITOR_DATA: root, PIEDMONT_EDITOR_PORT: String(PORT), PIEDMONT_EDITOR_RUNNER: 'local' },
+  env: { ...process.env, PIEDMONT_EDITOR_DATA: root, PIEDMONT_EDITOR_PORT: String(PORT), PIEDMONT_EDITOR_RUNNER: 'local', PIEDMONT_EDITOR_AUTH: 'off', PIEDMONT_EDITOR_HOST: '127.0.0.1' },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 const logs = []

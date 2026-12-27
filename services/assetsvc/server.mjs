@@ -31,6 +31,7 @@ import { buildRegistry } from './adapters.mjs'
 import { AssetSettings } from './settings.mjs'
 import { Catalog } from './catalog.mjs'
 import { Jobs } from './jobs.mjs'
+import { openKey } from './key.mjs'
 import { S3 } from './s3.mjs'
 import { drawPrompt, promptFor, recipeFor, roster } from './specs.mjs'
 import { commitDraft, discardDraft, generateDraft, readDraft } from './materials.mjs'
@@ -78,6 +79,14 @@ const HOST = arg('host', process.env.ASSETSVC_HOST ?? '0.0.0.0')
 const DATA = path.resolve(arg('data', process.env.ASSETSVC_DATA ?? path.join(REPO, 'services/assetsvc/data')))
 const CONFIG = arg('models', process.env.ASSETSVC_MODELS ?? path.join(HERE, 'models.example.json'))
 
+/** the one thing a caller needs; without one that can be asked for, this does not start */
+let key
+try { key = await openKey({ dataDir: DATA, env: process.env, host: HOST }) } catch (e) {
+  console.error(`assetsvc: ${e.message}`)
+  process.exit(1)
+}
+delete process.env.ASSETSVC_KEY // the finisher it starts has no use for it
+
 const config = existsSync(CONFIG) ? JSON.parse(await readFile(CONFIG, 'utf8')) : { models: {}, defaults: {} }
 /*
  * THE REGISTRY IS REBUILT WHEN THE SETTINGS CHANGE, so an endpoint saved in the editor is used by
@@ -102,13 +111,13 @@ const send = (res, status, buf, type) => {
   res.writeHead(status, { 'Content-Type': type, 'Content-Length': buf.length, ...cors() })
   res.end(buf)
 }
-// The editor is served by Vite on another port in development, so it is cross-origin. In the
-// cluster both sit behind one host and this costs nothing.
-const cors = () => ({
-  'Access-Control-Allow-Origin': process.env.ASSETSVC_CORS ?? '*',
+// The browser comes through the world editor, on the editor's own origin, so no other page is let in
+// unless ASSETSVC_CORS names it. `*` is every page on the web and is not taken for a name.
+const cors = () => (process.env.ASSETSVC_CORS && process.env.ASSETSVC_CORS !== '*' ? {
+  'Access-Control-Allow-Origin': process.env.ASSETSVC_CORS,
   'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-})
+  'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+} : {})
 
 async function body(req, limit = 32 * 1024 * 1024) {
   const chunks = []
@@ -263,13 +272,20 @@ async function finish(id) {
 /* ---- routes --------------------------------------------------------------------------------- */
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`)
+  let url
+  try { url = new URL(req.url, 'http://localhost') } catch { return json(res, 400, { error: 'that is not an address' }) }
   const seg = url.pathname.split('/').filter(Boolean)
+  res.setHeader('X-Content-Type-Options', 'nosniff')
   try {
     if (req.method === 'OPTIONS') return send(res, 204, Buffer.alloc(0), 'text/plain')
 
     // liveness for the kubelet, and a readiness that says what it can actually reach
-    if (url.pathname === '/health') return json(res, 200, { ok: true, data: DATA, catalog: catalog.root })
+    const known = key.check(req)
+    if (url.pathname === '/health') return json(res, 200, { ok: true, ...(known ? { data: DATA, catalog: catalog.root } : {}) })
+    if (!known) {
+      if (!['GET', 'HEAD'].includes(req.method)) res.setHeader('Connection', 'close')
+      return json(res, 401, { error: 'This service answers the world editor. Send its key as a bearer token.' })
+    }
     if (url.pathname === '/ready') {
       const [image, mesh] = await Promise.all([
         registry.models.get(registry.defaults.image)?.available() ?? { ok: false, detail: 'unset' },
@@ -696,6 +712,7 @@ server.listen(PORT, HOST, () => {
   const d = registry.describe()
   console.log(`assetsvc on http://${HOST}:${PORT}`)
   console.log(`  catalog   ${catalog.root}`)
+  console.log(`  key       ${key.from}`)
   console.log(`  image     ${d.defaults.image ?? '(none)'}  ${registry.models.get(d.defaults.image)?.url ?? ''}`)
   console.log(`  mesh      ${d.defaults.mesh ?? '(none)'}  ${registry.models.get(d.defaults.mesh)?.url ?? ''}`)
   console.log(`  s3        ${s3.configured ? `${s3.bucket}/${s3.prefix}` : 'not configured'}`)

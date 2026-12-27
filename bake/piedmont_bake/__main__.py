@@ -706,9 +706,12 @@ def cmd_logos(a: argparse.Namespace) -> None:
 
     dirs = sorted(d for d in (DATA / "sites").glob("*") if (d / "web" / "manifest.json").exists()) if a.slug == "all" else [DATA / "sites" / a.slug]
     scope = a.scope or logos.scope_default()
-    cl = logos.client(CACHE, a.max)
+    order = [x.strip() for x in a.sources.split(",")] if a.sources else None
+    if order and not set(order) <= {"commons", "website", "logo.dev"}:
+        sys.exit("--sources takes commons, website and logo.dev, separated by commas")
+    cl = logos.client(CACHE, a.max, order, a.sites_max)
     if a.dry_run:
-        logos.dry_run(dirs, cl.store, scope)
+        logos.dry_run(dirs, cl, scope)
         return
     if a.out and len(dirs) != 1:
         sys.exit("--out takes one site")
@@ -800,10 +803,12 @@ def main() -> None:
     ar.add_argument("--overwrite", action="store_true", help="replace the file instead of appending missing ids")
     ar.add_argument("--dry-run", action="store_true")
     ar.set_defaults(fn=cmd_areas)
-    lg = sub.add_parser("logos", help="fetch the known brands' logos and write web/logos.* (env LOGO_DEV_SECRET_KEY)")
+    lg = sub.add_parser("logos", help="fetch the known brands' logos and write web/logos.* (Commons, the brand's website, logo.dev with LOGO_DEV_SECRET_KEY)")
     lg.add_argument("slug", nargs="?", default="all")
     lg.add_argument("--dry-run", action="store_true", help="count the brands and the credits; asks logo.dev nothing")
-    lg.add_argument("--max", type=int, help="most logo.dev requests this run (default $PIEDMONT_LOGO_MAX_REQUESTS or 100; 0: cache only)")
+    lg.add_argument("--max", type=int, help="most logo.dev requests this run (default $PIEDMONT_LOGO_MAX_REQUESTS or 100; 0: spend nothing)")
+    lg.add_argument("--sources", help="who is asked, in order: commons,website,logo.dev (default $PIEDMONT_LOGO_SOURCES, or all three)")
+    lg.add_argument("--sites-max", type=int, help="most brands to look for on Commons and their websites (default $PIEDMONT_LOGO_SITES_MAX or 600; 0: cache only)")
     lg.add_argument("--scope", choices=("brands", "all"), help="chains only (default), or also shops known by their own website")
     lg.add_argument("--only", help="ask for this one domain and no other")
     lg.add_argument("--out", help="write one site's files to this directory instead of its web/")

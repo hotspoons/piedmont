@@ -78,7 +78,14 @@ export function creditsFor(m: Manifest): Credit[] {
     out.push({ label: 'The year of the grass and the trees: NASA MODIS MOD13Q1 (LP DAAC)', href: 'https://lpdaac.usgs.gov/products/mod13q1v061/' })
     out.push({ label: 'Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021)', href: 'https://esa-worldcover.org/', required: true })
   }
-  if (m.logos) out.push({ label: 'Logos provided by Logo.dev; each is its owner’s trademark', href: 'https://logo.dev' })
+  if (m.logos) {
+    const { sources, commons } = m.logos
+    const free = [sources.includes('website') ? 'their owners’ websites' : '', commons.length ? 'Wikimedia Commons' : ''].filter(Boolean).join(' and ')
+    if (free) out.push({ label: `Shop logos from ${free}; each is its owner’s trademark`, href: 'https://commons.wikimedia.org/wiki/Commons:Trademarks' })
+    // a licence of its own is named with its author; most plain logos are free of copyright and have none
+    for (const c of commons) if (/^(cc|gfdl|fal|attribution|odbl|ogl)/i.test(c.licence) && !/^cc0/i.test(c.licence)) out.push({ label: `${c.name} logo: ${c.author || 'Wikimedia Commons'}`, licence: c.licence, href: c.page, required: true })
+    if (sources.includes('logo.dev')) out.push({ label: 'Logos provided by Logo.dev; each is its owner’s trademark', href: 'https://logo.dev' })
+  }
   if (flora?.evt) out.push({ label: 'Vegetation: LANDFIRE EVT (USGS/USFS)', href: 'https://landfire.gov/' })
   return out
 }

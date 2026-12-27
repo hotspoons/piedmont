@@ -54,6 +54,10 @@ export interface SkyLook {
   table?: Float32Array
   /** how much of the picture is the table: 1 by day, 0 at night or under a painted style */
   tableMix?: number
+  /** from high up (altitude.ts): the horizon's dip in radians, the share of the air left above, the night showing by day */
+  dip?: number
+  air?: number
+  space?: number
   /** what lights a cloud: the sun's and the sky's radiance off a white surface */
   cloudSun?: THREE.Color
   cloudSky?: THREE.Color
@@ -99,6 +103,10 @@ const FRAG = /* glsl */ `
   uniform vec3 uMoonDir;
   uniform float uMoonPhase;
   uniform sampler2D uTable;
+  uniform float uDip;        // how far the horizon has sunk below level, radians (altitude.ts)
+  uniform float uAir;        // the share of the air still above the eye
+  uniform vec4 uEye;         // where the eye is, metres, y over the ground; w how thick the haze is, straight down
+  uniform float uSpace;      // how much of the night shows by day, so high up
   uniform float uTableMix;
   uniform vec3 uCloudSun;
   uniform vec3 uCloudSky;
@@ -109,11 +117,11 @@ const FRAG = /* glsl */ `
   varying vec3 vDir;
 
   vec3 tableSky(vec3 d) {
-    float el = asin(clamp(d.y, 0.0, 1.0));
+    float el = max(asin(clamp(d.y, -1.0, 1.0)) + uDip, 0.0);
     vec2 a = normalize(d.xz + vec2(1e-6, 0.0));
     vec2 s = normalize(uSunDir.xz + vec2(1e-6, 0.0));
     float az = acos(clamp(dot(a, s), -1.0, 1.0));
-    vec2 uv = vec2(az / PI, sqrt(el / (0.5 * PI)));
+    vec2 uv = vec2(az / PI, sqrt(min(el / (0.5 * PI + uDip), 1.0)));
     uv = (uv * vec2(47.0, 31.0) + 0.5) / vec2(48.0, 32.0);
     return texture2D(uTable, uv).rgb;
   }
@@ -183,6 +191,24 @@ const FRAG = /* glsl */ `
     return acc * amount * 1.6;
   }
 
+  /**
+   * The land past the edge of the map, for an eye high enough to see over it: the ground's mean colour in patches of
+   * wood and field, under the same haze as the map's own (aerialfog.ts), which closes toward the horizon.
+   */
+  vec3 landBelow(vec3 d, vec3 haze) {
+    float h2 = dot(d.xz, d.xz) / 12742000.0, q = d.y * d.y - 4.0 * h2 * uEye.y;
+    if (d.y >= 0.0 || q <= 0.0) return haze;
+    float t = 2.0 * uEye.y / (-d.y + sqrt(q));
+    vec2 p = uEye.xz + d.xz * t;
+    float wide = t / 60000.0;   // what is too fine for so far off goes out before it can shimmer
+    float woods = fbm(p / 14000.0), fields = mix(vnoise(p / 1700.0) * 0.6 + vnoise(p / 610.0 + 7.3) * 0.4, 0.5, smoothstep(0.4, 1.6, wide));
+    float k = smoothstep(0.34, 0.62, woods + (fields - 0.5) * 0.5);
+    vec3 land = uGround * mix(vec3(0.5, 0.72, 0.66), vec3(0.98, 1.02, 0.9), k) * (0.8 + 0.4 * fields);
+    // the ray comes down at this slope where it lands, flatter than it left
+    float down = max(-d.y - 2.0 * h2 * t, 0.004);
+    return mix(haze, land, exp(-uEye.w / down));
+  }
+
   void main() {
     vec3 d = normalize(vDir);
     float up = clamp(d.y, -0.05, 1.0);
@@ -196,12 +222,14 @@ const FRAG = /* glsl */ `
     // there — high is a thin band, low reaches the zenith. Amount is how much of it shows.
     float band = pow(1.0 - clamp(up, 0.0, 1.0), max(uAttenSlope, 0.05));
     sky = mix(sky, uAtten, band * uAttenAmt);
+    sky *= mix(1.0, uAir, smoothstep(-uDip, 0.35, d.y));
     if (uTableMix > 0.001) sky = mix(sky, tableSky(d), uTableMix);
+    if (uEye.y > 200.0 && d.y < 0.0) sky = mix(sky, landBelow(d, sky), smoothstep(200.0, 900.0, uEye.y));
 
     // STARS FIRST, under everything else: they are the background at night, so the sun's halo, the
     // moon and the clouds all draw over them. Clouds hide stars, which is most of what a cloudy
     // night looks like.
-    sky += starField(d, uStars * uNight * (1.0 - 0.85 * uCover));
+    sky += starField(d, uStars * max(uNight, uSpace) * (1.0 - 0.85 * uCover));
 
     // sun: a disc and a soft halo, brighter through haze the way it really is. Below the horizon
     // it stops lighting the sky — but not abruptly: the halo is what twilight IS.
@@ -214,7 +242,8 @@ const FRAG = /* glsl */ `
     sky += uSunColour * (disc * 24.0 * (1.0 - uCapture) + halo * mix(0.25, 1.0, sunUp) * (1.0 - uTableMix));
 
     // moon: a disc with a terminator from the phase, and a cool halo. It is the night's sun.
-    if (uNight > 0.01 && uMoonDir.y > -0.1) {
+    float dark = max(uNight, uSpace);
+    if (dark > 0.01 && uMoonDir.y > -0.1) {
       float mcos = dot(d, uMoonDir);
       float mdisc = smoothstep(0.99955, 0.99975, mcos);
       // the lit fraction: 0 new, 1 full. A crescent is the disc minus an offset disc.
@@ -222,7 +251,7 @@ const FRAG = /* glsl */ `
       float across = dot(normalize(d - uMoonDir * mcos), side);
       float lit = smoothstep(-1.0, 1.0, (across + (uMoonPhase * 2.0 - 1.0) * 1.6) * 1.2);
       float mhalo = pow(max(0.0, mcos), 200.0) * 0.25;
-      sky += vec3(0.95, 0.96, 0.9) * (mdisc * 2.2 * mix(0.05, 1.0, lit) + mhalo) * uNight;
+      sky += vec3(0.95, 0.96, 0.9) * (mdisc * 2.2 * mix(0.05, 1.0, lit) + mhalo * uAir) * dark;
     }
 
     // cirrus: high, thin, stretched. Amount moves the threshold, so 0 is a clear sky and 1 fills
@@ -308,6 +337,10 @@ export class Sky {
     uMoonPhase: { value: 0.6 },
     uTable: { value: null as THREE.DataTexture | null },
     uTableMix: { value: 0 },
+    uDip: { value: 0 },
+    uAir: { value: 1 },
+    uSpace: { value: 0 },
+    uEye: { value: new THREE.Vector4() },
     uCloudSun: { value: new THREE.Color(1, 1, 1) },
     uCloudSky: { value: new THREE.Color(0.3, 0.3, 0.3) },
     uGround: { value: new THREE.Color(0.1, 0.1, 0.08) },
@@ -359,6 +392,9 @@ export class Sky {
     this.u.uAttenAmt.value = look.attenAmt ?? 0
     if (look.moonDir) this.u.uMoonDir.value.copy(look.moonDir).normalize()
     this.u.uTableMix.value = look.table ? (look.tableMix ?? 1) : 0
+    this.u.uDip.value = look.dip ?? 0
+    this.u.uAir.value = look.air ?? 1
+    this.u.uSpace.value = look.space ?? 0
     if (look.table) {
       const d = this.tableData
       for (let i = 0, j = 0; j < d.length; i += 3, j += 4) {

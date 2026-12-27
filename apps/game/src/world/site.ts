@@ -371,7 +371,7 @@ export interface Manifest {
   /** when its grass and trees are green, when it was measured (flora/greenness.ts); not in the bake's file */
   greenness?: import('../flora/greenness').GreennessDoc
   /** set when the map came with brand logos (logosigns.ts), for the credits; not in the bake's file */
-  logos?: boolean
+  logos?: import('./logosigns').LogoCredits
   pois?: { x: number; y: number; s?: number; lat?: number; kind: string; name?: string | null; building?: number | null }[]
   /** what grows here: LANDFIRE EVT classes with their road-band share, an FIA species mix,
    *  a ground-cover class per vegetation type and Daymet monthly climate (bake/piedmont_bake/flora.py).

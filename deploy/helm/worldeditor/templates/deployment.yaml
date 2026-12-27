@@ -54,6 +54,20 @@ spec:
             {{- end }}
             - name: PIEDMONT_EDITOR_ASSETSVC
               value: {{ .Values.assetsvcUrl | quote }}
+            {{- $auth := .Values.auth | default dict }}
+            {{- $wayIn := or (dig "enabled" false (.Values.ingress | default dict)) (dig "enabled" false (.Values.httpRoute | default dict)) (dig "enabled" false (.Values.gateway | default dict)) }}
+            # signing in (services/worldeditor/auth.mjs). Optional: without the Secret the pod still starts,
+            # still lets nobody in, and its log shows the link that makes the first administrator.
+            - name: PIEDMONT_EDITOR_ADMIN_USER
+              value: {{ dig "adminUser" "admin" $auth | quote }}
+            - name: PIEDMONT_EDITOR_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ dig "secretName" "" $auth | default "piedmont-auth" | quote }}, key: ADMIN_PASSWORD, optional: true } }
+            - name: PIEDMONT_EDITOR_ASSETSVC_KEY
+              valueFrom: { secretKeyRef: { name: {{ dig "secretName" "" $auth | default "piedmont-auth" | quote }}, key: ASSETSVC_KEY, optional: true } }
+            - name: PIEDMONT_EDITOR_TRUST_PROXY
+              value: {{ dig "trustProxy" "" $auth | default (ternary "1" "0" $wayIn) | toString | quote }}
+            - name: PIEDMONT_EDITOR_PUBLIC_WORLDS
+              value: {{ dig "publicWorlds" "" $auth | quote }}
             - name: PIEDMONT_EDITOR_NAMESPACE
               value: {{ .Release.Namespace | quote }}
             - name: PIEDMONT_EDITOR_BAKE_IMAGE

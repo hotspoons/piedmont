@@ -105,25 +105,47 @@ What is left in one process: `grade` 16 min, `pads` 10 min, `buildings` 7 min 30
 ## Brand logos
 
 A chain's shop wears the chain's logo; everyone else keeps their name in type. `export` does it at
-its end when `$LOGO_DEV_SECRET_KEY` (a logo.dev `sk_` key) is set, and from the cache alone when it is
-not. It cannot fail a bake. For maps already baked:
+its end, and it cannot fail a bake. For maps already baked (`run_logos` over MCP, "Update shop logos" in the
+world editor's Bake tab):
 
 ```bash
-python -m piedmont_bake logos all --dry-run   # brands, and what they would cost; asks logo.dev nothing
-python -m piedmont_bake logos all             # writes web/logos.{json,webp,ktx2} and touches nothing else
+python -m piedmont_bake logos all --dry-run      # brands without a logo, and what logo.dev would cost; asks nobody
+python -m piedmont_bake logos all --max 0        # the free sources only; writes web/logos.{json,webp,ktx2} and nothing else
+python -m piedmont_bake logos all                # and then logo.dev, when it has a key
 ```
 
 - **Which domain.** `brand:website`, the official website Wikidata gives for `brand:wikidata`, or a
   website named after the shop. A bare name is never looked up, and a page on a parent's site
   (Courtyard on marriott.com) is refused: text is better than the wrong logo.
-- **What it costs.** A brandmark is 3 credits, a square logo 2 (asked for only when there is no
-  brandmark), at 1 cent a credit. The cache, `$PIEDMONT_DATA/cache/logos/`, is shared by every map:
-  a hit is kept for good, a miss for 180 days. One request at a time, at most
+- **Who is asked.** `PIEDMONT_LOGO_SOURCES` (`--sources`), in order; the default is `website,commons,logo.dev`
+  and `none` is lettering only. A brand with a logo on file from any of them is not asked for again.
+- **The brand's website** (`sitelogos.py`). The front page is read, not run. A header picture that links home,
+  schema.org `logo`, the phone icons, an `og:image` that is called a logo and the favicon are scored in that order, and the best few
+  are fetched and looked at. Photographs, specks, payment marks and sister brands are refused, and so is
+  one picture found on two brands' sites. A site that turns programs away or draws itself by script is a miss.
+- **Wikimedia Commons.** The file Wikidata calls the brand's logo (P154), with its licence and author.
+  One whose own name says it is a photograph, a street sign or a mark of long ago is passed over.
+  Wikimedia allows a client without a contact address very few requests, so a run waits when told to and
+  goes on another time.
+- **Manners and safety** (`webfetch.py`, `svgraster.py`). robots.txt, one request at a time to a host, short timeouts, size limits. Only
+  http(s) to public addresses, checked at every redirect and again on the address connected to; behind a
+  proxy the proxy resolves names, so keeping it off private addresses is the proxy's part. An SVG is cut down to plain shapes
+  and drawn by `resvg-py` in a process with limits; without that package SVGs are passed over.
+- **The background** (`logos.cut_out`). Even white, pale grey or black goes, from the border and out of the
+  holes of letters, with a soft edge. A coloured tile and the white inside a badge stay: they are the mark.
+  A cut-out stands on the light or the dark board, whichever more of its width reads on.
+- **By hand.** `$PIEDMONT_DATA/logos/choices.json` switches a brand off or names a picture of your own beside
+  it, for every map. The editor writes it (`services/worldeditor/logos.mjs`).
+- **The cache**, `$PIEDMONT_DATA/cache/logos/`, is shared by every map: a hit is kept for good, a miss for 180 days, a
+  host that did not answer for 14. At most `PIEDMONT_LOGO_SITES_MAX` brands a run (600; `--sites-max`).
+- **What logo.dev costs.** A brandmark is 3 credits, a square logo 2 (asked for only when there is no
+  brandmark), at 1 cent a credit, with `$LOGO_DEV_SECRET_KEY` (an `sk_` key). One request at a time, at most
   `PIEDMONT_LOGO_MAX_REQUESTS` a run (default 100; `--max`), and any refusal ends the run's asking.
 - **Who counts.** Chains whose sign the game would draw. `PIEDMONT_LOGO_SCOPE=all` (`--scope all`)
   adds shops known only by their own website; in a city that is several times as many.
-- **Terms.** Files to keep must come from logo.dev's REST API, never copied from its image CDN. The
-  marks stay their owners' trademarks, used to say whose shop it is.
+- **Terms.** logo.dev's files must come from its REST API, never copied from its image CDN. Every mark
+  stays its owner's trademark, used to say whose shop it is. `logos.json` keeps where each came from (`from`, `page`, `licence`,
+  `author`), and the credits in the game say so.
 
 In the game, `apps/game/src/world/logosigns.ts` draws them. Without the files every sign is lettered.
 

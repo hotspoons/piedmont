@@ -13,6 +13,7 @@
 import { Dialog, button, confirm, el, toast } from '../../ui/shell'
 import { badge, bodyOf, callout, emptyState, group, progress, readout, select } from '../../ui/controls'
 import { buildSettingsGroup } from './settingspanel'
+import { buildLogos } from './logospanel'
 import { api, type Run, type World } from './api'
 import { downloadBakeGroup } from './transfer'
 import { format as gameHash } from '../../url'
@@ -34,6 +35,7 @@ function runTitle(r: Run, worlds: World[]): string {
   const name = w ? worldName(w) : r.slug
   if (r.kind === 'bake') return `Bake ${name}`
   if (r.kind === 'refresh') return `Update climate and sky, ${name}`
+  if (r.kind === 'logos') return `Update shop logos, ${name}`
   if (r.kind === 'publish') return r.slug && r.slug !== 'all' ? `Upload ${name}` : 'Upload all worlds'
   return r.label.charAt(0).toUpperCase() + r.label.slice(1)
 }
@@ -266,8 +268,13 @@ export class RunsPanel {
     }
     // kept as it is between renders: a half-typed key would go with it
     if (!this.logos) { this.logos = el('div', 'settings-section'); buildSettingsGroup(this.logos, 'logos') }
-    const signs = group('Shop signs', { collapsed: true, note: 'Real logos on shops, for worlds baked from now on.' })
+    const signs = group('Shop signs', { collapsed: true, note: 'Real logos on shops, and where they come from.' })
     signs.classList.add('signs')
+    if (world?.baked) {
+      const list = el('div', 'logo-list')
+      bodyOf(signs).append(list)
+      void buildLogos(list, world.slug, () => void this.begin(() => api.updateLogos(world.slug)))
+    }
     bodyOf(signs).append(this.logos)
     parts.push(signs, this.history())
 
@@ -281,14 +288,14 @@ export class RunsPanel {
     const card = el('div', 'card world-card')
     const head = el('div', 'world-card-head')
     head.append(el('span', 'card-title', worldName(world)), worldBadge(world))
-    const mine = this.runs.filter((r) => r.slug === world.slug && (r.kind === 'bake' || r.kind === 'refresh'))
+    const mine = this.runs.filter((r) => r.slug === world.slug && (r.kind === 'bake' || r.kind === 'refresh' || r.kind === 'logos'))
     const live = mine.find((r) => !over(r))
     const last = mine[0]
     card.append(head)
 
     if (live) {
       const line = el('div', 'run-live')
-      line.append(chip(live.state), el('span', 'list-main', live.kind === 'bake' ? 'Baking' : 'Updating climate and sky'), liveMeta(live))
+      line.append(chip(live.state), el('span', 'list-main', live.kind === 'bake' ? 'Baking' : live.kind === 'logos' ? 'Updating shop logos' : 'Updating climate and sky'), liveMeta(live))
       card.append(line, progress(null, 'Baking'), el('p', 'card-note', 'It runs on the server. You can close this page and come back.'))
       const acts = el('div', 'panel-actions')
       acts.append(

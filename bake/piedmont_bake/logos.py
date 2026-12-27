@@ -1,4 +1,4 @@
-"""Brand logos for the signs: which shops are a known brand, and the brand's own mark, from logo.dev.
+"""Brand logos for the signs: which shops are a known brand, and the brand's own mark.
 
     python -m piedmont_bake logos <slug|all> --dry-run    count the brands and the cost; spends nothing
     python -m piedmont_bake logos <slug|all>              fetch what the cache lacks, write web/logos.*
@@ -12,7 +12,13 @@ gives for it; or a website whose own name is the shop's name (`affinity`). A bar
 looked up. A site that belongs to the parent (Courtyard's page on marriott.com) is refused, because
 the parent's logo is what would come back.
 
-WHAT IT COSTS (logo.dev docs, read 2026-12-26). Files to keep must come from the REST API; their CDN
+WHERE FROM. $PIEDMONT_LOGO_SOURCES, in order: `commons` (the logo Wikidata names for the brand),
+`website` (the brand's own front page), both free (sitelogos.py), then `logo.dev`, which is paid for and
+needs a key. A brand that has a picture on file from any of them is not asked for again; where several
+have one, the order decides. Before all of them comes what somebody chose by hand in the editor
+(`Choices`): their own picture, or no logo at all.
+
+WHAT LOGO.DEV COSTS (logo.dev docs, read 2026-12-26). Files to keep must come from the REST API; their CDN
 is for display only and its terms forbid copying from it. A brandmark (the wide lockup, what a shop
 hangs over its door) is 3 credits and a square logo 2, at 1 cent a credit, billed once per domain
 per day. "Not found" and "still indexing" are free, and so is the download. Hence:
@@ -38,6 +44,7 @@ import os
 import re
 import time
 import unicodedata
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -203,12 +210,21 @@ class Store:
 
 def official_sites(store: Store, qids: list[str], online: bool = True) -> dict[str, list[str]]:
     """Wikidata's official website (P856) for each brand, best first. Free, and cached like the rest."""
+    return _wikidata(store, qids, online, "urls")
+
+
+def official_logos(store: Store, qids: list[str], online: bool = True) -> dict[str, list[str]]:
+    """The files on Wikimedia Commons that Wikidata calls each brand's logo (P154), today's first."""
+    return _wikidata(store, qids, online, "logos")
+
+
+def _wikidata(store: Store, qids: list[str], online: bool, what: str) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     ask = []
     for q in dict.fromkeys(qids):
         r = _read(store.root / "wikidata" / f"{q}.json")
-        if r and time.time() - r.get("fetched", 0) < WIKIDATA_DAYS * 86400:
-            out[q] = r["urls"]
+        if r and what in r and time.time() - r.get("fetched", 0) < WIKIDATA_DAYS * 86400:
+            out[q] = r[what]
         else:
             ask.append(q)
     if ask and online:
@@ -217,9 +233,10 @@ def official_sites(store: Store, qids: list[str], online: bool = True) -> dict[s
         try:
             for i in range(0, len(ask), 25):
                 part = ask[i : i + 25]
-                for wait in (1, 0):
-                    r = requests.get(WIKIDATA, params={"action": "wbgetentities", "ids": "|".join(part), "props": "claims", "format": "json", "maxlag": 5}, headers=AGENT, timeout=40)
-                    if r.status_code not in (429, 503) or not wait:
+                for wait in (1, 1, 1, 0):
+                    # a server that is behind says so with a 200 and an `error`; the last try does not ask it to
+                    r = requests.get(WIKIDATA, params={"action": "wbgetentities", "ids": "|".join(part), "props": "claims", "format": "json", **({"maxlag": 5} if wait else {})}, headers=AGENT, timeout=40)
+                    if not wait or not (r.status_code in (429, 503) or "maxlag" in r.headers.get("Mediawiki-Api-Error", "")):
                         break
                     after = r.headers.get("Retry-After", "")
                     time.sleep(min(60, int(after)) if after.isdigit() else 10)
@@ -228,9 +245,9 @@ def official_sites(store: Store, qids: list[str], online: bool = True) -> dict[s
                 for q in part:
                     if q not in ents:
                         continue
-                    urls = _websites(ents[q])
-                    write_atomic(store.root / "wikidata" / f"{q}.json", json.dumps({"fetched": int(time.time()), "urls": urls}))
-                    out[q] = urls
+                    rec = {"fetched": int(time.time()), "urls": _websites(ents[q]), "logos": _logo_files(ents[q])}
+                    write_atomic(store.root / "wikidata" / f"{q}.json", json.dumps(rec))
+                    out[q] = rec[what]
                 if i + 25 < len(ask):
                     time.sleep(1)  # a free service, asked politely
         except (requests.RequestException, ValueError, KeyError) as exc:
@@ -247,6 +264,18 @@ def _websites(entity: dict) -> list[str]:
         h = host_of(v) or ""
         got.append((c.get("rank") != "preferred", _abroad(registrable(h)), len(got), v))
     return [g[3] for g in sorted(got)]
+
+
+def _logo_files(entity: dict) -> list[str]:
+    got = []
+    for c in (entity.get("claims") or {}).get("P154", []):
+        v = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+        quals = c.get("qualifiers") or {}
+        if not isinstance(v, str) or c.get("rank") == "deprecated" or "P582" in quals:
+            continue
+        since = ((((quals.get("P580") or [{}])[0].get("datavalue") or {}).get("value")) or {}).get("time", "")
+        got.append((c.get("rank") == "preferred", since, len(got), v))
+    return [g[3] for g in sorted(got, reverse=True)]
 
 
 # --- the brands of one map ---------------------------------------------------------------------------
@@ -304,7 +333,7 @@ def resolve(found: list[dict], sites: dict[str, list[str]], scope: str = "brands
         d = own_domain(t.get("brand:website"), brand, True)
         if not d:
             of_brand = [own_domain(u, brand, True) for u in sites.get(q or "", [])]
-            of_place = own_domain(t.get("website") or t.get("contact:website"), brand, False) if t.get("brand") or q or scope == "all" else None
+            of_place = own_domain(t.get("website") or t.get("contact:website") or t.get("url"), brand, False) if t.get("brand") or q or scope == "all" else None
             # Wikidata lists a chain's site in every country; the map's own link settles which is meant here
             had = [x for x in [*of_brand[:1], of_place, *of_brand[1:]] if x]
             d = min(had, key=_abroad, default=None)
@@ -331,15 +360,52 @@ def _qid(t: dict) -> str | None:
 # --- asking logo.dev -------------------------------------------------------------------------------------
 
 
-class Client:
-    """One run's worth of requests: counted, one at a time, and over at the first refusal."""
+class Choices:
+    """What somebody decided by hand, for every map: `$PIEDMONT_DATA/logos/choices.json`, written by the editor.
 
-    def __init__(self, store: Store, key: str | None, cap: int, api: str | None = None):
+    `{"v": 1, "brands": {"<domain>": {"off": true} | {"file": "<name>"}}}`, the pictures beside it."""
+
+    def __init__(self, root: Path | None):
+        self.root = Path(root) if root else None
+        got = (_read(self.root / "choices.json") or {}).get("brands") if self.root else None
+        self.brands = got if isinstance(got, dict) else {}
+
+    def off(self, domain: str) -> bool:
+        c = self.brands.get(domain)
+        return isinstance(c, dict) and c.get("off") is True
+
+    def picture(self, domain: str):
+        from . import sitelogos
+
+        name = (self.brands.get(domain) or {}).get("file") if isinstance(self.brands.get(domain), dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,150}\.(png|jpg|webp|svg)", name):
+            return None
+        try:
+            return sitelogos.picture((self.root / name).read_bytes())
+        except OSError:
+            return None
+
+
+class Client:
+    """One run's worth of requests: counted, one at a time, and over at the first refusal.
+
+    `finder` holds the free sources (none: logo.dev alone), `order` all of them as the setting has them."""
+
+    def __init__(self, store: Store, key: str | None, cap: int, api: str | None = None, finder=None, order: list[str] | None = None, choices: Choices | None = None):
         self.store, self.key, self.left = store, key, cap
+        self.finder, self.order, self.choices = finder, order if order is not None else ["logo.dev"], choices or Choices(None)
         self.api = (api or os.environ.get("PIEDMONT_LOGO_API") or API).rstrip("/")
         self.made = self.credits = 0
         self.balance: str | None = None
         self.stopped: str | None = None if key else f"no key (${KEY_ENV})"
+
+    def pick(self, domain: str, qid: str | None) -> dict | None:
+        """The logo on file for a brand, from the first source that has one."""
+        for s in self.order:
+            rec = self.store.get(domain) if s == "logo.dev" else self.finder.on_file(s, domain, qid) if self.finder else None
+            if rec and rec["status"] == "ok":
+                return {"source": "logo.dev", **rec}
+        return None
 
     def fetch(self, domain: str) -> dict | None:
         """The brand's record, from the cache or from logo.dev; None when it could not be asked."""
@@ -437,7 +503,9 @@ LIGHT, DARK = (0.50, 0.49, 0.45), (0.012, 0.014, 0.016)
 #: what of a logo's own colour the sign reflects (white paint, not a lamp); logosigns.ts has the same
 ALBEDO = 0.62
 CELL_W, CELL_H, GUTTER = 384, 96, 8
-ATLAS_W, ATLAS_H = 2048, 2048
+ATLAS_W, ATLAS_H = 2048, 4096
+#: a map with more brands than the sheet holds gets them all a little smaller, and not some of them
+TALL = (CELL_H, 80, 64, 48)
 
 
 def _linear(c):
@@ -445,6 +513,107 @@ def _linear(c):
 
     c = np.asarray(c, dtype=float) / 255.0
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def _ground(a):
+    """The colour round the edge of a picture that fills its frame, and how much of the edge is that colour."""
+    import numpy as np
+
+    edge = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]).astype(int)
+    solid = edge[edge[:, 3] >= 250][:, :3]
+    bg = np.median(solid if len(solid) else edge[:, :3], axis=0)
+    return bg, float((np.abs(solid - bg).max(axis=1) < 14).mean()) if len(solid) else 0.0
+
+
+def _filled(im):
+    """
+    A picture that fills its frame, but for rounded corners or a faint line at its side, with those
+    filled in its own colour: what a file keeps under a clear pixel is most often black. One that is
+    really cut out comes back as it was.
+    """
+    import numpy as np
+    from PIL import Image
+
+    a = np.asarray(im.convert("RGBA"))
+    share = (a[..., 3] < 250).mean()
+    if not 0 < share <= 0.02:
+        return im
+    k = a[..., 3:].astype(float) / 255
+    out = np.full_like(a, 255)
+    out[..., :3] = (a[..., :3] * k + _ground(a)[0] * (1 - k)).round()
+    return Image.fromarray(out, "RGBA")
+
+
+def cut_out(im):
+    """
+    Take away a plain white, pale grey or black background; anything else comes back as it was.
+
+    A colour round the edge is part of the mark (a red tile with white letters), and so is
+    transparency somebody drew. The background goes from the border inwards, and out of the holes of
+    letters; the white inside a badge stays. An edge pixel is part ink, part background: it becomes
+    the ink's own colour with that much cover, so no pale rim is left on a dark board.
+    """
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage
+
+    im = _filled(im)
+    a = np.asarray(im.convert("RGBA"))
+    if min(a.shape[:2]) < 8 or (a[..., 3] < 250).mean() > 0.02:
+        return im
+    rgb = a[..., :3].astype(float)
+    edge = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
+    bg = np.median(edge, axis=0)
+    neutral = bg.max() - bg.min() < 12 and (bg.min() > 225 or bg.max() < 30)
+    if not neutral or (np.abs(edge - bg).max(axis=1) < 16).mean() < 0.97:
+        return im
+    far = np.abs(rgb - bg).max(axis=2)
+    plain = far < 18
+    part, n = ndimage.label(plain)
+    rim = np.unique(np.concatenate([part[0], part[-1], part[:, 0], part[:, -1]]))
+    gone = np.isin(part, rim[rim > 0])
+    if gone.all():
+        return im
+    # what is left stands in pieces; a piece that is a solid shape with a drawing in it is a badge
+    ink = ~plain
+    whole = ~gone
+    piece, m = ndimage.label(whole, np.ones((3, 3)))
+    ys, xs = np.nonzero(whole)
+    span = (ys.max() - ys.min() + 1) * (xs.max() - xs.min() + 1)
+    for i, at in enumerate(ndimage.find_objects(piece), 1):
+        here = piece[at] == i
+        holes = here & plain[at]
+        ids = np.unique(part[at][holes])
+        if not len(ids):
+            continue
+        area, box = here.sum(), here.size
+        wide, tall = here.shape[1], here.shape[0]
+        badge = area / box > 0.68 and ((len(ids) >= 3 and area > 0.12 * span) or (area > 0.5 * span and max(wide, tall) > 0.7 * max(xs.max() - xs.min(), ys.max() - ys.min()) and len(ids) >= 3))
+        if not badge:
+            gone[at] |= holes
+    # the soft edge: how far each pixel beside the cut is from the background, measured against the ink it borders
+    near = ndimage.binary_dilation(gone, iterations=2) & ~gone
+    deep = ndimage.binary_erosion(~gone, iterations=2) & ink
+    solid = deep if deep.any() else ink & ~near if (ink & ~near).any() else ink
+    away, idx = ndimage.distance_transform_edt(~solid, return_indices=True)
+    full = rgb[tuple(idx)]
+    # a hairline has no inside: there its own darkest neighbour is the ink
+    size = 5
+    peak = ndimage.maximum_filter(far, size)
+    top = ndimage.maximum_filter(np.where(near | ~gone, far, 0), size)
+    where = away > 3
+    if where.any():
+        # index of the strongest pixel in reach, by comparing against the local peak
+        strong = ink & (far >= peak - 1)
+        if strong.any():
+            _, j = ndimage.distance_transform_edt(~strong, return_indices=True)
+            full = np.where(where[..., None], rgb[tuple(j)], full)
+    reach = np.maximum(np.abs(full - bg).max(axis=2), 1)
+    cover = np.where(gone, 0.0, np.where(near, np.clip(far / np.minimum(reach, np.maximum(top, 1)), 0, 1), 1.0))
+    out = np.empty_like(a)
+    out[..., :3] = np.where((near & (cover < 0.98))[..., None], full, rgb).round()
+    out[..., 3] = (cover * 255).round()
+    return Image.fromarray(out, "RGBA")
 
 
 def prepare(im) -> dict | None:
@@ -459,14 +628,14 @@ def prepare(im) -> dict | None:
     from PIL import Image
     from scipy import ndimage
 
+    im = _filled(im)
     a = np.asarray(im)
     clear = float((a[..., 3] < 250).mean()) > 0.02
     if clear:
         ink = a[..., 3] > 24
     else:
-        edge = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])[:, :3].astype(int)
-        bg = np.median(edge, axis=0)
-        flat = (np.abs(edge - bg).max(axis=1) < 14).mean() > 0.9
+        bg, even = _ground(a)
+        flat = even > 0.9
         ink = np.abs(a[..., :3].astype(int) - bg).max(axis=2) > 20 if flat else np.ones(a.shape[:2], bool)
     ys, xs = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
     if not len(ys) or ink.mean() < 0.002:
@@ -491,8 +660,13 @@ def prepare(im) -> dict | None:
             solid = px[..., 3] == px[..., 3].max()
         i = ndimage.distance_transform_edt(~solid, return_distances=False, return_indices=True)
         px[..., :3] = np.where(solid[..., None], px[..., :3], px[..., :3][tuple(i)])
-        lum = _linear(seen) @ np.array([0.2126, 0.7152, 0.0722]) * ALBEDO
-        reads = [float((((np.maximum(lum, b) + 0.05) / (np.minimum(lum, b) + 0.05)) > 1.8).mean()) for b in (LIGHT[1], DARK[1])]
+        # counted along the width, so that thin letters weigh as much as the heavy emblem beside them
+        lum = _linear(a[..., :3]) @ np.array([0.2126, 0.7152, 0.0722]) * ALBEDO
+        there = ink.sum(axis=0)
+        reads = []
+        for b in (LIGHT[1], DARK[1]):
+            clearly = ((np.maximum(lum, b) + 0.05) / (np.minimum(lum, b) + 0.05) > 1.8) & ink
+            reads.append(float((clearly.sum(axis=0)[there > 0] / there[there > 0]).mean()))
         back = LIGHT if reads[0] >= reads[1] - 0.1 else DARK
         # `back` always counts as readable: it is the better of the two
         light, dark = bool(reads[0] > 0.75 or back is LIGHT), bool(reads[1] > 0.75 or back is DARK)
@@ -501,6 +675,17 @@ def prepare(im) -> dict | None:
         back = tuple(float(v) * ALBEDO for v in _linear(bg))
         light = dark = False
     return {"px": px, "light": light, "dark": dark, "box": not clear, "back": [round(float(v), 4) for v in back]}
+
+
+def _shrunk(px, k: float):
+    import numpy as np
+    from PIL import Image
+
+    h, w = px.shape[:2]
+    size = max(4, round(w * k)), max(4, round(h * k))
+    # colour and cover apart: the colour already runs on under the clear part
+    rgb = np.asarray(Image.fromarray(px[..., :3].copy(), "RGB").resize(size, Image.LANCZOS))
+    return np.dstack([rgb, np.asarray(Image.fromarray(px[..., 3].copy(), "L").resize(size, Image.LANCZOS))])
 
 
 def pack(cells: list[dict]):
@@ -533,37 +718,71 @@ def pack(cells: list[dict]):
 FILES = ("logos.json", "logos.webp", "logos.ktx2")
 
 
-def write(web: Path, by: dict[str, list[dict]], store: Store) -> int:
+def _brand(ps: list[dict]) -> tuple[str | None, str]:
+    """The Wikidata id and the name most of a domain's places give."""
+    qids = Counter(q for q in (_qid(p["tags"]) for p in ps) if q).most_common(1)
+    names = Counter(p["brand"] for p in ps).most_common(1)
+    return (qids[0][0] if qids else None), (names[0][0] if names else "")
+
+
+def drawn(by: dict[str, list[dict]], cl: Client) -> dict[str, tuple]:
+    """domain -> (what is known of its logo, the picture ready for the sheet)."""
+    recs = {d: cl.pick(d, _brand(ps)[0]) for d, ps in by.items() if not cl.choices.off(d)}
+    # the same picture on two brands' sites is their host's, or their web designer's
+    seen: dict[str, set[str]] = {}
+    for d, r in recs.items():
+        if r and r["source"] == "website":
+            seen.setdefault(r["sha256"], set()).add("".join(_tokens(_brand(by[d])[1])))
+    out = {}
+    for d, rec in recs.items():
+        im = cl.choices.picture(d)
+        if im is not None:
+            rec = {"source": "hand"}
+        elif rec is None or (rec["source"] == "website" and len(seen[rec["sha256"]]) > 1):
+            continue
+        else:
+            root = cl.store.root if rec["source"] == "logo.dev" else cl.finder.shelves[rec["source"]].root
+            im = decode((root / rec["file"]).read_bytes())
+        # logo.dev's panels are drawn as they come; the rest may bring the paper they were printed on
+        c = prepare(im if rec["source"] == "logo.dev" else cut_out(im)) if im is not None else None
+        if c:
+            out[d] = (rec, c)
+    return out
+
+
+def write(web: Path, by: dict[str, list[dict]], cl: Client) -> int:
     """web/logos.{json,webp,ktx2} from the cache. Returns how many brands are on the sheet."""
     from PIL import Image
 
-    names, cells = [], []
-    for d in by:
-        rec = store.get(d)
-        if not rec or rec["status"] != "ok":
-            continue
-        im = decode((store.root / rec["file"]).read_bytes())
-        c = prepare(im) if im is not None else None
-        if c:
-            names.append(d)
-            cells.append(c)
+    got = drawn(by, cl)
+    names, recs, cells = list(got), [r for r, _ in got.values()], [c for _, c in got.values()]
     if not cells:
         for f in FILES:
             (web / f).unlink(missing_ok=True)
         return 0
-    sheet, at = pack(cells)
+    for tall in TALL:
+        if tall < CELL_H:
+            cells = [{**c, "px": _shrunk(c["px"], tall / CELL_H)} for _, c in got.values()]
+        sheet, at = pack(cells)
+        if all(at):
+            break
+    while not all(at):  # past a few hundred brands the rarest go back to lettering
+        cells = cells[: len(cells) * 9 // 10]
+        sheet, at = pack(cells)
     img = Image.fromarray(sheet, "RGBA")
     buf = io.BytesIO()
     img.save(buf, "WEBP", quality=92, method=6, exact=True)
     write_atomic(web / "logos.webp", buf.getvalue())
     squeezed = ktx2.encode_rgba(img, web / "logos.ktx2")
     logos, spots = [], []
-    for d, c, r in zip(names, cells, at):
+    for d, rec, c, r in zip(names, recs, cells, at):
         if not r:
             continue
         for p in by[d]:
             spots.append([*p["at"], p["name"], len(logos)])
-        logos.append({"id": d, "at": r, "box": c["box"], "light": c["light"], "dark": c["dark"], "back": c["back"]})
+        # where it came from goes with it: the credits and the editor say so
+        said = {k: rec[k] for k in ("page", "title", "licence", "licenceUrl", "author") if rec.get(k)}
+        logos.append({"id": d, "name": _brand(by[d])[1], "from": rec["source"], **said, "at": r, "box": c["box"], "light": c["light"], "dark": c["dark"], "back": c["back"]})
     doc = {"v": 1, "rev": hashlib.sha256(buf.getvalue()).hexdigest()[:10], "file": "logos.webp", "size": [sheet.shape[1], sheet.shape[0]], "logos": logos, "places": spots}
     if squeezed:
         doc["ktx2"] = "logos.ktx2"
@@ -575,11 +794,14 @@ def write(web: Path, by: dict[str, list[dict]], store: Store) -> int:
 # --- a run --------------------------------------------------------------------------------------------------
 
 
-def client(cache: Path, cap: int | None = None) -> Client:
+def client(cache: Path, cap: int | None = None, order: list[str] | None = None, sites: int | None = None) -> Client:
+    from . import sitelogos
+
     # a logo is one request, or two where only the square one exists
     most = new_logos_max()
     n = cap if cap is not None else int(os.environ.get("PIEDMONT_LOGO_MAX_REQUESTS") or (100 if most is None else max(100, 2 * most)))
-    return Client(Store(Path(cache) / "logos"), key(), max(0, n))
+    root, order = Path(cache) / "logos", sitelogos.sources() if order is None else order
+    return Client(Store(root), key() if "logo.dev" in order else None, max(0, n), finder=sitelogos.finder(root, order, sites), order=order, choices=Choices(Path(cache).parent / "logos"))
 
 
 def key() -> str | None:
@@ -613,34 +835,44 @@ def bake(site_dir: Path, web: Path, cl: Client, scope: str | None = None, only: 
     if not (site_dir / "osm.geojson").exists() or not (site_dir / "site.json").exists():
         print("  logos   no osm.geojson: skipped", flush=True)
         return 0
-    # with no key there is nothing to look a website up for, unless the cache already has it
-    by = survey(site_dir, cl.store, scope or scope_default(), online=bool(cl.key))
+    # with nobody to ask there is nothing to look a website up for, unless the cache already has it
+    free = bool(cl.finder and cl.finder.order and cl.finder.left > 0)
+    by = survey(site_dir, cl.store, scope or scope_default(), online=free or bool(cl.key))
     before = cl.made, cl.credits
     most, got = new_logos_max(), 0
-    for d in by:
-        if only is not None and d != only:
-            continue
+
+    def wanting() -> dict[str, tuple]:
+        return {d: b for d, b in ((d, _brand(ps)) for d, ps in by.items() if only in (None, d))
+                if not cl.choices.off(d) and d not in cl.choices.brands and cl.pick(d, b[0]) is None}
+
+    if free:
+        had = cl.finder.asked
+        try:
+            cl.finder.ask([{"domain": d, "qid": q, "brand": n} for d, (q, n) in wanting().items()], lambda qs: official_logos(cl.store, qs))
+        except Exception as exc:  # never a bake's trouble
+            print(f"  logos   the free sources stopped: {exc.__class__.__name__}", flush=True)
+        if cl.finder.asked > had:
+            print(f"  logos   looked for {cl.finder.asked - had} brands on Commons and their own websites, {len(wanting())} still without", flush=True)
+    for d in wanting() if "logo.dev" in cl.order else ():
         had = cl.store.get(d)
         if had is None and most is not None and got >= most:
             continue
         rec = cl.fetch(d)
         got += had is None and rec is not None and rec["status"] == "ok"
-    n = write(web, by, cl.store)
-    recs = [cl.store.get(d) for d in by]
-    print(f"  logos   {len(by)} brands: {n} with a logo, {sum(1 for r in recs if r and r['status'] == 'miss')} without, "
-          f"{sum(1 for r in recs if r is None)} not asked; {cl.made - before[0]} requests, {cl.credits - before[1]} credits"
-          f"{f' ({got} new, the most allowed a map)' if most is not None and got >= most else ''}{f', {cl.balance} left' if cl.balance else ''}{f' (stopped: {cl.stopped})' if cl.stopped else ''}", flush=True)
+    n = write(web, by, cl)
+    print(f"  logos   {len(by)} brands: {n} with a logo; logo.dev: {cl.made - before[0]} requests, {cl.credits - before[1]} credits"
+          f"{f' ({got} new, the most allowed a map)' if most is not None and got >= most else ''}{f', {cl.balance} left' if cl.balance else ''}{f' (stopped: {cl.stopped})' if cl.stopped and (cl.key or not free) else ''}", flush=True)
     return n
 
 
-def dry_run(dirs: list[Path], store: Store, scope: str) -> dict:
-    """What a run would ask for and cost, over these maps together. Asks logo.dev nothing."""
+def dry_run(dirs: list[Path], cl: Client, scope: str) -> dict:
+    """What a run would ask for and, were logo.dev to be asked for all of it, cost. Asks nobody for a logo."""
     every: dict[str, int] = {}
     for d in dirs:
         if not (d / "osm.geojson").exists():
             continue
-        by = survey(d, store, scope, online=True)
-        new = [k for k in by if store.get(k) is None]
+        by = survey(d, cl.store, scope, online=True)
+        new = [k for k in by if cl.pick(k, _brand(by[k])[0]) is None and k not in cl.choices.brands and not (cl.store.get(k) and cl.order == ["logo.dev"])]
         for k in new:
             every[k] = every.get(k, 0) + len(by[k])
         print(f"{d.name:24s} {len(by):4d} brands on {sum(map(len, by.values())):4d} signs, {len(new):4d} not in the cache: {_price(len(new))}")
