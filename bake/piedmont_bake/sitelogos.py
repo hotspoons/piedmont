@@ -50,6 +50,8 @@ _OTHER = re.compile(
     r"search|cart|account|menu|close|arrow|chevron|hamburger|equal-?housing|fdic|ncua|holiday|christmas|anniversary|years",
     re.I,
 )
+#: a Commons file whose own name says it is a photograph, a street sign or a mark of long ago
+_BYGONE = re.compile(r"[Pp]hoto|[Ss]tore ?front|\b[Ss]ign\b|[a-z]Sign(?![a-z])|\b(18|19)\d\d(?!\d)|\b([Oo]ld|[Ff]ormer|[Hh]istoric(al)?)\b")
 _BLANK = re.compile(r"no-?_?(image|logo|photo)|placeholder|default-?_?(image|logo)|blank\.", re.I)
 _HEAD = re.compile(r"(^|[\s_-])(header|masthead|navbar|topbar|top-bar|site-header|globalnav|nav)([\s_-]|$)", re.I)
 _FOOT = re.compile(r"footer", re.I)
@@ -412,6 +414,14 @@ def look(im) -> tuple[float, str]:
     return s, f"{w}x{h}"
 
 
+def _plain_edge(im) -> bool:
+    import numpy as np
+
+    from .logos import _ground
+
+    return _ground(np.asarray(im))[1] > 0.9
+
+
 # --- the two sources ---------------------------------------------------------------------------------------
 
 
@@ -451,8 +461,8 @@ def _plain(markup, most: int = 120) -> str:
 
 def from_commons(web: webfetch.Web, shelf: Source, qid: str, files: list[str]) -> dict | None:
     """The logo Wikidata names for a brand, as Commons draws it, with its licence and author. None: not now."""
-    why = "no logo on Wikidata"
-    for f in files[:2]:
+    why = "no logo on Wikidata" if not files else "only old marks and photographs on Wikidata"
+    for f in [f for f in files if not _BYGONE.search(f)][:2]:
         try:
             q = f"{COMMONS}?action=query&prop=imageinfo&iiprop=url%7Cextmetadata%7Csize%7Csha1&iiurlwidth=960&format=json&titles={quote('File:' + f, safe='')}"
             page = web.get(q, 1 << 20, "application/json", robots=False)
@@ -474,6 +484,8 @@ def from_commons(web: webfetch.Web, shelf: Source, qid: str, files: list[str]) -
             why = "not a usable picture"
             continue
         s, why = look(im)
+        if s > -100 and pic.body.startswith(b"\xff\xd8") and not _plain_edge(im):
+            s, why = -100, "a photograph"
         if s <= -100:
             continue
         m = info.get("extmetadata") or {}

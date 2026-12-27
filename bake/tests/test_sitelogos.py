@@ -422,3 +422,35 @@ def test_the_setting_for_the_order():
             if said is None:
                 S.os.environ.pop("PIEDMONT_LOGO_SOURCES", None)
             assert S.sources() == order
+
+
+def test_old_marks_and_photographs_on_commons_are_passed_over(tmp_path):
+    web = mock.Mock()
+    names = ["1984TacoSign.svg", "1960s Logo.svg", "Shop, photograph by somebody.jpg", "Old logo.png"]
+    r = S.from_commons(web, S.Source(tmp_path, "commons"), "Q1", names)
+    assert r["status"] == "miss" and not web.get.called
+    assert not any(S._BYGONE.search(f) for f in ("Chase logo 2007.svg", "Signet Logo.svg", "Goldman.svg", "Signs Now logo.svg", "Gucci logo.svg"))
+
+
+def test_clear_corners_do_not_leave_black_specks():
+    a = np.zeros((100, 300, 4), np.uint8)
+    a[...] = (255, 102, 0, 255)
+    a[30:70, 40:260] = (255, 255, 255, 255)
+    a[45:55, 60:240] = (255, 102, 0, 255)
+    for y, x in ((0, 0), (0, -4), (-4, 0), (-4, -4)):
+        a[y:y + 4 or None, x:x + 4 or None] = 0  # rounded off, and black under the clear part
+    c = L.prepare(L.cut_out(Image.fromarray(a, "RGBA")))
+    assert c["box"] and c["px"][0, 0, 0] > 240 and c["px"][-1, -1, 0] > 240
+    b = np.full((100, 300, 4), 255, np.uint8)
+    b[30:70, 40:260, :3] = (200, 0, 0)
+    b[45:55, 60:240, :3] = 255
+    b[:, 0] = 0  # a clear column at the side, as many exports leave
+    assert not L.prepare(L.cut_out(Image.fromarray(b, "RGBA")))["box"], "the white still goes"
+
+
+def test_the_board_suits_the_letters_and_not_only_the_heavy_emblem():
+    a = np.zeros((100, 400, 4), np.uint8)
+    a[:, 160:240] = (0, 0, 0, 255)  # a heavy black block
+    a[45:55, 0:150] = a[45:55, 250:400] = (255, 255, 255, 255)  # thin white words on both sides
+    c = L.prepare(Image.fromarray(a, "RGBA"))
+    assert c["dark"] and c["back"][0] < 0.1

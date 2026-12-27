@@ -515,6 +515,35 @@ def _linear(c):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
+def _ground(a):
+    """The colour round the edge of a picture that fills its frame, and how much of the edge is that colour."""
+    import numpy as np
+
+    edge = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]).astype(int)
+    solid = edge[edge[:, 3] >= 250][:, :3]
+    bg = np.median(solid if len(solid) else edge[:, :3], axis=0)
+    return bg, float((np.abs(solid - bg).max(axis=1) < 14).mean()) if len(solid) else 0.0
+
+
+def _filled(im):
+    """
+    A picture that fills its frame, but for rounded corners or a faint line at its side, with those
+    filled in its own colour: what a file keeps under a clear pixel is most often black. One that is
+    really cut out comes back as it was.
+    """
+    import numpy as np
+    from PIL import Image
+
+    a = np.asarray(im.convert("RGBA"))
+    share = (a[..., 3] < 250).mean()
+    if not 0 < share <= 0.02:
+        return im
+    k = a[..., 3:].astype(float) / 255
+    out = np.full_like(a, 255)
+    out[..., :3] = (a[..., :3] * k + _ground(a)[0] * (1 - k)).round()
+    return Image.fromarray(out, "RGBA")
+
+
 def cut_out(im):
     """
     Take away a plain white, pale grey or black background; anything else comes back as it was.
@@ -528,6 +557,7 @@ def cut_out(im):
     from PIL import Image
     from scipy import ndimage
 
+    im = _filled(im)
     a = np.asarray(im.convert("RGBA"))
     if min(a.shape[:2]) < 8 or (a[..., 3] < 250).mean() > 0.02:
         return im
@@ -598,14 +628,14 @@ def prepare(im) -> dict | None:
     from PIL import Image
     from scipy import ndimage
 
+    im = _filled(im)
     a = np.asarray(im)
     clear = float((a[..., 3] < 250).mean()) > 0.02
     if clear:
         ink = a[..., 3] > 24
     else:
-        edge = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])[:, :3].astype(int)
-        bg = np.median(edge, axis=0)
-        flat = (np.abs(edge - bg).max(axis=1) < 14).mean() > 0.9
+        bg, even = _ground(a)
+        flat = even > 0.9
         ink = np.abs(a[..., :3].astype(int) - bg).max(axis=2) > 20 if flat else np.ones(a.shape[:2], bool)
     ys, xs = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
     if not len(ys) or ink.mean() < 0.002:
@@ -630,8 +660,13 @@ def prepare(im) -> dict | None:
             solid = px[..., 3] == px[..., 3].max()
         i = ndimage.distance_transform_edt(~solid, return_distances=False, return_indices=True)
         px[..., :3] = np.where(solid[..., None], px[..., :3], px[..., :3][tuple(i)])
-        lum = _linear(seen) @ np.array([0.2126, 0.7152, 0.0722]) * ALBEDO
-        reads = [float((((np.maximum(lum, b) + 0.05) / (np.minimum(lum, b) + 0.05)) > 1.8).mean()) for b in (LIGHT[1], DARK[1])]
+        # counted along the width, so that thin letters weigh as much as the heavy emblem beside them
+        lum = _linear(a[..., :3]) @ np.array([0.2126, 0.7152, 0.0722]) * ALBEDO
+        there = ink.sum(axis=0)
+        reads = []
+        for b in (LIGHT[1], DARK[1]):
+            clearly = ((np.maximum(lum, b) + 0.05) / (np.minimum(lum, b) + 0.05) > 1.8) & ink
+            reads.append(float((clearly.sum(axis=0)[there > 0] / there[there > 0]).mean()))
         back = LIGHT if reads[0] >= reads[1] - 0.1 else DARK
         # `back` always counts as readable: it is the better of the two
         light, dark = bool(reads[0] > 0.75 or back is LIGHT), bool(reads[1] > 0.75 or back is DARK)
