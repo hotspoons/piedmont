@@ -66,6 +66,11 @@ subdivision closes into a zone, a rural road falls out. OSM wins where it has an
 | `world/overpass.ts` | grade separation: which carriageway the ground follows, and the deck colliders for the others |
 | `game/traffic/signals-ecs.ts` | the signal controllers as entities the traffic reads: a fixed cycle by default; actuated and coordinated timing is the opt-in vocabulary |
 
+**Bridges.** `bake/piedmont_bake/bridges.py` puts up every road the map tags `bridge`: the tag says where, the
+lidar's surface how high. A reading counts only if a road could have got there from both ends; where nothing
+was measured the deck runs evenly across. It runs at export, so an existing bake needs `export` and no lidar. Each is recorded in the
+road's `structures`, and the viewer builds the slab, the parapets and the piers (`world/bridgework.ts`) from that.
+
 The road-band frame (along-track metre `s`, signed lateral offset, positive to the left of travel)
 is how anything attached to a road is stored, so a re-bake that moves the centreline sideways keeps a
 bridge over the road. `apps/game/src/editor/author/roadband.ts` holds the conversions.

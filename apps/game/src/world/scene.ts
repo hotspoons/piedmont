@@ -45,6 +45,7 @@ import { blendRows, comparePrecedence, gradeRules, LEVEL_LO, MEET_REACH_M, prece
 import { chunkStations } from './branchchunks'
 import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
+import { piersOf } from './bridgework'
 import { Budget, sliceWatch, paced } from './budget'
 import { CELL_M, ROUND, StationGrid } from './stationgrid'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
@@ -3080,7 +3081,11 @@ if (uLodOn > 0.5) {
       // footprint, so a lone slab would stand with clear air either side of it and Rich read the
       // result as "a second bridge with a different lane of traffic inside the first" (2026-10-06).
       // Gather first, smooth the run, then build — so a deck is one continuous piece or nothing.
-      type Seg = { dx: number; dz: number; seg: number; l: number; w: number; cx: number; cy: number; cz: number; sx: number; sz: number; ry: number; ok: boolean }
+      // The bake knows which stretches are bridges, from the map and the survey (`structures`, bridges.py). Over a river or a
+      // valley there is no other road to tell by, and those are decks as much as the rest.
+      const known = (branchRaw[i].br.structures ?? []).filter((q) => q.kind === 'bridge')
+      const baked = (s: number) => known.some((q) => s >= q.s_start - 3 && s <= q.s_end + 3)
+      type Seg = { dx: number; dz: number; seg: number; l: number; w: number; cx: number; cy: number; cz: number; sx: number; sz: number; ry: number; s: number; over: boolean; ok: boolean }
       const segs: Seg[] = []
       for (let k = 0; k + 1 < list.length; k++) {
         const A = list[k], B = list[k + 1]
@@ -3100,10 +3105,11 @@ if (uLodOn > 0.5) {
         const side = dir.clone().cross(up)
         const off = (A.off + B.off) / 2
         const cx = (A.x + B.x) / 2 + side.x * off, cy = (A.y + B.y) / 2, cz = (A.z + B.z) / 2 + side.z * off
+        const status = deckStatus(cx, cy, cz, w, half, dx / seg, dz / seg, seg / 2)
         segs.push({
           dx, dz, seg, l, w, cx, cy, cz,
           sx: side.x, sz: side.z, ry: bridgeYaw(dir),
-          ok: deckStatus(cx, cy, cz, w, half, dx / seg, dz / seg, seg / 2) === 1,
+          s: A.s, over: status === 1, ok: status === 1 || (status === 0 && baked(A.s)),
         })
       }
       // A slab earns its keep only as part of a run: drop any segment whose neighbours do not span.
@@ -3120,6 +3126,9 @@ if (uLodOn > 0.5) {
           place(new THREE.BoxGeometry(0.4, 1.0, l), cx + sx * sgn * w, cy + 0.5, cz + sz * sgn * w, ry)
           place(new THREE.BoxGeometry(0.8, 1.6, l), cx + sx * sgn * (w - 0.3), cy - 0.9, cz + sz * sgn * (w - 0.3), ry)
         }
+      }
+      for (const p of piersOf(segs.filter((s) => s?.ok).map((s) => ({ ...s, dx: s.dx / s.seg, dz: s.dz / s.seg })), (x, z) => bareAt(x, -z))) {
+        place(new THREE.BoxGeometry(p.wide, p.top - p.foot, p.thick), p.x, (p.top + p.foot) / 2, p.z, bridgeYaw(new THREE.Vector3(p.dx, 0, p.dz)))
       }
       if (!parts.length) return
       // ONE MESH. A long elevated run emits thousands of boxes; as separate meshes that is thousands

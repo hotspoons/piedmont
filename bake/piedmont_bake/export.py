@@ -2132,7 +2132,11 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     s_dense = np.arange(0.0, smooth_line.length, step).tolist() + [smooth_line.length]
     pts = np.array([smooth_line.interpolate(v).coords[0] for v in s_dense])
     if prof:
-        zs = np.interp(track.to_raw(s_dense), np.array(prof["s"]), np.array(prof["road_z"]))
+        from .bridges import of_site
+
+        # the survey's decks are in the profile already; the ones only the map knows are put up here
+        on_deck, _ = of_site(site_dir, frame).lift(line, prof["s"], np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float))
+        zs = np.interp(track.to_raw(s_dense), np.array(prof["s"]), on_deck)
         zs = lift_to_dem(zs, pts, site_dir / "dem_1m.tif")
     else:
         # No lidar here (the 2008 Oregon delivery has no CRS, the California coast has no EPT):
