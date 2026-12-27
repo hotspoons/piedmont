@@ -511,3 +511,25 @@ describe('porch lamps', () => {
     }
   })
 })
+
+describe('the solid parts', () => {
+  it('can be seen from outside on every side they have, from above too', () => {
+    const build = { pos: [] as number[], col: [], pal: [], lay: [], idx: [] as number[], pane: [] as number[], paneSize: [] }
+    for (let i = 0; i < 12; i += 1) for (const s of planDressing(house({ ring: box(12, 8, i * 30, 0) }), KIT, { street: [i * 30, -20] })) {
+      if (!['porch-step-concrete', 'ac-condenser-unit', 'chimney-brick-residential', 'porch-roof'].includes(s.part)) continue
+      const from = build.pos.length / 3, tri = build.idx.length
+      drawSite(build, s, () => 0)
+      const P = (v: number) => build.pos.slice(v * 3, v * 3 + 3), n = build.pos.length / 3 - from
+      const mid = [0, 1, 2].map((k) => { const l = Array.from({ length: n }, (_, v) => P(from + v)[k]); return (Math.min(...l) + Math.max(...l)) / 2 })
+      let top = 0
+      for (let t = tri; t < build.idx.length; t += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => P(build.idx[t + k])), u = b.map((v, k) => v - a[k]), w = c.map((v, k) => v - a[k])
+        const f = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+        expect(f[0] * (a[0] - mid[0]) + f[1] * (a[1] - mid[1]) + f[2] * (a[2] - mid[2])).toBeGreaterThan(0)
+        if (f[1] > 0.7 * Math.hypot(...f)) top++
+      }
+      expect(top).toBe(2)
+    }
+    expect(build.idx.length).toBeGreaterThan(0)
+  })
+})

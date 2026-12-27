@@ -145,7 +145,7 @@ function pushBoxSite(b: DressBuild, cx: number, cy: number, yaw: number, w: numb
     [at(-h, d1, z0), at(h, d1, z0), at(h, d1, z1), at(-h, d1, z1)], // front
     [at(h, d1, z0), at(h, d0, z0), at(h, d0, z1), at(h, d1, z1)], // one end
     [at(-h, d0, z0), at(-h, d1, z0), at(-h, d1, z1), at(-h, d0, z1)], // the other
-    [at(-h, d0, z1), at(h, d0, z1), at(h, d1, z1), at(-h, d1, z1)], // top
+    [at(-h, d1, z1), at(h, d1, z1), at(h, d0, z1), at(-h, d0, z1)], // top
   ]
   if (!flush) c.push([at(h, d0, z0), at(-h, d0, z0), at(-h, d0, z1), at(h, d0, z1)]) // back
   if (under) c.push([at(-h, d0, z0), at(h, d0, z0), at(h, d1, z0), at(-h, d1, z0)]) // a porch roof is seen from below
@@ -222,7 +222,8 @@ export function drawSite(b: DressBuild, s: DressingSite, ground: Ground): void {
       const g = ground(x, y)
       return [x, y, (g === null ? s.at[2] : Math.max(g, s.at[2] - 0.6)) + 0.03]
     }
-    pushQuad(b, [corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)], d.colour)
+    // (sampled in `slabCorners`' order, drawn the other way round: it faces up)
+    pushQuad(b, [corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)].reverse(), d.colour)
     return
   }
   if (d.kind === 'panel' || d.kind === 'strip') {
