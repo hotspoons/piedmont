@@ -18,52 +18,120 @@ body.game-mode .perf-hud { top: var(--s4); }
 
 /* while the menu is up the world is a backdrop: nothing else is on it */
 body.paused #minimap, body.paused .drivepad, body.paused .movepad, body.paused .radpad,
-body.paused .gamehud, body.paused .menubtn, body.paused .waypoint { opacity: 0; pointer-events: none; }
+body.paused .gamehud, body.paused .menubtn { opacity: 0; pointer-events: none; }
+body.paused .gh-strip { pointer-events: none; }
+/* the opened map holds the game still as well, and has the screen to itself */
+body.map-open .gamehud, body.map-open .topbar, body.map-open .modename, body.map-open .rideprompt, body.map-open .drivepad, body.map-open .movepad, body.map-open .radpad, body.map-open .reticle, body.map-open .avatar-beacon { display: none; }
 
 /* ---- the menu button ------------------------------------------------------------------------- */
 
+/* the map's own ground and corner, at the other end of the screen: and gone while the player's hands are on
+   the pad or the keys, which have their own way into the menu */
 .menubtn {
   position: fixed; z-index: var(--z-hud);
-  top: calc(var(--s4) + env(safe-area-inset-top)); left: calc(var(--s4) + env(safe-area-inset-left));
+  top: calc(var(--s4) + env(safe-area-inset-top)); left: calc(var(--s5) + env(safe-area-inset-left));
   display: none; place-items: center;
-  width: 36px; height: 36px; padding: 0;
-  color: var(--hud-ink); background: var(--hud-bg);
-  border: 1px solid var(--hud-line); border-radius: var(--r2);
-  cursor: pointer; opacity: 0.55;
-  transition: opacity var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+  width: 38px; height: 34px; padding: 0;
+  color: var(--hud-ink); background: var(--map-ground);
+  border: 0; border-radius: var(--r2); box-shadow: var(--hud-frame);
+  cursor: pointer;
+  transition: opacity var(--dur-2) var(--ease), background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.menubtn:hover, .menubtn:focus-visible { opacity: 1; background: var(--hud-hover); }
+.menubtn svg { display: block; }
+.menubtn:hover, .menubtn:focus-visible { color: var(--accent-ink); background: var(--accent); }
 body.game-mode .menubtn { display: grid; }
-body.chrome-off .menubtn, body.finished .menubtn { display: none; }
-@media (pointer: coarse) { .menubtn { width: 44px; height: 44px; opacity: 0.85; } }
+body.hands-on .menubtn { opacity: 0; pointer-events: none; }
+body.chrome-off .menubtn, body.finished .menubtn, body.map-open .menubtn { display: none; }
+@media (pointer: coarse) { .menubtn { width: 46px; height: 42px; } }
 
 /* ---- the HUD ------------------------------------------------------------------------------- */
 
-.gamehud {
-  position: fixed; left: calc(var(--s5) + env(safe-area-inset-left)); bottom: 38px; z-index: var(--z-panel);
-  display: grid; gap: var(--s3); justify-items: start;
-  max-width: min(400px, 70vw);
-  pointer-events: none;
-  color: var(--hud-ink);
-  text-shadow: var(--hud-shadow);
-  transition: opacity var(--dur-2) var(--ease);
-}
-.gamehud[hidden], .gamehud [hidden] { display: none; }
+.gamehud { position: fixed; inset: 0; z-index: var(--z-panel); pointer-events: none; color: var(--hud-ink); font-variant-numeric: tabular-nums; transition: opacity var(--dur-2) var(--ease); }
+/* where a program has taken the map away the rest stands on the same line */
+body.no-map .gamehud { --map-h: 0px; }
 
-/* the player's health, where there is any fighting */
-.gh-health { width: 210px; height: 6px; max-width: 100%; border-radius: var(--r-full); background: var(--hud-track); box-shadow: 0 0 0 1px var(--hud-line); overflow: hidden; }
-.gh-health-fill { height: 100%; width: 100%; background: var(--ok); transition: width 160ms ease-out, background 160ms; }
-.gh-health-fill.low { background: var(--danger); }
-.gh-powers { display: grid; gap: 5px; justify-items: start; margin-top: 5px; }
-.gh-powers[hidden], .gh-breath[hidden] { display: none; }
-.gh-breath .gh-health-fill { background: #7fb8ff; }
-.gh-spells { display: flex; flex-wrap: wrap; gap: 4px; max-width: 300px; }
-.gh-spell { position: relative; overflow: hidden; padding: 2px 8px; border-radius: 4px; font-size: var(--text-xs); background: rgb(0 0 0 / 50%); color: var(--ink-2); }
-.gh-spell.sel { color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 70%); }
-.gh-spell.dear { opacity: 0.45; }
-.gh-spell i { position: absolute; inset: auto auto 0 0; width: 0; height: 2px; background: #ffd27a; }
-.gh-weapon { font-size: var(--text-sm); }
-.gh-weapon:empty { display: none; }
+/* the job in hand: a strip on top of the map, of the map's own ground, that opens upwards */
+.gh-job {
+  position: absolute; left: var(--map-x); bottom: calc(var(--map-y) + var(--map-h) + 6px); width: max(var(--map-w), 250px);
+  background: var(--map-ground); border-radius: var(--r2); box-shadow: var(--hud-frame); overflow: hidden;
+}
+.gh-strip {
+  display: flex; align-items: center; gap: var(--s2); width: 100%; height: 32px; padding: 0 var(--s3) 0 10px;
+  font: 500 var(--text-md)/1 var(--font-body); text-align: left; color: var(--hud-ink); background: none; border: 0;
+  pointer-events: auto; cursor: pointer;
+}
+.gh-strip svg { flex: none; width: 15px; height: 15px; fill: var(--accent); }
+.gh-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.5; }
+.gh-title.win { color: var(--ok); }
+.gh-title.lose, .gh-title.abandoned { color: var(--danger); }
+.gh-far { flex: none; color: var(--hud-ink-2); }
+.gh-far:empty { display: none; }
+.gh-more { display: grid; gap: 5px; max-height: 46vh; overflow: hidden; padding: var(--s3) var(--s3) var(--s2); font-size: var(--text-md); line-height: 1.4; color: var(--ink-2); }
+.gh-job.open .gh-strip { border-top: 1px solid var(--hud-line); }
+.gh-goal { color: var(--ink-1); }
+.gh-outcome { font-size: var(--text-lg); font-weight: var(--weight-bold); color: var(--ink-1); }
+.gh-outcome.win { color: var(--ok); }
+.gh-outcome.lose, .gh-outcome.abandoned { color: var(--danger); }
+.gh-score { color: var(--warn); }
+/* a row each; the chosen one is marked, the done ones struck */
+.gh-item { position: relative; display: flex; align-items: baseline; gap: var(--s3); padding-left: 15px; }
+.gh-item::before { content: ''; position: absolute; left: 1px; top: 6px; width: 7px; height: 7px; transform: rotate(45deg); box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.gh-item-title { flex: 1; }
+.gh-item-detail { color: var(--ink-3); text-align: right; max-width: 55%; }
+.gh-item.sel { color: var(--ink-1); font-weight: var(--weight-medium); }
+.gh-item.sel::before { background: var(--accent); box-shadow: none; }
+.gh-item.done { color: var(--ink-3); text-decoration: line-through; }
+.gh-item.done::before { background: var(--ok); box-shadow: none; }
+.gh-note { color: var(--ink-3); }
+.gh-note.ok { color: var(--ok); }
+.gh-note.warn { color: var(--warn); }
+
+/* health and breath: the map's lower edge */
+.gh-bars { position: absolute; left: calc(var(--map-x) + 6px); bottom: calc(var(--map-y) + 5px); width: calc(var(--map-w) - 12px); display: flex; gap: 4px; }
+.gh-bar { flex: 1; height: 5px; border-radius: 2px; background: rgb(0 0 0 / 62%); box-shadow: 0 0 0 1px rgb(0 0 0 / 55%); overflow: hidden; }
+.gh-bar.health { flex-grow: 2; }
+.gh-bar i { display: block; height: 100%; background: var(--ok); transform-origin: left; transition: transform 160ms ease-out; }
+.gh-bar.breath i { background: #8fc7f2; }
+.gh-bar.health.low i { background: var(--danger); }
+.gh-bar.health.low { animation: gh-low 900ms ease-in-out infinite; }
+@keyframes gh-low { 50% { box-shadow: 0 0 0 2px var(--danger); } }
+
+/* how fast, in what: beside the map, on its lower edge */
+.gh-read {
+  position: absolute; left: calc(var(--map-x) + var(--map-w) + 14px); bottom: calc(var(--map-y) - 3px);
+  display: grid; justify-items: start; gap: 2px; text-shadow: var(--hud-shadow); white-space: nowrap;
+}
+body.no-map .gh-read { left: var(--map-x); bottom: calc(var(--map-y) + 44px); }
+body.no-map .gh-job[hidden] ~ .gh-read { bottom: var(--map-y); }
+.gh-where { font-size: var(--text-md); font-weight: var(--weight-medium); white-space: pre; animation: gh-in 240ms var(--ease); }
+@keyframes gh-in { from { opacity: 0; } }
+.gh-tags { display: flex; gap: var(--s2); font-size: var(--text-sm); color: var(--warn); }
+.gh-tags:empty { display: none; }
+.gh-tag::first-letter { text-transform: uppercase; }
+.gh-pic svg { display: block; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 80%)); opacity: 0.9; }
+.gh-speed { display: flex; align-items: baseline; gap: 5px; }
+.gh-speed-num { min-width: 1.1ch; font-size: var(--text-hud); font-weight: var(--weight-bold); line-height: 0.95; letter-spacing: -0.03em; }
+.gh-speed-unit { font-size: var(--text-sm); color: var(--hud-ink-2); }
+.gh-gear { margin-left: 3px; font-size: var(--text-sm); font-weight: var(--weight-bold); }
+.gh-gear.hot { color: var(--danger); }
+
+/* the spell and the weapon in hand */
+.gh-hand { position: absolute; right: calc(var(--s5) + env(safe-area-inset-right)); bottom: var(--map-y); display: grid; justify-items: end; gap: var(--s3); text-shadow: var(--hud-shadow); }
+.gh-hand svg { display: block; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 85%)); }
+.gh-name { font-size: var(--text-sm); font-weight: var(--weight-medium); opacity: 0; transition: opacity var(--dur-3) var(--ease); }
+.gh-hand.live .gh-spell.sel .gh-name, .gh-hand.live .gh-weapon .gh-name { opacity: 1; }
+.gh-spells { display: flex; align-items: flex-end; gap: 6px; }
+.gh-spell { position: relative; display: none; place-items: center; width: 38px; height: 38px; border-radius: var(--r2); color: var(--hud-ink); background: var(--map-ground); box-shadow: var(--hud-frame); }
+.gh-spell.sel, .gh-hand.live .gh-spell { display: grid; }
+.gh-hand.live .gh-spell.sel { color: var(--accent-ink); background: var(--accent); }
+.gh-hand.live .gh-spell.sel svg { filter: none; }
+.gh-spell.dear svg { opacity: 0.4; }
+.gh-spell i { position: absolute; inset: 0; border-radius: inherit; background: rgb(8 10 12 / 62%); transform: scaleY(0); transform-origin: bottom; }
+.gh-spell .gh-name { position: absolute; right: 0; bottom: calc(100% + 4px); white-space: nowrap; color: var(--hud-ink); }
+.gh-weapon { display: flex; align-items: center; gap: var(--s2); }
+.gh-rounds { font-size: var(--text-lg); font-weight: var(--weight-bold); }
+.gh-rounds:empty { display: none; }
+
 .reticle { position: fixed; left: 50%; top: 50%; width: 7px; height: 7px; margin: -4px; border-radius: 50%; border: 1.5px solid rgb(255 255 255 / 85%); box-shadow: 0 0 2px rgb(0 0 0 / 80%); pointer-events: none; z-index: 2; }
 .reticle[hidden] { display: none; }
 
@@ -77,90 +145,26 @@ body.chrome-off .menubtn, body.finished .menubtn { display: none; }
 .npc-say b { display: block; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--hud-ink-2); }
 .hurt-glow { position: fixed; inset: 0; opacity: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse at center, transparent 45%, rgb(120 20 10 / 70%)); }
 
-/* the waypoint arrow docks in the widget: no longer fixed to the corner on its own */
-.gamehud .gh-waypoint .waypoint { position: static; }
-.gh-waypoint:not(:has(.waypoint:not([hidden]))) { display: none; }
-
-/* the objective: the outcome, the goal, the race line, the score, the last few messages */
-.gh-objective {
-  display: grid; gap: var(--s1);
-  padding: var(--s3) var(--s4);
-  background: var(--hud-bg); border: 1px solid var(--hud-line); border-radius: var(--r3);
-  max-width: 100%; text-shadow: none;
-}
-.gh-outcome { font-size: var(--text-xl); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
-.gh-outcome.win { color: var(--ok); }
-.gh-outcome.lose, .gh-outcome.abandoned { color: var(--danger); }
-.gh-goal { font-size: 14px; font-weight: var(--weight-medium); line-height: 1.4; }
-.gh-outcome:empty, .gh-goal:empty, .gh-race:empty, .gh-score:empty, .gh-notes:empty { display: none; }
-.gh-race { font-size: var(--text-md); color: var(--ink-2); }
-.gh-score { font-size: var(--text-md); color: var(--warn); }
-/* a row each; the selected one carries the arrow, the done ones are struck */
-.gh-list { display: grid; gap: 2px; margin: var(--s1) 0 0; }
-.gh-item { display: grid; padding: 2px 0 2px var(--s4); position: relative; font-size: var(--text-md); color: var(--ink-2); line-height: 1.35; }
-.gh-item::before { content: ''; position: absolute; left: 2px; top: 8px; width: 6px; height: 6px; border-radius: var(--r-full); box-shadow: inset 0 0 0 1px var(--ink-3); }
-.gh-item.sel { color: var(--ink-1); }
-.gh-item.sel::before { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
-.gh-item.done { color: var(--ink-3); }
-.gh-item.done::before { background: var(--ok); box-shadow: none; }
-.gh-item.done .gh-item-title { text-decoration: line-through; }
-.gh-item-detail { font-size: var(--text-sm); color: var(--ink-3); }
-/* a long list says more only about the one that is picked */
-.gh-item:nth-last-child(n + 4) ~ .gh-item:not(.sel) .gh-item-detail,
-.gh-item:not(.sel):nth-last-child(n + 4) .gh-item-detail { display: none; }
-.gh-notes { display: grid; gap: 1px; }
-.gh-note { font-size: var(--text-md); color: var(--ink-2); line-height: 1.4; transition: opacity 600ms ease; }
-.gh-note.ok { color: var(--ok); }
-.gh-note.warn { color: var(--warn); }
-.gh-note.fade { opacity: 0; }
-
-/* the readout */
-.gh-telemetry { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: end; gap: 0 var(--s3); font-variant-numeric: tabular-nums; }
-.gh-craft { grid-column: 1 / -1; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--hud-ink-2); }
-.gh-speed { display: flex; align-items: baseline; gap: 5px; }
-.gh-speed-num { font-family: var(--font-body); font-size: var(--text-hud); font-weight: var(--weight-bold); line-height: 1; letter-spacing: -0.035em; }
-.gh-speed-unit { font-size: var(--text-sm); color: var(--hud-ink-2); }
-.gh-gear { padding-bottom: 5px; }
-.gh-gear-num {
-  display: grid; place-items: center; width: 24px; height: 24px;
-  font-size: var(--text-lg); font-weight: var(--weight-bold); line-height: 1;
-  border-radius: var(--r1); background: var(--hud-bg); box-shadow: inset 0 0 0 1px var(--hud-line); text-shadow: none;
-}
-.gh-rev { grid-column: 1 / -1; width: 148px; height: 3px; margin: var(--s1) 0 var(--s2); border-radius: var(--r-full); background: var(--hud-track); overflow: hidden; }
-.gh-rev-fill { height: 100%; width: 100%; background: var(--hud-ink); transform: scaleX(0); transform-origin: left; transition: background var(--dur-1); }
-.gh-rev-fill.hot { background: var(--danger); }
-.gh-where { grid-column: 1 / -1; display: flex; align-items: baseline; font-size: var(--text-md); color: var(--hud-ink-2); white-space: nowrap; }
-.gh-where > :not(:empty, [hidden]) ~ :not(:empty, [hidden])::before { content: ''; display: inline-block; width: 3px; height: 3px; margin: 0 var(--s2); border-radius: var(--r-full); background: currentColor; vertical-align: middle; opacity: 0.7; }
-.gh-heading { display: flex; align-items: baseline; gap: 5px; }
-.gh-heading-pt { font-weight: var(--weight-bold); color: var(--hud-ink); }
-.gamehud .mono { font-family: var(--font-body); font-variant-numeric: tabular-nums; }
-.gh-road { font-weight: var(--weight-medium); color: var(--hud-ink); overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
-.gh-road:empty, .gh-elev:empty, .gh-tags:empty { display: none; }
-.gh-tags { grid-column: 1 / -1; display: flex; gap: var(--s1); flex-wrap: wrap; margin-top: var(--s1); }
-.gh-tag { font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--r-full); background: var(--hud-bg); box-shadow: inset 0 0 0 1px var(--hud-line); text-shadow: none; }
-.gh-tag::first-letter { text-transform: uppercase; }
-
-/* a small screen: the bottom belongs to the pads and the map is at the top right (app.css), so the
-   widget goes up between the menu button and the map */
+/* a small screen: the bottom belongs to the pads, so the map is at the top right (app.css) and the job in hand
+   between it and the menu button */
 @media (max-width: 700px), (max-height: 480px), (pointer: coarse) and (max-width: 950px) {
-  .gamehud { top: calc(var(--s4) + env(safe-area-inset-top)); bottom: auto !important; left: calc(72px + env(safe-area-inset-left)); max-width: calc(100vw - 72px - 130px - 2 * var(--s4)); gap: var(--s2); }
-  .gamehud .gh-telemetry { order: -1; }
-  .gh-speed-num { font-size: 32px; }
-  .gh-rev { width: 100%; max-width: 148px; }
-  .gh-where { flex-wrap: wrap; }
-  .gh-objective { padding: var(--s2) var(--s3); }
-  /* what is done is not worth the room here, and the arrow is already pointing at the chosen one */
-  .gh-item.done, .gamehud:has(.gh-item.sel) .waypoint-msg { display: none; }
+  .gh-job { left: calc(var(--s4) + 56px + env(safe-area-inset-left)); right: calc(var(--map-w) + var(--s4) + var(--s3) + env(safe-area-inset-right)); top: calc(var(--s3) + env(safe-area-inset-top)); bottom: auto; width: auto; max-width: 340px; display: flex; flex-direction: column-reverse; }
+  .gh-job[hidden] { display: none; }
+  .gh-job.open .gh-strip { border-top: 0; border-bottom: 1px solid var(--hud-line); }
+  .gh-bars { left: auto; right: calc(var(--s4) + 5px + env(safe-area-inset-right)); top: calc(var(--s3) + var(--map-h) - 10px + env(safe-area-inset-top)); bottom: auto; width: calc(var(--map-w) - 10px); }
+  .gh-read, body.no-map .gh-read { left: auto; right: calc(var(--s4) + env(safe-area-inset-right)); top: calc(var(--s3) + var(--map-h) + 8px + env(safe-area-inset-top)); bottom: auto !important; justify-items: end; }
+  .gh-speed-num { font-size: 26px; }
+  .gh-pic { display: none; }
+  .gh-hand { top: calc(var(--map-h) + 88px + env(safe-area-inset-top)); bottom: auto; right: calc(var(--s4) + env(safe-area-inset-right)); }
 }
-/* a phone on its side has width and no height: the objective stands beside the readout */
-@media (max-height: 480px) and (min-width: 600px) {
-  .gamehud { grid-template-columns: auto minmax(0, 320px); gap: var(--s2) var(--s5); align-items: start; }
-  .gh-telemetry { grid-area: 1 / 1; }
-  .gh-waypoint { grid-area: 2 / 1; }
-  .gh-objective { grid-area: 1 / 2 / span 2; }
+/* a big desktop screen is looked at from further away; the map grows by itself (gamemap.ts) */
+@media (min-height: 1300px) and (min-width: 1800px) {
+  .menubtn, .gh-read, .gh-hand { zoom: 1.3; }
+  .gh-read { left: calc((var(--map-x) + var(--map-w)) / 1.3 + 14px); bottom: calc(var(--map-y) / 1.3 - 3px); }
+  .gh-strip { height: 40px; font-size: 16px; }
+  .gh-more { font-size: 16px; }
+  .menu-box { zoom: 1.25; }
 }
-/* a big desktop screen is looked at from further away */
-@media (min-height: 1300px) and (min-width: 1800px) { .gamehud, .menubtn { zoom: 1.3; } .menu-box { zoom: 1.25; } }
 
 /* ---- the Escape menu (menuview.ts) ----------------------------------------------------------- */
 
@@ -223,7 +227,7 @@ body.chrome-off .menubtn, body.finished .menubtn { display: none; }
 .menu .menu-row.heading:not(:first-child) { margin-top: var(--s3); }
 .menu-row .label { flex: 1; min-width: 0; }
 .menu-row .hint { display: block; max-width: 48ch; font-size: var(--text-sm); line-height: 1.45; color: var(--ink-3); }
-.menu .menu-row.selected { background: rgb(255 255 255 / 9%); box-shadow: inset 0 0 0 1px var(--accent); }
+.menu .menu-row.selected { background: rgb(255 255 255 / 11%); box-shadow: inset 3px 0 0 var(--accent); }
 .menu .menu-row.selected .hint { color: var(--ink-2); }
 .menu-row.danger .label { color: var(--danger); }
 .menu-row > .icon { color: var(--ink-3); }
@@ -279,7 +283,7 @@ body.chrome-off .menubtn, body.finished .menubtn { display: none; }
  * overlay itself is clear: only the panel has a surface. Everything the game draws over the world
  * goes while it is up — the HUD, the map, the arrow, the pads, the developer's bar.
  */
-body.finished .gamehud, body.finished #minimap, body.finished .waypoint, body.finished .topbar,
+body.finished .gamehud, body.finished #minimap, body.finished .topbar,
 body.finished .drivepad, body.finished .movepad, body.finished .radpad { display: none; }
 
 .finish {
@@ -371,6 +375,7 @@ body.finished .drivepad, body.finished .movepad, body.finished .radpad { display
   opacity: 0; transition: opacity 320ms ease;
 }
 .modename.on { opacity: 1; transition-duration: 90ms; }
+.modename-pic svg { display: block; filter: drop-shadow(0 1px 3px rgb(0 0 0 / 80%)); }
 .modename-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; gap: var(--s4); }
 .modename-name { font: 600 var(--text-2xl) var(--font-body); letter-spacing: -0.02em; }
 .modename-side { font-size: var(--text-sm); opacity: 0.6; }

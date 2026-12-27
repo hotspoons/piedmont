@@ -10,10 +10,12 @@
 // the worker's (mapcore.ts). It draws from the bake's own vectors, streamed by the square kilometre, so it is
 // the same on a map of a hundred blocks and on one forty kilometres across.
 import { icon } from '../../ui/icons'
+import { farText } from '../../ui/gamehud'
 import { button, el } from '../../ui/shell'
 import type { GameInput } from '../move/gameinput'
 import { DATA_BASE, type Manifest } from '../../world/site'
 import type { FromMap, MapNav, ToMap } from './mapcore'
+import { LINES, PLACE_WORDS, type PlaceIcon } from './mapcells'
 import type { MapMark } from './mapink'
 import { followScale, hold, type MapView, turn, unproject } from './mapview'
 
@@ -27,7 +29,9 @@ const OPEN_SCALE = 0.28
 
 /** where the player is and how they go, site metres and radians counter-clockwise from east */
 export interface MapPlayer { x: number; y: number; yaw: number; speed: number; /** metres off the ground */ up: number; /** goes by road: a way is found for them */ road: boolean }
-export interface MapOptions { headingUp: boolean; tilted: boolean; size: MapSize; /** degrees from straight down */ lean: number; imperial: boolean }
+export interface MapOptions { headingUp: boolean; tilted: boolean; size: MapSize; /** degrees from straight down */ lean: number; /** px a metre, standing still */ zoom: number; units: 'mph' | 'kmh' }
+/** the places worth a line in the legend */
+const KEY: PlaceIcon[] = ['p-fuel', 'p-repair', 'p-food', 'p-cafe', 'p-shop', 'p-hotel', 'p-park', 'p-school', 'p-health', 'p-police', 'p-library', 'p-theatre']
 
 export class GameMap {
   readonly el = el('div', '')
@@ -47,8 +51,7 @@ export class GameMap {
   private core: { handle(m: ToMap): void } | null = null
   private waiting: ToMap[] = []
   private readonly turnEl = el('div', 'mm-turn')
-  private readonly turnIcon = el('span', 'mm-turn-icon')
-  private readonly turnText = el('span', 'mm-turn-text mono')
+  private readonly turnText = el('span')
   private readonly over = el('div', 'mapfull')
   private readonly list = el('div', 'mapfull-list')
   private readonly card = el('div', 'mapfull-card')
@@ -56,7 +59,7 @@ export class GameMap {
   private readonly goBtn: HTMLButtonElement
   private readonly needle = el('span', 'mapfull-needle')
   private readonly hints = el('div', 'mapfull-hints')
-  private opt: MapOptions = { headingUp: true, tilted: true, size: 'medium', lean: 52, imperial: true }
+  private opt: MapOptions = { headingUp: true, tilted: true, size: 'medium', lean: 54, zoom: 1, units: 'mph' }
   private view: MapView = { x: 0, y: 0, yaw: Math.PI / 2, pitch: 0.9, scale: 1, ax: 0.5, ay: 0.8, w: 1, h: 1 }
   /** where the opened map is going */
   private want = { x: 0, y: 0, yaw: Math.PI / 2, pitch: 0.7, scale: OPEN_SCALE }
@@ -88,7 +91,8 @@ export class GameMap {
     this.el.id = 'minimap'
     const ground = el('canvas', 'mm-canvas'), ink = el('canvas', 'mm-canvas')
     this.turnEl.hidden = true
-    this.turnEl.append(this.turnIcon, this.turnText)
+    this.turnEl.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 0 0 5l6.2 5V6.7h3.1c1.5 0 2.4.9 2.4 2.4V16H15V8.8c0-3.4-2-5.4-5.4-5.4H6.2z"/></svg>'
+    this.turnEl.append(this.turnText)
 
     // over the opened map
     const head = el('header', 'mapfull-head')
@@ -104,7 +108,11 @@ export class GameMap {
     close.classList.add('mapfull-close')
     this.goBtn = button({ label: 'Move there', title: 'Puts you on the nearest road to it', onClick: () => { const w = this.waypoint; if (w && this.onTeleport) { this.setWaypoint(null); this.onWant?.(false); this.onTeleport(w.x, w.y) } } })
     this.card.append(icon('p-pin', 18), this.cardText, this.goBtn, button({ label: 'Remove', variant: 'ghost', onClick: () => this.setWaypoint(null) }))
-    this.over.append(head, tools, close, el('i', 'mapfull-aim'), this.card, this.hints)
+    const key = el('div', 'mapfull-key')
+    const line = (word: string, colour: string, px: number) => { const s = el('span'), i = el('i'); i.style.cssText = `height:${px}px;background:${colour}`; s.append(i, word); return s }
+    key.append(line('Highway', LINES.highway.colour, 6), line('Main road', LINES.avenue.colour, 4), line('Street', LINES.street.colour, 3), line('Railway', LINES.rail.colour, 2), line('Your way', LINES.route.colour, 5), line('Water', '#2b5a75', 9))
+    for (const k of KEY) { const s = el('span'); s.append(icon(k, 14), PLACE_WORDS[k]); key.append(s) }
+    this.over.append(head, tools, close, el('i', 'mapfull-aim'), this.card, key, this.hints)
     this.over.hidden = true
     this.el.append(ground, ink, this.turnEl, this.over)
     parent.append(this.el)
@@ -150,6 +158,7 @@ export class GameMap {
   // ---- what the game says --------------------------------------------------------------------
 
   get open(): boolean { return this.full }
+  get options(): Readonly<MapOptions> { return this.opt }
   /** a program may hide the map (`api.hide('minimap')`) */
   show(on: boolean): void {
     this.visible = on
@@ -206,7 +215,7 @@ export class GameMap {
     const v = this.view, o = this.opt, k = (rate: number) => (this.started ? 1 - Math.exp(-rate * dt) : 1)
     // speed is taken in slowly: a map that breathes with the throttle cannot be read
     this.pace += (p.speed - this.pace) * k(1.1)
-    const scale = followScale(this.pace, p.up, this.zoomBy) * (this.small.matches ? 0.75 : 1)
+    const scale = followScale(this.pace, p.up, this.zoomBy) * o.zoom * (this.small.matches ? 0.75 : 1)
     v.x = p.x
     v.y = p.y
     v.yaw += turn(v.yaw, o.headingUp ? p.yaw : Math.PI / 2) * k(12)
@@ -393,16 +402,12 @@ export class GameMap {
 
   // ---- what is written over it -------------------------------------------------------------------
 
-  private far(m: number): string {
-    if (this.opt.imperial) return m < 300 ? `${Math.round((m * 3.28084) / 50) * 50} ft` : `${(m / 1609.34).toFixed(m < 16000 ? 1 : 0)} mi`
-    return m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} km`
-  }
   private sayTurn() {
     const n = this.full ? null : this.nav, on = !!n && n.turn !== null
     if (this.turnEl.hidden === on) this.turnEl.hidden = !on
     if (!on) return
-    if (this.turnIcon.dataset.turn !== n.turn!) { this.turnIcon.dataset.turn = n.turn!; this.turnIcon.replaceChildren(icon(n.turn === 'L' ? 'arrow-uturn-left' : 'arrow-uturn-right', 15)) }
-    const text = this.far(n.at)
+    this.turnEl.classList.toggle('right', n.turn === 'R')
+    const text = farText(n.at, this.opt.units)
     if (this.turnText.textContent !== text) this.turnText.textContent = text
   }
   private sayCard() {
@@ -410,7 +415,7 @@ export class GameMap {
     this.card.hidden = !w
     if (!w || !this.full) return
     const d = Math.hypot(w.x - this.player.x, w.y - this.player.y)
-    this.cardText.textContent = this.nav ? `${this.far(this.nav.left)} by road` : `${this.far(d)} away`
+    this.cardText.textContent = this.nav ? `${farText(this.nav.left, this.opt.units)} by road` : `${farText(d, this.opt.units)} away`
     this.goBtn.hidden = !this.onTeleport || !this.teleportAllowed()
   }
   /** what there is to find: each takes the map to it */
