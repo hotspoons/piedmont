@@ -46,7 +46,7 @@ import { chunkStations } from './branchchunks'
 import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
 import { Budget, sliceWatch, paced } from './budget'
-import { StationGrid } from './stationgrid'
+import { CELL_M, ROUND, StationGrid } from './stationgrid'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
 import { lightGrid } from '../visuals/lightgrid'
@@ -370,6 +370,8 @@ export interface Site {
    * A class with nothing to show there is 2. For the lateness probe (probes/lateness.mjs).
    */
   roadStands: (x: number, z: number) => number
+  /** all the road field says of a point, `who` left out of some of it; `whole` asks every cell (probes/roadfield.mjs) */
+  roadField: (x: number, z: number, who: number, whole: boolean) => number[]
   /** hears of every long slice of building, with where in the code it was */
   sliceWatch: typeof sliceWatch
   presence: (x: number, z: number) => { road: number; building: number; tree: number; furniture: number }
@@ -1832,6 +1834,7 @@ if (uLodOn > 0.5) {
       const u = Math.min(1, Math.max(0, s / lenB))
       return { pos: cB.getPointAt(u), dir: cB.getTangentAt(u) }
     }
+    atB.y = (s: number) => cB.getPointAt(Math.min(1, Math.max(0, s / lenB))).y
     const lanesB = branchWidthLanes(br), twoWayB = branchTwoWay(br)
     // a city street is kerbed whatever its class: Pennsylvania Avenue is a primary with a gutter,
     // not a highway with a shoulder and an edge line (streetsection.ts, URBAN_STREETS)
@@ -2241,6 +2244,7 @@ if (uLodOn > 0.5) {
   // the grass generator's road-distance answer, lifted out of the strip block for the Site's probes
   let grassRoadDistanceOut: (x: number, z: number) => number = () => Infinity
   /** is the asphalt of the road at this point drawn? False where no road has arrived yet. */
+  let roadFieldOut: (x: number, z: number, who: number, whole: boolean) => number[] = () => []
   let roadReadyOut: (x: number, z: number) => boolean = () => false
   let grassBlockedOut: (x: number, z: number) => boolean = () => false
   // a tiled world's lots come with its cells, so the grass has to hear about each as it lands
@@ -2359,13 +2363,15 @@ if (uLodOn > 0.5) {
     // distance to the nearest PAVEMENT EDGE of any carriageway (negative = on the pavement):
     // stations every 5 m from the spine and every sibling, hashed on a 20 m grid with each
     // station carrying its own half width. Grass, verges and tree exclusion all ask this.
-    const stCell = 20
+    const stCell = CELL_M
     const stGrid = new StationGrid<{ x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; band?: number }>()
     // every station of a carriageway, in order — the deck builder walks one whole road to find its
     // elevated runs, and the hashed grid cannot answer that without a full scan
     const stationsByWho: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean }[][] = []
     // one height function per carriageway: the SAME spline the road mesh is drawn from
     const curves: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number }[] = [{ at: spineAt, len: curveLen }, ...sibAts.map((s) => ({ at: s.at, len: s.len })), ...branchAts.map((b) => ({ at: b.at, len: b.len }))]
+    /** its height alone: the way it points costs as much again, and is not wanted where this is asked most */
+    const heightOf = (c: { at: ((s: number) => { pos: THREE.Vector3 }) & { y?: (s: number) => number } }, s: number) => c.at.y?.(s) ?? c.at(s).pos.y
     const branchWho0 = 1 + sibAts.length // `who` of the first branch in the station grid
     const branchHalf = (i: number, s: number) => { const b = branchAts[i]; return b.half - ((b.lanes - b.lanesAt(s)) * T.LANE_WIDTH) / 2 }
     const halfOf = (who: number, s: number) => (who === 0 ? pavedHalfAt(s) : who < branchWho0 ? pavedWidth(2) / 2 : branchHalf(who - branchWho0, s))
@@ -2476,6 +2482,7 @@ if (uLodOn > 0.5) {
         if (arr && arr.indexOf(b) >= 0) arr.splice(arr.indexOf(b), 1)
       }
       bulbStations.length = 0
+      stGrid.touched()
       if (T.CULDESAC_RADIUS <= 0) return
       for (const e of deadEnds) {
         // a guess is asked again each time, because the street it meets may have arrived since
@@ -2518,7 +2525,7 @@ if (uLodOn > 0.5) {
     const roadHeightAt = (p: Rec, along: number): number => {
       if (p.who < 0) return (p.y ?? 0) + (p.dy ?? 0) * Math.min(T.EDGE_BAND_M, Math.max(-T.EDGE_BAND_M, along))
       const c = curves[p.who]
-      return c.at(Math.min(c.len, Math.max(0, p.s + along))).pos.y
+      return heightOf(c, Math.min(c.len, Math.max(0, p.s + along)))
     }
     const rows: RoadRow[] = []
     /**
@@ -2534,6 +2541,17 @@ if (uLodOn > 0.5) {
       for (let i = 0; i < nCand; i++) { const c = cand[i]; if (c.d < lim) rows.push({ who: c.who, d: c.d, y: roadHeightAt(c.p, c.along), drawn: isDrawn(c.p, c.along) }) }
       return rows
     }
+    const SQUARE_M = 6
+    /** ask every cell, as a check on the bounds (probes/roadfield.mjs) */
+    let everyCell = false
+    let lastBest: Rec | null = null, lastRoad: Rec | null = null, lastTurn = -1
+    /** this station's road is no further from the point than this; Infinity where the walk would not have asked it */
+    const atMost = (p: Rec | null, x: number, z: number, cx: number, cz: number, exclude: number, roadsOnly: boolean, grade: boolean, skipBranchDecks: boolean): number => {
+      if (!p || lastTurn !== stGrid.turn || p.who === exclude || (roadsOnly && p.who < 0) || (grade && p.elev) || (skipBranchDecks && p.elev && p.who >= branchWho0)) return Infinity
+      if (Math.abs(Math.floor(p.x / stCell) - cx) > ROUND || Math.abs(Math.floor(p.z / stCell) - cz) > ROUND) return Infinity
+      const ux = x - p.x, uz = z - p.z, along = ux * p.dx + uz * p.dz, lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
+      return Math.max((inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half, Math.hypot(Math.max(0, lat - p.half), along))
+    }
     const edgeDistance = (x: number, z: number, exclude = -1, roadsOnly = false, grade = false, skipBranchDecks = false): EdgeInfo => {
       const cx = Math.floor(x / stCell), cz = Math.floor(z / stCell)
       let best = Infinity, who = -1, bp: (typeof stGrid extends Map<string, (infer R)[]> ? R : never) | null = null
@@ -2543,8 +2561,16 @@ if (uLodOn > 0.5) {
       let bLat = false, bux = 0, buz = 0
       nCand = 0
       let nearD = Infinity, near = -1, spineLat = Infinity, spineS = -1
-      for (const arr of stGrid.round(cx, cz)) {
-        for (const p of arr) {
+      // The last answer's roads bound this one: a cell whose every edge is further than that can say nothing. (MEET_REACH_M: the
+      // others a height is shared with. SQUARE_M: nearer than it a road's end is measured another way.)
+      const cells = stGrid.round(cx, cz)
+      const most = atMost(lastBest, x, z, cx, cz, exclude, roadsOnly, grade, skipBranchDecks)
+      const mostRoad = lastBest && lastBest.who >= 0 ? most : atMost(lastRoad, x, z, cx, cz, exclude, roadsOnly, grade, skipBranchDecks)
+      let nearP: Rec | null = null
+      for (const cell of cells) {
+        const least = stGrid.atLeast(cell, x, z, T.EDGE_BAND_M) - 0.01
+        if (!everyCell && !cell.spine && least > SQUARE_M && least > Math.max(0, Math.min(most, best)) + MEET_REACH_M && least > Math.min(mostRoad, nearD)) continue
+        for (const p of cell.list) {
           if (p.who === exclude || (roadsOnly && p.who < 0)) continue
           // THE LEVEL RULE (grade mode, the physics ground): an elevated carriageway is a deck, not
           // the earth, so it is not a candidate at all. The point under an overpass then grades to
@@ -2594,7 +2620,7 @@ if (uLodOn > 0.5) {
             if (past > 0.05 && d < 6 && !goesOn(p.who, s < 0 ? 0 : 1)) d = Math.hypot(Math.max(0, lat - p.half), past)
           }
           // whose strip draws the ground here (buildStrip's mineAt): the nearest carriageway's
-          if (p.who >= 0 && d < nearD) { nearD = d; near = p.who }
+          if (p.who >= 0 && d < nearD) { nearD = d; near = p.who; nearP = p }
           if (p.who === 0 && Math.abs(along) <= T.EDGE_BAND_M) { const l = Math.abs(uz * p.dx - ux * p.dz); if (l < spineLat) { spineLat = l; spineS = p.s + along } }
           if (round < best + MEET_REACH_M || round < MEET_REACH_M) {
             let c = 0
@@ -2605,6 +2631,9 @@ if (uLodOn > 0.5) {
           if (d < best) { best = d; who = p.who; bp = p; bLat = inBand(p, along); bux = ux; buz = uz }
         }
       }
+      lastTurn = stGrid.turn
+      lastBest = bp
+      lastRoad = nearP
       if (!bp) return { d: best, who, y: 0, s: 0, gx: 0, gz: 0, near, spineLat, spineS }
       // a driveway (who < 0) is not a carriageway and has no spline: it carries its own height
       const grad = (): [number, number] => {
@@ -2625,7 +2654,7 @@ if (uLodOn > 0.5) {
       const along = (x - bp.x) * bp.dx + (z - bp.z) * bp.dz
       const c = curves[bp.who]
       const sOn = Math.min(c.len, Math.max(0, bp.s + along))
-      let y = c.at(sOn).pos.y // the spline IS the road surface
+      let y = heightOf(c, sOn) // the spline IS the road surface
       // ... and where another road is close enough to share it, the one surface the two agree on
       if (rules.blend && nCand > 1) y = blendRows(gatherRows(best), y, outranks)
       const [gx, gz] = grad()
@@ -2660,6 +2689,16 @@ if (uLodOn > 0.5) {
         },
       }
     }
+    roadFieldOut = (x, z, who, whole) => {
+      everyCell = whole
+      try {
+        const out: number[] = [], own = bareAt(x, -z), lies = drapeFor(who)
+        for (const [ex, roads, grade, decks] of [[-1, false, false, false], [-1, true, false, false], [-1, true, true, false], [-1, false, false, true], [who, false, false, false], [who, true, false, false]] as const) { const e = edgeDistance(x, z, ex, roads, grade, decks); out.push(e.d, e.who, e.y, e.s, e.gx, e.gz, e.near, e.spineLat, e.spineS) }
+        out.push(sharedAt(x, z, own))
+        if (lies) { const at = lies.at(x, z, own); out.push(at.y, at.under, lies.busy(x, z, 5) ? 1 : 0) }
+        return out
+      } finally { everyCell = false }
+    }
     /**
      * EVERY carriageway whose pavement covers a point, lowest first — the raw vertical picture at a
      * crossing, for QA and probes. `edgeInfo` returns only the winner, which is exactly the fact a
@@ -2668,7 +2707,7 @@ if (uLodOn > 0.5) {
     const edgeLevelsAt = (x: number, z: number): { who: number; y: number; d: number }[] => {
       const cx = Math.floor(x / stCell), cz = Math.floor(z / stCell)
       const byWho = new Map<number, { who: number; y: number; d: number }>()
-      for (const arr of stGrid.round(cx, cz)) {
+      for (const { list: arr } of stGrid.round(cx, cz)) {
         for (const p of arr) {
           if (p.who < 0 || p.y === undefined) continue
           const ux = x - p.x, uz = z - p.z
@@ -3618,6 +3657,7 @@ if (uLodOn > 0.5) {
         if (arr && i >= 0) arr.splice(i, 1)
       }
       driveStations.length = 0
+      stGrid.touched()
       for (const u of driveUnits) { u.done = true; const i = gradeUnits.indexOf(u); if (i >= 0) gradeUnits.splice(i, 1) }
       driveUnits.length = 0
     }
@@ -3986,6 +4026,7 @@ if (uLodOn > 0.5) {
     // async because the branch strips are budgeted: a knob change on a 427-branch network used to
     // freeze the tab for as long as the first build did
     const rebuildRoad = async () => {
+      stGrid.touched()
       for (const arr of stGrid.values()) for (const r of arr) { if (bulbStations.includes(r as St)) continue; r.half = halfOf(r.who, r.s); r.off = r.who === 0 ? pavedOffsetAt(r.s) : r.who >= branchWho0 ? branchAts[r.who - branchWho0].off : 0 }
       placeBulbs()
       makeBulbs()
@@ -5823,6 +5864,7 @@ if (uLodOn > 0.5) {
     }),
     roadReady: (x: number, z: number) => roadReadyOut(x, z),
     roadStands,
+    roadField: (x: number, z: number, who: number, whole: boolean) => roadFieldOut(x, z, who, whole),
     sliceWatch,
     presence,
     roadStream: () => {
