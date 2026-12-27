@@ -126,6 +126,10 @@ the prop plane and the jet have lights (**L**).
 Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
 [People and fighting](people.md#playing-hand-to-hand).
 
+**People about.** Where the map has sidewalks there are people on them, more by the shops and at noon, few at night
+or in the rain. They wait at crossings, cars stop for them, and they run from a fight. `PEOPLE_ROAM` in the tuning panel
+says how many; 0 is nobody. A game that is being played brings its own people instead.
+
 **Going into buildings.** Doors open as you come to them and close behind you. Front and shop doors
 open for people, small animals and anything else that fits. Garage and loading doors open for a vehicle that
 drives up to them, so you can park inside. Houses, garages, offices and shops are furnished; a shop

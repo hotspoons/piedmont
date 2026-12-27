@@ -53,7 +53,7 @@ describe('cutting a doorway', () => {
       const b = t[(i + 1) % 3], u = [0, 1, 2].map((k) => b[k] - a[k]), d = [0, 1, 2].map((k) => p[k] - a[k]), l2 = u[0] ** 2 + u[1] ** 2 + u[2] ** 2, s = (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / l2
       return s > 1e-3 && s < 1 - 1e-3 && Math.hypot(...d.map((q, k) => q - u[k] * s)) < 1e-4
     }))).length
-    const { rest } = carve(wall, [{ ...box, x: -3 }, { ...box, x: 3 }]), sewn = sew(rest)
+    const { rest } = carve(wall, [{ ...box, x: -3 }, { ...box, x: 3 }]), sewn = sew(rest, wall)
     expect(stray(rest)).toBeGreaterThan(0)
     expect(stray(sewn)).toBe(0)
     expect(area(sewn)).toBeCloseTo(area(rest), 6)

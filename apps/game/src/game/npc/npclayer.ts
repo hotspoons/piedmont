@@ -148,9 +148,11 @@ export class PeopleLayer {
   }
 
   /** the fighting keys mean something: there is somebody here, or the program said so */
-  get fighting(): boolean { return this.allowed ?? !!this.crowd?.list.length }
+  get fighting(): boolean { return this.allowed ?? (this.trouble || !!this.crowd?.list.some((n) => n.gap < 5)) }
+  /** there is more here than people going about their day: somebody who was put here, or a fight */
+  private get trouble(): boolean { const c = this.crowd; return !!c && (c.me.f.since < 12 || c.me.f.hp < c.me.f.max || c.list.some((n) => !n.extra || n.foe === c.me.e)) }
   /** the player's health, 0…1; null when nothing here could change it */
-  get health(): number | null { return this.crowd && this.fighting ? this.crowd.me.f.hp / this.crowd.me.f.max : null }
+  get health(): number | null { return this.crowd && (this.allowed ?? this.trouble) ? this.crowd.me.f.hp / this.crowd.me.f.max : null }
 
   /* ---- each frame -------------------------------------------------------------------------------- */
 

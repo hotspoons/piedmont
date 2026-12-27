@@ -14,7 +14,7 @@ import { planBuilding } from '../dressingdraw'
 import { inRing } from '../footprintmask'
 import { offsetRing, reflectance, roofDeck, roofPlant, sound, type MassInput, type Plant } from '../massing'
 import { ccw, clipRing, WALK_IN } from '../stripmall'
-import { carve, type CutBox, type Tri, type Vert } from './cut'
+import { carve, sew, type CutBox, type Tri, type Vert } from './cut'
 import { DOORWAY, PARTITION, partition, pieces, type Split } from './partitions'
 import { HOME_STAIR, LANDING, placeStair, PUBLIC_STAIR, ramp, runFor, stairFaces, stairSolids, wellOf, type Stair } from './stairs'
 import { groundBays, planDoors, seedOf, type Door, type GroundAt, type P2, type Stood } from './doorplan'
@@ -480,7 +480,7 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
     if (split) holes.push(prism(it.rooms[garage]))
     const ways = it.ways.filter((q) => q.from === k || q.to === k).map(wayBox)
     holes.push(...ways)
-    faces.push(...carve(mine, holes).rest)
+    faces.push(...sew(carve(mine, holes).rest, mine))
     floors.push(...carve(under, [...(split ? [prism(it.rooms[garage])] : []), ...it.stairs.filter((s) => s.to === k).map(wellOf)]).rest)
     if (split) {
       // its walls from the house's side
@@ -490,7 +490,7 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
         const mid: P2 = [(a[0] + c[0]) / 2 + ((c[1] - a[1]) / l) * 0.1, (a[1] + c[1]) / 2 - ((c[0] - a[0]) / l) * 0.1]
         if (inRing(r.ring, mid[0], mid[1])) face(part, [[a[0], a[1], r.floor], [c[0], c[1], r.floor], [c[0], c[1], r.ceiling], [a[0], a[1], r.ceiling]], [(c[1] - a[1]) / l, -(c[0] - a[0]) / l, 0], paint.wall)
       }
-      faces.push(...(ways.length ? carve(part, ways).rest : part))
+      faces.push(...(ways.length ? sew(carve(part, ways).rest, part) : part))
     }
   }
   for (const d of it.doors) {

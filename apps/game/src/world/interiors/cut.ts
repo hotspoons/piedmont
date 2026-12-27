@@ -75,10 +75,12 @@ export function carve(tris: readonly Tri[], boxes: readonly CutBox[]): { rest: T
 /**
  * A corner halfway along a neighbour's edge leaves a crack that the light comes through in specks. Wherever one of
  * these triangles has a corner on the edge of another, that other gets a corner there too, at the very same place.
+ * `was`: the triangles before they were cut, whose own corners need no looking at.
  */
-export function sew(tris: readonly Tri[]): Tri[] {
-  const points = new Map<string, Vert>()
-  for (const t of tris) for (const v of t) points.set(`${Math.round(v[0] * 1e4)},${Math.round(v[1] * 1e4)},${Math.round(v[2] * 1e4)}`, v)
+export function sew(tris: readonly Tri[], was: readonly Tri[] = []): Tri[] {
+  const points = new Map<string, Vert>(), old = new Set(was.flat())
+  for (const t of tris) for (const v of t) if (!old.has(v)) points.set(`${Math.round(v[0] * 1e4)},${Math.round(v[1] * 1e4)},${Math.round(v[2] * 1e4)}`, v)
+  if (!points.size) return [...tris]
   const all = [...points.values()], out: Tri[] = [], todo = [...tris]
   next: for (let t = todo.pop(); t; t = todo.pop()) {
     for (let i = 0; i < 3; i++) {

@@ -53,6 +53,7 @@ import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/t
 import type { Visitor } from './world/interiors/interiors'
 import { MODE_IDS, isMode, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
 import { keyLabel } from '@apex/engine/input/bindings'
+import { Passersby } from './game/npc/passersby'
 import { PeopleLayer, type PlayerBody } from './game/npc/npclayer'
 import type { Mover as Passing } from './game/npc/crowd'
 import { loadPeople } from './game/npc/npcspecs'
@@ -910,6 +911,25 @@ const powers = new PowersLayer({
   warm: (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) },
   say: (text) => toast(text, 'info', 1200),
 })
+/** everybody else who is out: on the sidewalks, while nothing is being played (game/npc/passersby.ts) */
+const passersby = new Passersby()
+people.listen((e) => { if (people.crowd) passersby.heard(e, people.crowd) })
+const FRUSTUM = new THREE.Frustum(), SEEN = new THREE.Matrix4(), WHERE = new THREE.Sphere(new THREE.Vector3(), 1.5)
+const outHour = { h: 12, until: 0 }
+function tickPassersby(dt: number): void {
+  if (!passersby.due(dt)) return
+  // (asking what time it is somewhere is dear)
+  if (performance.now() > outHour.until) { outHour.h = worldClock.parts(siteZone()).hours; outHour.until = performance.now() + 3000 }
+  const b = playerBody()
+  FRUSTUM.setFromProjectionMatrix(SEEN.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+  passersby.tick(site?.walks ?? null, () => people.need(), {
+    x: b.x, y: b.y, perKm: game || !physics ? 0 : T.PEOPLE_ROAM, most: T.PEOPLE_ROAM_MAX, hour: outHour.h,
+    foul: Math.min(1, weather.air.rain / 5 + Math.max(0, -weather.air.temperature - 2) / 25),
+    seen: (x, y) => { WHERE.center.set(x, (site?.groundAt(x, -y) ?? b.z) + 1, -y); return FRUSTUM.intersectsSphere(WHERE) },
+    traffic: (x, y) => (traffic?.carsNear(x, -y, 24, 6) ?? []).some((c) => c.speed > 2 && (x - c.x) * Math.cos(c.yaw) + (y + c.z) * Math.sin(c.yaw) > -2),
+    shops: (x, y) => { let n = 0; for (const q of site?.manifest.pois ?? []) if (Math.abs(q.x - x) < 120 && Math.abs(q.y - y) < 120) n++; return n },
+  })
+}
 /** where the player is and how they got there, as the crowd wants to know it: site metres */
 function playerBody(): PlayerBody {
   if (drive.on && drive.car) {
@@ -2804,6 +2824,8 @@ async function runProgram(js: string, path = 'console'): Promise<boolean> {
 async function runDef(def: GameDef, path: string): Promise<boolean> {
   if (finishView.open) { closeFinish(); resumeGame() }
   stopProgram()
+  // the people in it are its own
+  passersby.clear(people.crowd)
   const run = new GameRun(programHost(), def)
   const ok = await run.start()
   if (!ok) {
@@ -3764,6 +3786,7 @@ function turnedOut(car: { at: { x: number; y: number; z: number }; yaw: number }
   const x = car.at.x - Math.sin(car.yaw) * beside, y = -car.at.z + Math.cos(car.yaw) * beside
   const e = c.add({ x, y, z: car.at.y, yaw_deg: (car.yaw * 180) / Math.PI + 90, team: 'neutral', does: 'flee', who: 'player', temper: 'timid', sight: 45 })
   if (!e) return
+  c.get(e)!.extra = true
   c.speak(e, LOST[Math.floor(Math.random() * LOST.length)], 4)
   turned.push({ e, until: performance.now() + 120_000 })
 }
@@ -5621,6 +5644,7 @@ function frame() {
   if (!paused) tickLoose(real)
   fpMark('traffic')
   if (turned.length) tickTurned()
+  if (!paused) tickPassersby(real)
   if (people.crowd && !paused) {
     if (powers.armed && currentMode() && !menu.open && !finishView.open) {
       const foot = !!me?.held && me.row?.scheme === 'foot'

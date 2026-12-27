@@ -65,6 +65,7 @@ import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets
 import { buildPower } from './power'
 import { buildMast, compoundHalf } from './masts'
 import { buildRetaining } from './retaining'
+import { WalkNet } from './walks'
 import { buildBarriers, buildFurniture, buildSidewalks, sidewalkCover } from './furniture'
 import { urbanIndex } from './streetsection'
 import { buildStreetKit } from './streetkit'
@@ -181,6 +182,8 @@ export interface Site {
   /** how many footprints were massed, and how many had a real measured height */
   /** the buildings near the player with their doors that open, and what is behind them */
   interiors: Interiors
+  /** where people walk: every cell's sidewalks, crossings and paths, as the cells are built */
+  walks: WalkNet
   /** for probes (probes/groundcover.mjs) */
   roadCover: RoadCover | null
   buildingStats: { count: number; gabled: number; fromLidar: number; dressed: number }
@@ -5261,8 +5264,11 @@ if (uLodOn > 0.5) {
    * can be long takes the budget as a bare yield and the whole cell is interruptible, like the
    * building and strip units it sits beside.
    */
+  const walks = new WalkNet()
   const addStreet = async (m: Manifest, xnodes: typeof crossingNodes, budget: Budget, cell: [number, number] | null = null) => {
     const first = !streetRoot
+    walks.add(m.sidewalks)
+    walks.add(m.trails)
     const yieldFn = () => budget.tick()
     const wrap = async <T>(name: string, fn: () => T | Promise<T>): Promise<T> => {
       await yieldFn()
@@ -5743,6 +5749,7 @@ if (uLodOn > 0.5) {
     parkingCounts: parking.counts,
     barrierCounts: barriers.counts,
     sidewalkCounts: sidewalks.counts,
+    walks,
     signalCounts: signals.counts,
     stopBarCounts: stopbars.counts,
     bladeCounts: blades.counts,

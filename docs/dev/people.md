@@ -12,6 +12,7 @@ People on foot, and hand-to-hand fighting, in `apps/game/src/game/npc/`. How to 
 | `hands.ts` | pure: the player's keys turned into orders, who a blow is meant for, what is left of the walk meanwhile |
 | `poses.ts` | pure: an act as the bend of the joints |
 | `crowdmesh.ts` | the drawing |
+| `passersby.ts` | pure: the everyday people on the sidewalks |
 | `npclayer.ts` | the viewer's end: the world as `Ground`, sounds, marks, words over heads, the player's place among them |
 
 The program's side is `game/session/peopleapi.ts` (`api.npcs`, `api.health`, `api.fight`); the editor's is
@@ -52,6 +53,21 @@ A driver works out where each will be when the car gets there, leans round them 
 is room, stops six metres short where there is not, and after three seconds goes round over the line if
 nobody is coming. Close to anybody it slows down. The player's own car is the player's business: people have
 between a third of a second and a second and a half to see it, longer in a fight, and then they jump.
+
+## Everyday people
+
+While no program runs, `Passersby` keeps people on the sidewalks round the player: `PEOPLE_ROAM` to a kilometre of
+walk at noon and `PEOPLE_ROAM_MAX` at most (tuning panel, world, traffic; a world's `tuning.json` can set both). There
+are more near shops, fewer at night (`outAt`) and in rain or hard cold. The first ones are there as the street is first
+seen; after that they come and go out of sight.
+
+They walk on `site.walks` (`world/walks.ts`), a net of every sidewalk, crossing and path the map has. Each cell adds its own
+as it is built. A walk goes on into any other with a point within 2.2 m, so nothing has to be joined up in the data. At a
+crossing they wait for a gap, nine seconds at most, and then the drivers stop for them. A map with no walks has nobody.
+
+They are ordinary bodies in the crowd with `extra` set: the health bar and the fighting keys stay away for them until you are
+within reach of one, or a fight has begun. Whoever is near a blow or a shot runs, and goes back to the nearest walk
+afterwards. A program starts with an empty street, because the people in it are its own.
 
 ## Fighting
 

@@ -482,7 +482,7 @@ export class Interiors {
     for (const t of at) { ix[t] = ix[t + 1] = ix[t + 2] = 0; index.addUpdateRange(t, 3) }
     if (at.length) { index.needsUpdate = true; cuts.push({ index, at, was }) }
     const { rest, taken } = carve(tris, boxes)
-    return { src, layout, rest: walls ? sew(rest) : rest, taken }
+    return { src, layout, rest: walls ? sew(rest, tris) : rest, taken }
   }
 
   /** the leaf, or its halves or sections: the front of it is what was cut out, over a plain slab */

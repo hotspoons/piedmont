@@ -83,6 +83,8 @@ interface Body extends Npc {
   gone: boolean
   /** going round something, the way `side` says, until then */
   roundUntil: number
+  /** one of the everyday people (passersby.ts): nobody a level or a program put here */
+  extra: boolean
   /** no more turns at anybody until then */
   restUntil: number
 }
@@ -159,7 +161,7 @@ export class Crowd implements View {
       f: fighter({ hp: a.body.health, armour: a.body.armour, ...bare, steady: steadyOf(a) }),
       base: task, task: { ...task }, home: { ...at, yaw }, grudge: 0, grudgeUntil: 0, foe: 0, goal: null, pace: 0, gaze: null, side: this.rand() < 0.5 ? -1 : 1, jumpAt: 0, carAt: -9,
       thinkAt: this.t + this.rand() * 0.3, idleUntil: this.t + this.rand() * 4, guardUntil: 0, seen: -1, line: 0, saidAt: -99, caught: false,
-      floor: at.z, lie: 0, vz: 0, aloft: false, walls: [], lookAt: 0, stuck: 0, gap: Infinity, phase: this.rand(), weapon: null, bare, barUntil: 0, say: null, gone: false, roundUntil: 0, restUntil: 0,
+      floor: at.z, lie: 0, vz: 0, aloft: false, walls: [], lookAt: 0, stuck: 0, gap: Infinity, phase: this.rand(), weapon: null, bare, barUntil: 0, say: null, gone: false, extra: false, roundUntil: 0, restUntil: 0,
     }
     this.list.push(n)
     this.byE.set(e, n)
