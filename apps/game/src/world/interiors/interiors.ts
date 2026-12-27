@@ -22,7 +22,7 @@ import { carve, reaches, type CutBox, type Tri, type Vert } from './cut'
 import type { Door, GroundAt, Stood } from './doorplan'
 import { furnish, type Thing } from './furnish'
 import { partsOf } from './things'
-import { bodyRing, doorBox, floorAt, flooded, lampSpots, planInterior, shellOf, SHELL_GLOW, solidsOf, type Interior, type RoomUse } from './rooms'
+import { bodyRing, doorBox, floorAt, flooded, lampSpots, planInterior, roofOf, shellOf, SHELL_GLOW, solidsOf, type Interior, type RoomUse } from './rooms'
 
 type P2 = [number, number]
 
@@ -249,6 +249,19 @@ export class Interiors {
     return false
   }
 
+  /** a lift within reach of somebody standing at height `z`: how far its doors are, and where it goes. Site metres */
+  liftNear(x: number, y: number, z: number, reach: number): { d: number; up: boolean; to: { at: P2; yaw: number; z: number } } | null {
+    for (const e of this.up) {
+      const it = e.plan!, l = it.lift
+      if (!l) continue
+      const far = (p: P2) => Math.hypot(p[0] - x, p[1] - y), step = (d: { at: P2; yaw: number }): P2 => [d.at[0] + Math.sin(d.yaw) * 0.8, d.at[1] + Math.cos(d.yaw) * 0.8]
+      const floors = it.rooms.filter((r) => r.holes.includes(l.core)), low = floors.find((r) => !r.level)
+      if (Math.abs(z - l.roof.z) < 1 && far(l.roof.at) <= reach && low) return { d: far(l.roof.at), up: false, to: { at: step(l), yaw: l.yaw, z: low.floor } }
+      if (far(l.at) <= reach && floors.some((r) => Math.abs(z - r.floor) < 1)) return { d: far(l.at), up: true, to: { at: step(l.roof), yaw: l.roof.yaw, z: l.roof.z } }
+    }
+    return null
+  }
+
   /** the nearest doors to a point, nearest first (site metres): for a level, a probe or the editor */
   doorsNear(x: number, y: number, reach = 60): { door: Door; d: number; open: number; interior: Interior }[] {
     const out: { door: Door; d: number; open: number; interior: Interior }[] = []
@@ -312,7 +325,8 @@ export class Interiors {
       const o = e.up!
       if (o.physics !== physics) this.solid(o, physics)
       const inside = x > e.x0 && x < e.x1 && y > e.y0 && y < e.y1
-      if (inside && o.it.rooms.some((r) => insideRing(r.ring, x, y))) indoors = 1
+      // (not on its roof)
+      if (inside && o.it.rooms.some((r) => who.y < r.ceiling && insideRing(r.ring, x, y))) indoors = 1
       const level = inside ? o.it.rooms.reduce((l, r) => (who.y + 0.7 > r.floor ? Math.max(l, r.level) : l), 0) : 0
       if (level !== o.level) { o.level = level; this.light(o) }
       let any = inside
@@ -600,7 +614,7 @@ export function wants(d: Door, who: Visitor, room: P2[] | null): boolean {
 /** a building as boxes on the map, foot to roof */
 function dryBoxes(b: Stood): DryBox[] {
   const m = b.mass, ring = bodyRing(b), yaw = m.rect ? (m.rect.yaw_deg * Math.PI) / 180 : 0, c = Math.cos(yaw), s = Math.sin(yaw)
-  return footprintBoxes(ring, yaw, m.holes).map((q) => ({ x: q.x, z: -q.y, hx: q.hx, hz: q.hy, c, s, y0: m.foot ?? m.base - 0.6, y1: m.base + m.height }))
+  return footprintBoxes(ring, yaw, m.holes).map((q) => ({ x: q.x, z: -q.y, hx: q.hx, hz: q.hy, c, s, y0: m.foot ?? m.base - 0.6, y1: roofOf(m)?.deck ?? m.base + m.height }))
 }
 
 const insideRing = (r: P2[], x: number, y: number): boolean => {

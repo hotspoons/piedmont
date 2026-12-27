@@ -77,6 +77,14 @@ There are no floors above when no flight fits, when the ground floor is a room s
 or in sheds, parking decks and shopping villages. Only the lamps of the storey the player is on are lit,
 because light goes through floors here.
 
+### The lift
+
+A tall building has a lift house on its roof (`roofPlant` in `massing.ts`, over 12 m). `liftIn` stands a shaft in the
+lobby with its doors to whoever comes in, where there is a metre to walk all round it. The shaft is a hole in every
+storey it goes through, so nothing else needs to know of it. G at its doors (`liftSource` in `main.ts`) goes to the
+roof from any storey, and from the roof down to the lobby; there is a moment of black and no ride. `Interior.lift` has
+its places. While a building is open its roof is solid where it is drawn, with the parapet and the plant on it.
+
 ### Bedrooms and baths
 
 `partition` (`partitions.ts`) divides a storey of a house. The strip along the stairs' wall is the landing. Bedrooms

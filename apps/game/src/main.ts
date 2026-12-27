@@ -3814,6 +3814,24 @@ function keepView(): void { seatChange.t = 0; seatChange.p.copy(camera.position)
 /**
  * WHAT THERE IS TO GET INTO, nearest first. One source a kind.
  */
+/** the lift of a tall building, from any storey with its doors to the roof, and down again to the lobby */
+const liftSource: RideSource = (at, reach) => {
+  const l = site?.interiors.liftNear(at.x, -at.z, at.y, reach)
+  if (!l) return null
+  return { d: l.d, verb: 'Lift', name: l.up ? 'up to the roof' : 'down to the lobby', board: () => blink(() => {
+    if (!me?.held || !me.row?.boards) return
+    me.enter(me.id!, { at: { x: l.to.at[0], y: l.to.z + 0.05, z: -l.to.at[1] }, yaw: l.to.yaw, vel: { x: 0, y: 0, z: 0 }, exact: true })
+    embody()
+  }) }
+}
+/** dark for as long as something takes that is not to be seen */
+function blink(go: () => void): void {
+  const d = document.createElement('div')
+  d.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity .3s;pointer-events:none;z-index:5'
+  document.body.append(d)
+  requestAnimationFrame(() => { d.style.opacity = '1' })
+  setTimeout(() => { go(); setTimeout(() => { d.style.opacity = '0'; setTimeout(() => d.remove(), 400) }, 450) }, 320)
+}
 const rideSources: RideSource[] = [
   // the player's own, and those driven before
   (at, reach) => {
@@ -3889,7 +3907,7 @@ function tickRide(): void {
   rideAt = now
   const id = currentMode(), row = id ? modeRow(id) : null
   const free = policy.transport && !paused && !!me
-  ride = free && row?.boards && me!.held ? nearestRide(modesOffered().includes('drive') ? rideSources : rideSources.slice(1, 2), me!.state.at) : null
+  ride = free && row?.boards && me!.held ? nearestRide([...(modesOffered().includes('drive') ? rideSources : rideSources.slice(1, 2)), liftSource], me!.state.at) : null
   const key = keyLabel((settings.data.keys.enter ?? [])[0] ?? '')
   // the way out is said only to a hand that has no key for it
   const out = free && !ride && row?.board && coarse.matches && Math.abs(drive.on ? drive.car?.speed ?? 0 : me!.state.speed) < 1

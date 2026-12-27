@@ -12,11 +12,11 @@ import { STYLE, storeysFor } from '../buildingstyle'
 import { normalOf, onWall, walls } from '../dressing'
 import { planBuilding } from '../dressingdraw'
 import { inRing } from '../footprintmask'
-import { offsetRing, reflectance, sound, type MassInput } from '../massing'
+import { offsetRing, reflectance, roofDeck, roofPlant, sound, type MassInput, type Plant } from '../massing'
 import { ccw, clipRing, WALK_IN } from '../stripmall'
 import { carve, type CutBox, type Tri, type Vert } from './cut'
 import { DOORWAY, PARTITION, partition, pieces, type Split } from './partitions'
-import { HOME_STAIR, placeStair, PUBLIC_STAIR, ramp, runFor, stairFaces, stairSolids, wellOf, type Stair } from './stairs'
+import { HOME_STAIR, LANDING, placeStair, PUBLIC_STAIR, ramp, runFor, stairFaces, stairSolids, wellOf, type Stair } from './stairs'
 import { groundBays, planDoors, seedOf, type Door, type GroundAt, type P2, type Stood } from './doorplan'
 
 type RGB = [number, number, number]
@@ -70,7 +70,13 @@ export interface Interior {
   steps: Solid[]
   /** openings between two rooms of one storey: from the garage into the house */
   ways: Way[]
+  /** from the lobby to the roof of a tall building */
+  lift?: Lift
 }
+/** `core`: the shaft, a hole in every storey it goes through. `at`: the middle of its doors, `yaw` out of them; the same on the roof, at height `z` */
+export interface Lift { core: P2[]; at: P2; yaw: number; roof: { at: P2; yaw: number; z: number } }
+/** m: a lift's doors */
+export const LIFT = { w: 1.1, h: 2.1 }
 /** `at` is on the garage's side of the wall, `yaw` out of the garage; `z` its sill; `steps` up to it, in the garage */
 export interface Way { from: number; to: number; at: P2; yaw: number; z: number; w: number; h: number; steps: Solid[] }
 
@@ -139,6 +145,7 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
   const gable = !m.village && style < 0 && !!m.rect && m.area > 25 && m.area < 500 && m.height < 12 && m.rect.d > 3
   const eaves = m.village ? m.village.block.soffit : m.base + (gable ? m.height * 0.7 : m.height)
   const rooms: Room[] = [], doors: Interior['doors'] = [], stairs: Stair[] = []
+  let lift: Lift | null = null
 
   // the garage first: the rest goes round it
   let garage: P2[] | null = null
@@ -166,12 +173,15 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
       const k = rooms.length - 1
       for (const d of rest) if (ring === inset || d === rest[0]) doors.push({ ...d, room: k })
       if (ring === inset) stairs.push(...upstairs(b, rooms, k, holes, doors, home ? homeFloors(floor, eaves) : fl && style !== STYLE.shed && style !== STYLE.deck ? Array.from({ length: Math.min(MOST_FLOORS, fl.floors) - 1 }, (_, i) => m.base + fl.ground + i * fl.storey) : [], eaves, body))
+      if (ring === inset && use === 'lobby') lift = liftIn(m, ring, holes, rest, stairs)
+      // (every storey has the same `holes`: the shaft goes through them all)
+      if (lift) holes.push(lift.core)
     }
   }
   if (!doors.length) return null
   const ways = home ? intoHouse(rooms, doors, stairs) : []
   const windows = home ? homeWindows(b, rooms) : style >= 0 ? bayWindows(b, body, rooms) : []
-  return { id: `${Math.round(m.ring[0][0] * 10)},${Math.round(m.ring[0][1] * 10)}`, rooms, doors, windows, stairs, steps: doors.flatMap((d) => stepsTo(d, ground)), ways }
+  return { id: `${Math.round(m.ring[0][0] * 10)},${Math.round(m.ring[0][1] * 10)}`, rooms, doors, windows, stairs, steps: doors.flatMap((d) => stepsTo(d, ground)), ways, ...(lift ? { lift } : {}) }
 }
 
 /** m: the least a room upstairs is high, the floor between two storeys, and storeys that can be climbed to with the ground floor */
@@ -210,6 +220,47 @@ function upstairs(b: Stood, rooms: Room[], k: number, holes: P2[][], doors: Inte
   const first = rooms.length
   rooms.push(...next)
   return up.map((z, i) => ({ ...spot, from: i ? first + i - 1 : k, to: first + i, w: size.w, run, z0: zs[i], z1: z, above: i + 1 < up.length, below: i > 0 }))
+}
+
+/** the roof of a building with storeys, and what stands on it: as `buildMassing` draws it */
+export function roofOf(m: MassInput): { deck: number; inners: P2[][] | null; plant: Plant[] } | null {
+  const style = m.style ?? -1
+  if (style < 0 || m.village) return null
+  const r = ccw(m.ring), yards = (m.holes ?? []).filter((q) => q.length >= 3).map((q) => [...ccw(q)].reverse()), h = Math.max(2.4, m.height)
+  return { ...roofDeck([r, ...yards], m.base + h, storeysFor(style, h, m.levels).parapet), plant: roofPlant(r, yards, style, seedOf(m), m.area ?? 0, h) }
+}
+const plantRing = (p: Plant, pad: number): P2[] => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => { const u = a * (p.w / 2 + pad), v = c * (p.d / 2 + pad); return [p.x + p.ex * u - p.ey * v, p.y + p.ey * u + p.ex * v] })
+
+/**
+ * A lift, where a building has a lift house on its roof: the shaft stands out in the lobby with its doors to whoever
+ * comes in, with room to walk all round it, clear of the stairs. Null where there is no such place.
+ */
+function liftIn(m: MassInput, ring: P2[], holes: P2[][], doors: Door[], stairs: Stair[]): Lift | null {
+  const roof = roofOf(m), house = roof?.plant.find((p) => p.house && p.h > LIFT.h + 0.3)
+  if (!roof || !house) return null
+  let out: Lift['roof'] | null = null
+  for (const [nx, ny, half] of [[-house.ey, house.ex, house.d / 2], [house.ey, -house.ex, house.d / 2], [house.ex, house.ey, house.w / 2], [-house.ex, -house.ey, house.w / 2]]) {
+    const p = (v: number): P2 => [house.x + nx * (half + v), house.y + ny * (half + v)]
+    if (![0.5, 1, 1.4].every((v) => { const [x, y] = p(v); return inRing((roof.inners ?? [ccw(m.ring)])[0], x, y) && !roof.plant.some((q) => q !== house && inRing(plantRing(q, 0.35), x, y)) })) continue
+    out = { at: p(0), yaw: Math.atan2(nx, ny), z: roof.deck }
+    break
+  }
+  if (!out) return null
+  const d = doors[0], HW = 1.15, D = 2, ROOM = 1.05
+  const free = ([x, y]: P2): boolean => inRing(ring, x, y) && !holes.some((h) => inRing(h, x, y))
+    && !stairs.some((s) => { const dx = x - s.at[0], dy = y - s.at[1], sn = Math.sin(s.yaw), cs = Math.cos(s.yaw), p = dx * sn + dy * cs; return p > -LANDING && p < s.run + LANDING && Math.abs(dx * cs - dy * sn) < s.w / 2 + 0.3 })
+    && !doors.some((q) => Math.hypot(q.at[0] - x, q.at[1] - y) < q.w / 2 + 0.9)
+  let best: Lift | null = null, least = Infinity
+  for (let v = 3; v < 16; v += 0.5) for (let u = -10; u <= 10; u += 0.5) {
+    const c = Math.abs(v - 5) + Math.abs(u) * 0.7
+    if (c >= least) continue
+    const pts: P2[] = []
+    for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) if (i % 6 === 0 || j % 6 === 0) pts.push(at(d, u + (i / 3 - 1) * (HW + ROOM), v - ROOM + (j / 6) * (D + 2 * ROOM)))
+    if (!pts.every(free)) continue
+    least = c
+    best = { core: ccw([at(d, u - HW, v), at(d, u + HW, v), at(d, u + HW, v + D), at(d, u - HW, v + D)]), at: at(d, u, v), yaw: d.yaw, roof: out }
+  }
+  return best
 }
 
 const RISER = 0.18, TREAD = 0.3
@@ -476,6 +527,20 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
       face(front, [p(...a, s.z0), p(...b, s.z0), p(...b, s.z1), p(...a, s.z1)], [c * u - n * v, n * u + c * v, 0], SILL)
     }
   }
+  if (it.lift) {
+    // steel doors in a frame, and over them the lamp that says it is there; painted ones on the roof
+    const leaf = (out: Tri[], d: { at: P2; yaw: number }, z: number, steel: RGB, frame: RGB, lamp: number) => {
+      const n = normalOf(d.yaw), h = LIFT.w / 2, top = z + LIFT.h
+      const quad = (u0: number, u1: number, a: number, c: number, v: number, colour: RGB, glow = 0) => face(out, [[...at(d, u0, -v), a], [...at(d, u1, -v), a], [...at(d, u1, -v), c], [...at(d, u0, -v), c]], [n[0], n[1], 0], colour, glow)
+      for (const [a, b, c, e] of [[-h - 0.12, -h, z, top + 0.12], [h, h + 0.12, z, top + 0.12], [-h, h, top, top + 0.12]]) quad(a, b, c, e, 0.035, frame)
+      for (const s of [-1, 1]) quad(Math.min(s * 0.012, s * h), Math.max(s * 0.012, s * h), z + 0.01, top, 0.02, steel)
+      quad(-0.012, 0.012, z, top, 0.015, [0.05, 0.05, 0.05])
+      quad(-0.14, 0.14, top + 0.2, top + 0.27, 0.03, [0.98, 0.72, 0.35], lamp)
+    }
+    const core = it.lift.core
+    for (const r of it.rooms) if (r.holes.includes(core)) leaf(faces, it.lift, r.floor, [0.58, 0.59, 0.61], [0.36, 0.36, 0.37], GLOW.lamp)
+    leaf(outside, it.lift.roof, it.lift.roof.z, [0.34, 0.38, 0.40], [0.22, 0.23, 0.24], GLOW.lamp)
+  }
   for (const s of it.stairs) {
     const r = it.rooms[s.from], size = r.use === 'home' && !r.level && it.rooms[s.to].use === 'upstairs' || r.use === 'upstairs' ? HOME_STAIR : PUBLIC_STAIR
     const wood: RGB = FLOOR_COLOURS.planks.includes(r.finish.floorColour) ? r.finish.floorColour : size === HOME_STAIR ? WOOD[0] : TILES[2]
@@ -573,7 +638,17 @@ export function solidsOf(b: Stood, it: Interior): Solid[] {
   // everything over the rooms, as solid as it was
   const long = body.map((a, i) => [a, body[(i + 1) % body.length]] as const).reduce((x, y) => (Math.hypot(y[1][0] - y[0][0], y[1][1] - y[0][1]) > Math.hypot(x[1][0] - x[0][0], x[1][1] - x[0][1]) ? y : x))
   const yaw = m.rect ? (m.rect.yaw_deg * Math.PI) / 180 : Math.atan2(long[1][1] - long[0][1], long[1][0] - long[0][0])
-  if (top - over > 0.05) for (const q of footprintBoxes(m.ring, yaw, m.holes)) out.push({ ...q, z0: over, z1: top, yaw })
+  const roof = roofOf(m), deck = roof?.deck ?? top
+  if (roof || top - over > 0.05) for (const q of footprintBoxes(m.ring, yaw, m.holes)) out.push({ ...q, z0: Math.min(over, deck - 0.15), z1: deck, yaw })
+  if (roof) {
+    // the parapet round it, and what stands on it
+    if (roof.inners) for (const [k, r] of [ccw(m.ring), ...(m.holes ?? []).filter((h) => h.length >= 3).map(ccw)].entries()) r.forEach((a, i) => { const c = r[(i + 1) % r.length]; if (Math.hypot(c[0] - a[0], c[1] - a[1]) > 0.05) out.push(beam(a, c, 0.34, k ? 1 : -1, deck - 0.1, m.base + Math.max(2.4, m.height))) })
+    for (const p of roof.plant) out.push({ x: p.x, y: p.y, hx: p.w / 2, hy: p.d / 2, z0: deck - 0.1, z1: deck + p.h, yaw: Math.atan2(p.ey, p.ex) })
+  }
+  if (it.lift) {
+    const [a, b, c] = it.lift.core, k = it.rooms.filter((r) => r.holes.includes(it.lift!.core))
+    out.push({ x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, hx: Math.hypot(b[0] - a[0], b[1] - a[1]) / 2, hy: Math.hypot(c[0] - b[0], c[1] - b[1]) / 2, z0: Math.min(...k.map((r) => r.floor)) - 0.3, z1: over, yaw: Math.atan2(b[1] - a[1], b[0] - a[0]) })
+  }
   if (b.house) for (const s of planBuilding(b.house.bd, b.house.base, b.house.street, 1)) {
     const deep = s.part === 'porch-floor' ? 1.7 : s.part === 'porch-step-concrete' ? 0.6 : s.part === 'door-stair' ? s.deep ?? 0 : s.part === 'porch-post' ? 0.14 : 0
     if (!deep) continue

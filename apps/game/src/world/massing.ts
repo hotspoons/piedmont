@@ -380,41 +380,19 @@ function pushBand(b: Build, r: [number, number][], out: number, z0: number, z1: 
   }
 }
 
-/**
- * The top of a styled building: a roof set down behind a parapet with a coping on it, the
- * mouldings its style carries, and the plant that stands on every flat roof there is (the lift
- * house, the air handlers), which is most of what a skyline is made of from above and from afar.
- */
-function flatTop(b: Build, r: [number, number][], yards: [number, number][][], foot: number, top: number, fl: { ground: number; parapet: number }, style: number, seed: number, area: number, wall: [number, number, number], roof: [number, number, number], wi: number, ri: number, wallLayer: number, roofLayer: number) {
-  const rings = [r, ...yards]
+/** Where a styled building's roof lies: behind a parapet, when its outline leaves room for one (`inners`: its inside faces) */
+export function roofDeck(rings: [number, number][][], top: number, parapet: number): { deck: number; inners: [number, number][][] | null } {
   const inners = rings.map((q) => offsetRing(q, -0.34))
-  const walled = rings.every((q, i) => sound(q, inners[i]))
-  const deck = walled ? top - Math.min(0.9, fl.parapet * 0.8) : top
-  const cap: [number, number, number] = [Math.min(1, wall[0] * 1.15), Math.min(1, wall[1] * 1.15), Math.min(1, wall[2] * 1.15)]
-  pushDeck(b, walled ? inners : rings, deck, roof, 100 + ri, roofLayer)
-  if (walled) rings.forEach((r, k) => {
-    const inner = inners[k]
-    for (let i = 0; i < r.length; i++) {
-      const j = (i + 1) % r.length
-      // the coping, then the parapet's inside face
-      pushTri(b, r[i][0], r[i][1], top, r[j][0], r[j][1], top, inner[j][0], inner[j][1], top, cap, wi, wallLayer)
-      pushTri(b, r[i][0], r[i][1], top, inner[j][0], inner[j][1], top, inner[i][0], inner[i][1], top, cap, wi, wallLayer)
-      pushTri(b, inner[j][0], inner[j][1], deck, inner[i][0], inner[i][1], deck, inner[i][0], inner[i][1], top, wall, wi, wallLayer)
-      pushTri(b, inner[j][0], inner[j][1], deck, inner[i][0], inner[i][1], top, inner[j][0], inner[j][1], top, wall, wi, wallLayer)
-    }
-  })
-  const tall = top - foot
-  if (style === STYLE.classical) {
-    pushBand(b, r, 0.75, top - fl.parapet - 0.55, top - fl.parapet + 0.25, cap, wi, wallLayer)
-    pushBand(b, r, 0.28, foot + fl.ground - 0.35, foot + fl.ground, cap, wi, wallLayer)
-  } else if (style === STYLE.masonry && tall > 8) {
-    if ((seed * 41) % 1 > 0.35) pushBand(b, r, 0.42, top - 0.75, top - 0.12, cap, wi, wallLayer)
-  } else if (style === STYLE.retail) {
-    pushBand(b, r, 0.12, top - 0.35, top + 0.02, cap, wi, wallLayer)
-  }
+  return rings.every((q, i) => sound(q, inners[i])) ? { deck: top - Math.min(0.9, parapet * 0.8), inners } : { deck: top, inners: null }
+}
 
-  // what stands on it: placed by the building's own numbers, kept clear of the edge
-  if (area < 180 || style === STYLE.deck) return
+/** a box on a roof: its middle, its size along `ex, ey` and across, its height. `house`: the lift comes up in it */
+export interface Plant { x: number; y: number; ex: number; ey: number; w: number; d: number; h: number; side: 'wall' | 'grey' | 'pale'; lid: 'roof' | 'dark'; house: boolean }
+
+/** What stands on a flat roof: placed by the building's own numbers, kept clear of the edge. `r` counter-clockwise. */
+export function roofPlant(r: [number, number][], yards: [number, number][][], style: number, seed: number, area: number, tall: number): Plant[] {
+  const out: Plant[] = []
+  if (area < 180 || style === STYLE.deck) return out
   let rnd = Math.floor(seed * 4294967295) >>> 0
   const next = () => { rnd = (Math.imul(rnd, 1664525) + 1013904223) >>> 0; return rnd / 4294967296 }
   for (let i = 0; i < 4; i++) next()
@@ -438,22 +416,57 @@ function flatTop(b: Build, r: [number, number][], yards: [number, number][][], f
     placed.push([x, y, rad])
     return true
   }
-  const put = (w: number, d: number, h: number, side: [number, number, number], lid: [number, number, number]) => {
+  const put = (w: number, d: number, h: number, side: Plant['side'], lid: Plant['lid'], house = false) => {
     for (let t = 0; t < 10; t++) {
       const x = x0 + (x1 - x0) * (t < 3 ? 0.35 + 0.3 * next() : next()), y = y0 + (y1 - y0) * (t < 3 ? 0.35 + 0.3 * next() : next())
       if (!fits(x, y, w, d)) continue
-      pushBox(b, x, y, ex, ey, w, d, deck, deck + h, side, lid, 100 + ri)
+      out.push({ x, y, ex, ey, w, d, h, side, lid, house })
       return
     }
   }
-  const grey: [number, number, number] = [0.42, 0.42, 0.41], dark: [number, number, number] = [0.20, 0.20, 0.20]
   if (tall > 12) {
     const k = Math.min(1.6, Math.sqrt(area) / 28)
-    put(7 * k + 3 * next(), 4.5 * k + 2 * next(), 3.4 + 1.6 * next(), style === STYLE.curtain ? grey : wall, roof)
-    if (area > 2200) put(9 * next() + 6, 6, 3 + 1.4 * next(), grey, dark)
+    put(7 * k + 3 * next(), 4.5 * k + 2 * next(), 3.4 + 1.6 * next(), style === STYLE.curtain ? 'grey' : 'wall', 'roof', true)
+    if (area > 2200) put(9 * next() + 6, 6, 3 + 1.4 * next(), 'grey', 'dark')
   }
   const units = Math.min(16, Math.floor(area / (style === STYLE.shed ? 900 : 260)) + 1)
-  for (let i = 0; i < units; i++) put(1.6 + 2.6 * next(), 1.3 + 1.1 * next(), 1.1 + 0.9 * next(), next() > 0.5 ? grey : [0.55, 0.55, 0.53], dark)
+  for (let i = 0; i < units; i++) put(1.6 + 2.6 * next(), 1.3 + 1.1 * next(), 1.1 + 0.9 * next(), next() > 0.5 ? 'grey' : 'pale', 'dark')
+  return out
+}
+
+/**
+ * The top of a styled building: a roof set down behind a parapet with a coping on it, the
+ * mouldings its style carries, and the plant that stands on every flat roof there is (the lift
+ * house, the air handlers), which is most of what a skyline is made of from above and from afar.
+ */
+function flatTop(b: Build, r: [number, number][], yards: [number, number][][], foot: number, top: number, fl: { ground: number; parapet: number }, style: number, seed: number, area: number, wall: [number, number, number], roof: [number, number, number], wi: number, ri: number, wallLayer: number, roofLayer: number) {
+  const rings = [r, ...yards]
+  const { deck, inners } = roofDeck(rings, top, fl.parapet)
+  const cap: [number, number, number] = [Math.min(1, wall[0] * 1.15), Math.min(1, wall[1] * 1.15), Math.min(1, wall[2] * 1.15)]
+  pushDeck(b, inners ?? rings, deck, roof, 100 + ri, roofLayer)
+  if (inners) rings.forEach((r, k) => {
+    const inner = inners[k]
+    for (let i = 0; i < r.length; i++) {
+      const j = (i + 1) % r.length
+      // the coping, then the parapet's inside face
+      pushTri(b, r[i][0], r[i][1], top, r[j][0], r[j][1], top, inner[j][0], inner[j][1], top, cap, wi, wallLayer)
+      pushTri(b, r[i][0], r[i][1], top, inner[j][0], inner[j][1], top, inner[i][0], inner[i][1], top, cap, wi, wallLayer)
+      pushTri(b, inner[j][0], inner[j][1], deck, inner[i][0], inner[i][1], deck, inner[i][0], inner[i][1], top, wall, wi, wallLayer)
+      pushTri(b, inner[j][0], inner[j][1], deck, inner[i][0], inner[i][1], top, inner[j][0], inner[j][1], top, wall, wi, wallLayer)
+    }
+  })
+  const tall = top - foot
+  if (style === STYLE.classical) {
+    pushBand(b, r, 0.75, top - fl.parapet - 0.55, top - fl.parapet + 0.25, cap, wi, wallLayer)
+    pushBand(b, r, 0.28, foot + fl.ground - 0.35, foot + fl.ground, cap, wi, wallLayer)
+  } else if (style === STYLE.masonry && tall > 8) {
+    if ((seed * 41) % 1 > 0.35) pushBand(b, r, 0.42, top - 0.75, top - 0.12, cap, wi, wallLayer)
+  } else if (style === STYLE.retail) {
+    pushBand(b, r, 0.12, top - 0.35, top + 0.02, cap, wi, wallLayer)
+  }
+
+  const tone = { wall, grey: [0.42, 0.42, 0.41], pale: [0.55, 0.55, 0.53], roof, dark: [0.20, 0.20, 0.20] } as Record<Plant['side'] | Plant['lid'], [number, number, number]>
+  for (const p of roofPlant(r, yards, style, seed, area, tall)) pushBox(b, p.x, p.y, p.ex, p.ey, p.w, p.d, deck, deck + p.h, tone[p.side], tone[p.lid], 100 + ri)
 }
 
 /**

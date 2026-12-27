@@ -131,6 +131,34 @@ describe('the rooms behind them', () => {
     expect(planInterior(house({ base: 1.6 }), flat)?.ways).toEqual([])
     expect(planInterior(house({}, null), flat)!.ways).toEqual([])
   })
+  it('a tall building has a lift: room to walk round it in the lobby, and a way out on to the roof', async () => {
+    let some = 0
+    for (const [style, w, d, h] of [[STYLE.masonry, 34, 22, 30], [STYLE.curtain, 40, 40, 60], [STYLE.ribbon, 60, 24, 24], [STYLE.classical, 45, 30, 20]]) for (const x of [0, 37, 81]) {
+      const b = styled(style, w, d, h), m = b.mass
+      m.ring = rect(w, d, x, x / 2)
+      const it = planInterior(b, flat)!, l = it.lift, named = `${style} ${x}`
+      if (!l) continue
+      some++
+      const solid = solidsOf(b, it), step = (q: { at: P2; yaw: number }, v: number, u = 0): P2 => [q.at[0] + Math.sin(q.yaw) * v + Math.cos(q.yaw) * u, q.at[1] + Math.cos(q.yaw) * v - Math.sin(q.yaw) * u]
+      // on every storey: floor in front of its doors, the shaft behind them, and a wall of it to see
+      for (const r of it.rooms) {
+        expect(r.holes).toContain(l.core)
+        for (const v of [0.4, 0.8]) expect(solidAt(solid, ...step(l, v), r.floor + 1), named).toBe(false)
+        expect(solidAt(solid, ...step(l, -0.5), r.floor + 1), named).toBe(true)
+      }
+      // on the roof: something to stand on that is where the roof is drawn, and nothing in the way
+      const z = l.roof.z, drawn = await buildMassing([m], null)
+      expect(z).toBeLessThan(m.base + m.height)
+      expect([...drawn.pos].some((v, i) => i % 3 === 1 && Math.abs(v - z) < 1e-3), named).toBe(true)
+      for (const v of [0.4, 0.8, 1.2]) { expect(solidAt(solid, ...step(l.roof, v), z - 0.05), named).toBe(true); expect(solidAt(solid, ...step(l.roof, v), z + 1), named).toBe(false) }
+      expect(solidAt(solid, ...step(l.roof, -0.5), z + 1), named).toBe(true)
+      // nobody walks off it without climbing the parapet
+      const edge = m.ring[0], c = Math.hypot(edge[0] - x, edge[1] - x / 2), out: P2 = [edge[0] - ((edge[0] - x) / c) * 0.2, edge[1] - ((edge[1] - x / 2) / c) * 0.2]
+      expect(solidAt(solid, ...out, z + 0.4), named).toBe(true)
+    }
+    expect(some).toBeGreaterThan(8)
+    expect(planInterior(styled(STYLE.masonry, 30, 18, 8), flat)!.lift).toBeUndefined()
+  })
   it('a garage holds a car, at the level of the drive', () => {
     const it = planInterior(house(), flat)!, g = it.rooms.find((r) => r.use === 'garage')!
     expect(g.floor).toBeLessThan(0.1)

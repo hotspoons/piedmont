@@ -130,6 +130,7 @@ Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
 open for people, small animals and anything else that fits. Garage and loading doors open for a vehicle that
 drives up to them, so you can park inside. Houses, garages, offices and shops are furnished; a shop
 goes by what the map says trades there.
+A tall building has a lift in its lobby: **G** at its doors takes you up to the roof, and down again.
 
 On a gamepad the left stick moves or steers and the right one looks; RB runs, A jumps or brakes. The
 triggers are the throttle and the brake, or up and down for what hovers.
