@@ -9,7 +9,7 @@ import { assetsvc } from '../../assets/assetsvc'
 import { SCHEMA, packVehicles, unpackVehicles } from '../../game/vehicles/check.mjs'
 import { carBody } from '../../game/vehicles/cars'
 import type { VehicleDef } from '../../game/vehicles/def'
-import { drawVehicle, looksOf } from '../../game/vehicles/figure'
+import { drawVehicle, figureFor, looksOf } from '../../game/vehicles/figure'
 import { GLB_LIMITS, lookAtGlb } from '../../game/vehicles/glb'
 import { VEHICLES } from '../../game/vehicles/library'
 import type { Vehicle } from '../../game/vehicles/registry'
@@ -38,6 +38,7 @@ export interface VehicleTypesOpts { /** the world in hand, whose own vehicles ca
 
 function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; left: () => void } {
   const bar = el('div', 'bld-bar'), body = el('div', 'bld-scroll')
+  host.classList.add('bld-screen')
   host.append(bar, body)
   let search = '', draft: VehicleDef | null = null, saved = '', view: MeshView | null = null, faults: string[] = [], drawnFor = 0
   const leaveDraft = () => { VEHICLES.remove('program', { owner: DRAFT }); view?.dispose(); view = null }
@@ -288,7 +289,7 @@ function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; lef
       i.click()
     }
     function picture(): void {
-      const v = VEHICLES.use(draft!.id), n = ++drawnFor, car = v.doc ? carBody(v) : null, drawn = car?.object ? { root: car.object, ready: car.ready } : drawVehicle(v)
+      const v = VEHICLES.use(draft!.id), n = ++drawnFor, car = v.doc ? carBody(v) : null, drawn = car?.object ? { root: car.object, ready: car.ready } : v.row.figure && v.row.figure === v.def.model?.figure ? { root: figureFor(v.id).root, ready: Promise.resolve() } : drawVehicle(v)
       void drawn.ready.then(() => { if (n === drawnFor) { view?.show(drawn.root); report() } })
     }
     changed(false)
