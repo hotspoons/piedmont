@@ -81,10 +81,10 @@ export const SCHEMA = [
 
   /* ---- brand logos on the shop signs (bake/piedmont_bake/logos.py) ---- */
   {
-    key: 'logos.sources', group: 'logos', kind: 'enum', env: 'PIEDMONT_LOGO_SOURCES', def: 'website,commons,logo.dev',
-    options: ['website,commons,logo.dev', 'commons,website,logo.dev', 'website,commons', 'logo.dev', 'none'],
+    key: 'logos.sources', group: 'logos', kind: 'enum', env: 'PIEDMONT_LOGO_SOURCES', def: 'commons,website,logo.dev',
+    options: ['commons,website,logo.dev', 'website,commons,logo.dev', 'website,commons', 'logo.dev', 'none'],
     label: 'Where logos come from',
-    note: 'The first place that has a logo gives it. Brands’ own websites and Wikimedia Commons are free. logo.dev is paid for and needs a key.',
+    note: 'The first place that has a logo gives it. Wikimedia Commons (mostly the whole name, as over a door) and brands’ own websites (often only the emblem) are free. logo.dev is paid for and needs a key.',
   },
   {
     key: 'logos.sites', group: 'logos', kind: 'int', env: 'PIEDMONT_LOGO_SITES_MAX', def: '600',

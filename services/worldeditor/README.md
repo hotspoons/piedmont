@@ -277,7 +277,7 @@ Environment only, so the chart and a laptop run the same code.
 | `PIEDMONT_EDITOR_NAMESPACE` | default: the pod's own |
 | `PIEDMONT_EDITOR_S3_BUCKET` `_ENDPOINT` `_REGION` `_PREFIX` `_S3_SECRET` | the publish target |
 | `PIEDMONT_EDITOR_PYTHON` `_BAKE_DIR` | the local runner's interpreter and working directory |
-| `PIEDMONT_LOGO_SOURCES` `PIEDMONT_LOGO_SITES_MAX` | brand logos on shop signs: who is asked, in order (`website,commons,logo.dev`; `none` for lettering), and the most brands to look for on the web per bake (600) |
+| `PIEDMONT_LOGO_SOURCES` `PIEDMONT_LOGO_SITES_MAX` | brand logos on shop signs: who is asked, in order (`commons,website,logo.dev`; `none` for lettering), and the most brands to look for on the web per bake (600) |
 | `LOGO_DEV_SECRET_KEY` `PIEDMONT_LOGO_MAX` | the logo.dev key (or type it into the Bake tab; no key, nothing is asked of logo.dev) and the most logos a map may buy there (50) |
 | `PIEDMONT_EDITOR_SEED_SITES` | a `sites.json` to seed the worlds from on an empty volume |
 | `PIEDMONT_EDITOR_CORS` | other origins that may call the service, separated by commas. Empty by default: the page is same-origin. `*` is ignored |

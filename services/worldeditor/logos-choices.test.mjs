@@ -56,7 +56,7 @@ test('a choice is authored work, and the sources reach the bake without a key', 
   await mkdir(path.join(root, 'sites', 'w', 'web'), { recursive: true })
   await writeFile(path.join(root, 'sites', 'w', 'manifest.json'), '{}')
   const settings = await new Settings(root, {}).load()
-  await settings.set({ 'logos.sources': 'commons,website,logo.dev' })
+  await settings.set({ 'logos.sources': 'website,commons,logo.dev' })
   await assert.rejects(settings.set({ 'logos.sources': 'google' }))
   const runs = new Runs(store, { available: false }, { force: 'local', python: '/usr/bin/env', cwd: root, logos: () => ({ sources: settings.get('logos.sources'), sites: settings.value('logos.sites'), key: '', max: 50 }) })
   const python = path.join(root, 'python')
@@ -64,6 +64,6 @@ test('a choice is authored work, and the sources reach the bake without a key', 
   runs.cfg.python = python
   const run = await runs.logos('w')
   while (!/done|failed/.test((await runs.get(run.id)).state)) await new Promise((r) => setTimeout(r, 20))
-  assert.match(await readFile(store.logFile(run.id), 'utf8'), /RAN logos w commons,website,logo\.dev 600/)
+  assert.match(await readFile(store.logFile(run.id), 'utf8'), /RAN logos w website,commons,logo\.dev 600/)
   await assert.rejects(runs.logos('never-baked'), (e) => e.status === 404)
 }))
