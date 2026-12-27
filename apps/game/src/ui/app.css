@@ -277,13 +277,16 @@ body.chrome-off .drivepad { display: none; }
   body.game-mode #minimap:not(.open) { top: calc(var(--s3) + env(safe-area-inset-top)); }
 }
 
+#minimap.turning .mm-canvas { visibility: hidden; }
+
 /* ---- the whole map ---- */
 #minimap.open { inset: 0; width: auto; height: auto; border-radius: 0; box-shadow: none; z-index: var(--z-modal); cursor: grab; background: #1b1f22; }
 #minimap.open:active { cursor: grabbing; }
 #minimap.open.by-hand { cursor: none; }
 .mapfull { position: absolute; inset: 0; pointer-events: none; color: var(--hud-ink); font-size: var(--text-md); }
 .mapfull button { pointer-events: auto; }
-.mapfull .btn { color: var(--hud-ink); }
+.mapfull { --map-ground: rgb(40 45 49 / 95%); }
+.mapfull .btn, .mapfull .btn .icon { color: var(--hud-ink); }
 .mapfull .btn:hover { background: rgb(255 255 255 / 12%); }
 .mapfull-head { position: absolute; left: calc(var(--s5) + env(safe-area-inset-left)); top: calc(var(--s5) + env(safe-area-inset-top)); display: grid; gap: var(--s3); justify-items: start; text-shadow: 0 0 6px #1b1f22, 0 0 14px #1b1f22; }
 .mapfull-head h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
@@ -305,10 +308,10 @@ body.chrome-off .drivepad { display: none; }
 /* where a mark would go, for a hand without a pointer */
 .mapfull-aim { display: none; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px rgb(0 0 0 / 60%), inset 0 0 0 1.5px rgb(0 0 0 / 60%); }
 .by-hand .mapfull-aim { display: block; }
-.mapfull-card { position: absolute; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: var(--s2); padding: 6px 6px 6px 12px; font-size: 14px; white-space: nowrap; background: var(--map-ground); border-radius: var(--r2); box-shadow: var(--hud-frame); }
+.mapfull-card { position: absolute; left: 50%; bottom: calc(72px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: var(--s2); padding: 6px 6px 6px 12px; font-size: 14px; white-space: nowrap; background: var(--map-ground); border-radius: var(--r2); box-shadow: var(--hud-frame); }
 .mapfull-card > svg { color: var(--map-mark); }
 .mapfull-card-text { padding-right: var(--s3); font-variant-numeric: tabular-nums; }
-.mapfull-hints { position: absolute; left: 0; right: 0; bottom: calc(var(--s5) + env(safe-area-inset-bottom)); display: flex; justify-content: center; gap: var(--s5); font-size: var(--text-sm); color: var(--hud-ink-2); text-shadow: 0 0 6px #1b1f22; }
+.mapfull-hints { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--s5) + env(safe-area-inset-bottom)); display: flex; gap: var(--s4); padding: 7px 12px; white-space: nowrap; font-size: var(--text-sm); color: var(--hud-ink); background: var(--map-ground); border-radius: var(--r2); box-shadow: var(--hud-frame); }
 .mapfull-hints span { display: inline-flex; align-items: center; gap: 7px; }
 @media (max-width: 900px), (max-height: 480px) { .mapfull-key { display: none; } }
 @media (max-width: 760px) { .mapfull-hints span:nth-child(n + 4) { display: none; } .mapfull-head h1 { font-size: var(--text-xl); } .mapfull-list { display: none; } }
@@ -324,7 +327,7 @@ body.dock-left #attribution, body.dock-left .menubtn { left: calc(min(440px, 46v
    screen; it is small because it is a credit, and it opens into the full list when clicked. */
 #attribution {
   position: fixed; left: calc(var(--s5) + env(safe-area-inset-left)); bottom: calc(6px + env(safe-area-inset-bottom)); z-index: var(--z-hud);
-  font-size: 10px; line-height: 1.5; color: var(--hud-ink-2);
+  font-size: 11px; line-height: 1.4; color: var(--hud-ink);
   max-width: min(46vw, 420px);
 }
 #attribution .attrib-short {

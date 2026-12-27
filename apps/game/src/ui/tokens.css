@@ -133,7 +133,7 @@
   --hud-ink-2: rgb(255 255 255 / 80%);
   --hud-track: rgb(255 255 255 / 22%);
   --map-mark: #ff6f91;        /* the player's own mark (game/map/mapink.ts) */
-  --hud-shadow: 0 1px 2px rgb(0 0 0 / 80%), 0 0 10px rgb(0 0 0 / 50%);
+  --hud-shadow: 0 0 1px rgb(0 0 0 / 90%), 0 1px 3px rgb(0 0 0 / 85%), 0 0 12px rgb(0 0 0 / 60%);
 }
 
 :root[data-theme='light'] {

@@ -461,8 +461,8 @@ Rich's morning list, each fixed where it was measured to be broken (`probes/edit
   lights). A detached sign takes its `:face` batch with it (the vanishing or floating octagon).
   Street-name blades are one merged mesh per site and still cannot be hit or detached; that needs
   them built as instances.
-- **Waypoint.** `ui/waypoint.ts`: a tilted-plane arrow in the corner, the distance, a message that
-  folds on a click. A program sets it with `api.waypoint(at, text)`; otherwise the races supply it:
+- **Waypoint.** On the strip over the map (`ui/gamehud.ts`): an arrow, what it is, the distance, and the
+  way there on the map. A program sets it with `api.waypoint(at, text)`; otherwise the races supply it:
   the nearest ring and its road, "cross the start line", then each next gate.
 - **Also:** a level opened from the menu starts physics and rebuilds the car (collisions and the
   hero model were missing that way); models lie along the nose axis with a wheel-overhang guess

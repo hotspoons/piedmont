@@ -150,6 +150,7 @@ export class GameMap {
   }
   private hear(m: FromMap) {
     if (m.type === 'nav') { this.nav = m.nav; this.sayTurn(); this.sayCard() }
+    else if (m.type === 'drawn') { if (m.full === this.full) this.el.classList.remove('turning') }
     else if (m.type === 'ready') this.bbox = m.bbox
     else if (m.type === 'stats') this.last = m
     else if (m.type === 'error') console.warn('map:', m.message)
@@ -265,6 +266,8 @@ export class GameMap {
   setOpen(on: boolean): void {
     if (on === this.full) return
     this.full = on
+    // the last picture was drawn for the other size: nothing until the next one is there
+    this.el.classList.add('turning')
     this.over.hidden = !on
     this.resize()
     if (on) {

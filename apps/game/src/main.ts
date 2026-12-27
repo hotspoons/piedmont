@@ -66,6 +66,7 @@ import { weaponPresetDoc } from './game/combat/weaponpresets'
 import type { From } from './game/modes/place'
 import { ModeName, RidePrompt } from './ui/modename'
 import { GameMap } from './game/map/gamemap'
+import { jobMarks } from './game/map/jobmarks'
 import type { MapMark } from './game/map/mapink'
 import { siteProjector } from './game/move/siteproj'
 import { Sky } from './visuals/sky'
@@ -3025,20 +3026,9 @@ function syncMap(): void {
     marks.push({ id: 'gate', ...goal, kind: 'race', icon: 'p-flag', label: gate.name, pin: true })
   } else if (raceWorld) for (const m of raceWorld.markers) marks.push({ id: `race:${m.course.id}`, x: m.x, y: m.y, kind: 'race', icon: 'p-flag', label: m.course.name })
   if (!goal && programWaypoint) goal = { x: programWaypoint.x, y: programWaypoint.y }
-  const listed = new Map(mapJobs.items.map((o) => [`obj:${o.id}`, o]))
-  let picked = false
-  for (const m of zoneMarks.list()) {
-    const o = listed.get(m.id), here = !!goal && Math.hypot(m.x - goal.x, m.y - goal.y) < 8
-    // the arrow's own mark is not drawn over the objective it stands on
-    if (m.id === 'goal' && picked) continue
-    if (o || m.id === 'goal') {
-      const chosen = o ? o.id === mapJobs.selected || here : true
-      picked ||= chosen && here
-      marks.push({ id: m.id, x: m.x, y: m.y, kind: chosen ? 'objective' : 'other', label: o?.title ?? programWaypoint?.text, pin: chosen })
-    } else marks.push({ id: m.id, x: m.x, y: m.y, kind: 'thing', icon: markIcon(m.kind) })
-  }
+  marks.push(...jobMarks({ marks: zoneMarks.list(), items: mapJobs.items, selected: mapJobs.selected, goal, text: programWaypoint?.text, icon: markIcon }))
   if (!drive.on && drive.car && site?.groundAt(drive.car.pos.x, drive.car.pos.z) !== null) marks.push({ id: 'car', x: drive.car.pos.x, y: -drive.car.pos.z, kind: 'yours', icon: 'm-car', label: 'Your car' })
-  minimap.setMarks(picked ? marks.filter((m) => m.id !== 'goal') : marks)
+  minimap.setMarks(marks)
   minimap.setGoal(goal)
 }
 /** the program's list as it last gave it, for the map */
@@ -6241,7 +6231,7 @@ function frame() {
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
   people.draw(paused ? 0 : dt, camera, me)
   powers.draw(paused ? 0 : dt, camera, !!me?.held && me.firstPerson)
-  if (gameHud.visible) { const fight = people.fighting; gameHud.setHealth(people.health, fight); gameHud.setPowers(powers.hud(), fight) }
+  if (gameHud.visible) { const fight = people.danger; gameHud.setHealth(people.health, fight); gameHud.setPowers(powers.hud(), fight) }
   beacon.update(camera, !drive.on && drive.car && !(me?.held && me.pos.distanceTo(drive.car.pos) < 18) ? drive.car.pos : null, dt)
   // `auto` holds the frame rate: resolution first, and a lower level when that has run out
   if (site && isAuto()) {

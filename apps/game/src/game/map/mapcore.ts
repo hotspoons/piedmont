@@ -23,6 +23,8 @@ export type FromMap =
   | { type: 'ready'; bbox: [number, number, number, number] }
   | { type: 'nav'; nav: MapNav | null }
   | { type: 'stats'; cells: number; pending: number; draws: number; ms: number; level: string; triangles: number }
+  /** the first picture at this size is there */
+  | { type: 'drawn'; full: boolean }
   | { type: 'error'; message: string }
 
 /** never more squares than this for one picture: past it, the next coarser level */
@@ -65,9 +67,10 @@ export class MapCore {
   private finding = false
   private foundFor: { x: number; y: number } | null = null
   private foundAt = 0
-  private drawnAt = -1
+  private drawnAt = -Infinity
   private lost = 0
   private told = ''
+  private size: boolean | null = null
 
   constructor(post: (m: FromMap) => void) { this.post = post }
 
@@ -167,6 +170,7 @@ export class MapCore {
     const g = this.goal, end = this.follow?.route.pts.at(-1)
     const dash: [number, number, number, number] | null = !g ? null : this.follow && end ? (this.follow.route.short > 40 ? [end[0], end[1], g.x, g.y] : null) : f.me && this.finding ? [f.me.x, f.me.y, g.x, g.y] : null
     this.ink.draw({ view: v, me: f.me, marks: this.marks, cells: cells.map((c) => c.cell), full: f.full, dash }, f.dpr)
+    if (this.size !== f.full) this.post({ type: 'drawn', full: (this.size = f.full) })
     this.ms = this.ms * 0.9 + (performance.now() - t0) * 0.1
     this.trim()
     if (this.tick % 30 === 1) { let n = 0; for (const c of cells) n += this.trianglesOf(c); this.post({ type: 'stats', cells: cells.length, pending: this.asked.size, draws: gl.draws, ms: +this.ms.toFixed(2), level: this.level, triangles: n }) }
@@ -258,7 +262,7 @@ export class MapCore {
 
   private setRoute(r: Route | null) {
     this.follow = r ? new Follow(r) : null
-    this.drawnAt = -1
+    this.drawnAt = -Infinity
     this.lost = 0
     if (!r) this.gl?.setRoute(null)
   }

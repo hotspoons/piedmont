@@ -282,8 +282,8 @@ export class GameHud {
       const hot = (t.rpm ?? 0) > 0.93 * (t.redline || Infinity)
       if (this.changed('hot', String(hot), true)) this.gear.classList.toggle('hot', hot)
     }
-    if (this.changed('pic', t.icon, true)) { this.pic.replaceChildren(icon(t.icon, 20)); this.pic.title = t.craft }
-    this.hide(this.pic, !p.speed)
+    if (this.changed('pic', t.icon, true)) { this.pic.replaceChildren(icon(t.icon, 26)); this.pic.title = t.craft }
+    this.hide(this.pic, t.afoot || !p.speed)
     // the street when it changes; the height and the way while flying
     if (this.changed('road', t.road ?? '', true) && t.road) this.until.road = now + ROAD_MS
     let where = ''

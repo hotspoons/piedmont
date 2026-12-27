@@ -858,9 +858,6 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     tex.generateMipmaps = !(tex as unknown as { isCompressedTexture?: boolean }).isCompressedTexture
     tex.minFilter = THREE.LinearMipmapLinearFilter
     imagery = tex
-
-    // NOTE: minimap.ts fetches layers.naip.file separately and that is not waste — it draws the
-    // imagery into a 2D canvas, which cannot read a GPU-compressed texture.
   }
   // The per-tile vegetation mask (vegmask.ts). It used to be a second gate on the grass on top of
   // the ground's own "is this verge?" — asking the air photo "is this green?" and winning over whole

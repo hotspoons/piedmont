@@ -243,6 +243,8 @@ export class MapInk {
     project(v, g.x, g.y, 0, p)
     project(v, g.x, g.y + D, 0, q)
     const e = toEdge(v.w, v.h, 9, cx, cy, q.x - p.x, q.y - p.y)
+    // clear of health and breath, which lie on the lower edge
+    e.y = Math.min(e.y, v.h - 20)
     c.font = `700 11px ${FONT}`
     c.textAlign = 'center'
     c.textBaseline = 'middle'
