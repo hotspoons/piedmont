@@ -4,7 +4,9 @@
     "typescript",
     "oxc"
   ],
-  "rules": {},
+  "rules": {
+    "no-template-curly-in-string": "error"
+  },
   "ignorePatterns": [
     "dist",
     "node_modules",
