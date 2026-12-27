@@ -36,7 +36,9 @@ on opens beside them (on a phone, in place of them):
 - **Playing**: how you get about (the car, on foot, on wheels, an
   animal, an aircraft, the free camera) and
   whether the world is solid (applies when the world next loads).
-- **Time and weather**: the time of day, the season and the weather.
+- **Time and weather**: the time of day, the season and the weather. The season goes by the date unless
+  you pick one, and says which date that is. An hour you set is kept for next time; a date you set
+  is kept until you close the tab.
 - **Graphics**: detail, reflections, smooth edges, style, hill height and trees.
 - **Layers**: show or hide each part of the world.
 - **Sound**: mute, and the volume of everything, the engine and the interface.
