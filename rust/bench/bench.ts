@@ -109,7 +109,8 @@ export async function run(site: string, parts: string) {
       mods.guests[0].x.pm_config(9)
       simd.modules = mods
       t.op(0, 1 / 30, 90); simd.modules = null; u.op(0, 1 / 30, 90)
-      const at = (c: typeof t) => new Uint8Array(...c.cars(), 2000)
+      // (field by field: between the fields lies whatever the memory held before)
+      const l = JSON.parse(t.layout) as Record<string, number>, at = (c: typeof t) => { const [b, from] = c.cars(), f = new Float64Array(b); return Array.from({ length: 2000 }, (_, i) => ['x', 'y', 'yaw', 'v', 's'].map((k) => f[(from + i * l.size + l[k]) >> 3])).flat() }
       say(`one that traps: ${mods.guests[0].calls} call(s) in 1 op, ${mods.guests[0].faults} faults, the traffic as without it: ${same(at(t), at(u))}`)
       t.free(); u.free()
     }

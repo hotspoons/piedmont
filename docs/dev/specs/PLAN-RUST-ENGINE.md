@@ -186,7 +186,7 @@ Its lists are copied item by item through generated code. For one flat block of 
 interfaces that are not numbers.
 
 **In a page** a module is an instance beside the core. The call goes core, JavaScript, module and back. A shared table would save the
-step through JavaScript and would need shared memory, so a module could write all over the core. The step was measured: see §9.
+step through JavaScript and would need shared memory, so a module could write all over the core. It cost nothing that shows beside the copies (§9).
 
 **Which host natively.** wasmtime (Apache-2.0 with the LLVM exception): a compiler, fuel, limits. wasmi, an interpreter, for where
 compiling is forbidden (consoles, iOS). wasmer does what wasmtime does and was not tried.
@@ -239,7 +239,7 @@ for (const car of traffic) if (car.i % 10 === 0) traffic.assign(car, 'learner');
   in Rust (`bind.rs`; `cargo run -p piedmont-host --bin bindings`, `--check` for a test), as `gen-program-types.mjs` does for programs.
   ts-rs, specta and tsify write typings for copies sent as JSON; wasm-bindgen makes a call for each field and only for a page. None gives a window that is the same in both hosts.
 - **The core owns everything.** A script holds a number and no address. A window on a car that is gone shows another car, never freed memory; for things that come and go, a generation beside the number (not built).
-- **Memory that grows** leaves every view of it empty, unless it is shared. It happened in this proof. So nobody keeps a view: `look` renews them after each call.
+- **Memory that grows** leaves every view of it empty, unless it is shared (§7). So nobody keeps a view: `look` renews them after each call.
 - **Extending is not inheriting.** There are thousands, in Rust, and no JavaScript object for each. A kind is numbers, a parent, and functions for the steps it does otherwise. A function that throws is dropped, and the core drives those.
 - **It is the shape the vehicles have now.** On `look/vehicles` a vehicle is JSON with `"vehicle": 1`, `extends`, a movement model by name and its numbers. That is what the core should load: the file as it is, models as Rust, and a game's own model as TypeScript or a hook. Its schema should then
   write the Rust struct too, beside `def.ts`. Looked at, not loaded.
@@ -255,7 +255,7 @@ for (const car of traffic) if (car.i % 10 === 0) traffic.assign(car, 'learner');
 
 | What they touch | Here |
 |---|---|
-| Our own files, workers, fonts, wasm | Same origin: fine. @ISO@ |
+| Our own files, workers, fonts, wasm | Same origin: fine. One map was loaded with both headers, from a test server, and ran as before |
 | `fetch` to weather, Wikimedia, NASA and so on | Fine: those are CORS requests already |
 | Pictures from another origin | The loaders set `crossOrigin`. One served without CORS would be lost, so a bucket needs CORS |
 | Being framed by another site | Already refused (`frame-ancestors 'self'`) |
@@ -265,8 +265,10 @@ for (const car of traffic) if (car.i % 10 === 0) traffic.assign(car, 'learner');
 
 **Without them the same code still runs**: one thread, results copied out once and handed over. That has to stay, for people who host the game somewhere that cannot send headers.
 
-**Copies.** Tiles are fetched by a worker straight into the core's memory, decoded there, and only an address goes to the page. three.js uploads from there. A tile's memory
-goes back when the last of its arrays is let go, by `FinalizationRegistry`: safe, and late whenever the browser is. For a real port the streamer should say when, as it knows.
+**Copies.** With shared memory, tiles are fetched by a worker straight into the core's memory, decoded there, and only an address goes to the page. three.js uploads from there. Whoever takes a tile gives it back with
+`free`. The game does not yet, so there the garbage collector says when nobody holds its arrays: safe, but late. Under load it was too late and the gigabyte ran out, so past 600 MB the TypeScript takes over. **The streamer has to say when.**
+
+**Memory that is not shared and grows** empties every view of it. That bit three times in this proof, once as `new Uint8Array(memory.buffer, make())`, where `make` grew it after `buffer` was read. Shared memory does not do this.
 
 **Not solved: the HUD.** 5,900 lines of `ui` are DOM. Natively there is none. Three ways: a web view laid over the window (cheapest, and awkward in VR); a layout engine in
 Rust such as [Blitz](https://github.com/DioxusLabs/blitz); or the HUD drawn in the scene, which VR needs in any case. Stage 1 should choose, by trying.
@@ -316,12 +318,35 @@ None of it was tried: this machine has no such hardware.
 
 ## 9. Measured
 
-One machine: Linux, 72 Arm cores (Neoverse V2), other work on it all the while (load 13 to 21), headless Chromium @CHROME@. The middle of 5 to 9 goes, with the fastest and slowest. A Mac's
+One machine: Linux, 72 Arm cores (Neoverse V2), other work on it all the while (load 13 to 25), headless Chromium 160. The middle of 5 to 9 goes, with the fastest and slowest. A Mac's
 core is faster and has its own ratios. `rust/README.md` says how to run it again.
 
 ### In the page
 
-@TABLE@
+| Work | TypeScript | wasm | wasm + SIMD | with threads |
+|---|---|---|---|---|
+| Cloud noise, 128 cubed, line by line | 2,030 ms (1,995 to 2,040) | 833 (829 to 834) | | |
+| the same by rows, the same bytes | **553 (552 to 555)** | 281 (281 to 282) | 213 (212 to 213) | 4: 67. 8: 41. 16: 32 (30 to 32) |
+| by rows in floats, a level off at most | | 278 | 139 (139 to 139) | 4: 48. 8: 32. 16: 26 (26 to 41) |
+| Cloud detail and field | 448 (429 to 464) | 156 (156 to 156) | 170 (170 to 170) | |
+| One map tile, pack to heights and mesh | 11.5 (11.3 to 12.3), 1.5 of it the mesh | 6.3 (6.3 to 6.3) | 6.0 (6.0 to 6.0) | |
+| 117 tiles, fetched and made off the page's thread | 820 (768 to 862), one worker | | 942 (939 to 970), one worker, copied | shared memory. 1: 901. 4: **234 (232 to 235)**. 8: 153 (149 to 160) |
+| Traffic, 2,000 cars, a step | 1.67 (1.64 to 1.90) | **0.61 (0.59 to 0.64)** | 0.60 (0.58 to 0.63) | |
+| Matrices of 2,000 cars, for three.js | | | 0.05 | |
+| Copying one tile out | | | 0.35 (0.32 to 0.71) | |
+
+| Coming between, in the page: 2,000 cars, ms a step | A step | A call |
+|---|---|---|
+| Nobody | 0.589 (0.576 to 0.648) | |
+| Before | 0.710 (0.682 to 0.726) | 16 µs |
+| After | 0.669 (0.648 to 0.680) | 16 µs |
+| Before and after | 0.737 (0.711 to 0.756) | 15 µs |
+| Instead | 0.458 (0.448 to 0.522) | 28 µs |
+| A script asked for each car | 0.675 against 0.599 without | 38 ns a car |
+| and reading fields of it | 0.693 | 47 ns a car |
+
+**In the game itself**, with `?rust`, on an isolated page: 37 tiles, 250 ms of Rust in all on 4 threads, and all 37 meshes three.js draws are in the wasm's memory. The ground is the same at 81 places as with
+the TypeScript, and the page logs the same errors as without (23 files this map does not have). On a page that is not isolated it works with copies.
 
 ### Natively
 
@@ -355,14 +380,21 @@ Counting fuel cost nothing that shows (0.587 and 0.590). Times differ by a few h
 
 ### What the numbers say
 
-@SAY@
+- **Look at the loop first.** The cloud noise written a row at a time is 3.7 times faster *in TypeScript*, with the same bytes (`rust/bench/rows.ts`). That could ship today without any Rust. Wasm then doubles it, SIMD gives 1.3 to 2 times more.
+- **Rust alone gives 2 to 3 times** on number work, the drivers' rules included: the traffic went from 1.67 to 0.61 ms, and 0.50 natively.
+- **SIMD helps where there is a loop of numbers** and nowhere else. Not the drivers. Not the tiles, whose time goes into unpacking PNGs. The cloud detail even got 9 % slower.
+- **One Rust worker is no faster than the game's own** at loading tiles, 942 against 820 ms. Most likely the browser unpacks PNGs on threads of its own; that was not taken apart. Four are 3.5 times faster. Several TypeScript workers were not tried and would gain too. A pack made for wasm (heights not in PNG) would
+  change this picture more than any threads.
+- **Natively a tile takes 2.1 ms on one thread** against 6 in wasm, and 117 take 17 ms on 16 threads.
+- **A hook costs about 0.1 ms a step** with 2,000 cars, 0.03 to 0.1 natively and 0.08 to 0.15 in the page. The module's own call is 12 to 17 µs of it; the rest should be laying the batch out and copying it (not measured apart). Ten hooked subsystems of that size would be 1 to 1.5 ms.
+- **A script for each car is as cheap as a hook** at this number. Chrome takes 38 and 47 ns a car, V8 in our host 17 and 32; QuickJS is 5 to 9 times dearer than V8.
 
 ## 10. Is it the same?
 
 | Ported | Lines, TypeScript to Rust | Against the TypeScript |
 |---|---|---|
 | Cloud noise | 186 to 318, five ways of doing it | the same bytes; in floats at most one level off, in under 0.1 % of them |
-| Heights and mesh of a tile | 112 and shared geodesy to 243 | 117 of 117 real tiles the same bits. In lanes: positions the same to 1 µm, normals to 2 in 10 million |
+| Heights and mesh of a tile | 112 and shared geodesy to 266, and 71 for the lanes | 117 of 117 real tiles the same bits. In lanes: positions the same to 1 µm, normals to 2 in 10 million |
 | Traffic: network and drivers | 882 to 948 | the same bits: 2,000 cars, 3,000 steps, 621 real roads |
 
 Changing any of five constants in the drivers by a little makes the test fail, as it should. One change did not (a threshold for nearly straight curves), so the fixture does not cover that.
