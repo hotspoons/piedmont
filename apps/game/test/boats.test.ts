@@ -204,6 +204,9 @@ describe('the boats at the shores', () => {
     for (const s of b) { expect(s.x).toBeGreaterThan(34); expect(s.x).toBeLessThan(38); expect(Math.abs(Math.sin(s.yaw))).toBeLessThan(0.2) }
     expect(berths(0, 0, { wet, road: () => 500 })).toEqual([])
     expect(berths(0, 0, { wet: () => true, road })).toEqual([])
+    // a bridge over open water is no shore, and none lies under one
+    expect(berths(0, 0, { wet: () => true, decked: (x) => x > 50 && x < 70, road: () => 0 })).toEqual([])
+    expect(berths(0, 0, { wet, decked: () => true, road })).toEqual([])
   })
   it('are the same ones every time, go when they are far behind, and are none when the knob is down', () => {
     const make = () => {

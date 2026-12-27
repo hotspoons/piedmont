@@ -81,8 +81,8 @@ export interface PlacesHost {
   ground: (x: number, y: number) => number | null
   /** m from the nearest road's edge, below nothing on it */
   edge: (x: number, y: number) => number
-  /** the water's surface and how deep it is; null on dry land. Absent: there is none on this map */
-  water?: (x: number, y: number) => { z: number; depth: number } | null
+  /** the water's surface and how deep it is, and whether a bridge is over it; null on dry land. Absent: there is none on this map */
+  water?: (x: number, y: number) => { z: number; depth: number; under?: boolean } | null
   /** in a building, or in water */
   shut: (x: number, y: number, pad: number) => boolean
 }
@@ -249,9 +249,10 @@ export class Places {
       const x = near.x + Math.cos(a) * r, y = near.y + Math.sin(a) * r
       if (x < x0 + 5 || x > x1 - 5 || y < y0 + 5 || y > y1 - 5 || !fits(x, y)) continue
       const here = at(x, y)
-      if (!here || here.depth < 0.6) continue
+      if (!here || here.under || here.depth < 0.6) continue
       const round = Array.from({ length: 12 }, (_, k) => (k * Math.PI) / 6)
-      if (!round.every((q) => (at(x + Math.cos(q) * room, y + Math.sin(q) * room)?.depth ?? 0) > 0.35)) continue
+      if (!round.every((q) => { const e = at(x + Math.cos(q) * room, y + Math.sin(q) * room); return !!e && !e.under && e.depth > 0.35 })) continue
+      // (a bridge is no bank)
       let bank: number | null = null
       for (let d = room + 4; d <= room + 60 && bank === null; d += 6) bank = round.find((q) => !at(x + Math.cos(q) * d, y + Math.sin(q) * d)) ?? null
       if (bank === null) continue

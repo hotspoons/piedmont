@@ -16,8 +16,10 @@ const ROAD = 75
 const AGAIN = 15_000
 
 export interface Shore {
-  /** is there water here, seen from above, with nothing over it */
+  /** is there water here, with or without a bridge over it: the edge of a bridge is no shore */
   wet: (x: number, z: number) => boolean
+  /** is there a bridge over it: nobody keeps a boat there */
+  decked?: (x: number, z: number) => boolean
   /** m to the nearest road */
   road: (x: number, z: number) => number
   /** the nearest place to (x, z), a few metres round, where this boat floats clear of everything */
@@ -38,7 +40,7 @@ const hash = (a: number, b: number, c: number) => {
 }
 
 /** where along a square's shore a boat could lie, and the way the bank runs there */
-export function berths(i: number, j: number, s: Pick<Shore, 'wet' | 'road'>): { x: number; z: number; yaw: number }[] {
+export function berths(i: number, j: number, s: Pick<Shore, 'wet' | 'road' | 'decked'>): { x: number; z: number; yaw: number }[] {
   const x0 = i * CELL, z0 = j * CELL, n = CELL / STEP, out: { x: number; z: number; yaw: number }[] = []
   const wet = Array.from({ length: (n + 1) * (n + 1) }, (_, k) => s.wet(x0 + (k % (n + 1)) * STEP, z0 + Math.floor(k / (n + 1)) * STEP))
   if (wet.every(Boolean) || !wet.some(Boolean)) return out
@@ -57,7 +59,9 @@ export function berths(i: number, j: number, s: Pick<Shore, 'wet' | 'road'>): { 
       const l = Math.hypot(wx, wz)
       if (l < 1.5 || s.road(ex, ez) > ROAD) continue
       // out from the bank, and lying along it
-      out.push({ x: ex + (wx / l) * 2.6, z: ez + (wz / l) * 2.6, yaw: Math.atan2(wx, -wz) + Math.PI / 2 })
+      const bx = ex + (wx / l) * 2.6, bz = ez + (wz / l) * 2.6
+      if (s.decked?.(bx, bz)) continue
+      out.push({ x: bx, z: bz, yaw: Math.atan2(wx, -wz) + Math.PI / 2 })
     }
   }
   return out

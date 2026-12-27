@@ -73,7 +73,7 @@ meets a pier, and what finds the bottom.
 - `waterRoom` finds the nearest water it can lie and turn in. `changeMode` says so when there is none within 300 m.
 
 `Moorings` puts boats at shores **by rule**: the baked maps do not say where piers and slipways are. A square of the
-map (110 m) has berths where water meets dry ground within 75 m of a road; what lies there comes from the square's
+map (110 m) has berths where water meets dry ground within 75 m of a road (a bridge is no shore, and none lies under one); what lies there comes from the square's
 own number, so it is the same every time. `MOORED_BOATS` (world scope) says how many. They stand in `LeftVehicles` as
 `moored`, which its limit of twelve leaves alone.
 

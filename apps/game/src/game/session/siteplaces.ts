@@ -33,9 +33,11 @@ export function placesOf(site: Site): PlacesHost {
     ground: (x, y) => site.groundAt(x, -y),
     edge: (x, y) => site.edgeDistance(x, -y),
     water: (x, y) => {
-      const w = site.waterAt(x, -y), g = w && !w.under ? site.groundAt(x, -y) : null
-      const depth = w && !w.under ? waterOver(g, w) : 0
-      return depth > 0 ? { z: w!.y, depth } : null
+      const w = site.waterAt(x, -y)
+      if (!w) return null
+      if (w.under) return { z: w.y, depth: w.depth, under: true }
+      const depth = waterOver(site.groundAt(x, -y), w)
+      return depth > 0 ? { z: w.y, depth } : null
     },
     shut: (x, y, pad) => site.insideBuilding(x, -y, pad) || wet(x, y),
   }

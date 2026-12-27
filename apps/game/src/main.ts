@@ -983,7 +983,8 @@ neverMirrored.add(wake.group)
 const boatSound = new BoatSound(sfx)
 /** the boats lying at this world's shores */
 const moorings = new Moorings({
-  wet: (x, z) => { const w = site?.waterAt(x, z); return !!w && !w.under },
+  wet: (x, z) => !!site?.waterAt(x, z),
+  decked: (x, z) => !!site?.waterAt(x, z)?.under,
   road: (x, z) => site?.edgeInfo(x, z, undefined, true).d ?? Infinity,
   room: (id, x, z) => (me ? waterRoom(modeRow(id), { x, z }, me.around, 9) : null),
   put: (id, at, yaw) => (me ? left.add(me.spare(id, at, yaw), true) : null),
