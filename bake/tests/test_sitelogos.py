@@ -5,6 +5,7 @@ A stand-in for the network answers here; nothing in this file goes out.
 import io
 import json
 import socket
+import threading
 import time
 from unittest import mock
 
@@ -78,6 +79,36 @@ def test_a_name_that_points_inside_is_refused_when_it_is_connected_to():
             with pytest.raises(W.Refused):
                 W.Web(pause=0).get("http://shop.example.org/", 1000)
             made.assert_not_called()
+
+
+def test_without_a_proxy_it_connects_to_the_address_it_checked():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            seen.append((self.path, self.headers["Host"], self.headers["User-Agent"]))
+            self.send_response(404 if self.path == "/robots.txt" else 200)
+            self.end_headers()
+            self.wfile.write(b"x" * 3000)
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    here = lambda host, port, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", srv.server_port))]
+    try:
+        with mock.patch.object(W.socket, "getaddrinfo", here), mock.patch.object(W, "public_ip", lambda a: True), mock.patch.object(W.urllib.request, "getproxies", dict):
+            assert W.Web(pause=0).get("http://shop.example.org/a", 5000).body == b"x" * 3000
+            with pytest.raises(W.Refused, match="too big"):
+                W.Web(pause=0).get("http://shop.example.org/a", 1000)
+            with pytest.raises(W.Unreachable):  # no TLS there: the https pool connects the same way
+                W.Web(pause=0).get("https://shop.example.org/a", 1000)
+    finally:
+        srv.shutdown()
+    assert seen[:2] == [("/robots.txt", "shop.example.org", "map-bake/1.0"), ("/a", "shop.example.org", "map-bake/1.0")]
 
 
 def test_every_redirect_is_checked_again():
