@@ -101,12 +101,12 @@ export function hull(frames: Frame[], colours: number[], rim: number): THREE.Buf
     }
     skin(pos, idx, colours[j])
   }
-  const last = frames[0].at.length - 1
-  // the transom, seen from behind and from in the boat
-  for (const [f, from, to, back] of [[frames[0], 0, rim, true], [frames[0], rim, last, false]] as const) for (let j = from; j < to; j++) {
-    const [o0, u0] = f.at[j], [o1, u1] = f.at[j + 1], x = f.x + (back ? 0 : 0.005)
+  const last = frames[0].at.length - 1, bow = frames[frames.length - 1]
+  // the transom, seen from behind and from in the boat, and the stem
+  for (const [f, from, to, back] of [[frames[0], 0, rim, true], [frames[0], rim, last, false], [bow, 0, bow.at[last][1] > bow.at[rim][1] ? last : rim, false]] as const) for (let j = from; j < to; j++) {
+    const [o0, u0] = f.at[j], [o1, u1] = f.at[j + 1], x = f.x + (back || f === bow ? 0 : 0.005)
     const up = u1 > u0
-    skin([x, u0, -o0, x, u0, o0, x, u1, -o1, x, u1, o1], (up === back) ? [0, 2, 1, 1, 2, 3] : [0, 1, 2, 1, 3, 2], colours[j])
+    skin([x, u0, -o0, x, u0, o0, x, u1, -o1, x, u1, o1], (up === back) ? [0, 1, 2, 1, 3, 2] : [0, 2, 1, 1, 2, 3], colours[j])
   }
   return merge(out)
 }

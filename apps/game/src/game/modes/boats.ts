@@ -101,7 +101,7 @@ const motorboat = (): Figure => {
   joint(root, [0, 0, 0], [
     hull(cockpit, [red, navy, navy, steel, steel, white, white, teak], 5), hull(deck, [red, navy, navy, steel, steel, white, white, white], 5),
     // the bulkhead under the screen
-    block(0.05, brk.edge - FLOOR + 0.06, (brk.beam - 0.14) * 2, [BREAK, (brk.edge + FLOOR) / 2, 0], white),
+    block(0.05, brk.edge - 0.35, (brk.beam - 0.14) * 2, [BREAK, (brk.edge + 0.41) / 2, 0], white), block(0.05, 0.4 - FLOOR, brk.chine[0] * 1.84, [BREAK, (0.4 + FLOOR) / 2, 0], white),
     // planks of the floor, the two seats, the bench across the stern
     ...[-0.6, -0.36, -0.12, 0.12, 0.36, 0.6].map((z) => block(3.5, 0.006, 0.012, [-0.85, FLOOR + 0.002, z], 0x4d361f)),
     ...[-0.46, 0.46].flatMap((z) => [
@@ -135,7 +135,7 @@ const motorboat = (): Figure => {
   helm.rotation.z = 0.45
   const rimmed = joint(helm, [0, 0, 0], [...Array.from({ length: 18 }, (_, i) => { const a = (i / 18) * TAU, b = ((i + 1) / 18) * TAU; return limb([0, Math.cos(a) * 0.17, Math.sin(a) * 0.17], [0, Math.cos(b) * 0.17, Math.sin(b) * 0.17], 0.014, 0.014, black, 6) }), ...[0, 1, 2].map((i) => limb([0, 0, 0], [0, Math.cos((i / 3) * TAU) * 0.17, Math.sin((i / 3) * TAU) * 0.17], 0.012, 0.01, steel, 6))])
   const motor = joint(root, [-2.88, 0.7, 0], [
-    tube([[0.05, 0.42, 0, 0.12, 0.12], [-0.05, 0.4, 0, 0.19, 0.24], [-0.3, 0.36, 0, 0.21, 0.27], [-0.52, 0.32, 0, 0.16, 0.2], [-0.58, 0.3, 0, 0.08, 0.1]], { colour: 0x1b1d20, sides: 16 }), tube([[-0.02, 0.4, 0, 0.196, 0.05], [-0.5, 0.35, 0, 0.18, 0.05]], { colour: 0xb9bdc0, sides: 16 }),
+    tube([[0.05, 0.42, 0, 0.12, 0.12], [-0.05, 0.4, 0, 0.19, 0.24], [-0.3, 0.36, 0, 0.21, 0.27], [-0.52, 0.32, 0, 0.16, 0.2], [-0.58, 0.3, 0, 0.08, 0.1]], { colour: 0x1b1d20, sides: 16 }), tube([[-0.05, 0.4, 0, 0.2, 0.025], [-0.3, 0.36, 0, 0.221, 0.025], [-0.52, 0.32, 0, 0.17, 0.02]], { colour: 0xb9bdc0, sides: 16 }),
     tube([[-0.2, 0.15, 0, 0.09, 0.17], [-0.2, -0.75, 0, 0.055, 0.14], [-0.18, -1.15, 0, 0.03, 0.09]], { colour: 0x24272a, up: [1, 0, 0] }), block(0.42, 0.02, 0.24, [-0.28, -0.74, 0], 0x24272a), tube([[0.02, -0.98, 0, 0.02], [-0.12, -0.98, 0, 0.07], [-0.38, -0.98, 0, 0.055]], { colour: 0x24272a }),
     block(0.14, 0.42, 0.3, [0.06, -0.08, 0], 0x55595e),
   ], gelOf)
@@ -177,14 +177,14 @@ const rowboat = (): Figure => {
   // three strakes a side, each a finger proud of the one below it
   const frames: Frame[] = line.map((l) => {
     const side = (k: number, off: number): [number, number] => [lerp(l.chine[0], l.beam, k ** 0.8) + off * clamp(l.beam / 0.3, 0, 1), lerp(l.chine[1], l.edge, k)]
-    const low = Math.max(FLOOR, l.keel + 0.05)
-    return { x: l.x, at: [[0, l.keel], [l.chine[0], l.chine[1]], side(0.33, -0.004), side(0.34, 0.012), side(0.66, 0.004), side(0.67, 0.018), side(0.93, 0.01), side(0.93, 0.035), [l.beam + 0.035, l.edge], [Math.max(0, l.beam - 0.035), l.edge], [Math.max(0, l.beam - 0.05), lerp(low, l.edge, 0.5)], [Math.max(0, l.chine[0] * 0.95), low], [0, low]] }
+    const low = Math.max(FLOOR, l.keel + 0.05, l.chine[1] + 0.02)
+    return { x: l.x, at: [[0, l.keel], [l.chine[0], l.chine[1]], side(0.33, -0.004), side(0.34, 0.012), side(0.66, 0.004), side(0.67, 0.018), side(0.93, 0.01), side(0.93, 0.035), [l.beam + 0.035, l.edge], [Math.max(0, l.beam - 0.035), l.edge], [Math.max(0, side(0.5, -0.05)[0]), lerp(low, l.edge, 0.5)], [Math.max(0, l.chine[0] * 0.95), low], [0, low]] }
   })
   joint(root, [0, 0, 0], [
     hull(frames, [paint, paint, strake, strake, paint, paint, rail, rail, rail, inner, inner, floor], 8),
     // thwarts, ribs, a keel, the bow's little deck
-    block(0.24, 0.028, 1.2, [0.12, 0.31, 0], rail), block(0.24, 0.028, 0.98, [-1.18, 0.31, 0], rail), block(0.2, 0.028, 0.86, [1.1, 0.34, 0], rail),
-    ...[-0.9, -0.5, -0.1, 0.5, 0.85].map((x) => block(0.03, 0.02, 1.0, [x, FLOOR + 0.01, 0], floor)), limb([-1.8, -0.02, 0], [-1.82, 0.5, 0], 0.02, 0.02, rail), block(0.05, 0.06, 0.3, [-0.62, FLOOR + 0.03, 0], rail),
+    block(0.24, 0.028, 1.2, [0.12, 0.31, 0], rail), block(0.24, 0.028, 0.98, [-1.18, 0.31, 0], rail), block(0.2, 0.028, 0.72, [1.1, 0.34, 0], rail),
+    ...[[-0.9, 0.86], [-0.5, 0.94], [-0.1, 0.98], [0.5, 0.88], [0.85, 0.7]].map(([x, w]) => block(0.03, 0.02, w, [x, FLOOR + 0.01, 0], floor)), limb([-1.8, -0.02, 0], [-1.82, 0.5, 0], 0.02, 0.02, rail), block(0.05, 0.06, 0.3, [-0.62, FLOOR + 0.03, 0], rail),
     ...[-1, 1].flatMap((z) => [limb([-0.3, 0.44, z * 0.68], [-0.3, 0.52, z * 0.68], 0.014, 0.012, steel), limb([-0.33, 0.53, z * 0.68], [-0.27, 0.53, z * 0.68], 0.012, 0.012, steel)]),
     // a rope in the bow
     ...[0, 1, 2].map((i) => tube(Array.from({ length: 9 }, (_, k) => { const a = (k / 8) * TAU; return [1.36 + Math.cos(a) * (0.1 - i * 0.02), 0.25 + i * 0.022, Math.sin(a) * (0.1 - i * 0.02), 0.013] as [number, number, number, number] }), { colour: 0xcfc3a4, sides: 6 })),
@@ -241,14 +241,14 @@ const kayak = (): Figure => {
     hull(frames, [low, low, seam, seam, top, top], 4),
     ring(0.42, 0.235, 0.255, 0.018, seam),
     // the skirt over the cockpit, up to the waist
-    tube([[-0.06, 0.235, 0, 0.235, 0.41], [-0.08, 0.27, 0, 0.215, 0.36], [-0.12, 0.31, 0, 0.17, 0.17], [-0.12, 0.37, 0, 0.165, 0.13]], { colour: 0x2a2c30, sides: 20, up: [1, 0, 0] }),
+    tube([[-0.06, 0.235, 0, 0.235, 0.41], [-0.06, 0.262, 0, 0.22, 0.38], [-0.06, 0.3, 0, 0.18, 0.24], [-0.06, 0.4, 0, 0.17, 0.2]], { colour: 0x2a2c30, sides: 20, up: [1, 0, 0] }),
     // hatches, deck lines, the loops at the ends
     ...[-1.08, 1.0].map((x) => tube([[x, 0.2, 0, 0.12, 0.17], [x, 0.243, 0, 0.115, 0.165]], { colour: seam, sides: 18, up: [1, 0, 0] })),
     ...[-1, 1].flatMap((z) => [limb([0.62, 0.272, z * 0.16], [1.28, 0.262, z * 0.09], 0.005, 0.005, seam, 5), limb([-0.62, 0.225, z * 0.17], [-0.85, 0.215, -z * 0.12], 0.005, 0.005, seam, 5)]),
     ...[1.74, -1.74].map((x) => limb([x, 0.3, 0], [x * 1.03, 0.36, 0], 0.012, 0.012, seam)),
   ], gelOf)
   const HALF = 1.08
-  const paddle = joint(root, [0.36, 0.62, 0], [
+  const paddle = joint(root, [0.3, 0.6, 0], [
     limb([0, 0, -HALF * 0.78], [0, 0, HALF * 0.78], 0.015, 0.015, 0x24272b),
     ...[-1, 1].map((z) => tube([[0, 0, z * HALF * 0.74, 0.016, 0.014], [0, 0, z * HALF * 0.84, 0.075, 0.01], [0, 0, z * HALF * 0.95, 0.085, 0.008], [0, 0, z * HALF, 0.05, 0.006]], { colour: 0xf3f1e8, up: [1, 0, 0] })),
   ])
@@ -263,12 +263,12 @@ const kayak = (): Figure => {
       const a = s.phase * TAU, turn = s.steer / 0.6
       // the right blade in the first half, the left in the second; turning, the one on the outside reaches further
       const dip = Math.sin(a), side = Math.sign(dip || 1), k = 1 - 0.55 * clamp(turn * side, 0, 1)
-      paddle.rotation.y = lerp(0.1, Math.cos(a) * 0.6 * k, on)
+      paddle.rotation.y = lerp(0.1, Math.cos(a) * 0.5 * k, on)
       paddle.rotation.x = lerp(0.12, dip * 0.72, on)
-      paddle.position.y = 0.62 - on * 0.04 * Math.abs(dip)
-      const grip = 0.36, sy = Math.sin(paddle.rotation.y) * grip, sx = Math.sin(paddle.rotation.x) * grip
+      paddle.position.y = 0.6 - on * 0.04 * Math.abs(dip)
+      const grip = 0.42, sy = Math.sin(paddle.rotation.y) * grip, sx = Math.sin(paddle.rotation.x) * grip
       const hand = (z: number): [number, number] => [paddle.position.x + sy * z - p.root.position.x, paddle.position.y - sx * z - p.root.position.y]
-      p.hold({ lean: 0.1 + on * 0.06, out: 0.42, astride: 0.06, twist: -Math.cos(a) * 0.3 * on, legL: [1.5, 0.12], legR: [1.5, 0.12] }, { handL: hand(-1), handR: hand(1) })
+      p.hold({ lean: 0.1 + on * 0.06, out: 0.42, astride: 0, twist: -Math.cos(a) * 0.12 * on, legL: [1.43, 0.03], legR: [1.43, 0.03] }, { handL: hand(-1), handR: hand(1) })
       p.root.rotation.x = -s.roll * 0.5
     },
     ...seat(p.root),
