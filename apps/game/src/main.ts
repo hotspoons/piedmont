@@ -11,7 +11,7 @@ import { tickBreeze } from './visuals/breeze'
 import { loadClimate } from './world/climate'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { computeSky, luminance, SKY_H, SKY_W, type SkyModel } from './visuals/atmosphere'
-import { shutOff } from './weather/relations'
+import { overcast, shutOff } from './weather/relations'
 import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
@@ -4596,6 +4596,14 @@ function daylight(el: number, overcast: number, tint: THREE.Color) {
 /** do the clouds shade the ground themselves? Without a sun shadow the lamp is dimmed for all of it, as before */
 const cloudShadows = () => clouds.on && T.SHADOW > 0.02
 
+/** how much of the grey is below the camera, 0…1: an aircraft climbs out of it into the blue */
+let skyOpen = 0
+function openAbove(): number {
+  const h = camera.position.y - clouds.ground
+  if (h < 150 || weather.grey < 0.02) return 0
+  const at = [weather.air, weather.cells, camera.position.x, camera.position.z] as const
+  return Math.max(0, 1 - overcast(...at, h) / Math.max(1e-3, overcast(...at)))
+}
 function applySky(s: Season, env = true) {
   followDate()
   const look = styled(LOOK[s], style)
@@ -4604,7 +4612,10 @@ function applySky(s: Season, env = true) {
   site?.setWeather(fallingOf(weather.air), lookOf(weather.air, weather.grey))
   weatherShown.grey = weather.grey
   weatherShown.visibility = weather.air.visibility
-  const w = site?.weatherLook() ?? WEATHER.clear
+  const under = site?.weatherLook() ?? WEATHER.clear
+  skyOpen = openAbove()
+  // over the cloud it is a clear day
+  const w = skyOpen > 0 ? { ...under, skyMix: under.skyMix * (1 - skyOpen) } : under
   const sunAt = sunNow()
   // day 1 → night 0, across civil twilight: the light changes fastest right at the horizon, which
   // is why the band is −6° to +4° and not something symmetric and tidy
@@ -5746,7 +5757,7 @@ function frame() {
     lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx, much: T.LIGHTNING, soft: calm.matches })
   }
   const weatherMoved = Math.abs(weather.grey - weatherShown.grey) > 0.012 || Math.abs(Math.log(weather.air.visibility / weatherShown.visibility)) > 0.04
-  if (site?.weatherBlending() || weatherMoved || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
+  if (site?.weatherBlending() || weatherMoved || Math.abs(openAbove() - skyOpen) > 0.03 || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
     lastSkyMs = worldClock.ms
     applySky(season, false)
   }

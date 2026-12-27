@@ -130,6 +130,15 @@ describe('the simulation', () => {
 })
 
 describe('the sky behind the clouds', () => {
+  it('is open to whoever has climbed over the cloud', () => {
+    const at = (h: number) => overcast(PRESETS.overcast, [], 0, 0, h)
+    expect(at(0)).toBeCloseTo(overcast(PRESETS.overcast))
+    expect(at(700)).toBeLessThan(at(0))
+    expect(at(700)).toBeGreaterThan(0.3)
+    expect(at(1000)).toBe(0)
+    // nobody climbs over a storm that easily
+    expect(overcast(PRESETS.storm, preset('storm').cells(0), 0, 0, 3000)).toBeGreaterThan(0.85)
+  })
   it('has no bright edge on a shut day, and all of itself on a clear one', () => {
     for (const k of ['overcast', 'storm', 'rain', 'snow'] as const) expect(shutOff(overcast(PRESETS[k], preset(k).cells(0)), 0), k).toBeGreaterThan(0.97)
     for (const up of [0, 5, 90]) expect(shutOff(overcast(PRESETS.clear), up)).toBe(0)

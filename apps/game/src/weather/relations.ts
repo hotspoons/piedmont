@@ -83,15 +83,17 @@ export function shutOff(grey: number, up: number): number {
 
 /**
  * How much of a grey day it is, 0 to 1: the share of the sky's own light that comes through cloud. A third of
- * the sky in heaps is a fine day; it is the sheets that shut it.
+ * the sky in heaps is a fine day; it is the sheets that shut it. For an eye `h` metres up, only what is over it.
  */
-export function overcast(air: Air, cells: Cell[] = [], x = 0, z = 0): number {
+export function overcast(air: Air, cells: Cell[] = [], x = 0, z = 0, h = 0): number {
+  const deep = (l: { base: number; top: number }) => Math.max(0, l.top - Math.max(l.base, h))
   const shut = (cover: number, depth: number, from: number) => smooth(from, 1, cover) * (1 - Math.exp(-0.25 * depth))
-  let open = 1 - shut(air.heaps.cover, (air.heaps.top - air.heaps.base) * air.heaps.extinction, 0.45)
-  open *= 1 - shut(air.low.cover, (air.low.top - air.low.base) * air.low.extinction, 0.35)
-  open *= 1 - 0.8 * shut(air.mid.cover, (air.mid.top - air.mid.base) * air.mid.extinction * 2, 0.35)
-  open *= 1 - 0.3 * shut(air.high.cover, (air.high.top - air.high.base) * air.high.extinction * 2, 0.5)
+  let open = 1 - shut(air.heaps.cover, deep(air.heaps) * air.heaps.extinction, 0.45)
+  open *= 1 - shut(air.low.cover, deep(air.low) * air.low.extinction, 0.35)
+  open *= 1 - 0.8 * shut(air.mid.cover, deep(air.mid) * air.mid.extinction * 2, 0.35)
+  open *= 1 - 0.3 * shut(air.high.cover, deep(air.high) * air.high.extinction * 2, 0.5)
   for (const c of cells) {
+    if (h > c.top) continue
     const d = Math.hypot(x - c.x, z - c.z)
     open *= 1 - 0.95 * c.tower * (1 - smooth(c.radius * 0.7, c.radius * 2, d))
     open *= 1 - 0.45 * c.anvil * (1 - smooth(c.radius * 2, c.radius * 4.5, d))
