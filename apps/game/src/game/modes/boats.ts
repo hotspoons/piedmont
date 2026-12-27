@@ -240,13 +240,15 @@ const kayak = (): Figure => {
   joint(root, [0, 0, 0], [
     hull(frames, [low, low, seam, seam, top, top], 4),
     ring(0.42, 0.235, 0.255, 0.018, seam),
-    // the skirt over the cockpit, up to the waist
-    tube([[-0.06, 0.235, 0, 0.235, 0.41], [-0.06, 0.262, 0, 0.22, 0.38], [-0.06, 0.3, 0, 0.18, 0.24], [-0.06, 0.4, 0, 0.17, 0.2]], { colour: 0x2a2c30, sides: 20, up: [1, 0, 0] }),
+    // the cockpit's dark inside, and the back of the seat in it
+    tube([[-0.06, 0.225, 0, 0.225, 0.4], [-0.06, 0.258, 0, 0.215, 0.385]], { colour: 0x0b0c0d, sides: 20, up: [1, 0, 0] }), tube([[-0.36, 0.25, -0.13, 0.03, 0.05], [-0.37, 0.27, 0, 0.03, 0.075], [-0.36, 0.25, 0.13, 0.03, 0.05]], { colour: 0x33363b }),
     // hatches, deck lines, the loops at the ends
     ...[-1.08, 1.0].map((x) => tube([[x, 0.2, 0, 0.12, 0.17], [x, 0.243, 0, 0.115, 0.165]], { colour: seam, sides: 18, up: [1, 0, 0] })),
     ...[-1, 1].flatMap((z) => [limb([0.62, 0.272, z * 0.16], [1.28, 0.262, z * 0.09], 0.005, 0.005, seam, 5), limb([-0.62, 0.225, z * 0.17], [-0.85, 0.215, -z * 0.12], 0.005, 0.005, seam, 5)]),
     ...[1.74, -1.74].map((x) => limb([x, 0.3, 0], [x * 1.03, 0.36, 0], 0.012, 0.012, seam)),
   ], gelOf)
+  // the skirt over it, up to the waist: whoever wears it takes it along
+  const skirt = joint(root, [0, 0, 0], [tube([[-0.06, 0.235, 0, 0.235, 0.41], [-0.06, 0.268, 0, 0.225, 0.395], [-0.06, 0.3, 0, 0.18, 0.24], [-0.06, 0.4, 0, 0.17, 0.2]], { colour: 0x2a2c30, sides: 20, up: [1, 0, 0] })])
   const HALF = 1.08
   const paddle = joint(root, [0.3, 0.6, 0], [
     limb([0, 0, -HALF * 0.78], [0, 0, HALF * 0.78], 0.015, 0.015, 0x24272b),
@@ -255,10 +257,15 @@ const kayak = (): Figure => {
   paddle.rotation.order = 'YXZ'
   const p = sat(root, [-0.12, 0.07], { top: 0x274d6b, legs: 0x22262b, helmet: 0xd9dcdc, open: true })
   vest(p, 0xc9281f)
-  let on = 0
+  const sits = seat(p.root)
+  let on = 0, left = false
+  /** with nobody in it the paddle lies across the deck behind the cockpit */
+  const lay = () => { paddle.position.set(-0.62, 0.262, 0.1); paddle.rotation.set(0, 0.22, 0) }
   return {
     root,
     pose(s, dt) {
+      if (left) return lay()
+      paddle.position.x = 0.3; paddle.position.z = 0
       on += ((s.effort > 0 ? 1 : 0) - on) * Math.min(1, dt * 5)
       const a = s.phase * TAU, turn = s.steer / 0.6
       // the right blade in the first half, the left in the second; turning, the one on the outside reaches further
@@ -271,7 +278,8 @@ const kayak = (): Figure => {
       p.hold({ lean: 0.1 + on * 0.06, out: 0.42, astride: 0, twist: -Math.cos(a) * 0.12 * on, legL: [1.43, 0.03], legR: [1.43, 0.03] }, { handL: hand(-1), handR: hand(1) })
       p.root.rotation.x = -s.roll * 0.5
     },
-    ...seat(p.root),
+    ...sits,
+    rider: (v: boolean) => { sits.rider(v); left = !v; skirt.visible = v; if (left) lay() },
   }
 }
 

@@ -138,7 +138,7 @@ export interface Board {
 }
 
 /** where the lamps sit on the model: forward, up, and to each side of the middle, m */
-export interface LampPlace { head: readonly [number, number, number]; tail: readonly [number, number, number]; /** against a car's, 0…1; 1 without it */ power?: number }
+export interface LampPlace { head: readonly [number, number, number]; tail: readonly [number, number, number]; /** against a car's, 0…1; 1 without it */ power?: number; /** no red lamps at the back: a boat has none */ noRed?: boolean }
 
 export interface ModeRow {
   /** what the on-screen name, the menu and the panel call it */
@@ -240,7 +240,7 @@ export const MODES = {
   },
   motorboat: {
     name: 'Motor boat', note: 'an outboard: the bow comes up, and then she planes', scheme: 'boat', figure: 'motorboat', mass: 1300,
-    board: { verb: 'Get in', size: [2.8, 1.08, 1.05] }, lamps: { head: [2.55, 0.78, 0.2], tail: [-2.75, 0.75, 0.5], power: 0.45 },
+    board: { verb: 'Get in', size: [2.8, 1.08, 1.05] }, lamps: { head: [2.55, 0.78, 0.2], tail: [-2.75, 0.75, 0.5], power: 0.45, noRed: true },
     body: { radius: 1.05, height: 2.15, step: 0.3 },
     camera: { back: 10, up: 3, look: 1.2, eye: [-0.05, 1.62] },
     motion: { model: 'boat', length: 5.7, beam: 2.15, draft: 0.34, top: 21, cruise: 13, reverse: 3, accel: 3.6, brake: 3.4, drag: 0.16, keel: 1.5, turn: 0.95, grip: 6, helm: 0.55, lean: 0.4, plane: 7, lift: 0.17, bow: 0.13, hum: 46 },

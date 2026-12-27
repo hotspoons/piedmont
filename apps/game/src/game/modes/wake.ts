@@ -62,8 +62,10 @@ vec3 transformed = aAt + (ex * q.x + ey * q.y) * aDrop.x;
 vQ = position.xy; vDrop = vec2(aDrop.y, aDrop.w);`)
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vQ;\nvarying vec2 vDrop;\n${NOISE}`).replace('#include <color_fragment>', `#include <color_fragment>
 {
-  float r = length(vQ) * 2.0, n = wkNoise(vQ * 7.0 + vDrop.y) * 0.6 + wkNoise(vQ * 17.0 + vDrop.y * 3.0) * 0.4;
-  diffuseColor.a *= vDrop.x * smoothstep(1.0, 0.15, r + (n - 0.5) * 0.9);
+  // a fine mist, and in it drops: no edge anywhere, or it is a ball of wool
+  float r = length(vQ) * 2.0, n = wkNoise(vQ * 6.0 + vDrop.y);
+  float mist = smoothstep(1.0, 0.0, r + (n - 0.5) * 0.7), beads = smoothstep(0.62, 0.8, wkNoise(vQ * 26.0 + vDrop.y * 3.0)) * smoothstep(1.0, 0.45, r);
+  diffuseColor.a *= vDrop.x * (mist * mist * 0.62 + beads * 0.75);
   if (diffuseColor.a < 0.004) discard;
 }`)
   }
@@ -206,7 +208,7 @@ export class Wake {
       this.way[A + 1] -= G * 0.75 * dt
       for (let k = 0; k < 3; k++) this.at[A + k] += this.way[A + k] * dt
       const k = age / secs
-      this.look[L] = this.life[L + 2] * (0.6 + k * 1.5)
+      this.look[L] = this.life[L + 2] * (0.9 + k * 1.5)
       this.look[L + 1] = 0.5 * Math.min(1, k * 8) * (1 - k) ** 1.2
     }
     const q = this.drops.geometry

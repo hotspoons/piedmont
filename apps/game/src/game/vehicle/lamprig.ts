@@ -162,9 +162,10 @@ export class LampRig {
 
   /** move them to another vehicle's corners */
   place(at: LampPlace): void {
-    const own = this.at as { head: LampPlace['head']; tail: LampPlace['tail'] }
+    const own = this.at as { head: LampPlace['head']; tail: LampPlace['tail']; noRed?: boolean }
     own.head = at.head
     own.tail = at.tail
+    own.noRed = at.noRed
     for (const [i, zz] of [-1, 1].entries()) {
       this.beams[i].position.set(at.head[0], at.head[1], zz * at.head[2])
       this.beams[i].target.position.z = zz * at.head[2]
@@ -247,6 +248,7 @@ export class LampRig {
     return this.mergedBeam && Math.round(T.HERO_HEADLIGHTS_MERGE) === 1 ? [this.mergedBeam] : this.beams
   }
   private activeTailBeams(): THREE.SpotLight[] {
+    if (this.at.noRed) return []
     return this.mergedTailBeam && Math.round(T.HERO_TAILLIGHTS_MERGE) === 1 ? [this.mergedTailBeam] : this.tailBeams
   }
 

@@ -228,6 +228,15 @@ describe('the boats at the shores', () => {
 })
 
 describe('seen and heard', () => {
+  it('a kayak nobody is in has its paddle on the deck and not in the air', () => {
+    const f = FIGURES.kayak(), s = start(), top = () => { f.root.updateMatrixWorld(true); let y = -9; f.root.traverseVisible((o) => { const m = o as unknown as { isMesh?: boolean; geometry: { computeBoundingBox: () => void; boundingBox: { clone: () => { applyMatrix4: (n: unknown) => { max: { y: number } } } } } }; if (m.isMesh) { m.geometry.computeBoundingBox(); y = Math.max(y, m.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld).max.y) } }); return y }
+    f.pose(s, 0.1, 0)
+    expect(top()).toBeGreaterThan(0.8)
+    f.rider!(false); f.pose(s, 0.1, 0)
+    expect(top()).toBeLessThan(0.5)
+    f.rider!(true); f.pose(s, 0.1, 0)
+    expect(top()).toBeGreaterThan(0.8)
+  })
   it('every figure is posed through a whole stroke and a hard turn without a number going wrong', () => {
     for (const id of BOATS) {
       const f = FIGURES[modeRow(id).figure](), s = start()
