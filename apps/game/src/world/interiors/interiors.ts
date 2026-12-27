@@ -11,7 +11,10 @@
 import * as THREE from 'three'
 import { addStatic, addSurface } from '@apex/engine/physics/terrain'
 import type { WorldPhysics } from '../../game/world/physics'
+import { footprintBoxes } from '../../game/world/footprintboxes'
+import { dryUniforms, setDry, type DryBox } from '../../visuals/dry'
 import { chainCompile } from '../../visuals/shading'
+import { noSnow } from '../../visuals/settled'
 import { windowUniforms } from '../../visuals/windows'
 import type { Lamp } from '../../visuals/lightgrid'
 import { reflectance } from '../massing'
@@ -19,7 +22,7 @@ import { carve, reaches, type CutBox, type Tri, type Vert } from './cut'
 import type { Door, GroundAt, Stood } from './doorplan'
 import { furnish, type Thing } from './furnish'
 import { partsOf } from './things'
-import { doorBox, flooded, lampSpots, planInterior, shellOf, SHELL_GLOW, solidsOf, type Interior, type RoomUse } from './rooms'
+import { bodyRing, doorBox, flooded, lampSpots, planInterior, shellOf, SHELL_GLOW, solidsOf, type Interior, type RoomUse } from './rooms'
 
 type P2 = [number, number]
 
@@ -53,7 +56,7 @@ const PLANS = 600
 /** ms a frame for working out where doors are */
 const PLAN_MS = 1
 /** what falls on the floor under a lamp, in the light grid's units: a street lamp's pool is about 4 */
-const ROOM_LUX: Record<RoomUse, number> = { home: 0.7, garage: 0.4, hall: 0.5, shop: 1.2, lobby: 0.8 }
+const ROOM_LUX: Record<RoomUse, number> = { home: 0.7, garage: 0.4, hall: 0.5, shop: 1.2, lobby: 0.8, upstairs: 0.6, office: 1.0 }
 /** sections to a door that lifts */
 const SECTIONS = 4
 
@@ -61,7 +64,7 @@ interface Entry { stood: Stood; cell: THREE.Group; x0: number; y0: number; x1: n
 interface Leaf { mesh: THREE.Object3D; /** 0 hinge, −1/1 the half it is, or the section's middle over the threshold */ part: number }
 interface Hung { door: Door; room: number; leaves: Leaf[]; /** 0 shut … 1 open */ t: number; hold: number; collider: ReturnType<typeof addStatic> | null }
 interface Cut { index: THREE.BufferAttribute; at: number[]; was: number[] }
-interface Opened { e: Entry; it: Interior; group: THREE.Group; shell: THREE.Mesh; doors: Hung[]; cuts: Cut[]; physics: WorldPhysics | null; bodies: ReturnType<typeof addStatic>[]; /** what stands in it; absent until it has been furnished */ things?: Thing[]; furniture?: THREE.Mesh }
+interface Opened { e: Entry; it: Interior; group: THREE.Group; shell: THREE.Mesh; /** the storey whose lamps are lit */ level: number; /** what its roof keeps the rain off */ dry: DryBox[]; doors: Hung[]; cuts: Cut[]; physics: WorldPhysics | null; bodies: ReturnType<typeof addStatic>[]; /** what stands in it; absent until it has been furnished */ things?: Thing[]; furniture?: THREE.Mesh }
 
 const uniforms = { uRoomLight: { value: 0.1 }, uDayOutside: { value: new THREE.Color(0.9, 1.0, 1.1) } }
 
@@ -89,9 +92,10 @@ vec3 roomFloor(float kind, vec2 p) {
 }`
 
 /** plain paint, with a little light of its own: nothing in here has the sky to light it */
-function shellMaterial(): THREE.MeshStandardMaterial {
+function shellMaterial(outside: boolean): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 })
   chainCompile(mat, (shader) => {
+    if (!outside) noSnow(shader)
     shader.uniforms.uRoomLight = uniforms.uRoomLight
     shader.uniforms.uDayOutside = uniforms.uDayOutside
     shader.uniforms.uWindowNight = windowUniforms.uWindowNight
@@ -104,7 +108,7 @@ function shellMaterial(): THREE.MeshStandardMaterial {
         if (vGlow > 1.5) totalEmissiveRadiance += vec3(1.0, 0.93, 0.80) * mix(0.6, 1.2, uWindowNight);
         else if (vGlow > 0.5) totalEmissiveRadiance += uDayOutside * mix(0.55, 0.02, uWindowNight);
         else totalEmissiveRadiance += diffuseColor.rgb * uRoomLight;`)
-  }, 'interior-shell')
+  }, outside ? 'interior-front' : 'interior-shell')
   return mat
 }
 
@@ -195,7 +199,9 @@ export class Interiors {
   private readonly grid = new Map<string, Entry[]>()
   private readonly up = new Set<Entry>()
   private readonly plans = new Set<Entry>()
-  private readonly mat = shellMaterial()
+  private readonly mat = shellMaterial(false)
+  /** the frames and steps of the doors nobody drew: it snows on those */
+  private readonly porch = shellMaterial(true)
   private readonly h: InteriorsHost
   private looked = { x: Infinity, z: Infinity, t: 0 }
   private near: { e: Entry; d: number }[] = []
@@ -250,6 +256,8 @@ export class Interiors {
   /** put everything back as it was drawn: before the walls are painted another colour, or the physics goes */
   reset(): void {
     for (const e of [...this.up]) this.close(e)
+    setDry([])
+    dryUniforms.uIndoors.value = 0
     this.looked.x = Infinity
   }
 
@@ -268,6 +276,7 @@ export class Interiors {
       // a little ahead of somebody who is moving
       const ax = x + who.vx * 1.2, ay = y - who.vz * 1.2
       this.near = [...this.within(ax, ay, SEE)].map((e) => ({ e, d: apart(e, x, y) })).sort((a, b) => a.d - b.d)
+      setDry(this.near.flatMap((q) => q.e.up?.dry ?? []))
       if (this.plans.size > PLANS) for (const e of this.plans) if (!e.up && apart(e, x, y) > SEE * 2) { e.plan = undefined; this.plans.delete(e) }
     }
     // nearest first, and a little a frame: plan for a millisecond, or open one building up. A building at
@@ -292,10 +301,14 @@ export class Interiors {
       const kept = (e: Entry) => things.some((q) => q.x > e.x0 && q.x < e.x1 && -q.z > e.y0 && -q.z < e.y1)
       for (const e of this.up) if (apart(e, x, y) > (keep.has(e) ? FAR : NEAR) && !kept(e)) { this.close(e); break }
     }
+    let indoors = 0
     for (const e of this.up) {
       const o = e.up!
       if (o.physics !== physics) this.solid(o, physics)
       const inside = x > e.x0 && x < e.x1 && y > e.y0 && y < e.y1
+      if (inside && o.it.rooms.some((r) => insideRing(r.ring, x, y))) indoors = 1
+      const level = inside ? o.it.rooms.reduce((l, r) => (who.y + 0.7 > r.floor ? Math.max(l, r.level) : l), 0) : 0
+      if (level !== o.level) { o.level = level; this.light(o) }
       let any = inside
       for (const d of o.doors) {
         this.move(o, d, dt, who, things, others)
@@ -304,6 +317,7 @@ export class Interiors {
       o.shell.visible = any
       if (o.furniture) o.furniture.visible = any
     }
+    dryUniforms.uIndoors.value = indoors
     this.stats.open = this.up.size
   }
 
@@ -352,17 +366,22 @@ export class Interiors {
     group.add(shell)
     // a door nobody drew shows its frame and its steps while it is shut
     if (s.front.length) {
-      const front = shellMesh(s.front, this.mat)
+      const front = shellMesh(s.front, this.porch)
       front.name = 'interior:front'
       front.castShadow = front.receiveShadow = true
       group.add(front)
     }
     this.root.add(group)
     group.updateMatrixWorld(true)
-    e.up = { e, it, group, shell, doors, cuts, physics: null, bodies: [] }
+    e.up = { e, it, group, shell, level: 0, dry: dryBoxes(e.stood), doors, cuts, physics: null, bodies: [] }
     this.up.add(e)
     this.solid(e.up, physics)
-    this.h.lamps(`rooms:${it.id}`, it.rooms.flatMap((r) => {
+    this.light(e.up)
+  }
+
+  /** The lamps of the storey somebody is on: light goes through floors here, and each would light the one under it. */
+  private light(o: Opened): void {
+    this.h.lamps(`rooms:${o.it.id}`, o.it.rooms.filter((r) => r.level === o.level).flatMap((r) => {
       // hung under the ceiling and shining down, so that the ceiling beside one is not burnt out
       const z = Math.max(r.floor + 1.8, r.ceiling - 0.25), h = z - r.floor, k = Math.min(45, ROOM_LUX[r.use] * h * h)
       return lampSpots(r).slice(0, 24).map((p) => ({ x: p[0], y: z, z: -p[1], r: k, g: k * 0.86, b: k * 0.66, range: Math.max(7, h * 2.6), dx: 0, dy: -1, dz: 0, cosInner: 0.8, cosOuter: 0.04 }))
@@ -525,7 +544,7 @@ export class Interiors {
       o.bodies.push(addStatic(physics.phys, { kind: 'box', x: s.x, y: (s.z0 + s.z1) / 2, z: -s.y, size: [s.hx, (s.z1 - s.z0) / 2, s.hy], yaw: s.yaw, layer: 'structure', events: true }))
     }
     // the floors, in site metres as the engine wants them
-    const v = shellOf(o.it, this.h.ground).floors.flat()
+    const { floors, slopes } = shellOf(o.it, this.h.ground), v = [...floors, ...slopes].flat()
     const floor = addSurface(physics.phys, Float32Array.from(v.flatMap((q) => [q[0], -q[2], q[1]])), Uint32Array.from(v.keys()), { layer: 'track', flags: 0 })
     if (floor) o.bodies.push(floor)
     this.stand(o, physics)
@@ -570,6 +589,12 @@ export function wants(d: Door, who: Visitor, room: P2[] | null): boolean {
   const s = Math.sin(d.yaw), c = Math.cos(d.yaw), out = s * who.vx - c * who.vz
   // coming at it, from either side, or standing on the drive in front of it
   return out * v < -0.4 * Math.abs(v) && Math.abs(out) > speed * 0.6 ? true : speed < 1 && v < 6
+}
+
+/** a building as boxes on the map, foot to roof */
+function dryBoxes(b: Stood): DryBox[] {
+  const m = b.mass, ring = bodyRing(b), yaw = m.rect ? (m.rect.yaw_deg * Math.PI) / 180 : 0, c = Math.cos(yaw), s = Math.sin(yaw)
+  return footprintBoxes(ring, yaw, m.holes).map((q) => ({ x: q.x, z: -q.y, hx: q.hx, hz: q.hy, c, s, y0: m.foot ?? m.base - 0.6, y1: m.base + m.height }))
 }
 
 const insideRing = (r: P2[], x: number, y: number): boolean => {

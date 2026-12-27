@@ -23,6 +23,7 @@
 //
 // KNOWN GAP: within 0.6 m of any pavement the road-band strip sits at road height, so water under a
 // bridge we are on is hidden by the strip deck until the strip learns to open over decks (main's).
+import { breeze } from '../visuals/breeze'
 import { noSnow } from '../visuals/settled'
 import * as THREE from 'three'
 import { WaterIndex } from './waterindex'
@@ -103,7 +104,8 @@ interface WaterShared {
 /** the live global multipliers, read fresh so the Environment ▸ water dials are hot */
 const knobs = (): WaterKnobs => ({
   wave: T.WATER_WAVE_STRENGTH,
-  amp: T.WATER_WAVE_AMP,
+  // a gale raises it, a calm lays it flat: the knob is for the usual breeze
+  amp: T.WATER_WAVE_AMP * breeze.much,
   len: T.WATER_WAVE_LEN,
   steep: T.WATER_WAVE_STEEP,
   foam: T.WATER_FOAM,

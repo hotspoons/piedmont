@@ -13,6 +13,7 @@ import { modeRow, type ModeId } from '../src/game/modes/registry'
 import { modeState } from '../src/game/modes/motion'
 import { Interiors, type Visitor } from '../src/world/interiors/interiors'
 import type { Stood } from '../src/world/interiors/doorplan'
+import { onStair } from '../src/world/interiors/stairs'
 import { STYLE } from '../src/world/buildingstyle'
 import { buildMassing, type MassInput } from '../src/world/massing'
 import { dressBuilding, planBuilding, type DressBuild } from '../src/world/dressingdraw'
@@ -237,4 +238,46 @@ describe('going in', () => {
       s.phys.free()
     }
   })
+})
+
+describe('the stairs, on foot', () => {
+  const tall = (height: number, over: Partial<MassInput> = {}): Stood => {
+    const m = { ...mass, height, ...over }, b = { ...bd, height_m: height, garage: null as unknown as typeof bd.garage }
+    return over.style !== undefined ? { mass: m, street: [0, -30] } : { mass: m, house: { bd: b, base: m.base, street: [0, -30] }, street: [0, -30] }
+  }
+  it.each([['a house', tall(8)], ['a tall house', tall(13)], ['offices', tall(16, { style: STYLE.grid })]] as [string, Stood][])('%s: up every flight and down again', async (_n, stood) => {
+    const s = await scene(stood), door = s.it.doorsNear(0, 0)[0].door
+    settle(s, at({ x: door.at[0], y: door.z, z: -door.at[1] + 1 }), 1.5)
+    const plan = s.it.at(door.at[0] - Math.sin(door.yaw), door.at[1] - Math.cos(door.yaw))!
+    expect(plan.stairs.length).toBeGreaterThan(0)
+    const around = new PhysicsAround(() => s.world, () => ({ groundAt: () => 0, physGroundAt: () => 0, edgeDistance: () => 9, waterAt: () => null }))
+    const row = modeRow('walk-third' as ModeId), first = plan.stairs[0], feet = onStair(first, 0, -0.6)
+    const me = modeState({ x: feet[0], y: first.z0 + 0.02, z: -feet[1] }, first.yaw)
+    /** walk to a point as the stick would: turned to it, and on */
+    const to = (p: P2, secs = 12) => {
+      for (let t = 0; t < secs; t += 1 / 60) {
+        const dx = p[0] - me.at.x, dy = p[1] + me.at.z
+        if (Math.hypot(dx, dy) < 0.15) return true
+        me.look.yaw = Math.atan2(dx, dy)
+        stepMode(row, me, { ...STILL, fwd: 1 }, 1 / 60, around)
+        s.it.update(1 / 60, at({ x: me.at.x, y: me.at.y, z: me.at.z, vx: me.vel.x, vz: me.vel.z }), [], s.world)
+        s.phys.step(1 / 60)
+      }
+      return false
+    }
+    for (const f of plan.stairs) {
+      const side = f.open * (f.w / 2 + 0.5)
+      expect(to(onStair(f, 0, -0.6))).toBe(true)
+      expect(to(onStair(f, 0, f.run + 0.5)), `up to ${f.z1.toFixed(1)}, got to ${me.at.y.toFixed(1)}`).toBe(true)
+      expect(me.at.y).toBeCloseTo(f.z1, 1)
+      if (f.above) { to(onStair(f, side, f.run + 0.5)); to(onStair(f, side, -0.6)) }
+    }
+    for (const f of [...plan.stairs].reverse()) {
+      expect(to(onStair(f, 0, -0.6)), `down to ${f.z0.toFixed(1)}, got to ${me.at.y.toFixed(1)}`).toBe(true)
+      expect(me.at.y).toBeCloseTo(f.z0, 1)
+      if (f.below) { to(onStair(f, side0(f), -0.6)); to(onStair(f, side0(f), f.run + 0.5)); to(onStair(f, 0, f.run + 0.5)) }
+    }
+    s.phys.free()
+  })
+  const side0 = (f: { open: number; w: number }) => f.open * (f.w / 2 + 0.5)
 })

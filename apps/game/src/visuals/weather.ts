@@ -21,6 +21,7 @@
 //
 // Ice is the odd one: almost nothing falls, but the accumulation is a glaze rather than a mat, and
 // it is where WEATHER_GRIP_SCALE bites hardest.
+import { DRY_PARS, dryUniforms } from './dry'
 import { setSettled } from './settled'
 import * as THREE from 'three'
 import { clamp, mix, smooth } from '../weather/relations'
@@ -28,6 +29,7 @@ import { PRESETS } from '../weather/presets'
 import { windAt, type Air, type RainKind } from '../weather/state'
 import type { WeatherChoice } from '../weather/system'
 import * as T from '../tuning'
+import { SCENE_LIGHT_PARS, sceneLightUniforms } from './scenelight'
 
 /** what falls: each has its own particles, and its own way with the ground */
 export type Falling = 'clear' | RainKind
@@ -234,7 +236,7 @@ export class Precipitation {
 
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
-        ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
+        ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]), ...sceneLightUniforms, ...dryUniforms,
         uTime: { value: 0 },
         uCam: { value: new THREE.Vector3() },
         uBox: { value: new THREE.Vector3(120, 60, 120) },
@@ -259,6 +261,8 @@ export class Precipitation {
         varying vec2 vUv;
         varying float vFade;
         varying float vRound;
+        varying vec3 vAt;
+        ${DRY_PARS}
         #include <common>
         #include <fog_pars_vertex>
         #include <logdepthbuf_pars_vertex>
@@ -278,6 +282,7 @@ export class Precipitation {
           vec3 world = origin + mod(raw - origin, uBox);
           // the quad: a streak hangs along its own velocity, so rain leans with the wind
           vec3 vel = normalize(uVel + vec3(1e-4));
+          vAt = world;
           vec3 toCam = normalize(cameraPosition - world);
           vec3 side = normalize(cross(vel, toCam));
           // keep a distant particle from falling under a pixel: widen it with distance, which is
@@ -292,6 +297,8 @@ export class Precipitation {
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
           #include <fog_vertex>
+          // under a roof: off the screen, and nothing is filled
+          if (isDry(world)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -300,6 +307,9 @@ export class Precipitation {
         varying vec2 vUv;
         varying float vFade;
         varying float vRound;
+        varying vec3 vAt;
+        #include <common>
+        ${SCENE_LIGHT_PARS}
         #include <fog_pars_fragment>
         #include <logdepthbuf_pars_fragment>
         void main() {
@@ -312,7 +322,10 @@ export class Precipitation {
           a = mix(a, 1.0 - smoothstep(0.25, 1.0, length(q)), vRound);
           a *= uOpacity * vFade;
           if (a < 0.01) discard;
-          gl_FragColor = vec4(uColour, a);
+          // It has no light of its own: the sky's, from all round, some of the sun's, and that of the lamps it falls past.
+          // A drop is a lens and shows the bright side of the sky, a flake is a white thing
+          vec3 lit = 0.5 * uSlSky + 0.5 * uSlSide + 0.3 * uSlSun * cloudSun(vAt) + gridDiffuse(vAt, vec3(0.0, 1.0, 0.0));
+          gl_FragColor = vec4(uColour * lit * mix(1.5, 1.15, vRound), a);
           #include <fog_fragment>
         }
       `,

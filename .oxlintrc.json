@@ -22,5 +22,16 @@
     "ext",
     "**/*.min.js",
     "scratchpad"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "**/*.test.mjs",
+        "**/*.test.ts"
+      ],
+      "rules": {
+        "no-template-curly-in-string": "off"
+      }
+    }
   ]
 }

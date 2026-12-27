@@ -16,7 +16,7 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [roads.md](roads.md) | the road network from OSM, junction control and signals, lanes, furniture, sign conventions |
 | [physics.md](physics.md) | Rapier in the shared engine, the five handling profiles, how the game binds it to a world |
 | [modes.md](modes.md) | the ways of getting about: the table, the motion models, adding one, getting in and out, the programs' API |
-| [interiors.md](interiors.md) | doors that open, the empty rooms behind them, and the description to furnish them from |
+| [interiors.md](interiors.md) | doors that open, the rooms and stairs behind them, and how they are furnished |
 | [people.md](people.md) | people on foot, hand-to-hand fighting, `api.npcs`, `people.json` |
 | [powers.md](powers.md) | spells, weapons in the hand, pick-ups, places by rule: `api.magic`, `api.weapons`, `api.pickups`, `api.places` |
 | [traffic-and-game.md](traffic-and-game.md) | the ECS, traffic (IDM, zones, sets), levels, programs, races and stunts, game mode, the finish screen, audio |

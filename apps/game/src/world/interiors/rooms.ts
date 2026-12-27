@@ -15,6 +15,7 @@ import { inRing } from '../footprintmask'
 import { offsetRing, reflectance, sound, type MassInput } from '../massing'
 import { ccw, clipRing, WALK_IN } from '../stripmall'
 import { carve, type CutBox, type Tri, type Vert } from './cut'
+import { HOME_STAIR, placeStair, PUBLIC_STAIR, ramp, runFor, stairFaces, stairSolids, wellOf, type Stair } from './stairs'
 import { groundBays, planDoors, seedOf, type Door, type GroundAt, type P2, type Stood } from './doorplan'
 
 type RGB = [number, number, number]
@@ -25,11 +26,13 @@ const PARTITION = 0.1
 /** a garage's slab: it drains to the door, and it keeps clear of ground that comes level with the sill */
 const SLAB_RISE = 0.02
 
-/** what a room is for: `garage`; `hall`, a shed's or a warehouse's one space; `shop`; `lobby`, anything else's ground floor; `home` */
-export type RoomUse = 'garage' | 'hall' | 'shop' | 'lobby' | 'home'
+/** what a room is for: `garage`; `hall`, a shed's or a warehouse's one space; `shop`; `lobby`, anything else's ground floor; `home`; `upstairs`, over a home; `office`, over a shop or a lobby */
+export type RoomUse = 'garage' | 'hall' | 'shop' | 'lobby' | 'home' | 'upstairs' | 'office'
 
 export interface Room {
   use: RoomUse
+  /** storeys over the one the doors are on: 0 is that one */
+  level: number
   /** the inside faces of its walls, counter-clockwise, and any courtyard or core it goes round */
   ring: P2[]
   holes: P2[][]
@@ -59,6 +62,8 @@ export interface Interior {
   /** `room`: which one it opens on */
   doors: (Door & { room: number })[]
   windows: InteriorWindow[]
+  /** from floor to floor, lowest first */
+  stairs: Stair[]
   /** in front of the doors nobody drew: a landing and the steps up to it, where the ground is lower */
   steps: Solid[]
 }
@@ -127,7 +132,7 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
   const style = m.style ?? -1, home = !!b.house
   const gable = !m.village && style < 0 && !!m.rect && m.area > 25 && m.area < 500 && m.height < 12 && m.rect.d > 3
   const eaves = m.village ? m.village.block.soffit : m.base + (gable ? m.height * 0.7 : m.height)
-  const rooms: Room[] = [], doors: Interior['doors'] = []
+  const rooms: Room[] = [], doors: Interior['doors'] = [], stairs: Stair[] = []
 
   // the garage first: the rest goes round it
   let garage: P2[] | null = null
@@ -137,7 +142,7 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
     if (!ring) continue
     // a shed is all garage, and then this is the only room there is
     garage = ring
-    rooms.push({ use: 'garage', ring, holes: [], floor: d.z, ceiling: Math.max(d.z + d.h + 0.15, Math.min(d.z + d.h + 0.45, eaves - 0.05)), rise: { from: d.at, yaw: d.yaw, per: SLAB_RISE }, finish: finishOf('garage', m) })
+    rooms.push({ use: 'garage', level: 0, ring, holes: [], floor: d.z, ceiling: Math.max(d.z + d.h + 0.15, Math.min(d.z + d.h + 0.45, eaves - 0.05)), rise: { from: d.at, yaw: d.yaw, per: SLAB_RISE }, finish: finishOf('garage', m) })
     doors.push({ ...d, room: rooms.length - 1 })
   }
   const rest = planned.filter((d) => !d.garage)
@@ -151,14 +156,52 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
     let ring: P2[] | null = whole ? inset : null
     if (!ring || buried(ring, floor, ground)) ring = squareRoom(rest[0], inner, ground, 6, 12, garage && grown(garage, PARTITION + 0.05))
     if (ring) {
-      rooms.push({ use, ring, holes: ring === inset ? holes : [], floor, ceiling, finish: finishOf(use, m) })
+      rooms.push({ use, level: 0, ring, holes: ring === inset ? holes : [], floor, ceiling, finish: finishOf(use, m) })
       const k = rooms.length - 1
       for (const d of rest) if (ring === inset || d === rest[0]) doors.push({ ...d, room: k })
+      if (ring === inset) stairs.push(...upstairs(b, rooms, k, holes, doors, home ? homeFloors(floor, eaves) : fl && style !== STYLE.shed && style !== STYLE.deck ? Array.from({ length: Math.min(MOST_FLOORS, fl.floors) - 1 }, (_, i) => m.base + fl.ground + i * fl.storey) : [], eaves, body))
     }
   }
   if (!doors.length) return null
   const windows = home ? homeWindows(b, rooms) : style >= 0 ? bayWindows(b, body, rooms) : []
-  return { id: `${Math.round(m.ring[0][0] * 10)},${Math.round(m.ring[0][1] * 10)}`, rooms, doors, windows, steps: doors.flatMap((d) => stepsTo(d, ground)) }
+  return { id: `${Math.round(m.ring[0][0] * 10)},${Math.round(m.ring[0][1] * 10)}`, rooms, doors, windows, stairs, steps: doors.flatMap((d) => stepsTo(d, ground)) }
+}
+
+/** m: the least a room upstairs is high, the floor between two storeys, and storeys that can be climbed to with the ground floor */
+const HEADROOM = 2.15, BETWEEN = 0.25, MOST_FLOORS = 4
+
+/** the floors over a house's ground floor, three metres apart as its windows are, or less under low eaves */
+function homeFloors(floor: number, eaves: number): number[] {
+  const out: number[] = []
+  for (let z = floor; out.length < MOST_FLOORS - 1;) {
+    const up = Math.min(z + 3, eaves - 0.05 - HEADROOM)
+    if (up < z + 2.5) break
+    out.push((z = up))
+  }
+  return out
+}
+
+/** The storeys over room `k` and the flights up to them, put in `rooms`; none where no flight fits. */
+function upstairs(b: Stood, rooms: Room[], k: number, holes: P2[][], doors: Interior['doors'], floors: number[], eaves: number, body: P2[]): Stair[] {
+  const low = rooms[k], m = b.mass, door = doors.find((d) => d.room === k)
+  const home = low.use === 'home', size = home ? HOME_STAIR : PUBLIC_STAIR
+  const need = Math.max(door ? door.h + 0.08 : 0, 2.1, ...rooms.filter((r) => r !== low).map((r) => r.ceiling + 0.02 - low.floor))
+  const up = floors.filter((z, i) => (i ? floors[i - 1] : low.floor + need - 2.1) + 2.1 + BETWEEN <= z && z + HEADROOM <= eaves - 0.04)
+  if (!up.length || up[0] !== floors[0]) return []
+  const zs = [low.floor, ...up], rise = Math.max(...up.map((z, i) => z - zs[i])), run = runFor(rise, size)
+  const flat = !home && m.style === STYLE.masonry && m.area < 400
+  const next = up.map((z, i): Room => {
+    const use: RoomUse = home ? 'upstairs' : flat ? 'home' : 'office'
+    return { use, level: i + 1, ring: low.ring, holes, floor: z, ceiling: i + 1 < up.length ? up[i + 1] - BETWEEN : Math.min(eaves - 0.05, z + (home ? 2.6 : 3.6)), finish: finishOf(use, m) }
+  })
+  const all = [...rooms, ...next]
+  const panes = home ? homeWindows(b, all) : bayWindows(b, body, all)
+  const spot = placeStair(low.ring, [...holes, ...rooms.filter((r) => r !== low).map((r) => grown(r.ring, PARTITION + 0.02))], doors.filter((d) => d.room === k), panes, size.w, run)
+  if (!spot) return []
+  low.ceiling = Math.min(low.ceiling, up[0] - BETWEEN)
+  const first = rooms.length
+  rooms.push(...next)
+  return up.map((z, i) => ({ ...spot, from: i ? first + i - 1 : k, to: first + i, w: size.w, run, z0: zs[i], z1: z, above: i + 1 < up.length, below: i > 0 }))
 }
 
 const RISER = 0.18, TREAD = 0.3
@@ -203,10 +246,13 @@ function bayWindows(b: Stood, body: P2[], rooms: Room[]): InteriorWindow[] {
     const bay = groundBays(style, seed, w.len)
     const half = shop ? bay.w / 2 - 0.28 : Math.min(bay.w * 0.23, 0.8), z0 = shop ? 0.45 : 0.75, z1 = shop ? Math.min(fl.ground - 1.05, 3.4) : fl.ground - 0.7
     if (half < 0.25 || z1 - z0 < 0.5) continue
-    for (let i = 0; i < bay.n && out.length < 160; i++) {
+    for (let i = 0; i < bay.n && out.length < 160 * rooms.length; i++) {
       const q = { at: onWall(w, bay.corner + (i + 0.5) * bay.w), z: m.base + z0, yaw: w.yaw, w: half * 2, h: z1 - z0 }
       const room = roomAt(rooms, q, q.z, q.z + q.h)
       if (room >= 0) out.push({ ...q, room })
+      // the ones over it: narrower, but where a facade is all glass
+      const wide = style === STYLE.curtain || style === STYLE.ribbon ? bay.w / 2 - 0.08 : Math.min(bay.w * 0.3, 0.9)
+      for (const [k, r] of rooms.entries()) if (r.level) out.push({ ...q, room: k, z: r.floor + 0.85, w: wide * 2, h: Math.min(r.ceiling - 0.15, r.floor + fl.storey - 0.7) - r.floor - 0.85 })
     }
   }
   return out
@@ -221,6 +267,8 @@ const PAINT: Record<RoomUse, { walls: RGB[]; ceiling: RGB; floors: FloorKind[] }
   garage: { walls: [[0.72, 0.71, 0.68], [0.66, 0.65, 0.62]], ceiling: [0.78, 0.77, 0.74], floors: ['concrete'] },
   hall: { walls: [[0.64, 0.64, 0.62], [0.58, 0.60, 0.60]], ceiling: [0.58, 0.58, 0.57], floors: ['concrete'] },
   shop: { walls: [[0.88, 0.87, 0.84], [0.80, 0.80, 0.78], [0.84, 0.78, 0.68], [0.70, 0.76, 0.76]], ceiling: [0.90, 0.90, 0.88], floors: ['tile', 'tile', 'planks', 'concrete'] },
+  upstairs: { walls: [[0.82, 0.80, 0.77], [0.74, 0.79, 0.82], [0.80, 0.76, 0.80], [0.78, 0.81, 0.74], [0.86, 0.80, 0.72]], ceiling: [0.92, 0.91, 0.88], floors: ['carpet', 'carpet', 'planks'] },
+  office: { walls: [[0.82, 0.82, 0.80], [0.76, 0.79, 0.81], [0.83, 0.80, 0.74]], ceiling: [0.89, 0.89, 0.87], floors: ['carpet', 'carpet', 'tile'] },
   lobby: { walls: [[0.80, 0.78, 0.73], [0.76, 0.77, 0.78], [0.84, 0.82, 0.78]], ceiling: [0.89, 0.88, 0.86], floors: ['tile', 'carpet'] },
 }
 function finishOf(use: RoomUse, m: MassInput): Finish {
@@ -261,23 +309,25 @@ export interface Shell {
   faces: Tri[]
   /** what is stood and driven on: floors, thresholds and ramps. Drawn as well */
   floors: Tri[]
+  /** what carries whoever climbs the stairs. Not drawn: the steps are */
+  slopes: Tri[]
   /** what a door nobody drew has outside: its frame and its steps. Seen with the door shut too */
   front: Tri[]
 }
 
 export function shellOf(it: Interior, ground: GroundAt): Shell {
-  const faces: Tri[] = [], floors: Tri[] = [], front: Tri[] = []
+  const faces: Tri[] = [], floors: Tri[] = [], front: Tri[] = [], slopes: Tri[] = []
   const boxes = it.doors.map((d) => doorBox(d, 0.1, WALL + 0.12))
   const garage = it.rooms.findIndex((r) => r.use === 'garage')
   for (const [k, r] of it.rooms.entries()) {
-    const paint = { wall: r.finish.wall, floor: r.finish.floorColour, ceiling: PAINT[r.use].ceiling }, run = runOf(r.ring), mine: Tri[] = [], under: Tri[] = []
+    const paint = { wall: r.finish.wall, floor: r.finish.floorColour, ceiling: PAINT[r.use].ceiling }, run = runOf(r.ring), mine: Tri[] = [], under: Tri[] = [], over: Tri[] = []
     for (const [i, ring] of [r.ring, ...r.holes].entries()) for (let j = 0; j < ring.length; j++) {
       const a = ring[j], c = ring[(j + 1) % ring.length], l = Math.hypot(c[0] - a[0], c[1] - a[1])
       if (l < 0.02) continue
       const s = i ? 1 : -1, n: [number, number, number] = [(s * (c[1] - a[1])) / l, (-s * (c[0] - a[0])) / l, 0]
       face(mine, [[a[0], a[1], r.floor], [c[0], c[1], r.floor], [c[0], c[1], r.ceiling], [a[0], a[1], r.ceiling]], n, paint.wall)
       // a skirting board
-      if (r.use === 'home' || r.use === 'lobby') { const o = 0.014, z = r.floor + 0.11; face(mine, [[a[0] + n[0] * o, a[1] + n[1] * o, r.floor], [c[0] + n[0] * o, c[1] + n[1] * o, r.floor], [c[0] + n[0] * o, c[1] + n[1] * o, z], [a[0] + n[0] * o, a[1] + n[1] * o, z]], n, TRIM) }
+      if (r.use !== 'garage' && r.use !== 'hall' && r.use !== 'shop') { const o = 0.014, z = r.floor + 0.11; face(mine, [[a[0] + n[0] * o, a[1] + n[1] * o, r.floor], [c[0] + n[0] * o, c[1] + n[1] * o, r.floor], [c[0] + n[0] * o, c[1] + n[1] * o, z], [a[0] + n[0] * o, a[1] + n[1] * o, z]], n, TRIM) }
     }
     const all = [r.ring, ...r.holes], pts = all.flat(), cuts: number[] = []
     for (let i = 1, n = all[0].length; i < all.length; n += all[i].length, i++) cuts.push(n)
@@ -285,7 +335,7 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
     for (let i = 0; i < tri.length; i += 3) {
       const t = [pts[tri[i]], pts[tri[i + 1]], pts[tri[i + 2]]]
       face(under, t.map((p) => [p[0], p[1], floorAt(r, p[0], p[1])]), [0, 0, 1], paint.floor, -FLOORS[r.finish.floor])
-      face(mine, t.map((p) => [p[0], p[1], r.ceiling]), [0, 0, -1], paint.ceiling)
+      face(over, t.map((p) => [p[0], p[1], r.ceiling]), [0, 0, -1], paint.ceiling)
     }
     for (const w of it.windows) {
       if (w.room !== k) continue
@@ -298,21 +348,24 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
       quad(0, WALL + 0.02, [0.80, 0.84, 0.88], GLOW.day)
     }
     // the lamps: panels in the ceiling, on a grid
+    const lamp = r.use === 'home' || r.use === 'upstairs'
     for (const p of lampSpots(r)) {
       // a round-looking shade in a house, a tube in a garage, panels over a shop
-      const [a, c] = r.use === 'home' ? [0.21, 0.21] : r.use === 'garage' || r.use === 'hall' ? [0.62, 0.07] : [0.6, 0.3], down = r.use === 'home' ? 0.12 : 0.05
+      const [a, c] = lamp ? [0.21, 0.21] : r.use === 'garage' || r.use === 'hall' ? [0.62, 0.07] : [0.6, 0.3], down = lamp ? 0.12 : 0.05
       const at = (u: number, v: number, z: number): [number, number, number] => [p[0] + run[0] * u - run[1] * v, p[1] + run[1] * u + run[0] * v, r.ceiling - z]
       face(mine, [at(-a, -c, down), at(a, -c, down), at(a, c, down), at(-a, c, down)], [0, 0, -1], [0.95, 0.94, 0.90], GLOW.lamp)
-      const rim = r.use === 'home' ? GLOW.lamp : GLOW.none
+      const rim = lamp ? GLOW.lamp : GLOW.none
       for (const [u, v, u1, v1, nu, nv] of [[-a, -c, a, -c, 0, -1], [a, -c, a, c, 1, 0], [a, c, -a, c, 0, 1], [-a, c, -a, -c, -1, 0]]) face(mine, [at(u, v, 0), at(u1, v1, 0), at(u1, v1, down), at(u, v, down)], [run[0] * nu - run[1] * nv, run[1] * nu + run[0] * nv, 0], TRIM, rim)
     }
     for (const t of under) for (const v of t) v.push(v[0] * run[0] - v[2] * run[1], -v[0] * run[1] - v[2] * run[0])
-    const holes = boxes.filter((_, i) => it.doors[i].room === k)
+    // the wells: in the ceiling of the room a flight leaves, and in the floor of the one it comes to
+    mine.push(...carve(over, it.stairs.filter((s) => s.from === k).map(wellOf)).rest)
+    const holes = boxes.filter((_, i) => it.doors[i].room === k), split = garage >= 0 && garage !== k && !r.level
     // the garage stands in the corner of the house: what of the house is inside it is cut away
-    if (garage >= 0 && garage !== k) holes.push(prism(it.rooms[garage]))
+    if (split) holes.push(prism(it.rooms[garage]))
     faces.push(...carve(mine, holes).rest)
-    floors.push(...carve(under, garage >= 0 && garage !== k ? [prism(it.rooms[garage])] : []).rest)
-    if (garage >= 0 && garage !== k) {
+    floors.push(...carve(under, [...(split ? [prism(it.rooms[garage])] : []), ...it.stairs.filter((s) => s.to === k).map(wellOf)]).rest)
+    if (split) {
       // its walls from the house's side
       const g = grown(it.rooms[garage].ring, PARTITION), part: Tri[] = []
       for (let j = 0; j < g.length; j++) {
@@ -346,7 +399,13 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
       face(front, [p(...a, s.z0), p(...b, s.z0), p(...b, s.z1), p(...a, s.z1)], [c * u - n * v, n * u + c * v, 0], SILL)
     }
   }
-  return { faces, floors, front }
+  for (const s of it.stairs) {
+    const r = it.rooms[s.from], size = r.use === 'home' && !r.level && it.rooms[s.to].use === 'upstairs' || r.use === 'upstairs' ? HOME_STAIR : PUBLIC_STAIR
+    const wood: RGB = FLOOR_COLOURS.planks.includes(r.finish.floorColour) ? r.finish.floorColour : size === HOME_STAIR ? WOOD[0] : TILES[2]
+    for (const f of stairFaces(s, r.ceiling, size, { tread: wood, trim: TRIM, wall: r.finish.wall })) face(faces, f.v, f.n, f.colour)
+    face(slopes, ramp(s, size), [0, 0, 1], TRIM)
+  }
+  return { faces, floors, slopes, front }
 }
 
 /** a square room, its partitions and all the height there is, as a box to cut with */
@@ -406,11 +465,13 @@ export function solidsOf(b: Stood, it: Interior): Solid[] {
     if (l - from > 0.02) out.push(beam(p(from), c, WALL, side, foot, over))
   }
   // partitions: any side of a room that is not against an outside wall
-  for (const r of it.rooms) if (r.ring.length === 4) for (let i = 0; i < 4; i++) {
+  const first = Math.min(over, ...it.rooms.filter((r) => r.level).map((r) => r.floor - 0.02))
+  for (const r of it.rooms) if (r.ring.length === 4 && !r.level) for (let i = 0; i < 4; i++) {
     const a = r.ring[i], c = r.ring[(i + 1) % 4], l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1
     const q: P2 = [(a[0] + c[0]) / 2 + ((c[1] - a[1]) / l) * (WALL + 0.15), (a[1] + c[1]) / 2 - ((c[0] - a[0]) / l) * (WALL + 0.15)]
-    if (inRing(body, q[0], q[1])) out.push(beam(a, c, PARTITION, 1, r.floor - 0.3, over))
+    if (inRing(body, q[0], q[1])) out.push(beam(a, c, PARTITION, 1, r.floor - 0.3, first))
   }
+  for (const s of it.stairs) out.push(...stairSolids(s))
   out.push(...it.steps)
   // everything over the rooms, as solid as it was
   const long = body.map((a, i) => [a, body[(i + 1) % body.length]] as const).reduce((x, y) => (Math.hypot(y[1][0] - y[0][0], y[1][1] - y[0][1]) > Math.hypot(x[1][0] - x[0][0], x[1][1] - x[0][1]) ? y : x))

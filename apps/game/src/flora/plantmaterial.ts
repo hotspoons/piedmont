@@ -4,6 +4,7 @@
 // Lit by three's own chunks (MeshLambertMaterial with injections), so the sun, the sky, the shadow
 // cascades and the fog are the road's. Lambert and not Standard for the reason trees.ts recorded:
 // a leaf card shades every fragment it covers, and the PBR wrapper cost twice as much a frame.
+import { DRY_PARS, dryUniforms } from '../visuals/dry'
 import * as THREE from 'three'
 import { installRoadClip } from '../visuals/roadcover'
 import { injectLeafTranslucency } from '../visuals/leaves'
@@ -20,6 +21,7 @@ type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<s
 export const PLANT_WIND = 0.35
 export const plantUniforms = {
   ...lodUniforms,
+  ...dryUniforms,
   uPal: { value: paletteTexture as THREE.Texture },
   uPlantTime: { value: 0 },
   /** 0 calm … 1 a stiff breeze */
@@ -78,6 +80,7 @@ const VERT_PARS = /* glsl */ `
   varying vec2 vPUv;
   varying vec4 vPlant; // open sky, random, mesh share, instance hash
   ${LOD_GLSL}
+  ${DRY_PARS}
   vec3 plantWind(vec3 p, vec3 org, float h, float flex, float r) {
     // gusts travel downwind across the country; each tree answers late by its own amount
     float along = dot(org.xz, uPlantWindDir);
@@ -116,6 +119,7 @@ const vertBody = (leaf: boolean, shadow = false) => /* glsl */ `
     vec3 w = plantWind(position, org, h, aPlant.z, aPlant.w);
     mat3 im = mat3(pm);
     transformed += (transpose(im) * w) / max(1e-4, dot(im[0], im[0]));
+    ${shadow ? '' : '// a branch that has grown into the house: the whole of the card or the ring goes to its middle\n    if (uIndoors > 0.5 && isDry((pm * vec4(position - aOff, 1.0)).xyz)) transformed = position - aOff;'}
   }
 `
 

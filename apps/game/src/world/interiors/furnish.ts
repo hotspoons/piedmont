@@ -8,6 +8,7 @@
 //
 // Pure: no THREE, no DOM. Site metres; a thing's `yaw` is the way it faces, 0 north, growing to the east.
 import type { P2 } from './doorplan'
+import { LANDING, onStair } from './stairs'
 import type { Interior, Room } from './rooms'
 import type { ThingKind } from './things'
 
@@ -92,7 +93,7 @@ class Floor {
     this.it = it; this.k = k; this.seed = seed; this.most = most
     const r = (this.room = it.rooms[k])
     // the garage stands in a corner of the house's own outline
-    this.not = [...r.holes, ...it.rooms.filter((q, i) => i !== k && q.ring.length === 4 && inRing(r.ring, (q.ring[0][0] + q.ring[2][0]) / 2, (q.ring[0][1] + q.ring[2][1]) / 2)).map((q) => q.ring)]
+    this.not = [...r.holes, ...it.rooms.filter((q, i) => i !== k && q.level === r.level && q.ring.length === 4 && inRing(r.ring, (q.ring[0][0] + q.ring[2][0]) / 2, (q.ring[0][1] + q.ring[2][1]) / 2)).map((q) => q.ring)]
     let area = 0
     r.ring.forEach((a, i) => {
       const c = r.ring[(i + 1) % r.ring.length], len = Math.hypot(c[0] - a[0], c[1] - a[1])
@@ -102,7 +103,11 @@ class Floor {
     this.area = area
     this.along = this.walls.reduce((p, q) => (q.len > p.len ? q : p)).yaw
     const mine = it.doors.filter((d) => d.room === k)
-    this.door = mine[0]?.at ?? r.ring[0]
+    const flights = it.stairs.filter((s) => s.from === k || s.to === k), up = flights.find((s) => s.to === k)
+    // upstairs you come in at the head of the stairs
+    this.door = mine[0]?.at ?? (up ? onStair(up, 0, up.run) : r.ring[0])
+    // the flight, the well, and the way round them
+    for (const s of flights) this.keep.push(boxAt({ at: onStair(s, s.open * 0.4, -LANDING), yaw: s.yaw }, s.w + 0.8, s.run + 2 * LANDING))
     // nobody puts a sofa in a doorway: the leaf swings there, and people have to get past it
     // and a garage is for the car first
     for (const d of mine) this.keep.push(d.kind === 'lift' ? boxAt({ at: d.at, yaw: d.yaw + Math.PI }, d.garage ? 2.4 : d.w + 0.5, 5.2) : boxAt({ at: d.at, yaw: d.yaw + Math.PI }, d.w + 0.5, 2))
@@ -329,12 +334,31 @@ function office(f: Floor, r: (k: number) => number): void {
   for (let i = 0; i < 1 + Math.floor(r(6) * 3); i++) f.wall('picture', { w: 1.1, d: 0.03, h: 0.7, up: 1.3, solid: false })
 }
 
-/** Everything in a building's rooms. `kinds`: what the map says is in it, as `shop=bakery`. `most` to a building. */
+/** over a home's ground floor: beds, each with what goes with it, as far apart as the floor lets them be */
+function upstairs(f: Floor, r: (k: number) => number): void {
+  const beds: P2[] = [], apart = (p: P2) => -1.3 * Math.min(7, f.from(p), ...beds.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1])))
+  for (let i = 0, n = Math.max(1, Math.min(4, Math.round(f.area / 28))); i < n; i++) {
+    const wide = i ? (r(10 + i) < 0.5 ? 1.0 : 1.4) : 1.7
+    const bed = f.wall('bed', { w: wide, d: 2.05, h: 0.95, front: 0.6, cost: apart })
+    if (!bed) break
+    beds.push(bed.at)
+    const by = (p: P2) => 2 * Math.hypot(p[0] - bed.at[0], p[1] - bed.at[1])
+    f.wall('wardrobe', { w: i ? 1.0 : 1.5, d: 0.6, h: 1.95, front: 0.7, cost: by })
+    f.wall(r(30 + i) < 0.5 ? 'chest' : 'bookcase', r(30 + i) < 0.5 ? { w: 1.0, d: 0.45, h: 0.8, front: 0.6, cost: by } : { w: 0.95, d: 0.32, h: 1.8, front: 0.6, cost: by })
+    f.wall('picture', { w: 0.6, d: 0.03, h: 0.45, up: 1.35, cost: by, solid: false })
+  }
+  if (f.area > 50) f.open('armchair', { w: 0.85, d: 0.85, h: 0.85 }, 0.6)
+  if (r(3) < 0.6) f.wall('floorlamp', { w: 0.38, d: 0.38, h: 1.6 })
+}
+
+/** Everything in a building's rooms. `kinds`: what the map says is in it, as `shop=bakery`. `most` to the ground floor, and 60 to each over it. */
 export function furnish(it: Interior, seed: number, o: { kinds?: readonly string[]; storeys?: number; most?: number } = {}): Thing[] {
   const out: Thing[] = []
   for (const [k, room] of it.rooms.entries()) {
-    const s = roll(seed, k + 1) * 1000, f = new Floor(it, k, s, (o.most ?? 150) - out.length), r = (n: number) => roll(s, n)
-    if (room.use === 'home') home(f, r, (o.storeys ?? 1) < 2)
+    const s = roll(seed, k + 1) * 1000, f = new Floor(it, k, s, room.level ? 60 : (o.most ?? 150) - out.length), r = (n: number) => roll(s, n)
+    if (room.use === 'home') home(f, r, room.level > 0 || ((o.storeys ?? 1) < 2 && !it.stairs.length))
+    else if (room.use === 'upstairs') upstairs(f, r)
+    else if (room.use === 'office') office(f, r)
     else if (room.use === 'garage') garage(f, r)
     else if (room.use === 'hall') hall(f)
     else if (room.use === 'shop') shop(f, tradeOf(o.kinds ?? []), r)
