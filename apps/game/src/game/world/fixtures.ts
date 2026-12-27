@@ -93,11 +93,11 @@ export const FIXTURES: FixtureClass[] = [
    * the place of the built-in launcher, gun or missile. A bullet is a shader and has no class.
    */
   {
-    id: 'missile-launcher', label: 'Missile launcher', note: 'on the roof of the player’s car; fires with RB / M',
+    id: 'missile-launcher', label: 'Missile launcher', note: 'on the roof of the player’s car; fires with RB / Left Ctrl',
     builtin: 'a twin-tube launcher on a rail', settings: [], batches: [], places: null, fitHeight: 0.4,
   },
   {
-    id: 'machine-gun', label: 'Machine gun', note: 'one on each bonnet corner; hold LB / G',
+    id: 'machine-gun', label: 'Machine gun', note: 'one on each bonnet corner; hold LB / Space',
     builtin: 'a receiver, a barrel and an ammunition can', settings: [], batches: [], places: null, fitHeight: 0.25,
   },
   {
