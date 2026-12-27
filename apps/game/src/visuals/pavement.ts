@@ -249,7 +249,7 @@ vec3 pvSurface() {
       }
       // FATIGUE CRACKING: the net that spreads through an old mat, first in the wheel paths
       float net = smoothstep(0.66, 0.9, m1.g + 0.22 * wheel + 0.25 * (cls.w * age - 0.5));
-      float web = pvLine((m2.b - 0.006) * 0.55, 0.0035, px * 0.8);
+      float web = pvLine((m2.b - 0.006) * 0.55, 0.0035 + 0.008 * sprout * lot, px * 0.8);
       net = max(net, sprout * lot * smoothstep(0.72 - 0.3 * sprout, 0.9 - 0.25 * sprout, m1.g));
       tar = max(tar, web * net);
       col = mix(col, vec3(0.018), tar * 0.88);
@@ -263,11 +263,20 @@ vec3 pvSurface() {
         // turned too fast
         vec2 b = vec2(lat, s) / vec2(2.75, 2.6), bi = floor(b), bh = pvHash2(bi + 3.0);
         vec2 bd = (fract(b) - 0.5 - 0.35 * (bh - 0.5)) * vec2(2.75, 2.6);
-        float r = length(bd * vec2(1.0, 0.8)) + (m2.r - 0.5) * 0.34 + (m2.a - 0.5) * 0.1;
-        float drip = step(bh.x, 0.22 + 0.62 * spill) * (1.0 - smoothstep(0.08 + 0.1 * bh.y, 0.2 + 0.34 * bh.y, r));
-        col = mix(col, vec3(0.021, 0.02, 0.019), drip * (0.3 + 0.6 * spill) * (0.45 + 0.55 * bh.y));
-        pvRough = mix(pvRough, 0.55, drip * spill * 0.7);
-        col *= 1.0 - 0.26 * spill * smoothstep(0.5, 0.85, m1.g);
+        // no two alike: a ragged black heart, the drops that fell beside it, and what soaked out round them
+        float n1 = upNoise(W * 6.0), n2 = upNoise(W * 21.0);
+        float r = length(bd * mix(vec2(1.0, 0.6), vec2(0.65, 1.0), bh.y)) + (n1 - 0.5) * 0.42 + (n2 - 0.5) * 0.16;
+        float heart = 1.0 - smoothstep(0.03 + 0.13 * bh.y, 0.09 + 0.17 * bh.y, r);
+        float soak = 1.0 - smoothstep(0.1, 0.34 + 0.4 * bh.y, r);
+        vec2 dg = W / 0.13, di = floor(dg);
+        float drop_ = step(upHash(di + 5.0), 0.3 * (1.0 - smoothstep(0.2, 0.75, length(bd)))) * pvIn(length(fract(dg) - 0.5) - 0.12 - 0.2 * upHash(di), px / 0.13);
+        float drip = step(bh.x, 0.2 + 0.55 * spill) * max(max(heart * 0.9, drop_ * 0.7), soak * 0.3) * (0.35 + 0.65 * spill);
+        col = mix(col, vec3(0.021, 0.02, 0.019), drip);
+        pvRough = mix(pvRough, 0.55, drip * 0.7);
+        // and years of feet, tyres and spilt drinks between them
+        float film = upNoise(W * 0.4 + 9.0) * 0.55 + upNoise(W * 1.7) * 0.3 + n1 * 0.15;
+        col *= 1.0 - 0.36 * spill * smoothstep(0.42, 0.72, film);
+        col = mix(col, vec3(0.135, 0.126, 0.108) * (0.8 + 0.4 * st.r), 0.45 * grit * smoothstep(0.56, 0.86, 1.0 - film));
         vec2 tc = vec2(lat, s) / 27.0, ti = floor(tc), th = pvHash2(ti + 71.0);
         if (th.x < 0.1 + 0.45 * spill) {
           vec2 q = (fract(tc) - 0.5) * 27.0;
@@ -278,7 +287,7 @@ vec3 pvSurface() {
       }
       if (sprout > 0.0) {
         // green where there is a crack to root in: the lot's net, and the last foot of any edge
-        float root_ = pvLine((m2.b - 0.012) * 0.55, 0.012 + 0.016 * sprout, px * 0.8) * lot * smoothstep(0.84 - 0.4 * sprout, 1.0 - 0.3 * sprout, m1.g + 0.25 * m2.a);
+        float root_ = pvLine((m2.b - 0.012) * 0.55, 0.014 + 0.026 * sprout, px * 0.8) * lot * smoothstep(0.8 - 0.42 * sprout, 0.96 - 0.34 * sprout, m1.g + 0.25 * m2.a);
         root_ = max(root_, (1.0 - smoothstep(0.02, 0.05 + 0.16 * sprout * m2.r, edge)) * smoothstep(0.62 - 0.3 * sprout, 0.8 - 0.2 * sprout, m2.g));
         col = mix(col, mix(vec3(0.036, 0.062, 0.015), vec3(0.085, 0.1, 0.034), m2.a) * (0.6 + 0.8 * st.r), root_ * 0.85);
         pvRough = mix(pvRough, 1.0, root_);
