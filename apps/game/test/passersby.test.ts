@@ -45,6 +45,16 @@ describe('everyday people', () => {
     expect(far).toBeGreaterThan(25)
     for (const n of c.list) expect(n.extra).toBe(true)
   })
+  it('run from shots, the brave as well, and not from those out of hearing', () => {
+    const { c, p, go } = live()
+    go(3)
+    const ran = p.alarm(0, 0, c.me.e, 38, c), near = c.list.filter((n) => Math.hypot(n.x, n.y) <= 38), was = new Map(c.list.map((n) => [n.e, Math.hypot(n.x, n.y)]))
+    expect(ran).toBe(near.length)
+    expect(ran).toBeGreaterThan(2)
+    go(4)
+    const got = near.filter((n) => c.get(n.e) && Math.hypot(n.x, n.y) > was.get(n.e)! + 4)
+    expect(got.length).toBeGreaterThan(near.length * 0.6)
+  })
   it('wait for a gap at the kerb, and step out in the end', () => {
     const waited = (busy: boolean) => { const { c, go } = live(); let out = 0; go(60, world({ traffic: () => busy }), () => { out += c.list.filter((n) => Math.abs(n.y) < 3).length }); return out }
     const quiet = waited(false), busy = waited(true)

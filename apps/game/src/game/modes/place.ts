@@ -86,7 +86,7 @@ export function placeMode(row: ModeRow, from: From, world: Around, inside: (x: n
     const spot = (!wing || m.legs) && high < 3 ? standingRoom(row, at, world, inside, 25) : null
     if (spot) { s.at = spot; s.grounded = true } else s.at.y = Math.max(at.y, ground + m.height)
     const stall = m.craft.stallMs
-    const v = wing && !spot ? Math.max(stall * 1.5, Math.min(pace, stall * 4)) : spot ? 0 : Math.min(pace, 30)
+    const v = wing && !spot ? Math.max(m.start ?? stall * 1.5, Math.min(pace, Math.max(m.start ?? 0, stall * 4))) : spot ? 0 : Math.min(pace, 30)
     s.vel = { x: Math.sin(yaw) * v, y: 0, z: -Math.cos(yaw) * v }
     s.speed = v
     return s

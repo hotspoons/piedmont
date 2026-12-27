@@ -33,6 +33,8 @@ describe('the pictures of the game', () => {
 
 describe('the controls', () => {
   it('every action has a name, keys and a place on the pad', () => {
-    for (const a of ACTIONS) { expect(ACTION_LABELS[a]).toBeTruthy(); expect(DEFAULT_KEYS[a]?.length).toBeGreaterThan(0); expect(DEFAULT_PAD[a]).toBeDefined() }
+    // the pad's own ways to what a keyboard already has a key for: Shift, N and L
+    const padOnly = ['run', 'footMap', 'airLights']
+    for (const a of ACTIONS) { expect(ACTION_LABELS[a]).toBeTruthy(); expect(DEFAULT_KEYS[a]?.length ?? -1, a).toBeGreaterThan(padOnly.includes(a) ? -1 : 0); expect(DEFAULT_PAD[a]).toBeDefined() }
   })
 })
