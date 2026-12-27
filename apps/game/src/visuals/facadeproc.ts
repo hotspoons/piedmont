@@ -146,8 +146,10 @@ vec3 fpWorn(vec3 c, vec2 m, float top, float id, vec2 fw, float paint) {
     c = mix(c, vec3(lum) * 1.06 + 0.015, p * (0.28 + 0.3 * smoothstep(-0.2, 0.9, n.z)));
     // and it lets go in scales, at the foot and wherever the wet gets in, down to grey wood
     float scale = cloud * 0.42 + fpNoise(m * vec2(2.1, 6.0) + id * 5.0) * 0.34 + mix(0.5, fpNoise(m * vec2(16.0, 34.0)), near) * 0.24 + 0.13 * (1.0 - smoothstep(0.0, 1.3, m.y));
-    float off_ = smoothstep(0.92 - 0.32 * p, 0.95 - 0.29 * p, scale);
-    c = mix(c, vec3(0.2, 0.178, 0.148) * (0.65 + 0.7 * fine), off_ * 0.88);
+    // across the street the scales run together: a soft greying, not black blots
+    float far_ = 0.12 * (1.0 - near);
+    float off_ = smoothstep(0.92 - 0.32 * p - far_, 0.95 - 0.29 * p + far_, scale);
+    c = mix(c, mix(c * 0.62, vec3(0.2, 0.178, 0.148) * (0.65 + 0.7 * fine), near), off_ * mix(0.7, 0.88, near));
   }
   if (w > 0.0) {
     // rain carries the roof's dirt down in streaks, darkest under the eaves
@@ -257,7 +259,7 @@ if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
       float run = fpNoise(vec2(m.x * 0.9, m.y * 0.1) + vFStyle.y * 21.0) * 0.6 + fpNoise(vec2(m.x * 3.1, m.y * 0.24)) * 0.4;
       c *= 1.0 - 0.62 * old * (0.35 + 0.65 * shade_) * smoothstep(0.6 - 0.24 * old, 0.92 - 0.22 * old, run);
       float tuft = fpNoise(m * vec2(1.3, 1.6) + 31.0) * 0.55 + fpNoise(m * 7.0) * 0.45;
-      c = mix(c, mix(vec3(0.042, 0.056, 0.016), vec3(0.085, 0.1, 0.03), fpNoise(m * 23.0)), shade_ * old * smoothstep(0.86 - 0.34 * old, 0.94 - 0.3 * old, tuft) * 0.85);
+      c = mix(c, mix(vec3(0.042, 0.05, 0.02), vec3(0.074, 0.082, 0.034), fpNoise(m * 23.0)), shade_ * old * smoothstep(0.86 - 0.34 * old, 0.94 - 0.3 * old, tuft) * 0.85);
       // a few tabs have gone, and what is under them is black
       c = mix(c, vec3(0.026), step(winHash2(vec2(floor(u), row) + 3.0), 0.05 * old * old) * 0.75 * seen);
     }

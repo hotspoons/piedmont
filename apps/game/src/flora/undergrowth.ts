@@ -490,7 +490,10 @@ export const FLOOR_PARS = /* glsl */ `
     // fortnight past the mower there, and always longest where the mower does not reach
     float gone_ = uGroundPass > 0.5 ? 0.0 : smoothstep(150.0, 260.0, distance(cameraPosition, wp));
     if (uUpA.x + uUpA.y > 0.0 && gone_ < 1.0) {
-      swEarth = swardBare(wp.xz) * lawn * (1.0 - 0.7 * under) * (1.0 - gone_);
+      // far off a pixel is many patches and the gaps between: their mean, or a lawn breaks into tan dashes
+      vec2 fp = fwidth(wp.xz);
+      float thin_ = upAmt(uUpA.x, swPlace);
+      swEarth = mix(swardBare(wp.xz), 0.22 * thin_ * thin_, 0.85 * smoothstep(0.12, 0.6, max(fp.x, fp.y))) * lawn * (1.0 - 0.7 * under) * (1.0 - gone_);
       cover *= 1.0 - 0.96 * swEarth;
       float mow = upAmt(uUpA.y, swPlace), low = 1.0 - smoothstep(0.14, 0.34, tall);
       float tuft = swardNoise(wp.xz * 0.75 + 60.0) * 0.55 + swardNoise(wp.xz * 3.4) * 0.45;
