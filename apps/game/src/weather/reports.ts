@@ -1,7 +1,7 @@
 // Reading what the weather services write: the reports of airport weather stations (METAR, from the Iowa
 // Environmental Mesonet's archive, 1940s to a few minutes ago) and the forecast grid of the US National Weather
 // Service. Both are public domain. A `Report` keeps to what was said; `airOf` makes the four decks of it.
-import { clamp, condensationHeight, humidity, lift, mix, sight, smooth } from './relations'
+import { clamp, condensationHeight, humidity, lift, mix, rainKind, sight, smooth } from './relations'
 import type { Air, CloudLayer, RainKind } from './state'
 
 /** one deck as a station names it: share of the sky up to and with it, and its base in metres above the ground */
@@ -47,7 +47,8 @@ export function readWx(codes: string): Pick<Report, 'rain' | 'kind' | 'showers' 
     if (!falls.length) continue
     out.rain += Math.max(...falls.map((k) => RATE[k])) * (word[0] === '-' ? 0.25 : word[0] === '+' ? 3 : 1)
     if (/SH|TS/.test(bare)) out.showers = true
-    out.kind = bare.includes('FZ') ? 'ice' : falls.includes('PL') || (falls.includes('SN') && falls.includes('RA')) ? 'sleet' : falls.some((k) => k === 'SN' || k === 'SG' || k === 'IC') ? 'snow' : 'rain'
+    // UP is a machine that knows something falls and not what: the temperature says (airOf)
+    out.kind = falls.every((k) => k === 'UP') ? out.kind : bare.includes('FZ') ? 'ice' : falls.includes('PL') || (falls.includes('SN') && falls.includes('RA')) ? 'sleet' : falls.some((k) => k === 'SN' || k === 'SG' || k === 'IC') ? 'snow' : 'rain'
   }
   return out
 }
@@ -130,7 +131,7 @@ export function airOf(r: Report, about: Air): Air {
   const temperature = r.temperature ?? about.temperature, dewPoint = Math.min(temperature, r.dewPoint ?? temperature - (about.temperature - about.dewPoint))
   const heapBase = Math.max(250, condensationHeight(temperature, dewPoint)), rh = humidity(temperature, dewPoint)
   const cape = r.thunder ? Math.max(1500, about.cape) : lift(temperature, dewPoint, 6.6, 12_000).cape * smooth(100, 900, about.cape)
-  const rain = r.rain, kind = r.kind ?? about.rainKind
+  const rain = r.rain, kind = r.kind ?? rainKind(temperature, temperature + 1)
   const none = (l: CloudLayer): CloudLayer => ({ ...l, cover: 0 })
   let heaps = about.heaps, low = about.low, mid = about.mid, high = about.high
   if (r.decks) {

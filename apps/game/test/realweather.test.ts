@@ -45,6 +45,10 @@ describe('what the weather services write', () => {
     expect(readWx('FZDZ').kind).toBe('ice')
     expect(readWx('RASN').kind).toBe('sleet')
     expect(readWx('BLSN').rain).toBe(0)
+    // falling, and the machine cannot tell what
+    expect(readWx('UP')).toMatchObject({ rain: 1, kind: undefined })
+    const about = new Simulated(PLACE).at(0, 0, NOW), kindAt = (temperature: number) => airOf({ ms: NOW, temperature, rain: 1, showers: false, thunder: null }, about).rainKind
+    expect([kindAt(8), kindAt(-3)]).toEqual(['rain', 'snow'])
   })
   it('reads a station: units, decks, a sky nobody looked at and a clear one', () => {
     const r = readStations(`${HEAD}\nBWI,2024-07-10 21:54,91.00,77.00,160.00,13.00,1006.40,10.00,FEW,SCT,,,3600.00,25000.00,,,\nBWI,2024-07-10 22:54,50.00,50.00,,0.00,,0.25,VV,,,,,,,,FG\nBWI,2024-07-10 23:54,50.00,50.00,,0.00,,10.00,,,,,,,,,\nBWI,2024-07-11 00:54,50.00,50.00,,0.00,,10.00,CLR,,,,,,,,`).get('BWI')!
