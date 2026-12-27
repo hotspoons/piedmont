@@ -5,7 +5,8 @@
 // the world is made of arrives through `Around`, so a test can hand it a wall and a kerb and the
 // game hands it the physics world (collide.ts).
 import type { CraftState, Vec3 } from '../move/transport'
-import type { AirSpec, Body, LegSpec, ModeRow, WheelSpec } from './registry'
+import type { AirSpec, BoatSpec, Body, LegSpec, ModeRow, WheelSpec } from './registry'
+import { stepOther } from '../vehicles/hooks'
 import { stepAir } from './air'
 import { stepBoat } from './boat'
 
@@ -352,6 +353,17 @@ function stepWinged(m: AirSpec, legs: LegSpec, body: Body, s: ModeState, c: Inte
 
 const SUB = 1 / 60
 
+type Move = (row: ModeRow, s: ModeState, c: Intent, dt: number, world: Around, first: boolean) => Intent
+/** the movement models by name. Each gives back what is still being asked for: a jump is asked for once */
+const MOVES: Record<string, Move> = {
+  legs: (r, s, c, d, w, first) => { stepLegs(r.motion as LegSpec, r.body, s, c, d, w, first); return c },
+  wheels: (r, s, c, d, w) => { stepWheels(r.motion as WheelSpec, r.body, s, c, d, w); return c },
+  boat: (r, s, c, d, w) => { stepBoat(r.motion as BoatSpec, r.body, s, c, d, w); return c },
+  air: (r, s, c, d, w) => { const m = r.motion as AirSpec; if (m.legs) return stepWinged(m, m.legs, r.body, s, c, d, w); stepAir(m, r.body, s, c, d, w); return c },
+}
+/** one a program brought (vehicles/hooks.ts); until it does, or when it has failed, the vehicle stands */
+const other: Move = (r, s, c, d, w) => { if (!stepOther(r, s, c, d, w)) s.speed = s.vel.x = s.vel.z = 0; return c }
+
 /** Move a mode on by `dt`. The one entry the game and the tests call. */
 export function stepMode(row: ModeRow, s: ModeState, c: Intent, dt: number, world: Around, first = false): void {
   let bump = 0
@@ -359,11 +371,7 @@ export function stepMode(row: ModeRow, s: ModeState, c: Intent, dt: number, worl
     const d = Math.min(SUB, left)
     const m = row.motion
     s.bump = 0
-    if (m?.model === 'legs') stepLegs(m, row.body, s, c, d, world, first)
-    else if (m?.model === 'wheels') stepWheels(m, row.body, s, c, d, world)
-    else if (m?.model === 'boat') stepBoat(m, row.body, s, c, d, world)
-    else if (m?.model === 'air' && m.legs) c = stepWinged(m, m.legs, row.body, s, c, d, world)
-    else if (m?.model === 'air') stepAir(m, row.body, s, c, d, world)
+    if (m) c = (Object.hasOwn(MOVES, m.model) ? MOVES[m.model] : other)(row, s, c, d, world, first)
     bump = Math.max(bump, s.bump)
     // a press is one jump, not one a step
     if (c.jump && (m?.model === 'legs' || (m?.model === 'wheels' && m.hop > 0))) c = { ...c, jump: false }

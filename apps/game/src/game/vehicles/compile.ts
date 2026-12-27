@@ -3,20 +3,11 @@
 // from (vehicle/vehicles.ts). Arithmetic only: data in, data out.
 import type { AirSpec, BoatSpec, LegSpec, ModeRow, Scheme, WheelSpec } from '../modes/registry'
 import type { VehicleDoc } from '../vehicle/vehicles'
-import { SCHEMA, type MovementInfo, type WholeVehicle } from './check.mjs'
+import { SCHEMA } from './check.mjs'
+import type { MovementInfo, WholeVehicle } from './types'
 
 /** the numbers of a movement model a program brought, by its name */
 export interface OtherSpec { model: string; [name: string]: unknown }
-
-/** the row of a way of getting about, and what a definition can say besides */
-export interface VehicleRow extends ModeRow {
-  /** what it goes on or in: a program's movement model has one too, so nothing need ask for a model by name */
-  medium: MovementInfo['medium']
-  /** its picture (ui/gamepics.ts), when the usual one does not suit */
-  icon?: string
-  /** the instruments it shows; absent, all it has */
-  hud?: string[]
-}
 
 const some = <T extends object>(o: T): T => { for (const k of Object.keys(o) as (keyof T)[]) if (o[k] === undefined) delete o[k]; return o }
 type Numbers = Record<string, number | undefined>
@@ -41,10 +32,10 @@ function motionOf(d: WholeVehicle, info: MovementInfo): ModeRow['motion'] {
 }
 
 /** the row of a vehicle: what every part of the game asks about it */
-export function rowOf(d: WholeVehicle, info: MovementInfo): VehicleRow {
+export function rowOf(d: WholeVehicle, info: MovementInfo): ModeRow {
   const c = d.camera ?? {}, b = d.body ?? {}, s = d.size, l = d.lamps, car = d.movement.model === 'car'
   const radius = b.radius ?? 1
-  return some<VehicleRow>({
+  return some<ModeRow>({
     name: d.name,
     note: d.note,
     scheme: d.controls as Scheme,

@@ -10,7 +10,6 @@
 // No THREE and no DOM: the program API, the tuning panel, the editor and the tests all read this.
 import type { Roar } from '../audio/roar'
 import type { CraftSpec } from '../move/transport'
-import type { VehicleRow } from '../vehicles/compile'
 import type { BuiltinVehicle } from '../vehicles/def'
 import { VEHICLES } from '../vehicles/library'
 
@@ -164,7 +163,13 @@ export interface ModeRow {
   camera: Camera
   /** null: the car, which has its own physics (game/vehicle) */
   motion: LegSpec | WheelSpec | AirSpec | BoatSpec | null
-  /** the builder in figures.ts */
+  /** what it goes on or in. Ask this and not for a movement model by name: a program's own model has one too */
+  medium: 'ground' | 'water' | 'air'
+  /** its picture (ui/gamepics.ts), when the usual one does not suit */
+  icon?: string
+  /** the instruments it shows; absent, all it has */
+  hud?: string[]
+  /** what is drawn: a builder in figures.ts by name, or `def:<id>` for a model of the vehicle's own (vehicles/figure.ts) */
   figure: string
   /** kg, for what it does to the things it runs into */
   mass: number
@@ -192,7 +197,7 @@ export const MODE_IDS: readonly BuiltinVehicle[] = VEHICLES.list().filter((v) =>
 /** can it be driven? */
 export const isMode = (id: string): id is ModeId => !!VEHICLES.get(id) && !VEHICLES.get(id)!.def.abstract
 /** what the game asks about it; for a name nobody has defined, the cart that stands in. Look it up, do not keep it */
-export const modeRow = (id: ModeId): VehicleRow => VEHICLES.use(id).row
+export const modeRow = (id: ModeId): ModeRow => VEHICLES.use(id).row
 /** everything there is to get about in now, in order */
 export const modeIds = (): ModeId[] => VEHICLES.list().map((v) => v.id)
 

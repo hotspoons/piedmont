@@ -12,8 +12,10 @@
 // matter, nor whether a movement model comes before or after the vehicle that is moved by it.
 import { DRIVE_PROFILE_NUMBER_KEYS } from '@apex/engine/physics/profiles'
 import type { VehicleDoc } from '../vehicle/vehicles'
-import { SCHEMA, checkVehicle, nearest, resolveVehicle, unpackVehicles, type CheckContext, type MovementInfo, type WholeVehicle } from './check.mjs'
-import { docOf, rowOf, type VehicleRow } from './compile'
+import { SCHEMA, checkVehicle, nearest, resolveVehicle, unpackVehicles } from './check.mjs'
+import type { CheckContext, MovementInfo, WholeVehicle } from './types'
+import type { ModeRow } from '../modes/registry'
+import { docOf, rowOf } from './compile'
 import type { VehicleDef } from './def'
 
 /** who a definition came from; a later one lies over an earlier one of the same id */
@@ -31,7 +33,7 @@ export interface Vehicle {
   /** with everything filled in: plain data, and all that a core needs */
   def: WholeVehicle
   /** what the game asks about it */
-  row: VehicleRow
+  row: ModeRow
   /** a car's physics and sound; null for what is not on the car model */
   doc: VehicleDoc | null
   /** why it is a striped cart; empty when nothing is wrong */

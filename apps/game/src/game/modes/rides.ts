@@ -169,7 +169,7 @@ export class LeftVehicles {
       if (p && l.of !== p) this.solid(l, p)
       const near = Math.hypot(l.box.at.x - eye.x, l.box.at.z - eye.z)
       l.figure.root.visible = near < 900
-      const row = modeRow(l.id), boat = row.motion?.model === 'boat', alive = row.motion?.model === 'legs' || boat
+      const row = modeRow(l.id), boat = row.medium === 'water', alive = row.motion?.model === 'legs' || boat
       if (boat && world && near < 250) lieAfloat(row, l.state, dt, world)
       if (l.t < RUN_DOWN || (alive && near < (boat ? 250 : 120))) { l.t += dt; pose(l, dt) }
     }

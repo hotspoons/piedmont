@@ -29,6 +29,8 @@ import { Transform, Visual } from '../actors/actors'
 import type { ActorWorld } from '../actors/actorworld'
 import { inside } from '../../world/polygon'
 import { programModes, type ModesApi } from '../modes/api'
+import { MODE_IDS, type ModeId } from '../modes/registry'
+import { programVehicles, type VehiclesApi } from '../vehicles/api'
 import type { Freedom, HudPart, SettingId, UiMode } from './gamepolicy'
 import { ProgramMenus, type GameMenuHandle, type GameMenuSpec, type GameMenuView, type PadDirection } from './programmenu'
 import { RunPeople, type FightApi, type HealthApi, type NpcApi, type PeopleHost } from './peopleapi'
@@ -58,14 +60,11 @@ export type Hideable = keyof typeof HIDEABLE
  *
  * Rich's library of interaction types: "definitely need a first person and third person character
  * mode... also basic helic/omnic/ornith-opter and jet and plane and UFO flying dynamics too so we
- * have a library of interaction types." `game/modes/registry.ts` is the list, and a test holds this
- * one to it; `fly` is the free camera, which is nobody's body.
+ * have a library of interaction types.\" They are the engine's own vehicles (game/vehicles/library/), and a name a world or a
+ * program has brought will do as well; `fly` is the free camera, which is nobody's body.
  */
-export const TRANSPORT = [
-  'fly', 'drive', 'motorcycle', 'atv', 'bicycle', 'tricycle', 'scooter', 'skateboard', 'skates', 'jetski', 'motorboat', 'rowboat', 'kayak', 'walk', 'walk-third',
-  'horse', 'deer', 'fox', 'bird', 'winged', 'ornithopter', 'helicopter', 'plane', 'jet', 'omnicopter', 'ufo',
-] as const
-export type Transport = (typeof TRANSPORT)[number]
+export const TRANSPORT: readonly Transport[] = ['fly', ...MODE_IDS]
+export type Transport = 'fly' | ModeId
 
 /** What the program layer needs from the app. Everything renderer-shaped lives behind this. */
 export interface ProgramHost {
@@ -634,6 +633,11 @@ export interface GameApi {
    * `modes.on('enter', …)`. What a program offers, locks or puts down goes when it stops.
    */
   readonly modes: ModesApi
+  /**
+   * Vehicles of your own: `vehicles.define({ vehicle: 1, id: 'my-buggy', name: 'My buggy', extends: 'atv' })`, with hooks
+   * beside the data for what the data cannot say, and movement models of your own. They go when the program stops.
+   */
+  readonly vehicles: VehiclesApi
   preset(id: string | Record<string, number>, opts?: { over?: number }): void
   say(text: string, kind?: 'info' | 'ok' | 'warn'): void
   /** the hour, by the clock of the place ("17:40") or by its sun ("sunset-45m", "sunrise+30m"), which is right on any map in any season */
@@ -1042,6 +1046,7 @@ export class GameRun {
   /** what to undo when the program stops: hit listeners, weapon overrides */
   private cleanups: (() => void)[] = []
   private modesHeld: ModesApi | null = null
+  private vehiclesHeld: VehiclesApi | null = null
   private readonly people: RunPeople
   private readonly powers: RunPowers
   private readonly places: Places
@@ -1099,6 +1104,7 @@ export class GameRun {
       show: (w) => H.hide(w, false),
       transport: (m) => H.transport(m),
       modes: (this.modesHeld ??= programModes(H.modes, this.cleanups, (fn) => this.guard(fn))),
+      vehicles: (this.vehiclesHeld ??= programVehicles(() => this.modesHeld!, this.cleanups, (fn) => this.guard(fn), (line) => { this.messages.push({ text: line, kind: 'warn', at: this.t }); H.say(line, 'warn') })),
       preset: (id, o) => H.preset(id, o),
       say: (t, k) => { this.messages.push({ text: t, kind: k ?? 'info', at: this.t }); H.say(t, k) },
       time: (when) => H.setTime?.(when),
