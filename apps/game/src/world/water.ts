@@ -26,6 +26,7 @@
 import { breeze } from '../visuals/breeze'
 import { noSnow } from '../visuals/settled'
 import * as THREE from 'three'
+import { SEA_DRAW_LIFT, seaLine } from './waterline'
 import { WaterIndex, type WaterHere, type Waves } from './waterindex'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from '../tuning'
@@ -53,11 +54,6 @@ export interface WaterLine {
 export interface WaterArea { id: string; kind: string; name: string | null; area_m2: number; /** ENU UP (metres) of the surface */ z: number; ring: [number, number][]; look?: string }
 export interface WaterLayer { lines: WaterLine[]; areas: WaterArea[]; summary?: Record<string, unknown> }
 
-/**
- * How far above `WATER_LEVEL_M` the sea plane is drawn, in metres. A draw bias to beat z-fighting
- * with the flat-at-zero coastal DEM; see `placeSea`.
- */
-const SEA_DRAW_LIFT = 0.35
 /** the earth's mean radius, m */
 const EARTH_M = 6_371_000
 /**
@@ -437,7 +433,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   let seaFz = 0
   const seaVisible = (eye?: THREE.Vector3, fwd?: THREE.Vector3) => {
     // a survey lays open water flat at about the tide it was flown at: the Severn at Annapolis is at -0.06 m
-    const line = T.WATER_LEVEL_M + SEA_DRAW_LIFT - 0.1
+    const line = seaLine(T.WATER_LEVEL_M)
     if (!eye || T.WATER_SEA_CONE_M <= 0) {
       // no eye (the editor, the demo) or the cone switched off: the site-wide floor, as before
       const floor = lowestGround ? lowestGround() : sampledFloor

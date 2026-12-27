@@ -15,7 +15,7 @@ import { button, el } from '../../ui/shell'
 import type { GameInput } from '../move/gameinput'
 import { DATA_BASE, type Manifest } from '../../world/site'
 import type { FromMap, MapNav, ToMap } from './mapcore'
-import { LINES, PLACE_WORDS, type PlaceIcon } from './mapcells'
+import { FILLS, LINES, PLACE_WORDS, type PlaceIcon } from './mapcells'
 import type { MapMark } from './mapink'
 import { followScale, hold, type MapView, roam, turn, unproject } from './mapview'
 
@@ -29,7 +29,7 @@ const OPEN_SCALE = 0.28
 
 /** where the player is and how they go, site metres and radians counter-clockwise from east */
 export interface MapPlayer { x: number; y: number; yaw: number; speed: number; /** metres off the ground */ up: number; /** goes by road: a way is found for them */ road: boolean }
-export interface MapOptions { headingUp: boolean; tilted: boolean; size: MapSize; /** degrees from straight down */ lean: number; /** px a metre, standing still */ zoom: number; units: 'mph' | 'kmh' }
+export interface MapOptions { headingUp: boolean; tilted: boolean; size: MapSize; /** degrees from straight down */ lean: number; /** px a metre, standing still */ zoom: number; /** how high the sea stands, metres */ sea: number; units: 'mph' | 'kmh' }
 /** the places worth a line in the legend */
 const KEY: PlaceIcon[] = ['p-fuel', 'p-repair', 'p-food', 'p-cafe', 'p-shop', 'p-hotel', 'p-park', 'p-school', 'p-health', 'p-police', 'p-library', 'p-theatre']
 
@@ -59,7 +59,7 @@ export class GameMap {
   private readonly goBtn: HTMLButtonElement
   private readonly needle = el('span', 'mapfull-needle')
   private readonly hints = el('div', 'mapfull-hints')
-  private opt: MapOptions = { headingUp: true, tilted: true, size: 'medium', lean: 54, zoom: 1, units: 'mph' }
+  private opt: MapOptions = { headingUp: true, tilted: true, size: 'medium', lean: 54, zoom: 1, sea: 0, units: 'mph' }
   private view: MapView = { x: 0, y: 0, yaw: Math.PI / 2, pitch: 0.9, scale: 1, ax: 0.5, ay: 0.8, w: 1, h: 1 }
   /** where the opened map is going */
   private want = { x: 0, y: 0, yaw: Math.PI / 2, pitch: 0.7, scale: OPEN_SCALE }
@@ -110,7 +110,7 @@ export class GameMap {
     this.card.append(icon('p-pin', 18), this.cardText, this.goBtn, button({ label: 'Remove', variant: 'ghost', onClick: () => this.setWaypoint(null) }))
     const key = el('div', 'mapfull-key')
     const line = (word: string, colour: string, px: number) => { const s = el('span'), i = el('i'); i.style.cssText = `height:${px}px;background:${colour}`; s.append(i, word); return s }
-    key.append(line('Highway', LINES.highway.colour, 6), line('Main road', LINES.avenue.colour, 4), line('Street', LINES.street.colour, 3), line('Railway', LINES.rail.colour, 2), line('Your way', LINES.route.colour, 5), line('Water', '#2b5a75', 9))
+    key.append(line('Highway', LINES.highway.colour, 6), line('Main road', LINES.avenue.colour, 4), line('Street', LINES.street.colour, 3), line('Railway', LINES.rail.colour, 2), line('Your way', LINES.route.colour, 5), line('Water', FILLS.water, 9))
     for (const k of KEY) { const s = el('span'); s.append(icon(k, 14), PLACE_WORDS[k]); key.append(s) }
     this.over.append(head, tools, close, el('i', 'mapfull-aim'), this.card, key, this.hints)
     this.over.hidden = true
@@ -168,6 +168,7 @@ export class GameMap {
   }
   setOptions(o: Partial<MapOptions>): void {
     const was = this.opt.size
+    if (o.sea !== undefined && o.sea !== this.opt.sea) this.send({ type: 'sea', level: o.sea })
     this.opt = { ...this.opt, ...o }
     if (this.opt.size !== was) this.resize()
   }

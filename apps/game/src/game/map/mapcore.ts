@@ -7,6 +7,7 @@ import { buildCell, cellBox, type Cell, cutCells, type MapPart, type MapRoad, si
 import { type CellGL, MapGL } from './mapgl'
 import { MapInk, type MapMark, type MapMe } from './mapink'
 import { footprint, type MapView } from './mapview'
+import { MapSea, type SeaManifest } from './mapsea'
 import { Follow, RoadMap, type Route } from './route'
 
 export interface MapIndex { size_m: number; dir: string; cells?: { x: number; y: number }[]; levels?: Record<string, { cell_m: number; tiles?: { x: number; y: number }[] }> }
@@ -16,6 +17,8 @@ export type ToMap =
   | { type: 'marks'; marks: MapMark[] }
   /** where to find a way to, over the roads; null: nowhere */
   | { type: 'goal'; at: { x: number; y: number } | null }
+  /** the sea stands at another height */
+  | { type: 'sea'; level: number }
   /** where nothing need be drawn: a hidden map */
   | { type: 'rest'; on: boolean }
 export interface MapNav { /** metres left, by road and then across country */ left: number; turn: 'L' | 'R' | null; /** metres to that turn */ at: number; road: string }
@@ -30,6 +33,7 @@ export type FromMap =
 /** never more squares than this for one picture: past it, the next coarser level */
 const MOST = 42
 const KEEP = 90
+const KEEP_SEA = 48
 /** squares of road read to find a way; further than that the way is found as you come nearer */
 const REACH_CELLS = 40
 
@@ -56,6 +60,14 @@ export class MapCore {
   private queued = false
   private tick = 0
   private level = ''
+  // the sea: tiles of the ground's heights, apart from the squares of the vectors
+  private sea: MapSea | null = null
+  private seaAt = 0
+  private seaTide = 0
+  private seaHeld = new Map<string, Held>()
+  private seaAsked = new Set<string>()
+  private seaNone = new Set<string>()
+  private seaShown: string[] = []
   private ms = 0
   // the way
   private roads = new Map<string, Promise<Roads>>()
@@ -78,6 +90,7 @@ export class MapCore {
     if (m.type === 'open') void this.open(m).catch((e) => this.post({ type: 'error', message: String((e as Error)?.message ?? e) }))
     else if (m.type === 'frame') { this.frame = m; this.wake() }
     else if (m.type === 'marks') { this.marks = m.marks; this.wake() }
+    else if (m.type === 'sea') { if (m.level !== this.seaAt) { this.seaAt = m.level; this.seaTide++; for (const h of this.seaHeld.values()) this.gl?.remove(h.gl); this.seaHeld.clear(); this.seaAsked.clear(); this.seaNone.clear(); this.seaShown = []; this.wake() } }
     else if (m.type === 'rest') { this.resting = m.on; if (!m.on) this.wake() }
     else {
       const was = this.goal
@@ -97,7 +110,7 @@ export class MapCore {
     if (fonts && typeof FontFace !== 'undefined') void new FontFace('IBM Plex Sans', `url(${m.font})`, { weight: '100 700' }).load().then((f) => { fonts.add(f); this.wake() }, () => {})
     const r = await fetch(`${m.base}/manifest.json`, { cache: 'no-cache' })
     if (!r.ok) throw new Error(`the map's file: HTTP ${r.status}`)
-    const doc = (await r.json()) as MapPart & { bbox: [number, number, number, number]; vt?: MapIndex; spine?: Parameters<typeof spineRoad>[0]; intersections?: { list?: NetJunction[] } | null }
+    const doc = (await r.json()) as MapPart & SeaManifest & { bbox: [number, number, number, number]; vt?: MapIndex; spine?: Parameters<typeof spineRoad>[0]; intersections?: { list?: NetJunction[] } | null }
     const spine = spineRoad(doc.spine), size = doc.vt?.size_m || 1000
     const branches = [...(doc.branches ?? []), ...(spine ? [spine] : [])]
     if (doc.vt?.dir) {
@@ -106,6 +119,7 @@ export class MapCore {
       for (const [z, l] of Object.entries(doc.vt.levels ?? {})) if (l.tiles?.length) this.known.set(`vt/${z}`, new Set(l.tiles.map((c) => `${c.x},${c.y}`)))
       this.whole = cutCells({ branches }, size)
     } else this.whole = cutCells({ ...doc, branches }, size)
+    this.sea = new MapSea(doc, m.base)
     this.wholeRoads = { roads: branches, junctions: doc.intersections?.list ?? [] }
     this.post({ type: 'ready', bbox: doc.bbox })
     this.wake()
@@ -166,6 +180,8 @@ export class MapCore {
     if (ready) this.shown = want
     const cells = [...base.filter((k) => this.held.has(k) && seen(k)), ...list].map((k) => { const h = this.held.get(k)!; h.used = this.tick; return h.gl })
     this.guide(f)
+    // last, so that it lies over the woods and lawns that reach into it, and under everything built
+    cells.push(...this.seaCells(box, v))
     gl.draw(v, f.dpr, cells)
     const g = this.goal, end = this.follow?.route.pts.at(-1)
     const dash: [number, number, number, number] | null = !g ? null : this.follow && end ? (this.follow.route.short > 40 ? [end[0], end[1], g.x, g.y] : null) : f.me && this.finding ? [f.me.x, f.me.y, g.x, g.y] : null
@@ -173,7 +189,7 @@ export class MapCore {
     if (this.size !== f.full) this.post({ type: 'drawn', full: (this.size = f.full) })
     this.ms = this.ms * 0.9 + (performance.now() - t0) * 0.1
     this.trim()
-    if (this.tick % 30 === 1) { let n = 0; for (const c of cells) n += this.trianglesOf(c); this.post({ type: 'stats', cells: cells.length, pending: this.asked.size, draws: gl.draws, ms: +this.ms.toFixed(2), level: this.level, triangles: n }) }
+    if (this.tick % 30 === 1) { let n = 0; for (const c of cells) n += this.trianglesOf(c); this.post({ type: 'stats', cells: cells.length, pending: this.asked.size + this.seaAsked.size, draws: gl.draws, ms: +this.ms.toFixed(2), level: this.level, triangles: n }) }
   }
   private trianglesOf(c: CellGL): number { return [c.fills, c.blocks, c.under, c.roads, c.decks].reduce((a, b) => a + (b?.n ?? 0) / 3, 0) }
 
@@ -183,6 +199,31 @@ export class MapCore {
   private put(key: string, cell: Cell) {
     const triangles = (cell.fills.i.length + cell.blocks.i.length + cell.roads.i.length) / 3
     this.held.set(key, { gl: this.gl!.add(cell), used: this.tick, triangles })
+  }
+  private seaCells(box: [number, number, number, number], v: MapView): CellGL[] {
+    if (!this.sea) return []
+    const want = this.sea.want(box, v.scale, this.seaAt), have = (k: string) => this.seaHeld.has(k) || this.seaNone.has(k)
+    for (const k of want) if (!have(k) && !this.seaAsked.has(k) && this.seaAsked.size < 3) void this.fetchSea(k)
+    const ready = want.every(have), list = ready ? want : [...new Set([...this.seaShown, ...want])]
+    if (ready) this.seaShown = want
+    for (const k of list) { const h = this.seaHeld.get(k); if (h) h.used = this.tick }
+    if (this.seaHeld.size > KEEP_SEA) for (const [k, h] of [...this.seaHeld].sort((a, b) => a[1].used - b[1].used).slice(0, this.seaHeld.size - KEEP_SEA)) if (h.used < this.tick) { this.gl!.remove(h.gl); this.seaHeld.delete(k) }
+    return list.flatMap((k) => this.seaHeld.get(k)?.gl ?? [])
+  }
+  private async fetchSea(key: string) {
+    const tide = this.seaTide
+    this.seaAsked.add(key)
+    try {
+      const cell = await this.sea!.load(key, this.seaAt)
+      if (tide !== this.seaTide) return
+      if (cell.fills.i.length) { const triangles = cell.fills.i.length / 3; this.seaHeld.set(key, { gl: this.gl!.add(cell), used: this.tick, triangles }) } else this.seaNone.add(key)
+    } catch (e) {
+      if (tide === this.seaTide) this.seaNone.add(key)
+      this.post({ type: 'error', message: `the sea here: ${String((e as Error)?.message ?? e)}` })
+    } finally {
+      if (tide === this.seaTide) this.seaAsked.delete(key)
+      this.wake()
+    }
   }
   private async fetchCell(key: string) {
     this.asked.add(key)

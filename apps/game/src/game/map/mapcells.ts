@@ -31,7 +31,7 @@ export interface MapPart {
 /** `min`: never thinner, CSS px. `from`: the scale (px a metre) at which it begins to show, and is all there at twice that */
 export interface LineStyle { colour: string; min: number; from: number }
 export const LINES = {
-  stream: { colour: '#1d3a4b', min: 1, from: 0.02 },
+  stream: { colour: '#28536b', min: 1, from: 0.02 },
   trail: { colour: '#4a5148', min: 0.8, from: 0.35 },
   rail: { colour: '#6d6474', min: 1.2, from: 0.02 },
   service: { colour: '#4b5157', min: 0.9, from: 0.3 },
@@ -46,7 +46,7 @@ export type LineKind = keyof typeof LINES
 export const LINE_KINDS = Object.keys(LINES) as LineKind[]
 /** the dark edge that keeps two pale roads apart, and what a bridge throws under itself */
 export const CASING = '#14171a'
-export const FILLS = { built: '#23272b', green: '#212c25', wood: '#1e2a22', lot: '#2a2e33', water: '#1a3344' } as const
+export const FILLS = { built: '#23272b', green: '#212c25', wood: '#1e2a22', lot: '#2a2e33', water: '#234a61' } as const
 export type FillKind = keyof typeof FILLS
 export const FILL_KINDS = Object.keys(FILLS) as FillKind[]
 export const GROUND = '#1b1f22'
