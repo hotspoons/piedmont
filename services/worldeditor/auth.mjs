@@ -364,6 +364,7 @@ export class Auth {
         if (!this.setupToken || !this.users.empty || !same(b.token, this.setupToken)) return send(403, { error: 'This setup link is no longer good. It works once, until the editor is restarted; the newest one is in the editor’s log.' })
         const u = await this.turns.run(() => this.users.add({ username: b.username, password: b.password, role: 'admin' }, { only: true }))
         this.setupToken = null
+        await this.users.signedIn(u.id)
         this.log(`sign-in: ${u.username} is the first administrator`)
         return send(201, { user: shown(u) }, [this.#begin(req, u)])
       }

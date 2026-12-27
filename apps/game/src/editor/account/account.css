@@ -10,6 +10,7 @@
 
 .account-form { display: grid; gap: var(--s3); justify-items: stretch; }
 .account-form > .btn { justify-self: start; }
+.account-out { align-self: flex-start; justify-self: start; }
 .login .account-form > .btn, .login .account-others > .btn { justify-self: stretch; justify-content: center; height: var(--control-lg); }
 .login .account-form .input { height: var(--control-lg); }
 .account-ways, .account-others { display: grid; gap: var(--s3); }

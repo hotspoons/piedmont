@@ -364,6 +364,7 @@ test('the setup link works once, and only with the link', async () => {
   assert.equal(ok.status, 201)
   assert.equal(ok.body.user.role, 'admin')
   assert.equal((await b.get('/api/auth')).body.signedIn, true)
+  assert.ok((await b.get('/api/users')).body.users[0].lastLogin, 'the list of users says that they were here')
   assert.equal((await browser().post('/api/auth/setup', { token, username: 'eve', password: GOOD })).status, 403)
   assert.equal(auth.setupLink(''), null)
 })

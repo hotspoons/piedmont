@@ -163,6 +163,7 @@ export function watchSession(): void {
       }),
     )
     d.open()
+    if (last) d.body.querySelector<HTMLInputElement>('input[type=password]')?.focus()
   }
   window.fetch = async (...args) => {
     const r = await plain(...args)

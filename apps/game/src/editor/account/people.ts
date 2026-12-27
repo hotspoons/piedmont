@@ -17,7 +17,9 @@ function drawAccount(host: HTMLElement, w: Who): void {
   }
   const u = w.user
   const me = group('You')
-  bodyOf(me).append(readout('Signed in as', u.username, false), readout('Role', ROLE[u.role], false), button({ label: 'Sign out', icon: 'lock-closed', onClick: () => void signOut().catch((e: Error) => toast(e.message, 'warn', 6000)) }))
+  const out = button({ label: 'Sign out', icon: 'lock-closed', onClick: () => void signOut().catch((e: Error) => toast(e.message, 'warn', 6000)) })
+  out.classList.add('account-out')
+  bodyOf(me).append(readout('Signed in as', u.username, false), readout('Role', ROLE[u.role], false), out)
   host.replaceChildren(me)
   if (u.provider !== 'local') return
   const pw = group('Password')
