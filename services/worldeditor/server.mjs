@@ -1435,7 +1435,7 @@ async function api(req, res, seg, q, url, caller) {
        * like any other until a person signs that browser in; see mcpauth.mjs.
        */
       if (seg[1] === 'mcp' && seg[2] === 'config' && req.method === 'GET') {
-        return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(mayShow()), bridge: mcpBridge.describe() })
+        return json(res, 200, { url: mcpUrl(req), auth: { ...mcpAuth.describe(mayShow()), pasted: mcpAuth.authorised(req, url) }, bridge: mcpBridge.describe() })
       }
       /* sign this browser in with the token, or out */
       if (seg[1] === 'mcp' && seg[2] === 'session') {
@@ -1443,7 +1443,7 @@ async function api(req, res, seg, q, url, caller) {
           const body = await readJson(req).catch(() => ({}))
           if (!tokenMatches(String(body?.token ?? '').trim(), mcpAuth.token)) return json(res, 401, { error: 'That is not this editor’s token.' })
           res.setHeader('Set-Cookie', mcpAuth.cookie(req))
-          return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(true) })
+          return json(res, 200, { url: mcpUrl(req), auth: { ...mcpAuth.describe(true), pasted: true } })
         }
         if (req.method === 'DELETE') {
           res.setHeader('Set-Cookie', mcpAuth.cookie(req, { on: false }))
