@@ -79,6 +79,8 @@ const FRAG = /* glsl */ `
   uniform float uStars;
   uniform float uCover;
   uniform float uTime;
+  uniform float uDip;
+  uniform float uAir;
   varying float vBright;
   varying vec3 vTint;
   varying float vAlt;
@@ -86,7 +88,9 @@ const FRAG = /* glsl */ `
 
   void main() {
     // below the horizon there are no stars; the fade is the last half degree of atmosphere
-    float horizon = smoothstep(-0.015, 0.06, vAlt);
+    // (it sinks as the eye climbs, and there is less and less air to twinkle in: altitude.ts)
+    float alt = vAlt + uDip;
+    float horizon = smoothstep(-0.015, 0.06, alt);
     if (horizon <= 0.0 || vBright <= 0.0) discard;
     vec2 q = gl_PointCoord - 0.5;
     float r = length(q) * 2.0;
@@ -97,10 +101,10 @@ const FRAG = /* glsl */ `
     float core = pow(max(0.0, 1.0 - r), 8.0);
     float halo = pow(max(0.0, 1.0 - r), 4.0) * 0.05 * min(vBright, 1.5);
     // twinkle: slow, per star, and stronger low down where there is more air to look through
-    float air = mix(1.0, 0.45, smoothstep(0.35, 0.02, vAlt));
+    float air = mix(1.0, 0.45, smoothstep(0.35, 0.02, alt)) * uAir;
     float tw = 1.0 - air * 0.3 * (0.5 + 0.5 * sin(uTime * (1.2 + 2.2 * vSeed) + vSeed * 31.4));
     // extinction near the horizon, on top of the twinkle: the air dims as well as unsettles
-    float ext = mix(0.35, 1.0, smoothstep(-0.01, 0.35, vAlt));
+    float ext = mix(1.0 - 0.65 * uAir, 1.0, smoothstep(-0.01, 0.35, alt));
     float a = (core * vBright * uStars + halo) * tw * ext * horizon * uNight * (1.0 - 0.85 * uCover);
     if (a <= 0.002) discard;
     gl_FragColor = vec4(vTint * a, 1.0);
@@ -120,6 +124,8 @@ export class Stars {
     uMagLimit: { value: 6.5 },
     uFaintest: { value: 8 },
     uSize: { value: 1 },
+    uDip: { value: 0 },
+    uAir: { value: 1 },
   }
 
   private constructor(geo: THREE.BufferGeometry, count: number) {
@@ -185,7 +191,9 @@ export class Stars {
     this.points.matrixWorldNeedsUpdate = true
   }
 
-  setLook(night: number, stars: number, cover: number, faintest = 8) {
+  setLook(night: number, stars: number, cover: number, faintest = 8, dip = 0, air = 1) {
+    this.u.uDip.value = dip
+    this.u.uAir.value = air
     this.u.uFaintest.value = faintest
     this.u.uNight.value = night
     this.u.uStars.value = stars
