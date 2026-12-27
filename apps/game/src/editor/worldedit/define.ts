@@ -16,6 +16,7 @@ import { slugFromName } from './slug'
 import { weatherLabel, WEATHERS, type WeatherChoice } from '../../weather/system'
 import { UPKEEP } from '../../world/upkeep'
 import { MODE_IDS, modeRow } from '../../game/modes/registry'
+import { SIDEARMS } from '../../game/powers/armout'
 import { worldName } from './frame'
 
 /**
@@ -734,6 +735,24 @@ export class DefinePanel {
         this.changed()
       },
     })))
+    const arms = (set: { hand?: string; aircraft?: boolean }) => {
+      const next = { ...look.arms, ...set }
+      if (!next.hand) delete next.hand
+      if (next.aircraft !== false) delete next.aircraft
+      if (Object.keys(next).length) look.arms = next
+      else delete look.arms
+      this.changed()
+    }
+    bodyOf(g).append(
+      select({
+        label: 'A driver’s gun',
+        value: look.arms?.hand ?? '',
+        note: 'Held out of the window of a car with no weapons of its own, when the player carries none',
+        options: [{ value: '', label: 'None' }, ...SIDEARMS.map((id) => ({ value: id, label: id.replace(/^./, (c) => c.toUpperCase()) }))],
+        onChange: (v) => arms({ hand: v }),
+      }),
+      toggle({ label: 'Aircraft have guns', value: look.arms?.aircraft !== false, note: 'Helicopter, plane and jet', onChange: (on) => arms({ aircraft: on }) }),
+    )
     return g
   }
 

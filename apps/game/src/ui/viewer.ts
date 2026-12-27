@@ -19,8 +19,9 @@ import { icon } from './icons'
 import { empty, group, bodyOf, layerToggle, readout, select, slider, toggle } from './controls'
 import type { IndexEntry, Manifest } from '../world/site'
 import type { UiMode } from '../game/session/gamepolicy'
-import { ACTIONS, ACTION_LABELS, type GameSettings } from '../game/session/gamesettings'
+import { ACTION_LABELS, type GameSettings } from '../game/session/gamesettings'
 import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
+import { BINDING_GROUPS } from './bindinggroups'
 import { SEASONS, type Season } from '../visuals/season'
 import { STYLES, type Style } from '../visuals/style'
 
@@ -792,7 +793,9 @@ export class ViewerUI {
         })
         const body = bodyOf(g)
         body.classList.add('keys')
-        for (const a of ACTIONS) {
+        for (const part of BINDING_GROUPS) {
+          body.append(el('div', 'key-group', part.title))
+          for (const a of part.actions) {
           const row = el('div', 'key-row')
           const ks = el('span', 'key-keys')
           const keys = (st.data.keys[a] ?? []).map(keyLabel)
@@ -802,6 +805,8 @@ export class ViewerUI {
           if (!keys.length && !pads.length) ks.append(el('span', 'key-none', '—'))
           row.append(ks, el('span', 'key-what', ACTION_LABELS[a]))
           body.append(row)
+          }
+          if (part.note) body.append(el('div', 'key-note', part.note))
         }
         host.append(g)
       }

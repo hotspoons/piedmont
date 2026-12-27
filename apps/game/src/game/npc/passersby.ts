@@ -179,6 +179,17 @@ export class Passersby {
     }
   }
 
+  /** gunfire there, by somebody: whoever hears it runs, brave or not */
+  alarm(x: number, y: number, by: number, reach: number, crowd: Crowd): number {
+    let ran = 0
+    for (const o of this.list) {
+      const n = crowd.get(o.e)
+      if (!n || o.e === by || Math.hypot(n.x - x, n.y - y) > reach) continue
+      if (o.scared || crowd.assign(o.e, { does: 'flee', who: by })) { o.scared = this.t + SCARED + this.rand() * 5; ran++ }
+    }
+    return ran
+  }
+
   clear(crowd: Crowd | null): void {
     for (const o of this.list) crowd?.remove(o.e)
     this.list.length = 0

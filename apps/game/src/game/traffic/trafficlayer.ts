@@ -868,6 +868,21 @@ export class TrafficLayer {
     return true
   }
 
+  /** shots near a place, in three's frame: the drivers about put their foot down, for some seconds. How many */
+  startle(at: { x: number; z: number }, radius: number): number {
+    const d = this.drivers
+    if (!d) return 0
+    let n = 0
+    for (const s of this.shown) {
+      if (s.hidden || s.wrecked) continue
+      const p = s.mesh.position
+      if (Math.hypot(p.x - at.x, p.z - at.z) > radius) continue
+      s.car.hurry = d.now + 7
+      n++
+    }
+    return n
+  }
+
   /**
    * A blast: every car within `radius` is hit with `impulse` m/s at the centre, falling off to
    * nothing at the edge, thrown away from the centre and swung up by `lift`. Graded like any hit —

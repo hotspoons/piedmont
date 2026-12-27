@@ -27,7 +27,7 @@ export interface SiteTuning {
   version: 1
   values: Record<string, number>
   /** what the world's author chose it to open with; the URL's ?style / ?season win over it */
-  look?: { style?: string; season?: string; /** how well it is kept: a variant's name, 0 to 1, or a table of its own (world/upkeep.ts) */ upkeep?: UpkeepChoice; relief?: number; /** when it opens, "17:40" or by the sun ("sunset-45m"), until somebody has moved the clock */ time?: string; /** ways of getting about this world does not offer: `{ jet: false }` (game/modes/registry.ts) */ modes?: Record<string, boolean> }
+  look?: { style?: string; season?: string; /** how well it is kept: a variant's name, 0 to 1, or a table of its own (world/upkeep.ts) */ upkeep?: UpkeepChoice; relief?: number; /** when it opens, "17:40" or by the sun ("sunset-45m"), until somebody has moved the clock */ time?: string; /** ways of getting about this world does not offer: `{ jet: false }` (game/modes/registry.ts) */ modes?: Record<string, boolean>; /** what a driver has to shoot with who carries nothing: `{ hand: 'pistol' }`, nothing without it; `{ aircraft: false }`: no guns on what flies (game/powers/armout.ts) */ arms?: { hand?: string; aircraft?: boolean } }
 }
 
 export interface TuneAccess {

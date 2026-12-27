@@ -31,6 +31,7 @@ import type { ActorWorld } from '../actors/actorworld'
 import { inside } from '../../world/polygon'
 import { programModes, type ModesApi } from '../modes/api'
 import type { Freedom, HudPart, SettingId, UiMode } from './gamepolicy'
+import { ProgramMenus, type GameMenuHandle, type GameMenuSpec, type GameMenuView, type PadDirection } from './programmenu'
 import { RunPeople, type FightApi, type HealthApi, type NpcApi, type PeopleHost } from './peopleapi'
 import { Places, type PlacesApi, type PlacesHost } from './places'
 import { RunPowers, type MagicApi, type PickupsApi, type PowersHost, type WeaponsApi } from './powersapi'
@@ -277,6 +278,8 @@ export interface UiHost {
   settings?: (ids: string[], hidden: boolean) => void
   /** switch a piece of the game HUD off or on */
   hud?: (part: HudPart, on: boolean) => void
+  /** draw the program's own menu; null takes it down */
+  menu?: (view: GameMenuView | null) => void
 }
 
 /** Site metres — x east, y north, z up. The frame every number in a program is in. */
@@ -668,6 +671,18 @@ export interface GameApi {
       hide(part: HudPart): void
       show(part: HudPart): void
     }
+    /**
+     * A menu of the game's own, over the world, which goes on meanwhile. The D-pad (or the arrow
+     * keys) moves through it, A (Enter) picks, B (Backspace, Escape) leaves; while it is open those
+     * buttons do nothing else. A menu opened from `pick` lies over this one, and B comes back to it.
+     */
+    menu(spec: GameMenuSpec): GameMenuHandle
+    /**
+     * A direction of the D-pad, pressed while no menu is open. The engine binds nothing to it. `key`
+     * is a key for the same thing, by its code: `{ key: 'KeyO' }`; a key the player has bound to
+     * something keeps what it does. Returns what stops it.
+     */
+    on(direction: PadDirection, fn: () => void, opts?: { key?: string }): () => void
   }
 
   /*
@@ -1020,6 +1035,8 @@ interface Watch { cond: (f: Facts) => boolean; fn: () => void; was: boolean }
  * somebody's `update` must show up as one message and a stopped program, not as a dead frame loop
  * that takes the rest of the viewer with it.
  */
+const PAD_DIRECTIONS: readonly string[] = ['up', 'down', 'left', 'right']
+
 export class GameRun {
   private readonly host: ProgramHost
   private readonly def: GameDef
@@ -1037,6 +1054,8 @@ export class GameRun {
   private readonly people: RunPeople
   private readonly powers: RunPowers
   private readonly places: Places
+  /** its own menus and its D-pad: the app sends presses in (programmenu.ts) */
+  readonly menus = new ProgramMenus((fn) => this.guard(fn))
   private readonly resetWeapons = (): void => { this.host.physics?.weapons?.(null) }
   /** the slots this program overrode, put back when it stops */
   private readonly audioOverrides = new Set<string>()
@@ -1071,6 +1090,8 @@ export class GameRun {
   constructor(host: ProgramHost, def: GameDef) {
     this.host = host
     this.def = def
+    this.menus.changed = (v) => host.ui?.menu?.(v)
+    this.menus.spare = (d) => this.spareDirection(d)
     this.people = new RunPeople(host.people, host.actors, (fn) => this.guard(fn))
     this.powers = new RunPowers(host.powers, this.people, (fn) => this.guard(fn))
     this.places = new Places(host.places, () => host.playerAt(), host.places ? 1 + Math.floor(Math.random() * 1e6) : 1)
@@ -1106,6 +1127,8 @@ export class GameRun {
           hide: (part) => H.ui?.hud?.(part, false),
           show: (part) => H.ui?.hud?.(part, true),
         },
+        menu: (spec) => this.menus.show(spec),
+        on: (d, fn, o) => (PAD_DIRECTIONS.includes(d) && typeof fn === 'function' ? this.menus.on(d, fn, typeof o?.key === 'string' ? o.key : undefined) : () => {}),
       },
 
       /*
@@ -1460,6 +1483,13 @@ export class GameRun {
     this.selectObjective(ring[j].id)
   }
 
+  /** the D-pad where the program has bound nothing: a game with a list has it paged, left and right */
+  private spareDirection(d: PadDirection): boolean {
+    if ((d !== 'left' && d !== 'right') || this.objectiveItems.length < 2) return false
+    this.cycleObjective(d === 'right' ? 1 : -1)
+    return true
+  }
+
   private showObjectives(): void {
     this.host.objectives?.show?.(this.objectiveItems.map((o) => ({ ...o })), this.selectedObjective)
   }
@@ -1643,6 +1673,7 @@ export class GameRun {
     if (!this.outcome) this.finishWith({ outcome: 'abandoned' }, false)
     this.guard(() => this.def.teardown?.(this.api))
     for (const fn of this.cleanups.splice(0)) this.guard(fn)
+    this.menus.clear()
     this.powers.stop()
     this.people.stop()
     this.objectiveItems = []

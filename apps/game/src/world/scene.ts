@@ -62,6 +62,7 @@ import { Interiors } from './interiors/interiors'
 import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteRule, streetLines, type TexturePool } from './buildings'
 import { stationEdge, type Station } from './keepout'
 import { branchKey, branchLanes, branchLine, branchTwoWay, branchWidthLanes, type RoadLine, type RoadRule } from './farroads'
+import { NearReach, furnitureReach, within } from './nearreach'
 import { FarWorld, plainChooser, type NearPlanter } from './farworld'
 import type { SiteFacts } from './buildingsites'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
@@ -1679,7 +1680,7 @@ if (uLodOn > 0.5) {
     for (const o of roadHoled) forget(o)
     roadHoled = []
     if (!roadSkip) {
-      for (const o of roadBase) o.visible = true
+      for (const o of roadBase) { o.userData.replaced = false; o.visible = true }
       holeBranches()
       return
     }
@@ -1696,7 +1697,7 @@ if (uLodOn > 0.5) {
      * "placing stunts on secondary roads makes the secondary roads no longer render, just the stunt
      * is there").
      */
-    for (const o of roadBase) o.visible = false
+    for (const o of roadBase) { o.userData.replaced = true; o.visible = false }
   }
   // spine stations every 5 m, for "what is the road doing next to this point" lookups.
   // A long spine keeps the same answer from a 200 m grid plus a local refine, instead of one
@@ -2098,6 +2099,8 @@ if (uLodOn > 0.5) {
    */
   /** the travel cone the pump ranks by this frame (lod/travelcone.ts): open until the eye has moved */
   let gradeCone: TravelCone = OPEN_CONE
+  /** how far over BUILD_LOW_M the eye is: from up there the far world does, and near work is further off by this */
+  let gradeHigh = 0
   /**
    * How far a unit is from the eye for scheduling, in the direction of travel: the travel cone's
    * distance (lod/travelcone.ts).
@@ -2114,7 +2117,7 @@ if (uLodOn > 0.5) {
    * not moved. The cone's shape with speed is Rich's 2026-10-29 ask: at 300 mph the budget beside
    * the car is wasted.
    */
-  const unitDist = (u: GradeUnit) => (u.key === 'spine-window' ? -Infinity : coneDistance(u.x - gradeEye.x, u.z - gradeEye.z, u.r, gradeCone))
+  const unitDist = (u: GradeUnit) => (u.key === 'spine-window' ? -Infinity : coneDistance(u.x - gradeEye.x, u.z - gradeEye.z, u.r, gradeCone) + gradeHigh)
   /*
    * A LOT, A WALK AND A SIGN STAND ON THE GROUND AS IT IS WHEN THEY ARE BUILT, and are not moved
    * again. After a jump, or at speed, that could be a coarse tile: a car park 0.6 to 6.6 m off the
@@ -2254,6 +2257,7 @@ if (uLodOn > 0.5) {
     gradeEye.copy(eye)
     // the direction of travel, the reach the pump gives credit for and the wedge it keeps to (see unitDist)
     gradeCone = cone
+    gradeHigh = far && !far.broken ? Math.max(0, eye.y - heightAt(eye.x, -eye.z) - T.BUILD_LOW_M) || 0 : 0
     if (windowedSpine) {
       const n = nearestSpine(eye.x, eye.z)
       const slide = gradeUnits.find((u) => u.key === 'spine-window')
@@ -3330,7 +3334,7 @@ if (uLodOn > 0.5) {
       const skip = roadSkip
       let touched = false
       if (skip) { const [ia, ib] = chunkStations(b.len, k, CHUNK); for (let q = ia; q <= ib && !touched; q++) touched = skip(i + 1, q * 6) }
-      if (!touched) { base.visible = true; return }
+      if (!touched) { base.userData.replaced = false; base.visible = true; return }
       const rm = roadMesh(segStations({ at: sweptAt(i), len: b.len, tight: b.tight }, k), b.lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s) || skip!(i + 1, s), wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
       rm.userData.farRoad = base.userData.farRoad
@@ -3338,6 +3342,7 @@ if (uLodOn > 0.5) {
       roadParts.push(rm)
       r.holed[k] = rm
       base.visible = false
+      base.userData.replaced = true
     }
     const holeBranch = (i: number) => { for (let k = 0; k < branchRoad[i].base.length; k++) holeBranchChunk(i, k) }
     holeBranches = () => { for (let i = 0; i < branchAts.length; i++) holeBranch(i) }
@@ -5621,6 +5626,9 @@ if (uLodOn > 0.5) {
     // every 40 m at speed (2026-10-08) — a dropped frame each time. A cursor walks ~200 a frame.
     const lodCursor = { roads: 0, houses: 0, active: false, here: null as number | null, zAt: null as ((x: number, north: number) => number | null) | null }
     const LOD_PER_FRAME = 200
+    const nearReach = new NearReach(() => [streetRoot?.furniture.group, streetRoot?.barriers.group], furnitureReach)
+    // the bulbs and drives are one group each for a whole town, so each of theirs is asked by itself
+    const roadReach = new NearReach(() => road.children.filter((c) => c.name === 'culdesacs' || c.name === 'driveways'), () => T.ROAD_REACH_M)
     // the eye's velocity, from its own motion between calls, and the focus the builders rank by
     const prevEye = new THREE.Vector3(NaN, NaN, NaN)
     let prevTime = NaN
@@ -5697,6 +5705,8 @@ if (uLodOn > 0.5) {
         road.visible = layerOn(road)
         built.group.visible = layerOn(built.group)
         lodFrame++
+        nearReach.step(eye.x, eye.z, LOD_PER_FRAME)
+        roadReach.step(eye.x, eye.z, 60)
         const due = here !== lodPass.here || !(Math.hypot(eye.x - lodPass.x, eye.z - lodPass.z) < 40) || lodFrame - lodPass.frame >= 20
         if (due && !lodCursor.active) {
           lodPass.here = here
@@ -5716,20 +5726,24 @@ if (uLodOn > 0.5) {
           const roads = road.children
           for (; lodCursor.roads < roads.length && n > 0; lodCursor.roads++, n--) {
             const c = roads[lodCursor.roads]
+            // a stunt's holed copy stands in its place
+            if (c.userData.replaced) { c.visible = false; continue }
             if (T.PYR_ROAD_Z <= 0 || hereP == null) { c.visible = true; continue }
             const nc = c.children.length
             if (c.userData.lodN !== nc) { c.userData.lodN = nc; c.userData.lodCover = undefined }
-            let cover = c.userData.lodCover as { x: number; north: number; wide: boolean } | undefined
+            let cover = c.userData.lodCover as { x: number; north: number; wide: boolean; r: number } | undefined
             if (!cover) {
               const bounds = new THREE.Box3().setFromObject(c)
               if (bounds.isEmpty()) { c.visible = true; continue }
               const center = bounds.getCenter(new THREE.Vector3())
               const size = bounds.getSize(new THREE.Vector3())
-              cover = { x: center.x, north: -center.z, wide: Math.hypot(size.x, size.z) > 700 }
+              cover = { x: center.x, north: -center.z, wide: Math.hypot(size.x, size.z) > 700, r: Math.hypot(size.x, size.z) / 2 }
               c.userData.lodCover = cover
             }
             const z = cover.wide ? hereP : zAtP(cover.x, cover.north), was = c.visible
-            c.visible = z == null || z >= T.PYR_ROAD_Z
+            // past its reach the plain ribbon does, where there is one
+            const close = cover.wide || !far || far.broken || within(Math.hypot(cover.x - eye.x, cover.north + eye.z) - cover.r, T.ROAD_REACH_M, was) || !far.roadAt(cover.x, cover.north)
+            c.visible = close && (z == null || z >= T.PYR_ROAD_Z)
             if (c.visible !== was && c.userData.farRoad) far?.roadChanged(c.userData.farRoad as string)
           }
           const houses = built.group.children

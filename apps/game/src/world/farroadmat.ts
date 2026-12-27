@@ -7,7 +7,7 @@ const ASPHALT = new THREE.Color(0.075, 0.075, 0.077)
 
 export function roadsMaterial(rule: RoadRule): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ color: ASPHALT, roughness: 0.93, metalness: 0 })
-  mat.customProgramCacheKey = () => 'far-roads'
+  mat.customProgramCacheKey = () => 'far-roads2'
   mat.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; varying vec4 vRoad;')
@@ -18,6 +18,7 @@ export function roadsMaterial(rule: RoadRule): THREE.MeshStandardMaterial {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec4 vRoad;
+uniform vec4 uUpB; // grit first (visuals/upkeep.ts); every lit shader has it
 // a line \`w\` wide at \`x\` metres across: its share of this pixel
 float roadLine(float x, float w, float px) { return clamp((0.5 * (w + px) - abs(vRoad.x - x)) / px, 0.0, 1.0) * min(1.0, w / px); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -32,6 +33,9 @@ float roadLine(float x, float w, float px) { return clamp((0.5 * (w + px) - abs(
   float left = both > 0.5 ? 0.0 : (kerbed > 0.5 ? GUTTER_M - vRoad.z : inner), side = both > 0.5 ? floor(lanes * 0.5) : lanes;
   float at = both > 0.5 ? abs(vRoad.x) : vRoad.x - left, near = clamp(floor(at / LANE_M + 0.5), 1.0, max(1.0, side - 1.0));
   if (side > 1.5) white += dash * clamp((0.5 * (0.15 + px) - abs(at - near * LANE_M)) / px, 0.0, 1.0) * min(1.0, 0.15 / px);
+  // the sand and leaves the finished road wears along its edges (visuals/pavement.ts), averaged, or they would go out where this takes over
+  float grit = uUpB.x, wide = 1.1 + 0.9 * grit;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.135, 0.112, 0.082), 0.5 * grit * clamp((wide - (vRoad.z - abs(vRoad.x))) / max(px, 0.8) + 0.5, 0.0, 1.0) * min(1.0, wide / px));
   diffuseColor.rgb = mix(mix(diffuseColor.rgb, WHITE, min(1.0, white)), YELLOW, min(1.0, yellow));
 }`)
   }

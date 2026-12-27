@@ -11,10 +11,11 @@ import { REAL_NOTE } from '../weather/system'
 import type { MenuItem } from '@apex/engine/app/Menus'
 import { BindingCapture, applyBinding } from '@apex/engine/app/BindingCapture'
 import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
+import { BINDING_GROUPS } from './bindinggroups'
 import type { UiEdges } from '@apex/engine/input/UiEdges'
 import type { GameInput } from '../game/move/gameinput'
 import type { GamePolicy, UiMode } from '../game/session/gamepolicy'
-import { ACTIONS, ACTION_LABELS, type Action, type GameSettings } from '../game/session/gamesettings'
+import { ACTION_LABELS, type Action, type GameSettings } from '../game/session/gamesettings'
 import type { UiSound } from './uisound'
 import { MenuView, type MenuSection } from './menuview'
 import { button, el } from './shell'
@@ -308,8 +309,9 @@ export class GameMenu {
     }
     if (p.allows('controls.haptics')) items.push(volume('Rumble', () => s().haptics, (v) => { h.settings.update((d) => (d.haptics = v)); h.applyBindings() }))
     if (p.allows('controls.bindings')) {
-      items.push({ kind: 'info', label: 'Keys and buttons' })
-      for (const a of ACTIONS) {
+      for (const g of BINDING_GROUPS) {
+        items.push({ kind: 'info', label: g.title, ...(g.note ? { hint: g.note } : {}) })
+        for (const a of g.actions) {
         items.push({
           kind: 'remap',
           label: ACTION_LABELS[a],
@@ -317,6 +319,7 @@ export class GameMenu {
           onRemap: () => this.remap(a),
           onClear: () => { h.settings.update((d) => { d.keys[a] = []; d.pad[a] = [] }); h.applyBindings() },
         })
+        }
       }
       items.push({ kind: 'info', label: 'Always the same' })
       for (const [k, what] of FIXED) items.push({ kind: 'info', label: what, value: () => k })

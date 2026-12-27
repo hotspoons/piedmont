@@ -153,6 +153,8 @@ simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.
 - **Splats** (`visuals/splats.ts`): a gaussworks capture placed where it was shot and streamed by
   locality, with a seam that hands over between splat and bake.
 
+What was built close up is let go again by distance (`world/nearreach.ts`): a finished road gives way to its plain ribbon past `ROAD_REACH_M`, signs, lamps and other street furniture have a reach each (`SIGN_REACH_M`, `LAMP_REACH_M`, `FURNITURE_REACH_M`), and more than `BUILD_LOW_M` over the ground the pump builds less near detail the higher the eye is. Without it a flight left everything it passed in the picture and halved the frame rate.
+
 ## The camera and the air
 
 - **Tone mapping** (`TONEMAP`, `EXPOSURE`): the film curve by default (`visuals/filmcurve.ts`: AgX
