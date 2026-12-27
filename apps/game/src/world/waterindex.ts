@@ -4,11 +4,16 @@
 // Depth is a guess from size, since nobody measured it: a stream is an eighth as deep as it is wide,
 // and a pond is over your head a few metres from its edge.
 import type { WaterLayer } from './water'
+import { waveSize } from './waterShader'
 import * as T from '../tuning'
 
 const CELL = 64
 
-type Item = { ring: [number, number][]; z: number } | { a: [number, number, number]; b: [number, number, number]; half: number }
+/** what the waves on it go by: its look, how big they are, and which way a stream runs (three's x, z); without one, the wind's */
+export interface Waves { look?: string; size: number; flow?: { x: number; y: number } }
+export interface WaterHere { y: number; depth: number; /** there is a bridge over it: nothing about the ground there says how deep it is */ under?: boolean }
+
+type Item = { ring: [number, number][]; z: number; waves: Waves } | { a: [number, number, number]; b: [number, number, number]; half: number; waves: Waves }
 
 export class WaterIndex {
   private readonly grid = new Map<string, Item[]>()
@@ -27,7 +32,7 @@ export class WaterIndex {
       if (!a.ring || a.ring.length < 3 || this.seen.has(`a${a.id}:${a.ring[0]}`)) continue
       this.seen.add(`a${a.id}:${a.ring[0]}`)
       const xs = a.ring.map((q) => q[0]), ys = a.ring.map((q) => q[1])
-      this.put({ ring: a.ring, z: a.z }, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys))
+      this.put({ ring: a.ring, z: a.z, waves: { look: a.look, size: waveSize(a.area_m2, a.ring) } }, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys))
     }
     for (const l of w?.lines ?? []) {
       if (l.culvert || !l.pts || this.seen.has(`l${l.id}:${l.pts[0]}`)) continue
@@ -35,13 +40,14 @@ export class WaterIndex {
       const half = Math.max(0.3, l.width_m / 2)
       for (let i = 0; i + 1 < l.pts.length; i++) {
         const a = l.pts[i], b = l.pts[i + 1]
-        this.put({ a, b, half }, Math.min(a[0], b[0]) - half, Math.min(a[1], b[1]) - half, Math.max(a[0], b[0]) + half, Math.max(a[1], b[1]) + half)
+        const n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+        this.put({ a, b, half, waves: { look: l.look, size: 1, flow: { x: (b[0] - a[0]) / n, y: -(b[1] - a[1]) / n } } }, Math.min(a[0], b[0]) - half, Math.min(a[1], b[1]) - half, Math.max(a[0], b[0]) + half, Math.max(a[1], b[1]) + half)
       }
     }
   }
 
-  at(x: number, y: number): { y: number; depth: number } | null {
-    let best: { y: number; depth: number } | null = null
+  at(x: number, y: number): (WaterHere & { waves: Waves }) | null {
+    let best: (WaterHere & { waves: Waves }) | null = null
     for (const it of this.grid.get(`${Math.floor(x / CELL)},${Math.floor(y / CELL)}`) ?? []) {
       if ('ring' in it) {
         // how far inside, by the nearest bank
@@ -51,12 +57,12 @@ export class WaterIndex {
           if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside
           d = Math.min(d, toSegment(x, y, ax, ay, bx, by).d)
         }
-        if (inside) { const depth = Math.min(3, d * 0.5); if (!best || depth > best.depth) best = { y: it.z + T.WATER_DEPTH * 0.5, depth } }
+        if (inside) { const depth = Math.min(3, d * 0.5); if (!best || depth > best.depth) best = { y: it.z + T.WATER_DEPTH * 0.5, depth, waves: it.waves } }
       } else {
         const q = toSegment(x, y, it.a[0], it.a[1], it.b[0], it.b[1])
         if (q.d < it.half) {
           const depth = Math.min(2.5, it.half * 0.25) * (1 - (q.d / it.half) ** 2)
-          if (!best || depth > best.depth) best = { y: it.a[2] + (it.b[2] - it.a[2]) * q.t + T.WATER_DEPTH, depth }
+          if (!best || depth > best.depth) best = { y: it.a[2] + (it.b[2] - it.a[2]) * q.t + T.WATER_DEPTH, depth, waves: it.waves }
         }
       }
     }

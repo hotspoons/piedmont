@@ -446,7 +446,7 @@ export class GameInput {
       out.stunt = on('stunt')
     }
     if (scheme === 'foot') out.fwd = clamp1(keys + stickY)
-    else if (scheme === 'ground') {
+    else if (scheme === 'ground' || scheme === 'boat') {
       out.fwd = clamp1(keys + pedals)
       // the trigger to the floor is all it has: the shoulder button holds a gun and is never a second throttle
       out.boost ||= this.padValue('throttle') > 0.92

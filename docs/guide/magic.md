@@ -135,6 +135,7 @@ if (start) api.modes.set('walk-third', start)
 | `rough` | open ground a long way from any road |
 | `roof` | a flat roof big enough to stand on |
 | `air` | above the ground, `up` metres |
+| `water` | open water a boat can lie and turn in, near a bank, facing away from it |
 
 - Every answer can be `null`: a map may have no flat roofs. Have something else ready.
 - `find` looks as far as three times `max` before it gives up. If that is too far, check the distance.

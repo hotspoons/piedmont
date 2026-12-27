@@ -295,6 +295,12 @@ describe('a program with all of it', () => {
 })
 
 describe('api.places', () => {
+  it('water is near a bank, and a bridge is not one', () => {
+    const lake = (bank: number) => ({ ...TOWN, bounds: () => [-400, -400, 400, 400] as [number, number, number, number], water: (x: number) => (x > bank ? { z: 0, depth: 3, under: Math.abs(x) < 8 } : null) })
+    const find = (bank: number) => new Places(lake(bank), () => null, 5).api.find('water', { near: { x: 0, y: 0 }, max: 300 })
+    expect(find(-9999)).toBeNull()
+    expect(find(-100)!.x).toBeLessThan(-20)
+  })
   it('takes no yard with walls all round for open ground', () => {
     // one road along y = 0, and a yard 30 m across at (0, 60) with a building round it
     const yard = (x: number, y: number) => Math.max(Math.abs(x), Math.abs(y - 60))
@@ -322,11 +328,14 @@ describe('api.places', () => {
     const a = all()
     expect(all()).toEqual(a)
     for (const p of a) {
-      if (p!.kind === 'rough') continue
+      if (p?.kind === 'rough' || p?.kind === 'water') continue
       expect(p, 'found').not.toBeNull()
       expect(Math.hypot(p!.x, p!.y)).toBeGreaterThanOrEqual(45)
       expect(Math.hypot(p!.x, p!.y)).toBeLessThanOrEqual(305)
     }
+    // the harbour is at the edge of the town
+    const w = api.places.find('water', { min: 50, max: 2000 })
+    expect(w!.x).toBeGreaterThan(550)
     const [road, side, open, , roof, air] = a
     expect(TOWN.edge(road!.x, road!.y)).toBeLessThan(0)
     expect(TOWN.edge(side!.x, side!.y)).toBeGreaterThan(1)

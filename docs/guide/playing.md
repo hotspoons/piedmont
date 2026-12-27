@@ -146,38 +146,40 @@ offer only some of them, and a level can stop you changing.
 
 - **On wheels**: car, motorcycle, ATV, bicycle, tricycle, kick scooter, skateboard, skates. They
   stop at deep water; back out of it.
-- **On legs**: on foot (first or third person), horse, deer, fox. They swim.
+- **On water**: jet ski, motor boat, rowing boat, kayak. They are put on the nearest water; where there is none
+  near, Tab passes over them. They have no brakes to speak of: let go early.
+- **On legs**: on foot (first or third person), horse, deer, fox. They swim, and climb out on a bank or a low pier.
 - **In the air**: hawk, winged person, ornithopter, helicopter, prop plane, jet, drone, UFO. The hawk
   and the winged person also walk: Space takes off, and they land on their feet.
 
 Out of the car the same keys mean:
 
-| | On legs | On wheels | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
-|---|---|---|---|---|---|
-| W / S | walk | throttle / brake, then back | forward / back | more / less throttle | beat faster / slow down |
-| A / D | sidestep in first person, turn in third | steer | turn | bank | bank |
-| Mouse (click first) | look | look round | look round | look round | look round |
-| Q / E | turn | | turn | rudder | rudder |
-| ↑ / ↓ | walk | throttle / brake | forward / back | nose down / up | nose down / up |
-| ← / → | as A / D | steer | slide sideways | bank | bank |
-| R / F | | reset | up / down | nose up / down | climb / dive |
-| Shift | run | full throttle | faster | afterburner (jet) | faster |
-| Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
-| X | | | | roll or loop (below) | |
-| Left Ctrl | | gun out | fire (helicopter) | fire | |
+| | On legs | On wheels | On water | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
+|---|---|---|---|---|---|---|
+| W / S | walk | throttle / brake, then back | throttle or paddle / back | forward / back | more / less throttle | beat faster / slow down |
+| A / D | sidestep in first person, turn in third | steer | steer | turn | bank | bank |
+| Mouse (click first) | look | look round | look round | look round | look round | look round |
+| Q / E | turn | | | turn | rudder | rudder |
+| ↑ / ↓ | walk | throttle / brake | as W / S | forward / back | nose down / up | nose down / up |
+| ← / → | as A / D | steer | steer | slide sideways | bank | bank |
+| R / F | | reset | reset | up / down | nose up / down | climb / dive |
+| Shift | run | full throttle | full throttle, or a faster stroke | faster | afterburner (jet) | faster |
+| Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | stop | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
+| X | | | | | roll or loop (below) | |
+| Left Ctrl | | gun out | | fire (helicopter) | fire | |
 
 and on a gamepad:
 
-| | On legs | On wheels | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
-|---|---|---|---|---|---|
-| Left stick | walk | steer | tilt: forward, back, sideways | bank and pitch | bank and pitch |
-| Right stick | look | look round | look round | look round | look round |
-| LB / RB | guard / next weapon | gun: fire / hold out | turn left / right | rudder | rudder |
-| Triggers | left: map | brake / throttle | down / up | right: more throttle, to the floor for the afterburner; left: less, then the brake | right: beat faster; left: slow down |
-| A | jump | brake, hop | faster | air brake | air brake, beat upward |
-| X | strike, fire | headlights | fire (helicopter) | fire | |
-| B | | | lights | lights | lights |
-| Left stick click | run: on, off | map | map | roll or loop (below) | |
+| | On legs | On wheels | On water | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
+|---|---|---|---|---|---|---|
+| Left stick | walk | steer | steer | tilt: forward, back, sideways | bank and pitch | bank and pitch |
+| Right stick | look | look round | look round | look round | look round | look round |
+| LB / RB | guard / next weapon | gun: fire / hold out | | turn left / right | rudder | rudder |
+| Triggers | left: map | brake / throttle | brake, then back / throttle, to the floor for all of it | down / up | right: more throttle, to the floor for the afterburner; left: less, then the brake | right: beat faster; left: slow down |
+| A | jump | brake, hop | stop | faster | air brake | air brake, beat upward |
+| X | strike, fire | headlights | headlights (motor boat) | fire (helicopter) | fire | |
+| B | | | | lights | lights | lights |
+| Left stick click | run: on, off | map | map | map | roll or loop (below) | |
 
 **The jet.** Hold the right trigger all the way down (Shift on the keyboard) for the afterburner: a long flame, a deeper roar,
 and about 820 mph near the ground against 650 without it. Higher up the air is thinner and it goes faster still, past 1000 mph at 20,000 feet. A lighter pull only opens the
@@ -205,7 +207,8 @@ panel changes it. The first person looks up freely.
 (Y on a gamepad). Any parked car can be taken, and so can a car in the traffic once it has stopped:
 step in front of it, or wait for the lights. Its driver gets out and runs. The car becomes yours. G again gets you out beside it,
 and it stays where you left it. You have to be nearly stopped, an aircraft has to have landed, and there
-has to be room to stand. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
+has to be room to stand. From a boat you step on to a pier or a bank if one is beside you, else into the water;
+swim up to a boat to get back in. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
 the prop plane and the jet have lights (**L**).
 
 Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
@@ -214,6 +217,10 @@ Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
 **People about.** Where the map has sidewalks there are people on them, more by the shops and at noon, few at night
 or in the rain. They wait at crossings, cars stop for them, and they run from a fight. `PEOPLE_ROAM` in the tuning panel
 says how many; 0 is nobody. A game that is being played brings its own people instead.
+
+**Boats at the shores.** Where a road comes near water that is deep enough, a few boats lie along the bank for
+anybody to take. `MOORED_BOATS` in the tuning panel says how many; 0 is none. A boat runs aground where the water
+gets thin: go astern, or steer for the deeper side, and it comes off.
 
 **Going into buildings.** Doors open as you come to them and close behind you. Front and shop doors
 open for people, small animals and anything else that fits. Garage and loading doors open for a vehicle that

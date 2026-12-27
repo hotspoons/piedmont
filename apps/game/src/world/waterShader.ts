@@ -160,6 +160,19 @@ varying vec3 vWaterPos;
 varying vec3 vWater;
 
 float wshHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// The waves' own noise. A boat rides these waves (waveHeight below), so the page has to come to the same numbers:
+// whole-number arithmetic, which every GPU and JavaScript do alike, where fract(sin()) is each card's own.
+float wavHash(vec2 p) {
+  uvec2 q = uvec2(ivec2(p));
+  uint h = q.x * 374761393u + q.y * 668265263u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  return float((h ^ (h >> 16)) & 0xffffu) / 65535.0;
+}
+float wavNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(wavHash(i), wavHash(i + vec2(1, 0)), u.x), mix(wavHash(i + vec2(0, 1)), wavHash(i + vec2(1, 1)), u.x), u.y);
+}
 float wshNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
@@ -183,7 +196,7 @@ vec3 waterGerstnerNormal(vec2 p, vec2 flow, float t, float size) {
   vec3 n = vec3(0.0, 1.0, 0.0);
   #define WATER_BAND(D, A, L, Q, S) { \
     float w_ = 6.2831853 / ((L) * uWaveLen * size); \
-    float v_ = w_ * dot(p, (D)) - sqrt(9.81 * w_) * t + wshNoise(p * (S) / size + (L)) * 6.2831853; \
+    float v_ = w_ * dot(p, (D)) - sqrt(9.81 * w_) * t + wavNoise(p * (S) / size + (L)) * 6.2831853; \
     float c_ = cos(v_), s_ = sin(v_); \
     float wa_ = w_ * (A) * size * tilt; \
     n.x -= (D).x * wa_ * c_; \
@@ -274,6 +287,39 @@ export const WATER_FRAG_COLOR = /* glsl */ `
   if (diffuseColor.a < 0.01) discard;
 }
 `
+
+/* ---- the same waves, for what floats on them ------------------------------------------------- */
+
+function wavHash(x: number, y: number): number {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) >>> 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0
+  return ((h ^ (h >>> 16)) & 0xffff) / 65535
+}
+function wavNoise(x: number, y: number): number {
+  const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g)
+  const a = wavHash(i, j), b = wavHash(i + 1, j), c = wavHash(i, j + 1), d = wavHash(i + 1, j + 1)
+  return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v
+}
+/** the bands of `waterGerstnerNormal`: metres high, metres long, how fast the phase wanders. A test holds them to the shader's */
+export const WAVE_BANDS = [[0.3, 19, 0.05], [0.17, 10.5, 0.09], [0.1, 5.6, 0.16], [0.055, 3.1, 0.3], [0.03, 1.7, 0.55]] as const
+
+/**
+ * How far the waves stand above still water at world x, z: the surface whose slope `waterGerstnerNormal` shades.
+ * `flow` is a unit way, `size` the body's (`waveSize`), and `u` what the material draws with.
+ */
+export function waveHeight(x: number, z: number, t: number, flow: { x: number; y: number }, size: number, u: Pick<WaterWaveUniforms, 'uWaveAmp' | 'uWaveLen' | 'uWaveStrength'>): number {
+  const tilt = u.uWaveAmp.value * size ** 0.4 * size * u.uWaveStrength.value
+  if (tilt <= 0) return 0
+  const unit = (a: number, b: number) => { const n = Math.hypot(a, b) || 1; return [a / n, b / n] as const }
+  const d0 = unit(flow.x, flow.y), d1 = unit(d0[0] * 0.88 - d0[1] * 0.47, d0[0] * 0.47 + d0[1] * 0.88), d2 = unit(d0[0] * 0.88 + d0[1] * 0.47, -d0[0] * 0.47 + d0[1] * 0.88)
+  const ways = [d0, d1, d2, unit(d0[0] + d1[0], d0[1] + d1[1]), unit(d1[0] - d2[0], d1[1] - d2[1])]
+  let h = 0
+  for (let i = 0; i < 5; i++) {
+    const [a, l, s] = WAVE_BANDS[i], w = (Math.PI * 2) / (l * u.uWaveLen.value * size)
+    h += a * Math.sin(w * (x * ways[i][0] + z * ways[i][1]) - Math.sqrt(9.81 * w) * t + wavNoise((x * s) / size + l, (z * s) / size + l) * Math.PI * 2)
+  }
+  return h * tilt
+}
 
 /** The per-material uniforms the water material owns (created in water.ts). */
 export interface WaterWaveUniforms {

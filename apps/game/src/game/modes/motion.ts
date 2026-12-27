@@ -7,6 +7,7 @@
 import type { CraftState, Vec3 } from '../move/transport'
 import type { AirSpec, Body, LegSpec, ModeRow, WheelSpec } from './registry'
 import { stepAir } from './air'
+import { stepBoat } from './boat'
 
 export const G = 9.81
 
@@ -51,7 +52,9 @@ export interface Around {
   /** 0 on the pavement, 1 on grass and dirt */
   soft: (x: number, z: number) => number
   /** the water at x, z: where its surface is and how deep it gets */
-  water: (x: number, z: number) => { y: number; depth: number } | null
+  water: (x: number, z: number) => { y: number; depth: number; /** a bridge is over it: the ground there is the bridge */ under?: boolean } | null
+  /** m the waves stand above that surface now, as they are drawn */
+  wave?: (x: number, z: number) => number
 }
 
 export interface ModeState extends CraftState {
@@ -131,13 +134,20 @@ export function waterOver(y: number | null, w: { y: number; depth: number } | nu
   return y === null ? w.depth : clamp((w.y - y) * 20, 0, w.depth)
 }
 
+/** m out of the water a swimmer can haul themselves: a quay, a pier, a steep bank */
+const HAUL = 1.15
+/** m of a body under the surface as it swims, of its height */
+const SUNK = 0.72
+
 /** the floor under the feet, or the height a body floats at: how deep a swimmer sits, and how wet it is */
 function floorAt(s: ModeState, body: Body, world: Around): { y: number; wet: number } | null {
-  const y = world.support(s.at.x, s.at.z, s.at.y + body.step)
   const w = world.water(s.at.x, s.at.z)
-  const over = waterOver(y, w)
+  // a swimmer's feet hang below the ground that lies just under the drawn water
+  const y = world.support(s.at.x, s.at.z, Math.max(s.at.y, s.wet && w ? w.y - body.step + 0.05 : -Infinity) + body.step)
+  // under a bridge the only ground anybody knows of may be the bridge, over their head
+  const over = waterOver(w?.under && y !== null && y > s.at.y + 2 ? null : y, w)
   if (!w || over <= 0) return y === null ? null : { y, wet: 0 }
-  const deep = Math.min(over, body.height * 0.72)
+  const deep = Math.min(over, body.height * SUNK)
   return { y: w.y - deep, wet: deep }
 }
 
@@ -147,7 +157,9 @@ function stand(s: ModeState, body: Body, world: Around, dt: number, was: Vec3): 
   if (!f) { s.at.y = was.y; s.vel.y = 0; s.grounded = true; return 0 }
   const rise = f.y - was.y
   const run = Math.hypot(s.at.x - was.x, s.at.z - was.z)
-  if (s.grounded && rise > body.step && rise > run * 1.3) {
+  // out of the water it is the surface that counts, not how deep the feet were
+  const out = s.wet && f.y <= (world.water(was.x, was.z)?.y ?? -Infinity) + HAUL
+  if (s.grounded && rise > body.step && rise > run * 1.3 && !out) {
     // too high to step onto and too steep to climb: as good as a wall
     s.at.x = was.x; s.at.z = was.z; s.at.y = was.y
     s.bump = Math.max(s.bump, Math.hypot(s.vel.x, s.vel.z))
@@ -174,6 +186,19 @@ function stand(s: ModeState, body: Body, world: Around, dt: number, was: Vec3): 
     s.grounded = true
   }
   return f.wet
+}
+
+/** a swimmer against a quay or the side of a pier: up on to it, when there is somewhere to stand */
+function haulOut(s: ModeState, body: Body, world: Around, way: number): boolean {
+  const line = world.water(s.at.x, s.at.z)?.y
+  if (line === undefined) return false
+  const go = body.radius * 2 + 0.25, d = { x: Math.sin(way) * go, y: 0, z: -Math.cos(way) * go }
+  const top = world.support(s.at.x + d.x, s.at.z + d.z, line + HAUL)
+  if (top === null || top < line - 0.1 || top > line + HAUL) return false
+  if (world.sweep({ x: s.at.x, y: top + 0.05, z: s.at.z }, d, body, body.step)) return false
+  s.at = { x: s.at.x + d.x, y: top, z: s.at.z + d.z }
+  s.vel.x *= 0.3; s.vel.z *= 0.3
+  return true
 }
 
 /** legs: it goes where it is asked at the pace it is asked, and turns its body to follow */
@@ -205,6 +230,7 @@ function stepLegs(m: LegSpec, body: Body, s: ModeState, c: Intent, dt: number, w
   if (c.jump && s.grounded && !s.wet) { s.vel.y = m.jump; s.grounded = false; s.climb = 0 }
   const was = { ...s.at }
   s.bump = travel(s, { x: s.vel.x * dt, y: 0, z: s.vel.z * dt }, body, body.step, world, true)
+  if (s.wet && s.bump > 0 && ask > 0.05 && haulOut(s, body, world, go)) s.bump = 0
   s.wet = stand(s, body, world, dt, was) > body.height * 0.45
   // a head that meets the lintel in a jump comes down
   if (!s.grounded && s.vel.y > 0 && world.sweep(was, { x: 0, y: s.vel.y * dt, z: 0 }, body, body.step)) { s.vel.y = 0; s.at.y = was.y }
@@ -335,6 +361,7 @@ export function stepMode(row: ModeRow, s: ModeState, c: Intent, dt: number, worl
     s.bump = 0
     if (m?.model === 'legs') stepLegs(m, row.body, s, c, d, world, first)
     else if (m?.model === 'wheels') stepWheels(m, row.body, s, c, d, world)
+    else if (m?.model === 'boat') stepBoat(m, row.body, s, c, d, world)
     else if (m?.model === 'air' && m.legs) c = stepWinged(m, m.legs, row.body, s, c, d, world)
     else if (m?.model === 'air') stepAir(m, row.body, s, c, d, world)
     bump = Math.max(bump, s.bump)

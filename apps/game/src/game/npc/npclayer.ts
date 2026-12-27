@@ -21,6 +21,9 @@ import { Fists, type Hands } from './hands'
 import { EMPTY_PEOPLE, peopleOf, type PeopleDoc } from './npcspecs'
 import { fightPose } from './poses'
 
+/** no water there, or a bridge over it */
+const dryAt = (s: { waterAt: (x: number, z: number) => { under?: boolean } | null }, x: number, z: number): boolean => { const w = s.waterAt(x, z); return !w || !!w.under }
+
 export interface PeopleHost {
   scene: THREE.Scene
   actors: ActorWorld
@@ -96,7 +99,7 @@ export class PeopleLayer {
       },
       open: (x, y) => {
         const s = this.h.site()
-        return !!s && s.edgeDistance(x, -y) > 0.6 && !s.insideBuilding(x, -y, 0.6) && !s.waterAt(x, -y)
+        return !!s && s.edgeDistance(x, -y) > 0.6 && !s.insideBuilding(x, -y, 0.6) && dryAt(s, x, -y)
       },
       room: (x, y, z) => {
         const s = this.h.site()

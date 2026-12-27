@@ -135,6 +135,7 @@ describe('the pad by scheme', () => {
     const inp = make()
     pad({ 5: 1 }); inp.poll(F)
     expect(inp.intent('ground')).toMatchObject({ fwd: 0, boost: false })
+    expect(inp.intent('boat')).toMatchObject({ fwd: 0, boost: false })
   })
   it('does not change the weapon with the click that rolls', () => {
     const inp = make()

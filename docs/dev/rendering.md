@@ -87,7 +87,9 @@ simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.
 - **Water** (`world/water.ts`): ribbons along the lidar's low line and flat ponds; the normal is a
   summed Gerstner wave field over world position and time, as big as the wind can raise on a body that wide
   (`waveSize`: ripples on a pool, short waves on a lake), with foam over falls and rapids, one
-  mesh per material. `visuals/waterReflect.ts` renders a planar mirror for large bodies.
+  mesh per material. `visuals/waterReflect.ts` renders a planar mirror for large bodies. The sheet itself is flat and the
+  waves are only its shading. `waveHeight` in `world/waterShader.ts` is the same sum in TypeScript, and `site.waveAt` asks
+  it: a hull rides what is drawn. The bands stand in both languages and a test holds them together.
 - **Buildings** (`world/buildings.ts`, `world/facades.ts`): OSM footprints extruded to the lidar
   height as merged massing; each building draws one wall and one roof material from its class's
   pool (house, apartments, commercial, tower...) by a hash of the building, so it is stable across

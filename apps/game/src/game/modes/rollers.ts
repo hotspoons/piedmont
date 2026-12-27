@@ -11,14 +11,14 @@ import { ball, block, joint, limb, tube, wheel } from './shapes'
 const steel = 0x8d9298, black = 0x1a1b1d
 
 /** rider on a saddle at `at`: their root, so that the hips are on it */
-function sat(root: THREE.Object3D, at: [number, number], look: ConstructorParameters<typeof Person>[0]): Person {
+export function sat(root: THREE.Object3D, at: [number, number], look: ConstructorParameters<typeof Person>[0]): Person {
   const p = new Person(look)
   p.root.position.set(at[0], at[1] - Person.HIP + 0.08, 0)
   root.add(p.root)
   return p
 }
 /** a place on the machine as the rider's own frame has it */
-const from = (p: Person, x: number, y: number): [number, number] => [x - p.root.position.x, y - p.root.position.y]
+export const from = (p: Person, x: number, y: number): [number, number] => [x - p.root.position.x, y - p.root.position.y]
 
 /** front fork and bars about a raked head stock: the group turns with the bars */
 function fork(root: THREE.Object3D, stock: [number, number], hub: [number, number], bars: [number, number, number], colour: number): THREE.Group {

@@ -44,6 +44,11 @@ test('weather, season, transport, hideable, hud parts and point kinds match the 
   assert.deepEqual(V.SETTING_CONTROLS, keys('game/session/gamepolicy.ts', 'SETTING_CONTROLS'))
 })
 
+test('what a vehicle point may name is every mode that can be got into', () => {
+  const rows = [...read('game/modes/registry.ts').matchAll(/^  '?([a-z-]+)'?: \{\n([\s\S]*?)^  \},/gm)]
+  assert.deepEqual(V.VEHICLES, rows.filter((m) => /\bboard: \{/.test(m[2])).map((m) => m[1]))
+})
+
 test('the engine-sound list is read from the catalog beside the wasm', async () => {
   const e = await V.engineSounds()
   assert.ok(e.length >= 20)

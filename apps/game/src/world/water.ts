@@ -26,14 +26,14 @@
 import { breeze } from '../visuals/breeze'
 import { noSnow } from '../visuals/settled'
 import * as THREE from 'three'
-import { WaterIndex } from './waterindex'
+import { WaterIndex, type WaterHere, type Waves } from './waterindex'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from '../tuning'
 import { chainCompile, injectRelief, noteShiny } from '../visuals/shading'
 import { configureWaterReflection, injectWaterReflect, registerWaterReflectBodies } from '../visuals/waterReflect'
 import { injectStreamSky, streamMirror, streamMirrorMaterial } from '../visuals/streamMirror'
 import { MAX_WATER_PROBES, registerWaterProbes, type WaterProbeBody } from '../visuals/waterProbes'
-import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, streamLook, refreshLook, waterTints, waveSize, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
+import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, streamLook, refreshLook, waterTints, waveHeight, waveSize, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
 
 export interface WaterFall { i0: number; i1: number; drop_m: number; length_m: number; grade: number; kind: 'falls' | 'rapids' }
 export interface WaterLine {
@@ -356,8 +356,13 @@ export interface WaterResult {
   /** merge any geometry added since the last flush into the per-look meshes */
   flush: () => void
   /** the water at site x, y: its surface and how deep it gets, or null on dry land */
-  at: (x: number, y: number) => { y: number; depth: number } | null
+  at: (x: number, y: number) => WaterHere | null
+  /** m the waves stand above that surface at site x, y now, as they are drawn; 0 where there is none */
+  wave: (x: number, y: number) => number
 }
+
+/** m: ground this far over the bare earth is a deck or a fill that carries a road */
+const DECK_UP = 1.5
 
 /**
  * Build the water. `groundAt(x, z)` is world-frame; used only to keep a ribbon from sinking under
@@ -366,7 +371,7 @@ export interface WaterResult {
  * network), so the sea plane can be hidden — and its mirror stood down — when the water line cannot
  * reach any held ground. See scene.ts `lowestGround`.
  */
-export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: number, z: number) => number | null, lowestGround?: () => number, /** the map's frame follows the round earth (`frame.kind` 'enu') */ round = false): WaterResult {
+export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: number, z: number) => number | null, lowestGround?: () => number, /** the map's frame follows the round earth (`frame.kind` 'enu') */ round = false, /** the earth without what roads are carried on */ bareAt: (x: number, z: number) => number | null = groundAt): WaterResult {
   const fall = round ? earthFall : () => 0
   const group = new THREE.Group()
   group.name = 'water'
@@ -800,10 +805,23 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   return {
     at: (x, y) => {
       const w = index.at(x, y)
-      if (w || !sea.visible) return w
+      if (!w && !sea.visible) return null
       const g = groundAt(x, -y)
-      const level = T.WATER_LEVEL_M + fall(x, y)
-      return g !== null && g < level + SEA_DRAW_LIFT - 0.1 ? { y: level + SEA_DRAW_LIFT, depth: 3 } : null
+      // the ground under a bridge is the bridge, for everything that drives; what floats goes by the earth below
+      const decked = (top: number) => { if (g === null || g < top + DECK_UP) return false; const e = bareAt(x, -y); return e !== null && e < top && e < g - DECK_UP }
+      if (w) return decked(w.y) ? { ...w, under: true } : w
+      const top = T.WATER_LEVEL_M + fall(x, y) + SEA_DRAW_LIFT
+      return g !== null && g < top - 0.1 ? { y: top, depth: 3 } : decked(top - 0.1) ? { y: top, depth: 3, under: true } : null
+    },
+    wave: (x, y) => {
+      if (T.WATER_FANCY < 0.5) return 0
+      const w: Waves = index.at(x, y)?.waves ?? { size: 1 }
+      if (w.flow) {
+        const m = waveMats.find((q) => q.line && (!w.look || q.name === w.look)) ?? waveMats[0]
+        return waveHeight(x, -y, uniforms.uTime.value, w.flow, 1, m.u)
+      }
+      const m = (w.look && waveMats.find((q) => !q.line && q.name === w.look)) || waveMats[0]
+      return waveHeight(x, -y, uniforms.uTime.value, uniforms.uWind.value, w.size, m.u)
     },
     group,
     tick: advance,

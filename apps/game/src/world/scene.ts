@@ -299,7 +299,9 @@ export interface Site {
    */
   physGroundAt: (x: number, z: number) => number | null
   /** the water at world x, z: where its surface stands and how deep it gets; null on dry land */
-  waterAt: (x: number, z: number) => { y: number; depth: number } | null
+  waterAt: (x: number, z: number) => { y: number; depth: number; /** a bridge is over it */ under?: boolean } | null
+  /** m the waves stand above that surface now, as they are drawn */
+  waveAt: (x: number, z: number) => number
   /** is world x, z inside a building's footprint, or within `pad` metres of one */
   insideBuilding: (x: number, z: number, pad?: number) => boolean
   /**
@@ -5528,7 +5530,7 @@ if (uLodOn > 0.5) {
     await buildRocksInto(manifest.cuts, manifest.rock)
   }
   group.add(rocks.group)
-  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu')
+  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu', (x, z) => heightAt(x, -z))
   // what the grass is planted from (flora/groundmap.ts): the ground as drawn, and everything that lies on it
   if (grassRef) grassRef.roots = {
     ground: [...group.children.filter((o) => o.name.startsWith('terrain')), road, parking.group],
@@ -5852,6 +5854,7 @@ if (uLodOn > 0.5) {
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     waterAt: (x, z) => water.at(x, -z),
+    waveAt: (x, z) => water.wave(x, -z),
     // a room that can be stood in is not the inside of a solid building
     insideBuilding: (x, z, pad = 0) => (footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z))) || (pad > 0 && early.inside(x, -z, pad)),
     outlines,

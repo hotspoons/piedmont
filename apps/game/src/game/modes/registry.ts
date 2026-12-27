@@ -13,7 +13,7 @@ import type { Roar } from '../audio/roar'
 import { CRAFT, type CraftSpec } from '../move/transport'
 
 /** which keys a mode listens to (gamesettings.ts `SCHEME_ACTIONS`) and how they are meant */
-export type Scheme = 'car' | 'foot' | 'ground' | 'rotor' | 'wing' | 'flap'
+export type Scheme = 'car' | 'foot' | 'ground' | 'boat' | 'rotor' | 'wing' | 'flap'
 
 /** the body that meets the world: a standing capsule, metres */
 export interface Body {
@@ -105,6 +105,42 @@ export interface AirSpec {
   legs?: LegSpec
 }
 
+/** what floats (boat.ts): pushed by a jet, a propeller or a paddle, on the waves the water is drawn with */
+export interface BoatSpec {
+  model: 'boat'
+  /** m of hull that lies in the water, and how deep it lies there */
+  length: number
+  beam: number
+  draft: number
+  /** m/s with the sprint key and without, and backwards */
+  top: number
+  cruise: number
+  reverse: number
+  /** m/s² from the engine or the arms, and against the way it goes */
+  accel: number
+  brake: number
+  /** per second: what the water takes of its speed with the throttle shut */
+  drag: number
+  /** per second: how fast the keel stops it going sideways. Low slides */
+  keel: number
+  /** how fast it comes round at best, rad/s, and m/s² across it will stand for */
+  turn: number
+  grip: number
+  /** how far the bars, the wheel or the paddle go over, rad */
+  helm: number
+  /** 1 leans into a turn like a motorcycle, 0 stays flat */
+  lean: number
+  /** m/s it gets up on top of the water at, how far that lifts it, m, and how high the bow comes on the way, rad */
+  plane: number
+  lift: number
+  bow: number
+  /** paddled or rowed: strokes a second, a left and a right being one; `oars` pull both at once */
+  strokes?: number
+  oars?: boolean
+  /** the engine's note at idle, Hz; absent, there is none to hear */
+  hum?: number
+}
+
 /** how it is got into, and the room it takes up standing there with nobody on it */
 export interface Board {
   /** what the prompt says: "Get in", "Get on", "Mount" */
@@ -114,7 +150,7 @@ export interface Board {
 }
 
 /** where the lamps sit on the model: forward, up, and to each side of the middle, m */
-export interface LampPlace { head: readonly [number, number, number]; tail: readonly [number, number, number]; /** against a car's, 0…1; 1 without it */ power?: number }
+export interface LampPlace { head: readonly [number, number, number]; tail: readonly [number, number, number]; /** against a car's, 0…1; 1 without it */ power?: number; /** no red lamps at the back: a boat has none */ noRed?: boolean }
 
 export interface ModeRow {
   /** what the on-screen name, the menu and the panel call it */
@@ -125,7 +161,7 @@ export interface ModeRow {
   body: Body
   camera: Camera
   /** null: the car, which has its own physics (game/vehicle) */
-  motion: LegSpec | WheelSpec | AirSpec | null
+  motion: LegSpec | WheelSpec | AirSpec | BoatSpec | null
   /** the builder in figures.ts */
   figure: string
   /** kg, for what it does to the things it runs into */
@@ -212,6 +248,34 @@ export const MODES = {
     body: { radius: 0.32, height: 1.9, step: 0.18 },
     camera: { back: 3.6, up: 0.9, look: 1.4, eye: [0.08, 1.72] },
     motion: { model: 'wheels', top: 11.5, cruise: 6.5, accel: 3, brake: 5, roll: 0.12, reverse: 2, base: 0.6, steer: 0.5, grip: 7, soft: 0.2, lean: 0.85, hop: 3.4, wheel: 0.04 },
+  },
+  jetski: {
+    name: 'Jet ski', note: 'leans into a turn, slides, and leaves the crests', scheme: 'boat', figure: 'jetski', mass: 400,
+    board: { verb: 'Get on', size: [1.5, 0.55, 0.85] },
+    body: { radius: 0.6, height: 1.7, step: 0.3 },
+    camera: { back: 6, up: 1.7, look: 0.95, eye: [0, 1.45] },
+    motion: { model: 'boat', length: 3.1, beam: 1.15, draft: 0.24, top: 29, cruise: 18, reverse: 3, accel: 8, brake: 7, drag: 0.22, keel: 2.1, turn: 1.75, grip: 11, helm: 0.5, lean: 0.62, plane: 6.5, lift: 0.14, bow: 0.17, hum: 74 },
+  },
+  motorboat: {
+    name: 'Motor boat', note: 'an outboard: the bow comes up, and then she planes', scheme: 'boat', figure: 'motorboat', mass: 1300,
+    board: { verb: 'Get in', size: [2.8, 1.08, 1.05] }, lamps: { head: [2.55, 0.78, 0.2], tail: [-2.75, 0.75, 0.5], power: 0.45, noRed: true },
+    body: { radius: 1.05, height: 2.15, step: 0.3 },
+    camera: { back: 10, up: 3, look: 1.2, eye: [-0.05, 1.62] },
+    motion: { model: 'boat', length: 5.7, beam: 2.15, draft: 0.34, top: 21, cruise: 13, reverse: 3, accel: 3.6, brake: 3.4, drag: 0.16, keel: 1.5, turn: 0.95, grip: 6, helm: 0.55, lean: 0.4, plane: 7, lift: 0.17, bow: 0.13, hum: 46 },
+  },
+  rowboat: {
+    name: 'Rowing boat', note: 'two oars and your back to where you go', scheme: 'boat', figure: 'rowboat', mass: 190,
+    board: { verb: 'Get in', size: [1.85, 0.68, 0.5] },
+    body: { radius: 0.66, height: 1.35, step: 0.3 },
+    camera: { back: 6, up: 1.9, look: 0.7, eye: [0.05, 1.05] },
+    motion: { model: 'boat', length: 3.7, beam: 1.35, draft: 0.16, top: 3, cruise: 2, reverse: 1.3, accel: 1.3, brake: 1.6, drag: 0.28, keel: 1.8, turn: 0.75, grip: 4, helm: 0.6, lean: 0, plane: 6, lift: 0, bow: 0.05, strokes: 0.5, oars: true },
+  },
+  kayak: {
+    name: 'Kayak', note: 'a paddle, and quiet; it floats in a hand of water', scheme: 'boat', figure: 'kayak', mass: 110,
+    board: { verb: 'Get in', size: [1.7, 0.36, 0.35] },
+    body: { radius: 0.36, height: 1.15, step: 0.3 },
+    camera: { back: 4.8, up: 1.4, look: 0.65, eye: [0.05, 0.92] },
+    motion: { model: 'boat', length: 3.6, beam: 0.74, draft: 0.11, top: 3.6, cruise: 2.3, reverse: 1.4, accel: 1.7, brake: 2, drag: 0.24, keel: 2.2, turn: 1.15, grip: 4, helm: 0.6, lean: 0.35, plane: 6, lift: 0, bow: 0.05, strokes: 0.72 },
   },
   walk: {
     name: 'On foot', note: 'first person', scheme: 'foot', figure: 'person', mass: 80, motion: onFoot, boards: true,

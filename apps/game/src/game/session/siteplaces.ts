@@ -1,5 +1,6 @@
 // What `api.places` (places.ts) asks, answered by the world that is open.
 import type { Site } from '../../world/scene'
+import { waterOver } from '../modes/motion'
 import type { PlaceRoad, PlaceRoof, PlacesHost } from './places'
 
 /** a roof smaller than this is a shed's: nothing lands on it */
@@ -7,6 +8,7 @@ const ROOF_M2 = 90
 
 export function placesOf(site: Site): PlacesHost {
   let roads: PlaceRoad[] | null = null
+  const wet = (x: number, y: number) => { const w = site.waterAt(x, -y); return !!w && !w.under }
   return {
     bounds: () => { const b = site.manifest.bbox; return [b[0], b[1], b[2], b[3]] },
     roads: () => (roads ??= site.chains().filter((c) => c.length_m > 1).map((c) => ({
@@ -30,6 +32,13 @@ export function placesOf(site: Site): PlacesHost {
     },
     ground: (x, y) => site.groundAt(x, -y),
     edge: (x, y) => site.edgeDistance(x, -y),
-    shut: (x, y, pad) => site.insideBuilding(x, -y, pad) || !!site.waterAt(x, -y),
+    water: (x, y) => {
+      const w = site.waterAt(x, -y)
+      if (!w) return null
+      if (w.under) return { z: w.y, depth: w.depth, under: true }
+      const depth = waterOver(site.groundAt(x, -y), w)
+      return depth > 0 ? { z: w.y, depth } : null
+    },
+    shut: (x, y, pad) => site.insideBuilding(x, -y, pad) || wet(x, y),
   }
 }

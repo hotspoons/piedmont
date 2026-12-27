@@ -737,18 +737,20 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
     ),
     T(
       'point_add',
-      'Add (or replace, by id) a named point in a world’s points.json: where a level starts or finishes, where the world opens. Give `at` [x, y] in site metres, or `lat`/`lon`, or a `road` (from site_roads) and `at_m` along it — the road gives the heading too, and `offset_m` moves the point to the right of the centreline (the shoulder of a two-lane road is about 5). `kind` is home | start | finish | checkpoint | spot; `mode` drive | walk | fly; `home: true` makes it the point the world opens at. A level names one in `start`.',
+      'Add (or replace, by id) a named point in a world’s points.json: where a level starts or finishes, where the world opens. Give `at` [x, y] in site metres, or `lat`/`lon`, or a `road` (from site_roads) and `at_m` along it — the road gives the heading too, and `offset_m` moves the point to the right of the centreline (the shoulder of a two-lane road is about 5). `kind` is home | start | finish | checkpoint | spot | vehicle; a `vehicle` point leaves something there to get into, named by `vehicle` (drive, motorcycle, horse, helicopter, and on the nearest water jetski, motorboat, rowboat or kayak); `mode` drive | walk | fly; `home: true` makes it the point the world opens at. A level names one in `start`.',
       {
-        slug: str(''), id: str('lowercase, digits, dashes'), name: str(''), kind: str('home | start | finish | checkpoint | spot'), mode: str('drive | walk | fly'),
+        slug: str(''), id: str('lowercase, digits, dashes'), name: str(''), kind: str('home | start | finish | checkpoint | spot | vehicle'), mode: str('drive | walk | fly'),
         at: { type: 'array', description: '[x, y] site metres', items: { type: 'number' } }, lat: num(''), lon: num(''),
         road: str('a road id from site_roads'), at_m: num('metres along the road'), offset_m: num('metres to the right of the centreline'),
-        yaw_deg: num('degrees anticlockwise from east; a road supplies it'), lift_m: num('metres above the ground, for a flying start'), note: str('shown on arrival'), home: bool('make it the world’s home point'),
+        yaw_deg: num('degrees anticlockwise from east; a road supplies it'), lift_m: num('metres above the ground, for a flying start'), note: str('shown on arrival'), vehicle: str('for kind vehicle: what stands there, a way of getting about by its id'), home: bool('make it the world’s home point'),
       },
       ['slug', 'id', 'kind'],
       async (a) => {
         if (!/^[a-z0-9][a-z0-9_-]*$/.test(String(a.id))) throw new Error(`id ${JSON.stringify(a.id)} is lowercase letters, digits, dashes`)
         if (!POINT_KINDS.includes(a.kind)) throw new Error(`kind is one of ${POINT_KINDS.join(', ')}`)
         if (a.mode !== undefined && !POINT_MODES.includes(a.mode)) throw new Error(`mode is one of ${POINT_MODES.join(', ')}`)
+        if ((a.kind === 'vehicle') !== (a.vehicle !== undefined)) throw new Error('kind vehicle and the argument vehicle go together')
+        if (a.vehicle !== undefined && !VEHICLES.includes(a.vehicle)) throw new Error(`vehicle is one of ${VEHICLES.join(', ')}`)
         const { at, yaw } = await placeOf(a)
         const doc = (await siteDoc.read(a.slug, 'points.json')) ?? { version: 1, points: [] }
         doc.version = 1
@@ -756,6 +758,7 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
         const point = { id: a.id, name: a.name ?? a.id, kind: a.kind, at: [round(at[0]), round(at[1])], yaw_deg: round(Number(yaw) || 0) }
         if (a.mode) point.mode = a.mode
         if (a.lift_m !== undefined) point.lift_m = Number(a.lift_m)
+        if (a.vehicle) point.vehicle = a.vehicle
         if (a.note) point.note = String(a.note)
         const i = doc.points.findIndex((p) => p.id === a.id)
         if (i >= 0) doc.points[i] = point
@@ -901,7 +904,7 @@ import path from 'node:path'
 import { siteProjector } from './geo.mjs'
 import { apiHash, declarations, modules } from './programs.mjs'
 import { programRefs } from './programrefs.mjs'
-import { NPC_DOES, NPC_KINDS, NPC_TEMPERS, PICKUP_GIVES, POINT_KINDS, POINT_MODES, SPELLS, SPELL_DOES, WEAPONS, vocab } from './vocab.mjs'
+import { NPC_DOES, NPC_KINDS, NPC_TEMPERS, PICKUP_GIVES, POINT_KINDS, POINT_MODES, SPELLS, SPELL_DOES, VEHICLES, WEAPONS, vocab } from './vocab.mjs'
 import { builtinFacades, checkPatch, facadeSources, resolveFacades } from './facades.mjs'
 
 /** a spell by id, or one of somebody's own that starts from something */
