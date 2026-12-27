@@ -33,6 +33,9 @@ const HOLD: Record<Held, () => THREE.BufferGeometry> = {
   lump: () => new THREE.SphereGeometry(0.045, 10, 8).translate(0.03, -Person.FORE - 0.02, 0),
 }
 
+/** one of them, for a hand that is not the crowd's (powers/armout.ts) */
+export const heldShape = (h: Held): THREE.BufferGeometry => HOLD[h]()
+
 /** marks of blows on screen at once */
 const SPARKS = 24
 

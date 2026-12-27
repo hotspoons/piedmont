@@ -9,6 +9,7 @@ What people cast, shoot and find, in `apps/game/src/game/powers/`, and the map b
 | `powers/powers.ts` | pure: who holds what, casting, shooting, everything in the air, the events |
 | `powers/pickups.ts` | pure: the document (`pickups.json`), and the rule for taking one |
 | `powers/powersmesh.ts` | the drawing: nine instanced batches, whatever is going on |
+| `powers/armout.ts` | a gun held out of a vehicle: the arm, its muzzle, and `sidearm`, who is lent one |
 | `powers/powerslayer.ts` | the viewer's end: aim, keys, sounds, the HUD's row, opening and placing a level's pick-ups |
 | `session/powersapi.ts` | `api.magic`, `api.weapons`, `api.pickups` |
 | `session/places.ts`, `siteplaces.ts` | `api.places`, and the open world's answers to it |
@@ -49,6 +50,22 @@ middle of the view.
 
 Batches are built when the first spell, weapon or pick-up arrives, and their shaders compiled then in the
 background. `piedmont.powers.powers.stats` has the milliseconds and the number of shots.
+
+## Out of the window
+
+A vehicle with no weapons of its own has its driver's. `gunSeat` in `main.ts` says what the gun is held out of: a
+car's window (a car off the street, which `armCar` never saw) or a rider's own left arm (`Figure.aboard`).
+`tickArm` runs before the look is read, since the look is the aim while it is out; `placeArm` after the camera
+is placed, since the arm points where the view does. The round leaves from the drawn muzzle (`Powers.fire`'s `hand`).
+In a car, `ArmOut` draws the arm: over the sill for what is ahead, behind or to the left, over the roof for the right.
+
+What is in the hand fires, under its own rules. With nothing there `Powers.lend` gives a gun that does not run out and
+`putBack` takes it away with the seat. Which one: the program's `api.weapons.sidearm`, else the `DRIVER_GUN`
+knob, else the world's `look.arms.hand`, else none. `look.arms` is checked in `services/worldeditor/worlds.mjs` and
+copied by `Store.applyLook`, like `look.modes`.
+
+Shots by the player, from here or from any mounted gun, go through `gunfire` in `main.ts`: passers-by within 38 m run
+(`Passersby.alarm`) and drivers within 45 m hurry off (`TrafficLayer.startle`).
 
 ## Places
 
