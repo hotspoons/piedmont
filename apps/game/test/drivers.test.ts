@@ -157,6 +157,15 @@ describe('the drivers', () => {
       expect(slow).toBeGreaterThan(2.5)
       expect(c.x).toBeGreaterThan(200)
     })
+    it('does not pull off with somebody at its door, and does not wait for ever', () => {
+      const d = new Drivers(road(), rng(3)), c = d.add(2.3)
+      d.place(c, 0, 0, 0, 100, 0)
+      const by = { x: c.x + 0.4, y: c.y + 1.7, vx: 0, vy: 0 }
+      run(d, 5, undefined, { people: [by] })
+      expect(c.v).toBe(0)
+      run(d, 8, undefined, { people: [by] })
+      expect(c.x).toBeGreaterThan(by.x + 5)
+    })
     it('sees one stepping out', () => {
       const d = new Drivers(road(), rng(3)), c = d.add(2.3)
       d.place(c, 0, 0, 0, 100, 12)

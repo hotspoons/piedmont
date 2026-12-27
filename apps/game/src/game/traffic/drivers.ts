@@ -31,6 +31,8 @@ export interface Car {
   give: number | null
   /** seconds it has stood because of somebody on foot */
   waited: number
+  /** s: how long it has stood with somebody right beside it */
+  beside: number
   /** the junction it is coming to, and what it will do there; null: the road ends */
   next: Arm | null
   move: Move | null
@@ -73,6 +75,8 @@ const SIDE = 0.96, PARKED = 0.96
 const MOST = 0.75
 /** half a car and the room it leaves somebody on foot */
 const BERTH = SIDE + 0.45
+/** m from its side somebody is at its door, and s it waits for them */
+const ELBOW = 1.1, PATIENT = 7
 /** sideways pull drivers accept in a bend, m/s² */
 const A_LAT = 2.6
 /** the hardest a car can brake */
@@ -110,7 +114,7 @@ export class Drivers {
   add(half: number, obeys = true): Car {
     const r = this.rand
     const c: Car = {
-      id: this.cars.length, road: 0, dir: 0, lane: 0, s: 0, v: 0, half, off: 0, dodge: 0, lean: 0, give: null, waited: 0, next: null, move: null, curve: null, cs: 0, go: false, committed: false, stood: false, wait: 0, braking: false, signal: 0,
+      id: this.cars.length, road: 0, dir: 0, lane: 0, s: 0, v: 0, half, off: 0, dodge: 0, lean: 0, give: null, waited: 0, beside: 0, next: null, move: null, curve: null, cs: 0, go: false, committed: false, stood: false, wait: 0, braking: false, signal: 0,
       keen: 0.86 + r() * 0.3, a: 1.5 + r() * 0.9, b: 2.4 + r() * 1.1, T: 1 + r() * 0.7, s0: 1.7 + r() * 1.1, obeys,
       out: true, held: false, gap: Infinity, leader: -1, x: 0, y: 0, yaw: 0,
     }
@@ -123,7 +127,7 @@ export class Drivers {
     const r = this.net.roads[road]
     c.road = road; c.dir = dir; c.lane = Math.min(lane, lanesEach(r) - 1); c.s = s
     c.v = v ?? r.limit_ms * c.keen * 0.8
-    c.off = c.dodge = 0; c.give = null; c.waited = 0; c.curve = null; c.cs = 0; c.out = false; c.wait = 0; c.held = false
+    c.off = c.dodge = 0; c.give = null; c.waited = c.beside = 0; c.curve = null; c.cs = 0; c.out = false; c.wait = 0; c.held = false
     c.dodge = this.room(c)
     this.plan(c)
     this.pose(c)
@@ -260,16 +264,21 @@ export class Drivers {
     const cos = Math.cos(c.yaw - c.lean), sin = Math.sin(c.yaw - c.lean), far = 10 + c.v * 1.5 + (c.v * c.v) / 4 + c.half
     const met = this.met
     met.length = 0
+    let beside = false
     for (const w of list) {
       const dx = w.x - c.x, dy = w.y - c.y
       if (Math.abs(dx) > far || Math.abs(dy) > far) continue
       const along = dx * cos + dy * sin, gap = along - c.half - 0.4
       if (along > far || along < -c.half - 0.5) continue
+      beside ||= gap < 0.6 && Math.abs(dy * cos - dx * sin) < SIDE + ELBOW
       const now = dy * cos - dx * sin, soon = now + (w.vy * cos - w.vx * sin) * Math.min(2.5, Math.max(0, gap) / Math.max(c.v, 1.5))
       const lo = Math.min(now, soon), hi = Math.max(now, soon)
       if (lo > 6 || hi < -6) continue
       met.push({ gap, lo: lo + c.dodge, hi: hi + c.dodge })
     }
+    // it does not pull off with somebody at its door, not for a while
+    if (!beside) c.beside = 0
+    else if (c.v < 0.6 && (c.beside += dt) < PATIENT) acc = -B_MAX
     if (!met.length) { c.waited = 0; return { acc, cap } }
     const hits = (at: number, ahead = false) => met.some((m) => (!ahead || m.gap > -0.6) && m.lo < at + BERTH && m.hi > at - BERTH)
     const base = this.room(c)
@@ -297,7 +306,7 @@ export class Drivers {
       // there is still the road to get over in, or there is not
       const need = want === null ? Infinity : Math.abs(want - c.dodge) * 1.75 + 0.3
       if (near < need + (want === null ? 0 : c.v * 0.6)) {
-        if (want === null || near < need) acc = near < 0.5 && c.v < 0.5 && want === null ? -B_MAX : this.brake(c, Math.max(0.1, near), 0, want === null ? 6 : 0.6, 0)
+        if (want === null || near < need) acc = Math.min(acc, near < 0.5 && c.v < 0.5 && want === null ? -B_MAX : this.brake(c, Math.max(0.1, near), 0, want === null ? 6 : 0.6, 0))
         if (near < c.gap) { c.gap = near; c.leader = -1 }
       }
     }
