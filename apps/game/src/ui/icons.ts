@@ -3,6 +3,10 @@
 // Heroicons 24px outline (MIT, © Tailwind Labs). The path data is inlined so the browser downloads
 // no icon font and no sprite sheet — the whole set here is about 11 kB of markup — and they inherit
 // currentColor, so a button's colour is its icon's colour and there is nothing to keep in sync.
+//
+// The game's own pictures (its menu, ways of getting about, spells, weapons, marks on the map) are solid
+// and come from gameicons.ts; `icon()` draws either.
+import { GAME_ICONS, GAME_ICON_BOX, type GameIconName } from './gameicons'
 
 /**
  * Inner markup of each icon, keyed by its Heroicons name.
@@ -87,7 +91,7 @@ export const ICONS = {
   'arrow-uturn-right': '<path stroke-linecap="round" stroke-linejoin="round" d="m15 15 6-6m0 0-6-6m6 6H9a6 6 0 0 0 0 12h3"/>',
 } satisfies Record<string, string>
 
-export type IconName = keyof typeof ICONS
+export type IconName = keyof typeof ICONS | GameIconName
 
 /**
  * An <svg> for `name`, sized in px and inheriting the current text colour.
@@ -97,14 +101,18 @@ export type IconName = keyof typeof ICONS
  */
 export function icon(name: IconName, size = 20): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('viewBox', '0 0 24 24')
-  svg.setAttribute('fill', 'none')
-  svg.setAttribute('stroke', 'currentColor')
-  svg.setAttribute('stroke-width', '1.5')
+  const solid = GAME_ICONS[name as GameIconName]
+  svg.setAttribute('viewBox', solid ? `0 0 ${GAME_ICON_BOX} ${GAME_ICON_BOX}` : '0 0 24 24')
+  if (solid) svg.setAttribute('fill', 'currentColor')
+  else {
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('stroke', 'currentColor')
+    svg.setAttribute('stroke-width', '1.5')
+  }
   svg.setAttribute('width', String(size))
   svg.setAttribute('height', String(size))
   svg.setAttribute('aria-hidden', 'true')
   svg.classList.add('icon')
-  svg.innerHTML = ICONS[name]
+  svg.innerHTML = solid ? `<path d="${solid}"/>` : ICONS[name as keyof typeof ICONS]
   return svg
 }
