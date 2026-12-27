@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { join, rateOf, readEcho, tilesFor, towers } from '../src/weather/radar'
 import { Real } from '../src/weather/real'
-import { airOf, readGrid, readSpan, readStations, readWx } from '../src/weather/reports'
+import { airOf, depthOf, looksHigh, readGrid, readSpan, readStations, readWx, skyFrom } from '../src/weather/reports'
+import { overcast } from '../src/weather/relations'
 import { Simulated } from '../src/weather/simulated'
 import { WeatherSystem } from '../src/weather/system'
 import type { Ask } from '../src/weather/quiet'
@@ -135,6 +136,35 @@ describe('real weather', () => {
     const c = real.cells(0, 0, then)
     expect(c).toHaveLength(1)
     expect(Math.hypot(c[0].x, c[0].z)).toBeLessThan(12_000)
+  })
+  it('has the high cloud from whoever sees it, when the nearest station is a machine', async () => {
+    // 2026-12-27, 17:54: Annapolis and Baltimore, 17 and 18 km from the map
+    const csv = `${HEAD}\n${day('2026-12-26', 'NAK', () => '45.00,37.00,120.00,4.00,1025.00,10.00,SCT,,,,9500.00,,,,')}\n${day('2026-12-26', 'BWI', () => '44.00,35.00,110.00,5.00,1024.00,10.00,FEW,BKN,BKN,OVC,7500.00,9500.00,13000.00,19000.00,')}`
+    const real = new Real(PLACE, { ask: services({ csv }).ask, changed() {}, pixels: async () => null, now: () => NOW, wait: async () => {} }), then = Date.UTC(2026, 11, 26, 18)
+    real.at(0, 0, then)
+    await settle()
+    const air = real.at(0, 0, then)
+    expect(real.status).toBe('station NAK, the high cloud from BWI')
+    expect(air.temperature).toBeCloseTo(7.2, 1)
+    expect(air.mid).toMatchObject({ cover: 0.75, base: 9500 * 0.3048 })
+    expect(air.high).toMatchObject({ cover: 1, base: 19_000 * 0.3048 })
+    expect(overcast(air)).toBeGreaterThan(0.75)
+  })
+  it('leaves low cloud to the nearest station, and a sky nobody saw into alone', () => {
+    const r = (decks: { cover: number; base: number }[], ms = NOW) => ({ ms, decks, rain: 0, showers: false, thunder: null }), fog = { cover: 1, base: 60 }, ice = { cover: 0.75, base: 7000 }, far = { cover: 0.44, base: 900 }
+    expect(looksHigh([r([fog])])).toBe(false)
+    expect(skyFrom([r([fog])], [r([far, ice])])[0].decks).toEqual([fog, ice])
+    expect(skyFrom([r([fog])], [r([far, ice], NOW - 3 * HOUR)])[0].decks).toEqual([fog])
+  })
+  it('gives a deck a depth nobody reported: more for a whole one, damp air and rain, never into the next', () => {
+    const at = (cover: number, base: number, rh = 0.7, wet = 0, next = Infinity) => depthOf({ cover, base }, NOW, rh, wet, next)
+    expect(at(0.44, 3000)).toBeLessThan(700)
+    expect(at(1, 3000)).toBeGreaterThan(2 * at(0.44, 3000))
+    expect(at(1, 3000, 0.95)).toBeGreaterThan(at(1, 3000, 0.5))
+    expect(at(1, 500, 0.95, 4)).toBeGreaterThanOrEqual(1500)
+    expect(at(1, 3000, 0.95, 0, 4000)).toBeLessThanOrEqual(850)
+    // an hour changes it by little
+    for (let h = 0; h < 48; h++) { const f = (k: number) => depthOf({ cover: 1, base: 3000 }, NOW + (h + k) * HOUR, 0.8, 0); expect(Math.abs(f(1) / f(0) - 1)).toBeLessThan(0.45) }
   })
   it('asks nobody until it is chosen', async () => {
     const { ask, asked } = services(), w = new WeatherSystem({ ask, pixels: async () => null, wait: async () => {} })

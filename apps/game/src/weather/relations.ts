@@ -91,7 +91,9 @@ export function overcast(air: Air, cells: Cell[] = [], x = 0, z = 0, h = 0): num
   let open = 1 - shut(air.heaps.cover, deep(air.heaps) * air.heaps.extinction, 0.45)
   open *= 1 - shut(air.low.cover, deep(air.low) * air.low.extinction, 0.35)
   open *= 1 - 0.8 * shut(air.mid.cover, deep(air.mid) * air.mid.extinction * 2, 0.35)
-  open *= 1 - 0.3 * shut(air.high.cover, deep(air.high) * air.high.extinction * 2, 0.5)
+  // ice is a veil the sun comes through; what is as thick as altostratus up there shuts the sky as that does
+  const veil = deep(air.high) * air.high.extinction
+  open *= 1 - (0.3 + 0.6 * smooth(1, 3, veil)) * shut(air.high.cover, veil * 2, 0.5)
   for (const c of cells) {
     if (h > c.top) continue
     const d = Math.hypot(x - c.x, z - c.z)

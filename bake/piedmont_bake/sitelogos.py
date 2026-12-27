@@ -643,7 +643,7 @@ def sources() -> list[str]:
     """The order of sources: $PIEDMONT_LOGO_SOURCES, separated by commas; `none` for lettering only."""
     said = os.environ.get("PIEDMONT_LOGO_SOURCES")
     if said is None or not said.strip():
-        return ["website", "commons", "logo.dev"]
+        return ["commons", "website", "logo.dev"]
     return [s for s in dict.fromkeys(x.strip().lower() for x in said.split(",")) if s in ("commons", "website", "logo.dev")]
 
 
