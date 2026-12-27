@@ -68,6 +68,7 @@ export class Real implements WeatherProvider {
     return true
   }
 
+  private wait(ms: number): Promise<void> { return this.o.wait?.(ms) ?? new Promise<void>((r) => { setTimeout(r, ms) }) }
   private now(): number { return this.o.now?.() ?? Date.now() }
 
   at(x: number, z: number, ms: number): Air {
@@ -136,13 +137,12 @@ export class Real implements WeatherProvider {
     const no = this.refused.get(job.key)
     if (no && no.until > this.now()) return
     this.job = job
-    const wait = this.o.wait ?? ((t: number) => new Promise<void>((r) => { setTimeout(r, t) }))
     void job.run().catch(() => false).then(async (ok) => {
       if (ok) { this.refused.delete(job.key); this.o.changed() } else {
         const times = (no?.times ?? 0) + 1
         this.refused.set(job.key, { times, until: this.now() + Math.min(30, 0.5 * 4 ** (times - 1)) * MINUTE })
       }
-      await wait(GAP)
+      await this.wait(GAP)
       this.job = null
       const next = this.wanted
       this.wanted = null
@@ -197,7 +197,10 @@ export class Real implements WeatherProvider {
   private async askScan(at: number, base: number): Promise<boolean> {
     const where = tilesFor(this.lat, this.lon, REGION), stamp = new Date(at).toISOString().replace(/\D/g, '').slice(0, 12), tiles: (Uint8Array | null)[] = []
     for (const path of where.paths) {
-      const t = await this.o.ask(`${RADAR}${stamp}/${path}.png`, 'bytes')
+      const url = `${RADAR}${stamp}/${path}.png`
+      let t = await this.o.ask(url, 'bytes')
+      // it fails now and then while it draws an old picture, and has it a moment later
+      if (t.status >= 500) { await this.wait(3000); t = await this.o.ask(url, 'bytes') }
       // turned away: the rest would be too. A tile that is lost is a hole, and half the picture is better than none
       if (t.status === 429) return false
       const px = t.status === 200 ? await this.o.pixels(t.body) : null
