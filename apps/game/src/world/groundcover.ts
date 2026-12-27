@@ -311,6 +311,8 @@ export function floorTexture(kind: FloorKind = 'hardwood_litter', size = 1024): 
   const ctx = cv.getContext('2d')!
   let seed = 20260921
   const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  /** is all of something `r` big at `v` off the canvas */
+  const away = (v: number, r: number) => v < -r || v > size + r
   const shapes: LeafShape[] = kind === 'hardwood_litter' || kind === 'mixed_litter' ? ['whiteoak', 'maple', 'ovate', 'redoak', 'tulip', 'elliptic', 'sweetgum'] : kind === 'broadleaf_evergreen_litter' ? ['elliptic', 'holly', 'ovate'] : []
   ctx.fillStyle = r.base
   ctx.fillRect(0, 0, size, size)
@@ -332,6 +334,8 @@ export function floorTexture(kind: FloorKind = 'hardwood_litter', size = 1024): 
     ctx.fillStyle = `rgba(${Math.min(255, c[0] * k) | 0},${Math.min(255, c[1] * k) | 0},${Math.min(255, c[2] * k) | 0},${0.55 + rnd() * 0.45})`
     for (const dx of [-size, 0, size]) {
       for (const dy of [-size, 0, size]) {
+        // eight of the nine are only there for what lies over an edge
+        if (away(x + dx, w * 4) || away(y + dy, w * 4)) continue
         ctx.save()
         ctx.translate(x + dx, y + dy)
         ctx.rotate(a)
@@ -356,6 +360,7 @@ export function floorTexture(kind: FloorKind = 'hardwood_litter', size = 1024): 
     ctx.lineWidth = 1 + rnd() * 2.2
     for (const dx of [-size, 0, size]) {
       for (const dy of [-size, 0, size]) {
+        if (away(x + dx, len + 4) || away(y + dy, len + 4)) continue
         ctx.beginPath()
         ctx.moveTo(x + dx, y + dy)
         ctx.lineTo(x + dx + Math.cos(a) * len, y + dy + Math.sin(a) * len)
