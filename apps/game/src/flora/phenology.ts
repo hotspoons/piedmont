@@ -84,3 +84,10 @@ export function leavesOn(id: string, c: Colours, evergreen: boolean, day: number
 }
 /** whose year the understorey keeps, by its leaf kind */
 export const LIKE: Record<string, string> = { oak: 'red-oak', ash: 'red-maple', aspen: 'hickory', pine: '', live: '' }
+
+/** How many of the leaves on the ground are this autumn's, still in their colours, 0 to 1. Rain and frost take them to brown by midwinter. */
+export function litterFresh(day: number, shift = { autumn: 0, spring: 0 }): number {
+  // counted from the turn of the year of leaves: January belongs to the autumn before it
+  const d = (day < 200 ? day + 365 : day) + shift.autumn
+  return smooth((d - 275) / 25) * (1 - 0.94 * smooth((d - 325) / 45))
+}

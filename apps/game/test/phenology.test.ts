@@ -1,7 +1,7 @@
 // The year of the trees: right on the day it was drawn for, and never a jump.
 import { describe, expect, it } from 'vitest'
 import { BY_ID, SPECIES } from '../src/flora/catalog'
-import { dayOfYear, plantDay, leavesOn, SEASON_DAY, yearShift } from '../src/flora/phenology'
+import { dayOfYear, plantDay, leavesOn, SEASON_DAY, yearShift, litterFresh } from '../src/flora/phenology'
 
 const on = (id: string, day: number, shift?: { autumn: number; spring: number }) => { const s = BY_ID.get(id)!; return leavesOn(id, s.colours, s.evergreen, day, shift) }
 /** mean red minus green of the ramp: below zero is a green tree */
@@ -52,5 +52,16 @@ describe('phenology', () => {
     const maine = yearShift(44.3, null)
     expect(maine.autumn).toBeGreaterThan(10)
     expect(on('red-maple', 285, maine).share).toBeLessThan(on('red-maple', 285).share)
+  })
+})
+
+describe('the leaves on the ground', () => {
+  it('are bright in November, brown by the end of January and all summer', () => {
+    expect(litterFresh(315)).toBeGreaterThan(0.95)
+    expect(litterFresh(15)).toBeLessThan(0.1)
+    expect(litterFresh(200)).toBe(0)
+    expect(litterFresh(280)).toBeLessThan(0.3)
+    // no step over new year
+    expect(Math.abs(litterFresh(365) - litterFresh(1))).toBeLessThan(0.05)
   })
 })
