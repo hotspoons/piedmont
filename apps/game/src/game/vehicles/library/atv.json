@@ -27,5 +27,8 @@
     "wheel": 0.29
   },
   "model": { "figure": "atv" },
-  "lamps": { "head": [0.9, 0.63, 0.17], "tail": [-0.96, 0.66, 0.2] }
+  "lamps": { "head": [0.9, 0.63, 0.17], "tail": [-0.96, 0.66, 0.2] },
+  "sounds": {
+    "recipe": {"name": "single, 0.52 l", "layout": "inline", "cylinders": 1, "bore_mm": 96, "stroke_mm": 71.5, "compression": 9.9, "idle_rpm": 1400, "redline_rpm": 7500, "muffler": "mild"}
+  }
 }

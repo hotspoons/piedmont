@@ -38,7 +38,7 @@ import requests
 from PIL import Image, ImageFilter
 from scipy import ndimage
 
-FLUX = os.environ.get("FLUX_URL", "https://high-brine.richard-siomporas.basedweights.com")
+FLUX = os.environ.get("FLUX_URL", "")  # the address of your own image server: no default
 OUT = Path(__file__).resolve().parent.parent.parent / "apps" / "game" / "public" / "surfaces"
 SIZE = 1024
 BAND = 96  # seam blend width, px
@@ -64,6 +64,8 @@ SETS = {
 
 
 def flux_image(prompt: str, seed: int) -> Image.Image:
+    if not FLUX:
+        raise SystemExit("set FLUX_URL to the address of your own image server")
     r = requests.post(
         f"{FLUX}/v1/images/generations",
         json={"model": "flux.2-dev", "prompt": prompt, "size": f"{SIZE}x{SIZE}", "n": 1, "seed": seed, "response_format": "b64_json"},

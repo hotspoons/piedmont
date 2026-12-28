@@ -24,6 +24,7 @@
 
 import { VEHICLES } from '../vehicles/library'
 import { carBody } from '../vehicles/cars'
+import type { Passer } from '../audio/passing'
 import type { Vehicle as DefinedVehicle } from '../vehicles/registry'
 import * as THREE from 'three'
 import { steadyBulb, steadyLamp } from '../../visuals/steadylamp'
@@ -988,6 +989,23 @@ export class TrafficLayer {
     }
     return this.hitCar(s, { ...o, dir })
   }
+
+  /** what is driven and near, for the ears (game/audio/passing.ts): nothing is made, `out` is written over */
+  nearestDriven(x: number, z: number, reach: number, out: Passer[]): number {
+    out.length = 0
+    const most = 6, d2 = this.nearD2
+    for (const s of this.shown) {
+      if (s.hidden || s.wrecked) continue
+      const p = s.mesh.position, d = (p.x - x) ** 2 + (p.z - z) ** 2
+      if (d > reach * reach || (out.length === most && d >= d2[most - 1])) continue
+      let i = Math.min(out.length, most - 1)
+      for (; i > 0 && d2[i - 1] > d; i--) { d2[i] = d2[i - 1]; out[i] = out[i - 1] }
+      d2[i] = d; out[i] = s
+    }
+    return out.length
+  }
+  private readonly nearD2 = new Float64Array(6)
+  speedOf(e: number): number { return Vehicle.speed[e] }
 
   /** The cars within `radius` of a world (x, z), nearest first, at most `max`. World frame; yaw is the site's. */
   carsNear(x: number, z: number, radius: number, max: number): { e: number; x: number; y: number; z: number; yaw: number; speed: number; loose: boolean }[] {

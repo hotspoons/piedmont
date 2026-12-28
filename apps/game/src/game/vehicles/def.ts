@@ -218,15 +218,60 @@ export interface VehicleDef {
   hud?: ('speed' | 'gear' | 'rpm' | 'heading' | 'road' | 'elevation')[]
   /** What it sounds like. */
   sounds?: {
-    /** The engine, one of the simulator's. For the car model; the editor has the list. */
+    /** The engine, one of the simulator's own: the editor has the list. A recipe goes before it. */
     engine?: string
+    /** A piston engine by its data sheet. The game builds it and runs it: every stroke is simulated, so what is written here is what is heard. */
+    recipe?: {
+      /** What it is, for whoever reads the file. */
+      name?: string
+      /** How the cylinders stand. */
+      layout: 'inline' | 'v' | 'flat' | 'radial'
+      /** How many. A radial has an odd number; a two-stroke at most 8, the others 16. */
+      cylinders: number
+      /** The angle between the banks of a V. Without it, 90. (degrees) */
+      bank_deg?: number
+      /** Which bank each cylinder is in, 0 or 1. Without it the odd ones are in the first. */
+      banks?: number[]
+      /** How wide a cylinder is. (mm) */
+      bore_mm: number
+      /** How far a piston goes. (mm) */
+      stroke_mm: number
+      /** The rod, centre to centre. Without it, 1.7 strokes. (mm) */
+      rod_mm?: number
+      /** How many times the mixture is squeezed. */
+      compression?: number
+      /** The cylinders in the order they fire. Without it, the usual one for the layout. */
+      firing_order?: number[]
+      /** The turn of the crank at which each of them fires, in that order. Without it they fire evenly. A 45 degree V-twin on one pin is [0, 315]. */
+      firing_deg?: number[]
+      /** 2 or 4. Without it, 4. */
+      strokes?: number
+      /** Without it, petrol. */
+      fuel?: 'petrol' | 'diesel'
+      /** How fast it turns with no foot on it. (rpm) */
+      idle_rpm: number
+      /** As fast as it may turn. (rpm) */
+      redline_rpm: number
+      /** How long a valve is open: 190 is mild, 280 a racing engine. (degrees) */
+      cam_deg?: number
+      /** How many pipes come out: one, one for a bank or one for a cylinder. */
+      exhaust?: 'one' | 'banks' | 'each'
+      /** What the exhaust goes through. */
+      muffler?: 'open' | 'sharp' | 'mild' | 'quiet'
+      /** From the valves to where the pipes meet. (m) */
+      header_m?: number
+      /** How uneven its burning is from one stroke to the next. */
+      rough?: number
+    }
+    /** Idle and redline, for an engine of the simulator's own in what is not a car. A recipe has them. */
+    revs?: number[]
     /** How loud the engine is. */
     gain?: number
     /** What is cut off above: lower is duller. (Hz) */
     lowpass_hz?: number
     /** How much of it is heard inside. */
     cabin_mix?: number
-    /** The note of a boat's engine at idle. Without it a boat is quiet. (Hz) */
+    /** The note of a boat's engine at idle, for a boat with no recipe. It is a plain made-up hum. (Hz) */
     hum?: number
     /** A jet's noise. */
     roar?: {
@@ -237,7 +282,7 @@ export interface VehicleDef {
     }
     /** Its own crashes, squeals and guns in place of the usual ones, by the name of the sound. */
     slots?: Record<string, string[]>
-    /** The clip of its horn. Kept with the vehicle; the game has no horn to sound yet. */
+    /** The clip of its horn, in place of the usual one for its size. */
     horn?: string
   }
   /** Weapons bolted to a car, each at a named place. */

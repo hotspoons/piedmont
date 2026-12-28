@@ -10,6 +10,7 @@
 //
 // Definitions are worked out when they are asked for and not when they arrive, so the order of files does not
 // matter, nor whether a movement model comes before or after the vehicle that is moved by it.
+import { recipeFaults, type EngineRecipe } from '../vehicle/enginerecipe'
 import { DRIVE_PROFILE_NUMBER_KEYS } from '@apex/engine/physics/profiles'
 import type { VehicleDoc } from '../vehicle/vehicles'
 import { SCHEMA, checkVehicle, nearest, resolveVehicle, unpackVehicles } from './check.mjs'
@@ -218,6 +219,8 @@ export class VehicleRegistry {
       if (!r.ok) return this.stand(h, r.errors, r.warnings)
       const w = resolveVehicle(h.raw, this.context(h))
       if (!w.def) return this.stand(h, [w.error], r.warnings)
+      const engine = w.def.sounds?.recipe ? recipeFaults(w.def.sounds.recipe as EngineRecipe) : []
+      if (engine.length) return this.stand(h, engine.map((e) => `sounds.recipe: ${e}.`), r.warnings)
       return this.vehicle(h, w.def, [], r.warnings)
     } catch (e) {
       return this.stand(h, [`It could not be read: ${e instanceof Error ? e.message : String(e)}`])

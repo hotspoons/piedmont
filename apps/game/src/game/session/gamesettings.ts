@@ -21,7 +21,7 @@ import type { Scheme } from '../modes/registry'
  */
 export type Action =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'handbrake'
-  | 'drive' | 'freefly' | 'walk' | 'enter' | 'gear' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
+  | 'drive' | 'freefly' | 'walk' | 'enter' | 'gear' | 'recover' | 'lights' | 'horn' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
   | 'sprint' | 'run' | 'footMap' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
   | 'yawLeft' | 'yawRight' | 'airFire' | 'airRocket' | 'airLights'
   | 'strike' | 'heavy' | 'guard' | 'dodge'
@@ -31,7 +31,7 @@ export type Action =
   | 'pause' | 'confirm'
 export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
-  'drive', 'freefly', 'walk', 'enter', 'gear', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
+  'drive', 'freefly', 'walk', 'enter', 'gear', 'recover', 'lights', 'horn', 'camera', 'map', 'fire', 'gun', 'interface',
   'sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
   'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights',
   'strike', 'heavy', 'guard', 'dodge',
@@ -53,6 +53,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   gear: 'Beside a car, what is in it for you to put on (hold on the pad)',
   recover: 'Reset the vehicle, or get unstuck (hold, where it shares a button)',
   lights: 'Headlights',
+  horn: 'Horn, a bell or a boat’s horn; an animal has a word of its own',
   camera: 'First person / from behind',
   map: 'The whole map (holds the game still)',
   fire: 'Driving: missile; with no weapons aboard, gun out of the window (hold)',
@@ -104,6 +105,8 @@ export const DEFAULT_KEYS: KeyBindings = {
   gear: ['KeyU'],
   recover: ['KeyR'],
   lights: ['KeyL'],
+  // nothing else has it on the road or the water; in the air it is the way down, and nothing there has a horn
+  horn: ['KeyF'],
   camera: ['KeyC'],
   map: ['KeyN'],
   fire: ['ControlLeft'],
@@ -205,6 +208,8 @@ export const DEFAULT_PAD: PadBindings = {
   gear: ['b4'],
   recover: ['b3'],
   lights: ['b2'],
+  // not on the pad until somebody puts it there: every button of it is spoken for
+  horn: [],
   camera: ['b8'],
   // not a click of the stick you steer with: it opened in every hard turn (Rich, 2026-12-28). D-pad down (main.ts)
   map: [],
@@ -252,8 +257,15 @@ export interface AudioSettings {
   master: number
   /** the engine bus */
   engine: number
-  /** interface blips and, later, effects */
+  /** every sound that is not an engine: over the four below and the menus' blips */
   sfx: number
+  /** a family of effects each (game/audio/soundbank.ts), 0..1: birds, water, people, feet; wind, rain and thunder; tyres, wind past the car, crashes; guns and what they do */
+  world: number
+  weather: number
+  vehicles: number
+  weapons: number
+  /** the menus' own blips */
+  interface: number
   /** the player's own mute — combined with the tab-hidden mute, never replaced by it */
   muted: boolean
 }
@@ -328,7 +340,7 @@ export function movePad(pad: PadBindings, from = 3): void {
 export const DEFAULT_SETTINGS: GameSettingsData = {
   keysV: KEYS_VERSION,
   padV: PAD_VERSION,
-  audio: { master: 0.8, engine: 1, sfx: 0.7, muted: false },
+  audio: { master: 0.8, engine: 1, sfx: 0.7, world: 1, weather: 1, vehicles: 1, weapons: 1, interface: 1, muted: false },
   keys: DEFAULT_KEYS,
   pad: DEFAULT_PAD,
   gamepad: true,
@@ -388,6 +400,9 @@ export class GameSettings extends SettingsStore<GameSettingsData> {
     })
   }
 }
+
+/** the volumes under `sfx`, in the order both settings screens show them */
+export const SOUND_SLIDERS = [['world', 'Surroundings'], ['weather', 'Weather'], ['vehicles', 'Tyres and vehicles'], ['weapons', 'Weapons'], ['interface', 'Menus']] as const
 
 /** the gain the engine bus actually gets: the player's two sliders, or nothing at all */
 export function engineGain(a: AudioSettings): number {

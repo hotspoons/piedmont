@@ -66,13 +66,13 @@ Both services run on the **`gh200-1`** cluster, which is the current default kub
 
 **FLUX — `flux.2-dev`, deployment `high-brine`**
 
-- public: `https://high-brine.richard-siomporas.basedweights.com`
+- public: the address in `FLUX_HOST`
 - in-cluster: `http://high-brine-high-brine-flux2-dev-lws-api.default.svc`, pod port 8000
 - OpenAI images API: `POST /v1/images/generations` (JSON), `POST /v1/images/edits` (multipart)
 
 **TRELLIS.2 — service `recon`**
 
-- public: `https://recon.richard-siomporas.basedweights.com`
+- public: the address in `RECON_HOST`
 - in-cluster: `http://recon.default.svc`
 - `POST /reconstruct` multipart, repeated `images` field → `202 {job, poll}`; `GET /jobs/<id>`
   until `done`; `GET /jobs/<id>/asset` is the glb. No auth.
@@ -83,7 +83,7 @@ Three things about these that will cost you an afternoon each:
    derived from a JSON body's `model` field, and a multipart form never carries one. Text→image
    over the public URL is fine; **anything with an attachment must go through the in-cluster
    service or a port-forward.** Extra views are edits, so this is not optional for cars.
-2. **`generate.mjs` still hard-codes the OLD recon cluster** (`recon.bradley-hartlove-gh200…`).
+2. **`generate.mjs` used to name the OLD recon cluster**; it now has no default.
    Always set `RECON_HOST` explicitly.
 3. **The attachment field name is documented two different ways** in this repo — `image` versus
    `image[]`, and the two sources disagree about which model wants which. Settle it with one cheap

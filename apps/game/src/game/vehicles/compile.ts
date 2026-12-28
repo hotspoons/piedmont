@@ -2,6 +2,7 @@
 // of the ways of getting about (modes/registry.ts) and, for the car model, the document its physics are built
 // from (vehicle/vehicles.ts). Arithmetic only: data in, data out.
 import type { AirSpec, BoatSpec, LegSpec, ModeRow, Scheme, WheelSpec } from '../modes/registry'
+import type { EngineRecipe } from '../vehicle/enginerecipe'
 import type { VehicleDoc } from '../vehicle/vehicles'
 import { SCHEMA } from './check.mjs'
 import type { MovementInfo, WholeVehicle } from './types'
@@ -11,6 +12,12 @@ export interface OtherSpec { model: string; [name: string]: unknown }
 
 const some = <T extends object>(o: T): T => { for (const k of Object.keys(o) as (keyof T)[]) if (o[k] === undefined) delete o[k]; return o }
 type Numbers = Record<string, number | undefined>
+
+/** its own clips by slot. A horn is one name and not a list, and takes the place of whichever horn it would have had */
+function clipsOf(d: WholeVehicle): ModeRow['sounds'] {
+  const s = d.sounds, horn = s?.horn
+  return (horn ? { 'horn.car': [horn], 'horn.truck': [horn], 'horn.boat': [horn], 'bell.bicycle': [horn], ...s.slots } : s?.slots) as ModeRow['sounds']
+}
 
 function motionOf(d: WholeVehicle, info: MovementInfo): ModeRow['motion'] {
   const { model, ...m } = d.movement as { model: string } & Record<string, unknown>
@@ -31,6 +38,13 @@ function motionOf(d: WholeVehicle, info: MovementInfo): ModeRow['motion'] {
   return { model, ...m } as OtherSpec as unknown as ModeRow['motion']
 }
 
+/** what turns over in what is not a car: by its recipe, or one of the simulator's own */
+function voiceOf(d: WholeVehicle): ModeRow['engine'] {
+  const s = d.sounds, r = s?.recipe as EngineRecipe | undefined
+  if (r) return { source: r, idle: r.idle_rpm, redline: r.redline_rpm }
+  return s?.engine ? { source: s.engine, idle: s.revs?.[0] ?? 900, redline: s.revs?.[1] ?? 6000 } : undefined
+}
+
 /** the row of a vehicle: what every part of the game asks about it */
 export function rowOf(d: WholeVehicle, info: MovementInfo): ModeRow {
   const c = d.camera ?? {}, b = d.body ?? {}, s = d.size, l = d.lamps, car = d.movement.model === 'car'
@@ -49,7 +63,9 @@ export function rowOf(d: WholeVehicle, info: MovementInfo): ModeRow {
     boards: d.person || undefined,
     fits: d.fits || undefined,
     lamps: l?.head && l.tail ? some({ head: l.head, tail: l.tail, power: l.power, noRed: l.noRed }) : undefined,
+    engine: car ? undefined : voiceOf(d),
     roar: d.sounds?.roar as ModeRow['roar'],
+    sounds: clipsOf(d),
     guns: d.guns && (some({ at: d.guns.at, cone: d.guns.cone ?? 0.2, hung: d.guns.hung }) as ModeRow['guns']),
     rockets: d.rockets && (some({ at: d.rockets.at, cone: d.rockets.cone ?? 0.2, hung: d.rockets.hung }) as ModeRow['rockets']),
     icon: d.icon,
@@ -71,12 +87,12 @@ export function docOf(d: WholeVehicle): VehicleDoc | null {
     }),
     profile: some({ base: m.handling.base, overrides: { ...m.handling.overrides }, blendWith: m.handling.blendWith, blend: m.handling.blend }),
     engine: some({ ...m.engine, gears: [...m.engine.gears] }),
-    audio: { setup: s.engine ?? '', gain: s.gain ?? 0.8, lowpass_hz: s.lowpass_hz ?? 9000, cabin_mix: s.cabin_mix ?? 0.35 },
+    audio: { setup: s.engine ?? '', gain: s.gain ?? 0.8, lowpass_hz: s.lowpass_hz ?? 9000, cabin_mix: s.cabin_mix ?? 0.35, ...(s.recipe && { recipe: s.recipe as EngineRecipe }) },
     wheels: { from_rig: !!d.model?.nodes?.wheels?.length, steer_max_deg: m.steer_deg },
     finish: a && { ...a },
     mounts: d.mounts?.map((x) => ({ ...x })),
     turret: d.turret && { ...d.turret },
-    sounds: s.slots as VehicleDoc['sounds'],
+    sounds: clipsOf(d) as VehicleDoc['sounds'],
     mesh: d.model?.mesh,
     rig: d.rig as VehicleDoc['rig'],
   })
@@ -94,7 +110,7 @@ export function defOfDoc(id: string, name: string, doc: VehicleDoc, asset?: stri
     model: gltf || doc.mesh ? some({ gltf, mesh: doc.mesh }) : undefined,
     finish: doc.finish && { ...doc.finish },
     lamps: Object.keys(lamps).length ? lamps : undefined,
-    sounds: some({ engine: audio?.setup, gain: audio?.gain, lowpass_hz: audio?.lowpass_hz, cabin_mix: audio?.cabin_mix, slots: doc.sounds as Record<string, string[]> | undefined }),
+    sounds: some({ engine: audio?.setup, gain: audio?.gain, lowpass_hz: audio?.lowpass_hz, cabin_mix: audio?.cabin_mix, recipe: audio?.recipe, slots: doc.sounds as Record<string, string[]> | undefined }),
     mounts: doc.mounts?.map((x) => ({ ...x })),
     turret: doc.turret && { ...doc.turret },
   })

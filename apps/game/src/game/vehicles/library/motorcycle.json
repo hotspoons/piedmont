@@ -27,5 +27,8 @@
     "wheel": 0.31
   },
   "model": { "figure": "motorcycle" },
-  "lamps": { "head": [0.6, 0.86, 0.1], "tail": [-0.96, 0.8, 0.08] }
+  "lamps": { "head": [0.6, 0.86, 0.1], "tail": [-0.96, 0.8, 0.08] },
+  "sounds": {
+    "recipe": {"name": "45 degree V-twin, 1.2 l", "layout": "v", "cylinders": 2, "bank_deg": 45, "bore_mm": 88.9, "stroke_mm": 96.8, "compression": 9.7, "firing_order": [1, 2], "firing_deg": [0, 315], "idle_rpm": 950, "redline_rpm": 5500, "muffler": "sharp"}
+  }
 }

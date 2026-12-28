@@ -98,5 +98,5 @@ since `motorcycle` was a way of getting about already.
   overwritten in the same step.
 - A rigged file's modelled arms, springs and steering wheel stand still.
 - Beyond 150 m the wheels of rigged cars in the traffic do not turn.
-- `sounds.horn` is kept, and the game has no horn yet.
+- `sounds.horn` is one clip that takes the place of the usual horn, whichever its size gives it. The key is F.
 - A figure of the engine's own (`model.figure`) keeps its size and paint, whatever `size` and `paints` say.

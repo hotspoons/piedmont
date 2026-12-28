@@ -169,11 +169,37 @@
     "sounds": {
       "type": "object", "group": "heard", "says": "What it sounds like.",
       "fields": {
-        "engine": { "type": "text", "max": 120, "example": "engines/atg-video-1/05_honda_vtec.mr", "says": "The engine, one of the simulator's. For the car model; the editor has the list." },
+        "engine": { "type": "text", "max": 120, "example": "engines/atg-video-1/05_honda_vtec.mr", "says": "The engine, one of the simulator's own: the editor has the list. A recipe goes before it." },
+        "recipe": {
+          "type": "object", "says": "A piston engine by its data sheet. The game builds it and runs it: every stroke is simulated, so what is written here is what is heard.",
+          "fields": {
+            "name": { "type": "text", "max": 60, "says": "What it is, for whoever reads the file." },
+            "layout": { "type": "choice", "required": true, "options": ["inline", "v", "flat", "radial"], "says": "How the cylinders stand." },
+            "cylinders": { "type": "integer", "required": true, "min": 1, "max": 18, "says": "How many. A radial has an odd number; a two-stroke at most 8, the others 16." },
+            "bank_deg": { "type": "number", "unit": "degrees", "min": 10, "max": 180, "says": "The angle between the banks of a V. Without it, 90." },
+            "banks": { "type": "list", "max": 16, "of": { "type": "integer", "min": 0, "max": 1 }, "says": "Which bank each cylinder is in, 0 or 1. Without it the odd ones are in the first." },
+            "bore_mm": { "type": "number", "required": true, "unit": "mm", "min": 20, "max": 220, "says": "How wide a cylinder is." },
+            "stroke_mm": { "type": "number", "required": true, "unit": "mm", "min": 20, "max": 260, "says": "How far a piston goes." },
+            "rod_mm": { "type": "number", "unit": "mm", "min": 30, "max": 600, "says": "The rod, centre to centre. Without it, 1.7 strokes." },
+            "compression": { "type": "number", "min": 5, "max": 24, "says": "How many times the mixture is squeezed." },
+            "firing_order": { "type": "list", "max": 18, "of": { "type": "integer", "min": 1, "max": 18 }, "says": "The cylinders in the order they fire. Without it, the usual one for the layout." },
+            "firing_deg": { "type": "list", "max": 18, "of": { "type": "number", "unit": "degrees", "min": 0, "max": 720 }, "says": "The turn of the crank at which each of them fires, in that order. Without it they fire evenly. A 45 degree V-twin on one pin is [0, 315]." },
+            "strokes": { "type": "integer", "min": 2, "max": 4, "says": "2 or 4. Without it, 4." },
+            "fuel": { "type": "choice", "options": ["petrol", "diesel"], "says": "Without it, petrol." },
+            "idle_rpm": { "type": "number", "required": true, "unit": "rpm", "min": 200, "max": 4000, "says": "How fast it turns with no foot on it." },
+            "redline_rpm": { "type": "number", "required": true, "unit": "rpm", "min": 1000, "max": 20000, "says": "As fast as it may turn." },
+            "cam_deg": { "type": "number", "unit": "degrees", "min": 150, "max": 320, "says": "How long a valve is open: 190 is mild, 280 a racing engine." },
+            "exhaust": { "type": "choice", "options": ["one", "banks", "each"], "says": "How many pipes come out: one, one for a bank or one for a cylinder." },
+            "muffler": { "type": "choice", "options": ["open", "sharp", "mild", "quiet"], "says": "What the exhaust goes through." },
+            "header_m": { "type": "number", "unit": "m", "min": 0.05, "max": 3, "says": "From the valves to where the pipes meet." },
+            "rough": { "type": "number", "min": 0, "max": 1, "says": "How uneven its burning is from one stroke to the next." }
+          }
+        },
+        "revs": { "type": "list", "min": 2, "max": 2, "of": { "type": "number", "unit": "rpm", "min": 200, "max": 20000 }, "says": "Idle and redline, for an engine of the simulator's own in what is not a car. A recipe has them." },
         "gain": { "type": "number", "min": 0, "max": 4, "says": "How loud the engine is." },
         "lowpass_hz": { "type": "number", "unit": "Hz", "min": 100, "max": 22000, "says": "What is cut off above: lower is duller." },
         "cabin_mix": { "type": "number", "min": 0, "max": 1, "says": "How much of it is heard inside." },
-        "hum": { "type": "number", "unit": "Hz", "min": 5, "max": 400, "says": "The note of a boat's engine at idle. Without it a boat is quiet." },
+        "hum": { "type": "number", "unit": "Hz", "min": 5, "max": 400, "says": "The note of a boat's engine at idle, for a boat with no recipe. It is a plain made-up hum." },
         "roar": {
           "type": "object", "says": "A jet's noise.",
           "fields": {
@@ -182,7 +208,7 @@
           }
         },
         "slots": { "type": "clips", "says": "Its own crashes, squeals and guns in place of the usual ones, by the name of the sound." },
-        "horn": { "type": "text", "max": 200, "unused": true, "says": "The clip of its horn. Kept with the vehicle; the game has no horn to sound yet." }
+        "horn": { "type": "text", "max": 200, "says": "The clip of its horn, in place of the usual one for its size." }
       }
     },
 

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sounds: listen and judge</title>
+<style>
+  :root { color-scheme: dark; --bg: #14161a; --line: #2b2f37; --text: #e6e8ec; --dim: #969ca8; --mark: #e0654f; --on: #4f9ce0 }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif }
+  header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); padding: 12px 16px }
+  h1 { font-size: 18px; margin: 0 0 8px }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+  main { padding: 4px 16px 80px; max-width: 1100px }
+  section { padding: 12px 0; border-bottom: 1px solid var(--line) }
+  h2 { font-size: 15px; margin: 0; font-weight: 600 }
+  p { margin: 2px 0 8px; color: var(--dim) }
+  .clips { display: flex; flex-wrap: wrap; gap: 8px }
+  .clip { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden }
+  .clip.bad { border-color: var(--mark) }
+  button, select, input { font: inherit; color: inherit; background: #1d2026; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; min-height: 36px }
+  .clip button { border: 0; border-radius: 0 }
+  .clip button + button { border-left: 1px solid var(--line); color: var(--dim) }
+  .clip.on > button:first-child { background: var(--on); color: #fff }
+  .clip.bad > button:last-child { background: var(--mark); color: #fff }
+  .old { opacity: .75; margin-top: 8px }
+  small { color: var(--dim) }
+  .weak { color: var(--mark) }
+</style>
+<header>
+  <h1>Sounds: listen and judge</h1>
+  <div class="bar">
+    <select id="family" aria-label="Family"><option value="">All families</option></select>
+    <input id="find" type="search" placeholder="Find a slot" aria-label="Find a slot">
+    <label><input id="only" type="checkbox"> only bad ones</label>
+    <label><input id="weak" type="checkbox"> only weak ones</label>
+    <label>Volume <input id="gain" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+    <button id="stop">Stop</button>
+    <button id="copy">Copy list of bad ones</button>
+    <small id="count"></small>
+  </div>
+</header>
+<main id="list"><p>Loading the list.</p></main>
+<script type="module">
+  // Every slot of the bank with every take that was kept. A loop goes round until it is stopped, so that its join
+  // can be heard; a mark stays in this browser. Written by nobody: listen.json comes from pipelines/sounds/bank.py.
+  const KEY = 'piedmont.sounds.bad', $ = (id) => document.getElementById(id)
+  const bad = new Set(JSON.parse(localStorage.getItem(KEY) ?? '[]'))
+  const ext = document.createElement('audio').canPlayType('audio/ogg; codecs="vorbis"') ? '.ogg' : '.mp3'
+  let ctx, out, playing = null, turn = 0
+  const buffers = new Map()
+
+  function stop() {
+    turn++
+    playing?.src.stop()
+    playing?.el.classList.remove('on')
+    playing = null
+  }
+  async function play(file, loop, el) {
+    const again = playing?.el === el
+    stop()
+    if (again) return
+    const mine = turn
+    ctx ??= new AudioContext()
+    out ??= new GainNode(ctx)
+    out.connect(ctx.destination)
+    out.gain.value = Number($('gain').value)
+    el.classList.add('on')
+    try {
+      if (!buffers.has(file)) {
+        const r = await fetch(file.replace(/\.ogg$/, ext))
+        if (!r.ok) throw new Error(r.status)
+        buffers.set(file, await ctx.decodeAudioData(await r.arrayBuffer()))
+      }
+    } catch (e) { el.classList.remove('on'); el.title = `could not be loaded: ${e.message}`; return }
+    // something else was pressed while this one loaded
+    if (mine !== turn) { el.classList.remove('on'); return }
+    const src = new AudioBufferSourceNode(ctx, { buffer: buffers.get(file), loop })
+    src.connect(out)
+    src.start()
+    playing = { src, el }
+    src.onended = () => { if (playing?.src === src) { playing = null; el.classList.remove('on') } }
+  }
+  function mark(file, el) {
+    if (bad.has(file)) bad.delete(file)
+    else bad.add(file)
+    localStorage.setItem(KEY, JSON.stringify([...bad]))
+    el.classList.toggle('bad', bad.has(file))
+    count()
+  }
+  const count = () => { $('count').textContent = `${bad.size} marked bad` }
+
+  function clip(file, label, loop) {
+    const el = document.createElement('div'), a = document.createElement('button'), b = document.createElement('button')
+    el.className = 'clip' + (bad.has(file) ? ' bad' : '')
+    a.textContent = `▶ ${label}`
+    b.textContent = 'bad'
+    a.onclick = () => play(file, loop, el)
+    b.onclick = () => mark(file, el)
+    el.append(a, b)
+    return el
+  }
+  function row(s) {
+    const el = document.createElement('section'), h = document.createElement('h2'), p = document.createElement('p'), c = document.createElement('div')
+    h.textContent = s.slot
+    p.textContent = `${s.say}. ${s.made === 'model' ? 'Made by a model' : s.made === 'simulator' ? 'Recorded from the engine simulator' : 'Recorded'}${s.loop ? ', goes round' : ''}.`
+    c.className = 'clips'
+    for (const k of s.clips) c.append(clip(k.file, `${k.level === undefined ? '' : `level ${k.level + 1} · `}${k.file.split('/')[1].replace(/\.ogg$/, '')} · ${k.s.toFixed(1)} s`, s.loop))
+    if (!s.clips.length) c.textContent = 'Nothing has been kept for it yet.'
+    const n = document.createElement('p')
+    n.textContent = `${s.weak ? 'Weak: ' : ''}${s.note}`
+    n.classList.toggle('weak', s.weak)
+    el.append(h, p, n, c)
+    if (s.old.length) {
+      const o = document.createElement('div')
+      o.className = 'old'
+      o.innerHTML = '<p>The old ones, to compare with. The game does not play these.</p>'
+      const d = document.createElement('div')
+      d.className = 'clips'
+      for (const f of s.old) d.append(clip(f, f.split('/')[2].replace(/\.ogg$/, ''), s.loop))
+      o.append(d)
+      el.append(o)
+    }
+    return el
+  }
+
+  const { slots } = await (await fetch('listen.json')).json()
+  for (const f of new Set(slots.map((s) => s.family))) $('family').append(new Option(f, f))
+  function show() {
+    stop()
+    const f = $('family').value, q = $('find').value.trim().toLowerCase(), only = $('only').checked, weak = $('weak').checked
+    $('list').replaceChildren(...slots.filter((s) => (!f || s.family === f) && (!q || `${s.slot} ${s.say}`.toLowerCase().includes(q))
+      && (!weak || s.weak) && (!only || [...s.clips.map((c) => c.file), ...s.old].some((x) => bad.has(x)))).map(row))
+  }
+  $('family').onchange = $('find').oninput = $('only').onchange = $('weak').onchange = show
+  $('gain').oninput = () => { if (out) out.gain.value = Number($('gain').value) }
+  $('stop').onclick = stop
+  $('copy').onclick = async () => {
+    const text = [...bad].sort().join('\n')
+    try { await navigator.clipboard.writeText(text) } catch { prompt('Copy these', text); return }
+    $('copy').textContent = 'Copied'
+    setTimeout(() => { $('copy').textContent = 'Copy list of bad ones' }, 1500)
+  }
+  count()
+  show()
+</script>
+</html>

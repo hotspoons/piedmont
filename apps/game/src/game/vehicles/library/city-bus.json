@@ -31,7 +31,10 @@
     },
     "handling": { "base": "street" }
   },
-  "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+  "sounds": {
+    "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35,
+    "recipe": {"name": "inline six diesel, 8.9 l", "layout": "inline", "cylinders": 6, "bore_mm": 114, "stroke_mm": 144.5, "compression": 16.6, "firing_order": [1, 5, 3, 6, 2, 4], "fuel": "diesel", "idle_rpm": 600, "redline_rpm": 2400, "muffler": "quiet"}
+  },
   "paints": ["#2f6f8f"],
   "model": {
     "parts": [

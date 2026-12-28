@@ -389,10 +389,10 @@ export function dynamicsForm(host: HTMLElement, getDoc: () => VehicleDoc, opts: 
     const ab = bodyOf(audio)
     const choices = engineChoices()
     ab.append(fields.add('audio.setup', 'Engine', select({
-      label: 'Engine', value: doc.audio.setup,
-      options: choices.some((c) => c.value === doc.audio.setup) ? choices : [{ value: doc.audio.setup, label: `${doc.audio.setup} (not here any more)` }, ...choices],
+      label: 'Engine', value: doc.audio.recipe ? 'recipe' : doc.audio.setup,
+      options: doc.audio.recipe ? [{ value: 'recipe', label: `Its own: ${doc.audio.recipe.name ?? 'by its data sheet'}` }, ...choices] : choices.some((c) => c.value === doc.audio.setup) ? choices : [{ value: doc.audio.setup, label: `${doc.audio.setup} (not here any more)` }, ...choices],
       note: `${choices.length} engines to choose from`,
-      onChange: (v) => { doc.audio.setup = v; stage() },
+      onChange: (v) => { if (v === 'recipe') return; delete doc.audio.recipe; doc.audio.setup = v; stage() },
     }), 'sounds'))
     const status = el('div', 'field-note', '')
     const say = (st: ListenState) => {
@@ -406,7 +406,7 @@ export function dynamicsForm(host: HTMLElement, getDoc: () => VehicleDoc, opts: 
       label: 'Listen', icon: 'play',
       // THE CAR'S REV RANGE, not the script's: the bench must not describe an engine this car does not have
       onClick: () => void bench.listen({
-        setup: doc.audio.setup, gain: doc.audio.gain, lowpass: doc.audio.lowpass_hz,
+        setup: doc.audio.recipe ?? doc.audio.setup, gain: doc.audio.gain, lowpass: doc.audio.lowpass_hz,
         revs: { idle: engine.idle_rpm, redline: engine.redline_rpm },
         throttle: 0.35, seconds: 20, onState: say,
       }),
