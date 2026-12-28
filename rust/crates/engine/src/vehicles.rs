@@ -33,6 +33,8 @@ impl Library {
     }
     pub fn ids(&self) -> impl Iterator<Item = &str> { self.raw.keys().map(String::as_str) }
 
+    /// what the schema says of a movement model
+    pub fn model(&self, name: &str) -> &Value { &self.schema["models"][name] }
     /// a vehicle with everything it is built on filled in: `resolveVehicle`
     pub fn resolve(&self, id: &str) -> Result<Value, String> {
         let raw = self.raw.get(id).ok_or_else(|| format!("there is no vehicle called {id}"))?;

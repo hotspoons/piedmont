@@ -28,6 +28,14 @@ pub extern "C" fn pm_exp(x: f64) -> f64 { jsmath::exp(x) }
 #[no_mangle]
 pub extern "C" fn pm_asin(x: f64) -> f64 { jsmath::asin(x) }
 #[no_mangle]
+pub extern "C" fn pm_acos(x: f64) -> f64 { jsmath::acos(x) }
+#[no_mangle]
+pub extern "C" fn pm_atan(x: f64) -> f64 { jsmath::atan(x) }
+#[no_mangle]
+pub extern "C" fn pm_tan(x: f64) -> f64 { jsmath::tan(x) }
+#[no_mangle]
+pub extern "C" fn pm_tanh(x: f64) -> f64 { jsmath::tanh(x) }
+#[no_mangle]
 pub extern "C" fn pm_pow(x: f64, y: f64) -> f64 { jsmath::pow(x, y) }
 
 // ---- noise

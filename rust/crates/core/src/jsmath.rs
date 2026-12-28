@@ -3,7 +3,7 @@
 //! `sin`, `cos`, `atan2` and `pow` come from the `libm` crate and never from `std`: `std` asks the platform, and
 //! every platform answers a little differently in the last bit. So do browsers. With `libm` a native build and
 //! the wasm agree with each other, which JavaScript in two browsers does not promise.
-pub use libm::{asin, atan2, cos, exp, sin};
+pub use libm::{acos, asin, atan, atan2, cos, exp, sin, tan, tanh};
 
 /// `Math.pow`. Squares and fourth powers, which are most of them, are multiplied out.
 pub fn pow(x: f64, y: f64) -> f64 {
