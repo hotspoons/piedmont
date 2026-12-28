@@ -4,7 +4,7 @@ import { FLIGHTS, FlightSystem, type Shown } from '../src/flights/system'
 import { flightLabel } from '../src/flights/traffic'
 import { kindOf } from '../src/flights/kinds'
 import { Track } from '../src/flights/track'
-import { FlightsDraw, type FlightView } from '../src/visuals/flights'
+import { craftGeometry, FlightsDraw, type FlightView } from '../src/visuals/flights'
 import { PRESETS } from '../src/weather/presets'
 
 const craft = (type: string, category = 'A3') => { const k = kindOf(type, category)!; return { id: 'a', callsign: 'TST12', type, kind: k.kind, sure: k.sure, airline: '', military: false, track: new Track([]) } }
@@ -14,6 +14,10 @@ camera.position.set(0, 500, 0); camera.updateMatrixWorld(true)
 const view = (o: Partial<FlightView> = {}): FlightView => ({ camera, width: 1280, height: 720, night: 0, air: PRESETS.clear, ground: 0, clouds: null, veil: false, contrails: 1, clock: 1, ...o })
 
 describe('what is drawn of an aircraft', () => {
+  it('has no more buffers to a draw than WebGPU takes, which is eight', () => {
+    const buffers = new Set(Object.values(craftGeometry(kindOf('B738', 'A3')!.kind, 4).geo.attributes).map((a) => ('data' in a ? a.data : a)))
+    expect(buffers.size).toBeLessThanOrEqual(8)
+  })
   it('is a shape when near, strokes when far, and nothing behind the eye', () => {
     const d = new FlightsDraw()
     d.update([shown('near', -300)], view())

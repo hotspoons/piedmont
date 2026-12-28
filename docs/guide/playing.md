@@ -174,34 +174,33 @@ Out of the car the same keys mean:
 | | On legs | On wheels | On water | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
 |---|---|---|---|---|---|---|
 | W / S | walk | throttle / brake, then back | throttle or paddle / back | forward / back | more / less throttle | beat faster / slow down |
-| A / D | sidestep in first person, turn in third | steer | steer | turn | bank | bank |
+| A / D | sidestep in first person, turn in third | steer | steer | turn | roll | bank |
 | Mouse (click first) | look | look round | look round | look round | look round | look round |
 | Q / E | turn | | | turn | rudder | rudder |
 | ↑ / ↓ | walk | throttle / brake | as W / S | forward / back | nose down / up | nose down / up |
-| ← / → | as A / D | steer | steer | slide sideways | bank | bank |
+| ← / → | as A / D | steer | steer | slide sideways | roll | bank |
 | R / F | | reset | reset | up / down | nose up / down | climb / dive |
 | Shift | run | full throttle | full throttle, or a faster stroke | faster | afterburner (jet) | faster |
 | Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | stop | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
-| X | | | | | roll or loop (below) | |
 | Left Ctrl | | gun out | | fire (helicopter) | fire | |
 
 and on a gamepad:
 
 | | On legs | On wheels | On water | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
 |---|---|---|---|---|---|---|
-| Left stick | walk | steer | steer | tilt: forward, back, sideways | bank and pitch | bank and pitch |
+| Left stick | walk | steer | steer | tilt: forward, back, sideways | roll and pull (below) | bank and pitch |
 | Right stick | look | look round | look round | look round | look round | look round |
 | LB / RB | guard, or held beside a car what is in it / next weapon | gun: fire / hold out | | turn left / right | rudder | rudder |
 | Triggers | left: map | brake / throttle | brake, then back / throttle, to the floor for all of it | down / up | right: more throttle, to the floor for the afterburner; left: less, then the brake | right: beat faster; left: slow down |
 | A | jump | brake, hop | stop | faster | air brake | air brake, beat upward |
 | X | strike, fire | headlights | headlights (motor boat) | fire (helicopter) | fire | |
 | B | | | | lights | lights | lights |
-| Left stick click | run: on, off | | | | roll or loop (below) | |
+| Left stick click | run: on, off | | | | | |
 
 **The jet.** Hold the right trigger all the way down (Shift on the keyboard) for the afterburner: a long flame, a deeper roar,
 and about 820 mph near the ground against 650 without it. Higher up the air is thinner and it goes faster still, past 1000 mph at 20,000 feet. A lighter pull only opens the
-throttle, which stays where you leave it. The left trigger closes it and is then the brake. With the stick right over it
-banks almost on its edge and pulls hard round; slow down for a tighter turn. In anything fast the view widens and the camera
+throttle, which stays where you leave it. The left trigger closes it and is then the brake. Rolled on its edge with the
+stick right back it turns at 9 g; slow down for a tighter turn. In anything fast the view widens and the camera
 drops back as you accelerate: `SPEED_FOV` and `SPEED_SHAKE` in the tuning panel turn that down, and a system set to reduced motion has none of it.
 
 **Landing and getting out.** Anything with wings that has come to rest on the ground is parked: it stays there with the
@@ -211,14 +210,15 @@ triggers let go, and Y gets you out. Pull the right trigger to go again.
 you walk. Let the stick go and running is over, so you set off again at a walk. The triggers and the shoulder buttons do not run.
 The hawk and the winged person do the same while they are on their feet. On the keyboard you run while you hold Shift.
 
-**Rolls and loops.** The plane and the jet turn right over.
+**Flying the plane and the jet.** The stick is a real one, as in a flight simulator, and nothing levels the wings but you.
 
-- **Roll**, gamepad: hold the left stick hard over to a side and click it in. Keyboard: hold A or D (or ← / →) and tap X.
-- **Loop**, gamepad: pull the left stick right back and click it in. Keyboard: hold R or ↓ and tap X.
+- **Over** (left stick, A / D or ← / →) rolls, for as long as you hold it: a tap is a bank, held it goes round and round. Let go and the bank
+  stays where it is, upside down too. A little stick is a slow roll.
+- **Back** (left stick, R or ↓) pulls. Level, that is a climb; banked, it is the turn; held, it is a loop.
+- **To turn**, roll to a side, let go, and pull. Left alone in a bank the aircraft comes round slowly and its nose sinks.
+- Too slow, the wings let go and the nose drops: let it, open the throttle, and pull out once it has speed again.
 
-Once begun it goes on, round and round, for as long as you hold the stick or the key over; the click or the X need not be held.
-One flick is one whole roll: let go, and it goes on round until the wings are level. Let go of a loop and it comes level the short way round. Too slow for a loop, it holds level and gathers speed first. Without the click the stick
-only banks, however hard you turn, and the plane levels itself as before.
+What flaps its wings banks with the stick and levels itself.
 
 **Three views in the air.** Anything that flies has a third view between the other two: from behind and *locked to the
 aircraft*, like a flight simulator. It banks, rolls and loops with the aircraft, so it is the horizon that tilts. The mouse or the right stick still looks round.

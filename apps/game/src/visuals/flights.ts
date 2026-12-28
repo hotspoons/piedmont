@@ -18,7 +18,7 @@ const LIGHTS_ON = 3050
 const CANDELA = { red: 60, green: 60, white: 60, strobe: 500, beacon: 140, landing: 160_000 }
 const COLOUR: Record<Lamp['sort'], [number, number, number]> = { red: [1, 0.06, 0.04], green: [0.05, 1, 0.35], white: [1, 0.95, 0.85], strobe: [0.9, 0.95, 1], beacon: [1, 0.08, 0.05], landing: [1, 0.95, 0.86] }
 
-interface Pool { kind: Kind; lamps: Lamp[]; nose: number; mesh: THREE.Mesh; geo: THREE.InstancedBufferGeometry; at: THREE.InstancedBufferAttribute; of: THREE.InstancedBufferAttribute[]; n: number }
+interface Pool { kind: Kind; lamps: Lamp[]; nose: number; mesh: THREE.Mesh; geo: THREE.InstancedBufferGeometry; row: THREE.InstancedInterleavedBuffer; at: THREE.InterleavedBufferAttribute; of: THREE.InterleavedBufferAttribute[]; n: number }
 interface Paint { body: THREE.Color; tail: THREE.Color; engine: THREE.Color }
 
 export interface FlightView {
@@ -41,13 +41,20 @@ export interface FlightView {
 
 const instanced = (n: number, size: number) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * size), size); a.setUsage(THREE.DynamicDrawUsage); return a }
 
+const OWN = [['iAt', 4], ['iNose', 3], ['iBack', 3], ['iState', 4], ['iBody', 3], ['iTail', 3], ['iEngine', 3]] as const
+const ROW = OWN.reduce((n, [, size]) => n + size, 0)
+
 /** a kind's geometry with a place for `n` of them */
 export function craftGeometry(k: Kind, n: number): { geo: THREE.InstancedBufferGeometry; lamps: Lamp[]; nose: number } {
   const { shape: s, lamps, nose } = build(k), geo = new THREE.InstancedBufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(s.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(s.nor, 3))
   geo.setAttribute('aHow', new THREE.Float32BufferAttribute(s.how, 2)); geo.setAttribute('aPivot', new THREE.Float32BufferAttribute(s.pivot, 3)); geo.setAttribute('aWin', new THREE.Float32BufferAttribute(s.win, 2))
   geo.setIndex(s.index)
-  for (const [name, size] of [['iAt', 4], ['iNose', 3], ['iBack', 3], ['iState', 4], ['iBody', 3], ['iTail', 3], ['iEngine', 3]] as const) geo.setAttribute(name, instanced(n, size))
+  // one buffer for all that an aircraft has of its own: WebGPU takes eight to a draw, and the shape has five
+  const row = new THREE.InstancedInterleavedBuffer(new Float32Array(n * ROW), ROW)
+  row.setUsage(THREE.DynamicDrawUsage)
+  let at = 0
+  for (const [name, size] of OWN) { geo.setAttribute(name, new THREE.InterleavedBufferAttribute(row, size, at)); at += size }
   geo.instanceCount = 0
   return { geo, lamps, nose }
 }
@@ -99,8 +106,8 @@ export class FlightsDraw {
     if (!p) {
       if (this.made) return null
       this.made = true
-      const { geo, lamps, nose } = craftGeometry(k, MOST_SHAPES), names = ['iNose', 'iBack', 'iState', 'iBody', 'iTail', 'iEngine']
-      p = { kind: k, lamps, nose, geo, mesh: this.add(geo, this.mats.craft, -989, k.id), at: geo.getAttribute('iAt') as THREE.InstancedBufferAttribute, of: names.map((n) => geo.getAttribute(n) as THREE.InstancedBufferAttribute), n: 0 }
+      const { geo, lamps, nose } = craftGeometry(k, MOST_SHAPES), [at, ...of] = OWN.map(([name]) => geo.getAttribute(name) as THREE.InterleavedBufferAttribute)
+      p = { kind: k, lamps, nose, geo, mesh: this.add(geo, this.mats.craft, -989, k.id), row: at.data as THREE.InstancedInterleavedBuffer, at, of, n: 0 }
       this.pools.set(k.id, p)
     }
     return p
@@ -148,7 +155,7 @@ export class FlightsDraw {
     }
     for (const p of this.pools.values()) {
       p.geo.instanceCount = p.n
-      if ((p.mesh.visible = p.n > 0)) { draws++; push(p.at, p.n); for (const a of p.of) push(a, p.n) }
+      if ((p.mesh.visible = p.n > 0)) { draws++; push(p.row, p.n) }
     }
     this.strokeGeo.instanceCount = this.nS; this.lampGeo.instanceCount = this.nL
     for (const a of this.strokes) push(a, this.nS)
@@ -213,7 +220,7 @@ export class FlightsDraw {
 }
 
 /** sends only what was filled */
-function push(a: THREE.InstancedBufferAttribute, n: number): void {
+function push(a: THREE.InstancedBufferAttribute | THREE.InstancedInterleavedBuffer, n: number): void {
   if (!n) return
-  a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true
+  a.clearUpdateRanges(); a.addUpdateRange(0, n * ('stride' in a ? a.stride : a.itemSize)); a.needsUpdate = true
 }

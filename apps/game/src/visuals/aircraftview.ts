@@ -21,7 +21,7 @@ renderer.setClearColor(night ? 0x0a0d14 : 0x9fb4c6); renderer.clear()
 const LINES = ['SWA', 'DAL', 'UAL', 'BAW', 'JBU', 'FDX', 'AFR', 'EZY']
 list.forEach((k, i) => {
   const { geo, nose } = craftGeometry(k, 1), l = liveryOf({ id: String(i), airline: k.sort === 'airliner' || k.sort === 'regional' ? LINES[i % LINES.length] : '', military: k.sort === 'military', kind: k })
-  const set = (n: string, ...v: number[]) => { const a = geo.getAttribute(n); v.forEach((x, j) => { a.array[j] = x }) }, rgb = (h: string) => new THREE.Color(h).toArray()
+  const set = (n: string, ...v: number[]) => { const a = geo.getAttribute(n); v.forEach((x, j) => a.setComponent(0, j, x)) }, rgb = (h: string) => new THREE.Color(h).toArray()
   set('iAt', 0, 0, 0, 1); set('iNose', 1, 0, 0); set('iBack', 0, 1, 0); set('iState', down, down, 0.4, 0); set('iBody', ...rgb(l.body)); set('iTail', ...rgb(l.tail)); set('iEngine', ...rgb(l.engine))
   geo.instanceCount = 1
   const m = new THREE.Mesh(geo, mat), cw = W / cols, ch = H / rows, x = (i % cols) * cw, y = H - (Math.floor(i / cols) + 1) * ch
