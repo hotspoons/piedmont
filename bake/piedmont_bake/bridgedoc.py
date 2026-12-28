@@ -169,6 +169,22 @@ def _tags_of(ts: list[dict]) -> dict:
     return out
 
 
+def _mostly(ways: list[dict]) -> list[dict]:
+    """The tags of the ways a bridge is made of, and of their outlines; what a viaduct is made as, only if most of it is."""
+    m = [float(_cum(w["c"])[-1]) for w in ways]
+    of = [[w["t"], *w["also"]] for w in ways]
+    out = [dict(t) for ts in of for t in ts]
+    for k in ("bridge:structure", "bridge"):
+        long: dict = defaultdict(float)
+        for v, ts in zip(m, of):
+            for u in {t[k] for t in ts if t.get(k)} - {"yes"}:
+                long[u] += v
+        for t in out:
+            if t.get(k) not in (None, "yes") and long[t[k]] < 0.45 * sum(m):
+                t.pop(k)
+    return out
+
+
 def chains(ways: list[dict]) -> list[list[dict]]:
     """Ways that carry one line on, end to end and of one kind, in order; each is {'c': coords, 'kind': …, 't': tags}."""
     ends = defaultdict(list)
@@ -302,7 +318,7 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
                 continue
             mine = [q[2] for q in spans.get(i, []) if q[1] > a and q[0] < b]
             out.append({"id": f"{r.id}@{a:.0f}", "on": "road", "road": r.id, "_r": r, "s": [round(a, 1), round(b, 1)], "class": r.highway,
-                        "tags": _tags_of([w["t"] for w in mine] + [t for w in mine for t in w["also"]]), "_measured": any(k[0] < b and k[1] > a for k in known)})
+                        "tags": _tags_of(_mostly(mine)), "_measured": any(k[0] < b and k[1] > a for k in known)})
 
     # --- walks along them, and the bridges that are nobody's road -------------------------------------
     btree = STRtree([LineString(_at(q["_r"].cum, q["_r"].c[:, :2], np.linspace(*q["s"], max(2, int((q["s"][1] - q["s"][0]) / 6))))) for q in out]) if out else None
@@ -362,7 +378,7 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
         if z is None:
             continue
         out.append({"id": f"{run[0]['id']}", "on": "rail" if kind == "rail" else "path", "road": None, "class": t.get("railway") if kind == "rail" else t.get("highway"), "s": [0, round(float(cum[-1]), 1)],
-                    "width": round(float(min(30.0, wide)), 1), "tags": _tags_of([w["t"] for w in run] + [x for w in run for x in w["also"]]), "_line": np.column_stack([en, z]), "_s": s})
+                    "width": round(float(min(30.0, wide)), 1), "tags": _tags_of(_mostly(run)), "_line": np.column_stack([en, z]), "_s": s})
 
     # --- how high, and over what ----------------------------------------------------------------------
     rail_tree, path_tree, wet_tree = (STRtree([q[0] for q in many]) for many in (rails, paths, water))

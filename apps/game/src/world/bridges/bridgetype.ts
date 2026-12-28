@@ -105,13 +105,13 @@ export function designBridge(f: BridgeFacts, say: BridgeSay | null = null): Brid
   if (type === 'truss' && f.length <= 70) span = f.length
   // tall piers are dear: fewer of them, and further apart
   if (type === 'beam' || type === 'steel' || type === 'box') span = Math.max(span, Math.min(most, 1.5 * f.high + 8))
-  if (type === 'arch') span = Math.min(most, Math.max(14, Math.min(usual, 4.5 * f.high)))
+  if (type === 'arch') span = Math.min(most, Math.max(14, Math.min(Math.max(usual, 1.3 * f.high), 4.5 * f.high)))
   // the longest thing in the way sets it, as far as the kind goes
   if (f.need + 5 > span) span = Math.min(most, f.need + 5)
   if (say?.span_m && say.span_m > 0) span = Math.min(1600, Math.max(4, say.span_m))
   const rail = said(say?.rail, BRIDGE_RAILS) ?? (
     f.on === 'rail' ? 'railing' : f.on === 'path' ? 'railing' : type === 'timber' || type === 'culvert' && !BIG.test(f.highway ?? '') ? 'guard' : type === 'arch' || old ? 'balustrade' : 'barrier')
-  const pier = said(say?.pier, BRIDGE_PIERS) ?? (type === 'arch' || type === 'haunched' && f.width < 16 || f.on === 'rail' ? 'wall' : type === 'box' || f.width < 9 ? 'single' : 'columns')
+  const pier = said(say?.pier, BRIDGE_PIERS) ?? (type === 'arch' || type === 'haunched' || f.on === 'rail' ? 'wall' : type === 'box' || f.width < 9 ? 'single' : 'columns')
   const colour = said(say?.colour, BRIDGE_COLOURS) ?? (
     type === 'timber' ? 'wood' : type === 'arch' ? 'stone' : type === 'steel' ? (f.on === 'rail' ? 'rust' : f.on === 'path' ? 'rust' : f.length > 200 ? 'green' : 'grey') : type === 'truss' ? (f.on === 'path' ? 'rust' : 'green') : type === 'cable' || type === 'suspension' ? 'white' : 'concrete')
   return { type, span, rail, pier, colour, why }

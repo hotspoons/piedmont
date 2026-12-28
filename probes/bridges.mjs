@@ -3,7 +3,8 @@
 //   node probes/bridges.mjs <address of the build>/index.html <site> <views.json> <out dir>
 //
 // `views.json`: [{ "name", "eye": [x, y, z], "at": [x, y, z], "wait": 40 }], in site metres (x east, y north, z up);
-// a z written as "+2" is that far over the ground; `bare` takes the trees and the grass away. Prints, for each, what is built, and what it costs. DATA=<dir> serves <dir>/<site>/<file> in place of the site's own file of that name (a staged
+// a z written as "+2" is that far over the ground; `bare` takes the trees
+// and the grass away, and `say` is what a person would say of single bridges (structures.json, `bridge_type`). Prints, for each, what is built, and what it costs. DATA=<dir> serves <dir>/<site>/<file> in place of the site's own file of that name (a staged
 // bridges.json, a structures.json); DIST=<dir> serves another build at the same address; CHROME names the browser; COUNT=3 counts,
 // with the bridges and without.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -35,6 +36,7 @@ for (const v of views) {
     if (P.fly) P.fly.enabled = false
     const to = ([x, y, z]) => [x, typeof z === 'string' ? (P.site.heightAt(x, y) ?? 0) + Number(z) : z, -y]
     window.holdView = () => { P.camera.position.set(...to(v.eye)); P.orbit.target.set(...to(v.at)); P.orbit.update() }
+    if (v.say) P.site.bridges?.tell({ items: v.say.map((q, i) => ({ id: `bt-${i}`, name: '', kind: 'bridge_type', ...q })) })
     window.holdView()
     for (const k of ['trees', 'grass']) if (P.site.layers[k]) P.site.layers[k].visible = !v.bare
     const own = P.renderer.domElement

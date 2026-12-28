@@ -46,7 +46,7 @@ export function cutsOf(deck: Deck, plan: BridgePlan, step: number): Row[] {
   for (let i = 1, last = 0; i < all.length; i++) {
     if (i === all.length - 1) { out.push(all[i]); break }
     const far = i + 1, span = all[far].s - all[last].s
-    let keep = span > 60 || all[i].ol !== all[last].ol || all[i].or !== all[last].or || all[i].ol !== all[far].ol || all[i].or !== all[far].or
+    let keep = span > 60 || all[i].ol !== all[last].ol || all[i].or !== all[last].or || all[i].il !== all[last].il || all[i].ir !== all[last].ir || all[i].ol !== all[far].ol || all[i].or !== all[far].or
     for (let j = last + 1; j <= i && !keep; j++) {
       const t = (all[j].s - all[last].s) / span
       keep = v[j].some((n, k) => Math.abs(n - (v[last][k] + (v[far][k] - v[last][k]) * t)) > (k < 4 ? 0.015 : 0.04))
@@ -85,6 +85,7 @@ export function buildBridge(deck: Deck, plan: BridgePlan, site: Site, opts: { st
       out.solid.strip(top(a), top(b), k)
     }
     for (const side of [1, -1] as Side[]) {
+      if (side > 0 ? a.ir && b.ir : a.il && b.il) continue
       const lip = (q: Row): [number, number][] => {
         const e = edge(q, side), p = pave(q, side), w = walk(q, side), base = path || railway ? 0 : TOP, foot = p + side * 0.3
         return w > 0 ? [[p - side * 0.35, base], [foot, base], [foot, KERB], [e, KERB]] : [[p - side * (path || railway ? 0 : 0.35), base], [e, base]]
@@ -231,7 +232,8 @@ export function buildBridge(deck: Deck, plan: BridgePlan, site: Site, opts: { st
   /** the section of a parapet, from its foot on the road's side over the top to the outside of the deck */
   const wall: ((q: Row, side: Side) => [number, number][]) | null = rail === 'barrier' ? (q, side) => { const e = edge(q, side), h = walk(q, side) > 0 ? 1.1 : 0.92; return [[e - side * PARAPET_M, foot(q, side)], [e - side * 0.41, 0.1], [e - side * 0.27, 0.32], [e - side * 0.2, h], [e, h], [e, -0.02]] }
     : rail === 'balustrade' ? (q, side) => { const e = edge(q, side); return [[e - side * 0.36, foot(q, side)], [e - side * 0.36, 0.85], [e - side * 0.45, 0.87], [e - side * 0.45, 1.05], [e + side * 0.06, 1.05], [e + side * 0.06, 0.87], [e, 0.85], [e, -0.02]] } : null
-  const solidH = rail === 'guard' ? 0.8 : rail === 'none' ? 0 : FENCE
+  // what stops a car stands upright on the road's side: a face that leans, as a barrier's does, is a ramp at speed
+  const solidH = rail === 'none' ? 0 : FENCE
   for (const side of [1, -1] as Side[]) {
     let on = false
     each((a, b) => {
@@ -242,7 +244,7 @@ export function buildBridge(deck: Deck, plan: BridgePlan, site: Site, opts: { st
       on = shut
       if (!shut) return
       if (wall) sweep(out.stone, a, b, side, (q) => wall(q, side), light)
-      if (solidH) sweep(out.solid, a, b, side, (q) => { const e = edge(q, side); return [[e - side * PARAPET_M, foot(q, side)], [e - side * 0.25, solidH], [e, solidH], [e, -0.4]] }, light)
+      if (solidH) sweep(out.solid, a, b, side, (q) => { const e = edge(q, side); return [[e - side * PARAPET_M, foot(q, side)], [e - side * PARAPET_M, solidH], [e, solidH], [e, -0.4]] }, light)
       const line = (to: Shape, y: number, w: number, h: number, k: RGB, inset = 0.12) => to.bar(P(a, edge(a, side) - side * inset, y), P(b, edge(b, side) - side * inset, y), w, h, k)
       if (rail === 'railing') {
         const k: RGB = design.colour === 'concrete' || design.colour === 'stone' ? ZINC : paint

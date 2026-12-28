@@ -27,6 +27,9 @@ export interface Row {
   /** another road's paving goes on there at the same height: no parapet */
   ol: boolean
   or: boolean
+  /** the other road's paving lies over the edge of this one's, too: no shoulder either */
+  il?: boolean
+  ir?: boolean
   /** a bigger road lies over the middle of it: it holds this one up */
   held: boolean
 }
@@ -90,6 +93,8 @@ export const SUNK = 4
 export const HEADROOM = 4.5
 /** a pier's face to the edge of the paving below */
 const SETBACK = 1.1
+/** and if there is room for it: a sidewalk goes between */
+const ROOMY = 3
 const LOW = 1.6
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -108,14 +113,14 @@ function columnsOf(kind: PierPlan['kind'], a: number, b: number, half: number): 
   return Array.from({ length: n }, (_, k) => mid - reach + (2 * reach * k) / (n - 1))
 }
 
-function pierAt(deck: Deck, site: Site, s: number, kind: PierPlan['kind'], skew: number, depth: number): PierPlan | null {
+function pierAt(deck: Deck, site: Site, s: number, kind: PierPlan['kind'], skew: number, depth: number, setback = SETBACK): PierPlan | null {
   const q = deck.row(s)
   if (q.held) return null
   const { type } = deck.design, a = q.l + 0.5, b = q.r - 0.5, w = b - a, under = Math.min(q.yl, q.yr) - depth
   const e0 = site.earth(q.x, q.z), high = under - e0
   if (high < LOW) return null
   const path = deck.facts.on === 'path', timber = type === 'timber'
-  const half = timber ? 0.16 : path ? 0.35 : kind === 'wall' ? w / 2 - (type === 'arch' ? 0 : 0.3) : kind === 'single' ? clamp(w * 0.17, 0.7, 2.6) : clamp(0.45 + high * 0.018, 0.5, 1.1)
+  const half = timber ? 0.16 : path ? 0.35 : kind === 'wall' ? (type === 'haunched' ? w * 0.33 : w / 2 - (type === 'arch' ? 0 : 0.3)) : kind === 'single' ? clamp(w * 0.17, 0.7, 2.6) : clamp(0.45 + high * 0.018, 0.5, 1.1)
   const thick = timber ? 0.16 : path ? 0.35 : type === 'arch' ? clamp(deck.design.span * 0.045, 0.7, 2.2) : kind === 'columns' ? half : clamp(0.55 + high * 0.02, 0.6, 1.6)
   const cols: Column[] = []
   const stands = (u: number, reach: number): boolean => {
@@ -131,7 +136,7 @@ function pierAt(deck: Deck, site: Site, s: number, kind: PierPlan['kind'], skew:
       let ok = false
       for (let d = 0; d <= 16 && !ok; d += 1) {
         const u = side < 0 ? a - 0.6 - d : b + 0.6 + d
-        ok = stands(u, half + SETBACK)
+        ok = stands(u, half + setback)
         if (ok) { if (side < 0) from = u - half; else to = u + half }
       }
       if (!ok) return null
@@ -139,12 +144,12 @@ function pierAt(deck: Deck, site: Site, s: number, kind: PierPlan['kind'], skew:
     return to - from > 46 ? null : { s, kind, skew, thick: Math.max(thick, 0.9), half: Math.max(half, 0.75), cols, from, to }
   }
   if (kind === 'wall') {
-    const n = Math.max(2, Math.ceil(w / 3))
-    for (let k = 0; k <= n; k++) if (!stands(a + (w * k) / n, thick + SETBACK)) return null
+    const n = Math.max(2, Math.ceil(half / 1.5)), mid = (a + b) / 2
+    for (let k = 0; k <= n; k++) if (!stands(mid + half * ((2 * k) / n - 1), thick + setback)) return null
     const foot = Math.min(...cols.map((c) => c.foot))
-    return { s, kind, skew, thick, half, cols: [{ across: (a + b) / 2, foot }], from: a, to: b }
+    return { s, kind, skew, thick, half, cols: [{ across: mid, foot }], from: type === 'haunched' ? mid - half : a, to: type === 'haunched' ? mid + half : b }
   }
-  for (const u of columnsOf(kind, a, b, half)) if (!stands(u, half + SETBACK)) return null
+  for (const u of columnsOf(kind, a, b, half)) if (!stands(u, half + setback)) return null
   return { s, kind, skew, thick, half, cols, from: a, to: b }
 }
 
@@ -165,10 +170,10 @@ export function placePier(deck: Deck, site: Site, s: number, reach: number, dept
   }
   const arch = deck.design.type === 'arch'
   const tries: [PierPlan['kind'], number][] = arch ? [['wall', 1]] : want === 'columns' ? [['columns', 0.55], ['single', 1], ['straddle', 1]] : [[want, 0.6], ['columns', 0.6], ['single', 1], ['straddle', 1]]
-  for (const [kind, part] of tries) if (reach > 0 || kind !== 'straddle') for (let d = 0; d <= reach * part; d += 1) for (const sign of d ? [-1, 1] : [1]) for (const turn of turns) {
+  for (const back of [ROOMY, SETBACK]) for (const [kind, part] of tries) if ((reach > 0 || back === SETBACK) && (back === SETBACK || kind !== 'straddle')) if (reach > 0 || kind !== 'straddle') for (let d = 0; d <= reach * part * (back === ROOMY ? 0.6 : 1); d += 1) for (const sign of d ? [-1, 1] : [1]) for (const turn of turns) {
     const here = s + sign * d
     if (!gap(here) || deck.shut?.(here)) continue
-    const p = pierAt(deck, site, here, kind, turn, depth)
+    const p = pierAt(deck, site, here, kind, turn, depth, back)
     if (p) return p
   }
   return null

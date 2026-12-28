@@ -3057,7 +3057,7 @@ if (uLodOn > 0.5) {
         }
         {
           const seg = segAt((s0 + s1) / 2) as { osm_id?: number; tags?: { highway?: string; name?: string; ref?: string } } | undefined
-          await lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], name: seg?.tags?.name ?? null, ref: seg?.tags?.ref ?? null, twoWay: twoWayAt((s0 + s1) / 2), signals: [], junctions: [] }, s0, s1, budget, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
+          await lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], name: seg?.tags?.name ?? null, ref: seg?.tags?.ref ?? null, twoWay: twoWayAt((s0 + s1) / 2), signals: [], junctions: [] }, s0, s1, budget, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }, 0)
         }
       } })
     }
@@ -3087,7 +3087,6 @@ if (uLodOn > 0.5) {
      * bridge: what carries it, what holds it up, and what keeps a car on it. Asked road by road, because a
      * stretch is only built once the roads under it and beside it are here.
      */
-    const whoOfRoad = new Map<string, number>()
     const upAt = (who: number, s: number): boolean => { const l = stationsByWho[who]; if (!l?.length) return false; let k = Math.min(l.length - 1, Math.max(0, Math.round((s / Math.max(1, l[l.length - 1].s)) * (l.length - 1)))); while (k > 0 && l[k].s > s + 2.5) k--; return !!l[k].elev }
     const madeBridges = bridges = createBridges({
       road: (who) => {
@@ -3105,7 +3104,6 @@ if (uLodOn > 0.5) {
         for (const q of spineBridges) { let a = NaN, b = NaN; for (let s = 0; s <= sib.len; s += 8) { const ss = sib.spineS(s); if (ss >= q.s_start && ss <= q.s_end) { if (Number.isNaN(a)) a = s; b = s } } if (b > a) known.push([a, b]) }
         return { id: `sibling${who}`, len: c.len, step: 6, highway: hw, at, half: () => pavedWidth(2) / 2, off: () => 0, up, known }
       },
-      whoOf: (id) => whoOfRoad.get(id),
       earth: (x, z) => bareAt(x, -z),
       levels: levelsNear,
       lies: (who) => { const d = drapeFor(who); return d && ((x, z, own) => (d.busy(x, z, 1) ? d.at(x, z, own).y : own)) },

@@ -98,3 +98,10 @@ def test_ways_are_chained_only_where_nothing_forks():
     w = lambda *c: {"c": np.array(c, float), "kind": "path", "t": {}}  # noqa: E731
     assert [len(r) for r in bridgedoc.chains([w((0, 0), (5, 0)), w((9, 0), (5, 0)), w((20, 0), (30, 0))])] == [2, 1]
     assert sorted(len(r) for r in bridgedoc.chains([w((0, 0), (5, 0)), w((5, 0), (9, 0)), w((5, 0), (5, 9))])) == [1, 1, 1]
+
+
+def test_a_viaduct_is_an_arch_only_if_most_of_it_is():
+    w = lambda m, **t: {"c": np.array([[0.0, 0.0], [m, 0.0]]), "t": t, "also": []}  # noqa: E731
+    short = [w(20, bridge="yes", **{"bridge:structure": "arch"}), w(200, bridge="viaduct")]
+    assert bridgedoc._tags_of(bridgedoc._mostly(short)) == {"bridge": "viaduct"}
+    assert bridgedoc._tags_of(bridgedoc._mostly([short[0], w(15, bridge="yes")]))["structure"] == "arch"

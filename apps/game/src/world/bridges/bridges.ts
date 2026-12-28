@@ -84,7 +84,6 @@ export interface BridgeRoad {
 export interface Level { who: number; y: number; d: number; half: number; dx: number; dz: number }
 export interface BridgeWorld {
   road: (who: number) => BridgeRoad | null
-  whoOf: (id: string) => number | undefined
   /** the bare earth, world axes */
   earth: (x: number, z: number) => number
   /** every carriageway within `r` of a point, each at its nearest, those lower than `below` if that is given */
@@ -104,7 +103,7 @@ interface Live extends BuiltBridge { group: THREE.Group; near: THREE.Object3D[];
 const PARAPET_GAP = 0.35
 const NEAR_M = 240
 /** two decks this near in height are one surface */
-const SAME = 1.3
+const SAME = 1.5
 
 /** one for all of it, steel too: painted steel out of doors is hardly smoother than concrete, and it halves the draw calls */
 const bridgeMat = () => upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }), 'stone')
@@ -163,6 +162,17 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
       }
       i = j + 1
     }
+    // an abutment that would stand in a road below goes on until it is past it, or is not one
+    for (const q of out) for (const end of [0, 1] as const) {
+      const row = rowsOf(who, road, q.rec), dir = end ? 1 : -1
+      const clear = (s: number) => { const r = row(s); return [r.l, (r.l + r.r) / 2, r.r].every((u) => [-1.4, 0].every((b) => world.levels(r.x + r.rx * u - r.rz * b * dir, r.z + r.rz * u + r.rx * b * dir, 0.6, Math.min(r.yl, r.yr) - 2.5).length === 0)) }
+      const s0 = end ? q.s1 : q.s0
+      if (clear(s0)) continue
+      if (s0 <= 0 || s0 >= road.len) { q.ends[end] = end ? 'joint' : 'deck'; continue }
+      let d = 1
+      while (d < 20 && !clear(Math.min(road.len, Math.max(0, s0 + dir * d)))) d++
+      if (d < 20) { if (end) q.s1 = Math.min(road.len, s0 + d); else q.s0 = Math.max(0, s0 - d) } else q.ends[end] = 'joint'
+    }
     // not what lies inside a bigger road's deck, which holds it up
     const cut: Stretch[] = []
     for (const q of out) {
@@ -174,7 +184,7 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
         if (!gone && from === null) from = s
         if (gone && from !== null) {
           const to = k > m ? q.s1 : s
-          if (to - from > 3) cut.push({ s0: from, s1: to, rec: q.rec, ends: [from > q.s0 + 0.1 ? 'joint' : endOf(who, road, q.s0, 0), to < q.s1 - 0.1 ? 'joint' : endOf(who, road, q.s1, 1)] })
+          if (to - from > 3) cut.push({ s0: from, s1: to, rec: q.rec, ends: [from > q.s0 + 0.1 || q.ends[0] === 'joint' ? 'joint' : q.ends[0] === 'deck' ? 'deck' : endOf(who, road, q.s0, 0), to < q.s1 - 0.1 || q.ends[1] === 'joint' ? 'joint' : endOf(who, road, q.s1, 1)] })
           from = null
         }
       }
@@ -218,6 +228,8 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
       const over = (u: number, y: number, reach: number, big: boolean) => world.levels(q.x + q.rx * u, q.z + q.rz * u, reach, Infinity).some((v) => v.who !== who && v.d < reach && Math.abs(v.y - y) < SAME && (!big || world.outranks(v.who, who)))
       q.ol = over(q.l + 0.15, q.yl, 0.3, false)
       q.or = over(q.r - 0.15, q.yr, 0.3, false)
+      q.il = q.ol && over(q.pl, q.yl, 0, false)
+      q.ir = q.or && over(q.pr, q.yr, 0, false)
       q.held = over((q.pl + q.pr) / 2, (q.yl + q.yr) / 2, 0, true)
       rows.set(s, q)
       return q
@@ -399,6 +411,8 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
     /** `bridges.json` was there */
     known: !!records,
     recordsOf: (road: string): readonly BridgeRecord[] => byRoad.get(road) ?? [],
+    /** for probes: the cut across a road at `s` */
+    rowOf: (who: number, s: number): Row | null => { const road = world.road(who); return road && rowsOf(who, road, byRoad.get(road.id)?.find((r) => s >= r.s[0] && s <= r.s[1]) ?? null)(s) },
     stretchesOf, buildRoad, buildLoose, forgetRoad, deckAt: (x: number, y: number) => deckAt(x, y) ?? walkAt(x, y), touches,
     /** once a frame: what is near enough to be seen, and to be seen closely */
     follow(x: number, z: number): void {
