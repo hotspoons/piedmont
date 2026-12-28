@@ -1,7 +1,7 @@
 # The engine in Rust
 
 One game, native and in a page: the core loop, physics, walking, driving, riding, flying and boats, a real baked map and its traffic, drawn through Vulkan or the browser's WebGPU by the same code. The native one takes WebAssembly modules, and runs games written in TypeScript for the web engine.
-It is a third stage: the looks have come as far as buildings. [What is not there](#what-is-not-there) is a long list. The web build needs none of it, and it does not change the web game.
+It is a third stage. [What is not there](#what-is-not-there) is a long list. The web build needs none of it, and it does not change the web game.
 
 Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGINE.md). To change the engine from outside: [MODULES.md](MODULES.md).
 
@@ -10,7 +10,7 @@ Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGI
 | `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads |
 | `crates/web`, `web` | **the page**: engine and renderer in one wasm, and a small script with the canvas, the keys and `fetch` |
 | `crates/render` | the renderer: a device, something to draw on and plain data in. No window, files, threads or clock |
-| `crates/view` | what the world looks like as that data: light, ground, streets, houses, figures, a plain HUD |
+| `crates/view` | what the world looks like as that data: light, ground, streets, bridges, houses, trees, grass, water, clouds, power lines, people and cars, the ground out to the horizon, a plain HUD |
 | `crates/os` | files on threads and a clock, for the native game. The engine only says which bytes it wants (`engine/src/files.rs`) |
 | `crates/engine` | the game without a window or a card: loop, registry of subsystems, Rapier, car, everything else one moves in or on, map, water, traffic, camera |
 | `crates/host` | WebAssembly modules (wasmtime) and TypeScript games (V8, QuickJS) |
@@ -101,15 +101,19 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 - **A known fault: the jet ski.** Driven blind on that map it is 2.8 m from the web game's after 12 seconds and 179 m after 24. The motorboat is 1.0 m off after 24. On the test ground both are the same bits. The cause is not found; the bank is where to look.
 - **What differs there.** The web game lays a drive to every house that has none on the map; here a tyre finds grass. Trees, signs and fences are not solid here. The houses are walls of a mesh here and boxes in the web game, so a crash differs.
 - **The picture is close where it is done**: sky, sunlight and the film curve, ground with its photograph and materials, streets with paint and kerbs, the sun's shadows, buildings. The same noise, the same wear and the same houses, by tests against the TypeScript's own numbers. It was compared with the web game by eye, from three places in one summer afternoon.
-- **What is not done**: trees, grass, water, clouds, weather, bounced light, bloom, reflections, lamps at night, detailed cars and people. Stars are a stand-in. The ground throws no shadow.
+- **Trees, grass, water, clouds, rain and snow, people, animals and cars** are drawn after the web game's recipes, and were compared with it by eye.
+- **The ground goes on to the horizon** where a map has `layers.outer`: 400 km of coarser tiles, joined with the map's own coarse ones. Each is drawn by quarters, so no place is drawn twice (`engine/src/outer.rs`).
+- **Bridges** come from `bridges.json` and a road's own raised stretches. They are solid, and traffic goes over and under. Roads meet by the rule in the manifest, `pyramid.meet` (`engine/src/meet.rs`); a road that is in another square kilometre's file is not met.
+- **What is not done**: bounced light, bloom, lamps at night, lightning. The ground throws no shadow. Rain falls through roofs. There is one kind of bridge, and none has rails. Streams that were measured lie where the older maps have them. Trees and poles are not solid.
 - **Of buildings** these are left out: small shops in a row under one walk, shop signs, fire escapes, ridge vents, photographed walls, courtyards. A drive of pavers or gravel is drawn as concrete.
 
 ## The page
 
-`#<map>` says which map, `?at=<east>,<north>` where, `?vehicle=`, `?handling=`, `?traffic=` and `?seed=` what else, `?scale=1` one dot of picture for one of the page, `?memory=` and `?card=` the MB it may take, `?program=lamplighters` a TypeScript game. Maps are asked for at `/sites/<map>/web/`.
+`#<map>` says which map, `?at=<east>,<north>` where, `?vehicle=`, `?handling=`, `?traffic=` and `?seed=` what else, `?scale=1` one dot of picture for one of the page, `?memory=` and `?card=` the MB it may take, `?weather=rain` and the like the weather, `?making=<ms>` how long a picture may be held up to make things, `?program=lamplighters` a TypeScript game. Maps are asked for at `/sites/<map>/web/`.
 The corner shows pictures a second, what the page's thread took, what the card took by its own clock, and the memory of each. For numbers, in the console: `await piedmont.measure(10)`, or `measure(60, 22)` to have the car keep to its lane at 22 m/s meanwhile.
 
-Everything is on one thread, and ground and houses are made 3 ms at a time. The device has WebGPU's default limits, natively too.
+Everything is on one thread, and ground and houses are made 3 ms at a time, 5 while much is missing. It begins to play when all within 700 m is there; `began` and `opened` in `piedmont.state()` say in ms when what was ready, `worst` what took longest.
+Photographs are ETC1S in KTX2. They are read here (`core/src/ktx2.rs`) and go to the card as ETC2 or BC1 blocks, or as dots where it has neither. The device has WebGPU's default limits, natively too.
 A TypeScript game runs in the page's own engine, unchanged; `build-web.sh` takes its types off. Nothing but the browser stops one that never returns. If it sends the player to ground that is not there yet, the page cannot wait for it as the native game does. Modules and sound are not in the page yet.
 
 ## What is not there
@@ -117,7 +121,7 @@ A TypeScript game runs in the page's own engine, unchanged; `build-web.sh` takes
 | | |
 |---|---|
 | Vehicles | movement models that a program brings itself; weapons on vehicles; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
-| World | no trees, props, waves, bridges' decks, weather, time of day, sound. Water is there and is not drawn |
+| World | no props (benches, signs, fences), no sound |
 | TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
 | A game's vehicle | its file and its hooks work |
 | Player | no saves, menu, settings, force feedback, VR, free camera; nobody is put out of a car that is taken |
@@ -135,7 +139,7 @@ python3 tools/macos/app.py --sign    # with one, and notarized: APPLE_DEVELOPER_
 No Mac and nothing of Apple's SDK is needed. zig compiles what is C, Rust's own linker links, and `tools/macos/stubs.txt` names the functions taken from each framework. The script checks what can be checked here: processor, macOS version, that every library wanted is macOS's own,
 that each function wanted is said to be in a library that has it, that no directory of the builder's is named in the program, the signature's flags, and that each file comes out of the disk image as it went in.
 
-**One map is in the app**: crofton-md, trimmed by `tools/pack-map.py` to what the engine reads (40 MB of 200). `--map <directory>` takes another, `--map ""` none. The data is read from `data/sites`, or from wherever `--map` says.
+**One map is in the app**: crofton-md, trimmed by `tools/pack-map.py` to what the engine reads, with what can be seen from it of the ground round it (106 MB). `--map <directory>` takes another, `--map ""` none. The data is read from `data/sites`, or from wherever `--map` says.
 
 Other maps are looked for in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else crofton-md. If that map cannot be had there and the app has it, the app's is used.
 From a terminal: `open Piedmont.app --args --data <folder or address>`. What it fetches is kept in `~/Library/Caches/Piedmont`.
@@ -158,12 +162,14 @@ Looked at on one machine: Linux on Arm, with no graphics card, no pad and no oth
 | macOS, Arm | yes | **yes**, on Linux: an app, a zip and a disk image | no: there was no Mac |
 | Android, iOS, consoles, macOS on Intel | not tried | no | no |
 
-"Rust checks" is `cargo check`: the types fit. It does not link, and it says nothing of whether a window opens. **No real graphics card has drawn this yet**, so nobody knows its frame rate.
+"Rust checks" is `cargo check`: the types fit. It does not link, and it says nothing of whether a window opens. The page was measured on a real card; the native game was not yet.
 
 ## Speed
 
 Linux on Arm (Neoverse V2), other work on the machine. The simulation of one picture's worth, two steps with 160 cars of traffic on a real map: 0.14 ms in the middle, about 0.2 at 95 % and 1.4 at 99 %, when ground is made.
 A module's call takes under 1 µs. A TypeScript game's frame took 0.2 ms.
+
+On that machine the native game has all of crofton-md within 5 km, and the horizon, ready 2.3 s after it is started, with six threads.
 
 A software driver took about 0.9 to 1.1 s to draw 1.8 to 2.5 million triangles at 1280 by 720. That says nothing about a card.
 

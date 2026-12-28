@@ -110,6 +110,11 @@ Roads, buildings, water, names   (c) OpenStreetMap contributors, under the Open 
 Ground, tree heights             U.S. Geological Survey, 3D Elevation Program
 Tree heights without lidar       Meta and World Resources Institute, global canopy height, CC BY 4.0
 Aerial photographs               U.S. Department of Agriculture, National Agriculture Imagery Program
+The ground round the map         Photographs: ESA WorldCover Sentinel-2 composite 2021 and WorldCover 2021, CC BY 4.0,
+                                 https://esa-worldcover.org/ (contains modified Copernicus Sentinel data), and NAIP as above
+                                 Heights: 3DEP as above, and Copernicus DEM GLO-90/GLO-30, produced using Copernicus
+                                 WorldDEM (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018,
+                                 provided under COPERNICUS by the European Union and ESA; all rights reserved
 """
 
 
