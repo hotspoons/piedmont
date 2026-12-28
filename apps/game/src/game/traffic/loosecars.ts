@@ -24,7 +24,7 @@ import type { TrafficCrashEvent, TrafficHitEvent } from './trafficlayer'
 
 type V3 = { x: number; y: number; z: number }
 /** something heavy on the move, in the world frame; `r` is half its width */
-export interface Mover { x: number; y: number; z: number; vx: number; vz: number; r: number }
+export interface Mover { x: number; y: number; z: number; vx: number; vz: number; r: number; /** from its middle to its nose, m */ long?: number; /** kg, where it is not the solver that moves it: what it runs into has to be told */ carried?: number }
 
 const MASS = 1500
 /** seconds ahead a mover is looked for, and how long one that was missed stays armed */

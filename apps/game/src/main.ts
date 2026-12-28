@@ -50,6 +50,7 @@ import { Person } from './game/modes/figures'
 import { ModePlayer } from './game/modes/player'
 import { STILL, modeState, type ModeState } from './game/modes/motion'
 import { type ModeEvent, ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
+import { StoodCars } from './game/vehicle/stoodcars'
 import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, overSide, type Box, type Ride, type RideSource } from './game/modes/rides'
 import { LampRig } from './game/vehicle/lamprig'
 import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/traffic/streetcar'
@@ -931,7 +932,7 @@ const field: Field = {
   },
   knock: (at, way, force, harm) => {
     const p = { x: at.x, y: at.z, z: -at.y }, d = { x: way.x, y: way.z, z: -way.y }
-    if (looseCars()?.shoot(p, d, force * 260, 0.35, harm) || traffic?.shoot(p, d, force * 260, 0.35, harm)) return
+    if (looseCars()?.shoot(p, d, force * 260, 0.35, harm) || traffic?.shoot(p, d, force * 260, 0.35, harm) || stood.shoot(p, d, force * 260, harm) || left.shoot(p, d, force * 260)) return
     physics?.explode(p, { radius: 0.8, impulse: 0.4 + force * 0.1, breakAt: 1 })
   },
   bang: (at, radius, force, harm) => { blastThings({ x: at.x, y: at.z, z: -at.y }, { radius, impulse: force, damage: harm }) },
@@ -2562,8 +2563,17 @@ function looseCars(): LooseCars | null {
   if (loose) { scene.add(loose.group); loose.onHit(tellHit); loose.onCrash(hearCrash) }
   return loose
 }
+/** the player's cars with nobody in them (game/vehicle/stoodcars.ts) */
+const stood = new StoodCars(() => physics, () => {
+  const mine = drive.on || coasting > 0 ? null : thisCar(), out: ReturnType<StoodCars['cars']> = []
+  for (const o of mine ? [mine, ...garage] : garage) if (o.car instanceof RapierCar) out.push({ car: o.car, box: carBox(o.car, o.vehicle), kg: o.vehicle?.spec.mass ?? 1500, body: o.car === drive.car ? null : o.model?.object ?? null })
+  return out
+})
+/** what is heavy and on the move this frame */
+let heavies: Mover[] = []
 /** Before the physics steps: who is about to be run into has a body by then. */
 function tickLoose(dt: number): void {
+  heavies = []
   const l = looseCars()
   if (!l || !physics) return
   const movers: Mover[] = []
@@ -2572,9 +2582,11 @@ function tickLoose(dt: number): void {
     if (v) movers.push({ x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, r: 1 })
   }
   // a motorcycle wakes a parked car as a car does; a walker does not move one
-  if (me?.held && me.row && me.row.mass > 150) movers.push({ x: me.pos.x, y: me.pos.y + 0.6, z: me.pos.z, vx: me.vel.x, vz: me.vel.z, r: me.row.body.radius })
+  if (me?.held && me.row && me.row.mass > 150) movers.push({ x: me.pos.x, y: me.pos.y + 0.6, z: me.pos.z, vx: me.vel.x, vz: me.vel.z, r: me.row.body.radius, long: me.row.board?.size[0], carried: me.row.mass })
   traffic?.movers((x, y, z, vx, vz) => movers.push({ x, y: y + 0.6, z, vx, vz, r: 1.6 }))
   l.tick(dt, camera.position, movers, lightsLevel())
+  stood.tick(dt, camera.position, movers)
+  heavies = movers
   if (traffic) { const s: { x: number; y: number }[] = []; l.each((x, z) => s.push({ x, y: -z }))
     // what somebody got out of in the middle of the road is in the way as well
     for (const v of left.list) s.push({ x: v.box.at.x, y: -v.box.at.z })
@@ -2719,7 +2731,7 @@ function gunLayer(): GunLayer | null {
         const w = weaponsNow()
         const c = people.crowd, who = c?.along(at.x - dir.x * 0.4, -(at.z - dir.z * 0.4), at.y - dir.y * 0.4, dir.x, -dir.z, dir.y, 1.2, 0.2)
         if (c && who) c.hurt(who.e, 100 * w.gunDamage, { by: c.me.e, how: 'gun', force: 2, from: { x: at.x - dir.x * 3, y: -(at.z - dir.z * 3) } })
-        else if (looseCars()?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage)) {
+        else if (looseCars()?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || stood.shoot(at, dir, w.gunImpulse, w.gunDamage) || left.shoot(at, dir, w.gunImpulse)) {
           sfx.play('gun.hit', { at })
         } else {
           physics?.explode(at, { radius: 0.8, impulse: 0.5, breakAt: 1 })
@@ -2869,7 +2881,9 @@ function blastThings(at: { x: number; y: number; z: number }, opts: { radius: nu
   // under the test rig the player's own body feels nothing: it fires every half second at the
   // car in front, and a blast under its own bonnet would end the drive it exists to repeat
   const exclude = rig.on && rig.shield && drive.car instanceof RapierCar ? drive.car.bodyHandle : undefined
-  return cars + (physics ? physics.explode(at, { ...opts, exclude }) : 0)
+  const moved = physics ? physics.explode(at, { ...opts, exclude }) : 0
+  // and what stands about nailed down, which that passes over: it is let go and thrown
+  return cars + moved + left.blast(at, opts.radius, opts.impulse, opts.lift) + stood.blast(at, opts.radius, opts.impulse, opts.lift, opts.damage)
 }
 
 /**
@@ -2904,7 +2918,8 @@ function ensureMissiles(): MissileLayer | null {
         const len = d.length()
         if (len < 1e-4) return null
         d.divideScalar(len)
-        const mine = drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
+        // not the car they sit in; standing empty it is as good a target as any
+        const mine = drive.on && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
         // a 0.45 m ball: fat enough to catch a car it grazes, thin enough to clear the road it
         // is launched 0.7 m above — a 0.9 m one touched the ground at the muzzle and landed there
         const toi = physics!.sweepHit(from, d, len, 0.45, mine)
@@ -6645,7 +6660,7 @@ function frame() {
     sfx.roar(paused ? null : roar, on?.state.lever ?? 0, !!on?.state.lit)
   }
   if (site && me) {
-    left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d), me.around)
+    left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d), me.around, heavies)
     const hull = me.held ? me.row?.motion : null, boat = hull?.model === 'boat' ? { s: me.state, m: hull, line: site.waterAt(me.pos.x, me.pos.z)?.y ?? me.pos.y } : null
     wake.tick(paused ? 0 : dt, boat)
     boatSound.tick(dt, paused ? null : boat)

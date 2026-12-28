@@ -222,6 +222,10 @@ aircraft*, like a flight simulator. It banks, rolls and loops with the aircraft,
 **The view from behind** looks up as far as 45° and never goes under the road or the car. `CAM_UP_DEG` in the tuning
 panel changes it. The first person looks up freely.
 
+**What you leave standing can be hit.** Your cars, a motorcycle, an ATV, a horse, an aircraft or a boat takes a rocket, a burst of
+gunfire or somebody's bumper like anything else on the street. A machine stays where it falls, and is stood up again when you get on.
+A horse gets up by itself. A boat falls back into the water.
+
 **Getting in and out.** On foot, walk up to a parked car, or to something you left, and press **G**
 (Y on a gamepad). Any parked car can be taken, and so can a car in the traffic once it has stopped:
 step in front of it, or wait for the lights. Its driver gets out and runs. The car becomes yours. G again gets you out beside it,
