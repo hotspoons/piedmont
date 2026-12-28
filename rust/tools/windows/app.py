@@ -63,7 +63,7 @@ def said(*a: str | Path, **k) -> str:
 
 def tool(variable: str, *inside: str) -> Path:
     d = os.environ.get(variable) or sys.exit(f"${variable} is needed: rust/tools/windows/tools.sh")
-    at = Path(d, *inside).resolve()
+    at = Path(d, *inside).absolute()  # (a tool goes by the name it is called by)
     return at if at.exists() else sys.exit(f"there is no {at}: rust/tools/windows/tools.sh")
 
 
@@ -189,7 +189,9 @@ def examine(exe: Path) -> None:
     for d, names in sorted(wanted.items()):
         lib = m / "x86_64-w64-mingw32" / "lib" / f"lib{d}.a"
         if not lib.exists():
-            print(f"  not looked up, as there is no list of {d}: {' '.join(sorted(names))}")
+            # (the names "api-ms-win-" have been the same since the first Windows 10)
+            if not d.startswith("api-ms-win-"):
+                print(f"  not looked up, as there is no list of {d}: {' '.join(sorted(names))}")
             continue
         has = set(re.findall(r"^\S* ?[A-Za-z] (?:__imp_)?(\S+)$", subprocess.run([m / "bin" / "llvm-nm", lib], capture_output=True, text=True).stdout, re.M))
         lost += [f"{d}: {n}" for n in sorted(names) if n and n not in has]
@@ -299,6 +301,9 @@ NUMBERS = re.compile(rb"(?<![\d.])(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.
 KEYS = re.compile(rb"\b(?:[sp]k[-_][A-Za-z0-9_-]{16,}|gh[pousr]_\w{20,}|AKIA[0-9A-Z]{16}|ztp_\w+|xox[bap]-\w+|eyJhbGci[\w.-]+|AIza[\w-]{30,})|-----BEGIN [A-Z ]*PRIVATE KEY-----\s+[A-Za-z0-9+/]{20}")
 MAIL = re.compile(rb"\b[A-Za-z0-9][\w.+-]*@[A-Za-z0-9-]+\.(?:[a-z]{2,6}\b)(?:\.[a-z]{2,6}\b)?")
 
+# the author of the ciphers that ring brings; the text says whose they are
+MAY = {b"appro@openssl.org"}
+
 
 def private(host: str) -> bool:
     try:
@@ -320,11 +325,14 @@ def search(d: Path) -> None:
             continue
         for t in texts:
             for h in ADDRESS.findall(t):
-                hosts[h.decode().lower().strip(".")].add(at)
+                h = h.decode().lower().strip(".")
+                # (a program's texts lie one behind the other without an end: "https://" and whatever is next)
+                if f.suffix != ".exe" or "." in h or h == "localhost":
+                    hosts[h].add(at)
             wrong += [f"{at}: {m[0][:40].decode('latin1')}" for m in KEYS.finditer(t)]
             wrong += [f"{at}: {m[0].decode()}" for m in NUMBERS.finditer(t) if m[0].count(b".") == 3 and f.suffix != ".json"]
             if at != "licenses\\THIRD-PARTY.txt".replace("\\", os.sep) and f.name != "LICENSE-engine-sim.txt":
-                wrong += [f"{at}: {m[0].decode()}" for m in MAIL.finditer(t)]
+                wrong += [f"{at}: {m[0].decode()}" for m in MAIL.finditer(t) if m[0] not in MAY]
     wrong += [f"{sorted(at)[0]}: {h}" for h, at in hosts.items() if private(h)]
     print("addresses named in the program and its files, none of them asked for by itself:")
     for h, at in sorted(hosts.items()):

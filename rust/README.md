@@ -133,7 +133,7 @@ It is heard from the first key or click on; browsers do not allow it before, and
 |---|---|
 | Vehicles | movement models that a program brings itself; weapons on vehicles; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
 | World | street names, route shields, one-way and parking signs. A speed limit sign says what is usual for such a road, not what the map says |
-| Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent. Windows has no sound at all |
+| Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent. |
 | TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
 | A game's vehicle | its file and its hooks work |
 | Player | no saves, force feedback, VR, free camera; nobody is put out of a car that is taken |
@@ -162,6 +162,25 @@ Opened by a double click, it writes what it says to `~/Library/Logs/Piedmont/pie
 
 Signed without a certificate, a downloaded app is refused at first: `xattr -dr com.apple.quarantine Piedmont.app` lets it through. The two exceptions it asks of the hardened runtime are for V8 and wasmtime, which write machine code as they run.
 
+## A Windows installer, made on Linux
+
+```sh
+rustup target add x86_64-pc-windows-gnullvm
+sh tools/windows/tools.sh <dir>      # llvm-mingw, NSIS and 7-Zip, of fixed versions; it prints what to export
+python3 tools/windows/app.py         # dist/windows: Piedmont-0.1.0-setup.exe, and the folder that is in it
+python3 tools/windows/app.py --map ../data/sites/crofton-world --map ../data/sites/bowie-md      # with these maps
+```
+
+Nothing of Microsoft's SDK is needed. `libclang` is, for the list of QuickJS's functions. There is no V8 in it: a TypeScript game runs in QuickJS.
+
+It is installed for one user, without an administrator, in `%LOCALAPPDATA%\Programs\Piedmont`, with an entry in the Start menu and one in the list of apps, from where it is taken away again. A newer one takes the old one's place; settings stay. `/S` installs without a question.
+The script checks that every library wanted is Windows's own and is known to have each function wanted, that no private address, key, or name from this repository's history is in any file, and that each file comes out of the installer as it went in. NSIS cannot hold more than 2 GB.
+
+**The game** takes the whole screen; F11 or Alt and Enter make it a window, `--window` begins as one. It draws by Vulkan, and by Direct3D 12 where Vulkan does not work; `--backend` chooses. Sound goes to the device Windows plays through, and moves with it when another is chosen. Pads come through XInput.
+Started without a terminal it writes to `%LOCALAPPDATA%\Piedmont\piedmont.log`, and a box says why when it cannot go on. Settings and a player's own `sites` are in `%APPDATA%\Piedmont`. No address is built in, so it asks no service for anything.
+
+The installer is not signed: a downloaded one is stopped by SmartScreen ("Windows protected your PC") until somebody presses "More info" and "Run anyway". `tools/windows/README.txt` goes with the game.
+
 ## Platforms
 
 Looked at on one machine: Linux on Arm, with no graphics card, no pad and no other system.
@@ -169,7 +188,7 @@ Looked at on one machine: Linux on Arm, with no graphics card, no pad and no oth
 | | Rust checks | Builds | Was run |
 |---|---|---|---|
 | Linux, Arm 64 | yes | yes | **Yes**, to a file and in an X11 window, both with software Vulkan. Wayland: no |
-| Windows, x86-64 | yes with V8; QuickJS not, as its C needs a compiler for Windows | not tried | no |
+| Windows, x86-64 | yes | **yes**, on Linux, with QuickJS: an installer | WINERUN |
 | Linux, x86-64 | yes, with its C parts left out | not tried | no |
 | macOS, Arm | yes | **yes**, on Linux: an app, a zip and a disk image | no: there was no Mac |
 | Android, iOS, consoles, macOS on Intel | not tried | no | no |
