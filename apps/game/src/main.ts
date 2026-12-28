@@ -134,7 +134,7 @@ import { applySiteTuning, clearSiteTuning, saveSiteTuning } from './world/sitetu
 import { Presets, resolve, worldKnobs } from './game/session/presets'
 import { loadPresets, savePresets } from './game/session/presetstore'
 
-import { DATA_BASE, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
+import { DATA_BASE, VIEW_FAR, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
 import { LOOK, SEASONS, type Season } from './visuals/season'
 import { plantDay } from './flora/phenology'
 import { plantUniforms } from './flora/plantmaterial'
@@ -298,7 +298,7 @@ ktx2Loader(renderer)
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xbfd2ea)
 scene.fog = new THREE.FogExp2(0xbfd2ea, 0.000018)
-const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 120_000)
+const camera = new THREE.PerspectiveCamera(60, 1, 0.5, VIEW_FAR)
 const orbit = new OrbitControls(camera, canvas)
 orbit.enableDamping = true
 // You can look UP. The half-circle limit stopped the camera dropping below the target's own

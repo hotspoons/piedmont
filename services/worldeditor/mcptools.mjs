@@ -320,6 +320,7 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
       'run_bake',
       'Bake a world: OSM, terrain, imagery, lidar, and a tile pyramid. LOD is the bake — there is no monolithic one. HOURS, and it occupies the runner. Check run_list before starting another. A world more than 10 km across is baked SHARDED (plan → ≤ 10 km blocks in parallel → finalize) by default; `sharded` forces it on or off for this bake. The log\'s first lines say which Overpass instance the world was routed to (osm_coverage explains why). refreshOsm re-asks Overpass instead of reusing cached answers — use it when a world was baked from the wrong instance, since the cache is keyed by query and not by who answered.',
       { slug: str(''), sharded: bool('true forces a sharded bake, false a single Job; omit for the default (sharded above 10 km across)'), refreshOsm: bool('re-fetch every OSM query instead of reading the cache. default false'),
+        outerKm: num('how far past the map\'s edge the ground goes on, 0 (none) to 400 km: elevation and satellite pictures only. default 400'), only: str('"outer" bakes that far ground alone, for a world already baked. default everything'),
         maxShards: num('sharded: at most this many blocks'), maxSide: num('sharded: the side of a block, metres'),
         skip: str('stages to leave out, separated by commas, e.g. "lidar"'), halfWidth: num('metres of ground kept each side of a route') },
       ['slug'],

@@ -17,10 +17,11 @@ import { Anchor } from '@apex/engine/geo/wgs84'
 import { RasterFrame } from '@apex/engine/geo/raster'
 import { makeSplatFading, type SplatMaskUniforms } from '../visuals/splatmask'
 import { installRoadClip, RoadCover } from '../visuals/roadcover'
-import { SHEET_PARS } from '../lod/sheetcover'
+import { RimWall, SHEET_PARS } from '../lod/sheetcover'
 import { bankGeometrySteps } from './banks'
 import { ImageryStream, PyramidSet, TileSet, loadTiles } from '../lod/tiles'
 import { PyramidStream } from '../lod/pyramidstream'
+import { NEAR_CUT_PARS, SEA_PARS, joinIndex, loadOuter, nearRows, tilePhoto } from './outerground'
 import { OPEN_CONE, coneDistance, type TravelCone } from '../lod/travelcone'
 import type { GridArrays } from '../lod/gridarrays'
 import { loadBakedTexture } from '../assets/textures'
@@ -184,7 +185,7 @@ const LOAD_SLICE_MS = 45
 export interface Site {
   manifest: Manifest
   group: THREE.Group
-  layers: { imagery?: THREE.Mesh; trees?: THREE.Group; grass?: THREE.Group; crops?: THREE.Group; road: THREE.Group; horizon?: THREE.Mesh; structures: THREE.Group; spine: THREE.Group; markers: THREE.Group; placements: THREE.Group; buildings: THREE.Group; power: THREE.Group; furniture: THREE.Group; parking: THREE.Group; barriers: THREE.Group; sidewalks: THREE.Group; rocks: THREE.Group; water: THREE.Group; signals: THREE.Group; stopbars: THREE.Group; blades: THREE.Group }
+  layers: { imagery?: THREE.Mesh; trees?: THREE.Group; grass?: THREE.Group; crops?: THREE.Group; road: THREE.Group; horizon?: THREE.Object3D; structures: THREE.Group; spine: THREE.Group; markers: THREE.Group; placements: THREE.Group; buildings: THREE.Group; power: THREE.Group; furniture: THREE.Group; parking: THREE.Group; barriers: THREE.Group; sidewalks: THREE.Group; rocks: THREE.Group; water: THREE.Group; signals: THREE.Group; stopbars: THREE.Group; blades: THREE.Group }
   /** how many footprints were massed, and how many had a real measured height */
   /** the buildings near the player with their doors that open, and what is behind them */
   interiors: Interiors
@@ -376,6 +377,7 @@ export interface Site {
   pyramidSet: PyramidSet | null
   /** the pyramid stream itself, so a probe can force an update at a chosen eye */
   pyramidStream: PyramidStream | null
+  outerReach: number
   /** how many parsed vector tiles are cached; the LRU cap bounds this on a long drive */
   vtileCache: () => number
   farWorld: () => ReturnType<FarWorld['readout']> | null
@@ -497,7 +499,8 @@ function sampler(f: Field, up = false) {
     // Canopy is a height ABOVE the ground, not a height on it, so it is asked for without `up`.
     return up
       ? (x: number, y: number) => { const g = rf.toGrid(x, y); return rf.toEnuUp(g[0], g[1], bilinear(f.data, w, h, g[0], g[1])) }
-      : (x: number, y: number) => { const g = rf.toGrid(x, y); return bilinear(f.data, w, h, g[0], g[1]) }
+      // (nothing stands past the raster: read there, its last row went on for ever, and so did its woods)
+      : (x: number, y: number) => { if (!rf.contains(x, y)) return 0; const g = rf.toGrid(x, y); return bilinear(f.data, w, h, g[0], g[1]) }
   }
   const [xmin, , , ymax] = f.layer.bbox
   return (x: number, y: number) => bilinear(f.data, w, h, (x - xmin) / (w * f.layer.res), (ymax - y) / (h * f.layer.res))
@@ -678,6 +681,8 @@ export interface BuildSiteOpts {
    * for the pump. Absent, the bake's photo station is the centre, which is the old default.
    */
   focus?: { x: number; z: number }
+  /** the renderer that compressed ground pictures are made ready for, where `renderer` is left out */
+  photoRenderer?: THREE.WebGLRenderer
 }
 
 export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => void, lite = false, renderer?: THREE.WebGLRenderer, fog: THREE.FogExp2 | null = null, initialSeason: Season = 'summer', initialStyle: Style = 'realistic', opts: BuildSiteOpts = {}): Promise<Site> {
@@ -761,11 +766,22 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   // finest resident tile and falls back to the overview wherever nothing is held — which is what
   // dissolves the objection the flat loader was built on, that a height not yet arrived is a hole.
   let pyrSet: PyramidSet | null = null
+  // THE GROUND PAST THE MAP'S EDGE (outerground.ts), as more tiles of the map's own pyramid, or, where the
+  // map is one raster, as a pyramid of its own round it (`outerSet`)
+  const outerIx = anchor ? await loadOuter(DATA_BASE + base, L.outer) : null
+  /** what the ground streams from: the map's tiles and the outer ones in one index */
+  const groundIx = outerIx ? joinIndex(L.pyramid, outerIx) : (L.pyramid ?? null)
+  const demBox = L.dem.bbox
+  /** inside the map's own height raster */
+  const onMap = dem.rf ? (x: number, y: number) => dem.rf!.contains(x, y) : (x: number, y: number) => x > demBox[0] && x < demBox[2] && y > demBox[1] && y < demBox[3]
+  const outerSet = outerIx && !L.pyramid ? new PyramidSet(outerIx.zmin, outerIx.zmax, overviewHeight) : null
+  /** the map's one raster on it, the outer ground past it */
+  const plainHeight = outerSet ? (x: number, y: number) => (onMap(x, y) ? overviewHeight(x, y) : outerSet.heightAt(x, y)) : overviewHeight
   if (L.pyramid && anchor) {
     // The overview canopy is assigned when the CHM decodes, which is after this. The wrapper reads
     // whatever it is then, so a tree measured before a leaf tile arrives still sees the 8 m woods
     // instead of a hole that gets cached forever.
-    pyrSet = new PyramidSet(L.pyramid.zmin, L.pyramid.zmax, overviewHeight, (x, y) => overviewCanopy(x, y))
+    pyrSet = new PyramidSet(groundIx!.zmin, L.pyramid.zmax, overviewHeight, (x, y) => overviewCanopy(x, y), { z: L.pyramid.zmin, has: onMap })
   }
 
   /** the 8 m overview canopy; the tiles' 2 m CHM is preferred wherever a tile is resident */
@@ -775,7 +791,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     status('decoding terrain tiles…')
     // the tiles carry a 2 m CHM; the 8 m overview is only the fallback outside them (the closure
     // reads `overviewCanopy`, which the canopy decode sets further down)
-    tileSet = new TileSet(L.tiles.size_m, overviewHeight, (x, y) => overviewCanopy(x, y))
+    tileSet = new TileSet(L.tiles.size_m, plainHeight, (x, y) => overviewCanopy(x, y))
     // Budgeted: four hundred packs decoded in one call stack is the same freeze the branch
     // builder had, and the budget already knows not to wait on a frame that a hidden tab will
     // never deliver.
@@ -786,7 +802,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       tileSet = null
     }
   }
-  const heightAt = pyrSet ? pyrSet.heightAt : tileSet ? tileSet.heightAt : overviewHeight
+  const heightAt = pyrSet ? pyrSet.heightAt : tileSet ? tileSet.heightAt : plainHeight
   /**
    * THE BARE EARTH. On a graded bake the pyramid's `dem` carries the road folded in
    * (bake/piedmont_bake/grade.py), so anything asking "how high is the GROUND, not the road"
@@ -841,7 +857,8 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       if (v < lo) lo = v
     }
     if (pyrSet) {
-      for (const t of pyrSet.tiles.values()) floorOf(t)
+      // not the great tiles under everything: their corners are kilometres down, round the earth
+      for (const t of pyrSet.tiles.values()) if (t.z >= L.pyramid!.zmin) floorOf(t)
     } else if (tileSet) {
       for (const t of tileSet.tiles) floorOf(t)
     } else if (typeof L.dem?.zmin === 'number') {
@@ -849,6 +866,9 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     }
     return lo
   }
+
+  /** what turns a compressed picture into one this card takes; the editor builds without the rest of it */
+  const photoRenderer = renderer ?? opts.photoRenderer
 
   // --- near terrain, textured with the imagery -----------------------------------------------
   const stride = strideFor(L.dem, lite ? 300_000 : 1_100_000)
@@ -927,7 +947,20 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   noSheets.needsUpdate = true
   const sheetTex = { value: noSheets as THREE.Texture }
   /** `level` is the sheet's own pyramid level, or -1 for the overview and the horizon under them all */
-  const terrainMaterial = (map: THREE.Texture | null, fallbackAllowed = true, level = -1, cell?: [number, number, number]) => {
+  /**
+   * With ground past the map, tiles coarser than the map's own leave the map's rectangle out, and its overview is cut
+   * by the map's tiles alone. A map that is one raster is on top wherever it is: nothing cuts it.
+   */
+  const under = pyrSet ? (outerIx ? L.pyramid!.zmin - 1 : -1) : -2
+  const seaOff = { value: 0 }, seaOn = { value: 1 }
+  const nearOff = { value: [new THREE.Vector4(), new THREE.Vector4()] }
+  let nearMap = nearOff
+  if (outerIx) {
+    const at = (u: number, v: number): [number, number] => { const e = [0, 0, 0]; dem.rf!.toEnu(u, v, 0, e); return [e[0], -e[1]] }
+    const [a, b] = nearRows(at(0, 0), at(1, 0), at(0, 1))
+    nearMap = { value: [new THREE.Vector4(...a), new THREE.Vector4(...b)] }
+  }
+  const terrainMaterial = (map: THREE.Texture | null, fallbackAllowed = true, level = under, cell?: [number, number, number], outer = false) => {
     const m = new THREE.MeshStandardMaterial({ map, color: map ? 0xffffff : bare, roughness: 1, metalness: 0 })
     // Per tile, so the legend can tint this mesh without touching any other. The objects are the
     // uniform values: writing them takes effect next frame, with no shader rebuild.
@@ -945,7 +978,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       shader.uniforms.uDesat = terrainDesat
       shader.uniforms.uLodTint = { value: lodTint }
       shader.uniforms.uLodOn = lodOn
-      Object.assign(shader.uniforms, { uSheetTex: sheetTex, uSheetMine: sheetMine, uSheetCell: sheetCell })
+      Object.assign(shader.uniforms, { uSheetTex: sheetTex, uSheetMine: sheetMine, uSheetCell: sheetCell, uSeaOn: outer ? seaOn : seaOff, uNearMap: nearMap, uNearCut: outer && level < (L.pyramid?.zmin ?? 99) ? seaOn : seaOff })
       // The base texture only stands in where there is no photo. `uFallback` is the shared turf (it
       // arrives with the surface sets, after this closure is built, so the object is shared and its
       // value read at draw time); `on` is 0 for any material that carries its own imagery, or one
@@ -957,15 +990,16 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
         .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nvarying vec2 vSheet;\nuniform vec4 uSheetCell;\nattribute vec2 aSheet;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;\nvSheet = uSheetCell.w > 0.5 ? uSheetCell.xy + clamp(vec2(uv.x, 1.0 - uv.y), 0.0001, 0.9999) * uSheetCell.z : aSheet;')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}\n${SHEET_PARS}`)
-        .replace('#include <clipping_planes_fragment>', 'sheetCut();\n#include <clipping_planes_fragment>')
+        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}\n${SHEET_PARS}\n${SEA_PARS}\n${NEAR_CUT_PARS}\n#define SNOW_OFF terrainSea`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.32, terrainSea);')
+        .replace('#include <clipping_planes_fragment>', 'float terrainSea = 0.0;\nsheetCut();\nnearCut(vWWorld);\n#include <clipping_planes_fragment>')
         // a placeholder tile past the overview's edge carries the (-1, -1) uv sentinel: bare ground
         // there, not the overview's last row stretched across the rim; then the style's
         // desaturation of the photo (the material colour, the ground tint, multiplies after).
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `vec4 spot = swardSpot(vWWorld, normalize(vWNormal), ${level === 98 ? '2.0, 1.0' : '1e3, 0.0'});\n#ifdef USE_MAP\nif (vMapUv.x >= -0.01) spot.x *= 1.0 - paleGround(min(texture2D(map, vMapUv, 2.0).rgb * 1.7, vec3(0.75)));\n#endif\n${GROUND_PASS('vWWorld')}#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = groundCover(diffuseColor.rgb, vWWorld, spot);\ndiffuseColor.rgb = applyWet(diffuseColor.rgb);`)
+        .replace('#include <map_fragment>', `vec4 spot = swardSpot(vWWorld, normalize(vWNormal), ${level === 98 ? '2.0, 1.0' : '1e3, 0.0'});\nswWild = 1.0 - onMap(vWWorld);\nspot *= 1.0 - swWild;\n#ifdef USE_MAP\nif (vMapUv.x >= -0.01) spot.x *= 1.0 - paleGround(min(texture2D(map, vMapUv, 2.0).rgb * 1.7, vec3(0.75)));\n#endif\n${GROUND_PASS('vWWorld')}#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\n// before anything greys it: it is known by its hue\nterrainSea = seaTone(diffuseColor.rgb);\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = groundCover(diffuseColor.rgb, vWWorld, spot);\ndiffuseColor.rgb = mix(applyWet(diffuseColor.rgb), SEA_RGB, terrainSea);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.
@@ -993,7 +1027,7 @@ if (uLodOn > 0.5) {
     //
     // The finest one is a 12 m lattice, and on the lip of a cutting it stands up to 4.6 m over the
     // strip drawn there. Under 5 m nothing real is over a street: a bridge or its fill is higher.
-    const coarse = level >= 0 && level < (L.pyramid?.zmax ?? 0)
+    const coarse = outer || (level >= 0 && level < (L.pyramid?.zmax ?? 0))
     // (a bank, level 98, runs in under the asphalt's own edge and is not cut by it)
     if (level !== 98) installRoadClip(m, coarse ? 60 : 2.5, true, coarse ? 60 : 5)
     return m
@@ -1093,6 +1127,8 @@ if (uLodOn > 0.5) {
    */
   let canopyArrived: (box: [number, number, number, number]) => void = () => {}
   let pyr: PyramidStream | null = null
+  /** the stream the ground comes by: `pyr`, or that of the outer ground alone round a map of one raster */
+  let groundStream: PyramidStream | null = null
   /** the pyramid cell a scene point stands in, continuous */
   const sheetCellAt = (x: number, y: number, z: number): [number, number] => {
     const g = anchor!.toGeodetic(x, -z, y), n = 2 ** pyr!.cover.zmax
@@ -1121,16 +1157,21 @@ if (uLodOn > 0.5) {
     for (let i = 0; i < p.count; i++) out.set(sheetCellAt(p.getX(i), p.getY(i), p.getZ(i)), i * 2)
     geo.setAttribute('aSheet', new THREE.BufferAttribute(out, 2))
   }
-  if (pyrSet && L.pyramid && anchor) {
+  const groundSet = pyrSet ?? outerSet
+  if (groundSet && groundIx && anchor) {
     const grp = new THREE.Group()
     // Named terrain so the sun's shadow lands on the tiles once the overview mesh is hidden.
     grp.name = 'terrain'
     group.add(grp)
-    pyr = new PyramidStream({
+    const past = new Set(outerIx?.list.map((e) => `${e.z}/${e.x}/${e.y}`))
+    const entryOf = new Map(groundIx.list.map((e) => [`${e.z}/${e.x}/${e.y}`, e]))
+    const made: PyramidStream = new PyramidStream({
       base,
-      index: L.pyramid,
+      index: groundIx,
+      // the map's own coarsest with the roots: from afar it is drawn by these and not by its one overview
+      hold: outerIx ? [L.pyramid?.zmin ?? outerIx.zmin] : undefined,
       anchor,
-      set: pyrSet,
+      set: groundSet,
       group: grp,
       // gridGeometry already reads a tile's own RasterFrame and emits 0..1 UVs, so a quadtree tile
       // places and textures with no changes — the same property that made the flat tiles work.
@@ -1143,16 +1184,14 @@ if (uLodOn > 0.5) {
         //
         // The base turf is allowed only on the TOP level: a coarser one is backing store, at the
         // wrong height for grass.
-        return terrainMaterial(null, t.z === L.pyramid!.zmax, t.z, pyr!.cover.square(t))
+        return terrainMaterial(null, t.z === L.pyramid?.zmax, t.z, made.cover.square(t), past.has(`${t.z}/${t.x}/${t.y}`))
       },
       // the jpg, and the ktx2 twin when the bake says every tile has one (`texture_ktx2`)
       textureFor: (t) => {
-        if (!t.hasNaip) return null
-        const P = L.pyramid!
-        const stem = `${DATA_BASE}${base}${P.dir}/${t.z}/${t.x}_${t.y}.`
-        return { file: `${stem}${P.texture ?? 'jpg'}`, ktx2: P.texture_ktx2 ? `${stem}${P.texture_ktx2}` : undefined }
+        const p = tilePhoto(groundIx, entryOf.get(`${t.z}/${t.x}/${t.y}`)!, !!photoRenderer), at = `${DATA_BASE}${base}`
+        return p && { file: at + p.file, ktx2: p.ktx2 && at + p.ktx2 }
       },
-      renderer,
+      renderer: photoRenderer,
       fovY: (60 * Math.PI) / 180,
       viewportH: renderer?.domElement.height ?? 1080,
       budgetBytes: lite ? 96 * 1024 * 1024 : 256 * 1024 * 1024,
@@ -1160,7 +1199,9 @@ if (uLodOn > 0.5) {
       // canopy the planter may have measured from a coarser tile: its bare cells are asked again
       onTile: (t) => { if (t.chm) canopyArrived(t.bounds) },
     })
-    sheetTex.value = pyr.cover.texture
+    groundStream = made
+    if (pyrSet) pyr = made
+    sheetTex.value = made.cover.texture
     sheetPlace(terrainGeo)
     // Prime under the car, not the ENU origin. Trailworks holds the stream on the foreground
     // until the ground under the view resolves; the origin of a geodesic frame is not the spawn.
@@ -1178,11 +1219,13 @@ if (uLodOn > 0.5) {
       return [spine[i]![0], spine[i]![1]]
     }
     const prime: [number, number] = opts.focus ? [opts.focus.x, -opts.focus.z] : photoCoord() ?? (mid ? [mid[0], mid[1]] : [0, 0])
-    pyr.update(prime[0], prime[1], true)
+    made.update(prime[0], prime[1], true)
   }
   // From here the roads sink it, strip by strip, so it is drawn as tiles (sheettiles.ts). The mesh itself stays as
   // the one handle on the whole sheet (its material, its visibility, a ray at the ground) and draws nothing.
   {
+    // the overview ends in the open: a wall down from its edge, to the ground past it
+    if (outerIx) new RimWall(terrainGeo, Math.ceil((L.dem.size[0] - 1) / stride) + 1, Math.ceil((L.dem.size[1] - 1) / stride) + 1).seat(() => null)
     const cuts = splitSheet(terrainGeo)
     if (cuts.length > 1) {
       terrainGeos.splice(terrainGeos.indexOf(terrainGeo), 1, ...cuts)
@@ -1250,8 +1293,15 @@ if (uLodOn > 0.5) {
   }
 
   // --- far terrain -----------------------------------------------------------------------------
-  let horizon: THREE.Mesh | undefined
-  if (L.horizon) {
+  let horizon: THREE.Object3D | undefined
+  let horizonMat: THREE.MeshStandardMaterial | null = null
+  if (outerIx && groundStream) {
+    // the switch for the far hills works on the tiles past the map
+    const far = groundStream
+    horizon = new THREE.Object3D()
+    horizon.name = 'horizon:outer'
+    Object.defineProperty(horizon, 'visible', { get: () => far.far, set: (on: boolean) => far.setFar(on) })
+  } else if (L.horizon) {
     status('decoding horizon…')
     const hImg = await loadImage(base + L.horizon.file)
     const hz: Field = framed(L.horizon, decodeHeights(hImg, L.horizon), anchor)
@@ -1266,7 +1316,7 @@ if (uLodOn > 0.5) {
     // between them is itself only a coarse stand-in, and cutting the hull whole would leave the
     // horizon missing everywhere the bake did not reach.
     cutHorizon(geo, L.dem.bbox, hz.layer.res * hs, heightAt, tileSet ? tileSet.covers : undefined)
-    let mat: THREE.Material
+    let mat: THREE.MeshStandardMaterial
     if (L.horizon_naip) {
       const tex = loadBakedTexture(`${DATA_BASE}${base}`, L.horizon_naip, renderer)
       tex.colorSpace = THREE.SRGBColorSpace
@@ -1288,6 +1338,7 @@ if (uLodOn > 0.5) {
       mat.customProgramCacheKey = () => 'piedmont-horizon-sheet'
     }
     horizon = new THREE.Mesh(geo, mat)
+    horizonMat = mat
     horizon.name = 'horizon'
     group.add(horizon)
   }
@@ -4817,7 +4868,7 @@ if (uLodOn > 0.5) {
         st.setImageryDesat(STYLE[currentStyle].desaturate)
       }
       for (const m of terrainMats) m.color.copy(m.map ? WHITE : bare)
-      if (horizon && (horizon.material as THREE.MeshStandardMaterial).map) (horizon.material as THREE.MeshStandardMaterial).color.copy(lk.ground)
+      if (horizonMat?.map) horizonMat.color.copy(lk.ground)
       if (imp && stale.length) imp.rebake(near.sources(), stale)
     }
   }
@@ -5525,7 +5576,7 @@ if (uLodOn > 0.5) {
     await buildRocksInto(manifest.cuts, manifest.rock)
   }
   group.add(rocks.group)
-  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu', (x, z) => heightAt(x, -z))
+  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu', (x, z) => heightAt(x, -z), !!outerIx)
   // what the grass is planted from (flora/groundmap.ts): the ground as drawn, and everything that lies on it
   if (grassRef) grassRef.roots = {
     ground: [...group.children.filter((o) => o.name.startsWith('terrain')), road, parking.group],
@@ -5618,7 +5669,7 @@ if (uLodOn > 0.5) {
       const m4 = performance.now()
       const ground = heightAt(eye.x, -eye.z)
       const agl = Number.isFinite(ground) ? Math.max(0, eye.y - ground) : 0
-      pyr?.update(eye.x, -eye.z, false, fwd ? { agl, fx: fwd.x, fy: fwd.y, fz: fwd.z, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone } : { agl, fx: 0, fy: -1, fz: 0, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone })
+      groundStream?.update(eye.x, -eye.z, false, fwd ? { agl, fx: fwd.x, fy: fwd.y, fz: fwd.z, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone } : { agl, fx: 0, fy: -1, fz: 0, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone })
       const m5 = performance.now()
       // Roads, houses, trees and grass leave with the coarse tiles. Houses are one group per
       // block, so a z10 patch drops its own. A long road follows the tile under the camera.
@@ -5924,8 +5975,10 @@ if (uLodOn > 0.5) {
     /** tiled sites only: imagery streaming counts, for probes and the console */
     tiles: stream ? () => stream.counts : null,
     tileStream: stream,
-    pyramid: pyr ? () => pyr.counts : null,
-    pyramidStream: pyr,
+    pyramid: groundStream ? () => groundStream.counts : null,
+    pyramidStream: groundStream,
+    /** how far the ground goes past the map, metres; 0: it ends there */
+    outerReach: outerIx ? (L.outer?.reach_m ?? 0) : 0,
     /** the resident pyramid tiles, for a probe to ask which level is under the car */
     pyramidSet: pyrSet,
     /** how many parsed vector tiles are cached; the LRU cap bounds this on a long drive */

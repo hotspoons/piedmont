@@ -2414,6 +2414,16 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             raise  # the grades are off the earth: not a pyramid to skip, a bake to stop
         except Exception as exc:
             print(f"  pyramid SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
+    # --- the ground past the edge ---------------------------------------------------------------
+    # after the pyramid, whose tiles on the map's edge it completes (outer.py). $PIEDMONT_OUTER_KM=0: none
+    try:
+        from . import outer
+
+        block = outer.bake(site_dir, web, out, site_dir.parent.parent / "cache", outer.reach_from_env())
+        if block:
+            layers["outer"] = block
+    except Exception as exc:  # a source that is down must not cost the map its bake
+        print(f"  outer   SKIPPED: {exc.__class__.__name__}: {exc}; `piedmont_bake outer {site_dir.name}` makes it", flush=True)
     # --- vector tiling --------------------------------------------------------------------------
     # Every heavy spatial array that is consumed only by the builders the viewer runs per cell moves
     # to per-1 km-tile files: footprints (142 MB of dc-metro), then the street furniture

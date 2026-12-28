@@ -461,6 +461,8 @@ export const FLOOR_PARS = /* glsl */ `
   }
   // earth where a lawn has worn through, as swardSpot found it
   float swEarth = 0.0;
+  // 1 on ground past the map, where the photograph has woods and nothing stands on them
+  float swWild = 0.0;
   // how much of a spot is grass, how tall, how much leaf litter lies there, and how far this is known at all.
   // n: which way the ground faces; edge: metres to the nearest road; kept: 1 where it is a lawn whoever says otherwise
   vec4 swardSpot(vec3 wp, vec3 n, float edge, float kept) {
@@ -514,6 +516,12 @@ export const FLOOR_PARS = /* glsl */ `
     float patch_ = texture2D(uFloorTex, wp.xz * 0.023).g + 1.5 * texture2D(uFloorTex, mat2(0.6, -0.8, 0.8, 0.6) * wp.xz * 0.09).g;
     float open_ = smoothstep(0.02, 0.5, spot.x);
     vec3 far_ = uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.6 + 1.25 * patch_);
+    if (swWild > 0.0) {
+      // dark green is a wood: as dark as the crowns that stand on the map, as far off as those are drawn
+      float wood = swWild * (1.0 - smoothstep(0.06, 0.13, lum)) * (1.0 - smoothstep(2500.0, 6000.0, d)), px = length(fwidth(wp.xz));
+      float crown = mix(0.5, swardNoise(wp.xz * 0.16), 1.0 - smoothstep(2.0, 6.0, px)) * 0.65 + mix(0.5, swardNoise(wp.xz * 0.45 + 3.0), 1.0 - smoothstep(0.7, 2.2, px)) * 0.35;
+      far_ *= mix(1.0, 0.1 + 0.75 * crown * crown, wood);
+    }
     albedo = mix(albedo, far_, 0.85 * mix(green, max(green * 0.6, open_), near));
     if (near > 0.0 && open_ > 0.0) {
       // the blades, painted; the ground shows between them, in their shade

@@ -15,10 +15,9 @@
  */
 
 import { halfFloats } from './halffloats'
-import { latticeFor } from '@apex/engine/geo/pyramid'
 import { RasterFrame } from '@apex/engine/geo/raster'
 import { Anchor } from '@apex/engine/geo/wgs84'
-import { gridArrays, gridStrideFor } from './gridarrays'
+import { gridArrays, gridStrideFor, tileLattice } from './gridarrays'
 
 interface Job {
   id: number
@@ -80,7 +79,7 @@ self.onmessage = async (ev: MessageEvent<Job>) => {
       for (let i = 0; i < canopy.length; i++) canopy[i] = c.px[i * 4] * scale
     }
     const anchor = new Anchor(job.anchor[0], job.anchor[1], job.anchor[2])
-    const geo = latticeFor(job.level[0], job.level[1], job.level[2])
+    const geo = tileLattice(job.level[0], job.level[1], job.level[2])
     const size: [number, number] = [dem.w, dem.h]
     const rf = new RasterFrame({ size, geo }, anchor)
     const stride = gridStrideFor(size, job.maxVerts)
