@@ -71,6 +71,9 @@ or amounts of its own: `{ "label": "Dry town", "like": "worn", "amounts": { "lit
 effects are `lawn`, `mowing`, `weeds`, `joints`, `grit`, `litter`, `stains`, `walls`, `paint`, `roofs`, `rust`,
 `things`, `glass`, `cars` and `spread` (how far one lot differs from the next).
 
+**Flights** is the air traffic over the place: off, simulated from the real airports round it, or live, the aircraft that
+are there now. Not set means simulated. A player can choose another.
+
 **Getting about** (collapsed) lists every way of moving through a world, from the car to the UFO, with
 a switch for each. What you turn off is left out when a player presses Tab. Everything is on to begin
 with, and the car is always left if you turn everything off.
