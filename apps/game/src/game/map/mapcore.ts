@@ -8,7 +8,7 @@ import { type CellGL, MapGL } from './mapgl'
 import { MapInk, type MapMark, type MapMe } from './mapink'
 import { footprint, type MapView } from './mapview'
 import { MapSea, type SeaManifest } from './mapsea'
-import { Follow, RoadMap, type Route } from './route'
+import { Follow, landing, type Landing, RoadMap, type Route } from './route'
 
 export interface MapIndex { size_m: number; dir: string; cells?: { x: number; y: number }[]; levels?: Record<string, { cell_m: number; tiles?: { x: number; y: number }[] }> }
 export type ToMap =
@@ -17,6 +17,8 @@ export type ToMap =
   | { type: 'marks'; marks: MapMark[] }
   /** where to find a way to, over the roads; null: nowhere */
   | { type: 'goal'; at: { x: number; y: number } | null }
+  /** where somebody would be put down who asked for this place */
+  | { type: 'land'; at: { x: number; y: number }; id: number }
   /** the sea stands at another height */
   | { type: 'sea'; level: number }
   /** where nothing need be drawn: a hidden map */
@@ -25,6 +27,7 @@ export interface MapNav { /** metres left, by road and then across country */ le
 export type FromMap =
   | { type: 'ready'; bbox: [number, number, number, number] }
   | { type: 'nav'; nav: MapNav | null }
+  | { type: 'land'; id: number; road: Landing | null }
   | { type: 'stats'; cells: number; pending: number; draws: number; ms: number; level: string; triangles: number }
   /** the first picture at this size is there */
   | { type: 'drawn'; full: boolean }
@@ -91,6 +94,7 @@ export class MapCore {
     else if (m.type === 'frame') { this.frame = m; this.wake() }
     else if (m.type === 'marks') { this.marks = m.marks; this.wake() }
     else if (m.type === 'sea') { if (m.level !== this.seaAt) { this.seaAt = m.level; this.seaTide++; for (const h of this.seaHeld.values()) this.gl?.remove(h.gl); this.seaHeld.clear(); this.seaAsked.clear(); this.seaNone.clear(); this.seaShown = []; this.wake() } }
+    else if (m.type === 'land') void this.land(m)
     else if (m.type === 'rest') { this.resting = m.on; if (!m.on) this.wake() }
     else {
       const was = this.goal
@@ -275,6 +279,12 @@ export class MapCore {
       return p
     }))
     return { key: keys.join(' '), list: [whole, ...list] }
+  }
+
+  private async land(m: Extract<ToMap, { type: 'land' }>) {
+    let road: Landing | null = null
+    try { if (this.wholeRoads) road = landing((await this.roadsFor(m.at, m.at)).list.flatMap((r) => r.roads), m.at.x, m.at.y) } catch { /* then it is the place itself */ }
+    this.post({ type: 'land', id: m.id, road })
   }
 
   private async find() {

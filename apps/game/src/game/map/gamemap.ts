@@ -14,9 +14,11 @@ import { farText } from '../../ui/gamehud'
 import { button, el } from '../../ui/shell'
 import type { GameInput } from '../move/gameinput'
 import { DATA_BASE, type Manifest } from '../../world/site'
+import { DoorButton } from '../move/doorbutton'
 import type { FromMap, MapNav, ToMap } from './mapcore'
 import { FILLS, LINES, PLACE_WORDS, type PlaceIcon } from './mapcells'
 import type { MapMark } from './mapink'
+import type { Landing } from './route'
 import { clampScale, drift, handsOf, keepIn, type Limits, MOST_LEAN, roamBox, within, zoomAt } from './mapeye'
 import { followScale, hold, type MapView, turn, unproject } from './mapview'
 
@@ -24,6 +26,10 @@ export type MapSize = 'small' | 'medium' | 'large'
 const SIZES: Record<MapSize, [number, number]> = { small: [230, 144], medium: [292, 180], large: [372, 230] }
 const PHONE = '(max-width: 700px), (max-height: 480px), (pointer: coarse) and (max-width: 950px)'
 const ZOOM_STEP = 1.4
+/** s a press on the opened map lasts before it is a jump there and no mark */
+export const MAP_HOLD_S = 0.7
+/** what marks a place, held or tapped, for a hand without a pointer: A and X, Enter and Space */
+const MARK_WITH = ['b0', 'b2', 'Enter', 'NumpadEnter', 'Space']
 /** the corner map when it is opened: close enough to read, wide enough to plan */
 const OPEN_SCALE = 0.28
 
@@ -35,9 +41,11 @@ const KEY: PlaceIcon[] = ['p-fuel', 'p-repair', 'p-food', 'p-cafe', 'p-shop', 'p
 
 export class GameMap {
   readonly el = el('div', '')
-  /** drop the player here, where the game allows it */
-  onTeleport: ((x: number, y: number) => void) | null = null
+  /** put the player here, where the game allows it: on the road beside it, or on the spot where there is none */
+  onTeleport: ((x: number, y: number, road: Landing | null) => void) | null = null
   teleportAllowed: () => boolean = () => true
+  /** a long press is being counted, 0…1, at this point of the page */
+  onHold: ((k: number, at: { x: number; y: number }) => void) | null = null
   /** the map wants the whole screen, or has done with it: the game holds still in between */
   onWant: ((open: boolean) => void) | null = null
   /** the player's own mark on the map moved or went */
@@ -106,7 +114,7 @@ export class GameMap {
     tools.append(compass, tool({ icon: 'plus', title: 'Closer', onClick: () => this.zoom(1) }), tool({ icon: 'minus', title: 'Further out', onClick: () => this.zoom(-1) }), tool({ icon: 'viewfinder-circle', title: 'Back to you', onClick: () => this.reset() }))
     const close = tool({ icon: 'x-mark', title: 'Close the map', onClick: () => this.onWant?.(false) })
     close.classList.add('mapfull-close')
-    this.goBtn = button({ label: 'Move there', title: 'Puts you on the nearest road to it', onClick: () => { const w = this.waypoint; if (w && this.onTeleport) { this.setWaypoint(null); this.onWant?.(false); this.onTeleport(w.x, w.y) } } })
+    this.goBtn = button({ label: 'Move there', title: 'Puts you on the nearest road to it', onClick: () => { const w = this.waypoint; if (w) { this.setWaypoint(null); this.goTo(w) } } })
     this.card.append(icon('p-pin', 18), this.cardText, this.goBtn, button({ label: 'Remove', variant: 'ghost', onClick: () => this.setWaypoint(null) }))
     const key = el('div', 'mapfull-key')
     const line = (word: string, colour: string, px: number) => { const s = el('span'), i = el('i'); i.style.cssText = `height:${px}px;background:${colour}`; s.append(i, word); return s }
@@ -152,6 +160,7 @@ export class GameMap {
     if (m.type === 'nav') { this.nav = m.nav; this.sayTurn(); this.sayCard() }
     else if (m.type === 'drawn') { if (m.full === this.full) this.el.classList.remove('turning') }
     else if (m.type === 'ready') this.bbox = m.bbox
+    else if (m.type === 'land') this.landed?.(m.id, m.road)
     else if (m.type === 'stats') this.last = m
     else if (m.type === 'error') console.warn('map:', m.message)
   }
@@ -270,6 +279,8 @@ export class GameMap {
     if (on === this.full) return
     this.full = on
     this.eased = false
+    this.press.drop()
+    this.onHold?.(0, this.pressAt)
     // the last picture was drawn for the other size: nothing until the next one is there
     this.el.classList.add('turning')
     this.over.hidden = !on
@@ -310,11 +321,52 @@ export class GameMap {
     else if (kb.anyEdge) this.hands = 'keys'
     drift(this.want, h, this.limits(), dt)
     if (input.ui.back || input.ui.pause) { this.onWant?.(false); return }
-    if (input.ui.confirm) this.markAt(this.view.w / 2, this.view.h / 2)
+    this.pressed(input, dt)
+    if (!this.full) return
     if (pad && (gp.pressed('b3') || gp.pressed('b11'))) this.reset()
     if (kb.wasPressed('Digit0') || kb.wasPressed('Numpad0') || kb.wasPressed('Home')) this.reset()
     this.el.classList.toggle('by-hand', this.hands !== 'mouse')
     this.sayHints()
+  }
+
+  /**
+   * SHORT AND LONG. A short press marks the place, and on the mark takes it away; a long one goes there. Under a
+   * pad or the keys the place is the middle of the picture, under a mouse or a finger what it is on.
+   */
+  private readonly press = new DoorButton(MAP_HOLD_S)
+  private pressAt = { x: 0, y: 0 }
+  private touching = false
+  private pressed(input: GameInput, dt: number) {
+    const p = this.press, may = !!this.onTeleport && this.teleportAllowed()
+    if (!p.button) for (const c of MARK_WITH) if (input.wentDown(c)) { p.press(c); this.pressAt = { x: this.view.w / 2, y: this.view.h / 2 }; break }
+    const by = p.button, { x, y } = this.pressAt
+    if (!by) return
+    const what = p.step(dt, by === 'touch' ? this.touching : input.isDown(by))
+    this.onHold?.(may ? p.progress : 0, this.pressAt)
+    if (what === 'press' || (what === 'hold' && !may)) this.markAt(x, y)
+    else if (what === 'hold') {
+      const at = unproject(this.view, x, y)
+      if (!within(roamBox(this.limits()), at.x, at.y)) return
+      // the button is still down, and in the game it is something else
+      if (by !== 'touch') { input.claim('map', [by]); input.claim('map', null) }
+      this.goTo(at)
+    }
+  }
+  private landId = 0
+  private landed: ((id: number, road: Landing | null) => void) | null = null
+  /** the worker knows the roads of the whole map, and the game only those about the player: it is asked first */
+  private goTo(at: { x: number; y: number }) {
+    const id = ++this.landId
+    const go = (of: number, road: Landing | null) => {
+      if (of !== id || this.landed !== go) return
+      this.landed = null
+      clearTimeout(late)
+      this.onWant?.(false)
+      this.onTeleport?.(at.x, at.y, road)
+    }
+    const late = window.setTimeout(() => go(id, null), 2500)
+    this.landed = go
+    this.send({ type: 'land', at, id })
   }
 
   /** a mark where it is pointed at; on the mark itself, it goes */
@@ -342,7 +394,8 @@ export class GameMap {
       this.hands = 'mouse'
       down.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (down.size === 1) { moved = 0; turning = e.button !== 0 || e.shiftKey }
-      else moved = 99
+      else { moved = 99; this.press.drop(); this.onHold?.(0, this.pressAt) }
+      if (this.full && down.size === 1 && e.button === 0) { this.press.press('touch'); this.touching = true; this.pressAt = { x: e.clientX, y: e.clientY } }
       if (this.full) this.el.setPointerCapture(e.pointerId)
     }, o)
     this.el.addEventListener('pointermove', (e) => {
@@ -352,6 +405,7 @@ export class GameMap {
       const now = { x: e.clientX, y: e.clientY }, dx = now.x - was.x, dy = now.y - was.y
       moved += Math.abs(dx) + Math.abs(dy)
       if (down.size === 1 && moved < 5) return
+      if (this.press.button === 'touch') { this.press.drop(); this.onHold?.(0, this.pressAt) }
       const v: MapView = { ...this.view, ...this.want, ax: 0.5, ay: 0.5 }
       if (down.size === 2) {
         // two fingers: the ground stays under both
@@ -372,9 +426,10 @@ export class GameMap {
       down.set(e.pointerId, now)
     }, o)
     const up = (e: PointerEvent) => {
-      if (!down.delete(e.pointerId) || moved >= 5 || e.type === 'pointercancel') return
-      if (!this.full) this.onWant?.(true)
-      else if (e.button === 0) this.markAt(e.clientX, e.clientY)
+      if (!down.delete(e.pointerId)) return
+      this.touching = false
+      if (e.type === 'pointercancel') this.press.drop()
+      else if (!this.full && moved < 5) this.onWant?.(true)
     }
     addEventListener('pointerup', up, o)
     addEventListener('pointercancel', up, o)
@@ -417,11 +472,12 @@ export class GameMap {
     )
   }
   private sayHints() {
-    if (this.hinted === this.hands) return
-    this.hinted = this.hands
-    const rows: [string, string][] = this.hands === 'pad' ? [['L', 'Move'], ['R', 'Turn, lean'], ['LT RT', 'Zoom'], ['A', 'Mark a place'], ['Y', 'Back to you'], ['B', 'Close']]
-      : this.hands === 'keys' ? [['WASD', 'Move'], ['Q E', 'Turn'], ['R F', 'Lean'], ['+ −', 'Zoom'], ['Enter', 'Mark a place'], ['0', 'Back to you'], ['Esc', 'Close']]
-        : [['Drag', 'Move'], ['Right drag', 'Turn, lean'], ['Wheel', 'Zoom'], ['Click', 'Mark a place'], ['Esc', 'Close']]
+    const may = !!this.onTeleport && this.teleportAllowed(), now = `${this.hands}${may}`, mark = may ? 'Mark a place, hold to go there' : 'Mark a place'
+    if (this.hinted === now) return
+    this.hinted = now
+    const rows: [string, string][] = this.hands === 'pad' ? [['L', 'Move'], ['R', 'Turn, lean'], ['LT RT', 'Zoom'], ['A X', mark], ['Y', 'Back to you'], ['B', 'Close']]
+      : this.hands === 'keys' ? [['WASD', 'Move'], ['Q E', 'Turn'], ['R F', 'Lean'], ['+ −', 'Zoom'], ['Enter', mark], ['0', 'Back to you'], ['Esc', 'Close']]
+        : [['Drag', 'Move'], ['Right drag', 'Turn, lean'], ['Wheel', 'Zoom'], ['Click', mark], ['Esc', 'Close']]
     this.hints.replaceChildren(...rows.map(([k, what]) => { const s = el('span'); s.append(el('kbd', '', k), what); return s }))
   }
 

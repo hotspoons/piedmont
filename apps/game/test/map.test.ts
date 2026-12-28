@@ -4,7 +4,7 @@ import { buildCell, cellBox, cutCells, FILL_KINDS, LINE_FLOATS, type MapPart, ty
 import { followScale, footprint, hold, type MapView, matrix, project, toEdge, unproject } from '../src/game/map/mapview'
 import { clampScale, drift, type Eye, handsOf, keepIn, type Limits, ROAM_M, zoomAt } from '../src/game/map/mapeye'
 import { GameInput } from '../src/game/move/gameinput'
-import { Follow, RoadMap } from '../src/game/map/route'
+import { Follow, landing, RoadMap } from '../src/game/map/route'
 import { GAME_ICONS } from '../src/ui/gameicons'
 
 const view = (o: Partial<MapView> = {}): MapView => ({ x: 1200, y: -340, yaw: 0.7, pitch: 0.9, scale: 0.8, ax: 0.5, ay: 0.8, w: 292, h: 180, ...o })
@@ -133,6 +133,22 @@ describe('what the map draws', () => {
     expect(simplify([[0, 0], [5, 0.1], [10, 0], [10, 10]], 0.5)).toEqual([[0, 0], [10, 0], [10, 10]])
     expect(spineRoad(null)).toBeNull()
   })
+})
+
+describe('where a jump from the map lands', () => {
+  const east = road('East', [[0, 0], [100, 0]]), way = road('One way', [[0, 50], [0, 150]], { oneway: 'yes' })
+  it('is the right-hand lane of the nearest road, along it', () => {
+    const at = landing([east, way], 40, 12)!
+    expect(at.x).toBeCloseTo(40); expect(at.y).toBeCloseTo(-1.7); expect(at.heading).toBeCloseTo(0)
+    expect(landing([east, way], 9, 90)).toMatchObject({ x: 0, y: 90, heading: Math.PI / 2 })
+  })
+  it('is the street and not the bridge that passes over it, unless the bridge is meant', () => {
+    const over = road('Over', [[0, 14], [100, 14]], { elev_s: [[0, 100]] })
+    expect(landing([over, east], 50, 11)!.y).toBeCloseTo(-1.7)
+    expect(landing([over, east], 50, 45)!.y).toBeCloseTo(-1.7)
+    expect(landing([over], 50, 20)!.y).toBeCloseTo(12.3)
+  })
+  it('is the place itself where no road is near', () => { expect(landing([east], 50, 500)).toBeNull(); expect(landing([], 0, 0)).toBeNull() })
 })
 
 describe('the way by road', () => {

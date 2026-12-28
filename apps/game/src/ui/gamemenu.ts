@@ -261,6 +261,7 @@ export class GameMenu {
       items.push(
         flag('Map turns with you', { get: () => !s().mapNorth, set: (v) => { h.settings.update((d) => (d.mapNorth = !v)); h.applyBindings() } }, 'Ahead is up. Off keeps north at the top'),
         flag('Map leans back', { get: () => !s().mapFlat, set: (v) => { h.settings.update((d) => (d.mapFlat = !v)); h.applyBindings() } }, 'You see further ahead. Off looks straight down'),
+        ...(p.teleport ? [flag('Teleport from the map', { get: () => s().mapTeleport, set: (v) => { h.settings.update((d) => (d.mapTeleport = v)); h.applyBindings() } }, 'Hold the button on a place on the whole map to go there')] : []),
         choice('Map size', { options: [{ value: 'small', label: 'small' }, { value: 'medium', label: 'medium' }, { value: 'large', label: 'large' }], get: () => s().mapSize, set: (v) => { h.settings.update((d) => (d.mapSize = v as 'small' | 'medium' | 'large')); h.applyBindings() } }),
       )
     }

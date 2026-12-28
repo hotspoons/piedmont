@@ -81,6 +81,7 @@ import { Wake } from './game/modes/wake'
 import { neverMirrored } from './visuals/unmirrored'
 import { HoldSign, ModeName, RidePrompt } from './ui/modename'
 import { ProgramMenuView } from './ui/programmenuview'
+import type { Landing } from './game/map/route'
 import { GameMap } from './game/map/gamemap'
 import { jobMarks } from './game/map/jobmarks'
 import type { MapMark } from './game/map/mapink'
@@ -2387,8 +2388,9 @@ async function loadSite(slug: string) {
   attribution.set(manifest)
   minimap = new GameMap(document.body, manifest, placeName(manifest.slug))
   applyHud()
-  minimap.onTeleport = (x, y) => teleportTo(x, y)
-  minimap.teleportAllowed = () => policy.teleport
+  minimap.onTeleport = (x, y, road) => teleportTo(x, y, road)
+  minimap.teleportAllowed = () => policy.teleport && settings.data.mapTeleport
+  minimap.onHold = (k, at) => holdSign.show(k, 'Hold: go there', at)
   minimap.onWant = (on) => openMap(on)
   mapOptions()
   // Per-site knob overrides FIRST — before the car is built, because a knob read at spawn
@@ -6356,36 +6358,43 @@ function driveHere(e: PointerEvent): boolean {
   return true
 }
 /**
- * DROP THE CAR HERE — the map's double-click (Rich, 2026-09-30). Site metres in; the car on the
- * nearest road out, facing along it, the same gradient step `gotoHit` and `driveHere` take. If
- * you were flying you are driving now, and the full-screen map closes so you can see where you
- * landed. `policy.teleport` is asked by the map before this is ever called.
+ * PUT THE PLAYER HERE, from the whole map (Rich, 2026-09-30 and 2026-12-28). Site metres in. What goes by road or on
+ * foot stands on the nearest road, along it; `road` is that place where the map has found it, since the game itself
+ * knows only the roads about the player. What was in the air stays in the air, as high over the ground there and as
+ * fast. `teleportAllowed` is asked by the map before this is ever called.
  */
-function teleportTo(sx: number, sy: number): boolean {
+function teleportTo(sx: number, sy: number, road: Landing | null = null): boolean {
   if (!site) return false
   const x = sx, z = -sy
   if (site.groundAt(x, z) === null) { toast('That is off the edge of the world', 'warn', 1800); return false }
   if (me?.held && me.id) {
-    // whatever you are in goes there, at its own height
-    setMode(me.id, { at: { x, y: (site.groundAt(x, z) ?? 0) + 1, z }, yaw: me.from().yaw, vel: { x: 0, y: 0, z: 0 } }, false)
+    const from = me.from(), medium = me.row?.medium, up = me.pos.y - (site.groundAt(me.pos.x, me.pos.z) ?? me.pos.y)
+    const flying = medium === 'air' && !me.state.grounded && up > 2, on = road && medium !== 'water' && !flying ? road : null
+    const px = on?.x ?? x, pz = on ? -on.y : z
+    setMode(me.id, { at: { x: px, y: (site.groundAt(px, pz) ?? 0) + (flying ? Math.max(30, up) : 1), z: pz }, yaw: on ? Math.PI / 2 - on.heading : from.yaw, vel: flying ? from.vel : { x: 0, y: 0, z: 0 } }, false)
     openMap(false)
     return true
   }
   if (!drive.on) setDrive(true)
   if (!drive.car) return false
-  const edge = site.edgeInfo(x, z)
-  let px = x, pz = z, yaw = drive.car.yaw
-  if (Number.isFinite(edge.d) && edge.who >= 0) {
-    const back = Math.min(edge.d + 1.8, 60)
-    px = x - edge.gx * back
-    pz = z - edge.gz * back
-    yaw = Math.atan2(edge.gx, -edge.gz)
+  let px = x, pz = z, yaw = drive.car.yaw, onRoad = !!road
+  if (road) { px = road.x; pz = -road.y; yaw = -road.heading }
+  else {
+    const edge = site.edgeInfo(x, z)
+    if (Number.isFinite(edge.d) && edge.who >= 0) {
+      const back = Math.min(edge.d + 1.8, 60)
+      px = x - edge.gx * back
+      pz = z - edge.gz * back
+      yaw = Math.atan2(edge.gx, -edge.gz)
+      onRoad = edge.d < 30
+    }
   }
   drive.car.place(px, pz, yaw)
   drive.yaw = 0
   drive.pitch = 0
+  drive.snapCam = true
   openMap(false)
-  toast(Number.isFinite(edge.d) && edge.d < 30 ? 'Moved to the road' : 'Moved here', 'ok', 1600)
+  toast(onRoad ? 'Moved to the road' : 'Moved here', 'ok', 1600)
   return true
 }
 /**
@@ -6541,7 +6550,7 @@ function frame() {
       else if (b === 'down' && !padTaken('b13')) { if (minimap) { openMap(true); break } }
       else if ((b === 'left' || b === 'right') && mayPick() && !padTaken(b === 'left' ? 'b14' : 'b15')) hotkey('drive', b === 'left')
     }
-  } else { door.drop(); gearHold.drop(); input.claim('door', null); input.claim('gear', null); holdSign.show(0, '') }
+  } else { door.drop(); gearHold.drop(); input.claim('door', null); input.claim('gear', null); if (!minimap?.open) holdSign.show(0, '') }
   // the frame's own clock, for the performance panel: `real` is the gap between frames, and the
   // work we do inside this function is measured separately so the two can be compared
   const cpu0 = performance.now()

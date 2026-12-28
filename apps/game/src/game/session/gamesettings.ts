@@ -289,6 +289,8 @@ export interface GameSettingsData {
   mapNorth: boolean
   /** the map seen from straight above; otherwise it leans back */
   mapFlat: boolean
+  /** a long press on the whole map puts the player there, where the game allows it (`api.ui.teleport`) */
+  mapTeleport: boolean
   mapSize: 'small' | 'medium' | 'large'
   /** Screen ▸ what is on it: each piece of the readout and the small map, on or off */
   hud: Record<HudPart | 'map', boolean>
@@ -350,6 +352,7 @@ export const DEFAULT_SETTINGS: GameSettingsData = {
   ui: null,
   mapNorth: false,
   mapFlat: false,
+  mapTeleport: true,
   mapSize: 'medium',
   hud: { map: true, speed: true, gear: true, road: true, elevation: true, heading: true, objectives: true, waypoint: true, health: true },
   detail: 'auto',

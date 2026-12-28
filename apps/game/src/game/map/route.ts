@@ -39,6 +39,32 @@ function lineOfRoad(r: MapRoad, index: number): Line {
   }
 }
 
+/** where to put somebody down who asked for (x, y): on the nearest road, the right way along it. No road near: null */
+export interface Landing { x: number; y: number; /** radians counter-clockwise from east */ heading: number }
+/** m: further than this from any road the place itself is meant */
+const LAND_REACH = 120
+/** m a bridge has to be nearer than the street beside it: what is asked for on a map is mostly the ground */
+const LAND_BRIDGE = 25
+export function landing(roads: MapRoad[], x: number, y: number, reach = LAND_REACH): Landing | null {
+  let best: Landing | null = null, least = reach
+  for (const r of roads) {
+    let s = 0
+    for (let i = 1; i < (r.coords?.length ?? 0); i++) {
+      const [ax, ay] = r.coords[i - 1], dx = r.coords[i][0] - ax, dy = r.coords[i][1] - ay, L = Math.hypot(dx, dy)
+      if (!L) continue
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (L * L))), px = ax + dx * t, py = ay + dy * t
+      const d = Math.hypot(px - x, py - y) + (r.elev_s?.length && roadLift(r.elev_s, s + L * t) > 0 ? LAND_BRIDGE : 0)
+      s += L
+      if (d >= least) continue
+      least = d
+      // in the right-hand lane; a one-way street has its middle for that
+      const side = branchTwoWay(r) ? 1.7 : 0
+      best = { x: px + (dy / L) * side, y: py - (dx / L) * side, heading: Math.atan2(dy, dx) }
+    }
+  }
+  return best
+}
+
 /** the nearest place on any road: which, how far along as drawn, how far off */
 export interface OnRoad { road: number; s: number; d: number }
 

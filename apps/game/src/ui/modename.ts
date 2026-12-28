@@ -58,21 +58,32 @@ export class RidePrompt {
   }
 }
 
-/** that a hold is being counted, and what it will do: a bar that fills, just over where the prompt is */
+/** round the ring at this radius, in the units of its picture */
+const RING = 2 * Math.PI * 15
+
+/**
+ * That a long press is being counted, and what it will do: a ring that fills. The one sign for all of them, over where
+ * the prompt is, or round a point of the screen where the press is about that point.
+ */
 export class HoldSign {
   readonly root = el('div', 'holdsign')
-  private readonly fill = el('i')
+  private readonly fill: SVGCircleElement
   private readonly text = el('span')
   constructor() {
-    const bar = el('div', 'holdsign-bar')
-    bar.append(this.fill)
-    this.root.append(this.text, bar)
+    const ring = el('div', 'holdsign-ring')
+    ring.innerHTML = '<svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15"/><circle cx="18" cy="18" r="15"/></svg>'
+    this.fill = ring.querySelectorAll('circle')[1]
+    this.fill.style.strokeDasharray = `${RING}`
+    this.root.append(ring, this.text)
     this.root.hidden = true
   }
-  show(k: number, text: string): void {
+  /** `k` 0…1, 0 takes it away; `at` in pixels of the page */
+  show(k: number, text: string, at: { x: number; y: number } | null = null): void {
     this.root.hidden = k <= 0
     if (k <= 0) return
     if (this.text.textContent !== text) this.text.textContent = text
-    this.fill.style.transform = `scaleX(${k.toFixed(3)})`
+    this.root.classList.toggle('at', !!at)
+    this.root.style.translate = at ? `${at.x}px ${at.y}px` : ''
+    this.fill.style.strokeDashoffset = `${RING * (1 - Math.min(1, k))}`
   }
 }
