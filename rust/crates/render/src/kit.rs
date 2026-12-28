@@ -1,11 +1,11 @@
 //! What every pipeline is made with: the shaders' variants, the layouts they share, and the picture's own numbers.
-use crate::{data::{bytes, half, Eye, Level, Light, Sky, Stuff, SKY}, wgsl, DEPTH, HDR, SAMPLES};
+use crate::{shade::{Shade, Sights}, data::{bytes, half, Eye, Level, Light, Sky, Stuff, SKY}, wgsl, DEPTH, HDR, SAMPLES};
 use wgpu::{BindGroupLayoutEntry, BindingType, ShaderStages, TextureViewDimension::D2};
 
 /// `Frame` of shaders/frame.wgsl
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Frame { clip: [f32; 16], right: [f32; 4], up: [f32; 4], ahead: [f32; 4], eye: [f32; 4], size: [f32; 4], light: Light }
+struct Frame { clip: [f32; 16], right: [f32; 4], up: [f32; 4], ahead: [f32; 4], eye: [f32; 4], size: [f32; 4], light: Light, shade: Sights }
 
 pub fn entry(binding: u32, visibility: ShaderStages, ty: BindingType) -> BindGroupLayoutEntry { BindGroupLayoutEntry { binding, visibility, ty, count: None } }
 pub fn picture() -> BindingType { BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: D2, multisampled: false } }
@@ -32,12 +32,14 @@ pub struct How<'a> {
     pub flat: Option<wgpu::TextureFormat>, pub blend: bool,
 }
 impl Kit {
-    pub fn new(d: &wgpu::Device, q: &wgpu::Queue, stuff: &Stuff) -> Self {
+    pub fn new(d: &wgpu::Device, q: &wgpu::Queue, stuff: &Stuff, shade: &Shade) -> Self {
         let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &[
             entry(0, ShaderStages::VERTEX_FRAGMENT, BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
             entry(1, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             entry(2, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             entry(3, ShaderStages::FRAGMENT, picture()), entry(4, ShaderStages::FRAGMENT, picture()), entry(5, ShaderStages::FRAGMENT, picture()), entry(6, ShaderStages::FRAGMENT, picture()), entry(7, ShaderStages::FRAGMENT, picture()),
+            entry(8, ShaderStages::FRAGMENT, BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }),
+            entry(9, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
         ] });
         let frame = d.create_buffer(&wgpu::BufferDescriptor { label: Some("frame"), size: core::mem::size_of::<Frame>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let l = wgpu::FilterMode::Linear;
@@ -55,6 +57,8 @@ impl Kit {
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&made[1]) },
             wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&made[2]) },
             wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&made[3]) },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&shade.map) },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&shade.sampler) },
         ] });
         Kit { common, layout, frame, table, stamp: u64::MAX }
     }
@@ -77,12 +81,12 @@ impl Kit {
         })
     }
     /// what the shaders are told of this picture; gives back what is seen in it
-    pub fn tell(&mut self, q: &wgpu::Queue, cam: &Eye, sky: &Sky, size: [u32; 2], seconds: f64) -> [f32; 16] {
+    pub fn tell(&mut self, q: &wgpu::Queue, cam: &Eye, sky: &Sky, shade: Sights, size: [u32; 2], seconds: f64) -> [f32; 16] {
         let (clip, [x, y, z]) = crate::scene::clip(cam, size);
         let t = (cam.fov.to_radians() / 2.0).tan();
         let v = |a: [f64; 3], k: f64, w: f64| [(a[0] * k) as f32, (a[1] * k) as f32, (a[2] * k) as f32, w as f32];
         let (w, h) = (size[0] as f32, size[1] as f32);
-        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light };
+        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light, shade };
         q.write_buffer(&self.frame, 0, bytes(&[f]));
         if self.stamp != sky.stamp && sky.table.len() == (SKY[0] * SKY[1] * 3) as usize {
             self.stamp = sky.stamp;

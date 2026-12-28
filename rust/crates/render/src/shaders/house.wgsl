@@ -1,0 +1,49 @@
+#include "light.wgsl"
+#include "shadow.wgsl"
+#include "haze.wgsl"
+#include "walls.wgsl"
+#if FRONT
+#include "front.wgsl"
+#else
+#include "joinery.wgsl"
+#endif
+// Buildings (world/massing.ts, world/dressing.ts). What a corner's numbers mean goes by the first of `kind`:
+//   0 to 7   a front with windows drawn in it, by its style (front.wgsl)       wall: metres along, wide, high, and where its foot is
+//   8, 11    siding or brick, and the foundation under it                      kind: which, its own number, the ground floor's height, a storey's
+//   10       shingles: metres along the ridge; kind.z: how much longer the slope is than high
+//   9        a flat roof: metres east and north in wall.x and wall.z
+//   12       plain painted wood or stone
+//   21 on    a pane, a window, a door, a garage door, a shutter, a lamp and one that is out (joinery.wgsl): wall is where on it, 0 to 1, and its size
+struct V {
+  @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) wall: vec4f, @location(3) @interpolate(flat) kind: vec4f,
+  /// how high the ground is outside, less than -5000 where nobody asked, and how it rises along the wall
+  @location(4) hill: vec2f, @location(5) @interpolate(flat) tint: vec3f,
+}
+@vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) tint: vec4f, @location(3) wall: vec4f, @location(4) kind: vec4f, @location(5) hill: vec2f) -> V {
+  return V(frame.clip * vec4f(p, 1), p, n.xyz, wall, kind, hill, tint.rgb * tint.rgb);
+}
+@fragment fn fragment(v: V) -> @location(0) vec4f {
+  let dw = fwidth(v.wall) + 1e-4; let dy = fwidth(v.at.y) + 1e-4;
+  let to = v.at - frame.eye.xyz; let far = length(to); let ray = to / max(far, 1e-3);
+  var n = normalize(v.n); if (dot(n, ray) > 0.0) { n = -n; }
+  kept = 0.5 + (noise(v.at.xz * 0.031) - 0.5) * 0.9;
+  // the wall's own axes: along it, up it, and what one looks along, in them
+  let t = normalize(cross(vec3f(0, 1, 0), n) + vec3f(1e-6, 0, 0)); let b = cross(n, t);
+  let d = vec3f(dot(ray, t), dot(ray, b), max(-dot(ray, n), 0.04));
+  let m = vec2f(v.wall.x, v.at.y - v.wall.w); let w = vec2f(dw.x, dy);
+  let lift = select(m.y, v.at.y - v.hill.x, v.hill.x > -5000.0);
+  var f = Face(v.tint, n, 0.92, 0.0, 0.0, vec3f(0));
+#if FRONT
+  f = front(v.tint, v.wall, v.kind, v.hill, v.at.y, m, w, d, far, n, t, b);
+#else
+  switch (u32(v.kind.x + 0.5)) {
+    case 8u: { f = siding(f, m, w, v.wall, v.kind.y, lift, b); }
+    case 9u: { f.colour = flat_roof(v.tint, v.wall.xz, max(dw.x, dw.z)); }
+    case 10u: { f.colour = shingles(v.tint, vec2f(v.wall.x, v.at.y * v.kind.z), vec2f(dw.x, dy * v.kind.z), v.kind.y, n); }
+    case 11u: { f.colour = footing(v.tint, m, w, v.wall.z, lift, v.kind.y); }
+    default: { f = joinery(f, u32(v.kind.x + 0.5), v.wall, dw.xy * max(v.wall.zw, vec2f(1e-3)), v.kind.y, v.at, max(length(dw.xy * v.wall.zw), dy), d, far, t, b); }
+  }
+#endif
+  let s = Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0);
+  return vec4f(hazed(lit_as(s, mix(vec3f(0.04), vec3f(0.12), f.glass), v.at, sunlit(v.at, n)) + f.glow, v.at), 1);
+}

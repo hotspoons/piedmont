@@ -6,10 +6,11 @@ use std::sync::Arc;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Corner { pub at: [f32; 3], pub n: [i16; 4], pub uv: [f32; 2] }
-/// a corner of what is only painted; `tint` is light and not sRGB
+/// A corner of a building; what the last four mean goes by the first number of `kind` (shaders/house.wgsl). `tint` is the
+/// root of the light it sends back: eight bits are too few for the light itself where it is dark.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Paint { pub at: [f32; 3], pub n: [i16; 4], pub tint: [u8; 4] }
+pub struct House { pub at: [f32; 3], pub n: [i16; 4], pub tint: [u8; 4], pub wall: [f32; 4], pub kind: [f32; 4], pub hill: [f32; 2] }
 /// a direction as the corners have it
 pub fn way(n: [f32; 3]) -> [i16; 4] { let w = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16; [w(n[0]), w(n[1]), w(n[2]), 0] }
 /// one size of a photograph: four bytes a dot, sRGB
@@ -22,7 +23,7 @@ pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane
 /// A piece of the ground and what stands on it. `photo`: the largest first, and none keeps the one it has; `cover`: what
 /// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
 #[derive(Default)]
-pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub solid: Vec<Paint>, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub photo: Option<Vec<Level>>, pub cover: Option<Vec<Level>> }
+pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub photo: Option<Vec<Level>>, pub cover: Option<Vec<Level>> }
 /// what every ground and street is made of: shaders/stuff.wgsl
 #[derive(Default)]
 pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level> }

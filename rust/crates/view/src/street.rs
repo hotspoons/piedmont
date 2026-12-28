@@ -1,7 +1,8 @@
 //! The streets of one tile of ground as the renderer's corners: ribbons of asphalt that lie on the ground, a gutter and
 //! a kerb along those that have one, turned round the corners, walks, drives, and the lawn banked up behind a kerb.
-use piedmont_engine::{plan::{area, ears, Plan, Road}, site::Tile};
+use piedmont_engine::{plan::{area, ears, Plan, Road, Ways}, site::Tile};
 use piedmont_render::{way, Corner, Way};
+use crate::drives::Town;
 
 type P = [f64; 2];
 /// `KERB_CORNER_R` and `KERB_H` of tuning.ts
@@ -46,7 +47,7 @@ fn stations(l: &[P], step: f64) -> Vec<(P, P, f64)> {
     out
 }
 
-pub struct Streets<'a> { t: &'a Tile, plan: &'a Plan, pub ways: Vec<Way>, pub idx: Vec<u32>, /** the banks behind the kerbs, for the ground's own mesh */ pub banks: Vec<[Corner; 4]>, lo: P, hi: P }
+pub struct Streets<'a> { t: &'a Tile, plan: &'a Plan, /** the drives no map has, each with its width along it and what it is laid in */ made: Ways, wide: Vec<(Vec<f64>, f64)>, pub ways: Vec<Way>, pub idx: Vec<u32>, /** the banks behind the kerbs, for the ground's own mesh */ pub banks: Vec<[Corner; 4]>, lo: P, hi: P }
 /// one side of a road at a place: how far out its asphalt goes, how high its kerb stands, and whether it has one at all
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Side { out: f64, tall: f64, kerb: bool }
@@ -54,10 +55,13 @@ struct Side { out: f64, tall: f64, kerb: bool }
 struct Row { p: P, d: P, s: f64, side: [Side; 2], open: f64, under: bool }
 
 impl<'a> Streets<'a> {
-    pub fn new(t: &'a Tile, plan: &'a Plan) -> Self {
+    pub fn new(t: &'a Tile, town: &'a Town) -> Self {
+        let plan = &*town.plan;
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
         for p in t.mesh.pos.chunks_exact(3) { for (i, v) in [(0, p[0]), (1, p[2])] { lo[i] = lo[i].min(f64::from(v)); hi[i] = hi[i].max(f64::from(v)) } }
-        Streets { t, plan, ways: vec![], idx: vec![], banks: vec![], lo, hi }
+        let near = |m: &P| t.fine && (0..2).all(|i| m[i] > lo[i] - 80.0 && m[i] < hi[i] + 80.0);
+        let (made, wide) = plan.buildings.iter().enumerate().filter(|b| near(&b.1.mid)).filter_map(|(i, _)| town.house(i).drive.as_ref()).map(|d| (Road { line: d.line.iter().map(|p| [p[0], -p[1]]).collect(), half: d.half[0], ..Road::default() }, (d.half.clone(), d.tone))).unzip();
+        Streets { t, plan, made: Ways::new(made), wide, ways: vec![], idx: vec![], banks: vec![], lo, hi }
     }
     fn over(&self, r: &Road) -> bool { let near = |p: &P| (0..2).all(|i| p[i] > self.lo[i] - 60.0 && p[i] < self.hi[i] + 60.0); r.line.iter().any(near) }
     fn mine(&self, p: P) -> bool { self.t.ground(p[0], p[1]).is_some() }
@@ -72,8 +76,14 @@ impl<'a> Streets<'a> {
         let plan = self.plan;
         for (i, r) in plan.roads.iter().enumerate() { if self.over(r) { self.road(i, r) } }
         if !self.t.fine { return self }
-        for (i, r) in plan.paths.iter().enumerate() { if self.over(r) { self.strip(r, r.half - 0.4, 0.035, DRIVE, own(i + 9000)) } }
-        for (i, r) in plan.walks.iter().enumerate() { if self.over(r) { if r.name == "crossing" { if r.marked { self.bars(r) } } else { self.strip(r, r.half, 0.06, WALK, own(i + 5000)) } } }
+        for (i, r) in plan.paths.iter().enumerate() { if self.over(r) { self.strip(r, &|_| r.half - 0.4, 0.035, DRIVE, own(i + 9000)) } }
+        let (made, wide) = (std::mem::take(&mut self.made), std::mem::take(&mut self.wide));
+        for (r, (half, tone)) in made.iter().zip(&wide) {
+            let run: Vec<f64> = std::iter::once(0.0).chain(r.line.windows(2).scan(0.0, |s, w| { *s += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]); Some(*s) })).collect();
+            let at = |s: f64| { let i = run.partition_point(|r| *r < s).clamp(1, run.len() - 1); let t = ((s - run[i - 1]) / (run[i] - run[i - 1]).max(1e-6)).clamp(0.0, 1.0); half[i - 1] + (half[i] - half[i - 1]) * t };
+            self.strip(r, &at, 0.032, DRIVE, *tone);
+        }
+        for (i, r) in plan.walks.iter().enumerate() { if self.over(r) { if r.name == "crossing" { if r.marked { self.bars(r) } } else { self.strip(r, &|_| r.half, 0.06, WALK, own(i + 5000)) } } }
         for (i, r) in plan.lots.iter().enumerate() { self.lot(r, own(i + 7000)) }
         self
     }
@@ -92,7 +102,7 @@ impl<'a> Streets<'a> {
         }
         let q = at(out + 0.4);
         // it is lowered where a drive or a crossing goes over it
-        let drive = self.plan.paths.edge(q[0], q[1], |_| true).map_or(9.0, |h| h.d + 0.3);
+        let drive = self.plan.paths.edge(q[0], q[1], |_| true).map_or(9.0, |h| h.d + 0.3).min(self.made.edge(q[0], q[1], |_| true).map_or(9.0, |h| h.d));
         let ramp = self.plan.walks.edge(q[0], q[1], |w| self.plan.walks[w].name == "crossing").map_or(9.0, |h| h.d);
         Side { out, tall: 0.042 + (KERB - 0.042) * drive.min(ramp).clamp(0.0, 1.0), kerb: true }
     }
@@ -190,10 +200,11 @@ impl<'a> Streets<'a> {
     /// how much the lawn is raised at a place by the kerb beside it: a walk lies on that
     fn raised(&self, p: P) -> f64 { self.plan.roads.edge(p[0], p[1], |w| self.plan.roads[w].kerbed).map_or(0.0, |h| if h.d < 0.2 { 0.0 } else { KERB * (1.0 - (h.d - 0.2) / 1.0).clamp(0.0, 1.0) }) }
     /// a plain ribbon that ends where a road begins
-    fn strip(&mut self, r: &Road, half: f64, lift: f64, kind: u8, seed: f64) {
+    fn strip(&mut self, r: &Road, half: &dyn Fn(f64) -> f64, lift: f64, kind: u8, seed: f64) {
         let mut was: Option<([u32; 6], P)> = None;
         for (p, d, s) in stations(&r.line, 2.0) {
             if !self.mine(p) && was.is_none() { continue }
+            let half = half(s);
             // a walk goes no further than a gutter, a drive up to it
             let clear = self.plan.roads.edge(p[0], p[1], |_| true).map_or(9.0, |h| h.d);
             if clear < if kind == WALK { 0.35 + half * 0.6 } else { 0.0 } || (kind == WALK && self.plan.paths.edge(p[0], p[1], |_| true).is_some_and(|h| h.d < -0.2)) { was = None; continue }

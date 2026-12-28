@@ -30,6 +30,8 @@ struct Frame {
   blade: vec4f, tip: vec4f, sward: vec4f,
   /// how tall a lawn is and how tall rough grass, m; how much of open ground it covers; the steepest slope it holds on to
   rule: vec4f,
+  /// the sun's shadow: where the world is in each of four boxes, three rows to a box; how wide a dot of each is, m; and one over how deep it is
+  shade: array<vec4f, 12>, shade_dot: vec4f, shade_span: vec4f,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var repeated: sampler;

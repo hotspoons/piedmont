@@ -1,5 +1,6 @@
 #include "sward.wgsl"
 #include "light.wgsl"
+#include "shadow.wgsl"
 #include "haze.wgsl"
 // The ground (terrainMaterial of world/scene.ts, FLOOR_PARS of flora/undergrowth.ts). From far off it is its
 // photograph; near by the photograph only says what it is, and grass, litter and earth are painted.
@@ -76,5 +77,5 @@ fn bright(c: vec3f) -> vec3f { return min(c * 1.7, vec3f(0.75)); }
   var floor_ = litter * (0.55 + 1.5 * wide) * leaves * (0.5 + 1.55 * patch_);
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
-  return vec4f(hazed(lit(Surface(c, n, 1.0, 0.0, 1.0), p, 1.0), p), 1);
+  return vec4f(hazed(lit(Surface(c, n, 1.0, 0.0, 1.0), p, sunlit(p, n)), p), 1);
 }

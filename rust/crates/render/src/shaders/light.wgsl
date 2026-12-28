@@ -14,12 +14,14 @@ fn gloss(f0: vec3f, rough: f32, seen: f32) -> vec3f {
   return f0 * ab.x + ab.y;
 }
 /// `sun`: how much of the sun reaches it
-fn lit(s: Surface, at: vec3f, sun: f32) -> vec3f {
+fn lit(s: Surface, at: vec3f, sun: f32) -> vec3f { return lit_as(s, vec3f(0.04), at, sun); }
+/// `plain`: what it mirrors when it is no metal, seen straight on
+fn lit_as(s: Surface, plain: vec3f, at: vec3f, sun: f32) -> vec3f {
   let v = normalize(frame.eye.xyz - at);
   let l = frame.lamp.xyz;
   let nl = max(dot(s.n, l), 0.0);
   let nv = max(dot(s.n, v), 1e-3);
-  let f0 = mix(vec3f(0.04), s.colour, s.metal);
+  let f0 = mix(plain, s.colour, s.metal);
   let own = s.colour * (1.0 - s.metal);
   let a = max(s.rough, 0.0525) * max(s.rough, 0.0525);
   let h = normalize(v + l);

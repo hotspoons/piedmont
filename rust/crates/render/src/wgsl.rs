@@ -8,9 +8,9 @@
 use std::fmt::Write;
 
 macro_rules! files { ($($n:literal),* $(,)?) => { const FILES: &[(&str, &str)] = &[$(($n, include_str!(concat!("shaders/", $n)))),*]; } }
-files!("block.wgsl", "film.wgsl", "frame.wgsl", "ground.wgsl", "haze.wgsl", "light.wgsl", "paint.wgsl", "rect.wgsl", "road.wgsl", "sky.wgsl", "stops.wgsl", "stuff.wgsl", "sward.wgsl", "tone.wgsl");
+files!("block.wgsl", "cast.wgsl", "film.wgsl", "frame.wgsl", "front.wgsl", "ground.wgsl", "haze.wgsl", "light.wgsl", "house.wgsl", "joinery.wgsl", "rect.wgsl", "road.wgsl", "room.wgsl", "shadow.wgsl", "sky.wgsl", "stops.wgsl", "stuff.wgsl", "sward.wgsl", "tone.wgsl", "walls.wgsl");
 
-pub const PROGRAMS: &[(&str, &[&str])] = &[("sky.wgsl", &[]), ("ground.wgsl", &[]), ("road.wgsl", &[]), ("paint.wgsl", &[]), ("block.wgsl", &[]), ("film.wgsl", &["TONE"]), ("tone.wgsl", &["FIT"]), ("rect.wgsl", &[])];
+pub const PROGRAMS: &[(&str, &[&str])] = &[("sky.wgsl", &[]), ("ground.wgsl", &[]), ("road.wgsl", &[]), ("house.wgsl", &["FRONT"]), ("block.wgsl", &[]), ("cast.wgsl", &["BLOCK"]), ("film.wgsl", &["TONE"]), ("tone.wgsl", &["FIT"]), ("rect.wgsl", &[])];
 
 /// a variant's text; `on`: the flags that are on
 pub fn variant(program: &str, on: &[&str]) -> Result<String, String> {

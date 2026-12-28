@@ -1,5 +1,6 @@
 #include "stuff.wgsl"
 #include "light.wgsl"
+#include "shadow.wgsl"
 #include "haze.wgsl"
 // Streets: asphalt and concrete that are described and not photographed (visuals/pavement.ts, visuals/flags.ts), and
 // the paint on them drawn by the metre (world/farroadmat.ts, visuals/paintwear.ts). What is smaller than a dot goes
@@ -215,5 +216,5 @@ fn sealed(v: V, d: Dot) -> vec3f {
     default: { c = poured(v, d, v.kind.x); }
   }
   let n = normalize(normalize(v.n) + vec3f(tilt.x, 0, tilt.y));
-  return vec4f(hazed(lit(Surface(c, n, rough, 0.0, 1.0), v.at, 1.0), v.at), 1);
+  return vec4f(hazed(lit(Surface(c, n, rough, 0.0, 1.0), v.at, sunlit(v.at, vec3f(0, 1, 0))), v.at), 1);
 }

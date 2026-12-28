@@ -1,0 +1,92 @@
+//! The sun's shadow: what stands is drawn four times from the sun, into boxes round the eye that are each four times as
+//! wide as the last. The wide ones change slowly and are drawn again only now and then; each keeps the sight it was
+//! drawn with, so an old one is still a true one (visuals/csm.ts).
+use crate::{data::{bytes, Eye, V}, kit::entry, wgsl};
+
+pub const BOXES: usize = 4;
+pub const SIDE: u32 = 2048;
+const NEAR: f64 = 16.0;
+const KIND: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+/// `at`: a place in the world to a place in the box, 0 to 1, three rows to a box
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Sights { pub at: [[f32; 4]; BOXES * 3], pub dot: [f32; BOXES], pub span: [f32; BOXES] }
+#[derive(Clone, Copy, Default)]
+struct Box_ { x: V, y: V, z: V, mid: V, half: f64 }
+pub struct Shade { pub map: wgpu::TextureView, pub sampler: wgpu::Sampler, layers: Vec<wgpu::TextureView>, sights: Vec<(wgpu::Buffer, wgpu::BindGroup)>, pub house: wgpu::RenderPipeline, pub block: wgpu::RenderPipeline, boxes: [Box_; BOXES], pub now: Sights, frame: u32, sun: V, eye: V }
+fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+fn unit(a: V) -> V { let l = dot(a, a).sqrt().max(1e-9); a.map(|v| v / l) }
+fn cross(a: V, b: V) -> V { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+impl Shade {
+    pub fn new(d: &wgpu::Device) -> Self {
+        let map = d.create_texture(&wgpu::TextureDescriptor { label: Some("shade"), size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: BOXES as u32 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: KIND, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None });
+        let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("shade"), entries: &[entry(0, wgpu::ShaderStages::VERTEX, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
+        let sights = (0..BOXES).map(|_| {
+            let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("shade"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("shade"), layout: &layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
+            (b, g)
+        }).collect();
+        let whole = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("shade"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let pipe = |flags: &[&str], array_stride, step_mode, attributes: &[wgpu::VertexAttribute]| {
+            let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("cast.wgsl"), source: wgpu::ShaderSource::Wgsl(wgsl::variant("cast.wgsl", flags).unwrap_or_else(|e| panic!("{e}")).into()) });
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("shade"), layout: Some(&whole), multiview_mask: None, cache: None, primitive: Default::default(), multisample: Default::default(), fragment: None,
+                vertex: wgpu::VertexState { module: &module, entry_point: Some("vertex"), compilation_options: Default::default(), buffers: &[Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })] },
+                depth_stencil: Some(wgpu::DepthStencilState { format: KIND, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
+            })
+        };
+        let (point, four) = (wgpu::vertex_attr_array![0 => Float32x3], wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4]);
+        use wgpu::VertexStepMode::{Instance, Vertex};
+        let l = wgpu::FilterMode::Linear;
+        Shade {
+            layers: (0..BOXES as u32).map(|i| map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: i, array_layer_count: Some(1), ..Default::default() })).collect(),
+            map: map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
+            sampler: d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: l, min_filter: l, compare: Some(wgpu::CompareFunction::LessEqual), ..Default::default() }),
+            sights, house: pipe(&[], core::mem::size_of::<crate::House>() as u64, Vertex, &point), block: pipe(&["BLOCK"], 80, Instance, &four), boxes: Default::default(), now: Sights::default(), frame: 0, sun: [0.0; 3], eye: [f64::MAX; 3],
+        }
+    }
+    /// Which boxes are to be drawn for this picture, and where they are from now on.
+    pub fn aim(&mut self, q: &wgpu::Queue, e: &Eye, sun: [f32; 4]) -> Vec<usize> {
+        let z = unit([0, 1, 2].map(|i| f64::from(sun[i])));
+        let gone = [0, 1, 2].map(|i| e.eye[i] - self.eye[i]);
+        let all = dot(gone, gone) > 400.0 || dot(z, self.sun) < 0.99999;
+        if all { self.sun = z }
+        self.eye = e.eye;
+        self.frame += 1;
+        let ahead = unit([0, 1, 2].map(|i| e.at[i] - e.eye[i]));
+        let due = |c: usize| all || c < 2 || self.frame % [1, 1, 4, 12][c] == [0, 0, 1, 3][c];
+        let due: Vec<usize> = (0..BOXES).filter(|c| due(*c)).collect();
+        let z = self.sun;
+        let x = unit(cross(if z[1].abs() > 0.999 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] }, z));
+        let y = cross(z, x);
+        for &c in &due {
+            let half = NEAR * f64::from(4u32.pow(c as u32));
+            let px = 2.0 * half / f64::from(SIDE);
+            // ahead of the eye: what is behind it is not seen; and on whole dots, or an edge crawls as one moves
+            let at = [0, 1, 2].map(|i| e.eye[i] + ahead[i] * half * 0.62);
+            let mid = [(dot(x, at) / px).round() * px, (dot(y, at) / px).round() * px, dot(z, at)];
+            // a tower up-sun of the box still throws into it
+            let (back, deep) = (half + 260.0, 2.0 * half + 380.0);
+            self.boxes[c] = Box_ { x, y, z, mid, half };
+            let row = |a: V, by: f64, add: f64| [(a[0] * by) as f32, (a[1] * by) as f32, (a[2] * by) as f32, add as f32];
+            let (r, u, d) = (row(x, 0.5 / half, 0.5 - mid[0] * 0.5 / half), row(y, -0.5 / half, 0.5 + mid[1] * 0.5 / half), row(z, -1.0 / deep, (mid[2] + back) / deep));
+            self.now.at[c * 3..c * 3 + 3].copy_from_slice(&[r, u, d]);
+            (self.now.dot[c], self.now.span[c]) = (px as f32, (1.0 / deep) as f32);
+            // the same as a picture is drawn: -1 to 1, up is up, and by columns
+            let (r, u) = (r.map(|v| v * 2.0), u.map(|v| v * -2.0));
+            let m: [f32; 16] = std::array::from_fn(|i| { let k = i / 4; match i % 4 { 0 => r[k] - if k == 3 { 1.0 } else { 0.0 }, 1 => u[k] + if k == 3 { 1.0 } else { 0.0 }, 2 => d[k], _ => if k == 3 { 1.0 } else { 0.0 } } });
+            q.write_buffer(&self.sights[c].0, 0, bytes(&m));
+        }
+        due
+    }
+    /// can any of a ball throw a shadow into a box?
+    pub fn holds(&self, c: usize, (at, r): ([f32; 3], f32)) -> bool {
+        let (b, at, r) = (&self.boxes[c], at.map(f64::from), f64::from(r));
+        (dot(b.x, at) - b.mid[0]).abs() < b.half + r && (dot(b.y, at) - b.mid[1]).abs() < b.half + r && dot(b.z, at) - b.mid[2] > -(b.half + 120.0 + r)
+    }
+    pub fn begin<'a>(&'a self, e: &'a mut wgpu::CommandEncoder, c: usize, timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>) -> wgpu::RenderPass<'a> {
+        let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("shade"), timestamp_writes, depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &self.layers[c], depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), ..Default::default() });
+        r.set_bind_group(0, &self.sights[c].1, &[]);
+        r
+    }
+}

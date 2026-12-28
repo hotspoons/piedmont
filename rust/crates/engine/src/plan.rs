@@ -119,9 +119,25 @@ pub fn from_ring(ring: &[P], x: f64, z: f64) -> f64 {
         (p[0] + dx * t - x).hypot(p[1] + dz * t - z)
     }).fold(f64::MAX, f64::min)
 }
-/// `kind`: what the map says it is; `default`: nobody measured how high it is
+/// `rect`: the narrowest box round it: long, deep, and how many degrees from east to north it lies; `tags`: what the map says of it
 #[derive(Clone, Debug)]
-pub struct Building { pub ring: Vec<P>, pub height: f64, pub mid: P, pub kind: String, pub floors: Option<f64>, pub default: bool }
+pub struct Building { pub ring: Vec<P>, pub height: f64, pub mid: P, pub area: f64, pub rect: Option<[f64; 3]>, pub tags: HashMap<String, String> }
+impl Building { pub fn tag(&self, k: &str) -> &str { self.tags.get(k).map_or("", |s| s) } }
+/// How high a building is that nobody measured: as high as one of its size and use would be, by where it stands
+/// (world/househeight.ts). `x` and `y`: its first corner, east and north.
+fn guessed(kind: &str, area: f64, given: f64, x: f64, y: f64) -> f64 {
+    let at = |x: f64, y: f64| {
+        let n = |v: f64, k: i32| ((v * 10.0 + 0.5).floor() as i32).wrapping_mul(k);
+        let mix = |h: i32, by: u32, k: i32| (h ^ (h as u32 >> by) as i32).wrapping_mul(k);
+        let h = mix(mix(n(x, 73_856_093) ^ n(y, 19_349_663), 15, 0x2c1b_3c6d), 12, 0x297a_2d39);
+        f64::from((h ^ (h as u32 >> 15) as i32) as u32) / 4_294_967_296.0
+    };
+    let (u, v) = (at(x, y), at(y + 31.7, x - 11.3));
+    if area < 45.0 || ["shed", "garage", "garages", "carport", "hut", "outbuilding"].contains(&kind) { return 2.6 + v * 0.8 }
+    // a big one is a school, a shop or a warehouse, and its height is its own business
+    if area > 420.0 || !["yes", "house", "detached", "residential", "semidetached_house", "terrace"].contains(&kind) { return given }
+    if kind == "terrace" { 8.2 + v * 0.8 } else if u < 0.22 { 4.6 + v * 0.7 } else if u < 0.45 { 6.0 + v * 0.7 } else { 7.6 + v * 1.2 }
+}
 
 /// how the ground beside a road looks (world/zoning.ts)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,12 +161,15 @@ impl Plan {
         let ring = |b: &Value| -> Option<Vec<P>> { let l: Vec<P> = b["ring"].as_array()?.iter().map(xz).collect(); (l.len() > 2).then_some(l) };
         let list = |k: &str| m[k].as_array().into_iter().flatten().collect::<Vec<_>>();
         let roads = branches(m).filter_map(|b| Some(road(b, line(b)?))).collect();
-        let paths = ["driveways", "stubs"].iter().flat_map(|k| list(k)).filter_map(|b| Some(Road { line: line(b)?, half: b["width_m"].as_f64().unwrap_or(3.6) / 2.0 + 0.4, ..Road::default() })).collect();
+        let paths = ["driveways", "stubs"].iter().flat_map(|k| list(k)).filter_map(|b| Some(Road { name: b["service"].as_str().unwrap_or("").into(), line: line(b)?, half: b["width_m"].as_f64().unwrap_or(3.6) / 2.0 + 0.4, ..Road::default() })).collect();
         let walks = list("sidewalks").into_iter().filter_map(|b| Some(Road { name: b["kind"].as_str().unwrap_or("").into(), line: line(b)?, half: b["width_m"].as_f64().unwrap_or(1.5) / 2.0, marked: b["marked"] == true, ..Road::default() })).collect();
         let buildings = list("buildings").into_iter().filter_map(|b| {
             let ring = ring(b)?;
             let k = ring.len() as f64;
-            Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height: b["height_m"].as_f64().unwrap_or(5.0), kind: b["tags"]["building"].as_str().unwrap_or("yes").into(), floors: b["tags"]["building:levels"].as_f64().or_else(|| b["tags"]["building:levels"].as_str()?.parse().ok()), default: b["height_src"] == "default" })
+            let tags: HashMap<String, String> = b["tags"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str().map(String::from).or_else(|| v.as_f64().map(|n| n.to_string()))?))).collect();
+            let (r, area, given) = (&b["rect"], b["area_m2"].as_f64().unwrap_or(100.0), b["height_m"].as_f64().unwrap_or(6.0));
+            let height = if b["height_src"] == "default" { guessed(tags.get("building").map_or("yes", |s| s), area, given, ring[0][0], -ring[0][1]) } else { given };
+            Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height, area, rect: r.is_object().then(|| [n(&r["w"]), n(&r["d"]), n(&r["yaw_deg"])]), tags })
         }).collect();
         let mut land: Vec<Land> = list("landuse").into_iter().filter_map(|l| {
             let zone = match l["class"].as_str()? {

@@ -1,11 +1,11 @@
 //! The pieces of a map on the card, and a picture of them.
-use crate::{data::*, kit::{entry, levels, picture, How, Kit}, post::{whole, Post, Target}, timer::Timer, Gpu};
+use crate::{data::*, kit::{entry, levels, picture, How, Kit}, post::{whole, Post, Target}, shade::Shade, timer::Timer, Gpu};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
-struct Up { round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, solid: Option<(wgpu::Buffer, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)> }
+struct Up { round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)> }
 pub struct Scene {
-    kit: Kit, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, solid: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
+    kit: Kit, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
     own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, target: Option<Target>, timer: Option<Timer>,
     /// of the last picture
     pub triangles: u32, pub draws: u32,
@@ -27,19 +27,21 @@ impl Room {
 impl Scene {
     pub fn new(g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self {
         use wgpu::{vertex_attr_array as attrs, VertexBufferLayout as Buffer, VertexStepMode::{Instance, Vertex}};
-        let (d, kit) = (&g.device, Kit::new(&g.device, &g.queue, stuff));
+        let (d, shade) = (&g.device, Shade::new(&g.device));
+        let kit = Kit::new(d, &g.queue, stuff, &shade);
         let own = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("photo"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture()), entry(1, wgpu::ShaderStages::FRAGMENT, picture())] });
-        let (corner, paint, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4]);
+        let (corner, house, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x2], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4]);
         let way = attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x4, 3 => Float32x4, 4 => Uint8x4];
         let of = |array_stride, step_mode, attributes| [Some(Buffer { array_stride, step_mode, attributes })];
         Scene {
             ground: kit.pipeline(d, "ground.wgsl", How { own: Some(&own), buffers: &of(28, Vertex, &corner), ..Default::default() }),
             road: kit.pipeline(d, "road.wgsl", How { buffers: &of(56, Vertex, &way), bias: 4, ..Default::default() }),
-            solid: kit.pipeline(d, "paint.wgsl", How { buffers: &of(24, Vertex, &paint), bias: 8, ..Default::default() }),
+            house: kit.pipeline(d, "house.wgsl", How { buffers: &of(64, Vertex, &house), ..Default::default() }),
+            front: kit.pipeline(d, "house.wgsl", How { flags: &["FRONT"], buffers: &of(64, Vertex, &house), ..Default::default() }),
             block: kit.pipeline(d, "block.wgsl", How { buffers: &of(80, Instance, &row), ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { buffers: &of(32, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            post: Post::new(d, &kit, format), kit, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), target: None, timer: Timer::new(d, &g.queue), triangles: 0, draws: 0,
+            post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), target: None, timer: Timer::new(d, &g.queue), triangles: 0, draws: 0,
         }
     }
     /// the same pieces, to be drawn on another format
@@ -65,12 +67,12 @@ impl Scene {
         let v = wgpu::BufferUsages::VERTEX;
         // a ball round all that is in it, to tell whether any of it is in the picture
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-        for p in p.ground.iter().map(|c| c.at).chain(p.solid.iter().map(|c| c.at)) { for i in 0..3 { lo[i] = lo[i].min(p[i]); hi[i] = hi[i].max(p[i]) } }
+        for p in p.ground.iter().map(|c| c.at).chain(p.houses.iter().map(|c| c.at)) { for i in 0..3 { lo[i] = lo[i].min(p[i]); hi[i] = hi[i].max(p[i]) } }
         let round = ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0);
         self.pieces.insert(key, Up {
             round, ground: buffer(bytes(&p.ground), v), idx: buffer(bytes(&p.idx), wgpu::BufferUsages::INDEX), count: p.idx.len() as u32, photo, own,
             ways: (!p.ways.is_empty()).then(|| (buffer(bytes(&p.ways), v), buffer(bytes(&p.way_idx), wgpu::BufferUsages::INDEX), p.way_idx.len() as u32)),
-            solid: (!p.solid.is_empty()).then(|| (buffer(bytes(&p.solid), v), p.solid.len() as u32)),
+            houses: (!p.houses.is_empty()).then(|| (buffer(bytes(&p.houses), v), buffer(bytes(&p.house_idx), wgpu::BufferUsages::INDEX), p.plain, p.house_idx.len() as u32)),
         });
     }
     /// what the card itself took for pictures drawn a moment ago, in milliseconds; none: it does not tell
@@ -78,15 +80,28 @@ impl Scene {
     pub fn draw(&mut self, g: &Gpu, s: &Shot, view: &wgpu::TextureView, size: [u32; 2]) {
         let d = &g.device;
         if self.target.as_ref().is_none_or(|t| t.size != size) { self.target = Some(self.post.target(d, size)) }
-        let sight = self.kit.tell(&g.queue, &s.eye, s.sky, size, s.seconds);
+        let due = self.shade.aim(&g.queue, &s.eye, s.sky.light.lamp);
+        let sight = self.kit.tell(&g.queue, &s.eye, s.sky, self.shade.now, size, s.seconds);
         let (at_blocks, at_rects) = (self.blocks.fill(g, s.blocks), self.rects.fill(g, s.rects));
         let to = self.target.as_ref().unwrap();
-        let (first, last) = self.timer.as_mut().and_then(Timer::writes).unzip();
+        let (mut first, last) = self.timer.as_mut().and_then(Timer::writes).unzip();
         let mut e = d.create_command_encoder(&Default::default());
         (self.triangles, self.draws) = (0, 7);
+        for c in due {
+            let mut r = self.shade.begin(&mut e, c, first.take());
+            // (a car's own shadow from a quarter of a mile is nothing)
+            if !s.blocks.is_empty() && c < 3 {
+                r.set_pipeline(&self.shade.block);
+                r.set_vertex_buffer(0, at_blocks.slice(..));
+                r.draw(0..36, 0..s.blocks.len() as u32);
+                self.draws += 1;
+            }
+            r.set_pipeline(&self.shade.house);
+            for (b, i, _, n) in self.pieces.values().filter(|t| self.shade.holds(c, t.round)).filter_map(|t| t.houses.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); self.draws += 1 }
+        }
         {
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene"), timestamp_writes: first, occlusion_query_set: None, multiview_mask: None,
+                label: Some("scene"), timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(&to.one), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard } })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
             });
@@ -99,8 +114,15 @@ impl Scene {
                 self.triangles += s.blocks.len() as u32 * 12;
                 self.draws += 1;
             }
-            r.set_pipeline(&self.solid);
-            for (b, n) in seen.iter().filter_map(|t| t.solid.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..*n, 0..1); self.triangles += n / 3; self.draws += 1 }
+            for front in [false, true] {
+                r.set_pipeline(if front { &self.front } else { &self.house });
+                for (b, i, plain, n) in seen.iter().filter_map(|t| t.houses.as_ref()) {
+                    let part = if front { *plain..*n } else { 0..*plain };
+                    if part.is_empty() { continue }
+                    r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(part.clone(), 0, 0..1);
+                    self.triangles += part.len() as u32 / 3; self.draws += 1;
+                }
+            }
             r.set_pipeline(&self.road);
             for (b, i, n) in seen.iter().filter_map(|t| t.ways.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); self.triangles += n / 3; self.draws += 1 }
             r.set_pipeline(&self.ground);
@@ -173,5 +195,5 @@ mod tests {
         assert!(in_view(&m, ([-50.0, 0.0, 0.0], 60.0)));
     }
     #[test]
-    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<Paint>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>()), (28, 24, 80, 32, 56)) }
+    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>()), (28, 64, 80, 32, 56)) }
 }

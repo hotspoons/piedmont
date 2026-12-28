@@ -2848,6 +2848,7 @@ dependencies = [
  "image",
  "piedmont-engine",
  "piedmont-render",
+ "serde_json",
 ]
 
 [[package]]
