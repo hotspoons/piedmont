@@ -71,7 +71,7 @@ export function rigFrom(found: Found, o: RigOpts): RigResult {
   if (o.mass === undefined) why.push(`Its weight is a guess from its size: ${mass} kg.`)
   // low and wide is quick
   const quick = layout === 'car' ? (height < 1.25 ? 2.5 : height < 1.38 ? 1.5 : 1) : 1
-  const rig: Rig & { layout: Layout } = { layout, ...(layout === 'car' || layout === 'atv' ? { ackermann: 0.6 } : layout === 'truck' ? { ackermann: 0.9 } : {}), ...(found.bars.length && handlebars ? { bars: found.bars } : {}), axles }
+  const rig: Rig & { layout: Layout } = { layout, ...(layout === 'car' || layout === 'atv' ? { ackermann: 0.6 } : layout === 'truck' ? { ackermann: 0.9 } : {}), ...(Math.abs(found.ahead) > 0.04 ? { ahead: found.ahead } : {}), ...(found.bars.length && handlebars ? { bars: found.bars } : {}), axles }
   const model: NonNullable<VehicleDef['model']> = {
     gltf: o.gltf, turn: found.fit.turn, scale: Number(found.fit.scale.toPrecision(8)), middle: [r(found.fit.middle[0], 1e4), r(found.fit.middle[1], 1e4), r(found.fit.middle[2], 1e4)],
     ...(found.fit.up !== 'y' ? { up: found.fit.up } : {}), ...(found.leave.length ? { leave_out: found.leave.slice(0, 400) } : {}), ...(o.mesh ? { mesh: o.mesh } : {}),
@@ -96,8 +96,9 @@ export function rigFrom(found: Found, o: RigOpts): RigResult {
   const safe = track / 2 / (atv ? 1.02 : 1.2)
   if (cg > safe) { cg = safe; why.push('Its weight is put lower than usual for its height, so that it does not fall over in a bend.') }
   const bump = Math.max(...axles.map((a) => a.bump ?? 0)), sag = clamp(bump / 1.6, 0.02, 0.12), stiff = 9.81 / (4 * sag), travel = bump + sag
-  // the springs are given by how far they are to sink under the weight, and the dampers follow them
-  const overrides: Record<string, number> = { suspensionTravel: r(travel), suspensionRest: r(Math.max(0.28, travel + 0.08)), suspensionStiffness: r(stiff, 10), compression: r(Math.sqrt(stiff) * 0.32, 100), relaxation: r(Math.sqrt(stiff) * 0.4, 100) }
+  // the springs are given by how far they are to sink under the weight, and the dampers follow them. The body may roll:
+  // the springs hold it, and not a rule that says it does not
+  const overrides: Record<string, number> = { suspensionTravel: r(travel), suspensionRest: r(Math.max(0.28, travel + 0.08)), suspensionStiffness: r(stiff, 10), compression: r(Math.sqrt(stiff) * 0.32, 100), relaxation: r(Math.sqrt(stiff) * 0.4, 100), rollResist: truck ? 0.12 : atv ? 0.2 : 0.06 }
   if (mass > 3000) overrides.maxSuspensionForce = Math.round(mass * 9.81 * 1.5)
   const wide = (a: RigAxle) => Math.round(mean(a.wheels.map((w) => w.width)) * 1000), tyres = [clamp(wide(axles[0]), 40, 800), clamp(wide(axles[axles.length - 1]), 40, 800)]
   const drive = atv ? 'awd' : truck || quick > 2 || tyres[1] > tyres[0] * 1.08 ? 'rwd' : 'fwd'

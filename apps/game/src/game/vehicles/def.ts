@@ -57,6 +57,8 @@ export interface VehicleDef {
     ackermann?: number
     /** Nodes that turn with the steering and are no wheel: handlebars, a fork. */
     bars?: string[]
+    /** How far the middle of the body is in front of the middle between the first and the last axle. The solid box stands there. Left out: 0. (m) */
+    ahead?: number
     /** The axles, from the front. */
     axles: ({
       /** Its share of the steering: 1 turns as far as the steering goes, 0 not at all, less than 0 the other way. */

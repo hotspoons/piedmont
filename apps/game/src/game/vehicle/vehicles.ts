@@ -24,6 +24,7 @@
 // how a car says "street, but grippier" and keeps tracking `street` when somebody improves it. A
 // flattened copy of all forty numbers is forty numbers that silently stop tracking, and nothing ever
 // says so.
+import type { Rig } from '../vehicles/rig/arms'
 import { VEHICLES } from '../vehicles/library'
 import { DRIVE_PROFILE_NUMBER_KEYS, PROFILES, profile, type DriveProfile } from '@apex/engine/physics/profiles'
 import { validateSoundOverrides, type SoundOverrides } from '../audio/soundbank'
@@ -246,6 +247,8 @@ export interface VehicleDoc {
    * Absent, the world draws finished when that file exists.
    */
   mesh?: VehicleMesh
+  /** Where its own wheels are and what holds them, for a model whose wheels move on springs (rigphysics.ts) */
+  rig?: Rig
 }
 
 /* ---- defaults, per class --------------------------------------------------------------------- */

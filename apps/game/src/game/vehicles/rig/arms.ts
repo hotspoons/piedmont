@@ -32,7 +32,7 @@ export interface RigAxle {
   pivot?: Joint
   wheels: RigWheel[]
 }
-export interface Rig { layout?: string; ackermann?: number; axles: RigAxle[] }
+export interface Rig { layout?: string; ackermann?: number; ahead?: number; bars?: string[]; axles: RigAxle[] }
 
 const RAD = Math.PI / 180, STEPS = 24
 /** how one side moves: at each travel, how far out the middle of the wheel goes and how it leans, radians */

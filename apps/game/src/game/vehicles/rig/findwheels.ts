@@ -42,6 +42,8 @@ export interface Found {
   clearance: number
   /** the top of the body a little behind the middle: where a rider would sit */
   seat?: V3
+  /** how far the middle of the body is in front of the middle of its axles, m */
+  ahead: number
   /** nodes that turn with the bars, by their names */
   bars: string[]
   /** nodes that are no part of it: what it was put on, coarser copies */
@@ -118,7 +120,7 @@ export function findWheels(model: RigModel, o: FindOpts = {}): Found {
   const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity]
   for (const [i, p] of pieces.entries()) if (use[i]) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p.min[k]); hi[k] = Math.max(hi[k], p.max[k]) }
   const whole = Math.hypot(...sub(hi, lo))
-  const nothing = (why: string): Found => ({ wheels: [], sure: 0, layout: null, fit: { up: o.up ?? 'y', turn: o.turn ?? 0, scale: 1, middle: [0, 0, 0] }, size: { length: 0, width: 0, height: 0 }, clearance: 0, bars: [], leave: [], notes, doubts: [why], passed })
+  const nothing = (why: string): Found => ({ wheels: [], sure: 0, layout: null, fit: { up: o.up ?? 'y', turn: o.turn ?? 0, scale: 1, middle: [0, 0, 0] }, size: { length: 0, width: 0, height: 0 }, clearance: 0, ahead: 0, bars: [], leave: [], notes, doubts: [why], passed })
   if (!pieces.length || !(whole > 0)) return nothing('There are no triangles in this model.')
 
   const rounds = together(roundThings(model, pieces, use, whole))
@@ -229,7 +231,7 @@ export function findWheels(model: RigModel, o: FindOpts = {}): Found {
   if (dressed.wheels.some((w) => w.cut === 'parts')) notes.push('Some wheels share a mesh with other things. They are cut out where they are used; the file stays as it is.')
   const sure = r2(Math.min(...dressed.wheels.map((w) => w.sure), layout ? 1 : 0.3))
   if (sure < 0.6 && !byShape) doubts.push('Some of these may not be wheels. Look at each before you drive it.')
-  return { wheels: dressed.wheels, sure, layout, fit, size, clearance: dressed.clearance, seat: dressed.seat, bars: barsOf(model, dressed.wheels), leave: model.nodes.filter((_, n) => pieces.some((p) => p.node === n) && !pieces.some((p, i) => p.node === n && use[i])).map((n) => n.ref), notes: [...new Set(notes)], doubts: [...new Set(doubts)], passed: unique(passed) }
+  return { wheels: dressed.wheels, sure, layout, fit, size, clearance: dressed.clearance, seat: dressed.seat, ahead: r2(((min[0] + max[0]) / 2) * k - at[0]), bars: barsOf(model, dressed.wheels), leave: model.nodes.filter((_, n) => pieces.some((p) => p.node === n) && !pieces.some((p, i) => p.node === n && use[i])).map((n) => n.ref), notes: [...new Set(notes)], doubts: [...new Set(doubts)], passed: unique(passed) }
 }
 const ROUNDISH = 0.9
 /** handlebars, a fork, what hangs on them: the uppermost node of each, and none that has more than one wheel under it */

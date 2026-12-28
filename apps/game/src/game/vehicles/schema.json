@@ -49,6 +49,7 @@
         "layout": { "type": "choice", "options": ["car", "truck", "atv", "trike", "motorcycle", "bicycle"], "says": "What sort of vehicle it was taken for." },
         "ackermann": { "type": "number", "min": 0, "max": 1, "says": "How much further the inner front wheel turns than the outer: 1 is what a slow bend needs, 0 turns both alike. Left out: 0.6." },
         "bars": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 64, "says": "Nodes that turn with the steering and are no wheel: handlebars, a fork." },
+        "ahead": { "type": "number", "unit": "m", "min": -10, "max": 10, "says": "How far the middle of the body is in front of the middle between the first and the last axle. The solid box stands there. Left out: 0." },
         "axles": {
           "type": "list", "min": 1, "max": 10, "required": true, "says": "The axles, from the front.",
           "of": { "type": "object", "fields": {

@@ -276,6 +276,7 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `rig.layout` | `car`, `truck`, `atv`, `trike`, `motorcycle`, `bicycle` |  | What sort of vehicle it was taken for. |
 | `rig.ackermann` | number, 0 to 1 |  | How much further the inner front wheel turns than the outer: 1 is what a slow bend needs, 0 turns both alike. Left out: 0.6. |
 | `rig.bars` | list of texts |  | Nodes that turn with the steering and are no wheel: handlebars, a fork. |
+| `rig.ahead` | number, m, -10 to 10 |  | How far the middle of the body is in front of the middle between the first and the last axle. The solid box stands there. Left out: 0. |
 | `rig.axles` | list of groups | needed | The axles, from the front. |
 | `rig.axles[].steer` | number, -1 to 1 | `0` | Its share of the steering: 1 turns as far as the steering goes, 0 not at all, less than 0 the other way. |
 | `rig.axles[].hang` | `arms`, `beam`, `fork`, `swingarm`, `fixed` | `"arms"` | What holds the wheels: two arms each, one stiff axle, a fork, a swinging arm, or nothing that gives. |
