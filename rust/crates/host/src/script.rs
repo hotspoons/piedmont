@@ -7,8 +7,9 @@ use std::{cell::Cell, path::{Path, PathBuf}, time::Instant};
 
 /// the `Floor` of core.ts over the seven globals
 pub const FLOOR: &str = "const floor = { layout: __layout, count: () => __count, cars: () => [__cars, 0], which: () => [__which, 0], part: () => [__part, 0], op: __op };
-globalThis.console ??= Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map((k) => [k, (...a) => __log(a.map(String).join(' '))]));
-globalThis.performance ??= { now: () => __op(3) };
+globalThis.performance ??= { now: () => __op(3) };\n";
+/// what any game may take for granted, whatever runs it
+pub const PAGE: &str = "globalThis.console ??= Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map((k) => [k, (...a) => __log(a.map(String).join(' '))]));
 globalThis.structuredClone ??= function clone(v) { return v === null || typeof v !== 'object' ? v : Array.isArray(v) ? v.map(clone) : v instanceof Map ? new Map([...v].map(clone)) : v instanceof Set ? new Set([...v].map(clone)) : ArrayBuffer.isView(v) ? v.slice() : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)])) };\n";
 
 /// JavaScript out of TypeScript, checking nothing: that is the editor's work
@@ -25,18 +26,20 @@ pub fn strip(name: &str, source: &str) -> Result<String, String> {
     Ok(oxc_codegen::Codegen::new().build(&program).code)
 }
 
-/// Where a script's imports come from: `lib` (tools/build-script.mjs), and `game:<name>` in `games`. Nowhere else.
+/// Where a script's imports come from: `lib` (tools/build-script.mjs), and `game:<name>` in `games`, or the file `main`
+/// for `game:main`. Nowhere else.
 #[derive(Clone)]
-pub struct Library { pub dir: PathBuf, pub strip_seconds: std::rc::Rc<Cell<f64>> }
+pub struct Library { pub dir: PathBuf, pub main: Option<PathBuf>, pub strip_seconds: std::rc::Rc<Cell<f64>> }
 impl Library {
-    pub fn new(dir: &Path) -> Self { Library { dir: dir.into(), strip_seconds: Default::default() } }
+    pub fn new(dir: &Path) -> Self { Library { dir: dir.into(), main: None, strip_seconds: Default::default() } }
     /// one name for a module, however it is asked for
     pub fn key(asked: &str) -> String { asked.trim_start_matches("../").trim_start_matches("./").trim_end_matches(".js").into() }
     pub fn text(&self, key: &str) -> Result<String, String> {
         if key.contains("..") || key.starts_with('/') { return Err(format!("no module '{key}'")) }
         let read = |p: PathBuf| std::fs::read_to_string(&p).map_err(|e| format!("no module '{key}': {e}"));
         let Some(game) = key.strip_prefix("game:") else { return read(self.dir.join("lib").join(format!("{key}.js"))) };
-        let source = read(self.dir.join("games").join(format!("{game}.ts")))?;
+        let file = self.main.clone().filter(|_| game == "main").unwrap_or_else(|| self.dir.join("games").join(format!("{game}.ts")));
+        let source = read(file)?;
         let t = Instant::now();
         let js = strip(&format!("{game}.ts"), &source);
         self.strip_seconds.set(self.strip_seconds.get() + t.elapsed().as_secs_f64());

@@ -59,6 +59,8 @@ type Job = (Key, bool);
 struct Loader { ask: mpsc::Sender<Job>, got: mpsc::Receiver<(Job, Result<Tile, String>)>, out: BTreeSet<Job> }
 
 pub struct Site {
+    /// the map's `web` directory
+    pub dir: PathBuf,
     pub name: String, pub bbox: [f64; 4], pub roads: Arc<Vec<Road>>, pub buildings: Arc<Vec<Building>>,
     /// the roads and crossings as the traffic's network reads them
     pub network: String,
@@ -109,7 +111,7 @@ impl Site {
         } }
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
         let entries = Arc::new(entries);
-        Ok(Site { name: m["slug"].as_str().unwrap_or("map").into(), bbox, roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), tiles: BTreeMap::new(), broken: BTreeMap::new(), loader: loader(entries.clone(), anchor), entries, near })
+        Ok(Site { dir: web, name: m["slug"].as_str().unwrap_or("map").into(), bbox, roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), tiles: BTreeMap::new(), broken: BTreeMap::new(), loader: loader(entries.clone(), anchor), entries, near })
     }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
@@ -163,6 +165,20 @@ impl Site {
             if d <= reach && best.is_none_or(|b| d < b.1) { best = Some((road as usize, d, p, [dx / len.sqrt(), dz / len.sqrt()])) }
         } } }
         best
+    }
+    /// in a house, or within `pad` of its walls
+    pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool {
+        self.buildings.iter().filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| {
+            let (mut within, n) = (false, b.ring.len());
+            for i in 0..n {
+                let (p, q) = (b.ring[i], b.ring[(i + 1) % n]);
+                if (p[1] > z) != (q[1] > z) && x < (q[0] - p[0]) * (z - p[1]) / (q[1] - p[1]) + p[0] { within = !within }
+                let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
+                let t = (((x - p[0]) * dx + (z - p[1]) * dz) / (dx * dx + dz * dz).max(1e-9)).clamp(0.0, 1.0);
+                if pad > 0.0 && (p[0] + dx * t - x).hypot(p[1] + dz * t - z) < pad { return true }
+            }
+            within
+        })
     }
     /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
     pub fn edge(&self, x: f64, z: f64) -> Option<f64> { self.road_at(x, z, CELL).map(|(r, d, ..)| d - self.roads[r].half) }

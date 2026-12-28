@@ -160,6 +160,8 @@ impl Game {
         }
         w.alpha = alpha;
         r.run(w, Rate::Frame, dt);
+        let faults = w.host.faults();
+        w.said.extend(faults);
         w.frames += 1;
         w.input.end();
         n

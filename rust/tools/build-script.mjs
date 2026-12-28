@@ -4,15 +4,16 @@ import { cpSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { DIST } from './bundle.mjs'
+import { DIST, library } from './bundle.mjs'
 
 const at = (p) => fileURLToPath(new URL(p, import.meta.url)), out = join(DIST, 'lib')
 rmSync(out, { recursive: true, force: true })
 await build({
-  entryPoints: { '@apex/program': at('../../apps/game/src/game/session/program.ts'), '@apex/core': at('../script/core.ts'), play: at('../script/play.ts') },
-  bundle: true, splitting: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], outdir: out, entryNames: '[dir]/[name]', chunkNames: 'chunk-[hash]', logLevel: 'error',
+  entryPoints: { '@apex/program': at('../../apps/game/src/game/session/program.ts'), '@apex/core': at('../script/core.ts'), play: at('../script/play.ts'), native: at('../script/native.ts') },
+  bundle: true, splitting: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], outdir: out, entryNames: '[dir]/[name]', chunkNames: 'chunk-[hash]', logLevel: 'error', plugins: [library],
   alias: { '@apex/program': at('../../apps/game/src/game/session/program.ts') },
 })
 mkdirSync(join(DIST, 'games'), { recursive: true })
-cpSync(at('../../apps/game/programs/lamplighters.ts'), join(DIST, 'games/lamplighters.ts'))
+for (const g of ['lamplighters', 'scuffle', 'skeleton', 'springer']) cpSync(at(`../../apps/game/programs/${g}.ts`), join(DIST, `games/${g}.ts`))
+cpSync(at('../script/sprint.ts'), join(DIST, 'games/sprint.ts'))
 cpSync(at('../script/learners.ts'), join(DIST, 'games/learners.ts'))

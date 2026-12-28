@@ -114,6 +114,8 @@ pub trait Host {
     /// A script's own say for things of one kind: `which` are their numbers, `out` is what the core decided and may be
     /// changed. False: leave them.
     fn each(&mut self, sub: u32, kind: u32, which: &[u32], out: &mut [f64]) -> bool;
+    /// what went wrong since the last time somebody asked, for whoever plays
+    fn faults(&mut self) -> Vec<String> { vec![] }
 }
 /// nobody
 pub struct Alone;

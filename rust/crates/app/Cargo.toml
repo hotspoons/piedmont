@@ -6,9 +6,15 @@ license.workspace = true
 publish.workspace = true
 description = "The native game: a window, a graphics card, a keyboard and a pad round piedmont-engine"
 
+[features]
+default = ["v8", "quickjs"]
+v8 = ["piedmont-host/v8"]
+quickjs = ["piedmont-host/quickjs"]
+
 [dependencies]
 piedmont-core = { path = "../core" }
 piedmont-engine = { path = "../engine" }
+piedmont-host = { path = "../host", default-features = false }
 font8x8 = "0.3.1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 png = "0.18.1"

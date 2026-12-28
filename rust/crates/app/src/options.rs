@@ -11,6 +11,7 @@ piedmont [map] [options]
   --traffic <n>       cars on the roads (160)
   --module <file.wasm[:order]>   a WebAssembly module; as often as you like
   --program <file.ts> a TypeScript game
+  --dist <dir>        what tools/build-script.mjs made for it (rust/dist)
   --engine v8|quickjs which engine runs it (v8)
   --size <w>x<h>      1280x720
   --backend <name>    vulkan, metal or dx12
@@ -22,7 +23,7 @@ without a window:
 keys: W A S D or the arrows, left shift for the handbrake, R back on the road, C camera, Escape pause, mouse to look round
 ";
 pub struct Options {
-    pub start: Start, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
+    pub start: Start, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
     pub keys: Vec<(Vec<&'static str>, f64)>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool,
 }
 fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
@@ -32,10 +33,15 @@ fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
         Ok((codes, s.parse().map_err(|_| format!("--keys: {s} is not a number of seconds"))?))
     }).collect()
 }
+/// beside the program in a game that was packed, and in the source tree while working on it
+fn dist() -> PathBuf {
+    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("dist")));
+    beside.filter(|d| d.exists()).unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist").into())
+}
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { start: Start::default(), modules: vec![], program: None, engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], seconds: None, shot: None, headless: false };
+        let mut o = Options { start: Start::default(), modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], seconds: None, shot: None, headless: false };
         let mut a = args;
         while let Some(k) = a.next() {
             let mut v = || a.next().ok_or_else(|| format!("{k} wants something after it"));
@@ -48,6 +54,7 @@ impl Options {
                 "--traffic" => o.start.traffic = num(v()?)? as usize,
                 "--module" => { let s = v()?; let (f, n) = s.rsplit_once(':').and_then(|(f, n)| Some((f.to_string(), n.parse().ok()?))).unwrap_or((s, 0)); o.modules.push((f.into(), n)) }
                 "--program" => o.program = Some(v()?.into()),
+                "--dist" => o.dist = v()?.into(),
                 "--engine" => o.engine = v()?,
                 "--size" => { let s = v()?; let (w, h) = s.split_once('x').ok_or("--size wants 1280x720")?; o.size = [(num(w.into())? as u32).clamp(16, 16384), (num(h.into())? as u32).clamp(16, 16384)] }
                 "--backend" => o.backend = Some(v()?),

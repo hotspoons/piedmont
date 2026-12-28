@@ -10,6 +10,7 @@ mod window;
 
 use options::Options;
 use piedmont_engine::{registry::Rate, Game, World};
+use piedmont_host::modules::{All, Modules};
 use std::{collections::VecDeque, process::ExitCode};
 
 /// Reads the command line, makes the game, hands it to `extend`, and plays it.
@@ -19,13 +20,21 @@ pub fn main(extend: impl FnOnce(&mut Game) -> Result<(), String>) -> ExitCode {
 }
 fn play(o: Options, extend: impl FnOnce(&mut Game) -> Result<(), String>) -> Result<(), String> {
     let mut g = Game::new(&o.start)?;
-    // the module's ice is under the script's boots: what is compiled in first, then modules, then the script
     extend(&mut g)?;
-    host(&mut g, &o)?;
+    if !o.modules.is_empty() {
+        let mut m = Modules::default();
+        for (f, order) in &o.modules {
+            let name = f.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into());
+            m.add(&name, *order, &std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?, FUEL)?;
+        }
+        g.world.host = Box::new(All::new(m));
+    }
+    let program = o.program.as_ref().map(|f| piedmont_host::live::attach(&mut g, f, &o.dist, &o.engine)).transpose()?;
     if let Some(s) = &g.world.site { println!("{}: {} pieces of ground, {} roads, {} houses", s.name, s.count(), s.roads.len(), s.buildings.len()) }
-    if o.shot.is_some() || o.headless { shot::run(g, &o) } else { window::run(g, o) }
+    if o.shot.is_some() || o.headless { shot::run(g, &o, program) } else { window::run(g, o) }
 }
-fn host(_: &mut Game, _: &Options) -> Result<(), String> { Ok(()) }
+/// what a module may do in one call, about an instruction each: some milliseconds
+const FUEL: u64 = 10_000_000;
 
 /// the last things somebody was told, each for a few seconds
 #[derive(Default)]

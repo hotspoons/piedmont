@@ -1,7 +1,7 @@
 //! WebAssembly modules that hook the core. Each has a memory of its own and nothing imported: no clock, no files, no
 //! chance, so what it does depends on what it is given. It is given fuel for every call; one that traps or runs
 //! out has not happened, and after three such it is not asked again.
-use piedmont_core::hooks::{take_back, Batch, Host, Phase, ABI};
+use piedmont_core::hooks::{take_back, Batch, Host, Phase, ABI, SUBSYSTEMS};
 use std::time::Instant;
 use wasmtime::{Config, Engine, Instance, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
 
@@ -11,7 +11,7 @@ pub struct Guest {
     pub name: String,
     /// lower goes first before the core's work, and last after it
     pub order: i32,
-    pub faults: u32, pub last_fault: String, pub calls: u64, pub seconds: f64,
+    pub faults: u32, pub last_fault: String, told: u32, pub calls: u64, pub seconds: f64,
     store: Store<StoreLimits>, memory: Memory,
     wants: TypedFunc<(u32, u32), u32>, buffer: TypedFunc<u32, u32>, hook: TypedFunc<(u32, u32), u32>, config: Option<TypedFunc<u32, ()>>,
     /// for each call; none: not counted
@@ -56,7 +56,7 @@ impl Modules {
             let abi = i.get_typed_func::<(), u32>(&mut store, "pm_abi")?.call(&mut store, ())?;
             if abi != ABI { return Err(wasmtime::Error::msg(format!("it speaks version {abi} of the hooks and this is {ABI}"))) }
             Ok(Guest {
-                name: name.into(), order, faults: 0, last_fault: String::new(), calls: 0, seconds: 0.0,
+                name: name.into(), order, faults: 0, last_fault: String::new(), told: 0, calls: 0, seconds: 0.0,
                 memory: i.get_memory(&mut store, "memory").ok_or_else(|| wasmtime::Error::msg("no memory"))?,
                 wants: i.get_typed_func(&mut store, "pm_wants")?, buffer: i.get_typed_func(&mut store, "pm_buffer")?, hook: i.get_typed_func(&mut store, "pm_hook")?,
                 config: i.get_typed_func(&mut store, "pm_config").ok(), store, fuel, scratch: vec![],
@@ -104,4 +104,20 @@ impl Host for Only {
     fn wants(&self, _: u32, phase: Phase) -> bool { self.on[phase as usize] }
     fn hook(&mut self, sub: u32, phase: Phase, batch: &mut Batch) -> bool { self.m.hook(sub, phase, batch) }
     fn each(&mut self, _: u32, _: u32, _: &[u32], _: &mut [f64]) -> bool { false }
+}
+
+/// the modules, for every subsystem there is
+pub struct All { pub m: Modules, on: Vec<(u32, [bool; 3])> }
+impl All {
+    pub fn new(mut m: Modules) -> Self { let on = SUBSYSTEMS.iter().map(|s| (s.id, Phase::ALL.map(|p| m.anybody(s.id, p)))).collect(); All { m, on } }
+    /// one line for each module that did not do its work, with what went wrong; each is told once
+    pub fn faults(&mut self) -> Vec<String> {
+        self.m.guests.iter_mut().filter(|g| g.faults > g.told).map(|g| { g.told = g.faults; format!("module {}: {}{}", g.name, g.last_fault.lines().last().unwrap_or(""), if g.faults >= FAULTS { "; it is not asked again" } else { "" }) }).collect()
+    }
+}
+impl Host for All {
+    fn wants(&self, sub: u32, phase: Phase) -> bool { self.on.iter().any(|(id, on)| *id == sub && on[phase as usize]) }
+    fn hook(&mut self, sub: u32, phase: Phase, batch: &mut Batch) -> bool { self.m.hook(sub, phase, batch) }
+    fn each(&mut self, _: u32, _: u32, _: &[u32], _: &mut [f64]) -> bool { false }
+    fn faults(&mut self) -> Vec<String> { All::faults(self) }
 }

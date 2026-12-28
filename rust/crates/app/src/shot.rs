@@ -2,10 +2,11 @@
 //! ground is waited for, so the same command ends in the same place every time.
 use crate::{gpu::{backends, instance, Gpu, COLOR}, hud, options::{press, Options}, scene::{blocks, Scene}, table, News};
 use piedmont_engine::{clock::Times, Game};
-use std::time::Instant;
+use piedmont_host::live::Program;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 const DT: f64 = 1.0 / 60.0;
-pub fn run(mut g: Game, o: &Options) -> Result<(), String> {
+pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> Result<(), String> {
     g.world.patient = true;
     let (mut news, mut times) = (News::default(), Times::default());
     let (n, from) = ((o.end().unwrap_or(2.0) / DT).round() as u64, g.world.here());
@@ -26,6 +27,7 @@ pub fn run(mut g: Game, o: &Options) -> Result<(), String> {
     let [mid, slow, slower, most] = times.say();
     println!("simulation, ms for a picture's worth: {mid:.2} in the middle, {slow:.2} at 95 %, {slower:.2} at 99 %, {most:.2} at most (the ground is waited for)");
     table(&g);
+    if let Some(p) = program { println!("the game: {}", p.borrow_mut().state(&mut g.world)) }
     let Some(out) = &o.shot else { return Ok(()) };
     let gpu = Gpu::new(instance(backends(o.backend.as_deref())?), None)?;
     println!("{}", gpu.say());
