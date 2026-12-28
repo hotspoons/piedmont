@@ -120,9 +120,22 @@ def ico() -> bytes:
     return head + b"".join(all_)
 
 
+def side() -> bytes:
+    """the same road beside the installer's first and last words: a .bmp, twice as large as it is shown"""
+    w, h = 328, 628
+    dots = bytearray()
+    for y in reversed(range(h)):
+        for x in range(w):
+            r, g, b = mac.dot(0.5 + ((x + 0.5) / w - 0.5) * 0.55, (y + 0.5) / h)
+            dots += bytes(round(min(max(q, 0), 1) * 255) for q in (b, g, r))
+        dots += bytes(-w * 3 % 4)
+    return b"BM" + struct.pack("<IHHIIiiHHIIiiII", 54 + len(dots), 0, 0, 54, 40, w, h, 1, 24, 0, len(dots), 0, 0, 0, 0) + dots
+
+
 def resources(work: Path) -> Path:
     """the icon, the version and the manifest, as something the linker takes"""
     (work / "piedmont.ico").write_bytes(ico())
+    (work / "side.bmp").write_bytes(side())
     shutil.copy(HERE / "piedmont.manifest", work / "piedmont.manifest")
     v = version()
     (work / "piedmont.rc").write_text(f"""1 ICON "piedmont.ico"
@@ -243,7 +256,10 @@ def third(to: Path) -> None:
     for n in sorted({n for f in (RUST / "dist" / "lib").rglob("*.js") for n in re.findall(r"node_modules/((?:@[\w.-]+/)?[\w.-]+)/", f.read_text())}):
         if not n.startswith("@apex/"):
             add(n, [f for f in (REPO / "node_modules" / n).iterdir() if LICENCE.match(f.name)])
-            listed.append(f"  {n}, in the TypeScript games' modules")
+            p = json.loads((REPO / "node_modules" / n / "package.json").read_text())
+            source = p.get("repository") or p.get("homepage")
+            # (bitECS is under the MPL, which wants it said where its source is)
+            listed.append(f"  {n} {p['version']}  ({p.get('license')}), unchanged, in the TypeScript games' modules; its source: {source['url'] if isinstance(source, dict) else source}")
     rule = "\n\n" + "=" * 100 + "\n"
     out = "What others made and is in this program, and the licences they gave it under.\nThe maps' data is in sites\\CREDITS.txt, and the sounds are in sounds\\CREDITS.md.\n\n" + "\n".join(listed)
     out += "\n\nThe packages of these came without a text of the licence, which is one of those below or its standard text:\n" + "\n".join(bare) if bare else ""
@@ -397,7 +413,7 @@ def main() -> None:
             raise SystemExit(f"there is no baked map in {s}")
     if not o.bundle:
         build(o)
-    elif not (o.work / "piedmont.ico").exists():
+    elif not (o.work / "side.bmp").exists():
         resources(o.work)
     exe, d = target() / TARGET / o.profile / "piedmont.exe", o.out / "Piedmont"
     examine(exe)

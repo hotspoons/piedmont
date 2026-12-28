@@ -26,6 +26,8 @@ VIAddVersionKey "LegalCopyright" "The Piedmont authors. Apache License 2.0"
 
 !define MUI_ICON "${WORK}/piedmont.ico"
 !define MUI_UNICON "${WORK}/piedmont.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${WORK}/side.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "${WORK}/side.bmp"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "This puts the game Piedmont on this computer, for you alone. It needs no administrator's rights.$\r$\n$\r$\nIt plays without a network: the maps are in here, and it asks no service for anything.$\r$\n$\r$\nMap data (c) OpenStreetMap contributors, and others: sites\CREDITS.txt in the game's folder."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Piedmont.exe"
