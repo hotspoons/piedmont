@@ -27,7 +27,9 @@ impl Tile {
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is
     /// taken up by looking where the post next to the first guess really stands.
-    pub fn ground(&self, x: f64, z: f64) -> Option<f64> {
+    pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.near(x, z, 1e-3) }
+    /// and up to `edge` posts past its last ones
+    fn near(&self, x: f64, z: f64, edge: f64) -> Option<f64> {
         let det = self.along[0] * self.down[1] - self.along[1] * self.down[0];
         let steps = |dx: f64, dz: f64| [(dx * self.down[1] - dz * self.down[0]) / det, (self.along[0] * dz - self.along[1] * dx) / det];
         let [mut u, mut v] = steps(x - self.from[0], z - self.from[1]);
@@ -39,8 +41,7 @@ impl Tile {
             let d = steps(x - q[0], z - q[2]);
             (u, v) = (i as f64 + d[0], k as f64 + d[1]);
         }
-        const EDGE: f64 = 1e-3;
-        if !(u >= -EDGE && v >= -EDGE && u <= (self.cols - 1) as f64 + EDGE && v <= (self.rows - 1) as f64 + EDGE) { return None }
+        if !(u >= -edge && v >= -edge && u <= (self.cols - 1) as f64 + edge && v <= (self.rows - 1) as f64 + edge) { return None }
         let (i, k) = (post(u, self.cols), post(v, self.rows));
         let (fu, fv) = (u - i as f64, v - k as f64);
         let h = |i: usize, k: usize| p(i, k)[1];
@@ -170,8 +171,9 @@ impl Site {
     }
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> {
         // the fine tiles first: where a coarse one overlaps, the fine one is what is drawn
-        let find = |fine: bool| self.tiles.iter().filter(|(k, t)| t.fine == fine && { let e = &self.entries[k]; (e.mid[0] - x).abs() <= e.half + 40.0 && (e.mid[1] - z).abs() <= e.half + 40.0 }).find_map(|(_, t)| t.ground(x, z));
-        find(true).or_else(|| find(false))
+        let find = |fine: bool, edge: f64| self.tiles.iter().filter(|(k, t)| t.fine == fine && { let e = &self.entries[k]; (e.mid[0] - x).abs() <= e.half + 40.0 && (e.mid[1] - z).abs() <= e.half + 40.0 }).find_map(|(_, t)| t.near(x, z, edge));
+        // Two tiles do not quite meet: there is a crack of some centimetres, and it is as high as the tile beside it.
+        find(true, 1e-3).or_else(|| find(false, 1e-3)).or_else(|| find(true, 0.5)).or_else(|| find(false, 0.5))
     }
     pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> { self.water.at(x, -z) }
     /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there
