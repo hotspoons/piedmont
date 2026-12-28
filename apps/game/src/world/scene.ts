@@ -77,7 +77,7 @@ import { loadSurfacesDoc, resolveSurfaceSets, type SurfacesDoc } from '../assets
 import { buildPower } from './power'
 import { buildMast, compoundHalf } from './masts'
 import { buildRetaining } from './retaining'
-import { WalkNet } from './walks'
+import { behindKerb, WalkNet } from './walks'
 import { buildBarriers, buildFurniture, buildSidewalks, sidewalkCover } from './furniture'
 import { urbanIndex } from './streetsection'
 import { buildStreetKit } from './streetkit'
@@ -5541,6 +5541,11 @@ if (uLodOn > 0.5) {
    * building and strip units it sits beside.
    */
   const walks = new WalkNet()
+  // people walk where the walks are drawn, and on a bridge where it has its own
+  walks.lay = (pts, half) => {
+    const at = pts.map(([x, y]) => ({ x, z: -y })), by = T.STREET_KERBS >= 0.5 ? behindKerb(at, at.map((p) => kerbInfo(p.x, p.z)), (half + 0.35) * 2) : []
+    return pts.map(([x, y], i) => bridges?.onWalk(x, y) ?? (by[i] ? [x + by[i]![0], y - by[i]![1]] : [x, y]))
+  }
   const addStreet = async (m: Manifest, xnodes: typeof crossingNodes, budget: Budget, part: StreetPart<(typeof crossingNodes)[number]> | null = null) => {
     const first = !streetRoot
     walks.add(m.sidewalks)

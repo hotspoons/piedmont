@@ -30,7 +30,7 @@ import numpy as np
 
 from .bridgedoc import FOOT, NO_RAIL, FinishedGround, _at, _cum, _Ground, _merge, _roads
 from .bridges import _num
-from .tiers import ROOM_M, SAME_M, bed, rank
+from .tiers import in_cutting, ROOM_M, SAME_M, bed, rank
 
 #: a joint of the two within this of the crossing makes it a junction
 JOINT_M = 3.0
@@ -190,6 +190,12 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
     # --- where they cross, and where they meet --------------------------------------------------------
     tree, crossings, meets = STRtree([r.line for r in roads]), 0, 0
     joints = [np.asarray([[j["x"], j["y"]] for j in js], float).reshape(-1, 2) for js in _joints(man, roads)]
+    nodes = [{j["node"]: (j["x"], j["y"]) for j in js if j.get("node") is not None} for js in _joints(man, roads)]
+
+    def shared(i, k, p) -> bool:
+        """they have a node in common, near there"""
+        return any(math.dist(nodes[q][n], (p.x, p.y)) < 2 * JOINT_M for n in nodes[i].keys() & nodes[k].keys() for q in (i, k))
+
     for i, u, k, v, p in met(roads, tree):
         r, o = roads[i], roads[k]
         za, zb = np.interp(u, r.cum, r.c[:, 2]), np.interp(v, o.cum, o.c[:, 2])
@@ -201,8 +207,8 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
                 put("step", p.x, p.y, (r.id, o.id), abs(za - zb))
             continue
         bad = judge(za, zb, here(i, u), here(k, v))
-        if bad and bad[0] == "unsorted" and _along(r.line, u, o.line, v) > 0.94:
-            meets += 1  # a ramp running into its road, whose lines cross before the joint
+        if bad and bad[0] == "unsorted" and (_along(r.line, u, o.line, v) > 0.94 or shared(i, k, p)):
+            meets += 1  # a ramp running into its road, whose lines cross a little before the joint
             continue
         if bad and bad[0] == "unsorted" and not any(t["bridge"] or t["tunnel"] or t["layer"] for t in (here(i, u), here(k, v))):
             low = float(ground.at("earth", np.array([[p.x, p.y]]))[0])
@@ -223,6 +229,7 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
     dtree = STRtree([d[0] for d in decks])
     for ln, t in rails:
         br, tn = t.get("bridge") not in (None, "no"), t.get("tunnel") not in (None, "no")
+        on_earth = None
         for i in sorted(tree.query(ln, predicate="intersects")):
             r = roads[i]
             for p in _points(ln.intersection(r.line)):
@@ -232,12 +239,15 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
                     continue  # nobody has measured how deep it lies
                 over = [k for k in dtree.query(p.buffer(4), predicate="intersects")]
                 if over:
-                    line = decks[over[0]][1]
-                    zr = float(np.interp(decks[over[0]][0].project(p), _cum(line), line[:, 2]))
+                    flat, line = decks[min(over, key=lambda k: (decks[k][0].distance(p), k))]  # tracks lie side by side
+                    zr = float(np.interp(flat.project(p), _cum(line), line[:, 2]))
                 else:
-                    m = ln.project(p)
-                    at = np.unique(np.clip(np.r_[m, np.arange(m - 150.0, m + 151.0, 10.0)], 0.0, ln.length))
-                    zr = float(bed(at, ground.at("earth", np.array([ln.interpolate(q).coords[0] for q in at])))[np.searchsorted(at, m)])
+                    if on_earth is None:
+                        on_earth = rail_bed(ln, ground)
+                    zr = float(np.interp(ln.project(p), *on_earth))
+                    low = float(ground.at("earth", np.array([[p.x, p.y]]))[0])
+                    if in_cutting(z, low, zr, me, {"bridge": br, "layer": _num(t.get("layer"), 0)}):
+                        continue  # nor this
                 if not math.isfinite(zr) or (abs(zr - z) < SAME_M and not br and not me["bridge"] and not me["tunnel"]):
                     continue  # a level crossing
                 crossings += 1
@@ -339,6 +349,12 @@ def _joints(man: dict, roads) -> list[list[dict]]:
     every.update({(round(j["x"], 1), round(j["y"], 1)): {k: v for k, v in j.items() if k != "s"} for j in own or []})
     by["spine"] = list(every.values())
     return [by.get(r.id, []) for r in roads]
+
+
+def rail_bed(ln, ground) -> tuple[np.ndarray, np.ndarray]:
+    """(metres along, height) of a railway on the ground: what the solver takes it for, too"""
+    s = np.linspace(0, ln.length, max(2, int(ln.length / 10) + 1))
+    return s, bed(s, ground.at("earth", _at(_cum(c := np.asarray(ln.coords, float)[:, :2]), c, s)))
 
 
 def audit(site_dir: Path, out: Path | None = None, web: Path | None = None) -> dict:

@@ -187,6 +187,27 @@ export function offBridge<R extends { id?: string; coords: number[][] }>(runs: r
   })
 }
 
+/**
+ * A path where the ground drawn is far over the one it was measured on, behind a rise no path climbs, is in there: under a
+ * bridge, where the bank of the road beside it is wider than in life. It ends at that bank and comes out behind it, and
+ * does not go up to the road and down again. Gives the runs of points that are seen; `z` is the height it was measured at.
+ */
+export function outOfBanks<P extends { x: number; y: number; z: number }>(pts: readonly P[], measured: readonly number[]): P[][] {
+  const inside = pts.map((p, i) => p.y - measured[i] > 1.2)
+  if (!inside.includes(true)) return [[...pts]]
+  const steep = (i: number, k: number) => k >= 0 && k < pts.length && Math.abs(pts[i].y - pts[k].y) > 0.6 * Math.hypot(pts[i].x - pts[k].x, pts[i].z - pts[k].z)
+  const out: P[][] = [[]]
+  for (let i = 0; i < pts.length;) {
+    if (!inside[i]) { out[out.length - 1].push(pts[i++]); continue }
+    let j = i, wall = steep(i, i - 1)
+    while (j < pts.length && inside[j]) { wall ||= steep(j, j + 1); j++ }
+    if (wall) out.push([])
+    else for (let k = i; k < j; k++) out[out.length - 1].push(pts[k])
+    i = j
+  }
+  return out.filter((r) => r.length > 1)
+}
+
 /** the same line with a point at least every `m` metres */
 export function every(pts: readonly (readonly number[])[], m: number): number[][] {
   const out: number[][] = [[...pts[0]]]
@@ -237,7 +258,7 @@ export function buildTrailsAndRail(
       drawnTrailIds.add(key)
     }
     if (!r.coords || r.coords.length < 2) continue
-    const raw = overDeck?.(r.coords) ? every(r.coords, 3) : r.coords
+    const decked = overDeck?.(r.coords), raw = decked ? every(r.coords, 3) : r.coords
     const pts = raw.map((p, i) => {
       const a = raw[Math.max(0, i - 1)], b = raw[Math.min(raw.length - 1, i + 1)]
       const x = p[0]
@@ -259,7 +280,7 @@ export function buildTrailsAndRail(
       const paving = trailPaving({ surface: r.surface, trailblazed: r.trailblazed })
       const s = sweep(TRAIL_HEX[paving])
       const w = Math.max(0.6, Math.min(6, r.width_m || TRAIL_DEFAULT_W[r.kind] || 1.4))
-      counts.metres += ribbon(pts, w, TRAIL_LIFT_M, 0, s.pos, s.idx)
+      for (const q of decked ? [pts] : outOfBanks(pts, raw.map((p) => p[2]))) counts.metres += ribbon(q, w, TRAIL_LIFT_M, 0, s.pos, s.idx)
       counts.trails++
     }
   }

@@ -1,7 +1,7 @@
 // What a trail is paved with, from its tags. Rich, 2026-10-06: "use trailblazed to decide
 // 'paving', e.g. dirt". The rule is arithmetic on OSM's vocabulary, so it is tested here.
 import { describe, expect, it } from 'vitest'
-import { buildTrailsAndRail, offBridge, sleeperPlacements, trailKind, trailPaving, type TrailRun } from '../src/world/trail'
+import { buildTrailsAndRail, offBridge, outOfBanks, sleeperPlacements, trailKind, trailPaving, type TrailRun } from '../src/world/trail'
 
 describe('routing a bake kind to a trail or a walk', () => {
   it('sends sidewalks and crossings to the concrete sweep', () => {
@@ -107,5 +107,18 @@ describe("a walk that a road's bridge has built itself", () => {
     const r = { id: 'w', coords: line(4) }
     expect(offBridge([r], () => true)).toEqual([])
     expect(offBridge([r], () => false)[0]).toBe(r)
+  })
+})
+
+describe('a path beside a bank that is wider than in life', () => {
+  const pts = (ys: number[]) => ys.map((y, i) => ({ x: i * 3, y, z: 0 }))
+  it('ends at the bank and comes out behind it', () => {
+    const p = pts([0, 0, 0, 3, 3.2, 3, 0, 0])
+    expect(outOfBanks(p, p.map(() => 0)).map((r) => r.map((q) => q.x))).toEqual([[0, 3, 6], [18, 21]])
+  })
+  it('goes over a rise a path can climb, and where the land was only made higher', () => {
+    const p = pts([0, 1, 2, 3, 3, 2, 1, 0])
+    expect(outOfBanks(p, p.map(() => 0))).toHaveLength(1)
+    expect(outOfBanks(pts([5, 5, 5]), [0, 0, 0])[0]).toHaveLength(3)
   })
 })

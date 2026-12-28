@@ -37,8 +37,8 @@ import numpy as np
 ROOM_M = {"road": 4.9, "rail": 6.2, "path": 3.0}
 #: less than this apart and two lines are at one height
 SAME_M = 1.5
-#: solved for this much more than wanted, so that rounding does not eat it
-SPARE_M = 0.05
+#: solved for this much more than wanted, so that rounding, and a point of the line a few metres off, do not eat it
+SPARE_M = 0.15
 #: a road this far off the bare earth is not on it
 OFF_M = 1.0
 #: two crossings of a line this near each other are parts of one stack
@@ -57,7 +57,7 @@ UNDERPASS_M = 25.0
 TUBE_M = 150.0
 
 GROUND, SURE, SOFT, NONE = 8.0, 1.0, 0.3, 0.02
-STRENGTH = {"editor": 9, "layer": 5, "far": 4, "tag": 4, "lidar": 3, "height": 2, "surface": 1}
+STRENGTH = {"editor": 9, "layer": 5, "far": 4, "tag": 4, "lidar": 3, "height": 2, "cut": 2, "surface": 1}
 
 
 @dataclass
@@ -135,6 +135,10 @@ def decide(a: Line, s: float, b: Line, t: float) -> tuple[int, str]:
     p, q = a.says(s), b.says(t)
     gap = a.at(s) - b.at(t)
     low = b if gap > 0 else a
+    if low.kind == "rail" and low.fixed:
+        top, u, m = (a, s, p) if gap > 0 else (b, t, q)
+        if in_cutting(top.at(u), top.at(u, top.earth), low.at(t if gap > 0 else s), m, q if gap > 0 else p):
+            return (1 if gap > 0 else -1), "cut"
     say = 0 if _muddled(p) or _muddled(q) else (rank(p) > rank(q)) - (rank(p) < rank(q))
     both = p["bridge"] and q["bridge"]  # of two decks the survey sees the upper one, and may have given its height to either
     if abs(gap) > ROOM_M[low.kind] - 1.0 and not p["tunnel"] and not q["tunnel"] and not (both and say * gap < 0):
@@ -152,6 +156,15 @@ def decide(a: Line, s: float, b: Line, t: float) -> tuple[int, str]:
         if max(j) > JUMP and min(j) < JUMP / 2:
             return (-1 if j[0] > j[1] else 1), "surface"
     return 0, ""
+
+
+def in_cutting(road: float, earth: float, rail: float, says: dict, rail_says: dict) -> bool:
+    """
+    A street on the ground, and a railway under it that no tag puts on a level: it runs in a cutting the survey does not
+    see for the street's own deck. How deep is a guess from the earth farther off, so the street is not raised for it.
+    """
+    plain = not any(q.get(k) for q in (says, rail_says) for k in ("bridge", "tunnel", "layer"))
+    return plain and road - rail >= SAME_M and abs(road - earth) < SAME_M
 
 
 def order(lines: list[Line], crossings: list[Crossing]) -> None:
@@ -378,7 +391,7 @@ def heights(lines: list[Line], crossings: list[Crossing], ties: list[tuple[int, 
         rho.append(r)
 
     for c in crossings:
-        if c.over is None:
+        if c.over is None or c.so == "cut":
             continue
         (hi, u), (lo, v) = ((c.a, c.s), (c.b, c.t)) if c.over == c.a else ((c.b, c.t), (c.a, c.s))
         add(point(hi, u), point(lo, v), ROOM_M[lines[lo].kind] + SPARE_M, 1e5)
@@ -394,6 +407,7 @@ def heights(lines: list[Line], crossings: list[Crossing], ties: list[tuple[int, 
     parts = [coo_matrix((v, (r, c)), shape=(few, n))]
     needs, rhos = [np.array(need, float)], [np.array(rho, float)]
     ga, gl = [], []
+    out_of = _daylight(lines, ties, deep_in)
     for k, l in enumerate(lines):
         if len(l.cum) > 1 and not l.fixed:
             h = np.diff(l.cum)
@@ -410,7 +424,7 @@ def heights(lines: list[Line], crossings: list[Crossing], ties: list[tuple[int, 
                     on &= ~_near_ends(l, 12.0)
                 g = np.flatnonzero(on)
                 if len(g):
-                    e = l.earth[g] - (COVER_M if l.cover is None else l.cover[g]) if of == "tunnel" else l.earth[g]
+                    e = l.earth[g] - np.minimum(COVER_M if l.cover is None else l.cover[g], out_of[k][g]) if of == "tunnel" else l.earth[g]
                     parts.append(coo_matrix((np.full(len(g), sgn), (np.arange(len(g)), n0[k] + g)), shape=(len(g), n)))
                     needs.append(sgn * e)
                     rhos.append(np.full(len(g), r_))
@@ -454,6 +468,21 @@ def heights(lines: list[Line], crossings: list[Crossing], ties: list[tuple[int, 
         d, now = d + t * (new - d), c_
     out = m + d
     return [l.z.copy() if l.fixed else out[n0[k]:n0[k + 1]] for k, l in enumerate(lines)]
+
+
+def _daylight(lines: list[Line], ties, deep_in: list[np.ndarray]) -> list[np.ndarray]:
+    """
+    For each point the most earth there can be over it: a tunnel that runs into a street on the ground (another line, so
+    its own end says nothing) has none there, and goes down from it no faster than its class. The service tunnel under
+    L'Enfant Plaza had its six metres right up to the street, and pulled street and ramps five metres down.
+    """
+    out = [np.full(len(l.cum), np.inf) for l in lines]
+    for i, s, k, t in [*ties, *[(k, t, i, s) for i, s, k, t in ties]]:
+        a, b = lines[i], lines[k]
+        n, m = int(np.argmin(np.abs(a.cum - s))), int(np.argmin(np.abs(b.cum - t)))
+        if deep_in[i][n] and not deep_in[k][m] and abs(b.z[m] - b.earth[m]) <= OFF_M and not b.says(t)["bridge"]:
+            out[i] = np.minimum(out[i], np.maximum(0.0, np.abs(a.cum - s) - 5.0) * a.grade * 0.9)
+    return out
 
 
 def _near_ends(l: Line, reach: float) -> np.ndarray:

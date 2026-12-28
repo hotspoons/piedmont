@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ActorWorld } from '../src/game/actors/actorworld'
 import { Crowd, type Ground } from '../src/game/npc/crowd'
 import { outAt, Passersby, type PassersbyWorld } from '../src/game/npc/passersby'
-import { WalkNet } from '../src/world/walks'
+import { behindKerb, WalkNet, type Beside } from '../src/world/walks'
 
 const run = (kind: string, a: [number, number], b: [number, number], width_m = 1.8) => {
   const n = Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3)
@@ -27,6 +27,23 @@ describe('the net of walks', () => {
     expect(n.others({ walk: 3, i: n.walks[3].pts.length - 1 }).map((o) => o.walk)).toEqual([0])
     // at a dead end there is only the way back
     expect(n.onward({ walk: 0, i: 0 }, -1, () => 0.99)).toMatchObject({ dir: 1, at: { walk: 0 } })
+  })
+  it('is walked where it is drawn, and still meets where the map says', () => {
+    const n = street()
+    let asked = 0
+    n.lay = (pts) => { asked++; return pts.map(([x, y]) => [x, y + 2]) }
+    expect(n.spot({ walk: 0, i: 10 }, 1, 0)).toEqual([n.walks[0].pts[10][0], 8])
+    n.spot({ walk: 0, i: 11 }, 1, 0)
+    expect(asked).toBe(1)
+    // a crossing is painted where it is mapped
+    expect(n.spot({ walk: 3, i: 0 }, 1, 0)[1]).toBe(-5)
+    expect(n.others({ walk: 3, i: n.walks[3].pts.length - 1 }).map((o) => o.walk)).toEqual([0])
+  })
+  it('steps out behind the kerb of its own road only', () => {
+    const pts = [0, 3, 6, 9].map((x) => ({ x, z: 0 })), at = (d: number, who = 1): Beside => ({ d, who, gx: 0, gz: 1 })
+    expect(behindKerb(pts, [at(-1), at(0.1), at(3), at(-1, 2)], 1.8)).toEqual([[0, 2.1], [0, 1], null, null])
+    // heading out of the road it crosses it
+    expect(behindKerb(pts.map((p) => ({ x: 0, z: p.x })), pts.map(() => at(-1)), 1.8)).toEqual([null, null, null, null])
   })
   it('leaves out what is not for walking', () => { const n = new WalkNet(); n.add([run('steps', [0, 0], [9, 0]), run('cycleway', [0, 0], [9, 0])]); expect(n.walks).toHaveLength(0) })
 })
