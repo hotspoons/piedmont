@@ -220,11 +220,11 @@ export function flightMaterials(): { craft: THREE.ShaderMaterial; stroke: THREE.
   const lib = (THREE.ShaderLib.basic as unknown as { uniforms: Record<string, THREE.IUniform> }).uniforms
   const air = Object.fromEntries(Object.entries(lib).filter(([k]) => k.startsWith('uAerial')))
   const fog = () => ({ fogColor: { value: new THREE.Color() }, fogNear: { value: 1 }, fogFar: { value: 2000 }, fogDensity: { value: 0.00025 }, ...air })
-  // the frame's own alpha belongs to the mirrors (gloss.ts) and stays
-  const over = { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor } as const
+  // the frame's own alpha belongs to the mirrors (gloss.ts), 1 for what is none: an aircraft hides the mirror behind it, a lamp leaves it
+  const over = { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor } as const
   return {
     craft: new THREE.ShaderMaterial({ name: 'aircraft', uniforms: { ...sceneLightUniforms, ...flightUniforms, ...fog() }, vertexShader: CRAFT_VERT, fragmentShader: CRAFT_FRAG, fog: true, ...over }),
     stroke: new THREE.ShaderMaterial({ name: 'flight-strokes', uniforms: { ...sceneLightUniforms, ...flightUniforms, ...fog() }, vertexShader: STROKE_VERT, fragmentShader: STROKE_FRAG, fog: true, depthWrite: false, side: THREE.DoubleSide, ...over }),
-    lamp: new THREE.ShaderMaterial({ name: 'flight-lamps', uniforms: { ...flightUniforms, ...fog() }, vertexShader: LAMP_VERT, fragmentShader: LAMP_FRAG, fog: true, depthWrite: false, ...over, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }),
+    lamp: new THREE.ShaderMaterial({ name: 'flight-lamps', uniforms: { ...flightUniforms, ...fog() }, vertexShader: LAMP_VERT, fragmentShader: LAMP_FRAG, fog: true, depthWrite: false, ...over, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }),
   }
 }
