@@ -48,10 +48,13 @@ try {
   console.warn('assetlib: undici unavailable — long jobs will time out client-side')
 }
 
-const FLUX_HOST = process.env.FLUX_HOST || 'https://high-brine.richard-siomporas.basedweights.com'
+/** the address of a model server, from the environment: there is no default, and it is asked for when it is first used */
+export function hostOf(name) {
+  const at = process.env[name]
+  if (!at) throw new Error(`assetlib: set ${name} to the address of your own server (https://host[:port])`)
+  return at.replace(/\/$/, '')
+}
 const FLUX_MODEL = process.env.FLUX_MODEL || 'flux.2-dev'
-// NOT the bradley default that pipelines/assetgen still hard-codes — that is the retired 4-node cluster.
-const RECON_HOST = process.env.RECON_HOST || 'https://recon.richard-siomporas.basedweights.com'
 
 const magick = (args) => execFileSync('magick', args, { encoding: 'utf8', maxBuffer: 1 << 28 }).trim()
 
@@ -69,7 +72,7 @@ export function loadSpecs() {
 /** text→image. One view, because the reconstruction only reads one (see README). */
 async function generateView(prompt, out, { steps = 28, seed = 1, size = '1024x1024', negative = '', trueCfg = 4 }) {
   const t0 = Date.now()
-  const res = await fetch(`${FLUX_HOST}/v1/images/generations`, {
+  const res = await fetch(`${hostOf('FLUX_HOST')}/v1/images/generations`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -93,15 +96,15 @@ async function recon(images, outGlb, { seed = 1, poll = 4000 } = {}) {
   const form = new FormData()
   for (const p of images) form.append('images', new Blob([readFileSync(p)], { type: 'image/png' }), path.basename(p))
   form.append('seed', String(seed))
-  const res = await fetch(`${RECON_HOST}/reconstruct`, { method: 'POST', body: form, dispatcher })
+  const res = await fetch(`${hostOf('RECON_HOST')}/reconstruct`, { method: 'POST', body: form, dispatcher })
   const started = await res.json().catch(() => ({}))
   if (!res.ok || !started.job) throw new Error(`recon ${res.status}: ${JSON.stringify(started).slice(0, 300)}`)
   for (;;) {
     await new Promise((r) => setTimeout(r, poll))
-    const s = await (await fetch(`${RECON_HOST}/jobs/${started.job}`, { dispatcher })).json()
+    const s = await (await fetch(`${hostOf('RECON_HOST')}/jobs/${started.job}`, { dispatcher })).json()
     if (s.state === 'failed') throw new Error(`recon ${started.job} failed: ${s.detail}`)
     if (s.state === 'done') {
-      const glb = Buffer.from(await (await fetch(`${RECON_HOST}${s.asset}`, { dispatcher })).arrayBuffer())
+      const glb = Buffer.from(await (await fetch(`${hostOf('RECON_HOST')}${s.asset}`, { dispatcher })).arrayBuffer())
       writeFileSync(outGlb, glb)
       return s
     }
@@ -156,7 +159,7 @@ export async function build(spec, opts) {
     id: spec.id, class: spec.class, subject: spec.subject, view: spec.view ?? 'front-three-quarter',
     // The engine that actually drew it. assetgen records its module-level default here instead,
     // which is why every car in ext/assetgen claims it was drawn by klein when it was drawn by dev.
-    engine: { host: FLUX_HOST, model: FLUX_MODEL, steps: opts.steps, seed: opts.seed },
+    engine: { model: FLUX_MODEL, steps: opts.steps, seed: opts.seed },
     chroma,
     glassKey,
     prompt, negative, promptChars: length, builtAt: new Date().toISOString(),

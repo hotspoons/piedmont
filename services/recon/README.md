@@ -8,13 +8,13 @@ rather than babysat.
 ```bash
 # start a job
 curl -sF images=@kestrel-front.png -F images=@kestrel-side.png \
-     https://recon.richard-siomporas.basedweights.com/reconstruct
+     $RECON_HOST/reconstruct
 # {"job":"3f9a1c2d4e5b","views":2,"poll":"/jobs/3f9a1c2d4e5b"}
 
-curl -s https://recon.../jobs/3f9a1c2d4e5b
+curl -s $RECON_HOST/jobs/3f9a1c2d4e5b
 # {"job":"...","state":"done","vertices":184320,"faces":368204,"seconds":41.2,"views":2, ...}
 
-curl -sO https://recon.../jobs/3f9a1c2d4e5b/asset      # the .glb
+curl -sO $RECON_HOST/jobs/3f9a1c2d4e5b/asset      # the .glb
 ```
 
 Jobs are asynchronous because a reconstruction takes tens of seconds — too long to hold a
@@ -94,8 +94,8 @@ point at the snapshot; everything then resolves as local files.
 helm upgrade --install recon ./chart -n default
 ```
 
-**Where it runs now: `gh200-1`** (the default `~/.kube/config` context), eight GH200 nodes, at
-`https://recon.richard-siomporas.basedweights.com`. It moved there from the four-node bradley
+**Where it runs now: `gh200-1`** (the default `~/.kube/config` context), eight GH200 nodes; its
+address is not written here (`RECON_HOST`). It moved there from the four-node bradley
 cluster on 2026-09-20; the old deployment there is untouched but no longer the one to use.
 
 **The image is pinned** to `ghcr.io/hotspoons/piedmont-recon:sha-da4b51b`, the multi-arch build the GitHub

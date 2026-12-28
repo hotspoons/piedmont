@@ -12,8 +12,8 @@ import { ModelResolver } from './models.mjs'
 
 const READY = [{ type: 'Ready', status: 'True' }]
 const CRDS = [
-  { metadata: { name: 'high-brine' }, status: { conditions: READY, endpoints: { external: 'high-brine.richard-siomporas.basedweights.com', internal: 'high-brine-internal-gw.default.svc.cluster.local' } } },
-  { metadata: { name: 'zt-qwen' }, status: { conditions: READY, endpoints: { external: 'zt-qwen.richard-siomporas.basedweights.com', internal: 'zt-qwen-internal-gw.default.svc.cluster.local' } } },
+  { metadata: { name: 'high-brine' }, status: { conditions: READY, endpoints: { external: 'high-brine.models.example.com', internal: 'high-brine-internal-gw.default.svc.cluster.local' } } },
+  { metadata: { name: 'zt-qwen' }, status: { conditions: READY, endpoints: { external: 'zt-qwen.models.example.com', internal: 'zt-qwen-internal-gw.default.svc.cluster.local' } } },
 ]
 const SERVICES = [
   'epp-high-brine-high-brine-flux2-dev',
