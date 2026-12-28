@@ -1,5 +1,6 @@
 //! What a `World` looks like, as the plain data the renderer takes. Between the two, and the same in a window and in a
 //! page: no window, files, threads or clock here either.
+mod brook;
 mod building;
 pub mod clouds;
 mod dress;
@@ -8,6 +9,7 @@ mod far;
 mod figures;
 mod house;
 mod lamps;
+mod props;
 mod pylon;
 pub mod hud;
 mod menu;

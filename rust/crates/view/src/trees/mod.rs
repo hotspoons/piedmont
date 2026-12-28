@@ -204,6 +204,8 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
             let Some(n) = best else { continue };
             let o = all[n].as_ref().unwrap();
             let Some(y) = t.ground(o.x, o.z) else { continue };
+            // (a crown measured over a stream has its foot on the bank)
+            if t.beds.get().and_then(|b| b.near(o.x, o.z)).is_some_and(|n| n.d < 0.4) { continue }
             let kind = g.choose(o.x, o.z, o.tall, crowd(n, o));
             let native = SPECIES[g.kinds[kind].species].form.height * if g.kinds[kind].wood { 1.12 } else { 1.0 };
             // (what the measurement took for a tree may be a mast)

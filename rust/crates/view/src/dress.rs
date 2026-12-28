@@ -79,6 +79,7 @@ impl Dress {
 /// `photo`: the photograph's bytes, or why there are none; none at all where the card has it already
 async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(Result<Vec<u8>, String>, Form)>) -> Piece {
     let m = &t.mesh;
+    t.beds.get_or_init(|| piedmont_engine::streams::Beds::of(wet, &town.plan));
     // (a mesh counts up from the south and a photograph down from the north)
     doing("ground");
     const SOME: usize = 8192;
@@ -97,6 +98,8 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     // (the wall round the edge begins at the posts there, and goes down with them)
     let edge = rim(m.cols, m.rows);
     for (c, down) in ground.iter_mut().zip(s.sunk.iter().chain(edge.iter().chain(&edge).map(|r| &s.sunk[*r]))) { c.at[1] -= down }
+    doing("streams");
+    let props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
     doing("houses");
     let (Build { v: houses, idx: mut house_idx, fronts }, wires, lamps) = stands(t, town).await;
     let plain = house_idx.len() as u32;
@@ -112,7 +115,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     doing("photograph");
     let photo = match photo { Some((b, form)) => Some(photograph(b, form).await), None => None };
     breath().await;
-    Piece { lamps, ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires }
+    Piece { lamps, props, ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires }
 }
 /// a photograph out of its file: as `form` where it is packed for a card, and any other in dots
 pub(crate) async fn photograph(b: Result<Vec<u8>, String>, form: Form) -> Photo {

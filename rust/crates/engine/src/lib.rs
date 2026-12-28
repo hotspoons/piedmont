@@ -22,6 +22,7 @@ pub mod registry;
 pub mod rides;
 pub mod roads;
 pub mod site;
+pub mod streams;
 pub mod vehicles;
 pub mod water;
 pub mod weather;

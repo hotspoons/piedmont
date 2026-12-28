@@ -21,7 +21,7 @@ const STANDING: usize = 3;
 /// m: half the length of what is still a car
 pub const LONGEST: f64 = 2.9;
 pub const SPECS: [&Spec; 3] = [&COUPE, &SEDAN, &SUV];
-pub struct Models { pub figures: BTreeMap<String, Figure>, /** by its kind and how near it is */ cars: [[u32; 5]; 3], wheels: [u32; 3] }
+pub struct Models { pub figures: BTreeMap<String, Figure>, /** by its kind and how near it is */ cars: [[u32; 5]; 3], wheels: [u32; 3], pub kit: crate::props::Kit }
 
 static BOTH: OnceLock<(Models, Arc<Shapes>)> = OnceLock::new();
 pub fn models() -> &'static Models { &both().0 }
@@ -78,7 +78,8 @@ fn read() -> (Models, Arc<Shapes>) {
         s.end(base, start)
     }));
     let wheels = [0, 1, 2].map(|i| { let (base, start) = (s.corners.len() as u32, s.idx.len() as u32); wheel_of(&mut s, [0.0; 3], 1.0, LEVELS[i].0); s.end(base, start) });
-    (Models { figures, cars, wheels }, Arc::new(s))
+    let kit = crate::props::shapes(&mut s);
+    (Models { figures, cars, wheels, kit }, Arc::new(s))
 }
 fn point(at: V, n: V, slot: i8, tint: V, finish: V) -> Point { let b = |v: f64| (v * 255.0).round() as u8; Point { at: at.map(|v| v as f32), n: [(n[0] * 127.0) as i8, (n[1] * 127.0) as i8, (n[2] * 127.0) as i8, slot], tint: root(tint), finish: [b(finish[0]), b(finish[1]), b(finish[2]), 0] } }
 /// a place for paint or not, its colour as light, and how rough, how much of a metal and how much of a lamp it is: `PART` of world/parkedcars.ts

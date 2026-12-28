@@ -1,7 +1,8 @@
 //! What moves: cars, people, animals, boats and whatever flies.
 mod loft;
-mod models;
-use models::{car, figure, matrix, models, root, Figure, LONGEST};
+pub mod models;
+use models::{car, figure, matrix, Figure, LONGEST};
+pub use models::{models, root};
 pub use models::shapes;
 use piedmont_engine::{car::{turn, Quat, V}, modes::{air::axes, row::{Medium, Row}, State}, rides::{Empty, View}, vehicles::CarDef, World};
 use piedmont_render::{Block, Lamp, Thing};

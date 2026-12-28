@@ -1,7 +1,7 @@
 //! The water on one tile of ground (`world/water.ts`): streams as ribbons as wide as they were measured, with foam where
 //! they fall, and ponds as flat sheets, both cut at the tile's edge so that they come and go with the ground they lie on.
 use piedmont_core::Long;
-use piedmont_engine::{files::breath, site::Tile, water::{Pond, Stream, Wet, STANDS}};
+use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, water::{Pond, Stream, Wet, STANDS}};
 use piedmont_render::Wave;
 
 type P = [f64; 2];
@@ -30,20 +30,23 @@ fn stream(t: &Tile, s: &Stream, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
     let near = |i: usize| t.beside(at(i)[0], at(i)[1]);
     let mut ribbon = |from: usize, to: usize, up: f64, wide: f64, kind: f32| {
         // of a stream that leaves this tile, what is between two of its points is here if its middle is
-        let mine = |i: usize| i >= from && i < to && { let (a, b) = (at(i), at(i + 1)); t.ground((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0).is_some() };
+        let open = |i: usize| s.banks.as_ref().is_none_or(|b| !b.piped(i) && !b.piped(i + 1));
+        let mine = |i: usize| i >= from && i < to && open(i) && { let (a, b) = (at(i), at(i + 1)); t.ground((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0).is_some() };
         let mut last = None;
         for i in from..=to {
             if !mine(i) && !(i > from && mine(i - 1)) { last = None; continue }
             let (a, b, p) = (at(i.saturating_sub(1).max(from)), at((i + 1).min(to)), at(i));
             let len = (b[0] - a[0]).long(b[1] - a[1]);
             let d = if len < 1e-4 { [1.0, 0.0] } else { [(b[0] - a[0]) / len, (b[1] - a[1]) / len] };
-            let own = s.pts[i][2] + STANDS;
-            let y = near(i).map(|g| g - UNDER - own).filter(|l| *l > 0.0 && *l <= LIFT).map_or(own, |l| own + l) + up;
-            let half = s.pts[i][3] / 2.0 * wide;
+            let own = s.pts[i][2] + if s.banks.is_some() { 0.0 } else { STANDS };
+            let y = near(i).map(|g| g - UNDER - own).filter(|l| s.banks.is_none() && *l > 0.0 && *l <= LIFT).map_or(own, |l| own + l) + up;
+            // (one whose ground is cut to it runs in under its banks a little: the ground makes the edge)
+            let half = s.pts[i][3] / 2.0 * wide + if s.banks.is_some() { 0.25 } else { 0.0 };
+            let crown = s.banks.as_ref().map_or(CROWN, |b| CROWN.min(mid_depth(s.pts[i][3], b.bed) as f32));
             let first = v.len() as u32;
             let along = (i - from) as f32 / (to - from) as f32;
             for k in [-1.0, 0.0, 1.0] {
-                v.push(Wave { at: [(p[0] - d[1] * half * k) as f32, y as f32, (p[1] + d[0] * half * k) as f32], own: [if k == 0.0 || kind == FOAM { CROWN } else { 0.0 }, d[0] as f32, d[1] as f32, kind], uv: [k as f32 * 0.5 + 0.5, along] });
+                v.push(Wave { at: [(p[0] - d[1] * half * k) as f32, y as f32, (p[1] + d[0] * half * k) as f32], own: [if k == 0.0 || kind == FOAM { crown } else { 0.0 }, d[0] as f32, d[1] as f32, kind], uv: [k as f32 * 0.5 + 0.5, along] });
             }
             if let Some(o) = last { for k in 0..2u32 { idx.extend([o + k, first + k, o + k + 1, o + k + 1, first + k, first + k + 1]) } }
             last = mine(i).then_some(first);

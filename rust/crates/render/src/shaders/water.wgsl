@@ -110,9 +110,9 @@ fn met(at: vec3f, d: vec3f, start: f32, near: f32) -> vec3f {
 #if SEA
   var c = vec3f(0.0284, 0.1095, 0.147); var cover = 0.9;
 #else
-  var c = select(vec3f(0.0612, 0.162, 0.1946), vec3f(0.0467, 0.147, 0.1714), line); var cover = select(0.87, 0.82, line);
+  var c = select(vec3f(0.0612, 0.162, 0.1946), vec3f(0.045, 0.062, 0.045), line); var cover = select(0.87, 0.7, line);
 #endif
-  let shore = mix(c, vec3f(0.738, 0.8148, 0.738), 0.5);
+  let shore = mix(c, vec3f(0.738, 0.8148, 0.738), select(0.5, 0.2, line));
   let band = select(1.5, 0.3, line);
   // deeper is darker, red first; only the last of it at the bank is pale
   var body = mix(c, c * vec3f(0.3, 0.52, 0.74), 1.0 - exp(-depth / EXTINCT.g));

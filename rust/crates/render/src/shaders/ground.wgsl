@@ -1,11 +1,16 @@
 #include "spot.wgsl"
+#include "bed.wgsl"
 #include "light.wgsl"
 #include "shadow.wgsl"
 #include "haze.wgsl"
 // The ground (terrainMaterial of world/scene.ts, FLOOR_PARS of flora/undergrowth.ts). From far off it is its
 // photograph; near by the photograph only says what it is, and grass, litter and earth are painted.
-struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f }
-@vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f) -> V { return V(frame.clip * vec4f(p, 1), p, n, uv); }
+struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, /// how much of it is a stream's bed, and which kind
+  @location(3) bed: f32, @location(4) @interpolate(flat, first) kind: f32 }
+@vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f) -> V {
+  let bed = u32(round(max(-n.w, 0.0) * 32767.0));
+  return V(frame.clip * vec4f(p, 1), p, vec4f(n.xyz, max(n.w, 0.0)), uv, f32(bed % 8191u) / 8190.0, f32(bed / 8191u));
+}
 
 /// Open water past the map is painted one blue, bluer than any ground (bake/piedmont_bake/outer.py SEA): how much of a dot is that.
 fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.002)) * smoothstep(1.02, 1.22, c.b / max(c.g, 0.002)) * (1.0 - smoothstep(0.12, 0.2, c.b)); }
@@ -48,6 +53,7 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
   var floor_ = litter * (0.55 + 1.5 * wide) * leaves * (0.5 + 1.55 * patch_);
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
+  if (v.bed > 0.004) { c = mix(c, stream_bed(p, n, px, v.bed, v.kind), smoothstep(0.15, 0.6, v.bed + 0.25 * (noise(w * 1.7) - 0.5))); }
   var o = rained_on(Surface(c, n, 1.0, 0.0, 1.0), p);
   // (one colour whatever the photograph's blocks made of it, in every season, with no snow on it and a little shine)
   let sea = step(0.75, v.n.w) * painted_sea(shot);

@@ -2,9 +2,9 @@
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, stride_for, wall, Grid}};
-use crate::{bridge::Bridges, files::{breath, Files, Work}, outer::{self, Outer}, part::Part, plan::{network_of, Plan}, water::{fall, Waters, Wet}};
+use crate::{bridge::Bridges, files::{breath, Files, Work}, outer::{self, Outer}, part::Part, plan::{network_of, Plan}, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet}, ops::Deref, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet}, ops::Deref, sync::{Arc, OnceLock}};
 use wide::{f32x4, f64x2};
 
 /// a tile of the finest level, by its column and row
@@ -13,7 +13,7 @@ pub type Key = (u32, u32);
 struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: Option<String>, mid: [f64; 2], half: f64 }
 /// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name, if there is one) and to be
 /// stood on; `crowns`: how high the trees stand over it, m
-pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
+pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, /** the streams that run through it, once somebody has laid them */ pub beds: OnceLock<Beds>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
 /// heights in quarters of a metre, from the tile's north-west corner
 pub struct Crowns { pub w: usize, pub h: usize, pub data: Vec<u8> }
 impl Crowns {
@@ -39,15 +39,16 @@ impl Tile {
         wall(&mut mesh);
         breath().await;
         let crowns = match pack::file(&bytes, "chm.png") { Some(b) => bytes_slowly(b, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
-        Ok(Tile { key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
+        Ok(Tile { beds: OnceLock::new(), key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is
     /// taken up by looking where the post next to the first guess really stands.
-    pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.near(x, z, 1e-3) }
+    pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.near(x, z, 1e-3).map(|h| self.cut(x, z, h)) }
+    fn cut(&self, x: f64, z: f64, h: f64) -> f64 { self.beds.get().map_or(h, |b| b.carve(x, z, h)) }
     /// the same a little past its edge, as if it went on
-    pub fn beside(&self, x: f64, z: f64) -> Option<f64> { self.near(x, z, 10.0) }
+    pub fn beside(&self, x: f64, z: f64) -> Option<f64> { self.near(x, z, 10.0).map(|h| self.cut(x, z, h)) }
     /// and where on the tile that is, 0 to 1 from its north-west corner, as its photograph has it
-    pub fn place(&self, x: f64, z: f64) -> Option<([f64; 2], f64)> { self.find(x, z, 10.0).map(|(u, v, h)| ([u / (self.cols - 1) as f64, v / (self.rows - 1) as f64], h)) }
+    pub fn place(&self, x: f64, z: f64) -> Option<([f64; 2], f64)> { self.find(x, z, 10.0).map(|(u, v, h)| ([u / (self.cols - 1) as f64, v / (self.rows - 1) as f64], self.cut(x, z, h))) }
     /// the place that is so far, 0 to 1, from its north-west corner
     pub fn spot(&self, u: f64, v: f64) -> [f64; 2] { let (a, b) = (u * (self.cols - 1) as f64, v * (self.rows - 1) as f64); [0, 1].map(|i| self.from[i] + self.along[i] * a + self.down[i] * b) }
     /// and up to `edge` posts past its last ones
@@ -100,7 +101,7 @@ impl Scale {
 
 type Job = (Key, bool);
 /// what was made for the map: a tile of its bytes, or why it was not; what lies on a square kilometre; all that lies near a place; the streets round it as the traffic reads them
-pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Box<Plan>, Waters), Net(String) }
+pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String) }
 /// a square kilometre of a large map, by its corner in kilometres, east and NORTH
 pub type Cell = (i32, i32);
 /// What lies on a map that is too large to be read at once. Files of one square kilometre each come and go with the
@@ -150,6 +151,8 @@ pub struct Site {
     /// the roads and crossings as the traffic's network reads them
     pub network: String,
     pub tiles: BTreeMap<Key, Arc<Tile>>,
+    /// the channels of the streams near by
+    beds: Beds,
     /// grows whenever `tiles` is not what it was
     pub changes: u64,
     /// tiles that would not load, and why; each is asked for once
@@ -204,7 +207,8 @@ impl Site {
         let base = Arc::new(Part::of(&m, &up));
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
-        Ok(Site { water: Waters::of(&wet), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::of(vec![base])), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
+        let plan = Arc::new(Plan::of(vec![base]));
+        Ok(Site { water: Waters::of(&wet), beds: Beds::of(&wet, &plan), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
     }
     /// where the ground was last asked for
     pub fn last(&self) -> [f64; 2] { self.last }
@@ -331,7 +335,10 @@ impl Site {
                 self.files.want(Work::new(None, move |_| async move {
                     let wet = Wet::join(parts.iter().map(|p| &p.water), lo, hi);
                     breath().await;
-                    Ground::Near(Box::new(Plan::join(&parts, lo, hi).await), Waters::of(&wet))
+                    let plan = Arc::new(Plan::join(&parts, lo, hi).await);
+                    breath().await;
+                    let beds = Beds::of(&wet, &plan);
+                    Ground::Near(plan, Waters::of(&wet), beds)
                 }).first());
             }
         }
@@ -361,7 +368,7 @@ impl Site {
                 if whole || !c.have.get(&k).is_some_and(|p| p.whole) { c.have.insert(k, Arc::new(p)); }
                 return true;
             }
-            (Ground::Near(p, w), Some(c)) => { (c.making, c.laid) = (false, true); self.plan = Arc::new(*p); self.water = w; return true }
+            (Ground::Near(p, w, b), Some(c)) => { (c.making, c.laid) = (false, true); (self.plan, self.water, self.beds) = (p, w, b); return true }
             (Ground::Net(t), Some(c)) => { c.netting = false; self.fresh = Some(t); return false }
             _ => return false,
         };
@@ -383,7 +390,9 @@ impl Site {
             if self.waiting() == 0 && self.cells.as_ref().is_none_or(|c| !c.making && !c.netting) { return }
         }
     }
-    pub fn ground(&self, x: f64, z: f64) -> Option<f64> {
+    pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.bare(x, z).map(|h| self.beds.carve(x, z, h)) }
+    /// the same without its streams
+    fn bare(&self, x: f64, z: f64) -> Option<f64> {
         // the fine tiles first: where a coarse one overlaps, the fine one is what is drawn
         let fines = self.flat.partition_point(|t| t.2.fine);
         let find = |fine: bool, edge: f64| if fine { &self.flat[..fines] } else { &self.flat[fines..] }.iter().filter(|(mid, half, _)| (mid[0] - x).abs() <= half + 40.0 && (mid[1] - z).abs() <= half + 40.0).find_map(|(_, _, t)| t.near(x, z, edge));

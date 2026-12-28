@@ -1,13 +1,13 @@
 //! The streams and ponds of a map as the bake measured them, and what stands at a place: is there water here, how high
 //! does it stand and how deep is it (`world/waterindex.ts`). Site metres: x east, y north.
 //! Not here: waves.
-use crate::modes::Water;
+use crate::{modes::Water, streams::{depth_at, mid_depth, Banks}};
 use piedmont_core::jsmath::hypot;
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 /// `pts`: east, north, the bed's height, and how wide; `falls`: from which of them to which, and whether it falls or only runs fast
-pub struct Stream { id: String, pub pts: Vec<[f64; 4]>, pub falls: Vec<(usize, usize, bool)> }
+pub struct Stream { id: String, pub pts: Vec<[f64; 4]>, pub falls: Vec<(usize, usize, bool)>, /** where the channel was measured; its third number is then how high the water stands, and not its bed */ pub banks: Option<Banks> }
 pub struct Pond { id: String, pub ring: Vec<[f64; 2]>, pub z: f64, pub area: f64, /** a great lake follows the earth: how much lower than at its middle the middle of the map would be */ mid: Option<f64> }
 /// how far the ground falls away with the earth
 pub fn fall(x: f64, y: f64) -> f64 { -(x * x + y * y) / (2.0 * 6_371_000.0) }
@@ -33,7 +33,12 @@ impl Wet {
             streams: list("lines").filter(|l| l["culvert"] != true).filter_map(|l| {
                 let pts: Vec<[f64; 4]> = l["pts"].as_array().into_iter().flatten().map(|v| [n(&v[0]), n(&v[1]), n(&v[2]), 0.6f64.max(v[3].as_f64().unwrap_or(n(&l["width_m"])))]).collect();
                 let falls = l["falls"].as_array().into_iter().flatten().map(|f| (n(&f["i0"]) as usize, n(&f["i1"]) as usize, f["kind"] == "falls")).filter(|f| f.0 < f.1 && f.1 < pts.len()).collect();
-                (pts.len() > 1).then(|| Arc::new(Stream { id: id(l), pts, falls }))
+                let up: Vec<u8> = l["banks"].as_array().into_iter().flatten().map(|v| n(v).clamp(0.0, 255.0) as u8).collect();
+                let banks = (up.len() == pts.len() * 8).then(|| Banks {
+                    up, rough: l["rough"].as_str().unwrap_or("").bytes().map(|b| b.saturating_sub(48)).collect(), bed: ["muddy", "sandy", "gravel", "rocky"].iter().position(|b| l["bed"] == *b).unwrap_or(0) as u8,
+                    under: l["under"].as_array().into_iter().flatten().map(|u| (n(&u[0]) as usize, n(&u[1]) as usize)).collect(),
+                });
+                (pts.len() > 1).then(|| Arc::new(Stream { id: id(l), pts, falls, banks }))
             }).collect(),
         }
     }
@@ -50,13 +55,13 @@ impl Wet {
         out
     }
     /// bytes it holds, nearly
-    pub fn weight(&self) -> usize { self.ponds.iter().map(|p| 120 + p.ring.len() * 16).sum::<usize>() + self.streams.iter().map(|l| 120 + l.pts.len() * 32).sum::<usize>() }
+    pub fn weight(&self) -> usize { self.ponds.iter().map(|p| 120 + p.ring.len() * 16).sum::<usize>() + self.streams.iter().map(|l| 120 + l.pts.len() * if l.banks.is_some() { 41 } else { 32 }).sum::<usize>() }
 }
 
 const CELL: f64 = 64.0;
 /// `WATER_DEPTH` in tuning.ts: how high a stream stands over its bed
 pub const STANDS: f64 = 0.25;
-enum Item { Area(Arc<Pond>), Line { a: [f64; 3], b: [f64; 3], half: [f64; 2] } }
+enum Item { Area(Arc<Pond>), Line { a: [f64; 3], b: [f64; 3], half: [f64; 2], /** what it runs over, where that was measured */ bed: Option<u8> } }
 #[derive(Default)]
 pub struct Waters { items: Vec<Item>, grid: HashMap<(i32, i32), Vec<u32>> }
 impl Waters {
@@ -68,10 +73,11 @@ impl Waters {
             w.put(Item::Area(a.clone()), lo, hi);
         }
         for l in &all.streams {
-            for s in l.pts.windows(2) {
+            for (i, s) in l.pts.windows(2).enumerate() {
+                if l.banks.as_ref().is_some_and(|b| b.piped(i) || b.piped(i + 1)) { continue }
                 let ([a, b], half) = ([s[0], s[1]].map(|v| [v[0], v[1], v[2]]), [s[0][3] / 2.0, s[1][3] / 2.0]);
                 let r = half[0].max(half[1]);
-                w.put(Item::Line { a, b, half }, [0, 1].map(|k| a[k].min(b[k]) - r), [0, 1].map(|k| a[k].max(b[k]) + r));
+                w.put(Item::Line { a, b, half, bed: l.banks.as_ref().map(|b| b.bed) }, [0, 1].map(|k| a[k].min(b[k]) - r), [0, 1].map(|k| a[k].max(b[k]) + r));
             }
         }
         w
@@ -84,7 +90,7 @@ impl Waters {
     /// the way the water runs there, east and north, where it is a stream's
     pub fn runs(&self, x: f64, y: f64) -> Option<[f64; 2]> {
         self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32))?.iter().find_map(|i| match &self.items[*i as usize] {
-            Item::Line { a, b, half } => { let (d, t) = near(x, y, [a[0], a[1]], [b[0], b[1]]); let (dx, dy) = (b[0] - a[0], b[1] - a[1]); let l = hypot(dx, dy); (l > 0.0 && d < half[0] + (half[1] - half[0]) * t).then(|| [dx / l, dy / l]) }
+            Item::Line { a, b, half, .. } => { let (d, t) = near(x, y, [a[0], a[1]], [b[0], b[1]]); let (dx, dy) = (b[0] - a[0], b[1] - a[1]); let l = hypot(dx, dy); (l > 0.0 && d < half[0] + (half[1] - half[0]) * t).then(|| [dx / l, dy / l]) }
             Item::Area(_) => None,
         })
     }
@@ -104,10 +110,11 @@ impl Waters {
                     }
                     if inside { deeper(p.at(x, y), 3f64.min(d * 0.5)) }
                 }
-                Item::Line { a, b, half } => {
+                Item::Line { a, b, half, bed } => {
                     let (d, t) = near(x, y, [a[0], a[1]], [b[0], b[1]]);
                     let h = half[0] + (half[1] - half[0]) * t;
-                    if d < h { deeper(a[2] + (b[2] - a[2]) * t + STANDS, 2.5f64.min(h * 0.25) * (1.0 - (d / h) * (d / h))) }
+                    if let Some(bed) = bed { if d < h { deeper(a[2] + (b[2] - a[2]) * t, depth_at(mid_depth(h * 2.0, *bed), d / h)) } }
+                    else if d < h { deeper(a[2] + (b[2] - a[2]) * t + STANDS, 2.5f64.min(h * 0.25) * (1.0 - (d / h) * (d / h))) }
                 }
             }
         }
