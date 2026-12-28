@@ -17,13 +17,25 @@
 // gun: it is where you are).
 //
 // POLYPHONY. At 14 rounds a second from two guns plus their hits, plus a pile-up, the count climbs
-// fast. `MAX_VOICES` live one-shots; past that the oldest is stopped. Nobody hears the 25th.
+// fast. `MAX_VOICES` one-shots and `MAX_LOOPS` loops sound at once; who gives way is `voices.ts`:
+// the least important, then the quietest at the ear. What nobody could hear is not started. The
+// panners and gains are made once and used again; only the source is new each time, as Web Audio has it.
+//
+// MEMORY. A decoded clip is 190 KB a second. `sweep`, twice a second, lets go of the ones longest unused
+// past `SFX_MEMORY_MB`, and of a loop's sources once it has been silent a while: the next time it is
+// wanted it comes back with other takes, so that no two slides sound the same.
+//
+// FAMILIES. Every slot belongs to one (soundbank.ts), each with a bus under the player's own slider.
 
 import * as T from '../../tuning'
-import { squealMix, SoundBank, type BankManifest, type ResolvedClip, type SoundOverrides } from './soundbank'
+import { familyOf, SOUND_FAMILIES, SoundBank, type BankManifest, type ResolvedClip, type SoundFamily, type SoundOverrides } from './soundbank'
 import { RoarVoice, type Roar } from './roar'
+import { atEar, giveVoice, INAUDIBLE, letGo, levelShare, PRIORITY, type Held, type VoiceState } from './voices'
 
-const MAX_VOICES = 28
+export const MAX_VOICES = 28
+export const MAX_LOOPS = 20
+/** voices past the limit, for the ones that are fading because another took their place */
+const SPARE = 6
 
 export interface PlayOpts {
   /** where, in three's world frame. Absent: on the bus, unplaced */
@@ -38,6 +50,10 @@ export interface PlayOpts {
   scopes?: (SoundOverrides | null | undefined)[]
   /** the distance (m) the clip is heard at full level to. Default SFX_REF_M; an explosion wants more */
   ref?: number
+  /** `PRIORITY`: who gives way when there are too many. A sound with no place is the player's own, and matters most */
+  priority?: number
+  /** whose volume it is under, for a sound that is no slot */
+  family?: SoundFamily
 }
 
 export interface SfxStats {
@@ -46,6 +62,9 @@ export interface SfxStats {
   decoded: number
   failed: number
   live: number
+  loops: number
+  /** MB of decoded clips held */
+  memory: number
   played: number
   dropped: number
   muted: boolean
@@ -53,8 +72,11 @@ export interface SfxStats {
 
 /** A loop the game keeps a handle on — the squeal — moved and levelled each frame. */
 export interface LoopHandle {
-  /** 0…1; 0 is silence */
-  set(level: number, at?: { x: number; y: number; z: number }): void
+  /**
+   * `level` 0…1; 0 is silence. In a slot with levels it is also where between the lightest and the heaviest it
+   * is, unless `mix` says that by itself. `rate` is the playback rate.
+   */
+  set(level: number, at?: { x: number; y: number; z: number }, rate?: number, mix?: number): void
   stop(): void
   readonly level: number
 }
@@ -65,12 +87,20 @@ export interface SynthLoop {
   stop(): void
 }
 
+interface Voice extends VoiceState { gain: GainNode; panner: PannerNode; src: AudioBufferSourceNode | null; url: string }
+interface Buf extends Held { buf: AudioBuffer | null; wait: Promise<AudioBuffer | null> | null }
+
 export class Sfx {
   bank: SoundBank | null = null
   private ctx: AudioContext | null = null
   private bus: GainNode | null = null
-  private buffers = new Map<string, AudioBuffer | null | Promise<AudioBuffer | null>>()
-  private live: { src: AudioBufferSourceNode; at: number }[] = []
+  private families: Record<SoundFamily, GainNode> | null = null
+  private familyGain: Record<SoundFamily, number> = { world: 1, weather: 1, vehicles: 1, weapons: 1 }
+  private readonly buffers = new Map<string, Buf>()
+  private readonly voices: Voice[] = []
+  private readonly loops = new Set<Loop>()
+  private readonly ear = { x: 0, y: 0, z: 0 }
+  private swept = 0
   private muted = false
   private hiddenMuted = false
   private userMuted = false
@@ -109,6 +139,8 @@ export class Sfx {
         this.bus = this.ctx.createGain()
         this.bus.gain.value = this.muted ? 0 : this.busGain()
         this.bus.connect(this.ctx.destination)
+        const of = (f: SoundFamily) => { const g = this.ctx!.createGain(); g.gain.value = this.familyGain[f]; g.connect(this.bus!); return g }
+        this.families = { world: of('world'), weather: of('weather'), vehicles: of('vehicles'), weapons: of('weapons') }
         const l = this.ctx.listener
         if (l.forwardX) { l.forwardX.value = 0; l.forwardY.value = 0; l.forwardZ.value = -1; l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0 }
       } catch {
@@ -126,8 +158,10 @@ export class Sfx {
 
   /** the camera, once a frame, in three's world frame */
   setListener(pos: { x: number; y: number; z: number }, forward: { x: number; y: number; z: number }, up: { x: number; y: number; z: number }): void {
+    this.ear.x = pos.x; this.ear.y = pos.y; this.ear.z = pos.z
     const ctx = this.ctx
     if (!ctx) return
+    if (ctx.currentTime - this.swept > 0.5) this.sweep(ctx.currentTime)
     const l = ctx.listener
     const t = ctx.currentTime
     if (l.positionX) {
@@ -141,23 +175,24 @@ export class Sfx {
     }
   }
 
-  /** One of a slot's clips, now. Returns false when nothing could play (no bank, muted, silent slot). */
+  /** One of a slot's clips, now. Returns false when nothing could play (no bank, muted, silent slot, too far to hear). */
   play(slot: string, o: PlayOpts = {}): boolean {
     const ctx = this.ctx, bus = this.bus, bank = this.bank
     if (!ctx || !bus || !bank || this.muted) return false
-    const clip = bank.pick(slot, [...(o.scopes ?? []), this.worldScope])
+    const family = o.family ?? familyOf(slot)
+    if (this.loudness(o, family) < INAUDIBLE) return false
+    const clip = bank.pick(slot, o.scopes ? [...o.scopes, this.worldScope] : [this.worldScope])
     if (!clip) return false
-    const buf = this.buffer(clip)
-    if (buf instanceof Promise) {
+    const b = this.buffer(clip)
+    if (b.wait) {
       // the first time a slot is heard its clip is still decoding; a 30 ms late gunshot is fine,
       // a crash sound half a second after the crash is not — so one-shots wait at most briefly
       const started = performance.now()
-      void buf.then((b) => { if (b && performance.now() - started < 400) this.start(b, o) })
+      void b.wait.then((buf) => { if (buf && performance.now() - started < 400) this.start(buf, o, family, clip.url) })
       return true
     }
-    if (!buf) return false
-    this.start(buf, o)
-    return true
+    if (!b.buf) return false
+    return this.start(b.buf, o, family, clip.url)
   }
 
   /** A sound made here, sample by sample, rather than recorded: thunder, which is never twice the same. */
@@ -166,12 +201,11 @@ export class Sfx {
     if (!ctx || !this.bus || this.muted) return false
     const data = make(ctx.sampleRate), buf = ctx.createBuffer(1, data.length, ctx.sampleRate)
     buf.copyToChannel(data, 0)
-    this.start(buf, o)
-    return true
+    return this.start(buf, o, o.family ?? 'world', '')
   }
 
   /** `sound`, going round until it is stopped. `make` gives whole turns of it, whose end meets its beginning */
-  synth(make: (rate: number) => Float32Array<ArrayBuffer>, ref = T.SFX_REF_M): SynthLoop {
+  synth(make: (rate: number) => Float32Array<ArrayBuffer>, ref = T.SFX_REF_M, family: SoundFamily = 'vehicles'): SynthLoop {
     let v: { src: AudioBufferSourceNode; gain: GainNode; panner: PannerNode } | null = null, stopped = false
     return {
       set: (level, rate, at) => {
@@ -182,7 +216,7 @@ export class Sfx {
           buf.copyToChannel(data, 0)
           v = { src: ctx.createBufferSource(), gain: ctx.createGain(), panner: this.panner(ctx, ref) }
           v.src.buffer = buf; v.src.loop = true; v.gain.gain.value = 0
-          v.src.connect(v.gain); v.gain.connect(v.panner); v.panner.connect(bus); v.src.start()
+          v.src.connect(v.gain); v.gain.connect(v.panner); v.panner.connect(this.families![family]); v.src.start()
         }
         v.gain.gain.setTargetAtTime(Math.min(1, Math.max(0, level)), ctx.currentTime, 0.06)
         v.src.playbackRate.setTargetAtTime(Math.max(0.05, rate), ctx.currentTime, 0.05)
@@ -201,69 +235,42 @@ export class Sfx {
   warm(slots: string[], scopes: (SoundOverrides | null | undefined)[] = []): void {
     const bank = this.bank
     if (!bank || !this.ctx) return
-    for (const slot of slots) for (const c of bank.resolve(slot, [...scopes, this.worldScope])) void this.buffer(c)
+    for (const slot of slots) for (const c of bank.resolve(slot, [...scopes, this.worldScope])) this.buffer(c)
   }
 
   /**
-   * A levelled loop: the squeal. The slot's clips are its levels in order (`ordered` in the bank);
-   * every level runs from the first `set`, mixed by `squealMix`, so moving between them is a
-   * crossfade and not a restart. Idle at level 0 it costs three silent sources — nothing.
+   * A loop with a handle: the caller says every frame how loud, where and how fast. The slot's takes are chosen
+   * when it is first heard and again after it has been silent for a while; a slot with levels has one take of
+   * each running and is a crossfade between them. A handle that is silent costs nothing but itself.
    */
-  loop(slot: string, scopes: (SoundOverrides | null | undefined)[] = []): LoopHandle {
-    let voices: { src: AudioBufferSourceNode; gain: GainNode }[] | null = null
-    let panner: PannerNode | null = null
-    let building = false
-    let level = 0
-    let stopped = false
-    const build = () => {
-      const ctx = this.ctx, bus = this.bus, bank = this.bank
-      if (!ctx || !bus || !bank || building || voices) return
-      const clips = bank.resolve(slot, [...scopes, this.worldScope])
-      if (!clips.length) { voices = []; return }
-      building = true
-      void Promise.all(clips.map((c) => this.buffer(c))).then((bufs) => {
-        building = false
-        if (stopped) return
-        panner = this.panner(ctx, T.SFX_REF_M)
-        panner.connect(bus)
-        voices = []
-        for (const b of bufs) {
-          if (!b) continue
-          const src = ctx.createBufferSource()
-          src.buffer = b
-          src.loop = true
-          const gain = ctx.createGain()
-          gain.gain.value = 0
-          src.connect(gain)
-          gain.connect(panner)
-          src.start()
-          voices.push({ src, gain })
-        }
-      })
+  loop(slot: string, scopes: (SoundOverrides | null | undefined)[] = [], o: { ref?: number; linger?: number } = {}): LoopHandle {
+    const l = new Loop(this, slot, scopes, o.ref ?? T.SFX_REF_M, o.linger ?? 3)
+    this.loops.add(l)
+    return l
+  }
+  /** what a `Loop` needs of this */
+  readonly inner = {
+    ready: () => (this.ctx && this.bank && !this.muted ? this.ctx : null),
+    clips: (slot: string, scopes: (SoundOverrides | null | undefined)[]) => this.bank!.loopClips(slot, [...scopes, this.worldScope]),
+    buffer: (c: ResolvedClip) => this.buffer(c),
+    out: (slot: string) => this.families![familyOf(slot)],
+    panner: (ref: number) => this.panner(this.ctx!, ref),
+    use: (url: string, by: number) => { const b = this.buffers.get(url); if (b) { b.users += by; b.used = this.ctx?.currentTime ?? 0 } },
+    gone: (l: Loop) => { this.loops.delete(l) },
+    ear: this.ear,
+  }
+
+  /** twice a second: the loops past the limit fall silent, quietest first; silent ones let go; so do clips past the budget */
+  private sweep(now: number): void {
+    this.swept = now
+    let n = 0
+    for (const l of this.loops) if (l.playing) { n++; l.gate(true); if (now - l.heard > l.linger) { l.release(); n-- } }
+    for (; n > MAX_LOOPS; n--) {
+      let least: Loop | null = null
+      for (const l of this.loops) if (l.playing && l.open && (!least || l.loud < least.loud)) least = l
+      least?.gate(false)
     }
-    // arrows, not methods: `this` in here is the Sfx, and a method on the handle would shadow it
-    return {
-      get level() { return level },
-      set: (l, at) => {
-        level = Math.min(1, Math.max(0, Number.isFinite(l) ? l : 0))
-        if (stopped) return
-        if (!voices) { if (level > 0) build(); return }
-        const ctx = this.ctx!
-        const { gains, rate } = squealMix(level, voices.length)
-        const t = ctx.currentTime
-        for (const [i, v] of voices.entries()) {
-          v.gain.gain.setTargetAtTime(gains[i] ?? 0, t, 0.04)
-          v.src.playbackRate.setTargetAtTime(rate, t, 0.08)
-        }
-        if (at && panner) place(panner, at, t)
-      },
-      stop: () => {
-        stopped = true
-        for (const v of voices ?? []) { try { v.src.stop() } catch { /* already */ } v.src.disconnect(); v.gain.disconnect() }
-        panner?.disconnect()
-        voices = null
-      },
-    }
+    for (const url of letGo(this.buffers, T.SFX_MEMORY_MB * 1e6)) this.buffers.delete(url)
   }
 
   private roaring: RoarVoice | null = null
@@ -271,7 +278,7 @@ export class Sfx {
   roar(r: Roar | null, power = 0, boost = false): void {
     if (!r) { this.roaring?.stop(); this.roaring = null; return }
     if (!this.ctx || !this.bus) return
-    this.roaring ??= new RoarVoice(this.ctx, this.bus)
+    this.roaring ??= new RoarVoice(this.ctx, this.families!.vehicles)
     this.roaring.set(r, power, boost)
   }
 
@@ -289,6 +296,16 @@ export class Sfx {
     if (!this.muted && this.bus && this.ctx) this.bus.gain.setTargetAtTime(this.busGain(), this.ctx.currentTime, 0.03)
   }
 
+  /** the player's slider of each family (Settings → Audio) */
+  setFamilies(g: Partial<Record<SoundFamily, number>>): void {
+    for (const f of SOUND_FAMILIES) {
+      const v = g[f]
+      if (v === undefined || !Number.isFinite(v)) continue
+      this.familyGain[f] = Math.min(1, Math.max(0, v))
+      if (this.families && this.ctx) this.families[f].gain.setTargetAtTime(this.familyGain[f], this.ctx.currentTime, 0.03)
+    }
+  }
+
   /** a knob moved: the bus follows SFX_MASTER without a settings round-trip */
   refreshGain(): void {
     if (!this.muted && this.bus && this.ctx) this.bus.gain.setTargetAtTime(this.busGain(), this.ctx.currentTime, 0.03)
@@ -299,7 +316,9 @@ export class Sfx {
       state: typeof AudioContext === 'undefined' ? 'unsupported' : this.ctx ? this.ctx.state : 'off',
       bankLoaded: !!this.bank,
       ...this.counts,
-      live: this.live.length,
+      live: this.voices.reduce((n, v) => n + (v.busy ? 1 : 0), 0),
+      loops: [...this.loops].reduce((n, l) => n + (l.playing ? 1 : 0), 0),
+      memory: Math.round([...this.buffers.values()].reduce((n, b) => n + b.bytes, 0) / 1e5) / 10,
       muted: this.muted,
     }
   }
@@ -327,27 +346,31 @@ export class Sfx {
     }
   }
 
-  private buffer(clip: ResolvedClip): AudioBuffer | null | Promise<AudioBuffer | null> {
-    const have = this.buffers.get(clip.url)
-    if (have !== undefined) return have
-    const ctx = this.ctx!
-    const p = (async () => {
+  private buffer(clip: ResolvedClip): Buf {
+    const have = this.buffers.get(clip.url), ctx = this.ctx!
+    if (have) { have.used = ctx.currentTime; return have }
+    const b: Buf = { buf: null, wait: null, bytes: 0, users: 0, used: ctx.currentTime }
+    b.wait = (async () => {
       try {
         const r = await fetch(clip.url)
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
-        const b = await ctx.decodeAudioData(await r.arrayBuffer())
+        b.buf = await ctx.decodeAudioData(await r.arrayBuffer())
+        b.bytes = b.buf.length * b.buf.numberOfChannels * 4
         this.counts.decoded++
-        this.buffers.set(clip.url, b)
-        return b
       } catch (e) {
         this.counts.failed++
-        this.buffers.set(clip.url, null)
         console.warn(`[sfx] ${clip.url}:`, e)
-        return null
       }
+      b.wait = null
+      return b.buf
     })()
-    this.buffers.set(clip.url, p)
-    return p
+    this.buffers.set(clip.url, b)
+    return b
+  }
+
+  private loudness(o: PlayOpts, family: SoundFamily): number {
+    const g = Math.min(2, Math.max(0, o.gain ?? 1)) * this.familyGain[family]
+    return o.at ? atEar(g, Math.hypot(o.at.x - this.ear.x, o.at.y - this.ear.y, o.at.z - this.ear.z), o.ref ?? T.SFX_REF_M) : g
   }
 
   private panner(ctx: AudioContext, ref: number): PannerNode {
@@ -360,37 +383,156 @@ export class Sfx {
     return p
   }
 
-  private start(buf: AudioBuffer, o: PlayOpts): void {
-    const ctx = this.ctx!, bus = this.bus!
-    if (this.live.length >= MAX_VOICES) {
-      const old = this.live.shift()!
-      try { old.src.stop() } catch { /* done */ }
-      this.counts.dropped++
+  private start(buf: AudioBuffer, o: PlayOpts, family: SoundFamily, url: string): boolean {
+    const ctx = this.ctx!, now = ctx.currentTime, loud = this.loudness(o, family)
+    const priority = o.priority ?? (o.at ? PRIORITY.normal : PRIORITY.mine)
+    if (!this.voices.length) {
+      for (let i = 0; i < MAX_VOICES + SPARE; i++) this.voices.push({ busy: false, priority: 0, loud: 0, since: 0, gain: ctx.createGain(), panner: this.panner(ctx, T.SFX_REF_M), src: null, url: '' })
     }
-    const src = ctx.createBufferSource()
+    let i = giveVoice(this.voices, MAX_VOICES, priority, loud, now)
+    if (i >= 0 && this.voices[i].busy) {
+      // the one that gives way is faded, not cut, and the new one takes a spare
+      const old = this.voices[i]
+      old.gain.gain.setTargetAtTime(0, now, 0.006)
+      old.priority = -1
+      old.loud = 0
+      try { old.src?.stop(now + 0.04) } catch { /* done */ }
+      i = this.voices.findIndex((v) => !v.busy)
+    }
+    if (i < 0) { this.counts.dropped++; return false }
+    const v = this.voices[i], src = ctx.createBufferSource()
     src.buffer = buf
-    const vary = o.vary ?? 0.06
-    src.playbackRate.value = (o.rate ?? 1) * (1 + (Math.random() * 2 - 1) * vary)
-    const gain = ctx.createGain()
-    gain.gain.value = Math.min(2, Math.max(0, o.gain ?? 1))
-    src.connect(gain)
+    src.playbackRate.value = (o.rate ?? 1) * (1 + (Math.random() * 2 - 1) * (o.vary ?? 0.06))
+    v.gain.gain.cancelScheduledValues(now)
+    v.gain.gain.setValueAtTime(Math.min(2, Math.max(0, o.gain ?? 1)), now)
+    src.connect(v.gain)
+    const out = this.families![family]
     if (o.at) {
-      const p = this.panner(ctx, o.ref ?? T.SFX_REF_M)
-      place(p, o.at, ctx.currentTime)
-      gain.connect(p)
-      p.connect(bus)
-    } else gain.connect(bus)
-    const rec = { src, at: ctx.currentTime }
-    this.live.push(rec)
+      const p = v.panner
+      p.refDistance = Math.max(0.5, o.ref ?? T.SFX_REF_M)
+      p.maxDistance = Math.max(p.refDistance + 1, T.SFX_MAX_M)
+      jump(p, o.at, now)
+      v.gain.connect(p); p.connect(out)
+    } else v.gain.connect(out)
+    v.busy = true; v.priority = priority; v.loud = loud; v.since = now; v.src = src; v.url = url
+    this.inner.use(url, 1)
     src.onended = () => {
-      const i = this.live.indexOf(rec)
-      if (i >= 0) this.live.splice(i, 1)
-      src.disconnect()
-      gain.disconnect()
+      src.disconnect(); v.gain.disconnect(); v.panner.disconnect()
+      this.inner.use(url, -1)
+      v.busy = false; v.src = null
     }
     src.start()
     this.counts.played++
+    return true
   }
+}
+
+type Place = { x: number; y: number; z: number }
+
+/** see `Sfx.loop` */
+class Loop implements LoopHandle {
+  level = 0
+  /** its level at the ear, and when that was last anything */
+  loud = 0
+  heard = 0
+  open = true
+  readonly linger: number
+  private readonly sfx: Sfx
+  private readonly slot: string
+  private readonly scopes: (SoundOverrides | null | undefined)[]
+  private readonly ref: number
+  private voices: { src: AudioBufferSourceNode; gain: GainNode; url: string; was: number }[] | null = null
+  private panner: PannerNode | null = null
+  private building = false
+  private stopped = false
+  private rate = 1
+  private readonly at = { x: NaN, y: NaN, z: NaN }
+
+  constructor(sfx: Sfx, slot: string, scopes: (SoundOverrides | null | undefined)[], ref: number, linger: number) {
+    this.sfx = sfx; this.slot = slot; this.scopes = scopes; this.ref = ref; this.linger = linger
+  }
+  get playing(): boolean { return this.voices !== null }
+  gate(open: boolean): void {
+    if (open === this.open) return
+    this.open = open
+    if (!open && this.voices) for (const v of this.voices) { v.gain.gain.setTargetAtTime(0, this.sfx.context!.currentTime, 0.1); v.was = 0 }
+  }
+
+  set(l: number, at?: Place, rate = 1, mix?: number): void {
+    const level = Number.isFinite(l) ? Math.min(1, Math.max(0, l)) : 0
+    this.level = level
+    if (this.stopped || (!this.voices && level <= 0)) return
+    const ctx = this.sfx.inner.ready()
+    if (!ctx) return
+    const ear = this.sfx.inner.ear
+    this.loud = at ? atEar(level, Math.hypot(at.x - ear.x, at.y - ear.y, at.z - ear.z), this.ref) : level
+    // too far or too soft to hear is silence too
+    const on = this.loud > INAUDIBLE * 0.5
+    if (on) this.heard = ctx.currentTime
+    if (!this.voices) { if (on) this.build(ctx, !!at); return }
+    if (!this.open) return
+    const t = ctx.currentTime, n = this.voices.length
+    const where = Math.min(1, Math.max(0, mix ?? level))
+    for (let i = 0; i < n; i++) {
+      const v = this.voices[i], g = on ? level * levelShare(i, n, where) : 0
+      // the browser is only told of what can be heard to have changed
+      if (Math.abs(g - v.was) > 0.004 + v.was * 0.01 || (g === 0 && v.was !== 0)) { v.gain.gain.setTargetAtTime(g, t, 0.05); v.was = g }
+      if (Math.abs(rate - this.rate) > 0.004) v.src.playbackRate.setTargetAtTime(Math.max(0.05, rate), t, 0.08)
+    }
+    if (Math.abs(rate - this.rate) > 0.004) this.rate = rate
+    if (at && this.panner && !(Math.abs(at.x - this.at.x) + Math.abs(at.y - this.at.y) + Math.abs(at.z - this.at.z) < 0.02)) {
+      place(this.panner, at, t)
+      this.at.x = at.x; this.at.y = at.y; this.at.z = at.z
+    }
+  }
+
+  private build(ctx: AudioContext, placed: boolean): void {
+    if (this.building) return
+    const s = this.sfx.inner, clips = s.clips(this.slot, this.scopes)
+    if (!clips.length) return
+    this.building = true
+    void Promise.all(clips.map((c) => { const b = s.buffer(c); return b.wait ?? b.buf })).then((bufs) => {
+      this.building = false
+      if (this.stopped || this.voices) return
+      const out = s.out(this.slot)
+      if (placed) { this.panner = s.panner(this.ref); this.panner.connect(out); this.at.x = NaN }
+      this.voices = []
+      this.rate = 1
+      this.heard = ctx.currentTime
+      for (const [i, buf] of bufs.entries()) {
+        if (!buf) continue
+        const src = ctx.createBufferSource(), gain = ctx.createGain()
+        src.buffer = buf; src.loop = true
+        gain.gain.value = 0
+        src.connect(gain); gain.connect(this.panner ?? out)
+        // from anywhere in it: two of the same are not in step, and none begins as it did last time
+        src.start(0, Math.random() * buf.duration)
+        s.use(clips[i].url, 1)
+        this.voices.push({ src, gain, url: clips[i].url, was: 0 })
+      }
+    })
+  }
+
+  /** its sources gone, the handle still good */
+  release(): void {
+    for (const v of this.voices ?? []) { try { v.src.stop() } catch { /* already */ } v.src.disconnect(); v.gain.disconnect(); this.sfx.inner.use(v.url, -1) }
+    this.panner?.disconnect()
+    this.voices = null; this.panner = null; this.open = true
+  }
+  stop(): void {
+    this.stopped = true
+    const ctx = this.sfx.context
+    if (this.voices && ctx) for (const v of this.voices) v.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.02)
+    setTimeout(() => this.release(), 120)
+    this.sfx.inner.gone(this)
+  }
+}
+
+/** at once: a voice used again must not slide over from where the last sound was */
+function jump(p: PannerNode, at: Place, t: number): void {
+  if (!p.positionX) { place(p, at, t); return }
+  p.positionX.cancelScheduledValues(t); p.positionY.cancelScheduledValues(t); p.positionZ.cancelScheduledValues(t)
+  p.positionX.setValueAtTime(at.x, t); p.positionY.setValueAtTime(at.y, t); p.positionZ.setValueAtTime(at.z, t)
 }
 
 function place(p: PannerNode, at: { x: number; y: number; z: number }, t: number): void {

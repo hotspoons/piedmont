@@ -156,18 +156,21 @@ mode, a spell, a weapon or a mark, by id and then by kind, so a new one has a pi
 
 - **The engine sound** is `@apex/enginesim` (engine-sim as a Web Audio node) on its own bus:
   `ENGINE_MASTER` × the player's master × engine volume.
-- **Effects** (`game/audio/sfx.ts`): one `AudioContext` made on the first user gesture, one bus,
-  placed one-shots with equal-power panners, at most 28 voices. The player's mute is combined with
+- **Effects** (`game/audio/sfx.ts`): one `AudioContext` made on the first user gesture, a bus
+  for each family (surroundings, weather, vehicles, weapons) under one, placed one-shots with equal-power
+  panners, at most 28 of them and 20 loops, who gives way decided by `audio/voices.ts`. The player's mute is combined with
   the tab-hidden mute, never replaced by it.
-- **The bank** (`apps/game/public/sounds/`, built by `pipelines/sounds/build.py` from CC0 sources
-  plus the project's own tyre recordings) is organised by **slot**, named for what the game wants to
+- **The bank** (`apps/game/public/sounds/`, made by `pipelines/sounds` from a sound-effect model's
+  takes and CC0 recordings) is organised by **slot**, named for what the game wants to
   say (`tire.squeal.loop`, `crash.heavy`, `gun.fire`...); `SOUND_SLOTS` in
   `game/audio/soundbank.ts`, and a test checks the shipped bank has every one.
 - **Which clip:** `SoundBank.resolve(slot, scopes)` walks the thing's own document (a vehicle's or
   actor's `sounds`), then the world's overrides (`api.audio.override`), then the bank; the first
   scope that mentions a slot wins, an empty list meaning silence. An entry is a bank clip, another
   `slot:`, an `asset:<id>/<file>` upload, or a URL.
-- Not wired yet: `crash.soft` and `gun.hit.glass` have clips and no trigger.
+- **The tyres** (`game/audio/tyres.ts`, played by `carsounds.ts`) are mixed from the kind of slip, how much
+  of it, the surface, the wet, the load and the speed.
+- Not wired yet: `gun.hit.glass` has clips and no trigger.
 
 ## Further reading
 

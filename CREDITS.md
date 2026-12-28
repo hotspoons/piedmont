@@ -147,11 +147,18 @@ panel shows one on any map that has logos.
 
 ## Sounds
 
-The game's effects — `apps/game/public/sounds/` — are cut by
-`pipelines/sounds/build.py` from recordings that are all CC0 (public domain
+The game's effects — `apps/game/public/sounds/` — are of two kinds. Most were made
+from written descriptions (`pipelines/sounds/slots.json`) with
+[MOSS-SoundEffect](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect) by OpenMOSS,
+version 1. Its code and weights are under the Apache License 2.0, which covers the model and puts
+no terms on what is made with it. They were chosen with the help of
+[CLAP](https://huggingface.co/laion/clap-htsat-unfused) by LAION, Apache 2.0. Neither model is shipped.
+
+The rest are cut by `pipelines/sounds/build.py` from recordings that are all CC0 (public domain
 dedication); the cuts are CC0 too. None of them requires attribution and it is
 given anyway. The per-file provenance is generated into
-`apps/game/public/sounds/CREDITS.md` from `pipelines/sounds/sources.json`.
+`apps/game/public/sounds/CREDITS.md` from `pipelines/sounds/sources.json`. The clips under `old/` there
+are from Rich Siomporas's own recordings, to compare with on the listening page; the game does not play them.
 
 | source | author | licence |
 | --- | --- | --- |

@@ -88,7 +88,7 @@ export const SETTING_CONTROLS = [
   'layers.road', 'layers.structures', 'layers.barriers', 'layers.sidewalks', 'layers.parking',
   'layers.buildings', 'layers.power', 'layers.furniture', 'layers.signals', 'layers.stopbars', 'layers.blades',
   'layers.spine', 'layers.markers', 'layers.wire',
-  'audio.master', 'audio.engine', 'audio.sfx', 'audio.mute',
+  'audio.master', 'audio.engine', 'audio.sfx', 'audio.world', 'audio.weather', 'audio.vehicles', 'audio.weapons', 'audio.interface', 'audio.mute',
   'controls.bindings', 'controls.gamepad', 'controls.haptics', 'controls.recover', 'controls.reset', 'controls.map',
   'game.tuning', 'game.developer', 'game.restart', 'game.levels', 'game.transport', 'game.worlds', 'game.dodge', 'game.physics',
 ]

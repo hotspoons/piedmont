@@ -1,8 +1,8 @@
 # Sounds
 
-The sampled effects: tyres, crashes, guns, missiles. The engine is a different thing — it is
+The effects that are clips: tyres, crashes, guns, missiles. The engine is a different thing — it is
 synthesised by `@apex/enginesim` and has its own bus (GAME-MODE.md, Audio) — and the menu blips
-are a third (`ui/uisound.ts`). This is everything that is a recording.
+are a third (`ui/uisound.ts`). This is everything that is played from a file.
 
 Rich, 2026-10-09: *"find us a free sound bank we can use … different levels of tire squeal based on
 turning force, crash and collision noises (a random set of noises that is picked from), explosion
@@ -12,35 +12,60 @@ vehicle, actor, etc. and feature it in the code editor."*
 
 ## The bank
 
-`apps/game/public/sounds/` — `bank.json` and a folder per slot, written by
-`pipelines/sounds/build.py` from the CC0 sources listed in `pipelines/sounds/sources.json` (Kenney's
-Impact and Sci-fi packs, BigSoundBank's per-file CC0 recordings, two OpenGameArt CC0 packs).
-`CREDITS.md` beside it is generated from the same list. Nothing in the CC0 part needs attribution;
-it is given anyway. The tyres are Rich's own recordings and are not free (below). The cuts are mono 44.1 kHz, trimmed to their onset, peak-normalised, as `.ogg`
-with an `.mp3` twin for browsers that cannot decode Vorbis (Safari); the game picks by
-`canPlayType`. 150 clips, 2.9 MB for both formats.
+`apps/game/public/sounds/` — `bank.json` and a folder per slot. Most of it is made by a sound-effect model from
+descriptions and chosen by measurement; the crashes, guns and explosions are cut from CC0 recordings. How, with what and
+how to do it again is in `pipelines/sounds/README.md`; whose the clips are, in `CREDITS.md` beside them. The clips are
+mono `.ogg` with an `.mp3` twin for browsers that cannot decode Vorbis (Safari); the game picks by `canPlayType`, and
+fetches a clip when it is first wanted.
 
-```
-pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py          # everything, into public/sounds
-pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py gun.fire # one slot
-pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py --list
-```
-
-(`python3 -m venv pipelines/sounds/.venv && pipelines/sounds/.venv/bin/pip install soundfile numpy`
-first; the sources download into `pipelines/sounds/.cache/`, which is ignored.)
+**`/sounds/listen.html`** plays every slot with every take that was kept, loops going round, and beside the tyres the
+recordings they replaced. A *bad* mark stays in the browser, and a button copies the list of them.
 
 ### The slots
 
 A slot is named for what the game wants to say, never for where the file came from. The list is
-`SOUND_SLOTS` in `src/game/audio/soundbank.ts`; `SLOT_HELP` says what each is for. The bank must
-have every one of them (`test/soundbank.test.ts` checks the shipped manifest).
+`pipelines/sounds/slots.json`, with the family each is in and what it is for; `bank.py` writes it to
+`src/game/audio/slots.ts` for the game, and `test/soundbank.test.ts` checks that the bank has them all.
+
+A loop slot's clips are variations: one is picked when it is first heard, and another after it has been silent for a
+while. An `ordered` slot has levels as well, each with takes of its own (`level` in the manifest), and the game crossfades
+from the lightest to the heaviest. In a document's own list for such a slot every entry is a level, in order.
+
+### Choosing clips without ears
+
+Neither who wrote this nor the machine it ran on can hear. `measure.py` says what can be said in numbers: clipping, DC,
+onset, attack and decay, how far a tail has come down, where the energy sits, how much of a tone it is and of what
+pitch; for a loop how steady it is, how much it changes anywhere, and whether its join can be told from the rest. CLAP
+says how near it is to the words, and whether it is nearer to speech or music. What fails a rule is out. The rest are
+put in order, the best few kept, and their spectrograms looked at. `report.json` has the figures and the refusals. None of this says
+that a clip is good. The page does, with somebody listening.
+
+### The tyres
+
+The bank first had a parking squeak ("a mouse"), then Rich's own recordings, which on 2026-12-28 he said "kind of suck".
+They are in `old/` and on the page, and the game does not play them. Now `src/game/audio/tyres.ts` mixes the tyres from
+what the physics says, and `carsounds.ts` plays it:
+
+| what lets go | slot |
+| --- | --- |
+| sideways | `tire.squeal.loop`, three levels; `tire.howl.loop` as the slide goes on, far and fast |
+| wheels stopped | `tire.lock.loop`: the handbrake, or the pedal on the floor (the physics has no wheel that stops) |
+| wheels spinning | `tire.spin.loop`, at a standstill too |
+| any of them on a wet road | `tire.wet.loop`, the dry ones fading as the road gets wet |
+| on gravel, grass, dirt | `tire.gravel.loop`, `tire.grass.loop`, `tire.dirt.loop`, by speed as well as by slip |
+| over 3 t, all by 9 t | `tire.truck.loop` in place of the squeal and the skid |
+| for a moment | `tire.chirp`, on a motorcycle `tire.chirp.moto`: a landing, a jab at a pedal |
+| at once and a long way | `tire.skid` over the loops, at most every two seconds |
+
+Kinds that come together share by equal power, so two are no louder than one. What is under the wheels is
+`audio/ground.ts`: road, paving, a country road's shoulder, grass.
+
+### What was there before
 
 | slot | when |
 | --- | --- |
-| `tire.squeal.loop` | the player's tyres, every frame: three loops light → heavy, crossfaded by slip (`squealMix`) |
-| `tire.skid` | a skid's onset: the squeal level jumping from under 0.25 to over 0.6 in one frame |
 | `crash.light` / `crash.medium` / `crash.heavy` | a contact, graded off its peak impulse by `crashSlot` with `CRASH_LIGHT_NS` / `CRASH_HEAVY_NS`; `crash.glass` is laid over a heavy one past 1.5× |
-| `crash.soft` | hitting something that is not metal (actors; not wired yet) |
+| `crash.soft` | hitting something that is not metal: people's blows |
 | `explosion`, `explosion.far` | every `boom()` — a missile landing, a program's `api.physics.explode` — two layers with different reach |
 | `missile.launch` | `fireMissile` |
 | `gun.fire` | each round, from `GunLayer.onFire`, at `SFX_GUN_GAIN`, unplaced (it is where you are) |
@@ -52,21 +77,11 @@ The traffic's own crashes are placed where they happen, in the car's own voice, 
 played by `watchPlayerImpacts`, at most one tap a sixth of a second (a scrape along a wall reports
 a contact every step), a wreck always.
 
-### Rich's own tyres
-
-The BigSoundBank squeal was, in Rich's words, a mouse. The tyre slots are now cut from his own
-recordings — the Lotus pirouette at an autocross, the Subaru scrubbing and squealing — kept in
-`pipelines/sounds/own/` (his rights, with permission, **not CC0**; README.md there has the videos and
-timestamps, and how to re-cut with yt-dlp + the venv's ffmpeg). `isolate_squeal` in build.py
-takes the engine out: a 650 Hz–9 kHz band-pass under the boxer, then a spectral gate learned from
-each clip's own run-in. `build.py --spectrograms` writes a PNG per slot into `.cache/` so the cuts
-can be checked by eye; the Lotus lines sit clean at 1–2 kHz.
-
 ### Levels
 
-Clips are set by loudness, not peak: `LEVELS` in build.py is an RMS target per slot (a wreck −12
-dBFS, a tap −20, the squeal loops −22) with the peak held under −1 dBFS. `SFX_MASTER` defaults to
-0.6 and the gun's report to 0.35 after the first listen was "way too loud".
+Clips are set by loudness, not peak, with the peak held under −1.5 dBFS: `lufs` in `slots.json` (a loop's over all of it,
+a shot's its loudest 0.4 s), an RMS target in build.py's `LEVELS`. `SFX_MASTER` defaults to 0.25 and the gun's report to
+0.35 after the first listen was "way too loud".
 
 ## The sound board — `src/editor/library/soundboard.ts`
 
@@ -89,7 +104,16 @@ tab-hidden mute, never replaced by it; the bus ramped before the context is susp
 decode on first use and are cached by URL; `warm()` decodes a car's slots when drive mode starts.
 Placed one-shots get an equal-power `PannerNode` (inverse distance, `SFX_REF_M` / `SFX_MAX_M`);
 the listener is the camera, set once a frame in three's frame — no conversion, the impacts are
-already in it. Twenty-eight live voices; past that the oldest stops.
+already in it.
+
+**Who is heard** is `voices.ts`. Twenty-eight one-shots and twenty loops at once. A new one-shot past that takes the place
+of the least important (`PRIORITY`), then of the quietest at the ear, which is faded and not cut, or is not played. What is
+too far to hear is not started. Panners and gains are made once and used again, a loop's gain is only written when it has
+changed, and nothing else is made per frame. Decoded clips are held up to `SFX_MEMORY_MB`, the longest unused going first; a
+loop that has been silent a few seconds gives its sources back.
+
+**Volumes.** Settings → Audio has a slider for all effects and one each for the surroundings, the weather, tyres and
+vehicles, weapons and the menus. A slot's family says which it is under.
 
 `apex.sfx.stats()` over the bridge says whether the bank loaded, what decoded, what failed, how
 many voices are live and whether it is muted. `apex.sfx.play('crash.heavy')` plays one.
@@ -157,8 +181,7 @@ bank itself is under `public/`, so it ships with the app.
 
 - `crash.soft` and `gun.hit.glass` have clips and no trigger yet: a soft thud when a car meets an
   actor, glass when a round meets a window (the hit test does not say what it hit).
-- `tire.skid` plays on a skid's onset — the squeal level jumping from under 0.25 to over 0.6 in a
-  frame, at most one every two seconds. A mounted weapon build's `audio.fire` is laid ahead of
+- A mounted weapon build's `audio.fire` is laid ahead of
   the vehicle's `gun.fire` (`playerWeaponSounds`); `audio.reload` still plays nothing.
 - A missile launch recording. The bank's is Kenney's thruster under a thump — there is no CC0
   missile launch worth the name; Freesound has CC0 candidates (e.g. 211617, 854476) but downloading

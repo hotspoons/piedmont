@@ -192,6 +192,8 @@ import { Sfx } from './game/audio/sfx'
 import { checkPage, isUnattended, onPageState } from './world/pageactive'
 import type { WeaponDoc } from './game/combat/weapons'
 import { crashSlot, type SoundOverrides } from './game/audio/soundbank'
+import { carFacts, CarSounds, lockOf } from './game/audio/carsounds'
+import { groundKind } from './game/audio/ground'
 import { downloadJSON, readJSONFile } from './ui/files'
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
@@ -449,11 +451,9 @@ const sounds = new UiSound()
  */
 const sfx = new Sfx()
 void sfx.loadBank('/sounds/bank.json', (id, file) => assetsvc.fileUrl(id, `sounds/${file}`))
-/** the player's tyre squeal, a levelled loop; made when the car first moves, dropped with the car */
-let squeal: ReturnType<Sfx['loop']> | null = null
-/** a skid's onset: when the squeal last jumped from nothing to most of the way, and what it read before */
-let skidAt = 0
-let squealWas = 0
+/** the player's car against the road (game/audio/carsounds.ts), and what it is told each frame */
+const carSounds = new CarSounds(sfx)
+const heardCar = carFacts()
 /**
  * The mounted weapons' own voices: a weapon build's `audio.fire` (the Weapons tab's Fire sound)
  * laid AHEAD of the vehicle's `sounds` for `gun.fire`, so a car that mounts a shotgun sounds like
@@ -849,7 +849,8 @@ function chooseUiMode(m: UiMode) {
 function applyAudio() {
   const a = settings.data.audio
   engineSound.setUserAudio(engineGain({ ...a, muted: false }), a.muted)
-  sounds.gain = sfxGain(a)
+  sounds.gain = sfxGain(a) * a.interface
+  sfx.setFamilies(a)
   sfx.setUserAudio(sfxGain({ ...a, muted: false }), a.muted)
 }
 /** the bindings, the pad switch and the rumble strength, at the input */
@@ -1690,8 +1691,7 @@ async function loadSite(slug: string) {
     scene.remove(drive.car.mesh)
     ;(drive.car as { free?: () => void }).free?.()
     drive.car = null
-    squeal?.stop()
-    squeal = null
+    carSounds.drop()
   }
   // The physics world belongs to the SITE. A new site is a new world, not one carrying the old
   // world's heightfield tiles at the old site's origin — which would be ground in the right place
@@ -2484,8 +2484,7 @@ async function openLevel(id: string) {
     carMove = undefined
     playerVehicle = levelCar.vehicle
     playerModel = levelCar.model
-    squeal?.stop()
-    squeal = null
+    carSounds.drop()
     if (wasDriving) setDrive(true)
   }
   // the level's start (its point, else the world's home) in its mode — the level's `mode` was
@@ -4132,8 +4131,7 @@ function useCar(o: OwnCar): void {
   if (drive.car && drive.car !== o.car) standCarDown()
   if (garage.includes(o)) garage.splice(garage.indexOf(o), 1)
   coasting = 0
-  squeal?.stop()
-  squeal = null
+  carSounds.drop()
   drive.car = o.car
   playerVehicle = o.vehicle
   playerModel = o.model
@@ -6510,25 +6508,26 @@ function frame() {
       engineSound.syncFromCar(playerEngine, car, drive.input.throttle, dt)
     }
     /*
-     * THE SQUEAL, by how hard the tyres are being asked. The physics car reports `slip` (the
-     * corner past what the tyres hold) and `wheelslip` (drive they refused); the arcade car has
-     * its own `slip`. Nothing on grass — tyres do not squeal on grass — and nothing crawling.
+     * THE TYRES, by what the car is doing: how far past the grip the corner is, how fast it really slides, wheels
+     * spinning or locked, on what, how wet, how heavy. tyres.ts turns it into sound. The arcade car has no
+     * wheels that spin, and its `slip` is all it says.
      */
     {
-      const st = (car as { state?: { slip: number; wheelslip: number } }).state
-      const slip = st ? Math.max(st.slip, st.wheelslip * 0.8) : ((car as { slip?: number }).slip ?? Math.min(1, Math.abs(car.slide) / 6))
-      const span = Math.max(0.01, T.SQUEAL_SLIP_FULL - T.SQUEAL_SLIP_ON)
-      const level = paused || car.onGrass || Math.abs(car.speed) < T.SQUEAL_MIN_MPS ? 0 : Math.min(1, Math.max(0, (slip - T.SQUEAL_SLIP_ON) / span))
-      if (level > 0 || squeal) (squeal ??= sfx.loop('tire.squeal.loop', [playerVehicle?.sounds])).set(level, car.pos)
-      // a SKID is the squeal arriving all at once: from under a quarter to over six tenths within
-      // the frame — a lock-up, a yank on the handbrake, a corner taken too hot. One passage plays
-      // over the loop, placed at the car, not more than one every two seconds.
-      const now = performance.now()
-      if (level > 0.6 && squealWas < 0.25 && now - skidAt > 2000) {
-        skidAt = now
-        sfx.play('tire.skid', { at: car.pos, gain: 0.6 + 0.4 * level, scopes: [playerVehicle?.sounds] })
-      }
-      squealWas = level
+      const st = (car as { state?: { slip: number; wheelslip: number; slide: number; grounded: number; event: string } }).state, f = heardCar
+      f.speed = car.speed
+      f.slide = st?.slide ?? car.slide
+      f.slip = st?.slip ?? (car as { slip?: number }).slip ?? 0
+      f.spin = st?.wheelslip ?? 0
+      f.lock = lockOf(drive.input.brake, drive.input.handbrake, car.speed)
+      f.down = (st?.grounded ?? 4) / 4
+      f.landed = st?.event === 'land'
+      f.ground = groundKind(site, car.pos.x, car.pos.z)
+      f.wet = site.weather.wetness
+      f.tonnes = ((playerVehicle ?? defaultVehicle('hero-car')).spec.mass ?? 1400) / 1000
+      f.sounds = playerVehicle?.sounds
+      f.bike = carId !== 'drive' && /motorcycle/.test(carId)
+      f.at.x = car.pos.x; f.at.y = car.pos.y; f.at.z = car.pos.z
+      carSounds.tick(dt, paused ? null : f)
     }
     /*
      * WHICH WAY IS UP FOR THE CAMERA. Rich, 2026-09-29, first time round the loop: *"when the car
@@ -6755,6 +6754,7 @@ function frame() {
   earUp.copy(UP_LOCAL).applyQuaternion(camera.quaternion)
   // the effects hear from the camera too, in three's frame — no conversion, the impacts are in it
   sfx.setListener(camera.position, earDir, earUp)
+  if (!(drive.on && drive.car)) carSounds.tick(dt, null)
   if (playerEngine) {
     // Nobody has their foot on it while you are off flying, so let it settle to idle where it
     // stands rather than holding the revs it had when you stepped out.

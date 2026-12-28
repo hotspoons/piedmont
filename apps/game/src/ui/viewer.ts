@@ -19,7 +19,7 @@ import { icon } from './icons'
 import { empty, group, bodyOf, layerToggle, readout, select, slider, toggle } from './controls'
 import type { IndexEntry, Manifest } from '../world/site'
 import type { UiMode } from '../game/session/gamepolicy'
-import { ACTION_LABELS, type GameSettings } from '../game/session/gamesettings'
+import { ACTION_LABELS, SOUND_SLIDERS, type GameSettings } from '../game/session/gamesettings'
 import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
 import { BINDING_GROUPS } from './bindinggroups'
 import { SEASONS, type Season } from '../visuals/season'
@@ -686,7 +686,8 @@ export class ViewerUI {
       ...(this.allow('audio.mute') ? [toggle({ label: 'Mute', value: a().muted, note: 'silence, whatever the sliders say — the tab going to the background mutes on its own', onChange: (v) => set((x) => (x.muted = v)) })] : []),
       ...vol('audio.master', 'Master', () => a().master, (v) => (a().master = v)),
       ...vol('audio.engine', 'Engine', () => a().engine, (v) => (a().engine = v), 'over the ENGINE_MASTER knob in the tuning panel'),
-      ...vol('audio.sfx', 'Interface', () => a().sfx, (v) => (a().sfx = v), 'the menu blips'),
+      ...vol('audio.sfx', 'All effects', () => a().sfx, (v) => (a().sfx = v), 'over the ones below'),
+      ...SOUND_SLIDERS.flatMap(([id, label]) => vol(`audio.${id}`, label, () => a()[id], (v) => (a()[id] = v))),
     ]
     if (!rows.length) {
       host.append(empty('This level has switched the audio settings off.'))
