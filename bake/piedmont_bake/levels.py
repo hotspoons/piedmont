@@ -8,13 +8,13 @@ much, has to come out right for each, and nobody can look at them all: the Beltw
 
     clearance   two lines cross without meeting and there is too little room between them
     order       the one the map calls the bridge is the lower one, or the one in the tunnel the higher
-    unsorted    they cross at one height and nothing says which is above: a bridge or a joint is missing
+    unsorted    they cross at one height up in the air or on a bridge, and nothing says which is above
     grade       a stretch of road is steeper than its class is ever built
     step        two roads share a node and arrive at different heights
     railing     two decks at one level touch or nearly touch, and each has a parapet there
     buried      the ground of the finished map stands over the road (only where the map kept its graded ground)
-    tunnel      a road lies under the bare earth and nothing says tunnel (only where the map kept its bare earth)
-    open        a mapped tunnel's road does not go under the earth
+    tunnel      a road lies under the bare earth, and neither a tunnel nor a deck over it says why (only where the map kept its bare earth)
+    open        a mapped tunnel's road goes neither under the earth nor under a deck
 
 Each entry has its place (site metres, x east and y north), the roads and the size, so that it can be looked at. The
 order of the entries, and every number, is the same whatever order the map lists its roads in.
@@ -30,11 +30,8 @@ import numpy as np
 
 from .bridgedoc import FOOT, NO_RAIL, _at, _cum, _Ground, _merge, _roads
 from .bridges import _num
+from .tiers import ROOM_M, SAME_M, bed, rank
 
-#: metres of air wanted over each: a lorry, a train, a person. The surfaces are compared, so a deck's own depth is in it
-ROOM_M = {"road": 4.9, "rail": 6.2, "path": 3.0}
-#: less than this apart and two lines are at one height
-SAME_M = 1.5
 #: a joint of the two within this of the crossing makes it a junction
 JOINT_M = 3.0
 #: the steepest a class of road is built, with what the lidar adds; ramps get two points more
@@ -69,7 +66,7 @@ def judge(z_a: float, z_b: float, a: dict, b: dict) -> tuple[str, float] | None:
     is mapped as such `bridge`, `tunnel` and `layer`.
     """
     gap = z_a - z_b
-    up = (_rank(a) > _rank(b)) - (_rank(a) < _rank(b))
+    up = (rank(a) > rank(b)) - (rank(a) < rank(b))
     if abs(gap) < SAME_M and up == 0:
         return "unsorted", round(abs(gap), 2)
     if up and up * gap < -0.5:
@@ -78,12 +75,6 @@ def judge(z_a: float, z_b: float, a: dict, b: dict) -> tuple[str, float] | None:
     if abs(gap) < ROOM_M[low["kind"]]:
         return "clearance", round(abs(gap), 2)
     return None
-
-
-def _rank(q: dict) -> float:
-    """what the map says of how high a line is, against whatever it crosses: its layer, and a bridge or a tunnel without one is one up or down"""
-    kind = (1.0 if q.get("bridge") else 0.0) - (1.0 if q.get("tunnel") else 0.0)
-    return float(q.get("layer") or kind) + 0.4 * kind
 
 
 def _spans_of(roads, features, frame) -> list[list[tuple[float, float, dict]]]:
@@ -96,7 +87,7 @@ def _spans_of(roads, features, frame) -> list[list[tuple[float, float, dict]]]:
         t, g = f["properties"], f["geometry"]
         if g["type"] != "LineString" or not t.get("highway") or t["highway"] in FOOT or len(g["coordinates"]) < 2:
             continue
-        br, tn = t.get("bridge") not in (None, "no"), t.get("tunnel") not in (None, "no", "culvert")
+        br, tn = t.get("bridge") not in (None, "no"), t.get("tunnel") not in (None, "no", "culvert", "building_passage")
         if not (br or tn or _num(t.get("layer"), 0)):
             continue
         ln = LineString(_enu(frame, g["coordinates"]))
@@ -125,6 +116,20 @@ def _along(a, u: float, b, v: float) -> float:
     """how nearly two lines run the same way where they cross: 1 is along each other, 0 is square"""
     d, e = (np.subtract(q.interpolate(min(q.length, w + 5)).coords[0], q.interpolate(max(0.0, w - 5)).coords[0]) for q, w in ((a, u), (b, v)))
     return abs(float(np.dot(d, e))) / max(1e-9, float(np.hypot(*d) * np.hypot(*e)))
+
+
+def met(roads, tree):
+    """every place where two of the roads' lines cross or touch: (one, metres along it, other, metres along that, the point)"""
+    for i, r in enumerate(roads):
+        for k in sorted(int(q) for q in tree.query(r.line, predicate="intersects")):
+            if k > i:
+                for p in _points(r.line.intersection(roads[k].line)):
+                    yield i, r.line.project(p), k, roads[k].line.project(p), p
+
+
+def grade_of(highway: str | None) -> float:
+    hw = highway or ""
+    return GRADE.get(hw.removesuffix("_link"), 0.28) + (0.02 if hw.endswith("_link") else 0)
 
 
 def _points(x) -> list:
@@ -177,6 +182,7 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
         return {"kind": "road", "bridge": any(t["bridge"] for t in on), "tunnel": any(t["tunnel"] for t in on), "layer": max((t["layer"] for t in on), key=abs, default=0)}
 
     found: dict[str, list] = {k: [] for k in KINDS}
+    roofs: list[list[float]] = [[] for _ in roads]  # where along each road another passes over it: the earth there may be that one's deck
 
     def put(kind, x, y, of, size, **more):
         found[kind].append({"at": [round(float(x), 1), round(float(y), 1)], "of": sorted(of), "size": round(float(size), 2), **more})
@@ -184,28 +190,30 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
     # --- where they cross, and where they meet --------------------------------------------------------
     tree, crossings, meets = STRtree([r.line for r in roads]), 0, 0
     joints = [np.asarray([[j["x"], j["y"]] for j in js], float).reshape(-1, 2) for js in _joints(man, roads)]
-    for i, r in enumerate(roads):
-        for k in sorted(tree.query(r.line, predicate="intersects")):
-            if k <= i:
+    for i, u, k, v, p in met(roads, tree):
+        r, o = roads[i], roads[k]
+        za, zb = np.interp(u, r.cum, r.c[:, 2]), np.interp(v, o.cum, o.c[:, 2])
+        end = min(u, r.cum[-1] - u) < JOINT_M or min(v, o.cum[-1] - v) < JOINT_M
+        both = all(len(j) and np.hypot(*(j - [p.x, p.y]).T).min() < JOINT_M for j in (joints[i], joints[k]))
+        if end or both:
+            meets += 1
+            if STEP_M < abs(za - zb) < SAME_M * 2 and not (here(i, u)["bridge"] != here(k, v)["bridge"] and not end):
+                put("step", p.x, p.y, (r.id, o.id), abs(za - zb))
+            continue
+        bad = judge(za, zb, here(i, u), here(k, v))
+        if bad and bad[0] == "unsorted" and _along(r.line, u, o.line, v) > 0.94:
+            meets += 1  # a ramp running into its road, whose lines cross before the joint
+            continue
+        if bad and bad[0] == "unsorted" and not any(t["bridge"] or t["tunnel"] or t["layer"] for t in (here(i, u), here(k, v))):
+            low = float(ground.at("earth", np.array([[p.x, p.y]]))[0])
+            if not max(za, zb) - low > SAME_M:
+                meets += 1  # both on the ground, and no bridge: a junction whose node one of the two does not have
                 continue
-            o = roads[k]
-            for p in _points(r.line.intersection(o.line)):
-                u, v = r.line.project(p), o.line.project(p)
-                za, zb = np.interp(u, r.cum, r.c[:, 2]), np.interp(v, o.cum, o.c[:, 2])
-                end = min(u, r.cum[-1] - u) < JOINT_M or min(v, o.cum[-1] - v) < JOINT_M
-                both = all(len(j) and np.hypot(*(j - [p.x, p.y]).T).min() < JOINT_M for j in (joints[i], joints[k]))
-                if end or both:
-                    meets += 1
-                    if STEP_M < abs(za - zb) < SAME_M * 2 and not (here(i, u)["bridge"] != here(k, v)["bridge"] and not end):
-                        put("step", p.x, p.y, (r.id, o.id), abs(za - zb))
-                    continue
-                bad = judge(za, zb, here(i, u), here(k, v))
-                if bad and bad[0] == "unsorted" and _along(r.line, u, o.line, v) > 0.94:
-                    meets += 1  # a ramp running into its road, whose lines cross before the joint
-                    continue
-                crossings += 1
-                if bad:
-                    put(bad[0], p.x, p.y, (r.id, o.id), bad[1])
+        crossings += 1
+        if abs(za - zb) > 3:
+            roofs[k if za > zb else i].append(v if za > zb else u)
+        if bad:
+            put(bad[0], p.x, p.y, (r.id, o.id), bad[1])
     rails = []
     for f in features:
         t, g = f["properties"], f["geometry"]
@@ -227,10 +235,14 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
                     line = decks[over[0]][1]
                     zr = float(np.interp(decks[over[0]][0].project(p), _cum(line), line[:, 2]))
                 else:
-                    zr = float(ground.at("earth", np.array([[p.x, p.y]]))[0])
+                    m = ln.project(p)
+                    at = np.unique(np.clip(np.r_[m, np.arange(m - 150.0, m + 151.0, 10.0)], 0.0, ln.length))
+                    zr = float(bed(at, ground.at("earth", np.array([ln.interpolate(q).coords[0] for q in at])))[np.searchsorted(at, m)])
                 if not math.isfinite(zr) or (abs(zr - z) < SAME_M and not br and not me["bridge"] and not me["tunnel"]):
                     continue  # a level crossing
                 crossings += 1
+                if zr > z + 3:
+                    roofs[i].append(u)
                 bad = judge(z, zr, me, {"kind": "rail", "bridge": br, "tunnel": False, "layer": _num(t.get("layer"), 0)})
                 if bad:
                     put(bad[0], p.x, p.y, (r.id, f"w{t.get('osm_id')}"), bad[1])
@@ -247,9 +259,7 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
             graded = None
     bare = ground.src.get("earth") is not None and "graded" not in Path(ground.src["earth"].name).name
     for i, r in enumerate(roads):
-        hw = r.highway or ""
-        limit = GRADE.get(hw.removesuffix("_link"), 0.28) + (0.02 if hw.endswith("_link") else 0)
-        for a, b, g in steep(r.cum, r.c[:, 2], limit):
+        for a, b, g in steep(r.cum, r.c[:, 2], grade_of(r.highway)):
             x, y = _at(r.cum, r.c[:, :2], [(a + b) / 2])[0]
             put("grade", x, y, (r.id,), g, s=[round(a), round(b)])
         s = np.arange(0.0, r.cum[-1], 5.0)
@@ -263,10 +273,13 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
             _runs(put, "buried", r, s, line, np.isfinite(over) & (over > 0.5) & ~near & ~down, over)
         if bare:
             depth = ground.at("earth", line[:, :2]) - line[:, 2]
-            _runs(put, "tunnel", r, s, line, np.isfinite(depth) & (depth > 2.0) & ~near & ~down, depth)
+            roof = np.zeros(len(s), bool)
+            for q in [*roofs[i], *[v for z in r.structures if z.get("kind") == "overpass" for v in np.arange(z["s_start"], z["s_end"] + 5, 5)]]:
+                roof |= np.abs(s - q) < 25
+            _runs(put, "tunnel", r, s, line, np.isfinite(depth) & (depth > 2.0) & ~near & ~down & ~roof, depth)
             for a, b in _merge([(p, q) for p, q, t in said[i] if t["tunnel"]], 5):
                 on = (s >= a) & (s <= b)
-                if b - a > 30 and on.any() and not np.nanmax(np.where(np.isfinite(depth[on]), depth[on], -99)) > 3:
+                if b - a > 30 and on.any() and not roof[on].any() and not np.nanmax(np.where(np.isfinite(depth[on]), depth[on], -99)) > 3:
                     x, y = _at(r.cum, r.c[:, :2], [(a + b) / 2])[0]
                     put("open", x, y, (r.id,), b - a)
 
@@ -325,8 +338,8 @@ def _joints(man: dict, roads) -> list[list[dict]]:
     return [by.get(r.id, []) for r in roads]
 
 
-def audit(site_dir: Path, out: Path | None = None) -> dict:
-    doc = of_map(site_dir)
+def audit(site_dir: Path, out: Path | None = None, web: Path | None = None) -> dict:
+    doc = of_map(site_dir, web)
     if out:
         out.mkdir(parents=True, exist_ok=True)
         (out / f"{Path(site_dir).name}.json").write_text(json.dumps(doc, indent=1))

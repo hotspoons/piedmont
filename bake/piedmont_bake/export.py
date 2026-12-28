@@ -2388,6 +2388,11 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         raise  # a junction off its road is a wrong world, not a missing layer
     except Exception as exc:
         print(f"  branches failed: {exc}")
+    # who is above whom, and the heights of all roads together (levelfit.py): before the ground is graded to them
+    if out.get("branches"):
+        from . import levelfit
+
+        levelfit.bake(out, site_dir, frame, web)
     # The LOD pyramid, beside the flat tiles rather than instead of them: a viewer that does not
     # know about `pyramid` keeps working off `tiles`, and one that does ignores `tiles` entirely.
     # This is the bake. It used to be opt-in (`PIEDMONT_PYRAMID=1`), and a job that forgot the
