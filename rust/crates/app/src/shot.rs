@@ -40,6 +40,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         let ((s, c), (sp, cp)) = (round.to_radians().sin_cos(), pitch.to_radians().sin_cos());
         let w = &mut g.world;
         if let Some(s) = &mut w.site { s.settle(x, -y) }
+        let up = up + if o.over { w.site.as_ref().and_then(|s| s.ground(x, -y)).unwrap_or(0.0) } else { 0.0 };
         (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = ([x, up, -y], [x + s * cp, up + sp, -y - c * cp], [0.0, 1.0, 0.0], fov);
     }
     let gpu = open(instance(backends(o.backend.as_deref())?), None)?;

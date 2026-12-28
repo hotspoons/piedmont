@@ -20,18 +20,19 @@ const FOAM: f32 = 2.0;
 
 pub async fn lie(t: &Tile, wet: &Wet) -> (Vec<Wave>, Vec<u32>) {
     let mut out = (vec![], vec![]);
-    for (i, s) in wet.streams.iter().enumerate() { stream(t, s, &mut out); if i % 8 == 7 { breath().await } }
+    for (i, s) in wet.streams.iter().enumerate() { stream(t, s, &wet.ponds, &mut out); if i % 8 == 7 { breath().await } }
     for p in &wet.ponds { pond(t, p, &mut out); breath().await }
     out
 }
-fn stream(t: &Tile, s: &Stream, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
+fn stream(t: &Tile, s: &Stream, ponds: &[std::sync::Arc<Pond>], (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
     let n = s.pts.len();
     let at = |i: usize| [s.pts[i][0], -s.pts[i][1]];
     let near = |i: usize| t.beside(at(i)[0], at(i)[1]);
     let mut ribbon = |from: usize, to: usize, up: f64, wide: f64, kind: f32| {
-        // of a stream that leaves this tile, what is between two of its points is here if its middle is
+        // of a stream that leaves this tile, what is between two of its points is here if its middle is;
+        // where it runs into a lake or a wide river, that is what is seen
         let open = |i: usize| s.banks.as_ref().is_none_or(|b| !b.piped(i) && !b.piped(i + 1));
-        let mine = |i: usize| i >= from && i < to && open(i) && { let (a, b) = (at(i), at(i + 1)); t.ground((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0).is_some() };
+        let mine = |i: usize| i >= from && i < to && open(i) && { let (a, b) = (at(i), at(i + 1)); let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]; t.ground(m[0], m[1]).is_some() && !ponds.iter().any(|p| p.has(m[0], -m[1])) };
         let mut last = None;
         for i in from..=to {
             if !mine(i) && !(i > from && mine(i - 1)) { last = None; continue }

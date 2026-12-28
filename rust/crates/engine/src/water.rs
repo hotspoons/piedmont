@@ -12,6 +12,7 @@ pub struct Pond { id: String, pub ring: Vec<[f64; 2]>, pub z: f64, pub area: f64
 /// how far the ground falls away with the earth
 pub fn fall(x: f64, y: f64) -> f64 { -(x * x + y * y) / (2.0 * 6_371_000.0) }
 impl Pond {
+    pub fn has(&self, x: f64, y: f64) -> bool { let r = &self.ring; (0..r.len()).filter(|&i| { let ([bx, by], [ax, ay]) = (r[i], r[(i + r.len() - 1) % r.len()]); (ay > y) != (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax }).count() % 2 == 1 }
     /// how high it stands there
     pub fn at(&self, x: f64, y: f64) -> f64 { self.z + STANDS * 0.5 + self.mid.map_or(0.0, |m| fall(x, y) - m) }
 }

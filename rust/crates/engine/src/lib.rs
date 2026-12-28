@@ -4,6 +4,7 @@
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
 pub mod bridge;
+mod bridgework;
 pub mod camera;
 pub mod car;
 pub mod clock;
@@ -311,7 +312,7 @@ fn solid(w: &mut World, budget: usize) {
         if left == 0 { break }
         if away(&mid) > 170.0 || walls.contains_key(&i) { continue }
         use rapier3d::prelude::*;
-        let faces = bridge::shape(site, d, &|k| k >= from && k < to, &|p| site.ground(p[0], p[1]));
+        let faces: Vec<_> = bridge::shape(site, d, &|k| k >= from && k < to, &|p| site.ground(p[0], p[1])).into_iter().filter(|f| f.solid).collect();
         let points: Vec<_> = faces.iter().flat_map(|f| f.at).map(|p| Vector::new(p[0] as f32, p[1] as f32, p[2] as f32).into()).collect();
         let idx = (0..faces.len() as u32).flat_map(|f| [[f * 4, f * 4 + 1, f * 4 + 2], [f * 4, f * 4 + 2, f * 4 + 3]]).collect();
         // (a face that is no face, where a deck is let down to nothing, would be refused with all the others)

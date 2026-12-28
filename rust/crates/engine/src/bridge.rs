@@ -1,25 +1,23 @@
 //! What of a map is up in the air: which stretches of its roads are bridges, how high their decks are, which of several
-//! levels something stands on, and the shape that carries them (`world/levels.ts` and `world/bridges/`, much abridged:
-//! one kind of bridge, a slab on piers, whatever it is in truth). A deck is no part of what lies on the ground: the
-//! road under it, its kerbs and its grass know nothing of it.
+//! levels something stands on (`world/levels.ts` and `world/bridges/bridges.ts`). A deck is no part of what lies on the
+//! ground: the road under it, its kerbs and its grass know nothing of it. What carries it is in `bridgework.rs`.
 use crate::meet::Main;
+use crate::bridgework::{Facts, Work};
+pub use crate::bridgework::{shape, Face};
 use piedmont_core::Long;
-use crate::plan::{Plan, Road};
+use crate::plan::Road;
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 
 type P = [f64; 2];
-type S = [f64; 3];
 /// a deck this much higher than the feet, or the road, is still the one underfoot
 pub const STEP_UP: f64 = 1.2;
 /// past the pavement's edge a deck still carries this far
 const EDGE: f64 = 0.6;
 /// a bridge the map says is this high over what it crosses is up in the air from end to end
 const HIGH: f64 = 3.0;
-/// m between two cuts of a deck, and from one pier to the next
+/// m between two cuts of a deck
 const STEP: f64 = 5.0;
-const SPAN: f64 = 28.0;
-const PARAPET: f64 = 0.3;
 
 /// one cut across a deck: its place, the way it runs, how far along its road that is, and how high the paving lies there
 #[derive(Clone, Copy, Debug)]
@@ -29,14 +27,14 @@ impl Row { /** so many metres to the right */ pub fn across(&self, o: f64) -> P 
 pub enum On { Road, Path, Rail }
 /// `s`: from where to where along its road; `walk`: a walk's width on its left and right
 #[derive(Clone, Debug)]
-pub struct Deck { pub road: String, pub on: On, pub s: P, pub rows: Vec<Row>, pub half: f64, pub off: f64, pub walk: P }
+pub struct Deck { pub road: String, pub on: On, pub s: P, pub rows: Vec<Row>, pub half: f64, pub off: f64, pub walk: P, pub work: Work }
 impl Deck {
     pub fn has(&self, s: f64) -> bool { s > self.s[0] && s < self.s[1] }
     /// how far left and right its concrete goes, from the line
-    fn out(&self) -> P { let side = |w: f64| if self.on != On::Road { 0.1 } else if w > 0.0 { 0.3 + w } else { 0.35 }; [self.off - self.half - side(self.walk[0]), self.off + self.half + side(self.walk[1])] }
+    pub(crate) fn out(&self) -> P { let side = |w: f64| if self.on != On::Road { 0.1 } else if w > 0.0 { 0.3 + w } else { 0.35 }; [self.off - self.half - side(self.walk[0]), self.off + self.half + side(self.walk[1])] }
 }
 
-struct Said { s: P, high: f64, lift: Vec<P>, walk: P }
+struct Said { s: P, high: f64, lift: Vec<P>, walk: P, rec: Value }
 /// what `bridges.json` of a map says, by the road it is on; a map without one has the stretches its roads themselves call raised
 #[derive(Default)]
 pub struct Bridges { by: HashMap<String, Vec<Said>>, /** those that are on no road: paths and railways */ pub loose: Vec<Arc<Deck>>, /** how much higher roads lie than they were measured */ pub up: f64, /** what else the roads of any piece of the map meet */ pub main: Main }
@@ -50,12 +48,14 @@ impl Bridges {
             let pair = |v: &Value| [n(&v[0]), n(&v[1])];
             if let (Some(road), true) = (b["road"].as_str(), b["on"] == "road") {
                 let lift = b["lift"].as_array().into_iter().flatten().map(pair).collect();
-                out.by.entry(road.into()).or_default().push(Said { s: pair(&b["s"]), high: n(&b["high"]), lift, walk: [n(&b["walk"]["left"]), n(&b["walk"]["right"])] });
+                out.by.entry(road.into()).or_default().push(Said { s: pair(&b["s"]), high: n(&b["high"]), lift, walk: [n(&b["walk"]["left"]), n(&b["walk"]["right"])], rec: brief(b) });
             } else if n(&b["high"]) > 1.0 {
                 let line: Vec<(P, f64)> = b["line"].as_array().into_iter().flatten().map(|c| ([n(&c[0]), -n(&c[1])], n(&c[2]))).collect();
                 if line.len() < 2 { continue }
                 let on = if b["on"] == "rail" { On::Rail } else { On::Path };
-                out.loose.push(Arc::new(Deck { road: b["id"].as_str().unwrap_or("").into(), on, s: [0.0, f64::MAX], rows: rows(&line, 0.0), half: b["width"].as_f64().unwrap_or(3.0).max(1.2) / 2.0, off: 0.0, walk: [0.0; 2] }));
+                let mut d = Deck { road: b["id"].as_str().unwrap_or("").into(), on, s: [0.0, f64::MAX], rows: rows(&line, 0.0), half: b["width"].as_f64().unwrap_or(3.0).max(1.2) / 2.0, off: 0.0, walk: [0.0; 2], work: Work::default() };
+                d.work = work(&d, &[b], "", out.up);
+                out.loose.push(Arc::new(d));
             }
         }
         out
@@ -89,9 +89,48 @@ impl Bridges {
             if part.len() < 2 { continue }
             let of = |k: usize| said.iter().filter(|q| q.s[0] < w[1] && q.s[1] > w[0]).map(|q| q.walk[k]).fold(0.0, f64::max);
             let line: Vec<_> = part.iter().map(|a| (a.0, a.2 + self.up)).collect();
-            r.decks.push(Arc::new(Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [of(0), of(1)] }));
+            let mut d = Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [of(0), of(1)], work: Work::default() };
+            let recs: Vec<&Value> = said.iter().filter(|q| q.s[0] < w[1] && q.s[1] > w[0]).map(|q| &q.rec).collect();
+            d.work = work(&d, &recs, b["highway"].as_str().unwrap_or(""), self.up);
+            r.decks.push(Arc::new(d));
         }
     }
+}
+fn brief(b: &Value) -> Value { serde_json::json!({ "on": b["on"], "s": b["s"], "class": b["class"], "tags": b["tags"], "length": b["length"], "high": b["high"], "under": b["under"] }) }
+/// what a bridge has to do, as the map writes of it
+pub(crate) fn facts(b: &Value, wide: f64, radius: f64) -> Facts<'_> {
+    let on = match b["on"].as_str() { Some("rail") => On::Rail, Some("path") => On::Path, _ => On::Road };
+    Facts { on, class: b["class"].as_str().unwrap_or(""), long: n(&b["length"]), wide, high: n(&b["high"]), need: below(&[b], &["road", "rail"], 3.2), water: below(&[b], &["water"], 2.0), radius, room: 99.0, tags: &b["tags"] }
+}
+/// the longest stretch with one of these below it, two of them as one where less than `gap` metres are between
+fn below(recs: &[&Value], what: &[&str], gap: f64) -> f64 {
+    let mut z: Vec<P> = recs.iter().flat_map(|b| b["under"].as_array().into_iter().flatten()).filter(|u| what.contains(&u["on"].as_str().unwrap_or(""))).map(|u| [n(&u["s"][0]), n(&u["s"][1])]).collect();
+    z.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let (mut most, mut l) = (0f64, [f64::MIN; 2]);
+    for q in z { if q[0] - l[1] < gap { l[1] = l[1].max(q[1]) } else { l = q } most = most.max(l[1] - l[0]) }
+    most
+}
+/// how a deck is made, by all the map says of the bridges along it; the longest of them has its name
+fn work(d: &Deck, recs: &[&Value], class: &str, up: f64) -> Work {
+    let none = Value::Null;
+    let long = d.rows[d.rows.len() - 1].s - d.rows[0].s;
+    let main = recs.iter().max_by(|a, b| n(&a["length"]).total_cmp(&n(&b["length"]))).copied().unwrap_or(&none);
+    let [l, r] = d.out();
+    // the tightest bend, a little evened out
+    let (mut turn, mut radius) = (0.0, f64::INFINITY);
+    for (k, w) in d.rows.windows(2).enumerate() {
+        turn = turn * 0.6 + (w[0].d[0] * w[1].d[1] - w[0].d[1] * w[1].d[0]).abs().min(1.0) * 0.4;
+        if turn > 1e-3 && k > 2 { radius = radius.min((w[1].s - w[0].s) / turn) }
+    }
+    // no deeper than what passes below leaves room for (a lorry is 4.5 m with what the rules want above it)
+    let from = if d.on == On::Road { 0.0 } else { d.rows[0].s };
+    let room = recs.iter().flat_map(|b| b["under"].as_array().into_iter().flatten()).filter(|u| u["on"] == "road" || u["on"] == "rail").filter_map(|u| {
+        let (z, s) = (u["z"].as_f64()?, from + (n(&u["s"][0]) + n(&u["s"][1])) / 2.0);
+        let q = d.rows.iter().min_by(|a, b| (a.s - s).abs().total_cmp(&(b.s - s).abs()))?;
+        Some(q.y - z - up - 4.5)
+    }).fold(99.0, f64::min);
+    let high = recs.iter().map(|b| n(&b["high"])).fold(if recs.is_empty() { 7.0 } else { 0.0 }, f64::max);
+    Facts { on: d.on, class: main["class"].as_str().unwrap_or(class), long, high, need: below(recs, &["road", "rail"], 3.2), water: below(recs, &["water"], 2.0), room, ..facts(main, r - l, radius) }.design()
 }
 /// the height a road is put up to where the map still has it on the bed of the river
 fn lift(l: &[P], s: f64) -> Option<f64> {
@@ -180,93 +219,10 @@ impl Decks {
     pub fn of(&self, road: &str, x: f64, z: f64) -> Option<f64> { self.over(x, z, EDGE).find(|d| d.0.road == road).map(|d| d.1) }
 }
 
-/// a flat piece of a bridge, its corners in turn as seen from outside; `paved`: what is driven on, which is drawn as a road
-pub struct Face { pub at: [S; 4], pub tint: S, pub paved: bool }
-const CONCRETE: S = [0.63, 0.61, 0.57];
-const SHADE: S = [0.5, 0.485, 0.455];
-const BALLAST: S = [0.36, 0.34, 0.32];
-
-/// The shape of a deck between those of its cuts that are `mine`, with what holds it up. `ground`: the earth, where somebody knows it.
-pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn Fn(P) -> Option<f64>) -> Vec<Face> {
-    let mut out = vec![];
-    let long = d.rows[d.rows.len() - 1].s - d.rows[0].s;
-    let deep = if d.on == On::Path { 0.45 } else { (long.min(SPAN) / 20.0).clamp(0.7, 1.4) };
-    let [l, r] = d.out();
-    let v = |q: &Row, o: f64, y: f64| { let p = q.across(o); [p[0], q.y + y, p[1]] };
-    let mut quad = |at: [S; 4], tint: S, paved: bool| out.push(Face { at, tint, paved });
-    // where another deck goes on beside this one there is no wall between them
-    let open = |q: &Row, o: f64| { let p = q.across(o); plan.decks.over(p[0], p[1], 0.3).any(|(e, y)| e.road != d.road && (y - q.y).abs() < 1.2) };
-    for k in 0..d.rows.len() - 1 {
-        if !mine(k) { continue }
-        let (a, b) = (&d.rows[k], &d.rows[k + 1]);
-        let (pl, pr) = (d.off - d.half, d.off + d.half);
-        quad([v(a, pl, 0.0), v(a, pr, 0.0), v(b, pr, 0.0), v(b, pl, 0.0)], if d.on == On::Rail { BALLAST } else { CONCRETE }, d.on == On::Road);
-        let bottom = [(l + 0.9).min(d.off - 0.2), (r - 0.9).max(d.off + 0.2)];
-        quad([v(b, bottom[0], -deep), v(b, bottom[1], -deep), v(a, bottom[1], -deep), v(a, bottom[0], -deep)], SHADE, false);
-        for (side, edge, pave, low, walk) in [(-1.0, l, pl, bottom[0], d.walk[0]), (1.0, r, pr, bottom[1], d.walk[1])] {
-            // (turned round for the other side, so that every face looks out)
-            let mut both = |f: [S; 4], tint: S| quad(if side > 0.0 { f } else { [f[1], f[0], f[3], f[2]] }, tint, false);
-            let shut = !(open(a, edge + side * 0.1) || open(b, edge + side * 0.1));
-            let up = if walk > 0.0 { 0.15 } else { 0.0 };
-            if up > 0.0 { both([v(a, pave, 0.0), v(b, pave, 0.0), v(b, pave, up), v(a, pave, up)].map(|p| p), CONCRETE) }
-            both([v(a, pave, up), v(a, edge, up), v(b, edge, up), v(b, pave, up)], CONCRETE);
-            let rim = edge + side * if shut { PARAPET } else { 0.0 };
-            let top = if !shut { up } else if d.on == On::Road { 0.85 + up } else { 1.1 };
-            if shut {
-                both([v(a, edge, up), v(a, edge, top), v(b, edge, top), v(b, edge, up)].map(|p| p), CONCRETE);
-                both([v(a, edge, top), v(a, rim, top), v(b, rim, top), v(b, edge, top)], CONCRETE);
-            }
-            let slab = -0.3f64.min(deep * 0.6);
-            both([v(a, rim, top), v(a, rim, slab), v(b, rim, slab), v(b, rim, top)], CONCRETE);
-            both([v(a, rim, slab), v(a, low, slab), v(b, low, slab), v(b, rim, slab)], SHADE);
-            both([v(a, low, slab), v(a, low, -deep), v(b, low, -deep), v(b, low, slab)], SHADE);
-        }
-    }
-    // a box between two rows' worth of places: along the way it runs, `t` thick, from `u` to `w` across and up from `y0` to `y1`
-    let mut block = |q: &Row, t: f64, [u, w]: P, [y0, y1]: P, tint: S| {
-        let at = |a: f64, o: f64, y: f64| { let p = q.across(o); [p[0] + q.d[0] * a, y, p[1] + q.d[1] * a] };
-        for [(a, o), (c, p)] in [[(-t, u), (-t, w)], [(t, w), (t, u)], [(-t, w), (t, w)], [(t, u), (-t, u)]] { quad([at(a, o, y0), at(c, p, y0), at(c, p, y1), at(a, o, y1)], tint, false) }
-        quad([at(-t, u, y1), at(-t, w, y1), at(t, w, y1), at(t, u, y1)], tint, false);
-        quad([at(t, u, y0), at(t, w, y0), at(-t, w, y0), at(-t, u, y0)], tint, false);
-    };
-    // the earth holds it at either end, unless another deck goes on from there
-    let last = d.rows.len() - 1;
-    for (k, out_of) in [(0, -1.0), (last, 1.0)] {
-        if !mine(k.min(last - 1)) { continue }
-        let q = d.rows[k];
-        let on = [q.p[0] + q.d[0] * out_of * 1.5, q.p[1] + q.d[1] * out_of * 1.5];
-        if plan.decks.over(on[0], on[1], 0.0).any(|(e, y)| !std::ptr::eq(&**e, d) && (y - q.y).abs() < 1.5) { continue }
-        let Some(foot) = [q.across(l), q.p, q.across(r)].iter().filter_map(|p| ground(*p)).reduce(f64::min) else { continue };
-        let r0 = Row { p: [q.p[0] - q.d[0] * out_of * 0.5, q.p[1] - q.d[1] * out_of * 0.5], ..q };
-        block(&r0, 0.5, [l - PARAPET, r + PARAPET], [(foot - 2.0).min(q.y - deep - 0.5), q.y - 0.04], CONCRETE);
-    }
-    // and piers between, never in a road that passes below: each is moved along until it stands clear, or left out
-    let many = (long / SPAN).round() as usize;
-    let at = |s: f64| { let k = d.rows.partition_point(|q| q.s < s).clamp(1, last); let (a, b) = (d.rows[k - 1], d.rows[k]); let t = ((s - a.s) / (b.s - a.s).max(1e-6)).clamp(0.0, 1.0); let m = |x: f64, y: f64| x + (y - x) * t; (k - 1, Row { p: [m(a.p[0], b.p[0]), m(a.p[1], b.p[1])], d: b.d, s, y: m(a.y, b.y) }) };
-    for i in 1..many.max(1) {
-        for by in [0.0, 3.0, -3.0, 6.0, -6.0, 9.0, -9.0, 12.0, -12.0] {
-            let (k, q) = at(d.rows[0].s + long * i as f64 / many as f64 + by);
-            let wide = r - l;
-            let n = if wide < 7.0 { 1 } else { (wide / 6.5).round() as usize + 1 };
-            let half = if d.on == On::Path { 0.3 } else { 0.55 };
-            let cols: Vec<f64> = (0..n).map(|c| if n == 1 { (l + r) / 2.0 } else { l + 1.0 + (wide - 2.0) * c as f64 / (n - 1) as f64 }).collect();
-            let clear = |o: &f64| { let p = q.across(*o); let far = |h: Option<crate::plan::Hit>| h.is_none_or(|h| h.d > half + 0.9); far(plan.roads.beside(p[0], p[1], |_| true)) && far(plan.paths.edge(p[0], p[1], |_| true)) && !plan.decks.over(p[0], p[1], half + 0.9).any(|(e, y)| !std::ptr::eq(&**e, d) && y < q.y - 2.0) };
-            if !cols.iter().all(clear) { continue }
-            if !mine(k) { break }
-            let feet: Vec<Option<f64>> = cols.iter().map(|o| ground(q.across(*o))).collect();
-            if feet.iter().flatten().fold(f64::MAX, |a, b| a.min(*b)) > q.y - deep - 1.6 { break }
-            let cap = q.y - deep;
-            for (o, foot) in cols.iter().zip(&feet) { if let Some(f) = foot { block(&q, half, [o - half, o + half], [f - 4.0, cap - if n > 1 { 1.0 } else { 0.0 }], CONCRETE) } }
-            if n > 1 { block(&q, half + 0.1, [l + 0.5, r - 0.5], [cap - 1.0, cap], CONCRETE) }
-            break;
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan::Plan;
     fn road() -> (Value, Road) {
         let b = serde_json::json!({ "id": "r1", "highway": "secondary", "elev_s": [[40.0, 60.0]], "coords": (0..11).map(|i| [i as f64 * 10.0, 0.0, 5.0]).collect::<Vec<_>>() });
         let line = (0..11).map(|i| [f64::from(i) * 10.0, 0.0]).collect();
@@ -286,10 +242,11 @@ mod tests {
     #[test]
     fn all_its_faces_look_out() {
         let (b, mut r) = road();
-        Bridges::default().of(&b, &mut r);
+        let said = r#"{"bridges":[{"on":"road","road":"r1","s":[40.0,60.0],"high":5.0,"length":20.0,"walk":{"left":1.5,"right":0}}]}"#;
+        Bridges::read(Some(said), &Value::Null).of(&b, &mut r);
         let mut plan = Plan::default();
         plan.decks = Decks::new(r.decks.clone());
-        let all = shape(&plan, &r.decks[0], &|_| true, &|_| Some(0.0));
+        let all: Vec<Face> = shape(&plan, &r.decks[0], &|_| true, &|_| Some(0.0));
         // a closed shape has as much to one side as to the other, but for its two open ends
         let mut sum = [0.0; 3];
         for f in &all { let [a, b, c, _] = f.at; let (u, v) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - b[i])); for i in 0..3 { let (j, k) = ((i + 1) % 3, (i + 2) % 3); sum[i] += u[j] * v[k] - u[k] * v[j] } }

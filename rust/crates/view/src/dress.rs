@@ -190,7 +190,7 @@ async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<piedmo
     for d in &town.plan.decks.all {
         let mine: Vec<bool> = d.rows.windows(2).map(|w| t.ground((w[0].p[0] + w[1].p[0]) / 2.0, (w[0].p[1] + w[1].p[1]) / 2.0).is_some()).collect();
         if !mine.contains(&true) { continue }
-        for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) { if !f.paved { out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint) } }
+        for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) { if !f.paved && f.seen { out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint) } }
         breath().await;
     }
     let wires = crate::pylon::lines(t, &town.plan.power, &mut out).await;
