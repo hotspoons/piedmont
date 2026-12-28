@@ -1,12 +1,12 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{dress, gpu::{backends, open}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
+use crate::{dress, gpu::{list, name, open, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_render::{Gpu, Scene};
 use piedmont_speaker::Speaker;
 use piedmont_view::{light::{Sun, SEASONS}, Ask, Dress, Menu, News, Words};
 use std::{collections::VecDeque, sync::{mpsc, Arc}, time::Instant};
-use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Window, WindowId}};
+use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
 
 struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, card: Times, sun: Sun }
 /// makes a game on the map the options name
@@ -38,7 +38,7 @@ fn listen(o: &Options) -> Option<Speaker> {
     s.ears.sfx.volumes(o.volumes);
     Some(s)
 }
-struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<Map>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
+struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<Map>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
 fn maps(data: Option<String>) -> mpsc::Receiver<Vec<Map>> {
@@ -55,7 +55,7 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     game.world.said.push("Escape or Start: the menu".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, failed: None };
+    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     if let Some(e) = p.failed { return Err(e) }
     let [mid, slow, slower, most] = p.times.say();
@@ -66,10 +66,26 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
 }
 impl Screen {
     fn open(l: &ActiveEventLoop, p: &Play) -> Result<Screen, String> {
-        let window = Arc::new(l.create_window(Window::default_attributes().with_title("Piedmont").with_inner_size(LogicalSize::new(p.o.size[0], p.o.size[1]))).map_err(|e| e.to_string())?);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: backends(p.o.backend.as_deref())?, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
-        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let gpu = open(instance, Some(&surface))?;
+        let look = Window::default_attributes().with_title("Piedmont").with_inner_size(LogicalSize::new(p.o.size[0], p.o.size[1])).with_fullscreen(p.o.full.then_some(Fullscreen::Borderless(None)));
+        #[cfg(windows)] // (the picture that tools/windows/app.py puts into the program under this number)
+        let look = { use winit::platform::windows::IconExtWindows; look.with_window_icon(winit::window::Icon::from_resource(1, None).ok()) };
+        let window = Arc::new(l.create_window(look).map_err(|e| e.to_string())?);
+        let one = |backends| -> Result<(wgpu::Surface<'static>, Gpu), String> {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
+            if cfg!(windows) { list(&instance, backends) }
+            let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+            let gpu = open(instance, Some(&surface))?;
+            Ok((surface, gpu))
+        };
+        // the first way to a graphics card; a driver that only computes the picture is taken when there is none
+        let (mut has, mut why) = (None, String::new());
+        for b in ways(p.o.backend.as_deref())? {
+            match one(b) {
+                Ok(g) => { let card = g.1.adapter.get_info().device_type != wgpu::DeviceType::Cpu; if card || has.is_none() { has = Some(g) } if card { break } }
+                Err(e) => { println!("not by {}: {e}", name(b)); why += &format!("\n{}: {e}", name(b)) }
+            }
+        }
+        let (surface, gpu) = has.ok_or_else(|| format!("No graphics card could be used. A newer driver for it may help.{why}"))?;
         println!("{}", gpu.say());
         let (size, most) = (window.inner_size(), gpu.most());
         let mut config = surface.get_default_config(&gpu.adapter, size.width.clamp(1, most), size.height.clamp(1, most)).ok_or("this graphics driver cannot draw in a window")?;
@@ -194,10 +210,15 @@ impl ApplicationHandler for Play<'_> {
             WindowEvent::Resized(to) => if let Some(s) = &mut self.screen { if to.width > 0 && to.height > 0 { let most = s.gpu.most(); (s.config.width, s.config.height) = (to.width.min(most), to.height.min(most)); s.surface.configure(&s.gpu.device, &s.config) } },
             WindowEvent::Occluded(is) => self.behind = is,
             WindowEvent::Focused(false) => { w.input.let_go(); self.dragging = false; self.hold(false) }
+            WindowEvent::ModifiersChanged(m) => self.alt = m.state().alt_key(),
             // winit's names for the keys are the browser's
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {
                 let c = format!("{c:?}");
                 if event.state == ElementState::Released { w.input.release(&c); return }
+                if c == "F11" || c == "Enter" && self.alt {
+                    if let (Some(s), false) = (&self.screen, event.repeat) { s.window.set_fullscreen(s.window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))) }
+                    return
+                }
                 if self.menu.key(w, &c, event.repeat) { return }
                 w.input.press(&c);
                 if c == "Backquote" && !event.repeat { self.meter.on = !self.meter.on }

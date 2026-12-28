@@ -26,9 +26,10 @@ piedmont [map] [options]
   --module <file.wasm[:order]>   a WebAssembly module; as often as you like
   --program <file.ts> a TypeScript game
   --dist <dir>        what tools/build-script.mjs made for it (rust/dist)
-  --engine v8|quickjs which engine runs it (v8)
+  --engine v8|quickjs which engine runs it (v8 where the build has it)
   --volume <0 to 1>   how loud all of it is (0.8); --mute for nothing
-  --size <w>x<h>      1280x720
+  --size <w>x<h>      1280x720, and then in a window
+  --full, --window    the whole screen (so in an installed game on Windows), or a window; F11 or Alt and Enter change it
   --backend <name>    vulkan, metal or dx12
   --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1 (small letters: g for G)
   --auto <m/s>        nobody at the keys: it keeps to its lane, that fast
@@ -43,6 +44,7 @@ keys: W A S D or the arrows, left shift for the handbrake or to run, space to ju
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
+    /** the whole screen */ pub full: bool,
     pub start: Start, pub map: Option<String>, pub data: Option<String>, /** where the map's files turned out to be */ pub files: Option<Place>, pub budget: Budget, pub vehicles: Vec<PathBuf>, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
     pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool, /** no map, whatever else is known */ pub empty: bool,
     /** what is kept between runs, and with what the command line says instead */ pub kept: Settings, pub volumes: Volumes, /** where to write what was heard */ pub sound: Option<PathBuf>,
@@ -100,12 +102,12 @@ pub fn keep(s: &Settings) {
 pub fn sounds() -> PathBuf { beside("sounds").unwrap_or_else(|| if option_env!("PIEDMONT_PACKED").is_some() { "sounds" } else { concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/game/public/sounds") }.into()) }
 /// the folder with the maps that came with the program, as `--data` would say it
 pub fn packed() -> Option<String> { beside("sites").and_then(|d| Some(d.parent()?.to_string_lossy().into())) }
-/// is this the program in a Mac's Piedmont.app?
-pub fn bundled() -> bool { std::env::current_exe().is_ok_and(|p| p.parent().is_some_and(|d| d.ends_with("Contents/MacOS"))) }
+/// is this the program in a Mac's Piedmont.app, or one that was packed for Windows?
+pub fn bundled() -> bool { cfg!(windows) && option_env!("PIEDMONT_PACKED").is_some() || std::env::current_exe().is_ok_and(|p| p.parent().is_some_and(|d| d.ends_with("Contents/MacOS"))) }
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false };
+        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false };
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (a run without a window is the same every time, whatever somebody chose in the menu)
         let args: Vec<String> = args.collect();
@@ -140,7 +142,9 @@ impl Options {
                 "--program" => o.program = Some(v()?.into()),
                 "--dist" => o.dist = v()?.into(),
                 "--engine" => o.engine = v()?,
-                "--size" => { let s = v()?; let (w, h) = s.split_once('x').ok_or("--size wants 1280x720")?; o.size = [(num(w.into())? as u32).clamp(16, 16384), (num(h.into())? as u32).clamp(16, 16384)] }
+                "--full" => o.full = true,
+                "--window" => o.full = false,
+                "--size" => { o.full = false; let s = v()?; let (w, h) = s.split_once('x').ok_or("--size wants 1280x720")?; o.size = [(num(w.into())? as u32).clamp(16, 16384), (num(h.into())? as u32).clamp(16, 16384)] }
                 "--backend" => o.backend = Some(v()?),
                 "--keys" => o.keys = keys(&v()?)?,
                 "--auto" => o.auto = Some(num(v()?)?),
