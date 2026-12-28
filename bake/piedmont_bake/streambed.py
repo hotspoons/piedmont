@@ -160,10 +160,8 @@ def measure_channel(P: np.ndarray, hz, kind: str, width: float, course, known: n
         Z = transects(hz, P, nrm, offs)
         if np.isfinite(Z).any(axis=1).sum() < 3:
             return None
-        ends = P[[0, -1]].copy()
         P = P + nrm * course(Z, offs, stray=0.004 * (6.0 / seek) ** 2)[:, None]
         P = np.column_stack([soft(P[:, 0], 0.8), soft(P[:, 1], 0.8)])
-        del ends
     reach = max(widest * 0.75, 12.0)
     offs = np.arange(-np.ceil(reach), np.ceil(reach) + 0.25, 0.5)
     mid = len(offs) // 2
