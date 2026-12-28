@@ -59,7 +59,7 @@ editor can do has a tool, except entering a secret (a key, a token), which a per
 | `program_*`, `program_api`, `program_refs` | read and write programs; the full API declarations; everything a program can name in one world |
 | `site_roads`, `site_road_polygon`, `site_road_gate`, `site_project`, `address_search` | the roads of a baked world in its own metres, a zone polygon along a road, a race gate across one, lat/lon to world metres, finding a road or address by name |
 | `point_add`, `person_add`, `pickup_add`, `traffic_zone_add`, `course_save` | points, people, pick-ups, traffic zones and races |
-| `vehicle_type_*` | [vehicle definitions](vehicles.md): the game's own, a world's and the library's. `vehicle_type_format` is how to write one |
+| `vehicle_type_*` | [vehicle definitions](vehicles.md): the game's own, a world's and the library's. `vehicle_type_format` is how to write one, and `vehicle_type_from_model` finds the wheels of a library model and answers with a vehicle to save |
 | `vehicle_*`, `actor_*`, `weapon_*`, `preset_*`, `traffic_set_*` | builds, and the traffic sets made from them |
 | `catalog_*`, `model_list` | what can be placed |
 | `asset_*`, `material_*` | AI generation: describe, draw, **view** a drawing (as an image), choose, mesh; bring in a model, a sound or a texture from a url; textures as drafts to look at, save or discard |

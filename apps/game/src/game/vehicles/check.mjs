@@ -261,7 +261,7 @@ export function resolveVehicle(raw, ctx = {}) {
     if (one !== raw) for (const k of SCHEMA.notInherited) delete o[k]
     // another way of moving starts from its own numbers, and one kind of model from nothing of another
     if (plain(o.movement) && o.movement.model !== undefined && d.movement && o.movement.model !== d.movement.model) { delete d.movement; if (!('controls' in o)) delete d.controls; if (!('class' in o)) delete d.class }
-    if (plain(o.model) && plain(d.model) && SCHEMA.fields.model.oneOf.some((k) => o.model[k] != null)) delete d.model
+    if (plain(o.model) && plain(d.model) && SCHEMA.fields.model.oneOf.some((k) => o.model[k] != null)) { delete d.model; delete d.rig }
     d = lay(d, o)
   }
   delete d.extends

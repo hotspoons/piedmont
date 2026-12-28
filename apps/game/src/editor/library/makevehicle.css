@@ -1,0 +1,10 @@
+/* Make it a vehicle (makevehicle.ts). The two columns are the Vehicle types screen's. */
+.mv-form { display: flex; flex-direction: column; gap: var(--s3); }
+.mv-form .callout { white-space: pre-line; }
+.mv-wheel { display: grid; grid-template-columns: auto auto 1fr; gap: 0 var(--s2); align-items: baseline; width: 100%; padding: var(--s2); border: 1px solid var(--line-1); border-radius: 6px; background: none; font: inherit; color: var(--ink-1); text-align: left; cursor: pointer; margin-bottom: var(--s1); }
+.mv-wheel.on { border-color: var(--accent); }
+.mv-wheel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mv-dot { width: 10px; height: 10px; border-radius: 50%; }
+.mv-why { grid-column: 2 / -1; font-size: var(--text-xs); color: var(--ink-3); }
+.mv-notes { margin: 0; padding-left: 1.2em; font-size: var(--text-xs); color: var(--ink-2); }
+.mv-row { margin-top: var(--s2); display: flex; flex-wrap: wrap; gap: var(--s2); }
