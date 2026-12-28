@@ -1,8 +1,9 @@
 //! The game with no window: sixty pictures' worth of play a second, as fast as it goes, and the last one drawn. The
 //! ground is waited for, so the same command ends in the same place every time.
-use crate::{dress, gpu::{backends, finish, instance, open, shot}, hear, options::{press, Options}, table};
+use crate::{dress, gpu::{backends, finish, instance, open, shot}, hear, options::{press, sounds, Options}, table};
 use piedmont_engine::{clock::Times, Game};
 use piedmont_host::live::Program;
+use piedmont_speaker::Tape;
 use piedmont_render::{Scene, COLOR};
 use piedmont_view::{News, Words};
 use std::{cell::RefCell, rc::Rc, time::Instant};
@@ -12,6 +13,8 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     g.world.patient = true;
     let (mut news, mut times) = (News::default(), Times::default());
     let (n, from) = ((o.end().unwrap_or(2.0) / DT).round() as u64, g.world.here());
+    let mut tape = o.sound.is_some().then(|| Tape::new(&sounds())).transpose()?;
+    if let Some(t) = &mut tape { t.ears.sfx.volumes(o.volumes) }
     let mut gone = 0.0;
     for i in 0..n {
         press(o, &mut g.world, i as f64 * DT);
@@ -20,8 +23,10 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         times.add(t.elapsed().as_secs_f64());
         let at = g.world.here();
         gone += (at[0] - was[0]).hypot(at[2] - was[2]);
+        if let Some(t) = &mut tape { let sky = o.sky(&g.world); t.tick(&mut g.world, DT, &sky) }
         hear(&mut news, &mut g.world);
     }
+    if let (Some(t), Some(f)) = (&tape, &o.sound) { println!("{}: {}\n{}", f.display(), t.write(f)?, t.ears.state()) }
     let w = &g.world;
     let at = w.here();
     println!("{:.1} s played in {} steps: from {:.1} east, {:.1} north to {:.3}, {:.3}, {:.3} up; {gone:.0} m driven", w.time, w.steps, from[0], -from[2], at[0], -at[2], at[1]);

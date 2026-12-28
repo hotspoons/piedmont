@@ -1,6 +1,7 @@
 //! The command line.
 use piedmont_engine::{site::{Budget, MB}, weather::Choice, Start, World};
 use piedmont_os::{place, Place};
+use piedmont_sound::{sfx::Volumes, Sky};
 use piedmont_view::light::{Season, Sun, SEASONS};
 use std::path::PathBuf;
 
@@ -26,6 +27,7 @@ piedmont [map] [options]
   --program <file.ts> a TypeScript game
   --dist <dir>        what tools/build-script.mjs made for it (rust/dist)
   --engine v8|quickjs which engine runs it (v8)
+  --volume <0 to 1>   how loud all of it is (0.8); --mute for nothing
   --size <w>x<h>      1280x720
   --backend <name>    vulkan, metal or dx12
   --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1 (small letters: g for G)
@@ -35,13 +37,15 @@ without a window:
   --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
   --look <east,north,up,heading,pitch,fov>  the camera stands there, in metres and degrees, and nothing is written on the picture
   --headless          the same, and draw nothing
+  --sound <file.wav>  what was heard meanwhile
   --empty             no map, even where it is known where maps are
-keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, Escape pause\n(a number then opens another map), M memory and times,
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, Escape pause\n(a number then opens another map), M memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
     pub start: Start, pub map: Option<String>, pub data: Option<String>, /** where the map's files turned out to be */ pub files: Option<Place>, pub budget: Budget, pub vehicles: Vec<PathBuf>, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
     pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool, /** no map, whatever else is known */ pub empty: bool,
+    pub volumes: Volumes, /** where to write what was heard */ pub sound: Option<PathBuf>,
     /// an hour by the sun, or an instant
     pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>,
 }
@@ -75,6 +79,8 @@ fn beside(what: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     ["", "../Resources"].iter().map(|d| exe.parent().unwrap_or(&exe).join(d).join(what)).find(|d| d.exists())
 }
+/// the clips of the sound bank: packed with the program, or the web game's own
+pub fn sounds() -> PathBuf { beside("sounds").unwrap_or_else(|| if option_env!("PIEDMONT_PACKED").is_some() { "sounds" } else { concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/game/public/sounds") }.into()) }
 /// the folder with the maps that came with the program, as `--data` would say it
 pub fn packed() -> Option<String> { beside("sites").and_then(|d| Some(d.parent()?.to_string_lossy().into())) }
 /// is this the program in a Mac's Piedmont.app?
@@ -82,7 +88,7 @@ pub fn bundled() -> bool { std::env::current_exe().is_ok_and(|p| p.parent().is_s
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None };
+        let mut o = Options { volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None };
         let mut a = args;
         let mut seed = None;
         while let Some(k) = a.next() {
@@ -113,6 +119,9 @@ impl Options {
                 "--keys" => o.keys = keys(&v()?)?,
                 "--auto" => o.auto = Some(num(v()?)?),
                 "--seconds" => o.seconds = Some(num(v()?)?),
+                "--volume" => o.volumes.all = num(v()?)?.clamp(0.0, 1.0),
+                "--mute" => o.volumes.mute = true,
+                "--sound" => { o.sound = Some(v()?.into()); o.headless = true }
                 "--shot" => o.shot = Some(v()?.into()),
                 "--empty" => o.empty = true,
                 "--headless" => o.headless = true,
@@ -140,6 +149,8 @@ impl Options {
         match self.time { Ok(hour) => piedmont_engine::by_the_sun(if self.headless || self.shot.is_some() { 20_741 } else { today() }, hour, east), Err(date) => date }
     }
     pub fn sun(&self) -> Sun { Sun::of(self.season) }
+    /// what a sound has to know of the hour
+    pub fn sky(&self, w: &World) -> Sky { let at = w.site.as_ref().map_or([-76.7, 39.0], |s| s.place); Sky::at(w.date, at, piedmont_view::light::sun::sun(w.date, at[1], at[0]).0, self.season.day) }
     /// which keys are down at a time of the plan; none once it is over
     pub fn held(&self, t: f64) -> Option<&[&'static str]> { let mut end = 0.0; self.keys.iter().find(|k| { end += k.1; t < end }).map(|k| k.0.as_slice()) }
     /// when to stop, if that was said

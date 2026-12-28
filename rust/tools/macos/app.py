@@ -129,6 +129,10 @@ def bundle(exe: Path, app: Path, version: str, site: Path | None) -> None:
     # the TypeScript games and what they import (crates/app/src/options.rs looks for them here)
     for d in ("lib", "games"):
         shutil.copytree(RUST / "dist" / d, inside / "Resources" / "dist" / d)
+    # what is heard: the clips (this program reads Ogg only) with their credits, and the engine simulator with its licence
+    shutil.copytree(RUST.parent / "apps/game/public/sounds", inside / "Resources" / "sounds", ignore=shutil.ignore_patterns("*.mp3"))
+    for f in ("enginesim.wasm", "LICENSE-engine-sim.txt"):
+        shutil.copy(RUST.parent / "node_modules/@apex/enginesim/wasm" / f, inside / "Resources" / "sounds" / f)
     if site:
         run(sys.executable, "-I", RUST / "tools" / "pack-map.py", site, inside / "Resources")
         (inside / "Resources" / "sites" / "CREDITS.txt").write_text(CREDITS)

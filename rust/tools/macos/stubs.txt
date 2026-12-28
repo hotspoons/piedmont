@@ -8,6 +8,8 @@
     _protocol_getName _sel_getName _sel_registerName
 /usr/lib/libiconv.2.dylib
 /usr/lib/libc++.1.dylib
+/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
+    _AudioQueueAllocateBuffer _AudioQueueDispose _AudioQueueEnqueueBuffer _AudioQueueNewOutput _AudioQueueStart
 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
 /System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync
     _CGDisplayCreateUUIDFromDisplayID _CGDisplayGetDisplayIDFromUUID

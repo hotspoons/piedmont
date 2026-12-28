@@ -1,0 +1,20 @@
+[package]
+name = "piedmont-speaker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What the native game is heard through: the clips' files, the engine simulator, and the sound device"
+
+[dependencies]
+piedmont-engine = { path = "../engine" }
+piedmont-mixer = { path = "../mixer" }
+piedmont-sound = { path = "../sound" }
+lewton = { version = "0.10.2", default-features = false, features = ["ogg"] }
+wasmtime = { version = "52.0.1", default-features = false, features = ["cranelift", "runtime", "std"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+piedmont-os = { path = "../os" }

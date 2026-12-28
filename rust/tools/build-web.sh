@@ -12,7 +12,7 @@ RUSTFLAGS="-C strip=debuginfo -C target-feature=+simd128" cargo build --release 
 mkdir -p "$OUT"
 "${WASM_BINDGEN:-wasm-bindgen}" --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$OUT" "$T/wasm32-unknown-unknown/release/piedmont_web.wasm"
 "${WASM_BINDGEN:-wasm-bindgen}" --target web --out-dir "$T/types" "$T/wasm32-unknown-unknown/release/piedmont_web.wasm"
-../node_modules/.bin/esbuild web/main.ts --format=esm --target=es2022 --minify --outfile="$OUT/main.js" --log-level=warning
+../node_modules/.bin/esbuild web/main.ts --bundle --external:./piedmont_web.js --format=esm --target=es2022 --minify --outfile="$OUT/main.js" --log-level=warning
 # the TypeScript games and what they import (web/index.html says where that is)
 node tools/build-script.mjs
 mkdir -p "$OUT/lib/@apex" "$OUT/games"
@@ -21,4 +21,13 @@ cp dist/lib/*.js "$OUT/lib/"
 cp dist/lib/@apex/*.js "$OUT/lib/@apex/"
 for g in dist/games/*.ts; do ../node_modules/.bin/esbuild "$g" --format=esm --target=es2022 --outfile="$OUT/games/$(basename "$g" .ts).js" --log-level=warning; done
 cp web/index.html "$OUT/index.html"
+# what is heard: the web game's clips, the mixer, and the engine simulator with its licence
+RUSTFLAGS="-C strip=debuginfo -C target-feature=+simd128" cargo rustc --release -p piedmont-mixer --features worklet --crate-type cdylib --target wasm32-unknown-unknown --target-dir "$T" -j "${JOBS:-16}"
+rm -rf "$OUT/sounds"
+cp -r ../apps/game/public/sounds "$OUT/sounds"
+cp "$T/wasm32-unknown-unknown/release/piedmont_mixer.wasm" "$OUT/sounds/mixer.wasm"
+cp web/ears.js "$OUT/sounds/ears.js"
+E=../node_modules/@apex/enginesim/wasm
+cp "$E/enginesim.wasm" "$E/LICENSE-engine-sim.txt" "$OUT/sounds/"
+cp "$E/worklet.js" "$OUT/sounds/enginesim.js"
 ls -l "$OUT"

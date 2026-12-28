@@ -16,6 +16,8 @@ piedmont-engine = { path = "../engine" }
 piedmont-os = { path = "../os" }
 piedmont-render = { path = "../render" }
 piedmont-view = { path = "../view" }
+piedmont-sound = { path = "../sound" }
+piedmont-speaker = { path = "../speaker" }
 piedmont-host = { path = "../host", default-features = false }
 png = "0.18.1"
 pollster = "1.0.3"

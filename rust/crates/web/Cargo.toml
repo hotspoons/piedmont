@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 piedmont-engine = { path = "../engine" }
 piedmont-render = { path = "../render" }
 piedmont-view = { path = "../view" }
+piedmont-sound = { path = "../sound" }
 piedmont-script = { path = "../script" }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "webgpu"] }
 console_error_panic_hook = "0.1.7"

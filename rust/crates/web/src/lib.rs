@@ -9,6 +9,7 @@ use js_sys::{Float64Array, Function, Promise, Uint8Array};
 use piedmont_engine::{held::{held, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
+use piedmont_sound::{bank::Bank, Ears, Sky, Source};
 use piedmont_view::{light::{Sun, SEASONS}, Dress, News, Words};
 use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
 use wasm_bindgen::prelude::*;
@@ -26,7 +27,7 @@ static ALL: Counted = Counted;
 /// m: what is nearer and ahead has to be there before a game begins
 const AROUND: f64 = 300.0;
 #[wasm_bindgen]
-pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
+pub struct Page { ears: Ears, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -71,7 +72,7 @@ impl Page {
         lap("stuff");
         let scene = Scene::new(&gpu, view, &stuff);
         lap("scene");
-        Ok(Page { scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
+        Ok(Page { ears: Ears::default(), scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -99,6 +100,12 @@ impl Page {
         self.lap("game", &mut from);
         let at = self.game.world.here();
         self.driven += (at[0] - was[0]).hypot(at[2] - was[2]);
+        if self.ears.sfx.bank.is_some() {
+            let w = &mut self.game.world;
+            let place = w.site.as_ref().map_or([-76.7, 39.0], |s| s.place);
+            self.ears.tick(w, dt, &Sky::at(w.date, place, piedmont_view::light::sun::sun(w.date, place[1], place[0]).0, self.sun.season.day), false);
+        } else { self.game.world.physics.unheard.clear() }
+        self.lap("ears", &mut from);
         self.news.hear(&mut self.game.world);
         self.dress.up = self.game.world.height();
         self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false);
@@ -176,6 +183,20 @@ impl Page {
     }
     /// is the player on their own feet? Then the mouse is theirs to look about with
     pub fn afoot(&self) -> bool { let w = &self.game.world; !w.paused && w.rider.as_ref().is_some_and(|r| r.row.on_foot()) }
+    /// The sound bank (sounds/bank.json): somebody listens from now on.
+    pub fn bank(&mut self, text: &str) -> Result<(), String> { self.ears.sfx.bank = Some(Bank::read(text)?); Ok(()) }
+    /// orders for the mixer (crates/mixer) since this was last asked
+    pub fn sounds(&mut self) -> Vec<f32> { if self.ears.sfx.bank.is_none() { return vec![] } std::mem::take(&mut self.ears.sfx.out) }
+    /// the clips that are wanted: a number, whether it is to be louder, and its file under sounds/, to a line
+    pub fn clips(&mut self) -> String { self.ears.sfx.asks.drain(..).map(|(id, c)| format!("{id} {} {}\n", u8::from(c.measured), c.file)).collect() }
+    /// the clip of that number is with the mixer: its bytes and seconds; none: it cannot be had
+    pub fn clip_came(&mut self, id: u32, bytes: Option<u32>, seconds: Option<f64>) { self.ears.sfx.came(id, bytes.zip(seconds).map(|(b, s)| (b as usize, s))) }
+    /// the engine the player is in, for the simulator, as JSON: {named} or {script}, or null
+    pub fn motor(&self) -> String { match &self.ears.motor.source { Some(Source::Named(n)) => serde_json::json!({ "named": n }), Some(Source::Script(s)) => serde_json::json!({ "script": s }), None => serde_json::Value::Null }.to_string() }
+    pub fn rpm(&self) -> f64 { self.ears.motor.rpm }
+    pub fn pedal(&self) -> f64 { self.ears.motor.pedal }
+    /// what is heard, as JSON
+    pub fn heard(&self) -> String { self.ears.state().to_string() }
     /// how things stand, as JSON
     pub fn state(&self) -> String {
         let ([map, rest], mb) = (self.scene.weights(), |b: u64| (b as f64 / MB as f64 * 10.0).round() / 10.0);

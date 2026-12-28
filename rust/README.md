@@ -11,6 +11,9 @@ Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGI
 | `crates/web`, `web` | **the page**: engine and renderer in one wasm, and a small script with the canvas, the keys and `fetch` |
 | `crates/render` | the renderer: a device, something to draw on and plain data in. No window, files, threads or clock |
 | `crates/view` | what the world looks like as that data: light, ground, streets, bridges, houses, trees, grass, water, clouds, power lines, people and cars, the ground out to the horizon, a plain HUD |
+| `crates/sound` | what a world sounds like: which clip plays, where, how loud and how fast. It opens no file and no device |
+| `crates/mixer` | clips and one simulated engine in, two channels out: the native sound thread and the page's audio worklet |
+| `crates/speaker` | the native side of it: the clips' files, the engine simulator in wasmtime, the sound device |
 | `crates/os` | files on threads and a clock, for the native game. The engine only says which bytes it wants (`engine/src/files.rs`) |
 | `crates/engine` | the game without a window or a card: loop, registry of subsystems, Rapier, car, everything else one moves in or on, map, water, traffic, camera |
 | `crates/host` | WebAssembly modules (wasmtime) and TypeScript games (V8, QuickJS) |
@@ -39,8 +42,10 @@ target/play/piedmont $W --keys W:4,WA:1 --shot out.png      # no window: drive, 
 target/play/piedmont --help
 ```
 
+F is the horn. `--volume 0.5` and `--mute` say how loud it is; `--keys W:4,f:0.3 --sound out.wav` writes down what was heard.
+
 The keys and the pad's buttons are the web game's. W A S D or the arrows drive and walk, G gets in and out, left shift is the handbrake or a run, R puts a car back on the road and takes an aircraft up, C changes the camera, Escape pauses.
-On foot a click takes the mouse and Escape gives it back. **No pad was ever tried**: the layout is tested with made-up ones. The mouse was not tried by hand either.
+On foot a click takes the mouse and Escape gives it back. **No pad was ever tried by those who wrote this**: the layout is tested with made-up ones. The mouse was not tried by hand either.
 
 `cargo run --profile play -p piedmont --example lamplighter -- $W --program ../apps/game/programs/lamplighters.ts --headless --seconds 480 --seed 4` watches somebody win a whole game with nothing but keys and the mouse.
 
@@ -106,22 +111,25 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 - **Bridges** come from `bridges.json` and a road's own raised stretches. They are solid, and traffic goes over and under. Roads meet by the rule in the manifest, `pyramid.meet` (`engine/src/meet.rs`); a road that is in another square kilometre's file is not met.
 - **What is not done**: bounced light, bloom, lamps at night, lightning. The ground throws no shadow. Rain falls through roofs. There is one kind of bridge, and none has rails. Streams that were measured lie where the older maps have them. Trees and poles are not solid.
 - **Of buildings** these are left out: small shops in a row under one walk, shop signs, fire escapes, ridge vents, photographed walls, courtyards. A drive of pavers or gravel is drawn as concrete.
+- **Sound** follows the web game's recipes and plays its files. Tyres, places, rides, gears and the text of a simulated engine are held to the TypeScript's own numbers by a sheet (`sound/tests/sheet.rs`). The simulator gives the same loudness here as with its own script in Node. **Nobody has listened to it.** What was looked at is how loud it is, and that an engine at 3,000 turns fires a hundred times a second.
 
 ## The page
 
 `#<map>` says which map, `?at=<east>,<north>` where, `?vehicle=`, `?handling=`, `?traffic=` and `?seed=` what else, `?scale=1` one dot of picture for one of the page, `?memory=` and `?card=` the MB it may take, `?weather=rain` and the like the weather, `?making=<ms>` how long a picture may be held up to make things, `?program=lamplighters` a TypeScript game. Maps are asked for at `/sites/<map>/web/`. For a host with files and nothing else, `tools/name-files.py` names each by what is in it, so that all but one small index can be kept for ever; it says which headers to set.
 The corner shows pictures a second, what the page's thread took, what the card took by its own clock, and the memory of each. For numbers, in the console: `await piedmont.measure(10)`, or `measure(60, 22)` to have the car keep to its lane at 22 m/s meanwhile.
 
-Everything is on one thread, and ground and houses are made 3 ms at a time, 5 while much is missing. It begins to play when all within 700 m is there; `began` and `opened` in `piedmont.state()` say in ms when what was ready, `worst` what took longest.
+Everything is on one thread, and ground and houses are made 3 ms at a time, 5 while much is missing. It begins to play when all within 300 m and ahead is there; `began` and `opened` in `piedmont.state()` say in ms when what was ready, `worst` what took longest.
 Photographs are ETC1S in KTX2. They are read here (`core/src/ktx2.rs`) and go to the card as ETC2 or BC1 blocks, or as dots where it has neither. The device has WebGPU's default limits, natively too.
-A TypeScript game runs in the page's own engine, unchanged; `build-web.sh` takes its types off. Nothing but the browser stops one that never returns. If it sends the player to ground that is not there yet, the page cannot wait for it as the native game does. Modules and sound are not in the page yet.
+A TypeScript game runs in the page's own engine, unchanged; `build-web.sh` takes its types off. Nothing but the browser stops one that never returns. If it sends the player to ground that is not there yet, the page cannot wait for it as the native game does. Modules are not in the page yet.
+It is heard from the first key or click on; browsers do not allow it before, and a pad's button may not count. `?mute` is without sound. `piedmont.state().sound` says how it stands, and what went wrong if it did.
 
 ## What is not there
 
 | | |
 |---|---|
 | Vehicles | movement models that a program brings itself; weapons on vehicles; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
-| World | no props (benches, signs, fences), no sound |
+| World | no props (benches, signs, fences) |
+| Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent. Windows has no sound at all |
 | TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
 | A game's vehicle | its file and its hooks work |
 | Player | no saves, menu, settings, force feedback, VR, free camera; nobody is put out of a car that is taken |
@@ -183,6 +191,9 @@ Ours is the repository's, Apache-2.0. The rules the drivers follow are from slop
 | Apache-2.0 | `rapier3d`, `winit` |
 | Apache-2.0 with the LLVM exception | `wasmtime`; `wat`, for tests |
 | MIT | `font8x8`, `v8`, `rquickjs`, `oxc_*`, `libm` |
+| MIT or Apache-2.0 | `lewton` |
 | Zlib, Apache-2.0 or MIT | `wide` |
+
+The clips are from many hands: `apps/game/public/sounds/CREDITS.md`, which goes with them. The engine simulator is under MIT (`LICENSE-engine-sim.txt`); it is taken from `node_modules` and is not in this repository.
 
 V8, QuickJS and what the crates bring in are BSD, MIT, ISC, Zlib or Unicode, or offer one of the above. Nothing is under a licence that would bind the engine.

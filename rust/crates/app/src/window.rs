@@ -1,8 +1,9 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{dress, gpu::{backends, open}, hear, options::{packed, press, Options}, pad::Pads, table};
+use crate::{dress, gpu::{backends, open}, hear, options::{packed, press, sounds, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_render::{Gpu, Scene};
+use piedmont_speaker::Speaker;
 use piedmont_view::{light::Sun, Dress, News, Words};
 use std::{collections::VecDeque, sync::{mpsc, Arc}, time::Instant};
 use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Window, WindowId}};
@@ -30,7 +31,14 @@ impl Meter {
         ]
     }
 }
-struct Play<'a> { again: Again<'a>, maps: Vec<Map>, find: mpsc::Receiver<Vec<Map>>, /** the first of the nine that are shown */ first: usize, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
+/// The game is played without sound where there is none.
+fn listen(o: &Options) -> Option<Speaker> {
+    if o.volumes.mute { return None }
+    let mut s = Speaker::open(&sounds()).map_err(|e| eprintln!("piedmont: no sound: {e}")).ok()?;
+    s.ears.sfx.volumes(o.volumes);
+    Some(s)
+}
+struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, maps: Vec<Map>, find: mpsc::Receiver<Vec<Map>>, /** the first of the nine that are shown */ first: usize, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
 fn maps(data: Option<String>) -> mpsc::Receiver<Vec<Map>> {
@@ -47,7 +55,7 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     game.world.said.push("Escape: pause, and other maps   M: memory and times".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { again, maps: vec![], find: maps(o.data.clone()), first: 0, next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, failed: None };
+    let mut p = Play { speaker: None, behind: false, again, maps: vec![], find: maps(o.data.clone()), first: 0, next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, failed: None };
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     if let Some(e) = p.failed { return Err(e) }
     let [mid, slow, slower, most] = p.times.say();
@@ -99,6 +107,7 @@ impl Play<'_> {
         let (w, mut v) = (&self.game.world, vec![]);
         if !w.paused && !self.meter.on { return v }
         if let (Some(s), Some(m)) = (&self.screen, &w.site) { v = self.meter.lines(m, s) }
+        if let Some(s) = &self.speaker { v.push(s.say()) }
         if !w.paused { return v }
         v.extend(["", "Escape: go on   M: this box"].map(String::from));
         if !self.maps.is_empty() { v.extend(["", "another map:"].map(String::from)) }
@@ -118,6 +127,8 @@ impl Play<'_> {
         match (self.again)(&mut self.o) {
             Ok(g) => {
                 self.game = g;
+                self.speaker = None;
+                self.speaker = listen(&self.o);
                 self.news = News::default();
                 if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
             }
@@ -148,6 +159,7 @@ impl Play<'_> {
         press(&self.o, w, t);
         self.game.frame(dt);
         let w = &mut self.game.world;
+        if let Some(s) = &mut self.speaker { s.tick(w, dt, &self.o.sky(w), self.behind) }
         hear(&mut self.news, w);
         if w.paused || w.board.end.is_some() || !w.rider.as_ref().is_some_and(|r| r.row.on_foot()) { self.hold(false) }
         let w = &mut self.game.world;
@@ -162,7 +174,7 @@ impl ApplicationHandler for Play<'_> {
     fn resumed(&mut self, l: &ActiveEventLoop) {
         if self.screen.is_some() { return }
         match Screen::open(l, self) {
-            Ok(mut s) => { s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true); s.window.request_redraw(); self.screen = Some(s); self.last = Instant::now() }
+            Ok(mut s) => { s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true); s.window.request_redraw(); self.screen = Some(s); self.speaker = listen(&self.o); self.last = Instant::now() }
             Err(e) => { self.failed = Some(e); l.exit() }
         }
     }
@@ -171,6 +183,7 @@ impl ApplicationHandler for Play<'_> {
         match e {
             WindowEvent::CloseRequested => l.exit(),
             WindowEvent::Resized(to) => if let Some(s) = &mut self.screen { if to.width > 0 && to.height > 0 { let most = s.gpu.most(); (s.config.width, s.config.height) = (to.width.min(most), to.height.min(most)); s.surface.configure(&s.gpu.device, &s.config) } },
+            WindowEvent::Occluded(is) => self.behind = is,
             WindowEvent::Focused(false) => { w.input.let_go(); self.dragging = false; self.hold(false) }
             // winit's names for the keys are the browser's
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {
