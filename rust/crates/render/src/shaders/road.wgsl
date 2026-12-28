@@ -18,7 +18,7 @@ struct V {
   // The ground far off is coarser than the road was laid on and stands over it here and there. Drawn as if nearer by a
   // share of its distance, the same dots win over the ground without moving.
   var clip = frame.clip * vec4f(p, 1);
-  clip.z *= 1.0 + 0.006 * smoothstep(60.0, 700.0, clip.w);
+  clip.z *= 1.0 + 0.006 * smoothstep(60.0, 700.0, clip.w) + 0.002 * select(1.0, n.w, kind.x == 0u);
   return V(clip, p, n.xyz, road, lane, kind);
 }
 const LANE = 3.66;

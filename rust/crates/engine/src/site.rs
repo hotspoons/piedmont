@@ -99,7 +99,7 @@ struct Cells {
     size: f64, dir: String, base: Arc<Part>, there: BTreeSet<Cell>,
     have: BTreeMap<Cell, Arc<Part>>, out: BTreeSet<Cell>,
     /// for which place, and of which pieces, the plan and the traffic's streets were made last, and whether they are being made
-    near: Option<([f64; 2], u64)>, making: bool, net: Option<([f64; 2], u64)>, netting: bool,
+    near: Option<([f64; 2], u64)>, making: bool, /** has `plan` ever been made? */ laid: bool, net: Option<([f64; 2], u64)>, netting: bool,
 }
 /// m: how far round the player `plan` goes, and how far they go before it is made again; the same for the traffic
 const NEAR: f64 = 460.0;
@@ -167,7 +167,7 @@ impl Site {
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
         let vt = &m["vt"];
         let there: BTreeSet<Cell> = ["cells", "buildings", "branch"].iter().flat_map(|k| vt[*k].as_array().into_iter().flatten()).map(|c| (n(&c["x"]) as i32, n(&c["y"]) as i32)).collect();
-        let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: Arc::new(Part::of(&m)), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, net: None, netting: false });
+        let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: Arc::new(Part::of(&m)), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         Ok(Site { water: Waters::read(&m["water"]), name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::read(&m)), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
     }
     /// what the map can have
@@ -219,7 +219,7 @@ impl Site {
         v.into_iter().map(|t| t.1).collect()
     }
     /// is all the ground here that one could drive on in the next seconds?
-    pub fn near(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.near.is_some_and(|(a, _)| (a[0] - x).hypot(a[1] - z) < AGAIN)) && self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
+    pub fn near(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && c.near.is_some_and(|(a, _)| (a[0] - x).hypot(a[1] - z) < AGAIN)) && self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
     fn away(e: &Entry, x: f64, z: f64) -> f64 { ((e.mid[0] - x).abs() - e.half).max((e.mid[1] - z).abs() - e.half).max(0.0) }
     /// Takes in what has arrived, asks for what is missing round a place, nearest first, and lets go of
     /// what is far. True if the tiles changed.
@@ -281,7 +281,7 @@ impl Site {
                     let mut all = serde_json::json!({ "areas": [], "lines": [] });
                     for p in &parts { for k in ["areas", "lines"] { if let (Some(a), Some(b)) = (all[k].as_array_mut(), p.water[k].as_array()) { a.extend(b.iter().cloned()) } } breath().await }
                     Ground::Near(Box::new(Plan::join(&parts, lo, hi).await), Waters::read(&all))
-                }));
+                }).first());
             }
         }
         if !c.netting && stale(c, c.net, STREETS, STREETS / 3.0) {
@@ -296,7 +296,7 @@ impl Site {
                     let mut seen = std::collections::HashSet::new();
                     for p in &parts { for j in p.junctions.split_inclusive("\n").collect::<Vec<_>>().chunk_by(|_, b| !b.starts_with("J ")) { if seen.insert(j[0]) { text.extend(j.iter().copied()) } } breath().await }
                     Ground::Net(text)
-                }));
+                }).first());
             }
         }
     }
@@ -310,7 +310,7 @@ impl Site {
                 if whole || !c.have.get(&k).is_some_and(|p| p.whole) { c.have.insert(k, Arc::new(p)); }
                 return true;
             }
-            (Ground::Near(p, w), Some(c)) => { c.making = false; self.plan = Arc::new(*p); self.water = w; return true }
+            (Ground::Near(p, w), Some(c)) => { (c.making, c.laid) = (false, true); self.plan = Arc::new(*p); self.water = w; return true }
             (Ground::Net(t), Some(c)) => { c.netting = false; self.fresh = Some(t); return false }
             _ => return false,
         };

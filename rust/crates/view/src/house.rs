@@ -21,6 +21,9 @@ const LAMP: f64 = 26.0;
 type Say = ([f64; 4], [f64; 4], P);
 const NOWHERE: P = [-1e4, 0.0];
 
+/// `Far`: walls and a plain roof, for what is seen from half a kilometre on; `Bare`: the whole shape; `Whole`: with doors, windows and all on its walls
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Detail { Far, #[allow(dead_code)] Bare, Whole }
 #[derive(Default)]
 pub struct Build { pub v: Vec<House>, /** plain faces */ pub idx: Vec<u32>, /** the fronts of larger buildings */ pub fronts: Vec<u32> }
 impl Build {
@@ -51,7 +54,13 @@ impl Build {
         self.face(&[[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]], tint, |i| ([[0.0, w, w, 0.0][i], w, z1 - z0, z0], kind, g[usize::from(i == 1 || i == 2)]));
     }
     fn deck(&mut self, ring: &[P], z: f64, tint: S) {
-        for t in ears(ring) { let p = t.map(|i| ring[i]); self.face(&p.map(|p| [p[0], p[1], z]), tint, |i| ([p[i][0], 1.0, p[i][1], 0.0], [ROOF, 0.5, 1.0, 0.0], NOWHERE)) }
+        // (one corner to a corner, whatever triangles meet there: `face` would go round it as a fan)
+        let (first, was) = (self.v.len() as u32, self.idx.len());
+        self.face(&ring.iter().map(|p| [p[0], p[1], z]).collect::<Vec<_>>(), tint, |i| ([ring[i][0], 1.0, ring[i][1], 0.0], [ROOF, 0.5, 1.0, 0.0], NOWHERE));
+        if self.v.len() as u32 == first { return }
+        for v in &mut self.v[first as usize..] { v.n = way([0.0, 1.0, 0.0]) }
+        self.idx.truncate(was);
+        self.idx.extend(ears(ring).iter().flatten().map(|i| first + *i as u32));
     }
     /// a box, its middle at `c`, `w` wide along what is left of `n` as one looks out, from `d[0]` to `d[1]` out and `z[0]` to `z[1]` up; `sides`: is its back seen, and its underside
     #[allow(clippy::too_many_arguments)]
@@ -71,9 +80,10 @@ impl Build {
         self.face(&[at(-1.0, z), at(1.0, z), at(1.0, z + h), at(-1.0, z + h)], tint, |i| ([[0.0, 1.0, 1.0, 0.0][i], [0.0, 0.0, 1.0, 1.0][i], w, h], [kind, id, 0.0, 0.0], NOWHERE));
     }
 
-    /// `street`: the point of a road it looks at; `garage`: where its drive meets it; `whole`: with everything on its walls, for what is seen near by
-    pub fn building(&mut self, b: &Building, ground: Ground, street: Option<P>, garage: Option<Garage>, whole: bool) {
-        let r = ccw(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>());
+    /// `street`: the point of a road it looks at; `garage`: where its drive meets it; `detail`: how much of it is made
+    pub fn building(&mut self, b: &Building, ground: Ground, street: Option<P>, garage: Option<Garage>, detail: Detail) {
+        let whole = detail != Detail::Far;
+        let mut r = ccw(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>());
         if r.len() < 3 { return }
         let (key, area) = (r[0], b.area);
         let seed = hash2(key[0], key[1]);
@@ -85,26 +95,34 @@ impl Build {
         let top = base + if rect.is_some() { h * 0.7 } else { h };
         let fl = (style >= 0).then(|| storeys(style, h, b.tag("building:levels").parse().unwrap_or(0.0)));
         let kind = fl.map_or([SIDING, seed, 1.0, 0.0], |f| [f64::from(style), seed, f[0], f[1]]);
+        // from afar a house that nearly fills its box is the box
+        if let Some(d) = rect.filter(|d| !whole && area > d[0] * d[1] * 0.8) {
+            let c = [0, 1].map(|i| r.iter().map(|p| p[i]).sum::<f64>() / r.len() as f64);
+            let (s, k) = d[2].to_radians().sin_cos();
+            r = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(|[u, v]: P| [c[0] + k * u * d[0] - s * v * d[1], c[1] + s * u * d[0] + k * v * d[1]]).to_vec();
+        }
         let hills = if style >= 0 { rises(&r, ground) } else { vec![] };
         let stone = one(&FOOTINGS, hash2(key[0] + 5.3, key[1]));
         for i in 0..r.len() {
             let (p, q) = (r[i], r[(i + 1) % r.len()]);
-            self.wall(p, q, [base, top], wall, kind, hills.get(i).copied());
-            if s.foot < base { self.wall(p, q, [s.foot, base], stone, [FOUNDATION, seed, 1.0, 0.0], None) }
+            if whole { self.wall(p, q, [base, top], wall, kind, hills.get(i).copied()) } else { self.wall(p, q, [if fl.is_none() { s.foot } else { base }, top], wall, kind, hills.get(i).copied()) }
+            if s.foot < base && (whole || fl.is_some()) { self.wall(p, q, [s.foot, base], stone, [FOUNDATION, seed, 1.0, 0.0], None) }
         }
         match (rect, fl) {
-            (Some(rect), _) => self.gables(&r, rect, area, [base, top], h, wall, roof, seed),
+            (Some(rect), _) => self.gables(&r, rect, area, [base, top], h, wall, roof, seed, whole),
+            // (nor does anybody see its parapet, but the lift house of a tower stands out against the sky)
+            (_, Some(_)) if !whole => { self.deck(&r, top, roof); if h > 18.0 { self.plant(&r, style, seed, area, h, top, wall, roof, 1) } }
             (_, Some(f)) => self.flat_top(&r, [base, top], f, style, seed, area, wall, roof),
             _ => self.deck(&r, top, roof),
         }
-        if whole && style < 0 { self.dress(&r, &b.ring, h, area, rect, &s, street, garage) }
+        if detail == Detail::Whole && style < 0 { self.dress(&r, &b.ring, h, area, rect, &s, street, garage) }
     }
     /// a roof over every rectangle that the footprint is made of, its ridge along the longer side
     #[allow(clippy::too_many_arguments)]
-    fn gables(&mut self, r: &[P], rect: S, area: f64, [base, eaves]: P, h: f64, wall: S, roof: S, seed: f64) {
+    fn gables(&mut self, r: &[P], rect: S, area: f64, [base, eaves]: P, h: f64, wall: S, roof: S, seed: f64, whole: bool) {
         let c = [0, 1].map(|i| r.iter().map(|p| p[i]).sum::<f64>() / r.len() as f64);
         let (uy, ux) = rect[2].to_radians().sin_cos();
-        let mut parts = carve(r, c, [ux, uy], (area.sqrt() / 40.0).max(0.5));
+        let mut parts = if whole { carve(r, c, [ux, uy], (area.sqrt() / 40.0).max(0.5)) } else if r.len() == 4 { vec![] } else { carve(r, c, [ux, uy], (area.sqrt() / 12.0).max(0.8)) };
         if parts.is_empty() { parts.push([-rect[0] / 2.0, rect[0] / 2.0, -rect[1] / 2.0, rect[1] / 2.0]) }
         for [u0, u1, v0, v1] in parts {
             // (turned a quarter where the ridge runs across, so that there is one way to build it)
@@ -138,7 +156,7 @@ impl Build {
         if style == CLASSICAL { self.band(r, 0.75, [top - parapet - 0.55, top - parapet + 0.25], cap); self.band(r, 0.28, [foot + low - 0.35, foot + low], cap) }
         else if style == 0 && tall > 8.0 && seed * 41.0 % 1.0 > 0.35 { self.band(r, 0.42, [top - 0.75, top - 0.12], cap) }
         else if style == RETAIL { self.band(r, 0.12, [top - 0.35, top + 0.02], cap) }
-        self.plant(r, style, seed, area, tall, deck, wall, roof);
+        self.plant(r, style, seed, area, tall, deck, wall, roof, 16);
     }
     /// a moulding round the building, proud of the wall; its underside slopes out
     fn band(&mut self, r: &[P], out: f64, [z0, z1]: P, tint: S) {
@@ -155,7 +173,7 @@ impl Build {
     }
     /// the lift house and the air handlers, most of what a skyline is made of from above
     #[allow(clippy::too_many_arguments)]
-    fn plant(&mut self, r: &[P], style: i32, seed: f64, area: f64, tall: f64, deck: f64, wall: S, roof: S) {
+    fn plant(&mut self, r: &[P], style: i32, seed: f64, area: f64, tall: f64, deck: f64, wall: S, roof: S, most: usize) {
         if area < 180.0 || style == DECK { return }
         let mut rnd = (seed * 4_294_967_295.0) as u32;
         let mut next = move || { rnd = rnd.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); f64::from(rnd) / 4_294_967_296.0 };
@@ -188,7 +206,7 @@ impl Build {
             put(self, &mut next, size, if style == CURTAIN { grey } else { wall }, roof);
             if area > 2200.0 { let size = [9.0 * next() + 6.0, 6.0, 3.0 + 1.4 * next()]; put(self, &mut next, size, grey, dark) }
         }
-        for _ in 0..((area / if style == SHED { 900.0 } else { 260.0 }) as usize + 1).min(16) {
+        for _ in 0..((area / if style == SHED { 900.0 } else { 260.0 }) as usize + 1).min(most) {
             let size = [1.6 + 2.6 * next(), 1.3 + 1.1 * next(), 1.1 + 0.9 * next()];
             let side = if next() > 0.5 { grey } else { pale };
             put(self, &mut next, size, side, dark);
@@ -411,8 +429,8 @@ mod tests {
             let ring: Vec<P> = b.ring.iter().map(|p| [p[0], -p[1]]).collect();
             let garage = h.garage.map(|g| Garage { z: floor(&ring, &g, &ground), ..g });
             let (mut bare, mut whole) = (Build::default(), Build::default());
-            bare.building(b, &ground, None, None, false);
-            whole.building(b, &ground, h.street, garage, true);
+            bare.building(b, &ground, None, None, Detail::Bare);
+            whole.building(b, &ground, h.street, garage, Detail::Whole);
             let (m, w) = (sums(&bare), sums(&whole));
             let d = h.drive.as_ref().map_or([0.0; 4], |d| [d.line.len() as f64, d.line.iter().map(|p| p[0]).sum(), d.line.iter().map(|p| p[1]).sum(), d.half.iter().sum()]);
             let have: Vec<f64> = [f64::from(style_of(b, hash2(ccw(&ring)[0][0], ccw(&ring)[0][1])))].into_iter().chain(m).chain([0, 1, 2, 3, 4].map(|k| w[k] - m[k])).chain(d).collect();

@@ -1,7 +1,7 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::{files::{breath, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}};
-use crate::{drives::{floor, Garage, Town}, house::Build, street::Streets};
+use crate::{drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets};
 use piedmont_core::terrain::rim;
 use piedmont_render::{way, Corner, Gpu, Level, Piece, Scene};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
@@ -44,6 +44,8 @@ impl Dress {
             if !all { break }
         }
     }
+    /// are as many asked for as may be? Then more are missing
+    pub fn behind(&self) -> bool { self.asked.len() >= AHEAD }
     /// pieces that are being made
     pub fn waiting(&self) -> usize { self.asked.len() }
 }
@@ -75,6 +77,7 @@ async fn piece(t: &Tile, town: &Town, photo: Option<Result<Vec<u8>, String>>) ->
 async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
     const N: u32 = 256;
     const EACH: u32 = 4;
+    const REACH: f64 = 12.0;
     let c = t.crowns.as_ref()?;
     let of = |i: u32| {
         let at = |v: u32| (f64::from(v * EACH) + f64::from(EACH) / 2.0) / f64::from(N);
@@ -85,9 +88,32 @@ async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
     };
     let mut tall: Vec<u8> = vec![];
     for i in 0..N / EACH { tall.extend((0..N / EACH).map(|k| of(i * (N / EACH) + k))); if i % 8 == 7 { breath().await } }
+    // How far past a road's edge each dot is, up to 12 m, by going along the roads: a crew mows there under any crown.
+    let (from, [over, down]) = (t.spot(0.0, 0.0), [t.spot(1.0, 0.0), t.spot(0.0, 1.0)].map(|p| { let o = t.spot(0.0, 0.0); [(p[0] - o[0]) / f64::from(N), (p[1] - o[1]) / f64::from(N)] }));
+    // (a tile lies a little askew: some metres from one end to the other)
+    let (step, askew) = ([over[0], down[1]], f64::from(N) * over[1].abs().max(down[0].abs()));
+    let mut edge = vec![255u8; (N * N) as usize];
+    for r in plan.roads.iter() {
+        let reach = r.half + r.off.abs() + REACH + askew;
+        for w in r.line.windows(2) {
+            let dot = |i: usize| { let (a, b) = ((w[0][i].min(w[1][i]) - reach - from[i]) / step[i], (w[0][i].max(w[1][i]) + reach - from[i]) / step[i]); (a.min(b).max(0.0) as usize)..(a.max(b).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
+            let (xs, ys) = (dot(0), dot(1));
+            if xs.is_empty() || ys.is_empty() { continue }
+            let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]).max(1e-9);
+            let d = [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len];
+            for y in ys { for x in xs.clone() {
+                let p = [0, 1].map(|i| from[i] + (x as f64 + 0.5) * over[i] + (y as f64 + 0.5) * down[i] - w[0][i]);
+                let (along, right) = (p[0] * d[0] + p[1] * d[1], p[1] * d[0] - p[0] * d[1] - r.off);
+                let far = right.hypot(along - along.clamp(0.0, len)) - r.half;
+                let e = &mut edge[y * N as usize + x];
+                *e = (*e).min((64.0 + 191.0 * (far / REACH).clamp(0.0, 1.0)) as u8);
+            } }
+        }
+        breath().await;
+    }
     let rgba = RgbaImage::from_fn(N, N, |x, y| {
         let (i, k) = ((x as usize * 2 + 1) * c.w / (2 * N as usize), (y as usize * 2 + 1) * c.h / (2 * N as usize));
-        image::Rgba([((c.data[k * c.w + i] - 1.5) * 60.0).clamp(0.0, 255.0) as u8, 255, tall[((y / EACH) * (N / EACH) + x / EACH) as usize], 255])
+        image::Rgba([((c.data[k * c.w + i] - 1.5) * 60.0).clamp(0.0, 255.0) as u8, 255, tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
     });
     Some(levels(rgba))
 }
@@ -105,7 +131,7 @@ async fn stands(t: &Tile, town: &Town) -> Build {
         if t.ground(b.mid[0], b.mid[1]).is_none() { continue }
         breath().await;
         let (street, garage) = if t.fine { let h = town.house(i); (h.street, h.garage.map(|g| Garage { z: floor(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>(), &g, &ground), ..g })) } else { (None, None) };
-        out.building(b, &ground, street, garage, t.fine);
+        out.building(b, &ground, street, garage, if t.fine { Detail::Whole } else { Detail::Far });
     }
     out
 }
@@ -117,20 +143,29 @@ mod timing {
     #[test]
     #[ignore = "reads a baked map; says how long each piece takes"]
     fn no_piece_holds_its_breath() {
-        let mut s = piedmont_os::site(std::path::Path::new(&std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into()))).unwrap();
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+        let mut s = piedmont_os::site(std::path::Path::new(&map)).unwrap();
         s.settle(0.0, 0.0);
-        let town = Arc::new(Town::new(s.plan.clone()));
-        let mut most = 0f64;
+        let town = (!s.pieces()).then(|| Arc::new(Town::new(s.plan.clone())));
+        let (mut most, mut sums) = (0f64, [(0, 0.0, 0.0); 2]);
         for t in s.nearest() {
-            let (t, town) = (t.clone(), town.clone());
-            let photo = std::fs::read(format!("/workspace/piedmont/data/sites/crofton-md/web/{}", t.photo)).map_err(|e| e.to_string());
+            let (t, town, laid) = (t.clone(), town.clone(), s.laid(t.key));
+            let photo = std::fs::read(format!("{map}/web/{}", t.photo)).map_err(|e| e.to_string());
             let (key, fine) = (t.key, t.fine);
+            let run = |w: &mut dyn FnMut() -> bool| { let (mut all, mut worst, mut n) = (0.0, (0.0, 0), 0); loop { let at = Instant::now(); let done = w(); let ms = at.elapsed().as_secs_f64() * 1e3; all += ms; if ms > worst.0 { worst = (ms, n) } n += 1; if done { break (all, worst, n) } } };
+            let mut out = None;
+            let mut w = Work::new(None, move |_| async move { match (town, laid) { (Some(t), _) => Some(t), (_, Some((parts, lo, hi))) => Some(Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await)))), _ => None } }).make(Ok(vec![]));
+            let first = run(&mut || { out = w.more(); out.is_some() });
+            let Some(town) = out.flatten() else { println!("{key:?} has no plan"); continue };
+            let mut p = None;
             let mut w = Work::new(None, move |b| async move { piece(&t, &town, Some(b)).await }).make(photo);
-            let (mut all, mut worst, mut n) = (0.0, (0.0, 0), 0);
-            let p = loop { let at = Instant::now(); let p = w.more(); let ms = at.elapsed().as_secs_f64() * 1e3; all += ms; if ms > worst.0 { worst = (ms, n) } n += 1; if let Some(p) = p { break p } };
-            if fine || worst.0 > 4.0 { println!("{key:?} {} {all:.1} ms in {n} breaths, the longest {:.1} (the {}th); {} corners of streets, {} of houses", if fine { "fine" } else { "coarse" }, worst.0, worst.1, p.ways.len(), p.houses.len()) }
-            most = most.max(worst.0);
+            let (all, worst, n) = run(&mut || { p = w.more(); p.is_some() });
+            let p = p.unwrap();
+            let sum = &mut sums[usize::from(fine)]; *sum = (sum.0 + 1, sum.1 + first.0, sum.2 + all);
+            if fine || worst.0 > 4.0 || first.1.0 > 4.0 { println!("{key:?} {} plan {:.1} ms, the longest {:.1}; {all:.1} ms in {n} breaths, the longest {:.1} (the {}th); {} corners of streets, {} of houses", if fine { "fine" } else { "coarse" }, first.0, first.1.0, worst.0, worst.1, p.ways.len(), p.houses.len()) }
+            most = most.max(worst.0).max(first.1.0);
         }
+        println!("coarse, then fine: how many, their plans and the rest, ms: {sums:.0?}");
         println!("the longest breath: {most:.1} ms");
     }
 }

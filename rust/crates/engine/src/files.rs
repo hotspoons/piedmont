@@ -22,10 +22,13 @@ pub fn breath() -> impl Future<Output = ()> + Send {
 pub struct Work<T> {
     /// the file, under the map's `web` directory; none: it needs no bytes and is handed none
     pub name: Option<String>,
+    /// before all else that is asked for
+    pub first: bool,
     make: Box<dyn FnOnce(Result<Vec<u8>, String>) -> Making<T> + Send>,
 }
 impl<T> Work<T> {
-    pub fn new<F: Future<Output = T> + Send + 'static>(name: Option<String>, make: impl FnOnce(Result<Vec<u8>, String>) -> F + Send + 'static) -> Self { Work { name, make: Box::new(move |b| Making(Box::pin(make(b)))) } }
+    pub fn new<F: Future<Output = T> + Send + 'static>(name: Option<String>, make: impl FnOnce(Result<Vec<u8>, String>) -> F + Send + 'static) -> Self { Work { name, first: false, make: Box::new(move |b| Making(Box::pin(make(b)))) } }
+    pub fn first(self) -> Self { Work { first: true, ..self } }
     /// `bytes`: the file, or why there is none
     pub fn make(self, bytes: Result<Vec<u8>, String>) -> Making<T> { (self.make)(bytes) }
 }

@@ -15,7 +15,7 @@ pub struct House { pub at: [f32; 3], pub n: [i16; 4], pub tint: [u8; 4], pub wal
 pub fn way(n: [f32; 3]) -> [i16; 4] { let w = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16; [w(n[0]), w(n[1]), w(n[2]), 0] }
 /// one size of a photograph: four bytes a dot, sRGB
 pub struct Level { pub size: [u32; 2], pub rgba: Vec<u8> }
-/// A corner of a street. `road`: metres right of the lanes' zero, along, and to the pavement's left and right edge;
+/// A corner of a street. The fourth of `n`: which of two streets on the same place is seen, 0 to 1; `road`: metres right of the lanes' zero, along, and to the pavement's left and right edge;
 /// `lane` and `kind`: as shaders/road.wgsl has them.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

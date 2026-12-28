@@ -70,11 +70,13 @@ impl Page {
         (self.config.width, self.config.height) = (w.clamp(1, self.gpu.most()), h.clamp(1, self.gpu.most()));
         self.surface.configure(&self.gpu.device, &self.config);
     }
+    /// is much still missing round the player? Then a picture may take a little longer
+    fn behind(&self) -> bool { self.dress.behind() || self.game.world.site.as_ref().is_some_and(|s| s.waiting() > 12) }
     /// One picture, `dt` seconds after the last. False: the ground under the player is not here yet, and nothing was drawn.
     pub fn frame(&mut self, dt: f64) -> Result<bool, String> {
         if let Some(e) = self.fault.lock().unwrap().clone() { return Err(e) }
         // Ground and scenery are made a little in every picture, because all of it is done here. Nobody is watching before the first.
-        self.post.borrow_mut().until = now() + if self.on { 0.003 } else { 0.03 };
+        self.post.borrow_mut().until = now() + match (self.on, self.behind()) { (true, false) => 0.003, (true, true) => 0.007, _ => 0.03 };
         self.share();
         if !self.on { self.on = self.game.ready(false)?; if !self.on { return Ok(false) } }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }

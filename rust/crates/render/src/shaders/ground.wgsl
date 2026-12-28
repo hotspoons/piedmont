@@ -5,7 +5,7 @@
 // The ground (terrainMaterial of world/scene.ts, FLOOR_PARS of flora/undergrowth.ts). From far off it is its
 // photograph; near by the photograph only says what it is, and grass, litter and earth are painted.
 @group(1) @binding(0) var photo: texture_2d<f32>;
-/// red: how closed the crowns are overhead; green: how much of it may be grass; blue: how tall, 0 a lawn; alpha: 0 where nobody knows
+/// red: how closed the crowns are overhead; green: how much of it may be grass; blue: how tall, 0 a lawn; alpha: 0 where nobody knows, else how far past a road's edge, a quarter at the edge and 1 at 12 m
 @group(1) @binding(1) var cover_map: texture_2d<f32>;
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f) -> V { return V(frame.clip * vec4f(p, 1), p, n.xyz, uv); }
@@ -14,17 +14,20 @@ struct Spot { grass: f32, tall: f32, litter: f32, known: f32, earth: f32 }
 fn spot_of(p: vec3f, n: vec3f, m: vec4f, about: f32, wide: f32, far: f32, px: f32) -> Spot {
   // a wood has a ragged edge
   let under = smoothstep(0.25, 0.75, m.r + (wide - 0.3) * 0.9);
-  let lawn = 1.0 - smoothstep(0.1, 0.4, m.b);
+  // a crew mows the first metres off a road, under any crown
+  let edge = max(m.a - 0.251, 0.0) * 16.02;
+  let high = m.b * smoothstep(3.0, 4.5, edge);
+  let lawn = max(1.0 - smoothstep(0.1, 0.4, high), 1.0 - smoothstep(4.0, 6.0, edge));
   // a lawn with trees on it stays a lawn; only where the crowns are closed all about is it the wood's floor
-  let deep = smoothstep(0.76, 0.96, about + (wide - 0.3) * 0.2);
+  let deep = smoothstep(0.76, 0.96, about + (wide - 0.3) * 0.2) * smoothstep(3.0, 8.0, edge);
   let slope = length(n.xz) / max(n.y, 0.05);
   let holds = 1.0 - clamp((slope - frame.rule.w * 0.7) / (frame.rule.w * 0.7), 0.0, 1.0);
   var s: Spot;
-  s.known = m.a;
+  s.known = smoothstep(0.05, 0.2, m.a);
   s.grass = m.g * mix(1.0, mix(0.24, mix(0.72, 0.24, deep), lawn), under) * holds * frame.rule.z;
-  s.tall = mix(frame.rule.x, frame.rule.y, m.b);
+  s.tall = mix(frame.rule.x, frame.rule.y, high);
   s.tall = mix(s.tall, min(s.tall, mix(0.17, frame.rule.x, lawn)), min(1.0, under * 1.4));
-  s.litter = min(1.0, under * mix(1.15, 0.3 + 0.85 * deep, lawn));
+  s.litter = min(1.0, under * mix(1.15, 0.3 + 0.85 * deep, lawn)) * smoothstep(2.0, 7.0, edge);
   // each lot its own way: thin here, a fortnight past the mower there
   let gone = smoothstep(150.0, 260.0, far); let thin = amount(LAWN);
   s.earth = mix(worn(p.xz), 0.22 * thin * thin, 0.85 * smoothstep(0.12, 0.6, px)) * lawn * (1.0 - 0.7 * under) * (1.0 - gone);
@@ -32,7 +35,7 @@ fn spot_of(p: vec3f, n: vec3f, m: vec4f, about: f32, wide: f32, far: f32, px: f3
   let mow = amount(MOWING); let low = 1.0 - smoothstep(0.14, 0.34, s.tall);
   let tuft = noise(p.xz * 0.75 + 60.0) * 0.55 + noise(p.xz * 3.4) * 0.45;
   s.tall += low * mow * (0.02 + 0.2 * mow * mow + 0.24 * smoothstep(0.62 - 0.1 * mow, 0.86, tuft) * mow) * (1.0 - gone);
-  s.litter = max(s.litter, 0.3 * mow * smoothstep(0.6, 0.85, tuft) * (1.0 - gone));
+  s.litter = max(s.litter, 0.3 * mow * smoothstep(0.6, 0.85, tuft) * (1.0 - gone) * smoothstep(0.6, 2.0, edge));
   return s;
 }
 /// an air photograph is a picture of lit ground, exposed for roofs: as a colour it is a stop low

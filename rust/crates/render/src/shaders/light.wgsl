@@ -29,7 +29,8 @@ fn lit_as(s: Surface, plain: vec3f, at: vec3f, sun: f32) -> vec3f {
   let d = nh * nh * (a * a - 1.0) + 1.0;
   let gv = nl * sqrt(a * a + (1.0 - a * a) * nv * nv);
   let gl = nv * sqrt(a * a + (1.0 - a * a) * nl * nl);
-  let shine = (f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0)) * (a * a / (d * d) * 0.5 / max(gv + gl, 1e-5));
+  // what is rough hides its own grazing glare: the grains stand in each other's way
+  let shine = (f0 + (mix(1.0, 0.25, s.rough * s.rough * (1.0 - s.metal)) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0)) * (a * a / (d * d) * 0.5 / max(gv + gl, 1e-5));
   let around = from_sky(reflect(-v, s.n));
   return (own + shine) * frame.sun.rgb * nl * sun + (own * from_sky(s.n) + around * gloss(f0, s.rough, nv)) * s.open;
 }
