@@ -21,7 +21,9 @@ pub fn main(extend: impl FnOnce(&mut Game) -> Result<(), String>) -> ExitCode {
     match play(o, extend) { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("piedmont: {e}"); ExitCode::FAILURE } }
 }
 fn play(o: Options, extend: impl FnOnce(&mut Game) -> Result<(), String>) -> Result<(), String> {
-    let mut g = Game::new(o.start.clone(), o.map.as_deref().map(piedmont_os::site).transpose()?)?;
+    let site = o.map.as_deref().map(piedmont_os::site).transpose()?;
+    let start = piedmont_engine::Start { date: Some(o.date(site.as_ref().map_or(-76.7, |s| s.place[0]))), ..o.start.clone() };
+    let mut g = Game::new(start, site)?;
     g.registry.now = piedmont_os::now;
     g.ready(true)?;
     extend(&mut g)?;

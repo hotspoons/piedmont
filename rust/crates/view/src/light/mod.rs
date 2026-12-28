@@ -1,0 +1,168 @@
+//! The light of an hour: `applySky` and `daylight` of the web game's `main.ts` with the settings as they are shipped.
+//! What the renderer gets is plain numbers (`Light`) and the sky as a small table.
+//!
+//! The exposure is folded into the light: a sunlit white is about 1, so that lamps and windows keep their places. The
+//! share between sun and sky, which gives a scene its shape, is as the air makes it.
+pub mod air;
+pub mod sun;
+use air::{luminance, Model, Rgb};
+use piedmont_render::{Light, Sky};
+use std::{f64::consts::PI, sync::Arc};
+
+/// a colour as it is written, sRGB, as light
+pub fn hex(c: u32) -> Rgb { [16, 8, 0].map(|s| { let v = f64::from((c >> s) & 255) / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }) }
+fn step(v: f64, a: f64, b: f64) -> f64 { let t = ((v - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb { [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t) }
+fn by(a: Rgb, k: f64) -> Rgb { a.map(|v| v * k) }
+fn add(a: Rgb, b: Rgb) -> Rgb { [0, 1, 2].map(|i| a[i] + b[i]) }
+fn v4(a: Rgb, w: f64) -> [f32; 4] { [a[0] as f32, a[1] as f32, a[2] as f32, w as f32] }
+
+/// what a season does to the light: `visuals/season.ts`
+#[derive(Clone, Copy, Debug)]
+pub struct Season { pub ground: u32, pub sky: u32, pub fog: f64, pub sun: (u32, f64), pub ambient: (u32, u32, f64) }
+pub const SEASONS: [(&str, Season); 4] = [
+    ("winter", Season { ground: 0xc9c0b2, sky: 0xd6dde6, fog: 0.000035, sun: (0xfff4e2, 2.2), ambient: (0xdfe8f2, 0x8f8878, 1.05) }),
+    ("spring", Season { ground: 0xf2f7e6, sky: 0xcfdcec, fog: 0.000022, sun: (0xfff2dc, 2.1), ambient: (0xe6eef6, 0x7f7658, 0.82) }),
+    ("summer", Season { ground: 0xfaf6ec, sky: 0xbfd2ea, fog: 0.000018, sun: (0xfff0d8, 2.0), ambient: (0xe9eef2, 0x7a6a50, 0.75) }),
+    ("autumn", Season { ground: 0xf5e6cf, sky: 0xd2d9df, fog: 0.000028, sun: (0xffeacc, 1.95), ambient: (0xe4e8ec, 0x7d6c4e, 0.85) }),
+];
+/// what the weather does to it: how shut the sky is, 0 to 1, the colour of what shuts it, and how much thicker the haze is
+#[derive(Clone, Copy, Debug)]
+pub struct Weather { pub grey: f64, pub tint: u32, pub fog: f64 }
+impl Default for Weather { fn default() -> Self { Weather { grey: 0.0, tint: 0xffffff, fog: 1.0 } } }
+
+/// as `tuning.ts` has them
+const EXPOSURE: f64 = 1.35;
+const CONTRAST: f64 = 1.4;
+const SATURATION: f64 = 1.2;
+const SKY_BLUE: f64 = 0.1;
+const WHITE_BALANCE: f64 = 0.7;
+const LOCAL_LIGHT: f64 = 0.2;
+const LOCAL_DETAIL: f64 = 0.4;
+const FOG_HEIGHT: f64 = 900.0;
+const SUN_GLOW: f64 = 0.25;
+const NIGHT_AMBIENT: f64 = 0.12;
+const MOON_LIGHT: f64 = 0.06;
+const SKY_LIGHT: f64 = 1.7;
+/// how much of what falls on level ground goes back up
+const BOUNCE: Rgb = [0.13, 0.125, 0.085];
+
+/// 0 to 1: how much of an evening, or an early morning, it is
+fn low_sun(up: f64) -> f64 { (1.0 - step(up, 8.0, 26.0)) * step(up, -3.0, 2.0) }
+
+struct Daylight { table: Vec<f32>, sun: Rgb, sky: Rgb, ground: Rgb, zenith: Rgb, toward: Rgb, away: Rgb }
+fn daylight(m: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
+    let high = up.to_radians().sin().max(0.0);
+    let total = add(by(m.sun, high), m.sky);
+    // a wall that faces a low sun gets ten times what the ground does, and a camera sees both
+    let wall = 0.15 * step(up, 0.0, 6.0) * (1.0 - step(up, 14.0, 34.0)) * (1.0 - grey);
+    let lum = (luminance(total) + wall * luminance(m.sun)).max(1e-5);
+    let level = (lum / 0.5).powf(0.34).min(1.08) * (1.0 - 0.3 * grey);
+    // most of the way to neutral at midday, not at all at sunset
+    let (k, plain, white) = (level * PI / lum, luminance(total).max(1e-5), 0.6 * step(up, 3.0, 28.0));
+    let gain = total.map(|t| k * (plain / t.max(1e-5)).powf(white));
+    let tl = luminance(tint).max(0.05);
+    let cloudy = tint.map(|c| (0.35 * (c / tl) + 0.65) * level * 0.8);
+    // a shut sky is brightest overhead, where the cloud is looked through the short way
+    let dim = |up: f64| 1.0 - 0.2 * (-up / 9.0).exp();
+    let shown = |v: Rgb, over: f64| [0, 1, 2].map(|c| { let l = v[c] * gain[c]; l + (cloudy[c] * over - l) * grey });
+    let table = m.table.chunks_exact(3).enumerate().flat_map(|(i, p)| {
+        let row = (i / air::SKY[0]) as f64 / (air::SKY[1] - 1) as f64;
+        shown([0, 1, 2].map(|c| f64::from(p[c])), dim(row * row * 90.0)).map(|v| v as f32)
+    }).collect();
+    let sun = [0, 1, 2].map(|c| m.sun[c] * gain[c] * (1.0 - 0.94 * grey));
+    let (low, sky) = (low_sun(up), shown(m.sky, PI));
+    // the shade is not blue alone: walls and ground throw back what is warm, and less of it when the sun is low
+    let sky = by(mix(sky, [luminance(sky); 3], (0.68 - 0.3 * low) * (1.0 - grey)), 1.35 - 0.2 * low * (1.0 - grey));
+    let ground = [0, 1, 2].map(|c| BOUNCE[c] * (sun[c] * high + sky[c]) / PI);
+    Daylight { table, sun, sky, ground, zenith: shown(m.zenith, 1.0), toward: shown(m.toward, dim(0.0)), away: shown(m.away, dim(0.0)) }
+}
+
+/// The light, kept from picture to picture: the air is worked out again when the sun has moved enough to see.
+pub struct Sun { pub season: Season, pub weather: Weather, model: Option<(f64, f64, Model)>, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
+impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, weather: Weather::default(), model: None, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
+impl Sun {
+    pub fn of(season: Season) -> Self { Sun { season, ..Default::default() } }
+    /// `ms`: the time, UTC; `at`: degrees east and north; `look`: which way the picture is taken; `floor`: how high the ground is; `dt`: seconds since the last, or none for a picture on its own
+    pub fn sky(&mut self, ms: f64, at: [f64; 2], look: Rgb, floor: f64, dt: Option<f64>) -> Sky {
+        let (up, round) = sun::sun(ms, at[1], at[0]);
+        let (dir, (moon, phase)) = (sun::way(up, round), sun::moon(ms, at[1], at[0]));
+        let (w, s) = (self.weather, self.season);
+        let mie = 3.6 + 1.6 * w.grey;
+        if self.model.as_ref().is_none_or(|(u, m, _)| (u - up).abs() > if up < 12.0 { 0.08 } else { 0.25 } || (m - mie).abs() > 0.04) { self.model = Some((up, mie, air::sky(up, mie))); self.stamp += 1 }
+        let l = daylight(&self.model.as_ref().unwrap().2, up, w.grey, hex(w.tint));
+        // (the table's own small changes with the sun's height are not worth sending every time)
+        if self.table.0 != self.stamp as f64 { self.table = (self.stamp as f64, Arc::new(l.table)) }
+        // the light changes fastest right at the horizon
+        let day = step(up, -6.0, 4.0);
+        let (night, low, open) = (1.0 - day, low_sun(up), 1.0 - w.grey);
+        // 0x05080f with its colour raised by 1.44
+        let night_sky = [0.0000835, 0.0013948, 0.004777];
+        let golden = (1.0 - (up - 4.0).abs() / 10.0).max(0.0) * day;
+        let season = hex(s.sky);
+        let horizon = mix(mix(mix(season, hex(w.tint), w.grey), hex(0xe8a765), (golden * 0.45).min(0.9)), night_sky, night * 0.985);
+        let zenith = mix(mix(mix(season, hex(0x4f86d2), 0.55), hex(w.tint), w.grey), night_sky, night * 0.99);
+        // the lamp is the sun, and the moon once that is well down
+        let mut lamp = if up < -4.0 && moon[1] > 0.05 { moon } else { dir };
+        lamp[1] = lamp[1].max(0.02);
+        let long = (lamp[0] * lamp[0] + lamp[1] * lamp[1] + lamp[2] * lamp[2]).sqrt();
+        let lamp = lamp.map(|v| v / long);
+        let moonlight = MOON_LIGHT * phase * step(moon[1], -0.05, 0.25);
+        let lamp_colour = mix(mix(hex(s.sun.0), hex(0xff8a3d), (golden * 0.85).min(0.95)), hex(0x9fb4de), night);
+        let sun = add(by(l.sun, day), by(lamp_colour, s.sun.1 * night * moonlight));
+        // no night outdoors is black: there is the air's own glow
+        let around = s.ambient.2 * (1.0 + 0.5 * w.grey) * night * (NIGHT_AMBIENT * 5.2 + 1.2 * moonlight) / PI;
+        let over = by(add(by(l.sky, day * 1.15 / PI), by(mix(hex(s.ambient.0), hex(0x3d4f76), night), around)), SKY_LIGHT);
+        let under = by(add(by(l.ground, day), by(mix(hex(s.ambient.1), hex(0x141b2b), night), around)), SKY_LIGHT);
+        // open ground under this sun and sky is the camera's grey; an evening keeps its gold and a night its lamps
+        let (seen, white) = (add(by(l.sun, dir[1].max(0.0)), l.sky), WHITE_BALANCE * day * (1.0 - 0.75 * low));
+        let lum = luminance(seen);
+        let balance = seen.map(|c| (lum / c.max(lum * 0.2)).powf(white));
+        let balance = by(balance, 1.0 / luminance(balance));
+        // it closes a little when it looks into a low sun
+        let facing = step(look[0] * lamp[0] + look[1] * lamp[1] + look[2] * lamp[2], 0.35, 0.97);
+        let want = 1.0 - 0.42 * facing * (1.0 - step(lamp[1], 0.25, 0.62)) * day * (1.0 - 0.7 * (0.3 + 0.7 * w.grey));
+        self.iris += (want - self.iris) * dt.map_or(1.0, |dt| 1.0 - (-dt.min(0.25) / 0.45).exp());
+        let disc = mix(mix(hex(s.sun.0), hex(0xff6b2a), (golden * 0.8).min(0.95)), by(l.sun, 1.0 / PI), day);
+        let light = Light {
+            lamp: v4(lamp, night), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(over, 0.0), side: v4(by(add(over, under), 0.5), 0.0), ground: v4(under, 0.0),
+            zenith: v4(mix(zenith, l.zenith, day), SUN_GLOW * open), horizon: v4(mix(horizon, l.away, day), low * open), toward: v4(mix(horizon, l.toward, day), 0.0),
+            glow: v4(by(l.sun, day / PI), 0.0), sun_dir: v4(dir, day), disc: v4(disc, 1.0), moon: v4(moon, phase),
+            haze: [(s.fog * w.fog * 2.2) as f32, FOG_HEIGHT as f32, floor as f32, 0.0],
+            film: v4(balance, EXPOSURE * self.iris), grade: [(low * open) as f32, (1.0 + (CONTRAST - 1.0) * (1.0 - 0.7 * night)) as f32, SATURATION as f32, SKY_BLUE as f32],
+            tone: [(LOCAL_LIGHT * day) as f32, LOCAL_DETAIL as f32, 0.0, 0.0], tint: v4(hex(s.ground), 0.0),
+        };
+        Sky { light, table: self.table.1.clone(), stamp: self.stamp }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn near(a: f64, b: f64, by: f64, what: &str) { assert!((a - b).abs() <= by * b.abs().max(1.0), "{what}: {a} and not {b}") }
+    /// `node tools/light-fixtures.mjs` writes what the web game's own files answer
+    #[test]
+    fn the_same_sky_as_the_page() {
+        for l in include_str!("../../tests/fixtures/light.txt").lines() {
+            let f: Vec<&str> = l.split(' ').collect();
+            let n: Vec<f64> = f[1..].iter().map(|v| v.parse().unwrap()).collect();
+            if f[0] == "sun" {
+                let ((up, round), (m, lit)) = (sun::sun(n[0], n[1], n[2]), sun::moon(n[0], n[1], n[2]));
+                for (a, b, what) in [(up, n[3], "height"), (round, n[4], "round"), (m[0], n[5], "moon x"), (m[1], n[6], "moon y"), (m[2], n[7], "moon z"), (lit, n[8], "phase")] { near(a, b, 1e-6, what) }
+            } else {
+                let m = air::sky(n[0], n[1]);
+                let sum: f64 = m.table.iter().map(|v| f64::from(*v)).sum();
+                for (i, v) in m.sun.iter().chain(&m.sky).chain(&m.zenith).chain(&m.toward).chain(&m.away).chain([&sum]).enumerate() { near(*v, n[2 + i], 1e-6, &format!("sky {} number {i}", n[0])) }
+            }
+        }
+    }
+    #[test]
+    fn a_noon_is_bright_and_a_night_is_not() {
+        // 21 June 2026 over Maryland, local noon and midnight
+        let noon = 1_782_061_200_000.0;
+        let (mut s, look) = (Sun::default(), [1.0, 0.0, 0.0]);
+        let (d, n) = (s.sky(noon, [-76.7, 39.0], look, 0.0, None).light, s.sky(noon + 43_200_000.0, [-76.7, 39.0], look, 0.0, None).light);
+        assert!(d.sun_dir[1] > 0.9 && d.sun[1] > 0.5 && d.lamp[3] == 0.0, "{d:?}");
+        assert!(n.sun_dir[1] < 0.0 && n.sun[1] < 0.05 && n.lamp[3] == 1.0 && n.sky[2] > 0.0, "{n:?}");
+    }
+}

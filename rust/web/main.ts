@@ -1,6 +1,6 @@
 // The page round the game: a canvas, the keys, a pad and `fetch`. The game and its renderer are one wasm (crates/web),
 // and nothing of either is here. `#<map>` says which map; `?vehicle=`, `?at=<east>,<north>`, `?traffic=`, `?seed=`,
-// `?handling=` say how to begin, `?data=` where the maps are, and `?scale=` how many dots the picture has for one of the page's.
+// `?handling=`, `?time=` (an hour by the sun, or 2026-10-15T14:00Z) and `?season=` say how to begin, `?data=` where the maps are, and `?scale=` how many dots the picture has for one of the page's.
 import init, { Page } from './piedmont_web.js'
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -32,7 +32,7 @@ async function main() {
   }
   ;[canvas.width, canvas.height] = dots()
   const at = asked.get('at')?.split(',').map(Number)
-  const page = await Page.open(canvas, manifest, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed') }))
+  const page = await Page.open(canvas, manifest, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
 
   /* ---- bytes ---- */
   let out = 0
@@ -99,8 +99,18 @@ async function main() {
   }
   const clear = () => { for (const v of Object.values(all)) v.length = 0 }
   const state = () => ({ ...JSON.parse(page.state()), tells })
-  /** for whoever measures: `await piedmont.measure(10)` watches the next ten seconds */
-  const measure = async (seconds = 10) => { clear(); await new Promise((r) => setTimeout(r, seconds * 1000)); return { apart: spread(all.apart), here: spread(all.here), card: tells ? spread(all.card) : null, ...state() } }
+  /** for whoever measures: `await piedmont.measure(10)` watches the next ten seconds; `measure(60, 22)` has the car keep to its lane meanwhile, at 22 m/s. `slow`: the longest pictures, and when they were */
+  const measure = async (seconds = 10, drive?: number) => {
+    const from = state()
+    clear()
+    page.drive(drive)
+    await new Promise((r) => setTimeout(r, seconds * 1000))
+    page.drive(undefined)
+    let t = 0
+    const slow = all.apart.map((ms, i) => ({ ms: +ms.toFixed(1), here: +(all.here[i] ?? 0).toFixed(1), at: +((t += ms) / 1000).toFixed(1) })).sort((a, b) => b.ms - a.ms).slice(0, 8)
+    const { card: name, ...now } = state()
+    return { apart: spread(all.apart), here: spread(all.here), card: tells ? spread(all.card) : null, slow, came: now.came - from.came, driven: +(now.driven - from.driven).toFixed(0), name, ...now }
+  }
   Object.assign(window, { piedmont: { page, state, measure } })
   requestAnimationFrame(picture)
 }

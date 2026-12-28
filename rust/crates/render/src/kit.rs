@@ -1,0 +1,79 @@
+//! What every pipeline is made with: the shaders' variants, the layouts they share, and the picture's own numbers.
+use crate::{data::{bytes, half, Eye, Light, Sky, SKY}, wgsl, DEPTH, HDR, SAMPLES};
+use wgpu::{BindGroupLayoutEntry, BindingType, ShaderStages, TextureViewDimension::D2};
+
+/// `Frame` of shaders/frame.wgsl
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Frame { clip: [f32; 16], right: [f32; 4], up: [f32; 4], ahead: [f32; 4], eye: [f32; 4], size: [f32; 4], light: Light }
+
+pub fn entry(binding: u32, visibility: ShaderStages, ty: BindingType) -> BindGroupLayoutEntry { BindGroupLayoutEntry { binding, visibility, ty, count: None } }
+pub fn picture() -> BindingType { BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: D2, multisampled: false } }
+pub fn texture(d: &wgpu::Device, w: &'static str, size: [u32; 2], format: wgpu::TextureFormat, usage: wgpu::TextureUsages, samples: u32) -> wgpu::Texture {
+    d.create_texture(&wgpu::TextureDescriptor { label: Some(w), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[], texture_binding_view_dimension: None })
+}
+pub struct Kit { pub common: wgpu::BindGroup, layout: wgpu::BindGroupLayout, frame: wgpu::Buffer, table: wgpu::Texture, stamp: u64 }
+/// how a pipeline is unlike the others
+#[derive(Clone, Copy, Default)]
+pub struct How<'a> {
+    pub flags: &'a [&'a str], pub vertex: &'a str, pub fragment: &'a str, pub own: Option<&'a wgpu::BindGroupLayout>, pub buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
+    /// it is drawn behind everything and hides nothing
+    pub behind: bool, pub bias: i32,
+    /// straight onto a picture of this kind, with no depth
+    pub flat: Option<wgpu::TextureFormat>, pub blend: bool,
+}
+impl Kit {
+    pub fn new(d: &wgpu::Device) -> Self {
+        let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &[
+            entry(0, ShaderStages::VERTEX_FRAGMENT, BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+            entry(1, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            entry(2, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            entry(3, ShaderStages::FRAGMENT, picture()),
+        ] });
+        let frame = d.create_buffer(&wgpu::BufferDescriptor { label: Some("frame"), size: core::mem::size_of::<Frame>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let l = wgpu::FilterMode::Linear;
+        let sampler = |address, anisotropy_clamp| d.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: address, address_mode_v: address, mag_filter: l, min_filter: l, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp, ..Default::default() });
+        let (repeated, held) = (sampler(wgpu::AddressMode::Repeat, 8), sampler(wgpu::AddressMode::ClampToEdge, 1));
+        let table = texture(d, "sky", SKY, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, 1);
+        let common = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &layout, entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&repeated) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&held) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&table.create_view(&Default::default())) },
+        ] });
+        Kit { common, layout, frame, table, stamp: u64::MAX }
+    }
+    pub fn pipeline(&self, d: &wgpu::Device, program: &str, h: How) -> wgpu::RenderPipeline {
+        let text = wgsl::variant(program, h.flags).unwrap_or_else(|e| panic!("{e}"));
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(program), source: wgpu::ShaderSource::Wgsl(text.into()) });
+        let mut groups = vec![Some(&self.layout)];
+        if h.own.is_some() { groups.push(h.own) }
+        let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(program), bind_group_layouts: &groups, immediate_size: 0 });
+        let name = |n: &'static str, given: &str| if given.is_empty() { n.to_string() } else { given.to_string() };
+        let (vs, fs) = (name("vertex", h.vertex), name("fragment", h.fragment));
+        d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(program), layout: Some(&layout), multiview_mask: None, cache: None,
+            vertex: wgpu::VertexState { module: &module, entry_point: Some(&vs), compilation_options: Default::default(), buffers: h.buffers },
+            primitive: Default::default(),
+            // depth is 1 at the eye and 0 as far as can be
+            depth_stencil: h.flat.is_none().then(|| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(!h.behind), depth_compare: Some(if h.behind { wgpu::CompareFunction::GreaterEqual } else { wgpu::CompareFunction::Greater }), stencil: Default::default(), bias: wgpu::DepthBiasState { constant: h.bias, slope_scale: h.bias as f32 / 4.0, clamp: 0.0 } }),
+            multisample: wgpu::MultisampleState { count: if h.flat.is_some() { 1 } else { SAMPLES }, ..Default::default() },
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(&fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: h.flat.unwrap_or(HDR), blend: h.blend.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+        })
+    }
+    /// what the shaders are told of this picture; gives back what is seen in it
+    pub fn tell(&mut self, q: &wgpu::Queue, cam: &Eye, sky: &Sky, size: [u32; 2], seconds: f64) -> [f32; 16] {
+        let (clip, [x, y, z]) = crate::scene::clip(cam, size);
+        let t = (cam.fov.to_radians() / 2.0).tan();
+        let v = |a: [f64; 3], k: f64, w: f64| [(a[0] * k) as f32, (a[1] * k) as f32, (a[2] * k) as f32, w as f32];
+        let (w, h) = (size[0] as f32, size[1] as f32);
+        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light };
+        q.write_buffer(&self.frame, 0, bytes(&[f]));
+        if self.stamp != sky.stamp && sky.table.len() == (SKY[0] * SKY[1] * 3) as usize {
+            self.stamp = sky.stamp;
+            let t: Vec<u16> = sky.table.chunks_exact(3).flat_map(|c| [half(c[0]), half(c[1]), half(c[2]), half(1.0)]).collect();
+            q.write_texture(self.table.as_image_copy(), bytes(&t), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SKY[0] * 8), rows_per_image: None }, self.table.size());
+        }
+        clip
+    }
+}

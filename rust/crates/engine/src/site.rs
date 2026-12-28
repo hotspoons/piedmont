@@ -95,13 +95,16 @@ pub struct Site {
     /// the manifest as it came
     pub text: String,
     pub water: Waters,
-    pub name: String, pub bbox: [f64; 4], pub roads: Arc<Vec<Road>>, pub buildings: Arc<Vec<Building>>,
+    /// `place`: how many degrees east and north the map's middle is
+    pub name: String, pub bbox: [f64; 4], pub place: [f64; 2], pub roads: Arc<Vec<Road>>, pub buildings: Arc<Vec<Building>>,
     /// the roads and crossings as the traffic's network reads them
     pub network: String,
     pub tiles: BTreeMap<Key, Arc<Tile>>,
+    /// grows whenever `tiles` is not what it was
+    pub changes: u64,
     /// tiles that would not load, and why; each is asked for once
     pub broken: BTreeMap<Key, String>,
-    entries: BTreeMap<Key, Entry>, anchor: Anchor, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, near: Near, paths: Vec<Road>, near_paths: Near,
+    entries: BTreeMap<Key, Entry>, anchor: Anchor, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, quiet: Option<[f64; 2]>, near: Near, paths: Vec<Road>, near_paths: Near,
 }
 /// m: how far ground is drawn, within how far it is fine, and how much further before it is let go
 pub const FAR: f64 = 5200.0;
@@ -150,7 +153,7 @@ impl Site {
         } } near };
         let (near, near_paths) = (index(&roads), index(&paths));
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
-        Ok(Site { water: Waters::read(&m["water"]), name: m["slug"].as_str().unwrap_or("map").into(), bbox, roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), entries, near, paths, near_paths })
+        Ok(Site { water: Waters::read(&m["water"]), name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, changes: 0, entries, near, paths, near_paths })
     }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
@@ -164,6 +167,9 @@ impl Site {
     pub fn stream(&mut self, x: f64, z: f64) -> bool {
         let mut changed = false;
         while let Some(g) = self.files.arrived(false) { changed |= self.take(g) }
+        // nothing is on its way and nobody has gone anywhere
+        if !changed && self.out.is_empty() && self.quiet.is_some_and(|q| (q[0] - x).abs().max((q[1] - z).abs()) < 4.0) { return false }
+        self.quiet = Some([x, z]);
         self.tiles.retain(|k, _| { let keep = Self::away(&self.entries[k], x, z) < FAR + SLACK; changed |= !keep; keep });
         let mut ask: Vec<(f64, Job)> = self.entries.iter().filter_map(|(k, e)| {
             let d = Self::away(e, x, z);
@@ -177,12 +183,13 @@ impl Site {
             self.files.want(Work::new(Some(e.pack.clone()), move |b| Ground(job, Tile::read(b, job.0, &e, anchor, job.1))));
             self.out.insert(job);
         }
+        self.changes += u64::from(changed);
         changed
     }
     fn take(&mut self, Ground(job, r): Ground) -> bool {
         self.out.remove(&job);
         match r {
-            Ok(t) => { self.tiles.insert(job.0, Arc::new(t)); true }
+            Ok(t) => { self.tiles.insert(job.0, Arc::new(t)); self.changes += 1; true }
             Err(e) => { self.broken.insert(job.0, e); false }
         }
     }

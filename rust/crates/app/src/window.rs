@@ -2,11 +2,11 @@
 use crate::{dress, gpu::{backends, open}, hear, options::{press, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, Game};
 use piedmont_render::{Gpu, Scene};
-use piedmont_view::{Dress, News};
+use piedmont_view::{light::Sun, Dress, News};
 use std::{sync::Arc, time::Instant};
 use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Window, WindowId}};
 
-struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, card: Times }
+struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, card: Times, sun: Sun }
 struct Play { game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
 
 pub fn run(game: Game, o: Options) -> Result<(), String> {
@@ -36,9 +36,9 @@ impl Screen {
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
         let (scene, dress) = (Scene::new(&gpu, view), dress(&p.o));
-        Ok(Screen { window, surface, config, view, gpu, scene, dress, card: Times::default() })
+        Ok(Screen { window, surface, config, view, gpu, scene, dress, card: Times::default(), sun: p.o.sun() })
     }
-    fn draw(&mut self, g: &Game, news: &[String]) -> Result<(), String> {
+    fn draw(&mut self, g: &Game, news: &[String], dt: f64) -> Result<(), String> {
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
             C::Success(t) => t,
@@ -50,7 +50,7 @@ impl Screen {
         let size = [self.config.width, self.config.height];
         self.dress.sync(&self.gpu, &mut self.scene, g.world.site.as_ref(), false);
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
-        piedmont_view::draw(&self.gpu, &mut self.scene, &g.world, news, &view, size);
+        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, Some(news), Some(dt), &view, size);
         for ms in self.scene.took().into_iter().flatten() { self.card.add(ms / 1000.0) }
         self.gpu.queue.present(t);
         Ok(())
@@ -82,7 +82,7 @@ impl Play {
         let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
-        if let Err(e) = s.draw(&self.game, &self.news.lines()) { self.failed = Some(e); l.exit() }
+        if let Err(e) = s.draw(&self.game, &self.news.lines(), dt) { self.failed = Some(e); l.exit() }
         s.window.request_redraw();
     }
 }

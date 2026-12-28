@@ -1,5 +1,6 @@
 //! The command line.
-use piedmont_engine::{car::{turn, Controls}, Start, World};
+use piedmont_engine::{Start, World};
+use piedmont_view::light::{Season, Sun, SEASONS};
 use std::path::PathBuf;
 
 pub const HELP: &str = "\
@@ -8,6 +9,8 @@ piedmont [map] [options]
   --vehicle <id>      a vehicle of the library or walk-third, or a vehicle file (drive)
   --handling <id>     stunts, street ... over the vehicle's own
   --at <east,north>   where to begin: the nearest road to it, metres (0,0)
+  --time <hour or date>  14.5 is half past two by the sun there, today; 2026-10-15T14:00Z is that instant (two in the afternoon)
+  --season <name>     winter, spring, summer or autumn (summer)
   --traffic <n>       cars on the roads (160)
   --seed <n>          where chance begins (1 without a window, another each time with one)
   --module <file.wasm[:order]>   a WebAssembly module; as often as you like
@@ -21,6 +24,7 @@ piedmont [map] [options]
   --seconds <n>       stop after that many
 without a window:
   --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
+  --look <east,north,up,heading,pitch,fov>  the camera stands there, in metres and degrees, and nothing is written on the picture
   --headless          the same, and draw nothing
 keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, Escape pause,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
@@ -28,6 +32,8 @@ mouse to look round. On foot J K I X fight, T casts. In the air R and F are up a
 pub struct Options {
     pub start: Start, pub map: Option<PathBuf>, pub vehicles: Vec<PathBuf>, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
     pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool,
+    /// an hour by the sun, or an instant
+    pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>,
 }
 const LETTERS: [&str; 26] = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ"];
 fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
@@ -37,6 +43,18 @@ fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
         Ok((codes, s.parse().map_err(|_| format!("--keys: {s} is not a number of seconds"))?))
     }).collect()
 }
+/// milliseconds since 1970 of `2026-10-15T14:00Z` or `2026-10-15`
+fn instant(s: &str) -> Option<f64> {
+    let (d, t) = s.trim_end_matches('Z').split_once('T').unwrap_or((s, "0:0"));
+    let d: Vec<i64> = d.split('-').map(|v| v.parse().ok()).collect::<Option<_>>()?;
+    let t: Vec<f64> = t.split(':').map(|v| v.parse().ok()).collect::<Option<_>>()?;
+    let [y, m, d] = d[..] else { return None };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || !(1..=3).contains(&t.len()) { return None }
+    // days since 1970, with the year beginning in March
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    let days = y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + d - 1 - 719_468;
+    Some((days as f64 * 24.0 + t[0] + t.get(1).unwrap_or(&0.0) / 60.0 + t.get(2).unwrap_or(&0.0) / 3600.0) * 3_600_000.0)
+}
 /// beside the program in a game that was packed, and in the source tree while working on it
 fn dist() -> PathBuf {
     let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("dist")));
@@ -45,7 +63,7 @@ fn dist() -> PathBuf {
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { start: Start::default(), map: None, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false };
+        let mut o = Options { start: Start::default(), map: None, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, time: Ok(14.0), season: SEASONS[2].1, look: None };
         let mut a = args;
         let mut seed = None;
         while let Some(k) = a.next() {
@@ -57,6 +75,9 @@ impl Options {
                 "--handling" => o.start.handling = Some(v()?),
                 "--at" => { let s = v()?; let (x, y) = s.split_once(',').ok_or("--at wants east,north")?; o.start.at = Some([num(x.into())?, -num(y.into())?]) }
                 "--seed" => seed = Some(num(v()?)? as u32),
+                "--time" => { let s = v()?; o.time = match s.parse() { Ok(h) => Ok(h), Err(_) => Err(instant(&s).ok_or_else(|| format!("--time: {s} is neither an hour nor a date as 2026-10-15T14:00Z"))?) } }
+                "--look" => { let s = v()?; let n = s.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?; o.look = Some(n.try_into().map_err(|_| "--look wants six numbers")?) }
+                "--season" => { let s = v()?; o.season = SEASONS.iter().find(|x| x.0 == s).ok_or_else(|| format!("no season is called {s}"))?.1 }
                 "--traffic" => o.start.traffic = num(v()?)? as usize,
                 "--module" => { let s = v()?; let (f, n) = s.rsplit_once(':').and_then(|(f, n)| Some((f.to_string(), n.parse().ok()?))).unwrap_or((s, 0)); o.modules.push((f.into(), n)) }
                 "--program" => o.program = Some(v()?.into()),
@@ -83,6 +104,12 @@ impl Options {
         }
         Ok(Some(o))
     }
+    /// when it is, on a map that many degrees east. A run without a window has the same day every time, 15 October 2026.
+    pub fn date(&self, east: f64) -> f64 {
+        let today = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64 / 86_400);
+        match self.time { Ok(hour) => piedmont_engine::by_the_sun(if self.headless || self.shot.is_some() { 20_741 } else { today() }, hour, east), Err(date) => date }
+    }
+    pub fn sun(&self) -> Sun { Sun::of(self.season) }
     /// which keys are down at a time of the plan; none once it is over
     pub fn held(&self, t: f64) -> Option<&[&'static str]> { let mut end = 0.0; self.keys.iter().find(|k| { end += k.1; t < end }).map(|k| k.0.as_slice()) }
     /// when to stop, if that was said
@@ -90,27 +117,12 @@ impl Options {
 }
 /// holds the plan's keys and lets go of the rest, or steers down the lane
 pub fn press(o: &Options, w: &mut World, t: f64) {
-    if let Some(v) = o.auto { w.hands = Some(lane(w, v)) }
+    if let Some(v) = o.auto { w.cruise(v, 1.0 / 60.0) }
     let i = &mut w.input;
     if o.keys.is_empty() { return }
     let now = o.held(t).unwrap_or(&[]);
     for k in LETTERS.iter().chain(&["ShiftLeft", "Space"]) { if now.contains(k) { i.press(k) } else { i.release(k) } }
 }
-/// a driver who looks a little way ahead and steers for the lane there
-fn lane(w: &World, fast: f64) -> Controls {
-    let (Some(s), Some(c)) = (&w.site, &w.car) else { return Controls::default() };
-    let (p, q) = c.pose(&w.physics);
-    let f = turn(q, [1.0, 0.0, 0.0]);
-    let far = 7.0 + c.state.speed.abs() * 0.6;
-    let Some((r, _, mid, dir)) = s.road_at(p[0] + f[0] * far, p[2] + f[2] * far, 40.0) else { return Controls { brake: 0.5, ..Default::default() } };
-    let (way, off) = (if dir[0] * f[0] + dir[1] * f[2] < 0.0 { -1.0 } else { 1.0 }, s.roads[r].half / 2.0);
-    let (dx, dz) = (mid[0] - dir[1] * way * off - p[0], mid[1] + dir[0] * way * off - p[2]);
-    let by = (f[0] * dz - f[2] * dx).atan2(f[0] * dx + f[2] * dz);
-    let want = fast * (1.0 - by.abs() * 1.2).max(0.3);
-    let over = c.state.speed - want;
-    Controls { throttle: (-over * 0.25).clamp(0.0, 0.7), brake: ((over - 1.0) * 0.2).clamp(0.0, 1.0), steer: (by * 2.2).clamp(-1.0, 1.0), ..Default::default() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

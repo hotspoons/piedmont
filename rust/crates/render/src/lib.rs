@@ -1,12 +1,19 @@
 //! The renderer, the same in a window and in a page: a device, something to draw on and plain scene data come in. It
 //! knows no window, file, thread or clock, and nothing of the game.
+mod data;
+mod kit;
+mod post;
 mod scene;
 mod timer;
-pub use scene::{way, Block, Corner, Eye, Level, Paint, Piece, Rect, Scene};
+pub mod wgsl;
+pub use data::{way, Block, Corner, Eye, Level, Light, Paint, Piece, Rect, Sky};
+pub use scene::{Scene, Shot};
 pub use timer::Timer;
 pub use wgpu;
 
 pub const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+/// what light is counted in until it is developed
+pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const SAMPLES: u32 = 4;
 

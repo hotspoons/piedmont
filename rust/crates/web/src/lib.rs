@@ -7,7 +7,7 @@ use fetched::{Fetched, Post};
 use js_sys::{Promise, Uint8Array};
 use piedmont_engine::{site::Site, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
-use piedmont_view::{Dress, News};
+use piedmont_view::{light::{Sun, SEASONS}, Dress, News};
 use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
 use wasm_bindgen::prelude::*;
 
@@ -19,10 +19,10 @@ extern "C" {
 fn now() -> f64 { page_now() / 1000.0 }
 
 #[wasm_bindgen]
-pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, fault: Arc<Mutex<Option<String>>> }
+pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, sun: Sun, fault: Arc<Mutex<Option<String>>> }
 #[wasm_bindgen]
 impl Page {
-    /// `manifest`: the map's, as text; `options`: {vehicle, handling, at: [east, north], traffic, seed}, each of them if wanted
+    /// `manifest`: the map's, as text; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season}, each of them if wanted
     pub async fn open(canvas: web_sys::HtmlCanvasElement, manifest: String, options: String) -> Result<Page, String> {
         console_error_panic_hook::set_once();
         let o: serde_json::Value = serde_json::from_str(&options).map_err(|e| format!("the options: {e}"))?;
@@ -49,9 +49,11 @@ impl Page {
         surface.configure(&gpu.device, &config);
         let post = Rc::new(RefCell::new(Post::default()));
         let site = Site::read(manifest, Box::new(Fetched::new(post.clone())))?;
+        s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, n(&o["hour"]).unwrap_or(14.0), site.place[0])));
+        let sun = Sun::of(SEASONS.iter().find(|x| Some(x.0) == o["season"].as_str()).unwrap_or(&SEASONS[2]).1);
         let mut game = Game::new(s, Some(site))?;
         game.registry.now = now;
-        Ok(Page { scene: Scene::new(&gpu, view), dress: Dress::new(Box::new(Fetched::new(post.clone()))), game, gpu, surface, config, view, post, news: News::default(), on: false, fault })
+        Ok(Page { scene: Scene::new(&gpu, view), dress: Dress::new(Box::new(Fetched::new(post.clone()))), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, sun, fault })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -67,7 +69,11 @@ impl Page {
         // One piece of ground or of scenery is made for a picture, because all of it is done here. Nobody is watching before the first.
         self.post.borrow_mut().left = if self.on { 1 } else { 4 };
         if !self.on { self.on = self.game.ready(false)?; if !self.on { return Ok(false) } }
+        if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
+        let was = self.game.world.here();
         self.game.frame(dt);
+        let at = self.game.world.here();
+        self.driven += (at[0] - was[0]).hypot(at[2] - was[2]);
         self.news.hear(&mut self.game.world);
         self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_ref(), false);
         use wgpu::CurrentSurfaceTexture as C;
@@ -78,7 +84,7 @@ impl Page {
             C::Validation => return Err("the browser refused a picture".into()),
         };
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
-        piedmont_view::draw(&self.gpu, &mut self.scene, &self.game.world, &self.news.lines(), &view, [self.config.width, self.config.height]);
+        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &self.game.world, Some(&self.news.lines()), Some(dt), &view, [self.config.width, self.config.height]);
         self.gpu.queue.present(t);
         Ok(true)
     }
@@ -88,6 +94,8 @@ impl Page {
     pub fn key(&mut self, code: &str, down: bool) { let w = &mut self.game.world; if !down { w.input.release(code) } else { if code == "Escape" { w.paused = !w.paused } w.input.press(code) } }
     pub fn look(&mut self, x: f64, y: f64) { let d = &mut self.game.world.input.drag; d[0] += x; d[1] += y }
     pub fn let_go(&mut self) { self.game.world.input.let_go() }
+    /// nobody at the keys: the car keeps to its lane, that many metres a second; none: the player has it again
+    pub fn drive(&mut self, fast: Option<f64>) { self.auto = fast; self.game.world.hands = None }
     /// a pad in the browser's standard layout: seventeen buttons and four axes; none: there is none
     pub fn pad(&mut self, all: Option<Vec<f64>>) {
         let p = &mut self.game.world.input.pad;
@@ -105,7 +113,7 @@ impl Page {
         let at = w.here();
         let table: serde_json::Map<_, _> = self.game.registry.table().into_iter().map(|r| (r.name, (r.seconds * 1000.0 / r.calls.max(1) as f64).into())).collect();
         serde_json::json!({
-            "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
+            "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "driven": self.driven, "came": w.site.as_ref().map_or(0, |s| s.changes), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
             "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
             "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(), "ms": table,
         }).to_string()
@@ -116,7 +124,7 @@ impl Page {
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
         let mut s = self.scene.like(&self.gpu, COLOR);
-        piedmont_view::draw(&self.gpu, &mut s, &self.game.world, &self.news.lines(), &t.create_view(&Default::default()), [w, h]);
+        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, Some(&self.news.lines()), None, &t.create_view(&Default::default()), [w, h]);
         let mut go = None;
         let done = Promise::new(&mut |yes, _| go = Some(yes));
         let go = go.unwrap();

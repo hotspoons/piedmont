@@ -3,15 +3,25 @@
 mod dress;
 mod figures;
 pub mod hud;
+pub mod light;
 pub use dress::{Dress, Made};
 pub use figures::{block, blocks, car, figure, yaw_pose};
 use piedmont_engine::{camera::Camera, World};
-use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene};
+use light::Sun;
+use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shot};
 use std::collections::VecDeque;
 
 pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov } }
-/// one picture of the world, with `news` written on it
-pub fn draw(g: &Gpu, s: &mut Scene, w: &World, news: &[String], to: &TextureView, size: [u32; 2]) { s.draw(g, &eye(&w.camera), &blocks(w), &hud::page(w, news, size), to, size) }
+/// One picture of the world, with `news` written on it; none: nothing is. `dt`: seconds since the last; none: this one stands alone.
+#[allow(clippy::too_many_arguments)]
+pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, news: Option<&[String]>, dt: Option<f64>, to: &TextureView, size: [u32; 2]) {
+    let c = eye(&w.camera);
+    let d = [0, 1, 2].map(|i| c.at[i] - c.eye[i]);
+    let l = d.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
+    // (a world with no map is in Maryland)
+    let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), w.ground(c.eye[0], c.eye[2]).unwrap_or(0.0), dt);
+    s.draw(g, &Shot { eye: c, sky: &sky, blocks: &blocks(w), rects: &news.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time }, to, size)
+}
 
 /// the last things somebody was told, each for a few seconds
 #[derive(Default)]

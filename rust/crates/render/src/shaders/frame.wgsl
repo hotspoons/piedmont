@@ -1,0 +1,37 @@
+// What every program knows of the picture: `Frame` of scene.rs, in the same order.
+struct Frame {
+  clip: mat4x4f,
+  /// the picture's right and up, as long as half of it is wide and high a metre ahead, and ahead
+  right: vec4f, up: vec4f, ahead: vec4f,
+  /// where it is taken from; w: seconds, for what twinkles
+  eye: vec4f,
+  /// wide, high, and one over each
+  size: vec4f,
+  // the light, as the view crate's light/mod.rs works it out; light is what a white wall sends back
+  /// the sun, or the moon at night; w: how much night it is
+  lamp: vec4f,
+  sun: vec4f, sky: vec4f, side: vec4f, ground: vec4f,
+  /// the sky overhead, and just over the horizon away from the sun and toward it. zenith.w: how the haze glows round the sun; horizon.w: how much a low sun lights the air near by
+  zenith: vec4f, horizon: vec4f, toward: vec4f, glow: vec4f,
+  /// where the sun really is; w: how much day it is
+  sun_dir: vec4f, disc: vec4f,
+  /// where the moon is; w: how much of it is lit
+  moon: vec4f,
+  /// how thick the haze is to a metre, how high it lies, and over which ground
+  haze: vec4f,
+  /// the colour the camera takes out of the light; w: how far it is open
+  film: vec4f,
+  /// how much of an evening's grade; contrast; colour; more of it for blue
+  grade: vec4f,
+  tone: vec4f,
+  /// what the season does to the ground
+  tint: vec4f,
+}
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var repeated: sampler;
+@group(0) @binding(2) var held: sampler;
+@group(0) @binding(3) var sky_table: texture_2d<f32>;
+
+const PI = 3.14159265359;
+/// a triangle over the whole picture
+fn cover(i: u32) -> vec4f { return vec4f(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0, 1); }

@@ -32,6 +32,8 @@ use std::{any::{Any, TypeId}, collections::HashMap};
 /// Everything the game is at one moment. Other crates keep what is theirs in `extra`.
 pub struct World {
     /// seconds the simulation has run, and how many steps and pictures
+    /// the world's own date and hour, milliseconds since 1970 in UTC, and how many of its seconds go into one. The engine does not know what time it is: whoever runs it says so.
+    pub date: f64, pub rate: f64,
     pub time: f64, pub steps: u64, pub frames: u64,
     /// how far the picture is past the last step, 0 to 1
     pub alpha: f64,
@@ -61,7 +63,7 @@ pub struct World {
     /// the WebAssembly modules and the scripts
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
-    walls: std::collections::BTreeMap<usize, rapier3d::prelude::RigidBodyHandle>,
+    walls: std::collections::BTreeMap<usize, rapier3d::prelude::RigidBodyHandle>, solid_at: Option<([f64; 2], u64)>, stuck: f64,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -87,8 +89,8 @@ pub struct Board {
 impl Default for World {
     fn default() -> Self {
         World {
-            time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), said: vec![],
+            date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), solid_at: None, stuck: 0.0, said: vec![],
         }
     }
 }
@@ -136,14 +138,42 @@ impl World {
         if let Some((p, yaw)) = was { self.place(p[0], p[2], yaw) }
         Ok(())
     }
+    /// `lane` at the wheel, for one more picture; who has stood against something for three seconds is put on the road again, a little further on
+    pub fn cruise(&mut self, fast: f64, dt: f64) {
+        self.hands = Some(self.lane(fast));
+        self.stuck = if self.car.as_ref().is_some_and(|c| c.state.speed.abs() < 0.7) && !self.paused { self.stuck + dt } else { 0.0 };
+        if self.stuck < 3.0 { return }
+        self.stuck = 0.0;
+        let (at, f) = (self.here(), self.heading().0);
+        let Some((r, _, p, d)) = self.site.as_ref().and_then(|s| s.road_at(at[0] + f[0] * 25.0, at[2] + f[1] * 25.0, 400.0)) else { return };
+        let way = if d[0] * f[0] + d[1] * f[1] < 0.0 { -1.0 } else { 1.0 };
+        let (d, o) = ([d[0] * way, d[1] * way], self.site.as_ref().map_or(0.0, |s| s.roads[r].half / 2.0));
+        self.place(p[0] - d[1] * o, p[1] + d[0] * o, d[1].atan2(d[0]))
+    }
+    /// a driver who looks a little way ahead and steers for the lane there
+    pub fn lane(&self, fast: f64) -> Controls {
+        let (Some(s), Some(c)) = (&self.site, &self.car) else { return Controls::default() };
+        let (p, q) = c.pose(&self.physics);
+        let f = turn(q, [1.0, 0.0, 0.0]);
+        let far = 7.0 + c.state.speed.abs() * 0.6;
+        let Some((r, _, mid, dir)) = s.road_at(p[0] + f[0] * far, p[2] + f[2] * far, 40.0) else { return Controls { brake: 0.5, ..Default::default() } };
+        let (way, off) = (if dir[0] * f[0] + dir[1] * f[2] < 0.0 { -1.0 } else { 1.0 }, s.roads[r].half / 2.0);
+        let (dx, dz) = (mid[0] - dir[1] * way * off - p[0], mid[1] + dir[0] * way * off - p[2]);
+        let by = (f[0] * dz - f[2] * dx).atan2(f[0] * dx + f[2] * dz);
+        let want = fast * (1.0 - by.abs() * 1.2).max(0.3);
+        let over = c.state.speed - want;
+        Controls { throttle: (-over * 0.25).clamp(0.0, 0.7), brake: ((over - 1.0) * 0.2).clamp(0.0, 1.0), steer: (by * 2.2).clamp(-1.0, 1.0), ..Default::default() }
+    }
     /// the cars of the traffic to be drawn
     pub fn seats(&self) -> Vec<Seat> { match (&self.traffic, &self.site) { (Some(t), Some(s)) => (0..t.len()).map(|i| t.seat(i, s)).filter(|s| s.seen).collect(), _ => vec![] } }
 }
 
+/// an hour by the sun of a place, that many degrees east, on a day counted from 1970: milliseconds in UTC
+pub fn by_the_sun(day: i64, hour: f64, east: f64) -> f64 { (day as f64 * 24.0 + hour - east / 15.0) * 3_600_000.0 }
 /// what to begin with; `vehicles` are vehicle files, as text
 #[derive(Clone, Debug)]
-pub struct Start { pub vehicle: String, pub handling: Option<String>, pub at: Option<[f64; 2]>, pub traffic: usize, pub seed: u32, pub vehicles: Vec<String> }
-impl Default for Start { fn default() -> Self { Start { vehicle: "drive".into(), handling: None, at: None, traffic: 160, seed: 1, vehicles: vec![] } } }
+pub struct Start { pub vehicle: String, pub handling: Option<String>, pub at: Option<[f64; 2]>, pub traffic: usize, pub seed: u32, pub date: Option<f64>, pub vehicles: Vec<String> }
+impl Default for Start { fn default() -> Self { Start { vehicle: "drive".into(), handling: None, at: None, traffic: 160, seed: 1, date: None, vehicles: vec![] } } }
 
 pub struct Game { pub world: World, pub registry: Registry, pub clock: Clock, begin: Option<(Start, [f64; 2], f64)> }
 impl Game {
@@ -158,6 +188,7 @@ impl Game {
         let mut g = Game::bare();
         let w = &mut g.world;
         w.seed = s.seed;
+        if let Some(d) = s.date { w.date = d }
         for f in &s.vehicles { w.library.add(f)?; }
         let Some(site) = site else { return Ok(g) };
         let at = s.at.unwrap_or([0.0, 0.0]);
@@ -200,6 +231,7 @@ impl Game {
         for _ in 0..n {
             r.run(w, Rate::Step, clock.step);
             w.time += clock.step;
+            w.date += clock.step * 1000.0 * w.rate;
             w.steps += 1;
         }
         w.alpha = alpha;
@@ -212,11 +244,15 @@ impl Game {
     }
 }
 
-/// the ground and the houses near the player into the solid world
+/// The ground and the houses near the player into the solid world. Once all is there, it is looked at again when the
+/// player has gone some metres or the ground has changed.
 fn solid(w: &mut World, budget: usize) {
     let at = w.here();
+    let now = w.site.as_ref().map_or(0, |s| s.changes);
+    if w.solid_at.is_some_and(|(p, c)| c == now && (p[0] - at[0]).abs().max((p[1] - at[2]).abs()) < 4.0) { return }
+    let (was, some) = (w.walls.len(), w.terrain.len());
     let World { site: Some(site), terrain, physics, walls, .. } = w else { return };
-    terrain.update(physics, at[0], at[2], budget, &|x, z| site.ground(x, z));
+    let built = terrain.update(physics, at[0], at[2], budget, &|x, z| site.ground(x, z));
     let away = |b: &site::Building| (b.mid[0] - at[0]).hypot(b.mid[1] - at[2]);
     walls.retain(|i, h| { let keep = away(&site.buildings[*i]) < 220.0; if !keep { physics.remove(*h) } keep });
     let mut left = budget.saturating_mul(4);
@@ -228,9 +264,14 @@ fn solid(w: &mut World, budget: usize) {
         let n = b.ring.len() as u32;
         // walls from under the ground up, and a flat roof to stand on
         let points: Vec<_> = [y - 4.0, y + b.height].iter().flat_map(|h| b.ring.iter().map(|p| Vector::new(p[0] as f32, *h as f32, p[1] as f32).into())).collect();
-        let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [[k, j, n + j], [k, n + j, n + k]] }).chain(site::ears(&b.ring).iter().map(|t| t.map(|i| n + i as u32))).collect();
+        // Every face looks out of the house, whichever way its ring goes: a contact is only pushed the way its face looks.
+        let area: f64 = (0..b.ring.len()).map(|i| { let (a, c) = (b.ring[i], b.ring[(i + 1) % b.ring.len()]); a[0] * c[1] - c[0] * a[1] }).sum();
+        let out = |[a, b, c]: [u32; 3]| if area > 0.0 { [a, c, b] } else { [a, b, c] };
+        let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [out([k, j, n + j]), out([k, n + j, n + k])] }).chain(site::ears(&b.ring).iter().map(|t| [n + t[0] as u32, n + t[2] as u32, n + t[1] as u32])).collect();
         if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, faces, TriMeshFlags::FIX_INTERNAL_EDGES) { walls.insert(i, physics.fixed([0.0; 3], Physics::describe(c.friction(0.8), Layer::Structure, true))); left -= 1 }
     }
+    let still = built == 0 && left > 0 && walls.len() == was && terrain.len() == some;
+    w.solid_at = still.then_some(([at[0], at[2]], now));
 }
 
 /// The built-in subsystems, by name and order. This list is the game loop.
@@ -294,7 +335,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         // not through a house: as far back as there is room
         let (from, to) = (camera::add(pos, c.up, 1.2), c.eye);
         let d = camera::add(to, from, -1.0);
-        if let Some((t, ..)) = w.physics.ray(from, d, 1.0, physics::only(Layer::Structure), None) { c.eye = camera::add(from, d, (t - 0.05).max(0.1)) }
+        if let Some((t, ..)) = w.physics.ray(from, d, 1.0, physics::only(Layer::Structure), None) { let l = car::hypot3(d[0], d[1], d[2]); c.eye = camera::add(from, d, (t - 0.4 / l).max(0.6 / l)) }
         w.camera = c;
     })?;
     r.lens("camera.place", Lens { sub: CAMERA_PLACE, lay: |w, _, b| {

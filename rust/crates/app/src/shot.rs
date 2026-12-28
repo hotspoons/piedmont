@@ -31,6 +31,12 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     table(&g);
     if let Some(p) = program { println!("the game: {}", p.borrow_mut().state(&mut g.world)) }
     let Some(out) = &o.shot else { return Ok(()) };
+    if let Some([x, y, up, round, pitch, fov]) = o.look {
+        let ((s, c), (sp, cp)) = (round.to_radians().sin_cos(), pitch.to_radians().sin_cos());
+        let w = &mut g.world;
+        if let Some(s) = &mut w.site { s.settle(x, -y) }
+        (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = ([x, up, -y], [x + s * cp, up + sp, -y - c * cp], [0.0, 1.0, 0.0], fov);
+    }
     let gpu = open(instance(backends(o.backend.as_deref())?), None)?;
     println!("{}", gpu.say());
     let mut s = Scene::new(&gpu, COLOR);
@@ -38,10 +44,10 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let size = o.size.map(|v| v.min(gpu.most()));
     let canvas = gpu.canvas(size);
     let (view, mut times) = (canvas.create_view(&Default::default()), Times::default());
-    let mut card = Times::default();
+    let (mut card, mut sun) = (Times::default(), o.sun());
     for i in 0..11 {
         let t = Instant::now();
-        piedmont_view::draw(&gpu, &mut s, &g.world, &news.lines(), &view, size);
+        piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none()).then_some(&news.lines()[..]), None, &view, size);
         finish(&gpu)?;
         for ms in s.took().into_iter().flatten() { card.add(ms / 1000.0) }
         // (the first one makes things)

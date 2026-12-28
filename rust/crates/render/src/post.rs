@@ -1,0 +1,41 @@
+//! From light to the screen: what was drawn is brought together, measured small for the local tone, and developed.
+use crate::{kit::{entry, picture, texture, How, Kit}, DEPTH, HDR, SAMPLES};
+use wgpu::{ShaderStages, TextureFormat, TextureUsages, TextureView};
+
+const MAP: TextureFormat = TextureFormat::Rg16Float;
+/// what a picture is drawn on before it goes to the screen: four dots for one, their depth, and one for each
+pub struct Target { pub size: [u32; 2], pub many: TextureView, pub deep: TextureView, pub one: TextureView, small: [TextureView; 2], read: [wgpu::BindGroup; 3], film: wgpu::BindGroup }
+pub struct Post { one: wgpu::BindGroupLayout, two: wgpu::BindGroupLayout, small: wgpu::RenderPipeline, across: wgpu::RenderPipeline, fit: wgpu::RenderPipeline, down: wgpu::RenderPipeline, film: wgpu::RenderPipeline }
+impl Post {
+    pub fn new(d: &wgpu::Device, k: &Kit, format: TextureFormat) -> Self {
+        let layout = |n: u32| d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &(0..n).map(|i| entry(i, ShaderStages::FRAGMENT, picture())).collect::<Vec<_>>() });
+        let (one, two) = (layout(1), layout(2));
+        let make = |fragment, flags| k.pipeline(d, "tone.wgsl", How { fragment, flags, own: Some(&one), flat: Some(MAP), ..Default::default() });
+        Post { small: make("small", &[]), across: make("across", &[]), fit: make("down", &["FIT"]), down: make("down", &[]), film: k.pipeline(d, "film.wgsl", How { flags: &["TONE"], own: Some(&two), flat: Some(format), ..Default::default() }), one, two }
+    }
+    pub fn target(&self, d: &wgpu::Device, size: [u32; 2]) -> Target {
+        let make = |n, size, format, usage, samples| texture(d, n, size, format, TextureUsages::RENDER_ATTACHMENT | usage, samples).create_view(&Default::default());
+        let (none, seen) = (TextureUsages::empty(), TextureUsages::TEXTURE_BINDING);
+        let low = [256, ((256.0 * size[1] as f32 / size[0] as f32).round() as u32).max(16)];
+        let (one, small) = (make("light", size, HDR, seen, 1), [0, 1].map(|_| make("tone", low, MAP, seen, 1)));
+        let group = |layout, views: &[&TextureView]| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("post"), layout, entries: &views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) }).collect::<Vec<_>>() });
+        Target { size, many: make("many", size, HDR, none, SAMPLES), deep: make("depth", size, DEPTH, none, SAMPLES), read: [group(&self.one, &[&one]), group(&self.one, &[&small[0]]), group(&self.one, &[&small[1]])], film: group(&self.two, &[&one, &small[0]]), one, small }
+    }
+    pub fn measure(&self, e: &mut wgpu::CommandEncoder, k: &Kit, t: &Target) {
+        for (p, from, to) in [(&self.small, 0, 0), (&self.across, 1, 1), (&self.fit, 2, 0), (&self.across, 1, 1), (&self.down, 2, 0)] {
+            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("tone"), color_attachments: &[Some(whole(&t.small[to]))], ..Default::default() });
+            r.set_bind_group(0, &k.common, &[]);
+            r.set_bind_group(1, &t.read[from], &[]);
+            r.set_pipeline(p);
+            r.draw(0..3, 0..1);
+        }
+    }
+    pub fn develop(&self, r: &mut wgpu::RenderPass, k: &Kit, t: &Target) {
+        r.set_bind_group(0, &k.common, &[]);
+        r.set_bind_group(1, &t.film, &[]);
+        r.set_pipeline(&self.film);
+        r.draw(0..3, 0..1);
+    }
+}
+/// a picture that is drawn all over
+pub fn whole(view: &TextureView) -> wgpu::RenderPassColorAttachment<'_> { wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } } }

@@ -2832,6 +2832,7 @@ dependencies = [
 name = "piedmont-render"
 version = "0.0.0"
 dependencies = [
+ "naga",
  "wgpu",
 ]
 
