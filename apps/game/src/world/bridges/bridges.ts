@@ -377,12 +377,12 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
       mine.add(key)
     }
   }
-  /** a road was bent since its bridges were built */
-  function forgetRoad(who: number): void {
+  /** a road was bent since its bridges were built, between these metres */
+  function forgetRoad(who: number, from = -Infinity, to = Infinity): void {
     plain(who)
     planned.delete(who)
-    for (const k of keysOf.get(who) ?? []) drop(k)
-    keysOf.delete(who)
+    const keys = keysOf.get(who)
+    for (const k of [...(keys ?? [])]) { const q = live.get(k); if (!q || (q.s[1] >= from && q.s[0] <= to)) { drop(k); keys!.delete(k) } }
   }
 
   // --- the bridges that are nobody's road: footways, drives, railways ------------------------------------------------

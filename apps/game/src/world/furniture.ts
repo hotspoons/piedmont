@@ -743,6 +743,36 @@ export interface BarrierResult {
   counts: Record<string, { runs: number; metres: number; posts: number }>
 }
 
+/** how far either way a kind of barrier levels out the ground it stands on, metres */
+const LEVELS_OUT: Record<string, number> = { wall: 22, retaining_wall: 14, fence: 5, guard_rail: 5 }
+/**
+ * THE LINE A BARRIER IS BUILT TO. The way has a point every two metres and each stood at the measured ground
+ * under it, so the top of a noise wall went up and down with every hummock. Whoever builds one sets it out to a
+ * line: the ground, levelled over some metres. It leaves the ground by no more than `most`.
+ */
+export function builtLine(pts: readonly { x: number; z: number; y: number }[], reach: number, most: number): number[] {
+  const at = [0]
+  for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
+  const once = (ys: readonly number[]): number[] => {
+    let lo = 0
+    return ys.map((_, i) => {
+      // no further on the one side than there is on the other: the ends stay where they are
+      const r = Math.min(reach, at[i], at[at.length - 1] - at[i])
+      while (at[lo] < at[i] - reach) lo++
+      let w = 0, sum = 0
+      for (let k = lo; k < ys.length && at[k] <= at[i] + r + 1e-6; k++) {
+        if (at[k] < at[i] - r - 1e-6) continue
+        const f = 1 - Math.abs(at[k] - at[i]) / (r + 1)
+        w += f
+        sum += f * ys[k]
+      }
+      return sum / w
+    })
+  }
+  const line = once(once(pts.map((p) => p.y)))
+  return line.map((y, i) => Math.min(pts[i].y + most, Math.max(pts[i].y - most, y)))
+}
+
 /**
  * Build every barrier on the site.
  *
@@ -759,6 +789,8 @@ export function buildBarriers(
    * street is a mapper's shortcut, or a gate left out: four posts stood across Pennsylvania Avenue.
    */
   onRoad: (x: number, z: number, y: number) => boolean = () => false,
+  /** does it run along the deck of a bridge here? The bridge has its own (world/bridges/) */
+  onDeck: (x: number, z: number, dx: number, dz: number) => boolean = () => false,
 ): BarrierResult {
   const group = new THREE.Group()
   group.name = 'barriers'
@@ -784,13 +816,16 @@ export function buildBarriers(
     })
     if (pts.length < 2) continue
     // a guard rail is a road's own, and stands at its edge or on its deck
-    const gap = pts.map((p) => run.kind !== 'guard_rail' && onRoad(p.x, p.z, p.y))
+    const gap = pts.map((p, i) => (run.kind !== 'guard_rail' && onRoad(p.x, p.z, p.y)) || onDeck(p.x, p.z, pts[Math.min(pts.length - 1, i + 1)].x - pts[Math.max(0, i - 1)].x, pts[Math.min(pts.length - 1, i + 1)].z - pts[Math.max(0, i - 1)].z))
 
     // height: OSM's where it had one, scaled by the knob. A guard rail keeps its beam profile and
     // only its posts grow; a wall or a hedge scales bodily.
     const hScale = (run.height_m || 1) * T.BARRIER_HEIGHT_SCALE
     const bodily = run.kind === 'wall' || run.kind === 'hedge' || run.kind === 'retaining_wall'
     const prof = spec.profile.map((q) => ({ out: bodily ? q.out * hScale : q.out, y: bodily ? q.y * hScale : q.y * T.BARRIER_HEIGHT_SCALE }))
+
+    const foot = pts.map((p) => p.y), reach = LEVELS_OUT[run.kind]
+    if (reach) builtLine(pts, reach, bodily ? 0.45 * hScale : 0.2).forEach((y, i) => { pts[i].y = y })
 
     let ring: number[][] = []
     for (let i = 0; i < pts.length; i++) {
@@ -801,7 +836,8 @@ export function buildBarriers(
       const l = Math.hypot(dx, dz) || 1
       const px = -dz / l
       const pz = dx / l
-      const here = prof.map((q) => [pts[i].x + px * q.out, pts[i].y + q.y, pts[i].z + pz * q.out, px, pz, c.r, c.g, c.b])
+      // a wall goes down to the ground, and a little into it
+      const here = prof.map((q) => [pts[i].x + px * q.out, bodily && q.y === 0 ? Math.min(pts[i].y, foot[i]) - 0.15 : pts[i].y + q.y, pts[i].z + pz * q.out, px, pz, c.r, c.g, c.b])
       if (i > 0 && !gap[i] && !gap[i - 1]) {
         b.chunks.strip(ring, here)
         st.metres += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)

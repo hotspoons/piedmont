@@ -365,7 +365,7 @@ export class ModePlayer {
     if (close !== this.close) { this.close = close; this.figure?.inside(close) }
     const w = this.h.ground()?.waterAt(EYE.x, EYE.z)
     if (w && EYE.y < w.y + 0.35 && s.at.y > w.y - 2.5) EYE.y = w.y + 0.35
-    const g = this.h.ground()?.groundAt(EYE.x, EYE.z)
+    const g = this.h.ground()?.groundAt(EYE.x, EYE.z, EYE.y)
     if (g !== null && g !== undefined && EYE.y < g + 0.3 && s.at.y > g - 1) EYE.y = g + 0.3
     camera.position.copy(EYE)
     camera.up.copy(UP)

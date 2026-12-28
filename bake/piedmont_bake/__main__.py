@@ -787,6 +787,26 @@ def cmd_refresh(a: argparse.Namespace) -> None:
         raise SystemExit("could not get " + ", ".join(missed))
 
 
+def cmd_levels(a: argparse.Namespace) -> None:
+    """What is wrong with the levels of maps already baked: crossings, grades, joints, railings, tunnels. Changes nothing."""
+    from . import levels
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    rows = {}
+    for d in maps:
+        rows[d.name] = levels.audit(d, Path(a.out) if a.out else None)
+        if len(maps) == 1:
+            for kind, found in rows[d.name]["found"].items():
+                for q in found[: a.show]:
+                    print(f"  {kind:9} {q['size']:7.2f}  at {q['at'][0]:.0f}, {q['at'][1]:.0f}  {' x '.join(q['of'])}")
+        else:
+            print(f"  {d.name}", flush=True)
+    print(levels.table(rows), flush=True)
+
+
 def cmd_bridges(a: argparse.Namespace) -> None:
     """What every bridge stands over, for maps already baked: writes web/bridges.json (or --out DIR/<slug>/) and nothing else."""
     from . import bridgedoc
@@ -878,6 +898,11 @@ def main() -> None:
     bg.add_argument("slug", nargs="?", default="all")
     bg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
     bg.set_defaults(fn=cmd_bridges)
+    lv = sub.add_parser("levels", help="list what is wrong with the levels of a baked map: crossings without room, wrong order, steep grades, steps at joints, railings between decks, buried roads, tunnels; reads only")
+    lv.add_argument("slug", nargs="?", default="all")
+    lv.add_argument("--out", help="write everything found to DIR/<slug>.json")
+    lv.add_argument("--show", type=int, default=8, help="how many of each kind to print for one map")
+    lv.set_defaults(fn=cmd_levels)
     pub = sub.add_parser("publish", help="sync data/sites to an S3-compatible bucket (R2); env PIEDMONT_S3_* / AWS_*")
     pub.add_argument("slug", nargs="?", default="all")
     pub.add_argument("--prefix", default=os.environ.get("PIEDMONT_S3_PREFIX", "piedmont"))
