@@ -43,6 +43,47 @@
 
     "movement": { "type": "movement", "group": "movement", "required": true, "says": "The movement model, by name, and its numbers. Every model has defaults for all of them." },
 
+    "rig": {
+      "type": "object", "group": "movement", "says": "Where the wheels are and what holds them: for a model whose wheels move on springs. *Make it a vehicle* in the editor writes this. Places are metres forward, up and right from the middle on the ground, as it stands at rest.",
+      "fields": {
+        "layout": { "type": "choice", "options": ["car", "truck", "atv", "trike", "motorcycle", "bicycle"], "says": "What sort of vehicle it was taken for." },
+        "ackermann": { "type": "number", "min": 0, "max": 1, "says": "How much further the inner front wheel turns than the outer: 1 is what a slow bend needs, 0 turns both alike. Left out: 0.6." },
+        "bars": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 64, "says": "Nodes that turn with the steering and are no wheel: handlebars, a fork." },
+        "axles": {
+          "type": "list", "min": 1, "max": 10, "required": true, "says": "The axles, from the front.",
+          "of": { "type": "object", "fields": {
+            "steer": { "type": "number", "min": -1, "max": 1, "default": 0, "says": "Its share of the steering: 1 turns as far as the steering goes, 0 not at all, less than 0 the other way." },
+            "hang": { "type": "choice", "options": ["arms", "beam", "fork", "swingarm", "fixed"], "default": "arms", "says": "What holds the wheels: two arms each, one stiff axle, a fork, a swinging arm, or nothing that gives." },
+            "bump": { "type": "number", "unit": "m", "min": 0, "max": 1, "default": 0.08, "says": "How far a wheel can go up from where it stands. How far it hangs down follows from the springs (suspensionStiffness)." },
+            "camber_deg": { "type": "number", "unit": "°", "min": -20, "max": 20, "default": 0, "says": "How the wheels lean at rest. Less than 0: the tops nearer together." },
+            "caster_deg": { "type": "number", "unit": "°", "min": -20, "max": 50, "default": 0, "says": "How far the line it steers about leans back. On a fork this is its rake." },
+            "toe_deg": { "type": "number", "unit": "°", "min": -10, "max": 10, "default": 0, "says": "How far the wheels point towards each other in front." },
+            "upper": { "type": "object", "says": "The upper arm, for `arms`. Without it, one that fits the wheel. Each end is two numbers: out from the middle, and up from the ground.", "fields": {
+              "in": { "type": "vector", "length": 2, "unit": "m", "required": true, "says": "Where it is held on the body." },
+              "out": { "type": "vector", "length": 2, "unit": "m", "required": true, "says": "Where it holds the wheel." }
+            } },
+            "lower": { "type": "object", "says": "The lower arm. Longer than the upper one makes the wheel lean in as it goes up.", "fields": {
+              "in": { "type": "vector", "length": 2, "unit": "m", "required": true, "says": "Where it is held on the body." },
+              "out": { "type": "vector", "length": 2, "unit": "m", "required": true, "says": "Where it holds the wheel." }
+            } },
+            "pivot": { "type": "vector", "length": 2, "unit": "m", "says": "What a swinging arm turns about: forward and up." },
+            "wheels": {
+              "type": "list", "min": 1, "max": 2, "required": true, "says": "Its wheels. Tyres side by side count as one.",
+              "of": { "type": "object", "fields": {
+                "at": { "type": "vector", "length": 3, "unit": "m", "required": true, "says": "The middle of the wheel." },
+                "radius": { "type": "number", "unit": "m", "min": 0.02, "max": 3, "required": true, "says": "Half its height." },
+                "width": { "type": "number", "unit": "m", "min": 0.005, "max": 3, "required": true, "says": "Side to side." },
+                "axis": { "type": "vector", "length": 3, "says": "Its axle in the file, where that is not straight across: a wheel drawn steered or leaning. It is put straight." },
+                "nodes": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 400, "says": "The nodes of the model that turn with it: by name, or `#12` for the node of that number, or `#12:3` for its fourth copy." },
+                "still": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 400, "says": "Nodes that go up and down and steer with it but do not turn: a brake caliper." },
+                "cut": { "type": "choice", "options": ["parts", "faces"], "says": "Cut it out of a mesh that holds more than this wheel: by the loose parts that lie in its place, or by every triangle that does, for a model that is one skin." }
+              } }
+            }
+          } }
+        }
+      }
+    },
+
     "model": {
       "type": "object", "group": "seen", "says": "What is drawn. Give one of `figure`, `loft`, `parts` or `gltf`. With none, a plain body with wheels is made from the size.",
       "oneOf": ["figure", "loft", "parts", "gltf"],
@@ -52,6 +93,10 @@
         "parts": { "type": "parts", "max": 400, "says": "A model made of simple shapes, written here. See Drawing one from shapes." },
         "gltf": { "type": "text", "max": 6000000, "example": "asset:my-buggy", "says": "A glTF model: `asset:<id>` for one in the asset library, or the .glb file itself as a `data:` address, which the editor writes when you drop a file in. Never a web address." },
         "turn": { "type": "number", "unit": "°", "min": -360, "max": 360, "says": "Turns a glTF model about its upright axis, for one whose nose does not point along +x." },
+        "up": { "type": "choice", "options": ["y", "z", "-z", "x", "-x", "-y"], "says": "Which way of the model's own is up, for one that lies on its side in the file. Left out: y, as glTF has it." },
+        "scale": { "type": "number", "min": 0.000001, "max": 1000000, "says": "Metres to one unit of the model. Left out, the model is fitted to the length of the vehicle." },
+        "middle": { "type": "vector", "length": 3, "unit": "m", "says": "With `scale`: the place in the model, stood up, turned and scaled, that is the middle of the vehicle on the ground. Left out: the middle of its box, on its lowest point." },
+        "leave_out": { "type": "list", "of": { "type": "text", "max": 80 }, "max": 400, "says": "Nodes that are not drawn: a floor it was shown on, coarser copies." },
         "nodes": {
           "type": "object", "says": "Which nodes of a glTF model are what. Left out, they are found by their usual names. What is not there is told to you and stands still; the vehicle drives all the same.",
           "fields": {
