@@ -41,6 +41,27 @@ vector tiles. Everything new targets the pyramid; the flat paths stay for older 
 - **Budgets:** decoded bytes resident and fetches in flight are capped; the farthest tiles are
   evicted first.
 
+## The ground past the map's edge
+
+`bake/piedmont_bake/outer.py` (what: `outerplan.py`) carries the same quadtree on past the edge, coarser with distance, out to
+the horizon an airliner sees: z13 for 12 km, z12 to 40, z11 to 70, z10 to 120, z9 to 200, z8 to 300, z7 and the z6 roots to 400 km.
+Elevation and pictures only: no OSM, so no roads, buildings, trees or physics come from it, and none are asked for.
+
+- **Files:** `web/outer/<z>/<x>_<y>.pack` and `.ktx2`, and `web/outer/index.json`, which has the shape of `layers.pyramid`. The
+  manifest carries only `layers.outer`: `{file, zmin, zmax, reach_m, tiles, bytes, sources}`. `web/pyr/` is not touched, so taking
+  the outer world out is dropping that one entry (`piedmont_bake outer <slug> --remove`).
+- **A tile** is a `pack-1` as above, with `dem.png` of 112 x 112 (the drawn grid has 14,000 corners at most) and a 512 x 512 picture.
+  The outermost samples are the height **on** the tile's edge, so two tiles of a level have the same numbers there.
+- **`edge` tiles** are the map's own tiles whose data ran out part of the way: the map's part as it was, the rest completed. They
+  stand in for the map's tile of that name; canopy and bare earth come along.
+- **Open water** is painted one blue, sRGB (20, 42, 56), and the ground shader knows it by that hue (`SEA_PARS` in
+  `world/outerground.ts`): no season, no snow, and it shines a little. Nothing else says a pixel is sea.
+- **In the game** `joinIndex` puts both indexes together for one `PyramidStream`; the roots are always held. Tiles coarser than the
+  map's coarsest leave its rectangle out, where the overview is better, and `heightAt` does the same. A map that is a single raster
+  gets a stream of the outer tiles alone. Where there is an outer world the horizon sheet is not loaded.
+- **Colour:** the satellite composite is brought to NAIP's middle and spread over the map and the ring round it, what is left
+  between them fades out over 9 km, and the pyramid's own grading goes on top, about one grey for all tiles.
+
 ## The graded ground
 
 The road is not draped on the DEM; the DEM is graded to the road. On a graded bake

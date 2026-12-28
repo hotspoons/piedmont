@@ -98,7 +98,12 @@ the whole page, and come back: the bake runs on the server, and the card shows t
 **Watch the log** and **Stop**. If the last one failed, the card says so and **See why** opens its log.
 **Recent runs** at the bottom of the panel lists past ones. When a bake is done, **Drive it** opens the
 game and **Edit what is in it** opens the Place screen. **Update climate and sky** measures the seasons
-and the night sky again without a bake.
+and the night sky again without a bake. **Update far ground** makes the terrain and satellite pictures past
+the edge again, also without a bake.
+
+**Far ground**, under **Details**, is how far coarse terrain goes on past the edge of the area: what you see
+from an aircraft. It has no roads or buildings. *To the horizon* takes about 110 MB; choose less, or *None*, to
+save space.
 
 **How long:** from a few minutes for a world a kilometre or two across, to hours for a metropolitan
 area. Everything downloaded is cached on the volume, so a second bake is much faster.
@@ -184,7 +189,8 @@ curl -H "$AUTH" 'localhost:8780/api/runs/<run-id>/log?offset=0'
 ```
 
 The bake request also takes `"sharded": true|false` to force or skip sharding, and
-`"refreshOsm": true`.
+`"refreshOsm": true`. `"outerKm"` is how far the ground goes on past the edge (0 to 400, normally 400), and
+`"only": "outer"` makes just that far ground for a world that is already baked.
 
 Next: [play it](playing.md), or [dress it and make a level](editor.md).
 

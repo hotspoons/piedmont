@@ -29,8 +29,7 @@ import { readPack } from './pack'
 import * as THREE from 'three'
 import type { Anchor } from '@apex/engine/geo/wgs84'
 import { RasterFrame } from '@apex/engine/geo/raster'
-import { latticeFor } from '@apex/engine/geo/pyramid'
-import type { GridArrays } from './gridarrays'
+import { tileLattice, type GridArrays } from './gridarrays'
 import { DATA_BASE, decodeHeights, decodeScalar, type Layer, type PyrEntry, type PyrIndex, type TileIndex, bilinear } from '../world/site'
 import { tileStem } from '../world/outerground'
 import { relief, reliefHeights } from '../visuals/relief'
@@ -693,7 +692,7 @@ function pyrTileFrom(
   wireBytes: number,
   decoded: DecodedRasters,
 ): PyrTile {
-  const geo = latticeFor(e.z, e.x, e.y)
+  const geo = tileLattice(e.z, e.x, e.y)
   const demLayer: Layer = {
     file: `${e.z}/${e.x}_${e.y}.dem.png`,
     res: 0,
@@ -765,7 +764,7 @@ export async function loadPyrTile(
   const chmBytes = files.get('chm.png')
   // a graded tile carries the earth beside the graded dem; an older pack simply has no bare.png
   const bareBytes = e.bare ? files.get('bare.png') : undefined
-  const geo = latticeFor(e.z, e.x, e.y)
+  const geo = tileLattice(e.z, e.x, e.y)
   const demLayer: Layer = {
     file: `${e.z}/${e.x}_${e.y}.dem.png`,
     res: 0,
