@@ -32,7 +32,7 @@
   "apps/game/src/editor/store/schema.ts": "500020e32f5a3c60",
   "apps/game/src/game/vehicles/rig/arms.ts": "9f15aa586775528d",
   "apps/game/src/game/vehicle/enginerecipe.ts": "c4dbac6b12789edd",
-  "apps/game/src/game/audio/soundbank.ts": "aca4ed7b791ad8c3",
+  "apps/game/src/game/audio/soundbank.ts": "5385b1233b0c6379",
   "apps/game/src/game/vehicles/types.ts": "ffb655739fe6c07f",
   "apps/game/src/game/vehicles/def.ts": "34601f112a770632",
   "apps/game/src/game/vehicles/hooks.ts": "b732d9a1f04093ac",
