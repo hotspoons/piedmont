@@ -345,6 +345,14 @@ def naip_mosaic(site: Site, work: Path, cache: Path, name: str, res: float, out_
     return path
 
 
+def whole(path: Path) -> bool:
+    """Is there a raster here, and everything it is made of? A big map's is an index of shards, which may be cleared away."""
+    if not path.exists():
+        return False
+    with rasterio.open(path) as d:
+        return all(Path(f).exists() for f in d.files)
+
+
 def sample(path: Path, bounds, n: int):
     """A mosaic's three bands on n x n cells over lon/lat `bounds`, float32, and where it has anything."""
     a = np.zeros((3, n, n), np.uint8)
@@ -422,7 +430,7 @@ class Bake:
         comp, photo = np.zeros((3, ny * m, nx * m), np.float32), np.zeros((3, ny * m, nx * m), np.float32)
         land, inside = np.zeros((ny * m, nx * m), bool), np.zeros((ny * m, nx * m), bool)
         # the map's own picture where there is one: it is what the edge has to agree with
-        own = next((p for p in (site.dir / "naip_1m.tif", site.dir / "naip.tif") if p.exists()), None)
+        own = next((p for p in (site.dir / "naip_1m.tif", site.dir / "naip.tif") if whole(p)), None)
         for bx in range(min(bxs), max(bxs) + 1):
             for by in range(min(bys), max(bys) + 1):
                 b = block_bounds(z, bx, by)

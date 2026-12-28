@@ -4561,6 +4561,7 @@ function setDrive(on: boolean) {
   // an empty car comes to rest and is then a parked one: it must not roll off, nor drop through
   // the world when the ground under it is put away
   if (drive.car instanceof RapierCar) drive.car.park(false)
+  if (!on) carMove?.({ phase: carRolled, steer: 0, effort: 0, rider: false }, 0)
   coasting = on ? 0 : 6
   drive.on = on
   // the chase camera may have rolled with the car; everything else expects the horizon
@@ -6491,7 +6492,7 @@ function frame() {
     // fixed-step sim at 120 Hz like stuntin, so speed does not depend on the frame rate
     if (!paused) carHooks(car, dt)
     if (!paused) for (let acc = dt; acc > 0; acc -= 1 / 120) car.tick(Math.min(acc, 1 / 120), drive.input)
-    if (!paused) { carRidden?.after(dt); carRolled += car.speed * dt; carMove?.({ phase: carRolled, steer: drive.input.steer * 0.45, effort: drive.input.throttle }, dt) }
+    if (!paused) { carRidden?.after(dt); carRolled += car.speed * dt; carMove?.({ phase: carRolled, steer: drive.input.steer * 0.45, effort: drive.input.throttle, wheels: car instanceof RapierCar ? car.wheels : null, rider: !drive.cockpit }, dt) }
     /*
      * ON A STUNT FIXTURE, THE TRACK DECIDES WHICH WAY IS DOWN.
      *

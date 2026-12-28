@@ -226,6 +226,8 @@ export interface AssetExtension {
   tabs?: Tab[]
   /** called at the end of `renderDetail`, with the item and the pane it is rendering into */
   detail?: (item: AssetItem, host: HTMLElement, ctx: AssetDetailCtx) => void
+  /** a model has just been imported into this item, and can be loaded */
+  imported?: (item: AssetItem, open: (tab: string) => void) => void
 }
 
 export interface AssetDetailCtx {
@@ -249,6 +251,8 @@ export interface AssetDetailCtx {
    * `vehicle` replaces the one on disk rather than merging into it.
    */
   edit: (patch: Partial<AssetItem>) => void
+  /** go to a tab of this library */
+  open: (tab: string) => void
   /** what the class defaults to, so an extension need not reimplement the vocabulary */
   kind: string
 }
@@ -1109,6 +1113,7 @@ export class AssetCatalog {
       ext.detail?.(it, this.detailHost, {
         mesh3d: this.mesh3d,
         kind: it.kind || 'prop',
+        open: (tab) => this.tabs.show(tab),
         edit: (patch) => {
           Object.assign(this.draft, patch)
           this.showSaveBar()
@@ -2083,6 +2088,8 @@ export class AssetCatalog {
           : `${id}: ${file.name} stored as ${r.stored} — it needs converting to .glb before a level can place it`,
         r.loadable ? 'ok' : 'warn', 8000)
         await this.refresh()
+        const now = this.items.find((x) => x.id === id)
+        if (r.loadable && now) for (const ext of this.o.extensions ?? []) ext.imported?.(now, (tab) => this.tabs.show(tab))
       } catch (e) {
         toast(`import: ${(e as Error).message}`, 'danger', 8000)
       }

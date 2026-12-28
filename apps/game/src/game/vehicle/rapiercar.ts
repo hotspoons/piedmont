@@ -30,6 +30,8 @@ import type { Vehicle } from '@apex/engine/physics/vehicle'
 import type { DriveProfile } from '@apex/engine/physics/profiles'
 import { Car, type CarEvent, type CarInput, type DrivableCar, type Surface } from './car'
 import * as T from '../../tuning'
+import type { WheelsNow } from '../vehicles/rigdraw'
+import { rigOf } from './rigphysics'
 
 const q = { x: 0, y: 0, z: 0, w: 1 }
 const v3 = { x: 0, y: 0, z: 0 }
@@ -129,6 +131,9 @@ export class RapierCar implements DrivableCar {
     this.vehicle.collider.setCollisionGroups(g)
     this.vehicle.collider.setSolverGroups(g)
   }
+
+  /** how its springs stand, for a car on wheels of its own; null for the others */
+  get wheels(): WheelsNow | null { return rigOf(this.vehicle) }
 
   get profile(): DriveProfile {
     return this.vehicle.profile

@@ -41,6 +41,7 @@ import { Driver as DriverC, makeDriver, rng, SpeedLimit } from './traffic'
 import { type Car, Drivers, type Walker } from './drivers'
 import { lanesEach, limitFor, type NetJunction, Network } from './network'
 import { driveStreetCar, isStreetCar, streetCar } from './streetcar'
+import { rollOn, rollsOf } from '../vehicles/rigdraw'
 import { lanesPerDirection, planTraffic, type RoadChain, type TrafficSlot } from './trafficplan'
 import { TRAFFIC_LEVELS, Zones, type Zone, type ZoneDoc } from '../world/zones'
 import { loadZones } from '../../editor/store/zonestore'
@@ -89,6 +90,8 @@ const UP = new THREE.Vector3(), EULER = new THREE.Euler()
 const headingOf = (o: THREE.Object3D): number => EULER.setFromQuaternion(o.quaternion, 'YZX').y
 
 interface Shown {
+  /** the wheels that turn, of a body that has them on joints */
+  rolls: THREE.Object3D[]
   e: number
   mesh: THREE.Object3D
   /** what the mesh is a copy of, and the build it is */
@@ -626,7 +629,7 @@ export class TrafficLayer {
     this.group.add(mesh)
     const half = { x: (m.doc.spec.length ?? 4.4) / 2, y: (m.doc.spec.height ?? 1.4) / 2, z: (m.doc.spec.width ?? 1.8) / 2 }
     const body = this.physics ? this.physics.spawnKinematic(half) : null
-    const shown: Shown = { e, mesh, model: m.object, doc: m.doc, body, car, massKg: m.doc.spec.mass ?? 1500, wrecked: false, hidden: false, chain: slot?.chain ?? 0, limit: 13.4, obey, lamps: trafficLamps(mesh, m.doc), swerve: 0, swerveV: 0, heat: 0, heatAt: 0, sounds: m.doc.sounds }
+    const shown: Shown = { e, mesh, model: m.object, doc: m.doc, body, car, massKg: m.doc.spec.mass ?? 1500, wrecked: false, hidden: false, chain: slot?.chain ?? 0, limit: 13.4, obey, lamps: trafficLamps(mesh, m.doc), swerve: 0, swerveV: 0, heat: 0, heatAt: 0, sounds: m.doc.sounds, rolls: rollsOf(mesh) }
     if (body) this.byCollider.set(body.colliderHandle, shown)
     if (!slot && !this.putBack(shown)) shown.hidden = true
     shown.limit = SpeedLimit.v[e] = this.roads[car.road]?.limit_ms ?? 13.4
@@ -1487,6 +1490,7 @@ export class TrafficLayer {
       s.mesh.rotation.set(0, yaw, tip, 'YZX')
       if (ranking) this.inView.push({ s, d2: dist2 })
       if (isStreetCar(s.mesh)) driveStreetCar(s.mesh, { dist2, speed: Vehicle.speed[e], dt: this.frameDt, braking: s.car.braking, signal: s.car.signal, hazards: !!s.hazards, night: this.night, time, loose: false })
+      else if (s.rolls.length && dist2 < 150 * 150) rollOn(s.rolls, Vehicle.speed[e] * this.frameDt)
       // bulbs on anything close enough to read; the spots are spent afterwards, nearest first
       const showLamps = this.night > 0.08 && dist2 < 80 * 80
       s.lamps.visible = showLamps

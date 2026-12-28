@@ -2407,7 +2407,8 @@ if (uLodOn > 0.5) {
   // the physics ground: the same field, but at a grade-separated crossing it follows the LOWER
   // carriageway (the one graded to the earth) rather than the nearest — the upper one is carried by
   // its own deck collider. Only the physics asks this; the drawn strip must follow the road it draws.
-  let physGroundAtOut: (x: number, z: number) => number | null = () => null
+  // (a map baked without a road's profile grades nothing: the bare terrain, or a car falls for ever)
+  let physGroundAtOut: (x: number, z: number) => number | null = (x, z) => heightAt(x, -z)
   let levelsProbeOut: Site['levelsProbe'] = () => []
   let edgeLevelsOut: (x: number, z: number) => { who: number; y: number; d: number }[] = () => []
   let carriesOnSet: (f: (a: number, b: number) => boolean) => void = () => {}
