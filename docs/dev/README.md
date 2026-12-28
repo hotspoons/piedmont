@@ -15,6 +15,7 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [flora.md](flora.md) | canopy height, LANDFIRE and FIA species, ground cover; near trees, impostors, grass |
 | [roads.md](roads.md) | the road network from OSM, junction control and signals, lanes, furniture, sign conventions |
 | [roadgraph.md](roadgraph.md) | the file with every road of a map as one graph, for finding a way: its format, for the web game and the Rust engine |
+| [joining-maps.md](joining-maps.md) | notes: what it would take to run two maps that touch as one world |
 | [physics.md](physics.md) | Rapier in the shared engine, the five handling profiles, how the game binds it to a world |
 | [modes.md](modes.md) | the ways of getting about: the table, the motion models, adding one, getting in and out, the programs' API |
 | [vehicles.md](vehicles.md) | what a vehicle definition goes through: the format's one table, the registry, bodies, hooks |

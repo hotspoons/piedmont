@@ -133,7 +133,10 @@ Everything inside I-495 (34.6 × 26.8 km, 21,391 roads, 455,940 buildings, 975 k
 | 20 shards | 2 h 29 min | 5 to 40 min each, 15 to 51 GB of memory at most |
 | finalize | 2 h 17 min | in one process but for tiles, photographs and pyramid |
 
-The finished `web/` is 3.1 GB. Three steps of that finalize looked at the whole world for each thing in it, and have
+Crofton, Odenton, Gambrills and Bowie as one map (16.6 × 28.0 km, 5,766 roads, 77,191 buildings) took 42 minutes for its
+12 blocks, two at a time and with part of the point cloud already in the cache, and 30 minutes for finalize (2026-12-28).
+
+The finished `web/` of the Beltway is 3.1 GB. Three steps of that finalize looked at the whole world for each thing in it, and have
 been changed since. The same steps on the same data, run by themselves:
 
 | Step | Then | Now | |
