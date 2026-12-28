@@ -45,6 +45,8 @@ export interface Bed {
   slope: Float32Array
   /** 1 where the channel is under a fill */
   under: Uint8Array
+  /** x0, z0, x1, z1 of its waterlines */
+  box: [number, number, number, number]
 }
 
 export interface Near {
@@ -75,19 +77,22 @@ export function bedOf(l: WaterLine): Bed | null {
   const n = l.pts.length
   if (l.culvert || n < 2 || !l.banks || l.banks.length !== n * 8) return null
   const at = new Float64Array(n * 4), banks = new Float32Array(n * 8), rough = new Uint8Array(n), slope = new Float32Array(n), under = new Uint8Array(n)
+  const box: Bed['box'] = [Infinity, Infinity, -Infinity, -Infinity]
   for (let i = 0; i < n; i++) {
     const p = l.pts[i]
     at[i * 4] = p[0]
     at[i * 4 + 1] = -p[1]
     at[i * 4 + 2] = p[2]
     at[i * 4 + 3] = Math.max(0.3, (p[3] ?? l.width_m) / 2)
+    const half = at[i * 4 + 3]
+    box[0] = Math.min(box[0], p[0] - half); box[1] = Math.min(box[1], -p[1] - half); box[2] = Math.max(box[2], p[0] + half); box[3] = Math.max(box[3], -p[1] + half)
     rough[i] = (l.rough?.charCodeAt(i) ?? 48) - 48
     const a = l.pts[Math.max(0, i - 2)], b = l.pts[Math.min(n - 1, i + 2)]
     slope[i] = Math.max(0, a[2] - b[2]) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1)
   }
   for (let i = 0; i < n * 8; i++) banks[i] = Math.max(DRY, l.banks[i] / 10)
   for (const [a, b] of l.under ?? []) for (let i = a; i <= b && i < n; i++) under[i] = 1
-  return { id: l.id, bed: Math.max(0, BEDS.indexOf(l.bed as BedKind)), rock: l.rock ?? null, n, at, banks, rough, slope, under }
+  return { id: l.id, bed: Math.max(0, BEDS.indexOf(l.bed as BedKind)), rock: l.rock ?? null, n, at, banks, rough, slope, under, box }
 }
 
 export class StreamBeds {

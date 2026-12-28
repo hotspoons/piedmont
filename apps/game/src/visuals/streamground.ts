@@ -10,7 +10,7 @@ import { rockPlaces, type RockPlace } from '../world/streamrocks'
 /** a terrain tile of the finest level, as PyramidStream holds it */
 export interface Leaf { key: string; mesh: THREE.Mesh; geo: THREE.BufferGeometry; lattice: Lattice; wall: RimWall }
 
-interface Block { mesh: THREE.Mesh; fine: number; sum: number; cells: number[]; rocks: RockPlace[]; x: number; z: number }
+interface Block { mesh: THREE.Mesh; fine: number; sum: number; cells: number[]; rocks: RockPlace[] }
 interface Tile { leaf: Leaf; marks: Marks; version: number; blocks: Map<string, Block>; whole: Uint32Array }
 
 export interface StreamGroundOpts {
@@ -25,6 +25,8 @@ export interface StreamGroundOpts {
   /** rocks per block near the eye, as a share of what the stream has */
   rocky: () => number
   onRocks: (places: RockPlace[]) => void
+  /** the drawn ground changed in this box, world x0, z0, x1, z1 */
+  onGround: (x0: number, z0: number, x1: number, z1: number) => void
   /** ms a frame */
   budget: () => number
 }
@@ -33,7 +35,11 @@ export class StreamGround {
   private readonly o: StreamGroundOpts
   private readonly tiles = new Map<string, Tile>()
   /** what it has cost, for a probe */
-  readonly stats = { built: 0, ms: 0, worst: 0, tris: 0, verts: 0, bytes: 0, blocks: 0 }
+  readonly stats = { built: 0, ms: 0, worst: 0, marks: 0, tris: 0, verts: 0, bytes: 0, blocks: 0 }
+
+  private settled = false
+  private lastX = Infinity
+  private lastZ = Infinity
 
   constructor(o: StreamGroundOpts) { this.o = o }
 
@@ -58,11 +64,15 @@ export class StreamGround {
       // one tile's streams are looked up a frame
       if (marked) continue
       marked = true
-      const marks = markTile(leaf.lattice, this.o.beds)
+      const m0 = performance.now(), marks = markTile(leaf.lattice, this.o.beds)
+      this.stats.marks = Math.max(this.stats.marks, performance.now() - m0)
       if (t) { t.marks = marks; t.version = this.o.beds.version } else this.tiles.set(leaf.key, { leaf, marks, version: this.o.beds.version, blocks: new Map(), whole: (leaf.geo.getIndex()!.array as Uint32Array).slice() })
     }
     for (const [k, t] of this.tiles) if (!live.has(k)) { this.forget(t); this.tiles.delete(k); changed = true }
 
+    if (!changed && !marked && this.settled && Math.hypot(eye.x - this.lastX, eye.z - this.lastZ) < 4) return false
+    this.lastX = eye.x; this.lastZ = eye.z
+    this.settled = false
     let guard = 0
     while (guard++ < 64) {
       let best: { t: Tile; k: string; bc: number; br: number; fine: number; d: number; sum: number } | null = null
@@ -71,11 +81,11 @@ export class StreamGround {
         // a little further before it goes than when it came
         if (d > far + (had ? 60 : 0)) { if (had) { this.drop(t, k); changed = true } continue }
         const fine = d < near + (had?.fine === 8 ? 40 : 0) ? 8 : 4
-        if (had && had.fine === fine && had.sum === sumOf(t, b.bc, b.br)) continue
-        if (!best || d < best.d) best = { t, k, bc: b.bc, br: b.br, fine, d, sum: 0 }
+        if (had && had.fine === fine && had.sum === b.sum) continue
+        if (!best || d < best.d) best = { t, k, bc: b.bc, br: b.br, fine, d, sum: b.sum }
       }
-      if (!best) break
-      this.make(best.t, best.k, best.bc, best.br, best.fine)
+      if (!best) { this.settled = true; break }
+      this.make(best.t, best.k, best.bc, best.br, best.fine, best.sum)
       changed = true
       if (performance.now() - t0 > limit) break
     }
@@ -85,7 +95,7 @@ export class StreamGround {
     return changed
   }
 
-  private make(t: Tile, k: string, bc: number, br: number, fine: number): void {
+  private make(t: Tile, k: string, bc: number, br: number, fine: number, sum: number): void {
     const p = buildPatch(t.leaf.lattice, t.marks, bc, br, this.o.beds, this.o.ground, fine)
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(p.pos, 3))
@@ -102,10 +112,13 @@ export class StreamGround {
     const rocks = fine === 8 && this.o.rocky() > 0 ? rockPlaces(this.o.beds, p, this.o.ground, this.o.open, this.o.rocky()) : []
     this.drop(t, k, p.cells)
     t.leaf.mesh.add(mesh)
-    t.blocks.set(k, { mesh, fine, sum: sumOf(t, bc, br), cells: p.cells, rocks, x: 0, z: 0 })
+    t.blocks.set(k, { mesh, fine, sum, cells: p.cells, rocks })
     this.cut(t, p.cells, true)
     this.count(geo, 1)
     this.stats.built++
+    geo.computeBoundingBox()
+    const box = geo.boundingBox!
+    this.o.onGround(box.min.x, box.min.z, box.max.x, box.max.z)
   }
 
   private count(geo: THREE.BufferGeometry, by: 1 | -1): void {
@@ -164,12 +177,4 @@ export class StreamGround {
   }
 
   dispose(): void { for (const t of this.tiles.values()) this.forget(t); this.tiles.clear() }
-}
-
-/** what a block's streams were when it was made: a cell that comes later may bring another */
-function sumOf(t: Tile, bc: number, br: number): number {
-  const { cols, rows } = t.leaf.lattice
-  let s = 0
-  for (let r = br * BLOCK; r <= Math.min(rows - 1, (br + 1) * BLOCK); r++) for (let c = bc * BLOCK; c <= Math.min(cols - 1, (bc + 1) * BLOCK); c++) s += Math.min(40, t.marks.dist[r * cols + c]) * (1 + ((r * 7 + c * 3) % 5))
-  return s
 }

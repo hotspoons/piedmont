@@ -41,6 +41,9 @@ export interface Adjust {
   bridge_pier: string | null
   bridge_colour: string | null
   bridge_span_m: number
+  /** the streams through the area (world/streambed.ts): what they run over, null as it was measured, and how wide, 1 as it was measured */
+  stream_bed: string | null
+  stream_width: number
 }
 
 export interface Area {
@@ -207,6 +210,8 @@ export const NEUTRAL: Adjust = {
   bridge_pier: null,
   bridge_colour: null,
   bridge_span_m: 0,
+  stream_bed: null,
+  stream_width: 1,
 }
 
 /** The texture sets pipelines/surfaces/gen.py bakes; `null` means "whatever the classifier said". */
@@ -237,6 +242,7 @@ export const PICKERS: { key: keyof Adjust; group: AdjustGroup; label: string; op
   { key: 'surface_class', group: 'road', label: 'Road surface', options: [{ value: 'asphalt_new', label: 'New asphalt' }, { value: 'asphalt_aged', label: 'Old asphalt' }, { value: 'asphalt_patched', label: 'Patched asphalt' }, { value: 'chipseal', label: 'Chip seal' }, { value: 'concrete', label: 'Concrete' }, { value: 'shoulder_gravel', label: 'Gravel' }], note: 'For the road where it crosses this area.' },
   { key: 'markings', group: 'road', label: 'Painted lines', options: [{ value: 'none', label: 'No lines' }, { value: 'class', label: 'Centre line only' }, { value: 'full', label: 'Centre, edges and lanes' }], note: '' },
   { key: 'centre_line', group: 'road', label: 'Centre line', options: [{ value: 'dashed', label: 'Dashed: overtake either way' }, { value: 'solid', label: 'Solid: no overtaking' }, { value: 'solid_left', label: 'Solid on the left' }, { value: 'solid_right', label: 'Solid on the right' }], note: '' },
+  { key: 'stream_bed', group: 'stream', label: 'What they run over', options: [{ value: 'rocky', label: 'Rock and boulders' }, { value: 'gravel', label: 'Gravel' }, { value: 'sandy', label: 'Sand' }, { value: 'muddy', label: 'Mud' }], note: 'A stream goes by the area its middle is in, for its whole length. Shows when the map is loaded again.' },
   { key: 'bridge', group: 'bridge', label: 'Kind of bridge', options: BRIDGE_CHOICES.bridge, note: 'For every bridge whose middle is in this area. One bridge alone is set under Bridges.' },
   { key: 'bridge_rail', group: 'bridge', label: 'At its edges', options: BRIDGE_CHOICES.bridge_rail, note: '' },
   { key: 'bridge_pier', group: 'bridge', label: 'What it stands on', options: BRIDGE_CHOICES.bridge_pier, note: 'Where a road below is in the way, whatever fits stands there instead.' },
@@ -249,7 +255,7 @@ export const CROP_FIELDS: { key: keyof Adjust; label: string; step: number; note
   { key: 'row_spacing_m', label: 'Between rows (m)', step: 0.02, note: '0.76 m is a row of corn in the US.' },
 ]
 
-export type AdjustGroup = 'trees' | 'grass' | 'ground' | 'road' | 'bridge'
+export type AdjustGroup = 'trees' | 'grass' | 'ground' | 'road' | 'bridge' | 'stream'
 
 export interface SliderDef {
   key: keyof Adjust
@@ -274,6 +280,7 @@ export const SLIDERS: SliderDef[] = [
   { key: 'grass_density', group: 'grass', label: 'How thick', min: 0, max: 3, step: 0.05, unit: '×', note: 'How many blades of grass' },
   { key: 'grass_height', group: 'grass', label: 'How tall', min: 0, max: 3, step: 0.05, unit: '×', note: 'How long the blades are' },
   { key: 'ground_offset_m', group: 'ground', label: 'Raise the ground', min: -10, max: 10, step: 0.25, unit: 'm', note: 'Beside the road. It fades in from the edge, so the road itself never moves' },
+  { key: 'stream_width', group: 'stream', label: 'How wide', min: 0.3, max: 3, step: 0.1, unit: '×', note: 'Times the width that was measured, inside the area. Shows when the map is loaded again' },
   { key: 'bridge_span_m', group: 'bridge', label: 'Between piers', min: 0, max: 150, step: 1, unit: 'm', note: 'About how far apart its piers stand. 0 leaves it to the kind of bridge' },
 ]
 

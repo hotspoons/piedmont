@@ -23,8 +23,8 @@ export interface TileLattice { pos: ArrayLike<number>; uv: ArrayLike<number>; co
 export interface Marks {
   /** per corner: m to the nearest waterline */
   dist: Float32Array
-  /** the blocks with anything in them: column, row, and the middle in world x, z */
-  blocks: { bc: number; br: number; x: number; z: number }[]
+  /** the blocks with anything in them: column, row, the middle in world x, z, and a number that changes when their streams do */
+  blocks: { bc: number; br: number; x: number; z: number; sum: number }[]
 }
 
 /** Which cells of a tile the streams reach. */
@@ -32,7 +32,10 @@ export function markTile(g: TileLattice, beds: StreamBeds): Marks {
   const { pos, cols, rows } = g, dist = new Float32Array(cols * rows).fill(FAR)
   const x0 = pos[0], z0 = pos[2], e = (cols - 1) * 3, s = (rows - 1) * cols * 3
   const ux = pos[e] - x0, uz = pos[e + 2] - z0, vx = pos[s] - x0, vz = pos[s + 2] - z0, det = ux * vz - uz * vx
-  for (const b of beds.beds) for (let i = 0; i + 1 < b.n; i++) {
+  // the box the tile lies in, and what reaches into it
+  const tx = [x0, x0 + ux, x0 + vx, x0 + ux + vx], tz = [z0, z0 + uz, z0 + vz, z0 + uz + vz]
+  const west = Math.min(...tx) - TRUE_M, east = Math.max(...tx) + TRUE_M, north = Math.min(...tz) - TRUE_M, south = Math.max(...tz) + TRUE_M
+  for (const b of beds.beds) for (let i = b.box[0] > east || b.box[2] < west || b.box[1] > south || b.box[3] < north ? b.n : 0; i + 1 < b.n; i++) {
     if (b.under[i] || b.under[i + 1]) continue
     const o = i * 4, ax = b.at[o], az = b.at[o + 1], bx = b.at[o + 4], bz = b.at[o + 5]
     const c = (px: number, pz: number): [number, number] => [(((px - x0) * vz - (pz - z0) * vx) / det) * (cols - 1), (((pz - z0) * ux - (px - x0) * uz) / det) * (rows - 1)]
@@ -50,12 +53,16 @@ export function markTile(g: TileLattice, beds: StreamBeds): Marks {
   }
   const blocks: Marks['blocks'] = []
   for (let br = 0; br * BLOCK < rows - 1; br++) for (let bc = 0; bc * BLOCK < cols - 1; bc++) {
-    let any = false
+    let any = false, sum = 0
     const c1 = Math.min(cols - 1, (bc + 1) * BLOCK), r1 = Math.min(rows - 1, (br + 1) * BLOCK)
-    for (let y = br * BLOCK; y <= r1 && !any; y++) for (let x = bc * BLOCK; x <= c1 && !any; x++) any = dist[y * cols + x] < TRUE_M
+    for (let y = br * BLOCK; y <= r1; y++) for (let x = bc * BLOCK; x <= c1; x++) {
+      const d = dist[y * cols + x]
+      if (d < TRUE_M) any = true
+      sum += Math.min(40, d) * (1 + ((y * 7 + x * 3) % 5))
+    }
     if (!any) continue
     const a = (br * BLOCK * cols + bc * BLOCK) * 3, z = (r1 * cols + c1) * 3
-    blocks.push({ bc, br, x: (pos[a] + pos[z]) / 2, z: (pos[a + 2] + pos[z + 2]) / 2 })
+    blocks.push({ bc, br, x: (pos[a] + pos[z]) / 2, z: (pos[a + 2] + pos[z + 2]) / 2, sum })
   }
   return { dist, blocks }
 }

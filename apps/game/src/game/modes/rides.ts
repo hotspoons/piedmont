@@ -12,7 +12,7 @@ import { TRAFFIC_KNOCK_MS } from '../../tuning'
 import { AHEAD, HOLD, TOPPLES, attitude, blown, gapTo, lying, reaches, turnOf } from './knock'
 import type { Figure } from './figures'
 import { afloat, lieAfloat } from './boat'
-import { ease, waterOver, type Around, type ModeState } from './motion'
+import { SUNK, ease, waterOver, type Around, type ModeState } from './motion'
 import { free } from './place'
 import { modeRow, type ModeId, type ModeRow } from './registry'
 
@@ -53,26 +53,34 @@ export function nearestRide(sources: readonly RideSource[], at: Vec3, reach = RE
  * Where somebody stands who has just got out: the left side first, then the right, behind and in front.
  * The way there from the seat has to be clear (`world` must not see the vehicle itself), it has to be
  * on the level the vehicle stands on, which keeps a person on the bridge and out from under it, and
- * dry. Null when there is no such place: they stay in.
+ * dry, and on ground that can be seen: where the drawn ground stands over the walked one a person came out
+ * buried to the armpits (Rich, by the Northwest Branch, 2026-12-28). A car in a stream, or with water on every
+ * side, is got out of into the water, standing in it or swimming. Null when there is no such place: they stay in.
  */
 export function besideRoom(row: ModeRow, b: Box, world: Around, inside: (x: number, z: number) => boolean): Vec3 | null {
   const f = { x: Math.sin(b.yaw), z: -Math.cos(b.yaw) }, r = { x: Math.cos(b.yaw), z: Math.sin(b.yaw) }
   const seat = { x: b.at.x, y: b.at.y, z: b.at.z }
+  let wade: Vec3 | null = null, hidden: Vec3 | null = null, least = Infinity
   for (const gap of [0.2, 0.7, 1.6]) {
     const side = b.halfW + row.body.radius + gap, end = b.halfL + row.body.radius + gap
     for (const [along, across] of [[0.2, -side], [0.2, side], [-0.8, -side], [-0.8, side], [-end, 0], [end, 0]]) {
       const x = seat.x + f.x * along + r.x * across, z = seat.z + f.z * along + r.z * across
       const y = world.support(x, z, seat.y + 0.8)
-      if (y === null || Math.abs(y - seat.y) > 0.9) continue
-      if (waterOver(y, world.water(x, z)) > 0.2) continue
+      if (y === null) continue
+      const w = world.water(x, z), over = waterOver(y, w), wet = over > 0.2
+      // in water it is the surface that is level with the car, whatever lies under it
+      if (wet ? wade !== null || Math.abs(w!.y - seat.y) > 1.6 : Math.abs(y - seat.y) > 0.9) continue
       // under a roof that the vehicle is not under, or in the middle of a house
       if (inside(x, z) && !inside(seat.x, seat.z)) continue
       if (world.sweep({ x: seat.x, y: Math.max(y, seat.y), z: seat.z }, { x: x - seat.x, y: 0, z: z - seat.z }, row.body, row.body.step)) continue
-      if (!free(row, x, z, y, world, 0.02)) continue
-      return { x, y, z }
+      if (!free(row, x, z, wet ? Math.max(y, w!.y) : y, world, 0.02)) continue
+      if (wet) { wade = { x, y: w!.y - Math.min(over, row.body.height * SUNK), z }; continue }
+      const under = world.hides?.(x, z, y) ?? 0
+      if (under < 0.25) return { x, y, z }
+      if (under < least) { least = under; hidden = { x, y, z } }
     }
   }
-  return null
+  return wade ?? hidden
 }
 
 /** m up from the water, or down to it, that somebody steps from a boat */

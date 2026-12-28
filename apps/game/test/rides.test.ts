@@ -65,6 +65,25 @@ describe('getting out', () => {
     const w = world([{ x: [-9, -1], z: [-9, 9] }, { x: [1, 9], z: [-9, 9] }, { x: [-9, 9], z: [-9, -2.3] }, { x: [-9, 9], z: [2.3, 9] }])
     expect(besideRoom(foot, car, w, nowhere)).toBeNull()
   })
+  it('is not into ground that is drawn over the place', () => {
+    // the hillside's coarse triangle stands a metre over the left side of the car
+    const w = { ...world(), hides: (x: number) => (x < 0 ? 1.1 : 0) }
+    expect(besideRoom(foot, car, w, nowhere)!.x).toBeGreaterThan(0)
+    expect(besideRoom(foot, car, { ...world(), hides: () => 1.1 }, nowhere)).not.toBeNull()
+  })
+  it('is into the water, standing in it, for a car that stands in a stream', () => {
+    // half a metre of water over a bed at the height of its wheels
+    const w: Around = { ...world(), water: () => ({ y: 0.5, depth: 0.5 }) }
+    const p = besideRoom(foot, car, w, nowhere)!
+    expect(p.y).toBeCloseTo(0)
+    // and swimming where it is deep: the head over the surface, the feet nowhere near the bottom
+    const deep = besideRoom(foot, car, { ...world([], () => -3), water: () => ({ y: 0.3, depth: 3 }) }, nowhere)!
+    expect(deep.y).toBeCloseTo(0.3 - foot.body.height * 0.72)
+  })
+  it('is on to the bank, when there is one, and not into the water', () => {
+    const w: Around = { ...world([], (x) => (x < 0 ? -1 : 0)), water: (x) => (x < 0 ? { y: -0.1, depth: 0.9 } : null) }
+    expect(besideRoom(foot, car, w, nowhere)!.x).toBeGreaterThan(0)
+  })
   it('is not in the middle of a house', () => {
     expect(besideRoom(foot, car, world(), (x) => x < -1)!.x).toBeGreaterThan(0)
   })

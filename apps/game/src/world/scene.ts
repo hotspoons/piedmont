@@ -315,6 +315,8 @@ export interface Site {
   physGroundAt: (x: number, z: number) => number | null
   /** the water at world x, z: where its surface stands and how deep it gets; null on dry land */
   waterAt: (x: number, z: number) => { y: number; depth: number; /** a bridge is over it */ under?: boolean } | null
+  /** the terrain as it is drawn there, which away from roads and streams is a coarse mesh and not `groundAt` */
+  drawnAt: (x: number, z: number) => number | null
   /** m the waves stand above that surface now, as they are drawn */
   waveAt: (x: number, z: number) => number
   /** is world x, z inside a building's footprint, or within `pad` metres of one */
@@ -1125,9 +1127,12 @@ if (uLodOn > 0.5) {
     reach: () => (lite ? [T.STREAM_FINE_M / 2, T.STREAM_FAR_M / 2] : [T.STREAM_FINE_M, T.STREAM_FAR_M]),
     rocky: () => (lite ? T.STREAM_ROCKS / 2 : T.STREAM_ROCKS),
     onRocks: (list) => streamRocks?.set(list),
+    // blades already standing there stood on the coarse ground
+    onGround: (x0, z0, x1, z1) => { grassRef?.invalidateWithin(x0, z0, x1, z1); underAgain(x0, z0, x1, z1) },
     budget: () => Math.min(4, T.STREAM_BUDGET_MS),
   })
   let streamRocks: StreamRocks | null = null
+  let underAgain: (x0: number, z0: number, x1: number, z1: number) => void = () => {}
   ;(globalThis as { __streams?: unknown }).__streams = { beds: streamBeds, ground: streamGround, rocks: () => streamRocks?.count ?? 0 }
   /** the tile's own surface, or the fine ground of a stream where that stands in for it */
   const drawnTile = (c: [number, number], x: number, z: number): number | null => pyr!.drawnAt(c[0], c[1], (tile, u, v, coarse) => streamGround.drawn(tile, u, v, coarse, x, z))
@@ -4311,6 +4316,7 @@ if (uLodOn > 0.5) {
         (x, z) => localAmount(upkeepNow.joints, keptAt(x, z, keptBy(x, z)), upkeepNow.spread),
         (x, z) => edgeDistance(x, z).d > 0.12 && !(clearPolys.length && clearedAt(x, -z)) && !footprints.inside(x, -z, 0.02) && !channels.at(x, z, 0.4), T.UPKEEP_WEEDS)),
     }, lite)
+    underAgain = (x0, z0, x1, z1) => under.invalidateWithin(x0, z0, x1, z1)
     strayAgain = (box) => { if (box && upkeepNow.joints > 0) under.invalidateWithin(...box) }
     const litter = new Litter({
       amount: (x, z) => localAmount(upkeepNow.litter, keptAt(x, z, keptBy(x, z)), upkeepNow.spread),
@@ -5897,6 +5903,7 @@ if (uLodOn > 0.5) {
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     waterAt: (x, z) => water.at(x, -z),
+    drawnAt: drawnGround,
     waveAt: (x, z) => water.wave(x, -z),
     // a room that can be stood in is not the inside of a solid building
     insideBuilding: (x, z, pad = 0) => (footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z))) || (pad > 0 && early.inside(x, -z, pad)),

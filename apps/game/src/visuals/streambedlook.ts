@@ -28,8 +28,11 @@ vec3 streamBed(vec3 wp, vec3 n, vec2 bed) {
   vec3 stone = mix(vec3(0.13, 0.125, 0.115), vec3(0.3, 0.27, 0.225), mix(0.45, mix(s.y, t.y, step(0.55, coarse)), near));
   vec3 gravel = stone * mix(0.8, 0.45 + 0.55 * mix(s.x, t.x, step(0.55, coarse)), near);
   // slabs: big, grey, cracked, with moss where it is flat
-  vec2 r = bedStones(vec2(p.x * 0.55 + p.y * 0.2, p.y * 1.1 - p.x * 0.15));
-  vec3 rock = mix(vec3(0.115, 0.115, 0.11), vec3(0.24, 0.23, 0.21), 0.6 * r.y + 0.4 * fine) * (0.5 + 0.5 * r.x);
+  // (their joints wander, and most are filled: straight ones read as paving)
+  vec2 q = p + 0.9 * vec2(swardNoise(p * 0.8 + 5.0), swardNoise(p * 0.8 + 23.0)) + 0.16 * vec2(swardNoise(p * 4.0), swardNoise(p * 4.0 + 9.0));
+  vec2 r = bedStones(vec2(q.x * 0.42 + q.y * 0.16, q.y * 1.25 - q.x * 0.2));
+  float joint = (1.0 - r.x) * smoothstep(0.35, 0.65, swardNoise(p * 0.6 + 70.0));
+  vec3 rock = mix(vec3(0.105, 0.105, 0.1), vec3(0.23, 0.22, 0.2), 0.35 * r.y + 0.35 * coarse + 0.3 * fine) * (1.0 - 0.45 * joint);
   rock = mix(rock, vec3(0.06, 0.085, 0.03), 0.55 * smoothstep(0.55, 0.8, coarse) * smoothstep(0.7, 0.95, n.y));
   rock = mix(rock, gravel, smoothstep(0.35, 0.6, swardNoise(wp.xz * 0.9 + 40.0)) * 0.7);
   vec3 c = bed.y < 1.0 ? mix(mud, sand, bed.y) : bed.y < 2.0 ? mix(sand, gravel, bed.y - 1.0) : mix(gravel, rock, min(1.0, bed.y - 2.0));
