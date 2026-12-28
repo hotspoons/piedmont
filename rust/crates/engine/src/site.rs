@@ -297,17 +297,20 @@ impl Site {
             let fine = d < if have == Some(true) { FINE + SLACK } else { FINE };
             (d < reach && have != Some(fine) && !self.broken.contains_key(k) && !self.out.contains(&(*k, fine))).then_some((d, (*k, fine)))
         }).collect();
+        // (what one stands on before all else: nothing begins until that is there)
+        self.pieces_for(&order, reach, true);
         for (_, job) in ask {
             let (e, anchor) = (self.entries[&job.0].clone(), self.anchor);
-            self.files.want(Work::new(Some(e.pack.clone()), move |b| async move { Ground::Tile(job, Tile::read(b, job.0, &e, anchor, job.1).await) }));
+            let w = Work::new(Some(e.pack.clone()), move |b| async move { Ground::Tile(job, Tile::read(b, job.0, &e, anchor, job.1).await) });
+            self.files.want(if job.1 { w.first() } else { w });
             self.out.insert(job);
         }
-        self.pieces_for(&order, reach);
+        self.pieces_for(&order, reach, false);
         self.changes += u64::from(changed);
         changed
     }
-    /// Asks for what lies on the ground there is to be, the nearest first, and lets go of what lies on none.
-    fn pieces_for(&mut self, order: &[(f64, Key)], reach: f64) {
+    /// Asks for what lies on the ground there is to be, the nearest first, and lets go of what lies on none; `near`: only for all that lies on fine ground.
+    fn pieces_for(&mut self, order: &[(f64, Key)], reach: f64, near: bool) {
         let Some(c) = &mut self.cells else { return };
         let (mut want, mut list) = (BTreeMap::new(), vec![]);
         for (d, k) in order.iter().filter(|o| o.0 < reach || self.tiles.contains_key(&o.1)) {
@@ -318,10 +321,11 @@ impl Site {
         c.have.retain(|k, _| want.contains_key(k));
         for k in list {
             let whole = want[&k];
-            if c.out.contains(&k) || c.have.get(&k).is_some_and(|p| p.whole || !whole) { continue }
+            if near && !whole || c.out.contains(&k) || c.have.get(&k).is_some_and(|p| p.whole || !whole) { continue }
             c.out.insert(k);
             let up = c.up.clone();
-            self.files.want(Work::new(Some(format!("{}/{}_{}.json", c.dir, k.0, k.1)), move |b| async move { let r = match b { Ok(b) => Part::read(&b, whole, &up).await, Err(e) => Err(e) }; Ground::Cell(k, whole, r) }));
+            let w = Work::new(Some(format!("{}/{}_{}.json", c.dir, k.0, k.1)), move |b| async move { crate::files::doing("pieces"); let r = match b { Ok(b) => Part::read(&b, whole, &up).await, Err(e) => Err(e) }; Ground::Cell(k, whole, r) });
+            self.files.want(if whole { w.first() } else { w });
         }
     }
     /// `plan` and the traffic's streets, made again when the player has gone some way or more has been read

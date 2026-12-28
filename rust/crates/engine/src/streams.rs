@@ -2,9 +2,9 @@
 //! (`world/streambed.ts`). A map's ground is read every few metres and a small river is 3 to 15 m wide, so the bake says
 //! how wide the water is and how high the ground stands past its edge. `Beds::carve` is that, as a change to a height.
 //! `x` east, `z` south. Water without measured banks changes nothing here.
-use crate::{plan::Plan, water::{Stream, Wet}};
+use crate::{plan::{Mix, Plan}, water::{Stream, Wet}};
 use piedmont_core::Long;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, hash::BuildHasherDefault, sync::{atomic::{AtomicU8, Ordering::Relaxed}, Arc}};
 
 /// m past the waterline where each bank was measured; the last is where the channel ends
 const BANK_AT: [f64; 4] = [1.0, 2.5, 5.0, 8.0];
@@ -32,8 +32,11 @@ impl Near {
     /// how much of the ground here is the stream's own: 1 in the water, 0 up the bank
     pub fn share(&self) -> f64 { let to = [1.2, 2.0, 3.0, 4.0][usize::from(self.bed.min(3))]; self.whole * (1.0 - (self.d - 0.5) / (to - 0.5)).clamp(0.0, 1.0) }
 }
+/// what runs through one of the squares the world is asked by; `road`: can a road come near what is asked there? 1 yes, 2 no, and 0 nobody has looked
 #[derive(Default)]
-pub struct Beds { lines: Vec<Arc<Stream>>, cells: HashMap<(i32, i32), Vec<(u32, u32)>>, plan: Option<Arc<Plan>> }
+struct Square { road: AtomicU8, runs: Vec<(u32, u32)> }
+#[derive(Default)]
+pub struct Beds { lines: Vec<Arc<Stream>>, cells: HashMap<(i32, i32), Square, BuildHasherDefault<Mix>>, plan: Option<Arc<Plan>> }
 fn cell(v: f64) -> i32 { (v / CELL).floor() as i32 }
 impl Beds {
     /// `plan`: a road graded into the ground beside a stream stays as it is
@@ -46,7 +49,7 @@ impl Beds {
                 let r = w[0][3].max(w[1][3]) / 2.0 + REACH;
                 let at = |k: usize, s: f64| (cell(w[0][k].min(w[1][k] ) * s - if s > 0.0 { r } else { -r }), cell(w[0][k].max(w[1][k]) * s + if s > 0.0 { r } else { -r }));
                 let ((x0, x1), (z1, z0)) = (at(0, 1.0), at(1, -1.0));
-                for x in x0..=x1 { for z in z0..=z1 { b.cells.entry((x, z)).or_default().push((who as u32, i as u32)) } }
+                for x in x0..=x1 { for z in z0..=z1 { b.cells.entry((x, z)).or_default().runs.push((who as u32, i as u32)) } }
             }
         }
         if !b.lines.is_empty() { b.plan = Some(plan.clone()) }
@@ -56,9 +59,10 @@ impl Beds {
     /// is there a channel anywhere near? This is asked of every height in the world, so it is one look
     pub fn touches(&self, x: f64, z: f64) -> bool { !self.cells.is_empty() && self.cells.contains_key(&(cell(x), cell(z))) }
     /// every stream within reach, each at its nearest place, the nearest first
-    pub fn around(&self, x: f64, z: f64) -> Vec<Near> {
+    pub fn around(&self, x: f64, z: f64) -> Vec<Near> { self.cells.get(&(cell(x), cell(z))).map_or(vec![], |c| self.those(c, x, z)) }
+    fn those(&self, c: &Square, x: f64, z: f64) -> Vec<Near> {
         let mut out: Vec<Near> = vec![];
-        for &(who, i) in self.cells.get(&(cell(x), cell(z))).into_iter().flatten() {
+        for &(who, i) in &c.runs {
             let (l, k) = (&self.lines[who as usize], i as usize);
             let banks = l.banks.as_ref().unwrap();
             let (a, b) = (l.pts[k], l.pts[k + 1]);
@@ -67,9 +71,10 @@ impl Beds {
             let raw = ((x - ax) * dx + (z - az) * dz) / l2;
             let t = raw.clamp(0.0, 1.0);
             let (ex, ez) = (x - ax - dx * t, z - az - dz * t);
-            let (q, half) = (ex.long(ez), (a[3] + (b[3] - a[3]) * t) / 2.0);
+            let half = (a[3] + (b[3] - a[3]) * t) / 2.0;
+            if ex * ex + ez * ez >= (half + REACH) * (half + REACH) { continue }
+            let q = ex.long(ez);
             let d = q - half;
-            if d >= REACH { continue }
             let had = out.iter().position(|n| n.line == who);
             if had.is_some_and(|h| out[h].d <= d) { continue }
             // past the end of the line, or in the fill a culvert goes into
@@ -104,8 +109,9 @@ impl Beds {
     }
     /// how high the ground is there, which without the stream is `h`
     pub fn carve(&self, x: f64, z: f64, h: f64) -> f64 {
-        if !self.touches(x, z) { return h }
-        let all = self.around(x, z);
+        let (cx, cz) = (cell(x), cell(z));
+        let Some(c) = self.cells.get(&(cx, cz)) else { return h };
+        let all = self.those(c, x, z);
         let Some(first) = all.first() else { return h };
         let (mut sum, mut by) = (0.0, 0.0);
         for n in &all {
@@ -117,7 +123,17 @@ impl Beds {
         }
         if by <= 0.0 { return h }
         // the road stays: a stream that goes under one goes through a pipe or under a bridge
-        let keep = self.plan.as_ref().and_then(|p| p.kerb(x, z)).map_or(0.0, |d| (1.0 - (d - 0.4) / 2.0).clamp(0.0, 1.0));
+        // (most of a stream is far from any road, and that is asked once for a whole square)
+        let road = match c.road.load(Relaxed) {
+            0 => {
+                let mid = |c: i32| (f64::from(c) + 0.5) * CELL;
+                let near = self.plan.as_ref().and_then(|p| p.kerb(mid(cx), mid(cz))).is_some_and(|d| d < CELL * 0.71 + 6.5);
+                c.road.store(2 - u8::from(near), Relaxed);
+                near
+            }
+            v => v == 1,
+        };
+        let keep = self.plan.as_ref().filter(|_| road).and_then(|p| p.kerb(x, z)).map_or(0.0, |d| (1.0 - (d - 0.4) / 2.0).clamp(0.0, 1.0));
         h + sum / by * (1.0 - keep)
     }
 }

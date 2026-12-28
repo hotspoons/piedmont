@@ -6,7 +6,7 @@ mod fetched;
 mod played;
 use fetched::{Fetched, Post};
 use js_sys::{Float64Array, Function, Promise, Uint8Array};
-use piedmont_engine::{input::Pad, held::{held, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
+use piedmont_engine::{input::Pad, held::{held, most, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
 use piedmont_sound::{bank::Bank, sfx::Volumes, Ears, Sky, Source};
@@ -26,16 +26,21 @@ static ALL: Counted = Counted;
 
 /// m: what is nearer and ahead has to be there before a game begins
 const AROUND: f64 = 300.0;
+thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { RefCell::new(None) }; }
+/// What needs no map can be made while the map's first files are on their way.
+#[wasm_bindgen]
+pub fn prepare() { STUFF.set(Some(piedmont_view::stuff())) }
 fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, ..Volumes::default() } }
 #[wasm_bindgen]
-pub struct Page { ears: Ears, menu: Menu, raw: Pad, /** the map that was chosen */ goes: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
+pub struct Page { ears: Ears, menu: Menu, raw: Pad, /** the map that was chosen */ goes: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
     pub async fn open(canvas: web_sys::HtmlCanvasElement, manifest: String, bridges: Option<String>, outer: Option<String>, options: String) -> Result<Page, String> {
         console_error_panic_hook::set_once();
         let (mut opened, mut from) = (vec![], now());
-        let mut lap = |what: &'static str| { opened.push((what, ((now() - from) * 1000.0).round())); from = now() };
+        let mut peak = (0, "");
+        let mut lap = |what: &'static str| { opened.push((what, ((now() - from) * 1000.0).round())); from = now(); peak = peak.max((most(), what)) };
         let o: serde_json::Value = serde_json::from_str(&options).map_err(|e| format!("the options: {e}"))?;
         let mut s = Start::default();
         let n = |v: &serde_json::Value| v.as_f64();
@@ -75,14 +80,14 @@ impl Page {
         let mut game = Game::new(s, Some(site))?;
         game.registry.now = now;
         lap("map");
-        let stuff = piedmont_view::stuff();
+        let stuff = STUFF.take().unwrap_or_else(piedmont_view::stuff);
         lap("stuff");
         let scene = Scene::new(&gpu, view, &stuff);
         lap("scene");
         let mut ears = Ears::default();
         ears.sfx.volumes(volumes(&kept));
         let menu = Menu::new(kept, false);
-        Ok(Page { ears, menu, raw: Pad::default(), goes: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
+        Ok(Page { ears, menu, raw: Pad::default(), goes: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -95,6 +100,7 @@ impl Page {
     /// One picture, `dt` seconds after the last. False: the ground under the player is not here yet, and nothing was drawn.
     pub fn frame(&mut self, dt: f64) -> Result<bool, String> {
         if let Some(e) = self.fault.lock().unwrap().clone() { return Err(e) }
+        self.peak = self.peak.max((most(), piedmont_engine::files::did()));
         // Ground and scenery are made a little in every picture, because all of it is done here. Nobody is watching before the first.
         // (and a little more while much is missing)
         self.post.borrow_mut().until = now() + if !self.on { 0.09 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
@@ -259,7 +265,7 @@ impl Page {
             "dressed": self.dress.done(), "far": self.dress.horizon(), "making": self.post.borrow().all, "opened": self.opened.iter().map(|(k, v)| (k.to_string(), (*v).into())).collect::<serde_json::Map<_, _>>(), "breaths": piedmont_engine::files::breaths(), "long": piedmont_engine::files::long(), "wasm": mb(core::arch::wasm32::memory_size(0) as u64 * 65_536), "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
             "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(), "cards": self.scene.parts().iter().map(|(k, v)| (k.to_string(), v.map(|v| (v * 100.0).round() / 100.0).to_vec().into())).collect::<serde_json::Map<_, _>>(),
             "reach": w.site.as_ref().map(|s| s.reach),
-            "mb": {"held": mb(held()), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "for": self.scene.holds().iter().map(|(k, b)| (k.to_string(), mb(*b).into())).collect::<serde_json::Map<_, _>>(), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table(&|r| r.seconds * 1000.0 / r.calls.max(1) as f64), "worst": worst,
+            "mb": {"held": mb(held()), "peak": [mb(self.peak.0), self.peak.1], "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "for": self.scene.holds().iter().map(|(k, b)| (k.to_string(), mb(*b).into())).collect::<serde_json::Map<_, _>>(), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table(&|r| r.seconds * 1000.0 / r.calls.max(1) as f64), "worst": worst,
         }).to_string()
     }
     /// The last picture again on a canvas nobody sees, and its dots: red, green and blue from the top left. For tests: a

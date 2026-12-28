@@ -42,6 +42,8 @@ pub fn slice(clock: fn() -> f64, until: f64) { SLICE.with_borrow_mut(|s| { let (
 pub fn breaths() -> u64 { SLICE.with_borrow(|s| s.as_ref().map_or(0, |s| s.all)) }
 /// ms: the longest that anything went on without a breath, by what was being made, and how long it took in all
 pub fn long() -> std::collections::BTreeMap<&'static str, [f64; 2]> { SLICE.with_borrow(|s| s.as_ref().map(|s| s.long.clone()).unwrap_or_default()) }
+/// what was being made last
+pub fn did() -> &'static str { AT.get() }
 /// what is being made from here on, for whoever looks for what takes long
 pub fn doing(what: &'static str) { AT.set(what) }
 /// Something to be made away from the game: out of a file's bytes, or out of what it holds already. It can be made

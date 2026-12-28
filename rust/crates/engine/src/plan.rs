@@ -63,7 +63,7 @@ const HOMES: f64 = 64.0;
 fn square(v: f64) -> i32 { (v / HOMES).floor() as i32 }
 /// squares by number: the numbers are small and nobody chose them to be alike, so they need little mixing
 #[derive(Default, Clone, Copy)]
-struct Mix(u64);
+pub(crate) struct Mix(u64);
 impl std::hash::Hasher for Mix {
     fn finish(&self) -> u64 { self.0 ^ (self.0 >> 29) }
     fn write(&mut self, b: &[u8]) { for b in b { self.write_i32(i32::from(*b)) } }
