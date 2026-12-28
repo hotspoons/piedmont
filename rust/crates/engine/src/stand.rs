@@ -13,8 +13,23 @@ pub struct Stand { pub what: What, pub at: P, pub yaw: Option<f64>, pub arm: f64
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Run { Boards, Mesh, Bars, Rails, Wall, Holds, Hedge, Guard }
 pub struct Barrier { pub run: Run, pub line: Vec<P>, pub high: f64 }
+/// The names on a junction's post: each with the bearing its street runs at, and the corners it may stand at, the best first.
+pub struct Named { pub at: P, pub corners: Vec<P>, pub blades: Vec<(String, f64)> }
 #[derive(Default)]
-pub struct Stood { pub stands: Vec<Stand>, pub barriers: Vec<Arc<Barrier>> }
+pub struct Stood { pub stands: Vec<Stand>, pub barriers: Vec<Arc<Barrier>>, pub names: Vec<Arc<Named>> }
+
+const TYPE: &[(&str, &str)] = &[("Street", "St"), ("Avenue", "Ave"), ("Road", "Rd"), ("Drive", "Dr"), ("Lane", "Ln"), ("Court", "Ct"), ("Boulevard", "Blvd"), ("Place", "Pl"), ("Parkway", "Pkwy"), ("Circle", "Cir"), ("Highway", "Hwy"), ("Terrace", "Ter"), ("Square", "Sq"), ("Trail", "Trl"), ("Expressway", "Expy"), ("Freeway", "Fwy"), ("Turnpike", "Tpke"), ("Crossing", "Xing"), ("Alley", "Aly")];
+const QUARTER: &[(&str, &str)] = &[("Northwest", "NW"), ("Northeast", "NE"), ("Southwest", "SW"), ("Southeast", "SE"), ("North", "N"), ("South", "S"), ("East", "E"), ("West", "W")];
+/// a street's name as its sign spells it (`signName` in world/streetfacts.ts): the type and the quarter of the town shortened, the name itself whole
+pub fn sign_name(name: &str) -> String {
+    let short = |of: &'static [(&str, &str)], w: &str| of.iter().find(|t| t.0 == w).map(|t| t.1);
+    let mut w: Vec<&str> = name.split_whitespace().collect();
+    let mut end = w.len().saturating_sub(1);
+    if end > 0 { if let Some(q) = short(QUARTER, w[end]) { w[end] = q; end -= 1 } }
+    if end > 0 { if let Some(q) = short(TYPE, w[end]) { w[end] = q } }
+    if end > 1 { if let Some(q) = short(QUARTER, w[0]) { w[0] = q } }
+    w.join(" ")
+}
 
 fn n(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 impl Stood {
@@ -40,6 +55,14 @@ impl Stood {
                 }
                 for m in b["masts"].as_array().into_iter().flatten() { self.stands.push(Stand { what: What::Signal, at: at(m), yaw: m["yaw_deg"].as_f64(), arm: m["arm_m"].as_f64().unwrap_or(4.7), lanes: n(&m["lanes"]).clamp(1.0, 6.0) as u8 }) }
             }
+            "names" => for j in b["list"].as_array().into_iter().flatten() {
+                let blades: Vec<(String, f64)> = j["blades"].as_array().into_iter().flatten().filter_map(|l| Some((sign_name(l["full"].as_str().filter(|s| !s.is_empty()).or(l["text"].as_str())?), n(&l["yaw_deg"])))).collect();
+                let corners: Vec<P> = j["corners"].as_array().into_iter().flatten().map(at).collect();
+                let many = blades.len();
+                // (the bake says so of a street without a name, and no town puts that on a sign)
+                let blades: Vec<_> = blades.into_iter().filter(|l| !l.0.starts_with('\u{ab}')).collect();
+                if many > 1 && !blades.is_empty() && !corners.is_empty() { self.names.push(Arc::new(Named { at: at(j), corners, blades })) }
+            },
             "barriers" => {
                 let line: Vec<P> = b["coords"].as_array().into_iter().flatten().map(|c| [n(&c[0]), -n(&c[1])]).collect();
                 let of = b["material"].as_str().unwrap_or("");
@@ -53,7 +76,7 @@ impl Stood {
             _ => {}
         }
     }
-    pub fn weight(&self) -> usize { self.stands.len() * 56 + self.barriers.iter().map(|b| 60 + b.line.len() * 16).sum::<usize>() }
+    pub fn weight(&self) -> usize { self.stands.len() * 56 + self.barriers.iter().map(|b| 60 + b.line.len() * 16).sum::<usize>() + self.names.iter().map(|b| 90 + b.corners.len() * 16 + b.blades.len() * 56).sum::<usize>() }
 }
 /// Something that stops whoever runs into it: how thick and how high it is, from the ground at `y`; `run`: half the way
 /// it goes along, if it is no post but a piece of a wall
@@ -78,5 +101,8 @@ fn what_stands_is_read() {
     s.take("signals", &serde_json::json!({ "masts": [{ "x": 3, "y": 4, "yaw_deg": 90, "arm_m": 8.5, "lanes": 3 }], "signs": [{ "kind": "stop", "x": 5, "y": 6, "yaw_deg": 10 }, { "kind": "of tomorrow" }] }));
     s.take("barriers", &serde_json::json!({ "kind": "fence", "material": "wood", "coords": [[0, 0, 1], [2, 0, 1]] }));
     assert_eq!(s.stands.iter().map(|s| (s.what, s.at, s.yaw)).collect::<Vec<_>>(), [(What::Bench, [1.0, -2.0], Some(90.0)), (What::Stop, [5.0, -6.0], Some(10.0)), (What::Signal, [3.0, -4.0], Some(90.0))]);
+    s.take("names", &serde_json::json!({ "list": [{ "x": 1, "y": 2, "corners": [{ "x": 9, "y": 9 }], "blades": [{ "text": "NORTH CAPITOL ST", "full": "North Capitol Street Northwest", "yaw_deg": 5 }, { "text": "K St", "yaw_deg": 90 }] }, { "x": 3, "y": 4, "blades": [] }] }));
+    assert_eq!((s.names.len(), s.names[0].corners[0], &s.names[0].blades[..]), (1, [9.0, -9.0], &[("N Capitol St NW".to_string(), 5.0), ("K St".to_string(), 90.0)][..]));
+    assert_eq!(["West Street", "The Alley", "Court", "East West Highway"].map(sign_name), ["West St", "The Aly", "Court", "E West Hwy"]);
     assert_eq!((s.barriers.len(), s.barriers[0].run, s.barriers[0].high), (1, Run::Boards, 1.5));
 }

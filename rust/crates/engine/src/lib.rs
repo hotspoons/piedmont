@@ -35,7 +35,7 @@ use camera::{Camera, Seen};
 use car::{turn, Car, Controls, Quat, V};
 use clock::Clock;
 use input::Input;
-use physics::{Layer, Physics, Terrain};
+use physics::{Physics, Terrain};
 use piedmont_core::{hooks::{Alone, Host, Phase, CAMERA_PLACE, PHYSICS_STEP, VEHICLE_STEP}, net::Network};
 use registry::{Lens, Rate, Registry};
 use rides::{Left, Rider, Rules, Told, View};

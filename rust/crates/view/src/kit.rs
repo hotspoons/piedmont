@@ -1,7 +1,9 @@
 //! The shapes of what stands about a street, each made once (`world/furniture.ts`, `world/streetkit.ts`, `world/signs.ts`,
 //! much abridged). x is to the right of whoever looks a thing in the face, y up, and z towards them; metres.
 use crate::props::Shape;
+use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
 use piedmont_render::Shapes;
+use std::collections::HashMap;
 
 type S = [f64; 3];
 type P = [f64; 2];
@@ -86,11 +88,14 @@ fn rect(m: P, w: f64, h: f64) -> Vec<P> { vec![[m[0] - w / 2.0, m[1] - h / 2.0],
 pub struct Kit {
     pub rocks: [u32; 4], pub stop: u32, pub give_way: u32, pub school: u32, pub school_end: u32, pub exit: u32, pub limits: Vec<(u8, u32)>, pub mast: u32, pub arm: u32, pub head: u32, pub lens: u32,
     pub bench: u32, pub bin: u32, pub hydrant: u32, pub bus_stop: u32, pub shelter: u32, pub bollard: u32, pub rack: u32, pub table: u32, pub flagpole: u32, pub fountain: u32, pub post_box: u32, pub machine: u32, pub clock: u32, pub stone: u32,
+    /** a street sign's post, its plate a metre each way, and its letters: a metre high, from their left, with how wide each is */ pub pole: u32, pub blade: u32, pub letters: HashMap<char, (u32, f64)>,
     /** two metres of each kind of `Run` */ pub runs: [u32; 8],
 }
 /// how high a signal's arm is, and the middle of its head under it
 pub const ARM: f64 = 6.15;
 pub const HEAD: f64 = 5.5;
+/// where the lowest name of a street sign begins
+pub const POLE_HIGH: f64 = 2.9;
 /// where the three lenses of a head are, from the red one down
 pub const LENSES: [f64; 3] = [0.33, 0.0, -0.33];
 
@@ -189,6 +194,26 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
     k.machine = one(s, |o| { o.finish = [110, 0, 0]; o.block([-0.4, -0.05, -0.3], [0.4, 1.75, 0.3], [0.09, 0.1, 0.11]); o.finish = [30, 0, 30]; o.plate(&rect([-0.08, 1.05], 0.5, 1.1), 0.302, [0.1, 0.16, 0.22]) });
     k.clock = one(s, |o| { o.finish = [110, 0, 0]; o.tube([0.0, -0.3, 0.0], [0.0, 3.3, 0.0], [0.12, 0.07], 10, GREEN); o.tube([0.0, 3.75, -0.13], [0.0, 3.75, 0.13], [0.45, 0.45], 20, GREEN); o.finish = [90, 0, 40]; o.plate(&round([0.0, 3.75], 0.38, 20, 0.0), 0.135, WHITE); o.plate(&rect([0.0, 3.87], 0.03, 0.26), 0.14, BLACK); o.plate(&rect([0.09, 3.75], 0.2, 0.03), 0.14, BLACK) });
     k.stone = one(s, |o| { o.finish = [190, 0, 0]; o.block([-0.7, -0.3, -0.45], [0.7, 0.25, 0.45], CONCRETE); o.block([-0.5, 0.25, -0.2], [0.5, 1.35, 0.2], [0.27, 0.26, 0.25]); o.finish = [90, 180, 0]; o.plate(&rect([0.0, 0.85], 0.7, 0.5), 0.205, [0.12, 0.08, 0.04]) });
+    k.pole = one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.0275, -0.4, -0.0275], [0.0275, POLE_HIGH + 0.02, 0.0275], ZINC); o.block([-0.011, POLE_HIGH, -0.011], [0.011, POLE_HIGH + 0.59, 0.011], ZINC) });
+    k.blade = one(s, |o| { (o.finish, o.slot) = ([130, 0, 0], 1); o.block([-0.5; 3], [0.5; 3], WHITE) });
+    k.letters = (33u8..127).map(char::from).chain('\u{c0}'..='\u{ff}').filter_map(|c| {
+        let rows = BASIC_FONTS.get(c).or_else(|| LATIN_FONTS.get(c))?;
+        let all = rows.iter().fold(0, |a, r| a | r);
+        if all == 0 { return None }
+        let (from, to) = (all.trailing_zeros(), 8 - all.leading_zeros());
+        Some((c, (one(s, |o| {
+            o.finish = [130, 0, 0];
+            for (y, row) in rows.iter().enumerate() {
+                let mut b = 0;
+                while b < 8 {
+                    let n = (row >> b).trailing_ones();
+                    let at = |v: u32| (f64::from(v) - f64::from(from)) / 7.0;
+                    if n > 0 { let (top, low) = ((7.0 - y as f64) / 7.0, (6.0 - y as f64) / 7.0); o.plate(&[[at(b), low], [at(b + n), low], [at(b + n), top], [at(b), top]], 0.0, [0.52, 0.52, 0.5]) }
+                    b += n + 1;
+                }
+            }
+        }), f64::from(to - from) / 7.0)))
+    }).collect();
     // two metres of what runs along the ground, a metre high: x from 0 to 1, drawn out to where the next begins
     let run = |s: &mut Shapes, f: &dyn Fn(&mut Shape)| one(s, |o| { o.finish = [190, 0, 0]; f(o) });
     let post = |o: &mut Shape, x: f64, r: f64, t: S| o.block([x - r / 2.0, -0.4, -r], [x + r / 2.0, 1.02, r], t);

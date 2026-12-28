@@ -56,6 +56,8 @@ pub struct Car {
     pub body: RigidBodyHandle, pub collider: ColliderHandle, pub spec: Spec, pub profile: Profile, pub state: State,
     /// what the weather leaves of the tyres' grip, on any surface: 1 is dry
     pub weather: f64,
+    /// put somewhere and not driven yet: its brake holds even when another car runs into it on a hill
+    untouched: bool,
     input: Controls, controller: DynamicRayCastVehicleController,
 }
 /// front left, front right, rear left, rear right
@@ -76,7 +78,7 @@ impl Car {
         for (x, z) in [(wb, -tr), (wb, tr), (-wb, -tr), (-wb, tr)] {
             controller.add_wheel(to([x, s.axle_y, z]), to([0.0, -1.0, 0.0]), to([0.0, 0.0, 1.0]), profile.suspension_rest as f32, s.wheel_radius as f32, &WheelTuning::default());
         }
-        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, weather: 1.0, input: Controls::default(), controller };
+        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, weather: 1.0, untouched: true, input: Controls::default(), controller };
         car.apply_profile(p, car.profile.clone());
         Ok(car)
     }
@@ -105,11 +107,15 @@ impl Car {
         b.set_angvel(Vector::ZERO, true);
         let s = &mut self.state;
         (s.speed, s.slide, s.slip, s.air_time, s.airborne, s.event) = (0.0, 0.0, 0.0, 0.0, false, Event::None);
+        self.untouched = true;
     }
     /// how far the body's origin is above the road when it stands
     pub fn contact_drop(&self) -> f64 { -(self.spec.axle_y - (self.profile.suspension_rest - sag(&self.profile)) - self.spec.wheel_radius) }
     /// what the driver does now. Nothing at all in a car that stands is the handbrake.
-    pub fn control(&mut self, i: Controls) { self.input = if i.throttle == 0.0 && i.brake == 0.0 && self.state.speed.abs() < 0.7 { HELD } else { i } }
+    pub fn control(&mut self, i: Controls) {
+        if i.throttle != 0.0 || i.brake != 0.0 || i.handbrake { self.untouched = false }
+        self.input = if self.untouched || i.throttle == 0.0 && i.brake == 0.0 && self.state.speed.abs() < 0.7 { Controls { steer: i.steer, ..HELD } } else { i }
+    }
     pub fn controls(&self) -> Controls { self.input }
     /// the place and turn of the body
     pub fn pose(&self, p: &Physics) -> (V, Quat) { let b = &p.bodies[self.body]; let r = b.rotation(); (of(b.translation()), [r.x, r.y, r.z, r.w].map(f64::from)) }

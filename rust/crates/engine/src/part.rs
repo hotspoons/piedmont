@@ -42,7 +42,7 @@ impl Part {
             "parking" => self.lots.extend(ring(b).map(Arc::new)),
             "landuse" => self.land.extend(land(b).map(Arc::new)),
             "buildings" => self.buildings.extend(building(b).map(Arc::new)),
-            "intersections" => self.junctions += network_of(&serde_json::json!({ "intersections": b })).trim_start_matches("W 3.6\n"),
+            "intersections" => { if self.whole { self.stood.take("names", b) } self.junctions += network_of(&serde_json::json!({ "intersections": b })).trim_start_matches("W 3.6\n") }
             "power" => self.power = Power::read(b),
             "water" => self.water = Wet::read(b),
             k => self.stood.take(k, b),
@@ -57,6 +57,7 @@ impl Part {
         meet(&mut roads, &m["intersections"]["list"], &up.main);
         for b in &roads { p.take("branches", b, up) }
         for (k, ..) in &KINDS[1..] { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
+        p.stood.take("names", &m["intersections"]);
         p
     }
     /// one square kilometre's file, a few things at a time

@@ -1,9 +1,9 @@
 //! What stands about and does not move: the shapes of it, each made once, and one of them put in a place.
 use crate::figures::{models, root};
 pub use crate::kit::Kit;
-use crate::kit::{HEAD, LENSES};
+use crate::kit::{HEAD, LENSES, POLE_HIGH};
 use piedmont_core::{net::{Light, Node}, Long};
-use piedmont_engine::{World, files::breath, plan::Plan, site::Tile, stand::{Post, Run, What}, streams::Beds};
+use piedmont_engine::{World, files::breath, plan::Plan, site::Tile, stand::{Named, Post, Run, What}, streams::Beds};
 use piedmont_render::{Lamp, Point, Shapes, Thing};
 
 type S = [f64; 3];
@@ -199,6 +199,7 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
     }
     let _ = t.heads.set(heads);
     out.extend(limits(t, plan, &mut had).await);
+    for j in &plan.stood.names { breath().await; out.extend(names(t, plan, j)) }
     for b in &plan.stood.barriers {
         breath().await;
         let shape = k.runs[b.run as usize];
@@ -223,6 +224,41 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
             let (from, dx, dz, y, dy, n) = if flip { (w[1], -dx, -dz, y1, y0 - y1, [-n[0], -n[1]]) } else { (w[0], dx, dz, y0, y1 - y0, n) };
             out.push(Thing { shape, m: [[dx as f32, 0.0, n[0] as f32, from[0] as f32], [dy as f32, high as f32, 0.0, y as f32], [dz as f32, 0.0, n[1] as f32, from[1] as f32]], tint: [root([0.5; 3]); 4] });
             if !matches!(b.run, Run::Hedge) { solid.push(Post { at: m, y: y0.min(y1), r: if matches!(b.run, Run::Wall | Run::Holds) { 0.18 } else { 0.08 }, high: high + (y1 - y0).abs(), run: [dx.abs() / 2.0 * dx.signum(), dz / 2.0] }) }
+        }
+    }
+    out
+}
+/// The names of the streets that meet at a junction, on a post at its best corner (`buildBlades` in world/intersections.ts).
+/// A corner is a way to go rather than a place: outwards, until there is ground to stand on.
+fn names(t: &Tile, plan: &Plan, j: &Named) -> Vec<Thing> {
+    const HIGH: f64 = 0.26;
+    let k = &models().kit;
+    let spot = j.corners.iter().find_map(|c| {
+        let d = [c[0] - j.at[0], c[1] - j.at[1]];
+        let far = d[0].long(d[1]).max(0.01);
+        (0..=14).map(|i| { let f = (far + f64::from(i)) / far; [j.at[0] + d[0] * f, j.at[1] + d[1] * f] }).find(|p| plan.edge(p[0], p[1]).is_none_or(|e| e >= 0.5) && !plan.inside(p[0], p[1], 0.2))
+    });
+    let Some((p, y)) = spot.filter(|p| t.ground(p[0], p[1]).is_some()).and_then(|p| Some((p, t.beside(p[0], p[1])?))) else { return vec![] };
+    let mut out = vec![put(k.pole, [p[0], y, p[1]], 0.0, [1.0; 3], [0.5; 3])];
+    let cap = HIGH * 0.5;
+    let (gap, space) = (cap / 7.0, cap * 0.45);
+    for (i, (name, bearing)) in j.blades.iter().enumerate() {
+        let wide: f64 = name.chars().map(|c| k.letters.get(&c).map_or(space, |l| l.1 * cap) + gap).sum::<f64>() - gap;
+        let (sin, cos) = bearing.to_radians().sin_cos();
+        let yaw = (-cos).atan2(-sin);
+        let high = y + POLE_HIGH + i as f64 * (HIGH + 0.035) + HIGH / 2.0;
+        let long = (HIGH * 2.6).max(wide + HIGH * 0.7);
+        out.push(put(k.blade, [p[0], high, p[1]], yaw, [long, HIGH, 0.008], [0.52, 0.52, 0.5]));
+        out.push(put(k.blade, [p[0], high, p[1]], yaw, [long - 0.03, HIGH - 0.03, 0.014], [0.008, 0.13, 0.062]));
+        // (it is read from either side)
+        for yaw in [yaw, yaw + std::f64::consts::PI] {
+            let (s, c) = yaw.sin_cos();
+            let mut x = -wide / 2.0;
+            for ch in name.chars() {
+                let l = k.letters.get(&ch);
+                if let Some(l) = l { out.push(put(l.0, [p[0] + c * x + s * 0.011, high - cap / 2.0, p[1] - s * x + c * 0.011], yaw, [cap; 3], [0.5; 3])) }
+                x += l.map_or(space, |l| l.1 * cap) + gap;
+            }
         }
     }
     out

@@ -122,6 +122,10 @@ impl Out {
     }
 }
 
+/// a cut turned so that its way across, which was square to the deck, goes `turn` radians towards where the deck goes
+fn turned(q: &Row, turn: f64) -> Row { let (s, c) = turn.sin_cos(); Row { d: [q.d[0] * c + q.d[1] * s, q.d[1] * c - q.d[0] * s], ..*q } }
+/// how far that is for a way across that runs along `dir`, less than a quarter turn either way
+fn along(q: &Row, dir: P) -> f64 { let t = (dir[0] * q.d[0] + dir[1] * q.d[1]).atan2(dir[1] * q.d[0] - dir[0] * q.d[1]); if t > std::f64::consts::FRAC_PI_2 { t - std::f64::consts::PI } else if t < -std::f64::consts::FRAC_PI_2 { t + std::f64::consts::PI } else { t } }
 /// The shape of a deck between those of its cuts that are `mine`, with what holds it up. `ground`: the earth, where somebody knows it.
 pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn Fn(P) -> Option<f64>) -> Vec<Face> {
     const PARAPET: f64 = 0.3;
@@ -262,8 +266,12 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
     for s in &rests[1..rests.len() - 1] {
         let tower = hung && towers.contains(s);
         let near: &[f64] = if tower || kind == Arch { &[0.0] } else if kind == Haunched { &[0.0, 3.0, -3.0] } else { &[0.0, 3.0, -3.0, 6.0, -6.0, 9.0, -9.0, 12.0, -12.0] };
-        for by in near.iter().filter(|b| b.abs() < each * 0.42) {
+        // it stands square to the deck where it can, and else along the road that passes below
+        let turns = { let q = at(*s).1; [0.0, -10.0, 10.0, -20.0, 20.0].iter().find_map(|o| plan.roads.beside(q.p[0] + q.d[0] * o, q.p[1] + q.d[1] * o, |w| plan.roads[w].id != d.road).filter(|h| h.d < 6.0)).map(|h| along(&q, h.dir)).filter(|t| t.abs() > 0.12 && t.abs() < 0.88 && !tower).map_or(vec![0.0], |t| vec![0.0, t]) };
+        for (by, turn) in near.iter().filter(|b| b.abs() < each * 0.42).flat_map(|b| turns.iter().map(move |t| (b, *t))) {
             let (k, q) = at(s + by);
+            // (turned, the way across is longer)
+            let (q, tight) = (turned(&q, turn), 1.0 / turn.cos());
             let cap = q.y - depth(q.s);
             let high = work.high.min(60.0);
             let clear = |o: f64, half: f64| { let p = q.across(o); let far = |h: Option<crate::plan::Hit>| h.is_none_or(|h| h.d > half + 0.9); far(plan.roads.beside(p[0], p[1], |_| true)) && far(plan.paths.edge(p[0], p[1], |_| true)) && !plan.decks.over(p[0], p[1], half + 0.6).any(|(e, y)| !std::ptr::eq(&**e, d) && y < q.y - 2.0) };
@@ -276,11 +284,11 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
                 for y in [cap - 2.2, q.y + up * 0.55, q.y + up - 3.0] { if y > q.y + 5.5 || y < q.y { out.block(&q, half * 0.9, (legs, y), (legs, y + 2.0), light) } }
                 break;
             }
-            let (m, inner) = ((l + r) / 2.0, wide - 1.0);
+            let (m, inner, wide) = ((l + r) / 2.0 * tight, (wide - 1.0) * tight, wide * tight);
             let (slim, thick) = (kind == Timber || path, match kind { Timber => 0.16, _ if path => 0.35, Arch => (work.span * 0.045).clamp(0.5, 2.2), _ => (0.55 + high * 0.02).clamp(0.6, 1.6) });
             let pier = if kind == Timber { Pier::Columns } else if path { Pier::Single } else { work.pier };
-            let half = match pier { _ if slim => thick, Pier::Wall if kind == Haunched => inner * 0.33, Pier::Wall => wide / 2.0 - if kind == Arch { 0.0 } else { 0.3 }, Pier::Single => (inner * 0.17).clamp(0.7, 2.6), Pier::Columns => (0.45 + high * 0.018).clamp(0.5, 1.1) };
-            let cols: Vec<f64> = if pier == Pier::Columns { let n = ((inner / 6.5).round() as usize + 1).max(2); let reach = inner / 2.0 - half - 0.35; (0..n).map(|c| m - reach + 2.0 * reach * c as f64 / (n - 1) as f64).collect() } else { vec![m] };
+            let half = match pier { _ if slim => thick, Pier::Wall if kind == Haunched => inner * 0.33, Pier::Wall => wide / 2.0 - if kind == Arch { 0.0 } else { 0.3 }, Pier::Single => (inner / tight * 0.17).clamp(0.7, 2.6), Pier::Columns => (0.45 + high * 0.018).clamp(0.5, 1.1) };
+            let cols: Vec<f64> = if pier == Pier::Columns { let n = ((inner / tight / 6.5).round() as usize + 1).max(2); let reach = inner / 2.0 - half - 0.35; (0..n).map(|c| m - reach + 2.0 * reach * c as f64 / (n - 1) as f64).collect() } else { vec![m] };
             let stands = |half: f64| if pier == Pier::Wall { (0..5).all(|c| clear(m + half * (f64::from(c) / 2.0 - 1.0), thick)) } else { cols.iter().all(|o| clear(*o, half)) };
             if !stands(half) { continue }
             if !mine(k) { break }
@@ -375,6 +383,17 @@ fn truss(d: &Deck, work: &Work, out: &mut Out, at: At, mine: &dyn Fn(usize) -> b
 mod tests {
     use super::*;
     fn facts(tags: &Value) -> Facts<'_> { Facts { on: On::Road, class: "secondary", long: 50.0, wide: 11.0, high: 6.0, need: 0.0, water: 0.0, radius: f64::INFINITY, room: 9.0, tags } }
+    #[test]
+    fn a_pier_is_turned_along_the_road_below() {
+        let q = Row { p: [3.0, 4.0], d: [0.6, 0.8], s: 0.0, y: 0.0 };
+        for a in [0.3f64, 1.2, 2.0, 4.0] {
+            let dir = [a.cos(), a.sin()];
+            let (t, to) = (along(&q, dir), |t: f64| { let p = turned(&q, t).across(5.0); [(p[0] - 3.0) / 5.0, (p[1] - 4.0) / 5.0] });
+            let got = to(t);
+            assert!(t.abs() <= 1.5708 && (got[0] * dir[1] - got[1] * dir[0]).abs() < 1e-9, "{a}: {t} {got:?} {dir:?}");
+        }
+        assert_eq!(turned(&q, 0.0).across(2.0), q.across(2.0));
+    }
     #[test]
     fn a_kind_for_each_task() {
         let none = Value::Null;

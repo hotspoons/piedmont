@@ -248,6 +248,7 @@ impl Plan {
         for p in parts {
             stood.stands.extend(p.stood.stands.iter().filter(|s| near(&s.at) && (parts.len() == 1 || seen.insert([once(&s.at), [s.what as u64, s.yaw.unwrap_or(0.0).to_bits()]]))));
             stood.barriers.extend(p.stood.barriers.iter().filter(|b| over(&b.line) && (parts.len() == 1 || seen.insert([once(&b.line[0]), once(&b.line[b.line.len() - 1])]))).cloned());
+            stood.names.extend(p.stood.names.iter().filter(|j| (0..2).all(|i| j.at[i] >= lo[i] - 60.0 && j.at[i] <= hi[i] + 60.0) && (parts.len() == 1 || seen.insert([once(&j.at), [1; 2]]))).cloned());
         }
         breath().await;
         let mut homes: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
