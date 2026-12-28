@@ -15,7 +15,7 @@ use options::Options;
 use piedmont_engine::{files::Nobody, registry::Rate, site::Site, Game, World};
 use piedmont_host::{live::Program, modules::{All, Modules}};
 use piedmont_os::{place, Disk, Place};
-use piedmont_view::{Dress, News};
+use piedmont_view::{Atlas, Dress, News};
 use std::{cell::RefCell, process::ExitCode, rc::Rc};
 
 /// (so that the picture can say what is held)
@@ -72,6 +72,8 @@ const FUEL: u64 = 10_000_000;
 
 /// what dresses the map for the renderer, with threads of its own
 fn dress(o: &Options) -> Dress { Dress::new(match &o.files { Some(f) => Box::new(Disk::new(f, "scene")), None => Box::new(Nobody) }, o.season.day, 1) }
+/// and the map one looks at, with one more
+fn atlas(o: &Options) -> Atlas { let mut a = Atlas::new(match &o.files { Some(f) => Box::new(Disk::new(f, "map")), None => Box::new(Nobody) }); a.goal = o.to; a }
 /// what somebody was told, on the terminal too
 fn hear(n: &mut News, w: &mut World) { for s in n.hear(w) { println!("{:7.2} s  {s}", w.time) } }
 /// what each subsystem took and who hangs on it

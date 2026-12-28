@@ -24,6 +24,7 @@ pub mod plan;
 pub mod registry;
 pub mod rides;
 pub mod roads;
+pub mod route;
 pub mod site;
 pub mod solid;
 pub mod streams;
@@ -144,6 +145,10 @@ impl World {
     /// Puts the car on its wheels at a place. `yaw` 0 is east, growing to the south.
     pub fn place(&mut self, x: f64, z: f64, yaw: f64) {
         let y = self.ground(x, z).unwrap_or(0.0);
+        self.set_down([x, y, z], yaw)
+    }
+    /// the same, on something that is that high: a bridge
+    pub fn set_down(&mut self, [x, y, z]: V, yaw: f64) {
         let World { car: Some(car), physics, .. } = self else { return };
         car.place(physics, [x, y + 0.35 + 0.4, z], yaw);
         self.now = car.pose(&self.physics);

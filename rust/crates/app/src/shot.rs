@@ -1,6 +1,6 @@
 //! The game with no window: sixty pictures' worth of play a second, as fast as it goes, and the last one drawn. The
 //! ground is waited for, so the same command ends in the same place every time.
-use crate::{dress, gpu::{backends, finish, instance, open, shot}, hear, options::{press, sounds, Options}, table};
+use crate::{atlas, dress, gpu::{backends, finish, instance, open, shot}, hear, options::{press, sounds, Options}, table};
 use piedmont_engine::{clock::Times, Game};
 use piedmont_host::live::Program;
 use piedmont_speaker::Tape;
@@ -54,9 +54,13 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let canvas = gpu.canvas(size);
     let (view, mut times) = (canvas.create_view(&Default::default()), Times::default());
     let (mut card, mut sun) = (Times::default(), o.sun());
+    let mut map = atlas(o);
+    if let Some(at) = o.whole { map.see(&mut g.world, at) }
+    if o.look.is_none() || map.open { let t = Instant::now(); map.settle(&gpu, &mut s, &mut g.world, size); println!("the map: {:.2} s", t.elapsed().as_secs_f64()) }
+    let aside = piedmont_view::map::aside(size);
     for i in 0..11 {
         let t = Instant::now();
-        piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none()).then_some(&Words { news: &news.lines(), panel: &[], menu: None }), None, &view, size);
+        piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none() && !map.open).then_some(&Words { news: &news.lines(), panel: &[], menu: None, aside }), None, &view, size);
         finish(&gpu)?;
         for ms in s.took().into_iter().flatten() { card.add(ms / 1000.0) }
         // (the first one makes things)

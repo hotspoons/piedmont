@@ -63,11 +63,11 @@ pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
     let mut foot = p.size[1] - 22.0 * dot;
     if !w.name().is_empty() {
         let up = w.rider.as_ref().filter(|r| !r.state.grounded).and_then(|r| Some(r.state.at[1] - w.level(r.state.at[0], r.state.at[2], r.state.at[1])?)).map_or(String::new(), |h| format!("  {h:.0} m up"));
-        p.line(left, foot, &format!("{:>3.0} mph  {}{up}{}", w.heading().1 * 2.236_936, w.name(), if w.paused { "  paused" } else { "" }), white);
+        p.line(left + words.aside, foot, &format!("{:>3.0} mph  {}{up}{}", w.heading().1 * 2.236_936, w.name(), if w.paused { "  paused" } else { "" }), white);
         foot -= step * 1.3;
     }
     if let Some(t) = &b.prompt { let t = format!("G  {t}"); let x = (p.size[0] - p.wide(&t)) / 2.0; p.line(x, p.size[1] * 0.7, &t, sand) }
-    for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = wrap(n, most); v.reverse(); v }) { p.line(left, foot, &l, white); foot -= step }
+    for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = wrap(n, most.saturating_sub((words.aside / (8.0 * dot)) as usize).max(10)); v.reverse(); v }) { p.line(left + words.aside, foot, &l, white); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box
     let wide = words.panel.iter().map(|l| l.chars().count()).max().unwrap_or(0).min(most);
     let mut y = left;

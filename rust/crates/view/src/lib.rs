@@ -16,6 +16,7 @@ mod pylon;
 pub mod hud;
 mod menu;
 pub mod light;
+pub mod map;
 mod street;
 mod stuff;
 mod water;
@@ -35,8 +36,9 @@ const SEEN: f32 = 5200.0;
 pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov } }
 /// what is written on a picture besides what the world itself says: what somebody was told, oldest first, and a box of lines on the right
 #[derive(Clone, Copy, Default)]
-pub struct Words<'a> { pub news: &'a [String], pub panel: &'a [String], pub menu: Option<&'a Menu> }
+pub struct Words<'a> { pub news: &'a [String], pub panel: &'a [String], pub menu: Option<&'a Menu>, /** dots at the left of the last lines that are somebody else's: the small map's */ pub aside: f32 }
 pub use menu::{Ask, Menu, Settings};
+pub use map::Atlas;
 /// One picture of the world, with words on it; none: nothing at all is written. `dt`: seconds since the last; none: this one stands alone.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Words>, dt: Option<f64>, to: &TextureView, size: [u32; 2]) {
