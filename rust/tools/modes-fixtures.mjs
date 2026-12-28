@@ -21,7 +21,7 @@ const RUNS = {
   legs: [['walk-third', 1, GROUND], ['walk-third', 2, POND], ['walk', 3, GROUND, true], ['horse', 4, GROUND], ['deer', 5, GROUND]],
   wheels: [['motorcycle', 1, GROUND], ['motorcycle', 2, GROUND], ['atv', 3, GROUND], ['atv', 4, [-4, 0, 30, -1.6, 0]], ['bicycle', 5, GROUND], ['skateboard', 6, GROUND], ['tricycle', 7, GROUND]],
   air: [['plane', 1, SKY], ['plane', 2, LOW], ['jet', 3, [0, 400, 0, 0.7, 150]], ['jet', 4, [0, 900, 0, 2, 220]], ['helicopter', 5, LOW], ['helicopter', 6, SKY], ['omnicopter', 7, LOW], ['ornithopter', 8, SKY], ['bird', 9, SKY], ['bird', 10, LOW], ['winged', 11, LOW], ['ufo', 12, LOW]],
-  boats: [['motorboat', 1, POND], ['jetski', 2, POND], ['kayak', 3, POND], ['rowboat', 4, POND]],
+  boats: [['motorboat', 1, POND], ['jetski', 2, POND], ['kayak', 3, POND], ['rowboat', 4, POND], ['motorboat', 5, [-12, 0.1, 40, 2.2, 0]], ['jetski', 6, [-44, 0.1, 66, -1, 0]]],
 }
 for (const what of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(RUNS)) {
   const out = RUNS[what].flatMap(([id, seed, from, first]) => [`ride ${id} ${seed} ${from.join(' ')} ${first ? 1 : 0}`, ...T.ride(id, seed, from, 40, !!first).map((r) => r.join(' '))])

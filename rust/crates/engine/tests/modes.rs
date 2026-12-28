@@ -65,3 +65,5 @@ fn legs() { holds(include_str!("fixtures/legs.txt")) }
 fn wheels() { holds(include_str!("fixtures/wheels.txt")) }
 #[test]
 fn air() { holds(include_str!("fixtures/air.txt")) }
+#[test]
+fn boats() { holds(include_str!("fixtures/boats.txt")) }

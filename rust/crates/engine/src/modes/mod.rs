@@ -4,6 +4,7 @@
 //! `tests/modes.rs` holds each to the TypeScript, bit for bit.
 pub mod air;
 pub mod around;
+pub mod boat;
 pub mod row;
 use crate::car::{hypot3, V};
 use piedmont_core::jsmath::{atan, atan2, cos, exp, hypot, pow, sin, tan};
@@ -274,7 +275,8 @@ pub fn step(row: &Row, s: &mut State, c: &Intent, dt: f64, w: &dyn Around, first
             Motion::Legs(m) => { legs(m, &row.body, s, &c, d, w, first); c.jump = false }
             Motion::Wheels(m) => { wheels(m, &row.body, s, &c, d, w); if m.hop > 0.0 { c.jump = false } }
             Motion::Air(m) => match &m.legs { Some(l) => winged(m, l, &row.body, s, &c, d, w), None => air::step(m, &row.body, s, &c, d, w) },
-            Motion::Car | Motion::Boat(_) | Motion::Other(_) => { s.speed = 0.0; s.vel = [0.0, s.vel[1], 0.0] }
+            Motion::Boat(m) => boat::step(m, &row.body, s, &c, d, w),
+            Motion::Car | Motion::Other(_) => { s.speed = 0.0; s.vel = [0.0, s.vel[1], 0.0] }
         }
         bump = bump.max(s.bump);
         left -= SUB;
