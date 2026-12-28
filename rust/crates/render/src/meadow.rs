@@ -20,7 +20,7 @@ const LEAVES: [f64; 4] = [0.5, 0.3, 0.15, 0.07];
 #[derive(Clone)]
 struct Field { map: wgpu::TextureView, deep: wgpu::TextureView, told: wgpu::Buffer, own: wgpu::BindGroup, above: wgpu::Buffer, look: wgpu::BindGroup, mid: Option<[f64; 2]>, stamp: u64 }
 #[derive(Clone)]
-pub struct Meadow { fields: [Field; 2], ground: wgpu::RenderPipeline, bare: [wgpu::RenderPipeline; 2], plant: [wgpu::RenderPipeline; 3], /** corners in threes: blades of three, two and one joint, and leaves */ idx: [wgpu::Buffer; 4], rows: Room, draws: Vec<(usize, usize, u32, Range<u32>)> }
+pub struct Meadow { fields: [Field; 2], ground: wgpu::RenderPipeline, bare: [wgpu::RenderPipeline; 3], plant: [wgpu::RenderPipeline; 3], /** corners in threes: blades of three, two and one joint, and leaves */ idx: [wgpu::Buffer; 4], rows: Room, draws: Vec<(usize, usize, u32, Range<u32>)> }
 /// bytes on the card, but for the rows
 pub const WEIGHT: u64 = (SIDE * SIDE) as u64 * 12 * 2 + 1_100_000;
 
@@ -60,7 +60,7 @@ impl Meadow {
         let idx = |v: Vec<u32>| { let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("blades"), size: (v.len() * 4) as u64, usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); g.queue.write_buffer(&b, 0, bytes(&v)); b };
         let blades = |segs: u32, n: u32| idx((0..n).flat_map(|b| { let o = b * (segs * 2 + 1); (0..segs - 1).flat_map(move |k| [0, 1, 2, 1, 3, 2].map(|i| o + k * 2 + i)).chain([0, 1, 2].map(move |i| o + segs * 2 - 2 + i)) }).collect());
         Meadow {
-            fields, ground: pipe(&["GROUND"], piece, 28, &corner), bare: [pipe(&[], &none, 56, &point), pipe(&[], &none, 64, &point)], plant: [plant(&[]), plant(&["TUFT"]), plant(&["FALLEN"])],
+            fields, ground: pipe(&["GROUND"], piece, 28, &corner), bare: [pipe(&[], &none, 56, &point), pipe(&[], &none, 64, &point), pipe(&[], &none, 36, &point)], plant: [plant(&[]), plant(&["TUFT"]), plant(&["FALLEN"])],
             idx: [blades(1, 3150), blades(2, 4352), blades(3, 12_800), idx((0..1360).flat_map(|l| [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4].map(|i| l * 6 + i)).collect())], rows: Room::default(), draws: vec![],
         }
     }
@@ -131,7 +131,7 @@ impl Meadow {
         r
     }
     /// what streets and what houses are drawn from above with
-    pub fn bare(&self) -> &[wgpu::RenderPipeline; 2] { &self.bare }
+    pub fn bare(&self) -> &[wgpu::RenderPipeline; 3] { &self.bare }
     pub fn draw(&self, r: &mut wgpu::RenderPass) -> [u32; 2] {
         let Some(rows) = &self.rows.0 else { return [0; 2] };
         let mut n = [0; 2];

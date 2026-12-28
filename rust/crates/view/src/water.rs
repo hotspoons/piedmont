@@ -1,0 +1,109 @@
+//! The water on one tile of ground (`world/water.ts`): streams as ribbons as wide as they were measured, with foam where
+//! they fall, and ponds as flat sheets, both cut at the tile's edge so that they come and go with the ground they lie on.
+use piedmont_engine::{files::breath, site::Tile, water::{Pond, Stream, Wet, STANDS}};
+use piedmont_render::Wave;
+
+type P = [f64; 2];
+/// as the web game draws water unless a map says otherwise: its `swamp` look, how deep a stream's middle and a pond are taken to be, m
+const CROWN: f32 = 0.5;
+const POND: f32 = 0.9;
+/// where the wind blows to: `WATER_WIND_DEG`
+const WIND: f64 = 37.0;
+/// a stream is lifted to this little under the ground that a road's bank has raised over it, m, but no more than so much
+const UNDER: f64 = 0.3;
+const LIFT: f64 = 1.5;
+/// `kind` of a corner
+const LINE: f32 = 0.0;
+const SHEET: f32 = 1.0;
+const FOAM: f32 = 2.0;
+
+pub async fn lie(t: &Tile, wet: &Wet) -> (Vec<Wave>, Vec<u32>) {
+    let mut out = (vec![], vec![]);
+    for (i, s) in wet.streams.iter().enumerate() { stream(t, s, &mut out); if i % 8 == 7 { breath().await } }
+    for p in &wet.ponds { pond(t, p, &mut out); breath().await }
+    out
+}
+fn stream(t: &Tile, s: &Stream, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
+    let n = s.pts.len();
+    let at = |i: usize| [s.pts[i][0], -s.pts[i][1]];
+    let near = |i: usize| t.beside(at(i)[0], at(i)[1]);
+    let mut ribbon = |from: usize, to: usize, up: f64, wide: f64, kind: f32| {
+        // of a stream that leaves this tile, what is between two of its points is here if its middle is
+        let mine = |i: usize| i >= from && i < to && { let (a, b) = (at(i), at(i + 1)); t.ground((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0).is_some() };
+        let mut last = None;
+        for i in from..=to {
+            if !mine(i) && !(i > from && mine(i - 1)) { last = None; continue }
+            let (a, b, p) = (at(i.saturating_sub(1).max(from)), at((i + 1).min(to)), at(i));
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let d = if len < 1e-4 { [1.0, 0.0] } else { [(b[0] - a[0]) / len, (b[1] - a[1]) / len] };
+            let own = s.pts[i][2] + STANDS;
+            let y = near(i).map(|g| g - UNDER - own).filter(|l| *l > 0.0 && *l <= LIFT).map_or(own, |l| own + l) + up;
+            let half = s.pts[i][3] / 2.0 * wide;
+            let first = v.len() as u32;
+            let along = (i - from) as f32 / (to - from) as f32;
+            for k in [-1.0, 0.0, 1.0] {
+                v.push(Wave { at: [(p[0] - d[1] * half * k) as f32, y as f32, (p[1] + d[0] * half * k) as f32], own: [if k == 0.0 || kind == FOAM { CROWN } else { 0.0 }, d[0] as f32, d[1] as f32, kind], uv: [k as f32 * 0.5 + 0.5, along] });
+            }
+            if let Some(o) = last { for k in 0..2u32 { idx.extend([o + k, first + k, o + k + 1, o + k + 1, first + k, first + k + 1]) } }
+            last = mine(i).then_some(first);
+        }
+    };
+    ribbon(0, n - 1, 0.0, 1.0, LINE);
+    for &(a, b, falls) in &s.falls { ribbon(a, b, 0.06, if falls { 1.15 } else { 0.9 }, FOAM) }
+}
+/// How big the waves are on it, 0.12 to 1 of the open water's: by how far the wind blows over it, which is about its width.
+fn waves(p: &Pond) -> f64 {
+    let n = p.ring.len();
+    let round: f64 = (0..n).map(|i| { let (a, b) = (p.ring[i], p.ring[(i + 1) % n]); (a[0] - b[0]).hypot(a[1] - b[1]) }).sum();
+    (0.02 * (4.0 * p.area / round.max(1.0)).powf(0.68) / 10.5).clamp(0.12, 1.0)
+}
+fn pond(t: &Tile, p: &Pond, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
+    let ring: Vec<P> = p.ring.iter().map(|q| [q[0], -q[1]]).collect();
+    let (size, wind) = (waves(p), WIND.to_radians());
+    let own = [POND, (wind.cos() * size) as f32, (wind.sin() * size) as f32, SHEET];
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(a, b)| t.spot(a, b));
+    slices(&ring, &corners, |q| {
+        let first = v.len() as u32;
+        v.extend(q.map(|a| Wave { at: [a[0] as f32, p.at(a[0], -a[1]) as f32, a[1] as f32], own, uv: [0.5, 0.5] }));
+        idx.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
+    });
+}
+/// What two rings have in common, the second without a dent, in slices from north to south: north-west, north-east, south-west and south-east corner of each.
+fn slices(ring: &[P], tile: &[P], mut put: impl FnMut([P; 4])) {
+    let edges = |r: &[P]| -> Vec<(P, P)> { (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()])).filter(|(a, b)| a[1] != b[1]).map(|(a, b)| if a[1] < b[1] { (a, b) } else { (b, a) }).collect() };
+    let x = |e: &(P, P), z: f64| e.0[0] + (e.1[0] - e.0[0]) * (z - e.0[1]) / (e.1[1] - e.0[1]);
+    let (lo, hi) = tile.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+    let (sides, mut water) = (edges(tile), edges(ring));
+    water.retain(|e| e.1[1] > lo && e.0[1] < hi);
+    let mut cuts: Vec<f64> = tile.iter().map(|p| p[1]).chain(water.iter().flat_map(|e| [e.0[1], e.1[1]])).filter(|z| *z >= lo && *z <= hi).collect();
+    // where a bank crosses the tile's edge
+    for a in &water { for b in &sides {
+        let (top, end) = (a.0[1].max(b.0[1]), a.1[1].min(b.1[1]));
+        if top >= end { continue }
+        let (p, q) = (x(a, top) - x(b, top), x(a, end) - x(b, end));
+        if p * q < 0.0 { cuts.push(top + (end - top) * p / (p - q)) }
+    } }
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|b, a| *b - *a < 1e-3);
+    for c in cuts.windows(2) {
+        let mid = (c[0] + c[1]) / 2.0;
+        let at = |e: &[(P, P)]| { let mut o: Vec<(P, P)> = e.iter().filter(|e| e.0[1] <= mid && e.1[1] > mid).copied().collect(); o.sort_by(|a, b| x(a, mid).total_cmp(&x(b, mid))); o };
+        let edge = at(&sides);
+        let [west, east] = edge[..] else { continue };
+        for s in at(&water).chunks_exact(2) {
+            let l = if x(&s[0], mid) < x(&west, mid) { west } else { s[0] };
+            let r = if x(&s[1], mid) > x(&east, mid) { east } else { s[1] };
+            if x(&l, mid) >= x(&r, mid) { continue }
+            put([[x(&l, c[0]), c[0]], [x(&r, c[0]), c[0]], [x(&l, c[1]), c[1]], [x(&r, c[1]), c[1]]]);
+        }
+    }
+}
+#[test]
+fn a_pond_is_cut_at_the_edge_of_its_tile() {
+    // a pond like a U, half of it on the tile
+    let ring = [[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [20.0, 30.0], [20.0, 10.0], [10.0, 10.0], [10.0, 30.0], [0.0, 30.0]];
+    let sum = |tile: &[P]| { let mut a = 0.0; slices(&ring, tile, |q| { a += (q[1][0] - q[0][0] + q[3][0] - q[2][0]) / 2.0 * (q[2][1] - q[0][1]) }); a };
+    assert!((sum(&[[-50.0, -50.0], [50.0, -50.0], [50.0, 50.0], [-50.0, 50.0]]) - 700.0).abs() < 1e-6);
+    let (west, east) = (sum(&[[-50.0, -50.0], [13.0, -50.0], [17.0, 50.0], [-50.0, 50.0]]), sum(&[[13.0, -50.0], [50.0, -50.0], [50.0, 50.0], [17.0, 50.0]]));
+    assert!((west + east - 700.0).abs() < 0.1 && west > 300.0 && east > 300.0, "{west} {east}");
+}

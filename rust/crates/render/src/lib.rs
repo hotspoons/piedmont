@@ -11,7 +11,7 @@ mod shade;
 mod timer;
 pub mod wgsl;
 pub use clouds::STORM;
-pub use data::{way, Block, Bud, Clouds, Corner, Eye, Grown, House, Level, Light, Noise, Piece, Plant, Rect, Sky, Sprig, Storm, Stuff, Tree, Way, Weather, OFF, ROUND};
+pub use data::{way, Block, Bud, Clouds, Corner, Eye, Grown, House, Level, Light, Noise, Piece, Plant, Rect, Sky, Sprig, Storm, Stuff, Tree, Wave, Way, Weather, OFF, ROUND};
 pub use scene::{Scene, Shot};
 pub use timer::Timer;
 pub use wgpu;

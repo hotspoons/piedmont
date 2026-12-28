@@ -3,15 +3,15 @@ use crate::{clouds::Clouding, data::*, grove::Grove, kit::{entry, levels, pictur
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone)]
-struct Up { weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))> }
+struct Up { weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))> }
 pub struct Scene {
     kit: Kit, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
-    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, grove: Option<Grove>, meadow: Meadow, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
+    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, grove: Option<Grove>, meadow: Meadow, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
     /// of the last picture
     pub triangles: u32, pub draws: u32,
 }
 /// what is in a picture and is another in every one
-pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub rects: &'a [Rect], pub seconds: f64, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
+pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
 /// a buffer that is made anew when it is too small
 #[derive(Default, Clone)]
 pub(crate) struct Room(pub(crate) Option<wgpu::Buffer>);
@@ -43,6 +43,14 @@ impl Scene {
             let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("falling"), layout: &one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
             (kit.pipeline(d, "falling.wgsl", How { own: Some(&one), behind: true, blend: true, ..Default::default() }), b, group)
         };
+        let wave = attrs![0 => Float32x3, 1 => Float32x4, 2 => Float32x2];
+        let water = {
+            let see = wgpu::ShaderStages::FRAGMENT;
+            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &[entry(0, see, picture()), entry(1, see, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true }), entry(2, wgpu::ShaderStages::VERTEX_FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
+            let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("sea"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let how = How { own: Some(&one), behind: true, blend: true, ..Default::default() };
+            (kit.pipeline(d, "water.wgsl", How { buffers: &of(36, Vertex, &wave), ..how }), kit.pipeline(d, "water.wgsl", How { flags: &["SEA"], ..how }), one, b)
+        };
         Scene {
             ground: kit.pipeline(d, "ground.wgsl", How { own: Some(&own), buffers: &of(28, Vertex, &corner), ..Default::default() }),
             road: kit.pipeline(d, "road.wgsl", How { buffers: &of(56, Vertex, &way), bias: 4, ..Default::default() }),
@@ -51,7 +59,7 @@ impl Scene {
             block: kit.pipeline(d, "block.wgsl", How { buffers: &of(80, Instance, &row), ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { buffers: &of(32, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), grove: None, meadow, clouds, falling, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
+            post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), grove: None, meadow, clouds, falling, water, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }
     /// the same pieces, to be drawn on another format
@@ -91,13 +99,14 @@ impl Scene {
         let v = wgpu::BufferUsages::VERTEX;
         // a ball round all that is in it, to tell whether any of it is in the picture
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-        for p in p.ground.iter().map(|c| c.at).chain(p.houses.iter().map(|c| c.at)).chain(p.trees.iter().map(|t| [t.at[0], t.at[1] + t.tall, t.at[2]])) { for i in 0..3 { lo[i] = lo[i].min(p[i]); hi[i] = hi[i].max(p[i]) } }
+        for p in p.ground.iter().map(|c| c.at).chain(p.houses.iter().map(|c| c.at)).chain(p.water.iter().map(|c| c.at)).chain(p.trees.iter().map(|t| [t.at[0], t.at[1] + t.tall, t.at[2]])) { for i in 0..3 { lo[i] = lo[i].min(p[i]); hi[i] = hi[i].max(p[i]) } }
         let round = ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0);
         let size = |b: &[u8]| b.len() as u64;
         self.pieces.insert(key, Up {
-            photo_weight, weight: photo_weight + p.cover.as_deref().map_or(4, weight) + size(bytes(&p.ground)) + size(bytes(&p.idx)) + size(bytes(&p.ways)) + size(bytes(&p.way_idx)) + size(bytes(&p.houses)) + size(bytes(&p.house_idx)) + size(bytes(&p.trees)),
+            photo_weight, weight: photo_weight + p.cover.as_deref().map_or(4, weight) + size(bytes(&p.ground)) + size(bytes(&p.idx)) + size(bytes(&p.ways)) + size(bytes(&p.way_idx)) + size(bytes(&p.water)) + size(bytes(&p.water_idx)) + size(bytes(&p.houses)) + size(bytes(&p.house_idx)) + size(bytes(&p.trees)),
             round, ground: buffer(bytes(&p.ground), v), idx: buffer(bytes(&p.idx), wgpu::BufferUsages::INDEX), count: p.idx.len() as u32, photo, own,
             ways: (!p.ways.is_empty()).then(|| (buffer(bytes(&p.ways), v), buffer(bytes(&p.way_idx), wgpu::BufferUsages::INDEX), p.way_idx.len() as u32)),
+            water: (!p.water_idx.is_empty()).then(|| (buffer(bytes(&p.water), v), buffer(bytes(&p.water_idx), wgpu::BufferUsages::INDEX), p.water_idx.len() as u32)),
             houses: (!p.houses.is_empty()).then(|| (buffer(bytes(&p.houses), v), buffer(bytes(&p.house_idx), wgpu::BufferUsages::INDEX), p.plain, p.house_idx.len() as u32)),
             trees: (!p.trees.is_empty()).then(|| (Arc::new(p.trees.clone()), (buffer(bytes(&p.trees), v), p.trees.len() as u32))),
         });
@@ -106,7 +115,11 @@ impl Scene {
     pub fn took(&mut self) -> Option<Vec<f64>> { self.timer.as_mut().map(Timer::take) }
     pub fn draw(&mut self, g: &Gpu, s: &Shot, view: &wgpu::TextureView, size: [u32; 2]) {
         let d = &g.device;
-        if self.target.as_ref().is_none_or(|t| t.size != size) { self.target = Some(self.post.target(d, size)) }
+        // (what water needs is made when there is first some to be seen)
+        let sees = crate::scene::clip(&s.eye, size).0;
+        let wet = s.sea.is_some() || self.pieces.values().any(|t| t.water.is_some() && in_view(&sees, t.round));
+        if self.target.as_ref().is_none_or(|t| t.size != size || wet && t.under.is_none()) { self.target = Some(self.post.target(d, size, (wet || self.target.as_ref().is_some_and(|t| t.under.is_some())).then_some((&self.water.2, &self.water.3)))) }
+        if let Some([y, half]) = s.sea { g.queue.write_buffer(&self.water.3, 0, bytes(&[y, half, 1.0, 0.0])) }
         let due = self.shade.aim(&g.queue, &s.eye, s.sky.light.lamp);
         if self.clouds.size(g, size) { let c = &self.clouds; self.kit.clouds(d, [&c.shaded, &c.picture(), c.far(), &c.around]) }
         let (mut first, last) = self.timer.as_mut().and_then(Timer::writes).unzip();
@@ -127,9 +140,11 @@ impl Scene {
             let mut r = self.meadow.from_above(&mut e, i, &self.kit.common);
             let on: Vec<&Up> = self.pieces.values().filter(|t| { let (at, r) = t.round; (f64::from(at[0]) - mid[0]).abs().max((f64::from(at[2]) - mid[1]).abs()) < half + f64::from(r) }).collect();
             for t in &on { r.set_bind_group(1, &t.own, &[]); r.set_vertex_buffer(0, t.ground.slice(..)); r.set_index_buffer(t.idx.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..t.count, 0, 0..1) }
-            let [ways, houses] = self.meadow.bare();
+            let [ways, houses, water] = self.meadow.bare();
             r.set_pipeline(ways);
             for (b, i, n) in on.iter().filter_map(|t| t.ways.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1) }
+            r.set_pipeline(water);
+            for (b, i, n) in on.iter().filter_map(|t| t.water.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1) }
             r.set_pipeline(houses);
             for (b, i, _, n) in on.iter().filter_map(|t| t.houses.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1) }
         }
@@ -146,14 +161,27 @@ impl Scene {
             for (b, i, _, n) in self.pieces.values().filter(|t| self.shade.holds(c, t.round)).filter_map(|t| t.houses.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); self.draws += 1 }
             if let Some(w) = &self.grove { self.draws += w.cast(&mut r, c, self.pieces.values().filter(|t| t.trees.is_some() && self.shade.holds(c, t.round)).map(|t| &t.trees.as_ref().unwrap().1)) }
         }
+        let seen: Vec<&Up> = self.pieces.values().filter(|t| in_view(&sight, t.round)).collect();
+        // where there is water, all else is drawn first, brought together and kept: the water mirrors it
+        let under = to.under.as_ref().filter(|_| wet);
+        let store = if under.is_some() { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
+        let falling = |r: &mut wgpu::RenderPass, sum: &mut (u32, u32)| if s.weather.count > 0 {
+            let w = &s.weather;
+            let four = |a: [f32; 3], b: f32| [a[0], a[1], a[2], b];
+            g.queue.write_buffer(&self.falling.1, 0, bytes(&[[w.side, w.count as f32, w.wander, w.cover], four(w.way, w.long), four(w.gone, w.wide), four(w.tint, 0.0)]));
+            r.set_pipeline(&self.falling.0);
+            r.set_bind_group(1, &self.falling.2, &[]);
+            r.draw(0..6, 0..w.count);
+            sum.0 += w.count * 2; sum.1 += 1;
+        };
+        let mut sum = (0, 0);
         {
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"), timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(&to.one), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard } })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(under.map_or(&to.one, |u| &u.0)), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store } })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store }), stencil_ops: None }),
             });
             r.set_bind_group(0, &self.kit.common, &[]);
-            let seen: Vec<&Up> = self.pieces.values().filter(|t| in_view(&sight, t.round)).collect();
             if !s.blocks.is_empty() {
                 r.set_pipeline(&self.block);
                 r.set_vertex_buffer(0, at_blocks.slice(..));
@@ -186,16 +214,23 @@ impl Scene {
             // last, so that only what is left open is painted
             r.set_pipeline(&self.sky);
             r.draw(0..3, 0..1);
-            if s.weather.count > 0 {
-                let w = &s.weather;
-                let four = |a: [f32; 3], b: f32| [a[0], a[1], a[2], b];
-                g.queue.write_buffer(&self.falling.1, 0, bytes(&[[w.side, w.count as f32, w.wander, w.cover], four(w.way, w.long), four(w.gone, w.wide), four(w.tint, 0.0)]));
-                r.set_pipeline(&self.falling.0);
-                r.set_bind_group(1, &self.falling.2, &[]);
-                r.draw(0..6, 0..w.count);
-                self.triangles += w.count * 2; self.draws += 1;
-            }
+            if under.is_none() { falling(&mut r, &mut sum) }
         }
+        if let Some((_, own)) = under {
+            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("water"), timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(&to.one), ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard } })],
+                // (only read, here and by the water itself)
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: None, stencil_ops: None }),
+            });
+            r.set_bind_group(0, &self.kit.common, &[]);
+            r.set_bind_group(1, own, &[]);
+            if s.sea.is_some() { r.set_pipeline(&self.water.1); r.draw(0..128 * 128 * 6, 0..1); sum.0 += 128 * 128 * 2; sum.1 += 1 }
+            r.set_pipeline(&self.water.0);
+            for (b, i, n) in seen.iter().filter_map(|t| t.water.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); sum.0 += n / 3; sum.1 += 1 }
+            falling(&mut r, &mut sum);
+        }
+        self.triangles += sum.0; self.draws += sum.1;
         self.post.measure(&mut e, &self.kit, to);
         {
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("film"), timestamp_writes: last, color_attachments: &[Some(whole(view))], ..Default::default() });
@@ -256,5 +291,5 @@ mod tests {
         assert!(in_view(&m, ([-50.0, 0.0, 0.0], 60.0)));
     }
     #[test]
-    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>()), (28, 64, 80, 32, 56)) }
+    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>()), (28, 64, 80, 32, 56, 36)) }
 }

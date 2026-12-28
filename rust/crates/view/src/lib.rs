@@ -10,6 +10,7 @@ pub mod hud;
 pub mod light;
 mod street;
 mod stuff;
+mod water;
 pub mod trees;
 pub use dress::{Dress, Made};
 pub use stuff::stuff;
@@ -17,9 +18,11 @@ pub use figures::{block, blocks, car, figure, yaw_pose};
 use piedmont_engine::{camera::Camera, World};
 use light::Sun;
 use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shot};
-use piedmont_engine::weather::overcast;
+use piedmont_engine::{site::SEA, weather::overcast};
 use std::collections::VecDeque;
 
+/// m: how far the sea is drawn: as far as the ground is
+const SEEN: f32 = 5200.0;
 pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov } }
 /// what is written on a picture besides what the world itself says: what somebody was told, oldest first, and a box of lines on the right
 #[derive(Clone, Copy, Default)]
@@ -39,7 +42,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
     let weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let clouds = sun.over.clouds(k, at, base, &sun.lit);
-    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, ground: &|x, z| w.ground(x, z) }, to, size)
+    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), ground: &|x, z| w.ground(x, z) }, to, size)
 }
 
 /// the last things somebody was told, each for a few seconds

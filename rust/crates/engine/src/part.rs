@@ -1,17 +1,17 @@
 //! A piece of what lies on a map: the whole of it, as a small map's manifest has it, or one square kilometre of a large
 //! one, which is a file of its own (`vt/0/<x>_<y>.json`, bake/vtiles.py). `Plan::join` puts pieces together again.
-use crate::{files::breath, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}};
+use crate::{files::breath, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}, water::Wet};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
 type P = [f64; 2];
-/// `whole`: with what is only seen from close by: walks, drives, car parks, what the land is used for, and its water
+/// `whole`: with what is only seen from close by: walks, drives, car parks, and what the land is used for
 #[derive(Default)]
 pub struct Part {
     pub whole: bool,
     pub roads: Vec<Arc<Road>>, pub paths: Vec<Arc<Road>>, pub walks: Vec<Arc<Road>>, pub lots: Vec<Arc<Vec<P>>>, pub buildings: Vec<Arc<Building>>, pub land: Vec<Arc<Land>>,
-    /// the junctions as the traffic's network reads them, and its water as the manifest has it
-    pub junctions: String, pub water: Value,
+    /// the junctions as the traffic's network reads them, and its water
+    pub junctions: String, pub water: Wet,
 }
 fn n(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 fn points(v: &Value) -> Vec<P> { v.as_array().into_iter().flatten().map(|c| [n(&c[0]), -n(&c[1])]).collect() }
@@ -24,7 +24,7 @@ const KINDS: &[(&str, bool, &[&str])] = &[
     ("buildings", false, &["ring", "tags", "rect", "area_m2", "height_m", "height_src"]),
     ("intersections", false, &["list"]),
     ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, &["kind", "width_m", "marked", "coords"]),
-    ("landuse", true, &["class", "ring"]), ("parking", true, &["ring"]), ("water", true, &["lines", "areas"]),
+    ("landuse", true, &["class", "ring"]), ("parking", true, &["ring"]), ("water", false, &["lines", "areas"]),
 ];
 /// what is asked of a building's tags anywhere
 const TAGS: &[&str] = &["building", "building:levels", "amenity", "shop", "office", "tourism", "name", "parking"];
@@ -40,7 +40,7 @@ impl Part {
             "landuse" => self.land.extend(land(b).map(Arc::new)),
             "buildings" => self.buildings.extend(building(b).map(Arc::new)),
             "intersections" => self.junctions += network_of(&serde_json::json!({ "intersections": b })).trim_start_matches("W 3.6\n"),
-            "water" => self.water = b.clone(),
+            "water" => self.water = Wet::read(b),
             _ => {}
         }
     }
@@ -75,7 +75,7 @@ impl Part {
     pub fn weight(&self) -> u64 {
         let ways: usize = [&self.roads, &self.paths, &self.walks].iter().flat_map(|w| w.iter()).map(|r| 200 + r.line.len() * 16).sum();
         let houses: usize = self.buildings.iter().map(|b| 220 + b.ring.len() * 16 + b.tags.len() * 90).sum();
-        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| 40 + l.len() * 16).sum::<usize>() + self.junctions.len()) as u64
+        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| 40 + l.len() * 16).sum::<usize>() + self.junctions.len() + self.water.weight()) as u64
     }
 }
 /// bytes that are read between two breaths: a millisecond of a slow machine
@@ -165,7 +165,7 @@ mod tests {
             assert_eq!((p.roads[0].name.as_str(), p.roads[0].line.clone(), p.walks[0].marked), ("Main \u{c4} Street", vec![[0.0, 0.0], [100.0, 0.0]], true));
             assert_eq!((p.buildings[0].tag("building"), p.buildings[0].tag("building:levels"), p.buildings[0].tag("addr:street")), ("house", "2", ""));
         }
-        assert!(a.junctions.contains("J 1 2 stop") && a.water["areas"].is_array());
+        assert!(a.junctions.contains("J 1 2 stop") && a.water.ponds.is_empty());
         let far = read(t, false).unwrap();
         assert_eq!((far.roads.len(), far.walks.len(), far.buildings.len()), (1, 0, 1));
         assert!(read(&t[..t.len() / 2], true).is_err() && read("<html>", true).is_err());

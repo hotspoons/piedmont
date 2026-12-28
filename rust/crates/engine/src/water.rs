@@ -1,33 +1,75 @@
-//! Is there water here, how high does it stand and how deep is it: `world/waterindex.ts`. Site metres: x east, y north.
-//! Not here: the earth's roundness over a great lake, the sea of a map that has one, and waves.
+//! The streams and ponds of a map as the bake measured them, and what stands at a place: is there water here, how high
+//! does it stand and how deep is it (`world/waterindex.ts`). Site metres: x east, y north.
+//! Not here: waves.
 use crate::modes::Water;
 use piedmont_core::jsmath::hypot;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::{HashMap, HashSet}, sync::Arc};
+
+/// `pts`: east, north, the bed's height, and how wide; `falls`: from which of them to which, and whether it falls or only runs fast
+pub struct Stream { id: String, pub pts: Vec<[f64; 4]>, pub falls: Vec<(usize, usize, bool)> }
+pub struct Pond { id: String, pub ring: Vec<[f64; 2]>, pub z: f64, pub area: f64, /** a great lake follows the earth: how much lower than at its middle the middle of the map would be */ mid: Option<f64> }
+/// how far the ground falls away with the earth
+pub fn fall(x: f64, y: f64) -> f64 { -(x * x + y * y) / (2.0 * 6_371_000.0) }
+impl Pond {
+    /// how high it stands there
+    pub fn at(&self, x: f64, y: f64) -> f64 { self.z + STANDS * 0.5 + self.mid.map_or(0.0, |m| fall(x, y) - m) }
+}
+/// all the water of a map, or of a piece of one
+#[derive(Default, Clone)]
+pub struct Wet { pub streams: Vec<Arc<Stream>>, pub ponds: Vec<Arc<Pond>> }
+impl Wet {
+    /// `m`: the manifest's `water`
+    pub fn read(m: &Value) -> Wet {
+        let n = |v: &Value| v.as_f64().unwrap_or(0.0);
+        let list = |k: &str| m[k].as_array().into_iter().flatten();
+        let id = |v: &Value| v["id"].as_str().unwrap_or("").to_string();
+        Wet {
+            ponds: list("areas").filter_map(|a| {
+                let ring: Vec<[f64; 2]> = a["ring"].as_array().into_iter().flatten().map(|p| [n(&p[0]), n(&p[1])]).collect();
+                let (k, area) = (ring.len() as f64, n(&a["area_m2"]));
+                (ring.len() > 2).then(|| Arc::new(Pond { id: id(a), z: n(&a["z"]), area, mid: (area > 1e6).then(|| fall(ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k)), ring }))
+            }).collect(),
+            streams: list("lines").filter(|l| l["culvert"] != true).filter_map(|l| {
+                let pts: Vec<[f64; 4]> = l["pts"].as_array().into_iter().flatten().map(|v| [n(&v[0]), n(&v[1]), n(&v[2]), 0.6f64.max(v[3].as_f64().unwrap_or(n(&l["width_m"])))]).collect();
+                let falls = l["falls"].as_array().into_iter().flatten().map(|f| (n(&f["i0"]) as usize, n(&f["i1"]) as usize, f["kind"] == "falls")).filter(|f| f.0 < f.1 && f.1 < pts.len()).collect();
+                (pts.len() > 1).then(|| Arc::new(Stream { id: id(l), pts, falls }))
+            }).collect(),
+        }
+    }
+    /// what of these pieces is between two corners, metres east and SOUTH; what crosses from one to the next is in both, and here once
+    pub fn join<'a>(parts: impl Iterator<Item = &'a Wet>, lo: [f64; 2], hi: [f64; 2]) -> Wet {
+        let over = |l: &mut dyn Iterator<Item = [f64; 2]>| { let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN]; for p in l { b = [b[0].min(p[0]), b[1].min(-p[1]), b[2].max(p[0]), b[3].max(-p[1])] } b[0] <= hi[0] && b[1] <= hi[1] && b[2] >= lo[0] && b[3] >= lo[1] };
+        let (mut out, mut seen) = (Wet::default(), HashSet::new());
+        // (a body in pieces has one name for all of them)
+        let who = |id: &str, x: f64, y: f64| (id.to_string(), x.to_bits(), y.to_bits());
+        for p in parts {
+            out.ponds.extend(p.ponds.iter().filter(|a| over(&mut a.ring.iter().copied()) && seen.insert(who(&a.id, a.ring[0][0], a.ring[0][1]))).cloned());
+            out.streams.extend(p.streams.iter().filter(|l| over(&mut l.pts.iter().map(|p| [p[0], p[1]])) && seen.insert(who(&l.id, l.pts[0][0], l.pts[0][1]))).cloned());
+        }
+        out
+    }
+    /// bytes it holds, nearly
+    pub fn weight(&self) -> usize { self.ponds.iter().map(|p| 120 + p.ring.len() * 16).sum::<usize>() + self.streams.iter().map(|l| 120 + l.pts.len() * 32).sum::<usize>() }
+}
 
 const CELL: f64 = 64.0;
 /// `WATER_DEPTH` in tuning.ts: how high a stream stands over its bed
-const STANDS: f64 = 0.25;
-enum Item { Area { ring: Vec<[f64; 2]>, z: f64 }, Line { a: [f64; 3], b: [f64; 3], half: [f64; 2] } }
+pub const STANDS: f64 = 0.25;
+enum Item { Area(Arc<Pond>), Line { a: [f64; 3], b: [f64; 3], half: [f64; 2] } }
 #[derive(Default)]
 pub struct Waters { items: Vec<Item>, grid: HashMap<(i32, i32), Vec<u32>> }
 impl Waters {
-    /// `m`: the manifest's `water`
-    pub fn read(m: &Value) -> Self {
+    pub fn of(all: &Wet) -> Self {
         let mut w = Waters::default();
-        let n = |v: &Value| v.as_f64().unwrap_or(0.0);
-        for a in m["areas"].as_array().into_iter().flatten() {
-            let ring: Vec<[f64; 2]> = a["ring"].as_array().into_iter().flatten().map(|p| [n(&p[0]), n(&p[1])]).collect();
-            if ring.len() < 3 { continue }
-            let edge = |f: fn(f64, f64) -> f64, k: usize, o: f64| ring.iter().map(|p| p[k]).fold(o, f);
+        for a in &all.ponds {
+            let edge = |f: fn(f64, f64) -> f64, k: usize, o: f64| a.ring.iter().map(|p| p[k]).fold(o, f);
             let (lo, hi) = ([0, 1].map(|k| edge(f64::min, k, f64::INFINITY)), [0, 1].map(|k| edge(f64::max, k, f64::NEG_INFINITY)));
-            w.put(Item::Area { ring, z: n(&a["z"]) }, lo, hi);
+            w.put(Item::Area(a.clone()), lo, hi);
         }
-        for l in m["lines"].as_array().into_iter().flatten().filter(|l| l["culvert"] != true) {
-            let p: Vec<&Value> = l["pts"].as_array().into_iter().flatten().collect();
-            let half = |v: &Value| 0.3f64.max(v[3].as_f64().unwrap_or(n(&l["width_m"])) / 2.0);
-            for s in p.windows(2) {
-                let ([a, b], half) = ([s[0], s[1]].map(|v| [n(&v[0]), n(&v[1]), n(&v[2])]), [half(s[0]), half(s[1])]);
+        for l in &all.streams {
+            for s in l.pts.windows(2) {
+                let ([a, b], half) = ([s[0], s[1]].map(|v| [v[0], v[1], v[2]]), [s[0][3] / 2.0, s[1][3] / 2.0]);
                 let r = half[0].max(half[1]);
                 w.put(Item::Line { a, b, half }, [0, 1].map(|k| a[k].min(b[k]) - r), [0, 1].map(|k| a[k].max(b[k]) + r));
             }
@@ -44,7 +86,8 @@ impl Waters {
         let mut deeper = |y: f64, depth: f64| if best.is_none_or(|b| depth > b.depth) { best = Some(Water { y, depth, under: false }) };
         for i in self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32)).into_iter().flatten() {
             match &self.items[*i as usize] {
-                Item::Area { ring, z } => {
+                Item::Area(p) => {
+                    let ring = &p.ring;
                     // how far inside, by the nearest bank
                     let (mut inside, mut d) = (false, f64::INFINITY);
                     for i in 0..ring.len() {
@@ -52,7 +95,7 @@ impl Waters {
                         if (ay > y) != (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax { inside = !inside }
                         d = d.min(near(x, y, [ax, ay], [bx, by]).0);
                     }
-                    if inside { deeper(z + STANDS * 0.5, 3f64.min(d * 0.5)) }
+                    if inside { deeper(p.at(x, y), 3f64.min(d * 0.5)) }
                 }
                 Item::Line { a, b, half } => {
                     let (d, t) = near(x, y, [a[0], a[1]], [b[0], b[1]]);
@@ -72,8 +115,16 @@ fn near(x: f64, y: f64, a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
 }
 #[test]
 fn a_pond_and_a_stream() {
-    let w = Waters::read(&serde_json::json!({ "areas": [{ "ring": [[0, 0], [40, 0], [40, 40], [0, 40]], "z": 5 }], "lines": [{ "pts": [[100, 0, 1, 8], [200, 0, 2, 8]], "width_m": 3 }, { "culvert": true, "pts": [[0, 100, 1], [9, 100, 1]], "width_m": 3 }] }));
+    let w = Waters::of(&Wet::read(&serde_json::json!({ "areas": [{ "ring": [[0, 0], [40, 0], [40, 40], [0, 40]], "z": 5 }], "lines": [{ "pts": [[100, 0, 1, 8], [200, 0, 2, 8]], "width_m": 3 }, { "culvert": true, "pts": [[0, 100, 1], [9, 100, 1]], "width_m": 3 }] })));
     assert_eq!(w.at(4.0, 20.0), Some(Water { y: 5.125, depth: 2.0, under: false }));
     assert_eq!(w.at(150.0, 0.0), Some(Water { y: 1.75, depth: 1.0, under: false }));
     assert!(w.at(150.0, 5.0).is_none() && w.at(5.0, 100.0).is_none() && w.at(-1.0, 20.0).is_none());
+}
+#[test]
+fn a_lake_in_two_pieces_is_one() {
+    let w = Wet::read(&serde_json::json!({ "areas": [{ "id": "a", "ring": [[0, 0], [2000, 0], [2000, 2000]], "z": 5, "area_m2": 2e6 }] }));
+    assert_eq!(Wet::join([&w, &w].into_iter(), [100.0, -500.0], [200.0, 0.0]).ponds.len(), 1);
+    assert!(Wet::join([&w].into_iter(), [100.0, 10.0], [200.0, 20.0]).ponds.is_empty());
+    // and it is lower the farther it is from the map's middle
+    assert!(w.ponds[0].at(2000.0, 2000.0) < w.ponds[0].at(0.0, 0.0) - 0.6);
 }

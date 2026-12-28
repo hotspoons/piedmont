@@ -1,6 +1,6 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::{files::{breath, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}};
+use piedmont_engine::{files::{breath, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}, water::Wet};
 use crate::{drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
 use piedmont_render::{way, Corner, Gpu, Level, Noise, Piece, Plant, Scene};
@@ -35,13 +35,13 @@ impl Dress {
         for t in site.nearest() {
             if !all && self.asked.len() >= AHEAD { break }
             if self.have.get(&t.key) == Some(&t.fine) || self.asked.contains(&(t.key, t.fine)) { continue }
-            let (town, laid) = (self.town.clone(), site.laid(t.key));
+            let (town, laid, wet) = (self.town.clone(), site.laid(t.key), site.wet.clone());
             if town.is_none() && laid.is_none() { continue }
             self.asked.insert((t.key, t.fine));
             let (t, new, grove) = (t.clone(), !scene.has(t.key), self.grove.clone().unwrap());
             self.files.want(Work::new(new.then(|| t.photo.clone()), move |b| async move {
-                let town = match (town, laid) { (Some(t), _) => t, (None, Some((parts, lo, hi))) => { let p = Plan::join(&parts, lo, hi).await; drop(parts); Arc::new(Town::new(Arc::new(p))) } _ => unreachable!("there is one or the other") };
-                Made::Piece { key: t.key, fine: t.fine, piece: Box::new(piece(&t, &town, &grove, new.then_some(b)).await) }
+                let (town, wet) = match (town, laid) { (Some(t), _) => (t, wet), (None, Some((parts, lo, hi))) => { let (p, w) = (Plan::join(&parts, lo, hi).await, Wet::join(parts.iter().map(|p| &p.water), lo, hi)); drop(parts); (Arc::new(Town::new(Arc::new(p))), Arc::new(w)) } _ => unreachable!("there is one or the other") };
+                Made::Piece { key: t.key, fine: t.fine, piece: Box::new(piece(&t, &town, &wet, &grove, new.then_some(b)).await) }
             }));
         }
         let mut put = 0;
@@ -67,7 +67,7 @@ impl Dress {
     pub fn waiting(&self) -> usize { self.asked.len() + self.growing }
 }
 /// `photo`: the photograph's bytes, or why there are none; none at all where the card has it already
-async fn piece(t: &Tile, town: &Town, grove: &Grove, photo: Option<Result<Vec<u8>, String>>) -> Piece {
+async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<Result<Vec<u8>, String>>) -> Piece {
     let m = &t.mesh;
     // (a mesh counts up from the south and a photograph down from the north)
     let mut ground: Vec<Corner> = m.pos.chunks_exact(3).zip(m.norm.chunks_exact(3)).zip(m.uv.chunks_exact(2)).map(|((p, n), u)| Corner { at: [p[0], p[1], p[2]], n: way([n[0], n[1], n[2]]), uv: [u[0], 1.0 - u[1]] }).collect();
@@ -82,6 +82,7 @@ async fn piece(t: &Tile, town: &Town, grove: &Grove, photo: Option<Result<Vec<u8
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
     let cover = cover(t, &town.plan).await;
+    let (water, water_idx) = crate::water::lie(t, wet).await;
     let trees = trees::stand(t, &town.plan, grove).await;
     breath().await;
     let photo = match photo {
@@ -89,7 +90,7 @@ async fn piece(t: &Tile, town: &Town, grove: &Grove, photo: Option<Result<Vec<u8
         None => None,
     };
     breath().await;
-    Piece { ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, photo, cover, trees }
+    Piece { ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees }
 }
 /// what grows on a tile, as shaders/ground.wgsl reads it
 async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
@@ -168,7 +169,7 @@ mod timing {
         let grove = Arc::new(Grove::of(s.place));
         let (mut most, mut sums) = (0f64, [(0, 0.0, 0.0); 2]);
         for t in s.nearest() {
-            let (t, town, laid, grove) = (t.clone(), town.clone(), s.laid(t.key), grove.clone());
+            let (t, town, laid, grove, wet) = (t.clone(), town.clone(), s.laid(t.key), grove.clone(), s.wet.clone());
             let photo = std::fs::read(format!("{map}/web/{}", t.photo)).map_err(|e| e.to_string());
             let (key, fine) = (t.key, t.fine);
             let run = |w: &mut dyn FnMut() -> bool| { let (mut all, mut worst, mut n) = (0.0, (0.0, 0), 0); loop { let at = Instant::now(); let done = w(); let ms = at.elapsed().as_secs_f64() * 1e3; all += ms; if ms > worst.0 { worst = (ms, n) } n += 1; if done { break (all, worst, n) } } };
@@ -177,7 +178,7 @@ mod timing {
             let first = run(&mut || { out = w.more(); out.is_some() });
             let Some(town) = out.flatten() else { println!("{key:?} has no plan"); continue };
             let mut p = None;
-            let mut w = Work::new(None, move |b| async move { piece(&t, &town, &grove, Some(b)).await }).make(photo);
+            let mut w = Work::new(None, move |b| async move { piece(&t, &town, &wet, &grove, Some(b)).await }).make(photo);
             let (all, worst, n) = run(&mut || { p = w.more(); p.is_some() });
             let p = p.unwrap();
             let sum = &mut sums[usize::from(fine)]; *sum = (sum.0 + 1, sum.1 + first.0, sum.2 + all);

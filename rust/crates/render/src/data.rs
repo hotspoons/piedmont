@@ -20,10 +20,14 @@ pub struct Level { pub size: [u32; 2], pub rgba: Vec<u8> }
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane: [f32; 4], pub kind: [u8; 4] }
+/// A corner of water; `own`: how deep it is taken to be, m, which way it goes, as long as its waves are big, and what it is (shaders/water.wgsl); `uv`: across and along
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
 /// A piece of the ground and what stands on it. `photo`: the largest first, and none keeps the one it has; `cover`: what
 /// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
 #[derive(Default)]
-pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub photo: Option<Vec<Level>>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree> }
+pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Vec<Level>>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree> }
 /// One tree: its foot and how high it is; which kind, how deep in a wood it stands and a number of its own; how far it is turned round, and a quarter of how wide it is against its height.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

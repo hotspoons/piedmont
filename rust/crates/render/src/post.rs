@@ -4,10 +4,12 @@ use wgpu::{ShaderStages, TextureFormat, TextureUsages, TextureView};
 
 const MAP: TextureFormat = TextureFormat::Rg16Float;
 /// what a picture is drawn on before it goes to the screen: four dots for one, their depth, and one for each
-pub struct Target { pub size: [u32; 2], low: [u32; 2], pub many: TextureView, pub deep: TextureView, pub one: TextureView, small: [TextureView; 2], read: [wgpu::BindGroup; 3], film: wgpu::BindGroup }
+pub struct Target { pub size: [u32; 2], low: [u32; 2], pub many: TextureView, pub deep: TextureView, pub one: TextureView, small: [TextureView; 2], read: [wgpu::BindGroup; 3], film: wgpu::BindGroup,
+    /// where the water is drawn over what is drawn: that, and it with its depth to be read; made when there is first any
+    pub under: Option<(TextureView, wgpu::BindGroup)> }
 impl Target {
     /// bytes on the card
-    pub fn weight(&self) -> u64 { let ([w, h], [a, b]) = (self.size.map(u64::from), self.low.map(u64::from)); w * h * (u64::from(SAMPLES) * (8 + 4) + 8) + a * b * 2 * 4 }
+    pub fn weight(&self) -> u64 { let ([w, h], [a, b]) = (self.size.map(u64::from), self.low.map(u64::from)); w * h * (u64::from(SAMPLES) * (8 + 4) + if self.under.is_some() { 16 } else { 8 }) + a * b * 2 * 4 }
 }
 pub struct Post { one: wgpu::BindGroupLayout, two: wgpu::BindGroupLayout, small: wgpu::RenderPipeline, across: wgpu::RenderPipeline, fit: wgpu::RenderPipeline, down: wgpu::RenderPipeline, film: wgpu::RenderPipeline }
 impl Post {
@@ -17,13 +19,21 @@ impl Post {
         let make = |fragment, flags| k.pipeline(d, "tone.wgsl", How { fragment, flags, own: Some(&one), flat: Some(MAP), ..Default::default() });
         Post { small: make("small", &[]), across: make("across", &[]), fit: make("down", &["FIT"]), down: make("down", &[]), film: k.pipeline(d, "film.wgsl", How { flags: &["TONE"], own: Some(&two), flat: Some(format), ..Default::default() }), one, two }
     }
-    pub fn target(&self, d: &wgpu::Device, size: [u32; 2]) -> Target {
+    /// `water`: what the water reads, and the sea's numbers, if there is any to be drawn
+    pub fn target(&self, d: &wgpu::Device, size: [u32; 2], water: Option<(&wgpu::BindGroupLayout, &wgpu::Buffer)>) -> Target {
         let make = |n, size, format, usage, samples| texture(d, n, size, format, TextureUsages::RENDER_ATTACHMENT | usage, samples).create_view(&Default::default());
         let (none, seen) = (TextureUsages::empty(), TextureUsages::TEXTURE_BINDING);
         let low = [256, ((256.0 * size[1] as f32 / size[0] as f32).round() as u32).max(16)];
         let (one, small) = (make("light", size, HDR, seen, 1), [0, 1].map(|_| make("tone", low, MAP, seen, 1)));
         let group = |layout, views: &[&TextureView]| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("post"), layout, entries: &views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) }).collect::<Vec<_>>() });
-        Target { size, low, many: make("many", size, HDR, none, SAMPLES), deep: make("depth", size, DEPTH, none, SAMPLES), read: [group(&self.one, &[&one]), group(&self.one, &[&small[0]]), group(&self.one, &[&small[1]])], film: group(&self.two, &[&one, &small[0]]), one, small }
+        let deep = make("depth", size, DEPTH, if water.is_some() { seen } else { none }, SAMPLES);
+        let under = water.map(|(layout, sea)| {
+            let v = make("under", size, HDR, seen, 1);
+            let of = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+            let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("water"), layout, entries: &[of(0, wgpu::BindingResource::TextureView(&v)), of(1, wgpu::BindingResource::TextureView(&deep)), of(2, sea.as_entire_binding())] });
+            (v, g)
+        });
+        Target { under, size, low, many: make("many", size, HDR, none, SAMPLES), deep, read: [group(&self.one, &[&one]), group(&self.one, &[&small[0]]), group(&self.one, &[&small[1]])], film: group(&self.two, &[&one, &small[0]]), one, small }
     }
     pub fn measure(&self, e: &mut wgpu::CommandEncoder, k: &Kit, t: &Target) {
         for (p, from, to) in [(&self.small, 0, 0), (&self.across, 1, 1), (&self.fit, 2, 0), (&self.across, 1, 1), (&self.down, 2, 0)] {

@@ -1,7 +1,7 @@
 //! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{grid_lanes, heights, scalar, stride_for, wall, Grid}};
-use crate::{files::{breath, Files, Work}, part::Part, plan::{network_of, Plan}, water::Waters};
+use crate::{files::{breath, Files, Work}, part::Part, plan::{network_of, Plan}, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, ops::Deref, sync::Arc};
 use wide::{f32x4, f64x2};
@@ -130,7 +130,9 @@ impl Cells {
 pub struct Site {
     /// the manifest as it came
     pub text: String,
-    pub water: Waters,
+    water: Waters,
+    /// the same as it is drawn, but on a large map (`laid`); and whether the sea can be seen from here
+    pub wet: Arc<Wet>, pub sea: bool, sea_at: Option<[f64; 2]>,
     /// `place`: how many degrees east and north the map's middle is
     pub name: String, pub bbox: [f64; 4], pub place: [f64; 2], pub plan: Arc<Plan>,
     /// the roads and crossings as the traffic's network reads them
@@ -151,6 +153,10 @@ pub struct Site {
 pub const FAR: f64 = 5200.0;
 const FINE: f64 = 500.0;
 const SLACK: f64 = 400.0;
+
+/// m over its level: how high the sea is drawn, for a survey lays it flat at about the tide it was flown at; and how little of it still is its shore
+pub const SEA: f64 = 0.35;
+const SHORE: f64 = 0.1;
 
 /// what lies on it is asked of the map itself
 impl Deref for Site { type Target = Plan; fn deref(&self) -> &Plan { &self.plan } }
@@ -174,7 +180,8 @@ impl Site {
         let vt = &m["vt"];
         let there: BTreeSet<Cell> = ["cells", "buildings", "branch"].iter().flat_map(|k| vt[*k].as_array().into_iter().flatten()).map(|c| (n(&c["x"]) as i32, n(&c["y"]) as i32)).collect();
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: Arc::new(Part::of(&m)), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
-        Ok(Site { water: Waters::read(&m["water"]), name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::read(&m)), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
+        let wet = Arc::new(Wet::read(&m["water"]));
+        Ok(Site { water: Waters::of(&wet), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::read(&m)), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
     }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
@@ -234,6 +241,8 @@ impl Site {
         while let Some(g) = self.files.arrived(false) { changed |= self.take(g) }
         // nothing is on its way and nobody has gone anywhere
         if self.cells.is_some() { self.lay(x, z) }
+        if changed { self.sea_at = None }
+        self.look_for_sea(x, z);
         if !changed && self.waiting() == 0 && self.quiet.is_some_and(|q| (q[0] - x).abs().max((q[1] - z).abs()) < 4.0) { return false }
         (self.quiet, self.last) = (Some([x, z]), [x, z]);
         let mut order: Vec<(f64, Key)> = self.entries.iter().map(|(k, e)| (Self::away(e, x, z), *k)).filter(|o| o.0 < FAR + SLACK).collect();
@@ -284,9 +293,9 @@ impl Site {
             if let Some(parts) = c.parts(lo, hi, true) {
                 (c.making, c.near) = (true, Some(([x, z], c.mark(lo, hi))));
                 self.files.want(Work::new(None, move |_| async move {
-                    let mut all = serde_json::json!({ "areas": [], "lines": [] });
-                    for p in &parts { for k in ["areas", "lines"] { if let (Some(a), Some(b)) = (all[k].as_array_mut(), p.water[k].as_array()) { a.extend(b.iter().cloned()) } } breath().await }
-                    Ground::Near(Box::new(Plan::join(&parts, lo, hi).await), Waters::read(&all))
+                    let wet = Wet::join(parts.iter().map(|p| &p.water), lo, hi);
+                    breath().await;
+                    Ground::Near(Box::new(Plan::join(&parts, lo, hi).await), Waters::of(&wet))
                 }).first());
             }
         }
@@ -342,6 +351,19 @@ impl Site {
         // Two tiles do not quite meet: there is a crack of some centimetres, and it is as high as the tile beside it.
         find(true, 1e-3).or_else(|| find(false, 1e-3)).or_else(|| find(true, 0.5)).or_else(|| find(false, 0.5))
     }
-    pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> { self.water.at(x, -z) }
+    pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> {
+        self.water.at(x, -z).or_else(|| {
+            if !self.sea { return None }
+            let top = fall(x, z) + SEA;
+            self.ground(x, z).filter(|g| *g < top - SHORE).map(|_| crate::modes::Water { y: top, depth: 3.0, under: false })
+        })
+    }
+    /// Is there sea near here? Ground under its line within a mile, at three places at least: one pit is not a coast (world/water.ts seaVisible, but all round).
+    fn look_for_sea(&mut self, x: f64, z: f64) {
+        if self.sea_at.is_some_and(|a| (a[0] - x).hypot(a[1] - z) < 25.0) { return }
+        self.sea_at = Some([x, z]);
+        let wet = |r: f64, n: usize| (0..n).filter(|k| { let a = *k as f64 / n as f64 * std::f64::consts::TAU; let p = [x + a.cos() * r, z + a.sin() * r]; self.ground(p[0], p[1]).is_some_and(|g| g < fall(p[0], p[1]) + SEA - SHORE) }).count();
+        self.sea = wet(0.0, 1) + wet(400.0, 8) + wet(800.0, 12) + wet(1600.0, 16) >= 3;
+    }
 }
 
