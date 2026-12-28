@@ -22,6 +22,8 @@ export const CITY_LIP_RUN = 0.3
 
 /** how far over the drawn land a strip's lifted rim ends (m), and the most it is lifted: more is a wall */
 const RIM_OVER = 0.05, RIM_RISE_MAX = 5
+/** how far from the asphalt the ground drops to a channel that comes up to the road (m) */
+const SKIRT_OUT = 0.5
 
 export interface Edge {
   /** whose edge it is: 0 up a road, below 0 a drive or a lot */
@@ -92,6 +94,12 @@ export async function buildStrip(
    * wood. The rim is lifted to the land there, so the two cross instead of parting.
    */
   rimAt: ((x: number, z: number) => number | null) | null = null,
+  /**
+   * HOW LOW IS THE GROUND WHERE A STREAM'S CHANNEL IS CUT INTO IT? Null where none is. That ground is the
+   * stream's to draw: its own mesh follows the bank, and a cell of this one, three metres wide, hung from
+   * the road's edge to the bed as a sheet. Only the drop at the road's edge is ours, and it is steep.
+   */
+  carvedAt: ((x: number, z: number) => number | null) | null = null,
 ): Promise<{
   mesh: THREE.Mesh
   heightAt: (x: number, z: number) => number | null
@@ -140,6 +148,8 @@ export async function buildStrip(
   const heights = new Float32Array(nS * nL)
   /** vertices outside this station's width limit: no triangles touch them, heightAt ignores them */
   const dead = new Uint8Array(nS * nL)
+  /** 1 where a stream's channel is; 2 where that is next to the road, and the vertex was drawn in to its edge */
+  const carved = new Uint8Array(nS * nL)
   /** 1 where the ground is this strip's to draw (see mineAt) */
   const mine = new Uint8Array(nS * nL).fill(1)
   const origins: THREE.Vector3[] = []
@@ -186,6 +196,7 @@ export async function buildStrip(
       pos[k * 3 + 1] = pavedAt && e.d > 0 ? base + lipM : y
       pos[k * 3 + 2] = z
       if (e.d > edgeLimit) dead[k] = 1
+      else if (carvedAt && e.d > verge.lo && carvedAt(x, z) !== null) { dead[k] = 1; carved[k] = 1 }
       if (mineAt && !mineAt(x, z, e)) mine[k] = 0
       heights[k] = skipped[i] || dead[k] ? NaN : y
       // imagery uv from world position inside the site bbox (site y = -world z)
@@ -198,8 +209,26 @@ export async function buildStrip(
       // a wide row is itself the hitch: one station of a primary strip is ~80 edgeDistance probes
       if (budget && (k & 7) === 0) await budget.tick()
     }
+    if (carvedAt) for (let j = 0, r = i * nL; j < nL; j++) {
+      if (!carved[r + j]) continue
+      for (const n of [j - 1, j + 1]) {
+        if (n < 0 || n >= nL || dead[r + n] || edge[r + n] > verge.lo) continue
+        const a = r + n, b = r + j, t = Math.max(0.05, Math.min(1, (SKIRT_OUT - edge[a]) / (edge[b] - edge[a])))
+        const x = pos[a * 3] + (pos[b * 3] - pos[a * 3]) * t, z = pos[a * 3 + 2] + (pos[b * 3 + 2] - pos[a * 3 + 2]) * t
+        pos[b * 3] = x
+        pos[b * 3 + 1] = Math.min(baseY[a], carvedAt(x, z) ?? baseY[a]) - 0.2
+        pos[b * 3 + 2] = z
+        uv[b * 2] = (x - bx0) / (bx1 - bx0)
+        uv[b * 2 + 1] = (-z - by0) / (by1 - by0)
+        dead[b] = 0
+        carved[b] = 2
+        break
+      }
+    }
     if (budget) await budget.tick()
   }
+  /** from the vertex drawn in to the road's edge nothing goes further out */
+  const beyondSkirt = (a: number, b: number): boolean => (carved[a] === 2 && edge[b] >= edge[a]) || (carved[b] === 2 && edge[a] >= edge[b])
   const drawn = mineAt ? new Uint8Array(nS * nL) : null
   /** a city street's cells that the kerb runs through (or may), to be cut along it */
   const kerbCells: number[] = []
@@ -210,11 +239,13 @@ export async function buildStrip(
     for (let j = 0; j < nL - 1; j++) {
       const a = i * nL + j, b = a + 1, c = a + nL, d = c + 1
       if (dead[a] || dead[b] || dead[c] || dead[d]) continue
+      const skirt = carved[a] || carved[b] || carved[c] || carved[d]
+      if (skirt && (beyondSkirt(a, b) || beyondSkirt(c, d))) continue
       if (mineAt) {
         if (!(mine[a] || mine[b] || mine[c] || mine[d])) continue
         drawn![a] = drawn![b] = drawn![c] = drawn![d] = 1
       }
-      if (pavedAt) {
+      if (pavedAt && !skirt) {
         const lo = Math.min(edge[a], edge[b], edge[c], edge[d]), hi = Math.max(edge[a], edge[b], edge[c], edge[d])
         // a median narrower than a cell has every corner in the road
         if (lo < 0.12 && hi > -1.5) { kerbCells.push(i, j); continue }
@@ -395,7 +426,7 @@ export async function buildStrip(
     }
     const cross = (i: number, j: number): { x: number; y: number; z: number; ox: number; oz: number; h: number; out: number } | null => {
       const k0 = i * nL + (j - 1), k1 = i * nL + j
-      if (dead[k0] || dead[k1]) return null
+      if (dead[k0] || dead[k1] || carved[k0] || carved[k1]) return null
       const d0 = edge[k0], d1 = edge[k1]
       let sgn: number
       if (d0 < 0 && d1 >= 0) sgn = 1 // pavement -> grass, outward is +side

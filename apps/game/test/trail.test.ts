@@ -1,7 +1,7 @@
 // What a trail is paved with, from its tags. Rich, 2026-10-06: "use trailblazed to decide
 // 'paving', e.g. dirt". The rule is arithmetic on OSM's vocabulary, so it is tested here.
 import { describe, expect, it } from 'vitest'
-import { buildTrailsAndRail, sleeperPlacements, trailKind, trailPaving, type TrailRun } from '../src/world/trail'
+import { buildTrailsAndRail, offBridge, sleeperPlacements, trailKind, trailPaving, type TrailRun } from '../src/world/trail'
 
 describe('routing a bake kind to a trail or a walk', () => {
   it('sends sidewalks and crossings to the concrete sweep', () => {
@@ -94,5 +94,18 @@ describe('what a trail is made of', () => {
 
   it('takes the first of a semicolon list', () => {
     expect(trailPaving({ surface: 'asphalt;gravel' })).toBe('paved')
+  })
+})
+
+describe("a walk that a road's bridge has built itself", () => {
+  const line = (n: number) => Array.from({ length: n }, (_, i) => [i * 3, 0, 0])
+  it('is not drawn a second time: what is left meets the bridge at its ends', () => {
+    const out = offBridge([{ id: 'w', coords: line(11) }], (x) => x >= 9 && x <= 18)
+    expect(out.map((r) => [r.id, r.coords[0][0], r.coords[r.coords.length - 1][0]])).toEqual([['w#0', 0, 9], ['w#1', 18, 30]])
+  })
+  it('goes away when all of it is on the bridge, and is left as it is when none is', () => {
+    const r = { id: 'w', coords: line(4) }
+    expect(offBridge([r], () => true)).toEqual([])
+    expect(offBridge([r], () => false)[0]).toBe(r)
   })
 })

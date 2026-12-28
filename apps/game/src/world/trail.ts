@@ -170,6 +170,23 @@ export function sleeperPlacements(
 let drawnSlug = ''
 const drawnTrailIds = new Set<string>()
 
+/** the runs without what a bridge has built itself: a run may come out in pieces, each with a name of its own */
+export function offBridge<R extends { id?: string; coords: number[][] }>(runs: readonly R[], ofBridge: (x: number, y: number) => boolean): R[] {
+  return runs.flatMap((r) => {
+    const on = r.coords.map((p) => ofBridge(p[0], p[1]))
+    if (!on.includes(true)) return [r]
+    const out: R[] = []
+    let from = 0
+    for (let i = 0; i <= on.length; i++) {
+      // the point where the bridge begins is the end of the piece before it
+      if (i < on.length && !(on[i] && (i + 1 === on.length || on[i + 1]) && (i === 0 || on[i - 1]))) continue
+      if (i - from > 1) out.push({ ...r, ...(r.id ? { id: `${r.id}#${out.length}` } : {}), coords: r.coords.slice(from, i) })
+      from = i + 1
+    }
+    return out
+  })
+}
+
 /** the same line with a point at least every `m` metres */
 export function every(pts: readonly (readonly number[])[], m: number): number[][] {
   const out: number[][] = [[...pts[0]]]
