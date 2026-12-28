@@ -5558,7 +5558,7 @@ function applySky(s: Season, env = true) {
     Math.max(0.02, day + night * (T.NIGHT_AMBIENT * 1.1 + 1.6 * moonlight)) * Math.max(0.05, T.AMBIENT_GAIN),
     new THREE.Color(1, 1, 1).lerp(new THREE.Color(0x7f93c4), night * 0.85),
   )
-  // the knob is the single source of truth for road-and-car: car.ts reads T.WEATHER_GRIP_SCALE
+  // the knob is the single source of truth for road-and-car: vehicle/weathertyres.ts reads T.WEATHER_GRIP_SCALE
   tuneKey('WEATHER_GRIP_SCALE')?.set(w.grip)
 }
 

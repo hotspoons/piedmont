@@ -2324,7 +2324,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('WET_DARKEN', () => WET_DARKEN, (v) => (WET_DARKEN = v), [0, 0.9], 0.05, 'how much water darkens what it soaks'),
           tune('WET_REFLECT', () => WET_REFLECT, (v) => (WET_REFLECT = v), [0, 4], 0.1, 'how hard a wet surface reflects the sky: 1 is the sky there is, more makes pools and walks whiter than it'),
           tune('WEATHER_MELT_RATE', () => WEATHER_MELT_RATE, (v) => (WEATHER_MELT_RATE = v), [0.01, 2], 0.01, 'melted per second'),
-          tune('WEATHER_GRIP_SCALE', () => WEATHER_GRIP_SCALE, (v) => (WEATHER_GRIP_SCALE = v), [0.05, 1], 0.01, 'grip left — car.ts reads this'),
+          tune('WEATHER_GRIP_SCALE', () => WEATHER_GRIP_SCALE, (v) => (WEATHER_GRIP_SCALE = v), [0.05, 1], 0.01, 'grip the weather leaves the tyres (vehicle/weathertyres.ts)'),
         ],
       },
       {

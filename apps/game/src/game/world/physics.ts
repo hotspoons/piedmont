@@ -35,6 +35,7 @@ import { Vehicle } from '@apex/engine/physics/vehicle'
 import { PhysicsWorld } from '@apex/engine/physics/world'
 import type { Site } from '../../world/scene'
 import { toDriveProfile, toVehicleSpec, type VehicleDoc } from '../vehicle/vehicles'
+import { weatherTyres } from '../vehicle/weathertyres'
 import { attachRig } from '../vehicle/rigphysics'
 import { catalogue, newSeen, solidCount, detachInstance, detachedOffset, type PropRecord } from './worldbodies'
 import * as T from '../../tuning'
@@ -697,6 +698,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         ? toDriveProfile({ ...doc, profile: { ...doc.profile, base: PROFILES[id] ? id : doc.profile.base } })
         : (PROFILES[id] ? profile(id) : profile('street'))
       const v = new Vehicle(phys, doc ? toVehicleSpec(doc, p) : {}, p)
+      weatherTyres(v)
       // a car with wheels of its own stands on them where they are
       if (doc?.rig) attachRig(v, doc.rig)
       /*

@@ -74,7 +74,7 @@ export interface WeatherLook {
   wet: number
   /** 0…1 — how much settles when it has been falling a while */
   accum: number
-  /** what a tyre keeps: car.ts reads WEATHER_GRIP_SCALE, which this sets */
+  /** what a tyre keeps: vehicle/weathertyres.ts reads WEATHER_GRIP_SCALE, which this sets */
   grip: number
   /** how fast what lies goes and what is wet dries, against the knobs' rates (1) */
   thaw?: number
