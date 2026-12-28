@@ -15,7 +15,7 @@ const KIND: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 pub struct Sights { pub at: [[f32; 4]; BOXES * 3], pub dot: [f32; BOXES], pub span: [f32; BOXES] }
 #[derive(Clone, Copy, Default)]
 struct Box_ { x: V, y: V, z: V, mid: V, half: f64 }
-pub struct Shade { pub map: wgpu::TextureView, pub sampler: wgpu::Sampler, layout: wgpu::BindGroupLayout, layers: Vec<wgpu::TextureView>, sights: Vec<(wgpu::Buffer, wgpu::BindGroup)>, pub house: wgpu::RenderPipeline, pub block: wgpu::RenderPipeline, boxes: [Box_; BOXES], pub now: Sights, frame: u32, sun: V, eye: V }
+pub struct Shade { pub map: wgpu::TextureView, pub sampler: wgpu::Sampler, layout: wgpu::BindGroupLayout, layers: Vec<wgpu::TextureView>, sights: Vec<(wgpu::Buffer, wgpu::BindGroup)>, pub house: wgpu::RenderPipeline, pub ground: wgpu::RenderPipeline, pub block: wgpu::RenderPipeline, boxes: [Box_; BOXES], pub now: Sights, frame: u32, sun: V, eye: V }
 fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn unit(a: V) -> V { let l = dot(a, a).sqrt().max(1e-9); a.map(|v| v / l) }
 fn cross(a: V, b: V) -> V { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
@@ -50,7 +50,7 @@ impl Shade {
             layers: (0..BOXES as u32).map(|i| map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: i, array_layer_count: Some(1), ..Default::default() })).collect(),
             map: map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             sampler: d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: l, min_filter: l, compare: Some(wgpu::CompareFunction::LessEqual), ..Default::default() }),
-            sights, house: pipe(&[], &[Some(Buffer { array_stride: core::mem::size_of::<crate::House>() as u64, step_mode: Vertex, attributes: &point })]), block: pipe(&["BLOCK"], &[Some(Buffer { array_stride: 80, step_mode: Instance, attributes: &four })]), layout, boxes: Default::default(), now: Sights::default(), frame: 0, sun: [0.0; 3], eye: [f64::MAX; 3],
+            sights, house: pipe(&[], &[Some(Buffer { array_stride: core::mem::size_of::<crate::House>() as u64, step_mode: Vertex, attributes: &point })]), ground: pipe(&[], &[Some(Buffer { array_stride: core::mem::size_of::<crate::Corner>() as u64, step_mode: Vertex, attributes: &point })]), block: pipe(&["BLOCK"], &[Some(Buffer { array_stride: 80, step_mode: Instance, attributes: &four })]), layout, boxes: Default::default(), now: Sights::default(), frame: 0, sun: [0.0; 3], eye: [f64::MAX; 3],
         }
     }
     /// Which boxes are to be drawn for this picture, and where they are from now on.

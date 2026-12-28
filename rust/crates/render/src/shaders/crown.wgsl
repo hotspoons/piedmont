@@ -25,6 +25,7 @@ fn crown(c: Crown, at: vec3f, sun: f32) -> vec3f {
   let ahead = clamp(dot(v, -normalize(l + c.n * 0.25)), 0.0, 1.0);
   let glow = (1.25 * pow(ahead, 3.0) + 0.9 * pow(ahead, 18.0) + 0.75 * clamp(-nl, 0.0, 1.0)) * 0.8 * c.thin;
   out += frame.sun.rgb * colour * (max(nl, 0.0) * sun + through * glow * vec3f(1.25, 1.08, 0.42)) * mix(1.0, smoothstep(0.02, 0.42, c.open), 0.6) * from_sun;
+  out += colour * lamps_on(at, c.n) * (0.4 + 0.6 * c.open);
   return hazed(out, at);
 }
 /// a crown with some of its leaves down shades itself less

@@ -4,7 +4,7 @@ mod models;
 use models::{car, figure, matrix, models, root, Figure, LONGEST};
 pub use models::shapes;
 use piedmont_engine::{car::{turn, Quat, V}, modes::{air::axes, row::{Medium, Row}, State}, rides::{Empty, View}, vehicles::CarDef, World};
-use piedmont_render::{Block, Thing};
+use piedmont_render::{Block, Lamp, Thing};
 
 /// `at` in the frame of `pose`, `half` its half sizes
 pub fn block(pose: (V, Quat), at: V, half: V, tint: [f32; 3]) -> Block {
@@ -55,6 +55,44 @@ pub fn things(w: &World) -> Vec<Thing> {
         let s = State { speed: p.speed, phase: p.phase, grounded: true, effort: 0.35, ..State::new([p.at[0], y, p.at[1]], p.yaw) };
         figure(&mut out, f, &s, &matrix((yaw_pose(s.at, s.yaw, 0.0).1, s.at), [0.92 + 0.11 * f64::from(p.who % 97) / 96.0; 3]), w.time, true, Some(worn(p.who)));
     } }
+    out
+}
+/// The lamps of a car (`Retro` of visuals/retro.ts): two beams before it and two that are there to be seen behind.
+/// `own`: the one somebody drives, whose beams reach further.
+fn beams(out: &mut Vec<Lamp>, pose: (V, Quat), [l, h, w]: V, own: bool) {
+    let ahead = turn(pose.1, [1.0, 0.0, 0.0]);
+    let flat = (ahead[0] * ahead[0] + ahead[2] * ahead[2]).sqrt().max(1e-6);
+    // (a dipped beam: a little down from level, whatever the road does; and up a hill it goes with the car)
+    let along = |by: f64| { let y = ahead[1] * 0.8 * by.signum() - 0.035; let k = (1.0 - y * y).sqrt() / flat * by.signum(); [(ahead[0] * k) as f32, y as f32, (ahead[2] * k) as f32] };
+    let spot = |x: f64, z: f64| { let o = turn(pose.1, [x * l, h * 0.95, z * w]); [0, 1, 2].map(|i| (pose.0[i] + o[i]) as f32) };
+    let mut lamp = |x: f64, z: f64, colour: [f32; 3], range: f32, angle: f32, glass: [f32; 3]| out.push(Lamp { at: spot(x, z), range, dir: along(x), inner: (angle * 0.35).cos(), colour, outer: angle.cos(), glass, wide: -0.16 });
+    // (the bright middle of the two of them, down the road)
+    if own { lamp(1.0, 0.0, [2000.0, 1920.0, 1740.0], 140.0, 0.11, [0.0; 3]); }
+    for z in [-0.6, 0.6] {
+        if own { lamp(1.0, z, [300.0, 288.0, 261.0], 175.0, 0.644, [9.0, 8.6, 7.8]) } else { lamp(1.0, z, [700.0, 651.0, 504.0], 70.0, 0.55, [9.0, 8.4, 6.6]) }
+        lamp(-1.0, z * 1.08, [7.0, 0.42, 0.21], 2.5, 1.4, [2.6, 0.12, 0.08]);
+    }
+}
+/// The lights of all that drives, the most wanted first; none while the sun is up is the renderer's business.
+pub fn lights(w: &World) -> Vec<Lamp> {
+    let mut out = vec![];
+    if let (Some(_), Some(d)) = (&w.car, &w.car_def) { beams(&mut out, w.car_pose(), [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0], true) }
+    if let Some(r) = &w.rider { if r.row.figure.as_deref() == Some("motorcycle") {
+        let (p, q) = pose(&r.row, &r.seen(w.alpha));
+        let mut two = vec![];
+        beams(&mut two, (p, q), [r.row.size[0] / 2.0, r.row.size[2] / 2.0, 0.0], true);
+        out.extend([two[0], Lamp { colour: two[1].colour.map(|c| c * 2.0), ..two[1] }, two[2]]);
+    } }
+    if let Some(t) = &w.traffic {
+        let mut near: Vec<_> = w.seats().into_iter().map(|s| ((0..3).map(|i| (s.at[i] - w.camera.eye[i]).powi(2)).sum::<f64>().sqrt(), s)).filter(|s| s.0 < 1500.0).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (far, s) in near {
+            let n = out.len();
+            beams(&mut out, yaw_pose(s.at, s.yaw, s.pitch), t.models.get(s.model).copied().unwrap_or([2.2, 0.72, 0.9]), false);
+            // (from further off they are only seen)
+            if far > 300.0 { for l in &mut out[n..] { l.range = 0.0 } }
+        }
+    }
     out
 }
 /// what somebody wears, their skin and their hair: npc/npcspecs.ts

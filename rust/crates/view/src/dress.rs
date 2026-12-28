@@ -98,7 +98,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     let edge = rim(m.cols, m.rows);
     for (c, down) in ground.iter_mut().zip(s.sunk.iter().chain(edge.iter().chain(&edge).map(|r| &s.sunk[*r]))) { c.at[1] -= down }
     doing("houses");
-    let (Build { v: houses, idx: mut house_idx, fronts }, wires) = stands(t, town).await;
+    let (Build { v: houses, idx: mut house_idx, fronts }, wires, lamps) = stands(t, town).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
@@ -112,7 +112,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     doing("photograph");
     let photo = match photo { Some((b, form)) => Some(photograph(b, form).await), None => None };
     breath().await;
-    Piece { ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires }
+    Piece { lamps, ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires }
 }
 /// a photograph out of its file: as `form` where it is packed for a card, and any other in dots
 pub(crate) async fn photograph(b: Result<Vec<u8>, String>, form: Form) -> Photo {
@@ -174,7 +174,7 @@ pub(crate) fn levels(first: RgbaImage) -> Vec<Level> {
     all.into_iter().map(|l| Level { size: [l.width(), l.height()], rgba: l.into_raw() }).collect()
 }
 /// what stands on it: every building whose middle is on this tile, whole where the tile is fine
-async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>) {
+async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<piedmont_render::Lamp>) {
     let mut out = Build::default();
     let ground = |x: f64, y: f64| t.beside(x, -y);
     for (i, b) in town.plan.buildings.iter().enumerate() {
@@ -191,7 +191,9 @@ async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>) {
         breath().await;
     }
     let wires = crate::pylon::lines(t, &town.plan.power, &mut out).await;
-    (out, wires)
+    doing("lamps");
+    let lamps = crate::lamps::all(t, &town.plan, &mut out).await;
+    (out, wires, lamps)
 }
 #[cfg(test)]
 mod timing {

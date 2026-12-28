@@ -22,7 +22,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, /// -1 to 1 o
 }
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   let kind = flora.kinds[v.kind * 2u]; let share = flora.kinds[v.kind * 2u + 1u].x;
-  let d = dither(v.clip.xy); let e = fract(d * 7.31 + 0.5);
+  let d = dither(v.clip.xy); let e = dither(v.clip.yx + 47.0);
   // the nearest picture, and halfway to the next some dots of both
   let turn = (floor(v.view.x) + step(e, smoothstep(0.3, 0.7, fract(v.view.x)))) % 8.0;
   let high = min(floor(v.view.y) + step(e, smoothstep(0.3, 0.7, fract(v.view.y))), 2.0);

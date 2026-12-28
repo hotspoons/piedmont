@@ -4,20 +4,21 @@ use wgpu::{ShaderStages, TextureFormat, TextureUsages, TextureView};
 
 const MAP: TextureFormat = TextureFormat::Rg16Float;
 /// what a picture is drawn on before it goes to the screen: four dots for one, their depth, and one for each
-pub struct Target { pub size: [u32; 2], low: [u32; 2], pub many: TextureView, pub deep: TextureView, pub one: TextureView, small: [TextureView; 2], read: [wgpu::BindGroup; 3], film: wgpu::BindGroup,
+pub struct Target { pub size: [u32; 2], low: [u32; 2], pub many: TextureView, pub deep: TextureView, pub one: TextureView, small: [TextureView; 2], read: [wgpu::BindGroup; 3], film: wgpu::BindGroup, /** what a lens spreads, smaller and smaller, and each to be read */ spread: Vec<(TextureView, wgpu::BindGroup)>, wide: u64,
     /// where the water is drawn over what is drawn: that, and it with its depth to be read; made when there is first any
     pub under: Option<(TextureView, wgpu::BindGroup)> }
 impl Target {
     /// bytes on the card
-    pub fn weight(&self) -> u64 { let ([w, h], [a, b]) = (self.size.map(u64::from), self.low.map(u64::from)); w * h * (u64::from(SAMPLES) * (8 + 4) + if self.under.is_some() { 16 } else { 8 }) + a * b * 2 * 4 }
+    pub fn weight(&self) -> u64 { let ([w, h], [a, b]) = (self.size.map(u64::from), self.low.map(u64::from)); w * h * (u64::from(SAMPLES) * (8 + 4) + if self.under.is_some() { 16 } else { 8 }) + a * b * 2 * 4 + self.wide }
 }
-pub struct Post { one: wgpu::BindGroupLayout, two: wgpu::BindGroupLayout, small: wgpu::RenderPipeline, across: wgpu::RenderPipeline, fit: wgpu::RenderPipeline, down: wgpu::RenderPipeline, film: wgpu::RenderPipeline }
+pub struct Post { one: wgpu::BindGroupLayout, two: wgpu::BindGroupLayout, small: wgpu::RenderPipeline, across: wgpu::RenderPipeline, fit: wgpu::RenderPipeline, down: wgpu::RenderPipeline, film: wgpu::RenderPipeline, /** taken out, made less, laid over */ bloom: [wgpu::RenderPipeline; 3] }
 impl Post {
     pub fn new(d: &wgpu::Device, k: &Kit, format: TextureFormat) -> Self {
         let layout = |n: u32| d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &(0..n).map(|i| entry(i, ShaderStages::FRAGMENT, picture())).collect::<Vec<_>>() });
-        let (one, two) = (layout(1), layout(2));
+        let (one, two) = (layout(1), layout(3));
         let make = |fragment, flags| k.pipeline(d, "tone.wgsl", How { fragment, flags, own: Some(&one), flat: Some(MAP), ..Default::default() });
-        Post { small: make("small", &[]), across: make("across", &[]), fit: make("down", &["FIT"]), down: make("down", &[]), film: k.pipeline(d, "film.wgsl", How { flags: &["TONE"], own: Some(&two), flat: Some(format), ..Default::default() }), one, two }
+        let bloom = [("first", false), ("less", false), ("more", true)].map(|(fragment, blend)| k.pipeline(d, "bloom.wgsl", How { fragment, own: Some(&one), flat: Some(HDR), blend, ..Default::default() }));
+        Post { bloom, small: make("small", &[]), across: make("across", &[]), fit: make("down", &["FIT"]), down: make("down", &[]), film: k.pipeline(d, "film.wgsl", How { flags: &["TONE"], own: Some(&two), flat: Some(format), ..Default::default() }), one, two }
     }
     /// `water`: what the water reads, and the sea's numbers, if there is any to be drawn
     pub fn target(&self, d: &wgpu::Device, size: [u32; 2], water: Option<(&wgpu::BindGroupLayout, &wgpu::Buffer)>) -> Target {
@@ -33,7 +34,9 @@ impl Post {
             let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("water"), layout, entries: &[of(0, wgpu::BindingResource::TextureView(&v)), of(1, wgpu::BindingResource::TextureView(&deep)), of(2, sea.as_entire_binding())] });
             (v, g)
         });
-        Target { under, size, low, many: make("many", size, HDR, none, SAMPLES), deep, read: [group(&self.one, &[&one]), group(&self.one, &[&small[0]]), group(&self.one, &[&small[1]])], film: group(&self.two, &[&one, &small[0]]), one, small }
+        let mut wide = 0;
+        let spread: Vec<_> = (2..=6).map(|i| { let s = size.map(|v| (v >> i).max(1)); wide += u64::from(s[0]) * u64::from(s[1]) * 8; let v = make("bloom", s, HDR, seen, 1); let g = group(&self.one, &[&v]); (v, g) }).collect();
+        Target { under, size, low, many: make("many", size, HDR, none, SAMPLES), deep, read: [group(&self.one, &[&one]), group(&self.one, &[&small[0]]), group(&self.one, &[&small[1]])], film: group(&self.two, &[&one, &small[0], &spread[0].0]), spread, wide, one, small }
     }
     pub fn measure(&self, e: &mut wgpu::CommandEncoder, k: &Kit, t: &Target) {
         for (p, from, to) in [(&self.small, 0, 0), (&self.across, 1, 1), (&self.fit, 2, 0), (&self.across, 1, 1), (&self.down, 2, 0)] {
@@ -41,6 +44,20 @@ impl Post {
             r.set_bind_group(0, &k.common, &[]);
             r.set_bind_group(1, &t.read[from], &[]);
             r.set_pipeline(p);
+            r.draw(0..3, 0..1);
+        }
+    }
+    /// what a lens spreads round what is very bright, into the largest of its pictures
+    pub fn bloom(&self, e: &mut wgpu::CommandEncoder, k: &Kit, t: &Target) {
+        let last = t.spread.len() - 1;
+        let steps = (0..=last).map(|i| (usize::from(i > 0), i.checked_sub(1), i)).chain((0..last).rev().map(|i| (2, Some(i + 1), i)));
+        for (p, from, to) in steps {
+            let mut a = whole(&t.spread[to].0);
+            if p == 2 { a.ops.load = wgpu::LoadOp::Load }
+            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("bloom"), color_attachments: &[Some(a)], ..Default::default() });
+            r.set_bind_group(0, &k.common, &[]);
+            r.set_bind_group(1, from.map_or(&t.read[0], |i| &t.spread[i].1), &[]);
+            r.set_pipeline(&self.bloom[p]);
             r.draw(0..3, 0..1);
         }
     }

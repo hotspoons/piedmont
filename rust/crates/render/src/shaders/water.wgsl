@@ -97,7 +97,7 @@ fn met(at: vec3f, d: vec3f, start: f32, near: f32) -> vec3f {
     let n = noise(vec2f(v.uv.x * 9.0, along)) * 0.7 + noise(vec2f(v.uv.x * 23.0, along * 2.0)) * 0.3;
     let edge = smoothstep(0.0, 0.25, v.uv.x) * (1.0 - smoothstep(0.75, 1.0, v.uv.x));
     let a = 0.85 * clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge;
-    let c = vec3f(0.9, 0.94, 0.96) * (frame.sun.rgb * max(frame.lamp.y, 0.0) * sun + from_sky(vec3f(0, 1, 0)));
+    let c = vec3f(0.9, 0.94, 0.96) * (frame.sun.rgb * max(frame.lamp.y, 0.0) * sun + from_sky(vec3f(0, 1, 0)) + lamps_on(v.at, vec3f(0, 1, 0)));
     return vec4f(hazed(c, v.at), a);
   }
 #endif
@@ -128,7 +128,7 @@ fn met(at: vec3f, d: vec3f, start: f32, near: f32) -> vec3f {
   body *= mix(vec3f(1), vec3f(1.55, 1.7, 1.75), slant * 0.65);
   // its own light: what it is made of, and the sun's glint
   let s = Surface(body, n, select(0.26, 0.14, line), 0.05, 1.0);
-  var out = body * (frame.sun.rgb * max(dot(n, frame.lamp.xyz), 0.0) * sun + from_sky(vec3f(0, 1, 0)));
+  var out = body * (frame.sun.rgb * max(dot(n, frame.lamp.xyz), 0.0) * sun + from_sky(vec3f(0, 1, 0))) + by_lamps(s, body, vec3f(0.02), see, max(dot(n, see), 1e-3), v.at);
   let h = normalize(see + frame.lamp.xyz); let nh = max(dot(n, h), 0.0); let a2 = pow(s.rough, 4.0); let dd = nh * nh * (a2 - 1.0) + 1.0;
   out += frame.sun.rgb * sun * max(dot(n, frame.lamp.xyz), 0.0) * (0.02 + 0.98 * pow(1.0 - max(dot(see, h), 0.0), 5.0)) * a2 / (dd * dd) * 0.25 / max(0.1, dot(n, see));
   // and what it mirrors. Ripples throw the picture about less than they would, or it would be torn to dots

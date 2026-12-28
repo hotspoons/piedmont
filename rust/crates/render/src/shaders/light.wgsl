@@ -1,4 +1,5 @@
 #include "frame.wgsl"
+#include "lamps.wgsl"
 // What falls on a surface and what it sends to the eye: the sun and the whole of the sky (visuals/scenelight.ts), with
 // three's own gloss, so that the numbers of the web game's materials mean the same here.
 fn from_sky(n: vec3f) -> vec3f { return select(mix(frame.side.rgb, frame.ground.rgb, -n.y), mix(frame.side.rgb, frame.sky.rgb, n.y), n.y > 0.0); }
@@ -40,6 +41,24 @@ fn gloss(f0: vec3f, rough: f32, seen: f32) -> vec3f {
   let ab = vec2f(-1.04, 1.04) * a + r.zw;
   return f0 * ab.x + ab.y;
 }
+/// the lamps of the night on a surface (GRID_LOOP of visuals/lightgrid.ts)
+fn by_lamps(s: Surface, own: vec3f, f0: vec3f, v: vec3f, nv: f32, at: vec3f) -> vec3f {
+  let c = lamp_cell(at); var out = vec3f(0);
+  if (c < 0) { return out; }
+  for (var i = 0; i < 16; i++) {
+    let k = lamp_of(c, i);
+    if (k == 0u) { break; }
+    let l = lamps.all[k - 1u]; let w = lamp_way(l, at); let nl = dot(s.n, w.xyz);
+    if (w.w <= 0.0 || nl <= 0.0) { continue; }
+    // (a lamp is no point: near by its glare is as wide as it is)
+    let r2 = min(1.0, s.rough * s.rough + 0.06 / max(distance(l.at.xyz, at), 0.5)); let a = max(r2, 0.0028);
+    let h = normalize(v + w.xyz); let nh = max(dot(s.n, h), 0.0); let d = nh * nh * (a * a - 1.0) + 1.0;
+    let g = nl * sqrt(a * a + (1.0 - a * a) * nv * nv) + nv * sqrt(a * a + (1.0 - a * a) * nl * nl);
+    let shine = (f0 + (mix(1.0, 0.25, s.rough * s.rough * (1.0 - s.metal)) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0)) * (a * a / (d * d) * 0.5 / max(g, 1e-5));
+    out += (own + shine) * l.colour.rgb * w.w * nl;
+  }
+  return out;
+}
 /// `sun`: how much of the sun reaches it
 fn lit(s: Surface, at: vec3f, sun: f32) -> vec3f { return lit_as(s, vec3f(0.04), at, sun); }
 /// `plain`: what it mirrors when it is no metal, seen straight on
@@ -59,5 +78,5 @@ fn lit_as(s: Surface, plain: vec3f, at: vec3f, sun: f32) -> vec3f {
   // what is rough hides its own grazing glare: the grains stand in each other's way
   let shine = (f0 + (mix(1.0, 0.25, s.rough * s.rough * (1.0 - s.metal)) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0)) * (a * a / (d * d) * 0.5 / max(gv + gl, 1e-5));
   let around = from_sky(reflect(-v, s.n));
-  return (own + shine) * frame.sun.rgb * nl * sun + (own * from_sky(s.n) + around * gloss(f0, s.rough, nv)) * s.open;
+  return by_lamps(s, own, f0, v, nv, at) + (own + shine) * frame.sun.rgb * nl * sun + (own * from_sky(s.n) + around * gloss(f0, s.rough, nv)) * s.open;
 }

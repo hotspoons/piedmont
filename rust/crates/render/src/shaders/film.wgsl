@@ -4,6 +4,7 @@
 @group(1) @binding(0) var source: texture_2d<f32>;
 #if TONE
 @group(1) @binding(1) var tone: texture_2d<f32>;
+@group(1) @binding(2) var spread: texture_2d<f32>;
 /// neighbourhoods are brought nearer to one another, and what is in each is left more contrast
 fn local(c: vec3f, uv: vec2f) -> vec3f {
   let s = stops(c * frame.film.w);
@@ -41,6 +42,8 @@ fn read(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)),
 @fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
   var c = textureLoad(source, vec2i(p.xy), 0).rgb;
 #if TONE
+  // (it is spread over a few sizes, and all of them together are to be 0.12 of it)
+  c += 0.12 * textureSampleLevel(spread, held, p.xy * frame.size.zw, 0.0).rgb;
   c = local(c, p.xy * frame.size.zw);
 #endif
   // a soft sky is wider than the 256 steps of a screen: a step's worth of noise hides them
