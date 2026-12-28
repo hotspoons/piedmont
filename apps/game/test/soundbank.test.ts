@@ -64,7 +64,11 @@ describe('resolving a slot', () => {
     expect(b.resolve('gun.fire', [sc])[2].s).toBe(0)
   })
   it('a slot pointing at itself ends', () => {
-    expect(bank().resolve('gun.fire', [{ 'gun.fire': ['slot:gun.fire'] }])).toEqual([])
+    // naming itself means the next one out: the world's own, then the bank's
+    expect(bank().resolve('gun.fire', [{ 'gun.fire': ['slot:gun.fire'] }])).toEqual(bank().resolve('gun.fire'))
+    expect(bank().resolve('gun.fire', [{ 'gun.fire': ['slot:gun.fire'] }, { 'gun.fire': ['slot:gun.fire.shotgun'] }])).toEqual(bank().resolve('gun.fire.shotgun').map((c) => ({ ...c })))
+    // two that name each other never end, and are silent
+    expect(bank().resolve('gun.fire', [{ 'gun.fire': ['slot:crash.heavy'], 'crash.heavy': ['slot:gun.fire'] }])).toEqual([])
   })
   it('never picks the same clip twice running, per slot', () => {
     const b = bank()
