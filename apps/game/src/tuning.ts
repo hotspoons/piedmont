@@ -306,8 +306,8 @@ export let TRAFFIC_ROAM_MAX = 90
 /** EVERYDAY PEOPLE on the sidewalks while no program runs: so many a kilometre of walk round you at noon, and never more than `PEOPLE_ROAM_MAX` */
 export let PEOPLE_ROAM = 14
 export let PEOPLE_ROAM_MAX = 60
-/** the share of people who jump clear of a car they see coming. Nobody who is fighting you does */
-export let PEOPLE_DODGE = 0.3
+/** the share of people who jump clear of a car they see coming: nobody, unless a game wants it. Nobody who is fighting you ever does */
+export let PEOPLE_DODGE = 0
 /** traffic cars further than this from the eye are simulated but not drawn (m) */
 export let TRAFFIC_DRAW_M = 700
 /** m from the player a car that ran off its road may come back at. Closer is a car from thin air */
