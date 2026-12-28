@@ -4,6 +4,8 @@ pub mod gpu;
 mod log;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(windows)]
+mod win;
 pub mod options;
 pub mod pad;
 mod shot;
@@ -27,6 +29,8 @@ type Extend<'a> = &'a dyn Fn(&mut Game) -> Result<(), String>;
 
 /// Reads the command line, makes the game, hands it to `extend`, and plays it.
 pub fn main(extend: impl Fn(&mut Game) -> Result<(), String>) -> ExitCode {
+    #[cfg(windows)]
+    win::terminal();
     let o = match Options::read(std::env::args().skip(1)) { Ok(Some(o)) => o, Ok(None) => { print!("{}", options::HELP); return ExitCode::SUCCESS } Err(e) => { eprintln!("piedmont: {e}"); return ExitCode::from(2) } };
     log::begin();
     match play(o, &extend) { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("piedmont: {e}"); log::tell(&e); ExitCode::FAILURE } }

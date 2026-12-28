@@ -1,5 +1,5 @@
 //! The computer's sound, by its own means: ALSA's library where there is one on Linux (PipeWire and PulseAudio answer to
-//! it too), Audio Queues on a Mac. Elsewhere there is none yet, and the game is silent.
+//! it too), Audio Queues on a Mac, WASAPI on Windows. Elsewhere there is none yet, and the game is silent.
 use crate::RATE;
 
 /// makes the next pictures of sound, left and right in turn
@@ -132,7 +132,111 @@ mod here {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+mod here {
+    use super::{Fill, RATE};
+    use std::{sync::{atomic::{AtomicBool, Ordering}, Arc}, thread::JoinHandle, time::{Duration, Instant}};
+    use windows::{core::{w, Result as Did, PCWSTR}, Win32::{Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0}, Media::Audio::*, System::{Com::*, Threading::{AvSetMmThreadCharacteristicsW, CreateEventW, WaitForSingleObject}}}};
+
+    pub struct Device { over: Arc<AtomicBool>, thread: Option<JoinHandle<()>> }
+    impl Drop for Device { fn drop(&mut self) { self.over.store(true, Ordering::Relaxed); if let Some(t) = self.thread.take() { let _ = t.join(); } } }
+    /// sound that is on its way to the ears, in units of 100 ns: 30 ms
+    const AHEAD: i64 = 300_000;
+    /// how often it is asked whether the player chose another device
+    const LOOK: Duration = Duration::from_secs(1);
+
+    /// the name of the device that Windows plays through now
+    fn chosen(all: &IMMDeviceEnumerator) -> Did<(IMMDevice, Vec<u16>)> {
+        // SAFETY: the text is ours to give back, and is copied before
+        unsafe {
+            let d = all.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let id = d.GetId()?;
+            let name = id.as_wide().to_vec();
+            CoTaskMemFree(Some(id.0.cast()));
+            Ok((d, name))
+        }
+    }
+    struct Line { client: IAudioClient, to: IAudioRenderClient, room: u32, more: HANDLE, id: Vec<u16> }
+    impl Drop for Line { fn drop(&mut self) { /* SAFETY: ours, and nobody waits for it any more */ unsafe { let _ = self.client.Stop(); let _ = CloseHandle(self.more); } } }
+    impl Line {
+        /// The device is shared with other programs. Windows turns what comes, two channels of floats, into whatever the device takes.
+        fn open(all: &IMMDeviceEnumerator) -> Did<Line> {
+            let kind = WAVEFORMATEX { wFormatTag: 3, nChannels: 2, nSamplesPerSec: RATE, nAvgBytesPerSec: RATE * 8, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
+            // SAFETY: as documented; 3 is WAVE_FORMAT_IEEE_FLOAT
+            unsafe {
+                let (d, id) = chosen(all)?;
+                let client: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
+                client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AHEAD, 0, &kind, None)?;
+                let (room, to) = (client.GetBufferSize()?, client.GetService()?);
+                let l = Line { client, to, room, more: CreateEventW(None, false, false, PCWSTR::null())?, id };
+                l.client.SetEventHandle(l.more)?;
+                Ok(l)
+            }
+        }
+        /// fills what is free of the buffer
+        fn feed(&self, fill: &mut Fill) -> Did<()> {
+            // SAFETY: GetBuffer gives room for as many frames as were asked for, of two floats each
+            unsafe {
+                let n = self.room.saturating_sub(self.client.GetCurrentPadding()?);
+                if n == 0 { return Ok(()) }
+                let b = self.to.GetBuffer(n)?;
+                fill(std::slice::from_raw_parts_mut(b.cast(), n as usize * 2));
+                self.to.ReleaseBuffer(n, 0)
+            }
+        }
+        /// until it is over (true), or the device is gone or another was chosen (false)
+        fn play(&self, all: &IMMDeviceEnumerator, fill: &mut Fill, over: &AtomicBool) -> Did<bool> {
+            self.feed(fill)?;
+            // SAFETY: it is open
+            unsafe { self.client.Start()? }
+            let (mut look, mut heard) = (Instant::now(), Instant::now());
+            while !over.load(Ordering::Relaxed) {
+                // SAFETY: the event lives as long as this
+                if unsafe { WaitForSingleObject(self.more, 100) } == WAIT_OBJECT_0 { heard = Instant::now() }
+                self.feed(fill)?;
+                // (a device that says nothing for so long has gone without a word)
+                if heard.elapsed() > LOOK * 3 { return Ok(false) }
+                if look.elapsed() > LOOK { look = Instant::now(); if chosen(all).is_ok_and(|c| c.1 != self.id) { return Ok(false) } }
+            }
+            Ok(true)
+        }
+    }
+    /// The sound's thread. While there is no device it goes on at the same pace and nobody hears it, so that what the game
+    /// says is not kept for later, and looks for one every second.
+    fn run(mut fill: Fill, over: &AtomicBool) {
+        // SAFETY: this thread's own; COM stays there until the thread is over
+        let all: Did<IMMDeviceEnumerator> = unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let mut task = 0;
+            let _ = AvSetMmThreadCharacteristicsW(w!("Audio"), &mut task);
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        };
+        let all = match all { Ok(a) => a, Err(e) => { eprintln!("piedmont: no sound: {e}"); return unheard(&mut fill, over, Duration::MAX) } };
+        let mut said = false;
+        while !over.load(Ordering::Relaxed) {
+            match Line::open(&all).and_then(|l| { if std::mem::take(&mut said) { println!("sound: there is a device again") } l.play(&all, &mut fill, over) }) {
+                Ok(true) => return,
+                Ok(false) => println!("sound: another device"),
+                Err(e) => { if !std::mem::replace(&mut said, true) { eprintln!("piedmont: no sound for now: {e}") } unheard(&mut fill, over, LOOK) }
+            }
+        }
+    }
+    fn unheard(fill: &mut Fill, over: &AtomicBool, long: Duration) {
+        let (from, mut b, mut made) = (Instant::now(), [0.0; 960], 0);
+        while from.elapsed() < long && !over.load(Ordering::Relaxed) {
+            fill(&mut b);
+            made += 10;
+            std::thread::sleep(Duration::from_millis(made).saturating_sub(from.elapsed()));
+        }
+    }
+    pub fn open(fill: Fill) -> Result<Device, String> {
+        let over = Arc::new(AtomicBool::new(false));
+        let end = over.clone();
+        std::thread::Builder::new().name("sound".into()).spawn(move || run(fill, &end)).map(|t| Device { over, thread: Some(t) }).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod here {
     pub struct Device;
     pub fn open(_: super::Fill) -> Result<Device, String> { Err("there is no sound on this system yet".into()) }

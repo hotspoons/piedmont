@@ -13,6 +13,8 @@ pub fn backends(asked: Option<&str>) -> Result<wgpu::Backends, String> {
         Some(b) => Err(format!("this build cannot draw by \"{b}\"; it has {}", if cfg!(target_vendor = "apple") { "metal and vulkan" } else if cfg!(windows) { "vulkan and dx12" } else { "vulkan" })),
     }
 }
+/// In which order they are tried for a window: Windows has two that are equally good, and a driver may have only one that works.
+pub fn ways(asked: Option<&str>) -> Result<Vec<wgpu::Backends>, String> { Ok(if cfg!(windows) && asked.is_none() { vec![wgpu::Backends::VULKAN, wgpu::Backends::DX12] } else { vec![backends(asked)?] }) }
 pub fn instance(backends: wgpu::Backends) -> wgpu::Instance { wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() }) }
 pub fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface>) -> Result<Gpu, String> { pollster::block_on(Gpu::open(instance, surface)) }
 /// stays until the card has done what it was given
