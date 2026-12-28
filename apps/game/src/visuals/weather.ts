@@ -94,13 +94,13 @@ export const WEATHER: Record<Falling, WeatherLook> = {
   rain: {
     // a streak, falling fast and nearly straight: the eye reads rain from the streak length, not
     // from the count, so this is fewer and longer than it looks like it should be
-    density: 0.15, box: 38, fall: 14, drift: 2.2, length: 0.55, width: 0.012,
-    colour: c(0xc8d4e0), opacity: 0.5, flutter: 0.05,
+    density: 0.45, box: 38, fall: 14, drift: 2.2, length: 0.6, width: 0.006,
+    colour: c(0xc8d4e0), opacity: 0.15, flutter: 0.05,
     fogScale: 3.2, skyMix: 0.72, skyTint: c(0x8f98a2), wet: 1, accum: 0, grip: 0.82, accumColour: c(0xffffff),
   },
   sleet: {
-    density: 0.08, box: 48, fall: 10, drift: 2.6, length: 0.22, width: 0.03,
-    colour: c(0xdfe8f0), opacity: 0.72, flutter: 0.35,
+    density: 0.08, box: 48, fall: 10, drift: 2.6, length: 0.22, width: 0.02,
+    colour: c(0xdfe8f0), opacity: 0.35, flutter: 0.35,
     fogScale: 3.8, skyMix: 0.8, skyTint: c(0x9aa2aa), wet: 0.85, accum: 0.35, grip: 0.55, accumColour: c(0xf0f4f8),
   },
   snow: {
@@ -110,8 +110,8 @@ export const WEATHER: Record<Falling, WeatherLook> = {
   },
   ice: {
     // freezing rain: barely anything visible in the air, and everything on the ground
-    density: 0.05, box: 34, fall: 13, drift: 1.4, length: 0.4, width: 0.01,
-    colour: c(0xd4e2ee), opacity: 0.35, flutter: 0.05,
+    density: 0.05, box: 34, fall: 13, drift: 1.4, length: 0.4, width: 0.005,
+    colour: c(0xd4e2ee), opacity: 0.1, flutter: 0.05,
     fogScale: 2.4, skyMix: 0.62, skyTint: c(0xa8b0b8), wet: 1, accum: 0.55, grip: 0.22, accumColour: c(0xdfe9f2),
   },
 }
@@ -246,7 +246,7 @@ export class Precipitation {
         uGone: { value: new THREE.Vector3() },
         uFlutter: { value: 0 },
         uSize: { value: new THREE.Vector2(0.01, 0.4) },
-        uGrow: { value: 0.012 },
+        uHigh: { value: 1080 },
         uColour: { value: new THREE.Color(0xffffff) },
         uOpacity: { value: 0 },
       },
@@ -259,7 +259,7 @@ export class Precipitation {
         uniform vec3 uGone;   // how far they have come at that, wrapped to the box
         uniform float uFlutter;
         uniform vec2 uSize;   // (width, length)
-        uniform float uGrow;  // how fast a particle is widened with distance
+        uniform float uHigh;  // dots the picture is high
         varying vec2 vUv;
         varying float vFade;
         varying float vRound;
@@ -287,14 +287,15 @@ export class Precipitation {
           vAt = world;
           vec3 toCam = normalize(cameraPosition - world);
           vec3 side = normalize(cross(vel, toCam));
-          // keep a distant particle from falling under a pixel: widen it with distance, which is
-          // what a cheap screen-space minimum size buys without the projection maths
+          // Never thinner than a dot of the picture, or it would flicker; what it is widened by it covers less.
+          // A streak right before the eye would be a bar across the picture, and is left out.
           float camD = distance(world, cameraPosition);
-          float grow = 1.0 + camD * uGrow;
-          vec3 p = world + side * position.x * uSize.x * grow + vel * -position.y * uSize.y * (1.0 + camD * uGrow * 0.18);
+          float wide = max(uSize.x, 2.5 * camD / (projectionMatrix[1][1] * uHigh));
+          float thin = uSize.x / wide * mix(smoothstep(1.5, 8.0, camD), 1.0, vRound);
+          vec3 p = world + side * position.x * wide + vel * -position.y * uSize.y;
           // fade at the rim of the box so nothing pops in at the boundary
           float d = length(world.xz - uCam.xz) / (uBox.x * 0.5);
-          vFade = 1.0 - smoothstep(0.75, 1.0, d);
+          vFade = thin * (1.0 - smoothstep(0.6, 1.0, d));
           vec4 mvPosition = viewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
@@ -316,19 +317,19 @@ export class Precipitation {
         #include <logdepthbuf_pars_fragment>
         void main() {
           #include <logdepthbuf_fragment>
-          // a soft-edged capsule, so a flake is round and a streak is a streak
+          // a streak is soft across and runs out to nothing at both ends; a flake is round
           vec2 q = (vUv - 0.5) * 2.0;
           float r = max(abs(q.x), 0.0);
-          float a = (1.0 - smoothstep(0.35, 1.0, r)) * (1.0 - smoothstep(0.7, 1.0, abs(q.y)));
+          float a = (1.0 - smoothstep(0.0, 1.0, r)) * (1.0 - smoothstep(0.1, 1.0, abs(q.y)));
           // and the flake is round: the capsule's two fades make a square of it
           a = mix(a, 1.0 - smoothstep(0.25, 1.0, length(q)), vRound);
           a *= uOpacity * vFade;
-          if (a < 0.01) discard;
+          if (a < 0.004) discard;
           // It has no light of its own: the sky's, from all round, some of the sun's, and that of the lamps it falls past.
           // A drop is a lens and shows the bright side of the sky, a flake is a white thing
           // and lamplight goes on through a drop, little of it back to whoever is behind the lamp
           vec3 lit = 0.5 * uSlSky + 0.5 * uSlSide + 0.3 * uSlSun * cloudSun(vAt) + mix(0.2, 0.75, vRound) * gridDiffuse(vAt, vec3(0.0, 1.0, 0.0));
-          gl_FragColor = vec4(uColour * lit * mix(1.5, 1.15, vRound), a);
+          gl_FragColor = vec4(uColour * lit * mix(1.2, 1.15, vRound), a);
           #include <fog_fragment>
         }
       `,
@@ -341,6 +342,8 @@ export class Precipitation {
     this.mesh.name = 'precipitation'
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 10
+    const dots = new THREE.Vector2()
+    this.mesh.onBeforeRender = (r) => { this.mat.uniforms.uHigh.value = r.getRenderTarget()?.height ?? r.getDrawingBufferSize(dots).y }
   }
 
   /** materials that include ACCUM_PARS; their uniforms are driven from here */
