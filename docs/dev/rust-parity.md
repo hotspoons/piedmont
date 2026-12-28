@@ -99,7 +99,8 @@ Each is nearly alone in its files.
 | Doors that open, rooms, stairs, furniture | `world/interiors/` (2,800 lines) | Missing | XL | new `view/rooms/`, new `engine/doors.rs`, `view/house.rs`, `view/building.rs`, `engine/physics.rs`, `engine/rides.rs` |
 | Rain stops under a roof | `visuals/dry.ts` | Partly: in tunnels | S | `view/lib.rs`, `render/shaders/falling.wgsl` |
 | People on the pavements | `npc/passersby.ts`, `world/walks.ts` | There | | |
-| They fight, flee, jump clear of cars | `npc/brain.ts`, `crowd.ts`, `fight.ts` | Partly: in TypeScript games. Passers-by cannot be hit | L | `engine/people.rs`, new `engine/fight.rs` |
+| Passers-by are hit by vehicles, thrown or knocked down, get up; those who saw it run | `npc/crowd.ts`, `fight.ts`, `brain.ts` | There. Nobody jumps clear unless a game sets `People::dodge` (0 here; the web game's `PEOPLE_DODGE` is 0.3) | | `engine/fight.rs`, `engine/people.rs` |
+| They fight, call for help, are healed, health over their heads | `npc/brain.ts`, `crowd.ts`, `fight.ts` | Partly: in TypeScript games | L | `engine/people.rs`, `engine/fight.rs` |
 | Spells, weapons in the hand, things to pick up | `game/powers/` | Partly: the rules run in TypeScript games; few are drawn; nothing is thrown about | L | `rust/script/native.ts`, new `view/powers.rs` |
 | A gun held out of the window | `powers/armout.ts` | Missing | S | after weapons |
 

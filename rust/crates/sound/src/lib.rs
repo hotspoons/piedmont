@@ -72,6 +72,7 @@ impl Ears {
         self.sfx.hush(quiet);
         self.sfx.listen(dt, eye, [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]], up);
         let news = std::mem::take(&mut w.physics.unheard);
+        let blows = std::mem::take(&mut w.people.unheard);
         if quiet { self.stop(); return }
         self.sit(w);
         if w.input.tapped("horn") { self.horn(w) }
@@ -80,6 +81,8 @@ impl Ears {
         due.retain(|(t, slot, p)| *t > now || { self.sfx.play(slot, p.clone()); false });
         self.later.extend(due);
         self.hits(w, &news);
+        // somebody was hit: `heard` in npclayer.ts
+        for b in &blows { self.sfx.play("crash.soft", Play { rate: 0.95, vary: 0.08, ..Play::at(b.at, 0.8) }); }
         let facts = self.facts(w, dt);
         self.own_car(w, dt, facts);
         let kind = self.seat.as_ref().map_or(Kind::Body, |s| s.kind);

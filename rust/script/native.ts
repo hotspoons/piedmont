@@ -126,6 +126,8 @@ class Session {
       open: (x, y) => this.places.edge(x, y) > 0.6 && !inside(x, y, 0.6) && ground(x, y) !== null,
       room: (x, y, z) => (__num(Q.room, x, y, z) === 1 ? { x: n[N.at], y: n[N.at + 1], z: n[N.at + 2] } : null),
     })
+    // nobody jumps clear of a car, unless whoever runs the world asks for it (`People::dodge`)
+    this.crowd.dodges = ask<number>('dodges')
     new Powers(this.crowd, {
       // (what is knocked, burst or shoved by a spell stays where it is: only people feel it here)
       ...NO_FIELD,

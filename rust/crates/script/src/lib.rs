@@ -112,6 +112,7 @@ impl Door for Hands<'_> {
             },
             "vehicle" => json!(w.mode()),
             "offered" => json!(w.offered()),
+            "dodges" => json!(w.people.dodge),
             "rules" => {
                 if let Some(o) = v.get("offer") { w.rules.offer = o.as_array().filter(|a| !a.is_empty()).map(|a| a.iter().map(text).collect()) }
                 if let Some(on) = v["lock"].as_bool() { w.rules.locked = on }
