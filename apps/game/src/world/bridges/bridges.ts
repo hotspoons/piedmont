@@ -458,8 +458,11 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }))
   function walkAt(x: number, y: number, ux?: number, uy?: number): number | null {
     for (const r of walked) {
-      if (Math.hypot(x - r.at[0], y - r.at[1]) > (r.length ?? r.s[1] - r.s[0]) / 2 + 12 || !itsWalk(r, x, y)) continue
-      for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy) && q.y - world.earth(x, -y) > 2.5) return q.y - 0.4
+      const out = Math.hypot(x - r.at[0], y - r.at[1]) - (r.length ?? r.s[1] - r.s[0]) / 2
+      if (out > 12 || !itsWalk(r, x, y)) continue
+      // on the bridge its own walk stays up to the very end, over the bank too; past it, only where the earth is far below
+      const over = r.walk_at && out < 1 ? 0.3 : 2.5
+      for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy) && q.y - world.earth(x, -y) > over) return q.y - 0.4
     }
     return null
   }
