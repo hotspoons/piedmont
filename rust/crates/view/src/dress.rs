@@ -17,16 +17,22 @@ impl Dress {
     /// Brings what is on the card in line with the tiles there are; `all`: waits until it is, where one can wait.
     pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: Option<&mut Site>, all: bool) {
         let Some(site) = site else { return };
-        if self.town.as_ref().is_none_or(|t| !Arc::ptr_eq(&t.plan, &site.plan)) { self.town = Some(Arc::new(Town::new(site.plan.clone()))) }
-        let town = self.town.clone().unwrap();
+        // (a large map's towns are read a piece at a time, and each tile makes its own out of what lies round it)
+        if site.pieces() { self.town = None } else if self.town.as_ref().is_none_or(|t| !Arc::ptr_eq(&t.plan, &site.plan)) { self.town = Some(Arc::new(Town::new(site.plan.clone()))) }
         self.have.retain(|k, _| site.tiles.contains_key(k));
         scene.keep(|k| site.tiles.contains_key(&k));
         // (not all at once: by the time the last one is made, something else may be nearer)
         for t in site.nearest() {
             if !all && self.asked.len() >= AHEAD { break }
-            if self.have.get(&t.key) == Some(&t.fine) || !self.asked.insert((t.key, t.fine)) { continue }
-            let (t, town, new) = (t.clone(), town.clone(), !scene.has(t.key));
-            self.files.want(Work::new(new.then(|| t.photo.clone()), move |b| async move { Made { key: t.key, fine: t.fine, piece: piece(&t, &town, new.then_some(b)).await } }));
+            if self.have.get(&t.key) == Some(&t.fine) || self.asked.contains(&(t.key, t.fine)) { continue }
+            let (town, laid) = (self.town.clone(), site.laid(t.key));
+            if town.is_none() && laid.is_none() { continue }
+            self.asked.insert((t.key, t.fine));
+            let (t, new) = (t.clone(), !scene.has(t.key));
+            self.files.want(Work::new(new.then(|| t.photo.clone()), move |b| async move {
+                let town = match (town, laid) { (Some(t), _) => t, (None, Some((parts, lo, hi))) => { let p = Plan::join(&parts, lo, hi).await; drop(parts); Arc::new(Town::new(Arc::new(p))) } _ => unreachable!("there is one or the other") };
+                Made { key: t.key, fine: t.fine, piece: piece(&t, &town, new.then_some(b)).await }
+            }));
         }
         loop {
             let Some(m) = self.files.arrived(all && !self.asked.is_empty()) else { break };

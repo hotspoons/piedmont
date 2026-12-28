@@ -1,7 +1,8 @@
 //! The traffic of `piedmont-core` on a map: thirty steps a second as in the game, on the ground, solid near the player.
 use crate::{physics::{Layer, Physics}, site::Site};
-use piedmont_core::{drivers::StepOpts, hooks::Host, net::Network, traffic::Traffic};
+use piedmont_core::{drivers::{Drivers, StepOpts}, hooks::Host, jsmath::Rng, net::Network, traffic::Traffic};
 use rapier3d::prelude::*;
+use std::collections::{BTreeSet, HashMap};
 
 const DT: f64 = 1.0 / 30.0;
 /// m from the player within which a car can be hit
@@ -14,16 +15,56 @@ pub struct Seat { pub at: [f64; 3], pub yaw: f64, pub pitch: f64, pub model: usi
 pub struct Obstacle { pub x: f64, pub z: f64, pub vx: f64, pub vz: f64, pub length: f64 }
 
 pub struct Roads {
-    pub t: Traffic, was: Vec<(f64, f64, f64)>, left: f64,
+    pub t: Traffic, was: Vec<(f64, f64, f64)>, left: f64, /** whose turn it is in `gather`, its dice, and who has been taken by somebody */ turn: usize, luck: Rng, taken: BTreeSet<usize>,
     /// half length, height and width of each model, m
     pub models: Vec<[f64; 3]>,
     bodies: std::collections::BTreeMap<usize, RigidBodyHandle>,
 }
 impl Roads {
     pub fn new(net: Network, seed: u32, n: usize, models: Vec<[f64; 3]>) -> Self {
-        let t = Traffic::new(net, seed, n);
+        let empty = net.roads.is_empty();
+        let mut t = Traffic::new(net, seed, n);
+        // (on a large map the streets come later)
+        if empty { for _ in 0..n { t.d.add(2.3, true); } }
         let was = t.d.cars.iter().map(|c| (c.x, c.y, c.yaw)).collect();
-        Roads { t, was, left: 0.0, models, bodies: Default::default() }
+        Roads { t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), models, bodies: Default::default() }
+    }
+    /// Other streets, those of another part of a large map. Whoever drives on one that is still there drives on.
+    pub fn streets(&mut self, net: Network) {
+        let old = std::mem::replace(&mut self.t.d, Drivers::new(net, Rng::new(1)));
+        let ids: HashMap<&str, usize> = self.t.d.net.roads.iter().enumerate().map(|(i, r)| (r.id.as_str(), i)).collect();
+        let put: Vec<_> = old.cars.iter().map(|c| ids.get(old.net.roads.get(c.road).map_or("", |r| r.id.as_str())).copied().filter(|_| !c.out && c.curve.is_none())).collect();
+        (self.t.d.cars, self.t.d.now) = (old.cars, old.now);
+        for (i, road) in put.into_iter().enumerate() {
+            let c = &self.t.d.cars[i];
+            let (dir, lane, s, v, off) = (c.dir, c.lane, c.s, c.v, c.off);
+            // (one in the middle of a junction is put somewhere else by `gather`)
+            match road { Some(r) if self.t.d.net.roads[r].length > s => { self.t.d.place(i, r, dir, lane, s, Some(v)); self.t.d.cars[i].off = off } _ => self.t.d.cars[i].out = true }
+        }
+    }
+    /// On a large map the cars are where the player is: one that is far away, or has no street, is put down on another a
+    /// good way off, out of the player's sight or nearly. `y`: north.
+    pub fn gather(&mut self, x: f64, y: f64) {
+        let (n, roads) = (self.len(), self.t.d.net.roads.len());
+        if n == 0 || roads == 0 { return }
+        for _ in 0..4 {
+            self.turn = (self.turn + 1) % n;
+            let (i, c) = (self.turn, &self.t.d.cars[self.turn]);
+            let new = c.out && c.x == 0.0 && c.y == 0.0;
+            if c.held || self.taken.contains(&i) || (!c.out && (c.x - x).hypot(c.y - y) < 1100.0) { continue }
+            for _ in 0..12 {
+                let r = &self.t.d.net.roads[(self.luck.next() * roads as f64) as usize % roads];
+                let (road, dir) = (self.t.d.net.roads.iter().position(|o| std::ptr::eq(o, r)).unwrap_or(0), usize::from(r.two_way && self.luck.next() < 0.5));
+                let (lane, s) = ((self.luck.next() * f64::from(r.lanes_each())) as i32, self.luck.next() * r.length);
+                let p = r.line.at(if dir == 1 { r.length - s } else { s });
+                let far = (p[0] - x).hypot(p[1] - y);
+                if r.length < 60.0 || s < 15.0 || s > r.length - 15.0 || far > 900.0 || far < if new { 60.0 } else { 350.0 } || !self.t.d.free(road, dir, lane, s, 8.0) { continue }
+                self.t.d.place(i, road, dir, lane, s, None);
+                let c = &self.t.d.cars[i];
+                self.was[i] = (c.x, c.y, c.yaw);
+                break;
+            }
+        }
     }
     pub fn len(&self) -> usize { self.t.d.cars.len() }
     pub fn is_empty(&self) -> bool { self.len() == 0 }
@@ -73,7 +114,7 @@ impl Roads {
         best
     }
     /// out of the traffic: somebody has it now
-    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; if let Some(b) = self.bodies.remove(&i) { p.remove(b) } }
+    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.taken.insert(i); if let Some(b) = self.bodies.remove(&i) { p.remove(b) } }
     /// the cars near the player as things that can be hit: they push, and nothing pushes them
     pub fn solid(&mut self, p: &mut Physics, site: &Site, x: f64, z: f64) {
         for i in 0..self.len() {

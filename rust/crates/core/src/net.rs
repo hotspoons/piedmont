@@ -14,6 +14,7 @@ impl Line {
     }
     pub fn len(&self) -> f64 { self.at[self.at.len() - 1] }
     pub fn is_empty(&self) -> bool { self.pts.len() < 2 }
+    pub fn at(&self, s: f64) -> [f64; 2] { self.get(s).0 }
     /// the point `s` metres along, and the step from the corner before it to the one after
     fn get(&self, s: f64) -> ([f64; 2], [f64; 2]) {
         let i = self.at.partition_point(|&a| a <= s).clamp(1, self.pts.len() - 1);

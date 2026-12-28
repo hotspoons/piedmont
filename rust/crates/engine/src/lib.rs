@@ -10,6 +10,7 @@ pub mod files;
 pub mod held;
 pub mod input;
 pub mod modes;
+pub mod part;
 pub mod physics;
 pub mod plan;
 pub mod registry;
@@ -65,7 +66,7 @@ pub struct World {
     /// the WebAssembly modules and the scripts
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
-    walls: std::collections::BTreeMap<usize, rapier3d::prelude::RigidBodyHandle>, solid_at: Option<([f64; 2], u64)>, stuck: f64,
+    walls: std::collections::BTreeMap<[u64; 2], ([f64; 2], rapier3d::prelude::RigidBodyHandle)>, solid_at: Option<([f64; 2], u64)>, stuck: f64,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -194,12 +195,13 @@ impl Game {
         for f in &s.vehicles { w.library.add(f)?; }
         let Some(site) = site else { return Ok(g) };
         let at = s.at.unwrap_or([0.0, 0.0]);
-        // on the right of the nearest road, the way it was drawn
-        let (at, yaw) = site.road_at(at[0], at[1], 1500.0).map_or((at, 0.0), |(r, _, p, d)| { let o = site.roads[r].half / 2.0; ([p[0] - d[1] * o, p[1] + d[0] * o], d[1].atan2(d[0])) });
+        // (on a large map the roads there are only read once somebody is there)
+        let (at, yaw) = if site.pieces() { (at, f64::NAN) } else { beside(&site, at).unwrap_or((at, 0.0)) };
         w.camera.eye = [at[0], 0.0, at[1]];
         if s.traffic > 0 {
             let models: Vec<_> = w.library.suited("traffic").iter().filter_map(|id| w.library.car(id, None).ok()).map(|c| [c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0]).collect();
-            w.traffic = Some(Roads::new(Network::read(&site.network)?, s.seed, s.traffic, models));
+            let net = if site.pieces() { "W 3.6\n" } else { &site.network };
+            w.traffic = Some(Roads::new(Network::read(net)?, s.seed, s.traffic, models));
         }
         w.site = Some(site);
         g.begin = Some((s, at, yaw));
@@ -211,7 +213,12 @@ impl Game {
         let Game { world: w, begin, .. } = self;
         let Some((_, at, _)) = begin else { return Ok(true) };
         if let Some(s) = w.site.as_mut() { if wait { s.settle(at[0], at[1]) } else { s.stream(at[0], at[1]); if !s.near(at[0], at[1]) { return Ok(false) } } }
-        let Some((s, at, yaw)) = begin.take() else { return Ok(true) };
+        let Some((s, mut at, mut yaw)) = begin.take() else { return Ok(true) };
+        if let (true, Some(site)) = (yaw.is_nan(), w.site.as_mut()) {
+            (at, yaw) = beside(site, at).unwrap_or((at, 0.0));
+            w.camera.eye = [at[0], 0.0, at[1]];
+            if wait { site.settle(at[0], at[1]) }
+        }
         solid(w, usize::MAX);
         if w.library.is_car(&s.vehicle) {
             w.enter(&s.vehicle, s.handling.as_deref())?;
@@ -246,6 +253,9 @@ impl Game {
     }
 }
 
+/// on the right of the nearest road, the way it was drawn, and that way
+fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(at[0], at[1], 1500.0).map(|(r, _, p, d)| { let o = site.roads[r].half / 2.0; ([p[0] - d[1] * o, p[1] + d[0] * o], d[1].atan2(d[0])) }) }
+
 /// The ground and the houses near the player into the solid world. Once all is there, it is looked at again when the
 /// player has gone some metres or the ground has changed.
 fn solid(w: &mut World, budget: usize) {
@@ -255,12 +265,14 @@ fn solid(w: &mut World, budget: usize) {
     let (was, some) = (w.walls.len(), w.terrain.len());
     let World { site: Some(site), terrain, physics, walls, .. } = w else { return };
     let built = terrain.update(physics, at[0], at[2], budget, &|x, z| site.ground(x, z));
-    let away = |b: &plan::Building| (b.mid[0] - at[0]).hypot(b.mid[1] - at[2]);
-    walls.retain(|i, h| { let keep = away(&site.buildings[*i]) < 220.0; if !keep { physics.remove(*h) } keep });
+    let away = |m: &[f64; 2]| (m[0] - at[0]).hypot(m[1] - at[2]);
+    walls.retain(|_, (m, h)| { let keep = away(m) < 220.0; if !keep { physics.remove(*h) } keep });
     let mut left = budget.saturating_mul(4);
-    for (i, b) in site.buildings.iter().enumerate() {
+    for b in site.buildings.iter() {
+        // (a building is known by where it is: the list is another one when the player has gone on)
+        let i = b.mid.map(f64::to_bits);
         if left == 0 { break }
-        if walls.contains_key(&i) || away(b) > 150.0 { continue }
+        if away(&b.mid) > 150.0 || walls.contains_key(&i) { continue }
         let Some(y) = site.ground(b.mid[0], b.mid[1]) else { continue };
         use rapier3d::prelude::*;
         let n = b.ring.len() as u32;
@@ -270,7 +282,7 @@ fn solid(w: &mut World, budget: usize) {
         let area: f64 = (0..b.ring.len()).map(|i| { let (a, c) = (b.ring[i], b.ring[(i + 1) % b.ring.len()]); a[0] * c[1] - c[0] * a[1] }).sum();
         let out = |[a, b, c]: [u32; 3]| if area > 0.0 { [a, c, b] } else { [a, b, c] };
         let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [out([k, j, n + j]), out([k, n + j, n + k])] }).chain(plan::ears(&b.ring).iter().map(|t| [n + t[0] as u32, n + t[2] as u32, n + t[1] as u32])).collect();
-        if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, faces, TriMeshFlags::FIX_INTERNAL_EDGES) { walls.insert(i, physics.fixed([0.0; 3], Physics::describe(c.friction(0.8), Layer::Structure, true))); left -= 1 }
+        if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, faces, TriMeshFlags::FIX_INTERNAL_EDGES) { walls.insert(i, (b.mid, physics.fixed([0.0; 3], Physics::describe(c.friction(0.8), Layer::Structure, true)))); left -= 1 }
     }
     let still = built == 0 && left > 0 && walls.len() == was && terrain.len() == some;
     w.solid_at = still.then_some(([at[0], at[2]], now));
@@ -287,6 +299,8 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let Some(s) = &mut w.site else { return };
         let bad = s.broken.len();
         if w.patient { s.settle(at[0], at[2]) } else { s.stream(at[0], at[2]); }
+        if let (Some(t), Some(text)) = (&mut w.traffic, s.fresh.take()) { match Network::read(&text) { Ok(n) => t.streets(n), Err(e) => w.said.push(format!("the streets here cannot be read: {e}")) } }
+        if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2]) } }
         w.said.extend(s.broken.values().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
     })?;
     r.add("site.solid", 300, Rate::Poll, |w, _| solid(w, if w.patient { usize::MAX } else { 2 }))?;

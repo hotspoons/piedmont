@@ -1,19 +1,28 @@
 //! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
+use crate::{files::{breath, Work}, part::Part};
 use serde_json::Value;
-use std::{collections::HashMap, fmt::Write, ops::Deref};
+use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
 
 type P = [f64; 2];
 /// A road's middle line, half the width of its asphalt, and how far right of the line the asphalt has its own middle.
 /// `rank`: the less, the more a road counts; where two meet, the one that counts more keeps its shape. A drive or a walk
 /// has the line and the width and nothing else.
 #[derive(Clone, Default, Debug)]
-pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool }
+pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3] }
 impl Road {
+    /// a number of its own, the same whichever piece of a map it came from
+    pub fn mark(&self) -> usize { self.line.first().map_or(0, |p| ((p[0] * 10.0) as i64 as u32).wrapping_mul(73_856_093) ^ ((p[1] * 10.0) as i64 as u32).wrapping_mul(19_349_663)) as usize }
+    /// as the traffic's network reads it
+    pub fn say(&self, out: &mut String) {
+        let _ = write!(out, "R {} {} {} {} 3.6", self.id, self.law[0], self.law[1], self.law[2]);
+        for p in &self.line { let _ = write!(out, " {} {}", p[0], 0.0 - p[1]); }
+        out.push('\n');
+    }
     pub fn length(&self) -> f64 { self.line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum() }
 }
 /// `branchLine` of world/farroads.ts, with the widths of tuning.ts: lanes, and a gutter at a kerb or else shoulders
-fn road(b: &Value, line: Vec<P>) -> Road {
+pub(crate) fn road(b: &Value, line: Vec<P>) -> Road {
     // the road the map was baked along says what it is a stretch at a time; the first will do
     let t = if b["highway"].is_string() { b } else { &b["segments"][0]["tags"] };
     let highway = t["highway"].as_str().unwrap_or("");
@@ -26,9 +35,16 @@ fn road(b: &Value, line: Vec<P>) -> Road {
     // `precedenceOf` of world/roadsurface.ts: its class, a slip road half a place under it, then its length
     let class = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"].iter().position(|c| *c == highway.trim_end_matches("_link")).unwrap_or(9);
     let name = ["name", "ref", "ident"].iter().find_map(|k| b[*k].as_str()).unwrap_or("").into();
-    let r = Road { name, line, half, off, lanes, two_way, kerbed, ..Road::default() };
+    let (id, law) = law(b);
+    let r = Road { name, line, half, off, lanes, two_way, kerbed, id, law, ..Road::default() };
     let length = b["length_m"].as_f64().unwrap_or_else(|| r.length());
     Road { rank: class as f64 + if highway.ends_with("_link") { 0.5 } else { 0.0 } - (length / 1e6).min(0.4), ..r }
+}
+/// what `networkOf` takes from a road besides its line
+fn law(b: &Value) -> (String, [f64; 3]) {
+    let limit = match b["highway"].as_str().unwrap_or("").trim_end_matches("_link") { "motorway" => 29.0, "trunk" => 24.0, "primary" => 20.0, "secondary" => 18.0, "tertiary" => 15.6, _ => 11.0 };
+    let one = b["oneway"] == true || b["oneway"] == "yes";
+    (b["id"].as_str().unwrap_or("").replace(' ', "_"), [b["lanes"].as_f64().unwrap_or(2.0), f64::from(!one), limit])
 }
 /// one of `Ways` near a place: which, how far past the edge of it (less than nothing: on it), the nearest point of its line, the way it runs there, and how far along it that is
 #[derive(Clone, Copy, Debug)]
@@ -37,12 +53,15 @@ const CELL: f64 = 32.0;
 fn cell(v: f64) -> i32 { (v / CELL).floor() as i32 }
 /// lines that can be asked what is near
 #[derive(Default)]
-pub struct Ways { all: Vec<Road>, near: HashMap<(i32, i32), Vec<(u32, u32)>> }
-impl Deref for Ways { type Target = [Road]; fn deref(&self) -> &[Road] { &self.all } }
+pub struct Ways { all: Vec<Arc<Road>>, near: HashMap<(i32, i32), Vec<(u32, u32)>> }
+impl Deref for Ways { type Target = [Arc<Road>]; fn deref(&self) -> &[Arc<Road>] { &self.all } }
 impl Ways {
-    pub fn new(all: Vec<Road>) -> Self {
+    pub fn new(all: Vec<Road>) -> Self { Self::between(all.into_iter().map(Arc::new).collect(), [f64::MIN; 2], [f64::MAX; 2]) }
+    /// the same, and what is not between two corners is not found
+    pub fn between(all: Vec<Arc<Road>>, from: P, to: P) -> Self {
         let mut near: HashMap<_, Vec<_>> = HashMap::new();
         for (r, road) in all.iter().enumerate() { for (i, w) in road.line.windows(2).enumerate() {
+            if (0..2).any(|k| w[0][k].max(w[1][k]) < from[k] || w[0][k].min(w[1][k]) > to[k]) { continue }
             let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
             for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { near.entry((x, z)).or_default().push((r as u32, i as u32)) } }
         } }
@@ -120,12 +139,12 @@ pub fn from_ring(ring: &[P], x: f64, z: f64) -> f64 {
     }).fold(f64::MAX, f64::min)
 }
 /// `rect`: the narrowest box round it: long, deep, and how many degrees from east to north it lies; `tags`: what the map says of it
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Building { pub ring: Vec<P>, pub height: f64, pub mid: P, pub area: f64, pub rect: Option<[f64; 3]>, pub tags: HashMap<String, String> }
 impl Building { pub fn tag(&self, k: &str) -> &str { self.tags.get(k).map_or("", |s| s) } }
 /// How high a building is that nobody measured: as high as one of its size and use would be, by where it stands
 /// (world/househeight.ts). `x` and `y`: its first corner, east and north.
-fn guessed(kind: &str, area: f64, given: f64, x: f64, y: f64) -> f64 {
+pub(crate) fn guessed(kind: &str, area: f64, given: f64, x: f64, y: f64) -> f64 {
     let at = |x: f64, y: f64| {
         let n = |v: f64, k: i32| ((v * 10.0 + 0.5).floor() as i32).wrapping_mul(k);
         let mix = |h: i32, by: u32, k: i32| (h ^ (h as u32 >> by) as i32).wrapping_mul(k);
@@ -142,52 +161,47 @@ fn guessed(kind: &str, area: f64, given: f64, x: f64, y: f64) -> f64 {
 /// how the ground beside a road looks (world/zoning.ts)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone { Kept, Rural }
-struct Land { zone: Zone, ring: Vec<P>, lo: P, hi: P }
+pub struct Land { pub(crate) zone: Zone, pub(crate) ring: Vec<P>, pub(crate) lo: P, pub(crate) hi: P, pub(crate) size: f64 }
 
+#[derive(Default)]
 pub struct Plan {
     pub roads: Ways,
     /// drives, alleys and the ends of side streets: asphalt to a tyre, and no road to anybody else. They are 0.4 m wider than they are drawn
     pub paths: Ways,
     pub walks: Ways,
     /// open ground that is paved
-    pub lots: Vec<Vec<P>>,
-    pub buildings: Vec<Building>, land: Vec<Land>,
+    pub lots: Vec<Arc<Vec<P>>>,
+    pub buildings: Vec<Arc<Building>>, land: Vec<Arc<Land>>,
 }
+/// is the same way in two files? Then one of them is enough
+fn who(r: &Road) -> (u64, u64, usize) { let k = |p: &P| (p[0].to_bits().rotate_left(17) ^ p[1].to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15); (k(&r.line[0]), k(&r.line[r.line.len() - 1]), r.line.len()) }
 impl Plan {
-    pub fn read(m: &Value) -> Plan {
-        let n = |v: &Value| v.as_f64().unwrap_or(0.0);
-        let xz = |c: &Value| [n(&c[0]), -n(&c[1])];
-        let line = |b: &Value| -> Option<Vec<P>> { let l: Vec<P> = b["coords"].as_array()?.iter().map(xz).collect(); (l.len() > 1).then_some(l) };
-        let ring = |b: &Value| -> Option<Vec<P>> { let l: Vec<P> = b["ring"].as_array()?.iter().map(xz).collect(); (l.len() > 2).then_some(l) };
-        let list = |k: &str| m[k].as_array().into_iter().flatten().collect::<Vec<_>>();
-        let roads = branches(m).filter_map(|b| Some(road(b, line(b)?))).collect();
-        let paths = ["driveways", "stubs"].iter().flat_map(|k| list(k)).filter_map(|b| Some(Road { name: b["service"].as_str().unwrap_or("").into(), line: line(b)?, half: b["width_m"].as_f64().unwrap_or(3.6) / 2.0 + 0.4, ..Road::default() })).collect();
-        let walks = list("sidewalks").into_iter().filter_map(|b| Some(Road { name: b["kind"].as_str().unwrap_or("").into(), line: line(b)?, half: b["width_m"].as_f64().unwrap_or(1.5) / 2.0, marked: b["marked"] == true, ..Road::default() })).collect();
-        let buildings = list("buildings").into_iter().filter_map(|b| {
-            let ring = ring(b)?;
-            let k = ring.len() as f64;
-            let tags: HashMap<String, String> = b["tags"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str().map(String::from).or_else(|| v.as_f64().map(|n| n.to_string()))?))).collect();
-            let (r, area, given) = (&b["rect"], b["area_m2"].as_f64().unwrap_or(100.0), b["height_m"].as_f64().unwrap_or(6.0));
-            let height = if b["height_src"] == "default" { guessed(tags.get("building").map_or("yes", |s| s), area, given, ring[0][0], -ring[0][1]) } else { given };
-            Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height, area, rect: r.is_object().then(|| [n(&r["w"]), n(&r["d"]), n(&r["yaw_deg"])]), tags })
-        }).collect();
-        let mut land: Vec<Land> = list("landuse").into_iter().filter_map(|l| {
-            let zone = match l["class"].as_str()? {
-                "residential" | "commercial" | "retail" | "industrial" | "recreation_ground" | "religious" | "education" | "civic_admin" | "cemetery" | "construction" | "grass" | "flowerbed" | "military" | "garages" | "institutional" | "school" | "village_green" => Zone::Kept,
-                "farmland" | "farmyard" | "meadow" | "forest" | "orchard" | "vineyard" | "quarry" | "basin" | "greenhouse_horticulture" | "plant_nursery" | "wood" | "scrub" | "grassland" | "heath" => Zone::Rural,
-                _ => return None,
-            };
-            let ring = ring(l)?;
-            let of = |f: fn(f64, f64) -> f64| [0, 1].map(|i| ring.iter().map(|p| p[i]).reduce(f).unwrap());
-            Some(Land { zone, lo: of(f64::min), hi: of(f64::max), ring })
-        }).collect();
+    pub fn read(m: &Value) -> Plan { let all = [Arc::new(Part::of(m))]; Work::new(None, move |_| async move { Plan::join(&all, [f64::MIN; 2], [f64::MAX; 2]).await }).make(Ok(vec![])).finish() }
+    /// What pieces of a map have between two corners, west and north first. Lines that go on past them are whole, and are only found within them.
+    pub async fn join(parts: &[Arc<Part>], lo: P, hi: P) -> Plan {
+        let over = |l: &[P]| { let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN]; for p in l { b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])] } b[0] <= hi[0] && b[1] <= hi[1] && b[2] >= lo[0] && b[3] >= lo[1] };
+        let mut ways = [const { vec![] }; 3];
+        for (k, to) in ways.iter_mut().enumerate() {
+            let mut seen = HashSet::new();
+            for p in parts { for r in [&p.roads, &p.paths, &p.walks][k] { if over(&r.line) && (parts.len() == 1 || seen.insert(who(r))) { to.push(r.clone()) } } breath().await }
+        }
+        let (mut lots, mut buildings, mut land) = (vec![], vec![], vec![]);
+        for p in parts {
+            lots.extend(p.lots.iter().filter(|l| over(l)).cloned());
+            buildings.extend(p.buildings.iter().filter(|b| (0..2).all(|i| b.mid[i] >= lo[i] && b.mid[i] <= hi[i])).cloned());
+            land.extend(p.land.iter().filter(|l| (0..2).all(|i| l.lo[i] - 40.0 <= hi[i] && l.hi[i] + 40.0 >= lo[i])).cloned());
+            breath().await;
+        }
         // the smaller first: a lawn in a quarter says more of itself than the quarter does
-        land.sort_by(|a, b| { let size = |l: &Land| (l.hi[0] - l.lo[0]) * (l.hi[1] - l.lo[1]); size(a).total_cmp(&size(b)) });
-        Plan { roads: Ways::new(roads), paths: Ways::new(paths), walks: Ways::new(walks), lots: list("parking").into_iter().filter_map(ring).collect(), buildings, land }
+        land.sort_by(|a: &Arc<Land>, b| a.size.total_cmp(&b.size));
+        let [roads, paths, walks] = ways;
+        let mut out = Plan { lots, buildings, land, ..Plan::default() };
+        for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks)] { *to = Ways::between(from, lo, hi); breath().await }
+        out
     }
     /// How the land is kept there; none: nobody says. Town goes on for 40 m past the last house plot.
     pub fn zone(&self, x: f64, z: f64) -> Option<Zone> {
-        let near = |l: &&Land, by: f64| x >= l.lo[0] - by && x <= l.hi[0] + by && z >= l.lo[1] - by && z <= l.hi[1] + by;
+        let near = |l: &&Arc<Land>, by: f64| x >= l.lo[0] - by && x <= l.hi[0] + by && z >= l.lo[1] - by && z <= l.hi[1] + by;
         self.land.iter().filter(|l| near(l, 0.0)).find(|l| within(&l.ring, x, z)).or_else(|| self.land.iter().filter(|l| l.zone == Zone::Kept && near(l, 40.0)).find(|l| from_ring(&l.ring, x, z) < 40.0)).map(|l| l.zone)
     }
     /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there
@@ -209,9 +223,8 @@ pub fn network_of(m: &Value) -> String {
     let n = |v: &Value| v.as_f64().unwrap_or(0.0);
     for b in branches(m) {
         let Some(c) = b["coords"].as_array().filter(|c| c.len() > 1) else { continue };
-        let limit = match b["highway"].as_str().unwrap_or("").trim_end_matches("_link") { "motorway" => 29.0, "trunk" => 24.0, "primary" => 20.0, "secondary" => 18.0, "tertiary" => 15.6, _ => 11.0 };
-        let one = b["oneway"] == true || b["oneway"] == "yes";
-        let _ = write!(out, "R {} {} {} {limit} 3.6", word(&b["id"]), b["lanes"].as_f64().unwrap_or(2.0), i32::from(!one));
+        let (id, [lanes, two, limit]) = law(b);
+        let _ = write!(out, "R {id} {lanes} {two} {limit} 3.6");
         for p in c { let _ = write!(out, " {} {}", n(&p[0]), n(&p[1])); }
         out.push('\n');
     }

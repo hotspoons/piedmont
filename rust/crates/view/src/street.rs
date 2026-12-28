@@ -94,7 +94,7 @@ impl<'a> Streets<'a> {
         let plan = self.plan;
         for (i, r) in plan.roads.iter().enumerate() { if self.over(r) { self.road(i, r).await } }
         if !self.t.fine { return self }
-        for (i, r) in plan.paths.iter().enumerate() { if self.over(r) { self.strip(r, &|_| r.half - 0.4, 0.035, DRIVE, own(i + 9000)); breath().await } }
+        for r in plan.paths.iter() { if self.over(r) { self.strip(r, &|_| r.half - 0.4, 0.035, DRIVE, own(r.mark() ^ 9)); breath().await } }
         let (made, wide) = (std::mem::take(&mut self.made), std::mem::take(&mut self.wide));
         for (r, (half, tone)) in made.iter().zip(&wide) {
             let run: Vec<f64> = std::iter::once(0.0).chain(r.line.windows(2).scan(0.0, |s, w| { *s += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]); Some(*s) })).collect();
@@ -102,7 +102,7 @@ impl<'a> Streets<'a> {
             self.strip(r, &at, 0.032, DRIVE, *tone);
             breath().await;
         }
-        for (i, r) in plan.walks.iter().enumerate() { if self.over(r) { if r.name == "crossing" { if r.marked { self.bars(r) } } else { self.strip(r, &|_| r.half, 0.06, WALK, own(i + 5000)) } breath().await } }
+        for r in plan.walks.iter() { if self.over(r) { if r.name == "crossing" { if r.marked { self.bars(r) } } else { self.strip(r, &|_| r.half, 0.06, WALK, own(r.mark() ^ 5)) } breath().await } }
         for (i, r) in plan.lots.iter().enumerate() { self.lot(r, own(i + 7000)); breath().await }
         self
     }
@@ -167,9 +167,9 @@ impl<'a> Streets<'a> {
                 });
             }
         }
-        let seed = own(who + 1);
+        let seed = own(r.mark());
         // how old: mostly aged, here and there new (visuals/pavement.ts, PAVE_CLASSES)
-        let how = if seed < 0.15 { [0.12, 0.05, 0.05] } else if seed > 0.85 { [0.75, 0.9, 0.85] } else { [0.6 + 0.16 * own(who + 77), 0.35, 0.55] }.map(|v: f64| (v * 255.0) as u8);
+        let how = if seed < 0.15 { [0.12, 0.05, 0.05] } else if seed > 0.85 { [0.75, 0.9, 0.85] } else { [0.6 + 0.16 * own(r.mark() ^ 77), 0.35, 0.55] }.map(|v: f64| (v * 255.0) as u8);
         let kind = [ROAD, how[0], how[1], how[2]];
         let wide = r.lanes * LANE;
         let code = f64::from(u8::from(r.two_way) + 2 * u8::from(r.kerbed));
