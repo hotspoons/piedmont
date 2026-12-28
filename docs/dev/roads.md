@@ -149,6 +149,13 @@ each open end. Two roads in one tunnel have no wall between them. A tunnel is a 
   its own, handed out by `site.decksNear`, as a deck is.
 - `site.groundAt(x, z, from)` answers the tunnel's road to whoever is down there, and the hill to everybody else.
 - The materials of the ground leave out what stands in a mouth (`mouthCut`), for the eight nearest mouths.
+- The sea is one flat sheet. `world/dryroads.ts` leaves it out along roads that lie lower than it, or a tunnel under
+  a harbour would be full of water.
+
+`probes/tunnel.mjs` drives through one tunnel and says where something stands in the lane.
+
+**Wires.** `powerdoc.clear` runs after the levels: it makes poles and pylons taller where a wire would hang less than 6.5 m
+(9 m for a high line) over a road or its deck.
 
 To check a map, run `python -m piedmont_bake levels <slug|all>`. It reads the finished map and changes nothing. It lists
 crossings with too little room, bridges below what they cross, decks that cross at one height, steep grades, steps where roads
