@@ -43,7 +43,7 @@ for (let k = 0; k < pts.length; k += 12) {
     if (g.ahead.some((v) => v !== null)) say('ahead', g.ahead)
     if (g.ask === null || Math.abs(g.ask - q.y) > 0.5 || !(g.edge < 0)) say('ask', [g.ask, q.y, g.edge])
     if (q.deep && (g.roof === null || g.roof > 6 || g.roof < 3)) say('roof', g.roof)
-    if (q.deep && (g.hill === null || Math.abs(g.hill - g.top) > 0.5 || g.top < q.y + 4)) say('hill', [g.hill, g.top, q.y])
+    if (q.deep && (g.hill === null || g.hill < g.top - 0.5 /* higher: a building stands there */ || g.top < q.y + 4)) say('hill', [g.hill, g.top, q.y])
   })
 }
 await b.close()
