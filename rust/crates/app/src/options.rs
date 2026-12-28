@@ -1,11 +1,16 @@
 //! The command line.
-use piedmont_engine::{Start, World};
+use piedmont_engine::{site::{Budget, MB}, Start, World};
+use piedmont_os::{place, Place};
 use piedmont_view::light::{Season, Sun, SEASONS};
 use std::path::PathBuf;
 
 pub const HELP: &str = "\
 piedmont [map] [options]
-  map                 a baked map's directory, such as data/sites/crofton-md; none: an empty world
+  map                 a baked map's directory, such as data/sites/crofton-md, its web address, or its name in --data;
+                      none: an empty world, or crofton-md where it is known where maps are
+  --data <where>      a folder or a web address with sites/<name> in it; also \"data\" in the settings file, or $PIEDMONT_DATA
+  --memory <MB>       what the ground may take of the computer's memory (512) ...
+  --card <MB>         ... and with all that stands on it of the graphics card's (1536); near by it is always all there
   --vehicle <id>      a vehicle of the library or walk-third, or a vehicle file (drive)
   --handling <id>     stunts, street ... over the vehicle's own
   --at <east,north>   where to begin: the nearest road to it, metres (0,0)
@@ -26,12 +31,13 @@ without a window:
   --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
   --look <east,north,up,heading,pitch,fov>  the camera stands there, in metres and degrees, and nothing is written on the picture
   --headless          the same, and draw nothing
+  --empty             no map, even where it is known where maps are
 keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, Escape pause,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
-    pub start: Start, pub map: Option<PathBuf>, pub vehicles: Vec<PathBuf>, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
-    pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool,
+    pub start: Start, pub map: Option<String>, pub data: Option<String>, /** where the map's files turned out to be */ pub files: Option<Place>, pub budget: Budget, pub vehicles: Vec<PathBuf>, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
+    pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool, /** no map, whatever else is known */ pub empty: bool,
     /// an hour by the sun, or an instant
     pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>,
 }
@@ -57,13 +63,16 @@ fn instant(s: &str) -> Option<f64> {
 }
 /// beside the program in a game that was packed, and in the source tree while working on it
 fn dist() -> PathBuf {
-    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("dist")));
-    beside.filter(|d| d.exists()).unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist").into())
+    let exe = std::env::current_exe().ok();
+    let beside = ["dist", "../Resources/dist"].iter().filter_map(|d| Some(exe.as_ref()?.parent()?.join(d))).find(|d| d.exists());
+    beside.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist").into())
 }
+/// is this the program in a Mac's Piedmont.app?
+pub fn bundled() -> bool { std::env::current_exe().is_ok_and(|p| p.parent().is_some_and(|d| d.ends_with("Contents/MacOS"))) }
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { start: Start::default(), map: None, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, time: Ok(14.0), season: SEASONS[2].1, look: None };
+        let mut o = Options { start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None };
         let mut a = args;
         let mut seed = None;
         while let Some(k) = a.next() {
@@ -79,6 +88,11 @@ impl Options {
                 "--look" => { let s = v()?; let n = s.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?; o.look = Some(n.try_into().map_err(|_| "--look wants six numbers")?) }
                 "--season" => { let s = v()?; o.season = SEASONS.iter().find(|x| x.0 == s).ok_or_else(|| format!("no season is called {s}"))?.1 }
                 "--traffic" => o.start.traffic = num(v()?)? as usize,
+                "--data" => o.data = Some(v()?),
+                "--memory" => o.budget.here = num(v()?)?.max(0.0) as u64 * MB,
+                "--card" => o.budget.card = num(v()?)?.max(0.0) as u64 * MB,
+                // (an old Finder gives this to what it opens)
+                _ if k.starts_with("-psn_") => {}
                 "--module" => { let s = v()?; let (f, n) = s.rsplit_once(':').and_then(|(f, n)| Some((f.to_string(), n.parse().ok()?))).unwrap_or((s, 0)); o.modules.push((f.into(), n)) }
                 "--program" => o.program = Some(v()?.into()),
                 "--dist" => o.dist = v()?.into(),
@@ -89,11 +103,16 @@ impl Options {
                 "--auto" => o.auto = Some(num(v()?)?),
                 "--seconds" => o.seconds = Some(num(v()?)?),
                 "--shot" => o.shot = Some(v()?.into()),
+                "--empty" => o.empty = true,
                 "--headless" => o.headless = true,
                 _ if k.starts_with('-') => return Err(format!("no option {k}; --help lists them")),
                 _ => o.map = Some(k.into()),
             }
         }
+        let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let set = |k: &str| kept[k].as_str().filter(|s| !s.is_empty()).map(String::from);
+        o.data = o.data.or_else(|| std::env::var("PIEDMONT_DATA").ok().filter(|d| !d.is_empty())).or_else(|| set("data")).or_else(|| option_env!("PIEDMONT_DATA_URL").filter(|d| !d.is_empty()).map(String::from));
+        if o.map.is_none() && !o.empty { o.map = if o.data.is_some() || bundled() { set("map").or(Some("crofton-md".into())) } else { None } }
         let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
         o.start.seed = seed.unwrap_or_else(|| if o.headless || o.shot.is_some() { 1 } else { now() });
         // a file is meant by its id from here on, the last one if there are more

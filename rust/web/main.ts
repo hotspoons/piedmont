@@ -1,7 +1,8 @@
 // The page round the game: a canvas, the keys, a pad and `fetch`. The game and its renderer are one wasm (crates/web),
 // and nothing of either is here. `#<map>` says which map; `?vehicle=`, `?at=<east>,<north>`, `?traffic=`, `?seed=`,
-// `?handling=`, `?time=` (an hour by the sun, or 2026-10-15T14:00Z) and `?season=` say how to begin, `?data=` where the maps are, and `?scale=` how many dots the picture has for one of the page's.
-import init, { Page } from './piedmont_web.js'
+// `?handling=`, `?time=` (an hour by the sun, or 2026-10-15T14:00Z) and `?season=` say how to begin, `?data=` where the maps are, `?scale=` how many dots the picture has for
+// one of the page's, `?program=<name>` which TypeScript game of games/ is played, and `?memory=` and `?card=` how many MB the game may take of the computer's memory and of the card's.
+import init, { ask, num as number, Page } from './piedmont_web.js'
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = el<HTMLCanvasElement>('view'), words = el('say'), cost = el('cost')
@@ -25,14 +26,14 @@ async function get(name: string) {
 async function main() {
   if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game draws with WebGPU. This browser has it, but no graphics card it will use it on.' : 'This game draws with WebGPU, and this browser does not offer it here.\nA current Chrome, Edge or Safari does, over https.')
   say(`Loading ${map}`)
-  const [manifest] = await Promise.all([get('manifest.json').then((r) => r.text()), init()])
+  const [manifest, wasm] = await Promise.all([get('manifest.json').then((r) => r.text()), init()])
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
     return [Math.max(1, Math.round(canvas.clientWidth * by)), Math.max(1, Math.round(canvas.clientHeight * by))] as const
   }
   ;[canvas.width, canvas.height] = dots()
   const at = asked.get('at')?.split(',').map(Number)
-  const page = await Page.open(canvas, manifest, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
+  const page = await Page.open(canvas, manifest, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
 
   /* ---- bytes ---- */
   let out = 0
@@ -45,6 +46,25 @@ async function main() {
     }
   }
   const serve = () => { for (const l of page.wanted().split('\n')) { const i = l.indexOf(' '); if (i > 0) queue.push([+l.slice(0, i), l.slice(i + 1)]) } next() }
+
+  /* ---- a TypeScript game ---- */
+  // What script/native.ts is given by any host (crates/script): numbers both sides write, a question and an ask. The
+  // page's own engine runs the game, so nothing stops one that never returns but the browser.
+  const program = /^[\w-]+$/.exec(asked.get('program') ?? '')?.[0]
+  type Live = { begin(g: unknown): void; before(dt: number): void; frame(dt: number): void; state(): string; stop(): void; abi: number }
+  const load = async () => {
+    const now = new Float64Array(64), q = (n: number, a = NaN, b = NaN, c = NaN, d = NaN, e = NaN) => number(now, n, a, b, c, d, e)
+    Object.assign(globalThis, { __now: now, __num: q, __ask: ask })
+    const from = (f: string) => import(new URL(f, document.baseURI).href) as Promise<{ default: unknown }>
+    const live = (await from('./lib/native.js')).default as Live, game = (await from(`./games/${program}.js`)).default
+    const begin = () => {
+      let s = q(10) >>> 0
+      Math.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+      live.begin(game)
+    }
+    return () => page.play((what: number, dt: number) => (what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : what === 5 ? begin() : live.abi), now)
+  }
+  const play = program ? await load() : undefined
 
   /* ---- hands ---- */
   const held = () => document.pointerLockElement === canvas
@@ -67,8 +87,11 @@ async function main() {
   }
 
   /* ---- pictures ---- */
-  // `apart`: ms from one picture to the next; `here`: ms this page's thread worked on one; `card`: ms the card did, if it says
-  const all = { apart: [] as number[], here: [] as number[], card: [] as number[] }
+  // `apart`: ms from one picture to the next; `here`: ms this page's thread worked on one; `card`: ms the card did, if it says;
+  // `made`: ms for each piece of ground or scenery, which are part of `here`
+  const all = { apart: [] as number[], here: [] as number[], card: [] as number[], made: [] as number[] }
+  /** MB: what this page's script holds (Chrome alone says), and the game's own memory as it stands, used or not */
+  const memory = () => ({ script: Math.round(((performance as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? NaN) / 1048576), wasm: Math.round(wasm.memory.buffer.byteLength / 1048576) })
   let last = performance.now(), told = 0, on = false, tells = true, stopped = false
   const sizes = new ResizeObserver(() => { const [w, h] = dots(); if (w !== canvas.width || h !== canvas.height) { canvas.width = w; canvas.height = h; page.resize(w, h) } })
   sizes.observe(canvas)
@@ -81,9 +104,10 @@ async function main() {
       const was = on
       on = page.frame(dt / 1000)
       serve()
-      if (on && !was) say('')
+      if (on && !was) { say(''); play?.() }
       if (on && was) {
         all.apart.push(dt); all.here.push(performance.now() - from)
+        all.made.push(...page.made())
         const card = page.took()
         if (card) all.card.push(...card); else tells = false
         for (const v of Object.values(all)) if (v.length > 7200) v.splice(0, v.length - 7200)
@@ -91,14 +115,14 @@ async function main() {
     } catch (e) { stopped = true; say(`The game stopped.\n${e instanceof Error ? e.message : e}`); throw e }
     if (on && from - told > 500) {
       told = from
-      const s = JSON.parse(page.state()), a = spread(all.apart.slice(-120)), h = spread(all.here.slice(-120)), c = spread(all.card.slice(-120))
+      const s = JSON.parse(page.state()), m = memory(), a = spread(all.apart.slice(-120)), h = spread(all.here.slice(-120)), c = spread(all.card.slice(-120))
       cost.hidden = false
-      cost.textContent = `${(1000 / Math.max(a.mid, 0.001)).toFixed(0)} pictures a second at ${s.size.join(' x ')}\npage ${h.mid.toFixed(1)} ms, at most ${h.most.toFixed(1)}\n${tells ? `card ${c.mid.toFixed(2)} ms, at most ${c.most.toFixed(2)}` : 'card: this browser does not say'}\n${s.triangles} triangles, ${s.draws} draws${s.waiting ? `\n${s.waiting} pieces on their way` : ''}`
+      cost.textContent = `${(1000 / Math.max(a.mid, 0.001)).toFixed(0)} pictures a second at ${s.size.join(' x ')}\npage ${h.mid.toFixed(1)} ms, at most ${h.most.toFixed(1)}\n${tells ? `card ${c.mid.toFixed(2)} ms, at most ${c.most.toFixed(2)}` : 'card: this browser does not say'}\nmemory ${s.mb.held.toFixed(0)} of ${s.mb.most[0]} MB (${m.wasm} taken), script ${m.script || '?'} MB\ncard ${s.mb.card.toFixed(0)} of ${s.mb.most[1]} MB, ground to ${(s.reach / 1000).toFixed(1)} km\n${s.triangles} triangles, ${s.draws} draws${s.waiting ? `\n${s.waiting} pieces on their way` : ''}`
     }
     requestAnimationFrame(picture)
   }
   const clear = () => { for (const v of Object.values(all)) v.length = 0 }
-  const state = () => ({ ...JSON.parse(page.state()), tells })
+  const state = () => ({ ...JSON.parse(page.state()), memory: memory(), program: JSON.parse(page.program()), tells })
   /** for whoever measures: `await piedmont.measure(10)` watches the next ten seconds; `measure(60, 22)` has the car keep to its lane meanwhile, at 22 m/s. `slow`: the longest pictures, and when they were */
   const measure = async (seconds = 10, drive?: number) => {
     const from = state()
@@ -109,7 +133,7 @@ async function main() {
     let t = 0
     const slow = all.apart.map((ms, i) => ({ ms: +ms.toFixed(1), here: +(all.here[i] ?? 0).toFixed(1), at: +((t += ms) / 1000).toFixed(1) })).sort((a, b) => b.ms - a.ms).slice(0, 8)
     const { card: name, ...now } = state()
-    return { apart: spread(all.apart), here: spread(all.here), card: tells ? spread(all.card) : null, slow, came: now.came - from.came, driven: +(now.driven - from.driven).toFixed(0), name, ...now }
+    return { apart: spread(all.apart), here: spread(all.here), made: spread(all.made), card: tells ? spread(all.card) : null, slow, came: now.came - from.came, driven: +(now.driven - from.driven).toFixed(0), name, ...now }
   }
   Object.assign(window, { piedmont: { page, state, measure } })
   requestAnimationFrame(picture)

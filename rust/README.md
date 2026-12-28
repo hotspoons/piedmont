@@ -1,7 +1,7 @@
 # The engine in Rust
 
 One game, native and in a page: the core loop, physics, walking, driving, riding, flying and boats, a real baked map and its traffic, drawn through Vulkan or the browser's WebGPU by the same code. The native one takes WebAssembly modules, and runs games written in TypeScript for the web engine.
-It is a third stage, just begun. [What is not there](#what-is-not-there) is a long list. The web build needs none of it, and it does not change the web game.
+It is a third stage: the looks have come as far as buildings. [What is not there](#what-is-not-there) is a long list. The web build needs none of it, and it does not change the web game.
 
 Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGINE.md). To change the engine from outside: [MODULES.md](MODULES.md).
 
@@ -10,10 +10,11 @@ Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGI
 | `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads |
 | `crates/web`, `web` | **the page**: engine and renderer in one wasm, and a small script with the canvas, the keys and `fetch` |
 | `crates/render` | the renderer: a device, something to draw on and plain data in. No window, files, threads or clock |
-| `crates/view` | what the world looks like as that data: ground, roads, houses, figures, a plain HUD |
+| `crates/view` | what the world looks like as that data: light, ground, streets, houses, figures, a plain HUD |
 | `crates/os` | files on threads and a clock, for the native game. The engine only says which bytes it wants (`engine/src/files.rs`) |
 | `crates/engine` | the game without a window or a card: loop, registry of subsystems, Rapier, car, everything else one moves in or on, map, water, traffic, camera |
 | `crates/host` | WebAssembly modules (wasmtime) and TypeScript games (V8, QuickJS) |
+| `crates/script` | what a TypeScript game reaches of the engine, whatever runs the script |
 | `crates/guest` | what a module is written with. It depends on nothing |
 | `crates/hover` | the sample extension: a hovercraft in place of the car, as a module and compiled in |
 | `crates/core` | no platform: cloud noise, map tiles, the traffic's drivers; the hooks' table; the field list the script types are written from |
@@ -24,7 +25,8 @@ Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGI
 
 ## Play
 
-`W` is a baked map: `data/sites/<name>`.
+`W` is a baked map: `data/sites/<name>`, or its web address, or its name when `--data` says where maps are (a folder or an address with `sites/<name>` in it). What comes from an address is kept on the disk, up to 6 GB, and plays without a network as far as it was seen.
+`--memory` and `--card` are the MB that ground and houses may take.
 
 ```sh
 cd rust
@@ -64,6 +66,7 @@ node tools/build-script.mjs                  # the game's modules for the script
 node tools/fixtures.mjs                      # writes the test's answers again from the TypeScript
 node tools/car-fixtures.mjs                  # and the car's and the vehicle files'
 node tools/modes-fixtures.mjs                # and of what walks, rolls, flies and floats
+node tools/stuff-fixtures.mjs                # and what ground is made of; house-fixtures.mjs: 48 buildings
 node tools/map-fixtures.mjs <dev server>     # and a real map's, from the web game in headless Chromium
 cargo run -p piedmont-host --bin bindings    # writes script/generated/car.ts (--check: is it up to date?)
 ```
@@ -97,14 +100,17 @@ the console says so and the TypeScript does the work. Threads and shared memory 
   over a tile as a flat patch and stands up to 5 cm lower than what it draws. A driver who keeps to the road is within 10 cm after 24 seconds and 300 m. Driven blind, over banks and off the road, a hand's breadth grows into metres.
 - **A known fault: the jet ski.** Driven blind on that map it is 2.8 m from the web game's after 12 seconds and 179 m after 24. The motorboat is 1.0 m off after 24. On the test ground both are the same bits. The cause is not found; the bank is where to look.
 - **What differs there.** The web game lays a drive to every house that has none on the map; here a tyre finds grass. Trees, signs and fences are not solid here. The houses are walls of a mesh here and boxes in the web game, so a crash differs.
-- **The picture is not close.** Plain ground, roads, houses as blocks, a car of boxes. No textures, trees, water, clouds, shadows or night.
+- **The picture is close where it is done**: sky, sunlight and the film curve, ground with its photograph and materials, streets with paint and kerbs, the sun's shadows, buildings. The same noise, the same wear and the same houses, by tests against the TypeScript's own numbers. It was compared with the web game by eye, from three places in one summer afternoon.
+- **What is not done**: trees, grass, water, clouds, weather, bounced light, bloom, reflections, lamps at night, detailed cars and people. Stars are a stand-in. The ground throws no shadow.
+- **Of buildings** these are left out: small shops in a row under one walk, shop signs, fire escapes, ridge vents, photographed walls, courtyards. A drive of pavers or gravel is drawn as concrete.
 
 ## The page
 
-`#<map>` says which map, `?at=<east>,<north>` where, `?vehicle=`, `?handling=`, `?traffic=` and `?seed=` what else, `?scale=1` one dot of picture for one of the page. Maps are asked for at `/sites/<map>/web/`.
-The corner shows pictures a second, what the page's thread took and what the card took by its own clock. For numbers, in the console: `await piedmont.measure(10)`.
+`#<map>` says which map, `?at=<east>,<north>` where, `?vehicle=`, `?handling=`, `?traffic=` and `?seed=` what else, `?scale=1` one dot of picture for one of the page, `?memory=` and `?card=` the MB it may take, `?program=lamplighters` a TypeScript game. Maps are asked for at `/sites/<map>/web/`.
+The corner shows pictures a second, what the page's thread took, what the card took by its own clock, and the memory of each. For numbers, in the console: `await piedmont.measure(10)`, or `measure(60, 22)` to have the car keep to its lane at 22 m/s meanwhile.
 
-Everything is on one thread, and one piece of ground is made for a picture. The device has WebGPU's default limits, natively too. TypeScript games, modules and sound are not in the page yet.
+Everything is on one thread, and ground and houses are made 3 ms at a time. The device has WebGPU's default limits, natively too.
+A TypeScript game runs in the page's own engine, unchanged; `build-web.sh` takes its types off. Nothing but the browser stops one that never returns. If it sends the player to ground that is not there yet, the page cannot wait for it as the native game does. Modules and sound are not in the page yet.
 
 ## What is not there
 

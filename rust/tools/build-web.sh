@@ -13,5 +13,12 @@ mkdir -p "$OUT"
 "${WASM_BINDGEN:-wasm-bindgen}" --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$OUT" "$T/wasm32-unknown-unknown/release/piedmont_web.wasm"
 "${WASM_BINDGEN:-wasm-bindgen}" --target web --out-dir "$T/types" "$T/wasm32-unknown-unknown/release/piedmont_web.wasm"
 ../node_modules/.bin/esbuild web/main.ts --format=esm --target=es2022 --minify --outfile="$OUT/main.js" --log-level=warning
+# the TypeScript games and what they import (web/index.html says where that is)
+node tools/build-script.mjs
+mkdir -p "$OUT/lib/@apex" "$OUT/games"
+rm -f "$OUT"/lib/*.js "$OUT"/lib/@apex/*.js "$OUT"/games/*.js
+cp dist/lib/*.js "$OUT/lib/"
+cp dist/lib/@apex/*.js "$OUT/lib/@apex/"
+for g in dist/games/*.ts; do ../node_modules/.bin/esbuild "$g" --format=esm --target=es2022 --outfile="$OUT/games/$(basename "$g" .ts).js" --log-level=warning; done
 cp web/index.html "$OUT/index.html"
 ls -l "$OUT"

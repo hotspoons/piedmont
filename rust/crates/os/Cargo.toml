@@ -8,3 +8,6 @@ description = "What an operating system gives the engine: files read on threads,
 
 [dependencies]
 piedmont-engine = { path = "../engine" }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+# (ring and not aws-lc, which is slow to build and hard to build for another system)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

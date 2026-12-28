@@ -1,20 +1,22 @@
 //! What an operating system gives the engine: files read on threads, a clock, and a wait for the next picture.
+pub mod place;
+pub use place::Place;
 use piedmont_engine::{files::{Files, Work}, site::Site};
-use std::{path::{Path, PathBuf}, sync::{mpsc, Arc, Mutex, OnceLock}, time::{Duration, Instant}};
+use std::{path::Path, sync::{mpsc, Arc, Mutex, OnceLock}, time::{Duration, Instant}};
 
-/// files of one directory, each read and made into something on one of a few threads
+/// files of one place, each read and made into something on one of a few threads
 pub struct Disk<T> { ask: mpsc::Sender<Work<T>>, got: mpsc::Receiver<T>, out: usize }
 impl<T: Send + 'static> Disk<T> {
-    pub fn new(dir: &Path, name: &str) -> Self {
+    pub fn new(at: &Place, name: &str) -> Self {
         let (ask, jobs) = mpsc::channel::<Work<T>>();
         let (done, got) = mpsc::channel();
         let jobs = Arc::new(Mutex::new(jobs));
-        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 6) {
-            let (jobs, done, dir) = (jobs.clone(), done.clone(), dir.to_path_buf());
+        for _ in 0..at.hands() {
+            let (jobs, done, at) = (jobs.clone(), done.clone(), at.clone());
             std::thread::Builder::new().name(name.into()).spawn(move || loop {
                 let Ok(w) = jobs.lock().unwrap().recv() else { return };
-                let bytes = w.name.as_ref().map_or(Ok(vec![]), |n| { let f = dir.join(n); std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display())) });
-                if done.send(w.make(bytes)).is_err() { return }
+                let bytes = w.name.as_ref().map_or(Ok(vec![]), |n| at.read(n));
+                if done.send(w.make(bytes).finish()).is_err() { return }
             }).expect("a thread");
         }
         Disk { ask, got, out: 0 }
@@ -28,12 +30,13 @@ impl<T: Send + 'static> Files<T> for Disk<T> {
         t
     }
 }
-/// a map's `web` directory, given that or the directory over it (which has a manifest.json too, the bake's own)
-pub fn web(at: &Path) -> PathBuf { if at.join("web/manifest.json").exists() { at.join("web") } else { at.to_path_buf() } }
-pub fn site(at: &Path) -> Result<Site, String> {
-    let web = web(at);
-    let text = std::fs::read_to_string(web.join("manifest.json")).map_err(|e| format!("no map at {}: {e}", at.display()))?;
-    Site::read(text, Box::new(Disk::new(&web, "ground"))).map_err(|e| format!("{}: {e}", web.display()))
+/// the map in a folder
+pub fn site(at: &Path) -> Result<Site, String> { map(&Place::find(&at.to_string_lossy(), None)?).map(|m| m.0) }
+/// a map, and where its files are
+pub fn map(at: &Place) -> Result<(Site, Place), String> {
+    let (text, files) = at.open()?;
+    let site = Site::read(text, Box::new(Disk::new(&files, "ground"))).map_err(|e| format!("{at}: {e}"))?;
+    Ok((site, files))
 }
 /// seconds since the program first asked
 pub fn now() -> f64 { static BEGAN: OnceLock<Instant> = OnceLock::new(); BEGAN.get_or_init(Instant::now).elapsed().as_secs_f64() }

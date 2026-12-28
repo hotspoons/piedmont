@@ -1,0 +1,11 @@
+[package]
+name = "piedmont-script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What a TypeScript game reaches of the engine, whatever runs the script"
+
+[dependencies]
+piedmont-engine = { path = "../engine" }
+serde_json = "1"

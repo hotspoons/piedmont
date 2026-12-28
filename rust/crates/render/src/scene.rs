@@ -3,10 +3,10 @@ use crate::{data::*, kit::{entry, levels, picture, How, Kit}, post::{whole, Post
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
-struct Up { round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)> }
+struct Up { weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)> }
 pub struct Scene {
     kit: Kit, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
-    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, target: Option<Target>, timer: Option<Timer>,
+    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, target: Option<Target>, timer: Option<Timer>, fixed: u64,
     /// of the last picture
     pub triangles: u32, pub draws: u32,
 }
@@ -41,19 +41,26 @@ impl Scene {
             block: kit.pipeline(d, "block.wgsl", How { buffers: &of(80, Instance, &row), ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { buffers: &of(32, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), target: None, timer: Timer::new(d, &g.queue), triangles: 0, draws: 0,
+            post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }
     /// the same pieces, to be drawn on another format
     pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { Scene { pieces: self.pieces.clone(), ..Scene::new(g, format, stuff) } }
+    /// bytes on the card for one piece
+    pub fn weight(&self, key: (u32, u32)) -> u64 { self.pieces.get(&key).map_or(0, |u| u.weight) }
+    /// bytes on the card: the pieces of the map, and all the rest, the pictures in the making with it
+    pub fn weights(&self) -> [u64; 2] {
+        let rooms = [&self.blocks, &self.rects].iter().filter_map(|r| r.0.as_ref()).map(wgpu::Buffer::size).sum::<u64>();
+        [self.pieces.values().map(|u| u.weight).sum(), self.fixed + rooms + self.target.as_ref().map_or(0, Target::weight)]
+    }
     pub fn has(&self, key: (u32, u32)) -> bool { self.pieces.contains_key(&key) }
     pub fn keep(&mut self, f: impl Fn((u32, u32)) -> bool) { self.pieces.retain(|k, _| f(*k)) }
     /// Puts a piece in its place, in the stead of the one that was there. One without a photograph is grass.
     pub fn put(&mut self, g: &Gpu, key: (u32, u32), p: &Piece) {
         let d = &g.device;
-        let photo = match (&p.photo, self.pieces.get(&key)) {
-            (None, Some(old)) => old.photo.clone(),
-            (l, _) => levels(d, &g.queue, "photo", l.as_deref().unwrap_or(&[]), wgpu::TextureFormat::Rgba8UnormSrgb, [96, 112, 72, 255]),
+        let (photo, photo_weight) = match (&p.photo, self.pieces.get(&key)) {
+            (None, Some(old)) => (old.photo.clone(), old.photo_weight),
+            (l, _) => (levels(d, &g.queue, "photo", l.as_deref().unwrap_or(&[]), wgpu::TextureFormat::Rgba8UnormSrgb, [96, 112, 72, 255]), l.as_deref().map_or(4, weight)),
         };
         let cover = levels(d, &g.queue, "cover", p.cover.as_deref().unwrap_or(&[]), wgpu::TextureFormat::Rgba8Unorm, [0; 4]);
         let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
@@ -69,7 +76,9 @@ impl Scene {
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for p in p.ground.iter().map(|c| c.at).chain(p.houses.iter().map(|c| c.at)) { for i in 0..3 { lo[i] = lo[i].min(p[i]); hi[i] = hi[i].max(p[i]) } }
         let round = ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0);
+        let size = |b: &[u8]| b.len() as u64;
         self.pieces.insert(key, Up {
+            photo_weight, weight: photo_weight + p.cover.as_deref().map_or(4, weight) + size(bytes(&p.ground)) + size(bytes(&p.idx)) + size(bytes(&p.ways)) + size(bytes(&p.way_idx)) + size(bytes(&p.houses)) + size(bytes(&p.house_idx)),
             round, ground: buffer(bytes(&p.ground), v), idx: buffer(bytes(&p.idx), wgpu::BufferUsages::INDEX), count: p.idx.len() as u32, photo, own,
             ways: (!p.ways.is_empty()).then(|| (buffer(bytes(&p.ways), v), buffer(bytes(&p.way_idx), wgpu::BufferUsages::INDEX), p.way_idx.len() as u32)),
             houses: (!p.houses.is_empty()).then(|| (buffer(bytes(&p.houses), v), buffer(bytes(&p.house_idx), wgpu::BufferUsages::INDEX), p.plain, p.house_idx.len() as u32)),
@@ -156,6 +165,7 @@ impl Scene {
         let _ = d.poll(wgpu::PollType::Poll);
     }
 }
+fn weight(l: &[Level]) -> u64 { l.iter().map(|l| l.rgba.len() as u64).sum() }
 /// Is any of a ball in the picture? By its four sides and the near one, taken out of the matrix; there is no far one.
 fn in_view(m: &[f32; 16], (at, r): ([f32; 3], f32)) -> bool {
     let row = |i: usize| [m[i], m[4 + i], m[8 + i], m[12 + i]];

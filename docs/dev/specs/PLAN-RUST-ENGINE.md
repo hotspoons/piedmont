@@ -159,7 +159,9 @@ It is a slice through stages 2 and 3: the loop, Rapier and the car, the same bit
 headless Chromium. It was 327 KB of wasm, 87 KB compressed. The engine passes `cargo check` for wasm32, but reads files, starts threads and asks the clock in ways a page has not got.
 
 **Begun, 2026-12-28.** `crates/render` draws the same map natively and in a page, in one wasm with the engine (`crates/web`, `rust/web`). The engine opens no files, starts no threads and reads no clock: it says which bytes it wants
-(`engine/src/files.rs`), and `crates/os` or the page's `fetch` answers. The device has WebGPU's default limits everywhere. The looks are still the stand-ins.
+(`engine/src/files.rs`), and `crates/os` or the page's `fetch` answers. The device has WebGPU's default limits everywhere. 
+**The first looks, the same day.** Sky and sunlight with the film curve, ground, streets, the sun's shadows and buildings, from the web game's own GLSL and measured against its pictures. The shaders are WGSL files with `#include` and `#if` (`crates/render/src/shaders`),
+put together by a small preprocessor (`wgsl.rs`), and `cargo test` has naga check every variant that is drawn with.
 
 This changes [the portable engine](PLAN-PORTABLE-ENGINE.md) in one point. There the guest is the simulation as wasm in every host.
 Here the core is a crate: wasm in a page, plain machine code natively. A wasm core inside a native host would lose threads and some speed and
@@ -192,7 +194,7 @@ Small tiles can share a file and be read by range, which makes fewer objects; th
 | The engine's own memory (wasm) | 384 MB | the streamer |
 | Memory on the card: ground, streets, houses, photographs, shadows, the picture itself | 768 MB | the streamer |
 | The page's JavaScript heap | 64 MB | nobody has to: it holds bytes on their way and nothing else |
-| The page's thread, a picture | 4 ms in the middle, 8 ms at most | one piece made at a time; what takes longer goes to a worker |
+| The page's thread, a picture | 4 ms in the middle, 8 ms at most | pieces are made a little in every picture, 3 ms at a time; a worker if that is not enough |
 | The card, a picture | 12 ms | quality steps, later |
 
 - **The budget is a number given at the start**, by the host, and the same code keeps it natively. It is not a wish: before a tile is asked for, there has to be room for it.
@@ -201,6 +203,22 @@ Small tiles can share a file and be read by range, which makes fewer objects; th
 - **wasm memory grows and never shrinks.** So its budget is a budget on the peak, and what is made of a tile must not be held twice.
 - **Nothing is whole-map any more but the index.** Today the plan of a map (every road and house) and its traffic network are read at once from the manifest. For a map the size of dc-beltway they must come and go with the tiles.
 - **It is on the screen from the start**: the page's readout and `piedmont.measure()` give the engine's memory, the card's, the page's heap, and the time on the page's thread and on the card.
+
+**What is kept to, and what it costs, 2026-12-28.** `Budget` in `engine/src/site.rs` keeps the ground and all that stands on it within two numbers: `?memory=` and `?card=` in a page, `--memory` and `--card` natively. The page counts everything the engine holds, and the ground gets what the rest leaves.
+In headless Chromium, on a processor in place of a card, standing still with all the ground there:
+
+| | crofton-md | dc-beltway (ground and one road only) | dc-beltway with 200 and 250 MB allowed |
+|---|---|---|---|
+| The engine holds, MB | 135 | 133 | 106 |
+| wasm memory taken, MB | 256 | 165 | 123 |
+| On the card, MB, by our own count | 444 (13 pieces still to come) | 291 (7 still to come) | 224 |
+| JavaScript heap, MB | 12 | 10 | 10 |
+| Ground reaches, km | 5.2 | 5.2 | 3.8 |
+
+The page's thread, driving 1.2 km through crofton-md: 3.6 ms a picture in the middle, 5.4 at 95 %, 9.4 at 99 %, 15.3 at most. Before the work was cut up, one dense tile held a picture up for 0.8 s. **The card's time is not known**: these pictures were drawn by a processor.
+What is not counted: the pictures the browser keeps for the screen, what a driver adds, and the bytes `fetch` holds.
+
+*What is missing to measure dc-beltway:* the `vt` files. Until the engine reads them there are no houses, no side roads and no traffic there, and they are most of what the web game's 2.5 GB is spent on. A dense tile of crofton-md takes about 30 MB on the card, so a city needs lighter streets and houses at a distance before it fits.
 
 *dc-beltway, as it is baked:* 3.1 GB. Ground 1,377 tiles on seven levels, 855 MB. Its roads, houses and land are not in the manifest as crofton-md's are, but in 1,060 vector files, 714 MB, the largest of 2.1 MB of JSON. The Rust engine does not
 read those files yet, so there the page has the ground and one road, and no number taken from it is to be set beside the web game's.

@@ -40,7 +40,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let gpu = open(instance(backends(o.backend.as_deref())?), None)?;
     println!("{}", gpu.say());
     let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
-    dress(o).sync(&gpu, &mut s, g.world.site.as_ref(), true);
+    dress(o).sync(&gpu, &mut s, g.world.site.as_mut(), true);
     let size = o.size.map(|v| v.min(gpu.most()));
     let canvas = gpu.canvas(size);
     let (view, mut times) = (canvas.create_view(&Default::default()), Times::default());

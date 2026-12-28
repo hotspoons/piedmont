@@ -3,12 +3,14 @@
 //! On another platform this crate is empty.
 #![cfg(target_arch = "wasm32")]
 mod fetched;
+mod played;
 use fetched::{Fetched, Post};
-use js_sys::{Promise, Uint8Array};
-use piedmont_engine::{site::Site, Game, Start};
+use js_sys::{Float64Array, Function, Promise, Uint8Array};
+use piedmont_engine::{site::{Budget, Site, MB}, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
+use piedmont_script::{hang, Program};
 use piedmont_view::{light::{Sun, SEASONS}, Dress, News};
-use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
+use std::{alloc::{GlobalAlloc, Layout, System}, cell::RefCell, rc::Rc, sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Arc, Mutex}};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -18,11 +20,24 @@ extern "C" {
 }
 fn now() -> f64 { page_now() / 1000.0 }
 
+/// The usual allocator, with a count of what is held: a page's memory grows and is never given back, so its size does
+/// not say how much of it is in use.
+struct Counted;
+static HELD: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Counted {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { HELD.fetch_add(l.size(), Relaxed); unsafe { System.alloc(l) } }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 { HELD.fetch_add(l.size(), Relaxed); unsafe { System.alloc_zeroed(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { HELD.fetch_sub(l.size(), Relaxed); unsafe { System.dealloc(p, l) } }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 { HELD.fetch_add(n, Relaxed); HELD.fetch_sub(l.size(), Relaxed); unsafe { System.realloc(p, l, n) } }
+}
+#[global_allocator]
+static ALL: Counted = Counted;
+
 #[wasm_bindgen]
-pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, sun: Sun, fault: Arc<Mutex<Option<String>>> }
+pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, sun: Sun, most: Budget, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
 #[wasm_bindgen]
 impl Page {
-    /// `manifest`: the map's, as text; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season}, each of them if wanted
+    /// `manifest`: the map's, as text; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
     pub async fn open(canvas: web_sys::HtmlCanvasElement, manifest: String, options: String) -> Result<Page, String> {
         console_error_panic_hook::set_once();
         let o: serde_json::Value = serde_json::from_str(&options).map_err(|e| format!("the options: {e}"))?;
@@ -51,9 +66,11 @@ impl Page {
         let site = Site::read(manifest, Box::new(Fetched::new(post.clone())))?;
         s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, n(&o["hour"]).unwrap_or(14.0), site.place[0])));
         let sun = Sun::of(SEASONS.iter().find(|x| Some(x.0) == o["season"].as_str()).unwrap_or(&SEASONS[2]).1);
+        let mb = |k: &str, or: u64| n(&o[k]).map_or(or, |v| v.max(0.0) as u64) * MB;
+        let most = Budget { here: mb("memory", 384), card: mb("card", 768) };
         let mut game = Game::new(s, Some(site))?;
         game.registry.now = now;
-        Ok(Page { scene: Scene::new(&gpu, view, &piedmont_view::stuff()), dress: Dress::new(Box::new(Fetched::new(post.clone()))), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, sun, fault })
+        Ok(Page { scene: Scene::new(&gpu, view, &piedmont_view::stuff()), dress: Dress::new(Box::new(Fetched::new(post.clone()))), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, sun, most, rest: 0, program: None, fault })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -66,8 +83,9 @@ impl Page {
     /// One picture, `dt` seconds after the last. False: the ground under the player is not here yet, and nothing was drawn.
     pub fn frame(&mut self, dt: f64) -> Result<bool, String> {
         if let Some(e) = self.fault.lock().unwrap().clone() { return Err(e) }
-        // One piece of ground or of scenery is made for a picture, because all of it is done here. Nobody is watching before the first.
-        self.post.borrow_mut().left = if self.on { 1 } else { 4 };
+        // Ground and scenery are made a little in every picture, because all of it is done here. Nobody is watching before the first.
+        self.post.borrow_mut().until = now() + if self.on { 0.003 } else { 0.03 };
+        self.share();
         if !self.on { self.on = self.game.ready(false)?; if !self.on { return Ok(false) } }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
         let was = self.game.world.here();
@@ -75,7 +93,7 @@ impl Page {
         let at = self.game.world.here();
         self.driven += (at[0] - was[0]).hypot(at[2] - was[2]);
         self.news.hear(&mut self.game.world);
-        self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_ref(), false);
+        self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false);
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
             C::Success(t) | C::Suboptimal(t) => t,
@@ -88,12 +106,26 @@ impl Page {
         self.gpu.queue.present(t);
         Ok(true)
     }
+    /// The ground has what everything else leaves of the budget. (What is only held for a moment counts for a while, so
+    /// that the ground's part does not jump about.)
+    fn share(&mut self) {
+        let Some(s) = self.game.world.site.as_mut() else { return };
+        let rest = (HELD.load(Relaxed) as u64).saturating_sub(s.held());
+        self.rest = rest.max(self.rest - self.rest / 256);
+        s.allow(Budget { here: self.most.here.saturating_sub(self.rest), card: self.most.card.saturating_sub(self.scene.weights()[1]) });
+    }
     /// what the card took for pictures since this was last asked, in milliseconds; none: this browser does not tell
     pub fn took(&mut self) -> Option<Vec<f64>> { self.scene.took() }
+    /// ms for each piece of ground or scenery that was made since this was last asked
+    pub fn made(&mut self) -> Vec<f64> { std::mem::take(&mut self.post.borrow_mut().made) }
     /// a key or a mouse's button by the browser's name for it, or `Mouse0` to `Mouse2`
     pub fn key(&mut self, code: &str, down: bool) { let w = &mut self.game.world; if !down { w.input.release(code) } else { if code == "Escape" { w.paused = !w.paused } w.input.press(code) } }
     pub fn look(&mut self, x: f64, y: f64) { let d = &mut self.game.world.input.drag; d[0] += x; d[1] += y }
     pub fn let_go(&mut self) { self.game.world.input.let_go() }
+    /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.
+    pub fn play(&mut self, call: Function, now: Float64Array) -> Result<(), String> { self.program = Some(hang(&mut self.game, |l, door| played::Played::open(call, now, l, door).map(|p| Box::new(p) as _))?); Ok(()) }
+    /// how that game stands, as JSON
+    pub fn program(&mut self) -> String { self.program.as_ref().map_or_else(|| "null".into(), |p| p.borrow_mut().state(&mut self.game.world).to_string()) }
     /// nobody at the keys: the car keeps to its lane, that many metres a second; none: the player has it again
     pub fn drive(&mut self, fast: Option<f64>) { self.auto = fast; self.game.world.hands = None }
     /// a pad in the browser's standard layout: seventeen buttons and four axes; none: there is none
@@ -109,13 +141,16 @@ impl Page {
     pub fn afoot(&self) -> bool { let w = &self.game.world; !w.paused && w.rider.as_ref().is_some_and(|r| r.row.on_foot()) }
     /// how things stand, as JSON
     pub fn state(&self) -> String {
+        let ([map, rest], mb) = (self.scene.weights(), |b: u64| (b as f64 / MB as f64 * 10.0).round() / 10.0);
         let w = &self.game.world;
         let at = w.here();
         let table: serde_json::Map<_, _> = self.game.registry.table().into_iter().map(|r| (r.name, (r.seconds * 1000.0 / r.calls.max(1) as f64).into())).collect();
         serde_json::json!({
             "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "driven": self.driven, "came": w.site.as_ref().map_or(0, |s| s.changes), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
             "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
-            "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(), "ms": table,
+            "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(),
+            "reach": w.site.as_ref().map(|s| s.reach),
+            "mb": {"held": mb(HELD.load(Relaxed) as u64), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table,
         }).to_string()
     }
     /// The last picture again on a canvas nobody sees, and its dots: red, green and blue from the top left. For tests: a

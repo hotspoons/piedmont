@@ -5,6 +5,8 @@ use crate::{data::{bytes, Eye, V}, kit::entry, wgsl};
 
 pub const BOXES: usize = 4;
 pub const SIDE: u32 = 2048;
+/// bytes on the card
+pub const WEIGHT: u64 = SIDE as u64 * SIDE as u64 * 2 * BOXES as u64;
 const NEAR: f64 = 16.0;
 const KIND: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 /// `at`: a place in the world to a place in the box, 0 to 1, three rows to a box

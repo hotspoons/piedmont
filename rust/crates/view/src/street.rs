@@ -1,6 +1,6 @@
 //! The streets of one tile of ground as the renderer's corners: ribbons of asphalt that lie on the ground, a gutter and
 //! a kerb along those that have one, turned round the corners, walks, drives, and the lawn banked up behind a kerb.
-use piedmont_engine::{plan::{area, ears, Plan, Road, Ways}, site::Tile};
+use piedmont_engine::{files::breath, plan::{area, ears, Plan, Road, Ways}, site::Tile};
 use piedmont_render::{way, Corner, Way};
 use crate::drives::Town;
 
@@ -55,12 +55,16 @@ struct Side { out: f64, tall: f64, kerb: bool }
 struct Row { p: P, d: P, s: f64, side: [Side; 2], open: f64, under: bool }
 
 impl<'a> Streets<'a> {
-    pub fn new(t: &'a Tile, town: &'a Town) -> Self {
+    pub async fn new(t: &'a Tile, town: &'a Town) -> Self {
         let plan = &*town.plan;
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
         for p in t.mesh.pos.chunks_exact(3) { for (i, v) in [(0, p[0]), (1, p[2])] { lo[i] = lo[i].min(f64::from(v)); hi[i] = hi[i].max(f64::from(v)) } }
         let near = |m: &P| t.fine && (0..2).all(|i| m[i] > lo[i] - 80.0 && m[i] < hi[i] + 80.0);
-        let (made, wide) = plan.buildings.iter().enumerate().filter(|b| near(&b.1.mid)).filter_map(|(i, _)| town.house(i).drive.as_ref()).map(|d| (Road { line: d.line.iter().map(|p| [p[0], -p[1]]).collect(), half: d.half[0], ..Road::default() }, (d.half.clone(), d.tone))).unzip();
+        let (mut made, mut wide) = (vec![], vec![]);
+        for (i, _) in plan.buildings.iter().enumerate().filter(|b| near(&b.1.mid)) {
+            breath().await;
+            if let Some(d) = &town.house(i).drive { made.push(Road { line: d.line.iter().map(|p| [p[0], -p[1]]).collect(), half: d.half[0], ..Road::default() }); wide.push((d.half.clone(), d.tone)) }
+        }
         Streets { t, plan, made: Ways::new(made), wide, ways: vec![], idx: vec![], banks: vec![], lo, hi }
     }
     fn over(&self, r: &Road) -> bool { let near = |p: &P| (0..2).all(|i| p[i] > self.lo[i] - 60.0 && p[i] < self.hi[i] + 60.0); r.line.iter().any(near) }
@@ -72,19 +76,20 @@ impl<'a> Streets<'a> {
     }
     /// four corners round, the first two at one end
     fn quad(&mut self, [a, b, c, d]: [u32; 4]) { self.idx.extend([a, c, b, b, c, d]) }
-    pub fn all(mut self) -> Self {
+    pub async fn all(mut self) -> Self {
         let plan = self.plan;
-        for (i, r) in plan.roads.iter().enumerate() { if self.over(r) { self.road(i, r) } }
+        for (i, r) in plan.roads.iter().enumerate() { if self.over(r) { self.road(i, r).await } }
         if !self.t.fine { return self }
-        for (i, r) in plan.paths.iter().enumerate() { if self.over(r) { self.strip(r, &|_| r.half - 0.4, 0.035, DRIVE, own(i + 9000)) } }
+        for (i, r) in plan.paths.iter().enumerate() { if self.over(r) { self.strip(r, &|_| r.half - 0.4, 0.035, DRIVE, own(i + 9000)); breath().await } }
         let (made, wide) = (std::mem::take(&mut self.made), std::mem::take(&mut self.wide));
         for (r, (half, tone)) in made.iter().zip(&wide) {
             let run: Vec<f64> = std::iter::once(0.0).chain(r.line.windows(2).scan(0.0, |s, w| { *s += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]); Some(*s) })).collect();
             let at = |s: f64| { let i = run.partition_point(|r| *r < s).clamp(1, run.len() - 1); let t = ((s - run[i - 1]) / (run[i] - run[i - 1]).max(1e-6)).clamp(0.0, 1.0); half[i - 1] + (half[i] - half[i - 1]) * t };
             self.strip(r, &at, 0.032, DRIVE, *tone);
+            breath().await;
         }
-        for (i, r) in plan.walks.iter().enumerate() { if self.over(r) { if r.name == "crossing" { if r.marked { self.bars(r) } } else { self.strip(r, &|_| r.half, 0.06, WALK, own(i + 5000)) } } }
-        for (i, r) in plan.lots.iter().enumerate() { self.lot(r, own(i + 7000)) }
+        for (i, r) in plan.walks.iter().enumerate() { if self.over(r) { if r.name == "crossing" { if r.marked { self.bars(r) } } else { self.strip(r, &|_| r.half, 0.06, WALK, own(i + 5000)) } breath().await } }
+        for (i, r) in plan.lots.iter().enumerate() { self.lot(r, own(i + 7000)); breath().await }
         self
     }
     /// how the edge of a road is at a place, `out` to its right or, less than nothing, to its left
@@ -114,12 +119,13 @@ impl<'a> Streets<'a> {
         let under = near < 0.0 && [-1.0, 1.0].iter().all(|k| above(c[0] - d[1] * r.half * k, c[1] + d[0] * r.half * k).is_some_and(|h| h.d < -0.3));
         Row { p, d, s, side: [self.side(who, r, p, d, -1.0), self.side(who, r, p, d, 1.0)], open: ((near - 0.5) / 1.5).clamp(0.0, 1.0), under }
     }
-    fn road(&mut self, who: usize, r: &Road) {
+    async fn road(&mut self, who: usize, r: &Road) {
         let st = stations(&r.line, if self.t.fine { 3.0 } else { 14.0 });
         let near = |p: P| (0..2).all(|i| p[i] > self.lo[i] - 20.0 && p[i] < self.hi[i] + 20.0);
         let mut rows: Vec<Vec<Row>> = vec![vec![]];
         for s in st {
             if !near(s.0) { if rows.last().is_some_and(|r| !r.is_empty()) { rows.push(vec![]) } continue }
+            breath().await;
             let b = self.row(who, r, s);
             // where the edge does something between two rows, a few more
             if let Some(a) = rows.last().and_then(|r| r.last()).copied() {
@@ -147,7 +153,8 @@ impl<'a> Streets<'a> {
         let lift = if self.t.fine { 0.03 - 0.0012 * r.rank.min(9.0) } else { 0.4 };
         for run in rows {
             let mut was: Option<(u32, Row, [Option<[u32; 8]>; 2], [Option<[P; 2]>; 2])> = None;
-            for row in run {
+            for (i, row) in run.into_iter().enumerate() {
+                if i % 8 == 0 { breath().await }
                 let across = |o: f64| [row.p[0] - row.d[1] * o, row.p[1] + row.d[0] * o];
                 let (l, h) = (r.off - row.side[0].out, r.off + row.side[1].out);
                 const N: usize = 5;

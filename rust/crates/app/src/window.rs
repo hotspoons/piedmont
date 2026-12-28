@@ -38,7 +38,7 @@ impl Screen {
         let (scene, dress) = (Scene::new(&gpu, view, &piedmont_view::stuff()), dress(&p.o));
         Ok(Screen { window, surface, config, view, gpu, scene, dress, card: Times::default(), sun: p.o.sun() })
     }
-    fn draw(&mut self, g: &Game, news: &[String], dt: f64) -> Result<(), String> {
+    fn draw(&mut self, g: &mut Game, news: &[String], dt: f64) -> Result<(), String> {
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
             C::Success(t) => t,
@@ -48,7 +48,7 @@ impl Screen {
             C::Validation => return Err("the graphics driver refused a picture".into()),
         };
         let size = [self.config.width, self.config.height];
-        self.dress.sync(&self.gpu, &mut self.scene, g.world.site.as_ref(), false);
+        self.dress.sync(&self.gpu, &mut self.scene, g.world.site.as_mut(), false);
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
         piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, Some(news), Some(dt), &view, size);
         for ms in self.scene.took().into_iter().flatten() { self.card.add(ms / 1000.0) }
@@ -82,7 +82,7 @@ impl Play {
         let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
-        if let Err(e) = s.draw(&self.game, &self.news.lines(), dt) { self.failed = Some(e); l.exit() }
+        if let Err(e) = s.draw(&mut self.game, &self.news.lines(), dt) { self.failed = Some(e); l.exit() }
         s.window.request_redraw();
     }
 }
@@ -90,7 +90,7 @@ impl ApplicationHandler for Play {
     fn resumed(&mut self, l: &ActiveEventLoop) {
         if self.screen.is_some() { return }
         match Screen::open(l, self) {
-            Ok(mut s) => { s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_ref(), true); s.window.request_redraw(); self.screen = Some(s); self.last = Instant::now() }
+            Ok(mut s) => { s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true); s.window.request_redraw(); self.screen = Some(s); self.last = Instant::now() }
             Err(e) => { self.failed = Some(e); l.exit() }
         }
     }
