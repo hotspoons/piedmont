@@ -151,6 +151,8 @@ export function findSlots(nodes: string[], materials: string[], said: Slots = {}
 
 let loader: GLTFLoader | null = null
 const gltf = () => (loader ??= new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('/assets/vendor/draco/')))
+/** a file that has been looked at (glb.ts), as the renderer has it */
+export const parseGlb = (bytes: Uint8Array) => gltf().parseAsync((bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer) as ArrayBuffer, '')
 
 /** the file as bytes, never more of it than is allowed */
 async function fetchGlb(from: string): Promise<{ bytes: Uint8Array; most: number; item: Awaited<ReturnType<typeof assetsvc.get>> | null }> {
@@ -184,7 +186,7 @@ export async function drawGltf(v: Vehicle): Promise<Drawn> {
   const d = v.def, m = d.model!, { bytes, most, item } = await fetchGlb(m.gltf!)
   const seen = lookAtGlb(bytes, most)
   if (!seen.ok) throw new Error(seen.errors.join(' '))
-  const file = await gltf().parseAsync(bytes.buffer as ArrayBuffer, '')
+  const file = await parseGlb(bytes)
   // a rig was made for the file as it is
   if (d.rig) return fitRigged(v.id, file.scene, d, seen, file.parser as unknown as FromFile)
   orientAsset(file.scene, item)

@@ -506,6 +506,19 @@ export class MeshView {
     return out
   }
 
+  /** told where on the model somebody clicked, in the world of the picture. A drag is not a click */
+  onPick(fn: (at: THREE.Vector3) => void): void {
+    let from: [number, number] | null = null
+    this.canvas.addEventListener('pointerdown', (e) => { from = [e.clientX, e.clientY] })
+    this.canvas.addEventListener('pointerup', (e) => {
+      if (!from || !this.placed || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 5) return
+      const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster()
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera)
+      const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent)), hit = ray.intersectObject(this.placed, true).find((h) => (h.object as THREE.Mesh).isMesh && shown(h.object) && !(h.object as THREE.Mesh & { renderOrder: number }).renderOrder)
+      if (hit) fn(hit.point)
+    })
+  }
+
   setWireframe(on: boolean) {
     this.wire = on
     this.pivot.traverse((o) => {

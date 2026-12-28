@@ -6,7 +6,7 @@
 // that name, which is what gives it its messages, its worked-out numbers and its picture. The game's own types can be
 // opened and copied; saving goes to the world or to the library.
 import type * as THREE from 'three'
-import { assetsvc } from '../../assets/assetsvc'
+import { assetsvc, type AssetItem } from '../../assets/assetsvc'
 import { modeState } from '../../game/modes/motion'
 import { SCHEMA, packVehicles, unpackVehicles } from '../../game/vehicles/check.mjs'
 import { carBody } from '../../game/vehicles/cars'
@@ -21,11 +21,13 @@ import type { FieldInfo } from '../../game/vehicles/types'
 import { bodyOf, callout, empty, group, select, setFieldError, textArea, textField } from '../../ui/controls'
 import { modeIcon } from '../../ui/gamepics'
 import { icon } from '../../ui/icons'
-import { ask, button, confirm, el, toast, type Tab } from '../../ui/shell'
+import { ask, button, confirm, el, toast } from '../../ui/shell'
 import { format as gameHash } from '../../url'
+import type { AssetExtension } from './assets'
 import { slugify } from './buildscreen'
 import { Fields, redrawer, showReport } from './formkit'
 import { MeshView } from './meshview'
+import { type Source, itemName, looksLikeVehicle, makeVehicle, sourceFrom, sourceOf } from './makevehicle'
 import './vehicletypes.css'
 
 type Data = Record<string, unknown>
@@ -46,7 +48,7 @@ function atRest(id: string): { root: THREE.Object3D; ready: Promise<void> } {
   return { root: f.root, ready: Promise.resolve() }
 }
 
-function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; left: () => void } {
+function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; left: () => void; begin: (def: VehicleDef) => void } {
   const bar = el('div', 'bld-bar'), body = el('div', 'bld-scroll')
   host.classList.add('bld-screen')
   host.append(bar, body)
@@ -69,6 +71,7 @@ function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; lef
     bar.replaceChildren(
       textField({ label: 'Search', value: search, placeholder: 'name or id', onChange: () => {}, onInput: (v) => { search = v; cards() } }),
       el('div', 'bld-spacer'),
+      button({ label: 'From a model', icon: 'cube', title: 'A 3D model with wheels: they are found, and it is made to drive', onClick: pickModelFile }),
       button({ label: 'Import', icon: 'folder', title: 'Vehicles from a file somebody made', onClick: pickFile }),
       button({ label: 'New vehicle', icon: 'plus', variant: 'primary', onClick: () => void startFrom(VEHICLES.use('everyday-car')) }),
     )
@@ -138,6 +141,20 @@ function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; lef
       toast(`${vehicles.length === 1 ? vehicles[0].name : `${vehicles.length} vehicles`} added to ${slug ?? 'the library'}`, 'ok')
       await reload()
     } catch (e) { toast(`Not saved: ${reason(e)}`, 'danger', 6000) }
+  }
+  /** a vehicle made elsewhere on this page goes on in the form */
+  function begin(def: VehicleDef): void {
+    leaveDraft()
+    draft = def
+    saved = ''
+    form(o.world() ? 'world' : 'library')
+  }
+  function pickModelFile(): void {
+    const i = el('input')
+    i.type = 'file'
+    i.accept = '.glb,.obj,.stl,.ply'
+    i.onchange = () => { const f = i.files?.[0]; if (f) void start(() => sourceFrom(f), begin) }
+    i.click()
   }
   function pickFile(): void {
     const i = el('input')
@@ -351,11 +368,29 @@ function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; lef
 
   list()
   void reload()
-  return { shown: () => { view?.start(); void reload() }, left: () => { view?.stop() } }
+  return { shown: () => { view?.start(); void reload() }, left: () => { view?.stop() }, begin }
 }
 
-/** for the asset library: the tab */
-export function vehicleTypesExtension(o: VehicleTypesOpts): { tabs: Tab[] } {
+/** open a model and its window, and say so when it cannot be read */
+async function start(from: () => Promise<Source>, done: (def: VehicleDef) => void): Promise<void> {
+  try { await makeVehicle(await from(), done) } catch (e) { toast(reason(e), 'danger', 9000) }
+}
+
+/** for the asset library: the tab, and what a model in the library offers */
+export function vehicleTypesExtension(o: VehicleTypesOpts): Pick<AssetExtension, 'tabs' | 'detail' | 'imported'> {
   let on: ReturnType<typeof mount> | null = null
-  return { tabs: [{ id: 'vehicletypes', label: 'Vehicle types', icon: 'cube', build: (host) => { on = mount(host, o) }, shown: () => on?.shown(), left: () => on?.left() }] }
+  const make = (item: AssetItem, open: (tab: string) => void) => void start(() => sourceOf(item), (def) => { open('vehicletypes'); on?.begin(def) })
+  return {
+    tabs: [{ id: 'vehicletypes', label: 'Vehicle types', icon: 'cube', build: (host) => { on = mount(host, o) }, shown: () => on?.shown(), left: () => on?.left() }],
+    detail: (item, host, ctx) => {
+      if (!item.mesh && !item.finished) return
+      const g = group('Drive it')
+      bodyOf(g).append(el('p', 'dim', 'If it has wheels they can be found, put on springs and steered.'), button({ label: 'Make it a vehicle', icon: 'play', onClick: () => make(item, ctx.open) }))
+      host.append(g)
+    },
+    imported: (item, open) => void (async () => {
+      const found = await sourceOf(item).then((s) => looksLikeVehicle(s.bytes)).catch(() => null)
+      if (found && await confirm({ title: 'Make it a vehicle?', message: `${itemName(item)} seems to have ${found.wheels.length} wheels. It can be put on springs, steered and driven. You see what was found before anything is made.`, ok: 'Make it a vehicle' })) make(item, open)
+    })(),
+  }
 }
