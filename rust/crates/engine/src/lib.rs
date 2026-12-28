@@ -1,6 +1,8 @@
 //! The game outside a page: a loop that steps a world in equal parts of a second, and the subsystems that make up the
 //! step, each of which other code can go before, after or instead of (`registry`). There is no window and no
 //! graphics card in here: `crates/app` has both, and a test has neither.
+/// the very one the world is made with, for whoever builds on this crate
+pub use rapier3d;
 pub mod camera;
 pub mod car;
 pub mod clock;

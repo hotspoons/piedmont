@@ -31,9 +31,12 @@ pub struct Impact { pub a: ColliderHandle, pub b: ColliderHandle, pub impulse: f
 struct Hits(Mutex<Vec<Impact>>);
 impl EventHandler for Hits {
     fn handle_collision_event(&self, _: &RigidBodySet, _: &ColliderSet, _: CollisionEvent, _: Option<&ContactPair>) {}
-    fn handle_contact_force_event(&self, _: Real, _: &RigidBodySet, _: &ColliderSet, pair: &ContactPair, _: Real) {
+    fn handle_contact_force_event(&self, _: Real, _: &RigidBodySet, colliders: &ColliderSet, pair: &ContactPair, _: Real) {
+        // Contacts with a mesh are solved in clusters and the plain manifolds hold nothing. The TypeScript reads the
+        // plain ones, so its ground never does damage, and nor may ours; its houses are boxes and do, and ours are meshes.
+        let ground = [pair.collider1, pair.collider2].iter().any(|c| colliders.get(*c).is_some_and(|c| c.collision_groups().memberships.bits() == 1 << Layer::Terrain as u32));
         let (mut impulse, mut peak) = (0.0, 0f64);
-        for m in pair.manifolds() {
+        for m in if ground { pair.manifolds() } else { pair.solver_manifolds() } {
             for p in m.points.iter().take(m.data.solver_contacts.len()) { impulse += f64::from(p.data.impulse); peak = peak.max(f64::from(p.data.impulse)) }
         }
         if peak > 0.0 { self.0.lock().unwrap().push(Impact { a: pair.collider1, b: pair.collider2, impulse }) }

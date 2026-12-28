@@ -122,6 +122,8 @@ impl Car {
     pub fn look(&mut self, p: &Physics) {
         let (q, v) = (self.pose(p).1, self.velocity(p));
         (self.state.speed, self.state.slide) = (dot(v, turn(q, [1.0, 0.0, 0.0])), dot(v, turn(q, [0.0, 0.0, 1.0])));
+        // nobody has asked the wheels
+        self.state.grounded = 0;
     }
     pub fn free(self, p: &mut Physics) { p.remove(self.body) }
     /// where a wheel is in the car's own frame, and whether it stands on something

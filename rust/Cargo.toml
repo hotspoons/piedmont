@@ -1,8 +1,8 @@
-# The engine in Rust: a proof of concept (docs/dev/specs/PLAN-RUST-ENGINE.md). Nothing in the web build needs it.
+# The engine in Rust (docs/dev/specs/PLAN-RUST-ENGINE.md). Nothing in the web build needs it.
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/wasm", "crates/native", "crates/host", "crates/sample", "crates/engine", "crates/app"]
-default-members = ["crates/core", "crates/native", "crates/host", "crates/engine", "crates/app"]
+members = ["crates/core", "crates/wasm", "crates/native", "crates/host", "crates/sample", "crates/engine", "crates/app", "crates/guest", "crates/hover"]
+default-members = ["crates/core", "crates/native", "crates/host", "crates/engine", "crates/app", "crates/guest", "crates/hover"]
 
 [workspace.package]
 version = "0.0.0"

@@ -64,7 +64,7 @@ pub fn blocks(w: &World) -> Vec<Block> {
 /// position, normal and colour of one corner
 type Corner = [f32; 9];
 struct Made { key: Key, fine: bool, tile: Arc<Tile>, photo: Option<Vec<image::RgbaImage>>, solid: Vec<Corner> }
-struct Up { fine: bool, pos: wgpu::Buffer, norm: wgpu::Buffer, uv: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::BindGroup, solid: Option<(wgpu::Buffer, u32)> }
+struct Up { fine: bool, round: ([f32; 3], f32), pos: wgpu::Buffer, norm: wgpu::Buffer, uv: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::BindGroup, solid: Option<(wgpu::Buffer, u32)> }
 pub struct Scene {
     ground: wgpu::RenderPipeline, solid: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline, format: wgpu::TextureFormat,
     eye: wgpu::Buffer, common: wgpu::BindGroup, own: wgpu::BindGroupLayout,
@@ -160,8 +160,12 @@ impl Scene {
         let Some(photo) = self.photos.get(&m.key).cloned() else { return };
         let buffer = |b: &[u8], usage| d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("tile"), contents: b, usage });
         let (v, t) = (wgpu::BufferUsages::VERTEX, &m.tile.mesh);
+        // a ball round all that is in it, to tell whether any of it is in the picture
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in t_pos(&m) { for i in 0..3 { lo[i] = lo[i].min(p[i]); hi[i] = hi[i].max(p[i]) } }
+        let round = ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0);
         self.tiles.insert(m.key, Up {
-            fine: m.fine, pos: buffer(bytes(&t.pos), v), norm: buffer(bytes(&t.norm), v), uv: buffer(bytes(&t.uv), v), idx: buffer(bytes(&t.idx), wgpu::BufferUsages::INDEX), count: t.idx.len() as u32, photo,
+            round, fine: m.fine, pos: buffer(bytes(&t.pos), v), norm: buffer(bytes(&t.norm), v), uv: buffer(bytes(&t.uv), v), idx: buffer(bytes(&t.idx), wgpu::BufferUsages::INDEX), count: t.idx.len() as u32, photo,
             solid: (!m.solid.is_empty()).then(|| (buffer(bytes(&m.solid), v), m.solid.len() as u32)),
         });
     }
@@ -171,7 +175,8 @@ impl Scene {
             let make = |format| d.create_texture(&wgpu::TextureDescriptor { label: Some("target"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: SAMPLES, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None }).create_view(&Default::default());
             self.target = Some((size, make(self.format), make(DEPTH)));
         }
-        let mut eye = clip(cam, size).to_vec();
+        let sight = clip(cam, size);
+        let mut eye = sight.to_vec();
         let (at, sun) = (v3(cam.eye), [0.548f32, 0.712, 0.438]);
         eye.extend([at[0], at[1], at[2], 1.0, sun[0], sun[1], sun[2], 0.0]);
         g.queue.write_buffer(&self.eye, 0, bytes(&eye));
@@ -189,7 +194,7 @@ impl Scene {
             r.set_pipeline(&self.sky);
             r.draw(0..3, 0..1);
             r.set_pipeline(&self.ground);
-            for t in self.tiles.values() {
+            for t in self.tiles.values().filter(|t| in_view(&sight, t.round)) {
                 r.set_bind_group(1, &t.photo, &[]);
                 for (k, b) in [&t.pos, &t.norm, &t.uv].into_iter().enumerate() { r.set_vertex_buffer(k as u32, b.slice(..)) }
                 r.set_index_buffer(t.idx.slice(..), wgpu::IndexFormat::Uint32);
@@ -197,7 +202,7 @@ impl Scene {
                 self.triangles += t.count / 3;
             }
             r.set_pipeline(&self.solid);
-            for (b, n) in self.tiles.values().filter_map(|t| t.solid.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..*n, 0..1); self.triangles += n / 3 }
+            for (b, n) in self.tiles.values().filter(|t| in_view(&sight, t.round)).filter_map(|t| t.solid.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..*n, 0..1); self.triangles += n / 3 }
             if !blocks.is_empty() {
                 r.set_pipeline(&self.block);
                 r.set_vertex_buffer(0, at_blocks.slice(..));
@@ -212,6 +217,16 @@ impl Scene {
         }
         g.queue.submit([e.finish()]);
     }
+}
+fn t_pos(m: &Made) -> impl Iterator<Item = [f32; 3]> + '_ { m.tile.mesh.pos.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).chain(m.solid.iter().map(|c| [c[0], c[1], c[2]])) }
+/// Is any of a ball in the picture? By its four sides and the near one, taken out of the matrix; there is no far one.
+fn in_view(m: &[f32; 16], (at, r): ([f32; 3], f32)) -> bool {
+    let row = |i: usize| [m[i], m[4 + i], m[8 + i], m[12 + i]];
+    let (x, y, w) = (row(0), row(1), row(3));
+    [(1.0, x), (-1.0, x), (1.0, y), (-1.0, y), (0.0, x)].iter().all(|(s, a)| {
+        let p = [0, 1, 2, 3].map(|i| w[i] + s * a[i]);
+        p[0] * at[0] + p[1] * at[1] + p[2] * at[2] + p[3] >= -r * (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt()
+    })
 }
 /// columns; depth 1 at the near plane and 0 at infinity, as the page's reversed depth
 fn clip(c: &Camera, size: [u32; 2]) -> [f32; 16] {
@@ -332,6 +347,16 @@ mod tests {
         assert!((area(&r) - 12.0).abs() < 1e-9);
         let back: Vec<_> = r.iter().rev().copied().collect();
         assert!((area(&back) - 12.0).abs() < 1e-9);
+    }
+    #[test]
+    fn what_is_behind_is_not_drawn() {
+        let mut c = Camera::default();
+        (c.eye, c.at) = ([0.0; 3], [1.0, 0.0, 0.0]);
+        let m = clip(&c, [1280, 720]);
+        assert!(in_view(&m, ([50.0, 0.0, 0.0], 1.0)) && in_view(&m, ([5000.0, 0.0, 100.0], 1.0)));
+        assert!(!in_view(&m, ([-50.0, 0.0, 0.0], 1.0)) && !in_view(&m, ([5.0, 0.0, 500.0], 1.0)));
+        // and one that is stood in is
+        assert!(in_view(&m, ([-50.0, 0.0, 0.0], 60.0)));
     }
     #[test]
     fn a_nose_points_where_the_yaw_says() {

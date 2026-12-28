@@ -116,6 +116,8 @@ pub trait Host {
     fn each(&mut self, sub: u32, kind: u32, which: &[u32], out: &mut [f64]) -> bool;
     /// what went wrong since the last time somebody asked, for whoever plays
     fn faults(&mut self) -> Vec<String> { vec![] }
+    /// a line for each of its modules: what it did and what that took
+    fn report(&self) -> Vec<String> { vec![] }
 }
 /// nobody
 pub struct Alone;

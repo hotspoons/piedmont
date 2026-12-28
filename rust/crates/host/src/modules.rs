@@ -120,4 +120,5 @@ impl Host for All {
     fn hook(&mut self, sub: u32, phase: Phase, batch: &mut Batch) -> bool { self.m.hook(sub, phase, batch) }
     fn each(&mut self, _: u32, _: u32, _: &[u32], _: &mut [f64]) -> bool { false }
     fn faults(&mut self) -> Vec<String> { All::faults(self) }
+    fn report(&self) -> Vec<String> { self.m.guests.iter().map(|g| format!("module {}: {} calls, {:.1} µs each, {} faults", g.name, g.calls, g.seconds * 1e6 / g.calls.max(1) as f64, g.faults)).collect() }
 }

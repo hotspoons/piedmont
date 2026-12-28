@@ -8,6 +8,8 @@ pub mod scene;
 mod shot;
 mod window;
 
+/// so that a game of its own needs only this crate
+pub use piedmont_engine as engine;
 use options::Options;
 use piedmont_engine::{registry::Rate, Game, World};
 use piedmont_host::modules::{All, Modules};
@@ -51,4 +53,5 @@ fn table(g: &Game) {
         let who = [("before", &r.before), ("instead", &r.instead), ("after", &r.after)].iter().filter(|w| !w.1.is_empty()).map(|(k, w)| format!("{k}: {}", w.join(", "))).collect::<Vec<_>>().join("; ");
         println!("{:<16} {when:<5} {:>6}  {:>9.4}   {who}", r.name, r.calls, r.seconds * 1000.0 / r.calls.max(1) as f64);
     }
+    for l in g.world.host.report() { println!("{l}") }
 }

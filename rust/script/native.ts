@@ -199,7 +199,7 @@ class Session {
     }
     for (const s of c?.list ?? []) if (s.f.act !== 'out') { const foe = s.team === 'hush' || s.foe === c!.me.e; marks.push([s.x, s.y, s.z + 0.75, 0.16, 0.24, 0.75, s.yaw, ...(foe ? [92, 70, 120] : [205, 150, 60])], [s.x, s.y, s.z + 1.62, 0.12, 0.11, 0.13, s.yaw, 205, 160, 130]) }
     const gauges = this.ridden?.gauges().map((g) => `${g.label} ${g.value}`) ?? []
-    const board = [r.goalText, [r.score ? `${r.currency ?? ''}${Math.round(r.score)}` : '', ...gauges].filter(Boolean).join('   ')]
+    const board = [r.goalText, [r.score ? `${r.currency ?? ''}${Math.round(r.score)}` : '', ...gauges].filter(Boolean).join(' | ')]
     ask('marks', marks)
     if (board.join('\n') !== this.shown) { this.shown = board.join('\n'); ask('board', board) }
   }

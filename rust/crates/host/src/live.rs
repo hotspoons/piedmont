@@ -14,6 +14,7 @@ pub const NOW: usize = 32;
 /// ms a script may be busy in one call, loading and all, before it is stopped
 pub const PATIENCE_MS: u64 = 5000;
 pub const FLOOR: &str = "globalThis.__now = new Float64Array(__buffer);\nglobalThis.performance ??= { now: () => __num(9) };\n";
+#[cfg(any(feature = "v8", feature = "quickjs"))]
 const MAIN: &str = "import live from 'native'\nimport game from 'game:main'\nglobalThis.__call = (what, dt) => what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : live.abi\nlive.begin(game)";
 
 pub trait Door {
@@ -173,6 +174,7 @@ impl Program {
 
 /// Loads a TypeScript game and hangs it on the loop: after `input.read`, where its vehicle's hooks see the keys, and as
 /// `program.frame`, before the camera. `dist` is what `tools/build-script.mjs` made.
+#[cfg_attr(not(any(feature = "v8", feature = "quickjs")), allow(unused_variables))]
 pub fn attach(g: &mut Game, file: &Path, dist: &Path, engine: &str) -> Result<Rc<RefCell<Program>>, String> {
     if !dist.join("lib/native.js").exists() { return Err(format!("the game's own modules are not in {}: run `node rust/tools/build-script.mjs`", dist.display())) }
     let mut lib = Library::new(dist);

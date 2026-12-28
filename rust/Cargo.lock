@@ -2764,6 +2764,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "piedmont-guest"
+version = "0.0.0"
+
+[[package]]
 name = "piedmont-host"
 version = "0.0.0"
 dependencies = [
@@ -2780,6 +2784,14 @@ dependencies = [
  "v8",
  "wasmtime",
  "wat",
+]
+
+[[package]]
+name = "piedmont-hover"
+version = "0.0.0"
+dependencies = [
+ "piedmont",
+ "piedmont-guest",
 ]
 
 [[package]]

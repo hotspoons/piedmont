@@ -79,3 +79,20 @@ fn modules_hook_the_car_through_the_same_place() {
     let (_, v) = push([false, true, true]);
     assert!((v[0] - 0.5).abs() < 1e-6 && v[1] > 0.1, "{v:?}");
 }
+#[test]
+fn a_wall_does_damage_whatever_it_is_made_of() {
+    use piedmont_engine::physics::{Layer, Physics};
+    use rapier3d::prelude::{ColliderBuilder, Vector};
+    let sheet = ColliderBuilder::trimesh(vec![Vector::new(0.0, -5.0, -50.0), Vector::new(0.0, -5.0, 50.0), Vector::new(0.0, 10.0, 50.0), Vector::new(0.0, 10.0, -50.0)], vec![[0, 1, 2], [0, 2, 3]]).unwrap();
+    for wall in [ColliderBuilder::cuboid(0.5, 10.0, 50.0), sheet] {
+        let mut g = Game::bare();
+        g.world.enter("drive", None).unwrap();
+        g.world.physics.fixed([0.0; 3], Physics::describe(ColliderBuilder::cuboid(500.0, 0.1, 500.0), Layer::Terrain, false));
+        g.world.physics.fixed([80.0, 0.0, 0.0], Physics::describe(wall, Layer::Structure, true));
+        g.world.place(0.0, 0.0, 0.0);
+        g.world.input.press("KeyW");
+        for _ in 0..360 { g.frame(1.0 / 60.0); }
+        let s = g.world.car.as_ref().unwrap().state;
+        assert!(g.world.here()[0] < 80.0 && s.damage > 0.05, "{s:?}");
+    }
+}
