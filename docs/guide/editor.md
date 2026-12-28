@@ -126,6 +126,7 @@ The Assets mode fills the screen with the library, in tabs:
 | **Materials** | tileable textures (albedo, normal, roughness) at a real-world scale, generated or uploaded; new ones arrive as a draft you accept or discard |
 | **Service** | which AI models the asset service can reach, and syncing the catalog to a bucket |
 | **Blender** | a headless Blender the editor runs for rigging: every render and export it made |
+| **Vehicle types** | [every kind of vehicle](vehicles.md), the game's and yours. **From a model** finds the wheels of a 3D model and makes it drive |
 | **Vehicles** | a vehicle build: a model plus its handling, engine and gearing, engine sound, sounds, and weapons |
 | **Actors** | characters and creatures: a model plus their configuration |
 | **Weapons** | weapon builds a vehicle or actor can carry |

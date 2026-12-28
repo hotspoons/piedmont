@@ -137,7 +137,37 @@ Some things that are easy to get wrong:
 - `lamps` are the light that is cast, and are not seen themselves, so draw a small shape there too. One place does for both
   sides: the other is its mirror image.
 
-### A model of your own
+### Make it a vehicle: a model that is rigged for you
+
+In the editor's asset library, **Vehicle types > From a model** takes a `.glb` (also `.obj`, `.stl` or `.ply`), and a model that is
+in the library already has **Make it a vehicle** on its page. After an import you are asked, when wheels were seen.
+
+1. The model is shown with a ring round every wheel that was found: green is sure, yellow and red want a look. The list
+   says how sure each one is and why. Names count first (`wheel_FL`, `Tyre.001`, `Rad_VL` and many more), then the shape: round, across the
+   vehicle, on the ground, one like it on the other side. It does not matter whether the wheels are parts of their own,
+   one part together, or one mesh with the whole body. A spare wheel and a steering wheel are left alone.
+2. Put right what is wrong. Click a wheel to choose it, change its numbers or say **Not a wheel**; **Add a wheel**, then
+   click it on the model. The white arrow points forward: **The other end is the front** turns it round. When the file
+   has the wrong size, type the real **Length**.
+3. **Kind** is read off the wheels: a car, a truck or bus with two axles or more, an ATV, a three-wheeler, a motorcycle or a bicycle.
+4. **See it move** works the springs and the steering in the picture. **Make it** goes on in the ordinary form, with
+   **Try it** and **Save**.
+
+What comes out is an ordinary definition with a `rig`: where the wheels are, and the arms that hold them. Weight, engine,
+springs and arms are guesses from the size and the kind, and all of them can be changed. An arm is two places, `in` on the
+body and `out` at the wheel, each as metres from the middle and metres above the ground. A short upper and a long lower one make
+the wheel lean in as the spring goes down.
+
+| | Real in the physics | Only in the picture |
+|---|---|---|
+| Cars, trucks, ATVs (`car` model) | where every wheel stands, its size, spring travel and load; more than two axles; the inner wheel steering further; toe; body roll; a lean of the wheel costs grip | the arms themselves, which carry no force; the turning of calipers and discs |
+| Motorcycles, bicycles, three-wheelers (`wheels` model) | speed, steering and leaning into bends | fork, swinging arm and all springs |
+
+Arms and forks drawn in the file stay with the body; only the wheels, and what sits on them, move. A wheel
+that is one skin with the body is cut out along a circle, which can leave a ragged edge or a hole behind it: look at it before you
+trust it. `.fbx` is not read; export a `.glb`.
+
+### A model of your own, by its names
 
 Export one `.glb` with everything in it. Its nose points along +x; if not, set `turn` to 90, -90 or 180. It is scaled to
 `size.length` and stood on its wheels. Name the nodes and nothing more is needed:
