@@ -4,21 +4,22 @@ OSM `waterway=*` lines in the road band are drawn from imagery and sit close to 
 measured 2026-09-21 on Little Catoctin Creek (South Mountain), the Monocacy tributary
 (Frederick I-270) and Butterfly Branch (Braddock), the OSM line is within 3 m of the 1 m DTM's
 low point 86-100 % of the time, median offset 0-1 m, and the DTM under the line is within 0.2 m of
-that low point. So the line is moved into the lowest course within ±`SNAP_M` (6 m) of it, which puts
-the water in the channel rather than on its bank. A COURSE and not each vertex by itself (`_course`):
-over a river the laser saw flat water, the lowest cell of a transect is noise, and vertices snapped one
-by one zigzagged from bank to bank (the Patuxent, 2026-12-28). Outside the lidar road band the
+that low point. So the line is moved into the lowest course near it, and then to the middle of the water the
+laser found there (streambed.py, which also reads how wide it is, its banks and how rocky it runs).
+A COURSE and not each vertex by itself (`_course`): over a river the laser saw flat water, the lowest cell of a
+transect is noise, and vertices snapped one by one zigzagged from bank to bank (the Patuxent, 2026-12-28). Outside the lidar road band the
 bare-earth DEM (300 m half-width) stands in; beyond that the vertex is dropped.
 
 Width: where OSM has the banks as a polygon (`water=river`, `waterway=riverbank`), the water reaches
 from bank to bank and each point carries its own width as a fourth number (`_banks`), up to `WIDE_M`;
-a wider river stays an area. Else OSM `width` when tagged (the Monocacy carries 20), else by class (`WIDTHS`). A segment
+a wider river stays an area. Else what the laser shows, again a fourth number of each point; where it shows no
+banks, OSM's `width` (the Monocacy carries 20) or the usual one of the class (`WIDTHS`). A segment
 tagged `tunnel=culvert` is kept for continuity but flagged so the viewer does not draw water
 through the fill under the road.
 
 FALLS. Water in the piedmont steps down over ledges; Bonnie Branch is the test. Along the snapped
-line the height is running-minimum-filtered in the flow direction (OSM draws waterways
-downstream; a rise is DTM noise or a bridge deck), and any `FALL_WINDOW` (20 m) that drops more
+line the height never rises in the flow direction (OSM draws waterways
+downstream; a rise is DTM noise, a bridge deck or a road's fill, `under`), and any `FALL_WINDOW` (20 m) that drops more
 than `FALL_DROP` (2 m) is a fall or rapid. Little Catoctin Creek's steepest 20 m drops 2.1 m.
 
 Polygons (`natural=water`, `water=*`, `natural=wetland`) are flat at the median DTM inside them, one
@@ -38,7 +39,10 @@ import shapely
 from shapely.geometry import LineString, box, shape
 from shapely.ops import transform as shp_transform
 
+from . import streambed, write_atomic
 from .geo import Frame
+from .streambed import median as _median
+from .streambed import soft as _soft
 
 STEP_M = 5.0
 SNAP_M = 6.0
@@ -60,18 +64,6 @@ def _num(v) -> float | None:
         return float(str(v).split(";")[0].replace("m", "").strip())
     except (TypeError, ValueError):
         return None
-
-
-def _soft(v: np.ndarray, sigma: float) -> np.ndarray:
-    """A gaussian along the stations, its ends held."""
-    n = max(1, int(np.ceil(3 * sigma)))
-    k = np.exp(-0.5 * (np.arange(-n, n + 1) / sigma) ** 2)
-    return np.convolve(np.pad(v, n, mode="edge"), k / k.sum(), mode="valid")
-
-
-def _median(v: np.ndarray, n: int) -> np.ndarray:
-    p = np.pad(v, n, mode="edge")
-    return np.median(np.stack([p[i : i + len(v)] for i in range(2 * n + 1)]), axis=0)
 
 
 def _course(Z: np.ndarray, offs: np.ndarray, stray: float = 0.004, bend: float = 0.12) -> np.ndarray:
@@ -162,11 +154,16 @@ class _Heights:
 
     def __init__(self, site_dir: Path):
         self.srcs: list[tuple] = []
-        for name in ("lidar/dtm.vrt", "lidar/dtm.tif", "dem_1m.tif"):
+        for name in ("lidar/dtm.vrt", "lidar/dtm.tif", "dem_1m.tif", "dem_graded.tif"):
             p = site_dir / name
-            if not p.exists():
+            # the graded ground (grade.py) is the earth but for the roads: it stands in where nothing else is left
+            if not p.exists() or (name == "dem_graded.tif" and self.srcs):
                 continue
             src = rasterio.open(p)
+            # a pruned bake keeps the index of a mosaic whose pieces were thrown away
+            if not all(Path(f).exists() for f in src.files):
+                src.close()
+                continue
             if src.width * src.height > self.LAZY_CELLS:
                 self.srcs.append(("lazy", src, src.transform))
             else:
@@ -234,7 +231,33 @@ def _inside(hz: _Heights, g) -> np.ndarray:
     return zs[np.isfinite(zs)]
 
 
-def measure(site_dir: Path) -> dict | None:
+def _rock_at(cache: Path | None, frame: Frame, x: float, y: float) -> tuple[str | None, float]:
+    """The rock kit's type under a point and how much the ground there lets a stream be rocky (1 on rock, a
+    quarter on the sand of the coastal plain, between them where nobody knows)."""
+    if cache is None:
+        return None, 0.8
+    from . import geology
+    from .cuts import rock_type
+
+    lon, lat = frame.to_wgs(x, y)
+    try:
+        # to a hundredth of a degree: a kilometre is finer than the maps are, and neighbours share an answer
+        units = geology._get({"lat": f"{lat:.2f}", "lng": f"{lon:.2f}"}, cache)["success"]["data"]
+    except Exception:
+        return None, 0.8
+    # the map that is drawn finest says it; what a stream has cut through is under the loose cover that is named first
+    said = [t for t in (rock_type(u.get("lith"), u.get("descrip")) for u in units) if t != "unknown"]
+    hard = [t for t in said if t != "sand"]
+    if not said:
+        return None, 0.8
+    if len(hard) * 2 >= len(said):
+        return max(set(hard), key=hard.count), 1.0
+    return "sand", 0.25
+
+
+def measure(site_dir: Path, cache: Path | None = None, out_dir: Path | None = None) -> dict | None:
+    """`cache`: where the geology is asked for and kept; without one every bed is of unknown rock.
+    `out_dir`: where `water.json` goes, the site's own directory if not said."""
     osm_p = site_dir / "osm.geojson"
     if not osm_p.exists():
         return None
@@ -282,7 +305,7 @@ def measure(site_dir: Path) -> dict | None:
     tree = shapely.STRtree(polys) if polys else None
     banked: dict[int, float] = {}  # body -> metres of line that has its banks from it
 
-    lines = []
+    lines, rows = [], []
     for f in feats:
         p = f["properties"]
         kind = p.get("waterway")
@@ -295,50 +318,61 @@ def measure(site_dir: Path) -> dict | None:
         ln = LineString(np.column_stack([x, y]))
         if ln.length < 5:
             continue
-        ss = np.arange(0.0, ln.length, STEP_M).tolist() + [ln.length]
+        n_st = max(2, int(round(ln.length / STEP_M)) + 1)
+        ss = np.linspace(0.0, ln.length, n_st)
         P = np.array([ln.interpolate(v).coords[0] for v in ss])
-        A = np.array([ln.interpolate(min(v + 1.0, ln.length)).coords[0] for v in ss])
-        d = A - P
-        d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
-        nrm = np.column_stack([-d[:, 1], d[:, 0]])
-        Z = np.stack([hz.at(P[:, 0] + nrm[:, 0] * o, P[:, 1] + nrm[:, 1] * o) for o in offs], axis=1)
+        nrm = streambed.normals(P)
+        Z = streambed.transects(hz, P, nrm, offs)
         have = np.isfinite(Z).any(axis=1)
         if have.sum() < 2:
             continue
-        culvert = bool(p.get("tunnel") == "culvert" or (str(p.get("layer", "0")).lstrip("-").isdigit() and int(p.get("layer", "0")) < 0))
-        width = _num(p.get("width")) or WIDTHS[kind]
-        # into the channel — unless the banks are known, or it is wider than the transect (the Monocacy
-        # at 20 m): then the line is the middle of the water and only z is read
-        Zf = np.where(np.isfinite(Z), Z, np.inf)
-        j = np.argmin(Zf, axis=1)
+        layer = str(p.get("layer", "0"))
+        culvert = bool(p.get("tunnel") == "culvert" or (layer.lstrip("-").isdigit() and int(layer) < 0))
+        tagged = _num(p.get("width"))
+        width = tagged or WIDTHS[kind]
+        # beyond the survey there is nothing to lay it in
+        P, nrm, Z = P[have], nrm[have], Z[have]
+        was = P.copy()
+        # unless the banks are mapped, then the line is the middle of the water between them
         banks = None if culvert else _banks(P, nrm, tree, polys, width)
         wide = None
         if banks:
             shift, wide, used = banks
             for k in used:
                 banked[running[k]] = banked.get(running[k], 0.0) + ln.length
+            P = P + nrm * shift[:, None]
+            if len(P) > 4:
+                ends = P[[0, -1]].copy()
+                P = np.column_stack([_soft(P[:, 0], 1.0), _soft(P[:, 1], 1.0)])
+                P[[0, -1]] = ends
+        rock, sand, got = None, 0.8, None
+        if not culvert:
+            mid = P[len(P) // 2]
+            rock, sand = _rock_at(cache, frame, float(mid[0]), float(mid[1]))
+            got = streambed.measure_channel(P, hz, kind, width, _course, wide, 0.25 if rock == "sand" else sand)
+        if got:
+            P, z, wide = got["P"], got["z"], got["wide"]
         else:
-            shift = _course(Z, offs) if width < 2 * SNAP_M else np.zeros(len(ss))
-        snapped = P + nrm * shift[:, None]
-        if width >= 6.0 and len(snapped) > 4:
-            # round the corners of the mapped line, or a wide ribbon folds over itself on the inside of a bend
-            snapped = np.column_stack([_soft(snapped[:, 0], 1.0), _soft(snapped[:, 1], 1.0)])
-            snapped[[0, -1]] = (P + nrm * shift[:, None])[[0, -1]]
-        z = Zf[np.arange(len(ss)), j]
-        z[~have] = np.nan
-        keep = have
-        pts = snapped[keep]
-        zk = z[keep]
-        sk = np.array(ss)[keep]
-        # water flows downhill: running minimum in the flow direction removes DTM noise and decks
-        zmin = np.minimum.accumulate(zk)
+            low = np.nanmin(Z, axis=1)
+            z = np.minimum.accumulate(low)
+        rows.append({"p": p, "kind": kind, "width": width, "culvert": culvert, "P": P, "z": z, "was": was,
+                     "wide": wide if wide is not None else np.full(len(P), 0.0 if culvert else width), "sized": wide is not None,
+                     "bed": streambed.fields(got, sand, rock) if got else {}, "open": [k for a, b in (got["under"] if got else []) for k in range(a, b + 1)]})
+
+    # each was moved into its own channel: where two met, they meet again
+    streambed.join(rows, [(q["was"][0], q["was"][-1]) for q in rows])
+
+    for q in rows:
+        p, P, zmin, culvert = q["p"], q["P"], q["z"], q["culvert"]
+        sk = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
         # falls and rapids: maximal runs of 20 m windows that each drop more than FALL_DROP. A step
         # (grade > 0.25) is a fall, a long steep reach is rapids. Not under a culvert: the DTM there
         # is the road fill and the "drop" is the outlet.
         falls = []
         n_win = max(1, int(round(FALL_WINDOW / STEP_M)))
         if not culvert and len(zmin) > n_win:
-            steep = np.array([zmin[i] - zmin[i + n_win] > FALL_DROP for i in range(len(zmin) - n_win)])
+            piped = set(q["open"])
+            steep = np.array([zmin[i] - zmin[i + n_win] > FALL_DROP and not piped.intersection(range(i, i + n_win + 1)) for i in range(len(zmin) - n_win)])
             i = 0
             while i < len(steep):
                 if not steep[i]:
@@ -354,16 +388,17 @@ def measure(site_dir: Path) -> dict | None:
                 falls.append({"i0": int(j0), "i1": int(j1), "drop_m": round(drop, 2), "length_m": round(length, 1), "grade": round(grade, 3), "kind": "falls" if grade > 0.25 else "rapids"})
         lines.append({
             "id": f"water-{p.get('osm_id')}",
-            "kind": kind,
+            "kind": q["kind"],
             "name": p.get("name"),
-            "width_m": round(float(np.median(wide)) if wide is not None else width, 1),
+            "width_m": round(float(np.median(q["wide"])) if q["sized"] else q["width"], 1),
             "culvert": culvert,
             "intermittent": p.get("intermittent") == "yes",
-            "length_m": round(float(sk[-1] - sk[0]), 1),
+            "length_m": round(float(sk[-1]), 1),
             "fall_m": round(float(zmin[0] - zmin[-1]), 2),
-            "snap_offset_m": round(float(np.median(np.abs(shift[keep]))), 1),
-            "pts": [[round(float(px - ox), 1), round(float(py - oy), 1), round(float(pz), 2), *([round(float(wide[keep][i]), 1)] if wide is not None else [])] for i, ((px, py), pz) in enumerate(zip(pts, zmin))],
+            "snap_offset_m": round(float(np.median(np.linalg.norm(P - q["was"], axis=1))), 1),
+            "pts": [[round(float(x - ox), 1), round(float(y - oy), 1), round(float(h), 2), *([round(float(w), 1)] if q["sized"] else [])] for (x, y), h, w in zip(P, zmin, q["wide"])],
             "falls": falls,
+            **q["bed"],
         })
 
     areas = []
@@ -390,18 +425,78 @@ def measure(site_dir: Path) -> dict | None:
     n_falls = sum(sum(f["kind"] == "falls" for f in ln["falls"]) for ln in lines)
     n_rapids = sum(sum(f["kind"] == "rapids" for f in ln["falls"]) for ln in lines)
     out = {"thresholds": {"step_m": STEP_M, "snap_m": SNAP_M, "fall_window_m": FALL_WINDOW, "fall_drop_m": FALL_DROP, "widths": WIDTHS}, "lines": lines, "areas": areas, "summary": {"lines": len(lines), "length_m": round(sum(ln["length_m"] for ln in lines), 1), "falls": n_falls, "rapids": n_rapids, "areas": len(areas), "kinds": sorted({ln["kind"] for ln in lines})}}
-    (site_dir / "water.json").write_text(json.dumps(out))
+    hz.close()
+    write_atomic((out_dir or site_dir) / "water.json", json.dumps(out))
     return out
+
+
+def held(web: Path) -> dict:
+    """The water an exported world has now, from its manifest or its vector tiles."""
+    m = json.loads((web / "manifest.json").read_text())
+    vt = m.get("vt") or {}
+    if not vt.get("cells"):
+        return m.get("water") or {"lines": [], "areas": []}
+    got: dict = {"lines": {}, "areas": {}}
+    for c in vt["cells"]:
+        w = json.loads((web / vt["dir"] / f"{c['x']}_{c['y']}.json").read_text()).get("water") or {}
+        for leaf, seen in got.items():
+            for q in w.get(leaf) or []:
+                # a relation's pieces, and a way cut at the map's edge, share an id
+                seen[(q["id"], str((q.get("pts") or q.get("ring") or [0])[0]))] = q
+    return {leaf: list(seen.values()) for leaf, seen in got.items()}
+
+
+def put(web: Path, water: dict) -> None:
+    """Put the water (in the map's frame, `export._enu_water`) into an exported world.
+
+    Only the water of the manifest, or of each vector tile that has or gets some, is touched, one file at a
+    time and each whole: whatever else was written there since the water was measured stays. The coarse levels
+    keep their thinned lines, which a move of a few metres does not change.
+    """
+    from . import export
+
+    man = web / "manifest.json"
+    m = json.loads(man.read_text())
+    vt = m.get("vt") or {}
+    if not vt.get("cells"):
+        m["water"] = water
+        write_atomic(man, json.dumps(m, separators=(",", ":")))
+        return
+    size = float(vt.get("size_m", 1000.0))
+    want: dict[tuple[int, int], dict] = {}
+    for ln in water["lines"]:
+        for c in export._way_tiles(ln, "pts", size):
+            want.setdefault(c, {}).setdefault("lines", []).append(ln)
+    for ar in water["areas"]:
+        if ar.get("ring"):
+            x, y = ar["ring"][0][:2]
+            want.setdefault((int(np.floor(x / size)), int(np.floor(y / size))), {}).setdefault("areas", []).append(ar)
+    known = {(c["x"], c["y"]) for c in vt["cells"]}
+    for c in sorted(known | set(want)):
+        f = web / vt["dir"] / f"{c[0]}_{c[1]}.json"
+        cell = json.loads(f.read_text()) if f.exists() else {}
+        old = cell.get("water")
+        new = want.get(c)
+        if old == new:
+            continue
+        if new:
+            cell["water"] = new
+        else:
+            cell.pop("water", None)
+        write_atomic(f, json.dumps(cell, separators=(",", ":")))
+    if set(want) - known:
+        vt["cells"] = [{"x": x, "y": y} for x, y in sorted(known | set(want))]
+        write_atomic(man, json.dumps(m, separators=(",", ":")))
 
 
 def main() -> None:
     import sys
 
-    from .__main__ import DATA
+    from .__main__ import CACHE, DATA
 
     slugs = sys.argv[1:] or [d.name for d in sorted((DATA / "sites").glob("*")) if d.is_dir()]
     for slug in slugs:
-        r = measure(DATA / "sites" / slug)
+        r = measure(DATA / "sites" / slug, CACHE)
         if r is None:
             print(f"{slug:24s} no osm/heights")
             continue

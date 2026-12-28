@@ -292,6 +292,8 @@ def cmd_waterways(a: argparse.Namespace) -> None:
     from .geo import Frame as _Frame
 
     slugs = [a.slug] if a.slug != "all" else sorted(d.name for d in (DATA / "sites").glob("*") if (d / "web" / "manifest.json").exists())
+    if a.stage or a.install or a.restore:
+        return _waterways_staged(a, slugs)
     for slug in slugs:
         d = DATA / "sites" / slug
         man = d / "web" / "manifest.json"
@@ -303,7 +305,7 @@ def cmd_waterways(a: argparse.Namespace) -> None:
         tmp = d / "osm.geojson.tmp"
         tmp.write_text(json.dumps(fc))
         tmp.replace(d / "osm.geojson")
-        w = water.measure(d)
+        w = water.measure(d, CACHE)
         if not w:
             print(f"  {slug}: no ground to measure water on, left alone", flush=True)
             continue
@@ -316,6 +318,55 @@ def cmd_waterways(a: argparse.Namespace) -> None:
             cmd_vectors(argparse.Namespace(slug=slug, force=False))
         banked = sum(1 for ln in w["lines"] if ln["pts"] and len(ln["pts"][0]) > 3)
         print(f"  {slug}: {n} pieces of water from relations; {w['summary']['lines']} lines, {banked} of them from bank to bank, {w['summary']['areas']} areas", flush=True)
+
+
+def _waterways_staged(a: argparse.Namespace, slugs: list[str]) -> None:
+    """`waterways --stage DIR` measures from what the world has and writes to DIR/<slug>, touching nothing else;
+    `--install DIR` puts that into the world, keeping what was there in DIR/<slug>/was-<time>; `--restore DIR`
+    puts the last one kept back. Each changes the water and nothing else."""
+    import time
+
+    from . import export, water, write_atomic
+    from .geo import Frame as _Frame
+
+    top = Path(a.stage or a.install or a.restore).resolve()
+    for slug in slugs:
+        d, keep = DATA / "sites" / slug, top / slug
+        if a.stage:
+            keep.mkdir(parents=True, exist_ok=True)
+            site = json.loads((d / "site.json").read_text())
+            t0 = time.time()
+            w = water.measure(d, Path(a.cache) if a.cache else CACHE, keep)
+            if not w:
+                print(f"  {slug}: no ground to measure water on, left alone", flush=True)
+                continue
+            enu = export._enu_water(_Frame(site["frame"]["epsg"], tuple(site["frame"]["origin"])), w, *site["frame"]["origin"])
+            write_atomic(keep / "water.enu.json", json.dumps(enu, separators=(",", ":")))
+            beds = [ln["bed"] for ln in w["lines"] if ln.get("bed")]
+            print(f"  {slug}: {w['summary']['lines']} lines, {w['summary']['length_m'] / 1000:.0f} km, {len(beds)} with a measured channel ({', '.join(f'{beds.count(b)} {b}' for b in sorted(set(beds)))}), {time.time() - t0:.0f} s, {(keep / 'water.enu.json').stat().st_size / 1e6:.1f} MB", flush=True)
+            continue
+        if a.restore:
+            old = sorted(keep.glob("was-*"))
+            if not old:
+                print(f"  {slug}: nothing kept in {keep}", flush=True)
+                continue
+            src = old[-1]
+        else:
+            src = keep
+            if not (src / "water.enu.json").exists():
+                print(f"  {slug}: nothing staged in {keep}", flush=True)
+                continue
+        # what is there now is kept first, and only then written over
+        was = keep / f"was-{time.strftime('%Y%m%d-%H%M%S')}" if a.install else None
+        if was:
+            was.mkdir(parents=True)
+            if (d / "water.json").exists():
+                write_atomic(was / "water.json", (d / "water.json").read_bytes())
+            write_atomic(was / "water.enu.json", json.dumps(water.held(d / "web"), separators=(",", ":")))
+        water.put(d / "web", json.loads((src / "water.enu.json").read_text()))
+        if (src / "water.json").exists():
+            write_atomic(d / "water.json", (src / "water.json").read_bytes())
+        print(f"  {slug}: water of {src} is in" + (f"; what was there is in {was}" if was else ""), flush=True)
 
 
 def cmd_vectors(a: argparse.Namespace) -> None:
@@ -829,6 +880,10 @@ def main() -> None:
     fp.set_defaults(fn=cmd_footprints)
     ww = sub.add_parser("waterways", help="fetch the river banks again and measure the water of an exported world anew, in place")
     ww.add_argument("slug", nargs="?", default="all")
+    ww.add_argument("--stage", metavar="DIR", help="measure with what the world has and write to DIR/<slug> only")
+    ww.add_argument("--install", metavar="DIR", help="put what was staged in DIR into the world; what was there is kept beside it")
+    ww.add_argument("--restore", metavar="DIR", help="put back what the last --install from DIR replaced")
+    ww.add_argument("--cache", metavar="DIR", help="with --stage: where the geology answers are kept, not the shared cache")
     ww.set_defaults(fn=cmd_waterways)
     vec = sub.add_parser("vectors", help="split the heavy spatial arrays out of an exported manifest into per-1 km vector tiles")
     vec.add_argument("slug", nargs="?", default="all")
