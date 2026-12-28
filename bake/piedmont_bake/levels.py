@@ -333,8 +333,13 @@ def _runs(put, kind, r, s, line, bad, size) -> None:
 def _joints(man: dict, roads) -> list[list[dict]]:
     """each road's junctions, in the order of `roads`"""
     by = {b.get("id"): b.get("junctions") or [] for b in man.get("branches") or []}
-    every = {(round(j["x"], 1), round(j["y"], 1)): j for js in by.values() for j in js}
-    by["spine"] = list(every.values())  # the spine's own are not written down; whoever meets it says so
+    # the spine's own, and what a branch says meets it by name. Not every node near it: a ramp ends on the avenue
+    # under the Beltway five metres from the Beltway's own line, and the two roads were tied to one height there
+    spine = man.get("spine") or {}
+    own, me = man.get("junctions"), {spine.get("ident"), spine.get("id")} - {None}
+    every = {(round(j["x"], 1), round(j["y"], 1)): j for js in by.values() for j in js if (own is None and not me) or me & set(j.get("with") or [])}
+    every.update({(round(j["x"], 1), round(j["y"], 1)): {k: v for k, v in j.items() if k != "s"} for j in own or []})
+    by["spine"] = list(every.values())
     return [by.get(r.id, []) for r in roads]
 
 
