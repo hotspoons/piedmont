@@ -21,6 +21,7 @@
 //
 // Ice is the odd one: almost nothing falls, but the accumulation is a glaze rather than a mat, and
 // it is where WEATHER_GRIP_SCALE bites hardest.
+import { hash2 } from './hashes'
 import { DRY_PARS, dryUniforms } from './dry'
 import { setRained, setSettled } from './settled'
 import * as THREE from 'three'
@@ -127,11 +128,12 @@ export const ACCUM_PARS = /* glsl */ `
   uniform float uAccum;        // 0…1, how much has settled
   uniform vec3 uAccumColour;
   uniform float uWet;          // 0…1, how wet the surface is
+  ${hash2('accumHash')}
   float accumWeight(vec3 worldNormal, vec3 worldPos) {
     if (uAccum <= 0.001) return 0.0;
     float up = clamp(worldNormal.y, 0.0, 1.0);
     // a hash of world position breaks the contour line where the layer runs out
-    float n = fract(sin(dot(floor(worldPos.xz * 3.0), vec2(127.1, 311.7))) * 43758.5453);
+    float n = accumHash(floor(worldPos.xz * 3.0));
     float slope = smoothstep(0.42 - 0.12 * uAccum, 0.9 - 0.35 * uAccum, up + (n - 0.5) * 0.14);
     return clamp(slope * uAccum, 0.0, 1.0);
   }

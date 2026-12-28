@@ -35,9 +35,10 @@ void hexTriangleGrid(vec2 uv, out float w1, out float w2, out float w3, out ivec
 }
 
 vec3 hexHash(ivec2 p) {
-  vec2 q = vec2(p);
-  vec3 h = vec3(dot(q, vec2(127.1, 311.7)), dot(q, vec2(269.5, 183.3)), dot(q, vec2(419.2, 371.9)));
-  return fract(sin(h) * 43758.5453);
+  // no sine of a big number (hashes.ts)
+  vec3 q = fract(vec3(mod(vec2(p), 4093.0).xyx) * vec3(0.1031, 0.1030, 0.0973));
+  q += dot(q, q.yxz + 33.33);
+  return fract((q.xxy + q.yzz) * q.zyx);
 }
 
 // returns albedo in .rgb (alpha 1) and writes the blended tangent-space normal to n
