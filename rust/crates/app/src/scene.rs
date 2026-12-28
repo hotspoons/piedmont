@@ -2,7 +2,7 @@
 //! boxes. It is a stand-in and not a second renderer (PLAN-RUST-ENGINE.md, "Drawing"): four short pipelines, enough to
 //! see where one drives.
 use crate::{gpu::{Gpu, DEPTH, SAMPLES}, hud::Rect};
-use piedmont_engine::{car::{turn, Quat, V}, camera::Camera, site::{Building, Key, Road, Site, Tile}, World};
+use piedmont_engine::{car::{turn, Quat, V}, camera::Camera, modes::{air::axes, row::{Flight, Medium, Motion, Row}, State}, rides::{Empty, View}, site::{ears, Building, Key, Road, Site, Tile}, World};
 use std::{collections::{BTreeMap, BTreeSet}, sync::{mpsc, Arc}};
 use wgpu::util::DeviceExt;
 
@@ -45,10 +45,87 @@ pub fn yaw_pose(at: V, yaw: f64, pitch: f64) -> (V, Quat) {
     let (sy, cy, sp, cp) = ((-yaw / 2.0).sin(), (-yaw / 2.0).cos(), (pitch / 2.0).sin(), (pitch / 2.0).cos());
     (at, [sy * sp, sy * cp, cy * sp, cy * cp])
 }
+/// Whoever is not in a car, and what stands about, as blocks: a stand-in like the rest. `aboard`: somebody is on it.
+pub fn figure(out: &mut Vec<Block>, row: &Row, s: &State, aboard: bool) {
+    let [f, r, u] = axes(s.yaw, s.pitch, s.roll);
+    // what flies turns about its middle; what rolls leans about its tyres
+    let mid = if row.medium == Medium::Air { row.body.height * 0.5 } else { 0.0 };
+    let pose = ([s.at[0] - u[0] * mid, s.at[1] + mid - u[1] * mid, s.at[2] - u[2] * mid], basis(f, u, r));
+    let [l, w, h] = [row.size[0] / 2.0, row.size[1] / 2.0, row.size[2]];
+    let (skin, cloth, dark, glass) = ([0.6, 0.36, 0.25], [0.1, 0.16, 0.3], [0.03, 0.03, 0.035], [0.05, 0.07, 0.09]);
+    let mut spun = vec![];
+    let mut put = |at: V, half: V, tint: [f32; 3]| out.push(Block::new(pose, at, half, tint));
+    let stride = (s.phase * std::f64::consts::TAU).sin() * s.effort.min(1.0);
+    let person = |at: V, seated: bool| {
+        let mut all: Vec<(V, V, [f32; 3])> = vec![];
+        let mut put = |at: V, half: V, tint: [f32; 3]| all.push((at, half, tint));
+        let leg = if seated { 0.0 } else { stride * 0.25 };
+        if seated { for z in [-0.12, 0.12] { put([at[0] + 0.2, at[1] + 0.02, z], [0.24, 0.08, 0.08], dark) } }
+        else { for z in [-0.1f64, 0.1] { put([at[0] + leg * z.signum(), at[1] + 0.42, z], [0.08, 0.42, 0.08], dark) } }
+        let base = at[1] + if seated { 0.0 } else { 0.82 };
+        put([at[0], base + 0.3, 0.0], [0.13, 0.32, 0.21], cloth);
+        put([at[0] + 0.02, base + 0.78, 0.0], [0.11, 0.13, 0.1], skin);
+        all
+    };
+    match &row.motion {
+        Motion::Legs(m) if m.base == 0.0 || row.person => for (a, h, t) in person([0.0; 3], false) { put(a, h, t) },
+        Motion::Legs(_) => {
+            if aboard { for (a, h, t) in person([0.0, h * 0.72, 0.0], true) { put(a, h, t) } }
+            put([0.0, h * 0.55, 0.0], [l * 0.6, h * 0.17, w * 0.8], row.paint);
+            put([l * 0.75, h * 0.85, 0.0], [l * 0.2, h * 0.13, w * 0.4], row.paint);
+            for (x, k) in [(0.45, 1.0), (-0.45, -1.0)] { for z in [-0.5f64, 0.5] { put([l * (x + stride * 0.2 * k * z.signum()), h * 0.2, w * z], [0.06, h * 0.2, 0.06], row.paint) } }
+        }
+        Motion::Wheels(m) => {
+            let rad = (m.base * 0.24).clamp(0.08, 0.34);
+            if aboard { if h < 0.4 { for (a, h, t) in person([0.0, h, 0.0], false) { put(a, h, t) } } else { for (a, h, t) in person([-l * 0.1, h * 0.72, 0.0], true) { put(a, h, t) } } }
+            put([0.0, rad * 1.5, 0.0], [m.base * 0.42, rad * 0.55, (w * 0.4).max(0.05)], row.paint);
+            if h > 0.6 { put([l * 0.45, h * 0.85, 0.0], [0.04, 0.04, w * 0.9], dark) }
+            for x in [-0.5, 0.5] { for z in if m.lean > 0.0 && row.size[1] < 1.0 { [0.0, 0.0] } else { [-0.85, 0.85] } { put([m.base * x, rad, w * z], [rad, rad, 0.05], dark) } }
+        }
+        Motion::Boat(_) => {
+            put([0.0, h * 0.15, 0.0], [l, h * 0.25, w], row.paint);
+            if aboard { for (a, h, t) in person([-l * 0.2, h * 0.45, 0.0], true) { put(a, h, t) } }
+        }
+        Motion::Air(m) => {
+            let beat = (s.phase * std::f64::consts::TAU).sin();
+            if row.person { for (a, h, t) in person([0.0; 3], false) { put(a, h, t) } } else {
+                put([0.0, h * 0.45, 0.0], [l * 0.85, h * 0.2, (w * 0.12).max(0.12)], row.paint);
+                put([l * 0.45, h * 0.6, 0.0], [l * 0.22, h * 0.12, (w * 0.1).max(0.1)], glass);
+                put([-l * 0.85, h * 0.75, 0.0], [l * 0.08, h * 0.2, 0.05], row.paint);
+            }
+            match m.craft.flight {
+                Flight::Rotor | Flight::Omni => for a in [0.0, std::f64::consts::FRAC_PI_2] {
+                    let q = s.phase * 9.0 + a;
+                    spun.push(Block::new((pose.0, times(pose.1, [0.0, (q / 2.0).sin(), 0.0, (q / 2.0).cos()])), [0.0, h, 0.0], [l.max(w) * 0.8, 0.03, 0.12], dark));
+                },
+                Flight::Ufo => put([0.0, h * 0.4, 0.0], [l, h * 0.12, w], row.paint),
+                Flight::Wing => put([0.0, h * 0.5, 0.0], [l * 0.16, 0.05, w], row.paint),
+                Flight::Flap => for z in [-1.0, 1.0] { put([0.0, h * 0.7 + beat * w * 0.25, z * w * 0.55], [l.min(0.6) * 0.5, 0.03, w * 0.45], row.paint) },
+            }
+        }
+        _ => {}
+    }
+    out.extend(spun);
+}
+fn times(a: Quat, b: Quat) -> Quat { let ([x, y, z, w], [i, j, k, r]) = (a, b); [w * i + x * r + y * k - z * j, w * j - x * k + y * r + z * i, w * k + x * j - y * i + z * r, w * r - x * i - y * j - z * k] }
+/// the turn whose x is `f`, whose y is `u` and whose z is `r`
+fn basis(f: V, u: V, r: V) -> Quat {
+    let t = f[0] + u[1] + r[2];
+    let q = if t > 0.0 { let s = (t + 1.0).sqrt() * 2.0; [(u[2] - r[1]) / s, (r[0] - f[2]) / s, (f[1] - u[0]) / s, s / 4.0] }
+        else if f[0] > u[1] && f[0] > r[2] { let s = (1.0 + f[0] - u[1] - r[2]).sqrt() * 2.0; [s / 4.0, (u[0] + f[1]) / s, (r[0] + f[2]) / s, (u[2] - r[1]) / s] }
+        else if u[1] > r[2] { let s = (1.0 + u[1] - f[0] - r[2]).sqrt() * 2.0; [(u[0] + f[1]) / s, s / 4.0, (r[1] + u[2]) / s, (r[0] - f[2]) / s] }
+        else { let s = (1.0 + r[2] - f[0] - u[1]).sqrt() * 2.0; [(r[0] + f[2]) / s, (r[1] + u[2]) / s, s / 4.0, (f[1] - u[0]) / s] };
+    q
+}
 /// everything that moves
 pub fn blocks(w: &World) -> Vec<Block> {
     let mut out = vec![];
     if let (Some(c), Some(d)) = (&w.car, &w.car_def) { car(&mut out, w.car_pose(), [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0], d.paint, c.spec.wheel_radius, c.state.steer) }
+    if let Some(r) = &w.rider { if r.view != View::First { figure(&mut out, &r.row, &r.seen(w.alpha), true) } }
+    for l in &w.left { match &l.what {
+        Empty::Car(c) => { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); car(&mut out, ([p[0] + d[0], p[1] + d[1], p[2] + d[2]], q), [c.1.size[0] / 2.0, c.1.size[2] / 2.0, c.1.size[1] / 2.0], c.1.paint, c.0.spec.wheel_radius, 0.0) }
+        Empty::Mode(m) => figure(&mut out, &m.0, &m.1, false),
+    } }
     const PAINTS: [[f32; 3]; 7] = [[0.6, 0.6, 0.62], [0.04, 0.05, 0.06], [0.75, 0.75, 0.72], [0.2, 0.02, 0.02], [0.03, 0.08, 0.2], [0.25, 0.26, 0.27], [0.05, 0.12, 0.08]];
     if let Some(t) = &w.traffic {
         for (i, s) in w.seats().into_iter().enumerate() {
@@ -316,38 +393,9 @@ fn solid(t: &Tile, roads: &[Road], houses: &[Building]) -> Vec<Corner> {
     }
     out
 }
-/// a flat ring cut into triangles by its ears
-fn ears(ring: &[[f64; 2]]) -> Vec<[usize; 3]> {
-    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    let n = ring.len();
-    let area: f64 = (0..n).map(|i| { let (a, b) = (ring[i], ring[(i + 1) % n]); a[0] * b[1] - b[0] * a[1] }).sum();
-    let mut left: Vec<usize> = if area > 0.0 { (0..n).collect() } else { (0..n).rev().collect() };
-    let mut out = vec![];
-    while left.len() > 3 {
-        let m = left.len();
-        let ear = (0..m).find(|&i| {
-            let (a, b, c) = (ring[left[(i + m - 1) % m]], ring[left[i]], ring[left[(i + 1) % m]]);
-            cross(a, b, c) > 0.0 && !left.iter().enumerate().any(|(k, &p)| k != i && k != (i + 1) % m && k != (i + m - 1) % m && { let p = ring[p]; cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0 })
-        });
-        let i = ear.unwrap_or(0);
-        out.push([left[(i + m - 1) % m], left[i], left[(i + 1) % m]]);
-        left.remove(i);
-    }
-    if left.len() == 3 { out.push([left[0], left[1], left[2]]) }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn an_l_shaped_roof_is_whole() {
-        let r = [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 2.0], [2.0, 4.0], [0.0, 4.0]];
-        let area = |r: &[[f64; 2]]| ears(r).iter().map(|t| { let [a, b, c] = t.map(|i| r[i]); ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0 }).sum::<f64>();
-        assert!((area(&r) - 12.0).abs() < 1e-9);
-        let back: Vec<_> = r.iter().rev().copied().collect();
-        assert!((area(&back) - 12.0).abs() < 1e-9);
-    }
     #[test]
     fn what_is_behind_is_not_drawn() {
         let mut c = Camera::default();
@@ -357,6 +405,14 @@ mod tests {
         assert!(!in_view(&m, ([-50.0, 0.0, 0.0], 1.0)) && !in_view(&m, ([5.0, 0.0, 500.0], 1.0)));
         // and one that is stood in is
         assert!(in_view(&m, ([-50.0, 0.0, 0.0], 60.0)));
+    }
+    #[test]
+    fn a_body_is_turned_as_its_axes_say() {
+        for (yaw, pitch, roll) in [(0.3, 0.2, -0.4), (2.9, -1.2, 3.0), (-2.0, 0.1, 1.6), (0.0, 0.0, 3.1)] {
+            let [f, r, u] = axes(yaw, pitch, roll);
+            let q = basis(f, u, r);
+            for (a, b) in [([1.0, 0.0, 0.0], f), ([0.0, 1.0, 0.0], u), ([0.0, 0.0, 1.0], r)] { let t = turn(q, a); for i in 0..3 { assert!((t[i] - b[i]).abs() < 1e-9, "{t:?} {b:?}") } }
+        }
     }
     #[test]
     fn a_nose_points_where_the_yaw_says() {

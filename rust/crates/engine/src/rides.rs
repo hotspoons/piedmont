@@ -1,0 +1,412 @@
+//! The player out of the car: on foot, on a horse, in the air, and what they get into and out of. `modes/player.ts`,
+//! `modes/rides.ts` and the part of `main.ts` that joins them. The car itself stays `World::car`; there is one or the
+//! other. What stands about with nobody in it is `World::left`.
+use crate::{
+    camera::{add, unit, Camera}, car::{dot, turn, Car, V}, modes::{self, air::axes, around::{Land, PhysicsAround}, boat, clamp, ease, place::{self, apart, beside_room, flat, over_side, place, water_room, From, Stood, REACH, STEP_OFF}, row::{Medium, Motion, Row}, wrap, Around, Intent, State, Water},
+    physics::{Layer, Physics}, site::Site, vehicles::CarDef, World,
+};
+use rapier3d::prelude::*;
+use std::f64::consts::FRAC_PI_2;
+
+/// the map as the modes ask it
+pub struct Ground<'a>(pub Option<&'a Site>);
+impl Land for Ground<'_> {
+    fn height(&self, x: f64, z: f64) -> Option<f64> { self.0?.ground(x, z) }
+    fn edge(&self, x: f64, z: f64) -> f64 { self.0.map_or(0.0, |s| s.edge(x, z).unwrap_or(f64::INFINITY)) }
+    fn water(&self, x: f64, z: f64) -> Option<Water> { self.0?.water(x, z) }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum View { #[default] Behind, /** bolted to what flies: it is the world that rolls */ Locked, First }
+/// the player in anything but a car
+pub struct Rider {
+    pub row: Row, pub state: State, was: State,
+    /// what the player asks for in this picture
+    pub want: Intent,
+    pub view: View,
+    /// what the rest of the world meets of them
+    body: Option<RigidBodyHandle>, collider: Option<ColliderHandle>,
+    /// the look away from straight ahead, for all but walkers; and how the camera hangs
+    turn: [f64; 2], cam: [f64; 2], back: f64, snap: bool, hung: [V; 3],
+    pub time: f64,
+    /// somebody's own code has moved them in this picture, and the engine is not to
+    pub moved: bool,
+}
+/// a vehicle with nobody in it
+pub enum Empty { Car(Box<(Car, CarDef)>), Mode(Box<(Row, State)>) }
+pub struct Left { pub n: u32, pub what: Empty, pub stood: Stood, body: Option<RigidBodyHandle>, collider: ColliderHandle, /** the game's, and not one the player got off */ pub kept: bool }
+impl Left {
+    pub fn id(&self) -> &str { match &self.what { Empty::Car(c) => &c.1.id, Empty::Mode(m) => &m.0.id } }
+    pub fn name(&self) -> &str { match &self.what { Empty::Car(c) => &c.1.name, Empty::Mode(m) => &m.0.name } }
+    fn verb(&self) -> &str { match &self.what { Empty::Car(c) => c.1.def["enter"].as_str().unwrap_or("Get in"), Empty::Mode(m) => m.0.board.as_ref().map_or("Get in", |b| &b.verb) } }
+}
+/// got into something, out of something, or changed in any way at all: `ModeEvent`
+#[derive(Clone, Debug, PartialEq)]
+pub struct Told { pub kind: &'static str, pub mode: String, pub was: String, pub vehicle: Option<String>, pub traffic: bool, pub at: V }
+/// what the player may do about how they get about
+#[derive(Clone, Debug)]
+pub struct Rules { /** these and no others; none: whatever the library offers */ pub offer: Option<Vec<String>>, pub locked: bool, /** Tab and B change it */ pub keys: bool }
+impl Default for Rules { fn default() -> Self { Rules { offer: None, locked: false, keys: true } } }
+
+/// more than this many got off and the furthest goes, once it is out of sight
+const KEEP: usize = 12;
+const OUT_OF_SIGHT: f64 = 250.0;
+/// m/s: a car of the traffic that is no faster can be got into
+const TAKE: f64 = 2.0;
+
+impl Rider {
+    fn new(row: Row, state: State) -> Self {
+        let view = if row.view.first { View::First } else { View::Behind };
+        Rider { row, state, was: state, want: Intent::default(), view, body: None, collider: None, turn: [0.0; 2], cam: [0.0; 2], back: 0.0, snap: true, hung: [[0.0; 3]; 3], time: 0.0, moved: false }
+    }
+    /// on its own feet: a person, an animal, and a bird that has landed
+    pub fn afoot(&self) -> bool { self.row.on_foot() || (self.state.grounded && matches!(&self.row.motion, Motion::Air(a) if a.legs.is_some())) }
+    pub fn body(&self) -> Option<RigidBodyHandle> { self.body }
+    pub fn solid(&self) -> Option<ColliderHandle> { self.collider }
+    /// between the last two steps, for drawing
+    pub fn seen(&self, k: f64) -> State {
+        let (a, b) = (&self.was, &self.state);
+        let to = |a: f64, b: f64| a + (b - a) * k;
+        let turn = |a: f64, b: f64| a + wrap(b - a) * k;
+        State { at: [0, 1, 2].map(|i| to(a.at[i], b.at[i])), yaw: turn(a.yaw, b.yaw), pitch: turn(a.pitch, b.pitch), roll: turn(a.roll, b.roll), ..*b }
+    }
+    /// turn the view: the walker's head, or the camera round everything else
+    pub fn look_by(&mut self, yaw: f64, pitch: f64) {
+        const UP: f64 = std::f64::consts::FRAC_PI_4;
+        let first = self.view == View::First;
+        if self.row.on_foot() { self.state.look = [wrap(self.state.look[0] + yaw), clamp(self.state.look[1] + pitch, -1.35, if first { 1.35 } else { UP })] }
+        else { self.turn = [wrap(self.turn[0] + yaw), clamp(self.turn[1] + pitch, -1.1, if first { 1.1 } else { UP })] }
+    }
+    pub fn next_view(&mut self) {
+        self.view = match self.view { View::Behind if self.row.medium == Medium::Air => View::Locked, View::Behind | View::Locked => View::First, View::First => View::Behind };
+        (self.turn, self.snap) = ([0.0; 2], true);
+    }
+    fn carry(&mut self, p: &mut Physics) {
+        let (b, at) = (&self.row.body, self.state.at);
+        let to = |up: f64| Vector::new(at[0] as f32, (at[1] + b.height / 2.0 + up) as f32, at[2] as f32);
+        if let Some(h) = self.body { p.bodies[h].set_next_kinematic_translation(to(0.05)); return }
+        let layer = if self.row.mass > 150.0 { Layer::Vehicle } else { Layer::Character };
+        let c = Physics::describe(ColliderBuilder::capsule_y((b.height / 2.0 - b.radius).max(0.05) as f32, b.radius as f32), layer, true);
+        let (h, c) = p.carried(to(0.0), Rotation::IDENTITY, c);
+        (self.body, self.collider) = (Some(h), Some(c));
+    }
+    fn drop(self, p: &mut Physics) { if let Some(b) = self.body { p.remove(b) } }
+    /// where the camera goes: `look` in player.ts
+    pub fn film(&mut self, c: &mut Camera, alpha: f64, dt: f64, around: &dyn Around, ground: &dyn Fn(f64, f64) -> Option<f64>) {
+        let (s, v, foot) = (self.seen(alpha), self.row.view, self.row.on_foot());
+        let air = self.row.medium == Medium::Air;
+        // through a roll or a loop the view keeps the way it was going
+        let yaw = if foot { s.look[0] } else { s.stunt.map_or(s.yaw, |t| t.yaw) + self.turn[0] };
+        let way = |yaw: f64, pitch: f64| [yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos()];
+        let [f, r, u] = axes(s.yaw, s.pitch, s.roll);
+        if self.view == View::First {
+            let (f, up) = if foot { (way(s.yaw, 0.0), [0.0, 1.0, 0.0]) } else { (f, u) };
+            let mut eye = add(add(s.at, f, v.eye[0]), up, v.eye[1]);
+            if foot && s.grounded && s.speed > 0.3 { eye[1] += (s.phase * std::f64::consts::TAU).sin().abs() * 0.035 * s.effort }
+            let (aim, up) = if foot { (way(yaw, s.look[1]), [0.0, 1.0, 0.0]) } else {
+                // the rider's head stays nearer level than the machine
+                let k = if air { 1.0 } else { 0.55 };
+                let up = if air || u[1] < 0.0 { u } else { unit([u[0] * k, 1.0 + (u[1] - 1.0) * k, u[2] * k]) };
+                let (sy, cy) = self.turn[0].sin_cos();
+                let a = add(f.map(|v| v * cy), r, sy);
+                (unit(add(a.map(|v| v * self.turn[1].cos()), up, self.turn[1].sin())), up)
+            };
+            (c.eye, c.at, c.up, c.snap) = (eye, add(eye, aim, 20.0), up, false);
+            return
+        }
+        let locked = self.view == View::Locked && air && !self.afoot();
+        let winged = matches!(self.row.scheme.as_str(), "wing" | "flap");
+        let pitch = if foot { s.look[1].min(std::f64::consts::FRAC_PI_4) } else { self.turn[1] + if winged && s.stunt.is_none() { s.path * 0.8 } else { 0.0 } };
+        let back = v.back * (1.0 + clamp(s.speed.abs() / 260.0, 0.0, 0.35));
+        if self.snap { (self.cam, self.back) = ([yaw, pitch], back) }
+        let k = if foot { 1.0 } else { ease(5.5, dt) };
+        self.cam = [wrap(self.cam[0] + wrap(yaw - self.cam[0]) * k), self.cam[1] + (pitch - self.cam[1]) * k];
+        let (mut aim, mut up, mut look) = (way(self.cam[0], self.cam[1]), [0.0, 1.0, 0.0], [s.at[0], s.at[1] + v.look, s.at[2]]);
+        if locked {
+            // it comes round a little after the aircraft
+            let k = if self.snap { 1.0 } else { ease(9.0, dt) };
+            let part = |a: V, b: V| unit(add(a, add(b, a, -1.0), k));
+            let (nose, over) = (part(self.hung[0], f), part(self.hung[1], u));
+            let side = unit(crate::camera::cross(nose, over));
+            self.hung = [nose, unit(crate::camera::cross(side, nose)), side];
+            up = self.hung[1];
+            let ([sy, sp], [cy, cp]) = (self.turn.map(f64::sin), self.turn.map(f64::cos));
+            aim = add(add(side.map(|v| v * sy * cp), up, sp), nose, cy * cp);
+            let mid = self.row.body.height * 0.5;
+            look = add([s.at[0], s.at[1] + mid, s.at[2]], up, v.look - mid);
+        }
+        let eye = add(add(look, aim, -back), up, v.up);
+        // nothing between the lens and the player: come in to where there is a clear view
+        let d = add(eye, look, -1.0);
+        let lens = modes::row::Body { radius: 0.22, height: 0.44, step: 0.0 };
+        let clear = around.sweep([look[0], look[1] - lens.radius, look[2]], d, &lens, 0.0).filter(|h| h.t > 0.01).map_or(1.0, |h| h.t.max(0.12));
+        let far = dot(d, d).sqrt() * clear;
+        // in at once, and out again gently
+        self.back = if far < self.back || self.snap { far } else { self.back + (far - self.back) * ease(4.0, dt) };
+        let mut eye = add(look, unit(d), self.back);
+        if let Some(w) = around.water(eye[0], eye[2]) { if eye[1] < w.y + 0.35 && s.at[1] > w.y - 2.5 { eye[1] = w.y + 0.35 } }
+        if let Some(g) = ground(eye[0], eye[2]) { if eye[1] < g + 0.3 && s.at[1] > g - 1.0 { eye[1] = g + 0.3 } }
+        (c.eye, c.at, c.up, c.snap) = (eye, add(look, aim, if foot { 6.0 } else { 4.0 }), up, false);
+        self.snap = false;
+    }
+}
+
+fn boxed(row: &Row, s: &State) -> Stood { let z = row.board.as_ref().map_or(row.size, |b| b.size); Stood { at: s.at, yaw: s.yaw, half: [z[0], z[1]], height: z[2] } }
+/// what somebody got out of, or the game put there, takes up its place
+fn stand(p: &mut Physics, n: u32, row: Row, mut s: State, kept: bool) -> Left {
+    let stood = boxed(&row, &s);
+    (s.vel, s.speed, s.slide, s.effort, s.grounded) = ([0.0; 3], 0.0, 0.0, 0.0, true);
+    // on its stand, over to the left
+    if let Motion::Wheels(w) = &row.motion { s.roll = if w.lean > 0.0 { -0.13 } else { 0.0 } }
+    let c = ColliderBuilder::cuboid(stood.half[0] as f32, (stood.height / 2.0) as f32, stood.half[1] as f32).friction(0.6).restitution(0.3);
+    let (body, collider) = p.carried(Vector::new(s.at[0] as f32, (s.at[1] + stood.height / 2.0) as f32, s.at[2] as f32), Rotation::from_rotation_y((FRAC_PI_2 - s.yaw) as f32), Physics::describe(c, Layer::Vehicle, true));
+    Left { n, what: Empty::Mode(Box::new((row, s))), stood, body: Some(body), collider, kept }
+}
+fn car_box(p: &Physics, car: &Car, def: &CarDef) -> Stood {
+    let (at, q) = car.pose(p);
+    let (f, d) = (turn(q, [1.0, 0.0, 0.0]), turn(q, [0.0, -car.contact_drop(), 0.0]));
+    Stood { at: add(at, d, 1.0), yaw: f[2].atan2(f[0]) + FRAC_PI_2, half: [def.size[0] / 2.0, def.size[1] / 2.0], height: def.size[2] }
+}
+
+impl World {
+    /// how the player gets about: a vehicle's id, or nothing in an empty world
+    pub fn mode(&self) -> &str { self.rider.as_ref().map(|r| r.row.id.as_str()).or(self.car_def.as_ref().map(|d| d.id.as_str())).unwrap_or("") }
+    /// what there is to choose from, in the library's order
+    pub fn offered(&self) -> Vec<String> {
+        match &self.rules.offer { Some(o) => self.library.ids().filter(|i| o.iter().any(|x| x == i)).map(String::from).collect(), None => self.library.tabs() }
+    }
+    fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
+    /// `f` with the world as the modes ask it; `skip` a collider it is not to see besides the player's own
+    pub fn around<T>(&self, skip: Option<ColliderHandle>, f: impl FnOnce(&dyn Around) -> T) -> T {
+        f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref()), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
+    }
+    pub fn inside(&self, x: f64, z: f64) -> bool { self.site.as_ref().is_some_and(|s| s.inside(x, z, 0.0)) }
+    /// where a mode starts from
+    pub fn whence(&self) -> From {
+        if let Some(r) = &self.rider { return From { at: r.state.at, yaw: if r.row.on_foot() { r.state.look[0] } else { r.state.yaw }, vel: r.state.vel, exact: false } }
+        let Some(c) = &self.car else { let (e, a) = (self.camera.eye, self.camera.at); return From { at: e, yaw: (a[0] - e[0]).atan2(-(a[2] - e[2])), vel: [0.0; 3], exact: false } };
+        let (p, q) = self.car_pose();
+        let f = turn(q, [1.0, 0.0, 0.0]);
+        From { at: p, yaw: f[2].atan2(f[0]) + FRAC_PI_2, vel: f.map(|v| v * c.state.speed), exact: false }
+    }
+    fn tell(&mut self, kind: &'static str, was: &str, vehicle: Option<&str>, traffic: bool) { let t = Told { kind, mode: self.mode().into(), was: was.into(), vehicle: vehicle.map(String::from), traffic, at: self.here() }; self.told.push(t) }
+    /// nobody is in the car, or on whatever else it was: it is gone
+    fn shed(&mut self) {
+        if let Some(r) = self.rider.take() { r.drop(&mut self.physics) }
+        if let Some(c) = self.car.take() { c.free(&mut self.physics) }
+        self.car_def = None;
+    }
+    /// Get about this way from now on. The ground there has to be loaded.
+    pub fn set_mode(&mut self, id: &str, from: Option<From>) -> Result<(), String> {
+        let (was, from) = (self.mode().to_string(), from.unwrap_or_else(|| self.whence()));
+        if self.library.is_car(id) {
+            let def = self.library.car(id, None)?;
+            let car = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone())?;
+            self.shed();
+            (self.car, self.car_def) = (Some(car), Some(def));
+            self.place(from.at[0], from.at[2], from.yaw - FRAC_PI_2);
+        } else {
+            let row = self.library.row(id)?;
+            if let Motion::Other(m) = &row.motion { return Err(format!("{} moves by \"{m}\", which the native engine has not got", row.name)) }
+            if row.medium == Medium::Water && self.around(None, |w| water_room(&row, from.at, w, 300.0)).is_none() { return Err(format!("no water near here for a {}", row.name.to_lowercase())) }
+            // (its own body is not in its own way)
+            let car = self.car.as_ref().map(|c| c.collider);
+            let state = self.around(car, |w| place(&row, &from, w, &|x, z| self.inside(x, z)));
+            self.shed();
+            self.ride(row, state);
+        }
+        if was != id { self.tell("change", &was, None, false) }
+        Ok(())
+    }
+    fn ride(&mut self, row: Row, mut state: State) {
+        state.look = [state.yaw, 0.0];
+        if row.person { self.last_foot = row.id.clone() }
+        let mut r = Rider::new(row, state);
+        if let Some(v) = self.views.get(&r.row.id) { r.view = *v }
+        self.rider = Some(r);
+    }
+    /// a vehicle for the player to find; its number
+    pub fn leave(&mut self, id: &str, at: [f64; 2], yaw: f64) -> Result<u32, String> {
+        let y = self.ground(at[0], at[1]).ok_or("there is no ground there")?;
+        self.count += 1;
+        let n = self.count;
+        if self.library.is_car(id) {
+            let def = self.library.car(id, None)?;
+            let mut car = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone())?;
+            car.place(&mut self.physics, [at[0], y + car.contact_drop() + 0.03, at[1]], yaw - FRAC_PI_2);
+            self.park(n, car, def, true);
+            return Ok(n)
+        }
+        let row = self.library.row(id)?;
+        if row.board.is_none() { return Err(format!("nobody gets into a {}", row.name)) }
+        let spot = if row.medium == Medium::Water { self.around(None, |w| water_room(&row, [at[0], y, at[1]], w, 60.0)).ok_or("there is no water there")? } else { [at[0], y, at[1]] };
+        let l = stand(&mut self.physics, n, row, State::new(spot, yaw), true);
+        self.left.push(l);
+        Ok(n)
+    }
+    fn park(&mut self, n: u32, car: Car, def: CarDef, kept: bool) {
+        car.park(&mut self.physics, true);
+        self.left.push(Left { n, stood: car_box(&self.physics, &car, &def), collider: car.collider, what: Empty::Car(Box::new((car, def))), body: None, kept });
+    }
+    /// one that `leave` made goes again, if nobody has taken it
+    pub fn unleave(&mut self, n: u32) { if let Some(i) = self.left.iter().position(|l| l.n == n) { let l = self.left.remove(i); self.scrap(l) } }
+    fn scrap(&mut self, l: Left) { match l.what { Empty::Car(c) => c.0.free(&mut self.physics), Empty::Mode(_) => if let Some(b) = l.body { self.physics.remove(b) } } }
+
+    /// the nearest thing that can be got into from here: which, and what the key would do
+    pub fn reach(&self) -> Option<(Near, String)> {
+        let r = self.rider.as_ref().filter(|r| r.row.person && r.state.grounded && !self.rules.locked)?;
+        let at = r.state.at;
+        let left = self.left.iter().enumerate().filter(|(_, l)| self.may(l.id())).map(|(i, l)| (apart(at, &l.stood), Near::Left(i))).filter(|n| n.0 <= REACH).min_by(|a, b| a.0.total_cmp(&b.0));
+        let road = self.traffic.as_ref().zip(self.site.as_ref()).filter(|_| self.may("drive")).and_then(|(t, s)| t.within(s, at, REACH, TAKE)).map(|(i, d)| (d, Near::Traffic(i)));
+        let best = match (left, road) { (Some(a), Some(b)) => if a.0 <= b.0 { a } else { b }, (a, b) => a.or(b)? };
+        let text = match best.1 { Near::Left(i) => format!("{}: the {}", self.left[i].verb(), self.left[i].name().to_lowercase()), Near::Traffic(_) => "Get in: this car".into() };
+        Some((best.1, text))
+    }
+    /// into the nearest thing within reach, as the key does
+    pub fn board(&mut self) -> bool {
+        let Some((near, _)) = self.reach() else { return false };
+        let was = self.mode().to_string();
+        let road = matches!(near, Near::Traffic(_));
+        match near {
+            Near::Left(i) => {
+                let l = self.left.remove(i);
+                self.shed();
+                match l.what {
+                    Empty::Car(c) => { c.0.park(&mut self.physics, false); self.wheel(*c) }
+                    Empty::Mode(m) => { if let Some(b) = l.body { self.physics.remove(b) } self.ride(m.0, m.1) }
+                }
+            }
+            Near::Traffic(i) => {
+                let (Some(t), Some(site)) = (&mut self.traffic, &self.site) else { return false };
+                let s = t.seat(i, site);
+                let id = self.library.suited("traffic").get(s.model).cloned().unwrap_or("drive".into());
+                let Ok(def) = self.library.car(&id, None).or_else(|_| self.library.car("drive", None)) else { return false };
+                let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
+                t.take(i, &mut self.physics);
+                car.place(&mut self.physics, [s.at[0], s.at[1] + car.contact_drop() + 0.03, s.at[2]], s.yaw);
+                self.shed();
+                self.wheel((car, CarDef { id: "drive".into(), ..def }));
+            }
+        }
+        let now = self.mode().to_string();
+        self.tell("enter", &was, Some(&now), road);
+        self.tell("change", &was, Some(&now), road);
+        true
+    }
+    /// somebody is at the wheel of it
+    fn wheel(&mut self, c: (Car, CarDef)) {
+        self.now = c.0.pose(&self.physics);
+        self.was = self.now;
+        (self.car, self.car_def, self.camera.snap) = (Some(c.0), Some(c.1), true);
+    }
+    /// out of whatever this is, onto your feet beside it; why not, when that is not to be
+    pub fn alight(&mut self) -> Result<(), &'static str> {
+        if self.rules.locked { return Err("this level keeps you where you are") }
+        let id = self.mode().to_string();
+        let feet: Vec<String> = self.offered().into_iter().filter(|i| self.library.row(i).is_ok_and(|r| r.person && r.on_foot())).collect();
+        let foot = if feet.contains(&self.last_foot) { Some(self.last_foot.clone()) } else { feet.first().cloned() };
+        let (stood, speed, water, skip) = if let (Some(c), Some(d)) = (&self.car, &self.car_def) { (car_box(&self.physics, c, d), c.state.speed, false, Some(c.collider)) }
+            else if let Some(r) = self.rider.as_ref().filter(|r| r.row.board.is_some()) { if !r.state.grounded { return Err("land first") } (boxed(&r.row, &r.state), r.state.speed, r.row.medium == Medium::Water, None) }
+            else { return Err("there is nothing to get out of") };
+        let Some(row) = foot.and_then(|f| self.library.row(&f).ok()) else { return Err("this world is not for walking") };
+        if speed.abs() > STEP_OFF { return Err("stop first") }
+        let inside = |x: f64, z: f64| self.inside(x, z);
+        let Some(spot) = self.around(skip, |w| if water { over_side(&row, &stood, w, &inside) } else { beside_room(&row, &stood, w, &inside) }) else { return Err("no room to get out here") };
+        self.count += 1;
+        let n = self.count;
+        if let (Some(c), Some(d)) = (self.car.take(), self.car_def.take()) { self.park(n, c, d, false) }
+        else if let Some(r) = self.rider.take() { let l = stand(&mut self.physics, n, r.row.clone(), r.state, false); r.drop(&mut self.physics); self.left.push(l) }
+        let mut s = State::new(spot, stood.yaw);
+        s.grounded = true;
+        self.ride(row, s);
+        self.tell("exit", &id, Some(&id), false);
+        self.tell("change", &id, Some(&id), false);
+        Ok(())
+    }
+    /// the key that is the way in and the way out
+    pub fn in_or_out(&mut self) {
+        if self.rules.locked { self.said.push("This level keeps you where you are".into()); return }
+        if self.board() { return }
+        if self.car.is_some() || self.rider.as_ref().is_some_and(|r| r.row.board.is_some()) { if let Err(e) = self.alight() { self.said.push(e.into()) } } else { self.said.push("nothing here to get into".into()) }
+    }
+    /// back onto its feet or its wheels, near where it is
+    fn recover(&mut self) {
+        if self.car.is_some() { let (p, q) = self.car_pose(); let f = turn(q, [1.0, 0.0, 0.0]); self.place(p[0] - f[0] * 4.0, p[2] - f[2] * 4.0, f[2].atan2(f[0])); return }
+        let Some(r) = &self.rider else { return };
+        let (s, row) = (&r.state, r.row.clone());
+        let from = From { at: [s.at[0] - s.yaw.sin() * 3.0, s.at[1] + 1.0, s.at[2] + s.yaw.cos() * 3.0], yaw: s.yaw, vel: [0.0; 3], exact: false };
+        let to = self.around(None, |w| place(&row, &from, w, &|x, z| self.inside(x, z)));
+        self.shed();
+        self.ride(row, to);
+    }
+    /// what the keys ask, once a picture
+    pub(crate) fn keys(&mut self, dt: f64) {
+        if self.input.tapped("enter") { self.in_or_out() }
+        else if self.input.tapped("recover") { self.recover() }
+        else if self.input.tapped("drive") && self.rules.keys && !self.rules.locked {
+            // round the list until something can be done here: there may be no water
+            let (o, back) = (self.offered(), self.input.is_down("ShiftLeft"));
+            let (n, i) = (o.len(), o.iter().position(|i| i == self.mode()));
+            for k in 1..=n {
+                let to = i.map_or(k - 1, |i| if back { (i + n - k) % n } else { (i + k) % n });
+                if self.set_mode(&o[to], None).is_ok() { self.said.push(self.name().to_string()); break }
+            }
+        } else if self.input.tapped("walk") && self.rules.keys && !self.rules.locked {
+            let to = if self.rider.as_ref().is_some_and(|r| r.row.person) { "drive".to_string() } else { self.last_foot.clone() };
+            if let Err(e) = self.set_mode(&to, None) { self.said.push(e) }
+        }
+        if self.input.tapped("camera") { if let Some(r) = &mut self.rider { r.next_view(); let (id, v) = (r.row.id.clone(), r.view); self.views.insert(id, v); } }
+        let (drag, stick) = (self.input.drag, self.input.look());
+        if let Some(r) = &mut self.rider {
+            r.time += dt;
+            // the view comes home once it is under way and nobody is holding it
+            if drag == [0.0; 2] && !r.row.on_foot() && r.state.speed.abs() > 2.0 { let k = (-1.2 * dt).exp(); r.turn = r.turn.map(|v| v * k) }
+            r.look_by(drag[0] * 0.0032 + stick[0] * 2.6 * dt, -drag[1] * 0.0032 - stick[1] * 1.9 * dt);
+        } else {
+            self.camera.yaw -= drag[0] * 0.004;
+            self.camera.pitch = (self.camera.pitch - drag[1] * 0.003).clamp(-0.8, 0.8);
+        }
+        // (whatever they are in now, and not when the picture began)
+        self.scheme();
+        let want = self.input.intent();
+        if let Some(r) = &mut self.rider { r.want = want }
+        let near = self.reach();
+        self.input.door = near.is_some();
+        self.board.prompt = near.map(|n| n.1);
+    }
+    pub(crate) fn scheme(&mut self) {
+        let (s, a) = self.rider.as_ref().map_or(("car", false), |r| (r.row.scheme.as_str(), r.afoot()));
+        if self.input.scheme != s { self.input.scheme = s.into() }
+        self.input.afoot = a;
+    }
+    /// what they are in, for a person to read
+    pub fn name(&self) -> &str { self.rider.as_ref().map(|r| r.row.name.as_str()).or(self.car_def.as_ref().map(|d| d.name.as_str())).unwrap_or("") }
+
+    /// the player's own step, for everything that is not a car
+    pub(crate) fn walk(&mut self, dt: f64) {
+        let World { rider: Some(r), physics, site, .. } = self else { return };
+        r.was = r.state;
+        // where there is no ground yet they wait for it
+        if site.as_ref().is_some_and(|s| s.ground(r.state.at[0], r.state.at[2]).is_none()) && r.row.medium != Medium::Air { return }
+        let around = PhysicsAround { physics, land: &Ground(site.as_ref()), skip: [r.collider, None] };
+        if !r.moved { modes::step(&r.row, &mut r.state, &r.want, dt, &around, r.view == View::First) }
+        r.carry(physics);
+    }
+    /// boats lie on the water, and what was got off long ago and far away goes
+    pub(crate) fn idle(&mut self, dt: f64) {
+        let at = self.here();
+        let World { left, physics, site, .. } = self;
+        let ground = Ground(site.as_ref());
+        for l in left.iter_mut() { if let Empty::Mode(m) = &mut l.what { if let (Motion::Boat(b), true) = (&m.0.motion, flat(l.stood.at, at) < 250.0) {
+            boat::lie_afloat(b, &mut m.1, dt, &PhysicsAround { physics, land: &ground, skip: [Some(l.collider), None] });
+        } } }
+        if left.iter().filter(|l| !l.kept).count() > KEEP {
+            let far = left.iter().enumerate().filter(|(_, l)| !l.kept).map(|(i, l)| (flat(l.stood.at, at), i)).max_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((d, i)) = far { if d > OUT_OF_SIGHT { let l = self.left.remove(i); self.scrap(l) } }
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Near { Left(usize), Traffic(usize) }
+
+/// the nearest standing room to a place, for people who are not the player
+pub fn room(w: &World, at: V) -> Option<V> { let row = w.library.row("walk").ok()?; w.around(None, |a| place::standing_room(&row, at, a, &|x, z| w.inside(x, z), 25.0)) }

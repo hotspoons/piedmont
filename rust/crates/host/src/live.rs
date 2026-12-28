@@ -4,13 +4,13 @@
 //! Three things go between them: `NOW` numbers both can read and write, so that a frame costs no call for each; `num`,
 //! a question with a number for an answer; and `ask`, anything rarer, as JSON. `ABI` there and here is their version.
 use crate::script::Library;
-use piedmont_engine::{car::{turn, Controls}, physics::{only, Layer}, registry::Rate, vehicles::colour, Game, Mark, World};
+use piedmont_engine::{car::{turn, Controls}, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, vehicles::colour, Game, Kind, Mark, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, path::Path, ptr::NonNull, rc::Rc};
 
 pub const ABI: u32 = 1;
 /// numbers both sides write: `N` in native.ts
-pub const NOW: usize = 32;
+pub const NOW: usize = 64;
 /// ms a script may be busy in one call, loading and all, before it is stopped
 pub const PATIENCE_MS: u64 = 5000;
 pub const FLOOR: &str = "globalThis.__now = new Float64Array(__buffer);\nglobalThis.performance ??= { now: () => __num(9) };\n";
@@ -80,8 +80,20 @@ impl Door for Hands<'_> {
                 ((t - girth) / l).clamp(0.0, 1.0)
             }
             4 => { if let (Some(c), true) = (&w.car, a[1..4].iter().all(|v| v.is_finite())) { c.shove(&mut w.physics, [a[1], a[2], a[3]], [0.0; 3]) } 0.0 }
+            5 => w.around(None, |m| m.support(a[1], a[3], a[2])).unwrap_or(f64::NAN),
+            6 => {
+                let body = Body { radius: a[4].max(0.05), height: a[5], step: 0.0 };
+                // (its feet were lifted already, which is what a height over 0 says to `sweep`)
+                let Some(h) = w.around(None, |m| m.sweep([a[1], a[2], a[3]], [now[51], now[52], now[53]], &body, 0.0)) else { return f64::NAN };
+                now[51..54].copy_from_slice(&h.n);
+                h.t
+            }
+            7 => block(w, [a[1], a[3], -a[2]], [now[51], now[53], -now[52]]).unwrap_or(f64::NAN),
+            8 => { let Some(p) = rides::room(w, [x, a[3], z]) else { return 0.0 }; now[51..54].copy_from_slice(&[p[0], -p[2], p[1]]); 1.0 }
             9 => w.time * 1000.0,
             10 => f64::from(w.seed),
+            11 => w.around(None, |m| m.soft(a[1], a[2])),
+            12 => { let Some(v) = w.around(None, |m| m.water(a[1], a[2])) else { return f64::NAN }; now[51] = v.y; v.depth }
             _ => f64::NAN,
         }
     }
@@ -95,17 +107,36 @@ impl Door for Hands<'_> {
                 Some(s) => std::fs::read_to_string(s.dir.join("manifest.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map_or(Value::Null, |mut m| json!({ "bbox": m["bbox"].take(), "spine": m["spine"].take(), "branches": m["branches"].take(), "buildings": m["buildings"].take() })),
                 None => json!({ "bbox": [-1000, -1000, 1000, 1000] }),
             },
-            "vehicle" => json!(w.car_def.as_ref().map_or("", |d| &d.id)),
-            "ride" => {
-                let id = text(&v["id"]);
+            "vehicle" => json!(w.mode()),
+            "offered" => json!(w.offered()),
+            "rules" => {
+                if let Some(o) = v.get("offer") { w.rules.offer = o.as_array().filter(|a| !a.is_empty()).map(|a| a.iter().map(text).collect()) }
+                if let Some(on) = v["lock"].as_bool() { w.rules.locked = on }
+                if let Some(on) = v["keys"].as_bool() { w.rules.keys = on }
+                Value::Null
+            }
+            "unplace" => { w.unleave(n(&v) as u32); Value::Null }
+            "mode" => {
+                let (id, mut made) = (text(&v["id"]), Value::Null);
                 // (one of the library's own is there already, and as it was written)
                 let r = if v["def"].is_object() && !w.library.ids().any(|i| i == id) { w.library.add(&v["def"].to_string()) } else { Ok(()) };
-                let r = r.and_then(|()| if w.car_def.as_ref().is_some_and(|d| d.id == id) { Ok(()) } else { w.enter(&id, None) });
-                if r.is_ok() && v["at"].is_array() {
-                    let f = turn(w.car_pose().1, [1.0, 0.0, 0.0]);
-                    w.place(n(&v["at"][0]), -n(&v["at"][1]), v["at"][2].as_f64().map_or(f[2].atan2(f[0]), |d| -d.to_radians()))
-                }
-                told(r)
+                let at = v["at"].is_array().then(|| (n(&v["at"][0]), -n(&v["at"][1]), v["at"][2].as_f64()));
+                // a program may send somebody where nobody has been yet
+                if let (Some((x, z, _)), Some(s)) = (at, &mut w.site) { if s.ground(x, z).is_none() { s.settle(x, z) } }
+                let north = |d: Option<f64>, else_: f64| d.map_or(else_, |d| std::f64::consts::FRAC_PI_2 - d.to_radians());
+                let r = r.and_then(|()| match text(&v["op"]).as_str() {
+                    "set" => {
+                        let from = at.map(|(x, z, d)| From { at: [x, w.ground(x, z).unwrap_or(0.0) + 0.5, z], yaw: north(d, w.whence().yaw), vel: [0.0; 3], exact: false });
+                        // the car they are in already is only moved
+                        if w.car.is_some() && w.mode() == id { if let Some(f) = from { w.place(f.at[0], f.at[2], f.yaw - std::f64::consts::FRAC_PI_2) } Ok(()) } else { w.set_mode(&id, from) }
+                    }
+                    "place" => { let (x, z, d) = at.ok_or("where?")?; w.leave(&id, [x, z], north(d, 0.0)).map(|n| made = json!(n)) }
+                    "enter" => w.board().then_some(()).ok_or_else(|| "nothing here to get into".into()),
+                    "exit" => w.alight().map_err(String::from),
+                    _ => Ok(()),
+                });
+                let told: Vec<Value> = w.told.drain(..).map(|t| json!({ "kind": t.kind, "mode": t.mode, "was": t.was, "vehicle": t.vehicle, "traffic": t.traffic, "x": t.at[0], "y": -t.at[2] })).collect();
+                json!({ "id": w.mode(), "told": told, "no": r.err(), "n": made })
             }
             "handling" => told((|| {
                 let (d, c) = (w.car_def.as_ref().ok_or("nobody is in a car")?, w.car.as_mut().ok_or("nobody is in a car")?);
@@ -137,9 +168,9 @@ impl Door for Hands<'_> {
                 let light = |v: f64| colour(&format!("#{0:02x}{0:02x}{0:02x}", v.clamp(0.0, 255.0) as u8)).map_or(0.0, |c| c[0]);
                 w.board.marks = v.as_array().into_iter().flatten().filter_map(|m| {
                     let m: Vec<f64> = m.as_array()?.iter().map(n).collect();
-                    let [x, y, z, l, b, h, yaw, r, g, u] = m[..] else { return None };
+                    let [x, y, z, l, b, h, yaw, r, g, u, kind] = m[..] else { return None };
                     // what has no height of its own stands on the ground there
-                    Some(Mark { at: [x, z, -y], half: [l, h, b], yaw: -yaw, tint: [light(r), light(g), light(u)] })
+                    Some(Mark { at: [x, z, -y], half: [l, h, b], yaw: -yaw, tint: [light(r), light(g), light(u)], kind: match kind as u32 { 1 => Kind::Prize, 2 => Kind::Friend, 3 => Kind::Foe, _ => Kind::Thing } })
                 }).collect();
                 Value::Null
             }
@@ -148,6 +179,22 @@ impl Door for Hands<'_> {
     }
 }
 
+/// how much of the way is clear for something the size of a fist, 0 to 1: `field` in main.ts
+fn block(w: &World, from: [f64; 3], d: [f64; 3]) -> Option<f64> {
+    use piedmont_engine::rapier3d::prelude::{Group, InteractionGroups, InteractionTestMode};
+    let len = piedmont_engine::car::hypot3(d[0], d[1], d[2]);
+    if len < 1e-4 { return None }
+    let solid = InteractionGroups::new(Group::from_bits_truncate(0xffff), Group::from_bits_truncate(0b1111), InteractionTestMode::And);
+    let mut k = w.physics.ray(from, d.map(|v| v / len), len, solid, w.car.as_ref().map(|c| c.body).or(w.rider.as_ref().and_then(|r| r.body()))).map(|h| h.0 / len);
+    // past the ground's own colliders, which are only near the player, the ground is still there
+    let n = (len / 12.0).ceil().min(12.0) as usize;
+    for i in 1..=n {
+        let at = i as f64 / n as f64;
+        if k.is_some_and(|k| at >= k) { break }
+        if w.ground(from[0] + d[0] * at, from[2] + d[2] * at).is_some_and(|g| from[1] + d[1] * at < g - 0.05) { k = Some(at); break }
+    }
+    k
+}
 /// the numbers a script is shown, before each of its calls
 fn show(w: &World, link: &Link) {
     let mut n = link.now.get();
@@ -156,6 +203,23 @@ fn show(w: &World, link: &Link) {
     let (yaw, s, c) = (f[2].atan2(f[0]), w.car.as_ref().map(|c| c.state).unwrap_or_default(), w.controls);
     n[..20].copy_from_slice(&[p[0], -p[2], p[1], (90.0 + yaw.to_degrees()).rem_euclid(360.0), s.speed, s.slide, s.slip, s.wheelslip, f64::from(s.grounded), s.damage, yaw, f[1].clamp(-1.0, 1.0).asin(), (-r[1]).clamp(-1.0, 1.0).asin(), v[0], v[1], v[2], c.throttle, c.brake, c.steer, f64::from(u8::from(c.handbrake))]);
     n[22] = f64::from(u8::from(w.car.is_some()));
+    let (one, on) = (|b: bool| f64::from(u8::from(b)), |a: &str| w.input.tapped(a));
+    (n[23], n[24]) = (one(w.rider.is_some()), 0.0);
+    if let Some(r) = &w.rider {
+        let (s, c, half) = (&r.state, &r.want, std::f64::consts::FRAC_PI_2);
+        n[..16].copy_from_slice(&[s.at[0], -s.at[2], s.at[1], s.yaw.to_degrees().rem_euclid(360.0), s.speed, s.slide, 0.0, 0.0, one(s.grounded), 0.0, s.yaw - half, s.pitch, s.roll, s.vel[0], s.vel[1], s.vel[2]]);
+        (n[24], n[25]) = (one(r.row.on_foot()), one(r.view == rides::View::First));
+        n[26..39].copy_from_slice(&[s.look[0], s.look[1], s.yaw, c.fwd, c.side, c.strafe, c.turn, c.lift, c.nose, one(c.boost), one(c.jump), one(c.stunt), f64::NAN]);
+        (n[48], n[54], n[55], n[56], n[57], n[58]) = (r.row.body.radius, s.phase, s.effort, s.steer, s.path, s.lever);
+        if r.row.on_foot() { n[3] = s.look[0].to_degrees().rem_euclid(360.0) }
+    }
+    n[39] = [on("strike"), on("heavy"), w.input.held("guard"), on("dodge"), on("cast"), on("nextSpell"), on("nextWeapon"), w.input.held("strike")].iter().rev().fold(0.0, |s, b| s * 2.0 + one(*b));
+    let (e, a) = (w.camera.eye, w.camera.at);
+    let d = [a[0] - e[0], a[1] - e[1], a[2] - e[2]];
+    let l = piedmont_engine::car::hypot3(d[0], d[1], d[2]).max(1e-9);
+    n[42..45].copy_from_slice(&e);
+    n[45..48].copy_from_slice(&d.map(|v| v / l));
+    n[50] = w.told.len() as f64;
     link.now.set(n);
 }
 fn hear(w: &mut World, link: &Link) { w.said.append(&mut link.log.borrow_mut()) }
@@ -201,8 +265,16 @@ pub fn attach(g: &mut Game, file: &Path, dist: &Path, engine: &str) -> Result<Rc
     g.registry.after("input.read", "program", 0, move |w, dt| {
         if w.paused || a.borrow_mut().call(w, 0, dt).is_none() { return }
         let n = a.borrow().link.now.get();
+        if let Some(r) = &mut w.rider {
+            // what the script did to them, or what it was shown
+            let s = &mut r.state;
+            (s.at, s.vel, s.yaw, s.pitch, s.roll, s.look, s.speed) = ([n[0], n[2], -n[1]], [n[13], n[14], n[15]], n[28], n[11], n[12], [n[26], n[27]], n[4]);
+            r.want = Intent { fwd: n[29], side: n[30], strafe: n[31], turn: n[32], lift: n[33], nose: n[34], boost: n[35] > 0.5, jump: n[36] > 0.5, stunt: n[37] > 0.5, quick: Some(n[38]).filter(|q| q.is_finite()) };
+            r.moved = n[49] > 0.5;
+            return
+        }
         w.controls = Controls { throttle: n[16], brake: n[17], steer: n[18], handbrake: n[19] > 0.5, pitch: w.controls.pitch };
     })?;
-    g.registry.add("program.frame", 50, Rate::Frame, move |w, dt| if !w.paused { b.borrow_mut().call(w, 1, dt); })?;
+    g.registry.add("program.frame", 50, Rate::Frame, move |w, dt| if !w.paused { b.borrow_mut().call(w, 1, dt); let n = b.borrow().link.now.get(); (w.input.hands, w.input.fight) = (n[40] > 0.5, n[41] > 0.5) })?;
     Ok(p)
 }

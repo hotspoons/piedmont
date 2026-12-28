@@ -1,6 +1,7 @@
 //! A baked map: its manifest, its ground streamed round the player on other threads, its roads and its buildings.
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{grid_lanes, heights, stride_for, wall, Grid}};
+use crate::water::Waters;
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, fmt::Write, path::{Path, PathBuf}, sync::{mpsc, Arc, Mutex}};
 use wide::{f32x4, f64x2};
@@ -49,6 +50,26 @@ impl Tile {
 
 /// a road's middle line, and half its width
 pub struct Road { pub name: String, pub line: Vec<[f64; 2]>, pub half: f64 }
+/// a flat ring cut into triangles by its ears
+pub fn ears(ring: &[[f64; 2]]) -> Vec<[usize; 3]> {
+    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let n = ring.len();
+    let area: f64 = (0..n).map(|i| { let (a, b) = (ring[i], ring[(i + 1) % n]); a[0] * b[1] - b[0] * a[1] }).sum();
+    let mut left: Vec<usize> = if area > 0.0 { (0..n).collect() } else { (0..n).rev().collect() };
+    let mut out = vec![];
+    while left.len() > 3 {
+        let m = left.len();
+        let ear = (0..m).find(|&i| {
+            let (a, b, c) = (ring[left[(i + m - 1) % m]], ring[left[i]], ring[left[(i + 1) % m]]);
+            cross(a, b, c) > 0.0 && !left.iter().enumerate().any(|(k, &p)| k != i && k != (i + 1) % m && k != (i + m - 1) % m && { let p = ring[p]; cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0 })
+        });
+        let i = ear.unwrap_or(0);
+        out.push([left[(i + m - 1) % m], left[i], left[(i + 1) % m]]);
+        left.remove(i);
+    }
+    if left.len() == 3 { out.push([left[0], left[1], left[2]]) }
+    out
+}
 pub struct Building { pub ring: Vec<[f64; 2]>, pub height: f64, pub mid: [f64; 2] }
 
 const CELL: f64 = 32.0;
@@ -61,6 +82,7 @@ struct Loader { ask: mpsc::Sender<Job>, got: mpsc::Receiver<(Job, Result<Tile, S
 pub struct Site {
     /// the map's `web` directory
     pub dir: PathBuf,
+    pub water: Waters,
     pub name: String, pub bbox: [f64; 4], pub roads: Arc<Vec<Road>>, pub buildings: Arc<Vec<Building>>,
     /// the roads and crossings as the traffic's network reads them
     pub network: String,
@@ -111,7 +133,7 @@ impl Site {
         } }
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
         let entries = Arc::new(entries);
-        Ok(Site { dir: web, name: m["slug"].as_str().unwrap_or("map").into(), bbox, roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), tiles: BTreeMap::new(), broken: BTreeMap::new(), loader: loader(entries.clone(), anchor), entries, near })
+        Ok(Site { water: Waters::read(&m["water"]), dir: web, name: m["slug"].as_str().unwrap_or("map").into(), bbox, roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), tiles: BTreeMap::new(), broken: BTreeMap::new(), loader: loader(entries.clone(), anchor), entries, near })
     }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
@@ -151,6 +173,7 @@ impl Site {
         let find = |fine: bool| self.tiles.iter().filter(|(k, t)| t.fine == fine && { let e = &self.entries[k]; (e.mid[0] - x).abs() <= e.half + 40.0 && (e.mid[1] - z).abs() <= e.half + 40.0 }).find_map(|(_, t)| t.ground(x, z));
         find(true).or_else(|| find(false))
     }
+    pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> { self.water.at(x, -z) }
     /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there
     pub fn road_at(&self, x: f64, z: f64, reach: f64) -> Option<(usize, f64, [f64; 2], [f64; 2])> {
         let (r, cell) = ((reach / CELL).ceil() as i32, |v: f64| (v / CELL).floor() as i32);
@@ -226,4 +249,17 @@ pub fn network_of(m: &Value) -> String {
         } }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_l_shaped_roof_is_whole() {
+        let r = [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 2.0], [2.0, 4.0], [0.0, 4.0]];
+        let area = |r: &[[f64; 2]]| ears(r).iter().map(|t| { let [a, b, c] = t.map(|i| r[i]); ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0 }).sum::<f64>();
+        assert!((area(&r) - 12.0).abs() < 1e-9);
+        let back: Vec<_> = r.iter().rev().copied().collect();
+        assert!((area(&back) - 12.0).abs() < 1e-9);
+    }
 }

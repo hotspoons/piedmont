@@ -10,9 +10,11 @@ pub mod input;
 pub mod modes;
 pub mod physics;
 pub mod registry;
+pub mod rides;
 pub mod roads;
 pub mod site;
 pub mod vehicles;
+pub mod water;
 
 use camera::{Camera, Seen};
 use car::{turn, Car, Controls, Quat, V};
@@ -21,6 +23,7 @@ use input::Input;
 use physics::{Layer, Physics, Terrain};
 use piedmont_core::{hooks::{Alone, Host, Phase, CAMERA_PLACE, PHYSICS_STEP, VEHICLE_STEP}, net::Network};
 use registry::{Lens, Rate, Registry};
+use rides::{Left, Rider, Rules, Told, View};
 use roads::{Obstacle, Roads, Seat};
 use site::Site;
 use std::{any::{Any, TypeId}, collections::HashMap, path::PathBuf};
@@ -45,6 +48,14 @@ pub struct World {
     pub controls: Controls,
     pub library: vehicles::Library, pub site: Option<Site>, pub physics: Physics, pub terrain: Terrain,
     pub car: Option<Car>, pub car_def: Option<vehicles::CarDef>, was: (V, Quat), now: (V, Quat),
+    /// the player in anything that is not a car; then `car` is none
+    pub rider: Option<Rider>,
+    /// what stands about with nobody in it
+    pub left: Vec<Left>,
+    pub rules: Rules,
+    /// what the player got into and out of, for whoever wants to know; a program empties it
+    pub told: Vec<Told>,
+    views: HashMap<String, View>, last_foot: String, count: u32,
     pub traffic: Option<Roads>, pub camera: Camera,
     /// the WebAssembly modules and the scripts
     pub host: Box<dyn Host>,
@@ -55,7 +66,9 @@ pub struct World {
 }
 /// A thing somebody's code put in the world, drawn as a block: its middle, half sizes and turn, and its colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Mark { pub at: V, pub half: V, pub yaw: f64, pub tint: [f32; 3] }
+pub struct Mark { pub at: V, pub half: V, pub yaw: f64, pub tint: [f32; 3], pub kind: Kind }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind { #[default] Thing, /** to be picked up */ Prize, Friend, Foe }
 /// What a game says and shows. Whoever draws reads it; nothing in the simulation does.
 #[derive(Clone, Debug, Default)]
 pub struct Board {
@@ -67,12 +80,14 @@ pub struct Board {
     /// the way it ended, once it has
     pub end: Option<String>,
     pub marks: Vec<Mark>,
+    /// what the way in would do from here
+    pub prompt: Option<String>,
 }
 impl Default for World {
     fn default() -> Self {
         World {
             time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), said: vec![],
         }
     }
 }
@@ -94,7 +109,13 @@ impl World {
         ([0, 1, 2].map(|i| p[i] + (c[i] - p[i]) * a + drop[i]), t)
     }
     /// the player's place, or the camera's when there is no car
-    pub fn here(&self) -> V { if self.car.is_some() { self.now.0 } else { self.camera.eye } }
+    pub fn here(&self) -> V { if let Some(r) = &self.rider { r.state.at } else if self.car.is_some() { self.now.0 } else { self.camera.eye } }
+    /// the way the player faces, on the flat, and how fast they go
+    pub fn heading(&self) -> ([f64; 2], f64) {
+        if let Some(r) = &self.rider { let y = if r.row.on_foot() { r.state.look[0] } else { r.state.yaw }; let v = r.state.vel; return ([y.sin(), -y.cos()], car::hypot3(v[0], v[1], v[2])) }
+        let f = turn(self.car_pose().1, [1.0, 0.0, 0.0]);
+        ([f[0], f[2]], self.car.as_ref().map_or(0.0, |c| c.state.speed.abs()))
+    }
     /// Puts the car on its wheels at a place. `yaw` 0 is east, growing to the south.
     pub fn place(&mut self, x: f64, z: f64, yaw: f64) {
         let y = self.ground(x, z).unwrap_or(0.0);
@@ -148,15 +169,22 @@ impl Game {
         }
         w.site = Some(site);
         if let Some(s) = w.site.as_mut() { s.settle(at[0], at[1]) }
-        w.enter(&s.vehicle, s.handling.as_deref())?;
-        w.place(at[0], at[1], yaw);
         solid(w, usize::MAX);
+        if w.library.is_car(&s.vehicle) {
+            w.enter(&s.vehicle, s.handling.as_deref())?;
+            w.place(at[0], at[1], yaw);
+        } else {
+            let y = w.ground(at[0], at[1]).unwrap_or(0.0);
+            w.set_mode(&s.vehicle, Some(modes::place::From { at: [at[0], y + 0.1, at[1]], yaw: yaw + std::f64::consts::FRAC_PI_2, vel: [0.0; 3], exact: false }))?;
+        }
+        w.told.clear();
         Ok(g)
     }
     /// One picture's worth: whatever polls, as many steps as `dt` holds, and what follows once for the picture.
     pub fn frame(&mut self, dt: f64) -> u32 {
         let Game { world: w, registry: r, clock } = self;
-        w.input.begin();
+        w.scheme();
+        w.input.begin(dt);
         r.run(w, Rate::Poll, dt);
         let (n, alpha) = if w.paused { (0, w.alpha) } else { clock.cut(dt) };
         for _ in 0..n {
@@ -188,20 +216,18 @@ fn solid(w: &mut World, budget: usize) {
         let Some(y) = site.ground(b.mid[0], b.mid[1]) else { continue };
         use rapier3d::prelude::*;
         let n = b.ring.len() as u32;
-        // walls from under the ground up, and no roof: nothing comes from above yet
+        // walls from under the ground up, and a flat roof to stand on
         let points: Vec<_> = [y - 4.0, y + b.height].iter().flat_map(|h| b.ring.iter().map(|p| Vector::new(p[0] as f32, *h as f32, p[1] as f32).into())).collect();
-        let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [[k, j, n + j], [k, n + j, n + k]] }).collect();
+        let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [[k, j, n + j], [k, n + j, n + k]] }).chain(site::ears(&b.ring).iter().map(|t| t.map(|i| n + i as u32))).collect();
         if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, faces, TriMeshFlags::FIX_INTERNAL_EDGES) { walls.insert(i, physics.fixed([0.0; 3], Physics::describe(c.friction(0.8), Layer::Structure, true))); left -= 1 }
     }
 }
 
 /// The built-in subsystems, by name and order. This list is the game loop.
 fn systems(r: &mut Registry) -> Result<(), String> {
-    r.add("input.read", 100, Rate::Poll, |w, _| {
-        if w.input.tapped("recover") && w.car.is_some() { let (p, q) = w.car_pose(); let f = turn(q, [1.0, 0.0, 0.0]); w.place(p[0] - f[0] * 4.0, p[2] - f[2] * 4.0, f[2].atan2(f[0])) }
-        w.controls = w.hands.unwrap_or_else(|| w.input.drive());
-        w.camera.yaw -= w.input.drag[0] * 0.005;
-        w.camera.pitch = (w.camera.pitch + w.input.drag[1] * 0.005).clamp(-0.8, 0.8);
+    r.add("input.read", 100, Rate::Poll, |w, dt| {
+        w.keys(dt);
+        w.controls = if w.car.is_some() { w.hands.unwrap_or_else(|| w.input.drive()) } else { Controls::default() };
     })?;
     r.add("site.stream", 200, Rate::Poll, |w, _| {
         let at = w.here();
@@ -221,9 +247,11 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         car.tick(physics, dt, Some(&grip));
     })?;
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;
+    r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.idle(dt) })?;
     r.add("traffic.step", 200, Rate::Step, |w, dt| {
         let at = w.here();
-        let player = w.car.as_ref().map(|c| { let v = c.velocity(&w.physics); Obstacle { x: at[0], z: at[2], vx: v[0], vz: v[2], length: c.spec.half_length * 2.0 } });
+        let afoot = w.rider.as_ref().filter(|r| r.state.grounded && r.row.medium != modes::row::Medium::Water).map(|r| Obstacle { x: at[0], z: at[2], vx: r.state.vel[0], vz: r.state.vel[2], length: (r.row.body.radius * 2.4).max(1.0) });
+        let player = w.car.as_ref().map(|c| { let v = c.velocity(&w.physics); Obstacle { x: at[0], z: at[2], vx: v[0], vz: v[2], length: c.spec.half_length * 2.0 } }).or(afoot);
         let World { traffic: Some(t), site: Some(site), physics, host, .. } = w else { return };
         t.step(dt, player, host.as_mut());
         t.solid(physics, site, at[0], at[2]);
@@ -241,6 +269,13 @@ fn systems(r: &mut Registry) -> Result<(), String> {
 
     r.add("camera.place", 100, Rate::Frame, |w, dt| {
         if w.camera.taken { return }
+        if let Some(mut r) = w.rider.take() {
+            let (mut c, a) = (w.camera.clone(), if w.paused { 1.0 } else { w.alpha });
+            let around = modes::around::PhysicsAround { physics: &w.physics, land: &rides::Ground(w.site.as_ref()), skip: [r.solid(), None] };
+            r.film(&mut c, a, dt, &around, &|x, z| w.ground(x, z));
+            (w.camera, w.rider) = (c, Some(r));
+            return
+        }
         let Some(def) = &w.car_def else { return };
         let (pos, q) = w.car_pose();
         let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
@@ -254,8 +289,8 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     })?;
     r.lens("camera.place", Lens { sub: CAMERA_PLACE, lay: |w, _, b| {
         let ((p, q), c) = (w.car_pose(), &w.camera);
-        let f = turn(q, [1.0, 0.0, 0.0]);
-        let all = [p[0], p[1], p[2], f[0], f[1], f[2], w.car.as_ref().map_or(0.0, |c| c.state.speed), c.eye[0], c.eye[1], c.eye[2], c.at[0], c.at[1], c.at[2], c.fov];
+        let (p, f, v) = w.rider.as_ref().map_or((p, turn(q, [1.0, 0.0, 0.0]), w.car.as_ref().map_or(0.0, |c| c.state.speed)), |r| (r.state.at, modes::air::axes(r.state.yaw, r.state.pitch, r.state.roll)[0], r.state.speed));
+        let all = [p[0], p[1], p[2], f[0], f[1], f[2], v, c.eye[0], c.eye[1], c.eye[2], c.at[0], c.at[1], c.at[2], c.fov];
         b.copy_from_slice(&all)
     }, take: |w, _, b| { w.camera.eye = [b[7], b[8], b[9]]; w.camera.at = [b[10], b[11], b[12]]; w.camera.fov = b[13].clamp(5.0, 150.0) } })?;
     Ok(())

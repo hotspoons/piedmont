@@ -5,6 +5,7 @@
 pub mod air;
 pub mod around;
 pub mod boat;
+pub mod place;
 pub mod row;
 use crate::car::{hypot3, V};
 use piedmont_core::jsmath::{atan, atan2, cos, exp, hypot, pow, sin, tan};

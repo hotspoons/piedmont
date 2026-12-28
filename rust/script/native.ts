@@ -7,12 +7,14 @@
 import '../../apps/game/src/game/vehicles/library'
 import { ActorWorld } from '../../apps/game/src/game/actors/actorworld'
 import { weaponPresetDoc } from '../../apps/game/src/game/combat/weaponpresets'
-import { ModeEvents, type ModesApi } from '../../apps/game/src/game/modes/api'
-import { modeState, STILL } from '../../apps/game/src/game/modes/motion'
+import { ModeEvents, type ModePlace, type ModesApi } from '../../apps/game/src/game/modes/api'
+import { modeState, STILL, type Around, type Intent, type ModeState } from '../../apps/game/src/game/modes/motion'
 import type { ModeId } from '../../apps/game/src/game/modes/registry'
-import { Crowd, type NpcEvent } from '../../apps/game/src/game/npc/crowd'
+import { inFight } from '../../apps/game/src/game/move/doorbutton'
+import { Crowd, type Mover, type NpcEvent } from '../../apps/game/src/game/npc/crowd'
+import { Fists } from '../../apps/game/src/game/npc/hands'
 import { Pickups } from '../../apps/game/src/game/powers/pickups'
-import { Powers, type PowerEvent } from '../../apps/game/src/game/powers/powers'
+import { NO_FIELD, Powers, type PowerEvent } from '../../apps/game/src/game/powers/powers'
 import type { PlaceRoad, PlaceRoof, PlacesHost } from '../../apps/game/src/game/session/places'
 import type { PickupTaken } from '../../apps/game/src/game/session/powersapi'
 import { type GameDef, GameRun, type ProgramHost, type TrafficCar } from '../../apps/game/src/game/session/program'
@@ -24,14 +26,27 @@ declare const __now: Float64Array, __num: (q: number, a?: number, b?: number, c?
 
 /** goes up when a number in `N` or `Q`, or an answer of `ask`, changes its meaning; new ones go at the end */
 export const ABI = 1
-const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22 } as const
-const Q = { ground: 0, edge: 1, inside: 2, wall: 3, push: 4 } as const
+const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22, rider: 23, foot: 24, first: 25, lookYaw: 26, lookPitch: 27, facing: 28, want: 29, quick: 38, taps: 39, hands: 40, fight: 41, eye: 42, way: 45, girth: 48, skip: 49, told: 50, at: 51, phase: 54, effort: 55, turned: 56, path: 57, lever: 58, off: 59 } as const
+const Q = { ground: 0, edge: 1, inside: 2, wall: 3, push: 4, support: 5, sweep: 6, block: 7, room: 8, soft: 11, wet: 12 } as const
+/** the controls that are presses, by their bit in `N.taps` */
+const TAP = { strike: 1, heavy: 2, guard: 4, dodge: 8, cast: 16, nextSpell: 32, nextWeapon: 64, fire: 128 } as const
 
 const n = __now, num = (v: number) => (Number.isNaN(v) ? null : v)
 const ask = <T>(what: string, v: unknown = null): T => JSON.parse(__ask(what, JSON.stringify(v))) as T
 const ground = (x: number, y: number) => num(__num(Q.ground, x, y))
 const inside = (x: number, y: number, pad: number) => __num(Q.inside, x, y, pad) === 1
 
+/** the world as a vehicle's hooks ask it; three's frame */
+const around: Around = {
+  support: (x, z, y) => num(__num(Q.support, x, y, z)),
+  sweep: (at, d, body, lift) => {
+    n[N.at] = d.x; n[N.at + 1] = d.y; n[N.at + 2] = d.z
+    const t = num(__num(Q.sweep, at.x, at.y + lift, at.z, body.radius, body.height - lift))
+    return t === null ? null : { t, nx: n[N.at], ny: n[N.at + 1], nz: n[N.at + 2] }
+  },
+  soft: (x, z) => __num(Q.soft, x, z),
+  water: (x, z) => { const depth = num(__num(Q.wet, x, z)); return depth === null ? null : { y: n[N.at], depth } },
+}
 const told = new Set<string>()
 /** once for each thing */
 const missing = (what: string) => { if (!told.has(what)) { told.add(what); console.warn(`${what}: not in the native engine yet`) } }
@@ -42,7 +57,7 @@ interface Baked { coords?: number[][]; name?: string | null; ref?: string | null
 interface House { ring: number[][]; area_m2?: number; height_m?: number; roof?: string; rect?: { yaw_deg: number } }
 interface Manifest { bbox: [number, number, number, number]; spine?: Baked; branches?: Baked[]; buildings?: House[] }
 
-/** `siteplaces.ts`, on the Rust map. Water is not in it: the native engine has none yet */
+/** `siteplaces.ts`, on the Rust map. */
 function placesOf(): PlacesHost {
   let made: Manifest | null = null, roads: PlaceRoad[] | null = null, roofs: PlaceRoof[] | null = null
   const map = () => (made ??= ask<Manifest>('map'))
@@ -78,6 +93,8 @@ function placesOf(): PlacesHost {
 
 /* ---- the session ---- */
 
+interface Changed { id: string; no?: string; n?: number; told: { kind: 'enter' | 'exit' | 'change'; mode: string; was: string; vehicle: string | null; traffic: boolean; x: number; y: number }[] }
+
 class Session {
   readonly run: GameRun
   private readonly actors = new ActorWorld()
@@ -94,43 +111,54 @@ class Session {
   private readonly cast = new Set<(e: PowerEvent) => void>()
   private readonly took = new Set<(e: PickupTaken) => void>()
   private shown = ''
+  private readonly fists = new Fists()
+  /** a program's word on fighting on foot; null: whenever there is somebody there */
+  private allowed: boolean | null = null
+  private state: ModeState | null = null
 
   constructor(def: GameDef) { this.run = new GameRun(this.host(), def) }
 
   private people(): Crowd {
     if (this.crowd) return this.crowd
     this.crowd = new Crowd(this.actors, {
-      floor: (x, y) => ground(x, y),
+      floor: (x, y, z) => around.support(x, -y, z),
       wall: (x, y, z, dx, dy) => { const t = num(__num(Q.wall, x, y, z, dx, dy)); return t === null ? null : { t, nx: n[N.wallX], ny: n[N.wallY] } },
       open: (x, y) => this.places.edge(x, y) > 0.6 && !inside(x, y, 0.6) && ground(x, y) !== null,
-      // round and round, a little further out each time
-      room: (x, y) => { for (let i = 0; i < 60; i++) { const r = i * 0.42, a = i * 2.4, u = x + Math.cos(a) * r, v = y + Math.sin(a) * r, z = ground(u, v); if (z !== null && !inside(u, v, 0.4)) return { x: u, y: v, z } } return null },
+      room: (x, y, z) => (__num(Q.room, x, y, z) === 1 ? { x: n[N.at], y: n[N.at + 1], z: n[N.at + 2] } : null),
     })
-    new Powers(this.crowd)
+    new Powers(this.crowd, {
+      // (what is knocked, burst or shoved by a spell stays where it is: only people feel it here)
+      ...NO_FIELD,
+      block: (x, y, z, dx, dy, dz) => { n[N.at] = dx; n[N.at + 1] = dy; n[N.at + 2] = dz; return num(__num(Q.block, x, y, z)) },
+    })
     return this.crowd
   }
 
-  /** gets into a car of the library or of the game's own; anything that is not a car is said to be missing */
-  private ride(id: string, at?: { x: number; y: number; yaw_deg?: number }): boolean {
-    const v = VEHICLES.get(id)
-    if (!v) return false
-    if (v.def.movement.model !== 'car') { missing(`getting about by ${v.def.name} (${v.def.movement.model})`); return false }
-    const no = ask<string | null>('ride', { id, def: v.def, at: at ? [at.x, at.y, at.yaw_deg ?? null] : null })
-    if (no) { console.warn(no); return false }
-    const was = this.id
-    this.ridden?.leave()
-    this.ridden = null
-    this.id = id
-    if (was !== id) this.modes.tell('change', { mode: id as ModeId, was: was as ModeId, x: n[N.x], y: n[N.y] })
-    return true
+  /** Rust says what the player is in now, and what they got into and out of on the way */
+  private hear(a: Changed): boolean {
+    if (a.no) console.warn(a.no)
+    this.id = a.id
+    for (const t of a.told) {
+      this.ridden?.leave()
+      this.ridden = this.state = null
+      const e = { mode: (t.mode || null) as ModeId | null, was: (t.was || null) as ModeId | null, x: t.x, y: t.y, ...(t.vehicle ? { vehicle: t.vehicle as ModeId } : {}), ...(t.traffic ? { traffic: 'driven' as const } : {}) }
+      this.modes.tell(t.kind, e)
+    }
+    return !a.no
   }
+  /** a vehicle of the game's own is sent along with whatever is asked of it */
+  private mode(op: string, id: string | null = null, at?: ModePlace): Changed {
+    const v = id ? VEHICLES.get(id) : null
+    return ask<Changed>('mode', { op, id, def: v?.def ?? null, at: at ? [at.x, at.y, at.yaw_deg ?? null] : null })
+  }
+  private ride(id: string, at?: ModePlace): boolean { return !!VEHICLES.get(id) && this.hear(this.mode('set', id, at)) && this.id === id }
 
   private host(): ProgramHost {
-    const cars = () => VEHICLES.list().filter((v) => v.def.movement.model === 'car').map((v) => v.id as ModeId)
     const modes: ModesApi = {
-      current: () => this.id as ModeId, offered: cars, set: (id, at) => (id === null ? (missing('the free camera'), false) : this.ride(id, at)),
-      offer: () => {}, lock: () => {}, keys: () => {}, enter: () => false, exit: () => { missing('getting out'); return false },
-      place: (id) => { missing(`leaving a vehicle standing (${id})`); return 0 }, remove: () => {}, on: (k, fn) => this.modes.on(k, fn),
+      current: () => (this.id || null) as ModeId | null, offered: () => ask<ModeId[]>('offered'), set: (id, at) => (id === null ? (missing('the free camera'), false) : this.ride(id, at)),
+      offer: (ids) => { ask('rules', { offer: ids }) }, lock: (on) => { ask('rules', { lock: on }) }, keys: (on) => { ask('rules', { keys: on }) },
+      enter: () => this.hear(this.mode('enter')), exit: () => this.hear(this.mode('exit')),
+      place: (id, at) => { const a = this.mode('place', id, at); this.hear(a); return a.n ?? 0 }, remove: (k) => { ask('unplace', k) }, on: (k, fn) => this.modes.on(k, fn),
     }
     return {
       actors: this.actors, places: this.places, modes, ground,
@@ -147,8 +175,8 @@ class Session {
       },
       layers: { trafficCars: (near, radius, max) => ask<TrafficCar[]>('cars', { x: near?.x ?? n[N.x], y: near?.y ?? n[N.y], radius, max }) },
       people: {
-        crowd: () => this.people(), peek: () => this.crowd, placed: () => [], place: () => [], allow: () => {}, rise: (s) => { this.rise = s }, weapon: weaponPresetDoc,
-        listen: (fn) => { this.heard.add(fn); return () => this.heard.delete(fn) }, reset: () => { this.crowd?.clear(); this.crowd?.restore() },
+        crowd: () => this.people(), peek: () => this.crowd, placed: () => [], place: () => [], allow: (on) => { this.allowed = on }, rise: (s) => { this.rise = s }, weapon: weaponPresetDoc,
+        listen: (fn) => { this.heard.add(fn); return () => this.heard.delete(fn) }, reset: () => { this.allowed = null; this.crowd?.clear(); this.crowd?.restore() },
       },
       powers: {
         pickups: () => this.lying, placed: () => [], place: () => null,
@@ -157,8 +185,79 @@ class Session {
     }
   }
 
-  /** what the vehicle's hooks make of the keys: `carHooks` in main.ts */
+  /** `fighting` in npclayer.ts: the fists mean something */
+  private get fighting(): boolean {
+    const c = this.crowd
+    if (!c) return false
+    return this.allowed ?? (c.me.f.since < 12 || c.me.f.hp < c.me.f.max || c.list.some((p) => !p.extra || p.foe === c.me.e || p.gap < 5))
+  }
+  /** `hands` in powerslayer.ts */
+  private spells(taps: number): void {
+    const c = this.crowd, p = c?.powers
+    if (!c || !p) return
+    const h = p.peek(c.me.e)
+    if (!h || !(h.spells.length || h.arms.length)) return
+    if (taps & TAP.nextSpell) { const s = p.next(c.me.e); if (s) ask('say', s.name) }
+    if (taps & TAP.nextWeapon) { const id = p.swap(c.me.e); if (h.arms.length) ask('say', id ?? 'Bare hands') }
+    const fire = (taps & TAP.fire) !== 0 && n[N.foot] > 0 && !!p.gun(c.me.e)
+    if (!(taps & TAP.cast) && !fire) return
+    const to = this.aim(p)
+    if (taps & TAP.cast && h.spells[h.picked]) p.cast(c.me.e, h.spells[h.picked].id, to.at, to.target)
+    if (fire) p.fire(c.me.e, to.at, to.target)
+  }
+  /** `aim` in powerslayer.ts: where the middle of the picture meets the world, and the foe nearest to it */
+  private aim(p: Powers): { at: { x: number; y: number; z: number }; target: number } {
+    const { me } = p.crowd, way = { x: n[N.way], y: -n[N.way + 2], z: n[N.way + 1] }, from = { x: n[N.eye], y: -n[N.eye + 2], z: n[N.eye + 1] }
+    const past = Math.max(0, (me.x - from.x) * way.x + (me.y - from.y) * way.y + (me.z + 1.2 - from.z) * way.z)
+    const s = { x: from.x + way.x * past, y: from.y + way.y * past, z: from.z + way.z * past }
+    const foe = p.aimed({ ...me, x: s.x, y: s.y, z: s.z - 0.6 }, way, 120, 0.16)
+    if (foe) return { at: { x: foe.x, y: foe.y, z: foe.z + 1.1 }, target: foe.e }
+    n[N.at] = way.x * 150; n[N.at + 1] = way.y * 150; n[N.at + 2] = way.z * 150
+    const far = Math.max(14, 150 * (num(__num(Q.block, s.x, s.y, s.z)) ?? 1))
+    return { at: { x: s.x + way.x * far, y: s.y + way.y * far, z: way.z > -0.35 ? Math.max(s.z + way.z * far, me.z + 0.6) : s.z + way.z * far }, target: 0 }
+  }
+
+  /** Before anything moves: the fists, the spells, and what the vehicle's hooks make of the keys. */
   before(dt: number): void {
+    if (n[N.told]) this.hear(this.mode('told'))
+    const taps = n[N.taps]
+    this.spells(taps)
+    if (n[N.rider]) this.body(dt, taps)
+    else this.car(dt)
+  }
+  /** on foot and in all that is no car: `ModePlayer.update`, with the step itself left to Rust */
+  private body(dt: number, taps: number): void {
+    const c = this.crowd, w = N.want
+    const s = (this.state ??= modeState({ x: 0, y: 0, z: 0 }, 0))
+    Object.assign(s, { at: { x: n[N.x], y: n[N.z], z: -n[N.y] }, vel: { x: n[N.vx], y: n[N.vy], z: n[N.vz] }, yaw: n[N.facing], pitch: n[N.pitch], roll: n[N.roll], look: { yaw: n[N.lookYaw], pitch: n[N.lookPitch] }, speed: n[N.speed], slide: n[N.slide], steer: n[N.turned], grounded: n[N.grounded] > 0, phase: n[N.phase], effort: n[N.effort], path: n[N.path], lever: n[N.lever] })
+    let want: Intent = { fwd: n[w], side: n[w + 1], strafe: n[w + 2], turn: n[w + 3], lift: n[w + 4], nose: n[w + 5], boost: n[w + 6] > 0, jump: n[w + 7] > 0, stunt: n[w + 8] > 0 }
+    if (c && n[N.foot]) {
+      want.quick = c.me.f.quick
+      if (this.fighting) {
+        // with a weapon that shoots, the same key is its trigger
+        const by = this.fists.step(c, want, { strike: !!(taps & TAP.strike) && !c.powers?.gun(c.me.e), heavy: !!(taps & TAP.heavy), guard: !!(taps & TAP.guard), dodge: !!(taps & TAP.dodge) }, s.look.yaw, s.yaw)
+        if (by.face !== null) {
+          const off = Math.atan2(Math.sin(by.face - s.yaw), Math.cos(by.face - s.yaw))
+          s.yaw += Math.max(-16 * dt, Math.min(16 * dt, off))
+          if (n[N.first]) { if (Math.abs(off) < 0.7) s.look.yaw += off * Math.min(1, 5 * dt); s.yaw = s.look.yaw }
+        }
+        if (by.vel) { s.vel.x = by.vel.x; s.vel.z = by.vel.z }
+      }
+    }
+    n[N.skip] = 0
+    if (this.ridden || hooksOf(this.id)) {
+      this.ridden ??= new Ridden(this.id, s, want, around)
+      want = this.ridden.before(s, want, dt)
+      if (this.ridden.step(dt)) n[N.skip] = 1
+    }
+    const good = (i: number, v: number) => { if (Number.isFinite(v)) n[i] = v }
+    good(N.x, s.at.x); good(N.y, -s.at.z); good(N.z, s.at.y); good(N.vx, s.vel.x); good(N.vy, s.vel.y); good(N.vz, s.vel.z)
+    good(N.facing, s.yaw); good(N.pitch, s.pitch); good(N.roll, s.roll); good(N.lookYaw, s.look.yaw); good(N.lookPitch, s.look.pitch); good(N.speed, s.speed)
+    for (const [i, v] of [want.fwd, want.side, want.strafe, want.turn, want.lift, want.nose, +want.boost, +want.jump, +!!want.stunt].entries()) good(w + i, Math.max(-1, Math.min(1, v)))
+    n[N.quick] = want.quick ?? NaN
+  }
+  /** `carHooks` in main.ts */
+  private car(dt: number): void {
     if (!n[N.car] || (!this.ridden && !hooksOf(this.id))) return
     const s = modeState({ x: n[N.x], y: n[N.z], z: -n[N.y] }, n[N.yaw] + Math.PI / 2)
     Object.assign(s, { vel: { x: n[N.vx], y: n[N.vy], z: n[N.vz] }, speed: n[N.speed], slide: n[N.slide], steer: n[N.steer] * 0.45, effort: n[N.throttle], pitch: n[N.pitch], roll: n[N.roll], grounded: n[N.grounded] > 0 })
@@ -170,14 +269,30 @@ class Session {
     n[N.hand] = c.jump ? 1 : 0
   }
 
+  /** what might run somebody over: the player's car or bike, and the traffic near anybody */
+  private passing(own: Mover, rolls: boolean): Mover[] {
+    const out = rolls ? [own] : []
+    if (this.crowd!.list.length) for (const v of ask<TrafficCar[]>('cars', { x: n[N.eye], y: -n[N.eye + 2], radius: 90, max: 30 })) {
+      const a = ((90 - v.heading_deg) * Math.PI) / 180
+      if (v.speed > 2.5) out.push({ x: v.x, y: v.y, z: v.z, vx: Math.cos(a) * v.speed, vy: Math.sin(a) * v.speed, r: 2.2, mine: false })
+    }
+    return out
+  }
+  /** health, breath and the spell in hand, while there are any */
+  private vitals(): string[] {
+    const c = this.crowd, h = c?.powers?.peek(c.me.e)
+    return c ? [...(this.fighting ? [`Health ${Math.round(c.me.f.hp)}`] : []), ...(h?.spells.length ? [`Breath ${Math.round(h.breath)}`, h.spells[h.picked]?.name ?? ''] : [])] : []
+  }
+
   /** time passes for everybody, and then the program has its frame */
   frame(dt: number): void {
     const c = this.crowd, r = this.run, at = { x: n[N.x], y: n[N.y], z: n[N.z] }
-    if (n[N.car]) this.ridden?.after(dt)
+    this.ridden?.after(dt)
     if (c?.powers) {
-      const { me } = c
-      Object.assign(me, at, { vx: n[N.vx], vy: -n[N.vz], yaw: -n[N.yaw], afoot: !n[N.car] })
-      c.step(dt, n[N.car] ? [{ ...at, vx: me.vx, vy: me.vy, r: 1.3, mine: true }] : [])
+      const { me } = c, foot = n[N.foot] > 0, riding = n[N.rider] > 0
+      Object.assign(me, at, { vx: n[N.vx], vy: -n[N.vz], yaw: riding ? Math.PI / 2 - n[N.facing] : -n[N.yaw], afoot: foot })
+      c.eye = { x: n[N.eye], y: -n[N.eye + 2] }
+      c.step(dt, this.passing({ ...at, vx: me.vx, vy: me.vy, r: riding ? n[N.girth] : 2.2, mine: true }, !foot && (!riding || n[N.grounded] > 0)))
       this.outFor = me.f.act === 'out' ? this.outFor + dt : 0
       if (this.rise !== null && this.outFor > this.rise) c.revive(me.e)
       for (const e of c.drain()) for (const fn of this.heard) fn(e)
@@ -188,18 +303,20 @@ class Session {
         for (const fn of this.took) fn({ id: p.id, name: p.name, gives: p.gives, item: p.item, x: p.x, y: p.y, z: p.z })
       }
     }
+    n[N.hands] = c && (this.fighting || c.powers?.gun(c.me.e)) ? 1 : 0
+    n[N.fight] = c && this.allowed !== false && inFight(c.list.map((p) => ({ gap: p.gap, foe: p.foe === c.me.e || p.grudge === c.me.e, out: p.f.act === 'out' })), c.me.f.since) ? 1 : 0
     this.was = at
     r.tick(dt)
-    // things and people as blocks: middle, half sizes, turn, colour
+    // things and people as blocks: middle, half sizes, turn, colour, and what it is (`Kind`)
     const marks: number[][] = []
     for (const p of this.lying.list) if (!p.backAt) {
       const ink = [(p.colour >> 16) & 255, (p.colour >> 8) & 255, p.colour & 255]
-      marks.push([p.x, p.y, p.z + 0.9, 0.35, 0.35, 0.35, r.facts().time * 2, ...ink])
-      if (p.beam) marks.push([p.x, p.y, p.z + 30, 0.12, 0.12, 28, 0, ...ink])
+      marks.push([p.x, p.y, p.z + 0.9, 0.35, 0.35, 0.35, r.facts().time * 2, ...ink, 1])
+      if (p.beam) marks.push([p.x, p.y, p.z + 30, 0.12, 0.12, 28, 0, ...ink, 0])
     }
-    for (const s of c?.list ?? []) if (s.f.act !== 'out') { const foe = s.team === 'hush' || s.foe === c!.me.e; marks.push([s.x, s.y, s.z + 0.75, 0.16, 0.24, 0.75, s.yaw, ...(foe ? [92, 70, 120] : [205, 150, 60])], [s.x, s.y, s.z + 1.62, 0.12, 0.11, 0.13, s.yaw, 205, 160, 130]) }
+    for (const s of c?.list ?? []) if (s.f.act !== 'out') { const foe = s.team === 'hush' || s.foe === c!.me.e; marks.push([s.x, s.y, s.z + 0.75, 0.16, 0.24, 0.75, s.yaw, ...(foe ? [92, 70, 120, 3] : [205, 150, 60, 2])], [s.x, s.y, s.z + 1.62, 0.12, 0.11, 0.13, s.yaw, 205, 160, 130, 0]) }
     const gauges = this.ridden?.gauges().map((g) => `${g.label} ${g.value}`) ?? []
-    const board = [r.goalText, [r.score ? `${r.currency ?? ''}${Math.round(r.score)}` : '', ...gauges].filter(Boolean).join(' | ')]
+    const board = [r.goalText, [r.score ? `${r.currency ?? ''}${Math.round(r.score)}` : '', ...this.vitals(), ...gauges].filter(Boolean).join(' | ')]
     ask('marks', marks)
     if (board.join('\n') !== this.shown) { this.shown = board.join('\n'); ask('board', board) }
   }

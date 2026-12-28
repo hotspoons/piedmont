@@ -58,6 +58,22 @@ impl Roads {
         let (Some(a), Some(b)) = (site.ground(x + dx, z + dz), site.ground(x - dx, z - dz)) else { return Seat::default() };
         Seat { at: [x, (a + b) / 2.0, z], yaw, pitch: ((a - b) / (2.0 * half)).atan(), model, seen: !c.out }
     }
+    /// the nearest car whose side is within `reach` of somebody and that goes no faster than `most`
+    pub fn within(&self, site: &Site, at: [f64; 3], reach: f64, most: f64) -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f64)> = None;
+        for (i, c) in self.t.d.cars.iter().enumerate() {
+            if c.out || c.v.abs() > most || (c.x - at[0]).abs() > 9.0 || (-c.y - at[2]).abs() > 9.0 { continue }
+            let s = self.seat(i, site);
+            let m = self.models.get(s.model).copied().unwrap_or([2.2, 0.7, 0.9]);
+            let (dx, dz, sn, cs) = (at[0] - s.at[0], at[2] - s.at[2], s.yaw.sin(), s.yaw.cos());
+            let y = at[1] + 0.5 - s.at[1];
+            let d = crate::car::hypot3(((dx * cs + dz * sn).abs() - m[0]).max(0.0), ((-dx * sn + dz * cs).abs() - m[2]).max(0.0), (y - m[1] * 2.0).max(-y).max(0.0));
+            if s.seen && d <= reach && best.is_none_or(|b| d < b.1) { best = Some((i, d)) }
+        }
+        best
+    }
+    /// out of the traffic: somebody has it now
+    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; if let Some(b) = self.bodies.remove(&i) { p.remove(b) } }
     /// the cars near the player as things that can be hit: they push, and nothing pushes them
     pub fn solid(&mut self, p: &mut Physics, site: &Site, x: f64, z: f64) {
         for i in 0..self.len() {

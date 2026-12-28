@@ -79,8 +79,23 @@ impl Physics {
     pub fn remove(&mut self, body: RigidBodyHandle) { self.bodies.remove(body, &mut self.islands, &mut self.colliders, &mut self.impulse_joints, &mut self.multibody_joints, &mut self.soft, true); }
     pub fn fixed(&mut self, at: [f64; 3], collider: ColliderBuilder) -> RigidBodyHandle {
         let b = self.bodies.insert(RigidBodyBuilder::fixed().translation(Vector::new(at[0] as f32, at[1] as f32, at[2] as f32)));
-        self.colliders.insert_with_parent(collider, b, &mut self.bodies);
+        let c = self.colliders.insert_with_parent(collider, b, &mut self.bodies);
+        self.show(c);
         b
+    }
+    /// a body that is moved by hand and pushes what is in its way
+    pub fn carried(&mut self, at: Vector, turn: Rotation, collider: ColliderBuilder) -> (RigidBodyHandle, ColliderHandle) {
+        let b = self.bodies.insert(RigidBodyBuilder::kinematic_position_based().pose(Pose::from_parts(at, turn)));
+        let c = self.colliders.insert_with_parent(collider.active_collision_types(ActiveCollisionTypes::all()), b, &mut self.bodies);
+        self.show(c);
+        (b, c)
+    }
+    /// Whoever asks what is in the way sees it where its body is now, and not only after the next step.
+    pub fn show(&mut self, c: ColliderHandle) {
+        let Some(k) = self.colliders.get_mut(c) else { return };
+        if let Some(b) = k.parent().and_then(|b| self.bodies.get(b)) { let p = *b.position(); k.set_position(p) }
+        let a = k.compute_aabb();
+        self.broad.set_aabb(&self.params, c, a);
     }
     /// how far down (or along any way) the first solid thing is; `skip` is whoever asks
     pub fn ray(&self, from: [f64; 3], dir: [f64; 3], far: f64, groups: InteractionGroups, skip: Option<RigidBodyHandle>) -> Option<(f64, [f64; 3], ColliderHandle)> {

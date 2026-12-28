@@ -5,7 +5,7 @@ use std::path::PathBuf;
 pub const HELP: &str = "\
 piedmont [map] [options]
   map                 a baked map's directory, such as data/sites/crofton-md; none: an empty world
-  --vehicle <id>      a car of the library, or a vehicle file (drive)
+  --vehicle <id>      a vehicle of the library or walk-third, or a vehicle file (drive)
   --handling <id>     stunts, street ... over the vehicle's own
   --at <east,north>   where to begin: the nearest road to it, metres (0,0)
   --traffic <n>       cars on the roads (160)
@@ -16,22 +16,24 @@ piedmont [map] [options]
   --engine v8|quickjs which engine runs it (v8)
   --size <w>x<h>      1280x720
   --backend <name>    vulkan, metal or dx12
-  --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1
+  --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1 (small letters: g for G)
   --auto <m/s>        nobody at the keys: it keeps to its lane, that fast
   --seconds <n>       stop after that many
 without a window:
   --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
   --headless          the same, and draw nothing
-keys: W A S D or the arrows, left shift for the handbrake, R back on the road, C camera, Escape pause, mouse to look round
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, Escape pause,
+mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
     pub start: Start, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
     pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool,
 }
+const LETTERS: [&str; 26] = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ"];
 fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
     plan.split(',').map(|p| {
         let (k, s) = p.split_once(':').ok_or_else(|| format!("--keys: \"{p}\" is not keys:seconds"))?;
-        let codes = k.chars().filter(|c| *c != '-').map(|c| Ok(match c { 'W' => "KeyW", 'A' => "KeyA", 'S' => "KeyS", 'D' => "KeyD", 'R' => "KeyR", 'H' => "ShiftLeft", 'J' => "Space", _ => return Err(format!("--keys knows W A S D R, H for the handbrake and J for the space bar, not {c}")) })).collect::<Result<_, _>>()?;
+        let codes = k.chars().filter(|c| *c != '-').map(|c| Ok(match c { 'W' => "KeyW", 'A' => "KeyA", 'S' => "KeyS", 'D' => "KeyD", 'R' => "KeyR", 'H' => "ShiftLeft", 'J' => "Space", 'a'..='z' => LETTERS[c as usize - 'a' as usize], _ => return Err(format!("--keys knows W A S D R, H for the left shift, J for the space bar and a small letter for its own key, not {c}")) })).collect::<Result<_, _>>()?;
         Ok((codes, s.parse().map_err(|_| format!("--keys: {s} is not a number of seconds"))?))
     }).collect()
 }
@@ -91,7 +93,7 @@ pub fn press(o: &Options, w: &mut World, t: f64) {
     let i = &mut w.input;
     if o.keys.is_empty() { return }
     let now = o.held(t).unwrap_or(&[]);
-    for k in ["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "ShiftLeft", "Space"] { if now.contains(&k) { i.press(k) } else { i.release(k) } }
+    for k in LETTERS.iter().chain(&["ShiftLeft", "Space"]) { if now.contains(k) { i.press(k) } else { i.release(k) } }
 }
 /// a driver who looks a little way ahead and steers for the lane there
 fn lane(w: &World, fast: f64) -> Controls {

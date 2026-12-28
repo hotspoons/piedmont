@@ -31,6 +31,10 @@ impl Library {
         }
         Ok(())
     }
+    /// does it move by the car model
+    pub fn is_car(&self, id: &str) -> bool { self.resolve(id).is_ok_and(|d| d["movement"]["model"] == "car") }
+    /// what Tab goes round
+    pub fn tabs(&self) -> Vec<String> { self.ids().filter(|i| self.resolve(i).is_ok_and(|d| d["tab"] != false && d["abstract"] != true)).map(String::from).collect() }
     pub fn ids(&self) -> impl Iterator<Item = &str> { self.raw.keys().map(String::as_str) }
 
     /// what the schema says of a movement model

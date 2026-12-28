@@ -125,6 +125,11 @@ impl Car {
         // nobody has asked the wheels
         self.state.grounded = 0;
     }
+    /// out of anybody's hands: solid, and going nowhere
+    pub fn park(&self, p: &mut Physics, on: bool) {
+        p.bodies[self.body].set_body_type(if on { RigidBodyType::Fixed } else { RigidBodyType::Dynamic }, !on);
+        p.show(self.collider);
+    }
     pub fn free(self, p: &mut Physics) { p.remove(self.body) }
     /// where a wheel is in the car's own frame, and whether it stands on something
     pub fn wheel(&self, i: usize) -> (V, bool) {

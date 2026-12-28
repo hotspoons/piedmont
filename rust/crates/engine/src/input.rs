@@ -1,6 +1,7 @@
-//! Keys and a pad, and what they ask of a car: `game/move/gameinput.ts` and the shared engine's `GamepadSource`. Names
-//! are the browser's: `KeyW`, `ArrowUp`, a pad's buttons `b0` to `b16` and its axes `a0-` `a0+`, in the standard layout.
-use crate::car::Controls;
+//! Keys and a pad, and what they ask of whatever the player is in: `game/move/gameinput.ts`, `move/doorbutton.ts`, the
+//! tables of `session/gamesettings.ts` and the shared engine's `GamepadSource`. Names are the browser's: `KeyW`,
+//! `ArrowUp`, a pad's buttons `b0` to `b16` and its axes `a0-` `a0+`, in the standard layout; `Mouse0` to `Mouse2` too.
+use crate::{car::Controls, modes::Intent};
 use std::collections::{BTreeMap, HashSet};
 
 /// a pad as the standard layout has it; whoever reads the device puts it in this order
@@ -13,20 +14,56 @@ pub struct Input {
     pub keys: BTreeMap<String, Vec<String>>, pub pads: BTreeMap<String, Vec<String>>,
     /// the mouse's drag since the last picture, pixels
     pub drag: [f64; 2],
+    /// how the player gets about: `car`, `foot`, `ground`, `boat`, `rotor`, `wing` or `flap`. Its own controls come before
+    /// anything else on the same key: R is up in a helicopter and the way back to the road in a car
+    pub scheme: String,
+    /// on its own feet, whatever else it can do
+    pub afoot: bool,
+    /// there is somebody to hit; somebody is at arm's length; there is something to get into. The pad's Y goes by these
+    pub hands: bool, pub fight: bool, pub door: bool,
+    /// running goes on until the stick has rested (a click of it switches it)
+    pub running: bool, rested: f64,
+    held: Option<Held>, claimed: Option<String>, answer: Option<&'static str>,
 }
-const KEYS: &[(&str, &[&str])] = &[
+/// a button that is one thing pressed and another held
+struct Held { code: String, t: f64, spent: bool }
+/// s the pad's Y is held before it is the reset and not the door
+const HOLD: f64 = 0.7;
+/// s the stick is at rest before running is over
+const REST: f64 = 0.2;
+type Table = &'static [(&'static str, &'static [&'static str])];
+const KEYS: Table = &[
     ("throttle", &["KeyW", "ArrowUp"]), ("brake", &["KeyS", "ArrowDown"]), ("steerLeft", &["KeyA", "ArrowLeft"]), ("steerRight", &["KeyD", "ArrowRight"]), ("handbrake", &["ShiftLeft"]),
-    ("recover", &["KeyR"]), ("enter", &["KeyG"]), ("camera", &["KeyC"]), ("fire", &["ControlLeft"]), ("jump", &["Space"]), ("sprint", &["ShiftLeft"]),
-    ("turnLeft", &["KeyQ"]), ("turnRight", &["KeyE"]), ("rise", &["KeyR"]), ("sink", &["KeyF"]), ("noseUp", &["ArrowDown"]), ("noseDown", &["ArrowUp"]), ("rollLeft", &["ArrowLeft"]), ("rollRight", &["ArrowRight"]), ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("stunt", &["KeyX"]),
-    ("pause", &["Escape"]),
+    ("drive", &["Tab"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
+    ("turnLeft", &["KeyQ"]), ("turnRight", &["KeyE"]), ("rise", &["KeyR"]), ("sink", &["KeyF"]), ("noseUp", &["ArrowDown"]), ("noseDown", &["ArrowUp"]), ("rollLeft", &["ArrowLeft"]), ("rollRight", &["ArrowRight"]),
+    ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("stunt", &["KeyX"]), ("airFire", &["ControlLeft"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]),
+    ("cast", &["KeyT"]), ("nextSpell", &["KeyZ"]), ("nextWeapon", &["KeyY"]), ("pause", &["Escape"]),
 ];
-const PADS: &[(&str, &[&str])] = &[
-    ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("recover", &["b3"]), ("enter", &["b3"]), ("camera", &["b8"]), ("fire", &["b5"]), ("jump", &["b0"]), ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("stunt", &["b10"]), ("pause", &["b9"]),
+const PADS: Table = &[
+    ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("recover", &["b3"]), ("camera", &["b8"]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
+    ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("stunt", &["b10"]), ("airFire", &["b2"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]),
 ];
+const FIGHT: &[&str] = &["strike", "heavy", "guard", "dodge"];
+const AIR: &[&str] = &["sprint", "jump", "rise", "sink", "noseUp", "noseDown", "rollLeft", "rollRight", "yawLeft", "yawRight", "airFire", "stunt"];
+/// the controls that mean something only out of the car, and only to the schemes that have them
+fn special(a: &str) -> bool { AIR.contains(&a) || FIGHT.contains(&a) || matches!(a, "run" | "turnLeft" | "turnRight") }
+/// `SCHEME_ACTIONS`
+fn own(scheme: &str, a: &str) -> bool {
+    match scheme {
+        "foot" => FIGHT.contains(&a) || matches!(a, "sprint" | "run" | "jump" | "turnLeft" | "turnRight"),
+        "ground" | "boat" => matches!(a, "sprint" | "jump"),
+        "wing" => AIR.contains(&a),
+        "rotor" | "flap" => AIR.contains(&a) && a != "stunt",
+        _ => false,
+    }
+}
 impl Default for Input {
     fn default() -> Self {
-        let table = |t: &[(&str, &[&str])]| t.iter().map(|(a, c)| (a.to_string(), c.iter().map(|c| c.to_string()).collect())).collect();
-        Input { down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2] }
+        let table = |t: Table| t.iter().map(|(a, c)| (a.to_string(), c.iter().map(|c| c.to_string()).collect())).collect();
+        Input {
+            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false,
+            running: false, rested: 0.0, held: None, claimed: None, answer: None,
+        }
     }
 }
 /// a stick's deadzone and curve
@@ -37,15 +74,48 @@ pub fn shape(v: f64) -> f64 {
     let t = ((a - DEAD) / (1.0 - DEAD)).min(1.0);
     v.signum() * t * t
 }
+fn one(v: f64) -> f64 { v.clamp(-1.0, 1.0) }
 impl Input {
     pub fn press(&mut self, code: &str) { if self.down.insert(code.into()) { self.edges.insert(code.into()); } }
     pub fn release(&mut self, code: &str) { self.down.remove(code); }
     /// the window is no longer looked at: nothing is held
     pub fn let_go(&mut self) { self.down.clear() }
     /// Once a picture, before its steps: what was pressed since the last one, however short, is pressed in this one.
-    pub fn begin(&mut self) { self.now = std::mem::take(&mut self.edges) }
+    pub fn begin(&mut self, dt: f64) {
+        self.now = std::mem::take(&mut self.edges);
+        self.run(dt);
+        self.door(dt);
+    }
     /// Once a picture, after everything has read it.
     pub fn end(&mut self) { self.was = self.pad; self.drag = [0.0; 2]; self.now.clear() }
+    fn run(&mut self, dt: f64) {
+        if self.tapped("run") { self.running = !self.running; self.rested = 0.0 }
+        let going = ["throttle", "brake", "steerLeft", "steerRight"].iter().any(|a| self.key(a)) || self.stick("steerLeft") > 0.1 || self.stick("steerRight") > 0.1 || Self::button(&self.pad, "a1-").max(Self::button(&self.pad, "a1+")) > 0.1;
+        self.rested = if going { 0.0 } else { self.rested + dt };
+        if self.rested > REST || !self.afoot { self.running = false }
+    }
+    /// The pad's Y: pressed it is the door, held it is the reset, and in a fight on foot it is the blow.
+    fn door(&mut self, dt: f64) {
+        self.answer = None;
+        if self.claimed.as_ref().is_some_and(|c| self.held.is_none() && !self.is_down(c)) { self.claimed = None }
+        let codes: Vec<String> = Self::codes(&self.pads, "enter").chain(Self::codes(&self.pads, "recover")).cloned().collect();
+        for c in codes {
+            if self.held.is_some() || self.claimed.is_some() || !self.went_down(&c) { continue }
+            let has = |a: &str| Self::codes(&self.pads, a).any(|k| *k == c);
+            let blow = self.scheme == "foot" && has("heavy") && (self.fight || (!self.door && self.hands));
+            match (has("enter"), has("recover")) {
+                (true, _) if blow => {}
+                (true, true) => { self.claimed = Some(c.clone()); self.held = Some(Held { code: c, t: 0.0, spent: false }) }
+                (true, false) => self.answer = Some("enter"),
+                _ => self.answer = Some("recover"),
+            }
+        }
+        let Some(mut h) = self.held.take() else { return };
+        if !self.is_down(&h.code) { if !h.spent { self.answer = Some("enter") } return }
+        h.t += dt;
+        if !h.spent && h.t >= HOLD { h.spent = true; self.answer = Some("recover") }
+        self.held = Some(h);
+    }
     fn button(p: &Pad, code: &str) -> f64 {
         if !p.connected { return 0.0 }
         let axis = |c: &str| c[..c.len() - 1].parse::<usize>().ok().and_then(|i| p.axes.get(i)).map_or(0.0, |v| if c.ends_with('+') { shape(*v).max(0.0) } else { (-shape(*v)).max(0.0) });
@@ -54,17 +124,75 @@ impl Input {
     fn is_pad(code: &str) -> bool { matches!(code.as_bytes(), [b'a' | b'b', d, ..] if d.is_ascii_digit()) }
     pub fn is_down(&self, code: &str) -> bool { if Self::is_pad(code) { Self::button(&self.pad, code) > 0.5 } else { self.down.contains(code) } }
     pub fn went_down(&self, code: &str) -> bool { if Self::is_pad(code) { Self::button(&self.pad, code) > 0.5 && Self::button(&self.was, code) <= 0.5 } else { self.now.contains(code) } }
-    fn codes<'a>(t: &'a BTreeMap<String, Vec<String>>, action: &str) -> impl Iterator<Item = &'a String> { t.get(action).into_iter().flatten() }
-    fn key(&self, action: &str) -> bool { Self::codes(&self.keys, action).any(|c| self.down.contains(c)) }
-    pub fn value(&self, action: &str) -> f64 { Self::codes(&self.pads, action).map(|c| Self::button(&self.pad, c)).fold(if self.key(action) { 1.0 } else { 0.0 }, f64::max) }
-    pub fn held(&self, action: &str) -> bool { self.value(action) > 0.5 }
-    pub fn tapped(&self, action: &str) -> bool { Self::codes(&self.keys, action).chain(Self::codes(&self.pads, action)).any(|c| self.went_down(c)) }
-    pub fn drive(&self) -> Controls {
-        let side = |a: &str| { let k = if self.key(a) { 1.0 } else { 0.0 }; k + Self::codes(&self.pads, a).map(|c| Self::button(&self.pad, c)).fold(0.0, f64::max) };
-        Controls { throttle: self.value("throttle"), brake: self.value("brake"), steer: (side("steerRight") - side("steerLeft")).clamp(-1.0, 1.0), handbrake: self.held("handbrake"), pitch: None }
+    fn codes<'a>(t: &'a BTreeMap<String, Vec<String>>, action: &str) -> impl Iterator<Item = &'a String> + use<'a> { t.get(action).into_iter().flatten() }
+    /// Is this control's to hear: not one of another scheme's, and not a code that the scheme has for something of its own.
+    fn hears(&self, t: &BTreeMap<String, Vec<String>>, action: &str, code: &str) -> bool {
+        if self.claimed.as_deref() == Some(code) { return false }
+        if own(&self.scheme, action) || (action == "run" && self.afoot) { return self.hands || !FIGHT.contains(&action) }
+        !special(action) && !t.iter().any(|(a, c)| c.iter().any(|c| c == code) && own(&self.scheme, a) && (self.hands || !FIGHT.contains(&a.as_str())))
     }
-    /// the right stick
-    pub fn look(&self) -> [f64; 2] { if self.pad.connected { [shape(self.pad.axes[2]), shape(self.pad.axes[3])] } else { [0.0; 2] } }
+    fn key(&self, action: &str) -> bool { Self::codes(&self.keys, action).any(|c| self.down.contains(c)) }
+    /// the pad's share, whoever else has the button
+    fn stick(&self, action: &str) -> f64 { Self::codes(&self.pads, action).filter(|c| self.claimed.as_ref() != Some(c)).map(|c| Self::button(&self.pad, c)).fold(0.0, f64::max) }
+    pub fn value(&self, action: &str) -> f64 {
+        let key = Self::codes(&self.keys, action).any(|c| self.down.contains(c) && self.hears(&self.keys, action, c));
+        Self::codes(&self.pads, action).filter(|c| self.hears(&self.pads, action, c)).map(|c| Self::button(&self.pad, c)).fold(if key { 1.0 } else { 0.0 }, f64::max)
+    }
+    pub fn held(&self, action: &str) -> bool { self.value(action) > 0.5 }
+    pub fn tapped(&self, action: &str) -> bool {
+        // (these two share a button, and `door` has the answer)
+        if matches!(action, "enter" | "recover") { return self.answer == Some(action) || Self::codes(&self.keys, action).any(|c| self.went_down(c) && self.hears(&self.keys, action, c)) }
+        Self::codes(&self.keys, action).any(|c| self.went_down(c) && self.hears(&self.keys, action, c)) || Self::codes(&self.pads, action).any(|c| self.went_down(c) && self.hears(&self.pads, action, c))
+    }
+    /// the pedals and the wheel of a car
+    pub fn drive(&self) -> Controls {
+        let side = |a: &str| if self.key(a) { 1.0 } else { 0.0 } + self.stick(a);
+        let most = |a: &str| self.stick(a).max(if self.key(a) { 1.0 } else { 0.0 });
+        Controls { throttle: most("throttle"), brake: most("brake"), steer: one(side("steerRight") - side("steerLeft")), handbrake: most("handbrake") > 0.5, pitch: None }
+    }
+    /// What the player asks of anything else: the same keys as the car's where they mean the same, and the scheme's own
+    /// first where one key is two things.
+    pub fn intent(&self) -> Intent {
+        let scheme = self.scheme.as_str();
+        if scheme == "car" { return Intent::default() }
+        let taken = |code: &str| self.keys.iter().any(|(a, c)| own(scheme, a) && c.iter().any(|c| c == code));
+        let key = |a: &str| if Self::codes(&self.keys, a).any(|c| (own(scheme, a) || !taken(c)) && self.down.contains(c)) { 1.0 } else { 0.0 };
+        let axis = |more: &str, less: &str| one(key(more) - key(less) + self.stick(more) - self.stick(less));
+        let on = |a: &str| own(scheme, a) && (key(a) > 0.0 || self.stick(a) > 0.5);
+        let stick = Self::button(&self.pad, "a1-") - Self::button(&self.pad, "a1+");
+        let (keys, pedals, floored) = (key("throttle") - key("brake"), self.stick("throttle") - self.stick("brake"), self.stick("throttle") > 0.92);
+        let mut o = Intent { side: axis("steerRight", "steerLeft"), boost: on("sprint"), jump: on("jump"), ..Default::default() };
+        match scheme {
+            "foot" => { o.turn = axis("turnRight", "turnLeft"); o.fwd = one(keys + stick) }
+            // the trigger to the floor is all it has
+            "ground" | "boat" => { o.fwd = one(keys + pedals); o.boost |= floored }
+            _ => {
+                o.turn = axis("yawRight", "yawLeft");
+                o.stunt = on("stunt");
+                let nose = axis("noseUp", "noseDown");
+                o.strafe = axis("rollRight", "rollLeft");
+                o.lift = axis("rise", "sink");
+                if scheme == "rotor" {
+                    // the pad's stick is the cyclic, both ways; the shoulder buttons are the pedals, and A is for haste
+                    o.boost = on("sprint") || self.stick("jump") > 0.5;
+                    o.jump = key("jump") > 0.0;
+                    o.fwd = one(keys + stick - nose);
+                    o.side = one(key("steerRight") - key("steerLeft"));
+                    o.strafe = one(o.strafe + self.stick("steerRight") - self.stick("steerLeft"));
+                    o.lift = one(o.lift + pedals);
+                } else {
+                    o.boost = on("sprint") || (!self.afoot && floored);
+                    // standing, the stick walks it; flying, forward is down
+                    o.fwd = one(keys + pedals + if self.afoot { stick } else { 0.0 });
+                    o.nose = one(nose - stick);
+                }
+            }
+        }
+        if self.afoot && self.running { o.boost = true }
+        o
+    }
+    /// the right stick: to the right, and up
+    pub fn look(&self) -> [f64; 2] { if self.pad.connected { [shape(self.pad.axes[2]), -shape(self.pad.axes[3])] } else { [0.0; 2] } }
 }
 
 #[cfg(test)]
@@ -75,10 +203,10 @@ mod tests {
         let mut i = Input::default();
         i.press("KeyR");
         i.release("KeyR");
-        i.begin();
+        i.begin(1.0 / 60.0);
         assert!(i.tapped("recover") && !i.held("recover"));
         i.end();
-        i.begin();
+        i.begin(1.0 / 60.0);
         assert!(!i.tapped("recover"));
     }
     #[test]
@@ -98,5 +226,68 @@ mod tests {
         assert!(!i.went_down("b0") && i.is_down("b0"));
         i.pad.axes[0] = 0.1;
         assert_eq!(i.drive().steer, 0.0);
+    }
+    /// a made-up pad, held so for so many pictures; what each picture answered
+    fn hold(i: &mut Input, pictures: usize, set: &[(usize, f64)], mut each: impl FnMut(&Input)) {
+        i.pad = Pad { connected: true, axes: i.pad.axes, ..Default::default() };
+        for (b, v) in set { i.pad.buttons[*b] = *v }
+        for _ in 0..pictures { i.begin(1.0 / 60.0); each(i); i.end() }
+    }
+    #[test]
+    fn a_pads_y_is_the_door_pressed_and_the_reset_held() {
+        let mut i = Input::default();
+        let mut said = vec![];
+        let mut hear = |i: &Input| for a in ["enter", "recover", "heavy"] { if i.tapped(a) { said.push(a) } };
+        hold(&mut i, 10, &[(3, 1.0)], &mut hear);
+        hold(&mut i, 2, &[], &mut hear);
+        hold(&mut i, 80, &[(3, 1.0)], &mut hear);
+        hold(&mut i, 2, &[], &mut hear);
+        // on foot in a fight it is the heavy blow, and beside a horse with nobody near it is the door
+        (i.scheme, i.afoot, i.hands, i.fight, i.door) = ("foot".into(), true, true, true, true);
+        hold(&mut i, 10, &[(3, 1.0)], &mut hear);
+        hold(&mut i, 2, &[], &mut hear);
+        i.fight = false;
+        hold(&mut i, 10, &[(3, 1.0)], &mut hear);
+        hold(&mut i, 2, &[], &mut hear);
+        assert_eq!(said, ["enter", "recover", "heavy", "enter"]);
+    }
+    #[test]
+    fn a_pad_in_everything_that_is_no_car() {
+        let mut i = Input::default();
+        i.pad.axes = [1.0, -1.0, 0.0, 0.0];
+        i.scheme = "foot".into();
+        i.afoot = true;
+        hold(&mut i, 1, &[(0, 1.0)], |i| assert_eq!(i.intent(), Intent { fwd: 1.0, side: 1.0, jump: true, ..Default::default() }));
+        // a click of the stick switches running on, and it goes on
+        hold(&mut i, 1, &[(10, 1.0)], |_| ());
+        hold(&mut i, 5, &[], |i| assert!(i.intent().boost));
+        i.pad.axes = [0.0; 4];
+        hold(&mut i, 20, &[], |_| ());
+        assert!(!i.running);
+        (i.scheme, i.afoot) = ("rotor".into(), false);
+        i.pad.axes = [-1.0, -1.0, 0.0, 0.0];
+        hold(&mut i, 1, &[(7, 1.0), (5, 1.0)], |i| assert_eq!(i.intent(), Intent { fwd: 1.0, side: 0.0, strafe: -1.0, lift: 1.0, turn: 1.0, ..Default::default() }));
+        i.scheme = "wing".into();
+        i.pad.axes = [1.0, -1.0, 0.0, 0.0];
+        hold(&mut i, 1, &[(7, 1.0), (4, 1.0), (10, 1.0)], |i| assert_eq!(i.intent(), Intent { fwd: 1.0, side: 1.0, nose: -1.0, turn: -1.0, boost: true, stunt: true, ..Default::default() }));
+        i.scheme = "ground".into();
+        i.pad.axes = [0.0; 4];
+        hold(&mut i, 1, &[(6, 0.5), (0, 1.0)], |i| assert_eq!(i.intent(), Intent { fwd: -0.5, jump: true, ..Default::default() }));
+    }
+    #[test]
+    fn one_key_is_two_things() {
+        let mut i = Input::default();
+        i.press("KeyR");
+        i.begin(0.01);
+        assert!(i.tapped("recover") && !i.held("rise"));
+        i.scheme = "rotor".into();
+        assert!(!i.tapped("recover") && i.intent().lift == 1.0);
+        i.end();
+        // the arrows are a pilot's stick and a driver's pedals
+        i.let_go();
+        i.press("ArrowUp");
+        assert_eq!((i.intent().fwd, i.drive().throttle), (1.0, 1.0));
+        i.scheme = "wing".into();
+        assert_eq!((i.intent().fwd, i.intent().nose), (0.0, -1.0));
     }
 }

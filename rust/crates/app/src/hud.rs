@@ -52,18 +52,19 @@ pub fn page(w: &World, news: &[String], size: [u32; 2]) -> Vec<Rect> {
     if let Some((to, what)) = &b.waypoint {
         // which way to turn: 0 is straight on
         let (dx, dz) = (to[0] - at[0], to[1] - at[2]);
-        let (_, q) = w.car_pose();
-        let f = piedmont_engine::car::turn(q, [1.0, 0.0, 0.0]);
-        let by = (f[0] * dz - f[2] * dx).atan2(f[0] * dx + f[2] * dz);
+        let (f, _) = w.heading();
+        let by = (f[0] * dz - f[1] * dx).atan2(f[0] * dx + f[1] * dz);
         let way = if by.abs() < 0.35 { "ahead" } else if by.abs() > 2.6 { "behind" } else if by > 0.0 { "right" } else { "left" };
         p.line(left, y, &format!("{what}: {:.0} m, {way}", dx.hypot(dz)), sand);
     }
     if let Some(e) = &b.end { let x = (p.size[0] - p.wide(e)) / 2.0; p.line(x, p.size[1] * 0.4, e, sand) }
     let mut foot = p.size[1] - 22.0 * dot;
-    if let (Some(c), Some(d)) = (&w.car, &w.car_def) {
-        p.line(left, foot, &format!("{:>3.0} mph  {}{}", c.state.speed.abs() * 2.236_936, d.name, if w.paused { "  paused" } else { "" }), white);
+    if !w.name().is_empty() {
+        let up = w.rider.as_ref().filter(|r| !r.state.grounded).and_then(|r| Some(r.state.at[1] - w.ground(r.state.at[0], r.state.at[2])?)).map_or(String::new(), |h| format!("  {h:.0} m up"));
+        p.line(left, foot, &format!("{:>3.0} mph  {}{up}{}", w.heading().1 * 2.236_936, w.name(), if w.paused { "  paused" } else { "" }), white);
         foot -= step * 1.3;
     }
+    if let Some(t) = &b.prompt { let t = format!("G  {t}"); let x = (p.size[0] - p.wide(&t)) / 2.0; p.line(x, p.size[1] * 0.7, &t, sand) }
     for l in news.iter().rev().take(4).flat_map(|n| { let mut v = wrap(n, most); v.reverse(); v }) { p.line(left, foot, &l, white); foot -= step }
     p.out
 }
