@@ -37,6 +37,8 @@ import numpy as np
 ROOM_M = {"road": 4.9, "rail": 6.2, "path": 3.0}
 #: less than this apart and two lines are at one height
 SAME_M = 1.5
+#: a track that crosses a street at less than this (the sine of the angle) runs along it
+ALONG_SIN = 0.5
 #: solved for this much more than wanted, so that rounding, and a point of the line a few metres off, do not eat it
 SPARE_M = 0.15
 #: a road this far off the bare earth is not on it
@@ -92,6 +94,14 @@ class Line:
         out = np.zeros(len(self.cum), bool)
         for a, b, t in self.spans:
             if t.get(of):
+                out |= (self.cum >= a - 0.5) & (self.cum <= b + 0.5)
+        return out
+
+    def below(self) -> np.ndarray:
+        """where the map gives it a layer under the ground"""
+        out = np.zeros(len(self.cum), bool)
+        for a, b, t in self.spans:
+            if float(t.get("layer") or 0) < 0:
                 out |= (self.cum >= a - 0.5) & (self.cum <= b + 0.5)
         return out
 
@@ -167,6 +177,21 @@ def in_cutting(road: float, earth: float, rail: float, says: dict, rail_says: di
     return plain and road - rail >= SAME_M and abs(road - earth) < SAME_M
 
 
+def in_street(a: Line, s: float, b: Line, t: float, sin: float) -> bool:
+    """
+    A streetcar's track at the height of the street, which the survey saw from above with nothing over it, or which it
+    runs along: it lies in the street, and goes over the bridge with it. The track seldom has the tags of the bridge, and
+    H Street was put six metres over its own streetcar for that.
+    """
+    road, u, rail, v = (b, t, a, s) if a.kind == "rail" else (a, s, b, t)
+    if rail.kind != "rail" or not rail.fixed or road.kind == "rail" or abs(road.at(u) - rail.at(v)) >= SAME_M:
+        return False
+    q, p = rail.says(v), road.says(u)
+    if any(q[k] for k in ("bridge", "tunnel", "layer")) or p["tunnel"] or p["layer"] < 0:
+        return False
+    return sin <= ALONG_SIN or (road.seen is not None and bool(road.seen[int(np.argmin(np.abs(road.cum - u)))]))
+
+
 def order(lines: list[Line], crossings: list[Crossing]) -> None:
     """Answer every crossing (`over`, `so`), so that no stack stands on itself."""
     for c in crossings:
@@ -174,7 +199,7 @@ def order(lines: list[Line], crossings: list[Crossing]) -> None:
         if c.say in (a.id, b.id):
             c.over, c.so = (c.a if c.say == a.id else c.b), "editor"
             continue
-        up, c.so = decide(a, c.s, b, c.t)
+        up, c.so = (0, "") if in_street(a, c.s, b, c.t, c.sin) else decide(a, c.s, b, c.t)
         c.over = None if not up else c.a if up > 0 else c.b
     at: dict[int, list] = {}  # line -> (metres along it, the line below, metres along that) of the answers kept
     size = {id(c): abs(lines[c.a].at(c.s) - lines[c.b].at(c.t)) for c in crossings}
@@ -301,6 +326,9 @@ def wanted(lines: list[Line], crossings: list[Crossing], deep_in: list[np.ndarra
             sign = np.array([q[1] for q in near])[np.argmin(np.abs(l.cum[a:b + 1, None] - at[None, :]), axis=1)]
             m[a:b + 1] = np.where(sign < 0, l.earth[a:b + 1], m[a:b + 1])
             w[a:b + 1] = SOFT
+        # the map has it below the ground, in the open or under a plaza, and the survey a storey over it: that was the roof
+        roof = (off > OFF_M) & ~br & ~tn & l.below()
+        bad |= roof
         # under the ground with no tunnel there: the survey had nothing, or the ground was made higher since
         deep = (off < -OFF_M) & ~br & ~tn
         for u, *_ in lows.get(i, []):
