@@ -1,5 +1,59 @@
 //! Everyday people on a real map.
-use piedmont_engine::{Game, Start};
+use piedmont_engine::{car::Controls, fight::Act, modes::place::From, physics::{Layer, Physics}, rapier3d::prelude::ColliderBuilder, Game, Start};
+/// a great slab, somebody 40 m east of the middle of it (if `there`), and the player at the middle in a vehicle, going east
+fn road(id: &str, there: bool) -> Game {
+    let mut g = Game::bare();
+    g.world.physics.fixed([0.0; 3], Physics::describe(ColliderBuilder::cuboid(800.0, 0.1, 800.0), Layer::Terrain, false));
+    g.world.set_mode(id, Some(From { at: [0.0, 0.2, 0.0], yaw: std::f64::consts::FRAC_PI_2, vel: [0.0; 3], exact: true })).unwrap();
+    for _ in 0..60 { g.frame(1.0 / 60.0); }
+    if there { g.world.people.stand([40.0, 0.3], 1.0) }
+    g
+}
+/// Where it was at every picture, and how fast.
+type Way = Vec<([f64; 3], [f64; 3])>;
+/// The car at 15 m/s with nothing asked of it but that it keeps that.
+fn drive(there: bool) -> (Game, Way) {
+    let mut g = road("drive", there);
+    let w = &mut g.world;
+    let (c, v) = w.car.as_ref().map(|c| (c, c.velocity(&w.physics))).unwrap();
+    c.shove(&mut w.physics, [15.0 - v[0], 0.0, 0.0], [0.0; 3]);
+    let mut all = vec![];
+    for _ in 0..60 * 5 {
+        let fast = g.world.car.as_ref().unwrap().state.speed;
+        g.world.hands = Some(Controls { throttle: ((15.0 - fast) * 0.5).clamp(0.0, 1.0), ..Default::default() });
+        g.frame(1.0 / 60.0);
+        all.push((g.world.here(), g.world.car.as_ref().unwrap().velocity(&g.world.physics)));
+    }
+    (g, all)
+}
+#[test]
+fn a_car_at_15_hits_somebody_in_its_way_and_drives_on_as_if_nothing_had_been_there() {
+    let ((g, met), (_, free)) = (drive(true), drive(false));
+    let p = &g.world.people.all[0];
+    let hit = g.world.people.unheard[..].first().copied().expect("nobody was hit");
+    assert!(g.world.people.unheard.len() == 1 && hit.mine && hit.fast > 13.0 && hit.fast < 17.0, "{hit:?}");
+    assert!(p.body.act == Act::Out && p.at[0] > 43.0 && p.at[0] < 55.0 && p.body.up == 0.0, "{:?} {:?}", p.at, p.body);
+    // the same bits, all the way
+    assert!(met == free && met.last().unwrap().0[0] > 60.0);
+}
+#[test]
+fn whatever_else_is_ridden_hits_them_too() {
+    for id in ["motorcycle", "bicycle"] {
+        let mut g = road(id, true);
+        g.world.input.press("KeyW");
+        let mut left = 60;
+        for _ in 0..60 * 14 { g.frame(1.0 / 60.0); if !g.world.people.unheard.is_empty() { left -= 1 } if left == 0 { break } }
+        let p = &g.world.people;
+        assert!(left == 0 && p.unheard[0].mine && (p.all[0].at[0] - 40.0).hypot(p.all[0].at[1] - 0.3) > 1.0, "{id}: {:?} {:?}", p.unheard, g.world.here());
+    }
+    // and nobody is hurt by somebody on foot, on two or on four (the web game's rule)
+    for id in ["walk-third", "horse"] {
+        let mut g = road(id, true);
+        g.world.input.press("KeyW"); g.world.input.press("ShiftLeft");
+        for _ in 0..60 * 14 { g.frame(1.0 / 60.0); }
+        assert!(g.world.people.unheard.is_empty() && g.world.here()[0] > 40.0, "{id}: {:?}", g.world.here());
+    }
+}
 #[test]
 #[ignore = "reads a baked map"]
 fn they_walk_on_the_walks() {
@@ -24,6 +78,35 @@ fn they_walk_on_the_walks() {
     }
     println!("{most} at most, {off} of {n} off a walk, {fast:.1} m/s at most");
     assert!(most >= 3 && off * 50 < n && fast < 6.0);
+}
+#[test]
+#[ignore = "reads a baked map"]
+fn on_a_real_street_whoever_is_hit_lies_there() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+    let mut g = Game::new(Start { at: Some([-45.0, -24.0]), traffic: 40, ..Start::default() }, Some(piedmont_os::site(std::path::Path::new(&map)).unwrap())).unwrap();
+    g.world.patient = true;
+    assert!(g.ready(true).unwrap());
+    for _ in 0..60 { g.frame(1.0 / 60.0); }
+    // somebody 30 m on in the lane
+    let (at, f) = (g.world.here(), g.world.heading().0);
+    let lane = |far: f64| [at[0] + f[0] * far, at[2] + f[1] * far];
+    let n = g.world.people.all.len();
+    g.world.people.stand(lane(30.0), 1.0);
+    let w = &mut g.world;
+    let c = w.car.as_ref().unwrap();
+    c.shove(&mut w.physics, [f[0] * 15.0, 0.0, f[1] * 15.0], [0.0; 3]);
+    let (mut hits, mut slowest, mut lay, mut since) = (vec![], f64::INFINITY, None, 0);
+    for i in 0..60 * 6 {
+        g.world.hands = Some(Controls { throttle: 0.3, brake: 0.0, ..g.world.lane(15.0) });
+        g.frame(1.0 / 60.0);
+        let new = std::mem::take(&mut g.world.people.unheard);
+        if hits.is_empty() && !new.is_empty() { println!("hit after {:.2} s: {:?}", f64::from(i) / 60.0, new[0]) }
+        hits.extend(new);
+        if hits.len() == 1 { slowest = slowest.min(g.world.car.as_ref().unwrap().state.speed) }
+        if hits.len() == 1 && lay.is_none_or(|_| since < 90) { since += 1; let p = g.world.people.all.iter().find(|p| p.who == n as u32 + 1).unwrap(); lay = Some((p.at, p.body.act, p.body.up)) }
+    }
+    println!("{hits:?}, the car never under {slowest:.1} m/s, and they lie at {lay:?}; {n} others");
+    assert!(hits.first().is_some_and(|h| h.mine && h.fast > 11.0) && slowest > 9.0 && lay.is_some_and(|l: ([f64; 2], Act, f64)| l.1 == Act::Out && l.2 == 0.0));
 }
 #[test]
 #[ignore = "reads a baked map"]

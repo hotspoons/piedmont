@@ -5,6 +5,7 @@
 pub use rapier3d;
 pub mod bridge;
 mod bridgework;
+pub mod fight;
 pub mod camera;
 pub mod car;
 pub mod clock;

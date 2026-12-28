@@ -1,10 +1,10 @@
 //! What moves: cars, people, animals, boats and whatever flies.
 mod loft;
 pub mod models;
-use models::{car, figure, matrix, Figure, LONGEST};
+use models::{car, figure, matrix, struck, Figure, LONGEST};
 pub use models::{models, root};
 pub use models::shapes;
-use piedmont_engine::{car::{turn, Quat, V}, modes::{air::axes, row::{Medium, Row}, State}, rides::Empty, vehicles::CarDef, World};
+use piedmont_engine::{car::{turn, Quat, V}, modes::{air::axes, row::{Medium, Row}, State}, people::SPARK, rides::Empty, vehicles::CarDef, World};
 use piedmont_render::{Block, Lamp, Thing};
 
 /// `at` in the frame of `pose`, `half` its half sizes
@@ -20,6 +20,8 @@ pub fn yaw_pose(at: V, yaw: f64, pitch: f64) -> (V, Quat) {
     let (sy, cy, sp, cp) = ((-yaw / 2.0).sin(), (-yaw / 2.0).cos(), (pitch / 2.0).sin(), (pitch / 2.0).cos());
     (at, [sy * sp, sy * cp, cy * sp, cy * cp])
 }
+fn cross(a: V, b: V) -> V { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+fn unit(a: V) -> V { let l = a.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9); a.map(|v| v / l) }
 /// the turn whose x is `f`, whose y is `u` and whose z is `r`
 fn basis(f: V, u: V, r: V) -> Quat {
     let t = f[0] + u[1] + r[2];
@@ -53,6 +55,15 @@ pub fn things(w: &World) -> Vec<Thing> {
     }
     if let Some(f) = m.figures.get("person") { for p in &w.people.all {
         let Some(y) = w.footing(p.at) else { continue };
+        if let Some(pose) = p.body.pose() {
+            // along the ground they fell on, up the slope or down it, and a body's own thickness over it
+            let mut over = p.body.over();
+            let flat = over.sin().abs();
+            if flat > 0.01 && p.body.up <= 0.0 { let l = 1.3 * p.body.fell; if let Some(h) = w.footing([p.at[0] - p.yaw.cos() * l, p.at[1] - p.yaw.sin() * l]) { if (h - y).abs() < 0.6 { over -= p.body.fell * (h - y).atan2(1.3) * flat } } }
+            let at = [p.at[0], y + p.body.up + 0.15 * flat, p.at[1]];
+            struck(&mut out, f, pose, &matrix((yaw_pose(at, p.yaw, over).1, at), [0.92 + 0.11 * f64::from(p.who % 97) / 96.0; 3]), worn(p.who));
+            continue
+        }
         let s = State { speed: p.speed, phase: p.phase, grounded: true, effort: 0.35, ..State::new([p.at[0], y, p.at[1]], p.yaw) };
         figure(&mut out, f, &s, &matrix((yaw_pose(s.at, s.yaw, 0.0).1, s.at), [0.92 + 0.11 * f64::from(p.who % 97) / 96.0; 3]), w.time, true, Some(worn(p.who)));
     } }
@@ -135,6 +146,18 @@ fn stand(out: &mut Vec<Thing>, row: &Row, s: &State, time: f64, aboard: bool) {
 /// What has no shape, as blocks: what a game marks, a vehicle that is drawn as none of ours, and whatever is longer than a car.
 pub fn blocks(w: &World) -> Vec<Block> {
     let mut out: Vec<Block> = w.board.marks.iter().map(|m| block(yaw_pose(m.at, m.yaw, 0.0), [0.0; 3], m.half, m.tint)).collect();
+    // the mark of a blow: a star that opens and is gone in a sixth of a second (`flashes` in crowdmesh.ts)
+    for (at, t, turned) in &w.people.sparks {
+        let (k, c) = (t / SPARK, &w.camera);
+        let f = unit([0, 1, 2].map(|i| c.at[i] - c.eye[i]));
+        let r = unit(cross(f, c.up));
+        let u = cross(r, f);
+        for j in 0..3 {
+            let (s, c) = (turned + f64::from(j) * std::f64::consts::FRAC_PI_3).sin_cos();
+            let (x, y) = ([0, 1, 2].map(|i| r[i] * c + u[i] * s), [0, 1, 2].map(|i| u[i] * c - r[i] * s));
+            out.push(block((*at, basis(x, y, cross(x, y))), [0.0; 3], [0.275 * (0.5 + k * 1.1), 0.055 * (1.0 - k) + 0.001, 0.004], [3.0, 2.3, 1.1]));
+        }
+    }
     let mut plain = |row: &Row, s: &State| if model(row).is_none() && !row.person {
         let ([l, w, h], p) = (row.size.map(|v| v / 2.0), pose(row, s));
         out.push(block(p, [0.0, h * 1.15, 0.0], [l, h * 0.85, w], row.paint));

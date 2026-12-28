@@ -79,9 +79,9 @@ fn tab_goes_round_everything_and_each_of_them_moves() {
         assert!((to[0] - from[0]).hypot(to[2] - from[2]).hypot(to[1] - from[1]) > 0.5, "{id} stood still");
         been.push(id);
     }
-    // on dry land there are no boats
+    // on dry land there are no boats, and walking as one sees it oneself is a view (C) and no vehicle
     let boat = |id: &String| g.world.library.row(id).is_ok_and(|r| matches!(r.motion, Motion::Boat(_)));
-    let mut dry: Vec<_> = all.iter().filter(|i| !boat(i)).cloned().collect();
+    let mut dry: Vec<_> = all.iter().filter(|i| !boat(i) && *i != "walk").cloned().collect();
     been.sort();
     been.dedup();
     dry.sort();

@@ -7,8 +7,8 @@ import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 
 const src = new URL('../../apps/game/src/game/modes/', import.meta.url).pathname, outfile = join(tmpdir(), 'piedmont-figures.mjs')
-await build({ stdin: { contents: `export { FIGURES } from './figures'; export { modeState } from './motion'; export * as THREE from 'three'`, resolveDir: src, loader: 'ts' }, bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], outfile, logLevel: 'error' })
-const { FIGURES, modeState, THREE } = await import(pathToFileURL(outfile).href)
+await build({ stdin: { contents: `export { FIGURES } from './figures'; export { modeState } from './motion'; export { fightPose } from '../npc/poses'; export { fighter, RULES } from '../npc/fight'; export * as THREE from 'three'`, resolveDir: src, loader: 'ts' }, bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], outfile, logLevel: 'error' })
+const { FIGURES, modeState, fightPose, fighter, RULES, THREE } = await import(pathToFileURL(outfile).href)
 
 /** what a part moves by: strides, metres gone or seconds, and how many of them make a round; and how fast it is when it goes, and when it hurries, m/s */
 const BY = {
@@ -95,6 +95,8 @@ for (const name of ['person', ...Object.keys(FIGURES).filter((k) => k !== 'perso
   const [left, right] = [lean(-0.5), lean(0.5)]
   const up = one(state({ speed: slow, grounded: air, vel: { x: slow, y: 0, z: 0 }, effort: 0.3 }))[0]
   const wet = (() => { const s = state({ wet: true, speed: 0.6, effort: 0.5 }), frames = []; settle(s); const per = 2 * Math.PI / (name === 'person' ? 3.6 : 5); for (let k = 0; k < FRAMES; k++) { f.pose(s, 1e-9, (k / FRAMES) * per); frames.push(frame()) } return frames })()
+  // what a blow does to somebody (npc/poses.ts), in the order of `Pose` in engine/src/fight.rs: on their guard, reeling, flat on the ground, on a knee, ducking
+  const blows = name !== 'person' ? [] : [['ready', 0, 1], ['down', 0, RULES.down], ['down', 1, RULES.down], ['up', RULES.up / 2, RULES.up], ['dodge', RULES.dodge.time / 2, RULES.dodge.time]].map(([act, at, lasts]) => { f.person.set(fightPose({ ...fighter(), act, t: at, lasts }, RULES, true).pose); return frame() })
   const far = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > 2e-3)
   const shown = nodes.map((o, i) => { if (parts[i] < 0) return true; for (let n = i; n >= 0; n = nodes.indexOf(nodes[n].parent)) if (!rest[n].v && !sets[0][0][n].v) return false; return true })
   const num = (v) => v.map((x) => +x.toFixed(4))
@@ -107,6 +109,7 @@ for (const name of ['person', ...Object.keys(FIGURES).filter((k) => k !== 'perso
     if (turn[i]) n.turn = [turn[i][0], +turn[i][1].toFixed(2), +turn[i][2].toFixed(2)]
     sets.concat([wet]).forEach((s, k) => { if (s.some((fr) => far(fr[i].q, rest[i].q) || far(fr[i].p, rest[i].p))) n[['go', 'run', 'swim'][k]] = s.map((fr) => num([...fr[i].q, ...fr[i].p])) })
     if (far(up[i].q, rest[i].q) || far(up[i].p, rest[i].p)) n.air = num([...up[i].q, ...up[i].p])
+    if (blows.some((fr) => far(fr[i].q, rest[i].q) || far(fr[i].p, rest[i].p))) n.blow = blows.map((fr) => num([...fr[i].q, ...fr[i].p]))
     if (far(left[i], [0, 0, 0, 1]) || far(right[i], [0, 0, 0, 1])) n.steer = [num(left[i]), num(right[i])]
     return n
   }) })
