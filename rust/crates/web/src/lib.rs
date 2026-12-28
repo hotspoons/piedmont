@@ -24,7 +24,7 @@ fn now() -> f64 { page_now() / 1000.0 }
 static ALL: Counted = Counted;
 
 #[wasm_bindgen]
-pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
+pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -61,7 +61,7 @@ impl Page {
         let most = Budget { here: mb("memory", 384), card: mb("card", 768) };
         let mut game = Game::new(s, Some(site))?;
         game.registry.now = now;
-        Ok(Page { scene: Scene::new(&gpu, view, &piedmont_view::stuff()), dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
+        Ok(Page { scene: Scene::new(&gpu, view, &piedmont_view::stuff()), dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -81,11 +81,16 @@ impl Page {
         if !self.on { self.on = self.game.ready(false)?; if !self.on { return Ok(false) } }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
         let was = self.game.world.here();
+        let (mut from, was_at) = (now(), self.game.world.time);
         self.game.frame(dt);
+        // (the first seconds have what every start has, and are not counted among the longest)
+        if was_at < 5.0 && self.game.world.time >= 5.0 { self.worst.clear(); self.game.registry.forget(); }
+        self.lap("game", &mut from);
         let at = self.game.world.here();
         self.driven += (at[0] - was[0]).hypot(at[2] - was[2]);
         self.news.hear(&mut self.game.world);
         self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false);
+        self.lap("dress", &mut from);
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
             C::Success(t) | C::Suboptimal(t) => t,
@@ -95,8 +100,16 @@ impl Page {
         };
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
         piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &self.game.world, Some(&Words { news: &self.news.lines(), panel: &[] }), Some(dt), &view, [self.config.width, self.config.height]);
+        self.lap("draw", &mut from);
         self.gpu.queue.present(t);
+        self.lap("present", &mut from);
         Ok(true)
+    }
+    /// how long a part of a picture took, if it never took longer
+    fn lap(&mut self, what: &'static str, from: &mut f64) {
+        let (at, w) = (now(), self.worst.entry(what).or_default());
+        *w = w.max((at - *from) * 1000.0);
+        *from = at;
     }
     /// The ground has what everything else leaves of the budget. (What is only held for a moment counts for a while, so
     /// that the ground's part does not jump about.)
@@ -136,13 +149,16 @@ impl Page {
         let ([map, rest], mb) = (self.scene.weights(), |b: u64| (b as f64 / MB as f64 * 10.0).round() / 10.0);
         let w = &self.game.world;
         let at = w.here();
-        let table: serde_json::Map<_, _> = self.game.registry.table().into_iter().map(|r| (r.name, (r.seconds * 1000.0 / r.calls.max(1) as f64).into())).collect();
+        let rows = self.game.registry.table();
+        let table = |of: &dyn Fn(&piedmont_engine::registry::Row) -> f64| rows.iter().map(|r| (r.name.clone(), of(r).into())).collect::<serde_json::Map<_, _>>();
+        let mut worst = table(&|r| r.longest * 1000.0);
+        worst.extend(self.worst.iter().map(|(k, v)| (k.to_string(), (*v).into())));
         serde_json::json!({
             "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "driven": self.driven, "came": w.site.as_ref().map_or(0, |s| s.changes), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
             "long": self.post.borrow().long, "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
             "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(),
             "reach": w.site.as_ref().map(|s| s.reach),
-            "mb": {"held": mb(held()), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table,
+            "mb": {"held": mb(held()), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table(&|r| r.seconds * 1000.0 / r.calls.max(1) as f64), "worst": worst,
         }).to_string()
     }
     /// The last picture again on a canvas nobody sees, and its dots: red, green and blue from the top left. For tests: a

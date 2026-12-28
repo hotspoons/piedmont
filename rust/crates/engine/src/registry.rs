@@ -34,7 +34,7 @@ pub struct Lens { pub sub: u32, pub lay: fn(&World, Phase, &mut [f64]), pub take
 struct Hook<F> { who: String, order: i32, run: F }
 struct System {
     name: String, order: i32, rate: Rate, run: Run, lens: Option<Lens>, off: bool,
-    before: Vec<Hook<Run>>, after: Vec<Hook<Run>>, instead: Vec<Hook<Around>>, seconds: f64, calls: u64,
+    before: Vec<Hook<Run>>, after: Vec<Hook<Run>>, instead: Vec<Hook<Around>>, seconds: f64, longest: f64, calls: u64,
 }
 /// `now`: seconds, for the table; whoever runs the game sets it, and without it everything takes no time
 pub struct Registry { systems: Vec<System>, batch: Batch, pub now: fn() -> f64 }
@@ -42,13 +42,13 @@ impl Default for Registry { fn default() -> Self { Registry { systems: vec![], b
 
 /// a line of `Registry::table`
 #[derive(Debug, Clone, PartialEq)]
-pub struct Row { pub name: String, pub order: i32, pub rate: Rate, pub before: Vec<String>, pub instead: Vec<String>, pub after: Vec<String>, pub modules: bool, pub seconds: f64, pub calls: u64 }
+pub struct Row { pub name: String, pub order: i32, pub rate: Rate, pub before: Vec<String>, pub instead: Vec<String>, pub after: Vec<String>, pub modules: bool, pub seconds: f64, /** the longest it ever took at once, seconds */ pub longest: f64, pub calls: u64 }
 
 impl Registry {
     /// Lower orders run first; the built-in ones are hundreds apart. A name can be taken once: `replace` changes who has it.
     pub fn add(&mut self, name: &str, order: i32, rate: Rate, run: impl FnMut(&mut World, f64) + 'static) -> Result<&mut Self, String> {
         if self.systems.iter().any(|s| s.name == name) { return Err(format!("there is a subsystem called {name} already; replace() puts another in its place")) }
-        self.systems.push(System { name: name.into(), order, rate, run: Box::new(run), lens: None, off: false, before: vec![], after: vec![], instead: vec![], seconds: 0.0, calls: 0 });
+        self.systems.push(System { name: name.into(), order, rate, run: Box::new(run), lens: None, off: false, before: vec![], after: vec![], instead: vec![], seconds: 0.0, longest: 0.0, calls: 0 });
         self.systems.sort_by_key(|s| s.order);
         Ok(self)
     }
@@ -82,13 +82,17 @@ impl Registry {
             nest(&mut s.instead, w, dt, &mut inner);
             if let Some(l) = &s.lens { modules(w, l, Phase::Post, batch, dt); }
             for h in s.after.iter_mut().rev() { (h.run)(w, dt) }
-            s.seconds += now() - from;
+            let took = now() - from;
+            s.seconds += took;
+            s.longest = s.longest.max(took);
             s.calls += 1;
         }
     }
+    /// the longest ones from here on: a start is slower than what follows
+    pub fn forget(&mut self) { for s in &mut self.systems { s.longest = 0.0 } }
     pub fn table(&self) -> Vec<Row> {
         fn who<F>(v: &[Hook<F>]) -> Vec<String> { v.iter().map(|h| h.who.clone()).collect() }
-        self.systems.iter().map(|s| Row { name: s.name.clone(), order: s.order, rate: s.rate, before: who(&s.before), instead: who(&s.instead), after: who(&s.after), modules: s.lens.is_some(), seconds: s.seconds, calls: s.calls }).collect()
+        self.systems.iter().map(|s| Row { name: s.name.clone(), order: s.order, rate: s.rate, before: who(&s.before), instead: who(&s.instead), after: who(&s.after), modules: s.lens.is_some(), seconds: s.seconds, longest: s.longest, calls: s.calls }).collect()
     }
 }
 fn put<F>(v: &mut Vec<Hook<F>>, who: &str, order: i32, run: F) { v.push(Hook { who: who.into(), order, run }); v.sort_by_key(|h| h.order) }

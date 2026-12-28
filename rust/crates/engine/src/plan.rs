@@ -72,6 +72,8 @@ impl Ways {
         let (cx, cz) = (cell(x), cell(z));
         (cx - reach..=cx + reach).flat_map(move |i| (cz - reach..=cz + reach).map(move |k| (i, k))).filter_map(|c| self.near.get(&c)).flatten().map(|&(r, at)| { let l = &self.all[r as usize].line; (r as usize, l[at as usize], l[at as usize + 1]) })
     }
+    /// which have any of themselves in the squares within `reach` of a place
+    pub fn within(&self, x: f64, z: f64, reach: f64) -> std::collections::BTreeSet<usize> { self.round(x, z, (reach / CELL).ceil() as i32).map(|r| r.0).collect() }
     /// the one whose edge is nearest, among those that `may`, within 32 m of it
     pub fn edge(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, may, true) }
     /// the same of what lies beside a road and not past its end: a road ends in the middle of the one it comes to, and is not beyond it

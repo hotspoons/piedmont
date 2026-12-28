@@ -51,3 +51,30 @@ fn drives_where_the_game_drives() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// a stop from speed on the flat, m, with so much of the grip left
+fn stop(weather: f64) -> f64 {
+    let d = Library::default().car("drive", None).unwrap();
+    let (mut p, mut t) = (Physics::default(), Terrain::default());
+    t.update(&mut p, 0.0, 0.0, 1000, &|_, _| Some(0.0));
+    let mut c = Car::new(&mut p, d.spec, d.profile).unwrap();
+    c.place(&mut p, [0.0, 0.8, 0.0], 0.0);
+    c.weather = weather;
+    let (mut from, mut braking) = ([0.0; 3], false);
+    for _ in 0..120 * 60 {
+        let at = c.pose(&p).0;
+        if !braking && c.state.speed > 15.0 { braking = true; from = at }
+        if braking && c.state.speed < 0.5 { return (at[0] - from[0]).hypot(at[2] - from[2]) }
+        c.control(if braking { Controls { throttle: 0.0, brake: 1.0, ..Controls::default() } } else { Controls { throttle: 0.6, brake: 0.0, ..Controls::default() } });
+        c.tick(&mut p, 1.0 / 120.0, Some(&|_, _, _| 1.0));
+        p.step();
+        t.update(&mut p, at[0], at[2], 1000, &|_, _| Some(0.0));
+    }
+    f64::INFINITY
+}
+#[test]
+fn ice_makes_a_stop_longer() {
+    let (dry, ice) = (stop(1.0), stop(0.25));
+    println!("{dry:.1} m dry, {ice:.1} m on ice");
+    assert!(ice.is_finite() && ice > dry * 1.3);
+}

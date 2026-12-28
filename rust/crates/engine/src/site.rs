@@ -130,6 +130,9 @@ impl Cells {
     }
 }
 
+/// while much is on its way, all is gone through again this often, in times it is asked
+const LULL: u32 = 12;
+
 pub struct Site {
     /// the manifest as it came
     pub text: String,
@@ -146,6 +149,10 @@ pub struct Site {
     /// tiles that would not load, and why; each is asked for once
     pub broken: BTreeMap<Key, String>,
     entries: BTreeMap<Key, Entry>, anchor: Anchor, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, quiet: Option<[f64; 2]>, last: [f64; 2],
+    /// `tiles` again, the fine ones first and with where they are: what is asked for the ground, some hundred times a picture
+    flat: Vec<([f64; 2], f64, Arc<Tile>)>,
+    /// has anything come since all was last gone through, and how often it was asked since
+    dirty: bool, asked: u32,
     budget: Budget, scale: Scale, cells: Option<Cells>,
     /// the streets round the player, when others have been read than there were; the traffic takes it
     pub fresh: Option<String>,
@@ -184,7 +191,7 @@ impl Site {
         let there: BTreeSet<Cell> = ["cells", "buildings", "branch"].iter().flat_map(|k| vt[*k].as_array().into_iter().flatten()).map(|c| (n(&c["x"]) as i32, n(&c["y"]) as i32)).collect();
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: Arc::new(Part::of(&m)), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
-        Ok(Site { water: Waters::of(&wet), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::read(&m)), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
+        Ok(Site { water: Waters::of(&wet), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::read(&m)), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
     }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
@@ -210,7 +217,7 @@ impl Site {
     /// what a tile turned out to take on the card
     pub fn weighs(&mut self, key: Key, fine: bool, card: u64) {
         let [here, was] = self.scale.of((key, fine));
-        if was != card || !self.scale.known.contains_key(&(key, fine)) { self.scale.put((key, fine), [here, card]); self.quiet = None }
+        if was != card || !self.scale.known.contains_key(&(key, fine)) { self.scale.put((key, fine), [here, card]); self.dirty = true }
     }
     /// How far the tiles go, from the nearest, until they are as heavy as `part` of the budget.
     fn within(&self, order: &[(f64, Key)], part: f64) -> f64 {
@@ -242,18 +249,21 @@ impl Site {
     pub fn stream(&mut self, x: f64, z: f64) -> bool {
         let mut changed = false;
         while let Some(g) = self.files.arrived(false) { changed |= self.take(g) }
-        // nothing is on its way and nobody has gone anywhere
+        self.dirty |= changed;
         if self.cells.is_some() { self.lay(x, z) }
-        if changed { self.sea_at = None }
+        // nothing has come and nobody has gone anywhere; or a little has come, and more is about to
+        self.asked += 1;
+        if self.quiet.is_some_and(|q| { let far = (q[0] - x).abs().max((q[1] - z).abs()); far < 4.0 && !self.dirty || far < 32.0 && self.asked < LULL && self.waiting() > 3 }) { return changed }
+        if self.dirty { self.sea_at = None }
         self.look_for_sea(x, z);
-        if !changed && self.waiting() == 0 && self.quiet.is_some_and(|q| (q[0] - x).abs().max((q[1] - z).abs()) < 4.0) { return false }
-        (self.quiet, self.last) = (Some([x, z]), [x, z]);
+        (self.quiet, self.last, self.dirty, self.asked) = (Some([x, z]), [x, z], false, 0);
         let mut order: Vec<(f64, Key)> = self.entries.iter().map(|(k, e)| (Self::away(e, x, z), *k)).filter(|o| o.0 < FAR + SLACK).collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0));
         // (more is kept than is asked for, so that nothing at the edge comes and goes)
         let (keep, reach) = (self.within(&order, 1.0).min(FAR + SLACK), self.within(&order, 0.88).min(FAR));
         self.reach = reach;
         self.tiles.retain(|k, _| { let keep = Self::away(&self.entries[k], x, z) < keep; changed |= !keep; keep });
+        if self.flat.len() != self.tiles.len() { self.flatten() }
         let ask: Vec<(f64, Job)> = order.iter().filter_map(|&(d, ref k)| {
             let have = self.tiles.get(k).map(|t| t.fine);
             let fine = d < if have == Some(true) { FINE + SLACK } else { FINE };
@@ -334,25 +344,32 @@ impl Site {
         };
         self.out.remove(&job);
         match r {
-            Ok(t) => { let [_, card] = self.scale.of(job); self.scale.put(job, [t.weight(), card]); self.tiles.insert(job.0, Arc::new(t)); self.changes += 1; true }
+            Ok(t) => { let [_, card] = self.scale.of(job); self.scale.put(job, [t.weight(), card]); self.tiles.insert(job.0, Arc::new(t)); self.flatten(); self.changes += 1; true }
             Err(e) => { self.broken.insert(job.0, e); false }
         }
     }
     /// waits for everything that was asked for, where one can wait
     pub fn settle(&mut self, x: f64, z: f64) {
+        self.asked = LULL;
         self.stream(x, z);
         loop {
             while self.waiting() > 0 || self.cells.as_ref().is_some_and(|c| c.making || c.netting) { let Some(g) = self.files.arrived(true) else { return }; self.take(g); }
             // (what has come may have more to be made of it)
+            (self.asked, self.dirty) = (LULL, true);
             self.stream(x, z);
             if self.waiting() == 0 && self.cells.as_ref().is_none_or(|c| !c.making && !c.netting) { return }
         }
     }
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> {
         // the fine tiles first: where a coarse one overlaps, the fine one is what is drawn
-        let find = |fine: bool, edge: f64| self.tiles.iter().filter(|(k, t)| t.fine == fine && { let e = &self.entries[k]; (e.mid[0] - x).abs() <= e.half + 40.0 && (e.mid[1] - z).abs() <= e.half + 40.0 }).find_map(|(_, t)| t.near(x, z, edge));
+        let fines = self.flat.partition_point(|t| t.2.fine);
+        let find = |fine: bool, edge: f64| if fine { &self.flat[..fines] } else { &self.flat[fines..] }.iter().filter(|(mid, half, _)| (mid[0] - x).abs() <= half + 40.0 && (mid[1] - z).abs() <= half + 40.0).find_map(|(_, _, t)| t.near(x, z, edge));
         // Two tiles do not quite meet: there is a crack of some centimetres, and it is as high as the tile beside it.
         find(true, 1e-3).or_else(|| find(false, 1e-3)).or_else(|| find(true, 0.5)).or_else(|| find(false, 0.5))
+    }
+    fn flatten(&mut self) {
+        self.flat = self.tiles.iter().map(|(k, t)| { let e = &self.entries[k]; (e.mid, e.half, t.clone()) }).collect();
+        self.flat.sort_by_key(|t| !t.2.fine);
     }
     pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> {
         self.water.at(x, -z).or_else(|| {

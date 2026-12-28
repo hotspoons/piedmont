@@ -96,7 +96,7 @@ impl World {
             (me.from, me.due) = (Some(at), 4.0);
             me.spots.clear();
             let mut metres = 0.0;
-            for (i, r) in plan.walks.iter().enumerate().filter(|r| r.1.name != "steps" && r.1.name != "cycleway" && r.1.name != "bridleway") {
+            for (i, r) in plan.walks.within(at[0], at[1], OUT).into_iter().map(|i| (i, &plan.walks[i])).filter(|r| r.1.name != "steps" && r.1.name != "cycleway" && r.1.name != "bridleway") {
                 let mut run = 0.0;
                 for w in r.line.windows(2) {
                     let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);

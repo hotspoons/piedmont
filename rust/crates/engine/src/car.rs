@@ -54,6 +54,8 @@ pub type Surface<'a> = &'a dyn Fn(f64, f64, f64) -> f64;
 
 pub struct Car {
     pub body: RigidBodyHandle, pub collider: ColliderHandle, pub spec: Spec, pub profile: Profile, pub state: State,
+    /// what the weather leaves of the tyres' grip, on any surface: 1 is dry
+    pub weather: f64,
     input: Controls, controller: DynamicRayCastVehicleController,
 }
 /// front left, front right, rear left, rear right
@@ -74,7 +76,7 @@ impl Car {
         for (x, z) in [(wb, -tr), (wb, tr), (-wb, -tr), (-wb, tr)] {
             controller.add_wheel(to([x, s.axle_y, z]), to([0.0, -1.0, 0.0]), to([0.0, 0.0, 1.0]), profile.suspension_rest as f32, s.wheel_radius as f32, &WheelTuning::default());
         }
-        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, input: Controls::default(), controller };
+        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, weather: 1.0, input: Controls::default(), controller };
         car.apply_profile(p, car.profile.clone());
         Ok(car)
     }
@@ -87,7 +89,7 @@ impl Car {
             w.damping_compression = f.compression as f32;
             w.damping_relaxation = f.relaxation as f32;
             w.max_suspension_force = f.max_suspension_force as f32;
-            w.friction_slip = (if i < 2 { f.grip_front } else { f.grip_rear }) as f32;
+            w.friction_slip = (if i < 2 { f.grip_front } else { f.grip_rear } * self.weather) as f32;
             w.side_friction_stiffness = f.side_stiffness as f32;
             w.radius = self.spec.wheel_radius as f32;
         }
@@ -170,7 +172,7 @@ impl Car {
                 let c = w.raycast_info();
                 let g = if c.is_in_contact { let at = of(c.contact_point_ws.into()); clamp(surface(at[0], at[1], at[2]), 0.0, 1.0) } else { 1.0 };
                 let base = if i < 2 { p.grip_front } else { p.grip_rear };
-                w.friction_slip = (base * (p.offroad_grip + (1.0 - p.offroad_grip) * g)) as f32;
+                w.friction_slip = (base * (p.offroad_grip + (1.0 - p.offroad_grip) * g) * self.weather) as f32;
             }
         }
 

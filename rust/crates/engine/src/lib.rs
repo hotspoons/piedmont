@@ -315,8 +315,9 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("site.solid", 300, Rate::Poll, |w, _| solid(w, if w.patient { usize::MAX } else { 2 }))?;
 
     r.add("vehicle.step", 100, Rate::Step, |w, dt| {
-        let World { car: Some(car), physics, site, controls, .. } = w else { return };
+        let World { car: Some(car), physics, site, controls, weather, .. } = w else { return };
         car.control(*controls);
+        car.weather = weather.look.grip;
         let site = site.as_ref();
         // a ramp a metre wide at the edge of the road, 0.3 m past it
         let grip = |x: f64, _: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0));
