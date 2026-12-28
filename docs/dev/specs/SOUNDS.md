@@ -116,7 +116,13 @@ a contact every step), a wreck always.
 
 Clips are set by loudness, not peak, with the peak held under −1.5 dBFS: `lufs` in `slots.json` (a loop's over all of it,
 a shot's its loudest 0.4 s), an RMS target in build.py's `LEVELS`. `SFX_MASTER` defaults to 0.25 and the gun's report to
-0.35 after the first listen was "way too loud".
+0.35 after the first listen was "way too loud". That was said of the recorded clips, which stand near full scale. The
+measured ones (those with a `lufs` in `bank.json`) are made 8 dB louder as they are decoded (`MEASURED` in `sfx.ts`): heard
+in a browser at the sliders as they come, the engine idles at −25 LUFS inside the car, and before that a wood was at −45
+and rain on the roof at −41.
+
+`probes/sound.mjs` records what comes out of the speakers at ten kinds of place, and `pipelines/sounds/mixcheck.py`
+measures the recordings: clipping, silence, jumps, clicks and the joins of loops.
 
 ## The sound board — `src/editor/library/soundboard.ts`
 

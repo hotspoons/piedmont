@@ -69,6 +69,8 @@ def faults(m: dict, s: dict) -> list[str]:
             bad.append(f'the join is {m["seam_db"]} dB off the rest')
         if m['jump'] > s.get('jump', 14 if s.get('lively') else 6):
             bad.append(f'changes by {m["jump"]} dB somewhere')
+        if m['join_sd'] > 4.5:
+            bad.append(f'a tick where it goes round, {m["join_sd"]} sd over the rest')
         if m['click'] > 2.5:
             bad.append(f'a step at the join {m["click"]} times the ones beside it')
         if m['level_sd'] > (5 if s.get('lively') else 3):
@@ -159,6 +161,23 @@ def put(path: Path, y: np.ndarray, sr: int, kind: dict, was: bytes | None) -> No
         path.write_bytes(was)
 
 
+def turned(y: np.ndarray, sr: int) -> np.ndarray:
+    """A loop begun where the encoder leaves no tick at its ends. It has no beginning of its own, so any will do;
+    the first, unless what comes back from the encoder is heard to go round."""
+    def tick(z: np.ndarray) -> float:
+        f = io.BytesIO()
+        sf.write(f, z, sr, format='OGG', subtype='VORBIS', compression_level=0.6)
+        f.seek(0)
+        return M.seam(sf.read(f, dtype='float32')[0], sr, int(0.05 * sr))['join_sd']
+    best = (tick(y), 0)
+    for k in range(1, 16):
+        if best[0] < 3:
+            break
+        by = k * len(y) // 16
+        best = min(best, (tick(np.roll(y, -by)), by))
+    return np.roll(y, -best[1])
+
+
 def write(slot: str, s: dict, keep: list[dict]) -> dict:
     d = folder(slot)
     d.mkdir(parents=True, exist_ok=True)
@@ -168,6 +187,8 @@ def write(slot: str, s: dict, keep: list[dict]) -> dict:
     clips = []
     for c in keep:
         y = level(c['x'], c['sr'], s['lufs'], s['kind'] == 'loop')
+        if s['kind'] == 'loop':
+            y = turned(y, c['sr'])
         name = (f'l{c["level"]}-' if c['level'] is not None else '') + c['id']
         for ext, kind in (('ogg', {'format': 'OGG', 'subtype': 'VORBIS'}), ('mp3', {'format': 'MP3', 'subtype': 'MPEG_LAYER_III'})):
             put(d / f'{name}.{ext}', y, c['sr'], kind, had.get(f'{name}.{ext}'))
@@ -218,11 +239,31 @@ def run(names: list[str], all_slots: dict) -> int:
     return 1 if empty else 0
 
 
+def note(got: dict | None, clips: list) -> dict:
+    """What the measuring says of a slot, in one plain line, and whether it is one to listen to first."""
+    if not got:
+        return {'weak': False, 'note': 'Recorded, not made here: it was not measured against anything.' if clips else 'Nothing kept.'}
+    all_ = got['candidates']
+    ok = [c for c in all_ if not c.get('faults')]
+    match = sorted(c['clap'] for c in ok if c['kept'])
+    mid = match[len(match) // 2] if match else 0
+    why = []
+    if len(clips) < 2:
+        why.append('only one take is good enough, so it is always the same one')
+    if len(ok) < 0.12 * len(all_):
+        why.append('most takes were thrown away')
+    if mid < 0.2:
+        why.append('the ones kept only faintly match the words asked for')
+    return {'weak': bool(why), 'note': f'{len(ok)} of {len(all_)} takes passed; match to the words {mid:.2f}' + (': ' + ', and '.join(why) if why else '') + '.'}
+
+
 def page(all_slots: dict) -> None:
     """listen.json: everything the listening page shows. And the list of slots the game's code reads."""
     bank = json.loads((OUT / 'bank.json').read_text())['slots']
     old = OUT / 'old'
+    report = json.loads(REPORT.read_text()) if REPORT.exists() else {}
     slots = [{'slot': k, 'family': s['family'], 'say': s['say'], 'made': 'model' if 'prompts' in s else 'recording', 'loop': bool(bank.get(k, {}).get('loop')),
+              **note(report.get(k), bank.get(k, {}).get('clips', [])),
               'clips': bank.get(k, {}).get('clips', []), 'old': [f'old/{f.parent.name}/{f.name}' for f in sorted((old / k.replace('.', '-')).glob('*.ogg'))]} for k, s in all_slots.items()]
     (OUT / 'listen.json').write_text(json.dumps({'slots': slots}, ensure_ascii=False, separators=(',', ':')) + '\n')
     q = lambda t: "'" + t.replace('\\', '\\\\').replace("'", "\\'") + "'"

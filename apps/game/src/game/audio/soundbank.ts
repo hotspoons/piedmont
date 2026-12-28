@@ -47,6 +47,8 @@ export interface BankClip {
   s: number
   /** RMS of the normalised cut, for the editor's level bars */
   rms?: number
+  /** and its loudness, of a clip the pipeline measured; a recorded one has none */
+  lufs?: number
   /** in an `ordered` slot: which level this is a take of. Several takes of one level are variations of it */
   level?: number
 }
@@ -77,6 +79,8 @@ export type SoundOverrides = Partial<Record<SoundSlot, string[]>>
 
 /** One thing to play, resolved: where it is, how long, whether it loops. */
 export interface ResolvedClip {
+  /** its loudness, of a clip that was set by measuring (pipelines/sounds/bank.py) */
+  lufs?: number
   url: string
   s: number
   loop: boolean
@@ -162,7 +166,7 @@ export class SoundBank {
     }
     const b = this.manifest.slots[slot]
     const own = b?.first ? (b.clips ?? []).slice(0, b.first) : (b?.clips ?? [])
-    return own.map((c) => ({ url: this.clipUrl(c.file), s: c.s, loop, ...(c.level === undefined ? {} : { level: c.level }) }))
+    return own.map((c) => ({ url: this.clipUrl(c.file), s: c.s, loop, ...(c.lufs === undefined ? {} : { lufs: c.lufs }), ...(c.level === undefined ? {} : { level: c.level }) }))
   }
 
   /** one clip for a one-shot slot, not the one that played last */
@@ -219,7 +223,7 @@ export class SoundBank {
     // a bank clip, with or without its extension; the manifest supplies its length
     const bare = e.replace(/\.(ogg|mp3)$/, '')
     const known = Object.values(this.manifest.slots).flatMap((s) => s.clips).find((c) => c.file.replace(/\.ogg$/, '') === bare)
-    return [{ url: this.clipUrl(bare + '.ogg'), s: known?.s ?? 0, loop }]
+    return [{ url: this.clipUrl(bare + '.ogg'), s: known?.s ?? 0, loop, ...(known?.lufs === undefined ? {} : { lufs: known.lufs }) }]
   }
 }
 

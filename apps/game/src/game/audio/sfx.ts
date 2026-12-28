@@ -103,6 +103,14 @@ export interface SynthLoop {
 interface Voice extends VoiceState { gain: GainNode; panner: PannerNode; src: AudioBufferSourceNode | null; url: string }
 interface Buf extends Held { buf: AudioBuffer | null; wait: Promise<AudioBuffer | null> | null }
 
+/**
+ * The clips made by the pipeline are set to −16…−31 LUFS by what they are, with room above for their peaks; the
+ * recorded ones stand near full scale, and SFX_MASTER was turned down to suit those. This much (8 dB) puts the made
+ * ones where they belong beside the engine: heard on the sliders as they come, a wood is about 15 dB under the car
+ * idling and rain on its roof 8.
+ */
+const MEASURED = 2.5
+
 export class Sfx {
   bank: SoundBank | null = null
   private ctx: AudioContext | null = null
@@ -289,6 +297,10 @@ export class Sfx {
       for (const l of this.loops) if (l.playing && l.open && (!least || l.loud < least.loud)) least = l
       least?.gate(false)
     }
+    this.trim()
+  }
+
+  private trim(): void {
     for (const url of letGo(this.buffers, T.SFX_MEMORY_MB * 1e6)) this.buffers.delete(url)
   }
 
@@ -351,6 +363,14 @@ export class Sfx {
     }
   }
 
+  /** what sounds at this moment and how loud at the ear, for a probe */
+  heard(): { what: string; loop: boolean; loud: number }[] {
+    const out: { what: string; loop: boolean; loud: number }[] = []
+    for (const l of this.loops) if (l.playing) out.push({ what: l.slot, loop: true, loud: l.loud })
+    for (const v of this.voices) if (v.busy) out.push({ what: v.url.replace(/^.*sounds\//, '') || 'made', loop: false, loud: v.loud })
+    return out.sort((a, b) => b.loud - a.loud)
+  }
+
   private busGain(): number {
     return T.SFX_MASTER * this.userGain
   }
@@ -383,8 +403,14 @@ export class Sfx {
         const r = await fetch(clip.url)
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
         b.buf = await ctx.decodeAudioData(await r.arrayBuffer())
+        // a set of samples made louder once, here, rather than one more gain on every voice that plays them
+        if (clip.lufs !== undefined) for (let c = 0; c < b.buf.numberOfChannels; c++) { const x = b.buf.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] *= MEASURED }
         b.bytes = b.buf.length * b.buf.numberOfChannels * 4
         this.counts.decoded++
+        // at once, not at the next sweep: a skid and a storm may ask for a dozen in the same second
+        b.users++
+        this.trim()
+        b.users--
       } catch (e) {
         this.counts.failed++
         console.warn(`[sfx] ${clip.url}:`, e)
@@ -466,7 +492,7 @@ class Loop implements LoopHandle {
   open = true
   readonly linger: number
   private readonly sfx: Sfx
-  private readonly slot: string
+  readonly slot: string
   private readonly scopes: (SoundOverrides | null | undefined)[]
   private readonly ref: number
   private readonly ease: number

@@ -197,6 +197,7 @@ import { carFacts, CarSounds, lockOf } from './game/audio/carsounds'
 import { groundKind } from './game/audio/ground'
 import { Feet, feetFacts, footGround, gaitOf, legsOf, underfoot, type Underfoot } from './game/audio/feet'
 import { windAt } from './weather/state'
+import { seasonOf } from './game/audio/surroundings'
 import { clapOf, roadPoints, WorldSounds, type Flying, type Standing } from './game/audio/worldsounds'
 import { downloadJSON, readJSONFile } from './ui/files'
 
@@ -502,8 +503,8 @@ function tickWorldSounds(dt: number): void {
   sfx.muffle(inside || (housed ? 0.75 : 0))
   if (!quiet) {
     const f = worldSounds.facts, air = weather.air, [wx, wz] = windAt(air, 10), p = camera.position
-    if (performance.now() > outHour.until) { outHour.h = worldClock.parts(siteZone()).hours; outHour.until = performance.now() + 3000 }
-    f.hour = outHour.h; f.sun = sunNow().el; f.season = season
+    outsideNow()
+    f.hour = outHour.h; f.sun = sunNow().el; f.season = outHour.season
     f.temperature = air.temperature; f.wind = Math.hypot(wx, wz)
     f.rain = air.rainKind === 'snow' ? 0 : air.rain * fallingAt(air, weather.cells, p.x, p.z, Math.max(0, p.y - clouds.ground))
     f.leaf = s.foliage()
@@ -1049,11 +1050,19 @@ const powers = new PowersLayer({
 const passersby = new Passersby()
 people.listen((e) => { if (people.crowd) passersby.heard(e, people.crowd) })
 const FRUSTUM = new THREE.Frustum(), SEEN = new THREE.Matrix4(), WHERE = new THREE.Sphere(new THREE.Vector3(), 1.5)
-const outHour = { h: 12, until: 0 }
+const outHour: { h: number; until: number; season: Season } = { h: 12, until: 0, season: 'summer' }
+/** the hour and the season out of doors, asked of the calendar once in three seconds */
+function outsideNow(): void {
+  if (performance.now() < outHour.until) return
+  const at = worldClock.parts(siteZone())
+  outHour.h = at.hours; outHour.until = performance.now() + 3000
+  // `season` is the look; the date turns the leaves without it, and the birds go by the leaves
+  outHour.season = seasonPinned ? season : seasonOf(plantDay(at.date, T.WINTER_TREES > 0), sunNow().lat < 0)
+}
 function tickPassersby(dt: number): void {
   if (!passersby.due(dt)) return
   // (asking what time it is somewhere is dear)
-  if (performance.now() > outHour.until) { outHour.h = worldClock.parts(siteZone()).hours; outHour.until = performance.now() + 3000 }
+  outsideNow()
   const b = playerBody()
   FRUSTUM.setFromProjectionMatrix(SEEN.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
   passersby.tick(site?.walks ?? null, () => people.need(), {
@@ -2151,6 +2160,10 @@ async function loadSite(slug: string) {
     weather,
     flights,
     lightning,
+    /** what is heard: the effects, the surroundings and what they found of the place, the engine */
+    sfx,
+    worldSounds,
+    engineSound,
     THREE, // probes need Raycaster/Vector3 in the page, and there is no other handle on it
     // the world's clock: probes and the console drive time of day through this
     time: {
@@ -6328,7 +6341,7 @@ const governor = { cpuMs: 0, scale: 1, over: 0, headroom: 0, idle: 0 }
  * What the last frame's CPU went on, by section of `frame()`, ms. A dozen clock reads a frame,
  * so it is always on; `apex.framePerf` reads it, and `site.nearPerf` splits `world` further.
  */
-const framePerf: Record<string, number> = { weapons: 0, traffic: 0, game: 0, waypoint: 0, physics: 0, dents: 0, sky: 0, world: 0, map: 0, shading: 0, render: 0, offFrame: 0 }
+const framePerf: Record<string, number> = { weapons: 0, traffic: 0, game: 0, waypoint: 0, physics: 0, dents: 0, sky: 0, world: 0, map: 0, shading: 0, render: 0, sound: 0, offFrame: 0 }
 let fpLast = 0
 const fpMark = (k: string) => {
   const n = performance.now()
@@ -6821,9 +6834,12 @@ function frame() {
   camera.getWorldDirection(earDir)
   earUp.copy(UP_LOCAL).applyQuaternion(camera.quaternion)
   // the effects hear from the camera too, in three's frame — no conversion, the impacts are in it
+  const soundFrom = performance.now()
   sfx.setListener(camera.position, earDir, earUp)
   tickWorldSounds(dt)
   if (!(drive.on && drive.car)) carSounds.tick(dt, null)
+  // (a part of 'world')
+  framePerf.sound = performance.now() - soundFrom
   if (playerEngine) {
     // Nobody has their foot on it while you are off flying, so let it settle to idle where it
     // stands rather than holding the revs it had when you stepped out.

@@ -194,7 +194,8 @@ def close(seg: np.ndarray, n: int, over: int) -> np.ndarray:
 def seam(loop: np.ndarray, sr: int, over: int) -> dict:
     """The join against the rest of the loop. `seam_z`: how far the change of spectrum across the join and the
     crossfade stands over the changes everywhere else, in their own standard deviations; `seam_db`: how far the
-    level over the crossfade is from the loop's; `click`: the step at the join over the steps within 5 ms of it."""
+    level over the crossfade is from the loop's; `join_sd`: the change over the
+    20 ms at the join, in standard deviations over the loop's others; `click`: the step at the join over the steps within 5 ms of it."""
     two = np.concatenate([loop, loop])
     m = mel(two, sr)
     hop = len(two) / sr / m.shape[1]
@@ -214,9 +215,14 @@ def seam(loop: np.ndarray, sr: int, over: int) -> dict:
     j = len(loop) - 1
     e = int(0.005 * sr)
     lev = db(np.sqrt((loop[:over].astype(np.float64) ** 2).mean())) - db(np.sqrt((loop.astype(np.float64) ** 2).mean()))
+    # and over 20 ms, just where it goes round, which is what the ear is told by a tick
+    quick = np.sqrt((np.diff(m, axis=1) ** 2).mean(axis=0))
+    i, w = int(round(mid / hop)), int(round(mid / hop)) - 4
+    others = quick[3:3 + w]
+    tick = (quick[max(0, i - 2):i + 3].max() - others.mean()) / (others.std() + 0.05)
     # the greatest change anywhere: one part of a take that sounds like another thing than the rest of it
     return {'jump': round(float(np.percentile(flux, 99.5)), 1), 'seam_z': round(float(z), 2), 'seam_over_usual': round(float(flux[near].max() / (np.percentile(usual, 90) + EPS)), 2),
-            'seam_db': round(float(lev), 2), 'click': round(float(d[j] / (np.percentile(np.concatenate([d[j - e:j], d[j + 1:j + e]]), 99) + EPS)), 2)}
+            'seam_db': round(float(lev), 2), 'join_sd': round(float(tick), 1), 'click': round(float(d[j] / (np.percentile(np.concatenate([d[j - e:j], d[j + 1:j + e]]), 99) + EPS)), 2)}
 
 
 def steady(x: np.ndarray, sr: int) -> dict:

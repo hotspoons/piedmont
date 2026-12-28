@@ -68,6 +68,12 @@ export const bustle = (hour: number): number => 0.18 + 0.82 * smooth(hour, 4.5, 
 
 const SONG = { winter: 0.25, spring: 1, summer: 0.7, autumn: 0.4 }
 
+/** the season of a day of the year, turned round south of the equator */
+export function seasonOf(day: number, south = false): PlaceFacts['season'] {
+  const d = (day + (south ? 182 : 0)) % 365
+  return d < 60 || d >= 335 ? 'winter' : d < 152 ? 'spring' : d < 244 ? 'summer' : 'autumn'
+}
+
 export function mixSurroundings(f: PlaceFacts, out: PlaceMix): PlaceMix {
   const { level: l, strength: s, rate: r } = out
   // what lives and works on the ground is left below; the wind is not

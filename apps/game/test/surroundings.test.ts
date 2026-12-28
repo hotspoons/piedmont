@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { Feet, feetFacts, footfalls, footGround, gaitOf, legsOf, stepSlot, underfoot, type FootGround } from '../src/game/audio/feet'
 import type { Sfx } from '../src/game/audio/sfx'
 import { SOUND_SLOTS } from '../src/game/audio/soundbank'
-import { AMBIENT, CALLS, mixSurroundings, placeFacts, placeMix, Survey, waterKind, WATERS, type Land, type PlaceFacts } from '../src/game/audio/surroundings'
+import { AMBIENT, CALLS, mixSurroundings, placeFacts, placeMix, seasonOf, Survey, waterKind, WATERS, type Land, type PlaceFacts } from '../src/game/audio/surroundings'
 import { nearestOf, overOf, roadPoints, WorldSounds } from '../src/game/audio/worldsounds'
 
 const heard = (o: Partial<PlaceFacts>) => {
@@ -20,6 +20,13 @@ describe('the surroundings', () => {
       for (const v of [...m.level, ...m.strength]) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1) }
       for (const v of m.rate) expect(v).toBeGreaterThanOrEqual(0)
     }
+  })
+  it('knows the season of a date on both sides of the equator', () => {
+    expect([20, 100, 170, 300, 360].map((d) => seasonOf(d))).toEqual(['winter', 'spring', 'summer', 'autumn', 'winter'])
+    expect([20, 100, 170, 300].map((d) => seasonOf(d, true))).toEqual(['summer', 'autumn', 'winter', 'spring'])
+    const jan = heard({ ...WOOD, sun: 30, season: seasonOf(20), temperature: 27 }), july = heard({ ...WOOD, sun: 30, season: seasonOf(190), temperature: 27 })
+    expect(jan['day.cicadas.loop']).toBe(0); expect(july['day.cicadas.loop']).toBeGreaterThan(0.3)
+    expect(jan['birds.day.loop']).toBeLessThan(july['birds.day.loop'] / 2)
   })
   it('puts wind in leaves in summer and in bare twigs in winter, more the harder it blows', () => {
     const s = heard({ ...WOOD, wind: 9, leaf: 1 }), w = heard({ ...WOOD, wind: 9, leaf: 0 })

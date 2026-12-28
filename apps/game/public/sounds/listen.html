@@ -23,6 +23,7 @@
   .clip.bad > button:last-child { background: var(--mark); color: #fff }
   .old { opacity: .75; margin-top: 8px }
   small { color: var(--dim) }
+  .weak { color: var(--mark) }
 </style>
 <header>
   <h1>Sounds: listen and judge</h1>
@@ -30,6 +31,7 @@
     <select id="family" aria-label="Family"><option value="">All families</option></select>
     <input id="find" type="search" placeholder="Find a slot" aria-label="Find a slot">
     <label><input id="only" type="checkbox"> only bad ones</label>
+    <label><input id="weak" type="checkbox"> only weak ones</label>
     <label>Volume <input id="gain" type="range" min="0" max="1" step="0.05" value="0.6"></label>
     <button id="stop">Stop</button>
     <button id="copy">Copy list of bad ones</button>
@@ -103,11 +105,14 @@
     c.className = 'clips'
     for (const k of s.clips) c.append(clip(k.file, `${k.level === undefined ? '' : `level ${k.level + 1} · `}${k.file.split('/')[1].replace(/\.ogg$/, '')} · ${k.s.toFixed(1)} s`, s.loop))
     if (!s.clips.length) c.textContent = 'Nothing has been kept for it yet.'
-    el.append(h, p, c)
+    const n = document.createElement('p')
+    n.textContent = `${s.weak ? 'Weak: ' : ''}${s.note}`
+    n.classList.toggle('weak', s.weak)
+    el.append(h, p, n, c)
     if (s.old.length) {
       const o = document.createElement('div')
       o.className = 'old'
-      o.innerHTML = '<p>Before, for comparison. The game does not play these.</p>'
+      o.innerHTML = '<p>The old ones, to compare with. The game does not play these.</p>'
       const d = document.createElement('div')
       d.className = 'clips'
       for (const f of s.old) d.append(clip(f, f.split('/')[2].replace(/\.ogg$/, ''), s.loop))
@@ -121,11 +126,11 @@
   for (const f of new Set(slots.map((s) => s.family))) $('family').append(new Option(f, f))
   function show() {
     stop()
-    const f = $('family').value, q = $('find').value.trim().toLowerCase(), only = $('only').checked
+    const f = $('family').value, q = $('find').value.trim().toLowerCase(), only = $('only').checked, weak = $('weak').checked
     $('list').replaceChildren(...slots.filter((s) => (!f || s.family === f) && (!q || `${s.slot} ${s.say}`.toLowerCase().includes(q))
-      && (!only || [...s.clips.map((c) => c.file), ...s.old].some((x) => bad.has(x)))).map(row))
+      && (!weak || s.weak) && (!only || [...s.clips.map((c) => c.file), ...s.old].some((x) => bad.has(x)))).map(row))
   }
-  $('family').onchange = $('find').oninput = $('only').onchange = show
+  $('family').onchange = $('find').oninput = $('only').onchange = $('weak').onchange = show
   $('gain').oninput = () => { if (out) out.gain.value = Number($('gain').value) }
   $('stop').onclick = stop
   $('copy').onclick = async () => {
