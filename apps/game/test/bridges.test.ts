@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest'
+import { buildBridge, cutsOf } from '../src/world/bridges/bridgemesh'
+import { HEADROOM, pierPoint, planBridge, type Deck, type Row, type Site } from '../src/world/bridges/bridgeplan'
+import { liftAt, sayOf } from '../src/world/bridges/bridges'
+import { depthsOf, designBridge, type BridgeFacts, type BridgeSay } from '../src/world/bridges/bridgetype'
+import type { Shape } from '../src/world/bridges/shape'
+
+const facts = (f: Partial<BridgeFacts> = {}): BridgeFacts => ({ on: 'road', highway: 'secondary', length: 60, width: 12, high: 7, need: 0, water: 0, radius: Infinity, tags: {}, ...f })
+const kind = (f: Partial<BridgeFacts>, say?: BridgeSay) => designBridge(facts(f), say).type
+
+describe('what kind of bridge it is', () => {
+  it('goes by how far, how high and over what', () => {
+    expect(kind({ length: 9, high: 2 })).toBe('culvert')
+    expect(kind({ length: 11, high: 5 })).toBe('slab')
+    expect(kind({ length: 18 })).toBe('slab')
+    expect(kind({ length: 70, need: 18 })).toBe('beam')
+    expect(kind({ length: 70, need: 50 })).toBe('steel')
+    expect(kind({ length: 300, highway: 'motorway_link', high: 12 })).toBe('box')
+    expect(kind({ length: 200, radius: 140 })).toBe('box')
+    expect(kind({ length: 886, highway: 'motorway', high: 27, water: 800 })).toBe('haunched')
+    expect(kind({ length: 50, highway: 'residential', width: 9, water: 40 })).toBe('truss')
+    expect(kind({ length: 1500, highway: 'motorway', high: 45, water: 700 })).toBe('cable')
+    expect(kind({ length: 2600, highway: 'motorway', high: 56, water: 2000 })).toBe('suspension')
+  })
+  it('of paths and railways too', () => {
+    expect(kind({ on: 'path', length: 6 })).toBe('slab')
+    expect(kind({ on: 'path', length: 20, high: 1 })).toBe('timber')
+    expect(kind({ on: 'path', length: 30, high: 6 })).toBe('truss')
+    expect(kind({ on: 'path', length: 120, high: 6 })).toBe('steel')
+    expect(kind({ on: 'rail', length: 60 })).toBe('steel')
+    expect(kind({ on: 'rail', length: 90, need: 50 })).toBe('truss')
+  })
+  it('believes the map, and a person before the map', () => {
+    expect(kind({ tags: { structure: 'arch' } })).toBe('arch')
+    expect(kind({ length: 120, tags: { structure: 'humpback' } })).toBe('beam')
+    expect(kind({ tags: { structure: 'arch' } }, { type: 'steel' })).toBe('steel')
+    expect(kind({ tags: { structure: 'arch' } }, { type: 'nonsense' })).toBe('arch')
+    const d = designBridge(facts(), { rail: 'guard', colour: 'red', span_m: 21 })
+    expect([d.type, d.rail, d.colour, d.span]).toEqual(['beam', 'guard', 'red', 21])
+  })
+  it('is deeper the further it goes, and deepest at the pier of a haunched one', () => {
+    expect(depthsOf('beam', 40)[0]).toBeGreaterThan(depthsOf('beam', 20)[0])
+    const [pier, mid] = depthsOf('haunched', 80)
+    expect(pier).toBeGreaterThan(mid * 1.8)
+  })
+})
+
+/** a straight deck along +x at `y`, `w` wide, over flat earth, with roads across it at each of `lanes` */
+const world = (lanes: [number, number][], y = 7, w = 12, type: Partial<BridgeFacts> = {}, say?: BridgeSay, L = 100): { deck: Deck; site: Site } => {
+  const row = (s: number): Row => ({ s, x: s, z: 0, rx: 0, rz: 1, pl: -w / 2 + 0.8, pr: w / 2 - 0.8, yl: y, yr: y, l: -w / 2, r: w / 2, wl: 0, wr: 0, ol: false, or: false, held: false })
+  const f = facts({ length: L, width: w, high: y, ...type })
+  const near = (x: number, r: number) => lanes.some(([a, b]) => x > a - r && x < b + r)
+  return { deck: { s0: 0, s1: L, ends: ['earth', 'earth'], row, design: designBridge(f, say), facts: f }, site: { earth: () => 0, free: (x, _z, r) => !near(x, r), below: (x) => (near(x, 12) ? [0, 1] : null), roadUnder: (x) => (near(x, 0) ? 0.2 : null) } }
+}
+const finite = (s: Shape) => s.pos.every(Number.isFinite) && s.nor.every(Number.isFinite)
+
+describe('what holds it up', () => {
+  it('has even spans where nothing is in the way', () => {
+    const { deck, site } = world([], 7, 12, {}, { type: 'beam', span_m: 25 }), p = planBridge(deck, site)
+    expect(p.piers.map((q) => q.s)).toEqual([25, 50, 75])
+    expect(p.piers[0].cols.length).toBeGreaterThan(1)
+  })
+  it('never stands in a road, and leaves a lorry room under it', () => {
+    const lanes: [number, number][] = [[20, 34], [40, 54]], { deck, site } = world(lanes, 6.2, 12, { need: 14 }), p = planBridge(deck, site)
+    expect(p.piers.length).toBeGreaterThan(0)
+    for (const q of p.piers) for (const c of q.cols) { const [x] = pierPoint(deck.row(q.s), c.across, q.skew); expect(lanes.every(([a, b]) => x < a - 0.9 || x > b + 0.9)).toBe(true) }
+    for (let s = 0; s <= 100; s += 5) expect(6.2 - p.depth(s) - 0.2).toBeGreaterThanOrEqual(HEADROOM - 1e-6)
+  })
+  it('leaves the pier out rather than put it in the way', () => {
+    const { deck, site } = world([[10, 90]]), p = planBridge(deck, site)
+    expect(p.piers.every((q) => q.s <= 10 || q.s >= 90)).toBe(true)
+  })
+  it('straddles a road that runs along under it', () => {
+    const { deck, site } = world([]), along: Site = { ...site, free: (_x, z, r) => Math.abs(z) > 5 + r, below: () => [1, 0] }
+    const p = planBridge(deck, along)
+    expect(p.piers.length).toBeGreaterThan(0)
+    expect(p.piers.every((q) => q.kind === 'straddle')).toBe(true)
+  })
+})
+
+describe('built', () => {
+  for (const type of ['culvert', 'slab', 'beam', 'steel', 'box', 'haunched', 'truss', 'arch', 'cable', 'suspension', 'timber']) it(`${type}: sound, on both sides, and solid`, () => {
+    const { deck, site } = world([], 12, 12, {}, { type }, type === 'suspension' || type === 'cable' ? 900 : 120), plan = planBridge(deck, site)
+    const b = buildBridge(deck, plan, site, { step: 6, bank: (_e, u) => 12 - Math.max(0, Math.abs(u) - 6) })
+    for (const s of Object.values(b)) expect(finite(s)).toBe(true)
+    expect(b.stone.tris).toBeGreaterThan(50)
+    expect(b.stone.tris + b.steel.tris).toBeLessThan(26000)
+    // the solid has a parapet on both sides, and nothing between them that is higher than the road
+    const p = b.solid.pos, high = new Set<number>()
+    for (let i = 0; i < p.length; i += 3) if (p[i] > 20 && p[i] < 100 && p[i + 1] > 12.3 && plan.piers.every((q) => q.kind !== 'tower')) high.add(Math.sign(p[i + 2]) * (Math.abs(p[i + 2]) > 5 ? 1 : 9))
+    if (plan.piers.every((q) => q.kind !== 'tower')) expect([...high].sort()).toEqual([-1, 1])
+  })
+  it('has no parapet where another road joins', () => {
+    const { deck, site } = world([]), row = deck.row
+    deck.row = (s) => ({ ...row(s), or: s > 41 && s < 63 })
+    const b = buildBridge(deck, planBridge(deck, site), site, { step: 6 }), p = b.solid.pos
+    let inGap = 0
+    for (let i = 0; i < p.length; i += 9) { const m = (p[i] + p[i + 3] + p[i + 6]) / 3; if (m > 43 && m < 61 && p[i + 2] > 0 && Math.max(p[i + 1], p[i + 4], p[i + 7]) > 7.3) inGap++ }
+    expect(inGap).toBe(0)
+  })
+  it('needs few cuts when it is straight', () => {
+    const { deck, site } = world([], 7, 12, {}, { type: 'beam' }, 600)
+    expect(cutsOf(deck, planBridge(deck, site), 6).length).toBeLessThan(16)
+  })
+})
+
+describe('what people say of a bridge', () => {
+  const box = (r: number): [number, number][] => [[-r, -r], [r, -r], [r, r], [-r, r]]
+  const area = (r: number, adjust: object) => ({ id: `${r}`, name: '', polygon: box(r), adjust })
+  it('the bridge itself, then the smallest area, thing by thing', () => {
+    const areas = [area(100, { bridge: 'arch', bridge_colour: 'red' }), area(10, { bridge: 'steel' })]
+    expect(sayOf('r1@50', 0, 0, areas, [])).toEqual({ type: 'steel', colour: 'red' })
+    expect(sayOf('r1@50', 50, 0, areas, [])).toEqual({ type: 'arch', colour: 'red' })
+    expect(sayOf('r1@50', 0, 0, areas, [{ id: 'b', kind: 'bridge_type', bridge: 'r1@62', type: 'truss' }])).toEqual({ type: 'truss', colour: 'red' })
+    expect(sayOf('r2@50', 500, 0, areas, [{ id: 'b', kind: 'bridge_type', bridge: 'r1@62', type: 'truss' }])).toBe(null)
+  })
+  it('a road is put up only between the ends of its deck', () => {
+    expect([5, 10, 15, 21].map((s) => liftAt([[10, 4], [20, 6]], s))).toEqual([null, 4, 5, null])
+  })
+})
+
+describe('the editor and the engine', () => {
+  it('know the same words', async () => {
+    const { BRIDGE_CHOICES } = await import('../src/editor/store/schema')
+    const t = await import('../src/world/bridges/bridgetype')
+    const words = (k: keyof typeof BRIDGE_CHOICES) => BRIDGE_CHOICES[k].map((o) => o.value)
+    expect(words('bridge')).toEqual([...t.BRIDGE_TYPES])
+    expect(words('bridge_rail')).toEqual([...t.BRIDGE_RAILS])
+    expect(words('bridge_pier')).toEqual([...t.BRIDGE_PIERS])
+    expect(words('bridge_colour')).toEqual([...t.BRIDGE_COLOURS])
+  })
+})

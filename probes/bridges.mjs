@@ -3,7 +3,7 @@
 //   node probes/bridges.mjs <address of the build>/index.html <site> <views.json> <out dir>
 //
 // `views.json`: [{ "name", "eye": [x, y, z], "at": [x, y, z], "wait": 40 }], in site metres (x east, y north, z up);
-// a z written as "+2" is that far over the ground. Prints, for each, the draw calls, the triangles and what the bridges
+// a z written as "+2" is that far over the ground; `bare` takes the trees and the grass away. Prints, for each, the draw calls, the triangles and what the bridges
 // share of both. DATA=<dir> serves <dir>/<site>/<file> in place of the site's own file of that name (a staged
 // bridges.json, a structures.json); DIST=<dir> serves another build at the same address; CHROME names the browser.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -36,6 +36,8 @@ for (const v of views) {
     const to = ([x, y, z]) => [x, typeof z === 'string' ? (P.site.heightAt(x, y) ?? 0) + Number(z) : z, -y]
     window.holdView = () => { P.camera.position.set(...to(v.eye)); P.orbit.target.set(...to(v.at)); P.orbit.update() }
     window.holdView()
+    for (const k of ['trees', 'grass']) if (P.site.layers[k]) P.site.layers[k].visible = !v.bare
+    for (const el of document.body.children) if (!(el instanceof HTMLCanvasElement) && !el.querySelector('canvas')) el.style.visibility = 'hidden'
   }, { v, time: v.time ?? '10:30' })
   // the world arrives round the eye, frame by frame: until the pump is empty near it, or the time is up
   const t0 = Date.now(), most = (v.wait ?? 60) * 1000
@@ -48,7 +50,7 @@ for (const v of views) {
   const n = await p.evaluate(async () => {
     const P = window.piedmont, R = P.renderer, frame = () => new Promise((r) => requestAnimationFrame(() => r()))
     const count = async () => { R.info.autoReset = false; R.info.reset(); await frame(); await frame(); const c = { calls: R.info.render.calls / 2, tris: R.info.render.triangles / 2 }; R.info.autoReset = true; return c }
-    const all = await count(), layer = P.site.layers.bridges ?? P.site.layers.structures
+    const all = await count(), layer = P.site.bridges?.group ?? P.site.layers.structures
     const was = layer.visible; layer.visible = false; const none = await count(); layer.visible = was
     await frame()
     let meshes = 0, tris = 0; layer.traverse((o) => { if (o.isMesh) { meshes++; tris += ((o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1) } })

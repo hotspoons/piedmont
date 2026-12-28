@@ -34,6 +34,13 @@ export interface Adjust {
    *  0 is a safe neutral rather than a sentinel. */
   row_heading_deg: number
   row_spacing_m: number
+  /** the bridges whose middle is in the area: their kind and how they are made (world/bridges/bridgetype.ts).
+   *  null, and 0 for the span, leave it to the game */
+  bridge: string | null
+  bridge_rail: string | null
+  bridge_pier: string | null
+  bridge_colour: string | null
+  bridge_span_m: number
 }
 
 export interface Area {
@@ -149,10 +156,30 @@ export interface StructureItem {
   yaw_offset_deg?: number
 }
 
+/**
+ * The kind of ONE bridge the map already has, on any road, path or railway. `bridge` is its id in the bake's
+ * `bridges.json` (`site.bridges.list()`); x and y are for people, and for finding it. What is absent is left to the
+ * game's own rules, and to the areas it stands in.
+ */
+export interface BridgeTypeItem {
+  id: string
+  name: string
+  kind: 'bridge_type'
+  bridge: string
+  x: number
+  y: number
+  type?: string
+  rail?: string
+  pier?: string
+  colour?: string
+  span_m?: number
+}
+
 export interface Structures {
   version: 1
-  items: StructureItem[]
+  items: (StructureItem | BridgeTypeItem)[]
 }
+export const isBridgeType = (it: StructureItem | BridgeTypeItem): it is BridgeTypeItem => it.kind === 'bridge_type'
 
 export const STRUCTURE_KINDS: { kind: StructureKind; label: string; note: string }[] = [
   { kind: 'bridge_over', label: 'Bridge over the road', note: 'A bridge you drive under.' },
@@ -175,6 +202,11 @@ export const NEUTRAL: Adjust = {
   crop: null,
   row_heading_deg: 0,
   row_spacing_m: 0.76,
+  bridge: null,
+  bridge_rail: null,
+  bridge_pier: null,
+  bridge_colour: null,
+  bridge_span_m: 0,
 }
 
 /** The texture sets pipelines/surfaces/gen.py bakes; `null` means "whatever the classifier said". */
@@ -182,6 +214,17 @@ export const SURFACE_CLASSES = ['asphalt_new', 'asphalt_aged', 'asphalt_patched'
 
 /** What trees.ts can actually grow; `null` means "pick by height as usual". */
 export const SPECIES = ['oak', 'ash', 'aspen', 'pine']
+
+/** What a bridge can be, in the words of the panel; the values are the engine's (world/bridges/bridgetype.ts), and a test holds the two together. */
+export const BRIDGE_CHOICES: Record<'bridge' | 'bridge_rail' | 'bridge_pier' | 'bridge_colour', { value: string; label: string }[]> = {
+  bridge: [
+    { value: 'culvert', label: 'Culvert' }, { value: 'slab', label: 'Concrete slab' }, { value: 'beam', label: 'Concrete beams' }, { value: 'steel', label: 'Steel girders' }, { value: 'box', label: 'Concrete box' },
+    { value: 'haunched', label: 'Deep over its piers' }, { value: 'truss', label: 'Steel truss' }, { value: 'arch', label: 'Arches' }, { value: 'cable', label: 'Cable-stayed' }, { value: 'suspension', label: 'Suspension' }, { value: 'timber', label: 'Timber' },
+  ],
+  bridge_rail: [{ value: 'barrier', label: 'Concrete barrier' }, { value: 'balustrade', label: 'Stone parapet' }, { value: 'guard', label: 'Guard rail' }, { value: 'railing', label: 'Railing' }, { value: 'none', label: 'Nothing' }],
+  bridge_pier: [{ value: 'columns', label: 'Columns and a cap' }, { value: 'wall', label: 'A wall' }, { value: 'single', label: 'One column' }],
+  bridge_colour: [{ value: 'concrete', label: 'Concrete' }, { value: 'white', label: 'White' }, { value: 'stone', label: 'Stone' }, { value: 'green', label: 'Green' }, { value: 'blue', label: 'Blue' }, { value: 'grey', label: 'Grey' }, { value: 'rust', label: 'Rust brown' }, { value: 'red', label: 'Red' }, { value: 'wood', label: 'Wood' }],
+}
 
 /**
  * The dropdown vocabularies, and who consumes each one. A `null` selection always means "as the
@@ -194,6 +237,10 @@ export const PICKERS: { key: keyof Adjust; group: AdjustGroup; label: string; op
   { key: 'surface_class', group: 'road', label: 'Road surface', options: [{ value: 'asphalt_new', label: 'New asphalt' }, { value: 'asphalt_aged', label: 'Old asphalt' }, { value: 'asphalt_patched', label: 'Patched asphalt' }, { value: 'chipseal', label: 'Chip seal' }, { value: 'concrete', label: 'Concrete' }, { value: 'shoulder_gravel', label: 'Gravel' }], note: 'For the road where it crosses this area.' },
   { key: 'markings', group: 'road', label: 'Painted lines', options: [{ value: 'none', label: 'No lines' }, { value: 'class', label: 'Centre line only' }, { value: 'full', label: 'Centre, edges and lanes' }], note: '' },
   { key: 'centre_line', group: 'road', label: 'Centre line', options: [{ value: 'dashed', label: 'Dashed: overtake either way' }, { value: 'solid', label: 'Solid: no overtaking' }, { value: 'solid_left', label: 'Solid on the left' }, { value: 'solid_right', label: 'Solid on the right' }], note: '' },
+  { key: 'bridge', group: 'bridge', label: 'Kind of bridge', options: BRIDGE_CHOICES.bridge, note: 'For every bridge whose middle is in this area. One bridge alone is set under Bridges.' },
+  { key: 'bridge_rail', group: 'bridge', label: 'At its edges', options: BRIDGE_CHOICES.bridge_rail, note: '' },
+  { key: 'bridge_pier', group: 'bridge', label: 'What it stands on', options: BRIDGE_CHOICES.bridge_pier, note: 'Where a road below is in the way, whatever fits stands there instead.' },
+  { key: 'bridge_colour', group: 'bridge', label: 'Colour', options: BRIDGE_CHOICES.bridge_colour, note: 'Of its steel, or of the stone of an arch.' },
 ]
 
 /** Shown only when `cover === 'crop'`: the rows themselves. */
@@ -202,7 +249,7 @@ export const CROP_FIELDS: { key: keyof Adjust; label: string; step: number; note
   { key: 'row_spacing_m', label: 'Between rows (m)', step: 0.02, note: '0.76 m is a row of corn in the US.' },
 ]
 
-export type AdjustGroup = 'trees' | 'grass' | 'ground' | 'road'
+export type AdjustGroup = 'trees' | 'grass' | 'ground' | 'road' | 'bridge'
 
 export interface SliderDef {
   key: keyof Adjust
@@ -227,6 +274,7 @@ export const SLIDERS: SliderDef[] = [
   { key: 'grass_density', group: 'grass', label: 'How thick', min: 0, max: 3, step: 0.05, unit: '×', note: 'How many blades of grass' },
   { key: 'grass_height', group: 'grass', label: 'How tall', min: 0, max: 3, step: 0.05, unit: '×', note: 'How long the blades are' },
   { key: 'ground_offset_m', group: 'ground', label: 'Raise the ground', min: -10, max: 10, step: 0.25, unit: 'm', note: 'Beside the road. It fades in from the edge, so the road itself never moves' },
+  { key: 'bridge_span_m', group: 'bridge', label: 'Between piers', min: 0, max: 150, step: 1, unit: 'm', note: 'About how far apart its piers stand. 0 leaves it to the kind of bridge' },
 ]
 
 // `location` guarded: the pure parts of this module (the frame check) are unit-tested under node

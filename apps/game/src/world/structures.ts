@@ -16,7 +16,8 @@ import { fitModel, loadAssetModel, type CatalogEntry } from './placements'
 export interface StructureOverride {
   id: string
   name?: string
-  kind: 'flatten' | 'suppress' | 'bridge_over'
+  /** `bridge_type`: the kind of one bridge (world/bridges/), which has no metres along the spine */
+  kind: 'flatten' | 'suppress' | 'bridge_over' | 'bridge_type'
   s_start: number
   s_end: number
   clearance_m?: number

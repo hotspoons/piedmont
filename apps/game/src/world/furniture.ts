@@ -1105,7 +1105,7 @@ export async function buildSidewalks(
   /** a city street's paving: its walks are the wide square flags, tagged or not */
   cityAt: (x: number, z: number) => boolean = () => false,
   /** crossings: the drawn asphalt's height (null off it), and where a junction's own ladder is down already */
-  crossing: { roadAt?: (x: number, z: number) => number | null; painted?: (x: number, z: number) => boolean; paint?: THREE.Material } = {},
+  crossing: { roadAt?: (x: number, z: number) => number | null; painted?: (x: number, z: number) => boolean; paint?: THREE.Material; overDeck?: (pts: readonly (readonly number[])[]) => boolean } = {},
 ): Promise<SidewalkResult> {
   const group = new THREE.Group()
   group.name = 'sidewalks'
@@ -1447,7 +1447,7 @@ export async function buildSidewalks(
   bars.addTo(group, 'sidewalk:crossingbars', crossing.paint ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
   // paths and railways ride this stream but are not walks: sweep them as ribbons
   if (trailRuns.length) {
-    const t = buildTrailsAndRail(trailRuns, groundAt, manifest.slug)
+    const t = buildTrailsAndRail(trailRuns, groundAt, manifest.slug, crossing.overDeck)
     group.add(t.group)
     counts.trails = t.counts.trails
     counts.rail = t.counts.rail

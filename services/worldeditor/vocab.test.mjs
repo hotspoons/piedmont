@@ -30,6 +30,7 @@ test('weather, season, transport, hideable, hud parts and point kinds match the 
   assert.deepEqual(V.SEASONS, list('visuals/season.ts', 'SEASONS'))
   assert.deepEqual(V.UPKEEP_EFFECTS, list('world/upkeep.ts', 'EFFECTS'))
   assert.deepEqual(V.UPKEEPS, [...read('world/upkeep.ts').matchAll(/^  \{ id: '([a-z-]+)', label/gm)].map((m) => m[1]))
+  for (const k of ['BRIDGE_TYPES', 'BRIDGE_RAILS', 'BRIDGE_PIERS', 'BRIDGE_COLOURS']) assert.deepEqual(V[k], list('world/bridges/bridgetype.ts', k), k)
   assert.deepEqual(V.POINT_KINDS, list('game/world/points.ts', 'POINT_KINDS'))
   assert.deepEqual(V.POINT_MODES, list('game/world/points.ts', 'POINT_MODES'))
   assert.deepEqual(V.NPC_KINDS, list('game/npc/npcspecs.ts', 'NPC_KINDS'))
@@ -80,4 +81,13 @@ test('the building classes match the app’s list and its built-in set', async (
   const v = await V.vocab()
   assert.deepEqual(v.buildings.classes.map((c) => c.id), V.BUILDING_CLASSES)
   assert.ok(v.buildings.classes.find((c) => c.id === 'skyscraper').min_height_m >= 30, 'the tower rule is a height')
+})
+
+test('what a document says of bridges is checked', () => {
+  const area = (adjust) => ({ areas: [{ id: 'a-1', adjust }] }), item = (o) => ({ items: [{ id: 'bt-1', kind: 'bridge_type', bridge: 'r1@20', ...o }, { id: 'st-1', kind: 'flatten', span_m: 1 }] })
+  assert.deepEqual(V.bridgesWrong('adjustments.json', area({ bridge: 'arch', bridge_rail: null, bridge_span_m: 0 })), [])
+  assert.deepEqual(V.bridgesWrong('structures.json', item({ type: 'truss', span_m: 60 })), [])
+  assert.match(V.bridgesWrong('adjustments.json', area({ bridge: 'rope' }))[0], /a-1: adjust\.bridge must be one of culvert/)
+  assert.equal(V.bridgesWrong('structures.json', item({ bridge: undefined, colour: 'pink', span_m: 1 })).length, 3)
+  assert.deepEqual(V.bridgesWrong('zones.json', item({ type: 'rope' })), [])
 })

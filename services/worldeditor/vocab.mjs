@@ -37,6 +37,29 @@ export function upkeepWrong(u) {
   }
   return null
 }
+/** bridges (world/bridges/bridgetype.ts): the kinds, what stands at their edges, what they stand on, and their colours */
+export const BRIDGE_TYPES = ['culvert', 'slab', 'beam', 'steel', 'box', 'haunched', 'truss', 'arch', 'cable', 'suspension', 'timber']
+export const BRIDGE_RAILS = ['barrier', 'balustrade', 'guard', 'railing', 'none']
+export const BRIDGE_PIERS = ['columns', 'wall', 'single']
+export const BRIDGE_COLOURS = ['concrete', 'white', 'stone', 'green', 'blue', 'grey', 'rust', 'red', 'wood']
+const BRIDGE_WORDS = { type: BRIDGE_TYPES, rail: BRIDGE_RAILS, pier: BRIDGE_PIERS, colour: BRIDGE_COLOURS }
+/** what is wrong with what a site's adjustments.json or structures.json says of bridges, one line each */
+export function bridgesWrong(name, doc) {
+  const out = []
+  const words = (at, o, key) => { for (const [k, list] of Object.entries(BRIDGE_WORDS)) { const v = o?.[key(k)]; if (v != null && !list.includes(v)) out.push(`${at}.${key(k)} must be one of ${list.join(', ')}, or null`) } }
+  const span = (at, v) => { if (v != null && v !== 0 && !(Number.isFinite(v) && v >= 4 && v <= 1600)) out.push(`${at} must be metres from 4 to 1600, or 0`) }
+  if (name === 'adjustments.json') for (const a of Array.isArray(doc?.areas) ? doc.areas : []) {
+    words(`${a?.id}: adjust`, a?.adjust, (k) => (k === 'type' ? 'bridge' : `bridge_${k}`))
+    span(`${a?.id}: adjust.bridge_span_m`, a?.adjust?.bridge_span_m)
+  }
+  if (name === 'structures.json') for (const i of Array.isArray(doc?.items) ? doc.items : []) {
+    if (i?.kind !== 'bridge_type') continue
+    if (typeof i.bridge !== 'string' || !i.bridge) out.push(`${i.id}: bridge must be the id of a bridge in the map's web/bridges.json`)
+    words(`${i.id}`, i, (k) => k)
+    span(`${i.id}.span_m`, i.span_m)
+  }
+  return out
+}
 export const SEASONS = ['winter', 'spring', 'summer', 'autumn']
 /** people on foot (npcspecs.ts): what kind of person, what they do, and what being hit makes them do */
 export const NPC_KINDS = ['passer-by', 'jogger', 'player-character', 'sprinter', 'thug', 'guard', 'brute']
@@ -112,6 +135,10 @@ export async function vocab() {
       profile: PROFILES,
       time: 'HH:MM, local to the site',
       physics: 'not a key: a level with a traffic simulation runs physics, and its player drives the physics car',
+    },
+    bridges: {
+      type: BRIDGE_TYPES, rail: BRIDGE_RAILS, pier: BRIDGE_PIERS, colour: BRIDGE_COLOURS,
+      note: 'the game chooses a kind for every bridge of a map. To choose for all bridges in a place, give an area of adjustments.json `adjust: { bridge, bridge_rail, bridge_pier, bridge_colour, bridge_span_m }`; the smallest area wins. For one bridge, add to structures.json `items: { id, name, kind: "bridge_type", bridge, x, y, type, rail, pier, colour, span_m }`, where bridge is its id in sites/<slug>/web/bridges.json. What is left out stays the game’s choice',
     },
     points: { kind: POINT_KINDS, mode: POINT_MODES, vehicle: VEHICLES },
     people: { kind: NPC_KINDS, does: NPC_DOES, temper: NPC_TEMPERS, team: "'player', 'neutral', or any word: a side that is every other side's foe unless api.npcs.stance says otherwise" },

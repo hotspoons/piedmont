@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { WEATHERS } from './vocab.mjs'
+import { WEATHERS, bridgesWrong } from './vocab.mjs'
 
 /**
  * The files the editor may write beside a bake. Exactly the vite middleware's list.
@@ -132,11 +132,14 @@ export class Store {
     // Must be JSON, and must be JSON BEFORE anything is written. The status matters: an unparseable
     // body is the client's fault and a 400, and letting SyntaxError travel un-tagged made it a 500,
     // which tells a person the service is broken when their editor sent rubbish.
+    let doc
     try {
-      JSON.parse(body.toString('utf8'))
+      doc = JSON.parse(body.toString('utf8'))
     } catch (e) {
       throw Object.assign(new Error(`not JSON: ${e.message}`), { status: 400 })
     }
+    const wrong = bridgesWrong(path.basename(file), doc)
+    if (wrong.length) throw Object.assign(new Error(wrong.join('\n')), { status: 400 })
     if (!existsSync(path.dirname(file))) throw Object.assign(new Error(`no site ${path.dirname(rel)} on this volume`), { status: 404 })
     return this.writeAtomic(file, body)
   }
