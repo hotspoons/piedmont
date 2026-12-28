@@ -11,7 +11,8 @@ vec2 bedStones(vec2 p) {
   float a = 9.0, b = 9.0, id = 0.0;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     vec2 g = vec2(float(x), float(y)), c = i + g;
-    vec2 o = fract(sin(vec2(dot(c, vec2(127.1, 311.7)), dot(c, vec2(269.5, 183.3)))) * 43758.5453);
+    // no sin() of a big number: kilometres from the middle of a map a graphics card gives every stone the same place
+    vec2 w = mod(c, 1021.0), o = vec2(swardHash(w), swardHash(w + 57.3));
     float d = length(g + 0.03 + 0.94 * o - f);
     if (d < a) { b = a; a = d; id = o.x; } else if (d < b) b = d;
   }

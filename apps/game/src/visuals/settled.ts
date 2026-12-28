@@ -32,7 +32,9 @@ if ( uSettled.w > 0.001 ) {
 	// a little noise in the band, so the line where it runs out is not a contour
 	float snowUp = dot( viewMatrix[ 1 ].xyz, normal );
 	#ifdef USE_FOG
-	snowUp += ( fract( sin( dot( floor( vFogWorld.xz * 3.0 ), vec2( 127.1, 311.7 ) ) ) * 43758.5453 ) - 0.5 ) * 0.14;
+	vec3 snowQ = fract( vec3( mod( floor( vFogWorld.xz * 3.0 ), 4093.0 ).xyx ) * 0.1031 ); // hashes.ts, in line
+	snowQ += dot( snowQ, snowQ.yzx + 33.33 );
+	snowUp += ( fract( ( snowQ.x + snowQ.y ) * snowQ.z ) - 0.5 ) * 0.14;
 	#endif
 	float snowOn = uSettled.w * ${most} * smoothstep( 0.42 - 0.12 * uSettled.w, 0.9 - 0.35 * uSettled.w, snowUp );
 	#ifdef SNOW_OFF
