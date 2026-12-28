@@ -104,7 +104,7 @@ body.no-map .gamehud { --map-h: 0px; }
 }
 body.no-map .gh-read { left: var(--map-x); bottom: calc(var(--map-y) + 44px); }
 body.no-map .gh-job[hidden] ~ .gh-read { bottom: var(--map-y); }
-.gh-where { font-size: var(--text-md); font-weight: var(--weight-medium); white-space: pre; animation: gh-in 240ms var(--ease); }
+.gh-where { font-size: var(--text-md); font-weight: var(--weight-medium); white-space: pre; font-variant-numeric: tabular-nums; }
 @keyframes gh-in { from { opacity: 0; } }
 .gh-tags { display: flex; gap: var(--s2); font-size: var(--text-sm); font-weight: var(--weight-medium); }
 .gh-tags:empty { display: none; }

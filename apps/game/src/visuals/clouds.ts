@@ -719,7 +719,17 @@ void main() {
 	vec4 cloud = textureLod( tCloud, vUv, 0.0 );
 	if ( cloud.a < 1e-3 ) return;
 	float dist = z * length( vec3( ( vUv * 2.0 - 1.0 ) * uLens, 1.0 ) );
-	vec2 stands = textureLod( tFar, vUv, 0.0 ).rg * 1000.0;
+	// A ray that met no cloud this frame wrote no distance, though the built-up picture has cloud there still. Read as
+	// one, that nothing is a cloud at the lens, and it came out as pale squares on an aircraft's wings: only those that met some count
+	vec2 at = vUv * vec2( textureSize( tFar, 0 ) ) - 0.5, f = fract( at );
+	ivec2 corner = ivec2( floor( at ) ), last = textureSize( tFar, 0 ) - 1;
+	vec3 met = vec3( 0.0 );
+	for ( int j = 0; j < 2; j ++ ) for ( int i = 0; i < 2; i ++ ) {
+		vec2 d = texelFetch( tFar, clamp( corner + ivec2( i, j ), ivec2( 0 ), last ), 0 ).rg;
+		if ( d.x > 0.0 ) met += vec3( d, 1.0 ) * ( ( i == 0 ? 1.0 - f.x : f.x ) * ( j == 0 ? 1.0 - f.y : f.y ) + 1e-3 );
+	}
+	// none of them did: some way off, which the ground is and what the player sits in is not
+	vec2 stands = met.z > 0.0 ? met.xy / met.z * 1000.0 : vec2( 1500.0, 300.0 );
 	// light dies away evenly from where the cloud starts, and does it over (mean - start)
 	float part = 1.0 - exp( -max( dist - stands.y, 0.0 ) / max( stands.x - stands.y, 5.0 ) );
 	float clear = 1.0 - cloud.a * part;

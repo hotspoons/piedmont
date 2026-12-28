@@ -182,7 +182,8 @@ Out of the car the same keys mean:
 | R / F | | reset | reset | up / down | nose up / down | climb / dive |
 | Shift | run | full throttle | full throttle, or a faster stroke | faster | afterburner (jet) | faster |
 | Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | stop | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
-| Left Ctrl | | gun out | | fire (helicopter) | fire | |
+| Left Ctrl | | gun out | | guns (helicopter) | guns | |
+| X | dodge | | | rocket (helicopter) | rocket (jet) | |
 
 and on a gamepad:
 
@@ -193,9 +194,9 @@ and on a gamepad:
 | LB / RB | guard, or held beside a car what is in it / next weapon | gun: fire / hold out | | turn left / right | rudder | rudder |
 | Triggers | left: map | brake / throttle | brake, then back / throttle, to the floor for all of it | down / up | right: more throttle, to the floor for the afterburner; left: less, then the brake | right: beat faster; left: slow down |
 | A | jump | brake, hop | stop | faster | air brake | air brake, beat upward |
-| X | strike, fire | headlights | headlights (motor boat) | fire (helicopter) | fire | |
-| B | | | | lights | lights | lights |
-| Left stick click | run: on, off | | | | | |
+| X | strike, fire | headlights | headlights (motor boat) | guns (helicopter) | guns | |
+| B | dodge | | | rocket (helicopter) | rocket (jet) | |
+| Left stick click | run: on, off | | | lights | lights | lights |
 
 **The jet.** Hold the right trigger all the way down (Shift on the keyboard) for the afterburner: a long flame, a deeper roar,
 and about 820 mph near the ground against 650 without it. Higher up the air is thinner and it goes faster still, past 1000 mph at 20,000 feet. A lighter pull only opens the
@@ -220,8 +221,15 @@ The hawk and the winged person do the same while they are on their feet. On the 
 
 What flaps its wings banks with the stick and levels itself.
 
-**Three views in the air.** Anything that flies has a third view between the other two: from behind and *locked to the
-aircraft*, like a flight simulator. It banks, rolls and loops with the aircraft, so it is the horizon that tilts. The mouse or the right stick still looks round.
+**Three views in the air.** Anything that flies starts in the view *locked to the aircraft*, from behind, like a flight
+simulator: it banks, rolls and loops with the aircraft, so it is the horizon that tilts. The camera button (C) goes on to the
+first person, and then to the view from behind that keeps level. The mouse or the right stick looks round in all of them.
+
+**Rockets from the air.** The helicopter and the jet carry them: X on the keyboard, B on a gamepad, one a press. They go
+where you look, as far off the nose as the rails swing, reach about 3 km, and do what the car's do when they land.
+
+**What is on the screen.** The street, your height above sea level, the heading and the speed stand beside the small map.
+**Screen** in the pause menu turns each of them, and the map, on or off.
 
 **The view from behind** looks up as far as 45° and never goes under the road or the car. `CAM_UP_DEG` in the tuning
 panel changes it. The first person looks up freely.

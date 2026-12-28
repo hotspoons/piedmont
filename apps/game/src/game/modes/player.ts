@@ -40,6 +40,8 @@ const LENS = { radius: 0.22, height: 0.44, step: 0 }
  */
 export type View = 'behind' | 'locked' | 'first'
 const VIEWS: readonly View[] = ['behind', 'locked', 'first']
+/** what the player has not chosen yet: with the aircraft in anything that flies (Rich, 2026-12-28) */
+const firstView = (row: ModeRow): View => (row.camera.first ? 'first' : row.medium === 'air' ? 'locked' : 'behind')
 
 export class ModePlayer {
   id: ModeId | null = null
@@ -96,7 +98,7 @@ export class ModePlayer {
 
   get row(): ModeRow | null { return this.id ? modeRow(this.id) : null }
   /** where it is seen from */
-  get seenFrom(): View { return this.id ? this.views.get(this.id) ?? (modeRow(this.id).camera.first ? 'first' : 'behind') : 'behind' }
+  get seenFrom(): View { return this.id ? this.views.get(this.id) ?? firstView(modeRow(this.id)) : 'behind' }
   get firstPerson(): boolean { return this.seenFrom === 'first' }
 
   /** turn the view: the walker's head, or the camera round everything else */

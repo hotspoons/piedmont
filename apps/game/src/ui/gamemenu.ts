@@ -15,7 +15,7 @@ import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
 import { BINDING_GROUPS } from './bindinggroups'
 import type { UiEdges } from '@apex/engine/input/UiEdges'
 import type { GameInput } from '../game/move/gameinput'
-import type { GamePolicy, UiMode } from '../game/session/gamepolicy'
+import type { GamePolicy, HudPart, UiMode } from '../game/session/gamepolicy'
 import { ACTION_LABELS, type Action, type GameSettings } from '../game/session/gamesettings'
 import type { UiSound } from './uisound'
 import { MenuView, type MenuSection } from './menuview'
@@ -32,6 +32,11 @@ export interface Flag {
   get(): boolean
   set(v: boolean): void
 }
+
+const HUD_ROWS: readonly [HudPart | 'map', string, string?][] = [
+  ['map', 'Small map'], ['road', 'Street name'], ['elevation', 'Height', 'Above sea level'], ['heading', 'Heading'], ['speed', 'Speed'], ['gear', 'Gear'],
+  ['objectives', 'Goals and score'], ['waypoint', 'The way to the next place'], ['health', 'Health, magic and weapons'],
+]
 
 export interface GameMenuHost {
   settings: GameSettings
@@ -85,6 +90,8 @@ export interface GameMenuHost {
   /** the settings changed: push the volumes at the audio, the bindings at the input */
   applyAudio(): void
   applyBindings(): void
+  /** which pieces of the readout are on the screen */
+  applyHud(): void
   /**
    * The world's stages, for a level select — where the finish screen's "Exit to menu" leads when
    * there is somewhere else to go. Absent, or one stage: no Levels row.
@@ -389,6 +396,11 @@ export class GameMenu {
     }
     if (p.allows('display.interface')) items.push(flag('Hide the interface', d.interface, 'M. Nothing on screen but the world'))
     if (p.allows('display.perf')) items.push(flag('Performance stats', d.perf, 'F7. Frame rate, slow frames, draw calls and memory'))
+    if (p.allows('display.hud')) {
+      items.push({ kind: 'info', label: 'While you play' })
+      // (one a program has taken away is not the player's to put back)
+      for (const [id, label, hint] of HUD_ROWS) if (id === 'map' || p.hud[id]) items.push(flag(label, { get: () => h.settings.data.hud[id] !== false, set: (v) => { h.settings.update((x) => (x.hud[id] = v)); h.applyHud() } }, hint))
+    }
     if (p.allows('display.theme')) items.push(choice('Panels', d.theme, 'The colours of the settings and tuning panels'))
     return items
   }

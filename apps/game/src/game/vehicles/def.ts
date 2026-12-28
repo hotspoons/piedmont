@@ -202,6 +202,15 @@ export interface VehicleDef {
     /** They hang outside and are drawn. */
     hung?: boolean
   }
+  /** The rockets of something that flies: one a press, from each rail in turn. */
+  rockets?: {
+    /** The rails: forward, up, right. */
+    at: [number, number, number][]
+    /** How far off the nose they follow the view. (rad) */
+    cone?: number
+    /** They hang outside and are drawn. */
+    hung?: boolean
+  }
   /** What a crash does to it. */
   damage?: {
     /** Its body dents. For the car model. */

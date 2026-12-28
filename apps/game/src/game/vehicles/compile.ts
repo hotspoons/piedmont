@@ -51,6 +51,7 @@ export function rowOf(d: WholeVehicle, info: MovementInfo): ModeRow {
     lamps: l?.head && l.tail ? some({ head: l.head, tail: l.tail, power: l.power, noRed: l.noRed }) : undefined,
     roar: d.sounds?.roar as ModeRow['roar'],
     guns: d.guns && (some({ at: d.guns.at, cone: d.guns.cone ?? 0.2, hung: d.guns.hung }) as ModeRow['guns']),
+    rockets: d.rockets && (some({ at: d.rockets.at, cone: d.rockets.cone ?? 0.2, hung: d.rockets.hung }) as ModeRow['rockets']),
     icon: d.icon,
     hud: d.hud,
   })

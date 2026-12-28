@@ -16,6 +16,8 @@
 type Ring = [number, number][]
 interface Entry {
   ring: Ring
+  /** how tall it stands, m; 0 for what is only paved */
+  tall: number
   x0: number
   y0: number
   x1: number
@@ -34,7 +36,7 @@ export class FootprintMask {
   }
 
   /** index these footprints; returns the box they cover, or null when none were new */
-  add(list: readonly { ring?: Ring | null }[]): [number, number, number, number] | null {
+  add(list: readonly { ring?: Ring | null; height_m?: number | null }[]): [number, number, number, number] | null {
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity
     for (const b of list) {
       const ring = b.ring
@@ -48,7 +50,7 @@ export class FootprintMask {
         if (y > y1) y1 = y
       }
       if (!Number.isFinite(x0)) continue
-      const e: Entry = { ring, x0, y0, x1, y1 }
+      const e: Entry = { ring, tall: b.height_m ?? 0, x0, y0, x1, y1 }
       // padded by a cell so a query with clearance finds the footprint from the next cell over
       for (let cy = Math.floor(y0 / this.cell) - 1; cy <= Math.floor(y1 / this.cell) + 1; cy++) {
         for (let cx = Math.floor(x0 / this.cell) - 1; cx <= Math.floor(x1 / this.cell) + 1; cx++) {
@@ -65,6 +67,14 @@ export class FootprintMask {
       if (y1 > by1) by1 = y1
     }
     return Number.isFinite(bx0) ? [bx0, by0, bx1, by1] : null
+  }
+
+  /** how tall what stands at (x, y) is, m; 0 where nothing does */
+  tallAt(x: number, y: number): number {
+    let tall = 0
+    for (const e of this.grid.get(`${Math.floor(x / this.cell)},${Math.floor(y / this.cell)}`) ?? [])
+      if (e.tall > tall && x >= e.x0 && x <= e.x1 && y >= e.y0 && y <= e.y1 && inRing(e.ring, x, y)) tall = e.tall
+    return tall
   }
 
   /**

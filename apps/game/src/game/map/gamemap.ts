@@ -159,6 +159,8 @@ export class GameMap {
   // ---- what the game says --------------------------------------------------------------------
 
   get open(): boolean { return this.full }
+  /** is the small one on the screen? */
+  get shown(): boolean { return this.visible }
   get options(): Readonly<MapOptions> { return this.opt }
   /** a program may hide the map (`api.hide('minimap')`) */
   show(on: boolean): void {

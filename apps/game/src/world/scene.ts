@@ -313,6 +313,8 @@ export interface Site {
   waveAt: (x: number, z: number) => number
   /** is world x, z inside a building's footprint, or within `pad` metres of one */
   insideBuilding: (x: number, z: number, pad?: number) => boolean
+  /** how tall the building at world x, z is, m, whether or not it is near enough to be solid; 0 for none */
+  buildingTall: (x: number, z: number) => number
   /**
    * Knows the outline of every building within `r` metres of site x, y once it is done, built or not: buildings
    * stream in, and until one has, `insideBuilding` with a pad would call its ground open.
@@ -5953,6 +5955,7 @@ if (uLodOn > 0.5) {
     waveAt: (x, z) => water.wave(x, -z),
     // a room that can be stood in is not the inside of a solid building
     insideBuilding: (x, z, pad = 0) => (footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z))) || (pad > 0 && early.inside(x, -z, pad)),
+    buildingTall: (x, z) => footprints.tallAt(x, -z),
     outlines,
     outlined,
     decksNear: (x, z, r) => decksNearOut(x, z, r),

@@ -65,6 +65,7 @@ export const SETTING_CONTROLS = {
   'display.theme': 'dark or light chrome',
   'display.interface': 'the hide-the-interface toggle (M)',
   'display.units': 'mph or km/h',
+  'display.hud': 'which pieces of the readout are on the screen',
   'layers.imagery': 'aerial imagery', 'layers.horizon': 'far hills', 'layers.canopy': 'canopy blanket',
   'layers.trees': 'trees', 'layers.splats': 'captured worlds', 'layers.grass': 'grass', 'layers.rocks': 'rock', 'layers.water': 'water',
   'layers.road': 'the road', 'layers.structures': 'bridges and overpasses', 'layers.barriers': 'barriers', 'layers.sidewalks': 'sidewalks', 'layers.parking': 'parking',
