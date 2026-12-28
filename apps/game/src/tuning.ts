@@ -301,6 +301,8 @@ export let TRAFFIC_ROAM_MAX = 90
 /** EVERYDAY PEOPLE on the sidewalks while no program runs: so many a kilometre of walk round you at noon, and never more than `PEOPLE_ROAM_MAX` */
 export let PEOPLE_ROAM = 14
 export let PEOPLE_ROAM_MAX = 60
+/** the share of people who jump clear of a car they see coming */
+export let PEOPLE_DODGE = 1
 /** traffic cars further than this from the eye are simulated but not drawn (m) */
 export let TRAFFIC_DRAW_M = 700
 /** m from the player a car that ran off its road may come back at. Closer is a car from thin air */
@@ -2734,6 +2736,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TRAFFIC_ROAM_MAX', () => TRAFFIC_ROAM_MAX, (v) => (TRAFFIC_ROAM_MAX = v), [0, 300], 10, 'and never more than this many'),
           tune('PEOPLE_ROAM', () => PEOPLE_ROAM, (v) => (PEOPLE_ROAM = v), [0, 80], 1, 'everyday people on the sidewalks, a kilometre of walk round you at noon; more by shops, fewer at night and in the rain. 0 = nobody'),
           tune('PEOPLE_ROAM_MAX', () => PEOPLE_ROAM_MAX, (v) => (PEOPLE_ROAM_MAX = v), [0, 200], 5, 'and never more than this many'),
+          tune('PEOPLE_DODGE', () => PEOPLE_DODGE, (v) => (PEOPLE_DODGE = v), [0, 1], 0.05, 'how many of them jump out of the way of a car they see coming: 1 = everybody, 0 = nobody'),
           tune('TRAFFIC_DENSITY', () => TRAFFIC_DENSITY, (v) => (TRAFFIC_DENSITY = v), [0, 1], 0.05, 'traffic on all roads: a world-wide density under the painted zones. 0 lets the level decide; >0 overrides it and puts cars everywhere, live'),
           tune('TRAFFIC_MAX', () => TRAFFIC_MAX, (v) => (TRAFFIC_MAX = v), [0, 2000], 10, 'cap on traffic cars (reload the level)'),
           tune('TRAFFIC_WAKE_NS', () => TRAFFIC_WAKE_NS, (v) => (TRAFFIC_WAKE_NS = v), [200, 20000], 100, 'a hit harder than this (N·s) knocks a traffic car loose (weapons and blasts; a physics contact is graded by Δv, below)'),

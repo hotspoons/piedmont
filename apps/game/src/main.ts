@@ -5725,6 +5725,7 @@ function tuneKey(name: string) {
  * when the action was taken (the key event is then swallowed). The held actions — throttle,
  * brake, steer, handbrake — are not here: the frame loop reads them.
  */
+const VIEW_NAMES = { behind: 'From behind', locked: 'Locked to the aircraft', first: 'First person' } as const
 function hotkey(action: Action, shift = false): boolean {
   switch (action) {
     case 'drive':
@@ -5752,7 +5753,11 @@ function hotkey(action: Action, shift = false): boolean {
     case 'enter':
       return inOrOut()
     case 'camera':
-      if (me?.held) { me.toggleView(); return true }
+      if (me?.held) {
+        const view = me.nextView()
+        if (me.row?.medium === 'air') toast(VIEW_NAMES[view], 'info', 1000)
+        return true
+      }
       if (!drive.on) return false
       drive.cockpit = !drive.cockpit
       drive.car?.setCockpit(drive.cockpit)
@@ -5789,7 +5794,8 @@ function hotkey(action: Action, shift = false): boolean {
     // L: the lights, on or off, over the automatic ones — which take over again at the next dusk
     // or dawn. Rich: "keep automatic lights at night, but add a key shortcut, L".
     case 'lights': {
-      if (!litLamps()) return false
+      // on foot or as a fox they are not the player's to work, whatever is parked near by (Rich, 2026-12-28)
+      if (!litLamps() || (me?.held && !modeLamps?.root.parent)) return false
       const lit = lightsLevel() > 0.05
       lightsOverride = { on: lit ? 0 : 1, wasNight: skyNight > 0.5 }
       applyLights()
@@ -6296,6 +6302,7 @@ function frame() {
       powers.hands({ cast: input.tapped('cast', own), nextSpell: input.tapped('nextSpell', own), nextWeapon: input.tapped('nextWeapon', own), fire: foot && powers.trigger && (mouseFists.down || input.held('strike')) }, camera, field)
     }
     const who = playerBody()
+    if (people.crowd) people.crowd.dodges = T.PEOPLE_DODGE
     people.step(real, who, camera.position, passing())
     powers.step(dt, who)
   }
