@@ -158,6 +158,7 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { SSRPass } from './visuals/ssr'
 import { openGpu } from './gpu/open'
+import { alone, warmup } from './gpu/warmup'
 import { glassUniforms, installGlossChunk } from './visuals/gloss'
 import { setPuddles } from './visuals/puddles'
 import { setWindowKnobs, setWindowNight } from './visuals/windows'
@@ -1143,13 +1144,19 @@ const field: Field = {
     blastThings({ x: at.x + way.x * k, y: at.z + way.z * k, z: -(at.y + way.y * k) }, { radius: range * 0.8, impulse: force * 0.8, lift: 0.25, damage: 0.05 })
   },
 }
+// a program is made for the target that is bound: the post chain's, which the world is drawn into
+warmup.by = (o) => {
+  const was = renderer.getRenderTarget()
+  if (composer) renderer.setRenderTarget(composer.readBuffer)
+  try { renderer.compile(alone(o), camera, scene) } finally { renderer.setRenderTarget(was) }
+}
 /** the people about on foot, and the player's own fists (game/npc) */
 const people = new PeopleLayer({
   scene, actors,
   physics: () => physics,
   site: () => site,
   play: (slot, o) => { sfx.play(slot, { at: o.at, gain: o.gain, rate: o.rate, ref: 8 }) },
-  warm: (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) },
+  warm: (o) => { void warmup.add(o, true) },
   jolt: (k) => input.haptics.rumble(Math.min(1, k), k * 0.6, 140),
   field,
 })
@@ -1157,7 +1164,7 @@ const people = new PeopleLayer({
 const powers = new PowersLayer({
   scene, people,
   play: (slot, o) => { sfx.play(slot, { at: o.at, gain: o.gain, rate: o.rate, ref: 12 }) },
-  warm: (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) },
+  warm: (o) => { void warmup.add(o, true) },
   say: (text) => toast(text, 'info', 1200),
 })
 /** everybody else who is out: on the sidewalks, while nothing is being played (game/npc/passersby.ts) */
@@ -2467,6 +2474,8 @@ async function loadSite(slug: string) {
     if (id) await openLevel(id)
   }
   if (!level) { people.open(await loadPeople(slug), null); powers.open(await loadPickups(slug), null) }
+  // there will be passers-by: their bodies and shaders are made now and not on the first street
+  if (site?.walks && T.PEOPLE_ROAM > 0) people.need()
   // a BARE world with the knob already on: the switch is a world setting, so bring traffic up
   // without waiting for the slider to move (a stage's own openLevel call has handled it above)
   if (!level && !traffic && anyTraffic() && site) {
@@ -2733,7 +2742,7 @@ async function buildTraffic(want: TrafficSpec): Promise<void> {
   scene.add(traffic.group)
   // each car model's shaders, compiled in the background as the model loads rather than on the
   // frame its first car is drawn (KHR_parallel_shader_compile where the driver has it)
-  traffic.warm = (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) }
+  traffic.warm = (o) => { void warmup.add(o) }
   // every hit on a car goes to whatever program is listening, in the program's frame (site metres)
   traffic.onHit(tellHit)
   /*
@@ -3733,7 +3742,7 @@ const modelsHost: ModelHost = {
       if (!warmedAssets.has(key)) {
         rec.compiling = true
         holder.visible = false
-        void renderer.compileAsync(holder, camera, scene).catch(() => {}).then(() => {
+        void warmup.add(holder).then(() => {
           warmedAssets.add(key)
           rec.compiling = false
           holder.visible = rec.shown
