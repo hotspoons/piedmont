@@ -186,6 +186,15 @@ found, and check it off (or delete it) when it is fixed, with the commit or link
 
 ## Also open
 
+- **Four maps have only their main roads** (2026-12-28): `annapolis-md` (17 roads), `ellicott-city-md` (12),
+  `columbia-md` (11) and `patapsco-river-md` (16). Their road graphs fall into 6 to 44 pieces, so no way is found
+  between most places. Annapolis and Ellicott City are to be baked with every street, as Odenton, Gambrills and Bowie
+  were (`all_streets`, a `boundary` 600 m round the town limits, the old origin; [bake.md](../bake.md)).
+- **Turn restrictions are not baked** — `roadgraph.bin` has empty tables for them ([roadgraph.md](../roadgraph.md)). They are
+  relations in the source, which the road query does not ask for.
+- **Maps that touch are not joined** while running; what is in the way is in [joining-maps.md](../joining-maps.md).
+- **Some roads of the old `crofton-world` lie at height 0** — 19 junctions, up to 52 m under the ground. An export with the
+  newer code, or `crofton-bowie-md` in its place, puts them right.
 - **Two-cascade sun shadows** — audited, not started; the route and its traps are in
   [specs/PLAN-CITY-LOOK.md](../specs/PLAN-CITY-LOOK.md) item 5. The one slop-newyork item from
   Rich's list (#3, lighting) still open.
