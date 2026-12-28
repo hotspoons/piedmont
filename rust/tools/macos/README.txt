@@ -12,23 +12,25 @@ PIEDMONT
 
      xattr -dr com.apple.quarantine /Applications/Piedmont.app
 
-It needs a Mac with Apple silicon and macOS 11 or later. A map is inside
-(Crofton, Maryland); it plays without a network.
+It needs a Mac with Apple silicon and macOS 11 or later. Two maps are
+inside (Crofton and Bowie, Maryland); it plays without a network.
 
 KEYS
   W A S D or arrows  drive, walk        G    get in, get out
   left shift         handbrake, run     Tab  the next vehicle
   space              jump               B    on foot      C  camera
-  F                  horn
+  F                  horn               L    lights       V  fly freely
   Escape             the menu: map, vehicle, weather, time, season, sound,
                      and what every key and button does
-  M                  memory and times
+  M                  hides the display  `    memory and times
 
 A PAD (the names are those of an Xbox pad)
   RT, LT             drive, brake       left stick     steer, walk
   A                  handbrake, jump    Y              get in, get out
   View               camera             Y, held        back on the road
-  left stick in      horn, run          right stick    look about
+  cross left, right  the vehicle before, the next one
+  X                  lights             left stick in  run
+  right stick        look about
   Start              the menu
 
 IF IT DOES NOT START, or stops, please send back:
