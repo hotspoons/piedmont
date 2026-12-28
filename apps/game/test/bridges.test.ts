@@ -210,3 +210,18 @@ describe('the walk of a bridge', () => {
     expect(b.deckAt(40, -7, 1, 0)).toBeCloseTo(8.6)
   })
 })
+
+describe('a road in the air that is only partly on the map as a bridge', () => {
+  // 400 m of road, raised all along; the map says bridge from 100 to 130
+  const plan = (earth: (x: number) => number, known: [number, number][]) => createBridges({
+    road: () => ({ id: 'r', len: 400, step: 6, highway: 'motorway', oneway: true, at: (s: number) => ({ pos: { x: s, y: 6, z: 0 }, dir: { x: 1, y: 0, z: 0 } }), half: () => 5, off: () => 0, up: (s: number) => s > 20 && s < 380, known }),
+    earth, levels: () => [], lies: () => null, outranks: () => false, bank: () => null, areas: () => [], items: () => [] } as never, null).stretchesOf(0).map((q) => [Math.round(q.s0 / 10) * 10, Math.round(q.s1 / 10) * 10])
+  it('is a deck as far as the earth is far below', () => {
+    expect(plan(() => 0, [[100, 130]])).toEqual([[20, 380]])
+    expect(plan(() => 0, [])).toEqual([[20, 380]])
+  })
+  it('and ends at the abutment where the earth comes up', () => {
+    expect(plan(() => 5, [[100, 130]])).toEqual([[60, 170]])
+    expect(plan(() => 5, [])).toEqual([])
+  })
+})
