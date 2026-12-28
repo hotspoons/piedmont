@@ -9,6 +9,7 @@ piedmont [map] [options]
   --handling <id>     stunts, street ... over the vehicle's own
   --at <east,north>   where to begin: the nearest road to it, metres (0,0)
   --traffic <n>       cars on the roads (160)
+  --seed <n>          where chance begins (1 without a window, another each time with one)
   --module <file.wasm[:order]>   a WebAssembly module; as often as you like
   --program <file.ts> a TypeScript game
   --dist <dir>        what tools/build-script.mjs made for it (rust/dist)
@@ -44,6 +45,7 @@ impl Options {
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
         let mut o = Options { start: Start::default(), modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false };
         let mut a = args;
+        let mut seed = None;
         while let Some(k) = a.next() {
             let mut v = || a.next().ok_or_else(|| format!("{k} wants something after it"));
             let num = |s: String| s.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(|| format!("{s} is not a number"));
@@ -52,6 +54,7 @@ impl Options {
                 "--vehicle" => { let id = v()?; if id.ends_with(".json") { o.start.vehicles.push(id.into()) } else { o.start.vehicle = id } }
                 "--handling" => o.start.handling = Some(v()?),
                 "--at" => { let s = v()?; let (x, y) = s.split_once(',').ok_or("--at wants east,north")?; o.start.at = Some([num(x.into())?, -num(y.into())?]) }
+                "--seed" => seed = Some(num(v()?)? as u32),
                 "--traffic" => o.start.traffic = num(v()?)? as usize,
                 "--module" => { let s = v()?; let (f, n) = s.rsplit_once(':').and_then(|(f, n)| Some((f.to_string(), n.parse().ok()?))).unwrap_or((s, 0)); o.modules.push((f.into(), n)) }
                 "--program" => o.program = Some(v()?.into()),
@@ -68,6 +71,8 @@ impl Options {
                 _ => o.start.map = Some(k.into()),
             }
         }
+        let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
+        o.start.seed = seed.unwrap_or_else(|| if o.headless || o.shot.is_some() { 1 } else { now() });
         // a file is meant by its id from here on
         if let Some(f) = o.start.vehicles.last() {
             let t = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
@@ -109,9 +114,10 @@ mod tests {
     fn read(s: &str) -> Result<Option<Options>, String> { Options::read(s.split(' ').map(String::from)) }
     #[test]
     fn a_plan_of_keys() {
-        let o = read("map --keys W:2,WA:1,-:1 --at 10,20 --module a.wasm:3 --module b.wasm").unwrap().unwrap();
+        let o = read("map --keys W:2,WA:1,-:1 --at 10,20 --module a.wasm:3 --module b.wasm --headless").unwrap().unwrap();
         assert_eq!((o.held(0.0), o.held(2.5), o.held(3.5), o.held(9.0)), (Some(&["KeyW"][..]), Some(&["KeyW", "KeyA"][..]), Some(&[][..]), None));
         assert_eq!((o.end(), o.start.at), (Some(4.0), Some([10.0, -20.0])));
+        assert_eq!((o.start.seed, read("--seed 7").unwrap().unwrap().start.seed), (1, 7));
         assert_eq!(o.modules, [("a.wasm".into(), 3), ("b.wasm".into(), 0)]);
     }
     #[test]

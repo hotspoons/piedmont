@@ -15,7 +15,9 @@ pub const NOW: usize = 32;
 pub const PATIENCE_MS: u64 = 5000;
 pub const FLOOR: &str = "globalThis.__now = new Float64Array(__buffer);\nglobalThis.performance ??= { now: () => __num(9) };\n";
 #[cfg(any(feature = "v8", feature = "quickjs"))]
-const MAIN: &str = "import live from 'native'\nimport game from 'game:main'\nglobalThis.__call = (what, dt) => what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : live.abi\nlive.begin(game)";
+const MAIN: &str = "import live from 'native'\nimport game from 'game:main'\n\
+    let s = __num(10) >>> 0\nMath.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }\n\
+    globalThis.__call = (what, dt) => what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : live.abi\nlive.begin(game)";
 
 pub trait Door {
     /// `a[0]` is which question
@@ -79,6 +81,7 @@ impl Door for Hands<'_> {
             }
             4 => { if let (Some(c), true) = (&w.car, a[1..4].iter().all(|v| v.is_finite())) { c.shove(&mut w.physics, [a[1], a[2], a[3]], [0.0; 3]) } 0.0 }
             9 => w.time * 1000.0,
+            10 => f64::from(w.seed),
             _ => f64::NAN,
         }
     }

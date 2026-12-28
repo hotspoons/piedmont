@@ -33,6 +33,8 @@ pub struct World {
     pub paused: bool,
     /// The ground is waited for and not caught up with. For a run with nobody watching: the same every time.
     pub patient: bool,
+    /// where chance begins, for the traffic and the scripts: the same number and the same keys are the same game
+    pub seed: u32,
     /// what somebody's code wants the player to see
     pub board: Board,
     pub input: Input,
@@ -68,7 +70,7 @@ pub struct Board {
 impl Default for World {
     fn default() -> Self {
         World {
-            time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
+            time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
             car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), said: vec![],
         }
     }
@@ -131,6 +133,7 @@ impl Game {
     pub fn new(s: &Start) -> Result<Self, String> {
         let mut g = Game::bare();
         let w = &mut g.world;
+        w.seed = s.seed;
         for f in &s.vehicles { w.library.add(&std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?).map_err(|e| format!("{}: {e}", f.display()))? }
         let Some(map) = &s.map else { return Ok(g) };
         let site = Site::open(map)?;
