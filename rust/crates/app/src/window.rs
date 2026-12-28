@@ -1,5 +1,5 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{dress, gpu::{open, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
+use crate::{dress, gpu::{list, open, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_render::{Gpu, Scene};
@@ -72,6 +72,7 @@ impl Screen {
         let window = Arc::new(l.create_window(look).map_err(|e| e.to_string())?);
         let one = |backends| -> Result<(wgpu::Surface<'static>, Gpu), String> {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
+            if cfg!(windows) { list(&instance, backends) }
             let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
             let gpu = open(instance, Some(&surface))?;
             Ok((surface, gpu))
@@ -81,10 +82,10 @@ impl Screen {
         for b in ways(p.o.backend.as_deref())? {
             match one(b) {
                 Ok(g) => { let card = g.1.adapter.get_info().device_type != wgpu::DeviceType::Cpu; if card || has.is_none() { has = Some(g) } if card { break } }
-                Err(e) => { println!("not by {b:?}: {e}"); if !why.is_empty() { why.push('\n') } why += &e }
+                Err(e) => { println!("not by {b:?}: {e}"); why += &format!("\n{b:?}: {e}") }
             }
         }
-        let (surface, gpu) = has.ok_or(why)?;
+        let (surface, gpu) = has.ok_or_else(|| format!("No graphics card could be used. A newer driver for it may help.{why}"))?;
         println!("{}", gpu.say());
         let (size, most) = (window.inner_size(), gpu.most());
         let mut config = surface.get_default_config(&gpu.adapter, size.width.clamp(1, most), size.height.clamp(1, most)).ok_or("this graphics driver cannot draw in a window")?;

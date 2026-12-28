@@ -1,8 +1,8 @@
 //! Windows: a program with a window has no terminal there, not even when it is started from one.
 use std::{fs::File, os::windows::io::IntoRawHandle, ptr::null};
 use windows_sys::Win32::{
-    Foundation::{HANDLE, INVALID_HANDLE_VALUE},
-    System::{Console::{AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE}, SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX}},
+    Foundation::{HANDLE, INVALID_HANDLE_VALUE, MAX_PATH},
+    System::{Diagnostics::Debug::{SetUnhandledExceptionFilter, EXCEPTION_POINTERS}, LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT}, Console::{AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE}, SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX}},
     UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND},
 };
 
@@ -42,4 +42,22 @@ pub fn tell(words: &str) {
     let (words, title) = (wide(words), wide("Piedmont"));
     // SAFETY: two texts that end with a zero; without a window of its own it stands alone
     unsafe { MessageBoxW(null::<u8>().cast_mut().cast(), words.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND); }
+}
+/// A fault that is no panic, most likely in a graphics driver: what and in whose file is written down before Windows ends the program.
+pub fn watch() {
+    unsafe extern "system" fn fault(p: *const EXCEPTION_POINTERS) -> i32 {
+        // SAFETY: Windows hands over what is true of the fault
+        let (code, at) = unsafe { let r = &*(*p).ExceptionRecord; (r.ExceptionCode, r.ExceptionAddress) };
+        let (mut m, mut name) = (std::ptr::null_mut(), [0u16; MAX_PATH as usize]);
+        // SAFETY: an address is asked for, not read, and the name has the room that is said
+        let n = unsafe { if GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, at.cast(), &mut m) != 0 { GetModuleFileNameW(m, name.as_mut_ptr(), MAX_PATH) } else { 0 } };
+        let file = if n > 0 { String::from_utf16_lossy(&name[..n as usize]) } else { "code made as it ran".into() };
+        let e = format!("The game stopped at a fault: {code:#010x} at {:#x} in {file}", (at as usize).wrapping_sub(m as usize));
+        eprintln!("piedmont: {e}");
+        crate::log::tell(&e);
+        // (and on to Windows's own report)
+        0
+    }
+    // SAFETY: the function is there as long as the program
+    unsafe { SetUnhandledExceptionFilter(Some(fault)); }
 }

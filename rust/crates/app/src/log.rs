@@ -17,6 +17,8 @@ pub fn begin() {
     let old = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| { old(p); tell(&p.to_string()) }));
     #[cfg(windows)]
+    crate::win::watch();
+    #[cfg(windows)]
     let mac = crate::win::say();
     #[cfg(not(windows))]
     let said = |c: &str, a: &[&str]| Command::new(c).args(a).output().ok().map_or_else(String::new, |o| String::from_utf8_lossy(&o.stdout).split_whitespace().collect::<Vec<_>>().join(" "));
@@ -48,7 +50,7 @@ fn redirect() -> bool { file().is_some_and(crate::win::to) }
 /// A box with what went wrong and where the rest of it is, for somebody without a terminal.
 pub fn tell(e: &str) {
     if !FILE.load(Relaxed) || !cfg!(any(windows, target_os = "macos")) { return }
-    let words = format!("{}\n\nMore is in {}", e.chars().take(900).collect::<String>(), place::log().display());
+    let words = format!("{}\n\nMore is in {}\nPlease send that file to whoever gave you the game.", e.chars().take(900).collect::<String>(), place::log().display());
     #[cfg(windows)]
     crate::win::tell(&words);
     // (the words are an argument of the script and not a part of it)
