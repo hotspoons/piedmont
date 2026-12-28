@@ -496,7 +496,8 @@ function sampler(f: Field, up = false) {
     // Canopy is a height ABOVE the ground, not a height on it, so it is asked for without `up`.
     return up
       ? (x: number, y: number) => { const g = rf.toGrid(x, y); return rf.toEnuUp(g[0], g[1], bilinear(f.data, w, h, g[0], g[1])) }
-      : (x: number, y: number) => { const g = rf.toGrid(x, y); return bilinear(f.data, w, h, g[0], g[1]) }
+      // (nothing stands past the raster: read there, its last row went on for ever, and so did its woods)
+      : (x: number, y: number) => { if (!rf.contains(x, y)) return 0; const g = rf.toGrid(x, y); return bilinear(f.data, w, h, g[0], g[1]) }
   }
   const [xmin, , , ymax] = f.layer.bbox
   return (x: number, y: number) => bilinear(f.data, w, h, (x - xmin) / (w * f.layer.res), (ymax - y) / (h * f.layer.res))
@@ -991,7 +992,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `vec4 spot = swardSpot(vWWorld, normalize(vWNormal), ${level === 98 ? '2.0, 1.0' : '1e3, 0.0'}) * onMap(vWWorld);\n#ifdef USE_MAP\nif (vMapUv.x >= -0.01) spot.x *= 1.0 - paleGround(min(texture2D(map, vMapUv, 2.0).rgb * 1.7, vec3(0.75)));\n#endif\n${GROUND_PASS('vWWorld')}#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\n// before anything greys it: it is known by its hue\nterrainSea = seaTone(diffuseColor.rgb);\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = groundCover(diffuseColor.rgb, vWWorld, spot);\ndiffuseColor.rgb = mix(applyWet(diffuseColor.rgb), SEA_RGB, terrainSea);`)
+        .replace('#include <map_fragment>', `vec4 spot = swardSpot(vWWorld, normalize(vWNormal), ${level === 98 ? '2.0, 1.0' : '1e3, 0.0'});\nswWild = 1.0 - onMap(vWWorld);\nspot *= 1.0 - swWild;\n#ifdef USE_MAP\nif (vMapUv.x >= -0.01) spot.x *= 1.0 - paleGround(min(texture2D(map, vMapUv, 2.0).rgb * 1.7, vec3(0.75)));\n#endif\n${GROUND_PASS('vWWorld')}#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\n// before anything greys it: it is known by its hue\nterrainSea = seaTone(diffuseColor.rgb);\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = groundCover(diffuseColor.rgb, vWWorld, spot);\ndiffuseColor.rgb = mix(applyWet(diffuseColor.rgb), SEA_RGB, terrainSea);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.

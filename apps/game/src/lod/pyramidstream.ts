@@ -432,9 +432,10 @@ export class PyramidStream {
     loadPyrTile(this.o.base, this.o.index, e, this.o.anchor, ac.signal, this.o.maxVerts)
       .then(async (tile) => {
         // Seen from the air a tile comes with its picture or not yet: what it replaces is still there, and
-        // bare it was a square of olive among photographs. The finest level does not wait, for things stand on it.
+        // bare it was a square of olive among photographs. The finest level does not wait, for things stand on it,
+        // but where it runs out past the map.
         let early: THREE.Texture | null = null
-        const coarse = tile && tile.z < this.o.index.zmax
+        const coarse = tile && (tile.z < this.o.index.zmax || e.edge)
         const wait = coarse ? (this.o.textureFor?.(tile) ?? null) : null
         if (wait && !this.disposed) early = await new Promise<THREE.Texture | null>((ok) => {
           const t = loadBakedTexture('', wait, this.o.renderer, () => ok(t), () => ok(null))

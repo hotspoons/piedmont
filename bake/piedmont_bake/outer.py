@@ -52,7 +52,7 @@ from .pack import read_pack, write_pack
 from .pyramid import Tile, tile_bounds
 
 #: part of every tile's signature: a change here makes every tile again
-VERSION = 2
+VERSION = 3
 WGS = "EPSG:4326"
 S2 = "https://esa-worldcover-s2.s3.eu-central-1.amazonaws.com/rgbnir/2021/N{a:02d}/ESA_WorldCover_10m_2021_v200_{ns}{lat:02d}{ew}{lon:03d}_S2RGBNIR.tif"
 COVER = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{ns}{lat:02d}{ew}{lon:03d}_Map.tif"
@@ -501,13 +501,6 @@ class Bake:
                 h = h.reshape(n, 2, n, 2).mean(axis=(1, 3))
         h = np.nan_to_num(h.astype(np.float64), nan=0.0)
         px = ((b[2] - b[0]) / n * M_PER_DEG * math.cos(math.radians((b[1] + b[3]) / 2)), (b[3] - b[1]) / n * M_PER_DEG)
-        _, files = read_pack(site.web / site.pyr["dir"] / str(t.z) / f"{t.x}_{t.y}.pack")
-        planes, keep = {}, {}
-        for name in ("dem", "bare"):
-            if f"{name}.png" in files and own.get(name):
-                planes[name] = join(inside, decode(files[f"{name}.png"], own[name]), h, px)
-        if "chm.png" in files:
-            keep["chm.png"] = files["chm.png"]
         # the picture: the composite of the block this lies in, or the photo of the band
         z = min(t.z, 13)
         up = t.z - z
@@ -516,13 +509,22 @@ class Bake:
         r, c = ((ty - by * BLOCK) << up) * m + (t.y & up) * m, ((tx - bx * BLOCK) << up) * m + (t.x & up) * m
         cut = lambda a: a[..., r : r + m, c : c + m].repeat(1 << up, -1).repeat(1 << up, -2)  # noqa: E731
         refl, wet = cut(self.src.picture(z, bx, by)), cut(self.src.water(z, bx, by))
+        sea = sea_mask(wet, (refl > 0).any(axis=0), h)
+        h = np.where((sea > 0.5) & (h < 1.5) & (h > -5), np.minimum(h, 0.0) - self.sink(b, n), h)
+        _, files = read_pack(site.web / site.pyr["dir"] / str(t.z) / f"{t.x}_{t.y}.pack")
+        planes, keep = {}, {}
+        for name in ("dem", "bare"):
+            if f"{name}.png" in files and own.get(name):
+                planes[name] = join(inside, decode(files[f"{name}.png"], own[name]), h, px)
+        if "chm.png" in files:
+            keep["chm.png"] = files["chm.png"]
         rgb = self.colour.composite(refl, b)
         if t.z >= 13 and self.ring:
             for mosaic in (self.ring, self.band):
                 if mosaic:
                     p, has = sample(mosaic, b, n)
                     rgb = np.where(has, self.colour.photo(p, b), rgb)
-        img = paint(rgb, self.colour, sea_mask(wet, (refl > 0).any(axis=0), h)).astype(np.float32)
+        img = paint(rgb, self.colour, sea).astype(np.float32)
         jpg = site.web / site.pyr["dir"] / str(t.z) / f"{t.x}_{t.y}.{site.pyr.get('texture', 'jpg')}"
         if jpg.exists():
             img = np.where(inside[..., None], np.asarray(Image.open(jpg).convert("RGB")), img)
