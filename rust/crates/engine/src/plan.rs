@@ -58,6 +58,9 @@ struct Stretch { who: u32, ends: [bool; 2], a: P, dir: P, len: f64, half: f64, o
 /// `wide`: how far an edge can be from its line here
 #[derive(Default)]
 struct Square { wide: f64, all: Vec<Stretch> }
+/// m: how wide the squares are that buildings are kept by
+const HOMES: f64 = 64.0;
+fn square(v: f64) -> i32 { (v / HOMES).floor() as i32 }
 /// squares by number: the numbers are small and nobody chose them to be alike, so they need little mixing
 #[derive(Default, Clone, Copy)]
 struct Mix(u64);
@@ -202,7 +205,7 @@ pub struct Plan {
     pub decks: Decks, pub power: Power, pub stood: Stood,
     /// open ground that is paved
     pub lots: Vec<Arc<Vec<P>>>,
-    pub buildings: Vec<Arc<Building>>, land: Vec<Arc<Land>>,
+    pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, land: Vec<Arc<Land>>,
 }
 /// is the same way in two files? Then one of them is enough
 fn who(r: &Road) -> (u64, u64, usize) { let k = |p: &P| (p[0].to_bits().rotate_left(17) ^ p[1].to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15); (k(&r.line[0]), k(&r.line[r.line.len() - 1]), r.line.len()) }
@@ -247,9 +250,12 @@ impl Plan {
             stood.barriers.extend(p.stood.barriers.iter().filter(|b| over(&b.line) && (parts.len() == 1 || seen.insert([once(&b.line[0]), once(&b.line[b.line.len() - 1])]))).cloned());
         }
         breath().await;
+        let mut homes: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        for (i, b) in buildings.iter().enumerate() { homes.entry((square(b.mid[0]), square(b.mid[1]))).or_default().push(i as u32) }
+        breath().await;
         let mut decks = Decks::new(up);
         decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
-        let mut out = Plan { lots, buildings, land, power, stood, decks, ..Plan::default() };
+        let mut out = Plan { lots, buildings, homes, land, power, stood, decks, ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }
@@ -260,8 +266,10 @@ impl Plan {
     }
     /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there
     pub fn road_at(&self, x: f64, z: f64, reach: f64) -> Option<(usize, f64, P, P)> { self.roads.line(x, z, reach).map(|h| (h.who, h.to, h.at, h.dir)) }
+    /// the buildings whose middle is within `r` of a place, or a little further
+    pub fn homes(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = &Building> { (square(x - r)..=square(x + r)).flat_map(move |i| (square(z - r)..=square(z + r)).map(move |k| (i, k))).filter_map(|k| self.homes.get(&k)).flatten().map(|i| &*self.buildings[*i as usize]) }
     /// in a house, or within `pad` of its walls
-    pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool { self.buildings.iter().filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| within(&b.ring, x, z) || (pad > 0.0 && from_ring(&b.ring, x, z) < pad)) }
+    pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool { self.homes(x, z, 250.0).filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| within(&b.ring, x, z) || (pad > 0.0 && from_ring(&b.ring, x, z) < pad)) }
     /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
     pub fn edge(&self, x: f64, z: f64) -> Option<f64> { match (self.kerb(x, z), self.paths.edge(x, z, |_| true).map(|h| h.d)) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
     /// the same of roads alone, whatever drives and alleys there are

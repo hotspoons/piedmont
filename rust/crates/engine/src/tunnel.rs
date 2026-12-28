@@ -12,7 +12,7 @@ pub const LEDGE: f64 = 0.7;
 const LEDGE_HIGH: f64 = 0.22;
 /// the roof over the road, and the least it is let down to where the earth is thin
 const ROOM: f64 = 5.2;
-const ROOM_LEAST: f64 = 4.4;
+pub const ROOM_LEAST: f64 = 4.4;
 /// The earth climbs from the road to the hill within a few metres: this far either side of its end the ground is cut, and
 /// as far out of it the road is still the tunnel's own.
 pub const CUT: f64 = 8.0;

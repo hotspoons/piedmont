@@ -121,7 +121,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     let mut lamps: Vec<_> = lamps.into_iter().map(|l| l.0).collect();
     lamps.extend(crate::tunnels::lamps(t, &town.plan));
     posts.extend(town.plan.power.supports.iter().filter(|s| s.kind == piedmont_engine::power::Kind::Pole).filter_map(|s| Some(Post::new(s.at, t.ground(s.at[0], s.at[1])?, 0.17, 6.0))));
-    let _ = t.posts.set(posts);
+    let _ = t.posts.set(piedmont_engine::solid::Posts::of(posts));
     breath().await;
     doing("photograph");
     let photo = match photo { Some((b, form)) => Some(photograph(b, form).await), None => None };
@@ -257,5 +257,47 @@ mod timing {
         }
         println!("coarse, then fine: how many, their plans and the rest, ms: {sums:.0?}");
         println!("the longest breath: {most:.1} ms");
+    }
+    /// A drive along a real street with all that stands beside it, as a page drives: nothing is waited for.
+    #[test]
+    #[ignore = "drives on a baked map"]
+    fn a_drive_down_a_street() {
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+        let site = piedmont_os::site(std::path::Path::new(&map)).unwrap();
+        let mut g = piedmont_engine::Game::new(piedmont_engine::Start { traffic: 0, ..Default::default() }, Some(site)).unwrap();
+        while !g.ready(true).unwrap() {}
+        let grove = Arc::new(Grove::of(g.world.site.as_ref().unwrap().place));
+        let mut town = None;
+        let (mut all, mut did, mut most, mut stood) = (vec![], 0, 0, 0);
+        for i in 0..60 * 40 {
+            let s = g.world.site.as_mut().unwrap();
+            if i % 30 == 0 { for t in s.nearest().into_iter().filter(|t| t.fine && t.posts.get().is_none()).take(if i == 0 { 99 } else { 1 }).cloned().collect::<Vec<_>>() {
+                if !s.pieces() && town.is_none() { town = Some(Arc::new(Town::new(s.plan.clone()))) }
+                let (town, laid, grove, wet) = (town.clone(), s.laid(t.key), grove.clone(), s.wet.clone());
+                let mut w = Work::new(None, move |_| async move {
+                    let town = match (town, laid) { (Some(t), _) => t, (_, Some((parts, lo, hi))) => Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), _ => return };
+                    piece(&t, &town, &wet, &grove, None).await;
+                }).make(Ok(vec![]));
+                while w.more().is_none() {}
+            } }
+            g.world.cruise(16.0, 1.0 / 60.0);
+            let at = Instant::now();
+            g.frame(1.0 / 60.0);
+            all.push(at.elapsed().as_secs_f64() * 1e3);
+            // (what comes with the first ground is there before anybody sees it)
+            let s = &g.world.solid;
+            (did, most, stood) = (did + s.did, most.max(s.did), stood.max(s.posts()));
+            // and nobody gets to where the trees are not solid yet
+            if i % 60 == 29 {
+                let (at, site) = (g.world.here(), g.world.site.as_ref().unwrap());
+                let near = site.tiles.values().filter_map(|t| t.posts.get()).map(|p| p.near(at[0], at[2], 25.0)).sum::<usize>();
+                assert!(s.posts() >= near, "{} of {near} posts at {} s", s.posts(), i / 60);
+            }
+        }
+        let went = g.world.here();
+        println!("{} done in all, {most} in one step at most, {stood} posts at a time at most", did);
+        assert!(most <= 2 * piedmont_engine::solid::STEP && stood > 50);
+        all.sort_by(f64::total_cmp);
+        println!("a picture's steps: {:.2} ms in the middle, {:.2} at 95 %, {:.2} at 99 %, {:.2} at most; now at {went:.0?}", all[1200], all[2280], all[2376], all[2399]);
     }
 }

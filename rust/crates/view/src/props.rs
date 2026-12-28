@@ -278,7 +278,7 @@ mod tests {
             let from = g.world.here();
             let ([dx, dz], _) = g.world.heading();
             let l = dx.hypot(dz);
-            if posted { for t in g.world.site.as_ref().unwrap().tiles.values() { let p = [from[0] + dx / l * 12.0, from[2] + dz / l * 12.0]; if let Some(y) = t.ground(p[0], p[1]) { let _ = t.posts.set(vec![Post::new(p, y, 0.2, 5.0)]); } } }
+            if posted { for t in g.world.site.as_ref().unwrap().tiles.values() { let p = [from[0] + dx / l * 12.0, from[2] + dz / l * 12.0]; if let Some(y) = t.ground(p[0], p[1]) { let _ = t.posts.set(piedmont_engine::solid::Posts::of(vec![Post::new(p, y, 0.2, 5.0)])); } } }
             for _ in 0..240 { g.world.cruise(12.0, 1.0 / 60.0); g.frame(1.0 / 60.0); }
             let to = g.world.here();
             (to[0] - from[0]).hypot(to[2] - from[2])

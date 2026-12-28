@@ -20,9 +20,15 @@ const FOAM: f32 = 2.0;
 
 pub async fn lie(t: &Tile, wet: &Wet) -> (Vec<Wave>, Vec<u32>) {
     let mut out = (vec![], vec![]);
-    for (i, s) in wet.streams.iter().enumerate() { stream(t, s, &wet.ponds, &mut out); if i % 8 == 7 { breath().await } }
+    for (i, s) in wet.streams.iter().enumerate() { if near(t, s) { stream(t, s, &wet.ponds, &mut out); breath().await } else if i % 64 == 63 { breath().await } }
     for p in &wet.ponds { pond(t, p, &mut out); breath().await }
     out
+}
+/// does any of it come to this tile? Most streams do not, and to ask the ground at each of their points takes long.
+fn near(t: &Tile, s: &Stream) -> bool {
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(a, b)| t.spot(a, b));
+    let (lo, hi) = ([0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MAX, f64::min) - 40.0), [0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MIN, f64::max) + 40.0));
+    s.pts.windows(2).any(|w| w[0][0].min(w[1][0]) < hi[0] && w[0][0].max(w[1][0]) > lo[0] && (-w[0][1]).min(-w[1][1]) < hi[1] && (-w[0][1]).max(-w[1][1]) > lo[1])
 }
 fn stream(t: &Tile, s: &Stream, ponds: &[std::sync::Arc<Pond>], (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
     let n = s.pts.len();

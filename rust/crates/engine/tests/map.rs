@@ -153,7 +153,7 @@ fn a_car_goes_through_a_tunnel() {
     while !g.ready(true).unwrap() {}
     // (its bearing there: a little south of west)
     g.world.place(from[0], from[1], (5.2f64).atan2(-8.6));
-    let (mut most, mut inside, mut stopped) = (0f64, 0, 0);
+    let (mut most, mut inside, mut stopped, mut steep, mut close) = (0f64, 0, 0, 0f64, f64::MAX);
     for i in 0..60 * 40 {
         g.world.cruise(12.0, 1.0 / 60.0);
         g.frame(1.0 / 60.0);
@@ -161,10 +161,15 @@ fn a_car_goes_through_a_tunnel() {
         let hill = g.world.ground(at[0], at[2]).unwrap();
         if hill - at[1] > 4.0 { inside += 1 }
         most = most.max(hill - at[1]);
+        // the camera is behind the car all the way, in and out, and not over it
+        let eye = g.world.camera.eye;
+        if i > 60 { close = close.min((eye[0] - at[0]).hypot(eye[2] - at[2])); steep = steep.max(eye[1] - at[1]) }
         if i > 180 && g.world.car.as_ref().unwrap().state.speed.abs() < 1.0 { stopped += 1 }
         if i % 120 == 0 { println!("{:.0} s: {:.1} {:.1} {:.1}, the hill at {hill:.1}", f64::from(i) / 60.0, at[0], at[1], at[2]) }
     }
     println!("under the hill for {:.1} s, {most:.1} m at most", f64::from(inside) / 60.0);
+    println!("the camera is {close:.1} m behind at least, and {steep:.1} m higher at most");
+    assert!(close > 5.0 && steep < 3.5);
     assert!(inside > 60 * 8 && stopped < 30, "{inside} {stopped}");
 }
 

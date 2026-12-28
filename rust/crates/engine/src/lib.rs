@@ -24,6 +24,7 @@ pub mod registry;
 pub mod rides;
 pub mod roads;
 pub mod site;
+pub mod solid;
 pub mod streams;
 pub mod tunnel;
 pub mod vehicles;
@@ -79,7 +80,7 @@ pub struct World {
     /// the WebAssembly modules and the scripts
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
-    walls: std::collections::BTreeMap<[u64; 2], ([f64; 2], rapier3d::prelude::RigidBodyHandle)>, /** trunks, posts and walls near by */ posts: std::collections::BTreeMap<[u64; 2], ([f64; 2], rapier3d::prelude::RigidBodyHandle)>, solid_at: Option<([f64; 2], u64)>, stuck: f64,
+    /** what of the map is solid near by */ pub solid: solid::Solid, stuck: f64,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -106,7 +107,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), posts: Default::default(), solid_at: None, stuck: 0.0, said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, said: vec![],
         }
     }
 }
@@ -240,7 +241,7 @@ impl Game {
             w.camera.eye = [at[0], 0.0, at[1]];
             if wait { site.settle(at[0], at[1]) }
         }
-        solid(w, usize::MAX);
+        solid::solid(w, usize::MAX);
         if w.library.is_car(&s.vehicle) {
             w.enter(&s.vehicle, s.handling.as_deref())?;
             w.place(at[0], at[1], yaw);
@@ -277,59 +278,6 @@ impl Game {
 /// on the right of the nearest road, the way it was drawn, and that way
 fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(at[0], at[1], 1500.0).map(|(r, _, p, d)| { let o = site.roads[r].half / 2.0; ([p[0] - d[1] * o, p[1] + d[0] * o], d[1].atan2(d[0])) }) }
 
-/// The ground and the houses near the player into the solid world. Once all is there, it is looked at again when the
-/// player has gone some metres or the ground has changed.
-fn solid(w: &mut World, budget: usize) {
-    let at = w.here();
-    let now = w.site.as_ref().map_or(0, |s| s.changes);
-    if w.solid_at.is_some_and(|(p, c)| c == now && (p[0] - at[0]).abs().max((p[1] - at[2]).abs()) < 4.0) { return }
-    let (was, some) = (w.walls.len(), w.terrain.len());
-    let World { site: Some(site), terrain, physics, walls, posts, .. } = w else { return };
-    let built = terrain.update(physics, at[0], at[2], budget, &|x, z| site.ground(x, z), &site.decks.mouths);
-    let away = |m: &[f64; 2]| (m[0] - at[0]).hypot(m[1] - at[2]);
-    walls.retain(|_, (m, h)| { let keep = away(m) < 220.0; if !keep { physics.remove(*h) } keep });
-    let mut left = budget.saturating_mul(4);
-    for b in site.buildings.iter() {
-        // (a building is known by where it is: the list is another one when the player has gone on)
-        let i = b.mid.map(f64::to_bits);
-        if left == 0 { break }
-        if away(&b.mid) > 150.0 || walls.contains_key(&i) { continue }
-        let Some(y) = site.ground(b.mid[0], b.mid[1]) else { continue };
-        use rapier3d::prelude::*;
-        let n = b.ring.len() as u32;
-        // walls from under the ground up, and a flat roof to stand on
-        let points: Vec<_> = [y - 4.0, y + b.height].iter().flat_map(|h| b.ring.iter().map(|p| Vector::new(p[0] as f32, *h as f32, p[1] as f32).into())).collect();
-        // Every face looks out of the house, whichever way its ring goes: a contact is only pushed the way its face looks.
-        let area: f64 = (0..b.ring.len()).map(|i| { let (a, c) = (b.ring[i], b.ring[(i + 1) % b.ring.len()]); a[0] * c[1] - c[0] * a[1] }).sum();
-        let out = |[a, b, c]: [u32; 3]| if area > 0.0 { [a, c, b] } else { [a, b, c] };
-        let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [out([k, j, n + j]), out([k, n + j, n + k])] }).chain(plan::ears(&b.ring).iter().map(|t| [n + t[0] as u32, n + t[2] as u32, n + t[1] as u32])).collect();
-        if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, faces, TriMeshFlags::FIX_INTERNAL_EDGES) { walls.insert(i, (b.mid, physics.fixed([0.0; 3], Physics::describe(c.friction(0.8), Layer::Structure, true)))); left -= 1 }
-    }
-    // and the decks round about, sixty metres or so at a time
-    for d in &site.decks.all { for from in (0..d.rows.len() - 1).step_by(12) {
-        let to = (from + 12).min(d.rows.len() - 1);
-        let (a, b) = (&d.rows[from], &d.rows[to]);
-        let mid = [(a.p[0] + b.p[0]) / 2.0, (a.p[1] + b.p[1]) / 2.0];
-        let i = [mid[0].to_bits(), mid[1].to_bits() ^ a.y.to_bits()];
-        if left == 0 { break }
-        if away(&mid) > 170.0 || walls.contains_key(&i) { continue }
-        use rapier3d::prelude::*;
-        let faces: Vec<_> = bridge::shape(site, d, &|k| k >= from && k < to, &|p| site.ground(p[0], p[1])).into_iter().filter(|f| f.solid).collect();
-        let points: Vec<_> = faces.iter().flat_map(|f| f.at).map(|p| Vector::new(p[0] as f32, p[1] as f32, p[2] as f32).into()).collect();
-        let idx = (0..faces.len() as u32).flat_map(|f| [[f * 4, f * 4 + 1, f * 4 + 2], [f * 4, f * 4 + 2, f * 4 + 3]]).collect();
-        // (a face that is no face, where a deck is let down to nothing, would be refused with all the others)
-        if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, idx, TriMeshFlags::FIX_INTERNAL_EDGES | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES) { walls.insert(i, (mid, physics.fixed([0.0; 3], Physics::describe(c.friction(0.9), Layer::Structure, true)))); left -= 1 }
-    } }
-    posts.retain(|_, (m, h)| { let keep = away(m) < 75.0; if !keep { physics.remove(*h) } keep });
-    let had = posts.len();
-    for p in site.tiles.values().filter_map(|t| t.posts.get()).flatten() {
-        if away(&p.at) > 55.0 { continue }
-        posts.entry(p.at.map(f64::to_bits)).or_insert_with(|| (p.at, physics.fixed([0.0; 3], physics::Physics::describe(p.collider().friction(0.6), physics::Layer::Structure, true))));
-    }
-    let still = posts.len() == had && built == 0 && left > 0 && walls.len() == was && terrain.len() == some;
-    w.solid_at = still.then_some(([at[0], at[2]], now));
-}
-
 /// The built-in subsystems, by name and order. This list is the game loop.
 fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let at = w.camera.eye; w.weather.tick(w.date, if w.paused { 0.0 } else { dt }, [at[0], at[2]], w.time); })?;
@@ -346,7 +294,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2]) } }
         w.said.extend(s.broken.values().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
     })?;
-    r.add("site.solid", 300, Rate::Poll, |w, _| solid(w, if w.patient { usize::MAX } else { 2 }))?;
+    r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;
 
     r.add("vehicle.step", 100, Rate::Step, |w, dt| {
         let World { car: Some(car), physics, site, controls, weather, .. } = w else { return };
@@ -385,7 +333,8 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         if let Some(mut r) = w.rider.take() {
             let (mut c, a) = (w.camera.clone(), if w.paused { 1.0 } else { w.alpha });
             let around = modes::around::PhysicsAround { physics: &w.physics, land: &rides::Ground(w.site.as_ref(), r.state.at[1]), skip: [r.solid(), None] };
-            let from = c.eye[1];
+            // (whether it is over the hill or in the tunnel under it, whoever it follows says)
+            let from = r.state.at[1];
             r.film(&mut c, a, dt, &around, &|x, z| w.level(x, z, from));
             (w.camera, w.rider) = (c, Some(r));
             return
@@ -394,12 +343,13 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let (pos, q) = w.car_pose();
         let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
         let (mut c, look) = (w.camera.clone(), w.input.look());
-        let from = c.eye[1];
-        c.follow(&seen, look, dt, &|x, z| w.level(x, z, from));
+        c.follow(&seen, look, dt, &|x, z| w.level(x, z, pos[1]));
+        // under a tunnel's roof, and behind the car all the same
+        if let Some(y) = w.site.as_ref().and_then(|s| s.under(c.eye[0], c.eye[2], pos[1])) { c.eye[1] = c.eye[1].min(y + tunnel::ROOM_LEAST - 0.5) }
         // not through a house: as far back as there is room
         let (from, to) = (camera::add(pos, c.up, 1.2), c.eye);
         let d = camera::add(to, from, -1.0);
-        if let Some((t, ..)) = w.physics.ray(from, d, 1.0, physics::only(Layer::Structure), None) { let l = car::hypot3(d[0], d[1], d[2]); c.eye = camera::add(from, d, (t - 0.4 / l).max(0.6 / l)) }
+        if let Some(t) = w.physics.sight(from, d) { let l = car::hypot3(d[0], d[1], d[2]); c.eye = camera::add(from, d, (t - 0.4 / l).max(0.6 / l)) }
         w.camera = c;
     })?;
     r.lens("camera.place", Lens { sub: CAMERA_PLACE, lay: |w, _, b| {

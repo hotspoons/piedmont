@@ -3,7 +3,8 @@
 use crate::tunnel::Mouth;
 use rapier3d::parry::shape::HeightFieldCellStatus;
 use rapier3d::prelude::*;
-use std::{collections::BTreeMap, sync::Mutex};
+use piedmont_core::Long;
+use std::{collections::{BTreeMap, BTreeSet}, sync::Mutex};
 
 /// what a thing is, as a bit, and what it touches (`layers.ts`)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,6 +105,13 @@ impl Physics {
         let a = k.compute_aabb();
         self.broad.set_aabb(&self.params, c, a);
     }
+    /// How much of the way to a place can be seen along, 0 to 1, for a camera: walls and roofs are in its way, and a trunk or a post is not.
+    pub fn sight(&self, from: [f64; 3], way: [f64; 3]) -> Option<f64> {
+        let v = |a: [f64; 3]| Vector::new(a[0] as f32, a[1] as f32, a[2] as f32);
+        let wide = |_: ColliderHandle, c: &Collider| c.user_data != THIN;
+        let q = self.broad.as_query_pipeline(self.narrow.query_dispatcher(), &self.bodies, &self.colliders, QueryFilter { groups: Some(only(Layer::Structure)), predicate: Some(&wide), ..Default::default() });
+        q.cast_ray(&Ray::new(v(from), v(way)), 1.0, true).map(|h| f64::from(h.1))
+    }
     /// how far down (or along any way) the first solid thing is; `skip` is whoever asks
     pub fn ray(&self, from: [f64; 3], dir: [f64; 3], far: f64, groups: InteractionGroups, skip: Option<RigidBodyHandle>) -> Option<(f64, [f64; 3], ColliderHandle)> {
         let v = |a: [f64; 3]| Vector::new(a[0] as f32, a[1] as f32, a[2] as f32);
@@ -111,6 +119,9 @@ impl Physics {
         q.cast_ray_and_get_normal(&Ray::new(v(from), v(dir)), far as f32, true).map(|(c, h)| (f64::from(h.time_of_impact), [h.normal.x, h.normal.y, h.normal.z].map(f64::from), c))
     }
 }
+
+/// what a collider says that a camera looks past
+pub const THIN: u128 = 1;
 
 /* ---- the ground ---- */
 
@@ -123,7 +134,27 @@ struct Patch { body: RigidBodyHandle, at: [f64; 2], cut: usize }
 /// The ground under the player as height fields, 64 m square with a height each metre: `terrain.ts`. It is sampled from
 /// whatever `height` answers, so the drawn ground and the solid one are the same.
 #[derive(Default)]
-pub struct Terrain { tiles: BTreeMap<(i32, i32), Patch> }
+pub struct Terrain { tiles: BTreeMap<(i32, i32), Patch>, /** the one that is being made */ half: Option<Half>, /** those there is no ground for, as things stand */ none: BTreeSet<(i32, i32)>, mark: u64 }
+/// heights along a side
+const N: usize = CELLS + 1;
+/// a height field as far as it is made
+struct Half { key: (i32, i32), h: Vec<f32>, good: usize, sum: f64, at: usize }
+impl Half {
+    fn new(key: (i32, i32)) -> Half { Half { key, h: vec![f32::NAN; N * N], good: 0, sum: 0.0, at: 0 } }
+    /// so many more rows; how many there were left to make
+    fn rows(&mut self, most: usize, height: &dyn Fn(f64, f64) -> Option<f64>) -> usize {
+        let (x0, z0) = (f64::from(self.key.0) * TILE, f64::from(self.key.1) * TILE);
+        let to = (self.at + most.min(N)).min(N);
+        // rapier's columns are x and its rows z
+        for a in self.at..to { for b in 0..N {
+            let Some(y) = height(x0 + (a as f64 / CELLS as f64) * TILE, z0 + (b as f64 / CELLS as f64) * TILE).filter(|y| y.is_finite()) else { continue };
+            self.h[a * N + b] = y as f32;
+            self.good += 1;
+            self.sum += y;
+        } }
+        to - std::mem::replace(&mut self.at, to)
+    }
+}
 impl Terrain {
     pub fn len(&self) -> usize { self.tiles.len() }
     pub fn is_empty(&self) -> bool { self.tiles.is_empty() }
@@ -147,16 +178,40 @@ impl Terrain {
         built
     }
     fn build(&mut self, p: &mut Physics, i: i32, j: i32, height: &dyn Fn(f64, f64) -> Option<f64>, mouths: &[Mouth]) -> bool {
-        const N: usize = CELLS + 1;
+        let mut h = Half::new((i, j));
+        h.rows(N, height);
+        self.finish(p, h, mouths)
+    }
+    /// The same a few rows at a time, for whoever has a picture to draw: how many were made, and whether all is there now.
+    /// What somebody stands on or is about to is not waited for. `mark`: another one where the ground is another.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(&mut self, p: &mut Physics, x: f64, z: f64, rows: usize, height: &dyn Fn(f64, f64) -> Option<f64>, mouths: &[Mouth], mark: u64) -> (usize, bool) {
+        let to = |v: f64| (v / TILE).floor() as i32;
+        let away = |k: (i32, i32)| ((f64::from(k.0) + 0.5) * TILE - x).long((f64::from(k.1) + 0.5) * TILE - z);
+        let cuts = |k: (i32, i32)| -> Vec<Mouth> { let at = [(f64::from(k.0) + 0.5) * TILE, (f64::from(k.1) + 0.5) * TILE]; mouths.iter().filter(|m| m.near(at, TILE * 0.71 + 1.0)).copied().collect() };
+        if self.mark != mark {
+            (self.mark, self.none, self.half) = (mark, Default::default(), None);
+            // (one that was made before the road into the hill was there is made again)
+            if !mouths.is_empty() { self.tiles.retain(|k, t| { let keep = cuts(*k).len() <= t.cut; if !keep { p.remove(t.body) } keep }) }
+        }
+        self.tiles.retain(|k, t| { let keep = away(*k) < RADIUS + TILE * 1.5; if !keep { p.remove(t.body) } keep });
+        let mut made = 0;
+        loop {
+            let next = (to(x - RADIUS)..=to(x + RADIUS)).flat_map(|i| (to(z - RADIUS)..=to(z + RADIUS)).map(move |j| (i, j))).filter(|k| away(*k) <= RADIUS + TILE && !self.tiles.contains_key(k) && !self.none.contains(k)).min_by(|a, b| away(*a).total_cmp(&away(*b)));
+            let Some(k) = next else { return (made, true) };
+            let now = away(k) < TILE * 0.75;
+            if made >= rows && !now { return (made, false) }
+            // (one that is half made is finished first, if nothing is more urgent)
+            let mut h = match self.half.take() { Some(h) if !now || h.key == k => h, _ => Half::new(k) };
+            made += h.rows(if now { N } else { rows - made }, height);
+            if h.at < N { self.half = Some(h); return (made, false) }
+            let k = h.key;
+            if self.tiles.contains_key(&k) { continue }
+            if !self.finish(p, h, &cuts(k)) { self.none.insert(k); }
+        }
+    }
+    fn finish(&mut self, p: &mut Physics, Half { key: (i, j), mut h, good, sum, .. }: Half, mouths: &[Mouth]) -> bool {
         let (x0, z0) = (f64::from(i) * TILE, f64::from(j) * TILE);
-        // rapier's columns are x and its rows z
-        let (mut h, mut good, mut sum) = (vec![f32::NAN; N * N], 0usize, 0.0);
-        for a in 0..N { for b in 0..N {
-            let Some(y) = height(x0 + (a as f64 / CELLS as f64) * TILE, z0 + (b as f64 / CELLS as f64) * TILE).filter(|y| y.is_finite()) else { continue };
-            h[a * N + b] = y as f32;
-            good += 1;
-            sum += y;
-        } }
         if (good as f64) < (N * N) as f64 * COVER { return false }
         let mean = (sum / good as f64) as f32;
         for v in &mut h { if v.is_nan() { *v = mean } }
