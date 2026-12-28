@@ -885,6 +885,12 @@ export let ROCK_PAVEMENT_CLEAR = 1.5
  *  if a sand face should carry riprap; the rock kit has no sand set, so these are the procedural
  *  shapes and they read as boulders whatever colour they are. */
 export let ROCK_SAND_DENSITY = 0
+/** the ground along the streams (world/streammesh.ts): drawn fine this far from the eye (m), half as fine to the second, coarse past it */
+export let STREAM_FINE_M = 220
+export let STREAM_FAR_M = 600
+/** rocks in the streams near the eye: a share of what the survey asks for, and the most that are drawn at once */
+export let STREAM_ROCKS = 1
+export let STREAM_ROCKS_MAX = 1500
 /** water surface above the channel bottom (m), ribbon width multiplier, ripple speed, opacity */
 export let WATER_DEPTH = 0.25
 export let WATER_WIDTH_SCALE = 1.0
@@ -2849,6 +2855,10 @@ export const TUNE_TABS: TuneTab[] = [
           tune('ROCK_OUTCROP_PER_M2', () => ROCK_OUTCROP_PER_M2, (v) => (ROCK_OUTCROP_PER_M2 = v), [0, 0.5], 0.01, 'per m² of exposed rock'),
           tune('ROCK_SIZE', () => ROCK_SIZE, (v) => (ROCK_SIZE = v), [0.2, 4], 0.05, 'm'),
           tune('ROCK_PAVEMENT_CLEAR', () => ROCK_PAVEMENT_CLEAR, (v) => (ROCK_PAVEMENT_CLEAR = v), [0, 10], 0.1, 'no rock nearer the pavement than this (m)'),
+          tune('STREAM_FINE_M', () => STREAM_FINE_M, (v) => (STREAM_FINE_M = v), [0, 600], 10, 'the ground along streams is drawn finest this far out (m)'),
+          tune('STREAM_FAR_M', () => STREAM_FAR_M, (v) => (STREAM_FAR_M = v), [0, 1500], 50, 'and finer than the terrain this far out (m)'),
+          tune('STREAM_ROCKS', () => STREAM_ROCKS, (v) => (STREAM_ROCKS = v), [0, 2], 0.1, 'rocks in streams, as a share of what the survey asks for'),
+          tune('STREAM_ROCKS_MAX', () => STREAM_ROCKS_MAX, (v) => (STREAM_ROCKS_MAX = v), [0, 6000], 100, 'most rocks drawn in streams at once'),
           tune('ROCK_SAND_DENSITY', () => ROCK_SAND_DENSITY, (v) => (ROCK_SAND_DENSITY = v), [0, 1], 0.05, 'density on sand/gravel faces (coastal plain)'),
         ],
       },

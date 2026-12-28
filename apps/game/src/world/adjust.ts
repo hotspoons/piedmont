@@ -37,6 +37,11 @@ export interface Adjust {
   bridge_pier?: string | null
   bridge_colour?: string | null
   bridge_span_m?: number
+  // --- the streams through the area (world/streambed.ts dressLines); null and 0 leave it to the survey
+  /** what they run over: rocky, gravel, sandy or muddy */
+  stream_bed?: string | null
+  /** how wide they are, as a share of what was measured */
+  stream_width?: number
 }
 
 export interface Area {
@@ -49,8 +54,8 @@ export interface Area {
 
 export const NEUTRAL: Adjust = { canopy_scale: 1, canopy_offset_m: 0, tree_density: 1, grass_height: 1, grass_density: 1, ground_offset_m: 0, surface_class: null, species: null, markings: null, centre_line: null, cover: null, crop: null, row_heading_deg: 0, row_spacing_m: 0 }
 
-/** what an area says of bridges changes no tree and no ground */
-const ELSEWHERE = /^bridge/
+/** what an area says of bridges and streams changes no tree, and no ground that this file answers for */
+const ELSEWHERE = /^(bridge|stream)/
 
 
 interface Prepared {
@@ -99,6 +104,23 @@ export class Adjustments {
   /** True when any area with a non-neutral adjustment exists — callers can skip work otherwise. */
   get active(): boolean {
     return this.areas.some((p) => Object.entries(p.area.adjust ?? {}).some(([k, v]) => !ELSEWHERE.test(k) && v !== null && v !== (NEUTRAL as unknown as Record<string, unknown>)[k]))
+  }
+
+  /** does any area say something of the streams? */
+  get streams(): boolean {
+    return this.areas.some((p) => p.area.adjust?.stream_bed || p.area.adjust?.stream_width)
+  }
+
+  /** what is said of a stream at a site-frame point; the smallest area that says something wins */
+  streamAt(x: number, y: number): { bed: string | null; width: number } {
+    let bed: string | null = null, width = 1, b = Infinity, w = Infinity
+    for (const p of this.areas) {
+      const a = p.area.adjust ?? {}, q = p.bbox
+      if ((!a.stream_bed && !a.stream_width) || x < q[0] || x > q[2] || y < q[1] || y > q[3] || !inside(p.area.polygon, x, y)) continue
+      if (a.stream_bed && p.size < b) { b = p.size; bed = a.stream_bed }
+      if (a.stream_width && p.size < w) { w = p.size; width = a.stream_width }
+    }
+    return { bed, width }
   }
 
   /** Composite adjustment at a site-frame point (x east, y north). */
