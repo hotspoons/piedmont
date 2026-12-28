@@ -152,6 +152,12 @@ export class RapierCar implements DrivableCar {
     this.vehicle.body.setLinvel({ x: v.x + x, y: v.y + y, z: v.z + z }, true)
   }
 
+  /** set tumbling, the same way every time for the same car */
+  spin(rate: number): void {
+    const h = Math.imul(this.vehicle.body.handle | 0, 2654435761), r = (n: number) => (((h >>> n) & 255) / 255 - 0.5) * rate
+    this.vehicle.body.setAngvel({ x: r(3), y: r(11), z: r(19) }, true)
+  }
+
   /** out of anybody's hands: solid, and going nowhere, whatever becomes of the ground under it */
   park(on: boolean): void {
     const { RigidBodyType } = rapier()

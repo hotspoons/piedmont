@@ -34,6 +34,13 @@ export interface PlayerHost {
 const NEAR_ON_FOOT = 0.12
 const LENS = { radius: 0.22, height: 0.44, step: 0 }
 
+/**
+ * From behind, with the horizon level; from behind and bolted to the aircraft, so that it is the world that rolls, as a
+ * flight simulator has it (Rich, 2026-12-28); and from inside.
+ */
+export type View = 'behind' | 'locked' | 'first'
+const VIEWS: readonly View[] = ['behind', 'locked', 'first']
+
 export class ModePlayer {
   id: ModeId | null = null
   state: ModeState = modeState({ x: 0, y: 0, z: 0 }, 0)
@@ -49,7 +56,9 @@ export class ModePlayer {
   /** the vehicle and what its hooks do to it */
   private ridden: Ridden | null = null
   /** which view each mode was last left in */
-  private readonly first = new Map<ModeId, boolean>()
+  private readonly views = new Map<ModeId, View>()
+  /** how the camera hangs when it is locked to the aircraft: it comes round a little after it */
+  private readonly hung = new THREE.Quaternion()
   /** the mouse's or the stick's turn of the view away from straight ahead, for everything but the walkers */
   private view = { yaw: 0, pitch: 0 }
   private camYaw = 0
@@ -86,7 +95,9 @@ export class ModePlayer {
   }
 
   get row(): ModeRow | null { return this.id ? modeRow(this.id) : null }
-  get firstPerson(): boolean { return !!this.id && (this.first.get(this.id) ?? !!modeRow(this.id).camera.first) }
+  /** where it is seen from */
+  get seenFrom(): View { return this.id ? this.views.get(this.id) ?? (modeRow(this.id).camera.first ? 'first' : 'behind') : 'behind' }
+  get firstPerson(): boolean { return this.seenFrom === 'first' }
 
   /** turn the view: the walker's head, or the camera round everything else */
   lookBy(yaw: number, pitch: number): void {
@@ -213,13 +224,15 @@ export class ModePlayer {
     this.around.drop()
   }
 
-  toggleView(): boolean {
-    if (!this.id) return false
-    this.first.set(this.id, !this.firstPerson)
+  /** the next of its views: from behind, for what flies from behind and locked to it, and from inside */
+  nextView(): View {
+    if (!this.id) return 'behind'
+    const all = VIEWS.filter((v) => v !== 'locked' || this.row?.medium === 'air')
+    this.views.set(this.id, all[(all.indexOf(this.seenFrom) + 1) % all.length])
     this.view = { yaw: 0, pitch: 0 }
     if (!this.firstPerson) this.state.look.pitch = Math.min(this.state.look.pitch, upLimit())
     this.take()
-    return this.firstPerson
+    return this.seenFrom
   }
 
   private lens(): void {
@@ -309,6 +322,7 @@ export class ModePlayer {
       camera.lookAt(orbit.target)
       return
     }
+    const locked = this.seenFrom === 'locked' && row.medium === 'air' && !this.afoot
     // behind: the camera comes round after the body rather than being bolted to it
     const winged = row.scheme === 'wing' || row.scheme === 'flap'
     const pitch = foot ? Math.min(s.look.pitch, upLimit()) : (winged && !s.stunt ? s.path * 0.8 : 0) + this.view.pitch
@@ -320,8 +334,21 @@ export class ModePlayer {
     const cp = Math.cos(this.camPitch)
     AIM.set(Math.sin(this.camYaw) * cp, Math.sin(this.camPitch), -Math.cos(this.camYaw) * cp)
     const look = X.set(s.at.x, s.at.y + cam.look, s.at.z)
-    EYE.copy(look).addScaledVector(AIM, -back)
-    EYE.y += cam.up
+    UP.set(0, 1, 0)
+    if (locked) {
+      const { fwd, right, up } = axes(s.yaw, s.pitch, s.roll)
+      M.makeBasis(Y.set(right.x, right.y, right.z), UP.set(up.x, up.y, up.z), Z.set(-fwd.x, -fwd.y, -fwd.z))
+      Q.setFromRotationMatrix(M)
+      if (this.snap) this.hung.copy(Q)
+      else this.hung.slerp(Q, ease(LOCK, dt))
+      UP.set(0, 1, 0).applyQuaternion(this.hung)
+      // the mouse and the right stick swing it round the aircraft, about the aircraft's own axes
+      AIM.set(Math.sin(this.view.yaw) * Math.cos(this.view.pitch), Math.sin(this.view.pitch), -Math.cos(this.view.yaw) * Math.cos(this.view.pitch)).applyQuaternion(this.hung)
+      // it turns about its middle, and so does this
+      const mid = row.body.height * 0.5
+      look.set(s.at.x, s.at.y + mid, s.at.z).addScaledVector(UP, cam.look - mid)
+    }
+    EYE.copy(look).addScaledVector(AIM, -back).addScaledVector(UP, cam.up)
     // nothing between the lens and the player: come in to where there is a clear view
     Z.subVectors(EYE, look)
     const hit = this.around.sweep({ x: look.x, y: look.y - LENS.radius, z: look.z }, Z, LENS, 0)
@@ -339,7 +366,7 @@ export class ModePlayer {
     const g = this.h.ground()?.groundAt(EYE.x, EYE.z)
     if (g !== null && g !== undefined && EYE.y < g + 0.3 && s.at.y > g - 1) EYE.y = g + 0.3
     camera.position.copy(EYE)
-    camera.up.set(0, 1, 0)
+    camera.up.copy(UP)
     orbit.target.copy(look).addScaledVector(AIM, foot ? 6 : 4)
     camera.lookAt(orbit.target)
     this.snap = false
@@ -367,6 +394,8 @@ export class ModePlayer {
 
 export { STILL }
 
-const M = new THREE.Matrix4()
+const M = new THREE.Matrix4(), Q = new THREE.Quaternion()
+/** per second: how closely the locked camera follows. Lower, and it swings; higher, and the aircraft looks painted on */
+const LOCK = 9
 const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3()
 const EYE = new THREE.Vector3(), AIM = new THREE.Vector3(), UP = new THREE.Vector3()

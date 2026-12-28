@@ -4,13 +4,15 @@
 // or an aircraft they left. Each kind is a source that answers "what have you got within reach of
 // here", and the nearest answer wins, so a new kind (a car out of the moving traffic, a boat) is a
 // new source and nothing else (`RideSource`, docs/dev/modes.md).
-import { rapier } from '@apex/engine/physics/rapier'
 import type * as THREE from 'three'
-import type { Vec3 } from '../move/transport'
-import type { WorldPhysics } from '../world/physics'
+import { axes, type Vec3 } from '../move/transport'
+import type { TrafficBody, WorldPhysics } from '../world/physics'
+import type { Mover } from '../traffic/loosecars'
+import { TRAFFIC_KNOCK_MS } from '../../tuning'
+import { AHEAD, HOLD, TOPPLES, attitude, blown, gapTo, lying, reaches, turnOf } from './knock'
 import type { Figure } from './figures'
 import { afloat, lieAfloat } from './boat'
-import { waterOver, type Around, type ModeState } from './motion'
+import { ease, waterOver, type Around, type ModeState } from './motion'
 import { free } from './place'
 import { modeRow, type ModeId, type ModeRow } from './registry'
 
@@ -111,13 +113,28 @@ export interface Left {
   state: ModeState
   figure: Figure
 }
-export interface Standing extends Left { n: number; /** the world's own, not the player's: whoever put it there takes it away */ moored?: boolean; box: Box; body: unknown; of: WorldPhysics | null; t: number }
+/** knocked: s it has been, s it has lain still, whether it has left its place, and s until something carried may hit it again */
+interface Fall { t: number; still: number; moved: boolean; again: number; turn: number }
+export interface Standing extends Left { n: number; /** the world's own, not the player's: whoever put it there takes it away */ moored?: boolean; box: Box; body: TrafficBody | null; of: WorldPhysics | null; t: number
+  fall: Fall | null
+  /** an animal on its side: below 0 it lies there, then it gets up */
+  rise: { t: number; pitch: number; roll: number; from: Vec3; to: number } | null
+  /** a boat that was pushed, m/s */
+  drift: { x: number; z: number }
+  heat: number }
+
+/** which way is up for it */
+const turnedUp = (a: { yaw: number; pitch: number; roll: number }): Vec3 => axes(a.yaw, a.pitch, a.roll).up
 
 /** seconds a rotor or an engine takes to run down */
 const RUN_DOWN = 14
 /** more than this many and the furthest goes, once it is out of sight */
 const KEEP = 12
 const OUT_OF_SIGHT = 250
+/** s an animal lies where it fell, and s it takes to get up */
+const DOWN_S = 2.6, UP_S = 0.9
+/** rad: leaning more than this it has fallen over */
+const FELL = 0.35
 
 /** the vehicles the player has got off */
 export class LeftVehicles {
@@ -134,7 +151,7 @@ export class LeftVehicles {
     // on its stand, over to the left
     if (row.motion?.model === 'wheels') s.roll = row.motion.lean > 0 ? -0.13 : 0
     l.figure.rider?.(false)
-    const out: Standing = { ...l, n: ++this.count, moored, box: { at: { ...s.at }, yaw: s.yaw, halfL: b.size[0], halfW: b.size[1], height: b.size[2] }, body: null, of: null, t: 0 }
+    const out: Standing = { ...l, n: ++this.count, moored, box: { at: { ...s.at }, yaw: s.yaw, halfL: b.size[0], halfW: b.size[1], height: b.size[2] }, body: null, of: null, t: 0, fall: null, rise: null, drift: { x: 0, z: 0 }, heat: 0 }
     this.list.push(out)
     return out
   }
@@ -147,13 +164,17 @@ export class LeftVehicles {
   }
   take(l: Standing): Left {
     this.drop(l)
+    const s = l.state
+    // lying on its side it is stood up first
+    if (l.fall?.moved || l.rise || Math.abs(s.pitch) > FELL || Math.abs(s.roll) > FELL) { s.at = { ...l.box.at }; s.pitch = s.roll = 0; s.vel = { x: 0, y: 0, z: 0 } }
+    l.fall = l.rise = null
     l.figure.rider?.(true)
     return { id: l.id, state: l.state, figure: l.figure }
   }
 
   private drop(l: Standing): void {
     this.list.splice(this.list.indexOf(l), 1)
-    if (l.of && l.of === this.physics()) l.of.phys.world.removeRigidBody(l.body as never)
+    if (l.of && l.of === this.physics()) l.body?.free()
     l.body = l.of = null
   }
   remove(l: Standing): void {
@@ -163,13 +184,18 @@ export class LeftVehicles {
   }
 
   /** once a frame, with the pose that puts a figure on its state */
-  tick(dt: number, eye: Vec3, pose: (l: Left, dt: number) => void, world?: Around): void {
+  tick(dt: number, eye: Vec3, pose: (l: Left, dt: number) => void, world?: Around, movers: readonly Mover[] = []): void {
     const p = this.physics()
     for (const l of this.list) {
       if (p && l.of !== p) this.solid(l, p)
       const near = Math.hypot(l.box.at.x - eye.x, l.box.at.z - eye.z)
       l.figure.root.visible = near < 900
       const row = modeRow(l.id), boat = row.medium === 'water', alive = row.motion?.model === 'legs' || boat
+      l.heat *= Math.exp(-dt * 2)
+      if (dt && near < HOLD) for (const m of movers) this.met(l, m, Math.max(AHEAD, dt * 2.5))
+      if (dt && l.fall) { this.falling(l, dt, near, world); if (l.fall?.moved) { pose(l, 0); continue } }
+      if (dt && l.rise) { this.rising(l, dt); pose(l, dt); continue }
+      if (boat && dt) this.drifts(l, dt, world)
       if (boat && world && near < 250) lieAfloat(row, l.state, dt, world)
       if (l.t < RUN_DOWN || (alive && near < (boat ? 250 : 120))) { l.t += dt; pose(l, dt) }
     }
@@ -181,13 +207,127 @@ export class LeftVehicles {
   }
 
   private solid(l: Standing, p: WorldPhysics): void {
-    const R = rapier(), { at, yaw, halfL, halfW, height } = l.box, a = (Math.PI / 2 - yaw) / 2
-    const body = p.phys.world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(at.x, at.y + height / 2, at.z).setRotation({ x: 0, y: Math.sin(a), z: 0, w: Math.cos(a) }))
-    const desc = R.ColliderDesc.cuboid(halfL, height / 2, halfW)
-    p.phys.describe(desc, 'vehicle')
-    p.phys.world.createCollider(desc, body)
-    l.body = body
+    const { halfL, halfW, height } = l.box
+    l.body = p.spawnKinematic({ x: halfL, y: height / 2, z: halfW })
     l.of = p
+    this.settle(l)
+  }
+  /** its box where it stands: upright, whatever stand it leans on; as it lies, if it fell */
+  private settle(l: Standing): void {
+    const s = l.state, fell = Math.abs(s.pitch) > FELL || Math.abs(s.roll) > FELL
+    if (fell) {
+      const h = modeRow(l.id).medium === 'air' ? modeRow(l.id).body.height / 2 : 0, u = turnedUp(s)
+      l.body?.put(s.at.x - u.x * h, s.at.y + (1 - u.y) * h, s.at.z - u.z * h, turnOf(s))
+    }
+    else l.body?.put(l.box.at.x, l.box.at.y, l.box.at.z, turnOf({ yaw: l.box.yaw, pitch: 0, roll: 0 }))
+  }
+
+  /** something heavy on its way: the solver has them meet, or it is told what it was given by what is not the solver's */
+  private met(l: Standing, m: Mover, ahead: number): void {
+    if ((l.fall && (!m.carried || l.fall.again > 0)) || !reaches(m, l.box, ahead)) return
+    if (!m.carried) { if (modeRow(l.id).medium !== 'water' || Math.hypot(m.vx, m.vz) > TOPPLES) this.rouse(l); return }
+    const kg = modeRow(l.id).mass, k = (m.carried / (m.carried + kg)) * 1.2
+    this.push(l, { x: m.vx * k, y: Math.hypot(m.vx, m.vz) * k * 0.12, z: m.vz * k })
+  }
+
+  /** it has a weight from now on; false where there is no ground for it to fall on */
+  private rouse(l: Standing): boolean {
+    if (l.fall) return true
+    const p = this.physics(), { at } = l.box
+    if (!p || !l.body || l.of !== p || (p.groundUnder(at.x, at.z) === null && modeRow(l.id).medium !== 'water')) return false
+    this.settle(l)
+    l.body.wake(modeRow(l.id).mass, true)
+    l.rise = null
+    l.fall = { t: 0, still: 0, moved: false, again: 0, turn: 0 }
+    return true
+  }
+  /** m/s given to it from outside the solver */
+  private push(l: Standing, v: Vec3): void {
+    const how = Math.hypot(v.x, v.y, v.z)
+    if (modeRow(l.id).medium === 'water' && how < TOPPLES * 1.5 && !l.fall) { l.drift.x += v.x; l.drift.z += v.z; return }
+    if (!this.rouse(l)) return
+    if (how > TOPPLES) l.body!.tumble()
+    l.body!.kick(v.x, v.y, v.z, Math.min(5, how * 0.45))
+    l.fall!.again = 0.4
+  }
+
+  /** a blast, after the physics' own, which throws whoever has a body already. How many it reached */
+  blast(at: Vec3, radius: number, impulse: number, lift = 0.55): number {
+    let n = 0
+    for (const l of this.list) {
+      if (l.fall) continue
+      const b = blown(at, l.box, radius, impulse, lift)
+      if (b && b.f > 1) { this.push(l, b.v); n++ }
+    }
+    return n
+  }
+  /** a round landed there: one rocks it, a burst knocks it down */
+  shoot(at: Vec3, dir: Vec3, impulse: number): boolean {
+    const l = this.list.find((x) => gapTo(at, x.box) < 0.45)
+    if (!l) return false
+    const k = Math.min(3, Math.sqrt(1500 / modeRow(l.id).mass))
+    l.heat += impulse * k
+    const f = l.heat >= TRAFFIC_KNOCK_MS ? impulse * k : impulse * k * 0.2
+    this.push(l, { x: dir.x * f, y: dir.y * f + f * 0.3, z: dir.z * f })
+    return true
+  }
+
+  /** the solver has it: where it is now, until it lies still */
+  private falling(l: Standing, dt: number, near: number, world?: Around): void {
+    const f = l.fall!, s = l.state, b = l.box, p = l.body!.pose(), v = l.body!.state(), row = modeRow(l.id), a = attitude(p)
+    f.t += dt
+    f.again -= dt
+    if (!f.moved && Math.hypot(p.x - b.at.x, p.y - b.at.y, p.z - b.at.z) < 0.06 && Math.abs(a.pitch) + Math.abs(a.roll) < 0.06) {
+      // missed
+      if (f.t > 1) { l.body!.rest(); l.fall = null; this.settle(l) }
+      return
+    }
+    f.moved = true
+    const sp = Math.hypot(v.vx, v.vy, v.vz), up = Math.cos(a.pitch) * Math.cos(a.roll), turns = Math.abs(up - f.turn) / dt
+    f.turn = up
+    if (sp > TOPPLES) l.body!.tumble()
+    Object.assign(s, a)
+    s.at = { x: p.x, y: p.y, z: p.z }
+    b.at = lying(s.at, a, b)
+    b.yaw = a.yaw
+    // what flies is drawn turning about its middle (player.ts `put`), which is where its box has it too
+    if (row.medium === 'air') { const h = row.body.height / 2, u = turnedUp(a); s.at = { x: s.at.x + u.x * h, y: s.at.y + (u.y - 1) * h, z: s.at.z + u.z * h } }
+    const w = row.medium === 'water' ? world?.water(b.at.x, b.at.z) : null
+    f.still = sp < 0.25 && turns < 0.15 ? f.still + dt : 0
+    if (w && f.t > 0.25 && v.vy <= 0.5 && b.at.y < w.y) { l.drift = { x: v.vx * 0.5, z: v.vz * 0.5 }; s.at = { x: b.at.x, y: Math.min(b.at.y, w.y), z: b.at.z } }
+    else if (f.still < 0.5 && f.t < 25 && near < HOLD && (w || this.physics()?.groundUnder(p.x, p.z) !== null)) return
+    // it has come to rest, or there is nothing left to rest on
+    l.body!.rest()
+    l.fall = null
+    l.t = 0
+    if (w) { b.at = { ...s.at }; this.settle(l); return }
+    const floor = world?.support(b.at.x, b.at.z, b.at.y + b.height + 0.5) ?? b.at.y
+    if (row.motion?.model === 'legs' || Math.abs(b.at.y - floor) > 1.5 || near >= HOLD) l.rise = { t: Math.abs(s.pitch) + Math.abs(s.roll) > FELL ? -DOWN_S : UP_S * 0.6, pitch: s.pitch, roll: s.roll, from: { ...s.at }, to: floor }
+  }
+  /** an animal gets to its feet */
+  private rising(l: Standing, dt: number): void {
+    const r = l.rise!, s = l.state
+    r.t += dt
+    if (r.t < 0) return
+    const x = Math.min(1, r.t / UP_S), k = x * x * (3 - 2 * x)
+    s.pitch = r.pitch * (1 - k)
+    s.roll = r.roll * (1 - k)
+    s.at = { x: r.from.x + (l.box.at.x - r.from.x) * k, y: r.from.y + (r.to - r.from.y) * k, z: r.from.z + (l.box.at.z - r.from.z) * k }
+    if (x < 1) return
+    l.rise = null
+    l.box.at = { ...s.at }
+    this.settle(l)
+  }
+  /** pushed, a boat slides off and the water stops it; not on to the land */
+  private drifts(l: Standing, dt: number, world?: Around): void {
+    const { drift: d, state: s } = l
+    if (Math.hypot(d.x, d.z) < 0.05 || !world) { d.x = d.z = 0; return }
+    const x = s.at.x + d.x * dt, z = s.at.z + d.z * dt, n = Math.hypot(d.x, d.z)
+    if (!world.water(x + (d.x / n) * l.box.halfL, z + (d.z / n) * l.box.halfL)) { d.x = d.z = 0; return }
+    s.at.x = l.box.at.x = x; s.at.z = l.box.at.z = z
+    const k = 1 - ease(0.9, dt)
+    d.x *= k; d.z *= k
+    this.settle(l)
   }
 
   clear(): void { for (const l of [...this.list]) this.remove(l) }

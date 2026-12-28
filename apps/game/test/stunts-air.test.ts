@@ -45,18 +45,36 @@ describe('stunts', () => {
       for (const side of [0.3, 1]) expect(run(id, start(id, SPEED[id]), () => ({ side, turn: side }), 8).most).toBeLessThan(modeRow(id).motion!.model === 'air' ? (id === 'jet' ? Math.acos(1 / 7) : 1) + 0.1 : 0)
     })
 
-    it(`${id}: let go anywhere in a roll it comes level by the short way, and keeps its height`, () => {
-      for (let hold = 0.3; hold < 3; hold += 0.3) {
+    it(`${id}: let go anywhere in a roll it goes on round to level, and keeps its height`, () => {
+      for (let hold = 0.1; hold < 3; hold += 0.3) {
         const s = start(id, SPEED[id])
         run(id, s, () => ({ side: 1, stunt: true }), hold)
-        const from = wrap(s.roll), y = s.at.y
-        const r = run(id, s, () => ({}), 5)
+        const y = s.at.y, { turned, to } = s.stunt!
+        const r = run(id, s, () => ({}), 6)
         expect(Math.abs(wrap(s.roll)), `${hold}`).toBeLessThan(0.1)
-        // no further round than from there to level, and a little
-        expect(Math.abs(r.rolled), `${hold}`).toBeLessThan(Math.abs(from) + 0.7)
+        // right round at least once, and never a turn more than the one it was in
+        const all = (turned + r.rolled) / (Math.PI * 2)
+        expect(Math.abs(all - Math.round(all)), `${hold}`).toBeLessThan(0.08)
+        expect(Math.round(all), `${hold}`).toBe(Math.round(to / (Math.PI * 2)))
         expect(y - r.low, `${hold}`).toBeLessThan(45)
         expect(s.stunt).toBeNull()
       }
+    })
+
+    it(`${id}: one flick is one roll, the click before the stick or after it`, () => {
+      for (const way of [1, -1]) for (const ask of [
+        (t: number) => ({ side: t < 0.25 ? way : 0, stunt: t > 0.1 && t < 0.2 }),
+        (t: number) => ({ side: t > 0.3 && t < 0.5 ? way : 0, stunt: t < 0.1 }),
+        (t: number) => ({ side: t > 1 && t < 3 ? way : 0, stunt: t > 2.8 && t < 2.9 }),
+      ]) {
+        const s = start(id, SPEED[id]), r = run(id, s, ask, 12)
+        expect(r.rolled * way).toBeGreaterThan(ROUND * 0.98); expect(r.rolled * way).toBeLessThan(Math.PI * 2 * 1.05)
+        expect(s.stunt).toBeNull(); expect(300 - r.low).toBeLessThan(45)
+      }
+    })
+
+    it(`${id}: a click by itself does nothing`, () => {
+      expect(run(id, start(id, SPEED[id]), (t) => ({ stunt: t < 0.1, side: t > 1.5 && t < 2 ? 1 : 0 }), 5).most).toBeLessThan(1.5)
     })
 
     it(`${id}: loops`, () => {
@@ -128,6 +146,40 @@ describe('the view from behind, upside down', () => {
       if (i) expect(q.angleTo(camera.quaternion), `${t}`).toBeLessThan(0.3)
     }
     expect(inverted).toBe(true)
+  })
+})
+
+describe('the view locked to the aircraft', () => {
+  const g = globalThis as { addEventListener?: unknown }, had = g.addEventListener
+  beforeAll(() => { g.addEventListener = () => {} })
+  afterAll(() => { g.addEventListener = had })
+  const seat = (id: ModeId, v: number) => {
+    const camera = new THREE.PerspectiveCamera(), orbit = { target: new THREE.Vector3() }
+    const p = new ModePlayer({ camera, orbit: orbit as never, canvas: { addEventListener() {} } as never, scene: new THREE.Scene(), physics: () => null, ground: () => ({ groundAt: () => 0, waterAt: () => null, insideBuilding: () => false }) as never })
+    p.enter(id, { at: { x: 0, y: 400, z: 0 }, yaw: 0, vel: { x: 0, y: 0, z: -v } }); p.state.at.y = 400
+    return { p, camera }
+  }
+  it('is the second of three for what flies, and is not there for what does not', () => {
+    for (const id of ['plane', 'jet', 'helicopter'] as const) { const { p } = seat(id, 50); expect([p.nextView(), p.nextView(), p.nextView()]).toEqual(['locked', 'first', 'behind']) }
+    const { p } = seat('motorcycle', 0); expect([p.nextView(), p.nextView()]).toEqual(['first', 'behind'])
+  })
+  for (const id of ['plane', 'jet'] as const) for (const [what, ask] of [['roll', { side: 1 }], ['loop', { nose: 1, fwd: 1 }]] as const) it(`${id}, ${what}: goes right over with it, close behind, and never jumps`, () => {
+    const { p, camera } = seat(id, SPEED[id]); p.nextView()
+    const up = new THREE.Vector3(), to = new THREE.Vector3(), from = new THREE.Vector3(), q = new THREE.Quaternion()
+    let over = false
+    for (let i = 0; i < 60 * 12; i++) {
+      const t = i / 60
+      q.copy(camera.quaternion)
+      p.update(1 / 60, { ...STILL, ...(t > 1 && t < 8 ? { ...ask, stunt: t < 1.2 } : {}) })
+      camera.updateMatrixWorld()
+      const a = axes(p.state.yaw, p.state.pitch, p.state.roll)
+      up.set(0, 1, 0).applyQuaternion(camera.quaternion); over ||= up.y < -0.8
+      expect(up.x * a.up.x + up.y * a.up.y + up.z * a.up.z, `${t}`).toBeGreaterThan(0.75)
+      camera.getWorldDirection(to)
+      expect(from.copy(p.pos).sub(camera.position).normalize().dot(to), `${t}`).toBeGreaterThan(0.8)
+      if (i) expect(q.angleTo(camera.quaternion), `${t}`).toBeLessThan(0.3)
+    }
+    expect(over).toBe(true)
   })
 })
 

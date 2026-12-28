@@ -75,7 +75,7 @@ Escape menu (tap a key to set it, hold it to add a second).
 | Get in, on or out | G | Y |
 | Beside a car: put on what is in it | U | hold LB |
 | Reset the vehicle (put it back on the road), or get unstuck | R | hold Y |
-| From behind / first person | C | View (left centre button) |
+| Next view: from behind, first person; in the air also locked to the aircraft | C | View (left centre button) |
 | Pause menu | Escape | Start |
 | The whole map (holds the game still) | N | D-pad ▼, unless the game uses it; on foot or as an animal, left trigger too |
 | Small map: closer / further out / its own zoom again | = / − / 0 | can be bound |
@@ -213,11 +213,18 @@ The hawk and the winged person do the same while they are on their feet. On the 
 - **Loop**, gamepad: pull the left stick right back and click it in. Keyboard: hold R or ↓ and tap X.
 
 Once begun it goes on, round and round, for as long as you hold the stick or the key over; the click or the X need not be held.
-Let go anywhere and it comes level the short way round. Too slow for a loop, it holds level and gathers speed first. Without the click the stick
+One flick is one whole roll: let go, and it goes on round until the wings are level. Let go of a loop and it comes level the short way round. Too slow for a loop, it holds level and gathers speed first. Without the click the stick
 only banks, however hard you turn, and the plane levels itself as before.
+
+**Three views in the air.** Anything that flies has a third view between the other two: from behind and *locked to the
+aircraft*, like a flight simulator. It banks, rolls and loops with the aircraft, so it is the horizon that tilts. The mouse or the right stick still looks round.
 
 **The view from behind** looks up as far as 45° and never goes under the road or the car. `CAM_UP_DEG` in the tuning
 panel changes it. The first person looks up freely.
+
+**What you leave standing can be hit.** Your cars, a motorcycle, an ATV, a horse, an aircraft or a boat takes a rocket, a burst of
+gunfire or somebody's bumper like anything else on the street. A machine stays where it falls, and is stood up again when you get on.
+A horse gets up by itself. A boat falls back into the water.
 
 **Getting in and out.** On foot, walk up to a parked car, or to something you left, and press **G**
 (Y on a gamepad). Any parked car can be taken, and so can a car in the traffic once it has stopped:
