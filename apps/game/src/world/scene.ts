@@ -5846,7 +5846,7 @@ if (uLodOn > 0.5) {
     m.driveways = once('d', m.driveways ?? [], mine)
     const parts = streetParts(m, crossingsByCell.get(k) ?? [], cx * size, cy * size, size, n)
     // the wires and what carries them are one thing, and soon built: with the first of them
-    let power = m.power ? { ...m.power, lines: once('p', m.power.lines, mine) } : null
+    let power = m.power ? { ...m.power, lines: once('p', m.power.lines ?? [], mine) } : null
     const forget = () => { for (const w of mine) builtWays.delete(w) }
     return Object.assign(async (i: number, budget: Budget) => {
       const p = parts[i]

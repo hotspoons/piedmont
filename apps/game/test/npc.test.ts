@@ -5,6 +5,7 @@ import { Health, Hostile, Transform } from '../src/game/actors/actors'
 import { weaponPresetDoc } from '../src/game/combat/weaponpresets'
 import { Crowd, type Ground, type NpcEvent } from '../src/game/npc/crowd'
 import { RULES, able, blow, fighter, floored, hurt, land, lower, order, reaches, revive, struck, tick, withRules, type Between } from '../src/game/npc/fight'
+import { PEOPLE_DODGE } from '../src/tuning'
 import { NPC_KINDS, colourOf, peopleOf, resolveNpc, validatePeople, type PlacedNpc } from '../src/game/npc/npcspecs'
 
 const DT = 1 / 60
@@ -281,8 +282,18 @@ describe('a scrap', () => {
 })
 
 describe('cars, blasts and rounds', () => {
-  it('a car throws somebody who does not see it, and most who do are out of its way', () => {
+  it('nobody jumps out of the way of a car unless a game asks for it', () => {
+    expect(PEOPLE_DODGE).toBe(0)
     const c = crowd(); place(c, 0, 100)
+    for (let i = 0; i < 8; i++) c.add({ x: 30 + i * 6, y: 0, does: 'stand' })
+    const m = { x: 0, y: 0, z: 0, vx: 15, vy: 0, r: 2.2, mine: true }
+    const got: NpcEvent[] = []
+    for (let t = 0; t < 6; t += DT) { m.x += m.vx * DT; c.step(DT, [m]); got.push(...c.drain()) }
+    expect(new Set(got.filter((x) => x.how === 'car').map((x) => x.who)).size).toBe(8)
+  })
+  it('a car throws somebody who does not see it, and most who do are out of its way, where people dodge', () => {
+    const c = crowd(); place(c, 0, 100)
+    c.dodges = 1
     const e = c.add({ x: 30, y: 0.1, does: 'stand' })
     const m = { x: 0, y: 0, z: 0, vx: 15, vy: 0, r: 2.2, mine: true }
     const got: NpcEvent[] = []

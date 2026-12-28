@@ -2390,6 +2390,8 @@ async function loadSite(slug: string) {
   applyHud()
   minimap.onTeleport = (x, y, road) => teleportTo(x, y, road)
   minimap.teleportAllowed = () => policy.teleport && settings.data.mapTeleport
+  minimap.onNoWay = () => toast('No way there by road', 'warn', 3500)
+  minimap.onArrive = () => toast('You are there', 'ok', 1800)
   minimap.onHold = (k, at) => holdSign.show(k, 'Hold: go there', at)
   minimap.onWant = (on) => openMap(on)
   mapOptions()

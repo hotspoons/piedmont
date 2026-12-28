@@ -236,7 +236,13 @@ export class Follow {
   /** metres off it */
   off = 0
   private i = 1
-  constructor(route: Route) { this.route = route }
+  constructor(route: Route, along = 0) {
+    this.route = route
+    this.along = Math.min(along, route.length)
+    while (this.i < route.s.length - 1 && route.s[this.i] < this.along) this.i++
+  }
+  /** the way it runs where the player is, radians counter-clockwise from east */
+  heading(): number { const a = this.route.pts[this.i - 1], b = this.route.pts[this.i]; return Math.atan2(b[1] - a[1], b[0] - a[0]) }
   update(x: number, y: number): void {
     const { pts, s } = this.route
     let best = Infinity

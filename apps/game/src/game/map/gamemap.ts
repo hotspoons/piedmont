@@ -52,6 +52,11 @@ export class GameMap {
   onWaypoint: ((at: { x: number; y: number } | null) => void) | null = null
   /** where the way goes next, for the HUD; null with no way */
   nav: MapNav | null = null
+  /** no road leads to where they want to go */
+  noWay = false
+  onNoWay: (() => void) | null = null
+  /** they are where their own mark was */
+  onArrive: (() => void) | null = null
   waypoint: { x: number; y: number } | null = null
 
   private readonly manifest: Manifest
@@ -157,7 +162,8 @@ export class GameMap {
     else this.waiting.push(m)
   }
   private hear(m: FromMap) {
-    if (m.type === 'nav') { this.nav = m.nav; this.sayTurn(); this.sayCard() }
+    if (m.type === 'nav') { const lost = m.none && !this.noWay; this.nav = m.nav; this.noWay = m.none; this.sayTurn(); this.sayCard(); if (lost) this.onNoWay?.() }
+    else if (m.type === 'there') this.arrive()
     else if (m.type === 'drawn') { if (m.full === this.full) this.el.classList.remove('turning') }
     else if (m.type === 'ready') this.bbox = m.bbox
     else if (m.type === 'land') this.landed?.(m.id, m.road)
@@ -204,6 +210,11 @@ export class GameMap {
     this.onWaypoint?.(at)
     this.aim()
   }
+  private arrive(): void {
+    if (!this.waypoint || this.full) return
+    this.setWaypoint(null)
+    this.onArrive?.()
+  }
   private aim() {
     const to = this.waypoint ?? this.goal, go = to && (this.player.road || (this.full && this.waypoint)) ? to : null
     const key = go ? `${Math.round(go.x / 4)},${Math.round(go.y / 4)}` : ''
@@ -216,7 +227,7 @@ export class GameMap {
   update(p: MapPlayer, dt: number): void {
     const t0 = performance.now()
     this.player = p
-    if (this.waypoint && !this.full && Math.hypot(this.waypoint.x - p.x, this.waypoint.y - p.y) < 28 && p.up < 40) this.setWaypoint(null)
+    if (this.waypoint && !this.full && Math.hypot(this.waypoint.x - p.x, this.waypoint.y - p.y) < 28 && p.up < 40) this.arrive()
     this.aim()
     if (this.full) this.glide(dt)
     else if (this.visible) this.chase(p, dt)
@@ -256,7 +267,7 @@ export class GameMap {
     if (s && s.full === this.full && s.dpr === dpr && s.w === v.w && s.h === v.h && Math.abs(s.x - v.x) < px && Math.abs(s.y - v.y) < px && Math.abs(s.yaw - v.yaw) < 6e-4 && Math.abs(s.pitch - v.pitch) < 6e-4 && Math.abs(s.ay - v.ay) < 1e-3 &&
       Math.abs(s.scale / v.scale - 1) < 6e-4 && Math.abs(s.mx - p.x) < px && Math.abs(s.my - p.y) < px && Math.abs(turn(s.myaw, p.yaw)) < 3e-3) return
     this.sent = { ...v, dpr, full: this.full, mx: p.x, my: p.y, myaw: p.yaw }
-    this.send({ type: 'frame', view: { ...v }, dpr, full: this.full, me: { x: p.x, y: p.y, yaw: p.yaw } })
+    this.send({ type: 'frame', view: { ...v }, dpr, full: this.full, me: { x: p.x, y: p.y, yaw: p.yaw, speed: p.speed } })
   }
 
   private resize() {
@@ -450,7 +461,7 @@ export class GameMap {
     this.card.hidden = !w
     if (!w || !this.full) return
     const d = Math.hypot(w.x - this.player.x, w.y - this.player.y)
-    this.cardText.textContent = this.nav ? `${farText(this.nav.left, this.opt.units)} by road` : `${farText(d, this.opt.units)} away`
+    this.cardText.textContent = this.nav ? `${farText(this.nav.left, this.opt.units)} by road` : `${this.noWay ? 'No way there by road · ' : ''}${farText(d, this.opt.units)} away`
     this.goBtn.hidden = !this.onTeleport || !this.teleportAllowed()
   }
   /** what there is to find: each takes the map to it */
@@ -472,7 +483,7 @@ export class GameMap {
     )
   }
   private sayHints() {
-    const may = !!this.onTeleport && this.teleportAllowed(), now = `${this.hands}${may}`, mark = may ? 'Mark a place, hold to go there' : 'Mark a place'
+    const may = !!this.onTeleport && this.teleportAllowed(), now = `${this.hands}${may}`, mark = may ? 'Mark, hold: go there' : 'Mark a place'
     if (this.hinted === now) return
     this.hinted = now
     const rows: [string, string][] = this.hands === 'pad' ? [['L', 'Move'], ['R', 'Turn, lean'], ['LT RT', 'Zoom'], ['A X', mark], ['Y', 'Back to you'], ['B', 'Close']]
