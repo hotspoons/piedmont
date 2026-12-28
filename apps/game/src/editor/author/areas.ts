@@ -63,7 +63,20 @@ export class AreaMode {
   constructor(onChange: (structural?: boolean) => void) {
     this.group.name = 'areas'
     this.group.add(this.handles, this.drawGroup)
-    this.onChange = onChange
+    // the bridges in an area are built again as it changes, a moment after the last change
+    this.onChange = (structural) => { this.tellBridges(); onChange(structural) }
+  }
+
+  private told = 0
+  private lastTold = ''
+  private tellBridges() {
+    clearTimeout(this.told)
+    this.told = window.setTimeout(() => {
+      const say = this.doc.areas.map((a) => [a.polygon, a.adjust.bridge, a.adjust.bridge_rail, a.adjust.bridge_pier, a.adjust.bridge_colour, a.adjust.bridge_span_m]), now = JSON.stringify(say)
+      if (now === this.lastTold) return
+      this.lastTold = now
+      this.site?.bridges?.tell({ areas: this.doc.areas.map((a) => ({ ...a, polygon: [...a.polygon], adjust: { ...a.adjust } })) })
+    }, 350)
   }
 
   async load(slug: string, h: HeightAt, site: Site | null = null) {

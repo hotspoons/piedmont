@@ -55,7 +55,7 @@ editor can do has a tool, except entering a secret (a key, a token), which a per
 | `logo_list`, `logo_set`, `run_logos` | see where a world's shop logos came from, switch one off or replace it, look for the missing ones |
 | `world_*`, `run_bake`, `run_*` | list, preview, create, save, export and import worlds; bake, follow the log, cancel, publish, clear old runs |
 | `osm_*` | the roads in an area before it is baked, which map server covers what, adding a region or a drawn area |
-| `level_*`, `level_vocab`, `validate_level` | read, validate and save levels; the vocabulary a level and a program may use (weathers, profiles, HUD parts, setting ids, sound slots...) |
+| `level_*`, `level_vocab`, `validate_level` | read, validate and save levels; the vocabulary a level and a program may use (weathers, kinds of bridge, profiles, HUD parts, setting ids, sound slots...) |
 | `program_*`, `program_api`, `program_refs` | read and write programs; the full API declarations; everything a program can name in one world |
 | `site_roads`, `site_road_polygon`, `site_road_gate`, `site_project`, `address_search` | the roads of a baked world in its own metres, a zone polygon along a road, a race gate across one, lat/lon to world metres, finding a road or address by name |
 | `point_add`, `person_add`, `pickup_add`, `traffic_zone_add`, `course_save` | points, people, pick-ups, traffic zones and races |

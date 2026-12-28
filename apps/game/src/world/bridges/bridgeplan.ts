@@ -165,7 +165,7 @@ export function placePier(deck: Deck, site: Site, s: number, reach: number, dept
   }
   const arch = deck.design.type === 'arch'
   const tries: [PierPlan['kind'], number][] = arch ? [['wall', 1]] : want === 'columns' ? [['columns', 0.55], ['single', 1], ['straddle', 1]] : [[want, 0.6], ['columns', 0.6], ['single', 1], ['straddle', 1]]
-  for (const [kind, part] of tries) for (let d = 0; d <= reach * part; d += 1) for (const sign of d ? [-1, 1] : [1]) for (const turn of turns) {
+  for (const [kind, part] of tries) if (reach > 0 || kind !== 'straddle') for (let d = 0; d <= reach * part; d += 1) for (const sign of d ? [-1, 1] : [1]) for (const turn of turns) {
     const here = s + sign * d
     if (!gap(here) || deck.shut?.(here)) continue
     const p = pierAt(deck, site, here, kind, turn, depth)
@@ -236,4 +236,11 @@ export function planBridge(deck: Deck, site: Site): BridgePlan {
     return depths[k][1] + rise * (1 - Math.sqrt(Math.max(0, 1 - v * v)))
   }
   return { piers, rests, depth }
+}
+
+/** the longest stretch of a deck in which no ordinary pier can stand, m: what the bridge has to clear at once */
+export function longestGap(deck: Deck, site: Site): number {
+  let last = deck.s0, most = 0
+  for (let s = deck.s0 + 3; s < deck.s1 - 3; s += 2) if (placePier(deck, site, s, 0, 1.6)) { most = Math.max(most, s - last); last = s }
+  return Math.max(most, deck.s1 - last)
 }

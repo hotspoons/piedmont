@@ -3,9 +3,9 @@
 //   node probes/bridges.mjs <address of the build>/index.html <site> <views.json> <out dir>
 //
 // `views.json`: [{ "name", "eye": [x, y, z], "at": [x, y, z], "wait": 40 }], in site metres (x east, y north, z up);
-// a z written as "+2" is that far over the ground; `bare` takes the trees and the grass away. Prints, for each, the draw calls, the triangles and what the bridges
-// share of both. DATA=<dir> serves <dir>/<site>/<file> in place of the site's own file of that name (a staged
-// bridges.json, a structures.json); DIST=<dir> serves another build at the same address; CHROME names the browser.
+// a z written as "+2" is that far over the ground; `bare` takes the trees and the grass away. Prints, for each, what is built, and what it costs. DATA=<dir> serves <dir>/<site>/<file> in place of the site's own file of that name (a staged
+// bridges.json, a structures.json); DIST=<dir> serves another build at the same address; CHROME names the browser; COUNT=3 counts,
+// with the bridges and without.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
 import { chromium } from 'playwright'
@@ -37,7 +37,8 @@ for (const v of views) {
     window.holdView = () => { P.camera.position.set(...to(v.eye)); P.orbit.target.set(...to(v.at)); P.orbit.update() }
     window.holdView()
     for (const k of ['trees', 'grass']) if (P.site.layers[k]) P.site.layers[k].visible = !v.bare
-    for (const el of document.body.children) if (!(el instanceof HTMLCanvasElement) && !el.querySelector('canvas')) el.style.visibility = 'hidden'
+    const own = P.renderer.domElement
+    for (const el of document.querySelectorAll('body *')) if (el !== own && !el.contains(own)) el.style.visibility = 'hidden'
   }, { v, time: v.time ?? '10:30' })
   // the world arrives round the eye, frame by frame: until the pump is empty near it, or the time is up
   const t0 = Date.now(), most = (v.wait ?? 60) * 1000
@@ -47,15 +48,15 @@ for (const v of views) {
     const left = await p.evaluate(() => { window.holdView(); const g = window.piedmont.site.graded?.(); return g ? (g.pendingNear + g.unfinishedHere) : 0 })
     idle = left === 0 ? idle + 1 : 0
   }
-  const n = await p.evaluate(async () => {
+  // on, off, on, off, on: the world still moves a little, and that is taken out
+  const n = await p.evaluate(async (rounds) => {
     const P = window.piedmont, R = P.renderer, frame = () => new Promise((r) => requestAnimationFrame(() => r()))
-    const count = async () => { R.info.autoReset = false; R.info.reset(); await frame(); await frame(); const c = { calls: R.info.render.calls / 2, tris: R.info.render.triangles / 2 }; R.info.autoReset = true; return c }
-    const all = await count(), layer = P.site.bridges?.group ?? P.site.layers.structures
-    const was = layer.visible; layer.visible = false; const none = await count(); layer.visible = was
-    await frame()
+    const count = async () => { await frame(); R.info.autoReset = false; R.info.reset(); await frame(); await frame(); const c = [R.info.render.calls / 2, R.info.render.triangles / 2]; R.info.autoReset = true; return c }
+    const layer = P.site.bridges?.group ?? P.site.layers.structures, on = [], off = [], mid = (l, k) => l.map((v) => v[k]).sort((a, b) => a - b)[l.length >> 1]
+    for (let i = 0; i < rounds; i++) { on.push(await count()); layer.visible = false; off.push(await count()); layer.visible = true }
     let meshes = 0, tris = 0; layer.traverse((o) => { if (o.isMesh) { meshes++; tris += ((o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1) } })
-    return { calls: all.calls, tris: Math.round(all.tris), bridgeCalls: all.calls - none.calls, bridgeTris: Math.round(all.tris - none.tris), built: { meshes, tris: Math.round(tris) }, stats: P.site.bridges?.stats?.() }
-  })
+    return { ...(rounds ? { calls: mid(on, 0), tris: Math.round(mid(on, 1)), bridgeCalls: mid(on, 0) - mid(off, 0), bridgeTris: Math.round(mid(on, 1) - mid(off, 1)) } : {}), built: { meshes, tris: Math.round(tris) }, stats: P.site.bridges?.stats?.() }
+  }, Number(process.env.COUNT ?? 0))
   await p.evaluate(() => window.holdView())
   await p.waitForTimeout(700)
   await p.screenshot({ path: join(out, `${site}-${v.name}.png`), timeout: 120000 })

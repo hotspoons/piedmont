@@ -69,7 +69,7 @@ subdivision closes into a zone, a rural road falls out. OSM wins where it has an
 **Bridges.** `bake/piedmont_bake/bridges.py` puts up every road the map tags `bridge`: the tag says where, the
 lidar's surface how high. A reading counts only if a road could have got there from both ends; where nothing
 was measured the deck runs evenly across. It runs at export, so an existing bake needs `export` and no lidar. Each is recorded in the
-road's `structures`, and the viewer builds the slab, the parapets and the piers (`world/bridgework.ts`) from that.
+road's `structures`. What stands there is built by the viewer: see [Bridges](#bridges).
 
 The road-band frame (along-track metre `s`, signed lateral offset, positive to the left of travel)
 is how anything attached to a road is stored, so a re-bake that moves the centreline sideways keeps a
@@ -105,3 +105,64 @@ over a deep drop) with ground falling away beside it by more than one in three f
 bridged, ends lead in before the danger, and a run opens for every drive and side road. Near a mapped rail
 nothing is added. It is built with the road, a chunk at a time, by the mapped barriers' own builder
 (`buildBarriers`), so it is solid to the car.
+
+## Bridges
+
+The bake says what a bridge stands over. The viewer decides what kind of bridge that makes, and builds it. No map
+has a list of its own.
+
+| File | What it does |
+|---|---|
+| `bake/piedmont_bake/bridgedoc.py` | writes `web/bridges.json`: every bridge of a road, a path, a drive or a railway, with its length, its height, what is under it, its walks and its map tags |
+| `world/bridges/bridgetype.ts` | the kind, by rule. Pure |
+| `world/bridges/bridgeplan.ts` | where its piers stand, and how deep it is. Pure |
+| `world/bridges/bridgemesh.ts`, `shape.ts` | its triangles, and the simpler ones a car can hit. Pure |
+| `world/bridges/bridges.ts` | finds the decks of a road, builds them, and shows and hides them with distance |
+
+**The kinds.** The first rule that fits wins. A person's word comes first, then the map's tags, then this table.
+
+| Kind | When | What it looks like |
+|---|---|---|
+| `culvert` | a road, 12 m or less and low | a thin slab with a rail |
+| `slab` | 20 m or less; a path under 9 m | one flat slab |
+| `beam` | nothing else is asked of it | concrete beams on capped columns |
+| `steel` | 45 m or more to clear at once, or more than 22 m up; long paths; railways | painted plate girders |
+| `box` | a bend tighter than 260 m, or a ramp longer than 110 m | a smooth hollow box on single columns |
+| `haunched` | a big road over 150 m of water or more; long drawbridges | a box that is deep over its piers |
+| `truss` | a small road over 28 m of water or more; a path of up to 48 m; a railway with 45 m to clear | steel frames on both sides |
+| `arch` | tagged so | stone arches, closed at the sides |
+| `cable` | a big road, 500 m of water, more than 32 m up | two towers and straight cables |
+| `suspension` | a big road, 900 m of water, more than 35 m up | two towers, hanging cables |
+| `timber` | tagged so; a low path | posts, beams and boards |
+
+**What is under it counts.** `longestGap` tries a pier every two metres. The longest stretch where none can stand is
+what the bridge has to clear at once. A pier never stands in a road, a railway or a path below, on any level. It is
+moved along the bridge first, then turned to stand along the road below, then made one column under a wide cap, then
+two columns outside everything with a beam across. If none of these fits, it is left out. The deck is made thin enough
+to leave 4.5 m over a road below.
+
+**Where decks meet.** A side has no parapet where another road's paving goes on at the same height. A ramp that lies on
+a bigger road's deck is not built there: that road holds it up. The end of a road that is up in the air has a pier and
+not an abutment.
+
+**The asphalt.** A deck is cut where its asphalt is (every 6 m, or 2 m on a short road), so the two never cross. A cut
+that a straight line says as well is dropped.
+
+**Solid.** `solidsNear` goes to the physics with the decks (`site.decksNear`): parapets, piers, walks and abutments.
+
+**Distance.** Each bridge has two meshes. The fine one (posts, joints, bearings) is seen up to 240 m. The other is
+seen as far as the bridge is big. `piedmont.site.bridges.list()` and `.stats()` say what is built.
+
+**By hand.** An area with `bridge`, `bridge_rail`, `bridge_pier`, `bridge_colour` or `bridge_span_m` sets all the bridges
+whose middle is in it. An item of the kind `bridge_type` in `structures.json` sets one. `sayOf` puts the two together.
+
+**A map without `bridges.json`** still gets its bridges, from `structures` and from each raised stretch with a road under
+it. It has none of railways or paths, and no walks. To add the file to a finished map:
+
+```sh
+python -m piedmont_bake bridges <slug|all>              # writes web/bridges.json and nothing else
+python -m piedmont_bake bridges all --out /tmp/look     # or into a directory of your own
+```
+
+**To look at one** without a graphics card: `node probes/bridges.mjs`, which takes pictures from a list of places and
+counts what the bridges cost.

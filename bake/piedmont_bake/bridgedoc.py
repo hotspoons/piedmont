@@ -33,7 +33,7 @@ VERSION = 1
 NEAR_M = 7.0
 #: what is not a railway a train could cross on
 NO_RAIL = {"abandoned", "razed", "proposed", "construction", "platform", "platform_edge", "station", "dismantled"}
-FOOT = ("footway", "path", "cycleway", "bridleway", "steps", "pedestrian", "corridor")
+FOOT = ("footway", "path", "cycleway", "bridleway", "steps", "pedestrian")
 DRIVE = ("service", "track")
 #: lower than this under the deck it is the same level, not something passed over
 UNDER_M = 2.8

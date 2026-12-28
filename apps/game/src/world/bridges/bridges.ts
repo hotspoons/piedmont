@@ -9,7 +9,7 @@ import { DATA_BASE } from '../site'
 import { areaOf, inside } from '../polygon'
 import type { Area } from '../adjust'
 import { buildBridge, PARAPET_M } from './bridgemesh'
-import { planBridge, type Deck, type EndKind, type Row, type Site } from './bridgeplan'
+import { longestGap, planBridge, type Deck, type EndKind, type Row, type Site } from './bridgeplan'
 import { designBridge, type BridgeDesign, type BridgeFacts, type BridgeSay, type BridgeTags } from './bridgetype'
 import type { Shape } from './shape'
 
@@ -106,13 +106,16 @@ const NEAR_M = 240
 /** two decks this near in height are one surface */
 const SAME = 1.3
 
-const stoneMat = () => upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), 'stone')
-const steelMat = () => upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.15 }), 'thing')
+/** one for all of it, steel too: painted steel out of doors is hardly smoother than concrete, and it halves the draw calls */
+const bridgeMat = () => upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }), 'stone')
+
+/** a deck of a road: from where to where, and what is at its ends */
+export interface Stretch { s0: number; s1: number; ends: [EndKind, EndKind]; rec: BridgeRecord | null }
 
 export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null) {
   const group = new THREE.Group()
   group.name = 'bridges'
-  const stone = stoneMat(), steel = steelMat()
+  const mat = bridgeMat()
   const live = new Map<string, Live>(), byRoad = new Map<string, BridgeRecord[]>()
   /** the editor's, in place of what was read */
   let told: { areas?: readonly Area[]; items?: readonly BridgeItem[] } = {}
@@ -129,7 +132,6 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }
 
   // --- a road's stretches ------------------------------------------------------------------------------------------
-  interface Stretch { s0: number; s1: number; ends: [EndKind, EndKind]; rec: BridgeRecord | null }
   /** where the road `who` is a deck; without a record, only where another road passes under it */
   function stretches(who: number, road: BridgeRoad): Stretch[] {
     const recs = byRoad.get(road.id) ?? [], known = recs.length ? recs.map((r) => [r.s[0], r.s[1], r] as const) : road.known.map(([a, b]) => [a, b, null] as const)
@@ -242,7 +244,8 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }
 
   // --- built, and in the world ---------------------------------------------------------------------------------------
-  const meshOf = (s: Shape, mat: THREE.Material, name: string, casts: boolean): THREE.Mesh | null => {
+  const meshOf = (a: Shape, b: Shape, name: string, casts: boolean): THREE.Mesh | null => {
+    const s = { pos: a.pos.concat(b.pos), nor: a.nor.concat(b.nor), col: a.col.concat(b.col) }
     if (!s.pos.length) return null
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(s.pos), 3))
@@ -269,8 +272,8 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
     const g = new THREE.Group()
     g.name = `bridge:${id}`
     g.userData.bridge = id
-    const far = [meshOf(parts.stone, stone, 'bridge:stone', true), meshOf(parts.steel, steel, 'bridge:steel', true)].filter((m): m is THREE.Mesh => !!m)
-    const near = [meshOf(parts.nearStone, stone, 'bridge:stone:near', false), meshOf(parts.nearSteel, steel, 'bridge:steel:near', false)].filter((m): m is THREE.Mesh => !!m)
+    const far = [meshOf(parts.stone, parts.steel, 'bridge:mesh', true)].filter((m): m is THREE.Mesh => !!m)
+    const near = [meshOf(parts.nearStone, parts.nearSteel, 'bridge:near', false)].filter((m): m is THREE.Mesh => !!m)
     for (const m of [...far, ...near]) { m.userData.bridge = id; m.matrixAutoUpdate = false; g.add(m) }
     const box = new THREE.Box3()
     for (const m of far) { m.geometry.computeBoundingSphere(); m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox!) }
@@ -319,8 +322,9 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
       if (live.has(key) && from !== -Infinity) continue
       const row = rowsOf(who, road, q.rec), facts = factsOf('road', road.highway, q.rec, q.s0, q.s1, row), mid = road.at((q.s0 + q.s1) / 2).pos
       const id = q.rec?.id ?? key
-      const design = designBridge(facts, sayOf(id, mid.x, -mid.z, areasNow(), itemsNow()))
       const shut = (q.rec?.under ?? []).filter((u) => u.on === 'rail' || u.on === 'path').map((u) => [u.s[0] - 1.6, u.s[1] + 1.6])
+      if (facts.need > 0) facts.need = longestGap({ s0: q.s0, s1: q.s1, ends: q.ends, row, design: designBridge(facts, { type: 'beam' }), facts, shut: (s) => shut.some(([a, b]) => s > a && s < b) }, site)
+      const design = designBridge(facts, sayOf(id, mid.x, -mid.z, areasNow(), itemsNow()))
       const deck: Deck = { s0: q.s0, s1: q.s1, ends: q.ends, row, design, facts, shut: (s) => shut.some(([a, b]) => s > a && s < b) }
       raise(key, id, deck, road.step, (end, u) => {
         const r = row(end ? q.s1 : q.s0), back = end ? 1 : -1
