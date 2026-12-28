@@ -193,6 +193,12 @@ import { Sfx } from './game/audio/sfx'
 import { checkPage, isUnattended, onPageState } from './world/pageactive'
 import type { WeaponDoc } from './game/combat/weapons'
 import { crashSlot, type SoundOverrides } from './game/audio/soundbank'
+import { carFacts, CarSounds, lockOf } from './game/audio/carsounds'
+import { groundKind } from './game/audio/ground'
+import { Feet, feetFacts, footGround, gaitOf, legsOf, underfoot, type Underfoot } from './game/audio/feet'
+import { windAt } from './weather/state'
+import { seasonOf } from './game/audio/surroundings'
+import { clapOf, roadPoints, WorldSounds, type Flying, type Standing } from './game/audio/worldsounds'
 import { downloadJSON, readJSONFile } from './ui/files'
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
@@ -451,11 +457,65 @@ const sounds = new UiSound()
  */
 const sfx = new Sfx()
 void sfx.loadBank('/sounds/bank.json', (id, file) => assetsvc.fileUrl(id, `sounds/${file}`))
-/** the player's tyre squeal, a levelled loop; made when the car first moves, dropped with the car */
-let squeal: ReturnType<Sfx['loop']> | null = null
-/** a skid's onset: when the squeal last jumped from nothing to most of the way, and what it read before */
-let skidAt = 0
-let squealWas = 0
+/** the player's car against the road (game/audio/carsounds.ts), and what it is told each frame */
+const carSounds = new CarSounds(sfx)
+const heardCar = carFacts()
+/** the trees, the weather, the water, the town and the sky as they sound from where the camera is */
+const worldSounds = new WorldSounds(sfx)
+const feet = new Feet(sfx), heardFeet = feetFacts(), heardGround = footGround()
+/** the air traffic, as sound asks for it */
+const overhead = (): Iterable<Flying> => flights.system.shown.values()
+/** what lightning.ts plays its thunder through: a recorded clap, or its own */
+const thunderer = { sound: sfx.sound.bind(sfx), clap: clapOf(sfx) }
+/** the ground in three's frame, for feet: the map's answers, and the floor of a house */
+function footing(x: number, z: number, y: number): Underfoot {
+  const g = heardGround
+  if (!site) return 'concrete'
+  g.ground = groundKind(site, x, z)
+  g.wet = site.weather.wetness; g.snow = site.weather.settled
+  const w = site.waterAt(x, z)
+  g.boards = (!!w && !w.under && y > w.y + 0.25) || site.insideBuilding(x, z, 0.01)
+  g.trees = g.ground === 'grass' ? site.treesNear(x, z, 6).length : 0
+  g.autumn = season === 'autumn'
+  g.sea = worldSounds.survey.water[4].d
+  return underfoot(g)
+}
+/** once a frame, when the ears are placed */
+function tickWorldSounds(dt: number): void {
+  const s = site, quiet = paused || !s
+  const legs = me?.held && me.row?.motion ? legsOf(me.row.motion) : null
+  if (quiet || !legs) feet.tick(null, footing)
+  else {
+    const f = heardFeet, st = me!.state, w = s.waterAt(st.at.x, st.at.z)
+    f.phase = st.phase; f.speed = st.speed; f.up = st.vel.y; f.effort = st.effort; f.grounded = st.grounded; f.swims = st.wet
+    f.depth = w && !w.under ? Math.max(0, w.y - st.at.y) : 0
+    f.gait = gaitOf(legs, me!.row!.mass)
+    f.at.x = st.at.x; f.at.y = st.at.y; f.at.z = st.at.z
+    f.sounds = me!.row!.sounds
+    feet.tick(f, footing)
+  }
+  const crowd = people.crowd
+  if (!quiet && crowd?.list.length) feet.passing(crowd.list, camera.position, footing)
+  if (!worldSounds.isDue(dt)) return
+  const eye = camera.position, inside = drive.on && drive.car && drive.cockpit ? 1 : 0
+  // walls and shut windows, when it is in a house
+  const housed = !inside && s?.insideBuilding(eye.x, eye.z, 0.01) && eye.y < (s.groundAt(eye.x, eye.z) ?? eye.y) + s.buildingTall(eye.x, eye.z)
+  sfx.muffle(inside || (housed ? 0.75 : 0))
+  if (!quiet) {
+    const f = worldSounds.facts, air = weather.air, [wx, wz] = windAt(air, 10), p = camera.position
+    outsideNow()
+    f.hour = outHour.h; f.sun = sunNow().el; f.season = outHour.season
+    f.temperature = air.temperature; f.wind = Math.hypot(wx, wz)
+    f.rain = air.rainKind === 'snow' ? 0 : air.rain * fallingAt(air, weather.cells, p.x, p.z, Math.max(0, p.y - clouds.ground))
+    f.leaf = s.foliage()
+    f.up = Math.max(0, p.y - (s.groundAt(p.x, p.z) ?? p.y))
+    f.inside = inside
+    f.people = 0
+    if (crowd) for (const n of crowd.list) if (Math.abs(n.x - p.x) < 40 && Math.abs(n.y + p.z) < 40) f.people++
+    f.rails = !!s.manifest.rail?.length
+  }
+  worldSounds.tick(quiet ? null : s, camera.position, overhead())
+}
 /**
  * The mounted weapons' own voices: a weapon build's `audio.fire` (the Weapons tab's Fire sound)
  * laid AHEAD of the vehicle's `sounds` for `gun.fire`, so a car that mounts a shotgun sounds like
@@ -851,7 +911,8 @@ function chooseUiMode(m: UiMode) {
 function applyAudio() {
   const a = settings.data.audio
   engineSound.setUserAudio(engineGain({ ...a, muted: false }), a.muted)
-  sounds.gain = sfxGain(a)
+  sounds.gain = sfxGain(a) * a.interface
+  sfx.setFamilies(a)
   sfx.setUserAudio(sfxGain({ ...a, muted: false }), a.muted)
 }
 /** the bindings, the pad switch and the rumble strength, at the input */
@@ -989,11 +1050,19 @@ const powers = new PowersLayer({
 const passersby = new Passersby()
 people.listen((e) => { if (people.crowd) passersby.heard(e, people.crowd) })
 const FRUSTUM = new THREE.Frustum(), SEEN = new THREE.Matrix4(), WHERE = new THREE.Sphere(new THREE.Vector3(), 1.5)
-const outHour = { h: 12, until: 0 }
+const outHour: { h: number; until: number; season: Season } = { h: 12, until: 0, season: 'summer' }
+/** the hour and the season out of doors, asked of the calendar once in three seconds */
+function outsideNow(): void {
+  if (performance.now() < outHour.until) return
+  const at = worldClock.parts(siteZone())
+  outHour.h = at.hours; outHour.until = performance.now() + 3000
+  // `season` is the look; the date turns the leaves without it, and the birds go by the leaves
+  outHour.season = seasonPinned ? season : seasonOf(plantDay(at.date, T.WINTER_TREES > 0), sunNow().lat < 0)
+}
 function tickPassersby(dt: number): void {
   if (!passersby.due(dt)) return
   // (asking what time it is somewhere is dear)
-  if (performance.now() > outHour.until) { outHour.h = worldClock.parts(siteZone()).hours; outHour.until = performance.now() + 3000 }
+  outsideNow()
   const b = playerBody()
   FRUSTUM.setFromProjectionMatrix(SEEN.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
   passersby.tick(site?.walks ?? null, () => people.need(), {
@@ -1692,8 +1761,7 @@ async function loadSite(slug: string) {
     scene.remove(drive.car.mesh)
     ;(drive.car as { free?: () => void }).free?.()
     drive.car = null
-    squeal?.stop()
-    squeal = null
+    carSounds.drop()
   }
   // The physics world belongs to the SITE. A new site is a new world, not one carrying the old
   // world's heightfield tiles at the old site's origin — which would be ground in the right place
@@ -1772,6 +1840,13 @@ async function loadSite(slug: string) {
   // `?knobs=FAR_WORLD:0,TREE_FINE_M:400`: tuning knobs for this page only, set before the world is built, for those that are read once
   for (const kv of url.param('knobs')?.split(',') ?? []) { const [name, v] = kv.split(':'); if (!tuneUI.access.forPage(name, Number(v))) console.warn(`no such knob: ${kv}`) }
   site = await buildSite(manifest, status, LITE, renderer, scene.fog as THREE.FogExp2, season, style, focus ? { focus } : {})
+  {
+    // the flags, the crossings' posts, and the big roads that are heard from afar
+    const built = site, over = (q: { x: number; y: number; z: number }, h: number) => ({ x: q.x, y: (built.groundAt(q.x, -q.y) ?? q.z) + h, z: -q.y })
+    const flags = (built.manifest.street ?? []).filter((q) => q.kind === 'flagpole').map((q): Standing => ({ slot: 'flag.loop', ...over(q, (q.h_m ?? 9) - 1) }))
+    const posts = (built.manifest.signals?.masts ?? []).map((q): Standing => ({ slot: 'signal.walk', ...over(q, 1.2) }))
+    worldSounds.setMap([...flags, ...posts], roadPoints(built.chains()))
+  }
   // Built AFTER the site and awaited, because it is bound to `site.groundAt` and because the first
   // thing it does is a 4.3 MB dynamic import. A failure here must not take the world with it: a
   // viewer with no physics is the viewer as it has always been, and a viewer that failed to load
@@ -2085,6 +2160,10 @@ async function loadSite(slug: string) {
     weather,
     flights,
     lightning,
+    /** what is heard: the effects, the surroundings and what they found of the place, the engine */
+    sfx,
+    worldSounds,
+    engineSound,
     THREE, // probes need Raycaster/Vector3 in the page, and there is no other handle on it
     // the world's clock: probes and the console drive time of day through this
     time: {
@@ -2486,8 +2565,7 @@ async function openLevel(id: string) {
     carMove = undefined
     playerVehicle = levelCar.vehicle
     playerModel = levelCar.model
-    squeal?.stop()
-    squeal = null
+    carSounds.drop()
     if (wasDriving) setDrive(true)
   }
   // the level's start (its point, else the world's home) in its mode — the level's `mode` was
@@ -4134,8 +4212,7 @@ function useCar(o: OwnCar): void {
   if (drive.car && drive.car !== o.car) standCarDown()
   if (garage.includes(o)) garage.splice(garage.indexOf(o), 1)
   coasting = 0
-  squeal?.stop()
-  squeal = null
+  carSounds.drop()
   drive.car = o.car
   playerVehicle = o.vehicle
   playerModel = o.model
@@ -6265,7 +6342,7 @@ const governor = { cpuMs: 0, scale: 1, over: 0, headroom: 0, idle: 0 }
  * What the last frame's CPU went on, by section of `frame()`, ms. A dozen clock reads a frame,
  * so it is always on; `apex.framePerf` reads it, and `site.nearPerf` splits `world` further.
  */
-const framePerf: Record<string, number> = { weapons: 0, traffic: 0, game: 0, waypoint: 0, physics: 0, dents: 0, sky: 0, world: 0, map: 0, shading: 0, render: 0, offFrame: 0 }
+const framePerf: Record<string, number> = { weapons: 0, traffic: 0, game: 0, waypoint: 0, physics: 0, dents: 0, sky: 0, world: 0, map: 0, shading: 0, render: 0, sound: 0, offFrame: 0 }
 let fpLast = 0
 const fpMark = (k: string) => {
   const n = performance.now()
@@ -6460,7 +6537,7 @@ function frame() {
   site?.setFalling(fallingAt(weather.air, weather.cells, camera.position.x, camera.position.z, Math.max(0, camera.position.y - clouds.ground)))
   if (!paused) {
     tickBreeze(weather.air, real)
-    lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx, much: T.LIGHTNING, soft: calm.matches })
+    lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx: thunderer, much: T.LIGHTNING, soft: calm.matches })
   }
   const weatherMoved = Math.abs(weather.grey - weatherShown.grey) > 0.012 || Math.abs(Math.log(weather.air.visibility / weatherShown.visibility)) > 0.04
   if (site?.weatherBlending() || weatherMoved || Math.abs(openAbove() - skyOpen) > 0.03 || skyMoved(skyKm, eyeKm()) || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
@@ -6513,25 +6590,26 @@ function frame() {
       engineSound.syncFromCar(playerEngine, car, drive.input.throttle, dt)
     }
     /*
-     * THE SQUEAL, by how hard the tyres are being asked. The physics car reports `slip` (the
-     * corner past what the tyres hold) and `wheelslip` (drive they refused); the arcade car has
-     * its own `slip`. Nothing on grass — tyres do not squeal on grass — and nothing crawling.
+     * THE TYRES, by what the car is doing: how far past the grip the corner is, how fast it really slides, wheels
+     * spinning or locked, on what, how wet, how heavy. tyres.ts turns it into sound. The arcade car has no
+     * wheels that spin, and its `slip` is all it says.
      */
     {
-      const st = (car as { state?: { slip: number; wheelslip: number } }).state
-      const slip = st ? Math.max(st.slip, st.wheelslip * 0.8) : ((car as { slip?: number }).slip ?? Math.min(1, Math.abs(car.slide) / 6))
-      const span = Math.max(0.01, T.SQUEAL_SLIP_FULL - T.SQUEAL_SLIP_ON)
-      const level = paused || car.onGrass || Math.abs(car.speed) < T.SQUEAL_MIN_MPS ? 0 : Math.min(1, Math.max(0, (slip - T.SQUEAL_SLIP_ON) / span))
-      if (level > 0 || squeal) (squeal ??= sfx.loop('tire.squeal.loop', [playerVehicle?.sounds])).set(level, car.pos)
-      // a SKID is the squeal arriving all at once: from under a quarter to over six tenths within
-      // the frame — a lock-up, a yank on the handbrake, a corner taken too hot. One passage plays
-      // over the loop, placed at the car, not more than one every two seconds.
-      const now = performance.now()
-      if (level > 0.6 && squealWas < 0.25 && now - skidAt > 2000) {
-        skidAt = now
-        sfx.play('tire.skid', { at: car.pos, gain: 0.6 + 0.4 * level, scopes: [playerVehicle?.sounds] })
-      }
-      squealWas = level
+      const st = (car as { state?: { slip: number; wheelslip: number; slide: number; grounded: number; event: string } }).state, f = heardCar
+      f.speed = car.speed
+      f.slide = st?.slide ?? car.slide
+      f.slip = st?.slip ?? (car as { slip?: number }).slip ?? 0
+      f.spin = st?.wheelslip ?? 0
+      f.lock = lockOf(drive.input.brake, drive.input.handbrake, car.speed)
+      f.down = (st?.grounded ?? 4) / 4
+      f.landed = st?.event === 'land'
+      f.ground = groundKind(site, car.pos.x, car.pos.z)
+      f.wet = site.weather.wetness
+      f.tonnes = ((playerVehicle ?? defaultVehicle('hero-car')).spec.mass ?? 1400) / 1000
+      f.sounds = playerVehicle?.sounds
+      f.bike = carId !== 'drive' && /motorcycle/.test(carId)
+      f.at.x = car.pos.x; f.at.y = car.pos.y; f.at.z = car.pos.z
+      carSounds.tick(dt, paused ? null : f)
     }
     /*
      * WHICH WAY IS UP FOR THE CAMERA. Rich, 2026-09-29, first time round the loop: *"when the car
@@ -6757,7 +6835,12 @@ function frame() {
   camera.getWorldDirection(earDir)
   earUp.copy(UP_LOCAL).applyQuaternion(camera.quaternion)
   // the effects hear from the camera too, in three's frame — no conversion, the impacts are in it
+  const soundFrom = performance.now()
   sfx.setListener(camera.position, earDir, earUp)
+  tickWorldSounds(dt)
+  if (!(drive.on && drive.car)) carSounds.tick(dt, null)
+  // (a part of 'world')
+  framePerf.sound = performance.now() - soundFrom
   if (playerEngine) {
     // Nobody has their foot on it while you are off flying, so let it settle to idle where it
     // stands rather than holding the revs it had when you stepped out.

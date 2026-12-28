@@ -9,6 +9,8 @@ import type { Clouds } from './clouds'
 export interface ThunderPlayer {
   /** a sound made here rather than recorded; false when there is nothing to hear it with */
   sound(make: (rate: number) => Float32Array<ArrayBuffer>, o: { at: { x: number; y: number; z: number }; gain: number; ref: number; vary: number }): boolean
+  /** a recorded one for a bolt so far off, m; false when there is none, and it is made instead */
+  clap?(d: number, at: { x: number; y: number; z: number }, gain: number): boolean
 }
 
 const MOST = 200
@@ -92,7 +94,8 @@ export class LightningShow {
       this.coming.splice(i, 1)
       // heard from where it was, but played beside the ear: the distance is in the sound already
       const now = Math.hypot(c.s.x - eye.x, c.s.z - eye.z) || 1
-      o.sfx.sound((rate) => thunder(c.d, c.s.seed, rate), { at: { x: eye.x + ((c.s.x - eye.x) / now) * 60, y: eye.y + 25, z: eye.z + ((c.s.z - eye.z) / now) * 60 }, gain: loudness(c.d), ref: 80, vary: 0 })
+const at = { x: eye.x + ((c.s.x - eye.x) / now) * 60, y: eye.y + 25, z: eye.z + ((c.s.z - eye.z) / now) * 60 }, gain = loudness(c.d)
+      if (!o.sfx.clap?.(c.d, at, gain)) o.sfx.sound((rate) => thunder(c.d, c.s.seed, rate), { at, gain, ref: 80, vary: 0 })
     }
   }
 

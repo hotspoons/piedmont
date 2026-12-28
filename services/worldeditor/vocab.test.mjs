@@ -65,7 +65,7 @@ test('the engine-sound list is read from the catalog beside the wasm', async () 
 test('the sound slots come from the bank the app ships, and the app plays every one of them', async () => {
   const slots = await V.soundSlots()
   assert.ok(slots.length >= 10, 'the bank manifest is present')
-  const app = list('game/audio/soundbank.ts', 'SOUND_SLOTS')
+  const app = [...read('game/audio/slots.ts').matchAll(/^  '([^']+)': \[/gm)].map((m) => m[1])
   assert.deepEqual(slots.map((s) => s.slot).sort(), [...app].sort())
   for (const s of slots) {
     assert.ok(s.desc && s.clips.length, `${s.slot} has a description and clips`)

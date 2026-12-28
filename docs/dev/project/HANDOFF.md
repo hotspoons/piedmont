@@ -14,7 +14,7 @@ you are picking up the city.
 ## 2026-10-29: the cluster is gone, the work is local, and the city look landed
 
 Rich, 2026-10-29: nothing is installed in the cluster any more. Work locally in containers on the
-MacBook; the cluster and `harbor.tools.basedweights.com` are there to expand into when a job
+MacBook; the cluster and its image registry are there to expand into when a job
 outgrows the laptop, and a new Overpass should be Maryland-scale, not North America. Everything
 below under "Cluster deployment" and "Deployed worlds" is history. The state as of 2026-10-29:
 
@@ -52,7 +52,7 @@ below under "Cluster deployment" and "Deployed worlds" is history. The state as 
 | CI | Green. A service suite (`runs-osm.test.mjs`) hung CI on roughly half of pushes — all its tests passed, the process just never exited. Root cause: `Runs.cancel` finishes a run while `#advance` is mid-flight, so the advance started the next phase and re-armed a watcher for an already-terminal run, whose log follower then opened the run's (removed) log file. Fixed 2026-10-12 (`a1439b0`): the phase watchers no-op on a terminal run, sinks tolerate a vanished directory, and the checks wrapper passes `--test-force-exit`. Reproduced and cleared at 16-way concurrency (96 runs). |
 | Images | All six published on ghcr as `latest`: `piedmont-bake`, `-worldeditor`, `-assetsvc`, `-recon`, `-blender`, `-core`. The core image's CI smoke ran its inner dockerd, a nested container and the world editor on the Docker runner, on amd64 and arm64. |
 | Dev container | Fixed but **never built**: Debian trixie base needs `"moby": false`; Node 24; OpenChamber with opencode's PATH on the extension host. Rich's first build is its first test. |
-| Cluster deployment | **Partly done.** `worldeditor`, `assetsvc` and `overpass-na` run in `piedmont`; the editor serves at `piedmont.richard-siomporas.basedweights.com` through the platform Gateway and can draw and build OSM areas. `cluster.yaml` and `worldeditor.yaml` are reconciled to that live state and `just deploy-check gh200-1` is clean. The acceptance items below are still open. |
+| Cluster deployment | **Partly done.** `worldeditor`, `assetsvc` and `overpass-na` run in `piedmont`; the editor serves at its own host through the platform Gateway and can draw and build OSM areas. `cluster.yaml` and `worldeditor.yaml` are reconciled to that live state and `just deploy-check gh200-1` is clean. The acceptance items below are still open. |
 | Deployed worlds | **Three worlds are built and load on the `piedmont` deployment.** `i70-us15-maryland` — a `kind:"network"` world over I-70 and US-15 (62 km, `tiled:true`), baked sharded (plan → 36 shards → finalize), verified in the viewer (`piedmont.site` = the slug, 14 039 spine coords, 886 trails, 36 rail, 21 drawn layers, road = 8 meshes / 357 k triangles). Its finalize was re-run by hand after the volume filled (see the "Recently fixed" entry in [TODO.md](TODO.md)); the run record shows the disk-full failure. `dc-maryland-nova-suburbs` — the 62 km metro, whose finalize completed 2026-10-12 with the new coarse `vt-lod` levels (z7..z11, 3504 features) and 4138 `vt` tiles. Plus `acceptance-crofton`. Both big worlds' bake intermediates were then pruned (volume 100% → 57%). |
 | Docker stack | Statically validated, plus the core image smoke above. No host has run `docker compose up` and baked a world. |
 
@@ -99,7 +99,7 @@ needs Rich's explicit approval first. Ask with the concrete diff in hand.
 1. **Rich rebuilds the dev container.** If it fails, the error is the next task.
 2. **Decide the deployment's open questions** (Rich's call; bring a recommendation):
    - **Hostnames — RESOLVED.** `worldeditor.yaml` routes through the platform Gateway on
-     `piedmont.richard-siomporas.basedweights.com` (Gateway API: a ListenerSet, a cert-manager
+     its own host (Gateway API: a ListenerSet, a cert-manager
      Certificate and an HTTPRoute), not the chart's default ingress host; the Overpass ingress is
      off (in-cluster readers use the Service). The arcade's hosts stay with the arcade releases.
    - **An Overpass in `piedmont` — RESOLVED, North America not Maryland.** `cluster.yaml` now lists

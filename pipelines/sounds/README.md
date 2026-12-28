@@ -1,15 +1,67 @@
 # sounds — the game's sound bank
 
-`build.py` cuts the game's effects from CC0 recordings listed in `sources.json` (plus Rich's own
-recordings in [`own/`](own/README.md)) into `apps/game/public/sounds/<slot>/`, and writes the bank's
-manifest, `apps/game/public/sounds/bank.json`, and its per-file credits. The design — slots,
-per-vehicle and per-actor overrides, what plays when — is [docs/dev/specs/SOUNDS.md](../../docs/dev/specs/SOUNDS.md).
+Two makers, one bank (`apps/game/public/sounds/bank.json`). The design — slots, per-vehicle and per-actor
+overrides, what plays when — is [docs/dev/specs/SOUNDS.md](../../docs/dev/specs/SOUNDS.md).
+
+- **`slots.json`** is the one list: every slot the game plays, the family whose volume it is under, what it is for, and
+  how it is made.
+- **`generate.py`** asks a sound-effect model for the takes that list wants and keeps them in `.cache/model/`.
+- **`bank.py`** cuts, measures and chooses among them, and writes the clips, the manifest, `report.json` (the figures of
+  every candidate that passed, and why each of the others did not), `listen.json` and the game's `audio/slots.ts`.
+- **`build.py`** cuts the rest from CC0 recordings listed in `sources.json`.
+- **`apps/game/public/sounds/listen.html`** plays every take of every slot, and keeps a list of the bad ones. Numbers
+  choose; ears have the last word.
 
 ```bash
-python3 -m venv pipelines/sounds/.venv && pipelines/sounds/.venv/bin/pip install soundfile numpy
-pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py            # everything
-pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py gun.fire   # one slot
-pipelines/sounds/.venv/bin/python -I pipelines/sounds/build.py --list     # the slots and their sources
+python3 -m venv pipelines/sounds/.venv
+pipelines/sounds/.venv/bin/pip install soundfile numpy scipy matplotlib torch transformers
+P="pipelines/sounds/.venv/bin/python -I"
+$P pipelines/sounds/generate.py                 # the takes that are not here yet
+$P pipelines/sounds/bank.py                     # judge, choose, write: everything a model makes
+$P pipelines/sounds/bank.py step.gravel         # one slot
+$P pipelines/sounds/bank.py --look              # spectrograms of what was kept, in .cache/look
+$P pipelines/sounds/build.py gun.fire           # the slots cut from recordings; --list has them
 ```
 
-Sources download once into `pipelines/sounds/.cache/` (gitignored); the cuts are committed.
+## The model
+
+Any server that answers `POST /v1/audio/speech` with a wav for `{model, ambient_sound, duration_seconds}`, as vLLM-Omni
+serves [MOSS-SoundEffect](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect) (version 1; Apache 2.0). Say where it is
+in the environment or in `pipelines/sounds/.env.local`, which git ignores:
+
+```
+SOUND_MODEL_URL=https://…
+SOUND_MODEL_INSECURE=1     # only for a private server with a certificate of its own
+```
+
+It answers in mono at 24 kHz, so nothing in these clips is above 12 kHz. It takes a `seed` and does not hold to it: the
+same question gives another sound every time, and the cache is what makes a build repeatable.
+
+What works, from the takes measured so far:
+
+- Few words, and only what is wanted. "Tires screeching." gives tyres. "…, no engine, no music" gives engines.
+- Six seconds for something steady, three for one short event. In fourteen it tells a story: a car comes, passes, goes.
+- Many takes. Of the first 174 stretches of tyre squeal ten passed. A take of six seconds takes the server under a second.
+
+CLAP (LAION, `laion/clap-htsat-unfused`, Apache 2.0) scores each candidate against words. Put the files of its Hugging
+Face page in `pipelines/sounds/.cache/clap/`; it runs on the processor.
+
+## A slot in `slots.json`
+
+| field | |
+| --- | --- |
+| `family`, `say` | whose volume it is under (`world`, `weather`, `vehicles`, `weapons`), and what it is for: the editor shows it |
+| `from` | the script that cuts it, for a slot that is not made by a model; it has none of the fields below |
+| `prompts` | what is asked for: words, or `{text, level, takes, seconds}` |
+| `takes`, `seconds` | how many of each prompt, how long |
+| `kind` | `shot`: every event of a take is a candidate. `loop`: its steadiest stretches are, closed |
+| `length` / `clip` | a loop's wanted and shortest length; a shot's shortest and longest, s |
+| `keep`, `lufs` | how many to ship, how loud |
+| `ordered` | the prompts' `level`s are steps from light to heavy, and the game crossfades them |
+| `lively` | it is meant to come and go (birds, waves): its level is left as it is and may vary more |
+| `hp` | everything under this many Hz is cut first |
+| `clap`, `clap_min`, `near` | the words it is scored against, the least score, and which wrong things it may be near |
+| `expect` | the least and most of any figure in `report.json`: `centroid`, `tone`, `pitch`, `line_db`… |
+| `jump`, `attack`, `gap`, `rise`, `per` | how much a loop may change within itself, dB; how slowly a shot may rise, ms; s between events; dB one stands over what was before it; candidates a take |
+| `once` | a shot that is one blow: how many dB another one in it must be under the first, and how many it must be down by its second half |
+| `spread` | how far under the best score a take may be and still be kept (0.16) |

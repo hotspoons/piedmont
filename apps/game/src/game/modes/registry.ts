@@ -186,6 +186,8 @@ export interface ModeRow {
   lamps?: LampPlace
   /** the noise it makes, where that is a jet's (audio/roar.ts) */
   roar?: Roar
+  /** clips of its own for slots of the sound bank */
+  sounds?: Record<string, string[]>
   /** its own guns, where a world has them (sitetuning.ts `look.arms`) */
   guns?: Guns
   /** its rockets, under the same setting; they go one at a time from each rail in turn */
