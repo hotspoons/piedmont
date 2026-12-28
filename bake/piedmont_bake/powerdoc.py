@@ -144,3 +144,73 @@ def hang(power: dict | None) -> dict | None:
     # an inferred support nobody ended up hanging from (its line was dropped) does not stand
     used = {(p[0], p[1]) for ln in out for p in ln["coords"]}
     return {**power, "lines": out, "supports": [s for s in supports if not s.get("inferred") or (s["x"], s["y"]) in used]}
+
+
+#: how high the lowest wire hangs on a support of height 1 (the viewer's HANG, power.ts), and its sag there
+LOWEST = {"tower": 0.625, "portal": 0.8, "pole": 0.81}
+SAG, SAG_MAX = 0.035, 6.0
+#: a wire over a road leaves this much room: high line, minor line
+OVER_ROAD = {"line": 9.0, "minor_line": 6.5}
+#: and nothing is made taller than this for it
+TALLEST = {"tower": 75.0, "portal": 32.0, "pole": 27.0}
+
+
+def clear(power: dict | None, roads: list) -> int:
+    """
+    Makes the supports beside a road tall enough for their wires to pass clear over it. `roads` are the lines of all
+    roads, `[[x, y, z], ...]`, at the heights they are drawn at: a motorway on its bridge stands where a pole of the
+    usual height ends. Changes `power`; says how many supports grew.
+    """
+    if not power or not power.get("lines") or not roads:
+        return 0
+    import numpy as np
+    from shapely import STRtree
+    from shapely.geometry import LineString
+
+    roads = [c for c in roads if len(c) > 1]
+    flat = [LineString([(p[0], p[1]) for p in c]) for c in roads]
+    tree = STRtree(flat)
+    cum = {}
+    grown: dict = {}
+    for ln in sorted((q for q in power["lines"] if q.get("on")), key=lambda q: (q["coords"][0][0], q["coords"][0][1], len(q["coords"]))):
+        kind = ln.get("kind") if ln.get("kind") in OVER_ROAD else "minor_line"
+        at = ln["coords"]
+        tall = [max(o[1], grown.get((p[0], p[1]), 0.0)) for o, p in zip(ln["on"], at)]
+        low = [LOWEST.get(o[0], 0.8) for o in ln["on"]]
+        most = [max(o[1], TALLEST.get(o[0], 30.0)) for o in ln["on"]]
+        for i in range(len(at) - 1):
+            a, b = at[i], at[i + 1]
+            span = math.hypot(b[0] - a[0], b[1] - a[1])
+            if not 1 <= span <= 600:  # the viewer hangs no wire there
+                continue
+            wire = LineString([(a[0], a[1]), (b[0], b[1])])
+            for k in sorted(tree.query(wire, predicate="intersects")):
+                hit = wire.intersection(flat[k])
+                for p in getattr(hit, "geoms", [hit]):
+                    x, y = p.coords[0][:2]
+                    t = math.hypot(x - a[0], y - a[1]) / span
+                    if k not in cum:
+                        c = np.asarray([q[:3] for q in roads[k]], float)
+                        cum[k] = (np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(c[:, :2], axis=0).T))]), c[:, 2])
+                    z = float(np.interp(flat[k].project(p.centroid), *cum[k]))
+                    drop = min(SAG_MAX, span * SAG) * 4 * t * (1 - t)
+                    lack = z + OVER_ROAD[kind] - ((a[2] + low[i] * tall[i]) * (1 - t) + (b[2] + low[i + 1] * tall[i + 1]) * t - drop)
+                    if lack <= 0:
+                        continue
+                    # the nearer support does the more of it; where it can do no more, the other one does the rest
+                    wa, wb = (1 - t) * low[i], t * low[i + 1]
+                    up = min(most[i] - tall[i], lack * wa / (wa * wa + wb * wb))
+                    over = min(most[i + 1] - tall[i + 1], max(0.0, lack - up * wa) / wb) if wb > 1e-6 else 0.0
+                    up = min(most[i] - tall[i], max(up, (lack - over * wb) / wa)) if wa > 1e-6 else 0.0
+                    tall[i] = min(most[i], math.ceil((tall[i] + up) * 2) / 2)
+                    tall[i + 1] = min(most[i + 1], math.ceil((tall[i + 1] + over) * 2) / 2)
+        for p, o, h in zip(at, ln["on"], tall):
+            if h > o[1]:
+                grown[(p[0], p[1])] = max(h, grown.get((p[0], p[1]), 0.0))
+    # one support, one height, whoever hangs from it
+    for ln in power["lines"]:
+        for p, o in zip(ln["coords"], ln.get("on") or []):
+            o[1] = max(o[1], grown.get((p[0], p[1]), 0.0))
+    for s in power.get("supports") or []:
+        s["height_m"] = max(s.get("height_m") or 0.0, grown.get((s["x"], s["y"]), 0.0))
+    return len(grown)

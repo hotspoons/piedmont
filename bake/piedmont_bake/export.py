@@ -2393,6 +2393,9 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         from . import levelfit
 
         levelfit.bake(out, site_dir, frame, web)
+        # and the wires over them, now that it is known how high they are
+        grew = powerdoc.clear(out.get("power"), [c for c in [(out.get("spine") or {}).get("coords") or [], *(b.get("coords") or [] for b in out["branches"])] if c])
+        print(f"  power   {grew} supports taller, for their wires to clear a road", flush=True)
     # The LOD pyramid, beside the flat tiles rather than instead of them: a viewer that does not
     # know about `pyramid` keeps working off `tiles`, and one that does ignores `tiles` entirely.
     # This is the bake. It used to be opt-in (`PIEDMONT_PYRAMID=1`), and a job that forgot the
