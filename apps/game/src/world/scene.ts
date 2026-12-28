@@ -102,6 +102,12 @@ import { fillRows, stepBack, StreetTrees, URBAN } from './streettrees'
 import { isKerbed, laneEnds, loadSurfaceSets, overpassMesh, pavedOffset, pavedWidth, repaintMarkings, roadMesh, roadMeshPaced, stations, taperedLanes, treesFromCanopy, type SurfaceSet, type TreeDiagnosis } from './props'
 import { FootprintMask } from './footprintmask'
 import { STYLE, styled, type Style } from '../visuals/style'
+import { StreamGround } from '../visuals/streamground'
+import { StreamRocks } from '../visuals/streamrocks'
+import type { RockBox } from './streamrocks'
+import { streamScale } from './streamscale'
+import { dressLines, StreamBeds } from './streambed'
+import { STREAM_BED } from '../visuals/streambedlook'
 import { buildRocks, type RocksResult } from './rocks'
 import { buildWater } from './water'
 import { siteProjector } from '../game/move/siteproj'
@@ -318,6 +324,8 @@ export interface Site {
   physGroundAt: (x: number, z: number) => number | null
   /** the water at world x, z: where its surface stands and how deep it gets; null on dry land */
   waterAt: (x: number, z: number) => { y: number; depth: number; /** a bridge is over it */ under?: boolean } | null
+  /** the terrain as it is drawn there, which away from roads and streams is a coarse mesh and not `groundAt` */
+  drawnAt: (x: number, z: number) => number | null
   /** m the waves stand above that surface now, as they are drawn */
   waveAt: (x: number, z: number) => number
   /** is world x, z inside a building's footprint, or within `pad` metres of one */
@@ -339,6 +347,9 @@ export interface Site {
   /** the kerbs, planted islands and wheel stops near a point, as wheels climb them (climb.ts); `climbVersion` goes up when more are laid */
   climbsNear: (x: number, z: number, r: number) => ClimbPart[]
   climbVersion: () => number
+  /** the rocks of the streams near a point that are big enough to bump into; `streamRocksVersion` goes up when others are laid */
+  streamRocksNear: (x: number, z: number, r: number) => RockBox[]
+  streamRocksVersion: () => number
   /** signed distance to the nearest pavement edge (negative on the pavement) */
   /** `y`: how high whoever asks is, which tells a road in a tunnel from the hill over it */
   edgeDistance: (x: number, z: number, y?: number) => number
@@ -812,14 +823,29 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       tileSet = null
     }
   }
-  const heightAt = pyrSet ? pyrSet.heightAt : tileSet ? tileSet.heightAt : plainHeight
+  const rasterAt = pyrSet ? pyrSet.heightAt : tileSet ? tileSet.heightAt : plainHeight
+  /** the channels the bake measured: the ground below is cut to them, for everything that asks (streambed.ts) */
+  const streamBeds = new StreamBeds()
+  const addBeds = (w: Manifest['water'] | undefined) => {
+    if (adjustments.streams) dressLines(w?.lines, (x, y) => adjustments.streamAt(x, y))
+    return streamBeds.add(w?.lines)
+  }
+  addBeds(manifest.water)
+  /** where the bake graded the ground for a road, the road stays: 1 there, 0 on ground nobody touched */
+  const roadKeeps = (x: number, y: number, h: number): number => (pyrSet ? Math.min(1, Math.max(0, (Math.abs(h - pyrSet.bareAt(x, y)) - 0.03) / 0.12)) : 0)
+  const heightAt = (x: number, y: number): number => {
+    const h = rasterAt(x, y)
+    return streamBeds.touches(x, -y) ? streamBeds.carve(x, -y, h, roadKeeps(x, y, h)) : h
+  }
   /**
    * THE BARE EARTH. On a graded bake the pyramid's `dem` carries the road folded in
    * (bake/piedmont_bake/grade.py), so anything asking "how high is the GROUND, not the road"
    * — the deck tests, a road's own fallback grade, the overpass piers, the strip's blend — reads
    * this. On an older bake it is `heightAt` under another name, and nothing changes.
    */
-  const bareAt: (x: number, y: number) => number = pyrSet ? pyrSet.bareAt : heightAt
+  const bareAt: (x: number, y: number) => number = pyrSet ? pyrSet.bareAt : rasterAt
+  /** the bare earth with its streams in it: what a verge runs out to. Whether a road is a deck still goes by `bareAt` */
+  const earthAt = (x: number, y: number): number => { const h = bareAt(x, y); return streamBeds.touches(x, -y) ? streamBeds.carve(x, -y, h) : h }
   /**
    * THE GROUND IS A RASTER, NOT A FORMULA, on a graded bake: `physGroundAt` and the strips read
    * the pyramid height directly instead of running `gradedHeight` per sample (~4 µs each, and a
@@ -997,10 +1023,10 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       shader.uniforms.uTurfOn = terrainFallbackOn
       shader.uniforms.uFallbackOn = map || !fallbackAllowed ? { value: 0 } : terrainFallbackOn
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nvarying vec2 vSheet;\nuniform vec4 uSheetCell;\nattribute vec2 aSheet;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;\nvSheet = uSheetCell.w > 0.5 ? uSheetCell.xy + clamp(vec2(uv.x, 1.0 - uv.y), 0.0001, 0.9999) * uSheetCell.z : aSheet;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nvarying vec2 vSheet;\nvarying vec2 vBed;\nuniform vec4 uSheetCell;\nattribute vec2 aSheet;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;\nvSheet = uSheetCell.w > 0.5 ? uSheetCell.xy + clamp(vec2(uv.x, 1.0 - uv.y), 0.0001, 0.9999) * uSheetCell.z : aSheet;\nvBed = uSheetCell.w > 0.5 ? aSheet : vec2(0.0);')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}\n${SHEET_PARS}\n${SEA_PARS}\n${NEAR_CUT_PARS}\n${MOUTH_CUT_PARS}\n#define SNOW_OFF terrainSea`)
+        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}\n${SHEET_PARS}\n${SEA_PARS}\n${NEAR_CUT_PARS}\n${MOUTH_CUT_PARS}\n${STREAM_BED}\n#define SNOW_OFF terrainSea`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.32, terrainSea);')
         .replace('#include <clipping_planes_fragment>', 'float terrainSea = 0.0;\nsheetCut();\nnearCut(vWWorld);\nmouthCut(vWWorld);\n#include <clipping_planes_fragment>')
         // a placeholder tile past the overview's edge carries the (-1, -1) uv sentinel: bare ground
@@ -1009,7 +1035,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `vec4 spot = swardSpot(vWWorld, normalize(vWNormal), ${level === 98 ? '2.0, 1.0' : '1e3, 0.0'});\nswWild = 1.0 - onMap(vWWorld);\nspot *= 1.0 - swWild;\n#ifdef USE_MAP\nif (vMapUv.x >= -0.01) spot.x *= 1.0 - paleGround(min(texture2D(map, vMapUv, 2.0).rgb * 1.7, vec3(0.75)));\n#endif\n${GROUND_PASS('vWWorld')}#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\n// before anything greys it: it is known by its hue\nterrainSea = seaTone(diffuseColor.rgb);\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = groundCover(diffuseColor.rgb, vWWorld, spot);\ndiffuseColor.rgb = mix(applyWet(diffuseColor.rgb), SEA_RGB, terrainSea);`)
+        .replace('#include <map_fragment>', `vec4 spot = swardSpot(vWWorld, normalize(vWNormal), ${level === 98 ? '2.0, 1.0' : '1e3, 0.0'});\nswWild = 1.0 - onMap(vWWorld);\nspot *= 1.0 - swWild;\nspot.x *= 1.0 - vBed.x;\nspot.z *= 1.0 - 0.85 * vBed.x;\n#ifdef USE_MAP\nif (vMapUv.x >= -0.01) spot.x *= 1.0 - paleGround(min(texture2D(map, vMapUv, 2.0).rgb * 1.7, vec3(0.75)));\n#endif\n${GROUND_PASS('vWWorld')}#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\n// before anything greys it: it is known by its hue\nterrainSea = seaTone(diffuseColor.rgb);\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = groundCover(diffuseColor.rgb, vWWorld, spot);\nif (vBed.x > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, streamBed(vWWorld, normalize(vWNormal), vBed), smoothstep(0.0, 0.7, vBed.x + 0.25 * (swardNoise(vWWorld.xz * 1.9) - 0.5)));\ndiffuseColor.rgb = mix(applyWet(diffuseColor.rgb), SEA_RGB, terrainSea);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.
@@ -1145,17 +1171,35 @@ if (uLodOn > 0.5) {
     return [((g.lon + 180) / 180) * n - pyr!.cover.x0, ((90 - g.lat) / 180) * n - pyr!.cover.y0]
   }
   /** the ground as it is DRAWN, which between a 12 m lattice's corners is not where `heightAt` says */
+  const streamGround = new StreamGround({
+    beds: streamBeds,
+    leaves: () => pyr?.leaves() ?? [],
+    ground: (x, z) => heightAt(x, -z),
+    open: (x, z) => edgeDistanceWorld(x, z) > T.ROCK_PAVEMENT_CLEAR,
+    reach: () => (lite ? [T.STREAM_FINE_M / 2, T.STREAM_FAR_M / 2] : [T.STREAM_FINE_M, T.STREAM_FAR_M]),
+    rocky: () => (lite ? T.STREAM_ROCKS / 2 : T.STREAM_ROCKS),
+    onRocks: function* (list) { if (streamRocks) yield* streamRocks.set(list) },
+    // blades already standing there stood on the coarse ground
+    onGround: (x0, z0, x1, z1) => { grassRef?.invalidateWithin(x0, z0, x1, z1); underAgain(x0, z0, x1, z1) },
+    // it stops at the first step past this, and a step can be a millisecond: under 4 ms a frame
+    budget: (urgent) => (urgent ? 2 : Math.max(0.8, Math.min(2, T.STREAM_BUDGET_MS) * streamScale)),
+  })
+  let streamRocks: StreamRocks | null = null
+  let underAgain: (x0: number, z0: number, x1: number, z1: number) => void = () => {}
+  ;(globalThis as { __streams?: unknown }).__streams = { beds: streamBeds, ground: streamGround, rocks: () => streamRocks?.count ?? 0 }
+  /** the tile's own surface, or the fine ground of a stream where that stands in for it */
+  const drawnTile = (c: [number, number], x: number, z: number): number | null => pyr!.drawnAt(c[0], c[1], (tile, u, v, coarse) => streamGround.drawn(tile, u, v, coarse, x, z))
   const drawnGround = (x: number, z: number): number | null => {
     const h = heightAt(x, -z)
     if (!pyr) return h
     const c = sheetCellAt(x, h, z)
-    return pyr.drawnAt(c[0], c[1]) ?? h
+    return drawnTile(c, x, z) ?? h
   }
   /** the drawn ground where its own finest tile is in, else null: a coarser one is metres out and will be replaced */
   const rimGround = (x: number, z: number): number | null => {
     if (!pyr) return null
     const c = sheetCellAt(x, heightAt(x, -z), z)
-    return pyr.cover.levelAt(c[0], c[1]) === pyr.cover.zmax ? pyr.drawnAt(c[0], c[1]) : null
+    return pyr.cover.levelAt(c[0], c[1]) === pyr.cover.zmax ? drawnTile(c, x, z) : null
   }
   /** the same, or the verge strip where one is drawn; for banks.ts */
   let besideAt: (x: number, z: number) => number | null = drawnGround
@@ -3117,7 +3161,7 @@ if (uLodOn > 0.5) {
       // the mesh and is never seen — which is why no blades ever defined the raised edge.
       const ramp = primary ? 0.6 : 2.4
       const lift = e.d > 0 ? T.grassLipM() * Math.min(1, e.d / ramp) : 0
-      return (e.d < rules.lo ? e.y - 0.02 : (e.y - 0.02) * (1 - t) + bareAt(x, -z) * t) + off + lift
+      return (e.d < rules.lo ? e.y - 0.02 : (e.y - 0.02) * (1 - t) + earthAt(x, -z) * t) + off + lift
     }
     // What a strip vertex stands on when the bake graded the ground: the raster, read once, where
     // the formula would have blended road to earth. Null on an older bake — the strip then
@@ -4232,7 +4276,7 @@ if (uLodOn > 0.5) {
     const decksAt = (x: number, z: number): number[] => up.over(x, z).map((o) => { const c = curves[o.who], own = heightOf(c, Math.min(c.len, Math.max(0, o.s))); return rules.blend ? sharedAt(x, z, own) : own })
     alongDeck = (x, z, dx, dz) => up.over(x, z).some((o) => Math.abs(o.dx * dx + o.dz * dz) > 0.85 * Math.hypot(dx, dz))
     /** the earth, whatever runs under it */
-    const earthAt = (x: number, z: number) => gradedHeight(x, z, true) ?? heightAt(x, -z)
+    const hillAt = (x: number, z: number) => gradedHeight(x, z, true) ?? heightAt(x, -z)
     /** the road of the tunnel under a point; `edge`: how far past its pavement */
     const tubeAt = (x: number, z: number, edge?: number): { y: number; d: number } | null => {
       if (!tubes.length) return null
@@ -4243,11 +4287,11 @@ if (uLodOn > 0.5) {
     /** ... if that is where something at height `from` is, and not on the hill over it */
     const inTube = (x: number, z: number, from: number | undefined) => {
       const t = from !== undefined && Number.isFinite(from) ? tubeAt(x, z) : null
-      return t && from! < (t.y + (earthAt(x, z) ?? t.y)) / 2 + 0.6 ? t : null
+      return t && from! < (t.y + (hillAt(x, z) ?? t.y)) / 2 + 0.6 ? t : null
     }
     groundAtWorld = (x, z, from) => inTube(x, z, from)?.y ?? surfaceUnder(gradedHeight(x, z) ?? heightAt(x, -z), decksAt(x, z), from)
     tunnels = createTunnels(tubes, {
-      earth: earthAt,
+      earth: hillAt,
       tubes: (x, z) => dug.over(x, z).map((o) => { const c = curves[o.who]; return { who: o.who, y: heightOf(c, Math.min(c.len, Math.max(0, o.s))) } }),
       paved: (x, z, y, but) => edgeLevelsAt(x, z).some((q) => q.who !== but && q.d < 0.6 && Math.abs(q.y - y) < 3),
     }, T.PHYS_TILE_M / T.PHYS_TILE_CELLS)
@@ -4255,7 +4299,7 @@ if (uLodOn > 0.5) {
     // the higher of the two: too low lets the sky in, too high is a lip in the turf
     besideAt = (x, z) => { const g = gradedHeight(x, z), d = drawnGround(x, z); return g === null || d === null ? g ?? d : Math.max(g, d) }
     // the lowest thing there is to stand on. The earth over a tunnel is a lid of its own (decksNear)
-    physGroundAtOut = (x, z) => { const t = tubeAt(x, z, FLOOR_EDGE_M + T.PHYS_TILE_M / T.PHYS_TILE_CELLS); return t ? t.y - 0.02 : earthAt(x, z) }
+    physGroundAtOut = (x, z) => { const t = tubeAt(x, z, FLOOR_EDGE_M + T.PHYS_TILE_M / T.PHYS_TILE_CELLS); return t ? t.y - 0.02 : hillAt(x, z) }
     edgeDistanceWorld = (x, z, y) => inTube(x, z, y)?.d ?? edgeDistance(x, z).d
     // the same field, but blind to driveways: a sidewalk SHOULD cross a drive, so a rule that
     // keeps concrete off the carriageway has to ask about carriageways only
@@ -4446,6 +4490,7 @@ if (uLodOn > 0.5) {
         (x, z) => localAmount(upkeepNow.joints, keptAt(x, z, keptBy(x, z)), upkeepNow.spread),
         (x, z) => edgeDistance(x, z).d > 0.12 && !(clearPolys.length && clearedAt(x, -z)) && !footprints.inside(x, -z, 0.02) && !channels.at(x, z, 0.4), T.UPKEEP_WEEDS)),
     }, lite)
+    underAgain = (x0, z0, x1, z1) => under.invalidateWithin(x0, z0, x1, z1)
     strayAgain = (box) => { if (box && upkeepNow.joints > 0) under.invalidateWithin(...box) }
     const litter = new Litter({
       amount: (x, z) => localAmount(upkeepNow.litter, keptAt(x, z, keptBy(x, z)), upkeepNow.spread),
@@ -5190,6 +5235,7 @@ if (uLodOn > 0.5) {
     // channels too; `_load_tiled` wrote `water` as `{lines, areas}` and `relieveCell` lifted them
     const w = files.water as Manifest['water'] | undefined
     if (w) {
+      addBeds(w)
       if (waterStream) waterStream.add(w); else pendingWater.push(w)
       const run = channels.add(w.lines, w.areas)
       farGround(undefined, w)
@@ -5693,6 +5739,8 @@ if (uLodOn > 0.5) {
     await buildRocksInto(manifest.cuts, manifest.rock)
   }
   group.add(rocks.group)
+  streamRocks = new StreamRocks(catalog, () => (lite ? T.STREAM_ROCKS_MAX / 3 : T.STREAM_ROCKS_MAX))
+  rocks.group.add(streamRocks.group)
   const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu', (x, z) => heightAt(x, -z), !!outerIx, dryRoads)
   // what the grass is planted from (flora/groundmap.ts): the ground as drawn, and everything that lies on it
   if (grassRef) grassRef.roots = {
@@ -5788,6 +5836,7 @@ if (uLodOn > 0.5) {
       const ground = heightAt(eye.x, -eye.z)
       const agl = Number.isFinite(ground) ? Math.max(0, eye.y - ground) : 0
       groundStream?.update(eye.x, -eye.z, false, fwd ? { agl, fx: fwd.x, fy: fwd.y, fz: fwd.z, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone } : { agl, fx: 0, fy: -1, fz: 0, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone })
+      streamGround.tick(eye)
       const m5 = performance.now()
       // Roads, houses, trees and grass leave with the coarse tiles. Houses are one group per
       // block, so a z10 patch drops its own. A long road follows the tile under the camera.
@@ -6049,6 +6098,7 @@ if (uLodOn > 0.5) {
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     waterAt: (x, z) => water.at(x, -z),
+    drawnAt: drawnGround,
     waveAt: (x, z) => water.wave(x, -z),
     // a room that can be stood in is not the inside of a solid building
     insideBuilding: (x, z, pad = 0) => (footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z))) || (pad > 0 && early.inside(x, -z, pad)),
@@ -6059,6 +6109,8 @@ if (uLodOn > 0.5) {
     bridges,
     climbsNear: (x, z, r) => climbs.near(x, z, r),
     climbVersion: () => climbs.version,
+    streamRocksNear: (x, z, r) => streamRocks?.near(x, z, r) ?? [],
+    streamRocksVersion: () => streamRocks?.version ?? 0,
     edgeDistance: edgeDistanceWorld,
     setSplatMask: (u) => {
       let n = 0

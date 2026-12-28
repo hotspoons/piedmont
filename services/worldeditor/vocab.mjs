@@ -45,6 +45,18 @@ export const BRIDGE_RAILS = ['barrier', 'balustrade', 'guard', 'railing', 'none'
 export const BRIDGE_PIERS = ['columns', 'wall', 'single']
 export const BRIDGE_COLOURS = ['concrete', 'white', 'stone', 'green', 'blue', 'grey', 'rust', 'red', 'wood']
 const BRIDGE_WORDS = { type: BRIDGE_TYPES, rail: BRIDGE_RAILS, pier: BRIDGE_PIERS, colour: BRIDGE_COLOURS }
+/** what a stream runs over (apps/game/src/world/streambed.ts BEDS) */
+export const STREAM_BEDS = ['muddy', 'sandy', 'gravel', 'rocky']
+/** what is wrong with what a site's adjustments.json says of streams, one line each */
+export function streamsWrong(name, doc) {
+  const out = []
+  if (name === 'adjustments.json') for (const a of Array.isArray(doc?.areas) ? doc.areas : []) {
+    const bed = a?.adjust?.stream_bed, wide = a?.adjust?.stream_width
+    if (bed != null && !STREAM_BEDS.includes(bed)) out.push(`${a?.id}: adjust.stream_bed must be one of ${STREAM_BEDS.join(', ')}, or null`)
+    if (wide != null && !(Number.isFinite(wide) && wide >= 0.2 && wide <= 5)) out.push(`${a?.id}: adjust.stream_width must be a number from 0.2 to 5, times the width that was measured`)
+  }
+  return out
+}
 /** what is wrong with what a site's adjustments.json or structures.json says of bridges, one line each */
 export function bridgesWrong(name, doc) {
   const out = []
@@ -142,6 +154,10 @@ export async function vocab() {
     bridges: {
       type: BRIDGE_TYPES, rail: BRIDGE_RAILS, pier: BRIDGE_PIERS, colour: BRIDGE_COLOURS,
       note: 'the game chooses a kind for every bridge of a map. To choose for all bridges in a place, give an area of adjustments.json `adjust: { bridge, bridge_rail, bridge_pier, bridge_colour, bridge_span_m }`; the smallest area wins. For one bridge, add to structures.json `items: { id, name, kind: "bridge_type", bridge, x, y, type, rail, pier, colour, span_m }`, where bridge is its id in sites/<slug>/web/bridges.json. What is left out stays the game’s choice',
+    },
+    streams: {
+      bed: STREAM_BEDS,
+      note: 'the bake measures every stream: its width, its banks and what it runs over. To say otherwise for the streams in a place, give an area of adjustments.json `adjust: { stream_bed, stream_width }`; stream_width is times the measured width, and the smallest area wins. A stream takes its bed from the area its middle is in. It shows when the map is loaded again.',
     },
     points: { kind: POINT_KINDS, mode: POINT_MODES, vehicle: VEHICLES },
     people: { kind: NPC_KINDS, does: NPC_DOES, temper: NPC_TEMPERS, team: "'player', 'neutral', or any word: a side that is every other side's foe unless api.npcs.stance says otherwise" },

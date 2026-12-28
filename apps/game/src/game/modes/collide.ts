@@ -18,6 +18,7 @@ export interface Ground {
   edgeDistance: (x: number, z: number) => number
   waterAt: (x: number, z: number) => { y: number; depth: number; under?: boolean } | null
   waveAt?: (x: number, z: number) => number
+  drawnAt?: (x: number, z: number) => number | null
 }
 
 const DOWN = { x: 0, y: -1, z: 0 }
@@ -92,6 +93,13 @@ export class PhysicsAround implements Around {
   water(x: number, z: number): { y: number; depth: number; under?: boolean } | null {
     return this.ground()?.waterAt(x, z) ?? null
   }
+  hides(x: number, z: number, y: number): number {
+    const g = this.ground()
+    // the drawn ground is cut away along the pavement, wherever it stands
+    if (!g?.drawnAt || g.edgeDistance(x, z) < 3) return 0
+    return Math.max(0, (g.drawnAt(x, z) ?? y) - y)
+  }
+
   // an arrow: boat.ts takes it off and calls it by itself
   readonly wave = (x: number, z: number): number => this.ground()?.waveAt?.(x, z) ?? 0
 

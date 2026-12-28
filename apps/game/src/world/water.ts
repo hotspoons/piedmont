@@ -34,6 +34,7 @@ import * as T from '../tuning'
 import { chainCompile, injectRelief, noteShiny } from '../visuals/shading'
 import { configureWaterReflection, injectWaterReflect, registerWaterReflectBodies } from '../visuals/waterReflect'
 import { injectStreamSky, streamMirror, streamMirrorMaterial } from '../visuals/streamMirror'
+import { BEDS, midDepth } from './streambed'
 import { MAX_WATER_PROBES, registerWaterProbes, type WaterProbeBody } from '../visuals/waterProbes'
 import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, streamLook, refreshLook, waterTints, waveHeight, waveSize, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
 
@@ -53,6 +54,15 @@ export interface WaterLine {
   falls: WaterFall[]
   /** optional WaterLook preset name; defaults to the site's default look */
   look?: string
+  // --- the channel it runs in, where the survey shows one (bake/piedmont_bake/streambed.py); read by streambed.ts
+  /** per point, eight whole decimetres over the water: the bank 1, 2.5, 5 and 8 m past the edge, left then right */
+  banks?: number[]
+  /** per point, one digit: how rough the survey is there */
+  rough?: string
+  bed?: 'muddy' | 'sandy' | 'gravel' | 'rocky'
+  rock?: string
+  /** runs of points that a fill covers: the water is in a pipe there, whatever the map says */
+  under?: [number, number][]
 }
 export interface WaterArea { id: string; kind: string; name: string | null; area_m2: number; /** ENU UP (metres) of the surface */ z: number; ring: [number, number][]; look?: string }
 export interface WaterLayer { lines: WaterLine[]; areas: WaterArea[]; summary?: Record<string, unknown> }
@@ -116,6 +126,18 @@ export function streamLevel(surface: number, ground: number | null): number {
   if (ground === null) return surface
   const lift = ground - STREAM_UNDER - surface
   return lift > 0 && lift <= STREAM_LIFT ? surface + lift : surface
+}
+
+/** the runs of a stream's points, first and last, that lie open: what is under a fill is not drawn */
+export function openRuns(l: Pick<WaterLine, 'pts' | 'under'>): [number, number][] {
+  const out: [number, number][] = []
+  let from = 0
+  for (const [a, b] of [...(l.under ?? [])].sort((p, q) => p[0] - q[0])) {
+    if (a - 1 > from) out.push([from, a - 1])
+    from = Math.max(from, b + 1)
+  }
+  if (l.pts.length - 1 > from) out.push([from, l.pts.length - 1])
+  return out
 }
 
 /** wind direction in the world XZ plane, from the compass-style knob */
@@ -234,7 +256,9 @@ function foamMaterial(uniforms: { uTime: { value: number } }): THREE.MeshBasicMa
           float along = vFoamUv.y * 6.0 - uTime * 2.2;
           float n = wnoise(vec2(vFoamUv.x * 9.0, along)) * 0.7 + wnoise(vec2(vFoamUv.x * 23.0, along * 2.0)) * 0.3;
           float edge = smoothstep(0.0, 0.25, vFoamUv.x) * smoothstep(1.0, 0.75, vFoamUv.x);
-          diffuseColor.a *= clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge;
+          // white where it breaks, and dark water between
+          float breaks = smoothstep(0.38, 0.68, wnoise(vFoamPos.xz * 0.8) * 0.6 + wnoise(vFoamPos.xz * 2.7) * 0.4);
+          diffuseColor.a *= clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge * (0.12 + 0.88 * breaks);
         }
         `,
       )
@@ -683,6 +707,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   }
 
   let nLines = 0, nFalls = 0, nAreas = 0, length = 0
+  const drawnLines = new Set<string>()
   const add = (layer: WaterLayer | null | undefined) => {
     index.add(layer)
     if (!layer) return
@@ -693,18 +718,28 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     if (!foamCell) { foamCell = { sources: [], dirty: false }; foamCells.set(cell, foamCell) }
     for (const ln of layer.lines ?? []) {
       if (ln.culvert || ln.pts.length < 2) continue
+      // a stream through several cells comes with each of them
+      const id = `${ln.id}:${ln.pts[0]}`
+      if (drawnLines.has(id)) continue
+      drawnLines.add(id)
       const b = bucketFor(ln.look, cell)
       const pts = ln.pts.map(([x, y, z]) => {
         const wz = -y
+        // the ground is cut to a measured channel (streambed.ts), so its water lies where it was measured
+        if (ln.banks) return new THREE.Vector3(x, z, wz)
         const g = groundAt(x, wz)
         // the channel bottom plus the water's depth
         const surf = z + T.WATER_DEPTH
         return new THREE.Vector3(x, streamLevel(surf, g), wz)
       })
-      const wide = (i: number) => Math.max(0.6, ln.pts[i][3] ?? ln.width_m) * T.WATER_WIDTH_SCALE
-      const lineGeo = ribbon(pts, wide, undefined, undefined, b.look.crown * T.WATER_CROWN)
-      setProbeIndex(lineGeo, -1)
-      b.lineSources.push(lineGeo)
+      // (and runs in under its banks a little: the ground makes the edge)
+      const wide = (i: number) => Math.max(0.6, ln.pts[i][3] ?? ln.width_m) * T.WATER_WIDTH_SCALE + (ln.banks ? 0.5 : 0)
+      const crown = ln.banks ? Math.min(b.look.crown, midDepth(ln.width_m, Math.max(0, BEDS.indexOf(ln.bed ?? 'muddy')))) : b.look.crown
+      for (const [from, to] of openRuns(ln)) {
+        const lineGeo = ribbon(pts.slice(from, to + 1), (i) => wide(from + i), undefined, undefined, crown * T.WATER_CROWN)
+        setProbeIndex(lineGeo, -1)
+        b.lineSources.push(lineGeo)
+      }
       b.dirty = true
       nLines++
       length += ln.length_m

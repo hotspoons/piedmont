@@ -583,13 +583,20 @@ export class PyramidStream {
     }
   }
 
-  /** the height of the ground as drawn at a place in cells (lod/sheetcover.ts), or null where no tile is */
-  drawnAt(cx: number, cy: number): number | null {
+  /** the finest tiles now held: along the streams visuals/streamground.ts draws parts of them itself */
+  *leaves(): Generator<{ key: string; mesh: THREE.Mesh; geo: THREE.BufferGeometry; lattice: Lattice; wall: RimWall }> {
+    for (const [key, h] of this.held) if (h.tile.z === this.o.index.zmax) yield { key, mesh: h.mesh, geo: h.geo, lattice: h.lattice, wall: h.wall }
+  }
+
+  /** the height of the ground as drawn at a place in cells (lod/sheetcover.ts), or null where no tile is; `redrawn` has the last word on a finest tile */
+  drawnAt(cx: number, cy: number, redrawn?: (tile: string, u: number, v: number, coarse: number) => number): number | null {
     const z = this.cover.levelAt(cx, cy)
     if (z < 0) return null
     const s = 2 ** (this.cover.zmax - z), x = (cx + this.cover.x0) / s, y = (cy + this.cover.y0) / s
-    const h = this.held.get(`${z}/${Math.floor(x)}/${Math.floor(y)}`)
-    return h ? latticeHeight(h.lattice, x - Math.floor(x), y - Math.floor(y)) : null
+    const k = `${z}/${Math.floor(x)}/${Math.floor(y)}`, h = this.held.get(k), u = x - Math.floor(x), v = y - Math.floor(y)
+    if (!h) return null
+    const drawn = latticeHeight(h.lattice, u, v)
+    return redrawn && z === this.cover.zmax ? redrawn(k, u, v, drawn) : drawn
   }
 
   /** the drawn height next door to a tile's edge at (u, v), or null where no tile is */

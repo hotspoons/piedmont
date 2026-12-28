@@ -35,6 +35,7 @@ import { Vehicle } from '@apex/engine/physics/vehicle'
 import { PhysicsWorld } from '@apex/engine/physics/world'
 import type { Site } from '../../world/scene'
 import { toDriveProfile, toVehicleSpec, type VehicleDoc } from '../vehicle/vehicles'
+import { weatherTyres } from '../vehicle/weathertyres'
 import { attachRig } from '../vehicle/rigphysics'
 import { catalogue, newSeen, solidCount, detachInstance, detachedOffset, type PropRecord } from './worldbodies'
 import * as T from '../../tuning'
@@ -223,13 +224,15 @@ export interface PhysicsStats {
   skipped: number
   /** static prop colliders standing near the player right now */
   trees: number
+  /** the rocks of streams that can be bumped into */
+  rocks: number
   /** signs, masts, poles, fences and houses standing near the player */
   props: number
   /** how many props the site has altogether, and how many have come off */
   catalogued: number
   broken: number
   /** what the last `update` spent on each part, ms */
-  parts: { terrain: number; trees: number; props: number; decks: number; step: number; detached: number }
+  parts: { rocks: number; terrain: number; trees: number; props: number; decks: number; step: number; detached: number }
   /** merged batches skipped because a box around one is a wall across a neighbourhood */
   merged: number
   /** milliseconds the last tile build cost, which is the one cost this file can hitch a frame with */
@@ -279,7 +282,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   /** how far round the car the ground is re-checked against what the tiles hold, metres (see update) */
   const STALE_LOOK_M = 80
   let staleAt = 0
-  const parts = { terrain: 0, trees: 0, props: 0, decks: 0, step: 0, detached: 0 }
+  const parts = { rocks: 0, terrain: 0, trees: 0, props: 0, decks: 0, step: 0, detached: 0 }
 
   /*
    * THE TRUNKS YOU CAN HIT.
@@ -580,6 +583,35 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   }
 
   /*
+   * THE ROCKS IN A STREAM that stand knee high and more: a box each, of the layer that both stops somebody and can
+   * be stood on. Few enough (the nearest PHYS_ROCK_BUDGET) to be asked for again whenever others are laid.
+   */
+  const rockCols = new Map<string, { collider: ReturnType<typeof addStatic>; at: string }>()
+  let rocksAt = { x: Infinity, z: Infinity }, rocksSeen = -1, rocksWait = 0, rockQueue: ReturnType<Site['streamRocksNear']> = []
+  function refreshRocks(x: number, z: number) {
+    const more = site.streamRocksVersion() !== rocksSeen && ++rocksWait > 15
+    if (more || Math.hypot(x - rocksAt.x, z - rocksAt.z) > T.PHYS_ROCK_RADIUS_M * 0.25) {
+      rocksAt = { x, z }
+      rocksSeen = site.streamRocksVersion()
+      rocksWait = 0
+      const d = (r: { x: number; z: number }) => Math.hypot(r.x - x, r.z - z)
+      const near = site.streamRocksNear(x, z, T.PHYS_ROCK_RADIUS_M).sort((a, b) => d(a) - d(b)).slice(0, T.PHYS_ROCK_BUDGET)
+      const want = new Map(near.map((r) => [r.key, `${r.y.toFixed(2)},${r.hx.toFixed(2)}`]))
+      for (const [k, c] of rockCols) {
+        if (want.get(k) === c.at) continue
+        const body = c.collider.parent()
+        if (body) phys.world.removeRigidBody(body)
+        rockCols.delete(k)
+      }
+      rockQueue = near.filter((r) => !rockCols.has(r.key))
+    }
+    for (const r of rockQueue.splice(0, 10)) {
+      const collider = addStatic(phys, { kind: 'box', x: r.x, y: r.y, z: r.z, yaw: r.yaw, size: [r.hx, r.hy, r.hz], layer: 'structure', events: true })
+      rockCols.set(r.key, { collider, at: `${r.y.toFixed(2)},${r.hx.toFixed(2)}` })
+    }
+  }
+
+  /*
    * THE TOUCH THAT BREAKS A SOFT ONE. Whatever dynamic body reaches a soft breakable breaks it
    * with the momentum a thing of the breakable's mass would take from it — enough to fly, not
    * enough to slow a car — and from then on it is solid and loose.
@@ -697,6 +729,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         ? toDriveProfile({ ...doc, profile: { ...doc.profile, base: PROFILES[id] ? id : doc.profile.base } })
         : (PROFILES[id] ? profile(id) : profile('street'))
       const v = new Vehicle(phys, doc ? toVehicleSpec(doc, p) : {}, p)
+      weatherTyres(v)
       // a car with wheels of its own stands on them where they are
       if (doc?.rig) attachRig(v, doc.rig)
       /*
@@ -977,6 +1010,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       const t3 = performance.now()
       refreshDecks(eye.x, eye.z)
       refreshClimbs(eye.x, eye.z)
+      const r0 = performance.now()
+      refreshRocks(eye.x, eye.z)
+      parts.rocks = performance.now() - r0
       const t4 = performance.now()
       buildMs = terrain.stats.built ? t1 - t0 : 0
       phys.step(dt)
@@ -995,6 +1031,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       const names = new Map<number, { kind: string; soft: boolean; half: [number, number, number] | null }>()
       for (const { rec, collider } of standing.values()) names.set(collider.handle, { kind: rec.kind, soft: soft.has(collider.handle), half: [rec.hx, rec.hy, rec.hz] })
       for (const t of trees.values()) names.set(t.collider.handle, { kind: 'tree', soft: false, half: null })
+      for (const { collider } of rockCols.values()) names.set(collider.handle, { kind: 'rock', soft: false, half: null })
       for (const [key, c] of deckCols) names.set(c.handle, { kind: key, soft: false, half: null })
       for (const [key, c] of stuntCols) names.set(c.handle, { kind: `stunt:${key}`, soft: false, half: null })
       const out: ReturnType<WorldPhysics['overlaps']> = []
@@ -1031,6 +1068,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         skipped: terrain.stats.skipped,
         rebuilt: terrain.stats.rebuilt,
         trees: trees.size,
+        rocks: rockCols.size,
         props: standing.size,
         catalogued: props?.length ?? 0,
         broken: brokenCount,
@@ -1048,6 +1086,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         if (body) phys.world.removeRigidBody(body)
       }
       deckCols.clear()
+      rockCols.clear()
       standing.clear()
       props = null
       trees.clear()

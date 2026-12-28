@@ -452,7 +452,7 @@ export class AreaMode {
     const det = el('div', 'detail')
     det.append(nameField(a.name, (v) => { a.name = v; this.dirty = true; this.onChange(false) }))
     const touched = () => { this.dirty = true; this.refreshColors(); this.onChange(false) }
-    for (const [id, title] of [['trees', 'Trees'], ['grass', 'Grass'], ['ground', 'Ground and fields'], ['road', 'Road'], ['bridge', 'Bridges']] as [AdjustGroup, string][]) {
+    for (const [id, title] of [['trees', 'Trees'], ['grass', 'Grass'], ['ground', 'Ground and fields'], ['road', 'Road'], ['bridge', 'Bridges'], ['stream', 'Streams']] as [AdjustGroup, string][]) {
       const knobs = SLIDERS.filter((k) => k.group === id)
       const picks = PICKERS.filter((k) => k.group === id && (k.key !== 'crop' || a.adjust.cover === 'crop'))
       const n = [...knobs, ...picks].filter((k) => a.adjust[k.key] !== NEUTRAL[k.key]).length

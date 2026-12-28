@@ -152,6 +152,9 @@ few metres, so 25 m either way is the same bridge. What is left out is the game'
 builds the changed bridges again at once. An area does the same for every bridge whose middle is in it, with
 `bridge`, `bridge_rail`, `bridge_pier`, `bridge_colour` and `bridge_span_m`.
 
+The streams through an area take `stream_bed` (rocky, gravel, sandy or muddy) and `stream_width` (times the measured width)
+from it. The ground is cut to the streams as the map loads, so a change shows when it is loaded again.
+
 The same tab says what the chosen bridge passes over and under, from the map's `web/levels.json`. A click turns a
 crossing round. That is an item of the kind `level_order`, which the game leaves alone and the next bake follows:
 

@@ -92,3 +92,11 @@ test('what a document says of bridges is checked', () => {
   assert.equal(V.bridgesWrong('structures.json', item({ bridge: undefined, colour: 'pink', span_m: 1 })).length, 3)
   assert.deepEqual(V.bridgesWrong('zones.json', item({ type: 'rope' })), [])
 })
+
+test('what a document says of streams is checked', () => {
+  const area = (adjust) => ({ areas: [{ id: 'a-1', adjust }] })
+  assert.deepEqual(V.streamsWrong('adjustments.json', area({ stream_bed: 'rocky', stream_width: 1.5 })), [])
+  assert.deepEqual(V.streamsWrong('adjustments.json', area({ stream_bed: null })), [])
+  assert.match(V.streamsWrong('adjustments.json', area({ stream_bed: 'lava' }))[0], /a-1: adjust\.stream_bed must be one of muddy/)
+  assert.equal(V.streamsWrong('adjustments.json', area({ stream_bed: 'x', stream_width: 0 })).length, 2)
+})

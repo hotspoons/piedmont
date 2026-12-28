@@ -3,6 +3,7 @@
 //
 // Depth is a guess from size, since nobody measured it: a stream is an eighth as deep as it is wide,
 // and a pond is over your head a few metres from its edge.
+import { BEDS, depthAt, midDepth } from './streambed'
 import type { WaterLayer } from './water'
 import { waveSize } from './waterShader'
 import * as T from '../tuning'
@@ -13,7 +14,7 @@ const CELL = 64
 export interface Waves { look?: string; size: number; flow?: { x: number; y: number } }
 export interface WaterHere { y: number; depth: number; /** there is a bridge over it: nothing about the ground there says how deep it is */ under?: boolean }
 
-type Item = { ring: [number, number][]; z: number; /** how much lower than at its middle a great lake lies here, the earth being round */ fall?: (x: number, y: number) => number; waves: Waves } | { a: [number, number, number]; b: [number, number, number]; half: number; /** at `b`, where it is not as wide as at `a` */ to: number; waves: Waves }
+type Item = { ring: [number, number][]; z: number; /** how much lower than at its middle a great lake lies here, the earth being round */ fall?: (x: number, y: number) => number; waves: Waves } | { a: [number, number, number]; b: [number, number, number]; half: number; /** at `b`, where it is not as wide as at `a` */ to: number; /** its channel was measured and the ground is cut to it (streambed.ts): what it runs over */ bed?: number; waves: Waves }
 
 /** a lake this big is drawn following the earth */
 export const BIG_M2 = 1e6
@@ -49,12 +50,14 @@ export class WaterIndex {
     for (const l of w?.lines ?? []) {
       if (l.culvert || !l.pts || this.seen.has(`l${l.id}:${l.pts[0]}`)) continue
       this.seen.add(`l${l.id}:${l.pts[0]}`)
+      const bed = l.banks ? Math.max(0, BEDS.indexOf(l.bed ?? 'muddy')) : undefined, piped = (i: number) => (l.under ?? []).some(([p, q]) => i >= p && i <= q)
       const halfAt = (i: number) => Math.max(0.3, (l.pts[i][3] ?? l.width_m) / 2)
       for (let i = 0; i + 1 < l.pts.length; i++) {
+        if (bed !== undefined && (piped(i) || piped(i + 1))) continue
         const p = l.pts[i], q = l.pts[i + 1], a: [number, number, number] = [p[0], p[1], p[2]], b: [number, number, number] = [q[0], q[1], q[2]]
         const from = halfAt(i), to = halfAt(i + 1), half = Math.max(from, to)
         const n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
-        this.put({ a, b, half: from, to, waves: { look: l.look, size: 1, flow: { x: (b[0] - a[0]) / n, y: -(b[1] - a[1]) / n } } }, Math.min(a[0], b[0]) - half, Math.min(a[1], b[1]) - half, Math.max(a[0], b[0]) + half, Math.max(a[1], b[1]) + half)
+        this.put({ a, b, half: from, to, bed, waves: { look: l.look, size: 1, flow: { x: (b[0] - a[0]) / n, y: -(b[1] - a[1]) / n } } }, Math.min(a[0], b[0]) - half, Math.min(a[1], b[1]) - half, Math.max(a[0], b[0]) + half, Math.max(a[1], b[1]) + half)
       }
     }
   }
@@ -75,8 +78,8 @@ export class WaterIndex {
         const q = toSegment(x, y, it.a[0], it.a[1], it.b[0], it.b[1])
         const half = it.half + (it.to - it.half) * q.t
         if (q.d < half) {
-          const depth = Math.min(2.5, half * 0.25) * (1 - (q.d / half) ** 2)
-          if (!best || depth > best.depth) best = { y: it.a[2] + (it.b[2] - it.a[2]) * q.t + T.WATER_DEPTH, depth, waves: it.waves }
+          const cut = it.bed !== undefined, depth = cut ? depthAt(midDepth(half * 2, it.bed!), q.d / half) : Math.min(2.5, half * 0.25) * (1 - (q.d / half) ** 2)
+          if (!best || depth > best.depth) best = { y: it.a[2] + (it.b[2] - it.a[2]) * q.t + (cut ? 0 : T.WATER_DEPTH), depth, waves: it.waves }
         }
       }
     }

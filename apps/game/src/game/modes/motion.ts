@@ -52,6 +52,8 @@ export interface Around {
   soft: (x: number, z: number) => number
   /** the water at x, z: where its surface is and how deep it gets */
   water: (x: number, z: number) => { y: number; depth: number; /** a bridge is over it: the ground there is the bridge */ under?: boolean } | null
+  /** m the ground as it is drawn stands over a floor at `y`: away from roads and streams it is a coarse mesh, and a person can be out of sight in it */
+  hides?: (x: number, z: number, y: number) => number
   /** m the waves stand above that surface now, as they are drawn */
   wave?: (x: number, z: number) => number
 }
@@ -142,7 +144,7 @@ export function waterOver(y: number | null, w: { y: number; depth: number } | nu
 /** m out of the water a swimmer can haul themselves: a quay, a pier, a steep bank */
 const HAUL = 1.15
 /** m of a body under the surface as it swims, of its height */
-const SUNK = 0.72
+export const SUNK = 0.72
 
 /** the floor under the feet, or the height a body floats at: how deep a swimmer sits, and how wet it is */
 function floorAt(s: ModeState, body: Body, world: Around): { y: number; wet: number } | null {
