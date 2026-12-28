@@ -56,6 +56,7 @@ import { coveringRegions, drawnPolygon } from './osmbuild.mjs'
 import { Geofabrik, INDEX_URL } from './geofabrik.mjs'
 import { Tiles } from './tiles.mjs'
 import { Basemap } from './basemap.mjs'
+import { Flights } from './flights.mjs'
 import { Geocoder } from './geocode.mjs'
 import { LAYERS, layersAt, tilesFor, variantOf, tileLevelOf } from './layers.mjs'
 import { K8s } from './k8s.mjs'
@@ -235,6 +236,7 @@ const overpass = new Overpass(
 )
 const tiles = new Tiles(store, overpass)
 const basemap = new Basemap(store, { enabled: env.PIEDMONT_EDITOR_BASEMAP !== 'off' })
+const flights = new Flights({ source: settings.get('flights.source') })
 const geocoder = new Geocoder(store, {
   url: settings.get('nominatim.url'),
   minIntervalMs: Number(env.PIEDMONT_EDITOR_NOMINATIM_INTERVAL ?? 1100),
@@ -345,6 +347,7 @@ settings.onChange((changed) => {
   }
   if (changed.includes('osm.importImage')) runs.cfg.osmImportImage = settings.get('osm.importImage')
   if (changed.includes('nominatim.url')) geocoder.url = settings.get('nominatim.url').replace(/\/$/, '')
+  if (changed.includes('flights.source')) Object.assign(flights, { source: settings.get('flights.source'), left: null, until: 0 })
   if (changed.includes('bake.image')) runs.cfg.image = settings.get('bake.image')
   if (changed.length) console.log(`settings: ${changed.join(', ')} changed`)
 })
@@ -779,6 +782,7 @@ async function api(req, res, seg, q, url, caller) {
       overpass: overpass.describe(),
       basemap: basemap.describe(),
       geocoder: geocoder.describe(),
+      flights: flights.describe(),
       layers: LAYERS.map((l) => ({ id: l.id, label: l.label, minZoom: l.minZoom, maxZoom: l.maxZoom, tile: l.tile, kind: l.kind })),
       runs: runs.describe(),
       assetsvc: assetsvcUrl() ? '/assetsvc' : null,
@@ -1076,6 +1080,12 @@ async function api(req, res, seg, q, url, caller) {
    */
   if (seg[0] === 'osm' && seg[1] === 'search' && req.method === 'GET') {
     return json(res, 200, await geocoder.search(q.get('q') ?? '', { refresh: q.get('refresh') === '1' }))
+  }
+
+  /** the aircraft round a place, now (flights.mjs) */
+  if (seg[0] === 'flights' && seg.length === 1 && req.method === 'GET') {
+    const { status, body } = await flights.near(Number(q.get('lat') ?? NaN), Number(q.get('lon') ?? NaN))
+    return json(res, status, body)
   }
 
   /* ---- the place index: found somewhere, keep it ---- */

@@ -36,16 +36,15 @@ describe('the jet', () => {
     expect(airAt(CRAFT.jet, 0)).toBe(1); expect(airAt(CRAFT.jet, 1e5)).toBe(0.6); expect(airAt(CRAFT.jet, -50)).toBe(1)
     expect(airAt(CRAFT.plane, 9000)).toBe(1)
   })
-  it('turns hard without rolling over or falling, at any speed it flies at', () => {
+  it('turns hard, rolled over and pulled, at any speed it flies at', () => {
     for (const [c, most] of [[{ fwd: 1 }, 1450], [{ fwd: 1, boost: true }, 2300], [{}, 900]] as const) {
-      const s = fly(aloft(600), c, 'fwd' in c ? 40 : 1), y = s.at.y
-      fly(s, { ...c, side: 1 }, 4)
-      const from = s.yaw; let turned = 0, was = from, v = 0
-      for (let i = 0; i < 600; i++) { fly(s, { ...c, side: 1 }, 1 / 61); turned += wrap(s.yaw - was); was = s.yaw; v += speed(s) / 600; expect(Math.abs(s.roll)).toBeLessThan(1.5) }
-      expect(v / (turned / 10), JSON.stringify(c)).toBeLessThan(most)
-      expect(Math.abs(s.at.y - y)).toBeLessThan(80)
+      const s = fly(aloft(1500), c, 'fwd' in c ? 40 : 1, true)
+      while (s.roll < 1.35) fly(s, { ...c, side: 1 }, 1 / 61)
+      let turned = 0, was = Math.atan2(s.vel.x, -s.vel.z), v = 0
+      for (let i = 0; i < 300; i++) { fly(s, { ...c, nose: 1 }, 1 / 61); const now = Math.atan2(s.vel.x, -s.vel.z); turned += wrap(now - was); was = now; v += speed(s) / 300 }
+      expect(v / (turned / 5), JSON.stringify(c)).toBeLessThan(most)
     }
-    // slow, it leans no further than its wings can carry
+    // what has no stick of its own leans no further than its wings can carry
     expect(fullBank(air, 70)).toBeLessThan(fullBank(air, 300))
     expect(fullBank(modeRow('plane').motion as AirSpec, 70)).toBe(1)
   })
@@ -69,11 +68,11 @@ describe('the jet', () => {
   it('rolls and loops at its best speed as well', () => {
     const s = aloft(600); s.vel = { x: 0, y: 0, z: -365 }; s.lever = 1
     let rolled = 0, was = 0, low = 600
-    for (let i = 0; i < 480; i++) { fly(s, { side: 1, stunt: i < 12, fwd: 1, boost: true }, 1 / 61); rolled += wrap(s.roll - was); was = s.roll; low = Math.min(low, s.at.y) }
+    for (let i = 0; i < 480; i++) { fly(s, { side: 1, fwd: 1, boost: true }, 1 / 61); rolled += wrap(s.roll - was); was = s.roll; low = Math.min(low, s.at.y) }
     expect(rolled).toBeGreaterThan(Math.PI * 6); expect(low).toBeGreaterThan(520)
     const l = aloft(600); l.vel = { x: 0, y: 0, z: -365 }; l.lever = 1
     let over = false, back = false
-    for (let i = 0; i < 900 && !back; i++) { fly(l, { nose: 1, stunt: i < 12, fwd: 1, boost: true }, 1 / 61); over ||= Math.abs(l.roll) > 2.5; back = over && Math.abs(l.roll) < 0.5 && Math.abs(l.pitch) < 0.3 }
+    for (let i = 0; i < 2400 && !back; i++) { fly(l, { nose: 1, fwd: 1, boost: true }, 1 / 61); over ||= Math.abs(l.roll) > 2.5; back = over && Math.abs(l.roll) < 0.5 && Math.abs(l.pitch) < 0.3 }
     expect(back).toBe(true)
   })
   it('is louder and deeper on the burner', () => {
@@ -118,8 +117,8 @@ describe('what speed does to the view', () => {
 describe('the line shown on getting in', () => {
   it('names the player’s own buttons for the burner, the roll and the loop', () => {
     const o = { keys: DEFAULT_KEYS, pad: DEFAULT_PAD }
-    expect(modeHint(jet, { ...o, onPad: true })).toMatch(/to the floor: afterburner.*roll.*loop/)
-    expect(modeHint(jet, { ...o, onPad: false })).toMatch(/Shift.*afterburner.*X: roll/)
+    expect(modeHint(jet, { ...o, onPad: true })).toMatch(/to the floor: afterburner.*roll.*pull/)
+    expect(modeHint(jet, { ...o, onPad: false })).toMatch(/Shift.*afterburner.*A \/ D: roll/)
     expect(modeHint(modeRow('plane'), { ...o, onPad: false })).not.toMatch(/afterburner/)
     expect(modeHint(modeRow('horse'), { ...o, onPad: true })).toBe('')
     console.log(modeHint(jet, { ...o, onPad: true }), '|', modeHint(jet, { ...o, onPad: false }))

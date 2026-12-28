@@ -22,6 +22,7 @@ For how things work now, read the pages in [docs/dev](../README.md) and the code
 | [PERF-RIG.md](PERF-RIG.md) | the rig loop on the DC Beltway: every measurement and fix | [performance](../performance.md) |
 | [DEPLOY.md](DEPLOY.md) | the Cloudflare deploy's design | [services](../services.md#the-cloudflare-deploy), [user guide](../../guide/cloudflare.md) |
 | [WEATHER.md](WEATHER.md) | **live**: the weather's state, which data sources answer and on what terms, clouds with height, what is left | [rendering](../rendering.md) |
+| [AIR-TRAFFIC.md](AIR-TRAFFIC.md) | **live**: aircraft over every map, which data sources answer and on what terms, the shapes, what is left | [rendering](../rendering.md) |
 | [SPIKE-water-gerstner.md](SPIKE-water-gerstner.md) | realistic water: Gerstner waves, depth extinction, shore foam | [rendering](../rendering.md) |
 
 ## Plans

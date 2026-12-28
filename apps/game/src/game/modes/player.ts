@@ -296,7 +296,7 @@ export class ModePlayer {
     const { camera, orbit } = this.h
     const s = this.state, cam = row.camera, foot = row.scheme === 'foot', first = this.firstPerson
     // through a roll or a loop the view keeps the way it was going: a nose that comes over the top points back
-    const yaw = foot ? s.look.yaw : (s.stunt?.yaw ?? s.yaw) + this.view.yaw
+    const yaw = foot ? s.look.yaw : (row.scheme === 'wing' ? s.heading : s.yaw) + this.view.yaw
     if (first) {
       const { fwd, right, up } = axes(s.yaw, foot ? 0 : s.pitch, foot ? 0 : s.roll)
       EYE.set(s.at.x, s.at.y, s.at.z)
@@ -325,7 +325,7 @@ export class ModePlayer {
     const locked = this.seenFrom === 'locked' && row.medium === 'air' && !this.afoot
     // behind: the camera comes round after the body rather than being bolted to it
     const winged = row.scheme === 'wing' || row.scheme === 'flap'
-    const pitch = foot ? Math.min(s.look.pitch, upLimit()) : (winged && !s.stunt ? s.path * 0.8 : 0) + this.view.pitch
+    const pitch = foot ? Math.min(s.look.pitch, upLimit()) : (winged ? clamp(s.path * 0.8, -0.6, 0.6) : 0) + this.view.pitch
     const back = cam.back * (1 + clamp(Math.abs(s.speed) / 260, 0, 0.35)) * (this.aiming && !foot ? 0.72 : 1) * (this.h.behind?.() ?? 1)
     if (this.snap) { this.camYaw = yaw; this.camPitch = pitch; this.camBack = back }
     const k = foot || this.dragging ? 1 : ease(this.aiming ? 14 : 5.5, dt)

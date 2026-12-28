@@ -443,7 +443,6 @@ export class GameInput {
       const floored = this.padValue('throttle') > 0.92
       out.boost = on('sprint') || (scheme === 'rotor' ? this.padValue('jump') > 0.5 : !afoot && floored)
       if (scheme === 'rotor') out.jump = key('jump') > 0
-      out.stunt = on('stunt')
     }
     if (scheme === 'foot') out.fwd = clamp1(keys + stickY)
     else if (scheme === 'ground' || scheme === 'boat') {

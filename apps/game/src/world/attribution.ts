@@ -107,8 +107,16 @@ const SKY_CREDITS: Credit[] = [
   },
   // asked for only when somebody chooses real weather; credited either way, like the sky
   { what: 'Real weather', label: 'US National Weather Service, and reports and radar from the Iowa Environmental Mesonet, Iowa State University', href: 'https://mesonet.agron.iastate.edu/' },
+  { what: 'Live flights', label: 'adsb.lol and its volunteers', href: 'https://www.adsb.lol/', licence: 'ODbL' },
+  { what: 'Airports', label: 'OurAirports', href: 'https://ourairports.com/' },
   { what: 'Game icons', label: 'game-icons.net, by Lorc, Delapouite and contributors', href: 'https://game-icons.net/', licence: 'CC BY 3.0', required: true, brief: 'Icons: game-icons.net' },
 ]
+
+/** what the card says while live aircraft are shown, by the service they came from (services/worldeditor/flights.mjs) */
+const LIVE_FLIGHTS: Record<string, Credit> = {
+  'adsb.lol': { what: 'Live flights', label: 'adsb.lol and its volunteers', href: 'https://www.adsb.lol/', licence: 'ODbL', required: true, brief: 'Flights © adsb.lol' },
+  'adsb.fi': { what: 'Live flights', label: 'adsb.fi', href: 'https://adsb.fi/', required: true, brief: 'Flights: adsb.fi' },
+}
 
 /** what the card says: a line for each licence that asks for one, and one line for every logo there is */
 export function briefCredits(m: Manifest): { lines: Credit[]; logos: boolean } {
@@ -129,6 +137,8 @@ export class Attribution {
   private readonly rows = el('div', 'attrib-rows')
   private readonly pill = el('button', 'attrib-pill')
   private credits: Credit[] = []
+  private flights: Credit | null = null
+  private flightsRow: HTMLElement | null = null
 
   constructor(parent: HTMLElement) {
     this.el.id = 'attribution'
@@ -179,7 +189,7 @@ export class Attribution {
     for (const t of ['For', 'Source', 'Licence']) { const h = el('th', '', t); h.scope = 'col'; top.append(h) }
     head.append(top)
     let last = ''
-    for (const c of this.credits) {
+    for (const c of this.flights && !this.credits.some((q) => q.href === this.flights!.href) ? [...this.credits, this.flights] : this.credits) {
       const tr = el('tr'), what = el('th', '', c.what === last ? '' : c.what), from = el('td')
       what.scope = 'row'
       // a second line for the same thing says so to a reader that cannot see the first
@@ -199,12 +209,23 @@ export class Attribution {
   set(m: Manifest) {
     this.credits = [...creditsFor(m), ...SKY_CREDITS]
     const { lines, logos } = briefCredits(m)
-    this.rows.replaceChildren(...lines.map((c) => {
-      const row = this.link(c, c.brief!, 'attrib-row')
-      if (c.licence) row.append(el('span', 'attrib-licence', c.licence))
-      return row
-    }))
+    this.rows.replaceChildren(...lines.map((c) => this.row(c)))
+    if (this.flightsRow) this.rows.append(this.flightsRow)
     if (logos) this.rows.append(el('p', 'attrib-note', 'Logos are trademarks of their respective owners.'))
+  }
+
+  /** real aircraft are on the screen, or no longer: their source asks for its name beside them */
+  live(source: string) {
+    this.flights = LIVE_FLIGHTS[source] ?? null
+    this.flightsRow?.remove()
+    this.flightsRow = null
+    if (this.flights) this.rows.append((this.flightsRow = this.row(this.flights)))
+  }
+
+  private row(c: Credit): HTMLElement {
+    const row = this.link(c, c.brief!, 'attrib-row')
+    if (c.licence) row.append(el('span', 'attrib-licence', c.licence))
+    return row
   }
 
   dispose() {

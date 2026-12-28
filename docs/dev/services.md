@@ -42,6 +42,9 @@ Design rules worth keeping:
   tab, and EventSource needs proxy buffering off and dies on a rollout.
 - **A finished run stays finished**: only a terminal write may follow a terminal one, keyed by run
   id, not by the record object (two copies of one record were the bug).
+- **`GET /api/flights?lat=&lon=`** (`flights.mjs`) hands on live aircraft positions from adsb.lol or adsb.fi, which let no
+  browser ask them. It asks once for everybody at a place, at least 30 seconds apart, and spreads the day's 500 questions.
+  The setting `flights.source` picks the source or turns it off.
 - **`/api/ready` reports and does not gate**; probes use `/api/health`. The service can serve bakes
   and save documents while Overpass is down.
 - **The save path is a whitelist** of authored documents (`SITE_DOCS` in `mcp.mjs`): a PUT over

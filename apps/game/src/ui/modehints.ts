@@ -8,6 +8,6 @@ export function modeHint(row: ModeRow, o: { onPad: boolean; keys: KeyBindings; p
   if (m?.model !== 'air') return ''
   const say: string[] = []
   if (row.roar) say.push(o.onPad ? `${p('throttle')} to the floor: afterburner` : `hold ${k('sprint')}: afterburner`)
-  if (m.stunts) say.push(o.onPad ? `stick over + click ${p('stunt')}: roll, stick back + click ${p('stunt')}: loop` : `${k('steerLeft')} or ${k('steerRight')} + ${k('stunt')}: roll, ${k('rise')} + ${k('stunt')}: loop`)
+  if (m.stunts) say.push(o.onPad ? 'stick over: roll, the bank stays · stick back: pull, and that is the turn' : `${k('steerLeft')} / ${k('steerRight')}: roll, the bank stays · ${k('rise')} / ${k('sink')}: pull and push`)
   return say.join(' · ')
 }

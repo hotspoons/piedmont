@@ -11,6 +11,8 @@ import { WeatherSystem, weatherLabel } from './weather/system'
 import { LightningShow } from './visuals/lightning'
 import { tickBreeze } from './visuals/breeze'
 import { loadClimate } from './world/climate'
+import { AirTraffic } from './flights/traffic'
+import { FLIGHTS, flightsLabel } from './flights/system'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { airAbove, computeSky, dipAt, luminance, SKY_H, SKY_W, type SkyModel } from './visuals/atmosphere'
 import { fallingAt, overcast, shutOff } from './weather/relations'
@@ -336,6 +338,9 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)')
 let cloudVeil: CloudVeilPass | null = null
 /** the weather's state over the eye, from a preset or the simulation (src/weather) */
 const weather = new WeatherSystem()
+/** the aircraft over the map, real or simulated (src/flights) */
+const flights = new AirTraffic(scene)
+const flightsChoice = { get: (): string => FLIGHTS[Math.round(T.FLIGHTS)] ?? 'off', set: (v: string) => { tuneKey('FLIGHTS')?.set(Math.max(0, (FLIGHTS as string[]).indexOf(v))); onTuneChange() } }
 /** how grey and how hazy it was when the sky was last worked out */
 const weatherShown = { grey: 0, visibility: 1 }
 
@@ -409,6 +414,7 @@ const splatMask = splatMaskUniforms()
 let splatCover: { w: number; h: number; covered: number; segments: number } | null = null
 /** the credits line: two of the sources require it, the rest deserve it */
 const attribution = new Attribution(document.body)
+flights.onCredit = (source) => attribution.live(source)
 
 /**
  * THE WORLD'S CLOCK. It starts at the real now and keeps up with it (sun.ts WorldClock), so a
@@ -608,6 +614,7 @@ const ui = new ViewerUI({
   onRelief: (k) => chooseRelief(k),
   onWeather: (w) => setWeatherSelection(w),
   onUpkeep: (v) => chooseUpkeep(v),
+  flights: flightsChoice,
   upkeep: () => upkeepChoice(),
   onLayers: () => applyLayers(),
   onDrive: () => hotkey('drive'),
@@ -665,6 +672,13 @@ const menu = new GameMenu({
     get: () => currentMode() ?? 'fly',
     set: (id) => setMode(isMode(id) ? id : null),
   },
+  worlds: {
+    list: () => ui.worlds.map((s) => ({ id: s.slug, name: placeName(s.slug), about: `${(s.length_m / 1000).toFixed(1)} km of main road` })),
+    current: () => site?.manifest.slug ?? '',
+    // the page again, and not only the world: two big ones in one page are more than some machines have room for
+    open: (slug) => url.navigate({ slug, set: { level: null, game: null } }),
+  },
+  dodge: { get: () => T.PEOPLE_DODGE, set: (v) => { tuneKey('PEOPLE_DODGE')?.set(v); onTuneChange() } },
   race: {
     active: () => { const ph = raceWorld?.state.phase; return ph === 'armed' || ph === 'countdown' || ph === 'running' },
     abandon: () => { raceWorld?.session.abandon(); toast('Race abandoned. Drive back into the ring to try again', 'info', 5000) },
@@ -689,6 +703,8 @@ const menu = new GameMenu({
       get: () => (T.WEATHER_WHEN < 0.5 ? 'now' : 'clock'),
       set: (v) => { tuneKey('WEATHER_WHEN')?.set(v === 'clock' ? 1 : 0); onTuneChange() },
     },
+    flights: { options: FLIGHTS.map((v) => ({ value: v, label: flightsLabel(v) })), ...flightsChoice },
+    flightsMap: { get: () => T.FLIGHTS_MAP > 0, set: (on) => { tuneKey('FLIGHTS_MAP')?.set(on ? 1 : 0); onTuneChange() } },
     upkeep: { get options() { return upkeepChoice().options }, get: () => upkeepChoice().value, set: (v) => chooseUpkeep(v) },
     reflections: {
       options: [{ value: 'auto', label: 'auto' }, { value: 'full', label: 'full' }, { value: 'simple', label: 'simple' }],
@@ -2057,6 +2073,7 @@ async function loadSite(slug: string) {
     },
     clouds,
     weather,
+    flights,
     lightning,
     THREE, // probes need Raycaster/Vector3 in the page, and there is no other handle on it
     // the world's clock: probes and the console drive time of day through this
@@ -2169,6 +2186,7 @@ async function loadSite(slug: string) {
   {
     const at = manifest.frame?.anchor, place = { lat: at?.lat ?? 39, lon: at?.lon ?? -77 }
     weather.setPlace(place)
+    flights.open(slug, place)
     void loadClimate(slug).then((climate) => { if (climate && site?.manifest.slug === slug) { site.manifest.climate = climate; weather.setPlace({ ...place, climate }) } })
   }
   // the last world's upkeep is not this one's; a knob moved in the panel stays moved, as every knob does
@@ -3319,6 +3337,7 @@ function syncMap(): void {
   marks.push(...jobMarks({ marks: zoneMarks.list(), items: mapJobs.items, selected: mapJobs.selected, goal, text: programWaypoint?.text, icon: markIcon }))
   // standing at it, the player's own arrow says enough
   if (!drive.on && drive.car && playerPos().distanceTo(drive.car.pos) > 15 && site?.groundAt(drive.car.pos.x, drive.car.pos.z) !== null) marks.push({ id: 'car', x: drive.car.pos.x, y: -drive.car.pos.z, kind: 'yours', icon: 'm-car', label: 'Your car' })
+  if (T.FLIGHTS_MAP > 0) marks.push(...flights.marks(camera.position.x, camera.position.z))
   minimap.setMarks(marks)
   minimap.setGoal(goal)
 }
@@ -6875,6 +6894,12 @@ function frame() {
   // the sky's light has clouds in it from the first frame there is a picture of them
   if (clouds.around !== skyHasClouds) { skyHasClouds = clouds.around; envDue = true }
   if (cloudVeil) cloudVeil.enabled = clouds.aloft(camera)
+  flights.frame({
+    choice: STYLE[style].sky ? 0 : T.FLIGHTS, amount: T.FLIGHTS_AMOUNT, contrails: T.FLIGHTS_CONTRAILS, camera, width: sceneSize.width, height: sceneSize.height, night: skyNight, air: weather.air,
+    // live traffic is of this moment, so it follows the choice real weather has: now, or the world's own date and time
+    ms: FLIGHTS[Math.round(T.FLIGHTS)] === 'live' && T.WEATHER_WHEN < 0.5 ? Date.now() : worldClock.ms, dt: Math.min(real, 1), clock: performance.now() / 1000,
+    ground: clouds.ground, groundAt: (x, z) => site?.groundAt(x, z) ?? null, relief: { by: relief().k, from: relief().z0 }, clouds: clouds.on ? clouds : null, veil: !!cloudVeil?.enabled,
+  })
   fpMark('shading')
   // the finish screen is up and its backdrop copied: the world is not drawn at all, nor its probes
   const finishing = finishView.open && !finishView.capturePending

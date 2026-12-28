@@ -31,8 +31,6 @@ export interface Intent {
   quick?: number
   /** jump, hop, air brake */
   jump: boolean
-  /** stunt flying asked for: with the stick over it rolls and loops, for what can (`AirSpec.stunts`) */
-  stunt?: boolean
 }
 export const STILL: Intent = { fwd: 0, side: 0, strafe: 0, turn: 0, lift: 0, nose: 0, boost: false, jump: false }
 
@@ -74,13 +72,12 @@ export interface ModeState extends CraftState {
   /** something with wings has come to rest on the ground and has not been asked to go since */
   parked: boolean
   path: number
-  /**
-   * a wing in a stunt, or coming out of one the right way up; `yaw` is the way it was going. A roll has a `way`, how far
-   * it has `turned` and how far it is to go, `to`, rad; a loop has 0 for all three
-   */
-  stunt: { yaw: number; out: boolean; way: -1 | 0 | 1; turned: number; to: number } | null
-  /** s left in which a stick put over still counts as over when the stunt was asked for */
-  asked: number
+  /** rad/s a wing flown by its own stick is rolling at, and how far into a roll that is kept up it is, 0 to 1 */
+  spin: number
+  rolling: number
+  /** the way it is going, for a level view from behind: not its nose's while that points back in a loop, and for how long, s */
+  heading: number
+  back: number
   /** the burner is lit */
   lit: boolean
   /** in water to the waist or deeper */
@@ -94,7 +91,7 @@ export interface ModeState extends CraftState {
 export function modeState(at: Vec3, yaw: number): ModeState {
   return {
     at: { ...at }, vel: { x: 0, y: 0, z: 0 }, yaw, pitch: 0, roll: 0, phase: 0, stalled: false, grounded: false,
-    speed: 0, slide: 0, look: { yaw, pitch: 0 }, steer: 0, effort: 0, lever: 0.75, parked: false, path: 0, stunt: null, asked: 0, lit: false, wet: false, bump: 0, climb: 0,
+    speed: 0, slide: 0, look: { yaw, pitch: 0 }, steer: 0, effort: 0, lever: 0.75, parked: false, path: 0, spin: 0, rolling: 0, heading: yaw, back: 0, lit: false, wet: false, bump: 0, climb: 0,
   }
 }
 

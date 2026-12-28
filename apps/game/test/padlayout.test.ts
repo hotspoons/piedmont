@@ -137,7 +137,7 @@ describe('the pad by scheme', () => {
     expect(inp.intent('ground')).toMatchObject({ fwd: 0, boost: false })
     expect(inp.intent('boat')).toMatchObject({ fwd: 0, boost: false })
   })
-  it('does not change the weapon with the click that rolls', () => {
+  it('does not change the weapon with a click of the stick', () => {
     const inp = make()
     pad(); inp.poll(F); pad({ 10: 1 }); inp.poll(F)
     expect(inp.tapped('nextWeapon')).toBe(false)
@@ -145,13 +145,11 @@ describe('the pad by scheme', () => {
     expect(inp.tapped('nextWeapon', inp.ownPad('wing', false))).toBe(false)
     expect(inp.tapped('nextWeapon', inp.ownPad('foot', true))).toBe(true)
   })
-  it('rolls and loops from the keyboard: A, D or an arrow with X, R or the down arrow with X', () => {
+  it('rolls and pulls from the keyboard: A, D or an arrow, and R or the down arrow, with nothing else held', () => {
     for (const [k, want] of [['KeyA', { side: -1 }], ['KeyD', { side: 1 }], ['ArrowLeft', { strafe: -1 }], ['ArrowRight', { strafe: 1 }], ['KeyR', { lift: 1 }], ['ArrowDown', { nose: 1 }]] as const) {
       const inp = make()
       inp.keyboard.press(k); inp.poll(F)
-      expect(inp.intent('wing'), k).toMatchObject({ ...want, stunt: false })
-      inp.keyboard.press('KeyX'); inp.poll(F)
-      expect(inp.intent('wing'), k).toMatchObject({ ...want, stunt: true, fwd: 0 })
+      expect(inp.intent('wing'), k).toMatchObject({ ...want, fwd: 0 })
     }
   })
   it('makes the stick a helicopter’s cyclic, both ways', () => {
@@ -160,12 +158,6 @@ describe('the pad by scheme', () => {
     pad({}, { 0: 1 }); inp.poll(F)
     expect(inp.intent('rotor')).toMatchObject({ strafe: 1, turn: 0, side: 0 })
     expect(inp.intent('wing')).toMatchObject({ side: 1, turn: 0 })
-  })
-  it('asks for a stunt with the stick pressed in, in a wing and nowhere else', () => {
-    const inp = make()
-    pad({ 10: 1 }); inp.poll(F)
-    expect(inp.intent('wing').stunt).toBe(true)
-    expect(inp.intent('rotor').stunt).toBe(false)
   })
 })
 
@@ -233,7 +225,7 @@ describe('a saved layout', () => {
   })
   it('takes the map off the left stick, and leaves it where a player put it', () => {
     const p = { ...structuredClone(DEFAULT_PAD), map: ['b10'], sprint: ['b5'] }; movePad(p, 5)
-    expect(p.map).toEqual([]); expect(p.sprint).toEqual(['b5']); expect(p.stunt).toEqual(['b10'])
+    expect(p.map).toEqual([]); expect(p.sprint).toEqual(['b5'])
     const q = { ...structuredClone(DEFAULT_PAD), map: ['b11'] }; movePad(q, 5)
     expect(q.map).toEqual(['b11'])
   })

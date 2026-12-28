@@ -159,7 +159,10 @@ describe('in the air, on a keyboard', () => {
     })
     it(`${id}: turns right for the right key, and does not fly through a tower`, () => {
       const s = up(id)
-      run(id, s, { side: 1, fwd: 0.5 }, 1.5, world())
+      // the stick of a plane and a jet only rolls it: it is let go at a bank, and that turns it
+      const stick = !!(modeRow(id).motion as { stunts?: unknown }).stunts
+      run(id, s, { side: 1, fwd: 0.5 }, stick ? 0.4 : 1.5, world())
+      if (stick) run(id, s, { fwd: 0.5, nose: 0.4 }, 1.5, world())
       expect(s.yaw).toBeGreaterThan(0.05)
       const t = up(id), w = world({ boxes: [{ x: [-400, 400], z: [-300, -120], y: 900 }] })
       run(id, t, { fwd: 1, boost: true }, 12, w)

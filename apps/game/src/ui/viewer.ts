@@ -32,6 +32,7 @@ const clampReliefParam = () => {
   return Number.isFinite(k) && k > 0 ? Math.min(10, Math.max(0.25, k)) : 1
 }
 import { WEATHERS, type Weather } from '../visuals/weather'
+import { FLIGHTS, FLIGHTS_NOTE, flightsLabel, type FlightsChoice } from '../flights/system'
 import { REAL_NOTE, weatherLabel } from '../weather/system'
 import { param } from '../url'
 
@@ -186,6 +187,8 @@ export interface ViewerUIOpts {
   onTrees: (t: TreeStyle) => void
   onRelief: (k: number) => void
   onWeather: (w: Weather) => void
+  /** air traffic: none, simulated or live */
+  flights?: { get(): string; set(v: string): void }
   onUpkeep?: (v: string) => void
   /** the ways this world can be kept, and the one the player chose */
   upkeep?: () => { value: string; options: { value: string; label: string }[] }
@@ -522,6 +525,13 @@ export class ViewerUI {
         options: WEATHERS.map((w) => ({ value: w, label: weatherLabel(w) })),
         onChange: (v) => this.o.onWeather(v),
       })),
+      ...(this.o.flights ? only('display.weather', () => select<FlightsChoice>({
+        label: 'Flights',
+        value: this.o.flights!.get() as FlightsChoice,
+        note: FLIGHTS_NOTE,
+        options: FLIGHTS.map((v) => ({ value: v, label: flightsLabel(v) })),
+        onChange: (v) => this.o.flights!.set(v),
+      })) : []),
       ...(this.o.upkeep ? only('display.upkeep', () => select<string>({
         label: 'Upkeep',
         value: this.o.upkeep!().value,
@@ -830,6 +840,9 @@ export class ViewerUI {
   describe: ((s: unknown) => string) | null = null
 
   // ---- public handles ----------------------------------------------------------------------
+
+  /** every world there is */
+  get worlds(): readonly IndexEntry[] { return this.sites }
 
   setSites(sites: IndexEntry[], current: string) {
     this.sites = sites

@@ -44,10 +44,10 @@ export interface Controls {
   slide?: number
   /**
    * Stunt flying: the nose and the wings turned about the craft's OWN axes at these rates, rad/s (nose up
-   * and right wing down positive), right round and past the vertical. `pull` is times the lift it has.
+   * and right wing down positive, nose right), right round and past the vertical. `pull` is times the lift it has.
    * With this there is no turning by bank and no levelling: the hands on the stick do all of it.
    */
-  aero?: { pitch: number; roll: number; pull: number }
+  aero?: { pitch: number; roll: number; yaw?: number; pull: number }
 }
 
 export const NEUTRAL: Controls = { pitch: 0, roll: 0, yaw: 0, throttle: 0, lift: 0, boost: false, brake: false }
@@ -137,12 +137,13 @@ export function axes(yaw: number, pitch: number, roll: number): { fwd: Vec3; rig
   return { fwd, right, up }
 }
 
-/** An attitude turned about its own right wing and then its own nose, rad: up through the vertical and over. */
-export function turned(yaw: number, pitch: number, roll: number, up: number, over: number): { yaw: number; pitch: number; roll: number } {
+/** An attitude turned about its own right wing, its own nose and its own up, rad: up through the vertical and over. */
+export function turned(yaw: number, pitch: number, roll: number, up: number, over: number, round = 0): { yaw: number; pitch: number; roll: number } {
   const a = axes(yaw, pitch, roll), cp = Math.cos(up), sp = Math.sin(up), cr = Math.cos(over), sr = Math.sin(over)
   const mix = (p: Vec3, k: number, q: Vec3, l: number): Vec3 => ({ x: p.x * k + q.x * l, y: p.y * k + q.y * l, z: p.z * k + q.z * l })
-  const f = mix(a.fwd, cp, a.up, sp), u0 = mix(a.up, cp, a.fwd, -sp)
-  const r = mix(a.right, cr, u0, -sr), u = mix(u0, cr, a.right, sr)
+  const f0 = mix(a.fwd, cp, a.up, sp), u0 = mix(a.up, cp, a.fwd, -sp)
+  const r0 = mix(a.right, cr, u0, -sr), u = mix(u0, cr, a.right, sr)
+  const f = mix(f0, Math.cos(round), r0, Math.sin(round)), r = mix(r0, Math.cos(round), f0, -Math.sin(round))
   const h = Math.hypot(f.x, f.z)
   // straight up or down there is no heading of its own: it keeps the one it had
   const y = h > 1e-5 ? Math.atan2(f.x, -f.z) : yaw
@@ -188,7 +189,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     next.pitch = 0
     next.roll = 0
   } else if (c.aero) {
-    Object.assign(next, turned(next.yaw, next.pitch, next.roll, c.aero.pitch * d, c.aero.roll * d))
+    Object.assign(next, turned(next.yaw, next.pitch, next.roll, c.aero.pitch * d, c.aero.roll * d, (c.aero.yaw ?? 0) * d))
   } else {
     next.pitch = clamp(next.pitch - c.pitch * spec.rate.pitch * d, -1.45, 1.45)
     next.roll += c.roll * spec.rate.roll * d
@@ -269,7 +270,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     // pointing up, you climb by having enough speed to.
     push(fwd, (throttle * spec.thrustN) / spec.massKg)
     // the fuselage in the wind: a nose held off to one side by the rudder brings the path round after it
-    if (c.yaw && !c.aero && !s.grounded) push(right, -(next.vel.x * right.x + next.vel.y * right.y + next.vel.z * right.z) * 0.9)
+    if ((c.yaw || c.aero) && !s.grounded) push(right, -(next.vel.x * right.x + next.vel.y * right.y + next.vel.z * right.z) * 0.9)
     const alpha = angleOfAttack(next.vel, fwd, up)
     // STALLED IS NOT ONLY SLOW. A wing has stopped working when it is past its critical angle, or
     // when the air is arriving from behind it, however fast that air is going — which is what a
