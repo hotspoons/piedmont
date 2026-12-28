@@ -61,7 +61,7 @@ fn ride(s: &mut Site, id: &str, way: f64, [x, z, yaw]: [f64; 3]) -> Vec<[f64; 3]
     let (mut p, mut t, mut out) = (Physics::default(), Terrain::default(), vec![]);
     s.settle(x, z);
     t.update(&mut p, x, z, 1000, &|x, z| s.ground(x, z));
-    let land = Paved(Ground(Some(s)));
+    let land = Paved(Ground(Some(s), f64::MAX));
     let row = Library::default().row(id).unwrap();
     let mut a = State::new([x, land.water(x, z).map_or_else(|| s.ground(x, z).unwrap(), |w| w.y), z], yaw);
     a.grounded = true;
@@ -117,4 +117,27 @@ fn a_real_map_is_the_same_world_in_both() {
         if f[0] == "road" { assert!(off(48) < 0.1 && far > 200.0, "{} is {} m off", f[1], off(48)) }
         println!("{} {}: {far:.0} m in 24 s; off by {:.3} m within 5 s, {:.3} within 12 s, {:.3} within 24 s", f[0], f[1], off(10), off(24), off(48));
     }
+}
+#[test]
+#[ignore = "reads a baked map"]
+fn a_long_bridge_is_driven_over_and_under() {
+    use piedmont_engine::{Game, Start};
+    let s = piedmont_os::site(std::path::Path::new("/workspace/piedmont/data/sites/annapolis-md")).unwrap();
+    // the Severn River bridge, from its south end
+    let mut g = Game::new(Start { at: Some([-900.0, -3172.0]), traffic: 0, ..Start::default() }, Some(s)).unwrap();
+    g.world.patient = true;
+    assert!(g.ready(true).unwrap());
+    let d = g.world.site.as_ref().unwrap().decks.line(-900.0, -3172.0, 27.0).unwrap().0;
+    let piedmont_engine::World { car: Some(car), physics, .. } = &mut g.world else { panic!() };
+    car.place(physics, [d.p[0] - d.d[1] * 3.0, d.y + 0.8, d.p[1] + d.d[0] * 3.0], d.d[1].atan2(d.d[0]));
+    let mut low = f64::MAX;
+    for i in 0..60 * 20 {
+        g.world.cruise(20.0, 1.0 / 60.0);
+        g.frame(1.0 / 60.0);
+        let at = g.world.here();
+        if i > 30 { if let Some(y) = g.world.site.as_ref().unwrap().decks.under(at[0], at[2], at[1]) { low = low.min(at[1] - y) } }
+        if i % 120 == 0 { println!("{:.0?} {:.1} m/s, the water {:?}", at, g.world.heading().1, g.world.ground(at[0], at[2]).map(f64::round)) }
+    }
+    println!("{low:.2} m over the deck at least");
+    assert!(low > 0.0 && (g.world.here()[0] + 900.0).hypot(g.world.here()[2] + 3172.0) > 200.0);
 }

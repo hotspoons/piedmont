@@ -35,7 +35,7 @@ pub fn site(at: &Path) -> Result<Site, String> { map(&Place::find(&at.to_string_
 /// a map, and where its files are
 pub fn map(at: &Place) -> Result<(Site, Place), String> {
     let (text, files) = at.open()?;
-    let site = Site::read(text, Box::new(Disk::new(&files, "ground"))).map_err(|e| format!("{at}: {e}"))?;
+    let site = Site::read(text, files.read("bridges.json").ok().and_then(|b| String::from_utf8(b).ok()).as_deref(), Box::new(Disk::new(&files, "ground"))).map_err(|e| format!("{at}: {e}"))?;
     Ok((site, files))
 }
 /// seconds since the program first asked

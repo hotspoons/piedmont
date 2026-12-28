@@ -1,7 +1,7 @@
 //! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, stride_for, wall, Grid}};
-use crate::{files::{breath, Files, Work}, part::Part, plan::{network_of, Plan}, water::{fall, Waters, Wet}};
+use crate::{bridge::Bridges, files::{breath, Files, Work}, part::Part, plan::{network_of, Plan}, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, ops::Deref, sync::Arc};
 use wide::{f32x4, f64x2};
@@ -105,7 +105,7 @@ pub type Cell = (i32, i32);
 /// What lies on a map that is too large to be read at once. Files of one square kilometre each come and go with the
 /// ground they lie on, and `Site::plan` is what is within some hundred metres of the player.
 struct Cells {
-    size: f64, dir: String, base: Arc<Part>, there: BTreeSet<Cell>,
+    size: f64, dir: String, base: Arc<Part>, up: Arc<Bridges>, there: BTreeSet<Cell>,
     have: BTreeMap<Cell, Arc<Part>>, out: BTreeSet<Cell>,
     /// for which place, and of which pieces, the plan and the traffic's streets were made last, and whether they are being made
     near: Option<([f64; 2], u64)>, making: bool, /** has `plan` ever been made? */ laid: bool, net: Option<([f64; 2], u64)>, netting: bool,
@@ -171,8 +171,8 @@ const SHORE: f64 = 0.1;
 /// what lies on it is asked of the map itself
 impl Deref for Site { type Target = Plan; fn deref(&self) -> &Plan { &self.plan } }
 impl Site {
-    /// `text` is the manifest.json of a map's `web` directory; its other files come by `files`
-    pub fn read(text: String, files: Box<dyn Files<Ground>>) -> Result<Site, String> {
+    /// `text` is the manifest.json of a map's `web` directory, `bridges` its bridges.json, if it has one; its other files come by `files`
+    pub fn read(text: String, bridges: Option<&str>, files: Box<dyn Files<Ground>>) -> Result<Site, String> {
         let m: Value = serde_json::from_str(&text).map_err(|e| format!("the manifest: {e}"))?;
         let n = |v: &Value| v.as_f64().unwrap_or(0.0);
         let (p, a) = (&m["layers"]["pyramid"], &m["frame"]["anchor"]);
@@ -189,9 +189,11 @@ impl Site {
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
         let vt = &m["vt"];
         let there: BTreeSet<Cell> = ["cells", "buildings", "branch"].iter().flat_map(|k| vt[*k].as_array().into_iter().flatten()).map(|c| (n(&c["x"]) as i32, n(&c["y"]) as i32)).collect();
-        let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: Arc::new(Part::of(&m)), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
+        let up = Arc::new(Bridges::read(bridges, &m));
+        let base = Arc::new(Part::of(&m, &up));
+        let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
-        Ok(Site { water: Waters::of(&wet), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::read(&m)), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
+        Ok(Site { water: Waters::of(&wet), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::of(vec![base])), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
     }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
@@ -295,7 +297,8 @@ impl Site {
             let whole = want[&k];
             if c.out.contains(&k) || c.have.get(&k).is_some_and(|p| p.whole || !whole) { continue }
             c.out.insert(k);
-            self.files.want(Work::new(Some(format!("{}/{}_{}.json", c.dir, k.0, k.1)), move |b| async move { let r = match b { Ok(b) => Part::read(&b, whole).await, Err(e) => Err(e) }; Ground::Cell(k, whole, r) }));
+            let up = c.up.clone();
+            self.files.want(Work::new(Some(format!("{}/{}_{}.json", c.dir, k.0, k.1)), move |b| async move { let r = match b { Ok(b) => Part::read(&b, whole, &up).await, Err(e) => Err(e) }; Ground::Cell(k, whole, r) }));
         }
     }
     /// `plan` and the traffic's streets, made again when the player has gone some way or more has been read
@@ -374,6 +377,8 @@ impl Site {
         self.flat = self.tiles.iter().map(|(k, t)| { let e = &self.entries[k]; (e.mid, e.half, t.clone()) }).collect();
         self.flat.sort_by_key(|t| !t.2.fine);
     }
+    /// What is underfoot for whoever is that high: the highest deck that is not above them, or else the ground.
+    pub fn level(&self, x: f64, z: f64, from: f64) -> Option<f64> { let (a, b) = (self.ground(x, z), self.decks.under(x, z, from)); match (a, b) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) } }
     pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> {
         self.water.at(x, -z).or_else(|| {
             if !self.sea { return None }

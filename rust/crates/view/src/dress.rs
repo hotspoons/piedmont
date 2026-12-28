@@ -1,6 +1,6 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::{files::{breath, doing, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}, water::Wet};
+use piedmont_engine::{bridge::shape, files::{breath, doing, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}, water::Wet};
 use crate::{drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
 use piedmont_render::{way, Corner, Gpu, Level, Noise, Piece, Plant, Scene};
@@ -90,7 +90,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<Re
     let edge = rim(m.cols, m.rows);
     for (c, down) in ground.iter_mut().zip(s.sunk.iter().chain(edge.iter().chain(&edge).map(|r| &s.sunk[*r]))) { c.at[1] -= down }
     doing("houses");
-    let Build { v: houses, idx: mut house_idx, fronts } = stands(t, town).await;
+    let (Build { v: houses, idx: mut house_idx, fronts }, wires) = stands(t, town).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
@@ -121,7 +121,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<Re
         None => None,
     };
     breath().await;
-    Piece { ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees }
+    Piece { ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires }
 }
 /// what grows on a tile, as shaders/ground.wgsl reads it
 async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
@@ -175,7 +175,7 @@ pub(crate) fn levels(first: RgbaImage) -> Vec<Level> {
     all.into_iter().map(|l| Level { size: [l.width(), l.height()], rgba: l.into_raw() }).collect()
 }
 /// what stands on it: every building whose middle is on this tile, whole where the tile is fine
-async fn stands(t: &Tile, town: &Town) -> Build {
+async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>) {
     let mut out = Build::default();
     let ground = |x: f64, y: f64| t.beside(x, -y);
     for (i, b) in town.plan.buildings.iter().enumerate() {
@@ -184,7 +184,15 @@ async fn stands(t: &Tile, town: &Town) -> Build {
         let (street, garage) = if t.fine { let h = town.house(i); (h.street, h.garage.map(|g| Garage { z: floor(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>(), &g, &ground), ..g })) } else { (None, None) };
         out.building(b, &ground, street, garage, if t.fine { Detail::Whole } else { Detail::Far });
     }
-    out
+    // a bridge belongs a piece at a time to the ground it is over
+    for d in &town.plan.decks.all {
+        let mine: Vec<bool> = d.rows.windows(2).map(|w| t.ground((w[0].p[0] + w[1].p[0]) / 2.0, (w[0].p[1] + w[1].p[1]) / 2.0).is_some()).collect();
+        if !mine.contains(&true) { continue }
+        for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) { if !f.paved { out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint) } }
+        breath().await;
+    }
+    let wires = crate::pylon::lines(t, &town.plan.power, &mut out).await;
+    (out, wires)
 }
 #[cfg(test)]
 mod timing {

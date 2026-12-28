@@ -46,7 +46,7 @@ impl Build {
         let to = if front { &mut self.fronts } else { &mut self.idx };
         for i in 2..p.len() as u32 { to.extend([first, first + i - 1, first + i]) }
     }
-    fn plain(&mut self, p: &[S], tint: S) { self.face(p, tint, |_| ([0.0; 4], [PLAIN, 0.0, 0.0, 0.0], NOWHERE)) }
+    pub fn plain(&mut self, p: &[S], tint: S) { self.face(p, tint, |_| ([0.0; 4], [PLAIN, 0.0, 0.0, 0.0], NOWHERE)) }
     /// a stretch of wall `w` wide from one height to another; `hill`: the ground at its two ends
     fn wall(&mut self, a: P, b: P, [z0, z1]: P, tint: S, kind: [f64; 4], hill: Option<P>) {
         let w = (b[0] - a[0]).hypot(b[1] - a[1]);

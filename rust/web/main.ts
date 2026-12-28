@@ -26,14 +26,15 @@ async function get(name: string) {
 async function main() {
   if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game draws with WebGPU. This browser has it, but no graphics card it will use it on.' : 'This game draws with WebGPU, and this browser does not offer it here.\nA current Chrome, Edge or Safari does, over https.')
   say(`Loading ${map}`)
-  const [manifest, wasm] = await Promise.all([get('manifest.json').then((r) => r.text()), init()])
+  // (a map may have no list of its bridges)
+  const [manifest, bridges, wasm] = await Promise.all([get('manifest.json').then((r) => r.text()), get('bridges.json').then((r) => r.text()).catch(() => undefined), init()])
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
     return [Math.max(1, Math.round(canvas.clientWidth * by)), Math.max(1, Math.round(canvas.clientHeight * by))] as const
   }
   ;[canvas.width, canvas.height] = dots()
   const at = asked.get('at')?.split(',').map(Number)
-  const page = await Page.open(canvas, manifest, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
+  const page = await Page.open(canvas, manifest, bridges, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
 
   /* ---- bytes ---- */
   let out = 0

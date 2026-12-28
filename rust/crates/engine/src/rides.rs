@@ -9,9 +9,10 @@ use rapier3d::prelude::*;
 use std::f64::consts::FRAC_PI_2;
 
 /// the map as the modes ask it
-pub struct Ground<'a>(pub Option<&'a Site>);
+/// and how high whoever asks is
+pub struct Ground<'a>(pub Option<&'a Site>, pub f64);
 impl Land for Ground<'_> {
-    fn height(&self, x: f64, z: f64) -> Option<f64> { self.0?.ground(x, z) }
+    fn height(&self, x: f64, z: f64) -> Option<f64> { self.0?.level(x, z, self.1) }
     fn edge(&self, x: f64, z: f64) -> f64 { self.0.map_or(0.0, |s| s.edge(x, z).unwrap_or(f64::INFINITY)) }
     fn water(&self, x: f64, z: f64) -> Option<Water> { self.0?.water(x, z) }
 }
@@ -177,7 +178,7 @@ impl World {
     fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
     /// `f` with the world as the modes ask it; `skip` a collider it is not to see besides the player's own
     pub fn around<T>(&self, skip: Option<ColliderHandle>, f: impl FnOnce(&dyn Around) -> T) -> T {
-        f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref()), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
+        f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref(), self.here()[1]), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
     }
     pub fn inside(&self, x: f64, z: f64) -> bool { self.site.as_ref().is_some_and(|s| s.inside(x, z, 0.0)) }
     /// where a mode starts from
@@ -387,7 +388,7 @@ impl World {
         r.was = r.state;
         // where there is no ground yet they wait for it
         if site.as_ref().is_some_and(|s| s.ground(r.state.at[0], r.state.at[2]).is_none()) && r.row.medium != Medium::Air { return }
-        let around = PhysicsAround { physics, land: &Ground(site.as_ref()), skip: [r.collider, None] };
+        let around = PhysicsAround { physics, land: &Ground(site.as_ref(), r.state.at[1]), skip: [r.collider, None] };
         if !r.moved { modes::step(&r.row, &mut r.state, &r.want, dt, &around, r.view == View::First) }
         r.carry(physics);
     }
@@ -395,7 +396,7 @@ impl World {
     pub(crate) fn idle(&mut self, dt: f64) {
         let at = self.here();
         let World { left, physics, site, .. } = self;
-        let ground = Ground(site.as_ref());
+        let ground = Ground(site.as_ref(), at[1]);
         for l in left.iter_mut() { if let Empty::Mode(m) = &mut l.what { if let (Motion::Boat(b), true) = (&m.0.motion, flat(l.stood.at, at) < 250.0) {
             boat::lie_afloat(b, &mut m.1, dt, &PhysicsAround { physics, land: &ground, skip: [Some(l.collider), None] });
         } } }

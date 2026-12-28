@@ -57,7 +57,7 @@ pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
     if let Some(e) = &b.end { let x = (p.size[0] - p.wide(e)) / 2.0; p.line(x, p.size[1] * 0.4, e, sand) }
     let mut foot = p.size[1] - 22.0 * dot;
     if !w.name().is_empty() {
-        let up = w.rider.as_ref().filter(|r| !r.state.grounded).and_then(|r| Some(r.state.at[1] - w.ground(r.state.at[0], r.state.at[2])?)).map_or(String::new(), |h| format!("  {h:.0} m up"));
+        let up = w.rider.as_ref().filter(|r| !r.state.grounded).and_then(|r| Some(r.state.at[1] - w.level(r.state.at[0], r.state.at[2], r.state.at[1])?)).map_or(String::new(), |h| format!("  {h:.0} m up"));
         p.line(left, foot, &format!("{:>3.0} mph  {}{up}{}", w.heading().1 * 2.236_936, w.name(), if w.paused { "  paused" } else { "" }), white);
         foot -= step * 1.3;
     }

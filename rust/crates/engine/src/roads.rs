@@ -96,7 +96,10 @@ impl Roads {
         let (x, z, yaw, model) = (w.0 + (c.x - w.0) * k, -(w.1 + (c.y - w.1) * k), -(w.2 + d * k), i % self.models.len().max(1));
         let half = self.models.get(model).map_or(2.2, |m| m[0]) * 0.6;
         let (dx, dz) = (yaw.cos() * half, yaw.sin() * half);
-        let (Some(a), Some(b)) = (site.ground(x + dx, z + dz), site.ground(x - dx, z - dz)) else { return Seat::default() };
+        // (whoever is on a road that is up in the air there is on its deck, and nobody else is)
+        let road = self.t.d.net.roads.get(c.road).map_or("", |r| r.id.as_str());
+        let on = |x: f64, z: f64| site.decks.of(road, x, z).or_else(|| site.ground(x, z));
+        let (Some(a), Some(b)) = (on(x + dx, z + dz), on(x - dx, z - dz)) else { return Seat::default() };
         Seat { at: [x, (a + b) / 2.0, z], yaw, pitch: ((a - b) / (2.0 * half)).atan(), model, seen: !c.out }
     }
     /// the nearest car whose side is within `reach` of somebody and that goes no faster than `most`

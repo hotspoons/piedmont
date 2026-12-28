@@ -3,6 +3,7 @@
 //! graphics card in here: `crates/app` has both, and a test has neither.
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
+pub mod bridge;
 pub mod camera;
 pub mod car;
 pub mod clock;
@@ -13,6 +14,7 @@ pub mod modes;
 pub mod part;
 pub mod people;
 pub mod physics;
+pub mod power;
 pub mod plan;
 pub mod registry;
 pub mod rides;
@@ -109,6 +111,8 @@ impl World {
     pub fn take<T: Any>(&mut self) -> Option<T> { self.extra.remove(&TypeId::of::<T>())?.downcast().ok().map(|b| *b) }
 
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.site.as_ref()?.ground(x, z) }
+    /// what is underfoot for whoever is that high there
+    pub fn level(&self, x: f64, z: f64, from: f64) -> Option<f64> { self.site.as_ref()?.level(x, z, from) }
     /// The car as it is drawn: the ground between its wheels, and its turn, between the last two steps.
     pub fn car_pose(&self) -> (V, Quat) {
         let ((p, q), (c, r), a) = (self.was, self.now, self.alpha);
@@ -164,8 +168,9 @@ impl World {
         let (p, q) = c.pose(&self.physics);
         let f = turn(q, [1.0, 0.0, 0.0]);
         let far = 7.0 + c.state.speed.abs() * 0.6;
-        let Some((r, _, mid, dir)) = s.road_at(p[0] + f[0] * far, p[2] + f[2] * far, 40.0) else { return Controls { brake: 0.5, ..Default::default() } };
-        let (way, off) = (if dir[0] * f[0] + dir[1] * f[2] < 0.0 { -1.0 } else { 1.0 }, s.roads[r].half / 2.0);
+        let ahead = [p[0] + f[0] * far, p[2] + f[2] * far];
+        let Some((half, mid, dir)) = s.decks.line(ahead[0], ahead[1], p[1]).map(|(r, half)| (half, r.p, r.d)).or_else(|| s.road_at(ahead[0], ahead[1], 40.0).map(|(r, _, mid, dir)| (s.roads[r].half, mid, dir))) else { return Controls { brake: 0.5, ..Default::default() } };
+        let (way, off) = (if dir[0] * f[0] + dir[1] * f[2] < 0.0 { -1.0 } else { 1.0 }, half / 2.0);
         let (dx, dz) = (mid[0] - dir[1] * way * off - p[0], mid[1] + dir[0] * way * off - p[2]);
         let by = (f[0] * dz - f[2] * dx).atan2(f[0] * dx + f[2] * dz);
         let want = fast * (1.0 - by.abs() * 1.2).max(0.3);
@@ -292,6 +297,21 @@ fn solid(w: &mut World, budget: usize) {
         let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [out([k, j, n + j]), out([k, n + j, n + k])] }).chain(plan::ears(&b.ring).iter().map(|t| [n + t[0] as u32, n + t[2] as u32, n + t[1] as u32])).collect();
         if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, faces, TriMeshFlags::FIX_INTERNAL_EDGES) { walls.insert(i, (b.mid, physics.fixed([0.0; 3], Physics::describe(c.friction(0.8), Layer::Structure, true)))); left -= 1 }
     }
+    // and the decks round about, sixty metres or so at a time
+    for d in &site.decks.all { for from in (0..d.rows.len() - 1).step_by(12) {
+        let to = (from + 12).min(d.rows.len() - 1);
+        let (a, b) = (&d.rows[from], &d.rows[to]);
+        let mid = [(a.p[0] + b.p[0]) / 2.0, (a.p[1] + b.p[1]) / 2.0];
+        let i = [mid[0].to_bits(), mid[1].to_bits() ^ a.y.to_bits()];
+        if left == 0 { break }
+        if away(&mid) > 170.0 || walls.contains_key(&i) { continue }
+        use rapier3d::prelude::*;
+        let faces = bridge::shape(site, d, &|k| k >= from && k < to, &|p| site.ground(p[0], p[1]));
+        let points: Vec<_> = faces.iter().flat_map(|f| f.at).map(|p| Vector::new(p[0] as f32, p[1] as f32, p[2] as f32).into()).collect();
+        let idx = (0..faces.len() as u32).flat_map(|f| [[f * 4, f * 4 + 1, f * 4 + 2], [f * 4, f * 4 + 2, f * 4 + 3]]).collect();
+        // (a face that is no face, where a deck is let down to nothing, would be refused with all the others)
+        if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, idx, TriMeshFlags::FIX_INTERNAL_EDGES | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES) { walls.insert(i, (mid, physics.fixed([0.0; 3], Physics::describe(c.friction(0.9), Layer::Structure, true)))); left -= 1 }
+    } }
     let still = built == 0 && left > 0 && walls.len() == was && terrain.len() == some;
     w.solid_at = still.then_some(([at[0], at[2]], now));
 }
@@ -320,7 +340,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         car.weather = weather.look.grip;
         let site = site.as_ref();
         // a ramp a metre wide at the edge of the road, 0.3 m past it
-        let grip = |x: f64, _: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0));
+        let grip = |x: f64, y: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0)).max(if site.is_some_and(|s| s.decks.over(x, z, 0.6).any(|d| (d.1 - y).abs() < 1.0)) { 1.0 } else { 0.0 });
         car.tick(physics, dt, Some(&grip));
     })?;
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;
@@ -350,8 +370,9 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         if w.camera.taken { return }
         if let Some(mut r) = w.rider.take() {
             let (mut c, a) = (w.camera.clone(), if w.paused { 1.0 } else { w.alpha });
-            let around = modes::around::PhysicsAround { physics: &w.physics, land: &rides::Ground(w.site.as_ref()), skip: [r.solid(), None] };
-            r.film(&mut c, a, dt, &around, &|x, z| w.ground(x, z));
+            let around = modes::around::PhysicsAround { physics: &w.physics, land: &rides::Ground(w.site.as_ref(), r.state.at[1]), skip: [r.solid(), None] };
+            let from = c.eye[1];
+            r.film(&mut c, a, dt, &around, &|x, z| w.level(x, z, from));
             (w.camera, w.rider) = (c, Some(r));
             return
         }
@@ -359,7 +380,8 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let (pos, q) = w.car_pose();
         let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
         let (mut c, look) = (w.camera.clone(), w.input.look());
-        c.follow(&seen, look, dt, &|x, z| w.ground(x, z));
+        let from = c.eye[1];
+        c.follow(&seen, look, dt, &|x, z| w.level(x, z, from));
         // not through a house: as far back as there is room
         let (from, to) = (camera::add(pos, c.up, 1.2), c.eye);
         let d = camera::add(to, from, -1.0);
@@ -378,7 +400,7 @@ fn lay_car(w: &World, _: Phase, b: &mut [f64]) {
     let Some(c) = &w.car else { return };
     let ((p, q), v, i) = (w.now, c.velocity(&w.physics), w.controls);
     let (f, u) = (turn(q, [1.0, 0.0, 0.0]), turn(q, [0.0, 1.0, 0.0]));
-    b[24] = w.ground(p[0], p[2]).map_or(1e9, |g| p[1] - g);
+    b[24] = w.level(p[0], p[2], p[1]).map_or(1e9, |g| p[1] - g);
     b[..18].copy_from_slice(&[0.0, p[0], p[1], p[2], f[0], f[1], f[2], u[0], u[1], u[2], v[0], v[1], v[2], f64::from(c.state.grounded), i.throttle, i.brake, i.steer, f64::from(u8::from(i.handbrake))]);
 }
 fn take_car(w: &mut World, phase: Phase, b: &[f64]) {

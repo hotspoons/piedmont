@@ -29,8 +29,8 @@ const AROUND: f64 = 1500.0;
 pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
 #[wasm_bindgen]
 impl Page {
-    /// `manifest`: the map's, as text; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
-    pub async fn open(canvas: web_sys::HtmlCanvasElement, manifest: String, options: String) -> Result<Page, String> {
+    /// `manifest`: the map's, as text, and its bridges.json if it has one; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
+    pub async fn open(canvas: web_sys::HtmlCanvasElement, manifest: String, bridges: Option<String>, options: String) -> Result<Page, String> {
         console_error_panic_hook::set_once();
         let o: serde_json::Value = serde_json::from_str(&options).map_err(|e| format!("the options: {e}"))?;
         let mut s = Start::default();
@@ -56,7 +56,7 @@ impl Page {
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
         let post = Rc::new(RefCell::new(Post::default()));
-        let site = Site::read(manifest, Box::new(Fetched::new(post.clone())))?;
+        let site = Site::read(manifest, bridges.as_deref(), Box::new(Fetched::new(post.clone())))?;
         s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, n(&o["hour"]).unwrap_or(14.0), site.place[0])));
         let sun = Sun::of(SEASONS.iter().find(|x| Some(x.0) == o["season"].as_str()).unwrap_or(&SEASONS[2]).1);
         let mb = |k: &str, or: u64| n(&o[k]).map_or(or, |v| v.max(0.0) as u64) * MB;

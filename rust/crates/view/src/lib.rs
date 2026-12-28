@@ -6,6 +6,7 @@ mod dress;
 mod drives;
 mod figures;
 mod house;
+mod pylon;
 pub mod hud;
 pub mod light;
 mod street;

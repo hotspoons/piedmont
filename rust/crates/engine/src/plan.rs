@@ -1,6 +1,6 @@
 //! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
-use crate::{files::{breath, Work}, part::Part};
+use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, part::Part, power::Power};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
 
@@ -9,7 +9,7 @@ type P = [f64; 2];
 /// `rank`: the less, the more a road counts; where two meet, the one that counts more keeps its shape. A drive or a walk
 /// has the line and the width and nothing else.
 #[derive(Clone, Default, Debug)]
-pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3] }
+pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3], /** where it is up in the air: none of that is on the ground, and `Ways` does not find it there */ pub decks: Vec<Arc<Deck>> }
 impl Road {
     /// a number of its own, the same whichever piece of a map it came from
     pub fn mark(&self) -> usize { self.line.first().map_or(0, |p| ((p[0] * 10.0) as i64 as u32).wrapping_mul(73_856_093) ^ ((p[1] * 10.0) as i64 as u32).wrapping_mul(19_349_663)) as usize }
@@ -60,7 +60,8 @@ impl Ways {
     /// the same, and what is not between two corners is not found
     pub fn between(all: Vec<Arc<Road>>, from: P, to: P) -> Self {
         let mut near: HashMap<_, Vec<_>> = HashMap::new();
-        for (r, road) in all.iter().enumerate() { for (i, w) in road.line.windows(2).enumerate() {
+        for (r, road) in all.iter().enumerate() { let mut s = 0.0; for (i, w) in road.line.windows(2).enumerate() {
+            if !road.decks.is_empty() { let l = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]); s += l; if road.decks.iter().any(|d| d.has(s - l / 2.0)) { continue } }
             if (0..2).any(|k| w[0][k].max(w[1][k]) < from[k] || w[0][k].min(w[1][k]) > to[k]) { continue }
             let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
             for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { near.entry((x, z)).or_default().push((r as u32, i as u32)) } }
@@ -175,6 +176,7 @@ pub struct Plan {
     /// drives, alleys and the ends of side streets: asphalt to a tyre, and no road to anybody else. They are 0.4 m wider than they are drawn
     pub paths: Ways,
     pub walks: Ways,
+    pub decks: Decks, pub power: Power,
     /// open ground that is paved
     pub lots: Vec<Arc<Vec<P>>>,
     pub buildings: Vec<Arc<Building>>, land: Vec<Arc<Land>>,
@@ -182,7 +184,9 @@ pub struct Plan {
 /// is the same way in two files? Then one of them is enough
 fn who(r: &Road) -> (u64, u64, usize) { let k = |p: &P| (p[0].to_bits().rotate_left(17) ^ p[1].to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15); (k(&r.line[0]), k(&r.line[r.line.len() - 1]), r.line.len()) }
 impl Plan {
-    pub fn read(m: &Value) -> Plan { let all = [Arc::new(Part::of(m))]; Work::new(None, move |_| async move { Plan::join(&all, [f64::MIN; 2], [f64::MAX; 2]).await }).make(Ok(vec![])).finish() }
+    pub fn read(m: &Value) -> Plan { Self::of(vec![Arc::new(Part::of(m, &Bridges::default()))]) }
+    /// all of a map that is one piece
+    pub fn of(all: Vec<Arc<Part>>) -> Plan { Work::new(None, move |_| async move { Plan::join(&all, [f64::MIN; 2], [f64::MAX; 2]).await }).make(Ok(vec![])).finish() }
     /// What pieces of a map have between two corners, west and north first. Lines that go on past them are whole, and are only found within them.
     pub async fn join(parts: &[Arc<Part>], lo: P, hi: P) -> Plan {
         let over = |l: &[P]| { let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN]; for p in l { b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])] } b[0] <= hi[0] && b[1] <= hi[1] && b[2] >= lo[0] && b[3] >= lo[1] };
@@ -201,7 +205,20 @@ impl Plan {
         // the smaller first: a lawn in a quarter says more of itself than the quarter does
         land.sort_by(|a: &Arc<Land>, b| a.size.total_cmp(&b.size));
         let [roads, paths, walks] = ways;
-        let mut out = Plan { lots, buildings, land, ..Plan::default() };
+        let mut up: Vec<Arc<Deck>> = roads.iter().flat_map(|r: &Arc<Road>| r.decks.iter().cloned()).collect();
+        up.extend(parts.iter().flat_map(|p| p.loose.iter().cloned()));
+        up.retain(|d| d.rows.iter().any(|r| (0..2).all(|i| r.p[i] >= lo[i] && r.p[i] <= hi[i])));
+        breath().await;
+        // (a line is in every piece it goes through)
+        let (mut power, mut seen) = (Power::default(), HashSet::new());
+        let near = |p: &P| (0..2).all(|i| p[i] >= lo[i] - 600.0 && p[i] <= hi[i] + 600.0);
+        let once = |p: &P| [p[0].to_bits(), p[1].to_bits()];
+        for p in parts {
+            power.supports.extend(p.power.supports.iter().filter(|s| near(&s.at) && (parts.len() == 1 || seen.insert([once(&s.at), [0; 2]]))).cloned());
+            power.spans.extend(p.power.spans.iter().filter(|s| near(&s.ends[0].at) && (parts.len() == 1 || seen.insert([once(&s.ends[0].at), once(&s.ends[1].at)]))).cloned());
+        }
+        breath().await;
+        let mut out = Plan { lots, buildings, land, power, decks: Decks::new(up), ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }
