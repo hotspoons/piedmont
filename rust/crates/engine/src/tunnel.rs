@@ -11,7 +11,7 @@ type S = [f64; 3];
 pub const LEDGE: f64 = 0.7;
 const LEDGE_HIGH: f64 = 0.22;
 /// the roof over the road, and the least it is let down to where the earth is thin
-const ROOM: f64 = 5.2;
+pub const ROOM: f64 = 5.2;
 pub const ROOM_LEAST: f64 = 4.4;
 /// The earth climbs from the road to the hill within a few metres: this far either side of its end the ground is cut, and
 /// as far out of it the road is still the tunnel's own.
@@ -42,6 +42,11 @@ impl Mouth {
         let (u, v) = (d[0] * self.way[0] + d[1] * self.way[1], d[1] * self.way[0] - d[0] * self.way[1]);
         let h = p[1] - self.y - self.slope * u;
         [u - self.long[0], self.long[1] - u, v + self.half, self.half - v, h - 0.03, self.high - h]
+    }
+    /// The hole as whoever is inside sees it, foot to roof; none for whoever is outside.
+    pub fn from_inside(&self, e: S) -> Option<[S; 4]> {
+        let d = [e[0] - self.at[0], e[2] - self.at[1]];
+        (self.long[0] == 0.0 && d[0] * self.way[0] + d[1] * self.way[1] > 0.0).then(|| [(-1.0, -1.0), (1.0, -1.0), (1.0, ROOM), (-1.0, ROOM)].map(|(s, h)| [self.at[0] - self.way[1] * s * self.half, self.y + h, self.at[1] + self.way[0] * s * self.half]))
     }
     pub fn has(&self, p: S) -> bool { self.sides(p).iter().all(|s| *s > 0.0) }
     pub fn near(&self, p: P, by: f64) -> bool { (self.at[0] - p[0]).long(self.at[1] - p[1]) < CUT + self.half + by }
@@ -211,6 +216,10 @@ mod tests {
         let m = &p.decks.mouths;
         assert_eq!(m.len(), 4);
         let cut = |p: S| m.iter().any(|m| m.has(p));
+        // from inside both its ends are seen, and nobody has a roof over them before the hill
+        assert_eq!(m.iter().filter_map(|m| m.from_inside([150.0, 6.0, 0.0])).count(), 2);
+        assert_eq!(m.iter().filter_map(|m| m.from_inside([95.0, 6.0, 0.0])).count(), 1);
+        assert!(p.decks.roofed(150.0, 1.0, 6.5) && !p.decks.roofed(95.0, 1.0, 6.5) && !p.decks.roofed(150.0, 1.0, 14.5));
         assert!(cut([102.0, 9.0, 1.0]) && cut([98.0, 6.0, 1.0]) && cut([98.0, 13.0, 1.0]) && !cut([102.0, 14.0, 1.0]) && !cut([102.0, 9.0, 6.0]) && !cut([110.0, 9.0, 0.0]));
     }
     #[test]

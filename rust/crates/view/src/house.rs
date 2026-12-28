@@ -26,7 +26,7 @@ const NOWHERE: P = [-1e4, 0.0];
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Detail { Far, #[allow(dead_code)] Bare, Whole }
 #[derive(Default)]
-pub struct Build { pub v: Vec<House>, /** plain faces */ pub idx: Vec<u32>, /** the fronts of larger buildings */ pub fronts: Vec<u32> }
+pub struct Build { pub v: Vec<House>, /** plain faces, those of tunnels first */ pub idx: Vec<u32>, /** how many of them are of tunnels */ pub deep: u32, /** the fronts of larger buildings */ pub fronts: Vec<u32> }
 impl Build {
     /// a flat face, its corners in turn as seen from outside
     fn face(&mut self, p: &[S], tint: S, say: impl Fn(usize) -> Say) {

@@ -64,7 +64,8 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     }
     let [mid, .., most] = times.say();
     println!("{} triangles in {} draws at {}x{}: {mid:.1} ms a picture, {most:.1} at most", s.triangles, s.draws, size[0], size[1]);
-    if !card.is_empty() { println!("{:.2} ms of it on the card, by its own clock", card.say()[0]) }
+    if !card.is_empty() { println!("{:.2} ms of it on the card, by its own clock: {:.2?}", card.say()[0], s.parts()) }
+    println!("MB on the card: {:?}", s.holds().map(|(k, b)| (k, b / 1_000_000)));
     shot(&gpu, &canvas, out)?;
     println!("{}", out.display());
     Ok(())

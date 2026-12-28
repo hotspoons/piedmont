@@ -158,7 +158,13 @@ impl Page {
         if !up { self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false); return Ok(false) }
         let (at, way) = (self.game.world.here(), self.game.world.heading().0);
         let Some(site) = self.game.world.site.as_mut() else { self.on = true; return Ok(true) };
+        // Once the ground is here that will be seen first, no more of it is made until it is dressed: one thread does it all.
+        let need: Vec<_> = site.ahead(at[0], at[2], way, AROUND).collect();
+        let until = self.post.borrow().until;
+        if need.iter().all(|k| site.tiles.contains_key(k) && (!site.pieces() || site.laid(*k).is_some())) { self.post.borrow_mut().until = 0.0 }
         site.stream(at[0], at[2]);
+        self.post.borrow_mut().until = until;
+        self.dress.need = need;
         let at_ = |v: &mut Vec<(&'static str, f64)>, what| if v.iter().all(|o| o.0 != what) { v.push((what, (now() * 1000.0).round())) };
         at_(&mut self.opened, "at: ground");
         let usual = std::mem::replace(&mut self.dress.at_once, 4);
@@ -168,6 +174,7 @@ impl Page {
         at_(&mut self.opened, "at: dressed");
         self.warm += 1;
         self.on = self.warm > 3;
+        if self.on { self.dress.need.clear() }
         Ok(true)
     }
     /// how long a part of a picture took, if it never took longer
@@ -250,9 +257,9 @@ impl Page {
         serde_json::json!({
             "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "driven": self.driven, "came": w.site.as_ref().map_or(0, |s| s.changes), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
             "dressed": self.dress.done(), "far": self.dress.horizon(), "making": self.post.borrow().all, "opened": self.opened.iter().map(|(k, v)| (k.to_string(), (*v).into())).collect::<serde_json::Map<_, _>>(), "breaths": piedmont_engine::files::breaths(), "long": piedmont_engine::files::long(), "wasm": mb(core::arch::wasm32::memory_size(0) as u64 * 65_536), "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
-            "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(),
+            "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(), "cards": self.scene.parts().iter().map(|(k, v)| (k.to_string(), v.map(|v| (v * 100.0).round() / 100.0).to_vec().into())).collect::<serde_json::Map<_, _>>(),
             "reach": w.site.as_ref().map(|s| s.reach),
-            "mb": {"held": mb(held()), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table(&|r| r.seconds * 1000.0 / r.calls.max(1) as f64), "worst": worst,
+            "mb": {"held": mb(held()), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "for": self.scene.holds().iter().map(|(k, b)| (k.to_string(), mb(*b).into())).collect::<serde_json::Map<_, _>>(), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table(&|r| r.seconds * 1000.0 / r.calls.max(1) as f64), "worst": worst,
         }).to_string()
     }
     /// The last picture again on a canvas nobody sees, and its dots: red, green and blue from the top left. For tests: a

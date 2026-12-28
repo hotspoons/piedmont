@@ -237,6 +237,13 @@ impl Decks {
     pub fn under(&self, x: f64, z: f64, from: f64) -> Option<f64> { self.over(x, z, EDGE).filter(|d| d.0.under.is_none()).map(|d| d.1).filter(|y| *y <= from + STEP_UP).reduce(f64::max) }
     /// The road of the tunnel that whoever is at height `from` is in; `hill`: the ground there. In a tunnel is who is nearer to its road than to what is over it.
     pub fn below(&self, x: f64, z: f64, from: f64, hill: f64) -> Option<f64> { self.over(x, z, EDGE + 0.3).filter(|d| d.0.under.is_some() && d.1 <= from + STEP_UP && from < (d.1 + hill) / 2.0 + 0.6).map(|d| d.1).reduce(f64::max) }
+    /// is there a tunnel's roof over somebody at height `y`? (Not yet where the hill is cut open before it.)
+    pub fn roofed(&self, x: f64, z: f64, y: f64) -> bool {
+        self.over(x, z, EDGE + 0.3).any(|(d, h)| y > h - 1.0 && y < h + tunnel::ROOM && d.under.is_some_and(|[a, b]| {
+            let far = |r: &&Row| (r.p[0] - x).long(r.p[1] - z);
+            d.rows.iter().min_by(|a, b| far(a).total_cmp(&far(b))).is_some_and(|r| r.s > a + 1.0 && r.s < b - 1.0)
+        }))
+    }
     /// the cut nearest to a place on the deck that is about as high as `y` there, and half its width
     pub fn line(&self, x: f64, z: f64, y: f64) -> Option<(Row, f64)> {
         let d = self.over(x, z, 3.0).filter(|d| (d.1 - y).abs() < 4.0).min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))?.0;

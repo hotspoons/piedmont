@@ -98,8 +98,9 @@ impl<'a> Streets<'a> {
         // the corner between two streets is turned on a radius: out until both edges and the circle in it are behind
         let mut out = r.half;
         if first < TURN * 1.5 {
-            let free = |o: f64| { let (a, b) = (o - r.half, others(o)); let u = [(TURN - a).max(0.0), (TURN - b).max(0.0)]; TURN.max(a.min(b)) - u[0].long(u[1]) >= 0.0 };
-            while !free(out) { out += 0.2; if out > r.half + TURN + 0.2 || others(out) <= 0.0 { return Side { out: out.min(r.half + TURN), tall: 0.0, kerb: false } } }
+            let free = |o: f64, b: f64| { let a = o - r.half; let u = [(TURN - a).max(0.0), (TURN - b).max(0.0)]; TURN.max(a.min(b)) - u[0].long(u[1]) >= 0.0 };
+            let mut far = first;
+            while !free(out, far) { out += 0.2; far = others(out); if out > r.half + TURN + 0.2 || far <= 0.0 { return Side { out: out.min(r.half + TURN), tall: 0.0, kerb: false } } }
         }
         let q = at(out + 0.4);
         // it is lowered where a drive or a crossing goes over it
@@ -333,6 +334,8 @@ impl<'a> Streets<'a> {
         let mut runs: Vec<Vec<Flag>> = vec![];
         let mut open: Vec<Flag> = vec![];
         for k in 1..st.len() {
+            // (what of it is on other tiles is theirs)
+            if ![k - 1, k].iter().any(|i| (0..2).all(|c| st[*i].0[c] > self.lo[c] - 12.0 && st[*i].0[c] < self.hi[c] + 12.0)) { if !open.is_empty() { runs.push(std::mem::take(&mut open)) } continue }
             breath().await;
             let (a, b, d) = (ring(st[k - 1]), ring(st[k]), st[k].1);
             let len = b.s - a.s;

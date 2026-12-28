@@ -20,8 +20,11 @@ const FOAM: f32 = 2.0;
 
 pub async fn lie(t: &Tile, wet: &Wet) -> (Vec<Wave>, Vec<u32>) {
     let mut out = (vec![], vec![]);
-    for (i, s) in wet.streams.iter().enumerate() { if near(t, s) { stream(t, s, &wet.ponds, &mut out); breath().await } else if i % 64 == 63 { breath().await } }
-    for p in &wet.ponds { if meets(t, p.ring.iter().map(|q| [q[0], -q[1]])) { pond(t, p, &mut out); breath().await } }
+    // (a great lake's shore has thousands of points: only those that come here are looked at again)
+    let (mut here, mut seen): (Vec<&Pond>, usize) = (vec![], 0);
+    for p in &wet.ponds { if meets(t, p.ring.iter().map(|q| [q[0], -q[1]])) { here.push(p) } seen += p.ring.len(); if seen > 4000 { seen = 0; breath().await } }
+    for (i, s) in wet.streams.iter().enumerate() { if near(t, s) { stream(t, s, &here, &mut out).await; breath().await } else if i % 64 == 63 { breath().await } }
+    for p in here { pond(t, p, &mut out).await; breath().await }
     out
 }
 /// may a ring have something of itself on this tile?
@@ -37,15 +40,24 @@ fn near(t: &Tile, s: &Stream) -> bool {
     let (lo, hi) = ([0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MAX, f64::min) - 40.0), [0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MIN, f64::max) + 40.0));
     s.pts.windows(2).any(|w| w[0][0].min(w[1][0]) < hi[0] && w[0][0].max(w[1][0]) > lo[0] && (-w[0][1]).min(-w[1][1]) < hi[1] && (-w[0][1]).max(-w[1][1]) > lo[1])
 }
-fn stream(t: &Tile, s: &Stream, ponds: &[std::sync::Arc<Pond>], (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
+async fn stream(t: &Tile, s: &Stream, ponds: &[&Pond], (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
     let n = s.pts.len();
     let at = |i: usize| [s.pts[i][0], -s.pts[i][1]];
     let near = |i: usize| t.beside(at(i)[0], at(i)[1]);
+    // of a stream that leaves this tile, what is between two of its points is here if its middle is;
+    // where it runs into a lake or a wide river, that is what is seen
+    let open = |i: usize| s.banks.as_ref().is_none_or(|b| !b.piped(i) && !b.piped(i + 1));
+    let shore: usize = ponds.iter().map(|p| p.ring.len()).sum();
+    let (mut here, mut work) = (vec![false; n], 0);
+    for i in 0..n - 1 {
+        let (a, b) = (at(i), at(i + 1));
+        let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        work += 8;
+        if open(i) && t.ground(m[0], m[1]).is_some() { here[i] = !ponds.iter().any(|p| p.has(m[0], -m[1])); work += 64 + shore }
+        if work > 8000 { work = 0; breath().await }
+    }
     let mut ribbon = |from: usize, to: usize, up: f64, wide: f64, kind: f32| {
-        // of a stream that leaves this tile, what is between two of its points is here if its middle is;
-        // where it runs into a lake or a wide river, that is what is seen
-        let open = |i: usize| s.banks.as_ref().is_none_or(|b| !b.piped(i) && !b.piped(i + 1));
-        let mine = |i: usize| i >= from && i < to && open(i) && { let (a, b) = (at(i), at(i + 1)); let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]; t.ground(m[0], m[1]).is_some() && !ponds.iter().any(|p| p.has(m[0], -m[1])) };
+        let mine = |i: usize| i >= from && i < to && here[i];
         let mut last = None;
         for i in from..=to {
             if !mine(i) && !(i > from && mine(i - 1)) { last = None; continue }
@@ -67,6 +79,7 @@ fn stream(t: &Tile, s: &Stream, ponds: &[std::sync::Arc<Pond>], (v, idx): &mut (
         }
     };
     ribbon(0, n - 1, 0.0, 1.0, LINE);
+    breath().await;
     for &(a, b, falls) in &s.falls { ribbon(a, b, 0.06, if falls { 1.15 } else { 0.9 }, FOAM) }
 }
 /// How big the waves are on it, 0.12 to 1 of the open water's: by how far the wind blows over it, which is about its width.
@@ -75,7 +88,7 @@ fn waves(p: &Pond) -> f64 {
     let round: f64 = (0..n).map(|i| { let (a, b) = (p.ring[i], p.ring[(i + 1) % n]); (a[0] - b[0]).long(a[1] - b[1]) }).sum();
     (0.02 * (4.0 * p.area / round.max(1.0)).powf(0.68) / 10.5).clamp(0.12, 1.0)
 }
-fn pond(t: &Tile, p: &Pond, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
+async fn pond(t: &Tile, p: &Pond, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
     let ring: Vec<P> = p.ring.iter().map(|q| [q[0], -q[1]]).collect();
     let (size, wind) = (waves(p), WIND.to_radians());
     let own = [POND, (wind.cos() * size) as f32, (wind.sin() * size) as f32, SHEET];
@@ -84,15 +97,16 @@ fn pond(t: &Tile, p: &Pond, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
         let first = v.len() as u32;
         v.extend(q.map(|a| Wave { at: [a[0] as f32, p.at(a[0], -a[1]) as f32, a[1] as f32], own, uv: [0.5, 0.5] }));
         idx.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
-    });
+    }).await;
 }
 /// What two rings have in common, the second without a dent, in slices from north to south: north-west, north-east, south-west and south-east corner of each.
-fn slices(ring: &[P], tile: &[P], mut put: impl FnMut([P; 4])) {
+async fn slices(ring: &[P], tile: &[P], mut put: impl FnMut([P; 4]) + Send) {
     let edges = |r: &[P]| -> Vec<(P, P)> { (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()])).filter(|(a, b)| a[1] != b[1]).map(|(a, b)| if a[1] < b[1] { (a, b) } else { (b, a) }).collect() };
     let x = |e: &(P, P), z: f64| e.0[0] + (e.1[0] - e.0[0]) * (z - e.0[1]) / (e.1[1] - e.0[1]);
     let (lo, hi) = tile.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
     let (sides, mut water) = (edges(tile), edges(ring));
     water.retain(|e| e.1[1] > lo && e.0[1] < hi);
+    breath().await;
     water.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
     let mut cuts: Vec<f64> = tile.iter().map(|p| p[1]).chain(water.iter().flat_map(|e| [e.0[1], e.1[1]])).filter(|z| *z >= lo && *z <= hi).collect();
     // where a bank crosses the tile's edge
@@ -104,9 +118,11 @@ fn slices(ring: &[P], tile: &[P], mut put: impl FnMut([P; 4])) {
     } }
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|b, a| *b - *a < 1e-3);
+    breath().await;
     // the banks that the slice goes through: from one to the next few come and go
     let (mut through, mut next): (Vec<(P, P)>, usize) = (vec![], 0);
-    for c in cuts.windows(2) {
+    for (n, c) in cuts.windows(2).enumerate() {
+        if n % 64 == 63 { breath().await }
         let mid = (c[0] + c[1]) / 2.0;
         while next < water.len() && water[next].0[1] <= mid { through.push(water[next]); next += 1 }
         through.retain(|e| e.1[1] > mid);
@@ -125,7 +141,7 @@ fn slices(ring: &[P], tile: &[P], mut put: impl FnMut([P; 4])) {
 fn a_pond_is_cut_at_the_edge_of_its_tile() {
     // a pond like a U, half of it on the tile
     let ring = [[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [20.0, 30.0], [20.0, 10.0], [10.0, 10.0], [10.0, 30.0], [0.0, 30.0]];
-    let sum = |tile: &[P]| { let mut a = 0.0; slices(&ring, tile, |q| { a += (q[1][0] - q[0][0] + q[3][0] - q[2][0]) / 2.0 * (q[2][1] - q[0][1]) }); a };
+    let sum = |tile: &[P; 4]| { let tile = *tile; piedmont_engine::files::Work::new(None, move |_| async move { let mut a = 0.0; slices(&ring, &tile, |q| { a += (q[1][0] - q[0][0] + q[3][0] - q[2][0]) / 2.0 * (q[2][1] - q[0][1]) }).await; a }).make(Ok(vec![])).finish() };
     assert!((sum(&[[-50.0, -50.0], [50.0, -50.0], [50.0, 50.0], [-50.0, 50.0]]) - 700.0).abs() < 1e-6);
     let (west, east) = (sum(&[[-50.0, -50.0], [13.0, -50.0], [17.0, 50.0], [-50.0, 50.0]]), sum(&[[13.0, -50.0], [50.0, -50.0], [50.0, 50.0], [17.0, 50.0]]));
     assert!((west + east - 700.0).abs() < 0.1 && west > 300.0 && east > 300.0, "{west} {east}");

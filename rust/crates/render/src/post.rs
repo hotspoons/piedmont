@@ -38,9 +38,9 @@ impl Post {
         let spread: Vec<_> = (2..=6).map(|i| { let s = size.map(|v| (v >> i).max(1)); wide += u64::from(s[0]) * u64::from(s[1]) * 8; let v = make("bloom", s, HDR, seen, 1); let g = group(&self.one, &[&v]); (v, g) }).collect();
         Target { under, size, low, many: make("many", size, HDR, none, SAMPLES), deep, read: [group(&self.one, &[&one]), group(&self.one, &[&small[0]]), group(&self.one, &[&small[1]])], film: group(&self.two, &[&one, &small[0], &spread[0].0]), spread, wide, one, small }
     }
-    pub fn measure(&self, e: &mut wgpu::CommandEncoder, k: &Kit, t: &Target) {
+    pub fn measure(&self, e: &mut wgpu::CommandEncoder, k: &Kit, t: &Target, mut mark: Option<wgpu::RenderPassTimestampWrites>) {
         for (p, from, to) in [(&self.small, 0, 0), (&self.across, 1, 1), (&self.fit, 2, 0), (&self.across, 1, 1), (&self.down, 2, 0)] {
-            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("tone"), color_attachments: &[Some(whole(&t.small[to]))], ..Default::default() });
+            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("tone"), timestamp_writes: mark.take(), color_attachments: &[Some(whole(&t.small[to]))], ..Default::default() });
             r.set_bind_group(0, &k.common, &[]);
             r.set_bind_group(1, &t.read[from], &[]);
             r.set_pipeline(p);

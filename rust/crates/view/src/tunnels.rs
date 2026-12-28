@@ -69,6 +69,11 @@ pub fn glass(t: &Tile, plan: &Plan) -> Vec<Thing> {
 pub fn lamps(t: &Tile, plan: &Plan) -> Vec<Lamp> {
     hung(t, plan).into_iter().enumerate().map(|(i, (at, _))| { let p = at[i % 2]; Lamp { at: [p[0] as f32, p[1] as f32 - 0.1, p[2] as f32], range: 17.0, dir: [0.0, -1.0, 0.0], inner: 0.5, colour: GLOW, outer: -0.1, glass: [0.0; 3], wide: 0.0 } }).collect()
 }
+/// For whoever is in a tunnel: the holes that anything outside can be seen through. None: there is no roof over the eye.
+pub fn holes(w: &World) -> Option<Vec<[[f32; 3]; 4]>> {
+    let (s, e) = (w.site.as_ref()?, w.camera.eye);
+    s.decks.roofed(e[0], e[2], e[1]).then(|| s.decks.mouths.iter().filter(|m| m.near([e[0], e[2]], 800.0)).filter_map(|m| m.from_inside(e)).map(|q| q.map(|p| p.map(|v| v as f32))).collect())
+}
 /// the stretches of road near the eye that no sea lies on, the nearest first
 pub fn dry(w: &World) -> Vec<[f32; 5]> {
     let Some(s) = &w.site else { return vec![] };

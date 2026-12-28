@@ -50,12 +50,14 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let grey = if up < 150.0 || k.grey < 0.02 { k.grey } else { k.grey * (overcast(&k.air, &k.cells, at[0], at[1], up) / overcast(&k.air, &k.cells, at[0], at[1], 0.0).max(1e-3)).min(1.0) };
     sun.weather = light::Weather { grey, tint: k.look.tint, fog: k.look.fog };
     let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
-    let weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
+    let mut weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
+    let holes = tunnels::holes(w);
+    if holes.is_some() { weather.count = 0 }
     let clouds = sun.over.clouds(k, at, base, &sun.lit);
     let (mut all, mut lamps, signals) = (things(w), lights(w), props::signals(w));
     all.extend(signals.0);
     lamps.extend(signals.1);
-    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, lamps: &lamps, rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), dry: &tunnels::dry(w), ground: &|x, z| w.ground(x, z) }, to, size)
+    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, lamps: &lamps, rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size)
 }
 
 /// the last things somebody was told, each for a few seconds

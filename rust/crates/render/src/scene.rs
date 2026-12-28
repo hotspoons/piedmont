@@ -3,7 +3,7 @@ use crate::{clouds::Clouding, data::*, grove::Grove, lights::Lights, kit::{entry
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone)]
-struct Up { lamps: Arc<Vec<Lamp>>, props: Arc<Vec<Thing>>, /** wires, and how many pieces of them */ wires: Option<(wgpu::Buffer, u32)>, weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))> }
+struct Up { lamps: Arc<Vec<Lamp>>, props: Arc<Vec<Thing>>, /** wires, and how many pieces of them */ wires: Option<(wgpu::Buffer, u32)>, weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, grid: u64, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, deep: u32, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))> }
 /// a tile of the far ground
 #[derive(Clone)]
 struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wgpu::BindGroup }
@@ -19,7 +19,7 @@ pub struct Scene {
 /// stretches of road that are lower than the sea and dry, at most (shaders/water.wgsl)
 pub const DRY: usize = 24;
 /// what is in a picture and is another in every one
-pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub things: &'a [Thing], /** the lights of what drives, the most wanted first */ pub lamps: &'a [Lamp], pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** where there is none, though the ground is lower: roads into a tunnel, `DRY` at most, each from where to where, and how far beside it */ pub dry: &'a [[f32; 5]], /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
+pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub things: &'a [Thing], /** the lights of what drives, the most wanted first */ pub lamps: &'a [Lamp], pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** where there is none, though the ground is lower: roads into a tunnel, `DRY` at most, each from where to where, and how far beside it */ pub dry: &'a [[f32; 5]], /** under a roof: all that is seen of the open is seen through these */ pub holes: Option<&'a [[[f32; 3]; 4]]>, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
 /// a buffer that is made anew when it is too small
 #[derive(Default, Clone)]
 pub(crate) struct Room(pub(crate) Option<wgpu::Buffer>);
@@ -106,6 +106,8 @@ impl Scene {
             to
         };
         let v = wgpu::BufferUsages::VERTEX;
+        // (the ground of most pieces is the same grid, and that is as much as its corners: one is enough for all)
+        let same = self.pieces.values().find(|u| u.grid == p.grid && u.count as usize == p.idx.len()).map(|u| u.idx.clone());
         // a ball round all that is in it, to tell whether any of it is in the picture
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for p in p.ground.iter().map(|c| c.at).chain(p.houses.iter().map(|c| c.at)).chain(p.water.iter().map(|c| c.at)).chain(p.wires.iter().flatten().copied()).chain(p.trees.iter().map(|t| [t.at[0], t.at[1] + t.tall, t.at[2]])) { for i in 0..3 { lo[i] = lo[i].min(p[i]); hi[i] = hi[i].max(p[i]) } }
@@ -113,9 +115,9 @@ impl Scene {
         let size = |b: &[u8]| b.len() as u64;
         self.pieces.insert(key, Up {
             lamps: Arc::new(p.lamps.clone()), props: Arc::new(p.props.clone()),
-            photo_weight, weight: photo_weight + p.cover.as_deref().map_or(4, weight) + size(bytes(&p.ground)) + size(bytes(&p.idx)) + size(bytes(&p.ways)) + size(bytes(&p.way_idx)) + size(bytes(&p.water)) + size(bytes(&p.water_idx)) + size(bytes(&p.houses)) + size(bytes(&p.house_idx)) + size(bytes(&p.trees)),
+            photo_weight, weight: photo_weight + p.cover.as_deref().map_or(4, weight) + size(bytes(&p.ground)) + if same.is_some() { 0 } else { size(bytes(&p.idx)) } + size(bytes(&p.ways)) + size(bytes(&p.way_idx)) + size(bytes(&p.water)) + size(bytes(&p.water_idx)) + size(bytes(&p.houses)) + size(bytes(&p.house_idx)) + size(bytes(&p.trees)),
             wires: (!p.wires.is_empty()).then(|| (buffer(bytes(&p.wires), v), p.wires.len() as u32)),
-            round, ground: buffer(bytes(&p.ground), v), idx: buffer(bytes(&p.idx), wgpu::BufferUsages::INDEX), count: p.idx.len() as u32, photo, own,
+            deep: p.deep, round, ground: buffer(bytes(&p.ground), v), idx: same.unwrap_or_else(|| buffer(bytes(&p.idx), wgpu::BufferUsages::INDEX)), grid: p.grid, count: p.idx.len() as u32, photo, own,
             ways: (!p.ways.is_empty()).then(|| (buffer(bytes(&p.ways), v), buffer(bytes(&p.way_idx), wgpu::BufferUsages::INDEX), p.way_idx.len() as u32)),
             water: (!p.water_idx.is_empty()).then(|| (buffer(bytes(&p.water), v), buffer(bytes(&p.water_idx), wgpu::BufferUsages::INDEX), p.water_idx.len() as u32)),
             houses: (!p.houses.is_empty()).then(|| (buffer(bytes(&p.houses), v), buffer(bytes(&p.house_idx), wgpu::BufferUsages::INDEX), p.plain, p.house_idx.len() as u32)),
@@ -137,6 +139,12 @@ impl Scene {
     pub fn show_far(&mut self, s: Vec<((u32, u32, u32), [bool; 4])>) { self.lands.shown = s }
     /// what the card itself took for pictures drawn a moment ago, in milliseconds; none: it does not tell
     pub fn took(&mut self) -> Option<Vec<f64>> { self.timer.as_mut().map(Timer::take) }
+    /// ms on the card of the last pictures by what was drawn: in the middle, and at 99 %
+    pub fn parts(&self) -> Vec<(&'static str, [f32; 2])> { self.timer.as_ref().map_or(vec![], Timer::parts) }
+    /// bytes on the card by what they are for
+    pub fn holds(&self) -> [(&'static str, u64); 9] {
+        [("pieces", self.weights()[0]), ("far", self.lands.all.values().map(|l| l.weight).sum()), ("picture", self.target.as_ref().map_or(0, Target::weight)), ("shade", crate::shade::WEIGHT), ("stuff", self.fixed - crate::shade::WEIGHT), ("plants", self.grove.as_ref().map_or(0, Grove::weight)), ("meadow", self.meadow.weight()), ("clouds", self.clouds.weight()), ("things", self.things.weight() + self.lights.weight() + self.blocks.size() + self.rects.size())]
+    }
     pub fn draw(&mut self, g: &Gpu, s: &Shot, view: &wgpu::TextureView, size: [u32; 2]) {
         let d = &g.device;
         // (what water needs is made when there is first some to be seen)
@@ -151,17 +159,21 @@ impl Scene {
         }
         let due = self.shade.aim(&g.queue, &s.eye, s.sky.light.lamp);
         if self.clouds.size(g, size) { let c = &self.clouds; self.kit.clouds(d, [&c.shaded, &c.picture(), c.far(), &c.around]) }
-        let (mut first, last) = self.timer.as_mut().and_then(Timer::writes).unzip();
+        let marks = self.timer.as_mut().and_then(Timer::begin);
+        let mark = |a: Option<u32>, b: Option<u32>| marks.as_ref().map(|query_set| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: a, end_of_pass_write_index: b });
+        let (mut first, mut shaded) = (1, false);
         let mut sight = [0.0; 16];
         // (a picture on its own is the sixteenth of a row of them, and is told what the shade came to)
         for i in 0..if s.still && s.clouds.is_some() { 17 } else { 1 } {
             let seen = self.clouds.tick(g, s.clouds, &s.eye, s.seconds);
             sight = self.kit.tell(&g.queue, &s.eye, s.sky, self.shade.now, seen, &s.weather, size, s.seconds);
-            if i < 16 { self.clouds.draw(g, &self.kit, &s.eye, sight, first.take_if(|_| s.clouds.is_some() && self.clouds.on())) }
+            if i < 16 { let begins = first == 1 && s.clouds.is_some() && self.clouds.on(); if begins { first = 0 } self.clouds.draw(g, &self.kit, &s.eye, sight, if begins { mark(Some(0), None) } else { None }) }
         }
+        // (under a hill all of it would be drawn, and none seen)
+        let open = s.holes.map_or(sight, |h| through(&sight, h));
         let (at_blocks, at_rects) = (self.blocks.fill(g, s.blocks), self.rects.fill(g, s.rects));
-        if let Some(w) = &mut self.grove { let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &sight, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..])) }
-        let fields = self.meadow.aim(g, &s.eye, size[1], &sight, self.stamp, s.ground);
+        if let Some(w) = &mut self.grove { let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..])) }
+        let fields = self.meadow.aim(g, &s.eye, size[1], &open, self.stamp, s.ground);
         let props: Vec<&[Thing]> = self.pieces.values().filter(|t| !t.props.is_empty() && near(&s.eye, t.round) < crate::things::PROPS).map(|t| &t.props[..]).collect();
         self.things.aim(g, s.eye.eye, &sight, s.things, &props);
         self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]), s.lamps);
@@ -181,7 +193,7 @@ impl Scene {
             for (b, i, _, n) in on.iter().filter_map(|t| t.houses.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1) }
         }
         for c in due {
-            let mut r = self.shade.begin(&mut e, c, first.take());
+            let mut r = self.shade.begin(&mut e, c, if std::mem::replace(&mut shaded, true) { None } else { mark(Some(1), None) });
             // (a car's own shadow from a quarter of a mile is nothing)
             if !s.blocks.is_empty() && c < 3 {
                 r.set_pipeline(&self.shade.block);
@@ -197,7 +209,9 @@ impl Scene {
             for (b, i, _, n) in self.pieces.values().filter(|t| self.shade.holds(c, t.round)).filter_map(|t| t.houses.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); self.draws += 1 }
             if let Some(w) = &self.grove { self.draws += w.cast(&mut r, c, self.pieces.values().filter(|t| t.trees.is_some() && self.shade.holds(c, t.round)).map(|t| &t.trees.as_ref().unwrap().1)) }
         }
-        let seen: Vec<&Up> = self.pieces.values().filter(|t| in_view(&sight, t.round)).collect();
+        // (the nearest first: what they hide is not painted)
+        let mut seen: Vec<&Up> = self.pieces.values().filter(|t| in_view(&sight, t.round)).collect();
+        seen.sort_by(|a, b| near(&s.eye, a.round).total_cmp(&near(&s.eye, b.round)));
         // where there is water, all else is drawn first, brought together and kept: the water mirrors it
         let under = to.under.as_ref().filter(|_| wet);
         let store = if under.is_some() { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
@@ -213,7 +227,7 @@ impl Scene {
         let mut sum = (0, 0);
         {
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene"), timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                label: Some("scene"), timestamp_writes: mark(Some(2), Some(3)), occlusion_query_set: None, multiview_mask: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(under.map_or(&to.one, |u| &u.0)), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store } })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store }), stencil_ops: None }),
             });
@@ -228,8 +242,9 @@ impl Scene {
             let [t, n] = self.things.draw(&mut r); self.triangles += t; self.draws += n;
             for front in [false, true] {
                 r.set_pipeline(if front { &self.front } else { &self.house });
-                for (b, i, plain, n) in seen.iter().filter_map(|t| t.houses.as_ref()) {
-                    let part = if front { *plain..*n } else { 0..*plain };
+                for (t, (b, i, plain, n)) in seen.iter().filter_map(|t| t.houses.as_ref().map(|h| (t, h))) {
+                    let open = in_view(&open, t.round);
+                    let part = match (front, open) { (true, true) => *plain..*n, (true, false) => 0..0, (false, true) => 0..*plain, (false, false) => 0..t.deep };
                     if part.is_empty() { continue }
                     r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(part.clone(), 0, 0..1);
                     self.triangles += part.len() as u32 / 3; self.draws += 1;
@@ -238,7 +253,7 @@ impl Scene {
             r.set_pipeline(&self.road);
             for (b, i, n) in seen.iter().filter_map(|t| t.ways.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); self.triangles += n / 3; self.draws += 1 }
             r.set_pipeline(&self.ground);
-            for t in &seen {
+            for t in seen.iter().filter(|t| in_view(&open, t.round)) {
                 r.set_bind_group(1, &t.own, &[]);
                 r.set_vertex_buffer(0, t.ground.slice(..));
                 r.set_index_buffer(t.idx.slice(..), wgpu::IndexFormat::Uint32);
@@ -248,7 +263,7 @@ impl Scene {
             }
             if let Some((idx, n)) = &self.lands.idx {
                 r.set_index_buffer(idx.slice(..), wgpu::IndexFormat::Uint16);
-                for (l, q) in self.lands.shown.iter().filter_map(|(k, q)| Some((self.lands.all.get(k)?, q))).filter(|l| in_view(&sight, l.0.round)) {
+                for (l, q) in self.lands.shown.iter().filter_map(|(k, q)| Some((self.lands.all.get(k)?, q))).filter(|l| in_view(&open, l.0.round)) {
                     r.set_bind_group(1, &l.own, &[]);
                     r.set_vertex_buffer(0, l.ground.slice(..));
                     // (quarters that follow each other are one draw)
@@ -256,7 +271,7 @@ impl Scene {
                     while i < 4 { let from = i; while i < 4 && q[i] { i += 1 } if i > from { r.draw_indexed(from as u32 * n..i as u32 * n, 0, 0..1); self.triangles += (i - from) as u32 * n / 3; self.draws += 1 } else { i += 1 } }
                 }
             }
-            if let Some(w) = &self.grove { let [t, n] = w.draw(&mut r, seen.iter().filter_map(|t| t.trees.as_ref()).map(|t| &t.1)); self.triangles += t; self.draws += n }
+            if let Some(w) = &self.grove { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).filter_map(|t| t.trees.as_ref()).map(|t| &t.1)); self.triangles += t; self.draws += n }
             let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n;
             self.things.under(&mut r);
             // last, so that only what is left open is painted
@@ -282,10 +297,10 @@ impl Scene {
             falling(&mut r, &mut sum);
         }
         self.triangles += sum.0; self.draws += sum.1;
-        self.post.measure(&mut e, &self.kit, to);
+        self.post.measure(&mut e, &self.kit, to, mark(Some(4), None));
         self.post.bloom(&mut e, &self.kit, to);
         {
-            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("film"), timestamp_writes: last, color_attachments: &[Some(whole(view))], ..Default::default() });
+            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("film"), timestamp_writes: mark(None, Some(5)), color_attachments: &[Some(whole(view))], ..Default::default() });
             self.post.develop(&mut r, &self.kit, to);
             if !s.rects.is_empty() {
                 r.set_pipeline(&self.flat);
@@ -294,7 +309,7 @@ impl Scene {
                 self.draws += 1;
             }
         }
-        if let Some(t) = &self.timer { t.close(&mut e) }
+        if let Some(t) = &mut self.timer { t.close(&mut e, first) }
         g.queue.submit([e.finish()]);
         if let Some(t) = &mut self.timer { t.send() }
         // (a page does this by itself)
@@ -304,6 +319,24 @@ impl Scene {
 fn weight(l: &[Level]) -> u64 { l.iter().map(|l| l.rgba.len() as u64).sum() }
 /// how far the nearest of a ball is
 fn near(e: &Eye, (at, r): ([f32; 3], f32)) -> f32 { (0..3).map(|i| (at[i] - e.eye[i] as f32).powi(2)).sum::<f32>().sqrt() - r }
+/// The part of the picture that holes take up: nothing outside of it is seen through them. All of it where one is too near to tell.
+fn through(m: &[f32; 16], holes: &[[[f32; 3]; 4]]) -> [f32; 16] {
+    let row = |i: usize, p: &[f32; 3]| m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i];
+    let (mut lo, mut hi) = ([1f32; 2], [-1f32; 2]);
+    for q in holes {
+        let w = q.map(|p| row(3, &p));
+        if w.iter().all(|w| *w < 0.3) { continue }
+        if w.iter().any(|w| *w < 0.3) { return *m }
+        let at = [0, 1].map(|i| { let v: [f32; 4] = std::array::from_fn(|k| row(i, &q[k]) / w[k]); (v.into_iter().fold(f32::MAX, f32::min).max(-1.0), v.into_iter().fold(f32::MIN, f32::max).min(1.0)) });
+        if at.iter().any(|(a, b)| a >= b) { continue }
+        for i in 0..2 { lo[i] = lo[i].min(at[i].0 - 0.01); hi[i] = hi[i].max(at[i].1 + 0.01) }
+    }
+    // (none is in the picture: a dot far to its side)
+    if lo[0] >= hi[0] { (lo, hi) = ([1000.0; 2], [1000.001; 2]) }
+    let mut out = *m;
+    for i in 0..2 { let (mid, half) = ((lo[i] + hi[i]) / 2.0, (hi[i] - lo[i]) / 2.0); for c in 0..4 { out[c * 4 + i] = (m[c * 4 + i] - mid * m[c * 4 + 3]) / half } }
+    out
+}
 /// Is any of a ball in the picture? By its four sides and the near one, taken out of the matrix; there is no far one.
 pub(crate) fn in_view(m: &[f32; 16], (at, r): ([f32; 3], f32)) -> bool {
     let row = |i: usize| [m[i], m[4 + i], m[8 + i], m[12 + i]];
@@ -341,6 +374,16 @@ mod tests {
         assert!(!in_view(&m, ([-50.0, 0.0, 0.0], 1.0)) && !in_view(&m, ([5.0, 0.0, 500.0], 1.0)));
         // and one that is stood in is
         assert!(in_view(&m, ([-50.0, 0.0, 0.0], 60.0)));
+    }
+    #[test]
+    fn from_a_tunnel_only_what_is_behind_its_end_is_drawn() {
+        let m = clip(&Eye { eye: [0.0; 3], at: [1.0, 0.0, 0.0], up: [0.0, 1.0, 0.0], fov: 55.0 }, [1280, 720]).0;
+        let end = |x: f32| [[x, -2.0, -4.0], [x, -2.0, 4.0], [x, 4.0, 4.0], [x, 4.0, -4.0]];
+        let sees = |h: &[[[f32; 3]; 4]], at: [f32; 3]| in_view(&through(&m, h), (at, 1.0));
+        assert!(sees(&[end(100.0)], [500.0, 0.0, 0.0]) && !sees(&[end(100.0)], [500.0, 0.0, 100.0]) && !sees(&[end(100.0)], [100.0, 20.0, 0.0]));
+        assert!(!sees(&[], [500.0, 0.0, 0.0]) && !sees(&[end(-50.0)], [500.0, 0.0, 0.0]));
+        // one is in the end itself
+        assert!(sees(&[[[-1.0, -2.0, -4.0], [3.0, -2.0, 4.0], [3.0, 4.0, 4.0], [-1.0, 4.0, -4.0]]], [500.0, 0.0, 100.0]));
     }
     #[test]
     fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>(), core::mem::size_of::<Point>()), (28, 64, 80, 32, 56, 36, 24)) }

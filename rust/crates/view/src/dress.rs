@@ -12,10 +12,10 @@ const AHEAD: usize = 12;
 /// a piece that was made, and of which tile; or something that grows here
 pub enum Made { Piece { key: Key, fine: bool, piece: Box<Piece> }, Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, Result<(Vec<Corner>, Option<String>), String>), Far(Id, Vec<Corner>, Photo), Bark(usize, Vec<u8>), Noise(Box<Noise>) }
 /// `files` answers under the map's `web` directory, as the engine's do
-pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, far: Fars }
+pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, /** made before all others, near or not */ pub need: Vec<Key>, far: Fars }
 impl Dress {
     /// `day`: of the year, for what is on the trees; `at_once`: how many pieces go to the card in one picture
-    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, growing: 0, cut: false, sky: false, at_once, up: 0.0, far: Fars::default() } }
+    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, growing: 0, cut: false, sky: false, at_once, up: 0.0, need: vec![], far: Fars::default() } }
     /// Brings what is on the card in line with the tiles there are; `all`: waits until it is, where one can wait.
     pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: Option<&mut Site>, all: bool) {
         let Some(site) = site else { return };
@@ -30,10 +30,12 @@ impl Dress {
             for (row, species, kinds, bark) in w.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("plant"); Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, lat).await)) })) }
             self.grove = Some(w);
         }
-        // (last of what is made once: the ground matters more than the sky)
-        if !self.cut { self.cut = true; self.growing += 1; self.files.want(Work::new(None, |_| async { doing("clouds"); Made::Noise(Box::new(crate::clouds::noise().await)) })) }
+        // (when what is seen first is there: the ground matters more than the sky)
+        if !self.cut && (all || self.need.is_empty() && !self.have.is_empty()) { self.cut = true; self.growing += 1; self.files.want(Work::new(None, |_| async { doing("clouds"); Made::Noise(Box::new(crate::clouds::noise().await)) }).first()) }
         // (not all at once: by the time the last one is made, something else may be nearer)
-        for t in site.nearest() {
+        let mut next = site.nearest();
+        next.sort_by_key(|t| !self.need.contains(&t.key));
+        for t in next {
             if !all && self.asked.len() >= AHEAD { break }
             if self.have.get(&t.key) == Some(&t.fine) || self.asked.contains(&(t.key, t.fine)) { continue }
             let (town, laid, wet) = (self.town.clone(), site.laid(t.key), site.wet.clone());
@@ -68,7 +70,7 @@ impl Dress {
     }
     fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let up = self.up; self.far.sync(scene, site, &mut *self.files, self.have.keys().copied(), self.asked.len() + self.growing, up, all) }
     /// is what grows here ready, and every piece one stands on or sees before one within `r` as it is to be seen? (The clouds may come later.)
-    pub fn ready(&self, site: &Site, x: f64, z: f64, way: [f64; 2], r: f64) -> bool { self.growing <= usize::from(!self.sky) && self.cut && site.ahead(x, z, way, r).all(|k| self.have.contains_key(&k) && self.have.get(&k) == site.tiles.get(&k).map(|t| &t.fine)) }
+    pub fn ready(&self, site: &Site, x: f64, z: f64, way: [f64; 2], r: f64) -> bool { self.growing <= usize::from(self.cut && !self.sky) && site.ahead(x, z, way, r).all(|k| self.have.contains_key(&k) && self.have.get(&k) == site.tiles.get(&k).map(|t| &t.fine)) }
     /// pieces that are on the card
     pub fn done(&self) -> usize { self.have.len() }
     /// tiles of the far ground that are on the card, and that are asked for
@@ -101,7 +103,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     doing("streams");
     let mut props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
     doing("houses");
-    let (Build { v: houses, idx: mut house_idx, fronts }, wires, lamps) = stands(t, town).await;
+    let (Build { v: houses, idx: mut house_idx, deep, fronts }, wires, lamps) = stands(t, town).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
@@ -126,7 +128,9 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     doing("photograph");
     let photo = match photo { Some((b, form)) => Some(photograph(b, form).await), None => None };
     breath().await;
-    Piece { lamps, props, ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires }
+    let mut grid = 0xcbf2_9ce4_8422_2325u64;
+    for i in idx.chunks(65_536) { for w in i.chunks(2) { grid = (grid ^ (u64::from(w[0]) | u64::from(*w.last().unwrap()) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29) } breath().await }
+    Piece { lamps, props, ground, idx, grid, houses, house_idx, deep, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires }
 }
 /// a photograph out of its file: as `form` where it is packed for a card, and any other in dots
 pub(crate) async fn photograph(b: Result<Vec<u8>, String>, form: Form) -> Photo {
@@ -190,6 +194,9 @@ pub(crate) fn levels(first: RgbaImage) -> Vec<Level> {
 /// what stands on it: every building whose middle is on this tile, whole where the tile is fine
 async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedmont_render::Lamp, Post)>) {
     let mut out = Build::default();
+    // (a tunnel's walls come first: from inside nothing else here is seen)
+    decks(t, town, true, &mut out).await;
+    out.deep = out.idx.len() as u32;
     let ground = |x: f64, y: f64| t.beside(x, -y);
     for (i, b) in town.plan.buildings.iter().enumerate() {
         if t.ground(b.mid[0], b.mid[1]).is_none() { continue }
@@ -197,17 +204,20 @@ async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedm
         let (street, garage) = if t.fine { let h = town.house(i); (h.street, h.garage.map(|g| Garage { z: floor(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>(), &g, &ground), ..g })) } else { (None, None) };
         out.building(b, &ground, street, garage, if t.fine { Detail::Whole } else { Detail::Far });
     }
-    // a bridge belongs a piece at a time to the ground it is over
-    for d in &town.plan.decks.all {
+    decks(t, town, false, &mut out).await;
+    let wires = crate::pylon::lines(t, &town.plan.power, &mut out).await;
+    doing("lamps");
+    let lamps = crate::lamps::all(t, &town.plan, &mut out).await;
+    (out, wires, lamps)
+}
+/// The bridges here, or the tunnels: each belongs a piece at a time to the ground it is over, or under.
+async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build) {
+    for d in town.plan.decks.all.iter().filter(|d| d.under.is_some() == deep) {
         let mine: Vec<bool> = d.rows.windows(2).map(|w| t.ground((w[0].p[0] + w[1].p[0]) / 2.0, (w[0].p[1] + w[1].p[1]) / 2.0).is_some()).collect();
         if !mine.contains(&true) { continue }
         for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) { if !f.paved && f.seen { out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint) } }
         breath().await;
     }
-    let wires = crate::pylon::lines(t, &town.plan.power, &mut out).await;
-    doing("lamps");
-    let lamps = crate::lamps::all(t, &town.plan, &mut out).await;
-    (out, wires, lamps)
 }
 #[cfg(test)]
 mod timing {
@@ -223,6 +233,7 @@ mod timing {
         let town = (!s.pieces()).then(|| Arc::new(Town::new(s.plan.clone())));
         let grove = Arc::new(Grove::of(s.place));
         let (mut most, mut sums) = (0f64, [(0, 0.0, 0.0); 2]);
+        let mut card = BTreeMap::new();
         for t in s.nearest() {
             let (t, town, laid, grove, wet) = (t.clone(), town.clone(), s.laid(t.key), grove.clone(), s.wet.clone());
             let photo = std::fs::read(format!("{map}/web/{}", t.photo.clone().unwrap_or_default())).map_err(|e| e.to_string());
@@ -236,6 +247,8 @@ mod timing {
             let mut w = Work::new(None, move |b| async move { piece(&t, &town, &wet, &grove, Some((b, Form::Etc))).await }).make(photo);
             let (all, worst, n) = run(&mut || { p = w.more(); p.is_some() });
             let p = p.unwrap();
+            let size = |l: &[Level]| l.iter().map(|l| l.rgba.len()).sum::<usize>();
+            for (k, n) in [("ground", p.ground.len() * 28 + p.idx.len() * 4), ("ways", p.ways.len() * 56 + p.way_idx.len() * 4), ("houses", p.houses.len() * 64 + p.house_idx.len() * 4), ("trees", p.trees.len() * 24), ("water", p.water.len() * 36), ("photo", p.photo.as_ref().map_or(0, |p| size(&p.levels))), ("cover", p.cover.as_deref().map_or(0, size))] { *card.entry(k).or_insert(0) += n }
             let sum = &mut sums[usize::from(fine)]; *sum = (sum.0 + 1, sum.1 + first.0, sum.2 + all);
             if fine || worst.0 > 4.0 || first.1.0 > 4.0 { println!("{key:?} {} plan {:.1} ms, the longest {:.1}; {all:.1} ms in {n} breaths, the longest {:.1} (the {}th); {} corners of streets, {} of houses, {} trees", if fine { "fine" } else { "coarse" }, first.0, first.1.0, worst.0, worst.1, p.ways.len(), p.houses.len(), p.trees.len()) }
             most = most.max(worst.0).max(first.1.0);
@@ -257,6 +270,7 @@ mod timing {
         }
         println!("coarse, then fine: how many, their plans and the rest, ms: {sums:.0?}");
         println!("the longest breath: {most:.1} ms");
+        println!("kB on the card: {:?}", card.iter().map(|(k, n)| (k, n / 1000)).collect::<Vec<_>>());
     }
     /// A drive along a real street with all that stands beside it, as a page drives: nothing is waited for.
     #[test]
