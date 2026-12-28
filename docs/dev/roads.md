@@ -155,7 +155,8 @@ A parapet's solid stands upright on the road's side. One that leans is a ramp: c
 `bridges-drive.test.ts` drives a car into every kind of rail, and down an open lane.
 
 **Distance.** Each bridge has two meshes. The fine one (posts, joints, bearings) is seen up to 240 m. The other is
-seen as far as the bridge is big. `piedmont.site.bridges.list()` and `.stats()` say what is built.
+seen as far as the bridge is big. One a quarter further off than that gives back its triangles and its
+solid, and is built again, one a frame, when it is in sight again. `piedmont.site.bridges.list()` and `.stats()` say what is built.
 
 **By hand.** An area with `bridge`, `bridge_rail`, `bridge_pier`, `bridge_colour` or `bridge_span_m` sets all the bridges
 whose middle is in it. An item of the kind `bridge_type` in `structures.json` sets one. `sayOf` puts the two together.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildBridge, cutsOf } from '../src/world/bridges/bridgemesh'
 import { HEADROOM, pierPoint, planBridge, type Deck, type Row, type Site } from '../src/world/bridges/bridgeplan'
-import { liftAt, sayOf } from '../src/world/bridges/bridges'
+import { createBridges, liftAt, sayOf, type BridgeRecord } from '../src/world/bridges/bridges'
 import { depthsOf, designBridge, type BridgeFacts, type BridgeSay } from '../src/world/bridges/bridgetype'
 import type { Shape } from '../src/world/bridges/shape'
 
@@ -136,5 +136,30 @@ describe('the editor and the engine', () => {
     expect(words('bridge_rail')).toEqual([...t.BRIDGE_RAILS])
     expect(words('bridge_pier')).toEqual([...t.BRIDGE_PIERS])
     expect(words('bridge_colour')).toEqual([...t.BRIDGE_COLOURS])
+  })
+})
+
+describe('the bridges of a world', () => {
+  const trail: BridgeRecord = { id: 'w1', on: 'path', s: [0, 60], width: 3, length: 60, high: 5, at: [30, 0], line: [[0, 0, 5], [30, 0, 5], [60, 0, 5]] }
+  const world = () => { const b = createBridges({ road: () => null, earth: () => 0, levels: () => [], lies: () => null, outranks: () => false, bank: () => null, areas: () => [], items: () => [] }, [trail]); b.follow(0, 0); b.buildLoose(trail); return b }
+  it('gives back the triangles of one far out of sight, and builds it again on the way back', () => {
+    const b = world(), was = b.stats()
+    expect(was).toMatchObject({ built: 1, near: 1, asleep: 0 })
+    b.follow(9000, 0)
+    expect(b.stats()).toMatchObject({ built: 1, seen: 0, asleep: 1, tris: 0 })
+    b.follow(40, 0)
+    b.follow(40, 0)
+    expect(b.stats()).toEqual(was)
+    expect(b.solidsNear(30, 0, 50)).toHaveLength(1)
+  })
+  it('has it solid at once for whoever is put down beside it', () => {
+    const b = world()
+    b.follow(9000, 0)
+    expect(b.solidsNear(30, 0, 50)).toHaveLength(1)
+  })
+  it('is changed by a word about this one bridge', () => {
+    const b = world()
+    b.tell({ items: [{ id: 'bt-1', kind: 'bridge_type', bridge: 'w1', type: 'arch' }] })
+    expect(b.list()[0].design.type).toBe('arch')
   })
 })

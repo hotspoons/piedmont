@@ -98,7 +98,7 @@ export interface BridgeWorld {
 }
 
 export interface BuiltBridge { id: string; design: BridgeDesign; facts: BridgeFacts; at: [number, number, number]; r: number; s: [number, number]; piers: number; tris: number }
-interface Live extends BuiltBridge { group: THREE.Group; near: THREE.Object3D[]; far: THREE.Object3D[]; solid: { key: string; positions: Float32Array; indices: Uint32Array } | null; seen: number; /** its middle line, x east and y north, and half its width */ line: [number, number][]; half: number }
+interface Live extends BuiltBridge { group: THREE.Group; near: THREE.Object3D[]; far: THREE.Object3D[]; solid: { key: string; positions: Float32Array; indices: Uint32Array } | null; seen: number; /** its middle line, x east and y north, and half its width */ line: [number, number][]; half: number; /** builds what was let go when it was far off */ wake: () => void; asleep: boolean; /** when the physics last asked for it, ms */ used: number }
 
 const PARAPET_GAP = 0.35
 const NEAR_M = 240
@@ -280,27 +280,49 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }
   function raise(key: string, id: string, deck: Deck, step: number, bank: ((end: 0 | 1, u: number) => number | null) | undefined): void {
     drop(key)
-    const plan = planBridge(deck, site), parts = buildBridge(deck, plan, site, { step, bank })
     const g = new THREE.Group()
     g.name = `bridge:${id}`
     g.userData.bridge = id
-    const far = [meshOf(parts.stone, parts.steel, 'bridge:mesh', true)].filter((m): m is THREE.Mesh => !!m)
-    const near = [meshOf(parts.nearStone, parts.nearSteel, 'bridge:near', false)].filter((m): m is THREE.Mesh => !!m)
-    for (const m of [...far, ...near]) { m.userData.bridge = id; m.matrixAutoUpdate = false; g.add(m) }
-    const box = new THREE.Box3()
-    for (const m of far) { m.geometry.computeBoundingSphere(); m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox!) }
+    const make = () => {
+      const plan = planBridge(deck, site), parts = buildBridge(deck, plan, site, { step, bank })
+      const far = [meshOf(parts.stone, parts.steel, 'bridge:mesh', true)].filter((m): m is THREE.Mesh => !!m)
+      const near = [meshOf(parts.nearStone, parts.nearSteel, 'bridge:near', false)].filter((m): m is THREE.Mesh => !!m)
+      for (const m of [...far, ...near]) { m.userData.bridge = id; m.matrixAutoUpdate = false; m.geometry.computeBoundingSphere(); g.add(m) }
+      const p = parts.solid.pos, positions = new Float32Array(p.length)
+      for (let i = 0; i < p.length; i += 3) { positions[i] = p[i]; positions[i + 1] = -p[i + 2]; positions[i + 2] = p[i + 1] }
+      return { far, near, piers: plan.piers.length, tris: [parts.stone, parts.steel, parts.nearStone, parts.nearSteel].reduce((n, s) => n + s.tris, 0),
+        solid: p.length ? { key: `bridge:${key}:${++version}`, positions, indices: Uint32Array.from({ length: p.length / 3 }, (_, i) => i) } : null }
+    }
+    const made = make(), box = new THREE.Box3()
+    for (const m of made.far) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox!) }
     const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2
-    const p = parts.solid.pos, positions = new Float32Array(p.length)
-    for (let i = 0; i < p.length; i += 3) { positions[i] = p[i]; positions[i + 1] = -p[i + 2]; positions[i + 2] = p[i + 1] }
-    const q: Live = { id, design: deck.design, facts: deck.facts, at: [c.x, c.y, c.z], r, s: [deck.s0, deck.s1], piers: plan.piers.length, tris: [parts.stone, parts.steel, parts.nearStone, parts.nearSteel].reduce((n, s) => n + s.tris, 0), group: g, near, far, solid: p.length ? { key: `bridge:${key}:${++version}`, positions, indices: Uint32Array.from({ length: p.length / 3 }, (_, i) => i) } : null, seen: -1,
+    const q: Live = { id, design: deck.design, facts: deck.facts, at: [c.x, c.y, c.z], r, s: [deck.s0, deck.s1], ...made, group: g, seen: -1, asleep: false, used: -Infinity, wake: () => { Object.assign(q, make(), { asleep: false, seen: -1 }) },
       line: Array.from({ length: Math.max(2, Math.ceil((deck.s1 - deck.s0) / 10) + 1) }, (_, i) => i).map((i, _, l) => { const c = deck.row(deck.s0 + ((deck.s1 - deck.s0) * i) / (l.length - 1)); return [c.x, -c.z] }), half: deck.facts.width / 2 }
     live.set(key, q)
     group.add(g)
     look(q)
   }
+  /** how far off a bridge is, and how far it can be seen */
+  const offOf = (q: Live) => Math.max(0, Math.hypot(q.at[0] - eye.x, q.at[2] - eye.z) - q.r), sightOf = (q: Live) => 900 + q.r * 22
+  /** a long drive goes past a thousand bridges: one well out of sight keeps its place and gives back its triangles */
+  function rest(q: Live): void {
+    for (const m of [...q.near, ...q.far]) { q.group.remove(m); (m as THREE.Mesh).geometry.dispose() }
+    q.near = []; q.far = []; q.solid = null; q.asleep = true; q.seen = 0; q.group.visible = false
+  }
+  /** the nearest one that is in sight again, one a frame */
+  let sleepers = false
+  function wakeOne(): void {
+    if (!sleepers) return
+    let best: Live | null = null, least = Infinity
+    for (const q of live.values()) if (q.asleep) { const d = offOf(q); if (d < sightOf(q) && d < least) { best = q; least = d } }
+    if (!best) { sleepers = false; return }
+    best.wake()
+    look(best)
+  }
   function look(q: Live): void {
-    const d = Math.max(0, Math.hypot(q.at[0] - eye.x, q.at[2] - eye.z) - q.r)
-    const seen = !Number.isFinite(d) || d < NEAR_M ? 2 : d < 900 + q.r * 22 ? 1 : 0
+    const d = offOf(q), far = sightOf(q), seen = !Number.isFinite(d) || d < NEAR_M ? 2 : d < far ? 1 : 0
+    if (q.asleep) { if (seen) sleepers = true; return }
+    if (Number.isFinite(d) && d > far * 1.25 && performance.now() - q.used > 10_000) { rest(q); return }
     if (seen === q.seen) return
     q.seen = seen
     q.group.visible = seen > 0
@@ -446,13 +468,14 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
     stretchesOf, buildRoad, buildLoose, forgetRoad, deckAt: (x: number, y: number) => deckAt(x, y) ?? walkAt(x, y), touches,
     /** once a frame: what is near enough to be seen, and to be seen closely */
     follow(x: number, z: number): void {
+      wakeOne()
       if (Math.hypot(x - eye.x, z - eye.z) < 15) return
       eye = { x, z }
       for (const q of live.values()) look(q)
     },
     solidsNear(x: number, z: number, r: number): { key: string; positions: Float32Array; indices: Uint32Array }[] {
       const out = []
-      for (const q of live.values()) if (q.solid && Math.hypot(q.at[0] - x, q.at[2] - z) < q.r + r) out.push(q.solid)
+      for (const q of live.values()) if (Math.hypot(q.at[0] - x, q.at[2] - z) < q.r + r) { q.used = performance.now(); if (q.asleep) { q.wake(); look(q) } if (q.solid) out.push(q.solid) }
       return out
     },
     eye: () => eye,
@@ -480,9 +503,9 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
     list: (): BuiltBridge[] => [...live.values()].map(({ id, design, facts, at, r, s, piers, tris }) => ({ id, design, facts, at, r, s, piers, tris })),
     stats() {
       const types: Record<string, number> = {}
-      let tris = 0, seen = 0, near = 0, piers = 0
-      for (const q of live.values()) { types[q.design.type] = (types[q.design.type] ?? 0) + 1; tris += q.tris; piers += q.piers; if (q.seen > 0) seen++; if (q.seen > 1) near++ }
-      return { built: live.size, seen, near, piers, tris, types }
+      let tris = 0, seen = 0, near = 0, piers = 0, asleep = 0
+      for (const q of live.values()) { if (q.asleep) asleep++; else tris += q.tris; types[q.design.type] = (types[q.design.type] ?? 0) + 1; piers += q.piers; if (q.seen > 0) seen++; if (q.seen > 1) near++ }
+      return { built: live.size, seen, near, asleep, piers, tris, types }
     },
   }
 }
