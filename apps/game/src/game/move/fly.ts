@@ -27,9 +27,9 @@ export class FlyControls {
   enabled = true
   private camera: THREE.PerspectiveCamera
   private orbit: OrbitControls
-  private groundAt: (x: number, z: number) => number | null
+  private groundAt: (x: number, z: number, from?: number) => number | null
 
-  constructor(camera: THREE.PerspectiveCamera, orbit: OrbitControls, canvas: HTMLElement, groundAt: (x: number, z: number) => number | null) {
+  constructor(camera: THREE.PerspectiveCamera, orbit: OrbitControls, canvas: HTMLElement, groundAt: (x: number, z: number, from?: number) => number | null) {
     this.camera = camera
     this.orbit = orbit
     this.groundAt = groundAt
@@ -156,7 +156,7 @@ export class FlyControls {
      * along its sphere but does not move the camera at all, so it sees a ground delta of zero and
      * changes nothing.
      */
-    const gy = this.groundAt(cam.position.x, cam.position.z)
+    const gy = this.groundAt(cam.position.x, cam.position.z, cam.position.y)
     if (gy !== null) {
       // a big jump in the ground under the camera is a teleport, not a flight: restart the track
       // rather than yanking the view by the difference
@@ -171,7 +171,7 @@ export class FlyControls {
     }
     // NEVER BELOW THE GROUND UNDER THE CAMERA -- and when the floor catches it, lift the target
     // with the camera, so being kept out of the dirt does not pitch the view down instead.
-    const cy = this.groundAt(cam.position.x, cam.position.z)
+    const cy = this.groundAt(cam.position.x, cam.position.z, cam.position.y)
     if (cy !== null) {
       const floor = cy + T.CAM_MIN_HEIGHT
       if (cam.position.y < floor) {

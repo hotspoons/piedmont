@@ -24,7 +24,7 @@
 
 import * as THREE from 'three'
 import type { Anchor } from '@apex/engine/geo/wgs84'
-import { childrenOf, diff, holdWhileRefining, tileBoundsOf, tileKey, tileMetres, type TileId } from '@apex/engine/geo/pyramid'
+import { childrenOf, diff, parseKey, tileBoundsOf, tileKey, tileMetres, type TileId } from '@apex/engine/geo/pyramid'
 import { PyramidSet, loadPyrTile, type PyrEntry, type PyrIndex, type PyrTile } from './tiles'
 import { loadBakedTexture, type TexChoice } from '../assets/textures'
 import { RimWall, SheetCover, latticeHeight, type Lattice } from './sheetcover'
@@ -59,6 +59,11 @@ export interface PyramidStreamOpts {
    */
   textureFor?: (t: PyrTile) => TexChoice | null
   /**
+   * Hold the root level always, under everything, and the levels named here with it: with ground to the horizon a
+   * gap is a hole in the world.
+   */
+  hold?: number[]
+  /**
    * The renderer, for the KTX2 transcoder's `detectSupport`. Without one `loadBakedTexture`
    * silently takes the jpg — the same trap tiles.ts notes — so a stream built without a renderer
    * is an uncompressed stream, which the panel's `compressed` count will say.
@@ -84,6 +89,31 @@ export interface PyramidStreamOpts {
 export interface PyrView { agl: number; fx: number; fy: number; fz: number; focusX?: number; focusNorth?: number; cone?: TravelCone }
 
 const HYSTERESIS_M = 220
+
+/**
+ * Which of `drop` may go: a tile stays while one that is wanted over or under it has yet to come, finer or
+ * coarser. `missing`: the wanted tiles that are not held and may still arrive.
+ */
+export function dropCovered(drop: string[], missing: TileId[]): string[] {
+  if (!missing.length || !drop.length) return drop
+  const over = new Set<string>(), exact = new Set<string>()
+  let top = Infinity
+  for (const t of missing) {
+    exact.add(tileKey(t))
+    top = Math.min(top, t.z)
+    for (let z = t.z - 1, x = t.x >> 1, y = t.y >> 1; z >= 0; z--, x >>= 1, y >>= 1) {
+      const k = `${z}/${x}/${y}`
+      if (over.has(k)) break
+      over.add(k)
+    }
+  }
+  return drop.filter((k) => {
+    if (over.has(k)) return false
+    let { z, x, y } = parseKey(k)
+    while (z > top) { z--; x >>= 1; y >>= 1; if (exact.has(`${z}/${x}/${y}`)) return false }
+    return true
+  })
+}
 
 /** Coarse levels are red, fine levels are blue — one colour per pyramid slot, shared with the legend. */
 function levelColor(z: number, zmin: number, zmax: number): string {
@@ -119,13 +149,17 @@ interface Held {
 }
 
 export class PyramidStream {
-  private readonly o: Required<Omit<PyramidStreamOpts, 'index' | 'anchor' | 'set' | 'group' | 'geometryFor' | 'materialFor' | 'base' | 'textureFor' | 'renderer' | 'onTile'>> & PyramidStreamOpts
+  private readonly o: Required<Omit<PyramidStreamOpts, 'index' | 'anchor' | 'set' | 'group' | 'geometryFor' | 'materialFor' | 'base' | 'textureFor' | 'renderer' | 'onTile' | 'hold'>> & PyramidStreamOpts
   private readonly entries = new Map<string, PyrEntry>()
   private readonly roots: TileId[] = []
+  /** never let go, by key: the levels of `hold` */
+  private readonly always = new Map<string, TileId>()
   private readonly held = new Map<string, Held>()
   private readonly pending = new Map<string, AbortController>()
   private readonly places = new Map<string, { x: number; z: number; radius: number }>()
   private readonly failed = new Set<string>()
+  /** the ground that is no part of the map is shown */
+  private farOn = true
   private lastEye = { x: Infinity, z: Infinity }
   /** metres the eye travelled on the update that just ran; the first one has no previous eye */
   private lastMoved = 0
@@ -172,6 +206,7 @@ export class PyramidStream {
     for (const e of opts.index.list) this.entries.set(`${e.z}/${e.x}/${e.y}`, e)
     for (const e of opts.index.list) {
       if (e.z === opts.index.zmin) this.roots.push({ z: e.z, x: e.x, y: e.y })
+      if (!e.empty && opts.hold && (e.z === opts.index.zmin || opts.hold.includes(e.z)) && !(e.far && e.z !== opts.index.zmin)) this.always.set(tileKey(e), { z: e.z, x: e.x, y: e.y })
     }
     this.cover = new SheetCover(this.roots, opts.index.zmax)
   }
@@ -207,15 +242,18 @@ export class PyramidStream {
    * the parent, which `holdWhileRefining` keeps until the children have arrived.
    */
   private select(eyeX: number, eyeZ: number): TileId[] {
-    const out: TileId[] = []
+    // what is always kept first: the finer ones over them cut them away
+    const out: TileId[] = [...this.always.values()], kept = out.length
+    const take = (t: TileId) => { if (!this.always.has(tileKey(t))) out.push(t) }
     const stack = [...this.roots]
     while (stack.length) {
       const t = stack.pop()!
       if (out.length >= this.o.maxTiles) break
       if (!this.drawable(t)) continue
+      if (kept && t.z === this.o.index.zmin) { stack.push(...childrenOf(t)); continue }
       const kids = childrenOf(t).filter((c) => this.drawable(c))
       if (t.z >= this.o.index.zmax || !kids.length) {
-        out.push(t)
+        take(t)
         continue
       }
       const p = this.place(t)
@@ -224,7 +262,7 @@ export class PyramidStream {
       // are near the far edge, and treating that as outside the cone drops the ground you are
       // on to the parent until you turn around or cross into a tile whose centre is ahead.
       if (this.outsideCone(p, eyeX, eyeZ)) {
-        out.push(t)
+        take(t)
         continue
       }
       // Slant range, not the ground distance. A tile under the camera used to count as 1 m away,
@@ -233,10 +271,10 @@ export class PyramidStream {
       const d = Math.max(1, Math.hypot(horiz, this.view?.agl ?? 0))
       const gsd = (p.radius * 2) / Math.SQRT2 / (this.o.index.px || 512)
       if (gsd <= this.mpp(d)) {
-        out.push(t)
+        take(t)
         continue
       }
-      if (kids.length < 4) out.push(t)
+      if (kids.length < 4) take(t)
       stack.push(...kids)
     }
     return out
@@ -344,10 +382,10 @@ export class PyramidStream {
     }
     const dropNow = drop.filter((k) => (this.sticky.get(k) ?? HYSTERESIS_M) >= HYSTERESIS_M)
 
-    // A tile whose children are wanted is being REFINED, not abandoned: hold it until they are
-    // all resident, or the terrain shows a hole for the length of a fetch. The rule is in the
-    // engine beside `diff`, with a negative proving it can fail.
-    for (const k of holdWhileRefining(dropNow, want, (key) => this.held.has(key))) this.release(k)
+    // A tile that something finer or coarser is to replace stays until that is here, or the terrain
+    // shows a hole for the length of a fetch.
+    const missing = load.filter((t) => !this.failed.has(tileKey(t)))
+    for (const k of dropCovered(dropNow, missing)) this.release(k)
 
     // The budget bounds the HELD set at the moment diff() ran. Tiles in flight are not in it yet,
     // so issuing every wanted load would sail past the ceiling and only come back under it on the
@@ -372,13 +410,14 @@ export class PyramidStream {
     const order = load
       .map((t) => {
         const p = this.place(t)
+        if (this.always.has(tileKey(t))) return { t, d: -Infinity }
         return { t, d: travel ? coneDistance(p.x - eyeX, p.z - eyeZ, p.radius, travel) : Math.hypot(p.x - fx, p.z - fz) }
       })
-      .sort((a, b) => a.d - b.d)
-    for (const { t } of order) {
+      .sort((a, b) => (a.d === b.d ? 0 : a.d - b.d))
+    for (const { t, d } of order) {
       const k = tileKey(t)
       if (this.pending.size >= this.o.maxPending) break
-      if (resident + inFlight + this.typicalBytes > this.o.budgetBytes) break
+      if (d > -Infinity && resident + inFlight + this.typicalBytes > this.o.budgetBytes) break
       if (this.pending.has(k) || this.held.has(k) || this.failed.has(k)) continue
       this.fetch(k)
       inFlight += this.typicalBytes
@@ -391,8 +430,19 @@ export class PyramidStream {
     const ac = new AbortController()
     this.pending.set(k, ac)
     loadPyrTile(this.o.base, this.o.index, e, this.o.anchor, ac.signal, this.o.maxVerts)
-      .then((tile) => {
+      .then(async (tile) => {
+        // Seen from the air a tile comes with its picture or not yet: what it replaces is still there, and
+        // bare it was a square of olive among photographs. The finest level does not wait, for things stand on it,
+        // but where it runs out past the map.
+        let early: THREE.Texture | null = null
+        const coarse = tile && (tile.z < this.o.index.zmax || e.edge)
+        const wait = coarse ? (this.o.textureFor?.(tile) ?? null) : null
+        if (wait && !this.disposed) early = await new Promise<THREE.Texture | null>((ok) => {
+          const t = loadBakedTexture('', wait, this.o.renderer, () => ok(t), () => ok(null))
+          setTimeout(() => ok(null), 15000)
+        })
         this.pending.delete(k)
+        if (this.disposed) early?.dispose()
         // An `empty` tile resolves null. It exists so quad closure can see the quad is complete;
         // there is nothing to draw and nothing to hold.
         if (!tile || this.disposed) {
@@ -414,6 +464,7 @@ export class PyramidStream {
         // Finer tiles draw first. A parent that is only covering an empty quadrant then fails the
         // depth test where a child already wrote the ground, instead of shading that ground again.
         mesh.renderOrder = -tile.z
+        mesh.visible = this.farOn || !e.far
         this.o.group.add(mesh)
         this.o.set.add(tile)
         this.o.onTile?.(tile)
@@ -423,11 +474,37 @@ export class PyramidStream {
         this.paint(held)
         // a child arriving cuts the coarse ground over it; a parent arriving late is born cut
         this.seat(tile)
+        const dress = (tex: THREE.Texture) => {
+          const compressed = !!(tex as unknown as { isCompressedTexture?: boolean }).isCompressedTexture
+          tex.anisotropy = 8
+          if (!compressed) {
+            // only the jpg needs mips generated; the twin brought its own and asking three for
+            // more drops them (loadBakedTexture already set generateMipmaps = false on it)
+            tex.generateMipmaps = true
+            tex.minFilter = THREE.LinearMipmapLinearFilter
+          }
+          tex.needsUpdate = true
+          held.photo = tex
+          held.compressed = compressed
+          this.photos++
+          if (compressed) this.compressed++
+          mat.map = tex
+          mat.color.setRGB(1, 1, 1)
+          // A MAP ARRIVING IS A NEW PROGRAM, and three does not notice by itself: `USE_MAP` is
+          // compile-time, and r185's renderer re-checks fog, env map, clipping, skinning … but
+          // not whether a map appeared. A tile that drew once bare (it is in the scene from the
+          // moment its pack lands, the photo comes after) kept its bare program and stayed pale
+          // with the photo bound to it — measured on dc-metro in the place editor, 2026-10-10:
+          // 26 of 27 held tiles had `map` set and drew bare until `needsUpdate` was raised.
+          mat.needsUpdate = true
+          this.paint(held)
+        }
+        if (early) dress(early)
         // The walk bails when the eye has not moved, which is correct for the selection and wrong
         // for the queue: a car parked at the spawn would take one batch of tiles and then leave
         // the rest of the ground to the coarse overview, which stands up through the road.
         this.pump()
-        const choice = this.o.textureFor?.(tile) ?? null
+        const choice = wait ? null : (this.o.textureFor?.(tile) ?? null)
         if (choice) {
           // The ktx2 twin when the bake made one, the jpg otherwise — and the jpg if the twin
           // fails, inside the loader. A ktx2 carries its mip chain and uploads as blocks: the
@@ -440,29 +517,7 @@ export class PyramidStream {
               tex.dispose()
               return
             }
-            const compressed = !!(tex as unknown as { isCompressedTexture?: boolean }).isCompressedTexture
-            tex.anisotropy = 8
-            if (!compressed) {
-              // only the jpg needs mips generated; the twin brought its own and asking three for
-              // more drops them (loadBakedTexture already set generateMipmaps = false on it)
-              tex.generateMipmaps = true
-              tex.minFilter = THREE.LinearMipmapLinearFilter
-            }
-            tex.needsUpdate = true
-            held.photo = tex
-            held.compressed = compressed
-            this.photos++
-            if (compressed) this.compressed++
-            mat.map = tex
-            mat.color.setRGB(1, 1, 1)
-            // A MAP ARRIVING IS A NEW PROGRAM, and three does not notice by itself: `USE_MAP` is
-            // compile-time, and r185's renderer re-checks fog, env map, clipping, skinning … but
-            // not whether a map appeared. A tile that drew once bare (it is in the scene from the
-            // moment its pack lands, the photo comes after) kept its bare program and stayed pale
-            // with the photo bound to it — measured on dc-metro in the place editor, 2026-10-10:
-            // 26 of 27 held tiles had `map` set and drew bare until `needsUpdate` was raised.
-            mat.needsUpdate = true
-            this.paint(held)
+            dress(tex)
           })
         }
         // running mean, so the budget learns this bake's real cost rather than trusting the seed
@@ -500,7 +555,7 @@ export class PyramidStream {
    */
   private seat(changed: TileId) {
     const tiles = [...this.held.values()]
-    this.cover.set(tiles.map((h) => h.tile))
+    this.cover.set(tiles.map((h) => h.tile), changed)
     const [ax, ay, ak] = this.cover.square(changed)
     for (const h of tiles) {
       const [cx, cy, k] = this.cover.square(h.tile)
@@ -538,6 +593,13 @@ export class PyramidStream {
     if (!n || n === h) return null
     return latticeHeight(n.lattice, (qx + this.cover.x0) / s - nx, (qy + this.cover.y0) / s - ny)
   }
+
+  /** Show the ground that is no part of the map, or leave it out. */
+  setFar(on: boolean) {
+    this.farOn = on
+    for (const [k, h] of this.held) h.mesh.visible = on || !this.entries.get(k)?.far
+  }
+  get far(): boolean { return this.farOn }
 
   /** Turn the legend tint on. The colour is applied in the terrain shader, not as a material multiply. */
   setTint(on: boolean) {

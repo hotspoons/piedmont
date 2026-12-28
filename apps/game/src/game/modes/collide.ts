@@ -13,7 +13,7 @@ import type { Around, Hit } from './motion'
 import type { Body } from './registry'
 
 export interface Ground {
-  groundAt: (x: number, z: number) => number | null
+  groundAt: (x: number, z: number, from?: number) => number | null
   physGroundAt: (x: number, z: number) => number | null
   edgeDistance: (x: number, z: number) => number
   waterAt: (x: number, z: number) => { y: number; depth: number; under?: boolean } | null
@@ -63,7 +63,7 @@ export class PhysicsAround implements Around {
         return land !== null && at < land && land <= y ? land : at
       }
     }
-    const land = p ? (g.physGroundAt(x, z) ?? g.groundAt(x, z)) : g.groundAt(x, z)
+    const land = p ? (g.physGroundAt(x, z) ?? g.groundAt(x, z)) : g.groundAt(x, z, y)
     return land
   }
 

@@ -14,6 +14,12 @@ export const SLACK = 1.12
 
 /** how far off a mesh of the street's furniture is drawn, metres; Infinity: always (masts and towers are landmarks) */
 export function furnitureReach(name: string): number {
+  if (name.startsWith('power:')) {
+    // a tower or a mast is a landmark; its fence, its guys and the wires are not
+    if (/:mast-compound|:mast:face/.test(name)) return T.FURNITURE_REACH_M * 1.5
+    return /:(wires|pole|mast-guys)/.test(name) ? T.LAMP_REACH_M * 1.5 : Infinity
+  }
+  if (name === 'parking:surface') return Infinity // seen from the air
   if (/lens|globe|lantern|lamp/.test(name)) return T.LAMP_REACH_M
   if (/^(roadsigns|furniture:(sign|letterbox|kit)|roadside:can)/.test(name)) return T.SIGN_REACH_M
   return T.FURNITURE_REACH_M
@@ -61,7 +67,7 @@ export class NearReach {
       this.hidden = this.gone
       this.gone = this.i = 0
       this.list = []
-      for (const r of this.roots()) r?.traverse((o) => { if ((o as THREE.Mesh).isMesh) this.list.push(o) })
+      for (const r of this.roots()) r?.traverse((o) => { if ((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine) this.list.push(o) })
     }
     for (let n = 0; n < per && this.i < this.list.length; n++) {
       const o = this.list[this.i++], held = o.userData.reachHeld === true

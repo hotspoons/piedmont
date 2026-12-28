@@ -10,8 +10,8 @@
 //             line between two poles reads as a scratch on the sky; the curve is what your eye
 //             knows. Sag is a fraction of the span, which is how real conductors are strung.
 //
-// Where a line has no supports mapped (OSM often has the way and not the towers) the line's own
-// vertices are the supports: a wire bends where a pole is.
+// The bake says what every vertex of a line hangs from (`on`, bake/powerdoc.py), because a tile has the whole of a
+// line that crosses it and only its own share of the towers. A bake from before that leaves it to `nearest` here.
 import * as THREE from 'three'
 import { upkeep } from '../visuals/upkeep'
 import type { Manifest } from './site'
@@ -150,6 +150,7 @@ function mergeGeometries(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return out
 }
 
+const kindOf = (k: string): SupportKind => (k === 'tower' || k === 'portal' ? k : 'pole')
 interface Support { x: number; y: number; z: number; h: number; kind: SupportKind; yaw: number | null }
 
 /** metres on a side of the cells the supports and the wires are cut into, so what is behind the camera is not drawn */
@@ -182,8 +183,8 @@ export function buildPower(manifest: Manifest, groundAt: (x: number, z: number) 
 
   const support: Support[] = (data.supports ?? []).map((s) => {
     const p = toWorld(s.x, s.y, 0)
-    const kind: SupportKind = s.kind === 'tower' || s.kind === 'portal' ? s.kind : 'pole'
-    return { x: p.x, y: groundAt(p.x, p.z) ?? s.z, z: p.z, h: s.height_m || (kind === 'pole' ? 10 : UNTAGGED_TOWER_M), kind, yaw: null }
+    const kind = kindOf(s.kind)
+    return { x: p.x, y: groundAt(p.x, p.z) ?? s.z, z: p.z, h: s.height_m || (kind === 'pole' ? 10 : UNTAGGED_TOWER_M), kind, yaw: s.yaw ?? null }
   })
   const nearest = (x: number, z: number) => {
     let best: Support | null = null
@@ -199,13 +200,14 @@ export function buildPower(manifest: Manifest, groundAt: (x: number, z: number) 
   const runs = (data.lines ?? []).map((ln) => {
     const volts = voltsOf((ln as { voltage?: unknown }).voltage)
     const high = ln.kind === 'line'
-    const at = (ln.coords ?? []).map((c): Support => {
-      const p = toWorld(c[0], c[1], 0)
+    const at = (ln.coords ?? []).map((c, i): Support => {
+      const p = toWorld(c[0], c[1], 0), on = ln.on?.[i]
+      if (on) return { x: p.x, y: groundAt(p.x, p.z) ?? c[2], z: p.z, h: on[1], kind: kindOf(on[0]), yaw: on[2] }
       const s = nearest(p.x, p.z)
       if (s) return s
       return { x: p.x, y: groundAt(p.x, p.z) ?? c[2], z: p.z, h: high ? towerHeight(null, volts) : 10, kind: high ? 'tower' : 'pole', yaw: null }
     })
-    at.forEach((s, i) => {
+    if (!ln.on) at.forEach((s, i) => {
       if (s.kind === 'tower') s.h = Math.max(s.h, towerHeight(s.h, volts))
       if (s.yaw !== null) return
       // half way between the span that comes in and the one that goes out

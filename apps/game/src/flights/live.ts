@@ -80,7 +80,7 @@ export class Live {
         const t = this.latest
         if (body) {
           this.failures = 0
-          this.pace = Math.max(5, Math.min(120, body.next))
+          this.pace = Math.max(2, Math.min(120, body.next))
           this.due = t + this.pace * 1000
           this.heard = t
           this.source = body.source

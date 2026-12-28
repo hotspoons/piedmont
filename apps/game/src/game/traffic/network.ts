@@ -21,6 +21,8 @@ export interface NetRoad {
   /** `s` along the road as drawn; the direction is as drawn too */
   at: (s: number) => { x: number; y: number }
   dir: (s: number) => { x: number; y: number }
+  /** how high it is there */
+  high?: (s: number) => number
 }
 
 /** what the bake says of a junction: the part of manifest.intersections.list this needs */

@@ -35,6 +35,9 @@ if ( uSettled.w > 0.001 ) {
 	snowUp += ( fract( sin( dot( floor( vFogWorld.xz * 3.0 ), vec2( 127.1, 311.7 ) ) ) * 43758.5453 ) - 0.5 ) * 0.14;
 	#endif
 	float snowOn = uSettled.w * ${most} * smoothstep( 0.42 - 0.12 * uSettled.w, 0.9 - 0.35 * uSettled.w, snowUp );
+	#ifdef SNOW_OFF
+	snowOn *= 1.0 - SNOW_OFF;
+	#endif
 	diffuseColor.rgb = mix( diffuseColor.rgb, uSettled.xyz, snowOn );
 	#ifdef STANDARD
 	roughnessFactor = mix( roughnessFactor, 0.95, snowOn );
