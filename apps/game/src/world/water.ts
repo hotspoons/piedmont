@@ -46,7 +46,9 @@ export interface WaterLine {
   intermittent?: boolean
   length_m: number
   fall_m: number
-  pts: [number, number, number][] // ENU east, north; ellipsoid UP (metres) — see export._enu_water
+  /** ENU east, north; ellipsoid UP (metres) — see export._enu_water. A fourth number is how wide the water is just
+   *  there, where the banks are mapped (water.py `_banks`) */
+  pts: ([number, number, number] | [number, number, number, number])[]
   falls: WaterFall[]
   /** optional WaterLook preset name; defaults to the site's default look */
   look?: string
@@ -682,8 +684,8 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
         const surf = z + T.WATER_DEPTH
         return new THREE.Vector3(x, streamLevel(surf, g), wz)
       })
-      const w = Math.max(0.6, ln.width_m) * T.WATER_WIDTH_SCALE
-      const lineGeo = ribbon(pts, () => w, undefined, undefined, b.look.crown * T.WATER_CROWN)
+      const wide = (i: number) => Math.max(0.6, ln.pts[i][3] ?? ln.width_m) * T.WATER_WIDTH_SCALE
+      const lineGeo = ribbon(pts, wide, undefined, undefined, b.look.crown * T.WATER_CROWN)
       setProbeIndex(lineGeo, -1)
       b.lineSources.push(lineGeo)
       b.dirty = true
@@ -692,7 +694,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       for (const f of ln.falls ?? []) {
         const seg = pts.slice(f.i0, f.i1 + 1).map((p) => p.clone().setY(p.y + 0.06))
         if (seg.length < 2) continue
-        foamCell.sources.push(ribbon(seg, () => w * (f.kind === 'falls' ? 1.15 : 0.9), 'aFoam', () => 0.3))
+        foamCell.sources.push(ribbon(seg, (i) => wide(f.i0 + i) * (f.kind === 'falls' ? 1.15 : 0.9), 'aFoam', () => 0.3))
         foamCell.dirty = true
         nFalls++
       }

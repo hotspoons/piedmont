@@ -434,6 +434,8 @@ export class Precipitation {
     return this.geo.instanceCount
   }
 
+  /** 0 to 1: how much of it falls past the eye, which may be over the cloud it comes out of. What lies on the ground does not ask */
+  aloft = 1
   private prevT = -1
   private readonly way = new THREE.Vector2(0.85, 0.53)
 
@@ -459,7 +461,7 @@ export class Precipitation {
     gone.set(gone.x % box.x, gone.y % box.y, gone.z % box.z)
     ;(m.uCam.value as THREE.Vector3).copy(eye)
     m.uOpacity.value = shown.opacity * T.WEATHER_OPACITY
-    const want = Math.min(this.capacity, Math.round(shown.density * T.WEATHER_RATE * box.x * box.y * box.z))
+    const want = Math.min(this.capacity, Math.round(shown.density * this.aloft * T.WEATHER_RATE * box.x * box.y * box.z))
     this.geo.instanceCount = want
 
     // settle and thaw on a clock, so a change of weather is a change of scene and not a cut. The

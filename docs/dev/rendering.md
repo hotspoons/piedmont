@@ -84,7 +84,7 @@ simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.
   normal's lighting difference is turned up; the car gets a clearcoat and a cube probe at the car
   (`visuals/carProbe.ts`) so it reflects the trees around it.
 - **Retroreflection** (`visuals/retro.ts`): signs and paint light up in the headlight cone at night.
-- **Water** (`world/water.ts`): ribbons along the lidar's low line and flat ponds; the normal is a
+- **Water** (`world/water.ts`): ribbons along the lidar's low line, from bank to bank where the banks are mapped, and flat ponds; the normal is a
   summed Gerstner wave field over world position and time, as big as the wind can raise on a body that wide
   (`waveSize`: ripples on a pool, short waves on a lake), with foam over falls and rapids, one
   mesh per material. `visuals/waterReflect.ts` renders a planar mirror for large bodies. The sheet itself is flat and the

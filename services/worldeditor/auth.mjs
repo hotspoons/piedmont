@@ -18,7 +18,7 @@ import path from 'node:path'
 import { isLoopback } from './access.mjs'
 import { localPasswords, providers as configured, readRoleMap, roleFor } from './identity.mjs'
 import { tokenMatches } from './mcpauth.mjs'
-import { Users, makePassword, nameOf, shown, weak } from './users.mjs'
+import { minPassword, Users, makePassword, nameOf, shown, weak } from './users.mjs'
 
 export const IDLE_MS = 12 * 3600e3
 export const LONGEST_MS = 30 * 24 * 3600e3
@@ -325,6 +325,7 @@ export class Auth {
       user: caller ? { id: caller.id ?? null, username: caller.username, role: caller.role, provider: caller.provider ?? null } : null,
       off: this.off,
       setup: !this.off && this.users.empty,
+      minPassword: minPassword(),
       providers: [...this.ways.values()].map((p) => ({ id: p.id, label: p.label })),
     }
   }

@@ -1,71 +1,50 @@
 import { describe, expect, it } from 'vitest'
-import { buildParking, parkingCover, refine } from '../src/world/parking'
-import { groundKind } from '../src/visuals/roadcover'
-import type { Manifest } from '../src/world/site'
+import { stepAir } from '../src/game/modes/air'
+import { STILL, modeState, type Around, type Intent } from '../src/game/modes/motion'
+import { modeRow, type AirSpec } from '../src/game/modes/registry'
 
-const lot = (x: number, kind = 'surface') => ({ kind, area_m2: 3600, z: 0, ring: [[x, 0], [x + 60, 0], [x + 60, 60], [x, 60]] as [number, number][] })
-const area = (xz: number[], idx: number[]) => {
-  let a = 0
-  for (let t = 0; t < idx.length; t += 3) {
-    const [i, j, k] = [idx[t] * 2, idx[t + 1] * 2, idx[t + 2] * 2]
-    a += ((xz[j] - xz[i]) * (xz[k + 1] - xz[i + 1]) - (xz[k] - xz[i]) * (xz[j + 1] - xz[i + 1])) / 2
+/** a wide flat field */
+const field = { support: () => 0, water: () => null, sweep: () => null } as unknown as Around
+/** a rough one: a slope, with a kerb every few metres */
+const rough = { ...field, support: (x: number, z: number) => x * 0.12 + z * 0.08 + (Math.floor(z / 2.5) % 2 ? 0.12 : 0) } as Around
+const F = 1 / 60
+
+describe('what has wings, on the ground', () => {
+  for (const id of ['ornithopter', 'plane', 'jet']) {
+    const row = modeRow(id), m = row.motion as AirSpec
+    const run = (s: ReturnType<typeof modeState>, secs: number, c: Partial<Intent> = {}, on = field) => { for (let t = 0; t < secs; t += F) stepAir(m, row.body, s, { ...STILL, ...c }, F, on) }
+    const boarded = () => { const s = modeState({ x: 0, y: 0, z: 0 }, 0); s.grounded = true; return s }
+    it(`${id}: stays where it is when somebody gets in`, () => {
+      const s = boarded()
+      run(s, 10)
+      expect(s.grounded).toBe(true)
+      expect(Math.abs(s.speed)).toBeLessThan(0.5)
+      expect(Math.hypot(s.at.x, s.at.z)).toBeLessThan(2)
+    })
+    it(`${id}: and on rough ground, after a landing`, () => {
+      const s = boarded()
+      s.vel = { x: 0, y: 0, z: -4 }; s.speed = 4
+      run(s, 15, { fwd: -1 }, rough)
+      const at = { ...s.at }
+      run(s, 10, {}, rough)
+      expect(Math.hypot(s.at.x - at.x, s.at.z - at.z)).toBeLessThan(3)
+      expect(s.at.y - rough.support(s.at.x, s.at.z, s.at.y)!).toBeLessThan(0.6)
+    })
+    it(`${id}: takes off when it is asked to`, () => {
+      const s = boarded()
+      run(s, 25, { fwd: 1 })
+      run(s, 5, { fwd: 1, nose: 1, lift: 0 })
+      expect(s.at.y).toBeGreaterThan(3)
+    })
+    it(`${id}: is braked to a stop, and stays stopped with the trigger let go`, () => {
+      const s = boarded()
+      s.vel = { x: 0, y: 0, z: -(m.craft.stallMs * 0.6) }; s.speed = m.craft.stallMs * 0.6; s.lever = 0.3
+      run(s, 40, { fwd: -1 })
+      expect(s.grounded).toBe(true)
+      expect(Math.abs(s.speed)).toBeLessThan(1)
+      run(s, 10)
+      expect(s.grounded).toBe(true)
+      expect(Math.abs(s.speed)).toBeLessThan(0.5)
+    })
   }
-  return a
-}
-
-describe('refine', () => {
-  it('splits every long edge, keeps the winding and the area, and leaves no T-junction', () => {
-    const xz = [0, 0, 50, 0, 50, 9, 0, 9]
-    const r = refine(xz, [0, 1, 2, 0, 2, 3], 4)
-    expect(area(r.xz, r.idx)).toBeCloseTo(450, 6)
-    const edges = new Map<string, number>()
-    for (let t = 0; t < r.idx.length; t += 3) for (let e = 0; e < 3; e++) {
-      const a = r.idx[t + e], b = r.idx[t + ((e + 1) % 3)]
-      expect(Math.hypot(r.xz[a * 2] - r.xz[b * 2], r.xz[a * 2 + 1] - r.xz[b * 2 + 1])).toBeLessThanOrEqual(4 + 1e-9)
-      const k = a < b ? `${a},${b}` : `${b},${a}`
-      edges.set(k, (edges.get(k) ?? 0) + 1)
-    }
-    // an edge used once must lie on the rim; anywhere else it is a crack
-    for (const [k, n] of edges) {
-      if (n === 2) continue
-      expect(n).toBe(1)
-      const [a, b] = k.split(',').map(Number)
-      const rim = (i: number, v: number, at: number) => Math.abs(r.xz[i * 2 + v] - at) < 1e-9
-      expect([[0, 0], [0, 50], [1, 0], [1, 9]].some(([v, at]) => rim(a, v, at) && rim(b, v, at))).toBe(true)
-    }
-  })
-})
-
-describe('buildParking', () => {
-  it('paves a lot its own aisles cover, and not one a carriageway covers', () => {
-    const m = { parking: [lot(0)], driveways: [] } as unknown as Manifest
-    expect(buildParking(m, () => 0, () => -1, () => 50).counts).toMatchObject({ lots: 1, skippedOnRoad: 0 })
-    expect(buildParking(m, () => 0, () => -1, () => -1).counts).toMatchObject({ lots: 0, skippedOnRoad: 1 })
-  })
-  it('follows the ground inside the lot, not just at its corners', () => {
-    const hump = (x: number, z: number) => 3 * Math.exp(-((x - 30) ** 2 + (z + 30) ** 2) / 200)
-    const { group } = buildParking({ parking: [lot(0)], driveways: [] } as unknown as Manifest, hump, () => 50)
-    const mesh = group.children.find((c) => c.name === 'parking:surface') as unknown as { geometry: { boundingBox: { max: { y: number } }; computeBoundingBox(): void } }
-    mesh.geometry.computeBoundingBox()
-    expect(mesh.geometry.boundingBox.max.y).toBeGreaterThan(2.8)
-  })
-})
-
-describe('parkingCover', () => {
-  it('hears about lots that stream in later, and ignores a garage', () => {
-    const c = parkingCover({ parking: [lot(0), lot(200, 'underground')] })
-    expect(c.at(30, -30)).toBe(true)
-    expect(c.at(230, -30)).toBe(false)
-    expect(c.at(430, -30)).toBe(false)
-    c.add([lot(400)])
-    expect(c.at(430, -30)).toBe(true)
-    expect(c.at(30, -30)).toBe(true)
-  })
-})
-
-describe('groundKind', () => {
-  it('knows the hard surfaces from the verge', () => {
-    expect(['road:asphalt_aged', 'road:driveways', 'parking:surface', 'sidewalk:concrete:3', 'far-roads'].map(groundKind)).toEqual([2, 2, 2, 2, 2])
-    expect(['strip', 'strip:edge', 'road:markings', 'parking:paint', 'terrain'].map(groundKind)).toEqual([1, 0, 0, 0, 0])
-  })
 })

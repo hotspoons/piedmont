@@ -54,8 +54,8 @@ export class Channels {
     let box: [number, number, number, number] | null = null
     for (const l of lines ?? []) {
       if (l.culvert) continue
-      const half = Math.max(0.6, l.width_m) / 2
       for (let i = 1; i < l.pts.length; i++) {
+        const half = Math.max(0.6, ((l.pts[i - 1][3] ?? l.width_m) + (l.pts[i][3] ?? l.width_m)) / 2) / 2
         const ax = l.pts[i - 1][0], az = -l.pts[i - 1][1], bx = l.pts[i][0], bz = -l.pts[i][1]
         const x0 = Math.min(ax, bx) - half, x1 = Math.max(ax, bx) + half, z0 = Math.min(az, bz) - half, z1 = Math.max(az, bz) + half
         box = box ? [Math.min(box[0], x0), Math.min(box[1], z0), Math.max(box[2], x1), Math.max(box[3], z1)] : [x0, z0, x1, z1]

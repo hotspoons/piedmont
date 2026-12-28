@@ -96,6 +96,7 @@
 
     "enter": { "type": "text", "group": "seat", "max": 24, "example": "Get in", "says": "What the prompt says to somebody beside it: Get in, Get on, Mount. Without it nobody can get out of it or into it: it is the player's own body." },
     "person": { "type": "flag", "group": "seat", "default": false, "says": "It is somebody on foot, who can get into the others." },
+    "fits": { "type": "flag", "group": "seat", "default": false, "says": "It goes into a car with whoever wears or rides it: they can get in without taking it off first, and take it out again beside the car." },
     "seats": {
       "type": "list", "group": "seat", "max": 80, "says": "Where people sit. The first is the driver's: with a model of your own, the engine draws the driver there.",
       "of": {

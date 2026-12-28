@@ -1,7 +1,7 @@
 // Settings, Account and Users: your own password, and for an administrator everybody else.
 import { badge, bodyOf, callout, group, readout, select } from '../../ui/controls'
 import { Dialog, button, confirm, contextMenu, el, toast } from '../../ui/shell'
-import { Refused, accountCall, nameField, passwordField, signOut, smallForm, whoAmI, type Person, type Who } from './signin'
+import { Refused, accountCall, nameField, passwordField, passwordHint, signOut, smallForm, whoAmI, type Person, type Who } from './signin'
 
 const ROLE: Record<Person['role'], string> = { admin: 'Administrator', user: 'User' }
 const CAN = 'An administrator also publishes, imports, runs Blender, changes the settings and adds people. Both make and change worlds, levels and programs.'
@@ -25,7 +25,7 @@ function drawAccount(host: HTMLElement, w: Who): void {
   const pw = group('Password')
   const draw = () => {
     const was = passwordField('Present password', 'current-password')
-    const one = passwordField('New password', 'new-password', 'At least 12 characters. A few words in a row are easy to remember.')
+    const one = passwordField('New password', 'new-password', passwordHint(w.minPassword))
     const two = passwordField('The new one again', 'new-password')
     // for the browser's password manager, which files a password under a name
     const name = nameField(u.username)

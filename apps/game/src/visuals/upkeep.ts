@@ -64,6 +64,13 @@ varying float vUpkeep;
 // what an effect comes to where the place is kept as u says (world/upkeep.ts localAmount)
 float upAmt(float amount, float u) { return amount <= 0.0 ? 0.0 : clamp(amount + (u - 0.5) * uUpD.w * min(1.0, amount * 3.0), 0.0, 1.0); }
 float upHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float upHash3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+// in space, so that it needs no flat to lie on
+float upNoise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(upHash3(i), upHash3(i + vec3(1.0, 0.0, 0.0)), f.x), mix(upHash3(i + vec3(0.0, 1.0, 0.0)), upHash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+    mix(mix(upHash3(i + vec3(0.0, 0.0, 1.0)), upHash3(i + vec3(1.0, 0.0, 1.0)), f.x), mix(upHash3(i + vec3(0.0, 1.0, 1.0)), upHash3(i + 1.0), f.x), f.y), f.z);
+}
 float upNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(upHash(i), upHash(i + vec2(1.0, 0.0)), f.x), mix(upHash(i + vec2(0.0, 1.0)), upHash(i + 1.0), f.x), f.y);
@@ -140,7 +147,7 @@ void upCar( inout vec3 c, inout float rough, inout float metal, vec3 w, vec3 n, 
 }
 #endif
 #if UPKEEP == 1 || UPKEEP == 3
-void upThing( inout vec3 c, inout float rough, inout float metal, vec3 w, vec3 n, float u ) {
+void upThing( inout vec3 c, inout float rough, inout float metal, vec3 w, vec3 n, vec3 cut, float u ) {
 	#if UPKEEP == 3
 	float a = upAmt( uUpB.z, u ), r = 0.0;
 	#else
@@ -151,12 +158,10 @@ void upThing( inout vec3 c, inout float rough, inout float metal, vec3 w, vec3 n
 	vec3 fw = fwidth( w );
 	float px = max( fw.x, max( fw.y, fw.z ) ), seen = 1.0 - smoothstep( 0.04, 0.22, px );
 	// the face as it is cut: a box whose corners share their normals has a round one, and the streaks ran in circles
-	vec3 cut = cross( dFdx( w ), dFdy( w ) );
 	n = dot( cut, cut ) > 1e-14 ? normalize( cut ) * ( dot( cut, n ) < 0.0 ? - 1.0 : 1.0 ) : n;
-	// along the face, and up it
-	vec2 q = vec2( w.x * n.z - w.z * n.x, w.y );
-	if ( abs( n.y ) > 0.7 ) q = w.xz;
-	float run = mix( 0.45, upNoise( vec2( q.x * 11.0, q.y * 1.1 ) ), seen ), cloud = upNoise( q * 1.7 + 11.0 );
+	// NOT along the face: that was the place times the normal, and kilometres from the map's middle a normal that is
+	// off by a hair moves the place by metres, another one at each pixel. A stop sign's back was all grains (2026-12-28)
+	float run = mix( 0.45, upNoise3( w * vec3( 11.0, 1.1, 11.0 ) ), seen ), cloud = upNoise3( w * 1.7 + 11.0 );
 	float up = smoothstep( 0.3, 0.9, n.y ), under = smoothstep( 0.2, 0.9, - n.y );
 	float dirt = a * ( 0.12 + 0.34 * smoothstep( 0.45, 0.9, run ) * ( 1.0 - up ) + 0.2 * cloud + 0.3 * up + 0.2 * under );
 	// years of sun take the colour out before the dirt takes the light
@@ -168,14 +173,14 @@ void upThing( inout vec3 c, inout float rough, inout float metal, vec3 w, vec3 n
 	if ( r > 0.0 ) {
 		// rust starts at spots and edges and runs down from them. Only what is metal, or was painted over it, has it:
 		// a pale post more than a dark plastic lid
-		float spot = upNoise( q * 6.3 + 3.0 ) * 0.58 + upNoise( q * 19.0 ) * 0.42 * seen + 0.21 * ( 1.0 - seen );
-		float drip = upNoise( vec2( q.x * 23.0, q.y * 0.8 + 5.0 ) ) * seen;
+		float spot = upNoise3( w * 6.3 + 3.0 ) * 0.58 + upNoise3( w * 19.0 ) * 0.42 * seen + 0.21 * ( 1.0 - seen );
+		float drip = upNoise3( w * vec3( 23.0, 0.8, 23.0 ) + 5.0 ) * seen;
 		float where_ = upNoise( w.xz * 0.37 + 40.0 ) * 0.22;
 		float on = smoothstep( 1.02 - 0.42 * r, 1.12 - 0.42 * r, spot + where_ + 0.12 * cloud + 0.06 * drip );
 		float stain = smoothstep( 0.9 - 0.42 * r, 1.12 - 0.42 * r, spot * 0.7 + where_ + 0.3 * drip ) * ( 1.0 - up );
 		float bare = 0.45 + 0.55 * smoothstep( 0.05, 0.3, metal + lum );
 		c = mix( c, c * vec3( 0.62, 0.36, 0.2 ), stain * 0.55 * bare );
-		c = mix( c, mix( vec3( 0.065, 0.026, 0.013 ), vec3( 0.17, 0.066, 0.022 ), upNoise( q * 31.0 ) ), on * 0.9 * bare );
+		c = mix( c, mix( vec3( 0.065, 0.026, 0.013 ), vec3( 0.17, 0.066, 0.022 ), upNoise3( w * 31.0 ) ), on * 0.9 * bare );
 		rough = mix( rough, 0.95, on );
 		metal *= 1.0 - on;
 	}
@@ -186,7 +191,7 @@ void upThing( inout vec3 c, inout float rough, inout float metal, vec3 w, vec3 n
 const LAY = /* glsl */ `
 #if defined( USE_FOG ) && defined( UPKEEP )
 	#if UPKEEP == 1 || UPKEEP == 3
-	if ( uUpC.w + uUpC.z + uUpB.z > 0.0 ) upThing( diffuseColor.rgb, roughnessFactor, metalnessFactor, vFogWorld, normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz ), vUpkeep );
+	if ( uUpC.w + uUpC.z + uUpB.z > 0.0 ) upThing( diffuseColor.rgb, roughnessFactor, metalnessFactor, vFogWorld, normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz ), ( vec4( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ), 0.0 ) * viewMatrix ).xyz, vUpkeep );
 	#elif UPKEEP == 2
 	if ( uUpD.y > 0.0 ) upCar( diffuseColor.rgb, roughnessFactor, metalnessFactor, vFogWorld, normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz ), vUpkeep );
 	#endif

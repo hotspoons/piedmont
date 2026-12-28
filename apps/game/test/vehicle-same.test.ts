@@ -83,7 +83,12 @@ describe('the vehicles of before', () => {
     expect(Object.keys(was.rows)).toHaveLength(25)
   })
   it('have the numbers they had', () => {
-    for (const [id, r] of Object.entries(was.rows)) expect(numbers(is.rows[id]), id).toEqual(numbers(r))
+    for (const [id, r] of Object.entries(was.rows)) {
+      const now = numbers(is.rows[id]) as Record<string, unknown>
+      // since then the drone can be left on the ground and flown again
+      if (id === 'omnicopter') delete now.board
+      expect(now, id).toEqual(numbers(r))
+    }
     expect(is.templates).toEqual(was.templates)
     expect(is.presets).toEqual(was.presets)
   })
@@ -98,7 +103,7 @@ describe('the vehicles of before', () => {
 
 /** a row without what a definition adds to it, and without the craft's own name and note, which nothing reads */
 function numbers(r: ModeRow): unknown {
-  const { medium: _m, icon: _i, hud: _h, ...rest } = plain(r) as ModeRow & { medium?: unknown; icon?: unknown; hud?: unknown }
+  const { medium: _m, icon: _i, hud: _h, fits: _f, ...rest } = plain(r) as ModeRow & { medium?: unknown; icon?: unknown; hud?: unknown; fits?: unknown }
   if (rest.motion?.model === 'air') { const c = rest.motion.craft as { name?: string; note?: string }; delete c.name; delete c.note }
   return rest
 }

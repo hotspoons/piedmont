@@ -231,7 +231,7 @@ export function injectCoat(shader: { fragmentShader: string; uniforms: Record<st
  * instead of a wrong reflection. `vCarWorld` carries the fragment's world position for that fade.
  *
  * How much the cube shows is the paint's own reflectance: a dielectric (paint) reflects ~4% head-on
- * and everything at a grazing angle, a metal reflects at every angle. So a metal-finish car reads as
+ * and everything at a grazing angle, a metal reflects at every angle, in its own colour. So a metal-finish car reads as
  * a real mirror square-on instead of only glinting at its edges, and the captured sun is a sharp
  * image rather than the standard material's roughness-blurred blob. `uCarProbeGain` folds in the
  * global REFLECT dial so that knob moves the probe as well as the sky map it replaces.
@@ -242,8 +242,9 @@ const CAR_PROBE = /* glsl */ `
     vec3 cpN = normalize(normal);
     vec3 cpV = normalize(vViewPosition);
     float cpNdv = clamp(dot(cpN, cpV), 0.0, 1.0);
-    float cpBase = mix(0.04, 1.0, clamp(metalness, 0.0, 1.0));
-    float cpFres = cpBase + (1.0 - cpBase) * pow(1.0 - cpNdv, 5.0);
+    // a metal's mirror is the metal's colour: in white, a red car under a bright sky was a white one
+    vec3 cpBase = mix(vec3(0.04), clamp(diffuseColor.rgb * 1.1 + 0.03, 0.0, 1.0), clamp(metalness, 0.0, 1.0));
+    vec3 cpFres = cpBase + (1.0 - cpBase) * pow(1.0 - cpNdv, 5.0);
     vec3 cpW = transformDirectionByInverseViewMatrix(reflect(-cpV, cpN), viewMatrix);
     // from where this bit of paint IS, not where the cube was taken: between captures the street still slides
     vec3 cpCol = textureCube(uCarProbe, probeDir(vCarWorld, cpW, uCarProbeOrigin, uCarProbeProxy, uCarProbeDepth, uCarProbeLens)).rgb;
@@ -251,7 +252,7 @@ const CAR_PROBE = /* glsl */ `
     #if defined( UPKEEP ) && defined( USE_FOG )
     cpFade *= 1.0 - upFilm; // no mirror under dirt
     #endif
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, cpCol, clamp(uCarProbeBlend * cpFres * cpFade * uCarProbeGain, 0.0, 1.0));
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, cpCol, clamp(uCarProbeBlend * cpFres * cpFade * uCarProbeGain, vec3(0.0), vec3(1.0)));
   }
 }
 `

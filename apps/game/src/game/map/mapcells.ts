@@ -107,7 +107,7 @@ class Out {
 }
 
 /** a line as a strip, widened in the shader so that it is never too thin to see */
-export function ribbon(out: Out, pts: P[], half: number, kind: number, ox: number, oy: number, o: { z?: (i: number) => number; caps?: boolean; grow?: number } = {}): void {
+export function ribbon(out: Out, pts: P[], half: number, kind: number, ox: number, oy: number, o: { z?: (i: number) => number; caps?: boolean; grow?: number; /** a point with a fourth number is that wide there: a river */ own?: boolean } = {}): void {
   const n = pts.length
   if (n < 2) return
   const nx: number[] = [], ny: number[] = []
@@ -116,7 +116,7 @@ export function ribbon(out: Out, pts: P[], half: number, kind: number, ox: numbe
     nx.push(-dy / l); ny.push(dx / l)
   }
   const base = out.at, grow = o.grow ?? 0
-  const put = (i: number, wx: number, wy: number) => out.v.push(pts[i][0] - ox, pts[i][1] - oy, o.z ? o.z(i) : 0, wx, wy, half, kind, grow)
+  const put = (i: number, wx: number, wy: number) => out.v.push(pts[i][0] - ox, pts[i][1] - oy, o.z ? o.z(i) : 0, wx, wy, o.own ? (pts[i][3] ?? half * 2) / 2 : half, kind, grow)
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1), b = Math.min(n - 2, i)
     let mx = nx[a] + nx[b], my = ny[a] + ny[b]
@@ -252,7 +252,7 @@ export function buildCell(part: MapPart, box: [number, number, number, number], 
   }
 
   const lines = (list: { pts: P[]; half: number; kind: LineKind }[], out: Out) => {
-    for (const l of list) for (const run of within(l.pts, box)) ribbon(out, simplify(run, tol), l.half, kindOf(l.kind), ox, oy)
+    for (const l of list) for (const run of within(l.pts, box)) ribbon(out, simplify(run, tol), l.half, kindOf(l.kind), ox, oy, { own: l.kind === 'stream' })
   }
   lines((part.water?.lines ?? []).filter((w) => !w.culvert && w.pts?.length > 1).map((w) => ({ pts: w.pts, half: (w.width_m ?? 2) / 2, kind: 'stream' })), under)
   for (const w of part.water?.lines ?? []) if (w.name && !w.culvert) nameAlong(w.name, w.pts, 1, 'water')

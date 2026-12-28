@@ -80,6 +80,8 @@ export let UPKEEP_WEEDS = 1
 export let UPKEEP_LITTER = 1
 /** 0 clear, 1 rain, 2 sleet, 3 snow, 4 ice, 5 cloudy, 6 overcast, 7 storm, 8 simulated, 9 real (visuals/weather.ts WEATHERS) */
 export let WEATHER = 0
+/** real weather: 0 as it is now, 1 as it was (or is forecast) at the world clock's date and time */
+export let WEATHER_WHEN = 0
 /** the box of falling particles that follows the camera, × the weather's own size */
 export let WEATHER_BOX = 1
 /** particle density × this */
@@ -1300,7 +1302,7 @@ export let CAR_PROBE_REACH = 60
 /**
  * 512, not 1048: the probe is seen through the car's roughness, and at 175 mph the capture ran
  * nearly continuously (a face a frame, a whole scene render each) — 4–5 ms of CPU and the GPU to
- * match (2026-10-08). Half the resolution is a quarter of the fill; CAR_PROBE_MOVE 60 keeps the
+ * match (2026-10-08). Half the resolution is a quarter of the fill; CAR_PROBE_MOVE 40 keeps the
  * move trigger from re-arming every third of a second at speed.
  */
 export let CAR_PROBE_RES = 512
@@ -1324,7 +1326,7 @@ export let CAR_PROBE_SPREAD = 1
 /** frames from one face of a refresh to the next */
 export let CAR_PROBE_EVERY = 2
 /** live mode: metres the car may move before the probe is re-captured; 0 disables the movement gate */
-export let CAR_PROBE_MOVE = 60
+export let CAR_PROBE_MOVE = 40
 /**
  * Environment-map reflections on shiny surfaces (paint, glass, water). The sky is already an
  * environment map; this is how hard those surfaces mirror it. Rough roads stay diffuse.
@@ -2281,6 +2283,7 @@ export const TUNE_TABS: TuneTab[] = [
         collapsed: false,
         keys: [
           tune('WEATHER', () => WEATHER, (v) => (WEATHER = v), [0, 9], 1, '0 clear 1 rain 2 sleet 3 snow 4 ice 5 cloudy 6 overcast 7 storm 8 simulated from the climate of the place 9 real: weather stations, radar and the National Weather Service forecast for the world clock (US; asks their servers)'),
+          tune('WEATHER_WHEN', () => WEATHER_WHEN, (v) => (WEATHER_WHEN = v), [0, 1], 1, 'real weather: 0 as it is outside now, 1 as it was, or is forecast, at the date and time of the world clock'),
           tune('WEATHER_RATE', () => WEATHER_RATE, (v) => (WEATHER_RATE = v), [0, 4], 0.05, 'how much is falling'),
           tune('WEATHER_OPACITY', () => WEATHER_OPACITY, (v) => (WEATHER_OPACITY = v), [0, 2], 0.05),
           tune('WEATHER_WIND', () => WEATHER_WIND, (v) => (WEATHER_WIND = v), [0, 4], 0.05, 'sideways drift ×'),

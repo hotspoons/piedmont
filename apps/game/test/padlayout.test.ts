@@ -208,12 +208,12 @@ describe('running on the pad, on foot and as an animal', () => {
     inp.drive(); expect(boost()).toBe(false)
     hold({ 10: 1 }, -1); hold({}, -1); expect(inp.intent('ground').boost).toBe(false); expect(boost()).toBe(false)
   })
-  it('is the hawk’s too while it stands: the stick walks it, and in the air the click is the map again', () => {
+  it('is the hawk’s too while it stands: the stick walks it, and in the air the click is nothing', () => {
     const { inp, hold } = at()
     hold({}, -1); hold({ 10: 1 }, -1)
     expect(inp.intent('flap', true)).toMatchObject({ fwd: 1, boost: true })
     expect(inp.padHotkey('map', inp.ownPad('flap', false, true))).toBe(false)
-    expect(inp.padHotkey('map', inp.ownPad('flap', false, false))).toBe(true)
+    expect(inp.padHotkey('map', inp.ownPad('flap', false, false))).toBe(false)
     expect(inp.intent('flap', false)).toMatchObject({ fwd: 0, boost: false })
   })
   it('leaves the keyboard holding Shift', () => {
@@ -230,6 +230,12 @@ describe('a saved layout', () => {
   it('moves from the old defaults', () => {
     const p = v3(); movePad(p)
     expect(p).toEqual(DEFAULT_PAD)
+  })
+  it('takes the map off the left stick, and leaves it where a player put it', () => {
+    const p = { ...structuredClone(DEFAULT_PAD), map: ['b10'], sprint: ['b5'] }; movePad(p, 5)
+    expect(p.map).toEqual([]); expect(p.sprint).toEqual(['b5']); expect(p.stunt).toEqual(['b10'])
+    const q = { ...structuredClone(DEFAULT_PAD), map: ['b11'] }; movePad(q, 5)
+    expect(q.map).toEqual(['b11'])
   })
   it('keeps what the player chose', () => {
     const p = { ...v3(), objNext: ['b11'], fire: ['b1'] }; movePad(p)

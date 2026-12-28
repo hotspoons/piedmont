@@ -1,7 +1,7 @@
 // The page in front of the editor: sign in, or make the first administrator from the setup link.
 import { callout } from '../../ui/controls'
 import { button, el } from '../../ui/shell'
-import { accountCall, nameField, pageAfter, passwordField, signInForm, smallForm, whoAmI, type Who } from './signin'
+import { accountCall, nameField, pageAfter, passwordField, passwordHint, signInForm, smallForm, whoAmI, type Who } from './signin'
 import { Refused } from './signin'
 
 /** what the service means by the one word it puts in the address when a sign-in elsewhere fails */
@@ -29,9 +29,9 @@ const show = (title: string, ...what: (HTMLElement | string)[]) => {
   card.querySelector<HTMLInputElement>('input')?.focus()
 }
 
-function drawSetup(token: string) {
+function drawSetup(token: string, min?: number) {
   const name = nameField()
-  const one = passwordField('Password', 'new-password', 'At least 12 characters. A few words in a row are easy to remember.')
+  const one = passwordField('Password', 'new-password', passwordHint(min))
   const two = passwordField('The same again', 'new-password')
   show(
     'Set up this editor',
@@ -50,7 +50,7 @@ function drawSetup(token: string) {
 
 function draw(who: Who) {
   if (who.off || who.signedIn) return goOn()
-  if (who.setup && setupToken) return drawSetup(setupToken)
+  if (who.setup && setupToken) return drawSetup(setupToken, who.minPassword)
   if (who.setup) {
     const p = el('p', 'login-text', 'This editor has no users yet. Its log shows a setup link: open that link to make the first administrator.')
     const c = el('p', 'login-text', 'Or run this where the editor runs:')

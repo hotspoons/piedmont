@@ -12,7 +12,7 @@ spells, what is in your hand.
 | | Keyboard | Gamepad |
 |---|---|---|
 | Cast the picked spell | T | right stick click |
-| Next spell | Z | D-pad down, unless the game uses it for something else |
+| Next spell | Z | D-pad down on foot, unless the game uses it for something else |
 | Next weapon, then bare hands | Y | RB, on foot |
 | Use what is in your hand | J, or the left mouse button | X |
 

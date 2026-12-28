@@ -1,4 +1,4 @@
-import { GiPass, installGiChunks } from './visuals/ssgi'
+import { GiPass, giMover, installGiChunks } from './visuals/ssgi'
 import { installLightGridChunks, lightGrid } from './visuals/lightgrid'
 import { installSettledChunks } from './visuals/settled'
 import { installUpkeepChunks, setUpkeepAmounts } from './visuals/upkeep'
@@ -13,7 +13,7 @@ import { tickBreeze } from './visuals/breeze'
 import { loadClimate } from './world/climate'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { airAbove, computeSky, dipAt, luminance, SKY_H, SKY_W, type SkyModel } from './visuals/atmosphere'
-import { overcast, shutOff } from './weather/relations'
+import { fallingAt, overcast, shutOff } from './weather/relations'
 import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
@@ -137,6 +137,7 @@ import { plantUniforms } from './flora/plantmaterial'
 import { STYLE, styled, isStyle, type Style } from './visuals/style'
 import { setRelief, relief, clampRelief, spineDatum, reliefManifest } from './visuals/relief'
 import { WorldClock, sunMoment, sunPosition, sunVector } from './visuals/sun'
+import { placeZone } from './visuals/placezone'
 import { readClockPin, saveClockPin, shortDate } from './visuals/clockpin'
 import { SplatField, attachmentsFor } from './visuals/splats'
 import { antialiasFor, bootSlug, noteCaptureAttached, postAAFor } from './visuals/render'
@@ -177,6 +178,8 @@ import { chaseLook, tiltUp, upLimit, LOWEST } from './game/move/chaselook'
 import { ArmOut, sidearm, type WorldArms } from './game/powers/armout'
 import { heldOf } from './game/npc/held'
 import { DoorButton, doorOrBlow, inFight } from './game/move/doorbutton'
+import { BARE, CarGear, GEAR_HOLD_S, GEAR_REACH, gearRows } from './game/modes/gear'
+import { ProgramMenus } from './game/session/programmenu'
 import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
 import { GameHud, type Waypoint } from './ui/gamehud'
 import { markIcon, modeIcon } from './ui/gamepics'
@@ -566,23 +569,13 @@ applyDetail(tuneUI, detailNow(), false)
 // a browser that saved SCREEN_WAKE_LOCK on gets its lock back at boot, not at the first retune
 void setWakeLock(T.SCREEN_WAKE_LOCK > 0)
 
-/**
- * The zone the clock's date and time are read and written in.
- *
- * The SITE's, not the browser's. A world in Maryland shows Maryland's evening whoever is looking
- * at it — otherwise setting "19:00" from another continent puts the sun somewhere else, which is
- * exactly the trap a headless probe fell into earlier today when it asked for 22:00, got UTC, and
- * measured a sky with the sun ten degrees above the horizon.
- *
- * Longitude is the honest approximation: an IANA zone would need a lookup this app does not carry,
- * and the difference between solar time and civil time is under an hour almost everywhere.
- */
+/** the time zone of the map on screen (visuals/placezone.ts); without a map, the viewer's */
+let zoneOf: { lat: number; lon: number; zone: string } | null = null
 function siteZone(): string {
-  const lon = site?.manifest.frame?.anchor?.lon
-  if (lon === undefined) return Intl.DateTimeFormat().resolvedOptions().timeZone
-  const off = Math.round(lon / 15)
-  // Etc/GMT is signed the other way round from everything else, which is a real and famous trap
-  return off === 0 ? 'Etc/GMT' : `Etc/GMT${off > 0 ? '-' : '+'}${Math.abs(off)}`
+  const a = site?.manifest.frame?.anchor, own = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (a?.lon === undefined) return own
+  if (zoneOf?.lon !== a.lon || zoneOf.lat !== a.lat) zoneOf = { lat: a.lat, lon: a.lon, zone: placeZone(a.lat, a.lon, own) }
+  return zoneOf.zone
 }
 const ui = new ViewerUI({
   drawer: { why: drawer.why, get: () => (gpu ? 'webgpu' : 'webgl'), set: chooseDrawer },
@@ -676,12 +669,8 @@ const menu = new GameMenu({
     abandon: () => { raceWorld?.session.abandon(); toast('Race abandoned. Drive back into the ring to try again', 'info', 5000) },
   },
   display: {
-    season: {
-      // the date it goes by is said, so a clock somebody moved can be seen to have been moved
-      get options() { return [{ value: 'date', label: `by the date (${shortDate(worldClock.parts(siteZone()).date)}${T.WINTER_TREES > 0 ? '' : ', no winter'})` }, ...SEASONS.map((v) => ({ value: v as string, label: v as string }))] },
-      get: () => (seasonPinned ? season : 'date'),
-      set: (v) => { if (v === 'date') seasonByDate(); else setSeason(v as Season) },
-    },
+    get season() { return dayChoice },
+    date: { get: () => worldClock.parts(siteZone()).date, set: (d) => setWorldTime(d, worldClock.parts(siteZone()).time) },
     style: { options: STYLES.map((v) => ({ value: v, label: v })), get: () => style, set: (v) => setStyle(v as Style) },
     relief: {
       options: RELIEFS.map((k) => ({ value: k, label: k === '1' ? 'as measured' : `${k}× hills` })),
@@ -694,6 +683,11 @@ const menu = new GameMenu({
       set: (v) => chooseTrees(v as 'realistic' | 'cards' | 'lollipop'),
     },
     weather: { options: WEATHERS.map((v) => ({ value: v, label: weatherLabel(v) })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
+    weatherWhen: {
+      options: [{ value: 'now', label: 'current' }, { value: 'clock', label: 'season date and time' }],
+      get: () => (T.WEATHER_WHEN < 0.5 ? 'now' : 'clock'),
+      set: (v) => { tuneKey('WEATHER_WHEN')?.set(v === 'clock' ? 1 : 0); onTuneChange() },
+    },
     upkeep: { get options() { return upkeepChoice().options }, get: () => upkeepChoice().value, set: (v) => chooseUpkeep(v) },
     reflections: {
       options: [{ value: 'auto', label: 'auto' }, { value: 'full', label: 'full' }, { value: 'simple', label: 'simple' }],
@@ -1128,8 +1122,15 @@ document.body.append(ridePrompt.root)
 const door = new DoorButton()
 const holdSign = new HoldSign()
 /** a game's own menu (api.ui.menu) */
-const programMenu = new ProgramMenuView((i) => game?.menus.choose(i), () => (input.onPad ? { pick: 'A', back: 'B' } : { pick: 'Enter', back: 'Esc' }))
+const programMenu = new ProgramMenuView((i) => (ownMenu.open ? ownMenu : game?.menus)?.choose(i), () => (input.onPad ? { pick: 'A', back: 'B' } : { pick: 'Enter', back: 'Esc' }))
 document.body.append(holdSign.root, programMenu.root)
+/** the engine's own list in the same dress, beside a car (tickGear) */
+const ownMenu = new ProgramMenus((fn) => fn())
+ownMenu.changed = (v) => { input.claim('menu', v ? MENU_CONTROLS : null); programMenu.show(v) }
+/** what has been taken into which car (modes/gear.ts), and the button that is held for it */
+const gear = new CarGear(), gearHold = new DoorButton(GEAR_HOLD_S)
+/** the car beside the player that has something for them, and the one that what they wear came out of */
+let gearCar: DrivableCar | null = null, wornFrom: { car: DrivableCar; id: ModeId } | null = null
 /** what the G key would do now */
 let ride: Ride | null = null
 let rideAt = 0
@@ -3557,7 +3558,7 @@ function programHost(): ProgramHost {
         if (policy.unknown.length) toast(`program: no such setting: ${policy.unknown.join(', ')}`, 'warn', 6000)
       },
       hud: (part, on) => policy.setHud(part, on),
-      menu: (v) => { input.claim('menu', v ? MENU_CONTROLS : null); programMenu.show(v) },
+      menu: (v) => { if (v) ownMenu.clear(); input.claim('menu', v ? MENU_CONTROLS : null); programMenu.show(v) },
     },
     people: {
       crowd: () => people.need(),
@@ -3880,6 +3881,10 @@ const mayRide = (id: ModeId): boolean => (programModes?.length ? programModes.in
 /** on the car model, with a body in the physics; everything else is the figure's (game/modes/player.ts) */
 const isCar = (id: ModeId): boolean => modeRow(id).motion === null
 /** where the player is: the car, the body they are in, or the free camera */
+/** what is drawn where the player is: their own reflection does without it. Of a jet ski it was the hull from inside, in every river */
+function playerShape(): THREE.Object3D | null {
+  return !drive.on && me?.held && me.model ? me.model : drive.car?.mesh ?? null
+}
 function playerPos(): THREE.Vector3 {
   return drive.on && drive.car ? drive.car.pos : me?.held ? me.pos : camera.position
 }
@@ -4214,6 +4219,8 @@ function boarded(want: ModeId | null, go: () => void, how: () => Pick<ModeEvent,
   go()
   const id = currentMode()
   if (!id || (want ? id !== want : !drive.on)) return
+  // what they had on goes in with them
+  if (drive.on && drive.car && was && modeRow(was).fits) gear.stow(drive.car, was)
   modeName.show(modeRow(id).name, modeHint(modeRow(id), { onPad: input.onPad, keys: settings.data.keys, pad: settings.data.pad }), '', '', modeIcon(id, modeRow(id)))
   modeEvents.tell('enter', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
   modeEvents.tell('change', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
@@ -4241,6 +4248,15 @@ function blink(go: () => void): void {
   requestAnimationFrame(() => { d.style.opacity = '1' })
   setTimeout(() => { go(); setTimeout(() => { d.style.opacity = '0'; setTimeout(() => d.remove(), 400) }, 450) }, 320)
 }
+/** its name in the middle of a sentence: the horse, the ATV */
+const inWords = (name: string): string => name.split(' ').map((w) => (w.length > 1 && w === w.toUpperCase() ? w : w.toLowerCase())).join(' ')
+/** what somebody got off */
+const leftSource: RideSource = (at, reach) => {
+  const n = left.near(at)
+  if (!n || n.d > reach || !mayRide(n.left.id)) return null
+  const row = modeRow(n.left.id)
+  return { d: n.d, verb: row.board!.verb, name: `the ${inWords(row.name)}`, board: () => boarded(n.left.id, () => { const l = left.take(n.left); me!.enter(l.id, me!.from(), l); embody() }) }
+}
 const rideSources: RideSource[] = [
   // the player's own, and those driven before
   (at, reach) => {
@@ -4249,17 +4265,11 @@ const rideSources: RideSource[] = [
     for (const o of mine ? [mine, ...garage] : garage) {
       if (!mayRide(o.id)) continue
       const d = apart(at, carBox(o.car, o.vehicle))
-      if (d <= reach && (!best || d < best.d)) best = { d, verb: modeRow(o.id).board?.verb ?? 'Get in', name: o.id === 'drive' ? 'the car' : `the ${modeRow(o.id).name.toLowerCase()}`, board: () => boarded(o.id, () => { if (o.car !== drive.car) useCar(o); setDrive(true) }) }
+      if (d <= reach && (!best || d < best.d)) best = { d, verb: modeRow(o.id).board?.verb ?? 'Get in', name: o.id === 'drive' ? 'the car' : `the ${inWords(modeRow(o.id).name)}`, board: () => boarded(o.id, () => { if (o.car !== drive.car) useCar(o); setDrive(true) }) }
     }
     return best
   },
-  // what somebody got off
-  (at, reach) => {
-    const n = left.near(at)
-    if (!n || n.d > reach || !mayRide(n.left.id)) return null
-    const row = modeRow(n.left.id)
-    return { d: n.d, verb: row.board!.verb, name: `the ${row.name.toLowerCase()}`, board: () => boarded(n.left.id, () => { const l = left.take(n.left); me!.enter(l.id, me!.from(), l); embody() }) }
-  },
+  leftSource,
   // parked at the kerb or in a lot, or knocked out of there
   (at, reach) => {
     const n = looseCars()?.near(at, reach)
@@ -4284,7 +4294,8 @@ const rideSources: RideSource[] = [
 function getOut(): boolean {
   if (!site || !me) return false
   const no = (why: string) => { toast(why, 'info', 1400); return false }
-  const feet = modesOffered().filter((id) => modeRow(id).boards)
+  // nobody gets out with anything on: it is in the car (tickGear)
+  const feet = modesOffered().filter((id) => modeRow(id).boards && !modeRow(id).fits)
   const foot = feet.includes(lastFoot) ? lastFoot : feet[0]
   const car = drive.on ? drive.car : null, id = car ? carId : me.held ? me.id : null
   if (!id || !modeRow(id).board) return false
@@ -4298,7 +4309,7 @@ function getOut(): boolean {
   if (!spot) return no('no room to get out here')
   keepView()
   if (car) setDrive(false)
-  else { const l = me.getOff(); if (l) left.add(l) }
+  else { const l = me.getOff(); if (l) { left.add(l); if (wornFrom?.id === l.id) gear.leftOut(l, wornFrom.car) } }
   me.enter(foot, { at: spot, yaw: box.yaw, vel: { x: 0, y: 0, z: 0 }, exact: true })
   embody()
   modeName.show(modeRow(foot).name, '', '', '', modeIcon(foot, modeRow(foot)))
@@ -4308,7 +4319,48 @@ function getOut(): boolean {
 }
 /** the way of walking last used */
 let lastFoot: ModeId = 'walk-third'
-modeEvents.on('change', (e) => { if (e.mode && modeRow(e.mode).boards) lastFoot = e.mode })
+modeEvents.on('change', (e) => { if (e.mode && modeRow(e.mode).boards && !modeRow(e.mode).fits) lastFoot = e.mode; if (e.mode !== wornFrom?.id) wornFrom = null })
+
+/** standing about as a human, with nothing on that keeps them out of a car */
+const asHuman = (): boolean => !drive.on && !!me?.held && (!!me.row?.boards || !!me.row?.fits) && me.state.grounded
+/** the nearest car within reach that has something in it for the player; null in a fight, where the button is the guard */
+function carWithGear(): DrivableCar | null {
+  if (!policy.transport || paused || !asHuman() || brawling()) return null
+  let best: DrivableCar | null = null, near = GEAR_REACH
+  const mine = thisCar()
+  for (const o of mine ? [mine, ...garage] : garage) {
+    if (!gear.of(o.car).length) continue
+    const d = apart(me!.state.at, carBox(o.car, o.vehicle))
+    if (d < near) { near = d; best = o.car }
+  }
+  return best
+}
+function openGear(): boolean {
+  const car = gearCar = carWithGear()
+  if (!car || ownMenu.open || game?.menus.open) return false
+  const wearing = me!.row!.fits ? me!.id! : null
+  ownMenu.show({ title: 'In the car', items: gearRows(gear.of(car).filter(mayRide), wearing, (id) => modeRow(id).name), pick: (id) => { if (car === carWithGear()) putOn(id === BARE ? null : id, car) } })
+  return ownMenu.open
+}
+/** out of the car and on; `null`: back into it, and on foot */
+function putOn(id: ModeId | null, car: DrivableCar): void {
+  const feet = modesOffered().filter((m) => modeRow(m).boards && !modeRow(m).fits)
+  const to = id ?? (feet.includes(lastFoot) ? lastFoot : feet[0])
+  if (!to || !me) return
+  // what lies about from the last time is what is put on now
+  if (id) for (const l of left.list.filter((q) => q.id === id && gear.isFrom(q, car))) left.remove(l)
+  keepView()
+  setMode(to)
+  wornFrom = id && currentMode() === id ? { car, id } : null
+}
+/** the pad's button, held beside the car, and the list that goes when the player does */
+function tickGear(dt: number): void {
+  if (ownMenu.open && !carWithGear()) ownMenu.clear()
+  if (!gearHold.button && gearCar) for (const b of settings.data.pad.gear ?? []) if (input.wentDown(b) && !input.claimed(b) && carWithGear()) { gearHold.press(b); input.claim('gear', [b]) }
+  const what = gearHold.button ? gearHold.step(dt, input.isDown(gearHold.button)) : null
+  if (!gearHold.button) input.claim('gear', null)
+  if (what === 'hold') openGear()
+}
 
 /** what is within reach, five times a second, and what the key would do about it */
 function tickRide(): void {
@@ -4317,21 +4369,31 @@ function tickRide(): void {
   rideAt = now
   const id = currentMode(), row = id ? modeRow(id) : null
   const free = policy.transport && !paused && !!me
-  ride = free && row?.boards && me!.held ? nearestRide([...(modesOffered().includes('drive') ? rideSources : rideSources.slice(0, 2)), liftSource], me!.state.at) : null
+  // on a board or with wings there are the cars, which it fits into; for anything else they get off first
+  const cars = modesOffered().includes('drive') ? rideSources : rideSources.slice(0, 2)
+  const sources = row?.boards && !row.fits ? [...cars, liftSource] : row?.fits ? cars.filter((s) => s !== leftSource) : null
+  ride = free && sources && asHuman() ? nearestRide(sources, me!.state.at) : null
+  gearCar = free ? carWithGear() : null
   // on the pad the button may be the blow just now, and then it is not the door
   const blow = input.onPad && blowOrDoor() === 'blow'
   const key = input.onPad ? padBindingLabel((settings.data.pad.enter ?? [])[0] ?? '') : keyLabel((settings.data.keys.enter ?? [])[0] ?? '')
   // the way out is said only to a hand that has no key for it
   const out = free && !ride && row?.board && coarse.matches && Math.abs(drive.on ? drive.car?.speed ?? 0 : me!.state.speed) < 1
-  ridePrompt.show(ride && !blow ? { key: coarse.matches ? '' : key, text: `${ride.verb}: ${ride.name}` } : out ? { key: '', text: 'Get out' } : null)
+  const hold = input.onPad ? `Hold ${padBindingLabel((settings.data.pad.gear ?? [])[0] ?? '')}` : keyLabel((settings.data.keys.gear ?? [])[0] ?? '')
+  ridePrompt.show(ride && !blow ? { key: coarse.matches ? '' : key, text: `${ride.verb}: ${ride.name}` } : out ? { key: '', text: 'Get out' } : null,
+    gearCar && !ownMenu.open ? { key: coarse.matches ? '' : hold, text: 'What is in the car', press: () => { openGear() } } : null)
 }
 const coarse = matchMedia('(pointer: coarse)')
+/** somebody is at the player, at arm's length */
+function brawling(): boolean {
+  const c = people.crowd
+  return !!c && people.allowed !== false && inFight(c.list.map((n) => ({ gap: n.gap, foe: n.foe === c.me.e || n.grudge === c.me.e, out: n.f.act === 'out' })), c.me.f.since)
+}
 /** what the shared pad button is just now, on foot (move/doorbutton.ts); anywhere else it is the door */
 function blowOrDoor(): 'door' | 'blow' {
   const c = people.crowd
   if (!c || !me?.held || me.row?.scheme !== 'foot' || !(settings.data.pad.heavy ?? []).some((b) => (settings.data.pad.enter ?? []).includes(b))) return 'door'
-  const near = c.list.map((n) => ({ gap: n.gap, foe: n.foe === c.me.e || n.grudge === c.me.e, out: n.f.act === 'out' }))
-  return doorOrBlow({ fight: people.allowed !== false && inFight(near, c.me.f.since), door: !!ride, hands: people.fighting })
+  return doorOrBlow({ fight: brawling(), door: !!ride, hands: people.fighting })
 }
 /** the pad's way in and out and its reset, which are one button unless the player has parted them */
 function tickDoor(dt: number): void {
@@ -5036,7 +5098,7 @@ function applySky(s: Season, env = true) {
   skyOpen = openAbove()
   skyKm = eyeKm()
   // over the cloud it is a clear day
-  const w = skyOpen > 0 ? { ...under, skyMix: under.skyMix * (1 - skyOpen) } : under
+  const w = skyOpen > 0 ? { ...under, skyMix: under.skyMix * (1 - skyOpen), fogScale: THREE.MathUtils.lerp(under.fogScale, Math.min(1, under.fogScale), skyOpen) } : under
   const sunAt = sunNow()
   // day 1 → night 0, across civil twilight: the light changes fastest right at the horizon, which
   // is why the band is −6° to +4° and not something symmetric and tidy
@@ -5252,6 +5314,8 @@ function applyLights() {
 const litLamps = (): Pick<LampRig, 'lamps' | 'streaks' | 'floodLamps'> & { level: number } | null =>
   modeLamps?.root.parent ? modeLamps : drive.car ? { lamps: () => drive.car!.lamps(), streaks: () => drive.car!.streaks(), floodLamps: () => drive.car!.floodLamps(), level: drive.car.lampLevel } : null
 
+/** the moment whose weather it is. Real weather is what is outside now, unless it is asked for the world's own date and time */
+const weatherMs = (): number => (weather.choice === 'real' && T.WEATHER_WHEN < 0.5 ? Date.now() : worldClock.ms)
 /** the weather the WEATHER knob selects */
 function weatherNow(): Weather {
   return WEATHERS[Math.min(WEATHERS.length - 1, Math.max(0, Math.round(T.WEATHER)))]
@@ -5260,6 +5324,23 @@ function weatherNow(): Weather {
 let seasonPinned = !!url.param('season')
 function followDate() {
   if (!seasonPinned) site?.setDay(plantDay(worldClock.parts(siteZone()).date, T.WINTER_TREES > 0))
+}
+/** somebody is choosing the date, though it may still be today's */
+let datePicked = false
+/** which day it is made to be, for the menu and the settings: today, one that was picked, or a season whatever the day */
+const dayChoice = {
+  get options() {
+    const bare = T.WINTER_TREES > 0 ? '' : ', no winter'
+    return [{ value: 'date', label: `today (${shortDate(realDate())}${bare})` }, { value: 'pick', label: 'pick a date' }, ...SEASONS.map((v) => ({ value: v as string, label: v as string }))]
+  },
+  get: () => (seasonPinned ? season : datePicked || worldClock.parts(siteZone()).date !== realDate() ? 'pick' : 'date'),
+  set: (v: string) => {
+    datePicked = v === 'pick'
+    if (v !== 'date' && v !== 'pick') { setSeason(v as Season); return }
+    const now = worldClock.parts(siteZone())
+    if (v === 'date' && now.date !== realDate()) setWorldTime(realDate(), now.time)
+    seasonByDate()
+  },
 }
 /** the season back to what the date says: the leaves turn as the days go by */
 function seasonByDate(): void {
@@ -5735,6 +5816,8 @@ function hotkey(action: Action, shift = false): boolean {
     case 'pause':
       pause()
       return true
+    case 'gear':
+      return openGear()
     // the objective list pages: D-pad left / right, Q / E (Rich, 2026-09-30)
     case 'objPrev':
     case 'objNext':
@@ -5761,6 +5844,8 @@ addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') handsOn(
 /** the pad buttons that are hotkeys; the frame loop polls these */
 const PAD_HOTKEYS: Action[] = ['drive', 'lights', 'airLights', 'camera', 'map', 'footMap', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext', 'objList', 'mapIn', 'mapOut', 'mapReset']
 const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS.filter((a) => a !== 'footMap' && a !== 'airLights'), ...POWER_ACTIONS]
+/** somebody has put an action of their own on this pad button */
+const padTaken = (code: string) => Object.values(settings.data.pad).some((codes) => codes?.includes(code))
 /** the keys of a fight are its keys while there is anybody to fight, or something in the hand to fire */
 const handsUp = () => people.fighting || powers.trigger
 
@@ -5794,6 +5879,7 @@ addEventListener('keydown', (e) => {
     if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Enter' || e.code === 'Tab') e.preventDefault()
     return
   }
+  if (e.code === 'Escape' && !menu.open && ownMenu.open) { e.preventDefault(); ownMenu.press('back'); return }
   if (e.code === 'Escape' && !menu.open && game?.menus.open) { e.preventDefault(); game.menus.press('back'); return }
   if (e.code === 'Escape') {
     if (menu.open) { e.preventDefault(); menu.escape(); return }
@@ -5841,7 +5927,7 @@ addEventListener('keydown', (e) => {
   if (action && hotkey(action, e.shiftKey)) { e.preventDefault(); return }
   // a menu of the game's has these to itself, and a key a program named is its own where the player has bound nothing
   if (input.claimed(e.code)) { e.preventDefault(); return }
-  if (!action && game?.menus.key(e.code)) { e.preventDefault(); return }
+  if ((!action || action === 'gear') && game?.menus.key(e.code)) { e.preventDefault(); return }
   // the developer's own keys, not rebindable
   switch (e.code) {
     // P leaves the car for the photo view — and, since the game kept the glitch (Rich, 2026-10-08,
@@ -6139,7 +6225,7 @@ function frame() {
   else if (minimap?.open) {
     minimap.handle(input, dt)
     // the pad button that opened it shuts it; on foot that is a trigger, which zooms once it is open, and B shuts it
-    if (minimap.open && (settings.data.pad.map ?? []).some((b) => input.gamepadEnabled && input.gamepad.pressed(b))) openMap(false)
+    if (minimap.open && input.padConnected && [...(settings.data.pad.map ?? []), ...(padTaken('b13') ? [] : ['b13'])].some((b) => input.gamepad.pressed(b))) openMap(false)
   } else if (input.ui.pause) pause()
   handsOn()
   if (!menu.open && !finishView.open && !minimap?.open) {
@@ -6147,9 +6233,17 @@ function frame() {
     const scheme = me?.held ? me.row?.scheme ?? null : null, afoot = !!me?.held && me.afoot, own = input.ownPad(scheme, handsUp(), afoot)
     for (const a of PAD_HOTKEYS) if (a === 'footMap' ? afoot && input.padHotkey(a) : a === 'airLights' ? !!scheme && !afoot && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
     tickDoor(real)
+    tickGear(real)
     // the D-pad is the game's (api.ui.on); under it, what a game has whose program bound nothing
-    if (game && !paused) for (const b of input.game()) if (!game.menus.press(b) && b === 'down' && powers.armed && !menu.open) powers.hands({ cast: false, nextSpell: true, nextWeapon: false, fire: false }, camera, field)
-  } else { door.drop(); input.claim('door', null); holdSign.show(0, '') }
+    if (!paused) for (const b of input.game()) {
+      if (ownMenu.open) { ownMenu.press(b); continue }
+      if (game?.menus.press(b) || menu.open) continue
+      if (b === 'down' && game && me?.afoot && powers.choosesSpell) powers.hands({ cast: false, nextSpell: true, nextWeapon: false, fire: false }, camera, field)
+      // and under that, down is the whole map, left and right the vehicle before and the next, as Tab does (Rich, 2026-12-28)
+      else if (b === 'down' && !padTaken('b13')) { if (minimap) { openMap(true); break } }
+      else if ((b === 'left' || b === 'right') && mayPick() && !padTaken(b === 'left' ? 'b14' : 'b15')) hotkey('drive', b === 'left')
+    }
+  } else { door.drop(); gearHold.drop(); input.claim('door', null); input.claim('gear', null); holdSign.show(0, '') }
   // the frame's own clock, for the performance panel: `real` is the gap between frames, and the
   // work we do inside this function is measured separately so the two can be compared
   const cpu0 = performance.now()
@@ -6273,10 +6367,11 @@ function frame() {
    */
   const nowReal = performance.now()
   // the lamps are counted a frame after they light: a jump into the night had its town glow twenty seconds late
-  if (weather.tick(worldClock.ms, real, camera.position.x, camera.position.z, nowReal / 1000)) {
+  if (weather.tick(weatherMs(), real, camera.position.x, camera.position.z, nowReal / 1000)) {
     site?.setWeather(fallingOf(weather.air), lookOf(weather.air, weather.grey))
     clouds.setAir(weather.air, weather.cells, camera.position.x, camera.position.z)
   }
+  site?.setFalling(fallingAt(weather.air, weather.cells, camera.position.x, camera.position.z, Math.max(0, camera.position.y - clouds.ground)))
   if (!paused) {
     tickBreeze(weather.air, real)
     lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx, much: T.LIGHTNING, soft: calm.matches })
@@ -6763,7 +6858,7 @@ function frame() {
   const finishing = finishView.open && !finishView.capturePending
   // the car's own reflection probe: one cube render at the car, at most once a frame, and none
   // unless CAR_PROBES > 0. The car is hidden from its own capture.
-  if (!finishing && site) tickCarProbe(renderer, scene, playerPos(), drive.car?.mesh ?? null, probeSet, site.group, site.groundAt, mirrorsStreet() ? T.CAR_PROBE_REFRESH : Math.max(1, T.CAR_PROBE_REFRESH))
+  if (!finishing && site) tickCarProbe(renderer, scene, playerPos(), playerShape(), probeSet, site.group, site.groundAt, mirrorsStreet() ? T.CAR_PROBE_REFRESH : Math.max(1, T.CAR_PROBE_REFRESH))
   fpMark('carProbe')
   // per-body reflection probes, at most one capture a frame and none unless WATER_PROBES > 0
   if (!finishing) tickWaterProbes(renderer, scene, camera)
@@ -6802,6 +6897,7 @@ function frame() {
   }
   if (site && (mirrorsStreet() !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null) || (T.GI_SLICES > 0) !== (giPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
   if (giPass) {
+    giMover(drive.on || me?.held ? playerPos() : null, drive.on ? 9 : me?.row?.scheme === 'foot' ? 3 : 8)
     giPass.settings.slices = T.GI_SLICES
     giPass.settings.steps = T.GI_STEPS
     giPass.settings.radius = T.GI_RADIUS

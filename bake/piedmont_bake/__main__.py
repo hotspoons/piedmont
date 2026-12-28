@@ -279,6 +279,45 @@ def cmd_footprints(a: argparse.Namespace) -> None:
     print(f"  {a.slug}: {n} building relations; now run `export {a.slug}`", flush=True)
 
 
+def cmd_waterways(a: argparse.Namespace) -> None:
+    """Measure the water of an exported world again and put it in place, without exporting the rest.
+
+    The banks and lakes OSM maps as relations are fetched (a fresh bake does that itself, osm.py
+    `features`), `water.json` is written anew, and it goes into the manifest or the vector tiles,
+    wherever the world keeps it.
+    """
+    from shapely.geometry import shape as _shape
+
+    from . import export, osm, water
+    from .geo import Frame as _Frame
+
+    slugs = [a.slug] if a.slug != "all" else sorted(d.name for d in (DATA / "sites").glob("*") if (d / "web" / "manifest.json").exists())
+    for slug in slugs:
+        d = DATA / "sites" / slug
+        man = d / "web" / "manifest.json"
+        site = json.loads((d / "site.json").read_text())
+        frame = _Frame(site["frame"]["epsg"], tuple(site["frame"]["origin"]))
+        area = _shape(site.get("region") or site["road_band"]).convex_hull
+        fc = json.loads((d / "osm.geojson").read_text())
+        n = osm.add_relation_water(fc, osm._poly_filter(area, frame), CACHE / "overpass")
+        tmp = d / "osm.geojson.tmp"
+        tmp.write_text(json.dumps(fc))
+        tmp.replace(d / "osm.geojson")
+        w = water.measure(d)
+        if not w:
+            print(f"  {slug}: no ground to measure water on, left alone", flush=True)
+            continue
+        out = json.loads(man.read_text())
+        out["water"] = export._enu_water(frame, w, *site["frame"]["origin"])
+        tmp = man.with_name("manifest.json.tmp")
+        tmp.write_text(json.dumps(out, separators=(",", ":")))
+        tmp.replace(man)
+        if (out.get("vt") or {}).get("cells"):
+            cmd_vectors(argparse.Namespace(slug=slug, force=False))
+        banked = sum(1 for ln in w["lines"] if ln["pts"] and len(ln["pts"][0]) > 3)
+        print(f"  {slug}: {n} pieces of water from relations; {w['summary']['lines']} lines, {banked} of them from bank to bank, {w['summary']['areas']} areas", flush=True)
+
+
 def cmd_vectors(a: argparse.Namespace) -> None:
     """Split the heavy spatial arrays out of an already-exported manifest into per-1 km vector tiles.
 
@@ -775,6 +814,9 @@ def main() -> None:
     fp = sub.add_parser("footprints", help="add the buildings OSM maps as relations (courtyards) to an existing site")
     fp.add_argument("slug")
     fp.set_defaults(fn=cmd_footprints)
+    ww = sub.add_parser("waterways", help="fetch the river banks again and measure the water of an exported world anew, in place")
+    ww.add_argument("slug", nargs="?", default="all")
+    ww.set_defaults(fn=cmd_waterways)
     vec = sub.add_parser("vectors", help="split the heavy spatial arrays out of an exported manifest into per-1 km vector tiles")
     vec.add_argument("slug", nargs="?", default="all")
     vec.add_argument("--force", action="store_true", help="re-tile even a site below the inline threshold")

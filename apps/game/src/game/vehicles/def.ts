@@ -123,6 +123,8 @@ export interface VehicleDef {
   enter?: string
   /** It is somebody on foot, who can get into the others. */
   person?: boolean
+  /** It goes into a car with whoever wears or rides it: they can get in without taking it off first, and take it out again beside the car. */
+  fits?: boolean
   /** Where people sit. The first is the driver's: with a model of your own, the engine draws the driver there. */
   seats?: ({
     /** The seat itself, under the hips: forward, up, right. (m) */

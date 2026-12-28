@@ -1559,7 +1559,9 @@ def _enu_water(frame: Frame, water: dict | None, ox: float, oy: float) -> dict |
         if not pts:
             return ln
         a = np.asarray(pts, dtype=float)
-        return {**ln, "pts": _enu_cols(frame, a[:, :2] + (ox, oy), a[:, 2])}
+        at = _enu_cols(frame, a[:, :2] + (ox, oy), a[:, 2])
+        # what follows the height is how wide the water is there, which no frame changes
+        return {**ln, "pts": [[*q, *p[3:]] for q, p in zip(at, pts)]}
 
     out["lines"] = [line(ln) for ln in water.get("lines", [])]
 

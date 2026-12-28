@@ -57,6 +57,14 @@ export function fullBank(m: AirSpec, v: number): number {
   return Math.max(Math.min(m.bank, 1), Math.acos(1 / Math.max(1.0001, Math.min(m.turnG, can))))
 }
 
+/** m/s on the ground: slower than this, with nothing asked of it, it has stopped for good */
+const PARKS = 1.5
+
+/**
+ * On its wheels, nothing with wings goes anywhere by itself. It used to: what flaps beat its way back to flying speed as
+ * soon as the brake was let go, and an engine stood at three quarters from the moment somebody got in, so that nobody
+ * could land and get out (Rich, 2026-12-28).
+ */
 function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
   const sp = m.craft
   const flaps = sp.flight === 'flap'
@@ -64,6 +72,10 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
   const level = Math.hypot(s.vel.x, s.vel.z)
   const stick = clamp(c.nose + c.lift, -1, 1)
   const out: Controls = { ...NEUTRAL, yaw: c.turn + (s.grounded ? c.side : 0), boost: c.boost && !flaps }
+
+  // on a slope or a kerb it leaves the ground for a frame, and is parked all the same; dropped off an edge it flies
+  if (c.fwd > 0 || stick > 0 || s.vel.y < -4) s.parked = false
+  else if (s.grounded && Math.abs(s.speed) < PARKS) s.parked = true
 
   const aero = stunt(m, s, c, dt)
   if (aero) return { ...out, yaw: 0, throttle: s.lever, aero }
@@ -73,14 +85,16 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
     const want = c.fwd > 0 ? sp.stallMs * (c.boost ? 4 : 2.8) : sp.stallMs * 1.7
     out.throttle = clamp(Math.max((want - v) * 0.22, stick > 0 ? clamp(0.4 + (sp.stallMs * 2.2 - v) * 0.2, 0.3, 0.9) : 0, s.grounded ? (c.fwd > 0 || stick > 0 ? 1 : 0) : 0), 0, 1)
     if (stick < 0) out.throttle = Math.min(out.throttle, 0.2)
-    out.brake = c.fwd < 0 || c.jump
+    // down, and not asked to go: it folds and rolls to a stop
+    out.brake = c.fwd < 0 || c.jump || s.parked || (s.grounded && c.fwd <= 0 && stick <= 0)
     if (out.brake && stick <= 0) out.throttle = 0
     s.path += (stick * m.climb - s.path) * ease(3, dt)
   } else {
     s.lever = clamp(s.lever + c.fwd * (m.spool ?? 0.45) * dt, 0, 1)
+    if (s.parked) s.lever = 0
     out.throttle = s.lever
     // the throttle all the way back and still held back is the brake: one trigger, less and less and then stop
-    out.brake = c.jump || (c.fwd < 0 && (s.grounded || s.lever <= 0))
+    out.brake = c.jump || s.parked || (c.fwd < 0 && (s.grounded || s.lever <= 0))
     // the stick moves the path and letting go holds it; near level it finds level
     if (stick) s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb)
     else if (Math.abs(s.path) < 0.12) s.path *= Math.exp(-2 * dt)

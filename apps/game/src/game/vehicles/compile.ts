@@ -47,6 +47,7 @@ export function rowOf(d: WholeVehicle, info: MovementInfo): ModeRow {
     mass: d.mass,
     board: d.enter ? { verb: d.enter, size: [s.length / 2, s.width / 2, s.height] } : undefined,
     boards: d.person || undefined,
+    fits: d.fits || undefined,
     lamps: l?.head && l.tail ? some({ head: l.head, tail: l.tail, power: l.power, noRed: l.noRed }) : undefined,
     roar: d.sounds?.roar as ModeRow['roar'],
     guns: d.guns && (some({ at: d.guns.at, cone: d.guns.cone ?? 0.2, hung: d.guns.hung }) as ModeRow['guns']),

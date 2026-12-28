@@ -21,7 +21,7 @@ import type { Scheme } from '../modes/registry'
  */
 export type Action =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'handbrake'
-  | 'drive' | 'freefly' | 'walk' | 'enter' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
+  | 'drive' | 'freefly' | 'walk' | 'enter' | 'gear' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
   | 'sprint' | 'run' | 'footMap' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
   | 'yawLeft' | 'yawRight' | 'stunt' | 'airFire' | 'airLights'
   | 'strike' | 'heavy' | 'guard' | 'dodge'
@@ -31,7 +31,7 @@ export type Action =
   | 'pause' | 'confirm'
 export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
-  'drive', 'freefly', 'walk', 'enter', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
+  'drive', 'freefly', 'walk', 'enter', 'gear', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
   'sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
   'yawLeft', 'yawRight', 'stunt', 'airFire', 'airLights',
   'strike', 'heavy', 'guard', 'dodge',
@@ -50,6 +50,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   freefly: 'Fly free of the body / back to it',
   walk: 'On foot / back',
   enter: 'Get in, on or out',
+  gear: 'Beside a car, what is in it for you to put on (hold on the pad)',
   recover: 'Reset the vehicle, or get unstuck (hold, where it shares a button)',
   lights: 'Headlights',
   camera: 'First person / from behind',
@@ -100,6 +101,7 @@ export const DEFAULT_KEYS: KeyBindings = {
   freefly: ['KeyV'],
   walk: ['KeyB'],
   enter: ['KeyG'],
+  gear: ['KeyU'],
   recover: ['KeyR'],
   lights: ['KeyL'],
   camera: ['KeyC'],
@@ -174,9 +176,10 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
  *
  *   RT / LT        accelerate / brake            A   handbrake        Y   get in or out; held: reset
  *   left stick     steer                         X   headlights       RB  missile   LB  machine gun
- *   right stick    look round the car (main.ts)  LS  the whole map
+ *   right stick    look round the car (main.ts)  LS  nothing
  *                                                 Start  pause
- *   D-pad          the game's own (api.ui)       View (the left centre button)  chase / cockpit
+ *   D-pad          the game's own (api.ui); what it leaves alone: ◀ ▶ go through the vehicles, ▼ the whole map
+ *                                               View (the left centre button)  chase / cockpit
  *
  * In a vehicle with no weapons of its own RB holds the driver's gun out of the window and LB fires it.
  * In the air LB and RB turn it, or are the rudder, X fires and B is the lights. A click of the left
@@ -198,10 +201,13 @@ export const DEFAULT_PAD: PadBindings = {
   freefly: [],
   walk: [],
   enter: ['b3'],
+  // held beside a car, out of a fight (modes/gear.ts); it is the guard and the rudder everywhere else
+  gear: ['b4'],
   recover: ['b3'],
   lights: ['b2'],
   camera: ['b8'],
-  map: ['b10'],
+  // not a click of the stick you steer with: it opened in every hard turn (Rich, 2026-12-28). D-pad down (main.ts)
+  map: [],
   fire: ['b5'],
   gun: ['b4'],
   interface: [],
@@ -288,7 +294,7 @@ export interface GameSettingsData {
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
 /** bump when a NEW default key arrives: saved key lists gain it (a player's own stay) */
-const KEYS_VERSION = 7
+const KEYS_VERSION = 8
 /**
  * Bump when the default pad LAYOUT changes: the saved pad is replaced by the new defaults.
  *
@@ -300,13 +306,16 @@ const KEYS_VERSION = 7
  *
  * From 3 on only what is still the old default moves (`movePad`): a button the player chose stays.
  */
-const PAD_VERSION = 5
-/** what versions 3 and 4 had where this one has something else */
+const PAD_VERSION = 6
+/** what versions 3 and 4 had where version 5 has something else */
 const PAD_WAS: PadBindings = { enter: ['b12'], nextSpell: ['b13'], objPrev: ['b14'], objNext: ['b15'], sprint: ['b5'], nextWeapon: ['b10'] }
 
 const same = (a: string[] | undefined, b: string[]) => !!a && a.length === b.length && a.every((k, i) => k === b[i])
 
-export function movePad(pad: PadBindings): void {
+export function movePad(pad: PadBindings, from = 3): void {
+  // 6: the map leaves the left stick
+  if (same(pad.map, ['b10'])) pad.map = [...DEFAULT_PAD.map]
+  if (from >= 5) return
   // Y may be something of theirs by now: then the door stays where they are used to it
   const theirs = Object.entries(pad).some(([a, b]) => a !== 'enter' && a !== 'recover' && a !== 'heavy' && b.includes('b3'))
   for (const [a, was] of Object.entries(PAD_WAS)) if (same(pad[a], was) && !(a === 'enter' && theirs)) pad[a] = [...DEFAULT_PAD[a]]
@@ -360,7 +369,7 @@ export class GameSettings extends SettingsStore<GameSettingsData> {
     }
     if (savedPadV < PAD_VERSION) {
       if (savedPadV < 3) this.data.pad = structuredClone(DEFAULT_PAD)
-      else movePad(this.data.pad)
+      else movePad(this.data.pad, savedPadV)
       this.data.padV = PAD_VERSION
       dirty = true
     }

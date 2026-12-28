@@ -36,9 +36,13 @@ on opens beside them (on a phone, in place of them):
 - **Playing**: how you get about (the car, on foot, on wheels, an
   animal, an aircraft, the free camera) and
   whether the world is solid (applies when the world next loads).
-- **Time and weather**: the time of day, the season and the weather. The season goes by the date unless
-  you pick one, and says which date that is. An hour you set is kept for next time; a date you set
-  is kept until you close the tab.
+- **Time and weather**: the time of day, the season and the weather. The season goes by today's
+  date. *Pick a date* opens a slider with a stop for every day of the year and one for the year, or you can have a
+  season whatever the date. With *Real* weather you choose where it is from: *Current*, what it is like outside there now,
+  or *Season date and time*, what it was like at the date and hour you set, back to about 1950 (radar from 2013), or the
+  forecast for up to a week ahead. Set 29 October 2012 for Hurricane Sandy. Real weather asks the US National Weather
+  Service and the Iowa Environmental Mesonet, whose servers see your network address, and nothing is asked until you choose
+  it. An hour you set is kept for next time; a date you set is kept until you close the tab.
 - **Graphics**: detail, reflections, smooth edges, style, hill height and trees, and **Upkeep**: how well
   every place is kept, from *Idyllic* through *Lived-in* and *Worn* to *Neglected*, or as each world has it.
 - **Layers**: show or hide each part of the world.
@@ -69,16 +73,23 @@ Escape menu (tap a key to set it, hold it to add a second).
 | Action | Keyboard | Gamepad |
 |---|---|---|
 | Get in, on or out | G | Y |
+| Beside a car: put on what is in it | U | hold LB |
 | Reset the vehicle (put it back on the road), or get unstuck | R | hold Y |
 | From behind / first person | C | View (left centre button) |
 | Pause menu | Escape | Start |
-| The whole map (holds the game still) | N | left stick click; on foot or as an animal, left trigger |
+| The whole map (holds the game still) | N | D-pad ▼, unless the game uses it; on foot or as an animal, left trigger too |
 | Small map: closer / further out / its own zoom again | = / − / 0 | can be bound |
 | Open or fold the list of objectives | O | can be bound |
 | Hide the interface | M | |
 | Next way of getting about (Shift+Tab: the one before) | Tab | |
 | Free camera / back to where you were | V | |
 | On foot / back | B | |
+
+**Getting into a car as you are.** On foot, on a skateboard, skates or a kick scooter, or with wings while you stand, you
+can get straight into a car. What you had on goes into the car with you. You always get out on foot with nothing on. Beside
+the car, hold LB (U on the keyboard) for a list of what is in it and pick one to put it on; it also has *On foot*, which puts
+it back. The car keeps it all, however often you take something out. Motorcycles, bicycles and everything bigger do not fit.
+In a fight LB is still the guard.
 
 Y answers when you let it go; held, a small bar fills and then the vehicle is reset. On foot Y is also
 the heavy blow. With somebody after you at arm's length it is the blow, even beside a car. Otherwise,
@@ -105,7 +116,8 @@ nothing to hold out, unless the world or the game gives drivers one. People run 
 
 **The D-pad** belongs to the game you are playing, which says what it does. In a game's own menu it moves, A
 chooses and B leaves. Where a game has a list of objectives and says nothing else, ◀ and ▶ go through it (Q / E),
-and ▼ is the next spell. Outside a game it does nothing.
+and on foot with more than one spell ▼ is the next spell. Otherwise ▼ opens the whole map and shuts it again. While nothing has a use for ◀ and ▶ they change what you get about in: the one before and the
+next, as Shift+Tab and Tab do. A game that keeps you in one vehicle, or a button you have bound yourself, comes first.
 
 The gamepad's B button is "back" in menus and is left free on the road.
 
@@ -175,18 +187,21 @@ and on a gamepad:
 |---|---|---|---|---|---|---|
 | Left stick | walk | steer | steer | tilt: forward, back, sideways | bank and pitch | bank and pitch |
 | Right stick | look | look round | look round | look round | look round | look round |
-| LB / RB | guard / next weapon | gun: fire / hold out | | turn left / right | rudder | rudder |
+| LB / RB | guard, or held beside a car what is in it / next weapon | gun: fire / hold out | | turn left / right | rudder | rudder |
 | Triggers | left: map | brake / throttle | brake, then back / throttle, to the floor for all of it | down / up | right: more throttle, to the floor for the afterburner; left: less, then the brake | right: beat faster; left: slow down |
 | A | jump | brake, hop | stop | faster | air brake | air brake, beat upward |
 | X | strike, fire | headlights | headlights (motor boat) | fire (helicopter) | fire | |
 | B | | | | lights | lights | lights |
-| Left stick click | run: on, off | map | map | map | roll or loop (below) | |
+| Left stick click | run: on, off | | | | roll or loop (below) | |
 
 **The jet.** Hold the right trigger all the way down (Shift on the keyboard) for the afterburner: a long flame, a deeper roar,
 and about 820 mph near the ground against 650 without it. Higher up the air is thinner and it goes faster still, past 1000 mph at 20,000 feet. A lighter pull only opens the
 throttle, which stays where you leave it. The left trigger closes it and is then the brake. With the stick right over it
 banks almost on its edge and pulls hard round; slow down for a tighter turn. In anything fast the view widens and the camera
 drops back as you accelerate: `SPEED_FOV` and `SPEED_SHAKE` in the tuning panel turn that down, and a system set to reduced motion has none of it.
+
+**Landing and getting out.** Anything with wings that has come to rest on the ground is parked: it stays there with the
+triggers let go, and Y gets you out. Pull the right trigger to go again.
 
 **Running on a gamepad.** On foot and as an animal, click the left stick in while you move and you run; click it again and
 you walk. Let the stick go and running is over, so you set off again at a walk. The triggers and the shoulder buttons do not run.

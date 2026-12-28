@@ -54,6 +54,7 @@ mirrors until it is ready.
 | `PIEDMONT_HOST_DIR` | `./data` | the one directory that holds everything: worlds, bakes, the OSM database, the asset catalog. Back this up |
 | `PIEDMONT_HOST_PORT` | `8780` | the port the editor listens on |
 | `PIEDMONT_EDITOR_ADMIN_PASSWORD` | empty | makes the first administrator, instead of the setup link |
+| `PIEDMONT_EDITOR_MIN_PASSWORD` | `12` | how long a password has to be; `1` takes any, for an editor only you can reach |
 | `GHCR_USER`, `GHCR_TOKEN` | empty | credentials, if the `ghcr.io/hotspoons/*` images are private |
 | `PIEDMONT_PROFILES` | empty | extra services: `overpass-na` or `overpass-eu` (a whole continent: terabytes and a day to import), `minio` (an S3 bucket on the box) |
 | `PIEDMONT_SERVICES` | empty (all) | start only some services, e.g. `worldeditor assetsvc` to skip the local Overpass |
@@ -135,7 +136,7 @@ administrator. Take the one that suits how you run it:
    you leave it out) makes the first administrator when the editor starts with no users. It is ignored ever
    after, so it cannot undo a password you change later.
 
-A password has at least 12 characters. There are no other rules; a few words in a row are fine.
+A password has at least 12 characters, or as many as `PIEDMONT_EDITOR_MIN_PASSWORD` says. A few words in a row are fine.
 
 ### Users
 

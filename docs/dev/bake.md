@@ -14,6 +14,7 @@ and the traps in each source. This page is the map.
 cd bake
 .venv/bin/python -m piedmont_bake fetch <slug>          # bake one site (or `all`); --skip lidar for a quick pass
 .venv/bin/python -m piedmont_bake export <slug>         # rewrite web/ without fetching again
+.venv/bin/python -m piedmont_bake waterways <slug>      # river banks and lakes from OSM again, and the water measured anew, in place
 .venv/bin/python -m piedmont_bake footprints <slug>     # rebuild buildings (with multipolygon ones and courtyards); then export
 .venv/bin/python -m piedmont_bake plan|shard|finalize   # a sharded bake, step by step (finalize --prune drops intermediates)
 .venv/bin/python -m piedmont_bake prune <slug|all>     # reclaim a shipped world's intermediates (--all, --dry-run)
@@ -44,7 +45,7 @@ junctions) baked into a pyramid.
 | point cloud | `lidar.py`, `lidar_sources.py` | USGS and NOAA Entwine (EPT) octrees walked directly (no PDAL), TNM delivery tiles as the last resort; ground, surface, canopy, bridge-deck and building rasters at 1 m, the along-track profile, detected structures |
 | canopy fallback | `canopy.py` | the Meta/WRI global canopy model wherever lidar did not cover |
 | flora | `flora.py` | LANDFIRE classes, species mix, ground cover, Daymet climate ([flora.md](flora.md)) |
-| geology, cuts, rock, water | `geology.py`, `cuts.py`, `rock.py`, `water.py` | Macrostrat units; cut faces from DTM transects with rock type; exposed rock; waterways snapped to the lidar's low line, falls and rapids |
+| geology, cuts, rock, water | `geology.py`, `cuts.py`, `rock.py`, `water.py` | Macrostrat units; cut faces from DTM transects with rock type; exposed rock; waterways laid along the lidar's low line, as wide as the banks OSM maps, falls and rapids |
 | junctions, sidewalks, buildings | `intersections.py`, `walkways.py`, `buildings.py` | junction control and signal phases ([roads.md](roads.md)); sidewalk zones; footprints with measured heights and points of interest |
 | surface | `surface.py` | pavement class every 20 m from lidar intensity, imagery brightness and OSM |
 | brand logos | `logos.py` | the known brands’ own logos for their signs, as `web/logos.*` ([below](#brand-logos)) |

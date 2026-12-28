@@ -81,6 +81,14 @@ let built = { res: 0, far: 0 }
 const origin = new THREE.Vector3()
 let capturedAt = 0
 let primed = false
+/** where the car was at the last tick, and how fast it goes: a cube is taken where the car WILL be */
+const wasAt = new THREE.Vector3()
+let wasMs = 0
+const pace = new THREE.Vector3()
+/** seconds the last cubes took to draw, and were looked at */
+let drawS = 0.2, heldS = 0.2, begunAt = 0
+/** where the car was when the one under way was begun */
+const begunBy = new THREE.Vector3()
 /** ticks since the last face */
 let rest = 0
 /** the face a spread refresh renders next, 0…5; -1 when no refresh is in progress */
@@ -167,7 +175,9 @@ function show() {
   carProbeLens.value.set(0.5, built.far, reversedDepth ? 1 : 0)
   carProbeOrigin.value.copy(cubeCam.position)
   carProbeOn.value = 1
-  capturedAt = performance.now()
+  const now = performance.now()
+  if (primed) { heldS += (Math.min(1, (now - capturedAt) / 1000) - heldS) * 0.5; drawS += (Math.min(0.6, (now - begunAt) / 1000) - drawS) * 0.5 }
+  capturedAt = now
   primed = true
   nextFace = -1
 }
@@ -181,6 +191,17 @@ function show() {
  * CAR_PROBE_SPREAD faces a frame from one fixed point, into a cube nobody is looking at yet, and is
  * shown when it is whole. Only the FIRST capture and a teleport are done at once.
  */
+/**
+ * Where to stand for the next cube. It is looked at from when it is whole until the next one is, and at 90 m/s that is
+ * from sixteen metres past where the car was when it was begun to over thirty, and to ninety where it is taken once a
+ * second: paint that far from its cube was back at the plain sky (CAR_PROBE_REACH) and snapped home with every new one, a
+ * flash that slid off, over and over (Rich, 2026-12-28). So the cube stands ahead by the middle of that time, and the car
+ * is as often before it as behind. `drawS`: from its beginning until it is shown; `heldS`: from then to the next one.
+ */
+export function probeLead(speed: number, drawS: number, heldS: number): number {
+  return speed < 3 ? 0 : Math.min(60, speed * (Math.min(0.6, drawS) + Math.min(1, heldS) / 2))
+}
+
 export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D | null, set: ProbeSet, root: THREE.Object3D, groundAt: (x: number, z: number) => number | null, refresh = T.CAR_PROBE_REFRESH) {
   const mode = Math.round(T.CAR_PROBES)
   carProbeBlend.value = Math.max(0, Math.min(1, T.CAR_PROBE_BLEND))
@@ -191,6 +212,17 @@ export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
     if (cubeRT) disposeTargets()
     return
   }
+  const now = performance.now(), gone = wasMs ? Math.max(1e-3, (now - wasMs) / 1000) : 0
+  wasMs = now
+  if (gone) {
+    const step = wasAt.distanceTo(at)
+    // a jump is no speed
+    if (step > 30 || gone > 0.25) pace.set(0, 0, 0)
+    else { const k = Math.min(1, gone * 8); pace.x += ((at.x - wasAt.x) / gone - pace.x) * k; pace.y += ((at.y - wasAt.y) / gone - pace.y) * k; pace.z += ((at.z - wasAt.z) / gone - pace.z) * k }
+  }
+  wasAt.copy(at)
+  // the car the cube is for always has all of it; the fade is for the others
+  if (primed) carProbeReach.value += 2 * carProbeOrigin.value.distanceTo(at)
   const far = Math.max(20, T.CAR_PROBE_FAR)
   ensureTargets(renderer, Math.max(8, Math.round(T.CAR_PROBE_RES)), far)
   // A teleport — a level rebuild, a respawn — must re-anchor whatever mode we are in, or every car
@@ -200,13 +232,23 @@ export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   if (mode === 1) {
     const refreshMs = refresh > 0 ? refresh * 1000 : Infinity
     const move = T.CAR_PROBE_MOVE > 0 ? T.CAR_PROBE_MOVE : Infinity
-    due = due || performance.now() - capturedAt >= refreshMs || origin.distanceTo(at) >= move
+    due = due || now - capturedAt >= refreshMs || begunBy.distanceTo(at) >= move
   }
   set.tick(groundAt)
   if (nextFace < 0 || jumped) {
     if (!due) return
     // the camera stands where the car is now, for all six faces
-    origin.set(at.x, at.y + T.CAR_PROBE_LIFT, at.z)
+    const speed = pace.length(), lead = jumped ? 0 : probeLead(speed, drawS, heldS)
+    begunAt = now
+    begunBy.copy(at)
+    origin.copy(at)
+    if (lead > 0) {
+      origin.addScaledVector(pace, lead / speed)
+      // over the ground there, at the height it is over the ground here
+      const g0 = groundAt(at.x, at.z), g1 = groundAt(origin.x, origin.z)
+      if (g0 !== null && g1 !== null) origin.y = Math.max(origin.y, g1 + Math.min(3, Math.max(0, at.y - g0)))
+    }
+    origin.y += T.CAR_PROBE_LIFT
     cubeCam!.position.copy(origin)
     cubeCam!.updateMatrixWorld(true)
     nextFace = 0
