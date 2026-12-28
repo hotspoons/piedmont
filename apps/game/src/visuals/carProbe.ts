@@ -202,7 +202,7 @@ export function probeLead(speed: number, drawS: number, heldS: number): number {
   return speed < 3 ? 0 : Math.min(60, speed * (Math.min(0.6, drawS) + Math.min(1, heldS) / 2))
 }
 
-export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D | null, set: ProbeSet, root: THREE.Object3D, groundAt: (x: number, z: number) => number | null, refresh = T.CAR_PROBE_REFRESH) {
+export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D | null, set: ProbeSet, root: THREE.Object3D, groundAt: (x: number, z: number, from?: number) => number | null, refresh = T.CAR_PROBE_REFRESH) {
   const mode = Math.round(T.CAR_PROBES)
   carProbeBlend.value = Math.max(0, Math.min(1, T.CAR_PROBE_BLEND))
   carProbeReach.value = Math.max(1, T.CAR_PROBE_REACH)
@@ -245,7 +245,7 @@ export function tickCarProbe(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
     if (lead > 0) {
       origin.addScaledVector(pace, lead / speed)
       // over the ground there, at the height it is over the ground here
-      const g0 = groundAt(at.x, at.z), g1 = groundAt(origin.x, origin.z)
+      const g0 = groundAt(at.x, at.z, at.y), g1 = groundAt(origin.x, origin.z, at.y)
       if (g0 !== null && g1 !== null) origin.y = Math.max(origin.y, g1 + Math.min(3, Math.max(0, at.y - g0)))
     }
     origin.y += T.CAR_PROBE_LIFT

@@ -161,7 +161,7 @@ up. No button asks for a roll or a loop, and nothing levels it. Without `stunts`
 and a slope and it levels by itself. `state.heading` is what the view from behind follows through a loop. The throttle in the air is `Intent.fwd` alone and the pad's shoulders are `Intent.turn` alone:
 `padlayout.test.ts` goes through every flying mode for it.
 
-**Guns**: `guns` on a row gives an aircraft its muzzles, and `cone` how far they follow the view. A vehicle
+**Guns and rockets**: `guns` on a row gives an aircraft its muzzles and `rockets` its rails, and `cone` how far they follow the view. A vehicle
 without any has the driver's own gun (`game/powers/armout.ts`, [powers](powers.md)). The seats it can be
 held out of are in `gunSeat` in `main.ts`.
 

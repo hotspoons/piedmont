@@ -1,6 +1,7 @@
 // The site manifest as bake/piedmont_bake/export.py writes it. Metres, relative to the site
 // origin (the photo fix projected to UTM), z in metres NAVD88. Keep this in step with export.py.
 
+import { halfFloats } from '../lod/halffloats'
 import { reliefHeights } from '../visuals/relief'
 import { param } from '../url'
 
@@ -54,6 +55,12 @@ export interface PyrEntry {
   x: number
   y: number
   empty?: boolean
+  /** a tile the outer world wrote (outerground.ts): where its files are, when not where the index says */
+  from?: { dir: string; texture?: string; texture_ktx2?: string }
+  /** no part of the map: ground past its edge */
+  far?: boolean
+  /** the map's own tile, completed past the edge of the map's data */
+  edge?: boolean
   /** the height raster — GRADED (the road folded in) when the index says `graded` and `bare` is set */
   dem?: { zmin: number; zscale: number }
   /** the earth as sampled, beside a graded `dem` — for the deck tests, which must not see the road */
@@ -95,6 +102,18 @@ export interface PyrIndex {
    */
   texture_ktx2?: string
   list: PyrEntry[]
+}
+
+/** The ground past the map's edge (bake/piedmont_bake/outer.py): `file` is a `PyrIndex` of its own. */
+export interface OuterLayer {
+  file: string
+  zmin: number
+  zmax: number
+  reach_m: number
+  tiles: number
+  bytes: number
+  /** what it was made of, for the credits: dem, glo, s2, cover, naip */
+  sources: { id: string; name: string; licence: string; href: string }[]
 }
 
 export interface TileIndex {
@@ -228,7 +247,7 @@ export interface Manifest {
     utm_scale?: number
   }
   bbox: [number, number, number, number]
-  layers: Partial<Record<'dem' | 'chm' | 'naip' | 'horizon' | 'horizon_naip' | 'flora', Layer>> & { tiles?: TileIndex; pyramid?: PyrIndex }
+  layers: Partial<Record<'dem' | 'chm' | 'naip' | 'horizon' | 'horizon_naip' | 'flora', Layer>> & { tiles?: TileIndex; pyramid?: PyrIndex; outer?: OuterLayer }
   spine: {
     /** network sites: the primary chain's identity (it is not in `branches`); a signal mast on it names it by `id` */
     id?: string
@@ -314,7 +333,12 @@ export interface Manifest {
   /** railways (`railway=rail|light_rail|tram|…`), their own layer for the same reason */
   rail?: { kind: string; width_m: number; marked?: boolean; source?: string; coords: [number, number, number][]; surface?: string | null; trailblazed?: string | null; id?: string }[] | null
   /** power lines and their supports (OSM power=line|minor_line, tower|pole) */
-  power?: { lines: { kind: string; voltage?: string | null; coords: [number, number, number][] }[]; supports: { kind: string; x: number; y: number; z: number; height_m: number }[] } | null
+  power?: {
+    /** `on`: what the line hangs from at each vertex, [kind, height, yaw] (bake/powerdoc.py); absent in an old bake */
+    lines: { kind: string; voltage?: string | null; coords: [number, number, number][]; on?: [string, number, number][] }[]
+    /** `inferred`: the map has the line and not the tower */
+    supports: { kind: string; x: number; y: number; z: number; height_m: number; yaw?: number; inferred?: boolean }[]
+  } | null
   /** retaining walls where a row of shops is cut into its hill (bake/pads.py): x, y, the ground at the foot, the top; and the way it faces */
   walls?: { pts: [number, number, number, number][]; n: [number, number] }[] | null
   /** radio masts and cell towers (bake/masts.py): height by its tag, the lidar or its kind; `made` is OSM tower:construction */
@@ -422,6 +446,9 @@ export interface IndexEntry {
 }
 
 /** Where the bake is served from. Dev: the Vite middleware. Later: an R2 public URL via ?data= */
+/** How far every camera sees, metres: the horizon from an airliner's height, and the ground past the map with it. */
+export const VIEW_FAR = 480_000
+
 export const DATA_BASE = param('data') ?? ''
 
 export async function fetchJSON<T>(path: string): Promise<T> {
@@ -527,7 +554,7 @@ export function decodeScalar(img: HTMLImageElement, scale: number): Float32Array
   const ctx = c.getContext('2d', { willReadFrequently: true })!
   ctx.drawImage(img, 0, 0)
   const px = ctx.getImageData(0, 0, c.width, c.height).data
-  const out = new Float32Array(c.width * c.height)
+  const out = halfFloats(c.width * c.height)
   for (let i = 0; i < out.length; i++) out[i] = px[i * 4] * scale
   return out
 }

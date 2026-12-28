@@ -188,6 +188,8 @@ export interface ModeRow {
   roar?: Roar
   /** its own guns, where a world has them (sitetuning.ts `look.arms`) */
   guns?: Guns
+  /** its rockets, under the same setting; they go one at a time from each rail in turn */
+  rockets?: Guns
 }
 /** the muzzles on the model, forward, up and right, m; how far off the nose they swing after the view, rad; and are they hung outside to be seen */
 export interface Guns { at: readonly (readonly [number, number, number])[]; cone: number; hung?: boolean }

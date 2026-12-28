@@ -32,6 +32,7 @@ from shapely.geometry import LineString
 
 from . import masts
 from . import pads
+from . import powerdoc
 from . import progress
 from . import BakeFault
 from .geo import Frame
@@ -1464,7 +1465,7 @@ def _power(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
             supports.append({"kind": pw, "x": px, "y": py, "z": pz, "height_m": h or HEIGHT.get(pw, 10.0)})
     if src is not None:
         src.close()
-    return {"lines": lines, "supports": supports}
+    return powerdoc.hang({"lines": lines, "supports": supports})
 
 def _flora_block(flora: dict) -> dict:
     """The part of flora.json the browser needs: everything but the grid, which is a PNG."""
@@ -2413,6 +2414,16 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             raise  # the grades are off the earth: not a pyramid to skip, a bake to stop
         except Exception as exc:
             print(f"  pyramid SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
+    # --- the ground past the edge ---------------------------------------------------------------
+    # after the pyramid, whose tiles on the map's edge it completes (outer.py). $PIEDMONT_OUTER_KM=0: none
+    try:
+        from . import outer
+
+        block = outer.bake(site_dir, web, out, site_dir.parent.parent / "cache", outer.reach_from_env())
+        if block:
+            layers["outer"] = block
+    except Exception as exc:  # a source that is down must not cost the map its bake
+        print(f"  outer   SKIPPED: {exc.__class__.__name__}: {exc}; `piedmont_bake outer {site_dir.name}` makes it", flush=True)
     # --- vector tiling --------------------------------------------------------------------------
     # Every heavy spatial array that is consumed only by the builders the viewer runs per cell moves
     # to per-1 km-tile files: footprints (142 MB of dc-metro), then the street furniture
@@ -2463,6 +2474,13 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         logos.bake(site_dir, web, logos.client(site_dir.parent.parent / "cache"))
     except Exception as exc:
         print(f"  logos   SKIPPED: {exc.__class__.__name__}", flush=True)
+    # what every bridge stands over, for the game to build it (bridgedoc.py)
+    try:
+        from . import bridgedoc
+
+        bridgedoc.bake(site_dir, web)
+    except Exception as exc:
+        print(f"  bridges SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional
     from . import measured
 

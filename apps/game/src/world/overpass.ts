@@ -24,6 +24,8 @@ export interface DeckStation {
   s: number
   /** the carriageway's own height here — the spline IS the road surface */
   y: number
+  /** up in the air here (levels.ts) */
+  elev?: boolean
 }
 
 export interface DeckGeom {
@@ -52,18 +54,13 @@ export function isDeck(y: number, earthY: number, clear: number): boolean {
 /**
  * A drivable ribbon over the elevated runs of a carriageway's station list.
  *
- * Walks consecutive stations and emits a quad wherever the spline stands more than `clear` metres
- * above the bare earth — a carriageway on an embankment at +4 m qualifies, which is redundant with
- * the heightfield but harmless, and a genuine deck at +7 m is the whole point. Positions are the
+ * Walks consecutive stations and emits a quad wherever either is up. Positions are the
  * SITE frame the caller works in: x east, y north (= -world z), z up (= world y); `addSurface`
  * converts to the physics frame once. Across the road the two edges sit at `off - half` and
  * `off + half` of the right-hand perpendicular, which is the pavement the road mesh draws.
  */
 export function deckRibbon(
   list: DeckStation[],
-  /** bare earth under a SITE point: x east, y north (-world z) — the DEM sampler */
-  earthAt: (x: number, y: number) => number,
-  clear: number,
   /** drop a quad: for a carriageway whose line merely duplicates a wider one (see scene.ts) */
   skipQuad?: (a: DeckStation, b: DeckStation) => boolean,
 ): DeckGeom | null {
@@ -79,9 +76,8 @@ export function deckRibbon(
     const seg = Math.hypot(dx, dz)
     if (seg < 0.5 || seg > 12) continue
     if (skipQuad && skipQuad(A, B)) continue
-    const midx = (A.x + B.x) / 2
-    const midz = (A.z + B.z) / 2
-    if ((A.y + B.y) / 2 - earthAt(midx, -midz) <= clear) continue
+    // one station onto the ground at either end, so a wheel is handed over and not dropped
+    if (!A.elev && !B.elev) continue
     const rx = -dz / seg
     const rz = dx / seg // right of travel: dir x UP = (-dz, 0, dx)
     const aL = A.off - A.half

@@ -202,6 +202,8 @@ export class RunsPanel {
   private blocks = 0
   /** the world `blocks` was chosen for, so picking another world starts back at automatic */
   private blocksFor = ''
+  /** how far the ground goes on past the edge, km; '' is the bake's own reach */
+  private outerKm = ''
 
   constructor(o: RunsOpts) {
     this.o = o
@@ -334,6 +336,12 @@ export class RunsPanel {
         variant: 'ghost',
         title: 'Measure again when the grass and trees are green and how dark the nights are. No bake needed.',
         onClick: () => void this.begin(() => api.refresh(world.slug)),
+      }), button({
+        label: 'Update far ground',
+        icon: 'globe-alt',
+        variant: 'ghost',
+        title: 'Make the terrain and satellite pictures past the edge again, as far as “Far ground” in Details says. No bake needed.',
+        onClick: () => void this.begin(() => api.bake(world.slug, { only: 'outer', ...this.outerOpts() })),
       }))
     }
     card.append(acts)
@@ -384,6 +392,7 @@ export class RunsPanel {
     // sharding only bites on a runner that submits Jobs; a local subprocess ignores it
     if (this.blocksFor !== world.slug) { this.blocksFor = world.slug; this.blocks = 0 }
     if (this.runner !== 'local' && this.shard.sideM > 0) b.append(this.shardRow(world))
+    b.append(this.outerRow())
     return g
   }
 
@@ -484,9 +493,29 @@ export class RunsPanel {
     return wrap
   }
 
-  /** The shard fields a bake request carries from the control above (empty = the runner decides). */
+  /** How far the coarse ground past the area goes: it is what a pilot sees out to the horizon. */
+  private outerRow(): HTMLElement {
+    return select({
+      label: 'Far ground',
+      value: this.outerKm,
+      options: [
+        { value: '', label: 'To the horizon (400 km)' },
+        { value: '120', label: '120 km' },
+        { value: '40', label: '40 km' },
+        { value: '0', label: 'None' },
+      ],
+      note: 'Terrain and satellite pictures past the edge of the area, for flying. No roads or buildings. To the horizon takes about 110 MB.',
+      onChange: (v) => { this.outerKm = v; this.render() },
+    })
+  }
+  private outerOpts(): { outerKm?: number } { return this.outerKm === '' ? {} : { outerKm: Number(this.outerKm) } }
+
   private logos: HTMLElement | null = null
-  private bakeOpts(world: World): { sharded?: boolean; maxShards?: number; maxSide?: number } {
+  /** What a bake request carries from the controls above (empty = the runner decides). */
+  private bakeOpts(world: World): { sharded?: boolean; maxShards?: number; maxSide?: number; outerKm?: number } {
+    return { ...this.outerOpts(), ...this.shardOpts(world) }
+  }
+  private shardOpts(world: World): { sharded?: boolean; maxShards?: number; maxSide?: number } {
     if (this.runner === 'local' || this.blocks === 0) return {}
     if (this.blocks === 1) return { sharded: false }
     const span = 2 * (Number.isFinite(world.radius_m) ? world.radius_m : 0)

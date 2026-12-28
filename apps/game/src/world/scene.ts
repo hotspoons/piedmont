@@ -4,11 +4,10 @@
 import { leaveOutOfWater } from '../visuals/unmirrored'
 import { NodeRoads, byPrecedence } from './junctionrank'
 import * as THREE from 'three'
-import { bloomOn, setBloom, upkeep, upkeepNow, upkeepVersion } from '../visuals/upkeep'
+import { bloomOn, setBloom, upkeepNow, upkeepVersion } from '../visuals/upkeep'
 import { localAmount, placeOf, UpkeepField } from './upkeep'
 import { Strays } from './strays'
 import { Litter } from './litter'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { inside } from './polygon'
 import { VegCover } from '../lod/vegmask'
 import { landuseZone, zoneOfRoad } from './zoning'
@@ -18,10 +17,11 @@ import { Anchor } from '@apex/engine/geo/wgs84'
 import { RasterFrame } from '@apex/engine/geo/raster'
 import { makeSplatFading, type SplatMaskUniforms } from '../visuals/splatmask'
 import { installRoadClip, RoadCover } from '../visuals/roadcover'
-import { SHEET_PARS } from '../lod/sheetcover'
+import { RimWall, SHEET_PARS } from '../lod/sheetcover'
 import { bankGeometrySteps } from './banks'
 import { ImageryStream, PyramidSet, TileSet, loadTiles } from '../lod/tiles'
 import { PyramidStream } from '../lod/pyramidstream'
+import { NEAR_CUT_PARS, SEA_PARS, joinIndex, loadOuter, nearRows, tilePhoto } from './outerground'
 import { OPEN_CONE, coneDistance, type TravelCone } from '../lod/travelcone'
 import type { GridArrays } from '../lod/gridarrays'
 import { loadBakedTexture } from '../assets/textures'
@@ -49,7 +49,9 @@ import { blendRows, comparePrecedence, gradeRules, LEVEL_LO, MEET_REACH_M, prece
 import { chunkStations } from './branchchunks'
 import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
-import { pierParts, piersOf } from './bridgework'
+import { bridgeView } from './bridges/bridgeview'
+import { bridgeSpans, doubts, isUp, onRoad, STEP_UP_M, surfaceUnder, UpField, type UpStation } from './levels'
+import { createBridges, liftAt, loadBridges, type BridgeItem, type Bridges, type Level } from './bridges/bridges'
 import { Budget, sliceWatch, paced } from './budget'
 import { CELL_M, ROUND, StationGrid } from './stationgrid'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
@@ -62,6 +64,7 @@ import { Interiors } from './interiors/interiors'
 import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteRule, streetLines, type TexturePool } from './buildings'
 import { BANK_M, stationEdge, type Station } from './keepout'
 import { branchKey, branchLanes, branchLine, branchTwoWay, branchWidthLanes, type RoadLine, type RoadRule } from './farroads'
+import { still } from '../visuals/still'
 import { NearReach, coveredWhole, furnitureReach, within } from './nearreach'
 import { FarWorld, plainChooser, type NearPlanter } from './farworld'
 import type { SiteFacts } from './buildingsites'
@@ -183,7 +186,7 @@ const LOAD_SLICE_MS = 45
 export interface Site {
   manifest: Manifest
   group: THREE.Group
-  layers: { imagery?: THREE.Mesh; trees?: THREE.Group; grass?: THREE.Group; crops?: THREE.Group; road: THREE.Group; horizon?: THREE.Mesh; structures: THREE.Group; spine: THREE.Group; markers: THREE.Group; placements: THREE.Group; buildings: THREE.Group; power: THREE.Group; furniture: THREE.Group; parking: THREE.Group; barriers: THREE.Group; sidewalks: THREE.Group; rocks: THREE.Group; water: THREE.Group; signals: THREE.Group; stopbars: THREE.Group; blades: THREE.Group }
+  layers: { imagery?: THREE.Mesh; trees?: THREE.Group; grass?: THREE.Group; crops?: THREE.Group; road: THREE.Group; horizon?: THREE.Object3D; structures: THREE.Group; spine: THREE.Group; markers: THREE.Group; placements: THREE.Group; buildings: THREE.Group; power: THREE.Group; furniture: THREE.Group; parking: THREE.Group; barriers: THREE.Group; sidewalks: THREE.Group; rocks: THREE.Group; water: THREE.Group; signals: THREE.Group; stopbars: THREE.Group; blades: THREE.Group }
   /** how many footprints were massed, and how many had a real measured height */
   /** the buildings near the player with their doors that open, and what is behind them */
   interiors: Interiors
@@ -195,6 +198,8 @@ export interface Site {
   roadCover: RoadCover | null
   buildingStats: { count: number; gabled: number; fromLidar: number; dressed: number }
   adjustments: Adjustments
+  /** what stands in the world as a bridge: `list()`, `stats()`; `rebuild()` after its kind was changed */
+  bridges: Bridges | null
   treeCount: number
   /** the grass field, when this site has one (probes and the HUD read `grass.counts`) */
   grass: Grass | null
@@ -297,7 +302,8 @@ export interface Site {
    */
   setWet: (wet: number) => void
   /** world-frame ground height under x,z: the fine strip near the road, the DEM beyond */
-  groundAt: (x: number, z: number) => number | null
+  /** With `from`, the surface under something at that height: whoever may be on a bridge or under one gives it. Without, what is on top. */
+  groundAt: (x: number, z: number, from?: number) => number | null
   /** whether the terrain sheet of that pyramid level (negative: overview, horizon) is cut away there; for probes */
   terrainCut: (level: number, x: number, z: number) => boolean
   /**
@@ -313,6 +319,8 @@ export interface Site {
   waveAt: (x: number, z: number) => number
   /** is world x, z inside a building's footprint, or within `pad` metres of one */
   insideBuilding: (x: number, z: number, pad?: number) => boolean
+  /** how tall the building at world x, z is, m, whether or not it is near enough to be solid; 0 for none */
+  buildingTall: (x: number, z: number) => number
   /**
    * Knows the outline of every building within `r` metres of site x, y once it is done, built or not: buildings
    * stream in, and until one has, `insideBuilding` with a pad would call its ground open.
@@ -347,6 +355,8 @@ export interface Site {
   edgeInfo: (x: number, z: number, exclude?: number, roadsOnly?: boolean) => { d: number; who: number; y: number; s: number; gx: number; gz: number }
   /** every carriageway whose pavement covers a point, lowest first — QA for a crossing */
   edgeLevels: (x: number, z: number) => { who: number; y: number; d: number }[]
+  /** every reader's answer along each road near a point of the map (x east, y north), against the road's own height (probes/levels.mjs) */
+  levelsProbe: (x: number, y: number, r: number) => { id: string; name: string | null; highway: string | null; n: number; off: Record<string, { bad: number; worst: number; at: number[] }> }[]
   /** kept (trimmed lawn) or rural (mown shoulder, tall grass) at world (x, z), from landuse then road class — see zoning.ts */
   zoneAt: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null
   /**
@@ -354,7 +364,7 @@ export interface Site {
    * same station grid the car already stands on — so what the HUD says you are driving on is the
    * road the physics thinks you are on, not a second opinion.
    */
-  roadAt: (x: number, z: number) => { name: string | null; ref: string | null; highway: string | null; d: number } | null
+  roadAt: (x: number, z: number, from?: number) => { name: string | null; ref: string | null; highway: string | null; d: number } | null
   /** how many junctions had an inferior road re-graded to meet the superior one, and the largest step closed (m) */
   junctionMeet: { junctions: number; warped: number; maxStep: number; noTarget: number }
   /** the vegetation mask: tile photos classified so far, of those with a photo */
@@ -371,6 +381,7 @@ export interface Site {
   pyramidSet: PyramidSet | null
   /** the pyramid stream itself, so a probe can force an update at a chosen eye */
   pyramidStream: PyramidStream | null
+  outerReach: number
   /** how many parsed vector tiles are cached; the LRU cap bounds this on a long drive */
   vtileCache: () => number
   farWorld: () => ReturnType<FarWorld['readout']> | null
@@ -492,7 +503,8 @@ function sampler(f: Field, up = false) {
     // Canopy is a height ABOVE the ground, not a height on it, so it is asked for without `up`.
     return up
       ? (x: number, y: number) => { const g = rf.toGrid(x, y); return rf.toEnuUp(g[0], g[1], bilinear(f.data, w, h, g[0], g[1])) }
-      : (x: number, y: number) => { const g = rf.toGrid(x, y); return bilinear(f.data, w, h, g[0], g[1]) }
+      // (nothing stands past the raster: read there, its last row went on for ever, and so did its woods)
+      : (x: number, y: number) => { if (!rf.contains(x, y)) return 0; const g = rf.toGrid(x, y); return bilinear(f.data, w, h, g[0], g[1]) }
   }
   const [xmin, , , ymax] = f.layer.bbox
   return (x: number, y: number) => bilinear(f.data, w, h, (x - xmin) / (w * f.layer.res), (ymax - y) / (h * f.layer.res))
@@ -673,6 +685,8 @@ export interface BuildSiteOpts {
    * for the pump. Absent, the bake's photo station is the centre, which is the old default.
    */
   focus?: { x: number; z: number }
+  /** the renderer that compressed ground pictures are made ready for, where `renderer` is left out */
+  photoRenderer?: THREE.WebGLRenderer
 }
 
 export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => void, lite = false, renderer?: THREE.WebGLRenderer, fog: THREE.FogExp2 | null = null, initialSeason: Season = 'summer', initialStyle: Style = 'realistic', opts: BuildSiteOpts = {}): Promise<Site> {
@@ -725,6 +739,9 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
 
   status('decoding terrain…')
   const adjustments = await Adjustments.load(manifest.slug)
+  const bridgeRecords = await loadBridges(manifest.slug)
+  const bridgeItems: { list: BridgeItem[] } = { list: [] }
+  let bridges: Bridges | null = null
   // what grows here, from the bake: LANDFIRE vegetation classes, an FIA species mix per class and
   // Daymet's monthly rain. Null on a site baked before the flora layer, and everything downstream
   // falls back to what it did then.
@@ -737,6 +754,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   let currentStyle: Style = initialStyle
   // the site's own palette for the season, then the style over it — see style.ts
   const overrides = await loadStructureOverrides(manifest.slug)
+  bridgeItems.list = overrides.filter((o) => o.kind === 'bridge_type') as unknown as BridgeItem[]
   // authored `flatten` intervals rewrite the spine's grade before anything is built from it
   if (overrides.length) manifest = { ...manifest, spine: { ...manifest.spine, coords: flattenSpine(manifest.spine.coords, overrides) }, structures: suppressed(manifest.structures, overrides) }
   const demImg = await loadImage(base + L.dem.file)
@@ -752,11 +770,22 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   // finest resident tile and falls back to the overview wherever nothing is held — which is what
   // dissolves the objection the flat loader was built on, that a height not yet arrived is a hole.
   let pyrSet: PyramidSet | null = null
+  // THE GROUND PAST THE MAP'S EDGE (outerground.ts), as more tiles of the map's own pyramid, or, where the
+  // map is one raster, as a pyramid of its own round it (`outerSet`)
+  const outerIx = anchor ? await loadOuter(DATA_BASE + base, L.outer) : null
+  /** what the ground streams from: the map's tiles and the outer ones in one index */
+  const groundIx = outerIx ? joinIndex(L.pyramid, outerIx) : (L.pyramid ?? null)
+  const demBox = L.dem.bbox
+  /** inside the map's own height raster */
+  const onMap = dem.rf ? (x: number, y: number) => dem.rf!.contains(x, y) : (x: number, y: number) => x > demBox[0] && x < demBox[2] && y > demBox[1] && y < demBox[3]
+  const outerSet = outerIx && !L.pyramid ? new PyramidSet(outerIx.zmin, outerIx.zmax, overviewHeight) : null
+  /** the map's one raster on it, the outer ground past it */
+  const plainHeight = outerSet ? (x: number, y: number) => (onMap(x, y) ? overviewHeight(x, y) : outerSet.heightAt(x, y)) : overviewHeight
   if (L.pyramid && anchor) {
     // The overview canopy is assigned when the CHM decodes, which is after this. The wrapper reads
     // whatever it is then, so a tree measured before a leaf tile arrives still sees the 8 m woods
     // instead of a hole that gets cached forever.
-    pyrSet = new PyramidSet(L.pyramid.zmin, L.pyramid.zmax, overviewHeight, (x, y) => overviewCanopy(x, y))
+    pyrSet = new PyramidSet(groundIx!.zmin, L.pyramid.zmax, overviewHeight, (x, y) => overviewCanopy(x, y), { z: L.pyramid.zmin, has: onMap })
   }
 
   /** the 8 m overview canopy; the tiles' 2 m CHM is preferred wherever a tile is resident */
@@ -766,7 +795,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     status('decoding terrain tiles…')
     // the tiles carry a 2 m CHM; the 8 m overview is only the fallback outside them (the closure
     // reads `overviewCanopy`, which the canopy decode sets further down)
-    tileSet = new TileSet(L.tiles.size_m, overviewHeight, (x, y) => overviewCanopy(x, y))
+    tileSet = new TileSet(L.tiles.size_m, plainHeight, (x, y) => overviewCanopy(x, y))
     // Budgeted: four hundred packs decoded in one call stack is the same freeze the branch
     // builder had, and the budget already knows not to wait on a frame that a hidden tab will
     // never deliver.
@@ -777,7 +806,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       tileSet = null
     }
   }
-  const heightAt = pyrSet ? pyrSet.heightAt : tileSet ? tileSet.heightAt : overviewHeight
+  const heightAt = pyrSet ? pyrSet.heightAt : tileSet ? tileSet.heightAt : plainHeight
   /**
    * THE BARE EARTH. On a graded bake the pyramid's `dem` carries the road folded in
    * (bake/piedmont_bake/grade.py), so anything asking "how high is the GROUND, not the road"
@@ -832,7 +861,8 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       if (v < lo) lo = v
     }
     if (pyrSet) {
-      for (const t of pyrSet.tiles.values()) floorOf(t)
+      // not the great tiles under everything: their corners are kilometres down, round the earth
+      for (const t of pyrSet.tiles.values()) if (t.z >= L.pyramid!.zmin) floorOf(t)
     } else if (tileSet) {
       for (const t of tileSet.tiles) floorOf(t)
     } else if (typeof L.dem?.zmin === 'number') {
@@ -840,6 +870,9 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     }
     return lo
   }
+
+  /** what turns a compressed picture into one this card takes; the editor builds without the rest of it */
+  const photoRenderer = renderer ?? opts.photoRenderer
 
   // --- near terrain, textured with the imagery -----------------------------------------------
   const stride = strideFor(L.dem, lite ? 300_000 : 1_100_000)
@@ -918,7 +951,20 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   noSheets.needsUpdate = true
   const sheetTex = { value: noSheets as THREE.Texture }
   /** `level` is the sheet's own pyramid level, or -1 for the overview and the horizon under them all */
-  const terrainMaterial = (map: THREE.Texture | null, fallbackAllowed = true, level = -1, cell?: [number, number, number]) => {
+  /**
+   * With ground past the map, tiles coarser than the map's own leave the map's rectangle out, and its overview is cut
+   * by the map's tiles alone. A map that is one raster is on top wherever it is: nothing cuts it.
+   */
+  const under = pyrSet ? (outerIx ? L.pyramid!.zmin - 1 : -1) : -2
+  const seaOff = { value: 0 }, seaOn = { value: 1 }
+  const nearOff = { value: [new THREE.Vector4(), new THREE.Vector4()] }
+  let nearMap = nearOff
+  if (outerIx) {
+    const at = (u: number, v: number): [number, number] => { const e = [0, 0, 0]; dem.rf!.toEnu(u, v, 0, e); return [e[0], -e[1]] }
+    const [a, b] = nearRows(at(0, 0), at(1, 0), at(0, 1))
+    nearMap = { value: [new THREE.Vector4(...a), new THREE.Vector4(...b)] }
+  }
+  const terrainMaterial = (map: THREE.Texture | null, fallbackAllowed = true, level = under, cell?: [number, number, number], outer = false) => {
     const m = new THREE.MeshStandardMaterial({ map, color: map ? 0xffffff : bare, roughness: 1, metalness: 0 })
     // Per tile, so the legend can tint this mesh without touching any other. The objects are the
     // uniform values: writing them takes effect next frame, with no shader rebuild.
@@ -936,7 +982,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
       shader.uniforms.uDesat = terrainDesat
       shader.uniforms.uLodTint = { value: lodTint }
       shader.uniforms.uLodOn = lodOn
-      Object.assign(shader.uniforms, { uSheetTex: sheetTex, uSheetMine: sheetMine, uSheetCell: sheetCell })
+      Object.assign(shader.uniforms, { uSheetTex: sheetTex, uSheetMine: sheetMine, uSheetCell: sheetCell, uSeaOn: outer ? seaOn : seaOff, uNearMap: nearMap, uNearCut: outer && level < (L.pyramid?.zmin ?? 99) ? seaOn : seaOff })
       // The base texture only stands in where there is no photo. `uFallback` is the shared turf (it
       // arrives with the surface sets, after this closure is built, so the object is shared and its
       // value read at draw time); `on` is 0 for any material that carries its own imagery, or one
@@ -948,15 +994,16 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
         .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nvarying vec2 vSheet;\nuniform vec4 uSheetCell;\nattribute vec2 aSheet;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNormal = normalize(mat3(modelMatrix) * objectNormal);\nvLodUv = uv;\nvSheet = uSheetCell.w > 0.5 ? uSheetCell.xy + clamp(vec2(uv.x, 1.0 - uv.y), 0.0001, 0.9999) * uSheetCell.z : aSheet;')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}\n${SHEET_PARS}`)
-        .replace('#include <clipping_planes_fragment>', 'sheetCut();\n#include <clipping_planes_fragment>')
+        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\nvarying vec3 vWWorld;\nvarying vec3 vWNormal;\nvarying vec2 vLodUv;\nuniform vec3 uBare;\nuniform float uDesat;\nuniform vec3 uLodTint;\nuniform float uLodOn;\nuniform sampler2D uFallback;\nuniform float uFallbackOn;\n${ACCUM_PARS}\n${FLOOR_PARS}\n${NEAR_GROUND}\n${SHEET_PARS}\n${SEA_PARS}\n${NEAR_CUT_PARS}\n#define SNOW_OFF terrainSea`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.32, terrainSea);')
+        .replace('#include <clipping_planes_fragment>', 'float terrainSea = 0.0;\nsheetCut();\nnearCut(vWWorld);\n#include <clipping_planes_fragment>')
         // a placeholder tile past the overview's edge carries the (-1, -1) uv sentinel: bare ground
         // there, not the overview's last row stretched across the rim; then the style's
         // desaturation of the photo (the material colour, the ground tint, multiplies after).
         // The base texture is a FALLBACK, so it may only paint a material that has no map at all —
         // `USE_MAP` is compile-time, and three rebuilds the program when a photo arrives, so a tile
         // born bare and later textured stops falling back without any state to keep in step.
-        .replace('#include <map_fragment>', `vec4 spot = swardSpot(vWWorld, normalize(vWNormal), ${level === 98 ? '2.0, 1.0' : '1e3, 0.0'});\n#ifdef USE_MAP\nif (vMapUv.x >= -0.01) spot.x *= 1.0 - paleGround(min(texture2D(map, vMapUv, 2.0).rgb * 1.7, vec3(0.75)));\n#endif\n${GROUND_PASS('vWWorld')}#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = groundCover(diffuseColor.rgb, vWWorld, spot);\ndiffuseColor.rgb = applyWet(diffuseColor.rgb);`)
+        .replace('#include <map_fragment>', `vec4 spot = swardSpot(vWWorld, normalize(vWNormal), ${level === 98 ? '2.0, 1.0' : '1e3, 0.0'});\nswWild = 1.0 - onMap(vWWorld);\nspot *= 1.0 - swWild;\n#ifdef USE_MAP\nif (vMapUv.x >= -0.01) spot.x *= 1.0 - paleGround(min(texture2D(map, vMapUv, 2.0).rgb * 1.7, vec3(0.75)));\n#endif\n${GROUND_PASS('vWWorld')}#include <map_fragment>\n#ifndef USE_MAP\nif (uFallbackOn > 0.5) diffuseColor.rgb = texture2D(uFallback, vWWorld.xz * 0.35).rgb;\n#endif\n#ifdef USE_MAP\n// before anything greys it: it is known by its hue\nterrainSea = seaTone(diffuseColor.rgb);\nif (vMapUv.x < -0.01) diffuseColor.rgb = uBare;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))), uDesat);\n// an air photo is a picture of lit ground, exposed for roofs: as a reflectance it is a stop low\ndiffuseColor.rgb = min(diffuseColor.rgb * 1.7, vec3(0.75));\n#endif\ndiffuseColor.rgb = nearGround(diffuseColor.rgb, vWWorld);\ndiffuseColor.rgb = groundCover(diffuseColor.rgb, vWWorld, spot);\ndiffuseColor.rgb = mix(applyWet(diffuseColor.rgb), SEA_RGB, terrainSea);`)
         // AFTER lighting, so the legend colour is what you see and a shadow cannot wash it out.
         // The border is a couple of pixels of the tile's own 0..1 uv, so it stays a line at every
         // zoom instead of a band that grows with the tile.
@@ -984,7 +1031,7 @@ if (uLodOn > 0.5) {
     //
     // The finest one is a 12 m lattice, and on the lip of a cutting it stands up to 4.6 m over the
     // strip drawn there. Under 5 m nothing real is over a street: a bridge or its fill is higher.
-    const coarse = level >= 0 && level < (L.pyramid?.zmax ?? 0)
+    const coarse = outer || (level >= 0 && level < (L.pyramid?.zmax ?? 0))
     // (a bank, level 98, runs in under the asphalt's own edge and is not cut by it)
     if (level !== 98) installRoadClip(m, coarse ? 60 : 2.5, true, coarse ? 60 : 5)
     return m
@@ -1084,6 +1131,8 @@ if (uLodOn > 0.5) {
    */
   let canopyArrived: (box: [number, number, number, number]) => void = () => {}
   let pyr: PyramidStream | null = null
+  /** the stream the ground comes by: `pyr`, or that of the outer ground alone round a map of one raster */
+  let groundStream: PyramidStream | null = null
   /** the pyramid cell a scene point stands in, continuous */
   const sheetCellAt = (x: number, y: number, z: number): [number, number] => {
     const g = anchor!.toGeodetic(x, -z, y), n = 2 ** pyr!.cover.zmax
@@ -1112,16 +1161,21 @@ if (uLodOn > 0.5) {
     for (let i = 0; i < p.count; i++) out.set(sheetCellAt(p.getX(i), p.getY(i), p.getZ(i)), i * 2)
     geo.setAttribute('aSheet', new THREE.BufferAttribute(out, 2))
   }
-  if (pyrSet && L.pyramid && anchor) {
+  const groundSet = pyrSet ?? outerSet
+  if (groundSet && groundIx && anchor) {
     const grp = new THREE.Group()
     // Named terrain so the sun's shadow lands on the tiles once the overview mesh is hidden.
     grp.name = 'terrain'
     group.add(grp)
-    pyr = new PyramidStream({
+    const past = new Set(outerIx?.list.map((e) => `${e.z}/${e.x}/${e.y}`))
+    const entryOf = new Map(groundIx.list.map((e) => [`${e.z}/${e.x}/${e.y}`, e]))
+    const made: PyramidStream = new PyramidStream({
       base,
-      index: L.pyramid,
+      index: groundIx,
+      // the map's own coarsest with the roots: from afar it is drawn by these and not by its one overview
+      hold: outerIx ? [L.pyramid?.zmin ?? outerIx.zmin] : undefined,
       anchor,
-      set: pyrSet,
+      set: groundSet,
       group: grp,
       // gridGeometry already reads a tile's own RasterFrame and emits 0..1 UVs, so a quadtree tile
       // places and textures with no changes — the same property that made the flat tiles work.
@@ -1134,16 +1188,14 @@ if (uLodOn > 0.5) {
         //
         // The base turf is allowed only on the TOP level: a coarser one is backing store, at the
         // wrong height for grass.
-        return terrainMaterial(null, t.z === L.pyramid!.zmax, t.z, pyr!.cover.square(t))
+        return terrainMaterial(null, t.z === L.pyramid?.zmax, t.z, made.cover.square(t), past.has(`${t.z}/${t.x}/${t.y}`))
       },
       // the jpg, and the ktx2 twin when the bake says every tile has one (`texture_ktx2`)
       textureFor: (t) => {
-        if (!t.hasNaip) return null
-        const P = L.pyramid!
-        const stem = `${DATA_BASE}${base}${P.dir}/${t.z}/${t.x}_${t.y}.`
-        return { file: `${stem}${P.texture ?? 'jpg'}`, ktx2: P.texture_ktx2 ? `${stem}${P.texture_ktx2}` : undefined }
+        const p = tilePhoto(groundIx, entryOf.get(`${t.z}/${t.x}/${t.y}`)!, !!photoRenderer), at = `${DATA_BASE}${base}`
+        return p && { file: at + p.file, ktx2: p.ktx2 && at + p.ktx2 }
       },
-      renderer,
+      renderer: photoRenderer,
       fovY: (60 * Math.PI) / 180,
       viewportH: renderer?.domElement.height ?? 1080,
       budgetBytes: lite ? 96 * 1024 * 1024 : 256 * 1024 * 1024,
@@ -1151,7 +1203,9 @@ if (uLodOn > 0.5) {
       // canopy the planter may have measured from a coarser tile: its bare cells are asked again
       onTile: (t) => { if (t.chm) canopyArrived(t.bounds) },
     })
-    sheetTex.value = pyr.cover.texture
+    groundStream = made
+    if (pyrSet) pyr = made
+    sheetTex.value = made.cover.texture
     sheetPlace(terrainGeo)
     // Prime under the car, not the ENU origin. Trailworks holds the stream on the foreground
     // until the ground under the view resolves; the origin of a geodesic frame is not the spawn.
@@ -1169,11 +1223,13 @@ if (uLodOn > 0.5) {
       return [spine[i]![0], spine[i]![1]]
     }
     const prime: [number, number] = opts.focus ? [opts.focus.x, -opts.focus.z] : photoCoord() ?? (mid ? [mid[0], mid[1]] : [0, 0])
-    pyr.update(prime[0], prime[1], true)
+    made.update(prime[0], prime[1], true)
   }
   // From here the roads sink it, strip by strip, so it is drawn as tiles (sheettiles.ts). The mesh itself stays as
   // the one handle on the whole sheet (its material, its visibility, a ray at the ground) and draws nothing.
   {
+    // the overview ends in the open: a wall down from its edge, to the ground past it
+    if (outerIx) new RimWall(terrainGeo, Math.ceil((L.dem.size[0] - 1) / stride) + 1, Math.ceil((L.dem.size[1] - 1) / stride) + 1).seat(() => null)
     const cuts = splitSheet(terrainGeo)
     if (cuts.length > 1) {
       terrainGeos.splice(terrainGeos.indexOf(terrainGeo), 1, ...cuts)
@@ -1241,8 +1297,15 @@ if (uLodOn > 0.5) {
   }
 
   // --- far terrain -----------------------------------------------------------------------------
-  let horizon: THREE.Mesh | undefined
-  if (L.horizon) {
+  let horizon: THREE.Object3D | undefined
+  let horizonMat: THREE.MeshStandardMaterial | null = null
+  if (outerIx && groundStream) {
+    // the switch for the far hills works on the tiles past the map
+    const far = groundStream
+    horizon = new THREE.Object3D()
+    horizon.name = 'horizon:outer'
+    Object.defineProperty(horizon, 'visible', { get: () => far.far, set: (on: boolean) => far.setFar(on) })
+  } else if (L.horizon) {
     status('decoding horizon…')
     const hImg = await loadImage(base + L.horizon.file)
     const hz: Field = framed(L.horizon, decodeHeights(hImg, L.horizon), anchor)
@@ -1257,7 +1320,7 @@ if (uLodOn > 0.5) {
     // between them is itself only a coarse stand-in, and cutting the hull whole would leave the
     // horizon missing everywhere the bake did not reach.
     cutHorizon(geo, L.dem.bbox, hz.layer.res * hs, heightAt, tileSet ? tileSet.covers : undefined)
-    let mat: THREE.Material
+    let mat: THREE.MeshStandardMaterial
     if (L.horizon_naip) {
       const tex = loadBakedTexture(`${DATA_BASE}${base}`, L.horizon_naip, renderer)
       tex.colorSpace = THREE.SRGBColorSpace
@@ -1279,6 +1342,7 @@ if (uLodOn > 0.5) {
       mat.customProgramCacheKey = () => 'piedmont-horizon-sheet'
     }
     horizon = new THREE.Mesh(geo, mat)
+    horizonMat = mat
     horizon.name = 'horizon'
     group.add(horizon)
   }
@@ -1835,6 +1899,8 @@ if (uLodOn > 0.5) {
     for (const o of extra) takeNow.add(o)
   }
   const takenBranchKeys = new Set<string>()
+  const liftsOf = new Map<string, [number, number][][]>()
+  for (const r of bridgeRecords ?? []) if (r.road && r.lift) liftsOf.set(r.road, [...(liftsOf.get(r.road) ?? []), r.lift])
   const takeBranch = (br: NonNullable<Manifest['branches']>[number]): boolean => {
     if (!br.coords || br.coords.length < 2) return false
     /*
@@ -1846,7 +1912,14 @@ if (uLodOn > 0.5) {
     const key = branchKey(br)
     if (takenBranchKeys.has(key)) return false
     takenBranchKeys.add(key)
-    const rawB = br.coords.map(([x, y, z]) => toWorld(x, y, (Number.isFinite(z) ? z : bareAt(x, y)) + rules.lift))
+    // a map from before the bake put its roads up on their bridges says here how high the deck is
+    const lifts = liftsOf.get(br.id ?? '')
+    let run = 0
+    const rawB = br.coords.map(([x, y, z], k, all) => {
+      if (lifts && k) run += Math.hypot(x - all[k - 1][0], y - all[k - 1][1])
+      const deck = lifts ? lifts.reduce<number | null>((v, l) => v ?? liftAt(l, run), null) : null
+      return toWorld(x, y, (deck ?? (Number.isFinite(z) ? z : bareAt(x, y))) + rules.lift)
+    })
     // a circle's ribbon closes on itself without a corner
     const curveB = () => (br.circle && rawB.length > 4 && rawB[0].distanceTo(rawB[rawB.length - 1]) < 1 ? new THREE.CatmullRomCurve3(rawB.slice(0, -1), true, 'centripetal') : new THREE.CatmullRomCurve3(rawB, false, 'centripetal'))
     let cB: THREE.CatmullRomCurve3 = curveB()
@@ -1934,7 +2007,9 @@ if (uLodOn > 0.5) {
   // branch tile, and at 200 mph those tiles arrive faster than one pump unit at a time can drain
   // them — a probe reads this to see whether the meet, not the asphalt, is the backlog.
   const meetStats = { calls: 0, branches: 0, lastMs: 0, worstMs: 0, totalMs: 0 }
-  let finishJunctions: (budget?: Budget) => Promise<number[]> = async () => []
+  /** the roads bent to meet another, and between which of their metres */
+  type Bent = { i: number; s0: number; s1: number }
+  let finishJunctions: (budget?: Budget) => Promise<Bent[]> = async () => []
   // node -> junction, so a branch knows the priority facts at the node it meets. A tiled world adds
   // to it as intersection tiles arrive (hydrateCell), and `finishJunctions` re-runs the meet.
   const xByNode = new Map<number, NonNullable<Manifest['intersections']>['list'][number]>()
@@ -1959,6 +2034,9 @@ if (uLodOn > 0.5) {
     const spineNear = new Map<string, { dist: number; y: number }>()
     // per branch, the vertices already met: a second junction near by leaves them where they are
     const metAt = new Map<number, Set<number>>()
+    /** per branch bent in this pass, the first and the last vertex it was bent at */
+    const bentAt = new Map<number, { lo: number; hi: number }>()
+    const metreOf = (pts: readonly THREE.Vector3[], k: number) => { let s = 0; for (let q = 1; q <= k; q++) s += pts[q].distanceTo(pts[q - 1]); return s }
     const meetOne = (b: (typeof branchRaw)[number], i: number) => {
       for (const j of b.br.junctions ?? []) {
         const key = `${i}:${j.node ?? j.x},${j.y}`
@@ -2005,11 +2083,13 @@ if (uLodOn > 0.5) {
           }
         }
         b.dirty = true
+        const was = bentAt.get(i)
+        if (was) { was.lo = Math.min(was.lo, vi); was.hi = Math.max(was.hi, vi) } else bentAt.set(i, { lo: vi, hi: vi })
       }
     }
     const sync = async (budget?: Budget) => {
       const t0 = performance.now()
-      const warped: number[] = []
+      const warped: Bent[] = []
       try {
         branchRaw.forEach((b, i) => { if (b.br.id) byId.set(b.br.id, i) })
         // This pass re-meets EVERY branch, and it runs once per arriving branch tile — so as the
@@ -2027,7 +2107,11 @@ if (uLodOn > 0.5) {
           const b = branchRaw[i]
           if (!b.dirty) continue
           await budget?.tick()
-          b.recurve(); b.dirty = false; warped.push(i)
+          b.recurve(); b.dirty = false
+          const at = bentAt.get(i) ?? { lo: 0, hi: b.rawB.length - 1 }
+          bentAt.delete(i)
+          // a chord is a little shorter than its curve
+          warped.push({ i, s0: metreOf(b.rawB, at.lo) - MEET - 5, s1: metreOf(b.rawB, at.hi) * 1.01 + MEET + 5 })
         }
       } finally {
         const dt = performance.now() - t0
@@ -2055,14 +2139,33 @@ if (uLodOn > 0.5) {
   let retune: () => void = () => {}
   let applySurfaces: (doc: SurfacesDoc) => void = () => {}
   const setSeason = (season: Season) => setDay(SEASON_DAY[season])
-  let groundAtWorld: (x: number, z: number) => number | null = (x, z) => heightAt(x, -z)
+  /** the surface under something at height `from`; without one, whatever is on top (levels.ts) */
+  let groundAtWorld: (x: number, z: number, from?: number) => number | null = (x, z) => heightAt(x, -z)
+  /** does something that runs (dx, dz) here lie along the deck of a road? The bridge has its own rails and walls */
+  /** the bridges in sight of the start; for the end of the load, when what they wait for can arrive */
+  let bridgesFirst: (budget: Budget) => Promise<void> = async () => {}
+  let alongDeck: (x: number, z: number, dx: number, dz: number) => boolean = () => false
+  /** The ground for what never stands on a bridge: under a deck, the road or the earth below it. A map whose bridges
+   * are not known has its walks over them on the deck's own word, so there it stays. */
+  const beneath = (x: number, z: number): number | null => {
+    const g = groundAtWorld(x, z), e = g === null || !bridges?.known ? null : heightAt(x, -z)
+    return g !== null && e !== null ? groundAtWorld(x, z, -Infinity) ?? g : g
+  }
+  /** a building under a bridge is no higher than the bridge; false where there is no room for one */
+  const fitsUnder = (b: { ring: readonly (readonly number[])[]; height_m?: number | null }): boolean => {
+    let room = Infinity, under = 0
+    for (const [x, y] of b.ring) { const g = groundAtWorld(x, -y), low = beneath(x, -y); if (g !== null && low !== null && g - low > 0.5) { under++; room = Math.min(room, g - low - 2.6) } }
+    if (under < b.ring.length / 2) return true
+    if (b.height_m) b.height_m = Math.min(b.height_m, room)
+    return room > 2.2
+  }
   // --- LAZY GRADING: the strips, the terrain sink and the buildings are built around the eye ---
   // A unit is a chunk of the primary strip, one branch strip, or one 500 m cell of buildings.
   // `gradeNear` starts the nearest unfinished unit inside STREAM_BUILD_M. The unit's own fill
   // (vertices, the sink, a branch's asphalt) yields on the Budget it is handed, so one chunk
   // cannot own the frame. Nothing waits on them: the ground is a formula (gradedHeight below),
   // so the car, the grass and the furniture stand on the graded surface before its mesh exists.
-  interface GradeUnit { key: string; x: number; z: number; r: number; /** taken: under way or finished */ done: boolean; /** what it makes is in the world */ ready?: boolean; run: (budget: Budget) => void | Promise<void> }
+  interface GradeUnit { /** from how far off it is wanted, m; STREAM_BUILD_M if not said */ from?: number; key: string; x: number; z: number; r: number; /** taken: under way or finished */ done: boolean; /** what it makes is in the world */ ready?: boolean; run: (budget: Budget) => void | Promise<void> }
   const gradeUnits: GradeUnit[] = []
   const signalTicks: ((time: number) => void)[] = []
   if (windowedSpine) {
@@ -2146,8 +2249,9 @@ if (uLodOn > 0.5) {
     let best: GradeUnit | null = null, bd = Infinity
     for (const u of gradeUnits) {
       if (u.done) continue
-      const d = unitDist(u), rank = rankOf(u.key, d)
-      if (d > T.STREAM_BUILD_M) waiting.delete(u)
+      // the primary's road is there already: its bridges before anything as near
+      const d = unitDist(u), rank = rankOf(u.key, d) - (u.key.startsWith('far-bridge:spine') ? T.STREAM_BUILD_M : 0)
+      if (d > (u.from ?? T.STREAM_BUILD_M)) waiting.delete(u)
       else if (rank < bd && onItsGround(u)) { bd = rank; best = u }
     }
     if (best) waiting.delete(best)
@@ -2203,7 +2307,7 @@ if (uLodOn > 0.5) {
   const lay = (p: Station) => { if (laying) laid.push(p.x, p.z, p.dx, p.dz, p.half, p.off, p.band ?? T.EDGE_BAND_M) }
   const farGround = (lots: Manifest['parking'], water: Manifest['water'] | undefined) => { if (farWoods && !manifest.vt?.cells?.length) far?.addGround((lots ?? []).filter((l) => l.ring?.length >= 3 && isPaved(l.kind)), water?.lines ?? [], water?.areas ?? []) }
   let farUpdate: (eye: THREE.Vector3, cone: TravelCone) => void = () => {}
-  const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= T.STREAM_BUILD_M) n++; return n }
+  const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= (u.from ?? T.STREAM_BUILD_M)) n++; return n }
   // THE PUMP IS A MACROTASK LOOP, NOT A FRAME HOOK. Building on requestAnimationFrame would tie
   // the build to the frame rate (a slow frame, a hidden tab: no build — see reference-raf-budget-
   // deadlock), so the frame only tells the pump where the eye is. One unit runs at a time. Its
@@ -2289,8 +2393,8 @@ if (uLodOn > 0.5) {
   /** is world (x, z) in water, a step in from the bank? Nothing is planted there: no tree, no tuft, no blade, no leaf */
   const inWater = (x: number, z: number) => channels.at(x, z, BANK_M) || seaOver(heightAt(x, -z), x, z, seaRule(), seaShown())
   let zoneAtOut: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null = () => null
-  let roadAtOut: (x: number, z: number) => { name: string | null; ref: string | null; highway: string | null; d: number } | null = () => null
-  let edgeInfoOut: (x: number, z: number, exclude?: number, roadsOnly?: boolean) => { d: number; who: number; y: number; s: number; gx: number; gz: number } = () => ({ d: Infinity, who: -1, y: 0, s: 0, gx: 0, gz: 0 })
+  let roadAtOut: (x: number, z: number, from?: number) => { name: string | null; ref: string | null; highway: string | null; d: number } | null = () => null
+  let edgeInfoOut: (x: number, z: number, exclude?: number, roadsOnly?: boolean, grade?: boolean) => { d: number; who: number; y: number; s: number; gx: number; gz: number } = () => ({ d: Infinity, who: -1, y: 0, s: 0, gx: 0, gz: 0 })
   let edgeDistanceWorld: (x: number, z: number) => number = () => Infinity
   /** the concrete that rounds the corners (kerbs.ts), and the pavement field with those corners filled: what a walk or a post must keep off */
   const cornerCover = new CornerCover()
@@ -2300,6 +2404,7 @@ if (uLodOn > 0.5) {
   // carriageway (the one graded to the earth) rather than the nearest — the upper one is carried by
   // its own deck collider. Only the physics asks this; the drawn strip must follow the road it draws.
   let physGroundAtOut: (x: number, z: number) => number | null = () => null
+  let levelsProbeOut: Site['levelsProbe'] = () => []
   let edgeLevelsOut: (x: number, z: number) => { who: number; y: number; d: number }[] = () => []
   let carriesOnSet: (f: (a: number, b: number) => boolean) => void = () => {}
   let goesOnSet: (f: (who: number, end: number) => boolean) => void = () => {}
@@ -2421,10 +2526,12 @@ if (uLodOn > 0.5) {
     // stations every 5 m from the spine and every sibling, hashed on a 20 m grid with each
     // station carrying its own half width. Grass, verges and tree exclusion all ask this.
     const stCell = CELL_M
-    const stGrid = new StationGrid<{ x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; band?: number }>()
+    const stGrid = new StationGrid<{ x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; /** the road leaves the ground after this one (1), or before it (-1) */ end?: number; band?: number }>()
     // every station of a carriageway, in order — the deck builder walks one whole road to find its
     // elevated runs, and the hashed grid cannot answer that without a full scan
     const stationsByWho: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean }[][] = []
+    const recsByWho: { s: number; y?: number }[][] = []
+    const stationsOf = (who: number) => recsByWho[who] ?? []
     // one height function per carriageway: the SAME spline the road mesh is drawn from
     const curves: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number }[] = [{ at: spineAt, len: curveLen }, ...sibAts.map((s) => ({ at: s.at, len: s.len })), ...branchAts.map((b) => ({ at: b.at, len: b.len }))]
     /** its height alone: the way it points costs as much again, and is not wanted where this is asked most */
@@ -2438,13 +2545,10 @@ if (uLodOn > 0.5) {
      * them decks too, or a bridge approach has ground in neither. Without them the viewer decides
      * at boot against the earth it holds — the 8 m overview for most of a site — as it always did.
      */
-    const elevRunsFor = (runs: [number, number][] | null | undefined, s: number): boolean | null => {
-      if (!runs) return null
-      for (const r of runs) if (s >= r[0] - 1e-6 && s <= r[1] + 1e-6) return true
-      return false
-    }
-    const addStations = (who: number, halfAt: (s: number) => number, offAt: (s: number) => number = () => 0, elevRuns: [number, number][] | null = null) => {
-      const c = curves[who]
+    const mappedSpans = bridgeSpans(bridgeRecords)
+    const up = new UpField(stCell, T.EDGE_BAND_M + 0.1)
+    const addStations = (who: number, halfAt: (s: number) => number, offAt: (s: number) => number = () => 0, elevRuns: [number, number][] | null = null, id = '') => {
+      const c = curves[who], spans = mappedSpans.get(id), recs: (UpStation & { y?: number; elev?: boolean; end?: number })[] = [], flags: { s: number; up: boolean; baked: boolean }[] = []
       const list: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean }[] = []
       const tight = who >= branchWho0 && branchAts[who - branchWho0].tight
       for (let s = 0; s <= c.len; s += tight ? TIGHT_STEP : 5) {
@@ -2457,18 +2561,27 @@ if (uLodOn > 0.5) {
         // collider instead. See `edgeDistance`'s `grade`. `bareAt` takes site (x, north), so -z —
         // and it is the EARTH, not the graded raster, or a bridge approach graded up to its crown
         // would never read as a deck.
-        const elev = elevRunsFor(elevRuns, s) ?? isDeck(st.pos.y, bareAt(st.pos.x, -st.pos.z), T.OVERPASS_CLEAR_M)
+        const flag = isUp(s, elevRuns, spans, () => isDeck(st.pos.y, bareAt(st.pos.x, -st.pos.z), T.OVERPASS_CLEAR_M)), elev = flag.up
         const rec = { x: st.pos.x, z: st.pos.z, dx: d.x, dz: d.z, s, half: halfAt(s), off: offAt(s), who, y: st.pos.y, elev, ...(tight ? { band: TIGHT_BAND_M } : {}) }
         lay(rec)
         if (arr) arr.push(rec)
         else stGrid.set(k, [rec])
         list.push({ x: st.pos.x, z: st.pos.z, half: rec.half, off: rec.off, s, y: rec.y, dx: d.x, dz: d.z, elev })
+        recs.push(rec)
+        flags.push({ s, ...flag })
       }
+      const doubt = gradedBake && flags.some((f) => f.up) ? doubts(flags, 25) : []
+      recs.forEach((q, i) => {
+        if (q.elev) { q.doubt = doubt[i]; up.add(q); return }
+        if (recs[i + 1]?.elev) q.end = 1
+        else if (recs[i - 1]?.elev) q.end = -1
+      })
       stationsByWho[who] = list
+      recsByWho[who] = recs
     }
-    addStations(0, pavedHalfAt, pavedOffsetAt, manifest.spine.elev_s ?? null)
+    addStations(0, pavedHalfAt, pavedOffsetAt, manifest.spine.elev_s ?? null, 'spine')
     for (let i = 0; i < sibAts.length; i++) addStations(i + 1, () => pavedWidth(2) / 2)
-    for (let i = 0; i < branchAts.length; i++) addStations(branchWho0 + i, (s) => branchHalf(i, s), () => branchAts[i].off, branchRaw[i].br.elev_s ?? null)
+    for (let i = 0; i < branchAts.length; i++) addStations(branchWho0 + i, (s) => branchHalf(i, s), () => branchAts[i].off, branchRaw[i].br.elev_s ?? null, branchRaw[i].br.id)
 
     // --- cul-de-sacs ------------------------------------------------------------------------
     // "if a street dead ends, assume a cul de sac" (Rich, 2026-09-21). An end is a dead end when
@@ -2603,13 +2716,13 @@ if (uLodOn > 0.5) {
     let everyCell = false
     let lastBest: Rec | null = null, lastRoad: Rec | null = null, lastTurn = -1
     /** this station's road is no further from the point than this; Infinity where the walk would not have asked it */
-    const atMost = (p: Rec | null, x: number, z: number, cx: number, cz: number, exclude: number, roadsOnly: boolean, grade: boolean, skipBranchDecks: boolean): number => {
-      if (!p || lastTurn !== stGrid.turn || p.who === exclude || (roadsOnly && p.who < 0) || (grade && p.elev) || (skipBranchDecks && p.elev && p.who >= branchWho0)) return Infinity
+    const atMost = (p: Rec | null, x: number, z: number, cx: number, cz: number, exclude: number, roadsOnly: boolean, grade: boolean): number => {
+      if (!p || lastTurn !== stGrid.turn || p.who === exclude || (roadsOnly && p.who < 0) || (grade && p.elev)) return Infinity
       if (Math.abs(Math.floor(p.x / stCell) - cx) > ROUND || Math.abs(Math.floor(p.z / stCell) - cz) > ROUND) return Infinity
       const ux = x - p.x, uz = z - p.z, along = ux * p.dx + uz * p.dz, lat = Math.abs(uz * p.dx - ux * p.dz - p.off)
       return Math.max((inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half, Math.hypot(Math.max(0, lat - p.half), along))
     }
-    const edgeDistance = (x: number, z: number, exclude = -1, roadsOnly = false, grade = false, skipBranchDecks = false): EdgeInfo => {
+    const edgeDistance = (x: number, z: number, exclude = -1, roadsOnly = false, grade = false): EdgeInfo => {
       const cx = Math.floor(x / stCell), cz = Math.floor(z / stCell)
       let best = Infinity, who = -1, bp: (typeof stGrid extends Map<string, (infer R)[]> ? R : never) | null = null
       // how the distance GROWS from the winning station: away from its centreline inside the
@@ -2621,8 +2734,8 @@ if (uLodOn > 0.5) {
       // The last answer's roads bound this one: a cell whose every edge is further than that can say nothing. (MEET_REACH_M: the
       // others a height is shared with. SQUARE_M: nearer than it a road's end is measured another way.)
       const cells = stGrid.round(cx, cz)
-      const most = atMost(lastBest, x, z, cx, cz, exclude, roadsOnly, grade, skipBranchDecks)
-      const mostRoad = lastBest && lastBest.who >= 0 ? most : atMost(lastRoad, x, z, cx, cz, exclude, roadsOnly, grade, skipBranchDecks)
+      const most = atMost(lastBest, x, z, cx, cz, exclude, roadsOnly, grade)
+      const mostRoad = lastBest && lastBest.who >= 0 ? most : atMost(lastRoad, x, z, cx, cz, exclude, roadsOnly, grade)
       let nearP: Rec | null = null
       for (const cell of cells) {
         const least = stGrid.atLeast(cell, x, z, T.EDGE_BAND_M) - 0.01
@@ -2635,14 +2748,6 @@ if (uLodOn > 0.5) {
           // collider — the "invisible tunnel" under the structure. Without this the ground snapped
           // to whichever deck was laterally nearest, a 7.65 m wall on the Beltway (Paul, 2026-10-06).
           if (grade && p.elev) continue
-          // THE GROUND THE STRIP READS IS NOT A DECK OF ANOTHER ROAD. The spine's fine strip
-          // (buildStrip) grades up to whatever carriageway pavement is nearest. When a crossing
-          // branch rides a deck over the spine — University Blvd over the Beltway, Kenilworth over
-          // the Beltway — the bare-earth DEM below is the valley floor, but the strip kept
-          // climbing to the branch's deck and left a mound of earth standing in the roadway under
-          // the span. The branch's own strip already skips its deck (see the `isDeck` verge rule);
-          // here the spine strip must too, so it falls back to the DEM/road below.
-          if (skipBranchDecks && p.elev && p.who >= branchWho0) continue
           // lateral distance to the station's tangent, so a point between two stations measures
           // to the road and not to the nearer station's dot
           const ux = x - p.x, uz = z - p.z
@@ -2667,7 +2772,10 @@ if (uLodOn > 0.5) {
            * curve, so a lateral measure taken a little further along under-reports the distance
            * and keeps grass off rather than letting it on.
            */
-          const round = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
+          // ... and where a road goes out onto its bridge the earth under it ends square. The last station's disc reached
+          // half a carriageway on under the deck, a bank of earth in the road below.
+          const out = grade && p.end !== undefined ? along * p.end - T.EDGE_BAND_M : 0
+          const round = out > 0 ? Math.hypot(Math.max(0, lat - p.half), out) : (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
           let d = round
           // A ROAD THAT ENDS ON ANOTHER ENDS SQUARE. Its disc reached out past the FAR side of a street about as
           // wide as itself: no kerb, no grass and no strip there, and a drive cut ragged, for a road that is not there.
@@ -2750,7 +2858,7 @@ if (uLodOn > 0.5) {
       everyCell = whole
       try {
         const out: number[] = [], own = bareAt(x, -z), lies = drapeFor(who)
-        for (const [ex, roads, grade, decks] of [[-1, false, false, false], [-1, true, false, false], [-1, true, true, false], [-1, false, false, true], [who, false, false, false], [who, true, false, false]] as const) { const e = edgeDistance(x, z, ex, roads, grade, decks); out.push(e.d, e.who, e.y, e.s, e.gx, e.gz, e.near, e.spineLat, e.spineS) }
+        for (const [ex, roads, grade] of [[-1, false, false, false], [-1, true, false, false], [-1, true, true, false], [-1, false, true, false], [who, false, false, false], [who, true, false, false]] as const) { const e = edgeDistance(x, z, ex, roads, grade); out.push(e.d, e.who, e.y, e.s, e.gx, e.gz, e.near, e.spineLat, e.spineS) }
         out.push(sharedAt(x, z, own))
         if (lies) { const at = lies.at(x, z, own); out.push(at.y, at.under, lies.busy(x, z, 5) ? 1 : 0) }
         return out
@@ -2779,6 +2887,19 @@ if (uLodOn > 0.5) {
       return [...byWho.values()].sort((a, b) => a.y - b.y)
     }
     edgeLevelsOut = edgeLevelsAt
+    /** the same for the bridges: within `r`, only what lies lower than `below`, and which way each runs */
+    const levelsNear = (x: number, z: number, r: number, below = Infinity): Level[] => {
+      const byWho = new Map<number, Level>()
+      for (const { list: arr } of stGrid.round(Math.floor(x / stCell), Math.floor(z / stCell))) for (const p of arr) {
+        if (p.who < 0 || p.y === undefined || p.y >= below) continue
+        const ux = x - p.x, uz = z - p.z, along = ux * p.dx + uz * p.dz
+        const d = (inBand(p, along) ? Math.abs(uz * p.dx - ux * p.dz - p.off) : Math.hypot(ux, uz)) - p.half
+        if (d > r) continue
+        const had = byWho.get(p.who)
+        if (!had || d < had.d) byWho.set(p.who, { who: p.who, y: p.y, d, half: p.half, dx: p.dx, dz: p.dz })
+      }
+      return [...byWho.values()]
+    }
     /**
      * THE ELEVATED DECKS NEAR A POINT, as drivable ribbons.
      *
@@ -2821,7 +2942,7 @@ if (uLodOn > 0.5) {
       }
       return false
     }
-    const buildDeck = (who: number) => deckRibbon(stationsByWho[who], bareAt, T.OVERPASS_CLEAR_M, (a, b) => {
+    const buildDeck = (who: number) => deckRibbon(stationsByWho[who], (a, b) => {
       const hx = b.x - a.x, hz = b.z - a.z
       const h = Math.hypot(hx, hz) || 1
       return dupAt(who, (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, (a.half + b.half) / 2, hx / h, hz / h)
@@ -2851,6 +2972,8 @@ if (uLodOn > 0.5) {
         }
         if (g) out.push({ key: `deck:${who}`, positions: g.positions, indices: g.indices })
       }
+      // their parapets, piers, walks and abutments
+      if (bridges) out.push(...bridges.solidsNear(x, z, r))
       return out
     }
     /**
@@ -2926,7 +3049,8 @@ if (uLodOn > 0.5) {
      * abutment instead of ending in a wall.
      */
     const BRIDGE_TAPER = 10
-    const decks = manifest.structures.filter((st) => st.kind === 'bridge')
+    const spineRecords = (bridgeRecords ?? []).filter((r) => r.road === 'spine').map((r) => ({ s_start: r.s[0], s_end: r.s[1] }))
+    const decks = spineRecords.length ? spineRecords : manifest.structures.filter((st) => st.kind === 'bridge')
     const stripEdgeLimitAt = (s: number): number => {
       let lim = VERGE
       for (const b of decks) {
@@ -2949,24 +3073,19 @@ if (uLodOn > 0.5) {
     // built lazily around the eye instead of 427 of them at load. Past the verge, and past a
     // parapet on the primary, it answers null and the caller falls back to the DEM.
     const offsetFn = adjustments.active ? (x: number, y: number) => adjustments.at(x, y, adjScratch).ground_offset_m : null
-    const gradedHeight = (x: number, z: number, grade = false): number | null => {
-      // THE BAKED GROUND. The physics ground IS the raster on a graded bake — the bake ran this
-      // very formula (grade = true: decks excluded, so the ground under an overpass is the road
-      // below or the earth) into every fine tile. Nothing here is cheaper than one bilinear read.
-      if (gradedBake && grade) {
-        const r = rasterOrNull(x, z)
+    /** the raster, but not where it has a bank of earth under a bridge (levels.ts) */
+    const rasterTrue = (x: number, z: number): number | null => (up.doubted(x, z) ? null : rasterOrNull(x, z))
+    /** the ground of the roads that lie on it: no deck has a say. `baked` lets the raster answer, which holds the same */
+    const gradedHeight = (x: number, z: number, baked = false): number | null => {
+      if (gradedBake && baked) {
+        const r = rasterTrue(x, z)
         if (r !== null) return r
       }
-      const e = edgeDistance(x, z, -1, false, grade)
+      const e = edgeDistance(x, z, -1, false, true)
       if (!Number.isFinite(e.d)) return null
       const primary = e.who < branchWho0
       if (e.d > (primary ? VERGE : T.BRANCH_VERGE)) return null
       if (primary && e.d > stripEdgeLimitAt(e.s)) return null
-      // ... and the spine's ground must not climb to a crossing BRANCH's deck. University Blvd over
-      // the Beltway rides a deck whose bare-earth DEM below is the valley floor, but the ground
-      // formula kept following the deck and stood a mound of earth in the underpass roadway. Keep
-      // the pavement itself (objects on the deck still stand on it); drop the verge to the DEM.
-      if (!primary && e.d > 0.6 && isDeck(e.y, bareAt(x, -z), T.OVERPASS_CLEAR_M)) return null
       const t = THREE.MathUtils.smoothstep(e.d, rules.lo, rules.hi)
       const off = offsetFn ? offsetFn(x, -z) * t : 0
       // THE TURF LIP (buildStrip). The mesh stands the grass-scaled lip proud of the pavement over
@@ -2979,7 +3098,7 @@ if (uLodOn > 0.5) {
     // What a strip vertex stands on when the bake graded the ground: the raster, read once, where
     // the formula would have blended road to earth. Null on an older bake — the strip then
     // computes the formula itself, exactly as it did.
-    const rasterGround: ((x: number, z: number) => number | null) | null = gradedBake ? rasterOrNull : null
+    const rasterGround: ((x: number, z: number) => number | null) | null = gradedBake ? rasterTrue : null
     type LiveStrip = Awaited<ReturnType<typeof buildStrip>>
     const liveStrips: LiveStrip[] = []
     // the terrain surfaces a new strip must sink: every geometry whose box it touches, not all 60
@@ -3002,8 +3121,35 @@ if (uLodOn > 0.5) {
       gradeStats.strips++
       dressStrip(st)
     }
-    // the spine strip must not grade up to a crossing branch's deck (see `skipBranchDecks`)
-    const edgeAtSpine = (x: number, z: number) => edgeDistance(x, z, -1, false, false, true)
+    levelsProbeOut = (px, py, r) => {
+      const out: ReturnType<Site['levelsProbe']> = []
+      curves.forEach((_, who) => {
+        const list = (stationsByWho[who] ?? []).filter((q) => Math.hypot(q.x - px, q.z + py) < r)
+        if (!list.length) return
+        const br = who >= branchWho0 ? branchRaw[who - branchWho0].br : null
+        const row: (typeof out)[number] = { id: br?.id ?? `line${who}`, name: br?.name ?? null, highway: br?.highway ?? null, n: 0, off: {} }
+        const say = (k: string, v: number | null | undefined, own: number, x: number, z: number, only = 0) => {
+          const o = row.off[k] ??= { bad: 0, worst: 0, at: [] }
+          if (v === null || v === undefined || !Number.isFinite(v)) return
+          const d = v - own
+          if (Math.abs(d) > 0.5 && (!only || Math.sign(d) === only)) { o.bad++; if (Math.abs(d) > Math.abs(o.worst)) { o.worst = d; o.at = [x, -z, own] } }
+        }
+        for (const q of list) for (const t of [-0.7, 0, 0.7]) {
+          const u = q.off + t * q.half, x = q.x - q.dz * u, z = q.z + q.dx * u, phys = physGroundAtOut(x, z)
+          row.n++
+          say('traffic', onRoad(q.y, (from) => groundAtWorld(x, z, from)), q.y, x, z)
+          say('at height', groundAtWorld(x, z, q.y), q.y, x, z)
+          // what must not stand in the road: the ground a car meets, and the ground that is drawn
+          say('physics', phys, q.y, x, z, 1)
+          for (const st of liveStrips) say('strip', st.heightAt(x, z), q.y, x, z, 1)
+          say('raster', heightAt(x, -z), q.y, x, z, 1)
+        }
+        out.push(row)
+      })
+      return out
+    }
+    // a strip is ground, and grades to the roads that lie on it: never to a deck, whichever road's it is
+    const edgeAtGround = (x: number, z: number) => edgeDistance(x, z, -1, false, true)
     // the primary in chunks along s: a chunk's stations start at its own s0, so two chunks meet
     // on identical vertices and the seam is exact
     const CHUNK = T.STREAM_CHUNK_M
@@ -3012,7 +3158,8 @@ if (uLodOn > 0.5) {
       const s1 = Math.min(curveLen, s0 + CHUNK)
       const mid = spineAt((s0 + s1) / 2).pos
       spineUnits.push({ key: `spine:${Math.round(s0)}`, x: mid.x, z: mid.z, r: (s1 - s0) / 2 + VERGE + 60, done: false, run: async (budget) => {
-        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtSpine, bareAt, imagery, manifest.bbox, lite ? 4 : 2, lite ? 2 : 1, offsetFn, null, (s) => stripEdgeLimitAt(s0 + s), budget, rasterGround, urbanSpine ? pavedAt : null, null, rules, rimGround)
+        await raiseBridges(0, s0, s1, budget)
+        const st = await buildStrip((s) => spineAt(s0 + s), s1 - s0, -latMin + VERGE, latMax + VERGE, edgeAtGround, bareAt, imagery, manifest.bbox, lite ? 4 : 2, lite ? 2 : 1, offsetFn, (s) => upAt(0, s0 + s), (s) => stripEdgeLimitAt(s0 + s), budget, rasterGround, urbanSpine ? pavedAt : null, null, rules, rimGround)
         if (urbanSpine) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
         await adoptStrip(st, budget)
         if (T.STREET_KERBS >= 0.5) {
@@ -3020,13 +3167,13 @@ if (uLodOn > 0.5) {
           // the half width is a station's own, so the run is cut where the lanes change
           for (let a = s0; a < s1; a += 30) {
             const e = Math.min(s1, a + 30)
-            if (kerbedAt((a + e) / 2)) await kerbRun(pour, spineAt, a, e, pavedHalfAt((a + e) / 2), pavedOffsetAt((a + e) / 2), { ...kerbOpts(`spine${Math.round(a)}`, urbanSpine, 0), reach: [0, curveLen] }, budget)
+            if (kerbedAt((a + e) / 2)) await kerbRun(pour, spineAt, a, e, pavedHalfAt((a + e) / 2), pavedOffsetAt((a + e) / 2), { ...kerbOpts(`spine${Math.round(a)}`, urbanSpine, 0, (s) => upAt(0, s)), reach: [0, curveLen] }, budget)
           }
           pourKerbs(pour)
         }
         {
           const seg = segAt((s0 + s1) / 2) as { osm_id?: number; tags?: { highway?: string; name?: string; ref?: string } } | undefined
-          await lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], name: seg?.tags?.name ?? null, ref: seg?.tags?.ref ?? null, twoWay: twoWayAt((s0 + s1) / 2), signals: [], junctions: [] }, s0, s1, budget, (s) => { const q = spineAt(s).pos; return isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) })
+          await lineRoadside(`spine:${Math.round(s0)}`, { id: String(manifest.spine.id ?? manifest.slug), at: spineAt, len: curveLen, half: pavedHalfAt, off: pavedOffsetAt, highway: seg?.tags?.highway ?? null, urban: urbanSpine, kerbed: kerbedAt((s0 + s1) / 2), fact: streetFacts[`r${seg?.osm_id}`], name: seg?.tags?.name ?? null, ref: seg?.tags?.ref ?? null, twoWay: twoWayAt((s0 + s1) / 2), signals: [], junctions: [] }, s0, s1, budget, (s) => upAt(0, s), 0)
         }
       } })
     }
@@ -3052,143 +3199,46 @@ if (uLodOn > 0.5) {
     // The fill itself yields inside that chunk. The branch's asphalt and paint (one mesh for the
     // whole road) are built by whichever of its chunks the eye reaches first, on the same budget.
     /*
-     * A BRIDGE WE ONLY EVER MEET FROM BELOW.
-     *
-     * The manifest's structures run along the spine, but the carriageway that crosses over us —
-     * Kenilworth Ave (MD 201/459) over the Beltway — arrives later as a streamed branch way with no
-     * `bridge` record of its own: the bake left only a lidar `gantry`, so nothing built a structure,
-     * and from the underpass the crossing road read as a black band of asphalt sky. Walk each
-     * branch once and give every genuinely elevated run the concrete the spine's bridges get: a
-     * slab under the deck, an edge beam beneath each shoulder, and a parapet on top. The deck the
-     * car drives is still the road ribbon; this is only what makes it a bridge to the road below
-     * (case 2, docs/dev/specs/PLAN-GRADE-SEPARATION-RENDER.md). Rich, 2026-10-06.
+     * THE BRIDGES (world/bridges/). The deck the car drives is still the road's ribbon; this is what makes it a
+     * bridge: what carries it, what holds it up, and what keeps a car on it. Asked road by road, because a
+     * stretch is only built once the roads under it and beside it are here.
      */
-    const branchBridgeMat = upkeep(new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 }), 'stone')
-    const bridgeYaw = (d: THREE.Vector3) => Math.atan2(d.x, d.z)
-    /** one group of concrete per branch, so a junction-warped rebuild replaces it instead of doubling */
-    const branchBridgeFor: (THREE.Group | null)[] = []
-    const addBranchBridge = (i: number, self: number, list: { x: number; z: number; y: number; half: number; off: number; s: number; elev?: boolean }[]) => {
-      const old = branchBridgeFor[i]
-      if (old) {
-        branchBridges.remove(old)
-        old.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose() })
-        branchBridgeFor[i] = null
-      }
-      if (!list || list.length < 2) return
-      const up = new THREE.Vector3(0, 1, 0)
-      const parts: THREE.BufferGeometry[] = []
-      const m4 = new THREE.Matrix4(), tilt = new THREE.Matrix4()
-      const place = (geo: THREE.BufferGeometry, x: number, y: number, z: number, ry: number, rx = 0) => {
-        m4.makeRotationY(ry)
-        if (rx) m4.multiply(tilt.makeRotationX(rx))
-        m4.setPosition(x, y, z)
-        geo.applyMatrix4(m4)
-        parts.push(geo)
-      }
-      /*
-       * A deck, not fill. `isDeck` fires along every fill embankment too — the bare-earth DEM sits
-       * below a road graded up to its crown — and drawing concrete there fenced the whole road band:
-       * one branch merged 99,840 verts spanning the map, and Rich read the slabs standing beside the
-       * roadway as "a second bridge with a different lane of traffic inside the first" (2026-10-06).
-       * Concrete is only correct where the deck genuinely spans OPEN AIR, so ask the station grid
-       * whether a carriageway of another `who` passes UNDER this footprint.
-       */
-      const stCellM = 20
-      /**
-       * Why this segment is, or is not, part of a bridge.
-       *
-       * 0 — nothing under it and nothing on top: leave it alone.
-       * 1 — a carriageway of another `who` passes UNDER the footprint: a real deck, build it.
-       * 2 — a wider carriageway lies ON the footprint at nearly our height. This is the OSM
-       *     interchange's shape-point artefact: a ramp (`motorway_link`, one lane) whose centreline
-       *     is the same line as the main road it leaves, 1 m higher. Building its deck draws a
-       *     second slab and guard rail floating directly over the first — Rich's "second road with
-       *     its own guard rails… one is floating above the other roadway" (2026-10-06). The wider
-       *     road's deck already stands for the structure; keep that one and stand down.
-       */
-      const deckStatus = (cx: number, cy: number, cz: number, w: number, half: number, hx: number, hz: number, halfLen: number): 0 | 1 | 2 => {
-        const c0 = Math.floor(cx / stCellM), c1 = Math.floor(cz / stCellM)
-        const r = Math.ceil((w + halfLen + 8) / stCellM)
-        let span = 0
-        for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) {
-          for (const p of stGrid.get(`${c0 + a},${c1 + b}`) ?? []) {
-            if (p.who === self) continue
-            const ux = p.x - cx, uz = p.z - cz
-            // lateral distance from this segment's centreline, and distance along it
-            const along = ux * hx + uz * hz
-            if (Math.abs(along) > halfLen + 4) continue
-            const lat = Math.abs(ux * hz - uz * hx)
-            if (lat > w) continue          // they must be on our footprint, not merely nearby
-            if (p.y == null) continue
-            if (p.y < cy - T.OVERPASS_CLEAR_M) { span = 1; continue }
-            // at nearly our height and within our half-width: a duplicate alignment, ours to cede,
-            // but only if it runs WITH us — an at-grade cross street is not a duplicate
-            if (p.half > half + 0.5 && Math.abs(p.y - cy) <= 2.5 && lat <= half + 0.5 && p.dx * hx + p.dz * hz >= 0.7) return 2
-          }
+    const upAt = (who: number, s: number): boolean => { const l = stationsByWho[who]; if (!l?.length) return false; let k = Math.min(l.length - 1, Math.max(0, Math.round((s / Math.max(1, l[l.length - 1].s)) * (l.length - 1)))); while (k > 0 && l[k].s > s + 2.5) k--; return !!l[k].elev }
+    const bridgesDrawn = bridgeView()
+    const madeBridges = bridges = createBridges({
+      road: (who) => {
+        const c = curves[who]
+        if (!c) return null
+        const at = c.at, up = (s: number) => upAt(who, s)
+        if (who >= branchWho0) {
+          const i = who - branchWho0, b = branchAts[i], br = branchRaw[i].br
+          return { id: br.id ?? `b${i}`, len: b.len, step: b.tight ? 2 : 6, highway: b.highway, at, half: (s) => branchHalf(i, s), off: () => b.off, up, known: (br.structures ?? []).filter((q) => q.kind === 'bridge').map((q) => [q.s_start, q.s_end] as [number, number]) }
         }
-        return span as 0 | 1
-      }
-      // Walk the deck segment by segment, then decide which segments are truly over open air. A
-      // segment-by-segment decision alone flickers: a ramp wanders in and out of the deck's
-      // footprint, so a lone slab would stand with clear air either side of it and Rich read the
-      // result as "a second bridge with a different lane of traffic inside the first" (2026-10-06).
-      // Gather first, smooth the run, then build — so a deck is one continuous piece or nothing.
-      // The bake knows which stretches are bridges, from the map and the survey (`structures`, bridges.py). Over a river or a
-      // valley there is no other road to tell by, and those are decks as much as the rest.
-      const known = (branchRaw[i].br.structures ?? []).filter((q) => q.kind === 'bridge')
-      const baked = (s: number) => known.some((q) => s >= q.s_start - 3 && s <= q.s_end + 3)
-      type Seg = { dx: number; dz: number; seg: number; l: number; w: number; cx: number; cy: number; cz: number; sx: number; sz: number; ry: number; rx: number; s: number; over: boolean; ok: boolean }
-      const segs: Seg[] = []
-      for (let k = 0; k + 1 < list.length; k++) {
-        const A = list[k], B = list[k + 1]
-        // A genuine deck, not fill: the station grid already carries the isDeck flag, so this walk
-        // costs no extra DEM samples. (Walking the curve at 4 m with a heightAt per step made a
-        // single branch unit take a 7 s slice — Rich's underpass probe, 2026-10-06.)
-        if (!A.elev || !B.elev) { segs.push(null as unknown as Seg); continue }
-        if (Math.abs(B.s - A.s) > 12) { segs.push(null as unknown as Seg); continue } // a gap in the road, not a deck
-        const dx = B.x - A.x, dz = B.z - A.z
-        const seg = Math.hypot(dx, dz)
-        if (seg < 0.5 || seg > 12) { segs.push(null as unknown as Seg); continue }
-        const half = (A.half + B.half) / 2
-        const w = half + 0.6
-        const dir = new THREE.Vector3(dx, B.y - A.y, dz)
-        const l = dir.length() + 0.05
-        dir.normalize()
-        const side = dir.clone().cross(up)
-        const off = (A.off + B.off) / 2
-        const cx = (A.x + B.x) / 2 + side.x * off, cy = (A.y + B.y) / 2, cz = (A.z + B.z) / 2 + side.z * off
-        const status = deckStatus(cx, cy, cz, w, half, dx / seg, dz / seg, seg / 2)
-        segs.push({
-          dx, dz, seg, l, w, cx, cy, cz,
-          sx: side.x, sz: side.z, ry: bridgeYaw(dir), rx: -Math.asin(Math.max(-1, Math.min(1, dir.y))),
-          s: A.s, over: status === 1, ok: status === 1 || (status === 0 && baked(A.s)),
-        })
-      }
-      // A slab earns its keep only as part of a run: drop any segment whose neighbours do not span.
-      // The fascia then reads as one bridge, not a stutter of disconnected walls.
-      for (let k = 0; k < segs.length; k++) {
-        if (!segs[k]?.ok) continue
-        if (!segs[k - 1]?.ok && !segs[k + 1]?.ok) segs[k].ok = false
-      }
-      for (const s of segs) {
-        if (!s?.ok) continue
-        const { l, w, cx, cy, cz, sx, sz, ry, rx } = s
-        place(new THREE.BoxGeometry(2 * (w - 0.3), 0.5, l), cx, cy - 1.35, cz, ry, rx)
-        for (const sgn of [-1, 1]) {
-          place(new THREE.BoxGeometry(0.4, 1.0, l), cx + sx * sgn * w, cy + 0.5, cz + sz * sgn * w, ry, rx)
-          place(new THREE.BoxGeometry(0.8, 1.6, l), cx + sx * sgn * (w - 0.3), cy - 0.9, cz + sz * sgn * (w - 0.3), ry, rx)
-        }
-      }
-      for (const p of piersOf(segs.filter((s) => s?.ok).map((s) => ({ ...s, dx: s.dx / s.seg, dz: s.dz / s.seg })), (x, z) => bareAt(x, -z))) {
-        for (const q of pierParts(p)) place(new THREE.BoxGeometry(q.w, q.h, q.d), p.x - p.dz * q.across, q.y, p.z + p.dx * q.across, bridgeYaw(new THREE.Vector3(p.dx, 0, p.dz)))
-      }
-      if (!parts.length) return
-      // ONE MESH. A long elevated run emits thousands of boxes; as separate meshes that is thousands
-      // of draw calls (a probe measured 4,000 for a single branch). Merged, it is one.
-      const g = new THREE.Group()
-      branchBridgeFor[i] = g
-      branchBridges.add(g)
-      g.add(new THREE.Mesh(mergeGeometries(parts, false), branchBridgeMat))
+        const spineBridges = manifest.structures.filter((q) => q.kind === 'bridge'), hw = (manifest.spine.segments?.[0] as { tags?: { highway?: string } } | undefined)?.tags?.highway ?? null
+        if (who === 0) return { id: 'spine', len: c.len, step: 6, highway: hw, at, half: pavedHalfAt, off: pavedOffsetAt, up, known: spineBridges.map((q) => [q.s_start, q.s_end]) }
+        // the other carriageway crosses the same valley, over the same metres of the primary
+        const sib = sibAts[who - 1], known: [number, number][] = []
+        for (const q of spineBridges) { let a = NaN, b = NaN; for (let s = 0; s <= sib.len; s += 8) { const ss = sib.spineS(s); if (ss >= q.s_start && ss <= q.s_end) { if (Number.isNaN(a)) a = s; b = s } } if (b > a) known.push([a, b]) }
+        return { id: `sibling${who}`, len: c.len, step: 6, highway: hw, at, half: () => pavedWidth(2) / 2, off: () => 0, up, known }
+      },
+      earth: (x, z) => bareAt(x, -z),
+      levels: levelsNear,
+      lies: (who) => { const d = drapeFor(who); return d && ((x, z, own) => (d.busy(x, z, 1) ? d.at(x, z, own).y : own)) },
+      outranks: (a, b) => outranks(a, b) < 0,
+      bank: (x, z) => gradedHeight(x, z, true),
+      areas: () => adjustments.list,
+      items: () => bridgeItems.list,
+    }, bridgeRecords, bridgesDrawn)
+    branchBridges.add(bridgesDrawn.group)
+    /** every road a bridge of s0 … s1 crosses or touches is here: it is built once, and is not changed by what comes later */
+    const settleBridges = async (who: number, s0: number, s1: number, budget: Budget) => {
+      for (const q of madeBridges.stretchesOf(who)) if (q.s1 > s0 && q.s0 < s1) await settleRoads(q.x, q.z, q.r, budget)
+      await budget.tick()
+    }
+    /** build what stands under s0 … s1 of a road, when the roads it crosses are here */
+    const raiseBridges = async (who: number, s0: number, s1: number, budget: Budget) => {
+      await settleBridges(who, s0, s1, budget)
+      madeBridges.buildRoad(who, s0, s1)
     }
     const branchUnits: GradeUnit[] = []
     /**
@@ -3250,7 +3300,6 @@ if (uLodOn > 0.5) {
     }
     const branchByKey = new Map<string, number>()
     let branchSeen = 0
-    const bridgeDone = new Set<number>()
     /** chunk k's stations, on the global 6 m grid with ABSOLUTE `s` (roadMesh reads `s mod 12`) */
     /*
      * TWO WAYS THAT CARRY ONE STREET ON SHARE THEIR LAST CROSS-SECTION. OSM splits a street wherever a
@@ -3380,7 +3429,7 @@ if (uLodOn > 0.5) {
       ground: (x, z) => gradedHeight(x, z),
       who, corner: urban ? 0 : T.KERB_CORNER_R, cover: cornerCover, climbs,
       kerbed: (w) => (w === 0 ? urbanSpine || isKerbed(manifest.spine.segments[0]?.tags?.highway) : !!branchAts[w - branchWho0]?.kerbed),
-      probe: (x, z) => edgeDistance(x, z),
+      probe: edgeAtGround,
       // a walk ON BOTH SIDES of the kerb line goes over it; one only outside runs along it
       ramp: (ox, oz, ix, iz) => rampCover(ox, oz) && rampCover(ix, iz),
       }
@@ -3412,7 +3461,7 @@ if (uLodOn > 0.5) {
     for (const p of manifest.power?.supports ?? []) poleSet.add(p.x, -p.y)
     const roadsideEnv = (skip?: (s: number) => boolean): RoadsideEnv & KerbEnv => ({
       ground: (x, z) => gradedHeight(x, z) ?? heightAt(x, -z),
-      edge: (x, z) => edgeDistance(x, z).d,
+      edge: (x, z) => edgeAtGround(x, z).d,
       city: (x, z) => urbanIx.urbanAt(x, -z) || urbanIx.downtownAt(x, -z),
       downtown: (x, z) => urbanIx.downtownAt(x, -z),
       town: (x, z) => luIndex.zoneAt(x, -z) === 'kept',
@@ -3435,7 +3484,7 @@ if (uLodOn > 0.5) {
     // How far a strip reaches from its road's CENTRE. Fourteen metres of a four-lane street is six past
     // the kerb, and the last of a downtown pavement was lawn: there it runs ten, which is to the wall.
     const vergeOf = (b: { urban: boolean; half: number }) => (b.urban ? Math.max(T.BRANCH_VERGE, b.half + 10) : T.BRANCH_VERGE)
-    const lineRoadside = async (key: string, r: SignedRoad, s0: number, s1: number, budget: Budget, skip?: (s: number) => boolean) => {
+    const lineRoadside = async (key: string, r: SignedRoad, s0: number, s1: number, budget: Budget, skip?: (s: number) => boolean, who = -1) => {
       if (T.ROADSIDE < 0.5) return
       // a stretch's posts, signs and cars held the frame for 50 ms in one go; each now gives way as it is worked out
       const tick = () => budget.tick()
@@ -3446,7 +3495,9 @@ if (uLodOn > 0.5) {
       const signs = await paced(buildRoadSignsSteps(r, roadsideEnv(skip), s0, s1, signSet), tick)
       if (signs.count) roadside.add(signs.group)
       await budget.tick()
-      const env = roadsideEnv(skip), rails = await paced(railRunsSteps(r, { ...env, railNear: railSet.near }, s0, s1), tick)
+      const env = roadsideEnv(skip), spans = who < 0 ? [] : madeBridges.stretchesOf(who).filter((q) => q.s1 - q.s0 > 12)
+      const onBridge = (s: number) => spans.some((q) => s > q.s0 - 1 && s < q.s1 + 1), toBridge = (s: number) => spans.some((q) => s > q.s0 - 32 && s < q.s1 + 32)
+      const rails = await paced(railRunsSteps(r, { ...env, skip: (s) => onBridge(s) || !!skip?.(s), toBridge, railNear: railSet.near }, s0, s1), tick)
       if (rails.length) roadside.add(buildBarriers({ barriers: rails } as unknown as Manifest, env.ground).group)
       await budget.tick()
       if (T.PARKED_CARS > 0) {
@@ -3466,7 +3517,7 @@ if (uLodOn > 0.5) {
       return mesh
     }
     const cornerMesh = (geo: THREE.BufferGeometry) => streetMesh(geo, 'road:corner')
-    const pourKerbs = (pour: Pour) => { for (const m of pour.meshes('road:kerb', bankMesh, cornerMesh)) road.add(m) }
+    const pourKerbs = (pour: Pour, into?: THREE.Object3D[]) => { for (const m of pour.meshes('road:kerb', bankMesh, cornerMesh)) { road.add(m); into?.push(m) } }
     const chunkLegs = new Legs(manifest, (x, z, ex) => edgeDistance(x, z, ex, true))
     const linesOf = (id: string | null | undefined): ((x: number, z: number) => boolean) => {
       const own = id ? ((manifest.intersections?.list ?? []) as unknown as Junction[]).filter((X) => X.approaches.some((a) => a.road === id)) : []
@@ -3477,7 +3528,10 @@ if (uLodOn > 0.5) {
     /** a stretch is finished when the ground under it is cut: until then the earth stands over its asphalt here and there, and the plain ribbon stays */
     const cutChunks = new Set<string>()
     const groundCut = (i: number, k: number) => { cutChunks.add(`${i}:${k}`); far?.roadChanged(branchKey(branchRaw[i].br)) }
-    const buildBranchChunk = async (i: number, k: number, budget: Budget) => {
+    /** the kerbs of each stretch, to be taken away when it is built again; and whether its lamps, signs and parked cars are there, which stay */
+    const chunkThings = new Map<string, THREE.Object3D[]>(), lined = new Set<string>()
+    /** `bent`: it is there, and these metres of it have moved. The old one stays until the new one is whole */
+    const buildBranchChunk = async (i: number, k: number, budget: Budget, bent?: [number, number]) => {
       const key = `${i}:${k}`
       if (chunkBuilt.has(key)) return
       const b = branchAts[i]
@@ -3486,6 +3540,15 @@ if (uLodOn > 0.5) {
       chunkBuilt.add(key)
       const rm = await roadMeshPaced(st, b.lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, streetFacts[branchRaw[i].br.id ?? '']?.unpainted ? () => true : linesOf(branchRaw[i].br.id), () => b.kerbed, (s) => duplicatesWider(i, s), budget, wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
+      // THE ROAD COMES WITH ITS BRIDGE: what is under it and beside it first, then all of it in one frame
+      const things: THREE.Object3D[] = [], old = chunkThings.get(key), who = branchWho0 + i, s0 = st[0].s, s1 = st[st.length - 1].s
+      await settleBridges(who, s0, s1, budget)
+      for (const o of [branchRoad[i].base[k], branchRoad[i].holed[k]]) if (o) forget(o)
+      branchRoad[i].holed[k] = null
+      for (const o of old ?? []) { road.remove(o); disposeDeep(o) }
+      chunkThings.set(key, things)
+      if (bent) madeBridges.forgetRoad(who, Math.max(s0, bent[0]), Math.min(s1, bent[1]))
+      madeBridges.buildRoad(who, s0, s1)
       road.add(rm)
       roadParts.push(rm)
       branchRoad[i].base[k] = rm
@@ -3493,31 +3556,23 @@ if (uLodOn > 0.5) {
       far?.roadChanged(rm.userData.farRoad as string)
       if (T.STREET_KERBS >= 0.5 && (isKerbed(b.highway) || b.urban)) {
         const pour = new Pour(1e6)
-        const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
+        const deck = (s: number) => duplicatesWider(i, s) || upAt(branchWho0 + i, s)
         await kerbRun(pour, sweptAt(i), st[0].s, Math.min(b.len, st[st.length - 1].s), (s) => branchHalf(i, s), b.off, { ...kerbOpts(branchRaw[i].br.id ?? b.name, b.urban, branchWho0 + i, deck), reach: [0, b.len] }, budget)
-        pourKerbs(pour)
+        pourKerbs(pour, things)
       }
-      {
+      if (!lined.has(key)) {
+        lined.add(key)
         const id = branchRaw[i].br.id ?? b.name
-        const deck = (s: number) => { const q = b.at(s).pos; return duplicatesWider(i, s) || isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M) }
-        await lineRoadside(key, { id, at: b.at, len: b.len, half: (s: number) => branchHalf(i, s), off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], name: b.name, ref: b.ref, twoWay: b.twoWay, signals: signalsOf.get(id) ?? [], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), budget, deck)
+        const deck = (s: number) => duplicatesWider(i, s) || upAt(branchWho0 + i, s)
+        await lineRoadside(key, { id, at: b.at, len: b.len, half: (s: number) => branchHalf(i, s), off: () => b.off, highway: b.highway, urban: b.urban, kerbed: b.kerbed, fact: streetFacts[id], name: b.name, ref: b.ref, twoWay: b.twoWay, signals: signalsOf.get(id) ?? [], junctions: (branchRaw[i].br.junctions ?? []).map((j) => (j as { s?: number }).s ?? -1).filter((s) => s >= 0) }, st[0].s, Math.min(b.len, st[st.length - 1].s), budget, deck, branchWho0 + i)
       }
-      // the bridge concrete is one mesh per branch, not per chunk — build it once, on the first chunk
-      if (!bridgeDone.has(i)) { bridgeDone.add(i); addBranchBridge(i, branchWho0 + i, stationsByWho[branchWho0 + i]) }
       holeBranchChunk(i, k)
     }
     branchAts.forEach((b, i) => {
       // Another road's strip is no reason to leave a station out: `mineFor` shares the ground out
       // cell by cell, and a station rule asked of both roads left the ground between them to nobody.
-      const skip = (s: number) => {
-        const q = b.at(s).pos
-        // ... and a branch on a DECK emits no verge at all: this is the crossing carriageway over
-        // the underpass (Kenilworth Ave over the Beltway), whose graded fill used to climb onto the
-        // span and stand in the roadway below — the "DEM in the underpass" Rich kept driving into.
-        // The pavement mesh still carries the car; only the grass verge goes.
-        if (isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M)) return true
-        return false
-      }
+      // a road on a bridge has no verge there: the ground under it is the road's below, or the earth
+      const skip = (s: number) => upAt(branchWho0 + i, s)
       const nChunks = Math.max(1, Math.ceil(b.len / CHUNK))
       for (let k = 0; k < nChunks; k++) {
         const s0 = (k * b.len) / nChunks, s1 = ((k + 1) * b.len) / nChunks
@@ -3531,7 +3586,7 @@ if (uLodOn > 0.5) {
         branchUnits.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtGround, bareAt, imagery, manifest.bbox, lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
           groundCut(i, k)
@@ -3540,15 +3595,8 @@ if (uLodOn > 0.5) {
     })
     const queueBranch = (i: number, into: GradeUnit[]) => {
       const b = branchAts[i]
-      const skip = (s: number) => {
-        const q = b.at(s).pos
-        // ... and a branch on a DECK emits no verge at all: this is the crossing carriageway over
-        // the underpass (Kenilworth Ave over the Beltway), whose graded fill used to climb onto the
-        // span and stand in the roadway below — the "DEM in the underpass" Rich kept driving into.
-        // The pavement mesh still carries the car; only the grass verge goes.
-        if (isDeck(q.y, bareAt(q.x, -q.z), T.OVERPASS_CLEAR_M)) return true
-        return false
-      }
+      // a road on a bridge has no verge there: the ground under it is the road's below, or the earth
+      const skip = (s: number) => upAt(branchWho0 + i, s)
       const nChunks = Math.max(1, Math.ceil(b.len / CHUNK))
       for (let k = 0; k < nChunks; k++) {
         const s0 = (k * b.len) / nChunks, s1 = ((k + 1) * b.len) / nChunks
@@ -3561,7 +3609,7 @@ if (uLodOn > 0.5) {
         into.push({ key: `branch:${i}:${k}`, x: (x0 + x1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + T.BRANCH_VERGE + 20, done: false, run: async (budget) => {
           await settle((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, budget)
           await buildBranchChunk(i, k, budget)
-          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtSpine, bareAt, imagery, manifest.bbox, lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
+          const st = await buildStrip((s) => b.at(s0 + s), s1 - s0, vergeOf(b), vergeOf(b), edgeAtGround, bareAt, imagery, manifest.bbox, lite ? 4 : 3, lite ? 3 : 2, offsetFn, (s) => skip(s0 + s), null, budget, rasterGround, b.urban ? pavedAt : null, mineFor(branchWho0 + i), rules, b.urban ? null : rimGround)
           if (b.urban) st.mesh.userData.uniforms.kept.value = 1 // a city street's lawns are kept turf (W1)
           await adoptStrip(st, budget)
           groundCut(i, k)
@@ -3579,7 +3627,7 @@ if (uLodOn > 0.5) {
       const b = branchAts[i]
       curves.push({ at: b.at, len: b.len })
       await budget.tick()
-      addStations(branchWho0 + i, (s) => branchHalf(i, s), () => b.off, br.elev_s ?? null)
+      addStations(branchWho0 + i, (s) => branchHalf(i, s), () => b.off, br.elev_s ?? null, br.id)
       const de = br.dead_ends
       if (de) authored.set(branchWho0 + i, de)
       endsFor(branchWho0 + i)
@@ -3599,20 +3647,20 @@ if (uLodOn > 0.5) {
       replantDue = true
       await budget.tick()
       queueBranch(i, gradeUnits)
-      for (const w of warped) {
+      // A road bent at one end is built again there, and nowhere else: the Beltway is 90 km long, and every ramp
+      // that streamed in took all of it down and put it back piece by piece, bridges too, for a minute.
+      for (const { i: w, s0, s1 } of warped) {
         const r = branchRoad[w]
         if (!r) continue
-        const builtKs: number[] = []
-        for (let k = 0; k < r.base.length; k++) if (r.base[k]) builtKs.push(k)
-        if (!builtKs.length) continue
-        for (const o of r.base) if (o) forget(o)
-        for (const o of r.holed) if (o) forget(o)
-        r.base = []
-        r.holed = []
-        // the curve moved, so the concrete over this branch is stale too — let the first rebuilt
-        // chunk put it back (addBranchBridge replaces the old group rather than doubling it)
-        bridgeDone.delete(w)
-        for (const k of builtKs) { chunkBuilt.delete(`${w}:${k}`); await buildBranchChunk(w, k, budget) }
+        for (const q of stationsByWho[branchWho0 + w] ?? []) if (q.s > s0 && q.s < s1) q.y = heightOf(curves[branchWho0 + w], q.s)
+        for (const arr of stationsOf(branchWho0 + w)) if (arr.s > s0 && arr.s < s1) arr.y = heightOf(curves[branchWho0 + w], arr.s)
+        for (let k = 0; k < r.base.length; k++) {
+          if (!r.base[k]) continue
+          const len = branchAts[w].len, n = Math.max(1, Math.ceil(len / CHUNK))
+          if (((k + 1) * len) / n < s0 || (k * len) / n > s1) continue
+          chunkBuilt.delete(`${w}:${k}`)
+          await buildBranchChunk(w, k, budget, [s0, s1])
+        }
       }
     }
     for (const br of laterBranches) {
@@ -3658,7 +3706,36 @@ if (uLodOn > 0.5) {
         })
       }
     }
-    gradeUnits.push(...spineUnits, ...branchUnits)
+    /** the bridges of the primary's other carriageway, and those that are no road's */
+    const siblingBridges: GradeUnit[] = []
+    sibAts.forEach((sib, k) => {
+      for (let s0 = 0; s0 < sib.len; s0 += CHUNK) {
+        const p = sib.at(Math.min(sib.len, s0 + CHUNK / 2)).pos
+        siblingBridges.push({ key: `sibling-bridges:${k}:${s0}`, x: p.x, z: p.z, r: CHUNK / 2 + 40, done: false, run: (budget) => raiseBridges(k + 1, s0, s0 + CHUNK, budget) })
+      }
+    })
+    for (const rec of madeBridges.loose) {
+      const r = (rec.s[1] - rec.s[0]) / 2 + 20
+      siblingBridges.push({ key: `bridge:${rec.id}`, x: rec.at[0], z: -rec.at[1], r, done: false, run: async (budget) => { await settleRoads(rec.at[0], -rec.at[1], r, budget); madeBridges.buildLoose(rec) } })
+    }
+    // a big bridge is seen across the water long before its road is laid: it stands from as far off as it is big
+    for (const rec of bridgeRecords ?? []) {
+      const length = rec.length ?? 0, r = length / 2 + 30
+      // the primary is drawn for kilometres ahead: its bridges are under it before anybody is near enough to see that they were not
+      const main = rec.road === 'spine'
+      if (!rec.road || (!main && (length < 150 || (rec.high ?? 0) < 6))) continue
+      siblingBridges.push({ key: `far-bridge:${rec.id}`, x: rec.at[0], z: -rec.at[1], r, from: Math.max(main ? 1200 : 0, Math.min(2500, length * 5)), done: false, run: async (budget) => {
+        await settleRoads(rec.at[0], -rec.at[1], r, budget)
+        const i = rec.road === 'spine' ? 0 : branchRaw.findIndex((b) => b.br.id === rec.road)
+        if (i >= 0) await raiseBridges(rec.road === 'spine' ? 0 : branchWho0 + i, rec.s[0], rec.s[1], budget)
+      } })
+    }
+    gradeUnits.push(...spineUnits, ...branchUnits, ...siblingBridges)
+    // ... and those in sight of the start are there with the road, from the first frame
+    bridgesFirst = async (first) => {
+      const f = focus
+      if (f) for (const u of siblingBridges) if (u.key.startsWith('far-bridge:') && !u.done && Math.hypot(u.x - f.x, u.z - f.z) < u.r + 600) { u.done = true; await u.run(first) }
+    }
     mark('grade: units listed')
     // --- driveways -------------------------------------------------------------------------
     // Every house on Rich's court has one in OSM and we were dropping them, so the houses stood
@@ -4115,14 +4192,20 @@ if (uLodOn > 0.5) {
       for (const u of branchUnits) u.done = false
       for (const r of branchRoad) { for (const o of r.base) if (o) forget(o); for (const o of r.holed) if (o) forget(o); r.base = []; r.holed = [] }
       chunkBuilt.clear()
-      bridgeDone.clear()
+      for (const q of chunkThings.values()) for (const o of q) { road.remove(o); disposeDeep(o) }
+      chunkThings.clear()
+      for (let who = 0; who < curves.length; who++) madeBridges.forgetRoad(who)
+      for (const u of siblingBridges) u.done = false
       far?.roadChanged()
     }
     group.add(road)
     // everything that stands on the ground near the road stands on the strip
     makeDriveways()
     const groundNear = (x: number, y: number) => gradedHeight(x, -y) ?? heightAt(x, y)
-    groundAtWorld = (x, z) => gradedHeight(x, z) ?? heightAt(x, -z)
+    /** the decks over a point, each at the height its asphalt is drawn at */
+    const decksAt = (x: number, z: number): number[] => up.over(x, z).map((o) => { const c = curves[o.who], own = heightOf(c, Math.min(c.len, Math.max(0, o.s))); return rules.blend ? sharedAt(x, z, own) : own })
+    alongDeck = (x, z, dx, dz) => up.over(x, z).some((o) => Math.abs(o.dx * dx + o.dz * dz) > 0.85 * Math.hypot(dx, dz))
+    groundAtWorld = (x, z, from) => surfaceUnder(gradedHeight(x, z) ?? heightAt(x, -z), decksAt(x, z), from)
     // the higher of the two: too low lets the sky in, too high is a lip in the turf
     besideAt = (x, z) => { const g = gradedHeight(x, z), d = drawnGround(x, z); return g === null || d === null ? g ?? d : Math.max(g, d) }
     physGroundAtOut = (x, z) => gradedHeight(x, z, true) ?? heightAt(x, -z)
@@ -4262,8 +4345,9 @@ if (uLodOn > 0.5) {
       return zoneOfRoad(hw)
     }
     zoneAtOut = zoneAtWorld
-    roadAtOut = (x, z) => {
-      const e = edgeDistance(x, z, -1, true) // carriageways only: a driveway has no name
+    roadAtOut = (x, z, from) => {
+      let e: { d: number; who: number; s: number } = edgeDistance(x, z, -1, true, from !== undefined) // carriageways only: a driveway has no name
+      if (from !== undefined) for (const [k, o] of up.over(x, z).entries()) { const y = decksAt(x, z)[k]; if (y <= from + STEP_UP_M && y > (groundAtWorld(x, z, -Infinity) ?? -Infinity) + 1) e = o }
       if (!Number.isFinite(e.d) || e.d > 40) return null
       if (e.who === 0) {
         const seg = segAt(e.s)
@@ -4848,7 +4932,7 @@ if (uLodOn > 0.5) {
         st.setImageryDesat(STYLE[currentStyle].desaturate)
       }
       for (const m of terrainMats) m.color.copy(m.map ? WHITE : bare)
-      if (horizon && (horizon.material as THREE.MeshStandardMaterial).map) (horizon.material as THREE.MeshStandardMaterial).color.copy(lk.ground)
+      if (horizonMat?.map) horizonMat.color.copy(lk.ground)
       if (imp && stale.length) imp.rebake(near.sources(), stale)
     }
   }
@@ -4871,74 +4955,11 @@ if (uLodOn > 0.5) {
   const yaw = (d: THREE.Vector3) => Math.atan2(d.x, d.z)
   const markers = new THREE.Group()
   markers.name = 'markers'
-  const concrete = upkeep(new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 }), 'stone')
   for (const st of manifest.structures) {
     const mid = spineAt((st.s_start + st.s_end) / 2)
     let mesh: THREE.Mesh
-    if (st.kind === 'bridge') {
-      // a bridge we are on: concrete parapets along both pavement edges and an edge beam below the
-      // deck, following the curve station by station — the deck itself is the road surface
-      const w = pavedHalfAt((st.s_start + st.s_end) / 2) + 0.6
-      for (let s = st.s_start; s < st.s_end; s += 4) {
-        const a = spineAt(s), b = spineAt(Math.min(st.s_end, s + 4))
-        const dir = b.pos.clone().sub(a.pos)
-        const len = dir.length() + 0.05
-        dir.normalize()
-        const side = dir.clone().cross(new THREE.Vector3(0, 1, 0))
-        const c = a.pos.clone().lerp(b.pos, 0.5)
-        /*
-         * THE UNDERSIDE. The deck here is the road surface, and a single sheet culled its back face
-         * — from a carriageway crossing below, the bridge read as a black band of sky where its
-         * soffit should be. One slab spanning between the two edge beams closes it: concrete, a
-         * little way below the road so the edge beams still stand proud of it. Rich, 2026-10-06.
-         */
-        const slab = new THREE.Mesh(new THREE.BoxGeometry(2 * (w - 0.3), 0.5, len), concrete)
-        slab.position.copy(c).add(new THREE.Vector3(0, -1.35, 0))
-        slab.rotation.y = yaw(dir)
-        slab.userData = { structure: st }
-        structures.add(slab)
-        for (const sgn of [-1, 1]) {
-          const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.0, len), concrete)
-          parapet.position.copy(c).add(side.clone().multiplyScalar(sgn * w)).add(new THREE.Vector3(0, 0.5, 0))
-          parapet.rotation.y = yaw(dir)
-          parapet.userData = { structure: st }
-          structures.add(parapet)
-          const beam = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.6, len), concrete)
-          beam.position.copy(c).add(side.clone().multiplyScalar(sgn * (w - 0.3))).add(new THREE.Vector3(0, -0.9, 0))
-          beam.rotation.y = yaw(dir)
-          structures.add(beam)
-        }
-      }
-      // the other carriageway crosses the same valley: parapets on it over the same stations
-      for (const sib of sibAts) {
-        const w2 = pavedWidth(2) / 2 + 0.6
-        for (let s2 = 0; s2 < sib.len; s2 += 4) {
-          const ss = sib.spineS(s2)
-          if (ss < st.s_start || ss > st.s_end) continue
-          const a = sib.at(s2), b = sib.at(Math.min(sib.len, s2 + 4))
-          const dir = b.pos.clone().sub(a.pos)
-          const len = dir.length() + 0.05
-          dir.normalize()
-          const side = dir.clone().cross(new THREE.Vector3(0, 1, 0))
-          const c = a.pos.clone().lerp(b.pos, 0.5)
-          const slab = new THREE.Mesh(new THREE.BoxGeometry(2 * (w2 - 0.3), 0.5, len), concrete)
-          slab.position.copy(c).add(new THREE.Vector3(0, -1.35, 0))
-          slab.rotation.y = yaw(dir)
-          structures.add(slab)
-          for (const sgn of [-1, 1]) {
-            const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.0, len), concrete)
-            parapet.position.copy(c).add(side.clone().multiplyScalar(sgn * w2)).add(new THREE.Vector3(0, 0.5, 0))
-            parapet.rotation.y = yaw(dir)
-            structures.add(parapet)
-            const beam = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.6, len), concrete)
-            beam.position.copy(c).add(side.clone().multiplyScalar(sgn * (w2 - 0.3))).add(new THREE.Vector3(0, -0.9, 0))
-            beam.rotation.y = yaw(dir)
-            structures.add(beam)
-          }
-        }
-      }
-      continue
-    } else if (st.kind === 'gantry') {
+    if (st.kind === 'bridge') continue // world/bridges/
+    if (st.kind === 'gantry') {
       // NOT SCENERY. A "gantry" is the lidar's overhead detector finding a planar span under 5 m
       // long, 4.5 m up, and on a suburban road that is a tree limb: crofton-triangle carries four,
       // two of them 22 m apart on the main road. They were drawn as 24 m translucent cyan slabs
@@ -4954,6 +4975,8 @@ if (uLodOn > 0.5) {
       markers.add(mesh)
       continue
     } else {
+      // the road up there has a bridge of its own
+      if ((bridgeRecords ?? []).some((r) => r.road !== 'spine' && Math.hypot(r.at[0] - mid.pos.x, r.at[1] + mid.pos.z) < (r.length ?? 0) / 2 + 12)) continue
       const deck = st.deck_z_min ?? mid.pos.y + (st.clearance_m ?? 6)
       const width = pavedHalfAt((st.s_start + st.s_end) / 2) * 2
       const op = overpassMesh({ pos: mid.pos, dir: mid.dir.clone().setY(0).normalize(), s: 0 }, deck, st.length_m, width, bareAt, undefined, (x, z) => edgeDistanceWorld(x, z) < 0.5)
@@ -5154,7 +5177,8 @@ if (uLodOn > 0.5) {
   {
     // one index for the whole site, not one per cell: the cells slice the BUILDINGS, and a house
     // in the last cell still needs to know about the road in the first
-    const build = async (list: NonNullable<Manifest['buildings']>, cx: number, cy: number, budget: Budget) => {
+    const build = async (all: NonNullable<Manifest['buildings']>, cx: number, cy: number, budget: Budget) => {
+      const list = bridges?.known ? all.filter((b) => !b.ring?.length || fitsUnder(b)) : all
       // the footprints first: a tree planted here before the tile arrived is standing in a lobby
       const box = footprints.add(list)
       if (box) cullTrees(box)
@@ -5162,7 +5186,7 @@ if (uLodOn > 0.5) {
       if (box) { for (const bd of list) if (bd.ring?.length > 2) strays.add(bd.ring, 'wall', true); strayAgain([box[0] - 1, -box[3] - 1, box[2] + 1, -box[1] + 1]) }
       // a garage door is hung where the driveway comes to the house, so the driveways are settled first
       if (box && T.DRIVEWAYS >= 0.5) await settleWorld((box[0] + box[2]) / 2, -(box[1] + box[3]) / 2, Math.hypot(box[2] - box[0], box[3] - box[1]) / 2, budget)
-      const b = await buildBuildings({ ...manifest, buildings: list }, groundAtWorld, T.STREAM_BUDGET_MS, { roads, pool: poolOf(surfacesDoc), facades, budget, logos })
+      const b = await buildBuildings({ ...manifest, buildings: list }, beneath, T.STREAM_BUDGET_MS, { roads, pool: poolOf(surfacesDoc), facades, budget, logos })
       b.group.userData.enuX = cx
       b.group.userData.enuY = cy
       buildingsGroup.add(b.group)
@@ -5397,7 +5421,7 @@ if (uLodOn > 0.5) {
     mapTrees?.(m.street ?? [])
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, kerbDistance, yieldFn))
-    const parkingG = await wrap('street: parking', () => paced(buildParkingSteps(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad), climbs), yieldFn))
+    const parkingG = await wrap('street: parking', () => paced(buildParkingSteps(m, beneath, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad), climbs), yieldFn))
     const rims = parkingG.group.children.filter((o) => o.name === 'parking:surface').map((o) => (o as THREE.Mesh).geometry)
     const bank = rims.length ? await paced(bankGeometrySteps(rims, besideAt, (x, z) => edgeDistanceWorld(x, z) < -0.2), yieldFn) : null
     if (bank) parkingG.group.add(bankMesh(bank))
@@ -5407,10 +5431,11 @@ if (uLodOn > 0.5) {
     for (const b of m.barriers ?? []) if (b.kind !== 'hedge') strayAgain(strays.add(b.coords, b.kind === 'guard_rail' ? 'rail' : 'fence'))
     for (const p of m.parking ?? []) strayAgain(strays.add(p.ring, 'lot', true))
     for (const p of [...(m.signals?.signs ?? []), ...(m.signals?.masts ?? []), ...(m.power?.supports ?? []), ...(m.street ?? []).filter((q) => q.kind === 'hydrant')]) strayAgain(strays.addPole(p.x, p.y))
-    const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true); return e.d < -0.4 && Math.abs(e.y - y) < 2 }))
+    const barriersG = await wrap('street: barriers', () => buildBarriers(m, beneath, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true, !!bridges?.known); return e.d < -0.4 && Math.abs(e.y - y) < 2 }, (x, z, dx, dz) => !!bridges?.known && alongDeck(x, z, dx, dz)))
     const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
-    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, groundAtWorld, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, painted: crosswalksG.covers, paint: roadPaint() }))
+    const walkGround = (x: number, z: number, dx?: number, dz?: number) => bridges?.deckAt(x, -z, dx, dz === undefined ? undefined : -dz) ?? beneath(x, z)
+    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, walkGround, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, painted: crosswalksG.covers, paint: roadPaint(), overDeck: bridges?.touches }))
     await wrap('street: tree pits', () => paced(buildTreePitsSteps(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'), yieldFn))
     const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
     const stopbarsG = await wrap('street: stopbars', () => paced(buildStopBarsSteps(m, roadSurfaceAt, edgeDistanceWorld, facts.lanes, legs), yieldFn))
@@ -5513,11 +5538,26 @@ if (uLodOn > 0.5) {
     }
   }
   const builtStreet = new Set<string>()
+  // A way is in every tile it crosses, and is built whole by the first of them that comes: built again by the next, a
+  // tenth of the walks and four tenths of the rails were drawn twice and stood twice in the physics.
+  const builtWays = new Set<string>()
+  const once = <W extends { coords: readonly (readonly number[])[] }>(what: string, ways: W[]): W[] => ways.filter(({ coords }) => {
+    if (coords.length < 2) return false
+    const a = coords[0], b = coords[coords.length - 1], k = `${what}${coords.length}:${a[0]},${a[1]}:${b[0]},${b[1]}`
+    return !builtWays.has(k) && !!builtWays.add(k)
+  })
   const buildStreetCell = async (cx: number, cy: number, tiled: Record<string, unknown> | null, budget: Budget) => {
     const k = `${cx},${cy}`
     if (builtStreet.has(k)) return
     builtStreet.add(k)
-    await addStreet(cellManifest(k, tiled), crossingsByCell.get(k) ?? [], budget, [cx, cy])
+    const m = cellManifest(k, tiled)
+    m.sidewalks = once('w', m.sidewalks ?? [])
+    m.trails = once('t', m.trails ?? [])
+    m.barriers = once('b', m.barriers ?? [])
+    m.rail = once('r', m.rail ?? [])
+    m.driveways = once('d', m.driveways ?? [])
+    if (m.power) m.power = { ...m.power, lines: once('p', m.power.lines) }
+    await addStreet(m, crossingsByCell.get(k) ?? [], budget, [cx, cy])
   }
   if (tiledFurniture) {
     const size = tiledFurniture.size_m || CELL
@@ -5554,6 +5594,7 @@ if (uLodOn > 0.5) {
     }
   }
   const power = streetRoot!.power
+  for (const g of [road, markers, streetRoot!.power.group, streetRoot!.parking.group, streetRoot!.sidewalks.group, streetRoot!.barriers.group, streetRoot!.stopbars.group, streetRoot!.blades.group]) still(g)
   if (manifest.walls?.length) road.add(buildRetaining(manifest.walls))
   // The radio masts, whole: they are landmarks. Stood on the ground as it is known now, and again when the ground
   // round one has settled; nothing grows in a compound.
@@ -5599,7 +5640,7 @@ if (uLodOn > 0.5) {
     await buildRocksInto(manifest.cuts, manifest.rock)
   }
   group.add(rocks.group)
-  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu', (x, z) => heightAt(x, -z))
+  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu', (x, z) => heightAt(x, -z), !!outerIx)
   // what the grass is planted from (flora/groundmap.ts): the ground as drawn, and everything that lies on it
   if (grassRef) grassRef.roots = {
     ground: [...group.children.filter((o) => o.name.startsWith('terrain')), road, parking.group],
@@ -5642,7 +5683,7 @@ if (uLodOn > 0.5) {
     // every 40 m at speed (2026-10-08) — a dropped frame each time. A cursor walks ~200 a frame.
     const lodCursor = { roads: 0, houses: 0, active: false, here: null as number | null, zAt: null as ((x: number, north: number) => number | null) | null }
     const LOD_PER_FRAME = 200
-    const nearReach = new NearReach(() => [streetRoot?.furniture.group, streetRoot?.barriers.group], furnitureReach)
+    const nearReach = new NearReach(() => [streetRoot?.furniture.group, streetRoot?.barriers.group, streetRoot?.power.group, streetRoot?.sidewalks.group, streetRoot?.parking.group, streetRoot?.stopbars.group], furnitureReach)
     // the bulbs and drives are one group each for a whole town, so each of theirs is asked by itself
     const roadReach = new NearReach(() => road.children.filter((c) => c.name === 'culdesacs' || c.name === 'driveways'), () => T.ROAD_REACH_M)
     // the eye's velocity, from its own motion between calls, and the focus the builders rank by
@@ -5692,7 +5733,7 @@ if (uLodOn > 0.5) {
       const m4 = performance.now()
       const ground = heightAt(eye.x, -eye.z)
       const agl = Number.isFinite(ground) ? Math.max(0, eye.y - ground) : 0
-      pyr?.update(eye.x, -eye.z, false, fwd ? { agl, fx: fwd.x, fy: fwd.y, fz: fwd.z, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone } : { agl, fx: 0, fy: -1, fz: 0, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone })
+      groundStream?.update(eye.x, -eye.z, false, fwd ? { agl, fx: fwd.x, fy: fwd.y, fz: fwd.z, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone } : { agl, fx: 0, fy: -1, fz: 0, focusX: focus.x, focusNorth: -focus.z, cone: pyrCone })
       const m5 = performance.now()
       // Roads, houses, trees and grass leave with the coarse tiles. Houses are one group per
       // block, so a z10 patch drops its own. A long road follows the tile under the camera.
@@ -5722,6 +5763,7 @@ if (uLodOn > 0.5) {
         built.group.visible = layerOn(built.group)
         lodFrame++
         nearReach.step(eye.x, eye.z, LOD_PER_FRAME)
+        bridges?.follow(eye.x, eye.z)
         roadReach.step(eye.x, eye.z, 60)
         const due = here !== lodPass.here || !(Math.hypot(eye.x - lodPass.x, eye.z - lodPass.z) < 40) || lodFrame - lodPass.frame >= 20
         if (due && !lodCursor.active) {
@@ -5836,6 +5878,7 @@ if (uLodOn > 0.5) {
     }
   }
 
+  await bridgesFirst(new Budget(() => LOAD_SLICE_MS))
   // the nearest ring stands before anybody can drive off from it
   if (far) { status('looking further…'); await far.standing(FAR_FIRST_M, 5000); mark('far world: nearest ring') }
   mark('done')
@@ -5953,9 +5996,11 @@ if (uLodOn > 0.5) {
     waveAt: (x, z) => water.wave(x, -z),
     // a room that can be stood in is not the inside of a solid building
     insideBuilding: (x, z, pad = 0) => (footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z))) || (pad > 0 && early.inside(x, -z, pad)),
+    buildingTall: (x, z) => footprints.tallAt(x, -z),
     outlines,
     outlined,
     decksNear: (x, z, r) => decksNearOut(x, z, r),
+    bridges,
     climbsNear: (x, z, r) => climbs.near(x, z, r),
     climbVersion: () => climbs.version,
     edgeDistance: edgeDistanceWorld,
@@ -5986,8 +6031,9 @@ if (uLodOn > 0.5) {
     grassBlocked: (x, z) => grassBlockedOut(x, z),
     edgeInfo: (x, z, exclude, roadsOnly) => edgeInfoOut(x, z, exclude, roadsOnly),
     edgeLevels: (x, z) => edgeLevelsOut(x, z),
+    levelsProbe: (x, y, r) => levelsProbeOut(x, y, r),
     zoneAt: (x, z) => zoneAtOut(x, z),
-    roadAt: (x, z) => roadAtOut(x, z),
+    roadAt: (x, z, from) => roadAtOut(x, z, from),
     junctionMeet,
     vegCover: () => ({ loaded: veg?.loaded ?? 0, total: veg?.total ?? 0, inFlight: veg?.inFlightCount ?? 0, failed: veg?.failedCount ?? 0, lastMs: veg?.lastMs ?? null }),
     treesNear: treesNearWorld,
@@ -5995,8 +6041,10 @@ if (uLodOn > 0.5) {
     /** tiled sites only: imagery streaming counts, for probes and the console */
     tiles: stream ? () => stream.counts : null,
     tileStream: stream,
-    pyramid: pyr ? () => pyr.counts : null,
-    pyramidStream: pyr,
+    pyramid: groundStream ? () => groundStream.counts : null,
+    pyramidStream: groundStream,
+    /** how far the ground goes past the map, metres; 0: it ends there */
+    outerReach: outerIx ? (L.outer?.reach_m ?? 0) : 0,
     /** the resident pyramid tiles, for a probe to ask which level is under the car */
     pyramidSet: pyrSet,
     /** how many parsed vector tiles are cached; the LRU cap bounds this on a long drive */

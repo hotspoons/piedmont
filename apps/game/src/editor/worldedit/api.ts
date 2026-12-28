@@ -707,7 +707,7 @@ export const api = {
 
   runs: () => call<{ runs: Run[]; runner: string }>('/api/runs'),
   run: (id: string) => call<{ run: Run }>(`/api/runs/${id}`),
-  bake: (slug: string, opts: { skip?: string; sharded?: boolean; maxShards?: number; maxSide?: number } = {}) => call<{ run: Run }>('/api/runs/bake', { method: 'POST', body: JSON.stringify({ slug, ...opts }) }),
+  bake: (slug: string, opts: { skip?: string; sharded?: boolean; maxShards?: number; maxSide?: number; outerKm?: number; only?: 'outer' } = {}) => call<{ run: Run }>('/api/runs/bake', { method: 'POST', body: JSON.stringify({ slug, ...opts }) }),
   refresh: (slug: string) => call<{ run: Run }>('/api/runs/refresh', { method: 'POST', body: JSON.stringify({ slug }) }),
   updateLogos: (slug: string) => call<{ run: Run }>('/api/runs/logos', { method: 'POST', body: JSON.stringify({ slug }) }),
   logos: (slug: string) => call<ShopLogos>(`/api/logos/${encodeURIComponent(slug)}`),

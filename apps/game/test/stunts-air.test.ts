@@ -128,6 +128,7 @@ describe('the view from behind, upside down', () => {
     const p = new ModePlayer({ camera, orbit: orbit as never, canvas: { addEventListener() {} } as never, scene: new THREE.Scene(), physics: () => null, ground: () => ({ groundAt: () => 0, waterAt: () => null, insideBuilding: () => false }) as never })
     p.enter(id, { at: { x: 0, y: 400, z: 0 }, yaw: 0, vel: { x: 0, y: 0, z: -SPEED[id] } })
     p.state.at.y = 400
+    while (p.seenFrom !== 'behind') p.nextView()
     const from = new THREE.Vector3(), to = new THREE.Vector3(), up = new THREE.Vector3(), q = new THREE.Quaternion()
     let inverted = false
     for (let i = 0; i < 60 * 14; i++) {
@@ -157,12 +158,12 @@ describe('the view locked to the aircraft', () => {
     p.enter(id, { at: { x: 0, y: 400, z: 0 }, yaw: 0, vel: { x: 0, y: 0, z: -v } }); p.state.at.y = 400
     return { p, camera }
   }
-  it('is the second of three for what flies, and is not there for what does not', () => {
-    for (const id of ['plane', 'jet', 'helicopter'] as const) { const { p } = seat(id, 50); expect([p.nextView(), p.nextView(), p.nextView()]).toEqual(['locked', 'first', 'behind']) }
+  it('is what anything that flies starts with, one of three, and is not there for what does not', () => {
+    for (const id of ['plane', 'jet', 'helicopter'] as const) { const { p } = seat(id, 50); expect([p.nextView(), p.nextView(), p.nextView()]).toEqual(['first', 'behind', 'locked']) }
     const { p } = seat('motorcycle', 0); expect([p.nextView(), p.nextView()]).toEqual(['first', 'behind'])
   })
   for (const id of ['plane', 'jet'] as const) for (const [what, ask] of [['roll', { side: 1 }], ['loop', { nose: 1, fwd: 1 }]] as const) it(`${id}, ${what}: goes right over with it, close behind, and never jumps`, () => {
-    const { p, camera } = seat(id, SPEED[id]); p.nextView()
+    const { p, camera } = seat(id, SPEED[id])
     const up = new THREE.Vector3(), to = new THREE.Vector3(), from = new THREE.Vector3(), q = new THREE.Quaternion()
     let over = false
     for (let i = 0; i < 60 * 12; i++) {

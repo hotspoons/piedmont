@@ -27,6 +27,8 @@ interface Missile {
   vel: THREE.Vector3
   flown: number
   age: number
+  /** it is spent after so many metres */
+  range: number
 }
 
 interface Flash {
@@ -72,8 +74,8 @@ export class MissileLayer {
     this.onHit = o.onHit
   }
 
-  /** Away it goes: from a point, along a direction, at the missile speed plus whatever `carry` is. */
-  fire(from: THREE.Vector3, dir: THREE.Vector3, carry = 0): void {
+  /** Away it goes: from a point, along a direction, at the missile speed plus whatever `carry` is; from the air it goes further. */
+  fire(from: THREE.Vector3, dir: THREE.Vector3, carry = 0, range = 500): void {
     const d = dir.clone().normalize()
     const custom = this.model?.() ?? null
     // the plain cone shares one geometry and material: a landed missile is dropped, not disposed
@@ -83,7 +85,7 @@ export class MissileLayer {
     mesh.quaternion.setFromUnitVectors(axis, d)
     mesh.position.copy(from)
     this.group.add(mesh)
-    this.live.push({ mesh, axis, pos: from.clone(), vel: d.multiplyScalar(T.MISSILE_SPEED + Math.max(0, carry)), flown: 0, age: 0 })
+    this.live.push({ mesh, axis, pos: from.clone(), vel: d.multiplyScalar(T.MISSILE_SPEED + Math.max(0, carry)), flown: 0, age: 0, range })
     this.fired++
   }
 
@@ -122,7 +124,7 @@ export class MissileLayer {
         const g = surfaceCrossing(m.pos.y, next, this.groundAt, this.lowerAt, 0.2)
         if (g !== null) at = new THREE.Vector3(next.x, g, next.z)
       }
-      if (at || m.flown > 500 || m.age > 8) {
+      if (at || m.flown > m.range || m.age > 12) {
         this.group.remove(m.mesh)
         this.live.splice(this.live.indexOf(m), 1)
         if (at) {

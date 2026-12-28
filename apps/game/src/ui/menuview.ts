@@ -164,7 +164,12 @@ export class MenuView {
       b.append(icon(s.icon, 18), el('span', 'label', s.label))
       if (s.value) b.append(el('span', 'menu-nav-value', s.value()))
       if (s.items) b.append(icon('chevron-right', 14))
-      b.onpointermove = (e) => { if ((e.movementX || e.movementY) && !this.inPane && this.at !== i) this.setNav(i) }
+      // the mouse on the list has the list, wherever the cursor was: it used to stay on the right side until Escape
+      b.onpointermove = (e) => {
+        if ((!e.movementX && !e.movementY) || e.buttons || this.cover || (this.at === i && !this.inPane)) return
+        if (this.at !== i) { this.inPane = false; this.setNav(i) }
+        this.enter(false)
+      }
       b.onclick = () => this.choose(i)
       list.append(b)
       return b

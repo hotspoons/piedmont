@@ -363,6 +363,10 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `guns.at` | list of 3 numbers, ms | needed | The muzzles: forward, up, right. |
 | `guns.cone` | number, rad, 0 to 3.2 | `0.2` | How far off the nose they follow the view. |
 | `guns.hung` | true or false |  | They hang outside and are drawn. |
+| `rockets` | group |  | The rockets of something that flies: one a press, from each rail in turn. |
+| `rockets.at` | list of 3 numbers, ms | needed | The rails: forward, up, right. |
+| `rockets.cone` | number, rad, 0 to 3.2 | `0.2` | How far off the nose they follow the view. |
+| `rockets.hung` | true or false |  | They hang outside and are drawn. |
 | `damage` | group |  | What a crash does to it. |
 | `damage.dents` | true or false | `true` | Its body dents. For the car model. |
 

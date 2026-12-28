@@ -11,6 +11,24 @@
 // pixel-identical to a main-thread one. Keep them in step.
 
 import type { RasterFrame } from '@apex/engine/geo/raster'
+import { tileBoundsOf } from '@apex/engine/geo/pyramid'
+
+/**
+ * The control lattice of a quadtree tile, close enough that the earth is flat between two of its points.
+ *
+ * A tile's four corners say where everything in it is in lon and lat, but the quick lookups (`heightAt`)
+ * read the earth's own curve as a bilinear patch between the points: with corners alone they were 7 m under the
+ * drawn ground in the middle of a z10 tile and 1.8 km in a z6 one, 300 km wide. Points no more than a z12
+ * tile apart leave half a metre, and the levels people drive on keep their four corners.
+ */
+export function tileLattice(z: number, x: number, y: number): { n: number; lon: number[]; lat: number[] } {
+  const b = tileBoundsOf(z, x, y), n = z >= 11 ? 2 : 2 ** (12 - z) + 1, lon: number[] = [], lat: number[] = []
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    lon.push(b.w + ((b.e - b.w) * c) / (n - 1))
+    lat.push(b.s + ((b.n - b.s) * r) / (n - 1))
+  }
+  return { n, lon, lat }
+}
 
 export interface GridSource {
   data: Float32Array

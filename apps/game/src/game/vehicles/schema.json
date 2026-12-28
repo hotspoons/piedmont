@@ -168,6 +168,14 @@
         "hung": { "type": "flag", "says": "They hang outside and are drawn." }
       }
     },
+    "rockets": {
+      "type": "object", "group": "arms", "says": "The rockets of something that flies: one a press, from each rail in turn.",
+      "fields": {
+        "at": { "type": "list", "of": { "type": "vector", "length": 3, "unit": "m" }, "max": 16, "required": true, "says": "The rails: forward, up, right." },
+        "cone": { "type": "number", "unit": "rad", "min": 0, "max": 3.2, "default": 0.2, "says": "How far off the nose they follow the view." },
+        "hung": { "type": "flag", "says": "They hang outside and are drawn." }
+      }
+    },
     "damage": {
       "type": "object", "group": "arms", "says": "What a crash does to it.",
       "fields": { "dents": { "type": "flag", "default": true, "says": "Its body dents. For the car model." } }

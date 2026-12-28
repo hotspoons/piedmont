@@ -31,6 +31,12 @@ export interface Adjust {
   row_heading_deg: number
   /** metres between crop rows; 0 = the crop's own default */
   row_spacing_m: number
+  // --- the bridges whose middle is in the area (world/bridges/bridgetype.ts); null and 0 leave it to the rules
+  bridge?: string | null
+  bridge_rail?: string | null
+  bridge_pier?: string | null
+  bridge_colour?: string | null
+  bridge_span_m?: number
 }
 
 export interface Area {
@@ -42,6 +48,10 @@ export interface Area {
 }
 
 export const NEUTRAL: Adjust = { canopy_scale: 1, canopy_offset_m: 0, tree_density: 1, grass_height: 1, grass_density: 1, ground_offset_m: 0, surface_class: null, species: null, markings: null, centre_line: null, cover: null, crop: null, row_heading_deg: 0, row_spacing_m: 0 }
+
+/** what an area says of bridges changes no tree and no ground */
+const ELSEWHERE = /^bridge/
+
 
 interface Prepared {
   area: Area
@@ -88,7 +98,7 @@ export class Adjustments {
 
   /** True when any area with a non-neutral adjustment exists — callers can skip work otherwise. */
   get active(): boolean {
-    return this.areas.some((p) => Object.entries(p.area.adjust ?? {}).some(([k, v]) => v !== null && v !== (NEUTRAL as unknown as Record<string, unknown>)[k]))
+    return this.areas.some((p) => Object.entries(p.area.adjust ?? {}).some(([k, v]) => !ELSEWHERE.test(k) && v !== null && v !== (NEUTRAL as unknown as Record<string, unknown>)[k]))
   }
 
   /** Composite adjustment at a site-frame point (x east, y north). */

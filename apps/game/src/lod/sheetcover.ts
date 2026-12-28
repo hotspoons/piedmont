@@ -50,11 +50,14 @@ export class SheetCover {
     return [t.x * k - this.x0, t.y * k - this.y0, k]
   }
 
-  set(held: Iterable<SheetId>): void {
-    this.cells.fill(0)
+  /** Say it again from what is held: everywhere, or only over the tile that came or went. */
+  set(held: Iterable<SheetId>, changed?: SheetId): void {
+    const [ax, ay, ak] = changed ? this.square(changed) : [0, 0, Math.max(this.w, this.h)]
+    const x0 = Math.max(0, ax), y0 = Math.max(0, ay), x1 = Math.min(this.w, ax + ak), y1 = Math.min(this.h, ay + ak)
+    for (let j = y0; j < y1; j++) this.cells.fill(0, j * this.w + x0, j * this.w + x1)
     for (const t of held) {
       const [cx, cy, k] = this.square(t)
-      for (let j = Math.max(0, cy); j < Math.min(this.h, cy + k); j++) for (let i = Math.max(0, cx); i < Math.min(this.w, cx + k); i++) {
+      for (let j = Math.max(y0, cy); j < Math.min(y1, cy + k); j++) for (let i = Math.max(x0, cx); i < Math.min(x1, cx + k); i++) {
         const n = j * this.w + i
         if (this.cells[n] < t.z + 1) this.cells[n] = t.z + 1
       }

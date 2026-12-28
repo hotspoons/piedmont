@@ -97,7 +97,7 @@ them one, which is theirs only while they are in the vehicle and does not run ou
 
 ```ts
 api.weapons.sidearm('pistol')    // null: nothing, whatever the world says
-api.weapons.aircraft(false)      // no guns on the helicopter, the plane and the jet
+api.weapons.aircraft(false)      // no guns or rockets on the helicopter, the plane and the jet
 ```
 
 A world says the same for itself: **Getting about → A driver's gun** in the world editor, or `look.arms` in its

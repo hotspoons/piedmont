@@ -20,6 +20,8 @@ const OUT = [3.5, 6, 9, 12]
 export interface RailEnv extends Pick<RoadsideEnv, 'ground' | 'edge' | 'city' | 'skip'> {
   /** a mapped guard rail within r */
   railNear: (x: number, z: number, r: number) => boolean
+  /** just before or after a bridge, whose parapet the rail goes over into: due there whatever the ground does */
+  toBridge?: (s: number) => boolean
 }
 export interface RailRun { kind: 'guard_rail'; height_m: number; coords: [number, number, number][] }
 
@@ -47,8 +49,8 @@ export function* railRunsSteps(r: Pick<RoadsideRoad, 'at' | 'len' | 'half' | 'of
       const ok = y !== null && Number.isFinite(y) && env.edge(x, z) > SET - 0.35 && !env.skip?.(s) && !env.city(x, z) && !env.railNear(x, z, 9)
       open.push(ok)
       pts.push([x, -z, ok ? y! : q.pos.y])
-      let due = false
-      if (ok) for (const d of OUT) {
+      let due = ok && !!env.toBridge?.(s)
+      if (ok && !due) for (const d of OUT) {
         const [a, b] = at(d)
         if (env.edge(a, b) < 0.5) break // the ground runs up to another road: nothing to fall off
         const g = env.ground(a, b), fall = g === null ? 0 : y! - g

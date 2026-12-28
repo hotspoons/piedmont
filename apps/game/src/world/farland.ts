@@ -106,7 +106,7 @@ function sheetAt(s: Sheet, anchor: Anchor | null, up: boolean): (x: number, y: n
   const [w, h] = s.size
   if (anchor && s.geo) {
     const rf = new RasterFrame({ size: s.size, geo: s.geo }, anchor)
-    return (x, y) => { const g = rf.toGrid(x, y), u = g[0], v = g[1], d = blend(s.data, w, h, u, v); return up ? rf.toEnuUp(u, v, d) : d }
+    return (x, y) => { if (!up && !rf.contains(x, y)) return 0; const g = rf.toGrid(x, y), u = g[0], v = g[1], d = blend(s.data, w, h, u, v); return up ? rf.toEnuUp(u, v, d) : d }
   }
   return (x, y) => blend(s.data, w, h, (x - s.bbox[0]) / (w * s.res), (s.bbox[3] - y) / (h * s.res))
 }

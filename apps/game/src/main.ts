@@ -97,6 +97,7 @@ import { EMPTY_POINTS, loadPoints, startOf, type Point, type PointsDoc } from '.
 import { ZoneMarks } from './game/world/markers'
 import { AvatarBeacon } from './game/world/beacon'
 import { setDetail } from './lod/simplify'
+import { releaseCopies } from './visuals/release'
 import { DETAILS, applyDetail, type Detail } from './game/session/detail'
 import { Governor, startingDetail } from './game/session/governor'
 import { TestRig } from './game/session/testrig'
@@ -133,7 +134,7 @@ import { applySiteTuning, clearSiteTuning, saveSiteTuning } from './world/sitetu
 import { Presets, resolve, worldKnobs } from './game/session/presets'
 import { loadPresets, savePresets } from './game/session/presetstore'
 
-import { DATA_BASE, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
+import { DATA_BASE, VIEW_FAR, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
 import { LOOK, SEASONS, type Season } from './visuals/season'
 import { plantDay } from './flora/phenology'
 import { plantUniforms } from './flora/plantmaterial'
@@ -183,7 +184,7 @@ import { heldOf } from './game/npc/held'
 import { DoorButton, doorOrBlow, inFight } from './game/move/doorbutton'
 import { BARE, CarGear, GEAR_HOLD_S, GEAR_REACH, gearRows } from './game/modes/gear'
 import { ProgramMenus } from './game/session/programmenu'
-import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
+import { GamePolicy, resolveUiMode, type HudPart, type UiMode } from './game/session/gamepolicy'
 import { GameHud, type Waypoint } from './ui/gamehud'
 import { markIcon, modeIcon } from './ui/gamepics'
 import { GameMenu, clock as clockText, placeName } from './ui/gamemenu'
@@ -263,6 +264,7 @@ const drawer = new GpuChoice(typeof sessionStorage === 'undefined' ? null : sess
 const gpu = drawer.wants(settings.data.renderer, url.param('gpu')) ? await openGpu(canvas, { alpha: false, antialias, depth: true, stencil: false }) : null
 if (gpu) {
   drawer.starting()
+  releaseCopies(true)
   gpu.onShown = () => drawer.started()
   // left while it was loading is not a failure; left after half a minute of nothing is
   addEventListener('pagehide', () => { if (performance.now() < 30_000) drawer.started() })
@@ -296,7 +298,7 @@ ktx2Loader(renderer)
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xbfd2ea)
 scene.fog = new THREE.FogExp2(0xbfd2ea, 0.000018)
-const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 120_000)
+const camera = new THREE.PerspectiveCamera(60, 1, 0.5, VIEW_FAR)
 const orbit = new OrbitControls(camera, canvas)
 orbit.enableDamping = true
 // You can look UP. The half-circle limit stopped the camera dropping below the target's own
@@ -754,6 +756,7 @@ const menu = new GameMenu({
   },
   applyAudio: () => applyAudio(),
   applyBindings: () => applyBindings(),
+  applyHud: () => applyHud(),
   // the world's other stages: "Exit to menu" from the finish screen lands here, and so can a level select
   levels: {
     list: () => stageList.map((l) => ({ id: l.id, name: l.name || l.id })),
@@ -777,7 +780,6 @@ let finishCompiling = false
 policy.onChange = () => {
   menu.policyChanged()
   ui.refreshSettings()
-  gameHud.setParts(policy.hud)
   applyUiMode()
 }
 
@@ -825,9 +827,17 @@ function applyUiMode() {
   const m = effectiveUiMode()
   document.body.classList.toggle('game-mode', m === 'game')
   if (menu.open) menu.refresh()
-  gameHud.show(m === 'game')
-  gameHud.setParts(policy.hud)
+  gameHud.show(true)
+  applyHud()
   if (m === 'game') ui.drawer.set(false)
+}
+/** each piece of the readout is there while the player has it on and no program has taken it away */
+let mapHidden = false
+function applyHud() {
+  const mine = settings.data.hud
+  gameHud.setParts(Object.fromEntries(Object.entries(policy.hud).map(([k, on]) => [k, on && mine[k as HudPart] !== false])) as Record<HudPart, boolean>)
+  const map = !mapHidden && mine.map !== false
+  if (minimap && minimap.shown !== map) minimap.show(map)
 }
 /** the player chose, in the menu or the dialog: remembered in this browser */
 function chooseUiMode(m: UiMode) {
@@ -941,7 +951,7 @@ const field: Field = {
     for (let i = 1, n = Math.min(12, Math.ceil(len / 12)); i <= n; i++) {
       const at = i / n
       if (at >= k) break
-      const g = site.groundAt(x + dx * at, -(y + dy * at))
+      const g = site.groundAt(x + dx * at, -(y + dy * at), z + dz * at)
       if (g !== null && z + dz * at < g - 0.05) { k = at; break }
     }
     return k < 1 || hit !== null ? k : null
@@ -1081,7 +1091,7 @@ function tickKerbed(p: { x: number; z: number }): void {
     if (r < 0) return
     const v = kinds.find((k) => (r -= k.def.places.parked ?? 0) < 0)
     // on the ground, not on a deck of a car park; and no longer than the car whose place it is, but for a little
-    if (v && v.def.size.length < car.spec.halfL * 2 + 1 && Math.abs((site!.groundAt(s.x, s.z) ?? Infinity) - s.y) < 0.5) next = { car, id: v.id, d }
+    if (v && v.def.size.length < car.spec.halfL * 2 + 1 && Math.abs((site!.groundAt(s.x, s.z, s.y) ?? Infinity) - s.y) < 0.5) next = { car, id: v.id, d }
   })
   const got = next as { car: ParkedCar; id: ModeId } | null
   if (!got) return
@@ -2122,7 +2132,7 @@ async function loadSite(slug: string) {
   buildPostAA(postAAFor(slug))
   applyLayers()
   fillInfo(manifest)
-  fly ??= new FlyControls(camera, orbit, canvas, (x, z) => site?.groundAt(x, z) ?? null)
+  fly ??= new FlyControls(camera, orbit, canvas, (x, z, from) => site?.groundAt(x, z, from) ?? null)
   me ??= new ModePlayer({ behind: () => feel.back, camera, orbit, canvas, scene, physics: () => physics, ground: () => site })
   me.overlay = people.overlay
 
@@ -2175,6 +2185,7 @@ async function loadSite(slug: string) {
   }
   attribution.set(manifest)
   minimap = new GameMap(document.body, manifest, placeName(manifest.slug))
+  applyHud()
   minimap.onTeleport = (x, y) => teleportTo(x, y)
   minimap.teleportAllowed = () => policy.teleport
   minimap.onWant = (on) => openMap(on)
@@ -2602,7 +2613,7 @@ function tickLoose(dt: number): void {
   // a motorcycle wakes a parked car as a car does; a walker does not move one
   if (me?.held && me.row && me.row.mass > 150) movers.push({ x: me.pos.x, y: me.pos.y + 0.6, z: me.pos.z, vx: me.vel.x, vz: me.vel.z, r: me.row.body.radius, long: me.row.board?.size[0], carried: me.row.mass })
   traffic?.movers((x, y, z, vx, vz) => movers.push({ x, y: y + 0.6, z, vx, vz, r: 1.6 }))
-  l.tick(dt, camera.position, movers, lightsLevel())
+  l.tick(dt, camera.position, movers, streetLights())
   stood.tick(dt, camera.position, movers)
   heavies = movers
   if (traffic) { const s: { x: number; y: number }[] = []; l.each((x, z) => s.push({ x, y: -z }))
@@ -2754,7 +2765,7 @@ function gunLayer(): GunLayer | null {
         } else {
           physics?.explode(at, { radius: 0.8, impulse: 0.5, breakAt: 1 })
           // the road, or something standing on it: a round within a hand of the ground is dirt
-          const g = site?.groundAt(at.x, at.z) ?? null
+          const g = site?.groundAt(at.x, at.z, at.y) ?? null
           sfx.play(g !== null && at.y - g < 0.35 ? 'gun.hit.ground' : 'gun.hit', { at, gain: 0.8 })
         }
       },
@@ -2839,28 +2850,50 @@ function placeArm(): void {
     gunfire()
   }
 }
-/** the guns of a helicopter or a plane, while the trigger is held: where the view looks, as far as they swing */
+/** from a muzzle or a rail of what the player flies to where the view looks, as far off the nose as it swings */
+function airAim(from: THREE.Vector3, cone: number): THREE.Vector3 {
+  const nose = me!.nose(), eye = camera.getWorldDirection(new THREE.Vector3())
+  const to = camera.position.clone().addScaledVector(eye, 60 + camera.position.distanceTo(me!.pos)).sub(from).normalize()
+  const off = nose.angleTo(to)
+  if (off > cone) to.copy(nose.multiplyScalar(Math.sin(off - cone)).addScaledVector(to, Math.sin(cone)).normalize())
+  return to
+}
+/** the guns of a helicopter or a plane, while the trigger is held */
 function fireAirGuns(dt: number): void {
   const g = me?.held ? me.row?.guns : undefined, on = me?.model, layer = g && on && airGuns() ? gunLayer() : null
   if (!g || !on || !layer || !me) return
   armNow.sight = performance.now() + 1500
   on.updateWorldMatrix(true, false)
   const from = g.at.map(([x, y, z]) => on.localToWorld(new THREE.Vector3(x, y, z)))
-  const nose = me.nose(), eye = camera.getWorldDirection(new THREE.Vector3())
-  const d = Math.max(60, 1), to = camera.position.clone().addScaledVector(eye, d + camera.position.distanceTo(me.pos)).sub(from[0]).normalize()
-  const off = nose.angleTo(to)
-  if (off > g.cone) to.copy(nose.clone().multiplyScalar(Math.sin(off - g.cone)).addScaledVector(to, Math.sin(g.cone)).normalize())
-  layer.fire(from, to, dt)
+  layer.fire(from, airAim(from[0], g.cone), dt)
 }
-/** the guns that hang outside, on what the player is in, where this world has them */
+/** its rockets: one a press, from each rail in turn (Rich, 2026-12-28). False where it has none */
+let rail = 0, rocketAt = 0
+function fireRocket(): boolean {
+  const r = me?.held && !me.afoot ? me.row?.rockets : undefined, on = me?.model, layer = r && on && airGuns() ? ensureMissiles() : null
+  if (!r || !on || !layer || !me) return false
+  const now = performance.now()
+  if (now - rocketAt < 220) return true
+  rocketAt = now
+  armNow.sight = now + 1500
+  on.updateWorldMatrix(true, false)
+  const from = on.localToWorld(new THREE.Vector3(...r.at[rail++ % r.at.length])), dir = airAim(from, r.cone)
+  layer.fire(from, dir, Math.max(0, dir.dot(me.vel)), 3000)
+  sfx.play('missile.launch', {})
+  input.haptics.rumble(0.3, 0.5, 90)
+  gunfire()
+  return true
+}
+/** the guns and rockets that hang outside, on what the player is in, where this world has them */
 function showAirGuns(): void {
-  const on = me?.model, g = me?.row?.guns
-  if (!on || !g?.hung) return
+  const on = me?.model, g = me?.row?.guns, r = me?.row?.rockets
+  if (!on || !(g?.hung || r?.hung)) return
   let hung = on.getObjectByName('air guns')
   if (!hung && airGuns()) {
     hung = new THREE.Group()
     hung.name = 'air guns'
-    for (const [x, y, z] of g.at) { const m = aircraftGun(); m.position.set(x - 0.85, y - 0.12, z); hung.add(m) }
+    if (g?.hung) for (const [x, y, z] of g.at) { const m = aircraftGun(); m.position.set(x - 0.85, y - 0.12, z); hung.add(m) }
+    if (r?.hung) for (const [x, y, z] of r.at) { const m = builtinMissile(); m.position.set(x, y, z); m.children.at(-1)!.visible = false; hung.add(m) }
     on.add(hung)
   }
   if (hung) hung.visible = airGuns()
@@ -2925,10 +2958,10 @@ function weaponsNow(): Required<WeaponTuning> {
 const trafficHitFns = new Set<(e: TrafficHitInfo) => void>()
 
 /**
- * Build the missile layer once, when the car is armed.
+ * Build the missile layer once, for the first car or aircraft that fires one.
  */
 function ensureMissiles(): MissileLayer | null {
-  if (!drive.car || !physics || !site) return null
+  if (!physics || !site) return null
   if (!missiles) {
     missiles = new MissileLayer({
       hitTest: (from, to) => {
@@ -2944,7 +2977,12 @@ function ensureMissiles(): MissileLayer | null {
         // a parked car has a box only near the player, and a missile goes further than that
         const t = looseCars()?.along(from, to, 0.45) ?? null, far = t === null ? null : t * len
         const who = people.crowd?.along(from.x, -from.z, from.y, d.x, -d.z, d.y, len, 0.45)?.t ?? Infinity
-        const solid = toi === null ? far : far === null ? toi : Math.min(toi, far)
+        let solid = toi === null ? far : far === null ? toi : Math.min(toi, far)
+        // what is solid is round the player, and a rocket from the air goes far beyond it: there a building is its outline and its height
+        if (solid === null && camera.position.distanceTo(to) > T.PHYS_RADIUS_M * 0.8) {
+          const tall = site!.buildingTall(to.x, to.z)
+          if (tall > 0 && to.y < (site!.groundAt(to.x, to.z) ?? -Infinity) + tall) solid = len
+        }
         const first = who < (solid ?? Infinity) ? who : solid
         return first === null ? null : from.clone().addScaledVector(d, first)
       },
@@ -3549,7 +3587,7 @@ function programHost(): ProgramHost {
     actors,
     hide: (what, hidden) => {
       switch (what) {
-        case 'minimap': minimap?.show(!hidden); break
+        case 'minimap': mapHidden = hidden; applyHud(); break
         case 'street-names': {
           tuneKey('HUD_ROAD_NAME')?.set(hidden ? 0 : 1)
           if (site?.layers.blades) site.layers.blades.visible = !hidden
@@ -5321,16 +5359,18 @@ function applySky(s: Season, env = true) {
   tuneKey('WEATHER_GRIP_SCALE')?.set(w.grip)
 }
 
-/** the L key's say over the headlights: null follows the night; 0/1 holds until the night changes */
+/** the L key's say over the player's own headlights, and nobody else's: null follows the night; 0/1 holds until the night changes */
 let lightsOverride: { on: 0 | 1; wasNight: boolean } | null = null
-/** how lit the headlamps should be, 0…1: the night, or the L key while the night it was pressed in lasts */
+/** how lit everybody else's are, 0…1. The player's switch has no say over them */
+const streetLights = (): number => skyNight * (drive.on || (me?.held && me.row?.lamps) ? 1 : 0.6)
+/** how lit the player's headlamps should be, 0…1: the night, or the L key while the night it was pressed in lasts */
 function lightsLevel(): number {
   if (lightsOverride && (skyNight > 0.5) !== lightsOverride.wasNight) lightsOverride = null
   if (lightsOverride) return lightsOverride.on
-  return skyNight * (drive.on || (me?.held && me.row?.lamps) ? 1 : 0.6)
+  return streetLights()
 }
 function applyLights() {
-  traffic?.setNight(lightsLevel())
+  traffic?.setNight(streetLights())
   // one set of beams is lit at a time (lamprig.ts): the machine's while somebody is on it, else the car's
   const at: LampPlace | undefined = me?.id ? me.row?.lamps : undefined, on = me?.model
   if (at && on) {
@@ -5849,6 +5889,10 @@ function hotkey(action: Action, shift = false): boolean {
         if (recoverRepairs() && playerModel && repairObject(playerModel.object)) toast('Repaired', 'info', 900)
       }
       return true
+    // (the key is a developer's own elsewhere: in the air it is this, rockets or none)
+    case 'airRocket':
+      fireRocket()
+      return true
     case 'airLights':
       return hotkey('lights')
     case 'footMap':
@@ -5882,8 +5926,8 @@ function handsOn(on?: boolean) {
 addEventListener('pointermove', (e) => { if (handsNow && (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) && !input.keyboard.down.size && !document.pointerLockElement) handsOn(false) }, { passive: true })
 addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') handsOn(false) }, { passive: true })
 /** the pad buttons that are hotkeys; the frame loop polls these */
-const PAD_HOTKEYS: Action[] = ['drive', 'lights', 'airLights', 'camera', 'map', 'footMap', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext', 'objList', 'mapIn', 'mapOut', 'mapReset']
-const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS.filter((a) => a !== 'footMap' && a !== 'airLights'), ...POWER_ACTIONS]
+const PAD_HOTKEYS: Action[] = ['drive', 'lights', 'airLights', 'airRocket', 'camera', 'map', 'footMap', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext', 'objList', 'mapIn', 'mapOut', 'mapReset']
+const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS.filter((a) => a !== 'footMap' && a !== 'airLights' && a !== 'airRocket'), ...POWER_ACTIONS]
 /** somebody has put an action of their own on this pad button */
 const padTaken = (code: string) => Object.values(settings.data.pad).some((codes) => codes?.includes(code))
 /** the keys of a fight are its keys while there is anybody to fight, or something in the hand to fire */
@@ -6068,7 +6112,7 @@ function driveHere(e: PointerEvent): boolean {
     const o = ray.ray.origin, d = ray.ray.direction
     for (let s = 5; s < 4000; s += 5) {
       const p = o.clone().addScaledVector(d, s)
-      const g = site.groundAt(p.x, p.z)
+      const g = site.groundAt(p.x, p.z, p.y)
       if (g !== null && p.y <= g) { hit = p.setY(g); break }
     }
   }
@@ -6271,7 +6315,7 @@ function frame() {
   if (!menu.open && !finishView.open && !minimap?.open) {
     // a button that is a blow in a fight, or a helicopter's pedal, is not also the headlights or the missile
     const scheme = me?.held ? me.row?.scheme ?? null : null, afoot = !!me?.held && me.afoot, own = input.ownPad(scheme, handsUp(), afoot)
-    for (const a of PAD_HOTKEYS) if (a === 'footMap' ? afoot && input.padHotkey(a) : a === 'airLights' ? !!scheme && !afoot && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
+    for (const a of PAD_HOTKEYS) if (a === 'footMap' ? afoot && input.padHotkey(a) : a === 'airLights' || a === 'airRocket' ? !!scheme && !afoot && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
     tickDoor(real)
     tickGear(real)
     // the D-pad is the game's (api.ui.on); under it, what a game has whose program bound nothing
@@ -6306,7 +6350,7 @@ function frame() {
   if (rig.on && !paused && drive.on) rig.tickFire(dt)
   tickArm(dt)
   if (!paused && !menu.open && drive.on && !inBare() && (input.held('gun') || radHold.gun)) fireGun(dt)
-  if (!paused && !menu.open && !drive.on && me?.held && me.row?.guns) { showAirGuns(); if (input.held('airFire')) fireAirGuns(dt) }
+  if (!paused && !menu.open && !drive.on && me?.held && (me.row?.guns || me.row?.rockets)) { showAirGuns(); if (input.held('airFire')) fireAirGuns(dt) }
   if (gun && !paused) gun.tick(dt)
   fpMark('weapons')
   // the traffic steps before the physics, so its bodies are where the cars are when the player hits one
@@ -6550,7 +6594,7 @@ function frame() {
       const { height, tilt } = chaseLook(lookPitch, T.CHASE_UP * far.up)
       const want = car.pos.clone().add(back).add(chaseUp.clone().multiplyScalar(height))
       // the ground clamp is for a camera under the road, which only means something while up is up
-      const gy = chaseUp.y > 0.5 ? site.groundAt(want.x, want.z) : null
+      const gy = chaseUp.y > 0.5 ? site.groundAt(want.x, want.z, car.pos.y) : null
       if (gy !== null && want.y < gy + 1.2) want.y = gy + 1.2
       // a gun out of the window: in close over the roof, looking where it points
       const aim = THREE.MathUtils.smoothstep(armOut.k, 0, 1), sight = car.forward.clone().applyAxisAngle(chaseUp, lookYaw)
@@ -6563,7 +6607,7 @@ function frame() {
       // however it got there: never under the road, and never under the car
       const over = camera.position.clone().sub(car.pos).dot(chaseUp), under = Math.min(LOWEST, T.CHASE_UP) - over
       if (under > 0) camera.position.addScaledVector(chaseUp, under)
-      const floor = chaseUp.y > 0.5 ? site.groundAt(camera.position.x, camera.position.z) : null
+      const floor = chaseUp.y > 0.5 ? site.groundAt(camera.position.x, camera.position.z, car.pos.y) : null
       if (floor !== null && camera.position.y < floor + 0.6) camera.position.y = floor + 0.6
       drive.snapCam = false
       // the aim: the road ahead, or the car itself as the stick turns the view off the nose
@@ -6578,7 +6622,7 @@ function frame() {
     if (car.onGrass && Math.abs(car.speed) > 3) input.haptics.rumble(0.04, 0.22, 80)
     // what road is this? The name comes from the same station grid the car stands on, so the
     // readout and the physics can never disagree about which road you are on (Rich, 2026-09-26).
-    const on = T.HUD_ROAD_NAME > 0 ? site.roadAt(car.pos.x, car.pos.z) : null
+    const on = T.HUD_ROAD_NAME > 0 ? site.roadAt(car.pos.x, car.pos.z, car.pos.y) : null
     const road = on ? (on.ref && on.name ? `${on.name} (${on.ref})` : on.name ?? on.ref ?? null) : null
     // Elevation and heading (Rich, 2026-09-27: "the ground elevation (e.g. 121 feet) and heading
     // (e.g. e/ne) at the current position of the car").
@@ -6591,7 +6635,7 @@ function frame() {
     // Heading is a true bearing. World is (east, up, −north), so north is −z and the bearing is
     // atan2(east, north) — not atan2 of the raw x and z, which would read 90° out.
     let tele = ''
-    const gy = site.groundAt(car.pos.x, car.pos.z)
+    const gy = site.groundAt(car.pos.x, car.pos.z, car.pos.y)
     const brg = (Math.atan2(car.forward.x, -car.forward.z) * (180 / Math.PI) + 360) % 360
     if (T.HUD_TELEMETRY > 0) {
       const ft = Math.round((gy ?? car.pos.y) * 3.28084)
@@ -6638,7 +6682,7 @@ function frame() {
     if (me.state.bump > 2 && !paused) input.haptics.rumble(Math.min(0.7, me.state.bump / 12), 0.3, 120)
     const r = me.readout()
     const air = row.medium === 'air' && !r.grounded
-    const on = air || T.HUD_ROAD_NAME <= 0 ? null : site.roadAt(me.pos.x, me.pos.z)
+    const on = air || T.HUD_ROAD_NAME <= 0 ? null : site.roadAt(me.pos.x, me.pos.z, me.pos.y)
     const road = on ? (on.name ?? on.ref ?? null) : null
     ui.setPos(`${r.name} · ${(r.speed * 2.237).toFixed(0)} mph${air ? ` · ${r.altitude.toFixed(0)} m up` : ''}${r.stalled ? ' · STALLED' : ''}${road ? ` · ${road}` : ''}`)
     if (gameHud.visible) {
@@ -6672,7 +6716,7 @@ function frame() {
     // speed: the view, and a jet's own noise. Before the ears are placed and after the camera is
     const on = me?.held && me.row ? me : null, car = drive.on ? drive.car : null, still = paused || menu.open
     const at = on ? on.pos : car?.pos, v = on ? on.vel.length() : car ? Math.abs(car.speed) : 0
-    const floor = at && v > 60 ? site?.groundAt(at.x, at.z) ?? at.y : at?.y ?? 0
+    const floor = at && v > 60 ? site?.groundAt(at.x, at.z, at.y) ?? at.y : at?.y ?? 0
     if (!paused) feel.step(dt, at ? { speed: v, boost: !!on?.state.lit, height: at.y - floor } : null, calm.matches)
     feel.apply(camera, still)
     const roar = on?.row?.roar ?? null
@@ -6879,7 +6923,7 @@ function frame() {
       if (minimap.options.lean !== T.MAP_LEAN || minimap.options.zoom !== T.MAP_ZOOM || minimap.options.sea !== T.WATER_LEVEL_M) mapOptions()
       if (drive.on && drive.car) minimap.update({ x: drive.car.pos.x, y: -drive.car.pos.z, yaw: Math.atan2(-drive.car.forward.z, drive.car.forward.x), speed: Math.abs(drive.car.speed), up: 0, road: true }, dt)
       else if (me?.held) minimap.update({ x: me.pos.x, y: -me.pos.z, yaw: Math.PI / 2 - me.from().yaw, speed: Math.hypot(me.vel.x, me.vel.z), up: me.state.grounded ? 0 : Math.max(0, me.readout().altitude), road: me.row?.scheme === 'ground' || me.row?.scheme === 'foot' }, dt)
-      else minimap.update({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x), speed: 0, up: Math.max(0, camera.position.y - (site?.groundAt(camera.position.x, camera.position.z) ?? 0)), road: false }, dt)
+      else minimap.update({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x), speed: 0, up: Math.max(0, camera.position.y - (site?.groundAt(camera.position.x, camera.position.z, camera.position.y) ?? 0)), road: false }, dt)
     }
   }
   fpMark('map')

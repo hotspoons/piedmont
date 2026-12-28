@@ -67,7 +67,7 @@ export interface CraftState {
 
 export interface World {
   /** the height of what a craft would land on at a world x, z, or null where there is no data */
-  groundAt: (x: number, z: number) => number | null
+  groundAt: (x: number, z: number, from?: number) => number | null
   /** m/s², positive down */
   gravity?: number
 }
@@ -319,7 +319,7 @@ export function angleOfAttack(vel: Vec3, fwd: Vec3, up: Vec3): number {
 
 /** Nothing goes through the ground. A landing kills the downward velocity, not all of it. */
 function clampGround(s: CraftState, spec: CraftSpec, world: World, c: Controls, d: number): CraftState {
-  const gy = world.groundAt(s.at.x, s.at.z)
+  const gy = world.groundAt(s.at.x, s.at.z, s.at.y)
   if (gy === null) return s
   const floor = gy + spec.clearance
   if (s.at.y > floor) return s

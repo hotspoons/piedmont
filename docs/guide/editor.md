@@ -33,9 +33,9 @@ same thing is on its own page at `/editor.html#<world>`.
 
 | Key | Tool | What you make | Saved as |
 |---|---|---|---|
-| 1 | **Areas** | an outline, and what to change inside it: trees, grass, ground, fields, road | `adjustments.json` |
+| 1 | **Areas** | an outline, and what to change inside it: trees, grass, ground, fields, road, bridges | `adjustments.json` |
 | 2 | **Objects** | models from the library, put down one by one; **Grow** fills in the world's buildings | `placements.json` |
-| 3 | **Bridges** | a stretch of the road: a bridge over it, a smoothed bump, or a bridge the map has wrong | `structures.json` |
+| 3 | **Bridges** | a stretch of the road: a bridge over it, a smoothed bump, or a bridge the map has wrong; and what kind each bridge is | `structures.json` |
 | 4 | **Traffic** | an outline, and how busy the roads in it are | `zones.json` |
 | 5 | **Stunts** | loops, corkscrews, banked turns and jumps, joined to the road at both ends | `stunts.json` |
 | 6 | **Points** | named places: **home**, **start**, **finish**, **checkpoint**, **spot**, **vehicle**; and **Races** | `points.json`, `courses.json` |
@@ -69,6 +69,10 @@ Headings are a compass: 0 is north, 90 is east. `Z` and `X` turn what is selecte
   roadsides. What you touch afterwards is yours, and what you delete stays deleted, the next time you grow.
 - **Bridges:** choose what to make, then click the road where it starts and where it ends. A bridge uses a
   library model of category `bridge` at the clearance you set.
+- **What kind of bridge:** the game chooses a kind for every bridge the map has, from how long and how high it is
+  and what it crosses. To choose yourself, open **Kinds** under Bridges and click a bridge. You can set the kind,
+  what is at its edges, what it stands on, its colour, and how far apart its piers are. It changes at once. For
+  all the bridges of a place, draw an area and use its **Bridges** settings. One bridge's own setting beats an area.
 - **Traffic** goes from empty to standing still. A zone can also vary each time the level loads, and say how
   many drivers obey red lights and how fast they go. Zones do nothing until a level has traffic.
 - **Points** take the heading of the nearest road, and say how you arrive: driving, walking or flying. A

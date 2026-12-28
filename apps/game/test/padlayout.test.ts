@@ -99,7 +99,7 @@ describe('the pad by scheme', () => {
   it('has nothing on the D-pad', () => {
     for (const [a, b] of Object.entries(DEFAULT_PAD)) for (const k of b) expect(['b12', 'b13', 'b14', 'b15'], a).not.toContain(k)
   })
-  it('gives the shoulders to the pedals in the air, X to the trigger and B to the lights', () => {
+  it('gives the shoulders to the pedals in the air, X to the trigger, B to the rockets', () => {
     const inp = make()
     pad(); inp.poll(F)
     pad({ 4: 1 }); inp.poll(F)
@@ -108,6 +108,7 @@ describe('the pad by scheme', () => {
     pad({ 2: 1 }); inp.poll(F)
     expect(inp.padHotkey('lights', inp.ownPad('rotor', false))).toBe(false)
     expect(inp.heldBeside('airFire', 'rotor')).toBe(true)
+    expect(DEFAULT_PAD.airRocket).toEqual(['b1']); expect(inp.actionOf('KeyX', { scheme: 'wing' })).toBe('airRocket')
     expect(inp.padHotkey('lights', inp.ownPad('car', false))).toBe(true)
     // on foot X is a blow only while there is anybody to hit
     expect(inp.padHotkey('lights', inp.ownPad('foot', true))).toBe(false)
@@ -228,6 +229,12 @@ describe('a saved layout', () => {
     expect(p.map).toEqual([]); expect(p.sprint).toEqual(['b5'])
     const q = { ...structuredClone(DEFAULT_PAD), map: ['b11'] }; movePad(q, 5)
     expect(q.map).toEqual(['b11'])
+  })
+  it('takes the lights off B in the air, where the rockets are now', () => {
+    const p = { ...structuredClone(DEFAULT_PAD), airLights: ['b1'] }; movePad(p, 6)
+    expect(p.airLights).toEqual(['b10'])
+    const q = { ...structuredClone(DEFAULT_PAD), airLights: ['b11'] }; movePad(q, 6)
+    expect(q.airLights).toEqual(['b11'])
   })
   it('keeps what the player chose', () => {
     const p = { ...v3(), objNext: ['b11'], fire: ['b1'] }; movePad(p)

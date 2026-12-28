@@ -11,7 +11,7 @@
 // documents: a NEW default key never reaches a saved binding list, hence `KEYS_VERSION`.
 import { SettingsStore } from '@apex/engine/app/SettingsStore'
 import { mergeMissingKeys, type KeyBindings, type PadBindings } from '@apex/engine/input/bindings'
-import type { UiMode } from './gamepolicy'
+import type { HudPart, UiMode } from './gamepolicy'
 import type { Scheme } from '../modes/registry'
 
 /**
@@ -23,7 +23,7 @@ export type Action =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'handbrake'
   | 'drive' | 'freefly' | 'walk' | 'enter' | 'gear' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
   | 'sprint' | 'run' | 'footMap' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
-  | 'yawLeft' | 'yawRight' | 'airFire' | 'airLights'
+  | 'yawLeft' | 'yawRight' | 'airFire' | 'airRocket' | 'airLights'
   | 'strike' | 'heavy' | 'guard' | 'dodge'
   | 'cast' | 'nextSpell' | 'nextWeapon'
   | 'objPrev' | 'objNext' | 'objList'
@@ -33,7 +33,7 @@ export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
   'drive', 'freefly', 'walk', 'enter', 'gear', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
   'sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
-  'yawLeft', 'yawRight', 'airFire', 'airLights',
+  'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights',
   'strike', 'heavy', 'guard', 'dodge',
   'cast', 'nextSpell', 'nextWeapon',
   'objPrev', 'objNext', 'objList',
@@ -72,7 +72,8 @@ export const ACTION_LABELS: Record<Action, string> = {
   rollRight: 'In the air: roll, bank or slide right',
   yawLeft: 'In the air: turn left, or left rudder',
   yawRight: 'In the air: turn right, or right rudder',
-  airFire: 'In the air: fire (hold)',
+  airFire: 'In the air: guns (hold)',
+  airRocket: 'In the air: a rocket',
   airLights: 'In the air: lights',
   strike: 'Fighting on foot: strike, or fire what is in the hand (or click)',
   heavy: 'Fighting on foot: heavy blow (or middle click)',
@@ -124,6 +125,7 @@ export const DEFAULT_KEYS: KeyBindings = {
   yawLeft: ['KeyQ'],
   yawRight: ['KeyE'],
   airFire: ['ControlLeft'],
+  airRocket: ['KeyX'],
   // the lights' own key does it in the air as well
   airLights: [],
   strike: ['KeyJ'],
@@ -145,7 +147,7 @@ export const DEFAULT_KEYS: KeyBindings = {
   confirm: ['Enter'],
 }
 /** the controls that mean something only out of the car: in it their keys are the car's */
-export const MODE_ACTIONS: readonly Action[] = ['sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'airFire', 'airLights', 'strike', 'heavy', 'guard', 'dodge']
+export const MODE_ACTIONS: readonly Action[] = ['sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights', 'strike', 'heavy', 'guard', 'dodge']
 /** fighting on foot (game/npc): they mean something only while there is anybody to fight */
 export const FIGHT_ACTIONS: readonly Action[] = ['strike', 'heavy', 'guard', 'dodge']
 /** magic and weapons (game/powers): on foot or in anything, while the player has some */
@@ -180,7 +182,7 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
  *                                               View (the left centre button)  chase / cockpit
  *
  * In a vehicle with no weapons of its own RB holds the driver's gun out of the window and LB fires it.
- * In the air LB and RB turn it, or are the rudder, X fires and B is the lights. The stick of the plane
+ * In the air LB and RB turn it, or are the rudder, X is the guns, B a rocket and a click of the left stick the lights. The stick of the plane
  * and the jet is a real one: over rolls, for as long as it is held, and back pulls.
  *
  * B is the menus' "back" and is left free on the road. Changing how you get about is NOT on the pad by
@@ -224,7 +226,8 @@ export const DEFAULT_PAD: PadBindings = {
   yawLeft: ['b4'],
   yawRight: ['b5'],
   airFire: ['b2'],
-  airLights: ['b1'],
+  airRocket: ['b1'],
+  airLights: ['b10'],
   strike: ['b2'],
   heavy: ['b3'],
   guard: ['b4'],
@@ -275,6 +278,8 @@ export interface GameSettingsData {
   /** the map seen from straight above; otherwise it leans back */
   mapFlat: boolean
   mapSize: 'small' | 'medium' | 'large'
+  /** Screen ▸ what is on it: each piece of the readout and the small map, on or off */
+  hud: Record<HudPart | 'map', boolean>
   /** the interface the player chose in the Escape menu; null = the deployment's default */
   ui: UiMode | null
   /** Display ▸ Detail: how much geometry traffic, the car and props draw with (game/session/detail.ts) */
@@ -291,7 +296,7 @@ export interface GameSettingsData {
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
 /** bump when a NEW default key arrives: saved key lists gain it (a player's own stay) */
-const KEYS_VERSION = 8
+const KEYS_VERSION = 9
 /**
  * Bump when the default pad LAYOUT changes: the saved pad is replaced by the new defaults.
  *
@@ -303,13 +308,15 @@ const KEYS_VERSION = 8
  *
  * From 3 on only what is still the old default moves (`movePad`): a button the player chose stays.
  */
-const PAD_VERSION = 6
+const PAD_VERSION = 7
 /** what versions 3 and 4 had where version 5 has something else */
 const PAD_WAS: PadBindings = { enter: ['b12'], nextSpell: ['b13'], objPrev: ['b14'], objNext: ['b15'], sprint: ['b5'], nextWeapon: ['b10'] }
 
 const same = (a: string[] | undefined, b: string[]) => !!a && a.length === b.length && a.every((k, i) => k === b[i])
 
 export function movePad(pad: PadBindings, from = 3): void {
+  // 7: B is the rockets in the air (Rich, 2026-12-28), so the lights move
+  if (from < 7 && same(pad.airLights, ['b1'])) pad.airLights = [...DEFAULT_PAD.airLights]
   // 6: the map leaves the left stick
   if (same(pad.map, ['b10'])) pad.map = [...DEFAULT_PAD.map]
   if (from >= 5) return
@@ -332,6 +339,7 @@ export const DEFAULT_SETTINGS: GameSettingsData = {
   mapNorth: false,
   mapFlat: false,
   mapSize: 'medium',
+  hud: { map: true, speed: true, gear: true, road: true, elevation: true, heading: true, objectives: true, waypoint: true, health: true },
   detail: 'auto',
   puddles: false,
   reflections: 'auto',

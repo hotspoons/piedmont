@@ -4,15 +4,15 @@
 //   over the map       the job in hand, as one line: which way, what, how far. It opens into the whole list
 //                      for a few seconds when it changes, and when the player asks
 //   on its lower edge  health and breath, while they are not full or there is a fight on
-//   beside it          how fast, in what gear, on what. The street's name for a moment when it changes, and
-//                      height and heading in the air
+//   beside it          the street, the height and the heading, how fast, in what gear, on what. They stay: for a
+//                      while they came and went by themselves, and were missed (Rich, 2026-12-28)
 //   bottom right       the spell and the weapon in hand; the rest of them for a moment when they change
 //
 // This runs every frame, so every value is written only when it changes, and what turns or fills moves by
 // `transform`, which costs no layout. Nothing here reads a size or a position back.
 //
 // It has no idea what a race or a program is: `main.ts` hands it an objective and a telemetry record and it
-// draws them. `HudPart` from gamepolicy.ts is what a program switches off.
+// draws them. `HudPart` from gamepolicy.ts is what a program switches off, and the player in the menu.
 import type { PowerHud } from '../game/powers/powerslayer'
 import type { HudPart } from '../game/session/gamepolicy'
 import type { ObjectiveItem } from '../game/session/program'
@@ -34,7 +34,7 @@ export interface Telemetry {
   road: string | null
   /** metres above the datum */
   elevation: number | null
-  /** off the ground: height and heading are worth having */
+  /** off the ground */
   air: boolean
   /** on legs: nobody asks how fast */
   afoot: boolean
@@ -60,10 +60,10 @@ export interface Objective {
 /** where to go next, and what is there. Site metres, x east, y north */
 export interface Waypoint { x: number; y: number; text?: string }
 
+const round = (v: number, to: number) => (Math.round(v / to) * to).toLocaleString()
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 /** how long a thing that changed stays up, ms */
 const OPEN_MS = 7000
-const ROAD_MS = 5000
 const BARS_MS = 3500
 const HAND_MS = 4000
 const NOTE_MS = 30000
@@ -104,6 +104,7 @@ export class GameHud {
   private readonly breathFill = el('i')
   // beside it
   private readonly read = el('div', 'gh-read')
+  private readonly road = el('div', 'gh-where')
   private readonly where = el('div', 'gh-where')
   private readonly tags = el('div', 'gh-tags')
   private readonly pic = el('span', 'gh-pic')
@@ -144,14 +145,14 @@ export class GameHud {
     this.breath.append(this.breathFill)
     this.bars.append(this.health, this.breath)
     this.speed.append(this.speedNum, this.speedUnit, this.gear)
-    this.read.append(this.where, this.tags, this.pic, this.speed)
+    this.read.append(this.road, this.where, this.tags, this.pic, this.speed)
     this.read.setAttribute('aria-hidden', 'true')
     this.hand.append(this.spells, this.weapon)
-    for (const n of [this.job, this.bars, this.health, this.breath, this.read, this.hand, this.more, this.where]) n.hidden = true
+    for (const n of [this.job, this.bars, this.health, this.breath, this.read, this.hand, this.more, this.road, this.where]) n.hidden = true
     this.root.append(this.job, this.bars, this.read, this.hand)
   }
 
-  /** the game's view: all of it. In the developer's view the job in hand alone is left */
+  /** all of it, or the job in hand alone */
   show(on: boolean): void {
     this.on = on
     if (!on) for (const n of [this.bars, this.read, this.hand]) n.hidden = true
@@ -278,7 +279,7 @@ export class GameHud {
   setTelemetry(t: Telemetry | null): void {
     this.hide(this.read, !t || !this.on)
     if (!t || !this.on) return
-    const now = performance.now(), p = t.only ? { ...this.parts } : this.parts
+    const p = t.only ? { ...this.parts } : this.parts
     if (t.only) for (const k of ['speed', 'gear', 'heading', 'road', 'elevation'] as const) p[k] &&= t.only.includes(k)
     this.hide(this.speed, t.afoot || !p.speed)
     this.write('speed', this.speedNum, String(Math.round(Math.abs(t.speed) * (t.units === 'kmh' ? 3.6 : 2.237))))
@@ -291,14 +292,12 @@ export class GameHud {
     }
     if (this.changed('pic', t.icon, true)) { this.pic.replaceChildren(icon(t.icon, 26)); this.pic.title = t.craft }
     this.hide(this.pic, t.afoot || !p.speed)
-    // the street when it changes; the height and the way while flying
-    if (this.changed('road', t.road ?? '', true) && t.road) this.until.road = now + ROAD_MS
-    let where = ''
-    if (t.air) {
-      const h = t.elevation === null || !p.elevation ? '' : t.units === 'kmh' ? `${(Math.round(t.elevation / 5) * 5).toLocaleString()} m` : `${(Math.round((t.elevation * 3.28084) / 10) * 10).toLocaleString()} ft`
-      const b = t.heading === null || !p.heading ? '' : COMPASS[Math.round((((t.heading % 360) + 360) % 360) / 45) % 8]
-      where = [h, b].filter(Boolean).join('  ')
-    } else if (p.road && t.road && this.up('road', now)) where = t.road
+    const road = (p.road && !t.air && t.road) || ''
+    if (road) this.write('road', this.road, road)
+    this.hide(this.road, !road)
+    const h = t.elevation === null || !p.elevation ? '' : t.units === 'kmh' ? `${round(t.elevation, t.air ? 5 : 1)} m` : `${round(t.elevation * 3.28084, t.air ? 10 : 1)} ft`
+    const b = t.heading === null || !p.heading ? '' : COMPASS[Math.round((((t.heading % 360) + 360) % 360) / 45) % 8]
+    const where = [h, b].filter(Boolean).join('  ')
     if (where) this.write('where', this.where, where)
     this.hide(this.where, !where)
     const said = t.rpm !== null && t.only?.includes('rpm') ? [...t.tags, `${Math.round(t.rpm / 100) * 100} rpm`] : t.tags, tags = said.join('|')
