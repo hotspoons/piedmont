@@ -17,13 +17,13 @@ import { DATA_BASE, type Manifest } from '../../world/site'
 import type { FromMap, MapNav, ToMap } from './mapcore'
 import { FILLS, LINES, PLACE_WORDS, type PlaceIcon } from './mapcells'
 import type { MapMark } from './mapink'
-import { followScale, hold, type MapView, roam, turn, unproject } from './mapview'
+import { clampScale, drift, handsOf, keepIn, type Limits, MOST_LEAN, roamBox, within, zoomAt } from './mapeye'
+import { followScale, hold, type MapView, turn, unproject } from './mapview'
 
 export type MapSize = 'small' | 'medium' | 'large'
 const SIZES: Record<MapSize, [number, number]> = { small: [230, 144], medium: [292, 180], large: [372, 230] }
 const PHONE = '(max-width: 700px), (max-height: 480px), (pointer: coarse) and (max-width: 950px)'
 const ZOOM_STEP = 1.4
-const MOST_LEAN = 1.08
 /** the corner map when it is opened: close enough to read, wide enough to plan */
 const OPEN_SCALE = 0.28
 
@@ -291,49 +291,24 @@ export class GameMap {
 
   zoom(way: number): void {
     const k = ZOOM_STEP ** way
-    if (this.full) this.want.scale = this.clampScale(this.want.scale * k)
+    if (this.full) this.want.scale = clampScale(this.limits(), this.want.scale * k)
     else this.zoomBy = Math.min(4, Math.max(0.12, this.zoomBy * k))
   }
   reset(): void {
     if (this.full) this.want = { ...this.want, x: this.player.x, y: this.player.y, yaw: this.want.yaw + turn(this.want.yaw, Math.PI / 2), pitch: this.opt.tilted ? 0.62 : 0, scale: OPEN_SCALE }
     else this.zoomBy = 1
   }
-  private clampScale(s: number): number {
-    const [x0, y0, x1, y1] = this.bbox
-    return Math.min(6, Math.max(Math.min(this.view.w / (x1 - x0), this.view.h / (y1 - y0)) * 0.75, s))
-  }
-  private keepIn() {
-    const [x0, y0, x1, y1] = this.bbox, w = this.want
-    w.pitch = Math.max(0, Math.min(MOST_LEAN, w.pitch))
-    w.scale = this.clampScale(w.scale)
-    w.x = roam(x0, x1, this.view.w / w.scale, w.x)
-    w.y = roam(y0, y1, this.view.h / w.scale, w.y)
-  }
+  private limits(): Limits { return { box: this.bbox, me: this.player, w: this.view.w, h: this.view.h } }
 
   /** every frame while it is open: the keys and the pad. The mouse and fingers come by event */
   private eased = false
   handle(input: GameInput, dt: number): void {
-    const kb = input.keyboard, gp = input.gamepad, pad = input.padConnected, w = this.want
-    const key = (...codes: string[]) => (codes.some((c) => kb.isDown(c)) ? 1 : 0), axis = (a: string) => (pad ? gp.value(a) : 0)
-    let x = key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft') + axis('a0+') - axis('a0-')
-    let y = key('KeyW', 'ArrowUp') - key('KeyS', 'ArrowDown') + axis('a1-') - axis('a1+')
-    const spin = key('KeyE') - key('KeyQ') + axis('a2+') - axis('a2-'), lean = key('KeyF') - key('KeyR') + axis('a3+') - axis('a3-')
-    const zoom = key('Equal', 'NumpadAdd', 'PageUp') - key('Minus', 'NumpadSubtract', 'PageDown') + (this.eased ? axis('b7') - axis('b6') : 0)
-    // a trigger that opened it does not zoom until it has been let go
-    this.eased ||= axis('b7') < 0.1 && axis('b6') < 0.1
-    if (pad && (gp.lastPressed || Math.abs(axis('a0+') - axis('a0-')) + Math.abs(axis('a1+') - axis('a1-')) > 0.3)) this.hands = 'pad'
+    const kb = input.keyboard, gp = input.gamepad, pad = input.padConnected, h = handsOf(input, this.eased)
+    // a trigger that was down when it opened does not zoom until it has been let go
+    this.eased ||= !pad || (gp.value('b7') < 0.1 && gp.value('b6') < 0.1)
+    if (pad && (gp.lastPressed || Math.hypot(gp.value('a0+') - gp.value('a0-'), gp.value('a1+') - gp.value('a1-')) > 0.3)) this.hands = 'pad'
     else if (kb.anyEdge) this.hands = 'keys'
-    const l = Math.hypot(x, y)
-    if (l > 1) { x /= l; y /= l }
-    if (x || y) {
-      const step = (Math.min(this.view.w, this.view.h) * 0.95 * dt) / this.view.scale, c = Math.cos(w.yaw), s = Math.sin(w.yaw)
-      w.x += (c * y + s * x) * step
-      w.y += (s * y - c * x) * step
-    }
-    w.yaw -= spin * 1.7 * dt
-    w.pitch -= lean * 1.1 * dt
-    if (zoom) w.scale *= Math.exp(zoom * 1.9 * dt)
-    this.keepIn()
+    drift(this.want, h, this.limits(), dt)
     if (input.ui.back || input.ui.pause) { this.onWant?.(false); return }
     if (input.ui.confirm) this.markAt(this.view.w / 2, this.view.h / 2)
     if (pad && (gp.pressed('b3') || gp.pressed('b11'))) this.reset()
@@ -344,8 +319,8 @@ export class GameMap {
 
   /** a mark where it is pointed at; on the mark itself, it goes */
   private markAt(sx: number, sy: number) {
-    const at = unproject(this.view, sx, sy), [x0, y0, x1, y1] = this.bbox
-    if (at.x < x0 || at.x > x1 || at.y < y0 || at.y > y1) return
+    const at = unproject(this.view, sx, sy)
+    if (!within(roamBox(this.limits()), at.x, at.y)) return
     if (this.waypoint && Math.hypot(at.x - this.waypoint.x, at.y - this.waypoint.y) * this.view.scale < 18) this.setWaypoint(null)
     else this.setWaypoint({ x: Math.round(at.x), y: Math.round(at.y) })
   }
@@ -358,12 +333,7 @@ export class GameMap {
       e.preventDefault()
       const k = Math.exp(-Math.sign(e.deltaY) * Math.min(0.35, Math.abs(e.deltaY) * (e.ctrlKey ? 0.012 : 0.0022)))
       if (!this.full) { this.zoomBy = Math.min(4, Math.max(0.12, this.zoomBy * k)); return }
-      // about the pointer: the ground under it stays under it
-      const to: MapView = { ...this.view, ...this.want, ax: 0.5, ay: 0.5 }, was = unproject(to, e.clientX, e.clientY)
-      to.scale = this.clampScale(to.scale * k)
-      hold(to, was, e.clientX, e.clientY)
-      Object.assign(this.want, { x: to.x, y: to.y, scale: to.scale })
-      this.keepIn()
+      zoomAt(this.want, this.view, k, e.clientX, e.clientY, this.limits())
     }, { passive: false, ...o })
     this.el.addEventListener('contextmenu', (e) => e.preventDefault(), o)
     this.el.addEventListener('pointerdown', (e) => {
@@ -388,7 +358,7 @@ export class GameMap {
         const other = [...down].find(([id]) => id !== e.pointerId)![1]
         const g = unproject(v, (was.x + other.x) / 2, (was.y + other.y) / 2)
         const a0 = Math.atan2(was.y - other.y, was.x - other.x), a1 = Math.atan2(now.y - other.y, now.x - other.x)
-        v.scale = this.clampScale((v.scale * Math.hypot(now.x - other.x, now.y - other.y)) / Math.max(20, Math.hypot(was.x - other.x, was.y - other.y)))
+        v.scale = clampScale(this.limits(), (v.scale * Math.hypot(now.x - other.x, now.y - other.y)) / Math.max(20, Math.hypot(was.x - other.x, was.y - other.y)))
         v.yaw += turn(a0, a1)
         hold(v, g, (now.x + other.x) / 2, (now.y + other.y) / 2)
       } else if (turning) {
@@ -396,7 +366,7 @@ export class GameMap {
         v.pitch = Math.max(0, Math.min(MOST_LEAN, v.pitch + dy * -0.005))
       } else hold(v, unproject(v, was.x, was.y), now.x, now.y)
       Object.assign(this.want, { x: v.x, y: v.y, yaw: v.yaw, pitch: v.pitch, scale: v.scale })
-      this.keepIn()
+      keepIn(this.want, this.limits())
       // under the hand it does not lag behind
       Object.assign(this.view, this.want, { ax: 0.5, ay: 0.5 })
       down.set(e.pointerId, now)

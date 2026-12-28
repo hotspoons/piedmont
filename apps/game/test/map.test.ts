@@ -1,18 +1,15 @@
 // The game's map: its camera both ways, what it draws from the bake, and the way it finds by road.
 import { describe, expect, it } from 'vitest'
 import { buildCell, cellBox, cutCells, FILL_KINDS, LINE_FLOATS, type MapPart, type MapRoad, placeOf, PLACE_WORDS, shortStreet, simplify, spineRoad } from '../src/game/map/mapcells'
-import { followScale, footprint, hold, type MapView, matrix, project, roam, toEdge, unproject } from '../src/game/map/mapview'
+import { followScale, footprint, hold, type MapView, matrix, project, toEdge, unproject } from '../src/game/map/mapview'
+import { clampScale, drift, type Eye, handsOf, keepIn, type Limits, ROAM_M, zoomAt } from '../src/game/map/mapeye'
+import { GameInput } from '../src/game/move/gameinput'
 import { Follow, RoadMap } from '../src/game/map/route'
 import { GAME_ICONS } from '../src/ui/gameicons'
 
 const view = (o: Partial<MapView> = {}): MapView => ({ x: 1200, y: -340, yaw: 0.7, pitch: 0.9, scale: 0.8, ax: 0.5, ay: 0.8, w: 292, h: 180, ...o })
 
 describe('the map camera', () => {
-  it('lets the eye go to the very edge close to, and brings the whole map to the middle far off', () => {
-    expect(roam(-100, 100, 20, 400)).toBe(100)
-    expect(roam(-100, 100, 200, 90)).toBe(0)
-    expect(roam(-100, 100, 140, -100)).toBeCloseTo(-50)
-  })
   it('finds the ground under a point of the picture again', () => {
     for (const pitch of [0, 0.5, 1.05]) for (const [sx, sy] of [[10, 170], [146, 90], [280, 60]]) {
       const v = view({ pitch }), g = unproject(v, sx, sy), s = project(v, g.x, g.y)
@@ -50,6 +47,52 @@ describe('the map camera', () => {
   it('pins what is out of sight to the rim', () => {
     expect(toEdge(300, 200, 10, 150, 150, 0, -1)).toEqual({ x: 150, y: 10 })
     expect(toEdge(300, 200, 10, 150, 150, 1, 0)).toEqual({ x: 290, y: 150 })
+  })
+})
+
+describe('moving about the opened map', () => {
+  // a car a few metres from the north-west corner of a map 40 km across, where the beltway runs
+  const limits = (me = { x: -19_990, y: 19_980 }): Limits => ({ box: [-20_000, -20_000, 20_000, 20_000], me, w: 1600, h: 900 })
+  const eye = (me = limits().me): Eye => ({ ...me, yaw: Math.PI / 2, pitch: 0, scale: 0.28 })
+  /** the hands as the game reads them: keys by code, the pad by binding */
+  const hands = (keys: string[], pad: Record<string, number> = {}) => {
+    const input = new GameInput({}, {})
+    for (const k of keys) input.keyboard.press(k)
+    Object.defineProperty(input, 'padConnected', { value: Object.keys(pad).length > 0 })
+    input.gamepad.value = (b: string) => pad[b] ?? 0
+    return handsOf(input, true)
+  }
+  const ways: [string, string[], Record<string, number>, string[], Record<string, number>][] = [['pad', [], { b6: 1 }, [], { b7: 1 }], ['keyboard', ['Minus'], {}, ['Equal'], {}]]
+  for (const [name, outKeys, outPad, inKeys, inPad] of ways) it(`zooms out and all the way in on a car at the edge, with the ${name}`, () => {
+    const e = eye(), l = limits()
+    for (let i = 0; i < 300; i++) drift(e, hands(outKeys, outPad), l, 1 / 60)
+    expect(e.scale).toBeLessThan(900 / 40_000)
+    for (let i = 0; i < 600; i++) drift(e, hands(inKeys, inPad), l, 1 / 60)
+    expect(e).toMatchObject({ x: l.me.x, y: l.me.y, scale: 6 })
+  })
+  it('zooms in on a car at the edge with the wheel, from wherever it is on the screen', () => {
+    const e = eye({ x: 0, y: 0 }), l = limits()
+    e.scale = 0.02
+    for (let i = 0; i < 60; i++) { const v = view({ ...e, ax: 0.5, ay: 0.5, w: l.w, h: l.h }), s = project(v, l.me.x, l.me.y); zoomAt(e, v, 1.2, s.x, s.y, l) }
+    expect(e.scale).toBe(6)
+    const s = project(view({ ...e, ax: 0.5, ay: 0.5, w: l.w, h: l.h }), l.me.x, l.me.y)
+    expect(s.x > 0 && s.x < l.w && s.y > 0 && s.y < l.h).toBe(true)
+  })
+  it('scrolls well past the edge with the stick and the keys, whatever the zoom', () => {
+    for (const h of [hands([], { 'a0-': 1 }), hands(['KeyA']), hands(['ArrowLeft'])]) for (const scale of [0.02, 0.28]) {
+      const e = { ...eye(), scale }
+      for (let i = 0; i < 180; i++) drift(e, h, limits(), 1 / 60)
+      expect(e.x).toBeLessThan(-25_000)
+    }
+  })
+  it('stops only far outside, and never keeps the eye from a player who is out there', () => {
+    const e = { ...eye(), x: -9e6, y: 9e6 }
+    keepIn(e, limits())
+    expect([e.x, e.y]).toEqual([-20_000 - ROAM_M, 20_000 + ROAM_M])
+    const lost = { x: 90_000, y: -70_000 }, far = eye(lost)
+    keepIn(far, limits(lost))
+    expect(far).toMatchObject(lost)
+    expect(clampScale(limits(lost), 99)).toBe(6)
   })
 })
 
