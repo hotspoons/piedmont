@@ -158,17 +158,19 @@ const STROKE_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 ${SCENE_LIGHT_PARS}
 ${CLOUD}
+uniform float uNight;
 varying vec4 vPaint; varying vec3 vWorld; varying float vAcross; varying float vSoft; varying float vThin;
 void main() {
 	#include <logdepthbuf_fragment>
 	vec3 eye = cameraPosition - vWorld;
 	float off = length( eye ), r = abs( vAcross );
 	eye /= max( off, 0.001 );
+	// (and at night there is hardly any light for it to show by)
 	// ice in the air is lit from every side and throws the sun forward; an aircraft shows the side that is toward us
 	vec3 lit = vSoft > 0.5 ? uSlSky * 0.55 + uSlSide * 0.3 + uSlSun * ( 0.42 + 0.8 * pow( max( dot( - eye, uSlSunDir ), 0.0 ), 8.0 ) ) : vPaint.rgb * sceneDiffuse( normalize( eye + vec3( 0.0, 0.25, 0.0 ) ), 1.0 );
 	gl_FragColor = vec4( lit, 1.0 );
 	#include <fog_fragment>
-	gl_FragColor.a = vPaint.a * vThin * ( vSoft > 0.5 ? ( 1.0 - r * r ) * ( 1.0 - r * r ) : 1.0 ) * throughCloud( off );
+	gl_FragColor.a = vPaint.a * vThin * ( vSoft > 0.5 ? ( 1.0 - r * r ) * ( 1.0 - r * r ) * ( 1.0 - 0.9 * uNight ) : 1.0 ) * throughCloud( off );
 	if ( gl_FragColor.a < 0.002 ) discard;
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
