@@ -10,6 +10,7 @@
 // The library is a `DataArrayTexture`: N tiles of one size stacked, sampled as `sampler2DArray`
 // (WebGL2). `textureGrad` with the un-offset uv's derivatives keeps mipmapping honest across the
 // per-cell offsets.
+import { releaseTexture } from './release'
 import * as THREE from 'three'
 
 export const HEX_GLSL = /* glsl */ `
@@ -93,5 +94,5 @@ export async function arrayTexture(urls: string[], srgb: boolean): Promise<THREE
   t.flipY = false
   if (srgb) t.colorSpace = THREE.SRGBColorSpace
   t.needsUpdate = true
-  return t
+  return releaseTexture(t)
 }

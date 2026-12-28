@@ -4,7 +4,7 @@ import { compact, Flights } from './flights.mjs'
 
 const AC = { hex: 'a1b2c3', flight: 'SWA12   ', r: 'N1', t: 'B738', category: 'A3', lat: 39.123456, lon: -76.7, alt_baro: 4000, gs: 210.33, track: 90.5, baro_rate: -800, seen_pos: 1.25, nav_qnh: 1020, ownOp: 'somebody' }
 const doc = (...ac) => ({ now: 1000, ac })
-const world = (answers) => { const w = { t: 1e12, asked: [], now: () => w.t, fetch: async (url, o) => { w.asked.push([url, o]); const a = answers.shift() ?? answers.last ?? {}; if (a.down) throw new Error('no route'); return new Response(JSON.stringify(a.body ?? doc(AC)), { status: a.status ?? 200, headers: a.headers ?? {} }) } }; return w }
+const world = (answers) => { const w = { t: 1e12, asked: [], now: () => w.t, wait: async (ms) => { w.t += ms }, fetch: async (url, o) => { w.asked.push([url, o]); const a = answers.shift() ?? answers.last ?? {}; if (a.down) throw new Error('no route'); return new Response(JSON.stringify(a.body ?? doc(AC)), { status: a.status ?? 200, headers: a.headers ?? {} }) } }; return w }
 
 test('only what is drawn is passed on, and who asked not to be named is not', () => {
   const d = compact(doc(AC, { ...AC, hex: 'q', dbFlags: 8 }, { ...AC, hex: 'm', dbFlags: 1, alt_baro: 'ground' }, { ...AC, lat: undefined }, { ...AC, seen_pos: 90 }), 'adsb.lol', 30)
@@ -55,4 +55,14 @@ test('a source that fails: the last answer while it is young, then an error', as
   assert.equal((await f.near(39, -76)).status, 502)
   assert.equal((await f.near(99, 0)).status, 400)
   assert.equal((await new Flights({ source: 'off', world: w }).near(39, -76)).status, 404)
+})
+
+test('adsb.fi: every three seconds for a place, and never two questions within a second', async () => {
+  const at = [], w = world([]), f = new Flights({ source: 'adsb.fi', world: w }), ask = w.fetch
+  w.fetch = (...a) => { at.push(w.t); return ask(...a) }
+  const [a] = await Promise.all([f.near(39, -76), f.near(40, -76), f.near(41, -76)])
+  assert.equal(a.body.next, 3)
+  assert.equal(a.body.source, 'adsb.fi')
+  assert.equal(at.length, 3)
+  assert.ok(at[1] - at[0] >= 1000 && at[2] - at[1] >= 1000)
 })

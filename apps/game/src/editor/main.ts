@@ -20,7 +20,7 @@ import { NavRail } from './view/navrail'
 import { buildSite, type Site } from '../world/scene'
 import { RoadWidth } from './view/roadwidth'
 import { TUNE_TABS } from '../tuning'
-import { fetchJSON, type IndexEntry, type Manifest } from '../world/site'
+import { VIEW_FAR, fetchJSON, type IndexEntry, type Manifest } from '../world/site'
 import { AreaMode } from './author/areas'
 import { PlaceMode } from './author/place'
 import { StructureMode } from './author/structures'
@@ -76,7 +76,7 @@ scene.background = new THREE.Color(0x8fa6c2)
 // densities (1.8e-5 in summer) fog over the impostor range is under a thousandth. It matters if
 // those densities ever rise. Colour and density are re-set per season; this only has to exist.
 scene.fog = new THREE.FogExp2(0x8fa6c2, LOOK.summer.fog)
-const camera = new THREE.PerspectiveCamera(55, 1, 1, 120_000)
+const camera = new THREE.PerspectiveCamera(55, 1, 1, VIEW_FAR)
 /*
  * THE CAMERA IS TRAILWORKS' NAVIGATION (view/nav.ts, which lists everything it does). Rich,
  * 2026-10-10: "adopt the full navigation experience from trailworks, including point-based zooms
@@ -359,7 +359,7 @@ async function loadSite(slug: string, quality: 'edit' | 'preview' = 'edit'): Pro
   roads.prefetch(manifest)
   // the road is built at the width this world gives it
   await world.shapeRoads(slug)
-  const built = await buildSite(manifest, status, false, quality === 'preview' ? renderer : undefined, scene.fog as THREE.FogExp2, season, undefined, { plantWhole: true })
+  const built = await buildSite(manifest, status, false, quality === 'preview' ? renderer : undefined, scene.fog as THREE.FogExp2, season, undefined, { plantWhole: true, photoRenderer: renderer })
   if (gen !== loadGen) {
     dropSite(built)
     return null

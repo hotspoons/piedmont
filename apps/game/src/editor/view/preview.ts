@@ -25,6 +25,7 @@ import type { StuntFixture } from '../../game/stunt/stunts'
 import * as T from '../../tuning'
 import { LOOK, SEASONS, type Season } from '../../visuals/season'
 import type { Site } from '../../world/scene'
+import { VIEW_FAR } from '../../world/site'
 import { el } from '../author/ui'
 
 const UP = new THREE.Vector3(0, 1, 0)
@@ -59,7 +60,7 @@ export class Preview {
   open = false
   mode: 'drive' | 'fly' = 'drive'
   private scene: THREE.Scene
-  private camera = new THREE.PerspectiveCamera(65, 1, 0.3, 120_000)
+  private camera = new THREE.PerspectiveCamera(65, 1, 0.3, VIEW_FAR)
   private site: Site | null = null
   private car: DrivableCar | null = null
   /**

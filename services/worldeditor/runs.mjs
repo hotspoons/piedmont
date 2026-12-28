@@ -119,13 +119,18 @@ export class Runs {
     // query alone, so an answer that came from the WRONG upstream — dc-metro-take-2's Maryland-only
     // roads, 2026-10-10 — is a hit for ever after, however the routing changes. See osm.py.
     const refreshOsm = !!opts.refreshOsm
+    // how far past the map's edge the ground goes on, km (bake/piedmont_bake/outer.py); left out: the bake's own
+    const outerKm = opts.outerKm === undefined || opts.outerKm === null || opts.outerKm === '' ? null : Number(opts.outerKm)
+    if (outerKm !== null && !(outerKm >= 0 && outerKm <= 400)) throw Object.assign(new Error('outerKm is 0 (none) to 400 kilometres'), { status: 400 })
+    // the far ground alone, for a world that is baked: elevation and pictures, no OSM
+    if (opts.only === 'outer') return this.#start({ kind: 'bake', slug, args: ['outer', slug], label: `far ground of ${slug}`, outerKm })
     if (sharded) {
-      return this.#start({ kind: 'bake', slug, args: [], label: `bake ${slug} (sharded)${refreshOsm ? ' · fresh OSM' : ''}`, sharded: true, phaseArgs: opts, refreshOsm })
+      return this.#start({ kind: 'bake', slug, args: [], label: `bake ${slug} (sharded)${refreshOsm ? ' · fresh OSM' : ''}`, sharded: true, phaseArgs: opts, refreshOsm, outerKm })
     }
     const args = ['fetch', slug]
     if (opts.skip) args.push('--skip', opts.skip)
     if (opts.halfWidth) args.push('--half-width', String(opts.halfWidth))
-    return this.#start({ kind: 'bake', slug, args, label: `bake ${slug}${refreshOsm ? ' · fresh OSM' : ''}`, refreshOsm })
+    return this.#start({ kind: 'bake', slug, args, label: `bake ${slug}${refreshOsm ? ' · fresh OSM' : ''}`, refreshOsm, outerKm })
   }
 
   /** A world large enough that one Job's bbox is the problem: > `shardAboveM` half-width.
@@ -419,7 +424,7 @@ export class Runs {
     this.finishedHooks.set(id, fn)
   }
 
-  async #start({ kind, slug, args, label, needsBucket = false, sharded = false, phaseArgs = {}, refreshOsm = false }) {
+  async #start({ kind, slug, args, label, needsBucket = false, sharded = false, phaseArgs = {}, refreshOsm = false, outerKm = null }) {
     if (needsBucket && !this.cfg.bucket) {
       throw Object.assign(new Error('no bucket configured — set PIEDMONT_EDITOR_S3_BUCKET and mount the credentials Secret'), { status: 400 })
     }
@@ -440,6 +445,7 @@ export class Runs {
       lastStamp: null,
       exit: null,
       ...(refreshOsm ? { refreshOsm: true } : {}),
+      ...(outerKm !== null ? { outerKm } : {}),
       ...(sharded ? { sharded: true, phase: 'plan', phaseArgs, jobs: [], stamps: {} } : {}),
     }
     await this.store.writeAtomic(this.store.runFile(id), Buffer.from(JSON.stringify(run, null, 1)))
@@ -520,6 +526,7 @@ export class Runs {
     // overpass-na at the same moment (2026-10-10) and one got a non-JSON 200 back — the bake died
     // on a load the plan had already done.
     if (run.refreshOsm && tag !== 'finalize' && !tag.startsWith('shard')) env.push({ name: 'PIEDMONT_OSM_REFRESH', value: '1' })
+    if (run.outerKm !== undefined) env.push({ name: 'PIEDMONT_OUTER_KM', value: String(run.outerKm) })
     // The key never goes into a Job's spec, which anybody who may list Jobs can read: a typed one is read
     // off the volume the Job mounts, the deployment's own comes from the Secret it named.
     const logos = this.cfg.logos?.()
@@ -930,6 +937,7 @@ export class Runs {
       ...(overpass ? { PIEDMONT_OVERPASS_URL: overpass } : {}),
       ...(overpass && cov ? { PIEDMONT_OVERPASS_COVERAGE: cov } : {}),
       ...(run.refreshOsm ? { PIEDMONT_OSM_REFRESH: '1' } : {}),
+      ...(run.outerKm !== undefined ? { PIEDMONT_OUTER_KM: String(run.outerKm) } : {}),
       ...(this.cfg.bucket
         ? {
             PIEDMONT_S3_BUCKET: this.cfg.bucket,
