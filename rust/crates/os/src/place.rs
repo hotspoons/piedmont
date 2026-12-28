@@ -22,7 +22,7 @@ impl Place {
         if web(map) { return Ok(Place::Web(Arc::new(Web::new(&format!("{}/", map.trim_end_matches('/'))))) ) }
         if Path::new(map).is_dir() { return Ok(Place::Folder(inner(Path::new(map)))) }
         let plain = !map.is_empty() && map.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        let Some(data) = data.filter(|d| !d.is_empty() && plain) else { return Err(format!("no map at {map}{}", if plain { ": say where maps are with --data <folder or address>" } else { "" })) };
+        let Some(data) = data.filter(|d| !d.is_empty() && plain) else { return Err(format!("no map at {map}{}", if plain { format!(".\nSay where maps are: --data <folder or address>, or {{\"data\": \"<folder or address>\"}} in {}, or put them in {}", settings().display(), settings().with_file_name("sites").display()) } else { String::new() })) };
         if web(data) { return Ok(Place::Web(Arc::new(Web::new(&format!("{}/sites/{map}/web/", data.trim_end_matches('/')))))) }
         [Path::new(data).join("sites").join(map), Path::new(data).join(map)].iter().find(|d| d.is_dir()).map(|d| Place::Folder(inner(d))).ok_or_else(|| format!("no map called {map} in {data}"))
     }
@@ -62,6 +62,7 @@ impl std::fmt::Display for Place { fn fmt(&self, f: &mut std::fmt::Formatter) ->
 impl Web {
     fn new(base: &str) -> Self {
         // (it is said once for the whole program, and whoever said it before is right)
+        #[allow(deprecated)] // (it says ring has no post-quantum keys yet; what is fetched here is public)
         let _ = rustls::crypto::ring::default_provider().install_default();
         let agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10))).timeout_global(Some(Duration::from_secs(120))).user_agent("piedmont").build().into();
         Web { agent, base: base.into(), kept: cache().join("maps").join(format!("{:016x}", hash(base.as_bytes()))) }

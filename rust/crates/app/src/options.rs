@@ -8,7 +8,8 @@ pub const HELP: &str = "\
 piedmont [map] [options]
   map                 a baked map's directory, such as data/sites/crofton-md, its web address, or its name in --data;
                       none: an empty world, or crofton-md where it is known where maps are
-  --data <where>      a folder or a web address with sites/<name> in it; also \"data\" in the settings file, or $PIEDMONT_DATA
+  --data <where>      a folder or a web address with sites/<name> in it; also $PIEDMONT_DATA, or \"data\" in the settings file,
+                      or that file's own folder. The file may have \"map\" too
   --memory <MB>       what the ground may take of the computer's memory (512) ...
   --card <MB>         ... and with all that stands on it of the graphics card's (1536); near by it is always all there
   --vehicle <id>      a vehicle of the library or walk-third, or a vehicle file (drive)
@@ -61,11 +62,11 @@ fn instant(s: &str) -> Option<f64> {
     let days = y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + d - 1 - 719_468;
     Some((days as f64 * 24.0 + t[0] + t.get(1).unwrap_or(&0.0) / 60.0 + t.get(2).unwrap_or(&0.0) / 3600.0) * 3_600_000.0)
 }
-/// beside the program in a game that was packed, and in the source tree while working on it
+/// beside the program in a game that was packed ($PIEDMONT_PACKED as it was built), and in the source tree while working on it
 fn dist() -> PathBuf {
     let exe = std::env::current_exe().ok();
     let beside = ["dist", "../Resources/dist"].iter().filter_map(|d| Some(exe.as_ref()?.parent()?.join(d))).find(|d| d.exists());
-    beside.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist").into())
+    beside.unwrap_or_else(|| if option_env!("PIEDMONT_PACKED").is_some() { "dist" } else { concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist") }.into())
 }
 /// is this the program in a Mac's Piedmont.app?
 pub fn bundled() -> bool { std::env::current_exe().is_ok_and(|p| p.parent().is_some_and(|d| d.ends_with("Contents/MacOS"))) }
@@ -111,7 +112,7 @@ impl Options {
         }
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let set = |k: &str| kept[k].as_str().filter(|s| !s.is_empty()).map(String::from);
-        o.data = o.data.or_else(|| std::env::var("PIEDMONT_DATA").ok().filter(|d| !d.is_empty())).or_else(|| set("data")).or_else(|| option_env!("PIEDMONT_DATA_URL").filter(|d| !d.is_empty()).map(String::from));
+        o.data = o.data.or_else(|| std::env::var("PIEDMONT_DATA").ok().filter(|d| !d.is_empty())).or_else(|| set("data")).or_else(|| place::settings().parent().filter(|d| d.join("sites").is_dir()).map(|d| d.to_string_lossy().into())).or_else(|| option_env!("PIEDMONT_DATA_URL").filter(|d| !d.is_empty()).map(String::from));
         if o.map.is_none() && !o.empty { o.map = if o.data.is_some() || bundled() { set("map").or(Some("crofton-md".into())) } else { None } }
         let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
         o.start.seed = seed.unwrap_or_else(|| if o.headless || o.shot.is_some() { 1 } else { now() });

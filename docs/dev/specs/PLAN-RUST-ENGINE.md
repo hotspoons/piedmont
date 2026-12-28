@@ -163,6 +163,8 @@ headless Chromium. It was 327 KB of wasm, 87 KB compressed. The engine passes `c
 **The first looks, the same day.** Sky and sunlight with the film curve, ground, streets, the sun's shadows and buildings, from the web game's own GLSL and measured against its pictures. The shaders are WGSL files with `#include` and `#if` (`crates/render/src/shaders`),
 put together by a small preprocessor (`wgsl.rs`), and `cargo test` has naga check every variant that is drawn with.
 
+**A Mac app, the same day**, built, bundled and signed on Linux ([how](../../../rust/README.md#a-mac-app-made-on-linux)). It has not been started on a Mac yet. The native game reads maps from an address too, with a copy on the disk (`crates/os/src/place.rs`), so it needs no more of a host than the page does.
+
 This changes [the portable engine](PLAN-PORTABLE-ENGINE.md) in one point. There the guest is the simulation as wasm in every host.
 Here the core is a crate: wasm in a page, plain machine code natively. A wasm core inside a native host would lose threads and some speed and
 gain nothing, as the core is our own code. Wasm is for other people's.

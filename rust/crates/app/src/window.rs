@@ -4,7 +4,7 @@ use piedmont_engine::{clock::Times, Game};
 use piedmont_render::{Gpu, Scene};
 use piedmont_view::{light::Sun, Dress, News};
 use std::{sync::Arc, time::Instant};
-use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Window, WindowId}};
+use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Window, WindowId}};
 
 struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, card: Times, sun: Sun }
 struct Play { game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
@@ -23,7 +23,7 @@ pub fn run(game: Game, o: Options) -> Result<(), String> {
 }
 impl Screen {
     fn open(l: &ActiveEventLoop, p: &Play) -> Result<Screen, String> {
-        let window = Arc::new(l.create_window(Window::default_attributes().with_title("Piedmont").with_inner_size(PhysicalSize::new(p.o.size[0], p.o.size[1]))).map_err(|e| e.to_string())?);
+        let window = Arc::new(l.create_window(Window::default_attributes().with_title("Piedmont").with_inner_size(LogicalSize::new(p.o.size[0], p.o.size[1]))).map_err(|e| e.to_string())?);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: backends(p.o.backend.as_deref())?, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let gpu = open(instance, Some(&surface))?;

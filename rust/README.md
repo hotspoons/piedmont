@@ -123,6 +123,23 @@ A TypeScript game runs in the page's own engine, unchanged; `build-web.sh` takes
 | Player | no saves, menu, settings, force feedback, VR, free camera; nobody is put out of a car that is taken |
 | Modules | four subsystems of nine can be hooked. Only Rust compiled in can come between what is not a car (`rider.step`). The page has the traffic's hooks only |
 
+## A Mac app, made on Linux
+
+```sh
+rustup target add aarch64-apple-darwin
+sh tools/macos/tools.sh <dir>        # zig, rcodesign and the disk image's tools, of fixed versions; it prints what to export
+python3 tools/macos/app.py           # dist/macos: Piedmont.app, a .zip and a .dmg, signed without a certificate
+python3 tools/macos/app.py --sign    # with one, and notarized: APPLE_DEVELOPER_ID_P12, APPLE_DEVELOPER_ID_PASSWORD, APPLE_NOTARY_API_KEY
+```
+
+No Mac and nothing of Apple's SDK is needed. zig compiles what is C, Rust's own linker links, and `tools/macos/stubs.txt` names the functions taken from each framework. The script checks what can be checked here: processor, macOS version, that every library wanted is macOS's own,
+that no directory of the builder's is named in the program, the signature's flags, and that each file comes out of the disk image as it went in.
+
+**The app holds no maps.** It looks for them, in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else crofton-md.
+From a terminal: `open Piedmont.app --args --data <folder or address>`. What it fetches is kept in `~/Library/Caches/Piedmont`. If it cannot start, a box says why.
+
+Signed without a certificate, a downloaded app is refused at first: `xattr -dr com.apple.quarantine Piedmont.app` lets it through. The two exceptions it asks of the hardened runtime are for V8 and wasmtime, which write machine code as they run.
+
 ## Platforms
 
 Looked at on one machine: Linux on Arm, with no graphics card, no pad and no other system.
@@ -132,7 +149,7 @@ Looked at on one machine: Linux on Arm, with no graphics card, no pad and no oth
 | Linux, Arm 64 | yes | yes | **Yes**, to a file and in an X11 window, both with software Vulkan. Wayland: no |
 | Windows, x86-64 | yes with V8; QuickJS not, as its C needs a compiler for Windows | not tried | no |
 | Linux, x86-64 | yes, with its C parts left out | not tried | no |
-| macOS, Arm | yes, with its C parts left out | not tried | no |
+| macOS, Arm | yes | **yes**, on Linux: an app, a zip and a disk image | no: there was no Mac |
 | Android, iOS, consoles, macOS on Intel | not tried | no | no |
 
 "Rust checks" is `cargo check`: the types fit. It does not link, and it says nothing of whether a window opens. **No real graphics card has drawn this yet**, so nobody knows its frame rate.
