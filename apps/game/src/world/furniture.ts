@@ -836,8 +836,8 @@ export function buildBarriers(
       const l = Math.hypot(dx, dz) || 1
       const px = -dz / l
       const pz = dx / l
-      // a wall goes down to the ground, and a little into it
-      const here = prof.map((q) => [pts[i].x + px * q.out, bodily && q.y === 0 ? Math.min(pts[i].y, foot[i]) - 0.15 : pts[i].y + q.y, pts[i].z + pz * q.out, px, pz, c.r, c.g, c.b])
+      // a wall goes down into the ground: the land is drawn in triangles, and dips between two of its points
+      const here = prof.map((q) => [pts[i].x + px * q.out, bodily && q.y === 0 ? Math.min(pts[i].y, foot[i]) - 0.7 : pts[i].y + q.y, pts[i].z + pz * q.out, px, pz, c.r, c.g, c.b])
       if (i > 0 && !gap[i] && !gap[i - 1]) {
         b.chunks.strip(ring, here)
         st.metres += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)

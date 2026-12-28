@@ -2197,7 +2197,8 @@ if (uLodOn > 0.5) {
     let best: GradeUnit | null = null, bd = Infinity
     for (const u of gradeUnits) {
       if (u.done) continue
-      const d = unitDist(u), rank = rankOf(u.key, d)
+      // the primary's road is there already: its bridges before anything as near
+      const d = unitDist(u), rank = rankOf(u.key, d) - (u.key.startsWith('far-bridge:spine') ? T.STREAM_BUILD_M : 0)
       if (d > (u.from ?? T.STREAM_BUILD_M)) waiting.delete(u)
       else if (rank < bd && onItsGround(u)) { bd = rank; best = u }
     }
