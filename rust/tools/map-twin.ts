@@ -62,6 +62,17 @@ function ride(site: Site, id: string, way: number, x: number, z: number, yaw: nu
   }
   return out
 }
+/**
+ * The jet ski's journey, and every height and water it asked for: too much for the repository. On a ground that is some
+ * centimetres another it runs up a bank elsewhere and ends far off, so only on this one can the two be held to each other.
+ */
+export async function ski(site: Site, x: number, z: number, yaw: number): Promise<string> {
+  await loadRapier()
+  const g = new Map<string, number | null>(), w = new Map<string, ReturnType<Site['waterAt']>>()
+  const spy = new Proxy(site, { get: (s, k) => k === 'physGroundAt' ? (a: number, b: number) => { const h = s.physGroundAt(a, b); g.set(`${a} ${b}`, h); return h } : k === 'waterAt' ? (a: number, b: number) => { const h = s.waterAt(a, b); w.set(`${a} ${b}`, h); return h } : s[k as keyof Site] })
+  const out = ride(spy, 'jetski', 1, x, z, yaw)
+  return [`from ${x} ${z} ${yaw}`, ...out.map((r) => `s ${r.join(' ')}`), ...[...g].map(([k, v]) => `g ${k} ${v ?? '-'}`), ...[...w].map(([k, v]) => `w ${k} ${v ? v.y : '-'} ${v ? v.depth : '-'}`)].join('\n')
+}
 /** places, one a line, and then whole journeys of 24 s, a line each half second */
 export async function measure(site: Site, cx: number, cz: number, R: number, fine: Fine): Promise<string[]> {
   await loadRapier()

@@ -9,7 +9,7 @@
 //!   cargo test -p piedmont-engine --test map -- --ignored --nocapture
 use piedmont_core::jsmath::{atan2, sin};
 use piedmont_engine::{car::{Car, Controls}, modes::{around::{Land, PhysicsAround}, step, Intent, State}, physics::{Physics, Terrain}, rides::Ground, modes::Water, site::Site, vehicles::Library};
-use std::path::Path;
+use std::{cell::Cell, collections::HashMap, path::Path};
 
 fn sign(v: f64) -> f64 { if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 } }
 /// `wheel` in tools/map-twin.ts
@@ -57,26 +57,17 @@ fn drive(s: &mut Site, id: &str, way: f64, road: bool, [x, z, yaw]: [f64; 3]) ->
     }
     out
 }
-/// the same, so much higher
-struct Raised<'a>(Paved<'a>, f64);
-impl Land for Raised<'_> {
-    fn height(&self, x: f64, z: f64) -> Option<f64> { self.0.height(x, z).map(|h| h + self.1) }
-    fn edge(&self, _: f64, _: f64) -> f64 { -3.0 }
-    fn water(&self, x: f64, z: f64) -> Option<Water> { self.0.water(x, z) }
-}
-fn ride(s: &mut Site, id: &str, way: f64, at: [f64; 3]) -> Vec<[f64; 3]> { ride_on(s, id, way, at, 0.0) }
-fn ride_on(s: &mut Site, id: &str, way: f64, [x, z, yaw]: [f64; 3], by: f64) -> Vec<[f64; 3]> {
+fn ride(s: &mut Site, id: &str, way: f64, at: [f64; 3]) -> Vec<[f64; 3]> { s.settle(at[0], at[1]); ride_on(&Paved(Ground(Some(s), f64::MAX)), id, way, at) }
+fn ride_on(land: &dyn Land, id: &str, way: f64, [x, z, yaw]: [f64; 3]) -> Vec<[f64; 3]> {
     let (mut p, mut t, mut out) = (Physics::default(), Terrain::default(), vec![]);
-    s.settle(x, z);
-    t.update(&mut p, x, z, 1000, &|x, z| s.ground(x, z).map(|h| h + by), &[]);
-    let land = Raised(Paved(Ground(Some(s), f64::MAX)), by);
+    t.update(&mut p, x, z, 1000, &|x, z| land.height(x, z), &[]);
     let row = Library::default().row(id).unwrap();
-    let mut a = State::new([x, land.water(x, z).map_or_else(|| s.ground(x, z).unwrap(), |w| w.y), z], yaw);
+    let mut a = State::new([x, land.water(x, z).map_or_else(|| land.height(x, z).unwrap(), |w| w.y), z], yaw);
     a.grounded = true;
     for i in 0..24 * 60 {
-        if i % 30 == 0 { t.update(&mut p, a.at[0], a.at[2], 1000, &|x, z| s.ground(x, z).map(|h| h + by), &[]); }
+        if i % 30 == 0 { t.update(&mut p, a.at[0], a.at[2], 1000, &|x, z| land.height(x, z), &[]); }
         p.step();
-        step(&row, &mut a, &rein(f64::from(i) / 60.0, way), 1.0 / 60.0, &PhysicsAround { physics: &p, land: &land, skip: [None; 2] }, false);
+        step(&row, &mut a, &rein(f64::from(i) / 60.0, way), 1.0 / 60.0, &PhysicsAround { physics: &p, land, skip: [None; 2] }, false);
         if i % 30 == 29 { out.push(a.at) }
     }
     out
@@ -123,14 +114,6 @@ fn a_real_map_is_the_same_world_in_both() {
         let off = |k: usize| got.iter().zip(want).take(k).map(|(g, w)| (0..3).map(|i| (g[i] - w[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max);
         let far: f64 = want.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][2] - w[0][2])).sum();
         if f[0] == "road" { assert!(off(48) < 0.1 && far > 200.0, "{} is {} m off", f[1], off(48)) }
-        if f[1] == "jetski" {
-            // It runs up the bank and slides along it, and which way it comes off hangs on a hair: a ground some
-            // centimetres higher or lower, which is what the two games differ by, sends it a hundred metres elsewhere.
-            // So the web game's way has to be one of those.
-            let all = [-0.05, -0.02, 0.0, 0.02, 0.05].map(|by| ride_on(&mut s, f[1], way, from, by).iter().zip(want).map(|(g, w)| (g[0] - w[0]).hypot(g[2] - w[2])).fold(0.0, f64::max));
-            println!("  with its ground 5 and 2 cm lower, as it is, and 2 and 5 cm higher it is off by {all:.1?} m");
-            assert!(all.iter().any(|v| *v < 10.0));
-        }
         println!("{} {}: {far:.0} m in 24 s; off by {:.3} m within 5 s, {:.3} within 12 s, {:.3} within 24 s", f[0], f[1], off(10), off(24), off(48));
     }
 }
@@ -183,4 +166,38 @@ fn a_car_goes_through_a_tunnel() {
     }
     println!("under the hill for {:.1} s, {most:.1} m at most", f64::from(inside) / 60.0);
     assert!(inside > 60 * 8 && stopped < 30, "{inside} {stopped}");
+}
+
+/// What the web game's jet ski was told of the ground and the water, place by place.
+struct Told { ground: HashMap<(i64, i64), Option<f64>>, water: HashMap<(i64, i64), Option<Water>>, lost: Cell<usize> }
+/// (a place is the same if it is within a micrometre)
+fn spot(x: f64, z: f64) -> (i64, i64) { ((x * 1e6).round() as i64, (z * 1e6).round() as i64) }
+impl Told { fn say<T: Copy>(&self, v: Option<&Option<T>>) -> Option<T> { if v.is_none() { self.lost.set(self.lost.get() + 1) } *v? } }
+impl Land for Told {
+    fn height(&self, x: f64, z: f64) -> Option<f64> { self.say(self.ground.get(&spot(x, z))) }
+    fn edge(&self, _: f64, _: f64) -> f64 { -3.0 }
+    fn water(&self, x: f64, z: f64) -> Option<Water> { self.say(self.water.get(&spot(x, z))) }
+}
+/// On our own ground, which is some centimetres another, the jet ski runs up a bank elsewhere and ends a hundred metres
+/// off. On the web game's it goes the web game's way, and asks for no place that one did not.
+#[test]
+#[ignore = "reads target/ski.txt, which tools/map-fixtures.mjs writes"]
+fn on_the_same_ground_the_jet_ski_goes_the_same_way() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/ski.txt")).unwrap();
+    let (mut t, mut want, mut from) = (Told { ground: HashMap::new(), water: HashMap::new(), lost: Cell::new(0) }, vec![], [0.0; 3]);
+    for l in text.lines() {
+        let f: Vec<&str> = l.split(' ').collect();
+        let n = |i: usize| f[i].parse::<f64>().ok();
+        let three = || [1, 2, 3].map(|i| n(i).unwrap());
+        match f[0] {
+            "from" => from = three(),
+            "s" => want.push(three()),
+            "g" => { t.ground.insert(spot(n(1).unwrap(), n(2).unwrap()), n(3)); }
+            _ => { t.water.insert(spot(n(1).unwrap(), n(2).unwrap()), n(3).map(|y| Water { y, depth: n(4).unwrap(), under: false })); }
+        }
+    }
+    let got = ride_on(&t, "jetski", 1.0, from);
+    let off = got.iter().zip(&want).map(|(g, w)| (0..3).map(|i| (g[i] - w[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max);
+    println!("off by {off:e} m in 24 s; {} places the web game did not ask for", t.lost.get());
+    assert!(got.len() == want.len() && off < 1e-6 && t.lost.get() == 0);
 }

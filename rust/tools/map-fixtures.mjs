@@ -45,4 +45,9 @@ const out = await page.evaluate(async ([[cx, , cz], R]) => {
 mkdirSync(new URL('../crates/engine/tests/fixtures/', import.meta.url), { recursive: true })
 writeFileSync(new URL('../crates/engine/tests/fixtures/map.txt', import.meta.url), `map ${map} ${centre[0]} ${centre[2]}\n${out.join('\n')}\n`)
 log(`${out.length} lines`)
+const from = out.find((l) => l.startsWith('ride jetski '))?.split(' ').slice(3).map(Number)
+if (from) {
+  mkdirSync(new URL('../target/', import.meta.url), { recursive: true })
+  writeFileSync(new URL('../target/ski.txt', import.meta.url), await page.evaluate(async (a) => (await import(/* @vite-ignore */ '/@fs/workspace/wt/rust/rust/tools/map-twin.ts')).ski(window.piedmont.site, ...a), from))
+}
 await browser.close()
