@@ -3337,7 +3337,8 @@ if (uLodOn > 0.5) {
     /** build what stands under s0 … s1 of a road, when the roads it crosses are here */
     const raiseBridges = async (who: number, s0: number, s1: number, budget: Budget) => {
       await settleBridges(who, s0, s1, budget)
-      madeBridges.buildRoad(who, s0, s1)
+      whole++ // no road comes or bends while it is worked out
+      try { (await paced(madeBridges.buildRoadSteps(who, s0, s1), () => budget.tick()))() } finally { whole-- }
     }
     const branchUnits: GradeUnit[] = []
     /**
@@ -3656,12 +3657,12 @@ if (uLodOn > 0.5) {
       // THE ROAD COMES WITH ITS BRIDGE: what is under it and beside it first, then all of it in one frame
       const things: THREE.Object3D[] = [], old = chunkThings.get(key), who = branchWho0 + i, s0 = st[0].s, s1 = st[st.length - 1].s
       await settleBridges(who, s0, s1, budget)
+      const bridgesUp = await paced(madeBridges.buildRoadSteps(who, s0, s1, bent && [Math.max(s0, bent[0]), Math.min(s1, bent[1])]), () => budget.tick())
       for (const o of [branchRoad[i].base[k], branchRoad[i].holed[k]]) if (o) forget(o)
       branchRoad[i].holed[k] = null
       for (const o of old ?? []) { road.remove(o); disposeDeep(o) }
       chunkThings.set(key, things)
-      if (bent) madeBridges.forgetRoad(who, Math.max(s0, bent[0]), Math.min(s1, bent[1]))
-      madeBridges.buildRoad(who, s0, s1)
+      bridgesUp()
       road.add(rm)
       roadParts.push(rm)
       branchRoad[i].base[k] = rm
@@ -5333,7 +5334,8 @@ if (uLodOn > 0.5) {
     // one index for the whole site, not one per cell: the cells slice the BUILDINGS, and a house
     // in the last cell still needs to know about the road in the first
     const build = async (all: NonNullable<Manifest['buildings']>, cx: number, cy: number, budget: Budget) => {
-      const list = bridges?.known ? all.filter((b) => !b.ring?.length || fitsUnder(b)) : all
+      let list = all
+      if (bridges?.known) { list = []; for (const b of all) { await budget.tick(); if (!b.ring?.length || fitsUnder(b)) list.push(b) } }
       // the footprints first: a tree planted here before the tile arrived is standing in a lobby
       const box = footprints.add(list)
       if (box) cullTrees(box)

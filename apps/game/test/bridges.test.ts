@@ -175,12 +175,16 @@ describe('two decks side by side', () => {
     expect([seam(1.4, 10, 11, false, true).open, seam(1.4, 11, 10, false, false).open]).toEqual([true, false])
   })
   // two roads along x with a metre between their pavings, 8 m up, over one that crosses under them
-  const twin = (gap: number, oneway: boolean) => {
+  const two = (gap: number, oneway: boolean) => {
     const z = [0, 10 + gap]
     const road = (who: number) => ({ id: `r${who}`, len: 60, step: 6, highway: 'motorway', oneway, at: (s: number) => ({ pos: { x: s, y: 8, z: z[who] }, dir: { x: 1, y: 0, z: 0 } }), half: () => 5, off: () => 0, up: () => true, known: [[5, 55]] as [number, number][] })
     const b = createBridges({ road: (w) => (w < 2 ? road(w) : null), earth: () => 0, lies: () => null, outranks: (p, q) => p < q, bank: () => null, areas: () => [], items: () => [],
       levels: (x, y, r, below = Infinity) => z.map((c, who) => ({ who, y: 8, d: Math.max(0, Math.abs(y - c) - 5), half: 5, dx: 1, dz: 0 })).filter((q) => q.d <= r && q.y < below) }, null)
     b.follow(30, 0)
+    return b
+  }
+  const twin = (gap: number, oneway: boolean) => {
+    const b = two(gap, oneway)
     b.buildRoad(0)
     b.buildRoad(1)
     // the walls a car can hit, by how far across they stand: what stands higher than half a metre over the road
@@ -193,6 +197,27 @@ describe('two decks side by side', () => {
     expect(twin(1, true).length).toBeGreaterThan(1)
     expect(twin(1, false).some((v) => v >= 5 && v <= 6)).toBe(true)
     expect(twin(6, true).some((v) => v >= 5 && v <= 11)).toBe(true)
+  })
+  it('are built in steps, and stand there all at once', () => {
+    const all = two(1, true), b = two(1, true)
+    all.buildRoad(0)
+    const steps = b.buildRoadSteps(0, 0, 60)
+    let n = 0, r = steps.next()
+    for (; !r.done; r = steps.next()) { n++; expect(b.list().length).toBe(0) }
+    expect(n).toBeGreaterThan(3)
+    r.value()
+    expect(b.list()).toEqual(all.list())
+  })
+  it('keep the old one until the new one is ready, where the road has moved', () => {
+    const b = two(1, true)
+    b.buildRoad(0)
+    const old = b.solidsNear(30, 0, 80)[0].key
+    const steps = b.buildRoadSteps(0, 0, 60, [20, 30])
+    let r = steps.next()
+    for (; !r.done; r = steps.next()) expect(b.solidsNear(30, 0, 80)[0].key).toBe(old)
+    r.value()
+    expect(b.solidsNear(30, 0, 80).map((q) => q.key)).not.toContain(old)
+    expect(b.list().length).toBe(1)
   })
 })
 
