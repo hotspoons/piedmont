@@ -126,6 +126,18 @@ fn kerbside(plan: &Plan, p: [f64; 2], right: [f64; 2], clear: f64) -> Option<([f
     }
     None
 }
+/// A signal's pole: the map has all of a junction's in its middle. It goes to the right hand corner past the junction,
+/// where whoever waits for it sees it ahead; `way`: the way they go.
+fn over_there(plan: &Plan, p: [f64; 2], way: [f64; 2], right: [f64; 2]) -> Option<([f64; 2], bool)> {
+    let mut best: Option<(f64, [f64; 2])> = None;
+    for i in 0..16 { for k in 4..44 {
+        let (on, by) = (f64::from(i) * 2.0, f64::from(k) * 0.5);
+        if best.is_some_and(|b| b.0 <= on * 0.6 + by) { break }
+        let q = [p[0] + way[0] * on + right[0] * by, p[1] + way[1] * on + right[1] * by];
+        if plan.edge(q[0], q[1]).is_none_or(|e| e >= 0.7) && !plan.inside(q[0], q[1], 0.3) { best = Some((on * 0.6 + by, q)); break }
+    } }
+    best.map(|b| (b.1, true))
+}
 /// What the map says stands on this tile, as shapes in their places. `solid` gets what is too heavy to be driven through.
 pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
     let mut heads = vec![];
@@ -142,7 +154,7 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
             // (whoever reads it comes from where it looks, and has their right on its left)
             let (sin, cos) = b.to_radians().sin_cos();
             let right = [-cos, -sin];
-            let Some((p, own)) = kerbside(plan, s.at, right, if s.what == What::Signal { 0.7 } else { 0.6 }) else { continue };
+            let Some((p, own)) = (if s.what == What::Signal { over_there(plan, s.at, [-sin, cos], right) } else { None }).or_else(|| kerbside(plan, s.at, right, 0.6)) else { continue };
             let Some(y) = ground(p) else { continue };
             if sign > 0 {
                 if had.iter().any(|q| (q[0] - p[0]).abs() + (q[1] - p[1]).abs() < 0.8) { continue }

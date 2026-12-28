@@ -29,6 +29,8 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
 
   // near by the shadows of whatever stood there are taken out of the photograph
   var c = mix(shot, low * (0.82 + 0.36 * wide.g), (1.0 - smoothstep(70.0, 240.0, far)) * s.known) * frame.tint.rgb;
+  // (a photograph's whitest is a gravel yard or a concrete pad, not snow: neither sends back more than some four tenths)
+  let most = max(c.r, max(c.g, c.b)); c *= select(1.0, (0.3 + (most - 0.3) * 0.25) / most, most > 0.3);
   // (far off no tree stands on it, and a wood is what its photograph says)
   // where it is green it keeps its light and dark and takes the colour of the grass that stands on it
   let lum = dot(c, vec3f(0.3, 0.55, 0.15));
