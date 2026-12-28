@@ -264,16 +264,18 @@ export function dressWheels(model: RigModel, fit: Fit, wheels: (Cylinder & Pick<
   const all = model.nodes.map(() => new Map<string, number>())
   for (const [i, p] of pieces.entries()) for (let n = p.node; n >= 0; n = model.nodes[n].parent) { const k = wheel[i] < 0 ? 'body' : `${wheel[i]}|${turns[i]}`; all[n].set(k, (all[n].get(k) ?? 0) + 1) }
   const only = (n: number) => (all[n].size === 1 ? [...all[n].keys()][0] : null)
-  const out: FoundWheel[] = wheels.map((w) => ({ ...w, nodes: [], still: [] }))
+  const out: FoundWheel[] = wheels.map((w) => ({ ...w, nodes: [], still: [] })), unnamed = new Set<number>()
   for (const [n, node] of model.nodes.entries()) {
     const k = only(n)
     if (!k || k === 'body' || (node.parent >= 0 && only(node.parent) === k)) continue
     const [w, t] = k.split('|')
+    // one that cannot be named is found again by its place
+    if (!node.ref) { if (all[n].size) unnamed.add(+w); continue }
     ;(t === '1' ? out[+w].nodes : out[+w].still).push(node.ref)
   }
   const mixed = new Set<number>()
   for (const [i, p] of pieces.entries()) if (wheel[i] >= 0) { let whole = false; for (let n = p.node; n >= 0 && !whole; n = model.nodes[n].parent) whole = only(n) === `${wheel[i]}|${turns[i]}`; if (!whole) mixed.add(wheel[i]) }
-  for (const [i, w] of out.entries()) if (mixed.has(i)) w.cut = 'parts'; else if (!w.nodes.length) w.cut = otherwise === 'faces' || !wheel.includes(i) ? 'faces' : 'parts'
+  for (const [i, w] of out.entries()) if (mixed.has(i) || unnamed.has(i)) w.cut = 'parts'; else if (!w.nodes.length) w.cut = otherwise === 'faces' || !wheel.includes(i) ? 'faces' : 'parts'
 
   /* ---- the room over each, the gap under the body, and where somebody would sit ---- */
   const x0 = Math.min(...wheels.map((w) => w.at[0])), x1 = Math.max(...wheels.map((w) => w.at[0])), long = x1 - x0 || wheels[0].radius * 4, wide = Math.max(...wheels.map((w) => Math.abs(w.at[2])))

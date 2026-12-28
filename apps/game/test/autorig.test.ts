@@ -5,6 +5,7 @@ import { type Found, findWheels, dressWheels } from '../src/game/vehicles/rig/fi
 import { readGlb } from '../src/game/vehicles/rig/glbtree'
 import { fitMatrix } from '../src/game/vehicles/rig/model'
 import { cutWheels } from '../src/game/vehicles/rig/split'
+import { arranged, opposite, resized, turned, wheelAt, withWheels } from '../src/game/vehicles/rig/change'
 import { endOf, saysName } from '../src/game/vehicles/rig/words'
 import * as M from './rigmodels'
 
@@ -127,6 +128,28 @@ describe('a wheel somebody put there', () => {
     const again = dressWheels(model, f.fit, f.wheels.map((x, i) => ({ at: x.at, radius: x.radius, width: x.width, axle: x.axle, side: x.side, sure: 1, why: i ? x.why : 'you put it there' })))
     expect(again.wheels[0].nodes).toEqual(w.nodes)
   })
+})
+
+describe('what a person changes', () => {
+  const model = read(M.namedCar('none')), f = findWheels(model)
+  it('takes a wheel away, finds it again where one points, and its twin', () => {
+    const gone = withWheels(model, f, f.wheels.slice(0, 2))
+    expect(gone.layout).toBeNull()
+    const c = wheelAt(model, gone, [gone.wheels[0].at[0] - 2.7, 0.5, -0.89])
+    expect(c.radius).toBeCloseTo(0.33, 2)
+    const back = withWheels(model, gone, [...gone.wheels, c, opposite(c)])
+    fourOf(back)
+    expect(back.wheels.flatMap((w) => w.nodes).sort()).toEqual(['#2', '#3', '#4', '#5'])
+    expect(back.fit.middle).toEqual(f.fit.middle.map((v) => expect.closeTo(v, 3)))
+  })
+  it('swaps the ends, twice is as before, and its nodes stay where they are', () => {
+    const t = turned(f), w = dressWheels(model, t.fit, t.wheels).wheels
+    expect(w.map((x) => x.nodes)).toEqual(t.wheels.map((x) => x.nodes))
+    expect(t.wheels[0].nodes).not.toEqual(f.wheels[0].nodes)
+    fourOf(turned(t))
+  })
+  it('makes it longer, wheels and all', () => { const b = resized(f, f.size.length * 2); expect(b.wheels[0].radius).toBeCloseTo(0.66, 2); expect(dressWheels(model, b.fit, b.wheels).wheels[0].nodes).toEqual(f.wheels[0].nodes) })
+  it('counts axles from the front', () => { expect(arranged(f.wheels.map(({ at, radius, width }) => ({ at, radius, width }))).map((w) => w.axle)).toEqual([0, 0, 1, 1]) })
 })
 
 describe('names', () => {

@@ -114,5 +114,5 @@ function read(bytes: Uint8Array, unpack?: Unpack): GlbTree {
     }
   }
   if (packed && !nodes.some((n) => n.prims.length)) return none('The triangles of this model are packed (Draco), and cannot be unpacked here.', true)
-  return { model: { nodes } }
+  return { model: { nodes }, ...(packed ? { packed } : {}) }
 }
