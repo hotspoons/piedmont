@@ -1092,7 +1092,7 @@ export interface SidewalkResult {
 
 export async function buildSidewalks(
   manifest: Manifest,
-  groundAt: (x: number, z: number) => number | null,
+  groundAt: (x: number, z: number, dx?: number, dz?: number) => number | null,
   edgeDistance: (x: number, z: number) => number,
   /**
    * The same field asking about CARRIAGEWAYS ONLY (a walk should cross a driveway), and reporting

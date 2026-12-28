@@ -150,6 +150,10 @@ that would stand in a road below is moved outward, up to 20 m.
 **The asphalt.** A deck is cut where its asphalt is (every 6 m, or 2 m on a short road), so the two never cross. A cut
 that a straight line says as well is dropped.
 
+**What is under a deck stays there.** Buildings, car parks and paths ask `beneath` in `scene.ts` for the ground. It
+answers with the level below a deck. A building there is made no higher than the bridge, or is left out if there is no
+room. A path is on a bridge only where it runs along it.
+
 **Solid.** `solidsNear` goes to the physics with the decks (`site.decksNear`): parapets, piers, walks and abutments.
 A parapet's solid stands upright on the road's side. One that leans is a ramp: cars went over it at 40 m/s.
 `bridges-drive.test.ts` drives a car into every kind of rail, and down an open lane.

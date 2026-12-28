@@ -2070,6 +2070,20 @@ if (uLodOn > 0.5) {
   let applySurfaces: (doc: SurfacesDoc) => void = () => {}
   const setSeason = (season: Season) => setDay(SEASON_DAY[season])
   let groundAtWorld: (x: number, z: number) => number | null = (x, z) => heightAt(x, -z)
+  /** The ground for what never stands on a bridge: under a deck, the road or the earth below it. A map whose bridges
+   * are not known has its walks over them on the deck's own word, so there it stays. */
+  const beneath = (x: number, z: number): number | null => {
+    const g = groundAtWorld(x, z), e = g === null || !bridges?.known ? null : heightAt(x, -z)
+    return g !== null && e !== null && isDeck(g, e, T.OVERPASS_CLEAR_M) ? physGroundAtOut(x, z) ?? g : g
+  }
+  /** a building under a bridge is no higher than the bridge; false where there is no room for one */
+  const fitsUnder = (b: { ring: readonly (readonly number[])[]; height_m?: number | null }): boolean => {
+    let room = Infinity, under = 0
+    for (const [x, y] of b.ring) { const g = groundAtWorld(x, -y), low = beneath(x, -y); if (g !== null && low !== null && g - low > 0.5) { under++; room = Math.min(room, g - low - 2.6) } }
+    if (under < b.ring.length / 2) return true
+    if (b.height_m) b.height_m = Math.min(b.height_m, room)
+    return room > 2.2
+  }
   // --- LAZY GRADING: the strips, the terrain sink and the buildings are built around the eye ---
   // A unit is a chunk of the primary strip, one branch strip, or one 500 m cell of buildings.
   // `gradeNear` starts the nearest unfinished unit inside STREAM_BUILD_M. The unit's own fill
@@ -5033,7 +5047,8 @@ if (uLodOn > 0.5) {
   {
     // one index for the whole site, not one per cell: the cells slice the BUILDINGS, and a house
     // in the last cell still needs to know about the road in the first
-    const build = async (list: NonNullable<Manifest['buildings']>, cx: number, cy: number, budget: Budget) => {
+    const build = async (all: NonNullable<Manifest['buildings']>, cx: number, cy: number, budget: Budget) => {
+      const list = bridges?.known ? all.filter((b) => !b.ring?.length || fitsUnder(b)) : all
       // the footprints first: a tree planted here before the tile arrived is standing in a lobby
       const box = footprints.add(list)
       if (box) cullTrees(box)
@@ -5041,7 +5056,7 @@ if (uLodOn > 0.5) {
       if (box) { for (const bd of list) if (bd.ring?.length > 2) strays.add(bd.ring, 'wall', true); strayAgain([box[0] - 1, -box[3] - 1, box[2] + 1, -box[1] + 1]) }
       // a garage door is hung where the driveway comes to the house, so the driveways are settled first
       if (box && T.DRIVEWAYS >= 0.5) await settleWorld((box[0] + box[2]) / 2, -(box[1] + box[3]) / 2, Math.hypot(box[2] - box[0], box[3] - box[1]) / 2, budget)
-      const b = await buildBuildings({ ...manifest, buildings: list }, groundAtWorld, T.STREAM_BUDGET_MS, { roads, pool: poolOf(surfacesDoc), facades, budget, logos })
+      const b = await buildBuildings({ ...manifest, buildings: list }, beneath, T.STREAM_BUDGET_MS, { roads, pool: poolOf(surfacesDoc), facades, budget, logos })
       b.group.userData.enuX = cx
       b.group.userData.enuY = cy
       buildingsGroup.add(b.group)
@@ -5276,7 +5291,7 @@ if (uLodOn > 0.5) {
     mapTrees?.(m.street ?? [])
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, kerbDistance, yieldFn))
-    const parkingG = await wrap('street: parking', () => paced(buildParkingSteps(m, groundAtWorld, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad), climbs), yieldFn))
+    const parkingG = await wrap('street: parking', () => paced(buildParkingSteps(m, beneath, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad), climbs), yieldFn))
     const rims = parkingG.group.children.filter((o) => o.name === 'parking:surface').map((o) => (o as THREE.Mesh).geometry)
     const bank = rims.length ? await paced(bankGeometrySteps(rims, besideAt, (x, z) => edgeDistanceWorld(x, z) < -0.2), yieldFn) : null
     if (bank) parkingG.group.add(bankMesh(bank))
@@ -5289,7 +5304,7 @@ if (uLodOn > 0.5) {
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true); return e.d < -0.4 && Math.abs(e.y - y) < 2 }))
     const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
-    const walkGround = (x: number, z: number) => bridges?.deckAt(x, -z) ?? groundAtWorld(x, z)
+    const walkGround = (x: number, z: number, dx?: number, dz?: number) => bridges?.deckAt(x, -z, dx, dz === undefined ? undefined : -dz) ?? beneath(x, z)
     const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, walkGround, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, painted: crosswalksG.covers, paint: roadPaint(), overDeck: bridges?.touches }))
     await wrap('street: tree pits', () => paced(buildTreePitsSteps(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'), yieldFn))
     const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
