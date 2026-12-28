@@ -334,7 +334,8 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
                 on = (s > q["s"][0] - 6) & (s < q["s"][1] + 6)
                 d = np.array([r.line.distance(p) for p in at])
                 # beside the paving, all along what of it is on this bridge
-                if on.mean() < 0.6 or abs(s[-1] - s[0]) < 0.75 * ln.length or d[on].max() > r.half + 6.5:
+                # (a walk leaves its bridge at the ends: a fifth of it may be further off)
+                if on.mean() < 0.6 or abs(s[-1] - s[0]) < 0.75 * ln.length or np.percentile(d[on], 80) > r.half + 6.5:
                     continue
                 m = float(np.median(s))
                 (x0, y0), (x1, y1) = _at(r.cum, r.c[:, :2], [max(0, m - 3), m + 3])

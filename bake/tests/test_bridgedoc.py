@@ -79,7 +79,7 @@ def test_a_footway_beside_the_paving_is_the_bridges_walk_and_one_by_itself_a_bri
     got = site(
         [
             way([[-50, 0], [50, 0]], highway="primary", bridge="yes"),
-            way([[-50, -7], [50, -7]], highway="footway", bridge="yes", width="2.5"),
+            way([[-50, -7], [42, -7], [50, -25]], highway="footway", bridge="yes", width="2.5"),
             way([[-10, 100], [0, 100]], highway="footway", bridge="yes"),
             way([[0, 100], [15, 100]], highway="footway", bridge="yes", surface="wood"),
         ],
