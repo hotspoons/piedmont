@@ -25,6 +25,7 @@ pub mod rides;
 pub mod roads;
 pub mod site;
 pub mod streams;
+pub mod tunnel;
 pub mod vehicles;
 pub mod water;
 pub mod weather;
@@ -284,7 +285,7 @@ fn solid(w: &mut World, budget: usize) {
     if w.solid_at.is_some_and(|(p, c)| c == now && (p[0] - at[0]).abs().max((p[1] - at[2]).abs()) < 4.0) { return }
     let (was, some) = (w.walls.len(), w.terrain.len());
     let World { site: Some(site), terrain, physics, walls, posts, .. } = w else { return };
-    let built = terrain.update(physics, at[0], at[2], budget, &|x, z| site.ground(x, z));
+    let built = terrain.update(physics, at[0], at[2], budget, &|x, z| site.ground(x, z), &site.decks.mouths);
     let away = |m: &[f64; 2]| (m[0] - at[0]).hypot(m[1] - at[2]);
     walls.retain(|_, (m, h)| { let keep = away(m) < 220.0; if !keep { physics.remove(*h) } keep });
     let mut left = budget.saturating_mul(4);

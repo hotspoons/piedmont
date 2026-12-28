@@ -1,5 +1,7 @@
 //! The solid world: the shared engine's `physics/world.ts`, `layers.ts` and `terrain.ts` on Rapier itself. The axes
 //! are the scene's: x east, y up, z south.
+use crate::tunnel::Mouth;
+use rapier3d::parry::shape::HeightFieldCellStatus;
 use rapier3d::prelude::*;
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -116,7 +118,8 @@ const TILE: f64 = 64.0;
 const CELLS: usize = 64;
 const RADIUS: f64 = 180.0;
 const COVER: f64 = 0.15;
-struct Patch { body: RigidBodyHandle, at: [f64; 2] }
+/// `cut`: how many tunnels' mouths it is cut open for
+struct Patch { body: RigidBodyHandle, at: [f64; 2], cut: usize }
 /// The ground under the player as height fields, 64 m square with a height each metre: `terrain.ts`. It is sampled from
 /// whatever `height` answers, so the drawn ground and the solid one are the same.
 #[derive(Default)]
@@ -126,21 +129,24 @@ impl Terrain {
     pub fn is_empty(&self) -> bool { self.tiles.is_empty() }
     pub fn has(&self, x: f64, z: f64) -> bool { self.tiles.contains_key(&((x / TILE).floor() as i32, (z / TILE).floor() as i32)) }
     /// builds what is missing round a place, nearest first, `budget` at a time, and drops what is far behind
-    pub fn update(&mut self, p: &mut Physics, x: f64, z: f64, budget: usize, height: &dyn Fn(f64, f64) -> Option<f64>) -> usize {
+    pub fn update(&mut self, p: &mut Physics, x: f64, z: f64, budget: usize, height: &dyn Fn(f64, f64) -> Option<f64>, mouths: &[Mouth]) -> usize {
         let to = |v: f64| (v / TILE).floor() as i32;
         let away = |i: i32, j: i32| piedmont_core::jsmath::hypot((f64::from(i) + 0.5) * TILE - x, (f64::from(j) + 0.5) * TILE - z);
+        let cuts = |i: i32, j: i32| -> Vec<Mouth> { let at = [(f64::from(i) + 0.5) * TILE, (f64::from(j) + 0.5) * TILE]; mouths.iter().filter(|m| m.near(at, TILE * 0.71 + 1.0)).copied().collect() };
+        // (one that was made before the road into the hill was there is made again)
+        self.tiles.retain(|k, t| { let keep = mouths.is_empty() || cuts(k.0, k.1).len() <= t.cut; if !keep { p.remove(t.body) } keep });
         let mut todo = vec![];
         for i in to(x - RADIUS)..=to(x + RADIUS) { for j in to(z - RADIUS)..=to(z + RADIUS) { if away(i, j) <= RADIUS + TILE && !self.tiles.contains_key(&(i, j)) { todo.push((away(i, j), i, j)) } } }
         todo.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut built = 0;
         for (_, i, j) in todo {
             if built >= budget { break }
-            if self.build(p, i, j, height) { built += 1 }
+            if self.build(p, i, j, height, &cuts(i, j)) { built += 1 }
         }
         self.tiles.retain(|_, t| { let keep = piedmont_core::jsmath::hypot(t.at[0] - x, t.at[1] - z) < RADIUS + TILE * 1.5; if !keep { p.remove(t.body) } keep });
         built
     }
-    fn build(&mut self, p: &mut Physics, i: i32, j: i32, height: &dyn Fn(f64, f64) -> Option<f64>) -> bool {
+    fn build(&mut self, p: &mut Physics, i: i32, j: i32, height: &dyn Fn(f64, f64) -> Option<f64>, mouths: &[Mouth]) -> bool {
         const N: usize = CELLS + 1;
         let (x0, z0) = (f64::from(i) * TILE, f64::from(j) * TILE);
         // rapier's columns are x and its rows z
@@ -155,9 +161,14 @@ impl Terrain {
         let mean = (sum / good as f64) as f32;
         for v in &mut h { if v.is_nan() { *v = mean } }
         let at = [x0 + TILE / 2.0, z0 + TILE / 2.0];
-        let c = ColliderBuilder::heightfield(Array2::new(N, N, h), Vector::new(TILE as f32, 1.0, TILE as f32)).friction(1.0);
+        // a square that reaches into a tunnel's mouth is no ground
+        let open = |a: usize, b: usize| [(0, 0), (0, 1), (1, 0), (1, 1)].iter().any(|(k, l)| { let q = [x0 + (a + k) as f64, f64::from(h[(a + k) * N + b + l]), z0 + (b + l) as f64]; mouths.iter().any(|m| m.has(q)) });
+        let gone: Vec<(usize, usize)> = if mouths.is_empty() { vec![] } else { (0..CELLS * CELLS).map(|i| (i / CELLS, i % CELLS)).filter(|c| open(c.0, c.1)).collect() };
+        let mut field = HeightField::new(Array2::new(N, N, h), Vector::new(TILE as f32, 1.0, TILE as f32));
+        for (a, b) in gone { field.set_cell_status(b, a, HeightFieldCellStatus::CELL_REMOVED) }
+        let c = ColliderBuilder::new(SharedShape::new(field)).friction(1.0);
         let body = p.fixed([at[0], 0.0, at[1]], Physics::describe(c, Layer::Terrain, false));
-        self.tiles.insert((i, j), Patch { body, at });
+        self.tiles.insert((i, j), Patch { body, at, cut: mouths.len() });
         true
     }
 }

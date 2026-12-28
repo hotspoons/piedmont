@@ -403,13 +403,15 @@ impl Site {
         self.flat = self.tiles.iter().map(|(k, t)| { let e = &self.entries[k]; (e.mid, e.half, t.clone()) }).collect();
         self.flat.sort_by_key(|t| !t.2.fine);
     }
+    /// the road of the tunnel that whoever is that high is in
+    pub fn under(&self, x: f64, z: f64, from: f64) -> Option<f64> { if self.decks.mouths.is_empty() { None } else { self.decks.below(x, z, from, self.ground(x, z)?) } }
     /// What is underfoot for whoever is that high: the highest deck that is not above them, or else the ground.
-    pub fn level(&self, x: f64, z: f64, from: f64) -> Option<f64> { let (a, b) = (self.ground(x, z), self.decks.under(x, z, from)); match (a, b) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) } }
+    pub fn level(&self, x: f64, z: f64, from: f64) -> Option<f64> { if let Some(y) = self.under(x, z, from) { return Some(y) } let (a, b) = (self.ground(x, z), self.decks.under(x, z, from)); match (a, b) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) } }
     pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> {
         self.water.at(x, -z).or_else(|| {
             if !self.sea { return None }
             let top = fall(x, z) + SEA;
-            self.ground(x, z).filter(|g| *g < top - SHORE).map(|_| crate::modes::Water { y: top, depth: 3.0, under: false })
+            self.ground(x, z).filter(|g| *g < top - SHORE && !self.decks.dry.iter().any(|d| d.off(x, z) < 0.0)).map(|_| crate::modes::Water { y: top, depth: 3.0, under: false })
         })
     }
     /// the way the water runs at a place, x and z, if it does; and how high the waves on it are, 0 to 1

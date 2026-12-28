@@ -26,7 +26,7 @@ fn ride(lib: &Library, id: &str, seed: u32, from: [f64; 5], lines: usize, first:
     let (mut p, mut t, mut out) = (Physics::default(), Terrain::default(), vec![]);
     for (l, at, s) in BOXES { p.fixed(at, Physics::describe(ColliderBuilder::cuboid(s[0] as f32, s[1] as f32, s[2] as f32).friction(0.8), l, true)); }
     let ground = |x: f64, z: f64| Some(hill(x, z));
-    t.update(&mut p, from[0], from[2], 1000, &ground);
+    t.update(&mut p, from[0], from[2], 1000, &ground, &[]);
     let row = lib.row(id).unwrap();
     let mut s = State::new([from[0], from[1], from[2]], from[3]);
     s.vel = [sin(from[3]) * from[4], 0.0, -cos(from[3]) * from[4]];
@@ -35,7 +35,7 @@ fn ride(lib: &Library, id: &str, seed: u32, from: [f64; 5], lines: usize, first:
     let (mut h, mut c) = (Hands(seed), Intent::default());
     for i in 0..lines * 15 {
         c = h.next(i % 60 == 0, c);
-        if i % 30 == 0 { t.update(&mut p, s.at[0], s.at[2], 1000, &ground); }
+        if i % 30 == 0 { t.update(&mut p, s.at[0], s.at[2], 1000, &ground, &[]); }
         p.step();
         step(&row, &mut s, &c, [1.0 / 60.0, 1.0 / 40.0, 1.0 / 130.0][i % 3], &PhysicsAround { physics: &p, land: &Hills, skip: [None; 2] }, first);
         if i % 15 != 14 { continue }

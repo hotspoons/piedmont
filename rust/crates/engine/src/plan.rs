@@ -1,7 +1,7 @@
 //! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
 use piedmont_core::Long;
-use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, part::Part, power::Power, stand::Stood};
+use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, part::Part, power::Power, stand::Stood, tunnel::Dry};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
 
@@ -10,7 +10,7 @@ type P = [f64; 2];
 /// `rank`: the less, the more a road counts; where two meet, the one that counts more keeps its shape. A drive or a walk
 /// has the line and the width and nothing else.
 #[derive(Clone, Default, Debug)]
-pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3], /** where it is up in the air: none of that is on the ground, and `Ways` does not find it there */ pub decks: Vec<Arc<Deck>> }
+pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3], /** where it is up in the air: none of that is on the ground, and `Ways` does not find it there */ pub decks: Vec<Arc<Deck>>, /** where it lies lower than the sea */ pub low: Vec<Dry> }
 impl Road {
     /// a number of its own, the same whichever piece of a map it came from
     pub fn mark(&self) -> usize { self.line.first().map_or(0, |p| ((p[0] * 10.0) as i64 as u32).wrapping_mul(73_856_093) ^ ((p[1] * 10.0) as i64 as u32).wrapping_mul(19_349_663)) as usize }
@@ -76,7 +76,7 @@ impl Ways {
     pub fn between(all: Vec<Arc<Road>>, from: P, to: P) -> Self {
         let mut near: HashMap<_, Square, _> = HashMap::default();
         for (r, road) in all.iter().enumerate() { let mut s = 0.0; for w in road.line.windows(2) {
-            if !road.decks.is_empty() { let l = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]); s += l; if road.decks.iter().any(|d| d.has(s - l / 2.0)) { continue } }
+            if !road.decks.is_empty() { let l = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]); s += l; if road.decks.iter().any(|d| d.off_the_ground(s - l / 2.0)) { continue } }
             if (0..2).any(|k| w[0][k].max(w[1][k]) < from[k] || w[0][k].min(w[1][k]) > to[k]) { continue }
             let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
             let len = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9);
@@ -247,7 +247,9 @@ impl Plan {
             stood.barriers.extend(p.stood.barriers.iter().filter(|b| over(&b.line) && (parts.len() == 1 || seen.insert([once(&b.line[0]), once(&b.line[b.line.len() - 1])]))).cloned());
         }
         breath().await;
-        let mut out = Plan { lots, buildings, land, power, stood, decks: Decks::new(up), ..Plan::default() };
+        let mut decks = Decks::new(up);
+        decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
+        let mut out = Plan { lots, buildings, land, power, stood, decks, ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }

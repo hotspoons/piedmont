@@ -22,7 +22,7 @@ fn ring(b: &Value) -> Option<Vec<P>> { Some(points(&b["ring"])).filter(|l| l.len
 
 /// what is read of each kind of thing, and nothing else is even looked at
 const KINDS: &[(&str, bool, &[&str])] = &[
-    ("branches", false, &["id", "name", "ref", "ident", "highway", "lanes", "oneway", "circle", "length_m", "coords", "segments", "elev_s", "junctions"]),
+    ("branches", false, &["id", "name", "ref", "ident", "highway", "lanes", "oneway", "circle", "length_m", "coords", "segments", "elev_s", "under_s", "junctions"]),
     ("buildings", false, &["ring", "tags", "rect", "area_m2", "height_m", "height_src"]),
     ("intersections", false, &["list"]),
     ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, &["kind", "width_m", "marked", "coords"]),

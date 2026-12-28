@@ -15,7 +15,7 @@ fn hands(t: f64, way: f64) -> Controls {
 fn drive(id: &str, way: f64, rows: usize, wall: bool) -> Vec<[f64; 16]> {
     let d = Library::default().car(id, None).unwrap();
     let (mut p, mut t, mut out) = (Physics::default(), Terrain::default(), vec![]);
-    t.update(&mut p, 0.0, 0.0, 1000, &|x, z| Some(hill(x, z)));
+    t.update(&mut p, 0.0, 0.0, 1000, &|x, z| Some(hill(x, z)), &[]);
     if wall { p.fixed([60.0, 0.0, 0.0], Physics::describe(rapier3d::prelude::ColliderBuilder::cuboid(1.0, 20.0, 60.0).friction(0.8).restitution(0.0), Layer::Structure, true)); }
     let mut c = Car::new(&mut p, d.spec, d.profile).unwrap();
     c.place(&mut p, [0.0, 1.2, 0.0], 0.3 * way);
@@ -26,7 +26,7 @@ fn drive(id: &str, way: f64, rows: usize, wall: bool) -> Vec<[f64; 16]> {
         c.hit(&p);
         if i % 60 != 59 { continue }
         let ((at, q), v, s) = (c.pose(&p), c.velocity(&p), c.state);
-        t.update(&mut p, at[0], at[2], 1000, &|x, z| Some(hill(x, z)));
+        t.update(&mut p, at[0], at[2], 1000, &|x, z| Some(hill(x, z)), &[]);
         out.push([at[0], at[1], at[2], q[0], q[1], q[2], q[3], v[0], v[1], v[2], s.speed, s.slide, s.steer, s.wheelslip, s.damage, f64::from(s.grounded)]);
     }
     out
@@ -56,7 +56,7 @@ fn drives_where_the_game_drives() {
 fn stop(weather: f64) -> f64 {
     let d = Library::default().car("drive", None).unwrap();
     let (mut p, mut t) = (Physics::default(), Terrain::default());
-    t.update(&mut p, 0.0, 0.0, 1000, &|_, _| Some(0.0));
+    t.update(&mut p, 0.0, 0.0, 1000, &|_, _| Some(0.0), &[]);
     let mut c = Car::new(&mut p, d.spec, d.profile).unwrap();
     c.place(&mut p, [0.0, 0.8, 0.0], 0.0);
     c.weather = weather;
@@ -68,7 +68,7 @@ fn stop(weather: f64) -> f64 {
         c.control(if braking { Controls { throttle: 0.0, brake: 1.0, ..Controls::default() } } else { Controls { throttle: 0.6, brake: 0.0, ..Controls::default() } });
         c.tick(&mut p, 1.0 / 120.0, Some(&|_, _, _| 1.0));
         p.step();
-        t.update(&mut p, at[0], at[2], 1000, &|_, _| Some(0.0));
+        t.update(&mut p, at[0], at[2], 1000, &|_, _| Some(0.0), &[]);
     }
     f64::INFINITY
 }

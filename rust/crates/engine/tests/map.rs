@@ -40,7 +40,7 @@ fn drive(s: &mut Site, id: &str, way: f64, road: bool, [x, z, yaw]: [f64; 3]) ->
     let d = Library::default().car(id, None).unwrap();
     let (mut p, mut t, mut out) = (Physics::default(), Terrain::default(), vec![]);
     s.settle(x, z);
-    t.update(&mut p, x, z, 1000, &|x, z| s.ground(x, z));
+    t.update(&mut p, x, z, 1000, &|x, z| s.ground(x, z), &[]);
     let mut c = Car::new(&mut p, d.spec, d.profile).unwrap();
     c.place(&mut p, [x, s.ground(x, z).unwrap() + 1.2, z], yaw);
     for i in 0..24 * 120 {
@@ -52,7 +52,7 @@ fn drive(s: &mut Site, id: &str, way: f64, road: bool, [x, z, yaw]: [f64; 3]) ->
         c.hit(&p);
         if i % 60 != 59 { continue }
         let (at, _) = c.pose(&p);
-        t.update(&mut p, at[0], at[2], 1000, &|x, z| s.ground(x, z));
+        t.update(&mut p, at[0], at[2], 1000, &|x, z| s.ground(x, z), &[]);
         out.push(at);
     }
     out
@@ -68,13 +68,13 @@ fn ride(s: &mut Site, id: &str, way: f64, at: [f64; 3]) -> Vec<[f64; 3]> { ride_
 fn ride_on(s: &mut Site, id: &str, way: f64, [x, z, yaw]: [f64; 3], by: f64) -> Vec<[f64; 3]> {
     let (mut p, mut t, mut out) = (Physics::default(), Terrain::default(), vec![]);
     s.settle(x, z);
-    t.update(&mut p, x, z, 1000, &|x, z| s.ground(x, z).map(|h| h + by));
+    t.update(&mut p, x, z, 1000, &|x, z| s.ground(x, z).map(|h| h + by), &[]);
     let land = Raised(Paved(Ground(Some(s), f64::MAX)), by);
     let row = Library::default().row(id).unwrap();
     let mut a = State::new([x, land.water(x, z).map_or_else(|| s.ground(x, z).unwrap(), |w| w.y), z], yaw);
     a.grounded = true;
     for i in 0..24 * 60 {
-        if i % 30 == 0 { t.update(&mut p, a.at[0], a.at[2], 1000, &|x, z| s.ground(x, z).map(|h| h + by)); }
+        if i % 30 == 0 { t.update(&mut p, a.at[0], a.at[2], 1000, &|x, z| s.ground(x, z).map(|h| h + by), &[]); }
         p.step();
         step(&row, &mut a, &rein(f64::from(i) / 60.0, way), 1.0 / 60.0, &PhysicsAround { physics: &p, land: &land, skip: [None; 2] }, false);
         if i % 30 == 29 { out.push(a.at) }
@@ -156,4 +156,31 @@ fn a_long_bridge_is_driven_over_and_under() {
     }
     println!("{low:.2} m over the deck at least");
     assert!(low > 0.0 && (g.world.here()[0] + 900.0).hypot(g.world.here()[2] + 3172.0) > 200.0);
+}
+
+/// PIEDMONT_MAP=<dc-beltway>: Beach Drive goes under a hill near the zoo. A car goes in at one end and comes out at the other.
+#[test]
+#[ignore = "wants a map with a tunnel"]
+fn a_car_goes_through_a_tunnel() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/dc-beltway".into());
+    let site = piedmont_os::site(std::path::Path::new(&map)).unwrap();
+    let from = [-951.0, -2158.0];
+    let mut g = piedmont_engine::Game::new(piedmont_engine::Start { traffic: 0, at: Some(from), ..Default::default() }, Some(site)).unwrap();
+    g.world.patient = true;
+    while !g.ready(true).unwrap() {}
+    // (its bearing there: a little south of west)
+    g.world.place(from[0], from[1], (5.2f64).atan2(-8.6));
+    let (mut most, mut inside, mut stopped) = (0f64, 0, 0);
+    for i in 0..60 * 40 {
+        g.world.cruise(12.0, 1.0 / 60.0);
+        g.frame(1.0 / 60.0);
+        let at = g.world.here();
+        let hill = g.world.ground(at[0], at[2]).unwrap();
+        if hill - at[1] > 4.0 { inside += 1 }
+        most = most.max(hill - at[1]);
+        if i > 180 && g.world.car.as_ref().unwrap().state.speed.abs() < 1.0 { stopped += 1 }
+        if i % 120 == 0 { println!("{:.0} s: {:.1} {:.1} {:.1}, the hill at {hill:.1}", f64::from(i) / 60.0, at[0], at[1], at[2]) }
+    }
+    println!("under the hill for {:.1} s, {most:.1} m at most", f64::from(inside) / 60.0);
+    assert!(inside > 60 * 8 && stopped < 30, "{inside} {stopped}");
 }

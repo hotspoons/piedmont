@@ -9,8 +9,10 @@
 // far, and in the sky where the picture does not have it.
 @group(1) @binding(0) var under: texture_2d<f32>;
 @group(1) @binding(1) var deep: texture_depth_multisampled_2d;
-/// the sea: how high, half of how wide its sheet is, and 1 where the ground falls away with the earth
-@group(1) @binding(2) var<uniform> sea: vec4f;
+/// the sea: how high, half of how wide its sheet is, and 1 where the ground falls away with the earth; and how many stretches of road are lower than it
+/// and dry: from where to where each goes, and then how far beside it there is no sea
+struct Sea { at: vec4f, dry: array<vec4f, 48> }
+@group(1) @binding(2) var<uniform> sea: Sea;
 /// `own`: how deep it is taken to be, m; which way it goes, as long as its waves are big; and what it is: a stream, a sheet, or foam
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) own: vec4f, @location(2) uv: vec2f }
 
@@ -20,9 +22,9 @@ const N = 128u;
   let q = array(vec2u(0, 0), vec2u(0, 1), vec2u(1, 0), vec2u(1, 0), vec2u(0, 1), vec2u(1, 1))[i % 6u] + vec2u(i / 6u % N, i / 6u / N);
   // close together round the eye and wide apart at the edge
   let g = vec2f(q) / f32(N) * 2.0 - 1.0;
-  let step = sea.y * 0.0005;
-  let p = floor(frame.eye.xz / step) * step + g * abs(g) * sea.y;
-  let at = vec3f(p.x, sea.x - sea.z * dot(p, p) / 12742000.0, p.y);
+  let step = sea.at.y * 0.0005;
+  let p = floor(frame.eye.xz / step) * step + g * abs(g) * sea.at.y;
+  let at = vec3f(p.x, sea.at.x - sea.at.z * dot(p, p) / 12742000.0, p.y);
   return V(frame.clip * vec4f(at, 1), at, vec4f(60, 0.7986, 0.6018, 1), vec2f(0.5));
 }
 #else
@@ -89,6 +91,12 @@ fn met(at: vec3f, d: vec3f, start: f32, near: f32) -> vec3f {
 
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   let to = frame.eye.xyz - v.at; let far = length(to); let see = to / max(far, 1e-3);
+#if SEA
+  for (var i = 0u; i < u32(sea.at.w); i++) {
+    let r = sea.dry[i * 2u]; let d = r.zw - r.xy; let q = v.at.xz - r.xy;
+    if (length(q - d * clamp(dot(q, d) / max(dot(d, d), 0.01), 0.0, 1.0)) < sea.dry[i * 2u + 1u].x) { discard; }
+  }
+#endif
   let sun = sunlit(v.at, vec3f(0, 1, 0));
 #if !SEA
   if (v.own.w > 1.5) {

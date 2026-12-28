@@ -105,8 +105,10 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
+    crate::tunnels::open(&town.plan.decks.mouths, t.spot(0.5, 0.5), &mut ground, &mut idx).await;
     doing("props");
     let mut posts = vec![];
+    props.extend(crate::tunnels::glass(t, &town.plan));
     props.extend(crate::props::stood(t, &town.plan, &mut posts).await);
     doing("cover");
     let cover = cover(t, &town.plan).await;
@@ -116,7 +118,8 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     let trees = trees::stand(t, &town.plan, grove).await;
     posts.extend(trees::trunks(&trees, grove));
     posts.extend(lamps.iter().map(|l| l.1));
-    let lamps = lamps.into_iter().map(|l| l.0).collect();
+    let mut lamps: Vec<_> = lamps.into_iter().map(|l| l.0).collect();
+    lamps.extend(crate::tunnels::lamps(t, &town.plan));
     posts.extend(town.plan.power.supports.iter().filter(|s| s.kind == piedmont_engine::power::Kind::Pole).filter_map(|s| Some(Post::new(s.at, t.ground(s.at[0], s.at[1])?, 0.17, 6.0))));
     let _ = t.posts.set(posts);
     breath().await;

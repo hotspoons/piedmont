@@ -1,9 +1,9 @@
 //! What of a map is up in the air: which stretches of its roads are bridges, how high their decks are, which of several
 //! levels something stands on (`world/levels.ts` and `world/bridges/bridges.ts`). A deck is no part of what lies on the
 //! ground: the road under it, its kerbs and its grass know nothing of it. What carries it is in `bridgework.rs`.
-use crate::meet::Main;
+use crate::{meet::Main, tunnel::{self, Dry, Mouth}};
 use crate::bridgework::{Facts, Work};
-pub use crate::bridgework::{shape, Face};
+pub use crate::bridgework::Face;
 use piedmont_core::Long;
 use crate::plan::Road;
 use serde_json::Value;
@@ -25,11 +25,13 @@ pub struct Row { pub p: P, pub d: P, pub s: f64, pub y: f64 }
 impl Row { /** so many metres to the right */ pub fn across(&self, o: f64) -> P { [self.p[0] - self.d[1] * o, self.p[1] + self.d[0] * o] } }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum On { Road, Path, Rail }
-/// `s`: from where to where along its road; `walk`: a walk's width on its left and right
+/// `s`: from where to where along its road; `walk`: a walk's width on its left and right; `under`: where along it there is a hill over it, for one that is a tunnel
 #[derive(Clone, Debug)]
-pub struct Deck { pub road: String, pub on: On, pub s: P, pub rows: Vec<Row>, pub half: f64, pub off: f64, pub walk: P, pub work: Work }
+pub struct Deck { pub road: String, pub on: On, pub s: P, pub rows: Vec<Row>, pub half: f64, pub off: f64, pub walk: P, pub work: Work, pub under: Option<P> }
 impl Deck {
     pub fn has(&self, s: f64) -> bool { s > self.s[0] && s < self.s[1] }
+    /// has it left the ground there? (Before a tunnel its road is its own already, and yet no grass grows on it.)
+    pub fn off_the_ground(&self, s: f64) -> bool { self.under.map_or(self.has(s), |u| s > u[0] && s < u[1]) }
     /// how far left and right its concrete goes, from the line
     pub(crate) fn out(&self) -> P { let side = |w: f64| if self.on != On::Road { 0.1 } else if w > 0.0 { 0.3 + w } else { 0.35 }; [self.off - self.half - side(self.walk[0]), self.off + self.half + side(self.walk[1])] }
 }
@@ -53,7 +55,7 @@ impl Bridges {
                 let line: Vec<(P, f64)> = b["line"].as_array().into_iter().flatten().map(|c| ([n(&c[0]), -n(&c[1])], n(&c[2]))).collect();
                 if line.len() < 2 { continue }
                 let on = if b["on"] == "rail" { On::Rail } else { On::Path };
-                let mut d = Deck { road: b["id"].as_str().unwrap_or("").into(), on, s: [0.0, f64::MAX], rows: rows(&line, 0.0), half: b["width"].as_f64().unwrap_or(3.0).max(1.2) / 2.0, off: 0.0, walk: [0.0; 2], work: Work::default() };
+                let mut d = Deck { road: b["id"].as_str().unwrap_or("").into(), on, s: [0.0, f64::MAX], rows: rows(&line, 0.0), half: b["width"].as_f64().unwrap_or(3.0).max(1.2) / 2.0, off: 0.0, walk: [0.0; 2], work: Work::default(), under: None };
                 d.work = work(&d, &[b], "", out.up);
                 out.loose.push(Arc::new(d));
             }
@@ -64,7 +66,7 @@ impl Bridges {
     pub(crate) fn of(&self, b: &Value, r: &mut Road) {
         let said = b["id"].as_str().and_then(|i| self.by.get(i)).map_or(&[][..], |v| v);
         let mut runs: Vec<P> = b["elev_s"].as_array().into_iter().flatten().map(|e| [n(&e[0]), n(&e[1])]).chain(said.iter().filter(|q| q.high >= HIGH || !q.lift.is_empty()).map(|q| q.s)).filter(|r| r[1] - r[0] > 4.0).collect();
-        if runs.is_empty() || b["coords"][0][2].is_null() { return }
+        if b["coords"][0][2].is_null() { return }
         runs.sort_by(|a, b| a[0].total_cmp(&b[0]));
         let mut whole: Vec<P> = vec![];
         for r in runs { match whole.last_mut() { Some(l) if r[0] < l[1] + 12.0 => l[1] = l[1].max(r[1]), _ => whole.push(r) } }
@@ -75,7 +77,20 @@ impl Bridges {
         let long = at[at.len() - 1].1;
         // (one that all but reaches an end of the road goes to it)
         for w in &mut whole { if w[0] < 6.0 { w[0] = 0.0 } if w[1] > long - 6.0 { w[1] = long } }
-        for s in whole.iter().flatten() {
+        // a tunnel's road is its own a little way out into the open, but not on to a bridge or into the next tunnel
+        let mut under: Vec<P> = b["under_s"].as_array().into_iter().flatten().map(|e| [n(&e[0]).max(0.0), n(&e[1]).min(long)]).filter(|u| u[1] - u[0] > 4.0).collect();
+        under.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        under.dedup_by(|b, a| { let one = b[0] - a[1] < 4.0; if one { a[1] = a[1].max(b[1]) } one });
+        let tubes: Vec<(P, P)> = under.iter().enumerate().map(|(i, u)| {
+            let (mut lo, mut hi) = ((u[0] - tunnel::CUT).max(0.0), (u[1] + tunnel::CUT).min(long));
+            if i > 0 { lo = lo.max((under[i - 1][1] + u[0]) / 2.0) }
+            if let Some(v) = under.get(i + 1) { hi = hi.min((v[0] + u[1]) / 2.0) }
+            for w in &whole { if w[1] < u[0] + 6.0 { lo = lo.max(w[1]) } if w[0] > u[1] - 6.0 { hi = hi.min(w[0]) } }
+            ([lo.min(u[0]), hi.max(u[1])], *u)
+        }).collect();
+        r.low = tunnel::dry(&at, self.up, r.half + r.off.abs(), |s| whole.iter().any(|w| s >= w[0] && s <= w[1]));
+        if whole.is_empty() && tubes.is_empty() { return }
+        for s in whole.iter().chain(tubes.iter().flat_map(|t| [&t.0, &t.1])).flatten() {
             let k = at.partition_point(|a| a.1 < *s);
             if k == 0 || k == at.len() || (at[k].1 - s).abs() < 0.3 || (at[k - 1].1 - s).abs() < 0.3 { continue }
             let (a, b) = (at[k - 1], at[k]);
@@ -84,12 +99,19 @@ impl Bridges {
         }
         for a in &mut at { for q in said { if let Some(y) = lift(&q.lift, a.1) { a.2 = y } } }
         r.line = at.iter().map(|a| a.0).collect();
+        let part = |w: P| -> Vec<&(P, f64, f64)> { at.iter().filter(|a| a.1 > w[0] - 0.35 && a.1 < w[1] + 0.35).collect() };
+        for (w, u) in tubes {
+            let part = part(w);
+            if part.len() < 2 { continue }
+            let line: Vec<_> = part.iter().map(|a| (a.0, a.2 + self.up)).collect();
+            r.decks.push(Arc::new(Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [0.0; 2], work: Work::default(), under: Some(u) }));
+        }
         for w in whole {
-            let part: Vec<&(P, f64, f64)> = at.iter().filter(|a| a.1 > w[0] - 0.35 && a.1 < w[1] + 0.35).collect();
+            let part = part(w);
             if part.len() < 2 { continue }
             let of = |k: usize| said.iter().filter(|q| q.s[0] < w[1] && q.s[1] > w[0]).map(|q| q.walk[k]).fold(0.0, f64::max);
             let line: Vec<_> = part.iter().map(|a| (a.0, a.2 + self.up)).collect();
-            let mut d = Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [of(0), of(1)], work: Work::default() };
+            let mut d = Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [of(0), of(1)], work: Work::default(), under: None };
             let recs: Vec<&Value> = said.iter().filter(|q| q.s[0] < w[1] && q.s[1] > w[0]).map(|q| &q.rec).collect();
             d.work = work(&d, &recs, b["highway"].as_str().unwrap_or(""), self.up);
             r.decks.push(Arc::new(d));
@@ -132,6 +154,8 @@ fn work(d: &Deck, recs: &[&Value], class: &str, up: f64) -> Work {
     let high = recs.iter().map(|b| n(&b["high"])).fold(if recs.is_empty() { 7.0 } else { 0.0 }, f64::max);
     Facts { on: d.on, class: main["class"].as_str().unwrap_or(class), long, high, need: below(recs, &["road", "rail"], 3.2), water: below(recs, &["water"], 2.0), room, ..facts(main, r - l, radius) }.design()
 }
+/// what is made of it: a tunnel, or what carries it (`bridgework.rs`)
+pub fn shape(plan: &crate::plan::Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn Fn(P) -> Option<f64>) -> Vec<Face> { if d.under.is_some() { tunnel::shape(plan, d, mine, ground) } else { crate::bridgework::shape(plan, d, mine, ground) } }
 /// the height a road is put up to where the map still has it on the bed of the river
 fn lift(l: &[P], s: f64) -> Option<f64> {
     if l.is_empty() || s < l[0][0] || s > l[l.len() - 1][0] { return None }
@@ -181,9 +205,9 @@ pub fn stations(l: &[P], step: f64) -> Vec<(P, P, f64)> {
 
 const CELL: f64 = 32.0;
 fn cell(v: f64) -> i32 { (v / CELL).floor() as i32 }
-/// all decks round about, and which is over a place
+/// all decks round about, and which is over a place; where the ground is cut for a tunnel, and where the sea is left out
 #[derive(Default)]
-pub struct Decks { pub all: Vec<Arc<Deck>>, near: HashMap<(i32, i32), Vec<(u32, u32)>> }
+pub struct Decks { pub all: Vec<Arc<Deck>>, pub mouths: Vec<Mouth>, pub dry: Vec<Dry>, near: HashMap<(i32, i32), Vec<(u32, u32)>> }
 impl Decks {
     pub fn new(all: Vec<Arc<Deck>>) -> Decks {
         let mut near: HashMap<_, Vec<_>> = HashMap::new();
@@ -192,7 +216,9 @@ impl Decks {
             let of = |c: usize| cell(w[0].p[c].min(w[1].p[c]) - out)..=cell(w[0].p[c].max(w[1].p[c]) + out);
             for x in of(0) { for z in of(1) { near.entry((x, z)).or_default().push((i as u32, k as u32)) } }
         } }
-        Decks { all, near }
+        let mut out = Decks { all, near, ..Decks::default() };
+        out.mouths = tunnel::mouths(&out);
+        out
     }
     /// each deck over a place or no more than `pad` beside it, and how high it is there
     pub fn over(&self, x: f64, z: f64, pad: f64) -> impl Iterator<Item = (&Arc<Deck>, f64)> + '_ {
@@ -208,7 +234,9 @@ impl Decks {
         })
     }
     /// the highest deck there that is not above whoever is at height `from`
-    pub fn under(&self, x: f64, z: f64, from: f64) -> Option<f64> { self.over(x, z, EDGE).map(|d| d.1).filter(|y| *y <= from + STEP_UP).reduce(f64::max) }
+    pub fn under(&self, x: f64, z: f64, from: f64) -> Option<f64> { self.over(x, z, EDGE).filter(|d| d.0.under.is_none()).map(|d| d.1).filter(|y| *y <= from + STEP_UP).reduce(f64::max) }
+    /// The road of the tunnel that whoever is at height `from` is in; `hill`: the ground there. In a tunnel is who is nearer to its road than to what is over it.
+    pub fn below(&self, x: f64, z: f64, from: f64, hill: f64) -> Option<f64> { self.over(x, z, EDGE + 0.3).filter(|d| d.0.under.is_some() && d.1 <= from + STEP_UP && from < (d.1 + hill) / 2.0 + 0.6).map(|d| d.1).reduce(f64::max) }
     /// the cut nearest to a place on the deck that is about as high as `y` there, and half its width
     pub fn line(&self, x: f64, z: f64, y: f64) -> Option<(Row, f64)> {
         let d = self.over(x, z, 3.0).filter(|d| (d.1 - y).abs() < 4.0).min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))?.0;

@@ -14,7 +14,7 @@ mod timer;
 pub mod wgsl;
 pub use clouds::STORM;
 pub use data::{far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Lamp, Level, Light, Noise, Photo, Piece, Plant, Point, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, DARK, OFF, QUADS, ROUND};
-pub use scene::{Scene, Shot};
+pub use scene::{Scene, Shot, DRY};
 pub use timer::Timer;
 pub use wgpu;
 

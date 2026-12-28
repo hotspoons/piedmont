@@ -1,0 +1,235 @@
+//! Where a road runs under the earth (`world/tunnels.ts`, `world/dryroads.ts`). The ground of a map is one height a place,
+//! and over a tunnel that is the earth on top of it. So a tunnel is a deck that lies below the ground: its road is none of
+//! what lies on the hill, and the hill, drawn and solid, is cut open only where the road goes in. Between stand walls and
+//! a roof, with lamps, and a headwall round the hole. Two roads that share a tunnel have no wall between them.
+use crate::{bridge::{Deck, Decks, Row}, bridgework::Face, plan::Plan, site::SEA, water::fall};
+use piedmont_core::Long;
+
+type P = [f64; 2];
+type S = [f64; 3];
+/// from the pavement's edge to the wall: a kerbed ledge
+pub const LEDGE: f64 = 0.7;
+const LEDGE_HIGH: f64 = 0.22;
+/// the roof over the road, and the least it is let down to where the earth is thin
+const ROOM: f64 = 5.2;
+const ROOM_LEAST: f64 = 4.4;
+/// The earth climbs from the road to the hill within a few metres: this far either side of its end the ground is cut, and
+/// as far out of it the road is still the tunnel's own.
+pub const CUT: f64 = 8.0;
+const WING: f64 = 3.0;
+/// a headwall is no higher than this over the road
+const HEAD: f64 = ROOM + 5.0;
+/// two roads no further apart in height share a tunnel
+const SAME: f64 = 3.0;
+/// m between two lamps
+const EACH: f64 = 10.0;
+
+// The light of the sky reaches in here as if there were no hill, so all of it is darker than its paint.
+const WALL: S = [0.61, 0.607, 0.584];
+const LOW: S = [0.5, 0.495, 0.478];
+const ROOF: S = [0.33, 0.33, 0.33];
+const KERB: S = [0.54, 0.535, 0.52];
+const FACE: S = [0.77, 0.755, 0.73];
+
+/// Where the ground is cut open: the middle of the hole, the way in, how high the road lies there and how it climbs going in, half how wide the hole is, how high,
+/// and from where to where along the way in. Inside it is cut as high as the roof, and outside as high as the headwall, which the earth would hang down before.
+#[derive(Clone, Copy, Debug)]
+pub struct Mouth { pub at: P, pub way: P, pub y: f64, pub slope: f64, pub half: f64, pub high: f64, pub long: P }
+impl Mouth {
+    /// A place is in the hole where all of these are more than nothing: they are how far it is from each of its six sides.
+    pub fn sides(&self, p: S) -> [f64; 6] {
+        let d = [p[0] - self.at[0], p[2] - self.at[1]];
+        let (u, v) = (d[0] * self.way[0] + d[1] * self.way[1], d[1] * self.way[0] - d[0] * self.way[1]);
+        let h = p[1] - self.y - self.slope * u;
+        [u - self.long[0], self.long[1] - u, v + self.half, self.half - v, h - 0.03, self.high - h]
+    }
+    pub fn has(&self, p: S) -> bool { self.sides(p).iter().all(|s| *s > 0.0) }
+    pub fn near(&self, p: P, by: f64) -> bool { (self.at[0] - p[0]).long(self.at[1] - p[1]) < CUT + self.half + by }
+}
+/// a stretch of road that lies lower than the sea, and dry: from where to where, and how far beside it no sea is
+#[derive(Clone, Copy, Debug)]
+pub struct Dry { pub a: P, pub b: P, pub half: f64 }
+impl Dry {
+    pub fn off(&self, x: f64, z: f64) -> f64 {
+        let d = [self.b[0] - self.a[0], self.b[1] - self.a[1]];
+        let t = (((x - self.a[0]) * d[0] + (z - self.a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(0.01)).clamp(0.0, 1.0);
+        (x - self.a[0] - d[0] * t).long(z - self.a[1] - d[1] * t) - self.half
+    }
+}
+/// The stretches of a road that are lower than the sea and on no bridge. `line`: its points, how far along and how high each is.
+pub(crate) fn dry(line: &[(P, f64, f64)], up: f64, half: f64, over: impl Fn(f64) -> bool) -> Vec<Dry> {
+    let low = |p: &(P, f64, f64)| p.2 + up < fall(p.0[0], p.0[1]) + SEA && !over(p.1);
+    // (past the pavement are its walls, or the foot of a bank)
+    let mut out: Vec<(Dry, f64)> = vec![];
+    for w in line.windows(2) {
+        if !low(&w[0]) && !low(&w[1]) { continue }
+        match out.last_mut() {
+            // as one with the last where that goes on straight
+            Some((d, from)) if d.b == w[0].0 && w[1].1 - *from < 60.0 && Dry { a: d.a, b: w[1].0, half: 0.0 }.off(d.b[0], d.b[1]) < 0.3 => d.b = w[1].0,
+            _ => out.push((Dry { a: w[0].0, b: w[1].0, half: half + 5.0 }, w[0].1)),
+        }
+    }
+    out.into_iter().map(|d| d.0).collect()
+}
+
+fn at(d: &Deck, s: f64) -> Row {
+    let last = d.rows.len() - 1;
+    let k = d.rows.partition_point(|q| q.s < s).clamp(1, last);
+    let (a, b) = (d.rows[k - 1], d.rows[k]);
+    let t = ((s - a.s) / (b.s - a.s).max(1e-6)).clamp(0.0, 1.0);
+    let m = |x: f64, y: f64| x + (y - x) * t;
+    Row { p: [m(a.p[0], b.p[0]), m(a.p[1], b.p[1])], d: if t < 0.5 { a.d } else { b.d }, s, y: m(a.y, b.y) }
+}
+/// is there another tunnel's road at that place, about as high?
+fn shared(all: &Decks, but: &Deck, p: P, y: f64) -> bool { all.over(p[0], p[1], 0.0).any(|(e, h)| e.under.is_some() && e.road != but.road && (h - y).abs() < SAME) }
+/// its two ends, and whether each is in the open: where it is, and the way in, along the road or against it
+fn ends(all: &Decks, d: &Deck) -> [(f64, f64, bool); 2] {
+    let [a, b] = d.under.unwrap_or(d.s);
+    [(a, 1.0), (b, -1.0)].map(|(s, way)| { let q = at(d, s); (s, way, !shared(all, d, [q.p[0] - q.d[0] * way * 2.0, q.p[1] - q.d[1] * way * 2.0], q.y)) })
+}
+fn sides(d: &Deck) -> P { [d.off - d.half - LEDGE, d.off + d.half + LEDGE] }
+/// where the ground is cut for all of these
+pub(crate) fn mouths(all: &Decks) -> Vec<Mouth> {
+    all.all.iter().filter(|d| d.under.is_some()).flat_map(|d| ends(all, d).into_iter().filter(|e| e.2).flat_map(|(s, way, _)| {
+        let (q, [l, r]) = (at(d, s), sides(d));
+        let [a, b] = d.under.unwrap_or(d.s);
+        let inner = (s + way * CUT).clamp(a, b);
+        let m = Mouth { at: q.across((l + r) / 2.0), way: q.d.map(|v| v * way), y: q.y, slope: (at(d, inner).y - q.y) / (inner - s).abs().max(1.0), half: (r - l) / 2.0, high: ROOM, long: [0.0, CUT] };
+        [m, Mouth { high: HEAD + 1.0, long: [-CUT, 0.0], ..m }]
+    }).collect::<Vec<_>>()).collect()
+}
+/// where its lamps hang, in pairs, and the way the road runs there
+pub fn lamps(d: &Deck, ground: &dyn Fn(P) -> Option<f64>) -> Vec<([S; 2], P)> {
+    let Some([a, b]) = d.under else { return vec![] };
+    let [l, r] = sides(d);
+    let n = ((b - a) / EACH).floor() as usize;
+    (0..n).map(|i| { let q = at(d, a + (i as f64 + 0.5) * EACH); let y = q.y + room(&q, ground) - 0.06; ([l + 1.2, r - 1.2].map(|o| { let p = q.across(o); [p[0], y, p[1]] }), q.d) }).collect()
+}
+fn room(q: &Row, ground: &dyn Fn(P) -> Option<f64>) -> f64 { ground(q.p).map_or(ROOM, |g| (g - q.y - 0.3).clamp(ROOM_LEAST, ROOM)) }
+
+/// The road, the walls, the roof, the ledges and the headwalls, between each two cuts that are `mine`. `ground`: the earth on top.
+pub(crate) fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn Fn(P) -> Option<f64>) -> Vec<Face> {
+    let Some([from, to]) = d.under else { return vec![] };
+    let [l, r] = sides(d);
+    let v = |q: &Row, o: f64, h: f64| { let p = q.across(o); [p[0], q.y + h, p[1]] };
+    let ends = ends(&plan.decks, d);
+    // (the earth at an open end has only begun to climb: there the roof keeps its height behind the headwall)
+    let room = |q: &Row| if ends.iter().any(|e| e.2 && (e.0 - q.s).abs() < 0.5) { ROOM } else { room(q, ground) };
+    let mut out: Vec<Face> = vec![];
+    // a face that looks toward a place
+    let mut face = |at: [S; 4], eye: S, tint: S, paved: bool, seen: bool| {
+        let (a, b) = ([0, 1, 2].map(|i| at[2][i] - at[0][i]), [0, 1, 2].map(|i| at[3][i] - at[1][i]));
+        let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let right = (0..3).map(|i| n[i] * (eye[i] - (at[0][i] + at[2][i]) / 2.0)).sum::<f64>() > 0.0;
+        out.push(Face { at: if right { at } else { [at[3], at[2], at[1], at[0]] }, tint, paved, seen, solid: true });
+    };
+    let (pl, pr) = (d.off - d.half, d.off + d.half);
+    for k in 0..d.rows.len() - 1 {
+        if !mine(k) { continue }
+        let (a, b) = (&d.rows[k], &d.rows[k + 1]);
+        let over = v(a, d.off, 2.0);
+        face([v(a, pl, 0.0), v(a, pr, 0.0), v(b, pr, 0.0), v(b, pl, 0.0)], over, KERB, true, true);
+        let mid = (a.s + b.s) / 2.0;
+        if mid < from || mid > to {
+            // out in the open the ground is cut as wide as the hole: this is what is under a wheel there
+            for (o, i) in [(l - 1.5, pl), (pr, r + 1.5)] { face([v(a, o, -0.02), v(a, i, -0.02), v(b, i, -0.02), v(b, o, -0.02)], over, KERB, false, true) }
+            // and where the bank is higher than the road a wall holds it back
+            let n = ((b.s - a.s) / 1.5).ceil().max(1.0) as usize;
+            for (o, side) in [(l, -1.0), (r, 1.0)] { for i in 0..n {
+                let [a, b] = [i, i + 1].map(|i| at(d, a.s + (b.s - a.s) * i as f64 / n as f64));
+                let up = |q: &Row| [0.1, 0.9].iter().filter_map(|t| ground(q.across(o + side * t))).fold(0.0, f64::max) - q.y;
+                if up(&a).max(up(&b)) < 0.35 || shared(&plan.decks, d, a.across(o + side), a.y) || shared(&plan.decks, d, b.across(o + side), b.y) { continue }
+                let (ha, hb) = ((up(&a) + 0.25).clamp(0.05, HEAD), (up(&b) + 0.25).clamp(0.05, HEAD));
+                let far = o + side * 0.35;
+                face([v(&a, o, -0.3), v(&b, o, -0.3), v(&b, o, hb), v(&a, o, ha)], over, FACE, false, true);
+                face([v(&a, o, ha), v(&b, o, hb), v(&b, far, hb), v(&a, far, ha)], v(&a, o, 40.0), FACE, false, true);
+                face([v(&a, far, -0.3), v(&b, far, -0.3), v(&b, far, hb), v(&a, far, ha)], v(&a, o + side * 20.0, 1.0), FACE, false, true);
+            } }
+            continue;
+        }
+        let (ra, rb) = (room(a), room(b));
+        face([v(a, l, ra), v(a, r, ra), v(b, r, rb), v(b, l, rb)], over, ROOF, false, true);
+        for (wall, side) in [(l, 1.0), (r, -1.0)] {
+            if shared(&plan.decks, d, a.across(wall), a.y) && shared(&plan.decks, d, b.across(wall), b.y) {
+                // (another road goes on beside this one: only the strip between the two is closed)
+                let edge = wall + side * LEDGE;
+                face([v(a, wall, -0.01), v(a, edge, -0.01), v(b, edge, -0.01), v(b, wall, -0.01)], over, KERB, false, true);
+                continue;
+            }
+            let kerb = wall + side * (LEDGE - 0.05);
+            let mut up = |o: [f64; 2], a_: [f64; 2], b_: [f64; 2], tint: S| face([v(a, o[0], a_[0]), v(a, o[1], a_[1]), v(b, o[1], b_[1]), v(b, o[0], b_[0])], over, tint, false, true);
+            up([wall; 2], [1.1, ra], [1.1, rb], WALL);
+            up([wall; 2], [LEDGE_HIGH, 1.1], [LEDGE_HIGH, 1.1], LOW);
+            up([wall, kerb], [LEDGE_HIGH; 2], [LEDGE_HIGH; 2], KERB);
+            up([kerb; 2], [-0.3, LEDGE_HIGH], [-0.3, LEDGE_HIGH], KERB);
+        }
+    }
+    // the wall round the hole
+    for (s, way, open) in ends {
+        let k = d.rows.partition_point(|q| q.s < s + way * 0.5).clamp(1, d.rows.len() - 1) - 1;
+        if !open || !mine(k) { continue }
+        let q = at(d, s);
+        // out from the hole as far as there is no other road, whose own hole that would be
+        let wing = |from: f64, side: f64| (1..=(WING * 2.0) as usize).map(|i| i as f64 / 2.0).take_while(|w| { let p = q.across(from + side * w); !plan.roads.edge(p[0], p[1], |_| true).is_some_and(|h| h.d < 0.0 && ground(p).is_none_or(|g| (g - q.y).abs() < SAME)) && !shared(&plan.decks, d, p, q.y) }).last().unwrap_or(0.0);
+        let (lo, hi) = (l - wing(l, -1.0), r + wing(r, 1.0));
+        let back = |t: f64| Row { p: [q.p[0] + q.d[0] * way * t, q.p[1] + q.d[1] * way * t], ..q };
+        let top = ([l, (l + r) / 2.0, r].iter().filter_map(|o| ground(back(6.0).across(*o))).fold(q.y, f64::max) - q.y + 0.5).clamp(ROOM + 0.9, HEAD);
+        let (b, out_) = (back(0.7), back(-9.0));
+        for (o, h) in [([lo, l], [-1.0, top]), ([r, hi], [-1.0, top]), ([l, r], [ROOM, top])] {
+            if o[1] - o[0] > 0.05 { face([v(&q, o[0], h[0]), v(&q, o[1], h[0]), v(&q, o[1], h[1]), v(&q, o[0], h[1])], v(&out_, d.off, 3.0), FACE, false, true) }
+        }
+        // its top and its back, for whoever stands on the hill over it, and its two ends
+        face([v(&q, lo, top), v(&q, hi, top), v(&b, hi, top), v(&b, lo, top)], v(&q, d.off, 30.0), FACE, false, true);
+        face([v(&b, lo, ROOM), v(&b, hi, ROOM), v(&b, hi, top), v(&b, lo, top)], v(&back(20.0), d.off, 7.0), FACE, false, true);
+        for (o, far) in [(lo, lo - 9.0), (hi, hi + 9.0)] { face([v(&q, o, -1.0), v(&b, o, -1.0), v(&b, o, top), v(&q, o, top)], v(&q, far, 3.0), FACE, false, true) }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{bridge::Bridges, plan::Road};
+    use serde_json::{json, Value};
+    fn hill(p: P) -> Option<f64> { Some(if (100.0..200.0).contains(&p[0]) { 14.0 } else { 5.0 }) }
+    fn plan() -> Plan {
+        let b = json!({ "id": "r1", "highway": "primary", "under_s": [[100.0, 200.0]], "coords": (0..31).map(|i| [f64::from(i) * 10.0, 0.0, 5.0]).collect::<Vec<_>>() });
+        let mut r = Road { id: "r1".into(), line: (0..31).map(|i| [f64::from(i) * 10.0, 0.0]).collect(), half: 4.0, ..Road::default() };
+        Bridges::read(None, &Value::Null).of(&b, &mut r);
+        let mut p = Plan::default();
+        p.decks = Decks::new(r.decks.clone());
+        p
+    }
+    #[test]
+    fn a_road_goes_under_the_hill_and_out_again() {
+        let p = plan();
+        let d = &p.decks.all[0];
+        assert_eq!((p.decks.all.len(), d.under, d.s), (1, Some([100.0, 200.0]), [92.0, 208.0]));
+        assert!(d.has(95.0) && !d.off_the_ground(95.0) && d.off_the_ground(105.0), "what lies beside its road goes on up to the hill");
+        // whoever is on its road is, and whoever is on the hill is not
+        assert_eq!((p.decks.below(150.0, 1.0, 5.2, 14.0), p.decks.below(150.0, 1.0, 14.0, 14.0), p.decks.under(150.0, 1.0, 14.0)), (Some(5.0), None, None));
+        let m = &p.decks.mouths;
+        assert_eq!(m.len(), 4);
+        let cut = |p: S| m.iter().any(|m| m.has(p));
+        assert!(cut([102.0, 9.0, 1.0]) && cut([98.0, 6.0, 1.0]) && cut([98.0, 13.0, 1.0]) && !cut([102.0, 14.0, 1.0]) && !cut([102.0, 9.0, 6.0]) && !cut([110.0, 9.0, 0.0]));
+    }
+    #[test]
+    fn nothing_stands_in_its_way() {
+        let p = plan();
+        let all = shape(&p, &p.decks.all[0], &|_| true, &hill);
+        // along the road, at the height of a driver's eyes, and up to the wall
+        for f in &all { for q in f.at { assert!(!(q[2].abs() < 4.0 && q[1] > 5.1 && q[1] < 5.0 + ROOM - 0.01), "{q:?} is in the road") } }
+        // and every face looks at whoever is on the road, but for the headwalls
+        let lamps = lamps(&p.decks.all[0], &hill);
+        assert_eq!(lamps.len(), 10);
+        assert!(lamps.iter().all(|l| l.0.iter().all(|q| q[1] > 9.8 && q[2].abs() < 3.6)));
+    }
+    #[test]
+    fn no_sea_lies_on_a_road_below_it() {
+        let line: Vec<(P, f64, f64)> = (0..20).map(|i| { let x = f64::from(i) * 10.0; ([x, 0.0], x, if (5..=12).contains(&i) { -3.0 } else { 4.0 }) }).collect();
+        let d = dry(&line, 0.0, 4.0, |_| false);
+        assert_eq!((d[0].a, d[d.len() - 1].b), ([40.0, 0.0], [130.0, 0.0]));
+        assert!(d.iter().any(|d| d.off(90.0, 8.0) < 0.0) && d.iter().all(|d| d.off(90.0, 10.0) > 0.0));
+        assert!(dry(&line, 0.0, 4.0, |_| true).is_empty());
+    }
+}

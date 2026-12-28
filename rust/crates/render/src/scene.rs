@@ -16,8 +16,10 @@ pub struct Scene {
     /// of the last picture
     pub triangles: u32, pub draws: u32,
 }
+/// stretches of road that are lower than the sea and dry, at most (shaders/water.wgsl)
+pub const DRY: usize = 24;
 /// what is in a picture and is another in every one
-pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub things: &'a [Thing], /** the lights of what drives, the most wanted first */ pub lamps: &'a [Lamp], pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
+pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub things: &'a [Thing], /** the lights of what drives, the most wanted first */ pub lamps: &'a [Lamp], pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** where there is none, though the ground is lower: roads into a tunnel, `DRY` at most, each from where to where, and how far beside it */ pub dry: &'a [[f32; 5]], /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
 /// a buffer that is made anew when it is too small
 #[derive(Default, Clone)]
 pub(crate) struct Room(pub(crate) Option<wgpu::Buffer>);
@@ -53,7 +55,7 @@ impl Scene {
         let water = {
             let see = wgpu::ShaderStages::FRAGMENT;
             let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &[entry(0, see, picture()), entry(1, see, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true }), entry(2, wgpu::ShaderStages::VERTEX_FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
-            let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("sea"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("sea"), size: 16 + 32 * DRY as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             let how = How { own: Some(&one), behind: true, blend: true, ..Default::default() };
             (kit.pipeline(d, "water.wgsl", How { buffers: &of(36, Vertex, &wave), ..how }), kit.pipeline(d, "water.wgsl", How { flags: &["SEA"], ..how }), one, b)
         };
@@ -141,7 +143,12 @@ impl Scene {
         let sees = crate::scene::clip(&s.eye, size).0;
         let wet = s.sea.is_some() || self.pieces.values().any(|t| t.water.is_some() && in_view(&sees, t.round));
         if self.target.as_ref().is_none_or(|t| t.size != size || wet && t.under.is_none()) { self.target = Some(self.post.target(d, size, (wet || self.target.as_ref().is_some_and(|t| t.under.is_some())).then_some((&self.water.2, &self.water.3)))) }
-        if let Some([y, half]) = s.sea { g.queue.write_buffer(&self.water.3, 0, bytes(&[y, half, 1.0, 0.0])) }
+        if let Some([y, half]) = s.sea {
+            let mut b = [0f32; 4 + 8 * DRY];
+            b[..4].copy_from_slice(&[y, half, 1.0, s.dry.len().min(DRY) as f32]);
+            for (to, d) in b[4..].chunks_exact_mut(8).zip(s.dry) { to[..5].copy_from_slice(d) }
+            g.queue.write_buffer(&self.water.3, 0, bytes(&b))
+        }
         let due = self.shade.aim(&g.queue, &s.eye, s.sky.light.lamp);
         if self.clouds.size(g, size) { let c = &self.clouds; self.kit.clouds(d, [&c.shaded, &c.picture(), c.far(), &c.around]) }
         let (mut first, last) = self.timer.as_mut().and_then(Timer::writes).unzip();

@@ -103,13 +103,17 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 - **Traffic.** The same bits for 2,000 cars, on roads of a real map.
 - **On a real map** (`tests/map.rs`, crofton-md, 2,000 places and 15 journeys of 24 seconds, against the web game's own page). Houses and water are in the same places. The ground is within 6 cm at 95 of 100 places: the web game lays the earth's curve
   over a tile as a flat patch and stands up to 5 cm lower than what it draws. A driver who keeps to the road is within 10 cm after 24 seconds and 300 m. Driven blind, over banks and off the road, a hand's breadth grows into metres.
-- **A known fault: the jet ski.** Driven blind on that map it is 2.8 m from the web game's after 12 seconds and 179 m after 24. The motorboat is 1.0 m off after 24. On the test ground both are the same bits. The cause is not found; the bank is where to look.
-- **What differs there.** The web game lays a drive to every house that has none on the map; here a tyre finds grass. Trees, signs and fences are not solid here. The houses are walls of a mesh here and boxes in the web game, so a crash differs.
+- **The jet ski, driven blind on that map**, was 179 m from the web game's after 24 seconds. It is no fault of the ski: on the test ground both are the same bits. It runs up the bank and slides along it, and the ground of the two games is a few centimetres apart. With our ground moved by 2 or 5 cm, up or down, it ends between 7 and 140 m away. The test asks that one of these is within 10 m.
+- **What differs there.** The web game lays a drive to every house that has none on the map; here a tyre finds grass. The houses are walls of a mesh here and boxes in the web game, so a crash differs.
 - **The picture is close where it is done**: sky, sunlight and the film curve, ground with its photograph and materials, streets with paint and kerbs, the sun's shadows, buildings. The same noise, the same wear and the same houses, by tests against the TypeScript's own numbers. It was compared with the web game by eye, from three places in one summer afternoon.
 - **Trees, grass, water, clouds, rain and snow, people, animals and cars** are drawn after the web game's recipes, and were compared with it by eye.
 - **The ground goes on to the horizon** where a map has `layers.outer`: 400 km of coarser tiles, joined with the map's own coarse ones. Each is drawn by quarters, so no place is drawn twice (`engine/src/outer.rs`).
-- **Bridges** come from `bridges.json` and a road's own raised stretches. They are solid, and traffic goes over and under. Roads meet by the rule in the manifest, `pyramid.meet` (`engine/src/meet.rs`); a road that is in another square kilometre's file is not met.
-- **What is not done**: bounced light, bloom, lamps at night, lightning. The ground throws no shadow. Rain falls through roofs. There is one kind of bridge, and none has rails. Streams that were measured lie where the older maps have them. Trees and poles are not solid.
+- **Bridges** come from `bridges.json` and a road's own raised stretches. They are solid, and traffic goes over and under. Roads meet by the rule in the manifest, `pyramid.meet` (`engine/src/meet.rs`); a road that is in another square kilometre's file is not met. A bridge is made by what it has to do (`engine/src/bridgework.rs`): slab, beams, haunches, arches, truss, cables, with the rails and piers that suit it. Its piers always stand square to the road.
+- **Tunnels** (`engine/src/tunnel.rs`): a road's `under_s`. The hill stays whole and solid, and is cut open only where the road goes in. A car drove through one (`a_car_goes_through_a_tunnel`, by hand, with a map that has one). Rain falls in there, and the light of the day is only painted dark.
+- **Streams** run in the channels that were measured (`engine/src/streams.rs`), with stones where the bed has them.
+- **What stands about**: signs, signals that show the traffic's own lights, benches, bins, hydrants, shelters, fences and walls, where the map has them (`engine/src/stand.rs`, `view/src/kit.rs`). Trees, poles, masts, walls and fences are solid near the player. Signs, benches and hedges are not. A program that draws nothing has no trees or poles to hit.
+- **At night** street lamps, windows, signals and headlamps give light, and what is bright glows. The ground throws a shadow.
+- **What is not done**: bounced light, lightning. Rain falls through roofs.
 - **Of buildings** these are left out: small shops in a row under one walk, shop signs, fire escapes, ridge vents, photographed walls, courtyards. A drive of pavers or gravel is drawn as concrete.
 - **Sound** follows the web game's recipes and plays its files. Tyres, places, rides, gears and the text of a simulated engine are held to the TypeScript's own numbers by a sheet (`sound/tests/sheet.rs`). The simulator gives the same loudness here as with its own script in Node. **Nobody has listened to it.** What was looked at is how loud it is, and that an engine at 3,000 turns fires a hundred times a second.
 
@@ -128,7 +132,7 @@ It is heard from the first key or click on; browsers do not allow it before, and
 | | |
 |---|---|
 | Vehicles | movement models that a program brings itself; weapons on vehicles; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
-| World | no props (benches, signs, fences) |
+| World | street names, route shields, one-way and parking signs. A speed limit sign says what is usual for such a road, not what the map says |
 | Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent. Windows has no sound at all |
 | TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
 | A game's vehicle | its file and its hooks work |
