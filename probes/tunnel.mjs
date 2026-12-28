@@ -24,16 +24,19 @@ await p.waitForFunction(() => !!window.piedmont?.site && !!window.piedmont.physi
 const bad = { floor: [], ahead: [], roof: [], hill: [], ask: [] }
 for (let k = 0; k < pts.length; k += 12) {
   const part = pts.slice(k, k + 12), mid = part[part.length >> 1]
-  const got = await p.evaluate(async ({ part, mid }) => {
+  const got = await p.evaluate(async ({ part, mid, first }) => {
     const P = window.piedmont, S = P.site, W = P.physics, up = { x: 0, y: 1, z: 0 }, down = { x: 0, y: -1, z: 0 }
+    if (P.fly) P.fly.enabled = false
     P.camera.position.set(mid.x, mid.y + 2, mid.z)
+    // the first place waits for the map to arrive round it
+    for (let t = 0, idle = 0; t < (first ? 240 : 20) && idle < 3; t++) { await new Promise((r) => setTimeout(r, 1000)); P.camera.position.set(mid.x, mid.y + 2, mid.z); const g = S.graded?.(); idle = !g || g.pendingNear + g.unfinishedHere === 0 ? idle + 1 : 0 }
     for (let i = 0; i < 25; i++) { W.update({ x: mid.x, y: mid.y, z: mid.z }, 1 / 60); await new Promise((r) => setTimeout(r, 40)) }
     return part.map((q) => {
       const from = { x: q.x, y: q.y + 1, z: q.z }, l = Math.hypot(1, q.up), dir = { x: q.dx / l, y: q.up / l, z: q.dz / l }, top = S.groundAt(q.x, q.z)
-      const fl = W.rayHit(from, down, 30), hi = W.rayHit({ ...from, y: top + 30 }, down, 80)
-      return { floor: fl === null ? null : from.y - fl, ahead: [0.7, 2.5].map((h) => W.rayHit({ ...from, y: q.y + h }, dir, 8)), roof: W.rayHit(from, up, 12), hill: hi === null ? null : top + 30 - hi, top, ask: S.groundAt(q.x, q.z, q.y + 0.5), edge: S.edgeDistance(q.x, q.z, q.y + 0.5) }
+      const fl = W.rayHit(from, down, 30), hi = W.rayHit({ ...from, y: top + 1.5 }, down, 80)
+      return { floor: fl === null ? null : from.y - fl, ahead: [0.7, 2.5].map((h) => W.rayHit({ ...from, y: q.y + h }, dir, 8)), roof: W.rayHit(from, up, 12), hill: hi === null ? null : top + 1.5 - hi, top, ask: S.groundAt(q.x, q.z, q.y + 0.5), edge: S.edgeDistance(q.x, q.z, q.y + 0.5) }
     })
-  }, { part, mid })
+  }, { part, mid, first: k === 0 })
   got.forEach((g, i) => {
     const q = part[i], say = (what, v) => bad[what].push(`s ${q.s.toFixed(0)} (${q.x.toFixed(0)}, ${(-q.z).toFixed(0)}): ${JSON.stringify(v)}`)
     if (g.floor === null || Math.abs(g.floor - q.y) > 0.5) say('floor', [g.floor, q.y])
@@ -45,5 +48,5 @@ for (let k = 0; k < pts.length; k += 12) {
 }
 await b.close()
 console.log(`${id}: ${pts.length} places`)
-for (const [k, l] of Object.entries(bad)) console.log(`${l.length ? 'FAIL' : 'ok  '} ${k}  ${l.length}`, l.slice(0, 6).join(' | '))
+for (const [k, l] of Object.entries(bad)) console.log(`${l.length ? 'FAIL' : 'ok  '} ${k}  ${l.length}`, l.slice(0, 12).join(' | '))
 process.exit(Object.values(bad).some((l) => l.length) ? 1 : 0)

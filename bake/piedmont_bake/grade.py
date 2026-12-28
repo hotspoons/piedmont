@@ -101,6 +101,7 @@ HOME_M = 1000.0
 DECK_IN_EARTH_M = 3.0
 #: over a tunnel the road before it says nothing about the ground: this wide past its paving (the headwall), and as far as any verge reaches
 PORTAL_WING_M, TUNNEL_REACH_M = 4.0, 60.0
+STATION_REACH_M = 5.0
 #: a deck is at least this many stations (5 m each) long; a gap in one up to this many is not a gap
 DECK_MIN_STATIONS = 3
 DECK_GAP_STATIONS = 2
@@ -423,6 +424,7 @@ class Stations:
     order: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))  # insertion order
     under: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))  # in a tunnel: the ground goes on over it
     portal: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))  # the last on the ground before a tunnel
+    reach: np.ndarray = field(default_factory=lambda: np.zeros(0))  # how far the road goes on past the last on the ground: half a step, or to the portal
 
 
 def _to_world(coords) -> np.ndarray:
@@ -777,6 +779,14 @@ class RoadModel:
         st.portal = np.zeros(len(st.x), bool)
         st.portal[1:] |= same & st.under[:-1] & ~off_ground[1:]
         st.portal[:-1] |= same & st.under[1:] & ~off_ground[:-1]
+        # the portal stands between two stations: the road is on the ground right up to it
+        st.reach = np.full(len(st.x), k.EDGE_BAND_M)
+        for r in self.roads:
+            src = self.m["spine"] if r.who == 0 else self.branches[r.who - self.branch_who0]["br"] if r.who >= self.branch_who0 else {}
+            at = np.asarray([v for q in src.get("under_s") or [] for v in q], float)
+            if len(at):
+                m = np.flatnonzero((st.who == r.who) & st.portal)
+                st.reach[m] = np.min(np.abs(st.s[m][:, None] - at[None, :]), axis=1, initial=STATION_REACH_M)
         st.order = np.arange(len(st.x))
         self.st = st
         self.road_station_count = len(st.x)
@@ -891,6 +901,7 @@ class RoadModel:
         st.end = np.concatenate([st.end, np.zeros(len(a), np.int8)])
         st.under = np.concatenate([st.under, np.zeros(len(a), bool)])
         st.portal = np.concatenate([st.portal, np.zeros(len(a), bool)])
+        st.reach = np.concatenate([st.reach, np.full(len(a), self.k.EDGE_BAND_M)])
         st.band = np.concatenate([st.band, np.full(len(a), self.k.EDGE_BAND_M if band is None else band)])
         st.order = np.concatenate([st.order, n0 + np.arange(len(a))])
 
@@ -1075,9 +1086,11 @@ class RoadModel:
                 if grade:
                     # where a road goes out onto its bridge the earth under it ends square, as in the viewer: its last
                     # station's disc reached half a carriageway on under the deck
-                    past = along * st.end[si] - k.EDGE_BAND_M
+                    past = along * st.end[si] - st.reach[si]
                     sq = (st.end[si] != 0) & (past > 0)
                     d[sq] = np.hypot(np.maximum(0.0, lat[sq] - st.half[si][sq]), past[sq])
+                    up_to = st.portal[si] & (past <= 0) & (along * st.end[si] > 0)
+                    d[up_to] = lat[up_to] - st.half[si][up_to]
                     # at a tunnel's mouth it stops dead: over the tunnel the earth is the earth's own from the portal on, and
                     # none of the road's stations further back reaches in there either
                     in_hill = st.portal[si] & (past > 0) & (past < TUNNEL_REACH_M) & (lat < st.half[si] + PORTAL_WING_M)

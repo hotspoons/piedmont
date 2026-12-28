@@ -19,7 +19,7 @@ const LEDGE_H = 0.22
 /** the roof over the road, and the least it is let down to where the earth is thin */
 const ROOM_M = 5.2, ROOM_LEAST_M = 4.4
 /** the raster climbs from the road to the earth within a pixel or two: this far either side of the portal the drawn ground is cut */
-export const CUT_M = 5
+export const CUT_M = 8
 const STEP_M = 5
 /** a piece is built, and let go, as one */
 const PIECE_M = 120
@@ -60,7 +60,8 @@ export interface Piece { key: string; who: number; id: string; s: Span; x: numbe
 
 export interface TubeArrays { pos: Float32Array; nor: Int8Array; col: Uint8Array }
 
-const WALL: RGB = [0.62, 0.61, 0.57], WALL_LOW: RGB = [0.46, 0.45, 0.42], ROOF: RGB = [0.24, 0.24, 0.24], LEDGE: RGB = [0.5, 0.49, 0.46], FACE: RGB = [0.56, 0.54, 0.5], LAMP: RGB = [1, 0.93, 0.78]
+// the light of the sky reaches in here as if there were no hill: so all of it is darker than its paint
+const WALL: RGB = [0.34, 0.335, 0.31], WALL_LOW: RGB = [0.22, 0.215, 0.2], ROOF: RGB = [0.09, 0.09, 0.09], LEDGE: RGB = [0.26, 0.255, 0.24], FACE: RGB = [0.56, 0.54, 0.5], LAMP: RGB = [1, 0.93, 0.78]
 const SAME_TUBE_M = 3
 
 /** a point `u` metres to the right of the road's line */

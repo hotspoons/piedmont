@@ -2272,7 +2272,13 @@ if (uLodOn > 0.5) {
     return best
   }
   let due = false // as of the last yield: asked for every tick it would cost more than the work
-  const pumpSlice = () => sliceFor(scaledMs(T.STREAM_BUDGET_MS), frameIdle, due)
+  /**
+   * After a jump across the map the roads round the landing, and the bridges that come with them, get a good part of
+   * each frame until they stand: a few slow frames where everything is new, and not seconds of roads without bridges.
+   */
+  const LANDING_MS = 8000, LANDING_SLICE_MS = 32
+  let landedAt = -Infinity
+  const pumpSlice = () => Math.max(sliceFor(scaledMs(T.STREAM_BUDGET_MS), frameIdle, due), due && performance.now() - landedAt < LANDING_MS ? LANDING_SLICE_MS : 0)
   /**
    * Over nought while a road is being taken into the network, or a house's drive is: another one started
    * in the middle would be met by half of it. Only what stands beside the roads is interrupted.
@@ -5743,6 +5749,7 @@ if (uLodOn > 0.5) {
           // drive Rich tests at.)
           if (velocity.length() * dt > 300) velocity.set(0, 0, 0)
         } else velocity.set(0, 0, 0)
+        if (Number.isFinite(prevEye.x) && prevEye.distanceTo(eye) > 300) landedAt = performance.now()
         prevEye.copy(eye)
         prevTime = time
         // the tiles' focus: two seconds out at most — further and the tile under the car would
