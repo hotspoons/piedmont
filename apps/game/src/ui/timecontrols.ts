@@ -16,6 +16,7 @@
 // thing a clock must not do (the same rule the rest of this app follows — see map.ts).
 
 import { el } from './shell'
+import { dateOf, dayName, dayOfYear } from './yearday'
 
 export interface TimeControlsOpts {
   /** the simulated time as local parts in the site's zone, the offset from real time, and where real weather for it comes from */
@@ -85,9 +86,20 @@ export function timeControls(o: TimeControlsOpts): { el: HTMLElement; stop: () =
   scrubHead.append(el('span', 'field-label', 'Time of day'), scrubRead)
   scrub.append(scrubHead, slider, marks)
 
+  // and the whole year, a day a step
+  const year = el('div', 'timectl-scrub'), yearHead = el('div', 'timectl-scrub-head'), yearRead = el('span', 'timectl-scrub-read')
+  const days = el('input', 'range') as HTMLInputElement
+  days.type = 'range'
+  days.min = '0'
+  days.max = '364'
+  days.step = '1'
+  days.setAttribute('aria-label', 'Day of the year')
+  yearHead.append(el('span', 'field-label', 'Day of the year'), yearRead)
+  year.append(yearHead, days)
+
   const row = el('div', 'timectl-row')
   row.append(el('span', 'field-label', 'Date'), date, el('span', 'field-label', 'Time'), time, now)
-  wrap.append(scrub, row, off)
+  wrap.append(scrub, year, row, off)
 
   let dragging = false
   const push = () => {
@@ -102,6 +114,18 @@ export function timeControls(o: TimeControlsOpts): { el: HTMLElement; stop: () =
     if (time.value !== t) time.value = t
     o.setLocal(s.date, t)
   }
+  days.oninput = () => {
+    const s = o.read(), d = dateOf(Number(s.date.slice(0, 4)), Number(days.value))
+    showDay(d)
+    if (date.value !== d) date.value = d
+    o.setLocal(d, s.time)
+  }
+  const showDay = (d: string) => {
+    const n = dayOfYear(d)
+    if (Number(days.value) !== n) days.value = String(n)
+    days.style.setProperty('--fill', `${(n / 364) * 100}%`)
+    yearRead.textContent = dayName(n)
+  }
   date.onchange = push
   time.onchange = push
   slider.oninput = pushSlider
@@ -111,6 +135,7 @@ export function timeControls(o: TimeControlsOpts): { el: HTMLElement; stop: () =
     refresh(true)
   }
   slider.addEventListener('pointerdown', () => { dragging = true })
+  days.addEventListener('pointerdown', () => { dragging = true })
   window.addEventListener('pointerup', endDrag)
   window.addEventListener('pointercancel', endDrag)
   now.onclick = () => {
@@ -119,7 +144,7 @@ export function timeControls(o: TimeControlsOpts): { el: HTMLElement; stop: () =
   }
 
   // while a field has focus, or the day slider is being dragged, the person owns it
-  const held = () => dragging || document.activeElement === date || document.activeElement === time || document.activeElement === slider
+  const held = () => dragging || document.activeElement === date || document.activeElement === time || document.activeElement === slider || document.activeElement === days
   const fill = () => slider.style.setProperty('--fill', `${(Number(slider.value) / (DAY_MIN - 1)) * 100}%`)
   function refresh(force = false) {
     const s = o.read()
@@ -130,6 +155,7 @@ export function timeControls(o: TimeControlsOpts): { el: HTMLElement; stop: () =
       if (slider.value !== d) slider.value = d
       fill()
       scrubRead.textContent = timeFromMinutes(Number(d))
+      showDay(s.date)
     }
     off.textContent = [offsetLabel(s.offsetMs), s.rate === 1 ? '' : `${s.rate}×`, s.weather ? `weather: ${s.weather}` : ''].filter(Boolean).join(' · ')
   }

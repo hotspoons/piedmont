@@ -102,3 +102,20 @@ export function overcast(air: Air, cells: Cell[] = [], x = 0, z = 0, h = 0): num
   }
   return 0.95 * (1 - open)
 }
+
+/** a deck this thin in the sky is not the one it rains out of */
+const RAINS_FROM = 0.2
+/**
+ * How much of what falls on the ground falls past an eye `h` metres above it, 0 to 1. Rain is made inside a cloud: all of it
+ * is there under the base, less and less up through the cloud, and none over its top. The steady rain is the lowest
+ * sheet's (nimbostratus), a shower its own tower's.
+ */
+export function fallingAt(air: Air, cells: Cell[], x: number, z: number, h: number): number {
+  const through = (base: number, top: number) => 1 - smooth(base + (top - base) * 0.35, top, h)
+  const shower = rainUnder(cells, x, z), steady = Math.max(0, air.rain - shower)
+  if (steady + shower <= 0) return 1
+  const deck = [air.low, air.mid, air.heaps, air.high].find((l) => l.cover > RAINS_FROM)
+  let sum = steady * (deck ? through(deck.base, deck.top) : 1 - smooth(1500, 3000, h))
+  for (const c of cells) if (c.rain > 0) sum += rainUnder([c], x, z) * through(c.base, c.top)
+  return clamp(sum / (steady + shower))
+}

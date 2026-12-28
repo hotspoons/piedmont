@@ -19,6 +19,7 @@ import { ACTION_LABELS, type Action, type GameSettings } from '../game/session/g
 import type { UiSound } from './uisound'
 import { MenuView, type MenuSection } from './menuview'
 import { button, el } from './shell'
+import { FIRST_YEAR, dateOf, dayName, dayOfYear } from './yearday'
 
 /** a setting with a fixed set of values: the menu steps through them with ‹ › */
 export interface Choice<T extends string = string> {
@@ -52,11 +53,16 @@ export interface GameMenuHost {
   transport: { list(): { value: string; label: string }[]; get(): string; set(id: string): void }
   race: { active(): boolean; abandon(): void }
   display: {
+    /** `date`: today; `pick`: the day `date` below says; or a season by its name */
     season: Choice
+    /** the day it is there, `2012-10-29` */
+    date: { get(): string; set(date: string): void }
     style: Choice
     relief: Choice
     trees: Choice
     weather: Choice
+    /** which moment's weather, where that is real */
+    weatherWhen: Choice
     upkeep: Choice
     puddles: Flag
     reflections: Choice
@@ -247,8 +253,23 @@ export class GameMenu {
       items.push({ kind: 'slider', label: 'Time of day', min: 0, max: 1439, step: 15, get: () => t.get(), set: (v) => t.set(v), format: clock })
       items.push(flag('Follow the real clock', { get: () => t.real(), set: (v) => (v ? t.now() : t.set(t.get())) }, 'The date and time it is at this place now'))
     }
-    if (p.allows('display.season')) items.push(choice('Season', d.season))
-    if (p.allows('display.weather')) items.push(choice('Weather', d.weather, REAL_NOTE), flag('Puddles all the time', d.puddles, 'Standing water in the streets in any weather, not only after rain'))
+    // a choice with something more to ask shows it under itself
+    const opens = (c: Choice): Choice => ({ get options() { return c.options }, get: () => c.get(), set: (v) => { c.set(v); this.policyChanged() } })
+    if (p.allows('display.season')) {
+      items.push(choice('Season', opens(d.season)))
+      if (d.season.get() === 'pick') {
+        const year = () => Number(d.date.get().slice(0, 4))
+        items.push(
+          { kind: 'slider', label: 'Date', min: 0, max: 364, step: 1, get: () => dayOfYear(d.date.get()), set: (v) => d.date.set(dateOf(year(), v)), format: dayName },
+          { kind: 'slider', label: 'Year', min: FIRST_YEAR, max: new Date().getFullYear(), step: 1, get: year, set: (v) => d.date.set(dateOf(v, dayOfYear(d.date.get()))), format: String },
+        )
+      }
+    }
+    if (p.allows('display.weather')) {
+      items.push(choice('Weather', opens(d.weather), REAL_NOTE))
+      if (d.weather.get() === 'real') items.push(choice('Weather from', d.weatherWhen))
+      items.push(flag('Puddles all the time', d.puddles, 'Standing water in the streets in any weather, not only after rain'))
+    }
     return items
   }
 

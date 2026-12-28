@@ -13,7 +13,7 @@ import { tickBreeze } from './visuals/breeze'
 import { loadClimate } from './world/climate'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { airAbove, computeSky, dipAt, luminance, SKY_H, SKY_W, type SkyModel } from './visuals/atmosphere'
-import { overcast, shutOff } from './weather/relations'
+import { fallingAt, overcast, shutOff } from './weather/relations'
 import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
@@ -137,6 +137,7 @@ import { plantUniforms } from './flora/plantmaterial'
 import { STYLE, styled, isStyle, type Style } from './visuals/style'
 import { setRelief, relief, clampRelief, spineDatum, reliefManifest } from './visuals/relief'
 import { WorldClock, sunMoment, sunPosition, sunVector } from './visuals/sun'
+import { placeZone } from './visuals/placezone'
 import { readClockPin, saveClockPin, shortDate } from './visuals/clockpin'
 import { SplatField, attachmentsFor } from './visuals/splats'
 import { antialiasFor, bootSlug, noteCaptureAttached, postAAFor } from './visuals/render'
@@ -568,23 +569,13 @@ applyDetail(tuneUI, detailNow(), false)
 // a browser that saved SCREEN_WAKE_LOCK on gets its lock back at boot, not at the first retune
 void setWakeLock(T.SCREEN_WAKE_LOCK > 0)
 
-/**
- * The zone the clock's date and time are read and written in.
- *
- * The SITE's, not the browser's. A world in Maryland shows Maryland's evening whoever is looking
- * at it — otherwise setting "19:00" from another continent puts the sun somewhere else, which is
- * exactly the trap a headless probe fell into earlier today when it asked for 22:00, got UTC, and
- * measured a sky with the sun ten degrees above the horizon.
- *
- * Longitude is the honest approximation: an IANA zone would need a lookup this app does not carry,
- * and the difference between solar time and civil time is under an hour almost everywhere.
- */
+/** the time zone of the map on screen (visuals/placezone.ts); without a map, the viewer's */
+let zoneOf: { lat: number; lon: number; zone: string } | null = null
 function siteZone(): string {
-  const lon = site?.manifest.frame?.anchor?.lon
-  if (lon === undefined) return Intl.DateTimeFormat().resolvedOptions().timeZone
-  const off = Math.round(lon / 15)
-  // Etc/GMT is signed the other way round from everything else, which is a real and famous trap
-  return off === 0 ? 'Etc/GMT' : `Etc/GMT${off > 0 ? '-' : '+'}${Math.abs(off)}`
+  const a = site?.manifest.frame?.anchor, own = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (a?.lon === undefined) return own
+  if (zoneOf?.lon !== a.lon || zoneOf.lat !== a.lat) zoneOf = { lat: a.lat, lon: a.lon, zone: placeZone(a.lat, a.lon, own) }
+  return zoneOf.zone
 }
 const ui = new ViewerUI({
   drawer: { why: drawer.why, get: () => (gpu ? 'webgpu' : 'webgl'), set: chooseDrawer },
@@ -678,12 +669,8 @@ const menu = new GameMenu({
     abandon: () => { raceWorld?.session.abandon(); toast('Race abandoned. Drive back into the ring to try again', 'info', 5000) },
   },
   display: {
-    season: {
-      // the date it goes by is said, so a clock somebody moved can be seen to have been moved
-      get options() { return [{ value: 'date', label: `by the date (${shortDate(worldClock.parts(siteZone()).date)}${T.WINTER_TREES > 0 ? '' : ', no winter'})` }, ...SEASONS.map((v) => ({ value: v as string, label: v as string }))] },
-      get: () => (seasonPinned ? season : 'date'),
-      set: (v) => { if (v === 'date') seasonByDate(); else setSeason(v as Season) },
-    },
+    get season() { return dayChoice },
+    date: { get: () => worldClock.parts(siteZone()).date, set: (d) => setWorldTime(d, worldClock.parts(siteZone()).time) },
     style: { options: STYLES.map((v) => ({ value: v, label: v })), get: () => style, set: (v) => setStyle(v as Style) },
     relief: {
       options: RELIEFS.map((k) => ({ value: k, label: k === '1' ? 'as measured' : `${k}× hills` })),
@@ -696,6 +683,11 @@ const menu = new GameMenu({
       set: (v) => chooseTrees(v as 'realistic' | 'cards' | 'lollipop'),
     },
     weather: { options: WEATHERS.map((v) => ({ value: v, label: weatherLabel(v) })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
+    weatherWhen: {
+      options: [{ value: 'now', label: 'current' }, { value: 'clock', label: 'season date and time' }],
+      get: () => (T.WEATHER_WHEN < 0.5 ? 'now' : 'clock'),
+      set: (v) => { tuneKey('WEATHER_WHEN')?.set(v === 'clock' ? 1 : 0); onTuneChange() },
+    },
     upkeep: { get options() { return upkeepChoice().options }, get: () => upkeepChoice().value, set: (v) => chooseUpkeep(v) },
     reflections: {
       options: [{ value: 'auto', label: 'auto' }, { value: 'full', label: 'full' }, { value: 'simple', label: 'simple' }],
@@ -5106,7 +5098,7 @@ function applySky(s: Season, env = true) {
   skyOpen = openAbove()
   skyKm = eyeKm()
   // over the cloud it is a clear day
-  const w = skyOpen > 0 ? { ...under, skyMix: under.skyMix * (1 - skyOpen) } : under
+  const w = skyOpen > 0 ? { ...under, skyMix: under.skyMix * (1 - skyOpen), fogScale: THREE.MathUtils.lerp(under.fogScale, Math.min(1, under.fogScale), skyOpen) } : under
   const sunAt = sunNow()
   // day 1 → night 0, across civil twilight: the light changes fastest right at the horizon, which
   // is why the band is −6° to +4° and not something symmetric and tidy
@@ -5322,6 +5314,8 @@ function applyLights() {
 const litLamps = (): Pick<LampRig, 'lamps' | 'streaks' | 'floodLamps'> & { level: number } | null =>
   modeLamps?.root.parent ? modeLamps : drive.car ? { lamps: () => drive.car!.lamps(), streaks: () => drive.car!.streaks(), floodLamps: () => drive.car!.floodLamps(), level: drive.car.lampLevel } : null
 
+/** the moment whose weather it is. Real weather is what is outside now, unless it is asked for the world's own date and time */
+const weatherMs = (): number => (weather.choice === 'real' && T.WEATHER_WHEN < 0.5 ? Date.now() : worldClock.ms)
 /** the weather the WEATHER knob selects */
 function weatherNow(): Weather {
   return WEATHERS[Math.min(WEATHERS.length - 1, Math.max(0, Math.round(T.WEATHER)))]
@@ -5330,6 +5324,23 @@ function weatherNow(): Weather {
 let seasonPinned = !!url.param('season')
 function followDate() {
   if (!seasonPinned) site?.setDay(plantDay(worldClock.parts(siteZone()).date, T.WINTER_TREES > 0))
+}
+/** somebody is choosing the date, though it may still be today's */
+let datePicked = false
+/** which day it is made to be, for the menu and the settings: today, one that was picked, or a season whatever the day */
+const dayChoice = {
+  get options() {
+    const bare = T.WINTER_TREES > 0 ? '' : ', no winter'
+    return [{ value: 'date', label: `today (${shortDate(realDate())}${bare})` }, { value: 'pick', label: 'pick a date' }, ...SEASONS.map((v) => ({ value: v as string, label: v as string }))]
+  },
+  get: () => (seasonPinned ? season : datePicked || worldClock.parts(siteZone()).date !== realDate() ? 'pick' : 'date'),
+  set: (v: string) => {
+    datePicked = v === 'pick'
+    if (v !== 'date' && v !== 'pick') { setSeason(v as Season); return }
+    const now = worldClock.parts(siteZone())
+    if (v === 'date' && now.date !== realDate()) setWorldTime(realDate(), now.time)
+    seasonByDate()
+  },
 }
 /** the season back to what the date says: the leaves turn as the days go by */
 function seasonByDate(): void {
@@ -6356,10 +6367,11 @@ function frame() {
    */
   const nowReal = performance.now()
   // the lamps are counted a frame after they light: a jump into the night had its town glow twenty seconds late
-  if (weather.tick(worldClock.ms, real, camera.position.x, camera.position.z, nowReal / 1000)) {
+  if (weather.tick(weatherMs(), real, camera.position.x, camera.position.z, nowReal / 1000)) {
     site?.setWeather(fallingOf(weather.air), lookOf(weather.air, weather.grey))
     clouds.setAir(weather.air, weather.cells, camera.position.x, camera.position.z)
   }
+  site?.setFalling(fallingAt(weather.air, weather.cells, camera.position.x, camera.position.z, Math.max(0, camera.position.y - clouds.ground)))
   if (!paused) {
     tickBreeze(weather.air, real)
     lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx, much: T.LIGHTNING, soft: calm.matches })

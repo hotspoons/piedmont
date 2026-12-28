@@ -36,9 +36,13 @@ on opens beside them (on a phone, in place of them):
 - **Playing**: how you get about (the car, on foot, on wheels, an
   animal, an aircraft, the free camera) and
   whether the world is solid (applies when the world next loads).
-- **Time and weather**: the time of day, the season and the weather. The season goes by the date unless
-  you pick one, and says which date that is. An hour you set is kept for next time; a date you set
-  is kept until you close the tab.
+- **Time and weather**: the time of day, the season and the weather. The season goes by today's
+  date. *Pick a date* opens a slider with a stop for every day of the year and one for the year, or you can have a
+  season whatever the date. With *Real* weather you choose where it is from: *Current*, what it is like outside there now,
+  or *Season date and time*, what it was like at the date and hour you set, back to about 1950 (radar from 2013), or the
+  forecast for up to a week ahead. Set 29 October 2012 for Hurricane Sandy. Real weather asks the US National Weather
+  Service and the Iowa Environmental Mesonet, whose servers see your network address, and nothing is asked until you choose
+  it. An hour you set is kept for next time; a date you set is kept until you close the tab.
 - **Graphics**: detail, reflections, smooth edges, style, hill height and trees, and **Upkeep**: how well
   every place is kept, from *Idyllic* through *Lived-in* and *Worn* to *Neglected*, or as each world has it.
 - **Layers**: show or hide each part of the world.

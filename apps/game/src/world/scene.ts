@@ -258,6 +258,8 @@ export interface Site {
   setWeather: (w: Falling, look?: WeatherLook) => void
   /** the weather the sky should show, including a taper that is still in progress */
   weatherLook: () => WeatherLook
+  /** 0 to 1: how much of what falls does so at the height of the eye */
+  setFalling: (share: number) => void
   weatherBlending: () => boolean
   weather: { current: Falling; settled: number; particles: number; wetness: number }
   /** per-frame: move the near-field tree models and the grass ring to follow the eye; fwd/pitch shape the LOD footprint */
@@ -5929,6 +5931,7 @@ if (uLodOn > 0.5) {
     },
     cropRows: crops?.counts ?? {},
     setWeather: (w: Falling, look?: WeatherLook) => precip?.set(w, look),
+    setFalling: (share) => { if (precip) precip.aloft = share },
     weatherLook: () => precip?.presented() ?? WEATHER[precip?.current ?? 'clear'],
     weatherBlending: () => precip?.blending ?? false,
     get weather() {
