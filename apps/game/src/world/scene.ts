@@ -58,7 +58,7 @@ import { DryRoads } from './dryroads'
 import { bridgeView } from './bridges/bridgeview'
 import { bridgeSpans, doubts, isUp, onRoad, SAME_ROAD_M, STEP_UP_M, surfaceUnder, UpField, type UpStation } from './levels'
 import { createBridges, liftAt, loadBridges, type BridgeItem, type Bridges, type Level } from './bridges/bridges'
-import { Budget, sliceWatch, paced } from './budget'
+import { Budget, sliceWatch, paced, Turn } from './budget'
 import { CELL_M, ROUND, StationGrid } from './stationgrid'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
@@ -2444,11 +2444,13 @@ if (uLodOn > 0.5) {
     // roads are taken into the network as a whole, and a stretch that bends for it is built again there and then
     busy: (u) => (whole > 0 || making.length > 0) && isRoad(u as GradeUnit),
   }
+  /** one frame's work for all units together: the one under way, those that interrupt it, those that follow */
+  const pumpTurn = new Turn()
   const buildUnit = async (u: GradeUnit): Promise<void> => {
     u.done = true
     if (KEPT.test(u.key)) keep.of(u)
     due = isDue() || (isRoad(u) && unitDist(u) < ROAD_DUE_M)
-    const budget = new Budget(pumpSlice)
+    const budget = new Budget(pumpSlice, pumpTurn)
     const interrupted = currentUnitKey
     budget.between = async () => {
       let next = roadDue()
@@ -3376,7 +3378,8 @@ if (uLodOn > 0.5) {
     /** build what stands under s0 … s1 of a road, when the roads it crosses are here */
     const raiseBridges = async (who: number, s0: number, s1: number, budget: Budget) => {
       await settleBridges(who, s0, s1, budget)
-      madeBridges.buildRoad(who, s0, s1)
+      whole++ // no road comes or bends while it is worked out
+      try { (await paced(madeBridges.buildRoadSteps(who, s0, s1), () => budget.tick()))() } finally { whole-- }
     }
     const branchUnits: GradeUnit[] = []
     /**
@@ -3712,13 +3715,13 @@ if (uLodOn > 0.5) {
       // THE ROAD COMES WITH ITS BRIDGE: what is under it and beside it first, then all of it in one frame
       const things: THREE.Object3D[] = [], old = chunkThings.get(key), who = branchWho0 + i, s0 = st[0].s, s1 = st[st.length - 1].s
       await settleBridges(who, s0, s1, budget)
+      const bridgesUp = await paced(madeBridges.buildRoadSteps(who, s0, s1, bent && [Math.max(s0, bent[0]), Math.min(s1, bent[1])]), () => budget.tick())
       for (const o of [branchRoad[i].base[k], branchRoad[i].holed[k]]) if (o) forget(o)
       branchRoad[i].holed[k] = null
       for (const o of old ?? []) { road.remove(o); disposeDeep(o) }
       if (old) climbs.clear(`branch:${key}`)
       chunkThings.set(key, things)
-      if (bent) madeBridges.forgetRoad(who, Math.max(s0, bent[0]), Math.min(s1, bent[1]))
-      madeBridges.buildRoad(who, s0, s1)
+      bridgesUp()
       road.add(rm)
       roadParts.push(rm)
       branchRoad[i].base[k] = rm
@@ -5405,7 +5408,8 @@ if (uLodOn > 0.5) {
     // in the last cell still needs to know about the road in the first
     const build = async (all: NonNullable<Manifest['buildings']>, cx: number, cy: number, budget: Budget, key: string) => {
       const hold = keep.at(key)
-      const list = bridges?.known ? all.filter((b) => !b.ring?.length || fitsUnder(b)) : all
+      let list = all
+      if (bridges?.known) { list = []; for (const b of all) { await budget.tick(); if (!b.ring?.length || fitsUnder(b)) list.push(b) } }
       // the footprints first: a tree planted here before the tile arrived is standing in a lobby
       const box = footprints.add(list)
       if (box) cullTrees(box)
@@ -5694,7 +5698,7 @@ if (uLodOn > 0.5) {
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, paintedEdge, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(survey ? { ...m, sidewalks: survey.sidewalks } : m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
     const endsWere = survey?.walkEnds.length ?? 0
     const walkGround = (x: number, z: number, dx?: number, dz?: number) => bridges?.deckAt(x, -z, dx, dz === undefined ? undefined : -dz) ?? beneath(x, z)
-    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, walkGround, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, painted: crosswalksG.covers, paint: roadPaint(), overDeck: bridges?.touches, ofBridge: bridges?.ownWalk, survey }))
+    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, walkGround, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, edgeAt: paintedEdge, painted: crosswalksG.covers, paint: roadPaint(), overDeck: bridges?.touches, ofBridge: bridges?.ownWalk, survey }))
     const ends = new Set(survey?.walkEnds.slice(endsWere))
     await wrap('street: tree pits', () => paced(buildTreePitsSteps(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'), yieldFn))
     const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))

@@ -12,10 +12,14 @@ answer, so a map that is already baked can be put through it again.
 """
 from __future__ import annotations
 
+import bisect
+import itertools
 import math
 
 #: how near a support has to be to a vertex to be the one it hangs from, metres
 REACH = 25.0
+#: ... if it stands on no line. One that does is another line's: only a vertex this near is on it too (a double circuit)
+SHARED = 3.0
 #: a vertex without a support is one if it is at least this far from the last: high line, minor line
 APART = {"line": 120.0, "minor_line": 25.0}
 #: or this far, where the line turns by more than TURN degrees
@@ -53,14 +57,15 @@ class _Near:
     def add(self, s) -> None:
         self.cells.setdefault((int(s["x"] // REACH), int(s["y"] // REACH)), []).append(s)
 
-    def find(self, x: float, y: float):
+    def find(self, x: float, y: float, may=None):
+        """the nearest to a point; `may(support, distance)`: is it to be had?"""
         best, bd = None, REACH
         cx, cy = int(x // REACH), int(y // REACH)
         for i in (-1, 0, 1):
             for j in (-1, 0, 1):
                 for s in self.cells.get((cx + i, cy + j), ()):
                     d = math.hypot(s["x"] - x, s["y"] - y)
-                    if d < bd:
+                    if d < bd and (may is None or may(s, d)):
                         best, bd = s, d
         return best
 
@@ -71,13 +76,141 @@ def _turn(a, b, c) -> float:
     return abs(math.degrees((v - u + math.pi) % (2 * math.pi) - math.pi))
 
 
+def _whose(lines: list, supports: list) -> None:
+    """
+    Which line each support is of (`_of`): the one it stands on, else the nearest with a vertex in reach (`_free`).
+    Two lines that run side by side both reached for one row of towers, and hung on the same wires for kilometres.
+    """
+    from shapely import STRtree
+    from shapely.geometry import LineString, Point
+
+    flat = [LineString([(p[0], p[1]) for p in ln["coords"]]) for ln in lines]
+    tree = STRtree(flat)
+    for s in supports:
+        at = Point(s["x"], s["y"])
+        # by the vertices: the way passes near a tower at the middle of a span only by chance
+        near = sorted((min(math.hypot(p[0] - s["x"], p[1] - s["y"]) for p in lines[k]["coords"]), int(k)) for k in tree.query(at.buffer(REACH), predicate="intersects"))
+        on = [k for k in tree.query(at.buffer(SHARED), predicate="intersects")]
+        s["_of"] = int(min(on)) if on else near[0][1] if near and near[0][0] < REACH else None
+        s["_free"] = not on
+
+
+def fused(power: dict | None, apart: float = 5.0, stretch: float = 60.0) -> int:
+    """
+    Metres of line that are drawn on the wires of another line, where the map has the two more than `apart` from each
+    other: `stretch` metres and more at a time. 0 is right. Two lines the map brings to the same two supports share
+    that span, however each is drawn between them.
+    """
+    if not power or not power.get("lines"):
+        return 0
+    from shapely import STRtree
+    from shapely.geometry import LineString, Point
+
+    lines = [ln for ln in power["lines"] if len(ln.get("coords") or []) > 1]
+    drawn = [LineString([p[:2] for p in ln["coords"]]) for ln in lines]
+    mapped = [LineString([p[:2] for p in ln.get("mapped") or ln["coords"]]) for ln in lines]
+    tree, step, total = STRtree(drawn), 10.0, 0.0
+
+    def apart_at(i: int, j: int, s: float, p) -> bool:
+        if mapped[j].distance(mapped[i].interpolate(mapped[i].project(p))) <= apart:
+            return False
+        k = min(bisect.bisect_right(cum[i], s), len(cum[i]) - 1)
+        ends = [Point(c[:2]) for c in lines[i]["coords"][k - 1:k + 1]]
+        return any(m.distance(e) > apart for m in (mapped[i], mapped[j]) for e in ends)
+
+    cum = [list(itertools.accumulate((math.dist(a[:2], b[:2]) for a, b in zip(ln["coords"], ln["coords"][1:])), initial=0.0)) for ln in lines]
+    for i, d in enumerate(drawn):
+        run = 0.0
+        for k in range(int(d.length // step) + 2):
+            p = d.interpolate(k * step) if k * step <= d.length else None
+            on = p is not None and any(j != i and apart_at(i, j, k * step, p) for j in tree.query(p.buffer(1.0), predicate="intersects"))
+            if on:
+                run += step
+            else:
+                total += run if run >= stretch else 0.0
+                run = 0.0
+    return round(total)
+
+
+def put(web, power: dict) -> bool:
+    """Put `{lines, supports}` into an exported map, its manifest or its tiles, and nothing else. Says whether anything changed."""
+    import json
+
+    from . import export, write_atomic
+
+    man = web / "manifest.json"
+    m = json.loads(man.read_text())
+    vt = m.get("vt") or {}
+    if not vt.get("cells"):
+        new = {**(m.get("power") or {}), **power}
+        if new == m.get("power"):
+            return False
+        m["power"] = new
+        write_atomic(man, json.dumps(m, separators=(",", ":")))
+        return True
+    size, want = float(vt.get("size_m", 1000.0)), {}
+    for ln in power["lines"]:
+        for c in export._way_tiles(ln, "coords", size):
+            want.setdefault(c, {}).setdefault("lines", []).append(ln)
+    for s in power["supports"]:
+        want.setdefault((math.floor(s["x"] / size), math.floor(s["y"] / size)), {}).setdefault("supports", []).append(s)
+    known, changed, said = {(c["x"], c["y"]) for c in vt["cells"]}, False, False
+    for c in sorted(known | set(want)):
+        f = web / vt["dir"] / f"{c[0]}_{c[1]}.json"
+        cell = json.loads(f.read_text()) if f.exists() else {}
+        old, new = cell.get("power"), want.get(c)
+        if old == new:
+            continue
+        for leaf in ("lines", "supports"):  # the water has `lines` too: so by the difference
+            more = len((new or {}).get(leaf) or []) - len((old or {}).get(leaf) or [])
+            if more and "counts" in vt:
+                vt["counts"][leaf] = vt["counts"].get(leaf, 0) + more
+                said = True
+        if new:
+            cell["power"] = new
+        else:
+            cell.pop("power", None)
+        write_atomic(f, json.dumps(cell, separators=(",", ":")))
+        changed = True
+    if set(want) - known:
+        vt["cells"] = [{"x": x, "y": y} for x, y in sorted(known | set(want))]
+        said = True
+    if said:
+        write_atomic(man, json.dumps(m, separators=(",", ":")))
+    return changed
+
+
+def of(web) -> tuple[dict | None, list]:
+    """the power lines of an exported map, and the lines of its roads"""
+    import json
+
+    from . import export
+
+    m = json.loads((web / "manifest.json").read_text())
+    has = export._load_tiled(web, m["vt"]) if (m.get("vt") or {}).get("cells") else {}
+    roads = [(m.get("spine") or {}).get("coords") or [], *(b.get("coords") or [] for b in has.get("branches") or m.get("branches") or [])]
+    return has.get("power") or m.get("power"), [c for c in roads if c]
+
+
+def again(web, write: bool = True) -> tuple[int, int]:
+    """Hang the lines of an exported map anew, from what the map says of them. (`fused` before, after)"""
+    power, roads = of(web)
+    if not power or not power.get("lines"):
+        return 0, 0
+    new = hang({"lines": power["lines"], "supports": power.get("supports") or []})
+    clear(new, roads)
+    if write:
+        put(web, new)
+    return fused(power), fused(new)
+
+
 def hang(power: dict | None) -> dict | None:
     """`{lines, supports}` with every line on its supports. The input is not changed."""
     if not power:
         return power
     supports = [dict(s) for s in power.get("supports") or [] if not s.get("inferred")]
     near = _Near(supports)
-    lines, seen = [], set()
+    lines, todo, seen = [], [], set()
     # a line that has been through here is put back as it was mapped first
     raw = [{**ln, "coords": ln.get("mapped") or ln["coords"]} for ln in power.get("lines") or []]
     raw.sort(key=lambda ln: 0 if ln.get("kind") == "line" else 1)
@@ -87,9 +220,14 @@ def hang(power: dict | None) -> dict | None:
         if len(pts) < 2 or key in seen:
             continue
         seen.add(key)
+        todo.append(ln)
+    _whose(todo, supports)
+    for n, ln in enumerate(todo):
+        pts = ln["coords"]
         kind = ln.get("kind") if ln.get("kind") in APART else "minor_line"
         v = volts(ln.get("voltage"))
-        found = [near.find(p[0], p[1]) for p in pts]
+        # an end may come in to a free tower that is another line's: where one begins and the other goes on
+        found = [near.find(p[0], p[1], lambda s, d, end=i in (0, len(pts) - 1): d <= SHARED or s["_of"] == n or (end and s["_free"])) for i, p in enumerate(pts)]
         length = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
         if kind == "line" and length < BUSBAR and not any(found):
             continue
@@ -109,7 +247,7 @@ def hang(power: dict | None) -> dict | None:
                     # and not just short of one that is mapped
                     if any(f and math.hypot(p[0] - f["x"], p[1] - f["y"]) < APART_BEND[kind] for f in found[i + 1:i + 3]):
                         continue
-                s = {"kind": guess, "x": p[0], "y": p[1], "z": p[2] if len(p) > 2 else 0.0, "height_m": tall, "inferred": True}
+                s = {"kind": guess, "x": p[0], "y": p[1], "z": p[2] if len(p) > 2 else 0.0, "height_m": tall, "inferred": True, "_of": n, "_free": False}
                 supports.append(s)
                 near.add(s)
             if stand and s is stand[-1]:
@@ -140,7 +278,8 @@ def hang(power: dict | None) -> dict | None:
             del ln["mapped"]
         out.append(ln)
     for s in supports:
-        s.pop("_by", None)
+        for k in ("_by", "_of", "_free"):
+            s.pop(k, None)
     # an inferred support nobody ended up hanging from (its line was dropped) does not stand
     used = {(p[0], p[1]) for ln in out for p in ln["coords"]}
     return {**power, "lines": out, "supports": [s for s in supports if not s.get("inferred") or (s["x"], s["y"]) in used]}

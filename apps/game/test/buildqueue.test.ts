@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Budget } from '../src/world/budget'
+import { Budget, Turn } from '../src/world/budget'
 import { easeIdle, isRoadUnit, landingSlice, landingTurn, rankOf, sliceFor, toBox, type Box } from '../src/world/buildqueue'
 
 describe('what the world builder does next', () => {
@@ -56,5 +56,25 @@ describe('a road that is due', () => {
     b.between = async () => { if (due) { due = false; seen.push('road') } }
     for (let i = 0; i < 3; i++) { await b.tick(); seen.push(`post ${i}`) }
     expect(seen).toEqual(['road', 'post 0', 'post 1', 'post 2'])
+  })
+})
+
+describe('one frame for all pieces', () => {
+  const work = (ms: number) => { const t = performance.now(); while (performance.now() - t < ms); }
+  it('is not given to each of them again', async () => {
+    const turn = new Turn(), a = new Budget(() => 12, turn), b = new Budget(() => 12, turn)
+    work(8); await a.tick(); a.finish()
+    expect(a.stats.yields).toBe(0)
+    const c = new Budget(() => 12, turn)
+    work(6); await c.tick()
+    expect(c.stats.yields).toBe(1) // 8 + 6: over
+    work(6); await c.tick()
+    expect(c.stats.yields).toBe(1) // a new frame
+    void b
+  })
+  it('is whole again after a while without work', () => {
+    const turn = new Turn()
+    turn.add(40, 1000)
+    expect([turn.spent(1010), turn.spent(1100)]).toEqual([40, 0])
   })
 })

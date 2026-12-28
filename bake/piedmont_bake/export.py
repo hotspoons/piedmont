@@ -1796,6 +1796,8 @@ def _way_key(item, field):
     if ident:
         return ("id", ident)
     coords = item if field is None else (item.get(field) if isinstance(item, dict) else None)
+    if isinstance(item, dict) and item.get("mapped"):
+        coords = item["mapped"]  # a power line: two circuits on one row of towers have the same `coords`
     return ("xy", tuple((p[0], p[1]) for p in coords or []))
 
 
