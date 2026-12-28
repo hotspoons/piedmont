@@ -59,6 +59,8 @@ test('a world’s own weather becomes the knob in its tuning.json, and an unset 
     assert.equal((await store.readJson(file)).values.WEATHER, 8)
     assert.ok(validate(world).ok)
     assert.match(validate({ ...world, look: { weather: 'frogs' } }).errors.join(), /look\.weather/)
+    assert.match(validate({ ...world, look: { flights: 'pigs' } }).errors.join(), /look\.flights/)
+    assert.equal(validate({ ...world, look: { flights: 'live' } }).errors.length, 0)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

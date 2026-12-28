@@ -137,3 +137,13 @@ To add a piece, add a row to `MAKE` in `things.ts` and ask for it in a rule in `
   them too and can follow you in; traffic does not, and nobody sets out for a door on purpose.
 
 `DOORS` in the tuning panel turns it all off.
+
+## A garage's floor and the way up to it
+
+`garageFloor` (`world/dressing.ts`) looks at the ground under the whole garage, not only at its door, and puts the floor just
+over the highest of it, never over the house's own floor. The drawn door, the room and the physics all take their height from
+that one number. Where the floor then stands over the drive, `apronTo` (`interiors/rooms.ts`) lays a concrete ramp, 14% at most
+unless the drive itself falls away.
+
+Before this the door stood 3 cm over the ground at its foot, and any rise behind it was a hill in the way. In Crofton 303 of
+1,096 garages opened. With it 638 of 664 do in the area measured; the rest stand in a real slope.

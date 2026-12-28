@@ -131,7 +131,7 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
         clip: POINTS('route: keep only what is inside this shape'),
         cuts: obj('route: { "<ref>": [[lon, lat], [lon, lat]] }, the two ends of the stretch of that road to keep'),
         region: str('a label for the region'), note: str('free text kept with the world'),
-        look: obj('{ style, season, weather, upkeep, water_level_m, relief, modes: { jet: false }, arms: { hand: "pistol", aircraft: false } }: how the world is dressed, the ways of getting about it leaves out, and the guns: hand is what a driver who carries none has to hold out of a car window (pistol, rifle, shotgun; absent, nothing), aircraft: false takes the guns off what flies. upkeep: idyllic, lived-in, worn or neglected, a number from 0 to 1, or { label, like, amounts } (level_vocab lists the effects)'),
+        look: obj('{ style, season, weather, flights, upkeep, water_level_m, relief, modes: { jet: false }, arms: { hand: "pistol", aircraft: false } }: how the world is dressed, the ways of getting about it leaves out, and the guns: hand is what a driver who carries none has to hold out of a car window (pistol, rifle, shotgun; absent, nothing), aircraft: false takes the guns off what flies. flights: off, simulated or live (the aircraft over the place). upkeep: idyllic, lived-in, worn or neglected, a number from 0 to 1, or { label, like, amounts } (level_vocab lists the effects)'),
         surfaces: obj('{ <role>: <material id> }, the ground materials this world overrides') },
       ['name'],
       ({ spine, ...a }) => post('/api/worlds', { ...a, primary: a.primary ?? spine, ...areaOf(a) }),

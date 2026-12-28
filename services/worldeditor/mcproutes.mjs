@@ -65,6 +65,7 @@ export const ROUTES = [
   ['GET', '/api/osm/geofabrik/region', { tool: 'osm_region', args: { region: 'us/virginia' } }, 'user'],
   ['POST', '/api/osm/imports', { tool: 'osm_import', args: { upstream: 'u', region: 'us/virginia' } }, 'admin'],
   ['POST', '/api/osm/builds', { tool: 'osm_build', args: { upstream: 'u', polygon: SQUARE } }, 'admin'],
+  ['GET', '/api/flights', { why: 'it is the traffic in the sky of the game, asked for every half minute, and an agent has no use for it' }, 'user'],
   ['GET', '/api/osm/search', { tool: 'place_search', args: { q: 'x' } }, 'user'],
 
   /* ---- places and worlds ------------------------------------------------------------------------ */

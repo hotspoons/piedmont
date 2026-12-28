@@ -711,9 +711,12 @@ export class Crowd implements View {
     return out
   }
 
+  /** the share of people who jump clear of a car they see coming, 0…1; nobody in a fight does */
+  dodges = 1
+
   /**
    * Cars and people. Somebody who sees one coming gets out of the way; one that arrives anyway throws
-   * them. A foe who has seen the player's bonnet coming twice is still only as quick as anybody.
+   * them. Somebody with a foe has eyes for nothing else: a car is a way to win a fight (Rich, 2026-12-28).
    */
   private traffic(movers: readonly Mover[]): void {
     for (const m of movers) {
@@ -734,8 +737,8 @@ export class Crowd implements View {
         } else if (Math.abs(off) < 1.7 && on > 0 && n.f.act !== 'dodge') {
           // a driver who can still stop for them will
           if (!m.mine && (sp * sp) / 12 < on - m.r) continue
-          // a moment to see it, longer for some and longest in the middle of a fight: come fast and close, and it is too late
-          if (this.t > n.carAt + 0.5) n.jumpAt = this.t + 0.3 + this.rand() * 0.7 + (n.foe ? 0.4 : 0)
+          // a moment to see it, longer for some: come fast and close, and it is too late
+          if (this.t > n.carAt + 0.5) n.jumpAt = !n.foe && this.rand() < this.dodges ? this.t + 0.3 + this.rand() * 0.7 : Infinity
           n.carAt = this.t
           if (this.t < n.jumpAt) continue
           const away = Math.sign(off || n.side)

@@ -21,7 +21,7 @@
 // crofton-crownsville's eighteen hand-chosen roads were picked against the square's reach.
 
 import { circleFor, haversineM, lengthM, pointInRing, slugify } from './geo.mjs'
-import { WEATHERS, upkeepWrong } from './vocab.mjs'
+import { FLIGHTS, WEATHERS, upkeepWrong } from './vocab.mjs'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/
 
@@ -141,6 +141,7 @@ export function validate(world, sharding = {}) {
     else {
       if (L.style != null && !STYLES.includes(L.style)) errors.push(`look.style must be one of ${STYLES.join(', ')}`)
       if (L.season != null && !SEASONS.includes(L.season)) errors.push(`look.season must be one of ${SEASONS.join(', ')}`)
+      if (L.flights != null && !FLIGHTS.includes(L.flights)) errors.push(`look.flights must be one of ${FLIGHTS.join(', ')}`)
       if (L.weather != null && !WEATHERS.includes(L.weather)) errors.push(`look.weather must be one of ${WEATHERS.join(', ')}`)
       if (L.upkeep != null && upkeepWrong(L.upkeep)) errors.push(`look.upkeep ${upkeepWrong(L.upkeep)}`)
       if (L.relief != null && !(Number.isFinite(L.relief) && L.relief >= 0.25 && L.relief <= 10)) errors.push('look.relief must be a number between 0.25 and 10 (terrain exaggeration, 1 = as measured)')
@@ -229,6 +230,7 @@ export function fromDraw({ slug, name, boundary, centre, radius_m, primary, road
     if (look.style) L.style = look.style
     if (look.season) L.season = look.season
     if (look.weather) L.weather = look.weather
+    if (look.flights) L.flights = look.flights
     if (look.upkeep != null && look.upkeep !== '') L.upkeep = look.upkeep
     if (Number.isFinite(look.water_level_m)) L.water_level_m = Number(look.water_level_m)
     if (Number.isFinite(look.relief) && Number(look.relief) !== 1) L.relief = Number(look.relief)

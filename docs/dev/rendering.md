@@ -73,6 +73,10 @@ lit surface through `csmSun`, for one texture unit each: the ground now uses 15 
 to replace one. Mirrors, probes and the environment map see a small panorama of them on the dome. The state, the
 simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.md).
 
+**Air traffic** (`visuals/flights.ts`, state in `src/flights/`): one instanced mesh for each kind near the eye, soft strokes
+for the far ones and for contrails, sprites for lamps. `visuals/aircraft.ts` builds every shape from the measures in
+`flights/kinds.ts`; `aircraft.html` shows them all. Sources, terms and what is left: [specs/AIR-TRAFFIC.md](specs/AIR-TRAFFIC.md).
+
 ## Materials worth knowing
 
 - **Terrain and roads:** the strip's one ground material blends mown turf, rough grass and the air

@@ -3,7 +3,7 @@
 // The flight models there are honest, and honest is unflyable on a keyboard: a helicopter whose
 // collective is a key is either falling or climbing, and a wing whose stick is a key ends on its
 // back. So the player asks for a RESULT (this bank, this climb, this way) and this works the stick
-// to get it, the way fly-by-wire does. The physics underneath is unchanged, so a slow wing still
+// to get it, the way fly-by-wire does. The plane and the jet are the exception: theirs is the stick (`direct`). The physics underneath is unchanged, so a slow wing still
 // stalls and a helicopter still has to tilt to go anywhere.
 import { NEUTRAL, angleOfAttack, axes, fly, type Controls, type World } from '../move/transport'
 import { G, clamp, ease, travel, wrap, type Around, type Intent, type ModeState } from './motion'
@@ -12,42 +12,67 @@ import type { AirSpec, Body } from './registry'
 /** the pulse of a flapping wing averaged over a beat (transport.ts pushes 1.4 × thrust up, half the time) */
 const BEAT_LIFT = 1.4 / Math.PI
 
-/** the angle of attack a stunt pulls to at full stick: short of the stall */
+/** the angle of attack it pulls to and no further: short of the stall */
 const PULL = 0.34
-/** times its stalling speed that a wing wants before it is pulled up into a loop */
-const LOOP_SPEED = 1.6
+/** g it is turned by with the stick right back, where the vehicle does not say, and pushed by with it right forward */
+const PULL_G = 5, PUSH_G = 3
+/** rad the rudder holds the nose off to one side */
+const SLIP = 0.12
+/** how quickly the roll comes up to what the stick asks and dies away after it, 1/s */
+const ROLL_LAG = 14
+
+/** a stick is fine about its middle and all there at its edge */
+const feel = (v: number): number => v * (0.45 + 0.55 * Math.abs(v))
 
 /**
- * STUNTS. Held over, an ordinary stick only banks: nobody rolls by turning hard. Asked for (`Intent.stunt`)
- * the stick is the ailerons and the elevator themselves, and stays so until it is let go; then the wings
- * come level by the short way round before the ordinary hands take over. Null: nothing of the kind is on.
+ * THE STICK ITSELF, for what has `stunts`: over is how fast it rolls, for as long as it is held, right round and round
+ * again; let go, it stays at the bank it has got to, upside down too. Nothing rolls it level but the player. Back is how
+ * hard the wing pulls, along its own up: level that is a climb, banked it is the turn, held it is a loop. Let go, the
+ * wing carries one weight, so a bank left alone comes round slowly and its nose sinks, as a real one does. (Rich,
+ * 2026-12-28: "traditional flight sim controls, no auto-return to vertical".) It used to fly to a bank, and to roll
+ * only when a second button was clicked.
  */
-function stunt(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls['aero'] | null {
-  const k = m.stunts, sp = m.craft
-  if (!k || s.grounded) { s.stunt = null; return null }
-  const over = clamp(c.side + c.strafe, -1, 1), nose = clamp(c.nose + c.lift, -1, 1), stick = Math.max(Math.abs(over), Math.abs(nose))
-  if (c.stunt && stick > 0.5) s.stunt = { yaw: s.stunt?.yaw ?? s.yaw, out: false }
-  else if (s.stunt && !s.stunt.out && stick < 0.3) s.stunt.out = true
-  if (!s.stunt) return null
-  const v = Math.max(8, Math.hypot(s.vel.x, s.vel.y, s.vel.z)), { fwd, up } = axes(s.yaw, s.pitch, s.roll)
-  const lift = (m.craft.lift * k.pull * v * v) / m.craft.massKg
-  if (s.stunt.out && Math.abs(s.roll) < Math.min(m.bank, 0.5)) { s.stunt = null; s.path = 0; return null }
-  // what holds it up as it goes round: twice its weight while the wings lie flat, either way up, for nothing on edge
-  let want = (G * up.y * (s.stunt.out ? 1.5 : 1.9)) / lift
-  let roll = over * k.roll, pull = 0
-  if (s.stunt.out) {
-    // near the vertical there is no level to roll to yet: the nose comes down first
-    roll = Math.abs(s.pitch) > 1.35 ? 0 : clamp(-s.roll * 4, -k.roll, k.roll)
-    s.path = 0
-  } else if (Math.abs(nose) > 0.3) {
-    // too slow to get over the top, it holds level with the throttle open until it is not, rather than hang there and fall
-    const waits = nose > 0 && v < sp.stallMs * LOOP_SPEED && up.y > 0.7 && s.vel.y < v * 0.2
-    if (waits) want = (G - s.vel.y * 1.5) / lift
-    else { want = nose * PULL; pull = nose * 0.5 }
+function direct(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls['aero'] {
+  const k = m.stunts!, sp = m.craft
+  const over = clamp(c.side + c.strafe, -1, 1), nose = clamp(c.nose + c.lift, -1, 1)
+  const v = Math.max(8, Math.hypot(s.vel.x, s.vel.y, s.vel.z)), { fwd, right, up } = axes(s.yaw, s.pitch, s.roll)
+  const lift = (sp.lift * k.pull * v * v) / sp.massKg
+  const path = Math.asin(clamp(s.vel.y / v, -1, 1))
+  // ailerons want air over them
+  s.spin += (feel(over) * k.roll * clamp(v / (sp.stallMs * 1.3), 0.25, 1) - s.spin) * ease(ROLL_LAG, dt)
+  // one weight, less what the slope carries. Kept rolling, the wing pushes while it is upside down and pulls while it is
+  // not, which is how a roll is flown without coming out of it lower
+  s.rolling += (Math.abs(over) - s.rolling) * ease(over ? 1.6 : 6, dt)
+  const now = angleOfAttack(s.vel, fwd, up), off = clamp((s.path - path) * v, -G, G)
+  let want = G * Math.cos(path) * (1 - s.rolling) + (1.9 * G + 2 * off) * up.y * s.rolling
+  if (nose) {
+    const at = feel(nose)
+    want += at > 0 ? at * ((m.turnG ?? PULL_G) * G - want) : at * (PUSH_G * G + want)
+    s.path = path
+  } else if (s.rolling < 0.2) {
+    // wings level and nobody on the stick: it keeps to the slope it was left on, once the wing has let go of the pull
+    if (over || up.y < 0 || Math.abs(right.y) > 0.25 || Math.abs(now - want / lift) > 0.04) s.path = path
+    else want += clamp(off, -G * 0.4, G * 0.4)
   }
-  const now = angleOfAttack(s.vel, fwd, up)
-  s.lever = Math.min(1, s.lever + dt)
-  return { roll, pitch: clamp((clamp(want, -PULL, PULL) - now) * 7 + pull, -k.pitch, k.pitch), pull: k.pull }
+  let alpha = clamp(want / lift, -PULL, PULL)
+  // too slow to fly, the nose goes down by itself, and that is the way out of it
+  if (v < sp.stallMs * 1.05) alpha = Math.min(alpha, 0.1)
+  const slip = (s.vel.x * right.x + s.vel.y * right.y + s.vel.z * right.z) / v
+  // the nose goes round with the path (the second half), and closes on what is asked (the first)
+  const pitch = (alpha - now) * 7 + (v < sp.stallMs ? 0 : (lift * now - G * up.y) / v)
+  const yaw = (slip + SLIP * c.turn) * 4 - (G * right.y) / v
+  return { roll: s.spin, pitch: clamp(pitch, -k.pitch, k.pitch), yaw: clamp(yaw, -sp.rate.yaw, sp.rate.yaw), pull: k.pull }
+}
+
+/**
+ * The way it is going, for a view that keeps the horizon: the nose's own heading, except that one which has come over the
+ * top of a loop points back and is not going back yet. Left flying upside down it is, and the view comes round.
+ */
+function heading(s: ModeState, dt: number): void {
+  if (Math.cos(s.pitch) < 0.25) return
+  const back = Math.abs(wrap(s.yaw - s.heading)) > Math.PI / 2 && Math.cos(s.roll) < 0
+  s.back = back ? s.back + dt : 0
+  s.heading = back && s.back < 4 ? wrap(s.yaw + Math.PI) : s.yaw
 }
 
 /** how far it leans with the stick right over: `bank`, or as far as `turnG` takes at a speed whose wings will carry it */
@@ -77,9 +102,6 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
   if (c.fwd > 0 || stick > 0 || s.vel.y < -4) s.parked = false
   else if (s.grounded && Math.abs(s.speed) < PARKS) s.parked = true
 
-  const aero = stunt(m, s, c, dt)
-  if (aero) return { ...out, yaw: 0, throttle: s.lever, aero }
-
   if (flaps) {
     // it beats to go faster, to climb, and to stay up; otherwise it glides
     const want = c.fwd > 0 ? sp.stallMs * (c.boost ? 4 : 2.8) : sp.stallMs * 1.7
@@ -96,12 +118,16 @@ function wing(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls {
     // the throttle all the way back and still held back is the brake: one trigger, less and less and then stop
     out.brake = c.jump || s.parked || (c.fwd < 0 && (s.grounded || s.lever <= 0))
     // the stick moves the path and letting go holds it; near level it finds level
-    if (stick) s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb)
+    if (m.stunts && !s.grounded) { /* the stick is the wing's own: direct() */ }
+    else if (stick) s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb)
     else if (Math.abs(s.path) < 0.12) s.path *= Math.exp(-2 * dt)
     // no speed, no climb: the nose goes down before the wing lets go
     const spare = (v - sp.stallMs * 1.08) / (sp.stallMs * 0.25)
-    if (!s.grounded) s.path = Math.min(s.path, clamp(spare, -0.25, 1) * 1.2)
+    if (!s.grounded && !m.stunts) s.path = Math.min(s.path, clamp(spare, -0.25, 1) * 1.2)
   }
+
+  if (m.stunts && !s.grounded) return { ...out, aero: direct(m, s, c, dt) }
+  s.spin = s.rolling = 0
 
   // by the short way round, whichever way up it is
   const bank = wrap((s.grounded ? 0 : clamp(c.side + c.strafe, -1, 1) * fullBank(m, v)) - s.roll)
@@ -161,6 +187,7 @@ export function stepAir(m: AirSpec, body: Body, s: ModeState, c: Intent, dt: num
   const next = fly(sp, { ...s, at: { x: s.at.x, y: foot + sp.clearance, z: s.at.z } }, stick, dt, under)
   const d = { x: next.at.x - s.at.x, y: next.at.y - sp.clearance - foot, z: next.at.z - s.at.z }
   s.vel = next.vel; s.yaw = next.yaw; s.pitch = next.pitch; s.roll = next.roll
+  heading(s, dt)
   s.phase = next.phase; s.stalled = next.stalled; s.grounded = next.grounded
   // off the floor by a little: the ground is the model's own business, and walls are this one's
   s.bump = travel(s, d, body, 0.25, world, false)

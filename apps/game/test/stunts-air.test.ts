@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ModePlayer } from '../src/game/modes/player'
 import { STILL, modeState, stepMode, wrap, type Around, type Intent, type ModeState } from '../src/game/modes/motion'
-import { modeRow, type ModeId } from '../src/game/modes/registry'
+import { modeRow, type AirSpec, type ModeId } from '../src/game/modes/registry'
 import { axes, turned } from '../src/game/move/transport'
 
 const open: Around = { support: () => 0, sweep: () => null, soft: () => 0, water: () => null }
@@ -32,66 +32,81 @@ function run(id: ModeId, s: ModeState, c: (t: number, s: ModeState) => Partial<I
 const ROUND = Math.PI * 2 * 0.97
 const SPEED = { plane: 50, jet: 150 } as const
 
-describe('stunts', () => {
+const G = 9.81
+const speedOf = (s: ModeState) => Math.hypot(s.vel.x, s.vel.y, s.vel.z)
+
+describe('the stick of a plane and a jet', () => {
   for (const id of ['plane', 'jet'] as const) {
-    for (const way of [1, -1]) it(`${id}: rolls right round, ${way > 0 ? 'right' : 'left'}, for as long as it is held`, () => {
-      const s = start(id, SPEED[id]), r = run(id, s, (t) => ({ side: way, stunt: t < 0.2 }), 8)
-      expect(r.rolled * way).toBeGreaterThan(Math.PI * 4)
-      expect(r.low).toBeGreaterThan(200)
+    for (const way of [1, -1]) it(`${id}: held over it rolls, ${way > 0 ? 'right' : 'left'}, round and round, with no button, and keeps its height`, () => {
+      const s = start(id, SPEED[id]), r = run(id, s, () => ({ side: way }), 10)
+      expect(r.rolled * way).toBeGreaterThan(Math.PI * 6)
+      expect(300 - r.low).toBeLessThan(60)
       expect(s.stalled).toBe(false)
     })
 
-    it(`${id}: a stick hard over with nothing asked is a turn, and never passes the bank`, () => {
-      for (const side of [0.3, 1]) expect(run(id, start(id, SPEED[id]), () => ({ side, turn: side }), 8).most).toBeLessThan(modeRow(id).motion!.model === 'air' ? (id === 'jet' ? Math.acos(1 / 7) : 1) + 0.1 : 0)
-    })
-
-    it(`${id}: let go anywhere in a roll it comes level by the short way, and keeps its height`, () => {
-      for (let hold = 0.3; hold < 3; hold += 0.3) {
-        const s = start(id, SPEED[id])
-        run(id, s, () => ({ side: 1, stunt: true }), hold)
-        const from = wrap(s.roll), y = s.at.y
-        const r = run(id, s, () => ({}), 5)
-        expect(Math.abs(wrap(s.roll)), `${hold}`).toBeLessThan(0.1)
-        // no further round than from there to level, and a little
-        expect(Math.abs(r.rolled), `${hold}`).toBeLessThan(Math.abs(from) + 0.7)
-        expect(y - r.low, `${hold}`).toBeLessThan(45)
-        expect(s.stunt).toBeNull()
+    it(`${id}: let go, it stays at the bank it has got to, whichever way up`, () => {
+      for (const bank of [0.4, 1, 1.6, 2.6]) {
+        const s = start(id, SPEED[id], 900)
+        run(id, s, (_, s) => ({ side: s.roll < bank ? 1 : 0 }), 2.5)
+        const at = s.roll; expect(at).toBeGreaterThan(bank - 0.1); expect(at).toBeLessThan(bank + 0.6)
+        run(id, s, () => ({}), 1.5)
+        expect(Math.abs(wrap(s.roll - at)), `${bank}`).toBeLessThan(0.35)
       }
     })
 
-    it(`${id}: loops`, () => {
-      const s = start(id, SPEED[id]), r = run(id, s, (t) => ({ nose: t < 1 || s.stunt ? 1 : 0, stunt: t < 0.2, fwd: 1 }), id === 'jet' ? 14 : 9)
-      expect(r.looped).toBeGreaterThan(ROUND)
-      expect(r.most).toBeGreaterThan(3)
-      run(id, s, () => ({}), 7)
-      expect(Math.abs(s.roll)).toBeLessThan(0.15)
-      expect(s.at.y).toBeGreaterThan(150)
+    it(`${id}: a little stick is a slow roll`, () => {
+      const a = run(id, start(id, SPEED[id]), () => ({ side: 0.3 }), 1).rolled, b = run(id, start(id, SPEED[id]), () => ({ side: 1 }), 1).rolled
+      expect(a).toBeGreaterThan(0.1); expect(a).toBeLessThan(b * 0.3)
+    })
+
+    it(`${id}: banked it comes round, and pulled it comes round much faster`, () => {
+      const turn = (nose: number) => { const s = start(id, SPEED[id], 900); run(id, s, (_, s) => ({ side: s.roll < 1.1 ? 1 : 0 }), 1); const was = Math.atan2(s.vel.x, -s.vel.z); run(id, s, () => ({ nose, fwd: 1 }), 2.5); return wrap(Math.atan2(s.vel.x, -s.vel.z) - was) }
+      expect(turn(0)).toBeGreaterThan(id === 'jet' ? 0.08 : 0.25)
+      expect(turn(0.6)).toBeGreaterThan(turn(0) * 1.8)
+    })
+
+    it(`${id}: hands off and level it flies on, level, and on a slope it keeps to the slope`, () => {
+      const s = start(id, SPEED[id]); run(id, s, () => ({}), 20)
+      expect(Math.abs(s.at.y - 300)).toBeLessThan(25); expect(Math.abs(s.roll)).toBeLessThan(0.02)
+      const c = start(id, SPEED[id]); run(id, c, () => ({ nose: 1, fwd: 1 }), id === 'jet' ? 0.6 : 0.4); run(id, c, () => ({ fwd: 1 }), 0.5)
+      const path = Math.asin(c.vel.y / speedOf(c)); expect(path).toBeGreaterThan(0.05)
+      run(id, c, () => ({ fwd: 1 }), 3); expect(Math.asin(c.vel.y / speedOf(c))).toBeCloseTo(path, 1)
+    })
+
+    it(`${id}: held back it loops, and no harder than it can bear`, () => {
+      const s = start(id, SPEED[id] * 1.2, 600); let most = 0, was = { ...s.vel }
+      const r = run(id, s, (_, s) => { const a = Math.hypot(s.vel.x - was.x, s.vel.y - was.y + G / 60, s.vel.z - was.z) * 60 / G; most = Math.max(most, a); was = { ...s.vel }; return { nose: 1, fwd: 1 } }, id === 'jet' ? 24 : 12)
+      expect(r.looped).toBeGreaterThan(ROUND); expect(r.low).toBeGreaterThan(400)
+      expect(most).toBeLessThan((modeRow(id).motion as AirSpec).turnG! + 1.5 || 6.5)
+    })
+
+    it(`${id}: pushed, it goes down and under`, () => {
+      const s = start(id, SPEED[id], 900); run(id, s, () => ({ nose: -1 }), 2)
+      expect(s.vel.y).toBeLessThan(-10); expect(s.roll).toBeCloseTo(0, 1)
+    })
+
+    it(`${id}: run out of speed it falls off, nose first, and flies again`, () => {
+      const s = start(id, SPEED[id] * 0.8, 1500); let stalled = false
+      run(id, s, (_, s) => { stalled ||= s.stalled; return { nose: 1, fwd: -1 } }, 14); expect(stalled).toBe(true)
+      run(id, s, (_, s) => ({ fwd: 1, nose: speedOf(s) > SPEED[id] * 0.7 && s.vel.y < -5 ? 1 : 0 }), 16)
+      expect(s.stalled).toBe(false); expect(speedOf(s)).toBeGreaterThan((modeRow(id).motion as AirSpec).craft.stallMs * 1.2); expect(s.at.y).toBeGreaterThan(300)
     })
   }
 
-  it('loops again and again while the stick is held back', () => {
+  it('takes off and climbs away', () => {
     for (const id of ['plane', 'jet'] as const) {
-      const r = run(id, start(id, SPEED[id], 600), (t) => ({ nose: 1, stunt: t < 0.2 }), id === 'jet' ? 60 : 40)
-      expect(r.looped, id).toBeGreaterThan(ROUND * 3)
-      // the jet's are half a kilometre across, one after another for a minute
-      expect(600 - r.low, id).toBeLessThan(id === 'jet' ? 130 : 60)
-    }
-  })
-
-  it('loops from hardly more than a stall by gathering speed first, and does not fall out of it', () => {
-    for (const [id, v] of [['plane', 30], ['plane', 35], ['jet', 72], ['jet', 90]] as const) {
-      const s = start(id, v, 600), r = run(id, s, (t) => ({ nose: 1, stunt: t < 0.2 }), id === 'jet' ? 24 : 14)
-      expect(r.looped, `${id} ${v}`).toBeGreaterThan(ROUND)
-      expect(600 - r.low, `${id} ${v}`).toBeLessThan(50)
+      const s = start(id, 0, 0); s.lever = 0; s.grounded = true
+      run(id, s, (_, s) => ({ fwd: 1, nose: speedOf(s) > (modeRow(id).motion as AirSpec).craft.stallMs * 1.15 && s.pitch < 0.2 ? 0.5 : 0 }), 45)
+      expect(s.at.y, id).toBeGreaterThan(50); expect(Math.abs(s.roll), id).toBeLessThan(0.05)
     }
   })
 
   it('is only for what opts in', () => {
     for (const id of ['ornithopter', 'bird', 'winged'] as const) {
-      const r = run(id, start(id, 12), () => ({ side: 1, stunt: true }), 6)
+      const r = run(id, start(id, 12), () => ({ side: 1 }), 6)
       expect(r.most, id).toBeLessThan(1.3)
     }
-    expect(run('helicopter', start('helicopter', 10), () => ({ strafe: 1, stunt: true }), 6).most).toBeLessThan(0.8)
+    expect(run('helicopter', start('helicopter', 10), () => ({ strafe: 1 }), 6).most).toBeLessThan(0.8)
   })
 
   it('turns an attitude about its own axes and back', () => {
@@ -100,6 +115,7 @@ describe('stunts', () => {
     expect(a.yaw).toBeCloseTo(0.4, 4); expect(a.pitch).toBeCloseTo(0.2, 4); expect(a.roll).toBeCloseTo(-0.6, 4)
     expect(turned(0, 0, 0, 0, 0.5).roll).toBeCloseTo(0.5, 6)
     expect(turned(0, 0, 0, 0.5, 0).pitch).toBeCloseTo(0.5, 6)
+    expect(turned(0, 0, 0, 0, 0, 0.5).yaw).toBeCloseTo(0.5, 6)
   })
 })
 
@@ -117,7 +133,7 @@ describe('the view from behind, upside down', () => {
     for (let i = 0; i < 60 * 14; i++) {
       const t = i / 60, held = t > 1 && t < 9
       q.copy(camera.quaternion)
-      p.update(1 / 60, { ...STILL, ...(held ? { ...ask, stunt: t < 1.2 } : {}) })
+      p.update(1 / 60, { ...STILL, ...(held ? ask : {}) })
       camera.updateMatrixWorld()
       inverted ||= axes(p.state.yaw, p.state.pitch, p.state.roll).up.y < -0.9
       // a level horizon, and the craft before the lens
@@ -128,6 +144,40 @@ describe('the view from behind, upside down', () => {
       if (i) expect(q.angleTo(camera.quaternion), `${t}`).toBeLessThan(0.3)
     }
     expect(inverted).toBe(true)
+  })
+})
+
+describe('the view locked to the aircraft', () => {
+  const g = globalThis as { addEventListener?: unknown }, had = g.addEventListener
+  beforeAll(() => { g.addEventListener = () => {} })
+  afterAll(() => { g.addEventListener = had })
+  const seat = (id: ModeId, v: number) => {
+    const camera = new THREE.PerspectiveCamera(), orbit = { target: new THREE.Vector3() }
+    const p = new ModePlayer({ camera, orbit: orbit as never, canvas: { addEventListener() {} } as never, scene: new THREE.Scene(), physics: () => null, ground: () => ({ groundAt: () => 0, waterAt: () => null, insideBuilding: () => false }) as never })
+    p.enter(id, { at: { x: 0, y: 400, z: 0 }, yaw: 0, vel: { x: 0, y: 0, z: -v } }); p.state.at.y = 400
+    return { p, camera }
+  }
+  it('is the second of three for what flies, and is not there for what does not', () => {
+    for (const id of ['plane', 'jet', 'helicopter'] as const) { const { p } = seat(id, 50); expect([p.nextView(), p.nextView(), p.nextView()]).toEqual(['locked', 'first', 'behind']) }
+    const { p } = seat('motorcycle', 0); expect([p.nextView(), p.nextView()]).toEqual(['first', 'behind'])
+  })
+  for (const id of ['plane', 'jet'] as const) for (const [what, ask] of [['roll', { side: 1 }], ['loop', { nose: 1, fwd: 1 }]] as const) it(`${id}, ${what}: goes right over with it, close behind, and never jumps`, () => {
+    const { p, camera } = seat(id, SPEED[id]); p.nextView()
+    const up = new THREE.Vector3(), to = new THREE.Vector3(), from = new THREE.Vector3(), q = new THREE.Quaternion()
+    let over = false
+    for (let i = 0; i < 60 * 12; i++) {
+      const t = i / 60
+      q.copy(camera.quaternion)
+      p.update(1 / 60, { ...STILL, ...(t > 1 && t < 8 ? ask : {}) })
+      camera.updateMatrixWorld()
+      const a = axes(p.state.yaw, p.state.pitch, p.state.roll)
+      up.set(0, 1, 0).applyQuaternion(camera.quaternion); over ||= up.y < -0.8
+      expect(up.x * a.up.x + up.y * a.up.y + up.z * a.up.z, `${t}`).toBeGreaterThan(0.75)
+      camera.getWorldDirection(to)
+      expect(from.copy(p.pos).sub(camera.position).normalize().dot(to), `${t}`).toBeGreaterThan(0.8)
+      if (i) expect(q.angleTo(camera.quaternion), `${t}`).toBeLessThan(0.3)
+    }
+    expect(over).toBe(true)
   })
 })
 
@@ -165,7 +215,7 @@ describe('the shoulder buttons in the air', () => {
     for (const id of ['plane', 'jet'] as const) {
       const r = start(id, SPEED[id]), b = start(id, SPEED[id])
       run(id, r, () => ({ turn: 1 }), 4)
-      run(id, b, () => ({ side: 1 }), 4)
+      run(id, b, (_, s) => ({ side: s.roll < 1 ? 1 : 0, nose: 0.6 }), 4)
       expect(r.yaw, id).toBeGreaterThan(0.3)
       // the path goes with the nose
       expect(Math.atan2(r.vel.x, -r.vel.z), id).toBeGreaterThan(0.15)

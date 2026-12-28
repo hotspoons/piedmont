@@ -11,6 +11,8 @@ import { WeatherSystem, weatherLabel } from './weather/system'
 import { LightningShow } from './visuals/lightning'
 import { tickBreeze } from './visuals/breeze'
 import { loadClimate } from './world/climate'
+import { AirTraffic } from './flights/traffic'
+import { FLIGHTS, flightsLabel } from './flights/system'
 import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
 import { airAbove, computeSky, dipAt, luminance, SKY_H, SKY_W, type SkyModel } from './visuals/atmosphere'
 import { fallingAt, overcast, shutOff } from './weather/relations'
@@ -50,6 +52,7 @@ import { Person } from './game/modes/figures'
 import { ModePlayer } from './game/modes/player'
 import { STILL, modeState, type ModeState } from './game/modes/motion'
 import { type ModeEvent, ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
+import { StoodCars } from './game/vehicle/stoodcars'
 import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, overSide, type Box, type Ride, type RideSource } from './game/modes/rides'
 import { LampRig } from './game/vehicle/lamprig'
 import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/traffic/streetcar'
@@ -335,6 +338,9 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)')
 let cloudVeil: CloudVeilPass | null = null
 /** the weather's state over the eye, from a preset or the simulation (src/weather) */
 const weather = new WeatherSystem()
+/** the aircraft over the map, real or simulated (src/flights) */
+const flights = new AirTraffic(scene)
+const flightsChoice = { get: (): string => FLIGHTS[Math.round(T.FLIGHTS)] ?? 'off', set: (v: string) => { tuneKey('FLIGHTS')?.set(Math.max(0, (FLIGHTS as string[]).indexOf(v))); onTuneChange() } }
 /** how grey and how hazy it was when the sky was last worked out */
 const weatherShown = { grey: 0, visibility: 1 }
 
@@ -408,6 +414,7 @@ const splatMask = splatMaskUniforms()
 let splatCover: { w: number; h: number; covered: number; segments: number } | null = null
 /** the credits line: two of the sources require it, the rest deserve it */
 const attribution = new Attribution(document.body)
+flights.onCredit = (source) => attribution.live(source)
 
 /**
  * THE WORLD'S CLOCK. It starts at the real now and keeps up with it (sun.ts WorldClock), so a
@@ -607,6 +614,7 @@ const ui = new ViewerUI({
   onRelief: (k) => chooseRelief(k),
   onWeather: (w) => setWeatherSelection(w),
   onUpkeep: (v) => chooseUpkeep(v),
+  flights: flightsChoice,
   upkeep: () => upkeepChoice(),
   onLayers: () => applyLayers(),
   onDrive: () => hotkey('drive'),
@@ -664,6 +672,13 @@ const menu = new GameMenu({
     get: () => currentMode() ?? 'fly',
     set: (id) => setMode(isMode(id) ? id : null),
   },
+  worlds: {
+    list: () => ui.worlds.map((s) => ({ id: s.slug, name: placeName(s.slug), about: `${(s.length_m / 1000).toFixed(1)} km of main road` })),
+    current: () => site?.manifest.slug ?? '',
+    // the page again, and not only the world: two big ones in one page are more than some machines have room for
+    open: (slug) => url.navigate({ slug, set: { level: null, game: null } }),
+  },
+  dodge: { get: () => T.PEOPLE_DODGE, set: (v) => { tuneKey('PEOPLE_DODGE')?.set(v); onTuneChange() } },
   race: {
     active: () => { const ph = raceWorld?.state.phase; return ph === 'armed' || ph === 'countdown' || ph === 'running' },
     abandon: () => { raceWorld?.session.abandon(); toast('Race abandoned. Drive back into the ring to try again', 'info', 5000) },
@@ -688,6 +703,8 @@ const menu = new GameMenu({
       get: () => (T.WEATHER_WHEN < 0.5 ? 'now' : 'clock'),
       set: (v) => { tuneKey('WEATHER_WHEN')?.set(v === 'clock' ? 1 : 0); onTuneChange() },
     },
+    flights: { options: FLIGHTS.map((v) => ({ value: v, label: flightsLabel(v) })), ...flightsChoice },
+    flightsMap: { get: () => T.FLIGHTS_MAP > 0, set: (on) => { tuneKey('FLIGHTS_MAP')?.set(on ? 1 : 0); onTuneChange() } },
     upkeep: { get options() { return upkeepChoice().options }, get: () => upkeepChoice().value, set: (v) => chooseUpkeep(v) },
     reflections: {
       options: [{ value: 'auto', label: 'auto' }, { value: 'full', label: 'full' }, { value: 'simple', label: 'simple' }],
@@ -931,7 +948,7 @@ const field: Field = {
   },
   knock: (at, way, force, harm) => {
     const p = { x: at.x, y: at.z, z: -at.y }, d = { x: way.x, y: way.z, z: -way.y }
-    if (looseCars()?.shoot(p, d, force * 260, 0.35, harm) || traffic?.shoot(p, d, force * 260, 0.35, harm)) return
+    if (looseCars()?.shoot(p, d, force * 260, 0.35, harm) || traffic?.shoot(p, d, force * 260, 0.35, harm) || stood.shoot(p, d, force * 260, harm) || left.shoot(p, d, force * 260)) return
     physics?.explode(p, { radius: 0.8, impulse: 0.4 + force * 0.1, breakAt: 1 })
   },
   bang: (at, radius, force, harm) => { blastThings({ x: at.x, y: at.z, z: -at.y }, { radius, impulse: force, damage: harm }) },
@@ -2056,6 +2073,7 @@ async function loadSite(slug: string) {
     },
     clouds,
     weather,
+    flights,
     lightning,
     THREE, // probes need Raycaster/Vector3 in the page, and there is no other handle on it
     // the world's clock: probes and the console drive time of day through this
@@ -2168,6 +2186,7 @@ async function loadSite(slug: string) {
   {
     const at = manifest.frame?.anchor, place = { lat: at?.lat ?? 39, lon: at?.lon ?? -77 }
     weather.setPlace(place)
+    flights.open(slug, place)
     void loadClimate(slug).then((climate) => { if (climate && site?.manifest.slug === slug) { site.manifest.climate = climate; weather.setPlace({ ...place, climate }) } })
   }
   // the last world's upkeep is not this one's; a knob moved in the panel stays moved, as every knob does
@@ -2562,8 +2581,17 @@ function looseCars(): LooseCars | null {
   if (loose) { scene.add(loose.group); loose.onHit(tellHit); loose.onCrash(hearCrash) }
   return loose
 }
+/** the player's cars with nobody in them (game/vehicle/stoodcars.ts) */
+const stood = new StoodCars(() => physics, () => {
+  const mine = drive.on || coasting > 0 ? null : thisCar(), out: ReturnType<StoodCars['cars']> = []
+  for (const o of mine ? [mine, ...garage] : garage) if (o.car instanceof RapierCar) out.push({ car: o.car, box: carBox(o.car, o.vehicle), kg: o.vehicle?.spec.mass ?? 1500, body: o.car === drive.car ? null : o.model?.object ?? null })
+  return out
+})
+/** what is heavy and on the move this frame */
+let heavies: Mover[] = []
 /** Before the physics steps: who is about to be run into has a body by then. */
 function tickLoose(dt: number): void {
+  heavies = []
   const l = looseCars()
   if (!l || !physics) return
   const movers: Mover[] = []
@@ -2572,9 +2600,11 @@ function tickLoose(dt: number): void {
     if (v) movers.push({ x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, r: 1 })
   }
   // a motorcycle wakes a parked car as a car does; a walker does not move one
-  if (me?.held && me.row && me.row.mass > 150) movers.push({ x: me.pos.x, y: me.pos.y + 0.6, z: me.pos.z, vx: me.vel.x, vz: me.vel.z, r: me.row.body.radius })
+  if (me?.held && me.row && me.row.mass > 150) movers.push({ x: me.pos.x, y: me.pos.y + 0.6, z: me.pos.z, vx: me.vel.x, vz: me.vel.z, r: me.row.body.radius, long: me.row.board?.size[0], carried: me.row.mass })
   traffic?.movers((x, y, z, vx, vz) => movers.push({ x, y: y + 0.6, z, vx, vz, r: 1.6 }))
   l.tick(dt, camera.position, movers, lightsLevel())
+  stood.tick(dt, camera.position, movers)
+  heavies = movers
   if (traffic) { const s: { x: number; y: number }[] = []; l.each((x, z) => s.push({ x, y: -z }))
     // what somebody got out of in the middle of the road is in the way as well
     for (const v of left.list) s.push({ x: v.box.at.x, y: -v.box.at.z })
@@ -2719,7 +2749,7 @@ function gunLayer(): GunLayer | null {
         const w = weaponsNow()
         const c = people.crowd, who = c?.along(at.x - dir.x * 0.4, -(at.z - dir.z * 0.4), at.y - dir.y * 0.4, dir.x, -dir.z, dir.y, 1.2, 0.2)
         if (c && who) c.hurt(who.e, 100 * w.gunDamage, { by: c.me.e, how: 'gun', force: 2, from: { x: at.x - dir.x * 3, y: -(at.z - dir.z * 3) } })
-        else if (looseCars()?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage)) {
+        else if (looseCars()?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || stood.shoot(at, dir, w.gunImpulse, w.gunDamage) || left.shoot(at, dir, w.gunImpulse)) {
           sfx.play('gun.hit', { at })
         } else {
           physics?.explode(at, { radius: 0.8, impulse: 0.5, breakAt: 1 })
@@ -2869,7 +2899,9 @@ function blastThings(at: { x: number; y: number; z: number }, opts: { radius: nu
   // under the test rig the player's own body feels nothing: it fires every half second at the
   // car in front, and a blast under its own bonnet would end the drive it exists to repeat
   const exclude = rig.on && rig.shield && drive.car instanceof RapierCar ? drive.car.bodyHandle : undefined
-  return cars + (physics ? physics.explode(at, { ...opts, exclude }) : 0)
+  const moved = physics ? physics.explode(at, { ...opts, exclude }) : 0
+  // and what stands about nailed down, which that passes over: it is let go and thrown
+  return cars + moved + left.blast(at, opts.radius, opts.impulse, opts.lift) + stood.blast(at, opts.radius, opts.impulse, opts.lift, opts.damage)
 }
 
 /**
@@ -2904,7 +2936,8 @@ function ensureMissiles(): MissileLayer | null {
         const len = d.length()
         if (len < 1e-4) return null
         d.divideScalar(len)
-        const mine = drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
+        // not the car they sit in; standing empty it is as good a target as any
+        const mine = drive.on && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
         // a 0.45 m ball: fat enough to catch a car it grazes, thin enough to clear the road it
         // is launched 0.7 m above — a 0.9 m one touched the ground at the muzzle and landed there
         const toi = physics!.sweepHit(from, d, len, 0.45, mine)
@@ -3304,6 +3337,7 @@ function syncMap(): void {
   marks.push(...jobMarks({ marks: zoneMarks.list(), items: mapJobs.items, selected: mapJobs.selected, goal, text: programWaypoint?.text, icon: markIcon }))
   // standing at it, the player's own arrow says enough
   if (!drive.on && drive.car && playerPos().distanceTo(drive.car.pos) > 15 && site?.groundAt(drive.car.pos.x, drive.car.pos.z) !== null) marks.push({ id: 'car', x: drive.car.pos.x, y: -drive.car.pos.z, kind: 'yours', icon: 'm-car', label: 'Your car' })
+  if (T.FLIGHTS_MAP > 0) marks.push(...flights.marks(camera.position.x, camera.position.z))
   minimap.setMarks(marks)
   minimap.setGoal(goal)
 }
@@ -5725,6 +5759,7 @@ function tuneKey(name: string) {
  * when the action was taken (the key event is then swallowed). The held actions — throttle,
  * brake, steer, handbrake — are not here: the frame loop reads them.
  */
+const VIEW_NAMES = { behind: 'From behind', locked: 'Locked to the aircraft', first: 'First person' } as const
 function hotkey(action: Action, shift = false): boolean {
   switch (action) {
     case 'drive':
@@ -5752,7 +5787,11 @@ function hotkey(action: Action, shift = false): boolean {
     case 'enter':
       return inOrOut()
     case 'camera':
-      if (me?.held) { me.toggleView(); return true }
+      if (me?.held) {
+        const view = me.nextView()
+        if (me.row?.medium === 'air') toast(VIEW_NAMES[view], 'info', 1000)
+        return true
+      }
       if (!drive.on) return false
       drive.cockpit = !drive.cockpit
       drive.car?.setCockpit(drive.cockpit)
@@ -5789,7 +5828,8 @@ function hotkey(action: Action, shift = false): boolean {
     // L: the lights, on or off, over the automatic ones — which take over again at the next dusk
     // or dawn. Rich: "keep automatic lights at night, but add a key shortcut, L".
     case 'lights': {
-      if (!litLamps()) return false
+      // on foot or as a fox they are not the player's to work, whatever is parked near by (Rich, 2026-12-28)
+      if (!litLamps() || (me?.held && !modeLamps?.root.parent)) return false
       const lit = lightsLevel() > 0.05
       lightsOverride = { on: lit ? 0 : 1, wasNight: skyNight > 0.5 }
       applyLights()
@@ -6296,6 +6336,7 @@ function frame() {
       powers.hands({ cast: input.tapped('cast', own), nextSpell: input.tapped('nextSpell', own), nextWeapon: input.tapped('nextWeapon', own), fire: foot && powers.trigger && (mouseFists.down || input.held('strike')) }, camera, field)
     }
     const who = playerBody()
+    if (people.crowd) people.crowd.dodges = T.PEOPLE_DODGE
     people.step(real, who, camera.position, passing())
     powers.step(dt, who)
   }
@@ -6638,7 +6679,7 @@ function frame() {
     sfx.roar(paused ? null : roar, on?.state.lever ?? 0, !!on?.state.lit)
   }
   if (site && me) {
-    left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d), me.around)
+    left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d), me.around, heavies)
     const hull = me.held ? me.row?.motion : null, boat = hull?.model === 'boat' ? { s: me.state, m: hull, line: site.waterAt(me.pos.x, me.pos.z)?.y ?? me.pos.y } : null
     wake.tick(paused ? 0 : dt, boat)
     boatSound.tick(dt, paused ? null : boat)
@@ -6853,6 +6894,12 @@ function frame() {
   // the sky's light has clouds in it from the first frame there is a picture of them
   if (clouds.around !== skyHasClouds) { skyHasClouds = clouds.around; envDue = true }
   if (cloudVeil) cloudVeil.enabled = clouds.aloft(camera)
+  flights.frame({
+    choice: STYLE[style].sky ? 0 : T.FLIGHTS, amount: T.FLIGHTS_AMOUNT, contrails: T.FLIGHTS_CONTRAILS, camera, width: sceneSize.width, height: sceneSize.height, night: skyNight, air: weather.air,
+    // live traffic is of this moment, so it follows the choice real weather has: now, or the world's own date and time
+    ms: FLIGHTS[Math.round(T.FLIGHTS)] === 'live' && T.WEATHER_WHEN < 0.5 ? Date.now() : worldClock.ms, dt: Math.min(real, 1), clock: performance.now() / 1000,
+    ground: clouds.ground, groundAt: (x, z) => site?.groundAt(x, z) ?? null, relief: { by: relief().k, from: relief().z0 }, clouds: clouds.on ? clouds : null, veil: !!cloudVeil?.enabled,
+  })
   fpMark('shading')
   // the finish screen is up and its backdrop copied: the world is not drawn at all, nor its probes
   const finishing = finishView.open && !finishView.capturePending

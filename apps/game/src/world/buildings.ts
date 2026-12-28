@@ -19,7 +19,7 @@ import { upkeep } from '../visuals/upkeep'
 import type { Manifest } from './site'
 import { refreshNormals } from './strip'
 import { Budget, paced } from './budget'
-import { RoadIndex, type Footprint } from './dressing'
+import { RoadIndex, garageFloor, type Footprint } from './dressing'
 import { BUILDING_DRESSING, DRESS_WINDOW_WALLS, FACADE_PROC, FACADE_PROC_MIN_H, SHOP_SIGNS, STREAM_LOCAL } from '../tuning'
 import { injectFacadeProc, injectFacadeProcTextured } from '../visuals/facadeproc'
 import { buildMassing, reflectance, type MassArrays, type MassInput, type MassPool } from './massing'
@@ -418,7 +418,8 @@ export async function buildBuildings(manifest: Manifest, groundAt: (x: number, z
     for (const p of ring) { cx += p[0]; cy += p[1] }
     // the street facing, from the road index — the only other main-thread input the dressing
     // needs besides the ground, so it is resolved here and sent with the building
-    dressList.push({ bd: { ...(bd as Footprint), height_m: h.height, grounds: h.grounds }, base: h.base, street: (bd as { street?: [number, number] | null }).street ?? roads?.nearest(cx / ring.length, cy / ring.length) ?? null })
+    const drive = (bd as Footprint).garage, slab = drive ? garageFloor(ring, drive, (x, y) => groundAt(x, -y)) : null
+    dressList.push({ bd: { ...(bd as Footprint), height_m: h.height, grounds: h.grounds, ...(drive ? { garage: { ...drive, z: slab ?? undefined } } : {}) }, base: h.base, street: (bd as { street?: [number, number] | null }).street ?? roads?.nearest(cx / ring.length, cy / ring.length) ?? null })
     await budget.tick()
   }
   buildTiming.massMs += performance.now() - tGround0

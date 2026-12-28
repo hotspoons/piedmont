@@ -155,9 +155,10 @@ stick, as far as its wings carry it), and a craft's `thins` (drag that falls wit
 for a car or a craft alike, from 45 m/s. `roar` on a row gives it a jet's noise (`audio/roar.ts`); `state.lit` is the burner.
 `ui/modehints.ts` is the line shown when the player gets in.
 
-**Rolls and loops**: `motion.stunts` on an air row, absent for what does not. `stunt()` in `modes/air.ts` flies them
-once `Intent.stunt` comes with the stick over, until the stick is let go (the button need not be held), and then brings it
-level the short way. The throttle in the air is `Intent.fwd` alone and the pad's shoulders are `Intent.turn` alone:
+**The stick**: with `motion.stunts` on an air row the stick is the ailerons and the elevator themselves (`direct()` in
+`modes/air.ts`): over is a rate of roll for as long as it is held, let go the bank stays, back is g along the wing's own
+up. No button asks for a roll or a loop, and nothing levels it. Without `stunts` (what flaps) the player asks for a bank
+and a slope and it levels by itself. `state.heading` is what the view from behind follows through a loop. The throttle in the air is `Intent.fwd` alone and the pad's shoulders are `Intent.turn` alone:
 `padlayout.test.ts` goes through every flying mode for it.
 
 **Guns**: `guns` on a row gives an aircraft its muzzles, and `cone` how far they follow the view. A vehicle
@@ -180,3 +181,15 @@ held out of are in `gunSeat` in `main.ts`.
 the cars, `boarded` stows it (`CarGear`, a list for each car, kept while the car exists), `getOut` never puts anything on, and
 `openGear` lists it beside the car. The list is a `ProgramMenus` of the engine's own (`ownMenu`), so it has the same rows, keys
 and buttons as a game's. To give the list more to do, add rows in `gearRows` and what they do in `openGear`.
+
+## What stands about is knocked over
+
+`game/modes/knock.ts` has the arithmetic: who is about to be reached, what a blast gives, and an attitude out of a body and back.
+`LeftVehicles` (`rides.ts`) uses it for whatever was got off, `StoodCars` (`game/vehicle/stoodcars.ts`) for the player's cars.
+
+- Standing, each is a body nothing can move, and costs nothing. A mover that will reach it within a tenth of a second, a blast or a
+  round gives it a weight of its own first (`mass` in the vehicle's definition). Once it lies still it is fixed again, as it lies.
+- A mover the solver does not move (`Mover.carried`: every mode but the car) hands over its share by the two weights.
+- `blastThings` in `main.ts` runs the physics' own blast first and these after it, so that nobody is thrown twice.
+- Legs get up after a few seconds. A boat has the water for a floor. Nothing moves further than 150 m from the player, where the
+  ground may not be there.

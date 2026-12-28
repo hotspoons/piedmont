@@ -25,7 +25,7 @@ import { FAR_PLANE_GLSL } from '@apex/engine/render/depth'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import { sceneSize } from './scenesize'
 import { windAt, type Air, type Cell, type CloudLayer } from '../weather/state'
-import { LOW_SUN, SHADE_HALF, cloudShade, cloudShadeUniforms } from './csm'
+import { LOW_SUN, SHADE_HALF, SHADE_PX, cloudShade, cloudShadeUniforms } from './csm'
 import { DETAIL_M, DETAIL_N, FIELD_M, FIELD_N, SHAPE_M, SHAPE_N } from '../weather/noise'
 
 export interface CloudSettings {
@@ -57,6 +57,9 @@ export interface SkyUniforms {
   uAround: THREE.IUniform
   uAroundOn: THREE.IUniform
 }
+
+/** frames the shade on the ground is drawn over */
+const BANDS = 4
 
 const VERT = /* glsl */ `
 varying vec2 vUv;
@@ -588,7 +591,9 @@ void main() {
 	float lo = 1e9, hi = -1e9;
 	if ( uHeap.z > 0.0 ) { lo = uHeap.x; hi = uHeap.y; }
 	if ( uSheet.z > 0.0 ) { lo = min( lo, uSheet.x ); hi = max( hi, uSheet.y ); }
-	float tau = 0.0, high = 0.0, dy = ( hi - lo ) / 12.0;
+	float tau = 0.0, high = 0.0, dy = ( hi - lo ) / 12.0, floor_ = hi > lo ? lo : uHeap.x;
+	// no edge is finer than a texel can carry: thin at its rim, as cloud is, and not cut out with scissors
+	blunt = clamp( uShadeAt.w * ${(5 / SHADE_PX).toFixed(6)} / ( ( 1.0 - out_ ) * ( 1.0 - out_ ) ), 110.0, 500.0 );
 	if ( uMid.z > 0.0 ) {
 		float s = midDeck( at + l.xz / l.y * uMid.x ) * uMid.w * ( uMid.y - uMid.x );
 		tau += s; high += s * uMid.x;
@@ -616,7 +621,20 @@ void main() {
 		}
 	}
 	// what cloud scatters it throws mostly onward: the light under a thin one is still the sun's
-	gl_FragColor = vec4( exp( -0.6 * tau ), high / max( tau, 1e-4 ) * 0.001, 0.0, 1.0 );
+	gl_FragColor = vec4( exp( -0.6 * tau ), ( tau > 1e-3 ? high / tau : floor_ ) * 0.001, 0.0, 1.0 );
+}
+`
+
+/** the shade with its edges run together a little: the sun is no point, and what passes a cloud's rim is scattered */
+const SOFTEN = /* glsl */ `
+uniform sampler2D tRough;
+varying vec2 vUv;
+void main() {
+	vec2 p = vec2( 1.0 ) / vec2( textureSize( tRough, 0 ) );
+	vec4 s = textureLod( tRough, vUv, 0.0 ) * 0.25;
+	s += ( textureLod( tRough, vUv + p * vec2( 1.2, 0.0 ), 0.0 ) + textureLod( tRough, vUv - p * vec2( 1.2, 0.0 ), 0.0 ) + textureLod( tRough, vUv + p * vec2( 0.0, 1.2 ), 0.0 ) + textureLod( tRough, vUv - p * vec2( 0.0, 1.2 ), 0.0 ) ) * 0.125;
+	s += ( textureLod( tRough, vUv + p * 1.2, 0.0 ) + textureLod( tRough, vUv - p * 1.2, 0.0 ) + textureLod( tRough, vUv + p * vec2( 1.2, -1.2 ), 0.0 ) + textureLod( tRough, vUv + p * vec2( -1.2, 1.2 ), 0.0 ) ) * 0.0625;
+	gl_FragColor = s;
 }
 `
 
@@ -782,6 +800,14 @@ export class Clouds {
   readonly trace: THREE.ShaderMaterial
   private readonly resolve: THREE.ShaderMaterial
   private readonly shade: THREE.ShaderMaterial
+  private readonly soften: THREE.ShaderMaterial
+  /** the shade being drawn, a band a frame, all of it for one place and one wind */
+  private readonly rough = new THREE.WebGLRenderTarget(SHADE_PX, SHADE_PX, { type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+  private readonly roughWind = new THREE.Vector2()
+  private readonly roughAt = new THREE.Vector2()
+  private band = 0
+  /** the middle of the one the materials read */
+  private readonly shownAt = new THREE.Vector2()
   private readonly round: THREE.ShaderMaterial
   /** the clouds all round the eye, for whoever is not the main camera: mirrors, probes, the sky's light */
   private readonly panorama = target(1)
@@ -792,6 +818,7 @@ export class Clouds {
   private readonly highSpeed = new THREE.Vector2()
   private readonly storms = new Uint8Array(STORM_N * STORM_N * 4)
   private readonly shadeWind = new THREE.Vector2()
+  private readonly windNow = new THREE.Vector2()
   private readonly lastEye = new THREE.Vector3()
   private readonly lastTurn = new THREE.Matrix4()
   private frame = 0
@@ -811,6 +838,7 @@ export class Clouds {
     this.trace = plain({ name: 'cloud-trace', uniforms: { ...this.u, uTable: sky.uTable, uTableMix: sky.uTableMix, uDip: sky.uDip, uZenith: sky.uZenith, uHorizon: sky.uHorizon, uSunDir: sky.uSunDir }, fragmentShader: TRACE })
     this.resolve = plain({ name: 'cloud-resolve', uniforms: this.u, fragmentShader: RESOLVE })
     this.shade = plain({ name: 'cloud-shade', uniforms: this.u, fragmentShader: SHADE })
+    this.soften = plain({ name: 'cloud-shade-soft', uniforms: { tRough: { value: this.rough.texture } }, fragmentShader: SOFTEN })
     // the same trace with its own, fewer steps
     this.round = plain({ name: 'cloud-round', defines: { PANORAMA: 1 }, uniforms: { ...this.trace.uniforms, uSteps: { value: 28 }, uLightSteps: { value: 3 } }, fragmentShader: TRACE })
     this.panorama.setSize(PANO_W, PANO_H)
@@ -984,7 +1012,7 @@ export class Clouds {
   /** the shade's place under the sun and the wind, for every lit material (csm.ts) */
   private tellShade() {
     const at = cloudShadeUniforms.uCloudShadeAt.value, sun = cloudShadeUniforms.uCloudShadeSun.value
-    const c = this.u.uShadeAt.value, w = this.u.uWind.value, l = this.u.uLightDir.value
+    const c = this.shownAt, w = this.u.uWind.value, l = this.u.uLightDir.value
     // the wind's offset starts over where the noise repeats
     const over = (v: number) => v - FIELD_M * Math.round(v / FIELD_M)
     at[0] = c.x + over(w.x - this.shadeWind.x)
@@ -1054,14 +1082,28 @@ export class Clouds {
     this.picture.value = this.kept.texture
     this.far.value = this.traced.textures[1]
 
-    // the shade every other frame (between, it is carried by the wind); the panorama a strip a frame
+    // the shade a band a frame, shown when it is whole (between, it is carried by the wind); the panorama a strip a frame
     const all = this.strip < 0 || jumped
-    if (all || (this.frame & 1) === 0) {
-      u.uShadeAt.value.set(u.uEye.value.x, u.uEye.value.z, 0, SHADE_HALF)
-      this.quad.material = this.shade
+    if (all) this.band = 0
+    if (this.band === 0) { this.roughWind.copy(u.uWind.value); this.roughAt.set(u.uEye.value.x, u.uEye.value.z) }
+    this.windNow.copy(u.uWind.value)
+    u.uWind.value.copy(this.roughWind)
+    u.uShadeAt.value.set(this.roughAt.x, this.roughAt.y, 0, SHADE_HALF)
+    const deep = SHADE_PX / BANDS
+    this.rough.scissorTest = !all
+    this.rough.scissor.set(0, this.band * deep, SHADE_PX, deep)
+    this.quad.material = this.shade
+    renderer.setRenderTarget(this.rough)
+    this.quad.render(renderer)
+    u.uWind.value.copy(this.windNow)
+    this.band = all ? 0 : (this.band + 1) % BANDS
+    if (this.band === 0) {
+      this.quad.material = this.soften
       renderer.setRenderTarget(cloudShade)
       this.quad.render(renderer)
-      this.shadeWind.copy(u.uWind.value)
+      this.shownAt.copy(this.roughAt)
+      this.shadeWind.copy(this.roughWind)
+      this.tellShade()
     }
     this.strip = (this.strip + 1) % STRIPS
     const wide = PANO_W / STRIPS

@@ -41,7 +41,8 @@ export const SHADE_HALF = 7000
  * What the clouds leave of the sun (visuals/clouds.ts draws it): x how much comes through, y how high in km the
  * cloud that stops it stands. One texture unit in every lit material; the ground uses 15 of the 16 with it.
  */
-export const cloudShade = new THREE.WebGLRenderTarget(320, 320, { type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+export const SHADE_PX = 512
+export const cloudShade = new THREE.WebGLRenderTarget(SHADE_PX, SHADE_PX, { type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
 {
   // three deep-clones a built-in material's uniforms: every one has to hold this very texture (see ssgi.ts)
   const tex = cloudShade.texture
@@ -72,7 +73,12 @@ float cloudSun( vec3 wp ) {
 	if ( uCloudShadeAt.w < 0.5 ) return 1.0;
 	float up = wp.y - uCloudShadeAt.z;
 	vec2 d = wp.xz - uCloudShadeSun * up - uCloudShadeAt.xy;
-	vec2 s = textureLod( uCloudShade, d / ( length( d ) + ${SHADE_HALF.toFixed(1)} ) * 0.5 + 0.5, 0.0 ).rg;
+	// a cubic through its texels, in four taps: straight between them, a shadow's edge is a flight of steps from the air
+	vec2 px = ( d / ( length( d ) + ${SHADE_HALF.toFixed(1)} ) * 0.5 + 0.5 ) * ${SHADE_PX.toFixed(1)} - 0.5, i = floor( px ), f = px - i, g = 1.0 - f;
+	vec2 w0 = g * g * g / 6.0, w3 = f * f * f / 6.0, w1 = 2.0 / 3.0 - f * f * ( 1.0 - 0.5 * f ), a = w0 + w1, b = 1.0 - a;
+	vec4 at = vec4( i - 0.5 + w1 / a, i + 1.5 + w3 / b ) / ${SHADE_PX.toFixed(1)};
+	vec2 s = a.y * ( a.x * textureLod( uCloudShade, at.xy, 0.0 ).rg + b.x * textureLod( uCloudShade, at.zy, 0.0 ).rg )
+		+ b.y * ( a.x * textureLod( uCloudShade, at.xw, 0.0 ).rg + b.x * textureLod( uCloudShade, at.zw, 0.0 ).rg );
 	return mix( s.x, 1.0, smoothstep( -0.3, 0.3, up * 0.001 - s.y ) );
 }
 // a 5x5 tent from nine bilinear taps (Castano, "Shadow Mapping Summary"): smooth, and with no

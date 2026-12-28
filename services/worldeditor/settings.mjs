@@ -58,6 +58,11 @@ export const SCHEMA = [
     key: 'nominatim.url', group: 'services', kind: 'url', env: 'PIEDMONT_EDITOR_NOMINATIM', def: 'https://nominatim.openstreetmap.org',
     label: 'Place search (Nominatim)',
   },
+  {
+    key: 'flights.source', group: 'services', kind: 'enum', options: ['adsb.lol', 'adsb.fi', 'off'], env: 'PIEDMONT_EDITOR_FLIGHTS', def: 'adsb.lol',
+    label: 'Live flights',
+    note: 'Who is asked when a player chooses live flights. adsb.lol: open licence (ODbL), 500 questions a day, about four hours of play. adsb.fi: more often, but only for personal, non-commercial use. This server asks, so they never see a player’s address.',
+  },
 
   /* ---- who sees what without signing in (published.mjs) ---- */
   {

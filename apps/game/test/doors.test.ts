@@ -20,6 +20,9 @@ import { dressBuilding, planBuilding, type DressBuild } from '../src/world/dress
 import { footprintBoxes, footprintKey } from '../src/game/world/footprintboxes'
 import type { WorldPhysics } from '../src/game/world/physics'
 
+import { garageFloor } from '../src/world/dressing'
+import { flooded, planInterior } from '../src/world/interiors/rooms'
+
 type P2 = [number, number]
 beforeAll(async () => { await loadRapier() })
 
@@ -214,12 +217,14 @@ describe('going in', () => {
     expect(-horse.m.at.z).toBeLessThan(horse.d.at[1])
   })
   it('a car drives into the garage and stands on its floor; shut, the door stops it', async () => {
-    for (const open of [true, false]) {
-      const s = await scene(), g = s.it.doorsNear(0, 0).find((q) => q.door.kind === 'lift')!.door
+    // on the level, shut, and with its floor a hand and more over the drive
+    for (const [open, z] of [[true, 0], [false, 0], [true, 0.3]] as const) {
+      const high: Stood = { ...here, house: { ...here.house!, bd: { ...bd, garage: { ...bd.garage, z } } } }
+      const s = await scene(z ? high : here), g = s.it.doorsNear(0, 0).find((q) => q.door.kind === 'lift')!.door
       const doc = defaultVehicle('hero-car'), p = toDriveProfile(doc), car = new Vehicle(s.phys, toVehicleSpec(doc, p), p)
       // facing -z, the way in
       car.place(g.at[0], car.contactDrop, -g.at[1] + 11, -Math.PI / 2)
-      const z0 = car.body.translation().z
+      const { z: z0, y: z0y } = car.body.translation()
       let roll = 0
       for (let t = 0; t < 9; t += 1 / 60) {
         const q = car.body.translation(), v = car.body.linvel(), r = car.body.rotation(), inside = -q.z - g.at[1]
@@ -234,9 +239,34 @@ describe('going in', () => {
       if (open) expect(-q.z).toBeGreaterThan(g.at[1] + 1.8)
       else expect(-q.z).toBeLessThan(g.at[1])
       expect(roll).toBeLessThan(12)
-      expect(q.y).toBeLessThan(1.2)
+      expect(q.y).toBeLessThan(1.2 + z)
+      if (z) { expect(g.z).toBeCloseTo(0.3); expect(q.y - z0y).toBeGreaterThan(0.2) }
       s.phys.free()
     }
+  })
+})
+
+describe('a garage on ground that rises under the house', () => {
+  const hill = (k: number) => (_x: number, y: number) => Math.max(0, y + 4.5) * k
+  const at = (k: number, z?: number): Stood => ({ ...here, house: { ...here.house!, bd: { ...bd, garage: { ...bd.garage, z } } } })
+  const deep = (it: ReturnType<typeof planInterior>) => { const r = it?.rooms.find((q) => q.use === 'garage')?.ring.map((q) => q[1]); return r ? Math.max(...r) - Math.min(...r) : 0 }
+  it('opens: its floor clears the ground, and the drive goes up to it', () => {
+    for (const k of [0.02, 0.04, 0.05]) {
+      const g = hill(k)
+      // as it was: the ground came up through the floor, and there was no garage, or half of one
+      expect(deep(planInterior(at(k), g))).toBeLessThan(5)
+      const z = garageFloor(bd.ring, bd.garage, g)!
+      const it = planInterior(at(k, z), g)!, room = it.rooms.find((r) => r.use === 'garage')!
+      expect(deep(it), `${k}`).toBeGreaterThan(6); expect(flooded(it, g)).toBe(false)
+      expect(room.floor).toBeGreaterThan(0.05); expect(room.floor).toBeLessThanOrEqual(0.4)
+      const [apron] = it.aprons
+      expect((apron.z - apron.low) / apron.out).toBeLessThan(0.16); expect(apron.low).toBeLessThan(0.02)
+    }
+  })
+  it('stays shut in a real hill, and has no ramp where it needs none', () => {
+    const g = hill(0.5), z = garageFloor(bd.ring, bd.garage, g)!
+    expect(planInterior(at(0.5, z), g)?.rooms.some((r) => r.use === 'garage') ?? false).toBe(false)
+    expect(planInterior(at(0, garageFloor(bd.ring, bd.garage, () => 0)!), () => 0)!.aprons).toEqual([])
   })
 })
 
