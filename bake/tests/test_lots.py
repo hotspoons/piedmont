@@ -83,6 +83,13 @@ class Lots(unittest.TestCase):
 
         self.assertEqual(self.find([((90, 140, 170, 195), ASPHALT)], [self.SHOP], [Polygon(box(88, 138, 172, 197)[0])]), [])
 
+    def test_not_the_deck_of_a_bridge(self):
+        # two decks side by side over a river, with a bridge keeper's house on one of them
+        ways = lambda **p: [({"highway": "motorway", "lanes": "3", **p}, "LineString", [[0, y], [400, y]]) for y in (150, 185)]  # noqa: E731
+        house = ({"building": "office"}, "Polygon", box(100, 192, 130, 215))
+        self.assertEqual(len(self.find([((0, 140, 400, 195), ASPHALT)], [house, *ways()])), 1)
+        self.assertEqual(self.find([((0, 140, 400, 195), ASPHALT)], [house, *ways(bridge="yes")]), [])
+
     def test_not_downtown(self):
         blocks = [({"building": "office"}, "Polygon", box(x, y, x + 60, y + 60)) for x in (20, 120, 220, 320) for y in (20, 120, 220, 320)]
         self.assertEqual(self.find([((0, 0, 400, 400), ASPHALT)], blocks), [])
