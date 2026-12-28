@@ -60,7 +60,7 @@ impl place::Land for Map<'_> {
         let (flow, waves) = self.0.runs(x, z);
         Some(place::Water { y: w.y, depth: w.depth, flow, waves })
     }
-    fn house(&self, x: f64, z: f64) -> Option<f64> { self.0.buildings.iter().find(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0 && (piedmont_engine::plan::within(&b.ring, x, z) || piedmont_engine::plan::from_ring(&b.ring, x, z) < 2.0)).map(|b| b.height) }
+    fn house(&self, x: f64, z: f64) -> Option<f64> { self.0.homes(x, z, 250.0).find(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0 && (piedmont_engine::plan::within(&b.ring, x, z) || piedmont_engine::plan::from_ring(&b.ring, x, z) < 2.0)).map(|b| b.height) }
     fn woods(&self, x: f64, z: f64) -> f64 { self.0.wooded(x, z, 14.0) }
 }
 

@@ -49,6 +49,8 @@ impl Tile {
     pub fn beside(&self, x: f64, z: f64) -> Option<f64> { self.near(x, z, 10.0).map(|h| self.cut(x, z, h)) }
     /// and where on the tile that is, 0 to 1 from its north-west corner, as its photograph has it
     pub fn place(&self, x: f64, z: f64) -> Option<([f64; 2], f64)> { self.find(x, z, 10.0).map(|(u, v, h)| ([u / (self.cols - 1) as f64, v / (self.rows - 1) as f64], self.cut(x, z, h))) }
+    /// the same without asking how high it is there, which near a stream takes long
+    pub fn over(&self, x: f64, z: f64) -> Option<[f64; 2]> { self.find(x, z, 10.0).map(|(u, v, _)| [u / (self.cols - 1) as f64, v / (self.rows - 1) as f64]) }
     /// the place that is so far, 0 to 1, from its north-west corner
     pub fn spot(&self, u: f64, v: f64) -> [f64; 2] { let (a, b) = (u * (self.cols - 1) as f64, v * (self.rows - 1) as f64); [0, 1].map(|i| self.from[i] + self.along[i] * a + self.down[i] * b) }
     /// and up to `edge` posts past its last ones
@@ -421,7 +423,7 @@ impl Site {
     pub fn runs(&self, x: f64, z: f64) -> (Option<[f64; 2]>, f64) { let f = self.water.runs(x, -z).map(|f| [f[0], -f[1]]); (f, if f.is_none() && self.water.at(x, -z).is_none() { 0.8 } else { 0.0 }) }
     /// 0 to 1: how much of the ground within `r` of a place is under trees
     pub fn wooded(&self, x: f64, z: f64, r: f64) -> f64 {
-        let under = |x: f64, z: f64| self.tiles.values().filter(|t| t.fine).find_map(|t| t.crowns.as_ref().zip(t.place(x, z))).is_some_and(|(c, ([u, v], _))| c.at(u, v) > 3.0);
+        let under = |x: f64, z: f64| self.tiles.values().filter(|t| t.fine).find_map(|t| t.crowns.as_ref().zip(t.over(x, z))).is_some_and(|(c, [u, v])| c.at(u, v) > 3.0);
         let n = (0..9).filter(|i| { let (a, d) = (f64::from(*i) * 2.4, r * (f64::from(*i) / 9.0).sqrt()); under(x + a.cos() * d, z + a.sin() * d) }).count();
         n as f64 / 9.0
     }

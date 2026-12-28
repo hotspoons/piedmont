@@ -21,8 +21,15 @@ const FOAM: f32 = 2.0;
 pub async fn lie(t: &Tile, wet: &Wet) -> (Vec<Wave>, Vec<u32>) {
     let mut out = (vec![], vec![]);
     for (i, s) in wet.streams.iter().enumerate() { if near(t, s) { stream(t, s, &wet.ponds, &mut out); breath().await } else if i % 64 == 63 { breath().await } }
-    for p in &wet.ponds { pond(t, p, &mut out); breath().await }
+    for p in &wet.ponds { if meets(t, p.ring.iter().map(|q| [q[0], -q[1]])) { pond(t, p, &mut out); breath().await } }
     out
+}
+/// may a ring have something of itself on this tile?
+fn meets(t: &Tile, ring: impl Iterator<Item = P>) -> bool {
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in ring { for k in 0..2 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]) } }
+    let c = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(a, b)| t.spot(a, b));
+    (0..2).all(|k| c.iter().any(|c| c[k] > lo[k]) && c.iter().any(|c| c[k] < hi[k]))
 }
 /// does any of it come to this tile? Most streams do not, and to ask the ground at each of their points takes long.
 fn near(t: &Tile, s: &Stream) -> bool {
@@ -86,6 +93,7 @@ fn slices(ring: &[P], tile: &[P], mut put: impl FnMut([P; 4])) {
     let (lo, hi) = tile.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
     let (sides, mut water) = (edges(tile), edges(ring));
     water.retain(|e| e.1[1] > lo && e.0[1] < hi);
+    water.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
     let mut cuts: Vec<f64> = tile.iter().map(|p| p[1]).chain(water.iter().flat_map(|e| [e.0[1], e.1[1]])).filter(|z| *z >= lo && *z <= hi).collect();
     // where a bank crosses the tile's edge
     for a in &water { for b in &sides {
@@ -96,12 +104,16 @@ fn slices(ring: &[P], tile: &[P], mut put: impl FnMut([P; 4])) {
     } }
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|b, a| *b - *a < 1e-3);
+    // the banks that the slice goes through: from one to the next few come and go
+    let (mut through, mut next): (Vec<(P, P)>, usize) = (vec![], 0);
     for c in cuts.windows(2) {
         let mid = (c[0] + c[1]) / 2.0;
+        while next < water.len() && water[next].0[1] <= mid { through.push(water[next]); next += 1 }
+        through.retain(|e| e.1[1] > mid);
         let at = |e: &[(P, P)]| { let mut o: Vec<(P, P)> = e.iter().filter(|e| e.0[1] <= mid && e.1[1] > mid).copied().collect(); o.sort_by(|a, b| x(a, mid).total_cmp(&x(b, mid))); o };
         let edge = at(&sides);
         let [west, east] = edge[..] else { continue };
-        for s in at(&water).chunks_exact(2) {
+        for s in at(&through).chunks_exact(2) {
             let l = if x(&s[0], mid) < x(&west, mid) { west } else { s[0] };
             let r = if x(&s[1], mid) > x(&east, mid) { east } else { s[1] };
             if x(&l, mid) >= x(&r, mid) { continue }

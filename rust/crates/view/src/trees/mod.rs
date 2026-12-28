@@ -141,7 +141,7 @@ async fn packed(p: grow::Plant) -> piedmont_render::Grown {
 /// Every tree of a tile. Far off one stands for the four squares it is the tallest of, and is wider for it.
 pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
     let Some(c) = &t.crowns else { return vec![] };
-    let high = |x: f64, z: f64| t.place(x, z).map_or(0.0, |([u, v], _)| c.at(u, v));
+    let high = |x: f64, z: f64| t.over(x, z).map_or(0.0, |[u, v]| c.at(u, v));
     let ends = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(u, v)| t.spot(u, v));
     let cell = |i: usize| { let v = ends.map(|p| p[i]); ((v.iter().copied().fold(f64::MAX, f64::min) / CELL).floor() as i64 - 3, (v.iter().copied().fold(f64::MIN, f64::max) / CELL).floor() as i64 + 3) };
     let ((i0, i1), (k0, k1)) = (cell(0), cell(1));
@@ -167,6 +167,7 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
     let mut gone = vec![false; all.len()];
     let (from, to) = ([i0, k0].map(|v| v as f64 * CELL), [i1 + 1, k1 + 1].map(|v| v as f64 * CELL));
     let mut clear = |lo: [f64; 2], hi: [f64; 2], hit: &dyn Fn(f64, f64) -> bool| {
+        if (0..2).any(|i| hi[i] + CELL < from[i] || lo[i] - CELL > to[i]) { return }
         let n = |v: f64, a: i64, b: i64| ((v / CELL).floor() as i64).clamp(a, b);
         for k in n(lo[1] - CELL, k0, k1)..=n(hi[1] + CELL, k0, k1) { for i in n(lo[0] - CELL, i0, i1)..=n(hi[0] + CELL, i0, i1) {
             let at = (k - k0) as usize * wide + (i - i0) as usize;

@@ -30,10 +30,24 @@ pub fn along(line: &[P], mut s: f64) -> Option<(P, P)> {
     }
     None
 }
+/// the same for places further and further along: it goes on from where the last one was
+struct Along<'a> { line: &'a [P], i: usize, from: f64 }
+impl Along<'_> {
+    fn at(&mut self, s: f64) -> Option<(P, P)> {
+        while let Some(w) = self.line.get(self.i..self.i + 2) {
+            let l = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]);
+            let left = s - self.from;
+            if l >= 1e-9 && left <= l { let d = [(w[1][0] - w[0][0]) / l, (w[1][1] - w[0][1]) / l]; return Some(([w[0][0] + d[0] * left, w[0][1] + d[1] * left], d)) }
+            if l >= 1e-9 { self.from += l }
+            self.i += 1;
+        }
+        None
+    }
+}
 /// Is it a city's street: do large buildings stand on both sides of it, or on one of a wide one?
 fn city(plan: &Plan, p: P, d: P, local: bool) -> bool {
     let mut side = [false; 2];
-    for b in &plan.buildings {
+    for b in plan.homes(p[0], p[1], 150.0) {
         if (b.area < 400.0 && b.height < 12.0) || (b.mid[0] - p[0]).abs() > 150.0 || (b.mid[1] - p[1]).abs() > 150.0 || from_ring(&b.ring, p[0], p[1]) > 35.0 { continue }
         side[usize::from((b.mid[0] - p[0]) * d[1] - (b.mid[1] - p[1]) * d[0] > 0.0)] = true;
         if !local || side == [true; 2] { return true }
@@ -42,7 +56,7 @@ fn city(plan: &Plan, p: P, d: P, local: bool) -> bool {
 }
 /// do people live or work about here?
 fn lived_in(plan: &Plan, p: P) -> bool {
-    match plan.zone(p[0], p[1]) { Some(z) => z == Zone::Kept, None => plan.buildings.iter().any(|b| (b.mid[0] - p[0]).abs() < 70.0 && (b.mid[1] - p[1]).abs() < 70.0) }
+    match plan.zone(p[0], p[1]) { Some(z) => z == Zone::Kept, None => plan.homes(p[0], p[1], 70.0).any(|b| (b.mid[0] - p[0]).abs() < 70.0 && (b.mid[1] - p[1]).abs() < 70.0) }
 }
 /// Where one can stand beside a road, near a place on it: clear of every road and drive, a little further on if it must.
 fn stand(plan: &Plan, r: &Road, s: f64, side: f64, back: f64, clear: f64) -> Option<(P, P, P)> {
@@ -72,8 +86,9 @@ async fn beside(plan: &Plan, lo: P, hi: P) -> Vec<May> {
             let (kind, gap) = if town && r.half <= 7.5 { (Kind::Globe, 20.0) } else if town { (Kind::Cobra, 30.0) } else { (Kind::Cobra, 45.0) };
             let mut s = gap * (0.3 + 0.4 * seed);
             let mut k = 0;
+            let mut on = Along { line: &r.line, i: 0, from: 0.0 };
             while s < long - 4.0 {
-                let here = along(&r.line, s).filter(|h| near(&h.0, 40.0));
+                let here = on.at(s).filter(|h| near(&h.0, 40.0));
                 if let Some((p, d)) = here { if city(plan, p, d, local) == town && (town || lived_in(plan, p)) {
                     if let Some((at, arm, road)) = stand(plan, r, s, if k % 2 == 0 { 1.0 } else { -1.0 }, back, 0.45) { all.push(May { at, arm, road, kind, apart: gap * 0.55, first: first(k) }) }
                 } }
