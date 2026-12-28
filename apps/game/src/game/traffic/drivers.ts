@@ -485,6 +485,15 @@ export class Drivers {
     c.yaw = Math.atan2(p.dy, p.dx) + (c.curve ? 0 : c.off * 0.035 * Math.min(1, c.v / 6) + c.lean)
   }
 
+  /** how high its road is under it: between two roads, on the way from the one's height to the other's */
+  heightOf(c: Car): number {
+    const net = this.net, on = (road: number, dir: Dir, t: number) => { const r = net.roads[road]; return r.high?.(Math.max(0, Math.min(r.length_m, dir ? r.length_m - t : t))) ?? 0 }
+    const here = on(c.road, c.dir, c.s)
+    if (!c.curve || !c.next || !c.move) return here
+    const to = on(c.move.arm.road, (1 - c.move.arm.dir) as Dir, c.move.arm.out)
+    return on(c.road, c.dir, c.next.line) + (to - on(c.road, c.dir, c.next.line)) * Math.min(1, c.cs / Math.max(1, c.curve.len))
+  }
+
   step(dt: number, o: StepOpts = {}) {
     this.now += dt
     this.see()

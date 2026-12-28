@@ -278,3 +278,25 @@ test('the reviewed BUILD manifest is exactly what the editor creates', async () 
   const onDisk = await readFile(new URL('../overpass/osm-build-job.yaml', import.meta.url), 'utf8')
   assert.equal(onDisk, buildManifest(osmBuildJob), 'regenerate with: node services/overpass/osm-build-job.mjs > services/overpass/osm-build-job.yaml')
 })
+
+test('the reach of the far ground goes to every Job of a bake, and to a bake of the far ground alone', async () => {
+  const { root, store, coverage } = await setup(URLS, REGIONS)
+  const k8s = cluster()
+  try {
+    await store.putWorld({ slug: 'w', name: 'W', lat: 39.0, lon: -76.7, radius_m: 2000, all_streets: true })
+    const runs = new Runs(store, k8s, { force: 'kubernetes', image: 'piedmont-bake:latest', claim: 'data', resources: {}, coverage, overpassUrl: URLS.join(',') })
+    await assert.rejects(runs.bake('w', { outerKm: 9000 }), /0 \(none\) to 400/)
+    const one = await runs.bake('w', { sharded: false, only: 'outer', outerKm: 40 })
+    await until(() => k8s.jobs.size === 1)
+    const spec = [...k8s.jobs.values()][0].spec
+    assert.equal(env(spec).PIEDMONT_OUTER_KM, '40')
+    assert.match(JSON.stringify(spec), /"outer","w"/)
+    await runs.cancel(one.id)
+    const all = await runs.bake('w', { sharded: false })
+    await until(() => k8s.jobs.size === 2 || [...k8s.jobs.values()].some((j) => JSON.stringify(j.spec).includes('"fetch","w"')))
+    assert.equal(env([...k8s.jobs.values()].at(-1).spec).PIEDMONT_OUTER_KM, undefined)
+    await runs.cancel(all.id)
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
+  }
+})

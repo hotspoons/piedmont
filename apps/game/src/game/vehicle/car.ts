@@ -40,7 +40,8 @@ export interface CarInput {
 
 export interface Surface {
   /** ground height (world y) at world x,z, or null off the data */
-  heightAt: (x: number, z: number) => number | null
+  /** `from`: the height of who asks, on a bridge or under it */
+  heightAt: (x: number, z: number, from?: number) => number | null
   /** signed distance to the nearest pavement edge, negative on the pavement */
   edgeDistance: (x: number, z: number) => number
   /** trees within r metres of world x,z: [x, z, trunkRadius][] */
@@ -154,7 +155,7 @@ export class Car {
   }
 
   private ground(x: number, z: number, fallback: number) {
-    return this.surface.heightAt(x, z) ?? fallback
+    return this.surface.heightAt(x, z, fallback) ?? fallback
   }
 
   tick(dt: number, input: CarInput) {

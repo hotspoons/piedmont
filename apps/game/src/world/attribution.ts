@@ -15,6 +15,8 @@
 //   USGS / USDA        3DEP lidar, NAIP imagery, LANDFIRE vegetation. Public domain as US
 //                      federal works, so not a condition — but a world made of someone's survey
 //                      should say whose.
+//   ESA WorldCover     CC-BY 4.0. The Sentinel-2 picture and the water of the ground past a map's edge
+//                      (layers.outer.sources), with the Copernicus DEM where 3DEP has nothing.
 //   NASA / Gaia        The Milky Way itself is a real image of the galaxy (Deep Star Maps 2020,
 //                      NASA/Goddard SVS, from Gaia data). Public domain, credited because a
 //                      picture of our galaxy should say who made it.
@@ -40,6 +42,16 @@ export interface Credit {
   required?: boolean
   /** what the card on the screen says for it, as short as the licence lets it be. Without one it is only in the full list */
   brief?: string
+}
+
+/** the ground past the map's edge (outer.py SOURCES), by what the bake says it used */
+function outerCredits(m: Manifest): Credit[] {
+  const used = new Set((m.layers?.outer?.sources ?? []).map((s) => s.id)), what = 'Ground past the map', out: Credit[] = []
+  if (used.has('s2') || used.has('cover')) out.push({ what, label: '© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium', licence: 'CC BY 4.0', href: 'https://esa-worldcover.org/', required: true, brief: 'Far ground © ESA WorldCover 2021, with Copernicus data' })
+  if (used.has('glo')) out.push({ what, label: 'Copernicus DEM (© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved)', href: 'https://spacedata.copernicus.eu/', required: true, brief: 'Far elevation: Copernicus © DLR, Airbus DS, ESA' })
+  if (used.has('dem')) out.push({ what, label: 'USGS 3DEP', href: 'https://www.usgs.gov/3d-elevation-program' })
+  if (used.has('naip')) out.push({ what, label: 'USDA NAIP', href: 'https://naip-usdaonline.hub.arcgis.com/' })
+  return out
 }
 
 /** Every credit this particular bake has earned, in the order they should read. */
@@ -77,6 +89,7 @@ export function creditsFor(m: Manifest): Credit[] {
         : { what: 'Imagery', label: 'USDA NAIP', href: 'https://naip-usdaonline.hub.arcgis.com/' },
     )
   }
+  out.push(...outerCredits(m))
   if (m.climate) out.push({ what: 'Simulated weather', label: 'NASA POWER climate', href: 'https://power.larc.nasa.gov/' })
   if (m.nightSky) out.push({ what: 'Night sky glow', label: 'NASA Black Marble (GIBS) and NASA POWER', href: 'https://earthdata.nasa.gov/gibs' })
   if (m.greenness) {

@@ -52,6 +52,7 @@ import { signalClock, signalPlan } from '../../world/signalclock'
 import { defaultVehicle, lampCounts, lampOffsets, type VehicleDoc } from '../vehicle/vehicles'
 import type { SoundOverrides } from '../audio/soundbank'
 import type { Site } from '../../world/scene'
+import { onRoad } from '../../world/levels'
 import type { WorldPhysics } from '../world/physics'
 import * as T from '../../tuning'
 
@@ -493,6 +494,7 @@ export class TrafficLayer {
       limit_ms: limitFor(c.highway),
       at: (s: number) => { const p = c.at(s).pos; return { x: p.x, y: -p.z } },
       dir: (s: number) => { const d = c.at(s).dir; return { x: d.x, y: -d.z } },
+      high: (s: number) => c.at(s).pos.y,
     }))
     const net = new Network(this.roads, (this.site.manifest.intersections?.list ?? []).map((j) => ({ ...j, ...signalPlan(j) }) as NetJunction), T.LANE_WIDTH)
     this.drivers = new Drivers(net, rand)
@@ -1468,7 +1470,8 @@ export class TrafficLayer {
         if (s.mesh.parent) { this.attach(s, false); s.lamps.visible = false; s.body?.enable(false) }
         continue
       }
-      const g = this.site.groundAt(x, -y) ?? this.site.heightAt(x, y) ?? 0
+      // the height of its own road, whatever passes over or under it (world/levels.ts)
+      const own = this.drivers!.heightOf(s.car), over = (from: number) => this.site.groundAt(x, -y, from), g = onRoad(own, over)
       Transform.z[e] = g
       this.attach(s, true)
       s.mesh.visible = true
@@ -1478,7 +1481,7 @@ export class TrafficLayer {
       // and it lies on the hill it is on
       let tip = 0
       if (dist2 < 90 * 90) {
-        const cx = Math.cos(yaw) * 1.4, cy = Math.sin(yaw) * 1.4, front = this.site.groundAt(x + cx, -(y + cy)), back = this.site.groundAt(x - cx, -(y - cy))
+        const cx = Math.cos(yaw) * 1.4, cy = Math.sin(yaw) * 1.4, front = this.site.groundAt(x + cx, -(y + cy), g), back = this.site.groundAt(x - cx, -(y - cy), g)
         if (front !== null && back !== null && Math.abs(front - back) < 1.2) tip = Math.atan2(front - back, 2.8)
       }
       s.mesh.rotation.set(0, yaw, tip, 'YZX')

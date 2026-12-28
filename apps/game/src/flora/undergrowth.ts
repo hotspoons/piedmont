@@ -461,6 +461,8 @@ export const FLOOR_PARS = /* glsl */ `
   }
   // earth where a lawn has worn through, as swardSpot found it
   float swEarth = 0.0;
+  // 1 on ground past the map, where the photograph has woods and nothing stands on them
+  float swWild = 0.0;
   // how much of a spot is grass, how tall, how much leaf litter lies there, and how far this is known at all.
   // n: which way the ground faces; edge: metres to the nearest road; kept: 1 where it is a lawn whoever says otherwise
   vec4 swardSpot(vec3 wp, vec3 n, float edge, float kept) {
@@ -511,9 +513,19 @@ export const FLOOR_PARS = /* glsl */ `
     float lum = dot(albedo, vec3(0.3, 0.55, 0.15)), d = distance(cameraPosition, wp);
     float green = smoothstep(0.0, 0.16, (albedo.g - 0.5 * albedo.r - 0.5 * min(albedo.b, albedo.g)) / max(lum, 0.02));
     float near = spot.w * (1.0 - smoothstep(180.0, 340.0, d));
-    float patch_ = texture2D(uFloorTex, wp.xz * 0.023).g + 1.5 * texture2D(uFloorTex, mat2(0.6, -0.8, 0.8, 0.6) * wp.xz * 0.09).g;
+    // close by it is the picture; from higher up its repeat, 11 m and 43 m, lay over a field as a grid, so there it is
+    // the picture's mean, broken up by noise that never repeats
+    float mean_ = textureLod(uFloorTex, vec2(0.5), 12.0).g;
+    float patch_ = mix(texture2D(uFloorTex, wp.xz * 0.023).g, mean_ * (0.55 + 0.9 * swardNoise(wp.xz * 0.045)), smoothstep(120.0, 420.0, d))
+      + 1.5 * mix(texture2D(uFloorTex, mat2(0.6, -0.8, 0.8, 0.6) * wp.xz * 0.09).g, mean_ * (0.55 + 0.9 * swardNoise(wp.xz * 0.17 + 13.0)), smoothstep(35.0, 130.0, d));
     float open_ = smoothstep(0.02, 0.5, spot.x);
     vec3 far_ = uSward * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.6 + 1.25 * patch_);
+    if (swWild > 0.0) {
+      // dark green is a wood: as dark as the crowns that stand on the map, as far off as those are drawn
+      float wood = swWild * (1.0 - smoothstep(0.06, 0.13, lum)) * (1.0 - smoothstep(2500.0, 6000.0, d)), px = length(fwidth(wp.xz));
+      float crown = mix(0.5, swardNoise(wp.xz * 0.16), 1.0 - smoothstep(2.0, 6.0, px)) * 0.65 + mix(0.5, swardNoise(wp.xz * 0.45 + 3.0), 1.0 - smoothstep(0.7, 2.2, px)) * 0.35;
+      far_ *= mix(1.0, 0.1 + 0.75 * crown * crown, wood);
+    }
     albedo = mix(albedo, far_, 0.85 * mix(green, max(green * 0.6, open_), near));
     if (near > 0.0 && open_ > 0.0) {
       // the blades, painted; the ground shows between them, in their shade
@@ -526,14 +538,16 @@ export const FLOOR_PARS = /* glsl */ `
       vec3 earth = mix(vec3(0.088, 0.064, 0.042), vec3(0.17, 0.13, 0.088), swardNoise(wp.xz * 2.3 + 8.0) * 0.6 + 0.4 * fine) * (0.8 + 0.4 * fine);
       albedo = mix(albedo, earth, swEarth * near * 0.92);
     }
-    if (spot.z <= 0.0) return albedo;
+    // from the air the crowns are what is seen, and past the land this map covers there is none to match: a brown square
+    float lies = min(1.0, spot.z) * spot.w * (1.0 - smoothstep(200.0, 480.0, d));
+    if (lies <= 0.0) return albedo;
     // the same litter at two scales and two angles, so it never shows its repeat
     vec3 a = texture2D(uFloorTex, wp.xz * 0.42).rgb;
     vec3 b = texture2D(uFloorTex, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.115 + 0.31).rgb;
     // deep and thin, this year's leaves and last year's: from thirty metres it is patches, not one brown
     vec3 floor_ = a * (0.55 + 1.5 * b) * uFloorTint * (0.5 + 1.55 * patch_);
     floor_ = mix(floor_, vec3(dot(floor_, vec3(0.3, 0.55, 0.15))) * vec3(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
-    return mix(albedo, floor_, min(1.0, spot.z) * spot.w);
+    return mix(albedo, floor_, lies);
   }
 `
 /** goes where the ground's colour is settled, after `vec4 spot = swardSpot(...)`: in the ground pass that is all there is to say */

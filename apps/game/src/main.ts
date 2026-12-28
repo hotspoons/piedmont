@@ -97,6 +97,7 @@ import { EMPTY_POINTS, loadPoints, startOf, type Point, type PointsDoc } from '.
 import { ZoneMarks } from './game/world/markers'
 import { AvatarBeacon } from './game/world/beacon'
 import { setDetail } from './lod/simplify'
+import { releaseCopies } from './visuals/release'
 import { DETAILS, applyDetail, type Detail } from './game/session/detail'
 import { Governor, startingDetail } from './game/session/governor'
 import { TestRig } from './game/session/testrig'
@@ -133,7 +134,7 @@ import { applySiteTuning, clearSiteTuning, saveSiteTuning } from './world/sitetu
 import { Presets, resolve, worldKnobs } from './game/session/presets'
 import { loadPresets, savePresets } from './game/session/presetstore'
 
-import { DATA_BASE, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
+import { DATA_BASE, VIEW_FAR, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
 import { LOOK, SEASONS, type Season } from './visuals/season'
 import { plantDay } from './flora/phenology'
 import { plantUniforms } from './flora/plantmaterial'
@@ -268,6 +269,7 @@ const drawer = new GpuChoice(typeof sessionStorage === 'undefined' ? null : sess
 const gpu = drawer.wants(settings.data.renderer, url.param('gpu')) ? await openGpu(canvas, { alpha: false, antialias, depth: true, stencil: false }) : null
 if (gpu) {
   drawer.starting()
+  releaseCopies(true)
   gpu.onShown = () => drawer.started()
   // left while it was loading is not a failure; left after half a minute of nothing is
   addEventListener('pagehide', () => { if (performance.now() < 30_000) drawer.started() })
@@ -301,7 +303,7 @@ ktx2Loader(renderer)
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xbfd2ea)
 scene.fog = new THREE.FogExp2(0xbfd2ea, 0.000018)
-const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 120_000)
+const camera = new THREE.PerspectiveCamera(60, 1, 0.5, VIEW_FAR)
 const orbit = new OrbitControls(camera, canvas)
 orbit.enableDamping = true
 // You can look UP. The half-circle limit stopped the camera dropping below the target's own
@@ -1009,7 +1011,7 @@ const field: Field = {
     for (let i = 1, n = Math.min(12, Math.ceil(len / 12)); i <= n; i++) {
       const at = i / n
       if (at >= k) break
-      const g = site.groundAt(x + dx * at, -(y + dy * at))
+      const g = site.groundAt(x + dx * at, -(y + dy * at), z + dz * at)
       if (g !== null && z + dz * at < g - 0.05) { k = at; break }
     }
     return k < 1 || hit !== null ? k : null
@@ -1149,7 +1151,7 @@ function tickKerbed(p: { x: number; z: number }): void {
     if (r < 0) return
     const v = kinds.find((k) => (r -= k.def.places.parked ?? 0) < 0)
     // on the ground, not on a deck of a car park; and no longer than the car whose place it is, but for a little
-    if (v && v.def.size.length < car.spec.halfL * 2 + 1 && Math.abs((site!.groundAt(s.x, s.z) ?? Infinity) - s.y) < 0.5) next = { car, id: v.id, d }
+    if (v && v.def.size.length < car.spec.halfL * 2 + 1 && Math.abs((site!.groundAt(s.x, s.z, s.y) ?? Infinity) - s.y) < 0.5) next = { car, id: v.id, d }
   })
   const got = next as { car: ParkedCar; id: ModeId } | null
   if (!got) return
@@ -2196,7 +2198,7 @@ async function loadSite(slug: string) {
   buildPostAA(postAAFor(slug))
   applyLayers()
   fillInfo(manifest)
-  fly ??= new FlyControls(camera, orbit, canvas, (x, z) => site?.groundAt(x, z) ?? null)
+  fly ??= new FlyControls(camera, orbit, canvas, (x, z, from) => site?.groundAt(x, z, from) ?? null)
   me ??= new ModePlayer({ behind: () => feel.back, camera, orbit, canvas, scene, physics: () => physics, ground: () => site })
   me.overlay = people.overlay
 
@@ -2828,7 +2830,7 @@ function gunLayer(): GunLayer | null {
         } else {
           physics?.explode(at, { radius: 0.8, impulse: 0.5, breakAt: 1 })
           // the road, or something standing on it: a round within a hand of the ground is dirt
-          const g = site?.groundAt(at.x, at.z) ?? null
+          const g = site?.groundAt(at.x, at.z, at.y) ?? null
           sfx.play(g !== null && at.y - g < 0.35 ? 'gun.hit.ground' : 'gun.hit', { at, gain: 0.8 })
         }
       },
@@ -6174,7 +6176,7 @@ function driveHere(e: PointerEvent): boolean {
     const o = ray.ray.origin, d = ray.ray.direction
     for (let s = 5; s < 4000; s += 5) {
       const p = o.clone().addScaledVector(d, s)
-      const g = site.groundAt(p.x, p.z)
+      const g = site.groundAt(p.x, p.z, p.y)
       if (g !== null && p.y <= g) { hit = p.setY(g); break }
     }
   }
@@ -6657,7 +6659,7 @@ function frame() {
       const { height, tilt } = chaseLook(lookPitch, T.CHASE_UP * far.up)
       const want = car.pos.clone().add(back).add(chaseUp.clone().multiplyScalar(height))
       // the ground clamp is for a camera under the road, which only means something while up is up
-      const gy = chaseUp.y > 0.5 ? site.groundAt(want.x, want.z) : null
+      const gy = chaseUp.y > 0.5 ? site.groundAt(want.x, want.z, car.pos.y) : null
       if (gy !== null && want.y < gy + 1.2) want.y = gy + 1.2
       // a gun out of the window: in close over the roof, looking where it points
       const aim = THREE.MathUtils.smoothstep(armOut.k, 0, 1), sight = car.forward.clone().applyAxisAngle(chaseUp, lookYaw)
@@ -6670,7 +6672,7 @@ function frame() {
       // however it got there: never under the road, and never under the car
       const over = camera.position.clone().sub(car.pos).dot(chaseUp), under = Math.min(LOWEST, T.CHASE_UP) - over
       if (under > 0) camera.position.addScaledVector(chaseUp, under)
-      const floor = chaseUp.y > 0.5 ? site.groundAt(camera.position.x, camera.position.z) : null
+      const floor = chaseUp.y > 0.5 ? site.groundAt(camera.position.x, camera.position.z, car.pos.y) : null
       if (floor !== null && camera.position.y < floor + 0.6) camera.position.y = floor + 0.6
       drive.snapCam = false
       // the aim: the road ahead, or the car itself as the stick turns the view off the nose
@@ -6685,7 +6687,7 @@ function frame() {
     if (car.onGrass && Math.abs(car.speed) > 3) input.haptics.rumble(0.04, 0.22, 80)
     // what road is this? The name comes from the same station grid the car stands on, so the
     // readout and the physics can never disagree about which road you are on (Rich, 2026-09-26).
-    const on = T.HUD_ROAD_NAME > 0 ? site.roadAt(car.pos.x, car.pos.z) : null
+    const on = T.HUD_ROAD_NAME > 0 ? site.roadAt(car.pos.x, car.pos.z, car.pos.y) : null
     const road = on ? (on.ref && on.name ? `${on.name} (${on.ref})` : on.name ?? on.ref ?? null) : null
     // Elevation and heading (Rich, 2026-09-27: "the ground elevation (e.g. 121 feet) and heading
     // (e.g. e/ne) at the current position of the car").
@@ -6698,7 +6700,7 @@ function frame() {
     // Heading is a true bearing. World is (east, up, −north), so north is −z and the bearing is
     // atan2(east, north) — not atan2 of the raw x and z, which would read 90° out.
     let tele = ''
-    const gy = site.groundAt(car.pos.x, car.pos.z)
+    const gy = site.groundAt(car.pos.x, car.pos.z, car.pos.y)
     const brg = (Math.atan2(car.forward.x, -car.forward.z) * (180 / Math.PI) + 360) % 360
     if (T.HUD_TELEMETRY > 0) {
       const ft = Math.round((gy ?? car.pos.y) * 3.28084)
@@ -6745,7 +6747,7 @@ function frame() {
     if (me.state.bump > 2 && !paused) input.haptics.rumble(Math.min(0.7, me.state.bump / 12), 0.3, 120)
     const r = me.readout()
     const air = row.medium === 'air' && !r.grounded
-    const on = air || T.HUD_ROAD_NAME <= 0 ? null : site.roadAt(me.pos.x, me.pos.z)
+    const on = air || T.HUD_ROAD_NAME <= 0 ? null : site.roadAt(me.pos.x, me.pos.z, me.pos.y)
     const road = on ? (on.name ?? on.ref ?? null) : null
     ui.setPos(`${r.name} · ${(r.speed * 2.237).toFixed(0)} mph${air ? ` · ${r.altitude.toFixed(0)} m up` : ''}${r.stalled ? ' · STALLED' : ''}${road ? ` · ${road}` : ''}`)
     if (gameHud.visible) {
@@ -6779,7 +6781,7 @@ function frame() {
     // speed: the view, and a jet's own noise. Before the ears are placed and after the camera is
     const on = me?.held && me.row ? me : null, car = drive.on ? drive.car : null, still = paused || menu.open
     const at = on ? on.pos : car?.pos, v = on ? on.vel.length() : car ? Math.abs(car.speed) : 0
-    const floor = at && v > 60 ? site?.groundAt(at.x, at.z) ?? at.y : at?.y ?? 0
+    const floor = at && v > 60 ? site?.groundAt(at.x, at.z, at.y) ?? at.y : at?.y ?? 0
     if (!paused) feel.step(dt, at ? { speed: v, boost: !!on?.state.lit, height: at.y - floor } : null, calm.matches)
     feel.apply(camera, still)
     const roar = on?.row?.roar ?? null
@@ -6988,7 +6990,7 @@ function frame() {
       if (minimap.options.lean !== T.MAP_LEAN || minimap.options.zoom !== T.MAP_ZOOM || minimap.options.sea !== T.WATER_LEVEL_M) mapOptions()
       if (drive.on && drive.car) minimap.update({ x: drive.car.pos.x, y: -drive.car.pos.z, yaw: Math.atan2(-drive.car.forward.z, drive.car.forward.x), speed: Math.abs(drive.car.speed), up: 0, road: true }, dt)
       else if (me?.held) minimap.update({ x: me.pos.x, y: -me.pos.z, yaw: Math.PI / 2 - me.from().yaw, speed: Math.hypot(me.vel.x, me.vel.z), up: me.state.grounded ? 0 : Math.max(0, me.readout().altitude), road: me.row?.scheme === 'ground' || me.row?.scheme === 'foot' }, dt)
-      else minimap.update({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x), speed: 0, up: Math.max(0, camera.position.y - (site?.groundAt(camera.position.x, camera.position.z) ?? 0)), road: false }, dt)
+      else minimap.update({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x), speed: 0, up: Math.max(0, camera.position.y - (site?.groundAt(camera.position.x, camera.position.z, camera.position.y) ?? 0)), road: false }, dt)
     }
   }
   fpMark('map')

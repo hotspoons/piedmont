@@ -50,6 +50,7 @@ junctions) baked into a pyramid.
 | surface | `surface.py` | pavement class every 20 m from lidar intensity, imagery brightness and OSM |
 | bridges | `bridgedoc.py` | what every bridge stands over, as `web/bridges.json` ([roads.md](roads.md#bridges)); `python -m piedmont_bake bridges <slug\|all>` adds it to finished maps |
 | brand logos | `logos.py` | the known brands’ own logos for their signs, as `web/logos.*` ([below](#brand-logos)) |
+| the ground past the edge | `outer.py`, `outerplan.py` | 3DEP heights (Copernicus GLO-90/30 where it has none), NAIP for 12 km round the map and the ESA WorldCover Sentinel-2 composite beyond, water from ESA WorldCover; no OSM. Part of every bake; `python -m piedmont_bake outer <slug or all>` makes it for a map already baked, going on where it stopped. `--reach KM` or `PIEDMONT_OUTER_KM` (400; 0: none), `--out DIR` writes elsewhere and `--install DIR` puts that in place with a backup, `--remove` takes it out ([terrain.md](terrain.md)) |
 | export | `export.py`, `network_tiles.py`, `pyramid.py`, `grade.py`, `ktx2.py` | the `web/` tree: manifest, vector tiles, the LOD pyramid with graded ground and KTX2 twins ([terrain.md](terrain.md)), `sites/index.json` |
 
 `manifest.json` beside the site records what was fetched, from where, when and how long.

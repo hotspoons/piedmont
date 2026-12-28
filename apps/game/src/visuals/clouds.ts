@@ -24,6 +24,7 @@ import * as THREE from 'three'
 import { FAR_PLANE_GLSL } from '@apex/engine/render/depth'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import { sceneSize } from './scenesize'
+import * as T from '../tuning'
 import { windAt, type Air, type Cell, type CloudLayer } from '../weather/state'
 import { LOW_SUN, SHADE_HALF, SHADE_PX, cloudShade, cloudShadeUniforms } from './csm'
 import { DETAIL_M, DETAIL_N, FIELD_M, FIELD_N, SHAPE_M, SHAPE_N } from '../weather/noise'
@@ -230,7 +231,7 @@ const TRACE = /* glsl */ `
 ${SHAPES}
 ${DECKS}
 uniform vec4 uHigh;        // cirrus, as uMid
-uniform vec4 uHighAt;      // how far its streaks have moved, in their own map; broken
+uniform vec4 uHighAt;      // how far its streaks have moved, in their own map; broken; how much a streak may hide
 uniform vec2 uHighWay;     // the way they run
 uniform vec3 uEye;
 #ifdef PANORAMA
@@ -281,10 +282,13 @@ float highDeck( vec2 at ) {
 	float patches = textureLod( tField, a / vec2( 160000.0, 90000.0 ) + 0.7, 0.0 ).g;
 	vec2 q = a / vec2( 76000.0, 17000.0 ) - uHighAt.xy;
 	// falling ice trails off to one side where the wind is less: the fibres bend
-	q.y += 0.11 * textureLod( tField, q * vec2( 1.0, 0.5 ), 0.0 ).g;
-	float f = textureLod( tField, q, 0.0 ).g * 0.4 + textureLod( tField, q * vec2( 2.0, 4.0 ) + 0.4, 0.0 ).g * 0.25 + textureLod( tField, q * vec2( 5.0, 13.0 ) + 0.1, 0.0 ).g * 0.2 + textureLod( tField, q * vec2( 11.0, 37.0 ) + 0.6, 0.0 ).g * 0.15;
+	q.y += 0.1 * textureLod( tField, q * vec2( 0.6, 0.25 ), 0.0 ).g;
+	// smeared, not combed: the finest is drawn out along the wind and only just there
+	vec2 fine = q * vec2( 3.0, 13.0 ) + 0.1;
+	float hair = ( textureLod( tField, fine, 0.0 ).g + textureLod( tField, fine + vec2( 0.021, 0.004 ), 0.0 ).g + textureLod( tField, fine + vec2( 0.043, 0.01 ), 0.0 ).g ) / 3.0;
+	float f = textureLod( tField, q, 0.0 ).g * 0.58 + textureLod( tField, q * vec2( 1.2, 3.4 ) + 0.4, 0.0 ).g * 0.27 + hair * 0.15;
 	float open = 1.0 - uHigh.z;
-	float streak = smoothstep( open * 0.8, open * 0.8 + 0.5, patches ) * 0.8 * smoothstep( 0.42, 1.1, f + 0.25 * patches );
+	float streak = smoothstep( open * 0.8, open * 0.8 + 0.5, patches ) * 0.8 * smoothstep( 0.24, 1.35, f + 0.25 * patches );
 	return mix( uHigh.z * ( 0.45 + 0.4 * f ), streak * smoothstep( 0.0, 0.1, uHigh.z ), uHighAt.z );
 }
 
@@ -372,8 +376,12 @@ vec4 deck( vec4 k, bool ice, vec3 d, float y0, float h2, vec4 turns, float dithe
 	float tau = k.w * len * m;
 	vec4 e = exp( - ( 0.35 * tau + 0.8 * deep * sunward / max( uLightDir.y, 0.15 ) ) * vec4( 1.0, 0.45, 0.2, 0.08 ) );
 	float hide = 1.0 - exp( -tau );
+	// ice is thin: the blue is seen through the thickest streak of it
+	if ( ice ) hide *= mix( 1.0, uHighAt.w, uHighAt.z );
 	// the last of it before it would end goes out
 	hide *= 1.0 - smoothstep( REACH, REACH * 1.6, from );
+	// crystals that thin pass the light on from one to the next: they are never grey
+	if ( ice ) sun *= mix( 1.0, 1.35, uHighAt.z );
 	if ( among.a > 0.0 ) at = mix( at, where, close );
 	return mix( vec4( ( sun * dot( turns, e ) + uSky * 0.85 + uBounce * 0.1 ) * hide, hide ), among, close );
 }
@@ -930,6 +938,7 @@ export class Clouds {
     u.uBroken.value = air.low.broken
     u.uMidAt.value.z = air.mid.broken
     u.uHighAt.value.z = air.high.broken
+    u.uHighAt.value.w = T.CLOUD_CIRRUS
     // a whole deck up there hides the sun from the ones below: they are grey against it, not lit
     const veil = air.high
     u.uUnder.value = 1 - veil.cover * (1 - Math.exp(-0.25 * veil.extinction * (veil.top - veil.base) * (1 - 0.7 * veil.broken)))

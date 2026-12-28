@@ -126,3 +126,24 @@ WebGL, M4 Pro, 22 s along the spine: 96 frames over 80 ms before, 7 after; p99 2
 - **Throwing a pass away** throws its shaders away: a detail level that toggled reflections compiled the
   whole chain again, a second in all. Passes are kept (`chainKept` in `main.ts`).
 - **Asking the GPU a question** (`getExtension`, `getProgramParameter`) waits until it has caught up. Ask at start-up.
+
+## What fills the page's memory (2026-12-28)
+
+**Read the heap after a collection.** The reading in the tab climbs past 4 GB while garbage waits to be collected and
+falls back by itself; a second tab with the game open adds its own. What the page really holds is what is left after a
+collection: for DC Beltway at full detail about 1.7 to 2 GB, some 970 MB of it vertex and texel arrays.
+
+**A copy of what the card already has.** three.js keeps every array it uploads, to send again if the WebGL context is
+lost. Under WebGPU a lost device reloads the page, so nothing asks again: `visuals/release.ts` empties the arrays of far
+houses, far woods and the ground's texture arrays as each reaches the card (a layer never yet in view keeps its copy
+until it is). Only for what nothing reads later: the road and the terrain are asked by rays, `far-roads` rewrites its
+index, a palette change rewrites the houses' `color`. The WebGPU layer itself keeps an upload only where it may have to
+convert its layout. Tree heights are half floats (`lod/halffloats.ts`): quarter metres up to 63 fit exactly.
+
+**Draw work that was done over and over.** Two finds from a sampling profile of the Beltway drive (`new Profiler(...)`,
+which needs the header `document-policy: js-profiling`): ways that cross several tiles were built once for each tile
+(`once()` in `world/scene.ts`), and groups that never move had their matrices worked out every frame
+(`visuals/still.ts`). With those and nearer reach for wires, sidewalks and parking paint, the same drive at 30 m/s went
+from 50 to 60 fps, and from 18.5 to 14.8 ms of processor time a frame.
+
+**Not done:** what is streamed in is never let go of again, apart from the ground's own tiles.

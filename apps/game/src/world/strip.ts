@@ -11,7 +11,6 @@ import { ACCUM_PARS, accumUniforms } from '../visuals/weather'
 import { injectWetStreak } from '../visuals/shading'
 import { installRoadClip } from '../visuals/roadcover'
 import { FLOOR_PARS, floorUniforms, GROUND_PASS } from '../flora/undergrowth'
-import { isDeck } from './overpass'
 import * as T from '../tuning'
 import { dropTriangles, sheetNormals } from './sheettiles'
 
@@ -167,7 +166,7 @@ export async function buildStrip(
       // ON THE BENCH THE ROAD IS THE GROUND, to the millimetre. The raster's pixels are over two metres,
       // so where a bank starts at the kerb its height leaks in over the asphalt's edge, and the bank
       // cut the road in teeth the size of this mesh's cells.
-      if (rasterAt && e.d >= verge.lo && !isDeck(e.y, dem, T.OVERPASS_CLEAR_M)) { const r = rasterAt(x, z); if (r !== null) base = r }
+      if (rasterAt && e.d >= verge.lo) { const r = rasterAt(x, z); if (r !== null) base = r }
       // UNDER THE ASPHALT IT DIPS OUT OF THE WAY. Two metres between vertices is too coarse to follow a
       // side road ramping to a through road's edge, and the chord came up through the lane by a hand's
       // breadth. Nobody sees this ground; from the kerb out it is where it was.

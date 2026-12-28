@@ -106,6 +106,30 @@ bridged, ends lead in before the danger, and a run opens for every drive and sid
 nothing is added. It is built with the road, a chunk at a time, by the mapped barriers' own builder
 (`buildBarriers`), so it is solid to the car.
 
+## Levels
+
+`world/levels.ts` answers which level a thing is on. It is pure, and nothing else decides it.
+
+- Every station of a road carries one flag: up in the air, or on the ground. It is up where the bake found a deck
+  (`elev_s`) and along the whole of a mapped bridge three metres high or more (`bridges.json`). The strips, the kerbs, the
+  rails, the driving surface of a deck and the ground all read this flag.
+- `site.groundAt(x, z, from)` is the surface under something at height `from`: the highest deck that is not above
+  it, else the ground. Pass `from` wherever you know it. Without it you get whatever is on top, and under a bridge
+  that is the wrong road.
+- A driver has a road, so a traffic car takes that road's height (`Drivers.heightOf`, `onRoad`).
+- The ground grades to roads on the ground only. No deck pulls it up.
+- The graded raster can hold a bank of earth under the end of a bridge, because the bake measures where a deck starts.
+  There (`UpField.doubted`) the viewer works the ground out from the road below.
+
+A road and its bridge are put into the world in the same frame, after every road the bridge crosses has arrived. When a
+junction bends a road that is already drawn, only the pieces it bends are built again.
+
+To check a map, run `python -m piedmont_bake levels <slug|all>`. It reads the finished map and changes nothing. It lists
+crossings with too little room, bridges below what they cross, crossings with no bridge, steep grades, steps where roads
+meet, parapets between touching decks, buried roads, and roads under the earth without a tunnel. A dash means the map
+did not keep the ground that check needs. `probes/levels.mjs` asks every reader for the height at one crossing, and
+`probes/arrival.mjs` watches one place while it loads.
+
 ## Bridges
 
 The bake says what a bridge stands over. The viewer decides what kind of bridge that makes, and builds it. No map
