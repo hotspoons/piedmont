@@ -4,20 +4,23 @@
 
 Its tiles stay, and of each its ground and its trees' heights (dem.png, chm.png) and its photograph; its bridges; of the ground
 round it what can be seen from anywhere on it; of the manifest the parts the engine and its games ask for. The map plays as
-the whole one does. When the engine reads more, add it here.
+the whole one does: at the end the engine opens both and compares them at many places (crates/os/examples/same-map.rs), and this
+fails if they differ. When the engine reads more, add it here. `--unchecked` leaves the comparison out, where there is no cargo.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
-# crates/engine/src: plan.rs, part.rs, meet.rs, power.rs, site.rs, water.rs; crates/script/src/lib.rs, "map"
-READ = ["slug", "frame", "bbox", "spine", "branches", "buildings", "driveways", "stubs", "sidewalks", "parking", "landuse", "intersections", "water", "power"]
+# crates/engine/src: part.rs (KINDS), site.rs, bridge.rs, meet.rs; crates/script/src/lib.rs, "map"
+READ = ["slug", "frame", "bbox", "spine", "branches", "buildings", "driveways", "stubs", "sidewalks", "parking", "landuse", "intersections", "water", "power", "street", "barriers", "signals", "vt"]
 FILES = ["dem.png", "chm.png"]
 # a tile is taken apart when it is nearer than so many of its sides (outer.rs, NEAR), and a little more
 NEAR = 1.3 * 1.15 * 1.05
@@ -35,6 +38,10 @@ def pack(b: bytes) -> bytes:
     text = json.dumps({**head, "files": files}, separators=(",", ":")).encode()
     text += b" " * (-(4 + len(text)) % 8)
     return struct.pack("<I", len(text)) + text + body
+
+
+def cell(b: bytes) -> bytes:
+    return json.dumps({k: v for k, v in json.loads(b).items() if k in READ}, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 def bounds(z: int, x: int, y: int) -> list[float]:
@@ -87,11 +94,25 @@ def trim(site: Path, to: Path) -> Path:
     (out / "manifest.json").write_text(json.dumps(small, separators=(",", ":"), ensure_ascii=False))
     if (web / "bridges.json").exists():
         shutil.copyfile(web / "bridges.json", out / "bridges.json")
+    # what lies on a large map is in files of a square kilometre each (site.rs, Cells)
+    if vt := m.get("vt"):
+        at = vt.get("dir", "vt/0")
+        (out / at).mkdir(parents=True)
+        for x, y in sorted({(c["x"], c["y"]) for k in ("cells", "buildings", "branch") for c in vt.get(k) or []}):
+            (out / at / f"{x}_{y}.json").write_bytes(cell((web / at / f"{x}_{y}.json").read_bytes()))
     return out
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    args = [a for a in sys.argv[1:] if a != "--unchecked"]
+    if len(args) != 2:
         raise SystemExit(__doc__)
-    made = trim(Path(sys.argv[1]), Path(sys.argv[2]))
+    site = Path(args[0]).resolve()
+    made = trim(site, Path(args[1]).resolve())
+    if "--unchecked" not in sys.argv:
+        # (for this machine, whatever the program is built for)
+        env = {k: v for k, v in os.environ.items() if k not in ("CARGO_BUILD_TARGET", "RUSTFLAGS")}
+        same = ["cargo", "run", "-q", "--profile", "play", "-p", "piedmont-os", "--example", "same-map", "--", str(site), str(made)]
+        if subprocess.run(same, cwd=Path(__file__).resolve().parent.parent, env=env).returncode:
+            raise SystemExit(f"{made} is not the same map as {site}")
     print(f"{sum(f.stat().st_size for f in made.rglob('*') if f.is_file()) / 1e6:.1f} MB  {made}")

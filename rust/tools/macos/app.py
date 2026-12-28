@@ -6,7 +6,7 @@
 
 It needs Rust with the target aarch64-apple-darwin, zig ($ZIG), node (the TypeScript games' modules), rcodesign ($CODESIGN) and, for the disk image, mkfs.hfsplus and the two tools of `tools.sh` ($DMG_TOOLS, or the PATH).
 
-One map goes into the app, trimmed to what the engine reads (`tools/pack-map.py`): --map <a baked map's directory>, or none with --map "".
+Maps go into the app, trimmed to what the engine reads (`tools/pack-map.py`): --map <a baked map's directory>, as often as there are maps, or none with --map "".
 
 The build takes $PIEDMONT_DATA_URL, where maps are asked for when nobody says otherwise; without it there is the map in the
 app, and what `--data` or its settings file name. $VERSION is the version (0.1.0), $APP_ID the name a Mac knows it by.
@@ -102,11 +102,11 @@ def icns() -> bytes:
 # ---- the bundle
 
 
-CREDITS = """The map in this folder is made from public data.
+CREDITS = """The maps in this folder are made from public data.
 
 Roads, buildings, water, names   (c) OpenStreetMap contributors, under the Open Database License 1.0:
                                  https://www.openstreetmap.org/copyright
-                                 The map's data (manifest.json) is available under the same licence.
+                                 The maps' data (manifest.json) are available under the same licence.
 Ground, tree heights             U.S. Geological Survey, 3D Elevation Program
 Tree heights without lidar       Meta and World Resources Institute, global canopy height, CC BY 4.0
 Aerial photographs               U.S. Department of Agriculture, National Agriculture Imagery Program
@@ -118,7 +118,11 @@ The ground round the map         Photographs: ESA WorldCover Sentinel-2 composit
 """
 
 
-def bundle(exe: Path, app: Path, version: str, site: Path | None) -> None:
+# what goes into the app when nobody says otherwise; the first is where a new player begins (crates/app/src/options.rs, HOME)
+MAPS = ("crofton-world", "odenton-md", "gambrills-md", "bowie-md")
+
+
+def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
     shutil.rmtree(app, ignore_errors=True)
     inside = app / "Contents"
     (inside / "MacOS").mkdir(parents=True)
@@ -133,8 +137,9 @@ def bundle(exe: Path, app: Path, version: str, site: Path | None) -> None:
     shutil.copytree(RUST.parent / "apps/game/public/sounds", inside / "Resources" / "sounds", ignore=shutil.ignore_patterns("*.mp3"))
     for f in ("enginesim.wasm", "LICENSE-engine-sim.txt"):
         shutil.copy(RUST.parent / "node_modules/@apex/enginesim/wasm" / f, inside / "Resources" / "sounds" / f)
-    if site:
+    for site in sites:
         run(sys.executable, "-I", RUST / "tools" / "pack-map.py", site, inside / "Resources")
+    if sites:
         (inside / "Resources" / "sites" / "CREDITS.txt").write_text(CREDITS)
     for f in ("LICENSE", "NOTICE"):
         shutil.copy(RUST.parent / f, inside / "Resources" / f)
@@ -297,7 +302,7 @@ def main() -> None:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--sign", action="store_true", help="with the certificate in the environment")
     a.add_argument("--bundle", action="store_true", help="do not build")
-    a.add_argument("--map", default=str(RUST.parent / "data" / "sites" / "crofton-md"), help="the map that goes into the app")
+    a.add_argument("--map", action="append", help="a map that goes into the app (those in MAPS)")
     a.add_argument("--profile", default="release")
     a.add_argument("--jobs", default="16")
     a.add_argument("--work", type=Path, default=RUST / "target" / "macos")
@@ -317,7 +322,7 @@ def main() -> None:
     o.out.mkdir(parents=True, exist_ok=True)
     app, name = o.out / "Piedmont.app", "Piedmont-macos-arm64"
     examine(target / TARGET / o.profile / "piedmont")
-    bundle(target / TARGET / o.profile / "piedmont", app, os.environ.get("VERSION", "0.1.0"), Path(o.map) if o.map else None)
+    bundle(target / TARGET / o.profile / "piedmont", app, os.environ.get("VERSION", "0.1.0"), [Path(m) for m in (o.map or [RUST.parent / "data" / "sites" / n for n in MAPS]) if m])
     with tempfile.TemporaryDirectory() as tmp:
         s = Signer(Path(tmp), o.sign)
         s.app(app)

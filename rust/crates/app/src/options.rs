@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 pub const HELP: &str = "\
 piedmont [map] [options]
-  map                 a baked map's directory, such as data/sites/crofton-md, its web address, or its name in --data;
-                      none: an empty world, or crofton-md where it is known where maps are.
+  map                 a baked map's directory, such as data/sites/crofton-world, its web address, or its name in --data;
+                      none: an empty world, or crofton-world where it is known where maps are.
                       A map that came with the program is there without --data
   --data <where>      a folder or a web address with sites/<name> in it; also $PIEDMONT_DATA, or \"data\" in the settings file,
                       or that file's own folder. The file may have \"map\" too
@@ -39,7 +39,7 @@ without a window:
   --headless          the same, and draw nothing
   --sound <file.wav>  what was heard meanwhile
   --empty             no map, even where it is known where maps are
-keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, Escape or a pad's Start the menu, M memory and times,
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, ` memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
@@ -56,6 +56,13 @@ fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
         let codes = k.chars().filter(|c| *c != '-').map(|c| Ok(match c { 'W' => "KeyW", 'A' => "KeyA", 'S' => "KeyS", 'D' => "KeyD", 'R' => "KeyR", 'H' => "ShiftLeft", 'J' => "Space", 'a'..='z' => LETTERS[c as usize - 'a' as usize], _ => return Err(format!("--keys knows W A S D R, H for the left shift, J for the space bar and a small letter for its own key, not {c}")) })).collect::<Result<_, _>>()?;
         Ok((codes, s.parse().map_err(|_| format!("--keys: {s} is not a number of seconds"))?))
     }).collect()
+}
+const HOME: &str = "crofton-world";
+/// The map nobody named on the command line. The one played last may be gone, with another version of the program: then it is one that came with it.
+fn there(name: String, data: Option<&str>) -> String {
+    let ours = packed().map(|p| place::maps(&p)).unwrap_or_default();
+    if ours.is_empty() || ours.contains(&name) || data.is_some_and(|d| Place::find(&name, Some(d)).is_ok()) { return name }
+    if ours.iter().any(|n| n == HOME) { HOME.into() } else { ours[0].clone() }
 }
 /// milliseconds since 1970 of `2026-10-15T14:00Z` or `2026-10-15`
 fn instant(s: &str) -> Option<f64> {
@@ -150,7 +157,7 @@ impl Options {
         }
         let set = |k: &str| kept[k].as_str().filter(|s| !s.is_empty()).map(String::from);
         o.data = o.data.or_else(|| std::env::var("PIEDMONT_DATA").ok().filter(|d| !d.is_empty())).or_else(|| set("data")).or_else(|| place::settings().parent().filter(|d| d.join("sites").is_dir()).map(|d| d.to_string_lossy().into())).or_else(|| option_env!("PIEDMONT_DATA_URL").filter(|d| !d.is_empty()).map(String::from));
-        if o.map.is_none() && !o.empty { o.map = if o.data.is_some() || bundled() || packed().is_some() { set("map").or(Some("crofton-md".into())) } else { None } }
+        if o.map.is_none() && !o.empty { o.map = if o.data.is_some() || bundled() || packed().is_some() { Some(there(set("map").unwrap_or_else(|| HOME.into()), o.data.as_deref())) } else { None } }
         let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
         o.start.seed = seed.unwrap_or_else(|| if o.headless || o.shot.is_some() { 1 } else { now() });
         // a file is meant by its id from here on, the last one if there are more
