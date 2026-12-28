@@ -1,7 +1,7 @@
 //! What an operating system gives the engine: files read on threads, a clock, and a wait for the next picture.
 pub mod place;
 pub use place::Place;
-use piedmont_engine::{files::{Files, Work}, site::Site};
+use piedmont_engine::{files::{Files, Work}, site::{Beside, Site, OUTER}};
 use std::{path::Path, sync::{mpsc, Arc, Mutex, OnceLock}, time::{Duration, Instant}};
 
 /// files of one place, each read and made into something on one of a few threads
@@ -35,7 +35,8 @@ pub fn site(at: &Path) -> Result<Site, String> { map(&Place::find(&at.to_string_
 /// a map, and where its files are
 pub fn map(at: &Place) -> Result<(Site, Place), String> {
     let (text, files) = at.open()?;
-    let site = Site::read(text, files.read("bridges.json").ok().and_then(|b| String::from_utf8(b).ok()).as_deref(), Box::new(Disk::new(&files, "ground"))).map_err(|e| format!("{at}: {e}"))?;
+    let [bridges, outer] = ["bridges.json", OUTER].map(|f| files.read(f).ok().and_then(|b| String::from_utf8(b).ok()));
+    let site = Site::read(text, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Disk::new(&files, "ground"))).map_err(|e| format!("{at}: {e}"))?;
     Ok((site, files))
 }
 /// seconds since the program first asked

@@ -1,7 +1,7 @@
 //! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, stride_for, wall, Grid}};
-use crate::{bridge::Bridges, files::{breath, Files, Work}, part::Part, plan::{network_of, Plan}, water::{fall, Waters, Wet}};
+use crate::{bridge::Bridges, files::{breath, Files, Work}, outer::{self, Outer}, part::Part, plan::{network_of, Plan}, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, ops::Deref, sync::Arc};
 use wide::{f32x4, f64x2};
@@ -9,10 +9,10 @@ use wide::{f32x4, f64x2};
 /// a tile of the finest level, by its column and row
 pub type Key = (u32, u32);
 #[derive(Clone)]
-struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: String, mid: [f64; 2], half: f64 }
-/// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name) and to be
+struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: Option<String>, mid: [f64; 2], half: f64 }
+/// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name, if there is one) and to be
 /// stood on; `crowns`: how high the trees stand over it, m
-pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: String, pub crowns: Option<Crowns>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
+pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
 /// heights in quarters of a metre, from the tile's north-west corner
 pub struct Crowns { pub w: usize, pub h: usize, pub data: Vec<u8> }
 impl Crowns {
@@ -133,6 +133,11 @@ impl Cells {
 /// while much is on its way, all is gone through again this often, in times it is asked
 const LULL: u32 = 12;
 
+/// what a map may have beside its manifest, as text: its bridges.json, and the index of the ground round it, `OUTER`
+#[derive(Clone, Copy, Default)]
+pub struct Beside<'a> { pub bridges: Option<&'a str>, pub outer: Option<&'a str> }
+pub const OUTER: &str = "outer/index.json";
+
 pub struct Site {
     /// the manifest as it came
     pub text: String,
@@ -148,7 +153,9 @@ pub struct Site {
     pub changes: u64,
     /// tiles that would not load, and why; each is asked for once
     pub broken: BTreeMap<Key, String>,
-    entries: BTreeMap<Key, Entry>, anchor: Anchor, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, quiet: Option<[f64; 2]>, last: [f64; 2],
+    /// the ground further off than `tiles`, for whoever draws it
+    pub outer: Outer, pub anchor: Anchor,
+    entries: BTreeMap<Key, Entry>, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, quiet: Option<[f64; 2]>, last: [f64; 2],
     /// `tiles` again, the fine ones first and with where they are: what is asked for the ground, some hundred times a picture
     flat: Vec<([f64; 2], f64, Arc<Tile>)>,
     /// has anything come since all was last gone through, and how often it was asked since
@@ -171,30 +178,35 @@ const SHORE: f64 = 0.1;
 /// what lies on it is asked of the map itself
 impl Deref for Site { type Target = Plan; fn deref(&self) -> &Plan { &self.plan } }
 impl Site {
-    /// `text` is the manifest.json of a map's `web` directory, `bridges` its bridges.json, if it has one; its other files come by `files`
-    pub fn read(text: String, bridges: Option<&str>, files: Box<dyn Files<Ground>>) -> Result<Site, String> {
+    /// `text` is the manifest.json of a map's `web` directory; its other files come by `files`
+    pub fn read(text: String, beside: Beside, files: Box<dyn Files<Ground>>) -> Result<Site, String> {
         let m: Value = serde_json::from_str(&text).map_err(|e| format!("the manifest: {e}"))?;
         let n = |v: &Value| v.as_f64().unwrap_or(0.0);
         let (p, a) = (&m["layers"]["pyramid"], &m["frame"]["anchor"]);
         let anchor = Anchor::new(n(&a["lon"]), n(&a["lat"]), n(&a["h"]));
-        let dir = p["dir"].as_str().ok_or("this map was baked without a pyramid of tiles, which this engine needs: bake it again")?;
-        let entries: BTreeMap<Key, Entry> = p["list"].as_array().into_iter().flatten().filter(|e| e["z"] == p["zmax"] && e["dem"].is_object()).map(|e| {
+        if p["dir"].as_str().is_none() { return Err("this map was baked without a pyramid of tiles, which this engine needs: bake it again".into()) }
+        let past: Option<Value> = beside.outer.and_then(|t| serde_json::from_str(t).ok()).filter(|o: &Value| o["scheme"] == "geo-quadtree" && o["format"] == "pack-1");
+        // (a tile at the map's edge is in both, and only the second goes on past what was surveyed)
+        let entries: BTreeMap<Key, Entry> = [Some((p, false)), past.as_ref().map(|o| (o, true))].into_iter().flatten().flat_map(|(ix, past)| ix["list"].as_array().into_iter().flatten().map(move |e| (ix, past, e))).filter(|(_, past, e)| e["z"] == p["zmax"] && e["dem"].is_object() && (!past || e["edge"] == true)).map(|(ix, _, e)| {
             let (z, x, y) = (n(&e["z"]) as u32, n(&e["x"]) as u32, n(&e["y"]) as u32);
             let b = tile_bounds(z, x, y);
             let (c, k) = (anchor.to_local((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, 0.0), anchor.to_local(b[2], b[3], 0.0));
-            let at = |ext: &str| format!("{dir}/{z}/{x}_{y}.{ext}");
-            ((x, y), Entry { z, zmin: n(&e["dem"]["zmin"]), zscale: n(&e["dem"]["zscale"]), pack: at("pack"), photo: at("jpg"), mid: [c[0], -c[1]], half: (k[0] - c[0]).abs().max((k[1] - c[1]).abs()) })
+            let (pack, photo) = outer::files(ix, e);
+            ((x, y), Entry { z, zmin: n(&e["dem"]["zmin"]), zscale: n(&e["dem"]["zscale"]), pack, photo, mid: [c[0], -c[1]], half: (k[0] - c[0]).abs().max((k[1] - c[1]).abs()) })
         }).collect();
+        let outer = Outer::read(p, past.as_ref(), &anchor);
         if entries.is_empty() { return Err("this map has no ground in its finest tiles".into()) }
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
         let vt = &m["vt"];
         let there: BTreeSet<Cell> = ["cells", "buildings", "branch"].iter().flat_map(|k| vt[*k].as_array().into_iter().flatten()).map(|c| (n(&c["x"]) as i32, n(&c["y"]) as i32)).collect();
-        let up = Arc::new(Bridges::read(bridges, &m));
+        let up = Arc::new(Bridges::read(beside.bridges, &m));
         let base = Arc::new(Part::of(&m, &up));
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
-        Ok(Site { water: Waters::of(&wet), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::of(vec![base])), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
+        Ok(Site { water: Waters::of(&wet), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::of(vec![base])), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, files, out: BTreeSet::new(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
     }
+    /// where the ground was last asked for
+    pub fn last(&self) -> [f64; 2] { self.last }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
     /// A new budget; one that is nearly the old one changes nothing.

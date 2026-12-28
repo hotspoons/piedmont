@@ -4,6 +4,7 @@ mod building;
 pub mod clouds;
 mod dress;
 mod drives;
+mod far;
 mod figures;
 mod house;
 mod pylon;
@@ -22,7 +23,7 @@ use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shot};
 use piedmont_engine::{site::SEA, weather::overcast};
 use std::collections::VecDeque;
 
-/// m: how far the sea is drawn: as far as the ground is
+/// m: how far the sea is drawn: as far as the ground is; past that it is painted on the ground, where there is any (far.rs)
 const SEEN: f32 = 5200.0;
 pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov } }
 /// what is written on a picture besides what the world itself says: what somebody was told, oldest first, and a box of lines on the right

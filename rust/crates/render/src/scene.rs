@@ -1,12 +1,18 @@
 //! The pieces of a map on the card, and a picture of them.
-use crate::{clouds::Clouding, data::*, grove::Grove, kit::{entry, levels, picture, How, Kit}, meadow::Meadow, post::{whole, Post, Target}, shade::Shade, things::Things, timer::Timer, Gpu};
+use crate::{clouds::Clouding, data::*, grove::Grove, kit::{entry, levels, photo, picture, How, Kit}, meadow::Meadow, post::{whole, Post, Target}, shade::Shade, things::Things, timer::Timer, Gpu};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone)]
 struct Up { /** wires, and how many pieces of them */ wires: Option<(wgpu::Buffer, u32)>, weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))> }
+/// a tile of the far ground
+#[derive(Clone)]
+struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wgpu::BindGroup }
+/// `all`: by level, column and row; `shown`: which quarters of which are drawn; `idx`: the triangles they all have, a quarter after the other, and how many of a quarter
+#[derive(Clone, Default)]
+struct Lands { all: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4])>, idx: Option<(wgpu::Buffer, u32)> }
 pub struct Scene {
     kit: Kit, wire: wgpu::RenderPipeline, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
-    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, grove: Option<Grove>, meadow: Meadow, things: Things, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
+    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, lands: Lands, blocks: Room, rects: Room, grove: Option<Grove>, meadow: Meadow, things: Things, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
     /// of the last picture
     pub triangles: u32, pub draws: u32,
 }
@@ -60,17 +66,17 @@ impl Scene {
             wire: kit.pipeline(d, "wire.wgsl", How { buffers: &of(24, Instance, &attrs![0 => Float32x3, 1 => Float32x3]), behind: true, blend: true, ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { buffers: &of(32, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), grove: None, meadow, clouds, falling, water, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
+            things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), grove: None, meadow, clouds, falling, water, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }
     /// the same pieces, to be drawn on another format
-    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let new = Scene::new(g, format, stuff); Scene { pieces: self.pieces.clone(), grove: self.grove.clone(), clouds: new.clouds.like(&g.device, &self.clouds), ..new } }
+    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let new = Scene::new(g, format, stuff); Scene { pieces: self.pieces.clone(), lands: self.lands.clone(), grove: self.grove.clone(), clouds: new.clouds.like(&g.device, &self.clouds), ..new } }
     /// bytes on the card for one piece
     pub fn weight(&self, key: (u32, u32)) -> u64 { self.pieces.get(&key).map_or(0, |u| u.weight) }
     /// bytes on the card: the pieces of the map, and all the rest, the pictures in the making with it
     pub fn weights(&self) -> [u64; 2] {
         let rooms = self.blocks.size() + self.rects.size() + self.grove.as_ref().map_or(0, Grove::weight) + self.meadow.weight() + self.things.weight() + self.clouds.weight();
-        [self.pieces.values().map(|u| u.weight).sum(), self.fixed + rooms + self.target.as_ref().map_or(0, Target::weight)]
+        [self.pieces.values().map(|u| u.weight).sum(), self.fixed + rooms + self.lands.all.values().map(|l| l.weight).sum::<u64>() + self.target.as_ref().map_or(0, Target::weight)]
     }
     /// what clouds are cut from; until it is there none are drawn
     pub fn cut(&mut self, g: &Gpu, n: &Noise) { self.clouds.cut(g, n) }
@@ -86,7 +92,7 @@ impl Scene {
         let d = &g.device;
         let (photo, photo_weight) = match (&p.photo, self.pieces.get(&key)) {
             (None, Some(old)) => (old.photo.clone(), old.photo_weight),
-            (l, _) => (levels(d, &g.queue, "photo", l.as_deref().unwrap_or(&[]), wgpu::TextureFormat::Rgba8UnormSrgb, [96, 112, 72, 255]), l.as_deref().map_or(4, weight)),
+            (l, _) => (photo(d, &g.queue, l.as_ref()), l.as_ref().map_or(4, |p| weight(&p.levels))),
         };
         let cover = levels(d, &g.queue, "cover", p.cover.as_deref().unwrap_or(&[]), wgpu::TextureFormat::Rgba8Unorm, [0; 4]);
         let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
@@ -113,6 +119,19 @@ impl Scene {
             trees: (!p.trees.is_empty()).then(|| (Arc::new(p.trees.clone()), (buffer(bytes(&p.trees), v), p.trees.len() as u32))),
         });
     }
+    /// a tile of the far ground, its corners in the order of `far_idx`; it is drawn when `show_far` says so
+    pub fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], p: &Photo) {
+        let d = &g.device;
+        let buffer = |b: &[u8], usage| { let to = d.create_buffer(&wgpu::BufferDescriptor { label: Some("far"), size: b.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); g.queue.write_buffer(&to, 0, b); to };
+        self.lands.idx.get_or_insert_with(|| { let i = far_idx(); (buffer(bytes(&i), wgpu::BufferUsages::INDEX), i.len() as u32 / 4) });
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in ground { for i in 0..3 { lo[i] = lo[i].min(p.at[i]); hi[i] = hi[i].max(p.at[i]) } }
+        let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+        let own = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.own, entries: &[view(0, &photo(d, &g.queue, Some(p))), view(1, &levels(d, &g.queue, "cover", &[], wgpu::TextureFormat::Rgba8Unorm, [0; 4]))] });
+        self.lands.all.insert(key, Land { weight: weight(&p.levels) + bytes(ground).len() as u64, round: ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0), ground: buffer(bytes(ground), wgpu::BufferUsages::VERTEX), own });
+    }
+    pub fn keep_far(&mut self, f: impl Fn((u32, u32, u32)) -> bool) { self.lands.all.retain(|k, _| f(*k)) }
+    pub fn show_far(&mut self, s: Vec<((u32, u32, u32), [bool; 4])>) { self.lands.shown = s }
     /// what the card itself took for pictures drawn a moment ago, in milliseconds; none: it does not tell
     pub fn took(&mut self) -> Option<Vec<f64>> { self.timer.as_mut().map(Timer::take) }
     pub fn draw(&mut self, g: &Gpu, s: &Shot, view: &wgpu::TextureView, size: [u32; 2]) {
@@ -213,6 +232,16 @@ impl Scene {
                 r.draw_indexed(0..t.count, 0, 0..1);
                 self.triangles += t.count / 3;
                 self.draws += 1;
+            }
+            if let Some((idx, n)) = &self.lands.idx {
+                r.set_index_buffer(idx.slice(..), wgpu::IndexFormat::Uint16);
+                for (l, q) in self.lands.shown.iter().filter_map(|(k, q)| Some((self.lands.all.get(k)?, q))).filter(|l| in_view(&sight, l.0.round)) {
+                    r.set_bind_group(1, &l.own, &[]);
+                    r.set_vertex_buffer(0, l.ground.slice(..));
+                    // (quarters that follow each other are one draw)
+                    let mut i = 0;
+                    while i < 4 { let from = i; while i < 4 && q[i] { i += 1 } if i > from { r.draw_indexed(from as u32 * n..i as u32 * n, 0, 0..1); self.triangles += (i - from) as u32 * n / 3; self.draws += 1 } else { i += 1 } }
+                }
             }
             if let Some(w) = &self.grove { let [t, n] = w.draw(&mut r, seen.iter().filter_map(|t| t.trees.as_ref()).map(|t| &t.1)); self.triangles += t; self.draws += n }
             let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n;

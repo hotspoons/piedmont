@@ -84,6 +84,7 @@ impl Screen {
             C::Validation => return Err("the graphics driver refused a picture".into()),
         };
         let (size, from) = ([self.config.width, self.config.height], Instant::now());
+        self.dress.up = g.world.height();
         self.dress.sync(&self.gpu, &mut self.scene, g.world.site.as_mut(), false);
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
         piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, Some(words), Some(dt), &view, size);
@@ -118,7 +119,7 @@ impl Play<'_> {
             Ok(g) => {
                 self.game = g;
                 self.news = News::default();
-                if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.dress = dress(&self.o); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
+                if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
             }
             Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); (self.o.map, self.o.data, self.o.start.at, self.o.files) = old }
         }

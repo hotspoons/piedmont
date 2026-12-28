@@ -15,6 +15,33 @@ pub struct House { pub at: [f32; 3], pub n: [i16; 4], pub tint: [u8; 4], pub wal
 pub fn way(n: [f32; 3]) -> [i16; 4] { let w = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16; [w(n[0]), w(n[1]), w(n[2]), 0] }
 /// one size of a photograph: four bytes a dot, sRGB
 pub struct Level { pub size: [u32; 2], pub rgba: Vec<u8> }
+/// what a photograph's bytes are: four a dot, or eight for a block of four by four dots, in one of two ways that cards have
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Form { #[default] Dots, Etc, Bc }
+/// A photograph, the largest size first; none is grass.
+#[derive(Default)]
+pub struct Photo { pub form: Form, pub levels: Vec<Level> }
+/// how many squares a tile of the far ground has along a side
+pub const QUADS: u32 = 48;
+/// the corners along the edge of one quarter of it (north-west, north-east, south-west, south-east), once round and back to the first
+pub fn far_rim(quarter: u32) -> impl Iterator<Item = u32> {
+    const M: u32 = QUADS / 2;
+    let first = (quarter / 2 * (QUADS + 1) + quarter % 2) * M;
+    (0..=4 * M).map(move |k| { let (side, i) = (k / M % 4, k % M); let (c, r) = match side { 0 => (i, 0), 1 => (M, i), 2 => (M - i, M), _ => (0, M - i) }; first + r * (QUADS + 1) + c })
+}
+/// The triangles of all four quarters, each with the wall round it, as many for each: the same for every tile of the far ground.
+pub fn far_idx() -> Vec<u16> {
+    const M: u32 = QUADS / 2;
+    const ROW: u32 = QUADS + 1;
+    let mut out = vec![];
+    for q in 0..4 {
+        let first = (q / 2 * ROW + q % 2) * M;
+        for r in 0..M { for c in 0..M { let a = first + r * ROW + c; out.extend([a, a + ROW, a + 1, a + 1, a + ROW, a + ROW + 1].map(|i| i as u16)) } }
+        let foot = ROW * ROW + q * (4 * M + 1);
+        for (k, w) in far_rim(q).collect::<Vec<_>>().windows(2).enumerate() { let (a, b, c) = (w[0], w[1], foot + k as u32); out.extend([a, c, b, b, c, c + 1, a, b, c, b, c + 1, c].map(|i| i as u16)) }
+    }
+    out
+}
 /// A corner of a street. The fourth of `n`: which of two streets on the same place is seen, 0 to 1; `road`: metres right of the lanes' zero, along, and to the pavement's left and right edge;
 /// `lane` and `kind`: as shaders/road.wgsl has them.
 #[repr(C)]
@@ -24,10 +51,10 @@ pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
-/// A piece of the ground and what stands on it. `photo`: the largest first, and none keeps the one it has; `cover`: what
+/// A piece of the ground and what stands on it. `photo`: none keeps the one it has; `cover`: what
 /// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
 #[derive(Default)]
-pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Vec<Level>>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]> }
+pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Photo>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]> }
 /// One tree: its foot and how high it is; which kind, how deep in a wood it stands and a number of its own; how far it is turned round, and a quarter of how wide it is against its height.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

@@ -1,5 +1,5 @@
 //! What every pipeline is made with: the shaders' variants, the layouts they share, and the picture's own numbers.
-use crate::{clouds::Seen, shade::{Shade, Sights}, data::{bytes, half, Eye, Level, Light, Sky, Stuff, Weather, SKY}, wgsl, DEPTH, HDR, SAMPLES};
+use crate::{clouds::Seen, shade::{Shade, Sights}, data::{bytes, half, Eye, Form, Level, Light, Photo, Sky, Stuff, Weather, SKY}, wgsl, DEPTH, HDR, SAMPLES};
 use wgpu::{BindGroupLayoutEntry, BindingType, ShaderStages, TextureViewDimension::D2};
 
 /// `Frame` of shaders/frame.wgsl
@@ -18,8 +18,15 @@ pub fn levels(d: &wgpu::Device, q: &wgpu::Queue, w: &'static str, l: &[Level], f
     let l = if l.is_empty() { &dot } else { l };
     let extent = |l: &Level| wgpu::Extent3d { width: l.size[0], height: l.size[1], depth_or_array_layers: 1 };
     let t = d.create_texture(&wgpu::TextureDescriptor { label: Some(w), size: extent(&l[0]), mip_level_count: l.len() as u32, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[], texture_binding_view_dimension: None });
-    for (i, l) in l.iter().enumerate() { q.write_texture(wgpu::TexelCopyTextureInfo { mip_level: i as u32, ..t.as_image_copy() }, &l.rgba, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.size[0] * 4), rows_per_image: None }, extent(l)) }
+    // (a card takes whole blocks, also of a picture of two dots by two)
+    let side = format.block_dimensions().0;
+    let whole = |l: &Level| wgpu::Extent3d { width: l.size[0].next_multiple_of(side), height: l.size[1].next_multiple_of(side), depth_or_array_layers: 1 };
+    for (i, l) in l.iter().enumerate() { q.write_texture(wgpu::TexelCopyTextureInfo { mip_level: i as u32, ..t.as_image_copy() }, &l.rgba, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.size[0].div_ceil(side) * format.block_copy_size(None).unwrap_or(4)), rows_per_image: None }, whole(l)) }
     t.create_view(&Default::default())
+}
+pub fn photo(d: &wgpu::Device, q: &wgpu::Queue, p: Option<&Photo>) -> wgpu::TextureView {
+    let Some(p) = p.filter(|p| !p.levels.is_empty()) else { return levels(d, q, "photo", &[], wgpu::TextureFormat::Rgba8UnormSrgb, [96, 112, 72, 255]) };
+    levels(d, q, "photo", &p.levels, match p.form { Form::Dots => wgpu::TextureFormat::Rgba8UnormSrgb, Form::Etc => wgpu::TextureFormat::Etc2Rgb8UnormSrgb, Form::Bc => wgpu::TextureFormat::Bc1RgbaUnormSrgb }, [0; 4])
 }
 /// `common`: what every program of the scene reads; `plain`: the least of it, for what draws what the others read
 pub struct Kit { pub common: wgpu::BindGroup, pub layout: wgpu::BindGroupLayout, pub plain: wgpu::BindGroup, least: wgpu::BindGroupLayout, frame: wgpu::Buffer, table: wgpu::Texture, samplers: [wgpu::Sampler; 3], made: [wgpu::TextureView; 6], stamp: u64 }

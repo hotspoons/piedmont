@@ -51,59 +51,81 @@ fn law(b: &Value) -> (String, [f64; 3]) {
 pub struct Hit { pub who: usize, pub d: f64, pub to: f64, pub at: P, pub dir: P }
 const CELL: f64 = 32.0;
 fn cell(v: f64) -> i32 { (v / CELL).floor() as i32 }
+/// A stretch of a road, with all that is asked of it some hundred thousand times for a tile. `ends`: is it the first of its line, and the last?
+#[derive(Clone, Copy)]
+struct Stretch { who: u32, ends: [bool; 2], a: P, dir: P, len: f64, half: f64, off: f64 }
+/// `wide`: how far an edge can be from its line here
+#[derive(Default)]
+struct Square { wide: f64, all: Vec<Stretch> }
+/// squares by number: the numbers are small and nobody chose them to be alike, so they need little mixing
+#[derive(Default, Clone, Copy)]
+struct Mix(u64);
+impl std::hash::Hasher for Mix {
+    fn finish(&self) -> u64 { self.0 ^ (self.0 >> 29) }
+    fn write(&mut self, b: &[u8]) { for b in b { self.write_i32(i32::from(*b)) } }
+    fn write_i32(&mut self, v: i32) { self.0 = (self.0.rotate_left(23) ^ u64::from(v as u32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) }
+}
 /// lines that can be asked what is near
 #[derive(Default)]
-pub struct Ways { all: Vec<Arc<Road>>, near: HashMap<(i32, i32), Vec<(u32, u32)>> }
+pub struct Ways { all: Vec<Arc<Road>>, near: HashMap<(i32, i32), Square, std::hash::BuildHasherDefault<Mix>> }
 impl Deref for Ways { type Target = [Arc<Road>]; fn deref(&self) -> &[Arc<Road>] { &self.all } }
 impl Ways {
     pub fn new(all: Vec<Road>) -> Self { Self::between(all.into_iter().map(Arc::new).collect(), [f64::MIN; 2], [f64::MAX; 2]) }
     /// the same, and what is not between two corners is not found
     pub fn between(all: Vec<Arc<Road>>, from: P, to: P) -> Self {
-        let mut near: HashMap<_, Vec<_>> = HashMap::new();
-        for (r, road) in all.iter().enumerate() { let mut s = 0.0; for (i, w) in road.line.windows(2).enumerate() {
+        let mut near: HashMap<_, Square, _> = HashMap::default();
+        for (r, road) in all.iter().enumerate() { let mut s = 0.0; for w in road.line.windows(2) {
             if !road.decks.is_empty() { let l = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]); s += l; if road.decks.iter().any(|d| d.has(s - l / 2.0)) { continue } }
             if (0..2).any(|k| w[0][k].max(w[1][k]) < from[k] || w[0][k].min(w[1][k]) > to[k]) { continue }
             let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
-            for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { near.entry((x, z)).or_default().push((r as u32, i as u32)) } }
+            let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]).max(1e-9);
+            let one = Stretch { who: r as u32, ends: [w[0] == road.line[0], w[1] == road.line[road.line.len() - 1]], a: w[0], dir: [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len], len, half: road.half, off: road.off };
+            for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { let q: &mut Square = near.entry((x, z)).or_default(); q.wide = q.wide.max(road.half + road.off.abs()); q.all.push(one) } }
         } }
         Ways { all, near }
     }
-    /// each stretch with any of itself within `reach` cells of a place, some of them more than once
-    fn round(&self, x: f64, z: f64, reach: i32) -> impl Iterator<Item = (usize, P, P)> + '_ {
+    /// The squares within `reach` of the one a place is in, the nearest first or nearly, and how far off each begins at least.
+    fn round(&self, x: f64, z: f64, reach: i32) -> impl Iterator<Item = (f64, &Square)> + '_ {
         let (cx, cz) = (cell(x), cell(z));
-        (cx - reach..=cx + reach).flat_map(move |i| (cz - reach..=cz + reach).map(move |k| (i, k))).filter_map(|c| self.near.get(&c)).flatten().map(|&(r, at)| { let l = &self.all[r as usize].line; (r as usize, l[at as usize], l[at as usize + 1]) })
+        let gap = move |v: f64, c: i32, i: i32| match i { 0 => 0.0, i if i < 0 => v - f64::from(c + i + 1) * CELL, _ => f64::from(c + i) * CELL - v };
+        (0..=reach).flat_map(move |r| (-r..=r).flat_map(move |i| (-r..=r).step_by(if i.abs() == r { 1 } else { 2 * r.max(1) as usize }).map(move |k| (i, k)))).filter_map(move |(i, k)| self.near.get(&(cx + i, cz + k)).map(|q| (gap(x, cx, i).max(gap(z, cz, k)), q)))
     }
     /// which have any of themselves in the squares within `reach` of a place
-    pub fn within(&self, x: f64, z: f64, reach: f64) -> std::collections::BTreeSet<usize> { self.round(x, z, (reach / CELL).ceil() as i32).map(|r| r.0).collect() }
+    pub fn within(&self, x: f64, z: f64, reach: f64) -> std::collections::BTreeSet<usize> { self.round(x, z, (reach / CELL).ceil() as i32).flat_map(|q| q.1.all.iter().map(|s| s.who as usize)).collect() }
     /// the one whose edge is nearest, among those that `may`, within 32 m of it
     pub fn edge(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, may, true) }
     /// the same of what lies beside a road and not past its end: a road ends in the middle of the one it comes to, and is not beyond it
     pub fn beside(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, may, false) }
     fn nearest(&self, x: f64, z: f64, may: impl Fn(usize) -> bool, past: bool) -> Option<Hit> {
         let mut best: Option<Hit> = None;
-        for (who, a, b) in self.round(x, z, 1) {
-            if !may(who) { continue }
-            let r = &self.all[who];
-            let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
-            let (dir, ux, uz) = ([(b[0] - a[0]) / len, (b[1] - a[1]) / len], x - a[0], z - a[1]);
-            let (along, right) = (ux * dir[0] + uz * dir[1], uz * dir[0] - ux * dir[1] - r.off);
-            let on = along.clamp(0.0, len);
-            if !past && (along < -0.01 && a == r.line[0] || along > len + 0.01 && b == r.line[r.line.len() - 1]) { continue }
-            let to = right.hypot(along - on);
-            if to - r.half <= CELL && best.is_none_or(|b| to - r.half < b.d) { best = Some(Hit { who, d: to - r.half, to, at: [a[0] + dir[0] * on, a[1] + dir[1] * on], dir }) }
+        for (gap, q) in self.round(x, z, 1) {
+            // (nothing in it can be nearer than what there is)
+            if best.is_some_and(|b| gap - q.wide > b.d) { continue }
+            for s in &q.all {
+                let (ux, uz) = (x - s.a[0], z - s.a[1]);
+                let (along, right) = (ux * s.dir[0] + uz * s.dir[1], uz * s.dir[0] - ux * s.dir[1] - s.off);
+                let on = along.clamp(0.0, s.len);
+                let to2 = right * right + (along - on) * (along - on);
+                let most = best.map_or(CELL, |b| b.d) + s.half;
+                if most < 0.0 || to2 > most * most { continue }
+                if !past && (along < -0.01 && s.ends[0] || along > s.len + 0.01 && s.ends[1]) { continue }
+                let (who, to) = (s.who as usize, to2.sqrt());
+                if best.is_none_or(|b| to - s.half < b.d) && may(who) { best = Some(Hit { who, d: to - s.half, to, at: [s.a[0] + s.dir[0] * on, s.a[1] + s.dir[1] * on], dir: s.dir }) }
+            }
         }
         best
     }
     /// the one whose line is nearest, within `reach` of it
     pub fn line(&self, x: f64, z: f64, reach: f64) -> Option<Hit> {
         let mut best: Option<Hit> = None;
-        for (who, a, b) in self.round(x, z, (reach / CELL).ceil() as i32) {
-            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
-            let len = (dx * dx + dz * dz).max(1e-9);
-            let t = (((x - a[0]) * dx + (z - a[1]) * dz) / len).clamp(0.0, 1.0);
-            let at = [a[0] + dx * t, a[1] + dz * t];
-            let to = (at[0] - x).hypot(at[1] - z);
-            if to <= reach && best.is_none_or(|b| to < b.to) { best = Some(Hit { who, d: to - self.all[who].half, to, at, dir: [dx / len.sqrt(), dz / len.sqrt()] }) }
+        for (gap, q) in self.round(x, z, (reach / CELL).ceil() as i32) {
+            if gap > best.map_or(reach, |b| b.to) { continue }
+            for s in &q.all {
+                let on = ((x - s.a[0]) * s.dir[0] + (z - s.a[1]) * s.dir[1]).clamp(0.0, s.len);
+                let at = [s.a[0] + s.dir[0] * on, s.a[1] + s.dir[1] * on];
+                let to = (at[0] - x).hypot(at[1] - z);
+                if to <= reach && best.is_none_or(|b| to < b.to) { best = Some(Hit { who: s.who as usize, d: to - s.half, to, at, dir: s.dir }) }
+            }
         }
         best
     }

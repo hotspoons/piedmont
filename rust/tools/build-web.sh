@@ -12,7 +12,7 @@ RUSTFLAGS="-C strip=debuginfo -C target-feature=+simd128" cargo build --release 
 mkdir -p "$OUT"
 "${WASM_BINDGEN:-wasm-bindgen}" --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$OUT" "$T/wasm32-unknown-unknown/release/piedmont_web.wasm"
 "${WASM_BINDGEN:-wasm-bindgen}" --target web --out-dir "$T/types" "$T/wasm32-unknown-unknown/release/piedmont_web.wasm"
-for f in main photo; do ../node_modules/.bin/esbuild web/$f.ts --format=esm --target=es2022 --minify --outfile="$OUT/$f.js" --log-level=warning; done
+../node_modules/.bin/esbuild web/main.ts --format=esm --target=es2022 --minify --outfile="$OUT/main.js" --log-level=warning
 # the TypeScript games and what they import (web/index.html says where that is)
 node tools/build-script.mjs
 mkdir -p "$OUT/lib/@apex" "$OUT/games"

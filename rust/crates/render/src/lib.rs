@@ -12,7 +12,7 @@ mod things;
 mod timer;
 pub mod wgsl;
 pub use clouds::STORM;
-pub use data::{way, Block, Bud, Clouds, Corner, Eye, Grown, House, Level, Light, Noise, Piece, Plant, Point, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, DARK, OFF, ROUND};
+pub use data::{far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Level, Light, Noise, Photo, Piece, Plant, Point, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, DARK, OFF, QUADS, ROUND};
 pub use scene::{Scene, Shot};
 pub use timer::Timer;
 pub use wgpu;
@@ -26,14 +26,16 @@ pub const SAMPLES: u32 = 4;
 pub struct Gpu { pub instance: wgpu::Instance, pub adapter: wgpu::Adapter, pub device: wgpu::Device, pub queue: wgpu::Queue }
 impl Gpu {
     /// The device has WebGPU's default limits everywhere, so that what draws here draws in every browser; a card that
-    /// can do more is not told so. It counts its own time where it can.
+    /// can do more is not told so. It counts its own time where it can, and
+    /// takes photographs in blocks where it can: they are an eighth as large.
     pub async fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self, String> {
         let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: surface, ..Default::default() };
         let adapter = instance.request_adapter(&options).await.map_err(|e| format!("no graphics driver this can use: {e}"))?;
-        let what = wgpu::DeviceDescriptor { label: Some("piedmont"), required_limits: wgpu::Limits::default(), required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY, ..Default::default() };
+        let what = wgpu::DeviceDescriptor { label: Some("piedmont"), required_limits: wgpu::Limits::default(), required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TEXTURE_COMPRESSION_ETC2 | wgpu::Features::TEXTURE_COMPRESSION_BC), ..Default::default() };
         let (device, queue) = adapter.request_device(&what).await.map_err(|e| e.to_string())?;
         Ok(Gpu { instance, adapter, device, queue })
     }
+    pub fn form(&self) -> Form { let f = self.device.features(); if f.contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2) { Form::Etc } else if f.contains(wgpu::Features::TEXTURE_COMPRESSION_BC) { Form::Bc } else { Form::Dots } }
     pub fn say(&self) -> String {
         let i = self.adapter.get_info();
         format!("{:?}, {}, {} {}: {}", i.backend, i.name, i.driver, i.driver_info, if i.device_type == wgpu::DeviceType::Cpu { "a SOFTWARE driver, so its frame times say nothing about a graphics card" } else { "a graphics card" })

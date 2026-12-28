@@ -157,17 +157,14 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
         if (k - k0) % 4 == 3 { breath().await }
     }
     // a tree among seven others within 14 m grew up in a wood
-    let mut crowd = vec![false; all.len()];
-    for (n, o) in all.iter().enumerate() {
-        if n % 256 == 255 { breath().await }
-        let Some(o) = o else { continue };
-        let (i, k) = ((n % wide) as i64, (n / wide) as i64);
-        let mut near = 0;
-        for b in (k - 3).max(0)..=k + 3 { for a in (i - 3).max(0)..=(i + 3).min(wide as i64 - 1) { if let Some(Some(p)) = all.get(b as usize * wide + a as usize) { near += usize::from((p.x - o.x).powi(2) + (p.z - o.z).powi(2) < 196.0) } } }
-        crowd[n] = near > 7;
-    }
+    let crowd = |n: usize, o: &One| {
+        let (i, k, mut near) = (n % wide, n / wide, 0);
+        for b in k.saturating_sub(3)..=(k + 3).min(all.len() / wide - 1) { for p in all[b * wide + i.saturating_sub(3)..=b * wide + (i + 3).min(wide - 1)].iter().flatten() { near += usize::from((p.x - o.x).powi(2) + (p.z - o.z).powi(2) < 196.0) } if near > 7 { return true } }
+        false
+    };
     // none in a house, nor on what lies open: a road and a metre or so beside it, a drive, a walk, a car park
     let mut gone = vec![false; all.len()];
+    let (from, to) = ([i0, k0].map(|v| v as f64 * CELL), [i1 + 1, k1 + 1].map(|v| v as f64 * CELL));
     let mut clear = |lo: [f64; 2], hi: [f64; 2], hit: &dyn Fn(f64, f64) -> bool| {
         let n = |v: f64, a: i64, b: i64| ((v / CELL).floor() as i64).clamp(a, b);
         for k in n(lo[1] - CELL, k0, k1)..=n(hi[1] + CELL, k0, k1) { for i in n(lo[0] - CELL, i0, i1)..=n(hi[0] + CELL, i0, i1) {
@@ -183,9 +180,11 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
     for (ways, by) in [(&plan.roads, 1.6), (&plan.paths, 0.6), (&plan.walks, 0.4)] {
         for (n, r) in ways.iter().enumerate() {
             for w in r.line.windows(2) {
+                let reach = r.half + r.off.abs() + by;
+                // (most of them are nowhere near this tile)
+                if (0..2).any(|i| w[0][i].max(w[1][i]) + reach < from[i] || w[0][i].min(w[1][i]) - reach > to[i]) { continue }
                 let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]).max(1e-9);
                 let d = [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len];
-                let reach = r.half + r.off.abs() + by;
                 let lo = [0, 1].map(|i| w[0][i].min(w[1][i]) - reach);
                 let hi = [0, 1].map(|i| w[0][i].max(w[1][i]) + reach);
                 clear(lo, hi, &|x, z| { let p = [x - w[0][0], z - w[0][1]]; let (a, s) = (p[0] * d[0] + p[1] * d[1], p[1] * d[0] - p[0] * d[1] - r.off); s.hypot(a - a.clamp(0.0, len)) < r.half + by });
@@ -204,7 +203,7 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
             let Some(n) = best else { continue };
             let o = all[n].as_ref().unwrap();
             let Some(y) = t.ground(o.x, o.z) else { continue };
-            let kind = g.choose(o.x, o.z, o.tall, crowd[n]);
+            let kind = g.choose(o.x, o.z, o.tall, crowd(n, o));
             let native = SPECIES[g.kinds[kind].species].form.height * if g.kinds[kind].wood { 1.12 } else { 1.0 };
             // (what the measurement took for a tree may be a mast)
             let tall = o.tall.min(native * 1.7);

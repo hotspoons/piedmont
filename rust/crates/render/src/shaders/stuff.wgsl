@@ -15,7 +15,8 @@ fn amount(a: f32) -> f32 { return clamp(a + (kept - 0.5) * 0.6 * min(1.0, a * 3.
 const LAWN = 0.3; const MOWING = 0.26; const WEEDS = 0.42; const JOINTS = 0.4; const GRIT = 0.4; const STAINS = 0.42;
 const WALLS = 0.38; const PAINT = 0.14; const ROOFS = 0.34; const RUST = 0.2; const GLASS = 0.2;
 
-fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+// (a place is wrapped first, so that it is as good a number ten kilometres from the middle of a map)
+fn hash(p0: vec2f) -> f32 { let p = p0 - 4093.0 * floor(p0 / 4093.0); var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 fn hash2(p: vec2f) -> vec2f { return vec2f(hash(p), hash(p + 57.31)); }
 fn noise(p: vec2f) -> f32 {
   let i = floor(p); var f = fract(p); f = f * f * (3.0 - 2.0 * f);

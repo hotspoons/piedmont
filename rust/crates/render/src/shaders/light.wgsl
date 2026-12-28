@@ -11,7 +11,10 @@ fn lain(n: vec3f, at: vec3f, stays: f32) -> f32 {
   let much = frame.lies.w;
   if (much <= 0.001) { return 0.0; }
   // a little noise in the band, so the line where it runs out is not a contour
-  let r = (fract(sin(dot(floor(at.xz * 3.0), vec2f(127.1, 311.7))) * 43758.5453) - 0.5) * 0.14;
+  // (no sine: far from a map's middle some cards then have one answer for every place, which is a grid)
+  let cell = floor(at.xz * 3.0); let p = cell - 4093.0 * floor(cell / 4093.0);
+  var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33);
+  let r = (fract((q.x + q.y) * q.z) - 0.5) * 0.14;
   return much * stays * smoothstep(0.42 - 0.12 * much, 0.9 - 0.35 * much, n.y + r);
 }
 /// what the weather left on a surface: what faces up is wet through and shines, a wall is only darker; and then what settled (visuals/settled.ts)

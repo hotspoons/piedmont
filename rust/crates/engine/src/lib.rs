@@ -11,6 +11,7 @@ pub mod files;
 pub mod held;
 pub mod input;
 pub mod modes;
+pub mod outer;
 pub mod part;
 pub mod people;
 pub mod physics;
@@ -110,6 +111,8 @@ impl World {
     pub fn get_mut<T: Any>(&mut self) -> Option<&mut T> { self.extra.get_mut(&TypeId::of::<T>())?.downcast_mut() }
     pub fn take<T: Any>(&mut self) -> Option<T> { self.extra.remove(&TypeId::of::<T>())?.downcast().ok().map(|b| *b) }
 
+    /// how high whoever looks is over the ground, m
+    pub fn height(&self) -> f64 { let e = self.camera.eye; (e[1] - self.ground(e[0], e[2]).unwrap_or(0.0)).max(0.0) }
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.site.as_ref()?.ground(x, z) }
     /// what is underfoot for whoever is that high there
     pub fn level(&self, x: f64, z: f64, from: f64) -> Option<f64> { self.site.as_ref()?.level(x, z, from) }

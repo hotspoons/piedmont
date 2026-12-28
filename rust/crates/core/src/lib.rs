@@ -3,6 +3,7 @@
 //!
 //! Every module is a port of one TypeScript file and says which. `port` functions follow it line by line and give
 //! the same bits; the faster ones beside them say how far they may differ, and the tests hold them to it.
+pub mod ktx2;
 pub mod bind;
 pub mod drivers;
 pub mod geo;

@@ -18,8 +18,8 @@ pub fn breath() -> impl Future<Output = ()> + Send {
     let mut been = false;
     std::future::poll_fn(move |_| if std::mem::replace(&mut been, true) || note() { Poll::Ready(()) } else { Poll::Pending })
 }
-/// `clock`: seconds; `until`: when to stop; `last`: when it last could have; `long`: ms, the longest step by what was being made
-struct Slice { clock: fn() -> f64, until: f64, last: f64, all: u64, long: std::collections::BTreeMap<&'static str, f64> }
+/// `clock`: seconds; `until`: when to stop; `last`: when it last could have; `long`: ms, the longest step by what was being made, and all of them
+struct Slice { clock: fn() -> f64, until: f64, last: f64, all: u64, long: std::collections::BTreeMap<&'static str, [f64; 2]> }
 thread_local! {
     static AT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
     static SLICE: std::cell::RefCell<Option<Slice>> = const { std::cell::RefCell::new(None) };
@@ -29,7 +29,8 @@ fn note() -> bool {
     SLICE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| {
         let now = (s.clock)();
         let l = s.long.entry(AT.get()).or_default();
-        *l = l.max((now - s.last) * 1000.0);
+        let ms = (now - s.last) * 1000.0;
+        *l = [l[0].max(ms), l[1] + ms];
         s.last = now;
         s.all += 1;
         now < s.until
@@ -39,8 +40,8 @@ fn note() -> bool {
 pub fn slice(clock: fn() -> f64, until: f64) { SLICE.with_borrow_mut(|s| { let (all, long) = s.take().map(|s| (s.all, s.long)).unwrap_or_default(); *s = Some(Slice { clock, until, last: clock(), all, long }) }) }
 /// how many there were in all
 pub fn breaths() -> u64 { SLICE.with_borrow(|s| s.as_ref().map_or(0, |s| s.all)) }
-/// ms: the longest that anything went on without a breath, by what was being made
-pub fn long() -> std::collections::BTreeMap<&'static str, f64> { SLICE.with_borrow(|s| s.as_ref().map(|s| s.long.clone()).unwrap_or_default()) }
+/// ms: the longest that anything went on without a breath, by what was being made, and how long it took in all
+pub fn long() -> std::collections::BTreeMap<&'static str, [f64; 2]> { SLICE.with_borrow(|s| s.as_ref().map(|s| s.long.clone()).unwrap_or_default()) }
 /// what is being made from here on, for whoever looks for what takes long
 pub fn doing(what: &'static str) { AT.set(what) }
 /// Something to be made away from the game: out of a file's bytes, or out of what it holds already. It can be made
