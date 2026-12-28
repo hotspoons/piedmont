@@ -56,7 +56,7 @@ import { DryRoads } from './dryroads'
 import { bridgeView } from './bridges/bridgeview'
 import { bridgeSpans, doubts, isUp, onRoad, SAME_ROAD_M, STEP_UP_M, surfaceUnder, UpField, type UpStation } from './levels'
 import { createBridges, liftAt, loadBridges, type BridgeItem, type Bridges, type Level } from './bridges/bridges'
-import { Budget, sliceWatch, paced } from './budget'
+import { Budget, sliceWatch, paced, Turn } from './budget'
 import { CELL_M, ROUND, StationGrid } from './stationgrid'
 import { Adjustments, NEUTRAL as NEUTRAL_ADJ } from './adjust'
 import { buildPlacements, loadCatalog, loadPlacements } from './placements'
@@ -2406,10 +2406,12 @@ if (uLodOn > 0.5) {
       gradePumping = false
     }
   }
+  /** one frame's work for all units together: the one under way, those that interrupt it, those that follow */
+  const pumpTurn = new Turn()
   const buildUnit = async (u: GradeUnit): Promise<void> => {
     u.done = true
     due = isDue() || (isRoad(u) && unitDist(u) < ROAD_DUE_M)
-    const budget = new Budget(pumpSlice)
+    const budget = new Budget(pumpSlice, pumpTurn)
     const interrupted = currentUnitKey
     budget.between = async () => {
       let next = roadDue()
