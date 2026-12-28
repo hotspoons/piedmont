@@ -43,6 +43,10 @@ on opens beside them (on a phone, in place of them):
   forecast for up to a week ahead. Set 29 October 2012 for Hurricane Sandy. Real weather asks the US National Weather
   Service and the Iowa Environmental Mesonet, whose servers see your network address, and nothing is asked until you choose
   it. An hour you set is kept for next time; a date you set is kept until you close the tab.
+  **Flights** puts aircraft in the sky. *Simulated* makes up arrivals and departures at the real airports round the map.
+  *Live* shows the aircraft that are there now, where the server offers it; otherwise, and at any other date, they are
+  simulated. **Aircraft on the map** marks the near ones with callsign and type. The common airliners, business jets,
+  light aircraft, military types and helicopters have their own shape; others get one of their size.
 - **Graphics**: detail, reflections, smooth edges, style, hill height and trees, and **Upkeep**: how well
   every place is kept, from *Idyllic* through *Lived-in* and *Worn* to *Neglected*, or as each world has it.
 - **Layers**: show or hide each part of the world.

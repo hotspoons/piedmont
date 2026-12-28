@@ -154,7 +154,8 @@ In the game, `apps/game/src/world/logosigns.ts` draws them. Without the files ev
 
 Three small files come from orbit and weather models, not from the terrain: `web/nightsky.json` (city light, haze),
 `web/greenness.json` (the year of the grass and of the trees) and `web/climate.json` (twelve monthly means, for the
-simulated weather; NASA POWER). `measured.py` lists them; every bake ends with that
+simulated weather; NASA POWER). A fourth, `web/airports.json`, is the airfields and runways round the map, for the air
+traffic (OurAirports). `measured.py` lists them; every bake ends with that
 list, and a map baked before a layer existed gets it without a bake:
 
 ```
