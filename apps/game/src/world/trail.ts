@@ -170,6 +170,16 @@ export function sleeperPlacements(
 let drawnSlug = ''
 const drawnTrailIds = new Set<string>()
 
+/** the same line with a point at least every `m` metres */
+export function every(pts: readonly (readonly number[])[], m: number): number[][] {
+  const out: number[][] = [[...pts[0]]]
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / m))
+    for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n, (a[2] ?? 0) + (((b[2] ?? 0) - (a[2] ?? 0)) * k) / n])
+  }
+  return out
+}
+
 /**
  * Sweep every baked trail and railway into a few meshes: one per paving (dirt/gravel/paved), one
  * ballast and one steel for the rails, and one InstancedMesh of sleepers. No kerb, no clip, no corner
@@ -177,8 +187,11 @@ const drawnTrailIds = new Set<string>()
  */
 export function buildTrailsAndRail(
   runs: TrailRun[],
-  groundAt: (x: number, z: number) => number | null,
+  /** the ground at a point; with the way the line runs there, for a path under a bridge is not on it */
+  groundAt: (x: number, z: number, dx?: number, dz?: number) => number | null,
   slug: string,
+  /** does this line pass over a bridge of its own? Its height is asked every few metres then */
+  overDeck?: (pts: readonly (readonly number[])[]) => boolean,
 ): { group: THREE.Group; counts: { trails: number; rail: number; metres: number } } {
   const group = new THREE.Group()
   group.name = 'trails'
@@ -206,12 +219,13 @@ export function buildTrailsAndRail(
       if (drawnTrailIds.has(key)) continue
       drawnTrailIds.add(key)
     }
-    const raw = r.coords
-    if (!raw || raw.length < 2) continue
-    const pts = raw.map((p) => {
+    if (!r.coords || r.coords.length < 2) continue
+    const raw = overDeck?.(r.coords) ? every(r.coords, 3) : r.coords
+    const pts = raw.map((p, i) => {
+      const a = raw[Math.max(0, i - 1)], b = raw[Math.min(raw.length - 1, i + 1)]
       const x = p[0]
       const z = -p[1]
-      return { x, z, y: groundAt(x, z) ?? p[2] }
+      return { x, z, y: groundAt(x, z, b[0] - a[0], a[1] - b[1]) ?? p[2] }
     })
     if (r.kind === 'rail') {
       const ballast = sweep(RAIL_BALLAST_HEX)

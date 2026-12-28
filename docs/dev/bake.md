@@ -48,6 +48,7 @@ junctions) baked into a pyramid.
 | geology, cuts, rock, water | `geology.py`, `cuts.py`, `rock.py`, `water.py` | Macrostrat units; cut faces from DTM transects with rock type; exposed rock; waterways laid along the lidar's low line, as wide as the banks OSM maps, falls and rapids |
 | junctions, sidewalks, buildings | `intersections.py`, `walkways.py`, `buildings.py` | junction control and signal phases ([roads.md](roads.md)); sidewalk zones; footprints with measured heights and points of interest |
 | surface | `surface.py` | pavement class every 20 m from lidar intensity, imagery brightness and OSM |
+| bridges | `bridgedoc.py` | what every bridge stands over, as `web/bridges.json` ([roads.md](roads.md#bridges)); `python -m piedmont_bake bridges <slug\|all>` adds it to finished maps |
 | brand logos | `logos.py` | the known brands’ own logos for their signs, as `web/logos.*` ([below](#brand-logos)) |
 | export | `export.py`, `network_tiles.py`, `pyramid.py`, `grade.py`, `ktx2.py` | the `web/` tree: manifest, vector tiles, the LOD pyramid with graded ground and KTX2 twins ([terrain.md](terrain.md)), `sites/index.json` |
 

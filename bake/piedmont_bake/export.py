@@ -2463,6 +2463,13 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         logos.bake(site_dir, web, logos.client(site_dir.parent.parent / "cache"))
     except Exception as exc:
         print(f"  logos   SKIPPED: {exc.__class__.__name__}", flush=True)
+    # what every bridge stands over, for the game to build it (bridgedoc.py)
+    try:
+        from . import bridgedoc
+
+        bridgedoc.bake(site_dir, web)
+    except Exception as exc:
+        print(f"  bridges SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional
     from . import measured
 

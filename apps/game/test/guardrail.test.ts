@@ -32,3 +32,10 @@ describe('guard rail', () => {
     expect(metres(railRuns(road('trunk'), e, 0, 200)) + metres(railRuns(road('trunk'), e, 200, 400))).toBeCloseTo(whole, 0)
   })
 })
+
+it('leads into a bridge, and leaves off where the parapet starts', () => {
+  const at = (s: number) => s > 150 && s < 250
+  const runs = railRuns(road('primary'), { ...env(() => 0), skip: at, toBridge: (s) => s > 118 && s < 282 }, 0, 400)
+  expect(runs).toHaveLength(4) // before and after it, on both sides
+  for (const r of runs) for (const [x] of r.coords) expect(at(x)).toBe(false)
+})

@@ -63,7 +63,20 @@ export class AreaMode {
   constructor(onChange: (structural?: boolean) => void) {
     this.group.name = 'areas'
     this.group.add(this.handles, this.drawGroup)
-    this.onChange = onChange
+    // the bridges in an area are built again as it changes, a moment after the last change
+    this.onChange = (structural) => { this.tellBridges(); onChange(structural) }
+  }
+
+  private told = 0
+  private lastTold = ''
+  private tellBridges() {
+    clearTimeout(this.told)
+    this.told = window.setTimeout(() => {
+      const say = this.doc.areas.map((a) => [a.polygon, a.adjust.bridge, a.adjust.bridge_rail, a.adjust.bridge_pier, a.adjust.bridge_colour, a.adjust.bridge_span_m]), now = JSON.stringify(say)
+      if (now === this.lastTold) return
+      this.lastTold = now
+      this.site?.bridges?.tell({ areas: this.doc.areas.map((a) => ({ ...a, polygon: [...a.polygon], adjust: { ...a.adjust } })) })
+    }, 350)
   }
 
   async load(slug: string, h: HeightAt, site: Site | null = null) {
@@ -439,7 +452,7 @@ export class AreaMode {
     const det = el('div', 'detail')
     det.append(nameField(a.name, (v) => { a.name = v; this.dirty = true; this.onChange(false) }))
     const touched = () => { this.dirty = true; this.refreshColors(); this.onChange(false) }
-    for (const [id, title] of [['trees', 'Trees'], ['grass', 'Grass'], ['ground', 'Ground and fields'], ['road', 'Road']] as [AdjustGroup, string][]) {
+    for (const [id, title] of [['trees', 'Trees'], ['grass', 'Grass'], ['ground', 'Ground and fields'], ['road', 'Road'], ['bridge', 'Bridges']] as [AdjustGroup, string][]) {
       const knobs = SLIDERS.filter((k) => k.group === id)
       const picks = PICKERS.filter((k) => k.group === id && (k.key !== 'crop' || a.adjust.cover === 'crop'))
       const n = [...knobs, ...picks].filter((k) => a.adjust[k.key] !== NEUTRAL[k.key]).length
