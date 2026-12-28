@@ -32,7 +32,7 @@ pub enum Medium { Ground, Water, Air }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Board { pub verb: String, pub size: [f64; 3] }
 #[derive(Clone, Debug)]
-pub struct Row { pub id: String, pub name: String, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, pub size: [f64; 3], pub paint: [f32; 3] }
+pub struct Row { pub id: String, pub name: String, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, pub size: [f64; 3], pub paint: [f32; 3] }
 impl Row {
     pub fn on_foot(&self) -> bool { self.scheme == "foot" }
     pub fn lean(&self) -> f64 { if let Motion::Wheels(w) = &self.motion { w.lean } else { 0.0 } }
@@ -76,7 +76,7 @@ impl Library {
         let size = ["length", "width", "height"].map(|k| n(s, k));
         let paint = [&d["finish"]["paint"], &d["finish"]["colour"], &d["paints"][0]].iter().find_map(|v| v.as_str().and_then(colour)).unwrap_or([0.3, 0.32, 0.36]);
         Ok(Row {
-            id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), scheme: d["controls"].as_str().unwrap_or("ground").into(),
+            id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), figure: d["model"]["figure"].as_str().map(str::to_string), scheme: d["controls"].as_str().unwrap_or("ground").into(),
             body: Body { radius, height: (if car { 0.0 } else { radius * 2.0 }).max(or(b, "height", 1.5)), step: or(b, "step", 0.25) },
             view: View { back: or(c, "back", 7.5), up: or(c, "up", 2.6), look: or(c, "look", 1.0), eye: [c["eye"][0].as_f64().unwrap_or(0.0), c["eye"][1].as_f64().unwrap_or(1.2)], first: c["first"] == true },
             motion, medium: match info["medium"].as_str() { Some("water") => Medium::Water, Some("air") => Medium::Air, _ => Medium::Ground }, mass: n(&d, "mass"),

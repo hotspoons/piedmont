@@ -11,6 +11,7 @@ pub mod held;
 pub mod input;
 pub mod modes;
 pub mod part;
+pub mod people;
 pub mod physics;
 pub mod plan;
 pub mod registry;
@@ -64,7 +65,7 @@ pub struct World {
     /// what the player got into and out of, for whoever wants to know; a program empties it
     pub told: Vec<Told>,
     views: HashMap<String, View>, last_foot: String, count: u32,
-    pub traffic: Option<Roads>, pub camera: Camera,
+    pub traffic: Option<Roads>, pub people: people::People, pub camera: Camera,
     /// over the camera
     pub weather: Weather,
     /// the WebAssembly modules and the scripts
@@ -97,7 +98,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), solid_at: None, stuck: 0.0, said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), solid_at: None, stuck: 0.0, said: vec![],
         }
     }
 }
@@ -195,6 +196,7 @@ impl Game {
         let mut g = Game::bare();
         let w = &mut g.world;
         w.seed = s.seed;
+        w.people = people::People::new(s.seed);
         if let Some(d) = s.date { w.date = d }
         for f in &s.vehicles { w.library.add(f)?; }
         // (a world with no map is in Maryland)
@@ -326,8 +328,9 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let at = w.here();
         let afoot = w.rider.as_ref().filter(|r| r.state.grounded && r.row.medium != modes::row::Medium::Water).map(|r| Obstacle { x: at[0], z: at[2], vx: r.state.vel[0], vz: r.state.vel[2], length: (r.row.body.radius * 2.4).max(1.0) });
         let player = w.car.as_ref().map(|c| { let v = c.velocity(&w.physics); Obstacle { x: at[0], z: at[2], vx: v[0], vz: v[2], length: c.spec.half_length * 2.0 } }).or(afoot);
+        let walkers = w.in_road();
         let World { traffic: Some(t), site: Some(site), physics, host, .. } = w else { return };
-        t.step(dt, player, host.as_mut());
+        t.step(dt, player, &walkers, host.as_mut());
         t.solid(physics, site, at[0], at[2]);
     })?;
     r.add("physics.step", 300, Rate::Step, |w, _| {
@@ -341,6 +344,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     })?;
     r.lens("physics.step", Lens { sub: PHYSICS_STEP, lay: |w, _, b| b.copy_from_slice(&w.physics.gravity), take: |w, _, b| if let Ok(g) = b.try_into() { w.physics.gravity = g } })?;
 
+    r.add("people.walk", 50, Rate::Frame, |w, dt| if !w.paused { w.stroll(dt) })?;
     r.add("camera.place", 100, Rate::Frame, |w, dt| {
         if w.camera.taken { return }
         if let Some(mut r) = w.rider.take() {

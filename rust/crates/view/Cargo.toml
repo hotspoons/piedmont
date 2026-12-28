@@ -12,7 +12,7 @@ piedmont-engine = { path = "../engine" }
 piedmont-render = { path = "../render" }
 font8x8 = "0.3.1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+serde_json = "1"
 
 [dev-dependencies]
 piedmont-os = { path = "../os" }
-serde_json = "1"

@@ -159,7 +159,7 @@ pub fn sward(size: usize) -> Vec<u8> {
 /// a square picture and its smaller copies
 fn levels(size: usize, rgba: Vec<u8>) -> Vec<Level> { crate::dress::levels(image::RgbaImage::from_raw(size as u32, size as u32, rgba).expect("four bytes a dot")) }
 /// all four: about a fifth of a second of work
-pub fn stuff() -> Stuff { Stuff { stone: levels(512, stone(512)), wear: levels(512, wear(512)), litter: levels(1024, litter(1024)), sward: levels(1024, sward(1024)) } }
+pub fn stuff() -> Stuff { Stuff { stone: levels(512, stone(512)), wear: levels(512, wear(512)), litter: levels(1024, litter(1024)), sward: levels(1024, sward(1024)), shapes: crate::figures::shapes().clone() } }
 
 #[cfg(test)]
 mod tests {

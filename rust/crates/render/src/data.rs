@@ -48,7 +48,26 @@ pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin:
 pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf: u32, pub bark: u32, pub colours: Level }
 /// what every ground and street is made of: shaders/stuff.wgsl
 #[derive(Default)]
-pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level> }
+pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level>, /** all that can stand about and move */ pub shapes: Arc<Shapes> }
+/// A corner of something that moves. The fourth of `n`: 0, or which of its thing's own colours it has, 1 to 4; `tint`: the root of the light it sends back; `finish`: how rough, how much of a metal, how much of a lamp.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Point { pub at: [f32; 3], pub n: [i8; 4], pub tint: [u8; 4], pub finish: [u8; 4] }
+/// Every shape there is, one after the other. `parts`: where its corners begin in `idx`, how many they are, and how far the furthest is from its middle.
+#[derive(Default)]
+pub struct Shapes { pub corners: Vec<Point>, pub idx: Vec<u32>, pub parts: Vec<(u32, u32, f32)> }
+impl Shapes {
+    /// all since `first` of the corners and `start` of `idx` is a shape; its number
+    pub fn end(&mut self, first: u32, start: u32) -> u32 {
+        let r = self.corners[first as usize..].iter().map(|c| c.at.iter().map(|v| v * v).sum::<f32>()).fold(0.0, f32::max).sqrt();
+        self.parts.push((start, self.idx.len() as u32 - start, r));
+        self.parts.len() as u32 - 1
+    }
+}
+/// One that stands somewhere: which shape, three rows that put it there, and its own four colours, as roots. `DARK` is none of the shapes: what a car's floor keeps from the road.
+#[derive(Clone, Copy, Debug)]
+pub struct Thing { pub shape: u32, pub m: [[f32; 4]; 3], pub tint: [[u8; 4]; 4] }
+pub const DARK: u32 = u32::MAX;
 /// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

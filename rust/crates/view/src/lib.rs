@@ -14,7 +14,7 @@ mod water;
 pub mod trees;
 pub use dress::{Dress, Made};
 pub use stuff::stuff;
-pub use figures::{block, blocks, car, figure, yaw_pose};
+pub use figures::{block, blocks, things, yaw_pose};
 use piedmont_engine::{camera::Camera, World};
 use light::Sun;
 use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shot};
@@ -42,7 +42,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
     let weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let clouds = sun.over.clouds(k, at, base, &sun.lit);
-    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), ground: &|x, z| w.ground(x, z) }, to, size)
+    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &things(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), ground: &|x, z| w.ground(x, z) }, to, size)
 }
 
 /// the last things somebody was told, each for a few seconds

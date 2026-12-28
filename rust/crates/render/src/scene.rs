@@ -1,17 +1,17 @@
 //! The pieces of a map on the card, and a picture of them.
-use crate::{clouds::Clouding, data::*, grove::Grove, kit::{entry, levels, picture, How, Kit}, meadow::Meadow, post::{whole, Post, Target}, shade::Shade, timer::Timer, Gpu};
+use crate::{clouds::Clouding, data::*, grove::Grove, kit::{entry, levels, picture, How, Kit}, meadow::Meadow, post::{whole, Post, Target}, shade::Shade, things::Things, timer::Timer, Gpu};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone)]
 struct Up { weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))> }
 pub struct Scene {
     kit: Kit, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
-    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, grove: Option<Grove>, meadow: Meadow, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
+    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, grove: Option<Grove>, meadow: Meadow, things: Things, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
     /// of the last picture
     pub triangles: u32, pub draws: u32,
 }
 /// what is in a picture and is another in every one
-pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
+pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub things: &'a [Thing], pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
 /// a buffer that is made anew when it is too small
 #[derive(Default, Clone)]
 pub(crate) struct Room(pub(crate) Option<wgpu::Buffer>);
@@ -59,7 +59,7 @@ impl Scene {
             block: kit.pipeline(d, "block.wgsl", How { buffers: &of(80, Instance, &row), ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { buffers: &of(32, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), grove: None, meadow, clouds, falling, water, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
+            things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), grove: None, meadow, clouds, falling, water, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }
     /// the same pieces, to be drawn on another format
@@ -68,7 +68,7 @@ impl Scene {
     pub fn weight(&self, key: (u32, u32)) -> u64 { self.pieces.get(&key).map_or(0, |u| u.weight) }
     /// bytes on the card: the pieces of the map, and all the rest, the pictures in the making with it
     pub fn weights(&self) -> [u64; 2] {
-        let rooms = self.blocks.size() + self.rects.size() + self.grove.as_ref().map_or(0, Grove::weight) + self.meadow.weight() + self.clouds.weight();
+        let rooms = self.blocks.size() + self.rects.size() + self.grove.as_ref().map_or(0, Grove::weight) + self.meadow.weight() + self.things.weight() + self.clouds.weight();
         [self.pieces.values().map(|u| u.weight).sum(), self.fixed + rooms + self.target.as_ref().map_or(0, Target::weight)]
     }
     /// what clouds are cut from; until it is there none are drawn
@@ -133,6 +133,7 @@ impl Scene {
         let (at_blocks, at_rects) = (self.blocks.fill(g, s.blocks), self.rects.fill(g, s.rects));
         if let Some(w) = &mut self.grove { let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &sight, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..])) }
         let fields = self.meadow.aim(g, &s.eye, size[1], &sight, self.stamp, s.ground);
+        self.things.aim(g, s.eye.eye, &sight, s.things);
         let to = self.target.as_ref().unwrap();
         let mut e = d.create_command_encoder(&Default::default());
         (self.triangles, self.draws) = (0, 7);
@@ -157,6 +158,7 @@ impl Scene {
                 r.draw(0..36, 0..s.blocks.len() as u32);
                 self.draws += 1;
             }
+            if c < 3 { self.draws += self.things.throw(&mut r) }
             r.set_pipeline(&self.shade.house);
             for (b, i, _, n) in self.pieces.values().filter(|t| self.shade.holds(c, t.round)).filter_map(|t| t.houses.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); self.draws += 1 }
             if let Some(w) = &self.grove { self.draws += w.cast(&mut r, c, self.pieces.values().filter(|t| t.trees.is_some() && self.shade.holds(c, t.round)).map(|t| &t.trees.as_ref().unwrap().1)) }
@@ -189,6 +191,7 @@ impl Scene {
                 self.triangles += s.blocks.len() as u32 * 12;
                 self.draws += 1;
             }
+            let [t, n] = self.things.draw(&mut r); self.triangles += t; self.draws += n;
             for front in [false, true] {
                 r.set_pipeline(if front { &self.front } else { &self.house });
                 for (b, i, plain, n) in seen.iter().filter_map(|t| t.houses.as_ref()) {
@@ -211,6 +214,7 @@ impl Scene {
             }
             if let Some(w) = &self.grove { let [t, n] = w.draw(&mut r, seen.iter().filter_map(|t| t.trees.as_ref()).map(|t| &t.1)); self.triangles += t; self.draws += n }
             let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n;
+            self.things.under(&mut r);
             // last, so that only what is left open is painted
             r.set_pipeline(&self.sky);
             r.draw(0..3, 0..1);
@@ -291,5 +295,5 @@ mod tests {
         assert!(in_view(&m, ([-50.0, 0.0, 0.0], 60.0)));
     }
     #[test]
-    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>()), (28, 64, 80, 32, 56, 36)) }
+    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>(), core::mem::size_of::<Point>()), (28, 64, 80, 32, 56, 36, 24)) }
 }

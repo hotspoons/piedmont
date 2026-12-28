@@ -246,6 +246,8 @@ impl Program {
 /// the camera. `open` makes the script engine and begins the game in it (`MAIN`), with the door open.
 pub fn hang(g: &mut Game, open: impl FnOnce(Rc<Link>, &mut dyn Door) -> Result<Box<dyn Script>, String>) -> Result<Rc<RefCell<Program>>, String> {
     let link = Link::new();
+    // (whose people are out is the program's business)
+    g.world.people.each = 0.0;
     show(&g.world, &link);
     let w = &mut g.world;
     let script = open(link.clone(), &mut Hands(w));

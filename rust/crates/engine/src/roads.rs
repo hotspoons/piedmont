@@ -1,6 +1,6 @@
 //! The traffic of `piedmont-core` on a map: thirty steps a second as in the game, on the ground, solid near the player.
 use crate::{physics::{Layer, Physics}, site::Site};
-use piedmont_core::{drivers::{Drivers, StepOpts}, hooks::Host, jsmath::Rng, net::Network, traffic::Traffic};
+use piedmont_core::{drivers::{Drivers, StepOpts, Walker}, hooks::Host, jsmath::Rng, net::Network, traffic::Traffic};
 use rapier3d::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 
@@ -68,7 +68,7 @@ impl Roads {
     }
     pub fn len(&self) -> usize { self.t.d.cars.len() }
     pub fn is_empty(&self) -> bool { self.len() == 0 }
-    pub fn step(&mut self, dt: f64, player: Option<Obstacle>, host: &mut dyn Host) {
+    pub fn step(&mut self, dt: f64, player: Option<Obstacle>, people: &[Walker], host: &mut dyn Host) {
         self.left += dt;
         while self.left >= DT - 1e-9 {
             self.left -= DT;
@@ -82,7 +82,7 @@ impl Roads {
                 if along <= 0.0 || (-dx * s + dy * c).abs() > 3.6 * 0.75 { return None }
                 Some(((along - p.length / 2.0 - 2.2).max(0.0), speed - (p.vx * c - p.vz * s)))
             };
-            self.t.step(DT, &StepOpts { in_range: None, obstacle: Some(&see), people: &[], blind: false }, host);
+            self.t.step(DT, &StepOpts { in_range: None, obstacle: Some(&see), people, blind: false }, host);
         }
     }
     /// where a car is between its last two steps
