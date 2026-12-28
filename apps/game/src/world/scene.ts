@@ -51,6 +51,7 @@ import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
 import { FLOOR_EDGE_M, MOUTH_CUT_PARS, mouthUniform, type TubeRoad } from './tunnels'
 import { createTunnels, type Tunnels } from './tunnelview'
+import { DryRoads } from './dryroads'
 import { bridgeView } from './bridges/bridgeview'
 import { bridgeSpans, doubts, isUp, onRoad, STEP_UP_M, surfaceUnder, UpField, type UpStation } from './levels'
 import { createBridges, liftAt, loadBridges, type BridgeItem, type Bridges, type Level } from './bridges/bridges'
@@ -82,7 +83,7 @@ import { buildStreetKit } from './streetkit'
 import { hash01 } from '../visuals/pavement'
 import { signalClock } from './signalclock'
 import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBarsSteps, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
-import { Channels, seaOver, type SeaRule } from './channels'
+import { Channels, earthFall, SEA_DRAW_LIFT, seaOver, type SeaRule } from './channels'
 import { buildParkingSteps, isPaved, parkingCover } from './parking'
 import { MOUTH_AT, clipBy, mouthRise, wingAt } from './mouth'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
@@ -746,6 +747,7 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
   const bridgeItems: { list: BridgeItem[] } = { list: [] }
   let bridges: Bridges | null = null
   let tunnels: Tunnels | null = null
+  const dryRoads = new DryRoads()
   // what grows here, from the bake: LANDFIRE vegetation classes, an FIA species mix per class and
   // Daymet's monthly rain. Null on a site baked before the flora layer, and everything downstream
   // falls back to what it did then.
@@ -2595,6 +2597,8 @@ if (uLodOn > 0.5) {
         else if (recs[i - 1]?.elev) q.end = -1
       })
       stationsByWho[who] = list
+      // the sea's own level, whatever it is raised to since: a flood somebody makes covers the roads
+      if (T.WATER_LEVEL_M === 0) dryRoads.add(who, list.filter((q) => (q.dug || !q.elev) && q.y < SEA_DRAW_LIFT + 0.1 + (manifest.frame.kind === 'enu' ? earthFall(q.x, q.z) : 0)))
       recsByWho[who] = recs
     }
     addStations(0, pavedHalfAt, pavedOffsetAt, manifest.spine.elev_s ?? null, 'spine', manifest.spine.under_s)
@@ -5682,7 +5686,7 @@ if (uLodOn > 0.5) {
     await buildRocksInto(manifest.cuts, manifest.rock)
   }
   group.add(rocks.group)
-  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu', (x, z) => heightAt(x, -z), !!outerIx)
+  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu', (x, z) => heightAt(x, -z), !!outerIx, dryRoads)
   // what the grass is planted from (flora/groundmap.ts): the ground as drawn, and everything that lies on it
   if (grassRef) grassRef.roots = {
     ground: [...group.children.filter((o) => o.name.startsWith('terrain')), road, parking.group],
@@ -5808,6 +5812,7 @@ if (uLodOn > 0.5) {
         nearReach.step(eye.x, eye.z, LOD_PER_FRAME)
         bridges?.follow(eye.x, eye.z)
         tunnels?.follow(eye.x, eye.z)
+        dryRoads.follow(eye.x, eye.z)
         roadReach.step(eye.x, eye.z, 60)
         const due = here !== lodPass.here || !(Math.hypot(eye.x - lodPass.x, eye.z - lodPass.z) < 40) || lodFrame - lodPass.frame >= 20
         if (due && !lodCursor.active) {
