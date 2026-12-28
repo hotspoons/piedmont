@@ -24,9 +24,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .bridgedoc import NO_RAIL, NOT_A_DECK, _at, _cum, _Ground, _normals, _num, _roads, chains, deck_of
+from .bridgedoc import NO_RAIL, NOT_A_DECK, _at, _cum, _Ground, _merge, _normals, _num, _roads, chains, deck_of
 from .levels import _along, _enu, _joints, _points, _spans_of, grade_of, met
-from .tiers import Crossing, Line, bed, solve
+from .tiers import COVER_M, Crossing, Line, _runs, bed, buried, solve
 
 VERSION = 1
 EDITS = "structures.json"
@@ -194,6 +194,23 @@ def fit(man: dict, site_dir: Path, frame, web: Path) -> dict:
         if abs(d[k]) > abs(most):
             most, where = float(d[k]), (r.id, [round(float(v), 1) for v in r.c[k, :2]])
         _write(man, r, was, np.round(new[i], 2))
+    # where each road passes over another, and where it lies under the earth: what the ground is graded by (grade.py)
+    spans: dict[int, list] = defaultdict(list)
+    for c in crossings:
+        if c.over is not None and c.over < len(roads):
+            (u, lo, v) = (c.s, c.b, c.t) if c.over == c.a else (c.t, c.a, c.s)
+            if lines[c.over].at(u, new[c.over]) - lines[lo].at(v, new[lo]) > 3:
+                reach = lines[lo].half / max(0.3, c.sin) + 3
+                spans[c.over].append((max(0.0, u - reach), min(float(lines[c.over].cum[-1]), u + reach)))
+    deep = buried(lines, crossings)
+    for i, r in enumerate(roads):
+        for k in ("over_s", "under_s"):
+            r.src.pop(k, None)
+        if spans[i]:
+            r.src["over_s"] = [[round(a, 1), round(b, 1)] for a, b in _merge(spans[i], 1)]
+        runs = [[round(float(r.cum[a]), 1), round(float(r.cum[b]), 1)] for a, b in _runs(deep[i] & (lines[i].earth - new[i] > COVER_M - 1.5)) if b > a]
+        if runs:
+            r.src["under_s"] = runs
     rows, meets = [], 0
     for c in crossings:
         a, b = lines[c.a], lines[c.b]
