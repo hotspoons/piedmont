@@ -349,7 +349,7 @@ body.dock-left .menubtn { left: calc(min(440px, 46vw) + var(--s5)); }
 #attribution .attrib-all { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; margin-top: 6px; cursor: pointer; }
 #attribution .attrib-all:hover { text-decoration: underline; }
 .attrib-full { display: grid; gap: var(--s2); font-size: var(--text-sm); }
-.attrib-full .attrib-row { padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+.attrib-full .attrib-row { padding-bottom: var(--s2); border-bottom: 1px solid var(--line-1); }
 .attrib-full .attrib-row:last-child { border-bottom: 0; }
 /* the pads have the corners */
 @media (pointer: coarse) { #attribution { right: 50%; bottom: 2px; transform: translateX(50%); white-space: nowrap; } #attribution .attrib-card { white-space: normal; } }
