@@ -9,6 +9,7 @@
 // Authored in the editor (the editor agent's), saved as structures.json beside the bake, applied
 // here BEFORE the spline is built so the strip, the paint, the car and the bridge all agree.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import { DATA_BASE } from './site'
 import { fitModel, loadAssetModel, type CatalogEntry } from './placements'
 
@@ -78,7 +79,7 @@ export async function buildBridges(
 ): Promise<THREE.Group> {
   const g = new THREE.Group()
   g.name = 'authored-bridges'
-  const concrete = new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 })
+  const concrete = upkeep(new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 }), 'stone')
   for (const o of overrides) {
     if (o.kind !== 'bridge_over') continue
     const mid = (o.s_start + o.s_end) / 2

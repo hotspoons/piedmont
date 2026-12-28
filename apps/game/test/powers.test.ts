@@ -127,6 +127,14 @@ describe('shooting', () => {
     expect(events.some((e) => e.kind === 'reload')).toBe(true)
     expect(events.some((e) => e.kind === 'refused' && e.why === 'empty')).toBe(true)
   })
+  it('knows how far a round has flown, so its streak never starts behind the gun', () => {
+    const { p, me, go } = world()
+    p.give(me, 'pistol', weaponPresetDoc('pistol')!, 1)
+    expect(p.fire(me, { x: 60, y: 0, z: 1.4 }, 0, { x: 0, y: 0, z: 1.4 })).toBe('ok')
+    expect(p.shots[0].gone).toBe(0)
+    go(1 / 60)
+    expect(p.shots[0].gone).toBeCloseTo(Math.hypot(p.shots[0].x, p.shots[0].y, p.shots[0].z - 1.4), 3)
+  })
   it('a fast round does not pass through anybody, and a beam arrives at once', () => {
     const { c, p, me, go } = world()
     const e = dummy(c, 30)
@@ -287,6 +295,12 @@ describe('a program with all of it', () => {
 })
 
 describe('api.places', () => {
+  it('water is near a bank, and a bridge is not one', () => {
+    const lake = (bank: number) => ({ ...TOWN, bounds: () => [-400, -400, 400, 400] as [number, number, number, number], water: (x: number) => (x > bank ? { z: 0, depth: 3, under: Math.abs(x) < 8 } : null) })
+    const find = (bank: number) => new Places(lake(bank), () => null, 5).api.find('water', { near: { x: 0, y: 0 }, max: 300 })
+    expect(find(-9999)).toBeNull()
+    expect(find(-100)!.x).toBeLessThan(-20)
+  })
   it('takes no yard with walls all round for open ground', () => {
     // one road along y = 0, and a yard 30 m across at (0, 60) with a building round it
     const yard = (x: number, y: number) => Math.max(Math.abs(x), Math.abs(y - 60))
@@ -314,11 +328,14 @@ describe('api.places', () => {
     const a = all()
     expect(all()).toEqual(a)
     for (const p of a) {
-      if (p!.kind === 'rough') continue
+      if (p?.kind === 'rough' || p?.kind === 'water') continue
       expect(p, 'found').not.toBeNull()
       expect(Math.hypot(p!.x, p!.y)).toBeGreaterThanOrEqual(45)
       expect(Math.hypot(p!.x, p!.y)).toBeLessThanOrEqual(305)
     }
+    // the harbour is at the edge of the town
+    const w = api.places.find('water', { min: 50, max: 2000 })
+    expect(w!.x).toBeGreaterThan(550)
     const [road, side, open, , roof, air] = a
     expect(TOWN.edge(road!.x, road!.y)).toBeLessThan(0)
     expect(TOWN.edge(side!.x, side!.y)).toBeGreaterThan(1)
@@ -349,5 +366,27 @@ describe('api.places', () => {
     expect(s).toHaveLength(6)
     for (const a of s) for (const b of s) if (a !== b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(100)
     expect(api.places.find('roof', { near: { x: 0, y: 0 }, max: 40 })).not.toBeNull()
+  })
+})
+
+describe('a gun lent to a driver', () => {
+  const pistol = weaponPresetDoc('pistol')!
+  it('does not run out, leaves from the hand, and goes back', () => {
+    const { p, me, go, events } = world()
+    expect(p.lend(me, 'pistol', pistol)).toBe(true)
+    let first: { x: number; y: number } | null = null
+    go(20, () => { if (p.fire(me, { x: 50, y: 0, z: 1 }, 0, { x: 0.5, y: 1.2, z: 1.1 }) === 'ok') first ??= { ...p.shots.at(-1)! } })
+    expect(events.filter((e) => e.kind === 'fired').length).toBeGreaterThan(30)
+    expect(first).toMatchObject({ y: 1.2 })
+    p.putBack(me)
+    expect(p.gun(me)).toBeNull()
+    expect(p.of(me).arms).toHaveLength(0)
+  })
+  it('is theirs to keep once a game gives them the same one, with the rounds it gave', () => {
+    const { p, me } = world()
+    p.lend(me, 'pistol', pistol)
+    p.give(me, 'pistol', pistol, 12)
+    p.putBack(me)
+    expect(p.gun(me)).toMatchObject({ id: 'pistol', spare: 12 })
   })
 })

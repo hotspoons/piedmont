@@ -17,6 +17,7 @@
 // Nothing here is WebGPU: GLSL hooked into MeshStandardMaterial through the chunk includes.
 
 import { glassF0, glassUniforms, markGloss } from './gloss'
+import { UPKEEP_PARS, upkeepUniforms } from './upkeep'
 
 /** shared: 0 by day, 1 at night (main.ts applySky), the lit share and the gain the knobs set */
 export const windowUniforms = {
@@ -166,6 +167,12 @@ varying vec3 vPaneN;
 varying vec3 vPaneT;
 varying vec3 vPaneB;
 ${ROOM_GLSL}
+${UPKEEP_PARS}
+#ifdef UPKEEP
+#define WIN_KEPT vUpkeep
+#else
+#define WIN_KEPT 0.5
+#endif
 
 // JOINERY: the kinds of flat panel the dressing hangs on a wall, drawn in the shader so that a
 // window with its frame, sashes, glazing bars and sill is ONE quad. vPane.w says which:
@@ -274,6 +281,24 @@ if (winKind > 1) {
   winIsPane = joGlass;
   winDark = vec3(0.012, 0.018, 0.026);
 }
+float winGrime = 0.0;
+{
+  // the joinery, the trim, the porch and the gutters: the wall's own paint, the same age (visuals/facadeproc.ts)
+  float worn = upAmt(uUpC.x, WIN_KEPT), damp = upAmt(uUpB.w, WIN_KEPT);
+  if (worn + damp > 0.0 && winKind < 6) {
+    vec2 jm = winKind > 1 ? vPane.xy * vPaneSize : vec2(vFogWorld.x + vFogWorld.z, vFogWorld.y);
+    float jpx = length(fwidth(jm)), close_ = 1.0 - smoothstep(0.01, 0.06, jpx);
+    // a door's paint goes in chips, a porch's in sheets
+    float a = upNoise(jm * (winKind > 1 ? vec2(9.0, 13.0) : vec2(2.6, 3.4)) + vPane.z), b = mix(0.5, upNoise(jm * vec2(21.0, 38.0) + vPane.z), close_);
+    // one size of cloud on a box a yard wide is one round blot: run it down the face as well
+    if (winKind < 2) a = a * 0.4 + 0.6 * upNoise(jm * vec2(8.3, 1.3) + vPane.z + 5.0);
+    float lum = dot(winWood, vec3(0.3, 0.6, 0.1));
+    winWood = mix(winWood, vec3(lum) * 0.98, 0.35 * worn) * mix(vec3(1.0), vec3(0.8, 0.775, 0.7), damp) * (1.0 - 0.38 * damp * smoothstep(0.35, 0.75, a));
+    float gone_ = smoothstep(0.88 - 0.28 * worn, 0.96 - 0.26 * worn, a * 0.42 + b * 0.58);
+    winWood = mix(winWood, vec3(0.27, 0.245, 0.205) * (0.7 + 0.6 * b), gone_ * worn * 0.8);
+    if (winKind == 0) diffuseColor.rgb = winWood;
+  }
+}
 if (winIsPane > 0.0) {
   vec3 ray = normalize(-vViewPosition);
   float dist = length(vViewPosition);
@@ -285,11 +310,17 @@ if (winIsPane > 0.0) {
   vec3 room = mix(winRoom.rgb, flatPane, max(far, 1.0 - uWindowRooms));
   // the room is seen through the glass: dim by day (the outside is brighter), the glass keeps a sheen
   diffuseColor.rgb = mix(room * 0.55, room * 0.18, uWindowNight * (1.0 - winRoom.a));
+  float grub = upAmt(uUpD.x, WIN_KEPT);
+  if (grub > 0.0) {
+    vec2 gm = vPane.xy * vPaneSize, ge = min(gm, vPaneSize - gm);
+    winGrime = grub * clamp(0.18 + 0.5 * (1.0 - min(1.0, min(ge.x, ge.y) * 3.4)) + 0.5 * (upNoise(vec2(gm.x * 7.0, gm.y) + vPane.z) - 0.3), 0.0, 1.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.15, 0.143, 0.125) * (1.0 - 0.8 * uWindowNight), winGrime * 0.7);
+  }
 }
 if (winKind > 1) diffuseColor.rgb = mix(winWood, diffuseColor.rgb, winIsPane);
 `
 const FRAG_ROUGH = /* glsl */ `
-roughnessFactor = mix(roughnessFactor, 0.12, winIsPane);
+roughnessFactor = mix(roughnessFactor, 0.12 + 0.3 * winGrime, winIsPane);
 `
 // after <emissivemap_fragment>: the lit rooms glow at night
 const FRAG_EMIT = /* glsl */ `
@@ -308,6 +339,7 @@ export function injectWindowRooms(shader: { vertexShader: string; fragmentShader
   shader.uniforms.uWindowGain = windowUniforms.uWindowGain
   shader.uniforms.uWindowRooms = windowUniforms.uWindowRooms
   shader.uniforms.uGlassF0 = glassUniforms.uGlassF0
+  Object.assign(shader.uniforms, upkeepUniforms)
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`)

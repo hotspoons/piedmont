@@ -28,7 +28,8 @@ function keys(file, name) {
 test('weather, season, transport, hideable, hud parts and point kinds match the app', () => {
   assert.deepEqual(V.WEATHERS, list('weather/system.ts', 'WEATHERS'))
   assert.deepEqual(V.SEASONS, list('visuals/season.ts', 'SEASONS'))
-  assert.deepEqual(V.TRANSPORT, list('game/session/program.ts', 'TRANSPORT'))
+  assert.deepEqual(V.UPKEEP_EFFECTS, list('world/upkeep.ts', 'EFFECTS'))
+  assert.deepEqual(V.UPKEEPS, [...read('world/upkeep.ts').matchAll(/^  \{ id: '([a-z-]+)', label/gm)].map((m) => m[1]))
   assert.deepEqual(V.POINT_KINDS, list('game/world/points.ts', 'POINT_KINDS'))
   assert.deepEqual(V.POINT_MODES, list('game/world/points.ts', 'POINT_MODES'))
   assert.deepEqual(V.NPC_KINDS, list('game/npc/npcspecs.ts', 'NPC_KINDS'))
@@ -42,6 +43,15 @@ test('weather, season, transport, hideable, hud parts and point kinds match the 
   assert.deepEqual(V.HUD_PARTS, keys('game/session/gamepolicy.ts', 'HUD_PARTS'))
   assert.deepEqual(V.SETTING_TABS, keys('game/session/gamepolicy.ts', 'SETTING_TABS'))
   assert.deepEqual(V.SETTING_CONTROLS, keys('game/session/gamepolicy.ts', 'SETTING_CONTROLS'))
+})
+
+test('the ways of getting about come from the game’s own definitions', () => {
+  assert.equal(V.TRANSPORT[0], 'fly')
+  assert.equal(V.TRANSPORT[1], 'drive')
+  for (const id of ['atv', 'jetski', 'walk', 'horse', 'helicopter', 'ufo']) assert.ok(V.TRANSPORT.includes(id), id)
+  for (const id of ['drive', 'horse', 'kayak', 'taxi', 'city-bus']) assert.ok(V.VEHICLES.includes(id), id)
+  // nobody gets into a pair of legs, and what is only there to be extended is not a vehicle
+  for (const id of ['walk', 'fox', 'everyday-car']) assert.ok(!V.VEHICLES.includes(id), id)
 })
 
 test('the engine-sound list is read from the catalog beside the wasm', async () => {

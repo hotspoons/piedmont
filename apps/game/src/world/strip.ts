@@ -315,6 +315,27 @@ export async function buildStrip(
               float lumP = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 1.6, 0.82, 1.12);
               vec3 flag = vec3(0.315, 0.305, 0.284) * tone * lumP; // aged concrete, the walks' own (visuals/flags.ts)
               flag = mix(flag, flag * 0.72, joint * 0.6);
+              // and how it is kept (world/upkeep.ts), as the walks' own flags are
+              float spill = upAmt(uUpB.z, swPlace), grit = upAmt(uUpB.x, swPlace), sprout = upAmt(uUpA.w, swPlace);
+              if (spill + grit + sprout > 0.0) {
+                vec2 w = vWorldXZ.xz;
+                float px = max(fw.x, fw.y) * 1.524, near = 1.0 - smoothstep(0.03, 0.15, px);
+                float cloud = upNoise(w * 0.45) * 0.5 + upNoise(w * 1.9 + 7.0) * 0.32 + mix(0.5, upNoise(w * 8.0), near) * 0.18;
+                flag = mix(flag, flag * vec3(0.42, 0.41, 0.355), smoothstep(0.62 - 0.22 * spill, 0.9 - 0.2 * spill, cloud) * (0.3 + 0.6 * spill));
+                flag *= mix(vec3(1.0), vec3(0.76, 0.74, 0.68), spill) * (1.0 + 0.25 * spill * (upHash(cellId + 3.0) - 0.5));
+                if (px < 0.05) {
+                  // gum, trodden black
+                  vec2 g = w * 3.3, id = floor(g);
+                  float r = length((fract(g) - 0.5 - 0.6 * (vec2(upHash(id + 7.0), upHash(id + 9.0)) - 0.5)) / 3.3);
+                  flag = mix(flag, vec3(0.05, 0.048, 0.046), 0.8 * step(upHash(id + 31.0), (0.1 + 0.35 * spill) * min(1.0, spill * 3.0)) * (1.0 - smoothstep(0.009, 0.013 + 0.5 * px, r)) * (1.0 - smoothstep(0.008, 0.035, px)));
+                }
+                // sand and leaf crumbs lie where feet do not carry them off, along the joints first
+                float jm = min(min(inFlag.x, 1.0 - inFlag.x), min(inFlag.y, 1.0 - inFlag.y)) * 1.524, by = 1.0 - smoothstep(0.02, 0.22, jm);
+                float lie = smoothstep(0.86 - 0.3 * grit, 1.05 - 0.28 * grit, upNoise(w * 0.8 + 20.0) * 0.6 + upNoise(w * 5.0) * 0.3 + 0.2 * by);
+                flag = mix(flag, vec3(0.135, 0.108, 0.076) * (0.7 + 0.6 * upNoise(w * 17.0)), lie * grit * 0.7);
+                float root_ = (1.0 - smoothstep(0.012, 0.02 + 0.04 * sprout * upNoise(w * 14.0) + px, jm)) * smoothstep(0.72 - 0.3 * sprout, 0.84 - 0.26 * sprout, upNoise(w * 0.6 + 50.0) * 0.6 + upNoise(w * 3.1) * 0.4);
+                flag = mix(flag, mix(vec3(0.034, 0.06, 0.015), vec3(0.1, 0.12, 0.04), upNoise(w * 30.0)), root_ * min(1.0, sprout * 2.0) * 0.85);
+              }
               ground = vec4(flag, 1.0);
             }
           }

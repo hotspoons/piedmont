@@ -41,6 +41,10 @@ let planeY = 0
 /** the sea plane's Y, or null when the site has no visible sea (inland, or the flood is under the hill) */
 let seaLevel: number | null = null
 let hide: THREE.Object3D | null = null
+/** how high the flat water at world (x, z) stands; null where there is none */
+let levelAt: ((x: number, z: number) => number | null) | null = null
+/** the plane's height, for the water to know whether the mirror is its own */
+export const waterReflectLevel = { value: 0 }
 let target: THREE.WebGLRenderTarget | null = null
 /**
  * Inland bodies the mirror may follow: one flat polygon each, at its own waterline. `x`/`z` is the
@@ -74,10 +78,12 @@ const q = new THREE.Vector4()
  * has no water for the sea mirror to show — then the pass may still run for an inland body (see
  * registerWaterReflectBodies), but with no inland body near it is skipped entirely rather than
  * rendering the whole scene twice for a plane hidden under terrain. `group` is the water itself,
- * hidden while the mirror is drawn so the sea does not reflect the sea.
+ * hidden while the mirror is drawn so the sea does not reflect the sea. `at` says how high the flat water
+ * somewhere stands, so that the mirror is the one of the water in front of the eye.
  */
-export function configureWaterReflection(level: number | null, group: THREE.Object3D | null) {
+export function configureWaterReflection(level: number | null, group: THREE.Object3D | null, at: ((x: number, z: number) => number | null) | null = null) {
   seaLevel = level
+  levelAt = at
   if (level !== null) planeY = level
   hide = group
 }
@@ -93,8 +99,25 @@ export function registerWaterReflectBodies(bodies: WaterReflectBody[]) {
   localBodies = bodies
 }
 
-/** The water plane the mirror should use this frame: nearest inland body in reach, else the sea. */
+/** how far ahead of the eye water is looked for, m */
+const AHEAD = [0, 3, 7, 14, 28, 56]
+/** The first water from here in the way one looks, if it is under the eye. */
+export function waterAhead(at: (x: number, z: number) => number | null, eye: { x: number; y: number; z: number }, fx: number, fz: number): number | null {
+  const l = Math.hypot(fx, fz) || 1
+  for (const d of AHEAD) { const y = at(eye.x + (fx / l) * d, eye.z + (fz / l) * d); if (y !== null && y < eye.y) return y }
+  return null
+}
+
+/**
+ * The water plane the mirror should use this frame: the water under the eye or the first in front of it, else the nearest
+ * inland body in reach, else the sea. By nearness alone a pool on the bank took the mirror from the creek round it: a boat
+ * there was mirrored 36 cm too high with its hull cut off, and only a shred of it showed (Annapolis, 2026-12-27).
+ */
 function pickPlane(camera: THREE.Camera): number | null {
+  if (levelAt) {
+    const e = camera.matrixWorld.elements, y = waterAhead(levelAt, camera.position, -e[8], -e[10])
+    if (y !== null) return y
+  }
   const reach = T.WATER_REFLECT_REACH
   if (reach > 0 && localBodies.length) {
     // The camera's own frustum: a body behind the eye, or out to the side, is off screen, and aiming
@@ -159,12 +182,12 @@ export function renderWaterReflection(renderer: THREE.WebGLRenderer, scene: THRE
   waterReflectRipple.value = T.WATER_REFLECT_RIPPLE
   // aim the one mirror at the water the eye is at: the nearest inland body within reach, else the
   // sea. null means nothing to mirror (no visible sea, no pond near), so the pass is skipped.
-  const level = pickPlane(camera)
-  const on = T.WATER_REFLECT > 0.001 && level !== null
+  const level = T.WATER_REFLECT > 0.001 && T.WATER_FANCY >= 0.5 ? pickPlane(camera) : null
+  const on = level !== null
   // zero it when off, or a disabled plane keeps sampling its last texture
   waterReflectStrength.value = on ? T.WATER_REFLECT : 0
   if (!on) return
-  planeY = level
+  planeY = waterReflectLevel.value = level
 
   const w = Math.max(2, Math.round(sceneSize.width * T.WATER_REFLECT_SCALE))
   const h = Math.max(2, Math.round(sceneSize.height * T.WATER_REFLECT_SCALE))
@@ -291,7 +314,12 @@ const REFLECT_BODY = /* glsl */ `
     // ripple alone and is zero on calm water.
     vec3 flatN = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
     ruv += (normalize(normal) - flatN).xy * uReflectRipple;
-    if (ruv.x > 0.0 && ruv.x < 1.0 && ruv.y > 0.0 && ruv.y < 1.0) {
+    // a ripple at the edge of the screen asks for what is just past it: folded back, for a cut there is a line on the water
+    ruv = 1.0 - abs(1.0 - abs(ruv));
+    // and only the water the plane was drawn for: another pond's picture through it is of somewhere else. The earth
+    // takes the far water a little lower
+    float own = 1.0 - smoothstep(1.0, 2.0, abs(vWaterPos.y - uReflectLevel) / (0.1 + 0.003 * length(vViewPosition)));
+    if (own > 0.0 && vReflectUv.w > 0.0 && ruv.x > 0.0 && ruv.y > 0.0) {
       vec3 refl = texture2D(uReflectMap, ruv).rgb;
       float ndv = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
       float fres = pow(1.0 - ndv, 3.0);
@@ -301,7 +329,7 @@ const REFLECT_BODY = /* glsl */ `
       // the body (pickPlane), so a pond's few metres of baked depth should mirror like the sea:
       // anything past the waterline counts, and the Fresnel term is what keeps the look-down clear.
       float deep = smoothstep(0.3, 1.0, max(vWater.x, 0.0));
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, refl, clamp(fres * uReflect * deep, 0.0, 1.0));
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, refl, clamp(fres * uReflect * deep * own, 0.0, 1.0));
     }
   }
 }
@@ -312,6 +340,7 @@ export function injectWaterReflect(shader: { vertexShader: string; fragmentShade
   shader.uniforms.uReflectMap = waterReflectMap
   shader.uniforms.uReflectMatrix = waterReflectMatrix
   shader.uniforms.uReflect = waterReflectStrength
+  shader.uniforms.uReflectLevel = waterReflectLevel
   shader.uniforms.uReflectRipple = waterReflectRipple
   shader.uniforms.uSkyRough = waterSkyRough
   shader.uniforms.uProbeAtlas = waterProbeAtlas
@@ -321,6 +350,6 @@ export function injectWaterReflect(shader: { vertexShader: string; fragmentShade
     .replace('#include <common>', '#include <common>\nuniform mat4 uReflectMatrix;\nattribute float aProbe;\nvarying vec4 vReflectUv;\nvarying float vProbe;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvReflectUv = uReflectMatrix * vec4((modelMatrix * vec4(position, 1.0)).xyz, 1.0);\nvProbe = aProbe;')
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform sampler2D uReflectMap;\nuniform float uReflect;\nuniform float uReflectRipple;\nuniform float uSkyReflect;\nuniform float uSkyRough;\nuniform sampler2D uProbeAtlas;\nuniform float uProbeCount;\nuniform float uProbeWeight;\nvarying vec4 vReflectUv;\nvarying float vProbe;')
+    .replace('#include <common>', '#include <common>\nuniform sampler2D uReflectMap;\nuniform float uReflect;\nuniform float uReflectLevel;\nuniform float uReflectRipple;\nuniform float uSkyReflect;\nuniform float uSkyRough;\nuniform sampler2D uProbeAtlas;\nuniform float uProbeCount;\nuniform float uProbeWeight;\nvarying vec4 vReflectUv;\nvarying float vProbe;')
     .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${SKY_BODY}\n${REFLECT_BODY}`)
 }

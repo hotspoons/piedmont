@@ -19,8 +19,9 @@ import { icon } from './icons'
 import { empty, group, bodyOf, layerToggle, readout, select, slider, toggle } from './controls'
 import type { IndexEntry, Manifest } from '../world/site'
 import type { UiMode } from '../game/session/gamepolicy'
-import { ACTIONS, ACTION_LABELS, type GameSettings } from '../game/session/gamesettings'
+import { ACTION_LABELS, type GameSettings } from '../game/session/gamesettings'
 import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
+import { BINDING_GROUPS } from './bindinggroups'
 import { SEASONS, type Season } from '../visuals/season'
 import { STYLES, type Style } from '../visuals/style'
 
@@ -185,6 +186,9 @@ export interface ViewerUIOpts {
   onTrees: (t: TreeStyle) => void
   onRelief: (k: number) => void
   onWeather: (w: Weather) => void
+  onUpkeep?: (v: string) => void
+  /** the ways this world can be kept, and the one the player chose */
+  upkeep?: () => { value: string; options: { value: string; label: string }[] }
   onLayers: (layers: Record<string, boolean>) => void
   onDrive: () => void
   onPhoto: () => void
@@ -518,6 +522,13 @@ export class ViewerUI {
         options: WEATHERS.map((w) => ({ value: w, label: weatherLabel(w) })),
         onChange: (v) => this.o.onWeather(v),
       })),
+      ...(this.o.upkeep ? only('display.upkeep', () => select<string>({
+        label: 'Upkeep',
+        value: this.o.upkeep!().value,
+        note: 'how well the place is kept: lawns, weeds, walls, roofs, signs and cars',
+        options: this.o.upkeep!().options,
+        onChange: (v) => this.o.onUpkeep?.(v),
+      })) : []),
       ...(this.o.settings ? only('display.weather', () => toggle({
         label: 'Puddles all the time',
         value: !!this.o.settings!.data.puddles,
@@ -764,8 +775,8 @@ export class ViewerUI {
     if (st) {
       const pad = [
         ...(this.allow('controls.gamepad') ? [toggle({ label: 'Gamepad', value: st.data.gamepad, note: 'the first connected pad: triggers are the pedals, the left stick steers, Start pauses', onChange: (v) => { st.update((d) => (d.gamepad = v)); this.o.onBindings?.() } })] : []),
-        ...(this.allow('controls.map') ? [toggle({ label: 'Expand the map', value: st.data.mapExpand, note: 'left stick click and N fill the screen. Off until this is on — Esc, N, or the stick closes it', onChange: (v) => { st.update((d) => (d.mapExpand = v)); this.o.onBindings?.() } })] : []),
-        ...(this.allow('controls.map') ? [toggle({ label: 'Map follows heading', value: st.data.mapHeading, note: 'ahead is up. Off keeps north at the top', onChange: (v) => { st.update((d) => (d.mapHeading = v)); this.o.onBindings?.() } })] : []),
+        ...(this.allow('controls.map') ? [toggle({ label: 'Map leans back', value: !st.data.mapFlat, note: 'you see further ahead. Off looks straight down', onChange: (v) => { st.update((d) => (d.mapFlat = !v)); this.o.onBindings?.() } })] : []),
+        ...(this.allow('controls.map') ? [toggle({ label: 'Map turns with you', value: !st.data.mapNorth, note: 'ahead is up. Off keeps north at the top', onChange: (v) => { st.update((d) => (d.mapNorth = !v)); this.o.onBindings?.() } })] : []),
         ...(this.allow('controls.haptics') ? [slider({ label: 'Rumble', value: st.data.haptics, min: 0, max: 1, step: 0.1, percent: true, note: 'Bumps, grass and impacts, on a pad that can', onInput: (v) => { st.update((d) => (d.haptics = v)); this.o.onBindings?.() } })] : []),
       ]
       if (pad.length) {
@@ -782,7 +793,9 @@ export class ViewerUI {
         })
         const body = bodyOf(g)
         body.classList.add('keys')
-        for (const a of ACTIONS) {
+        for (const part of BINDING_GROUPS) {
+          body.append(el('div', 'key-group', part.title))
+          for (const a of part.actions) {
           const row = el('div', 'key-row')
           const ks = el('span', 'key-keys')
           const keys = (st.data.keys[a] ?? []).map(keyLabel)
@@ -792,6 +805,8 @@ export class ViewerUI {
           if (!keys.length && !pads.length) ks.append(el('span', 'key-none', '—'))
           row.append(ks, el('span', 'key-what', ACTION_LABELS[a]))
           body.append(row)
+          }
+          if (part.note) body.append(el('div', 'key-note', part.note))
         }
         host.append(g)
       }

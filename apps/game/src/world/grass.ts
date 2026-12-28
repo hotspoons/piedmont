@@ -16,6 +16,7 @@ import { BLADE_VERT, BLADE_VERT_PARS, bladeDraws, litterDraws, LITTER_REACH, lit
 import { GroundMaps, type GroundRoots } from '../flora/groundmap'
 import { TUFT_VERT, TUFT_VERT_PARS, tuftDraws, tuftRing } from '../flora/tufts'
 import { SWARD_GLSL, swardGain, swardUniforms } from '../flora/turf'
+import { PLACE_PARS, placeUniforms } from '../visuals/upkeep'
 import { floorUniforms } from '../flora/undergrowth'
 import { SWARD } from '../flora/understorey'
 import { SPLAT_MASK_PARS, splatMaskUniforms } from '../visuals/splatmask'
@@ -162,6 +163,7 @@ export class Grass {
       ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
       ...roadClipUniforms,
       ...swardUniforms,
+      ...placeUniforms,
       uTime: { value: 0 },
       uWind: { value: 1 },
       uSun: { value: sun },
@@ -209,6 +211,7 @@ export class Grass {
         #include <logdepthbuf_pars_fragment>
         ${ACCUM_PARS}
   ${SWARD_GLSL}
+        ${PLACE_PARS}
         ${LAMP_PARS}
         ${SPLAT_MASK_PARS}
         ${ROAD_CLIP_PARS}
@@ -225,6 +228,7 @@ export class Grass {
           // from some way off one pixel is many blades: what each does by itself (its shade of green, the way it
           // is turned) goes over into what they do together, or the lawn is strewn with sparks
           float off = distance(cameraPosition, vWorld), many = smoothstep(6.0, 26.0, off), own = mix(vRand, 0.45, many * 0.8), t = mix(vT, 0.5, many * 0.75);
+          swPlace = upPlace(vWorld.xz);
           vec3 c = swardColour(vWorld.xz, t, own, mix(fract(vRand * 7.13), 0.5, many * 0.8)) * (0.8 + 0.4 * own);
           // a blade catches the settled layer at its TIP, not at its root, so the normal it is weighed by is
           // faked upright near the top. It goes on before the light does: laid over the lit colour it was
@@ -314,6 +318,7 @@ export class Grass {
         #include <logdepthbuf_pars_fragment>
         ${ACCUM_PARS}
   ${SWARD_GLSL}
+        ${PLACE_PARS}
         ${LAMP_PARS}
         ${SPLAT_MASK_PARS}
         ${ROAD_CLIP_PARS}
@@ -334,6 +339,7 @@ export class Grass {
             vec2 q = vec2(pick >= 4.0 ? 1.0 - vUv.x : vUv.x, vUv.y);
             vec4 s = texture2D(uMap, (q * 0.98 + 0.01 + vec2(mod(pick, 2.0), mod(floor(pick * 0.5), 2.0))) * 0.5);
             if (s.a < 0.5) discard;
+            swPlace = upPlace(vCardWorld.xz);
             c = swardColour(vCardWorld.xz, vUv.y, s.g, vRand);
             shade = 0.5 + 0.85 * s.r;
           }

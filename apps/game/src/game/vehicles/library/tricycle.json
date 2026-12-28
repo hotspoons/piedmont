@@ -1,0 +1,31 @@
+{
+  "vehicle": 1,
+  "id": "tricycle",
+  "name": "Tricycle",
+  "note": "two wheels behind, a basket between them, and no hurry",
+  "order": 50,
+  "icon": "m-tricycle",
+  "mass": 100,
+  "size": { "length": 1.8, "width": 0.72, "height": 1 },
+  "body": { "radius": 0.4, "height": 1.75, "step": 0.2 },
+  "enter": "Get on",
+  "camera": { "back": 4, "up": 1.1, "look": 1.2, "eye": [0.05, 1.6] },
+  "movement": {
+    "model": "wheels",
+    "top": 7.5,
+    "cruise": 5,
+    "accel": 1.8,
+    "brake": 4.5,
+    "roll": 0.14,
+    "reverse": 1,
+    "base": 1.16,
+    "steer": 0.7,
+    "grip": 4.5,
+    "soft": 0.6,
+    "lean": 0,
+    "hop": 0,
+    "wheel": 0.3
+  },
+  "model": { "figure": "tricycle" },
+  "lamps": { "head": [0.45, 0.72, 0.02], "tail": [-0.82, 0.6, 0.02], "power": 0.4 }
+}

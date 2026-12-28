@@ -1,0 +1,31 @@
+{
+  "vehicle": 1,
+  "id": "bicycle",
+  "name": "Bicycle",
+  "note": "leans, coasts down the hills and has to be pedalled up them",
+  "order": 40,
+  "icon": "m-bicycle",
+  "mass": 90,
+  "size": { "length": 1.7, "width": 0.5, "height": 1 },
+  "body": { "radius": 0.34, "height": 1.75, "step": 0.25 },
+  "enter": "Get on",
+  "camera": { "back": 4, "up": 1.1, "look": 1.2, "eye": [0.15, 1.62] },
+  "movement": {
+    "model": "wheels",
+    "top": 12,
+    "cruise": 7.5,
+    "accel": 2.6,
+    "brake": 5.5,
+    "roll": 0.09,
+    "reverse": 1,
+    "base": 1.03,
+    "steer": 0.7,
+    "grip": 8,
+    "soft": 0.6,
+    "lean": 1,
+    "hop": 2.3,
+    "wheel": 0.34
+  },
+  "model": { "figure": "bicycle" },
+  "lamps": { "head": [0.45, 0.8, 0.02], "tail": [-0.36, 0.8, 0.02], "power": 0.4 }
+}

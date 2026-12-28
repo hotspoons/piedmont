@@ -1,0 +1,57 @@
+{
+  "vehicle": 1,
+  "id": "hero-car",
+  "name": "Hero car",
+  "note": "a starting point for others",
+  "abstract": true,
+  "order": 900,
+  "tab": false,
+  "icon": "m-car",
+  "mass": 1420,
+  "size": { "length": 4.4, "width": 1.9, "height": 1.35 },
+  "// movement": "A player's own drive, pasted back from the tuning panel, then given twice the power and stiffer springs. Measured on the flat: 0-60 in 2.2 s, 0-100 in 3.8, 223 mph, where the air stops it; topSpeed is where the drive fades out.",
+  "movement": {
+    "model": "car",
+    "wheelbase": 2.65,
+    "track": 1.55,
+    "cgHeight": 0.52,
+    "wheelRadius": 0.32,
+    "drive": "rwd",
+    "steer_deg": 34,
+    "engine": {
+      "power_kw": 410,
+      "redline_rpm": 7200,
+      "idle_rpm": 850,
+      "gears": [3.42, 2.05, 1.42, 1, 0.82, 0.68],
+      "final_drive": 3.5,
+      "brake_torque_nm": 2400,
+      "brake_bias": 0.62
+    },
+    "handling": {
+      "base": "street",
+      "overrides": {
+        "powerPerKg": 15,
+        "topSpeed": 120,
+        "brakePerKg": 37,
+        "reverse": 0.6,
+        "gripFront": 2.76,
+        "gripRear": 2.68,
+        "sideStiffness": 3.1,
+        "offroadGrip": 1.15,
+        "suspensionRest": 0.13,
+        "suspensionTravel": 0.05,
+        "suspensionStiffness": 176,
+        "compression": 5.8,
+        "relaxation": 3.4,
+        "rollingPerKg": 0,
+        "dragPerKg": 0.0004,
+        "downforcePerKg": 0.0009,
+        "fanPerKg": 8.5,
+        "antiRollPerKg": 10.5,
+        "rollResist": 0.68,
+        "driveShare": 0.4
+      }
+    }
+  },
+  "sounds": { "engine": "engines/atg-video-2/03_2jz.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 }
+}

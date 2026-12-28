@@ -22,7 +22,11 @@
 // x east, y up, z south, which is why every sync line has a `-y` in it. One conversion per line,
 // written out, because a second helper for "site to three" is a sign error waiting to happen.
 
+import { VEHICLES } from '../vehicles/library'
+import { carBody } from '../vehicles/cars'
+import type { Vehicle as DefinedVehicle } from '../vehicles/registry'
 import * as THREE from 'three'
+import { steadyBulb, steadyLamp } from '../../visuals/steadylamp'
 import { addComponent } from 'bitecs'
 import { ActorWorld, setPhysical, spawnVehicle } from '../actors/actorworld'
 import { hasComponent, removeComponent } from 'bitecs'
@@ -35,7 +39,7 @@ import type { TrafficBody } from '../world/physics'
 import { Doomed, OnRoad, Transform, Vehicle } from '../actors/actors'
 import { Driver as DriverC, makeDriver, rng, SpeedLimit } from './traffic'
 import { type Car, Drivers, type Walker } from './drivers'
-import { lanesEach, type NetJunction, Network } from './network'
+import { lanesEach, limitFor, type NetJunction, Network } from './network'
 import { driveStreetCar, isStreetCar, streetCar } from './streetcar'
 import { lanesPerDirection, planTraffic, type RoadChain, type TrafficSlot } from './trafficplan'
 import { TRAFFIC_LEVELS, Zones, type Zone, type ZoneDoc } from '../world/zones'
@@ -181,10 +185,10 @@ interface Road extends RoadChain {
  * Posted limits by road class, m/s. OSM `maxspeed` is not baked into the chains, so this is the
  * best that can be said — and it is what a driver does on an unsigned road anyway.
  */
-const HEAD_BULB = new THREE.BoxGeometry(0.07, 0.1, 0.22)
-const TAIL_BULB = new THREE.BoxGeometry(0.05, 0.08, 0.16)
-const HEAD_BULB_MAT = new THREE.MeshBasicMaterial({ color: 0xfff1c9 })
-const TAIL_BULB_MAT = new THREE.MeshBasicMaterial({ color: 0xff1c14 })
+const HEAD_BULB = steadyLamp(new THREE.BoxGeometry(0.07, 0.1, 0.22))
+const TAIL_BULB = steadyLamp(new THREE.BoxGeometry(0.05, 0.08, 0.16))
+const HEAD_BULB_MAT = steadyBulb(new THREE.MeshBasicMaterial({ color: 0xfff1c9 }))
+const TAIL_BULB_MAT = steadyBulb(new THREE.MeshBasicMaterial({ color: 0xff1c14 }))
 
 /** The spots a car may switch on. The bulbs are always in the group; the spots stay off until a frame spends budget on them. */
 interface LampRig { heads: THREE.SpotLight[]; tails: THREE.SpotLight[] }
@@ -254,22 +258,6 @@ function openLanes(c: { lanes: number; twoWay: boolean; half: number; urban: boo
   return open === each ? c.lanes : c.twoWay ? open * 2 + (c.lanes >= 3 ? c.lanes % 2 : 0) : open
 }
 
-export function limitFor(highway: string | null): number {
-  switch (highway) {
-    case 'motorway': return 29
-    case 'motorway_link': return 20
-    case 'trunk': return 25
-    case 'trunk_link': return 18
-    case 'primary': return 20
-    case 'secondary': return 18
-    case 'tertiary': return 15.6
-    case 'residential': return 11
-    case 'living_street':
-    case 'service': return 8
-    default: return 13.4
-  }
-}
-
 /**
  * Where across the road a lane runs, metres right of the centreline for a car travelling `dir`.
  *
@@ -286,6 +274,11 @@ const BLAST_DENTS = 4
 /** a dent shallower than this share of the weapon's damage is not worth a geometry clone */
 const BLAST_DENT_MIN = 0.1
 
+/** what a definition's `places.traffic` is measured against: all the street's own cars together */
+const EVERYDAY = 100
+/** as many colours of one type as are made for the street */
+const PAINTS = 6
+
 export class TrafficLayer {
   readonly group = new THREE.Group()
   readonly zones = new Zones()
@@ -294,7 +287,7 @@ export class TrafficLayer {
   private physics: WorldPhysics | null
   private roads: Road[] = []
   private shown: Shown[] = []
-  private models = new Map<string, { object: THREE.Object3D; doc: VehicleDoc }>()
+  private models = new Map<string, { object: THREE.Object3D; doc: VehicleDoc; /** in its other colours */ others?: THREE.Object3D[] }>()
   /**
    * Called with each car model as it is loaded, before any car wears it: the app compiles its
    * shaders in the background (`renderer.compileAsync`). Left to the first draw, a model's
@@ -407,6 +400,36 @@ export class TrafficLayer {
    * naming a vehicle with no build is that vehicle skipped (reported), a model that will not load
    * is a car drawn as a box (reported). A level that says "traffic" gets traffic.
    */
+  /** the vehicles whose definition puts them on the road (`places.traffic`), beside a hundred of the street's own cars */
+  private types: { id: string; share: number }[] = []
+  private async prepareTypes(): Promise<void> {
+    const next: { id: string; share: number }[] = []
+    for (const v of VEHICLES.list()) {
+      const share = v.def.places.traffic ?? 0
+      if (!v.doc || share <= 0) continue
+      if (!await this.typeModel(v)) continue
+      next.push({ id: v.id, share })
+    }
+    this.types = next
+  }
+  /** the body of one, in as many of its colours as a street wants */
+  private async typeModel(v: DefinedVehicle): Promise<boolean> {
+    const all = Array.from({ length: Math.max(1, Math.min(PAINTS, v.def.paints?.length ?? 1)) }, (_, n) => carBody(v, n))
+    await Promise.all(all.map((b) => b.ready))
+    const [first, ...others] = all.flatMap((b) => b.object ?? [])
+    if (!first) return false
+    this.models.set(v.id, { object: first, doc: all[0].doc, others })
+    this.warm?.(first)
+    return true
+  }
+  private typeFor(rand: () => number): string | null {
+    if (!this.types.length) return null
+    let r = rand() * (EVERYDAY + this.types.reduce((n, t) => n + t.share, 0)) - EVERYDAY
+    if (r < 0) return null
+    for (const t of this.types) if ((r -= t.share) < 0) return t.id
+    return null
+  }
+
   async load(slug: string, spec: TrafficSpec, at?: { x: number; z: number }): Promise<number> {
     const rand = rng((spec.seed ?? 1) * 2654435761 + 7)
     this.rand = rand
@@ -442,6 +465,10 @@ export class TrafficLayer {
     }
     for (const m of set.mix) {
       const b = builds.get(m.vehicle)
+      if (!b && VEHICLES.has(m.vehicle) && VEHICLES.use(m.vehicle).doc) {
+        if (!await this.typeModel(VEHICLES.use(m.vehicle))) this.problems.push(`"${m.vehicle}" has no body that can be put in the traffic`)
+        continue
+      }
       if (!b) { this.problems.push(`traffic set names "${m.vehicle}", which is not a vehicle build`); continue }
       const doc = b.doc ?? defaultVehicle('traffic')
       const model = b.asset ? await loadCarModel(b.asset, doc.spec, doc.mesh, doc.finish).catch(() => null) : null
@@ -449,6 +476,7 @@ export class TrafficLayer {
       if (model) this.warm?.(model.object)
       if (!model) this.problems.push(`"${m.vehicle}" has no usable model — drawn as a box`)
     }
+    await this.prepareTypes()
     const usable = { mix: set.mix.filter((m) => this.models.has(m.vehicle)), obeyRate: set.obeyRate, speedFactor: set.speedFactor }
 
     // the roads, in the planner's frame, and how they meet
@@ -577,9 +605,10 @@ export class TrafficLayer {
   /** one car: at its slot, or, without one, wherever there is room for it */
   private spawnOne(slot: TrafficSlot | null): void {
     const { usable, rand } = this, d = this.drivers!
-    const which = usable.mix.length ? (pick(usable, rand) ?? usable.mix[0].vehicle) : '__default'
+    const which = usable.mix.length ? (pick(usable, rand) ?? usable.mix[0].vehicle) : (this.typeFor(rand) ?? '__default')
     const own = which === '__default' ? streetCar(rand) : null
-    const m = own ?? this.models.get(which)!
+    const known = own ? null : this.models.get(which)!, coat = known?.others?.length ? Math.floor(rand() * (known.others.length + 1)) : 0
+    const m = own ?? (coat ? { ...known!, object: known!.others![coat - 1] } : known!)
     const obey = usable.mix.find((x) => x.vehicle === which)?.obeyRate ?? this.obey
     const car = d.add((m.doc.spec.length ?? 4.4) / 2, rand() < obey)
     car.keen *= this.speedFactor
@@ -882,6 +911,21 @@ export class TrafficLayer {
     s.heatAt = now
     this.hitCar(s, { force: s.heat, kick: impulse, dir, lift, damage, weapon: 'gun', spin: 0.5 })
     return true
+  }
+
+  /** shots near a place, in three's frame: the drivers about put their foot down, for some seconds. How many */
+  startle(at: { x: number; z: number }, radius: number): number {
+    const d = this.drivers
+    if (!d) return 0
+    let n = 0
+    for (const s of this.shown) {
+      if (s.hidden || s.wrecked) continue
+      const p = s.mesh.position
+      if (Math.hypot(p.x - at.x, p.z - at.z) > radius) continue
+      s.car.hurry = d.now + 7
+      n++
+    }
+    return n
   }
 
   /**

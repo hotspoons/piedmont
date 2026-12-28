@@ -1,11 +1,14 @@
 // The way of getting about, named for a moment when it changes: what it is, and what Tab and Shift+Tab
 // would give next. It fades by itself and never takes a click.
+import type { GameIconName } from './gameicons'
+import { icon } from './icons'
 import { button, el } from './shell'
 
 const SHOWN_MS = 1900
 
 export class ModeName {
   readonly root = el('div', 'modename')
+  private readonly pic = el('span', 'modename-pic')
   private readonly before = el('span', 'modename-side')
   private readonly name = el('span', 'modename-name')
   private readonly after = el('span', 'modename-side')
@@ -15,18 +18,19 @@ export class ModeName {
   constructor() {
     const row = el('div', 'modename-row')
     row.append(this.before, this.name, this.after)
-    this.root.append(row, this.note)
+    this.root.append(this.pic, row, this.note)
     this.root.setAttribute('role', 'status')
   }
 
-  show(name: string, note = '', before = '', after = ''): void {
+  show(name: string, note = '', before = '', after = '', pic?: GameIconName): void {
+    this.pic.replaceChildren(...(pic ? [icon(pic, 40)] : []))
     this.name.textContent = name
     this.note.textContent = note
     this.before.textContent = before
     this.after.textContent = after
     this.root.classList.add('on')
     clearTimeout(this.timer)
-    this.timer = window.setTimeout(() => this.root.classList.remove('on'), SHOWN_MS)
+    this.timer = window.setTimeout(() => this.root.classList.remove('on'), SHOWN_MS + note.length * 35)
   }
 }
 
@@ -49,5 +53,24 @@ export class RidePrompt {
     b.tabIndex = -1
     if (what.key) b.prepend(el('kbd', '', what.key))
     this.root.append(b)
+  }
+}
+
+/** that a hold is being counted, and what it will do: a bar that fills, just over where the prompt is */
+export class HoldSign {
+  readonly root = el('div', 'holdsign')
+  private readonly fill = el('i')
+  private readonly text = el('span')
+  constructor() {
+    const bar = el('div', 'holdsign-bar')
+    bar.append(this.fill)
+    this.root.append(this.text, bar)
+    this.root.hidden = true
+  }
+  show(k: number, text: string): void {
+    this.root.hidden = k <= 0
+    if (k <= 0) return
+    if (this.text.textContent !== text) this.text.textContent = text
+    this.fill.style.transform = `scaleX(${k.toFixed(3)})`
   }
 }

@@ -19,7 +19,7 @@ import { GamepadSource } from '@apex/engine/input/GamepadSource'
 import { Haptics } from '@apex/engine/input/Haptics'
 import type { KeyBindings, PadBindings } from '@apex/engine/input/bindings'
 import { makeUiEdges, type UiEdges } from '@apex/engine/input/UiEdges'
-import { MODE_ACTIONS, SCHEME_ACTIONS, type Action } from '../session/gamesettings'
+import { FIGHT_ACTIONS, MODE_ACTIONS, SCHEME_ACTIONS, WALK_ACTIONS, type Action } from '../session/gamesettings'
 import { STILL, type Intent } from '../modes/motion'
 import type { Scheme } from '../modes/registry'
 
@@ -40,6 +40,14 @@ export interface LookRead {
   /** the stick is off centre */
   active: boolean
 }
+
+/** the D-pad, A and B as presses, for whatever a game has put on them (session/programmenu.ts) */
+export type GameButton = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back'
+const GAME_PAD: Record<GameButton, string> = { up: 'b12', down: 'b13', left: 'b14', right: 'b15', confirm: 'b0', back: 'b1' }
+/** the keys that stand for them while a game's menu is open; Escape comes by event (main.ts) */
+const GAME_KEYS: Record<GameButton, string> = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', confirm: 'Enter', back: 'Backspace' }
+/** everything a game's menu has to itself while it is open */
+export const MENU_CONTROLS: readonly string[] = [...Object.values(GAME_PAD), ...Object.values(GAME_KEYS)]
 
 /** the free camera's sticks: move in the camera's horizontal frame, look about the camera */
 export interface FlyRead {
@@ -123,6 +131,9 @@ export function typing(target: EventTarget | null): boolean {
   return false
 }
 
+/** s the stick is at rest before running is over */
+const REST_S = 0.2
+
 export class GameInput {
   readonly keyboard = new KeyTracker()
   readonly gamepad = new GamepadSource()
@@ -138,8 +149,10 @@ export class GameInput {
   swallowFrames = 0
   private menuRepeat = 0
   private lastMenuDir = 0
-  /** pad buttons that went down this frame, by action — the hotkey dispatch reads these */
-  private padEdges = new Set<Action>()
+  /** this frame's presses are not to be played: a rebind has only just taken one */
+  private swallowed = false
+  /** the last thing touched was the pad: signs on screen name its buttons */
+  onPad = false
   /**
    * Keys that were already down when the menu opened. W is the throttle and also "menu up", so
    * pausing with the pedal floored had the cursor jump to the bottom of the menu before the
@@ -172,6 +185,72 @@ export class GameInput {
    */
   private padArmed = new Set<string>()
 
+  /*
+   * WHO HAS A BUTTON. While something claims a key or a pad button, no action hears it; `game()` still
+   * does. When the claim ends a button that is down stays nobody's until it is let go, so the A that
+   * chose from a menu is not also the handbrake.
+   */
+  private readonly claims = new Map<string, ReadonlySet<string>>()
+  private readonly lingering = new Set<string>()
+  claim(who: string, codes: readonly string[] | null): void {
+    const was = this.claims.get(who)
+    if (!codes) {
+      if (!was) return
+      this.claims.delete(who)
+      for (const c of was) if (this.isDown(c)) this.lingering.add(c)
+      return
+    }
+    if (was && was.size === codes.length && codes.every((c) => was.has(c))) return
+    this.claims.set(who, new Set(codes))
+    this.gameHeld = null
+  }
+  claimed(code: string): boolean {
+    if (this.lingering.has(code)) return true
+    for (const s of this.claims.values()) if (s.has(code)) return true
+    return false
+  }
+  /** a key code or a pad binding, whoever it belongs to */
+  isDown(code: string): boolean { return /^[ab]\d/.test(code) ? this.gamepadEnabled && this.gamepad.down(code) : this.keyboard.isDown(code) }
+  wentDown(code: string): boolean { return !this.swallowed && (/^[ab]\d/.test(code) ? this.gamepadEnabled && this.gamepad.pressed(code) : this.keyboard.wasPressed(code)) }
+
+  /**
+   * RUNNING, for what is on its own feet: a press of `run` switches it on and the next one off. It ends
+   * by itself once the stick has been at rest for a moment, which is long enough to turn about in and too
+   * short to set off again at a run, and as soon as the player is in something else (`intent`, `drive`).
+   */
+  running = false
+  private rested = 0
+  private pollRun(dt: number): void {
+    if (!this.suppressGameplay && (this.keyPressed('run') || this.padPressed('run'))) { this.running = !this.running; this.rested = 0 }
+    const gp = this.gamepad, pad = this.gamepadEnabled && gp.connected
+    const going = (['throttle', 'brake', 'steerLeft', 'steerRight'] as const).some((a) => this.keyDown(a)) || this.padValue('steerLeft') > 0.1 || this.padValue('steerRight') > 0.1
+      || (pad && Math.max(gp.value('a1-'), gp.value('a1+')) > 0.1)
+    this.rested = going ? 0 : this.rested + dt
+    if (this.rested > REST_S) this.running = false
+  }
+
+  private readonly gameNow = new Set<GameButton>()
+  private gameHeld: GameButton | null = null
+  private gameRepeat = 0
+  /** what a game hears this frame. Up and down repeat while they are held; `keys` too, while its menu is open */
+  game(): ReadonlySet<GameButton> { return this.gameNow }
+  private pollGame(dt: number): void {
+    this.gameNow.clear()
+    if (this.suppressGameplay || this.swallowed) { this.gameHeld = null; return }
+    const keys = this.claims.has('menu')
+    for (const b of Object.keys(GAME_PAD) as GameButton[]) {
+      if (!this.wentDown(GAME_PAD[b]) && !(keys && this.wentDown(GAME_KEYS[b]))) continue
+      this.gameNow.add(b)
+      if (b === 'up' || b === 'down') { this.gameHeld = b; this.gameRepeat = 0.38 }
+    }
+    const h = this.gameHeld
+    if (!h) return
+    if (!this.isDown(GAME_PAD[h]) && !(keys && this.isDown(GAME_KEYS[h]))) { this.gameHeld = null; return }
+    if (this.gameNow.has(h)) return
+    this.gameRepeat -= dt
+    if (this.gameRepeat <= 0) { this.gameNow.add(h); this.gameRepeat = 0.11 }
+  }
+
   /** the menu just opened: whatever is held now is not a menu key until it is let go */
   menuOpened(): void {
     this.stale = new Set(this.keyboard.down)
@@ -183,10 +262,10 @@ export class GameInput {
     const hits: Action[] = []
     const own = opts.scheme ? SCHEME_ACTIONS[opts.scheme] : []
     for (const [a, codes] of Object.entries(this.keys)) if (codes.includes(code)) {
-      if (own.includes(a as Action)) return a as Action
+      if (own.includes(a as Action)) return this.claimed(code) ? null : a as Action
       if (!MODE_ACTIONS.includes(a as Action)) hits.push(a as Action)
     }
-    if (hits.length === 0) return null
+    if (hits.length === 0 || this.claimed(code)) return null
     if (hits.length === 1) return hits[0]
     // a key bound to both fire and interface: fire from the seat, hide the chrome from the air
     if (hits.includes('fire') && hits.includes('interface')) return opts.driving ? 'fire' : 'interface'
@@ -194,22 +273,22 @@ export class GameInput {
   }
 
   private keyDown(a: Action): boolean {
-    for (const c of this.keys[a] ?? []) if (this.keyboard.isDown(c)) return true
+    for (const c of this.keys[a] ?? []) if (this.keyboard.isDown(c) && !this.claimed(c)) return true
     return false
   }
   private keyPressed(a: Action): boolean {
-    for (const c of this.keys[a] ?? []) if (this.keyboard.wasPressed(c)) return true
+    for (const c of this.keys[a] ?? []) if (this.keyboard.wasPressed(c) && !this.claimed(c)) return true
     return false
   }
   private padValue(a: Action): number {
     if (!this.gamepadEnabled) return 0
     let v = 0
-    for (const b of this.pad[a] ?? []) v = Math.max(v, this.gamepad.value(b))
+    for (const b of this.pad[a] ?? []) if (!this.claimed(b)) v = Math.max(v, this.gamepad.value(b))
     return v
   }
-  private padPressed(a: Action): boolean {
-    if (!this.gamepadEnabled) return false
-    for (const b of this.pad[a] ?? []) if (this.gamepad.pressed(b)) return true
+  private padPressed(a: Action, but?: ReadonlySet<string>): boolean {
+    if (!this.gamepadEnabled || this.swallowed) return false
+    for (const b of this.pad[a] ?? []) if (this.gamepad.pressed(b) && !this.claimed(b) && !but?.has(b)) return true
     return false
   }
 
@@ -221,14 +300,16 @@ export class GameInput {
     const ui = this.ui
     const padOn = this.gamepadEnabled && gp.connected
 
-    this.padEdges.clear()
-    if (padOn) for (const a of Object.keys(this.pad) as Action[]) if (this.padPressed(a)) this.padEdges.add(a)
+    this.swallowed = false
+    for (const c of this.lingering) if (!this.isDown(c)) this.lingering.delete(c)
+    if (gp.lastPressed && padOn) this.onPad = true
+    else if (this.keyboard.anyEdge || !padOn) this.onPad = false
 
     // Escape is the keyboard's pause and it arrives by DOM event (main.ts), where the shell's own
     // Escape — close the dialog, close the drawer — has already had its capture-phase say. Only
     // the pad's pause comes through here.
-    ui.pause = this.padEdges.has('pause')
-    ui.confirm = this.keyPressed('confirm') || this.keyboard.wasPressed('Space') || (padOn && this.padEdges.has('confirm'))
+    ui.pause = padOn && this.padPressed('pause')
+    ui.confirm = this.keyPressed('confirm') || this.keyboard.wasPressed('Space') || (padOn && (this.pad.confirm ?? []).some((b) => gp.pressed(b)))
     ui.back = this.keyboard.wasPressed('Backspace') || (padOn && gp.pressed('b1'))
     ui.any = this.keyboard.anyEdge || gp.lastPressed !== ''
 
@@ -284,8 +365,10 @@ export class GameInput {
       this.swallowFrames--
       ui.pause = ui.confirm = ui.back = ui.any = false
       ui.menuUp = ui.menuDown = ui.menuLeft = ui.menuRight = false
-      this.padEdges.clear()
+      this.swallowed = true
     }
+    this.pollGame(dt)
+    this.pollRun(dt)
     this.keyboard.endFrame()
   }
 
@@ -294,18 +377,32 @@ export class GameInput {
     return !this.suppressGameplay && (this.keyDown(a) || this.padValue(a) > 0.5)
   }
 
-  /** the action went down this frame, key or pad */
-  tapped(a: Action): boolean {
-    return !this.suppressGameplay && (this.keyPressed(a) || this.padEdges.has(a))
+  /** the action went down this frame, key or pad; `but` are pad buttons spoken for */
+  tapped(a: Action, but?: ReadonlySet<string>): boolean {
+    return !this.suppressGameplay && (this.keyPressed(a) || this.padPressed(a, but))
   }
 
-  /** a pad button bound to this action went down this frame (keyboard hotkeys arrive by event) */
-  padHotkey(a: Action): boolean {
-    return !this.suppressGameplay && this.padEdges.has(a)
+  /** a pad button bound to this action went down this frame (keyboard hotkeys arrive by event); `but` are spoken for */
+  padHotkey(a: Action, but?: ReadonlySet<string>): boolean {
+    return !this.suppressGameplay && this.padPressed(a, but)
+  }
+
+  /** the pad buttons a scheme has for its own actions; the blows only while there is anybody to hit */
+  ownPad(scheme: Scheme | null | undefined, fighting: boolean, afoot = scheme === 'foot'): ReadonlySet<string> {
+    const own = scheme ? [...SCHEME_ACTIONS[scheme], ...(afoot ? WALK_ACTIONS : [])] : []
+    return new Set(own.filter((a) => fighting || !FIGHT_ACTIONS.includes(a)).flatMap((a) => this.pad[a] ?? []))
+  }
+
+  /** held, where some of the keys are the scheme's own for something else: Space is a hop on a bicycle and no trigger */
+  heldBeside(a: Action, scheme: Scheme): boolean {
+    if (this.suppressGameplay) return false
+    const taken = new Set(SCHEME_ACTIONS[scheme].flatMap((o) => this.keys[o] ?? []))
+    return (this.keys[a] ?? []).some((c) => !taken.has(c) && !this.claimed(c) && this.keyboard.isDown(c)) || this.padValue(a) > 0.5
   }
 
   /** the pedals this frame: keys or pad, whichever is further */
   drive(): DriveRead {
+    this.running = false
     if (this.suppressGameplay) return { steer: 0, throttle: 0, brake: 0, handbrake: false }
     let steer = 0
     if (this.keyDown('steerLeft')) steer -= 1
@@ -322,12 +419,14 @@ export class GameInput {
   /**
    * What the player is asking of the mode they are in (game/modes): the same actions as the car
    * where they mean the same thing, and the mode's own keys first where one key is two things.
+   * `afoot`: it is on its own feet, whatever else it can do (`ModePlayer.afoot`).
    */
-  intent(scheme: Scheme): Intent {
+  intent(scheme: Scheme, afoot = scheme === 'foot'): Intent {
+    if (!afoot) this.running = false
     if (this.suppressGameplay || scheme === 'car') return { ...STILL }
     const own = SCHEME_ACTIONS[scheme]
     const taken = new Set(own.flatMap((a) => this.keys[a] ?? []))
-    const key = (a: Action) => ((this.keys[a] ?? []).some((c) => (own.includes(a) || !taken.has(c)) && this.keyboard.isDown(c)) ? 1 : 0)
+    const key = (a: Action) => ((this.keys[a] ?? []).some((c) => (own.includes(a) || !taken.has(c)) && !this.claimed(c) && this.keyboard.isDown(c)) ? 1 : 0)
     const axis = (plus: Action, minus: Action) => clamp1(key(plus) - key(minus) + this.padValue(plus) - this.padValue(minus))
     const on = (a: Action) => own.includes(a) && (key(a) > 0 || this.padValue(a) > 0.5)
     const gp = this.gamepad, pad = this.gamepadEnabled && gp.connected
@@ -337,21 +436,39 @@ export class GameInput {
     const pedals = this.padValue('throttle') - this.padValue('brake')
     const out: Intent = { ...STILL, side: axis('steerRight', 'steerLeft'), boost: on('sprint'), jump: on('jump') }
     if (own.includes('turnLeft')) out.turn = axis('turnRight', 'turnLeft')
+    if (own.includes('yawLeft')) {
+      out.turn = axis('yawRight', 'yawLeft')
+      // the shoulders are the pedals here, so the pad's haste is elsewhere: A for what hovers (the trigger is
+      // already up), the trigger to the floor for what has wings
+      const floored = this.padValue('throttle') > 0.92
+      out.boost = on('sprint') || (scheme === 'rotor' ? this.padValue('jump') > 0.5 : !afoot && floored)
+      if (scheme === 'rotor') out.jump = key('jump') > 0
+      out.stunt = on('stunt')
+    }
     if (scheme === 'foot') out.fwd = clamp1(keys + stickY)
-    else if (scheme === 'ground') out.fwd = clamp1(keys + pedals)
+    else if (scheme === 'ground' || scheme === 'boat') {
+      out.fwd = clamp1(keys + pedals)
+      // the trigger to the floor is all it has: the shoulder button holds a gun and is never a second throttle
+      out.boost ||= this.padValue('throttle') > 0.92
+    }
     else {
       const nose = axis('noseUp', 'noseDown')
       out.strafe = axis('rollRight', 'rollLeft')
       out.lift = axis('rise', 'sink')
       if (scheme === 'rotor') {
         out.fwd = clamp1(keys + stickY - nose)
+        // the pad's stick is the cyclic, both ways; the shoulder buttons are the pedals
+        out.side = clamp1(key('steerRight') - key('steerLeft'))
+        out.strafe = clamp1(out.strafe + this.padValue('steerRight') - this.padValue('steerLeft'))
         out.lift = clamp1(out.lift + pedals)
       } else {
-        out.fwd = clamp1(keys + pedals)
+        // standing, the stick walks it
+        out.fwd = clamp1(keys + pedals + (afoot ? stickY : 0))
         // a stick: forward is down
         out.nose = clamp1(nose - stickY)
       }
     }
+    if (afoot && this.running) out.boost = true
     return out
   }
 

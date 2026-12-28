@@ -9,6 +9,7 @@ import type * as THREE from 'three'
 import type { Vec3 } from '../move/transport'
 import type { WorldPhysics } from '../world/physics'
 import type { Figure } from './figures'
+import { afloat, lieAfloat } from './boat'
 import { waterOver, type Around, type ModeState } from './motion'
 import { free } from './place'
 import { modeRow, type ModeId, type ModeRow } from './registry'
@@ -72,13 +73,45 @@ export function besideRoom(row: ModeRow, b: Box, world: Around, inside: (x: numb
   return null
 }
 
+/** m up from the water, or down to it, that somebody steps from a boat */
+const QUAY = 1.3
+
+/**
+ * Over the side of a boat: on to a pier or a bank if there is one to step to, else into the water beside it, where
+ * they swim. Null only when there is something solid all round.
+ */
+export function overSide(row: ModeRow, b: Box, world: Around, inside: (x: number, z: number) => boolean): Vec3 | null {
+  const f = { x: Math.sin(b.yaw), z: -Math.cos(b.yaw) }, r = { x: Math.cos(b.yaw), z: Math.sin(b.yaw) }
+  const line = world.water(b.at.x, b.at.z)?.y ?? b.at.y
+  let swim: Vec3 | null = null
+  for (const gap of [0.15, 0.8, 1.6, 2.4]) {
+    const side = b.halfW + row.body.radius + gap, end = b.halfL + row.body.radius + gap
+    for (const [along, across] of [[0, -side], [0, side], [-b.halfL * 0.6, -side], [-b.halfL * 0.6, side], [b.halfL * 0.6, -side], [b.halfL * 0.6, side], [end, 0], [-end, 0]]) {
+      const x = b.at.x + f.x * along + r.x * across, z = b.at.z + f.z * along + r.z * across
+      if (inside(x, z)) continue
+      const w = afloat(world, x, z), y = world.support(x, z, line + QUAY)
+      // a pier stands over water, and it is the pier that is stepped on to
+      const dry = y !== null && y >= line - QUAY && y <= line + QUAY && (!w || y > w.y + 0.02)
+      if (!dry && !w) continue
+      const at = { x, y: dry ? y! : w!.y - Math.min(w!.depth, row.body.height * 0.72), z }
+      if (!dry && swim) continue
+      // they step over at the height of the higher of the two
+      const over = Math.max(at.y, line)
+      if (world.sweep({ x: b.at.x, y: over, z: b.at.z }, { x: x - b.at.x, y: 0, z: z - b.at.z }, row.body, row.body.step) || !free(row, x, z, over, world, 0.02)) continue
+      if (dry) return at
+      swim = at
+    }
+  }
+  return swim
+}
+
 /** a vehicle nobody is on, standing where it was left */
 export interface Left {
   id: ModeId
   state: ModeState
   figure: Figure
 }
-export interface Standing extends Left { n: number; box: Box; body: unknown; of: WorldPhysics | null; t: number }
+export interface Standing extends Left { n: number; /** the world's own, not the player's: whoever put it there takes it away */ moored?: boolean; box: Box; body: unknown; of: WorldPhysics | null; t: number }
 
 /** seconds a rotor or an engine takes to run down */
 const RUN_DOWN = 14
@@ -93,7 +126,7 @@ export class LeftVehicles {
   private readonly physics: () => WorldPhysics | null
   constructor(physics: () => WorldPhysics | null) { this.physics = physics }
 
-  add(l: Left): Standing {
+  add(l: Left, moored = false): Standing {
     const row = modeRow(l.id), b = row.board!, s = l.state
     s.vel = { x: 0, y: 0, z: 0 }
     s.speed = s.slide = s.effort = 0
@@ -101,7 +134,7 @@ export class LeftVehicles {
     // on its stand, over to the left
     if (row.motion?.model === 'wheels') s.roll = row.motion.lean > 0 ? -0.13 : 0
     l.figure.rider?.(false)
-    const out: Standing = { ...l, n: ++this.count, box: { at: { ...s.at }, yaw: s.yaw, halfL: b.size[0], halfW: b.size[1], height: b.size[2] }, body: null, of: null, t: 0 }
+    const out: Standing = { ...l, n: ++this.count, moored, box: { at: { ...s.at }, yaw: s.yaw, halfL: b.size[0], halfW: b.size[1], height: b.size[2] }, body: null, of: null, t: 0 }
     this.list.push(out)
     return out
   }
@@ -130,17 +163,19 @@ export class LeftVehicles {
   }
 
   /** once a frame, with the pose that puts a figure on its state */
-  tick(dt: number, eye: Vec3, pose: (l: Left, dt: number) => void): void {
+  tick(dt: number, eye: Vec3, pose: (l: Left, dt: number) => void, world?: Around): void {
     const p = this.physics()
     for (const l of this.list) {
       if (p && l.of !== p) this.solid(l, p)
       const near = Math.hypot(l.box.at.x - eye.x, l.box.at.z - eye.z)
       l.figure.root.visible = near < 900
-      const alive = modeRow(l.id).motion?.model === 'legs'
-      if (l.t < RUN_DOWN || (alive && near < 120)) { l.t += dt; pose(l, dt) }
+      const row = modeRow(l.id), boat = row.medium === 'water', alive = row.motion?.model === 'legs' || boat
+      if (boat && world && near < 250) lieAfloat(row, l.state, dt, world)
+      if (l.t < RUN_DOWN || (alive && near < (boat ? 250 : 120))) { l.t += dt; pose(l, dt) }
     }
-    if (this.list.length > KEEP) {
-      const far = [...this.list].sort((a, b) => Math.hypot(b.box.at.x - eye.x, b.box.at.z - eye.z) - Math.hypot(a.box.at.x - eye.x, a.box.at.z - eye.z))[0]
+    const own = this.list.filter((l) => !l.moored)
+    if (own.length > KEEP) {
+      const far = own.sort((a, b) => Math.hypot(b.box.at.x - eye.x, b.box.at.z - eye.z) - Math.hypot(a.box.at.x - eye.x, a.box.at.z - eye.z))[0]
       if (Math.hypot(far.box.at.x - eye.x, far.box.at.z - eye.z) > OUT_OF_SIGHT) this.remove(far)
     }
   }

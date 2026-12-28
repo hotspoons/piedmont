@@ -1,0 +1,32 @@
+{
+  "vehicle": 1,
+  "id": "skates",
+  "name": "Skates",
+  "note": "long strokes, quick turns and a jump",
+  "class": "person",
+  "order": 80,
+  "icon": "m-skates",
+  "mass": 82,
+  "size": { "length": 0.64, "width": 0.64, "height": 1.9 },
+  "body": { "radius": 0.32, "height": 1.9, "step": 0.18 },
+  "person": true,
+  "enter": null,
+  "camera": { "back": 3.6, "up": 0.9, "look": 1.4, "eye": [0.08, 1.72] },
+  "movement": {
+    "model": "wheels",
+    "top": 11.5,
+    "cruise": 6.5,
+    "accel": 3,
+    "brake": 5,
+    "roll": 0.12,
+    "reverse": 2,
+    "base": 0.6,
+    "steer": 0.5,
+    "grip": 7,
+    "soft": 0.2,
+    "lean": 0.85,
+    "hop": 3.4,
+    "wheel": 0.04
+  },
+  "model": { "figure": "skates" }
+}

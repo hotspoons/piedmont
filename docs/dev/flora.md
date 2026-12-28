@@ -67,6 +67,12 @@ Bakes without a flora block fall back to an OSM land-use rule in the viewer.
 | `world/footing.ts` | where a building's floor stands: above the highest ground it touches, on a foundation down to the lowest |
 | `sward.html` | a test page for one patch of ground: `sv.season`, `sv.sun`, `sv.eye` |
 
+**Nothing grows in water.** `world/channels.ts` holds the streams, ponds and rivers of every tile as it arrives, and
+`seaOver` tells the sea by the height of the ground under it, as `site.waterAt` does. The near trees, the undergrowth,
+the picture of what grass may grow (`growthAt`) and the far worker's `KeepOut` all ask there when they plant, never per
+frame. The last 0.8 m to a bank (`BANK_M`) counts as land, so rough grass stands with its feet in the shallows. Water
+that streams in after its ground was planted has that ground planted again. No bake is involved.
+
 **The hand-over** from card to mesh is a matter of time, not distance. When a tree is large enough on
 the screen (`SWAP` in `lodmath.ts`, with a margin so it does not go back and forth) it is stamped,
 and for half a second the two are drawn in complementary dots of one blue-noise pattern. A tree at

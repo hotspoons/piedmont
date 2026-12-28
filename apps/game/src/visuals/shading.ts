@@ -18,6 +18,7 @@ import { noSnow } from './settled'
 import * as THREE from 'three'
 import { sceneSize } from './scenesize'
 import * as T from '../tuning'
+import { markRise, upkeep } from './upkeep'
 import { CAR_PROBE_LOOKUP, carProbeBlend, carProbeCube, carProbeDepth, carProbeLens, carProbeGain, carProbeOn, carProbeOrigin, carProbeReach, carProbeProxy } from './carProbe'
 import type { VehicleFinish } from '../game/vehicle/vehicles'
 
@@ -247,6 +248,9 @@ const CAR_PROBE = /* glsl */ `
     // from where this bit of paint IS, not where the cube was taken: between captures the street still slides
     vec3 cpCol = textureCube(uCarProbe, probeDir(vCarWorld, cpW, uCarProbeOrigin, uCarProbeProxy, uCarProbeDepth, uCarProbeLens)).rgb;
     float cpFade = 1.0 - smoothstep(uCarProbeReach * 0.5, uCarProbeReach, distance(vCarWorld, uCarProbeOrigin));
+    #if defined( UPKEEP ) && defined( USE_FOG )
+    cpFade *= 1.0 - upFilm; // no mirror under dirt
+    #endif
     gl_FragColor.rgb = mix(gl_FragColor.rgb, cpCol, clamp(uCarProbeBlend * cpFres * cpFade * uCarProbeGain, 0.0, 1.0));
   }
 }
@@ -349,12 +353,17 @@ export const CHROME_METALNESS = 1
  * — "this car's paint is a mirror" — and reflect/shine MULTIPLY the global F6 dials, so one car can
  * be glossier than the fleet without standing the fleet's dial down.
  */
+const fract = (v: number) => v - Math.floor(v)
+let carsShined = 0
 export function applyCarShine(root: THREE.Object3D, finish?: VehicleFinish) {
   const rough = finish?.roughness
   const metal = finish?.metalness
   const reflect = Number.isFinite(finish?.reflect) ? Math.max(0, Math.min(8, finish!.reflect!)) : 1
   const coat = Number.isFinite(finish?.shine) ? Math.max(0, Math.min(8, finish!.shine!)) : 1
   const seen = new Set<THREE.Material>()
+  markRise(root)
+  // some wash theirs and some do not
+  const own = { value: fract(Math.sin(++carsShined * 12.9898) * 43758.5453) }
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh || !mesh.material) return
@@ -386,7 +395,9 @@ export function applyCarShine(root: THREE.Object3D, finish?: VehicleFinish) {
       noteShiny(std)
       // one coat bag per material, so two vehicles can wear different gloss under one program
       const coatBag = { value: coat }
+      upkeep(std, 'car')
       chainCompile(std, (shader) => {
+        shader.uniforms.uUpOwn = own
         // the probe goes on LAST: the cube is a mirror of the real surroundings, so it must replace
         // the coat's soft sun blob rather than sit under it, which is what makes a metal-finish car
         // read as an actual reflection instead of a matte highlight.

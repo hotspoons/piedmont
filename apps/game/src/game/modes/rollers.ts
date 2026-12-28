@@ -11,14 +11,14 @@ import { ball, block, joint, limb, tube, wheel } from './shapes'
 const steel = 0x8d9298, black = 0x1a1b1d
 
 /** rider on a saddle at `at`: their root, so that the hips are on it */
-function sat(root: THREE.Object3D, at: [number, number], look: ConstructorParameters<typeof Person>[0]): Person {
+export function sat(root: THREE.Object3D, at: [number, number], look: ConstructorParameters<typeof Person>[0]): Person {
   const p = new Person(look)
   p.root.position.set(at[0], at[1] - Person.HIP + 0.08, 0)
   root.add(p.root)
   return p
 }
 /** a place on the machine as the rider's own frame has it */
-const from = (p: Person, x: number, y: number): [number, number] => [x - p.root.position.x, y - p.root.position.y]
+export const from = (p: Person, x: number, y: number): [number, number] => [x - p.root.position.x, y - p.root.position.y]
 
 /** front fork and bars about a raked head stock: the group turns with the bars */
 function fork(root: THREE.Object3D, stock: [number, number], hub: [number, number], bars: [number, number, number], colour: number): THREE.Group {
@@ -89,7 +89,7 @@ function cycle(o: CycleSpec): Figure {
         handL: from(p, o.bars[0] + s.steer * o.bars[2] * 0.7, o.bars[1]), handR: from(p, o.bars[0] - s.steer * o.bars[2] * 0.7, o.bars[1]),
       })
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 const bicycle = () => cycle({ colour: 0x1f5e73, three: false, saddle: [-0.2, 0.93], bars: [0.42, 1.0, 0.18], stock: [0.36, 0.84], base: [-0.45, 0.58], r: 0.34, lean: 0.62 })
@@ -126,7 +126,7 @@ const atv = (): Figure => {
         footL: from(p, 0.02, 0.35), footR: from(p, 0.02, 0.35), handL: from(p, 0.25 + s.steer * 0.3, 1.02), handR: from(p, 0.25 - s.steer * 0.3, 1.02),
       })
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 
@@ -169,7 +169,7 @@ const scooter = (): Figure => {
         handL: from(p, 0.33 + s.steer * 0.15, 1.02), handR: from(p, 0.33 - s.steer * 0.15, 1.02),
       })
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 
@@ -208,7 +208,7 @@ const skateboard = (): Figure => {
         p.set({ hips: -(1 - Math.cos(Math.acos(clamp(k, 0.3, 1)))) * 0.86 - 0.02, astride: 0.24, legL: [Math.acos(clamp(k, 0.3, 1)), 2 * Math.acos(clamp(k, 0.3, 1))], legR: [Math.acos(clamp(k, 0.3, 1)), 2 * Math.acos(clamp(k, 0.3, 1))], lean: crouch * 1.1, out: 0.75 + crouch, armL: [0.15, 0.35], armR: [0.05, 0.4], twist: -0.3 })
       }
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 
@@ -240,7 +240,7 @@ const skates = (): Figure => {
       p.splay(l.out, r.out)
       p.root.rotation.x = Math.sin(a) * 0.07 * on
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 

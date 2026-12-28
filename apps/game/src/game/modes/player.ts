@@ -4,12 +4,16 @@
 // it takes the player's intent, moves the state on through motion.ts, poses the figure and puts the
 // camera where the row says. main.ts asks it the same things it asks the car: where, which way and
 // how fast, which is what aims the world's streaming (`vel`).
+import { VEHICLES } from '../vehicles/registry'
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { upLimit } from '../move/chaselook'
 import { axes } from '../move/transport'
 import type { WorldPhysics } from '../world/physics'
 import { PhysicsAround, type Ground } from './collide'
-import { FIGURES, type Figure, type Person } from './figures'
+import type { Figure, Person } from './figures'
+import { figureFor } from '../vehicles/figure'
+import { Ridden, type VehicleGauge } from '../vehicles/hooks'
 import { STILL, clamp, ease, modeState, stepMode, wrap, type Intent, type ModeState } from './motion'
 import { placeMode, type From } from './place'
 import type { Left } from './rides'
@@ -21,6 +25,8 @@ export interface PlayerHost {
   canvas: HTMLElement
   scene: THREE.Scene
   physics: () => WorldPhysics | null
+  /** how much further back the camera hangs just now: a hard push leaves it behind (move/speedfeel.ts) */
+  behind?: () => number
   ground: () => (Ground & { insideBuilding: (x: number, z: number, pad?: number) => boolean }) | null
 }
 
@@ -37,7 +43,11 @@ export class ModePlayer {
   readonly pos = new THREE.Vector3()
   private readonly h: PlayerHost
   private readonly figures = new Map<string, Figure>()
+  /** what each of them was drawn from, to see when that has changed */
+  private readonly drawnFrom = new Map<string, unknown>()
   private figure: Figure | null = null
+  /** the vehicle and what its hooks do to it */
+  private ridden: Ridden | null = null
   /** which view each mode was last left in */
   private readonly first = new Map<ModeId, boolean>()
   /** the mouse's or the stick's turn of the view away from straight ahead, for everything but the walkers */
@@ -51,6 +61,8 @@ export class ModePlayer {
   private time = 0
   /** the player has hold of the controls; false leaves the figure standing where it was left */
   held = false
+  /** a gun is held out: the view stays where it is put, and the camera comes in and follows it closely */
+  aiming = false
   /** whatever else the figure is doing besides walking: a fight (game/npc) poses it over its stride */
   overlay: ((root: THREE.Object3D, person: Person, phase: number, speed: number) => void) | null = null
 
@@ -69,7 +81,7 @@ export class ModePlayer {
     })
     for (const ev of ['pointerup', 'pointercancel', 'blur'] as const) addEventListener(ev, () => { this.dragging = false })
     addEventListener('pointermove', (e) => {
-      if (this.held && (this.dragging || document.pointerLockElement === canvas)) this.lookBy(e.movementX * 0.0032, -e.movementY * 0.0032)
+      if (this.held && (this.dragging || (this.aiming && e.pointerType === 'mouse') || document.pointerLockElement === canvas)) this.lookBy(e.movementX * 0.0032, -e.movementY * 0.0032)
     })
   }
 
@@ -80,10 +92,10 @@ export class ModePlayer {
   lookBy(yaw: number, pitch: number): void {
     if (this.row?.scheme === 'foot') {
       this.state.look.yaw = wrap(this.state.look.yaw + yaw)
-      this.state.look.pitch = clamp(this.state.look.pitch + pitch, -1.35, 1.35)
+      this.state.look.pitch = clamp(this.state.look.pitch + pitch, -1.35, this.firstPerson ? 1.35 : upLimit())
     } else {
       this.view.yaw = wrap(this.view.yaw + yaw)
-      this.view.pitch = clamp(this.view.pitch + pitch, -1.1, 1.1)
+      this.view.pitch = clamp(this.view.pitch + pitch, -1.1, this.firstPerson ? 1.1 : upLimit())
     }
   }
 
@@ -100,14 +112,29 @@ export class ModePlayer {
     }
     const inside = (x: number, z: number) => this.h.ground()?.insideBuilding(x, z) ?? false
     this.state = left ? { ...left.state, look: { yaw: left.state.yaw, pitch: 0 } } : placeMode(row, from, this.around, inside)
-    const make = FIGURES[row.figure]
     let f = this.figures.get(row.figure)
-    if (!f && make) { f = make(); f.root.name = `mode:${row.figure}`; this.figures.set(row.figure, f); this.h.scene.add(f.root) }
-    this.figure = f ?? null
-    if (f) f.root.visible = true
+    if (!f) { f = figureFor(id); f.root.name = `mode:${row.figure}`; this.figures.set(row.figure, f); this.drawnFrom.set(row.figure, VEHICLES.use(id).def); this.h.scene.add(f.root) }
+    this.figure = f
+    f.root.visible = true
+    this.ridden = new Ridden(id, this.state, STILL, this.around)
     this.view = { yaw: 0, pitch: 0 }
     this.take()
     this.sync(0)
+  }
+
+  /** a definition has changed: what was drawn from the old one goes, and the player gets the new one where they are */
+  refresh(): void {
+    const mine = this.row?.figure
+    for (const [key, f] of [...this.figures]) {
+      const id = key.startsWith('def:') ? key.slice(4) : null
+      if (!id || this.drawnFrom.get(key) === VEHICLES.get(id)?.def) continue
+      if (key === mine && this.id && this.held) {
+        const s = this.state, at: From = { at: { ...s.at }, yaw: s.yaw, vel: { ...s.vel } }
+        this.figures.delete(key)
+        this.enter(this.id, at)
+        this.scrap(f)
+      } else if (key !== mine) { this.scrap(f); this.figures.delete(key) }
+    }
   }
 
   /** take hold again of what was left standing */
@@ -147,8 +174,8 @@ export class ModePlayer {
   }
 
   /** another of these, standing there with nobody on it */
-  spare(id: ModeId, at: Left['state']['at'], yaw: number): Left {
-    const row = modeRow(id), figure = FIGURES[row.figure]()
+  spare(id: ModeId, at: Left['state']['at'], yaw: number, paint = 0): Left {
+    const row = modeRow(id), figure = figureFor(id, paint)
     figure.root.name = `mode:${row.figure}`
     this.h.scene.add(figure.root)
     const state = modeState(at, yaw)
@@ -156,8 +183,16 @@ export class ModePlayer {
     return { id, state, figure }
   }
 
+  /** on its own feet: a person, an animal, and a bird that has landed */
+  get afoot(): boolean { const r = this.row; return !!r && (r.scheme === 'foot' || (r.motion?.model === 'air' && !!r.motion.legs && this.state.grounded)) }
+
   /** the model of the mode the player is in */
   get model(): THREE.Object3D | null { return this.figure?.root ?? null }
+
+  /** whoever is on it, when they are drawn */
+  get aboard(): Person | null { const p = this.figure?.aboard; return p?.root.visible ? p : null }
+  /** the way its nose points; three's frame */
+  nose(): THREE.Vector3 { const { fwd } = axes(this.state.yaw, this.state.pitch, this.state.roll); return new THREE.Vector3(fwd.x, fwd.y, fwd.z) }
 
   /** a figure onto its state */
   pose(l: Left, dt: number): void { this.put(modeRow(l.id), l.state, l.figure, dt) }
@@ -167,7 +202,12 @@ export class ModePlayer {
     f.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
   }
 
+  /** what its hooks put on the dashboard */
+  gauges(): VehicleGauge[] { return this.held ? this.ridden?.gauges() ?? [] : [] }
+
   private shed(): void {
+    this.ridden?.leave()
+    this.ridden = null
     if (this.figure) this.figure.root.visible = false
     this.figure = null
     this.around.drop()
@@ -177,6 +217,7 @@ export class ModePlayer {
     if (!this.id) return false
     this.first.set(this.id, !this.firstPerson)
     this.view = { yaw: 0, pitch: 0 }
+    if (!this.firstPerson) this.state.look.pitch = Math.min(this.state.look.pitch, upLimit())
     this.take()
     return this.firstPerson
   }
@@ -200,10 +241,12 @@ export class ModePlayer {
     if (!row || !this.held) return
     this.time += dt
     if (moving) {
-      stepMode(row, this.state, c, dt, this.around, this.firstPerson)
+      const r = this.ridden, keys = r?.before(this.state, c, dt) ?? c
+      if (!r?.step(dt)) stepMode(row, this.state, keys, dt, this.around, this.firstPerson)
+      r?.after(dt)
       this.around.carry(this.state.at, row.body, row.mass > 150 ? 'vehicle' : 'character', Math.hypot(this.state.vel.x, this.state.vel.z))
       // the view comes home once it is under way and nobody is holding it
-      if (!this.dragging && row.scheme !== 'foot' && Math.abs(this.state.speed) > 2) {
+      if (!this.dragging && !this.aiming && row.scheme !== 'foot' && Math.abs(this.state.speed) > 2) {
         const k = Math.exp(-1.2 * dt)
         this.view.yaw *= k
         this.view.pitch *= k
@@ -227,7 +270,7 @@ export class ModePlayer {
     f.root.quaternion.setFromRotationMatrix(M)
     f.root.position.set(s.at.x, s.at.y, s.at.z)
     // what flies turns about its middle; what rolls leans about its tyres
-    const mid = row.motion?.model === 'air' ? row.body.height * 0.5 : 0
+    const mid = row.medium === 'air' ? row.body.height * 0.5 : 0
     if (mid) f.root.position.add(X.set(0, mid, 0)).sub(Y.multiplyScalar(mid))
     f.pose(s, dt, this.time)
     if (f.person) this.overlay?.(f.root, f.person, s.phase, s.speed)
@@ -239,7 +282,8 @@ export class ModePlayer {
   private look(row: ModeRow, dt: number): void {
     const { camera, orbit } = this.h
     const s = this.state, cam = row.camera, foot = row.scheme === 'foot', first = this.firstPerson
-    const yaw = foot ? s.look.yaw : s.yaw + this.view.yaw
+    // through a roll or a loop the view keeps the way it was going: a nose that comes over the top points back
+    const yaw = foot ? s.look.yaw : (s.stunt?.yaw ?? s.yaw) + this.view.yaw
     if (first) {
       const { fwd, right, up } = axes(s.yaw, foot ? 0 : s.pitch, foot ? 0 : s.roll)
       EYE.set(s.at.x, s.at.y, s.at.z)
@@ -253,8 +297,10 @@ export class ModePlayer {
         UP.set(0, 1, 0)
       } else {
         // the rider's head stays nearer level than the machine
-        const roll = row.motion?.model === 'air' ? 1 : 0.55
-        UP.set(0, 1, 0).lerp(Y.set(up.x, up.y, up.z), roll).normalize()
+        const roll = row.medium === 'air' ? 1 : 0.55
+        // bolted to what flies, right round with it. A part share of an up that points down is no way up at all
+        if (roll === 1 || up.y < 0) UP.set(up.x, up.y, up.z)
+        else UP.set(0, 1, 0).lerp(Y.set(up.x, up.y, up.z), roll).normalize()
         AIM.set(fwd.x, fwd.y, fwd.z).applyAxisAngle(UP, -this.view.yaw).applyAxisAngle(X.set(right.x, right.y, right.z), this.view.pitch)
       }
       camera.position.copy(EYE)
@@ -265,10 +311,10 @@ export class ModePlayer {
     }
     // behind: the camera comes round after the body rather than being bolted to it
     const winged = row.scheme === 'wing' || row.scheme === 'flap'
-    const pitch = foot ? s.look.pitch : (winged ? s.path * 0.8 : 0) + this.view.pitch
-    const back = cam.back * (1 + clamp(Math.abs(s.speed) / 260, 0, 0.35))
+    const pitch = foot ? Math.min(s.look.pitch, upLimit()) : (winged && !s.stunt ? s.path * 0.8 : 0) + this.view.pitch
+    const back = cam.back * (1 + clamp(Math.abs(s.speed) / 260, 0, 0.35)) * (this.aiming && !foot ? 0.72 : 1) * (this.h.behind?.() ?? 1)
     if (this.snap) { this.camYaw = yaw; this.camPitch = pitch; this.camBack = back }
-    const k = foot || this.dragging ? 1 : ease(5.5, dt)
+    const k = foot || this.dragging ? 1 : ease(this.aiming ? 14 : 5.5, dt)
     this.camYaw = wrap(this.camYaw + wrap(yaw - this.camYaw) * k)
     this.camPitch += (pitch - this.camPitch) * k
     const cp = Math.cos(this.camPitch)

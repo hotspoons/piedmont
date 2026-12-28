@@ -21,6 +21,9 @@ import { Fists, type Hands } from './hands'
 import { EMPTY_PEOPLE, peopleOf, type PeopleDoc } from './npcspecs'
 import { fightPose } from './poses'
 
+/** no water there, or a bridge over it */
+const dryAt = (s: { waterAt: (x: number, z: number) => { under?: boolean } | null }, x: number, z: number): boolean => { const w = s.waterAt(x, z); return !w || !!w.under }
+
 export interface PeopleHost {
   scene: THREE.Scene
   actors: ActorWorld
@@ -96,7 +99,7 @@ export class PeopleLayer {
       },
       open: (x, y) => {
         const s = this.h.site()
-        return !!s && s.edgeDistance(x, -y) > 0.6 && !s.insideBuilding(x, -y, 0.6) && !s.waterAt(x, -y)
+        return !!s && s.edgeDistance(x, -y) > 0.6 && !s.insideBuilding(x, -y, 0.6) && dryAt(s, x, -y)
       },
       room: (x, y, z) => {
         const s = this.h.site()
@@ -149,6 +152,8 @@ export class PeopleLayer {
 
   /** the fighting keys mean something: there is somebody here, or the program said so */
   get fighting(): boolean { return this.allowed ?? (this.trouble || !!this.crowd?.list.some((n) => n.gap < 5)) }
+  /** somebody means the player harm now, or did a moment ago. `fighting` is only that they could: a program allows it for a whole game */
+  get danger(): boolean { const c = this.crowd; return !!c && (c.me.f.since < 8 || c.list.some((n) => n.foe === c.me.e && n.gap < 40)) }
   /** there is more here than people going about their day: somebody who was put here, or a fight */
   private get trouble(): boolean { const c = this.crowd; return !!c && (c.me.f.since < 12 || c.me.f.hp < c.me.f.max || c.list.some((n) => !n.extra || n.foe === c.me.e)) }
   /** the player's health, 0…1; null when nothing here could change it */

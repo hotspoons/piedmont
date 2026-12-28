@@ -6,7 +6,7 @@
 // the defaults — never type numbers from a screenshot.
 //
 // Tabs are the top-level groups below; each tab's sections are the panel's sub-groups.
-import { MODES, MODE_IDS, modeKnob, type ModeId } from './game/modes/registry'
+import { modeRow, MODE_IDS, modeKnob, type ModeId } from './game/modes/registry'
 import { tune, type TuneKey, type TuneSection } from '@apex/engine/app/TunePanel'
 import { PROFILES, type DriveProfile } from '@apex/engine/physics/profiles'
 import { OPEN_CONE, coneOutside, travelCone, type ConeKnobs, type TravelCone } from './lod/travelcone'
@@ -73,6 +73,11 @@ export let CROP_WIND = 1
 export let CROP_GLOW = 0
 
 // --- weather ------------------------------------------------------------------------------------
+/** how well the place is kept: 0 tidy, 0.35 lived-in, 0.65 worn, 1 neglected, and any mix between (world/upkeep.ts) */
+export let UPKEEP = 0.35
+/** weeds standing along walls, fences, rails and lots, and litter lying about, ×: the detail level's share of them */
+export let UPKEEP_WEEDS = 1
+export let UPKEEP_LITTER = 1
 /** 0 clear, 1 rain, 2 sleet, 3 snow, 4 ice, 5 cloudy, 6 overcast, 7 storm, 8 simulated, 9 real (visuals/weather.ts WEATHERS) */
 export let WEATHER = 0
 /** the box of falling particles that follows the camera, × the weather's own size */
@@ -1093,6 +1098,14 @@ export let FAR_WORLD = 1
 export let TREE_FINE_M = 650
 /** with the far world on, how far off a block's windows, trim and signs are still drawn, metres to its middle: a window is under a pixel there */
 export let DRESS_REACH_M = 1500
+/** with the far world on, past this a finished road (asphalt, paint, kerb, bank) gives way to its plain ribbon, metres */
+export let ROAD_REACH_M = 1100
+/** how far off street furniture is drawn, metres: signs, letterboxes and bins; lamps, whose light is seen from afar; the rest */
+export let SIGN_REACH_M = 500
+export let LAMP_REACH_M = 1600
+export let FURNITURE_REACH_M = 900
+/** higher over the ground than this, near work starts to count as further off by the height above it, metres: a jet has no use for kerbs */
+export let BUILD_LOW_M = 150
 /**
  * Milliseconds of crescent fill per frame. New trees are past the draw radius, so this can stay
  * small; the hitch it removes is the one that used to measure the whole ring in one frame.
@@ -1454,6 +1467,10 @@ export let WET_SPREAD = 1.25
 export let HUD_ROAD_NAME = 1
 /** ground elevation and compass heading alongside the speed and surface */
 export let HUD_TELEMETRY = 1
+/** the small map's lean, degrees from straight down: more sees further ahead and less to the sides */
+export let MAP_LEAN = 54
+/** the small map's own zoom at a standstill, px a metre; it draws back with speed and height by itself */
+export let MAP_ZOOM = 1
 /**
  * Keep the screen on while this page is visible (the Screen Wake Lock API). For a soak: the test
  * rig driving for an hour, a probe sampling the frame — all of it ends the moment the display
@@ -1617,6 +1634,14 @@ export let COCKPIT_ROLL = 0.6
 export let CHASE_BACK = 7.5
 export let CHASE_UP = 2.6
 export let CHASE_LOOK_AHEAD = 6
+/** degrees the view widens by at a jet's speed; from 45 m/s up, in whatever goes that fast. 0: it never does */
+export let SPEED_FOV = 16
+/** times the usual tremble low and fast, or on the burner. 0: none. A system set to reduced motion has neither */
+export let SPEED_SHAKE = 1
+/** degrees a view from behind, in a car, on foot or on anything else, may look up; the first person looks where it likes */
+export let CAM_UP_DEG = 45
+/** what a driver holds out of the window with no gun of their own: 0 as the world or the game says, -1 nothing, 1 a pistol, 2 a rifle, 3 a shotgun */
+export let DRIVER_GUN = 0
 export let CHASE_LAG = 8
 /** a look round the car with the mouse comes back behind it after this many metres (0: it stays), this fast (1/s) */
 export let LOOK_RETURN_M = 12
@@ -1687,6 +1712,8 @@ export let FURNITURE_BOOM_SNAP_M = 45
 export let PARKING_STALL_W = 2.6
 /** cars standing at the kerb and in the lots (world/parkedcars.ts): 1 is a weekday, 0 is none. Reload to repark. */
 export let PARKED_CARS = 1
+/** boats lying at the shores that have a road near them (game/modes/moorings.ts): 1 is a few, 0 is none */
+export let MOORED_BOATS = 1
 export let PARKING_STALL_D = 5.4
 /** the drive aisle between two facing rows, for lots with no aisle mapped (m) */
 export let PARKING_AISLE_W = 6.5
@@ -2239,6 +2266,16 @@ export const TUNE_TABS: TuneTab[] = [
         ],
       },
       {
+        title: 'upkeep',
+        scope: 'world',
+        collapsed: false,
+        keys: [
+          tune('UPKEEP', () => UPKEEP, (v) => (UPKEEP = v), [0, 1], 0.01, 'how well the place is kept: 0 Idyllic, 0.35 Lived-in, 0.65 Worn, 1 Neglected, and any mix between. Yards, weeds, grit, stains, walls, roofs, rust, glass and cars all read it'),
+          tune('UPKEEP_WEEDS', () => UPKEEP_WEEDS, (v) => (UPKEEP_WEEDS = v), [0, 2], 0.05, 'standing weeds along walls, fences, guard rails, poles and lots ×'),
+          tune('UPKEEP_LITTER', () => UPKEEP_LITTER, (v) => (UPKEEP_LITTER = v), [0, 2], 0.05, 'cups, cans, bags and paper ×'),
+        ],
+      },
+      {
         title: 'weather',
         scope: 'world',
         collapsed: false,
@@ -2581,6 +2618,11 @@ export const TUNE_TABS: TuneTab[] = [
           tune('FAR_WORLD', () => FAR_WORLD, (v) => (FAR_WORLD = v), [0, 1], 1, '1 = woods to the horizon and plain buildings far ahead, made in a worker; 0 = only what is planted round the eye. Reload to apply'),
           tune('TREE_FINE_M', () => TREE_FINE_M, (v) => (TREE_FINE_M = v), [450, 1400], 50, 'with the far woods on, how far out each tree is checked against the roads and houses as drawn (m)'),
           tune('DRESS_REACH_M', () => DRESS_REACH_M, (v) => (DRESS_REACH_M = v), [600, 4000], 100, 'with the far world on, how far off the windows, trim and signs of a block are drawn (m)'),
+          tune('ROAD_REACH_M', () => ROAD_REACH_M, (v) => (ROAD_REACH_M = v), [300, 6000], 100, 'with the far world on, how far off finished roads are drawn before their plain ribbon takes over (m)'),
+          tune('SIGN_REACH_M', () => SIGN_REACH_M, (v) => (SIGN_REACH_M = v), [100, 4000], 50, 'how far off signs, letterboxes and bins are drawn (m)'),
+          tune('LAMP_REACH_M', () => LAMP_REACH_M, (v) => (LAMP_REACH_M = v), [200, 6000], 100, 'how far off street lamps are drawn (m)'),
+          tune('FURNITURE_REACH_M', () => FURNITURE_REACH_M, (v) => (FURNITURE_REACH_M = v), [200, 6000], 100, 'how far off other street furniture is drawn (m)'),
+          tune('BUILD_LOW_M', () => BUILD_LOW_M, (v) => (BUILD_LOW_M = v), [0, 2000], 25, 'above this height over the ground, near detail is built less and less (m)'),
           tune('TREE_PLANT_BUDGET_MS', () => TREE_PLANT_BUDGET_MS, (v) => (TREE_PLANT_BUDGET_MS = v), [0.5, 12], 0.5, 'ms per frame spent measuring trees that just entered the ring'),
           tune('TREE_PATCH', () => TREE_PATCH, (v) => (TREE_PATCH = v), [0, 1], 1, '1 = upload only the trees that entered or left; 0 = rewrite every card'),
           tune('TREE_SPARE_M', () => TREE_SPARE_M, (v) => (TREE_SPARE_M = v), [0, 2000], 50, 'metres past the plant radius kept on the GPU but not drawn. 0 = off. Farther than this, the slot is freed'),
@@ -2754,6 +2796,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('BUILDING_DRESSING', () => BUILDING_DRESSING, (v) => (BUILDING_DRESSING = v), [0, 1], 1, 'windows, doors, gutters and trim on the generated massing'),
           tune('DOORS', () => DOORS, (v) => (DOORS = Math.round(v)), [0, 1], 1, 'doors and garages open as you come to them, and buildings can be gone into'),
           tune('PARKED_CARS', () => PARKED_CARS, (v) => (PARKED_CARS = v), [0, 1.5], 0.1, 'how many cars stand at the kerb and in the lots'),
+          tune('MOORED_BOATS', () => MOORED_BOATS, (v) => (MOORED_BOATS = v), [0, 3], 0.1, 'how many boats lie at the shores for anybody to take, where a road comes near the water'),
           tune('DRESS_WINDOW_WALLS', () => DRESS_WINDOW_WALLS, (v) => (DRESS_WINDOW_WALLS = v), [1, 4], 1, 'how many elevations get glass: the street\u2019s first, then the longest'),
           tune('WINDOW_ROOMS', () => WINDOW_ROOMS, (v) => (WINDOW_ROOMS = Math.round(v)), [0, 1], 1, 'a parallax room behind every dressing window (floor, ceiling, back wall, curtains). 0 = flat panes'),
           tune('FACADE_PROC', () => FACADE_PROC, (v) => (FACADE_PROC = Math.round(v)), [0, 1], 1, 'procedural facades on the tall buildings: bays, storeys, storefronts, cornices and rooms, over the wall’s own colour or brick'),
@@ -3121,14 +3164,21 @@ export const TUNE_TABS: TuneTab[] = [
         ],
       },
       {
+        title: 'the driver’s gun',
+        keys: [tune('DRIVER_GUN', () => DRIVER_GUN, (v) => (DRIVER_GUN = v), [-1, 3], 1, 'held out of the window with RB, fired with LB, where a vehicle has no weapons and the player none: 0 as the world or game says, -1 nothing, 1 pistol, 2 rifle, 3 shotgun', { lerp: 'step' })],
+      },
+      {
         title: 'ways of getting about (Tab)',
-        keys: MODE_IDS.map((id) => tune(modeKnob(id), () => modeOverride(id), (v) => (MODE_SAYS[id] = v), [-1, 1], 1, `${MODES[id].name}: 0 as the world says, 1 always offered, -1 never`, { scope: 'world' })),
+        keys: MODE_IDS.map((id) => tune(modeKnob(id), () => modeOverride(id), (v) => (MODE_SAYS[id] = v), [-1, 1], 1, `${modeRow(id).name}: 0 as the world says, 1 always offered, -1 never`, { scope: 'world' })),
       },
       {
         title: 'chase',
         keys: [
           tune('CHASE_BACK', () => CHASE_BACK, (v) => (CHASE_BACK = v), [2, 30], 0.5),
           tune('CHASE_UP', () => CHASE_UP, (v) => (CHASE_UP = v), [0.5, 15], 0.1),
+          tune('CAM_UP_DEG', () => CAM_UP_DEG, (v) => (CAM_UP_DEG = v), [0, 80], 1, 'how far up a view from behind may look, degrees: car, on foot, everything'),
+          tune('SPEED_FOV', () => SPEED_FOV, (v) => (SPEED_FOV = v), [0, 40], 1, 'degrees the view widens by at speed: from 45 m/s (100 mph) up, all of it at a jet’s pace on the burner; 0 = never'),
+          tune('SPEED_SHAKE', () => SPEED_SHAKE, (v) => (SPEED_SHAKE = v), [0, 4], 0.1, 'how much the view trembles low and fast, or on the burner; 0 = not at all'),
           tune('CHASE_LOOK_AHEAD', () => CHASE_LOOK_AHEAD, (v) => (CHASE_LOOK_AHEAD = v), [0, 40], 0.5),
           tune('LOOK_RETURN_M', () => LOOK_RETURN_M, (v) => (LOOK_RETURN_M = v), [0, 100], 1, 'metres driven after a mouse look is let go before the view swings back behind the car; 0 = it stays'),
           tune('LOOK_RETURN_RATE', () => LOOK_RETURN_RATE, (v) => (LOOK_RETURN_RATE = v), [0.5, 10], 0.1, 'how fast it swings back'),
@@ -3149,6 +3199,8 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('HUD_ROAD_NAME', () => HUD_ROAD_NAME, (v) => (HUD_ROAD_NAME = v), [0, 1], 1, 'show the name of the road you are on while driving'),
           tune('HUD_TELEMETRY', () => HUD_TELEMETRY, (v) => (HUD_TELEMETRY = v), [0, 1], 1, 'show ground elevation and compass heading while driving'),
+          tune('MAP_LEAN', () => MAP_LEAN, (v) => (MAP_LEAN = v), [0, 62], 1, 'the small map leans back this many degrees: more sees further ahead'),
+          tune('MAP_ZOOM', () => MAP_ZOOM, (v) => (MAP_ZOOM = v), [0.3, 3], 0.05, 'the small map at a standstill, pixels a metre. It draws back with speed by itself'),
         ],
       },
       {

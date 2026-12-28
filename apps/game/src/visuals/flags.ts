@@ -15,6 +15,7 @@ import * as THREE from 'three'
 import { chainCompile, injectWetStreak } from './shading'
 import { PAVE_LIB_GLSL, PAVE_ORIGIN_GLSL, paveTextures } from './pavetex'
 import { paveDetail } from './pavement'
+import { UPKEEP_PARS, upkeep } from './upkeep'
 
 export const FLAG = { walk: 0, kerb: 1, domes: 2, brick: 3, city: 4, domesRed: 5, grate: 6, throat: 7, turf: 8, soil: 9, street: 10 } as const
 
@@ -33,9 +34,59 @@ varying vec2 vFgW;
 varying vec3 vFg;
 uniform float pvDetail;
 ${PAVE_LIB_GLSL}
+${UPKEEP_PARS}
 vec2 fgTilt = vec2(0.0);
 float fgRough = 0.92;
-vec3 fgSurface() {
+// WHAT YEARS OF NOT BEING SWEPT LEAVE (world/upkeep.ts), over whatever was poured: the damp's black bloom, sand and
+// leaves in the gutter, oil and rust on a drive, gum on a city walk. joint: how near a joint this is, 0 to 1
+vec3 fgWorn(vec3 col, float kind, vec2 uv, float px, vec4 m1, vec4 m2, float joint) {
+  float spill = upAmt(uUpB.z, vUpkeep), grit = upAmt(uUpB.x, vUpkeep), sprout = upAmt(uUpA.w, vUpkeep);
+  if (spill + grit + sprout <= 0.0) return col;
+  bool drive = kind > 9.5, pale = kind != 10.0 && kind != 14.0;
+  float n = m1.g * 0.62 + m2.r * 0.38;
+  if (pale) {
+    // mildew: concrete goes grey-black in clouds, and streaked where the water runs off it
+    float bloom = smoothstep(0.58 - 0.3 * spill, 0.86 - 0.26 * spill, n);
+    col = mix(col, col * vec3(0.42, 0.41, 0.355), bloom * (0.3 + 0.6 * spill));
+    // no two slabs were poured the same year, and none of them is white any more
+    col *= mix(vec3(1.0), vec3(0.74, 0.72, 0.66), spill) * (1.0 + 0.22 * spill * (m2.a - 0.5));
+  }
+  if (drive && spill > 0.0) {
+    // where the engine stands, two metres apart up the drive, off the middle
+    vec2 b = vec2(uv.x, uv.y / 5.2), bi = floor(vec2(0.0, b.y)), bh = pvHash2(bi + floor(vFgW * 0.05) + 19.0);
+    float r = length(vec2(uv.x - (bh.x - 0.5) * 1.1, (fract(b.y) - 0.3 - 0.4 * bh.y) * 5.2)) + (m2.r - 0.5) * 0.4 + (m2.a - 0.5) * 0.12;
+    float drip = 1.0 - smoothstep(0.1, 0.24 + 0.3 * bh.y, r);
+    col = mix(col, bh.x > 0.8 ? vec3(0.12, 0.06, 0.03) : vec3(0.026, 0.024, 0.022), drip * spill * 0.75);
+    fgRough = mix(fgRough, 0.6, drip * spill * 0.6);
+    // and the two tracks it comes and goes by
+    col *= 1.0 - 0.2 * spill * pvIn(abs(abs(uv.x) - 0.78) - 0.14, 0.16) * (0.5 + m1.r * 0.5);
+  }
+  if (kind == 4.0 && spill > 0.0 && px < 0.05) {
+    vec2 g = vFgW * 3.3, id = floor(g), h = pvHash2(id + 7.0);
+    float gum = step(pvHash(id + 31.0), 0.1 + 0.4 * spill) * pvIn(length((fract(g) - 0.5 - 0.6 * (h - 0.5)) / 3.3) - 0.011 - 0.012 * h.x, px);
+    col = mix(col, vec3(0.05, 0.048, 0.046), gum * 0.8);
+  }
+  if (grit > 0.0) {
+    // the gutter pan is the low side of a kerb: 1 there, 0 on its top
+    float pan = kind == 1.0 ? 1.0 : 0.0;
+    float lie = smoothstep(0.76 - 0.34 * grit - 0.24 * pan, 0.96 - 0.28 * grit - 0.2 * pan, m2.g * 0.6 + m1.r * 0.4 + 0.2 * joint);
+    vec3 dirt = mix(vec3(0.17, 0.142, 0.104), vec3(0.082, 0.056, 0.034), smoothstep(0.45, 0.7, m2.r)) * (0.75 + 0.5 * texture2D(pvMac, vFgW * 1.5).a);
+    col = mix(col, dirt, lie * min(1.0, grit * 1.3) * (0.45 + 0.4 * pan));
+    fgRough = mix(fgRough, 1.0, lie * grit);
+  }
+  if (sprout > 0.0) {
+    // grass and moss in the joints, and in from the edge, thick in one place and nothing in the next
+    float where_ = smoothstep(0.68 - 0.34 * sprout, 0.8 - 0.28 * sprout, m2.g * 0.45 + m1.g * 0.25 + 0.3 * texture2D(pvMac, vFgW * 0.62 + 0.4).r);
+    float blade = texture2D(pvMac, vFgW * 2.3).a;
+    float on = joint * where_ * smoothstep(0.32, 0.6, blade + sprout * 0.24);
+    col = mix(col, mix(vec3(0.034, 0.06, 0.015), vec3(0.105, 0.125, 0.04), blade) * (0.8 + 0.4 * m2.r), on * 0.92);
+    fgRough = mix(fgRough, 1.0, on);
+    fgTilt *= 1.0 - 0.6 * on;
+  }
+  return col;
+}
+float fgJoint = 0.0; // how near a joint: what grows there reads it
+vec3 fgLaid() {
   vec2 uv = vFg.xy;
   float kind = floor(vFg.z + 0.5);
   vec2 wx = dFdx(vFgW), wy = dFdy(vFgW);
@@ -89,6 +140,7 @@ vec3 fgSurface() {
     c *= 1.0 + 0.10 * pvIn(abs(abs(uv.x) - 0.78) - 0.16, 0.12);
     c *= 1.0 - 0.4 * smoothstep(0.62, 0.8, m2.r) * smoothstep(0.55, 0.7, m1.g);
     float cr = pvLine((m1.b - 0.004) * 1.6, 0.004, px) * step(0.45, tone);
+    fgJoint = pvLine((m1.b - 0.008) * 1.6, 0.02, px) * step(0.3, tone);
     return mix(c, vec3(0.018), cr * 0.8);
   }
   if (kind == 14.0) {
@@ -118,6 +170,7 @@ vec3 fgSurface() {
     c *= 1.0 + (skin - 0.5) * 0.35 * near;
     fgTilt = ((vec2(skin, texture2D(pvMac, vFgW * 0.7).a) - 0.5) * 0.35 * near + (pvHash2(sid) - 0.5) * 0.03 * show);
     fgRough = 0.72;
+    fgJoint = max(pvLine(ex, 0.013, pu), pvLine(ey, 0.013, pv));
     return mix(c, a * 0.4, j * 0.85);
   }
   if (kind == 13.0) {
@@ -134,6 +187,7 @@ vec3 fgSurface() {
     vec3 c = mix(a, b, mix(0.5, t, show)) * (0.8 + 0.4 * m2.r) * (0.85 + 0.3 * m1.g);
     float j = max(pvLine(f.x, 0.0035, pu), pvLine(f.y, 0.0035, pv));
     fgTilt = (pvHash2(org) - 0.5) * 0.06 * show;
+    fgJoint = max(pvLine(f.x, 0.008, pu), pvLine(f.y, 0.008, pv));
     return mix(c, vec3(0.12, 0.105, 0.085), j * 0.8);
   }
   if (kind == 3.0) {
@@ -147,6 +201,7 @@ vec3 fgSurface() {
     vec2 e = vec2(0.1, 0.05) - abs(f);
     float j = max(pvLine(e.x, 0.004, pu), pvLine(e.y, 0.004, pv));
     fgTilt = (pvHash2(id) - 0.5) * 0.07 * show;
+    fgJoint = max(pvLine(e.x, 0.009, pu), pvLine(e.y, 0.009, pv));
     return mix(b, vec3(0.13, 0.115, 0.09), j * 0.8);
   }
   // a flag's length along the walk: five feet, a three-metre kerb stone, or the city's wide square
@@ -176,6 +231,9 @@ vec3 fgSurface() {
   col *= 1.0 + 0.09 * (pvLine(dv, 0.045, pv) - pvLine(dv, 0.012, pv));
   float joint = max(pvLine(dv, 0.006, pv), pvLine(du, 0.006, pu));
   col = mix(col, vec3(0.055, 0.052, 0.045), joint * 0.85);
+  // a tuft leans out over the groove it is rooted in
+  float over = 0.018 + 0.05 * upAmt(uUpA.w, vUpkeep) * m2.a;
+  fgJoint = max(pvLine(dv + (m2.a - 0.5) * 0.03, over, pv), pvLine(du + (m2.a - 0.5) * 0.03, over, pu));
   if (pvDetail > 0.5) {
     // a crack in one flag in six, wandering; and the joints an old walk has let the grass into
     float cr = pvLine((m2.b - 0.005) * 0.4, 0.0022, px) * step(0.83, pvHash(id + 5.0));
@@ -185,6 +243,14 @@ vec3 fgSurface() {
   }
   return col;
 }
+vec3 fgSurface() {
+  vec3 col = fgLaid();
+  float kind = floor(vFg.z + 0.5);
+  // not the drain, the dome pads or the planted pits
+  if (kind == 2.0 || (kind > 4.5 && kind < 9.5)) return col;
+  vec2 wx = dFdx(vFgW), wy = dFdy(vFgW);
+  return fgWorn(col, kind, vFg.xy, max(1e-4, max(length(wx), length(wy))), texture2D(pvMac, vFgW / 32.0), texture2D(pvMac, vFgW / 4.0), fgJoint);
+}
 `
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }
 let mat: THREE.MeshStandardMaterial | null = null
@@ -193,6 +259,7 @@ export function flagMaterial(): THREE.MeshStandardMaterial {
   if (mat) return mat
   mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, side: THREE.DoubleSide })
   mat.name = 'flags'
+  upkeep(mat, 'own')
   mat.userData.soaks = 0.7 // open concrete: damp, with little standing on it
   const { agg, mac } = paveTextures()
   chainCompile(mat, (s: Shader) => {
@@ -207,6 +274,6 @@ export function flagMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <metalnessmap_fragment>', 'roughnessFactor *= fgRough;\n#include <metalnessmap_fragment>')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + (viewMatrix * vec4(fgTilt.x, 0.0, fgTilt.y, 0.0)).xyz);')
     injectWetStreak(s)
-  }, 'flags2')
+  }, 'flags4')
   return mat
 }

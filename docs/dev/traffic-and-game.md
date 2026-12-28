@@ -119,6 +119,39 @@ opening it is not a hitch. `probes/finish.mjs` checks it end to end.
 From a console or the bridge, `piedmont.chrome` (mode, policy, settings, input, menu, HUD, pause,
 teleport) and `piedmont.finish` expose all of this.
 
+## The map and the HUD
+
+`game/map/` is one map at two sizes: in the corner it follows the player, opened it is theirs to move and
+`openMap` in `main.ts` holds the game still. There is no imagery in it. It draws the bake's own vectors.
+
+| File | What it does |
+|---|---|
+| `gamemap.ts` | the page's end: the camera, pointer, keys and pad, and the few elements over the picture. It sends the worker one small message when something moved |
+| `mapview.ts` | the tilted camera, both ways: ground to picture and back, and the WebGL matrix. Pure |
+| `mapcells.ts` | a square of the bake as triangles, names and places. A square is a `vt/0` tile, a coarse `vt/<z>` tile, or a square kilometre cut from a map that comes whole. Pure |
+| `mapsea.ts` | the sea and tidal rivers, traced in the heights of the terrain pyramid (or of the one height picture of a map without) |
+| `route.ts` | the way by road over the traffic's `Network`, with the junctions made whole (`joined`: one-way exits and slip roads the bake lists no arm for). Pure |
+| `mapcore.ts`, `map.worker.ts` | the worker: which squares, fetching, the route, and a picture when something changed |
+| `mapgl.ts`, `mapink.ts` | the drawing: WebGL2 for ground, roads, bridges and blocks; 2D for names, places, marks and the player |
+
+- The colours and widths of roads are `LINES` and `FILLS` in `mapcells.ts`. Which places get which picture is
+  `PLACES` there; the pictures are `ui/gameicons.ts`.
+- `MAP_LEAN` and `MAP_ZOOM` (F6, *what the readout says*) set the small map for a world.
+- A program marks the map with `api.mark(id, at, kind)`. `kind` may be the name of a map picture without its
+  `p-` (`lantern`, `crown`, `crate`, `home`...).
+- `piedmont.map.stats()` gives the page's own milliseconds a frame and what the worker last said: squares,
+  triangles, draw calls, milliseconds a picture.
+- The sea and every tidal river are in no list of the bake. The map traces them in the ground's heights
+  (`mapsea.ts`) by the rule the game draws the sea by (`world/channels.ts`), so they follow `WATER_LEVEL_M`, on
+  every map and from any distance. A tile whose ground stays above the sea is never fetched.
+- Coarse tiles carry the main roads, the water lines and the open water that shows at their scale. A tiled world
+  baked before the open water was in them has no ponds or inland lakes from far out until
+  `python -m piedmont_bake vectors <slug>` writes its coarse tiles again.
+
+The HUD (`ui/gamehud.ts`) stands about the map: `--map-x`, `--map-y`, `--map-w` and `--map-h` say where the map
+is, and the job in hand, the bars and the speed are placed from them. `ui/gamepics.ts` finds the picture for a
+mode, a spell, a weapon or a mark, by id and then by kind, so a new one has a picture without anybody drawing it.
+
 ## Audio
 
 - **The engine sound** is `@apex/enginesim` (engine-sim as a Web Audio node) on its own bus:

@@ -5,6 +5,7 @@
 //   2. HOW MUCH — ways and kilometres of centreline inside it.
 //   3. WHICH ROAD IS THE SPINE — `primary` is not decoration: it becomes the spine, and the
 //      profile, the structures and every branch's `s_on_primary` are measured along it.
+import { VEHICLES } from '../../game/vehicles/library'
 import { button, confirm, el, toast } from '../../ui/shell'
 import { bodyOf, callout, emptyState, focusField, group, progress, segmented, select, setFieldError, setGroupError, slider, textField, toggle }
   from '../../ui/controls'
@@ -14,7 +15,9 @@ import { assetsvc } from '../../assets/assetsvc'
 import { type SurfaceRole } from './api'
 import { slugFromName } from './slug'
 import { weatherLabel, WEATHERS, type WeatherChoice } from '../../weather/system'
-import { MODE_IDS, modeRow } from '../../game/modes/registry'
+import { UPKEEP } from '../../world/upkeep'
+import { modeIds, modeRow } from '../../game/modes/registry'
+import { SIDEARMS } from '../../game/powers/armout'
 import { worldName } from './frame'
 
 /**
@@ -660,6 +663,19 @@ export class DefinePanel {
           this.changed()
         },
       }),
+      select<string>({
+        label: 'Upkeep',
+        // a number or a table of its own was written by hand or by an agent: it is kept until something else is picked
+        value: typeof look.upkeep === 'string' ? look.upkeep : look.upkeep === undefined ? 'own' : 'table',
+        note: 'How well the place is kept: lawns, weeds, walls, roofs, signs and cars. It varies from lot to lot by itself. A player can choose another in the game',
+        options: [{ value: 'own', label: 'Not set' }, ...UPKEEP.map((v) => ({ value: v.id, label: `${v.label}: ${v.note[0].toLowerCase()}${v.note.slice(1)}` })), ...(look.upkeep !== undefined && typeof look.upkeep !== 'string' ? [{ value: 'table', label: 'Its own amounts' }] : [])],
+        onChange: (v) => {
+          if (v === 'table') return
+          if (v === 'own') delete look.upkeep
+          else look.upkeep = v
+          this.changed()
+        },
+      }),
       slider({
         label: 'Hill height',
         value: look.relief ?? 1,
@@ -702,11 +718,11 @@ export class DefinePanel {
     return g
   }
 
-  /** the ways of getting about it offers: a switch a row of the game's own table (game/modes/registry.ts) */
+  /** the ways of getting about it offers: a switch a row of the game's own table (game/vehicles) */
   private aboutGroup(): HTMLElement {
     const look = (this.draft.look ??= {})
     const g = group('Getting about', { collapsed: !look.modes, note: 'What a player can change to in this world. With everything off, the car is left.' })
-    bodyOf(g).append(...MODE_IDS.map((id) => toggle({
+    bodyOf(g).append(...modeIds().filter((id) => VEHICLES.use(id).def.tab).map((id) => toggle({
       label: modeRow(id).name,
       value: look.modes?.[id] !== false,
       note: modeRow(id).note,
@@ -720,6 +736,24 @@ export class DefinePanel {
         this.changed()
       },
     })))
+    const arms = (set: { hand?: string; aircraft?: boolean }) => {
+      const next = { ...look.arms, ...set }
+      if (!next.hand) delete next.hand
+      if (next.aircraft !== false) delete next.aircraft
+      if (Object.keys(next).length) look.arms = next
+      else delete look.arms
+      this.changed()
+    }
+    bodyOf(g).append(
+      select({
+        label: 'A driver’s gun',
+        value: look.arms?.hand ?? '',
+        note: 'Held out of the window of a car with no weapons of its own, when the player carries none',
+        options: [{ value: '', label: 'None' }, ...SIDEARMS.map((id) => ({ value: id, label: id.replace(/^./, (c) => c.toUpperCase()) }))],
+        onChange: (v) => arms({ hand: v }),
+      }),
+      toggle({ label: 'Aircraft have guns', value: look.arms?.aircraft !== false, note: 'Helicopter, plane and jet', onChange: (on) => arms({ aircraft: on }) }),
+    )
     return g
   }
 

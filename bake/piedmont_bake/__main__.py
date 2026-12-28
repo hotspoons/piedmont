@@ -290,7 +290,7 @@ def cmd_vectors(a: argparse.Namespace) -> None:
 
     It ALSO writes the coarse vector LODs (`vtiles.write_levels`) beside `vt/0` when the site carries
     a raster pyramid, exactly as a fresh `export_site` does — so a world baked before the LODs grew
-    gains its overview bundle here. `--force` re-tiles a site below the inline threshold, for the case
+    gains its overview bundle here, and one from before the ponds were in it gains those. `--force` re-tiles a site below the inline threshold, for the case
     where the coarse bundle is what is wanted.
     """
     from . import export, vtiles

@@ -25,6 +25,7 @@
 //   fground = the ground along the wall here, and its rise per metre along (far below = not asked)
 import { glassF0, glassUniforms, markGloss } from './gloss'
 import { PANE_FRAME_VERT, ROOM_GLSL, windowUniforms } from './windows'
+import { UPKEEP_PARS, upkeepUniforms } from './upkeep'
 
 export const facadeProcUniforms = {
   /** 1 on, 0 off */
@@ -64,6 +65,12 @@ varying vec3 vPaneN;
 varying vec3 vPaneT;
 varying vec3 vPaneB;
 ${ROOM_GLSL}
+${UPKEEP_PARS}
+#ifdef UPKEEP
+#define UP_HERE vUpkeep
+#else
+#define UP_HERE 0.5
+#endif
 float fpNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
@@ -124,8 +131,44 @@ vec4 fpOffice(vec2 p, vec3 d, float storey, float id, float lit, float px) {
   float fall = 1.0 / (1.0 + h.z * mix(0.55, 0.22, lit));
   return vec4(c * fall, lit * mix(0.55, 1.0, back));
 }
+// WHAT WEATHER HAS DONE TO A WALL (world/upkeep.ts). m: metres along it and up from its foot; top: its height, 0 if
+// nobody knows; paint: how much of it is paint, which chalks and comes off; the rest only gets dirty
+vec3 fpWorn(vec3 c, vec2 m, float top, float id, vec2 fw, float paint) {
+  float w = upAmt(uUpB.w, UP_HERE), p = upAmt(uUpC.x, UP_HERE) * paint;
+  if (w + p <= 0.0) return c;
+  vec3 n = normalize((vec4(vPaneN, 0.0) * viewMatrix).xyz);
+  // over the ground outside, where the wall knows it: its foot may be a metre under
+  float lift = vFGround.x > -5000.0 ? vFWallY - vFGround.x : m.y;
+  float px = max(fw.x, fw.y), near = 1.0 - smoothstep(0.03, 0.2, px), lum = dot(c, vec3(0.3, 0.6, 0.1));
+  float cloud = fpNoise(m * vec2(0.55, 0.8) + id * 37.0), fine = mix(0.5, fpNoise(m * vec2(5.0, 9.0) + id * 11.0), near);
+  if (p > 0.0) {
+    // the sun side goes chalky first
+    c = mix(c, vec3(lum) * 1.06 + 0.015, p * (0.28 + 0.3 * smoothstep(-0.2, 0.9, n.z)));
+    // and it lets go in scales, at the foot and wherever the wet gets in, down to grey wood
+    float scale = cloud * 0.42 + fpNoise(m * vec2(2.1, 6.0) + id * 5.0) * 0.34 + mix(0.5, fpNoise(m * vec2(16.0, 34.0)), near) * 0.24 + 0.13 * (1.0 - smoothstep(0.0, 1.3, m.y));
+    // across the street the scales run together: a soft greying, not black blots
+    float far_ = 0.12 * (1.0 - near);
+    float off_ = smoothstep(0.92 - 0.32 * p - far_, 0.95 - 0.29 * p + far_, scale);
+    c = mix(c, mix(c * 0.62, vec3(0.2, 0.178, 0.148) * (0.65 + 0.7 * fine), near), off_ * mix(0.7, 0.88, near));
+  }
+  if (w > 0.0) {
+    // rain carries the roof's dirt down in streaks, darkest under the eaves
+    float run = fpNoise(vec2(m.x * 2.6, m.y * 0.17) + id * 13.0) * 0.62 + mix(0.5, fpNoise(vec2(m.x * 9.0, m.y * 0.45) + id * 3.0), near) * 0.38;
+    float high = top > 0.5 ? 1.0 - smoothstep(0.0, 2.4 + 2.0 * cloud, top - m.y) : 0.35;
+    c *= 1.0 - w * (0.1 * cloud + 0.46 * smoothstep(0.44, 0.84, run) * (0.3 + 0.7 * high));
+    // green on the side the sun never dries, from the ground up
+    float shade_ = 1.0 - smoothstep(-0.75, 0.2, n.z), low = 1.0 - smoothstep(0.3, 3.2, lift);
+    float algae = smoothstep(0.66 - 0.42 * w, 1.12 - 0.34 * w, cloud * 0.42 + run * 0.2 + fine * 0.2 + 0.3 * low) * shade_ * w;
+    c = mix(c, c * vec3(0.52, 0.62, 0.4) + vec3(0.002, 0.006, 0.0), algae * 0.85);
+    // and earth, splashed up a hand or two by every shower
+    float splash = 1.0 - smoothstep(0.04, 0.16 + 0.5 * w * (0.4 + 0.6 * fine) * (0.5 + cloud), lift);
+    c = mix(c, vec3(0.108, 0.084, 0.058) * (0.7 + 0.6 * fine), splash * w * 0.62);
+  }
+  return c;
+}
 vec3 fpN = vec3(0.0);
 float fpBent = 0.0;
+float fpGrime = 0.0;
 float fpGlass = 0.0;
 float fpMetal = 0.0;
 vec3 fpGlow = vec3(0.0);
@@ -162,6 +205,7 @@ if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
       }
     }
     c *= 1.0 - 0.14 * fpNoise(m * vec2(0.5, 0.3) + vFStyle.y * 30.0);
+    c = fpWorn(c, m, vFWall.z, vFStyle.y, fw, c.r > c.b * 1.7 ? 0.0 : 1.0);
   } else if (cover == 11) {
     // the foundation, from the ground to the first floor: brick, painted block, or poured and stained
     vec2 m = vec2(vFWall.x, vFWallY - vFWall.w);
@@ -170,6 +214,15 @@ if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
     else if (vFStyle.y > 0.5) c *= 1.0 - 0.3 * max(fpJoint(m.y, 0.2, 0.012, fw.y), fpJoint(m.x + mod(floor(m.y / 0.2), 2.0) * 0.2, 0.4, 0.012, fw.x));
     else c *= 1.0 - 0.12 * fpJoint(m.y, 0.6, 0.01, fw.y);
     c *= 1.0 - 0.22 * fpNoise(m * vec2(1.3, 0.5) + vFStyle.y * 30.0) - 0.08 * fpNoise(m * 6.0);
+    float damp = upAmt(uUpB.w, UP_HERE);
+    if (damp > 0.0) {
+      // splashed from below, and white where salt has come out of it
+      float n1 = fpNoise(m * vec2(1.7, 0.5) + vFStyle.y * 9.0) * 0.5 + fpNoise(m * vec2(5.0, 1.3)) * 0.3 + fpNoise(m * 11.0) * 0.2;
+      float up_ = vFGround.x > -5000.0 ? vFWallY - vFGround.x : m.y;
+      c *= mix(vec3(1.0), vec3(0.7, 0.68, 0.6), damp);
+      c = mix(c, c * vec3(0.5, 0.5, 0.41), damp * smoothstep(0.28, 0.8, n1) * 0.8);
+      c = mix(c, vec3(0.108, 0.084, 0.058), damp * 0.75 * (1.0 - smoothstep(0.03, 0.16 + 0.5 * n1 * damp, up_)));
+    }
     // the wall above stands a finger proud and shades the top of it
     c *= 1.0 - 0.45 * fpIn(vFWall.z - m.y, 0.05, fw.y);
   } else if (cover == 9) {
@@ -180,6 +233,14 @@ if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
     c *= 0.72 + 0.5 * stain;
     c *= 1.0 - 0.28 * fpJoint(m.x, 3.0, 0.08, px);
     c *= 0.92 + 0.16 * winHash2(floor(m * 22.0)) * (1.0 - smoothstep(0.01, 0.05, px)) + 0.08 * smoothstep(0.01, 0.05, px);
+    float old = upAmt(uUpC.y, UP_HERE);
+    if (old > 0.0) {
+      // where it ponds: a dark silt with a pale rim, and something growing in the middle of the oldest
+      float pond = smoothstep(0.6 - 0.22 * old, 0.72 - 0.18 * old, stain), rim = pond * (1.0 - pond) * 4.0;
+      c = mix(c, vec3(0.062, 0.056, 0.046), pond * old * 0.7);
+      c = mix(c, vec3(0.2, 0.185, 0.155), rim * old * 0.4);
+      c = mix(c, vec3(0.05, 0.068, 0.024), old * smoothstep(0.78 - 0.16 * old, 0.84 - 0.12 * old, stain) * smoothstep(0.4, 0.6, fpNoise(m * 2.7)) * 0.8);
+    }
   } else {
     // shingles: courses of 14 cm up the slope, tabs of 30 cm
     vec2 m = vec2(vFWall.x, vFWallY * vFStyle.z);
@@ -190,6 +251,18 @@ if (uFacadeProc > 0.5 && vFStyle.x > 7.5) {
     c *= 1.0 + (winHash2(vec2(floor(u), row)) - 0.5) * 0.55 * seen;
     c *= 1.0 - 0.4 * seen * smoothstep(0.2, 0.0, fract(m.y / 0.14));
     c *= 0.86 + 0.28 * fpNoise(m * vec2(0.6, 0.25));
+    float old = upAmt(uUpC.y, UP_HERE);
+    if (old > 0.0) {
+      // the black streaks every pale roof in a damp country has, on the slope that dries last; and moss after them
+      vec3 rn = normalize((vec4(vPaneN, 0.0) * viewMatrix).xyz);
+      float shade_ = 1.0 - smoothstep(-0.5, 0.35, rn.z);
+      float run = fpNoise(vec2(m.x * 0.9, m.y * 0.1) + vFStyle.y * 21.0) * 0.6 + fpNoise(vec2(m.x * 3.1, m.y * 0.24)) * 0.4;
+      c *= 1.0 - 0.62 * old * (0.35 + 0.65 * shade_) * smoothstep(0.6 - 0.24 * old, 0.92 - 0.22 * old, run);
+      float tuft = fpNoise(m * vec2(1.3, 1.6) + 31.0) * 0.55 + fpNoise(m * 7.0) * 0.45;
+      c = mix(c, mix(vec3(0.042, 0.05, 0.02), vec3(0.074, 0.082, 0.034), fpNoise(m * 23.0)), shade_ * old * smoothstep(0.86 - 0.34 * old, 0.94 - 0.3 * old, tuft) * 0.85);
+      // a few tabs have gone, and what is under them is black
+      c = mix(c, vec3(0.026), step(winHash2(vec2(floor(u), row) + 3.0), 0.05 * old * old) * 0.75 * seen);
+    }
   }
   diffuseColor.rgb = c;
 }
@@ -309,6 +382,14 @@ if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5 && vFStyle.x < 7.5) 
   wall *= 1.0 - 0.16 * streak * smoothstep(2.6, 0.0, H - v);
   wall *= mix(0.68, 1.0, smoothstep(0.0, 0.9, v + 0.35 * dirt - 0.2));
 
+  if (kind != 3) wall = fpWorn(wall, m, H, seed, fw, kind == 6 ? 0.35 : kind == 5 && base.r <= base.b * 1.7 ? 0.8 : 0.0);
+  if (kind == 6) {
+    // sheet steel: rust up from the foot and down from every screw line
+    float r = upAmt(uUpC.z, UP_HERE), line = abs(fract(m.y / 1.5) - 0.5) * 1.5;
+    float eaten = fpNoise(m * vec2(1.7, 0.9) + seed * 7.0) * 0.5 + fpNoise(m * vec2(7.0, 1.4)) * 0.3 + 0.24 * (1.0 - smoothstep(0.0, 1.1, m.y)) + 0.12 * (1.0 - smoothstep(0.0, 0.25, line));
+    wall = mix(wall, mix(vec3(0.075, 0.03, 0.014), vec3(0.18, 0.072, 0.026), fpNoise(m * 13.0)), r * smoothstep(0.86 - 0.36 * r, 0.98 - 0.32 * r, eaten) * 0.85);
+  }
+
   // ---- what the ray meets in the opening ---------------------------------------------------
   vec3 inside = wall;
   float glass = 0.0, metal = 0.0;
@@ -402,6 +483,14 @@ if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5 && vFStyle.x < 7.5) 
       glass = 1.0 - bar;
       metal = kind == 3 ? 0.55 : kind == 2 ? 0.3 : 0.0;
       inside = mix(inside, tint * 0.62, metal * glass);
+      // nobody has washed it: a grey film, thick in the corners, and the marks of old rain
+      float grub = upAmt(uUpD.x, UP_HERE);
+      if (grub > 0.0) {
+        float corner_ = 1.0 - min(1.0, min(ow - abs(q.x), min(q.y - y0, y1 - q.y)) * 3.2);
+        fpGrime = grub * clamp(0.2 + 0.45 * (band || skin ? 0.0 : corner_) + 0.5 * (fpNoise(vec2(q.x * 6.0, q.y * 0.9) + cellId * 90.0) - 0.3) + 0.2 * cellId, 0.0, 1.0) * glass;
+        inside = mix(inside, vec3(0.15, 0.143, 0.125) * (1.0 - 0.8 * uWindowNight), fpGrime * 0.75);
+        glow *= 1.0 - 0.4 * fpGrime;
+      }
       // the reveal
       vec3 jamb = (kind == 0 ? base * 0.9 : kind == 4 || kind == 2 ? wall * 0.95 : base) * (1.0 - 0.35 * step(0.0, d.y) * (1.0 - side));
       inside = mix(inside, jamb, reveal);
@@ -424,7 +513,7 @@ if (uFacadeProc > 0.5 && vFWall.y > 0.3 && vFStyle.x > -0.5 && vFStyle.x < 7.5) 
 }
 `
 const FRAG_ROUGH = /* glsl */ `
-roughnessFactor = mix(roughnessFactor, 0.07, fpGlass);
+roughnessFactor = mix(roughnessFactor, 0.07 + 0.3 * fpGrime, fpGlass);
 `
 const FRAG_METAL = /* glsl */ `
 metalnessFactor = mix(metalnessFactor, 1.0, fpMetal);
@@ -447,6 +536,7 @@ export function injectFacadeProc(shader: Shader) {
   shader.uniforms.uWindowGain = windowUniforms.uWindowGain
   shader.uniforms.uWindowRooms = windowUniforms.uWindowRooms
   shader.uniforms.uGlassF0 = glassUniforms.uGlassF0
+  Object.assign(shader.uniforms, upkeepUniforms)
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`)

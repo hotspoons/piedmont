@@ -6,6 +6,7 @@
 // sat down.
 import * as THREE from 'three'
 import { ANIMALS } from './animals'
+import { BOATS } from './boats'
 import { clamp } from './motion'
 import { HELMET, JACKET, Person, TAU, lerp, seat, type Figure } from './person'
 import { ROLLERS } from './rollers'
@@ -76,7 +77,7 @@ const motorcycle = (): Figure => {
         armL: [0.98 + s.steer * 0.25, 0.42], armR: [0.98 - s.steer * 0.25, 0.42], out: 0.28, head: 0.12,
       })
     },
-    ...seat(rider.root),
+    ...seat(rider.root, rider),
   }
 }
 
@@ -179,6 +180,9 @@ const plane = (): Figure => {
 let burn: THREE.MeshBasicMaterial | null = null
 const flame = () => (burn ??= new THREE.MeshBasicMaterial({ color: 0xffa24a, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending }))
 
+let coreMat: THREE.MeshBasicMaterial | null = null
+const flameCore = () => (coreMat ??= new THREE.MeshBasicMaterial({ color: 0xbcd6ff, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }))
+
 const jet = (): Figure => {
   const root = new THREE.Group(), grey = 0x7d858c, pale = 0xaab1b6, dark = 0x2a2d31
   const hull = joint(root, [0, 0, 0], [
@@ -198,6 +202,10 @@ const jet = (): Figure => {
   const flames = [-0.6, 0.6].map((z) => {
     const g = joint(root, [-7.2, 2.05, z])
     g.add(new THREE.Mesh(new THREE.ConeGeometry(0.3, 3.2, 14, 1, true).rotateZ(Math.PI / 2).translate(-1.6, 0, 0), flame()))
+    // the burner's own: a white-blue core inside it, there only while it is lit
+    const core = new THREE.Mesh(new THREE.ConeGeometry(0.2, 2.1, 12, 1, true).rotateZ(Math.PI / 2).translate(-1.05, 0, 0), flameCore())
+    core.name = 'core'
+    g.add(core)
     return g
   })
   let hot = 0, down = 1
@@ -208,8 +216,11 @@ const jet = (): Figure => {
       down = s.grounded ? 1 : Math.max(0, down - dt * 0.6)
       gear.scale.y = Math.max(0.01, down)
       gear.visible = down > 0
-      hot += ((s.effort > 0.95 || s.speed > 190 ? 1 : 0.12 + s.lever * 0.2) - hot) * Math.min(1, dt * 3)
-      for (const f of flames) f.scale.set(hot * (0.9 + 0.1 * Math.sin(t * 60)), 0.5 + hot * 0.5, 0.5 + hot * 0.5)
+      hot += ((s.lit ? 1.7 : 0.12 + s.lever * 0.22) - hot) * Math.min(1, dt * (s.lit ? 7 : 3))
+      for (const f of flames) {
+        f.scale.set(hot * (0.9 + 0.1 * Math.sin(t * 60)), 0.5 + Math.min(1, hot) * 0.5, 0.5 + Math.min(1, hot) * 0.5)
+        f.getObjectByName('core')!.visible = hot > 0.6
+      }
     },
     inside: (on) => { hull.visible = canopy.visible = !on },
   }
@@ -246,7 +257,7 @@ const ornithopter = (): Figure => {
       tail.rotation.z = -s.pitch * 0.4
       tail.rotation.x = s.roll * 0.5
     },
-    ...seat(p.root),
+    ...seat(p.root, p),
   }
 }
 
@@ -274,4 +285,4 @@ const ufo = (): Figure => {
   return { root, pose: (_s, dt) => { lamps.rotation.y += dt * 1.4 }, inside: (on) => { hull.visible = dome.visible = lamps.visible = !on } }
 }
 
-export const FIGURES: Record<string, () => Figure> = { person, motorcycle, helicopter, plane, jet, ornithopter, drone, ufo, ...ROLLERS, ...ANIMALS }
+export const FIGURES: Record<string, () => Figure> = { person, motorcycle, helicopter, plane, jet, ornithopter, drone, ufo, ...ROLLERS, ...BOATS, ...ANIMALS }

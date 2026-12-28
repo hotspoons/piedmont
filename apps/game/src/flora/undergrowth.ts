@@ -21,6 +21,7 @@ import { showsCards, plantMaterials, type PlantMaterials } from './plantmaterial
 import { growPlant, SHRUB_DETAIL, type Plant } from './treegen'
 import { growTuft, SMALL, type Small } from './understorey'
 import { swardSheet, swardUniforms, TURF_PARS } from './turf'
+import { PLACE_MAP_N, placeMap, setPlaceBox } from '../visuals/upkeep'
 
 const TILE = 16
 /** palette rows above the trees' */
@@ -42,6 +43,8 @@ export interface Site {
   cover: (x: number, y: number) => GroundClass | null
   /** what somebody planted in a world box: the shrubs round the houses (world/beds.ts) */
   beds?: (x0: number, z0: number, x1: number, z1: number) => { id: string; x: number; z: number; tall: number }[]
+  /** and what nobody did: the weeds along walls, fences and rails (world/strays.ts), which has looked where they may stand */
+  strays?: (x0: number, z0: number, x1: number, z1: number) => { id: string; x: number; z: number; tall: number }[]
 }
 
 interface Kind {
@@ -219,10 +222,11 @@ export class Undergrowth {
         }
       })
     }
-    for (const b of this.site.beds?.(tx * TILE, tz * TILE, (tx + 1) * TILE, (tz + 1) * TILE) ?? []) {
+    const box = [tx * TILE, tz * TILE, (tx + 1) * TILE, (tz + 1) * TILE] as const, planted = this.site.beds?.(...box) ?? [], stray = this.site.strays?.(...box) ?? []
+    for (const [n, b] of [...planted, ...stray].entries()) {
       const ki = this.kinds.findIndex((k) => k.s.id === b.id), y = this.site.ground(b.x, -b.z)
       // a walk to the door, a drive, the wall next door
-      if (ki < 0 || !Number.isFinite(y) || this.site.road(b.x, b.z) < 0.35) continue
+      if (ki < 0 || !Number.isFinite(y) || (n < planted.length && this.site.road(b.x, b.z) < 0.35)) continue
       const k0 = b.tall / this.kinds[ki].plant.height
       q.setFromAxisAngle(up, hash(b.x * 10, b.z * 10, 7) * 6.283)
       m.compose(p.set(b.x, y - 0.03, b.z), q, s.set(k0, k0, k0))
@@ -319,7 +323,7 @@ export class Undergrowth {
 /** what the ground wears, for every shader that draws ground: the terrain's and the verge's (world/strip.ts) */
 export const floorUniforms = {
   ...swardUniforms,
-  /** r how closed the crowns are overhead, g how much of the ground may be grass, b how tall: 0 a lawn, 1 the tallest */
+  /** r how closed the crowns are overhead, g how much of the ground may be grass, b how tall: 0 a lawn, 1 the tallest, a how well the place is kept (world/upkeep.ts) */
   uFloorMap: { value: null as THREE.DataTexture | null },
   /** world x, z of the corner; 1 / side in metres; 1 once there is anything to read */
   uFloorBox: { value: new THREE.Vector4(0, 0, 1, 0) },
@@ -335,8 +339,8 @@ export const floorUniforms = {
   uGroundPass: { value: 0 },
 }
 
-/** what may grow at a spot: how much of it is grass, and how tall (0 a lawn, 1 the tallest there is) */
-export type Growth = (x: number, z: number) => [grass: number, tall: number]
+/** what may grow at a spot: how much of it is grass, how tall (0 a lawn, 1 the tallest there is), and how the land is kept there, before whose lot it is (world/upkeep.ts placeOf) */
+export type Growth = (x: number, z: number) => [grass: number, tall: number, place?: number]
 
 /**
  * What the ground is, a square of it round the eye: where the crowns close, and what is kept, left rough or
@@ -344,7 +348,7 @@ export type Growth = (x: number, z: number) => [grass: number, tall: number]
  * reaches much further than anything is planted from it, so the eye never sees it arrive.
  */
 export class FloorMap {
-  private static readonly N = 256
+  private static readonly N = PLACE_MAP_N
   private static readonly M = 3
   /** what grows is asked this many texels apart and blended: the zones are streets and fields */
   private static readonly STEP = 4
@@ -354,26 +358,30 @@ export class FloorMap {
   private x0 = 0
   private z0 = 0
   private busy = false
-  private readonly known = new Map<string, [number, number]>()
+  private readonly known = new Map<string, [number, number, number?]>()
   /** counts the pictures finished, so whoever reads the ground knows it changed */
   version = 0
   constructor(tex: THREE.Texture) {
     this.uniforms.uFloorTex.value = tex
     this.uniforms.uSwSheet.value ??= swardSheet()
-    const t = new THREE.DataTexture(new Uint8Array(FloorMap.N * FloorMap.N * 4), FloorMap.N, FloorMap.N)
-    t.minFilter = t.magFilter = THREE.LinearFilter
-    this.uniforms.uFloorMap.value = t
+    ;(placeMap.image.data as Uint8Array).fill(0)
+    placeMap.needsUpdate = true
+    this.uniforms.uFloorMap.value = placeMap
+    this.uniforms.uFloorBox.value.set(0, 0, 1, 0)
+    setPlaceBox(0, 0, 1, 0)
   }
   /** the zones or the crowns changed */
   again() { this.known.clear(); this.busy = false; this.uniforms.uFloorBox.value.w = Math.min(this.uniforms.uFloorBox.value.w, 0.999) }
-  private grows(i: number, j: number, growth: Growth): [number, number] {
+  /** whose lots there are changed: the same land, asked again only for that */
+  redraw() { this.busy = false; this.uniforms.uFloorBox.value.w = Math.min(this.uniforms.uFloorBox.value.w, 0.999) }
+  private grows(i: number, j: number, growth: Growth): [number, number, number?] {
     const k = `${i},${j}`, had = this.known.get(k)
     if (had) return had
     const S = FloorMap.STEP * FloorMap.M, g = growth((i + 0.5) * S, (j + 0.5) * S)
     this.known.set(k, g)
     return g
   }
-  update(eye: THREE.Vector3, canopy: (x: number, y: number) => number, growth: Growth) {
+  update(eye: THREE.Vector3, canopy: (x: number, y: number) => number, growth: Growth, place: (x: number, z: number, base: number) => number = (_x, _z, base) => base) {
     const { N, M, STEP } = FloorMap, box = this.uniforms.uFloorBox.value, side = N * M, S = STEP * M
     if (!this.busy) {
       const cx = box.x + side / 2, cz = box.y + side / 2
@@ -399,9 +407,11 @@ export class FloorMap {
         const x = this.x0 + (i + 0.5) * M, u = x / S - 0.5, a = Math.floor(u), fu = u - a, o = (this.row * N + i) * 4
         const p = this.grows(a, j, growth), q = this.grows(a + 1, j, growth), r = this.grows(a, j + 1, growth), s = this.grows(a + 1, j + 1, growth)
         const mix = (k: 0 | 1) => (p[k] + (q[k] - p[k]) * fu) * (1 - fv) + (r[k] + (s[k] - r[k]) * fu) * fv
+        const pp = p[2] ?? 0.5, pr = r[2] ?? 0.5, base = (pp + ((q[2] ?? 0.5) - pp) * fu) * (1 - fv) + (pr + ((s[2] ?? 0.5) - pr) * fu) * fv
         this.next[o] = Math.min(255, Math.max(0, (canopy(x, -z) - 1.5) * 60))
         this.next[o + 1] = Math.round(255 * mix(0))
         this.next[o + 2] = Math.round(255 * mix(1))
+        this.next[o + 3] = Math.round(255 * Math.min(1, Math.max(0, place(x, z, base))))
       }
     }
     if (this.row < N) return
@@ -411,6 +421,7 @@ export class FloorMap {
     this.next = old
     t.needsUpdate = true
     box.set(this.x0, this.z0, 1 / side, 1)
+    setPlaceBox(this.x0, this.z0, 1 / side, 1)
     this.busy = false
     this.version++
   }
@@ -427,9 +438,9 @@ export const FLOOR_PARS = /* glsl */ `
   // THE EDGE OF A ROAD IS DIRT. Nothing roots in the last hand's breadth: the plough scrapes it, tyres run off on
   // to it, and the grit, the leaves and the crumbs of the road's own edge collect there. 1 bare, 0 grown over
   float roadsideBare(vec3 wp, float edge) {
-    if (edge > 1.6) return 0.0;
+    if (edge > 3.0) return 0.0;
     float n = swardNoise(wp.xz * 0.33 + 5.0) * 0.4 + swardNoise(wp.xz * 1.9) * 0.36 + swardNoise(wp.xz * 7.0 + 9.0) * 0.24;
-    float w = 0.1 + 1.5 * n * n;
+    float grit = upAmt(uUpB.x, swPlace), w = (0.1 + 1.5 * n * n) * (1.0 + 0.9 * grit);
     return 1.0 - smoothstep(w * 0.55, w * 1.15, edge);
   }
   vec3 roadsideDirt(vec3 albedo, vec3 wp, float edge) {
@@ -439,7 +450,7 @@ export const FLOOR_PARS = /* glsl */ `
     float coarse = swardNoise(wp.xz * 3.1 + 21.0), fine = mix(0.5, swardNoise(wp.xz * 46.0), near);
     vec3 dirt = mix(vec3(0.088, 0.070, 0.050), vec3(0.165, 0.148, 0.120), coarse * 0.7 + 0.3 * (1.0 - smoothstep(0.0, 0.5, edge))) * (0.72 + 0.56 * fine);
     // dead leaves blown against the grass, in drifts, and crumbs of asphalt and stone on the road's side
-    float drift_ = smoothstep(0.42, 0.72, swardNoise(wp.xz * 0.9 + 40.0)) * smoothstep(0.05, 0.3, edge);
+    float drift_ = smoothstep(0.42, 0.72, swardNoise(wp.xz * 0.9 + 40.0) + 0.16 * upAmt(uUpB.x, swPlace)) * smoothstep(0.05, 0.3, edge);
     vec3 leaves = texture2D(uFloorTex, wp.xz * 0.61).rgb * uFloorTint * vec3(0.8, 0.84, 0.9);
     dirt = mix(dirt, leaves, 0.75 * drift_);
     vec2 g = wp.xz * 38.0, id = floor(g);
@@ -448,13 +459,16 @@ export const FLOOR_PARS = /* glsl */ `
     dirt = mix(dirt, mix(vec3(0.05), vec3(0.3, 0.29, 0.27), swardHash(id + 11.0)), crumb);
     return mix(albedo, dirt, bare);
   }
+  // earth where a lawn has worn through, as swardSpot found it
+  float swEarth = 0.0;
   // how much of a spot is grass, how tall, how much leaf litter lies there, and how far this is known at all.
   // n: which way the ground faces; edge: metres to the nearest road; kept: 1 where it is a lawn whoever says otherwise
   vec4 swardSpot(vec3 wp, vec3 n, float edge, float kept) {
     vec2 uv = (wp.xz - uFloorBox.xy) * uFloorBox.z, e = min(uv, 1.0 - uv);
     float known = uFloorBox.w < 0.5 ? 0.0 : smoothstep(0.0, 0.08, min(e.x, e.y));
     if (known <= 0.0) return vec4(0.0);
-    vec3 m = texture2D(uFloorMap, uv).rgb;
+    vec4 m = texture2D(uFloorMap, uv);
+    swPlace = mix(0.5, m.a, known);
     m.g = max(m.g, kept); m.b *= 1.0 - kept;
     // a wood has a ragged edge
     float wide = texture2D(uFloorTex, mat2(0.8, -0.6, 0.6, 0.8) * wp.xz * 0.115 + 0.31).g;
@@ -472,6 +486,20 @@ export const FLOOR_PARS = /* glsl */ `
     float tall = mix(uSwardRule.x, uSwardRule.y, m.b);
     tall = mix(tall, min(tall, mix(0.17, uSwardRule.x, lawn)), min(1.0, under * 1.4));
     float litter = min(1.0, under * mix(1.15, 0.3 + 0.85 * deep, lawn)) * smoothstep(2.0, 7.0, edge);
+    // A LAWN AS IT IS KEPT (world/upkeep.ts). Each lot its own way, for the map says whose it is: thin here, a
+    // fortnight past the mower there, and always longest where the mower does not reach
+    float gone_ = uGroundPass > 0.5 ? 0.0 : smoothstep(150.0, 260.0, distance(cameraPosition, wp));
+    if (uUpA.x + uUpA.y > 0.0 && gone_ < 1.0) {
+      // far off a pixel is many patches and the gaps between: their mean, or a lawn breaks into tan dashes
+      vec2 fp = fwidth(wp.xz);
+      float thin_ = upAmt(uUpA.x, swPlace);
+      swEarth = mix(swardBare(wp.xz), 0.22 * thin_ * thin_, uGroundPass > 0.5 ? 0.0 : 0.85 * smoothstep(0.12, 0.6, max(fp.x, fp.y))) * lawn * (1.0 - 0.7 * under) * (1.0 - gone_);
+      cover *= 1.0 - 0.96 * swEarth;
+      float mow = upAmt(uUpA.y, swPlace), low = 1.0 - smoothstep(0.14, 0.34, tall);
+      float tuft = swardNoise(wp.xz * 0.75 + 60.0) * 0.55 + swardNoise(wp.xz * 3.4) * 0.45;
+      tall += low * mow * (0.02 + 0.2 * mow * mow + 0.24 * smoothstep(0.62 - 0.1 * mow, 0.86, tuft) * mow + 0.13 * (1.0 - smoothstep(0.15, 0.6, edge)));
+      litter = max(litter, 0.3 * mow * smoothstep(0.6, 0.85, tuft) * smoothstep(0.6, 2.0, edge));
+    }
     return vec4(cover, tall, litter, known);
   }
   // where a photo of the ground shows paving nobody mapped: pale, and no colour in it at all
@@ -492,6 +520,11 @@ export const FLOOR_PARS = /* glsl */ `
       vec4 turf = swardPaint(wp, spot.y);
       vec3 soil = mix(albedo, uFloorTint * vec3(0.05, 0.042, 0.03), 0.35) * mix(0.55, 1.0, smoothstep(8.0, 60.0, d));
       albedo = mix(albedo, mix(soil, turf.rgb * (0.75 + 0.25 * clamp(lum / 0.16, 0.5, 1.6)), 0.92 * turf.a), near * open_);
+    }
+    if (swEarth > 0.0) {
+      float fine = mix(0.5, swardNoise(wp.xz * 31.0), 1.0 - smoothstep(0.01, 0.04, length(fwidth(wp.xz))));
+      vec3 earth = mix(vec3(0.088, 0.064, 0.042), vec3(0.17, 0.13, 0.088), swardNoise(wp.xz * 2.3 + 8.0) * 0.6 + 0.4 * fine) * (0.8 + 0.4 * fine);
+      albedo = mix(albedo, earth, swEarth * near * 0.92);
     }
     if (spot.z <= 0.0) return albedo;
     // the same litter at two scales and two angles, so it never shows its repeat

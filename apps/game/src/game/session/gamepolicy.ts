@@ -58,6 +58,7 @@ export const SETTING_CONTROLS = {
   'display.trees': 'which trees to draw',
   'display.time': 'the time of day in the Escape menu',
   'display.weather': 'the weather selector',
+  'display.upkeep': 'how well the place is kept, from tidy to neglected',
   'display.perf': 'the performance stats panel toggle',
   'display.aa': 'anti-aliasing',
   'display.detail': 'model detail (low … ultra)',

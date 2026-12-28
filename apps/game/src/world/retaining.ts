@@ -1,6 +1,7 @@
 // The low retaining wall where a row of shops is cut into its hill (bake/piedmont_bake/pads.py): a face of
 // split block from the lot up, a course of capstones along the top, and its two ends.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import { rained } from '../visuals/settled'
 
 export interface RetainingWall { /** x, y, the ground at its foot, its top; site metres */ pts: [number, number, number, number][]; /** the way it faces */ n: [number, number] }
@@ -44,7 +45,7 @@ export function retainingGeometry(w: RetainingWall): THREE.BufferGeometry | null
 }
 
 export function buildRetaining(walls: RetainingWall[]): THREE.Group {
-  const group = new THREE.Group(), mat = rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }))
+  const group = new THREE.Group(), mat = upkeep(rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })), 'stone')
   group.name = 'retaining-walls'
   for (const w of walls) {
     const g = retainingGeometry(w)

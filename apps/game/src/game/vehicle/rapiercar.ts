@@ -144,6 +144,14 @@ export class RapierCar implements DrivableCar {
     this.vehicle.body.setLinvel({ x: this.forward.x * v, y: 0, z: this.forward.z * v }, true)
   }
 
+  /** m/s, in the world: x east, y up, z south */
+  get velocity(): { x: number; y: number; z: number } { const v = this.vehicle.body.linvel(); return { x: v.x, y: v.y, z: v.z } }
+  /** m/s added to its speed, from outside its engine */
+  shove(x: number, y: number, z: number): void {
+    const v = this.vehicle.body.linvel()
+    this.vehicle.body.setLinvel({ x: v.x + x, y: v.y + y, z: v.z + z }, true)
+  }
+
   /** out of anybody's hands: solid, and going nowhere, whatever becomes of the ground under it */
   park(on: boolean): void {
     const { RigidBodyType } = rapier()

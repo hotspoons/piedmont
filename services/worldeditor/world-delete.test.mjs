@@ -63,3 +63,23 @@ test('a world’s own weather becomes the knob in its tuning.json, and an unset 
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('how well a world is kept goes into its tuning.json as it was said, and comes out when it is not said', async () => {
+  const { root, store } = await volume()
+  try {
+    const world = { slug: 'rust-town', lat: 39, lon: -76.6, radius_m: 800, look: { upkeep: 'worn' } }
+    const file = path.join(store.sites, 'rust-town', 'tuning.json')
+    await store.writeAtomic(file, Buffer.from(JSON.stringify({ version: 1, values: {}, look: { time: '18:00' } })))
+    await store.putWorld(world)
+    assert.deepEqual((await store.readJson(file)).look, { time: '18:00', upkeep: 'worn' })
+    const own = { label: 'Dry town', like: 'worn', amounts: { litter: 0 } }
+    await store.putWorld({ ...world, look: { upkeep: own } })
+    assert.deepEqual((await store.readJson(file)).look.upkeep, own)
+    await store.putWorld({ ...world, look: {} })
+    assert.deepEqual((await store.readJson(file)).look, { time: '18:00' })
+    for (const good of ['idyllic', 0, 0.5, own]) assert.ok(validate({ ...world, look: { upkeep: good } }).ok)
+    for (const bad of ['filthy', 2, [], { like: 'filthy' }, { amounts: { mud: 1 } }, { amounts: { litter: 3 } }]) assert.match(validate({ ...world, look: { upkeep: bad } }).errors.join(), /look\.upkeep/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

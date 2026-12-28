@@ -1,0 +1,36 @@
+{
+  "vehicle": 1,
+  "id": "rally",
+  "name": "Rally car",
+  "note": "All-wheel drive, long travel, built to be thrown at things. Uses the Rush profile.",
+  "order": 370,
+  "suits": ["hero-car"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 1290,
+  "size": { "length": 4.2, "width": 1.82, "height": 1.47 },
+  "paints": ["#2b57b8", "#f1f1ee"],
+  "movement": {
+    "model": "car",
+    "wheelbase": 2.5,
+    "track": 1.6,
+    "cgHeight": 0.55,
+    "wheelRadius": 0.33,
+    "drive": "awd",
+    "rideHeight": 0.22,
+    "steer_deg": 40,
+    "engine": {
+      "power_kw": 224,
+      "torque_nm": 450,
+      "redline_rpm": 7500,
+      "idle_rpm": 1100,
+      "gears": [3.9, 2.4, 1.72, 1.3, 1],
+      "final_drive": 4.3,
+      "brake_torque_nm": 3000,
+      "brake_bias": 0.58
+    },
+    "handling": { "base": "rush" }
+  },
+  "sounds": { "engine": "engines/atg-video-1/06_subaru_ej25.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+  "model": { "loft": "coupe" }
+}

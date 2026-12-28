@@ -3,10 +3,13 @@
 // A preset library where every row validates but they all behave the same is a library of one
 // preset with twelve names — so the assertions here are as much about SPREAD as about correctness.
 
+import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { KINDS } from '../src/assets/classes'
 import { VEHICLE_TEMPLATES, describeVehicle, effectiveTopSpeed, toDriveProfile, toVehicleSpec, validateVehicle, gearedTopSpeed } from '../src/game/vehicle/vehicles'
-import { presetDoc, presetsFor, vehiclePreset, VEHICLE_PRESETS, VEHICLE_PRESET_IDS } from '../src/game/vehicle/vehiclepresets'
+import { presetDoc, presetsFor, vehiclePreset, vehiclePresets } from '../src/game/vehicle/vehiclepresets'
+
+const VEHICLE_PRESETS = vehiclePresets(), VEHICLE_PRESET_IDS = VEHICLE_PRESETS.map((p) => p.id)
 
 describe('the library', () => {
   it('has a dozen or so, with unique ids', () => {
@@ -22,7 +25,7 @@ describe('the library', () => {
      * working, and the right assertion is that it fires on the tall ones and stays quiet on the
      * low ones — not that it never fires.
      */
-    const tippy = new Set(['van', 'box-truck', 'bus', 'motorcycle'])
+    const tippy = new Set(['panel-van', 'box-truck', 'city-bus', 'road-bike'])
     for (const p of VEHICLE_PRESETS) {
       const r = validateVehicle(p.doc)
       expect(r.errors, `${p.id} errors`).toEqual([])
@@ -73,7 +76,7 @@ describe('they are actually different from each other', () => {
     }
     const supercar = at('supercar')
     const hatch = at('hot-hatch')
-    const bus = at('bus')
+    const bus = at('city-bus')
     expect(supercar.p.powerPerKg).toBeGreaterThan(hatch.p.powerPerKg)
     expect(hatch.p.powerPerKg).toBeGreaterThan(bus.p.powerPerKg)
     expect(supercar.top).toBeGreaterThan(bus.top)
@@ -105,10 +108,10 @@ describe('they are actually different from each other', () => {
   it('makes the tall ones tippy and the low ones not — the stability factor spans the interesting range', () => {
     const ssf = (id: string) => { const d = presetDoc(id)!; return d.spec.track / 2 / d.spec.cgHeight }
     expect(ssf('supercar')).toBeGreaterThan(1.6)
-    expect(ssf('van')).toBeLessThan(1.1)
-    expect(ssf('bus')).toBeLessThan(0.9)
+    expect(ssf('panel-van')).toBeLessThan(1.1)
+    expect(ssf('city-bus')).toBeLessThan(0.9)
     // a van really should be tippier than a supercar, which is the whole point of carrying cgHeight
-    expect(ssf('van')).toBeLessThan(ssf('supercar'))
+    expect(ssf('panel-van')).toBeLessThan(ssf('supercar'))
   })
 
   it('builds a usable engine spec for every one of them', () => {
@@ -158,5 +161,15 @@ describe('every preset names an engine this build actually has', () => {
     }
     // the check can fail: a name of the old shape is not in the catalog
     expect(have.has('inline-4-turbo')).toBe(false)
+  })
+})
+
+describe('the templates an agent is handed', () => {
+  // services/worldeditor/vehicle-templates.json; VEHICLES_WRITE=1 writes it again
+  const file = new URL('../../../services/worldeditor/vehicle-templates.json', import.meta.url)
+  it('are the engine’s', () => {
+    const now = { _note: 'The starting points of a vehicle build, written from the vehicle definitions by apps/game/test/vehiclepresets.test.ts with VEHICLES_WRITE=1.', ...Object.fromEntries(Object.keys(VEHICLE_TEMPLATES).map((k) => [k, JSON.parse(JSON.stringify(VEHICLE_TEMPLATES[k as keyof typeof VEHICLE_TEMPLATES]))])) }
+    if (process.env.VEHICLES_WRITE) writeFileSync(file, `${JSON.stringify(now, null, 1)}\n`)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(now)
   })
 })

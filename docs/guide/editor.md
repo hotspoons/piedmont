@@ -38,7 +38,7 @@ same thing is on its own page at `/editor.html#<world>`.
 | 3 | **Bridges** | a stretch of the road: a bridge over it, a smoothed bump, or a bridge the map has wrong | `structures.json` |
 | 4 | **Traffic** | an outline, and how busy the roads in it are | `zones.json` |
 | 5 | **Stunts** | loops, corkscrews, banked turns and jumps, joined to the road at both ends | `stunts.json` |
-| 6 | **Points** | named places: **home**, **start**, **finish**, **checkpoint**, **spot**; and **Races** | `points.json`, `courses.json` |
+| 6 | **Points** | named places: **home**, **start**, **finish**, **checkpoint**, **spot**, **vehicle**; and **Races** | `points.json`, `courses.json` |
 | 7 | **Look** | the whole world's road, grass and building textures, and how wide its roads are | `surfaces.json`, `tuning.json` |
 | 8 | **People** | who stands about, whose side they are on and what they do ([People and fighting](people.md)) | `people.json` |
 | 9 | **Pick-ups** | health, breath, weapons, spells and tokens lying about ([Magic, weapons and pick-ups](magic.md)) | `pickups.json` |
@@ -71,7 +71,8 @@ Headings are a compass: 0 is north, 90 is east. `Z` and `X` turn what is selecte
   library model of category `bridge` at the clearance you set.
 - **Traffic** goes from empty to standing still. A zone can also vary each time the level loads, and say how
   many drivers obey red lights and how fast they go. Zones do nothing until a level has traffic.
-- **Points** take the heading of the nearest road, and say how you arrive: driving, walking or flying.
+- **Points** take the heading of the nearest road, and say how you arrive: driving, walking or flying. A
+  **vehicle** point leaves something there to get into: pick what. A boat goes on the nearest water.
 - **Races:** a **stage** goes from a start to a finish, a **circuit** goes round. Click the road to lay a gate
   square across it; its arrow is the way that counts, and **Turn round** swaps it. Driving into the entry
   ring in the game starts the race.
@@ -88,7 +89,7 @@ chosen; the list opens one you have. The form follows what you decide:
   won (see [Writing a game program](programs.md)). Without one, the level is a world to explore.
 - **What you drive:** a vehicle build or a model from the library, its **handling** profile, and
   whether recovering the car mends its dents.
-- **How it opens:** time of day, weather, season, and a saved look if the world has any.
+- **How it opens:** time of day, weather, season, upkeep, and a saved look if the world has any.
 - **Traffic:** whether there are cars, how much, which **traffic set** they come from (Assets →
   Traffic), the most there may be, and a pattern number that makes the same traffic turn up each time.
 - **Where it comes in the game:** whether a published game opens here, whether this is the home level,

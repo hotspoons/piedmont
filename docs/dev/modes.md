@@ -1,54 +1,82 @@
 # Ways of getting about
 
-The car, on foot, a bicycle, a horse, a helicopter: each is a **mode**, and a mode is a row of one
-table. How a player uses them is in [the guide](../guide/playing.md#ways-of-getting-about).
+The car, on foot, a bicycle, a horse, a helicopter: each is a **mode**, and a mode is a row
+made from a vehicle definition. How a player uses them is in [the guide](../guide/playing.md#ways-of-getting-about).
 
 | File (`apps/game/src/game/modes/`) | What it holds |
 |---|---|
-| `registry.ts` | the table, `offeredModes`, `nextMode` |
-| `motion.ts`, `air.ts` | the three motion models: legs, wheels, air. Pure functions of state, keys and world |
+| `registry.ts` | the rows, `offeredModes`, `nextMode` |
+| `motion.ts`, `air.ts`, `boat.ts` | the four motion models: legs, wheels, air, boat. Pure functions of state, keys and world |
 | `collide.ts` | the world a mode meets: sweeps against Rapier, the floor, water, soft ground |
 | `place.ts` | where a mode is put when you change to it |
-| `figures.ts`, `person.ts`, `rollers.ts`, `animals.ts` | the procedural models and their animation |
+| `figures.ts`, `person.ts`, `rollers.ts`, `animals.ts`, `boats.ts` | the procedural models and their animation |
 | `player.ts` | the one controller: keys to intent, steps the model, moves the figure and the camera |
 | `rides.ts` | getting in, on and out; vehicles left standing |
+| `wake.ts`, `boatsound.ts` | a boat's foam and spray, and its noise |
+| `moorings.ts` | the boats lying at a world's shores |
 | `api.ts` | the public surface |
 
-The car (`drive`) is a row with `motion: null`: its physics stay in `game/vehicle`.
+A car (`drive`, and every vehicle on the `car` model) is a row with `motion: null`: its physics stay in `game/vehicle`.
 
 ## Adding a mode
 
-1. Add a row to `MODES`. Its place in the table is its place in Tab's order. Pick a motion model and
-   fill in its numbers; `scheme` picks the keys.
-2. Add its builder to `FIGURES` in `figures.ts`, or name one that is there. Model frame: +x forward,
-   y up, +z right, the origin on the ground.
-3. Add the name to `TRANSPORT` in `game/session/program.ts` and in `services/worldeditor/vocab.mjs`,
-   in the same order. A test holds the three lists together.
-4. Run `node scripts/gen-program-types.mjs`.
+A mode is a vehicle definition: a file in `game/vehicles/library/`, or anybody's in a world, the library or a program
+([vehicles](vehicles.md), and [the guide](../guide/vehicles.md) for what is in one). `modeRow(id)` is the row made from it.
+The menu, the tuning knob (`MODE_<NAME>`), the on-screen name, collisions, placement and the programs' API follow.
 
-The menu, the tuning knob (`MODE_<NAME>`), the on-screen name, collisions, placement and the
-programs' API follow from the row. Optional fields:
-
-| Field | Meaning |
-|---|---|
-| `board` | it can be left standing and got into again: the prompt's verb, and the solid box it leaves |
-| `boards` | this is a person, who can get into things |
-| `lamps` | it drives at night: where the lamps sit, and their `power` against a car's |
-| `motion.legs` (air) | it has feet: it walks where it lands and jumps into the air |
+A new moving model of the engine's own is a builder in `FIGURES` (`figures.ts`). Model frame: +x forward, y up, +z right,
+the origin on the ground (a boat's on the waterline).
 
 ## The motion models
 
 - **legs**: goes where it is asked at the pace it is asked, turning to follow. `base` makes it four
-  legs that lie along the slope. Swims.
+  legs that lie along the slope. Swims, and hauls itself out on to anything up to 1.15 m over the water.
 - **wheels**: a bicycle model with a grip limit; the hill pulls. Water deeper than 0.45 m stops it,
   and it can only back out.
 - **air**: a stick-and-lever pilot over `game/move/transport.ts`. Wings, flapping wings, rotors and
   the two crafts that need neither.
+- **boat**: afloat on `site.waterAt`, riding `site.waveAt`. See below.
 
 **Water.** Drawn water has no modelled bed: the ground lies a few centimetres under the surface and the
 depth is a guess from the outline (`world/waterindex.ts`). An outline can also run on over a bank that
 stands above it. `waterOver` in `motion.ts` is the one place that turns this into a depth: the guess,
 only where the water covers the ground. Use it rather than `waterAt(...).depth`.
+
+## Boats
+
+`boat.ts` is pure like the rest. The hull is three places along its middle (bow, amidships, stern): they are what
+meets a pier, and what finds the bottom.
+
+- **Height** is a spring on the water with gravity as the most that pulls it down, so a jet ski leaves a crest by
+  itself. The drawn sheet is flat and only shaded as waves, so the heave is held to a third of the draft: more would
+  stand a hull on the water. On the plane it may be 0.8. The tilt is the waves' own slope over the hull's length and
+  beam, held so that the bottom's edge stays under.
+- **Draught.** `draft` is how deep the keel hangs under the origin, as deep as a loaded hull does: rowing boat 0.25 m
+  (its flat bottom 0.17), kayak 0.15, jet ski 0.31, motor boat 0.45. `SINK` in `boats.ts` lets each figure down so far. A test measures the figures against it.
+- **`floor`** is an open boat's floor: how high over the waterline, how long and how wide. `dry` holds a tilted hull up
+  as far as keeps the sheet from showing over it.
+- **Steering** turns the bow, and the keel (`keel`) takes away the way it still has sideways: that is the slide.
+  `plane` is the speed it gets up at, `lift` how far, `bow` how high the bow comes first.
+- **`strokes`** makes it a paddle: thrust comes with `phase`, which also moves the oars and the arms. One cycle is one
+  pull of both oars (`oars`), or a stroke on each side.
+- **Aground** (`aground`) counts the water missing under the three places. A move that makes it worse is not made;
+  along the shore and off it always may be. With the keel on the bottom, any key shoves it toward deeper water at under
+  a metre a second, over dry land too, so nobody is stuck.
+- **Under a bridge** `groundAt` is the deck, so `waterAt` says `under: true` and the hull believes the water.
+- `overSide` is `besideRoom` for a boat: a pier or a bank within 1.3 m of the water's height, else the water.
+- `waterRoom` finds the nearest water it can lie and turn in. `changeMode` says so when there is none within 300 m.
+
+`Moorings` puts boats at shores **by rule**: the baked maps do not say where piers and slipways are. A square of the
+map (110 m) has berths where water meets dry ground within 75 m of a road and there is 60 m of open water off it, so not in a park's
+pond (a bridge is no shore, and none lies under one); what lies there comes from the square's
+own number, so it is the same every time. `MOORED_BOATS` (world scope) says how many. They stand in `LeftVehicles` as
+`moored`, which its limit of twelve leaves alone.
+
+## Vehicles an author puts down
+
+A point of the kind `vehicle` in `points.json` names a mode with a `board` in its `vehicle` field: the Points tab and
+the MCP tool `point_add` both write it. `tickPlaced` in `main.ts` puts it out when the player comes within 400 m, and
+tries again until the ground or the water there is loaded.
 
 ## Which modes a world offers
 
@@ -108,8 +136,40 @@ the site's frame: x east, y north, `yaw_deg` counter-clockwise from east.
 
 What a program offers, locks, places and listens for is undone when it stops.
 
+## Controls
+
+`SCHEME_ACTIONS` in `game/session/gamesettings.ts` says which actions each `scheme` owns. Where a scheme's
+own action shares a key or a pad button with a common one, the scheme's wins (`GameInput.ownPad`). A new
+scheme is a row there, a branch of `GameInput.intent`, and a group in `ui/bindinggroups.ts` for the controls page.
+
+- **Y** is `enter` and `recover` on one button: `DoorButton` in `game/move/doorbutton.ts` answers a press
+  on release and a hold after 0.7 s. `doorOrBlow` decides on foot, once, as it goes down.
+  Bound to two buttons each acts at once.
+- **`GameInput.claim(who, codes)`** gives buttons to one thing: no action hears them until it is over, and
+  a button still down then stays nobody's until it is let go. A program's menu and the door use it.
+- **A changed default** reaches a saved pad only where the player had the old default (`movePad`,
+  `PAD_VERSION`).
+
+**Speed**: an air row's `start` (m/s when handed over in the air), `spool` (the lever's rate) and `turnG` (how hard it turns at full
+stick, as far as its wings carry it), and a craft's `thins` (drag that falls with height). `move/speedfeel.ts` is what speed does to the view,
+for a car or a craft alike, from 45 m/s. `roar` on a row gives it a jet's noise (`audio/roar.ts`); `state.lit` is the burner.
+`ui/modehints.ts` is the line shown when the player gets in.
+
+**Rolls and loops**: `motion.stunts` on an air row, absent for what does not. `stunt()` in `modes/air.ts` flies them
+once `Intent.stunt` comes with the stick over, until the stick is let go (the button need not be held), and then brings it
+level the short way. The throttle in the air is `Intent.fwd` alone and the pad's shoulders are `Intent.turn` alone:
+`padlayout.test.ts` goes through every flying mode for it.
+
+**Guns**: `guns` on a row gives an aircraft its muzzles, and `cone` how far they follow the view. A vehicle
+without any has the driver's own gun (`game/powers/armout.ts`, [powers](powers.md)). The seats it can be
+held out of are in `gunSeat` in `main.ts`.
+
+**The view from behind** goes through `chaseLook` and `upLimit` in `game/move/chaselook.ts`.
+
 ## Known limits
 
-- A street car has no visible weapons but still fires from its bonnet.
+- On a horse a gun is fired from the hand with X, and no arm is shown.
 - A reload puts you back in the world's default car.
-- Only the car has engine sounds.
+- Only the car and the boats have engine sounds.
+- Waves do not move the drawn water up and down, so a boat in a swell tilts more than it rises.
+- A boat left standing is solid where it was left, and does not drift.

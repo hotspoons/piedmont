@@ -39,7 +39,8 @@ on opens beside them (on a phone, in place of them):
 - **Time and weather**: the time of day, the season and the weather. The season goes by the date unless
   you pick one, and says which date that is. An hour you set is kept for next time; a date you set
   is kept until you close the tab.
-- **Graphics**: detail, reflections, smooth edges, style, hill height and trees.
+- **Graphics**: detail, reflections, smooth edges, style, hill height and trees, and **Upkeep**: how well
+  every place is kept, from *Idyllic* through *Lived-in* and *Worn* to *Neglected*, or as each world has it.
 - **Layers**: show or hide each part of the world.
 - **Sound**: mute, and the volume of everything, the engine and the interface.
 - **Controls**: the keys and buttons (below).
@@ -63,33 +64,79 @@ and Start pauses.
 These are the defaults. Every one can be rebound, keyboard and gamepad separately, in **Controls** in the
 Escape menu (tap a key to set it, hold it to add a second).
 
+**In everything**
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Get in, on or out | G | Y |
+| Reset the vehicle (put it back on the road), or get unstuck | R | hold Y |
+| From behind / first person | C | View (left centre button) |
+| Pause menu | Escape | Start |
+| The whole map (holds the game still) | N | left stick click; on foot or as an animal, left trigger |
+| Small map: closer / further out / its own zoom again | = / − / 0 | can be bound |
+| Open or fold the list of objectives | O | can be bound |
+| Hide the interface | M | |
+| Next way of getting about (Shift+Tab: the one before) | Tab | |
+| Free camera / back to where you were | V | |
+| On foot / back | B | |
+
+Y answers when you let it go; held, a small bar fills and then the vehicle is reset. On foot Y is also
+the heavy blow. With somebody after you at arm's length it is the blow, even beside a car. Otherwise,
+beside anything you can get into, it is the door. With nothing to get into and people about it is the blow.
+
+**Driving a car**
+
 | Action | Keyboard | Gamepad |
 |---|---|---|
 | Accelerate | W, ↑ | right trigger |
 | Brake / reverse | S, ↓ | left trigger |
 | Steer | A / D, ← / → | left stick |
 | Handbrake | Left Shift | A |
-| Recover the car (put it back on the road), or get unstuck | R | Y |
 | Headlights | L | X |
-| From behind / first person | C | View (left centre button) |
-| Fire a missile | Left Ctrl | RB |
-| Machine gun (hold) | Space | LB |
-| Full-screen map | N | left stick click |
-| Previous / next objective | Q / E | D-pad ◀ / ▶ |
-| Hide the interface | M | |
-| Next way of getting about (Shift+Tab: the one before) | Tab | |
-| Free camera / back to where you were | V | |
-| On foot / back | B | |
-| Get in, on or out | G | D-pad ▲ |
-| Pause menu | Escape | Start |
+| Look round the car | drag the mouse | right stick |
+| With weapons aboard: missile, machine gun (hold) | Left Ctrl, Space | RB, LB |
+| Without: hold a gun out of the window, fire it | hold Left Ctrl or the right mouse button; Space or click | hold RB; LB |
+| Previous / next objective | Q / E | D-pad ◀ / ▶, unless the game uses them |
 
-The right stick looks around the car. The gamepad's B button is "back" in menus and is left free
-while driving.
+**A gun out of the window.** A car from the street has no weapons of its own, so the driver uses what is in
+their hand. Hold RB and the arm comes out; the right stick aims; LB fires. On a motorcycle or a bicycle it is the
+rider's left hand. (On a bicycle and boards Space is the hop, so J or a click fires.) With no gun on you there is
+nothing to hold out, unless the world or the game gives drivers one. People run from shots and drivers hurry off.
 
-**The map.** The inset map shows where you are and the next waypoint. Double-click it to drop the
-car on the nearest road at that spot, facing along it (a level can turn this off). The full-screen
-map is off until you turn on **Expand the map** in the menu's Controls; **Map follows heading**
-keeps ahead at the top.
+**The D-pad** belongs to the game you are playing, which says what it does. In a game's own menu it moves, A
+chooses and B leaves. Where a game has a list of objectives and says nothing else, ◀ and ▶ go through it (Q / E),
+and ▼ is the next spell. Outside a game it does nothing.
+
+The gamepad's B button is "back" in menus and is left free on the road.
+
+**The small map** leans back, so most of it is the way ahead, and it draws back as you go faster or
+higher. The wheel over it zooms; so do = and −, and 0 puts it back. On a road the way to the next
+objective is the thick yellow line, with the distance to the next turn in the corner of the map.
+Things out of its sight are held at its edge. **Playing** in the Escape menu has its size, whether it
+turns with you and whether it leans.
+
+**The whole map** opens with N, a click of the left stick (on foot the left trigger, since the click there is running), or a click on the small one. The game stands
+still while it is up.
+
+| On the whole map | Mouse or touch | Keyboard | Gamepad |
+|---|---|---|---|
+| Move | drag | W A S D, arrows | left stick |
+| Zoom | wheel, pinch | + / − | triggers |
+| Turn | right drag, twist | Q / E | right stick |
+| Lean | right drag | R / F | right stick |
+| Mark a place, or take the mark off | click | Enter (at the ring in the middle) | A |
+| Back to you, north up | button | 0 | Y |
+| Close | the cross | Escape, N | B |
+
+A mark of your own is where the way leads until you get there or remove it. **Move there** on its card
+puts you on the nearest road to it; a level can turn that off. A dashed line is a stretch no road was
+found for.
+
+**On screen** there is little on purpose. The strip over the map is the job in hand: which way, what, how
+far. It opens into the whole list for a few seconds when something changes, and with O or a click. Health
+and breath show on the map's edge while they are not full, or in a fight. The street's name shows when it
+changes; height and heading show in the air. The menu button goes while you use the keys or a gamepad, and
+comes back when you move the mouse.
 
 ## Ways of getting about
 
@@ -100,29 +147,69 @@ offer only some of them, and a level can stop you changing.
 
 - **On wheels**: car, motorcycle, ATV, bicycle, tricycle, kick scooter, skateboard, skates. They
   stop at deep water; back out of it.
-- **On legs**: on foot (first or third person), horse, deer, fox. They swim.
+- **On water**: jet ski, motor boat, rowing boat, kayak. They are put on the nearest water; where there is none
+  near, Tab passes over them. They have no brakes to speak of: let go early.
+- **On legs**: on foot (first or third person), horse, deer, fox. They swim, and climb out on a bank or a low pier.
 - **In the air**: hawk, winged person, ornithopter, helicopter, prop plane, jet, drone, UFO. The hawk
   and the winged person also walk: Space takes off, and they land on their feet.
 
 Out of the car the same keys mean:
 
-| | On legs | On wheels | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
-|---|---|---|---|---|---|
-| W / S | walk | throttle / brake, then back | forward / back | more / less throttle | beat faster / slow down |
-| A / D | sidestep in first person, turn in third | steer | turn | bank | bank |
-| Mouse (click first), right stick | look | look round | look round | look round | look round |
-| Q / E | turn | | turn | rudder | rudder |
-| ↑ / ↓ | walk | throttle / brake | forward / back | nose down / up | nose down / up |
-| ← / → | as A / D | steer | slide sideways | bank | bank |
-| R / F | | recover | up / down | nose up / down | climb / dive |
-| Shift | run | full throttle | faster | afterburner (jet) | faster |
-| Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
+| | On legs | On wheels | On water | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
+|---|---|---|---|---|---|---|
+| W / S | walk | throttle / brake, then back | throttle or paddle / back | forward / back | more / less throttle | beat faster / slow down |
+| A / D | sidestep in first person, turn in third | steer | steer | turn | bank | bank |
+| Mouse (click first) | look | look round | look round | look round | look round | look round |
+| Q / E | turn | | | turn | rudder | rudder |
+| ↑ / ↓ | walk | throttle / brake | as W / S | forward / back | nose down / up | nose down / up |
+| ← / → | as A / D | steer | steer | slide sideways | bank | bank |
+| R / F | | reset | reset | up / down | nose up / down | climb / dive |
+| Shift | run | full throttle | full throttle, or a faster stroke | faster | afterburner (jet) | faster |
+| Space | jump | brake (motorcycle, ATV, tricycle), hop (bicycle, scooter, skateboard, skates) | stop | up | air brake | air brake (ornithopter), beat upward (hawk, winged person) |
+| X | | | | | roll or loop (below) | |
+| Left Ctrl | | gun out | | fire (helicopter) | fire | |
+
+and on a gamepad:
+
+| | On legs | On wheels | On water | Helicopter, drone, UFO | Plane, jet | Ornithopter, hawk, winged person |
+|---|---|---|---|---|---|---|
+| Left stick | walk | steer | steer | tilt: forward, back, sideways | bank and pitch | bank and pitch |
+| Right stick | look | look round | look round | look round | look round | look round |
+| LB / RB | guard / next weapon | gun: fire / hold out | | turn left / right | rudder | rudder |
+| Triggers | left: map | brake / throttle | brake, then back / throttle, to the floor for all of it | down / up | right: more throttle, to the floor for the afterburner; left: less, then the brake | right: beat faster; left: slow down |
+| A | jump | brake, hop | stop | faster | air brake | air brake, beat upward |
+| X | strike, fire | headlights | headlights (motor boat) | fire (helicopter) | fire | |
+| B | | | | lights | lights | lights |
+| Left stick click | run: on, off | map | map | map | roll or loop (below) | |
+
+**The jet.** Hold the right trigger all the way down (Shift on the keyboard) for the afterburner: a long flame, a deeper roar,
+and about 820 mph near the ground against 650 without it. Higher up the air is thinner and it goes faster still, past 1000 mph at 20,000 feet. A lighter pull only opens the
+throttle, which stays where you leave it. The left trigger closes it and is then the brake. With the stick right over it
+banks almost on its edge and pulls hard round; slow down for a tighter turn. In anything fast the view widens and the camera
+drops back as you accelerate: `SPEED_FOV` and `SPEED_SHAKE` in the tuning panel turn that down, and a system set to reduced motion has none of it.
+
+**Running on a gamepad.** On foot and as an animal, click the left stick in while you move and you run; click it again and
+you walk. Let the stick go and running is over, so you set off again at a walk. The triggers and the shoulder buttons do not run.
+The hawk and the winged person do the same while they are on their feet. On the keyboard you run while you hold Shift.
+
+**Rolls and loops.** The plane and the jet turn right over.
+
+- **Roll**, gamepad: hold the left stick hard over to a side and click it in. Keyboard: hold A or D (or ← / →) and tap X.
+- **Loop**, gamepad: pull the left stick right back and click it in. Keyboard: hold R or ↓ and tap X.
+
+Once begun it goes on, round and round, for as long as you hold the stick or the key over; the click or the X need not be held.
+Let go anywhere and it comes level the short way round. Too slow for a loop, it holds level and gathers speed first. Without the click the stick
+only banks, however hard you turn, and the plane levels itself as before.
+
+**The view from behind** looks up as far as 45° and never goes under the road or the car. `CAM_UP_DEG` in the tuning
+panel changes it. The first person looks up freely.
 
 **Getting in and out.** On foot, walk up to a parked car, or to something you left, and press **G**
-(D-pad up). Any parked car can be taken, and so can a car in the traffic once it has stopped:
+(Y on a gamepad). Any parked car can be taken, and so can a car in the traffic once it has stopped:
 step in front of it, or wait for the lights. Its driver gets out and runs. The car becomes yours. G again gets you out beside it,
 and it stays where you left it. You have to be nearly stopped, an aircraft has to have landed, and there
-has to be room to stand. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
+has to be room to stand. From a boat you step on to a pier or a bank if one is beside you, else into the water;
+swim up to a boat to get back in. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
 the prop plane and the jet have lights (**L**).
 
 Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
@@ -132,14 +219,15 @@ Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
 or in the rain. They wait at crossings, cars stop for them, and they run from a fight. `PEOPLE_ROAM` in the tuning panel
 says how many; 0 is nobody. A game that is being played brings its own people instead.
 
+**Boats at the shores.** Where a road comes near water that is deep enough, a few boats lie along the bank for
+anybody to take. `MOORED_BOATS` in the tuning panel says how many; 0 is none. A boat runs aground where the water
+gets thin: go astern, or steer for the deeper side, and it comes off.
+
 **Going into buildings.** Doors open as you come to them and close behind you. Front and shop doors
 open for people, small animals and anything else that fits. Garage and loading doors open for a vehicle that
 drives up to them, so you can park inside. Houses, garages, offices and shops are furnished; a shop
 goes by what the map says trades there.
 A tall building has a lift in its lobby: **G** at its doors takes you up to the roof, and down again.
-
-On a gamepad the left stick moves or steers and the right one looks; RB runs, A jumps or brakes. The
-triggers are the throttle and the brake, or up and down for what hovers.
 
 **Gamepads** use the standard layout, including pads a browser reports in a non-standard way. Turn
 the pad on or off and set **Rumble** strength in the menu's Controls. Rumble responds to bumps,
@@ -198,6 +286,7 @@ Options go after the world, inside the hash, as `#<world>?key=value&flag`:
 | `level=<id>` | open on a level |
 | `game=<id>` | play a ready-made game on this world: `lamplighters`, `scuffle` |
 | `season=winter`, `spring`, `summer`, `autumn` | the season |
+| `upkeep=idyllic`, `lived-in`, `worn`, `neglected`, or `0` to `1` | how well the place is kept |
 | `style=realistic`, `fantasy` | the visual style |
 | `ui=game`, `ui=dev` | the interface (above) |
 | `phys=0`, `phys=1` | physics off or on for this load |

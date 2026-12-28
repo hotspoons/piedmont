@@ -40,6 +40,14 @@ export interface Controls {
   boost: boolean
   /** brake, air brake, or crouch */
   brake: boolean
+  /** sideways without tilting, right positive: for the drone */
+  slide?: number
+  /**
+   * Stunt flying: the nose and the wings turned about the craft's OWN axes at these rates, rad/s (nose up
+   * and right wing down positive), right round and past the vertical. `pull` is times the lift it has.
+   * With this there is no turning by bank and no levelling: the hands on the stick do all of it.
+   */
+  aero?: { pitch: number; roll: number; pull: number }
 }
 
 export const NEUTRAL: Controls = { pitch: 0, roll: 0, yaw: 0, throttle: 0, lift: 0, boost: false, brake: false }
@@ -93,63 +101,12 @@ export interface CraftSpec {
   clearance: number
   /** true for anything that can hold a hover */
   hovers: boolean
+  /** the air it is slowed by thins with height: m for it to fall to 1/e, and the least of it there ever is. Absent: the same all the way up */
+  thins?: { scale: number; least: number }
 }
 
-/**
- * The library.
- *
- * The numbers are the real ones where a real one exists — a Robinson R22 is 620 kg and about
- * 7.5 kN of rotor thrust, an F-16 is 12 000 kg and 76 kN dry — because a helicopter that weighs
- * 1 and thrusts 2 flies like nothing, and there is no way to tell whether it is right.
- */
-export const CRAFT = {
-  helicopter: {
-    flight: 'rotor',
-    name: 'helicopter',
-    note: 'collective lifts, cyclic tilts the rotor, pedals yaw — it goes where it is pointed',
-    massKg: 620, thrustN: 9000, rate: { pitch: 1.1, roll: 1.6, yaw: 1.5 }, drag: 1.3, lift: 0,
-    stallMs: 0, damping: 1.8, clearance: 0.6, hovers: true,
-  },
-  omnicopter: {
-    flight: 'omni',
-    name: 'omnicopter',
-    note: 'thrusts in any direction without tilting — a drone that cheats',
-    massKg: 4, thrustN: 120, rate: { pitch: 2.4, roll: 3.0, yaw: 2.6 }, drag: 0.6, lift: 0,
-    stallMs: 0, damping: 6, clearance: 0.3, hovers: true,
-  },
-  ornithopter: {
-    flight: 'flap',
-    name: 'ornithopter',
-    note: 'flaps: lift arrives in beats and it sinks between them',
-    massKg: 100, thrustN: 2600, rate: { pitch: 1.6, roll: 1.8, yaw: 0.9 }, drag: 1.1, lift: 34,
-    stallMs: 7, damping: 2.2, clearance: 0.5, hovers: false,
-  },
-  plane: {
-    flight: 'wing',
-    name: 'light aircraft',
-    note: 'wings: it needs speed to fly and stalls without it',
-    massKg: 1100, thrustN: 6200, rate: { pitch: 1.1, roll: 2.0, yaw: 0.7 }, drag: 1.6, lift: 46,
-    stallMs: 26, damping: 1.1, clearance: 1.2, hovers: false,
-  },
-  jet: {
-    flight: 'wing',
-    name: 'jet',
-    note: 'the same wings, an enormous engine, and an afterburner',
-    massKg: 12000, thrustN: 76000, rate: { pitch: 1.5, roll: 3.4, yaw: 0.8 }, drag: 1.5, lift: 300,
-    stallMs: 62, damping: 1.0, clearance: 1.5, hovers: false,
-  },
-  ufo: {
-    flight: 'ufo',
-    name: 'UFO',
-    note: 'no inertia, no gravity, no roll — it simply is where you put it',
-    massKg: 1, thrustN: 1, rate: { pitch: 0, roll: 0, yaw: 2.0 }, drag: 0, lift: 0,
-    stallMs: 0, damping: 20, clearance: 0.5, hovers: true,
-  },
-} as const satisfies Record<string, CraftSpec>
-
-export type CraftKind = keyof typeof CRAFT
-
-export const CRAFT_KINDS = Object.keys(CRAFT) as CraftKind[]
+/** how much of its drag is left at a height, m. The lift is left alone: the hands in air.ts reckon with it */
+export const airAt = (spec: CraftSpec, y: number): number => (spec.thins ? Math.max(spec.thins.least, Math.min(1, Math.exp(-y / spec.thins.scale))) : 1)
 
 /* ---- the maths ----------------------------------------------------------------------------- */
 
@@ -180,6 +137,19 @@ export function axes(yaw: number, pitch: number, roll: number): { fwd: Vec3; rig
   return { fwd, right, up }
 }
 
+/** An attitude turned about its own right wing and then its own nose, rad: up through the vertical and over. */
+export function turned(yaw: number, pitch: number, roll: number, up: number, over: number): { yaw: number; pitch: number; roll: number } {
+  const a = axes(yaw, pitch, roll), cp = Math.cos(up), sp = Math.sin(up), cr = Math.cos(over), sr = Math.sin(over)
+  const mix = (p: Vec3, k: number, q: Vec3, l: number): Vec3 => ({ x: p.x * k + q.x * l, y: p.y * k + q.y * l, z: p.z * k + q.z * l })
+  const f = mix(a.fwd, cp, a.up, sp), u0 = mix(a.up, cp, a.fwd, -sp)
+  const r = mix(a.right, cr, u0, -sr), u = mix(u0, cr, a.right, sr)
+  const h = Math.hypot(f.x, f.z)
+  // straight up or down there is no heading of its own: it keeps the one it had
+  const y = h > 1e-5 ? Math.atan2(f.x, -f.z) : yaw
+  const c = Math.cos(y), s = Math.sin(y)
+  return { yaw: y, pitch: Math.asin(clamp(f.y, -1, 1)), roll: Math.atan2(-r.y, h > 1e-5 ? u.y : (r.x * c + r.z * s)) }
+}
+
 /**
  * A craft at rest, here, facing this way.
  *
@@ -188,18 +158,15 @@ export function axes(yaw: number, pitch: number, roll: number): { fwd: Vec3; rig
  * first frame and the only thing it can do is hit the ground. 1.3× the stall speed is what an
  * approach is flown at, and it means "you took off from somewhere" rather than "you appeared".
  */
-export function startState(at: Vec3, yaw = 0, { airborne = false, kind }: { airborne?: boolean; kind?: CraftKind } = {}): CraftState {
+export function startState(at: Vec3, yaw = 0, { airborne = false, stallMs = 0 }: { airborne?: boolean; stallMs?: number } = {}): CraftState {
   const vel = { x: 0, y: 0, z: 0 }
-  if (airborne && kind && CRAFT[kind].stallMs > 0) {
-    const v = CRAFT[kind].stallMs * 1.3
+  if (airborne && stallMs > 0) {
+    const v = stallMs * 1.3
     vel.x = Math.sin(yaw) * v
     vel.z = -Math.cos(yaw) * v
   }
   return { at: { ...at }, vel, yaw, pitch: 0, roll: 0, phase: 0, stalled: false, grounded: false }
 }
-
-/** Advance one of the library's craft by `dt` seconds. */
-export const step = (kind: CraftKind, s: CraftState, c: Controls, dt: number, world: World): CraftState => fly(CRAFT[kind], s, c, dt, world)
 
 /**
  * Advance a craft by `dt` seconds.
@@ -220,6 +187,8 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     next.yaw += c.yaw * spec.rate.yaw * d
     next.pitch = 0
     next.roll = 0
+  } else if (c.aero) {
+    Object.assign(next, turned(next.yaw, next.pitch, next.roll, c.aero.pitch * d, c.aero.roll * d))
   } else {
     next.pitch = clamp(next.pitch - c.pitch * spec.rate.pitch * d, -1.45, 1.45)
     next.roll += c.roll * spec.rate.roll * d
@@ -230,11 +199,12 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
       // the lift vector when it is banked. Rate = g·tan(bank)/v, which is why a fast aircraft
       // turns lazily and a slow one can pivot.
       const v = Math.max(1, len(next.vel))
-      next.yaw += ((g * Math.tan(clamp(next.roll, -1.3, 1.3))) / v) * d
+      next.yaw += ((g * Math.tan(clamp(next.roll, -1.45, 1.45))) / v) * d
       // the rudder is TRIM. At 0.3 of the yaw rate it out-turned the bank over eight seconds,
-      // which makes an aeroplane a car that can climb.
+      // which makes an aeroplane a car that can climb. At 0.1 nobody could tell it was there
+      // (Rich, 2026-12-27, asking for rudders).
       // On its wheels it steers, and has no bank to turn with.
-      next.yaw += c.yaw * spec.rate.yaw * d * (s.grounded ? Math.min(1, v / 4) : 0.1)
+      next.yaw += c.yaw * spec.rate.yaw * d * (s.grounded ? Math.min(1, v / 4) : 0.17)
     } else {
       next.yaw += c.yaw * spec.rate.yaw * d
     }
@@ -244,7 +214,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     if (!c.pitch && spec.hovers) next.pitch *= Math.exp(-spec.damping * 0.35 * d)
   }
 
-  const { fwd, up } = axes(next.yaw, next.pitch, next.roll)
+  const { fwd, right, up } = axes(next.yaw, next.pitch, next.roll)
   const acc = { x: 0, y: 0, z: 0 }
   const push = (v: Vec3, n: number) => { acc.x += v.x * n; acc.y += v.y * n; acc.z += v.z * n }
 
@@ -278,6 +248,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
       // except this one, which is the point of it: it thrusts sideways and up without tilting
       push(fwd, (c.throttle * spec.thrustN * 0.6) / spec.massKg)
       acc.y += (c.lift * spec.thrustN * 0.8) / spec.massKg
+      push(right, ((c.slide ?? 0) * spec.thrustN * 0.6) / spec.massKg)
     }
   } else if (kind === 'flap') {
     // FLAPPING. Thrust and lift arrive in beats, and between them it falls — which is the whole
@@ -297,6 +268,8 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     // below the stall speed. That is the one thing that makes a plane a plane: you cannot climb by
     // pointing up, you climb by having enough speed to.
     push(fwd, (throttle * spec.thrustN) / spec.massKg)
+    // the fuselage in the wind: a nose held off to one side by the rudder brings the path round after it
+    if (c.yaw && !c.aero && !s.grounded) push(right, -(next.vel.x * right.x + next.vel.y * right.y + next.vel.z * right.z) * 0.9)
     const alpha = angleOfAttack(next.vel, fwd, up)
     // STALLED IS NOT ONLY SLOW. A wing has stopped working when it is past its critical angle, or
     // when the air is arriving from behind it, however fast that air is going — which is what a
@@ -305,7 +278,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
     // normally with no lift, which is the same state described two contradictory ways.
     const critical = Math.abs(alpha) >= 0.415 || (v > 1 && next.vel.x * fwd.x + next.vel.y * fwd.y + next.vel.z * fwd.z <= 0)
     if (v >= spec.stallMs && !critical) {
-      push(up, (spec.lift * v * v * alpha) / spec.massKg)
+      push(up, (spec.lift * (c.aero?.pull ?? 1) * v * v * alpha) / spec.massKg)
     } else {
       next.stalled = true
       // a stalled wing still makes a little, which is what lets you fly out of one by dropping
@@ -317,7 +290,7 @@ export function fly(spec: CraftSpec, s: CraftState, c: Controls, dt: number, wor
   acc.y -= g
   // drag opposes motion and grows with the square of it; the air brake is more area
   if (v > 0.01) {
-    const dragA = ((spec.drag * (c.brake ? 4 : 1)) * v * v) / spec.massKg
+    const dragA = ((spec.drag * airAt(spec, s.at.y) * (c.brake ? 4 : 1)) * v * v) / spec.massKg
     acc.x -= (next.vel.x / v) * dragA
     acc.y -= (next.vel.y / v) * dragA
     acc.z -= (next.vel.z / v) * dragA

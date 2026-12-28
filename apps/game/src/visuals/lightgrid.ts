@@ -32,10 +32,11 @@ export interface Lamp {
 
 const CELL = 6
 const N = 96
-const PER_CELL = 12
-const W = N * 3 // PER_CELL indices in RGBA texels
+const PER_CELL = 16
+const PER_T = PER_CELL / 4
+const W = N * PER_T // PER_CELL indices in RGBA texels
 const LAMPS_PER_ROW = W / 3
-const LAMP_ROWS = 11
+const LAMP_ROWS = 9
 export const MAX_LAMPS = LAMPS_PER_ROW * LAMP_ROWS
 const H = N + LAMP_ROWS
 
@@ -66,7 +67,7 @@ if ( uLampGridAt.z > 0.5 ) {
 	ivec2 lampCell = ivec2( floor( ( lampWp.xz - uLampGridAt.xy ) / ${CELL}.0 ) );
 	if ( lampCell.x >= 0 && lampCell.y >= 0 && lampCell.x < ${N} && lampCell.y < ${N} ) {
 		for ( int lampT = 0; lampT < ${PER_CELL / 4}; lampT ++ ) {
-			vec4 lampIds = texelFetch( uLampGrid, ivec2( lampCell.x * 3 + lampT, lampCell.y ), 0 );
+			vec4 lampIds = texelFetch( uLampGrid, ivec2( lampCell.x * ${PER_T} + lampT, lampCell.y ), 0 );
 			if ( lampIds.x < 0.5 ) break;
 			for ( int lampK = 0; lampK < 4; lampK ++ ) {
 				int lampId = int( lampIds[ lampK ] ) - 1;
@@ -129,7 +130,7 @@ vec3 gridDiffuse( vec3 wp, vec3 n ) {
 	ivec2 cell = ivec2( floor( ( wp.xz - uLampGridAt.xy ) / ${CELL}.0 ) );
 	if ( cell.x < 0 || cell.y < 0 || cell.x >= ${N} || cell.y >= ${N} ) return sum;
 	for ( int t = 0; t < ${PER_CELL / 4}; t ++ ) {
-		vec4 ids = texelFetch( uLampGrid, ivec2( cell.x * 3 + t, cell.y ), 0 );
+		vec4 ids = texelFetch( uLampGrid, ivec2( cell.x * ${PER_T} + t, cell.y ), 0 );
 		if ( ids.x < 0.5 ) break;
 		for ( int k = 0; k < 4; k ++ ) {
 			int id = int( ids[ k ] ) - 1;
@@ -162,6 +163,8 @@ export class LightGrid {
   private readonly moving: Lamp[] = []
   private nMoving = 0
   private readonly counts = new Uint8Array(N * N)
+  /** what each lamp listed in a cell gives it, beside its number in `data` */
+  private readonly gives = new Float32Array(N * N * PER_CELL)
   private readonly near: { l: Lamp; d2: number }[] = []
   private sig = ''
 
@@ -183,6 +186,17 @@ export class LightGrid {
     this.nMoving++
     l.x = x; l.y = y; l.z = z; l.r = r; l.g = g; l.b = b; l.range = range
     l.dx = dir?.x; l.dy = dir?.y; l.dz = dir?.z; l.cosInner = cosInner; l.cosOuter = cosOuter
+  }
+
+  /** the lamps a spot is lit by, for the tests */
+  at(x: number, z: number): [x: number, z: number][] {
+    const gx = Math.floor((x - grid[0]) / CELL), gz = Math.floor((z - grid[1]) / CELL), out: [number, number][] = []
+    if (gx < 0 || gz < 0 || gx >= N || gz >= N) return out
+    for (let k = 0; k < this.counts[gz * N + gx]; k++) {
+      const i = data[(gz * W + gx * PER_T) * 4 + k] - 1, o = ((N + Math.floor(i / LAMPS_PER_ROW)) * W + (i % LAMPS_PER_ROW) * 3) * 4
+      out.push([data[o], data[o + 2]])
+    }
+    return out
   }
 
   /** bin everything for this frame. Nothing moves and the eye is in the same cell: nothing is done */
@@ -227,6 +241,7 @@ export class LightGrid {
       const cone = l.dx !== undefined && (l.cosOuter ?? -2) > 0
       const flat = cone ? Math.hypot(l.dx!, l.dz!) : 0
       const sin = cone ? Math.sqrt(1 - l.cosOuter! * l.cosOuter!) : 0
+      const power = (l.r + l.g + l.b) * s
       for (let gz = z0; gz <= z1; gz++) {
         for (let gx = x0; gx <= x1; gx++) {
           const px = ox + (gx + 0.5) * CELL - l.x, pz = oz + (gz + 0.5) * CELL - l.z
@@ -241,9 +256,18 @@ export class LightGrid {
           }
           const c = gz * N + gx
           const n = this.counts[c]
-          if (n >= PER_CELL) { dropped++; continue }
-          data[(gz * W + gx * 3) * 4 + n] = i + 1
-          this.counts[c] = n + 1
+          // A full cell keeps the lamps that give IT the most. It used to keep the ones nearest the eye, so the
+          // lamps over a car park took turns as you drove past it
+          const w = Math.max(0, 1 - (d / (l.range + half)) ** 4), gives = (power * w * w) / (d * d + 9)
+          let at = n
+          if (n >= PER_CELL) {
+            dropped++
+            at = 0
+            for (let k = 1; k < PER_CELL; k++) if (this.gives[c * PER_CELL + k] < this.gives[c * PER_CELL + at]) at = k
+            if (gives <= this.gives[c * PER_CELL + at]) continue
+          } else this.counts[c] = n + 1
+          this.gives[c * PER_CELL + at] = gives
+          data[(gz * W + gx * PER_T) * 4 + at] = i + 1
         }
       }
     }

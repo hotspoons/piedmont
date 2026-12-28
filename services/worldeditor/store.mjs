@@ -45,7 +45,7 @@ const PROGRAM_EXT = new Set(['.ts', '.tsx', '.js', '.mjs', '.json', '.md', '.txt
 
 // zones, courses and stunts are what a game is made of and presets are its looks; all four are
 // written by the editor's own modes and by the MCP tools, beside the five that came first
-export const AUTHORED = ['adjustments', 'placements', 'structures', 'dead_ends', 'tuning', 'presets', 'zones', 'courses', 'stunts', 'fixtures', 'surfaces', 'points', 'people', 'pickups']
+export const AUTHORED = ['adjustments', 'placements', 'structures', 'dead_ends', 'tuning', 'presets', 'zones', 'courses', 'stunts', 'fixtures', 'surfaces', 'points', 'people', 'pickups', 'vehicles']
 const AUTHORED_RE = new RegExp(`^[a-z0-9-]+/(${AUTHORED.join('|')})\\.json$`)
 
 /**
@@ -180,11 +180,13 @@ export class Store {
     if (typeof doc.values !== 'object' || doc.values === null) doc.values = {}
     const L = world.look ?? {}
     // what the definition does not carry (a hand-written opening `time`) stays as it is
-    const { style: _s, season: _n, relief: _r, modes: _m, ...look } = doc.look ?? {}
+    const { style: _s, season: _n, relief: _r, modes: _m, upkeep: _u, arms: _a, ...look } = doc.look ?? {}
     if (L.style) look.style = L.style
     if (L.season) look.season = L.season
     if (Number.isFinite(L.relief) && L.relief !== 1) look.relief = L.relief
     if (L.modes && Object.keys(L.modes).length) look.modes = L.modes
+    if (L.upkeep != null) look.upkeep = L.upkeep
+    if (L.arms && Object.keys(L.arms).length) look.arms = L.arms
     if (Object.keys(look).length) doc.look = look
     else delete doc.look
     if (Number.isFinite(L.water_level_m)) doc.values.WATER_LEVEL_M = L.water_level_m

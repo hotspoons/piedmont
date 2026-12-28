@@ -11,6 +11,8 @@
 // A phone mast carries sector panels in threes near its top and stands in a fenced compound with its
 // cabinets on gravel. Whole for the site and not by street cell: it is seen from kilometres off.
 import * as THREE from 'three'
+import { steady, steadyLamp } from '../visuals/steadylamp'
+import { upkeep } from '../visuals/upkeep'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Manifest } from './site'
 import { windowUniforms } from '../visuals/windows'
@@ -178,8 +180,9 @@ function materials() {
   const lamp = new THREE.MeshStandardMaterial({ color: 0x5a0e08, emissive: new THREE.Color(0xff2a12), emissiveIntensity: 5, roughness: 0.4 })
   // the red light on anything over 60 m, lit with the windows
   lamp.onBeforeCompile = (s) => {
+    steady(s)
     s.uniforms.uWindowNight = windowUniforms.uWindowNight
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uWindowNight;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= uWindowNight;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uWindowNight;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= uWindowNight * vLampShare;')
   }
   lamp.customProgramCacheKey = () => 'mast-lamp'
   // a line is a pixel wide however far it is, and seven kilometres off that is a rope ten metres thick: six of them each
@@ -191,7 +194,7 @@ function materials() {
   }
   guy.customProgramCacheKey = () => 'mast-guy'
   mats = {
-    steel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 }),
+    steel: upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 }), 'thing'),
     net: new THREE.MeshStandardMaterial({ color: 0x8b8f90, roughness: 0.8, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }),
     guy,
     lamp,
@@ -225,7 +228,7 @@ export function buildMast(m: Mast, groundAt: (x: number, z: number) => number | 
   if (m.h_m > 60) {
     const g = new THREE.SphereGeometry(0.28, 8, 6)
     g.translate(0, m.h_m + 0.3, 0)
-    add(new THREE.Mesh(g, lamp), 'power:mast-lamp:face', false)
+    add(new THREE.Mesh(steadyLamp(g), lamp), 'power:mast-lamp:face', false)
   }
   group.position.set(x, foot, z)
   group.name = 'mast'

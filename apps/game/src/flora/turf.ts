@@ -4,9 +4,11 @@
 // blade it is, how high it stands over the soil. The colour comes from `swardColour`, which the standing
 // blades use too, so a lawn is one lawn whether its blades are geometry or paint, in every season.
 import * as THREE from 'three'
+import { UPKEEP_PARS, upkeepUniforms } from '../visuals/upkeep'
 
 /** what grass looks like this season, one set for the blades, the tufts and the ground under them (world/grass.ts writes it) */
 export const swardUniforms = {
+  ...upkeepUniforms,
   uSwBase: { value: new THREE.Color(0.2, 0.25, 0.1) },
   uSwTip: { value: new THREE.Color(0.4, 0.4, 0.2) },
   uSwDry: { value: 0.3 },
@@ -42,6 +44,46 @@ export const SWARD_GLSL = /* glsl */ `
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(swardHash(i), swardHash(i + vec2(1.0, 0.0)), f.x), mix(swardHash(i + vec2(0.0, 1.0)), swardHash(i + 1.0), f.x), f.y);
   }
+  ${UPKEEP_PARS}
+  // how well this lawn is kept (world/upkeep.ts): whoever draws it says so first
+  float swPlace = 0.5;
+  // where nothing is left of it but earth: a few hands across, in groups
+  float swardBare(vec2 at) {
+    float l = upAmt(uUpA.x, swPlace);
+    if (l <= 0.0) return 0.0;
+    float n = swardNoise(at * 0.42 + 17.0) * 0.5 + swardNoise(at * 1.55) * 0.31 + swardNoise(at * 5.1 + 3.0) * 0.19;
+    return smoothstep(0.81 - 0.27 * l, 0.9 - 0.25 * l, n) * min(1.0, l * 3.0);
+  }
+  // NOBODY SOWED THESE. Clover in patches, darker and bluer than the grass; crabgrass in flat stars, lime green
+  // until the frost takes it; dandelions wherever there is room. px: metres a pixel
+  vec3 swardWeeds(vec3 c, vec2 at, float t, float blade, float px) {
+    float w = upAmt(uUpA.z, swPlace);
+    if (w <= 0.0) return c;
+    float frost = clamp(uSwFade * 1.5, 0.0, 1.0);
+    float bed = swardNoise(at * 0.62 + 50.0) * 0.6 + swardNoise(at * 2.6 + 9.0) * 0.4;
+    float clover = smoothstep(0.76 - 0.3 * w, 0.82 - 0.3 * w, bed) * (1.0 - 0.6 * frost);
+    c = mix(c, vec3(uSwBase.g * 0.34, uSwBase.g * 0.78, uSwBase.g * 0.3) * (0.75 + 0.5 * blade), clover * 0.8);
+    vec2 g = at / 1.15, id = floor(g);
+    vec2 to = fract(g) - 0.5 - 0.42 * (vec2(swardHash(id + 2.0), swardHash(id + 5.0)) - 0.5);
+    float r = length(to), wide = 0.13 + 0.24 * swardHash(id + 8.0), arm = 0.72 + 0.28 * sin(atan(to.y, to.x) * 9.0 + 20.0 * swardHash(id));
+    float crab = step(swardHash(id + 13.0), 0.62 * w) * smoothstep(wide * arm, wide * arm * 0.55, r);
+    c = mix(c, mix(vec3(uSwBase.g * 0.98, uSwBase.g * 1.22, uSwBase.g * 0.3), vec3(0.21, 0.135, 0.085), frost) * (0.8 + 0.4 * blade), crab * 0.78);
+    // in flower: the heads stand over the lawn, so they are on the ends of the blades and on the paint
+    float yellow = floor(uUpD.z) * 0.01, white = fract(uUpD.z), top = smoothstep(0.42, 0.72, t);
+    if (px < 0.09 && yellow + white > 0.02) {
+      float far_ = smoothstep(0.02, 0.09, px);
+      vec2 d = at / 0.31, di = floor(d);
+      float here = step(swardHash(di + 31.0), w * w * yellow * 0.62 * smoothstep(0.3, 0.7, swardNoise(at * 0.35 + 70.0)));
+      vec2 dc = (fract(d) - 0.5 - 0.6 * (vec2(swardHash(di + 1.0), swardHash(di + 4.0)) - 0.5)) * 0.31;
+      float head = here * smoothstep(0.034 + px, 0.022, length(dc));
+      // one in four has gone to seed
+      c = mix(c, swardHash(di + 47.0) > 0.76 ? vec3(0.42, 0.42, 0.38) : vec3(0.62, 0.4, 0.012), head * top * (1.0 - far_));
+      vec2 e = at / 0.115, ei = floor(e);
+      float blossom = step(swardHash(ei + 61.0), 0.5 * white) * clover * smoothstep(0.017 + px, 0.01, length((fract(e) - 0.5) * 0.115));
+      c = mix(c, vec3(0.5, 0.48, 0.42), blossom * top * (1.0 - far_));
+    }
+    return c;
+  }
   vec3 swardColour(vec2 at, float t, float blade, float clump) {
     float patch_ = swardNoise(at * 0.055) * 0.5 + swardNoise(at * 0.23 + 7.0) * 0.32 + clump * 0.18;
     float k = uSwDry * 0.42 + (patch_ - 0.5) * 0.95 + (blade - 0.5) * 0.55 + t * 0.22;
@@ -58,6 +100,13 @@ export const SWARD_GLSL = /* glsl */ `
       vec2 px = fwidth(at);
       gone = mix(gone, uSwFade, smoothstep(0.12, 0.7, max(px.x, px.y)) * 0.8);
       c = mix(c, uSwStraw * (0.6 + 0.55 * fract(blade * 5.7)) * mix(0.75, 1.0, t), gone * 0.94);
+    }
+    if (uUpA.x + uUpA.z > 0.0) {
+      vec2 fp = fwidth(at);
+      // starved and scorched where it is thin, before it is gone altogether
+      float thin = upAmt(uUpA.x, swPlace);
+      c = mix(c, uSwStraw * (0.5 + 0.4 * blade), 0.75 * thin * smoothstep(0.42, 0.78, swardNoise(at * 0.42 + 17.0) * 0.6 + swardNoise(at * 1.55) * 0.4));
+      c = swardWeeds(c, at, t, blade, max(fp.x, fp.y));
     }
     return c * mix(0.62, 1.0, smoothstep(0.0, 0.55, t));
   }

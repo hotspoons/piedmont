@@ -169,11 +169,9 @@ the last group, closed, and asks. Nothing is redrawn under the pointer when noth
 | What | Where | API route | MCP tool | Wrong or missing |
 |---|---|---|---|---|
 | Full screen button | `index.html`, `main.ts` | none | none | text button always on top of the sky; the Escape menu has the same thing |
-| HUD: speed, gear, revs, heading, road, height, tags | `ui/gamehud.ts` | none | none | bare text on the scene: units and height unreadable on light ground, no grouping |
-| HUD: goal, race line, score, objective list, notes | `ui/gamehud.ts` | none | none | notes repeat the toast that said the same thing |
+| HUD: job in hand, list, health, breath, speed, gear, street, spell, weapon | `ui/gamehud.ts` | none | none | redone 2026-12: one frame about the map, quiet until something changes |
 | HUD: mode name on change | `ui/modename.ts` | none | none | bare text |
-| Waypoint arrow, distance, message | `ui/waypoint.ts` | none | none | raw colours; the message is a click target with no keyboard way |
-| Map: pan, zoom, locate, expand, resize grip, teleport click | `game/move/minimap.ts` | none | none | round map in a black square; buttons sit on the map; grip is mouse only |
+| Map: small and whole, zoom, turn, lean, mark a place, way by road | `game/map/gamemap.ts` | none | none | redone 2026-12: drawn from the vectors, by mouse, touch, keys and pad |
 | Credits line and list | `world/attribution.ts` | none | none | 10 px at 75 %; contrast too low |
 | Toast | `ui/shell.ts` | none | none | one line at a time, technical wording, not announced to a screen reader |
 | Escape menu: Resume, Restart, Abandon the race, Getting about, Physics, Mute, Full screen, Levels, Settings, Tuning panel, Developer view | `ui/gamemenu.ts` | none | none | nine rows of equal weight; Restart asks nothing; rare settings (Physics) beside Resume |

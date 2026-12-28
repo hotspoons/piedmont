@@ -7,6 +7,7 @@
 // Three levels a group, swapped by the group's distance (`tickParkedCars`). The middle one carries the name the physics catalogue reads (worldbodies.ts), so a parked car is as
 // solid as it looks.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import { drain } from './budget'
 import { COUPE, SEDAN, SUV, buildCar, buildWheel, type CarPart, type CarSpec } from './carloft'
 
@@ -68,6 +69,10 @@ function whole(spec: CarSpec, detail: number, wheels = true): THREE.BufferGeomet
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
   g.setAttribute('finish', new THREE.Float32BufferAttribute(fin, 3))
   g.setIndex(idx)
+  // how far up the car it is, for the road film (visuals/upkeep.ts)
+  let high = 0
+  for (let i = 1; i < pos.length; i += 3) high = Math.max(high, pos[i])
+  g.setAttribute('aRise', new THREE.Float32BufferAttribute(pos.flatMap((v, i) => (i % 3 === 1 ? [1 + Math.min(1, Math.max(0, v / high))] : [])), 1))
   return g
 }
 
@@ -77,7 +82,7 @@ let material: THREE.MeshStandardMaterial | null = null
 
 export function carMaterial(): THREE.MeshStandardMaterial {
   if (material) return material
-  material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.3 })
+  material = upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.3 }), 'car')
   material.name = 'parked-car'
   material.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader

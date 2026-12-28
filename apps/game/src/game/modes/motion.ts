@@ -5,8 +5,10 @@
 // the world is made of arrives through `Around`, so a test can hand it a wall and a kerb and the
 // game hands it the physics world (collide.ts).
 import type { CraftState, Vec3 } from '../move/transport'
-import type { AirSpec, Body, LegSpec, ModeRow, WheelSpec } from './registry'
+import type { AirSpec, BoatSpec, Body, LegSpec, ModeRow, WheelSpec } from './registry'
+import { stepOther } from '../vehicles/hooks'
 import { stepAir } from './air'
+import { stepBoat } from './boat'
 
 export const G = 9.81
 
@@ -29,6 +31,8 @@ export interface Intent {
   quick?: number
   /** jump, hop, air brake */
   jump: boolean
+  /** stunt flying asked for: with the stick over it rolls and loops, for what can (`AirSpec.stunts`) */
+  stunt?: boolean
 }
 export const STILL: Intent = { fwd: 0, side: 0, strafe: 0, turn: 0, lift: 0, nose: 0, boost: false, jump: false }
 
@@ -49,7 +53,9 @@ export interface Around {
   /** 0 on the pavement, 1 on grass and dirt */
   soft: (x: number, z: number) => number
   /** the water at x, z: where its surface is and how deep it gets */
-  water: (x: number, z: number) => { y: number; depth: number } | null
+  water: (x: number, z: number) => { y: number; depth: number; /** a bridge is over it: the ground there is the bridge */ under?: boolean } | null
+  /** m the waves stand above that surface now, as they are drawn */
+  wave?: (x: number, z: number) => number
 }
 
 export interface ModeState extends CraftState {
@@ -66,6 +72,10 @@ export interface ModeState extends CraftState {
   /** the throttle lever and the flight path a wing holds with nobody on the stick */
   lever: number
   path: number
+  /** a wing in a stunt, or coming out of one the right way up; `yaw` is the way it was going */
+  stunt: { yaw: number; out: boolean } | null
+  /** the burner is lit */
+  lit: boolean
   /** in water to the waist or deeper */
   wet: boolean
   /** how hard it met something this step, m/s; 0 when it did not */
@@ -77,7 +87,7 @@ export interface ModeState extends CraftState {
 export function modeState(at: Vec3, yaw: number): ModeState {
   return {
     at: { ...at }, vel: { x: 0, y: 0, z: 0 }, yaw, pitch: 0, roll: 0, phase: 0, stalled: false, grounded: false,
-    speed: 0, slide: 0, look: { yaw, pitch: 0 }, steer: 0, effort: 0, lever: 0.75, path: 0, wet: false, bump: 0, climb: 0,
+    speed: 0, slide: 0, look: { yaw, pitch: 0 }, steer: 0, effort: 0, lever: 0.75, path: 0, stunt: null, lit: false, wet: false, bump: 0, climb: 0,
   }
 }
 
@@ -125,13 +135,20 @@ export function waterOver(y: number | null, w: { y: number; depth: number } | nu
   return y === null ? w.depth : clamp((w.y - y) * 20, 0, w.depth)
 }
 
+/** m out of the water a swimmer can haul themselves: a quay, a pier, a steep bank */
+const HAUL = 1.15
+/** m of a body under the surface as it swims, of its height */
+const SUNK = 0.72
+
 /** the floor under the feet, or the height a body floats at: how deep a swimmer sits, and how wet it is */
 function floorAt(s: ModeState, body: Body, world: Around): { y: number; wet: number } | null {
-  const y = world.support(s.at.x, s.at.z, s.at.y + body.step)
   const w = world.water(s.at.x, s.at.z)
-  const over = waterOver(y, w)
+  // a swimmer's feet hang below the ground that lies just under the drawn water
+  const y = world.support(s.at.x, s.at.z, Math.max(s.at.y, s.wet && w ? w.y - body.step + 0.05 : -Infinity) + body.step)
+  // under a bridge the only ground anybody knows of may be the bridge, over their head
+  const over = waterOver(w?.under && y !== null && y > s.at.y + 2 ? null : y, w)
   if (!w || over <= 0) return y === null ? null : { y, wet: 0 }
-  const deep = Math.min(over, body.height * 0.72)
+  const deep = Math.min(over, body.height * SUNK)
   return { y: w.y - deep, wet: deep }
 }
 
@@ -141,7 +158,17 @@ function stand(s: ModeState, body: Body, world: Around, dt: number, was: Vec3): 
   if (!f) { s.at.y = was.y; s.vel.y = 0; s.grounded = true; return 0 }
   const rise = f.y - was.y
   const run = Math.hypot(s.at.x - was.x, s.at.z - was.z)
-  if (s.grounded && rise > body.step && rise > run * 1.3) {
+  // out of the water it is the surface that counts, not how deep the feet were
+  const out = s.wet && f.y <= (world.water(was.x, was.z)?.y ?? -Infinity) + HAUL
+  if (s.grounded && rise > body.step && rise > run * 1.3 && !out) {
+    // unless it is the ground that came up: somebody set down by a jump stands on the coarse ground until the
+    // fine tiles land, and those can lie metres higher. They were left under the world for good (2026-12-27)
+    const here = world.support(was.x, was.z, was.y + body.step)
+    if (here !== null && here > was.y + body.step) {
+      s.at.x = was.x; s.at.z = was.z; s.at.y = here
+      s.climb = 0
+      return 0
+    }
     // too high to step onto and too steep to climb: as good as a wall
     s.at.x = was.x; s.at.z = was.z; s.at.y = was.y
     s.bump = Math.max(s.bump, Math.hypot(s.vel.x, s.vel.z))
@@ -168,6 +195,19 @@ function stand(s: ModeState, body: Body, world: Around, dt: number, was: Vec3): 
     s.grounded = true
   }
   return f.wet
+}
+
+/** a swimmer against a quay or the side of a pier: up on to it, when there is somewhere to stand */
+function haulOut(s: ModeState, body: Body, world: Around, way: number): boolean {
+  const line = world.water(s.at.x, s.at.z)?.y
+  if (line === undefined) return false
+  const go = body.radius * 2 + 0.25, d = { x: Math.sin(way) * go, y: 0, z: -Math.cos(way) * go }
+  const top = world.support(s.at.x + d.x, s.at.z + d.z, line + HAUL)
+  if (top === null || top < line - 0.1 || top > line + HAUL) return false
+  if (world.sweep({ x: s.at.x, y: top + 0.05, z: s.at.z }, d, body, body.step)) return false
+  s.at = { x: s.at.x + d.x, y: top, z: s.at.z + d.z }
+  s.vel.x *= 0.3; s.vel.z *= 0.3
+  return true
 }
 
 /** legs: it goes where it is asked at the pace it is asked, and turns its body to follow */
@@ -199,6 +239,7 @@ function stepLegs(m: LegSpec, body: Body, s: ModeState, c: Intent, dt: number, w
   if (c.jump && s.grounded && !s.wet) { s.vel.y = m.jump; s.grounded = false; s.climb = 0 }
   const was = { ...s.at }
   s.bump = travel(s, { x: s.vel.x * dt, y: 0, z: s.vel.z * dt }, body, body.step, world, true)
+  if (s.wet && s.bump > 0 && ask > 0.05 && haulOut(s, body, world, go)) s.bump = 0
   s.wet = stand(s, body, world, dt, was) > body.height * 0.45
   // a head that meets the lintel in a jump comes down
   if (!s.grounded && s.vel.y > 0 && world.sweep(was, { x: 0, y: s.vel.y * dt, z: 0 }, body, body.step)) { s.vel.y = 0; s.at.y = was.y }
@@ -320,6 +361,17 @@ function stepWinged(m: AirSpec, legs: LegSpec, body: Body, s: ModeState, c: Inte
 
 const SUB = 1 / 60
 
+type Move = (row: ModeRow, s: ModeState, c: Intent, dt: number, world: Around, first: boolean) => Intent
+/** the movement models by name. Each gives back what is still being asked for: a jump is asked for once */
+const MOVES: Record<string, Move> = {
+  legs: (r, s, c, d, w, first) => { stepLegs(r.motion as LegSpec, r.body, s, c, d, w, first); return c },
+  wheels: (r, s, c, d, w) => { stepWheels(r.motion as WheelSpec, r.body, s, c, d, w); return c },
+  boat: (r, s, c, d, w) => { stepBoat(r.motion as BoatSpec, r.body, s, c, d, w); return c },
+  air: (r, s, c, d, w) => { const m = r.motion as AirSpec; if (m.legs) return stepWinged(m, m.legs, r.body, s, c, d, w); stepAir(m, r.body, s, c, d, w); return c },
+}
+/** one a program brought (vehicles/hooks.ts); until it does, or when it has failed, the vehicle stands */
+const other: Move = (r, s, c, d, w) => { if (!stepOther(r, s, c, d, w)) s.speed = s.vel.x = s.vel.z = 0; return c }
+
 /** Move a mode on by `dt`. The one entry the game and the tests call. */
 export function stepMode(row: ModeRow, s: ModeState, c: Intent, dt: number, world: Around, first = false): void {
   let bump = 0
@@ -327,10 +379,7 @@ export function stepMode(row: ModeRow, s: ModeState, c: Intent, dt: number, worl
     const d = Math.min(SUB, left)
     const m = row.motion
     s.bump = 0
-    if (m?.model === 'legs') stepLegs(m, row.body, s, c, d, world, first)
-    else if (m?.model === 'wheels') stepWheels(m, row.body, s, c, d, world)
-    else if (m?.model === 'air' && m.legs) c = stepWinged(m, m.legs, row.body, s, c, d, world)
-    else if (m?.model === 'air') stepAir(m, row.body, s, c, d, world)
+    if (m) c = (Object.hasOwn(MOVES, m.model) ? MOVES[m.model] : other)(row, s, c, d, world, first)
     bump = Math.max(bump, s.bump)
     // a press is one jump, not one a step
     if (c.jump && (m?.model === 'legs' || (m?.model === 'wheels' && m.hop > 0))) c = { ...c, jump: false }

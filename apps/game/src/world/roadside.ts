@@ -12,6 +12,8 @@
 // glows with the windows' night level, the light with the grid's; both follow the same night.
 import { noSnow, rained } from '../visuals/settled'
 import * as THREE from 'three'
+import { steady, steadyLamp } from '../visuals/steadylamp'
+import { upkeep } from '../visuals/upkeep'
 import { windowUniforms } from '../visuals/windows'
 import type { Lamp } from '../visuals/lightgrid'
 import type { StreetFact } from './streetfacts'
@@ -143,6 +145,7 @@ function lampShapes(): Record<LampKind, Shape> {
       glass: cobraGlass(ARM_X, ARM_Y, SODIUM), lamp: { r: 120, g: 75, b: 35, range: 25, ...down }, x: ARM_X + 0.26, y: ARM_Y - 0.12,
     },
   }
+  for (const s of Object.values(shapes)) steadyLamp(s.glass)
   return shapes
 }
 
@@ -180,17 +183,18 @@ const NEWS_TINTS = [[0.75, 0.05, 0.04], [0.04, 0.12, 0.5], [0.85, 0.6, 0.03], [0
 const BOX_TINTS = [[1, 1, 1], [0.09, 0.09, 0.1], [0.09, 0.09, 0.1], [2.2, 2.2, 2.1]]
 
 let solidMat: THREE.MeshStandardMaterial | null = null, glassMat: THREE.MeshStandardMaterial | null = null, wireMat: THREE.LineBasicMaterial | null = null
-export const solidMaterial = () => (solidMat ??= rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.15 })))
+export const solidMaterial = () => (solidMat ??= upkeep(rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.15 })), 'thing'))
 /** glass that is grey by day and burns in its own colour at night */
 export function glassMaterial(): THREE.MeshStandardMaterial {
   if (glassMat) return glassMat
   glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0, emissive: 0xffffff, emissiveIntensity: 9 })
   glassMat.onBeforeCompile = (s) => {
     noSnow(s)
+    steady(s)
     s.uniforms.uWindowNight = windowUniforms.uWindowNight
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uWindowNight;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vColor.rgb * uWindowNight;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vColor.rgb * uWindowNight * vLampShare;')
   }
   glassMat.customProgramCacheKey = () => 'roadside-glass'
   return glassMat

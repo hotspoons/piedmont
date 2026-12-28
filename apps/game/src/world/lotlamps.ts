@@ -3,6 +3,7 @@
 // They stand where a site plan puts them, on the planted islands first. Where a lot has no island near
 // enough they stand between the noses of two rows, the one spot in a double row no car can use.
 import * as THREE from 'three'
+import { steadyLamp } from '../visuals/steadylamp'
 import type { Lamp } from '../visuals/lightgrid'
 import type { Layout } from './parkinglayout'
 import { box, cyl, glassMaterial, join, solidMaterial } from './roadside'
@@ -38,7 +39,7 @@ function shapes(): [THREE.BufferGeometry, THREE.BufferGeometry] {
     cyl(0.29, 0.29, -0.3, 0.76, CONCRETE, 14), box(0.3, 0.03, 0.3, 0, 0.775, 0, BRONZE), box(0.13, H - 0.76, 0.13, 0, (H + 0.76) / 2, 0, BRONZE),
     ...[-1, 1].flatMap((s) => [box(0.3, 0.06, 0.06, s * 0.2, H - 0.08, 0, BRONZE), box(0.66, 0.17, 0.4, s * 0.67, H - 0.06, 0, BRONZE)]),
   ])
-  glass ??= join([-1, 1].map((s) => box(0.54, 0.025, 0.3, s * 0.67, H - 0.152, 0, LED)))
+  glass ??= steadyLamp(join([-1, 1].map((s) => box(0.54, 0.025, 0.3, s * 0.67, H - 0.152, 0, LED))))
   return [solid, glass]
 }
 

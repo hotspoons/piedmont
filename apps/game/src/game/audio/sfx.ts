@@ -21,6 +21,7 @@
 
 import * as T from '../../tuning'
 import { squealMix, SoundBank, type BankManifest, type ResolvedClip, type SoundOverrides } from './soundbank'
+import { RoarVoice, type Roar } from './roar'
 
 const MAX_VOICES = 28
 
@@ -56,6 +57,12 @@ export interface LoopHandle {
   set(level: number, at?: { x: number; y: number; z: number }): void
   stop(): void
   readonly level: number
+}
+
+/** a loop made here, sample by sample: how loud, how fast, where */
+export interface SynthLoop {
+  set(level: number, rate: number, at?: { x: number; y: number; z: number }): void
+  stop(): void
 }
 
 export class Sfx {
@@ -163,6 +170,33 @@ export class Sfx {
     return true
   }
 
+  /** `sound`, going round until it is stopped. `make` gives whole turns of it, whose end meets its beginning */
+  synth(make: (rate: number) => Float32Array<ArrayBuffer>, ref = T.SFX_REF_M): SynthLoop {
+    let v: { src: AudioBufferSourceNode; gain: GainNode; panner: PannerNode } | null = null, stopped = false
+    return {
+      set: (level, rate, at) => {
+        const ctx = this.ctx, bus = this.bus
+        if (!ctx || !bus || stopped || (!v && level <= 0)) return
+        if (!v) {
+          const data = make(ctx.sampleRate), buf = ctx.createBuffer(1, data.length, ctx.sampleRate)
+          buf.copyToChannel(data, 0)
+          v = { src: ctx.createBufferSource(), gain: ctx.createGain(), panner: this.panner(ctx, ref) }
+          v.src.buffer = buf; v.src.loop = true; v.gain.gain.value = 0
+          v.src.connect(v.gain); v.gain.connect(v.panner); v.panner.connect(bus); v.src.start()
+        }
+        v.gain.gain.setTargetAtTime(Math.min(1, Math.max(0, level)), ctx.currentTime, 0.06)
+        v.src.playbackRate.setTargetAtTime(Math.max(0.05, rate), ctx.currentTime, 0.05)
+        if (at) place(v.panner, at, ctx.currentTime)
+      },
+      stop: () => {
+        stopped = true
+        if (!v) return
+        v.src.stop(); v.src.disconnect(); v.gain.disconnect(); v.panner.disconnect()
+        v = null
+      },
+    }
+  }
+
   /** Decode a slot's clips ahead of time — called once the bank is known, for the slots a car fires. */
   warm(slots: string[], scopes: (SoundOverrides | null | undefined)[] = []): void {
     const bank = this.bank
@@ -230,6 +264,15 @@ export class Sfx {
         voices = null
       },
     }
+  }
+
+  private roaring: RoarVoice | null = null
+  /** the engine of the jet the player is in, once a frame; null when there is none */
+  roar(r: Roar | null, power = 0, boost = false): void {
+    if (!r) { this.roaring?.stop(); this.roaring = null; return }
+    if (!this.ctx || !this.bus) return
+    this.roaring ??= new RoarVoice(this.ctx, this.bus)
+    this.roaring.set(r, power, boost)
   }
 
   /** the tab is hidden or unfocused, or the game is paused */

@@ -131,7 +131,7 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
         clip: POINTS('route: keep only what is inside this shape'),
         cuts: obj('route: { "<ref>": [[lon, lat], [lon, lat]] }, the two ends of the stretch of that road to keep'),
         region: str('a label for the region'), note: str('free text kept with the world'),
-        look: obj('{ style, season, water_level_m, relief }, how the world is dressed'),
+        look: obj('{ style, season, weather, upkeep, water_level_m, relief, modes: { jet: false }, arms: { hand: "pistol", aircraft: false } }: how the world is dressed, the ways of getting about it leaves out, and the guns: hand is what a driver who carries none has to hold out of a car window (pistol, rifle, shotgun; absent, nothing), aircraft: false takes the guns off what flies. upkeep: idyllic, lived-in, worn or neglected, a number from 0 to 1, or { label, like, amounts } (level_vocab lists the effects)'),
         surfaces: obj('{ <role>: <material id> }, the ground materials this world overrides') },
       ['name'],
       ({ spine, ...a }) => post('/api/worlds', { ...a, primary: a.primary ?? spine, ...areaOf(a) }),
@@ -467,8 +467,8 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
     }),
     T(
       'vehicle_template',
-      'A starting dynamics document, by kind — hero-car, traffic, van, truck, bus. Copy it, change the numbers, and hand it to vehicle_save as `doc`. `profile.base` is the handling model (stunts | taxi | street | rush | sim) and `profile.overrides` tunes it; `engine` is power, redline, gears, final drive and brakes; `spec` is mass, wheelbase, track, centre of gravity and size.',
-      { kind: str('hero-car | traffic | van | truck | bus') },
+      'A starting dynamics document, by kind — hero-car, traffic, van, truck, bus, motorcycle. Copy it, change the numbers, and hand it to vehicle_save as `doc`. `profile.base` is the handling model (stunts | taxi | street | rush | sim) and `profile.overrides` tunes it; `engine` is power, redline, gears, final drive and brakes; `spec` is mass, wheelbase, track, centre of gravity and size.',
+      { kind: str('hero-car | traffic | van | truck | bus | motorcycle') },
       ['kind'],
       async (a) => {
         const t = JSON.parse(await readFile(new URL('./vehicle-templates.json', import.meta.url), 'utf8'))
@@ -485,6 +485,8 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
       (a) => { const { id, ...patch } = a; return put(`/assetsvc/vehicles/${encodeURIComponent(id)}`, patch) },
     ),
     T('vehicle_delete', 'Delete a vehicle build. The catalog model stays; a level or set naming this id will fall back to the default car and say so.', { id: str('') }, ['id'], (a) => del(`/assetsvc/vehicles/${encodeURIComponent(a.id)}`)),
+
+    ...vehicleTypeTools({ T, str, obj, bool, get, put, del, siteDoc }),
 
     T('traffic_set_list', 'Every traffic set: which vehicle builds a jam is made of and how common each one is.', {}, [], () => get('/assetsvc/traffic')),
     T('traffic_set_get', 'One traffic set in full.', { id: str('') }, ['id'], async (a) => {
@@ -503,7 +505,8 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
         if (!Array.isArray(mix) || !mix.length) throw new Error('doc.mix must list at least one { vehicle, weight }')
         const have = new Set(((await get('/assetsvc/vehicles')).vehicles ?? []).map((v) => v.id))
         const missing = mix.map((m) => m.vehicle).filter((v) => !have.has(v))
-        if (missing.length) throw new Error(`these are not vehicle builds: ${missing.join(', ')} — make them with vehicle_save first`)
+        if (missing.length) { const all = await vehiclesOf({ get, siteDoc }); for (const id of [...missing]) if (all.has(id) && wholeOf(all, id).movement.model === 'car') missing.splice(missing.indexOf(id), 1) }
+        if (missing.length) throw new Error(`these are not vehicle builds, nor vehicle types on the car model: ${missing.join(', ')} — make them with vehicle_save or vehicle_type_save first`)
         const { id, ...patch } = a
         return put(`/assetsvc/traffic/${encodeURIComponent(id)}`, patch)
       },
@@ -737,18 +740,20 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
     ),
     T(
       'point_add',
-      'Add (or replace, by id) a named point in a world’s points.json: where a level starts or finishes, where the world opens. Give `at` [x, y] in site metres, or `lat`/`lon`, or a `road` (from site_roads) and `at_m` along it — the road gives the heading too, and `offset_m` moves the point to the right of the centreline (the shoulder of a two-lane road is about 5). `kind` is home | start | finish | checkpoint | spot; `mode` drive | walk | fly; `home: true` makes it the point the world opens at. A level names one in `start`.',
+      'Add (or replace, by id) a named point in a world’s points.json: where a level starts or finishes, where the world opens. Give `at` [x, y] in site metres, or `lat`/`lon`, or a `road` (from site_roads) and `at_m` along it — the road gives the heading too, and `offset_m` moves the point to the right of the centreline (the shoulder of a two-lane road is about 5). `kind` is home | start | finish | checkpoint | spot | vehicle; a `vehicle` point leaves something there to get into, named by `vehicle` (drive, motorcycle, horse, helicopter, and on the nearest water jetski, motorboat, rowboat or kayak; any id of vehicle_type_list with this world’s slug); `mode` drive | walk | fly; `home: true` makes it the point the world opens at. A level names one in `start`.',
       {
-        slug: str(''), id: str('lowercase, digits, dashes'), name: str(''), kind: str('home | start | finish | checkpoint | spot'), mode: str('drive | walk | fly'),
+        slug: str(''), id: str('lowercase, digits, dashes'), name: str(''), kind: str('home | start | finish | checkpoint | spot | vehicle'), mode: str('drive | walk | fly'),
         at: { type: 'array', description: '[x, y] site metres', items: { type: 'number' } }, lat: num(''), lon: num(''),
         road: str('a road id from site_roads'), at_m: num('metres along the road'), offset_m: num('metres to the right of the centreline'),
-        yaw_deg: num('degrees anticlockwise from east; a road supplies it'), lift_m: num('metres above the ground, for a flying start'), note: str('shown on arrival'), home: bool('make it the world’s home point'),
+        yaw_deg: num('degrees anticlockwise from east; a road supplies it'), lift_m: num('metres above the ground, for a flying start'), note: str('shown on arrival'), vehicle: str('for kind vehicle: what stands there, a way of getting about by its id'), home: bool('make it the world’s home point'),
       },
       ['slug', 'id', 'kind'],
       async (a) => {
         if (!/^[a-z0-9][a-z0-9_-]*$/.test(String(a.id))) throw new Error(`id ${JSON.stringify(a.id)} is lowercase letters, digits, dashes`)
         if (!POINT_KINDS.includes(a.kind)) throw new Error(`kind is one of ${POINT_KINDS.join(', ')}`)
         if (a.mode !== undefined && !POINT_MODES.includes(a.mode)) throw new Error(`mode is one of ${POINT_MODES.join(', ')}`)
+        if ((a.kind === 'vehicle') !== (a.vehicle !== undefined)) throw new Error('kind vehicle and the argument vehicle go together')
+        if (a.vehicle !== undefined) { const no = await mayStand({ get, siteDoc }, a.slug, a.vehicle); if (no) throw new Error(no) }
         const { at, yaw } = await placeOf(a)
         const doc = (await siteDoc.read(a.slug, 'points.json')) ?? { version: 1, points: [] }
         doc.version = 1
@@ -756,6 +761,7 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
         const point = { id: a.id, name: a.name ?? a.id, kind: a.kind, at: [round(at[0]), round(at[1])], yaw_deg: round(Number(yaw) || 0) }
         if (a.mode) point.mode = a.mode
         if (a.lift_m !== undefined) point.lift_m = Number(a.lift_m)
+        if (a.vehicle) point.vehicle = a.vehicle
         if (a.note) point.note = String(a.note)
         const i = doc.points.findIndex((p) => p.id === a.id)
         if (i >= 0) doc.points[i] = point
@@ -879,6 +885,7 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
     }],
     catalog_delete: [(a) => `take "${a.id}" out of what a level may place; the model stays in the library`],
     place_delete: [(a) => `delete the saved place "${a.id}"`, { look: (a) => get(`/api/places/${enc(a.id)}`) }],
+    vehicle_type_delete: [(a) => `delete the vehicle "${a.id}" from ${a.slug ?? 'the asset library, for every world'}; a striped cart stands in where it is named`],
     vehicle_delete: [(a) => `delete the vehicle build "${a.id}"; levels and traffic sets that name it fall back to the default car`],
     traffic_set_delete: [(a) => `delete the traffic set "${a.id}"; levels that name it have no traffic of their own`],
     splat_delete: [(a) => `delete the training run "${a.id}" and stop its jobs. Hours of GPU time are lost if it has not finished`, { look: (a) => get(`/api/training/runs/${enc(a.id)}`) }],
@@ -899,6 +906,7 @@ import { asks } from './mcpargs.mjs'
 import { backendTools } from './mcpbackend.mjs'
 import path from 'node:path'
 import { siteProjector } from './geo.mjs'
+import { mayStand, vehicleTypeTools, vehiclesOf, wholeOf } from './vehicletypes.mjs'
 import { apiHash, declarations, modules } from './programs.mjs'
 import { programRefs } from './programrefs.mjs'
 import { NPC_DOES, NPC_KINDS, NPC_TEMPERS, PICKUP_GIVES, POINT_KINDS, POINT_MODES, SPELLS, SPELL_DOES, WEAPONS, vocab } from './vocab.mjs'

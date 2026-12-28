@@ -2,6 +2,7 @@
 // every road whose level names no cars of its own. Finer near the eye than a parked one, on wheels that turn,
 // with lamps that say what the driver is doing.
 import * as THREE from 'three'
+import { steadyBulb, steadyLamp } from '../../visuals/steadylamp'
 import { carGeometry, carKind, carLamps, carMaterial, carWheels, underneath } from '../../world/parkedcars'
 import type { CarSpec } from '../../world/carloft'
 import { defaultVehicle, type VehicleDoc } from '../vehicle/vehicles'
@@ -14,6 +15,7 @@ const ROLLING = 2
 const lamp = (r: number, g: number, b: number, k: number) => {
   const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(r * k, g * k, b * k), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
   m.name = 'traffic-lamp'
+  steadyBulb(m)
   return m
 }
 const HEAD = lamp(1, 0.93, 0.78, 5), RUNNING = lamp(1, 0.02, 0.01, 0.7), BRAKE = lamp(1, 0.012, 0.006, 2.6), AMBER = lamp(1, 0.3, 0.01, 2.6)
@@ -53,6 +55,7 @@ export function streetCarOf(kind: number, paint: number, spec: CarSpec): { objec
   const [plane, dark] = underneath()
   add('shade', plane, dark, false).renderOrder = 2
   const l = carLamps(kind)
+  for (const g of Object.values(l)) steadyLamp(g)
   add('head', l.head, HEAD, false).visible = false
   add('tail', l.tail, RUNNING, false).visible = false
   add('left', l.left, AMBER, false).visible = false

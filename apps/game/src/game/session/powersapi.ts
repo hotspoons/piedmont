@@ -17,6 +17,10 @@ export interface PowersHost {
   place: (id: string) => string | null
   listen: (fn: (e: PowerEvent) => void) => () => void
   taken: (fn: (e: PickupTaken) => void) => () => void
+  /** what a driver with nothing in hand has; undefined: what the world says */
+  sidearm?: (id: string | null | undefined) => boolean
+  /** may aircraft shoot; undefined: what the world says */
+  aircraft?: (on: boolean | undefined) => void
 }
 
 /** The player took something. */
@@ -101,6 +105,14 @@ export interface WeaponsApi {
   /** one shot of what is held, at a place, at somebody, or straight ahead */
   fire(at?: Vec3 | Who | null, who?: Who): CastAnswer
   reload(who?: Who): boolean
+  /**
+   * What the player has to hold out of the window of a vehicle with no weapons of its own, when they
+   * carry no gun: a weapon's id, or null for nothing. Theirs only while they are in the vehicle, and it
+   * does not run out. Without this the world's own setting holds, which is nothing unless its author chose one.
+   */
+  sidearm(id: string | null): boolean
+  /** may helicopters and planes fire their guns in this game */
+  aircraft(on: boolean): void
   /** 'fired', 'reload', 'burst', 'refused' */
   on(event: PowerEventKind, fn: (e: PowerEvent) => void): void
 }
@@ -148,6 +160,7 @@ export class RunPowers {
   private was: { x: number; y: number; z: number } | null = null
   private readonly offs: (() => void)[] = []
   private hears = false
+  private lends = false
   private readonly fns = new Map<PowerEventKind, ((e: PowerEvent) => void)[]>()
   private readonly takes: ((e: PickupTaken) => void)[] = []
 
@@ -200,6 +213,12 @@ export class RunPowers {
       return { id: a.id, kind: a.doc.kind, rounds: Number.isFinite(a.rounds) && a.doc.magazine > 0 ? a.rounds : null, spare: a.spare, reloading: a.reloadAt > 0, held: i === h.held }
     }
     this.weapons = {
+      sidearm: (id) => {
+        if (id !== null && typeof id !== 'string') return false
+        if (host?.sidearm && !this.lends) { this.lends = true; this.offs.push(() => host.sidearm?.(undefined)) }
+        return host?.sidearm ? host.sidearm(id) : id === null || (people.weaponDoc(id) ?? { kind: 'melee' }).kind !== 'melee'
+      },
+      aircraft: (ok) => { host?.aircraft?.(!!ok); this.offs.push(() => host?.aircraft?.(undefined)) },
       list: () => WEAPON_PRESETS.map((w) => ({ id: w.id, name: w.name, note: w.note, kind: weaponPresetDoc(w.id)!.kind })),
       give: (id, rounds, who) => { const e = one(who), d = typeof id === 'string' ? doc(id) : null; return e !== null && !!d && P().give(e, id, d, finite(rounds) ? Math.max(0, rounds) : undefined) },
       drop: (id, who) => { const e = one(who); if (e !== null) P().drop(e, id) },

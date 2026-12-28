@@ -168,7 +168,7 @@ export interface Placed { category: string; glb?: string; footprint_m: [number, 
 /** The tabs in the order of the work, under a heading each: eleven in a row were a list to read through. */
 const SECTIONS: [string, string[]][] = [
   ['Things', ['catalog', 'materials', 'sounds']],
-  ['How they behave', ['vehicles', 'actors', 'weapons', 'traffic']],
+  ['How they behave', ['vehicletypes', 'vehicles', 'actors', 'weapons', 'traffic']],
   ['This world', ['fixtures', 'buildings']],
   ['Running it', ['service', 'blender']],
 ]

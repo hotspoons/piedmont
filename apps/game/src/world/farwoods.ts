@@ -44,6 +44,8 @@ export interface WoodsEnv {
   mapped: StreetTrees | null
   /** may nothing grow at site (x, y): a road, a roof, a car park, a stream (keepout.ts) */
   keptOut?: (x: number, y: number) => boolean
+  /** does site (x, y) lie in water? Not even a surveyed tree stands there */
+  wet?: (x: number, y: number) => boolean
   land: Land
 }
 
@@ -104,6 +106,7 @@ export function woodsTile(tx: number, ty: number, level: FarLevel, env: WoodsEnv
       x = treeX(i, j, x0, cellM); y = treeY(i, j, y0, cellM); h = tall[pb * W + pa]
       if (land.canopyAt(x, y) < STANDS_ON || mapped?.near(x, y) || env.keptOut?.(x, y)) continue
     }
+    if (env.wet?.(x, y)) continue
     const z = -y, row = chooseKind({ x, z, h, kind }, crowd(pa, pb, x, y), env.classAt(x, y), chooser), grown = chooser.kinds[row]?.height ?? 1
     const ground = land.heightAt(x, y)
     if (!Number.isFinite(ground)) continue

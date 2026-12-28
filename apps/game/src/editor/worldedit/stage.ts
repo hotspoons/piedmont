@@ -12,6 +12,8 @@
 // THE CHECK IS THE SERVER'S, the same call an agent makes, so there is no second copy of the rules.
 // Its answer lands in its own slot: the form is not redrawn under the cursor for it.
 
+import { VEHICLES } from '../../game/vehicles/library'
+import { isBuild, openLibraryVehicles } from '../../game/vehicles/store'
 import { button, confirm, el, toast } from '../../ui/shell'
 import { badge, bodyOf, callout, emptyState, focusField, group, keepScroll, segmented, select, setFieldError, textArea, textField, toggle } from '../../ui/controls'
 import { icon } from '../../ui/icons'
@@ -19,6 +21,7 @@ import { api, type Level } from './api'
 import { assetsvc, type AssetItem, type Build } from '../../assets/assetsvc'
 import { typeOf } from '../../assets/classes'
 import { weatherLabel, WEATHERS, WEATHER_ALSO } from '../../weather/system'
+import { UPKEEP } from '../../world/upkeep'
 import { loadCatalog } from '../../world/placements'
 import { loadPoints, type Point } from '../../game/world/points'
 import { TRAFFIC_LEVELS } from '../../game/world/zones'
@@ -106,6 +109,7 @@ export class StagePanel {
       assetsvc.builds<Build<unknown>>('traffic').catch(() => []),
       loadCatalog().then((c) => [...c.values()].map((a) => ({ id: a.id, name: a.name }))).catch(() => []),
     ])
+    await openLibraryVehicles()
     this.builds = builds
     this.vehicles = items
     this.programs = programs
@@ -385,7 +389,7 @@ export class StagePanel {
   private carGroup(d: Level): HTMLElement {
     const g = group('What you drive')
     const b = bodyOf(g)
-    const built = new Set(this.builds.map((v) => v.id))
+    const built = new Set(this.builds.map((v) => v.id)), types = VEHICLES.list().filter((v) => v.id !== 'drive' && !built.has(v.id) && !isBuild(v.id))
     b.append(select({
       label: 'Vehicle',
       value: d.player?.vehicle ?? '',
@@ -393,7 +397,9 @@ export class StagePanel {
       options: withPresent([
         { value: '', label: 'The usual car' },
         ...this.builds.map((v) => ({ value: v.id, label: v.name || v.id })),
-        ...this.vehicles.filter((v) => !built.has(v.id)).map((v) => ({ value: v.id, label: `${v.id} (model only)` })),
+        // the vehicle types of the game, of the library and of this world (game/vehicles)
+        ...types.map((v) => ({ value: v.id, label: v.def.name })),
+        ...this.vehicles.filter((v) => !built.has(v.id) && !VEHICLES.has(v.id)).map((v) => ({ value: v.id, label: `${v.id} (model only)` })),
       ], d.player?.vehicle),
       onChange: (v) => {
         if (!v) delete d.player
@@ -402,7 +408,7 @@ export class StagePanel {
         this.render()
       },
     }))
-    if (d.player?.vehicle) {
+    if (d.player?.vehicle && !types.some((v) => v.id === d.player!.vehicle)) {
       const id = d.player.vehicle
       if (!built.has(id) && !this.vehicles.find((v) => v.id === id)?.vehicle) {
         b.append(callout('This model has no handling of its own, so it drives like the usual car. Make a build of it under Assets, Vehicles.', 'info'))
@@ -452,6 +458,13 @@ export class StagePanel {
         value: look.season ?? 'summer',
         options: withPresent(SEASONS.map(([value, label]) => ({ value, label })), look.season, 'the game does not have this'),
         onChange: (v) => { look.season = v; this.changed() },
+      }),
+      select<string>({
+        label: 'Upkeep',
+        value: typeof look.upkeep === 'string' ? look.upkeep : look.upkeep === undefined ? '' : 'table',
+        note: 'How well the place is kept while this level is played',
+        options: withPresent([{ value: '', label: 'As the world has it' }, ...UPKEEP.map((v) => ({ value: v.id, label: v.label })), ...(look.upkeep !== undefined && typeof look.upkeep !== 'string' ? [{ value: 'table', label: 'Its own amounts' }] : [])], typeof look.upkeep === 'string' ? look.upkeep : undefined, 'the game does not have this'),
+        onChange: (v) => { if (v === 'table') return; if (v) look.upkeep = v; else delete look.upkeep; this.changed() },
       }),
     )
     if (typeof lv.preset === 'object' && lv.preset) b.append(callout(`It also sets ${Object.keys(lv.preset).length} tuning knobs of its own, written by an agent or in Shell.`, 'info'))

@@ -60,7 +60,7 @@ class GatherTest(unittest.TestCase):
 
     def test_an_empty_arrays_dict_is_all_empty_layers(self):
         out = vt.gather({})
-        self.assertEqual(set(out), set(vt.vectorlod.LAYERS))
+        self.assertEqual(set(out), {*vt.vectorlod.LAYERS, vt.AREAS})
         self.assertTrue(all(v == [] for v in out.values()))
 
 
@@ -112,6 +112,23 @@ class BuildLevelTest(unittest.TestCase):
         docs = [d for cell in cells.values() for d in cell.get("water", {}).get("lines", [])]
         self.assertTrue(docs)
         self.assertEqual({d["kind"] for d in docs}, {"river"})
+
+    def test_a_lake_is_kept_where_it_shows_and_in_every_cell_it_crosses(self):
+        def square(x, y, side):
+            return [[x, y], [x + side, y], [x + side, y + side], [x, y + side], [x, y]]
+        arrays = {"water": {"areas": [
+            {"id": "lake", "kind": "water", "name": "Lake Artemesia", "z": 9.5, "ring": square(7000.0, 100.0, 2000.0)},
+            {"id": "pond", "kind": "water", "name": None, "z": 3.0, "ring": square(100.0, 100.0, 20.0)},
+            {"id": "bad", "kind": "water", "ring": [[0.0, 0.0], [1.0, 1.0]]},
+        ]}}
+        cells = vt.build_level(vt.gather(arrays), 11)  # 8 km cells: the lake lies across two
+        self.assertEqual(sorted(cells), [(0, 0), (1, 0)])
+        for cell in cells.values():
+            self.assertEqual([a["id"] for a in cell["water"]["areas"]], ["lake"])
+        lake = cells[(0, 0)]["water"]["areas"][0]
+        self.assertEqual((lake["name"], lake["z"], lake["area_m2"]), ("Lake Artemesia", 9.5, 4000000.0))
+        self.assertGreaterEqual(len(lake["ring"]), 4)
+        self.assertNotIn("lines", cells[(0, 0)]["water"])
 
     def test_the_leaf_level_keeps_everything(self):
         arrays = {"branches": [road("residential", 0, 500, name="Oak Ct")]}

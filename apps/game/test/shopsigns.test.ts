@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { STYLE } from '../src/world/buildingstyle'
 import * as THREE from 'three'
-import { creditsFor } from '../src/world/attribution'
+import { briefCredits, creditsFor } from '../src/world/attribution'
 import { logoAbout, logoRows } from '../src/editor/worldedit/logospanel'
 import type { Manifest } from '../src/world/site'
 import { LogoQuads, logoCredits, logoFinder, logoSize, type LogoDoc } from '../src/world/logosigns'
@@ -115,6 +115,10 @@ describe('where logos came from', () => {
     const page = 'https://commons.wikimedia.org/wiki/File:B.svg'
     const got = said([l('a.com', { from: 'website' }), l('b.com', { name: 'Bee', from: 'commons', page, licence: 'CC BY-SA 4.0', author: 'Ann' }), l('c.com', { from: 'commons', page, licence: 'Public domain' })])
     expect(got).toEqual([expect.stringMatching(/websites and Wikimedia Commons/), 'Bee logo: Ann · CC BY-SA 4.0 !'])
+  })
+  it('are one line on the screen, and only a licence puts another there', () => {
+    const b = briefCredits({ logos: logoCredits({ logos: [l('b.com', { name: 'Bee', from: 'commons', page: '', licence: 'CC BY-SA 4.0', author: 'Ann' })] }), climate: {}, landuse: [1] } as unknown as Manifest)
+    expect(b).toEqual({ logos: true, lines: [expect.objectContaining({ brief: '© OpenStreetMap contributors' }), expect.objectContaining({ brief: 'Icons: game-icons.net' })] })
   })
   it('never links to what is not a web address', () => {
     expect(logoCredits({ logos: [l('b.com', { from: 'commons', page: 'javascript:alert(1)' })] }).commons[0].page).toBe('https://commons.wikimedia.org/')

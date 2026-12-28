@@ -43,6 +43,8 @@ export interface LanduseIndex {
   zoneAt: (x: number, y: number) => Zone | null
   /** true inside a GREEN polygon (grass, park, garden…): where a city street's ground is lawn */
   greenAt: (x: number, y: number) => boolean
+  /** the map's own word for what the land is used for at site (x, y), or null */
+  useAt: (x: number, y: number) => string | null
   /** how many rings are held (diagnostics) */
   count: () => number
 }
@@ -55,7 +57,7 @@ export interface LanduseIndex {
  * whole array was resident.
  */
 export function landuseZone(manifest: Manifest): LanduseIndex {
-  type Item = { zone: Zone | null; green: boolean; ring: [number, number][]; bounds: [number, number, number, number] }
+  type Item = { cls: string; zone: Zone | null; green: boolean; ring: [number, number][]; bounds: [number, number, number, number] }
   const items: Item[] = []
   let index: BoundsIndex<Item> | null = null
   const add = (list: NonNullable<Manifest['landuse']>) => {
@@ -63,10 +65,10 @@ export function landuseZone(manifest: Manifest): LanduseIndex {
     for (const l of list ?? []) {
       const zone: Zone | null = KEPT.has(l.class) ? 'kept' : RURAL.has(l.class) ? 'rural' : null
       const green = GREEN.has(l.class)
-      if ((!zone && !green) || !l.ring || l.ring.length < 3) continue
+      if (!l.ring || l.ring.length < 3) continue
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
       for (const [x, y] of l.ring) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
-      items.push({ zone, green, ring: l.ring, bounds: [x0, y0, x1, y1] })
+      items.push({ cls: l.class, zone, green, ring: l.ring, bounds: [x0, y0, x1, y1] })
       grew = true
     }
     if (grew) index = null
@@ -107,5 +109,7 @@ export function landuseZone(manifest: Manifest): LanduseIndex {
     return ix.firstAt(x, y, (it) => (it.zone && inside(it.ring, x, y) ? it.zone : null)) ?? ix.firstAt(x, y, (it) => (it.zone === 'kept' && nearRing(it.ring, x, y, NEAR) ? 'kept' : null))
   }
   const greenAt = (x: number, y: number): boolean => ensure().firstAt(x, y, (it) => (it.green && inside(it.ring, x, y) ? true : null)) === true
-  return { add, zoneAt: at, greenAt, count: () => items.length }
+  /** what the land is used for there, by the map's own word: the smallest polygon it is in */
+  const useAt = (x: number, y: number): string | null => ensure().firstAt(x, y, (it) => (inside(it.ring, x, y) ? it.cls : null))
+  return { add, zoneAt: at, greenAt, useAt, count: () => items.length }
 }

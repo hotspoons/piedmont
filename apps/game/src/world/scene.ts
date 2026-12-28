@@ -4,6 +4,10 @@
 import { leaveOutOfWater } from '../visuals/unmirrored'
 import { NodeRoads, byPrecedence } from './junctionrank'
 import * as THREE from 'three'
+import { bloomOn, setBloom, upkeep, upkeepNow, upkeepVersion } from '../visuals/upkeep'
+import { localAmount, placeOf, UpkeepField } from './upkeep'
+import { Strays } from './strays'
+import { Litter } from './litter'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { inside } from './polygon'
 import { VegCover } from '../lod/vegmask'
@@ -56,8 +60,9 @@ import { loadNightSky } from './nightsky'
 import { grassShift, loadGreenness, localDay, placeYear } from '../flora/greenness'
 import { Interiors } from './interiors/interiors'
 import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteRule, streetLines, type TexturePool } from './buildings'
-import { stationEdge, type Station } from './keepout'
+import { BANK_M, stationEdge, type Station } from './keepout'
 import { branchKey, branchLanes, branchLine, branchTwoWay, branchWidthLanes, type RoadLine, type RoadRule } from './farroads'
+import { NearReach, coveredWhole, furnitureReach, within } from './nearreach'
 import { FarWorld, plainChooser, type NearPlanter } from './farworld'
 import type { SiteFacts } from './buildingsites'
 import { loadFacades, type FacadeRuntime } from './facadesrt'
@@ -72,7 +77,7 @@ import { buildStreetKit } from './streetkit'
 import { hash01 } from '../visuals/pavement'
 import { signalClock } from './signalclock'
 import { paint as roadPaint, Legs, lineCut, type Junction, buildBlades, buildCrosswalks, buildLaneArrows, buildSignals, buildStopBarsSteps, junctionPaintCut, loadJunctionFacts, type ArrowsResult, type BarsResult, type CrosswalksResult } from './intersections'
-import { Channels } from './channels'
+import { Channels, seaOver, type SeaRule } from './channels'
 import { buildParkingSteps, isPaved, parkingCover } from './parking'
 import { MOUTH_AT, clipBy, mouthRise, wingAt } from './mouth'
 import { CornerCover, kerbRing, kerbRun, type KerbOpts } from './kerbs'
@@ -93,7 +98,7 @@ import { FootprintMask } from './footprintmask'
 import { STYLE, styled, type Style } from '../visuals/style'
 import { buildRocks, type RocksResult } from './rocks'
 import { buildWater } from './water'
-import { siteProjector } from '../game/move/minimap'
+import { siteProjector } from '../game/move/siteproj'
 import { relief, reliefManifest } from '../visuals/relief'
 import { isBackgrounded } from './pageactive'
 import { param } from '../url'
@@ -184,6 +189,8 @@ export interface Site {
   interiors: Interiors
   /** where people walk: every cell's sidewalks, crossings and paths, as the cells are built */
   walks: WalkNet
+  /** litter lying about now, lines weeds may follow, and lots known (world/upkeep.ts) */
+  upkeepStats: () => { litter: number; runs: number; lots: number }
   /** for probes (probes/groundcover.mjs) */
   roadCover: RoadCover | null
   buildingStats: { count: number; gabled: number; fromLidar: number; dressed: number }
@@ -299,7 +306,9 @@ export interface Site {
    */
   physGroundAt: (x: number, z: number) => number | null
   /** the water at world x, z: where its surface stands and how deep it gets; null on dry land */
-  waterAt: (x: number, z: number) => { y: number; depth: number } | null
+  waterAt: (x: number, z: number) => { y: number; depth: number; /** a bridge is over it */ under?: boolean } | null
+  /** m the waves stand above that surface now, as they are drawn */
+  waveAt: (x: number, z: number) => number
   /** is world x, z inside a building's footprint, or within `pad` metres of one */
   insideBuilding: (x: number, z: number, pad?: number) => boolean
   /**
@@ -858,9 +867,6 @@ export async function buildSite(manifestIn: Manifest, rawStatus: (s: string) => 
     tex.generateMipmaps = !(tex as unknown as { isCompressedTexture?: boolean }).isCompressedTexture
     tex.minFilter = THREE.LinearMipmapLinearFilter
     imagery = tex
-
-    // NOTE: minimap.ts fetches layers.naip.file separately and that is not waste — it draws the
-    // imagery into a 2D canvas, which cannot read a GPU-compressed texture.
   }
   // The per-tile vegetation mask (vegmask.ts). It used to be a second gate on the grass on top of
   // the ground's own "is this verge?" — asking the air photo "is this green?" and winning over whole
@@ -1674,7 +1680,7 @@ if (uLodOn > 0.5) {
     for (const o of roadHoled) forget(o)
     roadHoled = []
     if (!roadSkip) {
-      for (const o of roadBase) o.visible = true
+      for (const o of roadBase) { o.userData.replaced = false; o.visible = true }
       holeBranches()
       return
     }
@@ -1691,7 +1697,7 @@ if (uLodOn > 0.5) {
      * "placing stunts on secondary roads makes the secondary roads no longer render, just the stunt
      * is there").
      */
-    for (const o of roadBase) o.visible = false
+    for (const o of roadBase) { o.userData.replaced = true; o.visible = false }
   }
   // spine stations every 5 m, for "what is the road doing next to this point" lookups.
   // A long spine keeps the same answer from a 200 m grid plus a local refine, instead of one
@@ -2093,6 +2099,8 @@ if (uLodOn > 0.5) {
    */
   /** the travel cone the pump ranks by this frame (lod/travelcone.ts): open until the eye has moved */
   let gradeCone: TravelCone = OPEN_CONE
+  /** how far over BUILD_LOW_M the eye is: from up there the far world does, and near work is further off by this */
+  let gradeHigh = 0
   /**
    * How far a unit is from the eye for scheduling, in the direction of travel: the travel cone's
    * distance (lod/travelcone.ts).
@@ -2109,7 +2117,7 @@ if (uLodOn > 0.5) {
    * not moved. The cone's shape with speed is Rich's 2026-10-29 ask: at 300 mph the budget beside
    * the car is wasted.
    */
-  const unitDist = (u: GradeUnit) => (u.key === 'spine-window' ? -Infinity : coneDistance(u.x - gradeEye.x, u.z - gradeEye.z, u.r, gradeCone))
+  const unitDist = (u: GradeUnit) => (u.key === 'spine-window' ? -Infinity : coneDistance(u.x - gradeEye.x, u.z - gradeEye.z, u.r, gradeCone) + gradeHigh)
   /*
    * A LOT, A WALK AND A SIGN STAND ON THE GROUND AS IT IS WHEN THEY ARE BUILT, and are not moved
    * again. After a jump, or at speed, that could be a coarse tile: a car park 0.6 to 6.6 m off the
@@ -2191,7 +2199,7 @@ if (uLodOn > 0.5) {
   let laidAfresh = false
   let laying = T.FAR_WORLD > 0
   const lay = (p: Station) => { if (laying) laid.push(p.x, p.z, p.dx, p.dz, p.half, p.off, p.band ?? T.EDGE_BAND_M) }
-  const farGround = (lots: Manifest['parking'], lines: NonNullable<Manifest['water']>['lines'] | undefined) => { if (farWoods && !manifest.vt?.cells?.length) far?.addGround((lots ?? []).filter((l) => l.ring?.length >= 3 && isPaved(l.kind)), lines ?? []) }
+  const farGround = (lots: Manifest['parking'], water: Manifest['water'] | undefined) => { if (farWoods && !manifest.vt?.cells?.length) far?.addGround((lots ?? []).filter((l) => l.ring?.length >= 3 && isPaved(l.kind)), water?.lines ?? [], water?.areas ?? []) }
   let farUpdate: (eye: THREE.Vector3, cone: TravelCone) => void = () => {}
   const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= T.STREAM_BUILD_M) n++; return n }
   // THE PUMP IS A MACROTASK LOOP, NOT A FRAME HOOK. Building on requestAnimationFrame would tie
@@ -2249,6 +2257,7 @@ if (uLodOn > 0.5) {
     gradeEye.copy(eye)
     // the direction of travel, the reach the pump gives credit for and the wedge it keeps to (see unitDist)
     gradeCone = cone
+    gradeHigh = far && !far.broken ? Math.max(0, eye.y - heightAt(eye.x, -eye.z) - T.BUILD_LOW_M) || 0 : 0
     if (windowedSpine) {
       const n = nearestSpine(eye.x, eye.z)
       const slide = gradeUnits.find((u) => u.key === 'spine-window')
@@ -2272,7 +2281,11 @@ if (uLodOn > 0.5) {
   // a tiled world's lots come with its cells, so the grass has to hear about each as it lands
   const lotCover = parkingCover(manifest)
   const channels = new Channels()
-  channels.add(manifest.water?.lines)
+  channels.add(manifest.water?.lines, manifest.water?.areas)
+  const seaRule = (): SeaRule => ({ level: T.WATER_LEVEL_M, round: manifest.frame.kind === 'enu' })
+  let seaShown = () => false
+  /** is world (x, z) in water, a step in from the bank? Nothing is planted there: no tree, no tuft, no blade, no leaf */
+  const inWater = (x: number, z: number) => channels.at(x, z, BANK_M) || seaOver(heightAt(x, -z), x, z, seaRule(), seaShown())
   let zoneAtOut: (x: number, z: number) => 'kept' | 'rural' | 'paved' | null = () => null
   let roadAtOut: (x: number, z: number) => { name: string | null; ref: string | null; highway: string | null; d: number } | null = () => null
   let edgeInfoOut: (x: number, z: number, exclude?: number, roadsOnly?: boolean) => { d: number; who: number; y: number; s: number; gx: number; gz: number } = () => ({ d: Infinity, who: -1, y: 0, s: 0, gx: 0, gz: 0 })
@@ -2313,6 +2326,11 @@ if (uLodOn > 0.5) {
   let floorSeen = 0
   let underRef: Undergrowth | null = null
   const beds = new Beds(KIT)
+  // how well each place is kept (world/upkeep.ts): the lots, and the lines along which nobody mows
+  const upField = new UpkeepField(), strays = new Strays()
+  let strayAgain: (box: [number, number, number, number] | null) => void = () => {}
+  let upkeepMoved: () => void = () => {}
+  let litterRef: Litter | null = null
   /** pavement was laid in this box after the ground round the eye was planted: plant it again. Far
    *  from the eye nothing is planted yet, and near it only the tiles in the box are made again. */
   const COVER_REACH_M = 200
@@ -3043,7 +3061,7 @@ if (uLodOn > 0.5) {
      * car drives is still the road ribbon; this is only what makes it a bridge to the road below
      * (case 2, docs/dev/specs/PLAN-GRADE-SEPARATION-RENDER.md). Rich, 2026-10-06.
      */
-    const branchBridgeMat = new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 })
+    const branchBridgeMat = upkeep(new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 }), 'stone')
     const bridgeYaw = (d: THREE.Vector3) => Math.atan2(d.x, d.z)
     /** one group of concrete per branch, so a junction-warped rebuild replaces it instead of doubling */
     const branchBridgeFor: (THREE.Group | null)[] = []
@@ -3320,7 +3338,7 @@ if (uLodOn > 0.5) {
       const skip = roadSkip
       let touched = false
       if (skip) { const [ia, ib] = chunkStations(b.len, k, CHUNK); for (let q = ia; q <= ib && !touched; q++) touched = skip(i + 1, q * 6) }
-      if (!touched) { base.visible = true; return }
+      if (!touched) { base.userData.replaced = false; base.visible = true; return }
       const rm = roadMesh(segStations({ at: sweptAt(i), len: b.len, tight: b.tight }, k), b.lanesAt, () => 'asphalt_aged', roadSets, 0.02, () => b.twoWay, paintOff, () => b.kerbed, (s) => duplicatesWider(i, s) || skip!(i + 1, s), wearOf(branchRaw[i].br.id ?? b.name, b.highway), drapeFor(branchWho0 + i))
       if (paintNow) repaintMarkings(rm, paintNow.centre, paintNow.edge)
       rm.userData.farRoad = base.userData.farRoad
@@ -3328,6 +3346,7 @@ if (uLodOn > 0.5) {
       roadParts.push(rm)
       r.holed[k] = rm
       base.visible = false
+      base.userData.replaced = true
     }
     const holeBranch = (i: number) => { for (let k = 0; k < branchRoad[i].base.length; k++) holeBranchChunk(i, k) }
     holeBranches = () => { for (let i = 0; i < branchAts.length; i++) holeBranch(i) }
@@ -4127,7 +4146,7 @@ if (uLodOn > 0.5) {
       if (T.TREE_BUILDING_CLEAR_M >= 0 && footprints.inside(x, y, T.TREE_BUILDING_CLEAR_M)) return 'building'
       // the canopy over a car park is its islands' trees, and those are planted on the islands (parking.ts)
       if (lotCover.at(x, -y)) return 'lot'
-      if (channels.at(x, -y, 0.8)) return 'water'
+      if (inWater(x, -y)) return 'water'
       // nothing grows through a stunt fixture
       if (clearPolys.length && clearedAt(x, y)) return 'fixture'
       if (!adjustments.active) return false
@@ -4147,7 +4166,7 @@ if (uLodOn > 0.5) {
         at: (i, j, cellM, canopy) => mapped.at(i, j, cellM, canopy),
         near: (x, y) => mapped.near(x, y),
         // the survey outranks the canopy rules, but not asphalt that is really there, a driveway's either
-        refuse: (x, y) => (edgeDistance(x, -y).d < 0.3 ? 'road' : footprints.inside(x, y, 0) ? 'building' : clearPolys.length && clearedAt(x, y) ? 'fixture' : false),
+        refuse: (x, y) => (edgeDistance(x, -y).d < 0.3 ? 'road' : footprints.inside(x, y, 0) ? 'building' : clearPolys.length && clearedAt(x, y) ? 'fixture' : inWater(x, -y) ? 'water' : false),
       },
     })
     invalidateTrees = (x0, z0, x1, z1) => { t.invalidateRegion(x0, z0, x1, z1); far?.reopened(Math.min(x0, x1), -Math.max(z0, z1), Math.max(x0, x1), -Math.min(z0, z1)); replantDue = true }
@@ -4261,28 +4280,65 @@ if (uLodOn > 0.5) {
     leaveOutOfWater([grass.mesh])
     grassRef = grass
     /** What may grow at a spot (flora/undergrowth.ts FloorMap): how much of it is grass, and how tall. */
+    // how the land is kept there, by its use and the road beside it
+    const keptBy = (x: number, z: number) => {
+      const e = edgeDistance(x, z, -1, true)
+      return placeOf({ use: luIndex.useAt(x, -z), road: e.who === 0 ? segAt(e.s)?.tags?.highway : e.who >= branchWho0 ? branchAts[e.who - branchWho0]?.highway : null, d: e.d })
+    }
+    const keptAt = (x: number, z: number, base: number) => upField.at(x, z, base)
     growthAt = (x, z) => {
-      if (clearPolys.length && clearedAt(x, -z)) return [0, 0]
+      const kept = keptBy(x, z)
+      if ((clearPolys.length && clearedAt(x, -z)) || inWater(x, z)) return [0, 0, kept]
       const zone = zoneAtWorld(x, z)
-      if (zone === 'paved') return [0, 0]
+      if (zone === 'paved') return [0, 0, kept]
       // the editor's local corrections: a crop is its own mesh
       const a = adjustments.active ? adjustments.at(x, -z, grassAdj) : null
       const share = a ? (a.cover === 'crop' ? 0 : Math.min(1, a.grass_density)) : 1, high = a && a.cover !== 'crop' ? a.grass_height : 1
-      return [share, zone === 'kept' ? 0 : Math.min(1, (zone === 'rural' ? 1 : 0.75) * high)]
+      return [share, zone === 'kept' ? 0 : Math.min(1, (zone === 'rural' ? 1 : 0.75) * high), kept]
     }
 
     const under = new Undergrowth({
       ground: groundNear,
       canopy: canopyAt,
-      road: (x, z) => { if ((clearPolys.length && clearedAt(x, -z)) || footprints.inside(x, -z, 0.7) || channels.at(x, z, 0.8)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
+      road: (x, z) => { if ((clearPolys.length && clearedAt(x, -z)) || footprints.inside(x, -z, 0.7) || inWater(x, z)) return -1; const d = grassRoadDistance(x, z); return Number.isFinite(d) ? d : 1e4 },
       zone: zoneAtWorld,
       cover: (x, y) => flora?.at(x, y)?.ground ?? null,
       beds: (x0, z0, x1, z1) => beds.within(x0, z0, x1, z1),
+      strays: (x0, z0, x1, z1) => (upkeepNow.joints <= 0 || T.UPKEEP_WEEDS <= 0 ? [] : strays.within(x0, z0, x1, z1,
+        (x, z) => localAmount(upkeepNow.joints, keptAt(x, z, keptBy(x, z)), upkeepNow.spread),
+        (x, z) => edgeDistance(x, z).d > 0.12 && !(clearPolys.length && clearedAt(x, -z)) && !footprints.inside(x, -z, 0.02) && !channels.at(x, z, 0.4), T.UPKEEP_WEEDS)),
     }, lite)
+    strayAgain = (box) => { if (box && upkeepNow.joints > 0) under.invalidateWithin(...box) }
+    const litter = new Litter({
+      amount: (x, z) => localAmount(upkeepNow.litter, keptAt(x, z, keptBy(x, z)), upkeepNow.spread),
+      keeps: (x, z) => {
+        const d = edgeDistance(x, z).d
+        // the wheels blow it out of the lanes and the kerb stops it
+        if (d < -0.75 || footprints.inside(x, -z, 0.05) || channels.at(x, z, 0.4) || (clearPolys.length && clearedAt(x, -z))) return 0
+        if (d < 1.1) return 1
+        const lot = lotCover.at(x, z), paved = lot || grassBlockedOut(x, z)
+        if (!paved) return d < 4 ? 0.2 : 0.04
+        // and a wall stops it as well as a kerb does, and so does the edge of an island among the cars
+        if (footprints.inside(x, -z, 1.3)) return 0.95
+        const open = (a: number, b: number) => !lotCover.at(x + a, z + b) && !grassBlockedOut(x + a, z + b)
+        return open(0.8, 0) || open(-0.8, 0) || open(0, 0.8) || open(0, -0.8) ? 0.95 : 0.36
+      },
+      height: (x, z) => {
+        const e = edgeDistance(x, z)
+        if (e.d < 0.05) return e.y
+        const g = groundNear(x, -z)
+        return grassBlockedOut(x, z) && !lotCover.at(x, z) ? g + (e.d < T.SIDEWALK_KERB_MAX_FROM_ROAD ? T.SIDEWALK_KERB_H : T.SIDEWALK_SLAB) : g
+      },
+    })
+    group.add(litter.group)
+    litterRef = litter
+    let upkeepWas = upkeepVersion, weedsWere = T.UPKEEP_WEEDS
+    upkeepMoved = () => { upkeepWas = upkeepVersion; litter.invalidate(); under.invalidate(); grass.maps.invalidate() }
     const sward = (l: ReturnType<typeof lookNow>) => swardMean(forestFloorMap.uniforms.uSward.value, l.grass)
     forestFloorMap.uniforms.uPhotoTint.value.copy(lookNow().ground)
     sward(lookNow())
     under.setDay(lookNow(), currentDay, near.shift)
+    setBloom(...bloomOn(currentDay, near.shift.spring))
     group.add(under.group)
     underRef = under
     plantsRef = () => ({ near, under, cards: impRef, uniforms: plantUniforms })
@@ -4473,7 +4529,7 @@ if (uLodOn > 0.5) {
       // the slots go out with the next plant's patch, which drops them from the grids too
       if (n) replantDue = true
     }
-    cullLots = (box) => { if (t.cull(...box, (x, y) => (lotCover.at(x, -y) || channels.at(x, -y, 0.8)) && !mapped.near(x, y, 0.01))) replantDue = true }
+    cullLots = (box) => { if (t.cull(...box, (x, y) => channels.at(x, -y, BANK_M) || (lotCover.at(x, -y) && !mapped.near(x, y, 0.01)))) replantDue = true }
     canopyArrived = (box) => t.recheck(box[0], box[1], box[2], box[3])
     treeDecided = (x, z) => t.decided(x, -z)
     treeDiagnoseRef = (x, y, r) => t.diagnose(x, y, r)
@@ -4537,12 +4593,12 @@ if (uLodOn > 0.5) {
           if (farWoods) {
             far.plant(imp, lite ? 0.5 : 1)
             far.addMapped(mapped.points, null)
-            farGround(manifest.parking, manifest.water?.lines)
+            farGround(manifest.parking, manifest.water)
           }
           let n = 0
           const planter: NearPlanter = { centre: [0, 0], radius: 0, undecided: t.undecided }
           farUpdate = (eye, cone) => {
-            if (farWoods && n++ % 30 === 0) far!.setRule({ cellM: Math.max(1, T.TREE_CELL_M || 6), minH: Math.max(0.2, T.TREE_MIN_H), density: T.TREE_DENSITY, heightScale: T.TREE_HEIGHT_SCALE }, plainChooser(near), [T.TREE_ROAD_CLEAR_M, T.TREE_BUILDING_CLEAR_M])
+            if (farWoods && n++ % 30 === 0) far!.setRule({ cellM: Math.max(1, T.TREE_CELL_M || 6), minH: Math.max(0.2, T.TREE_MIN_H), density: T.TREE_DENSITY, heightScale: T.TREE_HEIGHT_SCALE }, plainChooser(near), [T.TREE_ROAD_CLEAR_M, T.TREE_BUILDING_CLEAR_M], seaRule())
             if (laid.length && farWoods) { far!.addRoads(laid, laidAfresh); laid = []; laidAfresh = false }
             const s = t.stats()
             planter.centre = s.centre
@@ -4686,8 +4742,10 @@ if (uLodOn > 0.5) {
         nearPerf.treesShadow = n1 - nc
         under.density = T.UNDERGROWTH
         under.group.visible = T.UNDERGROWTH > 0
+        if (upkeepWas !== upkeepVersion || T.UPKEEP_WEEDS !== weedsWere || T.UPKEEP_LITTER !== litter.density) { weedsWere = T.UPKEEP_WEEDS; litter.density = T.UPKEEP_LITTER; upkeepMoved() }
         if (T.UNDERGROWTH > 0) under.update(eye, scaledMs(T.UNDERGROWTH_MS))
-        forestFloorMap.update(eye, canopyAt, growthAt)
+        forestFloorMap.update(eye, canopyAt, growthAt, keptAt)
+        litter.update(eye, upkeepNow.litter > 0)
         if (forestFloorMap.version !== floorSeen) { floorSeen = forestFloorMap.version; grass.maps.invalidate() }
         grass.update(eye, renderer)
         grass.tick(time)
@@ -4778,6 +4836,7 @@ if (uLodOn > 0.5) {
       const lk = lookNow()
       const stale = near.setDay(day)
       under.setDay(lk, day, near.shift)
+      setBloom(...bloomOn(day, near.shift.spring))
       forestFloorMap.uniforms.uPhotoTint.value.copy(lk.ground)
       sward(lk)
       grass.setLook(lk)
@@ -4810,7 +4869,7 @@ if (uLodOn > 0.5) {
   const yaw = (d: THREE.Vector3) => Math.atan2(d.x, d.z)
   const markers = new THREE.Group()
   markers.name = 'markers'
-  const concrete = new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 })
+  const concrete = upkeep(new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 }), 'stone')
   for (const st of manifest.structures) {
     const mid = spineAt((st.s_start + st.s_end) / 2)
     let mesh: THREE.Mesh
@@ -5055,11 +5114,13 @@ if (uLodOn > 0.5) {
     const w = files.water as Manifest['water'] | undefined
     if (w) {
       if (waterStream) waterStream.add(w); else pendingWater.push(w)
-      const run = channels.add(w.lines)
-      farGround(undefined, w.lines)
+      const run = channels.add(w.lines, w.areas)
+      farGround(undefined, w)
       if (run) {
         cullLots([run[0], -run[3], run[2], -run[1]])
         paved(...run)
+        // the picture of what grows, too, if the water reaches into it
+        if (Math.max(run[0] - gradeEye.x, gradeEye.x - run[2], run[1] - gradeEye.z, gradeEye.z - run[3]) < 500) forestFloorMap.again()
       }
     }
     // land use: feed the zoning index now and queue this cell's farmland for the crop builder. Keep
@@ -5095,6 +5156,8 @@ if (uLodOn > 0.5) {
       // the footprints first: a tree planted here before the tile arrived is standing in a lobby
       const box = footprints.add(list)
       if (box) cullTrees(box)
+      if (upField.add(list)) forestFloorMap.redraw()
+      if (box) { for (const bd of list) if (bd.ring?.length > 2) strays.add(bd.ring, 'wall', true); strayAgain([box[0] - 1, -box[3] - 1, box[2] + 1, -box[1] + 1]) }
       // a garage door is hung where the driveway comes to the house, so the driveways are settled first
       if (box && T.DRIVEWAYS >= 0.5) await settleWorld((box[0] + box[2]) / 2, -(box[1] + box[3]) / 2, Math.hypot(box[2] - box[0], box[3] - box[1]) / 2, budget)
       const b = await buildBuildings({ ...manifest, buildings: list }, groundAtWorld, T.STREAM_BUDGET_MS, { roads, pool: poolOf(surfacesDoc), facades, budget, logos })
@@ -5339,6 +5402,9 @@ if (uLodOn > 0.5) {
     // the planted islands' trees, with the surveyed ones: the lot itself grows none
     if (parkingG.lamps.length) lightGrid.setGroup(`street-lamps:lot:${parkingG.lamps[0].x},${parkingG.lamps[0].z}`, parkingG.lamps)
     if (parkingG.trees.length) mapTrees?.(parkingG.trees)
+    for (const b of m.barriers ?? []) if (b.kind !== 'hedge') strayAgain(strays.add(b.coords, b.kind === 'guard_rail' ? 'rail' : 'fence'))
+    for (const p of m.parking ?? []) strayAgain(strays.add(p.ring, 'lot', true))
+    for (const p of [...(m.signals?.signs ?? []), ...(m.signals?.masts ?? []), ...(m.power?.supports ?? []), ...(m.street ?? []).filter((q) => q.kind === 'hydrant')]) strayAgain(strays.addPole(p.x, p.y))
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, groundAtWorld, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true); return e.d < -0.4 && Math.abs(e.y - y) < 2 }))
     const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
@@ -5531,7 +5597,7 @@ if (uLodOn > 0.5) {
     await buildRocksInto(manifest.cuts, manifest.rock)
   }
   group.add(rocks.group)
-  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu')
+  const water = buildWater(manifest.water, groundAtWorld, lowestGround, manifest.frame.kind === 'enu', (x, z) => heightAt(x, -z))
   // what the grass is planted from (flora/groundmap.ts): the ground as drawn, and everything that lies on it
   if (grassRef) grassRef.roots = {
     ground: [...group.children.filter((o) => o.name.startsWith('terrain')), road, parking.group],
@@ -5539,6 +5605,7 @@ if (uLodOn > 0.5) {
     covers: (o) => !/^(strip|bank|road:markings|parking:paint|buildings:dressing)/.test(o.name),
   }
   waterStream = water
+  seaShown = () => water.seaShown
   for (const w of pendingWater) water.add(w)
   pendingWater.length = 0
   /**
@@ -5562,6 +5629,7 @@ if (uLodOn > 0.5) {
   {
     const inner = updateNear
     let canopyLevel = -2
+    let overviewTurn = 0
     // the per-road / per-block visibility pass below is 1.1 ms a frame over the DC Beltway's
     // children (2026-10-08); it only has an answer to change when the level under the eye does,
     // the eye has moved a way, or tiles have had time to land — so that is when it runs
@@ -5572,6 +5640,9 @@ if (uLodOn > 0.5) {
     // every 40 m at speed (2026-10-08) — a dropped frame each time. A cursor walks ~200 a frame.
     const lodCursor = { roads: 0, houses: 0, active: false, here: null as number | null, zAt: null as ((x: number, north: number) => number | null) | null }
     const LOD_PER_FRAME = 200
+    const nearReach = new NearReach(() => [streetRoot?.furniture.group, streetRoot?.barriers.group], furnitureReach)
+    // the bulbs and drives are one group each for a whole town, so each of theirs is asked by itself
+    const roadReach = new NearReach(() => road.children.filter((c) => c.name === 'culdesacs' || c.name === 'driveways'), () => T.ROAD_REACH_M)
     // the eye's velocity, from its own motion between calls, and the focus the builders rank by
     const prevEye = new THREE.Vector3(NaN, NaN, NaN)
     let prevTime = NaN
@@ -5648,6 +5719,8 @@ if (uLodOn > 0.5) {
         road.visible = layerOn(road)
         built.group.visible = layerOn(built.group)
         lodFrame++
+        nearReach.step(eye.x, eye.z, LOD_PER_FRAME)
+        roadReach.step(eye.x, eye.z, 60)
         const due = here !== lodPass.here || !(Math.hypot(eye.x - lodPass.x, eye.z - lodPass.z) < 40) || lodFrame - lodPass.frame >= 20
         if (due && !lodCursor.active) {
           lodPass.here = here
@@ -5667,20 +5740,24 @@ if (uLodOn > 0.5) {
           const roads = road.children
           for (; lodCursor.roads < roads.length && n > 0; lodCursor.roads++, n--) {
             const c = roads[lodCursor.roads]
+            // a stunt's holed copy stands in its place
+            if (c.userData.replaced) { c.visible = false; continue }
             if (T.PYR_ROAD_Z <= 0 || hereP == null) { c.visible = true; continue }
             const nc = c.children.length
             if (c.userData.lodN !== nc) { c.userData.lodN = nc; c.userData.lodCover = undefined }
-            let cover = c.userData.lodCover as { x: number; north: number; wide: boolean } | undefined
+            let cover = c.userData.lodCover as { x: number; north: number; wide: boolean; r: number } | undefined
             if (!cover) {
               const bounds = new THREE.Box3().setFromObject(c)
               if (bounds.isEmpty()) { c.visible = true; continue }
               const center = bounds.getCenter(new THREE.Vector3())
               const size = bounds.getSize(new THREE.Vector3())
-              cover = { x: center.x, north: -center.z, wide: Math.hypot(size.x, size.z) > 700 }
+              cover = { x: center.x, north: -center.z, wide: Math.hypot(size.x, size.z) > 700, r: Math.hypot(size.x, size.z) / 2 }
               c.userData.lodCover = cover
             }
             const z = cover.wide ? hereP : zAtP(cover.x, cover.north), was = c.visible
-            c.visible = z == null || z >= T.PYR_ROAD_Z
+            // past its reach the plain ribbon does, where there is one
+            const close = cover.wide || !far || far.broken || within(Math.hypot(cover.x - eye.x, cover.north + eye.z) - cover.r, T.ROAD_REACH_M, was) || !far.roadAt(cover.x, cover.north)
+            c.visible = close && (z == null || z >= T.PYR_ROAD_Z)
             if (c.visible !== was && c.userData.farRoad) far?.roadChanged(c.userData.farRoad as string)
           }
           const houses = built.group.children
@@ -5703,9 +5780,22 @@ if (uLodOn > 0.5) {
           if (lodCursor.roads >= roads.length && lodCursor.houses >= houses.length) lodCursor.active = false
         }
       }
-      // The overview mesh is the ground before a tile covers the camera. Once one does, drawing
-      // both shades the same neighbourhood twice, which is most of the fill rate.
-      overview.visible = !(pyrSet && pyrSet.covers(eye.x, -eye.z))
+      // The overview is the ground until tiles cover it. Drawing both shades the same neighbourhood twice,
+      // which is most of the fill rate; hiding it whole once the eye was covered left a hole wherever the
+      // bake has no tiles, and past the Beltway houses stood in the sky's colour (2026-12-27). So each
+      // piece of it is asked by itself, a few a frame.
+      const pieces = overview.children
+      if (!pyrSet) overview.visible = true
+      else if (!pieces.length) overview.visible = !pyrSet.covers(eye.x, -eye.z)
+      else {
+        overview.visible = true
+        for (let n = 0; n < Math.min(4, pieces.length); n++) {
+          const m = pieces[overviewTurn++ % pieces.length] as THREE.Mesh
+          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox()
+          const b = m.geometry.boundingBox!, held = pyrSet
+          m.visible = !coveredWhole(b.min.x, -b.max.z, b.max.x, -b.min.z, (x, y) => held.covers(x, y))
+        }
+      }
       // Crop rows are full detail, and a county of them is in the frustum from anywhere in it.
       // Past this the photograph already shows the field.
       if (crops) {
@@ -5777,6 +5867,8 @@ if (uLodOn > 0.5) {
     barrierCounts: barriers.counts,
     sidewalkCounts: sidewalks.counts,
     walks,
+    /** how the place is kept, for the probes and the tests: litter lying about, lines weeds may follow, lots known */
+    upkeepStats: () => ({ litter: litterRef?.drawn ?? 0, runs: strays.runs, lots: upField.count }),
     signalCounts: signals.counts,
     stopBarCounts: stopbars.counts,
     bladeCounts: blades.counts,
@@ -5855,6 +5947,7 @@ if (uLodOn > 0.5) {
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
     waterAt: (x, z) => water.at(x, -z),
+    waveAt: (x, z) => water.wave(x, -z),
     // a room that can be stood in is not the inside of a solid building
     insideBuilding: (x, z, pad = 0) => (footprints.inside(x, -z, pad) && !(pad === 0 && interiors.roomAt(x, -z))) || (pad > 0 && early.inside(x, -z, pad)),
     outlines,

@@ -87,7 +87,9 @@ simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.
 - **Water** (`world/water.ts`): ribbons along the lidar's low line and flat ponds; the normal is a
   summed Gerstner wave field over world position and time, as big as the wind can raise on a body that wide
   (`waveSize`: ripples on a pool, short waves on a lake), with foam over falls and rapids, one
-  mesh per material. `visuals/waterReflect.ts` renders a planar mirror for large bodies.
+  mesh per material. `visuals/waterReflect.ts` renders a planar mirror for large bodies. The sheet itself is flat and the
+  waves are only its shading. `waveHeight` in `world/waterShader.ts` is the same sum in TypeScript, and `site.waveAt` asks
+  it: a hull rides what is drawn. The bands stand in both languages and a test holds them together.
 - **Buildings** (`world/buildings.ts`, `world/facades.ts`): OSM footprints extruded to the lidar
   height as merged massing; each building draws one wall and one roof material from its class's
   pool (house, apartments, commercial, tower...) by a hash of the building, so it is stable across
@@ -145,9 +147,13 @@ simulation, the data sources and what is left: [specs/WEATHER.md](specs/WEATHER.
     horizon, the grass, the street kit, and parked cars past `CAR_PROBE_NEAR`. 3.8 million triangles a
     face became about one. Car paint samples the same cube with the same lookup.
   - Under the log-depth fallback the pass stands down.
+- **Upkeep** (`world/upkeep.ts`, `visuals/upkeep.ts`): one scale, `UPKEEP` 0 (tidy) to 1, 0.35 (lived-in) by default, that
+  the ground, the pavement, walls, roofs, glass, metal and cars all read. See [below](#upkeep).
 - **Trees and grass:** see [flora.md](flora.md).
 - **Splats** (`visuals/splats.ts`): a gaussworks capture placed where it was shot and streamed by
   locality, with a seam that hands over between splat and bake.
+
+What was built close up is let go again by distance (`world/nearreach.ts`): a finished road gives way to its plain ribbon past `ROAD_REACH_M`, signs, lamps and other street furniture have a reach each (`SIGN_REACH_M`, `LAMP_REACH_M`, `FURNITURE_REACH_M`), and more than `BUILD_LOW_M` over the ground the pump builds less near detail the higher the eye is. Without it a flight left everything it passed in the picture and halved the frame rate.
 
 ## The camera and the air
 
@@ -199,6 +205,10 @@ without knowing; there is nothing to add per material.
   runs only the few that reach it. Up to 1,056 lamps, 12 to a 6 m cell. Add lamps with
   `lightGrid.setGroup(key, lamps)` (they stand still) or `begin/add/end` (they move). Do not add a
   `PointLight`: three charges every pixel for it and recompiles the world.
+  A full cell keeps the lamps that light it most, not the ones nearest the eye, or lamps take turns as you move.
+- **Lamps that hold still** (`visuals/steadylamp.ts`): a small bright shape thinner than a pixel comes and goes as the
+  eye moves, and bloom makes a pulsing halo of it. `steadyLamp(geometry)` and `steady(shader)` (or `steadyBulb(material)`)
+  keep it two pixels wide and dim it by what it gained. Use them for anything small that is brighter than white.
 - **Shaders that light themselves** (grass, cards, paint, signs) include `SCENE_LIGHT_PARS`
   (`visuals/scenelight.ts`) and get the same sun, sky, shadows and lamps in the same units.
 
@@ -253,6 +263,37 @@ differences from the code defaults are stored); a level can apply a named preset
   [specs/PLAN-GRADE-SEPARATION-RENDER.md](specs/PLAN-GRADE-SEPARATION-RENDER.md),
   [specs/PLAN-SPLAT-ROUTES.md](specs/PLAN-SPLAT-ROUTES.md).
 
+## Upkeep
+
+How well a place is kept is three things, each in one spot.
+
+- **The variant** is a table of amounts, one an effect, 0 to 1: `UPKEEP` in `world/upkeep.ts` has Idyllic (0),
+  Lived-in (0.35), Worn (0.65) and Neglected (1). A number between two is a mix of them, and a world, a level or a
+  program may bring a table of its own, `{ label, like: 'worn', amounts: { litter: 0 } }`.
+- **The place** is 0 to 1 for each spot, 0.5 the average: `placeOf` (land use, the nearest road's class and how far
+  off it is), the lot (`UpkeepField`: a number out of a hat for each building, leaned on by its age, use and size) and
+  slow noise. It is the alpha of the `FloorMap` (3 m a texel, 768 m round the eye), so it costs no texture. Standard
+  materials read it once a vertex (`vUpkeep`); the ground reads it with the rest of that map.
+- **The effects** put the two together with `localAmount`, `upAmt` in GLSL. An amount of 0 is off everywhere, and
+  every branch is skipped on a uniform, so Idyllic is the picture and nearly the cost it was.
+
+A material joins with `upkeep(material, kind)`: `own` (its shader does the work: pavement, walks, walls, joinery),
+`thing` (film, streaks, bleaching, rust), `stone` (the same without rust) or `car` (dust, and road film from the
+sills up; `aRise` on the geometry says how far up a vertex is). It is laid on in three's own chunks before the
+settled layer, so snow falls on the dirt and the wet darkens it. `installUpkeepChunks` therefore comes after
+`installSettledChunks`.
+
+| where | what |
+| --- | --- |
+| `flora/turf.ts`, `flora/undergrowth.ts` | thin and bare lawn, mowing, clover, crabgrass, dandelions (`bloomOn` the day), the dirt edge |
+| `visuals/pavement.ts`, `visuals/flags.ts` | grit and leaves at the kerb, oil where cars stand, tyre marks, mildew, what grows in joints |
+| `visuals/facadeproc.ts`, `visuals/windows.ts` | streaks, algae on the north side, splash, chalked and peeling paint, roof streaks and moss, dirty glass |
+| `world/strays.ts` | weeds standing along walls, fences, guard rails, poles and lots: more plants for the undergrowth's own instancing |
+| `world/litter.ts` | cups, cans, bottles, bags, paper, food boxes and cardboard within 56 m, and sacks and tyres where a place is badly kept: a draw call a kind, at most 420 of each. They gather in gutters, against walls and at the edges of car parks |
+
+`UPKEEP_WEEDS` and `UPKEEP_LITTER` are the detail level's share of the last two. The knob is the live value, as
+`WEATHER` is; `UpkeepAsk` holds a table somebody brought for as long as the knob stands where it put it.
+
 ## The low sun, and water in the street
 
 After slop-newyork (mrdoob, MIT; see CREDITS.md). All of it hangs on the sun's height (`lowSun` in main.ts): nothing
@@ -273,4 +314,9 @@ reflection from the screen-space pass (`visuals/ssr.ts`). The frame's alpha says
 `1 + reflectance` and get the *difference* from the sky they were lit with; a stream writes `1 - 64 x reflectance`, which a leaf's soft edge (0 to 1) cannot be mistaken for
 (`visuals/streamMirror.ts`, a second draw of the same ribbons that touches alpha only), draws itself with no sky,
 and gets the whole reflection. Drawn by any other camera, or with the pass off, it keeps its own sky.
-`world/channels.ts` knows where the streams run, and nothing is planted in them.
+`world/channels.ts` knows where all water is, and nothing is planted in it (flora.md).
+
+The planar mirror (`visuals/waterReflect.ts`) has one plane a frame. It is that of the water under the eye, or the first
+ahead of it in the way it looks (`waterAhead`); then the nearest pond in reach; then the sea. Water at another height
+than the plane does not sample it (`uReflectLevel`): the picture would be of somewhere else. The levels `high` and
+`ultra` draw it; at `medium` and `low` water shows the sky only.
