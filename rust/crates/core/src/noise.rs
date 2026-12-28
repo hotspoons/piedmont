@@ -77,12 +77,15 @@ fn value(cells: i32, seed: i32, x: f64, y: f64, z: f64) -> f64 {
 }
 
 /// as bytes, all but the outer three in a hundred stretched over 0 to 1
-fn bytes(v: &[f32]) -> Vec<u8> {
+fn bytes(v: &[f32]) -> Vec<u8> { crate::at_once(bytes_slowly(v, &|| core::future::ready(()))) }
+async fn bytes_slowly<R: Future<Output = ()>>(v: &[f32], rest: &impl Fn() -> R) -> Vec<u8> {
     let mut some: Vec<f32> = (0..4096).map(|i| v[(((f64::from(i) + 0.5) / 4096.0) * v.len() as f64) as usize]).collect();
     some.sort_by(f32::total_cmp);
     let (lo, hi) = (f64::from(some[123]), f64::from(some[3972]));
     let span = if hi - lo == 0.0 { 1.0 } else { hi - lo };
-    v.iter().map(|&v| round((255.0 * (f64::from(v) - lo)) / span).clamp(0.0, 255.0) as u8).collect()
+    let mut out = Vec::with_capacity(v.len());
+    for v in v.chunks(32_768) { out.extend(v.iter().map(|&v| round((255.0 * (f64::from(v) - lo)) / span).clamp(0.0, 255.0) as u8)); rest().await }
+    out
 }
 
 // ---- a row at a time
@@ -214,8 +217,13 @@ impl Shape {
     }
 
     /// the two numbers a voxel, scaled to bytes, side by side
-    pub fn finish(lumps: &[f32], rags: &[f32]) -> Vec<u8> {
-        bytes(lumps).into_iter().zip(bytes(rags)).flat_map(|(a, b)| [a, b]).collect()
+    pub fn finish(lumps: &[f32], rags: &[f32]) -> Vec<u8> { crate::at_once(Self::finish_slowly(lumps, rags, &|| core::future::ready(()))) }
+    /// the same, with a rest now and then
+    pub async fn finish_slowly<R: Future<Output = ()>>(lumps: &[f32], rags: &[f32], rest: &impl Fn() -> R) -> Vec<u8> {
+        let (a, b) = (bytes_slowly(lumps, rest).await, bytes_slowly(rags, rest).await);
+        let mut out = Vec::with_capacity(a.len() * 2);
+        for (a, b) in a.chunks(65_536).zip(b.chunks(65_536)) { out.extend(a.iter().zip(b).flat_map(|(a, b)| [*a, *b])); rest().await }
+        out
     }
 }
 
@@ -239,12 +247,14 @@ pub fn shape_noise(n: usize, way: Way) -> Vec<u8> {
     Shape::finish(&v, &r)
 }
 
-pub fn detail_noise(n: usize) -> Vec<u8> {
+pub fn detail_noise(n: usize) -> Vec<u8> { crate::at_once(detail_slowly(n, || core::future::ready(()))) }
+/// the same, with a rest now and then
+pub async fn detail_slowly<R: Future<Output = ()>>(n: usize, rest: impl Fn() -> R) -> Vec<u8> {
     let (a, b) = (Points::new(3, 51), Points::new(7, 67));
     let (mut lumps, mut pull) = (Vec::with_capacity(n * n * n), Vec::with_capacity(n * n * n * 3));
     let e = 1.0 / n as f64;
     let at = |s, x: f64, y: f64, z: f64| value(4, s, x + 1.0, y + 1.0, z + 1.0);
-    for z in 0..n { for y in 0..n { for x in 0..n {
+    for z in 0..n { for y in 0..n { if y % 4 == 0 { rest().await } for x in 0..n {
         let (x, y, z) = ((x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64, (z as f64 + 0.5) / n as f64);
         lumps.push((0.62 * worley(&a, x, y, z) + 0.38 * worley(&b, x, y, z)) as f32);
         let dx = |s| at(s, x + e, y, z) - at(s, x - e, y, z);
@@ -257,10 +267,30 @@ pub fn detail_noise(n: usize) -> Vec<u8> {
         .flat_map(|(l, p)| { let c = |i: usize| round(127.5 + (127.5 * f64::from(p[i])) / most) as u8; [l, c(0), c(1), c(2)] }).collect()
 }
 
+/// Numbers in their order, equals as they came: some at a time, and then two runs into one until there is one, with rests.
+async fn sorted<T: Copy, R: Future<Output = ()>>(mut v: Vec<T>, less: impl Fn(&T, &T) -> core::cmp::Ordering, rest: &impl Fn() -> R) -> Vec<T> {
+    const SOME: usize = 4096;
+    for c in v.chunks_mut(SOME) { c.sort_by(&less); rest().await }
+    let mut long = SOME;
+    while long < v.len() {
+        let mut out = Vec::with_capacity(v.len());
+        for two in v.chunks(long * 2) {
+            let (a, b) = two.split_at(long.min(two.len()));
+            let (mut i, mut k) = (0, 0);
+            while i < a.len() || k < b.len() {
+                if k == b.len() || i < a.len() && less(&b[k], &a[i]).is_ge() { out.push(a[i]); i += 1 } else { out.push(b[k]); k += 1 }
+                if out.len() % 32_768 == 0 { rest().await }
+            }
+        }
+        v = out;
+        long *= 2;
+    }
+    v
+}
 /// each value replaced by its place in the order, 0 to 1
-pub fn ranked(v: &[f32]) -> Vec<f32> {
-    let mut order: Vec<u32> = (0..v.len() as u32).collect();
-    order.sort_by(|&a, &b| v[a as usize].partial_cmp(&v[b as usize]).unwrap());
+pub fn ranked(v: &[f32]) -> Vec<f32> { crate::at_once(ranked_slowly(v, &|| core::future::ready(()))) }
+async fn ranked_slowly<R: Future<Output = ()>>(v: &[f32], rest: &impl Fn() -> R) -> Vec<f32> {
+    let order = sorted((0..v.len() as u32).collect(), |a, b| v[*a as usize].total_cmp(&v[*b as usize]), rest).await;
     let mut out = vec![0.0; v.len()];
     for (i, &o) in order.iter().enumerate() { out[o as usize] = ((i as f64 + 0.5) / v.len() as f64) as f32 }
     out
@@ -268,8 +298,7 @@ pub fn ranked(v: &[f32]) -> Vec<f32> {
 
 /// where cloud stands (four numbers a texel), and how far inside a heap one must be for a given cover
 pub fn cloud_field(n: usize, metres: f64) -> (Vec<f32>, Vec<f32>) {
-    let mut f = core::pin::pin!(cloud_field_slowly(n, metres, || core::future::ready(())));
-    match f.as_mut().poll(&mut core::task::Context::from_waker(core::task::Waker::noop())) { core::task::Poll::Ready(v) => v, core::task::Poll::Pending => unreachable!("it never rests") }
+    crate::at_once(cloud_field_slowly(n, metres, || core::future::ready(())))
 }
 /// the same, with a rest every millisecond or so
 pub async fn cloud_field_slowly<R: Future<Output = ()>>(n: usize, metres: f64, rest: impl Fn() -> R) -> (Vec<f32>, Vec<f32>) {
@@ -319,12 +348,13 @@ pub async fn cloud_field_slowly<R: Future<Output = ()>>(n: usize, metres: f64, r
         }
     }
     rest().await;
-    let f = ranked(&sheet);
+    let f = ranked_slowly(&sheet, &rest).await;
     rest().await;
-    let k = ranked(&cells);
+    let k = ranked_slowly(&cells, &rest).await;
     rest().await;
     let field = (0..nn).flat_map(|i| [heap[i], f[i], tall[i], k[i]]).collect();
-    heap.sort_by(f32::total_cmp);
+    rest().await;
+    let heap = sorted(heap, f32::total_cmp, &rest).await;
     let levels = (0..65).map(|i| heap[(((1.0 - f64::from(i) / 64.0) * nn as f64) as usize).min(nn - 1)]).collect();
     (field, levels)
 }

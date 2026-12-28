@@ -154,12 +154,12 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
             let h = high(x, z);
             all.push((h >= LOW).then(|| One { x, z, tall: f64::from(h) * (0.9 + hash(i, k, 3) * 0.2) }));
         }
-        if (k - k0) % 16 == 15 { breath().await }
+        if (k - k0) % 4 == 3 { breath().await }
     }
     // a tree among seven others within 14 m grew up in a wood
     let mut crowd = vec![false; all.len()];
     for (n, o) in all.iter().enumerate() {
-        if n % 1024 == 1023 { breath().await }
+        if n % 256 == 255 { breath().await }
         let Some(o) = o else { continue };
         let (i, k) = ((n % wide) as i64, (n / wide) as i64);
         let mut near = 0;
@@ -176,7 +176,7 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
         } }
     };
     let ring = |r: &[[f64; 2]]| r.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
-    for b in &plan.buildings { let (lo, hi) = ring(&b.ring); clear(lo, hi, &|x, z| within(&b.ring, x, z) || from_ring(&b.ring, x, z) < 1.5) }
+    for (n, b) in plan.buildings.iter().enumerate() { if n % 16 == 15 { breath().await } let (lo, hi) = ring(&b.ring); clear(lo, hi, &|x, z| within(&b.ring, x, z) || from_ring(&b.ring, x, z) < 1.5) }
     breath().await;
     for l in &plan.lots { let (lo, hi) = ring(l); clear(lo, hi, &|x, z| within(l, x, z)) }
     breath().await;
@@ -190,13 +190,13 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
                 let hi = [0, 1].map(|i| w[0][i].max(w[1][i]) + reach);
                 clear(lo, hi, &|x, z| { let p = [x - w[0][0], z - w[0][1]]; let (a, s) = (p[0] * d[0] + p[1] * d[1], p[1] * d[0] - p[0] * d[1] - r.off); s.hypot(a - a.clamp(0.0, len)) < r.half + by });
             }
-            if n % 32 == 31 { breath().await }
+            if n % 4 == 3 { breath().await }
         }
     }
     let mut out = vec![];
     let step = if t.fine { 1 } else { 2 };
     for k in (0..all.len() / wide).step_by(step) {
-        if k % 8 == 0 { breath().await }
+        breath().await;
         for i in (0..wide).step_by(step) {
             // (the squares are counted from the map's middle, not from the tile's edge, or two tiles would not agree)
             let at = |a: usize, b: usize| { let (a, b) = if step == 2 { (a as i64 - (i0 & 1) , b as i64 - (k0 & 1)) } else { (a as i64, b as i64) }; (a >= 0 && b >= 0 && (a as usize) < wide).then(|| b as usize * wide + a as usize).filter(|n| *n < all.len() && !gone[*n] && all[*n].is_some()) };

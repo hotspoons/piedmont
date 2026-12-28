@@ -61,10 +61,10 @@ fn asphalt(v: V, d: Dot) -> vec3f {
   let farther = 1.0 - smoothstep(0.03, 0.09, px);
   c *= 1.0 + (textureSampleGrad(stone_map, repeated, d.w * 0.61, vec2f(px * 0.61, 0), vec2f(0, px * 0.61)).g - 0.42) * 0.42 * age * farther;
   // tyres polish the stone and pump the fines out: paler and smoother on an old mat, darker on a new
-  c *= 1.0 + wheel * mix(-0.12, 0.3, smoothstep(0.2, 0.6, age)) * (0.35 + 0.95 * drag);
+  c *= 1.0 + wheel * mix(-0.08, 0.1, smoothstep(0.2, 0.6, age)) * (0.35 + 0.95 * drag);
   relief *= 1.0 - 0.45 * wheel;
   c *= 1.0 - 0.3 * oil;
-  rough = 0.94 - 0.13 * wheel - 0.1 * oil;
+  rough = 0.94 - 0.04 * wheel - 0.03 * oil;
   // the unswept edge: grit and dust where nothing drives, sand in tongues and last year's leaves
   let dust = 1.0 - smoothstep(0.05, 1.0 + 0.9 * grit, edge + (m2.g - 0.5) * (0.9 + 0.5 * grit));
   c = mix(c, vec3f(0.128, 0.120, 0.105) * (0.8 + 0.4 * st.r), dust * 0.6 * open);
@@ -219,7 +219,9 @@ fn sealed(v: V, d: Dot) -> vec3f {
   let n = normalize(normalize(v.n) + vec3f(tilt.x, 0, tilt.y));
   // a street is driven and ploughed, and keeps a film of water; a walk is wet as all else is, and what falls lies on it
   let sun = sunlit(v.at, vec3f(0, 1, 0));
-  if (flags || frame.wet.x <= 0.001) { return vec4f(hazed(lit(rained_on(Surface(c, n, rough, 0.0, 1.0), v.at), v.at, sun), v.at), 1); }
+  // a kerb's face, a hand high, stands in the light that the street before it sends back
+  let sent = select(0.0, 0.17 * smoothstep(0.95, 0.6, v.n.y) * max(frame.lamp.y, 0.0) * sun, flags);
+  if (flags || frame.wet.x <= 0.001) { return vec4f(hazed(lit(rained_on(Surface(c, n, rough, 0.0, 1.0), v.at), v.at, sun) + c * frame.sun.rgb * sent, v.at), 1); }
   // where it is low the film is a pool, still as a mirror
   let pool = smoothstep(0.55, 0.75, d.m1.g * 0.6 + d.m1.b * 0.4) * frame.wet.x; let film = frame.wet.x * (0.55 + 0.45 * pool);
   let flat_ = normalize(mix(n, vec3f(0, 1, 0), pool));

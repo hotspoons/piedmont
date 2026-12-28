@@ -71,13 +71,11 @@ impl Page {
         (self.config.width, self.config.height) = (w.clamp(1, self.gpu.most()), h.clamp(1, self.gpu.most()));
         self.surface.configure(&self.gpu.device, &self.config);
     }
-    /// is much still missing round the player? Then a picture may take a little longer
-    fn behind(&self) -> bool { self.dress.behind() || self.game.world.site.as_ref().is_some_and(|s| s.waiting() > 12) }
     /// One picture, `dt` seconds after the last. False: the ground under the player is not here yet, and nothing was drawn.
     pub fn frame(&mut self, dt: f64) -> Result<bool, String> {
         if let Some(e) = self.fault.lock().unwrap().clone() { return Err(e) }
         // Ground and scenery are made a little in every picture, because all of it is done here. Nobody is watching before the first.
-        self.post.borrow_mut().until = now() + match (self.on, self.behind()) { (true, false) => 0.003, (true, true) => 0.007, _ => 0.03 };
+        self.post.borrow_mut().until = now() + if self.on { 0.003 } else { 0.03 };
         if let Some(ms) = self.slice { self.post.borrow_mut().until = now() + ms / 1000.0 }
         self.share();
         if !self.on { self.on = self.game.ready(false)?; if !self.on { return Ok(false) } }
@@ -141,7 +139,7 @@ impl Page {
         let table: serde_json::Map<_, _> = self.game.registry.table().into_iter().map(|r| (r.name, (r.seconds * 1000.0 / r.calls.max(1) as f64).into())).collect();
         serde_json::json!({
             "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "driven": self.driven, "came": w.site.as_ref().map_or(0, |s| s.changes), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
-            "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
+            "long": self.post.borrow().long, "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
             "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(),
             "reach": w.site.as_ref().map(|s| s.reach),
             "mb": {"held": mb(held()), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table,

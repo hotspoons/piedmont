@@ -1,6 +1,6 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::{files::{breath, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}, water::Wet};
+use piedmont_engine::{files::{breath, doing, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}, water::Wet};
 use crate::{drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
 use piedmont_render::{way, Corner, Gpu, Level, Noise, Piece, Plant, Scene};
@@ -25,12 +25,12 @@ impl Dress {
         if self.grove.is_none() {
             let (w, [_, lat], day) = (Arc::new(Grove::of(site.place)), site.place, self.day);
             scene.bud(g, &w.bud(day, lat));
-            for (i, b) in w.barks().iter().enumerate() { let b = *b; self.growing += 1; self.files.want(Work::new(None, move |_| async move { Made::Bark(i, trees::sheet::bark(b).await) })) }
-            for (row, species, kinds, bark) in w.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, lat).await)) })) }
+            for (i, b) in w.barks().iter().enumerate() { let b = *b; self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("bark"); Made::Bark(i, trees::sheet::bark(b).await) })) }
+            for (row, species, kinds, bark) in w.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("plant"); Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, lat).await)) })) }
             self.grove = Some(w);
         }
         // (last of what is made once: the ground matters more than the sky)
-        if !self.cut { self.cut = true; self.growing += 1; self.files.want(Work::new(None, |_| async { Made::Noise(Box::new(crate::clouds::noise().await)) })) }
+        if !self.cut { self.cut = true; self.growing += 1; self.files.want(Work::new(None, |_| async { doing("clouds"); Made::Noise(Box::new(crate::clouds::noise().await)) })) }
         // (not all at once: by the time the last one is made, something else may be nearer)
         for t in site.nearest() {
             if !all && self.asked.len() >= AHEAD { break }
@@ -40,7 +40,7 @@ impl Dress {
             self.asked.insert((t.key, t.fine));
             let (t, new, grove) = (t.clone(), !scene.has(t.key), self.grove.clone().unwrap());
             self.files.want(Work::new(new.then(|| t.photo.clone()), move |b| async move {
-                let (town, wet) = match (town, laid) { (Some(t), _) => (t, wet), (None, Some((parts, lo, hi))) => { let (p, w) = (Plan::join(&parts, lo, hi).await, Wet::join(parts.iter().map(|p| &p.water), lo, hi)); drop(parts); (Arc::new(Town::new(Arc::new(p))), Arc::new(w)) } _ => unreachable!("there is one or the other") };
+                let (town, wet) = match (town, laid) { (Some(t), _) => (t, wet), (None, Some((parts, lo, hi))) => { doing("plan"); let (p, w) = (Plan::join(&parts, lo, hi).await, Wet::join(parts.iter().map(|p| &p.water), lo, hi)); drop(parts); (Arc::new(Town::new(Arc::new(p))), Arc::new(w)) } _ => unreachable!("there is one or the other") };
                 Made::Piece { key: t.key, fine: t.fine, piece: Box::new(piece(&t, &town, &wet, &grove, new.then_some(b)).await) }
             }));
         }
@@ -61,8 +61,6 @@ impl Dress {
             if !all && put >= self.at_once { break }
         }
     }
-    /// are as many asked for as may be? Then more are missing
-    pub fn behind(&self) -> bool { self.asked.len() >= AHEAD }
     /// pieces that are being made, and what grows
     pub fn waiting(&self) -> usize { self.asked.len() + self.growing }
 }
@@ -70,23 +68,52 @@ impl Dress {
 async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<Result<Vec<u8>, String>>) -> Piece {
     let m = &t.mesh;
     // (a mesh counts up from the south and a photograph down from the north)
-    let mut ground: Vec<Corner> = m.pos.chunks_exact(3).zip(m.norm.chunks_exact(3)).zip(m.uv.chunks_exact(2)).map(|((p, n), u)| Corner { at: [p[0], p[1], p[2]], n: way([n[0], n[1], n[2]]), uv: [u[0], 1.0 - u[1]] }).collect();
-    let mut idx = m.idx.clone();
+    doing("ground");
+    const SOME: usize = 8192;
+    let mut ground: Vec<Corner> = Vec::with_capacity(m.pos.len() / 3 + 4096);
+    for ((p, n), u) in m.pos.chunks(SOME * 3).zip(m.norm.chunks(SOME * 3)).zip(m.uv.chunks(SOME * 2)) {
+        ground.extend(p.chunks_exact(3).zip(n.chunks_exact(3)).zip(u.chunks_exact(2)).map(|((p, n), u)| Corner { at: [p[0], p[1], p[2]], n: way([n[0], n[1], n[2]]), uv: [u[0], 1.0 - u[1]] }));
+        breath().await;
+    }
+    let mut idx: Vec<u32> = Vec::with_capacity(m.idx.len() + 8192);
+    for i in m.idx.chunks(65_536) { idx.extend_from_slice(i); breath().await }
     breath().await;
-    let s = Streets::new(t, town).await.all().await;
+    doing("streets");
+    let s = Streets::new(t, town).await;
+    doing("roads");
+    let s = s.all().await;
     // (the wall round the edge begins at the posts there, and goes down with them)
     let edge = rim(m.cols, m.rows);
     for (c, down) in ground.iter_mut().zip(s.sunk.iter().chain(edge.iter().chain(&edge).map(|r| &s.sunk[*r]))) { c.at[1] -= down }
+    doing("houses");
     let Build { v: houses, idx: mut house_idx, fronts } = stands(t, town).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
+    doing("cover");
     let cover = cover(t, &town.plan).await;
+    doing("water");
     let (water, water_idx) = crate::water::lie(t, wet).await;
+    doing("trees");
     let trees = trees::stand(t, &town.plan, grove).await;
     breath().await;
+    doing("photograph");
     let photo = match photo {
-        Some(b) => { let p = b.ok().and_then(|b| image::load_from_memory(&b).ok()).map(|p| p.to_rgba8()); breath().await; Some(p.map_or(vec![], levels)) }
+        // (a page has them taken apart elsewhere: `web/photo.ts`)
+        Some(Ok(b)) if b.starts_with(b"DOTS") => {
+            let n = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+            let (mut size, mut at, mut all) = ([n(4), n(8)], 12, vec![]);
+            while let Some(d) = b.get(at..at + (size[0] * size[1] * 4) as usize) {
+                let mut rgba = Vec::with_capacity(d.len());
+                for d in d.chunks(1 << 20) { rgba.extend_from_slice(d); breath().await }
+                all.push(Level { size, rgba });
+                at += d.len();
+                if size[0] < 2 || size[1] < 2 { break }
+                size = size.map(|v| v / 2);
+            }
+            Some(all)
+        }
+        Some(b) => { let p = b.ok().and_then(|b| image::load_from_memory(&b).ok()).map(|p| p.to_rgba8()); breath().await; doing("its smaller ones"); Some(p.map_or(vec![], levels)) }
         None => None,
     };
     breath().await;
@@ -106,7 +133,7 @@ async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
         match plan.zone(p[0], p[1]) { Some(Zone::Kept) => 0, _ if mown() => 0, Some(Zone::Rural) => 255, None => plan.roads.line(p[0], p[1], 64.0).map_or(191, |h| if plan.roads[h.who].rank >= 5.5 { 0 } else { 255 }) }
     };
     let mut tall: Vec<u8> = vec![];
-    for i in 0..N / EACH { tall.extend((0..N / EACH).map(|k| of(i * (N / EACH) + k))); if i % 8 == 7 { breath().await } }
+    for i in 0..N / EACH { tall.extend((0..N / EACH).map(|k| of(i * (N / EACH) + k))); if i % 2 == 1 { breath().await } }
     // How far past a road's edge each dot is, up to 12 m, by going along the roads: a crew mows there under any crown.
     let (from, [over, down]) = (t.spot(0.0, 0.0), [t.spot(1.0, 0.0), t.spot(0.0, 1.0)].map(|p| { let o = t.spot(0.0, 0.0); [(p[0] - o[0]) / f64::from(N), (p[1] - o[1]) / f64::from(N)] }));
     // (a tile lies a little askew: some metres from one end to the other)
@@ -114,7 +141,8 @@ async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
     let mut edge = vec![255u8; (N * N) as usize];
     for r in plan.roads.iter() {
         let reach = r.half + r.off.abs() + REACH + askew;
-        for w in r.line.windows(2) {
+        for (n, w) in r.line.windows(2).enumerate() {
+            if n % 8 == 7 { breath().await }
             let dot = |i: usize| { let (a, b) = ((w[0][i].min(w[1][i]) - reach - from[i]) / step[i], (w[0][i].max(w[1][i]) + reach - from[i]) / step[i]); (a.min(b).max(0.0) as usize)..(a.max(b).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
             let (xs, ys) = (dot(0), dot(1));
             if xs.is_empty() || ys.is_empty() { continue }

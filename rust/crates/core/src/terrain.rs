@@ -5,29 +5,46 @@
 //! per vertex, and what is left goes in lanes. The tests hold it to a millimetre of the port.
 use crate::geo::{TileFrame, DEG, WGS84_A, WGS84_E2};
 use crate::jsmath::{cos, sin};
-use crate::lanes::Lanes;
+use crate::{at_once, lanes::Lanes};
+use core::future::Future;
 
 pub struct Raster { pub w: usize, pub h: usize, pub data: Vec<f32> }
 
 /// a PNG's pixels turned into numbers: `of` is given the first two channels (a grey one twice)
-fn png_to(bytes: &[u8], of: impl Fn(u8, u8) -> f32) -> Result<Raster, String> {
+async fn png_to<T, R: Future<Output = ()>>(bytes: &[u8], of: impl Fn(u8, u8) -> T, rest: impl Fn() -> R) -> Result<(usize, usize, Vec<T>), String> {
     let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
     d.set_transformations(png::Transformations::normalize_to_color8());
     let mut r = d.read_info().map_err(|e| e.to_string())?;
-    let mut px = vec![0; r.output_buffer_size().ok_or("png: too big")?];
-    let i = r.next_frame(&mut px).map_err(|e| e.to_string())?;
-    let n = i.color_type.samples();
+    let (w, h, n) = (r.info().width as usize, r.info().height as usize, r.output_color_type().0.samples());
     let g = usize::from(n > 2);
-    let data = px[..i.buffer_size()].chunks_exact(n).map(|p| of(p[0], p[g])).collect();
-    Ok(Raster { w: i.width as usize, h: i.height as usize, data })
+    let mut data = Vec::with_capacity(w.saturating_mul(h).min(1 << 26));
+    if r.info().interlaced {
+        let mut px = vec![0; r.output_buffer_size().ok_or("png: too big")?];
+        r.next_frame(&mut px).map_err(|e| e.to_string())?;
+        data.extend(px.chunks_exact(n).take(w * h).map(|p| of(p[0], p[g])));
+    } else {
+        // (a row at a time, so that a page can stop in between)
+        while let Some(l) = r.next_row().map_err(|e| e.to_string())? {
+            data.extend(l.data().chunks_exact(n).take(w).map(|p| of(p[0], p[g])));
+            if data.len() / w % 32 == 0 { rest().await }
+        }
+    }
+    if data.len() < w * h { return Err("png: it ends too soon".into()) }
+    Ok((w, h, data))
 }
 /// heights: the red channel is the high byte, green the low one
 pub fn heights(bytes: &[u8], zmin: f64, zscale: f64) -> Result<Raster, String> {
-    png_to(bytes, |r, g| (zmin + f64::from((u32::from(r) << 8) | u32::from(g)) * zscale) as f32)
+    at_once(heights_slowly(bytes, zmin, zscale, || core::future::ready(())))
 }
+/// the same, with a rest now and then
+pub async fn heights_slowly<R: Future<Output = ()>>(bytes: &[u8], zmin: f64, zscale: f64, rest: impl Fn() -> R) -> Result<Raster, String> {
+    png_to(bytes, move |r, g| (zmin + f64::from((u32::from(r) << 8) | u32::from(g)) * zscale) as f32, rest).await.map(|(w, h, data)| Raster { w, h, data })
+}
+/// one channel as it is
+pub async fn bytes_slowly<R: Future<Output = ()>>(bytes: &[u8], rest: impl Fn() -> R) -> Result<(usize, usize, Vec<u8>), String> { png_to(bytes, |r, _| r, rest).await }
 /// one channel, scaled
 pub fn scalar(bytes: &[u8], scale: f64) -> Result<Raster, String> {
-    png_to(bytes, |r, _| (f64::from(r) * scale) as f32)
+    at_once(png_to(bytes, |r, _| (f64::from(r) * scale) as f32, || core::future::ready(()))).map(|(w, h, data)| Raster { w, h, data })
 }
 
 #[derive(Default)]
@@ -90,7 +107,9 @@ pub fn normals(pos: &[f32], idx: &[u32]) -> Vec<f32> {
 }
 
 /// `D` does the geodesy in doubles, `F` the normals in floats: `<f64, f32>` for one at a time, `<f64x2, f32x4>` for lanes
-pub fn grid_lanes<D: Lanes<E = f64>, F: Lanes<E = f32>>(f: &Raster, at: &TileFrame, stride: usize) -> Grid {
+pub fn grid_lanes<D: Lanes<E = f64>, F: Lanes<E = f32>>(f: &Raster, at: &TileFrame, stride: usize) -> Grid { at_once(grid_slowly::<D, F, _>(f, at, stride, || core::future::ready(()))) }
+/// the same, with a rest now and then
+pub async fn grid_slowly<D: Lanes<E = f64>, F: Lanes<E = f32>, R: Future<Output = ()>>(f: &Raster, at: &TileFrame, stride: usize, rest: impl Fn() -> R) -> Grid {
     let (us, vs) = (ticks(f.w, stride), ticks(f.h, stride));
     let (cols, rows) = (us.len(), vs.len());
     let wide = cols + 4;
@@ -101,8 +120,11 @@ pub fn grid_lanes<D: Lanes<E = f64>, F: Lanes<E = f32>>(f: &Raster, at: &TileFra
     // x, y and z apart, a few to spare at the end of every row
     let mut soa = [vec![0f32; wide * rows], vec![0f32; wide * rows], vec![0f32; wide * rows]];
     let (mut h, mut out) = (vec![0.0; wide], [0.0; 4]);
-    let mut uv = Vec::with_capacity(cols * rows * 2);
+    // (with room for the wall that is hung from its edge)
+    let all = cols * rows + 4 * (cols + rows);
+    let mut uv = Vec::with_capacity(all * 2);
     for (r, &(y, v)) in vs.iter().enumerate() {
+        if r % 32 == 31 { rest().await }
         for (h, &(x, _)) in h.iter_mut().zip(&us) { *h = f64::from(f.data[y * f.w + x]) }
         let la = (s * v + n * (1.0 - v)) * DEG;
         let (sl, cl) = (sin(la), cos(la));
@@ -124,21 +146,23 @@ pub fn grid_lanes<D: Lanes<E = f64>, F: Lanes<E = f32>>(f: &Raster, at: &TileFra
         }
         uv.extend(us.iter().flat_map(|&(_, u)| [u as f32, (1.0 - v) as f32]));
     }
-    let norm = normals_lanes::<F>(&soa, cols, rows, wide);
-    let mut pos = Vec::with_capacity(cols * rows * 3);
-    for r in 0..rows { let k = r * wide; pos.extend(soa[0][k..k + cols].iter().zip(&soa[1][k..k + cols]).zip(&soa[2][k..k + cols]).flat_map(|((x, y), z)| [*x, *y, *z])) }
+    let norm = normals_lanes::<F, R>(&soa, [cols, rows, wide], &rest).await;
+    let mut pos = Vec::with_capacity(all * 3);
+    for r in 0..rows { if r % 64 == 63 { rest().await } let k = r * wide; pos.extend(soa[0][k..k + cols].iter().zip(&soa[1][k..k + cols]).zip(&soa[2][k..k + cols]).flat_map(|((x, y), z)| [*x, *y, *z])) }
+    rest().await;
     Grid { pos, uv, idx: triangles(cols, rows), norm, cols, rows }
 }
 
-fn normals_lanes<L: Lanes<E = f32>>(p: &[Vec<f32>; 3], cols: usize, rows: usize, wide: usize) -> Vec<f32> {
+async fn normals_lanes<L: Lanes<E = f32>, R: Future<Output = ()>>(p: &[Vec<f32>; 3], [cols, rows, wide]: [usize; 3], rest: &impl Fn() -> R) -> Vec<f32> {
     let line = || [vec![0f32; wide + 4], vec![0f32; wide + 4], vec![0f32; wide + 4]];
     let cross = |a: [L; 3], b: [L; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     // a quad's first triangle, its second, and both: for the row of quads above a row of vertices, and the one below.
     // They start one place in, so that the quad left of the first vertex is there, and nothing
     let (mut above, mut below) = ([line(), line(), line()], [line(), line(), line()]);
-    let mut out = Vec::with_capacity(cols * rows * 3);
+    let mut out = Vec::with_capacity((cols * rows + 4 * (cols + rows)) * 3);
     let (mut nx, mut ny, mut nz) = (vec![0f32; wide], vec![0f32; wide], vec![0f32; wide]);
     for r in 0..rows {
+        if r % 16 == 15 { rest().await }
         core::mem::swap(&mut above, &mut below);
         for l in below.iter_mut().flatten() { l.fill(0.0) }
         if r + 1 < rows {

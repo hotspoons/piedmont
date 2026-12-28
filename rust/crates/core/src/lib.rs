@@ -14,3 +14,9 @@ pub mod noise;
 pub mod pack;
 pub mod terrain;
 pub mod traffic;
+
+/// Runs what may rest in between, and here never does.
+pub fn at_once<T>(f: impl core::future::Future<Output = T>) -> T {
+    let mut f = core::pin::pin!(f);
+    match f.as_mut().poll(&mut core::task::Context::from_waker(core::task::Waker::noop())) { core::task::Poll::Ready(v) => v, core::task::Poll::Pending => unreachable!("it never rests") }
+}

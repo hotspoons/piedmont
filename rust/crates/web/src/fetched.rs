@@ -1,13 +1,13 @@
 //! `Files` over a page's `fetch`: what is wanted goes out as names, the bytes come back by number, and what is to be
 //! made of them is made here, a little for each picture.
-use piedmont_engine::files::{Files, Making, Work};
-use std::{cell::RefCell, collections::HashMap, collections::VecDeque, fmt::Write, rc::Rc};
+use piedmont_engine::files::{doing, done, Files, Making, Work};
+use std::{cell::RefCell, collections::{BTreeMap, HashMap, VecDeque}, fmt::Write, rc::Rc};
 
 /// Files that are fetched before the first of them is needed. All of a map's at once would lie here for a minute, unread.
 const AHEAD: usize = 16;
 /// what every `Fetched` of a page shares; `until`: when to stop making things for this picture, s
 #[derive(Default)]
-pub struct Post { next: u32, asked: VecDeque<(u32, String)>, /** asked of the page and not made into anything yet */ open: usize, got: HashMap<u32, Result<Vec<u8>, String>>, pub until: f64, /** ms at a time that things were made here, since this was last asked */ pub made: Vec<f64> }
+pub struct Post { next: u32, asked: VecDeque<(u32, String)>, /** asked of the page and not made into anything yet */ open: usize, got: HashMap<u32, Result<Vec<u8>, String>>, pub until: f64, /** ms at a time that things were made here, since this was last asked */ pub made: Vec<f64>, /** the longest that one step of making took, by what it was: ms */ pub long: BTreeMap<&'static str, f64> }
 impl Post {
     pub fn wanted(&mut self) -> String { let mut s = String::new(); while self.open < AHEAD { let Some((i, n)) = self.asked.pop_front() else { break }; self.open += 1; let _ = writeln!(s, "{i} {n}"); } s }
     pub fn arrived(&mut self, id: u32, bytes: Result<Vec<u8>, String>) { self.got.insert(id, bytes); }
@@ -31,10 +31,15 @@ impl<T> Files<T> for Fetched<T> {
                 let Some(i) = self.out.iter().position(|(id, w)| w.first && p.got.contains_key(id)).or_else(|| self.out.iter().position(|(id, _)| p.got.contains_key(id))) else { break };
                 let Some((bytes, (_, w))) = self.out.get(i).and_then(|o| p.got.remove(&o.0)).zip(self.out.remove(i)) else { break };
                 if w.name.is_some() { p.open -= 1 }
+                doing(std::any::type_name::<T>());
                 self.now = Some(w.make(bytes));
             }
+            let at = crate::now();
             made = self.now.as_mut().and_then(Making::more);
             if made.is_some() { self.now = None }
+            let (ms, p) = ((crate::now() - at) * 1000.0, &mut *self.post.borrow_mut());
+            let most = p.long.entry(done()).or_default();
+            *most = most.max(ms);
         }
         let ms = (crate::now() - from) * 1000.0;
         if ms > 0.0 { self.post.borrow_mut().made.push(ms) }

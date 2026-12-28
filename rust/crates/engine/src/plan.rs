@@ -73,7 +73,10 @@ impl Ways {
         (cx - reach..=cx + reach).flat_map(move |i| (cz - reach..=cz + reach).map(move |k| (i, k))).filter_map(|c| self.near.get(&c)).flatten().map(|&(r, at)| { let l = &self.all[r as usize].line; (r as usize, l[at as usize], l[at as usize + 1]) })
     }
     /// the one whose edge is nearest, among those that `may`, within 32 m of it
-    pub fn edge(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> {
+    pub fn edge(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, may, true) }
+    /// the same of what lies beside a road and not past its end: a road ends in the middle of the one it comes to, and is not beyond it
+    pub fn beside(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, may, false) }
+    fn nearest(&self, x: f64, z: f64, may: impl Fn(usize) -> bool, past: bool) -> Option<Hit> {
         let mut best: Option<Hit> = None;
         for (who, a, b) in self.round(x, z, 1) {
             if !may(who) { continue }
@@ -82,6 +85,7 @@ impl Ways {
             let (dir, ux, uz) = ([(b[0] - a[0]) / len, (b[1] - a[1]) / len], x - a[0], z - a[1]);
             let (along, right) = (ux * dir[0] + uz * dir[1], uz * dir[0] - ux * dir[1] - r.off);
             let on = along.clamp(0.0, len);
+            if !past && (along < -0.01 && a == r.line[0] || along > len + 0.01 && b == r.line[r.line.len() - 1]) { continue }
             let to = right.hypot(along - on);
             if to - r.half <= CELL && best.is_none_or(|b| to - r.half < b.d) { best = Some(Hit { who, d: to - r.half, to, at: [a[0] + dir[0] * on, a[1] + dir[1] * on], dir }) }
         }

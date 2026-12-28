@@ -17,6 +17,10 @@ pub fn breath() -> impl Future<Output = ()> + Send {
     let mut been = false;
     std::future::poll_fn(move |_| if std::mem::replace(&mut been, true) { Poll::Ready(()) } else { Poll::Pending })
 }
+thread_local! { static AT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") }; }
+/// what is being made from here on, for whoever looks for what takes long
+pub fn doing(what: &'static str) { AT.set(what) }
+pub fn done() -> &'static str { AT.get() }
 /// Something to be made away from the game: out of a file's bytes, or out of what it holds already. It can be made
 /// on any thread, or on the only one.
 pub struct Work<T> {

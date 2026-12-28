@@ -1,6 +1,6 @@
 //! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
-use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{grid_lanes, heights, scalar, stride_for, wall, Grid}};
+use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, stride_for, wall, Grid}};
 use crate::{files::{breath, Files, Work}, part::Part, plan::{network_of, Plan}, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, ops::Deref, sync::Arc};
@@ -24,10 +24,11 @@ impl Tile {
     pub fn weight(&self) -> u64 { let m = &self.mesh; (4 * (m.pos.len() + m.uv.len() + m.norm.len() + m.idx.len()) + self.crowns.as_ref().map_or(0, |c| c.data.len())) as u64 }
     async fn read(bytes: Result<Vec<u8>, String>, key: Key, e: &Entry, anchor: Anchor, fine: bool) -> Result<Tile, String> {
         let bytes = bytes?;
-        let dem = heights(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{} has no dem.png", e.pack))?, e.zmin, e.zscale)?;
+        let dem = heights_slowly(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{} has no dem.png", e.pack))?, e.zmin, e.zscale, breath).await?;
         breath().await;
         let stride = if fine { 1 } else { stride_for(dem.w, dem.h, 14_000) };
-        let mut mesh = grid_lanes::<f64x2, f32x4>(&dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, stride);
+        let mut mesh = grid_slowly::<f64x2, f32x4, _>(&dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, stride, breath).await;
+        drop(dem);
         breath().await;
         let (cols, rows) = (mesh.cols, mesh.rows);
         let at = |i: usize| [f64::from(mesh.pos[i * 3]), f64::from(mesh.pos[i * 3 + 2])];
@@ -36,7 +37,7 @@ impl Tile {
         let (along, down) = (per(a, cols), per(b, rows));
         wall(&mut mesh);
         breath().await;
-        let crowns = pack::file(&bytes, "chm.png").and_then(|b| scalar(b, 1.0).ok()).map(|r| Crowns { w: r.w, h: r.h, data: r.data.iter().map(|v| *v as u8).collect() });
+        let crowns = match pack::file(&bytes, "chm.png") { Some(b) => bytes_slowly(b, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
         Ok(Tile { key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is
@@ -60,7 +61,9 @@ impl Tile {
             let (i, k) = (post(u, self.cols), post(v, self.rows));
             let q = p(i, k);
             let d = steps(x - q[0], z - q[2]);
-            (u, v) = (i as f64 + d[0], k as f64 + d[1]);
+            // (the first and the last cell are half as wide again as the rest: the outermost posts stand on the edge, the others in the middle of their dots)
+            let (r, b) = (p(i + 1, k), p(i, k + 1));
+            (u, v) = (i as f64 + d[0] / steps(r[0] - q[0], r[2] - q[2])[0], k as f64 + d[1] / steps(b[0] - q[0], b[2] - q[2])[1]);
         }
         if !(u >= -edge && v >= -edge && u <= (self.cols - 1) as f64 + edge && v <= (self.rows - 1) as f64 + edge) { return None }
         let (i, k) = (post(u, self.cols), post(v, self.rows));

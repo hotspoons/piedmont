@@ -1,6 +1,6 @@
 //! The weather's clouds as the renderer takes them: `setAir` and `setCells` of the web game's `visuals/clouds.ts`.
 use piedmont_core::noise::{self, Shape, Way};
-use piedmont_engine::{files::breath, weather::{wind_at, Air, Cell, Layer, Weather}};
+use piedmont_engine::{files::{breath, doing}, weather::{wind_at, Air, Cell, Layer, Weather}};
 use piedmont_render::{Clouds, Noise, Storm, STORM};
 use std::sync::Arc;
 
@@ -10,11 +10,14 @@ pub async fn noise() -> Noise {
     let shape = Shape::new(N);
     let (mut lumps, mut rags) = (vec![0.0; N * N * N], vec![0.0; N * N * N]);
     for z in 0..N { shape.slab(Way::Simd32, z, z + 1, &mut lumps[z * N * N..(z + 1) * N * N], &mut rags[z * N * N..(z + 1) * N * N]); breath().await }
-    let shape = Shape::finish(&lumps, &rags);
+    doing("clouds, packed");
+    let shape = Shape::finish_slowly(&lumps, &rags, &breath).await;
     drop((lumps, rags));
     breath().await;
-    let detail = noise::detail_noise(noise::DETAIL_N);
+    doing("clouds, fine");
+    let detail = noise::detail_slowly(noise::DETAIL_N, breath).await;
     breath().await;
+    doing("clouds, where");
     let (field, levels) = noise::cloud_field_slowly(noise::FIELD_N, noise::FIELD_M, breath).await;
     Noise { shape, detail, field, levels }
 }

@@ -38,11 +38,26 @@ async function main() {
   /* ---- bytes ---- */
   let out = 0
   const queue: [number, string][] = []
+  // photographs are taken apart by two threads of their own; where there can be none, by the engine
+  type Out = (b?: Uint8Array, why?: string) => void
+  const waits = new Map<number, Out>()
+  const apart = (() => { try { return typeof OffscreenCanvas === 'undefined' ? [] : [0, 1].map(() => new Worker(new URL('./photo.js', document.baseURI), { type: 'module' })) } catch { return [] } })()
+  for (const w of apart) {
+    w.onmessage = (e: MessageEvent<[number, Uint8Array | string]>) => { const [id, b] = e.data, f = waits.get(id); waits.delete(id); if (typeof b === 'string') f?.(undefined, b); else f?.(b) }
+    w.onerror = () => { apart.length = 0; for (const f of waits.values()) f(); waits.clear() }
+  }
+  const bytes = async (id: number, name: string): Promise<Uint8Array> => {
+    if (apart.length && name.endsWith('.jpg')) {
+      const b = await new Promise<Uint8Array | undefined>((yes) => { waits.set(id, (b) => yes(b)); apart[id % apart.length].postMessage([id, new URL(base + name, document.baseURI).href]) })
+      if (b) return b
+    }
+    return new Uint8Array(await (await get(name)).arrayBuffer())
+  }
   const next = () => {
     while (out < 8 && queue.length) {
       const [id, name] = queue.shift()!
       out++
-      get(name).then((r) => r.arrayBuffer()).then((b) => page.arrived(id, new Uint8Array(b), ''), (e: Error) => page.arrived(id, undefined, e.message)).finally(() => { out--; next() })
+      bytes(id, name).then((b) => page.arrived(id, b, ''), (e: Error) => page.arrived(id, undefined, e.message)).finally(() => { out--; next() })
     }
   }
   const serve = () => { for (const l of page.wanted().split('\n')) { const i = l.indexOf(' '); if (i > 0) queue.push([+l.slice(0, i), l.slice(i + 1)]) } next() }
