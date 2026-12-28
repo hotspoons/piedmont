@@ -198,7 +198,7 @@ export function offBridge<R extends { id?: string; coords: number[][]; onto?: [b
 export function outOfBanks<P extends { x: number; y: number; z: number }>(pts: readonly P[], measured: readonly (number | null)[]): P[][] {
   const inside = pts.map((p, i) => measured[i] !== null && p.y - measured[i]! > 1.2)
   if (!inside.includes(true)) return [[...pts]]
-  const steep = (i: number, k: number) => k >= 0 && k < pts.length && Math.abs(pts[i].y - pts[k].y) > 0.6 * Math.hypot(pts[i].x - pts[k].x, pts[i].z - pts[k].z)
+  const steep = (i: number, k: number) => k >= 0 && k < pts.length && Math.abs(pts[i].y - pts[k].y) > 0.35 * Math.hypot(pts[i].x - pts[k].x, pts[i].z - pts[k].z)
   const out: P[][] = [[]]
   for (let i = 0; i < pts.length;) {
     if (!inside[i]) { out[out.length - 1].push(pts[i++]); continue }

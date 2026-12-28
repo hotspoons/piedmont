@@ -3326,7 +3326,8 @@ if (uLodOn > 0.5) {
       levels: levelsNear,
       lies: (who) => { const d = drapeFor(who); return d && ((x, z, own) => (d.busy(x, z, 1) ? d.at(x, z, own).y : own)) },
       outranks: (a, b) => outranks(a, b) < 0,
-      bank: (x, z) => gradedHeight(x, z, true),
+      // a stream that runs along the road has taken its bank: a wing there would stand in the water and hold nothing
+      bank: (x, z) => { const h = gradedHeight(x, z, true), cut = h === null ? null : carvedAt(x, z); return cut === null ? h : Math.min(h!, cut) },
       areas: () => adjustments.list,
       items: () => bridgeItems.list,
     }, bridgeRecords, bridgesDrawn)

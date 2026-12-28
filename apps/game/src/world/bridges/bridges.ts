@@ -470,7 +470,7 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   /** the decks of paths and railways, by their middles, for what is laid along them */
   const rows = loose.map((rec) => { const xs = rec.line!.map((p) => p[0]), ys = rec.line!.map((p) => p[1]), pad = (rec.width ?? 3) / 2 + 1; return { rec, box: [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad] } })
   /** does a line that runs (ux, uy) go along a bridge and not across it? Not known is yes */
-  const along = (dx: number, dy: number, ux?: number, uy?: number) => ux === undefined || uy === undefined || Math.abs(dx * ux + dy * uy) >= 0.6 * Math.hypot(dx, dy) * Math.hypot(ux, uy)
+  const along = (dx: number, dy: number, ux?: number, uy?: number, by = 0.6) => ux === undefined || uy === undefined || Math.abs(dx * ux + dy * uy) >= by * Math.hypot(dx, dy) * Math.hypot(ux, uy)
   /** the height of a path's or a railway's deck at a point of the map (x east, y north), or null */
   function deckAt(x: number, y: number, ux?: number, uy?: number): number | null {
     let best: number | null = null
@@ -497,9 +497,10 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }))
   function walkAt(x: number, y: number, ux?: number, uy?: number): number | null {
     for (const r of walked) {
+      // (0.9: a walk of a road runs as the road does; a path at 45 degrees goes under it)
       if (r.walk_at) continue // it is known which walk it is, and that is not drawn (ownWalk): what else comes by here is on the ground
       if (Math.hypot(x - r.at[0], y - r.at[1]) > (r.length ?? r.s[1] - r.s[0]) / 2 + 12) continue
-      for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy) && q.y - world.earth(x, -y) > 2.5) return q.y - 0.4
+      for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy, 0.9) && q.y - world.earth(x, -y) > 2.5) return q.y - 0.4
     }
     return null
   }
