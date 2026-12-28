@@ -1,6 +1,7 @@
 // The site manifest as bake/piedmont_bake/export.py writes it. Metres, relative to the site
 // origin (the photo fix projected to UTM), z in metres NAVD88. Keep this in step with export.py.
 
+import { halfFloats } from '../lod/halffloats'
 import { reliefHeights } from '../visuals/relief'
 import { param } from '../url'
 
@@ -532,7 +533,7 @@ export function decodeScalar(img: HTMLImageElement, scale: number): Float32Array
   const ctx = c.getContext('2d', { willReadFrequently: true })!
   ctx.drawImage(img, 0, 0)
   const px = ctx.getImageData(0, 0, c.width, c.height).data
-  const out = new Float32Array(c.width * c.height)
+  const out = halfFloats(c.width * c.height)
   for (let i = 0; i < out.length; i++) out[i] = px[i * 4] * scale
   return out
 }

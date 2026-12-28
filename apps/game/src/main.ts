@@ -97,6 +97,7 @@ import { EMPTY_POINTS, loadPoints, startOf, type Point, type PointsDoc } from '.
 import { ZoneMarks } from './game/world/markers'
 import { AvatarBeacon } from './game/world/beacon'
 import { setDetail } from './lod/simplify'
+import { releaseCopies } from './visuals/release'
 import { DETAILS, applyDetail, type Detail } from './game/session/detail'
 import { Governor, startingDetail } from './game/session/governor'
 import { TestRig } from './game/session/testrig'
@@ -263,6 +264,7 @@ const drawer = new GpuChoice(typeof sessionStorage === 'undefined' ? null : sess
 const gpu = drawer.wants(settings.data.renderer, url.param('gpu')) ? await openGpu(canvas, { alpha: false, antialias, depth: true, stencil: false }) : null
 if (gpu) {
   drawer.starting()
+  releaseCopies(true)
   gpu.onShown = () => drawer.started()
   // left while it was loading is not a failure; left after half a minute of nothing is
   addEventListener('pagehide', () => { if (performance.now() < 30_000) drawer.started() })

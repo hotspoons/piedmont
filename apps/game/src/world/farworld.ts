@@ -13,6 +13,7 @@
 // left behind is let go here and in the worker.
 //
 // Nothing here takes more of a frame than the wrapping of a few buffers and their upload.
+import { releaseGeometry } from '../visuals/release'
 import * as THREE from 'three'
 import type { Chooser } from '../flora/choose'
 import type { PlantImpostors } from '../flora/impostor'
@@ -327,6 +328,7 @@ export class FarWorld {
     geo.setAttribute('aInst', new THREE.InstancedBufferAttribute(t.inst, 4))
     geo.instanceCount = t.n
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, (t.lo + t.hi) / 2, -y), r + (t.hi - t.lo) / 2 + 20)
+    releaseGeometry(geo)
     const m = new THREE.Mesh(geo, mat)
     m.name = 'far-woods'
     m.receiveShadow = w.receive
@@ -385,6 +387,7 @@ export class FarWorld {
       if (mat && !this.done.has(key)) {
         const m = massMesh(mass!, mat)
         m.mesh.name = 'far-houses'
+        releaseGeometry(m.mesh.geometry, ['color', 'layer'])
         m.mesh.receiveShadow = true
         m.mesh.matrixAutoUpdate = false
         q.mesh = m.mesh

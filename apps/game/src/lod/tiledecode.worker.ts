@@ -14,6 +14,7 @@
  * The bytes are copies. The main thread still owns the pack buffer.
  */
 
+import { halfFloats } from './halffloats'
 import { latticeFor } from '@apex/engine/geo/pyramid'
 import { RasterFrame } from '@apex/engine/geo/raster'
 import { Anchor } from '@apex/engine/geo/wgs84'
@@ -74,7 +75,7 @@ self.onmessage = async (ev: MessageEvent<Job>) => {
       const c = await raster(job.chm)
       cw = c.w
       ch = c.h
-      canopy = new Float32Array(cw * ch)
+      canopy = halfFloats(cw * ch)
       const scale = job.chmScale
       for (let i = 0; i < canopy.length; i++) canopy[i] = c.px[i * 4] * scale
     }

@@ -440,7 +440,8 @@ export class GpuGL {
     b.size = bytes; b.version++
     if (typeof data === 'number') { b.src = null; return }
     const view = ArrayBuffer.isView(data) ? data : new Uint8Array(data)
-    b.src = view
+    // (kept for the layouts WebGPU cannot read: whole floats and indices are never one)
+    b.src = target === 0x8893 || view instanceof Float32Array ? null : view
     this.put(b, 0, new Uint8Array(view.buffer as ArrayBuffer, view.byteOffset, view.byteLength))
   }
   bufferSubData(target: number, at: number, data: ArrayBufferView | ArrayBuffer, from = 0, length = 0) {
