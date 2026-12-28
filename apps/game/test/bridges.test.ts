@@ -198,11 +198,15 @@ describe('two decks side by side', () => {
 
 
 describe('the walk of a bridge', () => {
-  it('is up only where the bridge has it, and not on the ground under the deck', () => {
-    const rec = { id: 'r@0', on: 'road', road: 'r', s: [0, 200], at: [100, 0], length: 200, walk: { right: 2 }, walk_at: [[[0, -7], [60, -7]]] } as unknown as BridgeRecord
-    const b = createBridges({ road: () => ({ id: 'r' }), earth: () => 0, levels: () => [{ who: 1, y: 9, dx: 1, dz: 0 }], lies: () => null, outranks: () => false, bank: () => null, areas: () => [], items: () => [] } as never, [rec])
+  const world = { road: () => ({ id: 'r' }), earth: () => 0, levels: () => [{ who: 1, y: 9, dx: 1, dz: 0 }], lies: () => null, outranks: () => false, bank: () => null, areas: () => [], items: () => [] } as never
+  const rec = { id: 'r@0', on: 'road', road: 'r', s: [0, 200], at: [100, 0], length: 200, walk: { right: 2 } }
+  it("is the bridge's own, and what else passes there stays on the ground", () => {
+    const b = createBridges(world, [{ ...rec, walk_at: [[[0, -7], [60, -7]]] } as unknown as BridgeRecord])
+    expect([b.ownWalk(40, -7), b.ownWalk(140, -7), b.ownWalk(40, 6), b.ownWalk(40, -5)]).toEqual([true, false, false, false])
+    expect(b.deckAt(40, -5, 1, 0)).toBeNull()
+  })
+  it('goes up to the deck where an older map does not say which one it is', () => {
+    const b = createBridges(world, [rec as unknown as BridgeRecord])
     expect(b.deckAt(40, -7, 1, 0)).toBeCloseTo(8.6)
-    expect(b.deckAt(140, -7, 1, 0)).toBeNull()
-    expect(b.deckAt(40, 6, 1, 0)).toBeNull()
   })
 })
