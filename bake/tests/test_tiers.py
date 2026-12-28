@@ -222,3 +222,11 @@ def test_the_bake_follows_what_was_said_in_the_editor(tmp_path):
     (tmp_path / "structures.json").write_text(json.dumps({"version": 1, "items": [{"kind": "bridge_type", "bridge": "r1@3"}, {"kind": "level_order", "over": "r2", "under": "r1", "x": 1, "y": 0}]}))
     _told(tmp_path, ls, cs)
     assert [c.say for c in cs] == ["r2", None]
+
+
+def test_a_few_metres_under_one_street_are_an_underpass():
+    from piedmont_bake.tiers import no_underpass
+
+    assert no_underpass([[200.0, 210.0]], [(195.0, 218.0)]) == []
+    assert no_underpass([[200.0, 210.0]], []) == [[200.0, 210.0]]  # nothing passes over: a hill
+    assert no_underpass([[200.0, 260.0]], [(195.0, 218.0)]) == [[200.0, 260.0]]

@@ -593,6 +593,15 @@ class RoadModel:
             self.roads.append(_Road(who, b["curve"], lambda s, h=b["half"]: np.full(len(np.atleast_1d(s)), h), lambda s, o=b["off"]: np.full(len(np.atleast_1d(s)), o), b["br"].get("name") or b["br"].get("ref") or "branch", tight=bool(b["br"].get("circle")) or b["curve"].len < TIGHT_M))
 
     # --- ROADS MEET AT THE SAME HEIGHT (scene.ts meetOne, run once over the whole network) -----
+    def _meets_spine(self, j: dict) -> bool:
+        """
+        Does this junction join the spine? A junction names the roads it joins. A ramp may end on the avenue under a
+        motorway, right below the motorway's own line, and the avenue was bent six metres up to the deck there.
+        """
+        sp = self.m.get("spine") or {}
+        me = {sp.get("ident"), sp.get("id")} - {None}
+        return not me or j.get("with") is None or bool(me & set(j["with"]))
+
     def _meet_junctions(self) -> None:
         k = self.k
         MEET = k.JUNCTION_MEET_M
@@ -647,14 +656,19 @@ class RoadModel:
                     continue
                 target = np.nan
                 sup = next((a for a in apps if a.get("superior") and a.get("road") != br.get("id")), None)
+                # one crossroads can take in the nodes of a ramp on the bridge and those under it: the superior road is
+                # met only at a node it has itself
+                if sup and sup.get("road") in by_id and by_id[sup["road"]] not in (at_node.get(j.get("node")) or []):
+                    sup = None
+                if sup and sup.get("road") in self.spine_ways and not self._meets_spine(j):
+                    sup = None
                 if sup and sup.get("road") in self.spine_ways:
                     target = self.nearest_spine(wx, wz)[2]
                 elif sup and sup.get("road") in by_id:
-                    # NaN when one junction spans the two nodes of a median and this is the other node
                     target = height_of(by_id[sup["road"]], wx, wz)
                 if not np.isfinite(target):
                     ns = self.nearest_spine(wx, wz)
-                    if ns[4] < 4:
+                    if ns[4] < 4 and self._meets_spine(j):
                         target = ns[2]
                     else:
                         kk = next(iter(at_node.get(j.get("node")) or []), i)

@@ -20,6 +20,15 @@ export function byPrecedence(a: RankedRoad, b: RankedRoad): number {
   return rank(a.highway) - rank(b.highway) || (b.length_m ?? 0) - (a.length_m ?? 0) || (ia < ib ? -1 : ia > ib ? 1 : 0)
 }
 
+/**
+ * Does a junction join the spine? It names the roads it joins. A ramp may end on the avenue under a motorway, right
+ * below the motorway's own line, and that avenue does not meet the motorway. (grade.py `_meets_spine`)
+ */
+export function joinsSpine(j: { with?: readonly string[] | null }, spine: { id?: string | null; ident?: string | null }): boolean {
+  const me = [spine.ident, spine.id].filter((q): q is string => !!q)
+  return !me.length || !j.with || me.some((q) => j.with!.includes(q))
+}
+
 /** node -> the roads that have a junction there; `add` takes the roads that have arrived since */
 export class NodeRoads {
   private at = new Map<number, number[]>()
@@ -32,6 +41,8 @@ export class NodeRoads {
       else if (!l.includes(this.n)) l.push(this.n)
     }
   }
+  /** has road `k` this node? */
+  has(node: number | null | undefined, k: number): boolean { return node != null && !!this.at.get(node)?.includes(k) }
   /** the road road `i` must meet at `node`, or -1 when it is the first of them */
   above(roads: { br: RankedRoad }[], i: number, node: number | null | undefined): number {
     let best = i

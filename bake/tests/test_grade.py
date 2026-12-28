@@ -335,6 +335,25 @@ class JunctionMeetTest(unittest.TestCase):
         g = model.graded_height([300.0], [-20.0], self.dem(300.0, -20.0))
         self.assertAlmostEqual(float(g[0]), road + 1.0, delta=0.03)
 
+    def test_a_road_under_the_spine_does_not_meet_it_where_a_ramp_joins_that_road(self):
+        low = {**self.branch, "coords": [[x, y, ROAD_Z - 6.0] for x, y, _ in self.branch["coords"]], "junctions": [{**self.branch["junctions"][0], "with": ["Off Ramp"]}]}
+        spine = {**spine_east(), "ident": "Main"}
+        up = lambda js: grade.RoadModel(world(spine, branches=[{**low, "junctions": js}], bbox=[-10, -160, 610, 160]), self.dem).junction_meet["warped"]  # noqa: E731
+        self.assertEqual(up(low["junctions"]), 0)
+        self.assertEqual(up([{**low["junctions"][0], "with": ["Main"]}]), 1)
+
+    def test_a_superior_road_that_passes_over_the_node_is_not_met(self):
+        # one record for the lights on the bridge and the road under it, which does not have the node
+        over = {**self.branch, "id": "b2", "highway": "trunk", "coords": [[300.0, float(y), ROAD_Z + 9.0] for y in np.arange(-150.0, 150.1, 10.0)], "junctions": []}
+        x = [{"id": "x7", "nodes": [7], "x": 300.0, "y": 0.0, "approaches": [{"road": "b2", "superior": True}, {"road": "b1", "superior": False}]}]
+        me = {**self.branch, "junctions": [{**self.branch["junctions"][0], "with": ["Off Ramp"]}]}
+        spine = {**spine_east(), "ident": "Main"}
+        model = grade.RoadModel(world(spine, branches=[me, over], intersections=x, bbox=[-10, -160, 610, 160]), self.dem)
+        self.assertEqual(model.junction_meet["warped"], 0)
+        with_it = {**over, "junctions": [{**me["junctions"][0], "with": ["Side St"]}]}
+        model = grade.RoadModel(world(spine, branches=[me, with_it], intersections=x, bbox=[-10, -160, 610, 160]), self.dem)
+        self.assertEqual(model.junction_meet["warped"], 1)
+
     def test_a_superior_branch_keeps_its_grade(self):
         x = [{"id": "x7", "nodes": [7], "x": 300.0, "y": 0.0, "approaches": [{"road": "r123", "superior": False}, {"road": "b1", "superior": True}]}]
         model = grade.RoadModel(world(spine_east(), branches=[self.branch], intersections=x, bbox=[-10, -160, 610, 160]), self.dem)

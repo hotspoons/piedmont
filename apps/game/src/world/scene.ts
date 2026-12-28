@@ -2,7 +2,7 @@
 // Z = south — i.e. (x, y, z)_site -> (x, z, -y)_three, right-handed with Y up so nothing in
 // three's camera/controls code has to be told about Z-up.
 import { leaveOutOfWater } from '../visuals/unmirrored'
-import { NodeRoads, byPrecedence } from './junctionrank'
+import { NodeRoads, byPrecedence, joinsSpine } from './junctionrank'
 import * as THREE from 'three'
 import { bloomOn, setBloom, upkeepNow, upkeepVersion } from '../visuals/upkeep'
 import { localAmount, placeOf, UpkeepField } from './upkeep'
@@ -2067,7 +2067,7 @@ if (uLodOn > 0.5) {
     const nodeRoads = new NodeRoads()
     // A graded pyramid's ground was met by the bake, and the asphalt has to meet the same way or the
     // wheels leave it: a world baked before the node rule (`meet`) keeps the old one until re-baked.
-    const byNode = !gradedBake || L.pyramid?.meet === 'node'
+    const byName = !gradedBake || L.pyramid?.meet === 'named', byNode = byName || L.pyramid?.meet === 'node'
     const spineWays = new Set((manifest.spine.segments ?? []).map((g) => `r${(g as { osm_id?: number }).osm_id}`))
     const byId = new Map<string, number>()
     branchRaw.forEach((b, i) => { if (b.br.id) byId.set(b.br.id, i) })
@@ -2101,8 +2101,10 @@ if (uLodOn > 0.5) {
         // median); else the spine under the node; else the first of the roads that share it
         const supK = sup ? byId.get(sup.road) : undefined
         let k = supK ?? -1
-        let spine = !!sup && spineWays.has(sup.road)
-        if (!spine && (k < 0 || (byNode && !Number.isFinite(heightOf(k, w.x, w.z))))) { spine = ns.dist < 4; k = byNode ? nodeRoads.above(branchRaw, i, j.node) : -1 }
+        let spine = !!sup && spineWays.has(sup.road) && (!byName || joinsSpine(j, manifest.spine))
+        // one crossroads can take in the nodes of a ramp on the bridge and those under it (grade.py)
+        if (byName && k >= 0 && !nodeRoads.has(j.node, k)) k = -1
+        if (!spine && (k < 0 || (byNode && !Number.isFinite(heightOf(k, w.x, w.z))))) { spine = ns.dist < 4 && (!byName || joinsSpine(j, manifest.spine)); k = byNode ? nodeRoads.above(branchRaw, i, j.node) : -1 }
         const to = spine ? 'spine' : k < 0 ? '' : `${k}`
         if (to && metJunction.get(key) === to) continue
         const target = spine ? ns.y : k < 0 ? NaN : heightOf(k, w.x, w.z)
