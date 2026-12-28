@@ -102,7 +102,7 @@ function importsOf(text, from) {
   const out = []
   for (const m of text.matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
     let p = join(dirname(from), m[1]).split('\\').join('/')
-    if (!p.endsWith('.d.ts')) p += '.d.ts'
+    if (!p.endsWith('.d.ts')) p = `${p.replace(/\.ts$/, '')}.d.ts`
     out.push(p)
   }
   return out
