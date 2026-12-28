@@ -2091,7 +2091,7 @@ if (uLodOn > 0.5) {
   // (vertices, the sink, a branch's asphalt) yields on the Budget it is handed, so one chunk
   // cannot own the frame. Nothing waits on them: the ground is a formula (gradedHeight below),
   // so the car, the grass and the furniture stand on the graded surface before its mesh exists.
-  interface GradeUnit { key: string; x: number; z: number; r: number; /** taken: under way or finished */ done: boolean; /** what it makes is in the world */ ready?: boolean; run: (budget: Budget) => void | Promise<void> }
+  interface GradeUnit { /** from how far off it is wanted, m; STREAM_BUILD_M if not said */ from?: number; key: string; x: number; z: number; r: number; /** taken: under way or finished */ done: boolean; /** what it makes is in the world */ ready?: boolean; run: (budget: Budget) => void | Promise<void> }
   const gradeUnits: GradeUnit[] = []
   const signalTicks: ((time: number) => void)[] = []
   if (windowedSpine) {
@@ -2176,7 +2176,7 @@ if (uLodOn > 0.5) {
     for (const u of gradeUnits) {
       if (u.done) continue
       const d = unitDist(u), rank = rankOf(u.key, d)
-      if (d > T.STREAM_BUILD_M) waiting.delete(u)
+      if (d > (u.from ?? T.STREAM_BUILD_M)) waiting.delete(u)
       else if (rank < bd && onItsGround(u)) { bd = rank; best = u }
     }
     if (best) waiting.delete(best)
@@ -2232,7 +2232,7 @@ if (uLodOn > 0.5) {
   const lay = (p: Station) => { if (laying) laid.push(p.x, p.z, p.dx, p.dz, p.half, p.off, p.band ?? T.EDGE_BAND_M) }
   const farGround = (lots: Manifest['parking'], water: Manifest['water'] | undefined) => { if (farWoods && !manifest.vt?.cells?.length) far?.addGround((lots ?? []).filter((l) => l.ring?.length >= 3 && isPaved(l.kind)), water?.lines ?? [], water?.areas ?? []) }
   let farUpdate: (eye: THREE.Vector3, cone: TravelCone) => void = () => {}
-  const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= T.STREAM_BUILD_M) n++; return n }
+  const pendingNear = () => { let n = 0; for (const u of gradeUnits) if (!u.done && unitDist(u) <= (u.from ?? T.STREAM_BUILD_M)) n++; return n }
   // THE PUMP IS A MACROTASK LOOP, NOT A FRAME HOOK. Building on requestAnimationFrame would tie
   // the build to the frame rate (a slow frame, a hidden tab: no build — see reference-raf-budget-
   // deadlock), so the frame only tells the pump where the eye is. One unit runs at a time. Its
@@ -3612,6 +3612,16 @@ if (uLodOn > 0.5) {
     for (const rec of madeBridges.loose) {
       const r = (rec.s[1] - rec.s[0]) / 2 + 20
       siblingBridges.push({ key: `bridge:${rec.id}`, x: rec.at[0], z: -rec.at[1], r, done: false, run: async (budget) => { await settleRoads(rec.at[0], -rec.at[1], r, budget); madeBridges.buildLoose(rec) } })
+    }
+    // a big bridge is seen across the water long before its road is laid: it stands from as far off as it is big
+    for (const rec of bridgeRecords ?? []) {
+      const length = rec.length ?? 0, r = length / 2 + 30
+      if (!rec.road || length < 150 || (rec.high ?? 0) < 6) continue
+      siblingBridges.push({ key: `far-bridge:${rec.id}`, x: rec.at[0], z: -rec.at[1], r, from: Math.min(2500, length * 5), done: false, run: async (budget) => {
+        await settleRoads(rec.at[0], -rec.at[1], r, budget)
+        const i = rec.road === 'spine' ? 0 : branchRaw.findIndex((b) => b.br.id === rec.road)
+        if (i >= 0) await raiseBridges(rec.road === 'spine' ? 0 : branchWho0 + i, rec.s[0], rec.s[1], budget)
+      } })
     }
     gradeUnits.push(...spineUnits, ...branchUnits, ...siblingBridges)
     mark('grade: units listed')

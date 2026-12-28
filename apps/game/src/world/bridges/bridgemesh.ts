@@ -14,6 +14,7 @@ const PAINT: Record<BridgeColour, RGB> = {
 /** the deck's top under the asphalt, which is laid on it */
 const TOP = -0.05
 const KERB = 0.18
+const BED: RGB = [0.085, 0.085, 0.085]
 /** how far a parapet's foot stands in from the outside of the deck */
 export const PARAPET_M = 0.45
 const FENCE = 1.1
@@ -84,6 +85,8 @@ export function buildBridge(deck: Deck, plan: BridgePlan, site: Site, opts: { st
       out.stone.strip(top(a), top(b), k)
       out.solid.strip(top(a), top(b), k)
     }
+    // what the asphalt lies on: all there is to see from above while the road itself is not laid
+    else { const bed = (q: Row) => [q.pl, q.pr].map((u) => P(q, u, -0.3)); out.stone.strip(bed(a), bed(b), BED) }
     for (const side of [1, -1] as Side[]) {
       if (side > 0 ? a.ir && b.ir : a.il && b.il) continue
       const lip = (q: Row): [number, number][] => {

@@ -159,7 +159,8 @@ room. A path is on a bridge only where it runs along it.
 A parapet's solid stands upright on the road's side. One that leans is a ramp: cars went over it at 40 m/s.
 `bridges-drive.test.ts` drives a car into every kind of rail, and down an open lane.
 
-**Distance.** Each bridge has two meshes. The fine one (posts, joints, bearings) is seen up to 240 m. The other is
+**Distance.** A road's bridge of 150 m or more is raised from as far off as it is big (`far-bridge:` units, 5 times its
+length, 2.5 km at most), before its road is laid. Each bridge has two meshes. The fine one (posts, joints, bearings) is seen up to 240 m. The other is
 seen as far as the bridge is big. One a quarter further off than that gives back its triangles and its
 solid, and is built again, one a frame, when it is in sight again. `piedmont.site.bridges.list()` and `.stats()` say what is built.
 
