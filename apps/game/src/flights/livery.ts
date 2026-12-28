@@ -21,7 +21,7 @@ const number = (s: string) => { let h = 7; for (let i = 0; i < s.length; i++) h 
 
 export function liveryOf(c: Pick<Craft, 'id' | 'airline' | 'military' | 'kind'>): Livery {
   const n = number(c.id), k = c.kind
-  if (c.military || k.sort === 'military' || k.sort === 'fighter') { const grey = k.id === 'h60' || k.id === 'h47' ? '#4d5344' : k.sort === 'fighter' ? '#8d959b' : '#9aa2a7'; return { body: grey, tail: grey, engine: grey } }
+  if (c.military || k.sort === 'military' || k.sort === 'fighter' || k.id === 'h60' || k.id === 'h47') { const grey = k.id === 'h60' || k.id === 'h47' ? '#4d5344' : k.sort === 'fighter' ? '#8d959b' : '#9aa2a7'; return { body: grey, tail: grey, engine: grey } }
   const own = OF[c.airline]
   if (own) return { body: own[0], tail: own[1], engine: own[2] ?? G }
   if (k.sort === 'light' || k.sort === 'helicopter' || k.sort === 'glider') { const [body, tail] = k.sort === 'helicopter' ? [SMALL[n % SMALL.length][1], SMALL[n % SMALL.length][0]] : SMALL[n % SMALL.length]; return k.sort === 'glider' ? { body: W, tail: W, engine: W } : { body, tail, engine: body } }

@@ -44,7 +44,7 @@ function fuselage(s: Shape, k: Kind, nose: number): void {
     const x = (rings[r].x + rings[r + 1].x) / 2, a = ((side + 0.5) / sides) * 360, up = Math.min(a, 360 - a)
     if (light) return x < glassFrom && x > nose - front - L * 0.17 && up > 28 && up < 82 ? PAINT.glass : up > 125 ? PAINT.belly : PAINT.body
     if (k.sort === 'fighter') return PAINT.body
-    if (x < glassFrom && x > glassTo && up < 78 && up > (big ? 0 : 12)) return PAINT.glass
+    if (!(k.deck !== undefined && k.deck < 1) && x < glassFrom && x > glassTo && up < 78 && up > (big ? 0 : 12)) return PAINT.glass
     return up > 128 ? PAINT.belly : PAINT.body
   }
   // seat windows: rows in a skin's own measure, drawn by the material
@@ -54,9 +54,11 @@ function fuselage(s: Shape, k: Kind, nose: number): void {
     s.paint = PAINT.glass
     for (let x = from - 1; x > nose - L + back; x -= 1.06) s.box([x, k.axis + H * 0.52, z * W * 0.865], 0.34, 0.4, 0.06)
   } else if (k.deck) { // a hump
-    const l = L * k.deck, up = H * 0.52
+    const l = L * k.deck, crown = [[0, 0], [0.04, 0.3], [0.09, 0.62], [0.15, 0.86], [0.24, 1], [0.6, 1], [0.75, 0.9], [0.88, 0.6], [1, 0.2]]
     s.paint = PAINT.body
-    s.hull([0, 0.06, 0.16, 0.4, 0.7, 0.88, 1].map((t) => { const r = Math.sin(Math.min(1, t * 4) * 1.57) * (t > 0.6 ? Math.cos(((t - 0.6) / 0.4) * 1.5) : 1); return { x: nose - front * 0.28 - l * t, w: Math.max(0.05, W * 0.74 * r), h: Math.max(0.05, H * 0.8 * r), y: k.axis + up * (0.5 + 0.5 * r) } }), 16, (r, side) => { const a = ((side + 0.5) / 16) * 360, u = Math.min(a, 360 - a); return r === 1 && u < 70 ? PAINT.glass : PAINT.body })
+    s.hull(crown.map(([t, r]) => ({ x: nose - front * 0.3 - l * t, w: W * (0.3 + 0.5 * r), h: H * (0.12 + 0.85 * r), y: k.axis + H * 0.4 })), 20, (r, side) => { const a = ((side + 0.5) / 20) * 360, u = Math.min(a, 360 - a); return r === 2 && u < 72 ? PAINT.glass : PAINT.body })
+    s.paint = PAINT.glass
+    for (const z of [-1, 1]) for (let x = nose - front * 0.3 - l * 0.26; x > nose - front - l * 0.62; x -= 1.06) s.box([x, k.axis + H * 0.8, z * W * 0.735], 0.32, 0.36, 0.1)
   }
   s.paint = PAINT.body
 }
@@ -113,13 +115,13 @@ function tailplane(s: Shape, k: Kind, nose: number, lamps: Lamp[]): void {
   const [, H] = halves(k), end = nose - k.length, jet = !k.engines.prop && k.sort !== 'glider', light = k.sort === 'light' || k.sort === 'glider', small = light || k.sort === 'fighter'
   const base = k.axis + H * (light ? 0.35 : 0.72), tall = k.height - base, sweep = jet ? 38 : light ? 28 : 30, T = k.tail === 'T'
   // the fin: about as deep at the root as it is high
-  const root = Math.min(k.length * 0.2, tall * (T ? 0.8 : 0.84)), tipC = root * (T ? 0.72 : 0.36), back = end + (jet && !small ? k.length * 0.035 : 0)
+  const root = Math.min(k.length * 0.2, tall * (T ? 0.76 : 0.78)), tipC = root * (T ? 0.74 : 0.38), back = end + (jet && !small ? k.length * 0.035 : 0)
   // nothing of it stands out behind the length the maker gives
   const x0 = Math.max(back + root * (T ? 1.12 : 1.02), end + tall * Math.tan(sweep * DEG) + tipC * (T ? 1.35 : 1))
   const fin = (z: number, lean: number, h: number) => {
     s.paint = PAINT.tail
     const top = x0 - h * Math.tan(sweep * DEG)
-    s.wing([{ at: [x0 + root * 0.28, base - H * 0.35, z], chord: root * 1.3, thick: 0.09, up: [0, 0, 1] }, { at: [x0, base + h * 0.1, z], chord: root, thick: 0.1, up: [0, 0, 1] }, { at: [top, base + h, z + lean], chord: tipC, thick: 0.1, up: [0, 0, 1] }])
+    s.wing([{ at: [x0 + root * 0.28, base - H * 0.35, z], chord: root * 1.24, thick: 0.09, up: [0, 0, 1] }, { at: [x0, base + h * 0.1, z], chord: root, thick: 0.1, up: [0, 0, 1] }, { at: [top, base + h, z + lean], chord: tipC, thick: 0.1, up: [0, 0, 1] }])
     return top
   }
   let top = 0
@@ -266,7 +268,7 @@ function helicopter(s: Shape, k: Kind, nose: number, lamps: Lamp[]): void {
     s.blades(at, spin, rotor.shrouded ? 8 : wheels ? 4 : 2, spin * 0.1, 'z')
   }
   s.paint = PAINT.metal
-  if (wheels) for (const [x, z] of [[L * 0.17, W * 1.05], [L * 0.17, -W * 1.05], [rotor.tandem ? -L * 0.3 : -L * 0.42, W * 0.5], [rotor.tandem ? -L * 0.3 : -L * 0.42, -W * 0.5]]) { s.paint = PAINT.metal; s.rod([x, y - H * 0.4, z * 0.8], [x, 0.3, z], 0.08); s.paint = PAINT.dark; s.wheel([x, 0.32, z], 0.32, 0.24) } else for (const z of [1, -1]) {
+  if (wheels) for (const [x, z] of [[L * 0.17, W * 1.05], [L * 0.17, -W * 1.05], [rotor.tandem ? -L * 0.3 : -L * 0.42, W * 0.5], [rotor.tandem ? -L * 0.3 : -L * 0.42, -W * 0.5]]) { s.paint = PAINT.metal; s.rod([x, x > 0 || rotor.tandem ? y - H * 0.4 : y + H * 0.42, z * (x > 0 || rotor.tandem ? 0.8 : 0.1)], [x, 0.3, z], 0.08); s.paint = PAINT.dark; s.wheel([x, 0.32, z], 0.32, 0.24) } else for (const z of [1, -1]) {
     const o = W * 1.25 * z, a = nose - cabin * 0.12, b = nose - cabin * 1.02
     s.rod([a, 0.06, o], [b, 0.06, o], 0.05); s.rod([a + 0.3, 0.3, o], [a, 0.06, o], 0.05)
     for (const x of [nose - cabin * 0.38, nose - cabin * 0.78]) s.rod([x, y - H * 0.7, o * 0.45], [x, 0.06, o], 0.05)
