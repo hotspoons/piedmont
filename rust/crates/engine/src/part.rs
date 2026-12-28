@@ -1,6 +1,6 @@
 //! A piece of what lies on a map: the whole of it, as a small map's manifest has it, or one square kilometre of a large
 //! one, which is a file of its own (`vt/0/<x>_<y>.json`, bake/vtiles.py). `Plan::join` puts pieces together again.
-use crate::{bridge::{Bridges, Deck}, files::breath, power::Power, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}, water::Wet};
+use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, power::Power, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}, water::Wet};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -22,7 +22,7 @@ fn ring(b: &Value) -> Option<Vec<P>> { Some(points(&b["ring"])).filter(|l| l.len
 
 /// what is read of each kind of thing, and nothing else is even looked at
 const KINDS: &[(&str, bool, &[&str])] = &[
-    ("branches", false, &["id", "name", "ref", "ident", "highway", "lanes", "oneway", "circle", "length_m", "coords", "segments", "elev_s"]),
+    ("branches", false, &["id", "name", "ref", "ident", "highway", "lanes", "oneway", "circle", "length_m", "coords", "segments", "elev_s", "junctions"]),
     ("buildings", false, &["ring", "tags", "rect", "area_m2", "height_m", "height_src"]),
     ("intersections", false, &["list"]),
     ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, &["kind", "width_m", "marked", "coords"]),
@@ -52,7 +52,10 @@ impl Part {
         let mut p = Part { whole: true, loose: up.loose.clone(), ..Part::default() };
         // the road the map was baked along is kept apart from the others
         p.take("branches", &m["spine"], up);
-        for (k, ..) in KINDS { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
+        let mut roads = m["branches"].as_array().cloned().unwrap_or_default();
+        meet(&mut roads, &m["intersections"]["list"], &up.main);
+        for b in &roads { p.take("branches", b, up) }
+        for (k, ..) in &KINDS[1..] { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
         p
     }
     /// one square kilometre's file, a few things at a time
@@ -60,6 +63,8 @@ impl Part {
         let mut p = Part { whole, ..Part::default() };
         let mut j = Json { b: bytes, i: 0 };
         let mut done = 0;
+        // (roads are bent to each other, and wait until all of them are here)
+        let (mut roads, mut crossings) = (vec![], Value::Null);
         j.want(b'{')?;
         while let Some(key) = j.key()? {
             let Some((kind, _, keys)) = KINDS.iter().find(|k| k.0 == key && (whole || !k.1)) else { j.skip()?; if j.i - done > READ { done = j.i; breath().await } continue };
@@ -67,11 +72,14 @@ impl Part {
                 j.want(b'[')?;
                 while j.item()? {
                     let b = j.pick(keys)?;
-                    p.take(kind, &b, up);
+                    if *kind == "branches" { roads.push(b) } else { p.take(kind, &b, up) }
                     if j.i - done > READ { done = j.i; breath().await }
                 }
-            } else { let b = j.pick(keys)?; p.take(kind, &b, up); done = j.i; breath().await }
+            } else { let mut b = j.pick(keys)?; p.take(kind, &b, up); if *kind == "intersections" { crossings = b["list"].take() } done = j.i; breath().await }
         }
+        meet(&mut roads, &crossings, &up.main);
+        breath().await;
+        for (i, b) in roads.iter().enumerate() { p.take("branches", b, up); if i % 16 == 15 { breath().await } }
         Ok(p)
     }
     /// bytes it holds, nearly

@@ -2,6 +2,7 @@
 //! levels something stands on, and the shape that carries them (`world/levels.ts` and `world/bridges/`, much abridged:
 //! one kind of bridge, a slab on piers, whatever it is in truth). A deck is no part of what lies on the ground: the
 //! road under it, its kerbs and its grass know nothing of it.
+use crate::meet::Main;
 use piedmont_core::Long;
 use crate::plan::{Plan, Road};
 use serde_json::Value;
@@ -38,12 +39,12 @@ impl Deck {
 struct Said { s: P, high: f64, lift: Vec<P>, walk: P }
 /// what `bridges.json` of a map says, by the road it is on; a map without one has the stretches its roads themselves call raised
 #[derive(Default)]
-pub struct Bridges { by: HashMap<String, Vec<Said>>, /** those that are on no road: paths and railways */ pub loose: Vec<Arc<Deck>>, /** how much higher roads lie than they were measured */ pub up: f64 }
+pub struct Bridges { by: HashMap<String, Vec<Said>>, /** those that are on no road: paths and railways */ pub loose: Vec<Arc<Deck>>, /** how much higher roads lie than they were measured */ pub up: f64, /** what else the roads of any piece of the map meet */ pub main: Main }
 fn n(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 impl Bridges {
     /// `text`: the file, if there is one; `m`: the manifest
     pub fn read(text: Option<&str>, m: &Value) -> Bridges {
-        let mut out = Bridges { up: n(&m["layers"]["pyramid"]["road_lift_m"]), ..Bridges::default() };
+        let mut out = Bridges { up: n(&m["layers"]["pyramid"]["road_lift_m"]), main: Main::read(m), ..Bridges::default() };
         let all: Value = text.and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null);
         for b in all["bridges"].as_array().into_iter().flatten() {
             let pair = |v: &Value| [n(&v[0]), n(&v[1])];

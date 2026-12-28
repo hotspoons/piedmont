@@ -11,6 +11,7 @@ pub mod files;
 pub mod held;
 pub mod input;
 pub mod modes;
+pub mod meet;
 pub mod outer;
 pub mod part;
 pub mod people;
