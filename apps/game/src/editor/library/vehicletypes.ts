@@ -48,7 +48,7 @@ function atRest(id: string): { root: THREE.Object3D; ready: Promise<void> } {
   return { root: f.root, ready: Promise.resolve() }
 }
 
-function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; left: () => void; begin: (def: VehicleDef) => void } {
+function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; left: () => void; begin: (def: VehicleDef) => Promise<void> } {
   const bar = el('div', 'bld-bar'), body = el('div', 'bld-scroll')
   host.classList.add('bld-screen')
   host.append(bar, body)
@@ -143,7 +143,8 @@ function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; lef
     } catch (e) { toast(`Not saved: ${reason(e)}`, 'danger', 6000) }
   }
   /** a vehicle made elsewhere on this page goes on in the form */
-  function begin(def: VehicleDef): void {
+  async function begin(def: VehicleDef): Promise<void> {
+    if (draft && JSON.stringify(draft) !== saved && !(await confirm({ title: 'Leave without saving?', message: `What you changed on ${draft.name} is lost.`, ok: 'Leave it' }))) return
     leaveDraft()
     draft = def
     saved = ''
@@ -153,7 +154,7 @@ function mount(host: HTMLElement, o: VehicleTypesOpts): { shown: () => void; lef
     const i = el('input')
     i.type = 'file'
     i.accept = '.glb,.obj,.stl,.ply'
-    i.onchange = () => { const f = i.files?.[0]; if (f) void start(() => sourceFrom(f), begin) }
+    i.onchange = () => { const f = i.files?.[0]; if (f) void start(() => sourceFrom(f), (def) => void begin(def)) }
     i.click()
   }
   function pickFile(): void {
@@ -379,7 +380,7 @@ async function start(from: () => Promise<Source>, done: (def: VehicleDef) => voi
 /** for the asset library: the tab, and what a model in the library offers */
 export function vehicleTypesExtension(o: VehicleTypesOpts): Pick<AssetExtension, 'tabs' | 'detail' | 'imported'> {
   let on: ReturnType<typeof mount> | null = null
-  const make = (item: AssetItem, open: (tab: string) => void) => void start(() => sourceOf(item), (def) => { open('vehicletypes'); on?.begin(def) })
+  const make = (item: AssetItem, open: (tab: string) => void) => void start(() => sourceOf(item), (def) => { open('vehicletypes'); void on?.begin(def) })
   return {
     tabs: [{ id: 'vehicletypes', label: 'Vehicle types', icon: 'cube', build: (host) => { on = mount(host, o) }, shown: () => on?.shown(), left: () => on?.left() }],
     detail: (item, host, ctx) => {

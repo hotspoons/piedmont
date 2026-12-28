@@ -297,7 +297,7 @@ export function fitRigged(id: string, scene: THREE.Object3D, d: WholeVehicle, na
   }
 }
 /** what is not drawn: the node's own meshes, and not what hangs from it */
-function hideNode(scene: THREE.Object3D, file: FromFile, ref: string): void {
+export function hideNode(scene: THREE.Object3D, file: FromFile, ref: string): void {
   const at = refsOf((file.json.nodes ?? []).map((n) => n.name)).indexOf(ref), gone: THREE.Object3D[] = []
   if (at < 0) return
   scene.traverse((o) => { if (file.associations.get(o)?.nodes === at) gone.push(o) })

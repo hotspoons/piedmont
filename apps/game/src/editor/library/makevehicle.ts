@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { MESH_FILE, assetsvc, type AssetItem } from '../../assets/assetsvc'
 import type { VehicleDef } from '../../game/vehicles/def'
-import { fitRigged, parseGlb, type Drawn } from '../../game/vehicles/figure'
+import { fitRigged, hideNode, parseGlb, type Drawn } from '../../game/vehicles/figure'
 import { GLB_LIMITS, lookAtGlb } from '../../game/vehicles/glb'
 import { VEHICLES } from '../../game/vehicles/library'
 import { resolveVehicle } from '../../game/vehicles/check.mjs'
@@ -17,7 +17,7 @@ import { type RigModel, type Up, type V3, fitMatrix } from '../../game/vehicles/
 import { rigFrom } from '../../game/vehicles/rig/rigfrom'
 import { type FromFile, treeOf } from '../../game/vehicles/rigdraw'
 import { meshVariantOf } from '../../game/vehicle/carmodel'
-import { bodyOf, callout, empty, group, select, slider, textField } from '../../ui/controls'
+import { bodyOf, callout, empty, group, keepScroll, select, slider, textField } from '../../ui/controls'
 import { Dialog, button, el, toast } from '../../ui/shell'
 import { slugify } from './buildscreen'
 import { MeshView } from './meshview'
@@ -65,7 +65,7 @@ export async function sourceFrom(file: File): Promise<Source> {
   if (bytes.length > GLB_LIMITS.inside) throw new Error(`${file.name} is ${(bytes.length / 1048576).toFixed(1)} MB; up to ${GLB_LIMITS.inside / 1048576} MB travels inside a vehicle. Import it into the asset library, and make it a vehicle there.`)
   let s = ''
   for (let k = 0; k < bytes.length; k += 32768) s += String.fromCharCode(...bytes.subarray(k, k + 32768))
-  return { name: file.name.replace(/\.[a-z]+$/i, '').replace(/[_-]+/g, ' '), gltf: `data:model/gltf-binary;base64,${btoa(s)}`, bytes }
+  return { name: file.name.replace(/\.[a-z]+$/i, '').replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase()), gltf: `data:model/gltf-binary;base64,${btoa(s)}`, bytes }
 }
 
 /** what the page knows of a file: its scene, and the plain tree the finder reads */
@@ -86,8 +86,8 @@ export async function makeVehicle(src: Source, done: (def: VehicleDef) => void):
   const { file, model } = await open(src.bytes)
   let found = findWheels(model), layout: Layout = found.layout ?? 'car', firm = 0.5, name = src.name, chosen = -1, adding = false, moving = false, frame = 0
   const dialog = new Dialog({ title: 'Make it a vehicle', icon: 'cube', size: 'xl', onClose: () => { cancelAnimationFrame(frame); view.dispose() }, onEscape: () => { if (!adding) return false; adding = false; draw(); return true } })
-  const view = new MeshView({ remember: 'make-vehicle', spin: false }), left = el('div', 'vt-view'), right = el('div', 'mv-form'), split = el('div', 'vt-split'), hint = el('div', 'vt-facts')
-  left.append(view.root, hint)
+  const view = new MeshView({ remember: 'make-vehicle', spin: false }), left = el('div', 'vt-view'), right = el('div', 'mv-form'), split = el('div', 'vt-split'), hint = el('div', 'vt-facts'), go = el('div', 'mv-row')
+  left.append(view.root, hint, go)
   split.append(left, right)
   dialog.body.append(split)
 
@@ -95,6 +95,7 @@ export async function makeVehicle(src: Source, done: (def: VehicleDef) => void):
   const root = new THREE.Group(), still = new THREE.Group(), marks = new THREE.Group()
   still.matrixAutoUpdate = false
   still.add(file.scene)
+  for (const ref of found.leave) hideNode(file.scene, file.parser as unknown as FromFile, ref)
   root.add(still, marks)
   let drawn: Drawn | null = null
   const def = () => {
@@ -161,7 +162,8 @@ export async function makeVehicle(src: Source, done: (def: VehicleDef) => void):
     chosen = Math.min(chosen, found.wheels.length - 1)
     draw()
   }
-  function draw(): void {
+  const draw = (): void => keepScroll(right, fill)
+  function fill(): void {
     place()
     right.replaceChildren()
     hint.textContent = adding ? 'Click a wheel on the model.' : `${m2(found.size.length)} × ${m2(found.size.width)} × ${m2(found.size.height)} m. The white arrow points the way it drives.`
@@ -206,7 +208,7 @@ export async function makeVehicle(src: Source, done: (def: VehicleDef) => void):
 
     const make = button({ label: 'Make it', icon: 'check', variant: 'primary', title: 'Goes on in its form, where everything can be changed, tried and saved', onClick: () => { const r = def(); dialog.close(); done(r.def) } }), see = button({ label: moving ? 'Stop' : 'See it move', icon: moving ? 'x-mark' : 'play', title: 'Springs and steering, here in the picture', onClick: () => void show(!moving) })
     make.disabled = see.disabled = !able()
-    right.append(rowOf(make, see))
+    go.replaceChildren(make, see)
   }
   function refresh(): void { if (moving) void show(true); else draw() }
 
