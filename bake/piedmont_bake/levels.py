@@ -96,7 +96,7 @@ def _spans_of(roads, features, frame) -> list[list[tuple[float, float, dict]]]:
         for i in tree.query(ln.buffer(7), predicate="intersects"):
             r = roads[i]
             off = [r.line.distance(p) for p in at]
-            a, b = sorted((r.line.project(at[0]), r.line.project(at[-1])))
+            a, b = stretch([r.line.project(p) for p in at], ln.length)
             if max(off) > 7 or b - a < 0.8 * ln.length:
                 continue
             score = (float(np.mean(off)) + (0 if r.highway == t["highway"] else 1.5), r.id)
@@ -105,6 +105,19 @@ def _spans_of(roads, features, frame) -> list[list[tuple[float, float, dict]]]:
         if best:
             out[best[1]].append((best[2], best[3], {"bridge": br, "tunnel": tn, "layer": _num(t.get("layer"), 0)}))
     return out
+
+
+def stretch(at: list[float], long: float) -> tuple[float, float]:
+    """
+    From where to where a way of `long` metres lies on a road, by its points' places along that. A street that comes back
+    on its other carriageway has some of them there: H Street's bridge was 778 metres long that way, and reached round
+    the end of the street, over the crossing on the ground. The longest run of points next to each other counts.
+    """
+    q = np.sort(np.asarray(at, float))
+    cut = np.flatnonzero(np.diff(q) > 2 * long / max(1, len(q) - 1) + 14) + 1
+    runs = np.split(q, cut)
+    best = max(runs, key=lambda v: v[-1] - v[0])
+    return float(best[0]), float(best[-1])
 
 
 def _enu(frame, c) -> np.ndarray:
