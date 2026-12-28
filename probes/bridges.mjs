@@ -6,7 +6,7 @@
 // a z written as "+2" is that far over the ground; `bare` takes the trees
 // and the grass away, and `say` is what a person would say of single bridges (structures.json, `bridge_type`). Prints, for each, what is built, and what it costs. DATA=<dir> serves <dir>/<site>/<file> in place of the site's own file of that name (a staged
 // bridges.json, a structures.json); DIST=<dir> serves another build at the same address; CHROME names the browser; COUNT=3 counts,
-// with the bridges and without.
+// with the bridges and without. GPU=1 draws with WebGPU (no picture) and says what the device refused.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
 import { chromium } from 'playwright'
@@ -14,7 +14,7 @@ const [page, site, viewsFile, out] = process.argv.slice(2)
 const views = JSON.parse(readFileSync(viewsFile, 'utf8')), only = process.env.ONLY?.split(',')
 mkdirSync(out, { recursive: true })
 const TYPES = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' }
-const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-dev-shm-usage'] })
+const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-dev-shm-usage', ...(process.env.GPU ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan'] : [])] })
 const p = await b.newPage({ viewport: { width: Number(process.env.W ?? 1120), height: Number(process.env.H ?? 630) } })
 p.on('pageerror', (e) => console.log('PAGEERROR', e.message.slice(0, 300)))
 p.on('console', (m) => { const t = m.text(); if ((m.type() === 'error' && !/Failed to load/.test(t)) || /^\[bridges\]/.test(t)) console.log(m.type(), t.slice(0, 400)) })
@@ -26,7 +26,7 @@ if (process.env.DIST) await p.route(`${page.replace(/index\.html$/, '')}**`, (r)
   const rel = new URL(r.request().url()).pathname.slice(new URL(page.replace(/index\.html$/, '')).pathname.length), f = join(process.env.DIST, normalize(rel))
   return existsSync(f) ? r.fulfill({ path: f, contentType: TYPES[extname(f)] }) : r.continue()
 })
-await p.goto(`${page}?ui=dev#${site}?fresh${process.env.KNOBS ? '&knobs=' + process.env.KNOBS : ''}`, { timeout: 120000 })
+await p.goto(`${page}?ui=dev#${site}?fresh${process.env.GPU ? '&gpu=blind' : ''}${process.env.KNOBS ? '&knobs=' + process.env.KNOBS : ''}`, { timeout: 120000 })
 await p.waitForFunction(() => !!window.piedmont?.site, null, { timeout: 900000 })
 for (const v of views) {
   if (only && !only.includes(v.name)) continue
@@ -57,11 +57,11 @@ for (const v of views) {
     const layer = P.site.layers.structures.getObjectByName('madeBridges') ?? P.site.layers.structures, on = [], off = [], mid = (l, k) => l.map((v) => v[k]).sort((a, b) => a - b)[l.length >> 1]
     for (let i = 0; i < rounds; i++) { on.push(await count()); layer.visible = false; off.push(await count()); layer.visible = true }
     let meshes = 0, tris = 0; layer.traverse((o) => { if (o.isMesh) { meshes++; tris += ((o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1) } })
-    return { ...(rounds ? { calls: mid(on, 0), tris: Math.round(mid(on, 1)), bridgeCalls: mid(on, 0) - mid(off, 0), bridgeTris: Math.round(mid(on, 1) - mid(off, 1)) } : {}), built: { meshes, tris: Math.round(tris) }, stats: P.site.bridges?.stats?.(), known: P.site.bridges?.list?.().length, left: P.site.graded?.()?.pendingNear }
+    return { ...(rounds ? { calls: mid(on, 0), tris: Math.round(mid(on, 1)), bridgeCalls: mid(on, 0) - mid(off, 0), bridgeTris: Math.round(mid(on, 1) - mid(off, 1)) } : {}), built: { meshes, tris: Math.round(tris) }, stats: P.site.bridges?.stats?.(), known: P.site.bridges?.list?.().length, left: P.site.graded?.()?.pendingNear, ...(R.getContext().errors ? { refused: R.getContext().errors.slice(0, 5).map(String) } : {}) }
   }, Number(process.env.COUNT ?? 0))
   await p.evaluate(() => window.holdView())
   await p.waitForTimeout(700)
-  await p.screenshot({ path: join(out, `${site}-${v.name}.png`), timeout: 600000 }).catch((e) => console.log(v.name, 'no picture:', e.message.split('\n')[0]))
+  if (!process.env.GPU) await p.screenshot({ path: join(out, `${site}-${v.name}.png`), timeout: 600000 }).catch((e) => console.log(v.name, 'no picture:', e.message.split('\n')[0]))
   console.log(v.name, `${((Date.now() - t0) / 1000).toFixed(0)}s`, JSON.stringify(n))
   if (v.eval) console.log('  ', JSON.stringify(await p.evaluate(v.eval)))
 }
