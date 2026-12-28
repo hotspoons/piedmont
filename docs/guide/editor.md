@@ -73,6 +73,8 @@ Headings are a compass: 0 is north, 90 is east. `Z` and `X` turn what is selecte
   and what it crosses. To choose yourself, open **Kinds** under Bridges and click a bridge. You can set the kind,
   what is at its edges, what it stands on, its colour, and how far apart its piers are. It changes at once. For
   all the bridges of a place, draw an area and use its **Bridges** settings. One bridge's own setting beats an area.
+- **Streams**: draw an area and use its **Streams** settings to say what the streams there run over (rock, gravel, sand or
+  mud) and how wide they are. Load the map again to see it.
 - **Traffic** goes from empty to standing still. A zone can also vary each time the level loads, and say how
   many drivers obey red lights and how fast they go. Zones do nothing until a level has traffic.
 - **Points** take the heading of the nearest road, and say how you arrive: driving, walking or flying. A

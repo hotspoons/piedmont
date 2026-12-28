@@ -35,7 +35,7 @@ export class StreamGround {
   private readonly o: StreamGroundOpts
   private readonly tiles = new Map<string, Tile>()
   /** what it has cost, for a probe */
-  readonly stats = { built: 0, ms: 0, worst: 0, marks: 0, tris: 0, verts: 0, bytes: 0, blocks: 0 }
+  readonly stats = { built: 0, ms: 0, worst: 0, marks: 0, block: 0, told: 0, tris: 0, verts: 0, bytes: 0, blocks: 0 }
 
   private settled = false
   private lastX = Infinity
@@ -89,13 +89,16 @@ export class StreamGround {
       changed = true
       if (performance.now() - t0 > limit) break
     }
+    const r0 = performance.now()
     if (changed) this.tellRocks()
+    this.stats.told = Math.max(this.stats.told, performance.now() - r0)
     const ms = performance.now() - t0
     if (changed) { this.stats.ms += ms; this.stats.worst = Math.max(this.stats.worst, ms) }
     return changed
   }
 
   private make(t: Tile, k: string, bc: number, br: number, fine: number, sum: number): void {
+    const b0 = performance.now()
     const p = buildPatch(t.leaf.lattice, t.marks, bc, br, this.o.beds, this.o.ground, fine)
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(p.pos, 3))
@@ -116,6 +119,7 @@ export class StreamGround {
     this.cut(t, p.cells, true)
     this.count(geo, 1)
     this.stats.built++
+    this.stats.block = Math.max(this.stats.block, performance.now() - b0)
     geo.computeBoundingBox()
     const box = geo.boundingBox!
     this.o.onGround(box.min.x, box.min.z, box.max.x, box.max.z)

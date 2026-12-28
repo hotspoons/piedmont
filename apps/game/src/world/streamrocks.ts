@@ -6,7 +6,7 @@
 // Pure: no THREE, no tuning, no DOM.
 import type { StreamBeds } from './streambed'
 
-export interface RockPlace { x: number; y: number; z: number; /** m high */ size: number; /** how much wider than high */ flat: number; yaw: number; type: string; seed: number }
+export interface RockPlace { x: number; y: number; z: number; /** m along its longest side */ size: number; yaw: number; type: string; seed: number }
 
 /** what the bake says of a stream without a rock type of its own: the Piedmont's commonest */
 const PLAIN = 'schist'
@@ -38,9 +38,9 @@ export function rockPlaces(beds: StreamBeds, patch: { pos: Float32Array; bed: Fl
     const x = px + (a - 0.5) * 1.4, z = pz + (b - 0.5) * 1.4
     if (!open(x, z)) continue
     // many small and few big; the big ones where it is wild, and none wider than a third of the stream
-    const big = n.bed === 3 ? 0.35 + 1.5 * c * c * wild : 0.18 + 0.35 * c * c
-    const size = Math.min(big, 0.25 + n.half * 0.7)
-    out.push({ x, z, y: ground(x, z) - size * 0.28, size, flat: 1 + 0.9 * a, yaw: b * Math.PI * 2, type: n.line.rock ?? PLAIN, seed: Math.floor(c * 1e6) })
+    const big = n.bed === 3 ? 0.4 + 1.9 * c * c * wild : 0.2 + 0.5 * c * c
+    const size = Math.min(big, 0.3 + n.half * 0.6)
+    out.push({ x, z, y: ground(x, z), size, yaw: b * Math.PI * 2, type: n.line.rock ?? PLAIN, seed: Math.floor(c * 1e6) })
   }
   return out
 }

@@ -5,6 +5,7 @@
 export const STREAM_BED = /* glsl */ `
 varying vec2 vBed;
 // stones of one size: how far into its own stone a place is (0 in the crack), and that stone's number
+float bedDome;
 vec2 bedStones(vec2 p) {
   vec2 i = floor(p), f = p - i;
   float a = 9.0, b = 9.0, id = 0.0;
@@ -14,7 +15,8 @@ vec2 bedStones(vec2 p) {
     float d = length(g + 0.15 + 0.7 * o - f);
     if (d < a) { b = a; a = d; id = o.x; } else if (d < b) b = d;
   }
-  return vec2(smoothstep(0.02, 0.22, b - a), id);
+  bedDome = 1.0 - 0.75 * a * a;
+  return vec2(smoothstep(0.02, 0.3, b - a), id);
 }
 vec3 streamBed(vec3 wp, vec3 n, vec2 bed) {
   // a steep face is looked at from the side: its stones lie along it
@@ -23,10 +25,14 @@ vec3 streamBed(vec3 wp, vec3 n, vec2 bed) {
   vec3 mud = mix(vec3(0.075, 0.056, 0.038), vec3(0.13, 0.1, 0.07), coarse * 0.7 + 0.3 * fine);
   vec3 sand = mix(vec3(0.2, 0.16, 0.11), vec3(0.32, 0.27, 0.19), coarse * 0.6 + 0.4 * fine);
   // cobbles of a hand and of a head, gone to their mean where they are smaller than a pixel
-  vec2 s = bedStones(p * 7.0), t = bedStones(p * 2.3 + 3.7);
+  vec2 w = p + 0.05 * vec2(swardNoise(p * 7.0), swardNoise(p * 7.0 + 31.0));
+  vec2 s = bedStones(w * 13.0); float sd = bedDome;
+  vec2 t = bedStones(w * 5.0 + 3.7); float td = bedDome;
+  // a cobble here and there among the pebbles, not a floor of them
+  float big = step(0.62, t.y) * step(0.42, coarse);
   float near = 1.0 - smoothstep(0.04, 0.16, px);
-  vec3 stone = mix(vec3(0.13, 0.125, 0.115), vec3(0.3, 0.27, 0.225), mix(0.45, mix(s.y, t.y, step(0.55, coarse)), near));
-  vec3 gravel = stone * mix(0.8, 0.45 + 0.55 * mix(s.x, t.x, step(0.55, coarse)), near);
+  vec3 stone = mix(vec3(0.13, 0.125, 0.115), vec3(0.3, 0.27, 0.225), mix(0.45, 0.25 + 0.5 * mix(s.y, fract(t.y * 7.3), big), near));
+  vec3 gravel = stone * mix(0.72, mix(0.35 + 0.65 * s.x * sd, (0.3 + 0.7 * t.x) * td, big), near);
   // slabs: big, grey, cracked, with moss where it is flat
   // (their joints wander, and most are filled: straight ones read as paving)
   vec2 q = p + 0.9 * vec2(swardNoise(p * 0.8 + 5.0), swardNoise(p * 0.8 + 23.0)) + 0.16 * vec2(swardNoise(p * 4.0), swardNoise(p * 4.0 + 9.0));
@@ -37,6 +43,6 @@ vec3 streamBed(vec3 wp, vec3 n, vec2 bed) {
   rock = mix(rock, gravel, smoothstep(0.35, 0.6, swardNoise(wp.xz * 0.9 + 40.0)) * 0.7);
   vec3 c = bed.y < 1.0 ? mix(mud, sand, bed.y) : bed.y < 2.0 ? mix(sand, gravel, bed.y - 1.0) : mix(gravel, rock, min(1.0, bed.y - 2.0));
   // wet to a little over the water
-  return c * mix(1.0, 0.55, smoothstep(0.9, 1.0, bed.x));
+  return c * mix(1.0, 0.55, smoothstep(0.55, 1.0, bed.x));
 }
 `

@@ -71,10 +71,31 @@ has been two meshes modelling the same ground at different samplings. The rule:
 4. **Authored grade changes happen before the spline** (`structures.json` `flatten`).
 5. **Physics stands on the same function** (`new Terrain(phys, site.groundAt)` in
    `game/world/physics.ts`): the wheels and the picture cannot disagree.
+6. **A stream's channel is part of that function** ([below](#streams)).
 
 Where two carriageways cross at different heights, the ground follows the earth and the elevated
 one is a **deck** with its own trimesh collider (`world/overpass.ts`); the bake records which
 stations are decks (`spine.elev_s`, `branches[].elev_s`) so the viewer and the raster agree.
+
+## Streams
+
+A finest tile is drawn with 12 m cells, wider than most streams. So the hillside covered the water, and someone standing
+beside it stood inside the drawn hill. The bake measures each stream's channel (`bake/piedmont_bake/streambed.py`: the
+course, the width, the banks 1, 2.5, 5 and 8 m out on each side, and what it runs over). Three files use it:
+
+- `world/streambed.ts` changes a height: a bed under the water, a clean waterline, the measured banks, and back to the
+  terrain 8 m out. `heightAt` in `scene.ts` goes through it, so everything that asks for the ground gets the same answer.
+  Where the bake graded the ground for a road, the road stays. Whether a road is a bridge is still decided by the earth
+  without the stream (`bareAt`).
+- `world/streammesh.ts` draws that ground finely near the eye. It takes the tile's own cells out and puts a finer grid in
+  their place. The edges of the grid lie on the cells next to it, so there is no crack and nothing to sink.
+- `world/streamrocks.ts` places the rocks, by the type of bed and by how rough the survey is.
+
+`visuals/streamground.ts` and `visuals/streamrocks.ts` put these on the screen. They are the only parts that use
+three.js. The settings are `STREAM_FINE_M`, `STREAM_FAR_M`, `STREAM_ROCKS` and `STREAM_ROCKS_MAX`.
+
+A map baked before this has no channels, and its streams look as they did. `waterways` adds them
+([bake.md](bake.md#running-it)). An area in the editor can change the bed and the width of its streams.
 
 ## Streaming everything else
 
