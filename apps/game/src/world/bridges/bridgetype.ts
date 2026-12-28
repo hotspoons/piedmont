@@ -87,7 +87,8 @@ function byRule(f: BridgeFacts): [BridgeType, string] {
     if (f.need >= 45) return ['truss', `a railway with ${m(f.need)} to clear at once`]
     return ['steel', `a railway: plate girders`]
   }
-  const alike = f.joins && ALIKE[f.joins.type]
+  // a ramp is a box where the bridge is haunched; the other half of a pair is the same
+  const alike = f.joins && ALIKE[f.joins.type] && (link ? ALIKE[f.joins.type] : f.joins.type)
   if (alike && L > 20) return [alike, 'made as the deck it runs into']
   if (L <= 12 && f.need < 8) return f.high < 3.5 ? ['culvert', `${m(L)} long and low`] : ['slab', `${m(L)} long`]
   if (L <= 20) return ['slab', `${m(L)} long`]

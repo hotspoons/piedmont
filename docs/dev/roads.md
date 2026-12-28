@@ -120,6 +120,7 @@ has a list of its own.
 | `world/bridges/bridges.ts` | finds the decks of a road, builds them, and shows and hides them with distance |
 
 **The kinds.** The first rule that fits wins. A person's word comes first, then the map's tags, then this table.
+A map's tag counts only when at least 45 % of the bridge has it.
 
 | Kind | When | What it looks like |
 |---|---|---|
@@ -142,13 +143,16 @@ two columns outside everything with a beam across. If none of these fits, it is 
 to leave 4.5 m over a road below.
 
 **Where decks meet.** A side has no parapet where another road's paving goes on at the same height. A ramp that lies on
-a bigger road's deck is not built there: that road holds it up. The end of a road that is up in the air has a pier and
-not an abutment.
+a bigger road's deck is not built there: that road holds it up. A ramp is made as the bigger deck it runs into (`joins`),
+or their undersides would not meet. The end of a road that is up in the air has a pier and not an abutment. An abutment
+that would stand in a road below is moved outward, up to 20 m.
 
 **The asphalt.** A deck is cut where its asphalt is (every 6 m, or 2 m on a short road), so the two never cross. A cut
 that a straight line says as well is dropped.
 
 **Solid.** `solidsNear` goes to the physics with the decks (`site.decksNear`): parapets, piers, walks and abutments.
+A parapet's solid stands upright on the road's side. One that leans is a ramp: cars went over it at 40 m/s.
+`bridges-drive.test.ts` drives a car into every kind of rail, and down an open lane.
 
 **Distance.** Each bridge has two meshes. The fine one (posts, joints, bearings) is seen up to 240 m. The other is
 seen as far as the bridge is big. `piedmont.site.bridges.list()` and `.stats()` say what is built.

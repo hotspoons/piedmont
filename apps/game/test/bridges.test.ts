@@ -15,6 +15,7 @@ describe('what kind of bridge it is', () => {
     expect(kind({ ...ramp, joins: { type: 'haunched', colour: 'concrete' } })).toBe('box')
     expect(kind({ ...ramp, joins: { type: 'arch', colour: 'stone' } })).toBe('box')
     expect(kind(ramp, { type: 'beam' })).toBe('beam')
+    expect(kind({ length: 886, highway: 'motorway', high: 27, water: 100, joins: { type: 'haunched', colour: 'concrete' } })).toBe('haunched')
   })
   it('goes by how far, how high and over what', () => {
     expect(kind({ length: 9, high: 2 })).toBe('culvert')
