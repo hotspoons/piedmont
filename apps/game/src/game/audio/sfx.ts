@@ -34,6 +34,8 @@ import { atEar, giveVoice, INAUDIBLE, letGo, levelShare, PRIORITY, type Held, ty
 
 export const MAX_VOICES = 28
 export const MAX_LOOPS = 20
+/** Hz: the top of what is heard in the open, and through a car's body */
+const OPEN_HZ = 20000, MUFFLED_HZ = 1400
 /** voices past the limit, for the ones that are fading because another took their place */
 const SPARE = 6
 
@@ -81,6 +83,17 @@ export interface LoopHandle {
   readonly level: number
 }
 
+export interface LoopOpts {
+  /** m it is at full level within */
+  ref?: number
+  /** s of silence after which its sources go */
+  linger?: number
+  /** s it takes to come most of the way to a new level: short for a tyre, long for the wind */
+  ease?: number
+  /** it is heard in the car itself, and the car's body does not muffle it */
+  inside?: boolean
+}
+
 /** a loop made here, sample by sample: how loud, how fast, where */
 export interface SynthLoop {
   set(level: number, rate: number, at?: { x: number; y: number; z: number }): void
@@ -95,6 +108,9 @@ export class Sfx {
   private ctx: AudioContext | null = null
   private bus: GainNode | null = null
   private families: Record<SoundFamily, GainNode> | null = null
+  /** the way into each family for what is outside the car: through its body, when the player sits in it */
+  private outside: Record<SoundFamily, BiquadFilterNode> | null = null
+  private muffled = 0
   private familyGain: Record<SoundFamily, number> = { world: 1, weather: 1, vehicles: 1, weapons: 1 }
   private readonly buffers = new Map<string, Buf>()
   private readonly voices: Voice[] = []
@@ -141,6 +157,9 @@ export class Sfx {
         this.bus.connect(this.ctx.destination)
         const of = (f: SoundFamily) => { const g = this.ctx!.createGain(); g.gain.value = this.familyGain[f]; g.connect(this.bus!); return g }
         this.families = { world: of('world'), weather: of('weather'), vehicles: of('vehicles'), weapons: of('weapons') }
+        const through = (f: SoundFamily) => { const q = this.ctx!.createBiquadFilter(); q.type = 'lowpass'; q.Q.value = 0.3; q.frequency.value = OPEN_HZ; q.connect(this.families![f]); return q }
+        this.outside = { world: through('world'), weather: through('weather'), vehicles: through('vehicles'), weapons: through('weapons') }
+        this.muffled = 0
         const l = this.ctx.listener
         if (l.forwardX) { l.forwardX.value = 0; l.forwardY.value = 0; l.forwardZ.value = -1; l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0 }
       } catch {
@@ -243,8 +262,8 @@ export class Sfx {
    * when it is first heard and again after it has been silent for a while; a slot with levels has one take of
    * each running and is a crossfade between them. A handle that is silent costs nothing but itself.
    */
-  loop(slot: string, scopes: (SoundOverrides | null | undefined)[] = [], o: { ref?: number; linger?: number } = {}): LoopHandle {
-    const l = new Loop(this, slot, scopes, o.ref ?? T.SFX_REF_M, o.linger ?? 3)
+  loop(slot: string, scopes: (SoundOverrides | null | undefined)[] = [], o: LoopOpts = {}): LoopHandle {
+    const l = new Loop(this, slot, scopes, o)
     this.loops.add(l)
     return l
   }
@@ -253,7 +272,7 @@ export class Sfx {
     ready: () => (this.ctx && this.bank && !this.muted ? this.ctx : null),
     clips: (slot: string, scopes: (SoundOverrides | null | undefined)[]) => this.bank!.loopClips(slot, [...scopes, this.worldScope]),
     buffer: (c: ResolvedClip) => this.buffer(c),
-    out: (slot: string) => this.families![familyOf(slot)],
+    out: (slot: string, inside: boolean) => (inside ? this.families! : this.outside!)[familyOf(slot)],
     panner: (ref: number) => this.panner(this.ctx!, ref),
     use: (url: string, by: number) => { const b = this.buffers.get(url); if (b) { b.users += by; b.used = this.ctx?.currentTime ?? 0 } },
     gone: (l: Loop) => { this.loops.delete(l) },
@@ -294,6 +313,15 @@ export class Sfx {
     this.userMuted = muted
     this.applyMute()
     if (!this.muted && this.bus && this.ctx) this.bus.gain.setTargetAtTime(this.busGain(), this.ctx.currentTime, 0.03)
+  }
+
+  /** 0 in the open … 1 in a car with its windows up: what is outside loses its top and some of its level */
+  muffle(k: number): void {
+    if (!this.outside || !this.ctx || Math.abs(k - this.muffled) < 0.01) return
+    this.muffled = k
+    for (const f of SOUND_FAMILIES) {
+      this.outside[f].frequency.setTargetAtTime(OPEN_HZ * (MUFFLED_HZ / OPEN_HZ) ** k, this.ctx.currentTime, 0.12)
+    }
   }
 
   /** the player's slider of each family (Settings → Audio) */
@@ -406,7 +434,7 @@ export class Sfx {
     v.gain.gain.cancelScheduledValues(now)
     v.gain.gain.setValueAtTime(Math.min(2, Math.max(0, o.gain ?? 1)), now)
     src.connect(v.gain)
-    const out = this.families![family]
+    const out = o.at ? this.outside![family] : this.families![family]
     if (o.at) {
       const p = v.panner
       p.refDistance = Math.max(0.5, o.ref ?? T.SFX_REF_M)
@@ -441,6 +469,8 @@ class Loop implements LoopHandle {
   private readonly slot: string
   private readonly scopes: (SoundOverrides | null | undefined)[]
   private readonly ref: number
+  private readonly ease: number
+  private readonly inside: boolean
   private voices: { src: AudioBufferSourceNode; gain: GainNode; url: string; was: number }[] | null = null
   private panner: PannerNode | null = null
   private building = false
@@ -448,8 +478,9 @@ class Loop implements LoopHandle {
   private rate = 1
   private readonly at = { x: NaN, y: NaN, z: NaN }
 
-  constructor(sfx: Sfx, slot: string, scopes: (SoundOverrides | null | undefined)[], ref: number, linger: number) {
-    this.sfx = sfx; this.slot = slot; this.scopes = scopes; this.ref = ref; this.linger = linger
+  constructor(sfx: Sfx, slot: string, scopes: (SoundOverrides | null | undefined)[], o: LoopOpts) {
+    this.sfx = sfx; this.slot = slot; this.scopes = scopes
+    this.ref = o.ref ?? T.SFX_REF_M; this.linger = o.linger ?? 3; this.ease = o.ease ?? 0.05; this.inside = !!o.inside
   }
   get playing(): boolean { return this.voices !== null }
   gate(open: boolean): void {
@@ -476,7 +507,7 @@ class Loop implements LoopHandle {
     for (let i = 0; i < n; i++) {
       const v = this.voices[i], g = on ? level * levelShare(i, n, where) : 0
       // the browser is only told of what can be heard to have changed
-      if (Math.abs(g - v.was) > 0.004 + v.was * 0.01 || (g === 0 && v.was !== 0)) { v.gain.gain.setTargetAtTime(g, t, 0.05); v.was = g }
+      if (Math.abs(g - v.was) > 0.004 + v.was * 0.01 || (g === 0 && v.was !== 0)) { v.gain.gain.setTargetAtTime(g, t, this.ease); v.was = g }
       if (Math.abs(rate - this.rate) > 0.004) v.src.playbackRate.setTargetAtTime(Math.max(0.05, rate), t, 0.08)
     }
     if (Math.abs(rate - this.rate) > 0.004) this.rate = rate
@@ -494,7 +525,7 @@ class Loop implements LoopHandle {
     void Promise.all(clips.map((c) => { const b = s.buffer(c); return b.wait ?? b.buf })).then((bufs) => {
       this.building = false
       if (this.stopped || this.voices) return
-      const out = s.out(this.slot)
+      const out = s.out(this.slot, this.inside)
       if (placed) { this.panner = s.panner(this.ref); this.panner.connect(out); this.at.x = NaN }
       this.voices = []
       this.rate = 1

@@ -63,3 +63,5 @@ Face page in `pipelines/sounds/.cache/clap/`; it runs on the processor.
 | `clap`, `clap_min`, `near` | the words it is scored against, the least score, and which wrong things it may be near |
 | `expect` | the least and most of any figure in `report.json`: `centroid`, `tone`, `pitch`, `line_db`… |
 | `jump`, `attack`, `gap`, `rise`, `per` | how much a loop may change within itself, dB; how slowly a shot may rise, ms; s between events; dB one stands over what was before it; candidates a take |
+| `once` | a shot that is one blow: how many dB another one in it must be under the first, and how many it must be down by its second half |
+| `spread` | how far under the best score a take may be and still be kept (0.16) |

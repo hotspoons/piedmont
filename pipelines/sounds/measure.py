@@ -150,6 +150,18 @@ def events(x: np.ndarray, sr: int, gap: float, rise_db: float = 9.0) -> list[tup
     return spans
 
 
+def second(e: np.ndarray, k: int) -> float:
+    """Is there another blow in it? The loudest moment 60 ms or more from the peak that has a dip of 6 dB between, in dB under the peak"""
+    best = -60.0
+    for way in (e[k:], e[k::-1]):
+        low = np.minimum.accumulate(way)
+        far = np.arange(len(way)) >= 12
+        hit = far & (way - low > 6)
+        if hit.any():
+            best = max(best, float(way[hit].max() - e[k]))
+    return round(best, 1)
+
+
 def shot(x: np.ndarray, sr: int) -> dict:
     hop = 0.005
     e = db(frames(x, sr, hop))
@@ -160,6 +172,7 @@ def shot(x: np.ndarray, sr: int) -> dict:
     return {**common(x, sr), 'seconds': round(len(x) / sr, 3), 'lufs': round(loudness(x, sr, False), 1),
             'onset_ms': round(start * hop * 1000), 'attack_ms': round((k - start + 1) * hop * 1000),
             'decay_ms': round((int(d20[0]) if len(d20) else len(after)) * hop * 1000),
+            'second_db': second(e, k), 'drop_db': round(float(e[k] - e[int(len(e) * 0.5):max(int(len(e) * 0.75), int(len(e) * 0.5) + 1)].mean()), 1),
             # how far the end has come down from the loudest moment: a tail cut off in the middle stays high
             'tail_db': round(float(e[k] - np.median(e[-6:])), 1)}
 

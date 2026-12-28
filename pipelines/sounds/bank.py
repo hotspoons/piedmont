@@ -13,6 +13,7 @@ the least bad.
 from __future__ import annotations
 
 import concurrent.futures as cf
+import io
 import json
 import os
 import sys
@@ -77,6 +78,11 @@ def faults(m: dict, s: dict) -> list[str]:
     else:
         if m['tail_db'] < 12:
             bad.append(f'the end is only {m["tail_db"]} dB down')
+        # one foot, one blow: not two of them, and not a rustle that goes on
+        if s.get('once') and m['second_db'] > -s['once'][0]:
+            bad.append(f'another blow {m["second_db"]} dB under the first')
+        if s.get('once') and m['drop_db'] < s['once'][1]:
+            bad.append(f'only {m["drop_db"]} dB down after half of it')
         if m['attack_ms'] > s.get('attack', 400):
             bad.append(f'rises over {m["attack_ms"]} ms')
     if m['clap'] < s.get('clap_min', 0.12):
@@ -126,7 +132,7 @@ def choose(got: list[dict], s: dict) -> list[dict]:
             ok = [o for o in ok if o is not c]
             seen[c['take']] = seen.get(c['take'], 0) + 1
             # far below the best is no variation, it is another sound
-            if picked and c['worth'] < picked[0]['worth'] - 0.16:
+            if picked and c['worth'] < picked[0]['worth'] - s.get('spread', 0.16):
                 continue
             # two loops out of one take are one sound
             if s['kind'] == 'loop' and seen[c['take']] > 1:
@@ -146,17 +152,25 @@ def folder(slot: str) -> Path:
     return OUT / slot.replace('.', '-')
 
 
+def put(path: Path, y: np.ndarray, sr: int, kind: dict, was: bytes | None) -> None:
+    """An encoder stamps every file it writes with a number of its own: what sounds the same stays the file it was"""
+    sf.write(str(path), y, sr, compression_level=0.6, **kind)
+    if was and len(was) == path.stat().st_size and np.array_equal(sf.read(io.BytesIO(was))[0], sf.read(str(path))[0]):
+        path.write_bytes(was)
+
+
 def write(slot: str, s: dict, keep: list[dict]) -> dict:
     d = folder(slot)
     d.mkdir(parents=True, exist_ok=True)
+    had = {f.name: f.read_bytes() for f in d.iterdir()}
     for old in d.iterdir():
         old.unlink()
     clips = []
     for c in keep:
         y = level(c['x'], c['sr'], s['lufs'], s['kind'] == 'loop')
         name = (f'l{c["level"]}-' if c['level'] is not None else '') + c['id']
-        sf.write(str(d / f'{name}.ogg'), y, c['sr'], format='OGG', subtype='VORBIS', compression_level=0.6)
-        sf.write(str(d / f'{name}.mp3'), y, c['sr'], format='MP3', subtype='MPEG_LAYER_III', compression_level=0.6)
+        for ext, kind in (('ogg', {'format': 'OGG', 'subtype': 'VORBIS'}), ('mp3', {'format': 'MP3', 'subtype': 'MPEG_LAYER_III'})):
+            put(d / f'{name}.{ext}', y, c['sr'], kind, had.get(f'{name}.{ext}'))
         clips.append({'file': f'{d.name}/{name}.ogg', 's': round(len(y) / c['sr'], 3), 'rms': round(float(np.sqrt((y ** 2).mean())), 4),
                       'peak': round(float(np.abs(y).max()), 3), 'lufs': round(M.loudness(y, c['sr'], s['kind'] == 'loop'), 1),
                       **({'level': c['level']} if c['level'] is not None else {})})

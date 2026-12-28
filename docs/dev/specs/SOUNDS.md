@@ -60,6 +60,41 @@ what the physics says, and `carsounds.ts` plays it:
 Kinds that come together share by equal power, so two are no louder than one. What is under the wheels is
 `audio/ground.ts`: road, paving, a country road's shoulder, grass.
 
+### The surroundings
+
+What a place sounds like comes out of what the map, the clock, the season and the weather already say, so every map has it
+and none has work done for it. `src/game/audio/surroundings.ts` decides and `worldsounds.ts` plays it, ten times a second.
+
+A *survey* looks about the ear, eight points at a time out to 170 m: how wooded, how built up and how tall, the nearest
+water of each kind, a roof near by. Water that runs is a brook, a river (deeper than 0.75 m) or, falling a metre in
+thirty, rapids; water that stands is a shore, or surf where its waves are as big as the open sea's.
+
+| what | when |
+| --- | --- |
+| `wind.trees.loop`, `wind.bare.loop`, `wind.open.loop` | by the wind: in leaves, in bare twigs as the leaves fall, over open ground and higher up |
+| `rain.ground.loop`, `rain.leaves.loop`, `rain.roof.loop` | by mm an hour: about you, under trees with leaves, and over your head in a car |
+| `thunder.near`, `thunder.far` | a bolt within 1400 m, or further, when its sound arrives. Without the bank the old made one plays |
+| `birds.day.loop`, `birds.dawn.loop` | by day, by the season, warmth and trees, less in rain and wind; the chorus at a sunrise in spring and summer |
+| `bird.call`, `bird.crow`, `bird.gull`, `bird.owl` | now and then: by day, the gull near the sea, the owl in a wood at night |
+| `day.cicadas.loop`, `night.crickets.loop`, `night.frogs.loop` | over 23 °C in trees; warm nights; within 220 m of still water in spring and summer |
+| `stream.loop`, `rapids.loop`, `river.loop`, `shore.loop`, `surf.loop` | from the nearest of each |
+| `city.hum.loop`, `highway.far.loop`, `people.murmur.loop` | by how built up it is and the hour; a motorway, trunk or primary road 50 m to 1500 m off; more than four people within 40 m |
+| `hvac.loop`, `flag.loop`, `signal.walk` | from the nearest roof over 5 m, flagpole, and signal post in a town |
+| `dog.far`, `construction`, `train.horn` | now and then: where there are houses; in tall towns in working hours; on a map with railways |
+| `plane.over.loop`, `prop.over.loop`, `heli.over.loop` | the nearest of the air traffic of each kind, its pitch by how fast it nears |
+
+In a car with its windows up, seen from inside, everything outside goes through a low-pass (`sfx.muffle`), and less so in a
+house. The rain on the roof does not. `rail.bell.loop` is for overrides and programs: no train comes to a crossing yet.
+
+### Feet
+
+`src/game/audio/feet.ts`. A foot is heard when the round of the legs says it comes down, on two legs or four, at a walk or
+a gallop. What it comes down on is the first of these that holds: boards (a house, a dock), snow, wet or dry pavement,
+sand by the sea, fallen leaves in autumn, gravel, bare earth under a wood, grass. An animal over 30 kg on four legs has
+hooves, a lighter one paws. `foot.land`, `step.wade`, `swim.stroke` and `splash` go by the speed of the fall and the
+depth of the water. The nearest four people within 16 m are heard too. `step.metal` and the animals' calls are for
+overrides and programs: the map does not say what is metal.
+
 ### What was there before
 
 | slot | when |

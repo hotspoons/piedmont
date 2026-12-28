@@ -194,6 +194,9 @@ import type { WeaponDoc } from './game/combat/weapons'
 import { crashSlot, type SoundOverrides } from './game/audio/soundbank'
 import { carFacts, CarSounds, lockOf } from './game/audio/carsounds'
 import { groundKind } from './game/audio/ground'
+import { Feet, feetFacts, footGround, gaitOf, legsOf, underfoot, type Underfoot } from './game/audio/feet'
+import { windAt } from './weather/state'
+import { clapOf, roadPoints, WorldSounds, type Flying, type Standing } from './game/audio/worldsounds'
 import { downloadJSON, readJSONFile } from './ui/files'
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
@@ -454,6 +457,62 @@ void sfx.loadBank('/sounds/bank.json', (id, file) => assetsvc.fileUrl(id, `sound
 /** the player's car against the road (game/audio/carsounds.ts), and what it is told each frame */
 const carSounds = new CarSounds(sfx)
 const heardCar = carFacts()
+/** the trees, the weather, the water, the town and the sky as they sound from where the camera is */
+const worldSounds = new WorldSounds(sfx)
+const feet = new Feet(sfx), heardFeet = feetFacts(), heardGround = footGround()
+/** the air traffic, as sound asks for it */
+const overhead = (): Iterable<Flying> => flights.system.shown.values()
+/** what lightning.ts plays its thunder through: a recorded clap, or its own */
+const thunderer = { sound: sfx.sound.bind(sfx), clap: clapOf(sfx) }
+/** the ground in three's frame, for feet: the map's answers, and the floor of a house */
+function footing(x: number, z: number, y: number): Underfoot {
+  const g = heardGround
+  if (!site) return 'concrete'
+  g.ground = groundKind(site, x, z)
+  g.wet = site.weather.wetness; g.snow = site.weather.settled
+  const w = site.waterAt(x, z)
+  g.boards = (!!w && !w.under && y > w.y + 0.25) || site.insideBuilding(x, z, 0.01)
+  g.trees = g.ground === 'grass' ? site.treesNear(x, z, 6).length : 0
+  g.autumn = season === 'autumn'
+  g.sea = worldSounds.survey.water[4].d
+  return underfoot(g)
+}
+/** once a frame, when the ears are placed */
+function tickWorldSounds(dt: number): void {
+  const s = site, quiet = paused || !s
+  const legs = me?.held && me.row?.motion ? legsOf(me.row.motion) : null
+  if (quiet || !legs) feet.tick(null, footing)
+  else {
+    const f = heardFeet, st = me!.state, w = s.waterAt(st.at.x, st.at.z)
+    f.phase = st.phase; f.speed = st.speed; f.up = st.vel.y; f.effort = st.effort; f.grounded = st.grounded; f.swims = st.wet
+    f.depth = w && !w.under ? Math.max(0, w.y - st.at.y) : 0
+    f.gait = gaitOf(legs, me!.row!.mass)
+    f.at.x = st.at.x; f.at.y = st.at.y; f.at.z = st.at.z
+    f.sounds = me!.row!.sounds
+    feet.tick(f, footing)
+  }
+  const crowd = people.crowd
+  if (!quiet && crowd?.list.length) feet.passing(crowd.list, camera.position, footing)
+  if (!worldSounds.isDue(dt)) return
+  const eye = camera.position, inside = drive.on && drive.car && drive.cockpit ? 1 : 0
+  // walls and shut windows, when it is in a house
+  const housed = !inside && s?.insideBuilding(eye.x, eye.z, 0.01) && eye.y < (s.groundAt(eye.x, eye.z) ?? eye.y) + s.buildingTall(eye.x, eye.z)
+  sfx.muffle(inside || (housed ? 0.75 : 0))
+  if (!quiet) {
+    const f = worldSounds.facts, air = weather.air, [wx, wz] = windAt(air, 10), p = camera.position
+    if (performance.now() > outHour.until) { outHour.h = worldClock.parts(siteZone()).hours; outHour.until = performance.now() + 3000 }
+    f.hour = outHour.h; f.sun = sunNow().el; f.season = season
+    f.temperature = air.temperature; f.wind = Math.hypot(wx, wz)
+    f.rain = air.rainKind === 'snow' ? 0 : air.rain * fallingAt(air, weather.cells, p.x, p.z, Math.max(0, p.y - clouds.ground))
+    f.leaf = s.foliage()
+    f.up = Math.max(0, p.y - (s.groundAt(p.x, p.z) ?? p.y))
+    f.inside = inside
+    f.people = 0
+    if (crowd) for (const n of crowd.list) if (Math.abs(n.x - p.x) < 40 && Math.abs(n.y + p.z) < 40) f.people++
+    f.rails = !!s.manifest.rail?.length
+  }
+  worldSounds.tick(quiet ? null : s, camera.position, overhead())
+}
 /**
  * The mounted weapons' own voices: a weapon build's `audio.fire` (the Weapons tab's Fire sound)
  * laid AHEAD of the vehicle's `sounds` for `gun.fire`, so a car that mounts a shotgun sounds like
@@ -1770,6 +1829,13 @@ async function loadSite(slug: string) {
   // `?knobs=FAR_WORLD:0,TREE_FINE_M:400`: tuning knobs for this page only, set before the world is built, for those that are read once
   for (const kv of url.param('knobs')?.split(',') ?? []) { const [name, v] = kv.split(':'); if (!tuneUI.access.forPage(name, Number(v))) console.warn(`no such knob: ${kv}`) }
   site = await buildSite(manifest, status, LITE, renderer, scene.fog as THREE.FogExp2, season, style, focus ? { focus } : {})
+  {
+    // the flags, the crossings' posts, and the big roads that are heard from afar
+    const built = site, over = (q: { x: number; y: number; z: number }, h: number) => ({ x: q.x, y: (built.groundAt(q.x, -q.y) ?? q.z) + h, z: -q.y })
+    const flags = (built.manifest.street ?? []).filter((q) => q.kind === 'flagpole').map((q): Standing => ({ slot: 'flag.loop', ...over(q, (q.h_m ?? 9) - 1) }))
+    const posts = (built.manifest.signals?.masts ?? []).map((q): Standing => ({ slot: 'signal.walk', ...over(q, 1.2) }))
+    worldSounds.setMap([...flags, ...posts], roadPoints(built.chains()))
+  }
   // Built AFTER the site and awaited, because it is bound to `site.groundAt` and because the first
   // thing it does is a 4.3 MB dynamic import. A failure here must not take the world with it: a
   // viewer with no physics is the viewer as it has always been, and a viewer that failed to load
@@ -6455,7 +6521,7 @@ function frame() {
   site?.setFalling(fallingAt(weather.air, weather.cells, camera.position.x, camera.position.z, Math.max(0, camera.position.y - clouds.ground)))
   if (!paused) {
     tickBreeze(weather.air, real)
-    lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx, much: T.LIGHTNING, soft: calm.matches })
+    lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx: thunderer, much: T.LIGHTNING, soft: calm.matches })
   }
   const weatherMoved = Math.abs(weather.grey - weatherShown.grey) > 0.012 || Math.abs(Math.log(weather.air.visibility / weatherShown.visibility)) > 0.04
   if (site?.weatherBlending() || weatherMoved || Math.abs(openAbove() - skyOpen) > 0.03 || skyMoved(skyKm, eyeKm()) || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
@@ -6754,6 +6820,7 @@ function frame() {
   earUp.copy(UP_LOCAL).applyQuaternion(camera.quaternion)
   // the effects hear from the camera too, in three's frame — no conversion, the impacts are in it
   sfx.setListener(camera.position, earDir, earUp)
+  tickWorldSounds(dt)
   if (!(drive.on && drive.car)) carSounds.tick(dt, null)
   if (playerEngine) {
     // Nobody has their foot on it while you are off flying, so let it settle to idle where it
