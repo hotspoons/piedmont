@@ -6,8 +6,10 @@
 
 It needs Rust with the target aarch64-apple-darwin, zig ($ZIG), node (the TypeScript games' modules), rcodesign ($CODESIGN) and, for the disk image, mkfs.hfsplus and the two tools of `tools.sh` ($DMG_TOOLS, or the PATH).
 
-The build takes $PIEDMONT_DATA_URL, where maps are asked for when nobody says otherwise; without it the app asks for `--data` or
-its settings file. $VERSION is the version (0.1.0), $APP_ID the name a Mac knows it by.
+One map goes into the app, trimmed to what the engine reads (`tools/pack-map.py`): --map <a baked map's directory>, or none with --map "".
+
+The build takes $PIEDMONT_DATA_URL, where maps are asked for when nobody says otherwise; without it there is the map in the
+app, and what `--data` or its settings file name. $VERSION is the version (0.1.0), $APP_ID the name a Mac knows it by.
 
 --sign reads what CI has set, each as the path of a file or as the contents:
     APPLE_DEVELOPER_ID_P12        the Developer ID certificate and its key, a .p12 in base64
@@ -25,6 +27,7 @@ import hashlib
 import math
 import os
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -38,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import link  # noqa: E402
 
 RUST = Path(__file__).resolve().parents[2]
+README = Path(__file__).resolve().parent / "README.txt"
 # (a Mac knows an app by this, its settings and its permissions with it: choose it before the first release and keep it)
 ID = os.environ.get("APP_ID", "game.piedmont.engine")
 TARGET = "aarch64-apple-darwin"
@@ -98,7 +102,18 @@ def icns() -> bytes:
 # ---- the bundle
 
 
-def bundle(exe: Path, app: Path, version: str) -> None:
+CREDITS = """The map in this folder is made from public data.
+
+Roads, buildings, water, names   (c) OpenStreetMap contributors, under the Open Database License 1.0:
+                                 https://www.openstreetmap.org/copyright
+                                 The map's data (manifest.json) is available under the same licence.
+Ground, tree heights             U.S. Geological Survey, 3D Elevation Program
+Tree heights without lidar       Meta and World Resources Institute, global canopy height, CC BY 4.0
+Aerial photographs               U.S. Department of Agriculture, National Agriculture Imagery Program
+"""
+
+
+def bundle(exe: Path, app: Path, version: str, site: Path | None) -> None:
     shutil.rmtree(app, ignore_errors=True)
     inside = app / "Contents"
     (inside / "MacOS").mkdir(parents=True)
@@ -109,6 +124,9 @@ def bundle(exe: Path, app: Path, version: str) -> None:
     # the TypeScript games and what they import (crates/app/src/options.rs looks for them here)
     for d in ("lib", "games"):
         shutil.copytree(RUST / "dist" / d, inside / "Resources" / "dist" / d)
+    if site:
+        run(sys.executable, "-I", RUST / "tools" / "pack-map.py", site, inside / "Resources")
+        (inside / "Resources" / "sites" / "CREDITS.txt").write_text(CREDITS)
     for f in ("LICENSE", "NOTICE"):
         shutil.copy(RUST.parent / f, inside / "Resources" / f)
     plist = {
@@ -122,9 +140,10 @@ def bundle(exe: Path, app: Path, version: str) -> None:
 
 
 def zipped(app: Path, to: Path) -> None:
-    """with each file's mode: a Mac starts only what may be started"""
+    """the app and how to open it, with each file's mode: a Mac starts only what may be started"""
     to.unlink(missing_ok=True)
     with zipfile.ZipFile(to, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        z.write(README, README.name)
         for p in sorted(app.rglob("*")):
             if p.is_file():
                 i = zipfile.ZipInfo(str(p.relative_to(app.parent)), (2026, 1, 1, 0, 0, 0))
@@ -141,11 +160,13 @@ def examine(exe: Path) -> None:
     magic, cpu, _, kind, count, _, flags, _ = struct.unpack_from("<8I", b)
     if (magic, cpu, kind) != (0xFEEDFACF, 0x0100000C, 2) or not flags & 0x200000:
         raise SystemExit("this is not a program for arm64 that can be put anywhere in memory")
-    at, libs, oldest = 32, [], None
+    at, libs, oldest, names = 32, [], None, (0, 0, 0)
     for _ in range(count):
         cmd, size = struct.unpack_from("<2I", b, at)
         if cmd in (0xC, 0x80000018, 0x8000001F):  # a library: wanted, wanted if there, passed on
             libs.append(b[at + struct.unpack_from("<I", b, at + 8)[0] : at + size].split(b"\0")[0].decode())
+        elif cmd == 2:
+            names = struct.unpack_from("<3I", b, at + 8)
         elif cmd == 0x32:
             v = struct.unpack_from("<I", b, at + 12)[0]
             oldest = f"{v >> 16}.{v >> 8 & 255}"
@@ -154,9 +175,22 @@ def examine(exe: Path) -> None:
         raise SystemExit(f"it is for macOS {oldest} and not {link.OLDEST}")
     if strange := [p for p in libs if not p.startswith(("/usr/lib/", "/System/Library/Frameworks/"))]:
         raise SystemExit(f"it wants {', '.join(strange)}, which no Mac has")
+    # Each function that is wanted says from which library. One that is only looked for by its name could be missing on a Mac,
+    # and one that is not in `stubs.txt` or in zig's list would not have been linked.
+    wanted, (table, many, text) = {}, names
+    for i in range(many):
+        name, kind, _, desc, _ = struct.unpack_from("<IBBHQ", b, table + 16 * i)
+        if kind & 0x0E == 0 and kind & 1:
+            wanted.setdefault(desc >> 8, []).append(b[text + name : b.index(b"\0", text + name)].decode())
+    if loose := [n for o, l in wanted.items() if not 1 <= o <= len(libs) for n in l]:
+        raise SystemExit(f"nothing says where these are: {', '.join(loose)}")
+    if hidden := sorted({n for l in wanted.values() for n in l if re.match("_CGS[A-Z]|_LM[A-Z]", n)}):
+        raise SystemExit(f"Apple does not document {', '.join(hidden)}")
     if named := [w for w in {str(RUST.parent), str(Path.home())} if len(w) > 5 and w.encode() in b]:
         raise SystemExit(f"it names {', '.join(named)}")
-    print(f"arm64, macOS {oldest} or later, {len(libs)} libraries, all of them macOS's own")
+    if os.environ.get("SHOW"):
+        print(*(f"{libs[o - 1]}: {' '.join(l)}" for o, l in sorted(wanted.items())), sep="\n")
+    print(f"arm64, macOS {oldest} or later, {len(libs)} libraries, all of them macOS's own, and {sum(map(len, wanted.values()))} functions, each from the library that has it")
 
 
 # ---- the disk image
@@ -179,6 +213,7 @@ def image(app: Path, to: Path) -> bool:
         t = Path(tmp)
         (t / "stage").mkdir()
         shutil.copytree(app, t / "stage" / app.name)
+        shutil.copy(README, t / "stage" / README.name)
         os.symlink("/Applications", t / "stage" / "Applications")
         size = sum(p.stat().st_size for p in app.rglob("*") if p.is_file())
         with open(t / "volume", "wb") as f:
@@ -253,6 +288,7 @@ def main() -> None:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--sign", action="store_true", help="with the certificate in the environment")
     a.add_argument("--bundle", action="store_true", help="do not build")
+    a.add_argument("--map", default=str(RUST.parent / "data" / "sites" / "crofton-md"), help="the map that goes into the app")
     a.add_argument("--profile", default="release")
     a.add_argument("--jobs", default="16")
     a.add_argument("--work", type=Path, default=RUST / "target" / "macos")
@@ -266,12 +302,13 @@ def main() -> None:
         rustup = subprocess.run(["rustc", "--print", "sysroot"], capture_output=True, text=True, check=True, cwd=RUST).stdout.strip()
         env["RUSTFLAGS"] = f"-C strip=symbols --remap-path-prefix={RUST}=piedmont --remap-path-prefix={home}=cargo --remap-path-prefix={rustup}=rust"
         env["PIEDMONT_PACKED"] = "1"
+        env["PIEDMONT_VERSION"] = os.environ.get("VERSION", "0.1.0")
         run("cargo", "build", "--profile", o.profile, "-p", "piedmont", "--target", TARGET, "-j", o.jobs, cwd=RUST, env=env)
     target = Path(os.environ.get("CARGO_TARGET_DIR") or RUST / "target")
     o.out.mkdir(parents=True, exist_ok=True)
     app, name = o.out / "Piedmont.app", "Piedmont-macos-arm64"
     examine(target / TARGET / o.profile / "piedmont")
-    bundle(target / TARGET / o.profile / "piedmont", app, os.environ.get("VERSION", "0.1.0"))
+    bundle(target / TARGET / o.profile / "piedmont", app, os.environ.get("VERSION", "0.1.0"), Path(o.map) if o.map else None)
     with tempfile.TemporaryDirectory() as tmp:
         s = Signer(Path(tmp), o.sign)
         s.app(app)

@@ -18,15 +18,18 @@ use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shot};
 use std::collections::VecDeque;
 
 pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov } }
-/// One picture of the world, with `news` written on it; none: nothing is. `dt`: seconds since the last; none: this one stands alone.
+/// what is written on a picture besides what the world itself says: what somebody was told, oldest first, and a box of lines on the right
+#[derive(Clone, Copy, Default)]
+pub struct Words<'a> { pub news: &'a [String], pub panel: &'a [String] }
+/// One picture of the world, with words on it; none: nothing at all is written. `dt`: seconds since the last; none: this one stands alone.
 #[allow(clippy::too_many_arguments)]
-pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, news: Option<&[String]>, dt: Option<f64>, to: &TextureView, size: [u32; 2]) {
+pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Words>, dt: Option<f64>, to: &TextureView, size: [u32; 2]) {
     let c = eye(&w.camera);
     let d = [0, 1, 2].map(|i| c.at[i] - c.eye[i]);
     let l = d.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
     // (a world with no map is in Maryland)
     let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), w.ground(c.eye[0], c.eye[2]).unwrap_or(0.0), dt);
-    s.draw(g, &Shot { eye: c, sky: &sky, blocks: &blocks(w), rects: &news.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time }, to, size)
+    s.draw(g, &Shot { eye: c, sky: &sky, blocks: &blocks(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time }, to, size)
 }
 
 /// the last things somebody was told, each for a few seconds

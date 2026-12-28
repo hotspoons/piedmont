@@ -1,0 +1,44 @@
+PIEDMONT
+
+1. Drag Piedmont.app into Applications and open it there.
+
+2. macOS will say that it could not check the app, because it is not signed
+   by a developer Apple knows. Press Done (not "Move to Trash"). Then:
+
+     System Settings > Privacy & Security, scroll down to Security,
+     "Piedmont was blocked ...": press Open Anyway, and confirm it.
+
+   This is needed once. The same from Terminal:
+
+     xattr -dr com.apple.quarantine /Applications/Piedmont.app
+
+It needs a Mac with Apple silicon and macOS 11 or later. A map is inside
+(Crofton, Maryland); it plays without a network.
+
+KEYS
+  W A S D or arrows  drive, walk        G    get in, get out
+  left shift         handbrake, run     Tab  the next vehicle
+  space              jump               B    on foot      C  camera
+  Escape             pause; a number then opens another map
+  M                  memory and times
+
+IF IT DOES NOT START, or stops, please send back:
+
+  - its log:    ~/Library/Logs/Piedmont/piedmont.log
+    (in Finder: Go > Go to Folder, and paste that line. The one of the
+    time before is piedmont.old.log beside it.)
+  - what Terminal says after this line:
+
+     /Applications/Piedmont.app/Contents/MacOS/piedmont
+
+  - if there is one, the newest file whose name begins with "piedmont" in
+     ~/Library/Logs/DiagnosticReports
+
+  The log has the kind of Mac, the version of macOS and the graphics card
+  in it, and the folder of the map. It is sent nowhere by itself.
+
+OTHER MAPS
+  Put them in  ~/Library/Application Support/Piedmont/sites/<name>
+  and choose one while the game is paused. Or say where they are:
+
+     open /Applications/Piedmont.app --args --data <folder or address>

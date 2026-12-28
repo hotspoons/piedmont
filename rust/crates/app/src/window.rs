@@ -1,18 +1,53 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{dress, gpu::{backends, open}, hear, options::{press, Options}, pad::Pads, table};
-use piedmont_engine::{clock::Times, Game};
+use crate::{dress, gpu::{backends, open}, hear, options::{packed, press, Options}, pad::Pads, table};
+use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
+use piedmont_os::place;
 use piedmont_render::{Gpu, Scene};
-use piedmont_view::{light::Sun, Dress, News};
-use std::{sync::Arc, time::Instant};
+use piedmont_view::{light::Sun, Dress, News, Words};
+use std::{collections::VecDeque, sync::{mpsc, Arc}, time::Instant};
 use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Window, WindowId}};
 
 struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, card: Times, sun: Sun }
-struct Play { game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
+/// makes a game on the map the options name
+type Again<'a> = &'a dyn Fn(&mut Options) -> Result<Game, String>;
+/// a map one can open: its name, and the folder or address that has it
+type Map = (String, Option<String>);
+/// the last two seconds, and what is known of the rest, for the box on the right
+#[derive(Default)]
+struct Meter { on: bool, every: VecDeque<[f64; 2]>, card: VecDeque<f64> }
+impl Meter {
+    /// seconds from one picture to the next, and what this program did of them
+    fn add(&mut self, dt: f64, work: f64) { self.every.push_back([dt * 1000.0, work * 1000.0]); if self.every.len() > 120 { self.every.pop_front(); } }
+    fn lines(&self, w: &Site, s: &Screen) -> Vec<String> {
+        let mid = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); [v.get(v.len() / 2), v.last()].map(|v| v.copied().unwrap_or(0.0)) };
+        let [every, work] = [0, 1].map(|i| mid(&mut self.every.iter().map(|e| e[i]).collect()));
+        let ([map, rest], card) = (s.scene.weights(), mid(&mut self.card.iter().copied().collect()));
+        let took = if self.card.is_empty() { "the card does not tell".into() } else { format!("card {:.1} ms, most {:.1}", card[0], card[1]) };
+        vec![
+            format!("{:.0} pictures a second, most {:.1} ms", 1000.0 / every[0].max(0.1), every[1]), format!("game {:.1} ms, most {:.1}", work[0], work[1]), took,
+            format!("memory {} MB, of it ground {}", held() / MB, w.held() / MB), format!("on the card {} MB, of it map {}", (map + rest) / MB, map / MB),
+            format!("{} of {} pieces, {} coming", w.tiles.len(), w.count(), w.waiting() + s.dress.waiting()), format!("{:.1} M triangles, {} draws", s.scene.triangles as f64 / 1e6, s.scene.draws),
+        ]
+    }
+}
+struct Play<'a> { again: Again<'a>, maps: Vec<Map>, find: mpsc::Receiver<Vec<Map>>, /** the first of the nine that are shown */ first: usize, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
 
-pub fn run(game: Game, o: Options) -> Result<(), String> {
+/// every map there is: those where the player says maps are, and those that came with the program
+fn maps(data: Option<String>) -> mpsc::Receiver<Vec<Map>> {
+    let (tell, hear) = mpsc::channel();
+    // (an address may take its time)
+    std::thread::spawn(move || {
+        let mut v: Vec<Map> = vec![];
+        for d in [data, packed()].into_iter().flatten() { for n in place::maps(&d) { if v.iter().all(|m| m.0 != n) { v.push((n, Some(d.clone()))) } } }
+        let _ = tell.send(v);
+    });
+    hear
+}
+pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
+    game.world.said.push("Escape: pause, and other maps   M: memory and times".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, failed: None };
+    let mut p = Play { again, maps: vec![], find: maps(o.data.clone()), first: 0, next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, failed: None };
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     if let Some(e) = p.failed { return Err(e) }
     let [mid, slow, slower, most] = p.times.say();
@@ -38,25 +73,57 @@ impl Screen {
         let (scene, dress) = (Scene::new(&gpu, view, &piedmont_view::stuff()), dress(&p.o));
         Ok(Screen { window, surface, config, view, gpu, scene, dress, card: Times::default(), sun: p.o.sun() })
     }
-    fn draw(&mut self, g: &mut Game, news: &[String], dt: f64) -> Result<(), String> {
+    /// how long it worked, without the wait for the screen
+    fn draw(&mut self, g: &mut Game, words: &Words, dt: f64, card: &mut VecDeque<f64>) -> Result<f64, String> {
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
             C::Success(t) => t,
             // the window has another size, or was elsewhere: this picture is let go and the next one is right
-            C::Suboptimal(_) | C::Outdated | C::Lost => { self.surface.configure(&self.gpu.device, &self.config); return Ok(()) }
-            C::Timeout | C::Occluded => return Ok(()),
+            C::Suboptimal(_) | C::Outdated | C::Lost => { self.surface.configure(&self.gpu.device, &self.config); return Ok(0.0) }
+            C::Timeout | C::Occluded => return Ok(0.0),
             C::Validation => return Err("the graphics driver refused a picture".into()),
         };
-        let size = [self.config.width, self.config.height];
+        let (size, from) = ([self.config.width, self.config.height], Instant::now());
         self.dress.sync(&self.gpu, &mut self.scene, g.world.site.as_mut(), false);
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
-        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, Some(news), Some(dt), &view, size);
-        for ms in self.scene.took().into_iter().flatten() { self.card.add(ms / 1000.0) }
+        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, Some(words), Some(dt), &view, size);
+        for ms in self.scene.took().into_iter().flatten() { self.card.add(ms / 1000.0); card.push_back(ms); if card.len() > 120 { card.pop_front(); } }
         self.gpu.queue.present(t);
-        Ok(())
+        Ok(from.elapsed().as_secs_f64())
     }
 }
-impl Play {
+impl Play<'_> {
+    /// the box on the right: what the game takes, and while it is paused the maps there are
+    fn panel(&self) -> Vec<String> {
+        let (w, mut v) = (&self.game.world, vec![]);
+        if !w.paused && !self.meter.on { return v }
+        if let (Some(s), Some(m)) = (&self.screen, &w.site) { v = self.meter.lines(m, s) }
+        if !w.paused { return v }
+        v.extend(["", "Escape: go on   M: this box"].map(String::from));
+        if !self.maps.is_empty() { v.extend(["", "another map:"].map(String::from)) }
+        for (i, m) in self.maps.iter().skip(self.first).take(9).enumerate() { v.push(format!("{} {}{}", i + 1, m.0, if self.o.map.as_ref() == Some(&m.0) { " (here)" } else { "" })) }
+        if self.maps.len() > 9 { v.push("0 more".into()) }
+        if w.site.is_some() { v.extend(["", "map data: OpenStreetMap", "contributors, USGS, USDA,", "Meta and WRI"].map(String::from)) }
+        v
+    }
+    /// a digit while it is paused
+    fn choose(&mut self, n: usize) {
+        if n == 0 { self.first = if self.first + 9 < self.maps.len() { self.first + 9 } else { 0 } }
+        else if let Some(m) = self.maps.get(self.first + n - 1).cloned() { self.next = Some((m, false)) }
+    }
+    /// Another map in the place of this one; if it cannot be had, this one goes on and says why.
+    fn open(&mut self, m: Map) {
+        let old = (self.o.map.replace(m.0), std::mem::replace(&mut self.o.data, m.1), self.o.start.at.take(), self.o.files.clone());
+        match (self.again)(&mut self.o) {
+            Ok(g) => {
+                self.game = g;
+                self.news = News::default();
+                if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.dress = dress(&self.o); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
+            }
+            Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); (self.o.map, self.o.data, self.o.start.at, self.o.files) = old }
+        }
+        self.last = Instant::now();
+    }
     /// The mouse is the game's, unseen and without an edge to stop at, or it is the desktop's again.
     fn hold(&mut self, on: bool) {
         let Some(s) = &self.screen else { return };
@@ -68,6 +135,9 @@ impl Play {
         if !on { for b in ["Mouse0", "Mouse1", "Mouse2"] { self.game.world.input.release(b) } }
     }
     fn picture(&mut self, l: &ActiveEventLoop) {
+        if let Ok(v) = self.find.try_recv() { self.maps = v }
+        if self.next.as_ref().is_some_and(|n| n.1) { let m = self.next.take().unwrap().0; self.open(m) }
+        let panel = self.next.as_mut().map(|n| { n.1 = true; vec![format!("opening {} ...", n.0 .0)] }).unwrap_or_else(|| self.panel());
         let (now, w) = (Instant::now(), &mut self.game.world);
         let dt = (now - self.last).as_secs_f64();
         self.last = now;
@@ -82,11 +152,12 @@ impl Play {
         let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
-        if let Err(e) = s.draw(&mut self.game, &self.news.lines(), dt) { self.failed = Some(e); l.exit() }
+        let work = now.elapsed().as_secs_f64();
+        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), Err(e) => { self.failed = Some(e); l.exit() } }
         s.window.request_redraw();
     }
 }
-impl ApplicationHandler for Play {
+impl ApplicationHandler for Play<'_> {
     fn resumed(&mut self, l: &ActiveEventLoop) {
         if self.screen.is_some() { return }
         match Screen::open(l, self) {
@@ -103,7 +174,10 @@ impl ApplicationHandler for Play {
             // winit's names for the keys are the browser's
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {
                 let c = format!("{c:?}");
-                if event.state == ElementState::Released { w.input.release(&c) } else { if c == "Escape" && !event.repeat { w.paused = !w.paused } w.input.press(&c) }
+                if event.state == ElementState::Released { w.input.release(&c); return }
+                w.input.press(&c);
+                if event.repeat { return }
+                match (c.as_str(), c.strip_prefix("Digit").and_then(|n| n.parse().ok())) { ("Escape", _) => w.paused = !w.paused, ("KeyM", _) => self.meter.on = !self.meter.on, (_, Some(n)) if w.paused => self.choose(n), _ => {} }
             },
             // on foot the first click takes the mouse, and from then on it looks about and its buttons are blows; Escape
             // gives it back. In everything else it looks about while it is dragged.

@@ -18,10 +18,9 @@ impl Place {
     /// `map`: a baked map's directory (or the `web` one in it), its web address, or a map's name, which is looked for
     /// in `data`: a folder or an address with `sites/<name>` or `<name>` under it.
     pub fn find(map: &str, data: Option<&str>) -> Result<Place, String> {
-        let web = |s: &str| s.starts_with("https://") || s.starts_with("http://");
         if web(map) { return Ok(Place::Web(Arc::new(Web::new(&format!("{}/", map.trim_end_matches('/'))))) ) }
         if Path::new(map).is_dir() { return Ok(Place::Folder(inner(Path::new(map)))) }
-        let plain = !map.is_empty() && map.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        let plain = plain(map);
         let Some(data) = data.filter(|d| !d.is_empty() && plain) else { return Err(format!("no map at {map}{}", if plain { format!(".\nSay where maps are: --data <folder or address>, or {{\"data\": \"<folder or address>\"}} in {}, or put them in {}", settings().display(), settings().with_file_name("sites").display()) } else { String::new() })) };
         if web(data) { return Ok(Place::Web(Arc::new(Web::new(&format!("{}/sites/{map}/web/", data.trim_end_matches('/')))))) }
         [Path::new(data).join("sites").join(map), Path::new(data).join(map)].iter().find(|d| d.is_dir()).map(|d| Place::Folder(inner(d))).ok_or_else(|| format!("no map called {map} in {data}"))
@@ -57,6 +56,23 @@ impl Place {
     /// how many threads read here: a disk is quick, and an address is waited for
     pub fn hands(&self) -> usize { let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2); match self { Place::Folder(_) => n.clamp(1, 6), Place::Web(_) => n.clamp(6, 10) } }
 }
+/// The names of the maps a folder or an address has: those this engine can read, as far as that shows. An address says it in its `sites/index.json`.
+pub fn maps(data: &str) -> Vec<String> {
+    let mut v: Vec<String> = if web(data) {
+        let w = Web::new(&format!("{}/sites/", data.trim_end_matches('/')));
+        let list = w.get("index.json", None).ok().flatten().and_then(|(b, _)| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
+        list["sites"].as_array().into_iter().flatten().filter(|s| s["layers"].as_array().is_none_or(|l| l.iter().any(|l| l == "pyramid"))).filter_map(|s| Some(s["slug"].as_str()?.to_string())).collect()
+    } else {
+        let d = Path::new(data);
+        let d = if d.join("sites").is_dir() { d.join("sites") } else { d.to_path_buf() };
+        fs::read_dir(d).into_iter().flatten().flatten().filter(|e| { let at = inner(&e.path()); at.join("manifest.json").is_file() && at.join("pyr").is_dir() }).map(|e| e.file_name().to_string_lossy().into()).collect()
+    };
+    v.retain(|n| plain(n));
+    v.sort();
+    v
+}
+fn web(s: &str) -> bool { s.starts_with("https://") || s.starts_with("http://") }
+fn plain(name: &str) -> bool { !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') }
 impl std::fmt::Display for Place { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { match self { Place::Folder(d) => write!(f, "{}", d.display()), Place::Web(w) => write!(f, "{}", w.base) } } }
 
 impl Web {
@@ -124,6 +140,8 @@ fn home(windows: &str, mac: &str, xdg: &str, else_: &str) -> PathBuf {
 pub fn cache() -> PathBuf { std::env::var_os("PIEDMONT_CACHE").map_or_else(|| home("LOCALAPPDATA", "Library/Caches", "XDG_CACHE_HOME", ".cache"), PathBuf::from) }
 /// where a player's own settings are
 pub fn settings() -> PathBuf { home("APPDATA", "Library/Application Support", "XDG_CONFIG_HOME", ".config").join("settings.json") }
+/// where a program that was started without a terminal writes what it says
+pub fn log() -> PathBuf { if cfg!(target_vendor = "apple") { home("", "Library/Logs", "", "").join("piedmont.log") } else { cache().join("piedmont.log") } }
 /// Lets the oldest files go until no more than `most` bytes are kept, on a thread of its own.
 pub fn tidy(most: u64) { std::thread::spawn(move || trim(&cache().join("maps"), most)); }
 fn trim(dir: &Path, most: u64) {
@@ -182,6 +200,14 @@ mod tests {
         trim(&dir, 3);
         assert!(p.read("p/a.pack").is_err());
         let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn a_folder_says_which_maps_it_has() {
+        let d = std::env::temp_dir().join(format!("piedmont-maps-{}", std::process::id()));
+        for f in ["sites/town/web/pyr", "sites/city/web/pyr", "sites/old/web"] { fs::create_dir_all(d.join(f)).unwrap() }
+        for f in ["town", "city", "old"] { fs::write(d.join("sites").join(f).join("web/manifest.json"), "{}").unwrap() }
+        assert_eq!((maps(&d.to_string_lossy()), maps(&d.join("sites").to_string_lossy()), maps("/nowhere")), (vec!["city".to_string(), "town".into()], vec!["city".to_string(), "town".into()], vec![]));
+        let _ = fs::remove_dir_all(d);
     }
     #[test]
     fn a_map_that_is_nowhere_says_where_it_was_looked_for() {

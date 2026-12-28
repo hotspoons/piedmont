@@ -9,6 +9,10 @@
 /usr/lib/libiconv.2.dylib
 /usr/lib/libc++.1.dylib
 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
+/System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync
+    _CGDisplayCreateUUIDFromDisplayID _CGDisplayGetDisplayIDFromUUID
+/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+    _UCKeyTranslate
 /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
     _NSAppKitVersionNumber _NSAppearanceNameAqua _NSFilenamesPboardType _NSViewFrameDidChangeNotification
 /System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
@@ -39,8 +43,4 @@
 /System/Library/Frameworks/Metal.framework/Versions/A/Metal
     _MTLCopyAllDevices
 /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
-# Parts of larger frameworks, and which part has them is not known here. They are looked for in all that is loaded when the game
-# starts, and AppKit loads them all.
-*
-    _CGDisplayCreateUUIDFromDisplayID _CGDisplayGetDisplayIDFromUUID _CGSMainConnectionID _CGSSetWindowBackgroundBlurRadius _LMGetKbdType
-    _UCKeyTranslate
+# A function that Apple's documentation does not name is not taken from a Mac at all: crates/app/src/mac.rs has the three of them.

@@ -4,7 +4,7 @@ use crate::{dress, gpu::{backends, finish, instance, open, shot}, hear, options:
 use piedmont_engine::{clock::Times, Game};
 use piedmont_host::live::Program;
 use piedmont_render::{Scene, COLOR};
-use piedmont_view::News;
+use piedmont_view::{News, Words};
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 const DT: f64 = 1.0 / 60.0;
@@ -47,7 +47,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let (mut card, mut sun) = (Times::default(), o.sun());
     for i in 0..11 {
         let t = Instant::now();
-        piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none()).then_some(&news.lines()[..]), None, &view, size);
+        piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none()).then_some(&Words { news: &news.lines(), panel: &[] }), None, &view, size);
         finish(&gpu)?;
         for ms in s.took().into_iter().flatten() { card.add(ms / 1000.0) }
         // (the first one makes things)

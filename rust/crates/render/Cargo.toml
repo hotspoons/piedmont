@@ -11,4 +11,4 @@ description = "The renderer: a device, something to draw on and plain scene data
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
 
 [dev-dependencies]
-naga = { version = "31.0.1", features = ["wgsl-in"] }
+naga = { version = "31.0.1", features = ["wgsl-in", "msl-out"] }

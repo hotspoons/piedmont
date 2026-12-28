@@ -2777,6 +2777,7 @@ version = "0.0.0"
 dependencies = [
  "evdev",
  "gilrs",
+ "libc",
  "piedmont-engine",
  "piedmont-host",
  "piedmont-os",
@@ -2861,6 +2862,7 @@ version = "0.0.0"
 dependencies = [
  "piedmont-engine",
  "rustls",
+ "serde_json",
  "ureq",
 ]
 

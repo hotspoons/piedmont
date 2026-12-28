@@ -133,10 +133,16 @@ python3 tools/macos/app.py --sign    # with one, and notarized: APPLE_DEVELOPER_
 ```
 
 No Mac and nothing of Apple's SDK is needed. zig compiles what is C, Rust's own linker links, and `tools/macos/stubs.txt` names the functions taken from each framework. The script checks what can be checked here: processor, macOS version, that every library wanted is macOS's own,
-that no directory of the builder's is named in the program, the signature's flags, and that each file comes out of the disk image as it went in.
+that each function wanted is said to be in a library that has it, that no directory of the builder's is named in the program, the signature's flags, and that each file comes out of the disk image as it went in.
 
-**The app holds no maps.** It looks for them, in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else crofton-md.
-From a terminal: `open Piedmont.app --args --data <folder or address>`. What it fetches is kept in `~/Library/Caches/Piedmont`. If it cannot start, a box says why.
+**One map is in the app**: crofton-md, trimmed by `tools/pack-map.py` to what the engine reads (40 MB of 200). `--map <directory>` takes another, `--map ""` none. The data is read from `data/sites`, or from wherever `--map` says.
+
+Other maps are looked for in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else crofton-md. If that map cannot be had there and the app has it, the app's is used.
+From a terminal: `open Piedmont.app --args --data <folder or address>`. What it fetches is kept in `~/Library/Caches/Piedmont`.
+
+Escape pauses, and lists the maps there are: a number opens one. M shows memory and times.
+
+Opened by a double click, it writes what it says to `~/Library/Logs/Piedmont/piedmont.log`, and keeps the log of the time before as `piedmont.old.log`. If it cannot go on, a box says why. `tools/macos/README.txt` goes with the app and says how to open it and what to send back.
 
 Signed without a certificate, a downloaded app is refused at first: `xattr -dr com.apple.quarantine Piedmont.app` lets it through. The two exceptions it asks of the hardened runtime are for V8 and wasmtime, which write machine code as they run.
 

@@ -1,6 +1,7 @@
 //! What is written over the picture, in the 8 by 8 letters of the old PCs. The web game's interface is a page and is not
 //! here (PLAN-RUST-ENGINE.md, "Not solved: the HUD").
 use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
+use crate::Words;
 use piedmont_engine::World;
 use piedmont_render::Rect;
 
@@ -35,8 +36,7 @@ fn wrap(s: &str, most: usize) -> Vec<String> {
     }
     out
 }
-/// `news` are the lines somebody was told of late, oldest first
-pub fn page(w: &World, news: &[String], size: [u32; 2]) -> Vec<Rect> {
+pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
     let dot = (size[1] as f32 / 360.0).floor().max(1.0);
     let mut p = Page { out: vec![], size: size.map(|v| v as f32), dot };
     let (white, sand, dim) = ([0.95, 0.95, 0.92], [0.95, 0.72, 0.3], [0.55, 0.6, 0.62]);
@@ -62,6 +62,10 @@ pub fn page(w: &World, news: &[String], size: [u32; 2]) -> Vec<Rect> {
         foot -= step * 1.3;
     }
     if let Some(t) = &b.prompt { let t = format!("G  {t}"); let x = (p.size[0] - p.wide(&t)) / 2.0; p.line(x, p.size[1] * 0.7, &t, sand) }
-    for l in news.iter().rev().take(4).flat_map(|n| { let mut v = wrap(n, most); v.reverse(); v }) { p.line(left, foot, &l, white); foot -= step }
+    for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = wrap(n, most); v.reverse(); v }) { p.line(left, foot, &l, white); foot -= step }
+    // all lines of the box are as wide as the widest, so that it is one box
+    let wide = words.panel.iter().map(|l| l.chars().count()).max().unwrap_or(0).min(most);
+    let mut y = left;
+    for l in words.panel { let l: String = l.chars().take(wide).collect(); p.line(p.size[0] - left - wide as f32 * 8.0 * dot, y, &format!("{l:<wide$}"), white); y += 12.0 * dot }
     p.out
 }

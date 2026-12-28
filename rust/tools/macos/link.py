@@ -78,8 +78,6 @@ def sdk(to: Path, zig_lib: Path) -> None:
         (lib / f"{name}.tbd").write_text(system)
     (to / "SDKSettings.json").write_text('{"Version":"14.0","MaximumDeploymentTarget":"14.99","CanonicalName":"macosx14.0","DefaultProperties":{}}')
     for where, symbols in stubs().items():
-        if where == "*":
-            continue
         name = Path(where).name
         if ".framework/" in where:
             d = to / where.split(".framework/")[0].lstrip("/")
@@ -108,9 +106,10 @@ def environment(work: Path) -> dict[str, str]:
     cc = script(work / "cc", f'skip=\n{keep}exec "{z}" cc -target aarch64-macos.{OLDEST} "$@"\n')
     cxx = script(work / "c++", f'skip=\n{keep}exec "{z}" c++ -target aarch64-macos.{OLDEST} "$@"\n')
     ar = script(work / "ar", f'exec "{z}" ar "$@"\n')
-    anywhere = " ".join(f"-U {s}" for s in stubs().get("*", []))
+    # (nobody asks for these two by name: winit takes what is in them for a part of ApplicationServices and of Carbon)
+    more = "-framework ColorSync -framework CoreServices"
     # (rustc sees by its name that this is the linker itself and not a compiler that calls one)
-    ld = script(work / "ld", f'exec "{lld()}" --error-limit=0 {anywhere} "$@"\n')
+    ld = script(work / "ld", f'exec "{lld()}" --error-limit=0 "$@" {more}\n')
     return {
         **os.environ,
         "SDKROOT": str(root),

@@ -6,11 +6,11 @@ mod fetched;
 mod played;
 use fetched::{Fetched, Post};
 use js_sys::{Float64Array, Function, Promise, Uint8Array};
-use piedmont_engine::{site::{Budget, Site, MB}, Game, Start};
+use piedmont_engine::{held::{held, Counted}, site::{Budget, Site, MB}, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
-use piedmont_view::{light::{Sun, SEASONS}, Dress, News};
-use std::{alloc::{GlobalAlloc, Layout, System}, cell::RefCell, rc::Rc, sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Arc, Mutex}};
+use piedmont_view::{light::{Sun, SEASONS}, Dress, News, Words};
+use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -20,16 +20,6 @@ extern "C" {
 }
 fn now() -> f64 { page_now() / 1000.0 }
 
-/// The usual allocator, with a count of what is held: a page's memory grows and is never given back, so its size does
-/// not say how much of it is in use.
-struct Counted;
-static HELD: AtomicUsize = AtomicUsize::new(0);
-unsafe impl GlobalAlloc for Counted {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { HELD.fetch_add(l.size(), Relaxed); unsafe { System.alloc(l) } }
-    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 { HELD.fetch_add(l.size(), Relaxed); unsafe { System.alloc_zeroed(l) } }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { HELD.fetch_sub(l.size(), Relaxed); unsafe { System.dealloc(p, l) } }
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 { HELD.fetch_add(n, Relaxed); HELD.fetch_sub(l.size(), Relaxed); unsafe { System.realloc(p, l, n) } }
-}
 #[global_allocator]
 static ALL: Counted = Counted;
 
@@ -102,7 +92,7 @@ impl Page {
             C::Validation => return Err("the browser refused a picture".into()),
         };
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
-        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &self.game.world, Some(&self.news.lines()), Some(dt), &view, [self.config.width, self.config.height]);
+        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &self.game.world, Some(&Words { news: &self.news.lines(), panel: &[] }), Some(dt), &view, [self.config.width, self.config.height]);
         self.gpu.queue.present(t);
         Ok(true)
     }
@@ -110,7 +100,7 @@ impl Page {
     /// that the ground's part does not jump about.)
     fn share(&mut self) {
         let Some(s) = self.game.world.site.as_mut() else { return };
-        let rest = (HELD.load(Relaxed) as u64).saturating_sub(s.held());
+        let rest = held().saturating_sub(s.held());
         self.rest = rest.max(self.rest - self.rest / 256);
         s.allow(Budget { here: self.most.here.saturating_sub(self.rest), card: self.most.card.saturating_sub(self.scene.weights()[1]) });
     }
@@ -150,7 +140,7 @@ impl Page {
             "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
             "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(),
             "reach": w.site.as_ref().map(|s| s.reach),
-            "mb": {"held": mb(HELD.load(Relaxed) as u64), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table,
+            "mb": {"held": mb(held()), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table,
         }).to_string()
     }
     /// The last picture again on a canvas nobody sees, and its dots: red, green and blue from the top left. For tests: a
@@ -159,7 +149,7 @@ impl Page {
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
         let mut s = self.scene.like(&self.gpu, COLOR, &piedmont_view::stuff());
-        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, Some(&self.news.lines()), None, &t.create_view(&Default::default()), [w, h]);
+        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, Some(&Words { news: &self.news.lines(), panel: &[] }), None, &t.create_view(&Default::default()), [w, h]);
         let mut go = None;
         let done = Promise::new(&mut |yes, _| go = Some(yes));
         let go = go.unwrap();

@@ -76,7 +76,10 @@ mod tests {
                 let text = variant(p, &on).unwrap();
                 let m = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{p} with {on:?}: {}", e.emit_to_string(&text)));
                 // (nothing beyond what every WebGPU device has)
-                if let Err(e) = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&m) { panic!("{p} with {on:?}: {}", e.emit_to_string(&text)) }
+                let info = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&m).unwrap_or_else(|e| panic!("{p} with {on:?}: {}", e.emit_to_string(&text)));
+                // and it can be said in the Metal of macOS 11 (whether Apple's compiler takes it only a Mac shows)
+                let o = naga::back::msl::Options { lang_version: (2, 3), fake_missing_bindings: true, ..Default::default() };
+                if let Err(e) = naga::back::msl::write_string(&m, &info, &o, &Default::default()) { panic!("{p} with {on:?} in Metal: {e}") }
                 n += 1;
             }
         }

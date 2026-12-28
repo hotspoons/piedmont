@@ -7,7 +7,8 @@ use std::path::PathBuf;
 pub const HELP: &str = "\
 piedmont [map] [options]
   map                 a baked map's directory, such as data/sites/crofton-md, its web address, or its name in --data;
-                      none: an empty world, or crofton-md where it is known where maps are
+                      none: an empty world, or crofton-md where it is known where maps are.
+                      A map that came with the program is there without --data
   --data <where>      a folder or a web address with sites/<name> in it; also $PIEDMONT_DATA, or \"data\" in the settings file,
                       or that file's own folder. The file may have \"map\" too
   --memory <MB>       what the ground may take of the computer's memory (512) ...
@@ -33,7 +34,7 @@ without a window:
   --look <east,north,up,heading,pitch,fov>  the camera stands there, in metres and degrees, and nothing is written on the picture
   --headless          the same, and draw nothing
   --empty             no map, even where it is known where maps are
-keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, Escape pause,
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, Escape pause\n(a number then opens another map), M memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
@@ -64,10 +65,16 @@ fn instant(s: &str) -> Option<f64> {
 }
 /// beside the program in a game that was packed ($PIEDMONT_PACKED as it was built), and in the source tree while working on it
 fn dist() -> PathBuf {
-    let exe = std::env::current_exe().ok();
-    let beside = ["dist", "../Resources/dist"].iter().filter_map(|d| Some(exe.as_ref()?.parent()?.join(d))).find(|d| d.exists());
+    let beside = beside("dist");
     beside.unwrap_or_else(|| if option_env!("PIEDMONT_PACKED").is_some() { "dist" } else { concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist") }.into())
 }
+/// something that was packed with the program: next to it, or in a Mac's bundle
+fn beside(what: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    ["", "../Resources"].iter().map(|d| exe.parent().unwrap_or(&exe).join(d).join(what)).find(|d| d.exists())
+}
+/// the folder with the maps that came with the program, as `--data` would say it
+pub fn packed() -> Option<String> { beside("sites").and_then(|d| Some(d.parent()?.to_string_lossy().into())) }
 /// is this the program in a Mac's Piedmont.app?
 pub fn bundled() -> bool { std::env::current_exe().is_ok_and(|p| p.parent().is_some_and(|d| d.ends_with("Contents/MacOS"))) }
 impl Options {
@@ -113,7 +120,7 @@ impl Options {
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let set = |k: &str| kept[k].as_str().filter(|s| !s.is_empty()).map(String::from);
         o.data = o.data.or_else(|| std::env::var("PIEDMONT_DATA").ok().filter(|d| !d.is_empty())).or_else(|| set("data")).or_else(|| place::settings().parent().filter(|d| d.join("sites").is_dir()).map(|d| d.to_string_lossy().into())).or_else(|| option_env!("PIEDMONT_DATA_URL").filter(|d| !d.is_empty()).map(String::from));
-        if o.map.is_none() && !o.empty { o.map = if o.data.is_some() || bundled() { set("map").or(Some("crofton-md".into())) } else { None } }
+        if o.map.is_none() && !o.empty { o.map = if o.data.is_some() || bundled() || packed().is_some() { set("map").or(Some("crofton-md".into())) } else { None } }
         let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
         o.start.seed = seed.unwrap_or_else(|| if o.headless || o.shot.is_some() { 1 } else { now() });
         // a file is meant by its id from here on, the last one if there are more

@@ -7,6 +7,7 @@ pub mod camera;
 pub mod car;
 pub mod clock;
 pub mod files;
+pub mod held;
 pub mod input;
 pub mod modes;
 pub mod physics;

@@ -7,6 +7,7 @@ publish.workspace = true
 description = "What an operating system gives the engine: files read on threads, a clock, and a wait for the next picture"
 
 [dependencies]
+serde_json = "1"
 piedmont-engine = { path = "../engine" }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 # (ring and not aws-lc, which is slow to build and hard to build for another system)
