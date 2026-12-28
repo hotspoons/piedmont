@@ -101,6 +101,8 @@ import { FootprintMask } from './footprintmask'
 import { STYLE, styled, type Style } from '../visuals/style'
 import { StreamGround } from '../visuals/streamground'
 import { StreamRocks } from '../visuals/streamrocks'
+import type { RockBox } from './streamrocks'
+import { streamScale } from './streamscale'
 import { dressLines, StreamBeds } from './streambed'
 import { STREAM_BED } from '../visuals/streambedlook'
 import { buildRocks, type RocksResult } from './rocks'
@@ -342,6 +344,9 @@ export interface Site {
   /** the kerbs, planted islands and wheel stops near a point, as wheels climb them (climb.ts); `climbVersion` goes up when more are laid */
   climbsNear: (x: number, z: number, r: number) => ClimbPart[]
   climbVersion: () => number
+  /** the rocks of the streams near a point that are big enough to bump into; `streamRocksVersion` goes up when others are laid */
+  streamRocksNear: (x: number, z: number, r: number) => RockBox[]
+  streamRocksVersion: () => number
   /** signed distance to the nearest pavement edge (negative on the pavement) */
   edgeDistance: (x: number, z: number) => number
   /** what the grass generator is told at world (x, z): -1 on pavement, a lot, a walk or air-photo paving; else metres from the nearest road. For probes. */
@@ -1167,10 +1172,11 @@ if (uLodOn > 0.5) {
     open: (x, z) => edgeDistanceWorld(x, z) > T.ROCK_PAVEMENT_CLEAR,
     reach: () => (lite ? [T.STREAM_FINE_M / 2, T.STREAM_FAR_M / 2] : [T.STREAM_FINE_M, T.STREAM_FAR_M]),
     rocky: () => (lite ? T.STREAM_ROCKS / 2 : T.STREAM_ROCKS),
-    onRocks: (list) => streamRocks?.set(list),
+    onRocks: function* (list) { if (streamRocks) yield* streamRocks.set(list) },
     // blades already standing there stood on the coarse ground
     onGround: (x0, z0, x1, z1) => { grassRef?.invalidateWithin(x0, z0, x1, z1); underAgain(x0, z0, x1, z1) },
-    budget: () => Math.min(4, T.STREAM_BUDGET_MS),
+    // it stops at the first step past this, and a step can be a millisecond: under 4 ms a frame
+    budget: (urgent) => (urgent ? 2 : Math.max(0.8, Math.min(2, T.STREAM_BUDGET_MS) * streamScale)),
   })
   let streamRocks: StreamRocks | null = null
   let underAgain: (x0: number, z0: number, x1: number, z1: number) => void = () => {}
@@ -6047,6 +6053,8 @@ if (uLodOn > 0.5) {
     bridges,
     climbsNear: (x, z, r) => climbs.near(x, z, r),
     climbVersion: () => climbs.version,
+    streamRocksNear: (x, z, r) => streamRocks?.near(x, z, r) ?? [],
+    streamRocksVersion: () => streamRocks?.version ?? 0,
     edgeDistance: edgeDistanceWorld,
     setSplatMask: (u) => {
       let n = 0

@@ -6,12 +6,15 @@
 import * as THREE from 'three'
 import { simplified } from '../lod/simplify'
 import { loadAssetModel, type CatalogEntry } from '../world/placements'
-import type { RockPlace } from '../world/streamrocks'
+import { drain } from '../world/budget'
+import type { RockBox, RockPlace } from '../world/streamrocks'
 
 /** triangles a rock is drawn with */
 const TRIS = 500
 /** of its height, how far a rock is sunk */
 const SUNK = 0.3
+/** m out of the ground from which a rock is something to bump into */
+const KNEE = 0.45
 
 export class StreamRocks {
   readonly group = new THREE.Group()
@@ -22,6 +25,8 @@ export class StreamRocks {
   private last: RockPlace[] = []
   private readonly stone = stoneMaterial()
   count = 0
+  version = 0
+  private readonly drawn = new Map<THREE.InstancedMesh, RockPlace[]>()
 
   constructor(catalog: Map<string, CatalogEntry>, most: () => number) {
     this.catalog = catalog
@@ -29,12 +34,27 @@ export class StreamRocks {
     this.group.name = 'rocks:streams'
   }
 
-  set(places: RockPlace[]): void {
+  *set(places: RockPlace[]): Generator<void, void> {
     this.last = places
-    this.place()
+    yield* this.place()
   }
 
-  private place(): void {
+  /** the rocks within `r` m that stand knee high and more, as boxes to bump into and climb on; `version` goes up when others are drawn */
+  near(x: number, z: number, r: number): RockBox[] {
+    const out: RockBox[] = []
+    for (const [mesh, list] of this.drawn) {
+      const h = mesh.userData.half as [number, number, number], top = mesh.userData.top as number
+      for (const p of list) {
+        if (top * p.size < KNEE || Math.hypot(p.x - x, p.z - z) > r) continue
+        // a rock is rounder than its box: what is left is what a shin meets
+        const hx = h[0] * p.size * 0.82, hz = h[2] * p.size * 0.82, up = top * p.size * 0.9, down = 0.3
+        out.push({ key: `${p.x.toFixed(2)},${p.z.toFixed(2)}`, x: p.x, y: p.y + (up - down) / 2, z: p.z, hx, hy: (up + down) / 2, hz, yaw: p.yaw })
+      }
+    }
+    return out
+  }
+
+  private *place(): Generator<void, void> {
     // over the limit the small ones go first
     const most = this.most(), shown = this.last.length > most ? [...this.last].sort((a, b) => b.size - a.size).slice(0, most) : this.last
     const lists = new Map<THREE.InstancedMesh, RockPlace[]>()
@@ -44,6 +64,7 @@ export class StreamRocks {
       const mesh = kit[p.seed % kit.length], had = lists.get(mesh)
       if (had) had.push(p); else lists.set(mesh, [p])
     }
+    yield
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), s = new THREE.Vector3()
     this.count = 0
     for (const kit of this.kits.values()) if (kit !== 'coming') for (const mesh of kit) {
@@ -55,18 +76,21 @@ export class StreamRocks {
       }
       list.forEach((p, i) => mesh.setMatrixAt(i, m.compose(at.set(p.x, p.y, p.z), q.setFromAxisAngle(up, p.yaw), s.setScalar(p.size))))
       mesh.count = list.length
+      this.drawn.set(mesh, list)
       mesh.visible = list.length > 0
       mesh.instanceMatrix.needsUpdate = true
       mesh.computeBoundingSphere()
       this.count += list.length
+      yield
     }
+    this.version++
   }
 
   private kit(type: string): THREE.InstancedMesh[] | null {
     const had = this.kits.get(type)
     if (had) return had === 'coming' ? null : had
     this.kits.set(type, 'coming')
-    void this.load(type).then((list) => { this.kits.set(type, list); for (const m of list) this.group.add(m); this.place() })
+    void this.load(type).then((list) => { this.kits.set(type, list); for (const m of list) this.group.add(m); drain(this.place()) })
     return null
   }
 
@@ -95,6 +119,9 @@ export class StreamRocks {
         const mesh = new THREE.InstancedMesh(geo, this.stone, 64)
         mesh.name = `rock:stream:${e.id}`
         mesh.count = 0
+        const w = (geo.boundingBox = null, geo.computeBoundingBox(), geo.boundingBox as unknown as THREE.Box3)
+        mesh.userData.half = [(w.max.x - w.min.x) / 2, (w.max.y - w.min.y) / 2, (w.max.z - w.min.z) / 2]
+        mesh.userData.top = w.max.y
         mesh.receiveShadow = true
         mesh.castShadow = true
         out.push(mesh)

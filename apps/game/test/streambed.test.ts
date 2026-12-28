@@ -1,4 +1,7 @@
+import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import { RimWall, type Lattice } from '../src/lod/sheetcover'
+import { StreamGround } from '../src/visuals/streamground'
 import { REACH, StreamBeds, dressLines, midDepth } from '../src/world/streambed'
 import { BLOCK, buildPatch, markTile, mixedHeight, type TileLattice } from '../src/world/streammesh'
 import { rockPlaces } from '../src/world/streamrocks'
@@ -86,27 +89,27 @@ describe('the ground drawn along a stream', () => {
     let flat = 0
     for (const p of all) {
       let area = 0
-      for (let i = 0; i < p.idx.length; i += 3) {
+      for (let i = 0; i < p.faces; i += 3) {
         const [a, b, c] = [p.idx[i] * 3, p.idx[i + 1] * 3, p.idx[i + 2] * 3]
         const cross = (p.pos[b + 2] - p.pos[a + 2]) * (p.pos[c] - p.pos[a]) - (p.pos[b] - p.pos[a]) * (p.pos[c + 2] - p.pos[a + 2])
         expect(cross).toBeGreaterThan(-1e-6)
         area += cross / 2
       }
       expect(area).toBeCloseTo(p.cells.length * S * S, 0)
-      for (let i = 0; i < p.pos.length; i += 3) if (Math.abs(p.pos[i + 2]) < 9) { expect(p.pos[i + 1]).toBeCloseTo(ground(p.pos[i], p.pos[i + 2]), 3); flat++ }
+      for (let i = 0; i < p.points * 3; i += 3) if (Math.abs(p.pos[i + 2]) < 9) { expect(p.pos[i + 1]).toBeCloseTo(ground(p.pos[i], p.pos[i + 2]), 3); flat++ }
       for (const n of p.norm) expect(Number.isFinite(n)).toBe(true)
     }
     expect(flat).toBeGreaterThan(500)
     expect(new Set(all.flatMap((p) => p.cells)).size).toBe(all.reduce((s, p) => s + p.cells.length, 0))
   })
   it('has points along the waterline itself', () => {
-    const on = all.flatMap((p) => Array.from({ length: p.pos.length / 3 }, (_, i) => Math.abs(Math.abs(p.pos[i * 3 + 2]) - 3))).filter((d) => d < 1e-3)
+    const on = all.flatMap((p) => Array.from({ length: p.points }, (_, i) => Math.abs(Math.abs(p.pos[i * 3 + 2]) - 3))).filter((d) => d < 1e-3)
     expect(on.length).toBeGreaterThan(400)
   })
   it('has no crack: every edge is shared, or lies on the coarse cell beside it', () => {
     const edges = new Map<string, number>(), at = (p: (typeof all)[0], i: number) => `${p.pos[i * 3].toFixed(2)},${p.pos[i * 3 + 1].toFixed(2)},${p.pos[i * 3 + 2].toFixed(2)}`
     const ends = new Map<string, [number, number, number][]>()
-    for (const p of all) for (let i = 0; i < p.idx.length; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
+    for (const p of all) for (let i = 0; i < p.faces; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
       const q = [at(p, p.idx[i + a]), at(p, p.idx[i + b])].sort().join('|')
       edges.set(q, (edges.get(q) ?? 0) + 1)
       ends.set(q, [p.idx[i + a], p.idx[i + b]].map((k) => [p.pos[k * 3], p.pos[k * 3 + 1], p.pos[k * 3 + 2]]))
@@ -127,6 +130,74 @@ describe('the ground drawn along a stream', () => {
     }
     expect(loose.length).toBeGreaterThan(50)
     expect(open).toBe(0)
+  })
+  it('is closed on every side against ground that is still coarse', () => {
+    let walls = 0
+    for (const p of all) {
+      const use = new Map<string, [number[], number[]]>(), n = new Map<string, number>()
+      const v = (i: number) => [p.pos[i * 3], p.pos[i * 3 + 1], p.pos[i * 3 + 2]], id = (i: number) => v(i).map((q) => (q + 0).toFixed(3)).join()
+      const tri = (at: number) => { for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const i = p.idx[at + a], j = p.idx[at + b]; if (id(i) === id(j)) continue; const k = [id(i), id(j)].sort().join('|'); use.set(k, [v(i), v(j)]); n.set(k, (n.get(k) ?? 0) + 1) } }
+      for (let i = 0; i < p.faces; i += 3) tri(i)
+      // each piece of a wall is there twice, once for either side it is seen from
+      for (const [from, len] of p.sides) for (let i = from; i < from + len; i += 12) { tri(i); tri(i + 3); walls++ }
+      const odd = [...n].filter(([, c]) => c % 2).map(([k]) => use.get(k)!)
+      const near = (p: number[], a: number[], b: number[]) => { const d = b.map((v, k) => v - a[k]), l = d[0] ** 2 + d[1] ** 2 + d[2] ** 2, t = Math.min(1, Math.max(0, d.reduce((s, v, k) => s + v * (p[k] - a[k]), 0) / l)); return Math.hypot(...p.map((v, k) => v - a[k] - d[k] * t)) }
+      for (const e of odd) {
+        // or it is a fine edge along a coarser one of the same block
+        const mid = e[0].map((v, k) => (v + e[1][k]) / 2)
+        if (odd.some((o) => o !== e && near(mid, o[0], o[1]) < 0.01)) continue
+        // what is left open lies on a line of the coarse lattice, at its height
+        for (const q of e) {
+          const c = (q[0] + 192) / S, d = (q[2] + 192) / S, line = (a: number, b: number, f: number) => a + (b - a) * f, h = (i: number, j: number) => g.pos[(j * C + i) * 3 + 1]
+          const onRow = Math.abs(d - Math.round(d)) < 1e-3, i = Math.min(C - 2, Math.floor(c + 1e-6)), j = Math.min(C - 2, Math.floor(d + 1e-6))
+          const y = onRow ? line(h(i, Math.round(d)), h(i + 1, Math.round(d)), c - i) : line(h(Math.round(c), j), h(Math.round(c), j + 1), d - j)
+          // or a hand's breadth past it, in the ground
+          expect(q[1] - y).toBeLessThan(0.03)
+          expect(q[1] - y).toBeGreaterThan(-0.26)
+        }
+      }
+    }
+    expect(walls).toBeGreaterThan(10)
+  })
+  it('is walled where the block next door is not there, open where it is, and leaves the tile as it was', () => {
+    const leaf = (key: string, z0: number) => {
+      const t = tile(-192, z0), geo = new THREE.BufferGeometry(), idx: number[] = []
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(t.pos), 3)).setAttribute('uv', new THREE.BufferAttribute(new Float32Array(t.uv), 2))
+      for (let j = 0; j < C - 1; j++) for (let i = 0; i < C - 1; i++) { const a = j * C + i; idx.push(a, a + C, a + 1, a + 1, a + C, a + C + 1) }
+      geo.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1))
+      const wall = new RimWall(geo, C, C)
+      return { key, mesh: new THREE.Mesh(geo, new THREE.MeshBasicMaterial()), geo, lattice: t as Lattice, wall }
+    }
+    // a stream along the seam of two tiles
+    const two = [leaf('5/3/3', -384), leaf('5/3/4', 0)], was = two.map((l) => (l.geo.getIndex()!.array as Uint32Array).slice())
+    let far = 100
+    const sg = new StreamGround({ beds, leaves: () => two, ground, open: () => true, reach: () => [60, far], rocky: () => 1, onRocks: function* () { yield }, onGround: () => {}, budget: () => 0 })
+    const run = (x: number) => { let n = 0; do sg.tick({ x, z: 0 }); while (++n < 20000 && !(sg as unknown as { settled: boolean }).settled); return n }
+    // it gives way: with no time at all it still takes many frames
+    expect(run(0)).toBeGreaterThan(100)
+    type B = { mesh: THREE.Mesh; bc: number; br: number; walls: { from: number; idx: Uint32Array; n: number; open: boolean }[] }
+    const tiles = (sg as unknown as { tiles: Map<string, { blocks: Map<string, B> }> }).tiles
+    const check = () => {
+      let open = 0, shut = 0
+      for (const [key, t] of tiles) for (const b of t.blocks.values()) b.walls.forEach((w, s) => {
+        let c = b.bc + [0, 1, 0, -1][s], r = b.br + [-1, 0, 1, 0][s], to = key
+        if (r < 0) { to = '5/3/3'; r = 3; if (key === to) c = -9 } else if (r > 3) { to = '5/3/4'; r = 0; if (key === to) c = -9 }
+        const there = !!tiles.get(to)?.blocks.has(`${c},${r}`), i = (b.mesh.geometry.getIndex()!.array as Uint32Array).subarray(w.from, w.from + w.idx.length)
+        expect(w.open).toBe(there)
+        expect([...i]).toEqual([...w.idx].map((v, k) => (there === k < w.n ? 0 : v)))
+        if (w.idx.length) { if (there) open++; else shut++ }
+      })
+      return [open, shut]
+    }
+    const [open, shut] = check()
+    expect(open).toBeGreaterThan(4)
+    expect(shut).toBeGreaterThan(1)
+    run(120)
+    check()
+    far = 1
+    run(9000)
+    expect(tiles.get('5/3/3')!.blocks.size + tiles.get('5/3/4')!.blocks.size).toBe(0)
+    two.forEach((l, i) => expect([...(l.geo.getIndex()!.array as Uint32Array)]).toEqual([...was[i]]))
   })
   it('says the height it draws', () => {
     const p = all[0], i = 5 * 3, u = p.uv[10], v = 1 - p.uv[11]

@@ -891,6 +891,9 @@ export let STREAM_FAR_M = 600
 /** rocks in the streams near the eye: a share of what the survey asks for, and the most that are drawn at once */
 export let STREAM_ROCKS = 1
 export let STREAM_ROCKS_MAX = 1500
+/** the rocks in streams that can be bumped into: how far out, and how many of the nearest */
+export let PHYS_ROCK_RADIUS_M = 50
+export let PHYS_ROCK_BUDGET = 120
 /** water surface above the channel bottom (m), ribbon width multiplier, ripple speed, opacity */
 export let WATER_DEPTH = 0.25
 export let WATER_WIDTH_SCALE = 1.0
@@ -3296,6 +3299,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('PHYS_PROP_RADIUS_M', () => PHYS_PROP_RADIUS_M, (v) => (PHYS_PROP_RADIUS_M = v), [20, 300], 10),
           tune('PHYS_PROPS', () => PHYS_PROPS, (v) => (PHYS_PROPS = v), [0, 1], 1, 'signs, masts, poles, fences and houses are solid', { scope: 'world', lerp: 'step' }),
           tune('PHYS_PROP_BUDGET', () => PHYS_PROP_BUDGET, (v) => (PHYS_PROP_BUDGET = v), [0, 3000], 25, 'nearest first'),
+          tune('PHYS_ROCK_RADIUS_M', () => PHYS_ROCK_RADIUS_M, (v) => (PHYS_ROCK_RADIUS_M = v), [0, 200], 10, 'rocks in streams you can bump into, this far out (m)'),
+          tune('PHYS_ROCK_BUDGET', () => PHYS_ROCK_BUDGET, (v) => (PHYS_ROCK_BUDGET = v), [0, 500], 10, 'nearest first'),
           tune('PHYS_TREE_BUDGET', () => PHYS_TREE_BUDGET, (v) => (PHYS_TREE_BUDGET = v), [0, 2000], 25, 'nearest first'),
           tune('PHYS_CAR', () => PHYS_CAR, (v) => (PHYS_CAR = v), [0, 1], 1, '0 = the hand-written car, 1 = Rapier (default). Use ?car=arcade to force the hand-written one; a fresh press of Tab applies it', { scope: 'world', lerp: 'step' }),
           tune('PHYS_PROFILE', () => PHYS_PROFILE, (v) => (PHYS_PROFILE = v), [0, 4], 1, '0 stunts \u00b7 1 taxi \u00b7 2 street \u00b7 3 rush \u00b7 4 sim', { scope: 'world', lerp: 'step' }),

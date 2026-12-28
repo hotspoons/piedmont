@@ -112,13 +112,19 @@ course, the width, the banks 1, 2.5, 5 and 8 m out on each side, and what it run
   without the stream (`bareAt`).
 - `world/streammesh.ts` draws that ground finely near the eye. It takes the tile's own cells out and puts a finer grid in
   their place. The edges of the grid lie on the cells next to it, so there is no crack and nothing to sink.
-- `world/streamrocks.ts` places the rocks, by the type of bed and by how rough the survey is.
+  Where the next block is still coarse, a wall closes the step between the two; it goes once that block is fine too.
+- `world/streamrocks.ts` places the rocks, by the type of bed and by how rough the survey is. The nearest ones that
+  stand knee high and more are solid (`refreshRocks` in `game/world/physics.ts`, `PHYS_ROCK_RADIUS_M`, `PHYS_ROCK_BUDGET`).
 
 `visuals/streamground.ts` and `visuals/streamrocks.ts` put these on the screen. They are the only parts that use
-three.js. The settings are `STREAM_FINE_M`, `STREAM_FAR_M`, `STREAM_ROCKS` and `STREAM_ROCKS_MAX`.
+three.js. The work is cut into small steps, and a frame stops at the first step past 2 ms
+(`window.__streams.ground.stats` has the longest frame and the longest step). The settings are `STREAM_FINE_M`, `STREAM_FAR_M`, `STREAM_ROCKS` and `STREAM_ROCKS_MAX`.
 
 A map baked before this has no channels, and its streams look as they did. `waterways` adds them
 ([bake.md](bake.md#running-it)). An area in the editor can change the bed and the width of its streams.
+
+`node probes/getout.mjs` leaves a car and a boat beside streams in the running game and compares the feet with the drawn
+ground and the water.
 
 ## Streaming everything else
 
