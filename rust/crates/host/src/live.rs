@@ -209,7 +209,7 @@ fn show(w: &World, link: &Link) {
         let (s, c, half) = (&r.state, &r.want, std::f64::consts::FRAC_PI_2);
         n[..16].copy_from_slice(&[s.at[0], -s.at[2], s.at[1], s.yaw.to_degrees().rem_euclid(360.0), s.speed, s.slide, 0.0, 0.0, one(s.grounded), 0.0, s.yaw - half, s.pitch, s.roll, s.vel[0], s.vel[1], s.vel[2]]);
         (n[24], n[25]) = (one(r.row.on_foot()), one(r.view == rides::View::First));
-        n[26..39].copy_from_slice(&[s.look[0], s.look[1], s.yaw, c.fwd, c.side, c.strafe, c.turn, c.lift, c.nose, one(c.boost), one(c.jump), one(c.stunt), f64::NAN]);
+        n[26..39].copy_from_slice(&[s.look[0], s.look[1], s.yaw, c.fwd, c.side, c.strafe, c.turn, c.lift, c.nose, one(c.boost), one(c.jump), 0.0, f64::NAN]);
         (n[48], n[54], n[55], n[56], n[57], n[58]) = (r.row.body.radius, s.phase, s.effort, s.steer, s.path, s.lever);
         if r.row.on_foot() { n[3] = s.look[0].to_degrees().rem_euclid(360.0) }
     }
@@ -269,7 +269,7 @@ pub fn attach(g: &mut Game, file: &Path, dist: &Path, engine: &str) -> Result<Rc
             // what the script did to them, or what it was shown
             let s = &mut r.state;
             (s.at, s.vel, s.yaw, s.pitch, s.roll, s.look, s.speed) = ([n[0], n[2], -n[1]], [n[13], n[14], n[15]], n[28], n[11], n[12], [n[26], n[27]], n[4]);
-            r.want = Intent { fwd: n[29], side: n[30], strafe: n[31], turn: n[32], lift: n[33], nose: n[34], boost: n[35] > 0.5, jump: n[36] > 0.5, stunt: n[37] > 0.5, quick: Some(n[38]).filter(|q| q.is_finite()) };
+            r.want = Intent { fwd: n[29], side: n[30], strafe: n[31], turn: n[32], lift: n[33], nose: n[34], boost: n[35] > 0.5, jump: n[36] > 0.5, quick: Some(n[38]).filter(|q| q.is_finite()) };
             r.moved = n[49] > 0.5;
             return
         }

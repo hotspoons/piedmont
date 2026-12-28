@@ -1,14 +1,14 @@
 # The engine in Rust
 
-A native game: the core loop, physics, one kind of vehicle, a real baked map and its traffic, drawn through Vulkan. It takes WebAssembly modules, and runs games written in TypeScript for the web engine.
-It is a first stage. [What is not there](#what-is-not-there) is a long list. The web build needs none of it, and it does not change the web game.
+A native game: the core loop, physics, walking, driving, riding, flying and boats, a real baked map and its traffic, drawn through Vulkan. It takes WebAssembly modules, and runs games written in TypeScript for the web engine.
+It is a second stage. [What is not there](#what-is-not-there) is a long list. The web build needs none of it, and it does not change the web game.
 
 Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGINE.md). To change the engine from outside: [MODULES.md](MODULES.md).
 
 | | |
 |---|---|
 | `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads, a plain HUD |
-| `crates/engine` | the game without a window or a card: loop, registry of subsystems, Rapier, car, map, traffic, camera |
+| `crates/engine` | the game without a window or a card: loop, registry of subsystems, Rapier, car, everything else one moves in or on, map, water, traffic, camera |
 | `crates/host` | WebAssembly modules (wasmtime) and TypeScript games (V8, QuickJS) |
 | `crates/guest` | what a module is written with. It depends on nothing |
 | `crates/hover` | the sample extension: a hovercraft in place of the car, as a module and compiled in |
@@ -33,7 +33,10 @@ target/play/piedmont $W --keys W:4,WA:1 --shot out.png      # no window: drive, 
 target/play/piedmont --help
 ```
 
-W A S D or the arrows drive, left shift is the handbrake, R puts the car back on the road, C changes the camera, Escape pauses. Pads work on paper only: none was tried.
+The keys and the pad's buttons are the web game's. W A S D or the arrows drive and walk, G gets in and out, left shift is the handbrake or a run, R puts a car back on the road and takes an aircraft up, C changes the camera, Escape pauses.
+On foot a click takes the mouse and Escape gives it back. **No pad was ever tried**: the layout is tested with made-up ones. The mouse was not tried by hand either.
+
+`cargo run --profile play -p piedmont --example lamplighter -- $W --program ../apps/game/programs/lamplighters.ts --headless --seconds 480 --seed 4` watches somebody win a whole game with nothing but keys and the mouse.
 
 A run without a window waits for the ground and takes its chance from `--seed`, so the same command ends at the same millimetre.
 
@@ -48,12 +51,15 @@ Rust 1.99 or later, and `npm install` in the repository for the scripts. Output 
 cd rust
 cargo test                                   # core and car against the TypeScript's own answers, the loop, what a module may not do
 cargo test -p piedmont-host -- --ignored     # a TypeScript game in both engines; needs build-script.mjs
+cargo test -p piedmont-engine -- --ignored   # a real map against the web game's page; needs data/sites/crofton-md
 rustup target add wasm32-unknown-unknown
 sh tools/build-wasm.sh --no-threads          # plain, simd, and the sample modules
 sh tools/build-wasm.sh                       # and with threads: needs a nightly with rust-src
 node tools/build-script.mjs                  # the game's modules for the script host
 node tools/fixtures.mjs                      # writes the test's answers again from the TypeScript
 node tools/car-fixtures.mjs                  # and the car's and the vehicle files'
+node tools/modes-fixtures.mjs                # and of what walks, rolls, flies and floats
+node tools/map-fixtures.mjs <dev server>     # and a real map's, from the web game in headless Chromium
 cargo run -p piedmont-host --bin bindings    # writes script/generated/car.ts (--check: is it up to date?)
 ```
 
@@ -79,21 +85,24 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 
 - **The car.** Six drives of 24 seconds on a hilly test ground, by five cars, sampled twice a second: position, turn, speed, slip, damage and wheels are **the same bits** as the TypeScript car's. Both were given the same `sin`, `cos` and `pow`,
   as V8's own differ in the last bit (plan, §10). In a page the car will therefore not be the same bits, but as near as that makes it.
+- **Everything else that moves.** Thirty rides of 40 seconds over the same hills, into walls and through a pond: people, animals, wheels, aircraft and boats. **The same bits** again.
 - **Vehicle files.** Every file of the library is read as the web game reads it.
 - **Traffic.** The same bits for 2,000 cars, on roads of a real map.
-- **On a real map nothing was compared.** Its ground and roads come from the same files, but there is no test that puts both games on one map. The houses are walls of a mesh here and boxes in the web game, so a crash differs.
+- **On a real map** (`tests/map.rs`, crofton-md, 2,000 places and 15 journeys of 24 seconds, against the web game's own page). Houses and water are in the same places. The ground is within 6 cm at 95 of 100 places: the web game lays the earth's curve
+  over a tile as a flat patch and stands up to 5 cm lower than what it draws. A driver who keeps to the road is within 10 cm after 24 seconds and 300 m. Driven blind, over banks and off the road, a hand's breadth grows into metres.
+- **What differs there.** The web game lays a drive to every house that has none on the map; here a tyre finds grass. Trees, signs and fences are not solid here. The houses are walls of a mesh here and boxes in the web game, so a crash differs.
 - **The picture is not close.** Plain ground, roads, houses as blocks, a car of boxes. No textures, trees, water, clouds, shadows or night.
 
 ## What is not there
 
 | | |
 |---|---|
-| Vehicles | only the `car` movement model. No walking, bikes, boats, aircraft, animals, or `wheels` such as the ATV |
-| World | no trees, props, water, bridges' decks, weather, time of day, sound |
-| TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: walking, getting out, parked vehicles, looks, time, weather. A game that needs its player on foot starts and cannot be finished |
-| A game's vehicle | its file and its hooks work if it is a car |
-| Player | no saves, menu, settings, mouse capture, force feedback, VR |
-| Modules | four subsystems of about ten can be hooked. The page has the traffic's hooks only |
+| Vehicles | movement models that a program brings itself; weapons on vehicles; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
+| World | no trees, props, waves, bridges' decks, weather, time of day, sound. Water is there and is not drawn |
+| TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
+| A game's vehicle | its file and its hooks work |
+| Player | no saves, menu, settings, force feedback, VR, free camera; nobody is put out of a car that is taken |
+| Modules | four subsystems of nine can be hooked. Only Rust compiled in can come between what is not a car (`rider.step`). The page has the traffic's hooks only |
 
 ## Platforms
 

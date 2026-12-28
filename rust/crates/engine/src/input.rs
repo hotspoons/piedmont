@@ -36,15 +36,15 @@ const KEYS: Table = &[
     ("throttle", &["KeyW", "ArrowUp"]), ("brake", &["KeyS", "ArrowDown"]), ("steerLeft", &["KeyA", "ArrowLeft"]), ("steerRight", &["KeyD", "ArrowRight"]), ("handbrake", &["ShiftLeft"]),
     ("drive", &["Tab"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
     ("turnLeft", &["KeyQ"]), ("turnRight", &["KeyE"]), ("rise", &["KeyR"]), ("sink", &["KeyF"]), ("noseUp", &["ArrowDown"]), ("noseDown", &["ArrowUp"]), ("rollLeft", &["ArrowLeft"]), ("rollRight", &["ArrowRight"]),
-    ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("stunt", &["KeyX"]), ("airFire", &["ControlLeft"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]),
+    ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]),
     ("cast", &["KeyT"]), ("nextSpell", &["KeyZ"]), ("nextWeapon", &["KeyY"]), ("pause", &["Escape"]),
 ];
 const PADS: Table = &[
     ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("recover", &["b3"]), ("camera", &["b8"]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
-    ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("stunt", &["b10"]), ("airFire", &["b2"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]),
+    ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("airFire", &["b2"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]),
 ];
 const FIGHT: &[&str] = &["strike", "heavy", "guard", "dodge"];
-const AIR: &[&str] = &["sprint", "jump", "rise", "sink", "noseUp", "noseDown", "rollLeft", "rollRight", "yawLeft", "yawRight", "airFire", "stunt"];
+const AIR: &[&str] = &["sprint", "jump", "rise", "sink", "noseUp", "noseDown", "rollLeft", "rollRight", "yawLeft", "yawRight", "airFire"];
 /// the controls that mean something only out of the car, and only to the schemes that have them
 fn special(a: &str) -> bool { AIR.contains(&a) || FIGHT.contains(&a) || matches!(a, "run" | "turnLeft" | "turnRight") }
 /// `SCHEME_ACTIONS`
@@ -52,8 +52,7 @@ fn own(scheme: &str, a: &str) -> bool {
     match scheme {
         "foot" => FIGHT.contains(&a) || matches!(a, "sprint" | "run" | "jump" | "turnLeft" | "turnRight"),
         "ground" | "boat" => matches!(a, "sprint" | "jump"),
-        "wing" => AIR.contains(&a),
-        "rotor" | "flap" => AIR.contains(&a) && a != "stunt",
+        "wing" | "rotor" | "flap" => AIR.contains(&a),
         _ => false,
     }
 }
@@ -168,7 +167,6 @@ impl Input {
             "ground" | "boat" => { o.fwd = one(keys + pedals); o.boost |= floored }
             _ => {
                 o.turn = axis("yawRight", "yawLeft");
-                o.stunt = on("stunt");
                 let nose = axis("noseUp", "noseDown");
                 o.strafe = axis("rollRight", "rollLeft");
                 o.lift = axis("rise", "sink");
@@ -269,7 +267,7 @@ mod tests {
         hold(&mut i, 1, &[(7, 1.0), (5, 1.0)], |i| assert_eq!(i.intent(), Intent { fwd: 1.0, side: 0.0, strafe: -1.0, lift: 1.0, turn: 1.0, ..Default::default() }));
         i.scheme = "wing".into();
         i.pad.axes = [1.0, -1.0, 0.0, 0.0];
-        hold(&mut i, 1, &[(7, 1.0), (4, 1.0), (10, 1.0)], |i| assert_eq!(i.intent(), Intent { fwd: 1.0, side: 1.0, nose: -1.0, turn: -1.0, boost: true, stunt: true, ..Default::default() }));
+        hold(&mut i, 1, &[(7, 1.0), (4, 1.0), (10, 1.0)], |i| assert_eq!(i.intent(), Intent { fwd: 1.0, side: 1.0, nose: -1.0, turn: -1.0, boost: true, ..Default::default() }));
         i.scheme = "ground".into();
         i.pad.axes = [0.0; 4];
         hold(&mut i, 1, &[(6, 0.5), (0, 1.0)], |i| assert_eq!(i.intent(), Intent { fwd: -0.5, jump: true, ..Default::default() }));

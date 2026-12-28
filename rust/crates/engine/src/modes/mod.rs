@@ -18,7 +18,7 @@ pub struct Intent {
     pub fwd: f64, pub side: f64,
     /// a sidestep for what hovers, the bank for a wing
     pub strafe: f64,
-    pub turn: f64, pub lift: f64, pub nose: f64, pub boost: bool, pub jump: bool, pub stunt: bool,
+    pub turn: f64, pub lift: f64, pub nose: f64, pub boost: bool, pub jump: bool,
     /// on foot, how many times as fast as their legs would: a spell's doing
     pub quick: Option<f64>,
 }
@@ -39,9 +39,6 @@ pub trait Around {
     /// m the waves stand over that; none where nobody draws waves
     fn wave(&self, _x: f64, _z: f64) -> Option<f64> { None }
 }
-/// a roll has a `way`, how far it has `turned` and how far it is to go; a loop has 0 for all three
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Stunt { pub yaw: f64, pub out: bool, pub way: f64, pub turned: f64, pub to: f64 }
 /// `ModeState`
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct State {
@@ -49,14 +46,14 @@ pub struct State {
     pub speed: f64, pub slide: f64,
     /// yaw and pitch of the player's look: walkers go by it
     pub look: [f64; 2],
-    pub steer: f64, pub effort: f64, pub lever: f64, pub parked: bool, pub path: f64, pub stunt: Option<Stunt>, pub asked: f64, pub lit: bool, pub wet: bool,
+    pub steer: f64, pub effort: f64, pub lever: f64, pub parked: bool, pub path: f64, /** rad/s a wing flown by its own stick rolls at, and how far into a roll that is kept up it is */ pub spin: f64, pub rolling: f64, /** the way it is going, for a level view, and s its nose has pointed back */ pub heading: f64, pub back: f64, pub lit: bool, pub wet: bool,
     /// how hard it met something in this step, m/s
     pub bump: f64,
     pub climb: f64,
 }
 impl State {
     pub fn new(at: V, yaw: f64) -> Self {
-        State { at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, stunt: None, asked: 0.0, lit: false, wet: false, bump: 0.0, climb: 0.0 }
+        State { at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, spin: 0.0, rolling: 0.0, heading: yaw, back: 0.0, lit: false, wet: false, bump: 0.0, climb: 0.0 }
     }
 }
 

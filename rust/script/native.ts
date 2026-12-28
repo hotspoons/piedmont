@@ -230,7 +230,7 @@ class Session {
     const c = this.crowd, w = N.want
     const s = (this.state ??= modeState({ x: 0, y: 0, z: 0 }, 0))
     Object.assign(s, { at: { x: n[N.x], y: n[N.z], z: -n[N.y] }, vel: { x: n[N.vx], y: n[N.vy], z: n[N.vz] }, yaw: n[N.facing], pitch: n[N.pitch], roll: n[N.roll], look: { yaw: n[N.lookYaw], pitch: n[N.lookPitch] }, speed: n[N.speed], slide: n[N.slide], steer: n[N.turned], grounded: n[N.grounded] > 0, phase: n[N.phase], effort: n[N.effort], path: n[N.path], lever: n[N.lever] })
-    let want: Intent = { fwd: n[w], side: n[w + 1], strafe: n[w + 2], turn: n[w + 3], lift: n[w + 4], nose: n[w + 5], boost: n[w + 6] > 0, jump: n[w + 7] > 0, stunt: n[w + 8] > 0 }
+    let want: Intent = { fwd: n[w], side: n[w + 1], strafe: n[w + 2], turn: n[w + 3], lift: n[w + 4], nose: n[w + 5], boost: n[w + 6] > 0, jump: n[w + 7] > 0 }
     if (c && n[N.foot]) {
       want.quick = c.me.f.quick
       if (this.fighting) {
@@ -253,7 +253,7 @@ class Session {
     const good = (i: number, v: number) => { if (Number.isFinite(v)) n[i] = v }
     good(N.x, s.at.x); good(N.y, -s.at.z); good(N.z, s.at.y); good(N.vx, s.vel.x); good(N.vy, s.vel.y); good(N.vz, s.vel.z)
     good(N.facing, s.yaw); good(N.pitch, s.pitch); good(N.roll, s.roll); good(N.lookYaw, s.look.yaw); good(N.lookPitch, s.look.pitch); good(N.speed, s.speed)
-    for (const [i, v] of [want.fwd, want.side, want.strafe, want.turn, want.lift, want.nose, +want.boost, +want.jump, +!!want.stunt].entries()) good(w + i, Math.max(-1, Math.min(1, v)))
+    for (const [i, v] of [want.fwd, want.side, want.strafe, want.turn, want.lift, want.nose, +want.boost, +want.jump, 0].entries()) good(w + i, Math.max(-1, Math.min(1, v)))
     n[N.quick] = want.quick ?? NaN
   }
   /** `carHooks` in main.ts */

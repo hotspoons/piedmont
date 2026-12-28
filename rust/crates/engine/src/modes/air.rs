@@ -1,12 +1,12 @@
 //! Wings, rotors and the rest: `move/transport.ts` (how they fly) and `modes/air.ts` (the hands on the stick, which turn
 //! what a player asks for into what the stick has to do).
-use super::{clamp, ease, row::{Air, Body, Craft, Flight}, travel, wrap, Around, Intent, State, Stunt, G};
+use super::{clamp, ease, row::{Air, Body, Craft, Flight}, travel, wrap, Around, Intent, State, G};
 use crate::car::{dot, hypot3, V};
 use piedmont_core::jsmath::{acos, asin, atan2, cos, exp, hypot, sign, sin, tan};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Default)]
-struct Aero { pitch: f64, roll: f64, pull: f64 }
+struct Aero { pitch: f64, roll: f64, yaw: f64, pull: f64 }
 #[derive(Clone, Copy, Default)]
 struct Stick { pitch: f64, roll: f64, yaw: f64, throttle: f64, lift: f64, boost: bool, brake: bool, slide: f64, aero: Option<Aero> }
 
@@ -18,13 +18,14 @@ pub fn axes(yaw: f64, pitch: f64, roll: f64) -> [V; 3] {
     let u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
     [f, [0, 1, 2].map(|i| r[i] * cr - u[i] * sr), [0, 1, 2].map(|i| u[i] * cr + r[i] * sr)]
 }
-/// turned about its own right wing and then its own nose: up through the vertical and over
-fn turned(yaw: f64, pitch: f64, roll: f64, up: f64, over: f64) -> [f64; 3] {
+/// turned about its own right wing, its own nose and its own up: up through the vertical and over
+fn turned(yaw: f64, pitch: f64, roll: f64, up: f64, over: f64, round: f64) -> [f64; 3] {
     let [f0, r0, u00] = axes(yaw, pitch, roll);
     let (cp, sp, cr, sr) = (cos(up), sin(up), cos(over), sin(over));
     let mix = |p: V, k: f64, q: V, l: f64| [0, 1, 2].map(|i| p[i] * k + q[i] * l);
-    let (f, u0) = (mix(f0, cp, u00, sp), mix(u00, cp, f0, -sp));
-    let (r, u) = (mix(r0, cr, u0, -sr), mix(u0, cr, r0, sr));
+    let (f1, u0) = (mix(f0, cp, u00, sp), mix(u00, cp, f0, -sp));
+    let (r1, u) = (mix(r0, cr, u0, -sr), mix(u0, cr, r0, sr));
+    let (f, r) = (mix(f1, cos(round), r1, sin(round)), mix(r1, cos(round), f1, -sin(round)));
     let h = hypot(f[0], f[2]);
     let y = if h > 1e-5 { atan2(f[0], -f[2]) } else { yaw };
     let (c, s) = (cos(y), sin(y));
@@ -44,7 +45,7 @@ fn fly(sp: &Craft, s: &State, c: &Stick, dt: f64, ground: &dyn Fn(f64, f64) -> O
     let d = 0.1f64.min(0f64.max(dt));
     let mut n = State { stalled: false, grounded: false, ..*s };
     if kind == Flight::Ufo { n.yaw += c.yaw * sp.rate[2] * d; (n.pitch, n.roll) = (0.0, 0.0) }
-    else if let Some(a) = c.aero { [n.yaw, n.pitch, n.roll] = turned(n.yaw, n.pitch, n.roll, a.pitch * d, a.roll * d) }
+    else if let Some(a) = c.aero { [n.yaw, n.pitch, n.roll] = turned(n.yaw, n.pitch, n.roll, a.pitch * d, a.roll * d, a.yaw * d) }
     else {
         n.pitch = clamp(n.pitch - c.pitch * sp.rate[0] * d, -1.45, 1.45);
         n.roll += c.roll * sp.rate[1] * d;
@@ -87,7 +88,7 @@ fn fly(sp: &Craft, s: &State, c: &Stick, dt: f64, ground: &dyn Fn(f64, f64) -> O
         if v > sp.stall { push(&mut acc, up, (sp.lift * v * v * alpha) / sp.mass) } else { n.stalled = v > 1.0 }
     } else {
         push(&mut acc, fwd, (throttle * sp.thrust) / sp.mass);
-        if c.yaw != 0.0 && c.aero.is_none() && !s.grounded { push(&mut acc, right, -dot(n.vel, right) * 0.9) }
+        if (c.yaw != 0.0 || c.aero.is_some()) && !s.grounded { push(&mut acc, right, -dot(n.vel, right) * 0.9) }
         let alpha = angle_of_attack(n.vel, fwd, up);
         let critical = alpha.abs() >= 0.415 || (v > 1.0 && dot(n.vel, fwd) <= 0.0);
         if v >= sp.stall && !critical { push(&mut acc, up, (sp.lift * c.aero.map_or(1.0, |a| a.pull) * v * v * alpha) / sp.mass) }
@@ -126,52 +127,58 @@ fn land(mut s: State, sp: &Craft, ground: &dyn Fn(f64, f64) -> Option<f64>, c: &
 }
 
 const BEAT_LIFT: f64 = 1.4 / PI;
+/// the angle of attack it pulls to and no further: short of the stall
 const PULL: f64 = 0.34;
-const ASKED: f64 = 0.6;
-const TURN: f64 = PI * 2.0;
-const PAST: f64 = 0.6;
-const LOOP_SPEED: f64 = 1.6;
-/// Rolls and loops, once they are asked for: a flick is one whole roll. None: nothing of the kind is on.
-fn stunt(m: &Air, s: &mut State, c: &Intent, dt: f64) -> Option<Aero> {
+/// g it is turned by with the stick right back, where the vehicle does not say, and pushed by with it right forward
+const PULL_G: f64 = 5.0;
+const PUSH_G: f64 = 3.0;
+/// rad the rudder holds the nose off to one side
+const SLIP: f64 = 0.12;
+/// how quickly the roll comes up to what the stick asks and dies away after it, 1/s
+const ROLL_LAG: f64 = 14.0;
+/// a stick is fine about its middle and all there at its edge
+fn feel(v: f64) -> f64 { v * (0.45 + 0.55 * v.abs()) }
+/// The stick itself, for what has `stunts`: over is how fast it rolls, for as long as it is held; back is how hard the
+/// wing pulls, along its own up. Nothing rolls it level but the player. Let go, the wing carries one weight.
+fn direct(m: &Air, [k_roll, k_pitch, k_pull]: [f64; 3], s: &mut State, c: &Intent, dt: f64) -> Aero {
     let sp = &m.craft;
-    let Some([k_roll, k_pitch, k_pull]) = m.stunts.filter(|_| !s.grounded) else { s.stunt = None; s.asked = 0.0; return None };
     let (over, nose) = (clamp(c.side + c.strafe, -1.0, 1.0), clamp(c.nose + c.lift, -1.0, 1.0));
-    let stick = over.abs().max(nose.abs());
-    s.asked = if c.stunt { ASKED } else { 0f64.max(s.asked - dt) };
-    if s.asked > 0.0 && stick > 0.45 {
-        let way = if over.abs() >= nose.abs() { if over > 0.0 { 1.0 } else { -1.0 } } else { 0.0 };
-        if s.stunt.is_none_or(|w| w.out || w.way != way) { s.stunt = Some(Stunt { yaw: s.stunt.map_or(s.yaw, |w| w.yaw), out: false, way, turned: if way != 0.0 { wrap(s.roll) } else { 0.0 }, to: way * TURN }) }
-        s.asked = 0.0;
-    } else if let Some(t) = s.stunt.as_mut().filter(|t| !t.out && stick < 0.3) { t.out = true }
-    let mut t = s.stunt?;
     let v = 8f64.max(len(s.vel));
-    let [fwd, _, up] = axes(s.yaw, s.pitch, s.roll);
+    let [fwd, right, up] = axes(s.yaw, s.pitch, s.roll);
     let lift = (sp.lift * k_pull * v * v) / sp.mass;
-    let rolls = t.way != 0.0;
-    if t.out && !rolls && s.roll.abs() < m.bank.min(0.5) { s.stunt = None; s.path = 0.0; return None }
-    let mut want = (G * up[1] * if t.out && !rolls { 1.5 } else { 1.9 }) / lift;
-    let (mut roll, mut pull) = (over * k_roll, 0.0);
-    if rolls {
-        if !t.out && over * t.way < -0.5 { t.way = if t.way > 0.0 { -1.0 } else { 1.0 }; t.to = t.way * TURN * 1f64.max(((t.way * t.turned) / TURN).ceil()) }
-        while !t.out && t.way * (t.turned - t.to) > PAST { t.to += t.way * TURN }
-        if t.out {
-            let left = t.to - t.turned;
-            if left.abs() < 0.2 { s.stunt = None; s.path = 0.0; return None }
-            roll = clamp(left * 4.0, -k_roll, k_roll);
-            s.path = 0.0;
-        } else { roll = t.way * 0.6f64.max(over.abs()) * k_roll }
-        t.turned += roll * dt;
-    } else if t.out {
-        roll = if s.pitch.abs() > 1.35 { 0.0 } else { clamp(-s.roll * 4.0, -k_roll, k_roll) };
-        s.path = 0.0;
-    } else if nose.abs() > 0.3 {
-        let waits = nose > 0.0 && v < sp.stall * LOOP_SPEED && up[1] > 0.7 && s.vel[1] < v * 0.2;
-        if waits { want = (G - s.vel[1] * 1.5) / lift } else { want = nose * PULL; pull = nose * 0.5 }
-    }
-    s.stunt = Some(t);
+    let path = asin(clamp(s.vel[1] / v, -1.0, 1.0));
+    // ailerons want air over them
+    s.spin += (feel(over) * k_roll * clamp(v / (sp.stall * 1.3), 0.25, 1.0) - s.spin) * ease(ROLL_LAG, dt);
+    // One weight, less what the slope carries. Kept rolling, the wing pushes while it is upside down and pulls while it
+    // is not, which is how a roll is flown without coming out of it lower.
+    s.rolling += (over.abs() - s.rolling) * ease(if over != 0.0 { 1.6 } else { 6.0 }, dt);
     let now = angle_of_attack(s.vel, fwd, up);
-    s.lever = 1f64.min(s.lever + dt);
-    Some(Aero { roll, pitch: clamp((clamp(want, -PULL, PULL) - now) * 7.0 + pull, -k_pitch, k_pitch), pull: k_pull })
+    let off = clamp((s.path - path) * v, -G, G);
+    let mut want = G * cos(path) * (1.0 - s.rolling) + (1.9 * G + 2.0 * off) * up[1] * s.rolling;
+    if nose != 0.0 {
+        let at = feel(nose);
+        want += if at > 0.0 { at * ((if m.turn_g != 0.0 { m.turn_g } else { PULL_G }) * G - want) } else { at * (PUSH_G * G + want) };
+        s.path = path;
+    } else if s.rolling < 0.2 {
+        // wings level and nobody on the stick: it keeps to the slope it was left on, once the wing has let go of the pull
+        if over != 0.0 || up[1] < 0.0 || right[1].abs() > 0.25 || (now - want / lift).abs() > 0.04 { s.path = path } else { want += clamp(off, -G * 0.4, G * 0.4) }
+    }
+    let mut alpha = clamp(want / lift, -PULL, PULL);
+    // too slow to fly, the nose goes down by itself, and that is the way out of it
+    if v < sp.stall * 1.05 { alpha = alpha.min(0.1) }
+    let slip = (s.vel[0] * right[0] + s.vel[1] * right[1] + s.vel[2] * right[2]) / v;
+    // the nose goes round with the path (the second half), and closes on what is asked (the first)
+    let pitch = (alpha - now) * 7.0 + if v < sp.stall { 0.0 } else { (lift * now - G * up[1]) / v };
+    let yaw = (slip + SLIP * c.turn) * 4.0 - (G * right[1]) / v;
+    Aero { roll: s.spin, pitch: clamp(pitch, -k_pitch, k_pitch), yaw: clamp(yaw, -sp.rate[2], sp.rate[2]), pull: k_pull }
+}
+/// The way it is going, for a view that keeps the horizon: the nose's own heading, except that one which has come over
+/// the top of a loop points back and is not going back yet. Left flying upside down it is, and the view comes round.
+fn heading(s: &mut State, dt: f64) {
+    if cos(s.pitch) < 0.25 { return }
+    let back = wrap(s.yaw - s.heading).abs() > PI / 2.0 && cos(s.roll) < 0.0;
+    s.back = if back { s.back + dt } else { 0.0 };
+    s.heading = if back && s.back < 4.0 { wrap(s.yaw + PI) } else { s.yaw };
 }
 /// how far it leans with the stick right over
 fn full_bank(m: &Air, v: f64) -> f64 {
@@ -185,7 +192,6 @@ fn wing(m: &Air, s: &mut State, c: &Intent, dt: f64) -> Stick {
     let (v, level, stick) = (len(s.vel), hypot(s.vel[0], s.vel[2]), clamp(c.nose + c.lift, -1.0, 1.0));
     let mut out = Stick { yaw: c.turn + if s.grounded { c.side } else { 0.0 }, boost: c.boost && !flaps, ..Default::default() };
     if c.fwd > 0.0 || stick > 0.0 || s.vel[1] < -4.0 { s.parked = false } else if s.grounded && s.speed.abs() < 1.5 { s.parked = true }
-    if let Some(a) = stunt(m, s, c, dt) { return Stick { yaw: 0.0, throttle: s.lever, aero: Some(a), ..out } }
     if flaps {
         let want = if c.fwd > 0.0 { sp.stall * if c.boost { 4.0 } else { 2.8 } } else { sp.stall * 1.7 };
         let up = if stick > 0.0 { clamp(0.4 + (sp.stall * 2.2 - v) * 0.2, 0.3, 0.9) } else { 0.0 };
@@ -200,10 +206,13 @@ fn wing(m: &Air, s: &mut State, c: &Intent, dt: f64) -> Stick {
         if s.parked { s.lever = 0.0 }
         out.throttle = s.lever;
         out.brake = c.jump || s.parked || (c.fwd < 0.0 && (s.grounded || s.lever <= 0.0));
-        if stick != 0.0 { s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb) } else if s.path.abs() < 0.12 { s.path *= exp(-2.0 * dt) }
+        // (in the air the stick of what has stunts is the wing's own: `direct`)
+        if m.stunts.is_some() && !s.grounded {} else if stick != 0.0 { s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb) } else if s.path.abs() < 0.12 { s.path *= exp(-2.0 * dt) }
         let spare = (v - sp.stall * 1.08) / (sp.stall * 0.25);
-        if !s.grounded { s.path = s.path.min(clamp(spare, -0.25, 1.0) * 1.2) }
+        if !s.grounded && m.stunts.is_none() { s.path = s.path.min(clamp(spare, -0.25, 1.0) * 1.2) }
     }
+    if let Some(k) = m.stunts.filter(|_| !s.grounded) { return Stick { aero: Some(direct(m, k, s, c, dt)), ..out } }
+    (s.spin, s.rolling) = (0.0, 0.0);
     let bank = wrap((if s.grounded { 0.0 } else { clamp(c.side + c.strafe, -1.0, 1.0) * full_bank(m, v) }) - s.roll);
     out.roll = if bank.abs() < 0.004 { 0.0 } else { clamp((bank * 4.0) / sp.rate[1], -1.0, 1.0) };
     let now = atan2(s.vel[1], 0.5f64.max(level));
@@ -255,6 +264,7 @@ pub fn step(m: &Air, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Ar
     let n = fly(sp, &State { at: [s.at[0], foot + sp.clearance, s.at[2]], ..*s }, &stick, dt, &under);
     let d = [n.at[0] - s.at[0], n.at[1] - sp.clearance - foot, n.at[2] - s.at[2]];
     *s = State { at: s.at, ..n };
+    heading(s, dt);
     s.bump = travel(s, d, body, 0.25, w, false);
     if s.bump > 6.0 && has_wings { s.path = s.path.max(0.1); s.lever *= 0.6 }
     s.speed = hypot(s.vel[0], s.vel[2]) * if sin(s.yaw) * s.vel[0] - cos(s.yaw) * s.vel[2] < -0.5 { -1.0 } else { 1.0 };

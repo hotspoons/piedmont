@@ -18,8 +18,8 @@ struct Hands(u32);
 impl Hands {
     fn pick(&mut self, of: &[f64]) -> f64 { self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); of[(self.0 >> 8) as usize % of.len()] }
     fn next(&mut self, first: bool, was: Intent) -> Intent {
-        if !first { return Intent { jump: false, stunt: false, ..was } }
-        Intent { fwd: self.pick(&[1.0, 1.0, 0.6, 0.0, -0.5, -1.0]), side: self.pick(&[0.0, 0.0, 0.5, -0.4, 1.0, -1.0]), strafe: self.pick(&[0.0, 0.0, 0.0, 1.0, -0.7]), turn: self.pick(&[0.0, 0.0, 0.6, -1.0]), lift: self.pick(&[0.0, 0.0, 1.0, -1.0]), nose: self.pick(&[0.0, 0.0, 0.8, -0.5]), boost: self.pick(&[0.0, 1.0]) > 0.0, jump: self.pick(&[0.0, 0.0, 1.0]) > 0.0, stunt: self.pick(&[0.0, 1.0]) > 0.0, quick: None }
+        if !first { return Intent { jump: false, ..was } }
+        Intent { fwd: self.pick(&[1.0, 1.0, 0.6, 0.0, -0.5, -1.0]), side: self.pick(&[0.0, 0.0, 0.5, -0.4, 1.0, -1.0]), strafe: self.pick(&[0.0, 0.0, 0.0, 1.0, -0.7]), turn: self.pick(&[0.0, 0.0, 0.6, -1.0]), lift: self.pick(&[0.0, 0.0, 1.0, -1.0]), nose: self.pick(&[0.0, 0.0, 0.8, -0.5]), boost: self.pick(&[0.0, 1.0]) > 0.0, jump: self.pick(&[0.0, 0.0, 1.0]) > 0.0, quick: None }
     }
 }
 fn ride(lib: &Library, id: &str, seed: u32, from: [f64; 5], lines: usize, first: bool) -> Vec<Vec<f64>> {
@@ -40,7 +40,7 @@ fn ride(lib: &Library, id: &str, seed: u32, from: [f64; 5], lines: usize, first:
         step(&row, &mut s, &c, [1.0 / 60.0, 1.0 / 40.0, 1.0 / 130.0][i % 3], &PhysicsAround { physics: &p, land: &Hills, skip: [None; 2] }, first);
         if i % 15 != 14 { continue }
         let n = |v: bool| f64::from(u8::from(v));
-        out.push(vec![s.at[0], s.at[1], s.at[2], s.vel[0], s.vel[1], s.vel[2], s.yaw, s.pitch, s.roll, s.phase, n(s.stalled), n(s.grounded), s.speed, s.slide, s.look[0], s.steer, s.effort, s.lever, n(s.parked), s.path, s.asked, n(s.lit), n(s.wet), s.bump, s.climb, s.stunt.map_or(9.0, |w| w.way), s.stunt.map_or(0.0, |w| w.turned)]);
+        out.push(vec![s.at[0], s.at[1], s.at[2], s.vel[0], s.vel[1], s.vel[2], s.yaw, s.pitch, s.roll, s.phase, n(s.stalled), n(s.grounded), s.speed, s.slide, s.look[0], s.steer, s.effort, s.lever, n(s.parked), s.path, s.spin, n(s.lit), n(s.wet), s.bump, s.climb, s.rolling, s.heading]);
     }
     out
 }

@@ -20,8 +20,8 @@ export function hands(seed: number) {
   let s = seed >>> 0
   const pick = (of: number[]) => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return of[(s >>> 8) % of.length] }
   return (first: boolean, was: Intent): Intent => (first
-    ? { fwd: pick([1, 1, 0.6, 0, -0.5, -1]), side: pick([0, 0, 0.5, -0.4, 1, -1]), strafe: pick([0, 0, 0, 1, -0.7]), turn: pick([0, 0, 0.6, -1]), lift: pick([0, 0, 1, -1]), nose: pick([0, 0, 0.8, -0.5]), boost: pick([0, 1]) > 0, jump: pick([0, 0, 1]) > 0, stunt: pick([0, 1]) > 0 }
-    : { ...was, jump: false, stunt: false })
+    ? { fwd: pick([1, 1, 0.6, 0, -0.5, -1]), side: pick([0, 0, 0.5, -0.4, 1, -1]), strafe: pick([0, 0, 0, 1, -0.7]), turn: pick([0, 0, 0.6, -1]), lift: pick([0, 0, 1, -1]), nose: pick([0, 0, 0.8, -0.5]), boost: pick([0, 1]) > 0, jump: pick([0, 0, 1]) > 0 }
+    : { ...was, jump: false })
 }
 export function ride(id: string, seed: number, from: [number, number, number, number, number], seconds: number, first = false): number[][] {
   const phys = new PhysicsWorld({ maxSteps: 1 }), terrain = new Terrain(phys, hill, { tile: 64, cells: 64, radius: 180, minCoverage: 0.15 }), out: number[][] = []
@@ -42,8 +42,8 @@ export function ride(id: string, seed: number, from: [number, number, number, nu
     stepMode(row, s, c, dt, around, first)
     t += dt
     if (i % 15 !== 14) continue
-    const n = (v: boolean) => (v ? 1 : 0), w = s.stunt
-    out.push([s.at.x, s.at.y, s.at.z, s.vel.x, s.vel.y, s.vel.z, s.yaw, s.pitch, s.roll, s.phase, n(s.stalled), n(s.grounded), s.speed, s.slide, s.look.yaw, s.steer, s.effort, s.lever, n(s.parked), s.path, s.asked, n(s.lit), n(s.wet), s.bump, s.climb, w ? w.way : 9, w ? w.turned : 0])
+    const n = (v: boolean) => (v ? 1 : 0)
+    out.push([s.at.x, s.at.y, s.at.z, s.vel.x, s.vel.y, s.vel.z, s.yaw, s.pitch, s.roll, s.phase, n(s.stalled), n(s.grounded), s.speed, s.slide, s.look.yaw, s.steer, s.effort, s.lever, n(s.parked), s.path, s.spin, n(s.lit), n(s.wet), s.bump, s.climb, s.rolling, s.heading])
   }
   return out
 }

@@ -152,7 +152,11 @@ when the wasm is the default. Two live versions of a rule is the state to be in 
 
 **What was built, 2026-12-28.** Rich asked for the core loop, the Vulkan side and both hosts in Rust, so the first native game does not follow the order above: it has a small renderer of its own and not three.js.
 It is a slice through stages 2 and 3: the loop, Rapier and the car, the same bits as the TypeScript's; a real map's ground, roads, houses and traffic; a window; modules on four subsystems; and `GameRun`, unchanged, on top.
-[What it lacks](../../../rust/README.md#what-is-not-there), and [how to extend it](../../../rust/MODULES.md). Way D, our own renderer in a native host, is still open and is the short way to the web game's looks.
+[What it lacks](../../../rust/README.md#what-is-not-there), and [how to extend it](../../../rust/MODULES.md). 
+**The second stage, the same day.** Everything the web game moves in or on, getting in and out, its keys and pad, and the unchanged `lamplighters.ts` won by keys and mouse. A real map was compared with the web game's own page.
+
+**Decided, 2026-12-28.** One renderer, ours, in Rust, for the native game and the page; three.js goes. Way D is closed with that. What was tried for it: the native scene as it stands was built for wasm32 with wgpu's WebGPU alone, not a line changed, and drew a car in
+headless Chromium. It was 327 KB of wasm, 87 KB compressed. The engine passes `cargo check` for wasm32, but reads files, starts threads and asks the clock in ways a page has not got.
 
 This changes [the portable engine](PLAN-PORTABLE-ENGINE.md) in one point. There the guest is the simulation as wasm in every host.
 Here the core is a crate: wasm in a page, plain machine code natively. A wasm core inside a native host would lose threads and some speed and

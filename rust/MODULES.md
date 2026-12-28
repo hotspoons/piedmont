@@ -78,6 +78,8 @@ The file is the one the web engine runs, with [the same API](../docs/guide/progr
 
 ## The subsystems a module can hook
 
+Whoever walks, rides, flies or floats is moved by `rider.step`, and a WebAssembly module cannot see that yet. Rust compiled in can replace it or come between, as any subsystem.
+
 Written by `cargo run -p piedmont-host --bin bindings -- --hooks`. The car, the physics and the camera have one row. Their axes are the scene's: x east, y up, z south.
 
 Version 1 of the hooks.

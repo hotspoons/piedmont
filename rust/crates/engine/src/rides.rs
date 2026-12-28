@@ -67,7 +67,7 @@ impl Rider {
         let (a, b) = (&self.was, &self.state);
         let to = |a: f64, b: f64| a + (b - a) * k;
         let turn = |a: f64, b: f64| a + wrap(b - a) * k;
-        State { at: [0, 1, 2].map(|i| to(a.at[i], b.at[i])), yaw: turn(a.yaw, b.yaw), pitch: turn(a.pitch, b.pitch), roll: turn(a.roll, b.roll), ..*b }
+        State { at: [0, 1, 2].map(|i| to(a.at[i], b.at[i])), yaw: turn(a.yaw, b.yaw), heading: turn(a.heading, b.heading), pitch: turn(a.pitch, b.pitch), roll: turn(a.roll, b.roll), ..*b }
     }
     /// turn the view: the walker's head, or the camera round everything else
     pub fn look_by(&mut self, yaw: f64, pitch: f64) {
@@ -95,7 +95,7 @@ impl Rider {
         let (s, v, foot) = (self.seen(alpha), self.row.view, self.row.on_foot());
         let air = self.row.medium == Medium::Air;
         // through a roll or a loop the view keeps the way it was going
-        let yaw = if foot { s.look[0] } else { s.stunt.map_or(s.yaw, |t| t.yaw) + self.turn[0] };
+        let yaw = if foot { s.look[0] } else { self.turn[0] + if self.row.scheme == "wing" { s.heading } else { s.yaw } };
         let way = |yaw: f64, pitch: f64| [yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos()];
         let [f, r, u] = axes(s.yaw, s.pitch, s.roll);
         if self.view == View::First {
@@ -115,7 +115,7 @@ impl Rider {
         }
         let locked = self.view == View::Locked && air && !self.afoot();
         let winged = matches!(self.row.scheme.as_str(), "wing" | "flap");
-        let pitch = if foot { s.look[1].min(std::f64::consts::FRAC_PI_4) } else { self.turn[1] + if winged && s.stunt.is_none() { s.path * 0.8 } else { 0.0 } };
+        let pitch = if foot { s.look[1].min(std::f64::consts::FRAC_PI_4) } else { self.turn[1] + if winged { clamp(s.path * 0.8, -0.6, 0.6) } else { 0.0 } };
         let back = v.back * (1.0 + clamp(s.speed.abs() / 260.0, 0.0, 0.35));
         if self.snap { (self.cam, self.back) = ([yaw, pitch], back) }
         let k = if foot { 1.0 } else { ease(5.5, dt) };
