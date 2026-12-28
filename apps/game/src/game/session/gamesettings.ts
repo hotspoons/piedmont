@@ -23,7 +23,7 @@ export type Action =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'handbrake'
   | 'drive' | 'freefly' | 'walk' | 'enter' | 'gear' | 'recover' | 'lights' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
   | 'sprint' | 'run' | 'footMap' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
-  | 'yawLeft' | 'yawRight' | 'stunt' | 'airFire' | 'airLights'
+  | 'yawLeft' | 'yawRight' | 'airFire' | 'airLights'
   | 'strike' | 'heavy' | 'guard' | 'dodge'
   | 'cast' | 'nextSpell' | 'nextWeapon'
   | 'objPrev' | 'objNext' | 'objList'
@@ -33,7 +33,7 @@ export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
   'drive', 'freefly', 'walk', 'enter', 'gear', 'recover', 'lights', 'camera', 'map', 'fire', 'gun', 'interface',
   'sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
-  'yawLeft', 'yawRight', 'stunt', 'airFire', 'airLights',
+  'yawLeft', 'yawRight', 'airFire', 'airLights',
   'strike', 'heavy', 'guard', 'dodge',
   'cast', 'nextSpell', 'nextWeapon',
   'objPrev', 'objNext', 'objList',
@@ -68,11 +68,10 @@ export const ACTION_LABELS: Record<Action, string> = {
   sink: 'In the air: down',
   noseUp: 'In the air: nose up / back',
   noseDown: 'In the air: nose down / forward',
-  rollLeft: 'In the air: bank or slide left',
-  rollRight: 'In the air: bank or slide right',
+  rollLeft: 'In the air: roll, bank or slide left',
+  rollRight: 'In the air: roll, bank or slide right',
   yawLeft: 'In the air: turn left, or left rudder',
   yawRight: 'In the air: turn right, or right rudder',
-  stunt: 'Plane, jet: with the stick held over, roll or loop',
   airFire: 'In the air: fire (hold)',
   airLights: 'In the air: lights',
   strike: 'Fighting on foot: strike, or fire what is in the hand (or click)',
@@ -124,7 +123,6 @@ export const DEFAULT_KEYS: KeyBindings = {
   rollRight: ['ArrowRight'],
   yawLeft: ['KeyQ'],
   yawRight: ['KeyE'],
-  stunt: ['KeyX'],
   airFire: ['ControlLeft'],
   // the lights' own key does it in the air as well
   airLights: [],
@@ -147,14 +145,14 @@ export const DEFAULT_KEYS: KeyBindings = {
   confirm: ['Enter'],
 }
 /** the controls that mean something only out of the car: in it their keys are the car's */
-export const MODE_ACTIONS: readonly Action[] = ['sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'stunt', 'airFire', 'airLights', 'strike', 'heavy', 'guard', 'dodge']
+export const MODE_ACTIONS: readonly Action[] = ['sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'airFire', 'airLights', 'strike', 'heavy', 'guard', 'dodge']
 /** fighting on foot (game/npc): they mean something only while there is anybody to fight */
 export const FIGHT_ACTIONS: readonly Action[] = ['strike', 'heavy', 'guard', 'dodge']
 /** magic and weapons (game/powers): on foot or in anything, while the player has some */
 export const POWER_ACTIONS: readonly Action[] = ['cast', 'nextSpell', 'nextWeapon']
 /** whatever is on its own feet: a person, an animal, and what has wings while it stands (`ModePlayer.afoot`) */
 export const WALK_ACTIONS: readonly Action[] = ['run', 'footMap']
-const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.includes(a) && !WALK_ACTIONS.includes(a) && a !== 'turnLeft' && a !== 'turnRight' && a !== 'stunt')
+const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.includes(a) && !WALK_ACTIONS.includes(a) && a !== 'turnLeft' && a !== 'turnRight')
 /**
  * Which of those each kind of mode listens to. While it does, they come before anything else on the
  * same key: Q turns a walker and pages the objectives for a driver, and the arrows are a pilot's
@@ -167,7 +165,7 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
   ground: ['sprint', 'jump'],
   boat: ['sprint', 'jump'],
   rotor: AIR,
-  wing: [...AIR, 'stunt'],
+  wing: AIR,
   flap: AIR,
 }
 /**
@@ -182,8 +180,8 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
  *                                               View (the left centre button)  chase / cockpit
  *
  * In a vehicle with no weapons of its own RB holds the driver's gun out of the window and LB fires it.
- * In the air LB and RB turn it, or are the rudder, X fires and B is the lights. A click of the left
- * stick held over rolls or loops what can.
+ * In the air LB and RB turn it, or are the rudder, X fires and B is the lights. The stick of the plane
+ * and the jet is a real one: over rolls, for as long as it is held, and back pulls.
  *
  * B is the menus' "back" and is left free on the road. Changing how you get about is NOT on the pad by
  * default (Rich: "flight modes should not be a button at all"); it can be bound, and the Escape menu
@@ -225,7 +223,6 @@ export const DEFAULT_PAD: PadBindings = {
   rollRight: [],
   yawLeft: ['b4'],
   yawRight: ['b5'],
-  stunt: ['b10'],
   airFire: ['b2'],
   airLights: ['b1'],
   strike: ['b2'],

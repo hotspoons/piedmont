@@ -51,6 +51,10 @@ export interface GameMenuHost {
   tuning(): void
   /** the ways of getting about this world offers, and the free camera */
   transport: { list(): { value: string; label: string }[]; get(): string; set(id: string): void }
+  /** every world there is, for going to another */
+  worlds?: { list(): { id: string; name: string; about: string }[]; current(): string; open(id: string): void }
+  /** the share of people who jump clear of a car, 0 to 1 */
+  dodge?: { get(): number; set(v: number): void }
   race: { active(): boolean; abandon(): void }
   display: {
     /** `date`: today; `pick`: the day `date` below says; or a season by its name */
@@ -181,6 +185,9 @@ export class GameMenu {
     if (h.games?.list().length && p.allows('game.levels')) {
       out.push({ id: 'games', label: 'Games', icon: 'g-games', note: 'These play on any map.', items: () => this.games() })
     }
+    if ((h.worlds?.list().length ?? 0) > 1 && p.allows('game.worlds')) {
+      out.push({ id: 'worlds', label: 'Worlds', icon: 'g-layers', value: () => String(h.worlds!.list().length), note: 'Going to another loads the page again.', items: () => this.worlds() })
+    }
     // a section with nothing left in it is not offered
     const settings: (MenuSection & { items: () => MenuItem[] })[] = [
       { id: 'play', label: 'Playing', icon: 'g-playing', items: () => this.playing() },
@@ -208,6 +215,11 @@ export class GameMenu {
     return L.list().map((l) => ({ kind: 'action' as const, label: l.name, hint: l.id === cur ? 'Playing now. Choose it to start from the top.' : undefined, onSelect: () => L.open(l.id) }))
   }
 
+  private worlds(): MenuItem[] {
+    const W = this.h.worlds!, cur = W.current()
+    return W.list().map((w) => ({ kind: 'action' as const, label: w.name, hint: w.id === cur ? `You are here. ${w.about}` : w.about, onSelect: () => (w.id === cur ? this.h.resume() : W.open(w.id)) }))
+  }
+
   private games(): MenuItem[] {
     const G = this.h.games!
     const cur = G.current()
@@ -224,6 +236,7 @@ export class GameMenu {
     if (p.transport && p.allows('game.transport')) {
       items.push(choice('Getting about', { options: h.transport.list(), get: () => h.transport.get(), set: (v) => h.transport.set(v) }, 'Tab goes to the next one while you play'))
     }
+    if (h.dodge && p.allows('game.dodge')) items.push({ kind: 'slider', label: 'People jump clear of cars', min: 0, max: 100, step: 5, get: () => Math.round(h.dodge!.get() * 100), set: (v) => h.dodge!.set(v / 100), format: (v: number) => (v <= 0 ? 'never' : v >= 100 ? 'always' : `${v}%`), hint: 'Anybody fighting you never does' })
     if (p.allows('controls.recover')) items.push(choice('Recover also repairs', h.recover, 'Whether R takes the dents out as well as putting the car back on its wheels'))
     if (p.allows('game.physics')) {
       const opts = ['world', 'on', 'off'] as const
@@ -240,6 +253,9 @@ export class GameMenu {
         flag('Map leans back', { get: () => !s().mapFlat, set: (v) => { h.settings.update((d) => (d.mapFlat = !v)); h.applyBindings() } }, 'You see further ahead. Off looks straight down'),
         choice('Map size', { options: [{ value: 'small', label: 'small' }, { value: 'medium', label: 'medium' }, { value: 'large', label: 'large' }], get: () => s().mapSize, set: (v) => { h.settings.update((d) => (d.mapSize = v as 'small' | 'medium' | 'large')); h.applyBindings() } }),
       )
+    }
+    if (p.developer && p.allows('game.developer')) {
+      items.push(flag('Developer view', { get: () => h.mode.get() === 'dev', set: (v) => h.mode.set(v ? 'dev' : 'game') }, 'A bar with the world picker, search and position'))
     }
     return items
   }
@@ -367,9 +383,6 @@ export class GameMenu {
     if (p.allows('display.interface')) items.push(flag('Hide the interface', d.interface, 'M. Nothing on screen but the world'))
     if (p.allows('display.perf')) items.push(flag('Performance stats', d.perf, 'F7. Frame rate, slow frames, draw calls and memory'))
     if (p.allows('display.theme')) items.push(choice('Panels', d.theme, 'The colours of the settings and tuning panels'))
-    if (p.developer && p.allows('game.developer')) {
-      items.push(flag('Developer view', { get: () => h.mode.get() === 'dev', set: (v) => h.mode.set(v ? 'dev' : 'game') }, 'A bar with the world picker, search and position'))
-    }
     return items
   }
 

@@ -25,7 +25,7 @@
     "height": 220,
     "start": 170,
     "spool": 0.9,
-    "turnG": 7,
+    "turnG": 9,
     "stunts": { "roll": 3.6, "pitch": 1.6, "pull": 1.4 },
     "thins": { "scale": 9000, "least": 0.6 }
   },

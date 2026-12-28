@@ -85,6 +85,8 @@ export const SETTING_CONTROLS = {
   'game.restart': 'restart from the start point',
   'game.levels': 'the level select: the world’s other stages',
   'game.transport': 'the getting-about choice in the menu',
+  'game.worlds': 'the list of worlds to go to',
+  'game.dodge': 'how many people jump clear of a car',
   'game.physics': 'the physics world: the world’s default, or on, or off',
 } as const
 export type SettingControl = keyof typeof SETTING_CONTROLS

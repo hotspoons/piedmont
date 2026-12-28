@@ -831,6 +831,9 @@ export class ViewerUI {
 
   // ---- public handles ----------------------------------------------------------------------
 
+  /** every world there is */
+  get worlds(): readonly IndexEntry[] { return this.sites }
+
   setSites(sites: IndexEntry[], current: string) {
     this.sites = sites
     this.current = current

@@ -155,9 +155,10 @@ stick, as far as its wings carry it), and a craft's `thins` (drag that falls wit
 for a car or a craft alike, from 45 m/s. `roar` on a row gives it a jet's noise (`audio/roar.ts`); `state.lit` is the burner.
 `ui/modehints.ts` is the line shown when the player gets in.
 
-**Rolls and loops**: `motion.stunts` on an air row, absent for what does not. `stunt()` in `modes/air.ts` flies them
-once `Intent.stunt` comes with the stick over, until the stick is let go (the button need not be held), and then brings it
-level the short way. The throttle in the air is `Intent.fwd` alone and the pad's shoulders are `Intent.turn` alone:
+**The stick**: with `motion.stunts` on an air row the stick is the ailerons and the elevator themselves (`direct()` in
+`modes/air.ts`): over is a rate of roll for as long as it is held, let go the bank stays, back is g along the wing's own
+up. No button asks for a roll or a loop, and nothing levels it. Without `stunts` (what flaps) the player asks for a bank
+and a slope and it levels by itself. `state.heading` is what the view from behind follows through a loop. The throttle in the air is `Intent.fwd` alone and the pad's shoulders are `Intent.turn` alone:
 `padlayout.test.ts` goes through every flying mode for it.
 
 **Guns**: `guns` on a row gives an aircraft its muzzles, and `cone` how far they follow the view. A vehicle

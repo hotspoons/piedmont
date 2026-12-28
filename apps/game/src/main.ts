@@ -665,6 +665,13 @@ const menu = new GameMenu({
     get: () => currentMode() ?? 'fly',
     set: (id) => setMode(isMode(id) ? id : null),
   },
+  worlds: {
+    list: () => ui.worlds.map((s) => ({ id: s.slug, name: placeName(s.slug), about: `${(s.length_m / 1000).toFixed(1)} km of main road` })),
+    current: () => site?.manifest.slug ?? '',
+    // the page again, and not only the world: two big ones in one page are more than some machines have room for
+    open: (slug) => url.navigate({ slug, set: { level: null, game: null } }),
+  },
+  dodge: { get: () => T.PEOPLE_DODGE, set: (v) => { tuneKey('PEOPLE_DODGE')?.set(v); onTuneChange() } },
   race: {
     active: () => { const ph = raceWorld?.state.phase; return ph === 'armed' || ph === 'countdown' || ph === 'running' },
     abandon: () => { raceWorld?.session.abandon(); toast('Race abandoned. Drive back into the ring to try again', 'info', 5000) },
