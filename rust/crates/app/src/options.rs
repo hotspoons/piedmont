@@ -53,7 +53,7 @@ const LETTERS: [&str; 26] = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "Ke
 fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
     plan.split(',').map(|p| {
         let (k, s) = p.split_once(':').ok_or_else(|| format!("--keys: \"{p}\" is not keys:seconds"))?;
-        let codes = k.chars().filter(|c| *c != '-').map(|c| Ok(match c { 'W' => "KeyW", 'A' => "KeyA", 'S' => "KeyS", 'D' => "KeyD", 'R' => "KeyR", 'H' => "ShiftLeft", 'J' => "Space", 'a'..='z' => LETTERS[c as usize - 'a' as usize], _ => return Err(format!("--keys knows W A S D R, H for the left shift, J for the space bar and a small letter for its own key, not {c}")) })).collect::<Result<_, _>>()?;
+        let codes = k.chars().filter(|c| *c != '-').map(|c| Ok(match c { 'W' => "KeyW", 'A' => "KeyA", 'S' => "KeyS", 'D' => "KeyD", 'R' => "KeyR", 'H' => "ShiftLeft", 'J' => "Space", 'T' => "Tab", 'a'..='z' => LETTERS[c as usize - 'a' as usize], _ => return Err(format!("--keys knows W A S D R, H for the left shift, J for the space bar, T for Tab and a small letter for its own key, not {c}")) })).collect::<Result<_, _>>()?;
         Ok((codes, s.parse().map_err(|_| format!("--keys: {s} is not a number of seconds"))?))
     }).collect()
 }
@@ -166,7 +166,7 @@ impl Options {
             o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
             o.start.vehicles.push(t);
         }
-        o.kept = Settings { map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects };
+        o.kept = Settings { hold: Settings::read(&kept).hold, map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects };
         Ok(Some(o))
     }
     /// when it is, on a map that many degrees east. A run without a window has the same day every time, 15 October 2026.
@@ -188,7 +188,7 @@ pub fn press(o: &Options, w: &mut World, t: f64) {
     let i = &mut w.input;
     if o.keys.is_empty() { return }
     let now = o.held(t).unwrap_or(&[]);
-    for k in LETTERS.iter().chain(&["ShiftLeft", "Space"]) { if now.contains(k) { i.press(k) } else { i.release(k) } }
+    for k in LETTERS.iter().chain(&["ShiftLeft", "Space", "Tab"]) { if now.contains(k) { i.press(k) } else { i.release(k) } }
 }
 #[cfg(test)]
 mod tests {

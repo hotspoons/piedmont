@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
-pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64 }
-impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7 } } }
+pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64 }
+impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5 } } }
 impl Settings {
     /// whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Settings {
@@ -17,13 +17,13 @@ impl Settings {
         Settings {
             map: v["map"].as_str().filter(|s| !s.is_empty()).map(String::from), vehicle: v["vehicle"].as_str().filter(|s| !s.is_empty()).map_or(d.vehicle, String::from),
             weather: v["weather"].as_str().and_then(Choice::named).unwrap_or(d.weather), hour: v["hour"].as_f64().filter(|h| (0.0..24.0).contains(h)),
-            season: v["season"].as_str().and_then(|s| SEASONS.iter().position(|x| x.0 == s)).unwrap_or(d.season), volume: of("volume", d.volume), engine: of("engine", d.engine), effects: of("effects", d.effects),
+            season: v["season"].as_str().and_then(|s| SEASONS.iter().position(|x| x.0 == s)).unwrap_or(d.season), volume: of("volume", d.volume), engine: of("engine", d.engine), effects: of("effects", d.effects), hold: v["hold"].as_f64().filter(|s| (0.2..=3.0).contains(s)).unwrap_or(d.hold),
         }
     }
     /// writes them into what is kept already, and leaves the rest of that alone
     pub fn write(&self, v: &mut Value) {
         if !v.is_object() { *v = json!({}) }
-        for (k, x) in [("vehicle", json!(self.vehicle)), ("weather", json!(self.weather.name())), ("season", json!(SEASONS[self.season].0)), ("volume", json!(self.volume)), ("engine", json!(self.engine)), ("effects", json!(self.effects))] { v[k] = x }
+        for (k, x) in [("vehicle", json!(self.vehicle)), ("weather", json!(self.weather.name())), ("season", json!(SEASONS[self.season].0)), ("volume", json!(self.volume)), ("engine", json!(self.engine)), ("effects", json!(self.effects)), ("hold", json!(self.hold))] { v[k] = x }
         if let Some(m) = &self.map { v["map"] = json!(m) }
         if let Some(h) = self.hour { v["hour"] = json!(h) }
     }
@@ -80,6 +80,7 @@ impl Menu {
     }
     /// Once a picture, with the pad as it is: gives back what the game is to have of it, which is nothing while this is open.
     pub fn pad(&mut self, w: &mut World, p: Pad, dt: f64) -> Pad {
+        w.input.patience = self.now.hold;
         let was = std::mem::replace(&mut self.was, p);
         let down = |p: &Pad, a: Act| p.connected && match a {
             Act::Up => p.buttons[12] > 0.5 || p.axes[1] < -0.6, Act::Down => p.buttons[13] > 0.5 || p.axes[1] > 0.6,
@@ -210,8 +211,8 @@ fn hour(w: &World) -> (i64, f64) { let h = w.date / 3_600_000.0 + east(w) / 15.0
 
 /// What does what, as the game has it now and not as somebody once wrote it down.
 fn table(w: &World) -> Vec<[String; 3]> {
-    const ALL: [(&str, &str); 25] = [
-        ("Drive, walk", "throttle"), ("Brake, back", "brake"), ("Left", "steerLeft"), ("Right", "steerRight"), ("Handbrake", "handbrake"), ("Get in or out", "enter"), ("Back on the road", "recover"), ("Next vehicle", "drive"), ("The one before", "before"), ("On foot", "walk"), ("Camera", "camera"), ("Fly freely", "freefly"), ("Lights", "lights"), ("Hide the display", "interface"), ("Horn", "horn"),
+    const ALL: [(&str, &str); 26] = [
+        ("Drive, walk", "throttle"), ("Brake, back", "brake"), ("Left", "steerLeft"), ("Right", "steerRight"), ("Handbrake", "handbrake"), ("Get in or out", "enter"), ("Back on the road", "recover"), ("Next vehicle", "drive"), ("The one before", "before"), ("A new one of it", "fresh"), ("On foot", "walk"), ("Camera", "camera"), ("Fly freely", "freefly"), ("Lights", "lights"), ("Hide the display", "interface"), ("Horn", "horn"),
         ("Jump", "jump"), ("Up, in the air", "rise"), ("Down, in the air", "sink"), ("Strike", "strike"), ("Heavy blow", "heavy"), ("Guard", "guard"), ("Dodge", "dodge"), ("Cast the spell", "cast"), ("Next weapon", "nextWeapon"), ("Menu", "pause"),
     ];
     let name = |c: &str| -> String {
@@ -224,8 +225,8 @@ fn table(w: &World) -> Vec<[String; 3]> {
     ALL.iter().map(|(what, a)| {
         let of = |t: &std::collections::BTreeMap<String, Vec<String>>| t.get(*a).and_then(|c| c.first()).map_or(String::new(), |c| name(c));
         let cross = |b: &str| if w.input.taken(b) { String::new() } else { name(b) };
-        let pad = match *a { "recover" => "Y, held".into(), "drive" => cross("b15"), "before" => cross("b14"), _ => of(&w.input.pads) };
-        [what.to_string(), if *a == "before" { "Shift Tab".into() } else { of(&w.input.keys) }, pad]
+        let pad = match *a { "recover" => "Y, held".into(), "drive" => cross("b15"), "before" => cross("b14"), "fresh" => "either, held".into(), _ => of(&w.input.pads) };
+        [what.to_string(), if *a == "before" { "Shift Tab".into() } else if *a == "fresh" { "Tab, held".into() } else { of(&w.input.keys) }, pad]
     }).chain([looks]).collect()
 }
 
@@ -290,7 +291,7 @@ mod tests {
     }
     #[test]
     fn settings_come_back() {
-        let s = Settings { map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
+        let s = Settings { hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
         let mut v = json!({ "data": "/maps" });
         s.write(&mut v);
         assert!(v["data"] == "/maps" && Settings::read(&v) == s);

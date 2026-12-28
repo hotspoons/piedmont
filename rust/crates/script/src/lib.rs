@@ -136,6 +136,8 @@ impl Door for Hands<'_> {
                         if w.car.is_some() && w.mode() == id { if let Some(f) = from { w.place(f.at[0], f.at[2], f.yaw - std::f64::consts::FRAC_PI_2) } Ok(()) } else { w.set_mode(&id, from) }
                     }
                     "place" => { let (x, z, d) = at.ok_or("where?")?; w.leave(&id, [x, z], north(d, 0.0)).map(|n| made = json!(n)) }
+                    // a new one on the nearest road, as when the key is held
+                    "fresh" => { let id = if id.is_empty() { w.mode().to_string() } else { id.clone() }; w.fresh(&id) }
                     "enter" => w.board().then_some(()).ok_or_else(|| "nothing here to get into".into()),
                     "exit" => w.alight().map_err(String::from),
                     _ => Ok(()),

@@ -67,6 +67,18 @@ pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
         p.line(left, foot, &format!("{:>3.0} mph  {}{up}{}", w.heading().1 * 2.236_936, w.name(), if w.paused { "  paused" } else { "" }), white);
         foot -= step * 1.3;
     }
+    if let Some((what, part)) = b.hold {
+        // the one ring for everything that is held
+        const N: usize = 40;
+        let (x, y, r) = (p.size[0] / 2.0, p.size[1] * 0.6, 13.0 * dot);
+        for i in 0..N {
+            let (s, c) = (i as f32 / N as f32 * std::f32::consts::TAU).sin_cos();
+            let ink = if (i as f64) < part * N as f64 { [sand[0], sand[1], sand[2], 1.0] } else { [0.02, 0.03, 0.04, 0.55] };
+            p.rect((x + s * r - 1.5 * dot).round(), (y - c * r - 1.5 * dot).round(), 3.0 * dot, 3.0 * dot, ink)
+        }
+        let t = x - p.wide(what) / 2.0;
+        p.line(t, y + r + 8.0 * dot, what, white)
+    }
     if let Some(t) = &b.prompt { let t = format!("G  {t}"); let x = (p.size[0] - p.wide(&t)) / 2.0; p.line(x, p.size[1] * 0.7, &t, sand) }
     for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = wrap(n, most); v.reverse(); v }) { p.line(left, foot, &l, white); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box

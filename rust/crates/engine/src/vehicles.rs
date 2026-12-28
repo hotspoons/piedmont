@@ -3,7 +3,7 @@
 //! `tests/vehicles.rs` holds every file in the library to the numbers the TypeScript makes of it, bit for bit.
 use piedmont_core::jsmath::{pow, round};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap};
 
 mod files { include!(concat!(env!("OUT_DIR"), "/library.rs")); }
 
@@ -11,10 +11,10 @@ type Fields = Map<String, Value>;
 const DEEP: usize = 8;
 
 /// every vehicle there is, as written
-pub struct Library { schema: Value, raw: BTreeMap<String, Value> }
+pub struct Library { schema: Value, raw: BTreeMap<String, Value>, /** those that were filled in already: it takes a third of a millisecond each, and Tab asks for all of them */ whole: RefCell<BTreeMap<String, Result<Value, String>>> }
 impl Default for Library {
     fn default() -> Self {
-        let mut l = Library { schema: serde_json::from_str(files::SCHEMA).expect("schema.json"), raw: BTreeMap::new() };
+        let mut l = Library { schema: serde_json::from_str(files::SCHEMA).expect("schema.json"), raw: BTreeMap::new(), whole: RefCell::default() };
         for f in files::LIBRARY { l.add(f).expect("a vehicle of the library") }
         l
     }
@@ -23,6 +23,7 @@ impl Library {
     /// A vehicle file: one vehicle, or a pack of them. One of the same id takes the place of the one there was.
     pub fn add(&mut self, text: &str) -> Result<(), String> {
         let v: Value = serde_json::from_str(text).map_err(|e| format!("This is not a vehicle file: {e}."))?;
+        self.whole.borrow_mut().clear();
         let all = match &v { Value::Array(a) => a.clone(), Value::Object(o) if o.get("vehicles").is_some_and(Value::is_array) => o["vehicles"].as_array().unwrap().clone(), _ => vec![v] };
         for v in all {
             let id = v["id"].as_str().ok_or("This is not a vehicle file: a vehicle in it has no id.")?.to_string();
@@ -43,6 +44,12 @@ impl Library {
     pub fn model(&self, name: &str) -> &Value { &self.schema["models"][name] }
     /// a vehicle with everything it is built on filled in: `resolveVehicle`
     pub fn resolve(&self, id: &str) -> Result<Value, String> {
+        if let Some(r) = self.whole.borrow().get(id) { return r.clone() }
+        let r = self.fill_in(id);
+        self.whole.borrow_mut().insert(id.into(), r.clone());
+        r
+    }
+    fn fill_in(&self, id: &str) -> Result<Value, String> {
         let raw = self.raw.get(id).ok_or_else(|| format!("there is no vehicle called {id}"))?;
         let mut chain = vec![raw];
         while let Some(up) = chain[chain.len() - 1].get("extends").filter(|v| !v.is_null()) {

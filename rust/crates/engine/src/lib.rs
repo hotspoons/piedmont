@@ -82,7 +82,7 @@ pub struct World {
     pub rules: Rules,
     /// what the player got into and out of, for whoever wants to know; a program empties it
     pub told: Vec<Told>,
-    views: HashMap<String, View>, last_foot: String, before_walk: String, count: u32,
+    views: HashMap<String, View>, last_foot: String, before_walk: String, count: u32, /** how damaged each car was when it was last got out of by the list */ worn: HashMap<String, f64>,
     pub traffic: Option<Roads>, pub people: people::People, pub camera: Camera,
     /// over the camera
     pub weather: Weather,
@@ -111,6 +111,8 @@ pub struct Board {
     pub marks: Vec<Mark>,
     /// what the way in would do from here
     pub prompt: Option<String>,
+    /// what a key that is being held will bring, and how much of the time is over, 0 to 1
+    pub hold: Option<(&'static str, f64)>,
     /// a menu of the game's own
     pub menu: Option<Choices>,
     /// what there is to do is folded up; nothing of all this is shown
@@ -123,7 +125,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, said: vec![],
         }
     }
 }
@@ -237,6 +239,8 @@ impl Game {
         w.people = people::People::new(s.seed);
         if let Some(d) = s.date { w.date = d }
         for f in &s.vehicles { w.library.add(f)?; }
+        // (now, and not when somebody first changes vehicles)
+        w.library.tabs();
         // (a world with no map is in Maryland)
         w.weather = Weather::new(s.weather, site.as_ref().map_or([-76.7, 39.0], |s| s.place));
         let Some(site) = site else { return Ok(g) };

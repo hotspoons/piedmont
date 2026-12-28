@@ -166,6 +166,8 @@ class Session {
       current: () => (this.id || null) as ModeId | null, offered: () => ask<ModeId[]>('offered'), set: (id, at) => (id === null ? (missing('the free camera'), false) : this.ride(id, at)),
       offer: (ids) => { ask('rules', { offer: ids }) }, lock: (on) => { ask('rules', { lock: on }) }, keys: (on) => { ask('rules', { keys: on }) },
       enter: () => this.hear(this.mode('enter')), exit: () => this.hear(this.mode('exit')),
+      // (more than the web's: a new vehicle on the nearest road, of this kind or the one there is, and the player in it)
+      ...{ fresh: (id?: ModeId) => this.hear(this.mode('fresh', id ?? null)) },
       place: (id, at) => { const a = this.mode('place', id, at); this.hear(a); return a.n ?? 0 }, remove: (k) => { ask('unplace', k) }, on: (k, fn) => this.modes.on(k, fn),
     }
     return {

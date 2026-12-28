@@ -30,13 +30,17 @@ pub struct Input {
     menu: bool, spent: HashSet<String>,
     /// somebody wants the map, who did not press its key
     pub map: bool,
+    /// s the press that got into a vehicle is held before it brings a new one
+    pub patience: f64,
 }
 /// the cross of a pad, A and B, and the keys that stand for them in a game's menu
 const GAME: [[&str; 2]; 6] = [["b12", "ArrowUp"], ["b13", "ArrowDown"], ["b14", "ArrowLeft"], ["b15", "ArrowRight"], ["b0", "Enter"], ["b1", "Backspace"]];
-/// a button that is one thing pressed and another held
-struct Held { code: String, t: f64, spent: bool }
+/// A key or button that is kept down, and what comes of it once it has been for `need` seconds. There is one at a time.
+struct Held { what: &'static str, code: String, t: f64, need: f64, spent: bool }
 /// s the pad's Y is held before it is the reset and not the door
 const HOLD: f64 = 0.7;
+/// s before a hold is shown: a tap is none
+const TAP: f64 = 0.15;
 /// s the stick is at rest before running is over
 const REST: f64 = 0.2;
 type Table = &'static [(&'static str, &'static [&'static str])];
@@ -70,7 +74,7 @@ impl Default for Input {
         let table = |t: Table| t.iter().map(|(a, c)| (a.to_string(), c.iter().map(|c| c.to_string()).collect())).collect();
         Input {
             down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false,
-            running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false,
+            running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false, patience: 0.5,
         }
     }
 }
@@ -130,22 +134,26 @@ impl Input {
         if self.claimed.as_ref().is_some_and(|c| self.held.is_none() && !self.is_down(c)) { self.claimed = None }
         let codes: Vec<String> = Self::codes(&self.pads, "enter").chain(Self::codes(&self.pads, "recover")).cloned().collect();
         for c in codes {
-            if self.held.is_some() || self.claimed.is_some() || !self.went_down(&c) { continue }
+            if self.held.as_ref().is_some_and(|h| h.what == "recover") || self.claimed.is_some() || !self.went_down(&c) { continue }
             let has = |a: &str| Self::codes(&self.pads, a).any(|k| *k == c);
             let blow = self.scheme == "foot" && has("heavy") && (self.fight || (!self.door && self.hands));
             match (has("enter"), has("recover")) {
                 (true, _) if blow => {}
-                (true, true) => { self.claimed = Some(c.clone()); self.held = Some(Held { code: c, t: 0.0, spent: false }) }
+                (true, true) => { self.claimed = Some(c.clone()); self.held = Some(Held { what: "recover", code: c, t: 0.0, need: HOLD, spent: false }) }
                 (true, false) => self.answer = Some("enter"),
                 _ => self.answer = Some("recover"),
             }
         }
         let Some(mut h) = self.held.take() else { return };
-        if !self.is_down(&h.code) { if !h.spent { self.answer = Some("enter") } return }
+        if !self.is_down(&h.code) { if !h.spent && h.what == "recover" { self.answer = Some("enter") } return }
         h.t += dt;
-        if !h.spent && h.t >= HOLD { h.spent = true; self.answer = Some("recover") }
+        if !h.spent && h.t >= h.need { h.spent = true; self.answer = Some(h.what) }
         self.held = Some(h);
     }
+    /// What went down of these in this picture is kept down from now on, and `tapped(what)` says when it has been for `need` seconds.
+    pub fn hold(&mut self, what: &'static str, codes: &[String], need: f64) { if let Some(c) = codes.iter().find(|c| self.went_down(c)) { self.held = Some(Held { what, code: c.clone(), t: 0.0, need, spent: false }) } }
+    /// what is being held at the moment, and how much of its time is over, 0 to 1
+    pub fn holding(&self) -> Option<(&'static str, f64)> { self.held.as_ref().filter(|h| !h.spent && h.t > TAP).map(|h| (h.what, h.t / h.need)) }
     fn button(p: &Pad, code: &str) -> f64 {
         if !p.connected { return 0.0 }
         let axis = |c: &str| c[..c.len() - 1].parse::<usize>().ok().and_then(|i| p.axes.get(i)).map_or(0.0, |v| if c.ends_with('+') { shape(*v).max(0.0) } else { (-shape(*v)).max(0.0) });
@@ -171,6 +179,7 @@ impl Input {
     pub fn held(&self, action: &str) -> bool { self.value(action) > 0.5 }
     pub fn tapped(&self, action: &str) -> bool {
         if action == "map" && self.map { return true }
+        if action == "fresh" { return self.answer == Some(action) }
         // (these two share a button, and `door` has the answer)
         if matches!(action, "enter" | "recover") { return self.answer == Some(action) || Self::codes(&self.keys, action).any(|c| self.went_down(c) && self.hears(&self.keys, action, c)) }
         Self::codes(&self.keys, action).any(|c| self.went_down(c) && self.hears(&self.keys, action, c)) || Self::codes(&self.pads, action).any(|c| self.went_down(c) && self.hears(&self.pads, action, c))
