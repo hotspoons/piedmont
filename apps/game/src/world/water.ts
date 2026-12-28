@@ -255,7 +255,9 @@ function foamMaterial(uniforms: { uTime: { value: number } }): THREE.MeshBasicMa
           float along = vFoamUv.y * 6.0 - uTime * 2.2;
           float n = wnoise(vec2(vFoamUv.x * 9.0, along)) * 0.7 + wnoise(vec2(vFoamUv.x * 23.0, along * 2.0)) * 0.3;
           float edge = smoothstep(0.0, 0.25, vFoamUv.x) * smoothstep(1.0, 0.75, vFoamUv.x);
-          diffuseColor.a *= clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge;
+          // white where it breaks, and dark water between
+          float breaks = smoothstep(0.38, 0.68, wnoise(vFoamPos.xz * 0.8) * 0.6 + wnoise(vFoamPos.xz * 2.7) * 0.4);
+          diffuseColor.a *= clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge * (0.12 + 0.88 * breaks);
         }
         `,
       )

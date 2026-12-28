@@ -12,7 +12,7 @@ vec2 bedStones(vec2 p) {
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     vec2 g = vec2(float(x), float(y)), c = i + g;
     vec2 o = fract(sin(vec2(dot(c, vec2(127.1, 311.7)), dot(c, vec2(269.5, 183.3)))) * 43758.5453);
-    float d = length(g + 0.15 + 0.7 * o - f);
+    float d = length(g + 0.03 + 0.94 * o - f);
     if (d < a) { b = a; a = d; id = o.x; } else if (d < b) b = d;
   }
   bedDome = 1.0 - 0.75 * a * a;
@@ -30,7 +30,7 @@ vec3 streamBed(vec3 wp, vec3 n, vec2 bed) {
   vec2 t = bedStones(w * 5.0 + 3.7); float td = bedDome;
   // a cobble here and there among the pebbles, not a floor of them
   float big = step(0.62, t.y) * step(0.42, coarse);
-  float near = 1.0 - smoothstep(0.04, 0.16, px);
+  float near = 1.0 - smoothstep(0.015, 0.07, px);
   vec3 stone = mix(vec3(0.13, 0.125, 0.115), vec3(0.3, 0.27, 0.225), mix(0.45, 0.25 + 0.5 * mix(s.y, fract(t.y * 7.3), big), near));
   vec3 gravel = stone * mix(0.72, mix(0.35 + 0.65 * s.x * sd, (0.3 + 0.7 * t.x) * td, big), near);
   // slabs: big, grey, cracked, with moss where it is flat
