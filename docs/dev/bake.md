@@ -37,6 +37,9 @@ Docker container, always with `PIEDMONT_PYRAMID=1`. Every world drawn in the edi
 site (`kind: "network"`: every road chained, the primary as the spine, the rest as branches with
 junctions) baked into a pyramid.
 
+A site in `sites.json` can have a `name`, the title people read ("DC Beltway"). The bake writes it
+into `sites/index.json` as `name`. A map without one has no `name` there.
+
 ## Making a finished map anew
 
 When the rules of the bake have changed, a finished map gets them with one command. It asks for nothing that is
