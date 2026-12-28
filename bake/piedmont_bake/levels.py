@@ -121,6 +121,12 @@ def _enu(frame, c) -> np.ndarray:
     return np.column_stack([np.asarray(v) for v in frame.to_enu(np.asarray(x), np.asarray(y))])
 
 
+def _along(a, u: float, b, v: float) -> float:
+    """how nearly two lines run the same way where they cross: 1 is along each other, 0 is square"""
+    d, e = (np.subtract(q.interpolate(min(q.length, w + 5)).coords[0], q.interpolate(max(0.0, w - 5)).coords[0]) for q, w in ((a, u), (b, v)))
+    return abs(float(np.dot(d, e))) / max(1e-9, float(np.hypot(*d) * np.hypot(*e)))
+
+
 def _points(x) -> list:
     out = []
     for p in getattr(x, "geoms", [x]):
@@ -193,8 +199,11 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
                     if STEP_M < abs(za - zb) < SAME_M * 2 and not (here(i, u)["bridge"] != here(k, v)["bridge"] and not end):
                         put("step", p.x, p.y, (r.id, o.id), abs(za - zb))
                     continue
-                crossings += 1
                 bad = judge(za, zb, here(i, u), here(k, v))
+                if bad and bad[0] == "unsorted" and _along(r.line, u, o.line, v) > 0.94:
+                    meets += 1  # a ramp running into its road, whose lines cross before the joint
+                    continue
+                crossings += 1
                 if bad:
                     put(bad[0], p.x, p.y, (r.id, o.id), bad[1])
     rails = []
