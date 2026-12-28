@@ -2,15 +2,15 @@
 use crate::{gpu::{backends, Gpu}, hud, options::{press, Options}, pad::Pads, scene::{blocks, Scene}, table, News};
 use piedmont_engine::{clock::Times, Game};
 use std::{sync::Arc, time::Instant};
-use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{Window, WindowId}};
+use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Window, WindowId}};
 
 struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene }
-struct Play { game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, failed: Option<String> }
+struct Play { game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
 
 pub fn run(game: Game, o: Options) -> Result<(), String> {
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, failed: None };
+    let mut p = Play { game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, failed: None };
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     if let Some(e) = p.failed { return Err(e) }
     let [mid, slow, slower, most] = p.times.say();
@@ -53,6 +53,16 @@ impl Screen {
     }
 }
 impl Play {
+    /// The mouse is the game's, unseen and without an edge to stop at, or it is the desktop's again.
+    fn hold(&mut self, on: bool) {
+        let Some(s) = &self.screen else { return };
+        if self.held == on { return }
+        let done = if on { s.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| s.window.set_cursor_grab(CursorGrabMode::Confined)) } else { s.window.set_cursor_grab(CursorGrabMode::None) };
+        // where it cannot be held it is dragged, as in a car
+        self.held = on && done.is_ok();
+        s.window.set_cursor_visible(!self.held);
+        if !on { for b in ["Mouse0", "Mouse1", "Mouse2"] { self.game.world.input.release(b) } }
+    }
     fn picture(&mut self, l: &ActiveEventLoop) {
         let (now, w) = (Instant::now(), &mut self.game.world);
         let dt = (now - self.last).as_secs_f64();
@@ -64,6 +74,8 @@ impl Play {
         self.game.frame(dt);
         let w = &mut self.game.world;
         self.news.hear(w);
+        if w.paused || w.board.end.is_some() || !w.rider.as_ref().is_some_and(|r| r.row.on_foot()) { self.hold(false) }
+        let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
         if let Err(e) = s.draw(&self.game, &self.news.lines()) { self.failed = Some(e); l.exit() }
@@ -83,18 +95,28 @@ impl ApplicationHandler for Play {
         match e {
             WindowEvent::CloseRequested => l.exit(),
             WindowEvent::Resized(to) => if let Some(s) = &mut self.screen { if to.width > 0 && to.height > 0 { (s.config.width, s.config.height) = (to.width, to.height); s.surface.configure(&s.gpu.device, &s.config) } },
-            WindowEvent::Focused(false) => { w.input.let_go(); self.dragging = false }
+            WindowEvent::Focused(false) => { w.input.let_go(); self.dragging = false; self.hold(false) }
             // winit's names for the keys are the browser's
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {
                 let c = format!("{c:?}");
                 if event.state == ElementState::Released { w.input.release(&c) } else { if c == "Escape" && !event.repeat { w.paused = !w.paused } w.input.press(&c) }
             },
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.dragging = state == ElementState::Pressed,
+            // on foot the first click takes the mouse, and from then on it looks about and its buttons are blows; Escape
+            // gives it back. In everything else it looks about while it is dragged.
+            WindowEvent::MouseInput { state, button, .. } => {
+                let down = state == ElementState::Pressed;
+                let name = match button { MouseButton::Left => "Mouse0", MouseButton::Middle => "Mouse1", MouseButton::Right => "Mouse2", _ => return };
+                if self.held { if down { w.input.press(name) } else { w.input.release(name) } }
+                else if name == "Mouse0" {
+                    self.dragging = down;
+                    if down && !w.paused && w.rider.as_ref().is_some_and(|r| r.row.on_foot()) { self.hold(true) }
+                }
+            }
             WindowEvent::RedrawRequested => self.picture(l),
             _ => {}
         }
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
-        if let (true, DeviceEvent::MouseMotion { delta }) = (self.dragging, e) { let d = &mut self.game.world.input.drag; d[0] += delta.0; d[1] += delta.1 }
+        if let (true, DeviceEvent::MouseMotion { delta }) = (self.dragging || self.held, e) { let d = &mut self.game.world.input.drag; d[0] += delta.0; d[1] += delta.1 }
     }
 }

@@ -18,16 +18,28 @@ impl Pads {
 fn find() -> Option<evdev::Device> { evdev::enumerate().map(|(_, d)| d).find(|d| d.supported_keys().is_some_and(|k| k.contains(evdev::KeyCode::BTN_SOUTH))) }
 #[cfg(target_os = "linux")]
 fn state(d: &evdev::Device) -> std::io::Result<Pad> {
-    use evdev::{AbsoluteAxisCode as A, KeyCode as K};
     let (keys, abs) = (d.get_key_state()?, d.get_abs_state()?);
+    Ok(arrange(d.input_id().vendor(), &|k| keys.contains(evdev::KeyCode(k)), &|a| {
+        d.supported_absolute_axes().is_some_and(|s| s.contains(evdev::AbsoluteAxisCode(a))).then(|| { let i = &abs[a as usize]; [i.value, i.minimum, i.maximum] })
+    }))
+}
+/// What Linux says of a pad, in the browser's order. `down` answers for a key's number and `axis` with the value, the
+/// least and the most of an axis that is there. Numbers and not names: the names say more than the drivers keep to.
+#[cfg(any(target_os = "linux", test))]
+fn arrange(vendor: u16, down: &dyn Fn(u16) -> bool, axis: &dyn Fn(u16) -> Option<[i32; 3]>) -> Pad {
     let mut p = Pad { connected: true, ..Default::default() };
-    for (i, k) in [(0, K::BTN_SOUTH), (1, K::BTN_EAST), (2, K::BTN_WEST), (3, K::BTN_NORTH), (4, K::BTN_TL), (5, K::BTN_TR), (6, K::BTN_TL2), (7, K::BTN_TR2), (8, K::BTN_SELECT), (9, K::BTN_START), (10, K::BTN_THUMBL), (11, K::BTN_THUMBR), (16, K::BTN_MODE)] { if keys.contains(k) { p.buttons[i] = 1.0 } }
-    let has = |a: A| d.supported_absolute_axes().is_some_and(|s| s.contains(a));
-    let part = |a: A| { let i = &abs[a.0 as usize]; f64::from(i.value - i.minimum) / f64::from((i.maximum - i.minimum).max(1)) };
-    for (i, a) in [(6, A::ABS_Z), (7, A::ABS_RZ)] { if has(a) { p.buttons[i] = part(a) } }
-    for (i, a) in [A::ABS_X, A::ABS_Y, A::ABS_RX, A::ABS_RY].into_iter().enumerate() { if has(a) { p.axes[i] = part(a) * 2.0 - 1.0 } }
-    for (a, less, more) in [(A::ABS_HAT0Y, 12, 13), (A::ABS_HAT0X, 14, 15)] { if has(a) { let v = abs[a.0 as usize].value; if v < 0 { p.buttons[less] = 1.0 } if v > 0 { p.buttons[more] = 1.0 } } }
-    Ok(p)
+    // 0x133 and 0x134 are the upper and the left button to the drivers of Sony and Nintendo, who go by the place. All
+    // others go by the letter of an Xbox pad, where X is on the left and Y above.
+    let (left, upper) = if matches!(vendor, 0x054c | 0x057e) { (0x134, 0x133) } else { (0x133, 0x134) };
+    for (i, k) in [(0, 0x130), (1, 0x131), (2, left), (3, upper), (4, 0x136), (5, 0x137), (6, 0x138), (7, 0x139), (8, 0x13a), (9, 0x13b), (10, 0x13d), (11, 0x13e), (12, 0x220), (13, 0x221), (14, 0x222), (15, 0x223), (16, 0x13c)] { if down(k) { p.buttons[i] = 1.0 } }
+    let part = |a: u16| axis(a).map(|[v, lo, hi]| f64::from(v - lo) / f64::from((hi - lo).max(1)));
+    // Over Bluetooth some pads have the triggers as brake and gas, and the right stick where the triggers would be.
+    let far = axis(3).is_none() && axis(9).is_some() && axis(10).is_some();
+    let (triggers, right) = if far { ([10, 9], [2, 5]) } else { ([2, 5], [3, 4]) };
+    for (i, a) in triggers.into_iter().enumerate() { if let Some(v) = part(a) { p.buttons[6 + i] = v } }
+    for (i, a) in [0, 1, right[0], right[1]].into_iter().enumerate() { if let Some(v) = part(a) { p.axes[i] = v * 2.0 - 1.0 } }
+    for (a, less, more) in [(17, 12, 13), (16, 14, 15)] { if let Some([v, ..]) = axis(a) { if v < 0 { p.buttons[less] = 1.0 } if v > 0 { p.buttons[more] = 1.0 } } }
+    p
 }
 
 #[cfg(any(windows, target_vendor = "apple"))]
@@ -51,3 +63,41 @@ impl Pads {
 pub struct Pads;
 #[cfg(not(any(target_os = "linux", windows, target_vendor = "apple")))]
 impl Pads { pub fn new() -> Self { Pads } pub fn read(&mut self) -> Pad { Pad::default() } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use piedmont_engine::input::Input;
+    use std::collections::BTreeMap;
+
+    /// a pad that is not there: its maker, what is held, and where its axes are
+    fn made_up(vendor: u16, keys: &[u16], axes: &[(u16, [i32; 3])]) -> Pad {
+        let axes: BTreeMap<_, _> = axes.iter().copied().collect();
+        arrange(vendor, &|k| keys.contains(&k), &|a| axes.get(&a).copied())
+    }
+    const STICK: [i32; 3] = [0, -32768, 32767];
+    #[test]
+    fn a_made_up_xbox_pad_drives() {
+        // right trigger half in, left stick to the right, by a cable
+        let axes = [(0, [32767, -32768, 32767]), (1, STICK), (2, [0, 0, 1023]), (3, STICK), (4, STICK), (5, [512, 0, 1023]), (16, [0, -1, 1]), (17, [-1, -1, 1])];
+        let mut i = Input::default();
+        i.pad = made_up(0x045e, &[0x133], &axes);
+        assert_eq!((i.pad.buttons[2], i.pad.buttons[3], i.pad.buttons[12]), (1.0, 0.0, 1.0));
+        assert!((i.pad.buttons[7] - 0.5).abs() < 0.01 && i.pad.buttons[6] == 0.0 && i.pad.axes[0] == 1.0 && i.pad.axes[1].abs() < 1e-4);
+        let c = i.drive();
+        assert!(c.throttle > 0.3 && c.throttle < 0.7 && c.brake == 0.0 && c.steer != 0.0, "{c:?}");
+        i.pad = made_up(0x045e, &[0x134], &axes);
+        assert_eq!((i.pad.buttons[2], i.pad.buttons[3]), (0.0, 1.0));
+    }
+    #[test]
+    fn the_buttons_of_other_makers_and_ways_are_where_they_should_be() {
+        // Sony's driver goes by the place: 0x134 is the square, on the left
+        assert_eq!(made_up(0x054c, &[0x134], &[]).buttons[2], 1.0);
+        assert_eq!(made_up(0x054c, &[0x133], &[]).buttons[3], 1.0);
+        // by Bluetooth: the right stick on 2 and 5, the triggers on 10 (left) and 9
+        let p = made_up(0x045e, &[], &[(0, STICK), (1, STICK), (2, [65535, 0, 65535]), (5, [0, 0, 65535]), (9, [1023, 0, 1023]), (10, [0, 0, 1023])]);
+        assert_eq!((p.axes[2], p.axes[3], p.buttons[6], p.buttons[7]), (1.0, -1.0, 0.0, 1.0));
+        // a cross that is four buttons
+        assert_eq!(made_up(0x057e, &[0x223], &[]).buttons[15], 1.0);
+    }
+}
