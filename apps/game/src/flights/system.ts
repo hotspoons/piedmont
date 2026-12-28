@@ -54,10 +54,12 @@ export class FlightSystem {
   private anchor: Anchor | null = null
   private at = { lat: 0, lon: 0 }
   private airports: Airport[] = []
-  private base = 0
+  /** metres over the sea of the map's own ground */
+  base = 0
   private live: Live | null = null
   private sim: Simulated | null = null
   private frame = 0
+  private last = NaN
   private wind = 270 * DEG
   private amount = 1
   private readonly ask: AskFlights
@@ -108,6 +110,9 @@ export class FlightSystem {
     const wantsSim = this.choice !== 'off' && !isLive
     if (wantsSim) (this.sim ??= new Simulated(this.at, this.airports, this.base, () => this.wind, () => this.amount)).tick(ms)
     const from = isLive ? this.live! : wantsSim ? this.sim! : null, moment = isLive ? this.live!.moment(now) : ms
+    // simulated aircraft go by the world's clock, which can stand still, run or jump
+    const gone = isLive ? dt : Number.isFinite(this.last) ? (ms - this.last) / 1000 : 0, step = gone >= 0 && gone < 60 ? gone : 0
+    this.last = ms
     const seen = new Set<string>()
     let i = 0
     if (from) for (const [id, craft] of from.crafts) {
@@ -119,14 +124,14 @@ export class FlightSystem {
       s.craft = craft
       s.show = Math.min(1, s.show + dt / 3)
       const near = Math.abs(s.x - eye.x) < NEAR && Math.abs(s.z - eye.z) < NEAR
-      if (s.age >= 0) s.age += dt
-      if (near || s.age < 0 || (i++ + this.frame) % TURNS === 0) { this.work(s, craft, moment, s.age); s.age = 0 } else { s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt }
+      if (s.age >= 0) s.age += step
+      if (near || s.age < 0 || step !== gone || (i++ + this.frame) % TURNS === 0) { this.work(s, craft, moment, s.age); s.age = 0 } else { s.x += s.vx * step; s.y += s.vy * step; s.z += s.vz * step }
     }
     // what is no longer there goes on as it went, and fades
     for (const [key, s] of this.shown) {
       if (seen.has(key)) continue
       s.show -= dt / 3
-      s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt
+      s.x += s.vx * step; s.y += s.vy * step; s.z += s.vz * step
       if (s.show <= 0) this.shown.delete(key)
     }
   }

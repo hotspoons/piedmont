@@ -19,6 +19,8 @@ const ENGINES = path.resolve(HERE, '../../vendor/arcade/packages/enginesim/wasm/
 /** the sampled effects bank, written by pipelines/sounds/build.py; its slots are what a document's `sounds` may name */
 const SOUND_BANK = path.resolve(HERE, '../../apps/game/public/sounds/bank.json')
 
+/** flights/system.ts FLIGHTS: the numbers of the FLIGHTS knob, in order */
+export const FLIGHTS = ['off', 'simulated', 'live']
 export const WEATHERS = ['clear', 'rain', 'sleet', 'snow', 'ice', 'cloudy', 'overcast', 'storm', 'simulated', 'real']
 /** how well a place is kept (world/upkeep.ts): the variants, and what a table of one's own may set, 0 to 1 each */
 export const UPKEEPS = ['idyllic', 'lived-in', 'worn', 'neglected']
@@ -107,6 +109,7 @@ export async function vocab() {
       keys: 'see level_validate — a key outside its list is warned about',
       weather: WEATHERS,
       season: SEASONS,
+      flights: { values: FLIGHTS, note: 'look.flights of a world: the aircraft over it' },
       upkeep: { variants: UPKEEPS, effects: UPKEEP_EFFECTS, note: 'defaults.upkeep of a level, look.upkeep of a world and api.upkeep() of a program take a variant, a number from 0 (tidy) to 1 (neglected), or { label, like, amounts }' },
       mode: MODES,
       profile: PROFILES,

@@ -120,7 +120,7 @@ export interface World {
   source?: string
   created?: string
   /** the look a published world opens with */
-  look?: { style?: string; season?: string; weather?: string; /** how well it is kept (world/upkeep.ts) */ upkeep?: UpkeepChoice; water_level_m?: number; relief?: number; /** ways of getting about: `false` turns one off, absent is offered (game/modes/registry.ts) */ modes?: Record<string, boolean>; /** a gun for a driver who has none, and whether aircraft shoot (game/powers/armout.ts) */ arms?: { hand?: string; aircraft?: boolean } }
+  look?: { style?: string; season?: string; weather?: string; /** the aircraft over it (flights/system.ts) */ flights?: string; /** how well it is kept (world/upkeep.ts) */ upkeep?: UpkeepChoice; water_level_m?: number; relief?: number; /** ways of getting about: `false` turns one off, absent is offered (game/modes/registry.ts) */ modes?: Record<string, boolean>; /** a gun for a driver who has none, and whether aircraft shoot (game/powers/armout.ts) */ arms?: { hand?: string; aircraft?: boolean } }
   /** role -> material id. An absent role uses the viewer's default. */
   surfaces?: Partial<Record<SurfaceRole, string>>
   baked?: { slug: string; fetched: string | null; frame: { kind?: string; epsg?: number; anchor?: { lon: number; lat: number } } | null; seconds: number | null; web: boolean } | null
