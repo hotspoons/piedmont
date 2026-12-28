@@ -22,6 +22,7 @@ pub fn groups(l: Layer) -> InteractionGroups {
 }
 /// what a wheel, a foot or a falling thing stands on
 pub fn ground_query() -> InteractionGroups { InteractionGroups::new(Group::from_bits_truncate(0xffff), Group::from_bits_truncate(1 | 2 | 4 | 1 << TRACK), InteractionTestMode::And) }
+pub fn only(l: Layer) -> InteractionGroups { InteractionGroups::new(Group::from_bits_truncate(0xffff), Group::from_bits_truncate(1 << l as u32), InteractionTestMode::And) }
 
 /// two things that hit each other hard, and how hard, N·s
 #[derive(Clone, Copy, Debug)]

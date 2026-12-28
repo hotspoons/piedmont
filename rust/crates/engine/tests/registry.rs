@@ -58,7 +58,7 @@ struct Module { on: [bool; 3] }
 impl Host for Module {
     fn wants(&self, sub: u32, phase: Phase) -> bool { sub == VEHICLE_STEP && self.on[phase as usize] }
     fn hook(&mut self, _: u32, phase: Phase, b: &mut Batch) -> bool {
-        assert_eq!((b.count(), b.words.len()), (1, HEAD + 24));
+        assert_eq!((b.count(), b.words.len()), (1, HEAD + 25));
         match phase { Phase::Pre => b.column(14)[0] = 1.0, Phase::Replace => b.column(18)[0] = 0.5, Phase::Post => b.column(19)[0] = 0.25 }
         true
     }

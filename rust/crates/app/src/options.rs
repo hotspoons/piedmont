@@ -1,0 +1,98 @@
+//! The command line.
+use piedmont_engine::Start;
+use std::path::PathBuf;
+
+pub const HELP: &str = "\
+piedmont [map] [options]
+  map                 a baked map's directory, such as data/sites/crofton-md; none: an empty world
+  --vehicle <id>      a car of the library, or a vehicle file (drive)
+  --handling <id>     stunts, street ... over the vehicle's own
+  --at <east,north>   where to begin: the nearest road to it, metres (0,0)
+  --traffic <n>       cars on the roads (160)
+  --module <file.wasm[:order]>   a WebAssembly module; as often as you like
+  --program <file.ts> a TypeScript game
+  --engine v8|quickjs which engine runs it (v8)
+  --size <w>x<h>      1280x720
+  --backend <name>    vulkan, metal or dx12
+  --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1
+  --seconds <n>       stop after that many
+without a window:
+  --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
+  --headless          the same, and draw nothing
+keys: W A S D or the arrows, left shift for the handbrake, R back on the road, C camera, Escape pause, mouse to look round
+";
+pub struct Options {
+    pub start: Start, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
+    pub keys: Vec<(Vec<&'static str>, f64)>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool,
+}
+fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
+    plan.split(',').map(|p| {
+        let (k, s) = p.split_once(':').ok_or_else(|| format!("--keys: \"{p}\" is not keys:seconds"))?;
+        let codes = k.chars().filter(|c| *c != '-').map(|c| Ok(match c { 'W' => "KeyW", 'A' => "KeyA", 'S' => "KeyS", 'D' => "KeyD", 'R' => "KeyR", 'H' => "ShiftLeft", 'J' => "Space", _ => return Err(format!("--keys knows W A S D R, H for the handbrake and J for the space bar, not {c}")) })).collect::<Result<_, _>>()?;
+        Ok((codes, s.parse().map_err(|_| format!("--keys: {s} is not a number of seconds"))?))
+    }).collect()
+}
+impl Options {
+    /// none: only help was asked for
+    pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
+        let mut o = Options { start: Start::default(), modules: vec![], program: None, engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], seconds: None, shot: None, headless: false };
+        let mut a = args;
+        while let Some(k) = a.next() {
+            let mut v = || a.next().ok_or_else(|| format!("{k} wants something after it"));
+            let num = |s: String| s.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(|| format!("{s} is not a number"));
+            match k.as_str() {
+                "-h" | "--help" => return Ok(None),
+                "--vehicle" => { let id = v()?; if id.ends_with(".json") { o.start.vehicles.push(id.into()) } else { o.start.vehicle = id } }
+                "--handling" => o.start.handling = Some(v()?),
+                "--at" => { let s = v()?; let (x, y) = s.split_once(',').ok_or("--at wants east,north")?; o.start.at = Some([num(x.into())?, -num(y.into())?]) }
+                "--traffic" => o.start.traffic = num(v()?)? as usize,
+                "--module" => { let s = v()?; let (f, n) = s.rsplit_once(':').and_then(|(f, n)| Some((f.to_string(), n.parse().ok()?))).unwrap_or((s, 0)); o.modules.push((f.into(), n)) }
+                "--program" => o.program = Some(v()?.into()),
+                "--engine" => o.engine = v()?,
+                "--size" => { let s = v()?; let (w, h) = s.split_once('x').ok_or("--size wants 1280x720")?; o.size = [(num(w.into())? as u32).clamp(16, 16384), (num(h.into())? as u32).clamp(16, 16384)] }
+                "--backend" => o.backend = Some(v()?),
+                "--keys" => o.keys = keys(&v()?)?,
+                "--seconds" => o.seconds = Some(num(v()?)?),
+                "--shot" => o.shot = Some(v()?.into()),
+                "--headless" => o.headless = true,
+                _ if k.starts_with('-') => return Err(format!("no option {k}; --help lists them")),
+                _ => o.start.map = Some(k.into()),
+            }
+        }
+        // a file is meant by its id from here on
+        if let Some(f) = o.start.vehicles.last() {
+            let t = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
+            o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
+        }
+        Ok(Some(o))
+    }
+    /// which keys are down at a time of the plan; none once it is over
+    pub fn held(&self, t: f64) -> Option<&[&'static str]> { let mut end = 0.0; self.keys.iter().find(|k| { end += k.1; t < end }).map(|k| k.0.as_slice()) }
+    /// when to stop, if that was said
+    pub fn end(&self) -> Option<f64> { self.seconds.or((!self.keys.is_empty()).then(|| self.keys.iter().map(|k| k.1).sum())) }
+}
+/// holds the plan's keys and lets go of the rest
+pub fn press(o: &Options, i: &mut piedmont_engine::input::Input, t: f64) {
+    if o.keys.is_empty() { return }
+    let now = o.held(t).unwrap_or(&[]);
+    for k in ["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "ShiftLeft", "Space"] { if now.contains(&k) { i.press(k) } else { i.release(k) } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn read(s: &str) -> Result<Option<Options>, String> { Options::read(s.split(' ').map(String::from)) }
+    #[test]
+    fn a_plan_of_keys() {
+        let o = read("map --keys W:2,WA:1,-:1 --at 10,20 --module a.wasm:3 --module b.wasm").unwrap().unwrap();
+        assert_eq!((o.held(0.0), o.held(2.5), o.held(3.5), o.held(9.0)), (Some(&["KeyW"][..]), Some(&["KeyW", "KeyA"][..]), Some(&[][..]), None));
+        assert_eq!((o.end(), o.start.at), (Some(4.0), Some([10.0, -20.0])));
+        assert_eq!(o.modules, [("a.wasm".into(), 3), ("b.wasm".into(), 0)]);
+    }
+    #[test]
+    fn a_wrong_line_says_so() {
+        assert!(read("--nothing").err().unwrap().contains("--help"));
+        assert!(read("--keys Q:1").err().unwrap().contains("not Q"));
+        assert!(read("--at here").is_err() && read("--size").is_err());
+    }
+}

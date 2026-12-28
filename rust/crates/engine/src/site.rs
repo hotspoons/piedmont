@@ -75,7 +75,8 @@ const SLACK: f64 = 400.0;
 impl Site {
     /// a map's `web` directory, or the directory over it
     pub fn open(at: &Path) -> Result<Site, String> {
-        let web = if at.join("manifest.json").exists() { at.to_path_buf() } else { at.join("web") };
+        // (the directory over it has a manifest.json too, the bake's own)
+        let web = if at.join("web/manifest.json").exists() { at.join("web") } else { at.to_path_buf() };
         let text = std::fs::read_to_string(web.join("manifest.json")).map_err(|e| format!("no map at {}: {e}", at.display()))?;
         let m: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", web.display()))?;
         let n = |v: &Value| v.as_f64().unwrap_or(0.0);
@@ -91,8 +92,8 @@ impl Site {
         }).collect();
         if entries.is_empty() { return Err(format!("{} has no ground in its finest tiles", web.display())) }
         let xz = |c: &Value| [n(&c[0]), -n(&c[1])];
-        let roads: Vec<Road> = m["branches"].as_array().into_iter().flatten().filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1)).map(|b| Road {
-            name: b["name"].as_str().or(b["ref"].as_str()).unwrap_or("").into(), line: b["coords"].as_array().unwrap().iter().map(xz).collect(), half: b["lanes"].as_f64().unwrap_or(2.0) * 1.8,
+        let roads: Vec<Road> = branches(&m).filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1)).map(|b| Road {
+            name: ["name", "ref", "ident"].iter().find_map(|k| b[*k].as_str()).unwrap_or("").into(), line: b["coords"].as_array().unwrap().iter().map(xz).collect(), half: b["lanes"].as_f64().unwrap_or(2.0) * 1.8,
         }).collect();
         let buildings = m["buildings"].as_array().into_iter().flatten().filter_map(|b| {
             let ring: Vec<[f64; 2]> = b["ring"].as_array()?.iter().map(xz).collect();
@@ -182,12 +183,14 @@ fn loader(entries: Arc<BTreeMap<Key, Entry>>, anchor: Anchor) -> Loader {
     Loader { ask, got, out: BTreeSet::new() }
 }
 
+/// Every road: the one the map was baked along, which the manifest keeps apart, and the rest.
+fn branches(m: &Value) -> impl Iterator<Item = &Value> { std::iter::once(&m["spine"]).chain(m["branches"].as_array().into_iter().flatten()) }
 /// `networkOf` in tools/twin.ts, and the same text
 pub fn network_of(m: &Value) -> String {
     let mut out = String::from("W 3.6\n");
     let word = |v: &Value| v.as_str().unwrap_or("").replace(' ', "_");
     let n = |v: &Value| v.as_f64().unwrap_or(0.0);
-    for b in m["branches"].as_array().into_iter().flatten() {
+    for b in branches(m) {
         let Some(c) = b["coords"].as_array().filter(|c| c.len() > 1) else { continue };
         let limit = match b["highway"].as_str().unwrap_or("").trim_end_matches("_link") { "motorway" => 29.0, "trunk" => 24.0, "primary" => 20.0, "secondary" => 18.0, "tertiary" => 15.6, _ => 11.0 };
         let one = b["oneway"] == true || b["oneway"] == "yes";

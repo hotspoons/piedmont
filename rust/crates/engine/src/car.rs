@@ -7,7 +7,7 @@ use piedmont_core::jsmath::{asin, atan2, cos, exp, hypot, sin};
 use rapier3d::{control::{DynamicRayCastVehicleController, WheelTuning}, prelude::*};
 
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 { hi.min(lo.max(v)) }
-pub(crate) type V = [f64; 3];
+pub type V = [f64; 3];
 pub(crate) fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn to(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -117,6 +117,11 @@ impl Car {
         let (v, w) = (of(b.linvel()), of(b.angvel()));
         b.set_linvel(to([v[0] + dv[0], v[1] + dv[1], v[2] + dv[2]]), true);
         if dw != [0.0; 3] { b.set_angvel(to([w[0] + dw[0], w[1] + dw[1], w[2] + dw[2]]), true) }
+    }
+    /// for whoever moves the car in place of `tick`: its speed as it is now
+    pub fn look(&mut self, p: &Physics) {
+        let (q, v) = (self.pose(p).1, self.velocity(p));
+        (self.state.speed, self.state.slide) = (dot(v, turn(q, [1.0, 0.0, 0.0])), dot(v, turn(q, [0.0, 0.0, 1.0])));
     }
     pub fn free(self, p: &mut Physics) { p.remove(self.body) }
     /// where a wheel is in the car's own frame, and whether it stands on something

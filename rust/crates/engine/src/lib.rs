@@ -29,6 +29,10 @@ pub struct World {
     /// how far the picture is past the last step, 0 to 1
     pub alpha: f64,
     pub paused: bool,
+    /// The ground is waited for and not caught up with. For a run with nobody watching: the same every time.
+    pub patient: bool,
+    /// what somebody's code wants the player to see
+    pub board: Board,
     pub input: Input,
     /// somebody else at the wheel: a test, a script
     pub hands: Option<Controls>,
@@ -44,10 +48,25 @@ pub struct World {
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
+/// A thing somebody's code put in the world, drawn as a block: its middle, half sizes and turn, and its colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark { pub at: V, pub half: V, pub yaw: f64, pub tint: [f32; 3] }
+/// What a game says and shows. Whoever draws reads it; nothing in the simulation does.
+#[derive(Clone, Debug, Default)]
+pub struct Board {
+    pub title: String, pub goal: String, pub score: String,
+    /// where to go, and what is there
+    pub waypoint: Option<([f64; 2], String)>,
+    /// what there is to do, and whether it is done
+    pub todo: Vec<(String, bool)>,
+    /// the way it ended, once it has
+    pub end: Option<String>,
+    pub marks: Vec<Mark>,
+}
 impl Default for World {
     fn default() -> Self {
         World {
-            time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
+            time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
             car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), said: vec![],
         }
     }
@@ -180,10 +199,10 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let at = w.here();
         let Some(s) = &mut w.site else { return };
         let bad = s.broken.len();
-        s.stream(at[0], at[2]);
+        if w.patient { s.settle(at[0], at[2]) } else { s.stream(at[0], at[2]); }
         w.said.extend(s.broken.values().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
     })?;
-    r.add("site.solid", 300, Rate::Poll, |w, _| solid(w, 2))?;
+    r.add("site.solid", 300, Rate::Poll, |w, _| solid(w, if w.patient { usize::MAX } else { 2 }))?;
 
     r.add("vehicle.step", 100, Rate::Step, |w, dt| {
         let World { car: Some(car), physics, site, controls, .. } = w else { return };
@@ -219,6 +238,10 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
         let (mut c, look) = (w.camera.clone(), w.input.look());
         c.follow(&seen, look, dt, &|x, z| w.ground(x, z));
+        // not through a house: as far back as there is room
+        let (from, to) = (camera::add(pos, c.up, 1.2), c.eye);
+        let d = camera::add(to, from, -1.0);
+        if let Some((t, ..)) = w.physics.ray(from, d, 1.0, physics::only(Layer::Structure), None) { c.eye = camera::add(from, d, (t - 0.05).max(0.1)) }
         w.camera = c;
     })?;
     r.lens("camera.place", Lens { sub: CAMERA_PLACE, lay: |w, _, b| {
@@ -233,6 +256,7 @@ fn lay_car(w: &World, _: Phase, b: &mut [f64]) {
     let Some(c) = &w.car else { return };
     let ((p, q), v, i) = (w.now, c.velocity(&w.physics), w.controls);
     let (f, u) = (turn(q, [1.0, 0.0, 0.0]), turn(q, [0.0, 1.0, 0.0]));
+    b[24] = w.ground(p[0], p[2]).map_or(1e9, |g| p[1] - g);
     b[..18].copy_from_slice(&[0.0, p[0], p[1], p[2], f[0], f[1], f[2], u[0], u[1], u[2], v[0], v[1], v[2], f64::from(c.state.grounded), i.throttle, i.brake, i.steer, f64::from(u8::from(i.handbrake))]);
 }
 fn take_car(w: &mut World, phase: Phase, b: &[f64]) {
@@ -242,4 +266,6 @@ fn take_car(w: &mut World, phase: Phase, b: &[f64]) {
     }
     let World { car: Some(c), physics, .. } = w else { return };
     c.shove(physics, [b[18], b[19], b[20]], [b[21], b[22], b[23]]);
+    // its own step did not run, and that is where it would have looked how fast it goes
+    if phase == Phase::Replace { c.look(physics) }
 }

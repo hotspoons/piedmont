@@ -1,7 +1,7 @@
 //! The map in the native game: its ground and photographs, its roads as ribbons, its houses as blocks and its cars as
 //! boxes. It is a stand-in and not a second renderer (PLAN-RUST-ENGINE.md, "Drawing"): four short pipelines, enough to
 //! see where one drives.
-use crate::gpu::{Gpu, COLOR, DEPTH, SAMPLES};
+use crate::{gpu::{Gpu, DEPTH, SAMPLES}, hud::Rect};
 use piedmont_engine::{car::{turn, Quat, V}, camera::Camera, site::{Building, Key, Road, Site, Tile}, World};
 use std::{collections::{BTreeMap, BTreeSet}, sync::{mpsc, Arc}};
 use wgpu::util::DeviceExt;
@@ -57,6 +57,7 @@ pub fn blocks(w: &World) -> Vec<Block> {
             car(&mut out, yaw_pose(s.at, s.yaw, s.pitch), half, PAINTS[(i * 5 + s.model) % PAINTS.len()], 0.32, 0.0);
         }
     }
+    out.extend(w.board.marks.iter().map(|m| Block::new(yaw_pose(m.at, m.yaw, 0.0), [0.0; 3], m.half, m.tint)));
     out
 }
 
@@ -65,17 +66,29 @@ type Corner = [f32; 9];
 struct Made { key: Key, fine: bool, tile: Arc<Tile>, photo: Option<Vec<image::RgbaImage>>, solid: Vec<Corner> }
 struct Up { fine: bool, pos: wgpu::Buffer, norm: wgpu::Buffer, uv: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::BindGroup, solid: Option<(wgpu::Buffer, u32)> }
 pub struct Scene {
-    ground: wgpu::RenderPipeline, solid: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline,
+    ground: wgpu::RenderPipeline, solid: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline, format: wgpu::TextureFormat,
     eye: wgpu::Buffer, common: wgpu::BindGroup, own: wgpu::BindGroupLayout,
     tiles: BTreeMap<Key, Up>, asked: BTreeSet<(Key, bool)>, ask: mpsc::Sender<(Arc<Tile>, bool)>, got: mpsc::Receiver<Made>, photos: BTreeMap<Key, wgpu::BindGroup>,
-    blocks: Option<(wgpu::Buffer, u64)>, target: Option<([u32; 2], wgpu::TextureView, wgpu::TextureView)>,
+    blocks: Room, rects: Room, target: Option<([u32; 2], wgpu::TextureView, wgpu::TextureView)>,
     pub triangles: u32,
+}
+/// a buffer that is made anew when it is too small
+#[derive(Default)]
+struct Room(Option<wgpu::Buffer>);
+impl Room {
+    fn fill<T: Copy>(&mut self, g: &Gpu, v: &[T]) -> &wgpu::Buffer {
+        let need = core::mem::size_of_val(v) as u64;
+        if self.0.as_ref().is_none_or(|b| b.size() < need) { self.0 = Some(g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rows"), size: need.next_power_of_two().max(16_384), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })) }
+        let b = self.0.as_ref().unwrap();
+        if need > 0 { g.queue.write_buffer(b, 0, bytes(v)) }
+        b
+    }
 }
 pub fn bytes<T: Copy>(v: &[T]) -> &[u8] { unsafe { core::slice::from_raw_parts(v.as_ptr().cast(), core::mem::size_of_val(v)) } }
 fn v3(a: V) -> [f32; 3] { a.map(|v| v as f32) }
 
 impl Scene {
-    pub fn new(g: &Gpu, site: Option<&Site>) -> Self {
+    pub fn new(g: &Gpu, site: Option<&Site>, format: wgpu::TextureFormat) -> Self {
         let d = &g.device;
         let shader = d.create_shader_module(wgpu::include_wgsl!("scene.wgsl"));
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
@@ -94,12 +107,13 @@ impl Scene {
             primitive: Default::default(),
             depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(write), depth_compare: Some(if write { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Always }), stencil: Default::default(), bias: wgpu::DepthBiasState { constant: bias, slope_scale: bias as f32 / 4.0, clamp: 0.0 } }),
             multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(COLOR.into())] }),
+            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
         });
         let (p, n, u) = (wgpu::vertex_attr_array![0 => Float32x3], wgpu::vertex_attr_array![1 => Float32x3], wgpu::vertex_attr_array![2 => Float32x2]);
         let vertex = |stride, attributes| Some(wgpu::VertexBufferLayout { array_stride: stride, step_mode: wgpu::VertexStepMode::Vertex, attributes });
         let corner = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3];
         let row = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
+        let rect = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
         let eye = d.create_buffer(&wgpu::BufferDescriptor { label: Some("eye"), size: 96, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sampler = d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp: 8, ..Default::default() });
         let (ask, got) = maker(site);
@@ -108,8 +122,10 @@ impl Scene {
             solid: pipeline("solid", "paint", &plain, &[vertex(36, &corner)], true, 8),
             block: pipeline("block", "paint", &plain, &[Some(wgpu::VertexBufferLayout { array_stride: 80, step_mode: wgpu::VertexStepMode::Instance, attributes: &row })], true, 0),
             sky: pipeline("sky", "air", &plain, &[], false, 0),
+            flat: pipeline("rect", "ink", &plain, &[Some(wgpu::VertexBufferLayout { array_stride: 32, step_mode: wgpu::VertexStepMode::Instance, attributes: &rect })], false, 0),
+            format,
             common: d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &common, entries: &[wgpu::BindGroupEntry { binding: 0, resource: eye.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) }] }),
-            eye, own, tiles: BTreeMap::new(), asked: BTreeSet::new(), ask, got, photos: BTreeMap::new(), blocks: None, target: None, triangles: 0,
+            eye, own, tiles: BTreeMap::new(), asked: BTreeSet::new(), ask, got, photos: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), target: None, triangles: 0,
         }
     }
     /// Brings what is on the card in line with the tiles there are; `all`: waits until it is.
@@ -149,23 +165,17 @@ impl Scene {
             solid: (!m.solid.is_empty()).then(|| (buffer(bytes(&m.solid), v), m.solid.len() as u32)),
         });
     }
-    pub fn draw(&mut self, g: &Gpu, cam: &Camera, blocks: &[Block], view: &wgpu::TextureView, size: [u32; 2]) {
+    pub fn draw(&mut self, g: &Gpu, cam: &Camera, blocks: &[Block], rects: &[Rect], view: &wgpu::TextureView, size: [u32; 2]) {
         let d = &g.device;
         if self.target.as_ref().is_none_or(|t| t.0 != size) {
             let make = |format| d.create_texture(&wgpu::TextureDescriptor { label: Some("target"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: SAMPLES, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None }).create_view(&Default::default());
-            self.target = Some((size, make(COLOR), make(DEPTH)));
+            self.target = Some((size, make(self.format), make(DEPTH)));
         }
         let mut eye = clip(cam, size).to_vec();
         let (at, sun) = (v3(cam.eye), [0.548f32, 0.712, 0.438]);
         eye.extend([at[0], at[1], at[2], 1.0, sun[0], sun[1], sun[2], 0.0]);
         g.queue.write_buffer(&self.eye, 0, bytes(&eye));
-        let need = core::mem::size_of_val(blocks) as u64;
-        if self.blocks.as_ref().is_none_or(|b| b.1 < need) {
-            let size = need.next_power_of_two().max(16_384);
-            self.blocks = Some((d.create_buffer(&wgpu::BufferDescriptor { label: Some("blocks"), size, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), size));
-        }
-        let at_blocks = &self.blocks.as_ref().unwrap().0;
-        if need > 0 { g.queue.write_buffer(at_blocks, 0, bytes(blocks)) }
+        let (at_blocks, at_rects) = (self.blocks.fill(g, blocks), self.rects.fill(g, rects));
         let (_, many, deep) = self.target.as_ref().unwrap();
         let mut e = d.create_command_encoder(&Default::default());
         self.triangles = 0;
@@ -188,11 +198,16 @@ impl Scene {
             }
             r.set_pipeline(&self.solid);
             for (b, n) in self.tiles.values().filter_map(|t| t.solid.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..*n, 0..1); self.triangles += n / 3 }
-            if need > 0 {
+            if !blocks.is_empty() {
                 r.set_pipeline(&self.block);
-                r.set_vertex_buffer(0, at_blocks.slice(..need));
+                r.set_vertex_buffer(0, at_blocks.slice(..));
                 r.draw(0..36, 0..blocks.len() as u32);
                 self.triangles += blocks.len() as u32 * 12;
+            }
+            if !rects.is_empty() {
+                r.set_pipeline(&self.flat);
+                r.set_vertex_buffer(0, at_rects.slice(..));
+                r.draw(0..6, 0..rects.len() as u32);
             }
         }
         g.queue.submit([e.finish()]);

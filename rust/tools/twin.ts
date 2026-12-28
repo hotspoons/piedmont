@@ -120,8 +120,9 @@ export function gridOf(heights: Float32Array, size: [number, number], tile: [num
 /** A real map's roads as `Network::read` has them: the bake's lines, straight between their points. */
 export function networkOf(m: { spine: { coords: number[][] }; branches: { id: string; highway: string; lanes: number | null; oneway: unknown; coords: number[][] }[]; intersections: { list: NetJunction[] } }): string {
   const fast: Record<string, number> = { motorway: 29, trunk: 24, primary: 20, secondary: 18, tertiary: 15.6 }, out = ['W 3.6'], known = new Set<string>()
-  for (const b of m.branches) {
-    if (b.coords.length < 2) continue
+  // the road the map was baked along is kept apart from the rest
+  for (const b of [m.spine as (typeof m.branches)[number], ...m.branches]) {
+    if (!b.id || !(b.coords?.length > 1)) continue
     known.add(b.id)
     const one = b.oneway === true || b.oneway === 'yes'
     out.push(`R ${b.id.replaceAll(' ', '_')} ${b.lanes ?? 2} ${one ? 0 : 1} ${fast[b.highway?.replace('_link', '')] ?? 11} 3.6 ${b.coords.map((c) => `${c[0]} ${c[1]}`).join(' ')}`)

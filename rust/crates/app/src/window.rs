@@ -1,0 +1,99 @@
+//! The game in a window: a picture for each the screen takes.
+use crate::{gpu::{backends, Gpu}, hud, options::{press, Options}, pad::Pads, scene::{blocks, Scene}, table, News};
+use piedmont_engine::{clock::Times, Game};
+use std::{sync::Arc, time::Instant};
+use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{Window, WindowId}};
+
+struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene }
+struct Play { game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, failed: Option<String> }
+
+pub fn run(game: Game, o: Options) -> Result<(), String> {
+    let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
+    l.set_control_flow(ControlFlow::Poll);
+    let mut p = Play { game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, failed: None };
+    l.run_app(&mut p).map_err(|e| e.to_string())?;
+    if let Some(e) = p.failed { return Err(e) }
+    let [mid, slow, slower, most] = p.times.say();
+    println!("{} pictures, ms from one to the next: {mid:.1} in the middle, {slow:.1} at 95 %, {slower:.1} at 99 %, {most:.1} at most", p.times.len());
+    table(&p.game);
+    Ok(())
+}
+impl Screen {
+    fn open(l: &ActiveEventLoop, p: &Play) -> Result<Screen, String> {
+        let window = Arc::new(l.create_window(Window::default_attributes().with_title("Piedmont").with_inner_size(PhysicalSize::new(p.o.size[0], p.o.size[1]))).map_err(|e| e.to_string())?);
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: backends(p.o.backend.as_deref())?, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
+        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let gpu = Gpu::new(instance, Some(&surface))?;
+        println!("{}", gpu.say());
+        let size = window.inner_size();
+        let mut config = surface.get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1)).ok_or("this graphics driver cannot draw in a window")?;
+        config.present_mode = wgpu::PresentMode::AutoVsync;
+        // the shaders give light, and the screen takes it as sRGB
+        let view = config.format.add_srgb_suffix();
+        if view != config.format { config.view_formats.push(view) }
+        surface.configure(&gpu.device, &config);
+        let scene = Scene::new(&gpu, p.game.world.site.as_ref(), view);
+        Ok(Screen { window, surface, config, view, gpu, scene })
+    }
+    fn draw(&mut self, g: &Game, news: &[String]) -> Result<(), String> {
+        use wgpu::CurrentSurfaceTexture as C;
+        let t = match self.surface.get_current_texture() {
+            C::Success(t) => t,
+            // the window has another size, or was elsewhere: this picture is let go and the next one is right
+            C::Suboptimal(_) | C::Outdated | C::Lost => { self.surface.configure(&self.gpu.device, &self.config); return Ok(()) }
+            C::Timeout | C::Occluded => return Ok(()),
+            C::Validation => return Err("the graphics driver refused a picture".into()),
+        };
+        let size = [self.config.width, self.config.height];
+        self.scene.sync(&self.gpu, g.world.site.as_ref(), false);
+        let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
+        self.scene.draw(&self.gpu, &g.world.camera, &blocks(&g.world), &hud::page(&g.world, news, size), &view, size);
+        self.gpu.queue.present(t);
+        Ok(())
+    }
+}
+impl Play {
+    fn picture(&mut self, l: &ActiveEventLoop) {
+        let (now, w) = (Instant::now(), &mut self.game.world);
+        let dt = (now - self.last).as_secs_f64();
+        self.last = now;
+        self.times.add(dt);
+        w.input.pad = self.pads.read();
+        press(&self.o, &mut w.input, w.time);
+        self.game.frame(dt);
+        let w = &mut self.game.world;
+        self.news.hear(w);
+        if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
+        let Some(s) = &mut self.screen else { return };
+        if let Err(e) = s.draw(&self.game, &self.news.lines()) { self.failed = Some(e); l.exit() }
+        s.window.request_redraw();
+    }
+}
+impl ApplicationHandler for Play {
+    fn resumed(&mut self, l: &ActiveEventLoop) {
+        if self.screen.is_some() { return }
+        match Screen::open(l, self) {
+            Ok(mut s) => { s.scene.sync(&s.gpu, self.game.world.site.as_ref(), true); s.window.request_redraw(); self.screen = Some(s); self.last = Instant::now() }
+            Err(e) => { self.failed = Some(e); l.exit() }
+        }
+    }
+    fn window_event(&mut self, l: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        let w = &mut self.game.world;
+        match e {
+            WindowEvent::CloseRequested => l.exit(),
+            WindowEvent::Resized(to) => if let Some(s) = &mut self.screen { if to.width > 0 && to.height > 0 { (s.config.width, s.config.height) = (to.width, to.height); s.surface.configure(&s.gpu.device, &s.config) } },
+            WindowEvent::Focused(false) => { w.input.let_go(); self.dragging = false }
+            // winit's names for the keys are the browser's
+            WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {
+                let c = format!("{c:?}");
+                if event.state == ElementState::Released { w.input.release(&c) } else { if c == "Escape" && !event.repeat { w.paused = !w.paused } w.input.press(&c) }
+            },
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.dragging = state == ElementState::Pressed,
+            WindowEvent::RedrawRequested => self.picture(l),
+            _ => {}
+        }
+    }
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
+        if let (true, DeviceEvent::MouseMotion { delta }) = (self.dragging, e) { let d = &mut self.game.world.input.drag; d[0] += delta.0; d[1] += delta.1 }
+    }
+}

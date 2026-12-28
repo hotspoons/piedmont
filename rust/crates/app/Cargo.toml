@@ -9,6 +9,7 @@ description = "The native game: a window, a graphics card, a keyboard and a pad 
 [dependencies]
 piedmont-core = { path = "../core" }
 piedmont-engine = { path = "../engine" }
+font8x8 = "0.3.1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 png = "0.18.1"
 pollster = "1.0.3"

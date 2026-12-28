@@ -1,0 +1,69 @@
+//! What is written over the picture, in the 8 by 8 letters of the old PCs. The web game's interface is a page and is not
+//! here (PLAN-RUST-ENGINE.md, "Not solved: the HUD").
+use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
+use piedmont_engine::World;
+
+/// left, top, width and height in parts of the picture, and a colour with its cover
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4] }
+struct Page { out: Vec<Rect>, size: [f32; 2], dot: f32 }
+impl Page {
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, ink: [f32; 4]) { let [sx, sy] = self.size; self.out.push(Rect { at: [x / sx, y / sy, w / sx, h / sy], ink }) }
+    fn wide(&self, s: &str) -> f32 { s.chars().count() as f32 * 8.0 * self.dot }
+    /// a line on a dark strip; `y` is its top
+    fn line(&mut self, x: f32, y: f32, s: &str, ink: [f32; 3]) {
+        let d = self.dot;
+        self.rect(x - 4.0 * d, y - 2.0 * d, self.wide(s) + 8.0 * d, 12.0 * d, [0.02, 0.03, 0.04, 0.6]);
+        for (i, c) in s.chars().enumerate() {
+            let Some(rows) = BASIC_FONTS.get(c).or_else(|| LATIN_FONTS.get(c)).or_else(|| BASIC_FONTS.get('?')) else { continue };
+            for (k, row) in rows.iter().enumerate() {
+                // dots next to each other are one rectangle
+                let mut b = 0;
+                while b < 8 {
+                    let n = (row >> b).trailing_ones();
+                    if n > 0 { self.rect(x + (i as f32 * 8.0 + b as f32) * d, y + k as f32 * d, n as f32 * d, d, [ink[0], ink[1], ink[2], 1.0]) }
+                    b += n + 1;
+                }
+            }
+        }
+    }
+}
+/// longer lines are cut where there is a space
+fn wrap(s: &str, most: usize) -> Vec<String> {
+    let mut out = vec![String::new()];
+    for w in s.split_whitespace() {
+        let l = out.last_mut().unwrap();
+        if !l.is_empty() && l.chars().count() + 1 + w.chars().count() > most { out.push(w.into()) } else { if !l.is_empty() { l.push(' ') } l.push_str(w) }
+    }
+    out
+}
+/// `news` are the lines somebody was told of late, oldest first
+pub fn page(w: &World, news: &[String], size: [u32; 2]) -> Vec<Rect> {
+    let dot = (size[1] as f32 / 360.0).floor().max(1.0);
+    let mut p = Page { out: vec![], size: size.map(|v| v as f32), dot };
+    let (white, sand, dim) = ([0.95, 0.95, 0.92], [0.95, 0.72, 0.3], [0.55, 0.6, 0.62]);
+    let (left, step) = (12.0 * dot, 13.0 * dot);
+    let most = ((p.size[0] / (8.0 * dot)) as usize).saturating_sub(6).max(10);
+    let (b, at) = (&w.board, w.here());
+    let mut y = left;
+    for (s, ink) in [(&b.title, sand), (&b.goal, white), (&b.score, white)] { if !s.is_empty() { for l in wrap(s, most) { p.line(left, y, &l, ink); y += step } } }
+    for (s, done) in &b.todo { p.line(left, y, &format!("{} {s}", if *done { "x" } else { "-" }), if *done { dim } else { white }); y += step }
+    if let Some((to, what)) = &b.waypoint {
+        // which way to turn: 0 is straight on
+        let (dx, dz) = (to[0] - at[0], to[1] - at[2]);
+        let (_, q) = w.car_pose();
+        let f = piedmont_engine::car::turn(q, [1.0, 0.0, 0.0]);
+        let by = (f[0] * dz - f[2] * dx).atan2(f[0] * dx + f[2] * dz);
+        let way = if by.abs() < 0.35 { "ahead" } else if by.abs() > 2.6 { "behind" } else if by > 0.0 { "right" } else { "left" };
+        p.line(left, y, &format!("{what}: {:.0} m, {way}", dx.hypot(dz)), sand);
+    }
+    if let Some(e) = &b.end { let x = (p.size[0] - p.wide(e)) / 2.0; p.line(x, p.size[1] * 0.4, e, sand) }
+    let mut foot = p.size[1] - 22.0 * dot;
+    if let (Some(c), Some(d)) = (&w.car, &w.car_def) {
+        p.line(left, foot, &format!("{:>3.0} mph  {}{}", c.state.speed.abs() * 2.236_936, d.name, if w.paused { "  paused" } else { "" }), white);
+        foot -= step * 1.3;
+    }
+    for l in news.iter().rev().take(4).flat_map(|n| { let mut v = wrap(n, most); v.reverse(); v }) { p.line(left, foot, &l, white); foot -= step }
+    p.out
+}

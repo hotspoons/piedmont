@@ -33,3 +33,10 @@ fn lit(c: vec3f, v: V) -> vec4f {
 @fragment fn earth(v: V) -> @location(0) vec4f { return lit(textureSample(photo, smooth_, v.uv).rgb, v); }
 @fragment fn paint(v: V) -> @location(0) vec4f { return lit(v.tint, v); }
 @fragment fn air(v: V) -> @location(0) vec4f { return vec4f(mix(HAZE, vec3f(0.24, 0.42, 0.72), smoothstep(0.45, 1.1, v.uv.y)), 1); }
+/// a rectangle of the picture: left, top, width and height in parts of it, from the top left
+@vertex fn rect(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) ink: vec4f) -> Ink {
+  let p = at.xy + at.zw * vec2f(f32((0x32u >> i) & 1u), f32((0x2cu >> i) & 1u));
+  return Ink(vec4f(p.x * 2 - 1, 1 - p.y * 2, 0, 1), ink);
+}
+struct Ink { @builtin(position) clip: vec4f, @location(0) ink: vec4f }
+@fragment fn ink(v: Ink) -> @location(0) vec4f { return v.ink; }

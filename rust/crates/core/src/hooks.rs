@@ -64,6 +64,7 @@ pub static SUBSYSTEMS: &[Subsystem] = &[Subsystem {
         Column("throttle", "0 to 1", PRE), Column("brake", "0 to 1, and back once it stands", PRE), Column("steer", "-1 left to 1 right", PRE), Column("hand", "the handbrake, 0 or 1", PRE),
         Column("dvx", "what it is given on top of its speed, m/s (REPLACE: instead of what springs, tyres and engine do)", OUT), Column("dvy", "", OUT), Column("dvz", "", OUT),
         Column("dwx", "and of its turning, rad/s", OUT), Column("dwy", "", OUT), Column("dwz", "", OUT),
+        Column("high", "metres from the ground to the car's middle, 1e9 where there is no ground", &[]),
     ],
 }, Subsystem {
     id: PHYSICS_STEP, name: "physics.step",
