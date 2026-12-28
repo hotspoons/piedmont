@@ -5603,7 +5603,7 @@ if (uLodOn > 0.5) {
     const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
     const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, paintedEdge, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(survey ? { ...m, sidewalks: survey.sidewalks } : m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
     const walkGround = (x: number, z: number, dx?: number, dz?: number) => bridges?.deckAt(x, -z, dx, dz === undefined ? undefined : -dz) ?? beneath(x, z)
-    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, walkGround, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, edgeAt: paintedEdge, painted: crosswalksG.covers, paint: roadPaint(), overDeck: bridges?.touches, ofBridge: bridges?.ownWalk, survey }))
+    const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, walkGround, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, edgeAt: paintedEdge, painted: crosswalksG.covers, paint: roadPaint(), overDeck: bridges?.touches, ofBridge: bridges?.ownWalk, deckAt: bridges ? (x, z, dx, dz) => bridges.deckAt(x, -z, dx, -dz) : undefined, survey }))
     await wrap('street: tree pits', () => paced(buildTreePitsSteps(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'), yieldFn))
     const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
     const stopbarsG = await wrap('street: stopbars', () => paced(buildStopBarsSteps(m, roadSurfaceAt, paintedEdge, facts.lanes, legs), yieldFn))

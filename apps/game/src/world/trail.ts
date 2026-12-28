@@ -82,6 +82,8 @@ export interface TrailRun {
   surface?: string | null
   trailblazed?: string | null
   id?: string
+  /** its first and its last point lie on a road's bridge (`offBridge`) */
+  onto?: [boolean, boolean]
 }
 
 /**
@@ -171,7 +173,7 @@ let drawnSlug = ''
 const drawnTrailIds = new Set<string>()
 
 /** the runs without what a bridge has built itself: a run may come out in pieces, each with a name of its own */
-export function offBridge<R extends { id?: string; coords: number[][] }>(runs: readonly R[], ofBridge: (x: number, y: number) => boolean): R[] {
+export function offBridge<R extends { id?: string; coords: number[][]; onto?: [boolean, boolean] }>(runs: readonly R[], ofBridge: (x: number, y: number) => boolean): R[] {
   return runs.flatMap((r) => {
     const on = r.coords.map((p) => ofBridge(p[0], p[1]))
     if (!on.includes(true)) return [r]
@@ -180,7 +182,7 @@ export function offBridge<R extends { id?: string; coords: number[][] }>(runs: r
     for (let i = 0; i <= on.length; i++) {
       // the point where the bridge begins is the end of the piece before it
       if (i < on.length && !(on[i] && (i + 1 === on.length || on[i + 1]) && (i === 0 || on[i - 1]))) continue
-      if (i - from > 1) out.push({ ...r, ...(r.id ? { id: `${r.id}#${out.length}` } : {}), coords: r.coords.slice(from, i) })
+      if (i - from > 1) out.push({ ...r, ...(r.id ? { id: `${r.id}#${out.length}` } : {}), coords: r.coords.slice(from, i), onto: [on[from], on[i - 1]] })
       from = i + 1
     }
     return out
@@ -190,10 +192,11 @@ export function offBridge<R extends { id?: string; coords: number[][] }>(runs: r
 /**
  * A path where the ground drawn is far over the one it was measured on, behind a rise no path climbs, is in there: under a
  * bridge, where the bank of the road beside it is wider than in life. It ends at that bank and comes out behind it, and
- * does not go up to the road and down again. Gives the runs of points that are seen; `z` is the height it was measured at.
+ * does not go up to the road and down again. Gives the runs of points that are seen; `measured` is the height each was
+ * measured at, or null on a bridge of its own.
  */
-export function outOfBanks<P extends { x: number; y: number; z: number }>(pts: readonly P[], measured: readonly number[]): P[][] {
-  const inside = pts.map((p, i) => p.y - measured[i] > 1.2)
+export function outOfBanks<P extends { x: number; y: number; z: number }>(pts: readonly P[], measured: readonly (number | null)[]): P[][] {
+  const inside = pts.map((p, i) => measured[i] !== null && p.y - measured[i]! > 1.2)
   if (!inside.includes(true)) return [[...pts]]
   const steep = (i: number, k: number) => k >= 0 && k < pts.length && Math.abs(pts[i].y - pts[k].y) > 0.6 * Math.hypot(pts[i].x - pts[k].x, pts[i].z - pts[k].z)
   const out: P[][] = [[]]
@@ -206,6 +209,17 @@ export function outOfBanks<P extends { x: number; y: number; z: number }>(pts: r
     i = j
   }
   return out.filter((r) => r.length > 1)
+}
+
+/**
+ * A piece that `offBridge` cut ends on the bridge (`onto`), where the ground is the bed of the stream: it goes there at the
+ * height it has on the bank, and not down. `line` is `pts` as mapped, `raw` the points of the map in it.
+ */
+export function ontoBridge(pts: { y: number }[], line: readonly (readonly number[])[], raw: readonly (readonly number[])[], onto?: readonly [boolean, boolean]): void {
+  if (!onto || raw.length < 2) return
+  const at = (p: readonly number[]) => line.findIndex((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.01)
+  if (onto[0]) { const k = at(raw[1]); for (let i = 0; i < k; i++) pts[i].y = Math.max(pts[i].y, pts[k].y) }
+  if (onto[1]) { const k = at(raw[raw.length - 2]); if (k >= 0) for (let i = k + 1; i < pts.length; i++) pts[i].y = Math.max(pts[i].y, pts[k].y) }
 }
 
 /** the same line with a point at least every `m` metres */
@@ -230,6 +244,8 @@ export function buildTrailsAndRail(
   slug: string,
   /** does this line pass over a bridge of its own? Its height is asked every few metres then */
   overDeck?: (pts: readonly (readonly number[])[]) => boolean,
+  /** the height of such a bridge at a point of a line that runs there so, or null */
+  deckAt?: (x: number, z: number, dx: number, dz: number) => number | null,
 ): { group: THREE.Group; counts: { trails: number; rail: number; metres: number } } {
   const group = new THREE.Group()
   group.name = 'trails'
@@ -265,6 +281,7 @@ export function buildTrailsAndRail(
       const z = -p[1]
       return { x, z, y: groundAt(x, z, b[0] - a[0], a[1] - b[1]) ?? p[2] }
     })
+    ontoBridge(pts, raw, r.coords, r.onto)
     if (r.kind === 'rail') {
       const ballast = sweep(RAIL_BALLAST_HEX)
       counts.metres += ribbon(pts, RAIL_BALLAST_W, TRAIL_LIFT_M, 0, ballast.pos, ballast.idx)
@@ -280,7 +297,8 @@ export function buildTrailsAndRail(
       const paving = trailPaving({ surface: r.surface, trailblazed: r.trailblazed })
       const s = sweep(TRAIL_HEX[paving])
       const w = Math.max(0.6, Math.min(6, r.width_m || TRAIL_DEFAULT_W[r.kind] || 1.4))
-      for (const q of decked ? [pts] : outOfBanks(pts, raw.map((p) => p[2]))) counts.metres += ribbon(q, w, TRAIL_LIFT_M, 0, s.pos, s.idx)
+      const measured = raw.map((p, i) => decked && deckAt?.(pts[i].x, pts[i].z, (raw[i + 1] ?? p)[0] - (raw[i - 1] ?? p)[0], (raw[i - 1] ?? p)[1] - (raw[i + 1] ?? p)[1]) != null ? null : p[2])
+      for (const q of outOfBanks(pts, measured)) counts.metres += ribbon(q, w, TRAIL_LIFT_M, 0, s.pos, s.idx)
       counts.trails++
     }
   }
