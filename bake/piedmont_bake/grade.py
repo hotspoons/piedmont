@@ -99,6 +99,8 @@ MEET_NEAR_M = 6.0       # a junction node must be within 6 m of a raw vertex to 
 HOME_M = 1000.0
 #: how far past a deck's paving its height is smeared in the earth: the parapet, and a pixel or two
 DECK_IN_EARTH_M = 3.0
+#: over a tunnel the road before it says nothing about the ground: this wide past its paving (the headwall), and as far as any verge reaches
+PORTAL_WING_M, TUNNEL_REACH_M = 4.0, 60.0
 #: a deck is at least this many stations (5 m each) long; a gap in one up to this many is not a gap
 DECK_MIN_STATIONS = 3
 DECK_GAP_STATIONS = 2
@@ -420,6 +422,7 @@ class Stations:
     band: np.ndarray = field(default_factory=lambda: np.zeros(0))  # half the along-track reach of each station's tangent
     order: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))  # insertion order
     under: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))  # in a tunnel: the ground goes on over it
+    portal: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))  # the last on the ground before a tunnel
 
 
 def _to_world(coords) -> np.ndarray:
@@ -771,6 +774,9 @@ class RoadModel:
         st.end = np.zeros(len(st.x), np.int8)
         st.end[1:][same & off_ground[:-1] & ~off_ground[1:]] = -1
         st.end[:-1][same & off_ground[1:] & ~off_ground[:-1]] = 1
+        st.portal = np.zeros(len(st.x), bool)
+        st.portal[1:] |= same & st.under[:-1] & ~off_ground[1:]
+        st.portal[:-1] |= same & st.under[1:] & ~off_ground[:-1]
         st.order = np.arange(len(st.x))
         self.st = st
         self.road_station_count = len(st.x)
@@ -884,6 +890,7 @@ class RoadModel:
         st.elev = np.concatenate([st.elev, np.full(len(a), elev, dtype=bool)])
         st.end = np.concatenate([st.end, np.zeros(len(a), np.int8)])
         st.under = np.concatenate([st.under, np.zeros(len(a), bool)])
+        st.portal = np.concatenate([st.portal, np.zeros(len(a), bool)])
         st.band = np.concatenate([st.band, np.full(len(a), self.k.EDGE_BAND_M if band is None else band)])
         st.order = np.concatenate([st.order, n0 + np.arange(len(a))])
 
@@ -1071,11 +1078,21 @@ class RoadModel:
                     past = along * st.end[si] - k.EDGE_BAND_M
                     sq = (st.end[si] != 0) & (past > 0)
                     d[sq] = np.hypot(np.maximum(0.0, lat[sq] - st.half[si][sq]), past[sq])
+                    # at a tunnel's mouth it stops dead: over the tunnel the earth is the earth's own from the portal on, and
+                    # none of the road's stations further back reaches in there either
+                    in_hill = st.portal[si] & (past > 0) & (past < TUNNEL_REACH_M) & (lat < st.half[si] + PORTAL_WING_M)
+                    if in_hill.any():
+                        pair = qi.astype(np.int64) * (int(st.who.max()) + 2) + st.who[si] + 1
+                        d[np.isin(pair, pair[in_hill])] = np.inf
                 walk = (a + 3) * 7 + (b + 3)
                 # the nearest station of EACH carriageway, then the nearest carriageway of them
                 order = np.lexsort((st.order[si], walk, d, st.who[si], qi))
                 q_s, w_s = qi[order], st.who[si][order]
                 one = order[np.concatenate([[True], (q_s[1:] != q_s[:-1]) | (w_s[1:] != w_s[:-1])])]
+                one = one[np.isfinite(d[one])]
+                if not len(one):
+                    start = end
+                    continue
                 q1, s1, d1, al1, wk1 = qi[one], si[one], d[one], along[one], walk[one]
                 near = np.lexsort((st.order[s1], wk1, d1, q1))
                 qn = q1[near]

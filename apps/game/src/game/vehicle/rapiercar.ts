@@ -244,7 +244,7 @@ export class RapierCar implements DrivableCar {
     // What the wheels are standing on, for the HUD's "grass" — the same question the surface hook
     // asks the tyres, asked once more for the readout. Cheap, and it keeps the word on screen and
     // the grip under the car from being two different opinions.
-    this.onGrass = this.surface.edgeDistance(this.pos.x, this.pos.z) > T.CAR_GRASS_EDGE
+    this.onGrass = this.surface.edgeDistance(this.pos.x, this.pos.z, this.pos.y) > T.CAR_GRASS_EDGE
   }
 
   setLights(on: number) {

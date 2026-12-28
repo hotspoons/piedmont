@@ -720,9 +720,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
        * A fixture IS road — better than road, since it is the surface the piece was drawn with — so
        * standing on one reports full grip and the verge model is left for the verge.
        */
-      v.setSurface((x, _y, z) => {
+      v.setSurface((x, y, z) => {
         if (onStuntSurface(x, z)) return 1
-        const d = site.edgeDistance(x, z)
+        const d = site.edgeDistance(x, z, y)
         if (!Number.isFinite(d)) return 1
         return 1 - Math.max(0, Math.min(1, (d - T.CAR_GRASS_EDGE) / 1))
       })

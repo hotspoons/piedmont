@@ -66,11 +66,11 @@ export class UpField {
   private at(x: number, z: number): readonly UpStation[] { return this.cells.get(`${Math.floor(x / this.cell)},${Math.floor(z / this.cell)}`) ?? [] }
 
   /** the roads whose deck is over (or under) this point, each with its own metre there */
-  over(x: number, z: number): { who: number; s: number; d: number; dx: number; dz: number }[] {
+  over(x: number, z: number, edge = DECK_EDGE_M): { who: number; s: number; d: number; dx: number; dz: number }[] {
     const out: { who: number; s: number; d: number; dx: number; dz: number }[] = []
     for (const q of this.at(x, z)) {
       const ux = x - q.x, uz = z - q.z, along = ux * q.dx + uz * q.dz, d = Math.abs(uz * q.dx - ux * q.dz - q.off) - q.half
-      if (Math.abs(along) > this.band || d > DECK_EDGE_M) continue
+      if (Math.abs(along) > this.band || d > edge) continue
       const had = out.find((o) => o.who === q.who)
       if (!had) out.push({ who: q.who, s: q.s + along, d, dx: q.dx, dz: q.dz })
       else if (d < had.d) { had.s = q.s + along; had.d = d }

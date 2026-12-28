@@ -13,6 +13,7 @@ import { installRoadClip } from '../visuals/roadcover'
 import { FLOOR_PARS, floorUniforms, GROUND_PASS } from '../flora/undergrowth'
 import * as T from '../tuning'
 import { dropTriangles, sheetNormals } from './sheettiles'
+import { MOUTH_CUT_PARS, mouthUniform } from './tunnels'
 
 /** how far a city street's paving stands over its asphalt (m): the kerb */
 export const CITY_LIP_M = 0.15
@@ -267,7 +268,7 @@ export async function buildStrip(
     kept: { value: 0 },
   }
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms, floorUniforms)
+    Object.assign(shader.uniforms, uniforms, floorUniforms, { uMouth: mouthUniform })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aEdge;\nattribute float aPaved;\nvarying float vPaved;\nvarying float vEdge;\nvarying vec3 vWorldXZ;\nvarying vec3 vWorldN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = aEdge;\nvPaved = aPaved;\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xyz;\nvWorldN = normalize(mat3(modelMatrix) * objectNormal);')
@@ -279,8 +280,10 @@ export async function buildStrip(
         varying float vPaved;
         varying vec3 vWorldXZ;
         varying vec3 vWorldN;
+        ${MOUTH_CUT_PARS}
         ${ACCUM_PARS}
         ${FLOOR_PARS}`)
+      .replace('#include <clipping_planes_fragment>', 'mouthCut(vWorldXZ);\n#include <clipping_planes_fragment>')
       .replace(
         '#include <map_fragment>',
         `

@@ -253,6 +253,21 @@ class BridgeOverARoadTest(unittest.TestCase):
         self.assertGreater(m.grade_offset["median"], -0.5)  # nor does it count as a road off its ground
 
 
+class PortalTest(unittest.TestCase):
+    def test_the_hill_stands_up_straight_behind_a_portal(self):
+        # a street in a cut runs into a hill 9 m over it, and is a tunnel from its 150th metre on
+        dem = slope_dem(0.0, base=ROAD_Z + 9.0)
+        br = {"id": "b1", "highway": "residential", "lanes": 2, "oneway": None, "length_m": 300.0, "junctions": [], "dead_ends": [],
+              "coords": [[300.0, float(y), ROAD_Z] for y in np.arange(-150.0, 150.1, 10.0)], "under_s": [[150.0, 300.0]]}
+        m = grade.RoadModel(world(spine_east(z=ROAD_Z + 9.0), branches=[br], bbox=[-10, -160, 610, 160]), dem)
+        m.st.elev[m.st.who == 0] = True  # the spine is somebody else's business
+        north = np.array([-40.0, -10.0, 0.0, 4.0, 10.0, 30.0])
+        g = m.graded_height(np.full(6, 300.0), -north, dem(np.full(6, 300.0), -north), grade=True)
+        g = np.where(np.isnan(g), ROAD_Z + 9.0, g)
+        np.testing.assert_allclose(g[:2], ROAD_Z + grade.ROAD_LIFT - grade.SURFACE_DROP, atol=1e-6)
+        np.testing.assert_allclose(g[3:], ROAD_Z + 9.0, atol=1e-6)
+
+
 class GradeOffsetTest(unittest.TestCase):
     """The carriageways have to stand on the DEM the pyramid writes, or the bake stops.
 

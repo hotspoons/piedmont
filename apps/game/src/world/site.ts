@@ -187,6 +187,8 @@ export interface DeadEnd {
 export interface Branch {
   /** the bake's deck runs along this branch (see `spine.elev_s`) */
   elev_s?: [number, number][]
+  /** the bake's stretches of this road that lie in a tunnel, under the earth (tunnels.ts) */
+  under_s?: [number, number][]
 
   /** the bake's road id, `r<osm way id>`; the junction model's approaches name roads by it */
   id?: string
@@ -262,6 +264,7 @@ export interface Manifest {
      * decides at boot against whatever earth it holds, as it always did.
      */
     elev_s?: [number, number][]
+    under_s?: [number, number][]
     coords: [number, number, number][]
     photo_s: number
     length_m: number
