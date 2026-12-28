@@ -403,6 +403,14 @@ impl Site {
             self.ground(x, z).filter(|g| *g < top - SHORE).map(|_| crate::modes::Water { y: top, depth: 3.0, under: false })
         })
     }
+    /// the way the water runs at a place, x and z, if it does; and how high the waves on it are, 0 to 1
+    pub fn runs(&self, x: f64, z: f64) -> (Option<[f64; 2]>, f64) { let f = self.water.runs(x, -z).map(|f| [f[0], -f[1]]); (f, if f.is_none() && self.water.at(x, -z).is_none() { 0.8 } else { 0.0 }) }
+    /// 0 to 1: how much of the ground within `r` of a place is under trees
+    pub fn wooded(&self, x: f64, z: f64, r: f64) -> f64 {
+        let under = |x: f64, z: f64| self.tiles.values().filter(|t| t.fine).find_map(|t| t.crowns.as_ref().zip(t.place(x, z))).is_some_and(|(c, ([u, v], _))| c.at(u, v) > 3.0);
+        let n = (0..9).filter(|i| { let (a, d) = (f64::from(*i) * 2.4, r * (f64::from(*i) / 9.0).sqrt()); under(x + a.cos() * d, z + a.sin() * d) }).count();
+        n as f64 / 9.0
+    }
     /// Is there sea near here? Ground under its line within a mile, at three places at least: one pit is not a coast (world/water.ts seaVisible, but all round).
     fn look_for_sea(&mut self, x: f64, z: f64) {
         if self.sea_at.is_some_and(|a| (a[0] - x).long(a[1] - z) < 25.0) { return }

@@ -10,7 +10,7 @@ pub struct View { pub back: f64, pub up: f64, pub look: f64, pub eye: [f64; 2], 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Leg { pub walk: f64, pub run: f64, pub accel: f64, pub turn: f64, pub jump: f64, pub stride: [f64; 2], pub base: f64 }
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Wheel { pub top: f64, pub cruise: f64, pub accel: f64, pub brake: f64, pub roll: f64, pub reverse: f64, pub base: f64, pub steer: f64, pub grip: f64, pub soft: f64, pub lean: f64, pub hop: f64 }
+pub struct Wheel { pub top: f64, pub cruise: f64, pub accel: f64, pub brake: f64, pub roll: f64, pub reverse: f64, pub base: f64, pub steer: f64, pub grip: f64, pub soft: f64, pub lean: f64, pub hop: f64, /** its radius */ pub wheel: f64 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Flight { Rotor, Omni, Wing, Flap, Ufo }
 /// `rate` is pitch, roll and yaw; `thins` the metres for the air to fall to 1/e, and the least of it
@@ -53,7 +53,7 @@ impl Library {
         let motion = match (model, flight) {
             ("car", _) => Motion::Car,
             ("legs", _) => Motion::Legs(leg(m)),
-            ("wheels", _) => Motion::Wheels(Wheel { top: n(m, "top"), cruise: n(m, "cruise"), accel: n(m, "accel"), brake: n(m, "brake"), roll: n(m, "roll"), reverse: n(m, "reverse"), base: n(m, "base"), steer: n(m, "steer"), grip: n(m, "grip"), soft: n(m, "soft"), lean: n(m, "lean"), hop: n(m, "hop") }),
+            ("wheels", _) => Motion::Wheels(Wheel { top: n(m, "top"), cruise: n(m, "cruise"), accel: n(m, "accel"), brake: n(m, "brake"), roll: n(m, "roll"), reverse: n(m, "reverse"), base: n(m, "base"), steer: n(m, "steer"), grip: n(m, "grip"), soft: n(m, "soft"), lean: n(m, "lean"), hop: n(m, "hop"), wheel: or(m, "wheel", 0.3) }),
             ("boat", _) => Motion::Boat(Boat {
                 length: n(m, "length"), beam: n(m, "beam"), draft: n(m, "draft"), floor: m["floor"].is_array().then(|| [0, 1, 2].map(|i| m["floor"][i].as_f64().unwrap_or(0.0))), top: n(m, "top"), cruise: n(m, "cruise"), reverse: n(m, "reverse"), accel: n(m, "accel"), brake: n(m, "brake"), drag: n(m, "drag"), keel: n(m, "keel"),
                 turn: n(m, "turn"), grip: n(m, "grip"), helm: n(m, "helm"), lean: n(m, "lean"), plane: n(m, "plane"), lift: n(m, "lift"), bow: n(m, "bow"), strokes: n(m, "strokes"), oars: m["oars"] == true,

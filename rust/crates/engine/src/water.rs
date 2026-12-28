@@ -81,6 +81,13 @@ impl Waters {
         for x in c(lo[0])..=c(hi[0]) { for y in c(lo[1])..=c(hi[1]) { self.grid.entry((x, y)).or_default().push(n) } }
         self.items.push(i);
     }
+    /// the way the water runs there, east and north, where it is a stream's
+    pub fn runs(&self, x: f64, y: f64) -> Option<[f64; 2]> {
+        self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32))?.iter().find_map(|i| match &self.items[*i as usize] {
+            Item::Line { a, b, half } => { let (d, t) = near(x, y, [a[0], a[1]], [b[0], b[1]]); let (dx, dy) = (b[0] - a[0], b[1] - a[1]); let l = hypot(dx, dy); (l > 0.0 && d < half[0] + (half[1] - half[0]) * t).then(|| [dx / l, dy / l]) }
+            Item::Area(_) => None,
+        })
+    }
     pub fn at(&self, x: f64, y: f64) -> Option<Water> {
         let mut best: Option<Water> = None;
         let mut deeper = |y: f64, depth: f64| if best.is_none_or(|b| depth > b.depth) { best = Some(Water { y, depth, under: false }) };

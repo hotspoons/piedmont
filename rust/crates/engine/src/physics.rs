@@ -26,7 +26,7 @@ pub fn only(l: Layer) -> InteractionGroups { InteractionGroups::new(Group::from_
 
 /// two things that hit each other hard, and how hard, N·s
 #[derive(Clone, Copy, Debug)]
-pub struct Impact { pub a: ColliderHandle, pub b: ColliderHandle, pub impulse: f64 }
+pub struct Impact { pub a: ColliderHandle, pub b: ColliderHandle, pub impulse: f64, /** the most at one point, and where */ pub peak: f64, pub at: [f64; 3] }
 #[derive(Default)]
 struct Hits(Mutex<Vec<Impact>>);
 impl EventHandler for Hits {
@@ -39,7 +39,9 @@ impl EventHandler for Hits {
         for m in if ground { pair.manifolds() } else { pair.solver_manifolds() } {
             for p in m.points.iter().take(m.data.solver_contacts.len()) { impulse += f64::from(p.data.impulse); peak = peak.max(f64::from(p.data.impulse)) }
         }
-        if peak > 0.0 { self.0.lock().unwrap().push(Impact { a: pair.collider1, b: pair.collider2, impulse }) }
+        // (where: at the vehicle's middle, which is near enough to hear it by)
+        let at = [pair.collider1, pair.collider2].iter().filter_map(|c| colliders.get(*c)).max_by_key(|c| c.collision_groups().memberships.bits() == 1 << Layer::Vehicle as u32).map_or([0.0; 3], |c| { let t = c.translation(); [t.x, t.y, t.z].map(f64::from) });
+        if peak > 0.0 { self.0.lock().unwrap().push(Impact { a: pair.collider1, b: pair.collider2, impulse, peak, at }) }
     }
     fn handle_soft_body_tear_event(&self, _: &SoftBodySet, _: &SoftBodyTearEvent) {}
 }
@@ -55,6 +57,8 @@ pub struct Physics {
     hits: Hits,
     /// what hit what in the last step
     pub impacts: Vec<Impact>,
+    /// and in all the steps since somebody listened: whoever makes it heard empties it
+    pub unheard: Vec<Impact>,
 }
 impl Default for Physics { fn default() -> Self { Self::new(crate::clock::HZ) } }
 impl Physics {
@@ -62,7 +66,7 @@ impl Physics {
         let params = IntegrationParameters { dt: (1.0 / hz) as f32, num_solver_iterations: 8, ..Default::default() };
         Physics {
             gravity: [0.0, -GRAVITY, 0.0], params, bodies: RigidBodySet::new(), colliders: ColliderSet::new(), broad: BroadPhaseBvh::new(), narrow: NarrowPhase::new(), islands: IslandManager::new(),
-            impulse_joints: ImpulseJointSet::new(), multibody_joints: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), pipeline: PhysicsPipeline::new(), hits: Hits::default(), impacts: vec![],
+            impulse_joints: ImpulseJointSet::new(), multibody_joints: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), pipeline: PhysicsPipeline::new(), hits: Hits::default(), impacts: vec![], unheard: vec![],
         }
     }
     pub fn step(&mut self) {
@@ -70,6 +74,7 @@ impl Physics {
         self.pipeline.step(Vector::new(g[0] as f32, g[1] as f32, g[2] as f32), &self.params, &mut self.islands, &mut self.broad, &mut self.narrow, &mut self.bodies, &mut self.colliders, &mut self.impulse_joints, &mut self.multibody_joints, &mut self.soft, &mut self.ccd, &(), &self.hits);
         self.impacts.clear();
         self.impacts.append(&mut self.hits.0.lock().unwrap());
+        if self.unheard.len() < 200 { self.unheard.extend_from_slice(&self.impacts) }
     }
     /// a collider that belongs to a layer, and says when it is hit if `events`
     pub fn describe(b: ColliderBuilder, l: Layer, events: bool) -> ColliderBuilder {

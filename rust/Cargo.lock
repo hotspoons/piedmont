@@ -2843,6 +2843,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "piedmont-mixer"
+version = "0.0.0"
+
+[[package]]
 name = "piedmont-native"
 version = "0.0.0"
 dependencies = [
@@ -2883,6 +2887,16 @@ name = "piedmont-script"
 version = "0.0.0"
 dependencies = [
  "piedmont-engine",
+ "serde_json",
+]
+
+[[package]]
+name = "piedmont-sound"
+version = "0.0.0"
+dependencies = [
+ "piedmont-core",
+ "piedmont-engine",
+ "piedmont-mixer",
  "serde_json",
 ]
 

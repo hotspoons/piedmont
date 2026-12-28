@@ -1,7 +1,7 @@
 //! What the weather IS, before anything draws it: `src/weather` of the web game. Metres, degrees Celsius, hPa, metres
 //! a second; x east and z south. Real weather, which asks a service, is not here.
 mod look;
-mod relations;
+pub mod relations;
 mod simulated;
 pub use look::{look, Falls, Look};
 pub use relations::*;

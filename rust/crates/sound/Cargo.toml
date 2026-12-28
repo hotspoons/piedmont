@@ -1,0 +1,13 @@
+[package]
+name = "piedmont-sound"
+description = "What a world sounds like: which clip of the sound bank plays, where, how loud and how fast, out of what the engine knows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+piedmont-core = { path = "../core" }
+piedmont-engine = { path = "../engine" }
+piedmont-mixer = { path = "../mixer" }
+serde_json = "1"

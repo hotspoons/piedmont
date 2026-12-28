@@ -34,13 +34,13 @@ const REST: f64 = 0.2;
 type Table = &'static [(&'static str, &'static [&'static str])];
 const KEYS: Table = &[
     ("throttle", &["KeyW", "ArrowUp"]), ("brake", &["KeyS", "ArrowDown"]), ("steerLeft", &["KeyA", "ArrowLeft"]), ("steerRight", &["KeyD", "ArrowRight"]), ("handbrake", &["ShiftLeft"]),
-    ("drive", &["Tab"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
+    ("drive", &["Tab"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("horn", &["KeyF"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
     ("turnLeft", &["KeyQ"]), ("turnRight", &["KeyE"]), ("rise", &["KeyR"]), ("sink", &["KeyF"]), ("noseUp", &["ArrowDown"]), ("noseDown", &["ArrowUp"]), ("rollLeft", &["ArrowLeft"]), ("rollRight", &["ArrowRight"]),
     ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]),
     ("cast", &["KeyT"]), ("nextSpell", &["KeyZ"]), ("nextWeapon", &["KeyY"]), ("pause", &["Escape"]),
 ];
 const PADS: Table = &[
-    ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("recover", &["b3"]), ("camera", &["b8"]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
+    ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("recover", &["b3"]), ("camera", &["b8"]), ("horn", &["b10"]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
     ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("airFire", &["b2"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]),
 ];
 const FIGHT: &[&str] = &["strike", "heavy", "guard", "dodge"];

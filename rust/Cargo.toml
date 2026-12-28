@@ -2,8 +2,8 @@
 # crates/web is the page that will take its place.
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/wasm", "crates/native", "crates/host", "crates/sample", "crates/engine", "crates/app", "crates/guest", "crates/hover", "crates/os", "crates/render", "crates/view", "crates/script", "crates/web"]
-default-members = ["crates/core", "crates/native", "crates/host", "crates/engine", "crates/app", "crates/guest", "crates/hover", "crates/os", "crates/render", "crates/view", "crates/script"]
+members = ["crates/core", "crates/wasm", "crates/native", "crates/host", "crates/sample", "crates/engine", "crates/app", "crates/guest", "crates/hover", "crates/os", "crates/render", "crates/view", "crates/script", "crates/web", "crates/mixer", "crates/sound"]
+default-members = ["crates/core", "crates/native", "crates/host", "crates/engine", "crates/app", "crates/guest", "crates/hover", "crates/os", "crates/render", "crates/view", "crates/script", "crates/mixer", "crates/sound"]
 
 [workspace.package]
 version = "0.0.0"
