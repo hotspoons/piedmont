@@ -4,7 +4,7 @@
 //! tiles agree about what stands between them.
 use crate::{house::Build, street::own};
 use piedmont_core::Long;
-use piedmont_engine::{files::breath, plan::{from_ring, within, area, Plan, Road, Zone}, site::Tile};
+use piedmont_engine::{files::breath, plan::{from_ring, within, area, Plan, Road, Zone}, site::Tile, stand::Post};
 use piedmont_render::Lamp;
 
 type P = [f64; 2];
@@ -20,7 +20,7 @@ const BRONZE: S = [0.035, 0.03, 0.026];
 const CONCRETE: S = [0.42, 0.41, 0.38];
 
 /// the place so far along a line, and the way it runs there
-fn along(line: &[P], mut s: f64) -> Option<(P, P)> {
+pub fn along(line: &[P], mut s: f64) -> Option<(P, P)> {
     for w in line.windows(2) {
         let l = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]);
         if l < 1e-9 { continue }
@@ -91,6 +91,13 @@ async fn beside(plan: &Plan, lo: P, hi: P) -> Vec<May> {
             if let Some((at, arm, road)) = stand(plan, r, (end - s).abs(), if own(r.mark() ^ k ^ 5) < 0.5 { -1.0 } else { 1.0 }, 0.75, 0.5) { all.push(May { at, arm, road, kind: Kind::Lantern, apart: 32.0, first: (r.rank + 10.0, r.mark(), k as i64) }) }
         } }
         breath().await;
+    }
+    // and where the map has one: over a wide road an arm, and else a globe
+    for s in plan.stood.stands.iter().filter(|s| s.what == piedmont_engine::stand::What::Lamp && near(&s.at, 40.0)) {
+        if plan.edge(s.at[0], s.at[1]).is_some_and(|e| e < 0.2) || plan.inside(s.at[0], s.at[1], 0.2) { continue }
+        let road = plan.road_at(s.at[0], s.at[1], 14.0);
+        let (arm, kind) = road.map_or(([1.0, 0.0], Kind::Globe), |(r, far, p, _)| { let l = far.max(0.01); ([(p[0] - s.at[0]) / l, (p[1] - s.at[1]) / l], if plan.roads[r].half > 4.2 { Kind::Cobra } else { Kind::Globe }) });
+        all.push(May { at: s.at, arm, road: s.at, kind, apart: 9.0, first: (-2.0, (s.at[0] * 10.0) as i64 as usize, (s.at[1] * 10.0) as i64) });
     }
     for l in &plan.lots {
         // (rows of cars run along its longest side; the poles stand between them)
@@ -189,7 +196,7 @@ fn build(out: &mut Build, f: &Foot, kind: Kind, whole: bool) -> Lamp {
     }
 }
 /// what lamps stand on a tile
-pub async fn all(t: &Tile, plan: &Plan, out: &mut Build) -> Vec<Lamp> {
+pub async fn all(t: &Tile, plan: &Plan, out: &mut Build) -> Vec<(Lamp, Post)> {
     let c = [t.spot(0.0, 0.0), t.spot(1.0, 0.0), t.spot(0.0, 1.0), t.spot(1.0, 1.0)];
     let (lo, hi) = ([0, 1].map(|i| c.iter().fold(f64::MAX, |v, p| v.min(p[i]))), [0, 1].map(|i| c.iter().fold(f64::MIN, |v, p| v.max(p[i]))));
     let mut lamps = vec![];
@@ -197,7 +204,7 @@ pub async fn all(t: &Tile, plan: &Plan, out: &mut Build) -> Vec<Lamp> {
         let Some(y) = t.ground(m.at[0], m.at[1]) else { continue };
         // (not at the foot of a bank, nor on top of one)
         if t.beside(m.road[0], m.road[1]).is_some_and(|r| (r - y).abs() > 3.0) { continue }
-        lamps.push(build(out, &Foot { at: m.at, y, arm: m.arm }, m.kind, t.fine));
+        lamps.push((build(out, &Foot { at: m.at, y, arm: m.arm }, m.kind, t.fine), Post::new(m.at, y, 0.14, if m.kind == Kind::Lantern { 2.5 } else { 4.0 })));
         breath().await;
     }
     lamps

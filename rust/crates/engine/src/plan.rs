@@ -1,7 +1,7 @@
 //! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
 use piedmont_core::Long;
-use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, part::Part, power::Power};
+use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, part::Part, power::Power, stand::Stood};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
 
@@ -199,7 +199,7 @@ pub struct Plan {
     /// drives, alleys and the ends of side streets: asphalt to a tyre, and no road to anybody else. They are 0.4 m wider than they are drawn
     pub paths: Ways,
     pub walks: Ways,
-    pub decks: Decks, pub power: Power,
+    pub decks: Decks, pub power: Power, pub stood: Stood,
     /// open ground that is paved
     pub lots: Vec<Arc<Vec<P>>>,
     pub buildings: Vec<Arc<Building>>, land: Vec<Arc<Land>>,
@@ -241,7 +241,13 @@ impl Plan {
             power.spans.extend(p.power.spans.iter().filter(|s| near(&s.ends[0].at) && (parts.len() == 1 || seen.insert([once(&s.ends[0].at), once(&s.ends[1].at)]))).cloned());
         }
         breath().await;
-        let mut out = Plan { lots, buildings, land, power, decks: Decks::new(up), ..Plan::default() };
+        let (mut stood, mut seen) = (Stood::default(), HashSet::new());
+        for p in parts {
+            stood.stands.extend(p.stood.stands.iter().filter(|s| near(&s.at) && (parts.len() == 1 || seen.insert([once(&s.at), [s.what as u64, s.yaw.unwrap_or(0.0).to_bits()]]))));
+            stood.barriers.extend(p.stood.barriers.iter().filter(|b| over(&b.line) && (parts.len() == 1 || seen.insert([once(&b.line[0]), once(&b.line[b.line.len() - 1])]))).cloned());
+        }
+        breath().await;
+        let mut out = Plan { lots, buildings, land, power, stood, decks: Decks::new(up), ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }

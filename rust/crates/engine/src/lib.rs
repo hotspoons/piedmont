@@ -18,6 +18,7 @@ pub mod part;
 pub mod people;
 pub mod physics;
 pub mod power;
+pub mod stand;
 pub mod plan;
 pub mod registry;
 pub mod rides;
@@ -77,7 +78,7 @@ pub struct World {
     /// the WebAssembly modules and the scripts
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
-    walls: std::collections::BTreeMap<[u64; 2], ([f64; 2], rapier3d::prelude::RigidBodyHandle)>, solid_at: Option<([f64; 2], u64)>, stuck: f64,
+    walls: std::collections::BTreeMap<[u64; 2], ([f64; 2], rapier3d::prelude::RigidBodyHandle)>, /** trunks, posts and walls near by */ posts: std::collections::BTreeMap<[u64; 2], ([f64; 2], rapier3d::prelude::RigidBodyHandle)>, solid_at: Option<([f64; 2], u64)>, stuck: f64,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -104,7 +105,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), solid_at: None, stuck: 0.0, said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), posts: Default::default(), solid_at: None, stuck: 0.0, said: vec![],
         }
     }
 }
@@ -282,7 +283,7 @@ fn solid(w: &mut World, budget: usize) {
     let now = w.site.as_ref().map_or(0, |s| s.changes);
     if w.solid_at.is_some_and(|(p, c)| c == now && (p[0] - at[0]).abs().max((p[1] - at[2]).abs()) < 4.0) { return }
     let (was, some) = (w.walls.len(), w.terrain.len());
-    let World { site: Some(site), terrain, physics, walls, .. } = w else { return };
+    let World { site: Some(site), terrain, physics, walls, posts, .. } = w else { return };
     let built = terrain.update(physics, at[0], at[2], budget, &|x, z| site.ground(x, z));
     let away = |m: &[f64; 2]| (m[0] - at[0]).hypot(m[1] - at[2]);
     walls.retain(|_, (m, h)| { let keep = away(m) < 220.0; if !keep { physics.remove(*h) } keep });
@@ -318,7 +319,13 @@ fn solid(w: &mut World, budget: usize) {
         // (a face that is no face, where a deck is let down to nothing, would be refused with all the others)
         if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, idx, TriMeshFlags::FIX_INTERNAL_EDGES | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES) { walls.insert(i, (mid, physics.fixed([0.0; 3], Physics::describe(c.friction(0.9), Layer::Structure, true)))); left -= 1 }
     } }
-    let still = built == 0 && left > 0 && walls.len() == was && terrain.len() == some;
+    posts.retain(|_, (m, h)| { let keep = away(m) < 75.0; if !keep { physics.remove(*h) } keep });
+    let had = posts.len();
+    for p in site.tiles.values().filter_map(|t| t.posts.get()).flatten() {
+        if away(&p.at) > 55.0 { continue }
+        posts.entry(p.at.map(f64::to_bits)).or_insert_with(|| (p.at, physics.fixed([0.0; 3], physics::Physics::describe(p.collider().friction(0.6), physics::Layer::Structure, true))));
+    }
+    let still = posts.len() == had && built == 0 && left > 0 && walls.len() == was && terrain.len() == some;
     w.solid_at = still.then_some(([at[0], at[2]], now));
 }
 

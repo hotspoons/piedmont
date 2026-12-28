@@ -1,7 +1,7 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::{bridge::shape, files::{breath, doing, Files, Work}, outer::Id, plan::{Plan, Zone}, site::{Key, Site, Tile}, water::Wet};
+use piedmont_engine::{bridge::shape, files::{breath, doing, Files, Work}, outer::Id, plan::{Plan, Zone}, site::{Key, Site, Tile}, stand::Post, water::Wet};
 use crate::{far::Fars, drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
 use piedmont_render::{way, Corner, Form, Gpu, Level, Noise, Photo, Piece, Plant, Scene};
@@ -99,18 +99,26 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     let edge = rim(m.cols, m.rows);
     for (c, down) in ground.iter_mut().zip(s.sunk.iter().chain(edge.iter().chain(&edge).map(|r| &s.sunk[*r]))) { c.at[1] -= down }
     doing("streams");
-    let props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
+    let mut props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
     doing("houses");
     let (Build { v: houses, idx: mut house_idx, fronts }, wires, lamps) = stands(t, town).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
+    doing("props");
+    let mut posts = vec![];
+    props.extend(crate::props::stood(t, &town.plan, &mut posts).await);
     doing("cover");
     let cover = cover(t, &town.plan).await;
     doing("water");
     let (water, water_idx) = crate::water::lie(t, wet).await;
     doing("trees");
     let trees = trees::stand(t, &town.plan, grove).await;
+    posts.extend(trees::trunks(&trees, grove));
+    posts.extend(lamps.iter().map(|l| l.1));
+    let lamps = lamps.into_iter().map(|l| l.0).collect();
+    posts.extend(town.plan.power.supports.iter().filter(|s| s.kind == piedmont_engine::power::Kind::Pole).filter_map(|s| Some(Post::new(s.at, t.ground(s.at[0], s.at[1])?, 0.17, 6.0))));
+    let _ = t.posts.set(posts);
     breath().await;
     doing("photograph");
     let photo = match photo { Some((b, form)) => Some(photograph(b, form).await), None => None };
@@ -177,7 +185,7 @@ pub(crate) fn levels(first: RgbaImage) -> Vec<Level> {
     all.into_iter().map(|l| Level { size: [l.width(), l.height()], rgba: l.into_raw() }).collect()
 }
 /// what stands on it: every building whose middle is on this tile, whole where the tile is fine
-async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<piedmont_render::Lamp>) {
+async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedmont_render::Lamp, Post)>) {
     let mut out = Build::default();
     let ground = |x: f64, y: f64| t.beside(x, -y);
     for (i, b) in town.plan.buildings.iter().enumerate() {

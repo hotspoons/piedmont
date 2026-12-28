@@ -1,6 +1,6 @@
 //! A piece of what lies on a map: the whole of it, as a small map's manifest has it, or one square kilometre of a large
 //! one, which is a file of its own (`vt/0/<x>_<y>.json`, bake/vtiles.py). `Plan::join` puts pieces together again.
-use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, power::Power, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}, water::Wet};
+use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, power::Power, stand::Stood, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}, water::Wet};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -13,7 +13,7 @@ pub struct Part {
     /// the junctions as the traffic's network reads them, and its water
     pub junctions: String, pub water: Wet,
     /// bridges that no road is on
-    pub loose: Vec<Arc<Deck>>, pub power: Power,
+    pub loose: Vec<Arc<Deck>>, pub power: Power, pub stood: Stood,
 }
 fn n(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 fn points(v: &Value) -> Vec<P> { v.as_array().into_iter().flatten().map(|c| [n(&c[0]), -n(&c[1])]).collect() }
@@ -27,6 +27,7 @@ const KINDS: &[(&str, bool, &[&str])] = &[
     ("intersections", false, &["list"]),
     ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, &["kind", "width_m", "marked", "coords"]),
     ("landuse", true, &["class", "ring"]), ("parking", true, &["ring"]), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
+    ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
 ];
 /// what is asked of a building's tags anywhere
 const TAGS: &[&str] = &["building", "building:levels", "amenity", "shop", "office", "tourism", "name", "parking"];
@@ -44,7 +45,7 @@ impl Part {
             "intersections" => self.junctions += network_of(&serde_json::json!({ "intersections": b })).trim_start_matches("W 3.6\n"),
             "power" => self.power = Power::read(b),
             "water" => self.water = Wet::read(b),
-            _ => {}
+            k => self.stood.take(k, b),
         }
     }
     /// all of a manifest
@@ -86,7 +87,7 @@ impl Part {
     pub fn weight(&self) -> u64 {
         let ways: usize = [&self.roads, &self.paths, &self.walks].iter().flat_map(|w| w.iter()).map(|r| 200 + r.line.len() * 16).sum();
         let houses: usize = self.buildings.iter().map(|b| 220 + b.ring.len() * 16 + b.tags.len() * 90).sum();
-        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| 40 + l.len() * 16).sum::<usize>() + self.junctions.len() + self.water.weight()) as u64
+        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| 40 + l.len() * 16).sum::<usize>() + self.junctions.len() + self.water.weight() + self.stood.weight()) as u64
     }
 }
 /// bytes that are read between two breaths: a millisecond of a slow machine

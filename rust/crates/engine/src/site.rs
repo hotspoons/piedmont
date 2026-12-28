@@ -2,7 +2,7 @@
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, stride_for, wall, Grid}};
-use crate::{bridge::Bridges, files::{breath, Files, Work}, outer::{self, Outer}, part::Part, plan::{network_of, Plan}, streams::Beds, water::{fall, Waters, Wet}};
+use crate::{bridge::Bridges, files::{breath, Files, Work}, outer::{self, Outer}, part::Part, plan::{network_of, Plan}, stand::Post, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, ops::Deref, sync::{Arc, OnceLock}};
 use wide::{f32x4, f64x2};
@@ -13,7 +13,7 @@ pub type Key = (u32, u32);
 struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: Option<String>, mid: [f64; 2], half: f64 }
 /// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name, if there is one) and to be
 /// stood on; `crowns`: how high the trees stand over it, m
-pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, /** the streams that run through it, once somebody has laid them */ pub beds: OnceLock<Beds>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
+pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, /** the streams that run through it, once somebody has laid them */ pub beds: OnceLock<Beds>, /** what stands on it that stops a car, once somebody has put it there */ pub posts: OnceLock<Vec<Post>>, /** the heads of its traffic signals: the middle of each, and the way it looks, clockwise from north */ pub heads: OnceLock<Vec<([f64; 3], f64)>>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
 /// heights in quarters of a metre, from the tile's north-west corner
 pub struct Crowns { pub w: usize, pub h: usize, pub data: Vec<u8> }
 impl Crowns {
@@ -39,7 +39,7 @@ impl Tile {
         wall(&mut mesh);
         breath().await;
         let crowns = match pack::file(&bytes, "chm.png") { Some(b) => bytes_slowly(b, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
-        Ok(Tile { beds: OnceLock::new(), key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
+        Ok(Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is
     /// taken up by looking where the post next to the first guess really stands.

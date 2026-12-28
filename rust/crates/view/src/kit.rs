@@ -1,0 +1,207 @@
+//! The shapes of what stands about a street, each made once (`world/furniture.ts`, `world/streetkit.ts`, `world/signs.ts`,
+//! much abridged). x is to the right of whoever looks a thing in the face, y up, and z towards them; metres.
+use crate::props::Shape;
+use piedmont_render::Shapes;
+
+type S = [f64; 3];
+type P = [f64; 2];
+const ZINC: S = [0.36, 0.38, 0.39];
+const POLE: S = [0.26, 0.275, 0.283];
+const BLACK: S = [0.012, 0.012, 0.012];
+const RED: S = [0.42, 0.012, 0.018];
+const WHITE: S = [0.72, 0.72, 0.7];
+const WOOD: S = [0.24, 0.15, 0.085];
+const GREEN: S = [0.02, 0.07, 0.04];
+const BLUE: S = [0.012, 0.045, 0.2];
+const CONCRETE: S = [0.4, 0.385, 0.35];
+const LIME: S = [0.55, 0.72, 0.03];
+
+impl Shape<'_> {
+    /// a flat face, its corners against the clock as it is seen, in linear light
+    pub fn face(&mut self, at: &[S], tint: S) {
+        self.tint = tint;
+        let (u, v) = ([0, 1, 2].map(|i| at[1][i] - at[0][i]), [0, 1, 2].map(|i| at[2][i] - at[0][i]));
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let l = n.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
+        let ids: Vec<u32> = at.iter().map(|p| self.point(*p, n.map(|v| v / l))).collect();
+        for k in 1..ids.len() - 1 { self.three([ids[0], ids[k], ids[k + 1]]) }
+    }
+    /// a box between two corners
+    pub fn block(&mut self, a: S, b: S, tint: S) {
+        let c = |x: usize, y: usize, z: usize| [[a[0], b[0]][x], [a[1], b[1]][y], [a[2], b[2]][z]];
+        for f in [[c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)], [c(1, 0, 0), c(0, 0, 0), c(0, 1, 0), c(1, 1, 0)], [c(1, 0, 1), c(1, 0, 0), c(1, 1, 0), c(1, 1, 1)], [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)], [c(0, 1, 1), c(1, 1, 1), c(1, 1, 0), c(0, 1, 0)], [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)]] { self.face(&f, tint) }
+    }
+    /// a round bar of `n` sides from one place to another, as thick as said at each end; the far end is closed
+    pub fn tube(&mut self, a: S, b: S, r: P, n: usize, tint: S) {
+        self.tint = tint;
+        let d = [0, 1, 2].map(|i| b[i] - a[i]);
+        let l = d.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
+        let d = d.map(|v| v / l);
+        let cross = |a: S, b: S| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let u = cross(d, if d[1].abs() < 0.8 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] });
+        let l = u.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
+        let u = u.map(|v| v / l);
+        let w = cross(d, u);
+        let out = |k: usize| { let (s, c) = (k as f64 * std::f64::consts::TAU / n as f64).sin_cos(); [0, 1, 2].map(|i| u[i] * c + w[i] * s) };
+        let rings: Vec<[u32; 2]> = (0..n).map(|k| { let o = out(k); [self.point([0, 1, 2].map(|i| a[i] + o[i] * r[0]), o), self.point([0, 1, 2].map(|i| b[i] + o[i] * r[1]), o)] }).collect();
+        for k in 0..n { let (p, q) = (rings[k], rings[(k + 1) % n]); self.three([p[0], q[0], q[1]]); self.three([p[0], q[1], p[1]]) }
+        let end: Vec<S> = (0..n).map(|k| { let o = out(k); [0, 1, 2].map(|i| b[i] + o[i] * r[1]) }).collect();
+        self.face(&end, tint);
+    }
+    /// a flat piece `n`-cornered or any other outline, looking at whoever reads it, and its bare back
+    fn plate(&mut self, ring: &[P], z: f64, tint: S) { let f: Vec<S> = ring.iter().map(|p| [p[0], p[1], z]).collect(); self.face(&f, tint) }
+    fn back(&mut self, ring: &[P], z: f64) { let f: Vec<S> = ring.iter().rev().map(|p| [p[0], p[1], z]).collect(); self.face(&f, ZINC) }
+    /// words, in the middle at `m`, `h` high
+    fn words(&mut self, s: &str, m: P, h: f64, z: f64, tint: S) {
+        let dot = h / 7.0;
+        let wide = s.len() as f64 * 6.0 - 1.0;
+        for (i, c) in s.chars().enumerate() { for (y, row) in glyph(c).iter().enumerate() {
+            let mut x = 0;
+            while x < 5 {
+                if row >> (4 - x) & 1 == 0 { x += 1; continue }
+                let from = x;
+                while x < 5 && row >> (4 - x) & 1 == 1 { x += 1 }
+                let at = |v: usize| m[0] + ((i * 6 + v) as f64 - wide / 2.0) * dot;
+                let (top, low) = (m[1] + (3.5 - y as f64) * dot, m[1] + (2.5 - y as f64) * dot);
+                self.plate(&[[at(from), low], [at(x), low], [at(x), top], [at(from), top]], z, tint);
+            }
+        } }
+    }
+}
+/// five dots by seven
+fn glyph(c: char) -> [u8; 7] {
+    match c {
+        'S' => [15, 16, 16, 14, 1, 1, 30], 'T' => [31, 4, 4, 4, 4, 4, 4], 'O' | '0' => [14, 17, 17, 17, 17, 17, 14], 'P' => [30, 17, 17, 30, 16, 16, 16], 'E' => [31, 16, 16, 30, 16, 16, 31], 'D' => [30, 17, 17, 17, 17, 17, 30],
+        'L' => [16, 16, 16, 16, 16, 16, 31], 'I' => [14, 4, 4, 4, 4, 4, 14], 'M' => [17, 27, 21, 21, 17, 17, 17], 'Y' => [17, 17, 10, 4, 4, 4, 4], 'C' => [14, 17, 16, 16, 16, 17, 14], 'H' => [17, 17, 17, 31, 17, 17, 17], 'X' => [17, 17, 10, 4, 10, 17, 17],
+        'N' => [17, 25, 21, 19, 17, 17, 17], 'U' => [17, 17, 17, 17, 17, 17, 14], 'B' => [30, 17, 17, 30, 17, 17, 30],
+        '1' => [4, 12, 4, 4, 4, 4, 14], '2' => [14, 17, 1, 2, 4, 8, 31], '3' => [31, 2, 4, 2, 1, 17, 14], '4' => [2, 6, 10, 18, 31, 2, 2], '5' => [31, 16, 30, 1, 1, 17, 14], '6' => [6, 8, 16, 30, 17, 17, 14],
+        _ => [0; 7],
+    }
+}
+fn round(m: P, r: f64, n: usize, turn: f64) -> Vec<P> { (0..n).map(|k| { let (s, c) = ((k as f64 + turn) * std::f64::consts::TAU / n as f64).sin_cos(); [m[0] + c * r, m[1] + s * r] }).collect() }
+fn rect(m: P, w: f64, h: f64) -> Vec<P> { vec![[m[0] - w / 2.0, m[1] - h / 2.0], [m[0] + w / 2.0, m[1] - h / 2.0], [m[0] + w / 2.0, m[1] + h / 2.0], [m[0] - w / 2.0, m[1] + h / 2.0]] }
+
+/// the numbers of the shapes; `mast`: a signal's by its lanes, 1 to 6, with an arm of a metre that is drawn out, and its head
+#[derive(Default)]
+pub struct Kit {
+    pub rocks: [u32; 4], pub stop: u32, pub give_way: u32, pub school: u32, pub school_end: u32, pub exit: u32, pub limits: Vec<(u8, u32)>, pub mast: u32, pub arm: u32, pub head: u32, pub lens: u32,
+    pub bench: u32, pub bin: u32, pub hydrant: u32, pub bus_stop: u32, pub shelter: u32, pub bollard: u32, pub rack: u32, pub table: u32, pub flagpole: u32, pub fountain: u32, pub post_box: u32, pub machine: u32, pub clock: u32, pub stone: u32,
+    /** two metres of each kind of `Run` */ pub runs: [u32; 8],
+}
+/// how high a signal's arm is, and the middle of its head under it
+pub const ARM: f64 = 6.15;
+pub const HEAD: f64 = 5.5;
+/// where the three lenses of a head are, from the red one down
+pub const LENSES: [f64; 3] = [0.33, 0.0, -0.33];
+
+fn one(s: &mut Shapes, f: impl FnOnce(&mut Shape)) -> u32 { let mut o = Shape::new(s); f(&mut o); o.done() }
+/// a sign on its post: what is on the plate, and the plate's outline
+fn sign(s: &mut Shapes, high: f64, f: impl FnOnce(&mut Shape)) -> u32 { one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.025, -0.4, -0.025], [0.025, high, 0.025], ZINC); o.finish = [130, 0, 0]; f(o) }) }
+
+pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
+    let mut k = Kit { rocks, ..Kit::default() };
+    k.stop = sign(s, 2.75, |o| {
+        let ring = |r: f64| round([0.0, 2.45], r, 8, 0.5);
+        o.back(&ring(0.41), 0.03);
+        o.plate(&ring(0.41), 0.032, WHITE); o.plate(&ring(0.385), 0.034, RED); o.words("STOP", [0.0, 2.45], 0.25, 0.037, WHITE);
+    });
+    k.give_way = sign(s, 2.6, |o| {
+        let ring = |r: f64| vec![[0.0, 2.35 - r], [r * 0.95, 2.35 + r * 0.6], [-r * 0.95, 2.35 + r * 0.6]];
+        o.back(&ring(0.5), 0.03); o.plate(&ring(0.5), 0.032, RED); o.plate(&ring(0.27), 0.035, WHITE);
+    });
+    for (k, end) in [(&mut k.school, false), (&mut k.school_end, true)] { *k = sign(s, 2.9, |o| {
+        if end { let r = rect([0.0, 2.4], 0.6, 0.75); o.back(&r, 0.03); o.plate(&r, 0.032, WHITE); for (i, w) in ["END", "SCHOOL"].iter().enumerate() { o.words(w, [0.0, 2.55 - 0.28 * i as f64], 0.09, 0.036, BLACK) } return }
+        let ring = |g: f64| vec![[-0.38 + g, 2.1 + g], [0.38 - g, 2.1 + g], [0.38 - g, 2.5], [0.0, 2.88 - g * 1.4], [-0.38 + g, 2.5]];
+        o.back(&ring(0.0), 0.03); o.plate(&ring(0.0), 0.032, BLACK); o.plate(&ring(0.02), 0.034, LIME);
+        for x in [-0.12, 0.13] { o.plate(&round([x, 2.62], 0.05, 8, 0.0), 0.037, BLACK); o.plate(&[[x - 0.07, 2.32], [x + 0.07, 2.32], [x + 0.05, 2.56], [x - 0.05, 2.56]], 0.037, BLACK); for l in [-0.045, 0.02] { o.plate(&rect([x + l + 0.012, 2.24], 0.035, 0.18), 0.037, BLACK) } }
+    }) }
+    k.exit = sign(s, 2.6, |o| { let r = |g: f64| rect([0.0, 2.3], 1.5 - g, 0.7 - g); o.back(&r(0.0), 0.03); o.plate(&r(0.0), 0.032, WHITE); o.plate(&r(0.05), 0.034, [0.0, 0.13, 0.06]); o.words("EXIT", [0.0, 2.3], 0.36, 0.037, WHITE) });
+    k.limits = [15u8, 20, 25, 30, 35, 40, 45, 50, 55, 60].iter().map(|v| (*v, sign(s, 2.6, |o| {
+        let r = |g: f64| rect([0.0, 2.3], 0.61 - g, 0.76 - g);
+        o.back(&r(0.0), 0.03); o.plate(&r(0.0), 0.032, WHITE); o.plate(&r(0.03), 0.034, BLACK); o.plate(&r(0.055), 0.036, WHITE);
+        o.words("SPEED", [0.0, 2.56], 0.1, 0.039, BLACK); o.words("LIMIT", [0.0, 2.42], 0.1, 0.039, BLACK); o.words(&v.to_string(), [0.0, 2.16], 0.3, 0.039, BLACK);
+    }))).collect();
+    // a signal: its pole, a metre of its arm (out to the left) and one of its heads
+    k.mast = one(s, |o| { o.finish = [120, 60, 0]; o.tube([0.0, -0.5, 0.0], [0.0, 6.4, 0.0], [0.16, 0.11], 10, POLE); o.tube([0.0, -0.3, 0.0], [0.0, 0.35, 0.0], [0.3, 0.26], 8, POLE) });
+    k.arm = one(s, |o| { o.finish = [120, 60, 0]; o.tube([0.0, ARM, 0.0], [-1.0, ARM, 0.0], [0.1, 0.055], 8, POLE); o.tube([0.0, ARM - 1.2, 0.0], [-0.55, ARM, 0.0], [0.04, 0.04], 5, POLE) });
+    k.head = one(s, |o| {
+        o.finish = [150, 0, 0];
+        o.block([-0.17, -0.53, -0.1], [0.17, 0.53, 0.1], [0.55, 0.36, 0.02]);
+        o.block([-0.25, -0.62, -0.115], [0.25, 0.62, -0.1], BLACK);
+        o.block([-0.03, 0.53, -0.03], [0.03, 0.62, 0.03], POLE);
+        for (y, dim) in LENSES.iter().zip([[0.06, 0.003, 0.003], [0.055, 0.03, 0.002], [0.002, 0.035, 0.02]]) {
+            o.plate(&round([0.0, *y], 0.125, 12, 0.0), 0.102, dim);
+            // the hood over it, open below
+            let arc: Vec<P> = (0..=6).map(|k| { let (s, c) = (std::f64::consts::PI * (k as f64 / 6.0 * 1.3 - 0.15)).sin_cos(); [c * 0.14, y + s * 0.14] }).collect();
+            for w in arc.windows(2) { o.face(&[[w[1][0], w[1][1], 0.1], [w[0][0], w[0][1], 0.1], [w[0][0], w[0][1], 0.3], [w[1][0], w[1][1], 0.27]], BLACK); o.face(&[[w[0][0], w[0][1], 0.1], [w[1][0], w[1][1], 0.1], [w[1][0], w[1][1], 0.27], [w[0][0], w[0][1], 0.3]], BLACK) }
+        }
+    });
+    k.lens = one(s, |o| { (o.slot, o.finish) = (1, [120, 0, 255]); o.plate(&round([0.0, 0.0], 0.12, 12, 0.0), 0.108, WHITE) });
+    k.bench = one(s, |o| {
+        o.finish = [170, 0, 0];
+        for (y, z) in [(0.44, 0.2), (0.44, 0.07), (0.44, -0.06)] { o.block([-0.85, y, z - 0.055], [0.85, y + 0.035, z + 0.055], WOOD) }
+        for (y, z) in [(0.6, -0.19), (0.75, -0.23)] { o.block([-0.85, y, z - 0.02], [0.85, y + 0.11, z + 0.02], WOOD) }
+        for x in [-0.72, 0.72] { o.block([x - 0.025, -0.1, 0.16], [x + 0.025, 0.44, 0.21], BLACK); o.block([x - 0.025, -0.1, -0.22], [x + 0.025, 0.86, -0.17], BLACK); o.block([x - 0.025, 0.4, -0.2], [x + 0.025, 0.44, 0.2], BLACK); o.block([x - 0.025, 0.62, -0.2], [x + 0.025, 0.65, 0.2], BLACK) }
+    });
+    k.bin = one(s, |o| { o.finish = [140, 0, 0]; o.tube([0.0, -0.1, 0.0], [0.0, 0.86, 0.0], [0.24, 0.29], 12, GREEN); o.tube([0.0, 0.86, 0.0], [0.0, 1.02, 0.0], [0.3, 0.15], 12, BLACK) });
+    k.hydrant = one(s, |o| {
+        o.finish = [110, 0, 0];
+        let c = [0.5, 0.03, 0.02];
+        o.tube([0.0, -0.1, 0.0], [0.0, 0.06, 0.0], [0.17, 0.17], 10, c); o.tube([0.0, 0.06, 0.0], [0.0, 0.58, 0.0], [0.11, 0.11], 10, c); o.tube([0.0, 0.56, 0.0], [0.0, 0.6, 0.0], [0.15, 0.15], 10, c); o.tube([0.0, 0.6, 0.0], [0.0, 0.74, 0.0], [0.12, 0.04], 10, c); o.tube([0.0, 0.74, 0.0], [0.0, 0.8, 0.0], [0.03, 0.03], 5, c);
+        o.tube([0.0, 0.4, 0.0], [0.0, 0.4, 0.2], [0.075, 0.075], 8, c); for x in [-0.19, 0.19] { o.tube([0.0, 0.44, 0.0], [x, 0.44, 0.0], [0.055, 0.055], 8, c) }
+    });
+    let pole = |o: &mut Shape| { o.finish = [120, 100, 0]; o.block([-0.03, -0.4, -0.03], [0.03, 2.75, 0.03], ZINC); o.finish = [130, 0, 0]; let r = |g: f64| rect([0.0, 2.45], 0.42 - g, 0.6 - g); o.back(&r(0.0), -0.036); o.plate(&r(0.0), 0.034, WHITE); o.plate(&r(0.03), 0.036, BLUE); o.words("BUS", [0.0, 2.52], 0.15, 0.04, WHITE); o.back(&r(0.0), 0.033) };
+    k.bus_stop = one(s, |o| pole(o));
+    k.shelter = one(s, |o| {
+        o.finish = [100, 60, 0];
+        for (x, z) in [(-1.7, -0.6), (1.7, -0.6), (-1.7, 0.6), (1.7, 0.6)] { o.block([x - 0.04, -0.3, z - 0.04], [x + 0.04, 2.35, z + 0.04], BLACK) }
+        o.block([-1.85, 2.35, -0.75], [1.85, 2.45, 0.75], [0.05, 0.055, 0.06]);
+        for y in [0.35, 1.25, 2.1] { o.block([-1.7, y, -0.62], [1.7, y + 0.05, -0.58], BLACK) }
+        o.finish = [20, 0, 0];
+        for z in [-0.6] { o.block([-1.65, 0.4, z - 0.006], [1.65, 2.1, z + 0.006], [0.12, 0.15, 0.15]) }
+        o.finish = [170, 0, 0];
+        o.block([-1.1, 0.42, -0.5], [1.1, 0.47, -0.15], WOOD); for x in [-0.9, 0.9] { o.block([x - 0.03, -0.1, -0.4], [x + 0.03, 0.42, -0.25], BLACK) }
+    });
+    k.bollard = one(s, |o| { o.finish = [150, 0, 0]; o.tube([0.0, -0.2, 0.0], [0.0, 0.9, 0.0], [0.085, 0.085], 10, [0.05, 0.052, 0.055]); o.tube([0.0, 0.9, 0.0], [0.0, 0.96, 0.0], [0.085, 0.04], 10, [0.05, 0.052, 0.055]); o.tube([0.0, 0.72, 0.0], [0.0, 0.8, 0.0], [0.088, 0.088], 10, WHITE) });
+    k.rack = one(s, |o| { o.finish = [90, 160, 0]; for i in 0..3 { let z = f64::from(i) * 0.8 - 0.8; let arc: Vec<P> = [[-0.35, -0.1], [-0.35, 0.62], [-0.25, 0.8], [0.0, 0.86], [0.25, 0.8], [0.35, 0.62], [0.35, -0.1]].to_vec(); for w in arc.windows(2) { o.tube([w[0][0], w[0][1], z], [w[1][0], w[1][1], z], [0.028, 0.028], 6, ZINC) } } });
+    k.table = one(s, |o| {
+        o.finish = [180, 0, 0];
+        for z in [-0.3, -0.1, 0.1, 0.3] { o.block([-0.9, 0.72, z - 0.09], [0.9, 0.76, z + 0.09], WOOD) }
+        for z in [-0.72, 0.72] { o.block([-0.9, 0.42, z - 0.13], [0.9, 0.46, z + 0.13], WOOD) }
+        for x in [-0.65, 0.65] { o.tube([x, -0.1, 0.62], [x, 0.72, 0.15], [0.05, 0.05], 4, WOOD); o.tube([x, -0.1, -0.62], [x, 0.72, -0.15], [0.05, 0.05], 4, WOOD); o.block([x - 0.025, 0.36, -0.8], [x + 0.025, 0.42, 0.8], WOOD) }
+    });
+    k.flagpole = one(s, |o| {
+        o.finish = [80, 160, 0];
+        o.tube([0.0, -0.4, 0.0], [0.0, 9.0, 0.0], [0.07, 0.035], 8, [0.6, 0.6, 0.6]); o.tube([0.0, 9.0, 0.0], [0.0, 9.12, 0.0], [0.07, 0.03], 8, [0.5, 0.35, 0.08]);
+        o.finish = [230, 0, 0];
+        // stripes that hang in a light air, and the blue corner
+        let wave = |x: f64| 0.09 * (x * 3.2).sin() * x.min(1.0);
+        for row in 0..13 { for i in 0..6 {
+            let (x0, x1) = (0.04 + f64::from(i) * 0.38, 0.04 + f64::from(i + 1) * 0.38);
+            let (y0, y1) = (8.85 - f64::from(row + 1) * 0.1, 8.85 - f64::from(row) * 0.1);
+            let t = if row < 7 && i < 2 { [0.02, 0.03, 0.13] } else if row % 2 == 0 { [0.45, 0.02, 0.03] } else { WHITE };
+            let c = [[x0, y0 - x0 * 0.12, wave(x0)], [x1, y0 - x1 * 0.12, wave(x1)], [x1, y1 - x1 * 0.12, wave(x1)], [x0, y1 - x0 * 0.12, wave(x0)]];
+            o.face(&c, t); o.face(&[c[1], c[0], c[3], c[2]], t);
+        } }
+    });
+    k.fountain = one(s, |o| { o.finish = [180, 0, 0]; o.tube([0.0, -0.3, 0.0], [0.0, 0.5, 0.0], [2.0, 2.0], 20, CONCRETE); o.finish = [15, 0, 0]; o.tube([0.0, 0.4, 0.0], [0.0, 0.51, 0.0], [1.75, 1.75], 20, [0.05, 0.1, 0.11]); o.finish = [180, 0, 0]; o.tube([0.0, 0.3, 0.0], [0.0, 1.3, 0.0], [0.22, 0.14], 10, CONCRETE); o.tube([0.0, 1.25, 0.0], [0.0, 1.42, 0.0], [0.25, 0.7], 14, CONCRETE) });
+    k.post_box = one(s, |o| { o.finish = [100, 0, 0]; for x in [-0.2, 0.2] { for z in [-0.18, 0.18] { o.block([x - 0.02, -0.1, z - 0.02], [x + 0.02, 0.2, z + 0.02], BLUE) } } o.block([-0.26, 0.18, -0.25], [0.26, 1.0, 0.25], BLUE); let arc: Vec<P> = (0..=8).map(|k| { let (s, c) = (std::f64::consts::PI * k as f64 / 8.0).sin_cos(); [c * 0.25, 1.0 + s * 0.25] }).collect(); for w in arc.windows(2) { o.face(&[[-0.26, w[0][1], w[0][0]], [0.26, w[0][1], w[0][0]], [0.26, w[1][1], w[1][0]], [-0.26, w[1][1], w[1][0]]], BLUE) } for x in [0.26, -0.26] { let mut f: Vec<S> = arc.iter().map(|p| [x, p[1], p[0]]).collect(); if x > 0.0 { f.reverse(); f.rotate_right(1) } o.face(&f, BLUE) } o.plate(&rect([0.0, 0.62], 0.3, 0.12), 0.252, WHITE) });
+    k.machine = one(s, |o| { o.finish = [110, 0, 0]; o.block([-0.4, -0.05, -0.3], [0.4, 1.75, 0.3], [0.09, 0.1, 0.11]); o.finish = [30, 0, 30]; o.plate(&rect([-0.08, 1.05], 0.5, 1.1), 0.302, [0.1, 0.16, 0.22]) });
+    k.clock = one(s, |o| { o.finish = [110, 0, 0]; o.tube([0.0, -0.3, 0.0], [0.0, 3.3, 0.0], [0.12, 0.07], 10, GREEN); o.tube([0.0, 3.75, -0.13], [0.0, 3.75, 0.13], [0.45, 0.45], 20, GREEN); o.finish = [90, 0, 40]; o.plate(&round([0.0, 3.75], 0.38, 20, 0.0), 0.135, WHITE); o.plate(&rect([0.0, 3.87], 0.03, 0.26), 0.14, BLACK); o.plate(&rect([0.09, 3.75], 0.2, 0.03), 0.14, BLACK) });
+    k.stone = one(s, |o| { o.finish = [190, 0, 0]; o.block([-0.7, -0.3, -0.45], [0.7, 0.25, 0.45], CONCRETE); o.block([-0.5, 0.25, -0.2], [0.5, 1.35, 0.2], [0.27, 0.26, 0.25]); o.finish = [90, 180, 0]; o.plate(&rect([0.0, 0.85], 0.7, 0.5), 0.205, [0.12, 0.08, 0.04]) });
+    // two metres of what runs along the ground, a metre high: x from 0 to 1, drawn out to where the next begins
+    let run = |s: &mut Shapes, f: &dyn Fn(&mut Shape)| one(s, |o| { o.finish = [190, 0, 0]; f(o) });
+    let post = |o: &mut Shape, x: f64, r: f64, t: S| o.block([x - r / 2.0, -0.4, -r], [x + r / 2.0, 1.02, r], t);
+    k.runs = [
+        run(s, &|o| { post(o, 0.0, 0.05, WOOD); for i in 0..12 { let x = f64::from(i) / 12.0; let t = WOOD.map(|v| v * (0.85 + 0.3 * crate::street::own(i as usize))); o.block([x + 0.003, 0.03, 0.02], [x + 0.08, 0.97 + 0.03 * f64::from(i % 2), 0.04], t) } for y in [0.2, 0.8] { o.block([0.0, y, -0.02], [1.0, y + 0.06, 0.02], WOOD) } }),
+        run(s, &|o| { o.finish = [130, 120, 0]; post(o, 0.0, 0.03, ZINC); o.block([0.0, 0.97, -0.018], [1.0, 1.0, 0.018], ZINC); for i in 0..10 { let x = f64::from(i) / 10.0; o.tube([x, 0.02, 0.0], [x + 0.3f64.min(1.0 - x), 0.97, 0.0], [0.004, 0.004], 3, ZINC); o.tube([x + 0.1, 0.02, 0.0], [(x - 0.2).max(0.0), 0.97, 0.0], [0.004, 0.004], 3, ZINC) } }),
+        run(s, &|o| { o.finish = [120, 0, 0]; post(o, 0.0, 0.035, BLACK); for y in [0.1, 0.9] { o.block([0.0, y, -0.018], [1.0, y + 0.03, 0.018], BLACK) } for i in 1..14 { let x = f64::from(i) / 14.0; o.block([x - 0.005, 0.05, -0.009], [x + 0.005, 0.99, 0.009], BLACK) } }),
+        run(s, &|o| { post(o, 0.0, 0.07, WOOD); for y in [0.3, 0.75] { o.block([0.0, y, -0.03], [1.0, y + 0.1, 0.03], WOOD) } }),
+        run(s, &|o| { let t = [0.33, 0.3, 0.26]; o.block([0.0, -0.4, -0.14], [1.0, 0.94, 0.14], t); o.block([0.0, 0.94, -0.18], [1.0, 1.0, 0.18], CONCRETE) }),
+        run(s, &|o| { o.block([0.0, -0.4, -0.18], [1.0, 1.0, 0.18], CONCRETE) }),
+        run(s, &|o| { o.finish = [250, 0, 0]; let lump = |x: f64, y: f64| 0.03 * ((x * 37.0).sin() + (y * 23.0 + x * 11.0).sin()); let t = |i: f64| [0.025, 0.06, 0.012].map(|v| v * (0.75 + 0.5 * ((i * 7.7).sin() * 0.5 + 0.5)));
+            for i in 0..8 { let (a, b) = (f64::from(i) / 8.0, f64::from(i + 1) / 8.0); let edge = |x: f64| if x == 0.0 || x == 1.0 { 0.0 } else { lump(x, 0.0) }; for (z, k) in [(1.0, 0), (-1.0, 1)] { let c = |x: f64, y: f64, w: f64| [x, y + edge(x), z * (w + edge(x))]; let mut put = |f: [S; 4], i: f64| { let f = if k == 0 { f } else { [f[1], f[0], f[3], f[2]] }; o.face(&f, t(i)) }; put([c(a, -0.2, 0.32), c(b, -0.2, 0.32), c(b, 0.5, 0.42), c(a, 0.5, 0.42)], f64::from(i)); put([c(a, 0.5, 0.42), c(b, 0.5, 0.42), c(b, 0.93, 0.3), c(a, 0.93, 0.3)], f64::from(i) + 3.0); put([c(a, 0.93, 0.3), c(b, 0.93, 0.3), [b, 1.0 + edge(b), 0.0], [a, 1.0 + edge(a), 0.0]], f64::from(i) + 5.0) } } }),
+        run(s, &|o| { o.finish = [110, 140, 0]; post(o, 0.0, 0.06, ZINC); for (y0, y1, z0, z1) in [(0.55, 0.66, 0.06, 0.1), (0.66, 0.72, 0.1, 0.07), (0.72, 0.78, 0.07, 0.1), (0.78, 0.9, 0.1, 0.06)] { o.face(&[[0.0, y0, z0], [1.0, y0, z0], [1.0, y1, z1], [0.0, y1, z1]], ZINC); o.face(&[[1.0, y0, z0 - 0.005], [0.0, y0, z0 - 0.005], [0.0, y1, z1 - 0.005], [1.0, y1, z1 - 0.005]], ZINC) } }),
+    ];
+    k
+}

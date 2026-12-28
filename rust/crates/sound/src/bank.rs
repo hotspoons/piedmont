@@ -27,30 +27,31 @@ pub fn own(def: &Value) -> Own {
     (!m.is_empty()).then(|| Arc::new(m))
 }
 
-pub struct Bank { slots: HashMap<String, Slot>, last: HashMap<String, Arc<str>> }
+pub struct Bank { /** what the world has in place of the bank's, for whatever has nothing of its own */ pub world: Own, slots: HashMap<String, Slot>, last: HashMap<String, Arc<str>> }
 impl Bank {
     pub fn read(text: &str) -> Result<Bank, String> {
         let v: Value = serde_json::from_str(text).map_err(|e| format!("the sound bank: {e}"))?;
         let clip = |c: &Value| Some(Clip { file: bare(c["file"].as_str()?).into(), s: c["s"].as_f64().unwrap_or(0.0), measured: c["lufs"].is_number(), level: c["level"].as_i64() });
         let slots: HashMap<_, _> = v["slots"].as_object().ok_or("the sound bank has no slots")?.iter().map(|(k, s)| (k.clone(), Slot { round: s["loop"] == true, ordered: s["ordered"] == true, cycle: s["cycle"] == true, first: s["first"].as_u64().map_or(usize::MAX, |n| n as usize), clips: s["clips"].as_array().into_iter().flatten().filter_map(clip).collect() })).collect();
-        Ok(Bank { slots, last: HashMap::new() })
+        Ok(Bank { world: None, slots, last: HashMap::new() })
     }
     pub fn has(&self, slot: &str) -> bool { self.slots.get(slot).is_some_and(|s| !s.clips.is_empty()) }
     pub fn round(&self, slot: &str) -> bool { self.slots.get(slot).is_some_and(|s| s.round) }
     /// every file of the bank
     pub fn files(&self) -> impl Iterator<Item = &Clip> { self.slots.values().flat_map(|s| &s.clips) }
-    /// the clips of a slot: the document's, where it says anything of it, or the bank's
-    pub fn resolve(&self, slot: &str, own: &Own, depth: u32) -> Vec<Clip> {
-        if let Some(e) = own.as_ref().and_then(|o| o.get(slot)) { return e.iter().flat_map(|e| self.entry(e, own, depth)).collect() }
+    /// the clips of a slot: the document's, where it says anything of it, or the world's, or the bank's
+    pub fn resolve(&self, slot: &str, own: &Own, depth: u32) -> Vec<Clip> { self.among(slot, &[own, &self.world], depth) }
+    /// `lists`: whose word counts, the first one first
+    fn among(&self, slot: &str, lists: &[&Own], depth: u32) -> Vec<Clip> {
+        for (i, l) in lists.iter().enumerate() {
+            let Some(e) = l.as_ref().and_then(|o| o.get(slot)) else { continue };
+            // (a slot that names itself means the next list out: a truck's own horn is the world's, or the bank's)
+            return e.iter().flat_map(|e| self.entry(e, if e.strip_prefix("slot:") == Some(slot) { &lists[i + 1..] } else { lists }, depth)).collect();
+        }
         self.slots.get(slot).map_or(vec![], |s| s.clips.iter().take(s.first).cloned().collect())
     }
-    fn entry(&self, e: &str, own: &Own, depth: u32) -> Vec<Clip> {
-        if let Some(s) = e.strip_prefix("slot:") {
-            // A horn is written into every horn's slot, so `slot:horn.truck` stands in horn.truck too: that is the bank's.
-            // (The web game goes round there until it gives up, and is silent.)
-            let itself = own.as_ref().and_then(|o| o.get(s)).is_some_and(|v| v.iter().any(|v| v == e));
-            return if depth > 3 { vec![] } else { self.resolve(s, if itself { &None } else { own }, depth + 1) }
-        }
+    fn entry(&self, e: &str, lists: &[&Own], depth: u32) -> Vec<Clip> {
+        if let Some(s) = e.strip_prefix("slot:") { return if depth > 3 { vec![] } else { self.among(s, lists, depth + 1) } }
         // (a file of somebody's own, on a server or by its address: this engine has none of those yet, and it is silent)
         self.files().find(|c| &*c.file == bare(e)).map(|c| Clip { level: None, ..c.clone() }).into_iter().collect()
     }
@@ -115,6 +116,17 @@ mod tests {
         assert_eq!(b.resolve("horn.car", &one, 0), [Clip { level: None, ..truck[0].clone() }]);
         assert!(b.pick("tire.skid", &o, &mut || 0.0).is_none() && b.resolve("gun.fire", &o, 0).is_empty());
         assert!(own(&serde_json::json!({ "sounds": { "engine": "x" } })).is_none());
+    }
+    #[test]
+    fn one_that_names_itself_is_the_next_ones() {
+        let mut b = bank();
+        let list = |v: Value| own(&serde_json::json!({ "sounds": { "slots": v } }));
+        let itself = list(serde_json::json!({ "gun.fire": ["slot:gun.fire"] }));
+        assert_eq!(b.resolve("gun.fire", &itself, 0), b.resolve("gun.fire", &None, 0));
+        b.world = list(serde_json::json!({ "gun.fire": ["slot:gun.fire.shotgun"] }));
+        assert_eq!(b.resolve("gun.fire", &itself, 0), b.resolve("gun.fire.shotgun", &None, 0));
+        // two that name each other never end, and are silent
+        assert!(b.resolve("gun.fire", &list(serde_json::json!({ "gun.fire": ["slot:horn.car"], "horn.car": ["slot:gun.fire"] })), 0).is_empty());
     }
     #[test]
     fn blows() { assert_eq!(crash(300.0), None); assert_eq!(crash(1200.0).unwrap().0, "crash.medium"); assert!(crash(9500.0).unwrap().2) }

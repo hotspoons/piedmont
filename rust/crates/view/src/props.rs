@@ -1,12 +1,12 @@
 //! What stands about and does not move: the shapes of it, each made once, and one of them put in a place.
 use crate::figures::{models, root};
-use piedmont_engine::{plan::Plan, streams::Beds};
-use piedmont_render::{Point, Shapes, Thing};
+pub use crate::kit::Kit;
+use crate::kit::{HEAD, LENSES};
+use piedmont_core::{net::{Light, Node}, Long};
+use piedmont_engine::{World, files::breath, plan::Plan, site::Tile, stand::{Post, Run, What}, streams::Beds};
+use piedmont_render::{Lamp, Point, Shapes, Thing};
 
 type S = [f64; 3];
-/// the numbers of the shapes
-#[derive(Default)]
-pub struct Kit { pub rocks: [u32; 4] }
 
 /// a shape in the making: flat faces, each with its colour and its finish (how rough, how much of a metal, how much of a lamp)
 pub struct Shape<'a> { s: &'a mut Shapes, first: u32, start: u32, pub tint: S, pub finish: [u8; 3], /** 1 to 4: whoever puts it somewhere says the colour */ pub slot: i8 }
@@ -50,7 +50,7 @@ fn rock(s: &mut Shapes, own: f64) -> u32 {
     for t in &f { o.three(t.map(|i| ids[i])) }
     o.done()
 }
-pub fn shapes(s: &mut Shapes) -> Kit { Kit { rocks: [0.1, 0.4, 0.65, 0.95].map(|o| rock(s, o)) } }
+pub fn shapes(s: &mut Shapes) -> Kit { let rocks = [0.1, 0.4, 0.65, 0.95].map(|o| rock(s, o)); crate::kit::kit(s, rocks) }
 
 /// one of a shape at a place, turned from east to north, so much larger each way
 pub fn put(shape: u32, at: S, yaw: f64, size: S, tint: S) -> Thing {
@@ -82,4 +82,197 @@ pub fn rocks(beds: &Beds, plan: &Plan, points: &[[f32; 3]], each: f64) -> Vec<Th
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
     out.truncate(MOST);
     out.into_iter().map(|o| o.1).collect()
+}
+
+/// looking at a bearing, clockwise from north
+fn facing(shape: u32, at: S, bearing: f64) -> Thing { put(shape, at, std::f64::consts::PI - bearing.to_radians(), [1.0; 3], [0.5; 3]) }
+/// the same, so much longer from left to right
+fn drawn(shape: u32, at: S, bearing: f64, long: f64) -> Thing { put(shape, at, std::f64::consts::PI - bearing.to_radians(), [long, 1.0, 1.0], [0.5; 3]) }
+/// What the signals near by show: the lens that is lit in each head, and its light.
+pub fn signals(w: &World) -> (Vec<Thing>, Vec<Lamp>) {
+    const SEEN: f64 = 260.0;
+    let (mut lit, mut lamps) = (vec![], vec![]);
+    let Some(site) = &w.site else { return (lit, lamps) };
+    let eye = w.camera.eye;
+    let net = w.traffic.as_ref().map(|t| (&t.t.d.net, t.t.d.clock.unwrap_or(t.t.d.now)));
+    let nodes: Vec<&Node> = net.iter().flat_map(|n| &n.0.nodes).filter(|n| n.signals && (n.x - eye[0]).long(-n.y - eye[2]) < SEEN + 50.0).collect();
+    for (at, b) in site.tiles.values().filter_map(|t| t.heads.get()).flatten() {
+        if (at[0] - eye[0]).long(at[2] - eye[2]) > SEEN { continue }
+        // the arm of the nearest junction that comes the way this one looks against
+        let (sin, cos) = b.to_radians().sin_cos();
+        let near = nodes.iter().map(|n| ((n.x - at[0]).long(-n.y - at[2]), n)).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|n| n.0 < 45.0);
+        let arm = near.and_then(|(_, n)| { let (net, now) = net?; n.arms.iter().filter(|a| !net.arms[**a].line.is_nan()).map(|a| { let r = net.arms[*a]; let p = net.point(r.road, r.dir, r.line, 0.0); (-(p.dx * sin + p.dy * cos), *a) }).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|a| a.0 > 0.5).map(|a| net.light(a.1, now)) });
+        // (where no traffic goes, one way and the other in turn)
+        let show = arm.unwrap_or_else(|| { let t = (w.time + if sin.abs() > cos.abs() { 30.0 } else { 0.0 }) % 60.0; if t < 25.0 { Light::Green } else if t < 29.0 { Light::Amber } else { Light::Red } });
+        let (i, glass) = match show { Light::Red => (0, [1.0, 0.03, 0.015]), Light::Amber => (1, [1.0, 0.42, 0.02]), Light::Green => (2, [0.03, 0.85, 0.42]) };
+        let p = [at[0], at[1] + LENSES[i], at[2]];
+        lit.push(Thing { tint: [root(glass); 4], ..facing(models().kit.lens, p, *b) });
+        let c = glass.map(|v| v as f32);
+        lamps.push(Lamp { at: [(p[0] + sin * 0.2) as f32, p[1] as f32, (p[2] - cos * 0.2) as f32], range: 9.0, dir: [sin as f32, -0.25, -cos as f32], inner: 0.8, colour: c.map(|v| v * 9.0), outer: 0.1, glass: c.map(|v| v * 3.0), wide: 0.13 });
+    }
+    (lit, lamps)
+}
+/// the way a road runs, as a bearing
+fn bearing(d: [f64; 2]) -> f64 { d[0].atan2(-d[1]).to_degrees() }
+
+/// The nearest place to the right or the left of somebody at `p` that is `clear` metres off every road and drive.
+fn kerbside(plan: &Plan, p: [f64; 2], right: [f64; 2], clear: f64) -> Option<([f64; 2], bool)> {
+    for i in 0..32 {
+        let d = f64::from(i) * 0.5;
+        for side in [1.0, -1.0] {
+            let q = [p[0] + right[0] * d * side, p[1] + right[1] * d * side];
+            if plan.edge(q[0], q[1]).is_none_or(|e| e >= clear) && !plan.inside(q[0], q[1], 0.3) { return Some((q, side > 0.0)) }
+        }
+    }
+    None
+}
+/// What the map says stands on this tile, as shapes in their places. `solid` gets what is too heavy to be driven through.
+pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
+    let mut heads = vec![];
+    let k = &models().kit;
+    let mut out = vec![];
+    let ground = |p: [f64; 2]| t.beside(p[0], p[1]);
+    let mut had: Vec<[f64; 2]> = vec![];
+    for (i, s) in plan.stood.stands.iter().enumerate() {
+        if i % 64 == 63 { breath().await }
+        if t.ground(s.at[0], s.at[1]).is_none() || plan.edge(s.at[0], s.at[1]).is_none_or(|e| e > 30.0) && matches!(s.what, What::Signal | What::Stop | What::GiveWay) { continue }
+        let sign = match s.what { What::Stop => k.stop, What::GiveWay => k.give_way, What::School => k.school, What::SchoolEnd => k.school_end, What::Exit => k.exit, _ => 0 };
+        if sign > 0 || s.what == What::Signal {
+            let b = s.yaw.unwrap_or(0.0);
+            // (whoever reads it comes from where it looks, and has their right on its left)
+            let (sin, cos) = b.to_radians().sin_cos();
+            let right = [-cos, -sin];
+            let Some((p, own)) = kerbside(plan, s.at, right, if s.what == What::Signal { 0.7 } else { 0.6 }) else { continue };
+            let Some(y) = ground(p) else { continue };
+            if sign > 0 {
+                if had.iter().any(|q| (q[0] - p[0]).abs() + (q[1] - p[1]).abs() < 0.8) { continue }
+                had.push(p);
+                out.push(facing(sign, [p[0], y, p[1]], b));
+                continue;
+            }
+            // its arm goes out over the road, as far as it must
+            let over = if own { [-right[0], -right[1]] } else { right };
+            let Some(hit) = (1..=28).map(|i| f64::from(i) * 0.5).find(|d| plan.edge(p[0] + over[0] * d, p[1] + over[1] * d).is_some_and(|e| e < 0.0)) else { continue };
+            let long = (hit + s.arm * 0.5).clamp(4.0, 14.0);
+            let at = [p[0], y, p[1]];
+            if !had.iter().any(|q| (q[0] - p[0]).abs() + (q[1] - p[1]).abs() < 0.6) { had.push(p); out.push(facing(k.mast, at, b)); solid.push(Post::new(p, y, 0.2, 6.4)) }
+            out.push(drawn(k.arm, at, if own { b } else { b + 180.0 }, long));
+            for i in 0..s.lanes {
+                let f = long * if s.lanes == 1 { 0.62 } else { 0.3 + 0.66 * f64::from(i) / f64::from(s.lanes - 1) };
+                let at = [p[0] + over[0] * f, y + HEAD, p[1] + over[1] * f];
+                heads.push((at, b));
+                out.push(facing(k.head, at, b));
+            }
+            continue;
+        }
+        let shape = match s.what { What::Bench => k.bench, What::Bin => k.bin, What::Hydrant => k.hydrant, What::BusStop => k.bus_stop, What::Shelter => k.shelter, What::Bollard => k.bollard, What::Rack => k.rack, What::Table => k.table, What::Flagpole => k.flagpole, What::Fountain => k.fountain, What::PostBox => k.post_box, What::Machine => k.machine, What::Clock => k.clock, What::Stone => k.stone, _ => continue };
+        let road = plan.road_at(s.at[0], s.at[1], 30.0);
+        // (a map's point is often in the road it belongs to)
+        let clear = match s.what { What::Bollard => -9.0, What::Shelter => 1.4, What::Hydrant | What::BusStop | What::Bench | What::Bin => 0.5, _ => 0.3 };
+        let right = road.map_or([1.0, 0.0], |(_, _, q, d)| { let r = [-d[1], d[0]]; if (s.at[0] - q[0]) * r[0] + (s.at[1] - q[1]) * r[1] < 0.0 { [-r[0], -r[1]] } else { r } });
+        let p = if plan.edge(s.at[0], s.at[1]).is_none_or(|e| e >= clear) { s.at } else { match kerbside(plan, s.at, right, clear) { Some(p) => p.0, None => continue } };
+        if plan.inside(p[0], p[1], 0.2) { continue }
+        let Some(y) = ground(p) else { continue };
+        // it looks where the map says, or at its road; a stop's sign looks along it, at who drives up on that side
+        let b = s.yaw.unwrap_or_else(|| match (s.what, road) {
+            (What::BusStop, Some((_, _, q, d))) => { let r = (p[0] - q[0]) * -d[1] + (p[1] - q[1]) * d[0] > 0.0; bearing(if r { [-d[0], -d[1]] } else { d }) }
+            (_, Some((_, _, q, _))) if q != p => bearing([q[0] - p[0], q[1] - p[1]]),
+            _ => chance(p[0], p[1]) * 360.0,
+        });
+        match s.what {
+            What::Hydrant => solid.push(Post::new(p, y, 0.17, 0.8)), What::Bollard => solid.push(Post::new(p, y, 0.1, 0.96)), What::Flagpole => solid.push(Post::new(p, y, 0.1, 9.0)),
+            What::Fountain => solid.push(Post::new(p, y, 2.0, 0.5)), What::PostBox => solid.push(Post::new(p, y, 0.3, 1.2)), What::Machine => solid.push(Post::new(p, y, 0.4, 1.7)), What::Clock => solid.push(Post::new(p, y, 0.15, 3.8)), What::Stone => solid.push(Post::new(p, y, 0.55, 1.3)), _ => {}
+        }
+        out.push(facing(shape, [p[0], y, p[1]], b));
+    }
+    let _ = t.heads.set(heads);
+    out.extend(limits(t, plan, &mut had).await);
+    for b in &plan.stood.barriers {
+        breath().await;
+        let shape = k.runs[b.run as usize];
+        for w in b.line.windows(2) {
+            let m = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
+            // (none across a road or a drive: the map's line goes on where there is a gate)
+            if t.ground(m[0], m[1]).is_none() || plan.edge(m[0], m[1]).is_some_and(|e| e < if b.run == Run::Guard { 0.2 } else { 0.05 }) { continue }
+            let (dx, dz) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            let l = dx.long(dz);
+            if !(0.2..=12.0).contains(&l) { continue }
+            let (Some(mut y0), Some(mut y1)) = (ground(w[0]), ground(w[1])) else { continue };
+            let mut high = b.high;
+            let n = [-dz / l, dx / l];
+            let mut flip = false;
+            if b.run == Run::Holds {
+                // it stands from the lower ground to a little over the higher
+                let side = |k: f64| ground([m[0] + n[0] * k, m[1] + n[1] * k]).unwrap_or(y0);
+                let (a, c) = (side(1.6), side(-1.6));
+                let up = (a.max(c) + 0.15 - (y0 + y1) / 2.0).max(0.25);
+                (y0, y1, high) = (y0.min(a.min(c)), y1.min(a.min(c)), up.max(b.high.min(1.0)));
+            } else if b.run == Run::Guard { high = 0.8; flip = plan.road_at(m[0], m[1], 40.0).is_some_and(|(_, _, q, _)| (q[0] - m[0]) * n[0] + (q[1] - m[1]) * n[1] < 0.0) }
+            let (from, dx, dz, y, dy, n) = if flip { (w[1], -dx, -dz, y1, y0 - y1, [-n[0], -n[1]]) } else { (w[0], dx, dz, y0, y1 - y0, n) };
+            out.push(Thing { shape, m: [[dx as f32, 0.0, n[0] as f32, from[0] as f32], [dy as f32, high as f32, 0.0, y as f32], [dz as f32, 0.0, n[1] as f32, from[1] as f32]], tint: [root([0.5; 3]); 4] });
+            if !matches!(b.run, Run::Hedge) { solid.push(Post { at: m, y: y0.min(y1), r: if matches!(b.run, Run::Wall | Run::Holds) { 0.18 } else { 0.08 }, high: high + (y1 - y0).abs(), run: [dx.abs() / 2.0 * dx.signum(), dz / 2.0] }) }
+        }
+    }
+    out
+}
+/// What a road's limit is, on a sign after each of its beginnings and now and then along it (`world/roadsigns.ts`): by
+/// its class, as the region's law has it, since the map's own word for it is not read.
+async fn limits(t: &Tile, plan: &Plan, had: &mut Vec<[f64; 2]>) -> Vec<Thing> {
+    let mut out = vec![];
+    for r in plan.roads.iter() {
+        breath().await;
+        let mph = match r.law[2] { v if v < 12.0 => 25, v if v < 16.0 => 30, v if v < 19.0 => 40, v if v < 21.0 => 45, _ => 55 };
+        let (long, wide) = (r.length(), mph > 25);
+        if r.rank.ceil() > 7.0 || (0.05..0.55).contains(&r.rank.fract()) || long < if wide { 180.0 } else { 260.0 } { continue }
+        for way in [1.0, -1.0] {
+            if way < 0.0 && !r.two_way { continue }
+            let mut s = if wide { 85.0 } else { 45.0 };
+            while s < long - 40.0 {
+                for by in [0.0, 5.0, -5.0, 10.0, -10.0] {
+                    let along = if way > 0.0 { s + by } else { long - s - by };
+                    let Some((p, d)) = crate::lamps::along(&r.line, along) else { continue };
+                    if (p[0] - t.spot(0.5, 0.5)[0]).abs() > 400.0 || (p[1] - t.spot(0.5, 0.5)[1]).abs() > 400.0 || r.decks.iter().any(|q| q.has(along)) { continue }
+                    let d = [d[0] * way, d[1] * way];
+                    let o = r.off * way + r.half + if r.kerbed { 0.75 } else { 1.9 };
+                    let q = [p[0] - d[1] * o, p[1] + d[0] * o];
+                    if t.ground(q[0], q[1]).is_none() || plan.edge(q[0], q[1]).is_some_and(|e| e < 0.5) || had.iter().any(|h| (h[0] - q[0]).long(h[1] - q[1]) < 6.0) { continue }
+                    let Some(y) = t.beside(q[0], q[1]) else { continue };
+                    had.push(q);
+                    let shape = models().kit.limits.iter().find(|l| l.0 == mph).map_or(0, |l| l.1);
+                    out.push(facing(shape, [q[0], y, q[1]], bearing([-d[0], -d[1]])));
+                    break;
+                }
+                s += if wide { 650.0 } else { 1e9 };
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// a car that is driven along its lane, with a post in it and without
+    #[test]
+    #[ignore = "wants a baked map, PIEDMONT_MAP"]
+    fn a_post_stops_a_car() {
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+        let gone = |posted: bool| {
+            let site = piedmont_os::site(std::path::Path::new(&map)).unwrap();
+            let mut g = piedmont_engine::Game::new(piedmont_engine::Start { traffic: 0, ..Default::default() }, Some(site)).unwrap();
+            g.world.patient = true;
+            while !g.ready(true).unwrap() {}
+            for _ in 0..30 { g.frame(1.0 / 60.0); }
+            let from = g.world.here();
+            let ([dx, dz], _) = g.world.heading();
+            let l = dx.hypot(dz);
+            if posted { for t in g.world.site.as_ref().unwrap().tiles.values() { let p = [from[0] + dx / l * 12.0, from[2] + dz / l * 12.0]; if let Some(y) = t.ground(p[0], p[1]) { let _ = t.posts.set(vec![Post::new(p, y, 0.2, 5.0)]); } } }
+            for _ in 0..240 { g.world.cruise(12.0, 1.0 / 60.0); g.frame(1.0 / 60.0); }
+            let to = g.world.here();
+            (to[0] - from[0]).hypot(to[2] - from[2])
+        };
+        let (free, held) = (gone(false), gone(true));
+        println!("{free:.1} m without it, {held:.1} m with it");
+        assert!(free > 20.0 && held < 12.0);
+    }
 }

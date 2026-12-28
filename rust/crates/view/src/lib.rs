@@ -9,6 +9,7 @@ mod far;
 mod figures;
 mod house;
 mod lamps;
+mod kit;
 mod props;
 mod pylon;
 pub mod hud;
@@ -50,7 +51,10 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
     let weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let clouds = sun.over.clouds(k, at, base, &sun.lit);
-    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &things(w), lamps: &lights(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), ground: &|x, z| w.ground(x, z) }, to, size)
+    let (mut all, mut lamps, signals) = (things(w), lights(w), props::signals(w));
+    all.extend(signals.0);
+    lamps.extend(signals.1);
+    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, lamps: &lamps, rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), ground: &|x, z| w.ground(x, z) }, to, size)
 }
 
 /// the last things somebody was told, each for a few seconds

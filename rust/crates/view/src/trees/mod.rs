@@ -5,7 +5,7 @@ pub mod grow;
 pub mod sheet;
 mod species;
 use piedmont_core::Long;
-use piedmont_engine::{files::breath, plan::{from_ring, within, Plan}, site::Tile};
+use piedmont_engine::{files::breath, plan::{from_ring, within, Plan}, site::Tile, stand::Post};
 use piedmont_render::{Bud, Level, Plant, Tree};
 use species::{BARKS, REGIONS, SPECIES};
 use std::collections::HashMap;
@@ -220,6 +220,11 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
         }
     }
     out
+}
+
+/// what of them stops a car
+pub fn trunks(all: &[Tree], g: &Grove) -> Vec<Post> {
+    all.iter().map(|t| { let k = g.kinds[usize::from(t.set[0])]; let f = &SPECIES[k.species].form; Post::new([f64::from(t.at[0]), f64::from(t.at[2])], f64::from(t.at[1]), (f.trunk * f64::from(t.tall) / f.height).clamp(0.06, 0.9), 5.0) }).collect()
 }
 
 /// days of the year on which a species begins to turn, is at its height and is bare; the share of leaves it keeps; when it leafs out (phenology.ts)
