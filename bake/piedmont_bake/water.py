@@ -451,9 +451,9 @@ def put(web: Path, water: dict) -> None:
 
     Only the water of the manifest, or of each vector tile that has or gets some, is touched, one file at a
     time and each whole: whatever else was written there since the water was measured stays. The coarse levels
-    keep their thinned lines, which a move of a few metres does not change.
+    and what the manifest says of the tiles go with it.
     """
-    from . import export
+    from . import export, vtiles
 
     man = web / "manifest.json"
     m = json.loads(man.read_text())
@@ -471,7 +471,7 @@ def put(web: Path, water: dict) -> None:
         if ar.get("ring"):
             x, y = ar["ring"][0][:2]
             want.setdefault((int(np.floor(x / size)), int(np.floor(y / size))), {}).setdefault("areas", []).append(ar)
-    known = {(c["x"], c["y"]) for c in vt["cells"]}
+    known, said = {(c["x"], c["y"]) for c in vt["cells"]}, False
     for c in sorted(known | set(want)):
         f = web / vt["dir"] / f"{c[0]}_{c[1]}.json"
         cell = json.loads(f.read_text()) if f.exists() else {}
@@ -479,6 +479,12 @@ def put(web: Path, water: dict) -> None:
         new = want.get(c)
         if old == new:
             continue
+        # `counts` goes by the leaf's name alone, and the power lines are `lines` too: so by the difference
+        for leaf in ("lines", "areas"):
+            more = len((new or {}).get(leaf) or []) - len((old or {}).get(leaf) or [])
+            if more and "counts" in vt:
+                vt["counts"][leaf] = vt["counts"].get(leaf, 0) + more
+                said = True
         if new:
             cell["water"] = new
         else:
@@ -486,6 +492,8 @@ def put(web: Path, water: dict) -> None:
         write_atomic(f, json.dumps(cell, separators=(",", ":")))
     if set(want) - known:
         vt["cells"] = [{"x": x, "y": y} for x, y in sorted(known | set(want))]
+        said = True
+    if vtiles.put_water(web, vt, water) or said:
         write_atomic(man, json.dumps(m, separators=(",", ":")))
 
 
