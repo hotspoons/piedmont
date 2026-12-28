@@ -1,9 +1,11 @@
 // An engine by its data sheet: what may be written, when each cylinder fires, and how fast it turns under a rider. That the
 // simulator makes the right note of it is checked where the simulator runs: `node pipelines/sounds/engines.mjs check`.
 import { describe, expect, it } from 'vitest'
+import { Drivetrain } from '@apex/enginesim'
 import { engineKind, engineShares } from '../src/game/audio/passing'
 import { ENGINE_LOOPS } from '../src/game/audio/slots'
 import { engineScript, firingAt, firingOrder, leanOf, litres, recipeFaults, type EngineRecipe } from '../src/game/vehicle/enginerecipe'
+import { gearboxOf } from '../src/game/vehicle/enginesound'
 import { RidingEngine, type EngineLoad } from '../src/game/vehicle/riding'
 import { resolveVehicle } from '../src/game/vehicles/check.mjs'
 import { defOfDoc, docOf } from '../src/game/vehicles/compile'
@@ -80,6 +82,24 @@ describe('the revs of what one rides', () => {
     const lazy = after(load({ how: 'rotor', effort: 0 }), 8).rpm, hard = after(load({ how: 'rotor', effort: 1 }), 8).rpm
     expect(hard / lazy).toBeLessThan(1.05)
     expect(after(load({ how: 'rotor', parked: true }), 8).rpm).toBeCloseTo(1000, -1)
+  })
+})
+
+describe('the gearbox of a car with an engine of its own', () => {
+  it('keeps every one of them between its idle and its redline, and does not hunt between two gears', () => {
+    for (const id of ids) {
+      const doc = VEHICLES.get(id)!.doc
+      if (!doc) continue
+      const spec = gearboxOf(doc), box = new Drivetrain(spec), top = (doc.engine.redline_rpm * 2 * Math.PI * spec.tyreRadius) / (60 * spec.finalDrive * spec.gearRatios.at(-1)!)
+      expect(recipes.find(([r]) => r === id)![1].redline_rpm, id).toBeGreaterThanOrEqual(spec.redlineRpm)
+      let changes = 0, was = 0
+      for (let i = 0; i < 3600; i++) {
+        box.update((top * 0.95 * i) / 3600, 1, 1 / 60)
+        if (box.gear !== was) { changes++; was = box.gear }
+        if (!box.shifting) { expect(box.rpm, id).toBeGreaterThanOrEqual(spec.idleRpm); expect(box.rpm, id).toBeLessThanOrEqual(spec.redlineRpm) }
+      }
+      expect(changes, id).toBe(spec.gearRatios.length - 1)
+    }
   })
 })
 

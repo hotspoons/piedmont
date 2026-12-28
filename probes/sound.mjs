@@ -158,10 +158,12 @@ for (const [name, [there, go, during, after]] of Object.entries(PLACES)) {
     await p.evaluate(() => { for (const t of window.__taps) t.node?.port.postMessage('on') })
     const live = new Map(), cost = [], f0 = await p.evaluate(() => [window.__frames, performance.now()])
     let top = 0
+    const revs = []
     for (let i = 0; i < SECONDS * 2; i++) {
       await p.waitForTimeout(500)
-      const s = await p.evaluate(() => ({ heard: window.piedmont.sfx.heard(), ms: window.__apexPerf?.sound ?? window.piedmont.framePerf.sound, mem: window.piedmont.sfx.stats().memory }))
+      const s = await p.evaluate(() => ({ heard: window.piedmont.sfx.heard(), ms: window.__apexPerf?.sound ?? window.piedmont.framePerf.sound, mem: window.piedmont.sfx.stats().memory, revs: window.piedmont.engineSound.profile && `${window.piedmont.engineSound.profile.name} ${Math.round(window.piedmont.engineSound.telemetry?.rpm ?? 0)}` }))
       for (const h of s.heard) live.set(h.what, Math.max(live.get(h.what) ?? 0, h.loud))
+      if (s.revs && i % 4 === 0) revs.push(s.revs)
       cost.push(s.ms); top = Math.max(top, s.mem)
     }
     const f1 = await p.evaluate(() => [window.__frames, performance.now()])
@@ -187,7 +189,7 @@ for (const [name, [there, go, during, after]] of Object.entries(PLACES)) {
     if (after) await after()
     cost.sort((a, b) => a - b)
     const fps = Math.round(1000 * (f1[0] - f0[0]) / (f1[1] - f0[1]))
-    console.log(JSON.stringify({ place: name, fps, live: [...live].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(3)}`), ms: { mid: +cost[cost.length >> 1].toFixed(3), most: +cost.at(-1).toFixed(3) }, memory: top, ...said }))
+    console.log(JSON.stringify({ place: name, fps, live: [...live].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(3)}`), ms: { mid: +cost[cost.length >> 1].toFixed(3), most: +cost.at(-1).toFixed(3) }, memory: top, revs, ...said }))
   } catch (e) { console.log(JSON.stringify({ place: name, failed: String(e).slice(0, 300) })) }
 }
 console.log(JSON.stringify({ errors: [...new Set(errors)], missing: [...new Set(missing)] }))

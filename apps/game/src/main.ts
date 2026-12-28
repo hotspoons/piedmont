@@ -561,7 +561,7 @@ function tickEngine(dt: number): void {
     return
   }
   if (!playerEngine) return
-  if (drive.on) { rode = false; engineSound.use(playerVehicle?.audio?.recipe ?? null); engineSound.setOff(false) }
+  if (drive.on) { rode = false; const r = playerVehicle?.audio?.recipe; engineSound.use(r ?? null, r ? playerVehicle : null); engineSound.setOff(false) }
   // whoever gets off turns it off. A car one has left stands idling
   else if (rode) engineSound.setOff(true)
   else engineSound.coast(playerEngine, dt)

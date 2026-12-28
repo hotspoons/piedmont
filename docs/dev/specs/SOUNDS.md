@@ -131,7 +131,7 @@ What the player drives, rides, sails or flies with a piston engine runs in the s
 the audio thread. A vehicle says which with `sounds.recipe`, the engine's data sheet: layout, cylinders, bore, stroke,
 compression, firing order and angles, fuel, idle and redline, exhaust. `vehicle/enginerecipe.ts` writes the script; the crank's
 pins are put where the firing angles need them. Without a recipe a car plays the engine of the tuning panel (`ENGINE_INDEX`),
-as all did before. Revs come from the gearbox in a car (`enginesound.ts`), and from `riding.ts` elsewhere: gears on a motorcycle or a quad, speed and
+as all did before. Revs come from the gearbox in a car (`enginesound.ts`; with a recipe, the gears and redline of its own document), and from `riding.ts` elsewhere: gears on a motorcycle or a quad, speed and
 throttle in a boat or a propeller plane, one governed speed in a helicopter. Whoever gets off turns the engine off.
 
 What is approximated. The simulator knows four strokes: a two-stroke's cylinder is written as two that take turns, so the pulses come
