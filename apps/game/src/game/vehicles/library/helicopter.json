@@ -25,5 +25,8 @@
   "model": { "figure": "helicopter" },
   "lamps": { "head": [1.7, 0.75, 0.2], "tail": [-5.4, 2, 0.05] },
   "guns": { "at": [[1.75, 0.42, 0.95], [1.75, 0.42, -0.95]], "cone": 1.1, "hung": true },
-  "rockets": { "at": [[0.5, 0.42, 1.2], [0.5, 0.42, -1.2]], "cone": 1.1, "hung": true }
+  "rockets": { "at": [[0.5, 0.42, 1.2], [0.5, 0.42, -1.2]], "cone": 1.1, "hung": true },
+  "sounds": {
+    "recipe": {"name": "flat six, 8.9 l", "layout": "flat", "cylinders": 6, "bore_mm": 130.2, "stroke_mm": 111.1, "compression": 8.7, "firing_order": [1, 4, 5, 2, 3, 6], "idle_rpm": 1400, "redline_rpm": 2700, "muffler": "mild"}
+  }
 }

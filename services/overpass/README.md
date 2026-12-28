@@ -161,12 +161,12 @@ The first start downloads the extract and clones the database into the PVC; noth
 that finishes (Maryland: roughly 20–40 minutes). Readiness gates traffic, and there is deliberately
 no liveness probe — it would restart the clone forever.
 
-Public URL: `https://overpass.richard-siomporas.basedweights.com/api/interpreter`.
+Public URL: `https://<your overpass host>/api/interpreter`.
 
 ## Point the bake at it
 
 ```bash
-export PIEDMONT_OVERPASS_URL=https://overpass.richard-siomporas.basedweights.com/api/interpreter
+export PIEDMONT_OVERPASS_URL=https://<your overpass host>/api/interpreter
 python -m piedmont_bake fetch <slug>
 ```
 

@@ -155,6 +155,13 @@ builds the changed bridges again at once. An area does the same for every bridge
 The streams through an area take `stream_bed` (rocky, gravel, sandy or muddy) and `stream_width` (times the measured width)
 from it. The ground is cut to the streams as the map loads, so a change shows when it is loaded again.
 
+The same tab says what the chosen bridge passes over and under, from the map's `web/levels.json`. A click turns a
+crossing round. That is an item of the kind `level_order`, which the game leaves alone and the next bake follows:
+
+```json
+{ "id": "lo-01", "name": "Bridge", "kind": "level_order", "over": "r5965373", "under": "r5973741", "x": -3750, "y": 10977 }
+```
+
 ### Bridge assets are spans only
 
 `bridge_over` puts the fitted model's *base* at road + clearance and builds concrete abutments to

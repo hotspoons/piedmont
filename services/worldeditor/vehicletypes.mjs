@@ -7,9 +7,12 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { undraco } from './undraco.mjs'
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const HOME = path.join(REPO, 'apps/game/src/game/vehicles')
+// the finder and the rigger the editor's own window uses, TypeScript this Node runs as it is
+const [{ readGlb }, { findWheels }, { resized, withWheels }, { rigFrom }] = await Promise.all(['glbtree', 'findwheels', 'change', 'rigfrom'].map((f) => import(path.join(HOME, `rig/${f}.ts`))))
 const { SCHEMA, checkVehicle, packVehicles, resolveVehicle, unpackVehicles } = await import(path.join(HOME, 'check.mjs'))
 
 /** the game's own, as they are written, in the order the game lists them */
@@ -46,7 +49,7 @@ const whole = BUILTIN.filter((d) => !d.abstract).map((d) => wholeOf(new Map(BUIL
 export const TAB = whole.filter((d) => d.tab).map((d) => d.id)
 export const BOARDED = whole.filter((d) => d.enter).map((d) => d.id)
 
-export function vehicleTypeTools({ T, str, obj, bool, get, put, del, siteDoc }) {
+export function vehicleTypeTools({ T, str, num, obj, bool, get, put, del, siteDoc, apiFetch }) {
   const where = { slug: str('a world: its own vehicles.json. Left out: the asset library, for every world') }
   const find = async (a) => {
     const all = await vehiclesOf({ get, siteDoc }, a.slug), v = all.get(a.id)
@@ -81,6 +84,27 @@ export function vehicleTypeTools({ T, str, obj, bool, get, put, del, siteDoc }) 
       const next = packVehicles(vehicles), fits = unpackVehicles(next)
       if (fits.error) throw new Error(fits.error)
       return { saved: a.def.id, in: a.slug, replaced: i >= 0, warnings: r.warnings, wrote: await siteDoc.write(a.slug, 'vehicles.json', next) }
+    }),
+    T('vehicle_type_from_model', 'Make a vehicle out of a model in the asset library: its wheels are found by their names or their shape, and it is put on springs, steered and driven. Saves nothing: read `wheels` (how sure each is, and why) and `doubts`, put right what is wrong and ask again, then hand `def` to vehicle_type_save. Metres, with x forward, y up, z right, and 0 on the ground midway between the first and the last axle.', {
+      id: str('asset id, from asset_list'), name: str('what the vehicle is called'), vehicle_id: str('its id; left out, the asset’s'),
+      layout: { type: 'string', enum: ['car', 'truck', 'atv', 'trike', 'motorcycle', 'bicycle'], description: 'left out, read off the wheels' },
+      length: num('how long it really is, in metres, when the file has it wrong'), firm: num('0 soft with a long way to go, 1 stiff; 0.5 is an everyday one'), mass: num('kilograms; left out, from its size'),
+      up: { type: 'string', enum: ['x', '-x', 'y', '-y', 'z', '-z'], description: 'which way is up in the file, when it was read wrong' }, turn: num('degrees to turn it by when the wrong end is the front: the `turn` of the last answer, plus 180'),
+      wheels: { type: 'array', description: 'all the wheels, instead of the ones found', items: { type: 'object', properties: { at: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }, radius: { type: 'number' }, width: { type: 'number' } }, required: ['at', 'radius', 'width'], additionalProperties: false } },
+    }, ['id'], async (a) => {
+      const item = await get(`/assetsvc/catalog/${encodeURIComponent(a.id)}`)
+      if (!item?.id) throw new Error(`there is no asset "${a.id}": asset_list has them`)
+      if (!item.finished && !item.mesh) throw new Error(`${a.id} has no model yet`)
+      const { buffer } = await apiFetch('GET', `/assetsvc/catalog/${encodeURIComponent(a.id)}/file/${item.finished ? 'mesh.finished.glb' : 'mesh.glb'}`, undefined, { raw: true })
+      const { model, error } = readGlb(new Uint8Array(buffer), (await undraco()) ?? undefined)
+      if (error) throw new Error(`${a.id}: ${error}`)
+      let found = findWheels(model, { length: a.length, up: a.up, turn: a.turn })
+      if (a.wheels) found = withWheels(model, found, a.wheels.map((w) => ({ ...w, sure: 1, why: 'given' })))
+      if (a.length) found = resized(found, a.length)
+      const says = { sure: found.sure, layout: a.layout ?? found.layout, size: found.size, up: found.fit.up, turn: found.fit.turn, wheels: found.wheels.map((w) => ({ at: w.at, radius: w.radius, width: w.width, axle: w.axle, side: w.side, sure: w.sure, why: w.why })), doubts: found.doubts, notes: found.notes, not_wheels: found.passed }
+      if (!says.layout || new Set(found.wheels.map((w) => w.axle)).size < 2) return { ...says, def: null, next: 'there is no vehicle in it as it stands: give `wheels` if it has them' }
+      const id = a.vehicle_id ?? a.id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 40), { def, why } = rigFrom(found, { id, name: a.name ?? a.id, gltf: `asset:${a.id}`, layout: a.layout, firm: a.firm, mass: a.mass })
+      return { ...says, def, assumed: why, ...checkIn(await vehiclesOf({ get, siteDoc }), def, 'library') }
     }),
     T('vehicle_type_delete', 'Take a vehicle definition out of a world (`slug`) or out of the asset library. The game’s own cannot be deleted. Where one was named that is gone, a striped cart stands in for it.', { id: str('vehicle id'), slug: where.slug }, ['id'], async (a) => {
       if (!a.slug) return del(`/assetsvc/vehicletypes/${encodeURIComponent(a.id)}`)

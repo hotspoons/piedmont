@@ -32,5 +32,8 @@
     },
     "handling": { "base": "street" }
   },
-  "sounds": { "engine": "engines/atg-video-2/05_odd_fire_v6.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 }
+  "sounds": {
+    "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35,
+    "recipe": {"name": "V6, 3.6 l", "layout": "v", "cylinders": 6, "bank_deg": 60, "bore_mm": 96, "stroke_mm": 83, "compression": 10.2, "firing_order": [1, 2, 3, 4, 5, 6], "idle_rpm": 700, "redline_rpm": 6400, "muffler": "mild"}
+  }
 }

@@ -60,6 +60,63 @@ def road_half(highway: str | None, lanes, oneway=None) -> float:
     return n * 3.66 / 2 + (2.1 if hw.split("_")[0] in ("motorway", "trunk", "primary") else 1.0)
 
 
+class TileEarth:
+    """
+    The bare earth out of a finished map's own 1 km tiles (web/tiles/0, 2 m a pixel), asked like a raster in UTM.
+
+    They are cut before the roads are graded into the ground, and they stay when the shards they came from are thrown
+    away: they are what is left of the earth of a large map.
+    """
+
+    name = "tiles"
+
+    def __init__(self, site_dir: Path, web: Path | None = None):
+        from .network_tiles import TILE_M, _tile_grid
+
+        web = Path(web or Path(site_dir) / "web")
+        self.x0, self.y0, _ = _tile_grid(Path(site_dir))
+        block = (json.loads((web / "manifest.json").read_text()).get("layers") or {}).get("tiles") or {}
+        self.dir, self.size, self.kept = web / block.get("dir", "tiles/0"), TILE_M, {}
+        self.has = {(t["x"], t["y"]): t["dem"] for t in block.get("list") or [] if t.get("dem")}
+        if self.x0 is None or not self.has:
+            raise FileNotFoundError("no tiles")
+
+    def _tile(self, k):
+        if k not in self.kept:
+            import io
+
+            from PIL import Image
+
+            from .pack import read_pack
+
+            if len(self.kept) > 400:
+                self.kept.clear()
+            z = None
+            if k in self.has:
+                q = np.asarray(Image.open(io.BytesIO(read_pack(self.dir / f"{k[0]}_{k[1]}.pack")[1]["dem.png"])).convert("RGB")).astype(np.float32)
+                z = (q[..., 0] * 256 + q[..., 1]) * self.has[k]["zscale"] + self.has[k]["zmin"]
+            self.kept[k] = z
+        return self.kept[k]
+
+    def sample(self, xy):
+        """one (height,) for each point, as rasterio gives them; -9999 where there is none"""
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        fx, fy = (xy[:, 0] - self.x0) / self.size, (xy[:, 1] - self.y0) / self.size
+        tx, ty = np.floor(fx).astype(int), np.floor(fy).astype(int)
+        out = np.full(len(xy), -9999.0)
+        for k in sorted(set(zip(tx.tolist(), ty.tolist()))):
+            z = self._tile(k)
+            if z is None:
+                continue
+            m = (tx == k[0]) & (ty == k[1])
+            n = z.shape[0]
+            c, r = (fx[m] - k[0]) * n - 0.5, (1 - (fy[m] - k[1])) * n - 0.5  # the first row is the north one
+            c0, r0 = np.clip(np.floor(c).astype(int), 0, n - 2), np.clip(np.floor(r).astype(int), 0, n - 2)
+            u, v = np.clip(c - c0, 0, 1), np.clip(r - r0, 0, 1)
+            out[m] = (z[r0, c0] * (1 - u) + z[r0, c0 + 1] * u) * (1 - v) + (z[r0 + 1, c0] * (1 - u) + z[r0 + 1, c0 + 1] * u) * v
+        return out[:, None]
+
+
 class _Ground:
     """The bare earth and the measured surface, asked and answered in the map's own metres."""
 
@@ -67,9 +124,15 @@ class _Ground:
         self.frame, self.src = frame, {}
         import rasterio
 
-        # the earth of a map whose shards were thrown away is still in its graded ground, which has no deck in it
-        for name, files in (("earth", ("dem_1m.tif", "dem_graded.tif")), ("top", ("lidar/dsm.vrt", "lidar/dsm.tif"))):
+        # the earth of a map whose shards were thrown away is still in its tiles, and with the roads cut into it in its graded ground
+        for name, files in (("earth", ("dem_1m.tif", "tiles", "dem_graded.tif")), ("top", ("lidar/dsm.vrt", "lidar/dsm.tif"))):
             for f in files:
+                if f == "tiles":
+                    try:
+                        self.src[name] = TileEarth(site_dir)
+                        break
+                    except Exception:
+                        continue
                 if (site_dir / f).exists():
                     try:
                         src = rasterio.open(site_dir / f)
@@ -116,7 +179,8 @@ def _normals(en: np.ndarray) -> np.ndarray:
 
 
 class _Road:
-    def __init__(self, rid: str, coords, highway, lanes, name, structures):
+    def __init__(self, rid: str, coords, highway, lanes, name, structures, src: dict | None = None):
+        self.src = src
         self.id, self.highway, self.lanes, self.name = rid, highway, lanes, name
         self.c = np.asarray([[v[0], v[1], v[2] if len(v) > 2 and v[2] is not None else np.nan] for v in coords], float)
         self.cum = _cum(self.c)
@@ -138,10 +202,10 @@ def _roads(man: dict, web: Path) -> list[_Road]:
     sp = man.get("spine") or {}
     if len(sp.get("coords") or []) > 1:
         t = (sp.get("segments") or [{}])[0].get("tags") or {}
-        out.append(_Road("spine", sp["coords"], t.get("highway"), t.get("lanes"), sp.get("name") or t.get("name"), man.get("structures")))
+        out.append(_Road("spine", sp["coords"], t.get("highway"), t.get("lanes"), sp.get("name") or t.get("name"), man.get("structures"), sp))
     for b in br:
         if len(b.get("coords") or []) > 1:
-            r = _Road(b.get("id") or f"b{len(out)}", b["coords"], b.get("highway"), b.get("lanes"), b.get("name") or b.get("ref"), b.get("structures"))
+            r = _Road(b.get("id") or f"b{len(out)}", b["coords"], b.get("highway"), b.get("lanes"), b.get("name") or b.get("ref"), b.get("structures"), b)
             if r.line.length > 1:
                 out.append(r)
     return out
@@ -211,6 +275,38 @@ def chains(ways: list[dict]) -> list[list[dict]]:
                 run = [*run, turned] if side == -1 else [turned, *run]
         out.append(run)
     return out
+
+
+def deck_of(run: list[dict], ground: _Ground, box=None) -> dict | None:
+    """The line and the height of a bridge that is no road's, made of one or more ways end to end; None past the map's edge."""
+    c = np.vstack([run[0]["c"], *[w["c"][1:] for w in run[1:]]])
+    c = c[np.concatenate([[True], np.hypot(*np.diff(c, axis=0).T) > 0.05])]
+    if len(c) < 2 or _cum(c)[-1] < 3:
+        return None
+    mid = _at(_cum(c), c, [_cum(c)[-1] / 2])[0]
+    if box and not (box[0] <= mid[0] <= box[2] and box[1] <= mid[1] <= box[3]):
+        return None
+    kind, t = run[0]["kind"], run[0]["t"]
+    if kind == "rail":
+        wide = 4.4 * max(1.0, _num(t.get("tracks"), 1.0))
+    elif kind == "drive":
+        wide = _num(t.get("width"), max(1.0, _num(t.get("lanes"), 1.0)) * 3.2 + 0.6)
+    else:
+        wide = _num(t.get("width"), 3.0 if t.get("highway") == "cycleway" else 2.4)
+    cum = _cum(c)
+    s = np.linspace(0, cum[-1], max(3, int(cum[-1] / 6) + 1))
+    en = _at(cum, c, s)
+    # what it leans on at either end: the earth, along the way it goes
+    lead = []
+    for e, k in ((0, 1), (-1, -2)):
+        d = (en[e] - en[k]) / max(1e-6, math.hypot(*(en[e] - en[k])))
+        far = np.arange(2.0, 14.0, 2.0)
+        q = en[e] + d * far[:, None]
+        z = ground.at("earth", q)
+        ok = np.isfinite(z)
+        lead.append((np.sort((-far if e == 0 else cum[-1] + far)[ok]), z[ok][::-1] if e == 0 else z[ok]))
+    z = deck_heights(s, lead[0], lead[1], ground.top(en, _normals(en), max(0.6, wide / 4)))
+    return None if z is None else {"id": f"{run[0]['id']}", "length": float(cum[-1]), "wide": wide, "en": en, "s": s, "z": z}
 
 
 def of_map(site_dir: Path, web: Path | None = None) -> dict:
@@ -348,38 +444,16 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
             q.setdefault("walk", {})[side] = max(q.get("walk", {}).get(side, 0), round(min(4.0, max(1.5, _num(w["t"].get("width"), 1.8))), 1))
         else:
             alone.append(w)
+    solved = json.loads((web / "levels.json").read_text()).get("rails", {}) if (web / "levels.json").exists() else {}
     for run in chains(alone):
-        c = np.vstack([run[0]["c"], *[w["c"][1:] for w in run[1:]]])
-        c = c[np.concatenate([[True], np.hypot(*np.diff(c, axis=0).T) > 0.05])]
-        if len(c) < 2 or _cum(c)[-1] < 3:
+        q = deck_of(run, ground, box)
+        if q is None:
             continue
-        mid = _at(_cum(c), c, [_cum(c)[-1] / 2])[0]
-        if box and not (box[0] <= mid[0] <= box[2] and box[1] <= mid[1] <= box[3]):
-            continue  # past the edge of the map
         kind, t = run[0]["kind"], run[0]["t"]
-        if kind == "rail":
-            wide = 4.4 * max(1.0, _num(t.get("tracks"), 1.0))
-        elif kind == "drive":
-            wide = _num(t.get("width"), max(1.0, _num(t.get("lanes"), 1.0)) * 3.2 + 0.6)
-        else:
-            wide = _num(t.get("width"), 3.0 if t.get("highway") == "cycleway" else 2.4)
-        cum = _cum(c)
-        s = np.linspace(0, cum[-1], max(3, int(cum[-1] / 6) + 1))
-        en = _at(cum, c, s)
-        # what it leans on at either end: the earth, along the way it goes
-        lead = []
-        for e, k in ((0, 1), (-1, -2)):
-            d = (en[e] - en[k]) / max(1e-6, math.hypot(*(en[e] - en[k])))
-            far = np.arange(2.0, 14.0, 2.0)
-            q = en[e] + d * far[:, None]
-            z = ground.at("earth", q)
-            ok = np.isfinite(z)
-            lead.append((np.sort((-far if e == 0 else cum[-1] + far)[ok]), z[ok][::-1] if e == 0 else z[ok]))
-        z = deck_heights(s, lead[0], lead[1], ground.top(en, _normals(en), max(0.6, wide / 4)))
-        if z is None:
-            continue
-        out.append({"id": f"{run[0]['id']}", "on": "rail" if kind == "rail" else "path", "road": None, "class": t.get("railway") if kind == "rail" else t.get("highway"), "s": [0, round(float(cum[-1]), 1)],
-                    "width": round(float(min(30.0, wide)), 1), "tags": _tags_of(_mostly(run)), "_line": np.column_stack([en, z]), "_s": s})
+        if q["id"] in solved and len(solved[q["id"]]) == len(q["z"]):
+            q["z"] = np.asarray(solved[q["id"]], float)  # as high as the roads it crosses leave it (levelfit.py)
+        out.append({"id": q["id"], "on": "rail" if kind == "rail" else "path", "road": None, "class": t.get("railway") if kind == "rail" else t.get("highway"), "s": [0, round(q["length"], 1)],
+                    "width": round(float(min(30.0, q["wide"])), 1), "tags": _tags_of(_mostly(run)), "_line": np.column_stack([q["en"], q["z"]]), "_s": q["s"]})
 
     # --- how high, and over what ----------------------------------------------------------------------
     rail_tree, path_tree, wet_tree = (STRtree([q[0] for q in many]) for many in (rails, paths, water))

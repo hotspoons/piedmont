@@ -204,6 +204,55 @@ class DeckTest(unittest.TestCase):
         self.assertTrue(np.isnan(g[1]))
 
 
+class BridgeOverARoadTest(unittest.TestCase):
+    """The ground a bridge leaves alone: all of the mapped bridge, square at its ends, and no deck left in the earth."""
+
+    def over(self, **kw):
+        # a street climbing onto a bridge over the primary: 6 m up at the middle, on the ground 60 m out
+        up = lambda y: 6.0 * max(0.0, 1 - abs(y) / 60.0)
+        return {"id": "b1", "highway": "residential", "lanes": 2, "oneway": None, "length_m": 300.0,
+                "coords": [[300.0, float(y), ROAD_Z + up(y)] for y in np.arange(-150.0, 150.1, 10.0)],
+                "junctions": [], "dead_ends": [], **kw}
+
+    def model(self, br, dem=None):
+        return grade.RoadModel(world(spine_east(), branches=[br], bbox=[-10, -160, 610, 160]), dem or slope_dem(0.0))
+
+    def test_the_whole_of_a_mapped_bridge_is_a_deck(self):
+        plain, told = self.model(self.over()), self.model(self.over(structures=[{"kind": "bridge", "s_start": 110.0, "s_end": 190.0}]))
+        flying = lambda m: m.st.s[(m.st.who == m.branch_who0) & m.st.elev]
+        self.assertGreater(flying(plain).min(), 113.0)  # by height alone it starts well out over the road
+        self.assertLess(flying(told).min(), 113.0)
+        self.assertGreater(flying(told).max(), 187.0)
+
+    def test_the_earth_ends_square_where_the_bridge_starts(self):
+        m = self.model(self.over(structures=[{"kind": "bridge", "s_start": 110.0, "s_end": 190.0}]))
+        # on the middle line of the street, half a carriageway in from the abutment: past the blend of a square end the
+        # ground is the earth's, not the street's
+        g = m.graded_height([300.0], [30.0], slope_dem(0.0)([300.0], [30.0]), grade=True)
+        self.assertTrue(np.isnan(g[0]) or g[0] < ROAD_Z + 2.0)
+
+    def test_a_deck_left_in_the_earth_is_taken_out_from_over_the_road_below(self):
+        # the survey has the bridge as a wall of earth 6 m high right across the primary
+        def dem(x, z):
+            x, z = np.broadcast_arrays(np.asarray(x, float), np.asarray(z, float))
+            return np.where(np.abs(x - 300.0) < 5.0, ROAD_Z + np.maximum(0.0, 6.0 * (1 - np.abs(z) / 60.0)), ROAD_Z)
+        m = self.model(self.over(over_s=[[135.0, 165.0]], structures=[{"kind": "bridge", "s_start": 110.0, "s_end": 190.0}]), dem)
+        x, z = np.full(4, 300.0), np.array([0.0, 5.0, 8.0, 10.0])
+        g = m.graded_height(x, z, dem(x, z), grade=True)
+        self.assertTrue(np.all(np.isfinite(g)))
+        self.assertAlmostEqual(float(g[0]), ROAD_Z + grade.ROAD_LIFT - grade.SURFACE_DROP, places=2)
+        self.assertLess(float(g.max()), ROAD_Z + 2.5)
+
+    def test_a_tunnel_leaves_the_ground_over_it(self):
+        ys = np.arange(-150.0, 150.1, 10.0)
+        br = {"id": "b1", "highway": "residential", "lanes": 2, "oneway": None, "length_m": 300.0, "junctions": [], "dead_ends": [],
+              "coords": [[300.0, float(y), ROAD_Z - 9.0] for y in ys], "under_s": [[0.0, 300.0]]}
+        m = self.model(br)
+        g = m.graded_height([300.0], [100.0], [ROAD_Z], grade=True)
+        self.assertTrue(np.isnan(g[0]) or abs(float(g[0]) - ROAD_Z) < 0.05)
+        self.assertGreater(m.grade_offset["median"], -0.5)  # nor does it count as a road off its ground
+
+
 class GradeOffsetTest(unittest.TestCase):
     """The carriageways have to stand on the DEM the pyramid writes, or the bake stops.
 

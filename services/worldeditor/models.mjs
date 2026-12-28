@@ -23,7 +23,7 @@
 // gateway is the fallback rather than the other way round.
 //
 // NOTHING HERE HARD-CODES A PUBLIC HOSTNAME. The external endpoint is read from the CRD's status
-// when it is needed, so a renamed deployment does not leave a stale `basedweights.com` in a file.
+// when it is needed, so a renamed deployment does not leave a stale address in a file.
 
 /** the operator's API group. The CRD NAMES are `<plural>.<group>`; this is just the group. */
 export const PAI_GROUP = 'richard-siomporas.patapsco.ai'

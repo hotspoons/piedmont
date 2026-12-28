@@ -16,7 +16,7 @@ import { BINDING_GROUPS } from './bindinggroups'
 import type { UiEdges } from '@apex/engine/input/UiEdges'
 import type { GameInput } from '../game/move/gameinput'
 import type { GamePolicy, HudPart, UiMode } from '../game/session/gamepolicy'
-import { ACTION_LABELS, type Action, type GameSettings } from '../game/session/gamesettings'
+import { ACTION_LABELS, SOUND_SLIDERS, type Action, type GameSettings } from '../game/session/gamesettings'
 import type { UiSound } from './uisound'
 import { MenuView, type MenuSection } from './menuview'
 import { button, el } from './shell'
@@ -345,7 +345,8 @@ export class GameMenu {
     if (p.allows('audio.mute')) items.push({ kind: 'toggle', label: 'Mute', get: () => s().muted, set: (v) => set((a) => (a.muted = v)) })
     if (p.allows('audio.master')) items.push(volume('Master', () => s().master, (v) => set((a) => (a.master = v))))
     if (p.allows('audio.engine')) items.push(volume('Engine', () => s().engine, (v) => set((a) => (a.engine = v))))
-    if (p.allows('audio.sfx')) items.push(volume('Effects and menus', () => s().sfx, (v) => set((a) => (a.sfx = v))))
+    if (p.allows('audio.sfx')) items.push(volume('All effects', () => s().sfx, (v) => set((a) => (a.sfx = v))))
+    for (const [id, label] of SOUND_SLIDERS) if (p.allows(`audio.${id}`)) items.push(volume(label, () => s()[id], (v) => set((a) => (a[id] = v))))
     return items
   }
 

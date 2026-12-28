@@ -463,6 +463,8 @@ export let SFX_MASTER = 0.25
 export let SFX_REF_M = 10
 /** beyond this it does not get any quieter (m) */
 export let SFX_MAX_M = 600
+/** decoded clips held at most, MB: the ones longest unused are let go and fetched again when wanted */
+export let SFX_MEMORY_MB = 60
 /** the squeal starts when the tyres' slip (0 gripping … 1 gone) passes this */
 export let SQUEAL_SLIP_ON = 0.12
 /** and is at its heaviest here */
@@ -2331,7 +2333,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('WET_DARKEN', () => WET_DARKEN, (v) => (WET_DARKEN = v), [0, 0.9], 0.05, 'how much water darkens what it soaks'),
           tune('WET_REFLECT', () => WET_REFLECT, (v) => (WET_REFLECT = v), [0, 4], 0.1, 'how hard a wet surface reflects the sky: 1 is the sky there is, more makes pools and walks whiter than it'),
           tune('WEATHER_MELT_RATE', () => WEATHER_MELT_RATE, (v) => (WEATHER_MELT_RATE = v), [0.01, 2], 0.01, 'melted per second'),
-          tune('WEATHER_GRIP_SCALE', () => WEATHER_GRIP_SCALE, (v) => (WEATHER_GRIP_SCALE = v), [0.05, 1], 0.01, 'grip left — car.ts reads this'),
+          tune('WEATHER_GRIP_SCALE', () => WEATHER_GRIP_SCALE, (v) => (WEATHER_GRIP_SCALE = v), [0.05, 1], 0.01, 'grip the weather leaves the tyres (vehicle/weathertyres.ts)'),
         ],
       },
       {
@@ -3118,6 +3120,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SFX_MASTER', () => SFX_MASTER, (v) => (SFX_MASTER = v), [0, 1], 0.05, 'the effects bus, under the player’s sliders'),
           tune('SFX_REF_M', () => SFX_REF_M, (v) => (SFX_REF_M = v), [1, 50], 1, 'full level within this far of the camera (m)'),
           tune('SFX_MAX_M', () => SFX_MAX_M, (v) => (SFX_MAX_M = v), [50, 3000], 50, 'no quieter past this (m)'),
+          tune('SFX_MEMORY_MB', () => SFX_MEMORY_MB, (v) => (SFX_MEMORY_MB = v), [10, 300], 10, 'decoded clips held at most (MB)', { scope: 'machine' }),
           tune('SQUEAL_SLIP_ON', () => SQUEAL_SLIP_ON, (v) => (SQUEAL_SLIP_ON = v), [0, 1], 0.01, 'tyre slip (0 gripping … 1 gone) where the squeal starts'),
           tune('SQUEAL_SLIP_FULL', () => SQUEAL_SLIP_FULL, (v) => (SQUEAL_SLIP_FULL = v), [0.05, 1], 0.01, 'and where it is heaviest'),
           tune('SQUEAL_MIN_MPS', () => SQUEAL_MIN_MPS, (v) => (SQUEAL_MIN_MPS = v), [0, 15], 0.5, 'no squeal below this speed (m/s)'),

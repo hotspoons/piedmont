@@ -6,7 +6,7 @@ import { dry, lieAfloat } from '../src/game/modes/boat'
 import { placeMode, waterRoom } from '../src/game/modes/place'
 import { STEP_OFF, apart, overSide, type Box } from '../src/game/modes/rides'
 import { berths, Moorings } from '../src/game/modes/moorings'
-import { dipSound, engineLoop, rushLoop } from '../src/game/modes/boatsound'
+import { engineLoop } from '../src/game/modes/boatsound'
 import { Wake } from '../src/game/modes/wake'
 import { FIGURES } from '../src/game/modes/figures'
 import { WATER_FRAG_PARS, WAVE_BANDS, waveHeight } from '../src/world/waterShader'
@@ -290,12 +290,11 @@ describe('seen and heard', () => {
     expect(w.group.visible).toBe(false)
   })
   it('the loops are whole, in bounds, and end where they begin', () => {
-    for (const a of [engineLoop(74, 8000), engineLoop(46, 8000), rushLoop(8000)]) {
+    for (const a of [engineLoop(74, 8000), engineLoop(46, 8000)]) {
       const top = a.reduce((n, v) => Math.max(n, Math.abs(v)), 0)
       expect(top).toBeGreaterThan(0.3)
       expect(top).toBeLessThanOrEqual(0.81)
       expect(Math.abs(a[0] - a[a.length - 1])).toBeLessThan(0.5)
     }
-    expect(dipSound(8000, 3).every((v) => Math.abs(v) <= 0.61)).toBe(true)
   })
 })
