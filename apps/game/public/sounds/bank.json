@@ -1235,8 +1235,8 @@
     {
      "file": "engine-bike-0-loop/sim.ogg",
      "s": 2.4,
-     "rms": 0.053,
-     "peak": 0.161,
+     "rms": 0.0556,
+     "peak": 0.159,
      "lufs": -26.0
     }
    ]
@@ -1248,8 +1248,8 @@
     {
      "file": "engine-bike-1-loop/sim.ogg",
      "s": 2.4,
-     "rms": 0.0911,
-     "peak": 0.2,
+     "rms": 0.0881,
+     "peak": 0.233,
      "lufs": -22.0
     }
    ]
@@ -1261,8 +1261,8 @@
     {
      "file": "engine-bike-2-loop/sim.ogg",
      "s": 2.4,
-     "rms": 0.1088,
-     "peak": 0.212,
+     "rms": 0.1069,
+     "peak": 0.274,
      "lufs": -20.0
     }
    ]
@@ -1274,8 +1274,8 @@
     {
      "file": "engine-car-0-loop/sim.ogg",
      "s": 2.4,
-     "rms": 0.103,
-     "peak": 0.257,
+     "rms": 0.0621,
+     "peak": 0.114,
      "lufs": -26.0
     }
    ]
@@ -1287,8 +1287,8 @@
     {
      "file": "engine-car-1-loop/sim.ogg",
      "s": 2.401,
-     "rms": 0.1031,
-     "peak": 0.19,
+     "rms": 0.0831,
+     "peak": 0.16,
      "lufs": -23.0
     }
    ]
@@ -1300,8 +1300,8 @@
     {
      "file": "engine-car-2-loop/sim.ogg",
      "s": 2.401,
-     "rms": 0.1086,
-     "peak": 0.209,
+     "rms": 0.1048,
+     "peak": 0.264,
      "lufs": -21.0
     }
    ]
@@ -1332,8 +1332,8 @@
     {
      "file": "engine-truck-0-loop/sim.ogg",
      "s": 2.4,
-     "rms": 0.1457,
-     "peak": 0.232,
+     "rms": 0.1008,
+     "peak": 0.195,
      "lufs": -23.0
     }
    ]
@@ -1345,8 +1345,8 @@
     {
      "file": "engine-truck-1-loop/sim.ogg",
      "s": 2.4,
-     "rms": 0.1379,
-     "peak": 0.255,
+     "rms": 0.1296,
+     "peak": 0.223,
      "lufs": -20.0
     }
    ]
@@ -1358,8 +1358,8 @@
     {
      "file": "engine-truck-2-loop/sim.ogg",
      "s": 2.4,
-     "rms": 0.1351,
-     "peak": 0.279,
+     "rms": 0.1366,
+     "peak": 0.204,
      "lufs": -19.0
     }
    ]
