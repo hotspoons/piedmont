@@ -2932,6 +2932,7 @@ dependencies = [
  "piedmont-mixer",
  "piedmont-os",
  "piedmont-sound",
+ "serde_json",
  "wasmtime",
 ]
 

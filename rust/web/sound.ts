@@ -52,6 +52,7 @@ export function sound(page: Page) {
         if (data.type === 'ready') { motor = m; m.connect(ears!); load() }
         // (each load sets its loudness back; at 1 it cuts its own peaks off)
         else if (data.type === 'loaded') { engine = data.name; m.port.postMessage({ type: 'param', id: 0, value: 0.25 }); if (--loads === 0) m.port.postMessage({ type: 'mute', value: !wants }) }
+        else if (data.type === 'backwards') console.warn(`${engine}: this engine runs backwards after three starts, and sounds of little`)
         else if (data.type === 'error') { engine = `none: ${data.error}`; loads = 0; console.warn(`no engine is heard: ${data.error}`) }
       }
       m.port.postMessage({ type: 'init', wasmBinary }, [wasmBinary])

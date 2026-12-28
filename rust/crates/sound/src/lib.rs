@@ -12,7 +12,7 @@ pub mod sfx;
 use bank::{crash, own, Own};
 use gears::{Drivetrain, Gears, How, Load, Riding};
 use piedmont_core::Long;
-use piedmont_engine::{car::Event, modes::row::Motion, plan::Zone, rides::Rider, site::Site, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
+use piedmont_engine::{car::Event, modes::row::Motion, plan::Zone, rides::{Empty, Rider}, site::Site, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
 use piedmont_mixer::order;
 use recipe::Recipe;
 use ride::{Ground, Kind};
@@ -32,13 +32,16 @@ pub struct Motor { /** one of the simulator's by name, or a script of its own; n
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source { Named(String), Script(String) }
 /// what a car without a recipe has: number 5 of the simulator's own, which is what the web game's tuning says
+/// m from which nobody hears the car they left running
+const IDLES: f64 = 90.0;
 const USUAL: &str = "engines/atg-video-1/06_subaru_ej25.mr";
 
 /// what is known of the thing the player is in, looked up when they get into it
-struct Seat { id: String, own: Own, tonnes: f64, kind: Kind, bike: bool, source: Option<Source>, gears: Drivetrain, revs: [f64; 2], roar: Option<[f64; 2]>, strokes: Option<bool>, legs: Option<f64>, person: bool }
+struct Seat { id: String, own: Own, tonnes: f64, kind: Kind, /** and not a machine one sits on */ car: bool, bike: bool, source: Option<Source>, gears: Drivetrain, revs: [f64; 2], roar: Option<[f64; 2]>, strokes: Option<bool>, legs: Option<f64>, person: bool }
 #[derive(Default)]
 pub struct Ears {
     pub sfx: Sfx, pub motor: Motor,
+    /** the engine of the car one got out of, which goes on turning where it stands: its idle */ parked: Option<(Source, f64)>,
     seat: Option<Seat>, car: ride::Car, ride: ride::Ride, place: place::Place, passing: others::Passing, feet: others::Feet, riding: Riding, last: Option<At>, landed: bool, struck: f64, wrecks: f64, horned: f64, beat: f64, boom: bool, roars: bool, later: Vec<(f64, &'static str, Play)>,
     /// kg of each model of the traffic
     kg: Vec<f64>, near: Vec<others::Passer>, highway: (f64, f64), flash: f64,
@@ -101,6 +104,7 @@ impl Ears {
         let id = w.mode();
         if self.seat.as_ref().is_some_and(|s| s.id == id) { return }
         let was = self.seat.take();
+        let was_car = was.as_ref().filter(|s| s.car).and_then(|s| Some((s.source.clone()?, s.gears.gears.idle)));
         let def = w.car_def.as_ref().filter(|_| w.car.is_some()).map(|d| d.def.clone()).or_else(|| w.library.resolve(id).ok());
         let Some(def) = def else { return };
         let row = w.library.row(id).ok();
@@ -110,13 +114,13 @@ impl Ears {
         let motion = row.as_ref().map(|r| r.motion.clone()).unwrap_or(Motion::Car);
         let mass = w.car_def.as_ref().filter(|_| w.car.is_some()).map(|d| d.spec.mass).or(row.as_ref().map(|r| r.mass)).unwrap_or(1400.0);
         let car = w.car.is_some();
-        let gears = recipe.as_ref().and_then(|_| Gears::of(&def, w.car.as_ref().map_or(0.34, |c| c.spec.wheel_radius))).unwrap_or_default();
+        let gears = recipe.as_ref().and_then(|_| Gears::of(&def, w.car.as_ref().map_or(0.34, |c| c.spec.wheel_radius))).unwrap_or_else(|| Gears::to(w.car_def.as_ref().map_or(0.0, |d| d.vmax)));
         let pair = |v: &serde_json::Value| Some([v[0].as_f64()?, v[1].as_f64()?]);
         let revs = recipe.as_ref().map(|r| [r.idle, r.redline]).or(pair(&def["sounds"]["revs"])).unwrap_or([900.0, 6000.0]);
         let roar = def["sounds"]["roar"].as_object().map(|r| ["body", "burner"].map(|k| r.get(k).and_then(|v| v.as_f64()).unwrap_or(300.0)));
         let legs = match &motion { Motion::Legs(l) => Some(l.base), Motion::Air(a) => a.legs.map(|l| l.base), _ => None };
         let bike = id.contains("motorcycle") || id.contains("bike") || id.contains("atv");
-        let seat = Seat { id: id.into(), own: own(&def), tonnes: mass / 1000.0, kind: ride::kind_of(&motion, mass), bike, source: if car { script.or(Some(Source::Named(USUAL.into()))) } else { script.or(named) }, gears: Drivetrain::new(gears), revs, roar, strokes: if let Motion::Boat(b) = &motion { (b.strokes > 0.0).then_some(b.oars) } else { None }, legs, person: row.as_ref().is_some_and(|r| r.person) };
+        let seat = Seat { id: id.into(), own: own(&def), tonnes: mass / 1000.0, kind: ride::kind_of(&motion, mass), car, bike, source: if car { script.or(Some(Source::Named(USUAL.into()))) } else { script.or(named) }, gears: Drivetrain::new(gears), revs, roar, strokes: if let Motion::Boat(b) = &motion { (b.strokes > 0.0).then_some(b.oars) } else { None }, legs, person: row.as_ref().is_some_and(|r| r.person) };
         // a door is heard where a person gets into a car or out of one
         if let Some(was) = was {
             let (into, one) = if was.person { (true, &seat) } else { (false, &was) };
@@ -128,6 +132,7 @@ impl Ears {
                 if into && car { self.later.push((now + 1.25, "engine.start", Play { own: seat.own.clone(), ..p(0.45) })) }
             } }
         }
+        self.parked = was_car.filter(|_| seat.person);
         self.motor.source = seat.source.clone();
         self.riding = Riding::default();
         self.last = None;
@@ -211,9 +216,18 @@ impl Ears {
             self.riding.tick(dt, &l, seat.revs[0], seat.revs[1]);
             (self.motor.rpm, self.motor.pedal) = (self.riding.rpm, self.riding.pedal);
         }
+        let mut at = f.at;
+        if let Some((source, idle)) = &self.parked {
+            // it stands there running until one is a long way off
+            let stands = w.left.iter().rev().find(|l| !l.kept && matches!(l.what, Empty::Car(_))).map(|l| l.stood.at).filter(|p| (p[0] - f.at[0]).long(p[2] - f.at[2]) < IDLES);
+            if stands.is_some() != self.motor.source.is_some() { self.motor.source = stands.map(|_| source.clone()) }
+            self.motor.pedal = 0.0;
+            self.motor.rpm += (idle - self.motor.rpm) * (dt * 2.5).min(1.0);
+            at = stands.unwrap_or(at);
+        }
         let s = &mut self.sfx;
         // (at the bonnet's height, and not under the wheels)
-        s.out.extend([order::ENGINE as f32, f32::from(u8::from(seat.source.is_some())), f.at[0] as f32, f.at[1] as f32 + 0.6, f.at[2] as f32]);
+        s.out.extend([order::ENGINE as f32, f32::from(u8::from(self.motor.source.is_some())), at[0] as f32, at[1] as f32 + 0.6, at[2] as f32]);
         let jet = w.rider.as_ref().zip(seat.roar);
         if let Some((r, [body, burner])) = jet {
             let (p, lit) = (r.state.lever.clamp(0.0, 1.0), r.state.lit);

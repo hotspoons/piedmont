@@ -43,17 +43,22 @@ fn arrange(vendor: u16, down: &dyn Fn(u16) -> bool, axis: &dyn Fn(u16) -> Option
 }
 
 #[cfg(any(windows, target_vendor = "apple"))]
-pub struct Pads { all: Option<gilrs::Gilrs> }
+pub struct Pads { all: Option<gilrs::Gilrs>, /** the cross of each pad, by what is told of it: up, down, left, right */ cross: std::collections::HashMap<gilrs::GamepadId, [bool; 4]> }
 #[cfg(any(windows, target_vendor = "apple"))]
 impl Pads {
-    pub fn new() -> Self { Pads { all: gilrs::Gilrs::new().ok() } }
+    pub fn new() -> Self { Pads { all: gilrs::Gilrs::new().map_err(|e| eprintln!("piedmont: no pads: {e}")).ok(), cross: Default::default() } }
     pub fn read(&mut self) -> Pad {
-        use gilrs::{Axis as A, Button as B};
+        use gilrs::{Axis as A, Button as B, EventType as E};
         let Some(all) = &mut self.all else { return Pad::default() };
-        while all.next_event().is_some() {}
-        let Some((_, g)) = all.gamepads().next() else { return Pad::default() };
+        while let Some(e) = all.next_event() {
+            let (b, on) = match e.event { E::ButtonPressed(b, _) => (b, true), E::ButtonReleased(b, _) => (b, false), E::Connected => { eprintln!("piedmont: a pad: {}", all.gamepad(e.id).name()); continue } _ => continue };
+            if let Some(i) = [B::DPadUp, B::DPadDown, B::DPadLeft, B::DPadRight].iter().position(|d| *d == b) { self.cross.entry(e.id).or_default()[i] = on }
+        }
+        let Some((id, g)) = all.gamepads().next() else { return Pad::default() };
         let mut p = Pad { connected: true, ..Default::default() };
         for (i, b) in [B::South, B::East, B::West, B::North, B::LeftTrigger, B::RightTrigger, B::LeftTrigger2, B::RightTrigger2, B::Select, B::Start, B::LeftThumb, B::RightThumb, B::DPadUp, B::DPadDown, B::DPadLeft, B::DPadRight, B::Mode].into_iter().enumerate() { p.buttons[i] = g.button_data(b).map_or(0.0, |d| f64::from(d.value())) }
+        // Where the cross is one switch, as on a Mac, its four ways are told in turn, and nobody can be asked how they stand.
+        if let Some(c) = self.cross.get(&id) { for i in 0..4 { if c[i] { p.buttons[12 + i] = 1.0 } } }
         // (up is more there, and less in a browser)
         p.axes = [f64::from(g.value(A::LeftStickX)), -f64::from(g.value(A::LeftStickY)), f64::from(g.value(A::RightStickX)), -f64::from(g.value(A::RightStickY))];
         p

@@ -7,6 +7,13 @@ pub struct Gears { pub ratios: Vec<f64>, pub last: f64, pub radius: f64, pub idl
 /// what a car without an engine of its own is given (`tuning.ts`)
 impl Default for Gears { fn default() -> Self { Gears { ratios: vec![3.9, 2.35, 1.62, 1.24, 1.0, 0.82], last: 1.3939, radius: 0.34, idle: 850.0, redline: 7000.0, up: 6500.0, down: 2200.0, shift: 0.18 } } }
 impl Gears {
+    /// Of a car without an engine of its own: top gear is at the redline at the speed the car gets to (`autoGearToVmax`).
+    pub fn to(vmax: f64) -> Gears {
+        let g = Gears::default();
+        if !(vmax > 0.0) { return g }
+        let last = (g.redline / 60.0 * 2.0 * std::f64::consts::PI * g.radius / (g.ratios[g.ratios.len() - 1] * vmax)).clamp(1.0, 6.0);
+        Gears { last, ..g }
+    }
     /// of a car that brings its own engine: it changes up near its own redline
     pub fn of(def: &Value, radius: f64) -> Option<Gears> {
         let e = &def["engine"];

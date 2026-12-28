@@ -52,7 +52,7 @@ fn maps(data: Option<String>) -> mpsc::Receiver<Vec<Map>> {
     hear
 }
 pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
-    game.world.said.push("Escape or Start: the menu   M: memory and times".into());
+    game.world.said.push("Escape or Start: the menu".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
     let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, failed: None };
@@ -200,7 +200,7 @@ impl ApplicationHandler for Play<'_> {
                 if event.state == ElementState::Released { w.input.release(&c); return }
                 if self.menu.key(w, &c, event.repeat) { return }
                 w.input.press(&c);
-                if c == "KeyM" && !event.repeat { self.meter.on = !self.meter.on }
+                if c == "Backquote" && !event.repeat { self.meter.on = !self.meter.on }
             },
             WindowEvent::CursorMoved { position, .. } => if let Some(s) = &self.screen {
                 let size = [s.config.width, s.config.height];

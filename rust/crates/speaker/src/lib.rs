@@ -48,11 +48,14 @@ type Came = (u32, Option<(usize, f64)>);
 #[derive(Default)]
 struct Shaft { motor: Motor, quiet: bool, over: bool, made: VecDeque<f32>, name: Option<Result<String, String>> }
 type Shared = Arc<(Mutex<Shaft>, Condvar)>;
-/// thousandths of what there is time for that the mixer took, and how many samples of the engine came too late
+/// thousandths of what there is time for that the mixer took; how many samples of the engine there were, and came too late; how often the device asked
 #[derive(Default)]
-struct Cost { mixer: AtomicU32, engine: AtomicU32, late: AtomicU32 }
+struct Cost { mixer: AtomicU32, engine: AtomicU32, made: AtomicU32, late: AtomicU32, asked: AtomicU32 }
+/// what of it the log has been told
+#[derive(Default)]
+struct Told { since: f64, first: bool, dead: bool, asked: u32, made: u32, late: u32 }
 
-pub struct Speaker { pub ears: Ears, words: Sender<Word>, asks: Sender<(u32, Clip)>, came: Receiver<Came>, shaft: Shared, cost: Arc<Cost>, _device: device::Device }
+pub struct Speaker { pub ears: Ears, words: Sender<Word>, asks: Sender<(u32, Clip)>, came: Receiver<Came>, shaft: Shared, cost: Arc<Cost>, told: Told, _device: device::Device }
 impl Speaker {
     /// `dir`: bank.json with its clips, and the simulator
     pub fn open(dir: &Path) -> Result<Speaker, String> {
@@ -68,7 +71,8 @@ impl Speaker {
         });
         let (s, c, from) = (shaft.clone(), cost.clone(), dir.to_path_buf());
         std::thread::Builder::new().name("engine".into()).spawn(move || turn(&from, &s, &c)).map_err(|e| e.to_string())?;
-        Ok(Speaker { ears, words, asks, came, shaft, cost, _device })
+        println!("sound: {} samples a second through {}", RATE, device::NAME);
+        Ok(Speaker { ears, words, asks, came, shaft, cost, told: Told::default(), _device })
     }
     /// Once a picture, after the camera. `alone`: the window is behind another.
     pub fn tick(&mut self, w: &mut World, dt: f64, sky: &Sky, alone: bool) {
@@ -81,6 +85,19 @@ impl Speaker {
         (s.motor, s.quiet) = (self.ears.motor.clone(), alone || w.paused);
         drop(s);
         self.shaft.1.notify_all();
+        self.log(dt);
+    }
+    /// How it goes, for the log: ten seconds after the first engine began, and from then on whenever some of it came too late.
+    fn log(&mut self, dt: f64) {
+        self.told.since += dt;
+        if self.told.since < 10.0 { return }
+        let (now, t) = ([&self.cost.asked, &self.cost.made, &self.cost.late].map(|a| a.load(Ordering::Relaxed)), &mut self.told);
+        let [asked, made, late] = [now[0].wrapping_sub(t.asked), now[1].wrapping_sub(t.made), now[2].wrapping_sub(t.late)];
+        (t.since, t.asked, t.made, t.late) = (0.0, now[0], now[1], now[2]);
+        if (asked == 0) != t.dead { t.dead = asked == 0; eprintln!("piedmont: the sound device {}", if t.dead { "has asked for nothing for ten seconds: nothing is heard" } else { "asks for sound again" }) }
+        let (ms, of) = (|n: u32| u64::from(n) * 1000 / u64::from(RATE), f64::from(self.cost.engine.load(Ordering::Relaxed)) / 10.0);
+        if late > 0 { eprintln!("piedmont: the engine simulator falls behind: {} of {} ms came too late and were silent, {of:.0} % of a core", ms(late), ms(late + made)) }
+        else if made > 0 && !t.first { t.first = true; println!("sound: the engine simulator keeps up: {} ms of the last ten seconds, none too late, {of:.0} % of a core", ms(made)) }
     }
     /// for the box with the times
     pub fn say(&self) -> String {
@@ -100,6 +117,7 @@ fn mix(heard: Receiver<Word>, shaft: Shared, cost: Arc<Cost>) -> device::Fill {
     let mut share = 0.0;
     Box::new(move |to| {
         let from = Instant::now();
+        cost.asked.fetch_add(1, Ordering::Relaxed);
         for w in heard.try_iter() { match w { Word::Orders(o) => m.take(&o), Word::Clip(id, s) => m.clip(id, s.rate, s.channels, &s.all) } }
         for f in to.chunks_exact_mut(2) {
             if left == 0 {
@@ -110,6 +128,7 @@ fn mix(heard: Receiver<Word>, shaft: Shared, cost: Arc<Cost>) -> device::Fill {
                 for (e, v) in e.iter_mut().zip(s.made.drain(..n)) { *e = v }
                 drop(s);
                 shaft.1.notify_all();
+                cost.made.fetch_add(n as u32, Ordering::Relaxed);
                 if runs && n < BLOCK { cost.late.fetch_add((BLOCK - n) as u32, Ordering::Relaxed); }
                 m.block(Some(&e), &mut out);
                 left = BLOCK;
@@ -125,6 +144,7 @@ fn mix(heard: Receiver<Word>, shaft: Shared, cost: Arc<Cost>) -> device::Fill {
 fn turn(dir: &Path, shaft: &Shared, cost: &Cost) {
     let (mut sim, mut has, mut share) = (None, None, 0.0);
     let (lock, more) = &**shaft;
+    device::first();
     loop {
         let mut s = lock.lock().unwrap();
         while !s.over && (s.quiet || (s.motor.source == has && (has.is_none() || s.made.len() >= AHEAD || !matches!(s.name, Some(Ok(_)))))) { s = more.wait(s).unwrap() }
@@ -133,8 +153,17 @@ fn turn(dir: &Path, shaft: &Shared, cost: &Cost) {
         if m.source != has {
             s.made.clear();
             drop(s);
+            let from = Instant::now();
             let name = m.source.as_ref().map(|e| { let sim = sim.get_or_insert_with(|| simulator(dir)); sim.as_mut().map_err(|e| e.clone()).and_then(|s| s.load(e)) });
-            if let Some(Err(e)) = &name { eprintln!("piedmont: no engine is heard: {e}") }
+            match (&name, &mut sim) {
+                (Some(Ok(n)), Some(Ok(s))) => println!("sound: the engine simulator runs \"{n}\", {:.0} steps a second, ready after {:.0} ms", s.steps(), from.elapsed().as_secs_f64() * 1000.0),
+                _ => {}
+            }
+            match (&name, &mut sim) {
+                (Some(Ok(n)), Some(Ok(s))) if !s.right => eprintln!("piedmont: \"{n}\" runs backwards after three starts: it will sound the same whatever the pedal does"),
+                (Some(Err(e)), _) => eprintln!("piedmont: no engine is heard, the simulator did not start: {e}"),
+                _ => {}
+            }
             has = m.source;
             // (somebody may have got into another one meanwhile)
             let mut s = lock.lock().unwrap();

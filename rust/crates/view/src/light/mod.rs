@@ -4,7 +4,7 @@
 //! The exposure is folded into the light: a sunlit white is about 1, so that lamps and windows keep their places. The
 //! share between sun and sky, which gives a scene its shape, is as the air makes it.
 pub mod air;
-pub mod sun;
+pub use piedmont_engine::sun;
 use air::{luminance, Model, Rgb};
 use piedmont_engine::weather::shut_off;
 use piedmont_render::{Light, Sky};

@@ -24,7 +24,15 @@ pub struct Input {
     /// running goes on until the stick has rested (a click of it switches it)
     pub running: bool, rested: f64,
     held: Option<Held>, claimed: Option<String>, answer: Option<&'static str>,
+    /// what went down in this picture of `GAME`: up, down, left, right, yes and back, for whatever a game has put on them
+    pub game: [bool; 6], again: Option<(usize, f64)>,
+    /// a game's menu is open and has all of `GAME` to itself; and what was down when it shut, until it is let go
+    menu: bool, spent: HashSet<String>,
+    /// somebody wants the map, who did not press its key
+    pub map: bool,
 }
+/// the cross of a pad, A and B, and the keys that stand for them in a game's menu
+const GAME: [[&str; 2]; 6] = [["b12", "ArrowUp"], ["b13", "ArrowDown"], ["b14", "ArrowLeft"], ["b15", "ArrowRight"], ["b0", "Enter"], ["b1", "Backspace"]];
 /// a button that is one thing pressed and another held
 struct Held { code: String, t: f64, spent: bool }
 /// s the pad's Y is held before it is the reset and not the door
@@ -34,17 +42,18 @@ const REST: f64 = 0.2;
 type Table = &'static [(&'static str, &'static [&'static str])];
 const KEYS: Table = &[
     ("throttle", &["KeyW", "ArrowUp"]), ("brake", &["KeyS", "ArrowDown"]), ("steerLeft", &["KeyA", "ArrowLeft"]), ("steerRight", &["KeyD", "ArrowRight"]), ("handbrake", &["ShiftLeft"]),
-    ("drive", &["Tab"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("horn", &["KeyF"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
+    ("drive", &["Tab"]), ("freefly", &["KeyV"]), ("lights", &["KeyL"]), ("map", &["KeyN"]), ("interface", &["KeyM"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("horn", &["KeyF"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
     ("turnLeft", &["KeyQ"]), ("turnRight", &["KeyE"]), ("rise", &["KeyR"]), ("sink", &["KeyF"]), ("noseUp", &["ArrowDown"]), ("noseDown", &["ArrowUp"]), ("rollLeft", &["ArrowLeft"]), ("rollRight", &["ArrowRight"]),
-    ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]),
-    ("cast", &["KeyT"]), ("nextSpell", &["KeyZ"]), ("nextWeapon", &["KeyY"]), ("pause", &["Escape"]),
+    ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("airRocket", &["KeyX"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]),
+    ("cast", &["KeyT"]), ("nextSpell", &["KeyZ"]), ("nextWeapon", &["KeyY"]), ("objPrev", &["KeyQ"]), ("objNext", &["KeyE"]), ("objList", &["KeyO"]),
+    ("mapIn", &["Equal", "NumpadAdd"]), ("mapOut", &["Minus", "NumpadSubtract"]), ("mapReset", &["Digit0", "Numpad0"]), ("pause", &["Escape"]), ("confirm", &["Enter"]),
 ];
 const PADS: Table = &[
-    ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("recover", &["b3"]), ("camera", &["b8"]), ("horn", &["b10"]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
-    ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("airFire", &["b2"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]),
+    ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("recover", &["b3"]), ("camera", &["b8"]), ("lights", &["b2"]), ("horn", &[]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
+    ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("airFire", &["b2"]), ("airRocket", &["b1"]), ("airLights", &["b10"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]), ("confirm", &["b0"]),
 ];
 const FIGHT: &[&str] = &["strike", "heavy", "guard", "dodge"];
-const AIR: &[&str] = &["sprint", "jump", "rise", "sink", "noseUp", "noseDown", "rollLeft", "rollRight", "yawLeft", "yawRight", "airFire"];
+const AIR: &[&str] = &["sprint", "jump", "rise", "sink", "noseUp", "noseDown", "rollLeft", "rollRight", "yawLeft", "yawRight", "airFire", "airRocket", "airLights"];
 /// the controls that mean something only out of the car, and only to the schemes that have them
 fn special(a: &str) -> bool { AIR.contains(&a) || FIGHT.contains(&a) || matches!(a, "run" | "turnLeft" | "turnRight") }
 /// `SCHEME_ACTIONS`
@@ -61,7 +70,7 @@ impl Default for Input {
         let table = |t: Table| t.iter().map(|(a, c)| (a.to_string(), c.iter().map(|c| c.to_string()).collect())).collect();
         Input {
             down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false,
-            running: false, rested: 0.0, held: None, claimed: None, answer: None,
+            running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false,
         }
     }
 }
@@ -82,11 +91,33 @@ impl Input {
     /// Once a picture, before its steps: what was pressed since the last one, however short, is pressed in this one.
     pub fn begin(&mut self, dt: f64) {
         self.now = std::mem::take(&mut self.edges);
+        let mut spent = std::mem::take(&mut self.spent);
+        spent.retain(|c| self.is_down(c));
+        self.spent = spent;
+        self.cross(dt);
         self.run(dt);
         self.door(dt);
     }
     /// Once a picture, after everything has read it.
-    pub fn end(&mut self) { self.was = self.pad; self.drag = [0.0; 2]; self.now.clear() }
+    pub fn end(&mut self) { self.was = self.pad; self.drag = [0.0; 2]; self.map = false; self.now.clear() }
+    /// up and down go on while they are held; the keys count only while a game's menu is open
+    fn cross(&mut self, dt: f64) {
+        let of = |i: usize| GAME[i].into_iter().take(if self.menu { 2 } else { 1 });
+        self.game = std::array::from_fn(|i| of(i).any(|c| self.went_down(c)));
+        if let Some(i) = (0..2).find(|i| self.game[*i]) { self.again = Some((i, 0.38)); return }
+        let Some((i, t)) = self.again else { return };
+        self.again = of(i).any(|c| self.is_down(c)).then(|| if t <= dt { self.game[i] = true; (i, 0.11) } else { (i, t - dt) });
+    }
+    /// A game's menu opens or shuts. What chose from it is nobody else's until it is let go.
+    pub fn claim(&mut self, on: bool) {
+        if self.menu && !on { self.spent = GAME.iter().flatten().filter(|c| self.is_down(c)).map(|c| c.to_string()).collect() }
+        self.menu = on;
+    }
+    fn free(&self, code: &str) -> bool { !(self.menu && GAME.iter().flatten().any(|c| *c == code)) && !self.spent.contains(code) }
+    /// is this button of the pad some action's?
+    pub fn taken(&self, code: &str) -> bool { self.pads.values().flatten().any(|c| c == code) }
+    /// the left stick to the right and up, and the triggers, right over left: how the free camera is moved
+    pub fn moves(&self) -> [f64; 3] { let b = |c: &str| Self::button(&self.pad, c); [b("a0+") - b("a0-"), b("a1-") - b("a1+"), b("b7") - b("b6")] }
     fn run(&mut self, dt: f64) {
         if self.tapped("run") { self.running = !self.running; self.rested = 0.0 }
         let going = ["throttle", "brake", "steerLeft", "steerRight"].iter().any(|a| self.key(a)) || self.stick("steerLeft") > 0.1 || self.stick("steerRight") > 0.1 || Self::button(&self.pad, "a1-").max(Self::button(&self.pad, "a1+")) > 0.1;
@@ -126,19 +157,20 @@ impl Input {
     fn codes<'a>(t: &'a BTreeMap<String, Vec<String>>, action: &str) -> impl Iterator<Item = &'a String> + use<'a> { t.get(action).into_iter().flatten() }
     /// Is this control's to hear: not one of another scheme's, and not a code that the scheme has for something of its own.
     fn hears(&self, t: &BTreeMap<String, Vec<String>>, action: &str, code: &str) -> bool {
-        if self.claimed.as_deref() == Some(code) { return false }
+        if self.claimed.as_deref() == Some(code) || !self.free(code) { return false }
         if own(&self.scheme, action) || (action == "run" && self.afoot) { return self.hands || !FIGHT.contains(&action) }
         !special(action) && !t.iter().any(|(a, c)| c.iter().any(|c| c == code) && own(&self.scheme, a) && (self.hands || !FIGHT.contains(&a.as_str())))
     }
-    fn key(&self, action: &str) -> bool { Self::codes(&self.keys, action).any(|c| self.down.contains(c)) }
+    fn key(&self, action: &str) -> bool { Self::codes(&self.keys, action).any(|c| self.down.contains(c) && self.free(c)) }
     /// the pad's share, whoever else has the button
-    fn stick(&self, action: &str) -> f64 { Self::codes(&self.pads, action).filter(|c| self.claimed.as_ref() != Some(c)).map(|c| Self::button(&self.pad, c)).fold(0.0, f64::max) }
+    fn stick(&self, action: &str) -> f64 { Self::codes(&self.pads, action).filter(|c| self.claimed.as_ref() != Some(c) && self.free(c)).map(|c| Self::button(&self.pad, c)).fold(0.0, f64::max) }
     pub fn value(&self, action: &str) -> f64 {
         let key = Self::codes(&self.keys, action).any(|c| self.down.contains(c) && self.hears(&self.keys, action, c));
         Self::codes(&self.pads, action).filter(|c| self.hears(&self.pads, action, c)).map(|c| Self::button(&self.pad, c)).fold(if key { 1.0 } else { 0.0 }, f64::max)
     }
     pub fn held(&self, action: &str) -> bool { self.value(action) > 0.5 }
     pub fn tapped(&self, action: &str) -> bool {
+        if action == "map" && self.map { return true }
         // (these two share a button, and `door` has the answer)
         if matches!(action, "enter" | "recover") { return self.answer == Some(action) || Self::codes(&self.keys, action).any(|c| self.went_down(c) && self.hears(&self.keys, action, c)) }
         Self::codes(&self.keys, action).any(|c| self.went_down(c) && self.hears(&self.keys, action, c)) || Self::codes(&self.pads, action).any(|c| self.went_down(c) && self.hears(&self.pads, action, c))
@@ -155,7 +187,7 @@ impl Input {
         let scheme = self.scheme.as_str();
         if scheme == "car" { return Intent::default() }
         let taken = |code: &str| self.keys.iter().any(|(a, c)| own(scheme, a) && c.iter().any(|c| c == code));
-        let key = |a: &str| if Self::codes(&self.keys, a).any(|c| (own(scheme, a) || !taken(c)) && self.down.contains(c)) { 1.0 } else { 0.0 };
+        let key = |a: &str| if Self::codes(&self.keys, a).any(|c| (own(scheme, a) || !taken(c)) && self.down.contains(c) && self.free(c)) { 1.0 } else { 0.0 };
         let axis = |more: &str, less: &str| one(key(more) - key(less) + self.stick(more) - self.stick(less));
         let on = |a: &str| own(scheme, a) && (key(a) > 0.0 || self.stick(a) > 0.5);
         let stick = Self::button(&self.pad, "a1-") - Self::button(&self.pad, "a1+");
@@ -271,6 +303,37 @@ mod tests {
         i.scheme = "ground".into();
         i.pad.axes = [0.0; 4];
         hold(&mut i, 1, &[(6, 0.5), (0, 1.0)], |i| assert_eq!(i.intent(), Intent { fwd: -0.5, jump: true, ..Default::default() }));
+    }
+    #[test]
+    fn a_games_menu_has_the_cross_to_itself() {
+        let mut i = Input::default();
+        i.press("ArrowUp");
+        i.begin(0.02);
+        assert!(i.drive().throttle == 1.0 && i.game == [false; 6]);
+        i.end();
+        i.claim(true);
+        assert_eq!(i.drive().throttle, 0.0);
+        i.let_go();
+        i.press("Enter");
+        hold(&mut i, 1, &[(0, 1.0)], |i| assert!(i.game[4] && !i.drive().handbrake));
+        // the A that chose is not also the handbrake
+        i.claim(false);
+        hold(&mut i, 2, &[(0, 1.0)], |i| assert!(!i.drive().handbrake));
+        hold(&mut i, 1, &[], |_| ());
+        hold(&mut i, 1, &[(0, 1.0)], |i| assert!(i.drive().handbrake));
+        // held, it goes on: once, after 0.38 s, and then every 0.11 s
+        let mut n = 0;
+        hold(&mut i, 60, &[(13, 1.0)], |i| n += usize::from(i.game[1]));
+        assert!((6..=8).contains(&n), "{n}");
+        assert!(!i.taken("b13") && i.taken("b2"));
+    }
+    #[test]
+    fn a_button_is_the_lights_or_a_blow() {
+        let mut i = Input::default();
+        hold(&mut i, 1, &[(2, 1.0), (6, 1.0)], |i| assert!(i.tapped("lights") && !i.tapped("map") && !i.tapped("strike")));
+        hold(&mut i, 1, &[], |_| ());
+        (i.scheme, i.afoot, i.hands) = ("foot".into(), true, true);
+        hold(&mut i, 1, &[(2, 1.0), (6, 1.0)], |i| assert!(!i.tapped("lights") && !i.tapped("map") && i.tapped("strike")));
     }
     #[test]
     fn one_key_is_two_things() {
