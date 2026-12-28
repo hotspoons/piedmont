@@ -7,6 +7,7 @@
 // EVERY SECTION AND EVERY ROW ASKS THE POLICY FIRST. `policy.allows('display.theme')` is the one
 // question, and the developer dialog asks it too, so a program that hides the theme picker hides
 // it in both views with one call.
+import { FLIGHTS_NOTE } from '../flights/system'
 import { REAL_NOTE } from '../weather/system'
 import type { MenuItem } from '@apex/engine/app/Menus'
 import { BindingCapture, applyBinding } from '@apex/engine/app/BindingCapture'
@@ -67,6 +68,8 @@ export interface GameMenuHost {
     weather: Choice
     /** which moment's weather, where that is real */
     weatherWhen: Choice
+    flights: Choice
+    flightsMap: Flag
     upkeep: Choice
     puddles: Flag
     reflections: Choice
@@ -283,8 +286,12 @@ export class GameMenu {
     }
     if (p.allows('display.weather')) {
       items.push(choice('Weather', opens(d.weather), REAL_NOTE))
-      if (d.weather.get() === 'real') items.push(choice('Weather from', d.weatherWhen))
+      const real = d.weather.get() === 'real', live = d.flights.get() === 'live'
+      if (real) items.push(choice(live ? 'Weather and flights from' : 'Weather from', d.weatherWhen))
       items.push(flag('Puddles all the time', d.puddles, 'Standing water in the streets in any weather, not only after rain'))
+      items.push(choice('Flights', opens(d.flights), FLIGHTS_NOTE))
+      if (live && !real) items.push(choice('Flights from', d.weatherWhen))
+      if (d.flights.get() !== 'off') items.push(flag('Aircraft on the map', d.flightsMap))
     }
     return items
   }

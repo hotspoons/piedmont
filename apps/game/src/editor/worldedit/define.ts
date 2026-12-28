@@ -14,6 +14,7 @@ import { importBakeGroup } from './transfer'
 import { assetsvc } from '../../assets/assetsvc'
 import { type SurfaceRole } from './api'
 import { slugFromName } from './slug'
+import { FLIGHTS, flightsLabel, FLIGHTS_NOTE, type FlightsChoice } from '../../flights/system'
 import { weatherLabel, WEATHERS, type WeatherChoice } from '../../weather/system'
 import { UPKEEP } from '../../world/upkeep'
 import { modeIds, modeRow } from '../../game/modes/registry'
@@ -660,6 +661,17 @@ export class DefinePanel {
         onChange: (v) => {
           if (v === 'own') delete look.weather
           else look.weather = v
+          this.changed()
+        },
+      }),
+      select<FlightsChoice | 'own'>({
+        label: 'Flights',
+        value: (look.flights as FlightsChoice) ?? 'own',
+        note: FLIGHTS_NOTE,
+        options: [{ value: 'own', label: 'Not set' }, ...FLIGHTS.map((v) => ({ value: v, label: flightsLabel(v) }))],
+        onChange: (v) => {
+          if (v === 'own') delete look.flights
+          else look.flights = v
           this.changed()
         },
       }),

@@ -82,6 +82,11 @@ export let UPKEEP_LITTER = 1
 export let WEATHER = 0
 /** real weather: 0 as it is now, 1 as it was (or is forecast) at the world clock's date and time */
 export let WEATHER_WHEN = 0
+/** air traffic: 0 none, 1 simulated, 2 live (flights/system.ts FLIGHTS) */
+export let FLIGHTS = 1
+export let FLIGHTS_AMOUNT = 1
+export let FLIGHTS_CONTRAILS = 1
+export let FLIGHTS_MAP = 0
 /** the box of falling particles that follows the camera, × the weather's own size */
 export let WEATHER_BOX = 1
 /** particle density × this */
@@ -2286,6 +2291,10 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('WEATHER', () => WEATHER, (v) => (WEATHER = v), [0, 9], 1, '0 clear 1 rain 2 sleet 3 snow 4 ice 5 cloudy 6 overcast 7 storm 8 simulated from the climate of the place 9 real: weather stations, radar and the National Weather Service forecast for the world clock (US; asks their servers)'),
           tune('WEATHER_WHEN', () => WEATHER_WHEN, (v) => (WEATHER_WHEN = v), [0, 1], 1, 'real weather: 0 as it is outside now, 1 as it was, or is forecast, at the date and time of the world clock'),
+          tune('FLIGHTS', () => FLIGHTS, (v) => (FLIGHTS = v), [0, 2], 1, 'air traffic: 0 none 1 simulated from the airports round the map 2 live: the aircraft that are there now, where the server offers it'),
+          tune('FLIGHTS_AMOUNT', () => FLIGHTS_AMOUNT, (v) => (FLIGHTS_AMOUNT = v), [0, 3], 0.05, 'how many simulated aircraft'),
+          tune('FLIGHTS_CONTRAILS', () => FLIGHTS_CONTRAILS, (v) => (FLIGHTS_CONTRAILS = v), [0, 1], 0.05, 'how strong the trails behind high jets are'),
+          tune('FLIGHTS_MAP', () => FLIGHTS_MAP, (v) => (FLIGHTS_MAP = v), [0, 1], 1, 'aircraft within 15 km on the map, with callsign and type'),
           tune('WEATHER_RATE', () => WEATHER_RATE, (v) => (WEATHER_RATE = v), [0, 4], 0.05, 'how much is falling'),
           tune('WEATHER_OPACITY', () => WEATHER_OPACITY, (v) => (WEATHER_OPACITY = v), [0, 2], 0.05),
           tune('WEATHER_WIND', () => WEATHER_WIND, (v) => (WEATHER_WIND = v), [0, 4], 0.05, 'sideways drift ×'),
