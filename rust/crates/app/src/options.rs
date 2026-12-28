@@ -1,5 +1,5 @@
 //! The command line.
-use piedmont_engine::Start;
+use piedmont_engine::{car::{turn, Controls}, Start, World};
 use std::path::PathBuf;
 
 pub const HELP: &str = "\
@@ -16,6 +16,7 @@ piedmont [map] [options]
   --size <w>x<h>      1280x720
   --backend <name>    vulkan, metal or dx12
   --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1
+  --auto <m/s>        nobody at the keys: it keeps to its lane, that fast
   --seconds <n>       stop after that many
 without a window:
   --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
@@ -24,7 +25,7 @@ keys: W A S D or the arrows, left shift for the handbrake, R back on the road, C
 ";
 pub struct Options {
     pub start: Start, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
-    pub keys: Vec<(Vec<&'static str>, f64)>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool,
+    pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool,
 }
 fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
     plan.split(',').map(|p| {
@@ -41,7 +42,7 @@ fn dist() -> PathBuf {
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { start: Start::default(), modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], seconds: None, shot: None, headless: false };
+        let mut o = Options { start: Start::default(), modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false };
         let mut a = args;
         while let Some(k) = a.next() {
             let mut v = || a.next().ok_or_else(|| format!("{k} wants something after it"));
@@ -59,6 +60,7 @@ impl Options {
                 "--size" => { let s = v()?; let (w, h) = s.split_once('x').ok_or("--size wants 1280x720")?; o.size = [(num(w.into())? as u32).clamp(16, 16384), (num(h.into())? as u32).clamp(16, 16384)] }
                 "--backend" => o.backend = Some(v()?),
                 "--keys" => o.keys = keys(&v()?)?,
+                "--auto" => o.auto = Some(num(v()?)?),
                 "--seconds" => o.seconds = Some(num(v()?)?),
                 "--shot" => o.shot = Some(v()?.into()),
                 "--headless" => o.headless = true,
@@ -78,11 +80,27 @@ impl Options {
     /// when to stop, if that was said
     pub fn end(&self) -> Option<f64> { self.seconds.or((!self.keys.is_empty()).then(|| self.keys.iter().map(|k| k.1).sum())) }
 }
-/// holds the plan's keys and lets go of the rest
-pub fn press(o: &Options, i: &mut piedmont_engine::input::Input, t: f64) {
+/// holds the plan's keys and lets go of the rest, or steers down the lane
+pub fn press(o: &Options, w: &mut World, t: f64) {
+    if let Some(v) = o.auto { w.hands = Some(lane(w, v)) }
+    let i = &mut w.input;
     if o.keys.is_empty() { return }
     let now = o.held(t).unwrap_or(&[]);
     for k in ["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "ShiftLeft", "Space"] { if now.contains(&k) { i.press(k) } else { i.release(k) } }
+}
+/// a driver who looks a little way ahead and steers for the lane there
+fn lane(w: &World, fast: f64) -> Controls {
+    let (Some(s), Some(c)) = (&w.site, &w.car) else { return Controls::default() };
+    let (p, q) = c.pose(&w.physics);
+    let f = turn(q, [1.0, 0.0, 0.0]);
+    let far = 7.0 + c.state.speed.abs() * 0.6;
+    let Some((r, _, mid, dir)) = s.road_at(p[0] + f[0] * far, p[2] + f[2] * far, 40.0) else { return Controls { brake: 0.5, ..Default::default() } };
+    let (way, off) = (if dir[0] * f[0] + dir[1] * f[2] < 0.0 { -1.0 } else { 1.0 }, s.roads[r].half / 2.0);
+    let (dx, dz) = (mid[0] - dir[1] * way * off - p[0], mid[1] + dir[0] * way * off - p[2]);
+    let by = (f[0] * dz - f[2] * dx).atan2(f[0] * dx + f[2] * dz);
+    let want = fast * (1.0 - by.abs() * 1.2).max(0.3);
+    let over = c.state.speed - want;
+    Controls { throttle: (-over * 0.25).clamp(0.0, 0.7), brake: ((over - 1.0) * 0.2).clamp(0.0, 1.0), steer: (by * 2.2).clamp(-1.0, 1.0), ..Default::default() }
 }
 
 #[cfg(test)]

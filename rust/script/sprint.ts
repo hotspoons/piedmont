@@ -8,7 +8,7 @@ export default defineGame({
   anywhere: true,
   setup(api) {
     // a car as data, on one of the library's; and what no number says, as a hook on each step of it
-    const made = api.vehicles.define({ vehicle: 1, id: 'hopper', name: 'Hopper', extends: 'hot-hatch', finish: { paint: '#e08a1e' } }, {
+    const made = api.vehicles.define({ vehicle: 1, id: 'hopper', name: 'Hopper', extends: 'hot-hatch', paints: ['#e08a1e'] }, {
       before: (v) => {
         if (!v.keys.jump) return
         v.keys.jump = false

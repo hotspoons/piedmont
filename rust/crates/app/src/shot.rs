@@ -12,7 +12,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let (n, from) = ((o.end().unwrap_or(2.0) / DT).round() as u64, g.world.here());
     let mut gone = 0.0;
     for i in 0..n {
-        press(o, &mut g.world.input, i as f64 * DT);
+        press(o, &mut g.world, i as f64 * DT);
         let (was, t) = (g.world.here(), Instant::now());
         g.frame(DT);
         times.add(t.elapsed().as_secs_f64());

@@ -9,7 +9,7 @@ use std::{cell::Cell, path::{Path, PathBuf}, time::Instant};
 pub const FLOOR: &str = "const floor = { layout: __layout, count: () => __count, cars: () => [__cars, 0], which: () => [__which, 0], part: () => [__part, 0], op: __op };
 globalThis.performance ??= { now: () => __op(3) };\n";
 /// what any game may take for granted, whatever runs it
-pub const PAGE: &str = "globalThis.console ??= Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map((k) => [k, (...a) => __log(a.map(String).join(' '))]));
+pub const PAGE: &str = "globalThis.console = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map((k) => [k, (...a) => __log(a.map(String).join(' '))]));
 globalThis.structuredClone ??= function clone(v) { return v === null || typeof v !== 'object' ? v : Array.isArray(v) ? v.map(clone) : v instanceof Map ? new Map([...v].map(clone)) : v instanceof Set ? new Set([...v].map(clone)) : ArrayBuffer.isView(v) ? v.slice() : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)])) };\n";
 
 /// JavaScript out of TypeScript, checking nothing: that is the editor's work

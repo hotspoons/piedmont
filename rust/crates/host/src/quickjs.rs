@@ -83,5 +83,5 @@ impl Live {
     }
 }
 impl Script for Live {
-    fn call(&mut self, what: u32, dt: f64, door: &mut dyn Door) -> Result<String, String> { self.timed(door, |ctx| ctx.globals().get::<_, Function>("__call")?.call((what, dt))) }
+    fn call(&mut self, what: u32, dt: f64, door: &mut dyn Door) -> Result<String, String> { self.timed(door, |ctx| ctx.globals().get::<_, Function>("__call")?.call::<_, rquickjs::Coerced<String>>((what, dt)).map(|s| s.0)) }
 }

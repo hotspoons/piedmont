@@ -59,7 +59,8 @@ impl Play {
         self.last = now;
         self.times.add(dt);
         w.input.pad = self.pads.read();
-        press(&self.o, &mut w.input, w.time);
+        let t = w.time;
+        press(&self.o, w, t);
         self.game.frame(dt);
         let w = &mut self.game.world;
         self.news.hear(w);
