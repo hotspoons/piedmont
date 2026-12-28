@@ -1,0 +1,13 @@
+[package]
+name = "piedmont-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What the engine's world looks like, as the renderer's plain data. No window, files, threads or clock"
+
+[dependencies]
+piedmont-engine = { path = "../engine" }
+piedmont-render = { path = "../render" }
+font8x8 = "0.3.1"
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }

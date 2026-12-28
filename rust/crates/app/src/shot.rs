@@ -1,8 +1,10 @@
 //! The game with no window: sixty pictures' worth of play a second, as fast as it goes, and the last one drawn. The
 //! ground is waited for, so the same command ends in the same place every time.
-use crate::{gpu::{backends, instance, Gpu, COLOR}, hud, options::{press, Options}, scene::{blocks, Scene}, table, News};
+use crate::{dress, gpu::{backends, finish, instance, open, shot}, hear, options::{press, Options}, table};
 use piedmont_engine::{clock::Times, Game};
 use piedmont_host::live::Program;
+use piedmont_render::{Scene, COLOR};
+use piedmont_view::News;
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 const DT: f64 = 1.0 / 60.0;
@@ -18,7 +20,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         times.add(t.elapsed().as_secs_f64());
         let at = g.world.here();
         gone += (at[0] - was[0]).hypot(at[2] - was[2]);
-        news.hear(&mut g.world);
+        hear(&mut news, &mut g.world);
     }
     let w = &g.world;
     let at = w.here();
@@ -29,23 +31,26 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     table(&g);
     if let Some(p) = program { println!("the game: {}", p.borrow_mut().state(&mut g.world)) }
     let Some(out) = &o.shot else { return Ok(()) };
-    let gpu = Gpu::new(instance(backends(o.backend.as_deref())?), None)?;
+    let gpu = open(instance(backends(o.backend.as_deref())?), None)?;
     println!("{}", gpu.say());
-    let mut s = Scene::new(&gpu, g.world.site.as_ref(), COLOR);
-    s.sync(&gpu, g.world.site.as_ref(), true);
-    let canvas = gpu.canvas(o.size);
+    let mut s = Scene::new(&gpu, COLOR);
+    dress(o).sync(&gpu, &mut s, g.world.site.as_ref(), true);
+    let size = o.size.map(|v| v.min(gpu.most()));
+    let canvas = gpu.canvas(size);
     let (view, mut times) = (canvas.create_view(&Default::default()), Times::default());
-    let (blocks, page) = (blocks(&g.world), hud::page(&g.world, &news.lines(), o.size));
+    let mut card = Times::default();
     for i in 0..11 {
         let t = Instant::now();
-        s.draw(&gpu, &g.world.camera, &blocks, &page, &view, o.size);
-        gpu.finish()?;
+        piedmont_view::draw(&gpu, &mut s, &g.world, &news.lines(), &view, size);
+        finish(&gpu)?;
+        for ms in s.took().into_iter().flatten() { card.add(ms / 1000.0) }
         // (the first one makes things)
         if i > 0 { times.add(t.elapsed().as_secs_f64()) }
     }
     let [mid, .., most] = times.say();
-    println!("{} triangles at {}x{}: {mid:.1} ms a picture, {most:.1} at most", s.triangles, o.size[0], o.size[1]);
-    gpu.shot(&canvas, out)?;
+    println!("{} triangles in {} draws at {}x{}: {mid:.1} ms a picture, {most:.1} at most", s.triangles, s.draws, size[0], size[1]);
+    if !card.is_empty() { println!("{:.2} ms of it on the card, by its own clock", card.say()[0]) }
+    shot(&gpu, &canvas, out)?;
     println!("{}", out.display());
     Ok(())
 }

@@ -14,7 +14,6 @@
 //! modules' PRE, then (the Rust `instead`s round (a module's REPLACE, or else the subsystem)), the modules' POST, Rust after.
 use crate::World;
 use piedmont_core::hooks::{Alone, Batch, Phase};
-use std::time::Instant;
 
 pub type Run = Box<dyn FnMut(&mut World, f64)>;
 pub type Around = Box<dyn FnMut(&mut World, f64, &mut dyn FnMut(&mut World, f64))>;
@@ -37,8 +36,9 @@ struct System {
     name: String, order: i32, rate: Rate, run: Run, lens: Option<Lens>, off: bool,
     before: Vec<Hook<Run>>, after: Vec<Hook<Run>>, instead: Vec<Hook<Around>>, seconds: f64, calls: u64,
 }
-#[derive(Default)]
-pub struct Registry { systems: Vec<System>, batch: Batch }
+/// `now`: seconds, for the table; whoever runs the game sets it, and without it everything takes no time
+pub struct Registry { systems: Vec<System>, batch: Batch, pub now: fn() -> f64 }
+impl Default for Registry { fn default() -> Self { Registry { systems: vec![], batch: Batch::default(), now: || 0.0 } } }
 
 /// a line of `Registry::table`
 #[derive(Debug, Clone, PartialEq)]
@@ -69,9 +69,9 @@ impl Registry {
 
     /// runs every subsystem of one rate, in order
     pub fn run(&mut self, w: &mut World, rate: Rate, dt: f64) {
-        let Registry { systems, batch } = self;
+        let Registry { systems, batch, now } = self;
         for s in systems.iter_mut().filter(|s| s.rate == rate && !s.off) {
-            let from = Instant::now();
+            let from = now();
             for h in &mut s.before { (h.run)(w, dt) }
             if let Some(l) = &s.lens { modules(w, l, Phase::Pre, batch, dt); }
             let (run, lens) = (&mut s.run, &s.lens);
@@ -82,7 +82,7 @@ impl Registry {
             nest(&mut s.instead, w, dt, &mut inner);
             if let Some(l) = &s.lens { modules(w, l, Phase::Post, batch, dt); }
             for h in s.after.iter_mut().rev() { (h.run)(w, dt) }
-            s.seconds += from.elapsed().as_secs_f64();
+            s.seconds += now() - from;
             s.calls += 1;
         }
     }

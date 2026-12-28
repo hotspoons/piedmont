@@ -1,6 +1,6 @@
 // Written by `cargo run -p piedmont-host --bin bindings` from rust/crates/core/src/bind.rs. Not to be changed here.
 /** the core's memory, seen four ways, and where the first one lies in it */
-let F = new Float64Array(0), U = new Uint32Array(0), I = new Int32Array(0), B = new Uint8Array(0), at = 0
+let F: Float64Array = new Float64Array(0), U: Uint32Array = new Uint32Array(0), I: Int32Array = new Int32Array(0), B: Uint8Array = new Uint8Array(0), at = 0
 let L: Record<'size' | 'x' | 'y' | 'yaw' | 'v' | 'half' | 'road' | 'lane' | 's' | 'pace' | 'keen' | 'a' | 'b' | 't' | 's0' | 'obeys' | 'held' | 'out' | 'braking' | 'signal' | 'gap' | 'leader' | 'kind', number>
 /** Called again whenever the memory may have moved: every `Car` anybody holds is good again. */
 export function look(buffer: ArrayBufferLike, from: number, layout?: string) {

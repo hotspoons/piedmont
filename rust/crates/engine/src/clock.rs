@@ -1,5 +1,4 @@
 //! Real time cut into equal steps, and a picture's place among them.
-use std::time::{Duration, Instant};
 
 /// steps in a second, as the page's physics (`PhysicsWorld`) has it
 pub const HZ: f64 = 120.0;
@@ -20,24 +19,6 @@ impl Clock {
         self.left = (self.left - due * self.step).max(0.0);
         self.dropped += (due - n) * self.step;
         (n as u32, (self.left / self.step).min(1.0))
-    }
-}
-
-/// Waits for the next picture's turn when nothing else does (no vertical sync, or none that holds). It sleeps to
-/// just short of the time and turns over the rest, because a sleep is late by as much as the system likes.
-pub struct Pacer { every: Option<Duration>, next: Instant }
-impl Pacer {
-    pub fn new(fps: Option<f64>) -> Self { Pacer { every: fps.filter(|f| *f > 0.0).map(|f| Duration::from_secs_f64(1.0 / f)), next: Instant::now() } }
-    /// when the next picture is due
-    pub fn due(&self) -> Option<Instant> { self.every.map(|_| self.next) }
-    pub fn wait(&mut self) {
-        let Some(every) = self.every else { return };
-        const CLOSE: Duration = Duration::from_micros(1500);
-        let now = Instant::now();
-        if let Some(d) = self.next.checked_duration_since(now + CLOSE) { std::thread::sleep(d) }
-        while Instant::now() < self.next { std::hint::spin_loop() }
-        // late by more than a picture: start counting again from here
-        self.next = if now > self.next + every { now + every } else { self.next + every };
     }
 }
 

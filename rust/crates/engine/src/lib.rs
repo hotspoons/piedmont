@@ -6,6 +6,7 @@ pub use rapier3d;
 pub mod camera;
 pub mod car;
 pub mod clock;
+pub mod files;
 pub mod input;
 pub mod modes;
 pub mod physics;
@@ -26,7 +27,7 @@ use registry::{Lens, Rate, Registry};
 use rides::{Left, Rider, Rules, Told, View};
 use roads::{Obstacle, Roads, Seat};
 use site::Site;
-use std::{any::{Any, TypeId}, collections::HashMap, path::PathBuf};
+use std::{any::{Any, TypeId}, collections::HashMap};
 
 /// Everything the game is at one moment. Other crates keep what is theirs in `extra`.
 pub struct World {
@@ -139,26 +140,26 @@ impl World {
     pub fn seats(&self) -> Vec<Seat> { match (&self.traffic, &self.site) { (Some(t), Some(s)) => (0..t.len()).map(|i| t.seat(i, s)).filter(|s| s.seen).collect(), _ => vec![] } }
 }
 
-/// what to begin with
+/// what to begin with; `vehicles` are vehicle files, as text
 #[derive(Clone, Debug)]
-pub struct Start { pub map: Option<PathBuf>, pub vehicle: String, pub handling: Option<String>, pub at: Option<[f64; 2]>, pub traffic: usize, pub seed: u32, pub vehicles: Vec<PathBuf> }
-impl Default for Start { fn default() -> Self { Start { map: None, vehicle: "drive".into(), handling: None, at: None, traffic: 160, seed: 1, vehicles: vec![] } } }
+pub struct Start { pub vehicle: String, pub handling: Option<String>, pub at: Option<[f64; 2]>, pub traffic: usize, pub seed: u32, pub vehicles: Vec<String> }
+impl Default for Start { fn default() -> Self { Start { vehicle: "drive".into(), handling: None, at: None, traffic: 160, seed: 1, vehicles: vec![] } } }
 
-pub struct Game { pub world: World, pub registry: Registry, pub clock: Clock }
+pub struct Game { pub world: World, pub registry: Registry, pub clock: Clock, begin: Option<(Start, [f64; 2], f64)> }
 impl Game {
     /// The subsystems and an empty world. Hang your own on `registry` before the first `frame`, or any time after.
     pub fn bare() -> Self {
         let mut r = Registry::default();
         systems(&mut r).expect("the built-in subsystems");
-        Game { world: World::default(), registry: r, clock: Clock::default() }
+        Game { world: World::default(), registry: r, clock: Clock::default(), begin: None }
     }
-    pub fn new(s: &Start) -> Result<Self, String> {
+    /// The world with its map and its traffic. Nobody is in it before `ready` has said yes.
+    pub fn new(s: Start, site: Option<Site>) -> Result<Self, String> {
         let mut g = Game::bare();
         let w = &mut g.world;
         w.seed = s.seed;
-        for f in &s.vehicles { w.library.add(&std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?).map_err(|e| format!("{}: {e}", f.display()))? }
-        let Some(map) = &s.map else { return Ok(g) };
-        let site = Site::open(map)?;
+        for f in &s.vehicles { w.library.add(f)?; }
+        let Some(site) = site else { return Ok(g) };
         let at = s.at.unwrap_or([0.0, 0.0]);
         // on the right of the nearest road, the way it was drawn
         let (at, yaw) = site.road_at(at[0], at[1], 1500.0).map_or((at, 0.0), |(r, _, p, d)| { let o = site.roads[r].half / 2.0; ([p[0] - d[1] * o, p[1] + d[0] * o], d[1].atan2(d[0])) });
@@ -168,7 +169,16 @@ impl Game {
             w.traffic = Some(Roads::new(Network::read(&site.network)?, s.seed, s.traffic, models));
         }
         w.site = Some(site);
-        if let Some(s) = w.site.as_mut() { s.settle(at[0], at[1]) }
+        g.begin = Some((s, at, yaw));
+        Ok(g)
+    }
+    /// Puts the player into the world once there is ground under them, and says whether they are. `wait`: stays until
+    /// all of the ground is there; without it this is asked again for every picture.
+    pub fn ready(&mut self, wait: bool) -> Result<bool, String> {
+        let Game { world: w, begin, .. } = self;
+        let Some((_, at, _)) = begin else { return Ok(true) };
+        if let Some(s) = w.site.as_mut() { if wait { s.settle(at[0], at[1]) } else { s.stream(at[0], at[1]); if !s.near(at[0], at[1]) { return Ok(false) } } }
+        let Some((s, at, yaw)) = begin.take() else { return Ok(true) };
         solid(w, usize::MAX);
         if w.library.is_car(&s.vehicle) {
             w.enter(&s.vehicle, s.handling.as_deref())?;
@@ -178,11 +188,11 @@ impl Game {
             w.set_mode(&s.vehicle, Some(modes::place::From { at: [at[0], y + 0.1, at[1]], yaw: yaw + std::f64::consts::FRAC_PI_2, vel: [0.0; 3], exact: false }))?;
         }
         w.told.clear();
-        Ok(g)
+        Ok(true)
     }
     /// One picture's worth: whatever polls, as many steps as `dt` holds, and what follows once for the picture.
     pub fn frame(&mut self, dt: f64) -> u32 {
-        let Game { world: w, registry: r, clock } = self;
+        let Game { world: w, registry: r, clock, .. } = self;
         w.scheme();
         w.input.begin(dt);
         r.run(w, Rate::Poll, dt);

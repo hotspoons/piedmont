@@ -1,0 +1,53 @@
+//! The renderer, the same in a window and in a page: a device, something to draw on and plain scene data come in. It
+//! knows no window, file, thread or clock, and nothing of the game.
+mod scene;
+mod timer;
+pub use scene::{way, Block, Corner, Eye, Level, Paint, Piece, Rect, Scene};
+pub use timer::Timer;
+pub use wgpu;
+
+pub const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const SAMPLES: u32 = 4;
+
+pub struct Gpu { pub instance: wgpu::Instance, pub adapter: wgpu::Adapter, pub device: wgpu::Device, pub queue: wgpu::Queue }
+impl Gpu {
+    /// The device has WebGPU's default limits everywhere, so that what draws here draws in every browser; a card that
+    /// can do more is not told so. It counts its own time where it can.
+    pub async fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self, String> {
+        let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: surface, ..Default::default() };
+        let adapter = instance.request_adapter(&options).await.map_err(|e| format!("no graphics driver this can use: {e}"))?;
+        let what = wgpu::DeviceDescriptor { label: Some("piedmont"), required_limits: wgpu::Limits::default(), required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY, ..Default::default() };
+        let (device, queue) = adapter.request_device(&what).await.map_err(|e| e.to_string())?;
+        Ok(Gpu { instance, adapter, device, queue })
+    }
+    pub fn say(&self) -> String {
+        let i = self.adapter.get_info();
+        format!("{:?}, {}, {} {}: {}", i.backend, i.name, i.driver, i.driver_info, if i.device_type == wgpu::DeviceType::Cpu { "a SOFTWARE driver, so its frame times say nothing about a graphics card" } else { "a graphics card" })
+    }
+    /// how wide and high a picture can be
+    pub fn most(&self) -> u32 { self.device.limits().max_texture_dimension_2d }
+    /// something to draw on that can be read back
+    pub fn canvas(&self, size: [u32; 2]) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor { label: Some("canvas"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: COLOR, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[], texture_binding_view_dimension: None })
+    }
+    /// a copy of a canvas on its way back; `Copy::rgb` once `done` was called
+    pub fn copy(&self, t: &wgpu::Texture, done: impl FnOnce(bool) + wgpu::WasmNotSend + 'static) -> Copy {
+        let size = [t.width(), t.height()];
+        let line = (size[0] * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let back = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("copy"), size: u64::from(line * size[1]), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let mut e = self.device.create_command_encoder(&Default::default());
+        e.copy_texture_to_buffer(t.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &back, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(line), rows_per_image: None } }, t.size());
+        self.queue.submit([e.finish()]);
+        back.slice(..).map_async(wgpu::MapMode::Read, move |r| done(r.is_ok()));
+        Copy { back, line, size }
+    }
+}
+pub struct Copy { back: wgpu::Buffer, line: u32, pub size: [u32; 2] }
+impl Copy {
+    /// red, green and blue of each dot, from the top left
+    pub fn rgb(&self) -> Result<Vec<u8>, String> {
+        let data = self.back.slice(..).get_mapped_range().map_err(|e| format!("{e:?}"))?;
+        Ok(data.chunks(self.line as usize).flat_map(|l| l[..(self.size[0] * 4) as usize].chunks(4).flat_map(|p| [p[2], p[1], p[0]])).collect())
+    }
+}

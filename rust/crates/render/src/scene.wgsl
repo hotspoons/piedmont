@@ -6,8 +6,8 @@ struct Eye { clip: mat4x4f, at: vec4f, sun: vec4f }
 const HAZE = vec3f(0.55, 0.68, 0.82);
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) tint: vec3f }
 
-@vertex fn ground(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f) -> V { return V(eye.clip * vec4f(p, 1), p, n, uv, vec3f(1)); }
-@vertex fn solid(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) tint: vec3f) -> V { return V(eye.clip * vec4f(p, 1), p, n, vec2f(0), tint); }
+@vertex fn ground(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f) -> V { return V(eye.clip * vec4f(p, 1), p, n.xyz, uv, vec3f(1)); }
+@vertex fn solid(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) tint: vec4f) -> V { return V(eye.clip * vec4f(p, 1), p, n.xyz, vec2f(0), tint.rgb); }
 /// a cube from -1 to 1, by an instance's matrix
 @vertex fn block(@builtin(vertex_index) i: u32, @location(0) a: vec4f, @location(1) b: vec4f, @location(2) c: vec4f, @location(3) d: vec4f, @location(4) tint: vec4f) -> V {
   let face = i / 6u;
@@ -33,6 +33,8 @@ fn lit(c: vec3f, v: V) -> vec4f {
 @fragment fn earth(v: V) -> @location(0) vec4f { return lit(textureSample(photo, smooth_, v.uv).rgb, v); }
 @fragment fn paint(v: V) -> @location(0) vec4f { return lit(v.tint, v); }
 @fragment fn air(v: V) -> @location(0) vec4f { return vec4f(mix(HAZE, vec3f(0.24, 0.42, 0.72), smoothstep(0.45, 1.1, v.uv.y)), 1); }
+/// what was drawn, dot for dot
+@fragment fn film(@builtin(position) at: vec4f) -> @location(0) vec4f { return vec4f(textureLoad(photo, vec2i(at.xy), 0).rgb, 1); }
 /// a rectangle of the picture: left, top, width and height in parts of it, from the top left
 @vertex fn rect(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) ink: vec4f) -> Ink {
   let p = at.xy + at.zw * vec2f(f32((0x32u >> i) & 1u), f32((0x2cu >> i) & 1u));

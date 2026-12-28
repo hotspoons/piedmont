@@ -1,8 +1,9 @@
-# The engine in Rust (docs/dev/specs/PLAN-RUST-ENGINE.md). Nothing in the web build needs it.
+# The engine in Rust (docs/dev/specs/PLAN-RUST-ENGINE.md). The web game does not need it yet;
+# crates/web is the page that will take its place.
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/wasm", "crates/native", "crates/host", "crates/sample", "crates/engine", "crates/app", "crates/guest", "crates/hover"]
-default-members = ["crates/core", "crates/native", "crates/host", "crates/engine", "crates/app", "crates/guest", "crates/hover"]
+members = ["crates/core", "crates/wasm", "crates/native", "crates/host", "crates/sample", "crates/engine", "crates/app", "crates/guest", "crates/hover", "crates/os", "crates/render", "crates/view", "crates/web"]
+default-members = ["crates/core", "crates/native", "crates/host", "crates/engine", "crates/app", "crates/guest", "crates/hover", "crates/os", "crates/render", "crates/view"]
 
 [workspace.package]
 version = "0.0.0"

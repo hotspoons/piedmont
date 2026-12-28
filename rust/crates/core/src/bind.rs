@@ -55,7 +55,7 @@ pub fn typescript(b: &Bound) -> String {
     let names: Vec<String> = b.fields.iter().map(|f| f.name.to_string()).collect();
     o += "}\n";
     format!("// Written by `cargo run -p piedmont-host --bin bindings` from rust/crates/core/src/bind.rs. Not to be changed here.\n\
-/** the core's memory, seen four ways, and where the first one lies in it */\nlet F = new Float64Array(0), U = new Uint32Array(0), I = new Int32Array(0), B = new Uint8Array(0), at = 0\n\
+/** the core's memory, seen four ways, and where the first one lies in it */\nlet F: Float64Array = new Float64Array(0), U: Uint32Array = new Uint32Array(0), I: Int32Array = new Int32Array(0), B: Uint8Array = new Uint8Array(0), at = 0\n\
 let L: Record<'size' | '{}', number>\n/** Called again whenever the memory may have moved: every `Car` anybody holds is good again. */\n\
 export function look(buffer: ArrayBufferLike, from: number, layout?: string) {{\n  if (layout) L = JSON.parse(layout) as typeof L\n  if (F.buffer !== buffer || F.length === 0) {{ F = new Float64Array(buffer); U = new Uint32Array(buffer); I = new Int32Array(buffer); B = new Uint8Array(buffer) }}\n  at = from\n}}\n\n{o}", names.join("' | '"))
 }

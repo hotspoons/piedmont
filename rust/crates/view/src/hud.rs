@@ -2,11 +2,8 @@
 //! here (PLAN-RUST-ENGINE.md, "Not solved: the HUD").
 use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
 use piedmont_engine::World;
+use piedmont_render::Rect;
 
-/// left, top, width and height in parts of the picture, and a colour with its cover
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4] }
 struct Page { out: Vec<Rect>, size: [f32; 2], dot: f32 }
 impl Page {
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, ink: [f32; 4]) { let [sx, sy] = self.size; self.out.push(Rect { at: [x / sx, y / sy, w / sx, h / sy], ink }) }

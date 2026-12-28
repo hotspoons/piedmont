@@ -81,7 +81,7 @@ fn a_real_map_is_the_same_world_in_both() {
     let text = include_str!("fixtures/map.txt");
     let num = |v: &str| v.parse::<f64>().ok();
     let head: Vec<&str> = text.lines().next().unwrap().split(' ').collect();
-    let mut s = Site::open(Path::new(&std::env::var("PIEDMONT_MAP").unwrap_or(format!("/workspace/piedmont/data/sites/{}", head[1])))).unwrap();
+    let mut s = piedmont_os::site(Path::new(&std::env::var("PIEDMONT_MAP").unwrap_or(format!("/workspace/piedmont/data/sites/{}", head[1])))).unwrap();
     s.settle(num(head[2]).unwrap(), num(head[3]).unwrap());
     let (mut ground, mut road, mut edges, mut houses, mut water, mut level, mut n, mut apart) = (vec![], vec![], vec![], 0, 0, vec![], 0, 0);
     let mut trips: Vec<(Vec<&str>, Vec<[f64; 3]>)> = vec![];

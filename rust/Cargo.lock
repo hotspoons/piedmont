@@ -387,6 +387,8 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 dependencies = [
+ "serde",
+ "termcolor",
  "unicode-width",
 ]
 
@@ -410,6 +412,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
 dependencies = [
  "crossbeam-utils",
+]
+
+[[package]]
+name = "console_error_panic_hook"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
+dependencies = [
+ "cfg-if",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2731,12 +2743,12 @@ name = "piedmont"
 version = "0.0.0"
 dependencies = [
  "evdev",
- "font8x8",
  "gilrs",
- "image",
- "piedmont-core",
  "piedmont-engine",
  "piedmont-host",
+ "piedmont-os",
+ "piedmont-render",
+ "piedmont-view",
  "png",
  "pollster",
  "serde_json",
@@ -2758,6 +2770,7 @@ name = "piedmont-engine"
 version = "0.0.0"
 dependencies = [
  "piedmont-core",
+ "piedmont-os",
  "rapier3d",
  "serde_json",
  "wide",
@@ -2809,8 +2822,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "piedmont-os"
+version = "0.0.0"
+dependencies = [
+ "piedmont-engine",
+]
+
+[[package]]
+name = "piedmont-render"
+version = "0.0.0"
+dependencies = [
+ "wgpu",
+]
+
+[[package]]
 name = "piedmont-sample"
 version = "0.0.0"
+
+[[package]]
+name = "piedmont-view"
+version = "0.0.0"
+dependencies = [
+ "font8x8",
+ "image",
+ "piedmont-engine",
+ "piedmont-render",
+]
 
 [[package]]
 name = "piedmont-wasm"
@@ -2818,6 +2855,22 @@ version = "0.0.0"
 dependencies = [
  "piedmont-core",
  "wide",
+]
+
+[[package]]
+name = "piedmont-web"
+version = "0.0.0"
+dependencies = [
+ "console_error_panic_hook",
+ "js-sys",
+ "piedmont-engine",
+ "piedmont-render",
+ "piedmont-view",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
 ]
 
 [[package]]
@@ -4290,6 +4343,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "js-sys",
  "log",
+ "naga",
  "profiling",
  "raw-window-handle",
  "smallvec",

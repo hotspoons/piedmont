@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piedmont</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #11161b; color: #e8e6df; font: 14px/1.5 system-ui, sans-serif; overflow: hidden }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none }
+  #say { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 2rem; white-space: pre-line; pointer-events: none }
+  #cost { position: fixed; top: 8px; right: 8px; margin: 0; padding: 6px 10px; background: #11161bcc; font: 12px/1.5 ui-monospace, monospace; white-space: pre; pointer-events: none }
+  [hidden] { display: none !important }
+</style>
+<canvas id="view" tabindex="0" aria-label="The game"></canvas>
+<div id="say" role="status">Starting</div>
+<pre id="cost" hidden></pre>
+<script type="module" src="./main.js"></script>
+</html>

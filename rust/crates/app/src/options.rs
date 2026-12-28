@@ -26,7 +26,7 @@ keys: W A S D or the arrows, left shift for the handbrake or to run, space to ju
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
-    pub start: Start, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
+    pub start: Start, pub map: Option<PathBuf>, pub vehicles: Vec<PathBuf>, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
     pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool,
 }
 const LETTERS: [&str; 26] = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ"];
@@ -45,7 +45,7 @@ fn dist() -> PathBuf {
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { start: Start::default(), modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false };
+        let mut o = Options { start: Start::default(), map: None, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false };
         let mut a = args;
         let mut seed = None;
         while let Some(k) = a.next() {
@@ -53,7 +53,7 @@ impl Options {
             let num = |s: String| s.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(|| format!("{s} is not a number"));
             match k.as_str() {
                 "-h" | "--help" => return Ok(None),
-                "--vehicle" => { let id = v()?; if id.ends_with(".json") { o.start.vehicles.push(id.into()) } else { o.start.vehicle = id } }
+                "--vehicle" => { let id = v()?; if id.ends_with(".json") { o.vehicles.push(id.into()) } else { o.start.vehicle = id } }
                 "--handling" => o.start.handling = Some(v()?),
                 "--at" => { let s = v()?; let (x, y) = s.split_once(',').ok_or("--at wants east,north")?; o.start.at = Some([num(x.into())?, -num(y.into())?]) }
                 "--seed" => seed = Some(num(v()?)? as u32),
@@ -70,15 +70,16 @@ impl Options {
                 "--shot" => o.shot = Some(v()?.into()),
                 "--headless" => o.headless = true,
                 _ if k.starts_with('-') => return Err(format!("no option {k}; --help lists them")),
-                _ => o.start.map = Some(k.into()),
+                _ => o.map = Some(k.into()),
             }
         }
         let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
         o.start.seed = seed.unwrap_or_else(|| if o.headless || o.shot.is_some() { 1 } else { now() });
-        // a file is meant by its id from here on
-        if let Some(f) = o.start.vehicles.last() {
+        // a file is meant by its id from here on, the last one if there are more
+        for f in &o.vehicles {
             let t = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
             o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
+            o.start.vehicles.push(t);
         }
         Ok(Some(o))
     }

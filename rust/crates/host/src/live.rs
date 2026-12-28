@@ -104,7 +104,7 @@ impl Door for Hands<'_> {
         let told = |r: Result<(), String>| r.map_or_else(Value::String, |()| Value::Null);
         match what {
             "map" => match &w.site {
-                Some(s) => std::fs::read_to_string(s.dir.join("manifest.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map_or(Value::Null, |mut m| json!({ "bbox": m["bbox"].take(), "spine": m["spine"].take(), "branches": m["branches"].take(), "buildings": m["buildings"].take() })),
+                Some(s) => serde_json::from_str::<Value>(&s.text).ok().map_or(Value::Null, |mut m| json!({ "bbox": m["bbox"].take(), "spine": m["spine"].take(), "branches": m["branches"].take(), "buildings": m["buildings"].take() })),
                 None => json!({ "bbox": [-1000, -1000, 1000, 1000] }),
             },
             "vehicle" => json!(w.mode()),

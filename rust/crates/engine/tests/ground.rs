@@ -1,12 +1,11 @@
 //! The ground of a real map, for whoever has one: `cargo test -p piedmont-engine --test ground -- --ignored`
-use piedmont_engine::site::Site;
 use std::path::Path;
 
 #[test]
 #[ignore = "needs a baked map: data/sites/crofton-md, or PIEDMONT_MAP"]
 fn the_ground_has_no_cracks_in_it() {
     let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
-    let mut s = Site::open(Path::new(&map)).unwrap();
+    let mut s = piedmont_os::site(Path::new(&map)).unwrap();
     s.settle(600.0, -380.0);
     let (mut last, mut worst) = (None::<f64>, 0f64);
     for row in 0..60 {

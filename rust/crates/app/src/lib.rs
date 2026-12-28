@@ -1,19 +1,19 @@
 //! The native game: a window or a picture without one round `piedmont-engine`. A game with Rust of its own is a program
 //! of its own: `piedmont::main(|game| ...)` with what it adds hung on `game.registry` (`crates/hover` is one).
 pub mod gpu;
-pub mod hud;
 pub mod options;
 pub mod pad;
-pub mod scene;
 mod shot;
 mod window;
 
 /// so that a game of its own needs only this crate
 pub use piedmont_engine as engine;
 use options::Options;
-use piedmont_engine::{registry::Rate, Game, World};
+use piedmont_engine::{files::Nobody, registry::Rate, Game, World};
 use piedmont_host::modules::{All, Modules};
-use std::{collections::VecDeque, process::ExitCode};
+use piedmont_os::Disk;
+use piedmont_view::{Dress, News};
+use std::process::ExitCode;
 
 /// Reads the command line, makes the game, hands it to `extend`, and plays it.
 pub fn main(extend: impl FnOnce(&mut Game) -> Result<(), String>) -> ExitCode {
@@ -21,7 +21,9 @@ pub fn main(extend: impl FnOnce(&mut Game) -> Result<(), String>) -> ExitCode {
     match play(o, extend) { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("piedmont: {e}"); ExitCode::FAILURE } }
 }
 fn play(o: Options, extend: impl FnOnce(&mut Game) -> Result<(), String>) -> Result<(), String> {
-    let mut g = Game::new(&o.start)?;
+    let mut g = Game::new(o.start.clone(), o.map.as_deref().map(piedmont_os::site).transpose()?)?;
+    g.registry.now = piedmont_os::now;
+    g.ready(true)?;
     extend(&mut g)?;
     if !o.modules.is_empty() {
         let mut m = Modules::default();
@@ -38,13 +40,10 @@ fn play(o: Options, extend: impl FnOnce(&mut Game) -> Result<(), String>) -> Res
 /// what a module may do in one call, about an instruction each: some milliseconds
 const FUEL: u64 = 10_000_000;
 
-/// the last things somebody was told, each for a few seconds
-#[derive(Default)]
-struct News(VecDeque<(f64, String)>);
-impl News {
-    fn hear(&mut self, w: &mut World) { for s in w.said.drain(..) { println!("{:7.2} s  {s}", w.time); self.0.push_back((w.time + 6.0, s)) } while self.0.front().is_some_and(|n| n.0 < w.time) { self.0.pop_front(); } }
-    fn lines(&self) -> Vec<String> { self.0.iter().map(|n| n.1.clone()).collect() }
-}
+/// what dresses the map for the renderer, with threads of its own
+fn dress(o: &Options) -> Dress { Dress::new(match &o.map { Some(m) => Box::new(Disk::new(&piedmont_os::web(m), "scene")), None => Box::new(Nobody) }) }
+/// what somebody was told, on the terminal too
+fn hear(n: &mut News, w: &mut World) { for s in n.hear(w) { println!("{:7.2} s  {s}", w.time) } }
 /// what each subsystem took and who hangs on it
 fn table(g: &Game) {
     println!("subsystem        when   calls    ms each   hooks");

@@ -1,20 +1,21 @@
-//! A baked map: its manifest, its ground streamed round the player on other threads, its roads and its buildings.
+//! A baked map: its manifest, its ground streamed round the player, its roads and its buildings.
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{grid_lanes, heights, stride_for, wall, Grid}};
-use crate::water::Waters;
+use crate::{files::{Files, Work}, water::Waters};
 use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet, HashMap}, fmt::Write, path::{Path, PathBuf}, sync::{mpsc, Arc, Mutex}};
+use std::{collections::{BTreeMap, BTreeSet, HashMap}, fmt::Write, sync::Arc};
 use wide::{f32x4, f64x2};
 
 /// a tile of the finest level, by its column and row
 pub type Key = (u32, u32);
-struct Entry { z: u32, zmin: f64, zscale: f64, pack: PathBuf, pub photo: PathBuf, mid: [f64; 2], half: f64 }
-/// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge) and to be stood on
-pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: PathBuf, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
+#[derive(Clone)]
+struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: String, mid: [f64; 2], half: f64 }
+/// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name) and to be stood on
+pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: String, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
 impl Tile {
-    fn read(key: Key, e: &Entry, anchor: Anchor, fine: bool) -> Result<Tile, String> {
-        let bytes = std::fs::read(&e.pack).map_err(|x| format!("{}: {x}", e.pack.display()))?;
-        let dem = heights(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{} has no dem.png", e.pack.display()))?, e.zmin, e.zscale)?;
+    fn read(bytes: Result<Vec<u8>, String>, key: Key, e: &Entry, anchor: Anchor, fine: bool) -> Result<Tile, String> {
+        let bytes = bytes?;
+        let dem = heights(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{} has no dem.png", e.pack))?, e.zmin, e.zscale)?;
         let stride = if fine { 1 } else { stride_for(dem.w, dem.h, 14_000) };
         let mut mesh = grid_lanes::<f64x2, f32x4>(&dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, stride);
         let (cols, rows) = (mesh.cols, mesh.rows);
@@ -87,11 +88,12 @@ const CELL: f64 = 32.0;
 struct Near(HashMap<(i32, i32), Vec<(u32, u32)>>);
 
 type Job = (Key, bool);
-struct Loader { ask: mpsc::Sender<Job>, got: mpsc::Receiver<(Job, Result<Tile, String>)>, out: BTreeSet<Job> }
+/// a tile made of its bytes, or why it was not
+pub struct Ground(Job, Result<Tile, String>);
 
 pub struct Site {
-    /// the map's `web` directory
-    pub dir: PathBuf,
+    /// the manifest as it came
+    pub text: String,
     pub water: Waters,
     pub name: String, pub bbox: [f64; 4], pub roads: Arc<Vec<Road>>, pub buildings: Arc<Vec<Building>>,
     /// the roads and crossings as the traffic's network reads them
@@ -99,7 +101,7 @@ pub struct Site {
     pub tiles: BTreeMap<Key, Arc<Tile>>,
     /// tiles that would not load, and why; each is asked for once
     pub broken: BTreeMap<Key, String>,
-    entries: Arc<BTreeMap<Key, Entry>>, loader: Loader, near: Near, paths: Vec<Road>, near_paths: Near,
+    entries: BTreeMap<Key, Entry>, anchor: Anchor, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, near: Near, paths: Vec<Road>, near_paths: Near,
 }
 /// m: how far ground is drawn, within how far it is fine, and how much further before it is let go
 pub const FAR: f64 = 5200.0;
@@ -107,24 +109,21 @@ const FINE: f64 = 500.0;
 const SLACK: f64 = 400.0;
 
 impl Site {
-    /// a map's `web` directory, or the directory over it
-    pub fn open(at: &Path) -> Result<Site, String> {
-        // (the directory over it has a manifest.json too, the bake's own)
-        let web = if at.join("web/manifest.json").exists() { at.join("web") } else { at.to_path_buf() };
-        let text = std::fs::read_to_string(web.join("manifest.json")).map_err(|e| format!("no map at {}: {e}", at.display()))?;
-        let m: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", web.display()))?;
+    /// `text` is the manifest.json of a map's `web` directory; its other files come by `files`
+    pub fn read(text: String, files: Box<dyn Files<Ground>>) -> Result<Site, String> {
+        let m: Value = serde_json::from_str(&text).map_err(|e| format!("the manifest: {e}"))?;
         let n = |v: &Value| v.as_f64().unwrap_or(0.0);
         let (p, a) = (&m["layers"]["pyramid"], &m["frame"]["anchor"]);
         let anchor = Anchor::new(n(&a["lon"]), n(&a["lat"]), n(&a["h"]));
-        let dir = web.join(p["dir"].as_str().ok_or("this map was baked without a pyramid of tiles, which the native engine needs: bake it again")?);
+        let dir = p["dir"].as_str().ok_or("this map was baked without a pyramid of tiles, which this engine needs: bake it again")?;
         let entries: BTreeMap<Key, Entry> = p["list"].as_array().into_iter().flatten().filter(|e| e["z"] == p["zmax"] && e["dem"].is_object()).map(|e| {
             let (z, x, y) = (n(&e["z"]) as u32, n(&e["x"]) as u32, n(&e["y"]) as u32);
             let b = tile_bounds(z, x, y);
             let (c, k) = (anchor.to_local((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, 0.0), anchor.to_local(b[2], b[3], 0.0));
-            let at = |ext: &str| dir.join(format!("{z}/{x}_{y}.{ext}"));
+            let at = |ext: &str| format!("{dir}/{z}/{x}_{y}.{ext}");
             ((x, y), Entry { z, zmin: n(&e["dem"]["zmin"]), zscale: n(&e["dem"]["zscale"]), pack: at("pack"), photo: at("jpg"), mid: [c[0], -c[1]], half: (k[0] - c[0]).abs().max((k[1] - c[1]).abs()) })
         }).collect();
-        if entries.is_empty() { return Err(format!("{} has no ground in its finest tiles", web.display())) }
+        if entries.is_empty() { return Err("this map has no ground in its finest tiles".into()) }
         let xz = |c: &Value| [n(&c[0]), -n(&c[1])];
         let roads: Vec<Road> = branches(&m).filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1)).map(|b| Road {
             name: ["name", "ref", "ident"].iter().find_map(|k| b[*k].as_str()).unwrap_or("").into(), line: b["coords"].as_array().unwrap().iter().map(xz).collect(), half: 0.0, off: 0.0,
@@ -151,41 +150,46 @@ impl Site {
         } } near };
         let (near, near_paths) = (index(&roads), index(&paths));
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
-        let entries = Arc::new(entries);
-        Ok(Site { water: Waters::read(&m["water"]), dir: web, name: m["slug"].as_str().unwrap_or("map").into(), bbox, roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), tiles: BTreeMap::new(), broken: BTreeMap::new(), loader: loader(entries.clone(), anchor), entries, near, paths, near_paths })
+        Ok(Site { water: Waters::read(&m["water"]), name: m["slug"].as_str().unwrap_or("map").into(), bbox, roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), entries, near, paths, near_paths })
     }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
     /// tiles asked for and not here yet
-    pub fn waiting(&self) -> usize { self.loader.out.len() }
+    pub fn waiting(&self) -> usize { self.out.len() }
+    /// is all the ground here that one could drive on in the next seconds?
+    pub fn near(&self, x: f64, z: f64) -> bool { self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
     fn away(e: &Entry, x: f64, z: f64) -> f64 { ((e.mid[0] - x).abs() - e.half).max((e.mid[1] - z).abs() - e.half).max(0.0) }
-    /// Takes in what the threads have finished, asks for what is missing round a place, nearest first, and lets go of
+    /// Takes in what has arrived, asks for what is missing round a place, nearest first, and lets go of
     /// what is far. True if the tiles changed.
     pub fn stream(&mut self, x: f64, z: f64) -> bool {
         let mut changed = false;
-        while let Ok((job, r)) = self.loader.got.try_recv() { changed |= self.take(job, r) }
+        while let Some(g) = self.files.arrived(false) { changed |= self.take(g) }
         self.tiles.retain(|k, _| { let keep = Self::away(&self.entries[k], x, z) < FAR + SLACK; changed |= !keep; keep });
         let mut ask: Vec<(f64, Job)> = self.entries.iter().filter_map(|(k, e)| {
             let d = Self::away(e, x, z);
             let have = self.tiles.get(k).map(|t| t.fine);
             let fine = d < if have == Some(true) { FINE + SLACK } else { FINE };
-            (d < FAR && have != Some(fine) && !self.broken.contains_key(k) && !self.loader.out.contains(&(*k, fine))).then_some((d, (*k, fine)))
+            (d < FAR && have != Some(fine) && !self.broken.contains_key(k) && !self.out.contains(&(*k, fine))).then_some((d, (*k, fine)))
         }).collect();
         ask.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, job) in ask { if self.loader.ask.send(job).is_ok() { self.loader.out.insert(job); } }
+        for (_, job) in ask {
+            let (e, anchor) = (self.entries[&job.0].clone(), self.anchor);
+            self.files.want(Work::new(Some(e.pack.clone()), move |b| Ground(job, Tile::read(b, job.0, &e, anchor, job.1))));
+            self.out.insert(job);
+        }
         changed
     }
-    fn take(&mut self, job: Job, r: Result<Tile, String>) -> bool {
-        self.loader.out.remove(&job);
+    fn take(&mut self, Ground(job, r): Ground) -> bool {
+        self.out.remove(&job);
         match r {
             Ok(t) => { self.tiles.insert(job.0, Arc::new(t)); true }
             Err(e) => { self.broken.insert(job.0, e); false }
         }
     }
-    /// waits for everything that was asked for
+    /// waits for everything that was asked for, where one can wait
     pub fn settle(&mut self, x: f64, z: f64) {
         self.stream(x, z);
-        while !self.loader.out.is_empty() { let Ok((job, r)) = self.loader.got.recv() else { return }; self.take(job, r); }
+        while !self.out.is_empty() { let Some(g) = self.files.arrived(true) else { return }; self.take(g); }
     }
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> {
         // the fine tiles first: where a coarse one overlaps, the fine one is what is drawn
@@ -241,21 +245,6 @@ impl Site {
         } } }
         best
     }
-}
-
-fn loader(entries: Arc<BTreeMap<Key, Entry>>, anchor: Anchor) -> Loader {
-    let (ask, jobs) = mpsc::channel::<Job>();
-    let (done, got) = mpsc::channel();
-    let jobs = Arc::new(Mutex::new(jobs));
-    let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 6);
-    for _ in 0..n {
-        let (jobs, done, entries) = (jobs.clone(), done.clone(), entries.clone());
-        std::thread::Builder::new().name("ground".into()).spawn(move || loop {
-            let Ok(job) = jobs.lock().unwrap().recv() else { return };
-            if done.send((job, Tile::read(job.0, &entries[&job.0], anchor, job.1))).is_err() { return }
-        }).expect("a thread");
-    }
-    Loader { ask, got, out: BTreeSet::new() }
 }
 
 /// Every road: the one the map was baked along, which the manifest keeps apart, and the rest.

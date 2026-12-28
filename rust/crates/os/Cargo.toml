@@ -1,0 +1,10 @@
+[package]
+name = "piedmont-os"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What an operating system gives the engine: files read on threads, a clock, and a wait for the next picture"
+
+[dependencies]
+piedmont-engine = { path = "../engine" }

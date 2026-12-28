@@ -158,6 +158,9 @@ It is a slice through stages 2 and 3: the loop, Rapier and the car, the same bit
 **Decided, 2026-12-28.** One renderer, ours, in Rust, for the native game and the page; three.js goes. Way D is closed with that. What was tried for it: the native scene as it stands was built for wasm32 with wgpu's WebGPU alone, not a line changed, and drew a car in
 headless Chromium. It was 327 KB of wasm, 87 KB compressed. The engine passes `cargo check` for wasm32, but reads files, starts threads and asks the clock in ways a page has not got.
 
+**Begun, 2026-12-28.** `crates/render` draws the same map natively and in a page, in one wasm with the engine (`crates/web`, `rust/web`). The engine opens no files, starts no threads and reads no clock: it says which bytes it wants
+(`engine/src/files.rs`), and `crates/os` or the page's `fetch` answers. The device has WebGPU's default limits everywhere. The looks are still the stand-ins.
+
 This changes [the portable engine](PLAN-PORTABLE-ENGINE.md) in one point. There the guest is the simulation as wasm in every host.
 Here the core is a crate: wasm in a page, plain machine code natively. A wasm core inside a native host would lose threads and some speed and
 gain nothing, as the core is our own code. Wasm is for other people's.

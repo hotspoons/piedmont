@@ -1,0 +1,107 @@
+// The page round the game: a canvas, the keys, a pad and `fetch`. The game and its renderer are one wasm (crates/web),
+// and nothing of either is here. `#<map>` says which map; `?vehicle=`, `?at=<east>,<north>`, `?traffic=`, `?seed=`,
+// `?handling=` say how to begin, `?data=` where the maps are, and `?scale=` how many dots the picture has for one of the page's.
+import init, { Page } from './piedmont_web.js'
+
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const canvas = el<HTMLCanvasElement>('view'), words = el('say'), cost = el('cost')
+const say = (s: string) => { words.textContent = s; words.hidden = !s }
+const asked = new URLSearchParams(location.search)
+const num = (k: string) => { const v = asked.get(k); return v === null || v === '' || !Number.isFinite(+v) ? undefined : +v }
+const map = /^[\w-]+$/.exec(location.hash.slice(1))?.[0] ?? 'crofton-md'
+const base = `${asked.get('data') ?? ''}/sites/${map}/web/`
+
+/** the middle, the slow and the slowest of some milliseconds */
+const spread = (v: number[]) => { const s = [...v].sort((a, b) => a - b), at = (p: number) => +(s[Math.round((s.length - 1) * p)] ?? 0).toFixed(3); return { n: s.length, mid: at(0.5), p95: at(0.95), p99: at(0.99), most: at(1) } }
+
+async function get(name: string) {
+  const r = await fetch(base + name)
+  if (!r.ok) throw new Error(`${name}: ${r.status}`)
+  // a server that answers every address with its front page has no such file
+  if (r.headers.get('content-type')?.startsWith('text/html')) throw new Error(`${name}: not there`)
+  return r
+}
+
+async function main() {
+  if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game draws with WebGPU. This browser has it, but no graphics card it will use it on.' : 'This game draws with WebGPU, and this browser does not offer it here.\nA current Chrome, Edge or Safari does, over https.')
+  say(`Loading ${map}`)
+  const [manifest] = await Promise.all([get('manifest.json').then((r) => r.text()), init()])
+  const dots = () => {
+    const by = num('scale') ?? devicePixelRatio
+    return [Math.max(1, Math.round(canvas.clientWidth * by)), Math.max(1, Math.round(canvas.clientHeight * by))] as const
+  }
+  ;[canvas.width, canvas.height] = dots()
+  const at = asked.get('at')?.split(',').map(Number)
+  const page = await Page.open(canvas, manifest, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed') }))
+
+  /* ---- bytes ---- */
+  let out = 0
+  const queue: [number, string][] = []
+  const next = () => {
+    while (out < 8 && queue.length) {
+      const [id, name] = queue.shift()!
+      out++
+      get(name).then((r) => r.arrayBuffer()).then((b) => page.arrived(id, new Uint8Array(b), ''), (e: Error) => page.arrived(id, undefined, e.message)).finally(() => { out--; next() })
+    }
+  }
+  const serve = () => { for (const l of page.wanted().split('\n')) { const i = l.indexOf(' '); if (i > 0) queue.push([+l.slice(0, i), l.slice(i + 1)]) } next() }
+
+  /* ---- hands ---- */
+  const held = () => document.pointerLockElement === canvas
+  let dragging = false
+  addEventListener('keydown', (e) => { if (e.metaKey || e.ctrlKey || e.altKey) return; if (e.code !== 'F5' && e.code !== 'F11' && e.code !== 'F12') e.preventDefault(); if (!(e.repeat && e.code === 'Escape')) page.key(e.code, true) })
+  addEventListener('keyup', (e) => page.key(e.code, false))
+  addEventListener('blur', () => { page.let_go(); dragging = false })
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault())
+  // on foot the first click takes the mouse; in everything else it looks about while it is dragged
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.focus()
+    if (held()) page.key(`Mouse${e.button}`, true)
+    else if (e.button === 0) { dragging = true; canvas.setPointerCapture(e.pointerId); if (page.afoot()) void Promise.resolve(canvas.requestPointerLock()).catch(() => {}) }
+  })
+  addEventListener('pointerup', (e) => { dragging = false; page.key(`Mouse${e.button}`, false) })
+  canvas.addEventListener('pointermove', (e) => { if (dragging || held()) page.look(e.movementX, e.movementY) })
+  const pad = () => {
+    const p = navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard')
+    page.pad(p ? Float64Array.from([...Array.from({ length: 17 }, (_, i) => p.buttons[i]?.value ?? 0), ...Array.from({ length: 4 }, (_, i) => p.axes[i] ?? 0)]) : undefined)
+  }
+
+  /* ---- pictures ---- */
+  // `apart`: ms from one picture to the next; `here`: ms this page's thread worked on one; `card`: ms the card did, if it says
+  const all = { apart: [] as number[], here: [] as number[], card: [] as number[] }
+  let last = performance.now(), told = 0, on = false, tells = true, stopped = false
+  const sizes = new ResizeObserver(() => { const [w, h] = dots(); if (w !== canvas.width || h !== canvas.height) { canvas.width = w; canvas.height = h; page.resize(w, h) } })
+  sizes.observe(canvas)
+  const picture = () => {
+    if (stopped) return
+    const from = performance.now(), dt = from - last
+    last = from
+    try {
+      pad()
+      const was = on
+      on = page.frame(dt / 1000)
+      serve()
+      if (on && !was) say('')
+      if (on && was) {
+        all.apart.push(dt); all.here.push(performance.now() - from)
+        const card = page.took()
+        if (card) all.card.push(...card); else tells = false
+        for (const v of Object.values(all)) if (v.length > 7200) v.splice(0, v.length - 7200)
+      }
+    } catch (e) { stopped = true; say(`The game stopped.\n${e instanceof Error ? e.message : e}`); throw e }
+    if (on && from - told > 500) {
+      told = from
+      const s = JSON.parse(page.state()), a = spread(all.apart.slice(-120)), h = spread(all.here.slice(-120)), c = spread(all.card.slice(-120))
+      cost.hidden = false
+      cost.textContent = `${(1000 / Math.max(a.mid, 0.001)).toFixed(0)} pictures a second at ${s.size.join(' x ')}\npage ${h.mid.toFixed(1)} ms, at most ${h.most.toFixed(1)}\n${tells ? `card ${c.mid.toFixed(2)} ms, at most ${c.most.toFixed(2)}` : 'card: this browser does not say'}\n${s.triangles} triangles, ${s.draws} draws${s.waiting ? `\n${s.waiting} pieces on their way` : ''}`
+    }
+    requestAnimationFrame(picture)
+  }
+  const clear = () => { for (const v of Object.values(all)) v.length = 0 }
+  const state = () => ({ ...JSON.parse(page.state()), tells })
+  /** for whoever measures: `await piedmont.measure(10)` watches the next ten seconds */
+  const measure = async (seconds = 10) => { clear(); await new Promise((r) => setTimeout(r, seconds * 1000)); return { apart: spread(all.apart), here: spread(all.here), card: tells ? spread(all.card) : null, ...state() } }
+  Object.assign(window, { piedmont: { page, state, measure } })
+  requestAnimationFrame(picture)
+}
+main().catch((e) => { say(`This did not work.\n${e instanceof Error ? e.message : e}`); throw e })

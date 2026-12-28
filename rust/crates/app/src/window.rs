@@ -1,10 +1,12 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{gpu::{backends, Gpu}, hud, options::{press, Options}, pad::Pads, scene::{blocks, Scene}, table, News};
+use crate::{dress, gpu::{backends, open}, hear, options::{press, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, Game};
+use piedmont_render::{Gpu, Scene};
+use piedmont_view::{Dress, News};
 use std::{sync::Arc, time::Instant};
 use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Window, WindowId}};
 
-struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene }
+struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, card: Times }
 struct Play { game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
 
 pub fn run(game: Game, o: Options) -> Result<(), String> {
@@ -15,6 +17,7 @@ pub fn run(game: Game, o: Options) -> Result<(), String> {
     if let Some(e) = p.failed { return Err(e) }
     let [mid, slow, slower, most] = p.times.say();
     println!("{} pictures, ms from one to the next: {mid:.1} in the middle, {slow:.1} at 95 %, {slower:.1} at 99 %, {most:.1} at most", p.times.len());
+    if let Some(s) = p.screen.as_ref().filter(|s| !s.card.is_empty()) { let [mid, slow, _, most] = s.card.say(); println!("the card took, by its own clock: {mid:.2} ms in the middle, {slow:.2} at 95 %, {most:.2} at most") }
     table(&p.game);
     Ok(())
 }
@@ -23,17 +26,17 @@ impl Screen {
         let window = Arc::new(l.create_window(Window::default_attributes().with_title("Piedmont").with_inner_size(PhysicalSize::new(p.o.size[0], p.o.size[1]))).map_err(|e| e.to_string())?);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: backends(p.o.backend.as_deref())?, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let gpu = Gpu::new(instance, Some(&surface))?;
+        let gpu = open(instance, Some(&surface))?;
         println!("{}", gpu.say());
-        let size = window.inner_size();
-        let mut config = surface.get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1)).ok_or("this graphics driver cannot draw in a window")?;
+        let (size, most) = (window.inner_size(), gpu.most());
+        let mut config = surface.get_default_config(&gpu.adapter, size.width.clamp(1, most), size.height.clamp(1, most)).ok_or("this graphics driver cannot draw in a window")?;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         // the shaders give light, and the screen takes it as sRGB
         let view = config.format.add_srgb_suffix();
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
-        let scene = Scene::new(&gpu, p.game.world.site.as_ref(), view);
-        Ok(Screen { window, surface, config, view, gpu, scene })
+        let (scene, dress) = (Scene::new(&gpu, view), dress(&p.o));
+        Ok(Screen { window, surface, config, view, gpu, scene, dress, card: Times::default() })
     }
     fn draw(&mut self, g: &Game, news: &[String]) -> Result<(), String> {
         use wgpu::CurrentSurfaceTexture as C;
@@ -45,9 +48,10 @@ impl Screen {
             C::Validation => return Err("the graphics driver refused a picture".into()),
         };
         let size = [self.config.width, self.config.height];
-        self.scene.sync(&self.gpu, g.world.site.as_ref(), false);
+        self.dress.sync(&self.gpu, &mut self.scene, g.world.site.as_ref(), false);
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
-        self.scene.draw(&self.gpu, &g.world.camera, &blocks(&g.world), &hud::page(&g.world, news, size), &view, size);
+        piedmont_view::draw(&self.gpu, &mut self.scene, &g.world, news, &view, size);
+        for ms in self.scene.took().into_iter().flatten() { self.card.add(ms / 1000.0) }
         self.gpu.queue.present(t);
         Ok(())
     }
@@ -73,7 +77,7 @@ impl Play {
         press(&self.o, w, t);
         self.game.frame(dt);
         let w = &mut self.game.world;
-        self.news.hear(w);
+        hear(&mut self.news, w);
         if w.paused || w.board.end.is_some() || !w.rider.as_ref().is_some_and(|r| r.row.on_foot()) { self.hold(false) }
         let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
@@ -86,7 +90,7 @@ impl ApplicationHandler for Play {
     fn resumed(&mut self, l: &ActiveEventLoop) {
         if self.screen.is_some() { return }
         match Screen::open(l, self) {
-            Ok(mut s) => { s.scene.sync(&s.gpu, self.game.world.site.as_ref(), true); s.window.request_redraw(); self.screen = Some(s); self.last = Instant::now() }
+            Ok(mut s) => { s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_ref(), true); s.window.request_redraw(); self.screen = Some(s); self.last = Instant::now() }
             Err(e) => { self.failed = Some(e); l.exit() }
         }
     }
@@ -94,7 +98,7 @@ impl ApplicationHandler for Play {
         let w = &mut self.game.world;
         match e {
             WindowEvent::CloseRequested => l.exit(),
-            WindowEvent::Resized(to) => if let Some(s) = &mut self.screen { if to.width > 0 && to.height > 0 { (s.config.width, s.config.height) = (to.width, to.height); s.surface.configure(&s.gpu.device, &s.config) } },
+            WindowEvent::Resized(to) => if let Some(s) = &mut self.screen { if to.width > 0 && to.height > 0 { let most = s.gpu.most(); (s.config.width, s.config.height) = (to.width.min(most), to.height.min(most)); s.surface.configure(&s.gpu.device, &s.config) } },
             WindowEvent::Focused(false) => { w.input.let_go(); self.dragging = false; self.hold(false) }
             // winit's names for the keys are the browser's
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {

@@ -1,13 +1,17 @@
 # The engine in Rust
 
-A native game: the core loop, physics, walking, driving, riding, flying and boats, a real baked map and its traffic, drawn through Vulkan. It takes WebAssembly modules, and runs games written in TypeScript for the web engine.
-It is a second stage. [What is not there](#what-is-not-there) is a long list. The web build needs none of it, and it does not change the web game.
+One game, native and in a page: the core loop, physics, walking, driving, riding, flying and boats, a real baked map and its traffic, drawn through Vulkan or the browser's WebGPU by the same code. The native one takes WebAssembly modules, and runs games written in TypeScript for the web engine.
+It is a third stage, just begun. [What is not there](#what-is-not-there) is a long list. The web build needs none of it, and it does not change the web game.
 
 Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGINE.md). To change the engine from outside: [MODULES.md](MODULES.md).
 
 | | |
 |---|---|
-| `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads, a plain HUD |
+| `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads |
+| `crates/web`, `web` | **the page**: engine and renderer in one wasm, and a small script with the canvas, the keys and `fetch` |
+| `crates/render` | the renderer: a device, something to draw on and plain data in. No window, files, threads or clock |
+| `crates/view` | what the world looks like as that data: ground, roads, houses, figures, a plain HUD |
+| `crates/os` | files on threads and a clock, for the native game. The engine only says which bytes it wants (`engine/src/files.rs`) |
 | `crates/engine` | the game without a window or a card: loop, registry of subsystems, Rapier, car, everything else one moves in or on, map, water, traffic, camera |
 | `crates/host` | WebAssembly modules (wasmtime) and TypeScript games (V8, QuickJS) |
 | `crates/guest` | what a module is written with. It depends on nothing |
@@ -53,6 +57,7 @@ cargo test                                   # core and car against the TypeScri
 cargo test -p piedmont-host -- --ignored     # a TypeScript game in both engines; needs build-script.mjs
 cargo test -p piedmont-engine -- --ignored   # a real map against the web game's page; needs data/sites/crofton-md
 rustup target add wasm32-unknown-unknown
+sh tools/build-web.sh                        # the page, into dist/web; needs a wasm-bindgen of the version in Cargo.lock
 sh tools/build-wasm.sh --no-threads          # plain, simd, and the sample modules
 sh tools/build-wasm.sh                       # and with threads: needs a nightly with rust-src
 node tools/build-script.mjs                  # the game's modules for the script host
@@ -90,8 +95,16 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 - **Traffic.** The same bits for 2,000 cars, on roads of a real map.
 - **On a real map** (`tests/map.rs`, crofton-md, 2,000 places and 15 journeys of 24 seconds, against the web game's own page). Houses and water are in the same places. The ground is within 6 cm at 95 of 100 places: the web game lays the earth's curve
   over a tile as a flat patch and stands up to 5 cm lower than what it draws. A driver who keeps to the road is within 10 cm after 24 seconds and 300 m. Driven blind, over banks and off the road, a hand's breadth grows into metres.
+- **A known fault: the jet ski.** Driven blind on that map it is 2.8 m from the web game's after 12 seconds and 179 m after 24. The motorboat is 1.0 m off after 24. On the test ground both are the same bits. The cause is not found; the bank is where to look.
 - **What differs there.** The web game lays a drive to every house that has none on the map; here a tyre finds grass. Trees, signs and fences are not solid here. The houses are walls of a mesh here and boxes in the web game, so a crash differs.
 - **The picture is not close.** Plain ground, roads, houses as blocks, a car of boxes. No textures, trees, water, clouds, shadows or night.
+
+## The page
+
+`#<map>` says which map, `?at=<east>,<north>` where, `?vehicle=`, `?handling=`, `?traffic=` and `?seed=` what else, `?scale=1` one dot of picture for one of the page. Maps are asked for at `/sites/<map>/web/`.
+The corner shows pictures a second, what the page's thread took and what the card took by its own clock. For numbers, in the console: `await piedmont.measure(10)`.
+
+Everything is on one thread, and one piece of ground is made for a picture. The device has WebGPU's default limits, natively too. TypeScript games, modules and sound are not in the page yet.
 
 ## What is not there
 
