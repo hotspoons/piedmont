@@ -426,8 +426,9 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
         return world.bank(r.x + r.rx * u + r.rz * back, r.z + r.rz * u - r.rx * back)
       }
       yield
-      const first = yield* shapeSteps(deck, road.step, bank)
-      ready.push((mine) => { if (!there()) { raise(key, id, deck, road.step, bank, first); mine.add(key) } })
+      let first: Made | undefined = yield* shapeSteps(deck, road.step, bank)
+      // (`bank` lives as long as the bridge and keeps all that was named beside it: its shapes, as plain numbers, were 110 MB after five jumps)
+      ready.push((mine) => { if (!there()) { raise(key, id, deck, road.step, bank, first); mine.add(key) } first = undefined })
     }
     return () => {
       if (bent) forgetRoad(who, bent[0], bent[1])

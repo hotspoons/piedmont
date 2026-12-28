@@ -12,6 +12,7 @@
 //   PROF=<path> writes a .cpuprofile of the frames at the first stop and the last; OUT=<file> keeps the numbers as JSON;
 //   CALLS=1 also says what the draw calls of a frame are of, by pass (the size of what it draws into) and kind;
 //   HEAP=1 also says which code allocated what is still alive at the last stop and was not at the first;
+//   SETTLE seconds are waited at the first stop and the last before anything is timed (20);
 //   DRIVE=1 drives 24 s along the spine at 35 m/s at the first stop and the last, and says what its frames were made of.
 import { writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
@@ -117,6 +118,8 @@ const go = async ({ name, v }, prof) => {
   await p.evaluate(() => window.drawing(true))
   // programs are made at the first picture
   await p.evaluate(async () => { const t0 = performance.now(); for (let ok = 0, was = t0; ok < 15 && performance.now() - t0 < 120000;) { await new Promise((r) => requestAnimationFrame(r)); const n = performance.now(); ok = n - was < 150 ? ok + 1 : 0; was = n; window.hold() } }).catch(() => {})
+  // what grows and what is planted comes after the building, a little a frame
+  if (prof !== undefined) await p.waitForTimeout(Number(process.env.SETTLE ?? 20) * 1000)
   if (process.env.CALLS && prof !== undefined) for (const [k, n, l] of await p.evaluate(CALLS)) if (n >= 3) console.log(`      into ${k}: ${n.toFixed(0)} calls: ${l.slice(0, 32).map(([a, c]) => `${a} ${c.toFixed(c < 10 ? 1 : 0)}`).join(', ')}`)
   if (prof) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }
   const f = await p.evaluate(FRAMES, { s: 12 })
