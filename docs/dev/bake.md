@@ -14,6 +14,7 @@ and the traps in each source. This page is the map.
 cd bake
 .venv/bin/python -m piedmont_bake fetch <slug>          # bake one site (or `all`); --skip lidar for a quick pass
 .venv/bin/python -m piedmont_bake export <slug>         # rewrite web/ without fetching again
+.venv/bin/python -m piedmont_bake rebake <slug>         # a finished map with today's rules, staged and looked over (below)
 .venv/bin/python -m piedmont_bake waterways <slug>      # river banks and lakes from OSM again, and the water measured anew, in place
 .venv/bin/python -m piedmont_bake waterways <slug> --stage DIR     # measure the streams of a finished map into DIR, touching nothing
 .venv/bin/python -m piedmont_bake waterways <slug> --install DIR   # put them into the map; the old water is kept in DIR (--restore DIR)
@@ -35,6 +36,40 @@ volume and runs `fetch` (or the three sharded phases) as a local process, a Kube
 Docker container, always with `PIEDMONT_PYRAMID=1`. Every world drawn in the editor is a **network**
 site (`kind: "network"`: every road chained, the primary as the spine, the rest as branches with
 junctions) baked into a pyramid.
+
+## Making a finished map anew
+
+When the rules of the bake have changed, a finished map gets them with one command. It asks for nothing that is
+cached, and it does not touch the live map:
+
+```bash
+.venv/bin/python -m piedmont_bake rebake <slug>             # stage it and look it over
+.venv/bin/python -m piedmont_bake rebake <slug> --check --promote   # look again, and put it live if it passes
+.venv/bin/python -m piedmont_bake rollback <slug>           # undo: the map before comes back
+```
+
+It does these steps, each of which is also a command of its own:
+
+1. `export <slug> --staged --keep-water` writes the new map to `web.staging`. The water stays as it was measured
+   (`water.json`); `--measure-water` measures it again.
+2. `wires <slug> --web <staging>` hangs power lines on their own towers, if any hang on another line's.
+3. `compare <slug>` names what the live map holds and the new one has not.
+4. `levels` counts what is wrong with the heights of the roads, live and staged, side by side.
+
+A map is held back, and the exit status is 1, when something is lost, or when there are more crossings without room,
+in the wrong order or undecided, more steps at joints, or more buried roads than before. `--anyway` lets it pass.
+`rebake all` goes on with the next map when one fails.
+
+`promote` swaps `web` and `web.staging`. So the backup of the live map **is** `web.staging`, and the next export into it
+takes that backup away. Copy it first if you want to keep it longer.
+
+**A new map needs none of this.** `fetch` ends in the same export, so it has the same rules from the start: the levels,
+the bridges, the wires, the ground past the edge, and a pyramid, however small the map is. `compare` has
+nothing to compare it with; look at `levels <slug>`.
+
+**Streets.** A site with a `roads` list has only those roads. For a town give it `"all_streets": true` and a `boundary`
+(longitude and latitude, corner by corner): the box round the town's limits and some 600 m more. Keep `lat` and `lon`
+when a map is fetched anew. They are its origin, and every coordinate in programs and edits counts from there.
 
 ## The stages of `fetch`
 

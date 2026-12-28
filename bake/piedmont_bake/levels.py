@@ -259,6 +259,8 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
                         on_earth = rail_bed(ln, ground)
                     zr = float(np.interp(ln.project(p), *on_earth))
                     low = float(ground.at("earth", np.array([[p.x, p.y]]))[0])
+                    if abs(z - zr) < SAME_M and abs(z - low) < SAME_M and not br and not me["tunnel"] and not _num(t.get("layer"), 0):
+                        continue  # a level crossing, or a track in its street, where a bridge comes down to the ground
                     if in_cutting(z, low, zr, me, {"bridge": br, "layer": _num(t.get("layer"), 0)}):
                         continue  # nor this
                 if not math.isfinite(zr) or (abs(zr - z) < SAME_M and not br and not me["bridge"] and not me["tunnel"]):

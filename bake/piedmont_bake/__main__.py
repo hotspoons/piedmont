@@ -775,6 +775,23 @@ def cmd_promote(a: argparse.Namespace) -> None:
     print(f"{n} site(s) promoted")
 
 
+def cmd_rebake(a: argparse.Namespace) -> None:
+    """Export, look over against the live map, and with --promote put live what passes (rebake.py)."""
+    from . import export, rebake
+
+    def make(d: Path, into: Path) -> None:
+        cmd_export(argparse.Namespace(slug=d.name, resurface=False, staged=True, promote=False, keep_water=not a.measure_water, out=None, allow_missing=False))
+
+    sites = [d for d in _sites(a.slug)]
+    if not sites:
+        sys.exit(f"no map {a.slug}")
+    held = rebake.run(sites, make, (lambda name, live, staged: _promote(name, live, staged, a.anyway)) if a.promote else None, a.anyway, a.check)
+    if a.promote and len(held) < len(sites):
+        print(export.write_index(DATA / "sites"))
+    if held:
+        sys.exit(f"not passed: {', '.join(held)}")
+
+
 def cmd_rollback(a: argparse.Namespace) -> None:
     """Undo a promote — the swap run a second time puts the previous tree back."""
     from . import export, swap
@@ -1000,6 +1017,13 @@ def main() -> None:
     pr.add_argument("slug", nargs="?", default="all")
     pr.add_argument("--allow-missing", action="store_true")
     pr.set_defaults(fn=cmd_promote)
+    rk = sub.add_parser("rebake", help="make baked maps anew with today's rules: export staged, wires, compare with the live map, levels audit; --promote puts live what passes")
+    rk.add_argument("slug", help="one map, or all")
+    rk.add_argument("--promote", action="store_true", help="put it live if nothing is lost and its levels are no worse; the one before is kept, for rollback")
+    rk.add_argument("--check", action="store_true", help="do not export: look over the web.staging that is there")
+    rk.add_argument("--anyway", action="store_true", help="let it pass although something is lost or worse")
+    rk.add_argument("--measure-water", action="store_true", help="measure the water again too, instead of keeping the map's water.json")
+    rk.set_defaults(fn=cmd_rebake)
     rb = sub.add_parser("rollback", help="put the previous tree back — the promote swap, run again")
     rb.add_argument("slug", nargs="?", default="all")
     rb.set_defaults(fn=cmd_rollback)
