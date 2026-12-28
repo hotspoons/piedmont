@@ -18,9 +18,18 @@ import type { WholeVehicle } from './types'
 import type { Part } from './def'
 import { GLB_LIMITS, lookAtGlb } from './glb'
 import { VEHICLES, type Vehicle } from './registry'
+import { type FromFile, type RigDrawn, type WheelsNow, drawRig } from './rigdraw'
+import type { Rig } from './rig/arms'
+import { refsOf } from './rig/glbtree'
+import { fitMatrix } from './rig/model'
 
 /** what a figure is moved by: a mode's state, or as much of a car's */
-export type Moved = Pick<ModeState, 'phase' | 'steer' | 'effort'>
+export type Moved = Pick<ModeState, 'phase' | 'steer' | 'effort'> & {
+  /** how the springs stand, from a physics that has some */
+  wheels?: WheelsNow | null
+  /** somebody is on it, and seen from outside: for a car one sits on and not in */
+  rider?: boolean
+}
 export interface Drawn { root: THREE.Object3D; move(s: Moved, dt: number): void }
 
 /** what is wrong with how a vehicle looks, by its id: what the editor shows, and the console */
@@ -175,23 +184,26 @@ export async function drawGltf(v: Vehicle): Promise<Drawn> {
   const d = v.def, m = d.model!, { bytes, most, item } = await fetchGlb(m.gltf!)
   const seen = lookAtGlb(bytes, most)
   if (!seen.ok) throw new Error(seen.errors.join(' '))
-  const scene = (await gltf().parseAsync(bytes.buffer as ArrayBuffer, '')).scene
-  orientAsset(scene, item)
-  return fitGltf(v.id, scene, d, seen)
+  const file = await gltf().parseAsync(bytes.buffer as ArrayBuffer, '')
+  // a rig was made for the file as it is
+  if (d.rig) return fitRigged(v.id, file.scene, d, seen, file.parser as unknown as FromFile)
+  orientAsset(file.scene, item)
+  return fitGltf(v.id, file.scene, d, seen)
 }
 export function fitGltf(id: string, scene: THREE.Object3D, d: WholeVehicle, names: { nodes: string[]; materials: string[] }): Drawn {
   const m = d.model ?? {}, root = new THREE.Group(), turned = new THREE.Group(), moving = new Moving()
-  turned.add(scene)
+  turned.add(stoodUp(scene, m.up))
   turned.rotation.y = -((m.turn ?? 0) * Math.PI) / 180
   root.add(turned)
   root.updateMatrixWorld(true)
   const box = new THREE.Box3().setFromObject(turned), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3())
   if (!(size.x > 1e-6 && size.y > 1e-6)) throw new Error('There is nothing to see in the model.')
   if (size.z > size.x * 1.15 && d.size.length > d.size.width) say(id, 'The model is longer sideways than forwards. Its nose should point along +x: set model.turn to 90 or -90.')
-  const k = d.size.length / size.x, water = VEHICLES.movements()[d.movement.model]?.medium === 'water'
+  const k = m.scale ?? d.size.length / size.x, water = VEHICLES.movements()[d.movement.model]?.medium === 'water'
   turned.scale.setScalar(k)
   // on its wheels; a boat's own zero is the waterline
   turned.position.set(-mid.x * k, water ? 0 : -box.min.y * k, -mid.z * k)
+  if (m.scale !== undefined && m.middle) turned.position.set(-m.middle[0], -m.middle[1], -m.middle[2])
   root.updateMatrixWorld(true)
 
   // the loader takes some letters out of names, and so must we to find them again
@@ -224,6 +236,21 @@ export function fitGltf(id: string, scene: THREE.Object3D, d: WholeVehicle, name
   for (const o of nodes(slots.rotors)) mount(o, 'rotor')
   for (const o of nodes(slots.props)) mount(o, 'prop')
 
+  coat(root, d, slots)
+  const s = nodes(slots.seat)[0]
+  if (s && !d.seats?.length) root.userData.seat = root.worldToLocal(s.getWorldPosition(new THREE.Vector3())).toArray()
+  return { root, move: (st, dt) => moving.move(st, dt) }
+}
+/** a model that lies on its side in its file, on its feet */
+function stoodUp(scene: THREE.Object3D, up: 'y' | 'z' | '-z' | 'x' | '-x' | '-y' = 'y'): THREE.Object3D {
+  if (up === 'y') return scene
+  const g = new THREE.Group()
+  g.applyMatrix4(new THREE.Matrix4().fromArray(fitMatrix({ up, turn: 0, scale: 1, middle: [0, 0, 0] })))
+  g.add(scene)
+  return g
+}
+/** its paint, its glass and its shadow */
+function coat(root: THREE.Object3D, d: WholeVehicle, slots: Record<string, string[]>): void {
   const paint = d.paints?.[0], coloured = new Set(slots.paint), clear = new Set(slots.glass), under = (o: THREE.Object3D | null, set: Set<string>): boolean => !!o && (set.has(o.name) || under(o.parent, set))
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
@@ -234,9 +261,80 @@ export function fitGltf(id: string, scene: THREE.Object3D, d: WholeVehicle, name
     if (paint && (coloured.has(mat.name) || under(mesh, coloured))) { const own = mat.clone(); own.color.set(paint); Object.assign(own, d.finish?.roughness === undefined ? {} : { roughness: d.finish.roughness }, d.finish?.metalness === undefined ? {} : { metalness: d.finish.metalness }); mesh.material = own }
     if ((clear.has(mat.name) || under(mesh, clear)) && !mat.transparent) { const own = mat.clone(); own.transparent = true; own.opacity = 0.35; own.roughness = 0.05; own.depthWrite = false; mesh.material = own }
   })
-  const s = nodes(slots.seat)[0]
-  if (s && !d.seats?.length) root.userData.seat = root.worldToLocal(s.getWorldPosition(new THREE.Vector3())).toArray()
-  return { root, move: (st, dt) => moving.move(st, dt) }
+}
+
+/** how far the springs of a vehicle are pushed in as it stands, m */
+const sagOf = (d: WholeVehicle): number => { const k = ((d.movement as { handling?: { overrides?: Record<string, number> } }).handling?.overrides?.suspensionStiffness ?? 90) || 90; return Math.min(0.4, 9.81 / (4 * k)) }
+/** a model whose wheels stand on springs (docs/dev/vehicles.md) */
+export function fitRigged(id: string, scene: THREE.Object3D, d: WholeVehicle, names: { nodes: string[]; materials: string[] }, file: FromFile): Drawn {
+  const m = d.model ?? {}, rig = d.rig as Rig, root = new THREE.Group(), body = new THREE.Group(), turned = new THREE.Group(), light = d.movement.model !== 'car'
+  root.add(body)
+  body.add(turned)
+  turned.add(scene)
+  turned.applyMatrix4(new THREE.Matrix4().fromArray(fitMatrix({ up: m.up ?? 'y', turn: m.turn ?? 0, scale: m.scale ?? 1, middle: m.middle ?? [0, 0, 0] })))
+  root.updateMatrixWorld(true)
+  for (const ref of m.leave_out ?? []) hideNode(scene, file, ref)
+  const { slots } = findSlots(names.nodes, names.materials, m.nodes), drawn: RigDrawn = drawRig(body, scene, rig, file, light ? 0.06 : sagOf(d))
+  if (drawn.missing.length) say(id, `The model has no ${drawn.missing.slice(0, 5).join(', ')}${drawn.missing.length > 5 ? ' and others' : ''}: the file has changed since its wheels were found. Make it a vehicle again.`)
+  coat(root, d, slots)
+  // on the car model nobody is drawn inside; on what has a saddle there is, while it is ridden
+  const who = light ? null : driver(d)
+  if (who) { who.root.visible = false; body.add(who.root) }
+  const sway = light ? new Sway(rig) : null, none: number[] = []
+  drawn.move(0, { travel: none, ask: 0 })
+  return {
+    root,
+    move: (s, dt) => {
+      if (who && s.rider !== undefined) who.root.visible = s.rider
+      if (!sway) return drawn.move(s.phase, s.wheels ?? { travel: none, ask: s.steer })
+      sway.step(s.phase, dt)
+      body.position.y = sway.sinks
+      body.rotation.z = sway.dips
+      drawn.move(s.phase, { travel: sway.travel, ask: s.steer })
+    },
+  }
+}
+/** what is not drawn: the node's own meshes, and not what hangs from it */
+function hideNode(scene: THREE.Object3D, file: FromFile, ref: string): void {
+  const at = refsOf((file.json.nodes ?? []).map((n) => n.name)).indexOf(ref), gone: THREE.Object3D[] = []
+  if (at < 0) return
+  scene.traverse((o) => { if (file.associations.get(o)?.nodes === at) gone.push(o) })
+  for (const o of gone) for (const c of [o, ...o.children.filter((x) => file.associations.get(x)?.nodes === undefined)]) if ((c as THREE.Mesh).isMesh) { if (c.children.length) c.layers.set(31); else c.removeFromParent() }
+}
+/**
+ * The springs of what has none in the physics: a motorcycle dives on its fork when it brakes and sits down when it pulls
+ * away. Only to be looked at: it follows the speed, and nothing follows it.
+ */
+class Sway {
+  readonly travel: number[]
+  sinks = 0
+  dips = 0
+  private was: number | null = null
+  private speed = 0
+  private pull = 0
+  private readonly ends: { x: number; bump: number; t: number; v: number }[]
+  private readonly of: number[]
+  constructor(rig: Rig) {
+    this.ends = [rig.axles[0], rig.axles[rig.axles.length - 1]].map((a) => ({ x: a.wheels[0].at[0], bump: a.hang === 'fixed' ? 0 : a.bump ?? 0.08, t: 0, v: 0 }))
+    this.of = rig.axles.flatMap((a, i) => a.wheels.map(() => (i ? 1 : 0)))
+    this.travel = this.of.map(() => 0)
+  }
+  step(phase: number, dt: number): void {
+    if (dt > 0) {
+      const v = this.was === null ? 0 : (phase - this.was) / dt, a = Math.max(-12, Math.min(12, (v - this.speed) / dt))
+      this.pull += (a - this.pull) * Math.min(1, dt * 6)
+      if (this.was !== null) this.speed = v
+      this.was = phase
+      for (const [i, e] of this.ends.entries()) {
+        const want = Math.max(-e.bump * 0.5, Math.min(e.bump * 0.8, (i ? 1 : -1) * this.pull * e.bump * 0.075))
+        for (let left = Math.min(dt, 0.1); left > 0; left -= 1 / 120) { const h = Math.min(left, 1 / 120); e.v += ((want - e.t) * 160 - e.v * 16) * h; e.t += e.v * h }
+      }
+    }
+    const [f, b] = this.ends, long = Math.max(0.2, f.x - b.x)
+    this.dips = (b.t - f.t) / long
+    this.sinks = -(f.t - this.dips * -f.x)
+    this.of.forEach((e, i) => { this.travel[i] = this.ends[e].t })
+  }
 }
 
 /* ---- the whole thing ---------------------------------------------------------------------------- */
