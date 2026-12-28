@@ -8,6 +8,7 @@
 // A logo is drawn as an opaque quad that knows the colour of the board behind it and paints that
 // wherever the logo is clear: no sorting, no cut-out edge, and no box round it, at any distance. All the
 // logos of a cell are one mesh, and all cells share one material.
+import { warmup } from '../gpu/warmup'
 import * as THREE from 'three'
 import { upkeep } from '../visuals/upkeep'
 import { loadBakedTexture } from '../assets/textures'
@@ -178,7 +179,9 @@ export class SiteLogos {
         clearTimeout(late)
         t.anisotropy = 8
         if (!(t as unknown as { isCompressedTexture?: boolean }).isCompressedTexture) t.minFilter = THREE.LinearMipmapLinearFilter
-        done(logoMaterial(t))
+        const mat = logoMaterial(t), one = new LogoQuads(mat)
+        one.add([[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], [0, 1, 0], [1, 1, 1], { id: '', uv: [0, 0, 1, 1] } as unknown as LogoFace, 0)
+        void warmup.add(one.mesh()!).then(() => done(mat))
       }, () => { clearTimeout(late); done(null) })
     }))
   }

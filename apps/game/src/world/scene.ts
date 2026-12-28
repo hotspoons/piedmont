@@ -2365,7 +2365,7 @@ if (uLodOn > 0.5) {
     return best
   }
   let due = false // as of the last yield: asked for every tick it would cost more than the work
-  const pumpSlice = () => Math.max(sliceFor(scaledMs(T.STREAM_BUDGET_MS), frameIdle, due), landing() ? landingSlice(due) : 0)
+  const pumpSlice = () => Math.max(sliceFor(scaledMs(T.STREAM_BUDGET_MS), frameIdle, due), landing() ? landingSlice(due, performance.now() - landedAt) : 0)
   /**
    * Over nought while a road is being taken into the network, or a house's drive is: another one started
    * in the middle would be met by half of it. Only what stands beside the roads is interrupted.
