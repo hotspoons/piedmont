@@ -1300,7 +1300,7 @@ export let CAR_PROBE_REACH = 60
 /**
  * 512, not 1048: the probe is seen through the car's roughness, and at 175 mph the capture ran
  * nearly continuously (a face a frame, a whole scene render each) — 4–5 ms of CPU and the GPU to
- * match (2026-10-08). Half the resolution is a quarter of the fill; CAR_PROBE_MOVE 60 keeps the
+ * match (2026-10-08). Half the resolution is a quarter of the fill; CAR_PROBE_MOVE 40 keeps the
  * move trigger from re-arming every third of a second at speed.
  */
 export let CAR_PROBE_RES = 512
@@ -1324,7 +1324,7 @@ export let CAR_PROBE_SPREAD = 1
 /** frames from one face of a refresh to the next */
 export let CAR_PROBE_EVERY = 2
 /** live mode: metres the car may move before the probe is re-captured; 0 disables the movement gate */
-export let CAR_PROBE_MOVE = 60
+export let CAR_PROBE_MOVE = 40
 /**
  * Environment-map reflections on shiny surfaces (paint, glass, water). The sky is already an
  * environment map; this is how hard those surfaces mirror it. Rough roads stay diffuse.

@@ -173,3 +173,10 @@ held out of are in `gunSeat` in `main.ts`.
 - Only the car and the boats have engine sounds.
 - Waves do not move the drawn water up and down, so a boat in a swell tilts more than it rises.
 - A boat left standing is solid where it was left, and does not drift.
+
+## What goes into a car
+
+`modes/gear.ts`. A vehicle whose definition says `fits` goes into a car with whoever wears or rides it: `tickRide` offers them
+the cars, `boarded` stows it (`CarGear`, a list for each car, kept while the car exists), `getOut` never puts anything on, and
+`openGear` lists it beside the car. The list is a `ProgramMenus` of the engine's own (`ownMenu`), so it has the same rows, keys
+and buttons as a game's. To give the list more to do, add rows in `gearRows` and what they do in `openGear`.

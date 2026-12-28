@@ -16,9 +16,11 @@ export class DoorButton {
   button: string | null = null
   private t = 0
   private spent = false
+  private readonly holdS: number
+  constructor(holdS = HOLD_S) { this.holdS = holdS }
 
   /** 0…1 of the hold, for the sign; 0 while it may still be a press, and once it is done */
-  get progress(): number { return this.button && !this.spent && this.t > SHOWS ? Math.min(1, (this.t - SHOWS) / (HOLD_S - SHOWS)) : 0 }
+  get progress(): number { return this.button && !this.spent && this.t > SHOWS ? Math.min(1, (this.t - SHOWS) / (this.holdS - SHOWS)) : 0 }
 
   press(button: string): void { this.button = button; this.t = 0; this.spent = false }
   /** it was for nothing: a menu opened over it */
@@ -34,7 +36,7 @@ export class DoorButton {
     }
     if (this.spent) return null
     this.t += dt
-    if (this.t < HOLD_S) return null
+    if (this.t < this.holdS) return null
     this.spent = true
     return 'hold'
   }

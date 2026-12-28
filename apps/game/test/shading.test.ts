@@ -97,7 +97,7 @@ describe('the car reflection probe', () => {
     injectCarProbe(shader)
     // a dielectric reflects ~4% head-on, a metal on the whole face: this is what makes a shiny car
     // read as a mirror square-on instead of only at its edges.
-    expect(shader.fragmentShader).toContain('mix(0.04, 1.0, clamp(metalness, 0.0, 1.0))')
+    expect(shader.fragmentShader).toContain('vec3 cpBase = mix(vec3(0.04), clamp(diffuseColor.rgb')
     // the global REFLECT dial reaches the probe, not just the sky map it replaces
     expect(shader.uniforms.uCarProbeGain).toBe(carProbeGain)
     expect(shader.vertexShader).toContain('varying vec3 vCarWorld;')

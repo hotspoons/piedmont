@@ -469,13 +469,24 @@ FEATURE_FILTERS = [
 
 
 def relation_buildings(els: list[dict]) -> tuple[list[dict], set[int]]:
+    """`relation_areas` of whatever is a building (2026-12-25)."""
+    return relation_areas(els, lambda tags: "building" in tags)
+
+
+def is_water(tags: dict) -> bool:
+    return tags.get("natural") == "water" or tags.get("waterway") == "riverbank"
+
+
+def relation_areas(els: list[dict], wanted) -> tuple[list[dict], set[int]]:
     """
-    Building RELATIONS as polygons with their courtyards, and the ways that are their outlines.
+    RELATIONS as polygons with their holes, and the ways that are their outlines.
 
     OSM maps any building with a courtyard as a multipolygon relation whose member ways carry no
     tags, so a query for `way[building]` never sees it. In downtown Washington that was the whole
     Federal Triangle: the IRS, Justice, EPA and the National Archives were bare ground
     (2026-12-25). A relation with several outlines is several footprints with one set of tags.
+    A river's banks are mapped the same way, in pieces, round its islands: `way[natural]` had none
+    of the Patuxent and none of the Potomac (2026-12-28).
     """
     from shapely.ops import polygonize, unary_union
 
@@ -485,7 +496,7 @@ def relation_buildings(els: list[dict]) -> tuple[list[dict], set[int]]:
         if el.get("type") != "relation":
             continue
         tags = el.get("tags", {})
-        if tags.get("type") not in ("multipolygon", "building", None) or "building" not in tags:
+        if tags.get("type") not in ("multipolygon", "building", None) or not wanted(tags):
             continue
         lines: dict[str, list] = {"outer": [], "inner": []}
         for m in el.get("members", []):
@@ -527,6 +538,18 @@ def add_relation_buildings(fc: dict, poly: str, cache: Path) -> int:
     return len(feats)
 
 
+def add_relation_water(fc: dict, poly: str, cache: Path) -> int:
+    """Fetch the lakes and river banks that are relations into a feature collection, in place."""
+    els = overpass(f'[out:json][timeout:180];(relation[natural=water](poly:"{poly}");relation[waterway=riverbank](poly:"{poly}"););out geom;', cache)["elements"]
+    feats, outlines = relation_areas(els, is_water)
+    have = {f["id"] for f in feats}
+    # an outline tagged like its relation is the same lake again, without its islands
+    fc["features"] = [f for f in fc["features"] if f.get("id") not in have
+                      and not (f["properties"].get("osm_type") == "way" and is_water(f["properties"]) and int(f["properties"]["osm_id"]) in outlines)]
+    fc["features"].extend(feats)
+    return len(feats)
+
+
 def _poly_filter(road_band: Polygon, frame: Frame) -> str:
     poly = road_band.simplify(15)
     if poly.geom_type != "Polygon":  # a tight curve can buffer into pieces; the hull is fine for a filter
@@ -549,13 +572,14 @@ def features(road_band: Polygon, frame: Frame, cache: Path) -> dict:
         elif el["type"] == "way" and el.get("geometry"):
             coords = [[p["lon"], p["lat"]] for p in el["geometry"]]
             closed = len(coords) > 3 and coords[0] == coords[-1]
-            is_area = closed and (tags.get("area") == "yes" or any(k in tags for k in ("building", "landuse", "natural", "leisure", "amenity")) and "highway" not in tags and "barrier" not in tags)
+            is_area = closed and (tags.get("area") == "yes" or (tags.get("waterway") == "riverbank" or any(k in tags for k in ("building", "landuse", "natural", "leisure", "amenity"))) and "highway" not in tags and "barrier" not in tags)
             geom = {"type": "Polygon", "coordinates": [coords]} if is_area else {"type": "LineString", "coordinates": coords}
         else:
             continue
         feats.append({"type": "Feature", "id": f"{el['type']}/{el['id']}", "properties": {"osm_type": el["type"], "osm_id": el["id"], **tags}, "geometry": geom})
     fc = {"type": "FeatureCollection", "features": feats}
     add_relation_buildings(fc, poly, cache)
+    add_relation_water(fc, poly, cache)
     return fc
 
 

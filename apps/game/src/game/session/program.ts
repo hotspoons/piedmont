@@ -683,7 +683,7 @@ export interface GameApi {
      */
     menu(spec: GameMenuSpec): GameMenuHandle
     /**
-     * A direction of the D-pad, pressed while no menu is open. The engine binds nothing to it. `key`
+     * A direction of the D-pad, pressed while no menu is open. Left and right you do not bind change vehicle, down opens the map. `key`
      * is a key for the same thing, by its code: `{ key: 'KeyO' }`; a key the player has bound to
      * something keeps what it does. Returns what stops it.
      */

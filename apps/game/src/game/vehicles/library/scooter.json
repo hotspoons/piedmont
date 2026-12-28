@@ -10,6 +10,7 @@
   "size": { "length": 1, "width": 0.5, "height": 1 },
   "body": { "radius": 0.32, "height": 1.9, "step": 0.15 },
   "enter": "Get on",
+  "fits": true,
   "camera": { "back": 3.8, "up": 1, "look": 1.25, "eye": [0.05, 1.72] },
   "movement": {
     "model": "wheels",

@@ -114,7 +114,7 @@ describe('where logos came from', () => {
     expect(said([l('a.com')])).toEqual([expect.stringMatching(/Logo\.dev/)])
     const page = 'https://commons.wikimedia.org/wiki/File:B.svg'
     const got = said([l('a.com', { from: 'website' }), l('b.com', { name: 'Bee', from: 'commons', page, licence: 'CC BY-SA 4.0', author: 'Ann' }), l('c.com', { from: 'commons', page, licence: 'Public domain' })])
-    expect(got).toEqual([expect.stringMatching(/websites and Wikimedia Commons/), 'Bee logo: Ann · CC BY-SA 4.0 !'])
+    expect(got).toEqual([expect.stringMatching(/websites and Wikimedia Commons/i), 'Bee, by Ann · CC BY-SA 4.0 !'])
   })
   it('are one line on the screen, and only a licence puts another there', () => {
     const b = briefCredits({ logos: logoCredits({ logos: [l('b.com', { name: 'Bee', from: 'commons', page: '', licence: 'CC BY-SA 4.0', author: 'Ann' })] }), climate: {}, landuse: [1] } as unknown as Manifest)

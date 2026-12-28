@@ -13,7 +13,7 @@ const CELL = 64
 export interface Waves { look?: string; size: number; flow?: { x: number; y: number } }
 export interface WaterHere { y: number; depth: number; /** there is a bridge over it: nothing about the ground there says how deep it is */ under?: boolean }
 
-type Item = { ring: [number, number][]; z: number; /** how much lower than at its middle a great lake lies here, the earth being round */ fall?: (x: number, y: number) => number; waves: Waves } | { a: [number, number, number]; b: [number, number, number]; half: number; waves: Waves }
+type Item = { ring: [number, number][]; z: number; /** how much lower than at its middle a great lake lies here, the earth being round */ fall?: (x: number, y: number) => number; waves: Waves } | { a: [number, number, number]; b: [number, number, number]; half: number; /** at `b`, where it is not as wide as at `a` */ to: number; waves: Waves }
 
 /** a lake this big is drawn following the earth */
 export const BIG_M2 = 1e6
@@ -49,11 +49,12 @@ export class WaterIndex {
     for (const l of w?.lines ?? []) {
       if (l.culvert || !l.pts || this.seen.has(`l${l.id}:${l.pts[0]}`)) continue
       this.seen.add(`l${l.id}:${l.pts[0]}`)
-      const half = Math.max(0.3, l.width_m / 2)
+      const halfAt = (i: number) => Math.max(0.3, (l.pts[i][3] ?? l.width_m) / 2)
       for (let i = 0; i + 1 < l.pts.length; i++) {
-        const a = l.pts[i], b = l.pts[i + 1]
+        const p = l.pts[i], q = l.pts[i + 1], a: [number, number, number] = [p[0], p[1], p[2]], b: [number, number, number] = [q[0], q[1], q[2]]
+        const from = halfAt(i), to = halfAt(i + 1), half = Math.max(from, to)
         const n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
-        this.put({ a, b, half, waves: { look: l.look, size: 1, flow: { x: (b[0] - a[0]) / n, y: -(b[1] - a[1]) / n } } }, Math.min(a[0], b[0]) - half, Math.min(a[1], b[1]) - half, Math.max(a[0], b[0]) + half, Math.max(a[1], b[1]) + half)
+        this.put({ a, b, half: from, to, waves: { look: l.look, size: 1, flow: { x: (b[0] - a[0]) / n, y: -(b[1] - a[1]) / n } } }, Math.min(a[0], b[0]) - half, Math.min(a[1], b[1]) - half, Math.max(a[0], b[0]) + half, Math.max(a[1], b[1]) + half)
       }
     }
   }
@@ -72,8 +73,9 @@ export class WaterIndex {
         if (inside) { const depth = Math.min(3, d * 0.5); if (!best || depth > best.depth) best = { y: it.z + T.WATER_DEPTH * 0.5 + (it.fall?.(x, y) ?? 0), depth, waves: it.waves } }
       } else {
         const q = toSegment(x, y, it.a[0], it.a[1], it.b[0], it.b[1])
-        if (q.d < it.half) {
-          const depth = Math.min(2.5, it.half * 0.25) * (1 - (q.d / it.half) ** 2)
+        const half = it.half + (it.to - it.half) * q.t
+        if (q.d < half) {
+          const depth = Math.min(2.5, half * 0.25) * (1 - (q.d / half) ** 2)
           if (!best || depth > best.depth) best = { y: it.a[2] + (it.b[2] - it.a[2]) * q.t + T.WATER_DEPTH, depth, waves: it.waves }
         }
       }

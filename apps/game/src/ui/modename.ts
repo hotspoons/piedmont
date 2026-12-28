@@ -42,17 +42,19 @@ export class RidePrompt {
   constructor(press: () => void) { this.press = press }
 
   /** null takes it down */
-  show(what: { key: string; text: string } | null): void {
-    const now = what ? `${what.key}|${what.text}` : ''
+  show(what: { key: string; text: string } | null, also: { key: string; text: string; press: () => void } | null = null): void {
+    const now = [what, also].map((w) => (w ? `${w.key}|${w.text}` : '')).join('||')
     if (now === this.now) return
     this.now = now
     this.root.replaceChildren()
-    if (!what) return
-    const b = button({ label: what.text, onClick: this.press })
-    // the keyboard stays with the player
-    b.tabIndex = -1
-    if (what.key) b.prepend(el('kbd', '', what.key))
-    this.root.append(b)
+    for (const w of [what && { ...what, press: this.press }, also]) {
+      if (!w) continue
+      const b = button({ label: w.text, onClick: w.press })
+      // the keyboard stays with the player
+      b.tabIndex = -1
+      if (w.key) b.prepend(el('kbd', '', w.key))
+      this.root.append(b)
+    }
   }
 }
 

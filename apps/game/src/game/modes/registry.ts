@@ -180,6 +180,8 @@ export interface ModeRow {
   board?: Board
   /** a person, who can get into things */
   boards?: boolean
+  /** worn or ridden by somebody who may get into a car with it (modes/gear.ts) */
+  fits?: boolean
   /** it drives at night: where its lamps are (game/vehicle/lamprig.ts) */
   lamps?: LampPlace
   /** the noise it makes, where that is a jet's (audio/roar.ts) */

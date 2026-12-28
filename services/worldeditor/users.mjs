@@ -23,7 +23,8 @@ import { promisify } from 'node:util'
 const derive = promisify(scrypt)
 
 export const ROLES = ['admin', 'user']
-export const MIN_PASSWORD = 12
+/** how long a password has to be. `PIEDMONT_EDITOR_MIN_PASSWORD` says otherwise; at 1 anything will do: whose editor it is decides */
+export const minPassword = (env = process.env) => Math.max(1, Math.min(64, Math.round(Number(env.PIEDMONT_EDITOR_MIN_PASSWORD)) || 12))
 export const MAX_PASSWORD = 256
 const NAME = /^[a-z0-9][a-z0-9._@-]{0,63}$/
 /** 32 MiB and about 80 ms a guess. Kept with each hash, so it can be raised for new ones. */
@@ -33,10 +34,11 @@ const bad = (message, status = 400) => Object.assign(new Error(message), { statu
 export const nameOf = (s) => String(s ?? '').normalize('NFKC').trim().toLowerCase()
 
 /** what is wrong with a password, or null. Length and nothing else: rules about digits make worse ones */
-export function weak(password, username = '') {
+export function weak(password, username = '', min = minPassword()) {
   if (typeof password !== 'string' || !password) return 'Type a password.'
-  if (password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters. A few words in a row are easy to remember.`
+  if (password.length < min) return `Use at least ${min} characters. A few words in a row are easy to remember.`
   if (password.length > MAX_PASSWORD) return `Use at most ${MAX_PASSWORD} characters.`
+  if (min < 8) return null
   if (new Set(password).size < 5) return 'That is too easy to guess: it repeats a few characters.'
   if (username && password.toLowerCase() === nameOf(username)) return 'The password cannot be the user name.'
   return null

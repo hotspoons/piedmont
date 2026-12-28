@@ -22,7 +22,11 @@ export interface Who {
   setup: boolean
   /** ways in besides a password: each is a link */
   providers: { id: string; label: string }[]
+  /** how long a new password has to be (PIEDMONT_EDITOR_MIN_PASSWORD) */
+  minPassword?: number
 }
+
+export const passwordHint = (min = 12): string => (min > 1 ? `At least ${min} characters. A few words in a row are easy to remember.` : 'Whatever you like.')
 
 /** A refusal, with the field it is about when the service named one. */
 export class Refused extends Error {

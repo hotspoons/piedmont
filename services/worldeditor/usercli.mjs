@@ -15,7 +15,7 @@ import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { Users, makePassword, weak } from './users.mjs'
+import { minPassword, Users, makePassword, weak } from './users.mjs'
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const args = process.argv.slice(2)
@@ -50,7 +50,7 @@ function ask(question) {
 
 async function password(username) {
   if (make) return makePassword()
-  const one = await ask(`Password for ${username} (at least 12 characters): `)
+  const one = await ask(`Password for ${username}${minPassword() > 1 ? ` (at least ${minPassword()} characters)` : ''}: `)
   const why = weak(one, username)
   if (why) throw new Error(why)
   if (process.stdin.isTTY && (await ask('The same again: ')) !== one) throw new Error('Those two are not the same.')

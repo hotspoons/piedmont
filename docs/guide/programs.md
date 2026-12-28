@@ -137,7 +137,8 @@ stays.
 
 ## The D-pad and a menu of your own
 
-The engine binds nothing to the D-pad: it is the game's.
+The D-pad is the game's. What a game leaves alone goes to the engine: ◀ and ▶ page its list of objectives if it has
+one, and else change vehicle, unless the game keeps the player in one (`api.ui.transport(false)`). ▼ opens the map.
 
 ```ts
 api.ui.on('up', openShop, { key: 'KeyU' })     // D-pad up, or U on a keyboard

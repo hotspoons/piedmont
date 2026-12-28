@@ -317,6 +317,7 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 |---|---|---|---|
 | `enter` | text |  | What the prompt says to somebody beside it: Get in, Get on, Mount. Without it nobody can get out of it or into it: it is the player's own body. |
 | `person` | true or false | `false` | It is somebody on foot, who can get into the others. |
+| `fits` | true or false | `false` | It goes into a car with whoever wears or rides it: they can get in without taking it off first, and take it out again beside the car. |
 | `seats` | list of groups |  | Where people sit. The first is the driver's: with a model of your own, the engine draws the driver there. |
 | `seats[].at` | 3 numbers, m | needed | The seat itself, under the hips: forward, up, right. |
 | `seats[].pose` | `sit`, `astride`, `stand`, `hidden` | `"sit"` | How they are on it. Hidden draws nobody, for a closed cabin. |

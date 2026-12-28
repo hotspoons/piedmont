@@ -41,6 +41,7 @@ for (const tex of kept.textures) {
 }
 const mat = new Float32Array(16)
 const params = new Float32Array([0, 4, 4, 1])
+const mover = new Float32Array(4), moved = new Float32Array(3)
 const uniforms = {
   uGiMap: { value: kept.textures[0] },
   uGiDepth: { value: kept.textures[1] },
@@ -48,6 +49,36 @@ const uniforms = {
   uGiMat: { value: mat },
   /** x = on, yz = size in texels, w = bounce strength */
   uGiParams: { value: params },
+  /** xyz the middle of what the player moves, w how far round it its shade reaches */
+  uGiMover: { value: mover },
+  /** how far it went since the map was made */
+  uGiMoved: { value: moved },
+}
+const GI_MOVED = /* glsl */ `
+uniform vec4 uGiMover;
+uniform vec3 uGiMoved;
+// where this was, seen from what moves: the shade under a car goes with the car
+vec3 giWas( vec3 wp ) {
+	float r = uGiMover.w;
+	return r > 0.0 ? wp - uGiMoved * ( 1.0 - smoothstep( r * 0.6, r, distance( wp, uGiMover.xyz ) ) ) : wp;
+}
+`
+const at = new THREE.Vector3(), before = new THREE.Vector3()
+let known = false
+/**
+ * WHAT THE PLAYER IS IN, once a frame before it is drawn. The materials read this map a frame late, by where they stood
+ * then. That is right for the world and wrong for what goes through it: the dark under a car at 90 m/s was laid a metre and
+ * a half behind it and the car itself was lit by the open road's share, a ghost that followed it about (Rich, 2026-12-28).
+ * So near the thing that moves the map is read where that spot was BESIDE IT. `reach` metres; null: nothing moves.
+ */
+export function giMover(p: THREE.Vector3 | null, reach: number): void {
+  if (!p) { known = false; mover[3] = 0; return }
+  at.copy(p)
+  const far = !known || at.distanceTo(before) > 12
+  mover[0] = p.x; mover[1] = p.y; mover[2] = p.z; mover[3] = far ? 0 : reach
+  moved[0] = p.x - before.x; moved[1] = p.y - before.y; moved[2] = p.z - before.z
+  if (!known) before.copy(p)
+  known = true
 }
 
 const GI_PARS = /* glsl */ `
@@ -55,11 +86,12 @@ uniform sampler2D uGiMap;
 uniform highp sampler2D uGiDepth;
 uniform mat4 uGiMat;
 uniform vec4 uGiParams;
+${GI_MOVED}
 vec4 giAt( vec3 viewPos ) {
 	vec4 open = vec4( 0.0, 0.0, 0.0, 1.0 );
 	if ( uGiParams.x < 0.5 ) return open;
 	vec3 wp = ( ( vec4( viewPos, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz;
-	vec4 clip = uGiMat * vec4( wp, 1.0 );
+	vec4 clip = uGiMat * vec4( giWas( wp ), 1.0 );
 	if ( clip.w < 0.1 ) return open;
 	vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
 	vec2 rim = min( uv, 1.0 - uv );
@@ -249,6 +281,7 @@ uniform vec2 uProj;
 uniform mat4 uCamWorld;
 uniform mat4 uOldMat;
 uniform float uBlend;
+${GI_MOVED}
 varying vec2 vUv;
 layout( location = 1 ) out highp float outDepth;
 void main() {
@@ -271,7 +304,7 @@ void main() {
 	vec4 res = mean;
 	vec2 n = vUv * 2.0 - 1.0;
 	vec4 wp = uCamWorld * vec4( n.x * z / uProj.x, n.y * z / uProj.y, - z, 1.0 );
-	vec4 clip = uOldMat * wp;
+	vec4 clip = uOldMat * vec4( giWas( wp.xyz ), 1.0 );
 	if ( uBlend < 1.0 && clip.w > 0.1 ) {
 		vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
 		if ( all( greaterThan( uv, vec2( 0.0 ) ) ) && all( lessThan( uv, vec2( 1.0 ) ) ) ) {
@@ -323,7 +356,7 @@ export class GiPass extends Pass {
       new THREE.ShaderMaterial({ name, vertexShader: VERT, fragmentShader, depthTest: false, depthWrite: false, blending: THREE.NoBlending, uniforms: Object.fromEntries(Object.entries(u).map(([k, value]) => [k, { value }])) })
     const lens = { tDepth: null, uProj: new THREE.Vector2(), uNear: 0.5, uFar: 1000 }
     this.trace = m('gi-trace', `#define HALF_PI 1.5707963\n#ifndef PI\n#define PI 3.14159265\n#endif\n${TRACE}`, { ...lens, tColor: null, uSize: new THREE.Vector2(), uFrame: 0, uRadius: 3, uSlices: 2, uSteps: 6 })
-    this.resolve = m('gi-resolve', RESOLVE, { tNew: this.traced.textures[0], tNewDepth: this.traced.textures[1], tOld: kept.textures[0], tOldDepth: kept.textures[1], uSize: new THREE.Vector2(), uProj: new THREE.Vector2(), uCamWorld: new THREE.Matrix4(), uOldMat: this.oldMat, uBlend: 1 })
+    this.resolve = m('gi-resolve', RESOLVE, { tNew: this.traced.textures[0], tNewDepth: this.traced.textures[1], tOld: kept.textures[0], tOldDepth: kept.textures[1], uSize: new THREE.Vector2(), uProj: new THREE.Vector2(), uCamWorld: new THREE.Matrix4(), uOldMat: this.oldMat, uBlend: 1, uGiMover: mover, uGiMoved: moved })
     this.keep = m('gi-keep', KEEP, { tNew: this.resolved.textures[0], tNewDepth: this.resolved.textures[1] })
   }
 
@@ -378,6 +411,7 @@ export class GiPass extends Pass {
 
     this.oldMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
     this.oldMat.toArray(mat)
+    if (known) before.copy(at)
     params[0] = 1
     params[1] = w
     params[2] = h

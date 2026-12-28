@@ -91,6 +91,8 @@ export class PowersLayer {
 
   /** the player's hands hold something that shoots: the strike key is a trigger */
   get trigger(): boolean { const p = this.powers; return !!p?.gun(p.crowd.me.e) }
+  /** more than one spell to go through */
+  get choosesSpell(): boolean { const p = this.powers; return (p?.peek(p.crowd.me.e)?.spells.length ?? 0) > 1 }
   /** the keys of this layer mean something */
   get armed(): boolean { const p = this.powers, h = p?.peek(p.crowd.me.e); return !!h && (h.spells.length > 0 || h.arms.length > 0) }
 

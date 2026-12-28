@@ -29,7 +29,9 @@ import { button, Dialog, el } from '../ui/shell'
 import type { Manifest } from './site'
 
 export interface Credit {
-  /** what to show */
+  /** what of the world it is: the first column of the full list */
+  what: string
+  /** whose it is */
   label: string
   /** the licence, when it is a condition rather than a courtesy */
   licence?: string
@@ -45,25 +47,25 @@ export function creditsFor(m: Manifest): Credit[] {
   const out: Credit[] = []
   const anyRoads = (m.spine?.segments?.length ?? 0) > 0 || (m.branches?.length ?? 0) > 0
   if (anyRoads || m.buildings?.length || m.vt?.count || m.landuse?.length) {
-    out.push({ label: '© OpenStreetMap contributors', licence: 'ODbL', href: 'https://www.openstreetmap.org/copyright', required: true, brief: '© OpenStreetMap contributors' })
+    out.push({ what: 'Roads, buildings, water, names', label: '© OpenStreetMap contributors', licence: 'ODbL', href: 'https://www.openstreetmap.org/copyright', required: true, brief: '© OpenStreetMap contributors' })
   }
   // `units` is a list on a network bake and a count on an older one; either way, having any at
   // all is what decides whether this site carries geology
   const geoUnits = (m.geology as { units?: unknown } | undefined)?.units
   if (Array.isArray(geoUnits) ? geoUnits.length > 0 : Number(geoUnits) > 0) {
-    out.push({ label: 'Geology: Macrostrat', licence: 'CC BY 4.0', href: 'https://macrostrat.org/', required: true, brief: 'Geology © Macrostrat' })
+    out.push({ what: 'Geology', label: 'Macrostrat', licence: 'CC BY 4.0', href: 'https://macrostrat.org/', required: true, brief: 'Geology © Macrostrat' })
   }
   const flora = m.flora as { evt?: unknown; canopy?: { source?: string } } | undefined
   if (flora?.canopy?.source && /meta|wri|global/i.test(String(flora.canopy.source))) {
-    out.push({ label: 'Canopy: Meta / WRI global canopy height', licence: 'CC BY 4.0', href: 'https://registry.opendata.aws/dataforgood-fb-forests/', required: true, brief: 'Tree heights © Meta, WRI' })
+    out.push({ what: 'Tree heights', label: 'Meta / WRI global canopy height', licence: 'CC BY 4.0', href: 'https://registry.opendata.aws/dataforgood-fb-forests/', required: true, brief: 'Tree heights © Meta, WRI' })
   }
   const lidar = m.lidar as { dataset?: string } | undefined
   if (lidar?.dataset) {
     const eu = /copernicus|glo-?30|eea/i.test(lidar.dataset)
     out.push(
       eu
-        ? { label: 'Elevation: Copernicus GLO-30 (© DLR, © Airbus DS, ESA)', href: 'https://spacedata.copernicus.eu/', required: true, brief: 'Elevation: Copernicus © DLR, Airbus DS, ESA' }
-        : { label: `Elevation: USGS 3DEP (${lidar.dataset.replace(/^TNM:/, '')})`, href: 'https://www.usgs.gov/3d-elevation-program' },
+        ? { what: 'Elevation', label: 'Copernicus GLO-30 (© DLR, © Airbus DS, ESA)', href: 'https://spacedata.copernicus.eu/', required: true, brief: 'Elevation: Copernicus © DLR, Airbus DS, ESA' }
+        : { what: 'Elevation', label: `USGS 3DEP (${lidar.dataset.replace(/^TNM:/, '')})`, href: 'https://www.usgs.gov/3d-elevation-program' },
     )
   }
   const naip = m.layers?.naip
@@ -71,25 +73,25 @@ export function creditsFor(m: Manifest): Credit[] {
     const s2 = /sentinel|s2/i.test(String((naip as { source?: string }).source ?? ''))
     out.push(
       s2
-        ? { label: 'Imagery: Copernicus Sentinel-2', href: 'https://sentinel.esa.int/', required: true, brief: 'Imagery: Copernicus Sentinel-2' }
-        : { label: 'Imagery: USDA NAIP', href: 'https://naip-usdaonline.hub.arcgis.com/' },
+        ? { what: 'Imagery', label: 'Copernicus Sentinel-2', href: 'https://sentinel.esa.int/', required: true, brief: 'Imagery: Copernicus Sentinel-2' }
+        : { what: 'Imagery', label: 'USDA NAIP', href: 'https://naip-usdaonline.hub.arcgis.com/' },
     )
   }
-  if (m.climate) out.push({ label: 'Climate behind the simulated weather: NASA POWER', href: 'https://power.larc.nasa.gov/' })
-  if (m.nightSky) out.push({ label: 'City light and haze over the night sky: NASA Black Marble (GIBS) and NASA POWER', href: 'https://earthdata.nasa.gov/gibs' })
+  if (m.climate) out.push({ what: 'Simulated weather', label: 'NASA POWER climate', href: 'https://power.larc.nasa.gov/' })
+  if (m.nightSky) out.push({ what: 'Night sky glow', label: 'NASA Black Marble (GIBS) and NASA POWER', href: 'https://earthdata.nasa.gov/gibs' })
   if (m.greenness) {
-    out.push({ label: 'The year of the grass and the trees: NASA MODIS MOD13Q1 (LP DAAC)', href: 'https://lpdaac.usgs.gov/products/mod13q1v061/' })
-    out.push({ label: 'Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021)', licence: 'CC BY 4.0', href: 'https://esa-worldcover.org/', required: true, brief: 'Land cover © ESA WorldCover 2021, with Copernicus data' })
+    out.push({ what: 'Seasons', label: 'NASA MODIS MOD13Q1 (LP DAAC)', href: 'https://lpdaac.usgs.gov/products/mod13q1v061/' })
+    out.push({ what: 'Land cover', label: '© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021)', licence: 'CC BY 4.0', href: 'https://esa-worldcover.org/', required: true, brief: 'Land cover © ESA WorldCover 2021, with Copernicus data' })
   }
   if (m.logos) {
     const { sources, commons } = m.logos
     const free = [sources.includes('website') ? 'their owners’ websites' : '', commons.length ? 'Wikimedia Commons' : ''].filter(Boolean).join(' and ')
-    if (free) out.push({ label: `Shop logos from ${free}; each is its owner’s trademark`, href: 'https://commons.wikimedia.org/wiki/Commons:Trademarks' })
+    if (free) out.push({ what: 'Shop logos', label: `${free[0].toUpperCase()}${free.slice(1)}; each is its owner’s trademark`, href: 'https://commons.wikimedia.org/wiki/Commons:Trademarks' })
     // a licence of its own is named with its author; most plain logos are free of copyright and have none
-    for (const c of commons) if (/^(cc|gfdl|fal|attribution|odbl|ogl)/i.test(c.licence) && !/^cc0/i.test(c.licence)) out.push({ label: `${c.name} logo: ${c.author || 'Wikimedia Commons'}`, licence: c.licence, href: c.page, required: true })
-    if (sources.includes('logo.dev')) out.push({ label: 'Logos provided by Logo.dev; each is its owner’s trademark', href: 'https://logo.dev' })
+    for (const c of commons) if (/^(cc|gfdl|fal|attribution|odbl|ogl)/i.test(c.licence) && !/^cc0/i.test(c.licence)) out.push({ what: 'Shop logo', label: `${c.name}, by ${c.author || 'Wikimedia Commons'}`, licence: c.licence, href: c.page, required: true })
+    if (sources.includes('logo.dev')) out.push({ what: 'Shop logos', label: 'Logos provided by Logo.dev; each is its owner’s trademark', href: 'https://logo.dev' })
   }
-  if (flora?.evt) out.push({ label: 'Vegetation: LANDFIRE EVT (USGS/USFS)', href: 'https://landfire.gov/' })
+  if (flora?.evt) out.push({ what: 'Vegetation', label: 'LANDFIRE EVT (USGS/USFS)', href: 'https://landfire.gov/' })
   return out
 }
 
@@ -100,12 +102,12 @@ export function creditsFor(m: Manifest): Credit[] {
  */
 const SKY_CREDITS: Credit[] = [
   {
-    label: 'Milky Way: NASA/Goddard SVS (Ernie Wright) · Gaia DR2: ESA/Gaia/DPAC',
+    what: 'Milky Way', label: 'NASA/Goddard SVS (Ernie Wright) · Gaia DR2: ESA/Gaia/DPAC',
     href: 'https://svs.gsfc.nasa.gov/4851/',
   },
   // asked for only when somebody chooses real weather; credited either way, like the sky
-  { label: 'Real weather: US National Weather Service, and reports and radar from the Iowa Environmental Mesonet, Iowa State University', href: 'https://mesonet.agron.iastate.edu/' },
-  { label: 'Game pictures: game-icons.net, by Lorc, Delapouite and contributors', href: 'https://game-icons.net/', licence: 'CC BY 3.0', required: true, brief: 'Icons: game-icons.net' },
+  { what: 'Real weather', label: 'US National Weather Service, and reports and radar from the Iowa Environmental Mesonet, Iowa State University', href: 'https://mesonet.agron.iastate.edu/' },
+  { what: 'Game icons', label: 'game-icons.net, by Lorc, Delapouite and contributors', href: 'https://game-icons.net/', licence: 'CC BY 3.0', required: true, brief: 'Icons: game-icons.net' },
 ]
 
 /** what the card says: a line for each licence that asks for one, and one line for every logo there is */
@@ -173,12 +175,23 @@ export class Attribution {
 
   private showAll() {
     const d = new Dialog({ title: 'Sources and licences', icon: 'map', size: 'md' })
-    const list = el('div', 'attrib-full')
+    const table = el('table', 'attrib-table'), top = el('tr'), rows = el('tbody'), head = el('thead')
+    for (const t of ['For', 'Source', 'Licence']) { const h = el('th', '', t); h.scope = 'col'; top.append(h) }
+    head.append(top)
+    let last = ''
     for (const c of this.credits) {
-      const row = this.link(c, c.label, 'attrib-row')
-      if (c.licence) row.append(el('span', 'attrib-licence', c.licence))
-      list.append(row)
+      const tr = el('tr'), what = el('th', '', c.what === last ? '' : c.what), from = el('td')
+      what.scope = 'row'
+      // a second line for the same thing says so to a reader that cannot see the first
+      if (c.what === last) { what.ariaLabel = c.what; tr.className = 'more' }
+      last = c.what
+      from.append(this.link(c, c.label, ''))
+      tr.append(what, from, el('td', 'attrib-licence', c.licence ?? ''))
+      rows.append(tr)
     }
+    table.append(head, rows)
+    const list = el('div', 'attrib-full')
+    list.append(table)
     d.body.append(list)
     d.open()
   }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Channels, earthFall, seaOver } from '../src/world/channels'
+import { WaterIndex } from '../src/world/waterindex'
 import type { WaterLine } from '../src/world/water'
 
 const line = (pts: [number, number, number][], width_m = 12, culvert = false): WaterLine => ({ id: 'a', kind: 'stream', name: 'a', width_m, culvert, length_m: 100, fall_m: 0, pts, falls: [] })
@@ -13,6 +14,16 @@ describe('channels', () => {
     expect(c.at(50, -42)).toBe(true) // 5.7 m off the middle of a 12 m creek
     expect(c.at(50, -42, 1)).toBe(false) // the shallows
     expect(c.at(50, -40)).toBe(false)
+  })
+  it('is as wide at each point as the banks are there', () => {
+    const c = new Channels()
+    c.add([{ ...line([[0, 0, 5], [100, 0, 5], [200, 0, 5]]), pts: [[0, 0, 5, 10], [100, 0, 5, 10], [200, 0, 5, 50]] }])
+    expect(c.at(50, 8)).toBe(false)
+    expect(c.at(190, 12)).toBe(true)
+    const w = new WaterIndex()
+    w.add({ lines: [{ ...line([]), pts: [[0, 0, 5, 10], [100, 0, 5, 50]] }], areas: [] })
+    expect(w.at(10, 12)).toBeNull()
+    expect(w.at(90, 18)).not.toBeNull()
   })
   it('leaves the ground over a culvert alone', () => {
     const c = new Channels()

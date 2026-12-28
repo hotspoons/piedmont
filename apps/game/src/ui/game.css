@@ -386,7 +386,7 @@ body.finished .drivepad, body.finished .movepad, body.finished .radpad { display
 .modename-note { font-size: var(--text-sm); opacity: 0.8; }
 body.chrome-off .modename, body.paused .modename { display: none; }
 @media (max-width: 640px) { .modename-side { display: none; } .modename-row { display: block; } }
-.rideprompt { position: fixed; left: 50%; bottom: 24%; transform: translateX(-50%); z-index: var(--z-panel); }
+.rideprompt { position: fixed; left: 50%; bottom: 24%; transform: translateX(-50%); z-index: var(--z-panel); display: grid; gap: var(--s2); justify-items: center; }
 .rideprompt:empty { display: none; }
 .rideprompt .btn { gap: var(--s2); white-space: nowrap; }
 body.chrome-off .rideprompt, body.paused .rideprompt { display: none; }
