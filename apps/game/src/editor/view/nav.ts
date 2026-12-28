@@ -111,6 +111,7 @@
 // OrbitControls meaning — the draw lock holds rotate and pan and leaves zoom — and a wheel that a
 // tool already took (`defaultPrevented`: shift+wheel rotating a placement) is left alone.
 import * as THREE from 'three'
+import { VIEW_FAR } from '../../world/site'
 import {
   clamp, clampAboveGround, easeK, fold, glide, headingDegOf, marchRay, maxPitchFor, metresPerPixel,
   orbitAbout, panByPixels, panToKeep, pitchDegOf, pivotFrom, rayPlane, setHeadingPitch,
@@ -516,7 +517,7 @@ export class MapNav {
     const ground = this.host.heightAt(eye.x, eye.z)
     const agl = ground === null ? d : Math.max(0.1, eye.y - ground)
     this.cam.near = clamp(Math.min(d * 0.02, agl * 0.5), 0.05, 50)
-    this.cam.far = Math.max(120_000, d * 4 + 60_000)
+    this.cam.far = Math.max(VIEW_FAR, d * 4 + 60_000)
     this.cam.updateProjectionMatrix()
     this.cam.updateMatrixWorld()
   }

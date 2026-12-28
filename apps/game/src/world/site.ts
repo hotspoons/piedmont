@@ -54,6 +54,12 @@ export interface PyrEntry {
   x: number
   y: number
   empty?: boolean
+  /** a tile the outer world wrote (outerground.ts): where its files are, when not where the index says */
+  from?: { dir: string; texture?: string; texture_ktx2?: string }
+  /** no part of the map: ground past its edge */
+  far?: boolean
+  /** the map's own tile, completed past the edge of the map's data */
+  edge?: boolean
   /** the height raster — GRADED (the road folded in) when the index says `graded` and `bare` is set */
   dem?: { zmin: number; zscale: number }
   /** the earth as sampled, beside a graded `dem` — for the deck tests, which must not see the road */
@@ -95,6 +101,18 @@ export interface PyrIndex {
    */
   texture_ktx2?: string
   list: PyrEntry[]
+}
+
+/** The ground past the map's edge (bake/piedmont_bake/outer.py): `file` is a `PyrIndex` of its own. */
+export interface OuterLayer {
+  file: string
+  zmin: number
+  zmax: number
+  reach_m: number
+  tiles: number
+  bytes: number
+  /** what it was made of, for the credits: dem, glo, s2, cover, naip */
+  sources: { id: string; name: string; licence: string; href: string }[]
 }
 
 export interface TileIndex {
@@ -228,7 +246,7 @@ export interface Manifest {
     utm_scale?: number
   }
   bbox: [number, number, number, number]
-  layers: Partial<Record<'dem' | 'chm' | 'naip' | 'horizon' | 'horizon_naip' | 'flora', Layer>> & { tiles?: TileIndex; pyramid?: PyrIndex }
+  layers: Partial<Record<'dem' | 'chm' | 'naip' | 'horizon' | 'horizon_naip' | 'flora', Layer>> & { tiles?: TileIndex; pyramid?: PyrIndex; outer?: OuterLayer }
   spine: {
     /** network sites: the primary chain's identity (it is not in `branches`); a signal mast on it names it by `id` */
     id?: string
@@ -422,6 +440,9 @@ export interface IndexEntry {
 }
 
 /** Where the bake is served from. Dev: the Vite middleware. Later: an R2 public URL via ?data= */
+/** How far every camera sees, metres: the horizon from an airliner's height, and the ground past the map with it. */
+export const VIEW_FAR = 480_000
+
 export const DATA_BASE = param('data') ?? ''
 
 export async function fetchJSON<T>(path: string): Promise<T> {
