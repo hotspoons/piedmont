@@ -49,6 +49,8 @@ export function createTunnels(roads: readonly TubeRoad[], world: TubeWorld, cell
     made.delete(key)
   }
   const far = (p: Piece, x: number, z: number) => Math.hypot(p.x - x, p.z - z) - p.r
+  // walls round bare earth were the first thing seen after a jump into a tunnel, and a headwall across it where the next road was still to come
+  const ready = (p: Piece) => made.has(p.key) || (world.ready?.(p.who, p.s[0], p.s[1]) ?? true)
   /** roads arrive while one plays: their tunnels are added, and what they touch is built again */
   const arrive = () => {
     if (known === roads.length) return
@@ -68,7 +70,7 @@ export function createTunnels(roads: readonly TubeRoad[], world: TubeWorld, cell
     /** once a frame. One piece a frame is built, the nearest first */
     follow(x: number, z: number): void {
       arrive()
-      const next = all.filter((p) => !made.has(p.key) && far(p, x, z) < SEEN_M)
+      const next = all.filter((p) => !made.has(p.key) && far(p, x, z) < SEEN_M && ready(p))
       if (next.length) make(next.reduce((a, b) => (far(b, x, z) < far(a, x, z) ? b : a)))
       if (Math.hypot(x - eye.x, z - eye.z) < 15) return
       eye = { x, z }
@@ -89,10 +91,12 @@ export function createTunnels(roads: readonly TubeRoad[], world: TubeWorld, cell
         const key = seen(p)
         let l = lids.get(key)
         if (!l) { if (lids.size > 200) lids.clear(); l = { key, ...lid(byWho.get(p.who)!, p, world.earth, cell) }; lids.set(key, l) }
-        out.push(make(p).solid, l)
+        if (ready(p)) out.push(make(p).solid)
+        out.push(l)
       }
       return out
     },
+    near: (x: number, z: number, r: number): number => all.filter((p) => made.has(p.key) && far(p, x, z) < r).length,
     stats: () => ({ pieces: all.length, built: made.size, mouths: mouths.length }),
     free(): void { for (const k of [...made.keys()]) drop(k); shellMat.dispose(); lampMat.dispose(); mouthUniform.value.fill(0) },
   }

@@ -49,6 +49,8 @@ export interface TubeWorld {
   tubes: (x: number, z: number) => { who: number; y: number }[]
   /** is there any other road's pavement here, at about this height? */
   paved: (x: number, z: number, y: number, but: number) => boolean
+  /** is the road itself built between these of its metres? A tube comes after its road, and by then every road it joins is known */
+  ready?: (who: number, s0: number, s1: number) => boolean
 }
 
 interface Cut { s: number; x: number; y: number; z: number; dx: number; dz: number; l: number; r: number; room: number; openL: boolean; openR: boolean }

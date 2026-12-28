@@ -12,7 +12,8 @@
 //   all       nothing at all is
 // Nothing is drawn (software GL takes seconds over a frame): what is timed is the building. SHOW=1 prints the units that took longest.
 // DIST=<dir> serves another build at the same address; CHROME names the browser; LIMIT=60 gives up after so many seconds.
-import { existsSync } from 'node:fs'
+// PROF=<path> writes what the page's processor time went into, one .cpuprofile for each place.
+import { existsSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
 import { chromium } from 'playwright'
 
@@ -42,8 +43,8 @@ const JUMP = async ({ eye, at, limit }) => {
   const near = (q, r) => Math.hypot(q.at[0] - x, -q.at[2] - y) < r + q.r
   const hold = () => { if (P.fly) P.fly.enabled = false; P.camera.position.set(x, z, -y); P.orbit.target.set(at[0], at[2] ?? z, -at[1]); P.orbit.update() }
   const t0 = performance.now(), now = () => +((performance.now() - t0) / 1000).toFixed(1), got = { drawn: null, finished: null, roads: null, all: null, bridges: 0, bare: 0, share: [] }
-  let last = 0, before = S.graded().recent?.length ?? 0, frames = 0, worst = 0, lastFrame = t0, on = true
-  const frame = (t) => { if (!on) return; frames++; worst = Math.max(worst, performance.now() - lastFrame); lastFrame = performance.now(); hold(); requestAnimationFrame(frame) }
+  let last = 0, frames = 0, worst = 0, lastFrame = t0, on = true
+  const frame = () => { if (!on) return; frames++; worst = Math.max(worst, performance.now() - lastFrame); lastFrame = performance.now(); hold(); requestAnimationFrame(frame) }
   hold()
   requestAnimationFrame(frame)
   const seen = new Map()
@@ -60,13 +61,13 @@ const JUMP = async ({ eye, at, limit }) => {
     if (!got.finished && state.every((s) => s > 1)) got.finished = t
     if (!got.roads && !(g.roadsNear ?? g.pendingNear)) got.roads = t
     if (got.all === null && g.pendingNear + g.unfinishedHere === 0 && t > 1) { got.all = t; if (got.finished) break }
-    for (const [i, s] of [2, 5, 10, 20].entries()) if (t >= s && got.share[i] === undefined) got.share[i] = `${s}s: road ${Math.round((state.filter((q) => q > 0).length / state.length) * 100)}/${Math.round((state.filter((q) => q > 1).length / state.length) * 100)}% open ${g.pendingNear}`
+    for (const [i, s] of [2, 5, 10, 20].entries()) if (t >= s && got.share[i] === undefined) got.share[i] = `${s}s: road ${Math.round((state.filter((q) => q > 0).length / state.length) * 100)}/${Math.round((state.filter((q) => q > 1).length / state.length) * 100)}% open ${g.pendingNear}${state.some((q) => q < 2) ? ` ${state.join('')}` : ''}`
   }
   on = false
   got.bare = +got.bare.toFixed(1)
   got.fps = Math.round(frames / now()); got.worstFrame = Math.round(worst)
   got.units = [...seen.values()].sort((a, b) => b.ms - a.ms).slice(0, 12).map((u) => `${u.key} ${u.ms}/${u.wall} ms at ${((u.at - t0) / 1000).toFixed(1)} s`)
-  got.order = [...seen.values()].sort((a, b) => a.at - b.at).slice(0, 40).map((u) => `${((u.at - t0) / 1000).toFixed(1)} ${u.key} ${u.ms}/${u.wall}`)
+  got.order = [...seen.values()].sort((a, b) => a.at - b.at).slice(0, 400).map((u) => `${((u.at - t0) / 1000).toFixed(1)} ${u.key} ${u.ms}/${u.wall}`)
   return got
 }
 
@@ -85,7 +86,10 @@ await p.evaluate(() => { window.piedmont.renderer.render = () => {} })
 for (let i = 0, idle = 0; i < 90 && idle < 3; i++) { await p.waitForTimeout(1000); idle = (await p.evaluate(() => { const g = window.piedmont.site.graded(); return g.pendingNear + g.unfinishedHere })) ? 0 : idle + 1 }
 for (const s of places) {
   const [name, where] = s.split(':'), v = where.split(',').map(Number)
+  const cdp = process.env.PROF ? await p.context().newCDPSession(p) : null
+  if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 1000 }); await cdp.send('Profiler.start') }
   const g = await p.evaluate(JUMP, { eye: v.slice(0, 3), at: [v[3], v[4], v[5] ?? v[2]], limit })
+  if (cdp) writeFileSync(`${process.env.PROF}-${name}.cpuprofile`, JSON.stringify((await cdp.send('Profiler.stop')).profile))
   const say = (q) => (q === null ? `over ${limit}` : q.toFixed(1)).padStart(8)
   console.log(`${name.padEnd(12)} drawn ${say(g.drawn)}  finished ${say(g.finished)}  roads ${say(g.roads)}  all ${say(g.all)}  bare ${g.bare} s  bridges ${g.bridges}  ${g.fps} fps, worst frame ${g.worstFrame} ms   ${g.share.filter(Boolean).join('  ')}`)
   if (process.env.SHOW) { console.log('   longest:\n     ' + g.units.join('\n     ')); if (process.env.SHOW > 1) console.log('   in order:\n     ' + g.order.join('\n     ')) }

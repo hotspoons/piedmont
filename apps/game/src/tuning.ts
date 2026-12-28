@@ -1828,8 +1828,9 @@ export let KERB_BEVEL_DEG = 30
 /**
  * Linear furniture is cut into chunks this many metres across so frustum culling can fire. One
  * merged mesh per kind has a site-sized bounding sphere and is submitted in full from anywhere.
+ * A whole number of the parts a tile is built in (streetparts.ts), or each part is cut again.
  */
-export let FURNITURE_CHUNK_M = 900
+export let FURNITURE_CHUNK_M = 1000
 /**
  * Signal timing, in seconds of green (Rich, 2026-09-22: "set the superior road with a 2 minute
  * interval and the inferior road with a 20 second interval. More than 4 way intersections should

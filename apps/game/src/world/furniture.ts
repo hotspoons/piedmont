@@ -1082,6 +1082,8 @@ export interface KerbEnd {
   /** true when its kerb foot is not deep inside a road — the corner patch may not cross asphalt */
   clear: boolean
   ring: number[][]
+  /** the corner there is filled */
+  joined?: boolean
 }
 
 /**
@@ -1141,7 +1143,7 @@ export async function buildSidewalks(
   /** a city street's paving: its walks are the wide square flags, tagged or not */
   cityAt: (x: number, z: number) => boolean = () => false,
   /** crossings: the drawn asphalt's height (null off it), and where a junction's own ladder is down already */
-  crossing: { roadAt?: (x: number, z: number, level?: number) => number | null; painted?: (x: number, z: number) => boolean; paint?: THREE.Material; overDeck?: (pts: readonly (readonly number[])[]) => boolean; ofBridge?: (x: number, y: number) => boolean } = {},
+  crossing: { roadAt?: (x: number, z: number, level?: number) => number | null; painted?: (x: number, z: number) => boolean; paint?: THREE.Material; overDeck?: (pts: readonly (readonly number[])[]) => boolean; ofBridge?: (x: number, y: number) => boolean; /** what the parts of a tile know of each other (streetparts.ts) */ survey?: { sidewalks: NonNullable<Manifest['sidewalks']>; walkEnds: unknown[] } } = {},
 ): Promise<SidewalkResult> {
   const group = new THREE.Group()
   group.name = 'sidewalks'
@@ -1164,7 +1166,7 @@ export async function buildSidewalks(
 
   // every crossing end, so a kerb can be dropped where a walk meets one
   const ends: { x: number; z: number }[] = []
-  for (const r of runs) {
+  for (const r of crossing.survey?.sidewalks ?? runs) {
     if (r.kind !== 'crossing') continue
     for (const e of [r.coords[0], r.coords[r.coords.length - 1]]) ends.push({ x: e[0], z: -e[1] })
   }
@@ -1178,7 +1180,7 @@ export async function buildSidewalks(
   }
 
   // the first and last station of every walk, kept for the corner join below
-  const kerbEnds: { first: KerbEnd | null; last: KerbEnd | null }[] = []
+  const kerbEnds: { first: KerbEnd | null; last: KerbEnd | null }[] = [], before = (crossing.survey?.walkEnds ?? []) as typeof kerbEnds
   // paths and railways, routed out of the concrete sweep and into `buildTrailsAndRail` below
   const trailRuns: TrailRun[] = []
 
@@ -1449,17 +1451,17 @@ export async function buildSidewalks(
    * put concrete back over the asphalt the clip just cleared.
    */
   {
-    const used = new Set<KerbEnd>()
+    const all = [...before, ...kerbEnds]
     for (const a of kerbEnds) {
       await yieldFn?.()
       for (const ae of [a.first, a.last]) {
-        if (!ae || !ae.kerbed || !ae.clear || used.has(ae)) continue
+        if (!ae || !ae.kerbed || !ae.clear || ae.joined) continue
         let best: KerbEnd | null = null
         let bestD = T.KERB_JOIN_M
-        for (const b of kerbEnds) {
+        for (const b of all) {
           if (b === a) continue
           for (const be of [b.first, b.last]) {
-            if (!be || !be.kerbed || !be.clear || used.has(be)) continue
+            if (!be || !be.kerbed || !be.clear || be.joined) continue
             const d = Math.hypot(be.x - ae.x, be.z - ae.z)
             if (d < bestD) { bestD = d; best = be }
           }
@@ -1467,14 +1469,14 @@ export async function buildSidewalks(
         if (!best) continue
         const rings = kerbJoinRings(ae, best, T.KERB_BEVEL_DEG)
         if (!rings) continue
-        used.add(ae)
-        used.add(best)
+        ae.joined = best.joined = true
         let prev = ae.ring
         for (const r of rings) { concrete.sweep(prev, r, ae.w); prev = r }
         concrete.sweep(prev, best.ring, ae.w)
         counts.corners++
       }
     }
+    before.push(...kerbEnds)
   }
 
   await yieldFn?.()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Budget } from '../src/world/budget'
-import { easeIdle, isRoadUnit, rankOf, sliceFor } from '../src/world/buildqueue'
+import { easeIdle, isRoadUnit, landingSlice, landingTurn, rankOf, sliceFor, toBox, type Box } from '../src/world/buildqueue'
 
 describe('what the world builder does next', () => {
   it('knows a road from what stands beside it', () => {
@@ -10,6 +10,25 @@ describe('what the world builder does next', () => {
   it('lays the road before the furniture that covers the car, and a near house before a far road', () => {
     expect(rankOf('branch:1:0', 20)).toBeLessThan(rankOf('street:0,0', -100))
     expect(rankOf('buildings:0,0', 0)).toBeLessThan(rankOf('branch:1:0', 300))
+  })
+  it('does not take a square kilometre that covers the car for nearer than the car', () => {
+    expect(rankOf('street:0,0:1', -500)).toBeGreaterThan(rankOf('branch:1:0', 140))
+    expect(rankOf('buildings:0,0', -500)).toBeLessThan(rankOf('street:0,0:1', -700))
+  })
+  it('measures to the near edge of a tile', () => {
+    const b: Box = [0, 0, 1000, 1000]
+    expect([toBox(b, 500, 500).map(Math.abs), toBox(b, -30, 500), toBox(b, 1040, 1010)]).toEqual([[0, 0], [30, 0], [-40, -10]])
+  })
+  it('lays the road one lands on first, then where one looks, then the one that crosses under', () => {
+    const eye = { x: 0, y: 12, z: 0 }, look = { x: 1, z: 0 }
+    const run = (...p: number[][]) => landingTurn(p.flat(), eye, look)
+    const own = run([-100, 10, 0], [0, 10, 2], [100, 10, 0]), on = run([100, 10, 5], [200, 10, 5]), under = run([0, 0, -50], [0, 0, 2], [0, 0, 50]), back = run([-100, 10, 0], [-200, 10, 0])
+    expect(own).toBeLessThan(under)
+    expect(under).toBeLessThan(on)
+    expect(on).toBeLessThan(back)
+  })
+  it('gives the road the most of a frame after a jump', () => {
+    expect(landingSlice(true)).toBeGreaterThan(landingSlice(false))
   })
 })
 
