@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import powerdoc
+
 #: this share of an array may go without it being called lost
 MOST = 0.005
 #: fields that say how a bake went and not what the map holds
@@ -74,7 +76,7 @@ def holds(web: Path) -> dict:
         if isinstance(layer, dict):
             fields |= {f"layers.{name}.{k}" for k, v in layer.items() if v not in (None, [], {}, False)}
     files = {f.name for f in web.iterdir()}
-    return {"arrays": arrays, "fields": fields, "files": files, "said": vt.get("counts") or {}, "counted": counted}
+    return {"arrays": arrays, "fields": fields, "files": files, "said": vt.get("counts") or {}, "counted": counted, "fused": powerdoc.fused(powerdoc.of(web)[0])}
 
 
 def compare(old: Path, new: Path) -> list[dict]:
@@ -90,6 +92,8 @@ def compare(old: Path, new: Path) -> list[dict]:
         if gone:
             many = len(gone) > max(1, MOST * len(had)) and len(has) < len(had) * (1 - MOST)
             out.append({"how": "LOST" if many or not has else "fewer", "what": name, "was": len(had), "now": len(has), "of": sorted(map(str, gone))})
+    if b["fused"]:
+        out.append({"how": "wires", "what": "metres on another line's wires", "was": a["fused"], "now": b["fused"], "of": []})
     # and does the new manifest say what its tiles hold?
     for leaf in sorted(set(b["said"]) | set(b["counted"])):
         if b["said"] and b["said"].get(leaf, 0) != b["counted"].get(leaf, 0):
@@ -101,7 +105,7 @@ def table(slug: str, found: list[dict], show: int = 5) -> str:
     if not found:
         return f"{slug}: nothing lost"
     rows = [f"{slug}: {sum(q['how'] == 'LOST' for q in found)} lost, {sum(q['how'] == 'fewer' for q in found)} with a few less"]
-    for q in sorted(found, key=lambda q: ("LOST", "count", "fewer").index(q["how"])):
+    for q in sorted(found, key=lambda q: ("LOST", "count", "wires", "fewer").index(q["how"])):
         some = f": {', '.join(q['of'][:show])}{' ...' if len(q['of']) > show else ''}" if q["of"] else ""
         rows.append(f"  {q['how']:6s} {q['what']:34s} {q['was']:>8} -> {q['now']:<8}{len(q['of']) or ''}{' gone' if q['of'] else ''}{some}")
     return "\n".join(rows)

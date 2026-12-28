@@ -71,6 +71,18 @@ class Compare(unittest.TestCase):
             for f in (self.old / "vt" / z).glob("*.json"):
                 self.assertEqual(json.loads(f.read_text()), json.loads((self.new / "vt" / z / f.name).read_text()))
 
+    def test_a_line_on_another_lines_wires_is_named(self):
+        world(self.old, ALL)
+        world(self.new, ALL)
+        f = self.new / "vt/0/0_0.json"
+        cell = json.loads(f.read_text())
+        cell["power"]["lines"].append({"id": "w2", "coords": [[0, 40, 1], [900, 40, 1]], "mapped": [[0, 60, 1], [900, 60, 1]]})
+        f.write_text(json.dumps(cell))
+        got = [q for q in compare(self.old, self.new) if q["how"] == "wires"]
+        self.assertEqual(len(got), 1)
+        self.assertGreater(got[0]["now"], 1700)
+        self.assertIn("another line's wires", table("m", got))
+
     def test_a_count_that_is_not_what_the_tiles_hold_is_named(self):
         world(self.old, ALL)
         world(self.new, ALL)

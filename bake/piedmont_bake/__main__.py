@@ -744,6 +744,21 @@ def cmd_compare(a: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_wires(a: argparse.Namespace) -> None:
+    """Hang the power lines of exported maps on their towers anew (powerdoc.py), in place, and nothing else in them."""
+    from . import powerdoc
+
+    if a.web and a.slug == "all":
+        sys.exit("--web is one map: name it")
+    for d in _sites(a.slug):
+        web = Path(a.web) if a.web else d / "web"
+        if not (web / "manifest.json").exists():
+            print(f"{d.name}: no map")
+            continue
+        was, now = powerdoc.again(web, write=not a.dry_run)
+        print(f"{d.name}: {was} m on another line's wires -> {now} m{' (nothing written)' if a.dry_run else ''}", flush=True)
+
+
 def cmd_promote(a: argparse.Namespace) -> None:
     """Swap a staged export into place. The old tree is kept, so `rollback` is the same swap."""
     from . import export
@@ -976,6 +991,11 @@ def main() -> None:
     cp.add_argument("--new", metavar="DIR", help="the web/ to look at, instead of the site's web.staging")
     cp.add_argument("--show", type=int, default=5, help="how many of what is gone to name")
     cp.set_defaults(fn=cmd_compare)
+    wi = sub.add_parser("wires", help="hang the power lines of an exported map on their towers anew, in place, without a full export")
+    wi.add_argument("slug", nargs="?", default="all")
+    wi.add_argument("--web", metavar="DIR", help="the web/ to change, instead of the site's own")
+    wi.add_argument("--dry-run", action="store_true", help="only say how many metres hang on another line's wires, before and after")
+    wi.set_defaults(fn=cmd_wires)
     pr = sub.add_parser("promote", help="swap a staged export live (atomic where the filesystem allows)")
     pr.add_argument("slug", nargs="?", default="all")
     pr.add_argument("--allow-missing", action="store_true")
