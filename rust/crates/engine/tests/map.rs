@@ -1,0 +1,120 @@
+//! A real map against the web game's own page (`tools/map-fixtures.mjs`): the same places asked, the same journeys
+//! made, each engine on the ground it read itself. The map is not in the repository, so this is run by whoever has it:
+//!
+//! What is allowed: the ground 6 cm at 95 of 100 places (the web game lays the curve of the earth over a tile as a flat
+//! patch and stands up to 5 cm lower than what it draws; the native ground is what is drawn), a road's edge 5 cm in the
+//! middle, every house and every water the same, and 10 cm for a driver who keeps to the road, over 24 s. What is driven
+//! blind is only printed: a hand's breadth of ground grows into metres once something has slid or left the ground.
+//!
+//!   cargo test -p piedmont-engine --test map -- --ignored --nocapture
+use piedmont_core::jsmath::{atan2, sin};
+use piedmont_engine::{car::{Car, Controls}, modes::{around::{Land, PhysicsAround}, step, Intent, State}, physics::{Physics, Terrain}, rides::Ground, modes::Water, site::Site, vehicles::Library};
+use std::path::Path;
+
+fn sign(v: f64) -> f64 { if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 } }
+/// `wheel` in tools/map-twin.ts
+fn wheel(t: f64, way: f64) -> Controls {
+    if t < 1.0 { return Controls::default() }
+    Controls { throttle: if t < 9.0 { 0.7 } else if t < 13.0 { 0.0 } else { 0.5 }, brake: if (13.0..15.0).contains(&t) { 0.6 } else { 0.0 }, steer: way * 0.25 * sign(sin(t * 0.8)), handbrake: false, pitch: None }
+}
+/// `rein` in tools/map-twin.ts
+fn rein(t: f64, way: f64) -> Intent { Intent { fwd: if t < 1.0 { 0.0 } else { 1.0 }, side: way * 0.4 * sign(sin(t * 0.7)), lift: if t < 8.0 { 1.0 } else if t < 14.0 { 0.0 } else { -0.3 }, boost: t > 6.0, ..Default::default() } }
+
+/// `along` in tools/map-twin.ts
+fn along(line: &[[f64; 2]], [x, _, z]: [f64; 3], v: [f64; 3], speed: f64) -> Controls {
+    let (mut near, mut d) = (0, f64::INFINITY);
+    for (i, p) in line.iter().enumerate() { let e = (p[0] - x).powi(2) + (p[1] - z).powi(2); if e < d { (d, near) = (e, i) } }
+    let p = line[(near + 1).min(line.len() - 1)];
+    let (ax, az) = (p[0] - x, p[1] - z);
+    let off = if speed > 1.0 { atan2(v[0] * az - v[2] * ax, v[0] * ax + v[2] * az) } else { 0.0 };
+    Controls { throttle: if speed < 13.0 { 0.6 } else { 0.0 }, brake: if speed > 15.0 { 0.4 } else { 0.0 }, steer: (off * 1.5).clamp(-1.0, 1.0), handbrake: false, pitch: None }
+}
+/// the map with asphalt everywhere
+struct Paved<'a>(Ground<'a>);
+impl Land for Paved<'_> {
+    fn height(&self, x: f64, z: f64) -> Option<f64> { self.0.height(x, z) }
+    fn edge(&self, _: f64, _: f64) -> f64 { -3.0 }
+    fn water(&self, x: f64, z: f64) -> Option<Water> { self.0.water(x, z) }
+}
+fn drive(s: &mut Site, id: &str, way: f64, road: bool, [x, z, yaw]: [f64; 3]) -> Vec<[f64; 3]> {
+    let d = Library::default().car(id, None).unwrap();
+    let (mut p, mut t, mut out) = (Physics::default(), Terrain::default(), vec![]);
+    s.settle(x, z);
+    t.update(&mut p, x, z, 1000, &|x, z| s.ground(x, z));
+    let mut c = Car::new(&mut p, d.spec, d.profile).unwrap();
+    c.place(&mut p, [x, s.ground(x, z).unwrap() + 1.2, z], yaw);
+    for i in 0..24 * 120 {
+        let (q, v, speed) = (c.pose(&p).0, c.velocity(&p), c.state.speed);
+        // the first road is the one the map was baked along
+        c.control(if road { along(&s.roads[0].line, q, v, speed) } else { wheel(f64::from(i) / 120.0, way) });
+        c.tick(&mut p, 1.0 / 120.0, Some(&|x, _, z| if !road { 1.0 } else { 1.0 - s.edge(x, z).unwrap_or(f64::INFINITY).clamp(0.0, 1.0) }));
+        p.step();
+        c.hit(&p);
+        if i % 60 != 59 { continue }
+        let (at, _) = c.pose(&p);
+        t.update(&mut p, at[0], at[2], 1000, &|x, z| s.ground(x, z));
+        out.push(at);
+    }
+    out
+}
+fn ride(s: &mut Site, id: &str, way: f64, [x, z, yaw]: [f64; 3]) -> Vec<[f64; 3]> {
+    let (mut p, mut t, mut out) = (Physics::default(), Terrain::default(), vec![]);
+    s.settle(x, z);
+    t.update(&mut p, x, z, 1000, &|x, z| s.ground(x, z));
+    let land = Paved(Ground(Some(s)));
+    let row = Library::default().row(id).unwrap();
+    let mut a = State::new([x, land.water(x, z).map_or_else(|| s.ground(x, z).unwrap(), |w| w.y), z], yaw);
+    a.grounded = true;
+    for i in 0..24 * 60 {
+        if i % 30 == 0 { t.update(&mut p, a.at[0], a.at[2], 1000, &|x, z| s.ground(x, z)); }
+        p.step();
+        step(&row, &mut a, &rein(f64::from(i) / 60.0, way), 1.0 / 60.0, &PhysicsAround { physics: &p, land: &land, skip: [None; 2] }, false);
+        if i % 30 == 29 { out.push(a.at) }
+    }
+    out
+}
+fn part(v: &mut [f64], p: f64) -> f64 { v.sort_by(f64::total_cmp); if v.is_empty() { f64::NAN } else { v[((v.len() - 1) as f64 * p) as usize] } }
+
+#[test]
+#[ignore = "needs a baked map: data/sites/crofton-md, or PIEDMONT_MAP"]
+fn a_real_map_is_the_same_world_in_both() {
+    let text = include_str!("fixtures/map.txt");
+    let num = |v: &str| v.parse::<f64>().ok();
+    let head: Vec<&str> = text.lines().next().unwrap().split(' ').collect();
+    let mut s = Site::open(Path::new(&std::env::var("PIEDMONT_MAP").unwrap_or(format!("/workspace/piedmont/data/sites/{}", head[1])))).unwrap();
+    s.settle(num(head[2]).unwrap(), num(head[3]).unwrap());
+    let (mut ground, mut road, mut edges, mut houses, mut water, mut level, mut n, mut apart) = (vec![], vec![], vec![], 0, 0, vec![], 0, 0);
+    let mut trips: Vec<(Vec<&str>, Vec<[f64; 3]>)> = vec![];
+    for l in text.lines().skip(1) {
+        let f: Vec<&str> = l.split(' ').collect();
+        if ["car", "road", "ride"].contains(&f[0]) { trips.push((f, vec![])); continue }
+        if f[0] != "at" { trips.last_mut().unwrap().1.push([0, 1, 2].map(|i| num(f[i]).unwrap())); continue }
+        let (x, z) = (num(f[1]).unwrap(), num(f[2]).unwrap());
+        n += 1;
+        let on = f[8] == "1";
+        if let (Some(a), Some(b)) = (num(f[3]), s.ground(x, z)) { ground.push((a - b).abs()); if on { road.push((a - b).abs()) } }
+        if on != s.edge(x, z).is_some_and(|e| e < 0.0) { apart += 1 }
+        if let (Some(a), Some(b)) = (num(f[4]), s.kerb(x, z)) { if a < 20.0 { edges.push((a - b).abs()) } }
+        if s.inside(x, z, 0.01) != (f[5] == "1") { houses += 1 }
+        let w = s.water(x, z);
+        if w.is_some() != (f[6] != "-") { water += 1 }
+        if let (Some(w), Some(y)) = (w, num(f[6])) { level.push((w.y - y).abs()) }
+    }
+    println!("on a road's asphalt in one and not in the other: {apart}");
+    let show = |name: &str, v: &mut Vec<f64>| println!("{name}: {} places, off by {:.4} m in the middle, {:.4} at 95 %, {:.4} at 99 %, {:.4} at most", v.len(), part(v, 0.5), part(v, 0.95), part(v, 0.99), part(v, 1.0));
+    println!("{n} places");
+    show("height of the ground", &mut ground);
+    show("  of it on a road", &mut road);
+    show("distance from a road's edge, within 20 m of one", &mut edges);
+    show("height of the water", &mut level);
+    println!("in a house in one and not in the other: {houses}; in water in one and not in the other: {water}");
+    assert!(n > 1500 && part(&mut ground, 0.95) < 0.06 && part(&mut edges, 0.5) < 0.05 && houses == 0 && water == 0);
+    for (f, want) in &trips {
+        let (way, from) = (num(f[2]).unwrap(), [3, 4, 5].map(|i| num(f[i]).unwrap()));
+        let got = if f[0] != "ride" { drive(&mut s, f[1], way, f[0] == "road", from) } else { ride(&mut s, f[1], way, from) };
+        let off = |k: usize| got.iter().zip(want).take(k).map(|(g, w)| (0..3).map(|i| (g[i] - w[i]).powi(2)).sum::<f64>().sqrt()).fold(0.0, f64::max);
+        let far: f64 = want.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][2] - w[0][2])).sum();
+        if f[0] == "road" { assert!(off(48) < 0.1 && far > 200.0, "{} is {} m off", f[1], off(48)) }
+        println!("{} {}: {far:.0} m in 24 s; off by {:.3} m within 5 s, {:.3} within 12 s, {:.3} within 24 s", f[0], f[1], off(10), off(24), off(48));
+    }
+}

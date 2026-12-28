@@ -49,8 +49,17 @@ impl Tile {
     }
 }
 
-/// a road's middle line, and half its width
-pub struct Road { pub name: String, pub line: Vec<[f64; 2]>, pub half: f64 }
+/// a road's middle line, half the width of its asphalt, and how far right of the line the asphalt has its own middle
+pub struct Road { pub name: String, pub line: Vec<[f64; 2]>, pub half: f64, pub off: f64 }
+/// `branchLine` of world/farroads.ts, with the widths of tuning.ts: lanes, and a gutter at a kerb or else shoulders
+fn width(highway: &str, lanes: &Value, oneway: &str, circle: bool) -> (f64, f64) {
+    let num = |v: &Value| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()).filter(|n| *n > 0.0);
+    let n = match lanes { Value::Array(a) => a.iter().filter_map(num).reduce(f64::min), v => num(v) }.unwrap_or(2.0);
+    let n = if circle && n == 1.0 { 1.4 } else { n };
+    let two_way = match oneway { "yes" | "-1" => false, "no" => true, _ => !["motorway", "motorway_link", "trunk_link", "primary_link"].contains(&highway) };
+    if ["residential", "living_street", "unclassified", "service", "tertiary", "tertiary_link"].contains(&highway) { return (n * 3.66 / 2.0 + 0.3, 0.0) }
+    if two_way { (n * 3.66 / 2.0 + 3.0, 0.0) } else { ((n * 3.66 + 3.0 + 1.2) / 2.0, 0.9) }
+}
 /// a flat ring cut into triangles by its ears
 pub fn ears(ring: &[[f64; 2]]) -> Vec<[usize; 3]> {
     let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -90,7 +99,7 @@ pub struct Site {
     pub tiles: BTreeMap<Key, Arc<Tile>>,
     /// tiles that would not load, and why; each is asked for once
     pub broken: BTreeMap<Key, String>,
-    entries: Arc<BTreeMap<Key, Entry>>, loader: Loader, near: Near,
+    entries: Arc<BTreeMap<Key, Entry>>, loader: Loader, near: Near, paths: Vec<Road>, near_paths: Near,
 }
 /// m: how far ground is drawn, within how far it is fine, and how much further before it is let go
 pub const FAR: f64 = 5200.0;
@@ -118,7 +127,16 @@ impl Site {
         if entries.is_empty() { return Err(format!("{} has no ground in its finest tiles", web.display())) }
         let xz = |c: &Value| [n(&c[0]), -n(&c[1])];
         let roads: Vec<Road> = branches(&m).filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1)).map(|b| Road {
-            name: ["name", "ref", "ident"].iter().find_map(|k| b[*k].as_str()).unwrap_or("").into(), line: b["coords"].as_array().unwrap().iter().map(xz).collect(), half: b["lanes"].as_f64().unwrap_or(2.0) * 1.8,
+            name: ["name", "ref", "ident"].iter().find_map(|k| b[*k].as_str()).unwrap_or("").into(), line: b["coords"].as_array().unwrap().iter().map(xz).collect(), half: 0.0, off: 0.0,
+        }).zip(branches(&m).filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1))).map(|(r, b)| {
+            // the road the map was baked along says what it is a stretch at a time; the first will do
+            let t = if b["highway"].is_string() { b } else { &b["segments"][0]["tags"] };
+            let (half, off) = width(t["highway"].as_str().unwrap_or(""), &t["lanes"], t["oneway"].as_str().unwrap_or(""), !matches!(b["circle"], Value::Null | Value::Bool(false)));
+            Road { half, off, ..r }
+        }).collect();
+        // drives, alleys and the ends of side streets: asphalt to a tyre, and no road to anybody else
+        let paths: Vec<Road> = ["driveways", "stubs"].iter().flat_map(|k| m[*k].as_array().into_iter().flatten()).filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1)).map(|b| Road {
+            name: String::new(), line: b["coords"].as_array().unwrap().iter().map(xz).collect(), half: b["width_m"].as_f64().unwrap_or(3.6) / 2.0 + 0.4, off: 0.0,
         }).collect();
         let buildings = m["buildings"].as_array().into_iter().flatten().filter_map(|b| {
             let ring: Vec<[f64; 2]> = b["ring"].as_array()?.iter().map(xz).collect();
@@ -126,15 +144,15 @@ impl Site {
             let k = ring.len() as f64;
             Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height: b["height_m"].as_f64().unwrap_or(5.0) })
         }).collect();
-        let mut near = Near::default();
-        for (r, road) in roads.iter().enumerate() { for (i, w) in road.line.windows(2).enumerate() {
+        let index = |roads: &[Road]| { let mut near = Near::default(); for (r, road) in roads.iter().enumerate() { for (i, w) in road.line.windows(2).enumerate() {
             let cell = |v: f64| (v / CELL).floor() as i32;
             let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
             for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { near.0.entry((x, z)).or_default().push((r as u32, i as u32)) } }
-        } }
+        } } near };
+        let (near, near_paths) = (index(&roads), index(&paths));
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
         let entries = Arc::new(entries);
-        Ok(Site { water: Waters::read(&m["water"]), dir: web, name: m["slug"].as_str().unwrap_or("map").into(), bbox, roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), tiles: BTreeMap::new(), broken: BTreeMap::new(), loader: loader(entries.clone(), anchor), entries, near })
+        Ok(Site { water: Waters::read(&m["water"]), dir: web, name: m["slug"].as_str().unwrap_or("map").into(), bbox, roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), tiles: BTreeMap::new(), broken: BTreeMap::new(), loader: loader(entries.clone(), anchor), entries, near, paths, near_paths })
     }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
@@ -206,7 +224,23 @@ impl Site {
         })
     }
     /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
-    pub fn edge(&self, x: f64, z: f64) -> Option<f64> { self.road_at(x, z, CELL).map(|(r, d, ..)| d - self.roads[r].half) }
+    pub fn edge(&self, x: f64, z: f64) -> Option<f64> { let (a, b) = (self.kerb(x, z), Self::beside(&self.near_paths, &self.paths, x, z)); match (a, b) { (Some(a), Some(b)) => Some(a.min(b)), _ => a.or(b) } }
+    /// the same of roads alone, whatever drives and alleys there are
+    pub fn kerb(&self, x: f64, z: f64) -> Option<f64> { Self::beside(&self.near, &self.roads, x, z) }
+    fn beside(near: &Near, roads: &[Road], x: f64, z: f64) -> Option<f64> {
+        let cell = |v: f64| (v / CELL).floor() as i32;
+        let mut best = None::<f64>;
+        for i in cell(x) - 1..=cell(x) + 1 { for k in cell(z) - 1..=cell(z) + 1 { for &(r, at) in near.0.get(&(i, k)).into_iter().flatten() {
+                let r = &roads[r as usize];
+                let (a, b) = (r.line[at as usize], r.line[at as usize + 1]);
+                let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+                let (dx, dz, ux, uz) = ((b[0] - a[0]) / len, (b[1] - a[1]) / len, x - a[0], z - a[1]);
+                let (along, right) = (ux * dx + uz * dz, uz * dx - ux * dz - r.off);
+                let d = right.hypot((along - along.clamp(0.0, len)).abs()) - r.half;
+                if d <= CELL && best.is_none_or(|b| d < b) { best = Some(d) }
+        } } }
+        best
+    }
 }
 
 fn loader(entries: Arc<BTreeMap<Key, Entry>>, anchor: Anchor) -> Loader {
