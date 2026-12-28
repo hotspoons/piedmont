@@ -451,22 +451,21 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }
   /** the walk of a road's bridge at a point: a little under it, for the bridge has its own */
   const walked = (records ?? []).filter((r) => r.walk && r.road)
-  /** a walk on the ground may run right under the deck: only the bridge's own one goes up */
-  const itsWalk = (r: BridgeRecord, x: number, y: number, off = 3) => !r.walk_at || r.walk_at.some((l) => l.some((b, i) => {
+  /** a walk on the ground may run right under the deck: only the bridge's own one is on it */
+  const itsWalk = (r: BridgeRecord, x: number, y: number) => !!r.walk_at?.some((l) => l.some((b, i) => {
     const a = l[Math.max(0, i - 1)], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)))
-    return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) < off
+    return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) < 0.6
   }))
   function walkAt(x: number, y: number, ux?: number, uy?: number): number | null {
     for (const r of walked) {
-      if (Math.hypot(x - r.at[0], y - r.at[1]) > (r.length ?? r.s[1] - r.s[0]) / 2 + 12 || !itsWalk(r, x, y)) continue
-      // its own walk is mapped to the deck's ends and stays up to them, over the bank too; one that is not known may be a path under it
-      const over = r.walk_at ? 0.3 : 2.5
-      for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy) && q.y - world.earth(x, -y) > over) return q.y - 0.4
+      if (r.walk_at) continue // it is known which walk it is, and that is not drawn (ownWalk): what else comes by here is on the ground
+      if (Math.hypot(x - r.at[0], y - r.at[1]) > (r.length ?? r.s[1] - r.s[0]) / 2 + 12) continue
+      for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy) && q.y - world.earth(x, -y) > 2.5) return q.y - 0.4
     }
     return null
   }
   /** is this point of a mapped walk on a road's bridge? The bridge has built it, as wide as it is and at its height */
-  const ownWalk = (x: number, y: number): boolean => walked.some((r) => !!r.walk_at && Math.hypot(x - r.at[0], y - r.at[1]) < (r.length ?? r.s[1] - r.s[0]) / 2 + 30 && itsWalk(r, x, y, 0.6))
+  const ownWalk = (x: number, y: number): boolean => walked.some((r) => Math.hypot(x - r.at[0], y - r.at[1]) < (r.length ?? r.s[1] - r.s[0]) / 2 + 30 && itsWalk(r, x, y))
   /** does a line pass over such a deck? Then it needs a point every few metres */
   const touches = (pts: readonly (readonly number[])[]): boolean => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]) } return rows.some(({ box }) => x0 < box[2] && x1 > box[0] && y0 < box[3] && y1 > box[1]) }
 
