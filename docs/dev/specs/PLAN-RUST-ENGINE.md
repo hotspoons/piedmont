@@ -1,7 +1,7 @@
 # The engine in Rust: what it would take, and how far a proof got
 
-**Status:** study and proof of concept, 2026-12-27. Nothing here is on by default and the web build does not need Rust.
-The proof is in [`rust/`](../../../rust/README.md); the game uses it with `?rust` in the address.
+**Status:** study and proof of concept, 2026-12-27; a first native game, 2026-12-28 (§5, "What was built"). Nothing here is on by default and the web build does not need Rust.
+It is in [`rust/`](../../../rust/README.md); the game uses it with `?rust` in the address.
 **Audience:** Rich, to decide; then whoever does the first stage.
 **Related:** [the portable engine](PLAN-PORTABLE-ENGINE.md), whose direction this tests; [physics](PLAN-PHYSICS.md);
 [never outrun the world](PLAN-NEVER-OUTRUN.md); [rendering](../rendering.md); [the shared engine](../arcade.md).
@@ -150,6 +150,10 @@ as [never outrun](PLAN-NEVER-OUTRUN.md) found for the generators: the far worker
 **The rule for a port,** which worked here: the TypeScript is the oracle, the test asks for the same bits, and the TypeScript goes
 when the wasm is the default. Two live versions of a rule is the state to be in for the shortest time.
 
+**What was built, 2026-12-28.** Rich asked for the core loop, the Vulkan side and both hosts in Rust, so the first native game does not follow the order above: it has a small renderer of its own and not three.js.
+It is a slice through stages 2 and 3: the loop, Rapier and the car, the same bits as the TypeScript's; a real map's ground, roads, houses and traffic; a window; modules on four subsystems; and `GameRun`, unchanged, on top.
+[What it lacks](../../../rust/README.md#what-is-not-there), and [how to extend it](../../../rust/MODULES.md). Way D, our own renderer in a native host, is still open and is the short way to the web game's looks.
+
 This changes [the portable engine](PLAN-PORTABLE-ENGINE.md) in one point. There the guest is the simulation as wasm in every host.
 Here the core is a crate: wasm in a page, plain machine code natively. A wasm core inside a native host would lose threads and some speed and
 gain nothing, as the core is our own code. Wasm is for other people's.
@@ -191,7 +195,7 @@ step through JavaScript and would need shared memory, so a module could write al
 **Which host natively.** wasmtime (Apache-2.0 with the LLVM exception): a compiler, fuel, limits. wasmi, an interpreter, for where
 compiling is forbidden (consoles, iOS). wasmer does what wasmtime does and was not tried.
 
-**Hook points for the rest**, from the inventory. Only `traffic.decide` exists.
+**Hook points for the rest**, from the inventory. `traffic.decide`, `vehicle.step`, `physics.step` and `camera.place` exist natively, with [these columns](../../../rust/MODULES.md#the-subsystems-a-module-can-hook); a page has the first.
 
 | Subsystem | In | Out |
 |---|---|---|
@@ -242,7 +246,7 @@ for (const car of traffic) if (car.i % 10 === 0) traffic.assign(car, 'learner');
 - **Memory that grows** leaves every view of it empty, unless it is shared (§7). So nobody keeps a view: `look` renews them after each call.
 - **Extending is not inheriting.** There are thousands, in Rust, and no JavaScript object for each. A kind is numbers, a parent, and functions for the steps it does otherwise. A function that throws is dropped, and the core drives those.
 - **It is the shape the vehicles have now.** On `look/vehicles` a vehicle is JSON with `"vehicle": 1`, `extends`, a movement model by name and its numbers. That is what the core should load: the file as it is, models as Rust, and a game's own model as TypeScript or a hook. Its schema should then
-  write the Rust struct too, beside `def.ts`. Looked at, not loaded.
+  write the Rust struct too, beside `def.ts`. The native game loads the files, for the `car` model; the struct is written by hand.
 
 **A script or a module?** A script's function is asked for each car and a module once for all of them. For a few hundred things, write the script.
 

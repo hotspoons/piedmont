@@ -1,16 +1,44 @@
-# The engine in Rust: a proof of concept
+# The engine in Rust
 
-What it is for, what it showed and what to do next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGINE.md). The web build needs none of it.
+A native game: the core loop, physics, one kind of vehicle, a real baked map and its traffic, drawn through Vulkan. It takes WebAssembly modules, and runs games written in TypeScript for the web engine.
+It is a first stage. [What is not there](#what-is-not-there) is a long list. The web build needs none of it, and it does not change the web game.
+
+Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGINE.md). To change the engine from outside: [MODULES.md](MODULES.md).
 
 | | |
 |---|---|
-| `crates/core` | no platform: cloud noise, a map tile's heights and mesh, the traffic; hooks for modules; the field list the script types are written from |
+| `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads, a plain HUD |
+| `crates/engine` | the game without a window or a card: loop, registry of subsystems, Rapier, car, map, traffic, camera |
+| `crates/host` | WebAssembly modules (wasmtime) and TypeScript games (V8, QuickJS) |
+| `crates/guest` | what a module is written with. It depends on nothing |
+| `crates/hover` | the sample extension: a hovercraft in place of the car, as a module and compiled in |
+| `crates/core` | no platform: cloud noise, map tiles, the traffic's drivers; the hooks' table; the field list the script types are written from |
 | `crates/wasm` | the core for a page. The page's side is `apps/game/src/rust` |
-| `crates/host` | the core outside a page, with WebAssembly modules (wasmtime) and TypeScript games (V8, QuickJS) |
-| `crates/native` | draws a real map through wgpu, off the screen, and times the core |
-| `crates/sample` | a module as somebody else would write one |
-| `script` | `@apex/core`, what a game sees of the core; `three-native.ts`, our own renderer without a browser |
+| `crates/native`, `crates/sample` | the older proof: a map drawn off the screen and the core timed; a module that hooks the traffic |
+| `script` | `native.ts`, the web engine's `GameRun` on the native world; `sprint.ts`, a game for tests; `@apex/core`; our renderer without a browser |
 | `tools`, `bench` | builds, comparisons with the TypeScript, measuring in a page |
+
+## Play
+
+`W` is a baked map: `data/sites/<name>`.
+
+```sh
+cd rust
+node tools/build-script.mjs                       # once, for TypeScript games
+cargo build --profile play -p piedmont
+target/play/piedmont $W --at -1108,-1326          # drive
+target/play/piedmont $W --program dist/games/lamplighters.ts
+target/play/piedmont $W --module dist/hover.wasm --module dist/governor.wasm:1
+target/play/piedmont $W --keys W:4,WA:1 --shot out.png      # no window: drive, then draw one picture
+target/play/piedmont --help
+```
+
+W A S D or the arrows drive, left shift is the handbrake, R puts the car back on the road, C changes the camera, Escape pauses. Pads work on paper only: none was tried.
+
+A run without a window waits for the ground and takes its chance from `--seed`, so the same command ends at the same millimetre.
+
+On Linux it needs a Vulkan driver, and `libxkbcommon-x11` for a window in X11. Without a graphics card, `VK_DRIVER_FILES` names a software driver's JSON file. Mesa's lavapipe draws to a window and to a file.
+The SwiftShader that comes with Chromium draws only to a file.
 
 ## Build and test
 
@@ -18,18 +46,20 @@ Rust 1.99 or later, and `npm install` in the repository for the scripts. Output 
 
 ```sh
 cd rust
-cargo test                                   # core against the TypeScript's own answers, and what a module may not do
+cargo test                                   # core and car against the TypeScript's own answers, the loop, what a module may not do
+cargo test -p piedmont-host -- --ignored     # a TypeScript game in both engines; needs build-script.mjs
 rustup target add wasm32-unknown-unknown
-sh tools/build-wasm.sh --no-threads          # plain, simd, and the sample module
+sh tools/build-wasm.sh --no-threads          # plain, simd, and the sample modules
 sh tools/build-wasm.sh                       # and with threads: needs a nightly with rust-src
 node tools/build-script.mjs                  # the game's modules for the script host
 node tools/fixtures.mjs                      # writes the test's answers again from the TypeScript
+node tools/car-fixtures.mjs                  # and the car's and the vehicle files'
 cargo run -p piedmont-host --bin bindings    # writes script/generated/car.ts (--check: is it up to date?)
 ```
 
-## Run
+## The older tools
 
-`W` is a baked map's `web` directory.
+Here `W` is a baked map's `web` directory.
 
 ```sh
 node tools/network.mjs $W net.txt                             # its roads as the core reads them
@@ -41,11 +71,50 @@ PIEDMONT_DATA=../data node tools/bench.mjs <site>             # in headless Chro
 node tools/three-native.mjs <deno> $W net.txt out.png         # three.js, our GLSL and clouds, no browser
 ```
 
-Without a graphics card, `VK_DRIVER_FILES` names a software driver's JSON file; Chromium brings SwiftShader (`libvk_swiftshader.so`).
-
 In the game: put the three `.wasm` files in `rust/` beside the built page and add `?rust` before the `#`. Tiles and clouds then come from the core. If it cannot start,
 the console says so and the TypeScript does the work. Threads and shared memory need the page to be cross-origin isolated;
 `node tools/serve.mjs 18795 <a running game's origin>` serves one that is, with the wasm in place.
+
+## How close it is to the web game
+
+- **The car.** Six drives of 24 seconds on a hilly test ground, by five cars, sampled twice a second: position, turn, speed, slip, damage and wheels are **the same bits** as the TypeScript car's. Both were given the same `sin`, `cos` and `pow`,
+  as V8's own differ in the last bit (plan, §10). In a page the car will therefore not be the same bits, but as near as that makes it.
+- **Vehicle files.** Every file of the library is read as the web game reads it.
+- **Traffic.** The same bits for 2,000 cars, on roads of a real map.
+- **On a real map nothing was compared.** Its ground and roads come from the same files, but there is no test that puts both games on one map. The houses are walls of a mesh here and boxes in the web game, so a crash differs.
+- **The picture is not close.** Plain ground, roads, houses as blocks, a car of boxes. No textures, trees, water, clouds, shadows or night.
+
+## What is not there
+
+| | |
+|---|---|
+| Vehicles | only the `car` movement model. No walking, bikes, boats, aircraft, animals, or `wheels` such as the ATV |
+| World | no trees, props, water, bridges' decks, weather, time of day, sound |
+| TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: walking, getting out, parked vehicles, looks, time, weather. A game that needs its player on foot starts and cannot be finished |
+| A game's vehicle | its file and its hooks work if it is a car |
+| Player | no saves, menu, settings, mouse capture, force feedback, VR |
+| Modules | four subsystems of about ten can be hooked. The page has the traffic's hooks only |
+
+## Platforms
+
+Looked at on one machine: Linux on Arm, with no graphics card, no pad and no other system.
+
+| | Rust checks | Builds | Was run |
+|---|---|---|---|
+| Linux, Arm 64 | yes | yes | **Yes**, to a file and in an X11 window, both with software Vulkan. Wayland: no |
+| Windows, x86-64 | yes with V8; QuickJS not, as its C needs a compiler for Windows | not tried | no |
+| Linux, x86-64 | yes, with its C parts left out | not tried | no |
+| macOS, Arm | yes, with its C parts left out | not tried | no |
+| Android, iOS, consoles, macOS on Intel | not tried | no | no |
+
+"Rust checks" is `cargo check`: the types fit. It does not link, and it says nothing of whether a window opens. **No real graphics card has drawn this yet**, so nobody knows its frame rate.
+
+## Speed
+
+Linux on Arm (Neoverse V2), other work on the machine. The simulation of one picture's worth, two steps with 160 cars of traffic on a real map: 0.14 ms in the middle, about 0.2 at 95 % and 1.4 at 99 %, when ground is made.
+A module's call takes under 1 µs. A TypeScript game's frame took 0.2 ms.
+
+A software driver took about 0.9 to 1.1 s to draw 1.8 to 2.5 million triangles at 1280 by 720. That says nothing about a card.
 
 ## Licences
 
@@ -53,9 +122,10 @@ Ours is the repository's, Apache-2.0. The rules the drivers follow are from slop
 
 | Licence | Crates |
 |---|---|
-| MIT or Apache-2.0 | `wgpu`, `png`, `image`, `rayon`, `serde_json`, `pollster` |
+| MIT or Apache-2.0 | `evdev`, `gilrs`, `wgpu`, `png`, `image`, `rayon`, `serde_json`, `pollster` |
+| Apache-2.0 | `rapier3d`, `winit` |
 | Apache-2.0 with the LLVM exception | `wasmtime`; `wat`, for tests |
-| MIT | `v8`, `rquickjs`, `oxc_*`, `libm` |
+| MIT | `font8x8`, `v8`, `rquickjs`, `oxc_*`, `libm` |
 | Zlib, Apache-2.0 or MIT | `wide` |
 
 V8, QuickJS and what the crates bring in are BSD, MIT, ISC, Zlib or Unicode, or offer one of the above. Nothing is under a licence that would bind the engine.
