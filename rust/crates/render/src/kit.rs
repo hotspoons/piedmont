@@ -1,5 +1,5 @@
 //! What every pipeline is made with: the shaders' variants, the layouts they share, and the picture's own numbers.
-use crate::{data::{bytes, half, Eye, Light, Sky, SKY}, wgsl, DEPTH, HDR, SAMPLES};
+use crate::{data::{bytes, half, Eye, Level, Light, Sky, Stuff, SKY}, wgsl, DEPTH, HDR, SAMPLES};
 use wgpu::{BindGroupLayoutEntry, BindingType, ShaderStages, TextureViewDimension::D2};
 
 /// `Frame` of shaders/frame.wgsl
@@ -12,6 +12,15 @@ pub fn picture() -> BindingType { BindingType::Texture { sample_type: wgpu::Text
 pub fn texture(d: &wgpu::Device, w: &'static str, size: [u32; 2], format: wgpu::TextureFormat, usage: wgpu::TextureUsages, samples: u32) -> wgpu::Texture {
     d.create_texture(&wgpu::TextureDescriptor { label: Some(w), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[], texture_binding_view_dimension: None })
 }
+/// a picture and its smaller copies on the card; one of no size is a dot of `else_`
+pub fn levels(d: &wgpu::Device, q: &wgpu::Queue, w: &'static str, l: &[Level], format: wgpu::TextureFormat, else_: [u8; 4]) -> wgpu::TextureView {
+    let dot = [Level { size: [1, 1], rgba: else_.to_vec() }];
+    let l = if l.is_empty() { &dot } else { l };
+    let extent = |l: &Level| wgpu::Extent3d { width: l.size[0], height: l.size[1], depth_or_array_layers: 1 };
+    let t = d.create_texture(&wgpu::TextureDescriptor { label: Some(w), size: extent(&l[0]), mip_level_count: l.len() as u32, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[], texture_binding_view_dimension: None });
+    for (i, l) in l.iter().enumerate() { q.write_texture(wgpu::TexelCopyTextureInfo { mip_level: i as u32, ..t.as_image_copy() }, &l.rgba, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.size[0] * 4), rows_per_image: None }, extent(l)) }
+    t.create_view(&Default::default())
+}
 pub struct Kit { pub common: wgpu::BindGroup, layout: wgpu::BindGroupLayout, frame: wgpu::Buffer, table: wgpu::Texture, stamp: u64 }
 /// how a pipeline is unlike the others
 #[derive(Clone, Copy, Default)]
@@ -23,23 +32,29 @@ pub struct How<'a> {
     pub flat: Option<wgpu::TextureFormat>, pub blend: bool,
 }
 impl Kit {
-    pub fn new(d: &wgpu::Device) -> Self {
+    pub fn new(d: &wgpu::Device, q: &wgpu::Queue, stuff: &Stuff) -> Self {
         let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &[
             entry(0, ShaderStages::VERTEX_FRAGMENT, BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
             entry(1, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             entry(2, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
-            entry(3, ShaderStages::FRAGMENT, picture()),
+            entry(3, ShaderStages::FRAGMENT, picture()), entry(4, ShaderStages::FRAGMENT, picture()), entry(5, ShaderStages::FRAGMENT, picture()), entry(6, ShaderStages::FRAGMENT, picture()), entry(7, ShaderStages::FRAGMENT, picture()),
         ] });
         let frame = d.create_buffer(&wgpu::BufferDescriptor { label: Some("frame"), size: core::mem::size_of::<Frame>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let l = wgpu::FilterMode::Linear;
         let sampler = |address, anisotropy_clamp| d.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: address, address_mode_v: address, mag_filter: l, min_filter: l, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp, ..Default::default() });
-        let (repeated, held) = (sampler(wgpu::AddressMode::Repeat, 8), sampler(wgpu::AddressMode::ClampToEdge, 1));
+        let (repeated, held) = (sampler(wgpu::AddressMode::Repeat, 8), sampler(wgpu::AddressMode::ClampToEdge, 8));
         let table = texture(d, "sky", SKY, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, 1);
+        let (plain, srgb) = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let made = [levels(d, q, "stone", &stuff.stone, plain, [128; 4]), levels(d, q, "wear", &stuff.wear, plain, [128; 4]), levels(d, q, "litter", &stuff.litter, srgb, [96, 80, 60, 255]), levels(d, q, "sward", &stuff.sward, plain, [128; 4])];
         let common = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &layout, entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&repeated) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&held) },
             wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&table.create_view(&Default::default())) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&made[0]) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&made[1]) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&made[2]) },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&made[3]) },
         ] });
         Kit { common, layout, frame, table, stamp: u64::MAX }
     }

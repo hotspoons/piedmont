@@ -19,12 +19,12 @@ fn v4(a: Rgb, w: f64) -> [f32; 4] { [a[0] as f32, a[1] as f32, a[2] as f32, w as
 
 /// what a season does to the light: `visuals/season.ts`
 #[derive(Clone, Copy, Debug)]
-pub struct Season { pub ground: u32, pub sky: u32, pub fog: f64, pub sun: (u32, f64), pub ambient: (u32, u32, f64) }
+pub struct Season { pub ground: u32, pub sky: u32, pub fog: f64, pub sun: (u32, f64), pub ambient: (u32, u32, f64), /** a blade's foot and its tip, how high rough grass stands, how dry it is and the share of it that is dead */ pub grass: (u32, u32, f64, f64, f64) }
 pub const SEASONS: [(&str, Season); 4] = [
-    ("winter", Season { ground: 0xc9c0b2, sky: 0xd6dde6, fog: 0.000035, sun: (0xfff4e2, 2.2), ambient: (0xdfe8f2, 0x8f8878, 1.05) }),
-    ("spring", Season { ground: 0xf2f7e6, sky: 0xcfdcec, fog: 0.000022, sun: (0xfff2dc, 2.1), ambient: (0xe6eef6, 0x7f7658, 0.82) }),
-    ("summer", Season { ground: 0xfaf6ec, sky: 0xbfd2ea, fog: 0.000018, sun: (0xfff0d8, 2.0), ambient: (0xe9eef2, 0x7a6a50, 0.75) }),
-    ("autumn", Season { ground: 0xf5e6cf, sky: 0xd2d9df, fog: 0.000028, sun: (0xffeacc, 1.95), ambient: (0xe4e8ec, 0x7d6c4e, 0.85) }),
+    ("winter", Season { ground: 0xc9c0b2, sky: 0xd6dde6, fog: 0.000035, sun: (0xfff4e2, 2.2), ambient: (0xdfe8f2, 0x8f8878, 1.05), grass: (0x5e6540, 0x949866, 0.2, 0.3, 0.58) }),
+    ("spring", Season { ground: 0xf2f7e6, sky: 0xcfdcec, fog: 0.000022, sun: (0xfff2dc, 2.1), ambient: (0xe6eef6, 0x7f7658, 0.82), grass: (0x587f38, 0x98b45e, 0.22, 0.12, 0.04) }),
+    ("summer", Season { ground: 0xfaf6ec, sky: 0xbfd2ea, fog: 0.000018, sun: (0xfff0d8, 2.0), ambient: (0xe9eef2, 0x7a6a50, 0.75), grass: (0x4c6b2e, 0x97a054, 0.46, 0.45, 0.0) }),
+    ("autumn", Season { ground: 0xf5e6cf, sky: 0xd2d9df, fog: 0.000028, sun: (0xffeacc, 1.95), ambient: (0xe4e8ec, 0x7d6c4e, 0.85), grass: (0x77803f, 0xc0b268, 0.34, 0.6, 0.2) }),
 ];
 /// what the weather does to it: how shut the sky is, 0 to 1, the colour of what shuts it, and how much thicker the haze is
 #[derive(Clone, Copy, Debug)]
@@ -124,6 +124,10 @@ impl Sun {
         let want = 1.0 - 0.42 * facing * (1.0 - step(lamp[1], 0.25, 0.62)) * day * (1.0 - 0.7 * (0.3 + 0.7 * w.grey));
         self.iris += (want - self.iris) * dt.map_or(1.0, |dt| 1.0 - (-dt.min(0.25) / 0.45).exp());
         let disc = mix(mix(hex(s.sun.0), hex(0xff6b2a), (golden * 0.8).min(0.95)), by(l.sun, 1.0 / PI), day);
+        // the grass of world/grass.ts and flora/turf.ts: its colours a little greyer than they are written
+        let (foot, tip, tall, dry, dead) = s.grass;
+        let grade = |c: Rgb| { let y = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; c.map(|v| (y + (v - y) * 0.9).max(0.0)) };
+        let mean = by(mix(mix(hex(foot), hex(tip), 0.3 * dry), hex(0xa39677), dead * 0.8), 0.72);
         let light = Light {
             lamp: v4(lamp, night), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(over, 0.0), side: v4(by(add(over, under), 0.5), 0.0), ground: v4(under, 0.0),
             zenith: v4(mix(zenith, l.zenith, day), SUN_GLOW * open), horizon: v4(mix(horizon, l.away, day), low * open), toward: v4(mix(horizon, l.toward, day), 0.0),
@@ -131,6 +135,7 @@ impl Sun {
             haze: [(s.fog * w.fog * 2.2) as f32, FOG_HEIGHT as f32, floor as f32, 0.0],
             film: v4(balance, EXPOSURE * self.iris), grade: [(low * open) as f32, (1.0 + (CONTRAST - 1.0) * (1.0 - 0.7 * night)) as f32, SATURATION as f32, SKY_BLUE as f32],
             tone: [(LOCAL_LIGHT * day) as f32, LOCAL_DETAIL as f32, 0.0, 0.0], tint: v4(hex(s.ground), 0.0),
+            blade: v4(grade(hex(foot)), dry), tip: v4(grade(hex(tip)), dead), sward: v4(mean, 1.35 + 0.24 / lamp[1].max(0.16)), rule: [0.0756, (tall * 1.05 * 1.3 * 1.5) as f32, 1.0, 0.7],
         };
         Sky { light, table: self.table.1.clone(), stamp: self.stamp }
     }

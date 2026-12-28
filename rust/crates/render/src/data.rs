@@ -14,8 +14,18 @@ pub struct Paint { pub at: [f32; 3], pub n: [i16; 4], pub tint: [u8; 4] }
 pub fn way(n: [f32; 3]) -> [i16; 4] { let w = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16; [w(n[0]), w(n[1]), w(n[2]), 0] }
 /// one size of a photograph: four bytes a dot, sRGB
 pub struct Level { pub size: [u32; 2], pub rgba: Vec<u8> }
-/// a piece of the ground and what stands on it; `photo`: the largest first, and none keeps the one it has
-pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub solid: Vec<Paint>, pub photo: Option<Vec<Level>> }
+/// A corner of a street. `road`: metres right of the lanes' zero, along, and to the pavement's left and right edge;
+/// `lane` and `kind`: as shaders/road.wgsl has them.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane: [f32; 4], pub kind: [u8; 4] }
+/// A piece of the ground and what stands on it. `photo`: the largest first, and none keeps the one it has; `cover`: what
+/// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
+#[derive(Default)]
+pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub solid: Vec<Paint>, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub photo: Option<Vec<Level>>, pub cover: Option<Vec<Level>> }
+/// what every ground and street is made of: shaders/stuff.wgsl
+#[derive(Default)]
+pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level> }
 /// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +49,7 @@ pub struct Light {
     pub zenith: [f32; 4], pub horizon: [f32; 4], pub toward: [f32; 4], pub glow: [f32; 4],
     pub sun_dir: [f32; 4], pub disc: [f32; 4], pub moon: [f32; 4],
     pub haze: [f32; 4], pub film: [f32; 4], pub grade: [f32; 4], pub tone: [f32; 4], pub tint: [f32; 4],
+    pub blade: [f32; 4], pub tip: [f32; 4], pub sward: [f32; 4], pub rule: [f32; 4],
 }
 /// the light, and the sky as `SKY` colours: round from the sun, and up; `stamp` is another when the table is
 #[derive(Clone, Debug)]

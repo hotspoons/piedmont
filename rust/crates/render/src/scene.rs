@@ -1,11 +1,11 @@
 //! The pieces of a map on the card, and a picture of them.
-use crate::{data::*, kit::{entry, picture, How, Kit}, post::{whole, Post, Target}, timer::Timer, Gpu};
+use crate::{data::*, kit::{entry, levels, picture, How, Kit}, post::{whole, Post, Target}, timer::Timer, Gpu};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
-struct Up { round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::BindGroup, solid: Option<(wgpu::Buffer, u32)> }
+struct Up { round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, solid: Option<(wgpu::Buffer, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)> }
 pub struct Scene {
-    kit: Kit, post: Post, ground: wgpu::RenderPipeline, solid: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
+    kit: Kit, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, solid: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
     own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, target: Option<Target>, timer: Option<Timer>,
     /// of the last picture
     pub triangles: u32, pub draws: u32,
@@ -25,14 +25,16 @@ impl Room {
     }
 }
 impl Scene {
-    pub fn new(g: &Gpu, format: wgpu::TextureFormat) -> Self {
+    pub fn new(g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self {
         use wgpu::{vertex_attr_array as attrs, VertexBufferLayout as Buffer, VertexStepMode::{Instance, Vertex}};
-        let (d, kit) = (&g.device, Kit::new(&g.device));
-        let own = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("photo"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture())] });
+        let (d, kit) = (&g.device, Kit::new(&g.device, &g.queue, stuff));
+        let own = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("photo"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture()), entry(1, wgpu::ShaderStages::FRAGMENT, picture())] });
         let (corner, paint, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4]);
+        let way = attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x4, 3 => Float32x4, 4 => Uint8x4];
         let of = |array_stride, step_mode, attributes| [Some(Buffer { array_stride, step_mode, attributes })];
         Scene {
             ground: kit.pipeline(d, "ground.wgsl", How { own: Some(&own), buffers: &of(28, Vertex, &corner), ..Default::default() }),
+            road: kit.pipeline(d, "road.wgsl", How { buffers: &of(56, Vertex, &way), bias: 4, ..Default::default() }),
             solid: kit.pipeline(d, "paint.wgsl", How { buffers: &of(24, Vertex, &paint), bias: 8, ..Default::default() }),
             block: kit.pipeline(d, "block.wgsl", How { buffers: &of(80, Instance, &row), ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
@@ -41,7 +43,7 @@ impl Scene {
         }
     }
     /// the same pieces, to be drawn on another format
-    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat) -> Self { Scene { pieces: self.pieces.clone(), ..Scene::new(g, format) } }
+    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { Scene { pieces: self.pieces.clone(), ..Scene::new(g, format, stuff) } }
     pub fn has(&self, key: (u32, u32)) -> bool { self.pieces.contains_key(&key) }
     pub fn keep(&mut self, f: impl Fn((u32, u32)) -> bool) { self.pieces.retain(|k, _| f(*k)) }
     /// Puts a piece in its place, in the stead of the one that was there. One without a photograph is grass.
@@ -49,15 +51,11 @@ impl Scene {
         let d = &g.device;
         let photo = match (&p.photo, self.pieces.get(&key)) {
             (None, Some(old)) => old.photo.clone(),
-            (levels, _) => {
-                let grass = [Level { size: [1, 1], rgba: vec![96, 112, 72, 255] }];
-                let levels = levels.as_deref().filter(|l| !l.is_empty()).unwrap_or(&grass);
-                let extent = |l: &Level| wgpu::Extent3d { width: l.size[0], height: l.size[1], depth_or_array_layers: 1 };
-                let t = d.create_texture(&wgpu::TextureDescriptor { label: Some("photo"), size: extent(&levels[0]), mip_level_count: levels.len() as u32, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[], texture_binding_view_dimension: None });
-                for (i, l) in levels.iter().enumerate() { g.queue.write_texture(wgpu::TexelCopyTextureInfo { mip_level: i as u32, ..t.as_image_copy() }, &l.rgba, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.size[0] * 4), rows_per_image: None }, extent(l)) }
-                d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.own, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&t.create_view(&Default::default())) }] })
-            }
+            (l, _) => levels(d, &g.queue, "photo", l.as_deref().unwrap_or(&[]), wgpu::TextureFormat::Rgba8UnormSrgb, [96, 112, 72, 255]),
         };
+        let cover = levels(d, &g.queue, "cover", p.cover.as_deref().unwrap_or(&[]), wgpu::TextureFormat::Rgba8Unorm, [0; 4]);
+        let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+        let own = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.own, entries: &[view(0, &photo), view(1, &cover)] });
         // (written and not mapped: a browser may refuse to map several megabytes at once)
         let buffer = |b: &[u8], usage| {
             let to = d.create_buffer(&wgpu::BufferDescriptor { label: Some("piece"), size: b.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -70,7 +68,8 @@ impl Scene {
         for p in p.ground.iter().map(|c| c.at).chain(p.solid.iter().map(|c| c.at)) { for i in 0..3 { lo[i] = lo[i].min(p[i]); hi[i] = hi[i].max(p[i]) } }
         let round = ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0);
         self.pieces.insert(key, Up {
-            round, ground: buffer(bytes(&p.ground), v), idx: buffer(bytes(&p.idx), wgpu::BufferUsages::INDEX), count: p.idx.len() as u32, photo,
+            round, ground: buffer(bytes(&p.ground), v), idx: buffer(bytes(&p.idx), wgpu::BufferUsages::INDEX), count: p.idx.len() as u32, photo, own,
+            ways: (!p.ways.is_empty()).then(|| (buffer(bytes(&p.ways), v), buffer(bytes(&p.way_idx), wgpu::BufferUsages::INDEX), p.way_idx.len() as u32)),
             solid: (!p.solid.is_empty()).then(|| (buffer(bytes(&p.solid), v), p.solid.len() as u32)),
         });
     }
@@ -102,9 +101,11 @@ impl Scene {
             }
             r.set_pipeline(&self.solid);
             for (b, n) in seen.iter().filter_map(|t| t.solid.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..*n, 0..1); self.triangles += n / 3; self.draws += 1 }
+            r.set_pipeline(&self.road);
+            for (b, i, n) in seen.iter().filter_map(|t| t.ways.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); self.triangles += n / 3; self.draws += 1 }
             r.set_pipeline(&self.ground);
             for t in &seen {
-                r.set_bind_group(1, &t.photo, &[]);
+                r.set_bind_group(1, &t.own, &[]);
                 r.set_vertex_buffer(0, t.ground.slice(..));
                 r.set_index_buffer(t.idx.slice(..), wgpu::IndexFormat::Uint32);
                 r.draw_indexed(0..t.count, 0, 0..1);
@@ -172,5 +173,5 @@ mod tests {
         assert!(in_view(&m, ([-50.0, 0.0, 0.0], 60.0)));
     }
     #[test]
-    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<Paint>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>()), (28, 24, 80, 32)) }
+    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<Paint>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>()), (28, 24, 80, 32, 56)) }
 }

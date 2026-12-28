@@ -10,6 +10,7 @@ pub mod files;
 pub mod input;
 pub mod modes;
 pub mod physics;
+pub mod plan;
 pub mod registry;
 pub mod rides;
 pub mod roads;
@@ -253,7 +254,7 @@ fn solid(w: &mut World, budget: usize) {
     let (was, some) = (w.walls.len(), w.terrain.len());
     let World { site: Some(site), terrain, physics, walls, .. } = w else { return };
     let built = terrain.update(physics, at[0], at[2], budget, &|x, z| site.ground(x, z));
-    let away = |b: &site::Building| (b.mid[0] - at[0]).hypot(b.mid[1] - at[2]);
+    let away = |b: &plan::Building| (b.mid[0] - at[0]).hypot(b.mid[1] - at[2]);
     walls.retain(|i, h| { let keep = away(&site.buildings[*i]) < 220.0; if !keep { physics.remove(*h) } keep });
     let mut left = budget.saturating_mul(4);
     for (i, b) in site.buildings.iter().enumerate() {
@@ -267,7 +268,7 @@ fn solid(w: &mut World, budget: usize) {
         // Every face looks out of the house, whichever way its ring goes: a contact is only pushed the way its face looks.
         let area: f64 = (0..b.ring.len()).map(|i| { let (a, c) = (b.ring[i], b.ring[(i + 1) % b.ring.len()]); a[0] * c[1] - c[0] * a[1] }).sum();
         let out = |[a, b, c]: [u32; 3]| if area > 0.0 { [a, c, b] } else { [a, b, c] };
-        let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [out([k, j, n + j]), out([k, n + j, n + k])] }).chain(site::ears(&b.ring).iter().map(|t| [n + t[0] as u32, n + t[2] as u32, n + t[1] as u32])).collect();
+        let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [out([k, j, n + j]), out([k, n + j, n + k])] }).chain(plan::ears(&b.ring).iter().map(|t| [n + t[0] as u32, n + t[2] as u32, n + t[1] as u32])).collect();
         if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, faces, TriMeshFlags::FIX_INTERNAL_EDGES) { walls.insert(i, physics.fixed([0.0; 3], Physics::describe(c.friction(0.8), Layer::Structure, true))); left -= 1 }
     }
     let still = built == 0 && left > 0 && walls.len() == was && terrain.len() == some;

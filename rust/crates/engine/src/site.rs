@@ -1,17 +1,18 @@
-//! A baked map: its manifest, its ground streamed round the player, its roads and its buildings.
+//! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
-use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{grid_lanes, heights, stride_for, wall, Grid}};
-use crate::{files::{Files, Work}, water::Waters};
+use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{grid_lanes, heights, scalar, stride_for, wall, Grid, Raster}};
+use crate::{files::{Files, Work}, plan::{network_of, Plan}, water::Waters};
 use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet, HashMap}, fmt::Write, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet}, ops::Deref, sync::Arc};
 use wide::{f32x4, f64x2};
 
 /// a tile of the finest level, by its column and row
 pub type Key = (u32, u32);
 #[derive(Clone)]
 struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: String, mid: [f64; 2], half: f64 }
-/// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name) and to be stood on
-pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: String, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
+/// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name) and to be
+/// stood on; `crowns`: how high the trees stand over it, m, where it is fine
+pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: String, pub crowns: Option<Raster>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
 impl Tile {
     fn read(bytes: Result<Vec<u8>, String>, key: Key, e: &Entry, anchor: Anchor, fine: bool) -> Result<Tile, String> {
         let bytes = bytes?;
@@ -24,13 +25,21 @@ impl Tile {
         let per = |p: [f64; 2], n: usize| [(p[0] - o[0]) / (n - 1) as f64, (p[1] - o[1]) / (n - 1) as f64];
         let (along, down) = (per(a, cols), per(b, rows));
         wall(&mut mesh);
-        Ok(Tile { key, fine, mesh, photo: e.photo.clone(), cols, rows, from: o, along, down })
+        let crowns = if fine { pack::file(&bytes, "chm.png").and_then(|b| scalar(b, 0.25).ok()) } else { None };
+        Ok(Tile { key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is
     /// taken up by looking where the post next to the first guess really stands.
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.near(x, z, 1e-3) }
+    /// the same a little past its edge, as if it went on
+    pub fn beside(&self, x: f64, z: f64) -> Option<f64> { self.near(x, z, 10.0) }
+    /// and where on the tile that is, 0 to 1 from its north-west corner, as its photograph has it
+    pub fn place(&self, x: f64, z: f64) -> Option<([f64; 2], f64)> { self.find(x, z, 10.0).map(|(u, v, h)| ([u / (self.cols - 1) as f64, v / (self.rows - 1) as f64], h)) }
+    /// the place that is so far, 0 to 1, from its north-west corner
+    pub fn spot(&self, u: f64, v: f64) -> [f64; 2] { let (a, b) = (u * (self.cols - 1) as f64, v * (self.rows - 1) as f64); [0, 1].map(|i| self.from[i] + self.along[i] * a + self.down[i] * b) }
     /// and up to `edge` posts past its last ones
-    fn near(&self, x: f64, z: f64, edge: f64) -> Option<f64> {
+    fn near(&self, x: f64, z: f64, edge: f64) -> Option<f64> { self.find(x, z, edge).map(|f| f.2) }
+    fn find(&self, x: f64, z: f64, edge: f64) -> Option<(f64, f64, f64)> {
         let det = self.along[0] * self.down[1] - self.along[1] * self.down[0];
         let steps = |dx: f64, dz: f64| [(dx * self.down[1] - dz * self.down[0]) / det, (self.along[0] * dz - self.along[1] * dx) / det];
         let [mut u, mut v] = steps(x - self.from[0], z - self.from[1]);
@@ -46,46 +55,9 @@ impl Tile {
         let (i, k) = (post(u, self.cols), post(v, self.rows));
         let (fu, fv) = (u - i as f64, v - k as f64);
         let h = |i: usize, k: usize| p(i, k)[1];
-        Some((h(i, k) * (1.0 - fu) + h(i + 1, k) * fu) * (1.0 - fv) + (h(i, k + 1) * (1.0 - fu) + h(i + 1, k + 1) * fu) * fv)
+        Some((u, v, (h(i, k) * (1.0 - fu) + h(i + 1, k) * fu) * (1.0 - fv) + (h(i, k + 1) * (1.0 - fu) + h(i + 1, k + 1) * fu) * fv))
     }
 }
-
-/// a road's middle line, half the width of its asphalt, and how far right of the line the asphalt has its own middle
-pub struct Road { pub name: String, pub line: Vec<[f64; 2]>, pub half: f64, pub off: f64 }
-/// `branchLine` of world/farroads.ts, with the widths of tuning.ts: lanes, and a gutter at a kerb or else shoulders
-fn width(highway: &str, lanes: &Value, oneway: &str, circle: bool) -> (f64, f64) {
-    let num = |v: &Value| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()).filter(|n| *n > 0.0);
-    let n = match lanes { Value::Array(a) => a.iter().filter_map(num).reduce(f64::min), v => num(v) }.unwrap_or(2.0);
-    let n = if circle && n == 1.0 { 1.4 } else { n };
-    let two_way = match oneway { "yes" | "-1" => false, "no" => true, _ => !["motorway", "motorway_link", "trunk_link", "primary_link"].contains(&highway) };
-    if ["residential", "living_street", "unclassified", "service", "tertiary", "tertiary_link"].contains(&highway) { return (n * 3.66 / 2.0 + 0.3, 0.0) }
-    if two_way { (n * 3.66 / 2.0 + 3.0, 0.0) } else { ((n * 3.66 + 3.0 + 1.2) / 2.0, 0.9) }
-}
-/// a flat ring cut into triangles by its ears
-pub fn ears(ring: &[[f64; 2]]) -> Vec<[usize; 3]> {
-    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    let n = ring.len();
-    let area: f64 = (0..n).map(|i| { let (a, b) = (ring[i], ring[(i + 1) % n]); a[0] * b[1] - b[0] * a[1] }).sum();
-    let mut left: Vec<usize> = if area > 0.0 { (0..n).collect() } else { (0..n).rev().collect() };
-    let mut out = vec![];
-    while left.len() > 3 {
-        let m = left.len();
-        let ear = (0..m).find(|&i| {
-            let (a, b, c) = (ring[left[(i + m - 1) % m]], ring[left[i]], ring[left[(i + 1) % m]]);
-            cross(a, b, c) > 0.0 && !left.iter().enumerate().any(|(k, &p)| k != i && k != (i + 1) % m && k != (i + m - 1) % m && { let p = ring[p]; cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0 })
-        });
-        let i = ear.unwrap_or(0);
-        out.push([left[(i + m - 1) % m], left[i], left[(i + 1) % m]]);
-        left.remove(i);
-    }
-    if left.len() == 3 { out.push([left[0], left[1], left[2]]) }
-    out
-}
-pub struct Building { pub ring: Vec<[f64; 2]>, pub height: f64, pub mid: [f64; 2] }
-
-const CELL: f64 = 32.0;
-#[derive(Default)]
-struct Near(HashMap<(i32, i32), Vec<(u32, u32)>>);
 
 type Job = (Key, bool);
 /// a tile made of its bytes, or why it was not
@@ -96,7 +68,7 @@ pub struct Site {
     pub text: String,
     pub water: Waters,
     /// `place`: how many degrees east and north the map's middle is
-    pub name: String, pub bbox: [f64; 4], pub place: [f64; 2], pub roads: Arc<Vec<Road>>, pub buildings: Arc<Vec<Building>>,
+    pub name: String, pub bbox: [f64; 4], pub place: [f64; 2], pub plan: Arc<Plan>,
     /// the roads and crossings as the traffic's network reads them
     pub network: String,
     pub tiles: BTreeMap<Key, Arc<Tile>>,
@@ -104,13 +76,15 @@ pub struct Site {
     pub changes: u64,
     /// tiles that would not load, and why; each is asked for once
     pub broken: BTreeMap<Key, String>,
-    entries: BTreeMap<Key, Entry>, anchor: Anchor, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, quiet: Option<[f64; 2]>, near: Near, paths: Vec<Road>, near_paths: Near,
+    entries: BTreeMap<Key, Entry>, anchor: Anchor, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, quiet: Option<[f64; 2]>, 
 }
 /// m: how far ground is drawn, within how far it is fine, and how much further before it is let go
 pub const FAR: f64 = 5200.0;
 const FINE: f64 = 500.0;
 const SLACK: f64 = 400.0;
 
+/// what lies on it is asked of the map itself
+impl Deref for Site { type Target = Plan; fn deref(&self) -> &Plan { &self.plan } }
 impl Site {
     /// `text` is the manifest.json of a map's `web` directory; its other files come by `files`
     pub fn read(text: String, files: Box<dyn Files<Ground>>) -> Result<Site, String> {
@@ -127,33 +101,8 @@ impl Site {
             ((x, y), Entry { z, zmin: n(&e["dem"]["zmin"]), zscale: n(&e["dem"]["zscale"]), pack: at("pack"), photo: at("jpg"), mid: [c[0], -c[1]], half: (k[0] - c[0]).abs().max((k[1] - c[1]).abs()) })
         }).collect();
         if entries.is_empty() { return Err("this map has no ground in its finest tiles".into()) }
-        let xz = |c: &Value| [n(&c[0]), -n(&c[1])];
-        let roads: Vec<Road> = branches(&m).filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1)).map(|b| Road {
-            name: ["name", "ref", "ident"].iter().find_map(|k| b[*k].as_str()).unwrap_or("").into(), line: b["coords"].as_array().unwrap().iter().map(xz).collect(), half: 0.0, off: 0.0,
-        }).zip(branches(&m).filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1))).map(|(r, b)| {
-            // the road the map was baked along says what it is a stretch at a time; the first will do
-            let t = if b["highway"].is_string() { b } else { &b["segments"][0]["tags"] };
-            let (half, off) = width(t["highway"].as_str().unwrap_or(""), &t["lanes"], t["oneway"].as_str().unwrap_or(""), !matches!(b["circle"], Value::Null | Value::Bool(false)));
-            Road { half, off, ..r }
-        }).collect();
-        // drives, alleys and the ends of side streets: asphalt to a tyre, and no road to anybody else
-        let paths: Vec<Road> = ["driveways", "stubs"].iter().flat_map(|k| m[*k].as_array().into_iter().flatten()).filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1)).map(|b| Road {
-            name: String::new(), line: b["coords"].as_array().unwrap().iter().map(xz).collect(), half: b["width_m"].as_f64().unwrap_or(3.6) / 2.0 + 0.4, off: 0.0,
-        }).collect();
-        let buildings = m["buildings"].as_array().into_iter().flatten().filter_map(|b| {
-            let ring: Vec<[f64; 2]> = b["ring"].as_array()?.iter().map(xz).collect();
-            if ring.len() < 3 { return None }
-            let k = ring.len() as f64;
-            Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height: b["height_m"].as_f64().unwrap_or(5.0) })
-        }).collect();
-        let index = |roads: &[Road]| { let mut near = Near::default(); for (r, road) in roads.iter().enumerate() { for (i, w) in road.line.windows(2).enumerate() {
-            let cell = |v: f64| (v / CELL).floor() as i32;
-            let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
-            for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { near.0.entry((x, z)).or_default().push((r as u32, i as u32)) } }
-        } } near };
-        let (near, near_paths) = (index(&roads), index(&paths));
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
-        Ok(Site { water: Waters::read(&m["water"]), name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], roads: Arc::new(roads), buildings: Arc::new(buildings), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, changes: 0, entries, near, paths, near_paths })
+        Ok(Site { water: Waters::read(&m["water"]), name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan: Arc::new(Plan::read(&m)), network: network_of(&m), text, tiles: BTreeMap::new(), broken: BTreeMap::new(), anchor, files, out: BTreeSet::new(), quiet: None, changes: 0, entries })
     }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
@@ -205,93 +154,5 @@ impl Site {
         find(true, 1e-3).or_else(|| find(false, 1e-3)).or_else(|| find(true, 0.5)).or_else(|| find(false, 0.5))
     }
     pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> { self.water.at(x, -z) }
-    /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there
-    pub fn road_at(&self, x: f64, z: f64, reach: f64) -> Option<(usize, f64, [f64; 2], [f64; 2])> {
-        let (r, cell) = ((reach / CELL).ceil() as i32, |v: f64| (v / CELL).floor() as i32);
-        let mut best: Option<(usize, f64, [f64; 2], [f64; 2])> = None;
-        for i in cell(x) - r..=cell(x) + r { for k in cell(z) - r..=cell(z) + r { for &(road, at) in self.near.0.get(&(i, k)).into_iter().flatten() {
-            let (a, b) = (self.roads[road as usize].line[at as usize], self.roads[road as usize].line[at as usize + 1]);
-            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
-            let len = (dx * dx + dz * dz).max(1e-9);
-            let t = (((x - a[0]) * dx + (z - a[1]) * dz) / len).clamp(0.0, 1.0);
-            let p = [a[0] + dx * t, a[1] + dz * t];
-            let d = (p[0] - x).hypot(p[1] - z);
-            if d <= reach && best.is_none_or(|b| d < b.1) { best = Some((road as usize, d, p, [dx / len.sqrt(), dz / len.sqrt()])) }
-        } } }
-        best
-    }
-    /// in a house, or within `pad` of its walls
-    pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool {
-        self.buildings.iter().filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| {
-            let (mut within, n) = (false, b.ring.len());
-            for i in 0..n {
-                let (p, q) = (b.ring[i], b.ring[(i + 1) % n]);
-                if (p[1] > z) != (q[1] > z) && x < (q[0] - p[0]) * (z - p[1]) / (q[1] - p[1]) + p[0] { within = !within }
-                let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
-                let t = (((x - p[0]) * dx + (z - p[1]) * dz) / (dx * dx + dz * dz).max(1e-9)).clamp(0.0, 1.0);
-                if pad > 0.0 && (p[0] + dx * t - x).hypot(p[1] + dz * t - z) < pad { return true }
-            }
-            within
-        })
-    }
-    /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
-    pub fn edge(&self, x: f64, z: f64) -> Option<f64> { let (a, b) = (self.kerb(x, z), Self::beside(&self.near_paths, &self.paths, x, z)); match (a, b) { (Some(a), Some(b)) => Some(a.min(b)), _ => a.or(b) } }
-    /// the same of roads alone, whatever drives and alleys there are
-    pub fn kerb(&self, x: f64, z: f64) -> Option<f64> { Self::beside(&self.near, &self.roads, x, z) }
-    fn beside(near: &Near, roads: &[Road], x: f64, z: f64) -> Option<f64> {
-        let cell = |v: f64| (v / CELL).floor() as i32;
-        let mut best = None::<f64>;
-        for i in cell(x) - 1..=cell(x) + 1 { for k in cell(z) - 1..=cell(z) + 1 { for &(r, at) in near.0.get(&(i, k)).into_iter().flatten() {
-                let r = &roads[r as usize];
-                let (a, b) = (r.line[at as usize], r.line[at as usize + 1]);
-                let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
-                let (dx, dz, ux, uz) = ((b[0] - a[0]) / len, (b[1] - a[1]) / len, x - a[0], z - a[1]);
-                let (along, right) = (ux * dx + uz * dz, uz * dx - ux * dz - r.off);
-                let d = right.hypot((along - along.clamp(0.0, len)).abs()) - r.half;
-                if d <= CELL && best.is_none_or(|b| d < b) { best = Some(d) }
-        } } }
-        best
-    }
 }
 
-/// Every road: the one the map was baked along, which the manifest keeps apart, and the rest.
-fn branches(m: &Value) -> impl Iterator<Item = &Value> { std::iter::once(&m["spine"]).chain(m["branches"].as_array().into_iter().flatten()) }
-/// `networkOf` in tools/twin.ts, and the same text
-pub fn network_of(m: &Value) -> String {
-    let mut out = String::from("W 3.6\n");
-    let word = |v: &Value| v.as_str().unwrap_or("").replace(' ', "_");
-    let n = |v: &Value| v.as_f64().unwrap_or(0.0);
-    for b in branches(m) {
-        let Some(c) = b["coords"].as_array().filter(|c| c.len() > 1) else { continue };
-        let limit = match b["highway"].as_str().unwrap_or("").trim_end_matches("_link") { "motorway" => 29.0, "trunk" => 24.0, "primary" => 20.0, "secondary" => 18.0, "tertiary" => 15.6, _ => 11.0 };
-        let one = b["oneway"] == true || b["oneway"] == "yes";
-        let _ = write!(out, "R {} {} {} {limit} 3.6", word(&b["id"]), b["lanes"].as_f64().unwrap_or(2.0), i32::from(!one));
-        for p in c { let _ = write!(out, " {} {}", n(&p[0]), n(&p[1])); }
-        out.push('\n');
-    }
-    for j in m["intersections"]["list"].as_array().into_iter().flatten() {
-        let control = j["control"].as_str().filter(|c| !c.is_empty()).unwrap_or("none");
-        let _ = writeln!(out, "J {} {} {control} -", n(&j["x"]), n(&j["y"]));
-        for a in j["approaches"].as_array().into_iter().flatten() {
-            let _ = writeln!(out, "A {} {} {} {} {} {} {}", word(&a["road"]), n(&a["s"]), n(&a["sgn"]), i32::from(a["stop"] == true), i32::from(a["superior"] == true), n(&a["stop_x"]), n(&a["stop_y"]));
-        }
-        if control == "signals" { for p in j["phases"].as_array().into_iter().flatten() {
-            let arms: Vec<String> = p["arms"].as_array().into_iter().flatten().map(|a| a.to_string()).collect();
-            let _ = writeln!(out, "P 20 4 2 {}", arms.join(","));
-        } }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn an_l_shaped_roof_is_whole() {
-        let r = [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 2.0], [2.0, 4.0], [0.0, 4.0]];
-        let area = |r: &[[f64; 2]]| ears(r).iter().map(|t| { let [a, b, c] = t.map(|i| r[i]); ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0 }).sum::<f64>();
-        assert!((area(&r) - 12.0).abs() < 1e-9);
-        let back: Vec<_> = r.iter().rev().copied().collect();
-        assert!((area(&back) - 12.0).abs() < 1e-9);
-    }
-}

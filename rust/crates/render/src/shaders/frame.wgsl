@@ -26,6 +26,10 @@ struct Frame {
   tone: vec4f,
   /// what the season does to the ground
   tint: vec4f,
+  /// the grass: a blade's foot, w: how dry; its tip, w: the share gone dead; from far off, w: how paint is lit against standing blades
+  blade: vec4f, tip: vec4f, sward: vec4f,
+  /// how tall a lawn is and how tall rough grass, m; how much of open ground it covers; the steepest slope it holds on to
+  rule: vec4f,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var repeated: sampler;

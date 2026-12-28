@@ -35,7 +35,7 @@ impl Screen {
         let view = config.format.add_srgb_suffix();
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
-        let (scene, dress) = (Scene::new(&gpu, view), dress(&p.o));
+        let (scene, dress) = (Scene::new(&gpu, view, &piedmont_view::stuff()), dress(&p.o));
         Ok(Screen { window, surface, config, view, gpu, scene, dress, card: Times::default(), sun: p.o.sun() })
     }
     fn draw(&mut self, g: &Game, news: &[String], dt: f64) -> Result<(), String> {

@@ -6,7 +6,7 @@ mod post;
 mod scene;
 mod timer;
 pub mod wgsl;
-pub use data::{way, Block, Corner, Eye, Level, Light, Paint, Piece, Rect, Sky};
+pub use data::{way, Block, Corner, Eye, Level, Light, Paint, Piece, Rect, Sky, Stuff, Way};
 pub use scene::{Scene, Shot};
 pub use timer::Timer;
 pub use wgpu;

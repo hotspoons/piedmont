@@ -1,0 +1,224 @@
+//! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
+//! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
+use serde_json::Value;
+use std::{collections::HashMap, fmt::Write, ops::Deref};
+
+type P = [f64; 2];
+/// A road's middle line, half the width of its asphalt, and how far right of the line the asphalt has its own middle.
+/// `rank`: the less, the more a road counts; where two meet, the one that counts more keeps its shape. A drive or a walk
+/// has the line and the width and nothing else.
+#[derive(Clone, Default, Debug)]
+pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool }
+impl Road {
+    pub fn length(&self) -> f64 { self.line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum() }
+}
+/// `branchLine` of world/farroads.ts, with the widths of tuning.ts: lanes, and a gutter at a kerb or else shoulders
+fn road(b: &Value, line: Vec<P>) -> Road {
+    // the road the map was baked along says what it is a stretch at a time; the first will do
+    let t = if b["highway"].is_string() { b } else { &b["segments"][0]["tags"] };
+    let highway = t["highway"].as_str().unwrap_or("");
+    let num = |v: &Value| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()).filter(|n| *n > 0.0);
+    let n = match &t["lanes"] { Value::Array(a) => a.iter().filter_map(num).reduce(f64::min), v => num(v) }.unwrap_or(2.0);
+    let lanes = if n == 1.0 && !matches!(b["circle"], Value::Null | Value::Bool(false)) { 1.4 } else { n };
+    let two_way = match t["oneway"].as_str().unwrap_or("") { "yes" | "-1" => false, "no" => true, _ => !["motorway", "motorway_link", "trunk_link", "primary_link"].contains(&highway) };
+    let kerbed = ["residential", "living_street", "unclassified", "service", "tertiary", "tertiary_link"].contains(&highway);
+    let (half, off) = if kerbed { (lanes * 3.66 / 2.0 + 0.3, 0.0) } else if two_way { (lanes * 3.66 / 2.0 + 3.0, 0.0) } else { ((lanes * 3.66 + 3.0 + 1.2) / 2.0, 0.9) };
+    // `precedenceOf` of world/roadsurface.ts: its class, a slip road half a place under it, then its length
+    let class = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"].iter().position(|c| *c == highway.trim_end_matches("_link")).unwrap_or(9);
+    let name = ["name", "ref", "ident"].iter().find_map(|k| b[*k].as_str()).unwrap_or("").into();
+    let r = Road { name, line, half, off, lanes, two_way, kerbed, ..Road::default() };
+    let length = b["length_m"].as_f64().unwrap_or_else(|| r.length());
+    Road { rank: class as f64 + if highway.ends_with("_link") { 0.5 } else { 0.0 } - (length / 1e6).min(0.4), ..r }
+}
+/// one of `Ways` near a place: which, how far past the edge of it (less than nothing: on it), the nearest point of its line, the way it runs there, and how far along it that is
+#[derive(Clone, Copy, Debug)]
+pub struct Hit { pub who: usize, pub d: f64, pub to: f64, pub at: P, pub dir: P }
+const CELL: f64 = 32.0;
+fn cell(v: f64) -> i32 { (v / CELL).floor() as i32 }
+/// lines that can be asked what is near
+#[derive(Default)]
+pub struct Ways { all: Vec<Road>, near: HashMap<(i32, i32), Vec<(u32, u32)>> }
+impl Deref for Ways { type Target = [Road]; fn deref(&self) -> &[Road] { &self.all } }
+impl Ways {
+    pub fn new(all: Vec<Road>) -> Self {
+        let mut near: HashMap<_, Vec<_>> = HashMap::new();
+        for (r, road) in all.iter().enumerate() { for (i, w) in road.line.windows(2).enumerate() {
+            let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
+            for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { near.entry((x, z)).or_default().push((r as u32, i as u32)) } }
+        } }
+        Ways { all, near }
+    }
+    /// each stretch with any of itself within `reach` cells of a place, some of them more than once
+    fn round(&self, x: f64, z: f64, reach: i32) -> impl Iterator<Item = (usize, P, P)> + '_ {
+        let (cx, cz) = (cell(x), cell(z));
+        (cx - reach..=cx + reach).flat_map(move |i| (cz - reach..=cz + reach).map(move |k| (i, k))).filter_map(|c| self.near.get(&c)).flatten().map(|&(r, at)| { let l = &self.all[r as usize].line; (r as usize, l[at as usize], l[at as usize + 1]) })
+    }
+    /// the one whose edge is nearest, among those that `may`, within 32 m of it
+    pub fn edge(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> {
+        let mut best: Option<Hit> = None;
+        for (who, a, b) in self.round(x, z, 1) {
+            if !may(who) { continue }
+            let r = &self.all[who];
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+            let (dir, ux, uz) = ([(b[0] - a[0]) / len, (b[1] - a[1]) / len], x - a[0], z - a[1]);
+            let (along, right) = (ux * dir[0] + uz * dir[1], uz * dir[0] - ux * dir[1] - r.off);
+            let on = along.clamp(0.0, len);
+            let to = right.hypot(along - on);
+            if to - r.half <= CELL && best.is_none_or(|b| to - r.half < b.d) { best = Some(Hit { who, d: to - r.half, to, at: [a[0] + dir[0] * on, a[1] + dir[1] * on], dir }) }
+        }
+        best
+    }
+    /// the one whose line is nearest, within `reach` of it
+    pub fn line(&self, x: f64, z: f64, reach: f64) -> Option<Hit> {
+        let mut best: Option<Hit> = None;
+        for (who, a, b) in self.round(x, z, (reach / CELL).ceil() as i32) {
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            let len = (dx * dx + dz * dz).max(1e-9);
+            let t = (((x - a[0]) * dx + (z - a[1]) * dz) / len).clamp(0.0, 1.0);
+            let at = [a[0] + dx * t, a[1] + dz * t];
+            let to = (at[0] - x).hypot(at[1] - z);
+            if to <= reach && best.is_none_or(|b| to < b.to) { best = Some(Hit { who, d: to - self.all[who].half, to, at, dir: [dx / len.sqrt(), dz / len.sqrt()] }) }
+        }
+        best
+    }
+}
+
+/// a flat ring cut into triangles by its ears
+pub fn ears(ring: &[P]) -> Vec<[usize; 3]> {
+    let cross = |a: P, b: P, c: P| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let n = ring.len();
+    let mut left: Vec<usize> = if area(ring) > 0.0 { (0..n).collect() } else { (0..n).rev().collect() };
+    let mut out = vec![];
+    while left.len() > 3 {
+        let m = left.len();
+        let ear = (0..m).find(|&i| {
+            let (a, b, c) = (ring[left[(i + m - 1) % m]], ring[left[i]], ring[left[(i + 1) % m]]);
+            cross(a, b, c) > 0.0 && !left.iter().enumerate().any(|(k, &p)| k != i && k != (i + 1) % m && k != (i + m - 1) % m && { let p = ring[p]; cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0 })
+        });
+        let i = ear.unwrap_or(0);
+        out.push([left[(i + m - 1) % m], left[i], left[(i + 1) % m]]);
+        left.remove(i);
+    }
+    if left.len() == 3 { out.push([left[0], left[1], left[2]]) }
+    out
+}
+/// how much a ring holds, less than nothing when it runs the other way round
+pub fn area(ring: &[P]) -> f64 { (0..ring.len()).map(|i| { let (a, b) = (ring[i], ring[(i + 1) % ring.len()]); a[0] * b[1] - b[0] * a[1] }).sum::<f64>() / 2.0 }
+pub fn within(ring: &[P], x: f64, z: f64) -> bool {
+    let (mut within, n) = (false, ring.len());
+    for i in 0..n { let (p, q) = (ring[i], ring[(i + 1) % n]); if (p[1] > z) != (q[1] > z) && x < (q[0] - p[0]) * (z - p[1]) / (q[1] - p[1]) + p[0] { within = !within } }
+    within
+}
+/// how far a place is from the line of a ring
+pub fn from_ring(ring: &[P], x: f64, z: f64) -> f64 {
+    let n = ring.len();
+    (0..n).map(|i| {
+        let (p, q) = (ring[i], ring[(i + 1) % n]);
+        let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
+        let t = (((x - p[0]) * dx + (z - p[1]) * dz) / (dx * dx + dz * dz).max(1e-9)).clamp(0.0, 1.0);
+        (p[0] + dx * t - x).hypot(p[1] + dz * t - z)
+    }).fold(f64::MAX, f64::min)
+}
+/// `kind`: what the map says it is; `default`: nobody measured how high it is
+#[derive(Clone, Debug)]
+pub struct Building { pub ring: Vec<P>, pub height: f64, pub mid: P, pub kind: String, pub floors: Option<f64>, pub default: bool }
+
+/// how the ground beside a road looks (world/zoning.ts)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone { Kept, Rural }
+struct Land { zone: Zone, ring: Vec<P>, lo: P, hi: P }
+
+pub struct Plan {
+    pub roads: Ways,
+    /// drives, alleys and the ends of side streets: asphalt to a tyre, and no road to anybody else. They are 0.4 m wider than they are drawn
+    pub paths: Ways,
+    pub walks: Ways,
+    /// open ground that is paved
+    pub lots: Vec<Vec<P>>,
+    pub buildings: Vec<Building>, land: Vec<Land>,
+}
+impl Plan {
+    pub fn read(m: &Value) -> Plan {
+        let n = |v: &Value| v.as_f64().unwrap_or(0.0);
+        let xz = |c: &Value| [n(&c[0]), -n(&c[1])];
+        let line = |b: &Value| -> Option<Vec<P>> { let l: Vec<P> = b["coords"].as_array()?.iter().map(xz).collect(); (l.len() > 1).then_some(l) };
+        let ring = |b: &Value| -> Option<Vec<P>> { let l: Vec<P> = b["ring"].as_array()?.iter().map(xz).collect(); (l.len() > 2).then_some(l) };
+        let list = |k: &str| m[k].as_array().into_iter().flatten().collect::<Vec<_>>();
+        let roads = branches(m).filter_map(|b| Some(road(b, line(b)?))).collect();
+        let paths = ["driveways", "stubs"].iter().flat_map(|k| list(k)).filter_map(|b| Some(Road { line: line(b)?, half: b["width_m"].as_f64().unwrap_or(3.6) / 2.0 + 0.4, ..Road::default() })).collect();
+        let walks = list("sidewalks").into_iter().filter_map(|b| Some(Road { name: b["kind"].as_str().unwrap_or("").into(), line: line(b)?, half: b["width_m"].as_f64().unwrap_or(1.5) / 2.0, marked: b["marked"] == true, ..Road::default() })).collect();
+        let buildings = list("buildings").into_iter().filter_map(|b| {
+            let ring = ring(b)?;
+            let k = ring.len() as f64;
+            Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height: b["height_m"].as_f64().unwrap_or(5.0), kind: b["tags"]["building"].as_str().unwrap_or("yes").into(), floors: b["tags"]["building:levels"].as_f64().or_else(|| b["tags"]["building:levels"].as_str()?.parse().ok()), default: b["height_src"] == "default" })
+        }).collect();
+        let mut land: Vec<Land> = list("landuse").into_iter().filter_map(|l| {
+            let zone = match l["class"].as_str()? {
+                "residential" | "commercial" | "retail" | "industrial" | "recreation_ground" | "religious" | "education" | "civic_admin" | "cemetery" | "construction" | "grass" | "flowerbed" | "military" | "garages" | "institutional" | "school" | "village_green" => Zone::Kept,
+                "farmland" | "farmyard" | "meadow" | "forest" | "orchard" | "vineyard" | "quarry" | "basin" | "greenhouse_horticulture" | "plant_nursery" | "wood" | "scrub" | "grassland" | "heath" => Zone::Rural,
+                _ => return None,
+            };
+            let ring = ring(l)?;
+            let of = |f: fn(f64, f64) -> f64| [0, 1].map(|i| ring.iter().map(|p| p[i]).reduce(f).unwrap());
+            Some(Land { zone, lo: of(f64::min), hi: of(f64::max), ring })
+        }).collect();
+        // the smaller first: a lawn in a quarter says more of itself than the quarter does
+        land.sort_by(|a, b| { let size = |l: &Land| (l.hi[0] - l.lo[0]) * (l.hi[1] - l.lo[1]); size(a).total_cmp(&size(b)) });
+        Plan { roads: Ways::new(roads), paths: Ways::new(paths), walks: Ways::new(walks), lots: list("parking").into_iter().filter_map(ring).collect(), buildings, land }
+    }
+    /// How the land is kept there; none: nobody says. Town goes on for 40 m past the last house plot.
+    pub fn zone(&self, x: f64, z: f64) -> Option<Zone> {
+        let near = |l: &&Land, by: f64| x >= l.lo[0] - by && x <= l.hi[0] + by && z >= l.lo[1] - by && z <= l.hi[1] + by;
+        self.land.iter().filter(|l| near(l, 0.0)).find(|l| within(&l.ring, x, z)).or_else(|| self.land.iter().filter(|l| l.zone == Zone::Kept && near(l, 40.0)).find(|l| from_ring(&l.ring, x, z) < 40.0)).map(|l| l.zone)
+    }
+    /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there
+    pub fn road_at(&self, x: f64, z: f64, reach: f64) -> Option<(usize, f64, P, P)> { self.roads.line(x, z, reach).map(|h| (h.who, h.to, h.at, h.dir)) }
+    /// in a house, or within `pad` of its walls
+    pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool { self.buildings.iter().filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| within(&b.ring, x, z) || (pad > 0.0 && from_ring(&b.ring, x, z) < pad)) }
+    /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
+    pub fn edge(&self, x: f64, z: f64) -> Option<f64> { match (self.kerb(x, z), self.paths.edge(x, z, |_| true).map(|h| h.d)) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
+    /// the same of roads alone, whatever drives and alleys there are
+    pub fn kerb(&self, x: f64, z: f64) -> Option<f64> { self.roads.edge(x, z, |_| true).map(|h| h.d) }
+}
+
+/// Every road: the one the map was baked along, which the manifest keeps apart, and the rest.
+fn branches(m: &Value) -> impl Iterator<Item = &Value> { std::iter::once(&m["spine"]).chain(m["branches"].as_array().into_iter().flatten()) }
+/// `networkOf` in tools/twin.ts, and the same text
+pub fn network_of(m: &Value) -> String {
+    let mut out = String::from("W 3.6\n");
+    let word = |v: &Value| v.as_str().unwrap_or("").replace(' ', "_");
+    let n = |v: &Value| v.as_f64().unwrap_or(0.0);
+    for b in branches(m) {
+        let Some(c) = b["coords"].as_array().filter(|c| c.len() > 1) else { continue };
+        let limit = match b["highway"].as_str().unwrap_or("").trim_end_matches("_link") { "motorway" => 29.0, "trunk" => 24.0, "primary" => 20.0, "secondary" => 18.0, "tertiary" => 15.6, _ => 11.0 };
+        let one = b["oneway"] == true || b["oneway"] == "yes";
+        let _ = write!(out, "R {} {} {} {limit} 3.6", word(&b["id"]), b["lanes"].as_f64().unwrap_or(2.0), i32::from(!one));
+        for p in c { let _ = write!(out, " {} {}", n(&p[0]), n(&p[1])); }
+        out.push('\n');
+    }
+    for j in m["intersections"]["list"].as_array().into_iter().flatten() {
+        let control = j["control"].as_str().filter(|c| !c.is_empty()).unwrap_or("none");
+        let _ = writeln!(out, "J {} {} {control} -", n(&j["x"]), n(&j["y"]));
+        for a in j["approaches"].as_array().into_iter().flatten() {
+            let _ = writeln!(out, "A {} {} {} {} {} {} {}", word(&a["road"]), n(&a["s"]), n(&a["sgn"]), i32::from(a["stop"] == true), i32::from(a["superior"] == true), n(&a["stop_x"]), n(&a["stop_y"]));
+        }
+        if control == "signals" { for p in j["phases"].as_array().into_iter().flatten() {
+            let arms: Vec<String> = p["arms"].as_array().into_iter().flatten().map(|a| a.to_string()).collect();
+            let _ = writeln!(out, "P 20 4 2 {}", arms.join(","));
+        } }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_l_shaped_roof_is_whole() {
+        let r = [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 2.0], [2.0, 4.0], [0.0, 4.0]];
+        let area = |r: &[[f64; 2]]| ears(r).iter().map(|t| { let [a, b, c] = t.map(|i| r[i]); ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0 }).sum::<f64>();
+        assert!((area(&r) - 12.0).abs() < 1e-9);
+        let back: Vec<_> = r.iter().rev().copied().collect();
+        assert!((area(&back) - 12.0).abs() < 1e-9);
+    }
+}

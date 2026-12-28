@@ -53,7 +53,7 @@ impl Page {
         let sun = Sun::of(SEASONS.iter().find(|x| Some(x.0) == o["season"].as_str()).unwrap_or(&SEASONS[2]).1);
         let mut game = Game::new(s, Some(site))?;
         game.registry.now = now;
-        Ok(Page { scene: Scene::new(&gpu, view), dress: Dress::new(Box::new(Fetched::new(post.clone()))), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, sun, fault })
+        Ok(Page { scene: Scene::new(&gpu, view, &piedmont_view::stuff()), dress: Dress::new(Box::new(Fetched::new(post.clone()))), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, sun, fault })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -123,7 +123,7 @@ impl Page {
     pub fn picture(&mut self, w: u32, h: u32) -> Promise {
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
-        let mut s = self.scene.like(&self.gpu, COLOR);
+        let mut s = self.scene.like(&self.gpu, COLOR, &piedmont_view::stuff());
         piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, Some(&self.news.lines()), None, &t.create_view(&Default::default()), [w, h]);
         let mut go = None;
         let done = Promise::new(&mut |yes, _| go = Some(yes));
