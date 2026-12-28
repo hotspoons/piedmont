@@ -46,25 +46,35 @@ export function tilePhoto(ix: PyrIndex, e: PyrEntry, canCompressed: boolean): { 
 
 /**
  * Open water in an outer tile is painted one blue, bluer than any ground (outer.py SEA). `terrainSea` is how
- * much of a fragment is that: it keeps its colour in every season, no snow lies on it, and it shines a little.
+ * much of a fragment is that. It is drawn in one colour whatever the texture's blocks made of it, in every season; no snow lies on it, and it shines a little.
  */
 export const SEA_PARS = /* glsl */ `
 uniform float uSeaOn;
-float seaTone(vec3 c) { return uSeaOn * smoothstep(1.9, 3.2, c.b / max(c.r, 0.002)) * smoothstep(1.05, 1.3, c.b / max(c.g, 0.002)) * (1.0 - smoothstep(0.12, 0.2, c.b)); }
+const vec3 SEA_RGB = vec3(0.010, 0.027, 0.042);
+float seaTone(vec3 c) { return uSeaOn * smoothstep(1.9, 3.2, c.b / max(c.r, 0.002)) * smoothstep(1.02, 1.22, c.b / max(c.g, 0.002)) * (1.0 - smoothstep(0.12, 0.2, c.b)); }
 `
-/** Leaves the map's own rectangle out: `uNearMap` takes scene x, z to 0..1 across the map's one raster. */
+/** The map's own rectangle: `uNearMap` takes scene x, z to 0..1 across its raster, whose size in metres is in `w`. */
 export const NEAR_CUT_PARS = /* glsl */ `
 uniform vec4 uNearMap[2];
+uniform float uNearCut;
+vec2 nearAt(vec3 w) { return vec2(dot(uNearMap[0].xyz, vec3(w.xz, 1.0)), dot(uNearMap[1].xyz, vec3(w.xz, 1.0))); }
 void nearCut(vec3 w) {
-  if (uNearMap[0].w < 0.5) return;
-  vec2 q = vec2(dot(uNearMap[0].xyz, vec3(w.xz, 1.0)), dot(uNearMap[1].xyz, vec3(w.xz, 1.0)));
+  if (uNearCut < 0.5) return;
+  vec2 q = nearAt(w);
   if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) discard;
+}
+// 1 on the map, 0 from 150 m past it: turf and a wood's floor are drawn on the ground only where what grows on it is
+float onMap(vec3 w) {
+  if (uNearMap[0].w < 0.5) return 1.0;
+  vec2 q = nearAt(w), d = max(max(-q, q - 1.0), 0.0) * vec2(uNearMap[0].w, uNearMap[1].w);
+  return 1.0 - smoothstep(0.0, 150.0, length(d));
 }
 `
 
 /** The rows of `uNearMap` from three corners of the raster in scene x, z: its north-west, north-east and south-west. */
 export function nearRows(nw: [number, number], ne: [number, number], sw: [number, number]): [number[], number[]] {
   const ax = ne[0] - nw[0], az = ne[1] - nw[1], bx = sw[0] - nw[0], bz = sw[1] - nw[1], det = ax * bz - az * bx
+  const w = Math.hypot(ax, az), h = Math.hypot(bx, bz)
   const u = [bz / det, -bx / det], v = [-az / det, ax / det]
-  return [[u[0], u[1], -(u[0] * nw[0] + u[1] * nw[1]), 1], [v[0], v[1], -(v[0] * nw[0] + v[1] * nw[1]), 1]]
+  return [[u[0], u[1], -(u[0] * nw[0] + u[1] * nw[1]), w], [v[0], v[1], -(v[0] * nw[0] + v[1] * nw[1]), h]]
 }

@@ -55,9 +55,11 @@ Elevation and pictures only: no OSM, so no roads, buildings, trees or physics co
 - **`edge` tiles** are the map's own tiles whose data ran out part of the way: the map's part as it was, the rest completed. They
   stand in for the map's tile of that name; canopy and bare earth come along.
 - **Open water** is painted one blue, sRGB (20, 42, 56), and the ground shader knows it by that hue (`SEA_PARS` in
-  `world/outerground.ts`): no season, no snow, and it shines a little. Nothing else says a pixel is sea.
+  `world/outerground.ts`): no season, no snow, and it shines a little. Nothing else says a pixel is sea. Its height is 3 m under
+  sea level (0 at the map's edge), for the game's own sheet of water lies over it out to some 25 km and fades into it.
 - **In the game** `joinIndex` puts both indexes together for one `PyramidStream`; the roots are always held. Tiles coarser than the
-  map's coarsest leave its rectangle out, where the overview is better, and `heightAt` does the same. A map that is a single raster
+  map's coarsest leave its rectangle out, where the overview is better, and `heightAt` does the same. Turf and a wood's floor, which the shader draws near the eye, end 150 m past the
+  map, where nothing grows on them. A map that is a single raster
   gets a stream of the outer tiles alone. Where there is an outer world the horizon sheet is not loaded.
 - **Colour:** the satellite composite is brought to NAIP's middle and spread over the map and the ring round it, what is left
   between them fades out over 9 km, and the pyramid's own grading goes on top, about one grey for all tiles.

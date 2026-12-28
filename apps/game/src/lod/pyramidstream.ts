@@ -58,8 +58,11 @@ export interface PyramidStreamOpts {
    * fallback inside `loadBakedTexture` itself.
    */
   textureFor?: (t: PyrTile) => TexChoice | null
-  /** hold the root level always, under everything: with ground to the horizon a gap is a hole in the world */
-  holdRoots?: boolean
+  /**
+   * Hold the root level always, under everything, and the levels named here with it: with ground to the horizon a
+   * gap is a hole in the world.
+   */
+  hold?: number[]
   /**
    * The renderer, for the KTX2 transcoder's `detectSupport`. Without one `loadBakedTexture`
    * silently takes the jpg — the same trap tiles.ts notes — so a stream built without a renderer
@@ -146,9 +149,11 @@ interface Held {
 }
 
 export class PyramidStream {
-  private readonly o: Required<Omit<PyramidStreamOpts, 'index' | 'anchor' | 'set' | 'group' | 'geometryFor' | 'materialFor' | 'base' | 'textureFor' | 'renderer' | 'onTile' | 'holdRoots'>> & PyramidStreamOpts
+  private readonly o: Required<Omit<PyramidStreamOpts, 'index' | 'anchor' | 'set' | 'group' | 'geometryFor' | 'materialFor' | 'base' | 'textureFor' | 'renderer' | 'onTile' | 'hold'>> & PyramidStreamOpts
   private readonly entries = new Map<string, PyrEntry>()
   private readonly roots: TileId[] = []
+  /** never let go, by key: the levels of `hold` */
+  private readonly always = new Map<string, TileId>()
   private readonly held = new Map<string, Held>()
   private readonly pending = new Map<string, AbortController>()
   private readonly places = new Map<string, { x: number; z: number; radius: number }>()
@@ -201,6 +206,7 @@ export class PyramidStream {
     for (const e of opts.index.list) this.entries.set(`${e.z}/${e.x}/${e.y}`, e)
     for (const e of opts.index.list) {
       if (e.z === opts.index.zmin) this.roots.push({ z: e.z, x: e.x, y: e.y })
+      if (!e.empty && opts.hold && (e.z === opts.index.zmin || opts.hold.includes(e.z)) && !(e.far && e.z !== opts.index.zmin)) this.always.set(tileKey(e), { z: e.z, x: e.x, y: e.y })
     }
     this.cover = new SheetCover(this.roots, opts.index.zmax)
   }
@@ -236,9 +242,9 @@ export class PyramidStream {
    * the parent, which `holdWhileRefining` keeps until the children have arrived.
    */
   private select(eyeX: number, eyeZ: number): TileId[] {
-    // the roots first, if they are kept: the finer ones over them cut them away
-    const out: TileId[] = this.o.holdRoots ? this.roots.filter((t) => this.drawable(t)) : []
-    const kept = out.length
+    // what is always kept first: the finer ones over them cut them away
+    const out: TileId[] = [...this.always.values()], kept = out.length
+    const take = (t: TileId) => { if (!this.always.has(tileKey(t))) out.push(t) }
     const stack = [...this.roots]
     while (stack.length) {
       const t = stack.pop()!
@@ -247,7 +253,7 @@ export class PyramidStream {
       if (kept && t.z === this.o.index.zmin) { stack.push(...childrenOf(t)); continue }
       const kids = childrenOf(t).filter((c) => this.drawable(c))
       if (t.z >= this.o.index.zmax || !kids.length) {
-        out.push(t)
+        take(t)
         continue
       }
       const p = this.place(t)
@@ -256,7 +262,7 @@ export class PyramidStream {
       // are near the far edge, and treating that as outside the cone drops the ground you are
       // on to the parent until you turn around or cross into a tile whose centre is ahead.
       if (this.outsideCone(p, eyeX, eyeZ)) {
-        out.push(t)
+        take(t)
         continue
       }
       // Slant range, not the ground distance. A tile under the camera used to count as 1 m away,
@@ -265,10 +271,10 @@ export class PyramidStream {
       const d = Math.max(1, Math.hypot(horiz, this.view?.agl ?? 0))
       const gsd = (p.radius * 2) / Math.SQRT2 / (this.o.index.px || 512)
       if (gsd <= this.mpp(d)) {
-        out.push(t)
+        take(t)
         continue
       }
-      if (kids.length < 4) out.push(t)
+      if (kids.length < 4) take(t)
       stack.push(...kids)
     }
     return out
@@ -404,7 +410,7 @@ export class PyramidStream {
     const order = load
       .map((t) => {
         const p = this.place(t)
-        if (this.o.holdRoots && t.z === this.o.index.zmin) return { t, d: -Infinity }
+        if (this.always.has(tileKey(t))) return { t, d: -Infinity }
         return { t, d: travel ? coneDistance(p.x - eyeX, p.z - eyeZ, p.radius, travel) : Math.hypot(p.x - fx, p.z - fz) }
       })
       .sort((a, b) => (a.d === b.d ? 0 : a.d - b.d))

@@ -52,13 +52,14 @@ from .pack import read_pack, write_pack
 from .pyramid import Tile, tile_bounds
 
 #: part of every tile's signature: a change here makes every tile again
-VERSION = 1
+VERSION = 2
 WGS = "EPSG:4326"
 S2 = "https://esa-worldcover-s2.s3.eu-central-1.amazonaws.com/rgbnir/2021/N{a:02d}/ESA_WorldCover_10m_2021_v200_{ns}{lat:02d}{ew}{lon:03d}_S2RGBNIR.tif"
 COVER = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{ns}{lat:02d}{ew}{lon:03d}_Map.tif"
 GLO = "https://copernicus-dem-{m}m.s3.amazonaws.com/Copernicus_DSM_COG_{s}_{ns}{lat:02d}_00_{ew}{lon:03d}_00_DEM/Copernicus_DSM_COG_{s}_{ns}{lat:02d}_00_{ew}{lon:03d}_00_DEM.tif"
 #: open water, as written (sRGB): bluer than any ground is. terrain.md; world/outerground.ts reads it back
 SEA = (20, 42, 56)
+SEA_DEEP, SEA_RAMP_M = 3.0, 1_500.0
 WATER_CLASS = 80
 #: the composite is brought to NAIP's colours fully inside the map and not at all this far past it, metres
 FADE_M = 9_000.0
@@ -445,6 +446,15 @@ class Bake:
         c = self.colour
         print(f"  outer   colours fitted over {land.sum() / land.size:.0%} of {nx}x{ny} blocks: gain {np.round(c.gain, 2).tolist()} offset {np.round(c.offset, 1).tolist()} pivot {c.pivot:.0f}", flush=True)
 
+    def sink(self, bounds, n: int):
+        """How far under sea level the sea is laid, metres, on an n x n lattice: SEA_DEEP from SEA_RAMP_M off the map."""
+        w, s, e, no = bounds
+        lon, lat = w + (np.arange(n) + 0.5) * (e - w) / n, no - (np.arange(n) + 0.5) * (no - s) / n
+        bw, bs, be, bn = self.site.bbox
+        dx = np.maximum(0, np.maximum(bw - lon, lon - be)) * math.cos(math.radians((bs + bn) / 2))
+        dy = np.maximum(0, np.maximum(bs - lat, lat - bn))
+        return SEA_DEEP * np.clip(np.hypot(dx[None, :], dy[:, None]) * M_PER_DEG / SEA_RAMP_M, 0, 1)
+
     # -- one block of tiles
     def block(self, key, tiles: list[Tile]) -> list[dict]:
         z, bx, by = key
@@ -461,10 +471,12 @@ class Bake:
             p, has = sample(self.ring, b, BLOCK * TEX_PX)
             rgb = np.where(has, self.colour.photo(p, b), rgb)
         img = paint(rgb, self.colour, sea)
-        # the sea is level: the survey's own ripples, and the holes in it, are not there to be drawn
+        # the sea is level: the survey's own ripples, and the holes in it, are not there to be drawn. It lies a
+        # little under the game's own sheet of water, which reaches 30 km from the map: level with it, the two show
+        # through each other. At the map's edge it is at the map's own level
         at = np.minimum(((np.arange(n) + 0.5) * TEX_PX / DEM_PX).astype(int), BLOCK * TEX_PX - 1)
         wide = np.pad(sea[np.ix_(at, at)], pad, mode="edge") > 0.5
-        h = np.where(~np.isfinite(h) | (wide & (h < 1.5) & (h > -5)), np.minimum(np.nan_to_num(h, nan=0.0), 0.0), h)
+        h = np.where(~np.isfinite(h) | (wide & (h < 1.5) & (h > -5)), np.minimum(np.nan_to_num(h, nan=0.0), 0.0) - self.sink((b[0] - d, b[1] - d, b[2] + d, b[3] + d), n + 2 * pad), h)
         out = []
         for t in tiles:
             r, c = t.y - by * BLOCK, t.x - bx * BLOCK
