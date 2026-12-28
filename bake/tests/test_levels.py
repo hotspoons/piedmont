@@ -106,3 +106,35 @@ def test_a_node_beside_the_spine_is_not_a_node_of_the_spine():
     assert [[j["node"] for j in js] for js in _joints(man, roads)] == [[1], [1, 2]]
     man["junctions"] = [{**off, "node": 3, "x": 90.0}]
     assert {j["node"] for j in _joints(man, roads)[0]} == {1, 3}
+
+
+def test_the_finished_ground_is_read_from_the_pyramid(tmp_path):
+    import io
+    import json
+
+    import numpy as np
+    from PIL import Image
+
+    from piedmont_bake import pyramid
+    from piedmont_bake.bridgedoc import FinishedGround
+    from piedmont_bake.export import _encode_height
+    from piedmont_bake.pack import write_pack
+
+    class Degrees:
+        def to_wgs(self, x, y):
+            return x, y
+
+    z, (x, y) = 14, pyramid.tile_of(14, -77.0, 38.9)
+    w, s, e, n = pyramid.tile_bounds(z, x, y)
+    # 0 m in the south-west, a metre for each row up and ten for each column east
+    h = np.arange(8)[::-1, None] * 1.0 + np.arange(8)[None, :] * 10.0
+    rgb, zmin, scale = _encode_height(h)
+    buf = io.BytesIO()
+    Image.fromarray(rgb, "RGB").save(buf, "PNG")
+    (tmp_path / "pyr" / "14").mkdir(parents=True)
+    write_pack(tmp_path / "pyr" / "14" / f"{x}_{y}.pack", {"dem.png": buf.getvalue()}, rev=1)
+    block = {"dir": "pyr", "graded": True, "graded_levels": [13, 14], "list": [{"z": 14, "x": x, "y": y, "dem": {"zmin": zmin, "zscale": scale}}]}
+    (tmp_path / "manifest.json").write_text(json.dumps({"layers": {"pyramid": block}}))
+    got = FinishedGround(tmp_path, Degrees()).sample([[w + (e - w) * 2.5 / 8, s + (n - s) * 5.5 / 8], [w - 1, s]])
+    assert abs(got[0, 0] - 25) < 0.02
+    assert got[1, 0] == -9999
