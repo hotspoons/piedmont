@@ -47,7 +47,9 @@ const JUMP = async ({ eye, at, limit }) => {
   const frame = () => { if (!on) return; frames++; worst = Math.max(worst, performance.now() - lastFrame); lastFrame = performance.now(); hold(); requestAnimationFrame(frame) }
   hold()
   requestAnimationFrame(frame)
-  const seen = new Map()
+  const seen = new Map(), steps = new Map()
+  const where = (s) => s.split('\n').map((q) => q.trim().match(/^at (?:async )?(?:new )?([\w$.<>]+)/)?.[1]).filter((q) => q && !/^(Budget|_?Budget\d*\.|tick|book|paced)/.test(q)).slice(0, 4).join('<')
+  if (S.sliceWatch) S.sliceWatch.on = (ms, from, to) => { if (ms < 60) return; const k = `${where(from)} -> ${where(to)}`, q = steps.get(k) ?? { n: 0, ms: 0 }; q.n++; q.ms = Math.max(q.ms, Math.round(ms)); steps.set(k, q) }
   while (now() < limit) {
     await wait(100)
     const g = S.graded(), state = way.map((p) => S.roadStands(p[0], -p[1], p[2])), t = now()
@@ -64,6 +66,8 @@ const JUMP = async ({ eye, at, limit }) => {
     for (const [i, s] of [2, 5, 10, 20].entries()) if (t >= s && got.share[i] === undefined) got.share[i] = `${s}s: road ${Math.round((state.filter((q) => q > 0).length / state.length) * 100)}/${Math.round((state.filter((q) => q > 1).length / state.length) * 100)}% open ${g.pendingNear}${state.some((q) => q < 2) ? ` ${state.join('')}` : ''}`
   }
   on = false
+  if (S.sliceWatch) S.sliceWatch.on = null
+  got.steps = [...steps].sort((a, b) => b[1].ms - a[1].ms).slice(0, 14).map(([k, q]) => `${q.ms} ms, ${q.n} times: ${k}`)
   got.bare = +got.bare.toFixed(1)
   got.fps = Math.round(frames / now()); got.worstFrame = Math.round(worst)
   got.units = [...seen.values()].sort((a, b) => b.ms - a.ms).slice(0, 12).map((u) => `${u.key} ${u.ms}/${u.wall} ms at ${((u.at - t0) / 1000).toFixed(1)} s`)
@@ -92,6 +96,6 @@ for (const s of places) {
   if (cdp) writeFileSync(`${process.env.PROF}-${name}.cpuprofile`, JSON.stringify((await cdp.send('Profiler.stop')).profile))
   const say = (q) => (q === null ? `over ${limit}` : q.toFixed(1)).padStart(8)
   console.log(`${name.padEnd(12)} drawn ${say(g.drawn)}  finished ${say(g.finished)}  roads ${say(g.roads)}  all ${say(g.all)}  bare ${g.bare} s  bridges ${g.bridges}  ${g.fps} fps, worst frame ${g.worstFrame} ms   ${g.share.filter(Boolean).join('  ')}`)
-  if (process.env.SHOW) { console.log('   longest:\n     ' + g.units.join('\n     ')); if (process.env.SHOW > 1) console.log('   in order:\n     ' + g.order.join('\n     ')) }
+  if (process.env.SHOW) { console.log('   longest:\n     ' + g.units.join('\n     ')); console.log('   single steps over 60 ms:\n     ' + g.steps.join('\n     ')); if (process.env.SHOW > 1) console.log('   in order:\n     ' + g.order.join('\n     ')) }
 }
 await b.close()
