@@ -44,7 +44,7 @@ target/play/piedmont --help
 
 F is the horn. `--volume 0.5` and `--mute` say how loud it is; `--keys W:4,f:0.3 --sound out.wav` writes down what was heard.
 
-The keys and the pad's buttons are the web game's. W A S D or the arrows drive and walk, G gets in and out, left shift is the handbrake or a run, R puts a car back on the road and takes an aircraft up, C changes the camera. Escape or a pad's Start opens the **menu**: map, vehicle, weather, hour, season, how loud, and a list of what every key and button does. The keys, a pad or the mouse work it. What is chosen is there again the next time; the command line goes before it, and a run without a window does not look at it.
+The keys and the pad's buttons are the web game's. W A S D or the arrows drive and walk, G gets in and out, left shift is the handbrake or a run, R puts a car back on the road and takes an aircraft up, C changes the camera, L is the lamps, V flies the camera freely, Tab and Shift Tab or the pad's left and right change the vehicle, M hides the display. Escape or a pad's Start opens the **menu**: map, vehicle, weather, hour, season, how loud, and a list of what every key and button does. The keys, a pad or the mouse work it. What is chosen is there again the next time; the command line goes before it, and a run without a window does not look at it.
 On foot a click takes the mouse and Escape gives it back. **No pad was ever tried by those who wrote this**: the layout is tested with made-up ones. The mouse was not tried by hand either.
 
 `cargo run --profile play -p piedmont --example lamplighter -- $W --program ../apps/game/programs/lamplighters.ts --headless --seconds 480 --seed 4` watches somebody win a whole game with nothing but keys and the mouse.
@@ -108,14 +108,14 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 - **The picture is close where it is done**: sky, sunlight and the film curve, ground with its photograph and materials, streets with paint and kerbs, the sun's shadows, buildings. The same noise, the same wear and the same houses, by tests against the TypeScript's own numbers. It was compared with the web game by eye, from three places in one summer afternoon.
 - **Trees, grass, water, clouds, rain and snow, people, animals and cars** are drawn after the web game's recipes, and were compared with it by eye.
 - **The ground goes on to the horizon** where a map has `layers.outer`: 400 km of coarser tiles, joined with the map's own coarse ones. Each is drawn by quarters, so no place is drawn twice (`engine/src/outer.rs`).
-- **Bridges** come from `bridges.json` and a road's own raised stretches. They are solid, and traffic goes over and under. Roads meet by the rule in the manifest, `pyramid.meet` (`engine/src/meet.rs`); a road that is in another square kilometre's file is not met. A bridge is made by what it has to do (`engine/src/bridgework.rs`): slab, beams, haunches, arches, truss, cables, with the rails and piers that suit it. Its piers always stand square to the road.
+- **Bridges** come from `bridges.json` and a road's own raised stretches. They are solid, and traffic goes over and under. Roads meet by the rule in the manifest, `pyramid.meet` (`engine/src/meet.rs`); a road that is in another square kilometre's file is not met. A bridge is made by what it has to do (`engine/src/bridgework.rs`): slab, beams, haunches, arches, truss, cables, with the rails and piers that suit it. Its piers stand square to the road, or are turned to leave a road below them free.
 - **Tunnels** (`engine/src/tunnel.rs`): a road's `under_s`. The hill stays whole and solid, and is cut open only where the road goes in. A car drove through one (`a_car_goes_through_a_tunnel`, by hand, with a map that has one). Rain falls in there, and the light of the day is only painted dark.
 - **Streams** run in the channels that were measured (`engine/src/streams.rs`), with stones where the bed has them.
 - **What stands about**: signs, signals that show the traffic's own lights, benches, bins, hydrants, shelters, fences and walls, where the map has them (`engine/src/stand.rs`, `view/src/kit.rs`). Trees, poles, masts, walls and fences are solid near the player. Signs, benches and hedges are not. A program that draws nothing has no trees or poles to hit.
 - **At night** street lamps, windows, signals and headlamps give light, and what is bright glows. The ground throws a shadow.
 - **What is not done**: bounced light, lightning. Rain falls through roofs.
 - **Of buildings** these are left out: small shops in a row under one walk, shop signs, fire escapes, ridge vents, photographed walls, courtyards. A drive of pavers or gravel is drawn as concrete.
-- **Sound** follows the web game's recipes and plays its files. Tyres, places, rides, gears and the text of a simulated engine are held to the TypeScript's own numbers by a sheet (`sound/tests/sheet.rs`). The simulator gives the same loudness here as with its own script in Node. **Nobody has listened to it.** What was looked at is how loud it is, and that an engine at 3,000 turns fires a hundred times a second.
+- **Sound** follows the web game's recipes and plays its files. Tyres, places, rides, gears and the text of a simulated engine are held to the TypeScript's own numbers by a sheet (`sound/tests/sheet.rs`). **An engine is started by its own starter** before it is held at a speed: held from a standstill, most of them turn backwards and are a pump, which sounds the same whatever the pedal does. `every_engine_runs_forwards` goes through all 35. Over one drive of 26 seconds the sound is within 0.1 dB of the web game's own path in Chromium, second by second (`tools/engine-ab.mjs`, `speaker/examples/course.rs`). **Nobody has listened to it.** The log says every time whether the simulator started, how fast it runs, and what came too late.
 
 ## The page
 
@@ -132,11 +132,11 @@ It is heard from the first key or click on; browsers do not allow it before, and
 | | |
 |---|---|
 | Vehicles | movement models that a program brings itself; weapons on vehicles; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
-| World | street names, route shields, one-way and parking signs. A speed limit sign says what is usual for such a road, not what the map says |
-| Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent. |
+| World | route shields, one-way and parking signs. A speed limit sign says what is usual for such a road, not what the map says |
+| Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent |
 | TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
 | A game's vehicle | its file and its hooks work |
-| Player | no saves, force feedback, VR, free camera; nobody is put out of a car that is taken |
+| Player | no saves, no VR, a pad does not rumble; nobody is put out of a car that is taken |
 | Modules | four subsystems of nine can be hooked. Only Rust compiled in can come between what is not a car (`rider.step`). The page has the traffic's hooks only |
 
 ## A Mac app, made on Linux
@@ -151,12 +151,12 @@ python3 tools/macos/app.py --sign    # with one, and notarized: APPLE_DEVELOPER_
 No Mac and nothing of Apple's SDK is needed. zig compiles what is C, Rust's own linker links, and `tools/macos/stubs.txt` names the functions taken from each framework. The script checks what can be checked here: processor, macOS version, that every library wanted is macOS's own,
 that each function wanted is said to be in a library that has it, that no directory of the builder's is named in the program, the signature's flags, and that each file comes out of the disk image as it went in.
 
-**One map is in the app**: crofton-md, trimmed by `tools/pack-map.py` to what the engine reads, with what can be seen from it of the ground round it (106 MB). `--map <directory>` takes another, `--map ""` none. The data is read from `data/sites`, or from wherever `--map` says.
+**Four maps are in the app**: crofton-world, where one begins, odenton-md, gambrills-md and bowie-md, trimmed by `tools/pack-map.py` to what the engine reads, with what can be seen from them of the ground round them (600 MB). The engine then compares each with the whole one, and the build fails if they differ. `--map <directory>`, as often as you like, takes others, `--map ""` none. The data is read from `data/sites`, or from wherever `--map` says.
 
-Other maps are looked for in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else crofton-md. If that map cannot be had there and the app has it, the app's is used.
+Other maps are looked for in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else crofton-world. If that map cannot be had there and the app has it, the app's is used.
 From a terminal: `open Piedmont.app --args --data <folder or address>`. What it fetches is kept in `~/Library/Caches/Piedmont`.
 
-The menu lists the maps there are. M shows memory and times.
+The menu lists the maps there are. The key left of 1 shows memory and times.
 
 Opened by a double click, it writes what it says to `~/Library/Logs/Piedmont/piedmont.log`, and keeps the log of the time before as `piedmont.old.log`. If it cannot go on, a box says why. `tools/macos/README.txt` goes with the app and says how to open it and what to send back.
 
@@ -188,7 +188,7 @@ Looked at on one machine: Linux on Arm, with no graphics card, no pad and no oth
 | | Rust checks | Builds | Was run |
 |---|---|---|---|
 | Linux, Arm 64 | yes | yes | **Yes**, to a file and in an X11 window, both with software Vulkan. Wayland: no |
-| Windows, x86-64 | yes | **yes**, on Linux, with QuickJS: an installer | WINERUN |
+| Windows, x86-64 | yes | **yes**, on Linux, with QuickJS: an installer | under Wine only, in an emulated machine: installed, played without a window, drawn by a software Vulkan, heard. Never on Windows, on a card or with a pad |
 | Linux, x86-64 | yes, with its C parts left out | not tried | no |
 | macOS, Arm | yes | **yes**, on Linux: an app, a zip and a disk image | no: there was no Mac |
 | Android, iOS, consoles, macOS on Intel | not tried | no | no |

@@ -20,11 +20,11 @@ fn kind(k: Kind) -> (Falls, Look) {
     let f = |density, side, fall, drift, long, wide, tint, opacity, flutter| Falls { density, side, fall, drift, long, wide, tint, opacity, flutter };
     let l = |falls, tint, wet, settles, lies, grip| (falls, Look { falls, fog: 1.0, tint, wet, settles, lies, grip, thaw: 1.0, dry: 1.0 });
     match k {
-        Kind::Rain => l(f(0.15, 38.0, 14.0, 2.2, 0.55, 0.012, 0xc8d4e0, 0.5, 0.05), 0x8f98a2, 1.0, 0.0, 0xffffff, 0.82),
-        Kind::Sleet => l(f(0.08, 48.0, 10.0, 2.6, 0.22, 0.03, 0xdfe8f0, 0.72, 0.35), 0x9aa2aa, 0.85, 0.35, 0xf0f4f8, 0.55),
+        Kind::Rain => l(f(0.45, 38.0, 14.0, 2.2, 0.6, 0.006, 0xc8d4e0, 0.26, 0.05), 0x8f98a2, 1.0, 0.0, 0xffffff, 0.82),
+        Kind::Sleet => l(f(0.08, 48.0, 10.0, 2.6, 0.22, 0.02, 0xdfe8f0, 0.35, 0.35), 0x9aa2aa, 0.85, 0.35, 0xf0f4f8, 0.55),
         Kind::Snow => l(f(0.03, 105.0, 1.3, 1.6, 0.055, 0.055, 0xffffff, 0.95, 1.0), 0xc6ccd2, 0.2, 1.0, 0xedf0f3, 0.5),
         // freezing rain: barely anything to be seen in the air, and everything on the ground
-        Kind::Ice => l(f(0.05, 34.0, 13.0, 1.4, 0.4, 0.01, 0xd4e2ee, 0.35, 0.05), 0xa8b0b8, 1.0, 0.55, 0xdfe9f2, 0.22),
+        Kind::Ice => l(f(0.05, 34.0, 13.0, 1.4, 0.4, 0.005, 0xd4e2ee, 0.1, 0.05), 0xa8b0b8, 1.0, 0.55, 0xdfe9f2, 0.22),
     }
 }
 /// `grey`: `overcast`

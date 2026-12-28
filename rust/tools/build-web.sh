@@ -29,5 +29,5 @@ cp "$T/wasm32-unknown-unknown/release/piedmont_mixer.wasm" "$OUT/sounds/mixer.wa
 cp web/ears.js "$OUT/sounds/ears.js"
 E=../node_modules/@apex/enginesim/wasm
 cp "$E/enginesim.wasm" "$E/LICENSE-engine-sim.txt" "$OUT/sounds/"
-cp "$E/worklet.js" "$OUT/sounds/enginesim.js"
+cat web/starter.js "$E/worklet.js" > "$OUT/sounds/enginesim.js"
 ls -l "$OUT"

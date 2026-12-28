@@ -15,11 +15,13 @@ pub fn backends(asked: Option<&str>) -> Result<wgpu::Backends, String> {
 }
 /// In which order they are tried for a window: Windows has two that are equally good, and a driver may have only one that works.
 pub fn ways(asked: Option<&str>) -> Result<Vec<wgpu::Backends>, String> { Ok(if cfg!(windows) && asked.is_none() { vec![wgpu::Backends::VULKAN, wgpu::Backends::DX12] } else { vec![backends(asked)?] }) }
+/// as a player may read it
+pub fn name(b: wgpu::Backends) -> &'static str { if b == wgpu::Backends::VULKAN { "Vulkan" } else if b == wgpu::Backends::DX12 { "Direct3D 12" } else { "Metal" } }
 /// Writes down every card and driver that one way finds, for whoever has to find out from afar why a game does not start.
 pub fn list(i: &wgpu::Instance, b: wgpu::Backends) {
     let all = pollster::block_on(i.enumerate_adapters(b));
-    if all.is_empty() { println!("by {b:?}: no card and no driver") }
-    for a in all { let i = a.get_info(); println!("by {b:?}: {} ({:?}), driver {} {}, maker {:#06x}, card {:#06x}", i.name, i.device_type, i.driver, i.driver_info, i.vendor, i.device) }
+    if all.is_empty() { println!("by {}: no card and no driver", name(b)) }
+    for a in all { let i = a.get_info(); println!("by {}: {} ({:?}), driver {} {}, maker {:#06x}, card {:#06x}", name(b), i.name, i.device_type, i.driver, i.driver_info, i.vendor, i.device) }
 }
 pub fn instance(backends: wgpu::Backends) -> wgpu::Instance { wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() }) }
 pub fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface>) -> Result<Gpu, String> { pollster::block_on(Gpu::open(instance, surface)) }

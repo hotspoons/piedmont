@@ -37,13 +37,13 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | Partly: no `freefly`, `gear`, `lights`, `map`, `footMap`, `interface`, `airRocket`, `airLights`, `objPrev/Next/List`, `mapIn/Out/Reset`; the D-pad does nothing outside the menu; the horn has a pad button that the web does not give it | M | `engine/input.rs`, `engine/rides.rs`, `engine/lib.rs`, `view/menu.rs` |
-| D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | Missing | S | `engine/input.rs`, `engine/rides.rs` |
+| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There, without a map to look at: its keys are passed on, and nothing is drawn yet. The left trigger opens no map | S | `engine/input.rs`, `view/map/` |
+| D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
 | Rebinding, "put every key back" | `ui/gamemenu.ts` | Missing | M | `view/menu.rs`, `engine/input.rs`, `app/window.rs` |
-| Rumble | `@apex/engine` Haptics | Missing | S | `app/pad.rs`, `web/main.ts` |
+| Rumble | `@apex/engine` Haptics | Missing. The library for pads has none on a Mac | S | `app/pad.rs`, `web/main.ts` |
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
-| Free camera, and the beacon over your car | `move/fly.ts`, `world/beacon.ts` | Missing | M | new `engine/fly.rs`, `engine/rides.rs` |
+| Free camera, and the beacon over your car | `move/fly.ts`, `world/beacon.ts` | Partly: the free camera; no beacon | S | `engine/rides.rs` |
 | First person in the car | `game/vehicle/car.ts` | Missing: the car has one camera | S | `engine/camera.rs`, `engine/rides.rs` |
 | Search for an address | `move/search.ts` | Missing | M | `engine/part.rs`, `view/menu.rs` |
 
@@ -56,7 +56,7 @@ Each is nearly alone in its files.
 | HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: speed, street, prompt, a program's lines | M | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
 | Name of the vehicle and the ones next to it; one line of help | `ui/modename.ts`, `ui/modehints.ts` | Partly: its name | S | `view/hud.rs`, `engine/rides.rs` |
-| A game's own menu | `ui/programmenuview.ts` | Partly: `api.ui` is there; the drawing is lines of text | S | `view/hud.rs` |
+| A game's own menu | `ui/programmenuview.ts` | Partly: it is worked with keys, pad and mouse; the drawing is lines of text | S | `view/hud.rs` |
 | Finish screen on a turntable | `ui/finishscreen.ts` | Missing | M | new `view/finish.rs` |
 | Menu bar on macOS, About | none | Missing | M | `app/mac.rs`, `app/window.rs`, `rust/tools/macos/` |
 | Menu sounds | `ui/uisound.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
@@ -81,7 +81,7 @@ Each is nearly alone in its files.
 | Movement models a program brings | `vehicles/hooks.ts` | Partly: hooks run, models do not | S | `script/lib.rs`, `rust/script/native.ts` |
 | Kerbs felt by a wheel | `world/climb.ts` | Partly: checked for ramps only | S | `engine/roads.rs`, `engine/car.rs` |
 | Tyres and weather | `vehicle/weathertyres.ts` | There | | |
-| Lamps: beams, tail, brake, indicators | `vehicle/lamprig.ts` | Partly: beams and tail; no key for them, no brake light of its own | S | `view/lib.rs`, `view/figures/mod.rs` |
+| Lamps: beams, tail, brake, indicators | `vehicle/lamprig.ts` | Partly: beams and tail, by a key or by themselves at dusk; no brake light of its own, no indicators | S | `view/figures/mod.rs` |
 | Dents | `vehicle/dents.ts` | Missing: damage is a number | M | `view/figures/`, `render/things.rs` |
 | Get in and out, horses, motorcycles, aircraft; traffic cars | `modes/rides.ts` | There | | |
 | Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |
@@ -99,7 +99,8 @@ Each is nearly alone in its files.
 | Doors that open, rooms, stairs, furniture | `world/interiors/` (2,800 lines) | Missing | XL | new `view/rooms/`, new `engine/doors.rs`, `view/house.rs`, `view/building.rs`, `engine/physics.rs`, `engine/rides.rs` |
 | Rain stops under a roof | `visuals/dry.ts` | Partly: in tunnels | S | `view/lib.rs`, `render/shaders/falling.wgsl` |
 | People on the pavements | `npc/passersby.ts`, `world/walks.ts` | There | | |
-| They fight, flee, jump clear of cars | `npc/brain.ts`, `crowd.ts`, `fight.ts` | Partly: in TypeScript games. Passers-by cannot be hit | L | `engine/people.rs`, new `engine/fight.rs` |
+| Passers-by are hit by vehicles, thrown or knocked down, get up; those who saw it run | `npc/crowd.ts`, `fight.ts`, `brain.ts` | There. Nobody jumps clear unless a game sets `People::dodge` (0 here; the web game's `PEOPLE_DODGE` is 0.3) | | `engine/fight.rs`, `engine/people.rs` |
+| They fight, call for help, are healed, health over their heads | `npc/brain.ts`, `crowd.ts`, `fight.ts` | Partly: in TypeScript games | L | `engine/people.rs`, `engine/fight.rs` |
 | Spells, weapons in the hand, things to pick up | `game/powers/` | Partly: the rules run in TypeScript games; few are drawn; nothing is thrown about | L | `rust/script/native.ts`, new `view/powers.rs` |
 | A gun held out of the window | `powers/armout.ts` | Missing | S | after weapons |
 
@@ -195,7 +196,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Engine simulator, tyres, wind, surroundings, steps, horn, thunder, passing cars | `game/audio/`, `vehicle/enginesound.ts` | There by numbers. Nobody has judged it by ear for certain | | |
+| Engine simulator, tyres, wind, surroundings, steps, horn, thunder, passing cars | `game/audio/`, `vehicle/enginesound.ts` | There. Within 0.1 dB of the web game's own path over one drive. Nobody has judged it by ear for certain |  |  |
 | Flags, crossing signals, aircraft overhead, trains, weapons, things that break | `audio/worldsounds.ts`, `things.ts`, `roar.ts` | Missing | M | `sound/place.rs`, `sound/others.rs` |
 | Volumes by family | `session/gamesettings.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
 

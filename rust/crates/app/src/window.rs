@@ -1,5 +1,5 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{dress, gpu::{list, open, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
+use crate::{dress, gpu::{list, name, open, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_render::{Gpu, Scene};
@@ -52,7 +52,7 @@ fn maps(data: Option<String>) -> mpsc::Receiver<Vec<Map>> {
     hear
 }
 pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
-    game.world.said.push("Escape or Start: the menu   M: memory and times".into());
+    game.world.said.push("Escape or Start: the menu".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
     let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
@@ -82,7 +82,7 @@ impl Screen {
         for b in ways(p.o.backend.as_deref())? {
             match one(b) {
                 Ok(g) => { let card = g.1.adapter.get_info().device_type != wgpu::DeviceType::Cpu; if card || has.is_none() { has = Some(g) } if card { break } }
-                Err(e) => { println!("not by {b:?}: {e}"); why += &format!("\n{b:?}: {e}") }
+                Err(e) => { println!("not by {}: {e}", name(b)); why += &format!("\n{}: {e}", name(b)) }
             }
         }
         let (surface, gpu) = has.ok_or_else(|| format!("No graphics card could be used. A newer driver for it may help.{why}"))?;
@@ -221,7 +221,7 @@ impl ApplicationHandler for Play<'_> {
                 }
                 if self.menu.key(w, &c, event.repeat) { return }
                 w.input.press(&c);
-                if c == "KeyM" && !event.repeat { self.meter.on = !self.meter.on }
+                if c == "Backquote" && !event.repeat { self.meter.on = !self.meter.on }
             },
             WindowEvent::CursorMoved { position, .. } => if let Some(s) = &self.screen {
                 let size = [s.config.width, s.config.height];

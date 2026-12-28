@@ -210,12 +210,12 @@ fn hour(w: &World) -> (i64, f64) { let h = w.date / 3_600_000.0 + east(w) / 15.0
 
 /// What does what, as the game has it now and not as somebody once wrote it down.
 fn table(w: &World) -> Vec<[String; 3]> {
-    const ALL: [(&str, &str); 19] = [
-        ("Drive, walk", "throttle"), ("Brake, back", "brake"), ("Left", "steerLeft"), ("Right", "steerRight"), ("Handbrake", "handbrake"), ("Get in or out", "enter"), ("Back on the road", "recover"), ("Next vehicle", "drive"), ("On foot", "walk"), ("Camera", "camera"), ("Horn", "horn"),
-        ("Jump", "jump"), ("Up, in the air", "rise"), ("Down, in the air", "sink"), ("Strike", "strike"), ("Heavy blow", "heavy"), ("Guard", "guard"), ("Dodge", "dodge"), ("Menu", "pause"),
+    const ALL: [(&str, &str); 25] = [
+        ("Drive, walk", "throttle"), ("Brake, back", "brake"), ("Left", "steerLeft"), ("Right", "steerRight"), ("Handbrake", "handbrake"), ("Get in or out", "enter"), ("Back on the road", "recover"), ("Next vehicle", "drive"), ("The one before", "before"), ("On foot", "walk"), ("Camera", "camera"), ("Fly freely", "freefly"), ("Lights", "lights"), ("Hide the display", "interface"), ("Horn", "horn"),
+        ("Jump", "jump"), ("Up, in the air", "rise"), ("Down, in the air", "sink"), ("Strike", "strike"), ("Heavy blow", "heavy"), ("Guard", "guard"), ("Dodge", "dodge"), ("Cast the spell", "cast"), ("Next weapon", "nextWeapon"), ("Menu", "pause"),
     ];
     let name = |c: &str| -> String {
-        const PAD: [&str; 17] = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "left stick in", "right stick in", "up", "down", "left", "right", "Home"];
+        const PAD: [&str; 17] = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "left stick in", "right stick in", "cross up", "cross down", "cross left", "cross right", "Home"];
         if let Some(n) = c.strip_prefix('b').and_then(|n| n.parse::<usize>().ok()) { return PAD.get(n).map_or(c.into(), |s| s.to_string()) }
         if let Some(a) = c.strip_prefix('a').filter(|a| a.ends_with(['+', '-'])) { let (n, s) = a.split_at(a.len() - 1); return format!("{} stick {}", if n < "2" { "left" } else { "right" }, match (n, s) { ("0" | "2", "-") => "left", ("0" | "2", _) => "right", (_, "-") => "up", _ => "down" }) }
         match c { "ShiftLeft" => "Shift".into(), "ControlLeft" => "Control".into(), c => c.trim_start_matches("Key").trim_start_matches("Arrow").into() }
@@ -223,8 +223,9 @@ fn table(w: &World) -> Vec<[String; 3]> {
     let looks = ["Look about".to_string(), "mouse".into(), "right stick".into()];
     ALL.iter().map(|(what, a)| {
         let of = |t: &std::collections::BTreeMap<String, Vec<String>>| t.get(*a).and_then(|c| c.first()).map_or(String::new(), |c| name(c));
-        let pad = if *a == "recover" { "Y, held".into() } else { of(&w.input.pads) };
-        [what.to_string(), of(&w.input.keys), pad]
+        let cross = |b: &str| if w.input.taken(b) { String::new() } else { name(b) };
+        let pad = match *a { "recover" => "Y, held".into(), "drive" => cross("b15"), "before" => cross("b14"), _ => of(&w.input.pads) };
+        [what.to_string(), if *a == "before" { "Shift Tab".into() } else { of(&w.input.keys) }, pad]
     }).chain([looks]).collect()
 }
 

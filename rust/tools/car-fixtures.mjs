@@ -33,6 +33,7 @@ for (const id of [...raw.keys()].sort()) {
   if (!doc) continue
   const p = T.toDriveProfile(doc), s = T.toVehicleSpec(doc, p)
   out.push(`profile ${id} ${p.drive} ${Object.keys(p).filter((k) => typeof p[k] === 'number').sort().map((k) => `${k}=${bits(p[k])}`).join(' ')}`)
+  out.push(`vmax ${id} ${bits(T.estimateVmax(doc))}`)
   out.push(`spec ${id} ${['massKg', 'halfLength', 'halfHeight', 'halfWidth', 'comX', 'comY', 'wheelbase', 'track', 'wheelRadius', 'axleY'].map((k) => bits(s[k])).join(' ')}`)
 }
 const dir = new URL('../crates/engine/tests/fixtures/', import.meta.url)

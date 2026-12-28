@@ -9,7 +9,7 @@ struct Lamps { /// the corner of the grid, one over how wide a square is, and ho
 @group(0) @binding(14) var<storage, read> lamps: Lamps;
 /// where in the grid a place is; less than nothing: nowhere
 fn lamp_cell(at: vec3f) -> i32 {
-  if (frame.lamp.w < 0.05 || lamps.mid.w < 0.5) { return -1; }
+  if (lamps.mid.w < 0.5) { return -1; }
   let c = vec2i(floor((at.xz - lamps.mid.xy) * lamps.mid.z));
   if (any(c < vec2i(0)) || any(c >= vec2i(64))) { return -1; }
   return c.y * 64 + c.x;

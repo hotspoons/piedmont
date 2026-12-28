@@ -26,10 +26,12 @@ declare const __now: Float64Array, __num: (q: number, a?: number, b?: number, c?
 
 /** goes up when a number in `N` or `Q`, or an answer of `ask`, changes its meaning; new ones go at the end */
 export const ABI = 1
-const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22, rider: 23, foot: 24, first: 25, lookYaw: 26, lookPitch: 27, facing: 28, want: 29, quick: 38, taps: 39, hands: 40, fight: 41, eye: 42, way: 45, girth: 48, skip: 49, told: 50, at: 51, phase: 54, effort: 55, turned: 56, path: 57, lever: 58, off: 59 } as const
+const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22, rider: 23, foot: 24, first: 25, lookYaw: 26, lookPitch: 27, facing: 28, want: 29, quick: 38, taps: 39, hands: 40, fight: 41, eye: 42, way: 45, girth: 48, skip: 49, told: 50, at: 51, phase: 54, effort: 55, turned: 56, path: 57, lever: 58, off: 59, cross: 60 } as const
 const Q = { ground: 0, edge: 1, inside: 2, wall: 3, push: 4, support: 5, sweep: 6, block: 7, room: 8, soft: 11, wet: 12 } as const
 /** the controls that are presses, by their bit in `N.taps` */
-const TAP = { strike: 1, heavy: 2, guard: 4, dodge: 8, cast: 16, nextSpell: 32, nextWeapon: 64, fire: 128 } as const
+const TAP = { strike: 1, heavy: 2, guard: 4, dodge: 8, cast: 16, nextSpell: 32, nextWeapon: 64, fire: 128, objPrev: 256, objNext: 512 } as const
+/** what a game may put something on, by its bit in `N.cross` */
+const CROSS = ['up', 'down', 'left', 'right', 'confirm', 'back'] as const
 
 const n = __now, num = (v: number) => (Number.isNaN(v) ? null : v)
 const ask = <T>(what: string, v: unknown = null): T => JSON.parse(__ask(what, JSON.stringify(v))) as T
@@ -116,7 +118,11 @@ class Session {
   private allowed: boolean | null = null
   private state: ModeState | null = null
 
-  constructor(def: GameDef) { this.run = new GameRun(this.host(), def) }
+  constructor(def: GameDef) {
+    this.run = new GameRun(this.host(), def)
+    this.run.menus.changed = (v) => { ask('menu', v && { title: v.title, at: v.at, depth: v.depth, rows: v.items.map((i) => [i.label, i.detail ?? '', !!i.off]) }) }
+    ask('rules', { cross: true })
+  }
 
   private people(): Crowd {
     if (this.crowd) return this.crowd
@@ -126,6 +132,8 @@ class Session {
       open: (x, y) => this.places.edge(x, y) > 0.6 && !inside(x, y, 0.6) && ground(x, y) !== null,
       room: (x, y, z) => (__num(Q.room, x, y, z) === 1 ? { x: n[N.at], y: n[N.at + 1], z: n[N.at + 2] } : null),
     })
+    // nobody jumps clear of a car, unless whoever runs the world asks for it (`People::dodge`)
+    this.crowd.dodges = ask<number>('dodges')
     new Powers(this.crowd, {
       // (what is knocked, burst or shoved by a spell stays where it is: only people feel it here)
       ...NO_FIELD,
@@ -220,7 +228,16 @@ class Session {
   /** Before anything moves: the fists, the spells, and what the vehicle's hooks make of the keys. */
   before(dt: number): void {
     if (n[N.told]) this.hear(this.mode('told'))
-    const taps = n[N.taps]
+    let taps = n[N.taps]
+    const { menus } = this.run
+    if (!menus.open && taps & (TAP.objPrev | TAP.objNext)) this.run.cycleObjective(taps & TAP.objNext ? 1 : -1)
+    for (const [i, b] of CROSS.entries()) {
+      if (!(n[N.cross] & (1 << i)) || menus.press(b)) continue
+      // down is the next spell for whoever has several, and what nobody wanted is the engine's again
+      const c = this.crowd
+      if (b === 'down' && n[N.foot] && c?.powers && (c.powers.peek(c.me.e)?.spells.length ?? 0) > 1) taps |= TAP.nextSpell
+      else if (i < 4) ask('spare', i)
+    }
     this.spells(taps)
     if (n[N.rider]) this.body(dt, taps)
     else this.car(dt)

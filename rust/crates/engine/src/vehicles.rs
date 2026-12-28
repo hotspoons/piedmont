@@ -31,6 +31,8 @@ impl Library {
         }
         Ok(())
     }
+    /// what a vehicle is built on
+    pub fn parent(&self, id: &str) -> Option<String> { self.raw.get(id)?["extends"].as_str().map(String::from) }
     /// does it move by the car model
     pub fn is_car(&self, id: &str) -> bool { self.resolve(id).is_ok_and(|d| d["movement"]["model"] == "car") }
     /// what Tab goes round
@@ -208,6 +210,20 @@ profile!(
     drift_hold "driftHold", drift_yaw "driftYaw", slide_decay "slideDecay", rolling_per_kg "rollingPerKg", drag_per_kg "dragPerKg", downforce_per_kg "downforcePerKg", fan_per_kg "fanPerKg", fan_rear_bias "fanRearBias",
     air_pitch "airPitch", air_roll "airRoll", air_yaw "airYaw", air_damping "airDamping", anti_roll_per_kg "antiRollPerKg", roll_resist "rollResist", landing_tolerance "landingTolerance",
 );
+impl Profile {
+    /// Where a car really runs out of speed, m/s: `computeVmax` in `vehicle/vehicles.ts`. The engine, or what the driven
+    /// tyres hold, against the air. `front`: the share of the weight on the front wheels.
+    pub fn vmax(&self, front: f64) -> f64 {
+        let (p, top) = (self.power_per_kg, self.top_speed);
+        if !(top > 0.0 && p > 0.0) { return 0.0 }
+        if !(self.drag_per_kg > 0.0) { return top }
+        let (share, grip) = match self.drive { Drive::Fwd => (front, self.grip_front), Drive::Awd => (1.0, self.grip_front * front + self.grip_rear * (1.0 - front)), Drive::Rwd => (1.0 - front, self.grip_rear) };
+        let left = self.drag_per_kg - grip * share * self.downforce_per_kg;
+        let held = if left > 0.0 { (grip * share * 9.81 / left).sqrt() } else { f64::INFINITY };
+        let taper = p / (self.drag_per_kg + p / (top * top));
+        held.min(if taper <= 0.85 * top * top { taper.sqrt() } else { (0.15 * p / self.drag_per_kg).sqrt() })
+    }
+}
 static PROFILES: std::sync::LazyLock<BTreeMap<String, Profile>> = std::sync::LazyLock::new(|| {
     let v: Fields = serde_json::from_str(include_str!("../data/profiles.json")).expect("profiles.json");
     v.iter().map(|(k, p)| (k.clone(), Profile::from(p))).collect()
@@ -224,7 +240,7 @@ pub const DEFAULT_SPEC: Spec = Spec { mass: 1400.0, half_length: 2.2, half_heigh
 
 /// a vehicle whose movement is `car`, ready to be built
 #[derive(Clone, Debug)]
-pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, pub size: [f64; 3], pub paint: [f32; 3], pub def: Value }
+pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], pub def: Value }
 
 impl Library {
     /// `level`: the handling the level asks for, over the one the file is based on
@@ -236,8 +252,10 @@ impl Library {
         let p = drive_profile(&d, base)?;
         let paint = d["finish"]["paint"].as_str().or(d["finish"]["colour"].as_str()).or(d["paints"][0].as_str()).and_then(colour).unwrap_or([0.72, 0.09, 0.07]);
         Ok(CarDef {
-            id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), spec: vehicle_spec(&d, &p), profile: p,
-            back: d["camera"]["back"].as_f64().unwrap_or(7.5), up: d["camera"]["up"].as_f64().unwrap_or(2.6), size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, def: d,
+            id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), spec: vehicle_spec(&d, &p), vmax: p.vmax(front_share(m)), profile: p,
+            back: d["camera"]["back"].as_f64().unwrap_or(7.5), up: d["camera"]["up"].as_f64().unwrap_or(2.6),
+            eye: if id == "drive" { [0.35, 1.15] } else { [(0, 0.35), (1, 1.15)].map(|(i, or)| d["camera"]["eye"][i].as_f64().unwrap_or(or)) },
+            size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, def: d,
         })
     }
     /// the ids of the cars whose file says they suit something: "traffic", "hero-car"

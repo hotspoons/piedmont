@@ -24,13 +24,13 @@ fn about(v: V, axis: V, by: f64) -> V {
 pub struct Camera {
     pub eye: V, pub at: V, pub up: V, pub fov: f64,
     /// the mouse's look, and the stick's, which comes home when let go
-    pub yaw: f64, pub pitch: f64, stick: [f64; 2],
+    pub yaw: f64, pub pitch: f64, stick: [f64; 2], /** m driven since the mouse let go of it */ run: f64,
     /// next picture it is simply there
     pub snap: bool,
     /// somebody else (a program's `api.camera`) says where it is
     pub taken: bool,
 }
-impl Default for Camera { fn default() -> Self { Camera { eye: [0.0, 3.0, 0.0], at: [1.0, 3.0, 0.0], up: [0.0, 1.0, 0.0], fov: 60.0, yaw: 0.0, pitch: 0.0, stick: [0.0; 2], snap: true, taken: false } } }
+impl Default for Camera { fn default() -> Self { Camera { eye: [0.0, 3.0, 0.0], at: [1.0, 3.0, 0.0], up: [0.0, 1.0, 0.0], fov: 60.0, yaw: 0.0, pitch: 0.0, stick: [0.0; 2], run: 0.0, snap: true, taken: false } } }
 /// what it follows
 pub struct Seen { pub pos: V, pub forward: V, pub right: V, pub back: f64, pub up: f64 }
 
@@ -43,6 +43,37 @@ pub fn chase_look(pitch: f64, up: f64) -> (f64, f64) {
     (low, LIMIT * ((stop - p) / (stop + LIMIT).max(1e-3)))
 }
 impl Camera {
+    /// Looking round the car, and back: `session/looksettle.ts`. Once it has driven on a little the view swings home.
+    pub fn settle(&mut self, speed: f64, holding: bool, dt: f64) {
+        const AFTER: f64 = 12.0;
+        const RATE: f64 = 2.6;
+        if holding || (self.yaw == 0.0 && self.pitch == 0.0) { self.run = 0.0; return }
+        let s = speed.abs();
+        self.run += s * dt;
+        if self.run < AFTER { return }
+        // the short way round, however often it was turned
+        self.yaw -= (self.yaw / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+        let k = 1.0 - (-RATE * (s / 9.0).min(1.0) * (0.15 + (self.run - AFTER) / 10.0).min(1.0) * dt).exp();
+        (self.yaw, self.pitch) = (self.yaw * (1.0 - k), self.pitch * (1.0 - k));
+        if self.yaw.abs() < 1e-3 && self.pitch.abs() < 1e-3 { (self.yaw, self.pitch) = (0.0, 0.0) }
+    }
+    /// the stick's look comes home when it is let go
+    fn lean(&mut self, look: [f64; 2], low: f64, dt: f64) -> [f64; 2] {
+        let on = look != [0.0; 2];
+        let to = [-look[0] * std::f64::consts::PI * 0.85, look[1] * if look[1] < 0.0 { low } else { 0.6 }];
+        let k = 1.0 - (-(if on { 14.0 } else { 6.0 }) * dt).exp();
+        for i in 0..2 { self.stick[i] += (if on { to[i] } else { 0.0 } - self.stick[i]) * k; if self.stick[i].abs() < 1e-3 { self.stick[i] = 0.0 } }
+        [self.yaw + self.stick[0], (self.pitch + self.stick[1]).clamp(-0.8, 0.8)]
+    }
+    /// From the driver's seat; `eye`: ahead of the middle of the car, and up. The head leans with the car, though not all the way.
+    pub fn seat(&mut self, c: &Seen, eye: [f64; 2], look: [f64; 2], dt: f64) {
+        let [yaw, pitch] = self.lean(look, 0.6, dt);
+        let over = unit(cross(c.right, c.forward));
+        let up = unit(add([0.0, 1.0, 0.0].map(|v| v * 0.4), over, 0.6));
+        self.eye = add(add(c.pos, up, eye[1]), c.forward, eye[0]);
+        self.at = add(add(self.eye, about(c.forward, up, yaw), 30.0), up, -pitch.tan() * 30.0 + 0.6);
+        (self.up, self.snap) = (up, false);
+    }
     pub fn follow(&mut self, c: &Seen, look: [f64; 2], dt: f64, ground: &dyn Fn(f64, f64) -> Option<f64>) {
         let k = |lag: f64| 1.0 - (-lag * dt).exp();
         // its up is the car's: on its side or in a loop it goes round with it
@@ -50,10 +81,7 @@ impl Camera {
         let want = add(self.up, add(unit(cross(c.right, c.forward)), self.up, -1.0), roll);
         if dot(want, want) > 1e-4 { self.up = unit(want) }
         let up = self.up;
-        let on = look != [0.0; 2];
-        let to = [-look[0] * std::f64::consts::PI * 0.85, look[1] * if look[1] < 0.0 { LIMIT } else { 0.6 }];
-        for i in 0..2 { self.stick[i] += (if on { to[i] } else { 0.0 } - self.stick[i]) * k(if on { 14.0 } else { 6.0 }); if self.stick[i].abs() < 1e-3 { self.stick[i] = 0.0 } }
-        let (yaw, pitch) = (self.yaw + self.stick[0], (self.pitch + self.stick[1]).clamp(-0.8, 0.8));
+        let [yaw, pitch] = self.lean(look, LIMIT, dt);
         let (height, tilt) = chase_look(pitch, c.up);
         let mut want = add(add(c.pos, about(c.forward, up, yaw), -c.back), up, height);
         let level = up[1] > 0.5;
@@ -88,6 +116,19 @@ mod tests {
         assert!((c.eye[0] + BACK).abs() < 1e-9 && (c.eye[1] - UP).abs() < 1e-9 && c.at[0] == AHEAD);
         c.follow(&seen(1.0), [0.0; 2], 1.0 / 60.0, &|_, _| None);
         assert!(c.eye[0] > -BACK && c.eye[0] < 1.0 - BACK);
+    }
+    #[test]
+    fn a_look_round_comes_home_and_a_driver_sees_the_road() {
+        let mut c = Camera { yaw: 2.0, ..Camera::default() };
+        for _ in 0..600 { c.settle(0.0, false, 1.0 / 60.0) }
+        assert_eq!(c.yaw, 2.0);
+        for _ in 0..600 { c.settle(15.0, false, 1.0 / 60.0) }
+        assert_eq!(c.yaw, 0.0);
+        c.seat(&seen(5.0), [0.35, 1.15], [0.0; 2], 1.0 / 60.0);
+        assert!((c.eye[0] - 5.35).abs() < 1e-9 && (c.eye[1] - 1.15).abs() < 1e-9 && c.at[0] > 35.0);
+        // the stick to the right looks to the right, which is south here
+        for _ in 0..60 { c.seat(&seen(5.0), [0.35, 1.15], [0.5, 0.0], 1.0 / 60.0) }
+        assert!(c.at[2] > 25.0, "{:?}", c.at);
     }
     #[test]
     fn over_a_hill_and_never_in_it() {
