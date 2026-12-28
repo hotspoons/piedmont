@@ -68,11 +68,15 @@ export interface Interior {
   stairs: Stair[]
   /** in front of the doors nobody drew: a landing and the steps up to it, where the ground is lower */
   steps: Solid[]
+  /** in front of a garage whose floor is over the drive: the concrete a car goes up */
+  aprons: Apron[]
   /** openings between two rooms of one storey: from the garage into the house */
   ways: Way[]
   /** from the lobby to the roof of a tall building */
   lift?: Lift
 }
+/** `at` the foot of the door, `yaw` out of it, from `z` there down to `low`, `out` m away */
+export interface Apron { at: P2; yaw: number; w: number; z: number; out: number; low: number }
 /** `core`: the shaft, a hole in every storey it goes through. `at`: the middle of its doors, `yaw` out of them; the same on the roof, at height `z` */
 export interface Lift { core: P2[]; at: P2; yaw: number; roof: { at: P2; yaw: number; z: number } }
 /** m: a lift's doors */
@@ -181,7 +185,7 @@ export function planInterior(b: Stood, ground: GroundAt, blocked?: (x: number, y
   if (!doors.length) return null
   const ways = home ? intoHouse(rooms, doors, stairs) : []
   const windows = home ? homeWindows(b, rooms) : style >= 0 ? bayWindows(b, body, rooms) : []
-  return { id: `${Math.round(m.ring[0][0] * 10)},${Math.round(m.ring[0][1] * 10)}`, rooms, doors, windows, stairs, steps: doors.flatMap((d) => stepsTo(d, ground)), ways, ...(lift ? { lift } : {}) }
+  return { id: `${Math.round(m.ring[0][0] * 10)},${Math.round(m.ring[0][1] * 10)}`, rooms, doors, windows, stairs, steps: doors.flatMap((d) => stepsTo(d, ground)), aprons: doors.flatMap((d) => apronTo(d, ground)), ways, ...(lift ? { lift } : {}) }
 }
 
 /** m: the least a room upstairs is high, the floor between two storeys, and storeys that can be climbed to with the ground floor */
@@ -300,6 +304,18 @@ function intoHouse(rooms: Room[], doors: Interior['doors'], stairs: Stair[]): Wa
 }
 /** what an opening takes out of the wall it goes through */
 const wayBox = (q: Way): CutBox => { const n = normalOf(q.yaw), m = PARTITION / 2; return { x: q.at[0] + n[0] * m, y: q.z + q.h / 2, z: -(q.at[1] + n[1] * m), nx: n[0], nz: -n[1], hw: q.w / 2, hh: q.h / 2, hd: PARTITION / 2 + 0.05 } }
+/** as steep as a drive is laid at its garage */
+const APRON_FALL = 0.14
+/** the way up to a garage floor that stands over its drive; none where they are level */
+function apronTo(d: Door, ground: GroundAt): Apron[] {
+  if (!d.garage) return []
+  const low = (v: number) => { const p = at(d, 0, -v); return ground(p[0], p[1]) }, z = d.z - 0.012
+  if (z - (low(0.4) ?? z) < 0.04) return []
+  let out = 0.7
+  while (out < 5 && z - (low(out) ?? z) > out * APRON_FALL) out += 0.2
+  return [{ at: d.at, yaw: d.yaw, w: d.w + 0.5, z, out, low: Math.min(z, (low(out) ?? z) + 0.01) }]
+}
+
 /** a landing at the sill and a flight down to the ground, for a door made by rule that stands above it */
 function stepsTo(d: Door, ground: GroundAt): Solid[] {
   const drop = (v: number, z: number) => { const p = at(d, 0, -v), g = ground(p[0], p[1]); return g === null ? null : z - g }
@@ -526,6 +542,13 @@ export function shellOf(it: Interior, ground: GroundAt): Shell {
     for (const [a, b, u, v] of [[[-1, -1], [1, -1], 0, -1], [[1, -1], [1, 1], 1, 0], [[1, 1], [-1, 1], 0, 1], [[-1, 1], [-1, -1], -1, 0]] as [P2, P2, number, number][]) {
       face(front, [p(...a, s.z0), p(...b, s.z0), p(...b, s.z1), p(...a, s.z1)], [c * u - n * v, n * u + c * v, 0], SILL)
     }
+  }
+  for (const q of it.aprons) {
+    const h = q.w / 2, k = (q.z - q.low) / q.out, n = normalOf(q.yaw), p = (u: number, v: number, z: number): [number, number, number] => [...at(q, u, -v), z]
+    const top = [p(-h, 0, q.z), p(h, 0, q.z), p(h, q.out, q.low), p(-h, q.out, q.low)], up: [number, number, number] = [n[0] * k, n[1] * k, 1]
+    face(outside, top, up, SILL)
+    face(slopes, top, up, SILL)
+    for (const s of [-1, 1]) face(outside, [p(s * h, 0, q.z - 0.6), p(s * h, q.out, q.low - 0.4), p(s * h, q.out, q.low), p(s * h, 0, q.z)], [-s * n[1], s * n[0], 0], SILL)
   }
   if (it.lift) {
     // steel doors in a frame, and over them the lamp that says it is there; painted ones on the roof

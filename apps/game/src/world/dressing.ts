@@ -53,7 +53,8 @@ export interface Footprint {
   /** the ground at each corner of `ring` (footing.ts); level with the floor when it is not given */
   grounds?: number[]
   /** where the driveway meets the house (drives.ts): null, no garage; not given, it is worked out here */
-  garage?: { wall: number; t: number; w: number } | null
+  /** `z`: how high its floor has to be to clear the ground under the house (`garageFloor`) */
+  garage?: { wall: number; t: number; w: number; z?: number } | null
   /** OSM building= value, when the bake kept one */
   kind?: string | null
 }
@@ -217,6 +218,27 @@ export function classify(b: Footprint): BuildingClass {
   if (h < 3.2 && area < 60) return 'shed'
   if (area > 600) return 'commercial'
   return 'house'
+}
+
+/**
+ * How high a garage's floor has to be for no ground to come up through it: over the highest there is where the car will
+ * stand. The door used to stand a hand over the ground right at its foot, and the least rise behind it was a hill in the
+ * way, so that seven garages in ten never opened (Rich, 2026-12-28, of two houses in Crofton). The drive goes up to it
+ * (interiors/rooms.ts `apronTo`). Null: nothing is known about the ground there.
+ */
+export function garageFloor(ring: [number, number][], g: { wall: number; t: number; w: number }, ground: (x: number, y: number) => number | null, deep = 6.8): number | null {
+  const wall = walls(ring)[g.wall]
+  if (!wall) return null
+  const n = normalOf(wall.yaw), ux = (wall.b[0] - wall.a[0]) / wall.len, uy = (wall.b[1] - wall.a[1]) / wall.len, half = g.w / 2 + 0.7
+  let hi = -Infinity
+  for (let v = 0; v <= deep; v += 0.6) for (let i = -3; i <= 3; i++) {
+    const t = g.t + (half * i) / 3
+    if (t < 0.2 || t > wall.len - 0.2) continue
+    const z = ground(wall.a[0] + ux * t - n[0] * v, wall.a[1] + uy * t - n[1] * v)
+    // the floor itself rises a little, to drain to the door
+    if (z !== null && Number.isFinite(z)) hi = Math.max(hi, z - v * 0.008)
+  }
+  return Number.isFinite(hi) ? hi + 0.04 : null
 }
 
 export interface PlanOpts {
@@ -386,7 +408,8 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
     if (garage && cls === 'house' && pg && w[pg.wall]) {
       // hung where the driveway comes to it, on whichever wall that is; the driveway itself is a road's (scene.ts)
       const pad = b.grounds ? Math.max(groundAt(pg.wall, pg.t - pg.w / 2), groundAt(pg.wall, pg.t + pg.w / 2)) + 0.03 : base
-      put(garage, [...onWall(w[pg.wall], pg.t), pad] as [number, number, number], w[pg.wall].yaw, pg.wall, { w: pg.w, tint: hash % 3 === 0 ? GARAGES[(hash >>> 9) % GARAGES.length] : undefined })
+      const slab = b.grounds && pg.z !== undefined ? Math.max(pad, Math.min(base, pg.z)) : pad
+      put(garage, [...onWall(w[pg.wall], pg.t), slab] as [number, number, number], w[pg.wall].yaw, pg.wall, { w: pg.w, tint: hash % 3 === 0 ? GARAGES[(hash >>> 9) % GARAGES.length] : undefined })
       if (pg.wall !== front) reserve(pg.wall, pg.t - pg.w / 2, pg.t + pg.w / 2)
     } else if (garage && cls === 'house' && pg === undefined && fw.len > 9) {
       const gw = garage.attach.widthM ?? 2.9
