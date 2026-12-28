@@ -4065,7 +4065,6 @@ if (uLodOn > 0.5) {
           // An older bake keeps the boot-time earth, exactly as before.
           const y = yOf[i]
           const hw = halfAtI(i)
-          line.push({ x: pts[i].x, z: pts[i].z, dx: dx / n, dz: dz / n, y, hw })
           // its slope, so the ground follows the ribbon between two points instead of stepping
           const i0 = Math.max(0, i - 1), i1 = Math.min(pts.length - 1, i + 1)
           const dy = run[i1] - run[i0] > 0.5 ? (yOf[i1] - yOf[i0]) / (run[i1] - run[i0]) : 0
@@ -4073,7 +4072,8 @@ if (uLodOn > 0.5) {
           // along-track, so stations 8 m apart left 1.4 m gaps between the discs and grass grew
           // up through the asphalt in every one of them (Rich, 2026-09-21). At 4 m spacing every
           // point on the ribbon is inside some station's along-track band.
-          const rec: St = { x: pts[i].x, z: pts[i].z, dx: dx / n, dz: dz / n, s: 0, half: hw + 0.4, who: -2, off: 0, y, dy }
+          const rec: St & DrivePt = { x: pts[i].x, z: pts[i].z, dx: dx / n, dz: dz / n, s: 0, half: hw + 0.4, who: -2, off: 0, y, dy, hw }
+          line.push(rec) // the point it is drawn from, too: there are a quarter of a million
           driveStations.push(rec)
           const k = `${Math.floor(rec.x / stCell)},${Math.floor(rec.z / stCell)}`
           const arr = stGrid.get(k)
@@ -5575,9 +5575,9 @@ if (uLodOn > 0.5) {
       const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1
       const gx0 = Math.floor(Math.min(ax, bx) / SEG_M), gx1 = Math.floor(Math.max(ax, bx) / SEG_M)
       const gy0 = Math.floor(Math.min(ay, by) / SEG_M), gy1 = Math.floor(Math.max(ay, by) / SEG_M)
+      const seg: Seg = { ax, ay, az: c[k - 1][2] ?? 0, dx, dy, dz: (c[k][2] ?? 0) - (c[k - 1][2] ?? 0), l2 }
       for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) {
         const kk = gx * 100000 + gy
-        const seg: Seg = { ax, ay, az: c[k - 1][2] ?? 0, dx, dy, dz: (c[k][2] ?? 0) - (c[k - 1][2] ?? 0), l2 }
         const arr = segGrid.get(kk)
         if (arr) arr.push(seg)
         else segGrid.set(kk, [seg])

@@ -788,10 +788,12 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       for (const g of sources) group.add(new THREE.Mesh(g, mat))  // mismatched attributes: draw them singly
       return prev ?? new THREE.Mesh(undefined, mat)
     }
+    // out of the picture it costs nothing; the waves lift it by less than this
+    merged.computeBoundingSphere()
+    merged.boundingSphere!.radius += 3
     if (prev) { prev.geometry.dispose(); prev.geometry = merged; return prev }
     const mesh = new THREE.Mesh(merged, mat)
     mesh.name = name
-    mesh.frustumCulled = false
     if (name === 'water:foam') mesh.renderOrder = 2
     group.add(mesh)
     return mesh
@@ -824,7 +826,6 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
         if (!mirror) {
           mirror = new THREE.Mesh(b.lineMesh.geometry, lm.mirror)
           mirror.name = 'water:mirror'
-          mirror.frustumCulled = false
           mirror.renderOrder = 1
           b.lineMesh.add(mirror)
         }

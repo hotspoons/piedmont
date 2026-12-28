@@ -108,7 +108,6 @@ export function buildSignals(manifest: Manifest, placed: FurnitureResult['placed
   mesh.name = 'signals:lenses'
   for (let i = 0; i < mats.length; i++) mesh.setMatrixAt(i, mats[i])
   mesh.instanceMatrix.needsUpdate = true
-  mesh.frustumCulled = false
   const dark = new THREE.Color(0x0a0c0d)
   const LIT = [new THREE.Color(0xff2a20), new THREE.Color(0xffb020), new THREE.Color(0x22e04a)]
   for (let i = 0; i < mats.length; i++) mesh.setColorAt(i, dark)

@@ -567,7 +567,6 @@ export async function buildFurniture(
       mesh.setMatrixAt(i, mat4)
     })
     mesh.instanceMatrix.needsUpdate = true
-    mesh.frustumCulled = false
     mesh.userData.src = b.at.map((a) => a.src)
     mesh.userData.arm = b.arm * b.side
     for (const a of b.at) placed.push({ pos: a.pos, yaw: a.yaw, arm: b.arm, side: b.side, lanes, src: a.src })
@@ -643,8 +642,6 @@ export async function buildFurniture(
     })
     mesh.instanceMatrix.needsUpdate = true
     faces.instanceMatrix.needsUpdate = true
-    mesh.frustumCulled = false
-    faces.frustumCulled = false
     // the source record per instance, in instance order — so a probe can ask whether a sign faces
     // the traffic it stops, which is the one thing about a sign that a screenshot cannot show
     mesh.userData.src = at.map((a) => a.src)

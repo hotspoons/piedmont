@@ -278,7 +278,6 @@ export function buildTrailsAndRail(
     g.computeVertexNormals()
     const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: hex, roughness: 0.95, metalness: 0, side: THREE.DoubleSide }))
     mesh.name = `trail:${hex.toString(16)}`
-    mesh.frustumCulled = false
     group.add(mesh)
   }
   // Sleepers are many identical boxes, so one InstancedMesh rather than a mesh each: a tie every
@@ -299,7 +298,6 @@ export function buildTrailsAndRail(
       inst.setMatrixAt(i, m)
     })
     inst.instanceMatrix.needsUpdate = true
-    inst.frustumCulled = false
     inst.name = 'rail:sleepers'
     group.add(inst)
   }
