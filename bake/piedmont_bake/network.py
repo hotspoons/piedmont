@@ -1159,7 +1159,7 @@ def fetch_shard(site: dict, index: int, half_width: float, lidar_half_width: flo
             g2 = geology.along_spine(c["line"], frame, site, cache, sdir, step_m=500.0)
             for u in g2["units"]:
                 units.setdefault(u["map_id"], u)
-        (sdir / "geology.json").write_text(json.dumps({"units": list(units.values()), "named_formations": sorted({u["strat_name"] for u in units.values() if u.get("strat_name")})}, indent=1))
+        (sdir / "geology.json").write_text(json.dumps({**g, "units": list(units.values()), "named_formations": sorted({u["strat_name"] for u in units.values() if u.get("strat_name")})}, indent=1))
         print(f"  geology {len(units)} units", flush=True)
 
     branches: list[dict] = []

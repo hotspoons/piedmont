@@ -1926,6 +1926,13 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # ONE frame, built from the authoritative stored origin rather than re-derived from lon/lat
     # seven times. Every helper below takes it, so every layer lands in the same ENU tangent plane.
     frame = Frame(site["frame"]["epsg"], (ox, oy))
+    try:  # a sharded map of before 2026-12-28 does not know its rock
+        from . import geology as _geology
+
+        if _geology.with_samples(site_dir, frame, site_dir.parent.parent / "cache"):
+            print("  geology which rock lies where along the primary, asked again", flush=True)
+    except Exception as exc:
+        print(f"  geology SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
 
     def rel_bbox(b):
         return _enu_bbox(frame, b)

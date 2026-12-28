@@ -608,19 +608,27 @@ def merge_branches(parts: list[Path], dest: Path) -> int:
 
 
 def merge_geology(parts: list[Path], dest: Path) -> None:
-    """Union `geology.json` by `map_id`, primary first so `samples` keep their meaning."""
+    """Union `geology.json` by `map_id`. Its `samples` (which formation lies where along the primary) are the same in
+    every shard, which all walk the whole primary: without them no cutting and no outcrop knows its rock."""
     units: dict[str, dict] = {}
+    kept: dict = {}
     for p in parts:
         src = p / "geology.json"
         if not src.exists():
             continue
-        for u in json.loads(src.read_text()).get("units", []):
+        doc = json.loads(src.read_text())
+        for u in doc.get("units", []):
             units.setdefault(str(u["map_id"]), u)
+        if len(doc.get("samples") or []) > len(kept.get("samples") or []):
+            kept = {k: doc[k] for k in ("samples", "polygons", "credit") if k in doc}
+            if (p / "geology.geojson").exists():
+                dest.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(p / "geology.geojson", dest / "geology.geojson")
     if not units:
         return
     named = sorted({u["strat_name"] for u in units.values() if u.get("strat_name")})
     dest.mkdir(parents=True, exist_ok=True)
-    (dest / "geology.json").write_text(json.dumps({"units": list(units.values()), "named_formations": named}, indent=1))
+    (dest / "geology.json").write_text(json.dumps({"units": list(units.values()), "named_formations": named, **kept}, indent=1))
 
 
 def _combine(arrays: list, fill: bool = True, prefer: list | None = None):
