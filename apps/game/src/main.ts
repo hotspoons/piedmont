@@ -2611,7 +2611,7 @@ function tickLoose(dt: number): void {
   // a motorcycle wakes a parked car as a car does; a walker does not move one
   if (me?.held && me.row && me.row.mass > 150) movers.push({ x: me.pos.x, y: me.pos.y + 0.6, z: me.pos.z, vx: me.vel.x, vz: me.vel.z, r: me.row.body.radius, long: me.row.board?.size[0], carried: me.row.mass })
   traffic?.movers((x, y, z, vx, vz) => movers.push({ x, y: y + 0.6, z, vx, vz, r: 1.6 }))
-  l.tick(dt, camera.position, movers, lightsLevel())
+  l.tick(dt, camera.position, movers, streetLights())
   stood.tick(dt, camera.position, movers)
   heavies = movers
   if (traffic) { const s: { x: number; y: number }[] = []; l.each((x, z) => s.push({ x, y: -z }))
@@ -5357,16 +5357,18 @@ function applySky(s: Season, env = true) {
   tuneKey('WEATHER_GRIP_SCALE')?.set(w.grip)
 }
 
-/** the L key's say over the headlights: null follows the night; 0/1 holds until the night changes */
+/** the L key's say over the player's own headlights, and nobody else's: null follows the night; 0/1 holds until the night changes */
 let lightsOverride: { on: 0 | 1; wasNight: boolean } | null = null
-/** how lit the headlamps should be, 0…1: the night, or the L key while the night it was pressed in lasts */
+/** how lit everybody else's are, 0…1. The player's switch has no say over them */
+const streetLights = (): number => skyNight * (drive.on || (me?.held && me.row?.lamps) ? 1 : 0.6)
+/** how lit the player's headlamps should be, 0…1: the night, or the L key while the night it was pressed in lasts */
 function lightsLevel(): number {
   if (lightsOverride && (skyNight > 0.5) !== lightsOverride.wasNight) lightsOverride = null
   if (lightsOverride) return lightsOverride.on
-  return skyNight * (drive.on || (me?.held && me.row?.lamps) ? 1 : 0.6)
+  return streetLights()
 }
 function applyLights() {
-  traffic?.setNight(lightsLevel())
+  traffic?.setNight(streetLights())
   // one set of beams is lit at a time (lamprig.ts): the machine's while somebody is on it, else the car's
   const at: LampPlace | undefined = me?.id ? me.row?.lamps : undefined, on = me?.model
   if (at && on) {

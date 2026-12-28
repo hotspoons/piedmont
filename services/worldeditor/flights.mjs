@@ -10,12 +10,13 @@
 // Nothing is asked unless somebody wants it now, one question at a time, and none once the day's share is used up.
 
 /** the service's clock and network, replaced in a test */
-const REAL = { now: () => Date.now(), fetch: (...a) => fetch(...a) }
+const REAL = { now: () => Date.now(), fetch: (...a) => fetch(...a), wait: (ms) => new Promise((go) => setTimeout(go, ms)) }
 
 const POINT = (v) => (Math.round(v * 4) / 4).toFixed(2)
+/** every: seconds between two questions for one place; gap: between any two; rest: after "too many" without a time named */
 export const SOURCES = {
-  'adsb.lol': { url: (lat, lon) => `https://api.adsb.lol/v2/point/${lat}/${lon}/250`, every: 30 },
-  'adsb.fi': { url: (lat, lon) => `https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/250`, every: 12 },
+  'adsb.lol': { url: (lat, lon) => `https://api.adsb.lol/v2/point/${lat}/${lon}/250`, every: 30, gap: 1, rest: 600 },
+  'adsb.fi': { url: (lat, lon) => `https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/250`, every: 3, gap: 1.2, rest: 60 },
 }
 /** questions left for the day below which they are spread out, and below which nobody asks */
 const LOW = 60, NONE = 5
@@ -51,6 +52,7 @@ export class Flights {
     /** null: not told yet */
     this.left = null
     this.until = 0
+    this.last = 0
   }
 
   /** seconds between questions, from what is left of the day */
@@ -81,10 +83,13 @@ export class Flights {
   async #ask(place, key) {
     const from = this.source, old = () => (place.answer && this.world.now() - place.at < OLD * 1000 ? { status: 200, body: { ...place.answer, next: 30 } } : null)
     try {
+      const early = this.last + SOURCES[from].gap * 1000 - this.world.now()
+      if (early > 0) await this.world.wait(early)
+      this.last = this.world.now()
       const r = await this.world.fetch(SOURCES[from].url(...key.split(',')), { headers: { 'User-Agent': 'map-bake', Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15_000) })
       const left = Number(r.headers.get('x-ratelimit-remaining') ?? NaN), reset = Number(r.headers.get('x-ratelimit-reset') ?? NaN), after = Number(r.headers.get('retry-after') ?? NaN)
       if (Number.isFinite(left) && Number.isFinite(reset)) { this.left = left; this.until = this.world.now() + reset * 1000 }
-      if (r.status === 429) { this.left = 0; this.until = this.world.now() + (Number.isFinite(after) ? after : 600) * 1000 }
+      if (r.status === 429) { this.left = 0; this.until = this.world.now() + (Number.isFinite(after) ? after : SOURCES[from].rest) * 1000 }
       if (!r.ok) return old() ?? { status: r.status === 429 ? 429 : 502, body: { error: `${from}: HTTP ${r.status}` } }
       const next = Math.round(this.every)
       place.answer = compact(await r.json(), from, next)
