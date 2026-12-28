@@ -2,7 +2,7 @@
 //! here (PLAN-RUST-ENGINE.md, "Not solved: the HUD").
 use piedmont_core::Long;
 use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
-use crate::Words;
+use crate::{menu, Words};
 use piedmont_engine::World;
 use piedmont_render::Rect;
 
@@ -14,6 +14,10 @@ impl Page {
     fn line(&mut self, x: f32, y: f32, s: &str, ink: [f32; 3]) {
         let d = self.dot;
         self.rect(x - 4.0 * d, y - 2.0 * d, self.wide(s) + 8.0 * d, 12.0 * d, [0.02, 0.03, 0.04, 0.6]);
+        self.text(x, y, s, ink)
+    }
+    fn text(&mut self, x: f32, y: f32, s: &str, ink: [f32; 3]) {
+        let d = self.dot;
         for (i, c) in s.chars().enumerate() {
             let Some(rows) = BASIC_FONTS.get(c).or_else(|| LATIN_FONTS.get(c)).or_else(|| BASIC_FONTS.get('?')) else { continue };
             for (k, row) in rows.iter().enumerate() {
@@ -38,7 +42,7 @@ fn wrap(s: &str, most: usize) -> Vec<String> {
     out
 }
 pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
-    let dot = (size[1] as f32 / 360.0).floor().max(1.0);
+    let dot = menu::dot(size);
     let mut p = Page { out: vec![], size: size.map(|v| v as f32), dot };
     let (white, sand, dim) = ([0.95, 0.95, 0.92], [0.95, 0.72, 0.3], [0.55, 0.6, 0.62]);
     let (left, step) = (12.0 * dot, 13.0 * dot);
@@ -68,5 +72,15 @@ pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
     let wide = words.panel.iter().map(|l| l.chars().count()).max().unwrap_or(0).min(most);
     let mut y = left;
     for l in words.panel { let l: String = l.chars().take(wide).collect(); p.line(p.size[0] - left - wide as f32 * 8.0 * dot, y, &format!("{l:<wide$}"), white); y += 12.0 * dot }
+    if let Some(m) = words.menu.filter(|m| m.open) {
+        p.rect(0.0, 0.0, p.size[0], p.size[1], [0.0, 0.0, 0.0, 0.35]);
+        let [x, y, w_, h] = m.place(size);
+        p.rect(x - 8.0 * dot, y - 8.0 * dot, w_ + 16.0 * dot, h + 12.0 * dot, [0.008, 0.012, 0.016, 0.93]);
+        for (i, (l, on)) in m.lines(w).iter().enumerate() {
+            let at = y + i as f32 * menu::STEP * dot;
+            if *on { p.rect(x - 4.0 * dot, at - 2.0 * dot, w_ + 8.0 * dot, 12.0 * dot, [0.95, 0.72, 0.3, 0.22]) }
+            p.text(x, at, l, if *on || i == 0 { sand } else { white })
+        }
+    }
     p.out
 }

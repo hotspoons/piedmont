@@ -27,6 +27,12 @@ async function get(name: string, how?: RequestInit) {
   return r
 }
 
+/** what was chosen in the menu, as this browser keeps it */
+const KEPT = 'piedmont.settings'
+const kept = (() => { try { return JSON.parse(localStorage.getItem(KEPT) ?? 'null') as unknown } catch { return null } })()
+/** another map is another page; what the menu has chosen since goes before what the address said at first */
+const go = (to: string) => { const u = new URL(location.href); for (const k of ['at', 'vehicle', 'weather', 'time', 'season']) u.searchParams.delete(k); u.hash = to; history.replaceState(null, '', u); location.reload() }
+
 async function main() {
   if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game draws with WebGPU. This browser has it, but no graphics card it will use it on.' : 'This game draws with WebGPU, and this browser does not offer it here.\nA current Chrome, Edge or Safari does, over https.')
   say(`Loading ${map}`)
@@ -43,8 +49,10 @@ async function main() {
   }
   ;[canvas.width, canvas.height] = dots()
   const at = asked.get('at')?.split(',').map(Number)
-  const page = await Page.open(canvas, manifest, bridges, outer, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
+  const page = await Page.open(canvas, manifest, bridges, outer, JSON.stringify({ kept, map, vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
   note('engine')
+  // the maps there are, for the menu; without that list it has none to choose from
+  void fetch(`${asked.get('data') ?? ''}/sites/index.json`).then((r) => (r.ok ? r.text() : '')).then((t) => { if (t.startsWith('{')) page.maps(t) }).catch(() => {})
 
   const heard = asked.get('mute') === null ? sound(page) : undefined
 
@@ -83,18 +91,21 @@ async function main() {
   /* ---- hands ---- */
   const held = () => document.pointerLockElement === canvas
   let dragging = false
-  addEventListener('keydown', (e) => { if (e.metaKey || e.ctrlKey || e.altKey) return; if (e.code !== 'F5' && e.code !== 'F11' && e.code !== 'F12') e.preventDefault(); if (!(e.repeat && e.code === 'Escape')) page.key(e.code, true) })
-  addEventListener('keyup', (e) => page.key(e.code, false))
+  addEventListener('keydown', (e) => { if (e.metaKey || e.ctrlKey || e.altKey) return; if (e.code !== 'F5' && e.code !== 'F11' && e.code !== 'F12') e.preventDefault(); page.key(e.code, true, e.repeat) })
+  addEventListener('keyup', (e) => page.key(e.code, false, false))
   addEventListener('blur', () => { page.let_go(); dragging = false })
   canvas.addEventListener('contextmenu', (e) => e.preventDefault())
+  /** the menu has the mouse while it is open */
+  const over = (e: PointerEvent, pressed: boolean) => page.point(e.offsetX / canvas.clientWidth, e.offsetY / canvas.clientHeight, pressed)
   // on foot the first click takes the mouse; in everything else it looks about while it is dragged
   canvas.addEventListener('pointerdown', (e) => {
     canvas.focus()
-    if (held()) page.key(`Mouse${e.button}`, true)
+    if (over(e, e.button === 0)) return
+    if (held()) page.key(`Mouse${e.button}`, true, false)
     else if (e.button === 0) { dragging = true; canvas.setPointerCapture(e.pointerId); if (page.afoot()) void Promise.resolve(canvas.requestPointerLock()).catch(() => {}) }
   })
-  addEventListener('pointerup', (e) => { dragging = false; page.key(`Mouse${e.button}`, false) })
-  canvas.addEventListener('pointermove', (e) => { if (dragging || held()) page.look(e.movementX, e.movementY) })
+  addEventListener('pointerup', (e) => { dragging = false; page.key(`Mouse${e.button}`, false, false) })
+  canvas.addEventListener('pointermove', (e) => { if (!over(e, false) && (dragging || held())) page.look(e.movementX, e.movementY) })
   const pad = () => {
     const p = navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard')
     page.pad(p ? Float64Array.from([...Array.from({ length: 17 }, (_, i) => p.buttons[i]?.value ?? 0), ...Array.from({ length: 4 }, (_, i) => p.axes[i] ?? 0)]) : undefined)
@@ -119,6 +130,9 @@ async function main() {
       on = page.frame(dt / 1000)
       serve()
       heard?.tick()
+      const chosen = page.chosen(), to = page.goes()
+      if (chosen) try { localStorage.setItem(KEPT, chosen) } catch { /* then it is not kept */ }
+      if (to) { stopped = true; say(`Opening ${to}`); go(to); return }
       if (on && !was) { note('seen'); say(''); play?.() }
       if (on && was) {
         all.apart.push(dt); all.here.push(performance.now() - from)

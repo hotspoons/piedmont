@@ -19,8 +19,17 @@ KEYS
   W A S D or arrows  drive, walk        G    get in, get out
   left shift         handbrake, run     Tab  the next vehicle
   space              jump               B    on foot      C  camera
-  Escape             pause; a number then opens another map
+  F                  horn
+  Escape             the menu: map, vehicle, weather, time, season, sound,
+                     and what every key and button does
   M                  memory and times
+
+A PAD (the names are those of an Xbox pad)
+  RT, LT             drive, brake       left stick     steer, walk
+  A                  handbrake, jump    Y              get in, get out
+  View               camera             Y, held        back on the road
+  left stick in      horn, run          right stick    look about
+  Start              the menu
 
 IF IT DOES NOT START, or stops, please send back:
 
@@ -39,6 +48,6 @@ IF IT DOES NOT START, or stops, please send back:
 
 OTHER MAPS
   Put them in  ~/Library/Application Support/Piedmont/sites/<name>
-  and choose one while the game is paused. Or say where they are:
+  and choose one in the menu. Or say where they are:
 
      open /Applications/Piedmont.app --args --data <folder or address>

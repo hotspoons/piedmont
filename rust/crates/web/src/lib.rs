@@ -6,11 +6,11 @@ mod fetched;
 mod played;
 use fetched::{Fetched, Post};
 use js_sys::{Float64Array, Function, Promise, Uint8Array};
-use piedmont_engine::{held::{held, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
+use piedmont_engine::{input::Pad, held::{held, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
-use piedmont_sound::{bank::Bank, Ears, Sky, Source};
-use piedmont_view::{light::{Sun, SEASONS}, Dress, News, Words};
+use piedmont_sound::{bank::Bank, sfx::Volumes, Ears, Sky, Source};
+use piedmont_view::{light::{Sun, SEASONS}, Ask, Dress, Menu, News, Settings, Words};
 use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
 use wasm_bindgen::prelude::*;
 
@@ -26,8 +26,9 @@ static ALL: Counted = Counted;
 
 /// m: what is nearer and ahead has to be there before a game begins
 const AROUND: f64 = 300.0;
+fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, ..Volumes::default() } }
 #[wasm_bindgen]
-pub struct Page { ears: Ears, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
+pub struct Page { ears: Ears, menu: Menu, raw: Pad, /** the map that was chosen */ goes: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -38,12 +39,18 @@ impl Page {
         let o: serde_json::Value = serde_json::from_str(&options).map_err(|e| format!("the options: {e}"))?;
         let mut s = Start::default();
         let n = |v: &serde_json::Value| v.as_f64();
-        if let Some(v) = o["vehicle"].as_str() { s.vehicle = v.into() }
+        // what was chosen in the menu, and with what the page's address says instead
+        let mut kept = Settings::read(&o["kept"]);
+        kept.map = o["map"].as_str().map(String::from);
+        if let Some(v) = o["vehicle"].as_str() { kept.vehicle = v.into() }
+        if let Some(c) = o["weather"].as_str().and_then(Choice::named) { kept.weather = c }
+        if let Some(i) = SEASONS.iter().position(|x| Some(x.0) == o["season"].as_str()) { kept.season = i }
+        if let Some(h) = n(&o["hour"]) { kept.hour = Some(h) }
+        (s.vehicle, s.weather) = (kept.vehicle.clone(), kept.weather);
         s.handling = o["handling"].as_str().map(String::from);
         if let (Some(x), Some(y)) = (n(&o["at"][0]), n(&o["at"][1])) { s.at = Some([x, -y]) }
         if let Some(v) = n(&o["traffic"]) { s.traffic = v as usize }
         if let Some(v) = n(&o["seed"]) { s.seed = v as u32 }
-        if let Some(c) = o["weather"].as_str().and_then(Choice::named) { s.weather = c }
         let size = [canvas.width(), canvas.height()];
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::BROWSER_WEBGPU, ..wgpu::InstanceDescriptor::new_without_display_handle() });
         let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(|e| e.to_string())?;
@@ -61,8 +68,8 @@ impl Page {
         lap("card");
         let post = Rc::new(RefCell::new(Post::default()));
         let site = Site::read(manifest, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Fetched::new(post.clone())))?;
-        s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, n(&o["hour"]).unwrap_or(14.0), site.place[0])));
-        let sun = Sun::of(SEASONS.iter().find(|x| Some(x.0) == o["season"].as_str()).unwrap_or(&SEASONS[2]).1);
+        s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, kept.hour.unwrap_or(14.0), site.place[0])));
+        let sun = Sun::of(SEASONS[kept.season].1);
         let mb = |k: &str, or: u64| n(&o[k]).map_or(or, |v| v.max(0.0) as u64) * MB;
         let most = Budget { here: mb("memory", 384), card: mb("card", 768) };
         let mut game = Game::new(s, Some(site))?;
@@ -72,7 +79,10 @@ impl Page {
         lap("stuff");
         let scene = Scene::new(&gpu, view, &stuff);
         lap("scene");
-        Ok(Page { ears: Ears::default(), scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
+        let mut ears = Ears::default();
+        ears.sfx.volumes(volumes(&kept));
+        let menu = Menu::new(kept, false);
+        Ok(Page { ears, menu, raw: Pad::default(), goes: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -92,6 +102,9 @@ impl Page {
         self.share();
         if !self.on && !self.load()? { return Ok(false) }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
+        self.game.world.input.pad = self.menu.pad(&mut self.game.world, self.raw, dt);
+        if self.menu.open { self.game.world.input.drag = [0.0; 2] }
+        self.asked();
         let was = self.game.world.here();
         let (mut from, was_at) = (now(), self.game.world.time);
         self.game.frame(dt);
@@ -118,11 +131,24 @@ impl Page {
             C::Validation => return Err("the browser refused a picture".into()),
         };
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
-        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &self.game.world, Some(&Words { news: &self.news.lines(), panel: &[] }), Some(dt), &view, [self.config.width, self.config.height]);
+        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &self.game.world, Some(&Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu) }), Some(dt), &view, [self.config.width, self.config.height]);
         self.lap("draw", &mut from);
         self.gpu.queue.present(t);
         self.lap("present", &mut from);
         Ok(self.on)
+    }
+    /// what the menu asks for
+    fn asked(&mut self) {
+        for a in std::mem::take(&mut self.menu.asks) { match a {
+            Ask::Map(m) => self.goes = Some(m),
+            Ask::Volumes => self.ears.sfx.volumes(volumes(&self.menu.now)),
+            Ask::Season => {
+                self.sun = Sun::of(SEASONS[self.menu.now.season].1);
+                self.scene.keep(|_| false); self.scene.keep_far(|_| false);
+                self.dress = Dress::new(Box::new(Fetched::new(self.post.clone())), self.sun.season.day, 1);
+            }
+            Ask::Quit => {}
+        } }
     }
     /// Before the first picture that anybody sees: the ground round the player, what grows, and a few pictures behind the
     /// curtain, so that the card has made ready whatever it draws with. True: all of it is there.
@@ -163,7 +189,22 @@ impl Page {
     /// ms for each piece of ground or scenery that was made since this was last asked
     pub fn made(&mut self) -> Vec<f64> { std::mem::take(&mut self.post.borrow_mut().made) }
     /// a key or a mouse's button by the browser's name for it, or `Mouse0` to `Mouse2`
-    pub fn key(&mut self, code: &str, down: bool) { let w = &mut self.game.world; if !down { w.input.release(code) } else { if code == "Escape" { w.paused = !w.paused } w.input.press(code) } }
+    /// `again`: it goes down only because it is held
+    pub fn key(&mut self, code: &str, down: bool, again: bool) { let w = &mut self.game.world; if !down { w.input.release(code) } else if !self.menu.key(w, code, again) { w.input.press(code) } }
+    /// Where the mouse is in the picture, 0 to 1 across and down, and whether it was pressed just now. True: the menu has it.
+    pub fn point(&mut self, x: f64, y: f64, pressed: bool) -> bool { let open = self.menu.open; self.menu.point(&mut self.game.world, [x, y], [self.config.width, self.config.height], pressed); open }
+    /// the maps there are, as sites/index.json lists them
+    pub fn maps(&mut self, list: &str) {
+        let v: serde_json::Value = serde_json::from_str(list).unwrap_or_default();
+        let one = |s: &serde_json::Value| s["layers"].as_array().is_none_or(|l| l.iter().any(|l| l == "pyramid")).then(|| s["slug"].as_str().map(String::from)).flatten();
+        let mut all: Vec<_> = v["sites"].as_array().into_iter().flatten().filter_map(one).map(|m| (m.clone(), m)).collect();
+        all.sort();
+        self.menu.know(all);
+    }
+    /// what was chosen in the menu since this was last asked, for the page to keep: JSON
+    pub fn chosen(&mut self) -> Option<String> { std::mem::take(&mut self.menu.changed).then(|| { let mut v = serde_json::Value::Null; self.menu.now.write(&mut v); v.to_string() }) }
+    /// the map somebody wants to go to
+    pub fn goes(&mut self) -> Option<String> { self.goes.take() }
     pub fn look(&mut self, x: f64, y: f64) { let d = &mut self.game.world.input.drag; d[0] += x; d[1] += y }
     pub fn let_go(&mut self) { self.game.world.input.let_go() }
     /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.
@@ -174,7 +215,7 @@ impl Page {
     pub fn drive(&mut self, fast: Option<f64>) { self.auto = fast; self.game.world.hands = None }
     /// a pad in the browser's standard layout: seventeen buttons and four axes; none: there is none
     pub fn pad(&mut self, all: Option<Vec<f64>>) {
-        let p = &mut self.game.world.input.pad;
+        let p = &mut self.raw;
         *p = Default::default();
         let Some(v) = all.filter(|v| v.len() == 21) else { return };
         p.connected = true;
@@ -220,7 +261,7 @@ impl Page {
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
         let mut s = self.scene.like(&self.gpu, COLOR, &piedmont_view::stuff());
-        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, Some(&Words { news: &self.news.lines(), panel: &[] }), None, &t.create_view(&Default::default()), [w, h]);
+        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, Some(&Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu) }), None, &t.create_view(&Default::default()), [w, h]);
         let mut go = None;
         let done = Promise::new(&mut |yes, _| go = Some(yes));
         let go = go.unwrap();

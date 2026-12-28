@@ -1,10 +1,10 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{dress, gpu::{backends, open}, hear, options::{packed, press, sounds, Options}, pad::Pads, table};
+use crate::{dress, gpu::{backends, open}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_render::{Gpu, Scene};
 use piedmont_speaker::Speaker;
-use piedmont_view::{light::Sun, Dress, News, Words};
+use piedmont_view::{light::{Sun, SEASONS}, Ask, Dress, Menu, News, Words};
 use std::{collections::VecDeque, sync::{mpsc, Arc}, time::Instant};
 use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Window, WindowId}};
 
@@ -38,7 +38,7 @@ fn listen(o: &Options) -> Option<Speaker> {
     s.ears.sfx.volumes(o.volumes);
     Some(s)
 }
-struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, maps: Vec<Map>, find: mpsc::Receiver<Vec<Map>>, /** the first of the nine that are shown */ first: usize, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
+struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<Map>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
 fn maps(data: Option<String>) -> mpsc::Receiver<Vec<Map>> {
@@ -52,10 +52,10 @@ fn maps(data: Option<String>) -> mpsc::Receiver<Vec<Map>> {
     hear
 }
 pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
-    game.world.said.push("Escape: pause, and other maps   M: memory and times".into());
+    game.world.said.push("Escape or Start: the menu   M: memory and times".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { speaker: None, behind: false, again, maps: vec![], find: maps(o.data.clone()), first: 0, next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, failed: None };
+    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, failed: None };
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     if let Some(e) = p.failed { return Err(e) }
     let [mid, slow, slower, most] = p.times.say();
@@ -102,24 +102,30 @@ impl Screen {
     }
 }
 impl Play<'_> {
-    /// the box on the right: what the game takes, and while it is paused the maps there are
+    /// the box on the right: what the game takes
     fn panel(&self) -> Vec<String> {
-        let (w, mut v) = (&self.game.world, vec![]);
-        if !w.paused && !self.meter.on { return v }
-        if let (Some(s), Some(m)) = (&self.screen, &w.site) { v = self.meter.lines(m, s) }
+        let mut v = vec![];
+        if !self.meter.on { return v }
+        if let (Some(s), Some(m)) = (&self.screen, &self.game.world.site) { v = self.meter.lines(m, s) }
         if let Some(s) = &self.speaker { v.push(s.say()) }
-        if !w.paused { return v }
-        v.extend(["", "Escape: go on   M: this box"].map(String::from));
-        if !self.maps.is_empty() { v.extend(["", "another map:"].map(String::from)) }
-        for (i, m) in self.maps.iter().skip(self.first).take(9).enumerate() { v.push(format!("{} {}{}", i + 1, m.0, if self.o.map.as_ref() == Some(&m.0) { " (here)" } else { "" })) }
-        if self.maps.len() > 9 { v.push("0 more".into()) }
-        if w.site.is_some() { v.extend(["", "map data: OpenStreetMap", "contributors, USGS, USDA,", "Meta and WRI"].map(String::from)) }
         v
     }
-    /// a digit while it is paused
-    fn choose(&mut self, n: usize) {
-        if n == 0 { self.first = if self.first + 9 < self.maps.len() { self.first + 9 } else { 0 } }
-        else if let Some(m) = self.maps.get(self.first + n - 1).cloned() { self.next = Some((m, false)) }
+    /// what the menu asks for
+    fn asked(&mut self, l: &ActiveEventLoop) {
+        for a in std::mem::take(&mut self.menu.asks) { match a {
+            Ask::Quit => l.exit(),
+            Ask::Volumes => { self.o.volumes = volumes(&self.menu.now); if let Some(s) = &mut self.speaker { s.ears.sfx.volumes(self.o.volumes) } }
+            Ask::Season => {
+                self.o.season = SEASONS[self.menu.now.season].1;
+                if let Some(s) = &mut self.screen { s.sun = self.o.sun(); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o) }
+            }
+            Ask::Map(n) => {
+                let k = &self.menu.now;
+                (self.o.start.vehicle, self.o.start.weather, self.o.time) = (k.vehicle.clone(), k.weather, k.hour.map_or(self.o.time, Ok));
+                self.next = self.maps.iter().find(|m| m.0 == n).cloned().map(|m| (m, false));
+            }
+        } }
+        if std::mem::take(&mut self.menu.changed) { keep(&self.menu.now) }
     }
     /// Another map in the place of this one; if it cannot be had, this one goes on and says why.
     fn open(&mut self, m: Map) {
@@ -132,7 +138,7 @@ impl Play<'_> {
                 self.news = News::default();
                 if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
             }
-            Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); (self.o.map, self.o.data, self.o.start.at, self.o.files) = old }
+            Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.menu.now.map = old.0.clone(); keep(&self.menu.now); (self.o.map, self.o.data, self.o.start.at, self.o.files) = old }
         }
         self.last = Instant::now();
     }
@@ -147,26 +153,29 @@ impl Play<'_> {
         if !on { for b in ["Mouse0", "Mouse1", "Mouse2"] { self.game.world.input.release(b) } }
     }
     fn picture(&mut self, l: &ActiveEventLoop) {
-        if let Ok(v) = self.find.try_recv() { self.maps = v }
+        if let Ok(v) = self.find.try_recv() { self.menu.know(v.iter().map(|m| (m.0.clone(), m.0.clone())).collect()); self.maps = v }
         if self.next.as_ref().is_some_and(|n| n.1) { let m = self.next.take().unwrap().0; self.open(m) }
         let panel = self.next.as_mut().map(|n| { n.1 = true; vec![format!("opening {} ...", n.0 .0)] }).unwrap_or_else(|| self.panel());
         let (now, w) = (Instant::now(), &mut self.game.world);
         let dt = (now - self.last).as_secs_f64();
         self.last = now;
         self.times.add(dt);
-        w.input.pad = self.pads.read();
+        w.input.pad = self.menu.pad(w, self.pads.read(), dt);
+        if self.menu.open { w.input.drag = [0.0; 2] }
         let t = w.time;
         press(&self.o, w, t);
         self.game.frame(dt);
         let w = &mut self.game.world;
         if let Some(s) = &mut self.speaker { s.tick(w, dt, &self.o.sky(w), self.behind) }
         hear(&mut self.news, w);
+        self.asked(l);
+        let w = &mut self.game.world;
         if w.paused || w.board.end.is_some() || !w.rider.as_ref().is_some_and(|r| r.row.on_foot()) { self.hold(false) }
         let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
         let work = now.elapsed().as_secs_f64();
-        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), Err(e) => { self.failed = Some(e); l.exit() } }
+        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu) }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), Err(e) => { self.failed = Some(e); l.exit() } }
         s.window.request_redraw();
     }
 }
@@ -189,14 +198,20 @@ impl ApplicationHandler for Play<'_> {
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {
                 let c = format!("{c:?}");
                 if event.state == ElementState::Released { w.input.release(&c); return }
+                if self.menu.key(w, &c, event.repeat) { return }
                 w.input.press(&c);
-                if event.repeat { return }
-                match (c.as_str(), c.strip_prefix("Digit").and_then(|n| n.parse().ok())) { ("Escape", _) => w.paused = !w.paused, ("KeyM", _) => self.meter.on = !self.meter.on, (_, Some(n)) if w.paused => self.choose(n), _ => {} }
+                if c == "KeyM" && !event.repeat { self.meter.on = !self.meter.on }
+            },
+            WindowEvent::CursorMoved { position, .. } => if let Some(s) = &self.screen {
+                let size = [s.config.width, s.config.height];
+                self.mouse = [position.x / f64::from(size[0]), position.y / f64::from(size[1])];
+                self.menu.point(w, self.mouse, size, false)
             },
             // on foot the first click takes the mouse, and from then on it looks about and its buttons are blows; Escape
             // gives it back. In everything else it looks about while it is dragged.
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
+                if self.menu.open { if let (true, MouseButton::Left, Some(s)) = (down, button, &self.screen) { self.menu.point(w, self.mouse, [s.config.width, s.config.height], true) } return }
                 let name = match button { MouseButton::Left => "Mouse0", MouseButton::Middle => "Mouse1", MouseButton::Right => "Mouse2", _ => return };
                 if self.held { if down { w.input.press(name) } else { w.input.release(name) } }
                 else if name == "Mouse0" {

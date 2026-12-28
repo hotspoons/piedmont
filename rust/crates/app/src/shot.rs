@@ -55,7 +55,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let (mut card, mut sun) = (Times::default(), o.sun());
     for i in 0..11 {
         let t = Instant::now();
-        piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none()).then_some(&Words { news: &news.lines(), panel: &[] }), None, &view, size);
+        piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none()).then_some(&Words { news: &news.lines(), panel: &[], menu: None }), None, &view, size);
         finish(&gpu)?;
         for ms in s.took().into_iter().flatten() { card.add(ms / 1000.0) }
         // (the first one makes things)

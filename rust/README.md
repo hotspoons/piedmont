@@ -44,7 +44,7 @@ target/play/piedmont --help
 
 F is the horn. `--volume 0.5` and `--mute` say how loud it is; `--keys W:4,f:0.3 --sound out.wav` writes down what was heard.
 
-The keys and the pad's buttons are the web game's. W A S D or the arrows drive and walk, G gets in and out, left shift is the handbrake or a run, R puts a car back on the road and takes an aircraft up, C changes the camera, Escape pauses.
+The keys and the pad's buttons are the web game's. W A S D or the arrows drive and walk, G gets in and out, left shift is the handbrake or a run, R puts a car back on the road and takes an aircraft up, C changes the camera. Escape or a pad's Start opens the **menu**: map, vehicle, weather, hour, season, how loud, and a list of what every key and button does. The keys, a pad or the mouse work it. What is chosen is there again the next time; the command line goes before it, and a run without a window does not look at it.
 On foot a click takes the mouse and Escape gives it back. **No pad was ever tried by those who wrote this**: the layout is tested with made-up ones. The mouse was not tried by hand either.
 
 `cargo run --profile play -p piedmont --example lamplighter -- $W --program ../apps/game/programs/lamplighters.ts --headless --seconds 480 --seed 4` watches somebody win a whole game with nothing but keys and the mouse.
@@ -121,7 +121,7 @@ The corner shows pictures a second, what the page's thread took, what the card t
 Everything is on one thread, and ground and houses are made 3 ms at a time, 5 while much is missing. It begins to play when all within 300 m and ahead is there; `began` and `opened` in `piedmont.state()` say in ms when what was ready, `worst` what took longest.
 Photographs are ETC1S in KTX2. They are read here (`core/src/ktx2.rs`) and go to the card as ETC2 or BC1 blocks, or as dots where it has neither. The device has WebGPU's default limits, natively too.
 A TypeScript game runs in the page's own engine, unchanged; `build-web.sh` takes its types off. Nothing but the browser stops one that never returns. If it sends the player to ground that is not there yet, the page cannot wait for it as the native game does. Modules are not in the page yet.
-It is heard from the first key or click on; browsers do not allow it before, and a pad's button may not count. `?mute` is without sound. `piedmont.state().sound` says how it stands, and what went wrong if it did.
+It is heard from the first key or click on; browsers do not allow it before, and a pad's button may not count. `?mute` is without sound. The menu is the native game's; what is chosen in it is kept in the browser, and the address goes before it. The maps in it are those of `sites/index.json`. `piedmont.state().sound` says how it stands, and what went wrong if it did.
 
 ## What is not there
 
@@ -132,7 +132,7 @@ It is heard from the first key or click on; browsers do not allow it before, and
 | Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent. Windows has no sound at all |
 | TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
 | A game's vehicle | its file and its hooks work |
-| Player | no saves, menu, settings, force feedback, VR, free camera; nobody is put out of a car that is taken |
+| Player | no saves, force feedback, VR, free camera; nobody is put out of a car that is taken |
 | Modules | four subsystems of nine can be hooked. Only Rust compiled in can come between what is not a car (`rider.step`). The page has the traffic's hooks only |
 
 ## A Mac app, made on Linux
@@ -152,7 +152,7 @@ that each function wanted is said to be in a library that has it, that no direct
 Other maps are looked for in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else crofton-md. If that map cannot be had there and the app has it, the app's is used.
 From a terminal: `open Piedmont.app --args --data <folder or address>`. What it fetches is kept in `~/Library/Caches/Piedmont`.
 
-Escape pauses, and lists the maps there are: a number opens one. M shows memory and times.
+The menu lists the maps there are. M shows memory and times.
 
 Opened by a double click, it writes what it says to `~/Library/Logs/Piedmont/piedmont.log`, and keeps the log of the time before as `piedmont.old.log`. If it cannot go on, a box says why. `tools/macos/README.txt` goes with the app and says how to open it and what to send back.
 

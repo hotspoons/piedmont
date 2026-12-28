@@ -2,7 +2,7 @@
 use piedmont_engine::{site::{Budget, MB}, weather::Choice, Start, World};
 use piedmont_os::{place, Place};
 use piedmont_sound::{sfx::Volumes, Sky};
-use piedmont_view::light::{Season, Sun, SEASONS};
+use piedmont_view::{light::{Season, Sun, SEASONS}, Settings};
 use std::path::PathBuf;
 
 pub const HELP: &str = "\
@@ -39,13 +39,13 @@ without a window:
   --headless          the same, and draw nothing
   --sound <file.wav>  what was heard meanwhile
   --empty             no map, even where it is known where maps are
-keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, Escape pause\n(a number then opens another map), M memory and times,
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, Escape or a pad's Start the menu, M memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
     pub start: Start, pub map: Option<String>, pub data: Option<String>, /** where the map's files turned out to be */ pub files: Option<Place>, pub budget: Budget, pub vehicles: Vec<PathBuf>, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
     pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool, /** no map, whatever else is known */ pub empty: bool,
-    pub volumes: Volumes, /** where to write what was heard */ pub sound: Option<PathBuf>,
+    /** what is kept between runs, and with what the command line says instead */ pub kept: Settings, pub volumes: Volumes, /** where to write what was heard */ pub sound: Option<PathBuf>,
     /// an hour by the sun, or an instant
     pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>,
 }
@@ -79,6 +79,16 @@ fn beside(what: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     ["", "../Resources"].iter().map(|d| exe.parent().unwrap_or(&exe).join(d).join(what)).find(|d| d.exists())
 }
+/// how loud the settings have it
+pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, ..Volumes::default() } }
+/// Keeps what was chosen in the menu, beside whatever else the file says.
+pub fn keep(s: &Settings) {
+    let f = place::settings();
+    let mut v = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    s.write(&mut v);
+    let done = f.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&f, format!("{v:#}\n")));
+    if let Err(e) = done { eprintln!("piedmont: the settings are not kept: {}: {e}", f.display()) }
+}
 /// the clips of the sound bank: packed with the program, or the web game's own
 pub fn sounds() -> PathBuf { beside("sounds").unwrap_or_else(|| if option_env!("PIEDMONT_PACKED").is_some() { "sounds" } else { concat!(env!("CARGO_MANIFEST_DIR"), "/../../../apps/game/public/sounds") }.into()) }
 /// the folder with the maps that came with the program, as `--data` would say it
@@ -88,8 +98,17 @@ pub fn bundled() -> bool { std::env::current_exe().is_ok_and(|p| p.parent().is_s
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None };
-        let mut a = args;
+        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: "v8".into(), size: [1280, 720], backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None };
+        let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        // (a run without a window is the same every time, whatever somebody chose in the menu)
+        let args: Vec<String> = args.collect();
+        if !args.iter().any(|a| matches!(a.as_str(), "--shot" | "--headless" | "--sound")) {
+            let k = Settings::read(&kept);
+            (o.start.vehicle, o.start.weather, o.season) = (k.vehicle.clone(), k.weather, SEASONS[k.season].1);
+            if let Some(h) = k.hour { o.time = Ok(h) }
+            o.volumes = volumes(&k);
+        }
+        let mut a = args.into_iter();
         let mut seed = None;
         while let Some(k) = a.next() {
             let mut v = || a.next().ok_or_else(|| format!("{k} wants something after it"));
@@ -129,7 +148,6 @@ impl Options {
                 _ => o.map = Some(k.into()),
             }
         }
-        let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let set = |k: &str| kept[k].as_str().filter(|s| !s.is_empty()).map(String::from);
         o.data = o.data.or_else(|| std::env::var("PIEDMONT_DATA").ok().filter(|d| !d.is_empty())).or_else(|| set("data")).or_else(|| place::settings().parent().filter(|d| d.join("sites").is_dir()).map(|d| d.to_string_lossy().into())).or_else(|| option_env!("PIEDMONT_DATA_URL").filter(|d| !d.is_empty()).map(String::from));
         if o.map.is_none() && !o.empty { o.map = if o.data.is_some() || bundled() || packed().is_some() { set("map").or(Some("crofton-md".into())) } else { None } }
@@ -141,6 +159,7 @@ impl Options {
             o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
             o.start.vehicles.push(t);
         }
+        o.kept = Settings { map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects };
         Ok(Some(o))
     }
     /// when it is, on a map that many degrees east. A run without a window has the same day every time, 15 October 2026.

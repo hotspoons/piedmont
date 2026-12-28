@@ -1,0 +1,298 @@
+//! The menu, which the native game and the page have in common: it is drawn with the picture (`hud.rs`), and played with
+//! the keys, a pad or the mouse. What is of the world it does itself, at once: vehicle, weather, the hour. For the rest,
+//! which are the host's, it asks (`asks`). What was chosen is `now`, for the host to keep between runs.
+use crate::light::SEASONS;
+use piedmont_engine::{by_the_sun, input::Pad, weather::Choice, World};
+use serde_json::{json, Value};
+
+/// what is kept between runs
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64 }
+impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7 } } }
+impl Settings {
+    /// whatever in it is not what it should be is as if it were not there
+    pub fn read(v: &Value) -> Settings {
+        let d = Settings::default();
+        let of = |k: &str, or: f64| v[k].as_f64().filter(|n| (0.0..=1.0).contains(n)).unwrap_or(or);
+        Settings {
+            map: v["map"].as_str().filter(|s| !s.is_empty()).map(String::from), vehicle: v["vehicle"].as_str().filter(|s| !s.is_empty()).map_or(d.vehicle, String::from),
+            weather: v["weather"].as_str().and_then(Choice::named).unwrap_or(d.weather), hour: v["hour"].as_f64().filter(|h| (0.0..24.0).contains(h)),
+            season: v["season"].as_str().and_then(|s| SEASONS.iter().position(|x| x.0 == s)).unwrap_or(d.season), volume: of("volume", d.volume), engine: of("engine", d.engine), effects: of("effects", d.effects),
+        }
+    }
+    /// writes them into what is kept already, and leaves the rest of that alone
+    pub fn write(&self, v: &mut Value) {
+        if !v.is_object() { *v = json!({}) }
+        for (k, x) in [("vehicle", json!(self.vehicle)), ("weather", json!(self.weather.name())), ("season", json!(SEASONS[self.season].0)), ("volume", json!(self.volume)), ("engine", json!(self.engine)), ("effects", json!(self.effects))] { v[k] = x }
+        if let Some(m) = &self.map { v["map"] = json!(m) }
+        if let Some(h) = self.hour { v["hour"] = json!(h) }
+    }
+}
+/// what only the host can do
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask { Map(String), Season, Volumes, Quit }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row { On, Map, Vehicle, Weather, Hour, Season, Volume, Engine, Effects, Keys, Quit }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act { Up, Down, Left, Right, Take, Back }
+/// s until a button that is held goes on by itself, and from one time to the next
+const WAITS: f64 = 0.4;
+const AGAIN: f64 = 0.11;
+/// how many letters wide it is, and where in a line the choice begins
+const WIDE: usize = 46;
+const AT: usize = 11;
+
+pub struct Menu {
+    pub open: bool, pub now: Settings, pub asks: Vec<Ask>, /** something of `now` is another since the host last looked */ pub changed: bool,
+    /// the maps one can open: the name it is asked for by, and the one that is shown
+    pub maps: Vec<(String, String)>,
+    /// has it a way out of the game? A page has not
+    pub quits: bool,
+    vehicles: Vec<(String, String)>, map: usize, vehicle: usize, row: usize, keys: bool, table: Vec<[String; 3]>, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
+}
+impl Menu {
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], quits, vehicles: vec![], map: 0, vehicle: 0, row: 0, keys: false, table: vec![], was: Pad::default(), held: None, rests: false, why: String::new() } }
+    fn rows(&self) -> Vec<Row> {
+        use Row::*;
+        [On, Map, Vehicle, Weather, Hour, Season, Volume, Engine, Effects, Keys, Quit].into_iter().filter(|r| match r { Quit => self.quits, Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
+    }
+    pub fn show(&mut self, w: &mut World, on: bool) {
+        (self.open, w.paused, self.keys, self.held) = (on, on, false, None);
+        self.why.clear();
+        if !on { return }
+        w.input.let_go();
+        self.vehicles = w.offered().into_iter().filter_map(|i| { let n = w.library.resolve(&i).ok()?["name"].as_str().map_or(i.clone(), String::from); Some((i, n)) }).collect();
+        self.vehicle = self.vehicles.iter().position(|v| v.0 == w.mode()).unwrap_or(0);
+        self.here();
+        self.now.weather = w.weather.choice;
+        self.table = table(w);
+    }
+    fn here(&mut self) { self.map = self.maps.iter().position(|m| Some(&m.0) == self.now.map.as_ref()).unwrap_or(0) }
+    /// the maps there are, once they are known
+    pub fn know(&mut self, maps: Vec<(String, String)>) { self.maps = maps; self.here() }
+    /// A key by the browser's name for it, as it goes down, or down again by being held. True: it was the menu's, and nobody else is to have it.
+    pub fn key(&mut self, w: &mut World, code: &str, again: bool) -> bool {
+        if code == "Escape" { if !again { if self.keys { self.keys = false } else { self.show(w, !self.open) } } return true }
+        if !self.open { return false }
+        let act = match code { "ArrowUp" | "KeyW" => Act::Up, "ArrowDown" | "KeyS" => Act::Down, "ArrowLeft" | "KeyA" => Act::Left, "ArrowRight" | "KeyD" => Act::Right, "Enter" | "NumpadEnter" | "Space" if !again => Act::Take, _ => return true };
+        self.act(w, act);
+        true
+    }
+    /// Once a picture, with the pad as it is: gives back what the game is to have of it, which is nothing while this is open.
+    pub fn pad(&mut self, w: &mut World, p: Pad, dt: f64) -> Pad {
+        let was = std::mem::replace(&mut self.was, p);
+        let down = |p: &Pad, a: Act| p.connected && match a {
+            Act::Up => p.buttons[12] > 0.5 || p.axes[1] < -0.6, Act::Down => p.buttons[13] > 0.5 || p.axes[1] > 0.6,
+            Act::Left => p.buttons[14] > 0.5 || p.axes[0] < -0.6, Act::Right => p.buttons[15] > 0.5 || p.axes[0] > 0.6,
+            Act::Take => p.buttons[0] > 0.5, Act::Back => p.buttons[1] > 0.5,
+        };
+        if p.connected && p.buttons[9] > 0.5 && was.buttons[9] <= 0.5 { self.show(w, !self.open); self.rests = true }
+        else if self.open {
+            for a in [Act::Up, Act::Down, Act::Left, Act::Right, Act::Take, Act::Back] { if down(&p, a) && !down(&was, a) { self.act(w, a); self.held = Some((a, WAITS)) } }
+            if let Some((a, t)) = self.held {
+                if !down(&p, a) { self.held = None } else if !matches!(a, Act::Take | Act::Back) {
+                    // (a slow picture is not a long press)
+                    let left = t - dt.min(0.05);
+                    self.held = Some((a, if left <= 0.0 { self.act(w, a); AGAIN } else { left }));
+                }
+            }
+            self.rests = true;
+        }
+        if self.open { return Pad { connected: p.connected, ..Pad::default() } }
+        // (the button that closed it is not also a jump)
+        if self.rests && p.connected && p.buttons.iter().any(|b| *b > 0.5) { return Pad { connected: true, ..Pad::default() } }
+        self.rests = false;
+        p
+    }
+    /// The mouse over it, 0 to 1 across and down the picture, and whether it was pressed just now.
+    pub fn point(&mut self, w: &mut World, [x, y]: [f64; 2], size: [u32; 2], pressed: bool) {
+        if !self.open { return }
+        if self.keys { if pressed { self.keys = false } return }
+        let (b, d) = (self.place(size), f64::from(dot(size)));
+        let (x, y) = (x * f64::from(size[0]) - f64::from(b[0]), y * f64::from(size[1]) - f64::from(b[1]));
+        let i = (y / (STEP as f64 * d)).floor() - 2.0;
+        if x < 0.0 || x > WIDE as f64 * 8.0 * d || i < 0.0 || i as usize >= self.rows().len() { return }
+        self.row = i as usize;
+        if !pressed { return }
+        let letter = (x / (8.0 * d)) as usize;
+        // on the arrows, a step; on the rest of the line, whatever choosing it does
+        self.act(w, if letter < AT || !self.steps() { Act::Take } else if letter < AT + 3 { Act::Left } else if letter + 4 > WIDE { Act::Right } else { Act::Take })
+    }
+    fn row(&self) -> Row { self.rows()[self.row.min(self.rows().len() - 1)] }
+    fn steps(&self) -> bool { !matches!(self.row(), Row::On | Row::Keys | Row::Quit) }
+    fn act(&mut self, w: &mut World, a: Act) {
+        let n = self.rows().len();
+        if self.keys { if matches!(a, Act::Take | Act::Back) { self.keys = false } return }
+        let row = self.row();
+        match a {
+            Act::Up => { self.row = (self.row + n - 1) % n; self.why.clear() }
+            Act::Down => { self.row = (self.row + 1) % n; self.why.clear() }
+            Act::Back => self.show(w, false),
+            Act::Left | Act::Right => self.step(w, row, if a == Act::Left { -1 } else { 1 }),
+            Act::Take => match row {
+                Row::On => self.show(w, false),
+                Row::Keys => self.keys = true,
+                Row::Quit => self.asks.push(Ask::Quit),
+                Row::Map => { let m = self.maps[self.map].0.clone(); self.show(w, false); if self.now.map.as_ref() != Some(&m) { self.now.map = Some(m.clone()); self.changed = true; self.asks.push(Ask::Map(m)) } }
+                Row::Vehicle => {
+                    let id = self.vehicles[self.vehicle].0.clone();
+                    if id != w.mode() { if let Err(e) = w.set_mode(&id, None) { self.why = e; return } self.now.vehicle = id; self.changed = true }
+                    self.show(w, false)
+                }
+                _ => self.step(w, row, 1),
+            },
+        }
+    }
+    fn step(&mut self, w: &mut World, row: Row, by: i64) {
+        let on = |i: usize, n: usize| (i as i64 + by).rem_euclid(n as i64) as usize;
+        let part = |v: f64| ((v * 10.0).round() + by as f64).clamp(0.0, 10.0) / 10.0;
+        match row {
+            Row::Map => { self.map = on(self.map, self.maps.len()); return }
+            Row::Vehicle => { self.vehicle = on(self.vehicle, self.vehicles.len()); self.why.clear(); return }
+            Row::Weather => { let i = Choice::ALL.iter().position(|c| c.1 == self.now.weather).unwrap_or(0); self.now.weather = Choice::ALL[on(i, Choice::ALL.len())].1; w.weather.choose(self.now.weather) }
+            Row::Hour => {
+                let (day, hour) = hour(w);
+                // to the next whole hour, that way; the day stays the same
+                let h = (if by > 0 { (hour + 0.01).floor() + 1.0 } else { (hour - 0.01).ceil() - 1.0 }).rem_euclid(24.0);
+                w.date = by_the_sun(day, h, east(w));
+                self.now.hour = Some(h);
+            }
+            Row::Season => { self.now.season = on(self.now.season, SEASONS.len()); self.asks.push(Ask::Season) }
+            Row::Volume => { self.now.volume = part(self.now.volume); self.asks.push(Ask::Volumes) }
+            Row::Engine => { self.now.engine = part(self.now.engine); self.asks.push(Ask::Volumes) }
+            Row::Effects => { self.now.effects = part(self.now.effects); self.asks.push(Ask::Volumes) }
+            Row::On | Row::Keys | Row::Quit => return,
+        }
+        self.changed = true;
+    }
+    /// its lines: the text, and whether that is the one chosen
+    pub(crate) fn lines(&self, w: &World) -> Vec<(String, bool)> {
+        if self.keys {
+            let mut v = vec![(format!("{:<20}{:<12}{}", "", "keys", "pad"), false), (String::new(), false)];
+            v.extend(self.table.iter().map(|[a, b, c]| (format!("{a:<20}{b:<12}{c}"), false)));
+            v.extend([(String::new(), false), ("Escape, B: back".into(), false)]);
+            return v
+        }
+        let mut v = vec![("PIEDMONT".to_string(), false), (String::new(), false)];
+        for (i, r) in self.rows().into_iter().enumerate() {
+            let volume = |v: f64| format!("{:<10} {:>3.0} %", "|".repeat((v * 10.0).round() as usize), v * 100.0);
+            let (name, is) = match r {
+                Row::On => ("Go on", String::new()), Row::Keys => ("Keys and pad", String::new()), Row::Quit => ("Leave the game", String::new()),
+                Row::Map => { let m = &self.maps[self.map]; ("Map", format!("{}{}", m.1, if Some(&m.0) == self.now.map.as_ref() { "  (here)" } else { "" })) }
+                Row::Vehicle => { let m = &self.vehicles[self.vehicle]; ("Vehicle", format!("{}{}", m.1, if m.0 == w.mode() { "  (this)" } else { "" })) }
+                Row::Weather => ("Weather", w.weather.choice.name().into()),
+                Row::Hour => { let h = hour(w).1; ("Time", format!("{:02}:{:02} by the sun", h as u32, (h.fract() * 60.0) as u32)) }
+                Row::Season => ("Season", SEASONS[self.now.season].0.into()),
+                Row::Volume => ("Sound", volume(self.now.volume)), Row::Engine => ("  engine", volume(self.now.engine)), Row::Effects => ("  all else", volume(self.now.effects)),
+            };
+            let most = WIDE - AT - 5;
+            v.push((if is.is_empty() { name.into() } else { format!("{name:<AT$}< {:<most$} >", is.chars().take(most).collect::<String>()) }, i == self.row));
+        }
+        let help = match self.row() { Row::Map => "Enter, A: go there", Row::Vehicle => "Enter, A: get into it", _ if self.steps() => "left and right change it", _ => "Enter, A: choose" };
+        v.extend([(String::new(), false), (if self.why.is_empty() { help.into() } else { self.why.chars().take(WIDE).collect() }, false)]);
+        if w.site.is_some() { v.extend([(String::new(), false), ("Map data: OpenStreetMap contributors, USGS,".into(), false), ("USDA, Meta and WRI".into(), false)]) }
+        v
+    }
+    /// its top left corner and its size, in dots of the picture
+    pub(crate) fn place(&self, size: [u32; 2]) -> [f32; 4] {
+        let (d, n) = (dot(size), if self.keys { self.table.len() + 4 } else { self.rows().len() + 7 });
+        let (w, h) = (WIDE as f32 * 8.0 * d, n as f32 * STEP * d);
+        [((size[0] as f32 - w) / 2.0).max(8.0 * d).floor(), ((size[1] as f32 - h) / 2.0).max(4.0 * d).floor(), w, h]
+    }
+}
+/// dots of the picture for one of a letter's
+pub(crate) fn dot(size: [u32; 2]) -> f32 { (size[1] as f32 / 360.0).floor().max(1.0) }
+/// from one line to the next, in a letter's dots
+pub(crate) const STEP: f32 = 13.0;
+fn east(w: &World) -> f64 { w.site.as_ref().map_or(-76.7, |s| s.place[0]) }
+/// the day and the hour by the sun there
+fn hour(w: &World) -> (i64, f64) { let h = w.date / 3_600_000.0 + east(w) / 15.0; ((h / 24.0).floor() as i64, h.rem_euclid(24.0)) }
+
+/// What does what, as the game has it now and not as somebody once wrote it down.
+fn table(w: &World) -> Vec<[String; 3]> {
+    const ALL: [(&str, &str); 19] = [
+        ("Drive, walk", "throttle"), ("Brake, back", "brake"), ("Left", "steerLeft"), ("Right", "steerRight"), ("Handbrake", "handbrake"), ("Get in or out", "enter"), ("Back on the road", "recover"), ("Next vehicle", "drive"), ("On foot", "walk"), ("Camera", "camera"), ("Horn", "horn"),
+        ("Jump", "jump"), ("Up, in the air", "rise"), ("Down, in the air", "sink"), ("Strike", "strike"), ("Heavy blow", "heavy"), ("Guard", "guard"), ("Dodge", "dodge"), ("Menu", "pause"),
+    ];
+    let name = |c: &str| -> String {
+        const PAD: [&str; 17] = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "left stick in", "right stick in", "up", "down", "left", "right", "Home"];
+        if let Some(n) = c.strip_prefix('b').and_then(|n| n.parse::<usize>().ok()) { return PAD.get(n).map_or(c.into(), |s| s.to_string()) }
+        if let Some(a) = c.strip_prefix('a').filter(|a| a.ends_with(['+', '-'])) { let (n, s) = a.split_at(a.len() - 1); return format!("{} stick {}", if n < "2" { "left" } else { "right" }, match (n, s) { ("0" | "2", "-") => "left", ("0" | "2", _) => "right", (_, "-") => "up", _ => "down" }) }
+        match c { "ShiftLeft" => "Shift".into(), "ControlLeft" => "Control".into(), c => c.trim_start_matches("Key").trim_start_matches("Arrow").into() }
+    };
+    let looks = ["Look about".to_string(), "mouse".into(), "right stick".into()];
+    ALL.iter().map(|(what, a)| {
+        let of = |t: &std::collections::BTreeMap<String, Vec<String>>| t.get(*a).and_then(|c| c.first()).map_or(String::new(), |c| name(c));
+        let pad = if *a == "recover" { "Y, held".into() } else { of(&w.input.pads) };
+        [what.to_string(), of(&w.input.keys), pad]
+    }).chain([looks]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn world() -> World { World::default() }
+    fn press(m: &mut Menu, w: &mut World, i: usize) { let mut p = Pad { connected: true, ..Pad::default() }; p.buttons[i] = 1.0; m.pad(w, p, 0.016); p.buttons[i] = 0.0; m.pad(w, p, 0.016); }
+    #[test]
+    fn a_pad_alone_is_enough() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        m.know(vec![("a".into(), "A town".into()), ("b".into(), "B town".into())]);
+        m.now.map = Some("a".into());
+        press(&mut m, &mut w, 9);
+        assert!(m.open && w.paused);
+        press(&mut m, &mut w, 13); press(&mut m, &mut w, 15);
+        assert!(m.lines(&w).iter().any(|l| l.1 && l.0.contains("B town")));
+        press(&mut m, &mut w, 0);
+        assert!(!m.open && !w.paused && m.asks == [Ask::Map("b".into())] && m.changed);
+        // down to the weather, one on
+        press(&mut m, &mut w, 9);
+        while m.row() != Row::Weather { press(&mut m, &mut w, 13) }
+        press(&mut m, &mut w, 15);
+        assert_eq!(w.weather.choice, Choice::Rain);
+        while m.row() != Row::Hour { press(&mut m, &mut w, 13) }
+        press(&mut m, &mut w, 14);
+        assert_eq!((m.now.hour, hour(&w).1.round()), (Some(13.0), 13.0));
+        press(&mut m, &mut w, 1);
+        assert!(!m.open);
+    }
+    #[test]
+    fn what_closed_it_is_not_a_jump_and_a_held_button_goes_on() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        press(&mut m, &mut w, 9);
+        let mut p = Pad { connected: true, ..Pad::default() };
+        p.buttons[13] = 1.0;
+        for _ in 0..60 { m.pad(&mut w, p, 1.0 / 60.0); }
+        assert!(m.row > 3, "{}", m.row);
+        m.row = 0;
+        p = Pad { connected: true, ..Pad::default() };
+        p.buttons[0] = 1.0;
+        assert_eq!(m.pad(&mut w, p, 0.016).buttons[0], 0.0);
+        assert!(!m.open);
+        assert_eq!(m.pad(&mut w, p, 0.016).buttons[0], 0.0);
+        m.pad(&mut w, Pad { connected: true, ..Pad::default() }, 0.016);
+        assert_eq!(m.pad(&mut w, p, 0.016).buttons[0], 1.0);
+    }
+    #[test]
+    fn the_mouse_and_the_keys() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), false));
+        assert!(!m.key(&mut w, "KeyW", false) && m.key(&mut w, "Escape", false) && m.open);
+        while m.row() != Row::Volume { assert!(m.key(&mut w, "KeyS", false)) }
+        let (size, i) = ([1280, 720], m.row);
+        m.row = 0;
+        let [x, y, ..] = m.place(size);
+        let at = |letter: f32, line: f32| [f64::from((x + letter * 16.0) / 1280.0), f64::from((y + line * 26.0) / 720.0)];
+        m.point(&mut w, at(AT as f32 + 0.5, i as f32 + 2.5), size, true);
+        assert!(m.row == i && (m.now.volume - 0.7).abs() < 1e-9 && m.asks == [Ask::Volumes]);
+        m.point(&mut w, at(WIDE as f32 - 0.5, i as f32 + 2.5), size, true);
+        assert!((m.now.volume - 0.8).abs() < 1e-9);
+        assert!(!m.rows().contains(&Row::Quit));
+    }
+    #[test]
+    fn settings_come_back() {
+        let s = Settings { map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
+        let mut v = json!({ "data": "/maps" });
+        s.write(&mut v);
+        assert!(v["data"] == "/maps" && Settings::read(&v) == s);
+        assert_eq!(Settings::read(&json!({ "volume": 7, "hour": "x", "weather": "frogs" })), Settings::default());
+    }
+}
