@@ -62,6 +62,7 @@ import { Interiors } from './interiors/interiors'
 import { buildBuildings, buildRoadIndex, buildTiming, massMaterial, massPool, siteRule, streetLines, type TexturePool } from './buildings'
 import { BANK_M, stationEdge, type Station } from './keepout'
 import { branchKey, branchLanes, branchLine, branchTwoWay, branchWidthLanes, type RoadLine, type RoadRule } from './farroads'
+import { still } from '../visuals/still'
 import { NearReach, coveredWhole, furnitureReach, within } from './nearreach'
 import { FarWorld, plainChooser, type NearPlanter } from './farworld'
 import type { SiteFacts } from './buildingsites'
@@ -5422,11 +5423,26 @@ if (uLodOn > 0.5) {
     }
   }
   const builtStreet = new Set<string>()
+  // A way is in every tile it crosses, and is built whole by the first of them that comes: built again by the next, a
+  // tenth of the walks and four tenths of the rails were drawn twice and stood twice in the physics.
+  const builtWays = new Set<string>()
+  const once = <W extends { coords: readonly (readonly number[])[] }>(what: string, ways: W[]): W[] => ways.filter(({ coords }) => {
+    if (coords.length < 2) return false
+    const a = coords[0], b = coords[coords.length - 1], k = `${what}${coords.length}:${a[0]},${a[1]}:${b[0]},${b[1]}`
+    return !builtWays.has(k) && !!builtWays.add(k)
+  })
   const buildStreetCell = async (cx: number, cy: number, tiled: Record<string, unknown> | null, budget: Budget) => {
     const k = `${cx},${cy}`
     if (builtStreet.has(k)) return
     builtStreet.add(k)
-    await addStreet(cellManifest(k, tiled), crossingsByCell.get(k) ?? [], budget, [cx, cy])
+    const m = cellManifest(k, tiled)
+    m.sidewalks = once('w', m.sidewalks ?? [])
+    m.trails = once('t', m.trails ?? [])
+    m.barriers = once('b', m.barriers ?? [])
+    m.rail = once('r', m.rail ?? [])
+    m.driveways = once('d', m.driveways ?? [])
+    if (m.power) m.power = { ...m.power, lines: once('p', m.power.lines) }
+    await addStreet(m, crossingsByCell.get(k) ?? [], budget, [cx, cy])
   }
   if (tiledFurniture) {
     const size = tiledFurniture.size_m || CELL
@@ -5463,6 +5479,7 @@ if (uLodOn > 0.5) {
     }
   }
   const power = streetRoot!.power
+  for (const g of [road, markers, streetRoot!.power.group, streetRoot!.parking.group, streetRoot!.sidewalks.group, streetRoot!.barriers.group, streetRoot!.stopbars.group, streetRoot!.blades.group]) still(g)
   if (manifest.walls?.length) road.add(buildRetaining(manifest.walls))
   // The radio masts, whole: they are landmarks. Stood on the ground as it is known now, and again when the ground
   // round one has settled; nothing grows in a compound.
@@ -5551,7 +5568,7 @@ if (uLodOn > 0.5) {
     // every 40 m at speed (2026-10-08) — a dropped frame each time. A cursor walks ~200 a frame.
     const lodCursor = { roads: 0, houses: 0, active: false, here: null as number | null, zAt: null as ((x: number, north: number) => number | null) | null }
     const LOD_PER_FRAME = 200
-    const nearReach = new NearReach(() => [streetRoot?.furniture.group, streetRoot?.barriers.group], furnitureReach)
+    const nearReach = new NearReach(() => [streetRoot?.furniture.group, streetRoot?.barriers.group, streetRoot?.power.group, streetRoot?.sidewalks.group, streetRoot?.parking.group, streetRoot?.stopbars.group], furnitureReach)
     // the bulbs and drives are one group each for a whole town, so each of theirs is asked by itself
     const roadReach = new NearReach(() => road.children.filter((c) => c.name === 'culdesacs' || c.name === 'driveways'), () => T.ROAD_REACH_M)
     // the eye's velocity, from its own motion between calls, and the focus the builders rank by

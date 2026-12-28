@@ -32,6 +32,7 @@ from shapely.geometry import LineString
 
 from . import masts
 from . import pads
+from . import powerdoc
 from . import progress
 from . import BakeFault
 from .geo import Frame
@@ -1464,7 +1465,7 @@ def _power(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
             supports.append({"kind": pw, "x": px, "y": py, "z": pz, "height_m": h or HEIGHT.get(pw, 10.0)})
     if src is not None:
         src.close()
-    return {"lines": lines, "supports": supports}
+    return powerdoc.hang({"lines": lines, "supports": supports})
 
 def _flora_block(flora: dict) -> dict:
     """The part of flora.json the browser needs: everything but the grid, which is a PNG."""

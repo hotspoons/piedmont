@@ -314,7 +314,12 @@ export interface Manifest {
   /** railways (`railway=rail|light_rail|tram|…`), their own layer for the same reason */
   rail?: { kind: string; width_m: number; marked?: boolean; source?: string; coords: [number, number, number][]; surface?: string | null; trailblazed?: string | null; id?: string }[] | null
   /** power lines and their supports (OSM power=line|minor_line, tower|pole) */
-  power?: { lines: { kind: string; voltage?: string | null; coords: [number, number, number][] }[]; supports: { kind: string; x: number; y: number; z: number; height_m: number }[] } | null
+  power?: {
+    /** `on`: what the line hangs from at each vertex, [kind, height, yaw] (bake/powerdoc.py); absent in an old bake */
+    lines: { kind: string; voltage?: string | null; coords: [number, number, number][]; on?: [string, number, number][] }[]
+    /** `inferred`: the map has the line and not the tower */
+    supports: { kind: string; x: number; y: number; z: number; height_m: number; yaw?: number; inferred?: boolean }[]
+  } | null
   /** retaining walls where a row of shops is cut into its hill (bake/pads.py): x, y, the ground at the foot, the top; and the way it faces */
   walls?: { pts: [number, number, number, number][]; n: [number, number] }[] | null
   /** radio masts and cell towers (bake/masts.py): height by its tag, the lidar or its kind; `made` is OSM tower:construction */

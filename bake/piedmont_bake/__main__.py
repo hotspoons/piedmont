@@ -332,7 +332,7 @@ def cmd_vectors(a: argparse.Namespace) -> None:
     gains its overview bundle here, and one from before the ponds were in it gains those. `--force` re-tiles a site below the inline threshold, for the case
     where the coarse bundle is what is wanted.
     """
-    from . import export, vtiles
+    from . import export, powerdoc, vtiles
 
     if a.slug == "all":
         sites = sorted(d for d in (DATA / "sites").glob("*") if (d / "web" / "manifest.json").exists())
@@ -366,6 +366,12 @@ def cmd_vectors(a: argparse.Namespace) -> None:
         # a broader set (this bug once shipped `water`/`landuse`/`pois` into the tiles while leaving
         # them inline); dropping them here re-tiles to exactly `TILED_ACTIVE` and stops the duplicate.
         arrays = {k: v for k, v in arrays.items() if k in export.TILED_ACTIVE}
+        # a map from before the lines knew their towers learns them here, tiled or not
+        if arrays.get("power"):
+            arrays["power"] = powerdoc.hang(arrays["power"])
+            if out.get("power"):
+                out["power"] = {**out["power"], **arrays["power"]}
+                man.write_text(json.dumps(out, separators=(",", ":")))
         # The coarse LODs come off the FULL arrays (before the threshold), so a site small enough to
         # keep its arrays inline still gets an overview bundle if it has a pyramid to key to.
         pyr = (out.get("layers") or {}).get("pyramid") or {}
