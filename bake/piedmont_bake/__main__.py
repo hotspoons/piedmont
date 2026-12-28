@@ -955,6 +955,26 @@ def cmd_bridges(a: argparse.Namespace) -> None:
         bridgedoc.bake(d, out=Path(a.out) / d.name / "web" if a.out else None)
 
 
+def cmd_routes(a: argparse.Namespace) -> None:
+    """All roads as one graph to find a way over, for maps already baked: writes web/roadgraph.bin (or --out DIR/<slug>/web/) and nothing else."""
+    from . import roadgraph
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    failed = []
+    for d in maps:
+        print(d.name, flush=True)
+        try:
+            roadgraph.bake(d, out=Path(a.out) / d.name / "web" if a.out else None)
+        except Exception as exc:
+            failed.append(d.name)
+            print(f"  routes  FAILED: {exc.__class__.__name__}: {exc}", flush=True)
+    if failed:
+        raise SystemExit(f"no road graph for {', '.join(failed)}")
+
+
 def cmd_publish(a: argparse.Namespace) -> None:
     from . import publish
 
@@ -1064,6 +1084,10 @@ def main() -> None:
     bg.add_argument("slug", nargs="?", default="all")
     bg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
     bg.set_defaults(fn=cmd_bridges)
+    rg = sub.add_parser("routes", help="write all roads of a baked map as one graph to find a way over (web/roadgraph.bin), without baking again")
+    rg.add_argument("slug", nargs="?", default="all")
+    rg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
+    rg.set_defaults(fn=cmd_routes)
     lv = sub.add_parser("levels", help="list what is wrong with the levels of a baked map: crossings without room, wrong order, steep grades, steps at joints, railings between decks, buried roads, tunnels; reads only")
     lv.add_argument("slug", nargs="?", default="all")
     lv.add_argument("--out", help="write everything found to DIR/<slug>.json")

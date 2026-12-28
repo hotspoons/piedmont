@@ -2496,6 +2496,13 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         bridgedoc.bake(site_dir, web)
     except Exception as exc:
         print(f"  bridges SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
+    # every road as one graph, for the map and the navigation to find a way over (roadgraph.py)
+    try:
+        from . import roadgraph
+
+        roadgraph.bake(site_dir, web)
+    except Exception as exc:
+        print(f"  routes  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional
     from . import measured
 
