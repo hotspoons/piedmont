@@ -137,8 +137,9 @@ the height of the deck over it. `bake/piedmont_bake/tiers.py` puts that right fo
 
 `levelfit.py` collects the roads, railways, junctions and water of a map, and writes the heights back. The export runs it
 after the junctions are placed and before the ground is graded, so everything after it reads one set of heights. It writes
-`web/levels.json`: who is above whom at each crossing, what said so, and the room there. To say otherwise, put
-`{"crossings": [{"over": "r1", "under": "r2", "at": [x, y]}]}` in `<site>/levels.edits.json` and export again.
+`web/levels.json`: who is above whom at each crossing, what said so, and the room there. To say otherwise, pick the bridge
+in the editor (Structures, Kinds) and turn the crossing round. That is an item of the kind `level_order` in
+`structures.json`, and the next bake follows it.
 
 To check a map, run `python -m piedmont_bake levels <slug|all>`. It reads the finished map and changes nothing. It lists
 crossings with too little room, bridges below what they cross, decks that cross at one height, steep grades, steps where roads

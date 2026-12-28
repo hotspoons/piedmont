@@ -210,3 +210,15 @@ def test_the_heights_go_back_into_all_that_says_how_high_a_road_is():
     b = man["branches"][0]
     assert [c[2] for c in b["coords"]] == [10.0, 12.0, 10.0] and b["junctions"][0]["z"] == 12.0 and b["profile"]["road_z"] == [10.0, 11.0, 12.0]
     assert b["structures"][0]["deck_z_max"] == 12.2 and b["structures"][1]["deck_z_min"] == 16.0
+
+
+def test_the_bake_follows_what_was_said_in_the_editor(tmp_path):
+    import json
+
+    from piedmont_bake.levelfit import _told
+
+    ls = [road("r1", 0.0), road("r2", 1.0)]
+    cs = [Crossing(0, 300.0, 1, 300.0), Crossing(0, 500.0, 1, 100.0)]
+    (tmp_path / "structures.json").write_text(json.dumps({"version": 1, "items": [{"kind": "bridge_type", "bridge": "r1@3"}, {"kind": "level_order", "over": "r2", "under": "r1", "x": 1, "y": 0}]}))
+    _told(tmp_path, ls, cs)
+    assert [c.say for c in cs] == ["r2", None]

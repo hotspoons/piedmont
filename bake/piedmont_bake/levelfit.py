@@ -8,12 +8,12 @@ gathers what it needs from the map and writes the heights back. It also runs on 
     python -m piedmont_bake levels <slug|all> --solve DIR      writes DIR/<slug>/, then audits that; the map is only read
 
 What it decided is in `web/levels.json`: who is above whom at every crossing and what said so, and the heights of the
-railways' decks. A person can say otherwise in `<site>/levels.edits.json`:
+railways' decks. A person can say otherwise in the editor (Structures, Kinds), which writes `<site>/structures.json`:
 
-    {"crossings": [{"over": "r5965373", "under": "r5973741", "at": [-3750, 10977]}]}
+    {"items": [{"kind": "level_order", "over": "r5965373", "under": "r5973741", "x": -3750, "y": 10977}]}
 
-`over` and `under` are roads' ids (a railway's is w and its way), and `at` (site metres, x east, y north) is only needed
-where the two cross more than once.
+`over` and `under` are roads' ids (a railway's is w and its way), and x and y (site metres, east and north) are only
+needed where the two cross more than once. The next bake follows it.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from .levels import _along, _enu, _joints, _points, _spans_of, grade_of, met
 from .tiers import Crossing, Line, bed, solve
 
 VERSION = 1
-EDITS = "levels.edits.json"
+EDITS = "structures.json"
 #: two roads that share a node this near where their lines cross do not cross, they join: a ramp's line runs over its road's first
 JOIN_M, JOIN_ALONG_M = 15.0, 60.0
 #: how deep under open water a tunnel's road is
@@ -167,10 +167,12 @@ def _rail(roads, lines, crossings, tree, l: Line) -> bool:
 def _told(site_dir: Path, lines, crossings) -> None:
     """what a person said of a crossing"""
     p = Path(site_dir) / EDITS
-    for e in json.loads(p.read_text()).get("crossings", []) if p.exists() else []:
+    for e in json.loads(p.read_text()).get("items", []) if p.exists() else []:
+        if e.get("kind") != "level_order":
+            continue
         fit_ = [c for c in crossings if {lines[c.a].id, lines[c.b].id} == {e.get("over"), e.get("under")}]
-        if e.get("at") and fit_:
-            fit_ = [min(fit_, key=lambda c: math.dist(_at(lines[c.a].cum, lines[c.a].xy, [c.s])[0], e["at"]))]
+        if e.get("x") is not None and e.get("y") is not None and fit_:
+            fit_ = [min(fit_, key=lambda c: math.dist(_at(lines[c.a].cum, lines[c.a].xy, [c.s])[0], (e["x"], e["y"])))]
         for c in fit_:
             c.say = e["over"]
         if not fit_:
@@ -207,7 +209,8 @@ def fit(man: dict, site_dir: Path, frame, web: Path) -> dict:
     for q in rows:
         why[q["so"]] += 1
     print(f"  levels  {len(rows)} crossings in order ({', '.join(f'{v} by {k}' for k, v in sorted(why.items()))}), {meets} at one height, {len(ties)} joints; {moved / 1000:.1f} km of road moved by more than 0.3 m, at most {most:.1f} m" + (f" ({where[0]} at {where[1][0]:.0f}, {where[1][1]:.0f})" if where else ""), flush=True)
-    return {"version": VERSION, "crossings": rows, "meets": meets, "rails": {q["id"]: np.round(new[i], 2).tolist() for i, q in rail_of.items()}}
+    named = {k for q in rows for k in (q["over"], q["under"])}
+    return {"version": VERSION, "crossings": rows, "meets": meets, "names": {r.id: r.name for r in roads if r.name and r.id in named}, "rails": {q["id"]: np.round(new[i], 2).tolist() for i, q in rail_of.items()}}
 
 
 def _write(man: dict, r, was: np.ndarray, now: np.ndarray) -> None:

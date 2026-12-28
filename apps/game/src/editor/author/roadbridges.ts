@@ -3,7 +3,8 @@
 // are areas. What is chosen is an item of the kind `bridge_type` in structures.json, and it is built at once.
 import type { Site } from '../../world/scene'
 import type { BuiltBridge } from '../../world/bridges/bridges'
-import { BRIDGE_CHOICES, isBridgeType, nextId, type BridgeTypeItem, type Structures } from '../store/schema'
+import { DATA_BASE } from '../../world/site'
+import { BRIDGE_CHOICES, isBridgeType, isLevelOrder, nextId, type BridgeTypeItem, type LevelOrderItem, type Structures } from '../store/schema'
 import { button, el, numberField, select, thingList } from './ui'
 
 const AUTO = ''
@@ -11,8 +12,31 @@ const FIELDS = [['type', 'bridge', 'Kind of bridge'], ['rail', 'bridge_rail', 'A
 /** how many of the nearest are listed */
 const LISTED = 30
 
+/** what the bake worked out where two lines cross (`web/levels.json`, bake/piedmont_bake/levelfit.py) */
+export interface LevelCrossing { over: string; under: string; at: [number, number]; so: string; gap: number }
+
+/** the crossings of a line within `reach` of (x, y), nearest first */
+export const crossingsOf = (all: readonly LevelCrossing[], line: string, x: number, y: number, reach: number): LevelCrossing[] => {
+  const d = (c: LevelCrossing) => Math.hypot(c.at[0] - x, c.at[1] - y)
+  return all.filter((c) => (c.over === line || c.under === line) && d(c) < reach).sort((a, b) => d(a) - d(b))
+}
+
+/** what a person said of a crossing, whichever way round */
+export const saidOf = (items: Structures['items'], c: LevelCrossing): LevelOrderItem | undefined =>
+  items.filter(isLevelOrder).find((i) => ((i.over === c.over && i.under === c.under) || (i.over === c.under && i.under === c.over)) && Math.hypot(i.x - c.at[0], i.y - c.at[1]) < 25)
+
 export class RoadBridges {
-  site: Site | null = null
+  private world: Site | null = null
+  get site(): Site | null { return this.world }
+  set site(s: Site | null) {
+    this.world = s
+    this.levels = { crossings: [], names: {} }
+    if (!s) return
+    void fetch(`${DATA_BASE}/sites/${s.manifest.slug}/web/levels.json`, { cache: 'no-cache' }).then(async (r) => {
+      if (r.ok && this.world === s) { this.levels = { crossings: [], names: {}, ...(await r.json()) as object }; this.host.redraw() }
+    }).catch(() => { /* a map from before levels.json */ })
+  }
+  private levels: { crossings: LevelCrossing[]; names: Record<string, string> } = { crossings: [], names: {} }
   /** the id of the bridge in the map, not of an item */
   selected: string | null = null
   private host: { doc: () => Structures; changed: (structural?: boolean) => void; redraw: () => void }
@@ -76,6 +100,26 @@ export class RoadBridges {
       numberField({ label: 'Between piers (m)', value: it?.span_m, step: 1, min: 4, max: 1500, blank: `about ${b.design.span.toFixed(0)}`, note: 'A pier moves or goes where a road below is in its way.', onSet: (v) => this.set(b, 'span_m', v) }),
       button({ label: 'Reset', icon: 'arrow-path', small: true, title: 'Let the game choose everything again', disabled: !it, onClick: () => { const doc = this.host.doc(); doc.items = doc.items.filter((i) => i !== it); this.show(); this.host.changed(true) } }),
     )
+    this.order(det, b)
     return det
+  }
+
+  /** who is above whom at each crossing of this bridge, and a button to turn it round */
+  private order(det: HTMLElement, b: BuiltBridge): void {
+    const line = b.id.split('@')[0], x = b.at[0], y = -b.at[2], doc = this.host.doc()
+    const list = crossingsOf(this.levels.crossings, line, x, y, Math.max(30, b.r + 10)).slice(0, 8)
+    for (const c of list) {
+      const said = saidOf(doc.items, c), over = (said ?? c).over === line, other = c.over === line ? c.under : c.over
+      const name = this.levels.names[other] ?? (other.startsWith('w') ? 'a railway' : 'a road without a name')
+      det.append(button({
+        label: `${over ? 'Over' : 'Under'} ${name}${said ? ' (next bake)' : ''}`, icon: 'arrow-path', small: true,
+        title: said ? 'Leave it to the bake again' : `Put it ${over ? 'under' : 'over'} ${name}. The next bake does it.`,
+        onClick: () => {
+          if (said) doc.items = doc.items.filter((i) => i !== said)
+          else doc.items.push({ id: nextId('lo', doc.items.map((i) => i.id)), name: this.nameOf(b), kind: 'level_order', over: c.under, under: c.over, x: Math.round(c.at[0]), y: Math.round(c.at[1]) })
+          this.host.changed(true)
+        },
+      }))
+    }
   }
 }
