@@ -287,6 +287,7 @@ export class RoadCover {
   })
   private lastX = Number.NaN
   private lastZ = Number.NaN
+  private turn = 0
   private lastCount = -1
   private ground: THREE.WebGLRenderTarget
   private groundCam = new THREE.OrthographicCamera(-GROUND_HALF, GROUND_HALF, GROUND_HALF, -GROUND_HALF, 1, 4000)
@@ -434,11 +435,14 @@ export class RoadCover {
 
   /** Draw `root`'s pavement into the mask and publish the matrix the shaders project with. */
   refresh(root: THREE.Object3D, eye: THREE.Vector3): void {
+    // a few hundred stretches of road are counted to see whether one has come or gone: not every frame
+    const still = Math.hypot(eye.x - this.lastX, eye.z - this.lastZ) < 8
+    if (still && ++this.turn % 8) return
     let count = 0
     root.traverse((o) => {
       if (o instanceof THREE.Mesh && isPavement(o.name)) count++
     })
-    if (count === this.lastCount && Math.hypot(eye.x - this.lastX, eye.z - this.lastZ) < 8) return
+    if (count === this.lastCount && still) return
     this.lastCount = count
     this.lastX = eye.x
     this.lastZ = eye.z

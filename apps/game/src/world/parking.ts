@@ -306,7 +306,7 @@ export function* buildParkingSteps(
   /** is there a building within `pad` metres? the accessible bays go by the door */
   nearBuilding: (x: number, z: number, pad: number) => boolean = () => false,
   /** where the wheels learn of its islands and wheel stops */
-  climbs?: Climbs,
+  climbs?: Pick<Climbs, 'block'>,
 ): Generator<void, ParkingResult> {
   const group = new THREE.Group()
   group.name = 'parking'

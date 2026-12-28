@@ -36,13 +36,16 @@ export interface KeepRules {
 }
 
 export interface KeepAsk {
-  /** how far the nearest of those who matter is from a unit's edge, metres: the eye, the player's car */
-  away: (u: KeptUnit) => number
+  /** how far the nearest of those who matter is from a unit's edge, or from `box` where it has one, metres: the eye, the player's car */
+  away: (u: KeptUnit, box: Hold['box']) => number
   /** would the pump build it again at once? */
   wanted: (u: KeptUnit) => boolean
   /** is somebody in the middle of something with it? */
   busy: (u: KeptUnit) => boolean
 }
+
+/** how long what is to take a unit's place is waited for, ms */
+const WAIT_MS = 4000
 
 /** how many holds use a shape: one that several share stays on the card until the last of them goes */
 const uses = new Map<object, number>()
@@ -52,6 +55,10 @@ export class Hold {
   /** last time somebody was near, ms */
   seen = 0
   private things: { name?: string; /** all at once ... */ undo?: () => unknown; /** ... or in steps */ out?: () => Generator<void> }[] = []
+  /** asked every frame before anything is undone: does what takes its place stand? Not for ever (`WAIT_MS`) */
+  first: (() => boolean) | null = null
+  /** where it reaches beyond its unit's circle: x0, z0, x1, z1 (a power line, a long path) */
+  box: [number, number, number, number] | null = null
   readonly unit: KeptUnit
   constructor(unit: KeptUnit) { this.unit = unit }
   get size(): number { return this.things.length }
@@ -66,6 +73,14 @@ export class Hold {
     return o
   }
   /** something else to undo; a second one of the same name takes the first one's place */
+  /** it reaches to here, too */
+  reaches(x: number, z: number): void {
+    const b = (this.box ??= [x, z, x, z])
+    if (x < b[0]) b[0] = x
+    if (z < b[1]) b[1] = z
+    if (x > b[2]) b[2] = x
+    if (z > b[3]) b[3] = z
+  }
   also(undo: () => unknown, name?: string): void {
     const had = name === undefined ? undefined : this.things.find((t) => t.name === name)
     if (had) had.undo = undo
@@ -108,7 +123,7 @@ function* takeOut(o: KeptObject, shapes: object[]): Generator<void> {
 /** Every hold of a world, and which of them goes next. */
 export class Keeping {
   private readonly holds = new Map<string, Hold>()
-  private going: { hold: Hold; steps: Generator<void> } | null = null
+  private going: { hold: Hold; steps: Generator<void>; since: number } | null = null
   private turn: Hold[] = []
   /** those that may go, the longest unseen first */
   private queue: Hold[] = []
@@ -118,7 +133,8 @@ export class Keeping {
   /** the hold of a unit; its builders fill it */
   of(unit: KeptUnit): Hold {
     let h = this.holds.get(unit.key)
-    if (!h) this.holds.set(unit.key, (h = new Hold(unit)))
+    // (another unit of the same name: what the first one had is gone already)
+    if (!h || h.unit !== unit) this.holds.set(unit.key, (h = new Hold(unit)))
     return h
   }
   at(key: string): Hold | undefined { return this.holds.get(key) }
@@ -138,11 +154,13 @@ export class Keeping {
         const u = h.unit
         if (this.holds.get(u.key) !== h || !this.may(h, now, who, rules)) continue
         u.ready = false
-        this.going = { hold: h, steps: h.down() }
+        this.going = { hold: h, steps: h.down(), since: now }
       }
       // one that was begun is finished, whoever comes back: half a street is worse than none
       const u = this.going.hold.unit
       if (who.busy(u)) break
+      if (this.going.hold.first && now - this.going.since < WAIT_MS && !this.going.hold.first()) break
+      this.going.hold.first = null
       if (this.going.steps.next().done) {
         this.holds.delete(u.key)
         u.done = false
@@ -158,14 +176,14 @@ export class Keeping {
 
   private may(h: Hold, now: number, who: KeepAsk, rules: KeepRules): boolean {
     const u = h.unit
-    return !!u.ready && now - h.seen >= rules.after && who.away(u) > rules.far && !who.wanted(u) && !who.busy(u)
+    return !!u.ready && now - h.seen >= rules.after && who.away(u, h.box) > rules.far && !who.wanted(u) && !who.busy(u)
   }
   /** a few of them a frame: who is near is seen, who has not been seen for a while may go */
   private look(now: number, who: KeepAsk, rules: KeepRules): void {
     if (!this.turn.length) this.turn = [...this.holds.values()]
     for (let n = 0; n < 24 && this.turn.length; n++) {
       const h = this.turn.pop()!
-      if (!h.seen || who.away(h.unit) <= rules.far) { h.seen = now; continue }
+      if (!h.seen || who.away(h.unit, h.box) <= rules.far) { h.seen = now; continue }
       if (this.queue.includes(h) || this.holds.get(h.unit.key) !== h || !this.may(h, now, who, rules)) continue
       const i = this.queue.findIndex((q) => q.seen > h.seen)
       this.queue.splice(i < 0 ? this.queue.length : i, 0, h)

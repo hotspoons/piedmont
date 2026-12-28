@@ -7013,6 +7013,7 @@ function frame() {
     camera.updateMatrixWorld()
     lodVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     setLodView(camera.position, lodVP.elements, renderer.domElement.clientHeight * Math.min(1.25, sceneSize.ratio), camera.fov, camera.zoom)
+    { const p = playerPos(); site.standsBy(p.x, p.z) }
     site.updateNear(camera.position, clock.elapsedTime, fwd, pitch, vel)
     tickParkedCars(camera.position.x, camera.position.z)
     // splat tiles stream by locality like the imagery; site frame is x east, y north = -z

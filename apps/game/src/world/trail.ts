@@ -170,6 +170,11 @@ export function sleeperPlacements(
 let drawnSlug = ''
 const drawnTrailIds = new Set<string>()
 
+/** the trails under `o` are to be taken away: they may be drawn again */
+export function forgetTrails(o: THREE.Object3D): void {
+  o.traverse((c) => { for (const id of (c.userData.trailIds as string[] | undefined) ?? []) drawnTrailIds.delete(id) })
+}
+
 /** the runs without what a bridge has built itself: a run may come out in pieces, each with a name of its own */
 export function offBridge<R extends { id?: string; coords: number[][] }>(runs: readonly R[], ofBridge: (x: number, y: number) => boolean): R[] {
   return runs.flatMap((r) => {
@@ -235,6 +240,7 @@ export function buildTrailsAndRail(
       const key = slug + '|' + id
       if (drawnTrailIds.has(key)) continue
       drawnTrailIds.add(key)
+      ;((group.userData.trailIds ??= []) as string[]).push(key)
     }
     if (!r.coords || r.coords.length < 2) continue
     const raw = overDeck?.(r.coords) ? every(r.coords, 3) : r.coords

@@ -280,10 +280,10 @@ export function parkedAt(mesh: THREE.Object3D, slot: number): ParkedCar | null {
 /** who is parked along each road, for those driving by (game/traffic). A new object whenever that changes */
 let alongMemo: Map<string, { s: number; o: number }[]> | null = null
 export function parkedAlong(): Map<string, { s: number; o: number }[]> {
-  for (const h of held) if (!h.group.parent) { held.delete(h); alongMemo = null }
+  // (asked for every car on the road: who has gone is seen once a frame, by tickParkedCars)
   if (alongMemo) return alongMemo
   alongMemo = new Map()
-  for (const h of held) for (const { spot: { kerb }, gone, beside } of h.cars) {
+  for (const h of held) if (h.group.parent) for (const { spot: { kerb }, gone, beside } of h.cars) {
     if (!kerb || (gone && !beside)) continue
     const l = alongMemo.get(kerb.road)
     if (l) l.push(kerb); else alongMemo.set(kerb.road, [kerb])

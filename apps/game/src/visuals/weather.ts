@@ -347,6 +347,10 @@ export class Precipitation {
   follow(u: Record<string, THREE.IUniform>) {
     this.followers.push(u)
   }
+  unfollow(u: Record<string, THREE.IUniform>) {
+    const i = this.followers.indexOf(u)
+    if (i >= 0) this.followers.splice(i, 1)
+  }
 
   get current(): Falling {
     return this.weather

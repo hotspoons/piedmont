@@ -60,8 +60,9 @@ export interface PropRecord {
   instance?: number
   /** not solid here now: a parked car that has become a body of its own (game/traffic/loosecars.ts) */
   off?: boolean
-  /** a building's box: which building (footprintboxes.ts `footprintKey`) */
+  /** a building's box: which building (footprintboxes.ts `footprintKey`), and the manifest's own entry for it */
   of?: string
+  from?: object
 }
 
 /**
@@ -162,11 +163,11 @@ const pos = new THREE.Vector3()
 const quat = new THREE.Quaternion()
 const scl = new THREE.Vector3()
 
-/** how many objects the solid layers hold: when it grows, a streamed cell or road has brought more to hit */
+/** a number that is another one when something solid has arrived or has been taken away */
 export function solidCount(site: Site): number {
   const layers = site.layers as unknown as Record<string, THREE.Object3D | undefined>
-  let n = 0
-  for (const name of SOLID_LAYERS) layers[name]?.traverse(() => { n++ })
+  let n = (site.manifest?.buildings?.length ?? 0) * 7919
+  for (const name of SOLID_LAYERS) layers[name]?.traverse((o) => { n += o.id })
   return n
 }
 
@@ -382,6 +383,7 @@ function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) =>
         mass: 4 * q.hx * q.hy * h * 350 * 0.05,
         kind: 'building',
         of: key,
+        from: b,
         breakAt: 0,
       })
     }
@@ -392,6 +394,15 @@ function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) =>
 /* ---- the swap: a broken prop leaves its instance buffer and becomes its own mesh --------------- */
 
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0)
+
+/** One of a batch is not there any more, nor what goes with it. Returns the batches that go with this one */
+export function hideInstance(rec: PropRecord): THREE.InstancedMesh[] {
+  const inst = rec.mesh, i = rec.instance
+  if (!inst || i === undefined) return []
+  const along = (inst.parent?.children ?? []).filter((c): c is THREE.InstancedMesh => c !== inst && c.name.startsWith(`${inst.name}:`) && (c as THREE.InstancedMesh).isInstancedMesh && i < (c as THREE.InstancedMesh).count)
+  for (const m of [inst, ...along]) { m.setMatrixAt(i, ZERO); m.instanceMatrix.needsUpdate = true }
+  return along
+}
 
 /**
  * Take one instance out of an `InstancedMesh` and hand back a standalone mesh that looks the same.
@@ -413,8 +424,7 @@ const ZERO = new THREE.Matrix4().makeScale(0, 0, 0)
 export function detachInstance(rec: PropRecord): THREE.Object3D | null {
   const inst = rec.mesh
   if (!inst || rec.instance === undefined) return null
-  inst.setMatrixAt(rec.instance, ZERO)
-  inst.instanceMatrix.needsUpdate = true
+  const siblings = hideInstance(rec)
   const loose = new THREE.Mesh(inst.geometry, inst.material as THREE.Material)
   loose.name = `${rec.kind}:detached`
   loose.castShadow = inst.castShadow
@@ -425,15 +435,11 @@ export function detachInstance(rec: PropRecord): THREE.Object3D | null {
    * nothing, so the sign vanished and a bare post flew off (Rich, 2026-09-30). Every companion
    * batch beside the post (`<name>:face`, `<name>:lenses`) is zeroed and comes along as a child.
    */
-  const siblings = (inst.parent?.children ?? []).filter((c) => c !== inst && c.name.startsWith(`${inst.name}:`) && (c as THREE.InstancedMesh).isInstancedMesh)
   if (!siblings.length) return loose
   const group = new THREE.Group()
   group.name = loose.name
   group.add(loose)
-  for (const s of siblings as THREE.InstancedMesh[]) {
-    if (rec.instance >= s.count) continue
-    s.setMatrixAt(rec.instance, ZERO)
-    s.instanceMatrix.needsUpdate = true
+  for (const s of siblings) {
     const part = new THREE.Mesh(s.geometry, s.material as THREE.Material)
     part.name = `${s.name}:detached`
     group.add(part)
