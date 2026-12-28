@@ -244,13 +244,23 @@ describe('the boats at the shores', () => {
       return { list, m }
     }
     const a = make(), b = make()
-    for (const q of [a, b]) for (let i = 0; i < 90; i++) q.m.tick({ x: 0, z: 0 }, 1, () => BOATS, i)
+    for (const q of [a, b]) for (let i = 0; i < 400; i++) q.m.tick({ x: 0, z: 0 }, 1, () => BOATS, i)
     expect(a.list.length).toBeGreaterThan(1)
     expect(a.list.map((s) => [s.id, s.state.at, s.state.yaw])).toEqual(b.list.map((s) => [s.id, s.state.at, s.state.yaw]))
     a.m.tick({ x: 5000, z: 0 }, 1, () => BOATS, 100)
     expect(a.list).toEqual([])
     b.m.tick({ x: 0, z: 0 }, 0, () => BOATS, 100)
     expect(b.list).toEqual([])
+  })
+  it('are looked for over several frames where the water is slow to answer', () => {
+    let asked = 0
+    const slow = (x: number) => { asked++; const t = performance.now(); while (performance.now() - t < 0.4); return x > 33 }
+    const m = new Moorings({ wet: slow, road, room: () => null, put: () => null, has: () => false, remove: () => {} })
+    m.tick({ x: 0, z: 0 }, 1, () => BOATS, 0)
+    expect(asked).toBeLessThan(40)
+    const first = asked
+    m.tick({ x: 0, z: 0 }, 1, () => BOATS, 1)
+    expect(asked).toBeGreaterThan(first)
   })
   it('a point can be a vehicle, and says when it names none', () => {
     const p = { id: 'a', name: 'A', kind: 'vehicle' as const, at: [0, 0] as [number, number], yaw_deg: 0 }
