@@ -923,15 +923,20 @@ export function buildBarriers(
 export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z: number) => boolean {
   const runs = (manifest.sidewalks ?? []).filter((r) => r.kind === 'sidewalk' && r.coords.length > 1)
   if (!runs.length) return () => false
+  // every tile that ever came has one of these: numbers in a row, and nothing at all to do for a point of another tile
+  const all: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity]
   const items = runs.map((r) => {
-    const pts = r.coords.map(([x, y]) => [x, -y] as [number, number])
+    const pts = new Float64Array(r.coords.length * 2)
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
-    for (const [x, z] of pts) {
+    r.coords.forEach((c, i) => {
+      const x = (pts[i * 2] = c[0]), z = (pts[i * 2 + 1] = -c[1])
       if (x < x0) x0 = x
       if (x > x1) x1 = x
       if (z < z0) z0 = z
       if (z > z1) z1 = z
-    }
+    })
+    const reach = (r.width_m || 1.5) / 2 + margin
+    all[0] = Math.min(all[0], x0 - reach); all[1] = Math.min(all[1], z0 - reach); all[2] = Math.max(all[2], x1 + reach); all[3] = Math.max(all[3], z1 + reach)
     const half = (r.width_m || 1.5) / 2 + margin
     return { pts, half, bounds: [x0 - half, z0 - half, x1 + half, z1 + half] as [number, number, number, number] }
   })
@@ -939,9 +944,9 @@ export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z:
   const near = (it: (typeof items)[number], x: number, z: number): true | null => {
     const h2 = it.half * it.half
     const p = it.pts
-    for (let i = 1; i < p.length; i++) {
-      const [ax, az] = p[i - 1], [bx, bz] = p[i]
-      const dx = bx - ax, dz = bz - az
+    for (let i = 2; i < p.length; i += 2) {
+      const ax = p[i - 2], az = p[i - 1]
+      const dx = p[i] - ax, dz = p[i + 1] - az
       const len2 = dx * dx + dz * dz
       const u = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2)) : 0
       const qx = ax + u * dx - x, qz = az + u * dz - z
@@ -949,7 +954,7 @@ export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z:
     }
     return null
   }
-  return (x, z) => index.firstAt(x, z, (it) => near(it, x, z)) === true
+  return (x, z) => x >= all[0] && x <= all[2] && z >= all[1] && z <= all[3] && index.firstAt(x, z, (it) => near(it, x, z)) === true
 }
 //
 // Crofton maps 626 `footway=sidewalk` ways and 446 `footway=crossing` ways explicitly, and another

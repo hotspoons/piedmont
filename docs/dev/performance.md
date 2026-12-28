@@ -91,7 +91,7 @@ frame CPU went from p50 16.6 / p99 43 ms to p50 8.6 / p99 13 ms at 65 to 75 m/s.
 8. **Driving hitches, 2026-12-25** (M4 Pro, 25 m/s along the spine). Standing still hid three stalls:
    physics read the whole world again whenever a street arrived (300 ms; `catalogue` now reads only what
    is new), the ground mask asked GL for its clear colour (60 ms, five times a second), and a car park
-   was laid out in one go (seconds). `probes/hitches.console.js` is the drive that shows them: run
+   was laid out in one go (seconds). `DRIVE=1 node probes/stays.mjs` is a drive that shows them: run
    it after anything that streams.
 
 9. **The far world, 2026-12-26** (`world/farworld.ts`, `far.worker.ts`): trees and buildings were made near the eye,
@@ -146,4 +146,29 @@ which needs the header `document-policy: js-profiling`): ways that cross several
 (`visuals/still.ts`). With those and nearer reach for wires, sidewalks and parking paint, the same drive at 30 m/s went
 from 50 to 60 fps, and from 18.5 to 14.8 ms of processor time a frame.
 
-**Not done:** what is streamed in is never let go of again, apart from the ground's own tiles.
+## What is let go of again (2026-12-28)
+
+Everything the pump built round the eye used to stay. After five jumps across the Beltway the scene and the card held
+twice as much as on a fresh page at the same place, and the script's part of a frame took twice as long.
+
+**One rule, for every kind** (`world/keeping.ts`). A builder does not know when its work goes. It says to the hold of
+its unit what it hung where (`hang`) and what else it changed (`also`), and nothing more. A unit goes when it is
+further than `KEEP_M` (700 m, from its edge) from the eye *and* from the player or his car, and has been for `KEEP_S`
+(6 s), and the pump would not build it again at once, and no road work is under way. The longest unseen goes first, last
+thing undone first, in steps, for no more than `KEEP_MS` (1 ms) a frame. Then the unit is as unbuilt as it was before,
+and the pump builds it again when somebody comes back. All three are in F6 → perf; `KEEP_M` 0 keeps everything.
+
+**To put a new kind under it**, give its unit's key to `KEPT` in `world/scene.ts`, fetch the hold with `keep.at(key)`,
+and hang things with `hang(hold, parent, object)`. Whatever else the builder writes down (a list, a grid, a lamp, a
+collider) needs its `also`. Shapes are thrown away, counted if several share one; materials and textures are shared and stay.
+
+**What the game changed is not the unit's to remember.** A broken post is known by its kind and place
+(`game/world/proplist.ts`), a car that was driven off by its place (`world/parkedcars.ts`), and is put on whatever
+is built there next.
+
+**What is not under it:** bridges, the far world and the ground's tiles let go by rules of their own. The road *network*
+of a tile (curves, stations, who meets whom) stays once it has come, since every other road is numbered and levelled
+against it. It costs script heap and no frame time.
+
+`probes/stays.mjs` goes to five places and back and says what stayed, by kind, against a fresh page. `HEAP=1` says which
+code holds what is new, `CALLS=1` what the draw calls are of, `DRIVE=1` what driving costs.

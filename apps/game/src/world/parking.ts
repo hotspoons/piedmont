@@ -54,7 +54,7 @@ let paintMat: THREE.MeshStandardMaterial | null = null
 const stallPaint = () => {
   if (!paintMat) {
     paintMat = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.7, metalness: 0, side: THREE.DoubleSide,
+      vertexColors: true, roughness: 0.7, metalness: 0, side: THREE.DoubleSide, forceSinglePass: true,
       transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     })
     chainCompile(paintMat, injectPaintWear, 'paint-wear')

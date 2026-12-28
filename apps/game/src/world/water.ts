@@ -166,7 +166,8 @@ function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1, lin
   }
   applyLookColours(u, look)
   refreshLook(u, look, knobs())
-  const mat = new THREE.MeshStandardMaterial({ color: look.colour, roughness: look.roughness, metalness: 0.05, transparent: true, opacity: Math.min(0.98, look.opacity * opacityMul), depthWrite: true, side: THREE.DoubleSide })
+  // (one sheet: three would draw it twice, its back and then its front, and work out its program anew each time)
+  const mat = new THREE.MeshStandardMaterial({ color: look.colour, roughness: look.roughness, metalness: 0.05, transparent: true, opacity: Math.min(0.98, look.opacity * opacityMul), depthWrite: true, side: THREE.DoubleSide, forceSinglePass: true })
   mat.userData.water = { u, look } as { u: WaterWaveUniforms; look: WaterLook }
   mat.onBeforeCompile = (shader) => {
     noSnow(shader)
@@ -240,7 +241,7 @@ function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1, lin
 }
 
 function foamMaterial(uniforms: { uTime: { value: number } }): THREE.MeshBasicMaterial {
-  const mat = new THREE.MeshBasicMaterial({ color: 0xf4f8fa, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide })
+  const mat = new THREE.MeshBasicMaterial({ color: 0xf4f8fa, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime
     shader.vertexShader = shader.vertexShader

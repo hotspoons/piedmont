@@ -25,7 +25,7 @@ import { NEAR_CUT_PARS, SEA_PARS, joinIndex, loadOuter, nearRows, tilePhoto } fr
 import { OPEN_CONE, coneDistance, type TravelCone } from '../lod/travelcone'
 import type { GridArrays } from '../lod/gridarrays'
 import { loadBakedTexture } from '../assets/textures'
-import { DATA_BASE, decodeHeights, decodeScalar, loadImage, loadVectorTile, vectorTileCacheSize, type Layer, type Manifest, type Structure, bilinear } from './site'
+import { DATA_BASE, decodeHeights, decodeScalar, dropVectorTiles, loadImage, loadVectorTile, vectorTileCacheSize, type Layer, type Manifest, type Structure, bilinear } from './site'
 import { NearTrees, type TreeRecord } from './trees'
 import { PlantImpostors } from '../flora/impostor'
 import { plantUniforms } from '../flora/plantmaterial'
@@ -2651,9 +2651,9 @@ if (uLodOn > 0.5) {
     const stGrid = new StationGrid<{ x: number; z: number; dx: number; dz: number; s: number; half: number; who: number; off: number; y?: number; dy?: number; elev?: boolean; /** the road leaves the ground after this one (1), or before it (-1) */ end?: number; band?: number }>()
     // every station of a carriageway, in order — the deck builder walks one whole road to find its
     // elevated runs, and the hashed grid cannot answer that without a full scan
-    const stationsByWho: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean; /** in a tunnel: off the ground too, but under it */ dug?: boolean }[][] = []
-    const recsByWho: { s: number; y?: number }[][] = []
-    const stationsOf = (who: number) => recsByWho[who] ?? []
+    /** what a road's stations say (one object each: the grid, the decks and this list all hold the same) */
+    type Laid = { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean; /** in a tunnel: off the ground too, but under it */ dug?: boolean }
+    const stationsByWho: Laid[][] = []
     // one height function per carriageway: the SAME spline the road mesh is drawn from
     const curves: { at: (s: number) => { pos: THREE.Vector3; dir: THREE.Vector3 }; len: number }[] = [{ at: spineAt, len: curveLen }, ...sibAts.map((s) => ({ at: s.at, len: s.len })), ...branchAts.map((b) => ({ at: b.at, len: b.len }))]
     /** its height alone: the way it points costs as much again, and is not wanted where this is asked most */
@@ -2673,8 +2673,7 @@ if (uLodOn > 0.5) {
     const dug = new UpField(stCell, T.EDGE_BAND_M + 0.1)
     const tubes: TubeRoad[] = []
     const addStations = (who: number, halfAt: (s: number) => number, offAt: (s: number) => number = () => 0, elevRuns: [number, number][] | null = null, id = '', under: [number, number][] | null = null) => {
-      const c = curves[who], spans = mappedSpans.get(id), recs: (UpStation & { y?: number; elev?: boolean; end?: number })[] = [], flags: { s: number; up: boolean; baked: boolean }[] = []
-      const list: { x: number; z: number; half: number; off: number; s: number; y: number; dx: number; dz: number; elev?: boolean; dug?: boolean }[] = []
+      const c = curves[who], spans = mappedSpans.get(id), recs: (UpStation & Laid & { end?: number })[] = [], flags: { s: number; up: boolean; baked: boolean }[] = []
       if (under?.length && !tubes.some((t) => t.who === who)) tubes.push({ who, id, len: c.len, half: halfAt, off: offAt, under, at: (s) => { const q = c.at(Math.min(c.len, Math.max(0, s))), l = Math.hypot(q.dir.x, q.dir.z) || 1; return { x: q.pos.x, y: q.pos.y, z: q.pos.z, dx: q.dir.x / l, dz: q.dir.z / l } } })
       const tight = who >= branchWho0 && branchAts[who - branchWho0].tight
       for (let s = 0; s <= c.len; s += tight ? TIGHT_STEP : 5) {
@@ -2689,26 +2688,24 @@ if (uLodOn > 0.5) {
         // would never read as a deck.
         const deep = !!under?.some(([a, b]) => s >= a && s <= b)
         const flag = deep ? { up: true, baked: true } : isUp(s, elevRuns, spans, () => isDeck(st.pos.y, bareAt(st.pos.x, -st.pos.z), T.OVERPASS_CLEAR_M)), elev = flag.up
-        const rec = { x: st.pos.x, z: st.pos.z, dx: d.x, dz: d.z, s, half: halfAt(s), off: offAt(s), who, y: st.pos.y, elev, ...(tight ? { band: TIGHT_BAND_M } : {}) }
+        const rec = { x: st.pos.x, z: st.pos.z, dx: d.x, dz: d.z, s, half: halfAt(s), off: offAt(s), who, y: st.pos.y, elev, ...(tight ? { band: TIGHT_BAND_M } : {}), ...(deep ? { dug: true } : {}) }
         lay(rec)
         if (deep) dug.add(rec)
         else if (arr) arr.push(rec)
         else stGrid.set(k, [rec])
-        list.push({ x: st.pos.x, z: st.pos.z, half: rec.half, off: rec.off, s, y: rec.y, dx: d.x, dz: d.z, elev, ...(deep ? { dug: true } : {}) })
         recs.push(rec)
         flags.push({ s, ...flag })
       }
       const doubt = gradedBake && flags.some((f) => f.up) ? doubts(flags, 25) : []
       recs.forEach((q, i) => {
-        if (list[i].dug) return
+        if (q.dug) return
         if (q.elev) { q.doubt = doubt[i]; up.add(q); return }
         if (recs[i + 1]?.elev) q.end = 1
         else if (recs[i - 1]?.elev) q.end = -1
       })
-      stationsByWho[who] = list
+      stationsByWho[who] = recs
       // the sea's own level, whatever it is raised to since: a flood somebody makes covers the roads
-      if (T.WATER_LEVEL_M === 0) dryRoads.add(who, list.filter((q) => (q.dug || !q.elev) && q.y < SEA_DRAW_LIFT + 0.1 + (manifest.frame.kind === 'enu' ? earthFall(q.x, q.z) : 0)))
-      recsByWho[who] = recs
+      if (T.WATER_LEVEL_M === 0) dryRoads.add(who, recs.filter((q) => (q.dug || !q.elev) && q.y < SEA_DRAW_LIFT + 0.1 + (manifest.frame.kind === 'enu' ? earthFall(q.x, q.z) : 0)))
     }
     addStations(0, pavedHalfAt, pavedOffsetAt, manifest.spine.elev_s ?? null, 'spine', manifest.spine.under_s)
     for (let i = 0; i < sibAts.length; i++) addStations(i + 1, () => pavedWidth(2) / 2)
@@ -3842,7 +3839,6 @@ if (uLodOn > 0.5) {
         const r = branchRoad[w]
         if (!r) continue
         for (const q of stationsByWho[branchWho0 + w] ?? []) if (q.s > s0 && q.s < s1) q.y = heightOf(curves[branchWho0 + w], q.s)
-        for (const arr of stationsOf(branchWho0 + w)) if (arr.s > s0 && arr.s < s1) arr.y = heightOf(curves[branchWho0 + w], arr.s)
         for (let k = 0; k < r.base.length; k++) {
           if (!r.base[k]) continue
           const len = branchAts[w].len, n = Math.max(1, Math.ceil(len / CHUNK))
@@ -5343,7 +5339,9 @@ if (uLodOn > 0.5) {
   const roads = buildRoadIndex(manifest)
   const hydrated = new Set<string>()
   const hydrateCell = async (key: string, files: Record<string, unknown>, budget?: Budget) => {
-    if (!manifest.vt?.cells?.length || hydrated.has(key)) return
+    if (!manifest.vt?.cells?.length) return
+    // (one that was let go of and fetched again has to be lifted again; what was learnt from it is still known)
+    if (hydrated.has(key)) { relieveCell(files); return }
     hydrated.add(key)
     await budget?.tick()
     relieveCell(files)
@@ -5628,12 +5626,18 @@ if (uLodOn > 0.5) {
    * can be long takes the budget as a bare yield and the whole cell is interruptible, like the
    * building and strip units it sits beside.
    */
-  const walks = new WalkNet(), sown = new WeakSet<Manifest>()
+  const walks = new WalkNet()
+  /** the parts that were built before, and the trees that were added to their rows then */
+  const sown = new Map<string, NonNullable<Manifest['street']>>()
   const addStreet = async (m: Manifest, xnodes: typeof crossingNodes, budget: Budget, part: StreetPart<(typeof crossingNodes)[number]> | null = null, key = '') => {
     const first = !streetRoot, hold = keep.at(key)
     /** built before and taken down since: what was learnt from it then is still known */
-    const again = sown.has(m)
-    sown.add(m)
+    const again = !!key && sown.has(key)
+    if (again) {
+      // its tile may have been fetched anew since
+      const rows = sown.get(key)!
+      if (rows.length && !m.street?.includes(rows[0])) { m.street = [...(m.street ?? []), ...rows]; part?.survey.street.push(...rows) }
+    } else if (key) sown.set(key, [])
     if (!again) { walks.add(m.sidewalks); walks.add(m.trails) }
     const yieldFn = () => budget.tick()
     const wrap = async <T>(name: string, fn: () => T | Promise<T>): Promise<T> => {
@@ -5670,6 +5674,7 @@ if (uLodOn > 0.5) {
       const added = rows.map((p) => ({ ...p, z: groundAtWorld(p.x, -p.y) ?? 0 }))
       m.street = [...(m.street ?? []), ...added]
       survey.street.push(...added)
+      if (key) sown.set(key, added)
     }
     mapTrees?.(m.street ?? [])
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
@@ -5810,38 +5815,45 @@ if (uLodOn > 0.5) {
   // A way is in every tile it crosses, and is built whole by the first of them that comes: built again by the next, a
   // tenth of the walks and four tenths of the rails were drawn twice and stood twice in the physics.
   const builtWays = new Set<string>()
-  const once = <W extends { coords: readonly (readonly number[])[] }>(what: string, ways: W[]): W[] => ways.filter(({ coords }) => {
+  const once = <W extends { coords: readonly (readonly number[])[] }>(what: string, ways: W[], mine: string[]): W[] => ways.filter(({ coords }) => {
     if (coords.length < 2) return false
     const a = coords[0], b = coords[coords.length - 1], k = `${what}${coords.length}:${a[0]},${a[1]}:${b[0]},${b[1]}`
-    return !builtWays.has(k) && !!builtWays.add(k)
+    if (builtWays.has(k)) return false
+    builtWays.add(k)
+    mine.push(k)
+    return true
   })
   /** a tile is built in this many parts each way (streetparts.ts), the nearest first */
   const STREET_PARTS = 2
   const streetPartsOf = (cx: number, cy: number, size: number, tiled: Record<string, unknown> | null, n: number) => {
     const k = `${cx},${cy}`
     builtStreet.add(k)
-    const m = cellManifest(k, tiled)
-    m.sidewalks = once('w', m.sidewalks ?? [])
-    m.trails = once('t', m.trails ?? [])
-    m.barriers = once('b', m.barriers ?? [])
-    m.rail = once('r', m.rail ?? [])
-    m.driveways = once('d', m.driveways ?? [])
+    const m = cellManifest(k, tiled), mine: string[] = []
+    m.sidewalks = once('w', m.sidewalks ?? [], mine)
+    m.trails = once('t', m.trails ?? [], mine)
+    m.barriers = once('b', m.barriers ?? [], mine)
+    m.rail = once('r', m.rail ?? [], mine)
+    m.driveways = once('d', m.driveways ?? [], mine)
     const parts = streetParts(m, crossingsByCell.get(k) ?? [], cx * size, cy * size, size, n)
     // the wires and what carries them are one thing, and soon built: with the first of them
-    let power = m.power ? { ...m.power, lines: once('p', m.power.lines) } : null
-    return async (i: number, budget: Budget) => {
+    let power = m.power ? { ...m.power, lines: once('p', m.power.lines, mine) } : null
+    const forget = () => { for (const w of mine) builtWays.delete(w) }
+    return Object.assign(async (i: number, budget: Budget) => {
       const p = parts[i]
       if (power) { p.m.power = power; power = null } else if (p.empty) return
       await addStreet(p.m, p.nodes, budget, p, `street:${k}:${i}`)
-    }
+    }, { forget })
   }
   const queueStreet = (cx: number, cy: number, size: number, load?: () => Promise<Record<string, unknown>>) => {
     const k = `${cx},${cy}`, n = STREET_PARTS, w = size / n
-    let build: ReturnType<typeof streetPartsOf> | null = null
+    let build: ReturnType<typeof streetPartsOf> | null = null, up = 0
     for (let i = 0; i < n * n; i++) {
       const x0 = cx * size + (i % n) * w, y0 = cy * size + Math.floor(i / n) * w
       gradeUnits.push({ key: `street:${k}:${i}`, x: x0 + w / 2, z: -(y0 + w / 2), r: w * 0.75, box: [x0, -(y0 + w), x0 + w, -y0], done: false, run: async (budget) => {
-        const files = load ? await budget.waiting(load()) : null
+        // with the last quarter of a tile that goes, what was read of it goes too (the first thing said is the last undone)
+        up++
+        keep.at(`street:${k}:${i}`)?.also(() => { if (!--up && load) { build?.forget(); build = null } })
+        const files = load && !build ? await budget.waiting(load()) : null
         if (files) await hydrateCell(k, files, budget)
         await (build ??= streetPartsOf(cx, cy, size, files, n))(i, budget)
       } })
@@ -6162,7 +6174,11 @@ if (uLodOn > 0.5) {
       farUpdate(eye, cone)
       const went = keep.stats.gone
       keep.step(performance.now(), letGo, { far: T.KEEP_M, after: T.KEEP_S * 1000, ms: scaledMs(T.KEEP_MS) })
-      if (keep.stats.gone !== went) openTurn++
+      if (keep.stats.gone !== went) {
+        openTurn++
+        const vt = manifest.vt, size = vt?.size_m || 1000
+        if (vt?.dir) dropVectorTiles(manifest.slug, vt.dir, (x, y) => Math.hypot(...toBox([x * size, y * size, (x + 1) * size, (y + 1) * size], eye.x, -eye.z)) > T.KEEP_M)
+      }
       const m7 = performance.now()
       veg?.update(eye.x, -eye.z)
       const m8 = performance.now()

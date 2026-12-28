@@ -4,7 +4,8 @@
 // carloft.ts at a fraction of the detail, the whole car in ONE instanced draw per kind: the paint is
 // the instance's colour, everything else on the car is in the vertices.
 //
-// Three levels a group, swapped by the group's distance (`tickParkedCars`). The middle one carries the name the physics catalogue reads (worldbodies.ts), so a parked car is as
+// Three levels a group, swapped by the group's distance (`tickParkedCars`). The furthest, and the shade under them all, are drawn for all the
+// groups together (`Pool`): a group has a dozen cars, and each kind in each group was a draw. The middle one carries the name the physics catalogue reads (worldbodies.ts), so a parked car is as
 // solid as it looks.
 import * as THREE from 'three'
 import { upkeep } from '../visuals/upkeep'
@@ -168,9 +169,85 @@ export function carLamps(kind: number): Record<'head' | 'tail' | 'left' | 'right
   return { head: shape([head], (z) => Math.abs(z) < out), tail: shape([tail], (z) => Math.abs(z) < out), left: shape([head, tail], (z) => z < -out), right: shape([head, tail], (z) => z > out) }
 }
 
+/** Cars of many groups in one draw: a slot for each that is shown, the last one moved into the place of one that goes. */
+class Pool {
+  mesh: THREE.InstancedMesh
+  private cars: ParkedCar[] = []
+  private at = new Map<ParkedCar, number>()
+  private readonly root: THREE.Object3D
+  private readonly painted: boolean
+  constructor(root: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, name: string, painted: boolean) {
+    this.root = root
+    this.painted = painted
+    this.mesh = this.make(geo, mat, name, 256)
+  }
+  private make(geo: THREE.BufferGeometry, mat: THREE.Material, name: string, room: number): THREE.InstancedMesh {
+    const im = new THREE.InstancedMesh(geo, mat, room)
+    if (this.painted) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3)
+    im.count = 0
+    im.name = name
+    im.castShadow = false
+    im.userData.casts = false
+    im.receiveShadow = this.painted
+    // they stand all round the eye
+    im.frustumCulled = false
+    im.raycast = () => {}
+    this.root.add(im)
+    return im
+  }
+  add(car: ParkedCar): void {
+    if (this.at.has(car)) return
+    const i = this.cars.length, was = this.mesh
+    if (i === was.instanceMatrix.count) {
+      this.mesh = this.make(was.geometry, was.material as THREE.Material, was.name, i * 2)
+      ;(this.mesh.instanceMatrix.array as Float32Array).set(was.instanceMatrix.array)
+      if (this.painted) (this.mesh.instanceColor!.array as Float32Array).set(was.instanceColor!.array)
+      this.mesh.renderOrder = was.renderOrder
+      this.root.remove(was)
+      was.dispose()
+    }
+    this.cars.push(car)
+    this.put(car, i)
+    this.mesh.count = i + 1
+  }
+  drop(car: ParkedCar): void {
+    const i = this.at.get(car)
+    if (i === undefined) return
+    this.at.delete(car)
+    const last = this.cars.pop()!
+    if (last !== car) { this.cars[i] = last; this.put(last, i) }
+    this.mesh.count = this.cars.length
+  }
+  private put(car: ParkedCar, i: number): void {
+    this.at.set(car, i)
+    this.mesh.setMatrixAt(i, stand(car.spot, poolAt))
+    this.mesh.instanceMatrix.needsUpdate = true
+    if (this.painted) { this.mesh.setColorAt(i, poolPaint.setHex(car.paint)); this.mesh.instanceColor!.needsUpdate = true }
+  }
+}
+const poolAt = new THREE.Matrix4(), poolPaint = new THREE.Color()
+interface Pools { specks: Pool[]; shade: Pool }
+const pools = new WeakMap<THREE.Object3D, Pools>()
+/** the pools of the world a group hangs in */
+function poolsOf(o: THREE.Object3D): Pools {
+  let top = o
+  while (top.parent) top = top.parent
+  let p = pools.get(top)
+  if (!p) {
+    const root = new THREE.Group()
+    root.name = 'parked-cars'
+    p = { specks: KINDS.map((_, k) => new Pool(root, shapes![k][2], carMaterial(), 'parked-car:speck:face', true)), shade: new Pool(root, ...underneath(), 'parked-car:shade:face', false) }
+    p.shade.mesh.renderOrder = 2
+    pools.set(top, p)
+    top.add(root)
+  } else if (!p.shade.mesh.parent!.parent) top.add(p.shade.mesh.parent!)
+  return p
+}
+const shown = (o: THREE.Object3D | null): boolean => { for (; o; o = o.parent) if (!o.visible) return false; return true }
+
 /** one car of a place: which body in which paint, and its slot in the buffers that draw it */
 export interface ParkedCar { spot: ParkedSpot; kind: number; paint: number; spec: CarSpec; /** the batch the physics catalogue reads, and its slot there */ mesh: THREE.InstancedMesh; slot: number; /** driven off, or thrown off, by somebody (game/traffic/loosecars.ts) */ gone: boolean; /** gone, but no further than a shove: drivers still go round it */ beside?: boolean; draws: [THREE.InstancedMesh, number][] }
-interface Held { group: THREE.Group; levels: THREE.InstancedMesh[][]; x: number; z: number; r: number; level: number; under: THREE.InstancedMesh | null; cars: ParkedCar[] }
+interface Held { group: THREE.Group; levels: THREE.InstancedMesh[][]; x: number; z: number; r: number; level: number; cars: ParkedCar[]; /** where its cars are drawn from while they are far off, and what of them */ far: Pools | null; speck: boolean }
 const held = new Set<Held>()
 /** where the near body gives way to the middle one, that to the speck, and that to nothing */
 const ENDS = [30, 110, 700]
@@ -184,40 +261,32 @@ export function buildParkedCars(spots: ParkedSpot[]): THREE.Group | null {
   const mat = carMaterial()
   const group = new THREE.Group()
   group.name = 'parked-cars'
-  const h: Held = { group, levels: [[], [], []], x: 0, z: 0, r: 0, level: 1, under: null, cars: [] }
+  const h: Held = { group, levels: [[], []], x: 0, z: 0, r: 0, level: 1, cars: [], far: null, speck: false }
   for (const p of spots) { h.x += p.x / spots.length; h.z += p.z / spots.length }
   for (const p of spots) h.r = Math.max(h.r, Math.hypot(p.x - h.x, p.z - h.z))
   const m4 = new THREE.Matrix4(), c = new THREE.Color()
-  const under = new THREE.InstancedMesh(...underneath(), spots.length)
   KINDS.forEach((kind, k) => {
     const mine = spots.filter((p) => KINDS.findIndex((x) => frac(p.seed * 7.13) < x.share) === k)
     if (!mine.length) return
-    for (let l = 0; l < 3; l++) {
+    for (let l = 0; l < 2; l++) {
       const im = new THREE.InstancedMesh(shapes![k][l], mat, mine.length)
       mine.forEach((p, i) => {
         im.setMatrixAt(i, stand(p, m4))
         im.setColorAt(i, c.setHex(paintOf(p.seed)))
       })
       im.computeBoundingSphere()
-      im.castShadow = l < 2
+      im.castShadow = true
       im.receiveShadow = true
-      im.name = l === 1 ? `furniture:car:${kind.name}` : `parked-car:${l === 0 ? 'near' : 'speck'}:face`
+      im.name = l === 1 ? `furniture:car:${kind.name}` : 'parked-car:near:face'
       im.visible = l === h.level
       h.levels[l].push(im)
       group.add(im)
     }
     mine.forEach((spot, slot) => h.cars.push({
       spot, kind: k, paint: paintOf(spot.seed), spec: kind.spec, mesh: h.levels[1][h.levels[1].length - 1], slot, gone: false,
-      draws: [...h.levels.map((l) => [l[l.length - 1], slot] as [THREE.InstancedMesh, number]), [under, spots.indexOf(spot)]],
+      draws: h.levels.map((l) => [l[l.length - 1], slot] as [THREE.InstancedMesh, number]),
     }))
   })
-  spots.forEach((p, i) => under.setMatrixAt(i, stand(p, m4)))
-  under.computeBoundingSphere()
-  under.name = 'parked-car:shade:face'
-  under.userData.casts = false
-  under.renderOrder = 2
-  h.under = under
-  group.add(under)
   held.add(h)
   // a street that is built again does not bring back who has left it
   if (away.size) for (const car of h.cars) if (away.has(keyOf(car.spot))) show(car, false)
@@ -242,6 +311,7 @@ const back = new THREE.Matrix4()
 function show(car: ParkedCar, on: boolean): void {
   car.gone = !on
   car.beside = false
+  for (const h of held) if (h.far && h.cars.includes(car)) pool(h, car)
   for (const [im, i] of car.draws) { im.setMatrixAt(i, on ? stand(car.spot, back) : NOTHING); im.instanceMatrix.needsUpdate = true }
 }
 /** This one is no longer parked: it is drawn, and solid, somewhere else. */
@@ -300,18 +370,38 @@ export function parkedNear(x: number, z: number, m: number): boolean {
   return false
 }
 
+/** a car as its group is drawn: its shade, and itself where it is a speck */
+function pool(h: Held, car: ParkedCar): void {
+  const p = h.far!, speck = p.specks[car.kind]
+  if (car.gone) p.shade.drop(car); else p.shade.add(car)
+  if (car.gone || !h.speck) speck.drop(car); else speck.add(car)
+}
+function far(h: Held, on: boolean, speck: boolean): void {
+  if (!on) {
+    if (h.far) for (const car of h.cars) { h.far.shade.drop(car); h.far.specks[car.kind].drop(car) }
+    h.far = null
+    h.speck = false
+    return
+  }
+  h.far ??= poolsOf(h.group)
+  h.speck = speck
+  for (const car of h.cars) pool(h, car)
+}
+
 /** Once a frame: each group at the level its distance asks for, and nothing for a group that has gone. */
 export function tickParkedCars(x: number, z: number): void {
   for (const h of held) {
-    if (!h.group.parent) { held.delete(h); alongMemo = null; continue }
+    if (!h.group.parent) { held.delete(h); far(h, false, false); alongMemo = null; continue }
     const d = Math.hypot(x - h.x, z - h.z) - h.r
     let level = 0
     // a level is kept a little past its end, so standing on the line does not flicker
     while (level < 3 && d > ENDS[level] + (h.level <= level ? 6 : 0)) level++
-    if (level === h.level) continue
+    // (what hides the streets from high up hides these)
+    const on = level < 3 && shown(h.group)
+    if (level === h.level && !!h.far === on) continue
     h.level = level
     h.levels.forEach((list, l) => { for (const o of list) o.visible = l === level })
-    if (h.under) h.under.visible = level < 3
+    far(h, on, on && level === 2)
   }
 }
 
