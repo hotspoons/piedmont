@@ -9,6 +9,7 @@ pub mod hud;
 pub mod light;
 mod street;
 mod stuff;
+pub mod trees;
 pub use dress::{Dress, Made};
 pub use stuff::stuff;
 pub use figures::{block, blocks, car, figure, yaw_pose};
@@ -29,7 +30,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let l = d.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
     // (a world with no map is in Maryland)
     let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), w.ground(c.eye[0], c.eye[2]).unwrap_or(0.0), dt);
-    s.draw(g, &Shot { eye: c, sky: &sky, blocks: &blocks(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time }, to, size)
+    s.draw(g, &Shot { eye: c, sky: &sky, blocks: &blocks(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, ground: &|x, z| w.ground(x, z) }, to, size)
 }
 
 /// the last things somebody was told, each for a few seconds

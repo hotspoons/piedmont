@@ -35,3 +35,13 @@ fn sunlit(at: vec3f, n: vec3f) -> f32 {
   }
   return 1.0;
 }
+/// how much of the sun reaches a place among leaves or blades, by one look at the shadow: they are too many and too small for more. `off`: how far toward the sun it is
+/// looked for in the wide boxes, where a tree throws the shadow of a card through its own middle.
+fn sunlit_once(at: vec3f, off: f32) -> f32 {
+  for (var c = 0; c < 4; c++) {
+    let q = select(at + frame.lamp.xyz * frame.shade_dot[c] * 2.0, at + frame.lamp.xyz * off, c > 1);
+    let p = shadow_at(c, q);
+    if (shadow_inside(p) > 0.0) { return textureSampleCompareLevel(shadow_map, compared, p.xy, c, p.z - frame.shade_dot[c] * frame.shade_span[c] * 0.75); }
+  }
+  return 1.0;
+}

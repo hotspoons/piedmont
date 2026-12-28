@@ -19,12 +19,12 @@ fn v4(a: Rgb, w: f64) -> [f32; 4] { [a[0] as f32, a[1] as f32, a[2] as f32, w as
 
 /// what a season does to the light: `visuals/season.ts`
 #[derive(Clone, Copy, Debug)]
-pub struct Season { pub ground: u32, pub sky: u32, pub fog: f64, pub sun: (u32, f64), pub ambient: (u32, u32, f64), /** a blade's foot and its tip, how high rough grass stands, how dry it is and the share of it that is dead */ pub grass: (u32, u32, f64, f64, f64) }
+pub struct Season { /** the day of the year that stands for it */ pub day: f64, pub ground: u32, pub sky: u32, pub fog: f64, pub sun: (u32, f64), pub ambient: (u32, u32, f64), /** a blade's foot and its tip, how high rough grass stands, how dry it is and the share of it that is dead */ pub grass: (u32, u32, f64, f64, f64) }
 pub const SEASONS: [(&str, Season); 4] = [
-    ("winter", Season { ground: 0xc9c0b2, sky: 0xd6dde6, fog: 0.000035, sun: (0xfff4e2, 2.2), ambient: (0xdfe8f2, 0x8f8878, 1.05), grass: (0x5e6540, 0x949866, 0.2, 0.3, 0.58) }),
-    ("spring", Season { ground: 0xf2f7e6, sky: 0xcfdcec, fog: 0.000022, sun: (0xfff2dc, 2.1), ambient: (0xe6eef6, 0x7f7658, 0.82), grass: (0x587f38, 0x98b45e, 0.22, 0.12, 0.04) }),
-    ("summer", Season { ground: 0xfaf6ec, sky: 0xbfd2ea, fog: 0.000018, sun: (0xfff0d8, 2.0), ambient: (0xe9eef2, 0x7a6a50, 0.75), grass: (0x4c6b2e, 0x97a054, 0.46, 0.45, 0.0) }),
-    ("autumn", Season { ground: 0xf5e6cf, sky: 0xd2d9df, fog: 0.000028, sun: (0xffeacc, 1.95), ambient: (0xe4e8ec, 0x7d6c4e, 0.85), grass: (0x77803f, 0xc0b268, 0.34, 0.6, 0.2) }),
+    ("winter", Season { day: 20.0, ground: 0xc9c0b2, sky: 0xd6dde6, fog: 0.000035, sun: (0xfff4e2, 2.2), ambient: (0xdfe8f2, 0x8f8878, 1.05), grass: (0x5e6540, 0x949866, 0.2, 0.3, 0.58) }),
+    ("spring", Season { day: 128.0, ground: 0xf2f7e6, sky: 0xcfdcec, fog: 0.000022, sun: (0xfff2dc, 2.1), ambient: (0xe6eef6, 0x7f7658, 0.82), grass: (0x587f38, 0x98b45e, 0.22, 0.12, 0.04) }),
+    ("summer", Season { day: 220.0, ground: 0xfaf6ec, sky: 0xbfd2ea, fog: 0.000018, sun: (0xfff0d8, 2.0), ambient: (0xe9eef2, 0x7a6a50, 0.75), grass: (0x4c6b2e, 0x97a054, 0.46, 0.45, 0.0) }),
+    ("autumn", Season { day: 298.0, ground: 0xf5e6cf, sky: 0xd2d9df, fog: 0.000028, sun: (0xffeacc, 1.95), ambient: (0xe4e8ec, 0x7d6c4e, 0.85), grass: (0x77803f, 0xc0b268, 0.34, 0.6, 0.2) }),
 ];
 /// what the weather does to it: how shut the sky is, 0 to 1, the colour of what shuts it, and how much thicker the haze is
 #[derive(Clone, Copy, Debug)]

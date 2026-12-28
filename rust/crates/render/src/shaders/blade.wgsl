@@ -1,0 +1,164 @@
+#include "sward.wgsl"
+#include "light.wgsl"
+#include "shadow.wgsl"
+#include "haze.wgsl"
+// What stands and lies on the ground near the eye, planted here on a picture of the ground from above (field.wgsl): blades of grass (flora/sward.ts of the
+// web game), with TUFT clumps of rough grass farther off (flora/tufts.ts), with FALLEN the leaves on a wood's floor (flora/litter.ts). Nothing switches:
+// each has a rank, the share that is drawn falls with distance, the last few shrink, and the rest grow to cover for what is gone.
+struct Field { /// the picture's west and north edge, dots a metre, dots a side
+  box: vec4f, /// the height it counts from; how much is drawn; metres a dot of the screen covers a metre away; how far things stand
+  how: vec4f }
+@group(1) @binding(0) var<uniform> field: Field;
+@group(1) @binding(1) var field_map: texture_2d<f32>;
+struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, /// how far up the blade, its own number, how mown, how deep in the sward
+  @location(2) own: vec4f }
+
+fn texel(c: vec2i) -> vec4f { let n = i32(field.box.w); return textureLoad(field_map, clamp(c, vec2i(0), vec2i(n - 1)), 0); }
+/// Height, how much is grass, how tall it is, how much litter. Where nothing grows the height is a road's or a roof's, and no blade's business.
+fn field_at(p: vec2f) -> vec4f {
+  let q = (p - field.box.xy) * field.box.z - 0.5; let f = fract(q); let i = vec2i(floor(q));
+  let a = texel(i); let b = texel(i + vec2i(1, 0)); let c = texel(i + vec2i(0, 1)); let d = texel(i + vec2i(1, 1));
+  let w = vec4f((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+  let on = w * step(vec4f(0.002), vec4f(a.y + a.w, b.y + b.w, c.y + c.w, d.y + d.w)) + 1e-7;
+  let s = on.x + on.y + on.z + on.w;
+  return vec4f((a.x * on.x + b.x * on.y + c.x * on.z + d.x * on.w) / s + field.how.x, dot(vec4f(a.y, b.y, c.y, d.y), w), (a.z * on.x + b.z * on.y + c.z * on.z + d.z * on.w) / s, dot(vec4f(a.w, b.w, c.w, d.w), w));
+}
+fn quarter(v: vec2f, h: f32) -> vec2f { let k = floor(h * 4.0); if (k < 1.0) { return v; } if (k < 2.0) { return vec2f(1.0 - v.y, v.x); } if (k < 3.0) { return 1.0 - v; } return vec2f(v.y, 1.0 - v.x); }
+/// the i-th of a row of places in a square metre, any first part of which is an even scatter
+fn scatter(i: u32) -> vec2f { return fract(vec2f(0.5) + f32(i) * vec2f(0.7548777, 0.5698403)); }
+const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
+/// from its rank and the ground under it: how much of it stands, and how many of the rest it stands for
+@vertex fn vertex(@builtin(vertex_index) index: u32, @location(0) cell_: vec3f) -> V {
+#if FALLEN
+  let nth = index / 6u; let k = index % 6u;
+#else
+  let segs = u32(cell_.z); let nv = segs * 2u + 1u; let nth = index / nv; let k = index % nv;
+#endif
+#if TUFT && !FALLEN
+  // seven blades to a clump, 900 clumps to a patch of 16 m
+  let clump = nth / 7u; let mine = nth % 7u;
+  let ch = hash(cell_.xy); let root0 = cell_.xy + quarter(scatter(clump), ch) * 16.0;
+  let r1 = hash(root0 * 3.1);
+  let rnd = fract(r1 * 7.0 + f32(mine) * 0.381);
+  let about = 6.2831853 * fract(f32(mine) * 0.618 + r1);
+  let root2 = root0 + vec2f(cos(about), sin(about)) * 0.12 * sqrt(f32(mine) / 7.0);
+#else
+  // sixteen square metres to a patch, each turned its own way
+  let sub = nth % 16u; let i = nth / 16u;
+  let cell = cell_.xy + vec2f(f32(sub % 4u), f32(sub / 4u)); let ch = hash(cell);
+  let root2 = cell + quarter(scatter(i), ch);
+  let rnd = fract(hash(vec2f(f32(i) * 0.37, 7.7)) + ch * 7.31);
+#endif
+  let rnd2 = fract(rnd * 57.31); let rnd3 = fract(rnd * 313.7);
+#if TUFT && !FALLEN
+  let g = field_at(root0);
+#else
+  let g = field_at(root2);
+#endif
+  let eye = frame.eye.xyz; let far = distance(eye, vec3f(root2.x, g.x, root2.y)); let reach = field.how.w;
+#if FALLEN
+  let rank = (f32(i) + 0.5) / 170.0;
+  let keep = min(1.0, pow(5.0 / max(far, 0.01), 1.3)) * field.how.y;
+  let stay = (1.0 - smoothstep(keep * 0.75, keep, rank)) * smoothstep(0.0, 0.1, g.w - rnd2) * (1.0 - smoothstep(reach * 0.6, reach, far));
+  if (stay <= 0.0) { return NOWHERE; }
+  let up = normalize(vec3f(field_at(root2 - vec2f(0.5, 0)).x - field_at(root2 + vec2f(0.5, 0)).x, 1, field_at(root2 - vec2f(0, 0.5)).x - field_at(root2 + vec2f(0, 0.5)).x));
+  let yaw = rnd3 * 6.2831853; let size = (0.055 + 0.065 * rnd) * stay * pow(max(keep, 0.05), -0.3);
+  var along = vec3f(cos(yaw), 0, sin(yaw)); along = normalize(along - up * dot(along, up));
+  // most lie nearly flat, a few stand on edge against the others; all are curled
+  let roll = (rnd2 - 0.5) * abs(rnd2 - 0.5) * 3.4;
+  let across = normalize(cross(up, along) * cos(roll) + up * sin(roll)); let face = normalize(cross(along, across));
+  let curl = 0.15 + 0.95 * rnd * rnd;
+  // foot, two on each side of the middle, tip: a leaf's outline out of six corners
+  let q = array(vec2f(0, -0.5), vec2f(-0.3, -0.12), vec2f(0.3, -0.12), vec2f(-0.24, 0.22), vec2f(0.24, 0.22), vec2f(0, 0.5))[k];
+  let p = along * q.y * size + across * q.x * size + face * size * curl * (q.y * q.y + 1.6 * q.x * q.x);
+  let at = vec3f(root2.x, g.x + 0.008 + size * 0.12 * abs(roll) + 0.012 * rnd3, root2.y) + p;
+  var n = normalize(face - along * q.y * 2.0 * curl - across * q.x * 3.0 * curl);
+  if (n.y < 0.0) { n = -n; }
+  return V(frame.clip * vec4f(at, 1), at, n, vec4f(q.y + 0.5, rnd2, rnd, clamp((at.y - g.x) / 0.05, 0.0, 1.0)));
+#else
+  // tall grass has fewer and bigger blades than a lawn
+  let wild = smoothstep(0.12, 0.4, g.z);
+#if TUFT
+  let rank = (f32(clump) + 0.5) / 900.0;
+  let keep = min(1.0, pow(max(far, 1.0) / (reach * 0.2083), -1.2)) * min(field.how.y, 1.0);
+  // each comes and goes at its own distance: there is no line where the blades end or the clumps do
+  let own_far = far * (0.75 + 0.5 * rnd2);
+  var stay = (1.0 - smoothstep(keep * 0.7, keep, rank)) * smoothstep(14.0, 34.0, own_far) * (1.0 - smoothstep(reach * 0.5, reach, own_far)) * smoothstep(0.14, 0.32, g.z) * smoothstep(0.0, 0.15, g.y - rnd2 * 0.9);
+  if (stay <= 0.0) { return NOWHERE; }
+  let h = g.z * 0.85 * stay * (0.6 + 0.6 * rnd) * (0.45 + 0.85 * noise(root0 * 0.16) + 0.35 * (noise(root0 * 0.9) - 0.5));
+  let yaw = about; let lean = 0.15 + 0.5 * rnd2;
+#else
+  let rank = (f32(i) + 0.5) / 1600.0;
+  let keep = min(1.0, pow(6.0 / max(far, 0.01), 1.6)) * field.how.y;
+  let drawn = keep * mix(1.0, 0.28, wild);
+  var stay = 1.0 - smoothstep(drawn * 0.7, drawn, rank);
+  // a lawn is its painted ground sooner than a meadow is
+  let ends = reach * mix(0.62, 1.0, wild);
+  stay *= 1.0 - smoothstep(ends * 0.45, ends, far * (0.8 + 0.2 * rnd3));
+  if (stay <= 0.0) { return NOWHERE; }
+  // where the cover is thin, the blades that are left stand together
+  stay *= smoothstep(0.0, 0.18, g.y - 0.92 * mix(smoothstep(0.18, 0.82, noise(root2 * 1.7 + 5.0)) * 0.8 + 0.2 * rnd2, rnd2, smoothstep(0.3, 0.9, g.y)));
+  if (stay <= 0.0) { return NOWHERE; }
+  // neighbours share a height and a way to lean
+  let tuft = noise(root2 * mix(9.0, 3.1, wild)); let broad = noise(root2 * 0.45 + 31.0);
+  let h = g.z * stay * mix(0.72 + 0.4 * rnd, (0.3 + 0.75 * rnd) * (0.55 + 0.9 * tuft) * (0.7 + 0.6 * broad), wild);
+  let yaw = 6.2831853 * mix(rnd3, noise(root2 * mix(6.0, 2.3, wild) + 9.0) * 2.0 + 0.22 * rnd3, 0.62);
+  let lean = mix(0.2 + 1.1 * rnd2, 0.12 + 0.75 * rnd2 * rnd2 + 0.25 * tuft, wild);
+#endif
+  let face = vec3f(cos(yaw), 0, sin(yaw)); let side = vec3f(-face.z, 0, face.x);
+  // gusts run downwind over the field; a mown blade hardly moves
+  let wd = vec2f(0.848, 0.53); let time = frame.eye.w;
+  let gust = noise(root2 * 0.09 - wd * time * 0.55) * 1.3 + noise(root2 * 0.4 - wd * time * 1.5) * 0.5 - 0.55;
+  let push = vec3f(wd.x, 0, wd.y) * (gust * 0.5 + sin(time * (3.0 + 2.0 * rnd) + rnd * 60.0) * 0.07) * 0.45 * mix(0.12, 1.0, wild);
+  let last = k == nv - 1u; let x = select(select(-1.0, 1.0, k % 2u == 1u), 0.0, last);
+  let t = f32(k / 2u) / f32(segs); let it = 1.0 - t;
+  let root = vec3f(root2.x, g.x - 0.012, root2.y);
+  // a blade keeps its length: what it leans it loses in height
+  let tip = face * lean + push; let high = inverseSqrt(1.0 + dot(tip, tip));
+  let p2 = (vec3f(0, 1, 0) + tip) * high * h; let p1 = vec3f(0, 0.62 * h * mix(1.0, high, 0.5), 0) + tip * h * 0.12;
+  let curve = 2.0 * it * t * p1 + t * t * p2;
+  let tangent = normalize(2.0 * it * p1 + 2.0 * t * (p2 - p1) + vec3f(0, 1e-5, 0));
+  let n = normalize(cross(side, tangent));
+  // as wide as a leaf, wider for the blades left out, and never under a dot it would flicker in
+#if TUFT
+  var w = max(0.03 * (0.7 + 0.6 * rnd) * pow(max(keep, 0.05), -0.5), field.how.z * far * 1.1) * smoothstep(0.0, 0.25, stay);
+#else
+  var w = max(0.0081 * (0.7 + 0.6 * rnd) * pow(max(keep, 0.004), -0.55), field.how.z * far * 0.9) * smoothstep(0.0, 0.25, stay);
+#endif
+  let to = normalize(eye - root - curve);
+  w *= (1.0 - pow(t, 1.6) * mix(0.85, 0.95, wild)) * (1.0 + 0.6 * (1.0 - abs(dot(to, n))));
+  let at = root + curve + side * x * w * 0.5;
+  // a blade is a gutter and not a ribbon: its two halves face apart
+  return V(frame.clip * vec4f(at, 1), at, normalize(n + side * x * 0.45), vec4f(t, rnd, 1.0 - wild, 1.0 - clamp(curve.y / max(g.z * 0.8, 0.01), 0.0, 1.0)));
+#endif
+}
+@fragment fn fragment(v: V) -> @location(0) vec4f {
+  let to = frame.eye.xyz - v.at; let off = length(to); let e = to / off; let sun = frame.lamp.xyz;
+  var n = normalize(v.n);
+  if (dot(n, e) < 0.0) { n = -n; }
+  let seen = sunlit_once(v.at, 0.1);
+#if FALLEN
+  let old = textureSampleLevel(litter_map, repeated, vec2f(v.own.z * 7.3, v.own.y * 3.7), 5.0).rgb;
+  let c = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + v.own.z), 0.55) * (0.75 + 0.35 * abs(v.own.x - 0.5)) * (0.55 + 0.6 * v.own.w);
+  return vec4f(hazed(c * (frame.sun.rgb * max(dot(n, sun), 0.0) * seen + from_sky(n) * (0.5 + 0.5 * v.own.w)), v.at), 1);
+#else
+  // from some way off one dot is many blades: what each does by itself goes over into what they do together
+  let many = smoothstep(6.0, 26.0, off); let own = mix(v.own.y, 0.45, many * 0.8); let t = mix(v.own.x, 0.5, many * 0.75);
+  kept = 0.5 + (noise(v.at.xz * 0.031) - 0.5) * 0.9;
+  let c = grass(v.at.xz, t, own, 0.01) * (0.8 + 0.4 * own);
+  // light comes down through the blades above, and a low sun through more of them
+  let path = mix(v.own.w, 0.45, many * 0.6) * mix(1.5, 0.75, v.own.z);
+  let down = exp(-path * 0.9 / max(sun.y, 0.22)); let sky = exp(-path * 1.25);
+  let nl = dot(n, sun); let side = 0.32 * length(sun.xz);
+  let lamp = frame.sun.rgb * seen;
+  var out = c * lamp * down * (0.62 * mix(max(nl, 0.0), side, many) + 0.5 * max(sun.y, 0.0));
+  // through it: a blade passes about as much light as it throws back, yellower and purer than it went in
+  let through = c * vec3f(1.3, 1.22, 0.42); let ahead = max(dot(e, -sun), 0.0);
+  out += through * lamp * mix(down, 1.0, 0.4) * (1.05 * mix(max(-nl, 0.0), side, many) + (1.3 * pow(ahead, 4.0) + 2.2 * pow(ahead, 20.0)) * (0.3 + 0.7 * t));
+  let hv = normalize(sun + e);
+  out += lamp * down * pow(max(dot(n, hv), 0.0), 36.0) * (0.05 + 0.6 * pow(1.0 - max(dot(e, hv), 0.0), 5.0)) * 1.5 * (1.0 - smoothstep(3.0, 12.0, off));
+  let around = from_sky(normalize(mix(vec3f(0, 1, 0), n, 0.35)));
+  out += (c + through * 0.18) * around * sky;
+  return vec4f(hazed(min(out, (frame.sun.rgb + around) * 0.6), v.at), 1);
+#endif
+}

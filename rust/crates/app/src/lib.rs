@@ -71,7 +71,7 @@ fn begin(o: &mut Options, extend: Extend) -> Result<(Game, Option<Rc<RefCell<Pro
 const FUEL: u64 = 10_000_000;
 
 /// what dresses the map for the renderer, with threads of its own
-fn dress(o: &Options) -> Dress { Dress::new(match &o.files { Some(f) => Box::new(Disk::new(f, "scene")), None => Box::new(Nobody) }) }
+fn dress(o: &Options) -> Dress { Dress::new(match &o.files { Some(f) => Box::new(Disk::new(f, "scene")), None => Box::new(Nobody) }, o.season.day, 1) }
 /// what somebody was told, on the terminal too
 fn hear(n: &mut News, w: &mut World) { for s in n.hear(w) { println!("{:7.2} s  {s}", w.time) } }
 /// what each subsystem took and who hangs on it

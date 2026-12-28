@@ -24,7 +24,7 @@ fn now() -> f64 { page_now() / 1000.0 }
 static ALL: Counted = Counted;
 
 #[wasm_bindgen]
-pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, sun: Sun, most: Budget, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
+pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -60,7 +60,7 @@ impl Page {
         let most = Budget { here: mb("memory", 384), card: mb("card", 768) };
         let mut game = Game::new(s, Some(site))?;
         game.registry.now = now;
-        Ok(Page { scene: Scene::new(&gpu, view, &piedmont_view::stuff()), dress: Dress::new(Box::new(Fetched::new(post.clone()))), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, sun, most, rest: 0, program: None, fault })
+        Ok(Page { scene: Scene::new(&gpu, view, &piedmont_view::stuff()), dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -77,6 +77,7 @@ impl Page {
         if let Some(e) = self.fault.lock().unwrap().clone() { return Err(e) }
         // Ground and scenery are made a little in every picture, because all of it is done here. Nobody is watching before the first.
         self.post.borrow_mut().until = now() + match (self.on, self.behind()) { (true, false) => 0.003, (true, true) => 0.007, _ => 0.03 };
+        if let Some(ms) = self.slice { self.post.borrow_mut().until = now() + ms / 1000.0 }
         self.share();
         if !self.on { self.on = self.game.ready(false)?; if !self.on { return Ok(false) } }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }

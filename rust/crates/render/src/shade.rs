@@ -15,11 +15,25 @@ const KIND: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 pub struct Sights { pub at: [[f32; 4]; BOXES * 3], pub dot: [f32; BOXES], pub span: [f32; BOXES] }
 #[derive(Clone, Copy, Default)]
 struct Box_ { x: V, y: V, z: V, mid: V, half: f64 }
-pub struct Shade { pub map: wgpu::TextureView, pub sampler: wgpu::Sampler, layers: Vec<wgpu::TextureView>, sights: Vec<(wgpu::Buffer, wgpu::BindGroup)>, pub house: wgpu::RenderPipeline, pub block: wgpu::RenderPipeline, boxes: [Box_; BOXES], pub now: Sights, frame: u32, sun: V, eye: V }
+pub struct Shade { pub map: wgpu::TextureView, pub sampler: wgpu::Sampler, layout: wgpu::BindGroupLayout, layers: Vec<wgpu::TextureView>, sights: Vec<(wgpu::Buffer, wgpu::BindGroup)>, pub house: wgpu::RenderPipeline, pub block: wgpu::RenderPipeline, boxes: [Box_; BOXES], pub now: Sights, frame: u32, sun: V, eye: V }
 fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn unit(a: V) -> V { let l = dot(a, a).sqrt().max(1e-9); a.map(|v| v / l) }
 fn cross(a: V, b: V) -> V { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+fn pipe(d: &wgpu::Device, sight: &wgpu::BindGroupLayout, program: &str, flags: &[&str], own: Option<&wgpu::BindGroupLayout>, buffers: &[Option<wgpu::VertexBufferLayout>], holes: bool) -> wgpu::RenderPipeline {
+    let mut groups = vec![Some(sight)];
+    if own.is_some() { groups.push(own) }
+    let whole = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("shade"), bind_group_layouts: &groups, immediate_size: 0 });
+    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(program), source: wgpu::ShaderSource::Wgsl(wgsl::variant(program, flags).unwrap_or_else(|e| panic!("{e}")).into()) });
+    d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("shade"), layout: Some(&whole), multiview_mask: None, cache: None, primitive: Default::default(), multisample: Default::default(),
+        fragment: holes.then(|| wgpu::FragmentState { module: &module, entry_point: Some("fragment"), compilation_options: Default::default(), targets: &[] }),
+        vertex: wgpu::VertexState { module: &module, entry_point: Some("vertex"), compilation_options: Default::default(), buffers },
+        depth_stencil: Some(wgpu::DepthStencilState { format: KIND, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
+    })
+}
 impl Shade {
+    /// a pipeline that draws what throws a shadow; `holes`: its fragments say where it lets the light by
+    pub fn pipe(&self, d: &wgpu::Device, program: &str, flags: &[&str], own: Option<&wgpu::BindGroupLayout>, buffers: &[Option<wgpu::VertexBufferLayout>], holes: bool) -> wgpu::RenderPipeline { pipe(d, &self.layout, program, flags, own, buffers, holes) }
     pub fn new(d: &wgpu::Device) -> Self {
         let map = d.create_texture(&wgpu::TextureDescriptor { label: Some("shade"), size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: BOXES as u32 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: KIND, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None });
         let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("shade"), entries: &[entry(0, wgpu::ShaderStages::VERTEX, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
@@ -28,23 +42,15 @@ impl Shade {
             let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("shade"), layout: &layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
             (b, g)
         }).collect();
-        let whole = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("shade"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let pipe = |flags: &[&str], array_stride, step_mode, attributes: &[wgpu::VertexAttribute]| {
-            let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("cast.wgsl"), source: wgpu::ShaderSource::Wgsl(wgsl::variant("cast.wgsl", flags).unwrap_or_else(|e| panic!("{e}")).into()) });
-            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("shade"), layout: Some(&whole), multiview_mask: None, cache: None, primitive: Default::default(), multisample: Default::default(), fragment: None,
-                vertex: wgpu::VertexState { module: &module, entry_point: Some("vertex"), compilation_options: Default::default(), buffers: &[Some(wgpu::VertexBufferLayout { array_stride, step_mode, attributes })] },
-                depth_stencil: Some(wgpu::DepthStencilState { format: KIND, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
-            })
-        };
         let (point, four) = (wgpu::vertex_attr_array![0 => Float32x3], wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4]);
-        use wgpu::VertexStepMode::{Instance, Vertex};
+        use wgpu::{VertexBufferLayout as Buffer, VertexStepMode::{Instance, Vertex}};
+        let pipe = |flags: &[&str], buffers: &[Option<Buffer>]| pipe(d, &layout, "cast.wgsl", flags, None, buffers, false);
         let l = wgpu::FilterMode::Linear;
         Shade {
             layers: (0..BOXES as u32).map(|i| map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: i, array_layer_count: Some(1), ..Default::default() })).collect(),
             map: map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
             sampler: d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: l, min_filter: l, compare: Some(wgpu::CompareFunction::LessEqual), ..Default::default() }),
-            sights, house: pipe(&[], core::mem::size_of::<crate::House>() as u64, Vertex, &point), block: pipe(&["BLOCK"], 80, Instance, &four), boxes: Default::default(), now: Sights::default(), frame: 0, sun: [0.0; 3], eye: [f64::MAX; 3],
+            sights, house: pipe(&[], &[Some(Buffer { array_stride: core::mem::size_of::<crate::House>() as u64, step_mode: Vertex, attributes: &point })]), block: pipe(&["BLOCK"], &[Some(Buffer { array_stride: 80, step_mode: Instance, attributes: &four })]), layout, boxes: Default::default(), now: Sights::default(), frame: 0, sun: [0.0; 3], eye: [f64::MAX; 3],
         }
     }
     /// Which boxes are to be drawn for this picture, and where they are from now on.

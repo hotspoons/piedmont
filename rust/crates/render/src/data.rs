@@ -23,7 +23,25 @@ pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane
 /// A piece of the ground and what stands on it. `photo`: the largest first, and none keeps the one it has; `cover`: what
 /// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
 #[derive(Default)]
-pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub photo: Option<Vec<Level>>, pub cover: Option<Vec<Level>> }
+pub struct Piece { pub ground: Vec<Corner>, pub idx: Vec<u32>, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub photo: Option<Vec<Level>>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree> }
+/// One tree: its foot and how high it is; which kind, how deep in a wood it stands and a number of its own; how far it is turned round, and a quarter of how wide it is against its height.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Tree { pub at: [f32; 3], pub tall: f32, pub set: [u8; 4], pub turn: [u16; 2] }
+/// A corner of a plant's leaves or wood. `uv`: on its sheet, in parts of 1 for leaves and of `ROUND` for wood; `off`: from the middle of its card or
+/// ring, in parts of `OFF` metres, and its rank; `own`: how much sky it sees, how far wind moves it, and a number of its own.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Sprig { pub at: [f32; 3], pub n: [i8; 4], pub uv: [u16; 2], pub off: [i16; 4], pub own: [u8; 4] }
+pub const ROUND: f32 = 64.0;
+pub const OFF: f32 = 4.0;
+/// How one kind of tree grew, at its own size. Its leaves are the first of `idx`, then its wood, then the same wood coarser; `.._to`: how much of each
+/// makes the whole, half, a quarter and an eighth of the plant.
+pub struct Grown { pub corners: Vec<Sprig>, pub idx: Vec<u32>, pub leaf_to: [u32; 4], pub bark: u32, pub bark_to: [u32; 4], pub coarse: u32, pub coarse_to: [u32; 4], pub height: f32, pub radius: f32 }
+/// A species: its sheet of leaves with all smaller ones (`leaf`; `thin` begins at half the size), the row of its colours, its bark's number, the share of its leaves it has now, and its kinds by their numbers.
+pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin: Vec<u8>, pub share: f32, pub grown: Vec<(usize, Grown)> }
+/// How much room all that grows here takes: sheets of leaves and how wide they are, of bark, and kinds of tree; and every species' colours.
+pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf: u32, pub bark: u32, pub colours: Level }
 /// what every ground and street is made of: shaders/stuff.wgsl
 #[derive(Default)]
 pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level> }

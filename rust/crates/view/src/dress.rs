@@ -1,19 +1,20 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::{files::{breath, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}};
-use crate::{drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets};
+use crate::{drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
-use piedmont_render::{way, Corner, Gpu, Level, Piece, Scene};
+use piedmont_render::{way, Corner, Gpu, Level, Piece, Plant, Scene};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 /// how many pieces are asked for before the first of them is there
 const AHEAD: usize = 12;
-/// a piece that was made, and of which tile
-pub struct Made { key: Key, fine: bool, piece: Piece }
+/// a piece that was made, and of which tile; or something that grows here
+pub enum Made { Piece { key: Key, fine: bool, piece: Box<Piece> }, Plant(Box<Plant>), Bark(usize, Vec<u8>) }
 /// `files` answers under the map's `web` directory, as the engine's do
-pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>> }
+pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, at_once: usize }
 impl Dress {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None } }
+    /// `day`: of the year, for what is on the trees; `at_once`: how many pieces go to the card in one picture
+    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, growing: 0, at_once } }
     /// Brings what is on the card in line with the tiles there are; `all`: waits until it is, where one can wait.
     pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: Option<&mut Site>, all: bool) {
         let Some(site) = site else { return };
@@ -21,6 +22,13 @@ impl Dress {
         if site.pieces() { self.town = None } else if self.town.as_ref().is_none_or(|t| !Arc::ptr_eq(&t.plan, &site.plan)) { self.town = Some(Arc::new(Town::new(site.plan.clone()))) }
         self.have.retain(|k, _| site.tiles.contains_key(k));
         scene.keep(|k| site.tiles.contains_key(&k));
+        if self.grove.is_none() {
+            let (w, [_, lat], day) = (Arc::new(Grove::of(site.place)), site.place, self.day);
+            scene.bud(g, &w.bud(day, lat));
+            for (i, b) in w.barks().iter().enumerate() { let b = *b; self.growing += 1; self.files.want(Work::new(None, move |_| async move { Made::Bark(i, trees::sheet::bark(b).await) })) }
+            for (row, species, kinds, bark) in w.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, lat).await)) })) }
+            self.grove = Some(w);
+        }
         // (not all at once: by the time the last one is made, something else may be nearer)
         for t in site.nearest() {
             if !all && self.asked.len() >= AHEAD { break }
@@ -28,29 +36,35 @@ impl Dress {
             let (town, laid) = (self.town.clone(), site.laid(t.key));
             if town.is_none() && laid.is_none() { continue }
             self.asked.insert((t.key, t.fine));
-            let (t, new) = (t.clone(), !scene.has(t.key));
+            let (t, new, grove) = (t.clone(), !scene.has(t.key), self.grove.clone().unwrap());
             self.files.want(Work::new(new.then(|| t.photo.clone()), move |b| async move {
                 let town = match (town, laid) { (Some(t), _) => t, (None, Some((parts, lo, hi))) => { let p = Plan::join(&parts, lo, hi).await; drop(parts); Arc::new(Town::new(Arc::new(p))) } _ => unreachable!("there is one or the other") };
-                Made { key: t.key, fine: t.fine, piece: piece(&t, &town, new.then_some(b)).await }
+                Made::Piece { key: t.key, fine: t.fine, piece: Box::new(piece(&t, &town, &grove, new.then_some(b)).await) }
             }));
         }
-        loop {
-            let Some(m) = self.files.arrived(all && !self.asked.is_empty()) else { break };
-            self.asked.remove(&(m.key, m.fine));
+        let mut put = 0;
+        while let Some(m) = self.files.arrived(all && !(self.asked.is_empty() && self.growing == 0)) {
+            let (key, fine, piece) = match m {
+                Made::Piece { key, fine, piece } => (key, fine, piece),
+                Made::Plant(p) => { self.growing -= 1; scene.plant(g, &p); if all { continue } break }
+                Made::Bark(i, b) => { self.growing -= 1; scene.bark(g, i, &b); continue }
+            };
+            self.asked.remove(&(key, fine));
             // (a tile that was let go or changed while it was being made is not wanted any more)
             // Nor is one without its photograph, if the piece that had it is gone: it is asked for again.
-            if site.tiles.get(&m.key).is_some_and(|t| t.fine == m.fine) && (m.piece.photo.is_some() || scene.has(m.key)) { scene.put(g, m.key, &m.piece); self.have.insert(m.key, m.fine); site.weighs(m.key, m.fine, scene.weight(m.key)) }
+            if site.tiles.get(&key).is_some_and(|t| t.fine == fine) && (piece.photo.is_some() || scene.has(key)) { scene.put(g, key, &piece); self.have.insert(key, fine); site.weighs(key, fine, scene.weight(key)) }
             // one a picture is enough to keep up, and does not show
-            if !all { break }
+            put += 1;
+            if !all && put >= self.at_once { break }
         }
     }
     /// are as many asked for as may be? Then more are missing
     pub fn behind(&self) -> bool { self.asked.len() >= AHEAD }
-    /// pieces that are being made
-    pub fn waiting(&self) -> usize { self.asked.len() }
+    /// pieces that are being made, and what grows
+    pub fn waiting(&self) -> usize { self.asked.len() + self.growing }
 }
 /// `photo`: the photograph's bytes, or why there are none; none at all where the card has it already
-async fn piece(t: &Tile, town: &Town, photo: Option<Result<Vec<u8>, String>>) -> Piece {
+async fn piece(t: &Tile, town: &Town, grove: &Grove, photo: Option<Result<Vec<u8>, String>>) -> Piece {
     let m = &t.mesh;
     // (a mesh counts up from the south and a photograph down from the north)
     let mut ground: Vec<Corner> = m.pos.chunks_exact(3).zip(m.norm.chunks_exact(3)).zip(m.uv.chunks_exact(2)).map(|((p, n), u)| Corner { at: [p[0], p[1], p[2]], n: way([n[0], n[1], n[2]]), uv: [u[0], 1.0 - u[1]] }).collect();
@@ -65,20 +79,21 @@ async fn piece(t: &Tile, town: &Town, photo: Option<Result<Vec<u8>, String>>) ->
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
     let cover = cover(t, &town.plan).await;
+    let trees = trees::stand(t, &town.plan, grove).await;
     breath().await;
     let photo = match photo {
         Some(b) => { let p = b.ok().and_then(|b| image::load_from_memory(&b).ok()).map(|p| p.to_rgba8()); breath().await; Some(p.map_or(vec![], levels)) }
         None => None,
     };
     breath().await;
-    Piece { ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, photo, cover }
+    Piece { ground, idx, houses, house_idx, plain, ways: s.ways, way_idx: s.idx, photo, cover, trees }
 }
 /// what grows on a tile, as shaders/ground.wgsl reads it
 async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
     const N: u32 = 256;
     const EACH: u32 = 4;
     const REACH: f64 = 12.0;
-    let c = t.crowns.as_ref()?;
+    let c = t.crowns.as_ref().filter(|_| t.fine)?;
     let of = |i: u32| {
         let at = |v: u32| (f64::from(v * EACH) + f64::from(EACH) / 2.0) / f64::from(N);
         let p = t.spot(at(i % (N / EACH)), at(i / (N / EACH)));
@@ -113,7 +128,7 @@ async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
     }
     let rgba = RgbaImage::from_fn(N, N, |x, y| {
         let (i, k) = ((x as usize * 2 + 1) * c.w / (2 * N as usize), (y as usize * 2 + 1) * c.h / (2 * N as usize));
-        image::Rgba([((c.data[k * c.w + i] - 1.5) * 60.0).clamp(0.0, 255.0) as u8, 255, tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
+        image::Rgba([((f32::from(c.data[k * c.w + i]) / 4.0 - 1.5) * 60.0).clamp(0.0, 255.0) as u8, 255, tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
     });
     Some(levels(rgba))
 }
@@ -147,9 +162,10 @@ mod timing {
         let mut s = piedmont_os::site(std::path::Path::new(&map)).unwrap();
         s.settle(0.0, 0.0);
         let town = (!s.pieces()).then(|| Arc::new(Town::new(s.plan.clone())));
+        let grove = Arc::new(Grove::of(s.place));
         let (mut most, mut sums) = (0f64, [(0, 0.0, 0.0); 2]);
         for t in s.nearest() {
-            let (t, town, laid) = (t.clone(), town.clone(), s.laid(t.key));
+            let (t, town, laid, grove) = (t.clone(), town.clone(), s.laid(t.key), grove.clone());
             let photo = std::fs::read(format!("{map}/web/{}", t.photo)).map_err(|e| e.to_string());
             let (key, fine) = (t.key, t.fine);
             let run = |w: &mut dyn FnMut() -> bool| { let (mut all, mut worst, mut n) = (0.0, (0.0, 0), 0); loop { let at = Instant::now(); let done = w(); let ms = at.elapsed().as_secs_f64() * 1e3; all += ms; if ms > worst.0 { worst = (ms, n) } n += 1; if done { break (all, worst, n) } } };
@@ -158,11 +174,11 @@ mod timing {
             let first = run(&mut || { out = w.more(); out.is_some() });
             let Some(town) = out.flatten() else { println!("{key:?} has no plan"); continue };
             let mut p = None;
-            let mut w = Work::new(None, move |b| async move { piece(&t, &town, Some(b)).await }).make(photo);
+            let mut w = Work::new(None, move |b| async move { piece(&t, &town, &grove, Some(b)).await }).make(photo);
             let (all, worst, n) = run(&mut || { p = w.more(); p.is_some() });
             let p = p.unwrap();
             let sum = &mut sums[usize::from(fine)]; *sum = (sum.0 + 1, sum.1 + first.0, sum.2 + all);
-            if fine || worst.0 > 4.0 || first.1.0 > 4.0 { println!("{key:?} {} plan {:.1} ms, the longest {:.1}; {all:.1} ms in {n} breaths, the longest {:.1} (the {}th); {} corners of streets, {} of houses", if fine { "fine" } else { "coarse" }, first.0, first.1.0, worst.0, worst.1, p.ways.len(), p.houses.len()) }
+            if fine || worst.0 > 4.0 || first.1.0 > 4.0 { println!("{key:?} {} plan {:.1} ms, the longest {:.1}; {all:.1} ms in {n} breaths, the longest {:.1} (the {}th); {} corners of streets, {} of houses, {} trees", if fine { "fine" } else { "coarse" }, first.0, first.1.0, worst.0, worst.1, p.ways.len(), p.houses.len(), p.trees.len()) }
             most = most.max(worst.0).max(first.1.0);
         }
         println!("coarse, then fine: how many, their plans and the rest, ms: {sums:.0?}");

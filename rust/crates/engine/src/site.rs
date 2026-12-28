@@ -1,6 +1,6 @@
 //! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
-use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{grid_lanes, heights, scalar, stride_for, wall, Grid, Raster}};
+use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{grid_lanes, heights, scalar, stride_for, wall, Grid}};
 use crate::{files::{breath, Files, Work}, part::Part, plan::{network_of, Plan}, water::Waters};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, ops::Deref, sync::Arc};
@@ -11,11 +11,17 @@ pub type Key = (u32, u32);
 #[derive(Clone)]
 struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: String, mid: [f64; 2], half: f64 }
 /// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name) and to be
-/// stood on; `crowns`: how high the trees stand over it, m, where it is fine
-pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: String, pub crowns: Option<Raster>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
+/// stood on; `crowns`: how high the trees stand over it, m
+pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: String, pub crowns: Option<Crowns>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
+/// heights in quarters of a metre, from the tile's north-west corner
+pub struct Crowns { pub w: usize, pub h: usize, pub data: Vec<u8> }
+impl Crowns {
+    /// how high they are at a place on the tile, 0 to 1 each way
+    pub fn at(&self, u: f64, v: f64) -> f32 { let of = |t: f64, n: usize| ((t * n as f64).max(0.0) as usize).min(n - 1); f32::from(self.data[of(v, self.h) * self.w + of(u, self.w)]) / 4.0 }
+}
 impl Tile {
     /// bytes it holds
-    pub fn weight(&self) -> u64 { let m = &self.mesh; (4 * (m.pos.len() + m.uv.len() + m.norm.len() + m.idx.len() + self.crowns.as_ref().map_or(0, |c| c.data.len()))) as u64 }
+    pub fn weight(&self) -> u64 { let m = &self.mesh; (4 * (m.pos.len() + m.uv.len() + m.norm.len() + m.idx.len()) + self.crowns.as_ref().map_or(0, |c| c.data.len())) as u64 }
     async fn read(bytes: Result<Vec<u8>, String>, key: Key, e: &Entry, anchor: Anchor, fine: bool) -> Result<Tile, String> {
         let bytes = bytes?;
         let dem = heights(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{} has no dem.png", e.pack))?, e.zmin, e.zscale)?;
@@ -30,7 +36,7 @@ impl Tile {
         let (along, down) = (per(a, cols), per(b, rows));
         wall(&mut mesh);
         breath().await;
-        let crowns = if fine { pack::file(&bytes, "chm.png").and_then(|b| scalar(b, 0.25).ok()) } else { None };
+        let crowns = pack::file(&bytes, "chm.png").and_then(|b| scalar(b, 1.0).ok()).map(|r| Crowns { w: r.w, h: r.h, data: r.data.iter().map(|v| *v as u8).collect() });
         Ok(Tile { key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is

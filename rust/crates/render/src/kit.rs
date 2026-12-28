@@ -21,7 +21,7 @@ pub fn levels(d: &wgpu::Device, q: &wgpu::Queue, w: &'static str, l: &[Level], f
     for (i, l) in l.iter().enumerate() { q.write_texture(wgpu::TexelCopyTextureInfo { mip_level: i as u32, ..t.as_image_copy() }, &l.rgba, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.size[0] * 4), rows_per_image: None }, extent(l)) }
     t.create_view(&Default::default())
 }
-pub struct Kit { pub common: wgpu::BindGroup, layout: wgpu::BindGroupLayout, frame: wgpu::Buffer, table: wgpu::Texture, stamp: u64 }
+pub struct Kit { pub common: wgpu::BindGroup, pub layout: wgpu::BindGroupLayout, frame: wgpu::Buffer, table: wgpu::Texture, stamp: u64 }
 /// how a pipeline is unlike the others
 #[derive(Clone, Copy, Default)]
 pub struct How<'a> {
@@ -30,6 +30,8 @@ pub struct How<'a> {
     pub behind: bool, pub bias: i32,
     /// straight onto a picture of this kind, with no depth
     pub flat: Option<wgpu::TextureFormat>, pub blend: bool,
+    /// how much it covers of a dot is said by how many of its samples it takes
+    pub soft: bool,
 }
 impl Kit {
     pub fn new(d: &wgpu::Device, q: &wgpu::Queue, stuff: &Stuff, shade: &Shade) -> Self {
@@ -76,7 +78,7 @@ impl Kit {
             primitive: Default::default(),
             // depth is 1 at the eye and 0 as far as can be
             depth_stencil: h.flat.is_none().then(|| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(!h.behind), depth_compare: Some(if h.behind { wgpu::CompareFunction::GreaterEqual } else { wgpu::CompareFunction::Greater }), stencil: Default::default(), bias: wgpu::DepthBiasState { constant: h.bias, slope_scale: h.bias as f32 / 4.0, clamp: 0.0 } }),
-            multisample: wgpu::MultisampleState { count: if h.flat.is_some() { 1 } else { SAMPLES }, ..Default::default() },
+            multisample: wgpu::MultisampleState { count: if h.flat.is_some() { 1 } else { SAMPLES }, alpha_to_coverage_enabled: h.soft, ..Default::default() },
             fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(&fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: h.flat.unwrap_or(HDR), blend: h.blend.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
         })
     }
