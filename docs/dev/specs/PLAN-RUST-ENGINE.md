@@ -165,6 +165,46 @@ This changes [the portable engine](PLAN-PORTABLE-ENGINE.md) in one point. There 
 Here the core is a crate: wasm in a page, plain machine code natively. A wasm core inside a native host would lose threads and some speed and
 gain nothing, as the core is our own code. Wasm is for other people's.
 
+### Where it must run, and what it may cost
+
+Rich, 2026-12-28. Both bind every later stage, and a change that breaks one is a fault like any other.
+
+**1. It must run from Cloudflare Workers, with the worlds in R2.** The engine will be open source, so whoever hosts it has static files and nothing of ours.
+
+| Rule | Today |
+|---|---|
+| The page is static files: HTML, one script, one wasm | Holds. The files find each other from the page's own address |
+| A world is files read whole or by HTTP range. No query, no session, nothing a server works out | Holds. The page asks for `manifest.json`, then a `.pack` and a `.jpg` for each tile, by plain `GET` |
+| No server-side state the game depends on | Holds. The page has no other address to call |
+| Data never changes under its name, so it can be kept for ever | **Not yet.** Tiles are named by place (`pyr/14/x_y.pack`), and a new bake writes over them |
+| The one name that does change is small and says which files to take | **Not yet.** `manifest.json` is 10 MB for crofton-md and holds the whole map |
+| Nothing assumes our Node server | Holds for the page. `?data=` names another origin, which then has to allow it (CORS; and `Cross-Origin-Resource-Policy` once the page is isolated, §7) |
+| Small services, such as live flights, are optional: no answer, a slow one or a wrong one changes nothing else and is not an error on the screen | Nothing of the kind is in it yet. Each is asked with a time limit and has a state called "not there" |
+
+*What the bake has to do for it:* one step at the end that names each file by a hash of its bytes and writes a short index: the bake's version, the frame, and for each tile its name, size and height range. The index is read afresh, everything
+else is kept for a year. The engine takes names from the index and never builds one. Two bakes can then lie side by side, a player in the middle of a drive keeps the old one, and going back is one file.
+Small tiles can share a file and be read by range, which makes fewer objects; that is a choice of the index (`name, from, length`) and not of the engine. Cloudflare's limits on file sizes and its prices for reads were not looked up for this and have to be, before the format is fixed.
+
+**2. A fixed budget, and 60 pictures a second.** The web game takes about 2.5 GB of JavaScript heap and 30 ms of processor a picture on dc-beltway. That is not acceptable.
+
+| | Budget (a proposal, for Rich to set) | Who keeps it |
+|---|---|---|
+| The engine's own memory (wasm) | 384 MB | the streamer |
+| Memory on the card: ground, streets, houses, photographs, shadows, the picture itself | 768 MB | the streamer |
+| The page's JavaScript heap | 64 MB | nobody has to: it holds bytes on their way and nothing else |
+| The page's thread, a picture | 4 ms in the middle, 8 ms at most | one piece made at a time; what takes longer goes to a worker |
+| The card, a picture | 12 ms | quality steps, later |
+
+- **The budget is a number given at the start**, by the host, and the same code keeps it natively. It is not a wish: before a tile is asked for, there has to be room for it.
+- **Everything that streams says what it weighs**, in the engine and on the card, and the streamer adds it up.
+- **Over budget, the farthest goes first**, then the reach of the ground is drawn in, so that what was let go is not asked for again at once. It goes out again when there is room with some to spare. What is under and just ahead of the player is never let go.
+- **wasm memory grows and never shrinks.** So its budget is a budget on the peak, and what is made of a tile must not be held twice.
+- **Nothing is whole-map any more but the index.** Today the plan of a map (every road and house) and its traffic network are read at once from the manifest. For a map the size of dc-beltway they must come and go with the tiles.
+- **It is on the screen from the start**: the page's readout and `piedmont.measure()` give the engine's memory, the card's, the page's heap, and the time on the page's thread and on the card.
+
+*dc-beltway, as it is baked:* 3.1 GB. Ground 1,377 tiles on seven levels, 855 MB. Its roads, houses and land are not in the manifest as crofton-md's are, but in 1,060 vector files, 714 MB, the largest of 2.1 MB of JSON. The Rust engine does not
+read those files yet, so there the page has the ground and one road, and no number taken from it is to be set beside the web game's.
+
 ## 6. Modules, scripts and types
 
 ### Hooks: one mechanism
