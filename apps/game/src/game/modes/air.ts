@@ -14,28 +14,53 @@ const BEAT_LIFT = 1.4 / Math.PI
 
 /** the angle of attack a stunt pulls to at full stick: short of the stall */
 const PULL = 0.34
+/** s: the click and the stick going over are one flick */
+const ASKED = 0.6
+const TURN = Math.PI * 2
+/** rad past level at which letting go still comes back to it, and does not go round again */
+const PAST = 0.6
 /** times its stalling speed that a wing wants before it is pulled up into a loop */
 const LOOP_SPEED = 1.6
 
 /**
  * STUNTS. Held over, an ordinary stick only banks: nobody rolls by turning hard. Asked for (`Intent.stunt`)
- * the stick is the ailerons and the elevator themselves, and stays so until it is let go; then the wings
- * come level by the short way round before the ordinary hands take over. Null: nothing of the kind is on.
+ * the stick is the ailerons and the elevator themselves, and stays so until it is let go. A roll goes on to the next
+ * time the wings are level, so that one flick is one whole roll: it used to turn back the short way, and a player who
+ * clicked and let go never saw one (Rich, 2026-12-28). A loop comes level by the short way round. Then the ordinary
+ * hands take over. Null: nothing of the kind is on.
  */
 function stunt(m: AirSpec, s: ModeState, c: Intent, dt: number): Controls['aero'] | null {
   const k = m.stunts, sp = m.craft
-  if (!k || s.grounded) { s.stunt = null; return null }
+  if (!k || s.grounded) { s.stunt = null; s.asked = 0; return null }
   const over = clamp(c.side + c.strafe, -1, 1), nose = clamp(c.nose + c.lift, -1, 1), stick = Math.max(Math.abs(over), Math.abs(nose))
-  if (c.stunt && stick > 0.5) s.stunt = { yaw: s.stunt?.yaw ?? s.yaw, out: false }
-  else if (s.stunt && !s.stunt.out && stick < 0.3) s.stunt.out = true
+  s.asked = c.stunt ? ASKED : Math.max(0, s.asked - dt)
+  // clicking a stick in pulls it off its edge, and the click can come first: either way round it counts
+  if (s.asked > 0 && stick > 0.45) {
+    const way = Math.abs(over) >= Math.abs(nose) ? (over > 0 ? 1 : -1) : 0, was = s.stunt
+    if (!was || was.out || was.way !== way) s.stunt = { yaw: was?.yaw ?? s.yaw, out: false, way, turned: way ? wrap(s.roll) : 0, to: way * TURN }
+    s.asked = 0
+  } else if (s.stunt && !s.stunt.out && stick < 0.3) s.stunt.out = true
   if (!s.stunt) return null
   const v = Math.max(8, Math.hypot(s.vel.x, s.vel.y, s.vel.z)), { fwd, up } = axes(s.yaw, s.pitch, s.roll)
   const lift = (m.craft.lift * k.pull * v * v) / m.craft.massKg
-  if (s.stunt.out && Math.abs(s.roll) < Math.min(m.bank, 0.5)) { s.stunt = null; s.path = 0; return null }
+  const rolls = s.stunt.way !== 0
+  if (s.stunt.out && !rolls && Math.abs(s.roll) < Math.min(m.bank, 0.5)) { s.stunt = null; s.path = 0; return null }
   // what holds it up as it goes round: twice its weight while the wings lie flat, either way up, for nothing on edge
-  let want = (G * up.y * (s.stunt.out ? 1.5 : 1.9)) / lift
+  let want = (G * up.y * (s.stunt.out && !rolls ? 1.5 : 1.9)) / lift
   let roll = over * k.roll, pull = 0
-  if (s.stunt.out) {
+  if (rolls) {
+    const t = s.stunt
+    // the stick may cross to the other side: then it is that way's roll
+    if (!t.out && over * t.way < -0.5) { t.way = t.way > 0 ? -1 : 1; t.to = t.way * TURN * Math.max(1, Math.ceil((t.way * t.turned) / TURN)) }
+    while (!t.out && t.way * (t.turned - t.to) > PAST) t.to += t.way * TURN
+    if (t.out) {
+      const left = t.to - t.turned
+      if (Math.abs(left) < 0.2) { s.stunt = null; s.path = 0; return null }
+      roll = clamp(left * 4, -k.roll, k.roll)
+      s.path = 0
+    } else roll = t.way * Math.max(0.6, Math.abs(over)) * k.roll
+    t.turned += roll * dt
+  } else if (s.stunt.out) {
     // near the vertical there is no level to roll to yet: the nose comes down first
     roll = Math.abs(s.pitch) > 1.35 ? 0 : clamp(-s.roll * 4, -k.roll, k.roll)
     s.path = 0

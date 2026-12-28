@@ -180,3 +180,15 @@ held out of are in `gunSeat` in `main.ts`.
 the cars, `boarded` stows it (`CarGear`, a list for each car, kept while the car exists), `getOut` never puts anything on, and
 `openGear` lists it beside the car. The list is a `ProgramMenus` of the engine's own (`ownMenu`), so it has the same rows, keys
 and buttons as a game's. To give the list more to do, add rows in `gearRows` and what they do in `openGear`.
+
+## What stands about is knocked over
+
+`game/modes/knock.ts` has the arithmetic: who is about to be reached, what a blast gives, and an attitude out of a body and back.
+`LeftVehicles` (`rides.ts`) uses it for whatever was got off, `StoodCars` (`game/vehicle/stoodcars.ts`) for the player's cars.
+
+- Standing, each is a body nothing can move, and costs nothing. A mover that will reach it within a tenth of a second, a blast or a
+  round gives it a weight of its own first (`mass` in the vehicle's definition). Once it lies still it is fixed again, as it lies.
+- A mover the solver does not move (`Mover.carried`: every mode but the car) hands over its share by the two weights.
+- `blastThings` in `main.ts` runs the physics' own blast first and these after it, so that nobody is thrown twice.
+- Legs get up after a few seconds. A boat has the water for a floor. Nothing moves further than 150 m from the player, where the
+  ground may not be there.
