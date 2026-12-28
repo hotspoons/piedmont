@@ -677,6 +677,8 @@ def cmd_export(a: argparse.Namespace) -> None:
     """
     from . import export, shards, surface, swap
 
+    if a.keep_water:
+        os.environ["PIEDMONT_KEEP_WATER"] = "1"
     staged = a.staged or a.promote
     touched = []
     for d in _sites(a.slug):
@@ -723,6 +725,38 @@ def _promote(name: str, live: Path, staged: Path, allow_missing: bool) -> bool:
     extra = f", {len(gone)} dropped" if gone else ""
     print(f"{name:24s} LIVE ({note}{extra}) — previous tree kept at {staged.name}")
     return True
+
+
+def cmd_compare(a: argparse.Namespace) -> None:
+    """What the live map holds and the staged one has not (compare.py)."""
+    from . import compare
+
+    lost = 0
+    for d in _sites(a.slug):
+        old, new = Path(a.old) if a.old else d / "web", Path(a.new) if a.new else d / "web.staging"
+        if not (old / "manifest.json").exists() or not (new / "manifest.json").exists():
+            print(f"{d.name}: nothing to compare")
+            continue
+        found = compare.compare(old, new)
+        print(compare.table(d.name, found, a.show), flush=True)
+        lost += sum(q["how"] != "fewer" for q in found)
+    if lost:
+        raise SystemExit(1)
+
+
+def cmd_wires(a: argparse.Namespace) -> None:
+    """Hang the power lines of exported maps on their towers anew (powerdoc.py), in place, and nothing else in them."""
+    from . import powerdoc
+
+    if a.web and a.slug == "all":
+        sys.exit("--web is one map: name it")
+    for d in _sites(a.slug):
+        web = Path(a.web) if a.web else d / "web"
+        if not (web / "manifest.json").exists():
+            print(f"{d.name}: no map")
+            continue
+        was, now = powerdoc.again(web, write=not a.dry_run)
+        print(f"{d.name}: {was} m on another line's wires -> {now} m{' (nothing written)' if a.dry_run else ''}", flush=True)
 
 
 def cmd_promote(a: argparse.Namespace) -> None:
@@ -947,9 +981,21 @@ def main() -> None:
     ex.add_argument("--resurface", action="store_true", help="re-measure surface.json even if present")
     ex.add_argument("--staged", action="store_true", help="build into web.staging and leave the served tree alone")
     ex.add_argument("--promote", action="store_true", help="build staged, then swap it live (implies --staged)")
+    ex.add_argument("--keep-water", action="store_true", help="take the water from the site's water.json as it is, and do not measure it again")
     ex.add_argument("--out", help="write this ONE site's layers to an explicit directory instead of web/")
     ex.add_argument("--allow-missing", action="store_true", help="promote even if the staged tree drops files the live one has")
     ex.set_defaults(fn=cmd_export)
+    cp = sub.add_parser("compare", help="name what the live map holds and its staged bake has not: layers, fields, files, ponds, roads; exit status 1 if something is lost")
+    cp.add_argument("slug", nargs="?", default="all")
+    cp.add_argument("--old", metavar="DIR", help="the web/ to go by, instead of the site's own")
+    cp.add_argument("--new", metavar="DIR", help="the web/ to look at, instead of the site's web.staging")
+    cp.add_argument("--show", type=int, default=5, help="how many of what is gone to name")
+    cp.set_defaults(fn=cmd_compare)
+    wi = sub.add_parser("wires", help="hang the power lines of an exported map on their towers anew, in place, without a full export")
+    wi.add_argument("slug", nargs="?", default="all")
+    wi.add_argument("--web", metavar="DIR", help="the web/ to change, instead of the site's own")
+    wi.add_argument("--dry-run", action="store_true", help="only say how many metres hang on another line's wires, before and after")
+    wi.set_defaults(fn=cmd_wires)
     pr = sub.add_parser("promote", help="swap a staged export live (atomic where the filesystem allows)")
     pr.add_argument("slug", nargs="?", default="all")
     pr.add_argument("--allow-missing", action="store_true")

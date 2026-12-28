@@ -205,6 +205,38 @@ def levels_for(zmin: int, zmax: int) -> list[int]:
     return [z for z in range(zmin, top + 1)] if top >= zmin else []
 
 
+def _n(cell: dict) -> int:
+    """How many things a cell holds: what the index says of it."""
+    return sum(len(v) if isinstance(v, list) else sum(len(w) for w in v.values()) for v in cell.values())
+
+
+def put_water(web: Path, vt: dict, water: dict) -> bool:
+    """The water of the coarse levels made anew from `water`, and nothing else in them touched. Changes the
+    index in `vt["levels"]` with it; says whether it did."""
+    from . import write_atomic
+
+    size, features, changed = float(vt.get("size_m", 1000.0)), gather({"water": water}), False
+    for z, level in (vt.get("levels") or {}).items():
+        want = {at: cell["water"] for at, cell in build_level(features, int(z), size).items()}
+        rows = {(t["x"], t["y"]): t for t in level.get("tiles") or []}
+        for at in sorted(set(rows) | set(want)):
+            f = web / "vt" / str(z) / f"{at[0]}_{at[1]}.json"
+            cell = json.loads(f.read_text()) if f.exists() else {}
+            if cell.get("water") == want.get(at):
+                continue
+            if want.get(at):
+                cell["water"] = want[at]
+            else:
+                cell.pop("water", None)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            write_atomic(f, json.dumps(cell, separators=(",", ":")))
+            rows[at] = {**rows.get(at, {"x": at[0], "y": at[1]}), "n": _n(cell)}
+            changed = True
+        level["tiles"] = [rows[at] for at in sorted(rows)]
+        level["count"] = sum(t["n"] for t in level["tiles"])
+    return changed
+
+
 def write_levels(web: Path, arrays: dict, zmin: int, zmax: int, size_m: float = 1000.0) -> dict:
     """Write `web/vt/<z>/<ix>_<iy>.json` for each coarse level, and return the `vt.levels` index.
 
@@ -229,6 +261,6 @@ def write_levels(web: Path, arrays: dict, zmin: int, zmax: int, size_m: float = 
         for (ix, iy) in sorted(cells):
             cell = cells[(ix, iy)]
             (d / f"{ix}_{iy}.json").write_text(json.dumps(cell, separators=(",", ":")))
-            rows.append({"x": ix, "y": iy, "n": sum(len(v) if isinstance(v, list) else sum(len(w) for w in v.values()) for v in cell.values())})
+            rows.append({"x": ix, "y": iy, "n": _n(cell)})
         index[str(z)] = {"cell_m": cell_m_for(z, size_m), "tiles": rows, "count": sum(r["n"] for r in rows)}
     return index

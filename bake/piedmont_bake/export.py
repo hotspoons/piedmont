@@ -1796,6 +1796,8 @@ def _way_key(item, field):
     if ident:
         return ("id", ident)
     coords = item if field is None else (item.get(field) if isinstance(item, dict) else None)
+    if isinstance(item, dict) and item.get("mapped"):
+        coords = item["mapped"]  # a power line: two circuits on one row of towers have the same `coords`
     return ("xy", tuple((p[0], p[1]) for p in coords or []))
 
 
@@ -2244,7 +2246,9 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             # each of cuts/rock/water walks the rasters over the whole network and can run for
             # minutes with nothing else on the line
             with progress.heartbeat(name, "measuring"):
-                features[name] = (fn or mod.measure)(site_dir)
+                # $PIEDMONT_KEEP_WATER=1: the measured water the site has stays (`export --keep-water`)
+                kept = site_dir / "water.json" if name == "water" and os.environ.get("PIEDMONT_KEEP_WATER") == "1" else None
+                features[name] = json.loads(kept.read_text()) if kept and kept.exists() else (fn or mod.measure)(site_dir)
         except Exception as exc:
             import traceback
 

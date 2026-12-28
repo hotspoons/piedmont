@@ -5,6 +5,7 @@
 // squares; what each square has comes from its own number, so the same boats lie in the same places every time.
 // One square is looked at a frame, and the boats of those far behind are taken away.
 import type { Standing } from './rides'
+import { drain } from '../../world/budget'
 import { VEHICLES, type Vehicle } from '../vehicles/registry'
 import type { ModeId } from './registry'
 
@@ -17,6 +18,8 @@ const ROAD = 75
 const OPEN = 60
 /** ms before a square with nothing in it is asked again: its water may not have been loaded */
 const AGAIN = 15_000
+/** ms of a frame for looking at the shore: a square with a winding bank is tens of them */
+const LOOK_MS = 1.5
 
 const moored = (v: Vehicle) => v.def.places.moored ?? 0
 /** what lies at a shore, the commoner the oftener: by `places.moored`, of what may be ridden here */
@@ -51,14 +54,17 @@ const hash = (a: number, b: number, c: number) => {
 }
 
 /** where along a square's shore a boat could lie, and the way the bank runs there */
-export function berths(i: number, j: number, s: Pick<Shore, 'wet' | 'road' | 'decked'>): { x: number; z: number; yaw: number }[] {
-  const x0 = i * CELL, z0 = j * CELL, n = CELL / STEP, out: { x: number; z: number; yaw: number }[] = []
-  const wet = Array.from({ length: (n + 1) * (n + 1) }, (_, k) => s.wet(x0 + (k % (n + 1)) * STEP, z0 + Math.floor(k / (n + 1)) * STEP))
+export const berths = (i: number, j: number, s: Pick<Shore, 'wet' | 'road' | 'decked'>): Berth[] => drain(berthsSteps(i, j, s))
+interface Berth { x: number; z: number; yaw: number }
+function* berthsSteps(i: number, j: number, s: Pick<Shore, 'wet' | 'road' | 'decked'>): Generator<void, Berth[]> {
+  const x0 = i * CELL, z0 = j * CELL, n = CELL / STEP, out: Berth[] = [], wet: boolean[] = []
+  for (let k = 0; k < (n + 1) * (n + 1); k++) { if (k % 8 === 7) yield; wet.push(s.wet(x0 + (k % (n + 1)) * STEP, z0 + Math.floor(k / (n + 1)) * STEP)) }
   if (wet.every(Boolean) || !wet.some(Boolean)) return out
   for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
     const here = wet[b * (n + 1) + a]
     for (const [dx, dz] of [[1, 0], [0, 1]]) {
       if (wet[(b + dz) * (n + 1) + a + dx] === here) continue
+      yield
       // the edge between the two, by halves
       let lo = 0, hi = STEP
       const x = x0 + a * STEP, z = z0 + b * STEP
@@ -68,6 +74,7 @@ export function berths(i: number, j: number, s: Pick<Shore, 'wet' | 'road' | 'de
       let wx = 0, wz = 0
       for (let k = 0; k < 12; k++) { const c = Math.cos((k * Math.PI) / 6), d = Math.sin((k * Math.PI) / 6); if (s.wet(ex + c * 7, ez + d * 7)) { wx += c; wz += d } }
       const l = Math.hypot(wx, wz)
+      yield
       if (l < 1.5 || s.road(ex, ez) > ROAD) continue
       // out from the bank, and lying along it
       const bx = ex + (wx / l) * 2.6, bz = ez + (wz / l) * 2.6
@@ -83,6 +90,8 @@ export function berths(i: number, j: number, s: Pick<Shore, 'wet' | 'road' | 'de
 export class Moorings {
   private readonly cells = new Map<string, Cell>()
   private readonly shore: Shore
+  /** the square being looked at, over as many frames as it takes */
+  private looking: { cell: Cell; steps: Generator<void, Berth[]>; key: string } | null = null
   constructor(shore: Shore) { this.shore = shore }
 
   get count(): number { let n = 0; for (const c of this.cells.values()) n += c.boats.length; return n }
@@ -95,6 +104,8 @@ export class Moorings {
       this.cells.delete(k)
     }
     if (many <= 0) return
+    if (this.looking && this.cells.get(this.looking.key) !== this.looking.cell) this.looking = null
+    if (this.looking) { this.look(many, kinds, performance.now() + LOOK_MS); return }
     let next: { x: number; z: number; d: number } | null = null
     const r = Math.ceil(NEAR / CELL), ci = Math.floor(at.x / CELL), cj = Math.floor(at.z / CELL)
     for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
@@ -102,15 +113,25 @@ export class Moorings {
       if (d > NEAR || (was && (was.found || now - was.asked < AGAIN)) || (next && next.d <= d)) continue
       next = { x, z, d }
     }
-    const lie = next ? kinds() : []
-    if (next && lie.length) this.fill(next.x, next.z, many, lie, now)
+    if (!next || !kinds().length) return
+    const { x, z } = next, key = `${x},${z}`, cell: Cell = { x, z, boats: [], asked: now, found: false }
+    this.cells.set(key, cell)
+    this.looking = { cell, steps: berthsSteps(x, z, this.shore), key }
+    this.look(many, kinds, performance.now() + LOOK_MS)
   }
 
-  private fill(x: number, z: number, many: number, kinds: readonly ModeId[], now: number): void {
-    const cell: Cell = { x, z, boats: [], asked: now, found: false }
-    this.cells.set(`${x},${z}`, cell)
-    const spots = berths(x, z, this.shore)
-    if (!spots.length) return
+  private look(many: number, kinds: () => readonly ModeId[], until: number): void {
+    const { cell, steps } = this.looking!
+    let r = steps.next()
+    while (!r.done && performance.now() < until) r = steps.next()
+    if (!r.done) return
+    this.looking = null
+    const lie = kinds()
+    if (r.value.length && lie.length) this.fill(cell, r.value, many, lie)
+  }
+
+  private fill(cell: Cell, spots: Berth[], many: number, kinds: readonly ModeId[]): void {
+    const { x, z } = cell
     cell.found = true
     const want = Math.floor(many * 0.9 * (0.3 + 1.4 * hash(x, z, 1)) + hash(x, z, 2))
     for (let n = 0, go = 0; n < want && go < want * 3; go++) {
@@ -124,5 +145,5 @@ export class Moorings {
   }
 
   /** forgotten, not taken away: whoever clears the world has done that */
-  clear(): void { this.cells.clear() }
+  clear(): void { this.cells.clear(); this.looking = null }
 }

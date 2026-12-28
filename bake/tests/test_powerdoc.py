@@ -43,6 +43,74 @@ class Hang(unittest.TestCase):
         self.assertEqual(powerdoc.hang(d), d)
 
 
+class Beside(unittest.TestCase):
+    """Two lines side by side, twenty metres apart (bowie-md: 2.7 km of one hung on the towers of the other)."""
+
+    def line(self, y, xs=range(0, 2001, 200)):
+        return {"kind": "line", "voltage": "138000", "coords": [[x, y, 0] for x in xs]}
+
+    def test_a_tower_on_one_line_is_not_taken_by_the_line_beside_it(self):
+        d = powerdoc.hang({"supports": [pole(x, 0, "tower", 26.0) for x in range(0, 2001, 200)], "lines": [self.line(20), self.line(0)]})
+        self.assertEqual(sorted(tuple({p[1] for p in ln["coords"]}) for ln in d["lines"]), [(0,), (20,)])
+        self.assertEqual(powerdoc.fused(d), 0)
+        self.assertEqual(powerdoc.hang(d), d)
+
+    def test_nor_one_that_was_only_guessed_for_the_other(self):
+        d = powerdoc.hang({"supports": [], "lines": [self.line(0), self.line(20)]})
+        self.assertEqual(powerdoc.fused(d), 0)
+        self.assertEqual(len(d["supports"]), 22)
+
+    def test_a_row_of_towers_on_neither_goes_to_the_nearer(self):
+        d = powerdoc.hang({"supports": [pole(x, 8, "tower", 26.0) for x in range(0, 2001, 200)], "lines": [self.line(0), self.line(20)]})
+        self.assertEqual(powerdoc.fused(d), 0)
+        self.assertEqual({p[1] for p in d["lines"][0]["coords"]}, {8})
+
+    def test_a_double_circuit_shares_its_towers(self):
+        d = powerdoc.hang({"supports": [pole(x, 0, "tower", 26.0) for x in range(0, 2001, 200)], "lines": [self.line(0), self.line(2)]})
+        self.assertEqual([ln["coords"] for ln in d["lines"]][0], d["lines"][1]["coords"])
+        self.assertEqual(len(d["supports"]), 11)
+        self.assertEqual(powerdoc.fused(d), 0)  # the map has them on one row too
+
+    def test_a_line_may_begin_at_the_free_tower_another_passes(self):
+        d = powerdoc.hang({"supports": [pole(1000, 10, "tower", 26.0)], "lines": [self.line(0), {"kind": "line", "coords": [[1000, 22, 0], [1000, 300, 0], [1000, 600, 0]]}]})
+        self.assertEqual(d["lines"][1]["coords"][0][:2], [1000, 10])
+
+    def test_what_is_drawn_together_and_mapped_apart_is_counted(self):
+        a, b = self.line(0), {**self.line(0), "mapped": self.line(20)["coords"]}
+        self.assertGreater(powerdoc.fused({"lines": [a, b]}), 3900)
+
+    def test_two_circuits_between_the_same_two_towers_share_the_span(self):
+        a, b = ({"kind": "line", "voltage": "115000", "coords": [[0, 0, 0], [40, y, 0], [80, 0, 0]]} for y in (12, -12))
+        d = powerdoc.hang({"supports": [pole(0, 0, "tower", 26.0), pole(80, 0, "tower", 26.0)], "lines": [a, b]})
+        self.assertEqual([len(ln["coords"]) for ln in d["lines"]], [2, 2])
+        self.assertEqual(powerdoc.fused(d), 0)
+
+    def test_a_map_is_put_right_in_place(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        a, b = self.line(500), {**self.line(500), "mapped": self.line(520)["coords"]}
+        for ln in (a, b):
+            ln["on"] = [["tower", 26.0, 0.0]] * 11
+        power = {"lines": [a, b], "supports": [pole(x, 500, "tower", 26.0) for x in range(0, 2001, 200)]}
+        with tempfile.TemporaryDirectory() as t:
+            web = Path(t)
+            (web / "vt/0").mkdir(parents=True)
+            cells = {}
+            for x in range(3):
+                cells[x] = {"trails": [{"id": x, "coords": [[x * 1000 + 1, 1, 0], [x * 1000 + 9, 1, 0]]}],
+                            "power": {"lines": [a, b], "supports": [s for s in power["supports"] if s["x"] // 1000 == x]}}
+                (web / f"vt/0/{x}_0.json").write_text(json.dumps(cells[x]))
+            (web / "manifest.json").write_text(json.dumps({"vt": {"dir": "vt/0", "size_m": 1000.0, "cells": [{"x": x, "y": 0} for x in range(3)], "counts": {"lines": 6 + 4, "supports": 11, "trails": 3}}}))
+            was, now = powerdoc.again(web)
+            self.assertGreater(was, 3900)
+            self.assertEqual(now, 0)
+            self.assertEqual(powerdoc.fused(powerdoc.of(web)[0]), 0)
+            self.assertEqual(json.loads((web / "vt/0/1_0.json").read_text())["trails"], cells[1]["trails"])
+            self.assertEqual(json.loads((web / "manifest.json").read_text())["vt"]["counts"], {"lines": 10, "supports": 22, "trails": 3})
+
+
 class ClearTest(unittest.TestCase):
     """The wires over a road: clear of it at the height it is drawn at."""
 

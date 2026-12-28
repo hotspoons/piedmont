@@ -230,3 +230,18 @@ def test_a_few_metres_under_one_street_are_an_underpass():
     assert no_underpass([[200.0, 210.0]], [(195.0, 218.0)]) == []
     assert no_underpass([[200.0, 210.0]], []) == [[200.0, 210.0]]  # nothing passes over: a hill
     assert no_underpass([[200.0, 260.0]], [(195.0, 218.0)]) == [[200.0, 260.0]]
+
+
+def test_a_building_pit_is_not_what_a_road_was_built_down_into():
+    """eight metres down and up again in a hundred, on the day of the survey, with nothing over it (South Bell Street)"""
+    pit = lambda s: 4.0 if abs(s) < 45 else 9.8 if 45 < s < 55 else 13.0  # noqa: E731  # one reading on its slope
+    a, b = solve([road("a", 0.0, pit, pit), road("b", 1.5, 13.0, 13.0, at=(60.0, 0.0))], [], [(0, 360.0, 1, 300.0)])
+    assert np.abs(a - 13).max() < 0.3 and np.abs(b - 13).max() < 0.1
+
+
+def test_a_cut_with_a_street_over_it_stays_a_cut():
+    cut = lambda s: 4.0 if abs(s) < 45 else 13.0  # noqa: E731
+    lines = [road("a", 0.0, cut, cut), road("b", 1.5, 13.0, 4.0, [(-60, 60, BRIDGE)])]
+    a, b = solve(lines, star(lines), [])
+    assert mid(a) < 13 - ROOM_M["road"] and abs(mid(b) - 13) < 0.5
+

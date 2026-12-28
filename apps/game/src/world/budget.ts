@@ -47,13 +47,27 @@ const afterFrame: (() => void)[] = []
 const wake = new MessageChannel()
 wake.port1.onmessage = () => { for (const f of afterFrame.splice(0)) f() }
 ;(wake.port1 as { unref?: () => void }).unref?.() // node, under test: an open port keeps the process alive
-const nextSlice = (): Promise<void> => {
-  if (typeof requestAnimationFrame !== 'function') return new Promise((r) => setTimeout(r, 0))
+/**
+ * One frame's worth of work, shared by budgets that follow or interrupt one another. Each with a slice of its own,
+ * three short pieces and the one they interrupted took four slices of the same frame: 180 ms of it, where 48 were meant.
+ */
+export class Turn {
+  private ms = 0
+  private at = -Infinity
+  /** ms of this frame's share that are gone. Nothing booked for a while: frames have passed that nobody waited for */
+  spent(now: number): number { return now - this.at > 50 ? 0 : this.ms }
+  add(ms: number, now: number): void { this.ms = this.spent(now - ms) + ms; this.at = now }
+  /** a new frame */
+  renew(): void { this.ms = 0 }
+}
+const nextSlice = (turn?: Turn | null): Promise<void> => {
+  if (typeof requestAnimationFrame !== 'function') return new Promise((r) => setTimeout(() => { turn?.renew(); r() }, 0))
   return new Promise((r) => {
     let done = false
     const fin = () => {
       if (done) return
       done = true
+      turn?.renew()
       r()
     }
     // after the frame, not in it: a slice run inside the frame's own task holds the picture back from
@@ -80,6 +94,7 @@ export const sliceWatch: { on: ((ms: number, from: string, to: string) => void) 
 
 export class Budget {
   private sliceMs: number | (() => number)
+  private turn: Turn | null
   /** run after each yield, before the work goes on: where a road that is due gets in */
   between: (() => Promise<void>) | null = null
   private sliceStart = performance.now()
@@ -90,9 +105,10 @@ export class Budget {
   private total = 0
   readonly stats: BudgetStats = { workMs: 0, yields: 0, elapsedMs: 0, worstSliceMs: 0 }
 
-  /** @param sliceMs how long to work before handing the frame back; a function is asked each time and is not scaled */
-  constructor(sliceMs: number | (() => number) = 8) {
+  /** @param sliceMs how long to work before handing the frame back; a function is asked each time and is not scaled; `turn`: shared with the budgets before and after it */
+  constructor(sliceMs: number | (() => number) = 8, turn: Turn | null = null) {
     this.sliceMs = sliceMs
+    this.turn = turn
   }
 
   /** optional: drives a progress readout, called at most once per yield */
@@ -114,7 +130,7 @@ export class Budget {
     const now = performance.now()
     const slice = now - this.sliceStart
     // the frame governor's share (streamscale.ts): a slice shrinks while the frame is over budget
-    if (slice < (typeof this.sliceMs === 'function' ? this.sliceMs() : this.sliceMs * streamScale)) return
+    if (slice + (this.turn?.spent(this.sliceStart) ?? 0) < (typeof this.sliceMs === 'function' ? this.sliceMs() : this.sliceMs * streamScale)) return
     // A HIDDEN TAB HAS NO FRAMES TO PROTECT. requestAnimationFrame is paused outright there, and
     // setTimeout is clamped to about 1 Hz, so yielding costs a second an item and a 427-branch
     // build never finishes — measured crawling 1 -> 46 of 427 in a minute before this check, and
@@ -132,7 +148,7 @@ export class Budget {
     sliceStats.slices++
     this.stats.yields++
     this.onProgress?.(this.done, this.total)
-    await nextSlice()
+    await nextSlice(this.turn)
     if (this.between) await this.between()
     this.sliceFrom = here
     this.sliceStart = performance.now()
@@ -140,7 +156,7 @@ export class Budget {
 
   /**
    * Wait for something done elsewhere: a worker's answer, a file. Nothing of the frame is spent meanwhile, so it
-   * is not part of a slice, and the work after it has a slice to itself.
+   * is not part of a slice. An answer that is there already is no new frame: what a `turn` has spent stays spent.
    */
   async waiting<R>(p: Promise<R> | R): Promise<R> {
     this.book(performance.now() - this.sliceStart, 'waiting')
@@ -150,6 +166,7 @@ export class Budget {
     if (sliceWatch.on && slice > 12) sliceWatch.on(slice, this.sliceFrom, `${why}\n${new Error().stack ?? ''}`)
     if (slice > this.stats.worstSliceMs) this.stats.worstSliceMs = slice
     this.stats.workMs += slice
+    this.turn?.add(slice, performance.now())
   }
 
   /** close the books — `stats.elapsedMs` is wall clock including the time spent yielded */

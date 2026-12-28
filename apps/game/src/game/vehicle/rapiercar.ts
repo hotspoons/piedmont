@@ -60,6 +60,8 @@ export class RapierCar implements DrivableCar {
   private readonly vehicle: Vehicle
   private readonly surface: Surface
   /** what `place` should put the car back on, for `recover` */
+  /** put somewhere and not driven yet: its brake holds even when another car runs into it on a hill */
+  private untouched = true
   private lastInput: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false }
 
   constructor(vehicle: Vehicle, surface: Surface, model?: THREE.Object3D | null, ownLamps = false) {
@@ -147,6 +149,7 @@ export class RapierCar implements DrivableCar {
   /** set it rolling along its nose at `v` m/s: the speed the player arrived with */
   push(v: number): void {
     this.vehicle.body.setLinvel({ x: this.forward.x * v, y: 0, z: this.forward.z * v }, true)
+    if (v) this.untouched = false
   }
 
   /** m/s, in the world: x east, y up, z south */
@@ -184,6 +187,7 @@ export class RapierCar implements DrivableCar {
     // Above the ground rather than on it: the suspension settles in a step or two, and a car placed
     // exactly at ground level starts with its springs already compressed through the road.
     this.vehicle.place(x, g + T.CAR_RIDE + 0.4, z, yaw)
+    this.untouched = true
     this.event = 'none'
     this.sync()
   }
@@ -209,7 +213,8 @@ export class RapierCar implements DrivableCar {
    */
   tick(_dt: number, input: CarInput) {
     this.lastInput = input
-    this.vehicle.control(standing(input, this.vehicle.state.speed) ? HELD : input)
+    if (input.throttle || input.brake || input.handbrake) this.untouched = false
+    this.vehicle.control(this.untouched || standing(input, this.vehicle.state.speed) ? { ...HELD, steer: input.steer } : input)
     this.sync()
   }
 
