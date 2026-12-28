@@ -26,6 +26,7 @@ import { VEHICLES } from '../vehicles/library'
 import { carBody } from '../vehicles/cars'
 import type { Vehicle as DefinedVehicle } from '../vehicles/registry'
 import * as THREE from 'three'
+import { steadyBulb, steadyLamp } from '../../visuals/steadylamp'
 import { addComponent } from 'bitecs'
 import { ActorWorld, setPhysical, spawnVehicle } from '../actors/actorworld'
 import { hasComponent, removeComponent } from 'bitecs'
@@ -184,10 +185,10 @@ interface Road extends RoadChain {
  * Posted limits by road class, m/s. OSM `maxspeed` is not baked into the chains, so this is the
  * best that can be said — and it is what a driver does on an unsigned road anyway.
  */
-const HEAD_BULB = new THREE.BoxGeometry(0.07, 0.1, 0.22)
-const TAIL_BULB = new THREE.BoxGeometry(0.05, 0.08, 0.16)
-const HEAD_BULB_MAT = new THREE.MeshBasicMaterial({ color: 0xfff1c9 })
-const TAIL_BULB_MAT = new THREE.MeshBasicMaterial({ color: 0xff1c14 })
+const HEAD_BULB = steadyLamp(new THREE.BoxGeometry(0.07, 0.1, 0.22))
+const TAIL_BULB = steadyLamp(new THREE.BoxGeometry(0.05, 0.08, 0.16))
+const HEAD_BULB_MAT = steadyBulb(new THREE.MeshBasicMaterial({ color: 0xfff1c9 }))
+const TAIL_BULB_MAT = steadyBulb(new THREE.MeshBasicMaterial({ color: 0xff1c14 }))
 
 /** The spots a car may switch on. The bulbs are always in the group; the spots stay off until a frame spends budget on them. */
 interface LampRig { heads: THREE.SpotLight[]; tails: THREE.SpotLight[] }

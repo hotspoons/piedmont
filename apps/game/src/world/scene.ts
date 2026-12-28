@@ -4315,7 +4315,13 @@ if (uLodOn > 0.5) {
         const d = edgeDistance(x, z).d
         // the wheels blow it out of the lanes and the kerb stops it
         if (d < -0.75 || footprints.inside(x, -z, 0.05) || channels.at(x, z, 0.4) || (clearPolys.length && clearedAt(x, -z))) return 0
-        return d < 1.1 ? 1 : lotCover.at(x, z) ? 0.3 : grassBlockedOut(x, z) ? 0.35 : d < 4 ? 0.2 : 0.05
+        if (d < 1.1) return 1
+        const lot = lotCover.at(x, z), paved = lot || grassBlockedOut(x, z)
+        if (!paved) return d < 4 ? 0.2 : 0.04
+        // and a wall stops it as well as a kerb does, and so does the edge of an island among the cars
+        if (footprints.inside(x, -z, 1.3)) return 0.95
+        const open = (a: number, b: number) => !lotCover.at(x + a, z + b) && !grassBlockedOut(x + a, z + b)
+        return open(0.8, 0) || open(-0.8, 0) || open(0, 0.8) || open(0, -0.8) ? 0.95 : 0.36
       },
       height: (x, z) => {
         const e = edgeDistance(x, z)

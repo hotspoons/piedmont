@@ -118,6 +118,8 @@ body.no-map .gh-job[hidden] ~ .gh-read { bottom: var(--map-y); }
 
 /* the spell and the weapon in hand */
 .gh-hand { position: absolute; right: calc(var(--s5) + env(safe-area-inset-right)); bottom: var(--map-y); display: grid; justify-items: end; gap: var(--s3); text-shadow: var(--hud-shadow); }
+/* the credits, while they are open, have the corner itself (attribution.ts) */
+body:has(#attribution .attrib-card:not([hidden])) .gh-hand { bottom: calc(var(--map-y) + var(--credits-h, 0px) + var(--s4)); }
 .gh-hand svg { display: block; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 85%)); }
 .gh-name { font-size: var(--text-sm); font-weight: var(--weight-medium); opacity: 0; transition: opacity var(--dur-3) var(--ease); }
 .gh-hand.live .gh-spell.sel .gh-name, .gh-hand.live .gh-weapon .gh-name { opacity: 1; }

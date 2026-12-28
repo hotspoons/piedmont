@@ -37,9 +37,9 @@ const table = (...v: number[]): UpkeepAmounts => Object.fromEntries(EFFECTS.map(
 //                                                                                        lawn  mow   weeds joint grit  litt  stain wall  paint roof  rust  thing glass cars  spread
 export const UPKEEP: UpkeepVariant[] = [
   { id: 'idyllic', label: 'Idyllic', note: 'Every lawn mown, every wall clean', level: 0, amounts: table(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) },
-  { id: 'lived-in', label: 'Lived-in', note: 'An ordinary street, a few years since the last paint', level: 0.35, amounts: table(0.3, 0.26, 0.42, 0.4, 0.4, 0.1, 0.42, 0.38, 0.14, 0.34, 0.2, 0.36, 0.2, 0.3, 0.6) },
-  { id: 'worn', label: 'Worn', note: 'Weeds in the joints, streaks down the walls, rust on the rails', level: 0.65, amounts: table(0.58, 0.5, 0.68, 0.7, 0.68, 0.34, 0.7, 0.66, 0.42, 0.62, 0.5, 0.64, 0.45, 0.52, 0.7) },
-  { id: 'neglected', label: 'Neglected', note: 'Nobody has been here with a mower or a brush for a long time', level: 1, amounts: table(0.92, 1, 1, 1, 1, 0.85, 1, 1, 0.85, 1, 0.9, 1, 0.85, 0.85, 0.55) },
+  { id: 'lived-in', label: 'Lived-in', note: 'An ordinary street, a few years since the last paint', level: 0.35, amounts: table(0.3, 0.26, 0.42, 0.4, 0.4, 0.26, 0.42, 0.38, 0.14, 0.34, 0.2, 0.36, 0.2, 0.3, 0.6) },
+  { id: 'worn', label: 'Worn', note: 'Weeds in the joints, streaks down the walls, rust on the rails', level: 0.65, amounts: table(0.58, 0.5, 0.68, 0.7, 0.68, 0.58, 0.7, 0.66, 0.42, 0.62, 0.5, 0.64, 0.45, 0.52, 0.7) },
+  { id: 'neglected', label: 'Neglected', note: 'Nobody has been here with a mower or a brush for a long time', level: 1, amounts: table(0.92, 1, 1, 1, 1, 1, 1, 1, 0.85, 1, 0.9, 1, 0.85, 0.85, 0.55) },
 ]
 export const upkeepVariant = (id: string): UpkeepVariant | null => UPKEEP.find((v) => v.id === id) ?? null
 

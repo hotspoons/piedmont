@@ -146,6 +146,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { ToneOutputPass } from './visuals/localtone'
 import { sceneSize, setSceneSize } from './visuals/scenesize'
+import { setLampPixel } from './visuals/steadylamp'
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -471,8 +472,9 @@ function devNote(message: string): void {
 
 /** the clock, set by hand and remembered in this browser */
 function setWorldTime(date: string, time: string): void {
+  // another hour of the same day is no other season: only a date picked lets go of one picked by hand
+  if (date !== worldClock.parts(siteZone()).date) { seasonPinned = false; letSeasonKnobGo() }
   worldClock.setLocal(siteZone(), date, time)
-  seasonPinned = false
   saveClockPin({ follow: 'set', date, time }, realDate(), localStorage, sessionStorage)
   applySky(season, false)
 }
@@ -5261,10 +5263,12 @@ function followDate() {
 }
 /** the season back to what the date says: the leaves turn as the days go by */
 function seasonByDate(): void {
+  letSeasonKnobGo()
   seasonPinned = false
   applySky(season, false)
 }
-function setSeason(s: Season) {
+function setSeason(s: Season, byKnob = false) {
+  if (!byKnob) letSeasonKnobGo()
   season = s
   seasonPinned = true
   applySky(s)
@@ -5312,10 +5316,20 @@ const upkeepChoice = () => ({
   options: [{ value: 'world', label: `As the world has it (${resolveUpkeep(worldUpkeep)?.label ?? ''})` }, ...UPKEEP.map((v) => ({ value: v.id, label: v.label }))],
 })
 /** the F6 season knob (tuning.ts SEASON, -1 = leave the selector alone) */
+let seasonKnob = -1
 function applySeasonKnob() {
+  // only when IT was moved: any other knob, upkeep's too, used to put this one's season back over a date picked since
+  if (T.SEASON === seasonKnob) return
+  seasonKnob = T.SEASON
   if (T.SEASON < 0) return
   const want = SEASONS[Math.min(3, Math.max(0, Math.round(T.SEASON)))]
-  if (want !== season) setSeason(want)
+  setSeason(want, true)
+}
+/** a season or a date chosen anywhere else is the last word: the knob goes back to "use the selector" */
+function letSeasonKnobGo(): void {
+  if (T.SEASON < 0) return
+  seasonKnob = -1
+  tuneUI.access.release('SEASON')
 }
 /**
  * A knob moved. The F6 panel and `window.piedmont.tune.set` both come through here, so a probe
@@ -6679,6 +6693,7 @@ function frame() {
      */
     flood.begin()
     lightGrid.begin()
+    setLampPixel(camera.fov, camera.zoom, sceneSize.height)
     lightGrid.level = skyNight
     missiles?.light(lightGrid)
     {

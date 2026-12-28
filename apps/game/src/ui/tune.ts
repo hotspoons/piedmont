@@ -381,6 +381,16 @@ export class TuneUI {
         if (this.show(k)) this.moved(this.tabOf.get(name)!, k)
         return true
       },
+      /** put back to what it came with, and nobody's opinion any more; the world is not told */
+      release: (name: string): void => {
+        const k = this.keys.get(name), tab = this.tabOf.get(name)
+        if (!k) return
+        k.set(k.default)
+        this.touched.delete(name)
+        this.show(k)
+        if (tab) this.persist(tab)
+        this.markGroups()
+      },
       names: () => [...this.keys.keys()],
       /**
        * Write a knob with no side effects but the knob itself.

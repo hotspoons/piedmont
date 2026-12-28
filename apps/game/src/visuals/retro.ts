@@ -154,7 +154,7 @@ export const RETRO_PARS = /* glsl */ `
    */
   float retroAt(vec3 worldPos, vec3 nrm, float facing) {
     if (uLampOn <= 0.0 || uRetro <= 0.0) return 0.0;
-    float sum = 0.0;
+    float sum = 0.0, away = 1e4;
     for (int k = 0; k < ${LAMPS}; k++) {
       vec3 dir;
       float reach = lampReach(worldPos, k, dir);
@@ -163,8 +163,11 @@ export const RETRO_PARS = /* glsl */ `
       // mix(1.0, dot(NaN), 0.0) is NaN because GLSL multiplies before it adds
       float ang = facing > 0.0 ? mix(1.0, max(dot(nrm, -dir), 0.0), facing) : 1.0;
       sum += reach * ang;
+      away = min(away, distance(worldPos, uLampPos[k]));
     }
-    return min(sum, 1.4) * uRetro * uLampOn;
+    // far off a sign or a line is a pixel or two wide: several times brighter than white there, it flickers as you
+    // drive, and the glow round it flickers with it. White is enough to read it by
+    return min(sum, 1.4) * min(uRetro, mix(8.0, 1.1, smoothstep(12.0, 70.0, away))) * uLampOn;
   }
 `
 

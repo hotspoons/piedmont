@@ -4,7 +4,7 @@ import { FloorMap, floorUniforms } from '../src/flora/undergrowth'
 import { SMALL } from '../src/flora/understorey'
 import * as T from '../src/tuning'
 import { bloomOn, installUpkeepChunks, setUpkeepAmounts, upkeep, upkeepNow, upkeepUniforms, upkeepVersion } from '../src/visuals/upkeep'
-import { litterIn } from '../src/world/litter'
+import { KINDS, litterIn } from '../src/world/litter'
 import { Strays } from '../src/world/strays'
 import { amountsAt, EFFECTS, localAmount, lotOf, placeOf, resolveUpkeep, UPKEEP, UPKEEP_DEFAULT, UpkeepAsk, UpkeepField } from '../src/world/upkeep'
 
@@ -108,6 +108,13 @@ describe('litter', () => {
     expect(count(1, () => 0)).toBe(0)
     expect(count(0.8, () => 1)).toBeGreaterThan(count(0.3, () => 1))
     expect(count(0.8, () => 1, 0.3)).toBeLessThan(count(0.8, () => 1) * 0.5)
+  })
+  it('has sacks and tyres only where nobody looks after the place, and only against something', () => {
+    const kinds = (a: number, k: number) => { const s = new Set<number>(); for (let i = -20; i < 20; i++) for (let j = -20; j < 20; j++) for (const b of litterIn(i, j, { amount: () => a, keeps: () => k }, 1)) s.add(b.kind); return s }
+    const big = KINDS.map((k, i) => (k[2] >= 0.45 ? i : -1)).filter((i) => i >= 0)
+    expect(big.every((i) => kinds(1, 1).has(i))).toBe(true)
+    expect(big.some((i) => kinds(0.3, 1).has(i) || kinds(1, 0.5).has(i))).toBe(false)
+    expect(kinds(0.3, 1).size).toBeGreaterThan(6)
   })
 })
 

@@ -18,6 +18,7 @@
 import { globeLamp } from './roadside'
 import type { Lamp } from '../visuals/lightgrid'
 import * as THREE from 'three'
+import { steady, steadyLamp } from '../visuals/steadylamp'
 import { upkeep } from '../visuals/upkeep'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Manifest } from './site'
@@ -171,6 +172,7 @@ function shapes(): { solid: Record<string, THREE.BufferGeometry>; glow: Record<s
   ])
   // a parking meter: the pipe, the housing with its domed window
   solid.meter = merge([cyl(0.03, 1.15, STEEL, 0, 0, 0, 8), cyl(0.045, 0.06, IRON, 0, 1.12, 0, 10), box(0.17, 0.2, 0.1, IRON, 0, 1.18, 0), lying(0.085, 0.1, IRON, 'z', 0, 1.38), lying(0.06, 0.106, STEEL, 'z', 0, 1.39), box(0.1, 0.05, 0.106, STEEL, 0, 1.24, 0)])
+  for (const g of Object.values(glow)) if (!g.getAttribute('aLampMid')) steadyLamp(g)
   for (const g of [...Object.values(solid), ...Object.values(glow)]) g.computeBoundingSphere()
   SHAPES = solid
   GLOWS = glow
@@ -188,10 +190,11 @@ function materials() {
     glowMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: new THREE.Color(0xffd79a), emissiveIntensity: 2.4 })
     // lit by the windows' night level: dark by day, a warm globe at night
     glowMat.onBeforeCompile = (shader) => {
+      steady(shader)
       shader.uniforms.uWindowNight = windowUniforms.uWindowNight
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform float uWindowNight;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= uWindowNight;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= uWindowNight * vLampShare;')
     }
     glowMat.customProgramCacheKey = () => 'streetkit-glow'
   }

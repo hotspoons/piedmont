@@ -138,8 +138,9 @@ and 10 m imagery are coarser. The elevation model is a surface model, so in wood
 sit on the tree tops.
 
 Licences: USGS, NAIP and LANDFIRE data are public domain; OpenStreetMap is ODbL and Macrostrat and
-the Meta/WRI canopy model are CC-BY, so attribution is required. The game shows a small attribution
-for the sources a world was built from.
+the Meta/WRI canopy model are CC-BY, so attribution is required. A small card in the
+bottom right corner of the game names what the licences ask to have named; **Hide** folds it to one line, and
+**All sources** lists everything a world was built from, with the licences.
 
 ## Where the OpenStreetMap data comes from
 

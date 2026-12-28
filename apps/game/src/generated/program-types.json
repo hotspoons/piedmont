@@ -24,7 +24,7 @@
   "apps/game/src/game/powers/spells.ts": "62bff0703dfc8ac9",
   "apps/game/src/game/powers/pickups.ts": "eb30b7980e9a09e8",
   "apps/game/src/game/powers/powers.ts": "23e66e9d5d51570e",
-  "apps/game/src/world/upkeep.ts": "c6664ed8e3cedd0a",
+  "apps/game/src/world/upkeep.ts": "18220c1d42472a2f",
   "apps/game/src/game/modes/api.ts": "0432b659a5146e8b",
   "apps/game/src/game/modes/registry.ts": "9701b541e069a9ad",
   "apps/game/src/game/session/gamepolicy.ts": "b42c26a6c16e8a6a",

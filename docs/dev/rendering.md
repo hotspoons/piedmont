@@ -205,6 +205,10 @@ without knowing; there is nothing to add per material.
   runs only the few that reach it. Up to 1,056 lamps, 12 to a 6 m cell. Add lamps with
   `lightGrid.setGroup(key, lamps)` (they stand still) or `begin/add/end` (they move). Do not add a
   `PointLight`: three charges every pixel for it and recompiles the world.
+  A full cell keeps the lamps that light it most, not the ones nearest the eye, or lamps take turns as you move.
+- **Lamps that hold still** (`visuals/steadylamp.ts`): a small bright shape thinner than a pixel comes and goes as the
+  eye moves, and bloom makes a pulsing halo of it. `steadyLamp(geometry)` and `steady(shader)` (or `steadyBulb(material)`)
+  keep it two pixels wide and dim it by what it gained. Use them for anything small that is brighter than white.
 - **Shaders that light themselves** (grass, cards, paint, signs) include `SCENE_LIGHT_PARS`
   (`visuals/scenelight.ts`) and get the same sun, sky, shadows and lamps in the same units.
 
@@ -285,7 +289,7 @@ settled layer, so snow falls on the dirt and the wet darkens it. `installUpkeepC
 | `visuals/pavement.ts`, `visuals/flags.ts` | grit and leaves at the kerb, oil where cars stand, tyre marks, mildew, what grows in joints |
 | `visuals/facadeproc.ts`, `visuals/windows.ts` | streaks, algae on the north side, splash, chalked and peeling paint, roof streaks and moss, dirty glass |
 | `world/strays.ts` | weeds standing along walls, fences, guard rails, poles and lots: more plants for the undergrowth's own instancing |
-| `world/litter.ts` | cups, cans, bottles, bags and paper within 46 m: one draw call, at most 420 of them |
+| `world/litter.ts` | cups, cans, bottles, bags, paper, food boxes and cardboard within 56 m, and sacks and tyres where a place is badly kept: a draw call a kind, at most 420 of each. They gather in gutters, against walls and at the edges of car parks |
 
 `UPKEEP_WEEDS` and `UPKEEP_LITTER` are the detail level's share of the last two. The knob is the live value, as
 `WEATHER` is; `UpkeepAsk` holds a table somebody brought for as long as the knob stands where it put it.
