@@ -5,6 +5,8 @@ use crate::light::SEASONS;
 use piedmont_engine::{by_the_sun, input::Pad, weather::Choice, World};
 use serde_json::{json, Value};
 
+/// the maps that come with the program, by the name of their folder and as people call them; the first is where one begins
+pub fn ours() -> Vec<(String, String)> { serde_json::from_str(include_str!("../../../tools/maps.json")).expect("tools/maps.json") }
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64 }
@@ -39,7 +41,7 @@ enum Act { Up, Down, Left, Right, Take, Back }
 const WAITS: f64 = 0.4;
 const AGAIN: f64 = 0.11;
 /// how many letters wide it is, and where in a line the choice begins
-const WIDE: usize = 46;
+const WIDE: usize = 54;
 const AT: usize = 11;
 
 pub struct Menu {
@@ -69,7 +71,11 @@ impl Menu {
     }
     fn here(&mut self) { self.map = self.maps.iter().position(|m| Some(&m.0) == self.now.map.as_ref()).unwrap_or(0) }
     /// the maps there are, once they are known
-    pub fn know(&mut self, maps: Vec<(String, String)>) { self.maps = maps; self.here() }
+    pub fn know(&mut self, names: Vec<String>) {
+        let ours = ours();
+        self.maps = names.into_iter().map(|n| { let t = ours.iter().find(|o| o.0 == n).map_or(n.clone(), |o| o.1.clone()); (n, t) }).collect();
+        self.here()
+    }
     /// A key by the browser's name for it, as it goes down, or down again by being held. True: it was the menu's, and nobody else is to have it.
     pub fn key(&mut self, w: &mut World, code: &str, again: bool) -> bool {
         if code == "Escape" { if !again { if self.keys { self.keys = false } else { self.show(w, !self.open) } } return true }
@@ -202,7 +208,7 @@ impl Menu {
     }
 }
 /// dots of the picture for one of a letter's
-pub(crate) fn dot(size: [u32; 2]) -> f32 { (size[1] as f32 / 360.0).floor().max(1.0) }
+pub(crate) fn dot(size: [u32; 2]) -> f32 { (size[1] as f32 / 360.0).min(size[0] as f32 / (WIDE as f32 * 8.0 + 24.0)).floor().max(1.0) }
 /// from one line to the next, in a letter's dots
 pub(crate) const STEP: f32 = 13.0;
 fn east(w: &World) -> f64 { w.site.as_ref().map_or(-76.7, |s| s.place[0]) }
@@ -238,12 +244,12 @@ mod tests {
     #[test]
     fn a_pad_alone_is_enough() {
         let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
-        m.know(vec![("a".into(), "A town".into()), ("b".into(), "B town".into())]);
+        m.know(vec!["a".into(), "b".into()]);
         m.now.map = Some("a".into());
         press(&mut m, &mut w, 9);
         assert!(m.open && w.paused);
         press(&mut m, &mut w, 13); press(&mut m, &mut w, 15);
-        assert!(m.lines(&w).iter().any(|l| l.1 && l.0.contains("B town")));
+        assert!(m.lines(&w).iter().any(|l| l.1 && l.0.contains("< b ")));
         press(&mut m, &mut w, 0);
         assert!(!m.open && !w.paused && m.asks == [Ask::Map("b".into())] && m.changed);
         // down to the weather, one on

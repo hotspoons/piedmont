@@ -169,7 +169,7 @@ impl Play<'_> {
         if !on { for b in ["Mouse0", "Mouse1", "Mouse2"] { self.game.world.input.release(b) } }
     }
     fn picture(&mut self, l: &ActiveEventLoop) {
-        if let Ok(v) = self.find.try_recv() { self.menu.know(v.iter().map(|m| (m.0.clone(), m.0.clone())).collect()); self.maps = v }
+        if let Ok(v) = self.find.try_recv() { self.menu.know(v.iter().map(|m| m.0.clone()).collect()); self.maps = v }
         if self.next.as_ref().is_some_and(|n| n.1) { let m = self.next.take().unwrap().0; self.open(m) }
         let panel = self.next.as_mut().map(|n| { n.1 = true; vec![format!("opening {} ...", n.0 .0)] }).unwrap_or_else(|| self.panel());
         let (now, w) = (Instant::now(), &mut self.game.world);

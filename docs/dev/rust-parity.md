@@ -211,6 +211,8 @@ Each is nearly alone in its files.
 
 ## Worlds that touch
 
+`docs/dev/joining-maps.md` (it comes with look/bridges) was measured over more maps and says what the bake could do.
+
 A wish for after this list: neighbouring maps are loaded side by side and joined at their edges while the game runs, with nothing baked again. This is what is there, what is missing, and what new code must not do.
 
 ### What the maps say today

@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import json
 import math
 import os
 import plistlib
@@ -119,8 +120,9 @@ The ground round the map         Photographs: ESA WorldCover Sentinel-2 composit
 """
 
 
-# what goes into the app when nobody says otherwise; the first is where a new player begins (crates/app/src/options.rs, HOME)
-MAPS = ("crofton-world", "odenton-md", "gambrills-md", "bowie-md")
+# What goes into the program when nobody says otherwise, here and on Windows; the first is where a new player begins, in the page too.
+# The engine has the names from the same file (crates/view/src/menu.rs, OURS).
+MAPS = [slug for slug, _ in json.loads((RUST / "tools" / "maps.json").read_text())]
 
 
 def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
@@ -316,7 +318,7 @@ def main() -> None:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--sign", action="store_true", help="with the certificate in the environment")
     a.add_argument("--bundle", action="store_true", help="do not build")
-    a.add_argument("--map", action="append", help="a map that goes into the app (those in MAPS)")
+    a.add_argument("--map", action="append", help="a map that goes into the app (those of tools/maps.json, in data/sites)")
     a.add_argument("--profile", default="release")
     a.add_argument("--jobs", default="16")
     a.add_argument("--work", type=Path, default=RUST / "target" / "macos")

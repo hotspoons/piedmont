@@ -38,7 +38,6 @@ RUST = HERE.parents[1]
 REPO = RUST.parent
 TARGET = "x86_64-pc-windows-gnullvm"
 FEATURES = ["--no-default-features", "--features", "quickjs"]  # (there is no V8 for this target)
-MAPS = ["crofton-world", "odenton-md", "gambrills-md", "bowie-md"]
 # NSIS keeps its data in one file that must stay under 2 GB
 MOST = 2_000_000_000
 # what Windows 10 and 11 have; "api-ms-win-" are names for parts of these
@@ -53,8 +52,8 @@ def load(name: str, at: Path):
     return m
 
 
-mac = load("macos_app", RUST / "tools" / "macos" / "app.py")  # the icon's picture and the maps' credits
-run = mac.run
+mac = load("macos_app", RUST / "tools" / "macos" / "app.py")  # the icon's picture, the maps and their credits
+run, MAPS = mac.run, mac.MAPS
 
 
 def said(*a: str | Path, **k) -> str:

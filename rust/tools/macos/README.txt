@@ -12,9 +12,9 @@ PIEDMONT
 
      xattr -dr com.apple.quarantine /Applications/Piedmont.app
 
-It needs a Mac with Apple silicon and macOS 11 or later. Four maps
-are inside (Crofton, Odenton, Gambrills and Bowie, Maryland); it plays
-without a network.
+It needs a Mac with Apple silicon and macOS 11 or later. The map is
+inside (Crofton, Odenton, Gambrills and Bowie, Maryland, in one piece); it
+plays without a network.
 
 KEYS
   W A S D or arrows  drive, walk        G    get in, get out

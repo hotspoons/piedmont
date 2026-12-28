@@ -1,7 +1,8 @@
 PIEDMONT
 
 It needs Windows 10 or 11 of 64 bits and a graphics card with a driver of
-the last few years. It is in the Start menu. The maps are inside; it plays
+the last few years. It is in the Start menu. The map is inside
+(Crofton, Odenton, Gambrills and Bowie, Maryland, in one piece); it plays
 without a network, and asks no service for anything.
 
 INSTALLING
