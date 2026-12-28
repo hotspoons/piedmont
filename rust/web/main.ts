@@ -2,7 +2,7 @@
 // and nothing of either is here. `#<map>` says which map; `?vehicle=`, `?at=<east>,<north>`, `?traffic=`, `?seed=`,
 // `?handling=`, `?time=` (an hour by the sun, or 2026-10-15T14:00Z) `?season=` and `?weather=` (clear, rain, sleet, snow, ice, cloudy, overcast, storm, simulated) say how to begin, `?data=` where the maps are, `?scale=` how many dots the picture has for
 // one of the page's, `?mute` is without sound, `?program=<name>` which TypeScript game of games/ is played, and `?memory=` and `?card=` how many MB the game may take of the computer's memory and of the card's.
-import init, { ask, num as number, Page } from './piedmont_web.js'
+import init, { ask, num as number, Page, prepare } from './piedmont_web.js'
 import { sound } from './sound.js'
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -41,7 +41,7 @@ async function main() {
   // (a map may have no list of its bridges, and no ground round it)
   await get('index.json', { cache: 'no-cache' }).then((r) => r.json()).then((x: { format?: string; files?: Record<string, string> }) => { if (x.format === 'piedmont-files-1') names = x.files ?? {} }).catch(() => {})
   const text = (name: string) => get(name).then((r) => r.text()), maybe = (name: string) => text(name).catch(() => undefined)
-  const [manifest, bridges, outer, wasm] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init()])
+  const [manifest, bridges, outer, wasm] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init().then((w) => { prepare(); return w })])
   note('files')
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
@@ -61,7 +61,7 @@ async function main() {
   const queue: [number, string][] = []
   const bytes = async (name: string) => new Uint8Array(await (await get(name)).arrayBuffer())
   const next = () => {
-    while (out < 8 && queue.length) {
+    while (out < 12 && queue.length) {
       const [id, name] = queue.shift()!
       out++
       bytes(name).then((b) => page.arrived(id, b, ''), (e: Error) => page.arrived(id, undefined, e.message)).finally(() => { out--; next() })
