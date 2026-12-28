@@ -25,7 +25,7 @@ REACH = {"large_airport": 170, "medium_airport": 120, "small_airport": 45, "heli
 SIZE = {"large_airport": "large", "medium_airport": "medium", "small_airport": "small", "heliport": "heliport"}
 #: heliports are many (every hospital has one): the nearest are plenty
 MOST = {"heliport": 12, "small_airport": 20}
-MILITARY = re.compile(r"\b(Air Force|Air Base|Air Reserve|AFB|Naval Air|Naval Station|Army (Air|Heli)|Marine Corps|RAF|Joint Base|Air National Guard|Military)\b", re.I)
+MILITARY = re.compile(r"\b(Air Force|Air Base|Air Reserve|AFB|Naval Air|Naval Station|Army (?:Air|Heli)\w*|Marine Corps|RAF|Joint Base|Air National Guard|Military)\b", re.I)
 FT = 0.3048
 
 
