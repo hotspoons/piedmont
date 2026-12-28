@@ -2,6 +2,7 @@
 use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::{files::{breath, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}};
 use crate::{drives::{floor, Garage, Town}, house::Build, street::Streets};
+use piedmont_core::terrain::rim;
 use piedmont_render::{way, Corner, Gpu, Level, Piece, Scene};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
@@ -48,6 +49,9 @@ async fn piece(t: &Tile, town: &Town, photo: Option<Result<Vec<u8>, String>>) ->
     let mut idx = m.idx.clone();
     breath().await;
     let s = Streets::new(t, town).await.all().await;
+    // (the wall round the edge begins at the posts there, and goes down with them)
+    let edge = rim(m.cols, m.rows);
+    for (c, down) in ground.iter_mut().zip(s.sunk.iter().chain(edge.iter().chain(&edge).map(|r| &s.sunk[*r]))) { c.at[1] -= down }
     let Build { v: houses, idx: mut house_idx, fronts } = stands(t, town).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);

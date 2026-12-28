@@ -176,7 +176,7 @@ fn normals_lanes<L: Lanes<E = f32>>(p: &[Vec<f32>; 3], cols: usize, rows: usize,
 }
 
 /// the grid's edge, round once and closed: `rimOf` in lod/sheetcover.ts
-fn rim(cols: usize, rows: usize) -> Vec<usize> {
+pub fn rim(cols: usize, rows: usize) -> Vec<usize> {
     let last = rows - 1;
     (0..cols - 1).chain((0..last).map(|r| r * cols + cols - 1)).chain((1..cols).rev().map(|c| last * cols + c)).chain((1..rows).rev().map(|r| r * cols)).chain([0]).collect()
 }

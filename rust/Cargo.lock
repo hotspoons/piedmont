@@ -2890,6 +2890,7 @@ version = "0.0.0"
 dependencies = [
  "font8x8",
  "image",
+ "piedmont-core",
  "piedmont-engine",
  "piedmont-os",
  "piedmont-render",

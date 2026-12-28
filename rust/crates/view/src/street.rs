@@ -1,6 +1,6 @@
 //! The streets of one tile of ground as the renderer's corners: ribbons of asphalt that lie on the ground, a gutter and
 //! a kerb along those that have one, turned round the corners, walks, drives, and the lawn banked up behind a kerb.
-use piedmont_engine::{files::breath, plan::{area, ears, Plan, Road, Ways}, site::Tile};
+use piedmont_engine::{files::breath, plan::{area, ears, from_ring, within, Plan, Road, Ways}, site::Tile};
 use piedmont_render::{way, Corner, Way};
 use crate::drives::Town;
 
@@ -47,7 +47,7 @@ fn stations(l: &[P], step: f64) -> Vec<(P, P, f64)> {
     out
 }
 
-pub struct Streets<'a> { t: &'a Tile, plan: &'a Plan, /** the drives no map has, each with its width along it and what it is laid in */ made: Ways, wide: Vec<(Vec<f64>, f64)>, pub ways: Vec<Way>, pub idx: Vec<u32>, /** the banks behind the kerbs, for the ground's own mesh */ pub banks: Vec<[Corner; 4]>, lo: P, hi: P }
+pub struct Streets<'a> { t: &'a Tile, plan: &'a Plan, /** the drives no map has, each with its width along it and what it is laid in */ made: Ways, wide: Vec<(Vec<f64>, f64)>, pub ways: Vec<Way>, pub idx: Vec<u32>, /** the banks behind the kerbs, for the ground's own mesh */ pub banks: Vec<[Corner; 4]>, /** m: how far each post of the ground is let down, so that it does not come up through what lies on it */ pub sunk: Vec<f32>, lo: P, hi: P }
 /// one side of a road at a place: how far out its asphalt goes, how high its kerb stands, and whether it has one at all
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Side { out: f64, tall: f64, kerb: bool }
@@ -65,7 +65,21 @@ impl<'a> Streets<'a> {
             breath().await;
             if let Some(d) = &town.house(i).drive { made.push(Road { line: d.line.iter().map(|p| [p[0], -p[1]]).collect(), half: d.half[0], ..Road::default() }); wide.push((d.half.clone(), d.tone)) }
         }
-        Streets { t, plan, made: Ways::new(made), wide, ways: vec![], idx: vec![], banks: vec![], lo, hi }
+        Streets { t, plan, made: Ways::new(made), wide, ways: vec![], idx: vec![], banks: vec![], sunk: vec![0.0; t.mesh.cols * t.mesh.rows], lo, hi }
+    }
+    /// The ground is straight between its posts, some metres apart, and a street between other points of the same hill: so
+    /// one shows through the other where the hill bends. The posts well inside a street go down a little, and those at its
+    /// edge stay, or there would be a gap. `deep`: how far inside a place is, m. Only the picture has it: the ground that is driven on is as it was.
+    fn sink(&mut self, lo: P, hi: P, deep: impl Fn(P) -> f64) {
+        let (m, t) = (&self.t.mesh, self.t);
+        let of = |p: P| t.place(p[0].clamp(self.lo[0], self.hi[0]), p[1].clamp(self.lo[1], self.hi[1])).map(|f| f.0);
+        let (Some(a), Some(b)) = (of(lo), of(hi)) else { return };
+        let of = |i: usize, n: usize| { let (x, y) = (a[i].min(b[i]) * (n - 1) as f64, a[i].max(b[i]) * (n - 1) as f64); (x - 1.5).max(0.0) as usize..((y + 2.5).max(0.0) as usize).min(n) };
+        for k in of(1, m.rows) { for i in of(0, m.cols) {
+            let at = k * m.cols + i;
+            let d = deep([f64::from(m.pos[at * 3]), f64::from(m.pos[at * 3 + 2])]);
+            self.sunk[at] = self.sunk[at].max(((d - 0.2) * 0.12).clamp(0.0, 0.14) as f32);
+        } }
     }
     fn over(&self, r: &Road) -> bool { let near = |p: &P| (0..2).all(|i| p[i] > self.lo[i] - 60.0 && p[i] < self.hi[i] + 60.0); r.line.iter().any(near) }
     fn mine(&self, p: P) -> bool { self.t.ground(p[0], p[1]).is_some() }
@@ -121,7 +135,8 @@ impl<'a> Streets<'a> {
     }
     async fn road(&mut self, who: usize, r: &Road) {
         let st = stations(&r.line, if self.t.fine { 3.0 } else { 14.0 });
-        let near = |p: P| (0..2).all(|i| p[i] > self.lo[i] - 20.0 && p[i] < self.hi[i] + 20.0);
+        let (lo, hi) = (self.lo, self.hi);
+        let near = |p: P| (0..2).all(|i| p[i] > lo[i] - 20.0 && p[i] < hi[i] + 20.0);
         let mut rows: Vec<Vec<Row>> = vec![vec![]];
         for s in st {
             if !near(s.0) { if rows.last().is_some_and(|r| !r.is_empty()) { rows.push(vec![]) } continue }
@@ -141,6 +156,16 @@ impl<'a> Streets<'a> {
                 }
             }
             rows.last_mut().unwrap().push(b);
+            if self.t.fine {
+                let (l, h) = (r.off - b.side[0].out, r.off + b.side[1].out);
+                let far = l.abs().max(h.abs()) + 2.0;
+                self.sink([b.p[0] - far, b.p[1] - far], [b.p[0] + far, b.p[1] + far], |q| {
+                    let v = [q[0] - b.p[0], q[1] - b.p[1]];
+                    if (v[0] * b.d[0] + v[1] * b.d[1]).abs() > 2.0 { return 0.0 }
+                    let o = v[1] * b.d[0] - v[0] * b.d[1];
+                    (o - l).min(h - o)
+                });
+            }
         }
         let seed = own(who + 1);
         // how old: mostly aged, here and there new (visuals/pavement.ts, PAVE_CLASSES)
@@ -246,6 +271,8 @@ impl<'a> Streets<'a> {
         if ring.first() == ring.last() { ring.pop(); }
         if ring.len() < 3 || !ring.iter().any(|p| (0..2).all(|i| p[i] > self.lo[i] && p[i] < self.hi[i])) { return }
         if area(&ring) < 0.0 { ring.reverse() }
+        let (lo, hi) = ring.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
+        self.sink(lo, hi, |q| if within(&ring, q[0], q[1]) { from_ring(&ring, q[0], q[1]) } else { 0.0 });
         let tris = ears(&ring);
         let mut open: Vec<[P; 3]> = tris.iter().map(|t| t.map(|i| ring[i])).collect();
         while let Some([a, b, c]) = open.pop() {
