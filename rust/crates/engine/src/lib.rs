@@ -1,0 +1,245 @@
+//! The game outside a page: a loop that steps a world in equal parts of a second, and the subsystems that make up the
+//! step, each of which other code can go before, after or instead of (`registry`). There is no window and no
+//! graphics card in here: `crates/app` has both, and a test has neither.
+pub mod camera;
+pub mod car;
+pub mod clock;
+pub mod input;
+pub mod physics;
+pub mod registry;
+pub mod roads;
+pub mod site;
+pub mod vehicles;
+
+use camera::{Camera, Seen};
+use car::{turn, Car, Controls, Quat, V};
+use clock::Clock;
+use input::Input;
+use physics::{Layer, Physics, Terrain};
+use piedmont_core::{hooks::{Alone, Host, Phase, CAMERA_PLACE, PHYSICS_STEP, VEHICLE_STEP}, net::Network};
+use registry::{Lens, Rate, Registry};
+use roads::{Obstacle, Roads, Seat};
+use site::Site;
+use std::{any::{Any, TypeId}, collections::HashMap, path::PathBuf};
+
+/// Everything the game is at one moment. Other crates keep what is theirs in `extra`.
+pub struct World {
+    /// seconds the simulation has run, and how many steps and pictures
+    pub time: f64, pub steps: u64, pub frames: u64,
+    /// how far the picture is past the last step, 0 to 1
+    pub alpha: f64,
+    pub paused: bool,
+    pub input: Input,
+    /// somebody else at the wheel: a test, a script
+    pub hands: Option<Controls>,
+    /// what the driver asks for in this step
+    pub controls: Controls,
+    pub library: vehicles::Library, pub site: Option<Site>, pub physics: Physics, pub terrain: Terrain,
+    pub car: Option<Car>, pub car_def: Option<vehicles::CarDef>, was: (V, Quat), now: (V, Quat),
+    pub traffic: Option<Roads>, pub camera: Camera,
+    /// the WebAssembly modules and the scripts
+    pub host: Box<dyn Host>,
+    extra: HashMap<TypeId, Box<dyn Any>>,
+    walls: std::collections::BTreeMap<usize, rapier3d::prelude::RigidBodyHandle>,
+    /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
+    pub said: Vec<String>,
+}
+impl Default for World {
+    fn default() -> Self {
+        World {
+            time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), said: vec![],
+        }
+    }
+}
+impl World {
+    pub fn put<T: Any>(&mut self, t: T) { self.extra.insert(TypeId::of::<T>(), Box::new(t)); }
+    pub fn get<T: Any>(&self) -> Option<&T> { self.extra.get(&TypeId::of::<T>())?.downcast_ref() }
+    pub fn get_mut<T: Any>(&mut self) -> Option<&mut T> { self.extra.get_mut(&TypeId::of::<T>())?.downcast_mut() }
+    pub fn take<T: Any>(&mut self) -> Option<T> { self.extra.remove(&TypeId::of::<T>())?.downcast().ok().map(|b| *b) }
+
+    pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.site.as_ref()?.ground(x, z) }
+    /// The car as it is drawn: the ground between its wheels, and its turn, between the last two steps.
+    pub fn car_pose(&self) -> (V, Quat) {
+        let ((p, q), (c, r), a) = (self.was, self.now, self.alpha);
+        let side = if (0..4).map(|i| q[i] * r[i]).sum::<f64>() < 0.0 { -1.0 } else { 1.0 };
+        let mut t = [0, 1, 2, 3].map(|i| q[i] + (r[i] * side - q[i]) * a);
+        let l = t.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
+        t = t.map(|v| v / l);
+        let drop = turn(t, [0.0, -self.car.as_ref().map_or(0.0, Car::contact_drop), 0.0]);
+        ([0, 1, 2].map(|i| p[i] + (c[i] - p[i]) * a + drop[i]), t)
+    }
+    /// the player's place, or the camera's when there is no car
+    pub fn here(&self) -> V { if self.car.is_some() { self.now.0 } else { self.camera.eye } }
+    /// Puts the car on its wheels at a place. `yaw` 0 is east, growing to the south.
+    pub fn place(&mut self, x: f64, z: f64, yaw: f64) {
+        let y = self.ground(x, z).unwrap_or(0.0);
+        let World { car: Some(car), physics, .. } = self else { return };
+        car.place(physics, [x, y + 0.35 + 0.4, z], yaw);
+        self.now = car.pose(&self.physics);
+        self.was = self.now;
+        self.camera.snap = true;
+    }
+    /// takes a car from the library, where the last one stood
+    pub fn enter(&mut self, id: &str, level: Option<&str>) -> Result<(), String> {
+        let def = self.library.car(id, level)?;
+        let was = self.car.as_ref().map(|_| { let f = turn(self.now.1, [1.0, 0.0, 0.0]); (self.now.0, f[2].atan2(f[0])) });
+        let car = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone())?;
+        if let Some(old) = self.car.replace(car) { old.free(&mut self.physics) }
+        self.car_def = Some(def);
+        if let Some((p, yaw)) = was { self.place(p[0], p[2], yaw) }
+        Ok(())
+    }
+    /// the cars of the traffic to be drawn
+    pub fn seats(&self) -> Vec<Seat> { match (&self.traffic, &self.site) { (Some(t), Some(s)) => (0..t.len()).map(|i| t.seat(i, s)).filter(|s| s.seen).collect(), _ => vec![] } }
+}
+
+/// what to begin with
+#[derive(Clone, Debug)]
+pub struct Start { pub map: Option<PathBuf>, pub vehicle: String, pub handling: Option<String>, pub at: Option<[f64; 2]>, pub traffic: usize, pub seed: u32, pub vehicles: Vec<PathBuf> }
+impl Default for Start { fn default() -> Self { Start { map: None, vehicle: "drive".into(), handling: None, at: None, traffic: 160, seed: 1, vehicles: vec![] } } }
+
+pub struct Game { pub world: World, pub registry: Registry, pub clock: Clock }
+impl Game {
+    /// The subsystems and an empty world. Hang your own on `registry` before the first `frame`, or any time after.
+    pub fn bare() -> Self {
+        let mut r = Registry::default();
+        systems(&mut r).expect("the built-in subsystems");
+        Game { world: World::default(), registry: r, clock: Clock::default() }
+    }
+    pub fn new(s: &Start) -> Result<Self, String> {
+        let mut g = Game::bare();
+        let w = &mut g.world;
+        for f in &s.vehicles { w.library.add(&std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?).map_err(|e| format!("{}: {e}", f.display()))? }
+        let Some(map) = &s.map else { return Ok(g) };
+        let site = Site::open(map)?;
+        let at = s.at.unwrap_or([0.0, 0.0]);
+        // on the right of the nearest road, the way it was drawn
+        let (at, yaw) = site.road_at(at[0], at[1], 1500.0).map_or((at, 0.0), |(r, _, p, d)| { let o = site.roads[r].half / 2.0; ([p[0] - d[1] * o, p[1] + d[0] * o], d[1].atan2(d[0])) });
+        w.camera.eye = [at[0], 0.0, at[1]];
+        if s.traffic > 0 {
+            let models: Vec<_> = w.library.suited("traffic").iter().filter_map(|id| w.library.car(id, None).ok()).map(|c| [c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0]).collect();
+            w.traffic = Some(Roads::new(Network::read(&site.network)?, s.seed, s.traffic, models));
+        }
+        w.site = Some(site);
+        if let Some(s) = w.site.as_mut() { s.settle(at[0], at[1]) }
+        w.enter(&s.vehicle, s.handling.as_deref())?;
+        w.place(at[0], at[1], yaw);
+        solid(w, usize::MAX);
+        Ok(g)
+    }
+    /// One picture's worth: whatever polls, as many steps as `dt` holds, and what follows once for the picture.
+    pub fn frame(&mut self, dt: f64) -> u32 {
+        let Game { world: w, registry: r, clock } = self;
+        w.input.begin();
+        r.run(w, Rate::Poll, dt);
+        let (n, alpha) = if w.paused { (0, w.alpha) } else { clock.cut(dt) };
+        for _ in 0..n {
+            r.run(w, Rate::Step, clock.step);
+            w.time += clock.step;
+            w.steps += 1;
+        }
+        w.alpha = alpha;
+        r.run(w, Rate::Frame, dt);
+        w.frames += 1;
+        w.input.end();
+        n
+    }
+}
+
+/// the ground and the houses near the player into the solid world
+fn solid(w: &mut World, budget: usize) {
+    let at = w.here();
+    let World { site: Some(site), terrain, physics, walls, .. } = w else { return };
+    terrain.update(physics, at[0], at[2], budget, &|x, z| site.ground(x, z));
+    let away = |b: &site::Building| (b.mid[0] - at[0]).hypot(b.mid[1] - at[2]);
+    walls.retain(|i, h| { let keep = away(&site.buildings[*i]) < 220.0; if !keep { physics.remove(*h) } keep });
+    let mut left = budget.saturating_mul(4);
+    for (i, b) in site.buildings.iter().enumerate() {
+        if left == 0 { break }
+        if walls.contains_key(&i) || away(b) > 150.0 { continue }
+        let Some(y) = site.ground(b.mid[0], b.mid[1]) else { continue };
+        use rapier3d::prelude::*;
+        let n = b.ring.len() as u32;
+        // walls from under the ground up, and no roof: nothing comes from above yet
+        let points: Vec<_> = [y - 4.0, y + b.height].iter().flat_map(|h| b.ring.iter().map(|p| Vector::new(p[0] as f32, *h as f32, p[1] as f32).into())).collect();
+        let faces: Vec<_> = (0..n).flat_map(|k| { let j = (k + 1) % n; [[k, j, n + j], [k, n + j, n + k]] }).collect();
+        if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, faces, TriMeshFlags::FIX_INTERNAL_EDGES) { walls.insert(i, physics.fixed([0.0; 3], Physics::describe(c.friction(0.8), Layer::Structure, true))); left -= 1 }
+    }
+}
+
+/// The built-in subsystems, by name and order. This list is the game loop.
+fn systems(r: &mut Registry) -> Result<(), String> {
+    r.add("input.read", 100, Rate::Poll, |w, _| {
+        if w.input.tapped("recover") && w.car.is_some() { let (p, q) = w.car_pose(); let f = turn(q, [1.0, 0.0, 0.0]); w.place(p[0] - f[0] * 4.0, p[2] - f[2] * 4.0, f[2].atan2(f[0])) }
+        w.controls = w.hands.unwrap_or_else(|| w.input.drive());
+        w.camera.yaw -= w.input.drag[0] * 0.005;
+        w.camera.pitch = (w.camera.pitch + w.input.drag[1] * 0.005).clamp(-0.8, 0.8);
+    })?;
+    r.add("site.stream", 200, Rate::Poll, |w, _| {
+        let at = w.here();
+        let Some(s) = &mut w.site else { return };
+        let bad = s.broken.len();
+        s.stream(at[0], at[2]);
+        w.said.extend(s.broken.values().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
+    })?;
+    r.add("site.solid", 300, Rate::Poll, |w, _| solid(w, 2))?;
+
+    r.add("vehicle.step", 100, Rate::Step, |w, dt| {
+        let World { car: Some(car), physics, site, controls, .. } = w else { return };
+        car.control(*controls);
+        let site = site.as_ref();
+        // a ramp a metre wide at the edge of the road, 0.3 m past it
+        let grip = |x: f64, _: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0));
+        car.tick(physics, dt, Some(&grip));
+    })?;
+    r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;
+    r.add("traffic.step", 200, Rate::Step, |w, dt| {
+        let at = w.here();
+        let player = w.car.as_ref().map(|c| { let v = c.velocity(&w.physics); Obstacle { x: at[0], z: at[2], vx: v[0], vz: v[2], length: c.spec.half_length * 2.0 } });
+        let World { traffic: Some(t), site: Some(site), physics, host, .. } = w else { return };
+        t.step(dt, player, host.as_mut());
+        t.solid(physics, site, at[0], at[2]);
+    })?;
+    r.add("physics.step", 300, Rate::Step, |w, _| {
+        // where there is no ground yet the car waits for it, and does not fall through
+        let at = w.here();
+        let hold = w.car.is_some() && w.site.is_some() && !w.terrain.has(at[0], at[2]);
+        if hold { if let Some(c) = &w.car { let v = c.velocity(&w.physics); c.shove(&mut w.physics, v.map(|v| -v), [0.0; 3]) } }
+        w.was = w.now;
+        w.physics.step();
+        if let Some(c) = &mut w.car { c.hit(&w.physics); w.now = c.pose(&w.physics) }
+    })?;
+    r.lens("physics.step", Lens { sub: PHYSICS_STEP, lay: |w, _, b| b.copy_from_slice(&w.physics.gravity), take: |w, _, b| if let Ok(g) = b.try_into() { w.physics.gravity = g } })?;
+
+    r.add("camera.place", 100, Rate::Frame, |w, dt| {
+        if w.camera.taken { return }
+        let Some(def) = &w.car_def else { return };
+        let (pos, q) = w.car_pose();
+        let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
+        let (mut c, look) = (w.camera.clone(), w.input.look());
+        c.follow(&seen, look, dt, &|x, z| w.ground(x, z));
+        w.camera = c;
+    })?;
+    r.lens("camera.place", Lens { sub: CAMERA_PLACE, lay: |w, _, b| {
+        let ((p, q), c) = (w.car_pose(), &w.camera);
+        let f = turn(q, [1.0, 0.0, 0.0]);
+        let all = [p[0], p[1], p[2], f[0], f[1], f[2], w.car.as_ref().map_or(0.0, |c| c.state.speed), c.eye[0], c.eye[1], c.eye[2], c.at[0], c.at[1], c.at[2], c.fov];
+        b.copy_from_slice(&all)
+    }, take: |w, _, b| { w.camera.eye = [b[7], b[8], b[9]]; w.camera.at = [b[10], b[11], b[12]]; w.camera.fov = b[13].clamp(5.0, 150.0) } })?;
+    Ok(())
+}
+fn lay_car(w: &World, _: Phase, b: &mut [f64]) {
+    let Some(c) = &w.car else { return };
+    let ((p, q), v, i) = (w.now, c.velocity(&w.physics), w.controls);
+    let (f, u) = (turn(q, [1.0, 0.0, 0.0]), turn(q, [0.0, 1.0, 0.0]));
+    b[..18].copy_from_slice(&[0.0, p[0], p[1], p[2], f[0], f[1], f[2], u[0], u[1], u[2], v[0], v[1], v[2], f64::from(c.state.grounded), i.throttle, i.brake, i.steer, f64::from(u8::from(i.handbrake))]);
+}
+fn take_car(w: &mut World, phase: Phase, b: &[f64]) {
+    if phase == Phase::Pre {
+        w.controls = Controls { throttle: b[14].clamp(0.0, 1.0), brake: b[15].clamp(0.0, 1.0), steer: b[16].clamp(-1.0, 1.0), handbrake: b[17] > 0.5, pitch: w.controls.pitch };
+        return
+    }
+    let World { car: Some(c), physics, .. } = w else { return };
+    c.shove(physics, [b[18], b[19], b[20]], [b[21], b[22], b[23]]);
+}

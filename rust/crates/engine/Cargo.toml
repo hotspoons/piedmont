@@ -1,0 +1,17 @@
+[package]
+name = "piedmont-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The game itself outside a page: the loop, its subsystems and their hooks, a map, a car, traffic and a camera. No window and no GPU"
+
+[dependencies]
+piedmont-core = { path = "../core" }
+# the version whose TypeScript package (0.21.0) the page has: crates/engine/tests/car.rs holds one to the other
+rapier3d = { version = "=0.36.1", features = ["enhanced-determinism"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+wide = "1.8.0"
+
+[dev-dependencies]
+rapier3d = { version = "=0.36.1", features = ["enhanced-determinism"] }

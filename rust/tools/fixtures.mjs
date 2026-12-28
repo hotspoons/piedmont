@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DIST, twin } from './bundle.mjs'
 
-const w = (await WebAssembly.instantiate(readFileSync(join(DIST, 'piedmont-plain.wasm')), {})).instance.exports
+const w = (await WebAssembly.instantiate(readFileSync(join(DIST, 'piedmont-plain.wasm')), { host: { hook: () => 0, each: () => 0 } })).instance.exports
 Object.assign(Math, { sin: w.pm_sin, cos: w.pm_cos, atan2: w.pm_atan2, pow: w.pm_pow })
 const T = await twin(true), out = [], dir = new URL('../crates/core/tests/fixtures/', import.meta.url)
 mkdirSync(dir, { recursive: true })

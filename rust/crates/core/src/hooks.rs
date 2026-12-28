@@ -29,6 +29,12 @@ pub struct Column(pub &'static str, pub &'static str, pub &'static [Phase]);
 pub struct Subsystem { pub id: u32, pub name: &'static str, pub columns: &'static [Column] }
 
 pub const TRAFFIC_DECIDE: u32 = 1;
+pub const VEHICLE_STEP: u32 = 2;
+pub const PHYSICS_STEP: u32 = 3;
+pub const CAMERA_PLACE: u32 = 4;
+const PRE: &[Phase] = &[Phase::Pre];
+const OUT: &[Phase] = &[Phase::Replace, Phase::Post];
+/// The last three have one row, and the scene's axes: x east, y up, z south.
 pub static SUBSYSTEMS: &[Subsystem] = &[Subsystem {
     id: TRAFFIC_DECIDE, name: "traffic.decide",
     columns: &[
@@ -44,7 +50,34 @@ pub static SUBSYSTEMS: &[Subsystem] = &[Subsystem {
         Column("lead", "how fast they go, m/s", &[]),
         Column("line", "metres to its stop line, 1e9 for none (REPLACE only)", &[]),
         Column("light", "the light there: 0 green, 1 amber, 2 red (REPLACE only)", &[]),
-        Column("acc", "what it does about it all, m/s²", &[Phase::Replace, Phase::Post]),
+        Column("acc", "what it does about it all, m/s²", OUT),
+    ],
+}, Subsystem {
+    id: VEHICLE_STEP, name: "vehicle.step",
+    columns: &[
+        Column("id", "the car", &[]),
+        Column("x", "metres east", &[]), Column("y", "metres up", &[]), Column("z", "metres south", &[]),
+        Column("fx", "the way its nose points", &[]), Column("fy", "", &[]), Column("fz", "", &[]),
+        Column("ux", "the way its roof points", &[]), Column("uy", "", &[]), Column("uz", "", &[]),
+        Column("vx", "how fast it goes, m/s", &[]), Column("vy", "", &[]), Column("vz", "", &[]),
+        Column("grounded", "how many of its wheels stand on something", &[]),
+        Column("throttle", "0 to 1", PRE), Column("brake", "0 to 1, and back once it stands", PRE), Column("steer", "-1 left to 1 right", PRE), Column("hand", "the handbrake, 0 or 1", PRE),
+        Column("dvx", "what it is given on top of its speed, m/s (REPLACE: instead of what springs, tyres and engine do)", OUT), Column("dvy", "", OUT), Column("dvz", "", OUT),
+        Column("dwx", "and of its turning, rad/s", OUT), Column("dwy", "", OUT), Column("dwz", "", OUT),
+    ],
+}, Subsystem {
+    id: PHYSICS_STEP, name: "physics.step",
+    // (one that REPLACEs it stops the solid world for as long as it says it did something)
+    columns: &[Column("gx", "gravity, m/s²", PRE), Column("gy", "", PRE), Column("gz", "", PRE)],
+}, Subsystem {
+    id: CAMERA_PLACE, name: "camera.place",
+    columns: &[
+        Column("x", "the car", &[]), Column("y", "", &[]), Column("z", "", &[]),
+        Column("fx", "the way its nose points", &[]), Column("fy", "", &[]), Column("fz", "", &[]),
+        Column("speed", "m/s", &[]),
+        Column("ex", "where the camera is", OUT), Column("ey", "", OUT), Column("ez", "", OUT),
+        Column("ax", "what it looks at", OUT), Column("ay", "", OUT), Column("az", "", OUT),
+        Column("fov", "from the top of the picture to the bottom, degrees", OUT),
     ],
 }];
 pub fn subsystem(id: u32) -> &'static Subsystem { SUBSYSTEMS.iter().find(|s| s.id == id).expect("a subsystem in the table") }

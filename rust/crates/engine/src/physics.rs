@@ -1,0 +1,139 @@
+//! The solid world: the shared engine's `physics/world.ts`, `layers.ts` and `terrain.ts` on Rapier itself. The axes
+//! are the scene's: x east, y up, z south.
+use rapier3d::prelude::*;
+use std::{collections::BTreeMap, sync::Mutex};
+
+/// what a thing is, as a bit, and what it touches (`layers.ts`)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum Layer { Terrain = 0, Structure = 1, Prop = 2, Vehicle = 3, Character = 6 }
+const PROJECTILE: u32 = 8;
+const TRACK: u32 = 11;
+pub fn groups(l: Layer) -> InteractionGroups {
+    let bits = |b: &[u32]| b.iter().fold(0, |m, b| m | 1 << b);
+    let touches = match l {
+        Layer::Terrain => bits(&[3, 4, 5, 6, 7, PROJECTILE, 2, 1]),
+        Layer::Structure => bits(&[3, 4, 5, 6, 7, PROJECTILE, 2]),
+        Layer::Prop => bits(&[0, 1, 3, 4, 5, 6, 7, PROJECTILE]),
+        Layer::Vehicle => bits(&[0, 1, 2, 3, 6, 7, PROJECTILE, 9]),
+        Layer::Character => bits(&[0, 1, 2, 3, 5, PROJECTILE, 9]),
+    };
+    InteractionGroups::new(Group::from_bits_truncate(1 << l as u32), Group::from_bits_truncate(touches), InteractionTestMode::And)
+}
+/// what a wheel, a foot or a falling thing stands on
+pub fn ground_query() -> InteractionGroups { InteractionGroups::new(Group::from_bits_truncate(0xffff), Group::from_bits_truncate(1 | 2 | 4 | 1 << TRACK), InteractionTestMode::And) }
+
+/// two things that hit each other hard, and how hard, N·s
+#[derive(Clone, Copy, Debug)]
+pub struct Impact { pub a: ColliderHandle, pub b: ColliderHandle, pub impulse: f64 }
+#[derive(Default)]
+struct Hits(Mutex<Vec<Impact>>);
+impl EventHandler for Hits {
+    fn handle_collision_event(&self, _: &RigidBodySet, _: &ColliderSet, _: CollisionEvent, _: Option<&ContactPair>) {}
+    fn handle_contact_force_event(&self, _: Real, _: &RigidBodySet, _: &ColliderSet, pair: &ContactPair, _: Real) {
+        let (mut impulse, mut peak) = (0.0, 0f64);
+        for m in pair.manifolds() {
+            for p in m.points.iter().take(m.data.solver_contacts.len()) { impulse += f64::from(p.data.impulse); peak = peak.max(f64::from(p.data.impulse)) }
+        }
+        if peak > 0.0 { self.0.lock().unwrap().push(Impact { a: pair.collider1, b: pair.collider2, impulse }) }
+    }
+    fn handle_soft_body_tear_event(&self, _: &SoftBodySet, _: &SoftBodyTearEvent) {}
+}
+
+pub const GRAVITY: f64 = 9.81;
+/// N: a contact pushing less than this is not an event
+const THRESHOLD: f32 = 30_000.0;
+
+pub struct Physics {
+    pub gravity: [f64; 3],
+    pub bodies: RigidBodySet, pub colliders: ColliderSet, pub broad: BroadPhaseBvh, pub narrow: NarrowPhase,
+    pub params: IntegrationParameters, islands: IslandManager, impulse_joints: ImpulseJointSet, multibody_joints: MultibodyJointSet, soft: SoftBodySet, ccd: CCDSolver, pipeline: PhysicsPipeline,
+    hits: Hits,
+    /// what hit what in the last step
+    pub impacts: Vec<Impact>,
+}
+impl Default for Physics { fn default() -> Self { Self::new(crate::clock::HZ) } }
+impl Physics {
+    pub fn new(hz: f64) -> Self {
+        let params = IntegrationParameters { dt: (1.0 / hz) as f32, num_solver_iterations: 8, ..Default::default() };
+        Physics {
+            gravity: [0.0, -GRAVITY, 0.0], params, bodies: RigidBodySet::new(), colliders: ColliderSet::new(), broad: BroadPhaseBvh::new(), narrow: NarrowPhase::new(), islands: IslandManager::new(),
+            impulse_joints: ImpulseJointSet::new(), multibody_joints: MultibodyJointSet::new(), soft: SoftBodySet::new(), ccd: CCDSolver::new(), pipeline: PhysicsPipeline::new(), hits: Hits::default(), impacts: vec![],
+        }
+    }
+    pub fn step(&mut self) {
+        let g = self.gravity;
+        self.pipeline.step(Vector::new(g[0] as f32, g[1] as f32, g[2] as f32), &self.params, &mut self.islands, &mut self.broad, &mut self.narrow, &mut self.bodies, &mut self.colliders, &mut self.impulse_joints, &mut self.multibody_joints, &mut self.soft, &mut self.ccd, &(), &self.hits);
+        self.impacts.clear();
+        self.impacts.append(&mut self.hits.0.lock().unwrap());
+    }
+    /// a collider that belongs to a layer, and says when it is hit if `events`
+    pub fn describe(b: ColliderBuilder, l: Layer, events: bool) -> ColliderBuilder {
+        let b = b.collision_groups(groups(l)).solver_groups(groups(l));
+        if events { b.active_events(ActiveEvents::CONTACT_FORCE_EVENTS).contact_force_event_threshold(THRESHOLD) } else { b }
+    }
+    pub fn remove(&mut self, body: RigidBodyHandle) { self.bodies.remove(body, &mut self.islands, &mut self.colliders, &mut self.impulse_joints, &mut self.multibody_joints, &mut self.soft, true); }
+    pub fn fixed(&mut self, at: [f64; 3], collider: ColliderBuilder) -> RigidBodyHandle {
+        let b = self.bodies.insert(RigidBodyBuilder::fixed().translation(Vector::new(at[0] as f32, at[1] as f32, at[2] as f32)));
+        self.colliders.insert_with_parent(collider, b, &mut self.bodies);
+        b
+    }
+    /// how far down (or along any way) the first solid thing is; `skip` is whoever asks
+    pub fn ray(&self, from: [f64; 3], dir: [f64; 3], far: f64, groups: InteractionGroups, skip: Option<RigidBodyHandle>) -> Option<(f64, [f64; 3], ColliderHandle)> {
+        let v = |a: [f64; 3]| Vector::new(a[0] as f32, a[1] as f32, a[2] as f32);
+        let q = self.broad.as_query_pipeline(self.narrow.query_dispatcher(), &self.bodies, &self.colliders, QueryFilter { groups: Some(groups), exclude_rigid_body: skip, ..Default::default() });
+        q.cast_ray_and_get_normal(&Ray::new(v(from), v(dir)), far as f32, true).map(|(c, h)| (f64::from(h.time_of_impact), [h.normal.x, h.normal.y, h.normal.z].map(f64::from), c))
+    }
+}
+
+/* ---- the ground ---- */
+
+const TILE: f64 = 64.0;
+const CELLS: usize = 64;
+const RADIUS: f64 = 180.0;
+const COVER: f64 = 0.15;
+struct Patch { body: RigidBodyHandle, at: [f64; 2] }
+/// The ground under the player as height fields, 64 m square with a height each metre: `terrain.ts`. It is sampled from
+/// whatever `height` answers, so the drawn ground and the solid one are the same.
+#[derive(Default)]
+pub struct Terrain { tiles: BTreeMap<(i32, i32), Patch> }
+impl Terrain {
+    pub fn len(&self) -> usize { self.tiles.len() }
+    pub fn is_empty(&self) -> bool { self.tiles.is_empty() }
+    pub fn has(&self, x: f64, z: f64) -> bool { self.tiles.contains_key(&((x / TILE).floor() as i32, (z / TILE).floor() as i32)) }
+    /// builds what is missing round a place, nearest first, `budget` at a time, and drops what is far behind
+    pub fn update(&mut self, p: &mut Physics, x: f64, z: f64, budget: usize, height: &dyn Fn(f64, f64) -> Option<f64>) -> usize {
+        let to = |v: f64| (v / TILE).floor() as i32;
+        let away = |i: i32, j: i32| piedmont_core::jsmath::hypot((f64::from(i) + 0.5) * TILE - x, (f64::from(j) + 0.5) * TILE - z);
+        let mut todo = vec![];
+        for i in to(x - RADIUS)..=to(x + RADIUS) { for j in to(z - RADIUS)..=to(z + RADIUS) { if away(i, j) <= RADIUS + TILE && !self.tiles.contains_key(&(i, j)) { todo.push((away(i, j), i, j)) } } }
+        todo.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut built = 0;
+        for (_, i, j) in todo {
+            if built >= budget { break }
+            if self.build(p, i, j, height) { built += 1 }
+        }
+        self.tiles.retain(|_, t| { let keep = piedmont_core::jsmath::hypot(t.at[0] - x, t.at[1] - z) < RADIUS + TILE * 1.5; if !keep { p.remove(t.body) } keep });
+        built
+    }
+    fn build(&mut self, p: &mut Physics, i: i32, j: i32, height: &dyn Fn(f64, f64) -> Option<f64>) -> bool {
+        const N: usize = CELLS + 1;
+        let (x0, z0) = (f64::from(i) * TILE, f64::from(j) * TILE);
+        // rapier's columns are x and its rows z
+        let (mut h, mut good, mut sum) = (vec![f32::NAN; N * N], 0usize, 0.0);
+        for a in 0..N { for b in 0..N {
+            let Some(y) = height(x0 + (a as f64 / CELLS as f64) * TILE, z0 + (b as f64 / CELLS as f64) * TILE).filter(|y| y.is_finite()) else { continue };
+            h[a * N + b] = y as f32;
+            good += 1;
+            sum += y;
+        } }
+        if (good as f64) < (N * N) as f64 * COVER { return false }
+        let mean = (sum / good as f64) as f32;
+        for v in &mut h { if v.is_nan() { *v = mean } }
+        let at = [x0 + TILE / 2.0, z0 + TILE / 2.0];
+        let c = ColliderBuilder::heightfield(Array2::new(N, N, h), Vector::new(TILE as f32, 1.0, TILE as f32)).friction(1.0);
+        let body = p.fixed([at[0], 0.0, at[1]], Physics::describe(c, Layer::Terrain, false));
+        self.tiles.insert((i, j), Patch { body, at });
+        true
+    }
+}
