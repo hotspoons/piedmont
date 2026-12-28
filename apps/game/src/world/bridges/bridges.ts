@@ -321,10 +321,41 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }
   const anyUp = (road: BridgeRoad) => { for (let s = 0; s <= road.len; s += 5) if (road.up(s)) return true; return false }
 
+  /** what the rules make of a stretch, before a person's word: its facts, with the bigger deck it runs into */
+  const natural = new Map<string, BridgeFacts>()
+  const plain = (who: number) => { for (const k of natural.keys()) if (k.startsWith(`${who}@`)) natural.delete(k) }
+  function naturalOf(who: number, road: BridgeRoad, q: Stretch, row: (s: number) => Row, deep = 0): BridgeFacts {
+    const key = `${who}@${Math.round(q.s0)}`, had = natural.get(key)
+    if (had) return had
+    const facts = factsOf('road', road.highway, q.rec, q.s0, q.s1, row), shut = shutOf(q)
+    if (facts.need > 0) facts.need = longestGap({ s0: q.s0, s1: q.s1, ends: q.ends, row, design: designBridge(facts, { type: 'beam' }), facts, shut }, site)
+    facts.joins = deep < 5 ? joinsOf(who, q, row, deep) : null
+    natural.set(key, facts)
+    return facts
+  }
+  const shutOf = (q: Stretch) => { const shut = (q.rec?.under ?? []).filter((u) => u.on === 'rail' || u.on === 'path').map((u) => [u.s[0] - 1.6, u.s[1] + 1.6]); return (s: number) => shut.some(([a, b]) => s > a && s < b) }
+  function joinsOf(who: number, q: Stretch, row: (s: number) => Row, deep: number): BridgeFacts['joins'] {
+    const n = Math.max(2, Math.ceil((q.s1 - q.s0) / 6)), met = new Map<number, { n: number; r: Row }>()
+    for (let k = 0; k <= n; k++) {
+      const r = row(q.s0 + ((q.s1 - q.s0) * k) / n)
+      if (!r.ol && !r.or) continue
+      for (const [u, y] of [[r.l + 0.15, r.yl], [r.r - 0.15, r.yr]]) for (const v of world.levels(r.x + r.rx * u, r.z + r.rz * u, 0.3, Infinity)) if (v.who !== who && v.d < 0.3 && Math.abs(v.y - y) < SAME && world.outranks(v.who, who)) { const m = met.get(v.who); if (m) m.n++; else met.set(v.who, { n: 1, r }) }
+    }
+    const [big, at] = [...met].sort((a, b) => b[1].n - a[1].n)[0] ?? []
+    const road = big === undefined ? null : world.road(big)
+    if (big === undefined || !at || !road) return null
+    for (const p of stretchesOf(big)) {
+      const line = rowsOf(big, road, p.rec)
+      for (let s = p.s0; s <= p.s1; s += 6) { const c = line(s); if (Math.hypot(c.x - at.r.x, c.z - at.r.z) < c.r - c.l + 6) { const { type, colour } = designBridge(naturalOf(big, road, p, line, deep + 1)); return { type, colour } } }
+    }
+    return null
+  }
+
   /** build (or build again) the bridges of one road that touch s0 … s1 */
   function buildRoad(who: number, from = -Infinity, to = Infinity): void {
     const road = world.road(who)
     if (!road) return
+    plain(who)
     planned.delete(who) // the neighbours may have come since it was asked
     const mine = keysOf.get(who) ?? new Set<string>()
     keysOf.set(who, mine)
@@ -332,12 +363,10 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
       if (q.s1 < from || q.s0 > to) continue
       const key = `${road.id}@${Math.round(q.s0)}`
       if (live.has(key) && from !== -Infinity) continue
-      const row = rowsOf(who, road, q.rec), facts = factsOf('road', road.highway, q.rec, q.s0, q.s1, row), mid = road.at((q.s0 + q.s1) / 2).pos
+      const row = rowsOf(who, road, q.rec), facts = naturalOf(who, road, q, row), mid = road.at((q.s0 + q.s1) / 2).pos
       const id = q.rec?.id ?? key
-      const shut = (q.rec?.under ?? []).filter((u) => u.on === 'rail' || u.on === 'path').map((u) => [u.s[0] - 1.6, u.s[1] + 1.6])
-      if (facts.need > 0) facts.need = longestGap({ s0: q.s0, s1: q.s1, ends: q.ends, row, design: designBridge(facts, { type: 'beam' }), facts, shut: (s) => shut.some(([a, b]) => s > a && s < b) }, site)
       const design = designBridge(facts, sayOf(id, mid.x, -mid.z, areasNow(), itemsNow()))
-      const deck: Deck = { s0: q.s0, s1: q.s1, ends: q.ends, row, design, facts, shut: (s) => shut.some(([a, b]) => s > a && s < b) }
+      const deck: Deck = { s0: q.s0, s1: q.s1, ends: q.ends, row, design, facts, shut: shutOf(q) }
       raise(key, id, deck, road.step, (end, u) => {
         const r = row(end ? q.s1 : q.s0), back = end ? 1 : -1
         return world.bank(r.x + r.rx * u + r.rz * back, r.z + r.rz * u - r.rx * back)
@@ -347,6 +376,7 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }
   /** a road was bent since its bridges were built */
   function forgetRoad(who: number): void {
+    plain(who)
     planned.delete(who)
     for (const k of keysOf.get(who) ?? []) drop(k)
     keysOf.delete(who)

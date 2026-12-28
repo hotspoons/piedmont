@@ -7,7 +7,7 @@ import { Shape, type RGB, type V3 } from './shape'
 export interface BridgeParts { stone: Shape; steel: Shape; nearStone: Shape; nearSteel: Shape; solid: Shape }
 
 /** linear colours */
-const CONCRETE: RGB = [0.46, 0.445, 0.41], PALE: RGB = [0.53, 0.515, 0.475], SHADE: RGB = [0.36, 0.35, 0.325], DARK: RGB = [0.035, 0.034, 0.032], ZINC: RGB = [0.36, 0.38, 0.39]
+const CONCRETE: RGB = [0.35, 0.335, 0.305], PALE: RGB = [0.4, 0.385, 0.35], SHADE: RGB = [0.28, 0.27, 0.25], DARK: RGB = [0.035, 0.034, 0.032], ZINC: RGB = [0.36, 0.38, 0.39]
 const PAINT: Record<BridgeColour, RGB> = {
   concrete: CONCRETE, white: [0.72, 0.72, 0.7], stone: [0.42, 0.38, 0.31], green: [0.075, 0.15, 0.105], blue: [0.11, 0.2, 0.3], grey: [0.23, 0.26, 0.27], rust: [0.13, 0.062, 0.035], red: [0.28, 0.045, 0.03], wood: [0.24, 0.17, 0.105],
 }

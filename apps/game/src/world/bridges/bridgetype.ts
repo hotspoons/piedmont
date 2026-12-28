@@ -30,6 +30,8 @@ export interface BridgeFacts {
   water: number
   /** the tightest bend on it, m; Infinity when straight */
   radius: number
+  /** the bigger bridge whose deck this one runs into: the two are made alike, or their undersides would not meet */
+  joins?: { type: BridgeType; colour: BridgeColour } | null
   tags: BridgeTags
 }
 
@@ -52,6 +54,9 @@ const SPANS: Record<BridgeType, [number, number]> = {
 }
 
 const BIG = /^(motorway|trunk|primary)/
+
+/** the kinds a ramp takes over from the deck it runs into, and as what */
+const ALIKE: Partial<Record<BridgeType, BridgeType>> = { beam: 'beam', steel: 'steel', box: 'box', haunched: 'box' }
 
 const said = <T extends string>(v: string | null | undefined, of: readonly T[]): T | null => (of as readonly string[]).includes(v ?? '') ? (v as T) : null
 
@@ -82,6 +87,8 @@ function byRule(f: BridgeFacts): [BridgeType, string] {
     if (f.need >= 45) return ['truss', `a railway with ${m(f.need)} to clear at once`]
     return ['steel', `a railway: plate girders`]
   }
+  const alike = f.joins && ALIKE[f.joins.type]
+  if (alike && L > 20) return [alike, 'made as the deck it runs into']
   if (L <= 12 && f.need < 8) return f.high < 3.5 ? ['culvert', `${m(L)} long and low`] : ['slab', `${m(L)} long`]
   if (L <= 20) return ['slab', `${m(L)} long`]
   if (f.water > 900 && big && f.high > 35) return ['suspension', `${m(f.water)} of water, ${m(f.high)} up`]
@@ -113,7 +120,7 @@ export function designBridge(f: BridgeFacts, say: BridgeSay | null = null): Brid
     f.on === 'rail' ? 'railing' : f.on === 'path' ? 'railing' : type === 'timber' || type === 'culvert' && !BIG.test(f.highway ?? '') ? 'guard' : type === 'arch' || old ? 'balustrade' : 'barrier')
   const pier = said(say?.pier, BRIDGE_PIERS) ?? (type === 'arch' || type === 'haunched' || f.on === 'rail' ? 'wall' : type === 'box' || f.width < 9 ? 'single' : 'columns')
   const colour = said(say?.colour, BRIDGE_COLOURS) ?? (
-    type === 'timber' ? 'wood' : type === 'arch' ? 'stone' : type === 'steel' ? (f.on === 'rail' ? 'rust' : f.on === 'path' ? 'rust' : f.length > 200 ? 'green' : 'grey') : type === 'truss' ? (f.on === 'path' ? 'rust' : 'green') : type === 'cable' || type === 'suspension' ? 'white' : 'concrete')
+    type === 'timber' ? 'wood' : type === 'arch' ? 'stone' : type === f.joins?.type ? f.joins.colour : type === 'steel' ? (f.on === 'rail' ? 'rust' : f.on === 'path' ? 'rust' : f.length > 200 ? 'green' : 'grey') : type === 'truss' ? (f.on === 'path' ? 'rust' : 'green') : type === 'cable' || type === 'suspension' ? 'white' : 'concrete')
   return { type, span, rail, pier, colour, why }
 }
 

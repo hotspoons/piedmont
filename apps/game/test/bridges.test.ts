@@ -9,6 +9,13 @@ const facts = (f: Partial<BridgeFacts> = {}): BridgeFacts => ({ on: 'road', high
 const kind = (f: Partial<BridgeFacts>, say?: BridgeSay) => designBridge(facts(f), say).type
 
 describe('what kind of bridge it is', () => {
+  it('makes a ramp as the bigger deck it runs into, unless a person or the map says otherwise', () => {
+    const ramp = { length: 300, highway: 'motorway_link', high: 12, joins: { type: 'steel', colour: 'green' } } as const
+    expect(designBridge(facts(ramp))).toMatchObject({ type: 'steel', colour: 'green' })
+    expect(kind({ ...ramp, joins: { type: 'haunched', colour: 'concrete' } })).toBe('box')
+    expect(kind({ ...ramp, joins: { type: 'arch', colour: 'stone' } })).toBe('box')
+    expect(kind(ramp, { type: 'beam' })).toBe('beam')
+  })
   it('goes by how far, how high and over what', () => {
     expect(kind({ length: 9, high: 2 })).toBe('culvert')
     expect(kind({ length: 11, high: 5 })).toBe('slab')

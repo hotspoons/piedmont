@@ -57,11 +57,11 @@ for (const v of views) {
     const layer = P.site.bridges?.group ?? P.site.layers.structures, on = [], off = [], mid = (l, k) => l.map((v) => v[k]).sort((a, b) => a - b)[l.length >> 1]
     for (let i = 0; i < rounds; i++) { on.push(await count()); layer.visible = false; off.push(await count()); layer.visible = true }
     let meshes = 0, tris = 0; layer.traverse((o) => { if (o.isMesh) { meshes++; tris += ((o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1) } })
-    return { ...(rounds ? { calls: mid(on, 0), tris: Math.round(mid(on, 1)), bridgeCalls: mid(on, 0) - mid(off, 0), bridgeTris: Math.round(mid(on, 1) - mid(off, 1)) } : {}), built: { meshes, tris: Math.round(tris) }, stats: P.site.bridges?.stats?.() }
+    return { ...(rounds ? { calls: mid(on, 0), tris: Math.round(mid(on, 1)), bridgeCalls: mid(on, 0) - mid(off, 0), bridgeTris: Math.round(mid(on, 1) - mid(off, 1)) } : {}), built: { meshes, tris: Math.round(tris) }, stats: P.site.bridges?.stats?.(), known: P.site.bridges?.list?.().length, left: P.site.graded?.()?.pendingNear }
   }, Number(process.env.COUNT ?? 0))
   await p.evaluate(() => window.holdView())
   await p.waitForTimeout(700)
-  await p.screenshot({ path: join(out, `${site}-${v.name}.png`), timeout: 120000 })
+  await p.screenshot({ path: join(out, `${site}-${v.name}.png`), timeout: 600000 }).catch((e) => console.log(v.name, 'no picture:', e.message.split('\n')[0]))
   console.log(v.name, `${((Date.now() - t0) / 1000).toFixed(0)}s`, JSON.stringify(n))
   if (v.eval) console.log('  ', JSON.stringify(await p.evaluate(v.eval)))
 }
