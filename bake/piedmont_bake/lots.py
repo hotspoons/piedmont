@@ -32,6 +32,8 @@ WAY_NEAR_M = 60.0
 ROOM_M = 13.0
 ROOM_SHARE = 0.45
 MAX_SLOPE = 0.09
+#: how far over its lanes a deck still reaches: shoulders, parapets, and the strip between two decks
+DECK_EDGE_M = 14.0
 #: a world is read in blocks this wide, each with so much of its surroundings: no rule here looks further, and no lot
 #: but the very widest is longer. Both are whole numbers of 0.6 m photo pixels, counted from the photo's own corner, so a
 #: block reads the very pixels the whole would. A site up to `WHOLE_M` is one block
@@ -227,7 +229,7 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
     for f in json.loads(gj.read_text())["features"]:
         p, t = f["properties"], f["geometry"]["type"]
         hw = p.get("highway")
-        want = p.get("building") or hw or p.get("amenity") or p.get("leisure") or p.get("landuse") or p.get("natural") or p.get("water") or p.get("shop") or p.get("railway") or p.get("aeroway") or p.get("sport")
+        want = p.get("building") or hw or p.get("amenity") or p.get("leisure") or p.get("landuse") or p.get("natural") or p.get("water") or p.get("shop") or p.get("railway") or p.get("aeroway") or p.get("sport") or p.get("man_made") == "bridge"
         if not want or t not in ("Polygon", "LineString", "MultiPolygon"):
             continue
         try:
@@ -252,7 +254,11 @@ def infer_lots(site_dir: Path, frame, bbox, mapped: list) -> list[dict]:
                     half = float(str(p.get("lanes")).split(";")[0]) * 1.8
                 except ValueError:
                     half = HALF_M.get(hw.replace("_link", ""), 4.0)
-                off.append(g.buffer(half + 1.5))
+                # a deck is grey, flat and wider than its lanes, and the photo does not say what it stands over
+                off.append(g.buffer(half + (DECK_EDGE_M if p.get("bridge") not in (None, "no") else 1.5)))
+            continue
+        if p.get("man_made") == "bridge":
+            off.append(g)
             continue
         b = p.get("building")
         if b:

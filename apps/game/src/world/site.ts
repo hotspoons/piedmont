@@ -88,7 +88,7 @@ export interface PyrIndex {
   /** which levels were graded; coarser ones are bare (a 10–40 m pixel cannot hold a 7 m verge) */
   graded_levels?: number[]
   /** 'node': the roads the ground was graded to met every road at their shared nodes (junctionrank.ts) */
-  meet?: 'node'
+  meet?: 'node' | 'named'
   /** the rules the graded raster was written with (roadsurface.gradeRules); absent = revision 1 */
   grade_rev?: number
   road_lift_m?: number
@@ -187,6 +187,8 @@ export interface DeadEnd {
 export interface Branch {
   /** the bake's deck runs along this branch (see `spine.elev_s`) */
   elev_s?: [number, number][]
+  /** the bake's stretches of this road that lie in a tunnel, under the earth (tunnels.ts) */
+  under_s?: [number, number][]
 
   /** the bake's road id, `r<osm way id>`; the junction model's approaches name roads by it */
   id?: string
@@ -262,6 +264,7 @@ export interface Manifest {
      * decides at boot against whatever earth it holds, as it always did.
      */
     elev_s?: [number, number][]
+    under_s?: [number, number][]
     coords: [number, number, number][]
     photo_s: number
     length_m: number

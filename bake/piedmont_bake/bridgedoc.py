@@ -81,6 +81,10 @@ class TileEarth:
         if self.x0 is None or not self.has:
             raise FileNotFoundError("no tiles")
 
+    def _where(self, xy):
+        """the points in tiles, east and north"""
+        return (xy[:, 0] - self.x0) / self.size, (xy[:, 1] - self.y0) / self.size
+
     def _tile(self, k):
         if k not in self.kept:
             import io
@@ -101,7 +105,7 @@ class TileEarth:
     def sample(self, xy):
         """one (height,) for each point, as rasterio gives them; -9999 where there is none"""
         xy = np.asarray(xy, float).reshape(-1, 2)
-        fx, fy = (xy[:, 0] - self.x0) / self.size, (xy[:, 1] - self.y0) / self.size
+        fx, fy = self._where(xy)
         tx, ty = np.floor(fx).astype(int), np.floor(fy).astype(int)
         out = np.full(len(xy), -9999.0)
         for k in sorted(set(zip(tx.tolist(), ty.tolist()))):
@@ -115,6 +119,27 @@ class TileEarth:
             u, v = np.clip(c - c0, 0, 1), np.clip(r - r0, 0, 1)
             out[m] = (z[r0, c0] * (1 - u) + z[r0, c0 + 1] * u) * (1 - v) + (z[r0 + 1, c0] * (1 - u) + z[r0 + 1, c0 + 1] * u) * v
         return out[:, None]
+
+
+class FinishedGround(TileEarth):
+    """The ground the viewer stands on, with the roads graded into it: the finest level of a finished map's pyramid."""
+
+    def __init__(self, web: Path, frame):
+        web = Path(web)
+        block = (json.loads((web / "manifest.json").read_text()).get("layers") or {}).get("pyramid") or {}
+        self.z, self.frame, self.kept = max(block.get("graded_levels") or [0]), frame, {}
+        self.dir = web / block.get("dir", "pyr") / str(self.z)
+        self.has = {(t["x"], t["y"]): t["dem"] for t in block.get("list") or [] if t["z"] == self.z and t.get("dem")}
+        if not block.get("graded") or not self.has:
+            raise FileNotFoundError("no graded pyramid")
+
+    def _where(self, xy):
+        lon, lat = (np.asarray(v, float) for v in self.frame.to_wgs(xy[:, 0], xy[:, 1]))
+        # rows are counted from the south here, as those of the tiles are
+        return (lon + 180) / 360 * 2 ** (self.z + 1), (lat + 90) / 180 * 2**self.z
+
+    def _tile(self, k):
+        return super()._tile((k[0], 2**self.z - 1 - k[1]))
 
 
 class _Ground:
@@ -442,6 +467,8 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
         if walk:
             _, q, side = walk
             q.setdefault("walk", {})[side] = max(q.get("walk", {}).get(side, 0), round(min(4.0, max(1.5, _num(w["t"].get("width"), 1.8))), 1))
+            # where it is: a walk on the ground may run right under the deck, and it must not be taken for this one
+            q.setdefault("walk_at", []).append([[round(float(x), 1), round(float(y), 1)] for x, y in np.asarray(w["c"])[:, :2]])
         else:
             alone.append(w)
     solved = json.loads((web / "levels.json").read_text()).get("rails", {}) if (web / "levels.json").exists() else {}

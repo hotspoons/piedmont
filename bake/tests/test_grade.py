@@ -253,6 +253,21 @@ class BridgeOverARoadTest(unittest.TestCase):
         self.assertGreater(m.grade_offset["median"], -0.5)  # nor does it count as a road off its ground
 
 
+class PortalTest(unittest.TestCase):
+    def test_the_hill_stands_up_straight_behind_a_portal(self):
+        # a street in a cut runs into a hill 9 m over it, and is a tunnel from its 153rd metre on
+        dem = slope_dem(0.0, base=ROAD_Z + 9.0)
+        br = {"id": "b1", "highway": "residential", "lanes": 2, "oneway": None, "length_m": 300.0, "junctions": [], "dead_ends": [],
+              "coords": [[300.0, float(y), ROAD_Z] for y in np.arange(-150.0, 150.1, 10.0)], "under_s": [[153.0, 300.0]]}
+        m = grade.RoadModel(world(spine_east(z=ROAD_Z + 9.0), branches=[br], bbox=[-10, -160, 610, 160]), dem)
+        m.st.elev[m.st.who == 0] = True  # the spine is somebody else's business
+        north = np.array([-40.0, 2.7, 3.3, 4.0, 10.0, 30.0])
+        g = m.graded_height(np.full(6, 300.0), -north, dem(np.full(6, 300.0), -north), grade=True)
+        g = np.where(np.isnan(g), ROAD_Z + 9.0, g)
+        np.testing.assert_allclose(g[:2], ROAD_Z + grade.ROAD_LIFT - grade.SURFACE_DROP, atol=1e-6)
+        np.testing.assert_allclose(g[2:], ROAD_Z + 9.0, atol=1e-6)
+
+
 class GradeOffsetTest(unittest.TestCase):
     """The carriageways have to stand on the DEM the pyramid writes, or the bake stops.
 
@@ -319,6 +334,25 @@ class JunctionMeetTest(unittest.TestCase):
         # 20 m along: half the step, as smoothstep(20, 0, 40) = 0.5 says
         g = model.graded_height([300.0], [-20.0], self.dem(300.0, -20.0))
         self.assertAlmostEqual(float(g[0]), road + 1.0, delta=0.03)
+
+    def test_a_road_under_the_spine_does_not_meet_it_where_a_ramp_joins_that_road(self):
+        low = {**self.branch, "coords": [[x, y, ROAD_Z - 6.0] for x, y, _ in self.branch["coords"]], "junctions": [{**self.branch["junctions"][0], "with": ["Off Ramp"]}]}
+        spine = {**spine_east(), "ident": "Main"}
+        up = lambda js: grade.RoadModel(world(spine, branches=[{**low, "junctions": js}], bbox=[-10, -160, 610, 160]), self.dem).junction_meet["warped"]  # noqa: E731
+        self.assertEqual(up(low["junctions"]), 0)
+        self.assertEqual(up([{**low["junctions"][0], "with": ["Main"]}]), 1)
+
+    def test_a_superior_road_that_passes_over_the_node_is_not_met(self):
+        # one record for the lights on the bridge and the road under it, which does not have the node
+        over = {**self.branch, "id": "b2", "highway": "trunk", "coords": [[300.0, float(y), ROAD_Z + 9.0] for y in np.arange(-150.0, 150.1, 10.0)], "junctions": []}
+        x = [{"id": "x7", "nodes": [7], "x": 300.0, "y": 0.0, "approaches": [{"road": "b2", "superior": True}, {"road": "b1", "superior": False}]}]
+        me = {**self.branch, "junctions": [{**self.branch["junctions"][0], "with": ["Off Ramp"]}]}
+        spine = {**spine_east(), "ident": "Main"}
+        model = grade.RoadModel(world(spine, branches=[me, over], intersections=x, bbox=[-10, -160, 610, 160]), self.dem)
+        self.assertEqual(model.junction_meet["warped"], 0)
+        with_it = {**over, "junctions": [{**me["junctions"][0], "with": ["Side St"]}]}
+        model = grade.RoadModel(world(spine, branches=[me, with_it], intersections=x, bbox=[-10, -160, 610, 160]), self.dem)
+        self.assertEqual(model.junction_meet["warped"], 1)
 
     def test_a_superior_branch_keeps_its_grade(self):
         x = [{"id": "x7", "nodes": [7], "x": 300.0, "y": 0.0, "approaches": [{"road": "r123", "superior": False}, {"road": "b1", "superior": True}]}]

@@ -12,7 +12,7 @@ much, has to come out right for each, and nobody can look at them all: the Beltw
     grade       a stretch of road is steeper than its class is ever built
     step        two roads share a node and arrive at different heights
     railing     two decks at one level touch or nearly touch, and each has a parapet there
-    buried      the ground of the finished map stands over the road (only where the map kept its graded ground)
+    buried      the ground of the finished map stands over the road (as the viewer has it; only where the bake graded it)
     tunnel      a road lies under the bare earth, and neither a tunnel nor a deck over it says why (only where the map kept its bare earth)
     open        a mapped tunnel's road goes neither under the earth nor under a deck
 
@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .bridgedoc import FOOT, NO_RAIL, _at, _cum, _Ground, _merge, _roads
+from .bridgedoc import FOOT, NO_RAIL, FinishedGround, _at, _cum, _Ground, _merge, _roads
 from .bridges import _num
 from .tiers import ROOM_M, SAME_M, bed, rank
 
@@ -249,14 +249,12 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
 
     # --- each road by itself --------------------------------------------------------------------------
     graded = None
-    if (site_dir / "dem_graded.tif").exists():
-        import rasterio
-
+    try:
+        finished = FinishedGround(web or site_dir / "web", frame)
         graded = _Ground(site_dir, frame)
-        try:
-            graded.src = {"earth": rasterio.open(site_dir / "dem_graded.tif")}
-        except Exception:
-            graded = None
+        graded.src = {"earth": finished}
+    except (OSError, ValueError):
+        pass  # not graded: the viewer does it as it goes
     bare = ground.src.get("earth") is not None and "graded" not in Path(ground.src["earth"].name).name
     for i, r in enumerate(roads):
         for a, b, g in steep(r.cum, r.c[:, 2], grade_of(r.highway)):

@@ -43,7 +43,7 @@ export interface Surface {
   /** `from`: the height of who asks, on a bridge or under it */
   heightAt: (x: number, z: number, from?: number) => number | null
   /** signed distance to the nearest pavement edge, negative on the pavement */
-  edgeDistance: (x: number, z: number) => number
+  edgeDistance: (x: number, z: number, y?: number) => number
   /** trees within r metres of world x,z: [x, z, trunkRadius][] */
   treesNear: (x: number, z: number, r: number) => [number, number, number][]
 }
@@ -203,7 +203,7 @@ export class Car {
     this.right.set(-f.z, 0, f.x)
     const ref = this.pos.y - T.CAR_RIDE
     // pavement or grass, under the middle of the car
-    this.onGrass = this.surface.edgeDistance(this.pos.x, this.pos.z) > T.CAR_GRASS_EDGE
+    this.onGrass = this.surface.edgeDistance(this.pos.x, this.pos.z, this.pos.y) > T.CAR_GRASS_EDGE
     // slope along the nose: downhill pulls, uphill drags
     const gAhead = this.ground(this.pos.x + f.x * 2, this.pos.z + f.z * 2, ref)
     const gBehind = this.ground(this.pos.x - f.x * 2, this.pos.z - f.z * 2, ref)
@@ -376,7 +376,7 @@ export class Car {
       this.vy = 0
       this.speed = hSpeed
       this.slideX = this.slideZ = 0
-      this.onGrass = this.surface.edgeDistance(this.pos.x, this.pos.z) > T.CAR_GRASS_EDGE
+      this.onGrass = this.surface.edgeDistance(this.pos.x, this.pos.z, this.pos.y) > T.CAR_GRASS_EDGE
       if (hard) {
         // wrecked: no replay here, so the car simply stops where it hit
         this.speed = 0

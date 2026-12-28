@@ -23,6 +23,7 @@
 //
 // KNOWN GAP: within 0.6 m of any pavement the road-band strip sits at road height, so water under a
 // bridge we are on is hidden by the strip deck until the strip learns to open over decks (main's).
+import { DRY_PARS, type DryRoads } from './dryroads'
 import { hash2 } from '../visuals/hashes'
 import { breeze } from '../visuals/breeze'
 import { noSnow } from '../visuals/settled'
@@ -275,7 +276,7 @@ function foamMaterial(uniforms: { uTime: { value: number } }): THREE.MeshBasicMa
  * `WATER_LEVEL_M` fills the valleys from the bottom, which is trailworks' flooding mechanic in
  * one number (Rich, 2026-09-21). Two triangles, so the cost of having it always on is nothing.
  */
-function seaPlane(uniforms: WaterShared, look: WaterLook, fades: boolean): THREE.Mesh {
+function seaPlane(uniforms: WaterShared, look: WaterLook, fades: boolean, dry: DryRoads | null): THREE.Mesh {
   // Tessellated, NOT one quad. A single 60 km triangle spends its precision on interpolation: the
   // shared diagonal of the two triangles showed through as a hard edge with ripples on one side and
   // flat water on the other, because world position and view distance are interpolated across an
@@ -285,6 +286,15 @@ function seaPlane(uniforms: WaterShared, look: WaterLook, fades: boolean): THREE
   const geo = new THREE.PlaneGeometry(1, 1, 128, 128)
   geo.rotateX(-Math.PI / 2)
   const mat = waterMaterial(uniforms, look, 1.18)
+  if (dry) {
+    const own = mat.onBeforeCompile, key = mat.customProgramCacheKey
+    mat.onBeforeCompile = (shader, renderer) => {
+      own.call(mat, shader, renderer)
+      Object.assign(shader.uniforms, dry.uniforms)
+      shader.fragmentShader = shader.fragmentShader.replace('void main() {', `${DRY_PARS}\nvoid main() {\n  dryCut(vWaterPos);`)
+    }
+    mat.customProgramCacheKey = () => `${key.call(mat)}-dry`
+  }
   if (fades) {
     const p = geo.getAttribute('position'), c = new Float32Array(p.count * 4).fill(1)
     for (let i = 0; i < p.count; i++) c[i * 4 + 3] = 1 - THREE.MathUtils.smoothstep(Math.hypot(p.getX(i), p.getZ(i)) * 2, 0.5, 0.95)
@@ -394,7 +404,7 @@ const DECK_UP = 1.5
  * network), so the sea plane can be hidden — and its mirror stood down — when the water line cannot
  * reach any held ground. See scene.ts `lowestGround`.
  */
-export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: number, z: number) => number | null, lowestGround?: () => number, /** the map's frame follows the round earth (`frame.kind` 'enu') */ round = false, /** the earth without what roads are carried on */ bareAt: (x: number, z: number) => number | null = groundAt, /** the ground goes on past the map with the sea painted on it: the sheet fades into that */ outer = false): WaterResult {
+export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: number, z: number) => number | null, lowestGround?: () => number, /** the map's frame follows the round earth (`frame.kind` 'enu') */ round = false, /** the earth without what roads are carried on */ bareAt: (x: number, z: number) => number | null = groundAt, /** the ground goes on past the map with the sea painted on it: the sheet fades into that */ outer = false, /** the roads that lie lower than the sea and are dry */ dry: DryRoads | null = null): WaterResult {
   const fall = round ? earthFall : () => 0
   const group = new THREE.Group()
   group.name = 'water'
@@ -510,7 +520,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     return seaWas
   }
 
-  const sea = seaPlane(uniforms, defaultLook, outer)
+  const sea = seaPlane(uniforms, defaultLook, outer, dry)
   group.add(sea)
   // the sea is deep: no shore tint or foam anywhere on the plane itself (it meets land elsewhere)
   const seaWind = waterWind()
@@ -526,6 +536,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     // the ground under a bridge is the bridge, for everything that drives; what floats goes by the earth below
     const decked = (top: number) => { if (g === null || g < top + DECK_UP) return false; const e = bareAt(x, -y); return e !== null && e < top && e < g - DECK_UP }
     if (w) return decked(w.y) ? { ...w, under: true } : w
+    if (dry?.dry(x, -y)) return null
     const top = T.WATER_LEVEL_M + fall(x, y) + SEA_DRAW_LIFT
     return g !== null && g < top - SEA_SHORE ? { y: top, depth: 3 } : decked(top - SEA_SHORE) ? { y: top, depth: 3, under: true } : null
   }

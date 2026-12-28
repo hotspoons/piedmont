@@ -24,6 +24,8 @@ export interface BridgeRecord {
   high?: number
   tags?: BridgeTags
   walk?: { left?: number; right?: number }
+  /** the lines of those walks, x east and y north; older maps do not say */
+  walk_at?: [number, number][][]
   lift?: [number, number][]
   under?: UnderRecord[]
   at: [number, number]
@@ -109,6 +111,8 @@ const PARAPET_GAP = 0.35
 const NEAR_M = 240
 /** two decks side by side with less than this between their pavings are one: there is no room for two parapets, and a slot would be seen through */
 const ONE_DECK_M = 1.8
+/** a road this far over the earth is not on a bank (m): the bake leaves the ground under a deck where it was measured */
+const IN_THE_AIR = 1.8
 /** two decks this near in height are one surface */
 const SAME = 1.5
 
@@ -142,18 +146,20 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }
 
   // --- a road's stretches ------------------------------------------------------------------------------------------
-  /** where the road `who` is a deck; without a record, only where another road passes under it */
+  /** where the road `who` is a deck; without a record, where another road passes under it or the earth is far below */
   function stretches(who: number, road: BridgeRoad): Stretch[] {
     const recs = byRoad.get(road.id) ?? [], known = recs.length ? recs.map((r) => [r.s[0], r.s[1], r] as const) : road.known.map(([a, b]) => [a, b, null] as const)
     const STEP = 2.5, n = Math.max(1, Math.round(road.len / STEP)), at = (i: number) => (i / n) * road.len
     const up = Array.from({ length: n + 1 }, (_, i) => road.up(at(i)))
+    /** the earth that was measured lies far below: no abutment and no bank is there, whatever the map says */
+    const high = (i: number) => { const q = road.at(at(i)).pos; return q.y - world.earth(q.x, q.z) > IN_THE_AIR }
     const out: Stretch[] = []
     for (const [a, b, rec] of known) {
       let i0 = Math.max(0, Math.ceil((a / road.len) * n)), i1 = Math.min(n, Math.floor((b / road.len) * n)), s0 = a, s1 = b
       // on past what the map says while the road is still in the air, as far as an abutment is out
       const most = Math.ceil(40 / STEP)
-      for (let k = 0; k < most && i0 > 0 && up[i0 - 1]; k++) s0 = at(--i0)
-      for (let k = 0; k < most && i1 < n && up[i1 + 1]; k++) s1 = at(++i1)
+      for (let k = 0; i0 > 0 && up[i0 - 1] && (k < most || high(i0 - 1)); k++) s0 = at(--i0)
+      for (let k = 0; i1 < n && up[i1 + 1] && (k < most || high(i1 + 1)); k++) s1 = at(++i1)
       if (s0 < 1.5) s0 = 0
       if (s1 > road.len - 1.5) s1 = road.len
       const had = out.find((q) => q.s1 >= s0 - 4 && q.s0 <= s1 + 4)
@@ -169,7 +175,9 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
       if (s1 - s0 > 8 && !out.some((q) => q.s0 < s1 && q.s1 > s0)) {
         let crossed = false
         for (let s = s0; s <= s1 && !crossed; s += 5) { const q = road.at(s).pos; crossed = site.roadUnder(q.x, q.z, q.y - 3) !== null }
-        if (crossed) out.push({ s0, s1, ends: ['earth', 'earth'], rec: null })
+        let air = 0
+        for (let k = i; k <= j && !crossed; k++) if (high(k)) air++
+        if (crossed || air > (j - i + 1) / 2) out.push({ s0, s1, ends: ['earth', 'earth'], rec: null })
       }
       i = j + 1
     }
@@ -449,13 +457,21 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }
   /** the walk of a road's bridge at a point: a little under it, for the bridge has its own */
   const walked = (records ?? []).filter((r) => r.walk && r.road)
+  /** a walk on the ground may run right under the deck: only the bridge's own one is on it */
+  const itsWalk = (r: BridgeRecord, x: number, y: number) => !!r.walk_at?.some((l) => l.some((b, i) => {
+    const a = l[Math.max(0, i - 1)], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)))
+    return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) < 0.6
+  }))
   function walkAt(x: number, y: number, ux?: number, uy?: number): number | null {
     for (const r of walked) {
+      if (r.walk_at) continue // it is known which walk it is, and that is not drawn (ownWalk): what else comes by here is on the ground
       if (Math.hypot(x - r.at[0], y - r.at[1]) > (r.length ?? r.s[1] - r.s[0]) / 2 + 12) continue
       for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy) && q.y - world.earth(x, -y) > 2.5) return q.y - 0.4
     }
     return null
   }
+  /** is this point of a mapped walk on a road's bridge? The bridge has built it, as wide as it is and at its height */
+  const ownWalk = (x: number, y: number): boolean => walked.some((r) => Math.hypot(x - r.at[0], y - r.at[1]) < (r.length ?? r.s[1] - r.s[0]) / 2 + 30 && itsWalk(r, x, y))
   /** does a line pass over such a deck? Then it needs a point every few metres */
   const touches = (pts: readonly (readonly number[])[]): boolean => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]) } return rows.some(({ box }) => x0 < box[2] && x1 > box[0] && y0 < box[3] && y1 > box[1]) }
 
@@ -466,7 +482,7 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
     recordsOf: (road: string): readonly BridgeRecord[] => byRoad.get(road) ?? [],
     /** for probes: the cut across a road at `s` */
     rowOf: (who: number, s: number): Row | null => { const road = world.road(who); return road && rowsOf(who, road, byRoad.get(road.id)?.find((r) => s >= r.s[0] && s <= r.s[1]) ?? null)(s) },
-    stretchesOf, buildRoad, buildLoose, forgetRoad, deckAt: (x: number, y: number, ux?: number, uy?: number) => deckAt(x, y, ux, uy) ?? walkAt(x, y, ux, uy), touches,
+    stretchesOf, buildRoad, buildLoose, forgetRoad, deckAt: (x: number, y: number, ux?: number, uy?: number) => deckAt(x, y, ux, uy) ?? walkAt(x, y, ux, uy), touches, ownWalk,
     /** once a frame: what is near enough to be seen, and to be seen closely */
     follow(x: number, z: number): void {
       wakeOne()

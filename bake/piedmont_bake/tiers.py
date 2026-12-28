@@ -49,6 +49,8 @@ JUMP = 0.3
 SPREAD_M = 40.0
 #: earth over a tunnel's road: its headroom, and a roof
 COVER_M = 6.0
+#: a tunnel under one street is at least this long
+UNDERPASS_M = 25.0
 #: a tunnel longer than this with nothing over it is under the earth, whatever the earth looks like
 TUBE_M = 150.0
 
@@ -210,6 +212,14 @@ def buried(lines: list[Line], crossings: list[Crossing]) -> list[np.ndarray]:
                 yes |= on
         out.append(yes)
     return out
+
+
+def no_underpass(runs: list, beneath: list) -> list:
+    """
+    The runs under the earth that are tunnels. Ten metres of one under a street are an underpass: the street is a deck,
+    and the cut is open on both sides. `beneath`: from where to where the road lies under decks.
+    """
+    return [q for q in runs if q[1] - q[0] >= UNDERPASS_M or not any(a < q[1] + 20 and b > q[0] - 20 for a, b in beneath)]
 
 
 def _tubes(l: Line) -> list[list[float]]:

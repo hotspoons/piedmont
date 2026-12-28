@@ -35,7 +35,7 @@ import { FLAG } from '../visuals/flags'
 import { Pour } from './pour'
 import * as T from '../tuning'
 import { BoundsIndex } from './strip'
-import { buildTrailsAndRail, trailKind, type TrailRun } from './trail'
+import { buildTrailsAndRail, offBridge, trailKind, type TrailRun } from './trail'
 
 const toWorld = (x: number, y: number) => new THREE.Vector3(x, 0, -y)
 
@@ -1141,18 +1141,18 @@ export async function buildSidewalks(
   /** a city street's paving: its walks are the wide square flags, tagged or not */
   cityAt: (x: number, z: number) => boolean = () => false,
   /** crossings: the drawn asphalt's height (null off it), and where a junction's own ladder is down already */
-  crossing: { roadAt?: (x: number, z: number) => number | null; painted?: (x: number, z: number) => boolean; paint?: THREE.Material; overDeck?: (pts: readonly (readonly number[])[]) => boolean } = {},
+  crossing: { roadAt?: (x: number, z: number, level?: number) => number | null; painted?: (x: number, z: number) => boolean; paint?: THREE.Material; overDeck?: (pts: readonly (readonly number[])[]) => boolean; ofBridge?: (x: number, y: number) => boolean } = {},
 ): Promise<SidewalkResult> {
   const group = new THREE.Group()
   group.name = 'sidewalks'
   const counts = { walks: 0, crossings: 0, marked: 0, bars: 0, metres: 0, kerbFlat: 0, overRoad: 0, ramps: 0, corners: 0, trails: 0, rail: 0 }
+  const walked = [...(manifest.sidewalks ?? []), ...(manifest.trails ?? [])]
   const runs = [
     // Trails and railways are their own layers now (bake/export.py `_paths`): a walk is local, a trail
     // can span a continent. They still stream through this builder's routing until they get a layer
     // of their own; `trailKind` below routes them out of the concrete sweep exactly as before, and an
     // old bake that carried them under `sidewalks` keeps working.
-    ...(manifest.sidewalks ?? []),
-    ...(manifest.trails ?? []),
+    ...(crossing.ofBridge ? offBridge(walked, crossing.ofBridge) : walked),
     ...(manifest.rail ?? []),
   ]
   if (!runs.length) return { group, counts }
@@ -1243,7 +1243,7 @@ export async function buildSidewalks(
           if (crossing.painted?.(cxp, czp) || edgeDistance(cxp, czp) > -T.SIDEWALK_BAR_W / 2) continue
           const plain = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * u
           // each corner on the asphalt as drawn: a flat bar went under the crown and showed one end
-          const on = (x: number, z: number): [number, number, number] => [x, (crossing.roadAt?.(x, z) ?? plain) + T.SIDEWALK_PAINT_LIFT, z]
+          const on = (x: number, z: number): [number, number, number] => [x, (crossing.roadAt?.(x, z, plain) ?? plain) + T.SIDEWALK_PAINT_LIFT, z]
           // a bar runs ACROSS the crossing line, which is along the traffic's direction
           const hb = T.SIDEWALK_BAR_W / 2
           bars.quad([

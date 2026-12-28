@@ -99,6 +99,9 @@ MEET_NEAR_M = 6.0       # a junction node must be within 6 m of a raw vertex to 
 HOME_M = 1000.0
 #: how far past a deck's paving its height is smeared in the earth: the parapet, and a pixel or two
 DECK_IN_EARTH_M = 3.0
+#: over a tunnel the road before it says nothing about the ground: this wide past its paving (the headwall), and as far as any verge reaches
+PORTAL_WING_M, TUNNEL_REACH_M = 4.0, 60.0
+STATION_REACH_M = 5.0
 #: a deck is at least this many stations (5 m each) long; a gap in one up to this many is not a gap
 DECK_MIN_STATIONS = 3
 DECK_GAP_STATIONS = 2
@@ -420,6 +423,8 @@ class Stations:
     band: np.ndarray = field(default_factory=lambda: np.zeros(0))  # half the along-track reach of each station's tangent
     order: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))  # insertion order
     under: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))  # in a tunnel: the ground goes on over it
+    portal: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))  # the last on the ground before a tunnel
+    reach: np.ndarray = field(default_factory=lambda: np.zeros(0))  # how far the road goes on past the last on the ground: half a step, or to the portal
 
 
 def _to_world(coords) -> np.ndarray:
@@ -588,6 +593,15 @@ class RoadModel:
             self.roads.append(_Road(who, b["curve"], lambda s, h=b["half"]: np.full(len(np.atleast_1d(s)), h), lambda s, o=b["off"]: np.full(len(np.atleast_1d(s)), o), b["br"].get("name") or b["br"].get("ref") or "branch", tight=bool(b["br"].get("circle")) or b["curve"].len < TIGHT_M))
 
     # --- ROADS MEET AT THE SAME HEIGHT (scene.ts meetOne, run once over the whole network) -----
+    def _meets_spine(self, j: dict) -> bool:
+        """
+        Does this junction join the spine? A junction names the roads it joins. A ramp may end on the avenue under a
+        motorway, right below the motorway's own line, and the avenue was bent six metres up to the deck there.
+        """
+        sp = self.m.get("spine") or {}
+        me = {sp.get("ident"), sp.get("id")} - {None}
+        return not me or j.get("with") is None or bool(me & set(j["with"]))
+
     def _meet_junctions(self) -> None:
         k = self.k
         MEET = k.JUNCTION_MEET_M
@@ -642,14 +656,19 @@ class RoadModel:
                     continue
                 target = np.nan
                 sup = next((a for a in apps if a.get("superior") and a.get("road") != br.get("id")), None)
+                # one crossroads can take in the nodes of a ramp on the bridge and those under it: the superior road is
+                # met only at a node it has itself
+                if sup and sup.get("road") in by_id and by_id[sup["road"]] not in (at_node.get(j.get("node")) or []):
+                    sup = None
+                if sup and sup.get("road") in self.spine_ways and not self._meets_spine(j):
+                    sup = None
                 if sup and sup.get("road") in self.spine_ways:
                     target = self.nearest_spine(wx, wz)[2]
                 elif sup and sup.get("road") in by_id:
-                    # NaN when one junction spans the two nodes of a median and this is the other node
                     target = height_of(by_id[sup["road"]], wx, wz)
                 if not np.isfinite(target):
                     ns = self.nearest_spine(wx, wz)
-                    if ns[4] < 4:
+                    if ns[4] < 4 and self._meets_spine(j):
                         target = ns[2]
                     else:
                         kk = next(iter(at_node.get(j.get("node")) or []), i)
@@ -771,6 +790,17 @@ class RoadModel:
         st.end = np.zeros(len(st.x), np.int8)
         st.end[1:][same & off_ground[:-1] & ~off_ground[1:]] = -1
         st.end[:-1][same & off_ground[1:] & ~off_ground[:-1]] = 1
+        st.portal = np.zeros(len(st.x), bool)
+        st.portal[1:] |= same & st.under[:-1] & ~off_ground[1:]
+        st.portal[:-1] |= same & st.under[1:] & ~off_ground[:-1]
+        # the portal stands between two stations: the road is on the ground right up to it
+        st.reach = np.full(len(st.x), k.EDGE_BAND_M)
+        for r in self.roads:
+            src = self.m["spine"] if r.who == 0 else self.branches[r.who - self.branch_who0]["br"] if r.who >= self.branch_who0 else {}
+            at = np.asarray([v for q in src.get("under_s") or [] for v in q], float)
+            if len(at):
+                m = np.flatnonzero((st.who == r.who) & st.portal)
+                st.reach[m] = np.min(np.abs(st.s[m][:, None] - at[None, :]), axis=1, initial=STATION_REACH_M)
         st.order = np.arange(len(st.x))
         self.st = st
         self.road_station_count = len(st.x)
@@ -884,6 +914,8 @@ class RoadModel:
         st.elev = np.concatenate([st.elev, np.full(len(a), elev, dtype=bool)])
         st.end = np.concatenate([st.end, np.zeros(len(a), np.int8)])
         st.under = np.concatenate([st.under, np.zeros(len(a), bool)])
+        st.portal = np.concatenate([st.portal, np.zeros(len(a), bool)])
+        st.reach = np.concatenate([st.reach, np.full(len(a), self.k.EDGE_BAND_M)])
         st.band = np.concatenate([st.band, np.full(len(a), self.k.EDGE_BAND_M if band is None else band)])
         st.order = np.concatenate([st.order, n0 + np.arange(len(a))])
 
@@ -1068,14 +1100,26 @@ class RoadModel:
                 if grade:
                     # where a road goes out onto its bridge the earth under it ends square, as in the viewer: its last
                     # station's disc reached half a carriageway on under the deck
-                    past = along * st.end[si] - k.EDGE_BAND_M
+                    past = along * st.end[si] - st.reach[si]
                     sq = (st.end[si] != 0) & (past > 0)
                     d[sq] = np.hypot(np.maximum(0.0, lat[sq] - st.half[si][sq]), past[sq])
+                    up_to = st.portal[si] & (past <= 0) & (along * st.end[si] > 0)
+                    d[up_to] = lat[up_to] - st.half[si][up_to]
+                    # at a tunnel's mouth it stops dead: over the tunnel the earth is the earth's own from the portal on, and
+                    # none of the road's stations further back reaches in there either
+                    in_hill = st.portal[si] & (past > 0) & (past < TUNNEL_REACH_M) & (lat < st.half[si] + PORTAL_WING_M)
+                    if in_hill.any():
+                        pair = qi.astype(np.int64) * (int(st.who.max()) + 2) + st.who[si] + 1
+                        d[np.isin(pair, pair[in_hill])] = np.inf
                 walk = (a + 3) * 7 + (b + 3)
                 # the nearest station of EACH carriageway, then the nearest carriageway of them
                 order = np.lexsort((st.order[si], walk, d, st.who[si], qi))
                 q_s, w_s = qi[order], st.who[si][order]
                 one = order[np.concatenate([[True], (q_s[1:] != q_s[:-1]) | (w_s[1:] != w_s[:-1])])]
+                one = one[np.isfinite(d[one])]
+                if not len(one):
+                    start = end
+                    continue
                 q1, s1, d1, al1, wk1 = qi[one], si[one], d[one], along[one], walk[one]
                 near = np.lexsort((st.order[s1], wk1, d1, q1))
                 qn = q1[near]

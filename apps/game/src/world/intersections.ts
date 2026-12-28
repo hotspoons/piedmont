@@ -155,12 +155,15 @@ export interface BarsResult {
  * sampler said 53.6 m where the asphalt mesh sat at 54.12, and every bar drawn at ground + 0.05
  * was buried 0.4 m under the pavement while its counts read as fine. Paint goes on the road.
  */
+/** the road's surface at a point. `level`: about how high the road is that is painted; another road over or under it is not meant */
+export type PaintHeight = (x: number, z: number, level?: number) => number | null
+
 /** Every bar in one call. */
 export const buildStopBars = (...a: Parameters<typeof buildStopBarsSteps>): BarsResult => drain(buildStopBarsSteps(...a))
 export function* buildStopBarsSteps(
   manifest: Manifest,
-  roadAt: (x: number, z: number) => number | null,
-  edgeDistance: (x: number, z: number) => number,
+  roadAt: PaintHeight,
+  edgeDistance: (x: number, z: number, level?: number) => number,
   info: LaneInfoMap = new Map(),
   legs?: Legs,
 ): Generator<void, BarsResult> {
@@ -181,7 +184,9 @@ export function* buildStopBarsSteps(
     const at = X && b0.arm != null && X.approaches[b0.arm] ? legs?.leg(X.approaches[b0.arm], X.control === 'signals' ? BAR_BACK.walk : BAR_BACK.bare) : null
     const b = at ? { ...b0, ...at } : b0
     const p = toWorld(b.x, b.y)
-    if (edgeDistance(p.x, p.z) > T.STOPBAR_MAX_FROM_ROAD) {
+    // a signal's bar with no road of its own on record does not know its height
+    const level = at || !(X && X.control === 'signals') ? b.z : undefined
+    if (edgeDistance(p.x, p.z, level) > T.STOPBAR_MAX_FROM_ROAD) {
       counts.noRoad++
       continue
     }
@@ -198,7 +203,7 @@ export function* buildStopBarsSteps(
     const reach = (sgn: number) => {
       let d = 0
       for (let k = 0.25; k <= Math.max(b.width_m, 14); k += 0.25) {
-        if (edgeDistance(p.x + across.x * k * sgn, p.z + across.z * k * sgn) >= 0) break
+        if (edgeDistance(p.x + across.x * k * sgn, p.z + across.z * k * sgn, level) >= 0) break
         d = k
       }
       return d
@@ -225,7 +230,7 @@ export function* buildStopBarsSteps(
     for (const [u, v] of corners) {
       const x = p.x + across.x * u + travel.x * v
       const z = p.z + across.z * u + travel.z * v
-      pos.push(x, (roadAt(x, z) ?? b.z) + T.STOPBAR_LIFT, z)
+      pos.push(x, (roadAt(x, z, level) ?? b.z) + T.STOPBAR_LIFT, z)
     }
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
     counts.bars++
@@ -268,7 +273,7 @@ export interface BladesResult {
 export function buildBlades(
   manifest: Manifest,
   groundAt: (x: number, z: number) => number | null,
-  edgeDistance: (x: number, z: number) => number,
+  edgeDistance: (x: number, z: number, level?: number) => number,
 ): BladesResult {
   const group = new THREE.Group()
   group.name = 'blades'
@@ -485,7 +490,7 @@ export function signalBars(manifest: Manifest): { x: number; y: number; z: numbe
 /** the nearest carriageway's edge, `exclude` left out; its gradient points off that road */
 export type RoadInfo = (x: number, z: number, exclude: number) => { d: number; who: number; gx: number; gz: number }
 /** where a road crosses out of a junction's box: the point on its own centreline, and the way traffic drives there */
-export interface Leg { x: number; y: number; travel_deg: number }
+export interface Leg { x: number; y: number; z: number; travel_deg: number }
 const LADDER_M = 2.4
 /** clear of the cross street's edge: a ladder with a stride either side of it, or a bar's own metre and a bit */
 const BAR_BACK = { walk: 1.2 + LADDER_M + 1.2, bare: 1.2 }
@@ -513,13 +518,13 @@ export class Legs {
     for (const b of m.branches ?? []) add(b.id, b.coords)
     add(m.spine?.id, m.spine?.coords)
   }
-  private at(r: { c: number[][]; s: number[] }, s: number): { x: number; y: number; dx: number; dy: number } | null {
+  private at(r: { c: number[][]; s: number[] }, s: number): { x: number; y: number; z: number; dx: number; dy: number } | null {
     const len = r.s[r.s.length - 1]
     if (s < 0 || s > len) return null
     let i = 1
     while (i < r.s.length - 1 && r.s[i] < s) i++
     const a = r.c[i - 1], b = r.c[i], l = r.s[i] - r.s[i - 1] || 1, t = (s - r.s[i - 1]) / l
-    return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, dx: (b[0] - a[0]) / l, dy: (b[1] - a[1]) / l }
+    return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, z: (a[2] ?? 0) + ((b[2] ?? 0) - (a[2] ?? 0)) * t, dx: (b[0] - a[0]) / l, dy: (b[1] - a[1]) / l }
   }
   pointOn(road: string, s: number): { x: number; y: number } | null {
     const r = this.roads.get(road)
@@ -541,7 +546,7 @@ export class Legs {
       // a carriageway beside ours is not one we stop for: its edge runs along, not across
       const across = Math.abs(e.gx * q.dx - e.gz * q.dy) > 0.5
       if (e.d < clear && (across || e.d < -1)) continue
-      return { x: q.x, y: q.y, travel_deg: (Math.atan2(q.dx * a.sgn, q.dy * a.sgn) * 180) / Math.PI }
+      return { x: q.x, y: q.y, z: q.z, travel_deg: (Math.atan2(q.dx * a.sgn, q.dy * a.sgn) * 180) / Math.PI }
     }
     return null
   }
@@ -586,11 +591,11 @@ export interface CrosswalksResult {
  */
 export async function buildCrosswalks(
   manifest: Manifest,
-  roadAt: (x: number, z: number) => number | null,
-  edgeDistance: (x: number, z: number) => number,
+  roadAt: PaintHeight,
+  edgeDistance: (x: number, z: number, level?: number) => number,
   onSidewalk: (x: number, z: number) => boolean,
   crossingNodes: { x: number; y: number; marked: boolean }[],
-  nearestDir?: (x: number, y: number) => THREE.Vector3 | null,
+  nearestDir?: (x: number, y: number) => { dir: THREE.Vector3; level: number } | null,
   /** the caller's frame budget, as a bare yield; one tile's signals and nodes can be a long task */
   yieldFn?: () => Promise<void>,
   legs?: Legs,
@@ -609,7 +614,7 @@ export async function buildCrosswalks(
   const reach = (p: THREE.Vector3, across: THREE.Vector3, sgn: number, max: number) => {
     let d = 0
     for (let k = 0.25; k <= max; k += 0.25) {
-      if (edgeDistance(p.x + across.x * k * sgn, p.z + across.z * k * sgn) >= 0) break
+      if (edgeDistance(p.x + across.x * k * sgn, p.z + across.z * k * sgn, p.y) >= 0) break
       d = k
     }
     return d
@@ -638,7 +643,7 @@ export async function buildCrosswalks(
       for (const [cu, cv] of [[c0, -DEPTH / 2], [c1, -DEPTH / 2], [c1, DEPTH / 2], [c0, DEPTH / 2]] as [number, number][]) {
         const x = centre.x + across.x * cu + travel.x * cv
         const z = centre.z + across.z * cu + travel.z * cv
-        pos.push(x, (roadAt(x, z) ?? centre.y) + T.STOPBAR_LIFT + 0.005, z)
+        pos.push(x, (roadAt(x, z, centre.y) ?? centre.y) + T.STOPBAR_LIFT + 0.005, z)
       }
       idx.push(base, base + 2, base + 1, base, base + 3, base + 2)
     }
@@ -662,7 +667,7 @@ export async function buildCrosswalks(
         const { travel } = frameOf(at?.travel_deg ?? a.bearing_deg)
         const centre = at ? toWorld(at.x, at.y) : toWorld(a.stop_x, a.stop_y).add(travel.clone().multiplyScalar(1.2 + DEPTH / 2))
         if (placed.some((p) => p.distanceTo(centre) < 3)) continue
-        centre.y = roadAt(centre.x, centre.z) ?? 0
+        centre.y = roadAt(centre.x, centre.z, at?.z) ?? at?.z ?? 0
         if (ladder(centre, travel, at ? Math.max(9, a.width_m / 2) : a.width_m / 2, true)) counts.atSignals++
       }
     }
@@ -681,9 +686,10 @@ export async function buildCrosswalks(
     await yieldFn?.()
     const w = toWorld(n.x, n.y)
     if (placed.some((p) => p.distanceTo(w) < 10)) continue
-    let dir: THREE.Vector3 | null = null
+    let dir: THREE.Vector3 | null = null, level: number | undefined
     if (nearestDir) {
-      dir = nearestDir(n.x, n.y)
+      const near = nearestDir(n.x, n.y)
+      if (near) { dir = near.dir; level = near.level }
     } else {
       let best = Infinity
       for (const b of branches) {
@@ -700,7 +706,7 @@ export async function buildCrosswalks(
       if (best > 15) dir = null
     }
     if (!dir) { counts.skippedNoRoad++; continue }
-    w.y = roadAt(w.x, w.z) ?? 0
+    w.y = roadAt(w.x, w.z, level) ?? level ?? 0
     if (ladder(w, dir, 12, false)) counts.atNodes++
   }
   if (idx.length) {
@@ -727,7 +733,7 @@ export interface ArrowsResult {
  * Lanes are listed left to right in OSM; for right-hand traffic lane 0 sits against the centre
  * line on a two-way road and against the left edge on a one-way carriageway.
  */
-export function buildLaneArrows(manifest: Manifest, roadAt: (x: number, z: number) => number | null, info: LaneInfoMap, legs?: Legs): ArrowsResult {
+export function buildLaneArrows(manifest: Manifest, roadAt: PaintHeight, info: LaneInfoMap, legs?: Legs): ArrowsResult {
   const group = new THREE.Group()
   group.name = 'lanearrows'
   const counts = { approaches: 0, arrows: 0, lanesTagged: 0 }
@@ -742,7 +748,7 @@ export function buildLaneArrows(manifest: Manifest, roadAt: (x: number, z: numbe
   const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3) => { tri(a, b, c); tri(a, c, d) }
   /** one arrow at `origin` (the lane centre, arrow base), travel/right frame; movements decide the heads */
   const arrow = (origin: THREE.Vector3, travel: THREE.Vector3, right: THREE.Vector3, moves: string[]) => {
-    const P = (s: number, r: number) => { const x = origin.x + travel.x * s + right.x * r, z = origin.z + travel.z * s + right.z * r; return new THREE.Vector3(x, (roadAt(x, z) ?? origin.y) + T.STOPBAR_LIFT + 0.01, z) }
+    const P = (s: number, r: number) => { const x = origin.x + travel.x * s + right.x * r, z = origin.z + travel.z * s + right.z * r; return new THREE.Vector3(x, (roadAt(x, z, origin.y) ?? origin.y) + T.STOPBAR_LIFT + 0.01, z) }
     const through = moves.some((m) => m === 'through' || m === 'slight_left' || m === 'slight_right' || m === 'merge_to_left' || m === 'merge_to_right')
     const left = moves.some((m) => m === 'left' || m === 'sharp_left')
     const rightT = moves.some((m) => m === 'right' || m === 'sharp_right')
@@ -767,7 +773,7 @@ export function buildLaneArrows(manifest: Manifest, roadAt: (x: number, z: numbe
       const at = legs?.leg(a, X.control === 'signals' ? BAR_BACK.walk : BAR_BACK.bare)
       const { travel, right } = frameOf(at?.travel_deg ?? a.bearing_deg)
       const stop = at ? toWorld(at.x, at.y) : toWorld(a.stop_x, a.stop_y)
-      stop.y = roadAt(stop.x, stop.z) ?? 0
+      stop.y = roadAt(stop.x, stop.z, at?.z) ?? at?.z ?? 0
       turns.forEach((moves, j) => {
         if (!moves.length) return
         counts.lanesTagged++

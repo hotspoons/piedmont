@@ -87,6 +87,7 @@ def test_a_footway_beside_the_paving_is_the_bridges_walk_and_one_by_itself_a_bri
     )
     assert [q["on"] for q in got] == ["road", "path"]
     assert got[0]["walk"] == {"right": 2.5}
+    assert got[0]["walk_at"] == [[[-50, -7], [42, -7], [50, -25]]]
     assert got[1]["length"] == 25 and got[1]["tags"]["surface"] == "wood" and got[1]["line"][0][:2] == [-10, 100]
 
 
