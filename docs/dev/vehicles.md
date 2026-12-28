@@ -14,6 +14,8 @@ TypeScript keeps doing beside such a core.
 | `registry.ts` | `VEHICLES`: the one place anything asks. Layers: game, library, world, program; the last counts |
 | `compile.ts` | from a whole definition to what the engine works with: a `ModeRow`, and for a car a `VehicleDoc` |
 | `figure.ts`, `glb.ts`, `cars.ts` | the body: a figure, shapes, a glTF file held to limits, a street loft |
+| `rig/` | from a model to a vehicle: finds the wheels, chooses the layout, places the arms. No three.js, no page, no physics |
+| `rigdraw.ts` | the wheels of a rigged file on joints that follow the arms |
 | `hooks.ts`, `api.ts` | hooks, movement models a program brings, `api.vehicles` |
 | `store.ts`, `tryout.ts` | reading and writing a world's and the library's; the editor's **Try it** |
 | `def.ts` | GENERATED |
@@ -34,6 +36,36 @@ Definitions are worked out when first asked for, and one that did not change sta
 **Ask what a vehicle is, not what it is called.** `row.medium`, `row.motion`, `row.board`, `def.places`: a test against an
 id or a movement model's name leaves out everybody else's. The one id with a meaning is `drive`, the car a level gives
 the player, whose body and handling come from the level, the library or the wedge the engine draws.
+
+## From a model to a vehicle: `rig/`
+
+    readGlb (glbtree.ts) or treeOf (rigdraw.ts)  ->  RigModel: nodes, triangles, world places
+    findWheels (findwheels.ts)                   ->  Found: wheels with `sure` and `why`, layout, fit, doubts, passed
+    turned, resized, withWheels (change.ts)      ->  Found, after a person's or an agent's corrections
+    rigFrom (rigfrom.ts)                         ->  VehicleDef, an ordinary one, with `rig`
+
+`vehicle_type_from_model` (`services/worldeditor/vehicletypes.mjs`) and the editor's window (`editor/library/makevehicle.ts`)
+call the same functions; Node runs the TypeScript as it is, so these files import each other with `.ts` and use nothing
+that needs compiling. Everything in `Found` and in `rig` is in the vehicle's space: metres, x forward, y up, z right, 0 on the ground
+midway between the first and the last axle. `model.up`, `turn`, `scale` and `middle` take the file there.
+
+Names are read first (`words.ts`), then shapes: connected parts (`split.ts`), how round they are and about which axis
+(`round.ts`), and for one closed skin the outline seen from the side (`fused.ts`), never more than 0.55 sure. A wheel that
+is part of a mesh is a `cut`: the triangles within a cylinder, found again each time the file is drawn.
+Copies drawn by the file's own instancing are taken apart into nodes.
+
+**In the physics.** `game/vehicle/rigphysics.ts` works on Rapier's ray-cast vehicle, whose step lies in a pinned package that is not
+ours to change; it is attached to one vehicle at a time, and only when its `doc.rig` is there. It places the wheels and
+their radii, adds axles, sets spring, travel and load per wheel, steers each wheel by Ackermann and toe. A ray-cast wheel knows no camber,
+so `arms.ts` works out the lean from the arms and the roll, and the wheel's grip is scaled by it, 1 - 3.4 (lean - best)^2, never under
+three quarters: a rule of ours and not a tyre model. Rapier applies side force at a tenth of its height; the missing roll is given
+back as a torque, held to half of what would tip the vehicle. The arms carry no force.
+
+**In the picture.** `Rigged` (`arms.ts`) solves the two arms for a travel and a steering angle: place, axle direction, camber. `rigdraw.ts`
+puts the joints there. The `wheels` model has no springs, so `figure.ts` makes some up from the speed, to look at only.
+
+The tests make their models in code (`test/rigmodels.ts`): `autorig.test.ts` finds, `autorig-drive.test.ts` drives,
+`autorig-draw.test.ts` draws.
 
 ## A Rust core
 
@@ -56,11 +88,15 @@ since `motorcycle` was a way of getting about already.
 
 - The street's everyday cars, moving and parked, are drawn in one go from lofts and are not definitions. A definition
   joins them by its share.
-- In the traffic the wheels of a car made of shapes or from a file do not turn, and a vehicle a program brings joins
+- In the traffic the wheels of a car made of shapes or from a file without a `rig` do not turn, and a vehicle a program brings joins
   only traffic that is loaded after it.
 - A parked one takes its place when the player is 130 m away, one every half second and at most 24.
 - `step` hooks and movement models of a program's own are not for the car model.
 - Hooks run for the player's vehicle, not for those standing about or in the traffic.
 - There are no trailers.
+- In the pinned engine the roll bar (`antiRollPerKg`) has no effect while `rollResist` is above 0: the turning speed it sets is
+  overwritten in the same step.
+- A rigged file's modelled arms, springs and steering wheel stand still.
+- Beyond 150 m the wheels of rigged cars in the traffic do not turn.
 - `sounds.horn` is one clip that takes the place of the usual horn, whichever its size gives it. The key is F.
 - A figure of the engine's own (`model.figure`) keeps its size and paint, whatever `size` and `paints` say.

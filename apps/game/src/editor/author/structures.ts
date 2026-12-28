@@ -19,7 +19,7 @@ import { buildBridges } from '../../world/structures'
 import type { CatalogEntry as ViewerCatalogEntry } from '../../world/placements'
 import type { Catalog, CatalogEntry } from './catalog'
 import { handleMesh } from '../view/drape'
-import { loadStructures, nextId, saveStructures, STRUCTURE_KINDS, isBridgeType, type StructureItem, type StructureKind, type Structures } from '../store/schema'
+import { loadStructures, nextId, saveStructures, STRUCTURE_KINDS, isBridgeType, isLevelOrder, type StructureItem, type StructureKind, type Structures } from '../store/schema'
 import { button, css, doing, dragChip, el, nameField, nothingYet, numberField, pair, paneTabs, select, thingActions, thingList } from './ui'
 import { callout } from '../../ui/controls'
 import { RoadBridges } from './roadbridges'
@@ -66,7 +66,7 @@ export class StructureMode {
   }
 
   /** the intervals of the main road; the kinds of bridges are `kinds`' */
-  private get along(): StructureItem[] { return this.doc.items.filter((i): i is StructureItem => !isBridgeType(i)) }
+  private get along(): StructureItem[] { return this.doc.items.filter((i): i is StructureItem => !isBridgeType(i) && !isLevelOrder(i)) }
 
   async load(slug: string, site: Site, catalog: Catalog) {
     this.slug = slug

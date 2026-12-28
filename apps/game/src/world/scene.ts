@@ -2403,7 +2403,8 @@ if (uLodOn > 0.5) {
   // the physics ground: the same field, but at a grade-separated crossing it follows the LOWER
   // carriageway (the one graded to the earth) rather than the nearest — the upper one is carried by
   // its own deck collider. Only the physics asks this; the drawn strip must follow the road it draws.
-  let physGroundAtOut: (x: number, z: number) => number | null = () => null
+  // (a map baked without a road's profile grades nothing: the bare terrain, or a car falls for ever)
+  let physGroundAtOut: (x: number, z: number) => number | null = (x, z) => heightAt(x, -z)
   let levelsProbeOut: Site['levelsProbe'] = () => []
   let edgeLevelsOut: (x: number, z: number) => { who: number; y: number; d: number }[] = () => []
   let carriesOnSet: (f: (a: number, b: number) => boolean) => void = () => {}
@@ -3212,14 +3213,15 @@ if (uLodOn > 0.5) {
         const at = c.at, up = (s: number) => upAt(who, s)
         if (who >= branchWho0) {
           const i = who - branchWho0, b = branchAts[i], br = branchRaw[i].br
-          return { id: br.id ?? `b${i}`, len: b.len, step: b.tight ? 2 : 6, highway: b.highway, at, half: (s) => branchHalf(i, s), off: () => b.off, up, known: (br.structures ?? []).filter((q) => q.kind === 'bridge').map((q) => [q.s_start, q.s_end] as [number, number]) }
+          return { id: br.id ?? `b${i}`, len: b.len, step: b.tight ? 2 : 6, highway: b.highway, oneway: ['yes', '1', '-1', 'true', 'True'].includes(String(br.oneway)), at, half: (s) => branchHalf(i, s), off: () => b.off, up, known: (br.structures ?? []).filter((q) => q.kind === 'bridge').map((q) => [q.s_start, q.s_end] as [number, number]) }
         }
+        const spineOneway = (manifest.spine.segments?.[0] as { tags?: { oneway?: string } } | undefined)?.tags?.oneway === 'yes'
         const spineBridges = manifest.structures.filter((q) => q.kind === 'bridge'), hw = (manifest.spine.segments?.[0] as { tags?: { highway?: string } } | undefined)?.tags?.highway ?? null
-        if (who === 0) return { id: 'spine', len: c.len, step: 6, highway: hw, at, half: pavedHalfAt, off: pavedOffsetAt, up, known: spineBridges.map((q) => [q.s_start, q.s_end]) }
+        if (who === 0) return { id: 'spine', len: c.len, step: 6, highway: hw, oneway: spineOneway, at, half: pavedHalfAt, off: pavedOffsetAt, up, known: spineBridges.map((q) => [q.s_start, q.s_end]) }
         // the other carriageway crosses the same valley, over the same metres of the primary
         const sib = sibAts[who - 1], known: [number, number][] = []
         for (const q of spineBridges) { let a = NaN, b = NaN; for (let s = 0; s <= sib.len; s += 8) { const ss = sib.spineS(s); if (ss >= q.s_start && ss <= q.s_end) { if (Number.isNaN(a)) a = s; b = s } } if (b > a) known.push([a, b]) }
-        return { id: `sibling${who}`, len: c.len, step: 6, highway: hw, at, half: () => pavedWidth(2) / 2, off: () => 0, up, known }
+        return { id: `sibling${who}`, len: c.len, step: 6, highway: hw, oneway: spineOneway, at, half: () => pavedWidth(2) / 2, off: () => 0, up, known }
       },
       earth: (x, z) => bareAt(x, -z),
       levels: levelsNear,

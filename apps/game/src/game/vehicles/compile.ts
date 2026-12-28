@@ -94,6 +94,7 @@ export function docOf(d: WholeVehicle): VehicleDoc | null {
     turret: d.turret && { ...d.turret },
     sounds: clipsOf(d) as VehicleDoc['sounds'],
     mesh: d.model?.mesh,
+    rig: d.rig as VehicleDoc['rig'],
   })
 }
 
@@ -105,6 +106,7 @@ export function defOfDoc(id: string, name: string, doc: VehicleDoc, asset?: stri
   return some({
     vehicle: 1, id, name, mass, size: { length: length ?? s.wheelbase * 1.6, width: width ?? s.track * 1.2, height: height ?? 1.4 },
     movement: { model: 'car', ...chassis, steer_deg: wheels?.steer_max_deg ?? 34, engine: { ...engine, gears: [...engine.gears] }, handling: some({ ...p, overrides: { ...p.overrides } }) },
+    rig: doc.rig,
     model: gltf || doc.mesh ? some({ gltf, mesh: doc.mesh }) : undefined,
     finish: doc.finish && { ...doc.finish },
     lamps: Object.keys(lamps).length ? lamps : undefined,

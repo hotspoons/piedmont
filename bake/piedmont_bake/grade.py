@@ -97,6 +97,8 @@ MEET_REACH_M = 4.0
 LEVEL_LO, LEVEL_HI = 1.5, 3.0
 MEET_NEAR_M = 6.0       # a junction node must be within 6 m of a raw vertex to meet there
 HOME_M = 1000.0
+#: how far past a deck's paving its height is smeared in the earth: the parapet, and a pixel or two
+DECK_IN_EARTH_M = 3.0
 #: a deck is at least this many stations (5 m each) long; a gap in one up to this many is not a gap
 DECK_MIN_STATIONS = 3
 DECK_GAP_STATIONS = 2
@@ -414,8 +416,10 @@ class Stations:
     y: np.ndarray = field(default_factory=lambda: np.zeros(0))       # NaN where the curve answers
     dy: np.ndarray = field(default_factory=lambda: np.zeros(0))      # a driveway station's own slope, m per m
     elev: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
+    end: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int8))  # the road leaves the ground after this one (1), or before it (-1)
     band: np.ndarray = field(default_factory=lambda: np.zeros(0))  # half the along-track reach of each station's tangent
     order: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))  # insertion order
+    under: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))  # in a tunnel: the ground goes on over it
 
 
 def _to_world(coords) -> np.ndarray:
@@ -740,6 +744,33 @@ class RoadModel:
             if len(m) < 2:
                 continue
             st.elev[m] = _smooth_runs(st.elev[m], DECK_GAP_STATIONS, DECK_MIN_STATIONS)
+        # THE MAP KNOWS WHERE A BRIDGE STARTS, and the earth does not: a deck is three metres up only fifteen metres out from its
+        # abutment, and the ground was graded up to it that far, a bank of earth in the road below. The whole of a bridge is a
+        # deck if any of it is high, and so is what passes over another road (`over_s`, levelfit.py). A road under the earth is
+        # no more a part of the ground than one over it (`under_s`).
+        st.under = np.zeros(len(st.x), bool)
+        for r in self.roads:
+            src = self.m if r.who == 0 else self.branches[r.who - self.branch_who0]["br"] if r.who >= self.branch_who0 else {}
+            own = self.m["spine"] if r.who == 0 else src
+            spans, over, under = [(float(q["s_start"]), float(q["s_end"])) for q in src.get("structures") or [] if q.get("kind") == "bridge"], own.get("over_s") or [], own.get("under_s") or []
+            if not (spans or over or under):
+                continue
+            m = np.flatnonzero(st.who == r.who)
+            s = st.s[m]
+            for a, b in spans:
+                on = m[(s >= a) & (s <= b)]
+                if len(on) and (np.max(st.y[on] - dem_all[on]) > k.OVERPASS_CLEAR_M or any(q[0] < b and q[1] > a for q in over)):
+                    st.elev[on] = True
+            for a, b in over:
+                st.elev[m[(s >= a) & (s <= b)]] = True
+            for a, b in under:
+                st.under[m[(s >= a) & (s <= b)]] = True
+        st.elev &= ~st.under
+        off_ground = st.elev | st.under
+        same = st.who[1:] == st.who[:-1]
+        st.end = np.zeros(len(st.x), np.int8)
+        st.end[1:][same & off_ground[:-1] & ~off_ground[1:]] = -1
+        st.end[:-1][same & off_ground[1:] & ~off_ground[:-1]] = 1
         st.order = np.arange(len(st.x))
         self.st = st
         self.road_station_count = len(st.x)
@@ -749,7 +780,7 @@ class RoadModel:
         # ROAD_LIFT is the formula's own (every curve is the profile + 0.4), not the grade's, so it
         # comes off first: a road exactly on its DEM reads 0 here, not 0.4.
         off = st.y - ROAD_LIFT - dem_all
-        ok = np.isfinite(off) & ~st.elev
+        ok = np.isfinite(off) & ~st.elev & ~st.under
         self.grade_offset = {
             "n": int(ok.sum()),
             "median": round(float(np.median(off[ok])), 3) if ok.any() else None,
@@ -851,6 +882,8 @@ class RoadModel:
         st.y = np.concatenate([st.y, np.full(len(a), np.nan) if y is None else np.asarray(y, dtype=float)])
         st.dy = np.concatenate([st.dy, np.zeros(len(a)) if dy is None else np.asarray(dy, dtype=float)])
         st.elev = np.concatenate([st.elev, np.full(len(a), elev, dtype=bool)])
+        st.end = np.concatenate([st.end, np.zeros(len(a), np.int8)])
+        st.under = np.concatenate([st.under, np.zeros(len(a), bool)])
         st.band = np.concatenate([st.band, np.full(len(a), self.k.EDGE_BAND_M if band is None else band)])
         st.order = np.concatenate([st.order, n0 + np.arange(len(a))])
 
@@ -928,6 +961,8 @@ class RoadModel:
 
         st = self.st
         self.tree = cKDTree(np.column_stack([st.x, st.z])) if len(st.x) else None
+        self.deck_at = np.flatnonzero(st.elev)
+        self.deck_tree = cKDTree(np.column_stack([st.x[self.deck_at], st.z[self.deck_at]])) if len(self.deck_at) else None
         self.max_half = float(st.half.max()) if len(st.half) else 0.0
         # what edgeDistance reads per carriageway: the (re)curved spline, by `who`
         self.curves = [r.curve for r in self.roads]
@@ -1018,7 +1053,7 @@ class RoadModel:
             b = (scz[si] - cz[qi]).astype(int)
             keep = (np.abs(a) <= 3) & (np.abs(b) <= 3)
             if grade:
-                keep &= ~st.elev[si]
+                keep &= ~(st.elev[si] | st.under[si])
             if roads_only:
                 keep &= st.who[si] >= 0
             qi, si, a, b = qi[keep], si[keep], a[keep], b[keep]
@@ -1030,6 +1065,12 @@ class RoadModel:
                 # a turning circle's one station is a disc all round (band 0), not a band across its middle
                 in_band = np.abs(along) <= st.band[si]
                 d = np.where(in_band, lat, np.hypot(ux, uz)) - st.half[si]
+                if grade:
+                    # where a road goes out onto its bridge the earth under it ends square, as in the viewer: its last
+                    # station's disc reached half a carriageway on under the deck
+                    past = along * st.end[si] - k.EDGE_BAND_M
+                    sq = (st.end[si] != 0) & (past > 0)
+                    d[sq] = np.hypot(np.maximum(0.0, lat[sq] - st.half[si][sq]), past[sq])
                 walk = (a + 3) * 7 + (b + 3)
                 # the nearest station of EACH carriageway, then the nearest carriageway of them
                 order = np.lexsort((st.order[si], walk, d, st.who[si], qi))
@@ -1120,6 +1161,8 @@ class RoadModel:
         z = np.asarray(z, dtype=float).ravel()
         dem = np.asarray(dem_up, dtype=float).ravel()
         e = self.edge_distance(x, z, grade=grade)
+        dem = self._without_decks(x, z, dem, e) if grade else dem
+        cleared = dem < np.asarray(dem_up, dtype=float).ravel() - 0.05
         d, who, y, s = e["d"], e["who"], e["y"], e["s"]
         out = np.full(len(x), np.nan)
         hit = np.isfinite(d)
@@ -1135,6 +1178,34 @@ class RoadModel:
         road = y - SURFACE_DROP
         val = np.where(d < BLEND_LO, road, road * (1 - t) + dem * t) + lift
         out[ok] = val[ok]
+        out[cleared & ~ok] = dem[cleared & ~ok]  # past the verge, but still under the deck
+        return out
+
+    def _without_decks(self, x, z, dem, e) -> np.ndarray:
+        """
+        The bare earth without the decks the survey left in it. Some it did not know for bridges, and the earth stood as
+        high as the deck, over the road below: from that road's edge it may climb one in two under the deck, no more.
+        """
+        st = self.st
+        if self.deck_tree is None or not len(x):
+            return dem
+        on = self.deck_at
+        reach = float(st.half[on].max()) + DECK_IN_EARTH_M + self.k.EDGE_BAND_M
+        near = np.isfinite(e["d"]) & (e["who"] >= 0) & (dem - (e["y"] - SURFACE_DROP) > self.k.OVERPASS_CLEAR_M)
+        q = np.flatnonzero(near)
+        if not len(q):
+            return dem
+        out = dem.copy()
+        lists = self.deck_tree.query_ball_point(np.column_stack([x[q], z[q]]), reach)
+        for i, l in zip(q, lists):
+            if not l:
+                continue
+            p = on[np.asarray(sorted(l), dtype=int)]
+            ux, uz = x[i] - st.x[p], z[i] - st.z[p]
+            along, lat = np.abs(ux * st.dx[p] + uz * st.dz[p]), np.abs(uz * st.dx[p] - ux * st.dz[p] - st.off[p])
+            here = (along <= self.k.EDGE_BAND_M + 1) & (lat <= st.half[p] + DECK_IN_EARTH_M) & (st.y[p] > e["y"][i] + self.k.OVERPASS_CLEAR_M)
+            if here.any() and dem[i] > st.y[p][here].max() - 3.0:
+                out[i] = min(dem[i], e["y"][i] - SURFACE_DROP + max(0.0, e["d"][i] - 2.0) / 2)
         return out
 
     # --- what the bake decided is a deck ------------------------------------------------------

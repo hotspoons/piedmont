@@ -175,11 +175,23 @@ export interface BridgeTypeItem {
   span_m?: number
 }
 
+/** Which of two lines is above the other where they cross, against what the bake worked out (`web/levels.json`). The next bake follows it. */
+export interface LevelOrderItem {
+  id: string
+  name: string
+  kind: 'level_order'
+  over: string
+  under: string
+  x: number
+  y: number
+}
+
 export interface Structures {
   version: 1
-  items: (StructureItem | BridgeTypeItem)[]
+  items: (StructureItem | BridgeTypeItem | LevelOrderItem)[]
 }
-export const isBridgeType = (it: StructureItem | BridgeTypeItem): it is BridgeTypeItem => it.kind === 'bridge_type'
+export const isBridgeType = (it: Structures['items'][number]): it is BridgeTypeItem => it.kind === 'bridge_type'
+export const isLevelOrder = (it: Structures['items'][number]): it is LevelOrderItem => it.kind === 'level_order'
 
 export const STRUCTURE_KINDS: { kind: StructureKind; label: string; note: string }[] = [
   { kind: 'bridge_over', label: 'Bridge over the road', note: 'A bridge you drive under.' },
