@@ -74,7 +74,7 @@ const FLUX_HOST = process.env.FLUX_HOST ?? 'http://127.0.0.1:8402'
 const FLUX_MODEL = process.env.FLUX_MODEL ?? 'FLUX.2 [klein] 9B'
 /** Dev takes repeated `image[]`; klein takes `image`. Getting this wrong looks like a server bug. */
 const ATTACH_FIELD = /klein/i.test(FLUX_MODEL) ? 'image' : 'image[]'
-const RECON_HOST = process.env.RECON_HOST ?? 'https://recon.bradley-hartlove-gh200.basedweights.com'
+const RECON_HOST = process.env.RECON_HOST ?? '' // no default: the address of your own reconstruction server
 
 const magick = (args) => execFileSync('magick', args, { encoding: 'utf8', maxBuffer: 1 << 28 }).trim()
 
@@ -492,6 +492,7 @@ async function recon(images, outGlb, { seed = 1, poll = 3000 } = {}) {
   const form = new FormData()
   for (const p of images) form.append('images', new Blob([readFileSync(p)], { type: 'image/png' }), path.basename(p))
   form.append('seed', String(seed))
+  if (!RECON_HOST) throw new Error('assetgen: set RECON_HOST to the address of your own reconstruction server')
   const res = await fetch(`${RECON_HOST}/reconstruct`, { method: 'POST', body: form, dispatcher })
   const started = await res.json().catch(() => ({}))
   if (!res.ok || !started.job) throw new Error(`recon ${res.status}: ${JSON.stringify(started).slice(0, 300)}`)
@@ -649,7 +650,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     --out DIR        default ext/assetgen
     --field NAME     attachment field: image for klein, image[] for flux.2-dev (default: ${ATTACH_FIELD})
 
-  FLUX_HOST=${FLUX_HOST}  RECON_HOST=${RECON_HOST}
+  FLUX_HOST=${FLUX_HOST}  RECON_HOST=${RECON_HOST || '(not set)'}
 `)
     process.exit(has('help') ? 0 : 1)
   }

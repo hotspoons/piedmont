@@ -140,10 +140,30 @@
    "brake_bias": 0.6
   },
   "audio": {
-   "setup": "engines/atg-video-2/05_odd_fire_v6.mr",
+   "setup": "engines/atg-video-1/05_honda_vtec.mr",
    "gain": 0.8,
    "lowpass_hz": 9000,
-   "cabin_mix": 0.35
+   "cabin_mix": 0.35,
+   "recipe": {
+    "name": "V6, 3.6 l",
+    "layout": "v",
+    "cylinders": 6,
+    "bank_deg": 60,
+    "bore_mm": 96,
+    "stroke_mm": 83,
+    "compression": 10.2,
+    "firing_order": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "idle_rpm": 700,
+    "redline_rpm": 6400,
+    "muffler": "mild"
+   }
   },
   "wheels": {
    "from_rig": false,
@@ -184,10 +204,30 @@
    "brake_bias": 0.55
   },
   "audio": {
-   "setup": "engines/atg-video-2/07_gm_ls.mr",
+   "setup": "engines/atg-video-1/05_honda_vtec.mr",
    "gain": 0.8,
    "lowpass_hz": 9000,
-   "cabin_mix": 0.35
+   "cabin_mix": 0.35,
+   "recipe": {
+    "name": "inline six diesel, 6.8 l",
+    "layout": "inline",
+    "cylinders": 6,
+    "bore_mm": 107,
+    "stroke_mm": 124,
+    "compression": 17.3,
+    "firing_order": [
+     1,
+     5,
+     3,
+     6,
+     2,
+     4
+    ],
+    "fuel": "diesel",
+    "idle_rpm": 700,
+    "redline_rpm": 2600,
+    "muffler": "mild"
+   }
   },
   "wheels": {
    "from_rig": false,
@@ -227,10 +267,30 @@
    "brake_bias": 0.5
   },
   "audio": {
-   "setup": "engines/atg-video-2/07_gm_ls.mr",
+   "setup": "engines/atg-video-1/05_honda_vtec.mr",
    "gain": 0.8,
    "lowpass_hz": 9000,
-   "cabin_mix": 0.35
+   "cabin_mix": 0.35,
+   "recipe": {
+    "name": "inline six diesel, 8.9 l",
+    "layout": "inline",
+    "cylinders": 6,
+    "bore_mm": 114,
+    "stroke_mm": 144.5,
+    "compression": 16.6,
+    "firing_order": [
+     1,
+     5,
+     3,
+     6,
+     2,
+     4
+    ],
+    "fuel": "diesel",
+    "idle_rpm": 600,
+    "redline_rpm": 2400,
+    "muffler": "quiet"
+   }
   },
   "wheels": {
    "from_rig": false,
@@ -273,10 +333,29 @@
    "brake_bias": 0.7
   },
   "audio": {
-   "setup": "engines/atg-video-1/02_kohler_ch750.mr",
+   "setup": "engines/atg-video-1/05_honda_vtec.mr",
    "gain": 0.8,
    "lowpass_hz": 9000,
-   "cabin_mix": 0.35
+   "cabin_mix": 0.35,
+   "recipe": {
+    "name": "parallel twin, 0.69 l, 270 degree crank",
+    "layout": "inline",
+    "cylinders": 2,
+    "bore_mm": 80,
+    "stroke_mm": 68.6,
+    "compression": 11.5,
+    "firing_order": [
+     1,
+     2
+    ],
+    "firing_deg": [
+     0,
+     270
+    ],
+    "idle_rpm": 1200,
+    "redline_rpm": 11000,
+    "muffler": "sharp"
+   }
   },
   "wheels": {
    "from_rig": false,

@@ -152,6 +152,13 @@ few metres, so 25 m either way is the same bridge. What is left out is the game'
 builds the changed bridges again at once. An area does the same for every bridge whose middle is in it, with
 `bridge`, `bridge_rail`, `bridge_pier`, `bridge_colour` and `bridge_span_m`.
 
+The same tab says what the chosen bridge passes over and under, from the map's `web/levels.json`. A click turns a
+crossing round. That is an item of the kind `level_order`, which the game leaves alone and the next bake follows:
+
+```json
+{ "id": "lo-01", "name": "Bridge", "kind": "level_order", "over": "r5965373", "under": "r5973741", "x": -3750, "y": 10977 }
+```
+
 ### Bridge assets are spans only
 
 `bridge_over` puts the fitted model's *base* at road + clearance and builds concrete abutments to

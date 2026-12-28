@@ -115,6 +115,24 @@ export function dropCovered(drop: string[], missing: TileId[]): string[] {
   })
 }
 
+/**
+ * The room there is for tiles to come. `leaving`: held, not wanted, and standing only until what replaces them is
+ * here. They do not count against the budget: they did, and from the air a map's finest tiles filled it, waited for the
+ * coarser ones, and kept those from ever being asked for. What is held in all may go half over meanwhile; past that the
+ * farthest of the leaving go at once (`now`), covered or not.
+ */
+export function roomFor(held: Map<string, { bytes: number; dist: number }>, leaving: Set<string>, inFlight: number, budget: number): { free: number; now: string[] } {
+  let staying = inFlight, all = inFlight
+  for (const [k, h] of held) { all += h.bytes; if (!leaving.has(k)) staying += h.bytes }
+  const now: string[] = []
+  if (all > budget * 1.5) for (const [k, h] of [...held].filter(([k]) => leaving.has(k)).sort((a, b) => b[1].dist - a[1].dist)) {
+    if (all <= budget * 1.5) break
+    now.push(k)
+    all -= h.bytes
+  }
+  return { free: budget - staying, now }
+}
+
 /** Coarse levels are red, fine levels are blue — one colour per pyramid slot, shared with the legend. */
 function levelColor(z: number, zmin: number, zmax: number): string {
   const t = zmax === zmin ? 1 : (z - zmin) / (zmax - zmin)
@@ -365,7 +383,7 @@ export class PyramidStream {
       const p = this.place(h.tile)
       heldFor.set(k, { bytes: h.tile.bytes, dist: Math.hypot(p.x - eyeX, p.z - eyeZ) })
     }
-    const { load, drop } = diff(want, heldFor, this.o.budgetBytes)
+    const d0 = diff(want, heldFor, this.o.budgetBytes), load = d0.load, drop = d0.drop.filter((k) => !this.always.has(k))
     const wantKeys = new Set(want.map(tileKey))
 
     // Trailworks keeps a few tiles past the cap so the boundary does not load, evict, and load
@@ -391,9 +409,10 @@ export class PyramidStream {
     // so issuing every wanted load would sail past the ceiling and only come back under it on the
     // next update — a jump-cut to a new part of the world would spike well over. Count what is
     // already in the air against the same budget.
-    let inFlight = this.pending.size * this.typicalBytes
-    let resident = 0
-    for (const h of this.held.values()) resident += h.tile.bytes
+    for (const k of [...heldFor.keys()]) if (!this.held.has(k)) heldFor.delete(k)
+    const room = roomFor(heldFor, new Set(drop), this.pending.size * this.typicalBytes, this.o.budgetBytes)
+    for (const k of room.now) this.release(k)
+    let free = room.free
     // NEAREST FIRST. `diff` returns the wanted set in the selector's walk order, which is
     // coarse-to-fine and leaves the tile under the eye near the end. The byte budget then fills
     // from the front, and the one tile the camera is standing on was the tile that never loaded:
@@ -417,10 +436,10 @@ export class PyramidStream {
     for (const { t, d } of order) {
       const k = tileKey(t)
       if (this.pending.size >= this.o.maxPending) break
-      if (d > -Infinity && resident + inFlight + this.typicalBytes > this.o.budgetBytes) break
+      if (d > -Infinity && this.typicalBytes > free) break
       if (this.pending.has(k) || this.held.has(k) || this.failed.has(k)) continue
       this.fetch(k)
-      inFlight += this.typicalBytes
+      free -= this.typicalBytes
     }
   }
 

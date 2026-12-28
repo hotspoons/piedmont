@@ -20,7 +20,8 @@
 // the overpass across it and against the raw remote to show the difference.
 import http from 'node:http'
 
-const REMOTE = process.env.VT_REMOTE ?? 'https://piedmont.richard-siomporas.basedweights.com'
+const REMOTE = process.env.VT_REMOTE // the deployed editor to stand in front of
+if (!REMOTE) { console.error('set VT_REMOTE to the address of a deployed editor'); process.exit(2) }
 const PORT = Number(process.env.VT_PORT ?? 5190)
 const SLUG = process.env.VT_SLUG ?? 'dc-maryland-nova-suburbs'
 const SIZE = Number(process.env.VT_SIZE ?? 1000)

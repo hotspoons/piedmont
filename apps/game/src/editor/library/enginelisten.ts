@@ -20,6 +20,7 @@
 // `listen()` must be called synchronously from one — which it is, and which is why there is no
 // "enable audio" step anywhere in this file.
 import { EngineSim, ENGINES, RPM_PER_RAD, enginesByGroup, type EngineProfile } from '@apex/enginesim'
+import { engineScript, type EngineRecipe } from '../../game/vehicle/enginerecipe'
 
 /**
  * An engine script's rev range, in RPM.
@@ -54,8 +55,8 @@ function wanted(revs: { idle: number; redline: number } | undefined | null, p: E
 }
 
 export interface ListenOptions {
-  /** the engine script to load — a `path` from the enginesim catalog */
-  setup: string
+  /** the engine script to load — a `path` from the enginesim catalog — or a recipe to build one from */
+  setup: string | EngineRecipe
   /** 0…1, straight onto the synthesizer's own volume */
   gain?: number
   /** Hz; the lowpass the vehicle document asks for, applied on the way out */
@@ -139,7 +140,7 @@ class Bench {
       if (this.ctx.state === 'suspended') await this.ctx.resume()
       const sim = await EngineSim.create(this.ctx)
       if (mine !== this.token) { sim.disconnect(); return }
-      const profile = await sim.load(o.setup)
+      const profile = await (typeof o.setup === 'string' ? sim.load(o.setup) : sim.loadSource(engineScript(o.setup)))
       if (mine !== this.token) { sim.disconnect(); return }
 
       // gain and the document's lowpass, in that order, between the engine and the speakers — the
@@ -166,8 +167,8 @@ class Bench {
       this.sim = sim
       this.gain = gain
       this.filter = filter
-      this.playing = o.setup
-      o.onState?.({ at: 'running', engine: o.setup })
+      this.playing = typeof o.setup === 'string' ? o.setup : o.setup.name ?? 'recipe'
+      o.onState?.({ at: 'running', engine: this.playing })
       if (o.seconds && o.seconds > 0) {
         this.timer = setTimeout(() => { void this.stop().then(() => o.onState?.({ at: 'stopped' })) }, o.seconds * 1000)
       }

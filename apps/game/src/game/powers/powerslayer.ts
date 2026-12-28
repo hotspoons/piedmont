@@ -181,7 +181,12 @@ export class PowersLayer {
   private sound(e: PowerEvent, p: Powers): void {
     const mine = e.who === p.crowd.me.e, at = mine ? undefined : { x: e.x, y: e.z + 1.2, z: -e.y }
     if (e.kind === 'cast') this.h.play('missile.launch', { at, gain: mine ? 0.35 : 0.3, rate: 1.8 + (e.what.length % 5) * 0.12 })
-    else if (e.kind === 'fired') this.h.play('gun.fire', { at, gain: 0.5, rate: 1 })
+    else if (e.kind === 'fired') {
+      // a street away and more, a shot is an echo and not a crack
+      const me = p.crowd.me, far = !mine && Math.hypot(e.x - me.x, e.y - me.y) > 90
+      this.h.play(far ? 'gun.far' : 'gun.fire', { at, gain: far ? 1 : 0.5, rate: 1 })
+    } else if (e.kind === 'reload') this.h.play('gun.reload', { at, gain: mine ? 0.8 : 0.5, rate: 1 })
+    else if (e.kind === 'refused' && mine && e.why === 'empty') this.h.play('gun.empty', { gain: 1, rate: 1 })
     else if (e.kind === 'burst') this.h.play('explosion', { at: { x: e.x, y: e.z, z: -e.y }, gain: 0.55, rate: 1.3 })
     else if (e.kind === 'refused' && mine && e.why !== 'cooling') this.h.play('gun.hit', { gain: 0.25, rate: 0.6 })
   }

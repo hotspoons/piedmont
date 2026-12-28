@@ -124,10 +124,28 @@ nothing is added. It is built with the road, a chunk at a time, by the mapped ba
 A road and its bridge are put into the world in the same frame, after every road the bridge crosses has arrived. When a
 junction bends a road that is already drawn, only the pieces it bends are built again.
 
+**The bake decides who is above whom, and how high.** The survey looks from above, so the road under a bridge often gets
+the height of the deck over it. `bake/piedmont_bake/tiers.py` puts that right for a whole map at once:
+
+- **Order.** Every crossing gets an answer from the first of these that has one: a person, heights a whole crossing apart,
+  the map's layer, bridge and tunnel tags, something the survey saw overhead, clearly different heights on a bridge, a road
+  that jumps up to the other's height. If none has one, the two roads meet there. Stacks can have any number of tiers. If
+  the answers at one stack form a ring, the weakest is turned round.
+- **Heights.** All roads are solved together. Each point is pulled to its measured height, hardest where the road is on
+  the ground. The conditions are room under a deck (4.9 m over a road, 6.2 m over a railway), the steepest grade of the
+  road's class, one height where roads share a node, and a tunnel under its ground. The same map always gives the same answer.
+
+`levelfit.py` collects the roads, railways, junctions and water of a map, and writes the heights back. The export runs it
+after the junctions are placed and before the ground is graded, so everything after it reads one set of heights. It writes
+`web/levels.json`: who is above whom at each crossing, what said so, and the room there. To say otherwise, pick the bridge
+in the editor (Structures, Kinds) and turn the crossing round. That is an item of the kind `level_order` in
+`structures.json`, and the next bake follows it.
+
 To check a map, run `python -m piedmont_bake levels <slug|all>`. It reads the finished map and changes nothing. It lists
-crossings with too little room, bridges below what they cross, crossings with no bridge, steep grades, steps where roads
+crossings with too little room, bridges below what they cross, decks that cross at one height, steep grades, steps where roads
 meet, parapets between touching decks, buried roads, and roads under the earth without a tunnel. A dash means the map
-did not keep the ground that check needs. `probes/levels.mjs` asks every reader for the height at one crossing, and
+did not keep the ground that check needs. With `--solve DIR` it puts the levels right first, on a copy in `DIR/<slug>/`, and
+checks that. `probes/levels.mjs` asks every reader for the height at one crossing, and
 `probes/arrival.mjs` watches one place while it loads.
 
 ## Bridges

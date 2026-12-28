@@ -62,14 +62,14 @@ directory, runs `npm install`, and creates the bake's venv (`bake/.venv`). Run i
 ## Run it
 
 ```bash
-just remote             # :5186  the game, with data from a deployed world editor (nothing to bake)
+just remote https://…   # :5186  the game, with data from a deployed world editor (nothing to bake)
 just dev                # :5185  the game, reading $PIEDMONT_DATA/sites straight off disk
 just worldeditor-svc    # :8780  the world editor service: worlds, bakes, MCP (local runner)
 just worldeditor-app    # :5212  the world editor page, proxying /api to :8780
 ```
 
-- `just remote` defaults to the reference deployment; pass your own:
-  `just remote https://<editor>`. Open `http://localhost:5186/#<world>` with any world in that
+- `just remote` needs the address of a deployment: `just remote https://<editor>`, or set
+  `PIEDMONT_REMOTE_URL` once. Open `http://localhost:5186/#<world>` with any world in that
   deployment's `/sites/index.json`.
 - To bake locally, run the service and the page, then open `http://localhost:5212/world.html`, or
   use the API (see [Creating worlds](docs/guide/worlds.md#over-the-api)). Bakes run as local

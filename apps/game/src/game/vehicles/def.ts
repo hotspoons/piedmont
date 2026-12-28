@@ -49,6 +49,65 @@ export interface VehicleDef {
   }
   /** The movement model, by name, and its numbers. Every model has defaults for all of them. */
   movement?: Movement
+  /** Where the wheels are and what holds them: for a model whose wheels move on springs. *Make it a vehicle* in the editor writes this. Places are metres forward, up and right from the middle on the ground, as it stands at rest. */
+  rig?: {
+    /** What sort of vehicle it was taken for. */
+    layout?: 'car' | 'truck' | 'atv' | 'trike' | 'motorcycle' | 'bicycle'
+    /** How much further the inner front wheel turns than the outer: 1 is what a slow bend needs, 0 turns both alike. Left out: 0.6. */
+    ackermann?: number
+    /** Nodes that turn with the steering and are no wheel: handlebars, a fork. */
+    bars?: string[]
+    /** How far the middle of the body is in front of the middle between the first and the last axle. The solid box stands there. Left out: 0. (m) */
+    ahead?: number
+    /** The axles, from the front. */
+    axles: ({
+      /** Its share of the steering: 1 turns as far as the steering goes, 0 not at all, less than 0 the other way. */
+      steer?: number
+      /** What holds the wheels: two arms each, one stiff axle, a fork, a swinging arm, or nothing that gives. */
+      hang?: 'arms' | 'beam' | 'fork' | 'swingarm' | 'fixed'
+      /** How far a wheel can go up from where it stands. How far it hangs down follows from the springs (suspensionStiffness). (m) */
+      bump?: number
+      /** How the wheels lean at rest. Less than 0: the tops nearer together. (°) */
+      camber_deg?: number
+      /** How far the line it steers about leans back. On a fork this is its rake. (°) */
+      caster_deg?: number
+      /** How far the wheels point towards each other in front. (°) */
+      toe_deg?: number
+      /** The upper arm, for `arms`. Without it, one that fits the wheel. Each end is two numbers: out from the middle, and up from the ground. */
+      upper?: {
+        /** Where it is held on the body. (m) */
+        in: [number, number]
+        /** Where it holds the wheel. (m) */
+        out: [number, number]
+      }
+      /** The lower arm. Longer than the upper one makes the wheel lean in as it goes up. */
+      lower?: {
+        /** Where it is held on the body. (m) */
+        in: [number, number]
+        /** Where it holds the wheel. (m) */
+        out: [number, number]
+      }
+      /** What a swinging arm turns about: forward and up. (m) */
+      pivot?: [number, number]
+      /** Its wheels. Tyres side by side count as one. */
+      wheels: ({
+        /** The middle of the wheel. (m) */
+        at: [number, number, number]
+        /** Half its height. (m) */
+        radius: number
+        /** Side to side. (m) */
+        width: number
+        /** Its axle in the file, where that is not straight across: a wheel drawn steered or leaning. It is put straight. */
+        axis?: [number, number, number]
+        /** The nodes of the model that turn with it: by name, or `#12` for the node of that number, or `#12:3` for its fourth copy. */
+        nodes?: string[]
+        /** Nodes that go up and down and steer with it but do not turn: a brake caliper. */
+        still?: string[]
+        /** Cut it out of a mesh that holds more than this wheel: by the loose parts that lie in its place, or by every triangle that does, for a model that is one skin. */
+        cut?: 'parts' | 'faces'
+      })[]
+    })[]
+  }
   /** What is drawn. Give one of `figure`, `loft`, `parts` or `gltf`. With none, a plain body with wheels is made from the size. */
   model?: {
     /** One of the engine's own moving models, by name: motorcycle, atv, bicycle, tricycle, scooter, skateboard, skates, jetski, motorboat, rowboat, kayak, helicopter, plane, jet, ornithopter, drone, ufo, horse, deer, fox, bird, winged, person. */
@@ -61,6 +120,14 @@ export interface VehicleDef {
     gltf?: string
     /** Turns a glTF model about its upright axis, for one whose nose does not point along +x. (°) */
     turn?: number
+    /** Which way of the model's own is up, for one that lies on its side in the file. Left out: y, as glTF has it. */
+    up?: 'y' | 'z' | '-z' | 'x' | '-x' | '-y'
+    /** Metres to one unit of the model. Left out, the model is fitted to the length of the vehicle. */
+    scale?: number
+    /** With `scale`: the place in the model, stood up, turned and scaled, that is the middle of the vehicle on the ground. Left out: the middle of its box, on its lowest point. (m) */
+    middle?: [number, number, number]
+    /** Nodes that are not drawn: a floor it was shown on, coarser copies. */
+    leave_out?: string[]
     /** Which nodes of a glTF model are what. Left out, they are found by their usual names. What is not there is told to you and stands still; the vehicle drives all the same. */
     nodes?: {
       /** Every wheel. They roll. */
@@ -151,15 +218,60 @@ export interface VehicleDef {
   hud?: ('speed' | 'gear' | 'rpm' | 'heading' | 'road' | 'elevation')[]
   /** What it sounds like. */
   sounds?: {
-    /** The engine, one of the simulator's. For the car model; the editor has the list. */
+    /** The engine, one of the simulator's own: the editor has the list. A recipe goes before it. */
     engine?: string
+    /** A piston engine by its data sheet. The game builds it and runs it: every stroke is simulated, so what is written here is what is heard. */
+    recipe?: {
+      /** What it is, for whoever reads the file. */
+      name?: string
+      /** How the cylinders stand. */
+      layout: 'inline' | 'v' | 'flat' | 'radial'
+      /** How many. A radial has an odd number; a two-stroke at most 8, the others 16. */
+      cylinders: number
+      /** The angle between the banks of a V. Without it, 90. (degrees) */
+      bank_deg?: number
+      /** Which bank each cylinder is in, 0 or 1. Without it the odd ones are in the first. */
+      banks?: number[]
+      /** How wide a cylinder is. (mm) */
+      bore_mm: number
+      /** How far a piston goes. (mm) */
+      stroke_mm: number
+      /** The rod, centre to centre. Without it, 1.7 strokes. (mm) */
+      rod_mm?: number
+      /** How many times the mixture is squeezed. */
+      compression?: number
+      /** The cylinders in the order they fire. Without it, the usual one for the layout. */
+      firing_order?: number[]
+      /** The turn of the crank at which each of them fires, in that order. Without it they fire evenly. A 45 degree V-twin on one pin is [0, 315]. */
+      firing_deg?: number[]
+      /** 2 or 4. Without it, 4. */
+      strokes?: number
+      /** Without it, petrol. */
+      fuel?: 'petrol' | 'diesel'
+      /** How fast it turns with no foot on it. (rpm) */
+      idle_rpm: number
+      /** As fast as it may turn. (rpm) */
+      redline_rpm: number
+      /** How long a valve is open: 190 is mild, 280 a racing engine. (degrees) */
+      cam_deg?: number
+      /** How many pipes come out: one, one for a bank or one for a cylinder. */
+      exhaust?: 'one' | 'banks' | 'each'
+      /** What the exhaust goes through. */
+      muffler?: 'open' | 'sharp' | 'mild' | 'quiet'
+      /** From the valves to where the pipes meet. (m) */
+      header_m?: number
+      /** How uneven its burning is from one stroke to the next. */
+      rough?: number
+    }
+    /** Idle and redline, for an engine of the simulator's own in what is not a car. A recipe has them. */
+    revs?: number[]
     /** How loud the engine is. */
     gain?: number
     /** What is cut off above: lower is duller. (Hz) */
     lowpass_hz?: number
     /** How much of it is heard inside. */
     cabin_mix?: number
-    /** The note of a boat's engine at idle. Without it a boat is quiet. (Hz) */
+    /** The note of a boat's engine at idle, for a boat with no recipe. It is a plain made-up hum. (Hz) */
     hum?: number
     /** A jet's noise. */
     roar?: {
@@ -170,7 +282,7 @@ export interface VehicleDef {
     }
     /** Its own crashes, squeals and guns in place of the usual ones, by the name of the sound. */
     slots?: Record<string, string[]>
-    /** The clip of its horn. Kept with the vehicle; the game has no horn to sound yet. */
+    /** The clip of its horn, in place of the usual one for its size. */
     horn?: string
   }
   /** Weapons bolted to a car, each at a named place. */

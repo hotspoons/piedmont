@@ -34,7 +34,8 @@ In **Assets → Catalog**:
    takes a minute or two; jobs run one at a time, so a queue shows its position.
 5. Tick **placeable in worlds** to offer it in Place, under Objects.
 
-**Import a model** adds a `.glb` you already have, with no AI involved.
+**Import a model** adds a `.glb` you already have, with no AI involved. When it has wheels you are asked whether to
+[make it a vehicle](vehicles.md#make-it-a-vehicle-a-model-that-is-rigged-for-you).
 
 **Materials** works the same way for textures: describe the material and its real-world scale
 (metres per tile); a generated set arrives as a draft you can inspect on a sample wall and then

@@ -205,6 +205,8 @@ export class PeopleLayer {
     me.afoot = who.afoot
     c.eye = { x: eye.x, y: -eye.z }
     c.step(real, movers)
+    // the player's own fist through the air, as it starts
+    if (me.f.act !== this.wasAct) { this.wasAct = me.f.act; if (this.wasAct === 'light' || this.wasAct === 'heavy') this.h.play('melee.swing', { at: { x: me.x, y: me.z + 1.2, z: -me.y }, gain: this.wasAct === 'heavy' ? 0.9 : 0.6, rate: this.wasAct === 'heavy' ? 0.85 : 1.1 }) }
     if (me.f.act === 'out') {
       this.outFor += real
       if (this.rise !== null && this.outFor > this.rise) { c.revive(me.e); this.outFor = 0 }
@@ -215,6 +217,7 @@ export class PeopleLayer {
     }
   }
 
+  private wasAct = ''
   private readonly walking: { x: number; y: number; vx: number; vy: number }[] = []
   /** everybody on foot, the player with them, for whoever drives: where, and how fast; the fallen are in the way too */
   afoot(who: PlayerBody): readonly { x: number; y: number; vx: number; vy: number }[] {
@@ -233,7 +236,8 @@ export class PeopleLayer {
     const at = { x: e.x, y: e.z + 1.2, z: -e.y }
     const big = e.landed === 'down' || e.landed === 'out' || e.how === 'heavy' || e.how === 'car'
     const [gain, rate] = e.landed === 'parried' ? [0.5, 2.6] : e.landed === 'blocked' ? [0.35, 2.1] : big ? [0.8, 0.95] : [0.5, 1.5]
-    this.h.play('crash.soft', { at, gain, rate: rate * (0.92 + Math.random() * 0.16) })
+    const byHand = e.how === 'light' || e.how === 'heavy'
+    this.h.play(byHand && e.landed !== 'blocked' && e.landed !== 'parried' ? 'melee.hit' : 'crash.soft', { at, gain, rate: rate * (0.92 + Math.random() * 0.16) })
     const by = c.soul(e.by)
     // the mark is on the side the blow came from
     const d = by ? Math.max(0.01, Math.hypot(by.x - e.x, by.y - e.y)) : 1

@@ -1,0 +1,224 @@
+"""Who is above whom, and how high: made-up crossings with a known answer (tiers.py), and the way back into a map (levelfit.py)."""
+from __future__ import annotations
+
+import random
+
+import numpy as np
+import pytest
+
+from piedmont_bake.tiers import COVER_M, ROOM_M, Crossing, Line, solve
+
+BRIDGE = {"bridge": True}
+
+
+def road(id, heading, z=10.0, earth=10.0, spans=(), n=61, at=(0.0, 0.0), **more):
+    """600 m of straight road through `at`, a point every ten metres; heights by number or by metres from the middle"""
+    s = np.arange(n) * 10.0 - (n - 1) * 5.0
+    d = np.array([np.cos(heading), np.sin(heading)])
+    f = lambda v: np.array([v(q) if callable(v) else v for q in s], float)  # noqa: E731
+    mid = (n - 1) * 5.0
+    return Line(id, np.array(at) + s[:, None] * d, f(z), f(earth), spans=[(a + mid, b + mid, t) for a, b, t in spans], **more)
+
+
+def cross(lines, i, k, s=None, t=None):
+    return Crossing(i, 300.0 if s is None else s, k, 300.0 if t is None else t)
+
+
+def star(lines):
+    return [cross(lines, i, k) for i in range(len(lines)) for k in range(i + 1, len(lines))]
+
+
+def mid(z, s=300.0):
+    return float(np.interp(s, np.arange(len(z)) * 10.0, z))
+
+
+def grades(z):
+    return np.abs(np.diff(z)) / 10.0
+
+
+def test_the_road_under_a_bridge_gets_its_own_height_back():
+    """the survey read the deck for the road below: 26 m where it is 18"""
+    deck = road("a", 0.0, 26.0, lambda s: 18.0 if abs(s) < 25 else 26.0, [(-25, 25, {"bridge": True, "layer": 1})])
+    low = road("b", 1.5, lambda s: 26.0 if abs(s) < 12 else 18.0, 18.0)
+    c = star([deck, low])
+    a, b = solve([deck, low], c, [])
+    assert c[0].over == 0 and c[0].so == "tag"
+    assert np.abs(b - 18).max() < 0.2 and np.abs(a - 26).max() < 0.2
+
+
+@pytest.mark.parametrize("tiers", [2, 3, 5])
+def test_a_stack_has_room_between_all_its_tiers(tiers):
+    """all of them measured at the top deck's height, and only the tags know the order"""
+    ls = [road(f"r{k}", k * 0.6, 10.0, 10.0, [(-150, 150, {"bridge": k > 0, "layer": k})] if k else [], n=121) for k in range(tiers)]
+    c = [cross(ls, i, k, 600.0, 600.0) for i in range(tiers) for k in range(i + 1, tiers)]
+    z = [mid(v, 600.0) for v in solve(ls, c, [])]
+    assert all(b - a >= ROOM_M["road"] - 0.01 for a, b in zip(z, z[1:])), z
+    assert abs(z[0] - 10) < 6  # and the lowest is about where the ground is
+
+
+def test_no_tags_and_the_survey_has_both_at_one_height():
+    """neither is tagged; one runs level over the cutting, the other jumps up to it"""
+    top = road("a", 0.0, 20.0, lambda s: 12.0 if abs(s) < 30 else 20.0)
+    low = road("b", 1.4, lambda s: 20.0 if abs(s) < 10 else 12.0, 12.0)
+    c = star([top, low])
+    a, b = solve([top, low], c, [])
+    assert c[0].over == 0 and c[0].so == "surface"
+    assert mid(a) - mid(b) >= ROOM_M["road"] - 0.01 and mid(a) == pytest.approx(20, abs=0.3)
+
+
+def test_no_tags_and_nothing_to_see_is_a_junction():
+    a, b = road("a", 0.0, 10.4), road("b", 1.2, 10.0)
+    c = star([a, b])
+    za, zb = solve([a, b], c, [])
+    assert c[0].over is None and mid(za) == pytest.approx(mid(zb), abs=0.01) and 10 < mid(za) < 10.4
+
+
+def test_tags_that_say_two_things_give_way_to_the_measured_heights():
+    """a bridge on layer -1; and tags that are wrong by a whole crossing"""
+    muddled = road("a", 0.0, 17.0, 10.0, [(-30, 30, {"bridge": True, "layer": -1})])
+    low = road("b", 1.4)
+    c = star([muddled, low])
+    solve([muddled, low], c, [])
+    assert c[0].over == 0
+    wrong = road("a", 0.0, 17.0, 10.0), road("b", 1.4, 10.0, 10.0, [(-20, 20, {"bridge": True, "layer": 1})])
+    c = star(wrong)
+    a, b = solve(list(wrong), c, [])
+    assert c[0].over == 0 and c[0].so == "far" and mid(a) == pytest.approx(17, abs=0.1) and mid(b) == pytest.approx(10, abs=0.1)
+
+
+def test_a_person_has_the_last_word():
+    deck, low = road("a", 0.0, 17.0, 10.0, [(-30, 30, BRIDGE)]), road("b", 1.4)
+    c = star([deck, low])
+    c[0].say = "b"
+    a, b = solve([deck, low], c, [])
+    assert c[0].so == "editor" and mid(b) - mid(a) >= ROOM_M["road"] - 0.01
+
+
+def test_twin_decks_stay_level_with_each_other():
+    """two carriageways side by side over one road, one of them read a metre too high"""
+    one, two = (road(i, 0.0, z, 10.0, [(-300, 300, {"bridge": True, "layer": 1})], at=(0.0, y)) for i, y, z in (("a", 0.0, 16.0), ("b", 12.0, 16.0)))
+    low = road("c", np.pi / 2)
+    c = [cross(None, 0, 2), Crossing(1, 300.0, 2, 312.0)]
+    a, b, _ = solve([one, two, low], c, [])
+    assert np.abs(a - b).max() < 0.05
+
+
+def test_a_ramp_meets_its_deck_at_the_height_of_the_deck():
+    deck = road("a", 0.0, 17.0, 10.0, [(-100, 100, {"bridge": True, "layer": 1})], seen=np.ones(61, bool))
+    low = road("b", 1.5)
+    ramp = Line("r", np.array([[300.0 - s, 40.0 - s * 0.13] for s in np.arange(0, 301, 10.0)]), np.full(31, 10.0), np.full(31, 10.0), spans=[(200.0, 310.0, BRIDGE)], grade=0.1)
+    a, b, r = solve([deck, low, ramp], [cross(None, 0, 1)], [(0, 300.0, 2, float(ramp.cum[-1]))])
+    assert r[-1] == pytest.approx(mid(a), abs=0.02) and mid(a) - mid(b) >= ROOM_M["road"] - 0.01
+    assert (np.abs(np.diff(r)) / np.diff(ramp.cum)).max() <= 0.1 + 0.005
+
+
+def test_a_tunnel_goes_under_the_water_and_its_road_is_no_steeper_than_a_road():
+    """portals at 5 m, a river at 0 between them, and the survey saw only the water"""
+    n = 201
+    s = np.arange(n) * 10.0
+    earth = np.where((s > 600) & (s < 1400), 0.0, 8.0)
+    z = np.where((s < 200) | (s > 1800), 5.0, earth)
+    tube = Line("a", np.column_stack([s, 0 * s]), z, np.where((s < 200) | (s > 1800), 5.0, earth), spans=[(200.0, 1800.0, {"tunnel": True, "layer": -1})], grade=0.06, cover=np.where((s > 600) & (s < 1400), 14.0, COVER_M))
+    out, = solve([tube], [], [])
+    assert out[(s > 650) & (s < 1350)].max() < -13.5 + 0.2
+    assert grades(out).max() <= 0.066 and abs(out[5] - 5) < 0.6 and abs(out[-5] - 5) < 0.6
+
+
+def test_a_road_over_a_tunnel_leaves_the_tunnel_below():
+    tube = road("a", 0.0, 10.0, 10.0, [(-150, 150, {"tunnel": True, "layer": -1})])
+    street = road("b", 1.5)
+    c = star([tube, street])
+    a, b = solve([tube, street], c, [])
+    assert c[0].over == 1 and np.abs(b - 10).max() < 0.5 and mid(a) < 10 - ROOM_M["road"]
+
+
+def test_a_road_under_a_deck_that_is_only_called_a_tunnel_stays_on_the_ground():
+    deck = road("a", 0.0, 20.0, 10.0, [(-200, 200, {"bridge": True, "layer": 1})])
+    low = road("b", 1.5, 10.0, 10.0, [(-30, 30, {"tunnel": True})])
+    a, b = solve([deck, low], star([deck, low]), [])
+    assert np.abs(b - 10).max() < 0.1 and np.abs(a - 20).max() < 0.1
+
+
+def test_a_street_that_jumps_onto_the_tracks_over_it_comes_down_again():
+    """the earth of the map has the tracks in it as well: neither says where the street is, but its ends do"""
+    up = lambda s: 15.0 if abs(s) < 60 else 9.0  # noqa: E731
+    tracks = road("w", 1.5, 15.0, 15.0, [(-300, 300, {"bridge": True, "layer": 1})], kind="rail")
+    street = road("b", 0.0, up, up)
+    a, b = solve([tracks, street], star([tracks, street]), [])
+    assert np.abs(b - 9).max() < 1.2 and mid(a) - mid(b) >= ROOM_M["road"] - 0.01
+
+
+def test_a_ring_of_answers_is_broken_the_same_way_every_time():
+    """a over b, b over c, c over a, all at one spot: the weakest answer turns round"""
+    def make():
+        ls = [road(i, k * 1.0, z, 10.0, [(-60, 60, BRIDGE)]) for k, (i, z) in enumerate((("a", 16.0), ("b", 18.0), ("c", 20.0)))]
+        c = star(ls)
+        c[0].say, c[2].say = "a", "b"  # a over b, b over c, and c is measured over a
+        return ls, c
+
+    ls, c = make()
+    z = [mid(v) for v in solve(ls, c, [])]
+    assert c[1].over == 0 and c[1].so == "ring" and z[0] > z[1] > z[2]
+
+
+def test_a_spiral_ramp_passes_over_itself_and_its_road():
+    """one line may be under another here and over it further on: that is no ring"""
+    ls = [road("a", 0.0, 10.0, 10.0, [(100, 300, {"bridge": True, "layer": 1})]), road("b", 0.3, 10.0, 10.0, [(-300, -100, {"bridge": True, "layer": 1})])]
+    c = [Crossing(0, 450.0, 1, 450.0), Crossing(0, 150.0, 1, 150.0)]
+    a, b = solve(ls, c, [])
+    assert [q.over for q in c] == [0, 1] and "ring" not in {q.so for q in c}
+    assert mid(a, 450) - mid(b, 450) > 4.8 and mid(b, 150) - mid(a, 150) > 4.8
+
+
+def test_the_order_of_the_input_changes_nothing():
+    rnd = random.Random(4)
+    spec = [(f"r{k}", rnd.uniform(0, 3.1), rnd.uniform(9, 12), rnd.choice([0, 0, 1, 2]), (rnd.uniform(-80, 80), rnd.uniform(-80, 80))) for k in range(9)]
+    pairs = [(i, k, rnd.uniform(250, 350), rnd.uniform(250, 350)) for i in range(9) for k in range(i + 1, 9) if rnd.random() < 0.6]
+    ties = [(0, 100.0, 5, 0.0), (3, 600.0, 7, 200.0)]
+
+    def run(seed):
+        to = list(range(9))
+        random.Random(seed).shuffle(to)
+        ls = [None] * 9
+        for i, (d, h, z, layer, at) in enumerate(spec):
+            ls[to[i]] = road(d, h, z, 10.0, [(-90, 90, {"bridge": True, "layer": layer})] if layer else [], at=at)
+        cs = [Crossing(to[k], t, to[i], s) if random.Random(seed + i).random() < 0.5 else Crossing(to[i], s, to[k], t) for i, k, s, t in pairs]
+        random.Random(seed + 1).shuffle(cs)
+        z = solve(ls, cs, [(to[i], s, to[k], t) for i, s, k, t in reversed(ties)])
+        return {ls[i].id: z[i] for i in range(9)}
+
+    one = run(1)
+    for seed in (2, 3):
+        other = run(seed)
+        assert all(np.array_equal(one[k], other[k]) for k in one)
+
+
+def test_a_road_that_nothing_is_wrong_with_stays_where_it_is():
+    r = road("a", 0.0, lambda s: 10 + 3 * np.sin(s / 90), lambda s: 10 + 3 * np.sin(s / 90))
+    z, = solve([r], [], [])
+    assert np.abs(z - r.z).max() < 1e-6
+
+
+def test_the_heights_go_back_into_all_that_says_how_high_a_road_is():
+    from piedmont_bake.bridgedoc import _roads
+    from piedmont_bake.levelfit import _write
+
+    man = {"spine": {"coords": [[0, 0, 5.0], [100, 0, 5.0]]}, "branches": [{"id": "r1", "coords": [[0.0, 0.0, 10.0], [50.0, 0.0, 10.0], [100.0, 0.0, 10.0]], "junctions": [{"x": 50, "y": 0, "s": 50.0, "z": 10.0}],
+           "profile": {"s": [0.0, 25.0, 50.0], "road_z": [10.0, 10.0, 10.0]}, "structures": [{"kind": "bridge", "s_start": 40.0, "s_end": 60.0, "deck_z_min": 10.0, "deck_z_max": 10.2}, {"kind": "overpass", "s_start": 40.0, "s_end": 60.0, "deck_z_min": 16.0}]}]}
+    r = _roads(man, None)[1]
+    _write(man, r, r.c[:, 2].copy(), np.array([10.0, 12.0, 10.0]))
+    b = man["branches"][0]
+    assert [c[2] for c in b["coords"]] == [10.0, 12.0, 10.0] and b["junctions"][0]["z"] == 12.0 and b["profile"]["road_z"] == [10.0, 11.0, 12.0]
+    assert b["structures"][0]["deck_z_max"] == 12.2 and b["structures"][1]["deck_z_min"] == 16.0
+
+
+def test_the_bake_follows_what_was_said_in_the_editor(tmp_path):
+    import json
+
+    from piedmont_bake.levelfit import _told
+
+    ls = [road("r1", 0.0), road("r2", 1.0)]
+    cs = [Crossing(0, 300.0, 1, 300.0), Crossing(0, 500.0, 1, 100.0)]
+    (tmp_path / "structures.json").write_text(json.dumps({"version": 1, "items": [{"kind": "bridge_type", "bridge": "r1@3"}, {"kind": "level_order", "over": "r2", "under": "r1", "x": 1, "y": 0}]}))
+    _told(tmp_path, ls, cs)
+    assert [c.say for c in cs] == ["r2", None]

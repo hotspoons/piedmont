@@ -137,7 +137,37 @@ Some things that are easy to get wrong:
 - `lamps` are the light that is cast, and are not seen themselves, so draw a small shape there too. One place does for both
   sides: the other is its mirror image.
 
-### A model of your own
+### Make it a vehicle: a model that is rigged for you
+
+In the editor's asset library, **Vehicle types > From a model** takes a `.glb` (also `.obj`, `.stl` or `.ply`), and a model that is
+in the library already has **Make it a vehicle** on its page. After an import you are asked, when wheels were seen.
+
+1. The model is shown with a ring round every wheel that was found: green is sure, yellow and red want a look. The list
+   says how sure each one is and why. Names count first (`wheel_FL`, `Tyre.001`, `Rad_VL` and many more), then the shape: round, across the
+   vehicle, on the ground, one like it on the other side. It does not matter whether the wheels are parts of their own,
+   one part together, or one mesh with the whole body. A spare wheel and a steering wheel are left alone.
+2. Put right what is wrong. Click a wheel to choose it, change its numbers or say **Not a wheel**; **Add a wheel**, then
+   click it on the model. The white arrow points forward: **The other end is the front** turns it round. When the file
+   has the wrong size, type the real **Length**.
+3. **Kind** is read off the wheels: a car, a truck or bus with two axles or more, an ATV, a three-wheeler, a motorcycle or a bicycle.
+4. **See it move** works the springs and the steering in the picture. **Make it** goes on in the ordinary form, with
+   **Try it** and **Save**.
+
+What comes out is an ordinary definition with a `rig`: where the wheels are, and the arms that hold them. Weight, engine,
+springs and arms are guesses from the size and the kind, and all of them can be changed. An arm is two places, `in` on the
+body and `out` at the wheel, each as metres from the middle and metres above the ground. A short upper and a long lower one make
+the wheel lean in as the spring goes down.
+
+| | Real in the physics | Only in the picture |
+|---|---|---|
+| Cars, trucks, ATVs (`car` model) | where every wheel stands, its size, spring travel and load; more than two axles; the inner wheel steering further; toe; body roll; a lean of the wheel costs grip | the arms themselves, which carry no force; the turning of calipers and discs |
+| Motorcycles, bicycles, three-wheelers (`wheels` model) | speed, steering and leaning into bends | fork, swinging arm and all springs |
+
+Arms and forks drawn in the file stay with the body; only the wheels, and what sits on them, move. A wheel
+that is one skin with the body is cut out along a circle, which can leave a ragged edge or a hole behind it: look at it before you
+trust it. `.fbx` is not read; export a `.glb`.
+
+### A model of your own, by its names
 
 Export one `.glb` with everything in it. Its nose points along +x; if not, set `turn` to 90, -90 or 180. It is scaled to
 `size.length` and stood on its wheels. Name the nodes and nothing more is needed:
@@ -272,6 +302,33 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | Field | What goes in | Without it | What it does |
 |---|---|---|---|
 | `movement` | group | needed | The movement model, by name, and its numbers. Every model has defaults for all of them. |
+| `rig` | group |  | Where the wheels are and what holds them: for a model whose wheels move on springs. *Make it a vehicle* in the editor writes this. Places are metres forward, up and right from the middle on the ground, as it stands at rest. |
+| `rig.layout` | `car`, `truck`, `atv`, `trike`, `motorcycle`, `bicycle` |  | What sort of vehicle it was taken for. |
+| `rig.ackermann` | number, 0 to 1 |  | How much further the inner front wheel turns than the outer: 1 is what a slow bend needs, 0 turns both alike. Left out: 0.6. |
+| `rig.bars` | list of texts |  | Nodes that turn with the steering and are no wheel: handlebars, a fork. |
+| `rig.ahead` | number, m, -10 to 10 |  | How far the middle of the body is in front of the middle between the first and the last axle. The solid box stands there. Left out: 0. |
+| `rig.axles` | list of groups | needed | The axles, from the front. |
+| `rig.axles[].steer` | number, -1 to 1 | `0` | Its share of the steering: 1 turns as far as the steering goes, 0 not at all, less than 0 the other way. |
+| `rig.axles[].hang` | `arms`, `beam`, `fork`, `swingarm`, `fixed` | `"arms"` | What holds the wheels: two arms each, one stiff axle, a fork, a swinging arm, or nothing that gives. |
+| `rig.axles[].bump` | number, m, 0 to 1 | `0.08` | How far a wheel can go up from where it stands. How far it hangs down follows from the springs (suspensionStiffness). |
+| `rig.axles[].camber_deg` | number, °, -20 to 20 | `0` | How the wheels lean at rest. Less than 0: the tops nearer together. |
+| `rig.axles[].caster_deg` | number, °, -20 to 50 | `0` | How far the line it steers about leans back. On a fork this is its rake. |
+| `rig.axles[].toe_deg` | number, °, -10 to 10 | `0` | How far the wheels point towards each other in front. |
+| `rig.axles[].upper` | group |  | The upper arm, for `arms`. Without it, one that fits the wheel. Each end is two numbers: out from the middle, and up from the ground. |
+| `rig.axles[].upper.in` | 2 numbers, m | needed | Where it is held on the body. |
+| `rig.axles[].upper.out` | 2 numbers, m | needed | Where it holds the wheel. |
+| `rig.axles[].lower` | group |  | The lower arm. Longer than the upper one makes the wheel lean in as it goes up. |
+| `rig.axles[].lower.in` | 2 numbers, m | needed | Where it is held on the body. |
+| `rig.axles[].lower.out` | 2 numbers, m | needed | Where it holds the wheel. |
+| `rig.axles[].pivot` | 2 numbers, m |  | What a swinging arm turns about: forward and up. |
+| `rig.axles[].wheels` | list of groups | needed | Its wheels. Tyres side by side count as one. |
+| `rig.axles[].wheels[].at` | 3 numbers, m | needed | The middle of the wheel. |
+| `rig.axles[].wheels[].radius` | number, m, 0.02 to 3 | needed | Half its height. |
+| `rig.axles[].wheels[].width` | number, m, 0.005 to 3 | needed | Side to side. |
+| `rig.axles[].wheels[].axis` | 3 numbers |  | Its axle in the file, where that is not straight across: a wheel drawn steered or leaning. It is put straight. |
+| `rig.axles[].wheels[].nodes` | list of texts |  | The nodes of the model that turn with it: by name, or `#12` for the node of that number, or `#12:3` for its fourth copy. |
+| `rig.axles[].wheels[].still` | list of texts |  | Nodes that go up and down and steer with it but do not turn: a brake caliper. |
+| `rig.axles[].wheels[].cut` | `parts`, `faces` |  | Cut it out of a mesh that holds more than this wheel: by the loose parts that lie in its place, or by every triangle that does, for a model that is one skin. |
 
 ### What it looks like
 
@@ -283,6 +340,10 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `model.parts` | list of shapes |  | A model made of simple shapes, written here. See Drawing one from shapes. |
 | `model.gltf` | text |  | A glTF model: `asset:<id>` for one in the asset library, or the .glb file itself as a `data:` address, which the editor writes when you drop a file in. Never a web address. |
 | `model.turn` | number, °, -360 to 360 |  | Turns a glTF model about its upright axis, for one whose nose does not point along +x. |
+| `model.up` | `y`, `z`, `-z`, `x`, `-x`, `-y` |  | Which way of the model's own is up, for one that lies on its side in the file. Left out: y, as glTF has it. |
+| `model.scale` | number, 0.000001 to 1000000 |  | Metres to one unit of the model. Left out, the model is fitted to the length of the vehicle. |
+| `model.middle` | 3 numbers, m |  | With `scale`: the place in the model, stood up, turned and scaled, that is the middle of the vehicle on the ground. Left out: the middle of its box, on its lowest point. |
+| `model.leave_out` | list of texts |  | Nodes that are not drawn: a floor it was shown on, coarser copies. |
 | `model.nodes` | group |  | Which nodes of a glTF model are what. Left out, they are found by their usual names. What is not there is told to you and stands still; the vehicle drives all the same. |
 | `model.nodes.wheels` | list of texts |  | Every wheel. They roll. |
 | `model.nodes.steered` | list of texts |  | The wheels, forks or rudders that turn with the steering. |
@@ -335,16 +396,38 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | Field | What goes in | Without it | What it does |
 |---|---|---|---|
 | `sounds` | group |  | What it sounds like. |
-| `sounds.engine` | text |  | The engine, one of the simulator's. For the car model; the editor has the list. |
+| `sounds.engine` | text |  | The engine, one of the simulator's own: the editor has the list. A recipe goes before it. |
+| `sounds.recipe` | group |  | A piston engine by its data sheet. The game builds it and runs it: every stroke is simulated, so what is written here is what is heard. |
+| `sounds.recipe.name` | text |  | What it is, for whoever reads the file. |
+| `sounds.recipe.layout` | `inline`, `v`, `flat`, `radial` | needed | How the cylinders stand. |
+| `sounds.recipe.cylinders` | whole number | needed | How many. A radial has an odd number; a two-stroke at most 8, the others 16. |
+| `sounds.recipe.bank_deg` | number, degrees, 10 to 180 |  | The angle between the banks of a V. Without it, 90. |
+| `sounds.recipe.banks` | list of whole numbers |  | Which bank each cylinder is in, 0 or 1. Without it the odd ones are in the first. |
+| `sounds.recipe.bore_mm` | number, mm, 20 to 220 | needed | How wide a cylinder is. |
+| `sounds.recipe.stroke_mm` | number, mm, 20 to 260 | needed | How far a piston goes. |
+| `sounds.recipe.rod_mm` | number, mm, 30 to 600 |  | The rod, centre to centre. Without it, 1.7 strokes. |
+| `sounds.recipe.compression` | number, 5 to 24 |  | How many times the mixture is squeezed. |
+| `sounds.recipe.firing_order` | list of whole numbers |  | The cylinders in the order they fire. Without it, the usual one for the layout. |
+| `sounds.recipe.firing_deg` | list of number, degrees, 0 to 720s |  | The turn of the crank at which each of them fires, in that order. Without it they fire evenly. A 45 degree V-twin on one pin is [0, 315]. |
+| `sounds.recipe.strokes` | whole number |  | 2 or 4. Without it, 4. |
+| `sounds.recipe.fuel` | `petrol`, `diesel` |  | Without it, petrol. |
+| `sounds.recipe.idle_rpm` | number, rpm, 200 to 4000 | needed | How fast it turns with no foot on it. |
+| `sounds.recipe.redline_rpm` | number, rpm, 1000 to 20000 | needed | As fast as it may turn. |
+| `sounds.recipe.cam_deg` | number, degrees, 150 to 320 |  | How long a valve is open: 190 is mild, 280 a racing engine. |
+| `sounds.recipe.exhaust` | `one`, `banks`, `each` |  | How many pipes come out: one, one for a bank or one for a cylinder. |
+| `sounds.recipe.muffler` | `open`, `sharp`, `mild`, `quiet` |  | What the exhaust goes through. |
+| `sounds.recipe.header_m` | number, m, 0.05 to 3 |  | From the valves to where the pipes meet. |
+| `sounds.recipe.rough` | number, 0 to 1 |  | How uneven its burning is from one stroke to the next. |
+| `sounds.revs` | list of number, rpm, 200 to 20000s |  | Idle and redline, for an engine of the simulator's own in what is not a car. A recipe has them. |
 | `sounds.gain` | number, 0 to 4 |  | How loud the engine is. |
 | `sounds.lowpass_hz` | number, Hz, 100 to 22000 |  | What is cut off above: lower is duller. |
 | `sounds.cabin_mix` | number, 0 to 1 |  | How much of it is heard inside. |
-| `sounds.hum` | number, Hz, 5 to 400 |  | The note of a boat's engine at idle. Without it a boat is quiet. |
+| `sounds.hum` | number, Hz, 5 to 400 |  | The note of a boat's engine at idle, for a boat with no recipe. It is a plain made-up hum. |
 | `sounds.roar` | group |  | A jet's noise. |
 | `sounds.roar.body` | number, Hz, 20 to 8000 |  | The pitch of the roar. |
 | `sounds.roar.burner` | number, Hz, 5 to 2000 |  | The pitch of the crackle on the burner. |
 | `sounds.slots` | lists of clips by name |  | Its own crashes, squeals and guns in place of the usual ones, by the name of the sound. |
-| `sounds.horn` | text |  | The clip of its horn. Kept with the vehicle; the game has no horn to sound yet. |
+| `sounds.horn` | text |  | The clip of its horn, in place of the usual one for its size. |
 
 ### Weapons and damage
 

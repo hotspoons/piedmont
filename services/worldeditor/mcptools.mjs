@@ -487,7 +487,7 @@ export function serverTools({ apiFetch, root, siteDoc, fetchBytes }) {
     ),
     T('vehicle_delete', 'Delete a vehicle build. The catalog model stays; a level or set naming this id will fall back to the default car and say so.', { id: str('') }, ['id'], (a) => del(`/assetsvc/vehicles/${encodeURIComponent(a.id)}`)),
 
-    ...vehicleTypeTools({ T, str, obj, bool, get, put, del, siteDoc }),
+    ...vehicleTypeTools({ T, str, num, obj, bool, get, put, del, siteDoc, apiFetch }),
 
     T('traffic_set_list', 'Every traffic set: which vehicle builds a jam is made of and how common each one is.', {}, [], () => get('/assetsvc/traffic')),
     T('traffic_set_get', 'One traffic set in full.', { id: str('') }, ['id'], async (a) => {

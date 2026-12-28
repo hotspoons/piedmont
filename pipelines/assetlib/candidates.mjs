@@ -19,7 +19,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { buildPrompt } from './style.mjs'
-import { loadSpecs } from './build.mjs'
+import { hostOf, loadSpecs } from './build.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const LIB = HERE
@@ -31,11 +31,10 @@ try {
   dispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0, connect: { rejectUnauthorized: false } })
 } catch { /* the cert on the public host does not chain here; see build.mjs */ }
 
-const FLUX_HOST = process.env.FLUX_HOST || 'https://high-brine.richard-siomporas.basedweights.com'
 const FLUX_MODEL = process.env.FLUX_MODEL || 'flux.2-dev'
 
 export async function draw(prompt, out, { steps = 28, seed = 1, size = '1024x1024', negative = '', trueCfg = 4 } = {}) {
-  const res = await fetch(`${FLUX_HOST}/v1/images/generations`, {
+  const res = await fetch(`${hostOf('FLUX_HOST')}/v1/images/generations`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, dispatcher,
     body: JSON.stringify({ model: FLUX_MODEL, prompt, size, num_inference_steps: steps, seed, response_format: 'b64_json',
       ...(negative ? { negative_prompt: negative, true_cfg_scale: trueCfg } : {}) }),

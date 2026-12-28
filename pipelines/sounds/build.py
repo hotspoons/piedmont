@@ -444,6 +444,10 @@ SLOTS = {
 }
 
 
+# replaced in the game; cut still, to compare with what replaced them
+BEFORE = {'tire.squeal.loop', 'tire.skid'}
+
+
 # ---------------------------------------------------------------- output
 
 def write_clip(path: Path, x: np.ndarray, mp3: bool) -> None:
@@ -466,7 +470,9 @@ def build(names: list[str], mp3: bool) -> None:
         clips, opts = fn()
         if not clips:
             raise SystemExit(f'{slot}: produced no clips')
-        folder = OUT / slot.replace('.', '-')
+        # the tyres are made by a model now (slots.json, bank.py): these cuts are kept for listen.html alone
+        before = slot in BEFORE
+        folder = (OUT / 'old' if before else OUT) / slot.replace('.', '-')
         if folder.exists():
             for old in folder.iterdir():
                 old.unlink()
@@ -475,11 +481,12 @@ def build(names: list[str], mp3: bool) -> None:
             x = level(fades(x.astype(np.float32)), LEVELS[slot])
             if not np.isfinite(x).all():
                 raise SystemExit(f'{slot}/{name}: NaN in the cut')
-            rel = f'{folder.name}/{name}.ogg'
+            rel = f'{folder.relative_to(OUT)}/{name}.ogg'
             write_clip(OUT / rel, x, mp3)
             entries.append({'file': rel, 's': round(len(x) / SR, 3), 'rms': round(float(np.sqrt((x ** 2).mean())), 4), 'peak': round(float(np.abs(x).max()), 3)})
             print(f'   {rel:48s} {len(x) / SR:5.2f}s')
-        manifest['slots'][slot] = {'desc': desc, **opts, 'clips': entries}
+        if not before:
+            manifest['slots'][slot] = {'desc': desc, **opts, 'clips': entries}
     manifest['slots'] = dict(sorted(manifest['slots'].items()))
     manifest['formats'] = ['ogg', 'mp3'] if mp3 else ['ogg']
     manifest_path.write_text(json.dumps(manifest, indent=1) + '\n')
@@ -487,10 +494,16 @@ def build(names: list[str], mp3: bool) -> None:
 
 
 def write_credits() -> None:
-    lines = ['# Sounds', '', 'Every clip under this directory is cut by `pipelines/sounds/build.py` from either a CC0 '
-             '(public domain) recording — those cuts are CC0 too, and attribution is given because it is deserved — '
-             'or from a recording Rich Siomporas made and holds the rights to (the tyres: `tire-*`), which ships with '
-             'this game and is not free for anything else.', '']
+    lines = ['# Sounds', '', 'Which is which is in `listen.json`, and on the page `listen.html`.', '',
+             '## Made by a model', '',
+             'The slots whose `made` is `model` were made with [MOSS-SoundEffect](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect) '
+             '(OpenMOSS, version 1), whose code and weights are under the Apache License 2.0. That licence covers the model; it puts no '
+             'terms on what the model makes, and its model card none either (read 2026-12-28). No recording was given to it: the clips '
+             'come from the descriptions in `pipelines/sounds/slots.json` alone. The project claims no rights in them beyond its own licence.', '',
+             '## Recordings', '',
+             'These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings. The cuts are CC0 too, and attribution is '
+             'given because it is deserved. The clips under `old/` are cut from recordings Rich Siomporas made and holds the rights to. '
+             'They are there to compare with, the game does not play them, and they are not free for anything else.', '']
     for key, s in SOURCES.items():
         lines.append(f'- **{s["title"]}** — {s["author"]}, {s["licence"]}. <{s["url"]}>')
         for fid, f in s.get('files', {}).items():
@@ -501,6 +514,9 @@ def write_credits() -> None:
 
 
 if __name__ == '__main__':
+    if '--credits' in sys.argv:
+        write_credits()
+        sys.exit(0)
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     flags = {a for a in sys.argv[1:] if a.startswith('--')}
     if '--list' in flags:

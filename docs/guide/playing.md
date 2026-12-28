@@ -50,7 +50,7 @@ on opens beside them (on a phone, in place of them):
 - **Graphics**: detail, reflections, smooth edges, style, hill height and trees, and **Upkeep**: how well
   every place is kept, from *Idyllic* through *Lived-in* and *Worn* to *Neglected*, or as each world has it.
 - **Layers**: show or hide each part of the world.
-- **Sound**: mute, and the volume of everything, the engine and the interface.
+- **Sound**: mute, and the volume of everything, of the engine, of all effects, and of each kind of them: surroundings, weather, tyres and vehicles, weapons, menus.
 - **Controls**: the keys and buttons (below).
 - **Screen**: full screen, units, hiding the interface, performance stats, light or dark panels, and
   the **Developer view**.
@@ -108,6 +108,7 @@ beside anything you can get into, it is the door. With nothing to get into and p
 | Steer | A / D, ← / → | left stick |
 | Handbrake | Left Shift | A |
 | Headlights | L | X |
+| Horn | F | |
 | Look round the car | drag the mouse | right stick |
 | With weapons aboard: missile, machine gun (hold) | Left Ctrl, Space | RB, LB |
 | Without: hold a gun out of the window, fire it | hold Left Ctrl or the right mouse button; Space or click | hold RB; LB |

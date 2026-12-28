@@ -150,6 +150,9 @@ COPY apps/game/src/game/world/worldthings.ts apps/game/src/game/world/worldthing
 # the vehicle definitions, their field table and the checker (vehicletypes.mjs), and the guide an agent is given
 COPY apps/game/src/game/vehicles/schema.json apps/game/src/game/vehicles/check.mjs apps/game/src/game/vehicles/
 COPY apps/game/src/game/vehicles/library/ apps/game/src/game/vehicles/library/
+# what finds the wheels of a model and rigs it (vehicle_type_from_model), and the decoder for models packed with Draco
+COPY apps/game/src/game/vehicles/rig/ apps/game/src/game/vehicles/rig/
+COPY apps/game/public/assets/vendor/draco/draco_decoder.js apps/game/public/assets/vendor/draco/draco_decoder.js
 COPY docs/guide/vehicles.md docs/guide/vehicles.md
 COPY apps/game/src/assets/classes.ts apps/game/src/assets/classes.ts
 COPY apps/game/public/sounds/bank.json apps/game/public/sounds/bank.json
