@@ -1,4 +1,5 @@
-#include "frame.wgsl"
+#include "dome.wgsl"
+@group(0) @binding(11) var cloud_picture: texture_2d<f32>;
 // The sky behind everything (visuals/sky.ts): the computed air by day; by night a dark dome with the moon and stars.
 struct V { @builtin(position) clip: vec4f, @location(0) d: vec3f }
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> V {
@@ -6,11 +7,6 @@ struct V { @builtin(position) clip: vec4f, @location(0) d: vec3f }
   return V(p, frame.ahead.xyz + p.x * frame.right.xyz + p.y * frame.up.xyz);
 }
 
-fn table(d: vec3f) -> vec3f {
-  let round = acos(clamp(dot(normalize(d.xz + vec2f(1e-6, 0)), normalize(frame.sun_dir.xz + vec2f(1e-6, 0))), -1.0, 1.0));
-  let uv = vec2f(round / PI, sqrt(clamp(asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI), 0.0, 1.0)));
-  return textureSampleLevel(sky_table, held, (uv * vec2f(47, 31) + 0.5) / vec2f(48, 32), 0.0).rgb;
-}
 fn hash(p: vec3f) -> f32 { let q = fract(p * 0.3183099 + vec3f(0.71, 0.113, 0.419)) * 17.0; return fract(q.x * q.y * q.z * (q.x + q.y + q.z)); }
 /// points on a grid round the eye, three sizes of it; a stand-in for the real ones, which are a list
 fn stars(d: vec3f) -> vec3f {
@@ -31,9 +27,8 @@ fn stars(d: vec3f) -> vec3f {
   let d = normalize(v.d);
   let day = frame.sun_dir.w;
   let night = 1.0 - day;
-  var c = table(d) * day;
+  var c = dome(d);
   if (night > 0.0) {
-    c += mix(frame.horizon.rgb, frame.zenith.rgb, pow(clamp(d.y, 0.0, 1.0), 0.45)) * night;
     c += stars(d) * night;
     let m = frame.moon.xyz;
     let near = dot(d, m);
@@ -44,5 +39,7 @@ fn stars(d: vec3f) -> vec3f {
   // the disc itself, until it is under
   let toward = dot(d, frame.sun_dir.xyz);
   c += frame.disc.rgb * smoothstep(0.99986, 0.99993, toward) * step(-0.02, frame.sun_dir.y) * 24.0;
-  return vec4f(c, 1);
+  // the clouds in front of all that: light already dimmed by their own cover (trace.wgsl)
+  let cloud = textureSampleLevel(cloud_picture, held, v.clip.xy * frame.size.zw, 0.0);
+  return vec4f(c * (1.0 - cloud.a) + cloud.rgb, 1);
 }

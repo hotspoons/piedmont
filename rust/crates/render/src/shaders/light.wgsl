@@ -6,6 +6,30 @@ fn from_sky(n: vec3f) -> vec3f { return select(mix(frame.side.rgb, frame.ground.
 struct Surface { colour: vec3f, n: vec3f, rough: f32, metal: f32, /// how much of the sky it sees
   open: f32 }
 
+/// how much of what has settled lies here: on what is flat, and not on a cut face; `kept`: how much of it stays
+fn lain(n: vec3f, at: vec3f, stays: f32) -> f32 {
+  let much = frame.lies.w;
+  if (much <= 0.001) { return 0.0; }
+  // a little noise in the band, so the line where it runs out is not a contour
+  let r = (fract(sin(dot(floor(at.xz * 3.0), vec2f(127.1, 311.7))) * 43758.5453) - 0.5) * 0.14;
+  return much * stays * smoothstep(0.42 - 0.12 * much, 0.9 - 0.35 * much, n.y + r);
+}
+/// what the weather left on a surface: what faces up is wet through and shines, a wall is only darker; and then what settled (visuals/settled.ts)
+fn rained_on(s: Surface, at: vec3f) -> Surface {
+  var o = s;
+  let wet = frame.wet.x;
+  if (wet > 0.001) {
+    let up = smoothstep(0.1, 0.6, s.n.y);
+    o.colour *= 1.0 - wet * 0.45 * mix(0.3, 0.8, up);
+    o.rough = mix(s.rough, min(s.rough, 0.18), 0.5 * wet * up);
+  }
+  let on = lain(s.n, at, 1.0);
+  o.colour = mix(o.colour, frame.lies.rgb, on);
+  o.rough = mix(o.rough, 0.95, on);
+  o.metal *= 1.0 - on;
+  return o;
+}
+
 /// how much of the light round it a gloss sends back, by its roughness and the way it is seen
 fn gloss(f0: vec3f, rough: f32, seen: f32) -> vec3f {
   let r = rough * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);

@@ -6,6 +6,7 @@
 pub mod air;
 pub mod sun;
 use air::{luminance, Model, Rgb};
+use piedmont_engine::weather::shut_off;
 use piedmont_render::{Light, Sky};
 use std::{f64::consts::PI, sync::Arc};
 
@@ -50,7 +51,7 @@ const BOUNCE: Rgb = [0.13, 0.125, 0.085];
 /// 0 to 1: how much of an evening, or an early morning, it is
 fn low_sun(up: f64) -> f64 { (1.0 - step(up, 8.0, 26.0)) * step(up, -3.0, 2.0) }
 
-struct Daylight { table: Vec<f32>, sun: Rgb, sky: Rgb, ground: Rgb, zenith: Rgb, toward: Rgb, away: Rgb }
+struct Daylight { table: Vec<f32>, sun: Rgb, /** what there is of it above the clouds, and what the whole sky gives a cloud */ top: Rgb, dome: Rgb, sky: Rgb, ground: Rgb, zenith: Rgb, toward: Rgb, away: Rgb }
 fn daylight(m: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
     let high = up.to_radians().sin().max(0.0);
     let total = add(by(m.sun, high), m.sky);
@@ -65,22 +66,31 @@ fn daylight(m: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
     let cloudy = tint.map(|c| (0.35 * (c / tl) + 0.65) * level * 0.8);
     // a shut sky is brightest overhead, where the cloud is looked through the short way
     let dim = |up: f64| 1.0 - 0.2 * (-up / 9.0).exp();
-    let shown = |v: Rgb, over: f64| [0, 1, 2].map(|c| { let l = v[c] * gain[c]; l + (cloudy[c] * over - l) * grey });
+    // (the clouds are drawn over it: in their gaps the sky is still blue, and only a shut one is grey. Its rim shuts first)
+    let shown = |v: Rgb, over: f64, grey: f64| [0, 1, 2].map(|c| { let l = v[c] * gain[c]; l + (cloudy[c] * over - l) * grey });
+    let (above, rim) = (shut_off(grey, 90.0), shut_off(grey, 0.0));
     let table = m.table.chunks_exact(3).enumerate().flat_map(|(i, p)| {
         let row = (i / air::SKY[0]) as f64 / (air::SKY[1] - 1) as f64;
-        shown([0, 1, 2].map(|c| f64::from(p[c])), dim(row * row * 90.0)).map(|v| v as f32)
+        shown([0, 1, 2].map(|c| f64::from(p[c])), dim(row * row * 90.0), shut_off(grey, row * row * 90.0)).map(|v| v as f32)
     }).collect();
     let sun = [0, 1, 2].map(|c| m.sun[c] * gain[c] * (1.0 - 0.94 * grey));
-    let (low, sky) = (low_sun(up), shown(m.sky, PI));
+    let top = [0, 1, 2].map(|c| m.sun[c] * gain[c]);
+    let (low, sky) = (low_sun(up), shown(m.sky, PI, grey));
+    // with the sun low the rim of the sky is red and very bright, and there is little of it: a cloud sees the whole, which is blue then
+    let (dome, whole) = (mix(shown(m.zenith, 1.0, above), shown(m.away, 1.0, above), 0.45), shown(m.sky, PI, above));
+    let dome = mix(dome, by(whole, luminance(dome) / luminance(whole).max(1e-5)), low);
     // the shade is not blue alone: walls and ground throw back what is warm, and less of it when the sun is low
     let sky = by(mix(sky, [luminance(sky); 3], (0.68 - 0.3 * low) * (1.0 - grey)), 1.35 - 0.2 * low * (1.0 - grey));
     let ground = [0, 1, 2].map(|c| BOUNCE[c] * (sun[c] * high + sky[c]) / PI);
-    Daylight { table, sun, sky, ground, zenith: shown(m.zenith, 1.0), toward: shown(m.toward, dim(0.0)), away: shown(m.away, dim(0.0)) }
+    Daylight { table, sun, top, dome, sky, ground, zenith: shown(m.zenith, 1.0, above), toward: shown(m.toward, dim(0.0), rim), away: shown(m.away, dim(0.0), rim) }
 }
 
+/// What falls on a cloud: toward the lamp, what a white wall facing it sends back above them, and what the sky and the ground do.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Lit { pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub ground: [f32; 4] }
 /// The light, kept from picture to picture: the air is worked out again when the sun has moved enough to see.
-pub struct Sun { pub season: Season, pub weather: Weather, model: Option<(f64, f64, Model)>, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
-impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, weather: Weather::default(), model: None, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
+pub struct Sun { pub season: Season, pub weather: Weather, /** what the last sky gave the clouds, and their storms */ pub lit: Lit, pub over: crate::clouds::Sky, model: Option<(f64, f64, Model)>, shut: f64, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
+impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, weather: Weather::default(), lit: Lit::default(), over: Default::default(), model: None, shut: f64::NAN, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
 impl Sun {
     pub fn of(season: Season) -> Self { Sun { season, ..Default::default() } }
     /// `ms`: the time, UTC; `at`: degrees east and north; `look`: which way the picture is taken; `floor`: how high the ground is; `dt`: seconds since the last, or none for a picture on its own
@@ -90,6 +100,8 @@ impl Sun {
         let (w, s) = (self.weather, self.season);
         let mie = 3.6 + 1.6 * w.grey;
         if self.model.as_ref().is_none_or(|(u, m, _)| (u - up).abs() > if up < 12.0 { 0.08 } else { 0.25 } || (m - mie).abs() > 0.04) { self.model = Some((up, mie, air::sky(up, mie))); self.stamp += 1 }
+        // (as is its greyness)
+        if !((self.shut - w.grey).abs() < 0.012) { self.shut = w.grey; self.stamp += 1 }
         let l = daylight(&self.model.as_ref().unwrap().2, up, w.grey, hex(w.tint));
         // (the table's own small changes with the sun's height are not worth sending every time)
         if self.table.0 != self.stamp as f64 { self.table = (self.stamp as f64, Arc::new(l.table)) }
@@ -109,7 +121,8 @@ impl Sun {
         let lamp = lamp.map(|v| v / long);
         let moonlight = MOON_LIGHT * phase * step(moon[1], -0.05, 0.25);
         let lamp_colour = mix(mix(hex(s.sun.0), hex(0xff8a3d), (golden * 0.85).min(0.95)), hex(0x9fb4de), night);
-        let sun = add(by(l.sun, day), by(lamp_colour, s.sun.1 * night * moonlight));
+        // (the lamp is the sun above the clouds: they throw their own shadow)
+        let sun = add(by(l.top, day), by(lamp_colour, s.sun.1 * night * moonlight));
         // no night outdoors is black: there is the air's own glow
         let around = s.ambient.2 * (1.0 + 0.5 * w.grey) * night * (NIGHT_AMBIENT * 5.2 + 1.2 * moonlight) / PI;
         let over = by(add(by(l.sky, day * 1.15 / PI), by(mix(hex(s.ambient.0), hex(0x3d4f76), night), around)), SKY_LIGHT);
@@ -128,6 +141,7 @@ impl Sun {
         let (foot, tip, tall, dry, dead) = s.grass;
         let grade = |c: Rgb| { let y = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; c.map(|v| (y + (v - y) * 0.9).max(0.0)) };
         let mean = by(mix(mix(hex(foot), hex(tip), 0.3 * dry), hex(0xa39677), dead * 0.8), 0.72);
+        self.lit = Lit { lamp: v4(lamp, 0.0), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(add(by(l.dome, day), by(night_sky, night)), 0.0), ground: v4(by(l.ground, day), 0.0) };
         let light = Light {
             lamp: v4(lamp, night), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(over, 0.0), side: v4(by(add(over, under), 0.5), 0.0), ground: v4(under, 0.0),
             zenith: v4(mix(zenith, l.zenith, day), SUN_GLOW * open), horizon: v4(mix(horizon, l.away, day), low * open), toward: v4(mix(horizon, l.toward, day), 0.0),

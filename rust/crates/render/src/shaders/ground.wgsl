@@ -44,5 +44,5 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   var floor_ = litter * (0.55 + 1.5 * wide) * leaves * (0.5 + 1.55 * patch_);
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
-  return vec4f(hazed(lit(Surface(c, n, 1.0, 0.0, 1.0), p, sunlit(p, n)), p), 1);
+  return vec4f(hazed(lit(rained_on(Surface(c, n, 1.0, 0.0, 1.0), p), p, sunlit(p, n)), p), 1);
 }

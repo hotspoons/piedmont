@@ -8,9 +8,9 @@
 use std::fmt::Write;
 
 macro_rules! files { ($($n:literal),* $(,)?) => { const FILES: &[(&str, &str)] = &[$(($n, include_str!(concat!("shaders/", $n)))),*]; } }
-files!("bake.wgsl", "blade.wgsl", "block.wgsl", "card.wgsl", "cast.wgsl", "crown.wgsl", "field.wgsl", "film.wgsl", "flora.wgsl", "frame.wgsl", "front.wgsl", "ground.wgsl", "haze.wgsl", "light.wgsl", "house.wgsl", "joinery.wgsl", "rect.wgsl", "road.wgsl", "room.wgsl", "shadow.wgsl", "sky.wgsl", "spot.wgsl", "stops.wgsl", "stuff.wgsl", "sward.wgsl", "tone.wgsl", "tree.wgsl", "treecast.wgsl", "walls.wgsl");
+files!("bake.wgsl", "blade.wgsl", "block.wgsl", "card.wgsl", "cast.wgsl", "clouds.wgsl", "cloudset.wgsl", "cloudshade.wgsl", "crown.wgsl", "dome.wgsl", "falling.wgsl", "field.wgsl", "film.wgsl", "flora.wgsl", "frame.wgsl", "front.wgsl", "ground.wgsl", "haze.wgsl", "light.wgsl", "house.wgsl", "joinery.wgsl", "rect.wgsl", "resolve.wgsl", "road.wgsl", "room.wgsl", "shadow.wgsl", "sky.wgsl", "soften.wgsl", "spot.wgsl", "stops.wgsl", "stuff.wgsl", "sward.wgsl", "tone.wgsl", "trace.wgsl", "tree.wgsl", "treecast.wgsl", "walls.wgsl");
 
-pub const PROGRAMS: &[(&str, &[&str])] = &[("sky.wgsl", &[]), ("ground.wgsl", &[]), ("road.wgsl", &[]), ("house.wgsl", &["FRONT"]), ("block.wgsl", &[]), ("cast.wgsl", &["BLOCK"]), ("film.wgsl", &["TONE"]), ("tone.wgsl", &["FIT"]), ("rect.wgsl", &[]), ("tree.wgsl", &["LEAF"]), ("card.wgsl", &[]), ("treecast.wgsl", &["LEAF", "CARD"]), ("bake.wgsl", &["HALF", "LEAF"]), ("field.wgsl", &["GROUND"]), ("blade.wgsl", &["TUFT", "FALLEN"])];
+pub const PROGRAMS: &[(&str, &[&str])] = &[("sky.wgsl", &[]), ("ground.wgsl", &[]), ("road.wgsl", &[]), ("house.wgsl", &["FRONT"]), ("block.wgsl", &[]), ("cast.wgsl", &["BLOCK"]), ("film.wgsl", &["TONE"]), ("tone.wgsl", &["FIT"]), ("rect.wgsl", &[]), ("tree.wgsl", &["LEAF"]), ("card.wgsl", &[]), ("treecast.wgsl", &["LEAF", "CARD"]), ("bake.wgsl", &["HALF", "LEAF"]), ("field.wgsl", &["GROUND"]), ("blade.wgsl", &["TUFT", "FALLEN"]), ("trace.wgsl", &["AROUND"]), ("resolve.wgsl", &[]), ("cloudshade.wgsl", &[]), ("soften.wgsl", &[]), ("falling.wgsl", &[])];
 
 /// a variant's text; `on`: the flags that are on
 pub fn variant(program: &str, on: &[&str]) -> Result<String, String> {

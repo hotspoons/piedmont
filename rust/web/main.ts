@@ -1,6 +1,6 @@
 // The page round the game: a canvas, the keys, a pad and `fetch`. The game and its renderer are one wasm (crates/web),
 // and nothing of either is here. `#<map>` says which map; `?vehicle=`, `?at=<east>,<north>`, `?traffic=`, `?seed=`,
-// `?handling=`, `?time=` (an hour by the sun, or 2026-10-15T14:00Z) and `?season=` say how to begin, `?data=` where the maps are, `?scale=` how many dots the picture has for
+// `?handling=`, `?time=` (an hour by the sun, or 2026-10-15T14:00Z) `?season=` and `?weather=` (clear, rain, sleet, snow, ice, cloudy, overcast, storm, simulated) say how to begin, `?data=` where the maps are, `?scale=` how many dots the picture has for
 // one of the page's, `?program=<name>` which TypeScript game of games/ is played, and `?memory=` and `?card=` how many MB the game may take of the computer's memory and of the card's.
 import init, { ask, num as number, Page } from './piedmont_web.js'
 
@@ -33,7 +33,7 @@ async function main() {
   }
   ;[canvas.width, canvas.height] = dots()
   const at = asked.get('at')?.split(',').map(Number)
-  const page = await Page.open(canvas, manifest, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
+  const page = await Page.open(canvas, manifest, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
 
   /* ---- bytes ---- */
   let out = 0

@@ -21,8 +21,23 @@ fn shadow_tap(c: i32, at: vec3f, n: vec3f) -> f32 {
   for (var j = 0; j < 3; j++) { for (var i = 0; i < 3; i++) { s += w[i].x * w[j].y * textureSampleCompareLevel(shadow_map, compared, base + vec2f(o[i].x, o[j].y), c, z); } }
   return s / 144.0;
 }
+// What the clouds leave of the sun (cloudshade.wgsl): x how much comes through, y how high in km the cloud stands that stops it.
+@group(0) @binding(10) var cloud_shade: texture_2d<f32>;
+/// how much of the sun the clouds let through to here; all of it above them
+fn cloud_lit(at: vec3f) -> f32 {
+  if (frame.cloud_at.w < 0.5) { return 1.0; }
+  let up = at.y - frame.cloud_at.z;
+  let d = at.xz - frame.cloud_sun.xy * up - frame.cloud_at.xy;
+  // smooth from dot to dot, by a cubic out of four looks: a dot is tens of metres wide near by
+  let px = (d / (length(d) + 7000.0) * 0.5 + 0.5) * 512.0 - 0.5; let i = floor(px); let f = px - i; let g = 1.0 - f;
+  let w0 = g * g * g / 6.0; let w1 = (4.0 + 3.0 * f * f * f - 6.0 * f * f) / 6.0; let w3 = f * f * f / 6.0; let a = w0 + w1; let b = 1.0 - a;
+  let q = vec4f(i - 0.5 + w1 / a, i + 1.5 + w3 / b) / 512.0;
+  let s = a.y * (a.x * textureSampleLevel(cloud_shade, held, q.xy, 0.0).rg + b.x * textureSampleLevel(cloud_shade, held, q.zy, 0.0).rg) + b.y * (a.x * textureSampleLevel(cloud_shade, held, q.xw, 0.0).rg + b.x * textureSampleLevel(cloud_shade, held, q.zw, 0.0).rg);
+  return mix(s.x, 1.0, smoothstep(-0.3, 0.3, up * 0.001 - s.y));
+}
 /// how much of the sun reaches a place on a surface that faces `n`
-fn sunlit(at: vec3f, n: vec3f) -> f32 {
+fn sunlit(at: vec3f, n: vec3f) -> f32 { return in_shadow(at, n) * cloud_lit(at); }
+fn in_shadow(at: vec3f, n: vec3f) -> f32 {
   if (dot(n, frame.lamp.xyz) <= 0.0) { return 0.0; }
   for (var c = 0; c < 4; c++) {
     let inside = shadow_inside(shadow_at(c, at));
@@ -38,10 +53,13 @@ fn sunlit(at: vec3f, n: vec3f) -> f32 {
 /// how much of the sun reaches a place among leaves or blades, by one look at the shadow: they are too many and too small for more. `off`: how far toward the sun it is
 /// looked for in the wide boxes, where a tree throws the shadow of a card through its own middle.
 fn sunlit_once(at: vec3f, off: f32) -> f32 {
+  // (one look at the clouds as well: a cloud's rim is wide)
+  var cloud = 1.0;
+  if (frame.cloud_at.w > 0.5) { let d = at.xz - frame.cloud_sun.xy * (at.y - frame.cloud_at.z) - frame.cloud_at.xy; let s = textureSampleLevel(cloud_shade, held, d / (length(d) + 7000.0) * 0.5 + 0.5, 0.0).rg; cloud = mix(s.x, 1.0, smoothstep(-0.3, 0.3, (at.y - frame.cloud_at.z) * 0.001 - s.y)); }
   for (var c = 0; c < 4; c++) {
     let q = select(at + frame.lamp.xyz * frame.shade_dot[c] * 2.0, at + frame.lamp.xyz * off, c > 1);
     let p = shadow_at(c, q);
-    if (shadow_inside(p) > 0.0) { return textureSampleCompareLevel(shadow_map, compared, p.xy, c, p.z - frame.shade_dot[c] * frame.shade_span[c] * 0.75); }
+    if (shadow_inside(p) > 0.0) { return cloud * textureSampleCompareLevel(shadow_map, compared, p.xy, c, p.z - frame.shade_dot[c] * frame.shade_span[c] * 0.75); }
   }
-  return 1.0;
+  return cloud;
 }

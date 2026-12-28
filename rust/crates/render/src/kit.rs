@@ -1,11 +1,11 @@
 //! What every pipeline is made with: the shaders' variants, the layouts they share, and the picture's own numbers.
-use crate::{shade::{Shade, Sights}, data::{bytes, half, Eye, Level, Light, Sky, Stuff, SKY}, wgsl, DEPTH, HDR, SAMPLES};
+use crate::{clouds::Seen, shade::{Shade, Sights}, data::{bytes, half, Eye, Level, Light, Sky, Stuff, Weather, SKY}, wgsl, DEPTH, HDR, SAMPLES};
 use wgpu::{BindGroupLayoutEntry, BindingType, ShaderStages, TextureViewDimension::D2};
 
 /// `Frame` of shaders/frame.wgsl
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Frame { clip: [f32; 16], right: [f32; 4], up: [f32; 4], ahead: [f32; 4], eye: [f32; 4], size: [f32; 4], light: Light, shade: Sights }
+struct Frame { clip: [f32; 16], right: [f32; 4], up: [f32; 4], ahead: [f32; 4], eye: [f32; 4], size: [f32; 4], light: Light, shade: Sights, clouds: Seen, lies: [f32; 4], wet: [f32; 4] }
 
 pub fn entry(binding: u32, visibility: ShaderStages, ty: BindingType) -> BindGroupLayoutEntry { BindGroupLayoutEntry { binding, visibility, ty, count: None } }
 pub fn picture() -> BindingType { BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: D2, multisampled: false } }
@@ -21,7 +21,8 @@ pub fn levels(d: &wgpu::Device, q: &wgpu::Queue, w: &'static str, l: &[Level], f
     for (i, l) in l.iter().enumerate() { q.write_texture(wgpu::TexelCopyTextureInfo { mip_level: i as u32, ..t.as_image_copy() }, &l.rgba, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.size[0] * 4), rows_per_image: None }, extent(l)) }
     t.create_view(&Default::default())
 }
-pub struct Kit { pub common: wgpu::BindGroup, pub layout: wgpu::BindGroupLayout, frame: wgpu::Buffer, table: wgpu::Texture, stamp: u64 }
+/// `common`: what every program of the scene reads; `plain`: the least of it, for what draws what the others read
+pub struct Kit { pub common: wgpu::BindGroup, pub layout: wgpu::BindGroupLayout, pub plain: wgpu::BindGroup, least: wgpu::BindGroupLayout, frame: wgpu::Buffer, table: wgpu::Texture, samplers: [wgpu::Sampler; 3], made: [wgpu::TextureView; 6], stamp: u64 }
 /// how a pipeline is unlike the others
 #[derive(Clone, Copy, Default)]
 pub struct How<'a> {
@@ -35,34 +36,41 @@ pub struct How<'a> {
 }
 impl Kit {
     pub fn new(d: &wgpu::Device, q: &wgpu::Queue, stuff: &Stuff, shade: &Shade) -> Self {
-        let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries: &[
+        let entries = [
             entry(0, ShaderStages::VERTEX_FRAGMENT, BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
             entry(1, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             entry(2, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             entry(3, ShaderStages::FRAGMENT, picture()), entry(4, ShaderStages::FRAGMENT, picture()), entry(5, ShaderStages::FRAGMENT, picture()), entry(6, ShaderStages::FRAGMENT, picture()), entry(7, ShaderStages::FRAGMENT, picture()),
             entry(8, ShaderStages::FRAGMENT, BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }),
             entry(9, ShaderStages::FRAGMENT, BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
-        ] });
+            // the clouds' shade, their picture, how far off they are, and all of them round the eye
+            entry(10, ShaderStages::FRAGMENT, picture()), entry(11, ShaderStages::FRAGMENT, picture()), entry(12, ShaderStages::FRAGMENT, picture()), entry(13, ShaderStages::FRAGMENT, picture()),
+        ];
+        let [layout, least] = [&entries[..], &entries[..4]].map(|entries| d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frame"), entries }));
         let frame = d.create_buffer(&wgpu::BufferDescriptor { label: Some("frame"), size: core::mem::size_of::<Frame>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let l = wgpu::FilterMode::Linear;
         let sampler = |address, anisotropy_clamp| d.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: address, address_mode_v: address, mag_filter: l, min_filter: l, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp, ..Default::default() });
         let (repeated, held) = (sampler(wgpu::AddressMode::Repeat, 8), sampler(wgpu::AddressMode::ClampToEdge, 8));
         let table = texture(d, "sky", SKY, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, 1);
         let (plain, srgb) = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rgba8UnormSrgb);
-        let made = [levels(d, q, "stone", &stuff.stone, plain, [128; 4]), levels(d, q, "wear", &stuff.wear, plain, [128; 4]), levels(d, q, "litter", &stuff.litter, srgb, [96, 80, 60, 255]), levels(d, q, "sward", &stuff.sward, plain, [128; 4])];
-        let common = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &layout, entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&repeated) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&held) },
-            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&table.create_view(&Default::default())) },
-            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&made[0]) },
-            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&made[1]) },
-            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&made[2]) },
-            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&made[3]) },
-            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&shade.map) },
-            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&shade.sampler) },
-        ] });
-        Kit { common, layout, frame, table, stamp: u64::MAX }
+        let made = [table.create_view(&Default::default()), levels(d, q, "stone", &stuff.stone, plain, [128; 4]), levels(d, q, "wear", &stuff.wear, plain, [128; 4]), levels(d, q, "litter", &stuff.litter, srgb, [96, 80, 60, 255]), levels(d, q, "sward", &stuff.sward, plain, [128; 4]), shade.map.clone()];
+        let samplers = [repeated, held, shade.sampler.clone()];
+        let none = levels(d, q, "none", &[], plain, [0; 4]);
+        let (common, plain) = (group(d, &layout, &frame, &samplers, &made, Some([&none; 4])), group(d, &least, &frame, &samplers, &made, None));
+        Kit { common, layout, plain, least, frame, table, samplers, made, stamp: u64::MAX }
+    }
+    /// the clouds are drawn on something else from now on: their shade, their picture, how far off they are, and all round
+    pub fn clouds(&mut self, d: &wgpu::Device, v: [&wgpu::TextureView; 4]) { self.common = group(d, &self.layout, &self.frame, &self.samplers, &self.made, Some(v)) }
+    /// draws all over pictures of these kinds, and reads only what `plain` has
+    pub fn flat(&self, d: &wgpu::Device, program: &str, h: How, onto: &[wgpu::TextureFormat]) -> wgpu::RenderPipeline {
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(program), source: wgpu::ShaderSource::Wgsl(wgsl::variant(program, h.flags).unwrap_or_else(|e| panic!("{e}")).into()) });
+        let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(program), bind_group_layouts: &[Some(&self.least), h.own], immediate_size: 0 });
+        let targets: Vec<_> = onto.iter().map(|f| Some(wgpu::ColorTargetState { format: *f, blend: None, write_mask: wgpu::ColorWrites::ALL })).collect();
+        d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(program), layout: Some(&layout), multiview_mask: None, cache: None, primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vertex"), compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fragment"), compilation_options: Default::default(), targets: &targets }),
+        })
     }
     pub fn pipeline(&self, d: &wgpu::Device, program: &str, h: How) -> wgpu::RenderPipeline {
         let text = wgsl::variant(program, h.flags).unwrap_or_else(|e| panic!("{e}"));
@@ -83,12 +91,12 @@ impl Kit {
         })
     }
     /// what the shaders are told of this picture; gives back what is seen in it
-    pub fn tell(&mut self, q: &wgpu::Queue, cam: &Eye, sky: &Sky, shade: Sights, size: [u32; 2], seconds: f64) -> [f32; 16] {
+    pub fn tell(&mut self, q: &wgpu::Queue, cam: &Eye, sky: &Sky, shade: Sights, clouds: Seen, weather: &Weather, size: [u32; 2], seconds: f64) -> [f32; 16] {
         let (clip, [x, y, z]) = crate::scene::clip(cam, size);
         let t = (cam.fov.to_radians() / 2.0).tan();
         let v = |a: [f64; 3], k: f64, w: f64| [(a[0] * k) as f32, (a[1] * k) as f32, (a[2] * k) as f32, w as f32];
         let (w, h) = (size[0] as f32, size[1] as f32);
-        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light, shade };
+        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light, shade, clouds, lies: weather.lies, wet: [weather.wet, 0.0, 0.0, 0.0] };
         q.write_buffer(&self.frame, 0, bytes(&[f]));
         if self.stamp != sky.stamp && sky.table.len() == (SKY[0] * SKY[1] * 3) as usize {
             self.stamp = sky.stamp;
@@ -97,4 +105,10 @@ impl Kit {
         }
         clip
     }
+}
+fn group(d: &wgpu::Device, layout: &wgpu::BindGroupLayout, frame: &wgpu::Buffer, samplers: &[wgpu::Sampler; 3], made: &[wgpu::TextureView; 6], clouds: Option<[&wgpu::TextureView; 4]>) -> wgpu::BindGroup {
+    let (view, sampler) = (|binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) }, |binding, i: usize| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(&samplers[i]) });
+    let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() }, sampler(1, 0), sampler(2, 1), view(3, &made[0])];
+    if let Some(c) = clouds { entries.extend((4..).zip(&made[1..]).map(|(i, v)| view(i, v))); entries.push(sampler(9, 2)); entries.extend((10..).zip(c).map(|(i, v)| view(i, v))) }
+    d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout, entries: &entries })
 }

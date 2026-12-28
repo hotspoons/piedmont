@@ -5,6 +5,7 @@
 //! what does not change along the row is worked out once and the rest is done in lanes. `Row64` and `Simd64` do
 //! the same sums in the same order as the port and give the same bytes; `Row32` and `Simd32` use half the
 //! precision, and a byte may be one out.
+use core::future::Future;
 use crate::jsmath::{cos, hypot, pow, round, sin};
 use crate::lanes::{Lanes, Num};
 use wide::{f32x4, f64x2};
@@ -267,6 +268,11 @@ pub fn ranked(v: &[f32]) -> Vec<f32> {
 
 /// where cloud stands (four numbers a texel), and how far inside a heap one must be for a given cover
 pub fn cloud_field(n: usize, metres: f64) -> (Vec<f32>, Vec<f32>) {
+    let mut f = core::pin::pin!(cloud_field_slowly(n, metres, || core::future::ready(())));
+    match f.as_mut().poll(&mut core::task::Context::from_waker(core::task::Waker::noop())) { core::task::Poll::Ready(v) => v, core::task::Poll::Pending => unreachable!("it never rests") }
+}
+/// the same, with a rest every millisecond or so
+pub async fn cloud_field_slowly<R: Future<Output = ()>>(n: usize, metres: f64, rest: impl Fn() -> R) -> (Vec<f32>, Vec<f32>) {
     let nn = n * n;
     let (mut heap, mut sheet, mut tall, mut cells) = (vec![0f32; nn], vec![0f32; nn], vec![0f32; nn], vec![0f32; nn]);
     let (big, small) = (Points::new(19, 131), Points::new(47, 137));
@@ -279,11 +285,13 @@ pub fn cloud_field(n: usize, metres: f64) -> (Vec<f32>, Vec<f32>) {
         let bx = x + 0.03 * (value(17, 141, x, y, 0.0) - 0.5) + 0.012 * (value(53, 142, x, y, 0.0) - 0.5);
         let by = y + 0.03 * (value(17, 143, x, y, 0.0) - 0.5) + 0.012 * (value(53, 144, x, y, 0.0) - 0.5);
         let (wx, wy) = (bx - bx.floor(), by - by.floor());
+        if o % (n * 2) == 0 { rest().await }
         cells[o] = (0.42 * worley(&big, wx, wy, 0.4) + 0.26 * worley(&small, wx, wy, 0.4) + 0.25 * s) as f32;
     }
     let (nf, px) = (n as f64, metres / n as f64);
     let count = round(pow(metres / 1000.0, 2.0) * 0.62) as i32;
     for i in 0..count {
+        if i % 8 == 0 { rest().await }
         let h = |k| hash(i, k, 0, 7);
         let (cx, cy) = (h(1), h(2));
         let crowd = 0.6 * value(5, 201, cx, cy, 0.0) + 0.4 * value(13, 203, cx, cy, 0.0);
@@ -310,7 +318,11 @@ pub fn cloud_field(n: usize, metres: f64) -> (Vec<f32>, Vec<f32>) {
             } }
         }
     }
-    let (f, k) = (ranked(&sheet), ranked(&cells));
+    rest().await;
+    let f = ranked(&sheet);
+    rest().await;
+    let k = ranked(&cells);
+    rest().await;
     let field = (0..nn).flat_map(|i| [heap[i], f[i], tall[i], k[i]]).collect();
     heap.sort_by(f32::total_cmp);
     let levels = (0..65).map(|i| heap[(((1.0 - f64::from(i) / 64.0) * nn as f64) as usize).min(nn - 1)]).collect();

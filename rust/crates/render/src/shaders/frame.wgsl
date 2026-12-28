@@ -32,6 +32,10 @@ struct Frame {
   rule: vec4f,
   /// the sun's shadow: where the world is in each of four boxes, three rows to a box; how wide a dot of each is, m; and one over how deep it is
   shade: array<vec4f, 12>, shade_dot: vec4f, shade_span: vec4f,
+  /// the clouds' shade: the middle of its square, the height it is measured from, and 1 when there is any; metres east and south its sun goes for each up, and 1 when the eye is up among them
+  cloud_at: vec4f, cloud_sun: vec4f,
+  /// what has settled: its colour, and how much of it; and how wet it is
+  lies: vec4f, wet: vec4f,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var repeated: sampler;

@@ -19,6 +19,7 @@ pub mod roads;
 pub mod site;
 pub mod vehicles;
 pub mod water;
+pub mod weather;
 
 use camera::{Camera, Seen};
 use car::{turn, Car, Controls, Quat, V};
@@ -30,6 +31,7 @@ use registry::{Lens, Rate, Registry};
 use rides::{Left, Rider, Rules, Told, View};
 use roads::{Obstacle, Roads, Seat};
 use site::Site;
+use weather::{Choice, Weather};
 use std::{any::{Any, TypeId}, collections::HashMap};
 
 /// Everything the game is at one moment. Other crates keep what is theirs in `extra`.
@@ -63,6 +65,8 @@ pub struct World {
     pub told: Vec<Told>,
     views: HashMap<String, View>, last_foot: String, count: u32,
     pub traffic: Option<Roads>, pub camera: Camera,
+    /// over the camera
+    pub weather: Weather,
     /// the WebAssembly modules and the scripts
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
@@ -93,7 +97,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), solid_at: None, stuck: 0.0, said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), walls: Default::default(), solid_at: None, stuck: 0.0, said: vec![],
         }
     }
 }
@@ -175,8 +179,8 @@ impl World {
 pub fn by_the_sun(day: i64, hour: f64, east: f64) -> f64 { (day as f64 * 24.0 + hour - east / 15.0) * 3_600_000.0 }
 /// what to begin with; `vehicles` are vehicle files, as text
 #[derive(Clone, Debug)]
-pub struct Start { pub vehicle: String, pub handling: Option<String>, pub at: Option<[f64; 2]>, pub traffic: usize, pub seed: u32, pub date: Option<f64>, pub vehicles: Vec<String> }
-impl Default for Start { fn default() -> Self { Start { vehicle: "drive".into(), handling: None, at: None, traffic: 160, seed: 1, date: None, vehicles: vec![] } } }
+pub struct Start { pub vehicle: String, pub weather: Choice, pub handling: Option<String>, pub at: Option<[f64; 2]>, pub traffic: usize, pub seed: u32, pub date: Option<f64>, pub vehicles: Vec<String> }
+impl Default for Start { fn default() -> Self { Start { vehicle: "drive".into(), weather: Choice::Clear, handling: None, at: None, traffic: 160, seed: 1, date: None, vehicles: vec![] } } }
 
 pub struct Game { pub world: World, pub registry: Registry, pub clock: Clock, begin: Option<(Start, [f64; 2], f64)> }
 impl Game {
@@ -193,6 +197,8 @@ impl Game {
         w.seed = s.seed;
         if let Some(d) = s.date { w.date = d }
         for f in &s.vehicles { w.library.add(f)?; }
+        // (a world with no map is in Maryland)
+        w.weather = Weather::new(s.weather, site.as_ref().map_or([-76.7, 39.0], |s| s.place));
         let Some(site) = site else { return Ok(g) };
         let at = s.at.unwrap_or([0.0, 0.0]);
         // (on a large map the roads there are only read once somebody is there)
@@ -290,6 +296,7 @@ fn solid(w: &mut World, budget: usize) {
 
 /// The built-in subsystems, by name and order. This list is the game loop.
 fn systems(r: &mut Registry) -> Result<(), String> {
+    r.add("weather.tick", 900, Rate::Frame, |w, dt| { let at = w.camera.eye; w.weather.tick(w.date, if w.paused { 0.0 } else { dt }, [at[0], at[2]], w.time); })?;
     r.add("input.read", 100, Rate::Poll, |w, dt| {
         w.keys(dt);
         w.controls = if w.car.is_some() { w.hands.unwrap_or_else(|| w.input.drive()) } else { Controls::default() };

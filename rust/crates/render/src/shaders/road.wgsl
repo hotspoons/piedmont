@@ -1,4 +1,5 @@
 #include "stuff.wgsl"
+#include "dome.wgsl"
 #include "light.wgsl"
 #include "shadow.wgsl"
 #include "haze.wgsl"
@@ -216,5 +217,14 @@ fn sealed(v: V, d: Dot) -> vec3f {
     default: { c = poured(v, d, v.kind.x); }
   }
   let n = normalize(normalize(v.n) + vec3f(tilt.x, 0, tilt.y));
-  return vec4f(hazed(lit(Surface(c, n, rough, 0.0, 1.0), v.at, sunlit(v.at, vec3f(0, 1, 0))), v.at), 1);
+  // a street is driven and ploughed, and keeps a film of water; a walk is wet as all else is, and what falls lies on it
+  let sun = sunlit(v.at, vec3f(0, 1, 0));
+  if (flags || frame.wet.x <= 0.001) { return vec4f(hazed(lit(rained_on(Surface(c, n, rough, 0.0, 1.0), v.at), v.at, sun), v.at), 1); }
+  // where it is low the film is a pool, still as a mirror
+  let pool = smoothstep(0.55, 0.75, d.m1.g * 0.6 + d.m1.b * 0.4) * frame.wet.x; let film = frame.wet.x * (0.55 + 0.45 * pool);
+  let flat_ = normalize(mix(n, vec3f(0, 1, 0), pool));
+  let light = lit(Surface(c * (1.0 - 0.45 * film), flat_, mix(rough, 0.18, film), 0.0, 1.0), v.at, sun);
+  let e = normalize(frame.eye.xyz - v.at);
+  let back = (0.02 + 0.98 * pow(1.0 - max(dot(flat_, e), 0.0), 5.0)) * film * mix(0.45, 0.85, pool);
+  return vec4f(hazed(mix(light, mirrored(reflect(-e, flat_)), back), v.at), 1);
 }

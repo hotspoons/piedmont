@@ -1,5 +1,5 @@
 //! The command line.
-use piedmont_engine::{site::{Budget, MB}, Start, World};
+use piedmont_engine::{site::{Budget, MB}, weather::Choice, Start, World};
 use piedmont_os::{place, Place};
 use piedmont_view::light::{Season, Sun, SEASONS};
 use std::path::PathBuf;
@@ -18,6 +18,8 @@ piedmont [map] [options]
   --at <east,north>   where to begin: the nearest road to it, metres (0,0)
   --time <hour or date>  14.5 is half past two by the sun there, today; 2026-10-15T14:00Z is that instant (two in the afternoon)
   --season <name>     winter, spring, summer or autumn (summer)
+  --weather <name>    clear, rain, sleet, snow, ice, cloudy, overcast, storm, or simulated: made up from the place's
+                      climate, another every day (clear)
   --traffic <n>       cars on the roads (160)
   --seed <n>          where chance begins (1 without a window, another each time with one)
   --module <file.wasm[:order]>   a WebAssembly module; as often as you like
@@ -95,6 +97,7 @@ impl Options {
                 "--time" => { let s = v()?; o.time = match s.parse() { Ok(h) => Ok(h), Err(_) => Err(instant(&s).ok_or_else(|| format!("--time: {s} is neither an hour nor a date as 2026-10-15T14:00Z"))?) } }
                 "--look" => { let s = v()?; let n = s.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?; o.look = Some(n.try_into().map_err(|_| "--look wants six numbers")?) }
                 "--season" => { let s = v()?; o.season = SEASONS.iter().find(|x| x.0 == s).ok_or_else(|| format!("no season is called {s}"))?.1 }
+                "--weather" => { let s = v()?; o.start.weather = Choice::named(&s).ok_or_else(|| format!("no weather is called {s}"))? }
                 "--traffic" => o.start.traffic = num(v()?)? as usize,
                 "--data" => o.data = Some(v()?),
                 "--memory" => o.budget.here = num(v()?)?.max(0.0) as u64 * MB,

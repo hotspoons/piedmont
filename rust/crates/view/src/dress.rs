@@ -3,18 +3,18 @@ use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::{files::{breath, Files, Work}, plan::{Plan, Zone}, site::{Key, Site, Tile}};
 use crate::{drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
-use piedmont_render::{way, Corner, Gpu, Level, Piece, Plant, Scene};
+use piedmont_render::{way, Corner, Gpu, Level, Noise, Piece, Plant, Scene};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 /// how many pieces are asked for before the first of them is there
 const AHEAD: usize = 12;
 /// a piece that was made, and of which tile; or something that grows here
-pub enum Made { Piece { key: Key, fine: bool, piece: Box<Piece> }, Plant(Box<Plant>), Bark(usize, Vec<u8>) }
+pub enum Made { Piece { key: Key, fine: bool, piece: Box<Piece> }, Plant(Box<Plant>), Bark(usize, Vec<u8>), Noise(Box<Noise>) }
 /// `files` answers under the map's `web` directory, as the engine's do
-pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, at_once: usize }
+pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, at_once: usize }
 impl Dress {
     /// `day`: of the year, for what is on the trees; `at_once`: how many pieces go to the card in one picture
-    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, growing: 0, at_once } }
+    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, growing: 0, cut: false, at_once } }
     /// Brings what is on the card in line with the tiles there are; `all`: waits until it is, where one can wait.
     pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: Option<&mut Site>, all: bool) {
         let Some(site) = site else { return };
@@ -29,6 +29,8 @@ impl Dress {
             for (row, species, kinds, bark) in w.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, lat).await)) })) }
             self.grove = Some(w);
         }
+        // (last of what is made once: the ground matters more than the sky)
+        if !self.cut { self.cut = true; self.growing += 1; self.files.want(Work::new(None, |_| async { Made::Noise(Box::new(crate::clouds::noise().await)) })) }
         // (not all at once: by the time the last one is made, something else may be nearer)
         for t in site.nearest() {
             if !all && self.asked.len() >= AHEAD { break }
@@ -47,6 +49,7 @@ impl Dress {
             let (key, fine, piece) = match m {
                 Made::Piece { key, fine, piece } => (key, fine, piece),
                 Made::Plant(p) => { self.growing -= 1; scene.plant(g, &p); if all { continue } break }
+                Made::Noise(n) => { self.growing -= 1; scene.cut(g, &n); continue }
                 Made::Bark(i, b) => { self.growing -= 1; scene.bark(g, i, &b); continue }
             };
             self.asked.remove(&(key, fine));

@@ -73,6 +73,19 @@ pub struct Light {
 /// the light, and the sky as `SKY` colours: round from the sun, and up; `stamp` is another when the table is
 #[derive(Clone, Debug)]
 pub struct Sky { pub light: Light, pub table: Arc<Vec<f32>>, pub stamp: u64 }
+/// What clouds are cut from (`weather/noise.ts`): two blocks and a map that repeat; and how far inside a heap the map must say, for a cover of so many sixty-fourths.
+pub struct Noise { pub shape: Vec<u8>, pub detail: Vec<u8>, pub field: Vec<f32>, pub levels: Vec<f32> }
+/// The clouds there are now. `layers`: heaps, the low sheet, the middle and the highest: base and top in metres above `floor`, cover, and light lost a metre; `broken`: of the last three;
+/// `speed`: of the air at the low ones', the middle's and the highest's height, metres a second east and south; `lean`: metres downwind a heap's top has gone, a metre up; `under`: the share of
+/// the sun that comes through the highest; `lowest`: base of all; then the lamp and the light on them; lightning: where, above the floor, and how bright.
+#[derive(Clone, Debug, Default)]
+pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: [[f64; 2]; 3], pub lean: [f32; 2], pub under: f32, pub lowest: f64, pub floor: f64, pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub bounce: [f32; 4], pub flash: [f32; 4], pub storm: Option<Storm> }
+/// What is in the air and on the ground. `side`: of the box round the eye that `count` of them are in; `way`: metres a second, and `gone`: how far they have come at that; `long` and `wide`: of one, m.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is */ pub lies: [f32; 4], pub wet: f32 }
+/// Storms on a map of their own, `STORM` dots and metres wide: how much tower, its top in parts of 18 km, how much anvil, and rain. `stamp` is another when the map is.
+#[derive(Clone, Debug)]
+pub struct Storm { pub map: Arc<Vec<u8>>, pub at: [f64; 2], pub base: f32, pub top: f32, pub wet: bool, pub stamp: u64 }
 pub const SKY: [u32; 2] = [48, 32];
 pub(crate) fn bytes<T: Copy>(v: &[T]) -> &[u8] { unsafe { core::slice::from_raw_parts(v.as_ptr().cast(), core::mem::size_of_val(v)) } }
 /// half as many bits, for textures

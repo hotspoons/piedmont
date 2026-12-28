@@ -59,7 +59,7 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 #if FALLEN
   let rank = (f32(i) + 0.5) / 170.0;
   let keep = min(1.0, pow(5.0 / max(far, 0.01), 1.3)) * field.how.y;
-  let stay = (1.0 - smoothstep(keep * 0.75, keep, rank)) * smoothstep(0.0, 0.1, g.w - rnd2) * (1.0 - smoothstep(reach * 0.6, reach, far));
+  let stay = (1.0 - smoothstep(keep * 0.75, keep, rank)) * smoothstep(0.0, 0.1, g.w - rnd2) * (1.0 - smoothstep(reach * 0.6, reach, far)) * (1.0 - smoothstep(0.1, 0.5, frame.lies.w));
   if (stay <= 0.0) { return NOWHERE; }
   let up = normalize(vec3f(field_at(root2 - vec2f(0.5, 0)).x - field_at(root2 + vec2f(0.5, 0)).x, 1, field_at(root2 - vec2f(0, 0.5)).x - field_at(root2 + vec2f(0, 0.5)).x));
   let yaw = rnd3 * 6.2831853; let size = (0.055 + 0.065 * rnd) * stay * pow(max(keep, 0.05), -0.3);
@@ -127,7 +127,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 #endif
   let to = normalize(eye - root - curve);
   w *= (1.0 - pow(t, 1.6) * mix(0.85, 0.95, wild)) * (1.0 + 0.6 * (1.0 - abs(dot(to, n))));
-  let at = root + curve + side * x * w * 0.5;
+  // (what stands on the ground stands in what has settled: five centimetres leave a mown lawn its tips)
+  let at = root + curve + side * x * w * 0.5 - vec3f(0, 0.05 * frame.lies.w, 0);
   // a blade is a gutter and not a ribbon: its two halves face apart
   return V(frame.clip * vec4f(at, 1), at, normalize(n + side * x * 0.45), vec4f(t, rnd, 1.0 - wild, 1.0 - clamp(curve.y / max(g.z * 0.8, 0.01), 0.0, 1.0)));
 #endif
@@ -145,7 +146,7 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   // from some way off one dot is many blades: what each does by itself goes over into what they do together
   let many = smoothstep(6.0, 26.0, off); let own = mix(v.own.y, 0.45, many * 0.8); let t = mix(v.own.x, 0.5, many * 0.75);
   kept = 0.5 + (noise(v.at.xz * 0.031) - 0.5) * 0.9;
-  let c = grass(v.at.xz, t, own, 0.01) * (0.8 + 0.4 * own);
+  let c = mix(grass(v.at.xz, t, own, 0.01) * (0.8 + 0.4 * own) * (1.0 - 0.25 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, t));
   // light comes down through the blades above, and a low sun through more of them
   let path = mix(v.own.w, 0.45, many * 0.6) * mix(1.5, 0.75, v.own.z);
   let down = exp(-path * 0.9 / max(sun.y, 0.22)); let sky = exp(-path * 1.25);

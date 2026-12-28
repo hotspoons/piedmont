@@ -45,5 +45,5 @@ struct V {
   }
 #endif
   let s = Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0);
-  return vec4f(hazed(lit_as(s, mix(vec3f(0.04), vec3f(0.12), f.glass), v.at, sunlit(v.at, n)) + f.glow, v.at), 1);
+  return vec4f(hazed(lit_as(rained_on(s, v.at), mix(vec3f(0.04), vec3f(0.12), f.glass), v.at, sunlit(v.at, n)) + f.glow, v.at), 1);
 }

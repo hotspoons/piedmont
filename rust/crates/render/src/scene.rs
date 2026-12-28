@@ -1,17 +1,17 @@
 //! The pieces of a map on the card, and a picture of them.
-use crate::{data::*, grove::Grove, kit::{entry, levels, picture, How, Kit}, meadow::Meadow, post::{whole, Post, Target}, shade::Shade, timer::Timer, Gpu};
+use crate::{clouds::Clouding, data::*, grove::Grove, kit::{entry, levels, picture, How, Kit}, meadow::Meadow, post::{whole, Post, Target}, shade::Shade, timer::Timer, Gpu};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone)]
 struct Up { weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))> }
 pub struct Scene {
     kit: Kit, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
-    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, grove: Option<Grove>, meadow: Meadow, /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
+    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, blocks: Room, rects: Room, grove: Option<Grove>, meadow: Meadow, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
     /// of the last picture
     pub triangles: u32, pub draws: u32,
 }
 /// what is in a picture and is another in every one
-pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub blocks: &'a [Block], pub rects: &'a [Rect], pub seconds: f64, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
+pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub rects: &'a [Rect], pub seconds: f64, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
 /// a buffer that is made anew when it is too small
 #[derive(Default, Clone)]
 pub(crate) struct Room(pub(crate) Option<wgpu::Buffer>);
@@ -29,12 +29,20 @@ impl Scene {
     pub fn new(g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self {
         use wgpu::{vertex_attr_array as attrs, VertexBufferLayout as Buffer, VertexStepMode::{Instance, Vertex}};
         let (d, shade) = (&g.device, Shade::new(&g.device));
-        let kit = Kit::new(d, &g.queue, stuff, &shade);
+        let mut kit = Kit::new(d, &g.queue, stuff, &shade);
+        let clouds = Clouding::new(g, &kit);
+        kit.clouds(d, [&clouds.shaded, &clouds.picture(), clouds.far(), &clouds.around]);
         let own = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("photo"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture()), entry(1, wgpu::ShaderStages::FRAGMENT, picture())] });
         let (corner, house, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x2], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4]);
         let way = attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x4, 3 => Float32x4, 4 => Uint8x4];
         let of = |array_stride, step_mode, attributes| [Some(Buffer { array_stride, step_mode, attributes })];
         let meadow = Meadow::new(g, &kit, &own);
+        let falling = {
+            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("falling"), entries: &[entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
+            let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("falling"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("falling"), layout: &one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
+            (kit.pipeline(d, "falling.wgsl", How { own: Some(&one), behind: true, blend: true, ..Default::default() }), b, group)
+        };
         Scene {
             ground: kit.pipeline(d, "ground.wgsl", How { own: Some(&own), buffers: &of(28, Vertex, &corner), ..Default::default() }),
             road: kit.pipeline(d, "road.wgsl", How { buffers: &of(56, Vertex, &way), bias: 4, ..Default::default() }),
@@ -43,18 +51,20 @@ impl Scene {
             block: kit.pipeline(d, "block.wgsl", How { buffers: &of(80, Instance, &row), ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { buffers: &of(32, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), grove: None, meadow, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
+            post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), blocks: Room::default(), rects: Room::default(), grove: None, meadow, clouds, falling, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }
     /// the same pieces, to be drawn on another format
-    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { Scene { pieces: self.pieces.clone(), grove: self.grove.clone(), ..Scene::new(g, format, stuff) } }
+    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let new = Scene::new(g, format, stuff); Scene { pieces: self.pieces.clone(), grove: self.grove.clone(), clouds: new.clouds.like(&g.device, &self.clouds), ..new } }
     /// bytes on the card for one piece
     pub fn weight(&self, key: (u32, u32)) -> u64 { self.pieces.get(&key).map_or(0, |u| u.weight) }
     /// bytes on the card: the pieces of the map, and all the rest, the pictures in the making with it
     pub fn weights(&self) -> [u64; 2] {
-        let rooms = self.blocks.size() + self.rects.size() + self.grove.as_ref().map_or(0, Grove::weight) + self.meadow.weight();
+        let rooms = self.blocks.size() + self.rects.size() + self.grove.as_ref().map_or(0, Grove::weight) + self.meadow.weight() + self.clouds.weight();
         [self.pieces.values().map(|u| u.weight).sum(), self.fixed + rooms + self.target.as_ref().map_or(0, Target::weight)]
     }
+    /// what clouds are cut from; until it is there none are drawn
+    pub fn cut(&mut self, g: &Gpu, n: &Noise) { self.clouds.cut(g, n) }
     /// makes room for all that grows on a map
     pub fn bud(&mut self, g: &Gpu, b: &Bud) { self.grove = Some(Grove::new(g, &self.kit, &self.shade, b)) }
     pub fn bark(&self, g: &Gpu, i: usize, rgba: &[u8]) { if let Some(w) = &self.grove { w.bark(g, i, rgba) } }
@@ -98,12 +108,19 @@ impl Scene {
         let d = &g.device;
         if self.target.as_ref().is_none_or(|t| t.size != size) { self.target = Some(self.post.target(d, size)) }
         let due = self.shade.aim(&g.queue, &s.eye, s.sky.light.lamp);
-        let sight = self.kit.tell(&g.queue, &s.eye, s.sky, self.shade.now, size, s.seconds);
+        if self.clouds.size(g, size) { let c = &self.clouds; self.kit.clouds(d, [&c.shaded, &c.picture(), c.far(), &c.around]) }
+        let (mut first, last) = self.timer.as_mut().and_then(Timer::writes).unzip();
+        let mut sight = [0.0; 16];
+        // (a picture on its own is the sixteenth of a row of them, and is told what the shade came to)
+        for i in 0..if s.still && s.clouds.is_some() { 17 } else { 1 } {
+            let seen = self.clouds.tick(g, s.clouds, &s.eye, s.seconds);
+            sight = self.kit.tell(&g.queue, &s.eye, s.sky, self.shade.now, seen, &s.weather, size, s.seconds);
+            if i < 16 { self.clouds.draw(g, &self.kit, &s.eye, sight, first.take_if(|_| s.clouds.is_some() && self.clouds.on())) }
+        }
         let (at_blocks, at_rects) = (self.blocks.fill(g, s.blocks), self.rects.fill(g, s.rects));
         if let Some(w) = &mut self.grove { let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &sight, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..])) }
         let fields = self.meadow.aim(g, &s.eye, size[1], &sight, self.stamp, s.ground);
         let to = self.target.as_ref().unwrap();
-        let (mut first, last) = self.timer.as_mut().and_then(Timer::writes).unzip();
         let mut e = d.create_command_encoder(&Default::default());
         (self.triangles, self.draws) = (0, 7);
         for (i, mid, half) in fields {
@@ -169,6 +186,15 @@ impl Scene {
             // last, so that only what is left open is painted
             r.set_pipeline(&self.sky);
             r.draw(0..3, 0..1);
+            if s.weather.count > 0 {
+                let w = &s.weather;
+                let four = |a: [f32; 3], b: f32| [a[0], a[1], a[2], b];
+                g.queue.write_buffer(&self.falling.1, 0, bytes(&[[w.side, w.count as f32, w.wander, w.cover], four(w.way, w.long), four(w.gone, w.wide), four(w.tint, 0.0)]));
+                r.set_pipeline(&self.falling.0);
+                r.set_bind_group(1, &self.falling.2, &[]);
+                r.draw(0..6, 0..w.count);
+                self.triangles += w.count * 2; self.draws += 1;
+            }
         }
         self.post.measure(&mut e, &self.kit, to);
         {

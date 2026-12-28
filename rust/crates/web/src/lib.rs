@@ -6,7 +6,7 @@ mod fetched;
 mod played;
 use fetched::{Fetched, Post};
 use js_sys::{Float64Array, Function, Promise, Uint8Array};
-use piedmont_engine::{held::{held, Counted}, site::{Budget, Site, MB}, Game, Start};
+use piedmont_engine::{held::{held, Counted}, site::{Budget, Site, MB}, weather::Choice, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
 use piedmont_view::{light::{Sun, SEASONS}, Dress, News, Words};
@@ -38,6 +38,7 @@ impl Page {
         if let (Some(x), Some(y)) = (n(&o["at"][0]), n(&o["at"][1])) { s.at = Some([x, -y]) }
         if let Some(v) = n(&o["traffic"]) { s.traffic = v as usize }
         if let Some(v) = n(&o["seed"]) { s.seed = v as u32 }
+        if let Some(c) = o["weather"].as_str().and_then(Choice::named) { s.weather = c }
         let size = [canvas.width(), canvas.height()];
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::BROWSER_WEBGPU, ..wgpu::InstanceDescriptor::new_without_display_handle() });
         let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(|e| e.to_string())?;

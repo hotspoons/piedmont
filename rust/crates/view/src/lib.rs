@@ -1,6 +1,7 @@
 //! What a `World` looks like, as the plain data the renderer takes. Between the two, and the same in a window and in a
 //! page: no window, files, threads or clock here either.
 mod building;
+pub mod clouds;
 mod dress;
 mod drives;
 mod figures;
@@ -16,6 +17,7 @@ pub use figures::{block, blocks, car, figure, yaw_pose};
 use piedmont_engine::{camera::Camera, World};
 use light::Sun;
 use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shot};
+use piedmont_engine::weather::overcast;
 use std::collections::VecDeque;
 
 pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov } }
@@ -29,8 +31,15 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let d = [0, 1, 2].map(|i| c.at[i] - c.eye[i]);
     let l = d.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
     // (a world with no map is in Maryland)
-    let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), w.ground(c.eye[0], c.eye[2]).unwrap_or(0.0), dt);
-    s.draw(g, &Shot { eye: c, sky: &sky, blocks: &blocks(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, ground: &|x, z| w.ground(x, z) }, to, size)
+    let (floor, base, at) = (w.ground(c.eye[0], c.eye[2]).unwrap_or(0.0), w.ground(0.0, 0.0).unwrap_or(0.0), [c.eye[0], c.eye[2]]);
+    // an aircraft climbs out of a grey day into the blue: only what is over it shuts the sky
+    let (k, up) = (&w.weather, c.eye[1] - base);
+    let grey = if up < 150.0 || k.grey < 0.02 { k.grey } else { k.grey * (overcast(&k.air, &k.cells, at[0], at[1], up) / overcast(&k.air, &k.cells, at[0], at[1], 0.0).max(1e-3)).min(1.0) };
+    sun.weather = light::Weather { grey, tint: k.look.tint, fog: k.look.fog };
+    let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
+    let weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
+    let clouds = sun.over.clouds(k, at, base, &sun.lit);
+    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, ground: &|x, z| w.ground(x, z) }, to, size)
 }
 
 /// the last things somebody was told, each for a few seconds
