@@ -1,6 +1,7 @@
 //! What leaves and bark look like close by, drawn here and not photographed: a sheet of four twigs to a species, as
 //! leafatlas.ts of the web game draws them, and a square of bark to a kind of bark (bark.ts). No colours: how light a
 //! place is, a leaf's own number, and which way it faces. The colours are in a table of their own, by season.
+use piedmont_core::Long;
 use super::{grow::Rng, species, Bark, Twig, TwigKind};
 use piedmont_engine::files::breath;
 use std::f64::consts::PI;
@@ -50,7 +51,7 @@ impl Painter {
         for i in 0..n {
             let w = ((w0 + (w1 - w0) * i as f64 / n as f64) * self.px).max(1.5);
             let (p, q) = (pts[i], pts[i + 1]);
-            let l = (q[0] - p[0]).hypot(q[1] - p[1]).max(1e-9);
+            let l = (q[0] - p[0]).long(q[1] - p[1]).max(1e-9);
             // round across the stroke: a lit and a dark side
             let one = [shade, own, leaf as u8 as f64, 0.5 + 0.1 * (q[1] - p[1]) / l, 0.5 - 0.1 * (q[0] - p[0]) / l, thin].map(|v| v.clamp(0.0, 1.0) as f32);
             let at = |p: P| [self.ox + p[0] * self.px, self.oy - p[1] * self.px];
@@ -376,7 +377,7 @@ fn cells(u: f64, v: f64, nx: i64, ny: i64, s: i64) -> (f64, f64) {
     let (mut d1, mut d2, mut id) = (9.0, 9.0, 0.0);
     for j in -1..=1 { for i in -1..=1 {
         let (cx, cy) = ((ix + i).rem_euclid(nx), (iy + j).rem_euclid(ny));
-        let d = (x - (ix + i) as f64 - 0.12 - 0.76 * hash(cx, cy, s)).hypot(y - (iy + j) as f64 - 0.12 - 0.76 * hash(cx, cy, s + 9));
+        let d = (x - (ix + i) as f64 - 0.12 - 0.76 * hash(cx, cy, s)).long(y - (iy + j) as f64 - 0.12 - 0.76 * hash(cx, cy, s + 9));
         if d < d1 { (d2, d1, id) = (d1, d, hash(cx, cy, s + 5)) } else if d < d2 { d2 = d }
     } }
     (d2 - d1, id)

@@ -1,4 +1,5 @@
 //! The traffic of `piedmont-core` on a map: thirty steps a second as in the game, on the ground, solid near the player.
+use piedmont_core::Long;
 use crate::{physics::{Layer, Physics}, site::Site};
 use piedmont_core::{drivers::{Drivers, StepOpts, Walker}, hooks::Host, jsmath::Rng, net::Network, traffic::Traffic};
 use rapier3d::prelude::*;
@@ -51,13 +52,13 @@ impl Roads {
             self.turn = (self.turn + 1) % n;
             let (i, c) = (self.turn, &self.t.d.cars[self.turn]);
             let new = c.out && c.x == 0.0 && c.y == 0.0;
-            if c.held || self.taken.contains(&i) || (!c.out && (c.x - x).hypot(c.y - y) < 1100.0) { continue }
+            if c.held || self.taken.contains(&i) || (!c.out && (c.x - x).long(c.y - y) < 1100.0) { continue }
             for _ in 0..12 {
                 let r = &self.t.d.net.roads[(self.luck.next() * roads as f64) as usize % roads];
                 let (road, dir) = (self.t.d.net.roads.iter().position(|o| std::ptr::eq(o, r)).unwrap_or(0), usize::from(r.two_way && self.luck.next() < 0.5));
                 let (lane, s) = ((self.luck.next() * f64::from(r.lanes_each())) as i32, self.luck.next() * r.length);
                 let p = r.line.at(if dir == 1 { r.length - s } else { s });
-                let far = (p[0] - x).hypot(p[1] - y);
+                let far = (p[0] - x).long(p[1] - y);
                 if r.length < 60.0 || s < 15.0 || s > r.length - 15.0 || far > 900.0 || far < if new { 60.0 } else { 350.0 } || !self.t.d.free(road, dir, lane, s, 8.0) { continue }
                 self.t.d.place(i, road, dir, lane, s, None);
                 let c = &self.t.d.cars[i];
@@ -92,7 +93,7 @@ impl Roads {
         let mut d = c.yaw - w.2;
         d -= (d / std::f64::consts::TAU).round() * std::f64::consts::TAU;
         // one that was put somewhere else did not drive there
-        let k = if (c.x - w.0).hypot(c.y - w.1) > 8.0 { 1.0 } else { k };
+        let k = if (c.x - w.0).long(c.y - w.1) > 8.0 { 1.0 } else { k };
         let (x, z, yaw, model) = (w.0 + (c.x - w.0) * k, -(w.1 + (c.y - w.1) * k), -(w.2 + d * k), i % self.models.len().max(1));
         let half = self.models.get(model).map_or(2.2, |m| m[0]) * 0.6;
         let (dx, dz) = (yaw.cos() * half, yaw.sin() * half);
@@ -122,7 +123,7 @@ impl Roads {
     pub fn solid(&mut self, p: &mut Physics, site: &Site, x: f64, z: f64) {
         for i in 0..self.len() {
             let c = &self.t.d.cars[i];
-            let near = !c.out && (c.x - x).hypot(-c.y - z) < SOLID;
+            let near = !c.out && (c.x - x).long(-c.y - z) < SOLID;
             if !near { if let Some(b) = self.bodies.remove(&i) { p.remove(b) } continue }
             let s = self.seat(i, site);
             if !s.seen { continue }

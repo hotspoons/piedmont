@@ -1,6 +1,7 @@
 //! A car's body from a page of numbers (`world/carloft.ts`): the plan outline, a rounded rectangle, swept up through a
 //! profile, so that flanks, bumpers and corners are one skin; the arches lift its lower edge, and the glass is a second
 //! sweep that leans in. Lamps, grille and seams are patches of the same skin. Nose at +x, up +y, right +z, wheels on 0.
+use piedmont_core::Long;
 
 type V = [f64; 3];
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -190,7 +191,7 @@ pub fn wheel(r: f64, width: f64, detail: f64) -> (Vec<(V, V, V)>, Vec<u32>) {
     for j in 0..ring.len() - 1 {
         let ((r0, z0, c0), (r1, z1, c1)) = (ring[j], ring[j + 1]);
         let c = if j == half.len() - 1 { RUBBER } else if j < half.len() { c0 } else { c1 };
-        let l = (r1 - r0).hypot(z1 - z0).max(1e-9);
+        let l = (r1 - r0).long(z1 - z0).max(1e-9);
         let (nr, nz) = (-(z1 - z0) / l, (r1 - r0) / l);
         let f = out.len() as u32;
         for i in 0..=n { let (y, x) = (f64::from(i) / f64::from(n) * TAU).sin_cos(); let w = [x * nr, y * nr, nz]; out.push(([x * r0, y * r0, z0], w, c)); out.push(([x * r1, y * r1, z1], w, c)) }

@@ -103,7 +103,9 @@ fn joinery(f0: Face, code: u32, wall: vec4f, w: vec2f, id: f32, at: vec3f, px: f
     let worn = amount(PAINT); let damp = amount(WALLS); let hung = code > 21u; let j = select(vec2f(at.x + at.z, at.y), m, hung);
     var a = noise(j * select(vec2f(2.6, 3.4), vec2f(9, 13), hung) + id); let e = mix(0.5, noise(j * vec2f(21, 38) + id), 1.0 - smoothstep(0.01, 0.06, px));
     if (!hung) { a = a * 0.4 + 0.6 * noise(j * vec2f(8.3, 1.3) + id + 5.0); }
-    c = mix(c, vec3f(dot(c, vec3f(0.3, 0.6, 0.1))) * 0.98, 0.35 * worn) * mix(vec3f(1), vec3f(0.8, 0.775, 0.7), damp) * (1.0 - 0.38 * damp * smoothstep(0.35, 0.75, a));
+    // (on a pane's frame or a garage's door dirt is a film with streaks, and no patches: those are for a wall)
+    let film = select(0.38 * smoothstep(0.35, 0.75, a), 0.12 * noise(j * vec2f(28, 2.2) + id), hung);
+    c = mix(c, vec3f(dot(c, vec3f(0.3, 0.6, 0.1))) * 0.98, 0.35 * worn) * mix(vec3f(1), select(vec3f(0.8, 0.775, 0.7), vec3f(0.9, 0.885, 0.84), hung), damp) * (1.0 - damp * film);
     c = mix(c, vec3f(0.27, 0.245, 0.205) * (0.7 + 0.6 * e), smoothstep(0.88 - 0.28 * worn, 0.96 - 0.26 * worn, a * 0.42 + e * 0.58) * worn * 0.8);
   }
   if (glass > 0.0) {

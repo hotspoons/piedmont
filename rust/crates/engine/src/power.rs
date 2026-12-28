@@ -1,5 +1,6 @@
 //! Power lines and what they hang from (`world/power.ts`): poles, frames and towers, and the wires between them. The
 //! bake says what each point of a line hangs from; a bake from before that leaves it to whatever stands within 25 m.
+use piedmont_core::Long;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -33,7 +34,7 @@ impl Power {
             let high = l["kind"] == "line";
             let points: Vec<[f64; 3]> = l["coords"].as_array().into_iter().flatten().map(|c| [n(&c[0]), -n(&c[1]), n(&c[2])]).collect();
             let way = |i: usize| {
-                let to = |a: usize, b: usize| { let d = [points[b][0] - points[a][0], points[b][1] - points[a][1]]; let l = d[0].hypot(d[1]).max(1e-6); [d[0] / l, d[1] / l] };
+                let to = |a: usize, b: usize| { let d = [points[b][0] - points[a][0], points[b][1] - points[a][1]]; let l = d[0].long(d[1]).max(1e-6); [d[0] / l, d[1] / l] };
                 let (a, b) = (to(i.saturating_sub(1), i), to(i, (i + 1).min(points.len() - 1)));
                 (a[0] + b[0]).atan2(a[1] + b[1])
             };
@@ -41,7 +42,7 @@ impl Power {
             for (i, p) in points.iter().enumerate() {
                 let on = &l["on"][i];
                 if on.is_array() { at.push(Support { at: [p[0], p[1]], z: p[2], high: n(&on[1]), kind: kind(&on[0]), yaw: n(&on[2]) }); continue }
-                let far = |s: &Support| (s.at[0] - p[0]).hypot(s.at[1] - p[1]);
+                let far = |s: &Support| (s.at[0] - p[0]).long(s.at[1] - p[1]);
                 match all.iter_mut().filter(|s| far(&s.0) < 25.0).min_by(|a, b| far(&a.0).total_cmp(&far(&b.0))) {
                     Some((s, turned)) => {
                         if s.kind == Kind::Tower { s.high = s.high.max(tall(s.high, volts)) }
@@ -52,7 +53,7 @@ impl Power {
                 }
             }
             for w in at.windows(2) {
-                let long = (w[1].at[0] - w[0].at[0]).hypot(w[1].at[1] - w[0].at[1]);
+                let long = (w[1].at[0] - w[0].at[0]).long(w[1].at[1] - w[0].at[1]);
                 if (1.0..=600.0).contains(&long) { spans.push(Arc::new(Span { three: !(high && w.iter().all(|s| s.kind == Kind::Tower)), ends: [w[0].clone(), w[1].clone()] })) }
             }
         }
@@ -79,7 +80,7 @@ impl Span {
     pub fn wires(&self, feet: [f64; 2]) -> Vec<([f64; 3], [f64; 3])> {
         let [a, b] = &self.ends;
         let d = [b.at[0] - a.at[0], b.at[1] - a.at[1]];
-        let long = d[0].hypot(d[1]);
+        let long = d[0].long(d[1]);
         // the sag is what makes a wire look like one
         let sag = (long * 0.035).min(6.0);
         let n = (long / 12.0).round().clamp(2.0, 16.0) as usize;

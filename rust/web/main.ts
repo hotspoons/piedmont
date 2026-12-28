@@ -26,9 +26,12 @@ async function get(name: string) {
 async function main() {
   if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game draws with WebGPU. This browser has it, but no graphics card it will use it on.' : 'This game draws with WebGPU, and this browser does not offer it here.\nA current Chrome, Edge or Safari does, over https.')
   say(`Loading ${map}`)
+  /** ms since the page was opened: its first files were here, the engine stood, the first picture could be seen */
+  const began: Record<string, number> = {}, note = (what: string) => { began[what] = Math.round(performance.now()) }
   // (a map may have no list of its bridges, and no ground round it)
   const text = (name: string) => get(name).then((r) => r.text()), maybe = (name: string) => text(name).catch(() => undefined)
   const [manifest, bridges, outer, wasm] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init()])
+  note('files')
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
     return [Math.max(1, Math.round(canvas.clientWidth * by)), Math.max(1, Math.round(canvas.clientHeight * by))] as const
@@ -36,6 +39,7 @@ async function main() {
   ;[canvas.width, canvas.height] = dots()
   const at = asked.get('at')?.split(',').map(Number)
   const page = await Page.open(canvas, manifest, bridges, outer, JSON.stringify({ vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
+  note('engine')
 
   /* ---- bytes ---- */
   let out = 0
@@ -107,7 +111,7 @@ async function main() {
       const was = on
       on = page.frame(dt / 1000)
       serve()
-      if (on && !was) { say(''); play?.() }
+      if (on && !was) { note('seen'); say(''); play?.() }
       if (on && was) {
         all.apart.push(dt); all.here.push(performance.now() - from)
         all.made.push(...page.made())
@@ -125,7 +129,7 @@ async function main() {
     requestAnimationFrame(picture)
   }
   const clear = () => { for (const v of Object.values(all)) v.length = 0 }
-  const state = () => ({ ...JSON.parse(page.state()), memory: memory(), program: JSON.parse(page.program()), tells })
+  const state = () => ({ ...JSON.parse(page.state()), memory: memory(), program: JSON.parse(page.program()), tells, began })
   /** for whoever measures: `await piedmont.measure(10)` watches the next ten seconds; `measure(60, 22)` has the car keep to its lane meanwhile, at 22 m/s. `slow`: the longest pictures, and when they were */
   const measure = async (seconds = 10, drive?: number) => {
     const from = state()

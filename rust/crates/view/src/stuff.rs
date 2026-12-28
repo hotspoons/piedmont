@@ -1,6 +1,7 @@
 //! What the ground and the streets are made of, worked out at the start and not shipped: four square pictures that
 //! repeat. Stone and wear are visuals/pavetex.ts number for number; litter and sward are drawn after the recipes of
 //! world/groundcover.ts and flora/turf.ts.
+use piedmont_core::Long;
 use piedmont_render::{Level, Stuff};
 
 /// mulberry32
@@ -17,7 +18,8 @@ impl Dice {
 /// one point in each cell of a square that repeats: where, its tone and its size
 fn points(n: usize, seed: u32) -> Vec<[f64; 4]> { let mut r = Dice(seed); (0..n * n).map(|_| [0.1 + 0.8 * r.roll(), 0.1 + 0.8 * r.roll(), r.roll(), r.roll()].map(|v| f64::from(v as f32))).collect() }
 fn byte(v: f64) -> u8 { (v.clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8 }
-fn wrap(v: i64, n: usize) -> usize { v.rem_euclid(n as i64) as usize }
+/// (almost always it is on the square already, and a division takes long)
+fn wrap(v: i64, n: usize) -> usize { if (0..n as i64).contains(&v) { v as usize } else { v.rem_euclid(n as i64) as usize } }
 
 /// Half a metre of stone in binder. Red: the tone of each stone; green: how far it stands out of the binder; blue and alpha: how the surface leans.
 pub fn stone(size: usize) -> Vec<u8> {
@@ -31,7 +33,7 @@ pub fn stone(size: usize) -> Vec<u8> {
         for j in -1..=1 { for i in -1..=1 {
             let k = wrap(cy + j, CELLS) * CELLS + wrap(cx + i, CELLS);
             // the larger stones claim more ground
-            let d = ((cx + i) as f64 + p[k][0] - u).hypot((cy + j) as f64 + p[k][1] - v) - p[k][3] * 0.3;
+            let d = ((cx + i) as f64 + p[k][0] - u).long((cy + j) as f64 + p[k][1] - v) - p[k][3] * 0.3;
             if d < d1 { (d2, d1, id) = (d1, d, k) } else if d < d2 { d2 = d }
         } }
         let gap = ((d2 - d1 - 0.05) / 0.32).clamp(0.0, 1.0);
@@ -81,7 +83,7 @@ pub fn wear(size: usize) -> Vec<u8> {
         for j in -2..=2 { for i in -2..=2 {
             let q = to(i, j);
             let (ex, ey) = (q[0] - b[0], q[1] - b[1]);
-            let l = ex.hypot(ey);
+            let l = ex.long(ey);
             if l >= 1e-5 { wall = wall.min(((b[0] + q[0]) * 0.5 * ex + (b[1] + q[1]) * 0.5 * ey) / l) }
         } }
         [byte(spread(f1(u, v))), byte(spread(f2(u, v))), byte(wall * 4.0), byte(fine.at(u, v))]
@@ -106,7 +108,7 @@ pub fn litter(size: usize) -> Vec<u8> {
     let n = size as f64;
     for _ in 0..1300 {
         let (rad, c) = ((6.0 + r.roll() * 46.0) * k, [38.0 + r.roll() * 34.0, 30.0 + r.roll() * 26.0, 21.0 + r.roll() * 18.0].map(|v| v as f32));
-        s.put(r.roll() * n, r.roll() * n, rad, c, |x, y| 0.5 * (rad - x.hypot(y)));
+        s.put(r.roll() * n, r.roll() * n, rad, c, |x, y| 0.5 * (rad - x.long(y)));
     }
     const TONES: [[f64; 3]; 5] = [[116.0, 80.0, 42.0], [104.0, 70.0, 36.0], [96.0, 62.0, 34.0], [134.0, 106.0, 56.0], [84.0, 74.0, 42.0]];
     for i in 0..12_000 {
@@ -116,11 +118,15 @@ pub fn litter(size: usize) -> Vec<u8> {
         let (t, shade, cover) = (TONES[(r.roll() * 5.0) as usize], 0.72 + r.roll() * 0.5, 0.55 + r.roll() * 0.45);
         let (sn, cs) = a.sin_cos();
         // five in seven have lobes, as oak and maple have
-        let lobes = [0.0, 5.0, 0.0, 7.0, 5.0, 3.0, 5.0][i % 7];
+        let lobes = [0, 5, 0, 7, 5, 3, 5][i % 7];
         s.put(x, y, w * 1.25, t.map(|v| (v * shade).min(255.0) as f32), |x, y| {
             let (u, v) = ((x * cs + y * sn) / w, (y * cs - x * sn) / h);
-            let edge = 1.0 - 0.22 * (1.0 + (v.atan2(u) * lobes).cos()) * f64::from(lobes > 0.0) * 0.8;
-            cover * (edge - u.hypot(v)) * h
+            let r = u.long(v);
+            if r >= 1.0 { return 0.0 }
+            // (the cosine of so many times the angle, with no angle: a page takes long over those)
+            let (c, s) = (u / r.max(1e-9), v / r.max(1e-9));
+            let many = (0..lobes).fold((1.0, 0.0), |(a, b), _| (a * c - b * s, a * s + b * c)).0;
+            cover * (if lobes > 0 { 1.0 - 0.176 * (1.0 + many) } else { 1.0 } - r) * h
         });
     }
     for _ in 0..340 {
@@ -149,7 +155,7 @@ pub fn sward(size: usize) -> Vec<u8> {
             let (t0, t1) = (f64::from(k) / 3.0, f64::from(k + 1) / 3.0);
             let (p, q, t) = (at(t0), at(t1 + 0.03), (t0 + t1) / 2.0);
             let (mid, d) = ([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], [q[0] - p[0], q[1] - p[1]]);
-            let (len, half) = (d[0].hypot(d[1]), (w * (1.1 - 0.7 * t)).max(0.8) / 2.0);
+            let (len, half) = (d[0].long(d[1]), (w * (1.1 - 0.7 * t)).max(0.8) / 2.0);
             let c = [255.0 * t, f64::from(own), 255.0 * high * (0.45 + 0.55 * t)].map(|v| v as f32);
             s.put(x + mid[0], y + mid[1], len / 2.0 + 1.0, c, |x, y| if (x * d[0] + y * d[1]).abs() > len * len / 2.0 { 0.0 } else { half + 0.5 - ((y * d[0] - x * d[1]) / len).abs() });
         }
@@ -158,6 +164,11 @@ pub fn sward(size: usize) -> Vec<u8> {
 }
 /// a square picture and its smaller copies
 fn levels(size: usize, rgba: Vec<u8>) -> Vec<Level> { crate::dress::levels(image::RgbaImage::from_raw(size as u32, size as u32, rgba).expect("four bytes a dot")) }
+/// what each takes, for whoever waits for it
+#[cfg(test)]
+#[test]
+#[ignore = "says how long"]
+fn how_long() { let t = std::time::Instant::now(); let lap = |w: &str, _: Vec<Level>| println!("{w} {:?}", t.elapsed()); lap("stone", levels(512, stone(512))); lap("wear", levels(512, wear(512))); lap("litter", levels(1024, litter(1024))); lap("sward", levels(1024, sward(1024))); crate::figures::shapes(); println!("shapes {:?}", t.elapsed()) }
 /// all four: about a fifth of a second of work
 pub fn stuff() -> Stuff { Stuff { stone: levels(512, stone(512)), wear: levels(512, wear(512)), litter: levels(1024, litter(1024)), sward: levels(1024, sward(1024)), shapes: crate::figures::shapes().clone() } }
 

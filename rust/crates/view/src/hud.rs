@@ -1,5 +1,6 @@
 //! What is written over the picture, in the 8 by 8 letters of the old PCs. The web game's interface is a page and is not
 //! here (PLAN-RUST-ENGINE.md, "Not solved: the HUD").
+use piedmont_core::Long;
 use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
 use crate::Words;
 use piedmont_engine::World;
@@ -52,7 +53,7 @@ pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
         let (f, _) = w.heading();
         let by = (f[0] * dz - f[1] * dx).atan2(f[0] * dx + f[1] * dz);
         let way = if by.abs() < 0.35 { "ahead" } else if by.abs() > 2.6 { "behind" } else if by > 0.0 { "right" } else { "left" };
-        p.line(left, y, &format!("{what}: {:.0} m, {way}", dx.hypot(dz)), sand);
+        p.line(left, y, &format!("{what}: {:.0} m, {way}", dx.long(dz)), sand);
     }
     if let Some(e) = &b.end { let x = (p.size[0] - p.wide(e)) / 2.0; p.line(x, p.size[1] * 0.4, e, sand) }
     let mut foot = p.size[1] - 22.0 * dot;

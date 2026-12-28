@@ -2,6 +2,7 @@
 //! levels something stands on, and the shape that carries them (`world/levels.ts` and `world/bridges/`, much abridged:
 //! one kind of bridge, a slab on piers, whatever it is in truth). A deck is no part of what lies on the ground: the
 //! road under it, its kerbs and its grass know nothing of it.
+use piedmont_core::Long;
 use crate::plan::{Plan, Road};
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
@@ -69,7 +70,7 @@ impl Bridges {
         let z: Vec<f64> = b["coords"].as_array().into_iter().flatten().map(|c| n(&c[2])).collect();
         // how far along each point is, and how high
         let mut at: Vec<(P, f64, f64)> = vec![];
-        for (i, p) in r.line.iter().enumerate() { let s = at.last().map_or(0.0, |l| l.1 + (p[0] - l.0[0]).hypot(p[1] - l.0[1])); at.push((*p, s, z[i])) }
+        for (i, p) in r.line.iter().enumerate() { let s = at.last().map_or(0.0, |l| l.1 + (p[0] - l.0[0]).long(p[1] - l.0[1])); at.push((*p, s, z[i])) }
         let long = at[at.len() - 1].1;
         // (one that all but reaches an end of the road goes to it)
         for w in &mut whole { if w[0] < 6.0 { w[0] = 0.0 } if w[1] > long - 6.0 { w[1] = long } }
@@ -101,7 +102,7 @@ fn lift(l: &[P], s: f64) -> Option<f64> {
 fn rows(line: &[(P, f64)], from: f64) -> Vec<Row> {
     let flat: Vec<P> = line.iter().map(|l| l.0).collect();
     let mut s = 0.0;
-    let run: Vec<f64> = (0..flat.len()).map(|i| { if i > 0 { s += (flat[i][0] - flat[i - 1][0]).hypot(flat[i][1] - flat[i - 1][1]) } s }).collect();
+    let run: Vec<f64> = (0..flat.len()).map(|i| { if i > 0 { s += (flat[i][0] - flat[i - 1][0]).long(flat[i][1] - flat[i - 1][1]) } s }).collect();
     stations(&flat, STEP).into_iter().map(|(p, d, s)| {
         let k = run.partition_point(|r| *r < s).clamp(1, run.len() - 1);
         let t = ((s - run[k - 1]) / (run[k] - run[k - 1]).max(1e-6)).clamp(0.0, 1.0);
@@ -114,7 +115,7 @@ pub fn stations(l: &[P], step: f64) -> Vec<(P, P, f64)> {
     let mut s = 0.0;
     for i in 0..l.len() - 1 {
         let (a, b) = (l[i], l[i + 1]);
-        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let len = (b[0] - a[0]).long(b[1] - a[1]);
         if len < 0.05 { continue }
         let (p, q) = (l[i.saturating_sub(1)], l[(i + 2).min(l.len() - 1)]);
         let n = (len / step).ceil().max(1.0) as usize;
@@ -122,7 +123,7 @@ pub fn stations(l: &[P], step: f64) -> Vec<(P, P, f64)> {
             let t = k as f64 / n as f64;
             let of = |c: usize| {
                 // slopes as if the points on either side were as far off as these two are from each other
-                let far = |u: P, v: P| (v[0] - u[0]).hypot(v[1] - u[1]).max(0.05);
+                let far = |u: P, v: P| (v[0] - u[0]).long(v[1] - u[1]).max(0.05);
                 let m0 = if i == 0 { b[c] - a[c] } else { 0.5 * ((a[c] - p[c]) / far(p, a) + (b[c] - a[c]) / len) * len };
                 let m1 = if i + 2 >= l.len() { b[c] - a[c] } else { 0.5 * ((q[c] - b[c]) / far(b, q) + (b[c] - a[c]) / len) * len };
                 let (t2, t3) = (t * t, t * t * t);
@@ -130,7 +131,7 @@ pub fn stations(l: &[P], step: f64) -> Vec<(P, P, f64)> {
                  (6.0 * t2 - 6.0 * t) * a[c] + (3.0 * t2 - 4.0 * t + 1.0) * m0 + (6.0 * t - 6.0 * t2) * b[c] + (3.0 * t2 - 2.0 * t) * m1)
             };
             let (x, z) = (of(0), of(1));
-            let d = x.1.hypot(z.1).max(1e-9);
+            let d = x.1.long(z.1).max(1e-9);
             out.push(([x.0, z.0], [x.1 / d, z.1 / d], s + len * t));
         }
         s += len;
@@ -161,7 +162,7 @@ impl Decks {
             let (ex, ez) = (b.p[0] - a.p[0], b.p[1] - a.p[1]);
             let t = ((x - a.p[0]) * ex + (z - a.p[1]) * ez) / (ex * ex + ez * ez).max(1e-9);
             if !(-0.01..=1.01).contains(&t) { return None }
-            let l = ex.hypot(ez).max(1e-9);
+            let l = ex.long(ez).max(1e-9);
             let right = ((z - a.p[1]) * ex - (x - a.p[0]) * ez) / l - d.off;
             (right.abs() <= d.half + pad).then(|| (d, a.y + (b.y - a.y) * t))
         })
@@ -171,7 +172,7 @@ impl Decks {
     /// the cut nearest to a place on the deck that is about as high as `y` there, and half its width
     pub fn line(&self, x: f64, z: f64, y: f64) -> Option<(Row, f64)> {
         let d = self.over(x, z, 3.0).filter(|d| (d.1 - y).abs() < 4.0).min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))?.0;
-        let far = |r: &&Row| (r.p[0] - x).hypot(r.p[1] - z);
+        let far = |r: &&Row| (r.p[0] - x).long(r.p[1] - z);
         d.rows.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map(|r| (*r, d.half))
     }
     /// the deck of a road of that name, for what drives on it

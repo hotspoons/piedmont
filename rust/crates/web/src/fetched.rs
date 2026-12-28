@@ -7,7 +7,7 @@ use std::{cell::RefCell, collections::{HashMap, VecDeque}, fmt::Write, rc::Rc};
 const AHEAD: usize = 16;
 /// what every `Fetched` of a page shares; `until`: when to stop making things for this picture, s
 #[derive(Default)]
-pub struct Post { next: u32, asked: VecDeque<(u32, String)>, /** asked of the page and not made into anything yet */ open: usize, got: HashMap<u32, Result<Vec<u8>, String>>, pub until: f64, /** ms at a time that things were made here, since this was last asked */ pub made: Vec<f64> }
+pub struct Post { next: u32, asked: VecDeque<(u32, String)>, /** asked of the page and not made into anything yet */ open: usize, got: HashMap<u32, Result<Vec<u8>, String>>, pub until: f64, /** ms of making in all */ pub all: f64, /** ms at a time that things were made here, since this was last asked */ pub made: Vec<f64> }
 impl Post {
     pub fn wanted(&mut self) -> String { let mut s = String::new(); while self.open < AHEAD { let Some((i, n)) = self.asked.pop_front() else { break }; self.open += 1; let _ = writeln!(s, "{i} {n}"); } s }
     pub fn arrived(&mut self, id: u32, bytes: Result<Vec<u8>, String>) { self.got.insert(id, bytes); }
@@ -39,7 +39,7 @@ impl<T> Files<T> for Fetched<T> {
             if made.is_some() { self.now = None }
         }
         let ms = (crate::now() - from) * 1000.0;
-        if ms > 0.0 { self.post.borrow_mut().made.push(ms) }
+        if ms > 0.0 { let p = &mut *self.post.borrow_mut(); p.made.push(ms); p.all += ms }
         made
     }
 }

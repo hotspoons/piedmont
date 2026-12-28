@@ -2,6 +2,7 @@
 //! @dgreenheck/ez-tree (MIT, Copyright (c) 2024 Daniel Greenheck; the text is in LICENSE-ez-tree beside this file).
 //! Limbs grow out to the envelope of a crown; leaves are cards at real size; each card and small branch has a rank, and
 //! the buffers are in its order, so that the first part of them is a thinner crown. Y is up, the foot is the origin.
+use piedmont_core::Long;
 use super::{Form, Profile};
 use piedmont_engine::files::breath;
 
@@ -173,7 +174,7 @@ pub async fn grow(f: &Form, card: f64, seed: u32, detail: f64, cover: f64) -> Pl
                 pd = unit(add(pd, UP, f.lift * step / f.crown));
                 len += step;
                 let e = envelope((y0 + 0.02 * h).max(probe[1]));
-                if probe[1] > h * 0.985 || (probe[0] - foot[0] * 0.5).hypot(probe[2] - foot[2] * 0.5) > e { break }
+                if probe[1] > h * 0.985 || (probe[0] - foot[0] * 0.5).long(probe[2] - foot[2] * 0.5) > e { break }
             }
             len = (len * (0.8 + rnd.next() * 0.28)).max(f.crown * 0.12).min(f.crown * 1.35);
             let r0 = (f.trunk * if straight { 0.2 } else { 0.42 } * (len / f.crown).min(1.3).sqrt()).max(0.006).min(from.r * 0.72);
@@ -272,7 +273,7 @@ pub async fn grow(f: &Form, card: f64, seed: u32, detail: f64, cover: f64) -> Pl
     for i in (1..cards.len()).rev() { let j = (rnd.next() * (i + 1) as f64).floor() as usize; cards.swap(i, j) }
     breath().await;
 
-    let ext = cards.iter().fold(f.crown, |e, c| e.max(c.p[0].hypot(c.p[2]) + c.size * 0.6));
+    let ext = cards.iter().fold(f.crown, |e, c| e.max(c.p[0].long(c.p[2]) + c.size * 0.6));
     let mut shade = Shade { grid: vec![0.0; G * G * G], ext, h };
     let volume = (2.0 * ext / G as f64).powi(2) * (h * 1.04 / G as f64);
     for c in &cards { if let Some(k) = shade.cell(add(c.p, c.d, c.size * 0.45)) { shade.grid[k] = (shade.grid[k] as f64 + c.size * c.size * 0.42 / volume) as f32 } }
@@ -285,7 +286,7 @@ pub async fn grow(f: &Form, card: f64, seed: u32, detail: f64, cover: f64) -> Pl
         let (side, mid) = (unit(cross(c.d, c.n)), add(c.p, c.d, c.size * 0.5));
         let o = shade.open(mid);
         let (u0, v0, flip) = ((i % 2) as f64 * 0.5, ((i >> 1) % 2) as f64 * 0.5, if rnd.next() < 0.5 { -1.0 } else { 1.0 });
-        let (flex, own) = ((mid[0].hypot(mid[2]) / f.crown.max(0.3) * 0.7 + 0.3).min(1.0), rnd.next());
+        let (flex, own) = ((mid[0].long(mid[2]) / f.crown.max(0.3) * 0.7 + 0.3).min(1.0), rnd.next());
         for k in 0..4 {
             let (a, up) = (if k == 0 || k == 3 { -1.0 } else { 1.0 }, if k < 2 { 0.0 } else { 1.0 });
             let mut v = add(add(c.p, side, a * c.size * 0.5), c.d, up * c.size);

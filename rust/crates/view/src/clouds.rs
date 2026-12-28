@@ -1,4 +1,5 @@
 //! The weather's clouds as the renderer takes them: `setAir` and `setCells` of the web game's `visuals/clouds.ts`.
+use piedmont_core::Long;
 use piedmont_core::noise::{self, Shape, Way};
 use piedmont_engine::{files::{breath, doing}, weather::{wind_at, Air, Cell, Layer, Weather}};
 use piedmont_render::{Clouds, Noise, Storm, STORM};
@@ -37,7 +38,7 @@ impl Sky {
         // a heap leans the way the wind quickens: its top was at the floor some minutes ago, and climbed at 3 m/s
         let (over, foot) = (wind_at(air, air.heaps.base + 1200.0), wind_at(air, air.heaps.base));
         let lean = [0, 1].map(|i| (over[i] - foot[i]) / 3.0);
-        let k = (0.55 / lean[0].hypot(lean[1]).max(1e-9)).min(1.0);
+        let k = (0.55 / lean[0].long(lean[1]).max(1e-9)).min(1.0);
         self.storms(air, &w.cells, eye);
         Clouds {
             layers: four.map(put), broken: [air.low.broken, air.mid.broken, air.high.broken].map(|v| v as f32), speed: [wind_at(air, 1200.0), wind_at(air, air.mid.base), wind_at(air, air.high.base)], lean: lean.map(|v| (v * k) as f32), under: under as f32,
@@ -50,7 +51,7 @@ impl Sky {
         let f = &w.look.falls;
         // the wind's own direction, turned to over some seconds
         let wind = wind_at(&w.air, 10.0);
-        let fast = wind[0].hypot(wind[1]);
+        let fast = wind[0].long(wind[1]);
         let to = if fast > 0.05 { wind.map(|v| v / fast) } else { [0.85, 0.53] };
         let turn = 1.0 - (-dt / 2.5).exp();
         let was = self.way.unwrap_or(to);
@@ -73,7 +74,7 @@ impl Sky {
         // (it reaches far beyond what is seen: some way on, the old one is as good)
         if self.storm.is_some() && some == self.cells && (at[0] - self.at[0]).abs().max((at[1] - self.at[1]).abs()) < 2000.0 { return }
         let wind = wind_at(air, 11_000.0);
-        let speed = wind[0].hypot(wind[1]);
+        let speed = wind[0].long(wind[1]);
         let speed = if speed > 0.0 { speed } else { 1.0 };
         let (wx, wz) = (wind[0] / speed, wind[1] / speed);
         let (mut map, mut base, mut top, mut wet) = (vec![0u8; (n * n * 4) as usize], f64::MAX, 0f64, false);

@@ -4,6 +4,7 @@
 pub mod grow;
 pub mod sheet;
 mod species;
+use piedmont_core::Long;
 use piedmont_engine::{files::breath, plan::{from_ring, within, Plan}, site::Tile};
 use piedmont_render::{Bud, Level, Plant, Tree};
 use species::{BARKS, REGIONS, SPECIES};
@@ -183,11 +184,11 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
                 let reach = r.half + r.off.abs() + by;
                 // (most of them are nowhere near this tile)
                 if (0..2).any(|i| w[0][i].max(w[1][i]) + reach < from[i] || w[0][i].min(w[1][i]) - reach > to[i]) { continue }
-                let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]).max(1e-9);
+                let len = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9);
                 let d = [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len];
                 let lo = [0, 1].map(|i| w[0][i].min(w[1][i]) - reach);
                 let hi = [0, 1].map(|i| w[0][i].max(w[1][i]) + reach);
-                clear(lo, hi, &|x, z| { let p = [x - w[0][0], z - w[0][1]]; let (a, s) = (p[0] * d[0] + p[1] * d[1], p[1] * d[0] - p[0] * d[1] - r.off); s.hypot(a - a.clamp(0.0, len)) < r.half + by });
+                clear(lo, hi, &|x, z| { let p = [x - w[0][0], z - w[0][1]]; let (a, s) = (p[0] * d[0] + p[1] * d[1], p[1] * d[0] - p[0] * d[1] - r.off); s.long(a - a.clamp(0.0, len)) < r.half + by });
             }
             if n % 4 == 3 { breath().await }
         }

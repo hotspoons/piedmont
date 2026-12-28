@@ -1,5 +1,6 @@
 //! The water on one tile of ground (`world/water.ts`): streams as ribbons as wide as they were measured, with foam where
 //! they fall, and ponds as flat sheets, both cut at the tile's edge so that they come and go with the ground they lie on.
+use piedmont_core::Long;
 use piedmont_engine::{files::breath, site::Tile, water::{Pond, Stream, Wet, STANDS}};
 use piedmont_render::Wave;
 
@@ -34,7 +35,7 @@ fn stream(t: &Tile, s: &Stream, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
         for i in from..=to {
             if !mine(i) && !(i > from && mine(i - 1)) { last = None; continue }
             let (a, b, p) = (at(i.saturating_sub(1).max(from)), at((i + 1).min(to)), at(i));
-            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let len = (b[0] - a[0]).long(b[1] - a[1]);
             let d = if len < 1e-4 { [1.0, 0.0] } else { [(b[0] - a[0]) / len, (b[1] - a[1]) / len] };
             let own = s.pts[i][2] + STANDS;
             let y = near(i).map(|g| g - UNDER - own).filter(|l| *l > 0.0 && *l <= LIFT).map_or(own, |l| own + l) + up;
@@ -54,7 +55,7 @@ fn stream(t: &Tile, s: &Stream, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
 /// How big the waves are on it, 0.12 to 1 of the open water's: by how far the wind blows over it, which is about its width.
 fn waves(p: &Pond) -> f64 {
     let n = p.ring.len();
-    let round: f64 = (0..n).map(|i| { let (a, b) = (p.ring[i], p.ring[(i + 1) % n]); (a[0] - b[0]).hypot(a[1] - b[1]) }).sum();
+    let round: f64 = (0..n).map(|i| { let (a, b) = (p.ring[i], p.ring[(i + 1) % n]); (a[0] - b[0]).long(a[1] - b[1]) }).sum();
     (0.02 * (4.0 * p.area / round.max(1.0)).powf(0.68) / 10.5).clamp(0.12, 1.0)
 }
 fn pond(t: &Tile, p: &Pond, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {

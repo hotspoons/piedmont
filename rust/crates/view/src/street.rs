@@ -1,5 +1,6 @@
 //! The streets of one tile of ground as the renderer's corners: ribbons of asphalt that lie on the ground, a gutter and
 //! a kerb along those that have one, turned round the corners, walks, drives, and the lawn banked up behind a kerb.
+use piedmont_core::Long;
 use piedmont_engine::{bridge::{stations, Deck, On}, files::{breath, doing}, plan::{area, ears, from_ring, within, Plan, Road, Ways}, site::Tile};
 use piedmont_render::{way, Corner, Way};
 use crate::drives::Town;
@@ -79,7 +80,7 @@ impl<'a> Streets<'a> {
         doing("drives");
         let (made, wide) = (std::mem::take(&mut self.made), std::mem::take(&mut self.wide));
         for (r, (half, tone)) in made.iter().zip(&wide) {
-            let run: Vec<f64> = std::iter::once(0.0).chain(r.line.windows(2).scan(0.0, |s, w| { *s += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]); Some(*s) })).collect();
+            let run: Vec<f64> = std::iter::once(0.0).chain(r.line.windows(2).scan(0.0, |s, w| { *s += (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]); Some(*s) })).collect();
             let at = |s: f64| { let i = run.partition_point(|r| *r < s).clamp(1, run.len() - 1); let t = ((s - run[i - 1]) / (run[i] - run[i - 1]).max(1e-6)).clamp(0.0, 1.0); half[i - 1] + (half[i] - half[i - 1]) * t };
             self.strip(r, &at, 0.032, DRIVE, *tone).await;
         }
@@ -97,7 +98,7 @@ impl<'a> Streets<'a> {
         // the corner between two streets is turned on a radius: out until both edges and the circle in it are behind
         let mut out = r.half;
         if first < TURN * 1.5 {
-            let free = |o: f64| { let (a, b) = (o - r.half, others(o)); let u = [(TURN - a).max(0.0), (TURN - b).max(0.0)]; TURN.max(a.min(b)) - u[0].hypot(u[1]) >= 0.0 };
+            let free = |o: f64| { let (a, b) = (o - r.half, others(o)); let u = [(TURN - a).max(0.0), (TURN - b).max(0.0)]; TURN.max(a.min(b)) - u[0].long(u[1]) >= 0.0 };
             while !free(out) { out += 0.2; if out > r.half + TURN + 0.2 || others(out) <= 0.0 { return Side { out: out.min(r.half + TURN), tall: 0.0, kerb: false } } }
         }
         let q = at(out + 0.4);
@@ -315,16 +316,16 @@ impl<'a> Streets<'a> {
         let mut tally = std::collections::BTreeMap::<usize, usize>::new();
         for s in &st { let h = edge(s.0); if let Some(h) = h { *tally.entry(h.who).or_default() += 1 } hits.push(h); if hits.len() % 16 == 0 { breath().await } }
         let mine = tally.iter().max_by_key(|t| (*t.1, std::cmp::Reverse(*t.0))).map(|t| *t.0);
-        let along = |h: &piedmont_engine::plan::Hit, p: P, d: P| { let g = [p[0] - h.at[0], p[1] - h.at[1]]; ((g[0] * d[0] + g[1] * d[1]) / g[0].hypot(g[1]).max(1e-6)).abs() < 0.6 };
+        let along = |h: &piedmont_engine::plan::Hit, p: P, d: P| { let g = [p[0] - h.at[0], p[1] - h.at[1]]; ((g[0] * d[0] + g[1] * d[1]) / g[0].long(g[1]).max(1e-6)).abs() < 0.6 };
         for (s, h) in st.iter_mut().zip(&hits) {
             let Some(h) = h.filter(|h| Some(h.who) == mine) else { continue };
             let short = w / 2.0 + 0.2 - h.d;
             if short <= 0.0 || short > 4.0 || !along(&h, s.0, s.1) { continue }
             let g = [s.0[0] - h.at[0], s.0[1] - h.at[1]];
-            let l = g[0].hypot(g[1]).max(1e-6);
+            let l = g[0].long(g[1]).max(1e-6);
             s.0 = [s.0[0] + g[0] / l * short, s.0[1] + g[1] / l * short];
         }
-        for i in 0..st.len() { let (a, b) = (st[i.saturating_sub(1)].0, st[(i + 1).min(st.len() - 1)].0); let l = (b[0] - a[0]).hypot(b[1] - a[1]); if l > 0.01 { st[i].1 = [(b[0] - a[0]) / l, (b[1] - a[1]) / l] } }
+        for i in 0..st.len() { let (a, b) = (st[i.saturating_sub(1)].0, st[(i + 1).min(st.len() - 1)].0); let l = (b[0] - a[0]).long(b[1] - a[1]); if l > 0.01 { st[i].1 = [(b[0] - a[0]) / l, (b[1] - a[1]) / l] } }
         // the road is on that side of it: 1 on its right
         let side = { let far = |k: f64| (0..4).map(|i| { let (p, d, _) = st[i * (st.len() - 1) / 3]; edge([p[0] - d[1] * 2.5 * k, p[1] + d[0] * 2.5 * k]).map_or(40.0, |h| h.d) }).sum::<f64>(); if far(1.0) < far(-1.0) { 1.0 } else { -1.0 } };
         let ring = |(p, d, s): (P, P, f64)| { let o = side * w / 2.0; Flag { near: [p[0] - d[1] * o, p[1] + d[0] * o], back: [p[0] + d[1] * o, p[1] - d[0] * o], s, cut: false } };
@@ -396,7 +397,7 @@ impl<'a> Streets<'a> {
                 let up = up(self, &f);
                 let y = [a, b, c].map(|v| v + up);
                 let (o, l) = ([q[2][0] - q[0][0], q[2][1] - q[0][1]], w / 2.0);
-                let d = o[0].hypot(o[1]).max(1e-6);
+                let d = o[0].long(o[1]).max(1e-6);
                 let out = [o[0] / d, o[1] / d];
                 let (lane, kinds, n) = ([0.0, seed, 0.0, 1.0], [WALK, 0, 0, 0], [0.0, 1.0, 0.0]);
                 let (l_, r_) = ([-out[0], 0.2, -out[1]], [out[0], 0.2, out[1]]);
@@ -440,7 +441,7 @@ impl<'a> Streets<'a> {
         while let Some([a, b, c]) = open.pop() {
             n += 1;
             if n % 64 == 0 { breath().await }
-            let far = |a: P, b: P| (a[0] - b[0]).hypot(a[1] - b[1]);
+            let far = |a: P, b: P| (a[0] - b[0]).long(a[1] - b[1]);
             let (l, [a, b, c]) = [(far(a, b), [a, b, c]), (far(b, c), [b, c, a]), (far(c, a), [c, a, b])].into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
             if l > 12.0 { let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]; open.push([a, m, c]); open.push([m, b, c]); continue }
             if !self.mine([(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0]) { continue }

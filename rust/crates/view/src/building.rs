@@ -2,6 +2,7 @@
 //! colours. `world/footing.ts`, `buildingstyle.ts` and the first halves of `massing.ts` and `dressing.ts` of the web
 //! game, in their own frame: x east, y NORTH, z up. All of a building's choices come out of where it stands, so it is
 //! the same building every time.
+use piedmont_core::Long;
 use piedmont_engine::plan::{area as signed, Building};
 
 pub type P = [f64; 2];
@@ -34,7 +35,7 @@ pub fn walls(ring: &[P]) -> Vec<Wall> {
     let r = ccw(ring);
     (0..r.len()).filter_map(|i| {
         let (a, b) = (r[i], r[(i + 1) % r.len()]);
-        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let len = (b[0] - a[0]).long(b[1] - a[1]);
         // nothing is hung on a wall of a foot and a half
         (len >= 0.5).then(|| Wall { a, b, len, n: [(b[1] - a[1]) / len, -(b[0] - a[0]) / len], mid: [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0] })
     }).collect()
@@ -44,7 +45,7 @@ pub fn front(w: &[Wall], street: Option<P>) -> Option<usize> {
     let Some(s) = street else { return (0..w.len()).reduce(|best, i| if w[i].len > w[best].len { i } else { best }) };
     let score = |w: &Wall| {
         let to = [s[0] - w.mid[0], s[1] - w.mid[1]];
-        let d = to[0].hypot(to[1]).max(1e-6);
+        let d = to[0].long(to[1]).max(1e-6);
         (to[0] * w.n[0] + to[1] * w.n[1]) / d - d / 200.0 - if w.len < 2.6 { 0.45 } else { 0.0 } + w.len.min(10.0) * 0.012
     };
     (0..w.len()).reduce(|best, i| if score(&w[i]) > score(&w[best]) { i } else { best })
@@ -74,7 +75,7 @@ pub fn footing(ring: &[P], ground: Ground, height: f64, house: bool) -> Option<S
     let mut grounds: Vec<f64> = ring.iter().map(|p| see(p[0], p[1])).collect();
     for (i, a) in ring.iter().enumerate() {
         let b = ring[(i + 1) % ring.len()];
-        let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / 6.0).floor().min(8.0);
+        let n = ((b[0] - a[0]).long(b[1] - a[1]) / 6.0).floor().min(8.0);
         for k in 1..=n as usize { let t = k as f64 / (n + 1.0); see(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t); }
     }
     if !lo.is_finite() { return None }
@@ -89,7 +90,7 @@ pub fn footing(ring: &[P], ground: Ground, height: f64, house: bool) -> Option<S
 pub fn rises(ring: &[P], ground: Ground) -> Vec<P> {
     (0..ring.len()).map(|i| {
         let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let l = (b[0] - a[0]).long(b[1] - a[1]);
         let n = (l / 2.5).ceil().clamp(1.0, 24.0);
         let out = [(b[1] - a[1]) / l.max(1e-9) * 0.5, -(b[0] - a[0]) / l.max(1e-9) * 0.5];
         let g: Vec<P> = (0..=n as usize).filter_map(|k| {

@@ -1,6 +1,7 @@
 //! A building as the renderer's corners: `massing.ts`, `dressing.ts` and `dressingdraw.ts` of the web game, in their
 //! frame (x east, y NORTH, z up); only `Build::face` turns that into the renderer's. Not here: rows of small shops with
 //! a covered walk, their signs, fire escapes, and the vent along a ridge, which there floats over every roof that is lower than it is thought to be.
+use piedmont_core::Long;
 use crate::building::*;
 use crate::drives::Garage;
 use piedmont_engine::plan::{ears, within, Building};
@@ -49,7 +50,7 @@ impl Build {
     pub fn plain(&mut self, p: &[S], tint: S) { self.face(p, tint, |_| ([0.0; 4], [PLAIN, 0.0, 0.0, 0.0], NOWHERE)) }
     /// a stretch of wall `w` wide from one height to another; `hill`: the ground at its two ends
     fn wall(&mut self, a: P, b: P, [z0, z1]: P, tint: S, kind: [f64; 4], hill: Option<P>) {
-        let w = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let w = (b[0] - a[0]).long(b[1] - a[1]);
         let g = hill.map_or([NOWHERE; 2], |[g, h]| [g, h].map(|v| [v, (h - g) / w.max(1e-6)]));
         self.face(&[[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]], tint, |i| ([[0.0, w, w, 0.0][i], w, z1 - z0, z0], kind, g[usize::from(i == 1 || i == 2)]));
     }
@@ -132,7 +133,7 @@ impl Build {
             let at = |a: f64, b: f64, z: f64| [c[0] + x[0] * a + y[0] * b, c[1] + x[1] * a + y[1] * b, z];
             let rise = (h - (eaves - base)).min(w.min(d) * 0.45);
             let (ridge, m) = (eaves + rise, (b0 + b1) / 2.0);
-            let slope = ((b1 - b0) / 2.0).hypot(rise) / rise.max(0.05);
+            let slope = ((b1 - b0) / 2.0).long(rise) / rise.max(0.05);
             let on = |dir: P, p: S| (p[0] - c[0]) * dir[0] + (p[1] - c[1]) * dir[1] + 100.0;
             for p in [[at(a0, b0, eaves), at(a1, b0, eaves), at(a1, m, ridge), at(a0, m, ridge)], [at(a1, b1, eaves), at(a0, b1, eaves), at(a0, m, ridge), at(a1, m, ridge)]] { self.face(&p, roof, |i| ([on(x, p[i]), 1.0, 0.0, base], [SHINGLE, seed, slope, 0.0], NOWHERE)) }
             for p in [[at(a0, b1, eaves), at(a0, b0, eaves), at(a0, m, ridge)], [at(a1, b0, eaves), at(a1, b1, eaves), at(a1, m, ridge)]] { self.face(&p, wall, |i| ([on(y, p[i]), 1.0, 0.0, base], [SIDING, seed, 1.0, 0.0], NOWHERE)) }
@@ -164,7 +165,7 @@ impl Build {
         let m = z0 + (z1 - z0) * 0.45;
         for i in 0..r.len() {
             let j = (i + 1) % r.len();
-            if (r[j][0] - r[i][0]).hypot(r[j][1] - r[i][1]) < 0.05 { continue }
+            if (r[j][0] - r[i][0]).long(r[j][1] - r[i][1]) < 0.05 { continue }
             let at = |p: P, z: f64| [p[0], p[1], z];
             self.plain(&[at(r[i], z0), at(r[j], z0), at(q[j], m), at(q[i], m)], tint);
             self.plain(&[at(q[i], m), at(q[j], m), at(q[j], z1), at(q[i], z1)], tint);
@@ -188,8 +189,8 @@ impl Build {
             for t in 0..10 {
                 let mut at = |i: usize| { let u = next(); lo[i] + (hi[i] - lo[i]) * if t < 3 { 0.35 + 0.3 * u } else { u } };
                 let (x, y) = (at(0), at(1));
-                let round = w.hypot(d) / 2.0;
-                if placed.iter().any(|p| (p[0] - x).hypot(p[1] - y) < p[2] + round + 0.6) { continue }
+                let round = w.long(d) / 2.0;
+                if placed.iter().any(|p| (p[0] - x).long(p[1] - y) < p[2] + round + 0.6) { continue }
                 let corner = |a: f64, b: f64, more: f64| { let (a, b) = (a * (w / 2.0 + more), b * (d / 2.0 + more)); [x + e[0] * a - e[1] * b, y + e[1] * a + e[0] * b] };
                 if ![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0], [0.0, 0.0]].iter().all(|[a, b]| { let p = corner(*a, *b, 1.8); within(r, p[0], p[1]) }) { continue }
                 placed.push([x, y, round]);
@@ -217,7 +218,7 @@ impl Build {
 /// Moves every edge of a ring out by `d` metres, or in, its corners mitred.
 fn offset(r: &[P], d: f64) -> Option<Vec<P>> {
     let n = r.len();
-    let out = |a: P, b: P| { let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-6); [(b[1] - a[1]) / l, -(b[0] - a[0]) / l] };
+    let out = |a: P, b: P| { let l = (b[0] - a[0]).long(b[1] - a[1]).max(1e-6); [(b[1] - a[1]) / l, -(b[0] - a[0]) / l] };
     (n > 2).then(|| (0..n).map(|i| {
         let (a, b) = (out(r[(i + n - 1) % n], r[i]), out(r[i], r[(i + 1) % n]));
         // a needle of a corner would throw its mitre metres out
@@ -371,7 +372,7 @@ impl Build {
         if cls != Class::Block {
             for w in &w { self.trim(w.mid, w.n, w.len, [eave - 0.12, eave], 0.08, pale) }
             // a downpipe at the corner farthest from the street
-            let far = street.map_or((front + w.len() / 2) % w.len(), |s| { let d = |i: usize| (w[i].a[0] - s[0]).hypot(w[i].a[1] - s[1]); (0..w.len()).reduce(|a, b| if d(b) > d(a) { b } else { a }).unwrap_or(0) });
+            let far = street.map_or((front + w.len() / 2) % w.len(), |s| { let d = |i: usize| (w[i].a[0] - s[0]).long(w[i].a[1] - s[1]); (0..w.len()).reduce(|a, b| if d(b) > d(a) { b } else { a }).unwrap_or(0) });
             self.block(w[far].a, w[far].n, 0.075, [hill(far, 0.0), eave], [-0.02, 0.055], pale, [false; 2]);
         }
         if let Some(rect) = rect {

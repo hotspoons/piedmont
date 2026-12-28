@@ -2,6 +2,7 @@
 //! that could take a garage is asked what it would cost to drive to it, from the mapped drive that ends beside the house
 //! or else from the street, and the cheapest way that touches no building wins.
 //! In the web game's frame: x east, y NORTH. A house's answer never changes, so it is worked out once, when it is asked for.
+use piedmont_core::Long;
 use crate::building::*;
 use piedmont_engine::plan::{from_ring, within, Building, Plan};
 use std::{collections::HashMap, sync::{Arc, OnceLock}};
@@ -31,7 +32,7 @@ fn near(at: &Cells, [x, y]: P, r: f64) -> Vec<u32> {
 }
 fn dot(a: P, b: P) -> f64 { a[0] * b[0] + a[1] * b[1] }
 fn sub(a: P, b: P) -> P { [a[0] - b[0], a[1] - b[1]] }
-fn len(a: P) -> f64 { a[0].hypot(a[1]) }
+fn len(a: P) -> f64 { a[0].long(a[1]) }
 fn mix(h: u32, k: u32) -> f64 { let v = (h ^ (k + 1).wrapping_mul(0x9e37_79b1)).wrapping_mul(0x85eb_ca6b); let v = (v ^ (v >> 13)).wrapping_mul(0xc2b2_ae35); f64::from(v ^ (v >> 16)) / 4_294_967_296.0 }
 
 /// a map's houses and their drives

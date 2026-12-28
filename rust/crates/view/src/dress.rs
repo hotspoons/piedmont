@@ -1,4 +1,5 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
+use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::{bridge::shape, files::{breath, doing, Files, Work}, outer::Id, plan::{Plan, Zone}, site::{Key, Site, Tile}, water::Wet};
 use crate::{far::Fars, drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
@@ -146,12 +147,12 @@ async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
             let dot = |i: usize| { let (a, b) = ((w[0][i].min(w[1][i]) - reach - from[i]) / step[i], (w[0][i].max(w[1][i]) + reach - from[i]) / step[i]); (a.min(b).max(0.0) as usize)..(a.max(b).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
             let (xs, ys) = (dot(0), dot(1));
             if xs.is_empty() || ys.is_empty() { continue }
-            let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]).max(1e-9);
+            let len = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9);
             let d = [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len];
             for y in ys { for x in xs.clone() {
                 let p = [0, 1].map(|i| from[i] + (x as f64 + 0.5) * over[i] + (y as f64 + 0.5) * down[i] - w[0][i]);
                 let (along, right) = (p[0] * d[0] + p[1] * d[1], p[1] * d[0] - p[0] * d[1] - r.off);
-                let far = right.hypot(along - along.clamp(0.0, len)) - r.half;
+                let far = right.long(along - along.clamp(0.0, len)) - r.half;
                 let e = &mut edge[y * N as usize + x];
                 *e = (*e).min((64.0 + 191.0 * (far / REACH).clamp(0.0, 1.0)) as u8);
             } }

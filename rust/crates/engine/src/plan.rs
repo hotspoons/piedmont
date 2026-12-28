@@ -1,5 +1,6 @@
 //! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
+use piedmont_core::Long;
 use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, part::Part, power::Power};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
@@ -19,7 +20,7 @@ impl Road {
         for p in &self.line { let _ = write!(out, " {} {}", p[0], 0.0 - p[1]); }
         out.push('\n');
     }
-    pub fn length(&self) -> f64 { self.line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum() }
+    pub fn length(&self) -> f64 { self.line.windows(2).map(|w| (w[1][0] - w[0][0]).long(w[1][1] - w[0][1])).sum() }
 }
 /// `branchLine` of world/farroads.ts, with the widths of tuning.ts: lanes, and a gutter at a kerb or else shoulders
 pub(crate) fn road(b: &Value, line: Vec<P>) -> Road {
@@ -75,10 +76,10 @@ impl Ways {
     pub fn between(all: Vec<Arc<Road>>, from: P, to: P) -> Self {
         let mut near: HashMap<_, Square, _> = HashMap::default();
         for (r, road) in all.iter().enumerate() { let mut s = 0.0; for w in road.line.windows(2) {
-            if !road.decks.is_empty() { let l = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]); s += l; if road.decks.iter().any(|d| d.has(s - l / 2.0)) { continue } }
+            if !road.decks.is_empty() { let l = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]); s += l; if road.decks.iter().any(|d| d.has(s - l / 2.0)) { continue } }
             if (0..2).any(|k| w[0][k].max(w[1][k]) < from[k] || w[0][k].min(w[1][k]) > to[k]) { continue }
             let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
-            let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]).max(1e-9);
+            let len = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9);
             let one = Stretch { who: r as u32, ends: [w[0] == road.line[0], w[1] == road.line[road.line.len() - 1]], a: w[0], dir: [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len], len, half: road.half, off: road.off };
             for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { let q: &mut Square = near.entry((x, z)).or_default(); q.wide = q.wide.max(road.half + road.off.abs()); q.all.push(one) } }
         } }
@@ -123,7 +124,7 @@ impl Ways {
             for s in &q.all {
                 let on = ((x - s.a[0]) * s.dir[0] + (z - s.a[1]) * s.dir[1]).clamp(0.0, s.len);
                 let at = [s.a[0] + s.dir[0] * on, s.a[1] + s.dir[1] * on];
-                let to = (at[0] - x).hypot(at[1] - z);
+                let to = (at[0] - x).long(at[1] - z);
                 if to <= reach && best.is_none_or(|b| to < b.to) { best = Some(Hit { who: s.who as usize, d: to - s.half, to, at, dir: s.dir }) }
             }
         }
@@ -164,7 +165,7 @@ pub fn from_ring(ring: &[P], x: f64, z: f64) -> f64 {
         let (p, q) = (ring[i], ring[(i + 1) % n]);
         let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
         let t = (((x - p[0]) * dx + (z - p[1]) * dz) / (dx * dx + dz * dz).max(1e-9)).clamp(0.0, 1.0);
-        (p[0] + dx * t - x).hypot(p[1] + dz * t - z)
+        (p[0] + dx * t - x).long(p[1] + dz * t - z)
     }).fold(f64::MAX, f64::min)
 }
 /// `rect`: the narrowest box round it: long, deep, and how many degrees from east to north it lies; `tags`: what the map says of it

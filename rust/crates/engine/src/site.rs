@@ -1,5 +1,6 @@
 //! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
+use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, stride_for, wall, Grid}};
 use crate::{bridge::Bridges, files::{breath, Files, Work}, outer::{self, Outer}, part::Part, plan::{network_of, Plan}, water::{fall, Waters, Wet}};
 use serde_json::Value;
@@ -259,7 +260,7 @@ impl Site {
     /// is all the ground here that there is to be within `r`, as far as there is room for it?
     pub fn there(&self, x: f64, z: f64, r: f64) -> bool { let r = r.min(self.reach); self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= r || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
     /// is all the ground here that one could drive on in the next seconds?
-    pub fn near(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && c.near.is_some_and(|(a, _)| (a[0] - x).hypot(a[1] - z) < AGAIN)) && self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
+    pub fn near(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && c.near.is_some_and(|(a, _)| (a[0] - x).long(a[1] - z) < AGAIN)) && self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
     fn away(e: &Entry, x: f64, z: f64) -> f64 { ((e.mid[0] - x).abs() - e.half).max((e.mid[1] - z).abs() - e.half).max(0.0) }
     /// Takes in what has arrived, asks for what is missing round a place, nearest first, and lets go of
     /// what is far. True if the tiles changed.
@@ -318,7 +319,7 @@ impl Site {
         let Some(c) = &mut self.cells else { return };
         // (which pieces they were is asked for the place they were made for)
         let round = |[x, z]: [f64; 2], r: f64| ([x - r, z - r], [x + r, z + r]);
-        let stale = |c: &Cells, was: Option<([f64; 2], u64)>, r: f64, far: f64| was.is_none_or(|(p, n)| (p[0] - x).hypot(p[1] - z) > far || { let (lo, hi) = round(p, r); n != c.mark(lo, hi) });
+        let stale = |c: &Cells, was: Option<([f64; 2], u64)>, r: f64, far: f64| was.is_none_or(|(p, n)| (p[0] - x).long(p[1] - z) > far || { let (lo, hi) = round(p, r); n != c.mark(lo, hi) });
         if !c.making && stale(c, c.near, NEAR, AGAIN) {
             let (lo, hi) = round([x, z], NEAR);
             if let Some(parts) = c.parts(lo, hi, true) {
@@ -400,7 +401,7 @@ impl Site {
     }
     /// Is there sea near here? Ground under its line within a mile, at three places at least: one pit is not a coast (world/water.ts seaVisible, but all round).
     fn look_for_sea(&mut self, x: f64, z: f64) {
-        if self.sea_at.is_some_and(|a| (a[0] - x).hypot(a[1] - z) < 25.0) { return }
+        if self.sea_at.is_some_and(|a| (a[0] - x).long(a[1] - z) < 25.0) { return }
         self.sea_at = Some([x, z]);
         let wet = |r: f64, n: usize| (0..n).filter(|k| { let a = *k as f64 / n as f64 * std::f64::consts::TAU; let p = [x + a.cos() * r, z + a.sin() * r]; self.ground(p[0], p[1]).is_some_and(|g| g < fall(p[0], p[1]) + SEA - SHORE) }).count();
         self.sea = wet(0.0, 1) + wet(400.0, 8) + wet(800.0, 12) + wet(1600.0, 16) >= 3;
