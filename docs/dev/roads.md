@@ -118,6 +118,7 @@ has a list of its own.
 | `world/bridges/bridgeplan.ts` | where its piers stand, and how deep it is. Pure |
 | `world/bridges/bridgemesh.ts`, `shape.ts` | its triangles, and the simpler ones a car can hit. Pure |
 | `world/bridges/bridges.ts` | finds the decks of a road, builds them, and shows and hides them with distance |
+| `world/bridges/bridgeview.ts` | makes meshes of the finished arrays. The only file here that knows three.js |
 
 **The kinds.** The first rule that fits wins. A person's word comes first, then the map's tags, then this table.
 A map's tag counts only when at least 45 % of the bridge has it.

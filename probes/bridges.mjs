@@ -54,7 +54,7 @@ for (const v of views) {
   const n = await p.evaluate(async (rounds) => {
     const P = window.piedmont, R = P.renderer, frame = () => new Promise((r) => requestAnimationFrame(() => r()))
     const count = async () => { await frame(); R.info.autoReset = false; R.info.reset(); await frame(); await frame(); const c = [R.info.render.calls / 2, R.info.render.triangles / 2]; R.info.autoReset = true; return c }
-    const layer = P.site.bridges?.group ?? P.site.layers.structures, on = [], off = [], mid = (l, k) => l.map((v) => v[k]).sort((a, b) => a - b)[l.length >> 1]
+    const layer = P.site.layers.structures.getObjectByName('madeBridges') ?? P.site.layers.structures, on = [], off = [], mid = (l, k) => l.map((v) => v[k]).sort((a, b) => a - b)[l.length >> 1]
     for (let i = 0; i < rounds; i++) { on.push(await count()); layer.visible = false; off.push(await count()); layer.visible = true }
     let meshes = 0, tris = 0; layer.traverse((o) => { if (o.isMesh) { meshes++; tris += ((o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1) } })
     return { ...(rounds ? { calls: mid(on, 0), tris: Math.round(mid(on, 1)), bridgeCalls: mid(on, 0) - mid(off, 0), bridgeTris: Math.round(mid(on, 1) - mid(off, 1)) } : {}), built: { meshes, tris: Math.round(tris) }, stats: P.site.bridges?.stats?.(), known: P.site.bridges?.list?.().length, left: P.site.graded?.()?.pendingNear }

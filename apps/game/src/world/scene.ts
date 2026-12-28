@@ -48,6 +48,7 @@ import { blendRows, comparePrecedence, gradeRules, LEVEL_LO, MEET_REACH_M, prece
 import { chunkStations } from './branchchunks'
 import { ROAD_DUE_M, isRoadUnit, rankOf, sliceFor } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
+import { bridgeView } from './bridges/bridgeview'
 import { createBridges, liftAt, loadBridges, type BridgeItem, type Bridges, type Level } from './bridges/bridges'
 import { Budget, sliceWatch, paced } from './budget'
 import { CELL_M, ROUND, StationGrid } from './stationgrid'
@@ -3102,6 +3103,7 @@ if (uLodOn > 0.5) {
      * stretch is only built once the roads under it and beside it are here.
      */
     const upAt = (who: number, s: number): boolean => { const l = stationsByWho[who]; if (!l?.length) return false; let k = Math.min(l.length - 1, Math.max(0, Math.round((s / Math.max(1, l[l.length - 1].s)) * (l.length - 1)))); while (k > 0 && l[k].s > s + 2.5) k--; return !!l[k].elev }
+    const bridgesDrawn = bridgeView()
     const madeBridges = bridges = createBridges({
       road: (who) => {
         const c = curves[who]
@@ -3125,8 +3127,8 @@ if (uLodOn > 0.5) {
       bank: (x, z) => (gradedBake ? rasterOrNull(x, z) : null) ?? gradedHeight(x, z, true),
       areas: () => adjustments.list,
       items: () => bridgeItems.list,
-    }, bridgeRecords)
-    branchBridges.add(madeBridges.group)
+    }, bridgeRecords, bridgesDrawn)
+    branchBridges.add(bridgesDrawn.group)
     /** build what stands under s0 … s1 of a road, when the roads it crosses are here */
     const raiseBridges = async (who: number, s0: number, s1: number, budget: Budget) => {
       for (const q of madeBridges.stretchesOf(who)) if (q.s1 > s0 && q.s0 < s1) await settleRoads(q.x, q.z, q.r, budget)
